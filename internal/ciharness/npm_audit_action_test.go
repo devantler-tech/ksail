@@ -458,7 +458,18 @@ func assertAutoCommitBrokerToken(t *testing.T, steps []harnessStep, permissions 
 	assert.NotContains(t, token.With, "private-key")
 	assert.Equal(t, "write", permissions["id-token"])
 
-	policy := string(readRepoFile(t, ".github/chainguard/auto-commit.sts.yaml"))
-	assert.Contains(t, policy, "permissions:\n  contents: write\n  pull_requests: write\n")
-	assert.NotContains(t, policy, "\napp:")
+	// The whole policy, parsed: an added grant, App pin or scope, or a wider subject, fails here.
+	var policy map[string]any
+
+	require.NoError(t, yaml.Unmarshal(readRepoFile(t, ".github/chainguard/auto-commit.sts.yaml"), &policy))
+	assert.Equal(t, map[string]any{
+		"issuer":          "https://token.actions.githubusercontent.com",
+		"subject_pattern": "repo:devantler-tech/ksail:(pull_request|ref:refs/heads/[^:]+)",
+		"claim_pattern": map[string]any{
+			"repository_owner_id": "178524219",
+			"job_workflow_ref": `devantler-tech/ksail/\.github/workflows/ci\.yaml` +
+				`@refs/(heads/[^:]+|pull/[0-9]+/merge)`,
+		},
+		"permissions": map[string]any{"contents": "write", "pull_requests": "write"},
+	}, policy)
 }
