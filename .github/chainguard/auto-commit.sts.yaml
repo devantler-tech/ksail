@@ -6,10 +6,11 @@
 # and Renovate. It grants contents and pull requests write on this repository alone, the same reach
 # the App key had in those runs. It names no App, so the broker mints from either botantler App.
 issuer: https://token.actions.githubusercontent.com
-subject_pattern: repo:devantler-tech/ksail:(pull_request|ref:refs/heads/[A-Za-z0-9._/-]+)
+# Git forbids `:` in ref names, so `[^:]+` admits every valid branch name and nothing beyond it.
+subject_pattern: repo:devantler-tech/ksail:(pull_request|ref:refs/heads/[^:]+)
 claim_pattern:
   repository_owner_id: "178524219"
-  job_workflow_ref: devantler-tech/ksail/\.github/workflows/ci\.yaml@refs/(heads/[A-Za-z0-9._/-]+|pull/[0-9]+/merge)
+  job_workflow_ref: devantler-tech/ksail/\.github/workflows/ci\.yaml@refs/(heads/[^:]+|pull/[0-9]+/merge)
 permissions:
   contents: write
   pull_requests: write
