@@ -53,7 +53,11 @@ func TestTODOScannerExcludesOnlyVendoredSources(t *testing.T) {
 	)
 	assert.Empty(t, job.RunsOn, "reusable workflow callers cannot configure runs-on")
 	assert.Empty(t, job.Steps, "KSail must not copy the shared scanner implementation")
-	assert.Equal(t, "${{ secrets.APP_PRIVATE_KEY }}", job.Secrets["APP_PRIVATE_KEY"])
+	assert.Empty(
+		t,
+		job.Secrets,
+		"the shared scanner gets its token from the GitHub token broker, so KSail forwards no secret",
+	)
 
 	assert.Empty(
 		t,
