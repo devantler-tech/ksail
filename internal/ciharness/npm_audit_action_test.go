@@ -238,17 +238,7 @@ func TestNPMAuditDelegatesWritesToSignedCorrectionJob(t *testing.T) {
 
 	writer, found := workflow.Jobs["auto-commit"]
 	require.True(t, found)
-	// The write token comes from the GitHub token broker (devantler-tech/monorepo ADR 0020): its
-	// whole authority is the repository trust policy, which must stay exactly the reviewed grant.
-	token := findHarnessStep(t, writer.Steps, "🔑 Generate GitHub App Token")
-	assert.True(t, strings.HasPrefix(token.Uses, "octo-sts/action@"))
-	assert.Equal(t, "devantler-tech/ksail", token.With["scope"])
-	assert.Equal(t, "auto-commit", token.With["identity"])
-	assert.NotContains(t, token.With, "private-key")
-	assert.Equal(t, "write", writer.Permissions["id-token"])
-	policy := readRepoFile(t, ".github/chainguard/auto-commit.sts.yaml")
-	assert.Contains(t, string(policy), "permissions:\n  contents: write\n  pull_requests: write\n")
-	assert.NotContains(t, string(policy), "\napp:")
+	assertAutoCommitBrokerToken(t, writer.Steps, writer.Permissions)
 	assert.Contains(t, writer.Needs, "audit-docs")
 	assert.Contains(t, writer.Needs, "audit-vsce")
 	assert.Contains(t, writer.If, "github.event_name != 'merge_group'")
@@ -453,4 +443,22 @@ func runNPMAuditStep(
 	require.NoError(t, readErr)
 
 	return strings.TrimSpace(string(output)) + "\n", string(diagnostics), err
+}
+
+// assertAutoCommitBrokerToken checks that the Auto-Commit job's write token comes from the GitHub
+// token broker (devantler-tech/monorepo ADR 0020): its whole authority is the repository trust
+// policy, which must stay exactly the reviewed grant.
+func assertAutoCommitBrokerToken(t *testing.T, steps []harnessStep, permissions map[string]string) {
+	t.Helper()
+
+	token := findHarnessStep(t, steps, "🔑 Generate GitHub App Token")
+	assert.True(t, strings.HasPrefix(token.Uses, "octo-sts/action@"))
+	assert.Equal(t, "devantler-tech/ksail", token.With["scope"])
+	assert.Equal(t, "auto-commit", token.With["identity"])
+	assert.NotContains(t, token.With, "private-key")
+	assert.Equal(t, "write", permissions["id-token"])
+
+	policy := string(readRepoFile(t, ".github/chainguard/auto-commit.sts.yaml"))
+	assert.Contains(t, policy, "permissions:\n  contents: write\n  pull_requests: write\n")
+	assert.NotContains(t, policy, "\napp:")
 }
