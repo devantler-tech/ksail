@@ -414,6 +414,10 @@ When using the Hetzner provider, KSail automatically installs:
 - **Placement groups** — Distributes servers across physical hosts for high availability (configurable)
 - **Cluster Autoscaler** — Installed automatically when `autoscaler.node.enabled: true` (or the deprecated `nodeAutoscaling: Enabled`). Scales node pools defined under `autoscaler.node.pools` based on pending pod demand.
 
+### Node Addresses
+
+Nodes talk to each other over the private Hetzner Cloud Network, so KSail selects each node's Kubernetes and etcd address from `spec.provider.hetzner.networkCidr`, whatever public IPv4 Hetzner assigns. To choose differently for a role, set `machine.kubelet.nodeIP.validSubnets` or `cluster.etcd.advertisedSubnets` in your own Talos patches; KSail keeps a selection it finds there.
+
 ### Firewall Layers
 
 KSail applies two independent firewall layers for Hetzner Talos clusters:
