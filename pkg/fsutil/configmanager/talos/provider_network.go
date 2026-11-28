@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net/netip"
 	"slices"
+	"strings"
 
 	"github.com/devantler-tech/ksail/v7/pkg/apis/cluster/v1alpha1"
 	talosconfig "github.com/siderolabs/talos/pkg/machinery/config"
@@ -84,15 +85,46 @@ func privateNodeIPPatches(
 		return nil
 	}
 
+	var subnets strings.Builder
+	for _, subnet := range privateNodeIPSubnets(node, networkCIDR) {
+		fmt.Fprintf(&subnets, "        - %q\n", subnet)
+	}
+
 	return []Patch{{
 		Path:  "ksail-private-node-ip",
 		Scope: scope,
-		Content: fmt.Appendf(
-			nil,
-			"machine:\n  kubelet:\n    nodeIP:\n      validSubnets:\n        - %q\n",
-			networkCIDR,
+		Content: []byte(
+			"machine:\n  kubelet:\n    nodeIP:\n      validSubnets:\n" + subnets.String(),
 		),
 	}}
+}
+
+// privateNodeIPSubnets keeps the address families Talos selects from the service
+// networks: the private network is IPv4 only, so an IPv6 service network still
+// takes the node's IPv6 address from any routed one, as Talos does on its own.
+func privateNodeIPSubnets(node talosconfig.Provider, networkCIDR string) []string {
+	var ipv4, ipv6 bool
+
+	if network := node.K8sNetworkConfig(); network != nil {
+		for _, cidr := range network.ServiceCIDRs() {
+			if cidr.Addr().Is4() {
+				ipv4 = true
+			} else {
+				ipv6 = true
+			}
+		}
+	}
+
+	var subnets []string
+	if ipv4 || !ipv6 {
+		subnets = append(subnets, networkCIDR)
+	}
+
+	if ipv6 {
+		subnets = append(subnets, "::/0")
+	}
+
+	return subnets
 }
 
 func privateEtcdPatches(node talosconfig.Provider, networkCIDR string) []Patch {

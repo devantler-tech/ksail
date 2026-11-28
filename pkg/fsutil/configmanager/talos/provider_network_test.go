@@ -162,3 +162,39 @@ func TestConfigs_WithProviderNetworksLeavesOtherProvidersUnchanged(t *testing.T)
 		assert.Same(t, original, updated)
 	}
 }
+
+// The private network is IPv4 only. Pinning it must not cost a dual-stack node
+// its IPv6 address, nor give an IPv6-only cluster an IPv4 one.
+func TestConfigs_WithProviderNetworksKeepsHetznerAddressFamilies(t *testing.T) {
+	t.Parallel()
+
+	for services, want := range map[string][]string{
+		"[10.96.0.0/12, 'fd00:96::/112']": {v1alpha1.DefaultHetznerNetworkCIDR, "::/0"},
+		"['fd00:96::/112']":               {"::/0"},
+	} {
+		for _, contract := range providerNetworkContracts() {
+			t.Run(contract.String()+"/"+services, func(t *testing.T) {
+				t.Parallel()
+
+				content := "cluster:\n  network:\n    serviceSubnets: " + services + "\n"
+				if contract.MultidocKubernetesConfigSupported() {
+					content = "apiVersion: v1alpha1\nkind: KubeNetworkConfig\nserviceSubnets: " + services + "\n"
+				}
+
+				original := providerNetworkConfigs(t, contract, talos.Patch{
+					Path:    "cluster",
+					Scope:   talos.PatchScopeCluster,
+					Content: []byte(content),
+				})
+				updated, err := original.WithProviderNetworks(
+					providerCluster(v1alpha1.ProviderHetzner, ""),
+				)
+				require.NoError(t, err)
+
+				for _, node := range []talosconfig.Provider{updated.ControlPlane(), updated.Worker()} {
+					assert.Equal(t, want, node.K8sNodeConfig().NodeIP().ValidSubnets())
+				}
+			})
+		}
+	}
+}
