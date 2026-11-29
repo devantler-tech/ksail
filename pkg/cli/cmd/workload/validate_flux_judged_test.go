@@ -271,6 +271,12 @@ func uncertainCases() map[string]uncertainCase {
 // not a plain, unrendered Flux Kustomization.
 func embeddedCases() map[string]uncertainCase {
 	return map[string]uncertainCase{
+		"an unrendered parent drops the composition": {
+			files: patchingParent("clusters/other", "apps", "remove", "targetNamespace", ""),
+		},
+		"an unrendered parent changes the path": {
+			files: patchingParent("clusters/other", "other", "replace", "path", "value: ./apps"),
+		},
 		"a parent does not compose":  {files: brokenParent()},
 		"a base patches in the path": {files: rerouted()},
 		"a listed and patched one is applied as is": {
@@ -425,4 +431,31 @@ func brokenParent() map[string]string {
 		"parent/kustomization.yaml": kustomizationOf("account.yaml"),
 		"parent/account.yaml":       "apiVersion: v1\nkind: ServiceAccount\nmetadata:\n  name: other\n",
 	}
+}
+
+// patchingParent has a Kustomization in cluster patch the child its folder renders,
+// which applies the folder named child with the composition apps needs.
+func patchingParent(cluster, child, operation, field, value string) map[string]string {
+	return map[string]string{
+		cluster + "/parent.yaml": fluxKustomization("parent", "flux-system", "./parent",
+			"  patches:\n    - target:\n        kind: Kustomization\n      patch: |-\n"+
+				"        - op: "+operation+"\n          path: /spec/"+field+"\n          "+value+"\n"),
+		"parent/kustomization.yaml": kustomizationOf("child.yaml"),
+		"parent/child.yaml": fluxKustomization("apps", "flux-system", "./"+child,
+			"  targetNamespace: tenant\n"),
+		"other/kustomization.yaml": kustomizationOf("configmap.yaml"),
+		"other/configmap.yaml":     "apiVersion: v1\nkind: ServiceAccount\nmetadata:\n  name: other\n",
+	}
+}
+
+// Control: a parent planning composes is compared by planning, so a patch that keeps
+// the child's composition leaves the folder judged composed.
+func TestValidateFluxRenderedPatchingParentIsCompared(t *testing.T) {
+	t.Parallel()
+
+	files := patchingParent("clusters/prod", "apps", "replace", "interval", "value: 5m")
+	files["clusters/prod/kustomization.yaml"] = kustomizationOf("apps.yaml", "parent.yaml")
+
+	_, err := runJudgedValidate(t, judgedTree(t, "  targetNamespace: tenant\n", files))
+	require.NoError(t, err)
 }

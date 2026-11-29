@@ -3,6 +3,7 @@ package workload
 import (
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 
 	"github.com/devantler-tech/ksail/v7/pkg/fsutil"
@@ -56,6 +57,10 @@ func (v *kustomizationValidator) findComposedOnly(bindingErr error) map[string]s
 		return map[string]struct{}{}
 	}
 
+	if slices.ContainsFunc(applications, v.opaque) {
+		return map[string]struct{}{}
+	}
+
 	for dir := range folders {
 		for _, application := range applications {
 			if v.appliedOtherwise(dir, application) {
@@ -70,8 +75,8 @@ func (v *kustomizationValidator) findComposedOnly(bindingErr error) map[string]s
 }
 
 // fluxApplications collects every document that may apply a folder of the tree,
-// from its files and from what its folders render. What Flux composes is already
-// compared by planning, which reports a disagreement as ambiguous.
+// from its files and from what its folders render. What a bound folder
+// composes is already compared by planning, and any other is opaque.
 func (v *kustomizationValidator) fluxApplications() ([]fluxApplication, error) {
 	var applications []fluxApplication
 
@@ -174,14 +179,7 @@ func (v *kustomizationValidator) appliedOtherwise(dir string, application fluxAp
 		return true
 	}
 
-	for _, root := range []string{v.sourceRoots.git, v.sourceRoots.artifact} {
-		target := filepath.Join(root, filepath.FromSlash(application.path))
-
-		canonical, err := fsutil.EvalCanonicalPath(target)
-		if err == nil {
-			target = canonical
-		}
-
+	for _, target := range v.targets(application) {
 		switch {
 		case target == dir:
 			if !same {
@@ -205,4 +203,38 @@ func within(dir, path string) bool {
 	rel, err := filepath.Rel(dir, path)
 
 	return err == nil && filepath.IsLocal(rel)
+}
+
+// targets are the folders application's path names under each source root.
+func (v *kustomizationValidator) targets(application fluxApplication) []string {
+	roots := []string{v.sourceRoots.git, v.sourceRoots.artifact}
+	targets := make([]string, 0, len(roots))
+
+	for _, root := range roots {
+		target := filepath.Join(root, filepath.FromSlash(application.path))
+
+		canonical, err := fsutil.EvalCanonicalPath(target)
+		if err == nil {
+			target = canonical
+		}
+
+		targets = append(targets, target)
+	}
+
+	return targets
+}
+
+// opaque reports whether application can rewrite or add the Flux Kustomizations its
+// folder renders without planning having composed it, so what those apply is unknown.
+func (v *kustomizationValidator) opaque(application fluxApplication) bool {
+	rewrites := slices.ContainsFunc(
+		[]string{"patches", "patchesStrategicMerge", "patchesJson6902", "components"},
+		func(field string) bool { return application.composition[field] != nil },
+	)
+
+	return rewrites && !slices.ContainsFunc(v.targets(application), func(dir string) bool {
+		binding, bound := v.plan.bindings[dir]
+
+		return bound && reflect.DeepEqual(binding.composition, application.composition)
+	})
 }
