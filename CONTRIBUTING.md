@@ -405,7 +405,7 @@ To test the Omni provider locally, you need:
 
 **Note:** Omni requires a [Sidero Omni](https://www.siderolabs.com/omni/) account and does not run locally. Omni manages the Talos machine lifecycle; `StartNodes` and `StopNodes` are no-ops in the Omni provider.
 
-**CI integration:** Omni has no system test in CI. Its workflow was retired because no machine is registered in an Omni instance and its credentials no longer exist. To bring it back, register a machine, declare the credentials in `devantler-tech/.github` (`.github/actions-secrets.yaml`) and restore `system-test-omni.yaml` from the git history.
+**CI integration:** Omni has no system test in CI. Its workflow was retired because no machine is registered in an Omni instance and its credentials no longer exist. To bring it back, register a machine, declare the `OMNI_SERVICE_ACCOUNT_KEY` secret and the `OMNI_ENDPOINT` variable in `devantler-tech/.github` (`.github/actions-secrets.yaml`) and create both in GitHub, then restore `system-test-omni.yaml` and `.github/actions/cleanup-omni` from the git history.
 
 #### Scheduled Workflows
 
