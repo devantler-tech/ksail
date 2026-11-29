@@ -194,9 +194,11 @@ type Provisioner struct {
 	// apiServerStateReader reports what a control-plane node renders and runs as its
 	// kube-apiserver (#8633). Defaults to fetchAPIServerState; tests override it.
 	apiServerStateReader func(ctx context.Context, nodeIP string) (apiServerState, error)
-	// apiServerProbe completes one handshake with a node's kube-apiserver. Defaults to
-	// probeAPIServer; tests override it.
-	apiServerProbe func(ctx context.Context, nodeIP, serverName string, caPEM []byte) error
+	// apiServerProbe returns a check whether one node's kube-apiserver is ready.
+	// Defaults to newAPIServerProbe; tests override it.
+	apiServerProbe func(
+		ctx context.Context, nodeIP string,
+	) (func(ctx context.Context, serverName string) error, error)
 	// apiServerRoll is the timing of the wait between control planes.
 	apiServerRoll apiServerRoll
 	// nodeConfigFetcher returns the running Talos machine config for a node by IP.
@@ -305,7 +307,7 @@ func NewProvisioner(
 
 	prov.nodeConfigFetcher = prov.fetchNodeConfig
 	prov.apiServerStateReader = prov.fetchAPIServerState
-	prov.apiServerProbe = probeAPIServer
+	prov.apiServerProbe = prov.newAPIServerProbe
 	prov.apiServerRoll = defaultAPIServerRoll()
 	prov.schematicRegistrar = registerWithImageFactory
 

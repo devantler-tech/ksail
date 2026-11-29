@@ -2,20 +2,25 @@ package talosprovisioner
 
 import (
 	"context"
+	"encoding/pem"
 	"errors"
-	"fmt"
 	"io"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
 	"testing"
 	"testing/synctest"
 	"time"
 
+	talosconfigmanager "github.com/devantler-tech/ksail/v7/pkg/fsutil/configmanager/talos"
+	"github.com/devantler-tech/ksail/v7/pkg/svc/provisioner/cluster/clusterupdate"
 	talosconfig "github.com/siderolabs/talos/pkg/machinery/config"
 	"github.com/siderolabs/talos/pkg/machinery/config/container"
 	"github.com/siderolabs/talos/pkg/machinery/config/types/v1alpha1"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"google.golang.org/grpc/codes"
-	"google.golang.org/grpc/status"
+	"k8s.io/client-go/rest"
 )
 
 var (
@@ -46,7 +51,12 @@ func rollProvisioner(node *rollNode) *Provisioner {
 	return &Provisioner{
 		logWriter:            io.Discard,
 		apiServerStateReader: node.read,
-		apiServerRoll:        defaultAPIServerRoll(),
+		apiServerProbe: func(
+			context.Context, string,
+		) (func(context.Context, string) error, error) {
+			return func(context.Context, string) error { return errRollRead }, nil
+		},
+		apiServerRoll: defaultAPIServerRoll(),
 		talosAPIRetry: talosAPIRetryConfig{
 			maxAttempts: 2, baseWait: time.Millisecond, maxWait: time.Millisecond,
 		},
@@ -209,9 +219,21 @@ func applyAndSettleCases() map[string]applyAndSettleCase {
 		"worker never waits": {
 			role: RoleWorker, steps: []rollStep{{err: errRollRead}}, wantApply: true,
 		},
-		"unchanged control plane never waits": {
-			role: RoleControlPlane, unchanged: true,
-			steps: []rollStep{{err: errRollRead}}, wantApply: true,
+		"unchanged control plane that runs needs no wait": {
+			role: RoleControlPlane, unchanged: true, steps: []rollStep{settled, oldProcess},
+			wantReads: true, wantApply: true,
+		},
+		"unchanged control plane finishes an earlier roll": {
+			role: RoleControlPlane, unchanged: true, steps: []rollStep{oldProcess, settled},
+			wantReads: true, wantApply: true,
+		},
+		"unchanged control plane stuck in an earlier roll stops this one": {
+			role: RoleControlPlane, unchanged: true, steps: []rollStep{oldProcess},
+			wantErr: errAPIServerRolling, wantStop: true, wantReads: true, wantApply: true,
+		},
+		"unchanged control plane without an API server is left alone": {
+			role: RoleControlPlane, unchanged: true, steps: []rollStep{{}},
+			wantReads: true, wantApply: true,
 		},
 		"changed control plane settles": {
 			role: RoleControlPlane, steps: []rollStep{before, oldProcess, settled},
@@ -229,9 +251,9 @@ func applyAndSettleCases() map[string]applyAndSettleCase {
 			role: RoleControlPlane, steps: []rollStep{before}, applyErr: context.DeadlineExceeded,
 			wantErr: context.DeadlineExceeded, wantStop: true, wantReads: true, wantApply: true,
 		},
-		"refused config does not stop the roll": {
+		"refused config stops the roll": {
 			role: RoleControlPlane, steps: []rollStep{before}, applyErr: errRollApply,
-			wantErr: errRollApply, wantReads: true, wantApply: true,
+			wantErr: errRollApply, wantStop: true, wantReads: true, wantApply: true,
 		},
 	}
 }
@@ -386,22 +408,6 @@ func TestWaitForAPIServerRollBoundsAHangingRead(t *testing.T) {
 	})
 }
 
-func TestNodeMayHaveAccepted(t *testing.T) {
-	t.Parallel()
-
-	for code, want := range map[codes.Code]bool{
-		codes.Unavailable: true, codes.DeadlineExceeded: true, codes.Canceled: true,
-		codes.Aborted: true, codes.InvalidArgument: false, codes.PermissionDenied: false,
-	} {
-		err := fmt.Errorf("apply: %w", status.Error(code, "answer"))
-		assert.Equal(t, want, nodeMayHaveAccepted(err), code.String())
-	}
-
-	assert.True(t, nodeMayHaveAccepted(fmt.Errorf("apply: %w", context.DeadlineExceeded)))
-	assert.True(t, nodeMayHaveAccepted(fmt.Errorf("%w: gave up", errRetriesExhausted)))
-	assert.False(t, nodeMayHaveAccepted(errRollApply))
-}
-
 func TestApplyNodesInOrderStopsAtTheFirstError(t *testing.T) {
 	t.Parallel()
 
@@ -462,4 +468,152 @@ func TestWaitForAPIServerRollRestartsTheWindowOnAnError(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, 3*apiServerRollInterval+apiServerStableWindow, time.Since(started))
 	})
+}
+
+// endpointConfig is a config whose cluster endpoint is host.
+func endpointConfig(t *testing.T, host string) talosconfig.Provider {
+	t.Helper()
+
+	endpoint, err := url.Parse("https://" + net.JoinHostPort(host, "6443"))
+	require.NoError(t, err)
+
+	return container.NewV1Alpha1(&v1alpha1.Config{
+		ConfigVersion: "v1alpha1",
+		ClusterConfig: &v1alpha1.ClusterConfig{
+			ControlPlane: &v1alpha1.ControlPlaneConfig{
+				Endpoint: &v1alpha1.Endpoint{URL: endpoint},
+			},
+		},
+	})
+}
+
+func TestServingCheckMovesToTheDesiredEndpoint(t *testing.T) {
+	t.Parallel()
+
+	prov := rollProvisioner(&rollNode{})
+
+	var asked []string
+
+	prov.apiServerProbe = func(
+		context.Context, string,
+	) (func(context.Context, string) error, error) {
+		return func(_ context.Context, serverName string) error {
+			asked = append(asked, serverName)
+
+			return nil
+		}, nil
+	}
+
+	check, err := prov.servingCheck(
+		t.Context(), "10.0.0.2",
+		endpointConfig(t, "10.0.0.2"), endpointConfig(t, "10.0.0.9"),
+	)
+	require.NoError(t, err)
+	require.NotNil(t, check)
+	require.NoError(t, check(t.Context()))
+	assert.Equal(t, []string{"10.0.0.2", "10.0.0.9"}, asked)
+}
+
+func TestServingCheckIsDroppedOnlyForAnUnreachableNode(t *testing.T) {
+	t.Parallel()
+
+	config := endpointConfig(t, "10.0.0.2")
+
+	check, err := rollProvisioner(&rollNode{}).servingCheck(
+		t.Context(), "10.0.0.2", config, config,
+	)
+	require.NoError(t, err)
+	assert.Nil(t, check)
+
+	prov := rollProvisioner(&rollNode{})
+	prov.apiServerProbe = func(
+		context.Context, string,
+	) (func(context.Context, string) error, error) {
+		return nil, errRollRead
+	}
+
+	_, err = prov.servingCheck(t.Context(), "10.0.0.2", config, config)
+	require.ErrorIs(t, err, errRollRead)
+}
+
+func TestAskAPIServerReady(t *testing.T) {
+	t.Parallel()
+
+	ready := http.StatusInternalServerError
+	server := httptest.NewTLSServer(http.HandlerFunc(
+		func(writer http.ResponseWriter, request *http.Request) {
+			if request.URL.Path != "/readyz" {
+				writer.WriteHeader(http.StatusNotFound)
+
+				return
+			}
+
+			writer.WriteHeader(ready)
+		},
+	))
+
+	t.Cleanup(server.Close)
+
+	config := &rest.Config{TLSClientConfig: rest.TLSClientConfig{
+		CAData: pem.EncodeToMemory(&pem.Block{
+			Type: "CERTIFICATE", Bytes: server.Certificate().Raw,
+		}),
+	}}
+	address := server.Listener.Addr().String()
+
+	require.Error(t, askAPIServerReady(t.Context(), config, address, "example.com"))
+
+	ready = http.StatusOK
+
+	require.NoError(t, askAPIServerReady(t.Context(), config, address, "example.com"))
+	require.Error(t, askAPIServerReady(t.Context(), config, address, "other.example.org"))
+}
+
+func TestDetectControlPlaneConfigDriftChecksEveryControlPlane(t *testing.T) {
+	t.Parallel()
+
+	oldConfigs, err := talosconfigmanager.NewDefaultConfigsWithPatches(nil)
+	require.NoError(t, err)
+
+	newConfigs, err := talosconfigmanager.NewDefaultConfigsWithPatches(
+		[]talosconfigmanager.Patch{{
+			Path: "cluster/test.yaml", Scope: talosconfigmanager.PatchScopeCluster,
+			Content: []byte("machine:\n  sysctls:\n    net.core.rmem_max: \"1\"\n"),
+		}},
+	)
+	require.NoError(t, err)
+
+	prov := NewProvisioner(newConfigs, nil)
+	prov.logWriter = io.Discard
+
+	newRunning := newConfigs.ControlPlane()
+	nodes := []nodeWithRole{
+		{IP: "10.0.0.2", Role: RoleControlPlane},
+		{IP: "10.0.0.5", Role: RoleWorker},
+		{IP: "10.0.0.3", Role: RoleControlPlane},
+		{IP: "10.0.0.4", Role: RoleControlPlane},
+	}
+
+	detect := func(third talosconfig.Provider) []clusterupdate.Change {
+		prov.nodeConfigFetcher = func(
+			_ context.Context, nodeIP string,
+		) (talosconfig.Provider, error) {
+			switch nodeIP {
+			case "10.0.0.3":
+				return nil, errRollRead
+			case "10.0.0.4":
+				return third, nil
+			default:
+				return newRunning, nil
+			}
+		}
+
+		changes, detectErr := prov.detectControlPlaneConfigDrift(t.Context(), nodes, newRunning)
+		require.NoError(t, detectErr)
+
+		return changes
+	}
+
+	assert.Empty(t, detect(newRunning))
+	assert.Len(t, detect(oldConfigs.ControlPlane()), 1)
 }

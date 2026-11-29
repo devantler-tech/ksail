@@ -14,9 +14,10 @@ import (
 	talosconfig "github.com/siderolabs/talos/pkg/machinery/config"
 	"github.com/siderolabs/talos/pkg/machinery/config/configdiff"
 	talosresk8s "github.com/siderolabs/talos/pkg/machinery/resources/k8s"
-	"google.golang.org/grpc/codes"
-	"google.golang.org/grpc/status"
 	corev1 "k8s.io/api/core/v1"
+	"k8s.io/client-go/kubernetes"
+	"k8s.io/client-go/rest"
+	"k8s.io/client-go/tools/clientcmd"
 )
 
 const (
@@ -94,7 +95,7 @@ func defaultAPIServerRoll() apiServerRoll {
 // kube-apiserver down at the same time (#8633).
 //
 // The returned error wraps errAPIServerRollStopped when no further node may be
-// changed. An error from apply itself is returned unchanged.
+// changed.
 func (p *Provisioner) applyAndSettleAPIServer(
 	ctx context.Context,
 	node nodeWithRole,
@@ -109,117 +110,183 @@ func (p *Provisioner) applyAndSettleAPIServer(
 	// kube-apiserver as well.
 	diff, err := configdiff.DiffConfigs(running, desired)
 	if err != nil {
-		return fmt.Errorf("compare config with the running node: %w", err)
+		return stopAPIServerRoll(node, "compare config with the running node", err)
+	}
+
+	before, err := p.readAPIServerStateWithRetry(ctx, node.IP)
+	if err != nil {
+		return stopAPIServerRoll(node, "read kube-apiserver state", err)
 	}
 
 	if diff == "" {
-		return apply()
+		return p.applyUnchangedControlPlane(ctx, node, before, apply)
 	}
 
-	var before apiServerState
-
-	err = p.retryTransientTalosAPICall(ctx, node.IP, "kube-apiserver state read",
-		func(ctx context.Context) error {
-			var readErr error
-
-			before, readErr = p.readAPIServerState(ctx, node.IP)
-
-			return readErr
-		})
+	serves, err := p.servingCheck(ctx, node.IP, running, desired)
 	if err != nil {
-		return fmt.Errorf(
-			"%w: read kube-apiserver state of %s before applying config: %w",
-			errAPIServerRollStopped, node.IP, err,
-		)
+		return stopAPIServerRoll(node, "prepare the kube-apiserver check", err)
 	}
 
-	serves := p.apiServerProbeFor(ctx, node.IP, desired)
-
+	// Any error stops the roll. Talos stores a config before it answers, so an error
+	// is no proof that the node still runs the old one.
 	err = apply()
 	if err != nil {
-		if nodeMayHaveAccepted(err) {
-			return fmt.Errorf("%w: %s may have taken the config: %w",
-				errAPIServerRollStopped, node.IP, err)
-		}
-
-		return err
+		return stopAPIServerRoll(node, "apply config", err)
 	}
 
 	err = p.waitForAPIServerRoll(ctx, node.IP, before, serves)
 	if err != nil {
-		return fmt.Errorf("%w: %w", errAPIServerRollStopped, err)
+		return stopAPIServerRoll(node, "wait for kube-apiserver", err)
 	}
 
 	return nil
 }
 
-// nodeMayHaveAccepted reports whether a failed apply leaves open whether the node
-// took the config: Talos stores it before it answers, so a lost answer is no refusal.
-func nodeMayHaveAccepted(err error) bool {
-	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) ||
-		isTransientTalosAPIError(err) || errors.Is(err, errRetriesExhausted) {
-		return true
-	}
-
-	switch status.Code(err) { //nolint:exhaustive // every other code is the node's own answer
-	case codes.Unavailable, codes.DeadlineExceeded, codes.Canceled, codes.Aborted:
-		return true
-	default:
-		return false
-	}
-}
-
-// apiServerProbeFor returns a check that the node's kube-apiserver answers, or nil
-// when it does not answer this machine even before the change. Talos 1.13 and
-// v1alpha1 configs give kube-apiserver no readiness probe, so its container counts
-// as ready as soon as it runs; only a connection shows that it serves.
-func (p *Provisioner) apiServerProbeFor(
+// applyUnchangedControlPlane applies a config the node already carries. An earlier
+// roll may have stopped at this very node, so its kube-apiserver must run what Talos
+// rendered before any other control plane is changed.
+func (p *Provisioner) applyUnchangedControlPlane(
 	ctx context.Context,
-	nodeIP string,
-	desired talosconfig.Provider,
-) func(ctx context.Context) error {
-	caConfig := desired.K8sAPIServerCAConfig()
-	if caConfig == nil || caConfig.IssuingCA() == nil {
-		return nil
-	}
-
-	caPEM := caConfig.IssuingCA().Crt
-	serverName := clusterEndpointHostname(desired)
-
-	probe := func(ctx context.Context) error {
-		ctx, cancel := context.WithTimeout(ctx, apiServerHandshakeTimeout)
-		defer cancel()
-
-		return p.apiServerProbe(ctx, nodeIP, serverName, caPEM)
-	}
-
-	if probe(ctx) != nil {
-		p.logf("  ⓘ %s does not answer the Kubernetes API from here; "+
-			"relying on what the node reports\n", nodeIP)
-
-		return nil
-	}
-
-	return probe
-}
-
-// probeAPIServer completes one TLS handshake with the node's kube-apiserver.
-func probeAPIServer(ctx context.Context, nodeIP, serverName string, caPEM []byte) error {
-	dialer, err := servingCertificateDialer(serverName, caPEM)
+	node nodeWithRole,
+	state apiServerState,
+	apply func() error,
+) error {
+	err := apply()
 	if err != nil {
 		return err
 	}
 
-	conn, err := dialer.DialContext(
-		ctx, "tcp", net.JoinHostPort(nodeIP, strconv.Itoa(kubernetesAPIPort)),
-	)
-	if err != nil {
-		return fmt.Errorf("connect to kube-apiserver: %w", err)
+	if state.runsRendered() {
+		return nil
 	}
 
-	_ = conn.Close()
+	err = p.waitForAPIServerRoll(ctx, node.IP, apiServerState{}, nil)
+	if err != nil {
+		return stopAPIServerRoll(node, "wait for kube-apiserver", err)
+	}
 
 	return nil
+}
+
+func stopAPIServerRoll(node nodeWithRole, action string, err error) error {
+	return fmt.Errorf("%w: %s on %s: %w", errAPIServerRollStopped, action, node.IP, err)
+}
+
+// servingCheck returns a check that the node's kube-apiserver is ready under the
+// desired endpoint, or nil when it does not answer this machine under its current
+// endpoint even before the change. Talos 1.13 and v1alpha1 configs give
+// kube-apiserver no readiness probe, so its container counts as ready as soon as it
+// runs; only its own answer shows that it serves.
+func (p *Provisioner) servingCheck(
+	ctx context.Context,
+	nodeIP string,
+	running, desired talosconfig.Provider,
+) (func(ctx context.Context) error, error) {
+	var ready func(ctx context.Context, serverName string) error
+
+	err := p.retryTransientTalosAPICall(ctx, nodeIP, "kube-apiserver credentials read",
+		func(ctx context.Context) error {
+			var probeErr error
+
+			ready, probeErr = p.apiServerProbe(ctx, nodeIP)
+
+			return probeErr
+		})
+	if err != nil {
+		return nil, err
+	}
+
+	check := func(config talosconfig.Provider) func(ctx context.Context) error {
+		serverName := clusterEndpointHostname(config)
+
+		return func(ctx context.Context) error {
+			ctx, cancel := context.WithTimeout(ctx, apiServerHandshakeTimeout)
+			defer cancel()
+
+			return ready(ctx, serverName)
+		}
+	}
+
+	if check(running)(ctx) != nil {
+		p.logf("  ⓘ %s does not answer the Kubernetes API from here; "+
+			"relying on what the node reports\n", nodeIP)
+
+		return nil, nil //nolint:nilnil // no check is a valid answer, documented above
+	}
+
+	return check(desired), nil
+}
+
+// newAPIServerProbe returns a check that asks one node's kube-apiserver, and no
+// other, whether it is ready.
+func (p *Provisioner) newAPIServerProbe(
+	ctx context.Context,
+	nodeIP string,
+) (func(ctx context.Context, serverName string) error, error) {
+	client, err := p.createTalosClient(ctx, nodeIP)
+	if err != nil {
+		return nil, fmt.Errorf("create Talos client: %w", err)
+	}
+
+	defer client.Close() //nolint:errcheck
+
+	kubeconfig, err := client.Kubeconfig(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("read kubeconfig: %w", err)
+	}
+
+	config, err := clientcmd.RESTConfigFromKubeConfig(kubeconfig)
+	if err != nil {
+		return nil, fmt.Errorf("parse kubeconfig: %w", err)
+	}
+
+	address := net.JoinHostPort(nodeIP, strconv.Itoa(kubernetesAPIPort))
+
+	return func(ctx context.Context, serverName string) error {
+		return askAPIServerReady(ctx, config, address, serverName)
+	}, nil
+}
+
+// askAPIServerReady requests /readyz from the kube-apiserver at address, verifying
+// its certificate for serverName.
+func askAPIServerReady(
+	ctx context.Context,
+	config *rest.Config,
+	address, serverName string,
+) error {
+	nodeConfig := rest.CopyConfig(config)
+	nodeConfig.Host = "https://" + address
+	nodeConfig.ServerName = serverName
+
+	client, err := kubernetes.NewForConfig(nodeConfig)
+	if err != nil {
+		return fmt.Errorf("create Kubernetes client: %w", err)
+	}
+
+	err = client.Discovery().RESTClient().Get().AbsPath("/readyz").Do(ctx).Error()
+	if err != nil {
+		return fmt.Errorf("ask kube-apiserver whether it is ready: %w", err)
+	}
+
+	return nil
+}
+
+func (p *Provisioner) readAPIServerStateWithRetry(
+	ctx context.Context,
+	nodeIP string,
+) (apiServerState, error) {
+	var state apiServerState
+
+	err := p.retryTransientTalosAPICall(ctx, nodeIP, "kube-apiserver state read",
+		func(ctx context.Context) error {
+			var readErr error
+
+			state, readErr = p.readAPIServerState(ctx, nodeIP)
+
+			return readErr
+		})
+
+	return state, err
 }
 
 // readAPIServerState bounds one read, so a connection that swallows traffic cannot
