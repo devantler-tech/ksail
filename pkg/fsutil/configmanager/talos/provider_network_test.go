@@ -164,12 +164,14 @@ func TestConfigs_WithProviderNetworksLeavesOtherProvidersUnchanged(t *testing.T)
 }
 
 // The private network is IPv4 only. Pinning it must not cost a dual-stack node
-// its IPv6 address, nor give an IPv6-only cluster an IPv4 one.
+// its IPv6 address, change which family is primary, nor give an IPv6-only cluster
+// an IPv4 one.
 func TestConfigs_WithProviderNetworksKeepsHetznerAddressFamilies(t *testing.T) {
 	t.Parallel()
 
 	for services, want := range map[string][]string{
 		"[10.96.0.0/12, 'fd00:96::/112']": {v1alpha1.DefaultHetznerNetworkCIDR, "::/0"},
+		"['fd00:96::/112', 10.96.0.0/12]": {"::/0", v1alpha1.DefaultHetznerNetworkCIDR},
 		"['fd00:96::/112']":               {"::/0"},
 	} {
 		for _, contract := range providerNetworkContracts() {

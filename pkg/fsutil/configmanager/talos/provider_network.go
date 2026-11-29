@@ -99,29 +99,29 @@ func privateNodeIPPatches(
 	}}
 }
 
-// privateNodeIPSubnets keeps the address families Talos selects from the service
-// networks: the private network is IPv4 only, so an IPv6 service network still
-// takes the node's IPv6 address from any routed one, as Talos does on its own.
+// privateNodeIPSubnets selects one subnet per service network family, in the
+// order the service networks list them: Talos takes the node's primary address
+// from the first. The private network is IPv4 only, so an IPv6 service network
+// still takes the node's IPv6 address from any routed one, as Talos does on its
+// own.
 func privateNodeIPSubnets(node talosconfig.Provider, networkCIDR string) []string {
-	var ipv4, ipv6 bool
+	var subnets []string
 
 	if network := node.K8sNetworkConfig(); network != nil {
 		for _, cidr := range network.ServiceCIDRs() {
+			subnet := "::/0"
 			if cidr.Addr().Is4() {
-				ipv4 = true
-			} else {
-				ipv6 = true
+				subnet = networkCIDR
+			}
+
+			if !slices.Contains(subnets, subnet) {
+				subnets = append(subnets, subnet)
 			}
 		}
 	}
 
-	var subnets []string
-	if ipv4 || !ipv6 {
-		subnets = append(subnets, networkCIDR)
-	}
-
-	if ipv6 {
-		subnets = append(subnets, "::/0")
+	if len(subnets) == 0 {
+		return []string{networkCIDR}
 	}
 
 	return subnets
