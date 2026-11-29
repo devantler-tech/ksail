@@ -1169,7 +1169,7 @@ func (p *Provisioner) applyInPlaceConfigChanges(
 		}
 	}
 
-	return applyNodesInOrder(nodes, func(node nodeWithRole) error {
+	return p.applyNodesInOrder(ctx, nodes, func(node nodeWithRole) error {
 		return p.applyNodeConfig(ctx, node, secretsSource, result)
 	})
 }

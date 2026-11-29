@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -153,7 +154,8 @@ func TestWaitForAPIServerRollRestartsTheWindowOnAnotherRender(t *testing.T) {
 			renderedVersion: "2", renderedAt: renderedAt, startedAt: newStart, ready: true,
 		}}
 		second := rollStep{state: apiServerState{
-			renderedVersion: "3", renderedAt: newStart, startedAt: newStart, ready: true,
+			renderedVersion: "3", renderedAt: newStart,
+			startedAt: newStart.Add(time.Second), ready: true,
 		}}
 
 		const firstReads = 10
@@ -224,12 +226,19 @@ func applyAndSettleCases() map[string]applyAndSettleCase {
 			role: RoleWorker, steps: []rollStep{{err: errRollRead}}, wantApply: true,
 		},
 		"unchanged control plane that runs needs no wait": {
-			role: RoleControlPlane, unchanged: true, steps: []rollStep{settled, oldProcess},
-			wantReads: true, wantApply: true,
+			role:      RoleControlPlane,
+			unchanged: true,
+			steps:     []rollStep{settled, settled, oldProcess},
+			wantReads: true,
+			wantApply: true,
 		},
 		"unchanged control plane finishes an earlier roll": {
 			role: RoleControlPlane, unchanged: true, steps: []rollStep{oldProcess, settled},
 			wantReads: true, wantApply: true,
+		},
+		"unchanged control plane that goes down during the apply stops the roll": {
+			role: RoleControlPlane, unchanged: true, steps: []rollStep{settled, {}},
+			wantErr: errAPIServerRolling, wantStop: true, wantReads: true, wantApply: true,
 		},
 		"unchanged control plane stuck in an earlier roll stops this one": {
 			role: RoleControlPlane, unchanged: true, steps: []rollStep{oldProcess},
@@ -262,10 +271,32 @@ func applyAndSettleCases() map[string]applyAndSettleCase {
 	}
 }
 
+// missingAPIServerCases change a control plane that ran no API server before.
+func missingAPIServerCases() map[string]applyAndSettleCase {
+	oldStart, renderedAt, _ := rollTimes()
+	oldProcess := rollStep{state: apiServerState{
+		renderedVersion: "2", renderedAt: renderedAt, startedAt: oldStart, ready: true,
+	}}
+
+	return map[string]applyAndSettleCase{
+		"changed control plane without an API server stops the roll": {
+			role: RoleControlPlane, steps: []rollStep{{}},
+			wantErr: errAPIServerRolling, wantStop: true, wantReads: true, wantApply: true,
+		},
+		"changed control plane whose API server was down all along stops the roll": {
+			role: RoleControlPlane, steps: []rollStep{oldProcess},
+			wantErr: errAPIServerRolling, wantStop: true, wantReads: true, wantApply: true,
+		},
+	}
+}
+
 func TestApplyAndSettleAPIServer(t *testing.T) {
 	t.Parallel()
 
-	for name, test := range applyAndSettleCases() {
+	cases := applyAndSettleCases()
+	maps.Copy(cases, missingAPIServerCases())
+
+	for name, test := range cases {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
@@ -419,7 +450,9 @@ func TestApplyNodesInOrderStopsAtTheFirstError(t *testing.T) {
 
 	var applied []string
 
-	err := applyNodesInOrder(nodes, func(node nodeWithRole) error {
+	err := rollProvisioner(
+		&rollNode{},
+	).applyNodesInOrder(t.Context(), nodes, func(node nodeWithRole) error {
 		applied = append(applied, node.IP)
 
 		if node.IP == "10.0.0.3" {
@@ -826,4 +859,123 @@ func TestApplyNodeConfigStopsAtAControlPlaneItCannotInspect(t *testing.T) {
 			assert.Len(t, result.FailedChanges, 1)
 		})
 	}
+}
+
+func TestWaitForAPIServerRollRefusesASupersededContainer(t *testing.T) {
+	t.Parallel()
+
+	synctest.Test(t, func(t *testing.T) {
+		oldStart, renderedAt, newStart := rollTimes()
+		first := rollStep{state: apiServerState{
+			renderedVersion: "2", renderedAt: renderedAt, startedAt: newStart, ready: true,
+		}}
+		// Rendered later in the second the container started in.
+		second := rollStep{state: apiServerState{
+			renderedVersion: "3", renderedAt: newStart.Add(time.Millisecond),
+			startedAt: newStart, ready: true,
+		}}
+
+		err := rollProvisioner(&rollNode{steps: []rollStep{first, second}}).
+			waitForAPIServerRoll(t.Context(), "10.0.0.2", apiServerState{
+				renderedVersion: "1", renderedAt: oldStart, startedAt: oldStart, ready: true,
+			}, nil)
+		require.ErrorIs(t, err, errAPIServerRolling)
+	})
+}
+
+func TestWaitForAPIServerRollRestartsTheWindowWhenTheLastReadFails(t *testing.T) {
+	t.Parallel()
+
+	synctest.Test(t, func(t *testing.T) {
+		oldStart, renderedAt, newStart := rollTimes()
+		running := rollStep{state: apiServerState{
+			renderedVersion: "2", renderedAt: renderedAt, startedAt: newStart, ready: true,
+		}}
+		reads := int(apiServerStableWindow/apiServerRollInterval) + 1
+		steps := make([]rollStep, 0, reads+2)
+
+		for range reads {
+			steps = append(steps, running)
+		}
+
+		started := time.Now()
+		err := rollProvisioner(
+			&rollNode{steps: append(steps, rollStep{err: errRollRead}, running)},
+		).
+			waitForAPIServerRoll(t.Context(), "10.0.0.2", apiServerState{
+				renderedVersion: "1", renderedAt: oldStart, startedAt: oldStart, ready: true,
+			}, nil)
+		require.NoError(t, err)
+		assert.Equal(t, 2*apiServerStableWindow+apiServerRollInterval, time.Since(started))
+	})
+}
+
+func TestRunsRenderedNeedsADefinition(t *testing.T) {
+	t.Parallel()
+
+	_, _, newStart := rollTimes()
+	assert.False(t, apiServerState{startedAt: newStart, ready: true}.runsRendered())
+}
+
+func TestApplyNodesInOrderStartsWithUnsettledControlPlanes(t *testing.T) {
+	t.Parallel()
+
+	_, renderedAt, newStart := rollTimes()
+	settled := apiServerState{
+		renderedVersion: "2", renderedAt: renderedAt, startedAt: newStart, ready: true,
+	}
+	nodes := []nodeWithRole{
+		{IP: "good-1", Role: RoleControlPlane},
+		{IP: "worker", Role: RoleWorker},
+		{IP: "silent", Role: RoleControlPlane},
+		{IP: "down", Role: RoleControlPlane},
+		{IP: "good-2", Role: RoleControlPlane},
+		{IP: "unreadable", Role: RoleControlPlane},
+	}
+
+	order := func(reachable bool) []string {
+		prov := rollProvisioner(&rollNode{})
+		prov.apiServerStateReader = func(_ context.Context, ip string) (apiServerState, error) {
+			switch ip {
+			case "down":
+				return apiServerState{}, nil
+			case "unreadable":
+				return apiServerState{}, errRollRead
+			default:
+				return settled, nil
+			}
+		}
+		prov.nodeConfigFetcher = func(context.Context, string) (talosconfig.Provider, error) {
+			return rollConfig(t, false), nil
+		}
+		prov.apiServerProbe = func(
+			_ context.Context, nodeIP string,
+		) (func(context.Context, string) error, error) {
+			return func(context.Context, string) error {
+				if !reachable || nodeIP == "silent" {
+					return errRollRead
+				}
+
+				return nil
+			}, nil
+		}
+
+		var ips []string
+
+		require.NoError(
+			t,
+			prov.applyNodesInOrder(t.Context(), nodes, func(node nodeWithRole) error {
+				ips = append(ips, node.IP)
+
+				return nil
+			}),
+		)
+
+		return ips
+	}
+
+	assert.Equal(t,
+		[]string{"down", "unreadable", "silent", "good-1", "worker", "good-2"}, order(true))
+	assert.Equal(t,
+		[]string{"down", "unreadable", "good-1", "silent", "good-2", "worker"}, order(false))
 }

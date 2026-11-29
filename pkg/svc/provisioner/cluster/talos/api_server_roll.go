@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"slices"
 	"strconv"
 	"time"
 
@@ -67,7 +68,8 @@ type apiServerState struct {
 // runsRendered reports whether the running container is ready and was started for
 // the rendered definition. Container start times carry whole seconds only.
 func (s apiServerState) runsRendered() bool {
-	return s.ready && !s.startedAt.Before(s.renderedAt.Truncate(time.Second))
+	return s.renderedVersion != "" && s.ready &&
+		!s.startedAt.Before(s.renderedAt.Truncate(time.Second))
 }
 
 // startAmbiguous reports whether the container started in the second its definition
@@ -135,7 +137,7 @@ func (p *Provisioner) applyAndSettleAPIServer(
 	}
 
 	if diff == "" {
-		return p.applyUnchangedControlPlane(ctx, node, before, serves, apply)
+		return p.applyUnchangedControlPlane(ctx, node, serves, apply)
 	}
 
 	// Any error stops the roll. Talos stores a config before it answers, so an error
@@ -159,7 +161,6 @@ func (p *Provisioner) applyAndSettleAPIServer(
 func (p *Provisioner) applyUnchangedControlPlane(
 	ctx context.Context,
 	node nodeWithRole,
-	state apiServerState,
 	serves func(ctx context.Context) error,
 	apply func() error,
 ) error {
@@ -168,7 +169,9 @@ func (p *Provisioner) applyUnchangedControlPlane(
 		return stopAPIServerRoll(node, "apply config", err)
 	}
 
-	if !state.startAmbiguous() && p.checkAPIServerRuns(ctx, state, serves) == nil {
+	// Read after the apply: the server may have gone down since it was first looked at.
+	state, err := p.readAPIServerState(ctx, node.IP)
+	if err == nil && !state.startAmbiguous() && p.checkAPIServerRuns(ctx, state, serves) == nil {
 		return nil
 	}
 
@@ -341,8 +344,9 @@ func (p *Provisioner) readAPIServerState(
 // waitForAPIServerRoll waits until Talos has rendered a kube-apiserver definition
 // other than before's, the kubelet runs it, and the same container stayed ready and
 // serving for the stable window. The window covers a second render: the files
-// kube-apiserver reads are rendered separately from its arguments. It returns after
-// the render window when nothing was rendered.
+// kube-apiserver reads are rendered separately from its arguments. When
+// nothing is rendered it returns after the render window, unless kube-apiserver does
+// not run or serve: the next one must not go down beside it.
 func (p *Provisioner) waitForAPIServerRoll(
 	ctx context.Context,
 	nodeIP string,
@@ -352,17 +356,24 @@ func (p *Provisioner) waitForAPIServerRoll(
 	ctx, cancel := context.WithTimeout(ctx, p.apiServerRoll.timeout)
 	defer cancel()
 
-	watch := apiServerWatch{roll: p.apiServerRoll, before: before, started: time.Now()}
+	watch := apiServerWatch{
+		roll: p.apiServerRoll, before: before, last: before, started: time.Now(),
+	}
 	lastErr := errAPIServerRolling
 
 	for {
 		state, err := p.readAPIServerState(ctx, nodeIP)
-		if err == nil && watch.sawRender(state) {
+		if err == nil {
+			watch.observe(state)
 			err = errors.Join(watch.checkReplaced(state), p.checkAPIServerRuns(ctx, state, serves))
 		}
 
-		if watch.done(state, err) && p.stillReports(ctx, nodeIP, state) {
-			return nil
+		if watch.done(state, err) {
+			if p.stillReports(ctx, nodeIP, state) {
+				return nil
+			}
+
+			watch.restart()
 		}
 
 		// A read cut short by the deadline says nothing about the server.
@@ -398,34 +409,46 @@ func (p *Provisioner) stillReports(
 type apiServerWatch struct {
 	roll         apiServerRoll
 	before       apiServerState
+	last         apiServerState
+	superseded   time.Time
 	started      time.Time
 	rendered     bool
 	settled      apiServerState
 	settledSince time.Time
 }
 
-// sawRender reports whether a new definition has been rendered since the change.
-func (w *apiServerWatch) sawRender(state apiServerState) bool {
+// observe records whether a definition other than before's is rendered, and which
+// container ran when the rendered definition was replaced by the current one.
+func (w *apiServerWatch) observe(state apiServerState) {
 	w.rendered = !state.sameRender(w.before)
 
-	return w.rendered
+	if !state.sameRender(w.last) && !w.last.startedAt.IsZero() {
+		w.superseded = w.last.startedAt
+	}
+
+	w.last = state
 }
 
-// checkReplaced reports a container that already ran before the change. Its start
-// time can pass for a later one when the definition is rendered in the same second.
+// checkReplaced reports a container that already ran under an earlier definition. Its
+// start time can pass for a later one when both fall in the same second.
 func (w *apiServerWatch) checkReplaced(state apiServerState) error {
-	if state.startedAt.Equal(w.before.startedAt) {
+	if !w.superseded.IsZero() && state.startedAt.Equal(w.superseded) {
 		return errAPIServerRolling
 	}
 
 	return nil
 }
 
+// restart begins the stable window again.
+func (w *apiServerWatch) restart() {
+	w.settledSince = time.Time{}
+}
+
 // done takes one observation, whose error says why kube-apiserver does not yet run
 // its definition, and reports whether the wait is over.
 func (w *apiServerWatch) done(state apiServerState, err error) bool {
 	if err != nil {
-		w.settledSince = time.Time{}
+		w.restart()
 
 		return false
 	}
@@ -463,6 +486,9 @@ func (p *Provisioner) checkAPIServerRuns(
 // status of the container running it, through the node's own Talos API. A pod or
 // container that does not exist is an empty part of the state, never an error: an
 // update must still be able to repair a kube-apiserver that does not run.
+//
+// The container is read before the definition, so a definition rendered between the two
+// reads is seen beside the old container and never hidden by it.
 func (p *Provisioner) fetchAPIServerState(
 	ctx context.Context,
 	nodeIP string,
@@ -475,19 +501,6 @@ func (p *Provisioner) fetchAPIServerState(
 	}
 
 	defer client.Close() //nolint:errcheck
-
-	pod, err := safe.StateGet[*talosresk8s.StaticPod](
-		ctx, client.COSI,
-		talosresk8s.NewStaticPod(talosresk8s.NamespaceName, talosresk8s.APIServerID).Metadata(),
-	)
-	if err != nil && !cosistate.IsNotFoundError(err) {
-		return state, fmt.Errorf("read rendered kube-apiserver pod: %w", err)
-	}
-
-	if err == nil {
-		state.renderedVersion = pod.Metadata().Version().String()
-		state.renderedAt = pod.Metadata().Updated()
-	}
 
 	statuses, err := safe.StateListAll[*talosresk8s.StaticPodStatus](ctx, client.COSI)
 	if err != nil {
@@ -506,6 +519,19 @@ func (p *Provisioner) fetchAPIServerState(
 
 			break
 		}
+	}
+
+	pod, err := safe.StateGet[*talosresk8s.StaticPod](
+		ctx, client.COSI,
+		talosresk8s.NewStaticPod(talosresk8s.NamespaceName, talosresk8s.APIServerID).Metadata(),
+	)
+	if err != nil && !cosistate.IsNotFoundError(err) {
+		return state, fmt.Errorf("read rendered kube-apiserver pod: %w", err)
+	}
+
+	if err == nil {
+		state.renderedVersion = pod.Metadata().Version().String()
+		state.renderedAt = pod.Metadata().Updated()
 	}
 
 	return state, nil
@@ -540,10 +566,15 @@ func apiServerContainer(podStatus map[string]any) (time.Time, bool, bool, error)
 	return time.Time{}, false, false, nil
 }
 
-// applyNodesInOrder applies to one node after the other and stops at the first
-// error, so no node after a control plane that did not settle is touched.
-func applyNodesInOrder(nodes []nodeWithRole, apply func(node nodeWithRole) error) error {
-	for _, node := range nodes {
+// applyNodesInOrder applies to one node after the other, unsettled control planes
+// first, and stops at the first error, so no node after a control plane that did not
+// settle is touched.
+func (p *Provisioner) applyNodesInOrder(
+	ctx context.Context,
+	nodes []nodeWithRole,
+	apply func(node nodeWithRole) error,
+) error {
+	for _, node := range p.unsettledFirst(ctx, nodes) {
 		err := apply(node)
 		if err != nil {
 			return err
@@ -551,4 +582,51 @@ func applyNodesInOrder(nodes []nodeWithRole, apply func(node nodeWithRole) error
 	}
 
 	return nil
+}
+
+// Ranks order the control planes of a roll.
+const (
+	rankNotRunning = iota
+	rankNotServing
+	rankSettled
+)
+
+// unsettledFirst moves control planes whose kube-apiserver does not run or does not
+// serve to the front. An earlier roll may have stopped at one of them, and changing
+// another first would take two down. Nodes of one rank keep their order.
+func (p *Provisioner) unsettledFirst(ctx context.Context, nodes []nodeWithRole) []nodeWithRole {
+	ranked := make([][]nodeWithRole, rankSettled+1)
+
+	for _, node := range nodes {
+		rank := rankSettled
+		if node.Role == RoleControlPlane {
+			rank = p.controlPlaneRank(ctx, node.IP)
+		}
+
+		ranked[rank] = append(ranked[rank], node)
+	}
+
+	return slices.Concat(ranked...)
+}
+
+// controlPlaneRank tells a kube-apiserver that does not run apart from one that does
+// not serve, so the first is still found by a machine that cannot reach the Kubernetes
+// API of any node.
+func (p *Provisioner) controlPlaneRank(ctx context.Context, nodeIP string) int {
+	state, err := p.readAPIServerStateWithRetry(ctx, nodeIP)
+	if err != nil || !state.runsRendered() {
+		return rankNotRunning
+	}
+
+	running, err := p.nodeConfigFetcher(ctx, nodeIP)
+	if err != nil {
+		return rankNotRunning
+	}
+
+	serves, err := p.servingCheck(ctx, nodeIP, running, running)
+	if err != nil || serves == nil || serves(ctx) != nil {
+		return rankNotServing
+	}
+
+	return rankSettled
 }
