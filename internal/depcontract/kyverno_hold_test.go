@@ -288,6 +288,5 @@ func kyvernoDependabot(ignore string) string {
 	return `version: 2
 updates:
   - package-ecosystem: docker
-    registries: [ghcr]
     directory: /pkg/svc/installer/kyverno` + ignore + "\n"
 }
