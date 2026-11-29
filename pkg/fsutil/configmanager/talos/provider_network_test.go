@@ -200,3 +200,85 @@ func TestConfigs_WithProviderNetworksKeepsHetznerAddressFamilies(t *testing.T) {
 		}
 	}
 }
+
+func flannelPatch(contract *talosconfig.VersionContract, arg string) talos.Patch {
+	content := "cluster:\n  network:\n    cni:\n      name: flannel\n      flannel:\n" +
+		"        extraArgs: ['" + arg + "']\n"
+	if contract.MultidocKubernetesConfigSupported() {
+		content = "apiVersion: v1alpha1\nkind: KubeFlannelCNIConfig\nextraArgs: ['" + arg + "']\n"
+	}
+
+	return talos.Patch{
+		Path: "flannel", Scope: talos.PatchScopeControlPlane, Content: []byte(content),
+	}
+}
+
+// Flannel takes the default route's interface, which on Hetzner is the public
+// one, where the firewalls drop its tunnel (ksail#8554).
+func TestConfigs_WithProviderNetworksSelectsHetznerFlannelInterface(t *testing.T) {
+	t.Parallel()
+
+	for _, contract := range providerNetworkContracts() {
+		for configured, want := range map[string]string{
+			"":              "--iface-can-reach=10.0.0.1",
+			"172.20.9.0/16": "--iface-can-reach=172.20.0.1",
+		} {
+			t.Run(contract.String()+"/"+want, func(t *testing.T) {
+				t.Parallel()
+
+				cluster := providerCluster(v1alpha1.ProviderHetzner, configured)
+				original := providerNetworkConfigs(t, contract)
+				updated, err := original.WithProviderNetworks(cluster)
+				require.NoError(t, err)
+
+				flannel := updated.ControlPlane().K8sFlannelCNIConfig()
+				assert.Equal(t, []string{want}, flannel.ExtraArgs())
+
+				before := original.ControlPlane().K8sFlannelCNIConfig()
+				assert.Equal(t, before.BackendType(), flannel.BackendType())
+				assert.Equal(t, before.BackendPort(), flannel.BackendPort())
+
+				again, err := updated.WithProviderNetworks(cluster)
+				require.NoError(t, err)
+				assert.Same(t, updated, again)
+			})
+		}
+	}
+}
+
+func TestConfigs_WithProviderNetworksKeepsPatchedFlannelInterface(t *testing.T) {
+	t.Parallel()
+
+	for _, contract := range providerNetworkContracts() {
+		for _, arg := range []string{"--iface=eth9", "-public-ip=10.0.1.9"} {
+			updated, err := providerNetworkConfigs(t, contract, flannelPatch(contract, arg)).
+				WithProviderNetworks(providerCluster(v1alpha1.ProviderHetzner, ""))
+			require.NoError(t, err)
+			assert.Equal(
+				t, []string{arg}, updated.ControlPlane().K8sFlannelCNIConfig().ExtraArgs(),
+			)
+		}
+
+		updated, err := providerNetworkConfigs(t, contract, flannelPatch(contract, "--v=2")).
+			WithProviderNetworks(providerCluster(v1alpha1.ProviderHetzner, ""))
+		require.NoError(t, err)
+		assert.Equal(
+			t, []string{"--v=2", "--iface-can-reach=10.0.0.1"},
+			updated.ControlPlane().K8sFlannelCNIConfig().ExtraArgs(),
+		)
+	}
+}
+
+func TestConfigs_WithProviderNetworksKeepsDisabledFlannel(t *testing.T) {
+	t.Parallel()
+
+	for _, contract := range providerNetworkContracts() {
+		updated, err := providerNetworkConfigs(t, contract, talos.Patch{
+			Path:    "cni",
+			Scope:   talos.PatchScopeCluster,
+			Content: []byte("cluster:\n  network:\n    cni:\n      name: none\n"),
+		}).WithProviderNetworks(providerCluster(v1alpha1.ProviderHetzner, ""))
+		require.NoError(t, err)
+		assert.Nil(t, updated.ControlPlane().K8sFlannelCNIConfig())
+	}
+}
