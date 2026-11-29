@@ -170,7 +170,10 @@ func (c *Installer) helmInstallOrUpgradeCilium(ctx context.Context) error {
 // helm.InstallOrUpgradeChart helper (add repo, then InstallChartWithRetry under
 // a context extended by helm.ContextTimeoutBuffer for Helm's kstatus wait).
 func (c *Installer) installCiliumChart(ctx context.Context, client helm.Interface) error {
-	spec := c.chartSpec()
+	spec, err := c.releaseSpec(ctx, client)
+	if err != nil {
+		return err
+	}
 
 	addErr := client.AddRepository(ctx, &helm.RepositoryEntry{
 		Name: "cilium",
@@ -196,14 +199,15 @@ func (c *Installer) getCiliumValues() map[string]string {
 	case v1alpha1.DistributionTalos:
 		// Talos-specific settings from https://docs.siderolabs.com/kubernetes-guides/cni/deploying-cilium
 		maps.Copy(values, talosCiliumValues())
+	case v1alpha1.DistributionVCluster:
+		maps.Copy(values, vclusterCiliumValues())
 	case v1alpha1.DistributionVanilla,
 		v1alpha1.DistributionK3s,
-		v1alpha1.DistributionVCluster,
 		v1alpha1.DistributionKWOK,
 		v1alpha1.DistributionEKS,
 		v1alpha1.DistributionGKE,
 		v1alpha1.DistributionAKS:
-		// Vanilla, K3s, VCluster, KWOK, EKS, GKE, and AKS use default values.
+		// Vanilla, K3s, KWOK, EKS, GKE, and AKS use default values.
 	}
 
 	// Add provider-specific values.
