@@ -16,6 +16,7 @@ import (
 	"fmt"
 	"io"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 
@@ -163,7 +164,7 @@ func (reg *schemaRegistry) expandDocument(doc []byte) []byte {
 
 // expandMapDocument expands variable references in a YAML document with a map root.
 func (reg *schemaRegistry) expandMapDocument(obj map[string]any, doc []byte) []byte {
-	if substitutionDisabled(obj) {
+	if _, isList := listItems(obj); !isList && substitutionDisabled(obj) {
 		return doc
 	}
 
@@ -177,7 +178,7 @@ func (reg *schemaRegistry) expandMapDocument(obj map[string]any, doc []byte) []b
 		}
 	}
 
-	walkAndExpand(obj, "", schema)
+	expandObject(obj, schema)
 
 	out, err := yaml.Marshal(obj)
 	if err != nil {
@@ -187,17 +188,45 @@ func (reg *schemaRegistry) expandMapDocument(obj map[string]any, doc []byte) []b
 	return out
 }
 
-// substitutionDisabled reports whether obj opts out of Flux substitution, by the
-// label or annotation kustomize-controller reads before it substitutes a resource.
-func substitutionDisabled(obj map[string]any) bool {
-	// Kustomize splits a list into its items before Flux reads each one's own
-	// metadata, so a list never opts its items out.
-	if _, isList := obj["items"].([]any); isList {
-		if kind, _ := obj["kind"].(string); strings.HasSuffix(kind, "List") {
-			return false
+// expandObject expands obj in place. In a list, an item that opts out keeps its
+// references: kustomize splits a list into its items before Flux reads each
+// one's own metadata, so an opt-out on the list itself reaches none of them.
+func expandObject(obj map[string]any, schema map[string]any) {
+	items, isList := listItems(obj)
+	if !isList {
+		walkAndExpand(obj, "", schema)
+
+		return
+	}
+
+	original := slices.Clone(items)
+
+	for idx, item := range items {
+		if object, isMap := item.(map[string]any); isMap && substitutionDisabled(object) {
+			items[idx] = nil
 		}
 	}
 
+	walkAndExpand(obj, "", schema)
+
+	for idx := range items {
+		if items[idx] == nil {
+			items[idx] = original[idx]
+		}
+	}
+}
+
+// listItems returns obj's items when it is a list kustomize splits.
+func listItems(obj map[string]any) ([]any, bool) {
+	kind, _ := obj["kind"].(string)
+	items, isSequence := obj["items"].([]any)
+
+	return items, isSequence && strings.HasSuffix(kind, "List")
+}
+
+// substitutionDisabled reports whether obj opts out of Flux substitution, by the
+// label or annotation kustomize-controller reads before it substitutes a resource.
+func substitutionDisabled(obj map[string]any) bool {
 	metadata, _ := obj["metadata"].(map[string]any)
 
 	for _, field := range []string{"labels", "annotations"} {

@@ -254,8 +254,8 @@ func TestExpandFluxSubstitutions_OptOut(t *testing.T) {
 }
 
 // Kustomize splits a list before Flux reads each item's own metadata, so an
-// opt-out on the list itself does not reach its items.
-func TestExpandFluxSubstitutions_ListDoesNotOptOutItsItems(t *testing.T) {
+// opt-out on the list itself does not reach its items, and one on an item does.
+func TestExpandFluxSubstitutions_ListItemsOptOutThemselves(t *testing.T) {
 	t.Parallel()
 
 	input := `apiVersion: v1
@@ -268,8 +268,17 @@ items:
     kind: ConfigMap
     data:
       key: ${MY_VAR:-fallback}
+  - null
+  - apiVersion: v1
+    kind: ConfigMap
+    metadata:
+      labels:
+        kustomize.toolkit.fluxcd.io/substitute: disabled
+    data:
+      key: ${KEPT:-no}
 `
 
 	got := string(fluxsubst.ExpandFluxSubstitutions([]byte(input)))
 	assert.Contains(t, got, "key: fallback")
+	assert.Contains(t, got, "key: ${KEPT:-no}")
 }
