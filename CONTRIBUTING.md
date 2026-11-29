@@ -355,7 +355,7 @@ When it runs, it is part of `CI - Required Checks`, so a failure blocks the pull
 
 The matrix runs each of the five distributions against several configuration variants (default, a full component stack, an alternative stack, and Flux and ArgoCD with a registry). Projects are always created with `ksail project init` first; the path without a `ksail.yaml` is covered by unit tests instead. The exact matrix is in the job definition.
 
-The cloud workflows (Hetzner, Omni, EKS) are separate because they cost money, need credentials and depend on infrastructure outside the repository. They never run on a pull request and are not required checks.
+The cloud workflows (Hetzner, EKS) are separate because they cost money, need credentials and depend on infrastructure outside the repository. They never run on a pull request and are not required checks.
 
 **Manual trigger:**
 
