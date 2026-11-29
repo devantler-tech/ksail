@@ -3055,7 +3055,7 @@ jobs:
       ]
     if: ${{ always() }}
     steps:
-      - uses: devantler-tech/.github/actions/aggregate-job-checks@0e02148c251bcd65cfddc1cc7bec49ccce2eea42 # v22.7.0
+      - uses: devantler-tech/.github/actions/aggregate-job-checks@a9443f707636bccbf74b3bebf033a1c7d1d7d189 # v23.2.0
         with:
           check-workflow-startup: ${{ contains(fromJSON('["pull_request","push","merge_group"]'), github.event_name) }}
           job-results: >-
