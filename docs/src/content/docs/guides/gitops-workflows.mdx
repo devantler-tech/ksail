@@ -149,9 +149,12 @@ checked and as whom:
   `kustomize-controller` service account in `flux-system`. Rules that treat the platform and a tenant
   differently therefore give the cluster's answer.
 - A folder that another folder includes (a shared base) reaches admission only through the folders
-  that include it. Its own output still gets the build, schema and `--rules` checks.
+  that include it, unless a Flux Kustomization also applies it: then it is also admitted as that
+  Kustomization composes it. Its own output still gets the build, schema and `--rules` checks.
 
-Bindings that cannot be trusted fail with a named error instead of being guessed:
+Bindings that cannot be trusted fail with a named error instead of being guessed. The error is reported
+with `--kyverno-policies`, because it decides admission; without it, every folder keeps its ordinary
+checks:
 
 | Error | Cause |
 | --- | --- |

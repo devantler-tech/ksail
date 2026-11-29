@@ -42,7 +42,7 @@ func (v *kustomizationValidator) run(
 		v.dirPath, v.sourceRoots, v.kustomizations, v.renderedOutputs(), v.composer(ctx),
 	)
 	v.plan = plan
-	v.composedOnly = v.findComposedOnly(bindingErr)
+	v.composedOnly = v.findComposedOnly(ctx, bindingErr)
 
 	// A folder that does not build fails the run, and the others are still checked,
 	// so every verdict is reported at once.

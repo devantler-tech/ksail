@@ -1,6 +1,7 @@
 package workload
 
 import (
+	"context"
 	"path/filepath"
 	"reflect"
 	"slices"
@@ -16,6 +17,7 @@ const fluxInstanceKind = "FluxInstance"
 // fluxApplication is one document in the tree that may apply a folder of it.
 type fluxApplication struct {
 	path        string
+	targets     []string
 	composition map[string]any
 	suspended   bool
 }
@@ -31,11 +33,14 @@ func (v *kustomizationValidator) judgedComposed(dir string) bool {
 // applied, so only their composed output is judged. Leaving out a check is safe
 // only when every way the tree applies the folder is known, so nothing here tries
 // to tell which documents the cluster receives: every Flux Kustomization in any
-// file and in any folder's output counts, and one that
+// file in any folder's output and in any composed output counts, and one that
 // reaches the folder and would not compose it as its binding does keeps the
 // folder's own checks. Any planning diagnostic (a binding that is ambiguous,
 // cannot be reproduced or cannot be read) keeps every folder's.
-func (v *kustomizationValidator) findComposedOnly(bindingErr error) map[string]struct{} {
+func (v *kustomizationValidator) findComposedOnly(
+	ctx context.Context,
+	bindingErr error,
+) map[string]struct{} {
 	folders := map[string]struct{}{}
 
 	if bindingErr != nil {
@@ -52,7 +57,7 @@ func (v *kustomizationValidator) findComposedOnly(bindingErr error) map[string]s
 		return folders
 	}
 
-	applications, err := v.fluxApplications()
+	applications, err := v.fluxApplications(ctx)
 	if err != nil {
 		return map[string]struct{}{}
 	}
@@ -75,9 +80,11 @@ func (v *kustomizationValidator) findComposedOnly(bindingErr error) map[string]s
 }
 
 // fluxApplications collects every document that may apply a folder of the tree,
-// from its files and from what its folders render. What a bound folder
-// composes is already compared by planning, and any other is opaque.
-func (v *kustomizationValidator) fluxApplications() ([]fluxApplication, error) {
+// from its files, from what its folders render and from what Flux composes. What a
+// parent that planning does not know would compose is not here: it is opaque.
+func (v *kustomizationValidator) fluxApplications(
+	ctx context.Context,
+) ([]fluxApplication, error) {
 	var applications []fluxApplication
 
 	files, err := findYAMLFiles(v.dirPath)
@@ -96,6 +103,23 @@ func (v *kustomizationValidator) fluxApplications() ([]fluxApplication, error) {
 
 	for _, manifests := range v.built {
 		applications = appendApplications(applications, manifests.data)
+	}
+
+	for dir, binding := range v.plan.bindings {
+		if !binding.composed() {
+			continue
+		}
+
+		data, _, err := binding.render(dir, v.composer(ctx))
+		if err != nil {
+			return nil, err
+		}
+
+		applications = appendApplications(applications, data)
+	}
+
+	for index := range applications {
+		applications[index].targets = v.targets(applications[index].path)
 	}
 
 	return applications, nil
@@ -179,7 +203,7 @@ func (v *kustomizationValidator) appliedOtherwise(dir string, application fluxAp
 		return true
 	}
 
-	for _, target := range v.targets(application) {
+	for _, target := range application.targets {
 		switch {
 		case target == dir:
 			if !same {
@@ -205,13 +229,13 @@ func within(dir, path string) bool {
 	return err == nil && filepath.IsLocal(rel)
 }
 
-// targets are the folders application's path names under each source root.
-func (v *kustomizationValidator) targets(application fluxApplication) []string {
+// targets are the folders path names under each source root.
+func (v *kustomizationValidator) targets(path string) []string {
 	roots := []string{v.sourceRoots.git, v.sourceRoots.artifact}
 	targets := make([]string, 0, len(roots))
 
 	for _, root := range roots {
-		target := filepath.Join(root, filepath.FromSlash(application.path))
+		target := filepath.Join(root, filepath.FromSlash(path))
 
 		canonical, err := fsutil.EvalCanonicalPath(target)
 		if err == nil {
@@ -232,7 +256,7 @@ func (v *kustomizationValidator) opaque(application fluxApplication) bool {
 		func(field string) bool { return application.composition[field] != nil },
 	)
 
-	return rewrites && !slices.ContainsFunc(v.targets(application), func(dir string) bool {
+	return rewrites && !slices.ContainsFunc(application.targets, func(dir string) bool {
 		binding, bound := v.plan.bindings[dir]
 
 		return bound && reflect.DeepEqual(binding.composition, application.composition)

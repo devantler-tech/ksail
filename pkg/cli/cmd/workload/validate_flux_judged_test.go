@@ -277,8 +277,9 @@ func embeddedCases() map[string]uncertainCase {
 		"an unrendered parent changes the path": {
 			files: patchingParent("clusters/other", "other", "replace", "path", "value: ./apps"),
 		},
-		"a parent does not compose":  {files: brokenParent()},
-		"a base patches in the path": {files: rerouted()},
+		"a rendered parent patches a FluxInstance": {files: patchedInstance()},
+		"a parent does not compose":                {files: brokenParent()},
+		"a base patches in the path":               {files: rerouted()},
 		"a listed and patched one is applied as is": {
 			files: patchedFrom("clusters/other/apps.yaml", "../other/apps.yaml"),
 		},
@@ -494,5 +495,19 @@ func TestValidateFluxTrailingBlockPatchIsTheSame(t *testing.T) {
 				require.NoError(t, err)
 			})
 		}
+	}
+}
+
+// patchedInstance has a rendered parent point a FluxInstance at apps, which only
+// the parent's composed output shows.
+func patchedInstance() map[string]string {
+	return map[string]string{
+		"clusters/prod/kustomization.yaml": kustomizationOf("apps.yaml", "parent.yaml"),
+		"clusters/prod/parent.yaml": fluxKustomization("parent", "flux-system", "./parent",
+			"  patches:\n    - target:\n        kind: FluxInstance\n      patch: |-\n"+
+				"        - op: replace\n          path: /spec/sync/path\n          value: ./apps\n"),
+		"parent/kustomization.yaml": kustomizationOf("instance.yaml"),
+		"parent/instance.yaml": "apiVersion: fluxcd.controlplane.io/v1\nkind: FluxInstance\n" +
+			"metadata:\n  name: flux\nspec:\n  sync:\n    path: ./elsewhere\n",
 	}
 }
