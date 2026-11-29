@@ -12,6 +12,4 @@ permissions:
 
 jobs:
   todos:
-    uses: devantler-tech/.github/.github/workflows/scan-for-todo-comments.yaml@0e02148c251bcd65cfddc1cc7bec49ccce2eea42 # v22.7.0
-    secrets:
-      APP_PRIVATE_KEY: ${{ secrets.APP_PRIVATE_KEY }}
+    uses: devantler-tech/.github/.github/workflows/scan-for-todo-comments.yaml@832e6d37bfd0c0b39c855496efc128d2fdc2be2c # v22.9.0

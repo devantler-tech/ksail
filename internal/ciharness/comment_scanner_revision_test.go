@@ -54,10 +54,12 @@ func TestCommentScannerRevisionRejectsInvalidCallerBeforePublishing(t *testing.T
 		"mutable tag": strings.ReplaceAll(caller, "498fb4b11f129928d3af9a90e9c5a46f1c4dbd77", "v7.0.0"),
 		"wrong owner": strings.ReplaceAll(caller, "devantler-tech/.github/", "other/.github/"),
 		"wrong path":  strings.ReplaceAll(caller, "scan-for-todo-comments.yaml@", "other.yaml@"),
-		"retired vendor input": strings.Replace(caller, "    secrets:",
-			"    with:\n      exclude-vendored: true\n    secrets:", 1),
-		"custom filter override": strings.Replace(caller, "    secrets:", "    with:\n      ignore: '^$'\n    secrets:", 1),
-		"extra job":              caller + "\n  extra:\n    runs-on: ubuntu-latest\n",
+		"retired vendor input": strings.Replace(caller, "    uses: ",
+			"    with:\n      exclude-vendored: true\n    uses: ", 1),
+		"custom filter override": strings.Replace(caller, "    uses: ", "    with:\n      ignore: '^$'\n    uses: ", 1),
+		"forwarded App key": strings.Replace(caller, "    uses: ",
+			"    secrets:\n      APP_PRIVATE_KEY: ${{ secrets.APP_PRIVATE_KEY }}\n    uses: ", 1),
+		"extra job": caller + "\n  extra:\n    runs-on: ubuntu-latest\n",
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
