@@ -10,6 +10,7 @@ import (
 
 	"github.com/cosi-project/runtime/pkg/state"
 	"github.com/devantler-tech/ksail/v7/pkg/apis/cluster/v1alpha1"
+	dockerpkg "github.com/devantler-tech/ksail/v7/pkg/client/docker"
 	talosconfigmanager "github.com/devantler-tech/ksail/v7/pkg/fsutil/configmanager/talos"
 	"github.com/devantler-tech/ksail/v7/pkg/k8s"
 	"github.com/devantler-tech/ksail/v7/pkg/svc/provider/hetzner"
@@ -1484,4 +1485,24 @@ func (p *Provisioner) HetznerCreateNodeConfigsForTest(
 	}
 
 	return controlPlane, worker, nil
+}
+
+// CopyNodeLogForTest exposes copyNodeLog for unit testing.
+func CopyNodeLogForTest(writer io.Writer, reader io.Reader) error {
+	return copyNodeLog(writer, reader)
+}
+
+// DumpNodeServicesForTest exposes dumpNodeServices for unit testing.
+func DumpNodeServicesForTest(ctx context.Context, writer io.Writer, services nodeServices) {
+	dumpNodeServices(ctx, writer, services)
+}
+
+// DumpContainerLogsForTest exposes dumpContainerLogs for unit testing.
+func DumpContainerLogsForTest(
+	ctx context.Context,
+	dindClient dockerpkg.Client,
+	writer io.Writer,
+	cnt container.Summary,
+) error {
+	return dumpContainerLogs(ctx, dindClient, writer, cnt)
 }
