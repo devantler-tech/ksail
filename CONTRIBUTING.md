@@ -339,7 +339,6 @@ System tests exercise full cluster lifecycle scenarios on real clusters. They ar
 |----------------------------------|---------------------------------------------------------------|-----------------------------------------------------------------------------------------------------|
 | `ci.yaml` (`system-test-docker`) | Vanilla, K3s, Talos, VCluster and KWOK on the Docker provider | On pull requests (see below) and on manual dispatch                                                 |
 | `system-test-hetzner.yaml`       | Talos in full; K3s and Vanilla as a smoke check, on Hetzner   | Weekly (Sunday 03:00 UTC) and on manual dispatch                                                    |
-| `system-test-omni.yaml`          | Talos on Sidero Omni                                          | Manual dispatch only (the schedule is paused)                                                       |
 | `system-test-eks.yaml`           | EKS on AWS                                                    | Manual dispatch only                                                                                |
 | `system-test-k3k-calico.yaml`    | The nested Kubernetes provider with Calico                    | Weekly (Monday 02:30 UTC), on manual dispatch, and on pull requests that change the workflow itself |
 
@@ -406,14 +405,7 @@ To test the Omni provider locally, you need:
 
 **Note:** Omni requires a [Sidero Omni](https://www.siderolabs.com/omni/) account and does not run locally. Omni manages the Talos machine lifecycle; `StartNodes` and `StopNodes` are no-ops in the Omni provider.
 
-**CI integration:** Omni system tests have their own workflow, `.github/workflows/system-test-omni.yaml`. It runs on manual dispatch only: its weekly schedule is paused until a machine is registered in the Omni instance. It runs the same system-test action against a live Omni endpoint and is not a required check, so it does not block a pull request. It needs:
-
-- **`secrets.OMNI_SERVICE_ACCOUNT_KEY`** – Repository secret containing the Omni service account key.
-- **`vars.OMNI_ENDPOINT`** – Repository variable containing the Omni instance URL.
-
-The workflow also sets **`KSAIL_SPEC_CLUSTER_OMNI_MACHINECLASS`** to `ksail` via `env`; this specifies the Omni machine class used for test nodes.
-
-**Note:** The Omni workflow ends with a safety-net `cleanup` job that always runs and deletes the known system-test clusters remaining in Omni. It uses the action at `.github/actions/cleanup-omni/action.yaml` and is not intended for local execution.
+**CI integration:** Omni has no system test in CI. Its workflow was retired because no machine is registered in an Omni instance and its credentials no longer exist. To bring it back, register a machine, declare the credentials in `devantler-tech/.github` (`.github/actions-secrets.yaml`) and restore `system-test-omni.yaml` from the git history.
 
 #### Scheduled Workflows
 

@@ -39,7 +39,6 @@ func TestGoModuleRestoreConsumerBindings(t *testing.T) {
 		"copilot-setup-steps.yml":       {"copilot-setup-steps"},
 		"system-test-eks.yaml":          {"build-artifact"},
 		"system-test-hetzner.yaml":      {"build-artifact", "warm-helm-cache"},
-		"system-test-omni.yaml":         {"build-artifact", "warm-helm-cache"},
 		"update-hetzner-talos-iso.yaml": {"update"},
 	} {
 		t.Run(path, func(t *testing.T) {
