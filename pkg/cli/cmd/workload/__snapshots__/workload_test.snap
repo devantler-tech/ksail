@@ -223,13 +223,14 @@ The validation process:
    Kubernetes resources and are validated as part of the kustomize build output instead)
 2. Validates kustomizations by building them with kustomize and validating the output
 
-With --kyverno-policies, admission follows the Flux Kustomizations the tree renders from its
-own flux-system source: the folder each spec.path names is built the way Flux builds it (the
-Kustomization's composition merged into the folder's kustomization, or a generated one, then its
-commonMetadata set on every applied object), checked again for schema and --rules, and
-evaluated as its serviceAccountName (or the kustomize-controller). An admission failure
-in a folder no Kustomization applies, an ambiguous binding, a spec field validation does not
-reproduce and a path outside the validated tree each fail with a named error.
+Checks follow the Flux Kustomizations the tree renders from its own flux-system source: the
+folder each spec.path names is built the way Flux builds it (the Kustomization's composition merged
+into the folder's kustomization, or a generated one, then its commonMetadata set on every applied
+object), and that output is checked for schema and --rules. A composed folder is checked on its own
+output too when another folder includes it. With --kyverno-policies, admission is evaluated as its
+serviceAccountName (or the kustomize-controller), and an admission failure in a folder no
+Kustomization applies, an ambiguous binding, a spec field validation does not reproduce and a path
+outside the validated tree each fail with a named error.
 
     Flux variable substitutions are resolved before validation using type-aware placeholders:
   - ${VAR} (bare, no default): when a JSON schema type is available, substitutes a typed
@@ -3341,13 +3342,14 @@ The validation process:
    Kubernetes resources and are validated as part of the kustomize build output instead)
 2. Validates kustomizations by building them with kustomize and validating the output
 
-With --kyverno-policies, admission follows the Flux Kustomizations the tree renders from its
-own flux-system source: the folder each spec.path names is built the way Flux builds it (the
-Kustomization's composition merged into the folder's kustomization, or a generated one, then its
-commonMetadata set on every applied object), checked again for schema and --rules, and
-evaluated as its serviceAccountName (or the kustomize-controller). An admission failure
-in a folder no Kustomization applies, an ambiguous binding, a spec field validation does not
-reproduce and a path outside the validated tree each fail with a named error.
+Checks follow the Flux Kustomizations the tree renders from its own flux-system source: the
+folder each spec.path names is built the way Flux builds it (the Kustomization's composition merged
+into the folder's kustomization, or a generated one, then its commonMetadata set on every applied
+object), and that output is checked for schema and --rules. A composed folder is checked on its own
+output too when another folder includes it. With --kyverno-policies, admission is evaluated as its
+serviceAccountName (or the kustomize-controller), and an admission failure in a folder no
+Kustomization applies, an ambiguous binding, a spec field validation does not reproduce and a path
+outside the validated tree each fail with a named error.
 
     Flux variable substitutions are resolved before validation using type-aware placeholders:
   - ${VAR} (bare, no default): when a JSON schema type is available, substitutes a typed

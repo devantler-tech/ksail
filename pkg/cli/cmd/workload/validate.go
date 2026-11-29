@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -56,13 +55,14 @@ The validation process:
    Kubernetes resources and are validated as part of the kustomize build output instead)
 2. Validates kustomizations by building them with kustomize and validating the output
 
-With --kyverno-policies, admission follows the Flux Kustomizations the tree renders from its
-own flux-system source: the folder each spec.path names is built the way Flux builds it (the
-Kustomization's composition merged into the folder's kustomization, or a generated one, then its
-commonMetadata set on every applied object), checked again for schema and --rules, and
-evaluated as its serviceAccountName (or the kustomize-controller). An admission failure
-in a folder no Kustomization applies, an ambiguous binding, a spec field validation does not
-reproduce and a path outside the validated tree each fail with a named error.
+Checks follow the Flux Kustomizations the tree renders from its own flux-system source: the
+folder each spec.path names is built the way Flux builds it (the Kustomization's composition merged
+into the folder's kustomization, or a generated one, then its commonMetadata set on every applied
+object), and that output is checked for schema and --rules. A composed folder is checked on its own
+output too when another folder includes it. With --kyverno-policies, admission is evaluated as its
+serviceAccountName (or the kustomize-controller), and an admission failure in a folder no
+Kustomization applies, an ambiguous binding, a spec field validation does not reproduce and a path
+outside the validated tree each fail with a named error.
 
 	Flux variable substitutions are resolved before validation using type-aware placeholders:
   - ${VAR} (bare, no default): when a JSON schema type is available, substitutes a typed
@@ -1017,6 +1017,8 @@ func validateDirectory(
 		if err != nil {
 			return err
 		}
+
+		yamlFiles = validator.excludeComposedFiles(yamlFiles)
 	}
 
 	// Validate individual YAML files in parallel with progress display
@@ -1120,245 +1122,23 @@ type kustomizationValidator struct {
 	kustomizations   []string                       // every kustomization folder in the tree
 	sourceRoots      fluxSourceRoots                // where Flux Kustomization paths resolve
 
-	// kyvernoInputs holds each validated kustomization's output for the Kyverno
-	// pass, which runs after every output is rendered so Namespaces rendered by one
-	// kustomization can supply labels to another. Guarded by kyvernoMu because the
-	// first pass fans out concurrently.
-	kyvernoMu     sync.Mutex
-	kyvernoInputs map[string]kyvernoInput
-
-	// renderedOutputs holds every kustomization's rendered output, including one
-	// that then failed validation, so its Namespaces still reach sharedNamespaces.
-	// Guarded by kyvernoMu.
-	renderedOutputs map[string][]byte
+	// mu guards built and passed, which the concurrent passes fill.
+	mu sync.Mutex
+	// built holds every kustomization's rendered output. A folder that then fails its
+	// checks keeps its entry, so its Namespaces still reach sharedNamespaces.
+	built map[string]builtManifests
+	// passed holds every folder whose checks passed; only those reach the Kyverno pass.
+	passed map[string]struct{}
+	// plan is how Flux applies the tree, decided once every folder is built.
+	plan fluxBindingPlan
+	// composedOnly are the folders judged by their composed output alone.
+	composedOnly map[string]struct{}
 }
 
-// kyvernoInput is one kustomization's rendered output as the Kyverno pass needs it.
-type kyvernoInput struct {
+// builtManifests is one kustomization's rendered output as its checks need it.
+type builtManifests struct {
 	data        []byte
-	skipKinds   []string
 	attribution map[string]string
-}
-
-// run validates every kustomization directory in parallel, runs the Kyverno
-// pass, and then reports any render degradations. Degradations are reported after
-// both progress groups so the warnings do not interleave with their ANSI output,
-// and so the ones the Kyverno pass adds while rendering Flux-composed outputs are
-// reported too.
-func (v *kustomizationValidator) run(
-	ctx context.Context,
-	cmd *cobra.Command,
-	kustomizations []string,
-	progressOpts []notify.ProgressOption,
-) error {
-	v.kustomizations = kustomizations
-
-	err := runParallelValidation(
-		ctx, cmd, kustomizations, v.dirPath, "Validating kustomizations", "✅",
-		v.validate,
-		append(progressOpts, notify.WithCountLabel("kustomizations"))...,
-	)
-	if err != nil {
-		err = fmt.Errorf("kustomization validation failed: %w", err)
-	}
-
-	// The Kyverno pass still runs when another kustomization failed, so its own
-	// verdicts are reported in the same run, exactly as when it ran per kustomization.
-	kyvernoErr := v.runKyverno(ctx, cmd, progressOpts)
-
-	v.sink.report(cmd)
-
-	return errors.Join(err, kyvernoErr)
-}
-
-// runKyverno evaluates every stored output against its own Kyverno policies and
-// the cluster-scoped ones every other output renders, once all outputs are
-// rendered, giving each the Namespaces the others render too (see kyvernoShared).
-// It is a no-op when the pass is disabled or nothing passed the first pass.
-func (v *kustomizationValidator) runKyverno(
-	ctx context.Context,
-	cmd *cobra.Command,
-	progressOpts []notify.ProgressOption,
-) error {
-	if !v.kyverno || len(v.kyvernoInputs) == 0 {
-		return nil
-	}
-
-	dirs := slices.Sorted(maps.Keys(v.kyvernoInputs))
-
-	plan, bindingErr := planFluxBindings(
-		v.dirPath,
-		v.sourceRoots,
-		v.kustomizations,
-		v.renderedOutputs,
-		v.composer(ctx),
-	)
-
-	outputs := v.admittedOutputs(ctx, plan)
-
-	shared := kyvernoShared{
-		namespaces: sharedNamespaces(outputs),
-		policies:   sharedClusterPolicies(outputs),
-	}
-
-	dirs = slices.DeleteFunc(dirs, func(dir string) bool { return !plan.target(dir) })
-	dirs = append(dirs, plan.generatedTargets()...)
-
-	err := runParallelValidation(
-		ctx, cmd, dirs, v.dirPath, "Evaluating Kyverno policies", "🛡️",
-		func(taskCtx context.Context, dir string) error {
-			return v.evaluateKyvernoTarget(taskCtx, dir, plan, shared)
-		},
-		append(progressOpts, notify.WithCountLabel("kustomizations"))...,
-	)
-	if err != nil {
-		err = fmt.Errorf("kyverno policy evaluation failed: %w", err)
-	}
-
-	if bindingErr != nil {
-		bindingErr = fmt.Errorf("flux Kustomization binding failed: %w", bindingErr)
-	}
-
-	return errors.Join(bindingErr, err)
-}
-
-// evaluateKyvernoTarget evaluates one folder's admission. A folder a Flux
-// Kustomization binds is evaluated as Flux applies it: composed with its
-// targetNamespace and patches, as its identity. Without bindings in the tree
-// every folder is evaluated as rendered with no identity, as before; with
-// bindings, a failure in an unbound folder is named as such.
-func (v *kustomizationValidator) evaluateKyvernoTarget(
-	ctx context.Context,
-	dir string,
-	plan fluxBindingPlan,
-	shared kyvernoShared,
-) error {
-	input, validated := v.kyvernoInputs[dir]
-	if !validated && v.opts != nil {
-		// A folder Flux generates a kustomization for has no validated output
-		// of its own; it takes the configured kind exclusions.
-		input.skipKinds = v.opts.SkipKinds
-	}
-
-	binding, bound := plan.bindings[dir]
-	if !bound {
-		err := evaluateKyvernoDocuments(
-			ctx, true, input.data, dir, input.skipKinds, v.kyvernoSink,
-			input.attribution, shared, v.apiCallResponses, nil,
-		)
-		if err != nil && plan.active {
-			return fmt.Errorf(
-				"%w: %s is evaluated with no admission identity: %w",
-				ErrUnboundFluxKustomization, dir, err,
-			)
-		}
-
-		return err
-	}
-
-	data, attribution := input.data, input.attribution
-
-	if binding.composed() {
-		var err error
-
-		data, attribution, err = binding.render(dir, v.composer(ctx))
-		if err != nil {
-			return err
-		}
-
-		// Flux composition can change what is applied, so the composed output
-		// faces the same schema and CEL checks as the folder's own output.
-		err = v.checkComposed(ctx, binding.source(dir), data, input.skipKinds, attribution)
-		if err != nil {
-			return err
-		}
-	}
-
-	return evaluateKyvernoDocuments(
-		ctx, true, data, binding.source(dir), input.skipKinds, v.kyvernoSink,
-		attribution, shared, v.apiCallResponses, &binding.identity,
-	)
-}
-
-// validate builds (and optionally renders) a kustomization and validates the
-// output, simplifying any kustomize build error for readability.
-func (v *kustomizationValidator) validate(ctx context.Context, kustDir string) error {
-	err := v.validateSilent(ctx, kustDir)
-	if err != nil {
-		return simplifyBuildError(err, v.dirPath)
-	}
-
-	return nil
-}
-
-// validateSilent produces the validation input for a kustomization and validates
-// it without output (for parallel execution). The kustomize build error is
-// returned unwrapped so simplifyBuildError can strip its verbose prefix.
-func (v *kustomizationValidator) validateSilent(ctx context.Context, kustDir string) error {
-	data, attribution, err := v.manifests(ctx, kustDir)
-	if err != nil {
-		return err
-	}
-
-	// Record the rendered output before validating it: a kustomization that fails
-	// validation is kept out of its own Kyverno evaluation, but the Namespaces it
-	// renders still supply labels to the others.
-	if v.kyverno {
-		v.kyvernoMu.Lock()
-		if v.renderedOutputs == nil {
-			v.renderedOutputs = map[string][]byte{}
-		}
-
-		v.renderedOutputs[kustDir] = data
-		v.kyvernoMu.Unlock()
-	}
-
-	// Attach per-call attribution without mutating the shared v.opts, which
-	// validate fans out concurrently across kustomizations (see the -race guard
-	// TestValidateRendersConcurrentlyNoRace). A shallow copy is enough: the other
-	// fields are read-only during validation.
-	opts := v.opts
-
-	if attribution != nil {
-		clone := kubeconform.ValidationOptions{}
-		if v.opts != nil {
-			clone = *v.opts
-		}
-
-		clone.Attribution = attribution
-		opts = &clone
-	}
-
-	err = v.kubeconform.ValidateBytes(ctx, kustDir, data, opts)
-	if err != nil {
-		return fmt.Errorf("validate manifests: %w", err)
-	}
-
-	// Apply CEL rules to the same rendered/built manifests kubeconform validated,
-	// honoring the same kind exclusions (--skip-kinds / --skip-secrets) and the
-	// same render-provenance attribution, so a skipped kind cannot surface a CEL
-	// failure and a rendered document's violation is traced to its HelmRelease.
-	err = evaluateCELDocuments(v.engine, data, kustDir, opts.SkipKinds, v.celSink, opts.Attribution)
-	if err != nil {
-		return err
-	}
-
-	// Keep the output for the Kyverno pass (runKyverno), which applies its own
-	// policies to the same documents with the same kind exclusions and attribution
-	// once every kustomization is rendered.
-	if v.kyverno {
-		v.kyvernoMu.Lock()
-		if v.kyvernoInputs == nil {
-			v.kyvernoInputs = map[string]kyvernoInput{}
-		}
-
-		v.kyvernoInputs[kustDir] = kyvernoInput{
-			data: data, skipKinds: opts.SkipKinds, attribution: opts.Attribution,
-		}
-		v.kyvernoMu.Unlock()
-	}
-
-	return nil
 }
 
 // manifests returns the validation input — the Helm-rendered output when rendering

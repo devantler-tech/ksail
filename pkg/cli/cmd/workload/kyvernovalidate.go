@@ -211,12 +211,13 @@ func evaluateKyvernoDocument(
 }
 
 // decodeDocuments decodes every mapping document in data, dropping empty and
-// non-mapping documents.
+// non-mapping documents. Splitting trims a document's final newline, which a literal
+// block that ends the document keeps as part of its value, so it is put back.
 func decodeDocuments(data []byte) []map[string]any {
 	var docs []map[string]any
 
 	for _, docBytes := range fsutil.SplitYAMLDocuments(data) {
-		obj, ok := decodeDocumentObject(docBytes)
+		obj, ok := decodeDocumentObject(slices.Concat(docBytes, []byte("\n")))
 		if ok {
 			docs = append(docs, obj)
 		}
