@@ -1,6 +1,7 @@
 package workload
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"maps"
@@ -29,6 +30,12 @@ func withCommonMetadata(data []byte, object map[string]any) ([]byte, error) {
 
 	if len(labels) == 0 && len(annotations) == 0 {
 		return data, nil
+	}
+
+	// Substitution trims the final newline, and without it a literal block at the
+	// end of the last document would lose its own.
+	if !bytes.HasSuffix(data, []byte("\n")) {
+		data = slices.Concat(data, []byte("\n"))
 	}
 
 	nodes, err := kio.FromBytes(data)
@@ -80,22 +87,18 @@ func commonMetadataOf(object map[string]any) (map[string]string, map[string]stri
 }
 
 // mergeMetadata sets labels and annotations on node, replacing same-named keys.
+// Every other entry keeps its own value and type: rewriting one as a string would
+// hide a value the cluster rejects.
 func mergeMetadata(node *kyaml.RNode, labels, annotations map[string]string) error {
-	if len(labels) > 0 {
-		merged := node.GetLabels()
-		maps.Copy(merged, labels)
-
-		err := node.SetLabels(merged)
+	for _, name := range slices.Sorted(maps.Keys(labels)) {
+		err := node.PipeE(kyaml.SetLabel(name, labels[name]))
 		if err != nil {
 			return fmt.Errorf("set commonMetadata labels on %s: %w", describeNode(node), err)
 		}
 	}
 
-	if len(annotations) > 0 {
-		merged := node.GetAnnotations()
-		maps.Copy(merged, annotations)
-
-		err := node.SetAnnotations(merged)
+	for _, name := range slices.Sorted(maps.Keys(annotations)) {
+		err := node.PipeE(kyaml.SetAnnotation(name, annotations[name]))
 		if err != nil {
 			return fmt.Errorf("set commonMetadata annotations on %s: %w", describeNode(node), err)
 		}

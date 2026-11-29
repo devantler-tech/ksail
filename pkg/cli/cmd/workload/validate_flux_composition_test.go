@@ -7,6 +7,7 @@ import (
 
 	"github.com/devantler-tech/ksail/v7/pkg/cli/cmd/workload"
 	"github.com/stretchr/testify/require"
+	"sigs.k8s.io/yaml"
 )
 
 // releaseTeamLabelPolicy rejects a HelmRelease without a team label.
@@ -343,4 +344,42 @@ func TestValidateFluxBindingCommonMetadataSkipsRenderedCharts(t *testing.T) {
 	require.ErrorIs(t, err, workload.ErrKyvernoPolicyViolation,
 		"the chart's ConfigMap does not carry the annotation")
 	require.ErrorContains(t, err, "ConfigMap/")
+}
+
+// Setting commonMetadata leaves every other value as it was: an entry of the
+// wrong type stays visible to the schema check, and a literal block at the end
+// of the document keeps its final newline (devantler-tech/ksail#8590).
+func TestWithCommonMetadataKeepsOtherValues(t *testing.T) {
+	t.Parallel()
+
+	data := `apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: settings
+  labels:
+    version: 1
+    team: old
+  annotations:
+    enabled: true
+data:
+  text: |
+    line`
+
+	out, err := workload.WithCommonMetadata([]byte(data), map[string]any{
+		"spec": map[string]any{"commonMetadata": map[string]any{
+			"labels":      map[string]any{"team": "platform", "quoted": "true"},
+			"annotations": map[string]any{"note": "x"},
+		}},
+	})
+	require.NoError(t, err)
+
+	var object map[string]any
+
+	require.NoError(t, yaml.Unmarshal(out, &object))
+	require.Equal(t, map[string]any{
+		"name":        "settings",
+		"labels":      map[string]any{"version": float64(1), "team": "platform", "quoted": "true"},
+		"annotations": map[string]any{"enabled": true, "note": "x"},
+	}, object["metadata"])
+	require.Equal(t, map[string]any{"text": "line\n"}, object["data"])
 }

@@ -190,6 +190,14 @@ func (reg *schemaRegistry) expandMapDocument(obj map[string]any, doc []byte) []b
 // substitutionDisabled reports whether obj opts out of Flux substitution, by the
 // label or annotation kustomize-controller reads before it substitutes a resource.
 func substitutionDisabled(obj map[string]any) bool {
+	// Kustomize splits a list into its items before Flux reads each one's own
+	// metadata, so a list never opts its items out.
+	if _, isList := obj["items"].([]any); isList {
+		if kind, _ := obj["kind"].(string); strings.HasSuffix(kind, "List") {
+			return false
+		}
+	}
+
 	metadata, _ := obj["metadata"].(map[string]any)
 
 	for _, field := range []string{"labels", "annotations"} {
