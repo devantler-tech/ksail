@@ -5,17 +5,15 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
-	"github.com/stretchr/testify/require"
 )
 
 const (
 	vscodePublicationJob = "vscode-marketplace"
 	vscodeTrustedStep    = "📤 Publish to VS Code Marketplace"
-	vscodeFallbackStep   = "🛟 Publish with the stored token"
 )
 
 // TestVSCodePublicationUsesWorkflowIdentity keeps the Marketplace publication on the workflow's own
-// identity, with the stored token only as its fallback.
+// identity, with no stored token beside it.
 func TestVSCodePublicationUsesWorkflowIdentity(t *testing.T) {
 	t.Parallel()
 
@@ -24,24 +22,13 @@ func TestVSCodePublicationUsesWorkflowIdentity(t *testing.T) {
 	job := readReleaseJobs(t)[vscodePublicationJob]
 
 	trusted := findHarnessStep(t, job.Steps, vscodeTrustedStep)
-	assert.Equal(t, "trusted", trusted.ID)
 	assert.Equal(t, build, trusted.If)
-	assert.Empty(t, trusted.Env, "the trusted publication must not see the stored token")
-	assert.True(t, trusted.ContinueOnError, "the stored token still backs it up")
+	assert.Empty(t, trusted.Env, "the publication needs no stored token")
+	assert.False(t, trusted.ContinueOnError, "a failed publication must not pass")
 	assert.Equal(
 		t,
 		`npx --no-install vsce publish --oidc --packagePath ksail_"${GITHUB_REF_NAME#v}".vsix`,
 		trusted.Run,
-	)
-
-	fallback := findHarnessStep(t, job.Steps, vscodeFallbackStep)
-	assert.Equal(t, build+" && steps.trusted.outcome == 'failure'", fallback.If)
-	assert.False(t, fallback.ContinueOnError, "a publication that fails both ways must not pass")
-	assert.Contains(t, fallback.Run, "--skip-duplicate")
-	assert.Less(
-		t,
-		harnessStepIndex(t, job.Steps, trusted.Name),
-		harnessStepIndex(t, job.Steps, fallback.Name),
 	)
 
 	download := findHarnessStep(t, job.Steps, "📥 Download the released VSIX")
@@ -50,7 +37,7 @@ func TestVSCodePublicationUsesWorkflowIdentity(t *testing.T) {
 }
 
 // TestVSCodePublicationIsIsolated keeps the Marketplace identity away from every job that builds the
-// extension, the stored token in one step, and the release independent of the Marketplace.
+// extension, the stored token out of every job, and the release independent of the Marketplace.
 func TestVSCodePublicationIsIsolated(t *testing.T) {
 	t.Parallel()
 
@@ -70,8 +57,6 @@ func TestVSCodePublicationIsIsolated(t *testing.T) {
 	)
 	assert.Equal(t, "npm ci --ignore-scripts", install.Run)
 
-	readers := 0
-
 	for name, other := range jobs {
 		assert.NotContainsf(
 			t, other.Needs, vscodePublicationJob,
@@ -80,15 +65,11 @@ func TestVSCodePublicationIsIsolated(t *testing.T) {
 
 		for _, step := range other.Steps {
 			for _, value := range step.Env {
-				if strings.Contains(value, "secrets.VSCE_PAT") {
-					readers++
-
-					require.Equal(t, vscodePublicationJob, name)
-					require.Equal(t, vscodeFallbackStep, step.Name)
-				}
+				assert.NotContainsf(
+					t, value, "secrets.VSCE_PAT",
+					"%s must not read a Marketplace token", name,
+				)
 			}
 		}
 	}
-
-	assert.Equal(t, 1, readers)
 }
