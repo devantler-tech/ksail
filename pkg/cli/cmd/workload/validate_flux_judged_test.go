@@ -459,3 +459,40 @@ func TestValidateFluxRenderedPatchingParentIsCompared(t *testing.T) {
 	_, err := runJudgedValidate(t, judgedTree(t, "  targetNamespace: tenant\n", files))
 	require.NoError(t, err)
 }
+
+// A patch is the same in the file and in the output that renders it, also when it
+// ends the file as a literal block: a bound folder and a rendered parent that patch
+// this way are still judged composed.
+func TestValidateFluxTrailingBlockPatchIsTheSame(t *testing.T) {
+	t.Parallel()
+
+	const patches = "  patches:\n    - target:\n        kind: "
+
+	for name, files := range map[string]map[string]string{
+		"the Kustomization": {
+			"clusters/prod/apps.yaml": fluxKustomization("apps", "flux-system", "./apps",
+				patches+"ConfigMap\n      patch: |\n        - op: add\n"+
+					"          path: /metadata/namespace\n          value: tenant\n"),
+		},
+		"its rendered parent": {
+			"clusters/prod/kustomization.yaml": kustomizationOf("parent.yaml"),
+			"clusters/prod/parent.yaml": fluxKustomization("parent", "flux-system", "./parent",
+				patches+"Kustomization\n      patch: |\n        - op: add\n"+
+					"          path: /spec/retryInterval\n          value: 5m\n"),
+			"parent/kustomization.yaml": kustomizationOf("child.yaml"),
+			"parent/child.yaml": fluxKustomization("apps", "flux-system", "./apps",
+				"  targetNamespace: tenant\n"),
+		},
+	} {
+		for _, kyverno := range []string{"true", "false"} {
+			t.Run(name+" kyverno="+kyverno, func(t *testing.T) {
+				t.Parallel()
+
+				root := judgedTree(t, "  targetNamespace: tenant\n", files)
+
+				_, err := runJudgedValidate(t, root, "--kyverno-policies="+kyverno)
+				require.NoError(t, err)
+			})
+		}
+	}
+}
