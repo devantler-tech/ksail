@@ -294,7 +294,9 @@ func optOut(manifest string) string {
 func TestValidateFluxBindingCommonMetadataIsNotSubstituted(t *testing.T) {
 	t.Parallel()
 
-	tree := func(mark func(string) string) string {
+	tree := func(t *testing.T, mark func(string) string) string {
+		t.Helper()
+
 		return writeTree(t, map[string]string{
 			"clusters/prod/kustomization.yaml": kustomizationOf("policy.yaml", "apps.yaml"),
 			"clusters/prod/policy.yaml":        literalMetadataPolicy("ConfigMap"),
@@ -306,12 +308,19 @@ func TestValidateFluxBindingCommonMetadataIsNotSubstituted(t *testing.T) {
 		})
 	}
 
-	_, err := runBindingValidate(t, tree(optOut))
-	require.NoError(t, err, "the token reaches the policy unexpanded")
+	t.Run("the token reaches the policy unexpanded", func(t *testing.T) {
+		t.Parallel()
 
-	_, err = runBindingValidate(t, tree(func(manifest string) string { return manifest }))
-	require.ErrorIs(t, err, workload.ErrKyvernoPolicyViolation,
-		"control: the parent's own substitution still expands the token")
+		_, err := runBindingValidate(t, tree(t, optOut))
+		require.NoError(t, err)
+	})
+
+	t.Run("control: the parent's own substitution expands it", func(t *testing.T) {
+		t.Parallel()
+
+		_, err := runBindingValidate(t, tree(t, func(manifest string) string { return manifest }))
+		require.ErrorIs(t, err, workload.ErrKyvernoPolicyViolation)
+	})
 }
 
 // With Helm rendering on, commonMetadata reaches the documents the
@@ -320,7 +329,9 @@ func TestValidateFluxBindingCommonMetadataIsNotSubstituted(t *testing.T) {
 func TestValidateFluxBindingCommonMetadataSkipsRenderedCharts(t *testing.T) {
 	t.Parallel()
 
-	validate := func(policy string) error {
+	validate := func(t *testing.T, policy string) error {
+		t.Helper()
+
 		root := writeTree(t, map[string]string{
 			"clusters/prod/kustomization.yaml": kustomizationOf("policy.yaml", "apps.yaml"),
 			"clusters/prod/policy.yaml":        policy,
@@ -337,13 +348,19 @@ func TestValidateFluxBindingCommonMetadataSkipsRenderedCharts(t *testing.T) {
 		return err
 	}
 
-	require.NoError(t, validate(literalMetadataPolicy("OCIRepository")),
-		"a document the Kustomization applies carries the literal value")
+	t.Run("a document the Kustomization applies has the literal value", func(t *testing.T) {
+		t.Parallel()
 
-	err := validate(literalMetadataPolicy("ConfigMap"))
-	require.ErrorIs(t, err, workload.ErrKyvernoPolicyViolation,
-		"the chart's ConfigMap does not carry the annotation")
-	require.ErrorContains(t, err, "ConfigMap/")
+		require.NoError(t, validate(t, literalMetadataPolicy("OCIRepository")))
+	})
+
+	t.Run("the chart's ConfigMap does not have the annotation", func(t *testing.T) {
+		t.Parallel()
+
+		err := validate(t, literalMetadataPolicy("ConfigMap"))
+		require.ErrorIs(t, err, workload.ErrKyvernoPolicyViolation)
+		require.ErrorContains(t, err, "ConfigMap/")
+	})
 }
 
 // Setting commonMetadata leaves every other value as it was: an entry of the
