@@ -179,9 +179,18 @@ func TestWaitForAPIServerRollSkipsTheStableWindowWhenNothingIsRendered(t *testin
 	})
 }
 
-func TestApplyAndSettleAPIServer(t *testing.T) {
-	t.Parallel()
+type applyAndSettleCase struct {
+	role      string
+	unchanged bool
+	steps     []rollStep
+	applyErr  error
+	wantErr   error
+	wantStop  bool
+	wantReads bool
+	wantApply bool
+}
 
+func applyAndSettleCases() map[string]applyAndSettleCase {
 	oldStart, renderedAt, newStart := rollTimes()
 	before := rollStep{state: apiServerState{
 		renderedVersion: "1", renderedAt: oldStart, startedAt: oldStart, ready: true,
@@ -193,16 +202,7 @@ func TestApplyAndSettleAPIServer(t *testing.T) {
 		renderedVersion: "2", renderedAt: renderedAt, startedAt: newStart, ready: true,
 	}}
 
-	tests := map[string]struct {
-		role      string
-		unchanged bool
-		steps     []rollStep
-		applyErr  error
-		wantErr   error
-		wantStop  bool
-		wantReads bool
-		wantApply bool
-	}{
+	return map[string]applyAndSettleCase{
 		"worker never waits": {
 			role: RoleWorker, steps: []rollStep{{err: errRollRead}}, wantApply: true,
 		},
@@ -231,8 +231,12 @@ func TestApplyAndSettleAPIServer(t *testing.T) {
 			wantErr: errRollApply, wantReads: true, wantApply: true,
 		},
 	}
+}
 
-	for name, test := range tests {
+func TestApplyAndSettleAPIServer(t *testing.T) {
+	t.Parallel()
+
+	for name, test := range applyAndSettleCases() {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
@@ -434,5 +438,25 @@ func TestReadAPIServerStateIsBounded(t *testing.T) {
 		_, err := prov.readAPIServerState(ctx, "10.0.0.2")
 		require.ErrorIs(t, err, context.DeadlineExceeded)
 		assert.Equal(t, apiServerReadTimeout, time.Since(started))
+	})
+}
+
+func TestWaitForAPIServerRollRestartsTheWindowOnAnError(t *testing.T) {
+	t.Parallel()
+
+	synctest.Test(t, func(t *testing.T) {
+		oldStart, renderedAt, newStart := rollTimes()
+		running := rollStep{state: apiServerState{
+			renderedVersion: "2", renderedAt: renderedAt, startedAt: newStart, ready: true,
+		}}
+		started := time.Now()
+
+		err := rollProvisioner(&rollNode{steps: []rollStep{
+			running, running, {err: errRollRead}, running,
+		}}).waitForAPIServerRoll(t.Context(), "10.0.0.2", apiServerState{
+			renderedVersion: "1", renderedAt: oldStart, startedAt: oldStart, ready: true,
+		}, nil)
+		require.NoError(t, err)
+		assert.Equal(t, 3*apiServerRollInterval+apiServerStableWindow, time.Since(started))
 	})
 }

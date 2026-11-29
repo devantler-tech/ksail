@@ -245,42 +245,25 @@ func (p *Provisioner) waitForAPIServerRoll(
 	before apiServerState,
 	serves func(ctx context.Context) error,
 ) error {
-	started := time.Now()
-	lastErr := errAPIServerRolling
-
 	ctx, cancel := context.WithTimeout(ctx, p.apiServerRoll.timeout)
 	defer cancel()
 
-	var (
-		settledSince time.Time
-		settled      apiServerState
-		rendered     bool
-	)
+	watch := apiServerWatch{roll: p.apiServerRoll, before: before, started: time.Now()}
+	lastErr := errAPIServerRolling
 
 	for {
 		state, err := p.readAPIServerState(ctx, nodeIP)
-		rendered = rendered || (err == nil && !state.sameRender(before))
-
-		if err == nil && rendered {
+		if err == nil && watch.sawRender(state) {
 			err = p.checkAPIServerRuns(ctx, state, serves)
 		}
 
-		switch {
-		case err != nil:
-			settledSince = time.Time{}
-
-			// A read cut short by the deadline says nothing about the server.
-			if ctx.Err() == nil {
-				lastErr = err
-			}
-		case !rendered:
-			if time.Since(started) >= p.apiServerRoll.renderWindow {
-				return nil
-			}
-		case settledSince.IsZero() || state != settled:
-			settledSince, settled = time.Now(), state
-		case time.Since(settledSince) >= p.apiServerRoll.stableWindow:
+		if watch.done(state, err) {
 			return nil
+		}
+
+		// A read cut short by the deadline says nothing about the server.
+		if err != nil && ctx.Err() == nil {
+			lastErr = err
 		}
 
 		select {
@@ -292,6 +275,44 @@ func (p *Provisioner) waitForAPIServerRoll(
 		case <-time.After(p.apiServerRoll.interval):
 		}
 	}
+}
+
+// apiServerWatch follows one control plane from the config change until its
+// kube-apiserver settled or turned out not to be affected.
+type apiServerWatch struct {
+	roll         apiServerRoll
+	before       apiServerState
+	started      time.Time
+	rendered     bool
+	settled      apiServerState
+	settledSince time.Time
+}
+
+// sawRender reports whether a new definition has been rendered since the change.
+func (w *apiServerWatch) sawRender(state apiServerState) bool {
+	w.rendered = !state.sameRender(w.before)
+
+	return w.rendered
+}
+
+// done takes one observation, whose error says why kube-apiserver does not yet run
+// its definition, and reports whether the wait is over.
+func (w *apiServerWatch) done(state apiServerState, err error) bool {
+	if err != nil {
+		w.settledSince = time.Time{}
+
+		return false
+	}
+
+	if !w.rendered {
+		return time.Since(w.started) >= w.roll.renderWindow
+	}
+
+	if w.settledSince.IsZero() || state != w.settled {
+		w.settledSince, w.settled = time.Now(), state
+	}
+
+	return time.Since(w.settledSince) >= w.roll.stableWindow
 }
 
 // checkAPIServerRuns reports why the node's kube-apiserver does not yet run and
