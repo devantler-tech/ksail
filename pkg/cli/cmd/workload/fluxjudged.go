@@ -2,11 +2,22 @@ package workload
 
 import (
 	"path/filepath"
+	"reflect"
 	"strings"
 
 	"github.com/devantler-tech/ksail/v7/pkg/fsutil"
 	kustomizev1 "github.com/fluxcd/kustomize-controller/api/v1"
 )
+
+// fluxInstanceKind applies a folder of the tree itself, through spec.sync.path.
+const fluxInstanceKind = "FluxInstance"
+
+// fluxApplication is one document in the tree that may apply a folder of it.
+type fluxApplication struct {
+	path        string
+	composition map[string]any
+	suspended   bool
+}
 
 // judgedComposed reports whether dir is judged by its composed output alone.
 func (v *kustomizationValidator) judgedComposed(dir string) bool {
@@ -17,10 +28,12 @@ func (v *kustomizationValidator) judgedComposed(dir string) bool {
 
 // findComposedOnly returns the folders whose own output is certainly never
 // applied, so only their composed output is judged. Leaving out a check is safe
-// only when every way the tree applies the folder is known. Any diagnostic from
-// planning (a binding that is ambiguous, cannot be reproduced or cannot be read)
-// therefore keeps every folder's own checks, and so does a Flux Kustomization
-// nothing renders whose path reaches the folder.
+// only when every way the tree applies the folder is known, so nothing here tries
+// to tell which documents the cluster receives: every Flux Kustomization in any
+// file and in any folder's output counts, and one that
+// reaches the folder and would not compose it as its binding does keeps the
+// folder's own checks. Any planning diagnostic (a binding that is ambiguous,
+// cannot be reproduced or cannot be read) keeps every folder's.
 func (v *kustomizationValidator) findComposedOnly(bindingErr error) map[string]struct{} {
 	folders := map[string]struct{}{}
 
@@ -28,128 +41,157 @@ func (v *kustomizationValidator) findComposedOnly(bindingErr error) map[string]s
 		return folders
 	}
 
-	var paths []string
-
-	for dir, binding := range v.plan.bindings {
-		if !v.plan.appliedOnlyComposed(dir) || binding.suspended() {
-			continue
-		}
-
-		if paths == nil {
-			paths = v.unrenderedFluxPaths()
-		}
-
-		if !v.reached(dir, paths) {
+	for dir := range v.plan.bindings {
+		if v.plan.appliedOnlyComposed(dir) {
 			folders[dir] = struct{}{}
+		}
+	}
+
+	if len(folders) == 0 {
+		return folders
+	}
+
+	applications, err := v.fluxApplications()
+	if err != nil {
+		return map[string]struct{}{}
+	}
+
+	for dir := range folders {
+		for _, application := range applications {
+			if v.appliedOtherwise(dir, application) {
+				delete(folders, dir)
+
+				break
+			}
 		}
 	}
 
 	return folders
 }
 
-// suspended reports whether Flux currently applies nothing through the binding.
-func (b *fluxBinding) suspended() bool {
-	spec, _ := b.object["spec"].(map[string]any)
-	suspended, _ := spec["suspend"].(bool)
+// fluxApplications collects every document that may apply a folder of the tree,
+// from its files and from what its folders render. What Flux composes is already
+// compared by planning, which reports a disagreement as ambiguous.
+func (v *kustomizationValidator) fluxApplications() ([]fluxApplication, error) {
+	var applications []fluxApplication
 
-	return suspended
-}
+	files, err := findYAMLFiles(v.dirPath)
+	if err != nil {
+		return nil, err
+	}
 
-// unrenderedFluxPaths are the spec.path values of the Flux Kustomizations from the
-// tree's own source that no folder renders: another cluster's entry, applied by
-// hand or by a tool validation does not see.
-func (v *kustomizationValidator) unrenderedFluxPaths() []string {
-	paths := []string{}
-	listed := v.listedResources()
-
-	for _, file := range v.looseFiles {
-		if _, found := listed[file]; found || v.inGeneratedFolder(file) {
-			continue
-		}
-
+	for _, file := range files {
 		data, err := fsutil.ReadFileSafe(v.dirPath, file)
 		if err != nil {
-			continue
+			return nil, err //nolint:wrapcheck // only decides that no check is left out
 		}
 
-		for _, doc := range decodeDocuments(data) {
-			path, found := ownSourcePath(doc)
-			if found {
-				paths = append(paths, path)
-			}
-		}
+		applications = appendApplications(applications, data)
 	}
 
-	return paths
+	for _, manifests := range v.built {
+		applications = appendApplications(applications, manifests.data)
+	}
+
+	return applications, nil
 }
 
-// ownSourcePath returns the spec.path of doc when it is a Flux Kustomization that
-// names the tree's own source. The fields are read without decoding the object, and
-// without its namespace: one that does not decode, or whose namespace is set
-// elsewhere, still says which folder it applies.
-func ownSourcePath(doc map[string]any) (string, bool) {
-	apiVersion, _ := doc["apiVersion"].(string)
-	if doc["kind"] != kustomizev1.KustomizationKind ||
-		!strings.HasPrefix(apiVersion, fluxKustomizeGroup+"/") {
-		return "", false
+func appendApplications(applications []fluxApplication, data []byte) []fluxApplication {
+	for _, doc := range decodeDocuments(data) {
+		applications = collectApplications(applications, doc)
 	}
 
-	spec, _ := doc["spec"].(map[string]any)
+	return applications
+}
+
+// collectApplications appends the applications in value, however deep another
+// object, such as a List or a ResourceSet, embeds them. The fields are read without
+// decoding the object, so one that does not decode still counts.
+func collectApplications(applications []fluxApplication, value any) []fluxApplication {
+	switch node := value.(type) {
+	case []any:
+		for _, item := range node {
+			applications = collectApplications(applications, item)
+		}
+	case map[string]any:
+		if application, found := applicationOf(node); found {
+			return append(applications, application)
+		}
+
+		for _, item := range node {
+			applications = collectApplications(applications, item)
+		}
+	}
+
+	return applications
+}
+
+// applicationOf reads object as a Flux Kustomization or a FluxInstance that applies
+// a folder from the tree's own source. The source's namespace is not compared, since
+// something else may set it, and a name that still holds a variable may be any source.
+func applicationOf(object map[string]any) (fluxApplication, bool) {
+	spec, _ := object["spec"].(map[string]any)
+
+	if object["kind"] == fluxInstanceKind {
+		sync, _ := spec["sync"].(map[string]any)
+		path, found := sync["path"].(string)
+
+		return fluxApplication{path: path}, found
+	}
+
+	apiVersion, _ := object["apiVersion"].(string)
 	source, _ := spec["sourceRef"].(map[string]any)
+	name, _ := source["name"].(string)
+
+	if object["kind"] != kustomizev1.KustomizationKind ||
+		!strings.HasPrefix(apiVersion, fluxKustomizeGroup+"/") ||
+		(name != fluxSystemSource && !strings.Contains(name, "${")) {
+		return fluxApplication{}, false
+	}
+
 	path, _ := spec["path"].(string)
 
-	return path, source["name"] == fluxSystemSource
+	// An absent suspend means applied. Any value but false, which a variable could
+	// hold, counts as not applied, so the composition cannot be relied on.
+	suspend, set := spec["suspend"]
+
+	return fluxApplication{
+		path:        path,
+		composition: fluxComposition(object),
+		suspended:   set && suspend != false,
+	}, true
 }
 
-// listedResources are the files some kustomization in the tree lists as a resource,
-// and so renders.
-func (v *kustomizationValidator) listedResources() map[string]struct{} {
-	listed := map[string]struct{}{}
+// appliedOtherwise reports whether application reaches dir and the cluster may
+// receive dir through it in another form than its binding composes: a path below
+// dir applies part of it, one above it that has no kustomization file generates one
+// that includes dir, and one that still holds a variable may name any folder.
+func (v *kustomizationValidator) appliedOtherwise(dir string, application fluxApplication) bool {
+	same := !application.suspended &&
+		reflect.DeepEqual(application.composition, v.plan.bindings[dir].composition)
 
-	for _, dir := range v.kustomizations {
-		kust, ok := readKustomization(v.dirPath, dir)
-		if !ok {
-			continue
-		}
-
-		for _, resource := range kust.Resources {
-			listed[filepath.Join(dir, resource)] = struct{}{}
-		}
+	if strings.Contains(application.path, "${") {
+		return true
 	}
 
-	return listed
-}
+	for _, root := range []string{v.sourceRoots.git, v.sourceRoots.artifact} {
+		target := filepath.Join(root, filepath.FromSlash(application.path))
 
-// inGeneratedFolder reports whether Flux generates the kustomization that renders file.
-func (v *kustomizationValidator) inGeneratedFolder(file string) bool {
-	for _, dir := range v.plan.generatedTargets() {
-		if within(dir, file) {
-			return true
-		}
-	}
-
-	return false
-}
-
-// reached reports whether one of paths names dir, or a folder above it that has no
-// kustomization file, for which Flux generates one that includes dir. A path that
-// still holds a variable may name any folder.
-func (v *kustomizationValidator) reached(dir string, paths []string) bool {
-	for _, path := range paths {
-		if strings.Contains(path, "${") {
-			return true
+		canonical, err := fsutil.EvalCanonicalPath(target)
+		if err == nil {
+			target = canonical
 		}
 
-		for _, root := range []string{v.sourceRoots.git, v.sourceRoots.artifact} {
-			target := filepath.Join(root, filepath.FromSlash(path))
-
-			canonical, err := fsutil.EvalCanonicalPath(target)
-			if err == nil {
-				target = canonical
+		switch {
+		case target == dir:
+			if !same {
+				return true
 			}
-
+		case within(dir, target):
+			return true
+		case within(target, dir):
 			_, hasFile := readKustomization(v.dirPath, target)
-			if target == dir || (!hasFile && within(target, dir)) {
+			if !hasFile {
 				return true
 			}
 		}

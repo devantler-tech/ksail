@@ -135,8 +135,8 @@ checked and as whom:
   A folder with its own kustomization file that a Flux Kustomization composes is judged by that output
   alone, and the files in it that its `resources` list are not checked on their own. It keeps its
   ordinary checks as well when the cluster may also receive it uncomposed: another folder includes it,
-  a Kustomization that nothing in the tree renders names it, its Kustomization is suspended, or any
-  binding in the tree fails with a named error.
+  another Kustomization or a `FluxInstance` anywhere in the tree names it without the same composition,
+  its Kustomization is suspended, or any binding in the tree fails with a named error.
 - A bound folder is built confined to its source, as Flux builds it. A reference to a file outside
   the source fails even when the Kustomization changes nothing else.
 - `postBuild` variables are filled with the same typed placeholders as everywhere else, because

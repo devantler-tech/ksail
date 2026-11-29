@@ -4,6 +4,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/devantler-tech/ksail/v7/pkg/cli/cmd/workload"
@@ -240,7 +241,7 @@ func uncertainCases() map[string]uncertainCase {
 	nested["stuff/apps/configmap.yaml"] = configMap("app-settings")
 
 	// The file the base tree leaves in apps breaks no rule in these cases.
-	const quiet = "apiVersion: v1\nkind: Secret\nmetadata:\n  name: other\n"
+	const quiet = "apiVersion: v1\nkind: ServiceAccount\nmetadata:\n  name: other\n"
 
 	nested["apps/configmap.yaml"] = quiet
 
@@ -263,7 +264,35 @@ func uncertainCases() map[string]uncertainCase {
 		"an unrendered Kustomization applies it":  {files: unrenderedFlux("./apps")},
 		"an unrendered one applies its parent":    {files: unrenderedFlux("./")},
 		"an unrendered path holds a variable":     {files: unrenderedFlux("./${folder}")},
-		"the Kustomization is suspended":          {extra: "  suspend: true\n"},
+	}
+}
+
+// embeddedCases are trees where the document that applies the folder otherwise is
+// not a plain, unrendered Flux Kustomization.
+func embeddedCases() map[string]uncertainCase {
+	return map[string]uncertainCase{
+		"a parent does not compose":  {files: brokenParent()},
+		"a base patches in the path": {files: rerouted()},
+		"a listed and patched one is applied as is": {
+			files: patchedFrom("clusters/other/apps.yaml", "../other/apps.yaml"),
+		},
+		"a patched base is applied as is":      {files: patchedBase()},
+		"its parent is also applied unpatched": {files: patchedParent()},
+		"one applies a folder inside it":       {files: unrenderedFlux("./apps/sub")},
+		"a List holds one": {
+			files: wrapped("apiVersion: v1\nkind: List\nitems:\n  - "),
+		},
+		"a ResourceSet holds one": {files: wrapped(
+			"apiVersion: fluxcd.controlplane.io/v1\nkind: ResourceSet\nspec:\n  resources:\n    - ",
+		)},
+		"a FluxInstance syncs it": {
+			files: map[string]string{
+				"clusters/other/instance.yaml": "apiVersion: fluxcd.controlplane.io/v1\n" +
+					"kind: FluxInstance\nmetadata:\n  name: flux\nspec:\n  sync:\n    path: ./apps\n",
+			},
+		},
+		"its source holds a variable":    {files: variableSource()},
+		"the Kustomization is suspended": {extra: "  suspend: true\n"},
 	}
 }
 
@@ -275,7 +304,10 @@ func TestValidateFluxFolderKeepsItsOwnChecksWhenUncertain(t *testing.T) {
 
 	const inTenant = "  targetNamespace: tenant\n"
 
-	for name, test := range uncertainCases() {
+	cases := uncertainCases()
+	maps.Copy(cases, embeddedCases())
+
+	for name, test := range cases {
 		for _, kyverno := range []string{"true", "false"} {
 			t.Run(name+" kyverno="+kyverno, func(t *testing.T) {
 				t.Parallel()
@@ -296,4 +328,101 @@ func TestValidateFluxFolderKeepsItsOwnChecksWhenUncertain(t *testing.T) {
 		_, err := runJudgedValidate(t, judgedTree(t, inTenant, files))
 		require.NoError(t, err)
 	})
+}
+
+// namespacePatch is the kustomize patch that gives the Flux Kustomization its
+// targetNamespace.
+const namespacePatch = "patches:\n  - target:\n      kind: Kustomization\n" +
+	"    patch: |-\n      - op: add\n        path: /spec/targetNamespace\n        value: tenant\n"
+
+// patchedFrom renders the Kustomization in file, which applies apps uncomposed,
+// with its targetNamespace patched on.
+func patchedFrom(file, resource string) map[string]string {
+	return map[string]string{
+		"clusters/prod/kustomization.yaml": kustomizationOf(resource) + namespacePatch,
+		file:                               fluxKustomization("apps", "flux-system", "./apps", ""),
+	}
+}
+
+// patchedBase applies an included base through a Kustomization of its own too.
+func patchedBase() map[string]string {
+	files := patchedFrom("clusters/base/apps.yaml", "../base")
+	files["clusters/base/kustomization.yaml"] = kustomizationOf("apps.yaml")
+	files["clusters/boot/base.yaml"] = fluxKustomization(
+		"base", "flux-system", "./clusters/base", "",
+	)
+
+	return files
+}
+
+// patchedParent has one parent patch the child that applies apps, and another that
+// nothing renders apply the same folder unpatched.
+func patchedParent() map[string]string {
+	const patch = "  patches:\n    - target:\n        kind: Kustomization\n      patch: |-\n" +
+		"        - op: add\n          path: /spec/targetNamespace\n          value: tenant\n"
+
+	return map[string]string{
+		"clusters/prod/kustomization.yaml": kustomizationOf("parent.yaml"),
+		"clusters/prod/parent.yaml": fluxKustomization(
+			"parent",
+			"flux-system",
+			"./parent",
+			patch,
+		),
+		"clusters/other/parent.yaml": fluxKustomization(
+			"parent",
+			"flux-system",
+			"./parent",
+			"",
+		),
+		"parent/kustomization.yaml": kustomizationOf("apps.yaml"),
+		"parent/apps.yaml":          fluxKustomization("apps", "flux-system", "./apps", ""),
+	}
+}
+
+// wrapped embeds an uncomposed Kustomization for apps in another object.
+func wrapped(object string) map[string]string {
+	return map[string]string{"clusters/other/wrapped.yaml": object +
+		`{apiVersion: kustomize.toolkit.fluxcd.io/v1, kind: Kustomization, metadata: {name: apps}, ` +
+		`spec: {path: ./apps, sourceRef: {kind: GitRepository, name: flux-system}}}` + "\n"}
+}
+
+// variableSource names its source through a Flux variable.
+func variableSource() map[string]string {
+	files := unrenderedFlux("./apps")
+	for name, content := range files {
+		files[name] = strings.Replace(
+			content, "    name: flux-system\n", "    name: ${source:=flux-system}\n", 1,
+		)
+	}
+
+	return files
+}
+
+// rerouted is patchedBase with apps named only by the base's own patch, so no file
+// says which folder the Kustomization applies.
+func rerouted() map[string]string {
+	files := patchedBase()
+	files["clusters/base/apps.yaml"] = fluxKustomization("apps", "flux-system", "./elsewhere", "")
+	files["clusters/base/kustomization.yaml"] = kustomizationOf("apps.yaml") +
+		"patches:\n  - target:\n      kind: Kustomization\n" +
+		"    patch: |-\n      - op: replace\n        path: /spec/path\n        value: ./apps\n"
+
+	return files
+}
+
+// brokenParent binds a parent whose patch cannot be applied, so what it applies is
+// not known.
+func brokenParent() map[string]string {
+	return map[string]string{
+		"clusters/prod/kustomization.yaml": kustomizationOf("apps.yaml", "parent.yaml"),
+		"clusters/prod/parent.yaml": fluxKustomization(
+			"parent",
+			"flux-system",
+			"./parent",
+			"  patches:\n    - target:\n        kind: ServiceAccount\n      patch: \"not: [valid\"\n",
+		),
+		"parent/kustomization.yaml": kustomizationOf("account.yaml"),
+		"parent/account.yaml":       "apiVersion: v1\nkind: ServiceAccount\nmetadata:\n  name: other\n",
+	}
 }
