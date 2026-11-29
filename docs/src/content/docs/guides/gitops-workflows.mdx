@@ -124,8 +124,11 @@ checked and as whom:
   for the schema and `--rules` checks, so an error-severity failure in that standalone build still
   fails the folder.
 - After the build, the Kustomization's `commonMetadata` labels and annotations are set on every
-  object it applies, as kustomize-controller does. Objects its HelmReleases render later do not get
+  object it applies, as kustomize-controller does. This happens after variable substitution, so a
+  `${VAR}` left in one of those values is not substituted again. Objects its HelmReleases render later do not get
   them.
+- A resource labelled or annotated `kustomize.toolkit.fluxcd.io/substitute: disabled` is checked
+  without variable substitution, as Flux applies it.
 - Cluster-scoped policies and `Namespace` objects that one folder renders also apply when other
   folders are checked, in the form its Flux Kustomization composes them, including folders Flux
   generates a kustomization for. A Flux patch that turns such a policy from audit to enforce is

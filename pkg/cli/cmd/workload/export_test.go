@@ -728,7 +728,7 @@ func ExportFinishRenderedValidationSubstitutions(
 	result render.Result,
 	opts *kubeconform.ValidationOptions,
 ) ([]byte, error) {
-	return finishRenderedValidationSubstitutions(ctx, result, opts)
+	return finishRenderedValidationSubstitutions(ctx, result, opts, nil)
 }
 
 // ExportResolveKubeconfigFlag exposes resolveKubeconfigFlag for testing.

@@ -1372,7 +1372,7 @@ func (v *kustomizationValidator) manifests(
 	if v.renderer != nil {
 		result, err := v.renderer.expand(ctx, kustDir)
 
-		return v.finishRendered(ctx, result, err)
+		return v.finishRendered(ctx, result, err, nil)
 	}
 
 	output, err := v.kustomize.Build(ctx, kustDir)
@@ -1386,13 +1386,15 @@ func (v *kustomizationValidator) manifests(
 }
 
 // finishRendered turns a render result into the validation input: it records
-// the render's degradations, applies the deferred Flux substitutions, and
+// the render's degradations, applies the deferred Flux substitutions and then
+// binding's commonMetadata (binding is nil for a folder as built on disk), and
 // attributes each document to the HelmRelease it came from. A render error is
 // returned unchanged.
 func (v *kustomizationValidator) finishRendered(
 	ctx context.Context,
 	result render.Result,
 	renderErr error,
+	binding *fluxBinding,
 ) ([]byte, map[string]string, error) {
 	if renderErr != nil {
 		return nil, nil, renderErr
@@ -1400,7 +1402,7 @@ func (v *kustomizationValidator) finishRendered(
 
 	v.sink.add(result.Degradations)
 
-	data, err := finishRenderedValidationSubstitutions(ctx, result, v.opts)
+	data, err := finishRenderedValidationSubstitutions(ctx, result, v.opts, binding)
 
 	return data, attributionFromDocuments(result.Documents), err
 }

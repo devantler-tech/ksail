@@ -1,11 +1,14 @@
 package workload_test
 
 import (
+	"fmt"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/devantler-tech/ksail/v7/pkg/cli/cmd/workload"
 	"github.com/stretchr/testify/require"
+	"sigs.k8s.io/yaml"
 )
 
 // releaseTeamLabelPolicy rejects a HelmRelease without a team label.
@@ -245,4 +248,210 @@ func TestValidateFluxBindingUnsettledKeepsCompositionError(t *testing.T) {
 	require.ErrorIs(t, err, workload.ErrFluxBindingsDoNotSettle)
 	require.ErrorContains(t, err, "apply Flux Kustomization flux-system/self")
 	require.ErrorContains(t, err, "unable to parse SM or JSON patch")
+}
+
+// literalMetadataPolicy admits a kind only when the note annotation is the
+// literal, unsubstituted token. The token is spelled out with a JMESPath join:
+// the policy's own text is substituted like any other document.
+func literalMetadataPolicy(kind string) string {
+	return `apiVersion: kyverno.io/v1
+kind: ClusterPolicy
+metadata:
+  name: require-literal-note
+spec:
+  validationFailureAction: Enforce
+  rules:
+    - name: literal-note
+      match:
+        any:
+          - resources:
+              kinds:
+                - ` + kind + `
+      validate:
+        message: "the note must stay literal"
+        deny:
+          conditions:
+            any:
+              - key: "{{ request.object.metadata.annotations.note || '' }}"
+                operator: NotEquals
+                value: "{{ join('', ['$', '{note}']) }}"
+`
+}
+
+// literalMetadata is a commonMetadata annotation whose value holds a
+// substitution token.
+const literalMetadata = "  commonMetadata:\n    annotations:\n      note: ${note}\n"
+
+// optOut marks a manifest as left alone by the Flux substitution of the
+// Kustomization that applies it.
+func optOut(manifest string) string {
+	return strings.Replace(manifest, "metadata:\n",
+		"metadata:\n  annotations:\n    kustomize.toolkit.fluxcd.io/substitute: disabled\n", 1)
+}
+
+// kustomize-controller substitutes variables while building and sets
+// commonMetadata when applying, so a token in a commonMetadata value that
+// reaches the child Kustomization stays literal (devantler-tech/ksail#8590).
+func TestValidateFluxBindingCommonMetadataIsNotSubstituted(t *testing.T) {
+	t.Parallel()
+
+	tree := func(t *testing.T, mark func(string) string) string {
+		t.Helper()
+
+		return writeTree(t, map[string]string{
+			"clusters/prod/kustomization.yaml": kustomizationOf("policy.yaml", "apps.yaml"),
+			"clusters/prod/policy.yaml":        literalMetadataPolicy("ConfigMap"),
+			"clusters/prod/apps.yaml": mark(fluxKustomization(
+				"apps", "flux-system", "./apps", literalMetadata,
+			)),
+			"apps/kustomization.yaml": kustomizationOf("configmap.yaml"),
+			"apps/configmap.yaml":     configMap("app-settings"),
+		})
+	}
+
+	t.Run("the token reaches the policy unexpanded", func(t *testing.T) {
+		t.Parallel()
+
+		_, err := runBindingValidate(t, tree(t, optOut))
+		require.NoError(t, err)
+	})
+
+	t.Run("control: the parent's own substitution expands it", func(t *testing.T) {
+		t.Parallel()
+
+		_, err := runBindingValidate(t, tree(t, func(manifest string) string { return manifest }))
+		require.ErrorIs(t, err, workload.ErrKyvernoPolicyViolation)
+	})
+}
+
+// With Helm rendering on, commonMetadata reaches the documents the
+// Kustomization applies, unsubstituted, and never a chart's rendered objects:
+// helm-controller applies those (devantler-tech/ksail#8590).
+func TestValidateFluxBindingCommonMetadataSkipsRenderedCharts(t *testing.T) {
+	t.Parallel()
+
+	validate := func(t *testing.T, policy string) error {
+		t.Helper()
+
+		root := writeTree(t, map[string]string{
+			"clusters/prod/kustomization.yaml": kustomizationOf("policy.yaml", "apps.yaml"),
+			"clusters/prod/policy.yaml":        policy,
+			"clusters/prod/apps.yaml": optOut(fluxKustomization(
+				"apps", "flux-system", "./apps", literalMetadata,
+			)),
+			"apps/kustomization.yaml": kustomizationOf("ocirepository.yaml", "helmrelease.yaml"),
+		})
+		writeKustomizationFiles(t, filepath.Join(root, "apps"), localChartURL(t, "validchart"))
+
+		_, err := runValidate(t, root, "--kyverno-policies",
+			"--schema-location-mode", "only", "--schema-location", t.TempDir())
+
+		return err
+	}
+
+	t.Run("a document the Kustomization applies has the literal value", func(t *testing.T) {
+		t.Parallel()
+
+		require.NoError(t, validate(t, literalMetadataPolicy("OCIRepository")))
+	})
+
+	t.Run("the chart's ConfigMap does not have the annotation", func(t *testing.T) {
+		t.Parallel()
+
+		err := validate(t, literalMetadataPolicy("ConfigMap"))
+		require.ErrorIs(t, err, workload.ErrKyvernoPolicyViolation)
+		require.ErrorContains(t, err, "ConfigMap/")
+	})
+}
+
+// Setting commonMetadata leaves every other value as it was: an entry of the
+// wrong type stays visible to the schema check, and a literal block at the end
+// of the document keeps its final newline (devantler-tech/ksail#8590).
+func TestWithCommonMetadataKeepsOtherValues(t *testing.T) {
+	t.Parallel()
+
+	data := `apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: settings
+  labels:
+    version: 1
+    team: old
+  annotations:
+    enabled: true
+data:
+  text: |
+    line`
+
+	out, err := workload.WithCommonMetadata([]byte(data), map[string]any{
+		"spec": map[string]any{"commonMetadata": map[string]any{
+			"labels":      map[string]any{"team": "platform", "quoted": "true"},
+			"annotations": map[string]any{"note": "x"},
+		}},
+	})
+	require.NoError(t, err)
+
+	var object map[string]any
+
+	require.NoError(t, yaml.Unmarshal(out, &object))
+	require.Equal(t, map[string]any{
+		"name":        "settings",
+		"labels":      map[string]any{"version": float64(1), "team": "platform", "quoted": "true"},
+		"annotations": map[string]any{"enabled": true, "note": "x"},
+	}, object["metadata"])
+	require.Equal(t, map[string]any{"text": "line\n"}, object["data"])
+}
+
+// A commonMetadata value stays a string whatever it replaces, and an empty or
+// missing field is filled (devantler-tech/ksail#8590).
+func TestWithCommonMetadataSetsStrings(t *testing.T) {
+	t.Parallel()
+
+	shapes := []string{
+		"", "    k: old\n", "    k: 1\n", "    k: true\n", "    k:\n", "    k: \"old\"\n",
+		"    k: |\n      old\n", "    other: kept\n",
+		" {}\n", " null\n", "absent",
+	}
+
+	for _, field := range []string{"labels", "annotations"} {
+		for _, shape := range shapes {
+			for _, value := range []string{"yes", "on", "y", "true", "1", "~", "", "a: b", "${x}", "l\n"} {
+				name := fmt.Sprintf("%s/%q/%q", field, shape, value)
+				t.Run(name, func(t *testing.T) {
+					t.Parallel()
+
+					metadata := "  " + field + ":\n" + shape
+					if strings.HasPrefix(shape, " {") || strings.HasPrefix(shape, " n") {
+						metadata = "  " + field + ":" + shape
+					}
+
+					if shape == "absent" {
+						metadata = ""
+					}
+
+					data := "apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: a\n" + metadata
+
+					out, err := workload.WithCommonMetadata([]byte(data), map[string]any{
+						"spec": map[string]any{"commonMetadata": map[string]any{
+							field: map[string]any{"k": value},
+						}},
+					})
+					require.NoError(t, err, data)
+
+					var object struct {
+						Metadata map[string]any `json:"metadata"`
+					}
+
+					require.NoError(t, yaml.Unmarshal(out, &object))
+
+					want := map[string]any{"k": value}
+					if strings.Contains(shape, "other") {
+						want["other"] = "kept"
+					}
+
+					require.Equal(t, want, object.Metadata[field], "%s%q", data, value)
+				})
+			}
+		}
+	}
 }
