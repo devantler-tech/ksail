@@ -3,6 +3,7 @@ package talosprovisioner
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"testing"
 	"testing/synctest"
@@ -13,6 +14,8 @@ import (
 	"github.com/siderolabs/talos/pkg/machinery/config/types/v1alpha1"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 )
 
 var (
@@ -44,6 +47,9 @@ func rollProvisioner(node *rollNode) *Provisioner {
 		logWriter:            io.Discard,
 		apiServerStateReader: node.read,
 		apiServerRoll:        defaultAPIServerRoll(),
+		talosAPIRetry: talosAPIRetryConfig{
+			maxAttempts: 2, baseWait: time.Millisecond, maxWait: time.Millisecond,
+		},
 	}
 }
 
@@ -114,7 +120,7 @@ func TestWaitForAPIServerRoll(t *testing.T) {
 
 			synctest.Test(t, func(t *testing.T) {
 				err := rollProvisioner(&rollNode{steps: test.steps}).
-					waitForAPIServerRoll(t.Context(), "10.0.0.2", before)
+					waitForAPIServerRoll(t.Context(), "10.0.0.2", before, nil)
 				require.ErrorIs(t, err, test.wantErr)
 			})
 		})
@@ -145,7 +151,7 @@ func TestWaitForAPIServerRollRestartsTheWindowOnAnotherRender(t *testing.T) {
 
 		err := prov.waitForAPIServerRoll(t.Context(), "10.0.0.2", apiServerState{
 			renderedVersion: "1", renderedAt: oldStart, startedAt: oldStart, ready: true,
-		})
+		}, nil)
 		require.NoError(t, err)
 		assert.Equal(
 			t,
@@ -166,7 +172,7 @@ func TestWaitForAPIServerRollSkipsTheStableWindowWhenNothingIsRendered(t *testin
 		started := time.Now()
 
 		err := rollProvisioner(&rollNode{steps: []rollStep{{state: before}}}).
-			waitForAPIServerRoll(t.Context(), "10.0.0.2", before)
+			waitForAPIServerRoll(t.Context(), "10.0.0.2", before, nil)
 		require.NoError(t, err)
 		assert.GreaterOrEqual(t, time.Since(started), apiServerRenderWindow)
 		assert.Less(t, time.Since(started), apiServerRenderWindow+apiServerRollInterval)
@@ -215,6 +221,10 @@ func TestApplyAndSettleAPIServer(t *testing.T) {
 		"unreadable control plane is not changed": {
 			role: RoleControlPlane, steps: []rollStep{{err: errRollRead}},
 			wantErr: errRollRead, wantStop: true, wantReads: true,
+		},
+		"lost answer stops the roll": {
+			role: RoleControlPlane, steps: []rollStep{before}, applyErr: context.DeadlineExceeded,
+			wantErr: context.DeadlineExceeded, wantStop: true, wantReads: true, wantApply: true,
 		},
 		"refused config does not stop the roll": {
 			role: RoleControlPlane, steps: []rollStep{before}, applyErr: errRollApply,
@@ -281,4 +291,148 @@ func TestAPIServerContainer(t *testing.T) {
 		require.NoError(t, err, name)
 		assert.False(t, found, name)
 	}
+}
+
+func TestWaitForAPIServerRollNeedsAServingAPIServer(t *testing.T) {
+	t.Parallel()
+
+	oldStart, renderedAt, newStart := rollTimes()
+	before := apiServerState{
+		renderedVersion: "1", renderedAt: oldStart, startedAt: oldStart, ready: true,
+	}
+	running := []rollStep{{state: apiServerState{
+		renderedVersion: "2", renderedAt: renderedAt, startedAt: newStart, ready: true,
+	}}}
+
+	synctest.Test(t, func(t *testing.T) {
+		err := rollProvisioner(&rollNode{steps: running}).waitForAPIServerRoll(
+			t.Context(), "10.0.0.2", before,
+			func(context.Context) error { return errRollRead },
+		)
+		require.ErrorIs(t, err, errRollRead)
+	})
+
+	synctest.Test(t, func(t *testing.T) {
+		require.NoError(t, rollProvisioner(&rollNode{steps: running}).waitForAPIServerRoll(
+			t.Context(), "10.0.0.2", before, func(context.Context) error { return nil },
+		))
+	})
+}
+
+func TestWaitForAPIServerRollRefusesACrashLoop(t *testing.T) {
+	t.Parallel()
+
+	synctest.Test(t, func(t *testing.T) {
+		oldStart, renderedAt, newStart := rollTimes()
+		began := time.Now()
+		prov := rollProvisioner(&rollNode{})
+		prov.apiServerStateReader = func(context.Context, string) (apiServerState, error) {
+			return apiServerState{
+				renderedVersion: "2", renderedAt: renderedAt, ready: true,
+				startedAt: newStart.Add(
+					time.Since(began).Truncate(apiServerStableWindow - apiServerRollInterval),
+				),
+			}, nil
+		}
+
+		err := prov.waitForAPIServerRoll(t.Context(), "10.0.0.2", apiServerState{
+			renderedVersion: "1", renderedAt: oldStart, startedAt: oldStart, ready: true,
+		}, nil)
+		require.ErrorIs(t, err, errAPIServerRolling)
+	})
+}
+
+func TestWaitForAPIServerRollSeesARecreatedPod(t *testing.T) {
+	t.Parallel()
+
+	synctest.Test(t, func(t *testing.T) {
+		oldStart, renderedAt, newStart := rollTimes()
+		started := time.Now()
+
+		err := rollProvisioner(&rollNode{steps: []rollStep{{state: apiServerState{
+			renderedVersion: "1", renderedAt: renderedAt, startedAt: newStart, ready: true,
+		}}}}).waitForAPIServerRoll(t.Context(), "10.0.0.2", apiServerState{
+			renderedVersion: "1", renderedAt: oldStart, startedAt: oldStart, ready: true,
+		}, nil)
+		require.NoError(t, err)
+		assert.GreaterOrEqual(t, time.Since(started), apiServerStableWindow)
+	})
+}
+
+func TestWaitForAPIServerRollBoundsAHangingRead(t *testing.T) {
+	t.Parallel()
+
+	synctest.Test(t, func(t *testing.T) {
+		prov := rollProvisioner(&rollNode{})
+		prov.apiServerStateReader = func(ctx context.Context, _ string) (apiServerState, error) {
+			<-ctx.Done()
+
+			return apiServerState{}, ctx.Err()
+		}
+
+		started := time.Now()
+
+		require.Error(t, prov.waitForAPIServerRoll(
+			t.Context(), "10.0.0.2", apiServerState{}, nil,
+		))
+		assert.LessOrEqual(t, time.Since(started), apiServerRollTimeout)
+	})
+}
+
+func TestNodeMayHaveAccepted(t *testing.T) {
+	t.Parallel()
+
+	for code, want := range map[codes.Code]bool{
+		codes.Unavailable: true, codes.DeadlineExceeded: true, codes.Canceled: true,
+		codes.Aborted: true, codes.InvalidArgument: false, codes.PermissionDenied: false,
+	} {
+		err := fmt.Errorf("apply: %w", status.Error(code, "answer"))
+		assert.Equal(t, want, nodeMayHaveAccepted(err), code.String())
+	}
+
+	assert.True(t, nodeMayHaveAccepted(fmt.Errorf("apply: %w", context.DeadlineExceeded)))
+	assert.True(t, nodeMayHaveAccepted(fmt.Errorf("%w: gave up", errRetriesExhausted)))
+	assert.False(t, nodeMayHaveAccepted(errRollApply))
+}
+
+func TestApplyNodesInOrderStopsAtTheFirstError(t *testing.T) {
+	t.Parallel()
+
+	nodes := []nodeWithRole{{IP: "10.0.0.2"}, {IP: "10.0.0.3"}, {IP: "10.0.0.4"}}
+
+	var applied []string
+
+	err := applyNodesInOrder(nodes, func(node nodeWithRole) error {
+		applied = append(applied, node.IP)
+
+		if node.IP == "10.0.0.3" {
+			return errAPIServerRollStopped
+		}
+
+		return nil
+	})
+	require.ErrorIs(t, err, errAPIServerRollStopped)
+	assert.Equal(t, []string{"10.0.0.2", "10.0.0.3"}, applied)
+}
+
+func TestReadAPIServerStateIsBounded(t *testing.T) {
+	t.Parallel()
+
+	synctest.Test(t, func(t *testing.T) {
+		prov := rollProvisioner(&rollNode{})
+		prov.apiServerStateReader = func(ctx context.Context, _ string) (apiServerState, error) {
+			<-ctx.Done()
+
+			return apiServerState{}, ctx.Err()
+		}
+
+		ctx, cancel := context.WithTimeout(t.Context(), apiServerRollTimeout)
+		defer cancel()
+
+		started := time.Now()
+
+		_, err := prov.readAPIServerState(ctx, "10.0.0.2")
+		require.ErrorIs(t, err, context.DeadlineExceeded)
+		assert.Equal(t, apiServerReadTimeout, time.Since(started))
+	})
 }

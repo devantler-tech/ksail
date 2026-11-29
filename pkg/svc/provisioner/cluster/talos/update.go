@@ -1169,14 +1169,9 @@ func (p *Provisioner) applyInPlaceConfigChanges(
 		}
 	}
 
-	for _, node := range nodes {
-		err := p.applyNodeConfig(ctx, node, secretsSource, result)
-		if err != nil {
-			return err
-		}
-	}
-
-	return nil
+	return applyNodesInOrder(nodes, func(node nodeWithRole) error {
+		return p.applyNodeConfig(ctx, node, secretsSource, result)
+	})
 }
 
 // fetchSecretsSource returns a control-plane node's running config, used to seed

@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
+	"strconv"
 	"time"
 
 	"github.com/cosi-project/runtime/pkg/safe"
@@ -12,6 +14,8 @@ import (
 	talosconfig "github.com/siderolabs/talos/pkg/machinery/config"
 	"github.com/siderolabs/talos/pkg/machinery/config/configdiff"
 	talosresk8s "github.com/siderolabs/talos/pkg/machinery/resources/k8s"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 	corev1 "k8s.io/api/core/v1"
 )
 
@@ -28,6 +32,9 @@ const (
 	// apiServerRollInterval spaces the reads of the settle wait. Talos itself
 	// refreshes the static pod status every 15 seconds.
 	apiServerRollInterval = 3 * time.Second
+
+	// apiServerReadTimeout bounds one read of a node's kube-apiserver state.
+	apiServerReadTimeout = 20 * time.Second
 )
 
 var (
@@ -55,6 +62,12 @@ type apiServerState struct {
 // the rendered definition. Container start times carry whole seconds only.
 func (s apiServerState) runsRendered() bool {
 	return s.ready && !s.startedAt.Before(s.renderedAt.Truncate(time.Second))
+}
+
+// sameRender reports whether both states name the same rendered definition. The
+// version alone is not enough: Talos restarts it when it recreates the pod.
+func (s apiServerState) sameRender(other apiServerState) bool {
+	return s.renderedVersion == other.renderedVersion && s.renderedAt.Equal(other.renderedAt)
 }
 
 // apiServerRoll holds the timing of the settle wait, so tests can shorten it.
@@ -103,20 +116,36 @@ func (p *Provisioner) applyAndSettleAPIServer(
 		return apply()
 	}
 
-	before, err := p.apiServerStateReader(ctx, node.IP)
+	var before apiServerState
+
+	err = p.retryTransientTalosAPICall(ctx, node.IP, "kube-apiserver state read",
+		func(ctx context.Context) error {
+			var readErr error
+
+			before, readErr = p.readAPIServerState(ctx, node.IP)
+
+			return readErr
+		})
 	if err != nil {
 		return fmt.Errorf(
-			"%w: read kube-apiserver state before applying config: %w",
-			errAPIServerRollStopped, err,
+			"%w: read kube-apiserver state of %s before applying config: %w",
+			errAPIServerRollStopped, node.IP, err,
 		)
 	}
 
+	serves := p.apiServerProbeFor(ctx, node.IP, desired)
+
 	err = apply()
 	if err != nil {
+		if nodeMayHaveAccepted(err) {
+			return fmt.Errorf("%w: %s may have taken the config: %w",
+				errAPIServerRollStopped, node.IP, err)
+		}
+
 		return err
 	}
 
-	err = p.waitForAPIServerRoll(ctx, node.IP, before)
+	err = p.waitForAPIServerRoll(ctx, node.IP, before, serves)
 	if err != nil {
 		return fmt.Errorf("%w: %w", errAPIServerRollStopped, err)
 	}
@@ -124,68 +153,163 @@ func (p *Provisioner) applyAndSettleAPIServer(
 	return nil
 }
 
+// nodeMayHaveAccepted reports whether a failed apply leaves open whether the node
+// took the config: Talos stores it before it answers, so a lost answer is no refusal.
+func nodeMayHaveAccepted(err error) bool {
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) ||
+		isTransientTalosAPIError(err) || errors.Is(err, errRetriesExhausted) {
+		return true
+	}
+
+	switch status.Code(err) { //nolint:exhaustive // every other code is the node's own answer
+	case codes.Unavailable, codes.DeadlineExceeded, codes.Canceled, codes.Aborted:
+		return true
+	default:
+		return false
+	}
+}
+
+// apiServerProbeFor returns a check that the node's kube-apiserver answers, or nil
+// when it does not answer this machine even before the change. Talos 1.13 and
+// v1alpha1 configs give kube-apiserver no readiness probe, so its container counts
+// as ready as soon as it runs; only a connection shows that it serves.
+func (p *Provisioner) apiServerProbeFor(
+	ctx context.Context,
+	nodeIP string,
+	desired talosconfig.Provider,
+) func(ctx context.Context) error {
+	caConfig := desired.K8sAPIServerCAConfig()
+	if caConfig == nil || caConfig.IssuingCA() == nil {
+		return nil
+	}
+
+	caPEM := caConfig.IssuingCA().Crt
+	serverName := clusterEndpointHostname(desired)
+
+	probe := func(ctx context.Context) error {
+		ctx, cancel := context.WithTimeout(ctx, apiServerHandshakeTimeout)
+		defer cancel()
+
+		return p.apiServerProbe(ctx, nodeIP, serverName, caPEM)
+	}
+
+	if probe(ctx) != nil {
+		p.logf("  ⓘ %s does not answer the Kubernetes API from here; "+
+			"relying on what the node reports\n", nodeIP)
+
+		return nil
+	}
+
+	return probe
+}
+
+// probeAPIServer completes one TLS handshake with the node's kube-apiserver.
+func probeAPIServer(ctx context.Context, nodeIP, serverName string, caPEM []byte) error {
+	dialer, err := servingCertificateDialer(serverName, caPEM)
+	if err != nil {
+		return err
+	}
+
+	conn, err := dialer.DialContext(
+		ctx, "tcp", net.JoinHostPort(nodeIP, strconv.Itoa(kubernetesAPIPort)),
+	)
+	if err != nil {
+		return fmt.Errorf("connect to kube-apiserver: %w", err)
+	}
+
+	_ = conn.Close()
+
+	return nil
+}
+
+// readAPIServerState bounds one read, so a connection that swallows traffic cannot
+// outlast the wait it belongs to.
+func (p *Provisioner) readAPIServerState(
+	ctx context.Context,
+	nodeIP string,
+) (apiServerState, error) {
+	ctx, cancel := context.WithTimeout(ctx, apiServerReadTimeout)
+	defer cancel()
+
+	return p.apiServerStateReader(ctx, nodeIP)
+}
+
 // waitForAPIServerRoll waits until Talos has rendered a kube-apiserver definition
-// newer than before, the kubelet runs it, and it stayed ready for the stable
-// window. The window covers a second render: the files kube-apiserver reads are
-// rendered separately from its arguments. It returns at once after the render
-// window when nothing was rendered.
+// other than before's, the kubelet runs it, and the same container stayed ready and
+// serving for the stable window. The window covers a second render: the files
+// kube-apiserver reads are rendered separately from its arguments. It returns after
+// the render window when nothing was rendered.
 func (p *Provisioner) waitForAPIServerRoll(
 	ctx context.Context,
 	nodeIP string,
 	before apiServerState,
+	serves func(ctx context.Context) error,
 ) error {
 	started := time.Now()
 	lastErr := errAPIServerRolling
 
-	var settledSince time.Time
+	ctx, cancel := context.WithTimeout(ctx, p.apiServerRoll.timeout)
+	defer cancel()
 
-	settledVersion := ""
-	rendered := false
+	var (
+		settledSince time.Time
+		settled      apiServerState
+		rendered     bool
+	)
 
 	for {
-		state, err := p.apiServerStateReader(ctx, nodeIP)
+		state, err := p.readAPIServerState(ctx, nodeIP)
+		rendered = rendered || (err == nil && !state.sameRender(before))
+
+		if err == nil && rendered {
+			err = p.checkAPIServerRuns(ctx, state, serves)
+		}
 
 		switch {
 		case err != nil:
-			lastErr = err
 			settledSince = time.Time{}
-		case state.renderedVersion != before.renderedVersion:
-			rendered = true
 
-			if !state.runsRendered() || state.renderedVersion != settledVersion {
-				settledSince = time.Time{}
-				lastErr = errAPIServerRolling
+			// A read cut short by the deadline says nothing about the server.
+			if ctx.Err() == nil {
+				lastErr = err
 			}
-
-			if state.runsRendered() && settledSince.IsZero() {
-				settledSince = time.Now()
-				settledVersion = state.renderedVersion
-
-				_, _ = fmt.Fprintf(
-					p.logWriter, "  ⏳ Waiting for kube-apiserver on %s to stay ready\n", nodeIP,
-				)
+		case !rendered:
+			if time.Since(started) >= p.apiServerRoll.renderWindow {
+				return nil
 			}
-		}
-
-		elapsed := time.Since(started)
-
-		switch {
-		case !settledSince.IsZero() && time.Since(settledSince) >= p.apiServerRoll.stableWindow:
+		case settledSince.IsZero() || state != settled:
+			settledSince, settled = time.Now(), state
+		case time.Since(settledSince) >= p.apiServerRoll.stableWindow:
 			return nil
-		case !rendered && err == nil && elapsed >= p.apiServerRoll.renderWindow:
-			return nil
-		case elapsed >= p.apiServerRoll.timeout:
-			return fmt.Errorf(
-				"wait %s for kube-apiserver on %s: %w", p.apiServerRoll.timeout, nodeIP, lastErr,
-			)
 		}
 
 		select {
 		case <-ctx.Done():
-			return fmt.Errorf("wait for kube-apiserver on %s: %w", nodeIP, ctx.Err())
+			return fmt.Errorf(
+				"kube-apiserver on %s did not settle within %s: %w",
+				nodeIP, p.apiServerRoll.timeout, lastErr,
+			)
 		case <-time.After(p.apiServerRoll.interval):
 		}
 	}
+}
+
+// checkAPIServerRuns reports why the node's kube-apiserver does not yet run and
+// serve the rendered definition, or nil when it does.
+func (p *Provisioner) checkAPIServerRuns(
+	ctx context.Context,
+	state apiServerState,
+	serves func(ctx context.Context) error,
+) error {
+	if !state.runsRendered() {
+		return errAPIServerRolling
+	}
+
+	if serves == nil {
+		return nil
+	}
+
+	return serves(ctx)
 }
 
 // fetchAPIServerState reads the node's rendered kube-apiserver static pod and the
@@ -223,8 +347,8 @@ func (p *Provisioner) fetchAPIServerState(
 		return state, fmt.Errorf("list static pod statuses: %w", err)
 	}
 
-	for status := range statuses.All() {
-		startedAt, ready, found, decodeErr := apiServerContainer(status.TypedSpec().PodStatus)
+	for podStatus := range statuses.All() {
+		startedAt, ready, found, decodeErr := apiServerContainer(podStatus.TypedSpec().PodStatus)
 		if decodeErr != nil {
 			return state, decodeErr
 		}
@@ -249,14 +373,14 @@ func apiServerContainer(podStatus map[string]any) (time.Time, bool, bool, error)
 		return time.Time{}, false, false, fmt.Errorf("encode static pod status: %w", err)
 	}
 
-	var status corev1.PodStatus
+	var decoded corev1.PodStatus
 
-	err = json.Unmarshal(raw, &status)
+	err = json.Unmarshal(raw, &decoded)
 	if err != nil {
 		return time.Time{}, false, false, fmt.Errorf("decode static pod status: %w", err)
 	}
 
-	for _, container := range status.ContainerStatuses {
+	for _, container := range decoded.ContainerStatuses {
 		if container.Name != talosresk8s.APIServerID || container.State.Running == nil {
 			continue
 		}
@@ -267,4 +391,17 @@ func apiServerContainer(podStatus map[string]any) (time.Time, bool, bool, error)
 	}
 
 	return time.Time{}, false, false, nil
+}
+
+// applyNodesInOrder applies to one node after the other and stops at the first
+// error, so no node after a control plane that did not settle is touched.
+func applyNodesInOrder(nodes []nodeWithRole, apply func(node nodeWithRole) error) error {
+	for _, node := range nodes {
+		err := apply(node)
+		if err != nil {
+			return err
+		}
+	}
+
+	return nil
 }
