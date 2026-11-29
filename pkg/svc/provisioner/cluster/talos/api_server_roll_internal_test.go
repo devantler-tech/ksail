@@ -545,6 +545,7 @@ func TestAskAPIServerReady(t *testing.T) {
 	t.Parallel()
 
 	ready := http.StatusInternalServerError
+	requests := 0
 	server := httptest.NewTLSServer(http.HandlerFunc(
 		func(writer http.ResponseWriter, request *http.Request) {
 			if request.URL.Path != "/readyz" {
@@ -553,6 +554,9 @@ func TestAskAPIServerReady(t *testing.T) {
 				return
 			}
 
+			requests++
+
+			writer.Header().Set("Retry-After", "1")
 			writer.WriteHeader(ready)
 		},
 	))
@@ -566,7 +570,10 @@ func TestAskAPIServerReady(t *testing.T) {
 	}
 	address := server.Listener.Addr().String()
 
-	require.Error(t, askAPIServerReady(t.Context(), config, address, "example.com"))
+	err := askAPIServerReady(t.Context(), config, address, "example.com")
+	require.Error(t, err)
+	assert.True(t, apiServerAnswered(err))
+	assert.Equal(t, 1, requests)
 
 	ready = http.StatusOK
 

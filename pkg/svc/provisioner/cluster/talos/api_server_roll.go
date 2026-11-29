@@ -283,7 +283,7 @@ func askAPIServerReady(
 		return fmt.Errorf("create Kubernetes client: %w", err)
 	}
 
-	err = client.Discovery().RESTClient().Get().AbsPath("/readyz").Do(ctx).Error()
+	err = client.Discovery().RESTClient().Get().AbsPath("/readyz").MaxRetries(0).Do(ctx).Error()
 	if err != nil {
 		return fmt.Errorf("ask kube-apiserver whether it is ready: %w", err)
 	}
