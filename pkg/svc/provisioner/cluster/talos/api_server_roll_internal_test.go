@@ -705,3 +705,125 @@ func TestApplyThatLostAnEarlierAnswerStopsTheRoll(t *testing.T) {
 		assert.Equal(t, len(answers), attempts)
 	})
 }
+
+func TestWaitForAPIServerRollRefusesARenderDuringTheLastObservation(t *testing.T) {
+	t.Parallel()
+
+	oldStart, renderedAt, newStart := rollTimes()
+	before := apiServerState{
+		renderedVersion: "1", renderedAt: oldStart, startedAt: oldStart, ready: true,
+	}
+	running := apiServerState{
+		renderedVersion: "2", renderedAt: renderedAt, startedAt: newStart, ready: true,
+	}
+	renderedAgain := running
+	renderedAgain.renderedVersion = "3"
+	renderedAgain.renderedAt = newStart.Add(time.Second)
+
+	// The read after the last one of the window sees the second render.
+	reads := int(apiServerStableWindow/apiServerRollInterval) + 1
+	lastReads := map[string]rollStep{
+		"rendered again": {state: renderedAgain}, "unreadable": {err: errRollRead},
+	}
+
+	for name, last := range lastReads {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			synctest.Test(t, func(t *testing.T) {
+				steps := make([]rollStep, 0, reads+1)
+				for range reads {
+					steps = append(steps, rollStep{state: running})
+				}
+
+				err := rollProvisioner(&rollNode{steps: append(steps, last)}).
+					waitForAPIServerRoll(t.Context(), "10.0.0.2", before, nil)
+				require.Error(t, err)
+			})
+		})
+	}
+}
+
+func TestWaitForAPIServerRollRefusesTheOldContainerRenderedInItsStartSecond(t *testing.T) {
+	t.Parallel()
+
+	synctest.Test(t, func(t *testing.T) {
+		_, renderedAt, _ := rollTimes()
+		startedAt := renderedAt.Truncate(time.Second)
+		before := apiServerState{
+			renderedVersion: "1", renderedAt: startedAt.Add(-time.Minute),
+			startedAt: startedAt, ready: true,
+		}
+		same := apiServerState{
+			renderedVersion: "2", renderedAt: renderedAt, startedAt: startedAt, ready: true,
+		}
+
+		err := rollProvisioner(&rollNode{steps: []rollStep{{state: same}}}).
+			waitForAPIServerRoll(t.Context(), "10.0.0.2", before, nil)
+		require.ErrorIs(t, err, errAPIServerRolling)
+
+		// The same times without that predecessor are a container that started
+		// right after its render.
+		before.startedAt = before.renderedAt
+		require.NoError(t, rollProvisioner(&rollNode{steps: []rollStep{{state: same}}}).
+			waitForAPIServerRoll(t.Context(), "10.0.0.2", before, nil))
+	})
+}
+
+func TestUnchangedControlPlaneWithAnAmbiguousStartWaitsForTheWindow(t *testing.T) {
+	t.Parallel()
+
+	synctest.Test(t, func(t *testing.T) {
+		_, renderedAt, _ := rollTimes()
+		started := time.Now()
+
+		err := rollProvisioner(&rollNode{steps: []rollStep{{state: apiServerState{
+			renderedVersion: "2", renderedAt: renderedAt,
+			startedAt: renderedAt.Truncate(time.Second), ready: true,
+		}}}}).applyAndSettleAPIServer(
+			t.Context(), nodeWithRole{IP: "10.0.0.2", Role: RoleControlPlane},
+			rollConfig(t, true), rollConfig(t, true), func() error { return nil },
+		)
+		require.NoError(t, err)
+		assert.GreaterOrEqual(t, time.Since(started), apiServerStableWindow)
+	})
+}
+
+func TestApplyNodeConfigStopsAtAControlPlaneItCannotInspect(t *testing.T) {
+	t.Parallel()
+
+	unreadable := func(context.Context, string) (talosconfig.Provider, error) {
+		return nil, errRollRead
+	}
+	readable := func(context.Context, string) (talosconfig.Provider, error) {
+		return rollConfig(t, false), nil
+	}
+
+	tests := map[string]struct {
+		role    string
+		fetch   func(context.Context, string) (talosconfig.Provider, error)
+		wantErr error
+	}{
+		"control plane unreadable":  {RoleControlPlane, unreadable, errAPIServerRollStopped},
+		"control plane unbuildable": {RoleControlPlane, readable, errAPIServerRollStopped},
+		"worker unreadable":         {RoleWorker, unreadable, nil},
+		"worker unbuildable":        {RoleWorker, readable, nil},
+	}
+
+	for name, test := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			prov := rollProvisioner(&rollNode{})
+			prov.nodeConfigFetcher = test.fetch
+			result := &clusterupdate.UpdateResult{}
+
+			// No configuration builds for a pool the cluster does not have.
+			err := prov.applyNodeConfig(t.Context(), nodeWithRole{
+				IP: "10.0.0.2", Role: test.role, AutoscalerPool: "missing",
+			}, nil, result)
+			require.ErrorIs(t, err, test.wantErr)
+			assert.Len(t, result.FailedChanges, 1)
+		})
+	}
+}

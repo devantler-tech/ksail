@@ -1202,18 +1202,18 @@ func (p *Provisioner) applyNodeConfig(
 	secretsSource talosconfig.Provider,
 	result *clusterupdate.UpdateResult,
 ) error {
-	running, err := p.fetchNodeConfig(ctx, node.IP)
+	running, err := p.nodeConfigFetcher(ctx, node.IP)
 	if err != nil {
 		p.recordNodeConfigFailure(node, result, fmt.Sprintf("fetch running config: %v", err))
 
-		return nil
+		return stopAtUnreadControlPlane(node, "fetch running config", err)
 	}
 
 	desired, err := p.buildDesiredConfigForNode(running, secretsSource, node)
 	if err != nil {
 		p.recordNodeConfigFailure(node, result, fmt.Sprintf("build desired config: %v", err))
 
-		return nil
+		return stopAtUnreadControlPlane(node, "build desired config", err)
 	}
 
 	err = p.applyAndSettleAPIServer(ctx, node, running, desired, func() error {

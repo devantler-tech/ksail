@@ -70,6 +70,12 @@ func (s apiServerState) runsRendered() bool {
 	return s.ready && !s.startedAt.Before(s.renderedAt.Truncate(time.Second))
 }
 
+// startAmbiguous reports whether the container started in the second its definition
+// was rendered in, so whole-second start times cannot order the two.
+func (s apiServerState) startAmbiguous() bool {
+	return s.startedAt.Equal(s.renderedAt.Truncate(time.Second))
+}
+
 // sameRender reports whether both states name the same rendered definition. The
 // version alone is not enough: Talos restarts it when it recreates the pod.
 func (s apiServerState) sameRender(other apiServerState) bool {
@@ -162,7 +168,7 @@ func (p *Provisioner) applyUnchangedControlPlane(
 		return stopAPIServerRoll(node, "apply config", err)
 	}
 
-	if p.checkAPIServerRuns(ctx, state, serves) == nil {
+	if !state.startAmbiguous() && p.checkAPIServerRuns(ctx, state, serves) == nil {
 		return nil
 	}
 
@@ -178,6 +184,17 @@ func (p *Provisioner) applyUnchangedControlPlane(
 
 func stopAPIServerRoll(node nodeWithRole, action string, err error) error {
 	return fmt.Errorf("%w: %s on %s: %w", errAPIServerRollStopped, action, node.IP, err)
+}
+
+// stopAtUnreadControlPlane stops the roll at a control plane whose kube-apiserver was
+// not inspected: an earlier roll may have stopped there, so changing the next one could
+// take two down. A worker cannot, so the update goes on.
+func stopAtUnreadControlPlane(node nodeWithRole, action string, err error) error {
+	if node.Role != RoleControlPlane {
+		return nil
+	}
+
+	return stopAPIServerRoll(node, action, err)
 }
 
 // servingCheck returns a check that the node's kube-apiserver is ready under the
@@ -341,10 +358,10 @@ func (p *Provisioner) waitForAPIServerRoll(
 	for {
 		state, err := p.readAPIServerState(ctx, nodeIP)
 		if err == nil && watch.sawRender(state) {
-			err = p.checkAPIServerRuns(ctx, state, serves)
+			err = errors.Join(watch.checkReplaced(state), p.checkAPIServerRuns(ctx, state, serves))
 		}
 
-		if watch.done(state, err) {
+		if watch.done(state, err) && p.stillReports(ctx, nodeIP, state) {
 			return nil
 		}
 
@@ -364,6 +381,18 @@ func (p *Provisioner) waitForAPIServerRoll(
 	}
 }
 
+// stillReports reads the node once more, so a definition rendered while the last
+// observation was being made is not taken for the settled one.
+func (p *Provisioner) stillReports(
+	ctx context.Context,
+	nodeIP string,
+	state apiServerState,
+) bool {
+	confirmed, err := p.readAPIServerState(ctx, nodeIP)
+
+	return err == nil && confirmed == state
+}
+
 // apiServerWatch follows one control plane from the config change until its
 // kube-apiserver settled or turned out not to be affected.
 type apiServerWatch struct {
@@ -380,6 +409,16 @@ func (w *apiServerWatch) sawRender(state apiServerState) bool {
 	w.rendered = !state.sameRender(w.before)
 
 	return w.rendered
+}
+
+// checkReplaced reports a container that already ran before the change. Its start
+// time can pass for a later one when the definition is rendered in the same second.
+func (w *apiServerWatch) checkReplaced(state apiServerState) error {
+	if state.startedAt.Equal(w.before.startedAt) {
+		return errAPIServerRolling
+	}
+
+	return nil
 }
 
 // done takes one observation, whose error says why kube-apiserver does not yet run
