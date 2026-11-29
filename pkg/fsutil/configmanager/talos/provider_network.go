@@ -158,7 +158,9 @@ func nodeIPValidSubnets(node talosconfig.Provider) []string {
 // on Hetzner the public one, where the firewalls drop its tunnel, so pods reach
 // only pods on their own node.
 //
-// Patches that already choose flannel's interface or address keep that choice.
+// Patches that already choose flannel's interface or address keep that choice. An
+// IPv6 pod network keeps flannel's default too: flannel needs an IPv6 address on
+// the interface it uses, and the private network has none.
 func (c *Configs) flannelInterfacePatches(network netip.Prefix) []Patch {
 	node := c.ControlPlane()
 	if node == nil {
@@ -167,6 +169,14 @@ func (c *Configs) flannelInterfacePatches(network netip.Prefix) []Patch {
 
 	flannel := node.K8sFlannelCNIConfig()
 	if flannel == nil || slices.ContainsFunc(flannel.ExtraArgs(), selectsFlannelAddress) {
+		return nil
+	}
+
+	if pods := node.K8sNetworkConfig(); pods != nil &&
+		slices.ContainsFunc(
+			pods.PodCIDRs(),
+			func(cidr netip.Prefix) bool { return cidr.Addr().Is6() },
+		) {
 		return nil
 	}
 
@@ -193,7 +203,7 @@ func (c *Configs) flannelInterfacePatches(network netip.Prefix) []Patch {
 // selectsFlannelAddress matches --iface, --iface-regex, --iface-can-reach and
 // --public-ip, with one or two dashes.
 func selectsFlannelAddress(arg string) bool {
-	name := strings.TrimLeft(arg, "-")
+	name, _, _ := strings.Cut(strings.TrimLeft(arg, "-"), "=")
 
-	return strings.HasPrefix(name, "iface") || strings.HasPrefix(name, "public-ip")
+	return slices.Contains([]string{"iface", "iface-regex", "iface-can-reach", "public-ip"}, name)
 }

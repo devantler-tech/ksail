@@ -259,11 +259,15 @@ func TestConfigs_WithProviderNetworksKeepsPatchedFlannelInterface(t *testing.T) 
 			)
 		}
 
-		updated, err := providerNetworkConfigs(t, contract, flannelPatch(contract, "--v=2")).
+		updated, err := providerNetworkConfigs(
+			t,
+			contract,
+			flannelPatch(contract, "--public-ipv6=fd00::9"),
+		).
 			WithProviderNetworks(providerCluster(v1alpha1.ProviderHetzner, ""))
 		require.NoError(t, err)
 		assert.Equal(
-			t, []string{"--v=2", "--iface-can-reach=10.0.0.1"},
+			t, []string{"--public-ipv6=fd00::9", "--iface-can-reach=10.0.0.1"},
 			updated.ControlPlane().K8sFlannelCNIConfig().ExtraArgs(),
 		)
 	}
@@ -280,5 +284,26 @@ func TestConfigs_WithProviderNetworksKeepsDisabledFlannel(t *testing.T) {
 		}).WithProviderNetworks(providerCluster(v1alpha1.ProviderHetzner, ""))
 		require.NoError(t, err)
 		assert.Nil(t, updated.ControlPlane().K8sFlannelCNIConfig())
+	}
+}
+
+// Flannel needs an IPv6 address on its interface for an IPv6 pod network, and
+// the private network has none.
+func TestConfigs_WithProviderNetworksKeepsFlannelDefaultForIPv6Pods(t *testing.T) {
+	t.Parallel()
+
+	for _, contract := range providerNetworkContracts() {
+		const pods = "podSubnets: [10.244.0.0/16, 'fd00:244::/56']\n"
+
+		content := "cluster:\n  network:\n    " + pods
+		if contract.MultidocKubernetesConfigSupported() {
+			content = "apiVersion: v1alpha1\nkind: KubeNetworkConfig\n" + pods
+		}
+
+		updated, err := providerNetworkConfigs(t, contract, talos.Patch{
+			Path: "pods", Scope: talos.PatchScopeCluster, Content: []byte(content),
+		}).WithProviderNetworks(providerCluster(v1alpha1.ProviderHetzner, ""))
+		require.NoError(t, err)
+		assert.Empty(t, updated.ControlPlane().K8sFlannelCNIConfig().ExtraArgs())
 	}
 }
