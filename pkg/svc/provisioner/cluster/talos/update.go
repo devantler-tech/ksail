@@ -1170,7 +1170,10 @@ func (p *Provisioner) applyInPlaceConfigChanges(
 	}
 
 	for _, node := range nodes {
-		p.applyNodeConfig(ctx, node, secretsSource, result)
+		err := p.applyNodeConfig(ctx, node, secretsSource, result)
+		if err != nil {
+			return err
+		}
 	}
 
 	return nil
@@ -1196,37 +1199,41 @@ func (p *Provisioner) fetchSecretsSource(
 // applyNodeConfig overlays the role-scoped user patches onto a node's running
 // config and applies the result (NO_REBOOT), recording success or failure. The
 // secretsSource (a control-plane config) supplies the cluster PKI for the rebuild;
-// see buildDesiredNodeConfig.
+// see buildDesiredNodeConfig. The returned error is non-nil only when no further
+// node may be changed (see applyAndSettleAPIServer).
 func (p *Provisioner) applyNodeConfig(
 	ctx context.Context,
 	node nodeWithRole,
 	secretsSource talosconfig.Provider,
 	result *clusterupdate.UpdateResult,
-) {
+) error {
 	running, err := p.fetchNodeConfig(ctx, node.IP)
 	if err != nil {
 		p.recordNodeConfigFailure(node, result, fmt.Sprintf("fetch running config: %v", err))
 
-		return
+		return nil
 	}
 
 	desired, err := p.buildDesiredConfigForNode(running, secretsSource, node)
 	if err != nil {
 		p.recordNodeConfigFailure(node, result, fmt.Sprintf("build desired config: %v", err))
 
-		return
+		return nil
 	}
 
-	err = p.applyConfigWithMode(
-		ctx,
-		node.IP,
-		desired,
-		machineapi.ApplyConfigurationRequest_NO_REBOOT,
-	)
+	err = p.applyAndSettleAPIServer(ctx, node, running, desired, func() error {
+		return p.applyConfigWithMode(
+			ctx, node.IP, desired, machineapi.ApplyConfigurationRequest_NO_REBOOT,
+		)
+	})
 	if err != nil {
 		p.recordNodeConfigFailure(node, result, fmt.Sprintf("apply %s config: %v", node.Role, err))
 
-		return
+		if errors.Is(err, errAPIServerRollStopped) {
+			return err
+		}
+
+		return nil
 	}
 
 	_, _ = fmt.Fprintf(
@@ -1240,6 +1247,8 @@ func (p *Provisioner) applyNodeConfig(
 		Category: clusterupdate.ChangeCategoryInPlace,
 		Reason:   node.Role + " config applied successfully",
 	})
+
+	return nil
 }
 
 // recordNodeConfigFailure logs and records a failed node config application.
