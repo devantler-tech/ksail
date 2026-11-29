@@ -132,9 +132,11 @@ checked and as whom:
   generates a kustomization for. A Flux patch that turns such a policy from audit to enforce is
   therefore enforced for every other folder too.
 - The schema and `--rules` checks read the composed output too, with or without `--kyverno-policies`.
-  A composed folder is not judged by its output on disk, nor are the files its `resources` list: the
-  cluster never receives them in that form. When another folder also includes it, both forms are
-  checked. A folder whose binding cannot be trusted keeps its ordinary checks.
+  A folder with its own kustomization file that a Flux Kustomization composes is judged by that output
+  alone, and the files in it that its `resources` list are not checked on their own. It keeps its
+  ordinary checks as well when the cluster may also receive it uncomposed: another folder includes it,
+  a Kustomization that nothing in the tree renders names it, its Kustomization is suspended, or any
+  binding in the tree fails with a named error.
 - A bound folder is built confined to its source, as Flux builds it. A reference to a file outside
   the source fails even when the Kustomization changes nothing else.
 - `postBuild` variables are filled with the same typed placeholders as everywhere else, because
@@ -146,8 +148,8 @@ checked and as whom:
   (`system:serviceaccount:<namespace>:<name>`), which Flux impersonates. Without one it is the
   `kustomize-controller` service account in `flux-system`. Rules that treat the platform and a tenant
   differently therefore give the cluster's answer.
-- A folder that another folder includes (a shared base) is checked only through the folders that
-  include it for admission. Its own output still gets the build, schema and `--rules` checks.
+- A folder that another folder includes (a shared base) reaches admission only through the folders
+  that include it. Its own output still gets the build, schema and `--rules` checks.
 
 Bindings that cannot be trusted fail with a named error instead of being guessed:
 

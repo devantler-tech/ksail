@@ -200,3 +200,100 @@ func TestValidateFluxBoundFolderIsConfinedToItsSource(t *testing.T) {
 		})
 	}
 }
+
+type uncertainCase struct {
+	extra string
+	files map[string]string
+}
+
+// unrenderedFlux adds a Flux Kustomization no folder renders, applying path.
+func unrenderedFlux(path string) map[string]string {
+	return map[string]string{
+		"clusters/other/apps.yaml": fluxKustomization("apps", "flux-system", path, ""),
+	}
+}
+
+// uncertainCases are trees in which some way the cluster applies the folder, or a
+// file it lists, is not known.
+func uncertainCases() map[string]uncertainCase {
+	const inTenant = "  targetNamespace: tenant\n"
+
+	second := func(path, extra string) map[string]string {
+		return map[string]string{
+			"clusters/prod/kustomization.yaml": kustomizationOf("apps.yaml", "second.yaml"),
+			"clusters/prod/second.yaml": fluxKustomization(
+				"second",
+				"flux-system",
+				path,
+				extra,
+			),
+		}
+	}
+
+	const remote = "  kubeConfig:\n    secretRef:\n      name: remote\n"
+
+	nested := second("stuff", remote)
+	nested["clusters/prod/apps.yaml"] = fluxKustomization(
+		"apps", "flux-system", "stuff/apps", inTenant,
+	)
+	nested["stuff/apps/kustomization.yaml"] = kustomizationOf("configmap.yaml")
+	nested["stuff/apps/configmap.yaml"] = configMap("app-settings")
+
+	// The file the base tree leaves in apps breaks no rule in these cases.
+	const quiet = "apiVersion: v1\nkind: Secret\nmetadata:\n  name: other\n"
+
+	nested["apps/configmap.yaml"] = quiet
+
+	shared := second("shared", remote)
+	shared["apps/kustomization.yaml"] = kustomizationOf("../shared/configmap.yaml")
+	shared["shared/configmap.yaml"] = configMap("shared")
+	shared["apps/configmap.yaml"] = quiet
+
+	outside := map[string]string{
+		"apps/kustomization.yaml": kustomizationOf("../values/configmap.yaml"),
+		"values/configmap.yaml":   configMap("shared"),
+		"apps/configmap.yaml":     quiet,
+	}
+
+	return map[string]uncertainCase{
+		"a generated parent cannot be reproduced": {files: nested},
+		"a shared file's other folder cannot":     {files: shared},
+		"a listed file outside the folder":        {files: outside},
+		"a second Kustomization does not decode":  {files: second("apps", "  force: 5\n")},
+		"an unrendered Kustomization applies it":  {files: unrenderedFlux("./apps")},
+		"an unrendered one applies its parent":    {files: unrenderedFlux("./")},
+		"an unrendered path holds a variable":     {files: unrenderedFlux("./${folder}")},
+		"the Kustomization is suspended":          {extra: "  suspend: true\n"},
+	}
+}
+
+// The folder keeps its own checks whenever some way the tree applies it is not
+// known, with and without the Kyverno pass: leaving a check out then would hide a
+// violation the cluster receives.
+func TestValidateFluxFolderKeepsItsOwnChecksWhenUncertain(t *testing.T) {
+	t.Parallel()
+
+	const inTenant = "  targetNamespace: tenant\n"
+
+	for name, test := range uncertainCases() {
+		for _, kyverno := range []string{"true", "false"} {
+			t.Run(name+" kyverno="+kyverno, func(t *testing.T) {
+				t.Parallel()
+
+				root := judgedTree(t, inTenant+test.extra, test.files)
+
+				_, err := runJudgedValidate(t, root, "--kyverno-policies="+kyverno)
+				require.ErrorContains(t, err, tenantNamespaceFailure)
+			})
+		}
+	}
+
+	t.Run("control: an unrendered Kustomization applies another folder", func(t *testing.T) {
+		t.Parallel()
+
+		files := unrenderedFlux("./clusters/prod")
+
+		_, err := runJudgedValidate(t, judgedTree(t, inTenant, files))
+		require.NoError(t, err)
+	})
+}

@@ -42,6 +42,7 @@ func (v *kustomizationValidator) run(
 		v.dirPath, v.sourceRoots, v.kustomizations, v.renderedOutputs(), v.composer(ctx),
 	)
 	v.plan = plan
+	v.composedOnly = v.findComposedOnly(bindingErr)
 
 	// A folder that does not build fails the run, and the others are still checked,
 	// so every verdict is reported at once.
@@ -116,7 +117,7 @@ func (v *kustomizationValidator) check(ctx context.Context, dir string) error {
 
 func (v *kustomizationValidator) checkForms(ctx context.Context, dir string) error {
 	manifests, built := v.built[dir]
-	if built && !v.plan.appliedOnlyComposed(dir) {
+	if built && !v.judgedComposed(dir) {
 		err := v.checkDocuments(ctx, dir, manifests.data, manifests.attribution)
 		if err != nil {
 			return simplifyBuildError(err, v.dirPath)
@@ -173,22 +174,21 @@ func (v *kustomizationValidator) checkDocuments(
 
 // excludeComposedFiles removes from yamlFiles the resource files of every folder
 // the cluster receives only as Flux composes it. Those documents were checked in
-// that form, and their form on disk is never applied.
+// that form, and their form on disk is never applied. A file outside the folder keeps
+// its check: another folder may apply it.
 func (v *kustomizationValidator) excludeComposedFiles(yamlFiles []string) []string {
 	composed := map[string]struct{}{}
 
-	for _, dir := range v.kustomizations {
-		if !v.plan.appliedOnlyComposed(dir) {
-			continue
-		}
-
+	for dir := range v.composedOnly {
 		kust, ok := readKustomization(v.dirPath, dir)
 		if !ok {
 			continue
 		}
 
 		for _, resource := range kust.Resources {
-			composed[filepath.Join(dir, resource)] = struct{}{}
+			if filepath.IsLocal(resource) {
+				composed[filepath.Join(dir, resource)] = struct{}{}
+			}
 		}
 	}
 

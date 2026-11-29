@@ -1011,6 +1011,7 @@ func validateDirectory(
 			kyvernoSink:      kyvernoSink,
 			apiCallResponses: apiCallFixture.responses,
 			sourceRoots:      resolveFluxSourceRoots(dirPath, artifactRoot),
+			looseFiles:       slices.Clone(yamlFiles),
 		}
 
 		err := validator.run(ctx, cmd, kustomizations, progressOpts)
@@ -1131,6 +1132,10 @@ type kustomizationValidator struct {
 	passed map[string]struct{}
 	// plan is how Flux applies the tree, decided once every folder is built.
 	plan fluxBindingPlan
+	// looseFiles are the YAML files outside the kustomization files themselves.
+	looseFiles []string
+	// composedOnly are the folders judged by their composed output alone.
+	composedOnly map[string]struct{}
 }
 
 // builtManifests is one kustomization's rendered output as its checks need it.
