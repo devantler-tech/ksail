@@ -90,17 +90,55 @@ func commonMetadataOf(object map[string]any) (map[string]string, map[string]stri
 // Every other entry keeps its own value and type: rewriting one as a string would
 // hide a value the cluster rejects.
 func mergeMetadata(node *kyaml.RNode, labels, annotations map[string]string) error {
-	for _, name := range slices.Sorted(maps.Keys(labels)) {
-		err := node.PipeE(kyaml.SetLabel(name, labels[name]))
+	for field, entries := range map[string]map[string]string{
+		kyaml.LabelsField: labels, kyaml.AnnotationsField: annotations,
+	} {
+		err := mergeEntries(node, field, entries)
 		if err != nil {
-			return fmt.Errorf("set commonMetadata labels on %s: %w", describeNode(node), err)
+			return fmt.Errorf("set commonMetadata %s on %s: %w", field, describeNode(node), err)
 		}
 	}
 
-	for _, name := range slices.Sorted(maps.Keys(annotations)) {
-		err := node.PipeE(kyaml.SetAnnotation(name, annotations[name]))
+	return nil
+}
+
+// mergeEntries sets entries in node's metadata field as quoted strings. Each key is
+// cleared before it is set, and so is a null field: the setter otherwise keeps the
+// style of a value it replaces, which turns "yes" back into a boolean.
+func mergeEntries(node *kyaml.RNode, field string, entries map[string]string) error {
+	if len(entries) == 0 {
+		return nil
+	}
+
+	metadata, err := node.Pipe(kyaml.LookupCreate(kyaml.MappingNode, kyaml.MetadataField))
+	if err != nil {
+		return fmt.Errorf("read metadata: %w", err)
+	}
+
+	if existing := metadata.Field(field); existing.IsNilOrEmpty() {
+		err = metadata.PipeE(kyaml.Clear(field))
 		if err != nil {
-			return fmt.Errorf("set commonMetadata annotations on %s: %w", describeNode(node), err)
+			return fmt.Errorf("clear empty field: %w", err)
+		}
+	}
+
+	target, err := metadata.Pipe(kyaml.LookupCreate(kyaml.MappingNode, field))
+	if err != nil {
+		return fmt.Errorf("read field: %w", err)
+	}
+
+	for _, name := range slices.Sorted(maps.Keys(entries)) {
+		value := kyaml.NewStringRNode(entries[name])
+		value.YNode().Style = kyaml.DoubleQuotedStyle
+
+		err = target.PipeE(kyaml.Clear(name))
+		if err != nil {
+			return fmt.Errorf("clear %s: %w", name, err)
+		}
+
+		err = target.PipeE(kyaml.SetField(name, value))
+		if err != nil {
+			return fmt.Errorf("set %s: %w", name, err)
 		}
 	}
 

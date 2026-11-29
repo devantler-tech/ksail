@@ -383,3 +383,52 @@ data:
 	}, object["metadata"])
 	require.Equal(t, map[string]any{"text": "line\n"}, object["data"])
 }
+
+// A commonMetadata value stays a string whatever it replaces, and an empty or
+// missing field is filled (devantler-tech/ksail#8590).
+func TestWithCommonMetadataSetsStrings(t *testing.T) {
+	t.Parallel()
+
+	shapes := []string{
+		"", "    k: old\n", "    k: 1\n", "    k: true\n", "    k:\n", "    k: \"old\"\n",
+		"    k: |\n      old\n", "    other: kept\n",
+		" {}\n", " null\n", "absent",
+	}
+
+	for _, field := range []string{"labels", "annotations"} {
+		for _, shape := range shapes {
+			for _, value := range []string{"yes", "on", "y", "true", "1", "~", "", "a: b", "${x}", "l\n"} {
+				metadata := "  " + field + ":\n" + shape
+				if strings.HasPrefix(shape, " {") || strings.HasPrefix(shape, " n") {
+					metadata = "  " + field + ":" + shape
+				}
+
+				if shape == "absent" {
+					metadata = ""
+				}
+
+				data := "apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: a\n" + metadata
+
+				out, err := workload.WithCommonMetadata([]byte(data), map[string]any{
+					"spec": map[string]any{"commonMetadata": map[string]any{
+						field: map[string]any{"k": value},
+					}},
+				})
+				require.NoError(t, err, data)
+
+				var object struct {
+					Metadata map[string]any `json:"metadata"`
+				}
+
+				require.NoError(t, yaml.Unmarshal(out, &object))
+
+				want := map[string]any{"k": value}
+				if strings.Contains(shape, "other") {
+					want["other"] = "kept"
+				}
+
+				require.Equal(t, want, object.Metadata[field], "%s%q", data, value)
+			}
+		}
+	}
+}
