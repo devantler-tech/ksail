@@ -38,6 +38,11 @@ const (
 	placeholderString = "placeholder"
 
 	typeString = "string"
+
+	// substituteKey set to substituteDisabled, as a label or an annotation, opts
+	// a resource out of Flux substitution.
+	substituteKey      = "kustomize.toolkit.fluxcd.io/substitute"
+	substituteDisabled = "disabled"
 )
 
 // schemaRegistry provides thread-safe caching of parsed JSON schemas keyed by "apiVersion/kind".
@@ -54,6 +59,8 @@ type schemaRegistry struct {
 //   - ${VAR} as entire scalar value → looks up the expected JSON schema type
 //     and substitutes a typed placeholder ("placeholder", 0, or true)
 //   - ${VAR} mixed with other text → substitutes "placeholder" (string context)
+//   - a resource labelled or annotated kustomize.toolkit.fluxcd.io/substitute:
+//     disabled is left alone, as Flux leaves it
 //
 // Falls back to regex-based string placeholder expansion when YAML parsing fails.
 func ExpandFluxSubstitutions(data []byte) []byte {
@@ -156,6 +163,10 @@ func (reg *schemaRegistry) expandDocument(doc []byte) []byte {
 
 // expandMapDocument expands variable references in a YAML document with a map root.
 func (reg *schemaRegistry) expandMapDocument(obj map[string]any, doc []byte) []byte {
+	if substitutionDisabled(obj) {
+		return doc
+	}
+
 	apiVersion, _ := obj["apiVersion"].(string)
 	kind, _ := obj["kind"].(string)
 
@@ -174,6 +185,21 @@ func (reg *schemaRegistry) expandMapDocument(obj map[string]any, doc []byte) []b
 	}
 
 	return out
+}
+
+// substitutionDisabled reports whether obj opts out of Flux substitution, by the
+// label or annotation kustomize-controller reads before it substitutes a resource.
+func substitutionDisabled(obj map[string]any) bool {
+	metadata, _ := obj["metadata"].(map[string]any)
+
+	for _, field := range []string{"labels", "annotations"} {
+		values, _ := metadata[field].(map[string]any)
+		if values[substituteKey] == substituteDisabled {
+			return true
+		}
+	}
+
+	return false
 }
 
 // expandListDocument expands variable references in a YAML document with a list root

@@ -1,6 +1,7 @@
 package workload_test
 
 import (
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -245,4 +246,101 @@ func TestValidateFluxBindingUnsettledKeepsCompositionError(t *testing.T) {
 	require.ErrorIs(t, err, workload.ErrFluxBindingsDoNotSettle)
 	require.ErrorContains(t, err, "apply Flux Kustomization flux-system/self")
 	require.ErrorContains(t, err, "unable to parse SM or JSON patch")
+}
+
+// literalMetadataPolicy admits a kind only when the note annotation is the
+// literal, unsubstituted token. The token is spelled out with a JMESPath join:
+// the policy's own text is substituted like any other document.
+func literalMetadataPolicy(kind string) string {
+	return `apiVersion: kyverno.io/v1
+kind: ClusterPolicy
+metadata:
+  name: require-literal-note
+spec:
+  validationFailureAction: Enforce
+  rules:
+    - name: literal-note
+      match:
+        any:
+          - resources:
+              kinds:
+                - ` + kind + `
+      validate:
+        message: "the note must stay literal"
+        deny:
+          conditions:
+            any:
+              - key: "{{ request.object.metadata.annotations.note || '' }}"
+                operator: NotEquals
+                value: "{{ join('', ['$', '{note}']) }}"
+`
+}
+
+// literalMetadata is a commonMetadata annotation whose value holds a
+// substitution token.
+const literalMetadata = "  commonMetadata:\n    annotations:\n      note: ${note}\n"
+
+// optOut marks a manifest as left alone by the Flux substitution of the
+// Kustomization that applies it.
+func optOut(manifest string) string {
+	return strings.Replace(manifest, "metadata:\n",
+		"metadata:\n  annotations:\n    kustomize.toolkit.fluxcd.io/substitute: disabled\n", 1)
+}
+
+// kustomize-controller substitutes variables while building and sets
+// commonMetadata when applying, so a token in a commonMetadata value that
+// reaches the child Kustomization stays literal (devantler-tech/ksail#8590).
+func TestValidateFluxBindingCommonMetadataIsNotSubstituted(t *testing.T) {
+	t.Parallel()
+
+	tree := func(mark func(string) string) string {
+		return writeTree(t, map[string]string{
+			"clusters/prod/kustomization.yaml": kustomizationOf("policy.yaml", "apps.yaml"),
+			"clusters/prod/policy.yaml":        literalMetadataPolicy("ConfigMap"),
+			"clusters/prod/apps.yaml": mark(fluxKustomization(
+				"apps", "flux-system", "./apps", literalMetadata,
+			)),
+			"apps/kustomization.yaml": kustomizationOf("configmap.yaml"),
+			"apps/configmap.yaml":     configMap("app-settings"),
+		})
+	}
+
+	_, err := runBindingValidate(t, tree(optOut))
+	require.NoError(t, err, "the token reaches the policy unexpanded")
+
+	_, err = runBindingValidate(t, tree(func(manifest string) string { return manifest }))
+	require.ErrorIs(t, err, workload.ErrKyvernoPolicyViolation,
+		"control: the parent's own substitution still expands the token")
+}
+
+// With Helm rendering on, commonMetadata reaches the documents the
+// Kustomization applies, unsubstituted, and never a chart's rendered objects:
+// helm-controller applies those (devantler-tech/ksail#8590).
+func TestValidateFluxBindingCommonMetadataSkipsRenderedCharts(t *testing.T) {
+	t.Parallel()
+
+	validate := func(policy string) error {
+		root := writeTree(t, map[string]string{
+			"clusters/prod/kustomization.yaml": kustomizationOf("policy.yaml", "apps.yaml"),
+			"clusters/prod/policy.yaml":        policy,
+			"clusters/prod/apps.yaml": optOut(fluxKustomization(
+				"apps", "flux-system", "./apps", literalMetadata,
+			)),
+			"apps/kustomization.yaml": kustomizationOf("ocirepository.yaml", "helmrelease.yaml"),
+		})
+		writeKustomizationFiles(t, filepath.Join(root, "apps"), localChartURL(t, "validchart"))
+
+		_, err := runValidate(t, root, "--kyverno-policies",
+			"--schema-location-mode", "only", "--schema-location", t.TempDir())
+
+		return err
+	}
+
+	require.NoError(t, validate(literalMetadataPolicy("OCIRepository")),
+		"a document the Kustomization applies carries the literal value")
+
+	err := validate(literalMetadataPolicy("ConfigMap"))
+	require.ErrorIs(t, err, workload.ErrKyvernoPolicyViolation,
+		"the chart's ConfigMap does not carry the annotation")
+	require.ErrorContains(t, err, "ConfigMap/")
 }

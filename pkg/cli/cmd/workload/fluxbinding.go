@@ -212,6 +212,15 @@ func (b *fluxBinding) source(dir string) string {
 	)
 }
 
+// wrap names the Flux Kustomizations that apply the folder in err.
+func (b *fluxBinding) wrap(err error) error {
+	if err == nil {
+		return nil
+	}
+
+	return fmt.Errorf("apply Flux Kustomization %s: %w", strings.Join(b.owners, ", "), err)
+}
+
 // sameAs reports whether other applies a folder exactly as b does.
 func (b *fluxBinding) sameAs(other *fluxBinding) bool {
 	// The root bounds what the build may read, so the same folder built from a
@@ -678,7 +687,9 @@ func readKustomization(rootDir, kustDir string) (*kustomizeTypes.Kustomization, 
 // composedManifests renders dir as binding composes it: the folder built the
 // way Flux builds it (the Kustomization's composition merged into the folder's
 // kustomization, or into one Flux generates), then Flux substitution and Helm
-// rendering, in the order kustomize-controller and helm-controller apply them.
+// rendering. The Kustomization's commonMetadata is set last, on the documents it
+// applies itself: kustomize-controller sets it after substitution, and the
+// objects a HelmRelease renders are applied by helm-controller without it.
 func (v *kustomizationValidator) composedManifests(
 	ctx context.Context,
 	dir string,
@@ -686,25 +697,23 @@ func (v *kustomizationValidator) composedManifests(
 ) ([]byte, map[string]string, error) {
 	composed, err := v.kustomize.BuildFlux(ctx, binding.root, dir, binding.object)
 	if err != nil {
-		return nil, nil, fmt.Errorf("apply Flux Kustomization %s: %w",
-			strings.Join(binding.owners, ", "), err)
-	}
-
-	built, err := withCommonMetadata(composed.Bytes(), binding.object)
-	if err != nil {
-		return nil, nil, fmt.Errorf("apply Flux Kustomization %s: %w",
-			strings.Join(binding.owners, ", "), err)
+		return nil, nil, binding.wrap(err)
 	}
 
 	if v.renderer == nil {
-		expanded, err := expandValidationSubstitutions(ctx, built, v.opts)
+		expanded, err := expandValidationSubstitutions(ctx, composed.Bytes(), v.opts)
+		if err != nil {
+			return nil, nil, err
+		}
 
-		return expanded, nil, err
+		data, err := withCommonMetadata(expanded, binding.object)
+
+		return data, nil, binding.wrap(err)
 	}
 
-	result, err := v.renderer.expandBuilt(ctx, built)
+	result, err := v.renderer.expandBuilt(ctx, composed.Bytes())
 
-	return v.finishRendered(ctx, result, err)
+	return v.finishRendered(ctx, result, err, binding)
 }
 
 // composer renders a bound folder as its Flux Kustomization composes it.

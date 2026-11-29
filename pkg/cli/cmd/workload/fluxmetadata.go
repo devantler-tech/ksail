@@ -18,9 +18,9 @@ var ErrFluxCommonMetadataInvalid = errors.New("invalid Flux Kustomization spec.c
 // withCommonMetadata sets object's spec.commonMetadata labels and annotations
 // on every document in data, as kustomize-controller does to every object it
 // applies after the build: a key the metadata names replaces the object's own
-// value, and every other key is kept. Objects a HelmRelease renders later are
-// not applied by the Kustomization, so callers apply this before Helm
-// rendering. data is returned unchanged when the field is unset.
+// value, and every other key is kept. Callers apply it after Flux substitution,
+// and not to the objects a HelmRelease renders: helm-controller applies those.
+// data is returned unchanged when the field is unset.
 func withCommonMetadata(data []byte, object map[string]any) ([]byte, error) {
 	labels, annotations, err := commonMetadataOf(object)
 	if err != nil {

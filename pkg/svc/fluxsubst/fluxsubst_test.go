@@ -211,3 +211,44 @@ func TestIsNumericIndex(t *testing.T) {
 		t.Fatal("expected non-digit and empty strings to be rejected")
 	}
 }
+
+// Flux leaves a resource alone when its label or annotation opts out, and only
+// for the exact value "disabled".
+func TestExpandFluxSubstitutions_OptOut(t *testing.T) {
+	t.Parallel()
+
+	document := func(metadata string) string {
+		return "apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: a\n" + metadata +
+			"data:\n  key: ${MY_VAR:-fallback}\n"
+	}
+
+	const key = "kustomize.toolkit.fluxcd.io/substitute"
+
+	tests := map[string]struct {
+		metadata string
+		kept     bool
+	}{
+		"annotation":         {"  annotations:\n    " + key + ": disabled\n", true},
+		"label":              {"  labels:\n    " + key + ": disabled\n", true},
+		"other value":        {"  annotations:\n    " + key + ": enabled\n", false},
+		"other key":          {"  annotations:\n    example.com/substitute: disabled\n", false},
+		"no metadata fields": {"", false},
+	}
+
+	for name, test := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			// A second document proves the opt-out is per resource.
+			input := document(test.metadata) + "---\n" + document("")
+			got := string(fluxsubst.ExpandFluxSubstitutions([]byte(input)))
+
+			want := 0
+			if test.kept {
+				want = 1
+			}
+
+			assert.Equal(t, want, strings.Count(got, "${MY_VAR:-fallback}"), got)
+		})
+	}
+}
