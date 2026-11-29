@@ -2,9 +2,12 @@ package talosprovisioner
 
 import (
 	"bufio"
+	"cmp"
+	"errors"
 	"fmt"
 	"io"
 	"regexp"
+	"slices"
 )
 
 const (
@@ -12,7 +15,7 @@ const (
 	nestedLogHeadLines = 300
 	// nestedLogTailLines is how many of the most recent lines are kept.
 	nestedLogTailLines = 100
-	// nestedLogRepeats is how often a line that differs only in its timestamp is kept.
+	// nestedLogRepeats is how often the startup keeps a line that differs only in its timestamp.
 	nestedLogRepeats = 2
 	// nestedLogMaxLine bounds one line, so a malformed stream cannot exhaust memory.
 	nestedLogMaxLine = 1 << 20
@@ -20,65 +23,95 @@ const (
 
 var machinedTimestamp = regexp.MustCompile(`\d{4}/\d{2}/\d{2} \d{2}:\d{2}:\d{2}`)
 
-// copyNodeLog copies a nested node's log, keeping its startup and its end. A node whose
-// bootstrap is retried logs the same lines for minutes, which would push the startup out
-// of any tail, so a line is kept only the first nestedLogRepeats times it appears. Every
-// line left out is counted in the output, so an incomplete log never looks complete.
-func copyNodeLog(writer io.Writer, reader io.Reader) error {
-	scanner := bufio.NewScanner(reader)
-	scanner.Buffer(nil, nestedLogMaxLine)
+type nestedLogLine struct {
+	number    int
+	key, text string
+}
 
-	seen := map[string]int{}
-	tail := make([]string, 0, nestedLogTailLines)
-	head, repeated, dropped := 0, 0, 0
+// nestedLog keeps the startup and the end of a node's log. A node whose bootstrap is
+// retried logs the same lines for minutes, which would push everything else out, so the
+// startup keeps a line its first nestedLogRepeats times and the end only its latest copy.
+type nestedLog struct {
+	head     []nestedLogLine
+	seen     map[string]int
+	tail     []nestedLogLine
+	lines    int
+	repeated int
+	dropped  int
+}
 
-	for scanner.Scan() {
-		line := scanner.Text()
-		key := machinedTimestamp.ReplaceAllString(line, "")
+func (l *nestedLog) add(text string) {
+	l.lines++
 
-		// Past the cap new lines are still printed, they are just not tracked as repeats.
-		if _, known := seen[key]; known || len(seen) < nestedLogHeadLines*10 {
-			seen[key]++
-		}
+	key := machinedTimestamp.ReplaceAllString(text, "")
+	line := nestedLogLine{number: l.lines, key: key, text: text}
 
-		switch {
-		case seen[key] > nestedLogRepeats:
-			repeated++
-		case head < nestedLogHeadLines:
-			head++
+	if len(l.head) < nestedLogHeadLines && l.seen[key] < nestedLogRepeats {
+		l.seen[key]++
+		l.head = append(l.head, line)
 
-			_, _ = fmt.Fprintln(writer, line)
-		default:
-			if len(tail) == nestedLogTailLines {
-				tail = tail[1:]
-				dropped++
-			}
-
-			tail = append(tail, line)
-		}
+		return
 	}
 
-	writeLogTail(writer, tail, dropped, repeated)
+	older := slices.IndexFunc(l.tail, func(kept nestedLogLine) bool { return kept.key == key })
 
-	err := scanner.Err()
+	switch {
+	case older >= 0:
+		l.tail = slices.Delete(l.tail, older, older+1)
+		l.repeated++
+	case len(l.tail) == nestedLogTailLines:
+		l.tail = slices.Delete(l.tail, 0, 1)
+		l.dropped++
+	}
+
+	l.tail = append(l.tail, line)
+}
+
+// write reports how many lines it left out, so an incomplete log never looks complete.
+func (l *nestedLog) write(writer io.Writer) error {
+	// A bufio.Writer keeps its first error and returns it from Flush.
+	out := bufio.NewWriter(writer)
+
+	// A line first seen late can be in the head, so order by where each line was logged.
+	kept := slices.Concat(l.head, l.tail)
+	slices.SortFunc(kept, func(a, b nestedLogLine) int { return cmp.Compare(a.number, b.number) })
+
+	for _, line := range kept {
+		_, _ = fmt.Fprintln(out, line.text)
+	}
+
+	if l.dropped > 0 {
+		_, _ = fmt.Fprintf(out, "... %d earlier lines left out ...\n", l.dropped)
+	}
+
+	if l.repeated > 0 {
+		_, _ = fmt.Fprintf(out, "... %d repeated lines left out ...\n", l.repeated)
+	}
+
+	err := out.Flush()
 	if err != nil {
-		return fmt.Errorf("read node log: %w", err)
+		return fmt.Errorf("write node log: %w", err)
 	}
 
 	return nil
 }
 
-// writeLogTail writes the end of a node log and how many lines were left out.
-func writeLogTail(writer io.Writer, tail []string, dropped, repeated int) {
-	if dropped > 0 {
-		_, _ = fmt.Fprintf(writer, "... %d lines left out ...\n", dropped)
+// copyNodeLog copies a nested node's log without its repeats. What was read before a
+// read failure is still written.
+func copyNodeLog(writer io.Writer, reader io.Reader) error {
+	scanner := bufio.NewScanner(reader)
+	scanner.Buffer(nil, nestedLogMaxLine)
+
+	log := nestedLog{seen: map[string]int{}}
+
+	for scanner.Scan() {
+		log.add(scanner.Text())
 	}
 
-	for _, line := range tail {
-		_, _ = fmt.Fprintln(writer, line)
+	readErr := scanner.Err()
+	if readErr != nil {
+		readErr = fmt.Errorf("read node log: %w", readErr)
 	}
 
-	if repeated > 0 {
-		_, _ = fmt.Fprintf(writer, "... %d repeated lines left out ...\n", repeated)
-	}
+	return errors.Join(readErr, log.write(writer))
 }

@@ -54,8 +54,9 @@ func TestCopyNodeLog_KeepsStartupThroughRetries(t *testing.T) {
 
 	assert.Contains(t, out.String(), criStartLine)
 	assert.Contains(t, out.String(), "[talos] last line")
-	assert.Equal(t, 2, strings.Count(out.String(), "bootstrap request received"))
-	assert.Contains(t, out.String(), "1998 repeated lines left out")
+	assert.Equal(t, 3, strings.Count(out.String(), "bootstrap request received"))
+	assert.Contains(t, out.String(), "18:33:19 bootstrap request received\n[talos] last line")
+	assert.Contains(t, out.String(), "1997 repeated lines left out")
 }
 
 func TestCopyNodeLog_BoundsDistinctLines(t *testing.T) {
@@ -72,8 +73,10 @@ func TestCopyNodeLog_BoundsDistinctLines(t *testing.T) {
 	lines := strings.Split(strings.TrimSpace(out.String()), "\n")
 	require.Len(t, lines, 401)
 	assert.Equal(t, "line 0", lines[0])
-	assert.Equal(t, "... 4600 lines left out ...", lines[300])
-	assert.Equal(t, "line 4999", lines[400])
+	assert.Equal(t, "line 299", lines[299])
+	assert.Equal(t, "line 4900", lines[300])
+	assert.Equal(t, "line 4999", lines[399])
+	assert.Equal(t, "... 4600 earlier lines left out ...", lines[400])
 }
 
 func TestCopyNodeLog_ReportsReadFailure(t *testing.T) {
@@ -92,6 +95,16 @@ func TestCopyNodeLog_ReportsReadFailure(t *testing.T) {
 	assert.Contains(t, out.String(), criStartLine)
 }
 
+func TestCopyNodeLog_ReportsWriteFailure(t *testing.T) {
+	t.Parallel()
+
+	reader, writer := io.Pipe()
+	require.NoError(t, reader.CloseWithError(errNodeGone))
+
+	err := talosprovisioner.CopyNodeLogForTest(writer, strings.NewReader(nestedNodeLog()))
+	require.ErrorIs(t, err, errNodeGone)
+}
+
 func TestDumpContainerLogs_ReadsWholeNodeLogAndMirrorTail(t *testing.T) {
 	t.Parallel()
 
@@ -101,7 +114,7 @@ func TestDumpContainerLogs_ReadsWholeNodeLogAndMirrorTail(t *testing.T) {
 		kept   int
 	}{
 		"node": {
-			labels: map[string]string{talosprovisioner.LabelTalosOwned: "true"}, tail: "all", kept: 2,
+			labels: map[string]string{talosprovisioner.LabelTalosOwned: "true"}, tail: "all", kept: 3,
 		},
 		"mirror": {tail: "100", kept: 2000},
 	} {

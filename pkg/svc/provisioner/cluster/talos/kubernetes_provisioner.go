@@ -637,6 +637,12 @@ func (p *KubernetesProvisioner) dumpNestedDiagnostics(
 		_, _ = fmt.Fprintf(writer, "diagnostics: no Talos API client: %v\n", err)
 	} else {
 		dumpNodeServices(ctx, writer, talosClient)
+
+		// The adapter does not track this client, so its Close does not close it.
+		closeErr := talosClient.Close()
+		if closeErr != nil {
+			_, _ = fmt.Fprintf(writer, "diagnostics: close Talos API client: %v\n", closeErr)
+		}
 	}
 
 	containers, err := dindClient.ContainerList(ctx, container.ListOptions{All: true})
