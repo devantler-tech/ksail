@@ -85,7 +85,10 @@ func TestWaitForAPIServerRoll(t *testing.T) {
 		renderedVersion: "2", renderedAt: renderedAt, startedAt: newStart, ready: true,
 	}
 	renderedAgain := apiServerState{
-		renderedVersion: "3", renderedAt: newStart.Add(time.Second), startedAt: newStart, ready: true,
+		renderedVersion: "3",
+		renderedAt:      newStart.Add(time.Second),
+		startedAt:       newStart,
+		ready:           true,
 	}
 
 	tests := map[string]struct {
