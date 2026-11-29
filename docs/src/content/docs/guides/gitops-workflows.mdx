@@ -120,9 +120,7 @@ checked and as whom:
   file (or into the one Flux generates for a folder without one) before that single build runs. Flux
   composition happens before Helm renders the folder's HelmReleases, and policies check the rendered
   output. A shared base that is only valid once patched passes admission, while a real violation in
-  the composed output still fails. A base with its own kustomization file is also built on its own
-  for the schema and `--rules` checks, so an error-severity failure in that standalone build still
-  fails the folder.
+  the composed output still fails.
 - After the build, the Kustomization's `commonMetadata` labels and annotations are set on every
   object it applies, as kustomize-controller does. This happens after variable substitution, so a
   `${VAR}` left in one of those values is not substituted again. Objects its HelmReleases render later do not get
@@ -133,8 +131,12 @@ checked and as whom:
   folders are checked, in the form its Flux Kustomization composes them, including folders Flux
   generates a kustomization for. A Flux patch that turns such a policy from audit to enforce is
   therefore enforced for every other folder too.
-- The composed output also gets the schema and `--rules` checks, so a value a Flux patch or
-  `targetNamespace` changes is checked as the cluster receives it.
+- The schema and `--rules` checks read the composed output too, with or without `--kyverno-policies`.
+  A composed folder is not judged by its output on disk, nor are the files its `resources` list: the
+  cluster never receives them in that form. When another folder also includes it, both forms are
+  checked. A folder whose binding cannot be trusted keeps its ordinary checks.
+- A bound folder is built confined to its source, as Flux builds it. A reference to a file outside
+  the source fails even when the Kustomization changes nothing else.
 - `postBuild` variables are filled with the same typed placeholders as everywhere else, because
   `substituteFrom` values live in the cluster. `decryption` is not applied: Secret values stay
   encrypted.
@@ -145,7 +147,7 @@ checked and as whom:
   `kustomize-controller` service account in `flux-system`. Rules that treat the platform and a tenant
   differently therefore give the cluster's answer.
 - A folder that another folder includes (a shared base) is checked only through the folders that
-  include it. Every folder still gets the full build, schema and CEL checks.
+  include it for admission. Its own output still gets the build, schema and `--rules` checks.
 
 Bindings that cannot be trusted fail with a named error instead of being guessed:
 

@@ -11,7 +11,6 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/devantler-tech/ksail/v7/pkg/client/kubeconform"
 	"github.com/devantler-tech/ksail/v7/pkg/fsutil"
 	"github.com/devantler-tech/ksail/v7/pkg/svc/gitops/kyvernopolicy"
 	kustomizev1 "github.com/fluxcd/kustomize-controller/api/v1"
@@ -285,6 +284,16 @@ func (p *fluxBindingPlan) admits(dir string) bool {
 	}
 
 	return p.target(dir)
+}
+
+// appliedOnlyComposed reports whether the cluster receives dir only as a Flux
+// Kustomization composes it, so its own output on disk is never applied. An entry
+// that includes the folder applies that output too.
+func (p *fluxBindingPlan) appliedOnlyComposed(dir string) bool {
+	binding, bound := p.bindings[dir]
+	_, entry := p.entries[dir]
+
+	return bound && entry && binding.composed()
 }
 
 // generatedTargets are the bound folders without a kustomization file: they
@@ -737,7 +746,7 @@ func (v *kustomizationValidator) admittedOutputs(
 	ctx context.Context,
 	plan fluxBindingPlan,
 ) [][]byte {
-	dirs := slices.Sorted(maps.Keys(v.renderedOutputs))
+	dirs := slices.Sorted(maps.Keys(v.built))
 	dirs = append(dirs, plan.generatedTargets()...)
 
 	outputs := make([][]byte, 0, len(dirs))
@@ -747,7 +756,7 @@ func (v *kustomizationValidator) admittedOutputs(
 			continue
 		}
 
-		data := v.renderedOutputs[dir]
+		data := v.built[dir].data
 
 		if binding, bound := plan.bindings[dir]; bound && binding.composed() {
 			composed, _, err := binding.render(dir, v.composer(ctx))
@@ -760,30 +769,4 @@ func (v *kustomizationValidator) admittedOutputs(
 	}
 
 	return outputs
-}
-
-// checkComposed runs the schema and --rules CEL checks on a bound folder's
-// composed output, with the same kind exclusions and render attribution as the
-// folder's own output.
-func (v *kustomizationValidator) checkComposed(
-	ctx context.Context,
-	source string,
-	data []byte,
-	skipKinds []string,
-	attribution map[string]string,
-) error {
-	opts := kubeconform.ValidationOptions{}
-	if v.opts != nil {
-		opts = *v.opts
-	}
-
-	opts.SkipKinds = skipKinds
-	opts.Attribution = attribution
-
-	err := v.kubeconform.ValidateBytes(ctx, source, data, &opts)
-	if err != nil {
-		return fmt.Errorf("validate composed manifests: %w", err)
-	}
-
-	return evaluateCELDocuments(v.engine, data, source, opts.SkipKinds, v.celSink, opts.Attribution)
 }
