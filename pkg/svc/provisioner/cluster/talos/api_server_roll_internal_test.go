@@ -559,11 +559,11 @@ func TestAskAPIServerReady(t *testing.T) {
 
 	t.Cleanup(server.Close)
 
-	config := &rest.Config{TLSClientConfig: rest.TLSClientConfig{
+	config := &rest.Config{
 		CAData: pem.EncodeToMemory(&pem.Block{
 			Type: "CERTIFICATE", Bytes: server.Certificate().Raw,
 		}),
-	}}
+	}
 	address := server.Listener.Addr().String()
 
 	require.Error(t, askAPIServerReady(t.Context(), config, address, "example.com"))
