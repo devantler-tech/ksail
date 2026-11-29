@@ -15,6 +15,7 @@ import (
 	"github.com/siderolabs/talos/pkg/machinery/config/configdiff"
 	talosresk8s "github.com/siderolabs/talos/pkg/machinery/resources/k8s"
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/clientcmd"
@@ -36,6 +37,10 @@ const (
 
 	// apiServerReadTimeout bounds one read of a node's kube-apiserver state.
 	apiServerReadTimeout = 20 * time.Second
+
+	// noRenderedVersion matches no state a node reports, so a wait that starts from it
+	// never takes a missing kube-apiserver for an unaffected one.
+	noRenderedVersion = "none"
 )
 
 var (
@@ -118,13 +123,13 @@ func (p *Provisioner) applyAndSettleAPIServer(
 		return stopAPIServerRoll(node, "read kube-apiserver state", err)
 	}
 
-	if diff == "" {
-		return p.applyUnchangedControlPlane(ctx, node, before, apply)
-	}
-
 	serves, err := p.servingCheck(ctx, node.IP, running, desired)
 	if err != nil {
 		return stopAPIServerRoll(node, "prepare the kube-apiserver check", err)
+	}
+
+	if diff == "" {
+		return p.applyUnchangedControlPlane(ctx, node, before, serves, apply)
 	}
 
 	// Any error stops the roll. Talos stores a config before it answers, so an error
@@ -143,24 +148,27 @@ func (p *Provisioner) applyAndSettleAPIServer(
 }
 
 // applyUnchangedControlPlane applies a config the node already carries. An earlier
-// roll may have stopped at this very node, so its kube-apiserver must run what Talos
-// rendered before any other control plane is changed.
+// roll may have stopped at this very node, so its kube-apiserver must run and serve
+// what Talos rendered before any other control plane is changed.
 func (p *Provisioner) applyUnchangedControlPlane(
 	ctx context.Context,
 	node nodeWithRole,
 	state apiServerState,
+	serves func(ctx context.Context) error,
 	apply func() error,
 ) error {
 	err := apply()
 	if err != nil {
-		return err
+		return stopAPIServerRoll(node, "apply config", err)
 	}
 
-	if state.runsRendered() {
+	if p.checkAPIServerRuns(ctx, state, serves) == nil {
 		return nil
 	}
 
-	err = p.waitForAPIServerRoll(ctx, node.IP, apiServerState{}, nil)
+	err = p.waitForAPIServerRoll(
+		ctx, node.IP, apiServerState{renderedVersion: noRenderedVersion}, serves,
+	)
 	if err != nil {
 		return stopAPIServerRoll(node, "wait for kube-apiserver", err)
 	}
@@ -207,7 +215,7 @@ func (p *Provisioner) servingCheck(
 		}
 	}
 
-	if check(running)(ctx) != nil {
+	if !apiServerAnswered(check(running)(ctx)) {
 		p.logf("  ⓘ %s does not answer the Kubernetes API from here; "+
 			"relying on what the node reports\n", nodeIP)
 
@@ -217,12 +225,24 @@ func (p *Provisioner) servingCheck(
 	return check(desired), nil
 }
 
+// apiServerAnswered reports whether a readiness request reached the API server. A
+// refusal or a not-ready answer is an answer: only a failed connection says that this
+// machine cannot tell.
+func apiServerAnswered(err error) bool {
+	var answer *apierrors.StatusError
+
+	return err == nil || errors.As(err, &answer)
+}
+
 // newAPIServerProbe returns a check that asks one node's kube-apiserver, and no
 // other, whether it is ready.
 func (p *Provisioner) newAPIServerProbe(
 	ctx context.Context,
 	nodeIP string,
 ) (func(ctx context.Context, serverName string) error, error) {
+	ctx, cancel := context.WithTimeout(ctx, apiServerReadTimeout)
+	defer cancel()
+
 	client, err := p.createTalosClient(ctx, nodeIP)
 	if err != nil {
 		return nil, fmt.Errorf("create Talos client: %w", err)

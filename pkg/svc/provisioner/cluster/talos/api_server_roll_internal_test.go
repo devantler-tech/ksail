@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/pem"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -20,6 +21,9 @@ import (
 	"github.com/siderolabs/talos/pkg/machinery/config/types/v1alpha1"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/client-go/rest"
 )
 
@@ -231,9 +235,9 @@ func applyAndSettleCases() map[string]applyAndSettleCase {
 			role: RoleControlPlane, unchanged: true, steps: []rollStep{oldProcess},
 			wantErr: errAPIServerRolling, wantStop: true, wantReads: true, wantApply: true,
 		},
-		"unchanged control plane without an API server is left alone": {
+		"unchanged control plane without an API server stops the roll": {
 			role: RoleControlPlane, unchanged: true, steps: []rollStep{{}},
-			wantReads: true, wantApply: true,
+			wantErr: errAPIServerRolling, wantStop: true, wantReads: true, wantApply: true,
 		},
 		"changed control plane settles": {
 			role: RoleControlPlane, steps: []rollStep{before, oldProcess, settled},
@@ -480,6 +484,7 @@ func endpointConfig(t *testing.T, host string) talosconfig.Provider {
 	return container.NewV1Alpha1(&v1alpha1.Config{
 		ConfigVersion: "v1alpha1",
 		ClusterConfig: &v1alpha1.ClusterConfig{
+			//nolint:staticcheck // the running nodes still use the v1alpha1 endpoint
 			ControlPlane: &v1alpha1.ControlPlaneConfig{
 				Endpoint: &v1alpha1.Endpoint{URL: endpoint},
 			},
@@ -616,4 +621,80 @@ func TestDetectControlPlaneConfigDriftChecksEveryControlPlane(t *testing.T) {
 
 	assert.Empty(t, detect(newRunning))
 	assert.Len(t, detect(oldConfigs.ControlPlane()), 1)
+}
+
+func TestServingCheckIsKeptForANodeThatIsNotReady(t *testing.T) {
+	t.Parallel()
+
+	prov := rollProvisioner(&rollNode{})
+	prov.apiServerProbe = func(
+		context.Context, string,
+	) (func(context.Context, string) error, error) {
+		return func(context.Context, string) error {
+			return fmt.Errorf("readyz: %w", apierrors.NewInternalError(errRollRead))
+		}, nil
+	}
+
+	config := endpointConfig(t, "10.0.0.2")
+
+	check, err := prov.servingCheck(t.Context(), "10.0.0.2", config, config)
+	require.NoError(t, err)
+	require.NotNil(t, check)
+}
+
+func TestUnchangedControlPlaneThatIsNotReadyStopsTheRoll(t *testing.T) {
+	t.Parallel()
+
+	synctest.Test(t, func(t *testing.T) {
+		_, renderedAt, newStart := rollTimes()
+
+		prov := rollProvisioner(&rollNode{steps: []rollStep{{state: apiServerState{
+			renderedVersion: "2", renderedAt: renderedAt, startedAt: newStart, ready: true,
+		}}}})
+		prov.apiServerProbe = func(
+			context.Context, string,
+		) (func(context.Context, string) error, error) {
+			return func(context.Context, string) error {
+				return apierrors.NewInternalError(errRollRead)
+			}, nil
+		}
+
+		err := prov.applyAndSettleAPIServer(
+			t.Context(), nodeWithRole{IP: "10.0.0.2", Role: RoleControlPlane},
+			rollConfig(t, true), rollConfig(t, true), func() error { return nil },
+		)
+		require.ErrorIs(t, err, errAPIServerRollStopped)
+	})
+}
+
+func TestApplyThatLostAnEarlierAnswerStopsTheRoll(t *testing.T) {
+	t.Parallel()
+
+	synctest.Test(t, func(t *testing.T) {
+		oldStart, _, _ := rollTimes()
+		prov := rollProvisioner(&rollNode{steps: []rollStep{{state: apiServerState{
+			renderedVersion: "1", renderedAt: oldStart, startedAt: oldStart, ready: true,
+		}}}})
+		answers := []error{
+			status.Error(codes.Unavailable, "connection lost"),
+			status.Error(codes.FailedPrecondition, "another apply is running"),
+		}
+		attempts := 0
+
+		err := prov.applyAndSettleAPIServer(
+			t.Context(), nodeWithRole{IP: "10.0.0.2", Role: RoleControlPlane},
+			rollConfig(t, false), rollConfig(t, true),
+			func() error {
+				return prov.retryTransientTalosAPICall(t.Context(), "10.0.0.2", "Config apply",
+					func(context.Context) error {
+						answer := answers[attempts]
+						attempts++
+
+						return answer
+					})
+			},
+		)
+		require.ErrorIs(t, err, errAPIServerRollStopped)
+		assert.Equal(t, len(answers), attempts)
+	})
 }
