@@ -345,18 +345,7 @@ jobs:
 
       - name: 📤 Publish to VS Code Marketplace
         if: needs.validate-release-ref.outputs.release-mode == 'build'
-        id: trusted
         run: npx --no-install vsce publish --oidc --packagePath ksail_"${GITHUB_REF_NAME#v}".vsix
-        continue-on-error: true
-
-      # Removed once a release has published through Trusted Publishing, together with the token.
-      - name: 🛟 Publish with the stored token
-        if: needs.validate-release-ref.outputs.release-mode == 'build' && steps.trusted.outcome == 'failure'
-        run: |
-          echo "::warning::Trusted Publishing failed; publishing with the stored token instead."
-          npx --no-install vsce publish --skip-duplicate --packagePath ksail_"${GITHUB_REF_NAME#v}".vsix
-        env:
-          VSCE_PAT: ${{ secrets.VSCE_PAT }}
 
       - name: ♻️ Reuse verified publication
         if: needs.validate-release-ref.outputs.release-mode == 'verify'
