@@ -170,8 +170,11 @@ func (p *Provisioner) applyUnchangedControlPlane(
 	}
 
 	// Read after the apply: the server may have gone down since it was first looked at.
+	// One reading settles it only when the server itself answers: the node reports a
+	// container that keeps crashing as ready while it runs.
 	state, err := p.readAPIServerState(ctx, node.IP)
-	if err == nil && !state.startAmbiguous() && p.checkAPIServerRuns(ctx, state, serves) == nil {
+	if err == nil && serves != nil && !state.startAmbiguous() &&
+		p.checkAPIServerRuns(ctx, state, serves) == nil {
 		return nil
 	}
 
@@ -201,8 +204,8 @@ func stopAtUnreadControlPlane(node nodeWithRole, action string, err error) error
 }
 
 // servingCheck returns a check that the node's kube-apiserver is ready under the
-// desired endpoint, or nil when it does not answer this machine under its current
-// endpoint even before the change. Talos 1.13 and v1alpha1 configs give
+// desired endpoint, or nil when this machine reaches no API server: the node does not
+// answer under its current endpoint even before the change, nor did any other. Talos 1.13 and v1alpha1 configs give
 // kube-apiserver no readiness probe, so its container counts as ready as soon as it
 // runs; only its own answer shows that it serves.
 func (p *Provisioner) servingCheck(
@@ -235,7 +238,11 @@ func (p *Provisioner) servingCheck(
 		}
 	}
 
-	if !apiServerAnswered(check(running)(ctx)) {
+	if apiServerAnswered(check(running)(ctx)) {
+		p.reachesAPIServers = true
+	}
+
+	if !p.reachesAPIServers {
 		p.logf("  ⓘ %s does not answer the Kubernetes API from here; "+
 			"relying on what the node reports\n", nodeIP)
 
