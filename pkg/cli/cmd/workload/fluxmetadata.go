@@ -90,10 +90,12 @@ func commonMetadataOf(object map[string]any) (map[string]string, map[string]stri
 // Every other entry keeps its own value and type: rewriting one as a string would
 // hide a value the cluster rejects.
 func mergeMetadata(node *kyaml.RNode, labels, annotations map[string]string) error {
-	for field, entries := range map[string]map[string]string{
+	fields := map[string]map[string]string{
 		kyaml.LabelsField: labels, kyaml.AnnotationsField: annotations,
-	} {
-		err := mergeEntries(node, field, entries)
+	}
+
+	for _, field := range slices.Sorted(maps.Keys(fields)) {
+		err := mergeEntries(node, field, fields[field])
 		if err != nil {
 			return fmt.Errorf("set commonMetadata %s on %s: %w", field, describeNode(node), err)
 		}

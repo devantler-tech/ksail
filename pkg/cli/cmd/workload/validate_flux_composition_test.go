@@ -1,6 +1,7 @@
 package workload_test
 
 import (
+	"fmt"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -415,36 +416,41 @@ func TestWithCommonMetadataSetsStrings(t *testing.T) {
 	for _, field := range []string{"labels", "annotations"} {
 		for _, shape := range shapes {
 			for _, value := range []string{"yes", "on", "y", "true", "1", "~", "", "a: b", "${x}", "l\n"} {
-				metadata := "  " + field + ":\n" + shape
-				if strings.HasPrefix(shape, " {") || strings.HasPrefix(shape, " n") {
-					metadata = "  " + field + ":" + shape
-				}
+				name := fmt.Sprintf("%s/%q/%q", field, shape, value)
+				t.Run(name, func(t *testing.T) {
+					t.Parallel()
 
-				if shape == "absent" {
-					metadata = ""
-				}
+					metadata := "  " + field + ":\n" + shape
+					if strings.HasPrefix(shape, " {") || strings.HasPrefix(shape, " n") {
+						metadata = "  " + field + ":" + shape
+					}
 
-				data := "apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: a\n" + metadata
+					if shape == "absent" {
+						metadata = ""
+					}
 
-				out, err := workload.WithCommonMetadata([]byte(data), map[string]any{
-					"spec": map[string]any{"commonMetadata": map[string]any{
-						field: map[string]any{"k": value},
-					}},
+					data := "apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: a\n" + metadata
+
+					out, err := workload.WithCommonMetadata([]byte(data), map[string]any{
+						"spec": map[string]any{"commonMetadata": map[string]any{
+							field: map[string]any{"k": value},
+						}},
+					})
+					require.NoError(t, err, data)
+
+					var object struct {
+						Metadata map[string]any `json:"metadata"`
+					}
+
+					require.NoError(t, yaml.Unmarshal(out, &object))
+
+					want := map[string]any{"k": value}
+					if strings.Contains(shape, "other") {
+						want["other"] = "kept"
+					}
+
+					require.Equal(t, want, object.Metadata[field], "%s%q", data, value)
 				})
-				require.NoError(t, err, data)
-
-				var object struct {
-					Metadata map[string]any `json:"metadata"`
-				}
-
-				require.NoError(t, yaml.Unmarshal(out, &object))
-
-				want := map[string]any{"k": value}
-				if strings.Contains(shape, "other") {
-					want["other"] = "kept"
-				}
-
-				require.Equal(t, want, object.Metadata[field], "%s%q", data, value)
 			}
 		}
 	}
