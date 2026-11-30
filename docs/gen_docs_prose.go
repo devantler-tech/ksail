@@ -70,7 +70,30 @@ spec:
 
 ### Scope
 
-Environment variables are expanded in all string fields of ` + bt + `ksail.yaml` + bt + `, distribution configs (` + bt + `kind.yaml` + bt + `, ` + bt + `k3d.yaml` + bt + `), and Talos patch files (` + bt + `talos/cluster/` + bt + `, ` + bt + `talos/control-planes/` + bt + `, ` + bt + `talos/workers/` + bt + `):
+In ` + bt + `ksail.yaml` + bt + `, environment variables are expanded only in these fields:
+
+- ` + bt + `spec.editor` + bt + `
+- ` + bt + `spec.cluster.distributionConfig` + bt + `
+- ` + bt + `spec.cluster.connection.kubeconfig` + bt + `
+- ` + bt + `spec.cluster.connection.context` + bt + `
+- ` + bt + `spec.cluster.localRegistry.registry` + bt + `
+- ` + bt + `spec.cluster.vanilla.mirrorsDir` + bt + `
+- ` + bt + `spec.cluster.talos.config` + bt + `
+- ` + bt + `spec.cluster.eks.awsLoadBalancerControllerServiceAccount` + bt + `
+- ` + bt + `spec.provider.hetzner.sshKeyName` + bt + `
+- ` + bt + `spec.provider.hetzner.networkName` + bt + `
+- ` + bt + `spec.provider.hetzner.placementGroup` + bt + `
+- ` + bt + `spec.workload.sourceDirectory` + bt + `
+- ` + bt + `spec.workload.tag` + bt + `
+- ` + bt + `spec.workload.kustomizationFile` + bt + `
+- ` + bt + `spec.workload.scan.exceptions` + bt + `
+- ` + bt + `spec.workload.validation.kyvernoApiCallResponses` + bt + `
+- ` + bt + `spec.chat.model` + bt + `
+- ` + bt + `spec.chat.baseUrl` + bt + `
+
+Every other ` + bt + `ksail.yaml` + bt + ` field keeps a ` + bt + `${VAR}` + bt + ` placeholder as literal text.
+
+They are expanded throughout distribution configs (` + bt + `kind.yaml` + bt + `, ` + bt + `k3d.yaml` + bt + `), and Talos patch files (` + bt + `talos/cluster/` + bt + `, ` + bt + `talos/control-planes/` + bt + `, ` + bt + `talos/workers/` + bt + `):
 
 ` + cbt + `yaml
 # kind.yaml - Environment variables are expanded before parsing

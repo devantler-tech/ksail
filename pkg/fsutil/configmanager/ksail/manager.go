@@ -341,9 +341,9 @@ func (m *ConfigManager) unmarshalAndApplyDefaults(ignoreConfigFile bool) error {
 		return fmt.Errorf("failed to unmarshal configuration: %w", err)
 	}
 
-	// Expand environment variables in all string fields.
+	// Expand environment variables in the fields ExpandEnvVars lists.
 	// This happens immediately after unmarshaling, before applying defaults
-	// or making paths absolute, so that env vars can be used anywhere.
+	// or making paths absolute, so that env vars can be used in those paths.
 	m.Config.ExpandEnvVars()
 
 	// Do NOT restore defaults for TypeMeta fields - they should be validated as-is.

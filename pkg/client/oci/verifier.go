@@ -111,7 +111,15 @@ func (v *verifier) VerifyAccess(ctx context.Context, opts VerifyOptions) error {
 	//
 	// Note: For push verification, we can't actually test push without pushing.
 	// But checking read access gives us good signal about auth issues.
-	_, err = remote.List(repo, remoteOpts...)
+	//
+	// Lister reads only the first page. List would follow every page, and a repository with
+	// thousands of tags does not finish within the caller's timeout.
+	puller, err := remote.NewPuller(remoteOpts...)
+	if err != nil {
+		return fmt.Errorf("create registry puller: %w", err)
+	}
+
+	_, err = puller.Lister(ctx, repo)
 	if err != nil {
 		return classifyRegistryError(err)
 	}

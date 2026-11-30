@@ -54,7 +54,30 @@ spec:
 
 ### Scope
 
-Environment variables are expanded in all string fields of `ksail.yaml`, distribution configs (`kind.yaml`, `k3d.yaml`), and Talos patch files (`talos/cluster/`, `talos/control-planes/`, `talos/workers/`):
+In `ksail.yaml`, environment variables are expanded only in these fields:
+
+- `spec.editor`
+- `spec.cluster.distributionConfig`
+- `spec.cluster.connection.kubeconfig`
+- `spec.cluster.connection.context`
+- `spec.cluster.localRegistry.registry`
+- `spec.cluster.vanilla.mirrorsDir`
+- `spec.cluster.talos.config`
+- `spec.cluster.eks.awsLoadBalancerControllerServiceAccount`
+- `spec.provider.hetzner.sshKeyName`
+- `spec.provider.hetzner.networkName`
+- `spec.provider.hetzner.placementGroup`
+- `spec.workload.sourceDirectory`
+- `spec.workload.tag`
+- `spec.workload.kustomizationFile`
+- `spec.workload.scan.exceptions`
+- `spec.workload.validation.kyvernoApiCallResponses`
+- `spec.chat.model`
+- `spec.chat.baseUrl`
+
+Every other `ksail.yaml` field keeps a `${VAR}` placeholder as literal text.
+
+They are expanded throughout distribution configs (`kind.yaml`, `k3d.yaml`), and Talos patch files (`talos/cluster/`, `talos/control-planes/`, `talos/workers/`):
 
 ```yaml
 # kind.yaml - Environment variables are expanded before parsing
