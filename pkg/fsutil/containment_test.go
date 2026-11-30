@@ -3,6 +3,7 @@ package fsutil_test
 import (
 	"os"
 	"path/filepath"
+	"strconv"
 	"testing"
 
 	"github.com/devantler-tech/ksail/v7/pkg/fsutil"
@@ -158,6 +159,40 @@ func TestIsPathWithinDirectory_danglingSymlink(t *testing.T) {
 		got := fsutil.IsPathWithinDirectory(link, root)
 		if got != testCase.want {
 			t.Errorf("%s: IsPathWithinDirectory(%q) = %v; want %v", name, link, got, testCase.want)
+		}
+	}
+}
+
+func TestIsPathWithinDirectory_danglingSymlinkDotDotAfterDirLink(t *testing.T) {
+	t.Parallel()
+
+	root := t.TempDir()
+	nested := filepath.Join(t.TempDir(), "a")
+
+	err := os.Mkdir(nested, 0o750)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	err = os.Symlink(nested, filepath.Join(root, "dirlink"))
+	if err != nil {
+		t.Skipf("symlinks not supported: %v", err)
+	}
+
+	sep := string(filepath.Separator)
+	relative := "dirlink" + sep + ".." + sep + "missing"
+
+	// Lexically both targets name root/missing; a write through either lands beside nested.
+	for i, target := range []string{relative, root + sep + relative} {
+		link := filepath.Join(root, "link-"+strconv.Itoa(i))
+
+		err = os.Symlink(target, link)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		if fsutil.IsPathWithinDirectory(link, root) {
+			t.Errorf("IsPathWithinDirectory(%q -> %q) = true; want false", link, target)
 		}
 	}
 }
