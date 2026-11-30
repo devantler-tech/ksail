@@ -1,6 +1,8 @@
 package v1alpha1_test
 
 import (
+	"os"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
@@ -296,4 +298,88 @@ func fieldByPath(t *testing.T, value reflect.Value, path string) reflect.Value {
 	}
 
 	return current
+}
+
+// TestExpandEnvVars_DocsListExpandedFields asserts the configuration reference
+// lists exactly the fields ExpandEnvVars expands, so the docs cannot promise
+// expansion for a field the code leaves literal.
+func TestExpandEnvVars_DocsListExpandedFields(t *testing.T) {
+	t.Parallel()
+
+	expanded := make([]string, 0, len(expandedSpecStringFields()))
+	for _, path := range expandedSpecStringFields() {
+		expanded = append(expanded, yamlPathForSpecField(t, path))
+	}
+
+	documented := documentedExpandedFields(t)
+
+	slices.Sort(expanded)
+	slices.Sort(documented)
+
+	assert.Equal(
+		t, expanded, documented,
+		"the expansion scope in docs/gen_docs_prose.go must list exactly the fields "+
+			"envvar.go expands; update it and regenerate the docs",
+	)
+}
+
+// yamlPathForSpecField converts a Go field path relative to Spec into the
+// ksail.yaml path users write, using each field's json tag.
+func yamlPathForSpecField(t *testing.T, path string) string {
+	t.Helper()
+
+	typ := reflect.TypeFor[v1alpha1.Spec]()
+	parts := []string{"spec"}
+
+	for name := range strings.SplitSeq(path, ".") {
+		for typ.Kind() == reflect.Pointer {
+			typ = typ.Elem()
+		}
+
+		field, ok := typ.FieldByName(name)
+		require.True(t, ok, "field path %q does not resolve", path)
+
+		tag, _, _ := strings.Cut(field.Tag.Get("json"), ",")
+		require.NotEmpty(t, tag, "field %q in path %q has no json name", name, path)
+
+		parts = append(parts, tag)
+		typ = field.Type
+	}
+
+	return strings.Join(parts, ".")
+}
+
+// documentedExpandedFields reads the expanded-field list from the generated
+// configuration reference.
+func documentedExpandedFields(t *testing.T) []string {
+	t.Helper()
+
+	docsPath := filepath.Join(
+		"..", "..", "..", "..",
+		"docs", "src", "content", "docs", "configuration", "declarative-configuration.mdx",
+	)
+
+	//nolint:gosec // docsPath is a fixed test input within this repository.
+	raw, err := os.ReadFile(docsPath)
+	require.NoError(t, err, "reading generated configuration reference")
+
+	_, scope, found := strings.Cut(
+		string(raw), "environment variables are expanded only in these fields:",
+	)
+	require.True(t, found, "configuration reference has no expanded-field list")
+
+	var fields []string
+
+	for line := range strings.Lines(strings.TrimLeft(scope, "\n")) {
+		item, isItem := strings.CutPrefix(strings.TrimSpace(line), "- `")
+		if !isItem {
+			break
+		}
+
+		fields = append(fields, strings.TrimSuffix(item, "`"))
+	}
+
+	require.NotEmpty(t, fields, "configuration reference lists no expanded fields")
+
+	return fields
 }
