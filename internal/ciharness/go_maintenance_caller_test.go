@@ -94,6 +94,7 @@ func validateGoMaintenanceInputs(uses string, with map[string]any) error {
 		goMaintenanceInputScannerRetryRevision, goMaintenanceInputLintHeadroomRevision,
 		goMaintenanceInputSetupGoRevision, goMaintenanceInputRunnerHardeningRevision,
 		goMaintenanceInputBrokerSignerRevision,
+		goMaintenanceInputRetiredSecretRevision,
 	}, uses):
 		if explicit {
 			return errGoMaintenanceRetiredInput
@@ -177,6 +178,9 @@ func validateGoMaintenanceIdentity(workflow ciWorkflow, caller todosWorkflow) er
 	// v22.10.0 changes only the three signed-fix jobs, which this caller keeps off: they mint from
 	// the GitHub token broker and take no App key, so the caller passes no secret. Every caller
 	// must grant id-token: write, which this one already does.
+	// v23.6.0 drops the retired, unused APP_PRIVATE_KEY secret declaration, which this caller never
+	// passed, and moves the disabled signed-fix callee pins to v22.10.1, whose apply-signed-fixes
+	// workflow is byte-identical. Inputs, admission, permissions and the opt-out are unchanged.
 	// Keep explicit reviewed identities: a syntactically valid SHA alone is insufficient.
 	reviewed := slices.Contains([]string{
 		prefix + "0600006235510307a04efebcac1ac1f363f5f862",
@@ -205,6 +209,7 @@ func validateGoMaintenanceIdentity(workflow ciWorkflow, caller todosWorkflow) er
 		goMaintenanceInputSetupGoRevision,
 		goMaintenanceInputRunnerHardeningRevision,
 		goMaintenanceInputBrokerSignerRevision,
+		goMaintenanceInputRetiredSecretRevision,
 	}, job.Uses)
 	if !found || !reviewed || len(job.Steps) != 0 ||
 		caller.Jobs["ci-go"].RunsOn != "" || !reflect.DeepEqual(job.Needs, []string{"changes"}) {
@@ -359,6 +364,9 @@ const (
 	// The v22.10.0 broker signer revision retains the retired-input contract.
 	goMaintenanceInputBrokerSignerRevision = "devantler-tech/.github/.github/workflows/validate-go-project.yaml@" +
 		"6b3ada42edc356f738823b9ebeec3353f5acced3"
+	// The v23.6.0 retired-secret revision retains the retired-input contract.
+	goMaintenanceInputRetiredSecretRevision = "devantler-tech/.github/.github/workflows/validate-go-project.yaml@" +
+		"55732fd328b94359b1216357b78bb01a05819b59"
 )
 
 type goMaintenanceMutation struct {
