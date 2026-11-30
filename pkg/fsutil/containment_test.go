@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/devantler-tech/ksail/v7/pkg/fsutil"
@@ -194,5 +195,36 @@ func TestIsPathWithinDirectory_danglingSymlinkDotDotAfterDirLink(t *testing.T) {
 		if fsutil.IsPathWithinDirectory(link, root) {
 			t.Errorf("IsPathWithinDirectory(%q -> %q) = true; want false", link, target)
 		}
+	}
+}
+
+func TestIsPathWithinDirectory_dotDotAfterDirLinkLexicallyOutside(t *testing.T) {
+	t.Parallel()
+
+	root := t.TempDir()
+	deep := filepath.Join(root, "d1", "d2", "d3")
+
+	err := os.MkdirAll(deep, 0o750)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	err = os.Mkdir(filepath.Join(root, "a"), 0o750)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	err = os.Symlink(deep, filepath.Join(root, "a", "link"))
+	if err != nil {
+		t.Skipf("symlinks not supported: %v", err)
+	}
+
+	sep := string(filepath.Separator)
+	path := root + sep + strings.Join([]string{"a", "link", "..", "..", "..", "secret"}, sep)
+
+	// The kernel opens root/secret, but an opener that cleans the path first
+	// opens secret beside root, so the path must be denied.
+	if fsutil.IsPathWithinDirectory(path, root) {
+		t.Errorf("IsPathWithinDirectory(%q) = true; want false", path)
 	}
 }

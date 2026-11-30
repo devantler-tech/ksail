@@ -41,7 +41,12 @@ func absUncleaned(path string) (string, error) {
 
 	if filepath.VolumeName(path) != "" || (path != "" && os.IsPathSeparator(path[0])) {
 		// Windows drive- or root-relative path: rare, and only filepath.Abs can complete it.
-		return filepath.Abs(path)
+		abs, err := filepath.Abs(path)
+		if err != nil {
+			return "", fmt.Errorf("making path absolute: %w", err)
+		}
+
+		return abs, nil
 	}
 
 	wd, err := os.Getwd()
