@@ -297,7 +297,8 @@ func TestOperatorChartPublisherRetriesOnlyTheTagAnswer(t *testing.T) {
 		{"denied", "Error: denied: not found", 3, true, []string{"push"}},
 		{
 			"tag answer with another cause", strings.TrimSuffix(tagError, "not found") + "denied",
-			3, true, []string{"push"},
+			3, true,
+			[]string{"push"},
 		},
 		{"tag answer inside another line", "warning " + tagError, 3, true, []string{"push"}},
 	} {
