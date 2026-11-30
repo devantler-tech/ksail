@@ -2,15 +2,17 @@ package v1alpha1
 
 import "github.com/devantler-tech/ksail/v7/pkg/envvar"
 
-// ExpandEnvVars expands environment variable placeholders in all string fields
-// of the cluster configuration. This includes paths, credentials, contexts, and
-// other configuration values.
+// ExpandEnvVars expands environment variable placeholders in a fixed set of
+// string fields of the cluster configuration: paths, contexts, the registry
+// (including its credentials) and a few other user-supplied values. Every
+// other field stays literal; envvar_drift_test.go records the skip list and
+// checks that the configuration reference documents this set.
 //
 // Placeholders use the format ${VAR_NAME}. If a referenced environment variable
 // is not set, the placeholder is replaced with an empty string.
 //
-// This method should be called after unmarshaling the configuration to ensure
-// all user-facing string values support environment variable expansion.
+// This method should be called after unmarshaling the configuration, before
+// defaults are applied or paths are resolved.
 func (c *Cluster) ExpandEnvVars() {
 	c.expandSpec()
 }
