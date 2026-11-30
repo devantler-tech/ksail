@@ -133,3 +133,31 @@ func TestIsPathWithinDirectory_symlinkEscape(t *testing.T) {
 		t.Error("expected symlink escaping root to be denied, but was allowed")
 	}
 }
+
+func TestIsPathWithinDirectory_danglingSymlink(t *testing.T) {
+	t.Parallel()
+
+	root := t.TempDir()
+
+	cases := map[string]struct {
+		target string
+		want   bool
+	}{
+		"target outside root is denied": {filepath.Join(t.TempDir(), "missing.txt"), false},
+		"target inside root is allowed": {filepath.Join(root, "missing.txt"), true},
+	}
+
+	for name, testCase := range cases {
+		link := filepath.Join(root, "link-"+filepath.Base(filepath.Dir(testCase.target)))
+
+		err := os.Symlink(testCase.target, link)
+		if err != nil {
+			t.Skipf("symlinks not supported: %v", err)
+		}
+
+		got := fsutil.IsPathWithinDirectory(link, root)
+		if got != testCase.want {
+			t.Errorf("%s: IsPathWithinDirectory(%q) = %v; want %v", name, link, got, testCase.want)
+		}
+	}
+}
