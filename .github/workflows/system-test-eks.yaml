@@ -225,7 +225,7 @@ jobs:
       - name: 📥 Restore KSail binary
         timeout-minutes: 5
         # Pin the identical published action until actionlint supports $/ references.
-        uses: devantler-tech/ksail/.github/actions/restore-ksail-binary@5d499f90856007142a0632add33be907c5b28dfd
+        uses: devantler-tech/ksail/.github/actions/restore-ksail-binary@279e8d4d934106e613e9ce9eb6074fc13974be6d
         with:
           artifact-id: ${{ needs.build-artifact.outputs.artifact-id }}
           binary-sha256: ${{ needs.build-artifact.outputs.binary-sha256 }}
