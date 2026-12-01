@@ -81,6 +81,8 @@ const dockerDriver = "docker"
 // (issue #2261). KSail used to repair it in place; that path went unused across
 // every Linux CI matrix leg on vCluster v0.36.1, so a fresh container is now the
 // only handling it gets.
+// "unexpected status 618" is GitHub redirecting the install script's download to an
+// address that has already expired; a new request gets a fresh one (#8685).
 func transientCreateErrors() []string {
 	return []string{
 		"Failed to connect to bus",
@@ -93,6 +95,7 @@ func transientCreateErrors() []string {
 		"no such host",
 		"temporary failure in name resolution",
 		"Node couldn't join",
+		"unexpected status 618",
 	}
 }
 
