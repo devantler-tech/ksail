@@ -934,8 +934,9 @@ func (pg *ProgressGroup) fitName(name string, state taskState) string {
 	case taskComplete:
 		suffixLen = len(pg.labels.Completed)
 
-		if pg.timer != nil {
-			suffixLen += 12 // " [XXXms]" approximate
+		// formatTaskLine appends " [<duration>]" only when a duration was recorded.
+		if d, ok := pg.taskDuration[name]; ok && pg.timer != nil {
+			suffixLen += len(" [") + len(d.String()) + len("]")
 		}
 	case taskFailed:
 		suffixLen = 6 // "failed"
