@@ -48,7 +48,12 @@ var (
 	errTooManyRequests = errors.New(
 		"response: Too Many Requests - rate limit exceeded",
 	)
-	errContextDeadline = errors.New(
+	errExpiredRedirect = errors.New(
+		"failed to fetch https://github.com/example/charts/releases/download/v1/chart.tgz" +
+			" : 618 jwt:expired",
+	)
+	errExpiredCredential = errors.New("401 Unauthorized: jwt expired")
+	errContextDeadline   = errors.New(
 		"context deadline exceeded (Client.Timeout exceeded while awaiting headers)",
 	)
 	errRedirectLimit = errors.New(
@@ -136,6 +141,9 @@ func isRetryableCases() []isRetryableCase {
 		{name: "429 text", err: errTooManyRequests, expected: true},
 		// Context deadline exceeded.
 		{name: "context deadline exceeded", err: errContextDeadline, expected: true},
+		// Expired GitHub download redirect (#8685), and the credential it must not match.
+		{name: "expired download redirect", err: errExpiredRedirect, expected: true},
+		{name: "expired credential not retried", err: errExpiredCredential, expected: false},
 		// HTTP redirect limit errors.
 		{name: "stopped after redirects", err: errRedirectLimit, expected: true},
 		// Extended 5xx codes beyond original 500–504 range.
