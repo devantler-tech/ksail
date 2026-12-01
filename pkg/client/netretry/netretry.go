@@ -21,11 +21,6 @@ var transientTextPatterns = []string{
 	"i/o timeout", "TLS handshake timeout",
 	"unexpected EOF", "no such host",
 	"context deadline exceeded",
-	// GitHub sometimes redirects a release download to a signed address that has
-	// already expired, and answers with this non-standard status. A new request
-	// gets a fresh address. The status is part of the pattern, so an expired
-	// credential stays non-retryable. See #8685.
-	"618 jwt:expired",
 	// Malformed/truncated downloaded document: a flaky upstream (e.g. a CDN or
 	// GitHub Pages) momentarily serving a partial Helm repository index.yaml
 	// surfaces as a YAML->JSON conversion failure. A repository index is
@@ -40,6 +35,15 @@ var transientTextPatterns = []string{
 // httpStatusCodePattern matches HTTP 429 and 5xx status codes at word boundaries
 // to avoid false positives on port numbers like ":5000".
 var httpStatusCodePattern = regexp.MustCompile(`\b(429|5\d{2})\b`)
+
+// expiredRedirectPattern matches HTTP 618, the non-standard status GitHub answers when
+// it redirects a release download to a signed address that has already expired. A new
+// request gets a fresh address. HTTP/2 drops the "jwt:expired" reason text, so only the
+// status is matched, in the two shapes our downloaders report it: Helm's chart getter
+// and the Gateway API CRD fetch. An expired credential stays non-retryable. See #8685.
+var expiredRedirectPattern = regexp.MustCompile(
+	`(?:failed to fetch \S+ |unexpected HTTP status): 618\b`,
+)
 
 // redirectLimitPattern matches Go's HTTP client redirect limit errors
 // (e.g., "stopped after 10 redirects").
@@ -94,6 +98,11 @@ func IsRetryable(err error) bool {
 
 	// Match a bare io.EOF surfacing as an error detail (truncated fetch).
 	if bareEOFPattern.MatchString(errMsg) {
+		return true
+	}
+
+	// Match an expired GitHub download redirect.
+	if expiredRedirectPattern.MatchString(errMsg) {
 		return true
 	}
 
