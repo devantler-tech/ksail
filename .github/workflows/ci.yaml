@@ -2966,7 +2966,7 @@ jobs:
           persist-credentials: false
       - name: Check active documentation
         id: links
-        uses: devantler-tech/.github/actions/validate-retired-repo-links@55732fd328b94359b1216357b78bb01a05819b59 # v23.6.0
+        uses: devantler-tech/.github/actions/validate-retired-repo-links@b01041dc9edca64991d6604e39f563e7a53c27c5 # v23.14.0
         with:
           enabled: "true"
       - name: Require a completed scan
