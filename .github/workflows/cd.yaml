@@ -358,15 +358,19 @@ jobs:
           set -euo pipefail
           bash ../.github/scripts/validate-release-ref.sh
           version=${GITHUB_REF_NAME#v}
+          publisher=devantler
+          extension=ksail
+          gallery_host="$publisher.gallery.vsassets.io"
+          package_path="/_apis/public/gallery/publisher/$publisher/extension/$extension/$version/assetbyname/Microsoft.VisualStudio.Services.VSIXPackage"
           existing=$(mktemp)
           trap 'rm -f -- "$existing"' EXIT
           status=$(curl --disable --silent --show-error --compressed --location \
             --proto '=https' --proto-redir '=https' --max-time 30 --max-filesize 16777216 \
             --output "$existing" --write-out '%{http_code}' \
-            "https://devantler.gallery.vsassets.io/_apis/public/gallery/publisher/devantler/extension/ksail/$version/assetbyname/Microsoft.VisualStudio.Services.VSIXPackage")
+            "https://$gallery_host$package_path")
           case "$status" in
             200)
-              go run ../.github/scripts/compare-marketplace-vsix.go "ksail_$version.vsix" "$existing"
+              go run ../.github/scripts/compare-marketplace-vsix.go "${extension}_$version.vsix" "$existing"
               echo 'reuse=true' >> "$GITHUB_OUTPUT"
               echo 'Verified the existing Marketplace package against the release artifact.'
               ;;

@@ -2260,9 +2260,9 @@ github.com/aws/aws-sdk-go-v2/service/sts/types
 Material: m1d7f646279c6049a (license), SHA-256 cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30
 Files: LICENSE.txt
 
-Component: github.com/aws/smithy-go@v1.28.9
-Source: https://proxy.golang.org/github.com/aws/smithy-go/@v/v1.28.9.zip
-Selected Go source checksum: h1:zkZ058OpNX0iGTK24b+ZUEQSMc11CBA6oO7xtKZfzkY=
+Component: github.com/aws/smithy-go@v1.28.10
+Source: https://proxy.golang.org/github.com/aws/smithy-go/@v/v1.28.10.zip
+Selected Go source checksum: h1:SfPnj8fGCVAI/P5YC4/1JjuMsucbPp2dROnSTYNo2PE=
 Raw classifier detections: BSD-3-Clause
 Effective package-admission terms: BSD-3-Clause
 Packages:
