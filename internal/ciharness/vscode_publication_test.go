@@ -1,10 +1,16 @@
 package ciharness_test
 
 import (
+	"archive/zip"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 const (
@@ -21,8 +27,12 @@ func TestVSCodePublicationUsesWorkflowIdentity(t *testing.T) {
 
 	job := readReleaseJobs(t)[vscodePublicationJob]
 
+	check := findHarnessStep(t, job.Steps, "🔎 Verify an existing Marketplace package")
+	assert.Equal(t, build+" && github.run_attempt > 1", check.If)
+	assert.False(t, check.ContinueOnError, "an unverifiable Marketplace package must stop publication")
+
 	trusted := findHarnessStep(t, job.Steps, vscodeTrustedStep)
-	assert.Equal(t, build, trusted.If)
+	assert.Equal(t, build+" && steps.marketplace.outputs.reuse != 'true'", trusted.If)
 	assert.Empty(t, trusted.Env, "the publication needs no stored token")
 	assert.False(t, trusted.ContinueOnError, "a failed publication must not pass")
 	assert.Equal(
@@ -34,6 +44,73 @@ func TestVSCodePublicationUsesWorkflowIdentity(t *testing.T) {
 	download := findHarnessStep(t, job.Steps, "📥 Download the released VSIX")
 	assert.True(t, strings.HasPrefix(download.Uses, "actions/download-artifact@"))
 	assert.Equal(t, "release-vscode", download.With["name"])
+}
+
+func TestVSCodePublicationComparesPackageContents(t *testing.T) {
+	t.Parallel()
+
+	const manifest = "extension.vsixmanifest"
+	const packageJSON = "extension/package.json"
+
+	want := writeMarketplaceFixture(t, []marketplaceFixtureEntry{
+		{manifest, "manifest"}, {packageJSON, "package"},
+	}, 1)
+	for _, test := range []struct {
+		name    string
+		entries []marketplaceFixtureEntry
+		match   bool
+	}{
+		{"different ZIP metadata", []marketplaceFixtureEntry{{packageJSON, "package"}, {manifest, "manifest"}}, true},
+		{"changed payload", []marketplaceFixtureEntry{{manifest, "manifest"}, {packageJSON, "changed"}}, false},
+		{"extra member", []marketplaceFixtureEntry{{manifest, "manifest"}, {packageJSON, "package"}, {"extra", "file"}}, false},
+		{"duplicate member", []marketplaceFixtureEntry{{manifest, "manifest"}, {packageJSON, "package"}, {packageJSON, "package"}}, false},
+		{"unsafe member", []marketplaceFixtureEntry{{manifest, "manifest"}, {packageJSON, "package"}, {"../package.json", "file"}}, false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			got := writeMarketplaceFixture(t, test.entries, 2)
+			entrypoint := filepath.Join("..", "..", ".github", "scripts", "compare-marketplace-vsix.go")
+			command := exec.CommandContext(t.Context(), "go", "run", entrypoint, want, got)
+			output, err := command.CombinedOutput()
+			if test.match {
+				require.NoErrorf(t, err, "%s", output)
+			} else {
+				require.Error(t, err)
+				require.Contains(t, string(output), "Marketplace VSIX verification failed")
+			}
+		})
+	}
+}
+
+type marketplaceFixtureEntry struct{ name, content string }
+
+func writeMarketplaceFixture(t *testing.T, entries []marketplaceFixtureEntry, day int) string {
+	t.Helper()
+
+	directory := t.TempDir()
+	root, err := os.OpenRoot(directory)
+	require.NoError(t, err)
+	defer root.Close()
+
+	const filename = "extension.vsix"
+	file, err := root.Create(filename)
+	require.NoError(t, err)
+	defer file.Close()
+
+	writer := zip.NewWriter(file)
+	for _, entry := range entries {
+		header := &zip.FileHeader{
+			Name: entry.name, Method: zip.Deflate, Modified: time.Date(2026, 12, day, 0, 0, 0, 0, time.UTC),
+		}
+		header.SetMode(0o644)
+		member, createErr := writer.CreateHeader(header)
+		require.NoError(t, createErr)
+		_, err = member.Write([]byte(entry.content))
+		require.NoError(t, err)
+	}
+	require.NoError(t, writer.Close())
+
+	return filepath.Join(directory, filename)
 }
 
 // TestVSCodePublicationIsIsolated keeps the Marketplace identity away from every job that builds the

@@ -343,8 +343,39 @@ jobs:
           name: release-vscode
           path: vsce
 
+      - name: ⚙️ Set up Go for Marketplace verification
+        if: needs.validate-release-ref.outputs.release-mode == 'build' && github.run_attempt > 1
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - name: 🔎 Verify an existing Marketplace package
+        id: marketplace
+        if: needs.validate-release-ref.outputs.release-mode == 'build' && github.run_attempt > 1
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash ../.github/scripts/validate-release-ref.sh
+          version=${GITHUB_REF_NAME#v}
+          existing=$(mktemp)
+          trap 'rm -f -- "$existing"' EXIT
+          status=$(curl --disable --silent --show-error --compressed --location \
+            --proto '=https' --proto-redir '=https' --max-time 30 --max-filesize 16777216 \
+            --output "$existing" --write-out '%{http_code}' \
+            "https://devantler.gallery.vsassets.io/_apis/public/gallery/publisher/devantler/extension/ksail/$version/assetbyname/Microsoft.VisualStudio.Services.VSIXPackage")
+          case "$status" in
+            200)
+              go run ../.github/scripts/compare-marketplace-vsix.go "ksail_$version.vsix" "$existing"
+              echo 'reuse=true' >> "$GITHUB_OUTPUT"
+              echo 'Verified the existing Marketplace package against the release artifact.'
+              ;;
+            404) echo 'Marketplace version is absent. Proceeding to publish.' ;;
+            *) echo "Could not verify the Marketplace package (HTTP $status)." >&2; exit 1 ;;
+          esac
+
       - name: 📤 Publish to VS Code Marketplace
-        if: needs.validate-release-ref.outputs.release-mode == 'build'
+        if: needs.validate-release-ref.outputs.release-mode == 'build' && steps.marketplace.outputs.reuse != 'true'
         run: npx --no-install vsce publish --oidc --packagePath ksail_"${GITHUB_REF_NAME#v}".vsix
 
       - name: ♻️ Reuse verified publication
