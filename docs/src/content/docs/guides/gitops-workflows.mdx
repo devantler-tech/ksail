@@ -87,6 +87,22 @@ the cluster's source of truth in your repository and works the same from your la
 Every change from now on is the same two commands — or just a `git push` once you wire `push`/`reconcile`
 into [CI/CD](/guides/cicd-integration/).
 
+## Compare rendered manifests
+
+Use the experimental comparison to review two rendered Kubernetes YAML or JSON
+files. You can produce the files with your existing renderer. Each file can
+contain a Kubernetes List, consecutive JSON objects, or YAML documents
+separated by `---`.
+
+```bash
+ksail --experimental workload diff before.yaml after.yaml
+```
+
+The comparison reports changes by kind, namespace, and name. Document ordering
+and YAML formatting do not change the result. Secret changes are reported with
+their contents redacted. Add `--exit-code` to return 2 for differences. Input
+errors return 1.
+
 ## Validate before you ship
 
 `ksail workload validate` and `ksail workload scan` are **offline CI gates** — they check your manifests
