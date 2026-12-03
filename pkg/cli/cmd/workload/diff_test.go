@@ -79,6 +79,23 @@ func TestWorkloadDiffComparesEveryJSONDocument(t *testing.T) {
 	require.NotContains(t, output, "Namespace")
 }
 
+func TestWorkloadDiffAcceptsFlowYAMLWithCommentAndEndMarker(t *testing.T) {
+	t.Parallel()
+
+	const (
+		block = "apiVersion: v1\nkind: ConfigMap\nmetadata: {name: sample}"
+		flow  = `{"apiVersion":"v1","kind":"ConfigMap","metadata":{"name":"sample"}}`
+	)
+
+	output, err := runWorkloadDiffTest(t, block, flow+" # comment\n...\n", true)
+	require.NoError(t, err)
+	require.Empty(t, output)
+
+	output, err = runWorkloadDiffTest(t, block, flow+"\n...\n", true)
+	require.NoError(t, err)
+	require.Empty(t, output)
+}
+
 func TestWorkloadDiffRejectsAmbiguousAndUnreadableInputs(t *testing.T) {
 	t.Parallel()
 
@@ -94,6 +111,7 @@ func TestWorkloadDiffRejectsAmbiguousAndUnreadableInputs(t *testing.T) {
 		"malformed secret":    "apiVersion: v1\nkind: Secret\nmetadata: {name: a}\ndata: {PROTECTED_VALUE,",
 		"bad separator":       valid + "\n--- PROTECTED_VALUE",
 		"bare YAML after end": valid + "\n...\napiVersion: v1\nkind: Secret\nmetadata: {name: PROTECTED_VALUE}",
+		"bare flow after end": validJSON + "\n...\n" + duplicateKeyJSON,
 		"duplicate JSON key":  validJSON + "\n" + duplicateKeyJSON,
 		"trailing JSON error": validJSON + "\n" + `{"PROTECTED_VALUE":`,
 	} {

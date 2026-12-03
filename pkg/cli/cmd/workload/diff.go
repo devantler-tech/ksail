@@ -140,6 +140,13 @@ func decodeWorkloadDiffDocument(data []byte, objects workloadDiffObjects) error 
 		return decodeWorkloadDiffYAMLDocument(data, objects)
 	}
 
+	// A flow-style YAML object can also start with valid JSON. Let the
+	// YAML decoder validate its comment or explicit document end marker.
+	remainder := bytes.TrimSpace(jsonData[decoder.InputOffset():])
+	if bytes.HasPrefix(remainder, []byte("#")) || bytes.HasPrefix(remainder, []byte("...")) {
+		return decodeWorkloadDiffYAMLDocument(data, objects)
+	}
+
 	for {
 		err = decodeWorkloadDiffObject(raw, objects)
 		if err != nil {
