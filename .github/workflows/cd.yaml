@@ -47,7 +47,7 @@ jobs:
         run: .github/scripts/validate-release-ref.sh
       - name: 🔏 Install Cosign for replay verification
         if: github.run_attempt > 1
-        uses: sigstore/cosign-installer@756fe2d284c7292c4e9b62c8a28f1e5629c59532 # v4.1.3
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
       # Other automation shares this token's request budget, so the next queued tag can start
       # with it at zero and stop before anything is built (devantler-tech/ksail#7907).
       - name: ⏳ Wait for the repository token's request budget
@@ -184,7 +184,7 @@ jobs:
 
       - name: 🔏 Install Cosign
         if: needs.validate-release-ref.outputs.release-mode == 'build'
-        uses: sigstore/cosign-installer@756fe2d284c7292c4e9b62c8a28f1e5629c59532 # v4.1.3
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
 
       - name: 🏗️ Run GoReleaser
         if: needs.validate-release-ref.outputs.release-mode == 'build'
@@ -467,7 +467,7 @@ jobs:
 
       - name: 🛠️ Setup desktop build (Go, Node.js, webview deps, staged web UI)
         if: needs.validate-release-ref.outputs.release-mode == 'build'
-        uses: devantler-tech/ksail/.github/actions/setup-desktop-build@07a375cc4838d69c4c321c0b13989325705ab2b0
+        uses: devantler-tech/ksail/.github/actions/setup-desktop-build@183e1b5369dbf5f5bd481040a576fac74627b76d
 
       - name: 🏷️ Extract version from tag
         if: needs.validate-release-ref.outputs.release-mode == 'build'
@@ -588,7 +588,7 @@ jobs:
       # automatically. The chart lands at ghcr.io/devantler-tech/charts/ksail-operator:<version>.
       - name: 🔏 Install Cosign
         if: needs.goreleaser.outputs.release-mode == 'build'
-        uses: sigstore/cosign-installer@756fe2d284c7292c4e9b62c8a28f1e5629c59532 # v4.1.3
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
 
       - name: 📦 Publish signed operator chart
         if: needs.goreleaser.outputs.release-mode == 'build'
@@ -901,7 +901,7 @@ jobs:
 
       - name: 🔏 Install Cosign for replay readback
         if: needs.goreleaser.outputs.release-mode == 'verify'
-        uses: sigstore/cosign-installer@756fe2d284c7292c4e9b62c8a28f1e5629c59532 # v4.1.3
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
       - name: 🔎 Recheck immutable release proof
         if: needs.goreleaser.outputs.release-mode == 'verify'
         env:
