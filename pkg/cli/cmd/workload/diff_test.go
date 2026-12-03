@@ -55,7 +55,7 @@ func TestWorkloadDiffIgnoresDocumentAndFieldOrder(t *testing.T) {
 		two       = "apiVersion: v1\nkind: Namespace\nmetadata: {name: mail}"
 	)
 
-	output, err := runWorkloadDiffTest(t, one+"\n---\n"+two, two+"\n---\n"+reordered, true)
+	output, err := runWorkloadDiffTest(t, one+"\n...\n---\n"+two, two+"\n---\n"+reordered, true)
 	require.NoError(t, err)
 	require.Empty(t, output)
 }
@@ -93,6 +93,7 @@ func TestWorkloadDiffRejectsAmbiguousAndUnreadableInputs(t *testing.T) {
 		"duplicate field":     valid + "\nmetadata: {name: b}",
 		"malformed secret":    "apiVersion: v1\nkind: Secret\nmetadata: {name: a}\ndata: {PROTECTED_VALUE,",
 		"bad separator":       valid + "\n--- PROTECTED_VALUE",
+		"bare YAML after end": valid + "\n...\napiVersion: v1\nkind: Secret\nmetadata: {name: PROTECTED_VALUE}",
 		"duplicate JSON key":  validJSON + "\n" + duplicateKeyJSON,
 		"trailing JSON error": validJSON + "\n" + `{"PROTECTED_VALUE":`,
 	} {

@@ -91,7 +91,8 @@ into [CI/CD](/guides/cicd-integration/).
 
 Use the experimental comparison to review two rendered Kubernetes YAML or JSON
 files. You can produce the files with your existing renderer. Each file can
-contain a YAML stream, a Kubernetes List, or consecutive JSON objects.
+contain a Kubernetes List, consecutive JSON objects, or YAML documents
+separated by `---`.
 
 ```bash
 ksail --experimental workload diff before.yaml after.yaml

@@ -16,6 +16,7 @@ import (
 	"github.com/devantler-tech/ksail/v7/pkg/cli/experimental"
 	"github.com/devantler-tech/ksail/v7/pkg/fsutil"
 	"github.com/spf13/cobra"
+	yamlv3 "gopkg.in/yaml.v3"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	kubediff "k8s.io/apimachinery/pkg/util/diff"
 	kubeyaml "k8s.io/apimachinery/pkg/util/yaml"
@@ -32,6 +33,7 @@ const (
 var (
 	errDiffRead              = errors.New("could not read manifest stream")
 	errDiffInvalidManifest   = errors.New("invalid manifest syntax or duplicate mapping key")
+	errDiffYAMLSeparator     = errors.New("separate YAML documents with ---")
 	errDiffInvalidObject     = errors.New("expected a Kubernetes object")
 	errDiffInvalidList       = errors.New("manifest list requires an items array")
 	errDiffDuplicateIdentity = errors.New("duplicate resource identity in the same manifest input")
@@ -135,7 +137,7 @@ func decodeWorkloadDiffDocument(data []byte, objects workloadDiffObjects) error 
 
 	err := decoder.Decode(&raw)
 	if err != nil {
-		return decodeWorkloadDiffObject(data, objects)
+		return decodeWorkloadDiffYAMLDocument(data, objects)
 	}
 
 	for {
@@ -153,6 +155,30 @@ func decodeWorkloadDiffDocument(data []byte, objects workloadDiffObjects) error 
 			return errDiffInvalidManifest
 		}
 	}
+}
+
+func decodeWorkloadDiffYAMLDocument(data []byte, objects workloadDiffObjects) error {
+	// YAMLToJSONStrict validates the first value, but an explicit document
+	// end marker can leave a second value in the same YAMLReader segment.
+	decoder := yamlv3.NewDecoder(bytes.NewReader(data))
+
+	var document yamlv3.Node
+
+	err := decoder.Decode(&document)
+	if errors.Is(err, io.EOF) {
+		return nil
+	}
+
+	if err != nil {
+		return errDiffInvalidManifest
+	}
+
+	err = decoder.Decode(&document)
+	if !errors.Is(err, io.EOF) {
+		return errDiffYAMLSeparator
+	}
+
+	return decodeWorkloadDiffObject(data, objects)
 }
 
 func decodeWorkloadDiffObject(data []byte, objects workloadDiffObjects) error {
