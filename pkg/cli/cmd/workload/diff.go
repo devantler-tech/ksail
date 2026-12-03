@@ -31,7 +31,7 @@ const (
 
 var (
 	errDiffRead              = errors.New("could not read manifest stream")
-	errDiffInvalidYAML       = errors.New("invalid Kubernetes YAML or duplicate mapping key")
+	errDiffInvalidManifest   = errors.New("invalid manifest syntax or duplicate mapping key")
 	errDiffInvalidObject     = errors.New("expected a Kubernetes object")
 	errDiffInvalidList       = errors.New("manifest list requires an items array")
 	errDiffDuplicateIdentity = errors.New("duplicate resource identity in the same manifest input")
@@ -125,10 +125,41 @@ func readWorkloadDiffObjects(path string) (workloadDiffObjects, error) {
 }
 
 func decodeWorkloadDiffDocument(data []byte, objects workloadDiffObjects) error {
+	// A YAML document boundary does not split consecutive JSON objects.
+	// Probe the first value, then validate each raw JSON value with the same
+	// duplicate-key checks used for YAML.
+	jsonData := bytes.TrimPrefix(bytes.TrimSpace(data), []byte("\uFEFF"))
+	decoder := json.NewDecoder(bytes.NewReader(jsonData))
+
+	var raw json.RawMessage
+
+	err := decoder.Decode(&raw)
+	if err != nil {
+		return decodeWorkloadDiffObject(data, objects)
+	}
+
+	for {
+		err = decodeWorkloadDiffObject(raw, objects)
+		if err != nil {
+			return err
+		}
+
+		err = decoder.Decode(&raw)
+		if errors.Is(err, io.EOF) {
+			return nil
+		}
+
+		if err != nil {
+			return errDiffInvalidManifest
+		}
+	}
+}
+
+func decodeWorkloadDiffObject(data []byte, objects workloadDiffObjects) error {
 	encoded, err := yaml.YAMLToJSONStrict(data)
 	if err != nil {
 		// Parser errors can include the source text of a malformed Secret.
-		return errDiffInvalidYAML
+		return errDiffInvalidManifest
 	}
 
 	var object map[string]any

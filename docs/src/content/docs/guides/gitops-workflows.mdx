@@ -90,7 +90,8 @@ into [CI/CD](/guides/cicd-integration/).
 ## Compare rendered manifests
 
 Use the experimental comparison to review two rendered Kubernetes YAML or JSON
-files. You can produce the files with your existing renderer.
+files. You can produce the files with your existing renderer. Each file can
+contain a YAML stream, a Kubernetes List, or consecutive JSON objects.
 
 ```bash
 ksail --experimental workload diff before.yaml after.yaml

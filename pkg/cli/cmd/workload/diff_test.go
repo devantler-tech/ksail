@@ -60,15 +60,41 @@ func TestWorkloadDiffIgnoresDocumentAndFieldOrder(t *testing.T) {
 	require.Empty(t, output)
 }
 
+func TestWorkloadDiffComparesEveryJSONDocument(t *testing.T) {
+	t.Parallel()
+
+	const (
+		namespace   = `{"apiVersion":"v1","kind":"Namespace","metadata":{"name":"mail"}}`
+		statefulSet = `{"apiVersion":"apps/v1","kind":"StatefulSet",
+			"metadata":{"name":"mail","namespace":"mail"},"spec":{"replicas":1}}`
+	)
+
+	before := "\uFEFF" + namespace + "\n" + statefulSet
+	after := namespace + "\n" + strings.Replace(statefulSet, `"replicas":1`, `"replicas":2`, 1)
+
+	output, err := runWorkloadDiffTest(t, before, after, true)
+	require.NoError(t, err)
+	require.Contains(t, output, "StatefulSet mail/mail [apps] (modified)")
+	require.Contains(t, output, `"replicas": 2`)
+	require.NotContains(t, output, "Namespace")
+}
+
 func TestWorkloadDiffRejectsAmbiguousAndUnreadableInputs(t *testing.T) {
 	t.Parallel()
 
-	const valid = "apiVersion: v1\nkind: ConfigMap\nmetadata: {name: a}"
+	const (
+		valid            = "apiVersion: v1\nkind: ConfigMap\nmetadata: {name: a}"
+		validJSON        = `{"apiVersion":"v1","kind":"ConfigMap","metadata":{"name":"a"}}`
+		duplicateKeyJSON = `{"apiVersion":"v1","kind":"Secret","metadata":{"name":"PROTECTED_VALUE","name":"b"}}`
+	)
+
 	for name, input := range map[string]string{ //nolint:gosec // Synthetic input for redaction coverage.
-		"duplicate object": valid + "\n---\n" + valid,
-		"duplicate field":  valid + "\nmetadata: {name: b}",
-		"malformed secret": "apiVersion: v1\nkind: Secret\nmetadata: {name: a}\ndata: {PROTECTED_VALUE,",
-		"bad separator":    valid + "\n--- PROTECTED_VALUE",
+		"duplicate object":    valid + "\n---\n" + valid,
+		"duplicate field":     valid + "\nmetadata: {name: b}",
+		"malformed secret":    "apiVersion: v1\nkind: Secret\nmetadata: {name: a}\ndata: {PROTECTED_VALUE,",
+		"bad separator":       valid + "\n--- PROTECTED_VALUE",
+		"duplicate JSON key":  validJSON + "\n" + duplicateKeyJSON,
+		"trailing JSON error": validJSON + "\n" + `{"PROTECTED_VALUE":`,
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
