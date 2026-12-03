@@ -14,6 +14,7 @@ import (
 	"slices"
 
 	"github.com/devantler-tech/ksail/v7/pkg/cli/experimental"
+	"github.com/devantler-tech/ksail/v7/pkg/fsutil"
 	"github.com/spf13/cobra"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	kubediff "k8s.io/apimachinery/pkg/util/diff"
@@ -23,6 +24,7 @@ import (
 
 const (
 	workloadDiffSecretKind = "Secret"
+	workloadDiffSecretList = "SecretList"
 	workloadDiffInputCount = 2
 	workloadDiffExitCode   = 2
 )
@@ -90,8 +92,13 @@ func newWorkloadDiffCmd() *cobra.Command {
 }
 
 func readWorkloadDiffObjects(path string) (workloadDiffObjects, error) {
-	//nolint:gosec // The caller supplies the input file explicitly.
-	file, err := os.Open(path)
+	canonicalPath, err := fsutil.EvalCanonicalPath(path)
+	if err != nil {
+		return nil, fmt.Errorf("canonicalize manifest input: %w", err)
+	}
+
+	//nolint:gosec // EvalCanonicalPath has resolved the explicit input above.
+	file, err := os.Open(canonicalPath)
 	if err != nil {
 		return nil, fmt.Errorf("open manifest input: %w", err)
 	}
@@ -142,25 +149,13 @@ func decodeWorkloadDiffDocument(data []byte, objects workloadDiffObjects) error 
 }
 
 func indexWorkloadDiffObject(object map[string]any, objects workloadDiffObjects) error {
-	if object["apiVersion"] == "v1" && object["kind"] == "List" {
-		items, ok := object["items"].([]any)
-		if !ok {
-			return errDiffInvalidList
+	if object["apiVersion"] == "v1" {
+		switch object["kind"] {
+		case "List":
+			return indexWorkloadDiffList(object, objects, false)
+		case workloadDiffSecretList:
+			return indexWorkloadDiffList(object, objects, true)
 		}
-
-		for index, entry := range items {
-			item, ok := entry.(map[string]any)
-			if !ok {
-				return fmt.Errorf("list item %d: %w", index+1, errDiffInvalidObject)
-			}
-
-			err := indexWorkloadDiffObject(item, objects)
-			if err != nil {
-				return fmt.Errorf("list item %d: %w", index+1, err)
-			}
-		}
-
-		return nil
 	}
 
 	identity, err := workloadObjectIdentity(object)
@@ -173,6 +168,37 @@ func indexWorkloadDiffObject(object map[string]any, objects workloadDiffObjects)
 	}
 
 	objects[identity] = object
+
+	return nil
+}
+
+func indexWorkloadDiffList(
+	object map[string]any,
+	objects workloadDiffObjects,
+	secretList bool,
+) error {
+	items, ok := object["items"].([]any)
+	if !ok {
+		return errDiffInvalidList
+	}
+
+	for index, entry := range items {
+		item, ok := entry.(map[string]any)
+		if !ok {
+			return fmt.Errorf("list item %d: %w", index+1, errDiffInvalidObject)
+		}
+
+		// SecretList carries the type of its items, even if they omit TypeMeta.
+		if secretList {
+			item["apiVersion"] = "v1"
+			item["kind"] = workloadDiffSecretKind
+		}
+
+		err := indexWorkloadDiffObject(item, objects)
+		if err != nil {
+			return fmt.Errorf("list item %d: %w", index+1, err)
+		}
+	}
 
 	return nil
 }
@@ -292,8 +318,10 @@ func redactEmbeddedWorkloadSecrets(value any) any {
 			return nil
 		}
 
-		if value["kind"] == workloadDiffSecretKind {
-			return map[string]any{"kind": workloadDiffSecretKind, "redacted": true}
+		kind := value["kind"]
+		if kind == workloadDiffSecretList ||
+			(kind == workloadDiffSecretKind && !isWorkloadSecretReference(value)) {
+			return map[string]any{"kind": kind, "redacted": true}
 		}
 
 		redacted := make(map[string]any, len(value))
@@ -312,4 +340,33 @@ func redactEmbeddedWorkloadSecrets(value any) any {
 	default:
 		return value
 	}
+}
+
+// A Secret reference names an existing object and carries only reference fields.
+// In particular, Gateway TLS certificate references must stay visible in a diff.
+func isWorkloadSecretReference(object map[string]any) bool {
+	name, ok := object["name"].(string)
+	if !ok || name == "" {
+		return false
+	}
+
+	for key, field := range object {
+		switch key {
+		case "apiVersion",
+			"group",
+			"kind",
+			"name",
+			"namespace",
+			"uid",
+			"resourceVersion",
+			"fieldPath":
+			if _, stringField := field.(string); !stringField {
+				return false
+			}
+		default:
+			return false
+		}
+	}
+
+	return true
 }

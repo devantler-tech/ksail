@@ -117,6 +117,50 @@ items:
 	require.NotContains(t, output, "PRIVATE_VALUE")
 }
 
+func TestWorkloadDiffSecretListRedaction(t *testing.T) {
+	t.Parallel()
+
+	const list = `apiVersion: v1
+kind: SecretList
+items:
+  - metadata: {name: auth, namespace: mail}
+    data: {token: SYNTHETIC_OLD}`
+
+	updated := strings.Replace(list, "SYNTHETIC_OLD", "SYNTHETIC_NEW", 1)
+
+	output, err := runWorkloadDiffTest(t, list, updated, true)
+	require.NoError(t, err)
+	require.Contains(t, output, "Secret mail/auth")
+	require.NotContains(t, output, "SYNTHETIC_")
+
+	const bundle = "apiVersion: example.org/v1\nkind: Bundle\nmetadata: {name: data}\nspec:\n"
+
+	embedded := func(value string) string { return bundle + "  " + strings.ReplaceAll(value, "\n", "\n  ") }
+	output, err = runWorkloadDiffTest(t, embedded(list), embedded(updated), true)
+	require.NoError(t, err)
+	require.Contains(t, output, "Embedded Secret changes redacted")
+	require.NotContains(t, output, "SYNTHETIC_")
+}
+
+func TestWorkloadDiffPreservesSecretReferences(t *testing.T) {
+	t.Parallel()
+
+	const before = `apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata: {name: gateway}
+spec:
+  listeners:
+    - tls:
+        certificateRefs:
+          - {kind: Secret, name: old-tls}`
+
+	after := strings.Replace(before, "old-tls", "new-tls", 1)
+	output, err := runWorkloadDiffTest(t, before, after, true)
+	require.NoError(t, err)
+	require.Contains(t, output, "old-tls")
+	require.Contains(t, output, "new-tls")
+}
+
 func TestWorkloadDiffRequiresExperimentalOptIn(t *testing.T) {
 	t.Parallel()
 	output, err := runWorkloadDiffTest(t, "", "", false)
