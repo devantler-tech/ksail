@@ -39,16 +39,58 @@ func TestHetznerCSIProbeRunsBeforeCleanup(t *testing.T) {
 	assert.Contains(t, caller.Env[flag], "inputs.verify_csi_storage")
 
 	cleanup := workflow.Jobs["cleanup"]
+	dispatch := findHarnessStep(t, cleanup.Steps, "🧹 Cleanup Hetzner resources (dispatch)")
+	assert.Equal(t, "${{ always() }}", dispatch.If)
+	assert.Equal(t, "$/.github/actions/cleanup-hetzner", dispatch.Uses)
+	assert.Contains(t, dispatch.With["cleanup-csi-storage"], "inputs.verify_csi_storage")
+	assert.Equal(t, "${{ secrets.HCLOUD_TOKEN }}", dispatch.Env["HCLOUD_TOKEN"])
 
-	const fallback = "🧹 Reclaim the disposable Hetzner CSI volume"
+	for _, step := range cleanup.Steps {
+		if step.Name != dispatch.Name {
+			assert.NotContains(t, step.With, "cleanup-csi-storage")
+		}
+	}
+}
 
-	reclaim := findHarnessStep(t, cleanup.Steps, fallback)
-	assert.Contains(t, reclaim.If, "always()")
-	assert.Contains(t, reclaim.If, "inputs.verify_csi_storage")
-	assert.Contains(t, reclaim.Run, "verify-hetzner-csi-storage.sh cleanup")
-	assert.Equal(t, "${{ secrets.HCLOUD_TOKEN }}", reclaim.Env["HCLOUD_TOKEN"])
-	assert.Less(t, harnessStepIndex(t, cleanup.Steps, "🧹 Cleanup Hetzner resources (dispatch)"),
-		harnessStepIndex(t, cleanup.Steps, fallback))
+func TestHetznerCSIFallbackRunsAfterClusterCleanupFails(t *testing.T) {
+	t.Parallel()
+
+	action := readCompositeAction(t, ".github/actions/cleanup-hetzner/action.yaml")
+	require.Equal(t, "false", action.Inputs["cleanup-csi-storage"].Default)
+
+	step := findHarnessStep(t, action.Runs.Steps, "🧹 Cleanup all KSail-owned Hetzner resources")
+	require.Equal(t, "always()", step.If)
+	require.Equal(t, "${{ inputs.cleanup-csi-storage }}", step.Env["CLEANUP_CSI_STORAGE"])
+
+	temp := t.TempDir()
+	files, err := os.OpenRoot(temp)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, files.Close()) })
+
+	require.NoError(t, files.Mkdir("cleanup-hetzner", 0o700))
+	require.NoError(t, files.Mkdir("ksail-system-test", 0o700))
+	require.NoError(t, files.WriteFile("cleanup-step.sh", []byte(step.Run), 0o600))
+	require.NoError(t, files.WriteFile("cleanup-hetzner/cleanup-hetzner.sh",
+		[]byte("echo cluster >> calls\nexit 7\n"), 0o600))
+	require.NoError(t, files.WriteFile("ksail-system-test/verify-hetzner-csi-storage.sh",
+		[]byte("echo \"volume $1\" >> calls\n"), 0o600))
+
+	command := exec.CommandContext(t.Context(), "bash", "cleanup-step.sh")
+	command.Dir = temp
+	command.Env = append(os.Environ(),
+		"GITHUB_ACTION_PATH="+filepath.Join(temp, "cleanup-hetzner"),
+		"CLEANUP_CSI_STORAGE=true",
+	)
+	output, err := command.CombinedOutput()
+
+	var failure *exec.ExitError
+
+	require.ErrorAsf(t, err, &failure, "%s", output)
+	assert.Equal(t, 7, failure.ExitCode())
+
+	trace, err := files.ReadFile("calls")
+	require.NoError(t, err)
+	assert.Equal(t, "cluster\nvolume cleanup\n", string(trace))
 }
 
 const hetznerCSIProbeKubectl = `#!/usr/bin/env bash

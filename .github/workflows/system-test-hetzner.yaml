@@ -676,13 +676,6 @@ jobs:
         uses: $/.github/actions/cleanup-hetzner
         with:
           label-selector: "ksail.cluster.name=st-hetzner-dispatch-${{ github.run_id }}"
+          cleanup-csi-storage: ${{ inputs.verify_csi_storage && 'true' || 'false' }}
         env:
           HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN }}
-
-      - name: 🧹 Reclaim the disposable Hetzner CSI volume
-        if: ${{ always() && inputs.verify_csi_storage }}
-        shell: bash
-        timeout-minutes: 2
-        env:
-          HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN }}
-        run: bash .github/actions/ksail-system-test/verify-hetzner-csi-storage.sh cleanup
