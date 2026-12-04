@@ -44,6 +44,10 @@ on:
         type: choice
         options: [Default, Enabled, Disabled]
         default: Default
+      verify_csi_storage:
+        description: Verify both CSI controllers and a disposable claim on four initialized Talos control planes.
+        type: boolean
+        default: false
       load_balancer:
         description: "LoadBalancer support"
         required: false
@@ -398,6 +402,22 @@ jobs:
           fi
           echo "PASS: no stack input is set that the $DISTRIBUTION smoke test would ignore"
 
+      - name: ✅ Validate Hetzner CSI storage trial selection
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.verify_csi_storage }}
+        shell: bash
+        env:
+          DISTRIBUTION: ${{ matrix.distribution }}
+          INIT: ${{ matrix.init }}
+          CONTROL_PLANES: ${{ inputs.control_planes }}
+          CSI: ${{ inputs.csi }}
+          CREATE_RELEASE: ${{ inputs.create_with_release }}
+        run: |
+          set -euo pipefail
+          if [[ "$DISTRIBUTION" != Talos || "$INIT" != true || "$CONTROL_PLANES" != 4 || "$CSI" == Disabled || -n "$CREATE_RELEASE" ]]; then
+            echo '::error::The CSI storage trial requires four initialized Talos control planes, CSI enabled and the candidate build.' >&2
+            exit 1
+          fi
+
       - name: 🔧 Build args string
         id: args
         shell: bash
@@ -566,6 +586,7 @@ jobs:
         env:
           HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN }}
         with:
+          test-hetzner-csi-storage: ${{ inputs.verify_csi_storage && 'true' || 'false' }}
           test-autoscaler-inventory: ${{ inputs.autoscaler_inventory_trial && 'true' || 'false' }}
           inventory-trial-server-type: ${{ inputs.inventory_trial_server_type || 'cx23' }}
           inventory-trial-location: ${{ inputs.inventory_trial_location || 'fsn1' }}
