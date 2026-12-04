@@ -4,7 +4,6 @@ import (
 	"archive/zip"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -16,6 +15,7 @@ import (
 const (
 	vscodePublicationJob = "vscode-marketplace"
 	vscodeTrustedStep    = "📤 Publish to VS Code Marketplace"
+	vscodeVSIXComparator = "compare-marketplace-vsix.go"
 )
 
 // TestVSCodePublicationUsesWorkflowIdentity keeps the Marketplace publication on the workflow's own
@@ -56,12 +56,11 @@ func TestVSCodePublicationComparesPackageContents(t *testing.T) {
 	const (
 		manifest    = "extension.vsixmanifest"
 		packageJSON = "extension/package.json"
-		comparator  = ".github/scripts/compare-marketplace-vsix.go"
 	)
 
 	want := []marketplaceFixtureEntry{{manifest, "manifest"}, {packageJSON, "package"}}
 
-	program := readRepoFile(t, comparator)
+	program := readRepoFile(t, ".github/scripts/"+vscodeVSIXComparator)
 	for _, test := range []struct {
 		name    string
 		entries []marketplaceFixtureEntry
@@ -88,20 +87,12 @@ func TestVSCodePublicationComparesPackageContents(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
 
-			directory := t.TempDir()
-			root, err := os.OpenRoot(directory)
-			require.NoError(t, err)
-			t.Cleanup(func() { require.NoError(t, root.Close()) })
-
-			require.NoError(t, root.WriteFile(filepath.Base(comparator), program, 0o600))
-			writeMarketplaceFixture(t, root, "expected.vsix", want, 1)
-			writeMarketplaceFixture(t, root, "candidate.vsix", test.entries, 2)
-
+			directory := prepareMarketplaceComparisonFixture(t, program, want, test.entries)
 			command := exec.CommandContext(
 				t.Context(),
 				"go",
 				"run",
-				"compare-marketplace-vsix.go",
+				vscodeVSIXComparator,
 				"expected.vsix",
 				"candidate.vsix",
 			)
@@ -116,6 +107,23 @@ func TestVSCodePublicationComparesPackageContents(t *testing.T) {
 			}
 		})
 	}
+}
+
+func prepareMarketplaceComparisonFixture(
+	t *testing.T, program []byte, expected, candidate []marketplaceFixtureEntry,
+) string {
+	t.Helper()
+
+	directory := t.TempDir()
+	root, err := os.OpenRoot(directory)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, root.Close()) })
+
+	require.NoError(t, root.WriteFile(vscodeVSIXComparator, program, 0o600))
+	writeMarketplaceFixture(t, root, "expected.vsix", expected, 1)
+	writeMarketplaceFixture(t, root, "candidate.vsix", candidate, 2)
+
+	return directory
 }
 
 type marketplaceFixtureEntry struct{ name, content string }
