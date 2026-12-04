@@ -29,7 +29,11 @@ func TestVSCodePublicationUsesWorkflowIdentity(t *testing.T) {
 
 	check := findHarnessStep(t, job.Steps, "🔎 Verify an existing Marketplace package")
 	assert.Equal(t, build+" && github.run_attempt > 1", check.If)
-	assert.False(t, check.ContinueOnError, "an unverifiable Marketplace package must stop publication")
+	assert.False(
+		t,
+		check.ContinueOnError,
+		"an unverifiable Marketplace package must stop publication",
+	)
 
 	trusted := findHarnessStep(t, job.Steps, vscodeTrustedStep)
 	assert.Equal(t, build+" && steps.marketplace.outputs.reuse != 'true'", trusted.If)
@@ -49,12 +53,15 @@ func TestVSCodePublicationUsesWorkflowIdentity(t *testing.T) {
 func TestVSCodePublicationComparesPackageContents(t *testing.T) {
 	t.Parallel()
 
-	const manifest = "extension.vsixmanifest"
-	const packageJSON = "extension/package.json"
+	const (
+		manifest    = "extension.vsixmanifest"
+		packageJSON = "extension/package.json"
+		comparator  = ".github/scripts/compare-marketplace-vsix.go"
+	)
 
-	want := writeMarketplaceFixture(t, []marketplaceFixtureEntry{
-		{manifest, "manifest"}, {packageJSON, "package"},
-	}, 1)
+	want := []marketplaceFixtureEntry{{manifest, "manifest"}, {packageJSON, "package"}}
+
+	program := readRepoFile(t, comparator)
 	for _, test := range []struct {
 		name    string
 		entries []marketplaceFixtureEntry
@@ -62,15 +69,44 @@ func TestVSCodePublicationComparesPackageContents(t *testing.T) {
 	}{
 		{"different ZIP metadata", []marketplaceFixtureEntry{{packageJSON, "package"}, {manifest, "manifest"}}, true},
 		{"changed payload", []marketplaceFixtureEntry{{manifest, "manifest"}, {packageJSON, "changed"}}, false},
-		{"extra member", []marketplaceFixtureEntry{{manifest, "manifest"}, {packageJSON, "package"}, {"extra", "file"}}, false},
-		{"duplicate member", []marketplaceFixtureEntry{{manifest, "manifest"}, {packageJSON, "package"}, {packageJSON, "package"}}, false},
-		{"unsafe member", []marketplaceFixtureEntry{{manifest, "manifest"}, {packageJSON, "package"}, {"../package.json", "file"}}, false},
+		{
+			"extra member",
+			[]marketplaceFixtureEntry{{manifest, "manifest"}, {packageJSON, "package"}, {"extra", "file"}},
+			false,
+		},
+		{
+			"duplicate member",
+			[]marketplaceFixtureEntry{{manifest, "manifest"}, {packageJSON, "package"}, {packageJSON, "package"}},
+			false,
+		},
+		{
+			"unsafe member",
+			[]marketplaceFixtureEntry{{manifest, "manifest"}, {packageJSON, "package"}, {"../package.json", "file"}},
+			false,
+		},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
-			got := writeMarketplaceFixture(t, test.entries, 2)
-			entrypoint := filepath.Join("..", "..", ".github", "scripts", "compare-marketplace-vsix.go")
-			command := exec.CommandContext(t.Context(), "go", "run", entrypoint, want, got)
+
+			directory := t.TempDir()
+			root, err := os.OpenRoot(directory)
+			require.NoError(t, err)
+			t.Cleanup(func() { require.NoError(t, root.Close()) })
+
+			require.NoError(t, root.WriteFile(filepath.Base(comparator), program, 0o600))
+			writeMarketplaceFixture(t, root, "expected.vsix", want, 1)
+			writeMarketplaceFixture(t, root, "candidate.vsix", test.entries, 2)
+
+			command := exec.CommandContext(
+				t.Context(),
+				"go",
+				"run",
+				"compare-marketplace-vsix.go",
+				"expected.vsix",
+				"candidate.vsix",
+			)
+			command.Dir = directory
+
 			output, err := command.CombinedOutput()
 			if test.match {
 				require.NoErrorf(t, err, "%s", output)
@@ -84,33 +120,33 @@ func TestVSCodePublicationComparesPackageContents(t *testing.T) {
 
 type marketplaceFixtureEntry struct{ name, content string }
 
-func writeMarketplaceFixture(t *testing.T, entries []marketplaceFixtureEntry, day int) string {
+func writeMarketplaceFixture(
+	t *testing.T, root *os.Root, filename string, entries []marketplaceFixtureEntry, day int,
+) {
 	t.Helper()
 
-	directory := t.TempDir()
-	root, err := os.OpenRoot(directory)
-	require.NoError(t, err)
-	defer root.Close()
-
-	const filename = "extension.vsix"
 	file, err := root.Create(filename)
+
 	require.NoError(t, err)
-	defer file.Close()
+	defer func() { require.NoError(t, file.Close()) }()
 
 	writer := zip.NewWriter(file)
+
 	for _, entry := range entries {
 		header := &zip.FileHeader{
-			Name: entry.name, Method: zip.Deflate, Modified: time.Date(2026, 12, day, 0, 0, 0, 0, time.UTC),
+			Name:     entry.name,
+			Method:   zip.Deflate,
+			Modified: time.Date(2026, 12, day, 0, 0, 0, 0, time.UTC),
 		}
 		header.SetMode(0o644)
 		member, createErr := writer.CreateHeader(header)
 		require.NoError(t, createErr)
+
 		_, err = member.Write([]byte(entry.content))
 		require.NoError(t, err)
 	}
-	require.NoError(t, writer.Close())
 
-	return filepath.Join(directory, filename)
+	require.NoError(t, writer.Close())
 }
 
 // TestVSCodePublicationIsIsolated keeps the Marketplace identity away from every job that builds the
