@@ -90,14 +90,43 @@ func evalCanonicalPath(abs string, hops int) (string, error) {
 		return "", fmt.Errorf("resolving symlinks for parent: %w", dirErr)
 	}
 
+	return evalFinalComponent(resolvedDir, base, hops)
+}
+
+// evalFinalComponent canonicalizes base, a missing final component, inside resolvedDir.
+// The component is inspected through an os.Root on resolvedDir, so these reads cannot
+// leave the directory that EvalSymlinks already resolved.
+func evalFinalComponent(resolvedDir, base string, hops int) (string, error) {
 	joined := filepath.Join(resolvedDir, base)
 
-	info, lstatErr := os.Lstat(joined)
-	if lstatErr == nil && info.Mode()&fs.ModeSymlink != 0 {
-		return evalDanglingLink(joined, resolvedDir, hops)
+	root, err := os.OpenRoot(resolvedDir)
+	if err != nil {
+		return "", fmt.Errorf("opening parent %s: %w", resolvedDir, err)
 	}
 
-	return joined, nil
+	defer func() { _ = root.Close() }()
+
+	info, lstatErr := root.Lstat(base)
+	if lstatErr != nil || info.Mode()&fs.ModeSymlink == 0 {
+		return joined, nil
+	}
+
+	if hops >= maxDanglingLinkHops {
+		return "", fmt.Errorf("resolving symlinks for %s: %w", joined, errTooManyLinks)
+	}
+
+	target, err := root.Readlink(base)
+	if err != nil {
+		return "", fmt.Errorf("reading symlink %s: %w", joined, err)
+	}
+
+	if !filepath.IsAbs(target) {
+		// Concatenate rather than filepath.Join, which would clean a ".." in the target
+		// before the symlinks it follows are resolved.
+		target = resolvedDir + string(filepath.Separator) + target
+	}
+
+	return evalCanonicalPath(target, hops+1)
 }
 
 // splitUncleaned splits abs into its parent and final component without cleaning either,
@@ -116,25 +145,4 @@ func splitUncleaned(abs string) (string, string) {
 	}
 
 	return dir, base
-}
-
-// evalDanglingLink canonicalizes the target of link, a symlink whose target does not
-// exist, inside the already-resolved directory that holds it.
-func evalDanglingLink(link, resolvedDir string, hops int) (string, error) {
-	if hops >= maxDanglingLinkHops {
-		return "", fmt.Errorf("resolving symlinks for %s: %w", link, errTooManyLinks)
-	}
-
-	target, err := os.Readlink(link)
-	if err != nil {
-		return "", fmt.Errorf("reading symlink %s: %w", link, err)
-	}
-
-	if !filepath.IsAbs(target) {
-		// Concatenate rather than filepath.Join, which would clean a ".." in the target
-		// before the symlinks it follows are resolved.
-		target = resolvedDir + string(filepath.Separator) + target
-	}
-
-	return evalCanonicalPath(target, hops+1)
 }
