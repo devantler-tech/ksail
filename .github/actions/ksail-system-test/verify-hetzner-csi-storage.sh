@@ -2,13 +2,13 @@
 set -euo pipefail
 
 run_id=${GITHUB_RUN_ID:?missing workflow run ID}
-attempt=${GITHUB_RUN_ATTEMPT:-1}
-if [[ ! "$run_id" =~ ^[0-9]{1,20}$ || ! "$attempt" =~ ^[0-9]{1,5}$ ]]; then
+if [[ ! "$run_id" =~ ^[0-9]{1,20}$ ]]; then
 	echo 'Invalid workflow run identity for the disposable CSI volume.' >&2
 	exit 1
 fi
 
-namespace="ksail-hetzner-csi-${run_id}-${attempt}"
+# A cleanup-only rerun must find the same volume as the original test job.
+namespace="ksail-hetzner-csi-${run_id}"
 deployment=deployment/hcloud-csi-controller
 claim_name=ksail-csi-smoke
 claim="pvc/$claim_name"
@@ -95,6 +95,7 @@ kubectl create namespace "$namespace" --request-timeout=15s
 trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
+kubectl -n "$namespace" wait --for=create serviceaccount/default --timeout=45s --request-timeout=15s
 
 # The real StorageClass waits for a first consumer before provisioning a volume.
 kubectl -n "$namespace" apply --request-timeout=15s -f - <<'YAML'

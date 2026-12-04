@@ -249,27 +249,23 @@ func TestConfigs_WithProviderNetworksSelectsHetznerFlannelInterface(t *testing.T
 func TestConfigs_WithProviderNetworksKeepsPatchedFlannelInterface(t *testing.T) {
 	t.Parallel()
 
-	for _, contract := range providerNetworkContracts() {
-		for _, arg := range []string{"--iface=eth9", "-public-ip=10.0.1.9"} {
-			updated, err := providerNetworkConfigs(t, contract, flannelPatch(contract, arg)).
-				WithProviderNetworks(providerCluster(v1alpha1.ProviderHetzner, ""))
-			require.NoError(t, err)
-			assert.Equal(
-				t, []string{arg}, updated.ControlPlane().K8sFlannelCNIConfig().ExtraArgs(),
-			)
-		}
+	tests := map[string][]string{
+		"--iface=eth9":          {"--iface=eth9"},
+		"-public-ip=10.0.1.9":   {"-public-ip=10.0.1.9"},
+		"--public-ipv6=fd00::9": {"--public-ipv6=fd00::9", "--iface-can-reach=10.0.0.1"},
+	}
 
-		updated, err := providerNetworkConfigs(
-			t,
-			contract,
-			flannelPatch(contract, "--public-ipv6=fd00::9"),
-		).
-			WithProviderNetworks(providerCluster(v1alpha1.ProviderHetzner, ""))
-		require.NoError(t, err)
-		assert.Equal(
-			t, []string{"--public-ipv6=fd00::9", "--iface-can-reach=10.0.0.1"},
-			updated.ControlPlane().K8sFlannelCNIConfig().ExtraArgs(),
-		)
+	for _, contract := range providerNetworkContracts() {
+		for arg, want := range tests {
+			t.Run(contract.String()+"/"+arg, func(t *testing.T) {
+				t.Parallel()
+
+				updated, err := providerNetworkConfigs(t, contract, flannelPatch(contract, arg)).
+					WithProviderNetworks(providerCluster(v1alpha1.ProviderHetzner, ""))
+				require.NoError(t, err)
+				assert.Equal(t, want, updated.ControlPlane().K8sFlannelCNIConfig().ExtraArgs())
+			})
+		}
 	}
 }
 
@@ -277,13 +273,17 @@ func TestConfigs_WithProviderNetworksKeepsDisabledFlannel(t *testing.T) {
 	t.Parallel()
 
 	for _, contract := range providerNetworkContracts() {
-		updated, err := providerNetworkConfigs(t, contract, talos.Patch{
-			Path:    "cni",
-			Scope:   talos.PatchScopeCluster,
-			Content: []byte("cluster:\n  network:\n    cni:\n      name: none\n"),
-		}).WithProviderNetworks(providerCluster(v1alpha1.ProviderHetzner, ""))
-		require.NoError(t, err)
-		assert.Nil(t, updated.ControlPlane().K8sFlannelCNIConfig())
+		t.Run(contract.String(), func(t *testing.T) {
+			t.Parallel()
+
+			updated, err := providerNetworkConfigs(t, contract, talos.Patch{
+				Path:    "cni",
+				Scope:   talos.PatchScopeCluster,
+				Content: []byte("cluster:\n  network:\n    cni:\n      name: none\n"),
+			}).WithProviderNetworks(providerCluster(v1alpha1.ProviderHetzner, ""))
+			require.NoError(t, err)
+			assert.Nil(t, updated.ControlPlane().K8sFlannelCNIConfig())
+		})
 	}
 }
 
@@ -293,17 +293,21 @@ func TestConfigs_WithProviderNetworksKeepsFlannelDefaultForIPv6Pods(t *testing.T
 	t.Parallel()
 
 	for _, contract := range providerNetworkContracts() {
-		const pods = "podSubnets: [10.244.0.0/16, 'fd00:244::/56']\n"
+		t.Run(contract.String(), func(t *testing.T) {
+			t.Parallel()
 
-		content := "cluster:\n  network:\n    " + pods
-		if contract.MultidocKubernetesConfigSupported() {
-			content = "apiVersion: v1alpha1\nkind: KubeNetworkConfig\n" + pods
-		}
+			const pods = "podSubnets: [10.244.0.0/16, 'fd00:244::/56']\n"
 
-		updated, err := providerNetworkConfigs(t, contract, talos.Patch{
-			Path: "pods", Scope: talos.PatchScopeCluster, Content: []byte(content),
-		}).WithProviderNetworks(providerCluster(v1alpha1.ProviderHetzner, ""))
-		require.NoError(t, err)
-		assert.Empty(t, updated.ControlPlane().K8sFlannelCNIConfig().ExtraArgs())
+			content := "cluster:\n  network:\n    " + pods
+			if contract.MultidocKubernetesConfigSupported() {
+				content = "apiVersion: v1alpha1\nkind: KubeNetworkConfig\n" + pods
+			}
+
+			updated, err := providerNetworkConfigs(t, contract, talos.Patch{
+				Path: "pods", Scope: talos.PatchScopeCluster, Content: []byte(content),
+			}).WithProviderNetworks(providerCluster(v1alpha1.ProviderHetzner, ""))
+			require.NoError(t, err)
+			assert.Empty(t, updated.ControlPlane().K8sFlannelCNIConfig().ExtraArgs())
+		})
 	}
 }

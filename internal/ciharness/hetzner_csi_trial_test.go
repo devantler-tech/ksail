@@ -100,11 +100,12 @@ case "$*" in
   *"rollout status deployment/hcloud-csi-controller "*) ;;
   *"get deployment/hcloud-csi-controller "*) printf '2/2' ;;
   *"get storageclass hcloud-volumes "*) printf 'csi.hetzner.cloud/Delete' ;;
-  "create namespace ksail-hetzner-csi-42-1 "*) ;;
+  "create namespace ksail-hetzner-csi-42 "*) ;;
+  *"wait --for=create serviceaccount/default "*) [[ "$KUBE_MODE" != waiting-for-account ]] ;;
   *"apply --request-timeout=15s -f -"*) cat >"$KUBE_MANIFEST" ;;
   *"wait --for=jsonpath={.status.phase}=Bound pvc/ksail-csi-smoke "*) [[ "$KUBE_MODE" != unbound ]] ;;
   *"get pvc/ksail-csi-smoke "*) printf 'pvc-test-volume' ;;
-  "delete namespace ksail-hetzner-csi-42-1 "*) ;;
+  "delete namespace ksail-hetzner-csi-42 "*) ;;
   "wait --for=delete pv/pvc-test-volume "*) [[ "$KUBE_MODE" != leaked ]] ;;
   *) exit 99 ;;
 esac
@@ -117,7 +118,7 @@ func TestHetznerCSIProbeRequiresBindingAndDeletesItsNamespace(t *testing.T) {
 
 	root := repositoryRootForSchematicTrial(t)
 
-	for _, mode := range []string{"bound", "unbound", "leaked"} {
+	for _, mode := range []string{"bound", "unbound", "leaked", "waiting-for-account"} {
 		t.Run(mode, func(t *testing.T) {
 			t.Parallel()
 
@@ -148,12 +149,24 @@ func TestHetznerCSIProbeRequiresBindingAndDeletesItsNamespace(t *testing.T) {
 
 			trace, err := files.ReadFile("calls")
 			require.NoError(t, err)
+			assert.Contains(t, string(trace), "delete namespace ksail-hetzner-csi-42 ")
+			wait := strings.Index(string(trace), "wait --for=create serviceaccount/default ")
+			require.NotEqual(t, -1, wait)
+
+			apply := strings.Index(string(trace), "apply --request-timeout=15s -f -")
+			if mode == "waiting-for-account" {
+				assert.Equal(t, -1, apply)
+				require.NoFileExists(t, filepath.Join(temp, "resources"))
+
+				return
+			}
+
+			assert.Greater(t, apply, wait)
 			assert.Contains(
 				t,
 				string(trace),
 				"wait --for=jsonpath={.status.phase}=Bound pvc/ksail-csi-smoke",
 			)
-			assert.Contains(t, string(trace), "delete namespace ksail-hetzner-csi-42-1")
 
 			if mode != "unbound" {
 				assert.Contains(t, string(trace), "wait --for=delete pv/pvc-test-volume")
@@ -171,15 +184,15 @@ const hetznerCSIProbeHCloud = `#!/usr/bin/env bash
 set -euo pipefail
 printf '%s\n' "$*" >>"$HCLOUD_CALLS"
 case "$*" in
-  "volume list -o json -l managed-by=csi-driver,pvc-namespace=ksail-hetzner-csi-42-3,pvc-name=ksail-csi-smoke")
+  "volume list -o json -l managed-by=csi-driver,pvc-namespace=ksail-hetzner-csi-42,pvc-name=ksail-csi-smoke")
     [[ "$CLOUD_MODE" != unreadable ]] || exit 99
     if [[ "$CLOUD_MODE" == absent || -f "$HCLOUD_DELETED" && "$CLOUD_MODE" != retained ]]; then
       echo '[]'
       exit
     fi
-    namespace=ksail-hetzner-csi-42-3
+    namespace=ksail-hetzner-csi-42
     server=null
-    [[ "$CLOUD_MODE" != foreign ]] || namespace=ksail-hetzner-csi-42-2
+    [[ "$CLOUD_MODE" != foreign ]] || namespace=ksail-hetzner-csi-41
     [[ "$CLOUD_MODE" != attached ]] || server=55
     pv=pvc-9072a414-15af-4ebb-a7c9-140f9c112f14
     jq -nc --arg ns "$namespace" --arg pv "$pv" --argjson server "$server" '[
@@ -219,7 +232,7 @@ func TestHetznerCSIFallbackReclaimsOnlyTheWorkflowsDetachedVolume(t *testing.T) 
 				"HCLOUD_TOKEN=fixture-credential",
 				"CLOUD_MODE="+mode,
 				"GITHUB_RUN_ID=42",
-				"GITHUB_RUN_ATTEMPT=3",
+				"GITHUB_RUN_ATTEMPT=3", // The first attempt's volume remains visible to a cleanup rerun.
 			)
 
 			out, err := command.CombinedOutput()

@@ -9,7 +9,7 @@ inputs:
     description: Label selector for resources to delete
     required: true
   cleanup-csi-storage:
-    description: Reclaim the current run attempt's disposable CSI volume after cluster cleanup
+    description: Reclaim the workflow run's disposable CSI volume after cluster cleanup
     required: false
     default: "false"
 
