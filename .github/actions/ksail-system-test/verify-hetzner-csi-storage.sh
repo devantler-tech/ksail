@@ -57,9 +57,15 @@ reclaim_trial_volume() {
 }
 
 case "${1:-verify}" in
-	cleanup) reclaim_trial_volume; exit ;;
-	verify) ;;
-	*) echo 'Expected verify or cleanup.' >&2; exit 2 ;;
+cleanup)
+	reclaim_trial_volume
+	exit
+	;;
+verify) ;;
+*)
+	echo 'Expected verify or cleanup.' >&2
+	exit 2
+	;;
 esac
 
 kubectl -n kube-system rollout status "$deployment" --timeout=2m
