@@ -10,8 +10,57 @@ fi
 
 namespace="ksail-hetzner-csi-${run_id}-${attempt}"
 deployment=deployment/hcloud-csi-controller
-claim=pvc/ksail-csi-smoke
+claim_name=ksail-csi-smoke
+claim="pvc/$claim_name"
 volume=''
+
+list_trial_volumes() {
+	local selector="managed-by=csi-driver,pvc-namespace=$namespace,pvc-name=$claim_name"
+
+	# The CSI provisioner places claim metadata on the cloud volume during creation.
+	# Those labels and the immutable volume ID survive loss of the Kubernetes API.
+	timeout --kill-after=5s 20s hcloud volume list -o json -l "$selector" 2>/dev/null |
+		jq -ces --arg ns "$namespace" --arg claim "$claim_name" '
+      if length != 1 then error("invalid volume inventory") else .[0] end |
+      if type == "array" and length <= 1 and all(.[];
+        (.id | type == "number" and floor == . and . > 0 and . <= 9007199254740991) and
+        .labels["managed-by"] == "csi-driver" and
+        .labels["pvc-namespace"] == $ns and .labels["pvc-name"] == $claim and
+        .name == .labels["pv-name"] and
+        (.name | test("^pvc-[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$")) and
+        has("server")
+      ) then . else error("unverified volume ownership") end
+    ' 2>/dev/null
+}
+
+reclaim_trial_volume() {
+	: "${HCLOUD_TOKEN:?Hetzner CI project credential is required}"
+	local inventory id
+	if ! inventory=$(list_trial_volumes); then
+		echo 'Cannot verify the disposable CSI volume inventory.' >&2
+		return 1
+	fi
+	if [[ "$inventory" != '[]' ]]; then
+		if ! id=$(jq -er '.[0] | select(.server == null) | .id' <<<"$inventory"); then
+			echo 'The disposable CSI volume is still attached.' >&2
+			return 1
+		fi
+		if ! timeout --kill-after=5s 20s hcloud volume delete "$id" >/dev/null 2>&1; then
+			echo 'Volume deletion was not acknowledged. Checking provider inventory.' >&2
+		fi
+		if ! inventory=$(list_trial_volumes) || [[ "$inventory" != '[]' ]]; then
+			echo 'Cannot prove that the disposable CSI volume was reclaimed.' >&2
+			return 1
+		fi
+	fi
+	echo 'Hetzner verified that the disposable CSI volume is absent.'
+}
+
+case "${1:-verify}" in
+	cleanup) reclaim_trial_volume; exit ;;
+	verify) ;;
+	*) echo 'Expected verify or cleanup.' >&2; exit 2 ;;
+esac
 
 kubectl -n kube-system rollout status "$deployment" --timeout=2m
 replicas=$(kubectl -n kube-system get "$deployment" --request-timeout=15s -o jsonpath='{.spec.replicas}/{.status.readyReplicas}')
