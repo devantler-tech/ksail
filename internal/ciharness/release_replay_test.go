@@ -449,7 +449,8 @@ func releaseReplayDependencies() map[string]string {
 	return map[string]string{
 		"goreleaser":       "validate-release-ref",
 		"vscode-extension": "validate-release-ref", "desktop-macos": "validate-release-ref",
-		"desktop": "validate-release-ref", "operator-chart": "goreleaser",
+		"vscode-marketplace": "validate-release-ref",
+		"desktop":            "validate-release-ref", "operator-chart": "goreleaser",
 		"mcp-publish": "goreleaser", "pages-build": "validate-release-ref",
 		"pages-deploy": "goreleaser", "publish-release": "goreleaser",
 		"cleanup-failed-release": "validate-release-ref",
@@ -546,7 +547,8 @@ func TestReleaseReplayReusesPublishedArtifacts(t *testing.T) {
 	admission := ksailActionPin(t, "release-admission")
 
 	for _, name := range []string{
-		"goreleaser", "vscode-extension", "desktop-macos", "desktop", "operator-chart",
+		"goreleaser", "vscode-extension", "vscode-marketplace", "desktop-macos", "desktop",
+		"operator-chart",
 	} {
 		job := jobs[name]
 		for _, step := range job.Steps {

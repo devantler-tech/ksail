@@ -87,6 +87,22 @@ the cluster's source of truth in your repository and works the same from your la
 Every change from now on is the same two commands — or just a `git push` once you wire `push`/`reconcile`
 into [CI/CD](/guides/cicd-integration/).
 
+## Compare rendered manifests
+
+Use the experimental comparison to review two rendered Kubernetes YAML or JSON
+files. You can produce the files with your existing renderer. Each file can
+contain a Kubernetes List, consecutive JSON objects, or YAML documents
+separated by `---`.
+
+```bash
+ksail --experimental workload diff before.yaml after.yaml
+```
+
+The comparison reports changes by kind, namespace, and name. Document ordering
+and YAML formatting do not change the result. Secret changes are reported with
+their contents redacted. Add `--exit-code` to return 2 for differences. Input
+errors return 1.
+
 ## Validate before you ship
 
 `ksail workload validate` and `ksail workload scan` are **offline CI gates** — they check your manifests
@@ -120,18 +136,25 @@ checked and as whom:
   file (or into the one Flux generates for a folder without one) before that single build runs. Flux
   composition happens before Helm renders the folder's HelmReleases, and policies check the rendered
   output. A shared base that is only valid once patched passes admission, while a real violation in
-  the composed output still fails. A base with its own kustomization file is also built on its own
-  for the schema and `--rules` checks, so an error-severity failure in that standalone build still
-  fails the folder.
+  the composed output still fails.
 - After the build, the Kustomization's `commonMetadata` labels and annotations are set on every
-  object it applies, as kustomize-controller does. Objects its HelmReleases render later do not get
+  object it applies, as kustomize-controller does. This happens after variable substitution, so a
+  `${VAR}` left in one of those values is not substituted again. Objects its HelmReleases render later do not get
   them.
+- A resource labelled or annotated `kustomize.toolkit.fluxcd.io/substitute: disabled` is checked
+  without variable substitution, as Flux applies it.
 - Cluster-scoped policies and `Namespace` objects that one folder renders also apply when other
   folders are checked, in the form its Flux Kustomization composes them, including folders Flux
   generates a kustomization for. A Flux patch that turns such a policy from audit to enforce is
   therefore enforced for every other folder too.
-- The composed output also gets the schema and `--rules` checks, so a value a Flux patch or
-  `targetNamespace` changes is checked as the cluster receives it.
+- The schema and `--rules` checks read the composed output too, with or without `--kyverno-policies`.
+  A folder with its own kustomization file that a Flux Kustomization composes is judged by that output
+  alone, and the files in it that its `resources` list are not checked on their own. It keeps its
+  ordinary checks as well when the cluster may also receive it uncomposed: another folder includes it,
+  another Kustomization or a `FluxInstance` anywhere in the tree names it without the same composition,
+  its Kustomization is suspended, or any binding in the tree fails with a named error.
+- A bound folder is built confined to its source, as Flux builds it. A reference to a file outside
+  the source fails even when the Kustomization changes nothing else.
 - `postBuild` variables are filled with the same typed placeholders as everywhere else, because
   `substituteFrom` values live in the cluster. `decryption` is not applied: Secret values stay
   encrypted.
@@ -141,10 +164,13 @@ checked and as whom:
   (`system:serviceaccount:<namespace>:<name>`), which Flux impersonates. Without one it is the
   `kustomize-controller` service account in `flux-system`. Rules that treat the platform and a tenant
   differently therefore give the cluster's answer.
-- A folder that another folder includes (a shared base) is checked only through the folders that
-  include it. Every folder still gets the full build, schema and CEL checks.
+- A folder that another folder includes (a shared base) reaches admission only through the folders
+  that include it, unless a Flux Kustomization also applies it: then it is also admitted as that
+  Kustomization composes it. Its own output still gets the build, schema and `--rules` checks.
 
-Bindings that cannot be trusted fail with a named error instead of being guessed:
+Bindings that cannot be trusted fail with a named error instead of being guessed. The error is reported
+with `--kyverno-policies`, because it decides admission; without it, every folder keeps its ordinary
+checks:
 
 | Error | Cause |
 | --- | --- |
