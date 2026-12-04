@@ -585,8 +585,8 @@ jobs:
         uses: $/.github/actions/ksail-system-test
         env:
           HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN }}
+          HETZNER_CSI_STORAGE_TEST: ${{ inputs.verify_csi_storage && 'true' || 'false' }}
         with:
-          test-hetzner-csi-storage: ${{ inputs.verify_csi_storage && 'true' || 'false' }}
           test-autoscaler-inventory: ${{ inputs.autoscaler_inventory_trial && 'true' || 'false' }}
           inventory-trial-server-type: ${{ inputs.inventory_trial_server_type || 'cx23' }}
           inventory-trial-location: ${{ inputs.inventory_trial_location || 'fsn1' }}

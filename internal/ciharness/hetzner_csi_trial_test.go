@@ -13,13 +13,13 @@ import (
 func TestHetznerCSIProbeRunsBeforeCleanup(t *testing.T) {
 	t.Parallel()
 
-	const input = "test-hetzner-csi-storage"
+	const flag = "HETZNER_CSI_STORAGE_TEST"
 	const check = "🧪 Verify Hetzner CSI storage"
 	action := readCompositeAction(t, systemTestActionPath)
-	require.Contains(t, action.Inputs, input, "the provider trial has no opt-in storage check")
-	assert.Equal(t, "false", action.Inputs[input].Default)
+	require.NotContains(t, action.Inputs, "test-hetzner-csi-storage",
+		"an unrelated provider test must not change the pinned diagnostics input contract")
 	step := findHarnessStep(t, action.Runs.Steps, check)
-	assert.Contains(t, step.If, "inputs."+input+" == 'true'")
+	assert.Contains(t, step.If, "env."+flag+" == 'true'")
 	assert.Contains(t, step.Run, "verify-hetzner-csi-storage.sh")
 
 	create := harnessStepIndex(t, action.Runs.Steps, "🧪 ksail cluster create")
@@ -32,7 +32,7 @@ func TestHetznerCSIProbeRunsBeforeCleanup(t *testing.T) {
 	job, found := workflow.Jobs["system-test"]
 	require.True(t, found)
 	caller := findHarnessStep(t, job.Steps, "🧪 Run KSail System Test")
-	assert.Contains(t, stringValue(caller.With[input]), "inputs.verify_csi_storage")
+	assert.Contains(t, caller.Env[flag], "inputs.verify_csi_storage")
 }
 
 func TestHetznerCSIProbeRequiresBindingAndDeletesItsNamespace(t *testing.T) {

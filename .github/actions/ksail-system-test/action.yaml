@@ -168,10 +168,6 @@ inputs:
   inventory-trial-server-type:
     description: Initial server type shared by the cluster and powered-off inventory probe.
     default: "cx23"
-  test-hetzner-csi-storage:
-    description: Verify both Hetzner CSI controllers and bind a disposable volume.
-    required: false
-    default: "false"
   inventory-trial-location:
     description: Location shared by the cluster and powered-off inventory probe.
     default: "fsn1"
@@ -419,7 +415,7 @@ runs:
         validate: ${{ inputs.init }}
 
     - name: 🧪 Verify Hetzner CSI storage
-      if: inputs.test-hetzner-csi-storage == 'true'
+      if: env.HETZNER_CSI_STORAGE_TEST == 'true'
       shell: bash
       run: bash "$GITHUB_WORKSPACE/.github/actions/ksail-system-test/verify-hetzner-csi-storage.sh"
 
