@@ -13,8 +13,11 @@ import (
 func TestHetznerCSIProbeRunsBeforeCleanup(t *testing.T) {
 	t.Parallel()
 
-	const flag = "HETZNER_CSI_STORAGE_TEST"
-	const check = "🧪 Verify Hetzner CSI storage"
+	const (
+		flag  = "HETZNER_CSI_STORAGE_TEST"
+		check = "🧪 Verify Hetzner CSI storage"
+	)
+
 	action := readCompositeAction(t, systemTestActionPath)
 	require.NotContains(t, action.Inputs, "test-hetzner-csi-storage",
 		"an unrelated provider test must not change the pinned diagnostics input contract")
@@ -35,10 +38,7 @@ func TestHetznerCSIProbeRunsBeforeCleanup(t *testing.T) {
 	assert.Contains(t, caller.Env[flag], "inputs.verify_csi_storage")
 }
 
-func TestHetznerCSIProbeRequiresBindingAndDeletesItsNamespace(t *testing.T) {
-	t.Parallel()
-
-	const kubectl = `#!/usr/bin/env bash
+const hetznerCSIProbeKubectl = `#!/usr/bin/env bash
 set -euo pipefail
 printf '%s\n' "$*" >>"$KUBE_CALLS"
 case "$*" in
@@ -55,27 +55,35 @@ case "$*" in
 esac
 `
 
+func TestHetznerCSIProbeRequiresBindingAndDeletesItsNamespace(t *testing.T) {
+	t.Parallel()
+
+	const script = ".github/actions/ksail-system-test/verify-hetzner-csi-storage.sh"
+
 	root := repositoryRootForSchematicTrial(t)
-	script := filepath.Join(root, ".github", "actions", "ksail-system-test", "verify-hetzner-csi-storage.sh")
 
 	for _, mode := range []string{"bound", "unbound", "leaked"} {
 		t.Run(mode, func(t *testing.T) {
 			t.Parallel()
 
 			temp := t.TempDir()
-			calls := filepath.Join(temp, "calls")
-			manifest := filepath.Join(temp, "resources")
-			require.NoError(t, os.WriteFile(filepath.Join(temp, "kubectl"), []byte(kubectl), 0o700))
+			files, err := os.OpenRoot(temp)
+			require.NoError(t, err)
+			t.Cleanup(func() { require.NoError(t, files.Close()) })
+			writeExecutableStub(t, filepath.Join(temp, "kubectl"), hetznerCSIProbeKubectl)
 
-			command := exec.CommandContext(t.Context(), "bash", script) //nolint:gosec // Repository-owned trial script.
+			command := exec.CommandContext(t.Context(), "bash", script)
+			command.Dir = root
+
 			command.Env = append(os.Environ(),
 				"PATH="+temp+string(os.PathListSeparator)+os.Getenv("PATH"),
-				"KUBE_CALLS="+calls,
-				"KUBE_MANIFEST="+manifest,
+				"KUBE_CALLS="+filepath.Join(temp, "calls"),
+				"KUBE_MANIFEST="+filepath.Join(temp, "resources"),
 				"KUBE_MODE="+mode,
 				"GITHUB_RUN_ID=42",
 				"GITHUB_RUN_ATTEMPT=1",
 			)
+
 			out, err := command.CombinedOutput()
 			if mode == "bound" {
 				require.NoError(t, err, "%s", out)
@@ -83,15 +91,20 @@ esac
 				require.Error(t, err, "%s", out)
 			}
 
-			trace, err := os.ReadFile(calls)
+			trace, err := files.ReadFile("calls")
 			require.NoError(t, err)
-			assert.Contains(t, string(trace), "wait --for=jsonpath={.status.phase}=Bound pvc/ksail-csi-smoke")
+			assert.Contains(
+				t,
+				string(trace),
+				"wait --for=jsonpath={.status.phase}=Bound pvc/ksail-csi-smoke",
+			)
 			assert.Contains(t, string(trace), "delete namespace ksail-hetzner-csi-42-1")
+
 			if mode != "unbound" {
 				assert.Contains(t, string(trace), "wait --for=delete pv/pvc-test-volume")
 			}
 
-			objects, err := os.ReadFile(manifest)
+			objects, err := files.ReadFile("resources")
 			require.NoError(t, err)
 			assert.Contains(t, string(objects), "storageClassName: hcloud-volumes")
 			assert.Contains(t, string(objects), "claimName: ksail-csi-smoke")
