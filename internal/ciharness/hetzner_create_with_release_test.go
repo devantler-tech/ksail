@@ -210,11 +210,7 @@ func writeFakeKSail(t *testing.T, dir, version string) string {
 	t.Helper()
 
 	path := filepath.Join(dir, "ksail")
-	script := []byte("#!/bin/sh\necho '" + version + "'\n")
-
-	// The fake CLI must be executable for the step under test to run it.
-	err := os.WriteFile(path, script, 0o700) //nolint:gosec // an executable test binary
-	require.NoError(t, err)
+	writeExecutableStub(t, path, "#!/bin/sh\necho '"+version+"'\n")
 
 	return path
 }
@@ -362,11 +358,7 @@ func writeSequencedKSail(t *testing.T, outputs []string, fail bool) string {
 		script.WriteString("  *) echo 'unexpected call'; exit 4 ;;\nesac\n")
 	}
 
-	path := filepath.Join(dir, "ksail")
-	content := []byte(script.String())
-
-	err := os.WriteFile(path, content, 0o700) //nolint:gosec // an executable test binary
-	require.NoError(t, err)
+	writeExecutableStub(t, filepath.Join(dir, "ksail"), script.String())
 
 	return dir
 }

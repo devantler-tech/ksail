@@ -301,7 +301,10 @@ func (p *Provisioner) applyInPlaceToAutoscalerNodes(
 			continue
 		}
 
-		p.applyNodeConfig(ctx, node, secretsSource, result)
+		err = p.applyNodeConfig(ctx, node, secretsSource, result)
+		if err != nil {
+			return err
+		}
 	}
 
 	return nil

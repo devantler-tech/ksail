@@ -11,6 +11,7 @@ import (
 	"github.com/devantler-tech/ksail/v7/pkg/cli/kubeconfig"
 	"github.com/devantler-tech/ksail/v7/pkg/cli/setup"
 	"github.com/devantler-tech/ksail/v7/pkg/client/helm"
+	"github.com/devantler-tech/ksail/v7/pkg/notify"
 	specdiff "github.com/devantler-tech/ksail/v7/pkg/svc/diff"
 	"github.com/devantler-tech/ksail/v7/pkg/svc/installer"
 	fluxinstaller "github.com/devantler-tech/ksail/v7/pkg/svc/installer/flux"
@@ -211,6 +212,8 @@ func (r *componentReconciler) handlerForField(
 	handlers[specdiff.CSIValuesField] = r.reconcileCSIValues
 	handlers[specdiff.HcloudCCMValuesField] = r.reconcileHcloudCCMValues
 	handlers[specdiff.ArgoCDValuesField] = r.reconcileArgoCDValues
+	handlers[specdiff.MetalLBValuesField] = r.reconcileLoadBalancerValues
+	handlers[specdiff.AWSLoadBalancerControllerValuesField] = r.reconcileLoadBalancerValues
 
 	if handler, ok := handlers[field]; ok {
 		return handler, true
@@ -248,7 +251,9 @@ func isComponentReconcileField(field string) bool {
 		specdiff.CiliumValuesField,
 		specdiff.CSIValuesField,
 		specdiff.HcloudCCMValuesField,
-		specdiff.ArgoCDValuesField:
+		specdiff.ArgoCDValuesField,
+		specdiff.MetalLBValuesField,
+		specdiff.AWSLoadBalancerControllerValuesField:
 		return true
 	default:
 		return strings.HasPrefix(field, "cluster.autoscaler.node.")
@@ -458,11 +463,39 @@ func (r *componentReconciler) doReconcileLoadBalancer(
 		return r.reconcileLoadBalancerInstall(ctx)
 	}
 
+	// Talos on Hetzner keeps its cloud controller, which also initialises nodes,
+	// when load balancers are switched off: it is upgraded with its service
+	// controller off rather than removed (ksail#7678).
+	if ksailInstallsHcloudCCM(r.clusterCfg) {
+		err := r.installHcloudCCMOnce(ctx)
+		if err == nil {
+			r.reportRetainedHetznerLoadBalancers()
+		}
+
+		return err
+	}
+
 	if r.clusterCfg.Spec.Cluster.Distribution != v1alpha1.DistributionEKS {
 		return nil
 	}
 
 	return r.reconcileLoadBalancerUninstall(ctx)
+}
+
+// reportRetainedHetznerLoadBalancers tells the user, once the cloud controller
+// runs without its service controller, that nothing manages Hetzner load
+// balancers any more: existing ones keep running and billing, their targets no
+// longer follow node changes, and a LoadBalancer Service that still carries the
+// controller's cleanup finalizer cannot finish deleting.
+func (r *componentReconciler) reportRetainedHetznerLoadBalancers() {
+	notify.WriteMessage(notify.Message{
+		Type: notify.WarningType,
+		Content: "load balancers are disabled: existing Hetzner load balancers are left in place " +
+			"and no longer managed; delete them in the Hetzner Console, and remove the " +
+			"service.kubernetes.io/load-balancer-cleanup finalizer from any LoadBalancer Service " +
+			"you delete or change afterwards",
+		Writer: r.cmd.ErrOrStderr(),
+	})
 }
 
 func (r *componentReconciler) reconcileLoadBalancerInstall(ctx context.Context) error {
@@ -569,6 +602,24 @@ func (r *componentReconciler) reconcileHcloudCCMValues(
 	}
 
 	return r.installHcloudCCMOnce(ctx)
+}
+
+// reconcileLoadBalancerValues upgrades MetalLB or the AWS Load Balancer
+// Controller to the chart values this KSail version renders when the installed
+// release carries other values (ksail#7771). It shares the load-balancer
+// reconcile, so a cluster.loadBalancer change in the same pass runs one Helm
+// upgrade and EKS ownership is recorded the same way. It re-checks that KSail
+// installs the release, so a stale drift change never installs one.
+func (r *componentReconciler) reconcileLoadBalancerValues(
+	ctx context.Context,
+	change clusterupdate.Change,
+) error {
+	if !ksailInstallsMetalLB(r.clusterCfg) &&
+		!ksailInstallsAWSLoadBalancerController(r.clusterCfg) {
+		return nil
+	}
+
+	return r.reconcileLoadBalancer(ctx, change)
 }
 
 // installHcloudCCMOnce runs the Hetzner cloud controller Helm install/upgrade

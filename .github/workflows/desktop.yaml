@@ -74,7 +74,7 @@ jobs:
         run: bash .github/actions/free-disk-space/free-disk-space.sh
 
       - name: ⚙️ Setup Go
-        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
           cache: false
@@ -113,10 +113,10 @@ jobs:
       - name: 🧪 Test desktop app
         run: go test -mod=readonly -tags desktop ./desktop
 
-  # Validate the full macOS desktop release pipeline (build into KSail.app, archive, cask
-  # generation) without publishing. --snapshot needs no secrets, so this runs on fork PRs too.
+  # Validate the full macOS desktop release pipeline (build into KSail.app, sign and archive)
+  # without publishing. --snapshot needs no secrets, so this runs on fork PRs too.
   build-macos:
-    name: 🏗️ Build + cask (macOS)
+    name: 🏗️ Build + archive (macOS)
     runs-on: macos-latest
     timeout-minutes: 40
     steps:
@@ -127,7 +127,7 @@ jobs:
           persist-credentials: false
 
       - name: ⚙️ Setup Go
-        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
           cache: false

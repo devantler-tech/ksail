@@ -36,6 +36,15 @@ var transientTextPatterns = []string{
 // to avoid false positives on port numbers like ":5000".
 var httpStatusCodePattern = regexp.MustCompile(`\b(429|5\d{2})\b`)
 
+// expiredRedirectPattern matches HTTP 618, the non-standard status GitHub answers when
+// it redirects a release download to a signed address that has already expired. A new
+// request gets a fresh address. HTTP/2 drops the "jwt:expired" reason text, so only the
+// status is matched, in the two shapes our downloaders report it: Helm's chart getter
+// and the Gateway API CRD fetch. An expired credential stays non-retryable. See #8685.
+var expiredRedirectPattern = regexp.MustCompile(
+	`(?:failed to fetch \S+ |unexpected HTTP status): 618\b`,
+)
+
 // redirectLimitPattern matches Go's HTTP client redirect limit errors
 // (e.g., "stopped after 10 redirects").
 var redirectLimitPattern = regexp.MustCompile(`stopped after \d+ redirects`)
@@ -62,9 +71,9 @@ var bareEOFPattern = regexp.MustCompile(`(?:^|: )EOF(?:$|; | \(from )`)
 // IsRetryable returns true if the error indicates a transient network error
 // that should be retried. This covers HTTP 429 and 5xx status codes, TCP-level
 // errors such as connection resets, timeouts, and unexpected EOF, a bare io.EOF
-// surfacing as an error detail (a truncated fetch), and a truncated/malformed
-// downloaded document (e.g. a partially-served Helm repository index) surfaced
-// as a YAML->JSON conversion failure.
+// surfacing as an error detail (a truncated fetch), an expired GitHub download
+// redirect, and a truncated/malformed downloaded document (e.g. a partially-served
+// Helm repository index) surfaced as a YAML->JSON conversion failure.
 // Callers that need to handle additional domain-specific transient errors (e.g.,
 // Copilot auth "fetch failed") should augment this function with a local helper.
 func IsRetryable(err error) bool {
@@ -89,6 +98,11 @@ func IsRetryable(err error) bool {
 
 	// Match a bare io.EOF surfacing as an error detail (truncated fetch).
 	if bareEOFPattern.MatchString(errMsg) {
+		return true
+	}
+
+	// Match an expired GitHub download redirect.
+	if expiredRedirectPattern.MatchString(errMsg) {
 		return true
 	}
 

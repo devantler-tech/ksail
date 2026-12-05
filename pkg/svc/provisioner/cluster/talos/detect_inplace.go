@@ -100,7 +100,7 @@ var errNodeAnnotationOwnershipMetadataLimit = errors.New(
 // catches any patch change generally — additions, edits, AND removals (a key
 // dropped from a patch file is simply absent from the regenerated config).
 //
-// Both a control-plane and a worker node are inspected so that role-scoped
+// The control-plane nodes and a worker node are inspected so that role-scoped
 // patches are detected on the role they actually target: worker-scoped patches
 // (talos/workers/) never reach the control-plane config, so a control-plane-only
 // check would silently miss them — and the apply path, which is already
@@ -151,7 +151,7 @@ func (p *Provisioner) detectInPlaceMachineConfigDrift(
 	}
 
 	// Control-plane node: catches cluster-wide and control-plane-scoped patch drift.
-	changes, err := p.detectRoleMachineConfigDrift(cpRunning, cpRunning, RoleControlPlane)
+	changes, err := p.detectControlPlaneConfigDrift(ctx, nodes, cpRunning)
 	if err != nil {
 		return nil, err
 	}
@@ -174,6 +174,52 @@ func (p *Provisioner) detectInPlaceMachineConfigDrift(
 	}
 
 	return append(changes, workerChanges...), nil
+}
+
+// detectControlPlaneConfigDrift compares every control plane with its desired config
+// and returns the first drift found. One node cannot stand for the others: a roll
+// that stopped part-way leaves the first control planes on the new config and the
+// rest on the old one (#8633). cpRunning is the config of the first control plane.
+//
+// A further control plane that cannot be read is logged and skipped, so it does not
+// hide drift on the others.
+func (p *Provisioner) detectControlPlaneConfigDrift(
+	ctx context.Context,
+	nodes []nodeWithRole,
+	cpRunning talosconfig.Provider,
+) ([]clusterupdate.Change, error) {
+	changes, err := p.detectRoleMachineConfigDrift(cpRunning, cpRunning, RoleControlPlane)
+	if err != nil || len(changes) > 0 {
+		return changes, err
+	}
+
+	first := true
+
+	for _, node := range nodes {
+		if node.Role != RoleControlPlane {
+			continue
+		}
+
+		if first {
+			first = false
+
+			continue
+		}
+
+		running, fetchErr := p.nodeConfigFetcher(ctx, node.IP)
+		if fetchErr != nil {
+			p.logf("  ⚠ Failed to compare the machine config of %s: %v\n", node.IP, fetchErr)
+
+			continue
+		}
+
+		changes, err = p.detectRoleMachineConfigDrift(running, cpRunning, RoleControlPlane)
+		if err != nil || len(changes) > 0 {
+			return changes, err
+		}
+	}
+
+	return nil, nil
 }
 
 // detectWorkerMachineConfigDrift compares the desired worker config (base +
