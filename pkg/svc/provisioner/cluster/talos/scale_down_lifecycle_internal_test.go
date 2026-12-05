@@ -510,11 +510,7 @@ type removalPatchOperation struct {
 	Value json.RawMessage `json:"value"`
 }
 
-func (fixture *removalFixture) patchNode(
-	response http.ResponseWriter,
-	request *http.Request,
-	node *corev1.Node,
-) {
+func (fixture *removalFixture) simulateCordonChanges(node *corev1.Node) {
 	if fixture.cordonReplacesNode {
 		node.UID = "replacement-node"
 		fixture.cordonReplacesNode = false
@@ -527,6 +523,14 @@ func (fixture *removalFixture) patchNode(
 		fixture.members[2002] = true
 		fixture.cordonRejoinsSurvivor = false
 	}
+}
+
+func (fixture *removalFixture) patchNode(
+	response http.ResponseWriter,
+	request *http.Request,
+	node *corev1.Node,
+) {
+	fixture.simulateCordonChanges(node)
 
 	if !strings.Contains(request.Header.Get("Content-Type"), "json-patch") {
 		response.WriteHeader(http.StatusUnsupportedMediaType)
@@ -577,6 +581,7 @@ func (fixture *removalFixture) patchNode(
 
 func removalPatchMatches(operations []removalPatchOperation, node *corev1.Node) bool {
 	matchedUID := false
+
 	for _, operation := range operations {
 		if operation.Op != "test" {
 			continue
@@ -619,30 +624,35 @@ func (fixture *removalFixture) servePods(response http.ResponseWriter, request *
 	fixture.respond(response, list)
 }
 
+func (fixture *removalFixture) listRemovalVolumes(response http.ResponseWriter) {
+	volumes := fixture.volumes
+	if fixture.volumesAfterRecord {
+		parent := filepath.Dir(fixture.provisioner.options.KubeconfigPath)
+		record := filepath.Join(parent, removalRecordName("fixture", 1))
+
+		_, err := os.Stat(record)
+		if err == nil {
+			if fixture.changeNodeAfterRecord {
+				fixture.nodes["fixture-control-plane-1"].ResourceVersion = "99"
+			}
+
+			volumes = []corev1.PersistentVolume{{
+				Name: "new-volume",
+			}}
+		}
+	}
+
+	fixture.respond(response, corev1.PersistentVolumeList{
+		APIVersion: "v1", Kind: "PersistentVolumeList",
+		ResourceVersion: "1",
+		Items:           volumes,
+	})
+}
+
 func (fixture *removalFixture) serveDiscovery(response http.ResponseWriter, request *http.Request) {
 	switch request.URL.Path {
 	case "/api/v1/persistentvolumes":
-		volumes := fixture.volumes
-		if fixture.volumesAfterRecord {
-			parent := filepath.Dir(fixture.provisioner.options.KubeconfigPath)
-			record := filepath.Join(parent, removalRecordName("fixture", 1))
-
-			_, err := os.Stat(record)
-			if err == nil {
-				if fixture.changeNodeAfterRecord {
-					fixture.nodes["fixture-control-plane-1"].ResourceVersion = "99"
-				}
-
-				volumes = []corev1.PersistentVolume{{
-					Name: "new-volume",
-				}}
-			}
-		}
-		fixture.respond(response, corev1.PersistentVolumeList{
-			APIVersion: "v1", Kind: "PersistentVolumeList",
-			ResourceVersion: "1",
-			Items:           volumes,
-		})
+		fixture.listRemovalVolumes(response)
 	case "/apis/policy/v1/poddisruptionbudgets":
 		fixture.respond(response,
 			policyv1.PodDisruptionBudgetList{
@@ -883,6 +893,41 @@ func TestControlPlaneScaleDownCompletesOnlyExactNewTargets(t *testing.T) {
 	}
 }
 
+func configureUnprovenRemoval(fixture *removalFixture, scenario string) {
+	switch scenario {
+	case "unready survivor":
+		fixture.nodes["fixture-control-plane-2"].Status.Conditions[0].Status = corev1.ConditionFalse
+	case "native provider mismatch":
+		fixture.nodes["fixture-control-plane-1"].Spec.ProviderID = "hcloud://99"
+	case "PVC on target":
+		fixture.pods = []corev1.Pod{
+			{
+				Name:      "storage",
+				Namespace: "default",
+				Spec: corev1.PodSpec{
+					NodeName: "fixture-control-plane-1",
+					Volumes: []corev1.Volume{
+						{
+							Name: "data",
+							PersistentVolumeClaim: &corev1.PersistentVolumeClaimVolumeSource{
+								ClaimName: "data",
+							},
+						},
+					},
+				},
+			},
+		}
+	case "Longhorn target":
+		fixture.storageNode = "fixture-control-plane-1"
+	case "API unhealthy":
+		fixture.apiBad = true
+	case "etcd unhealthy":
+		fixture.etcdBad = true
+	case "snapshot unavailable":
+		fixture.snapshotBad = true
+	}
+}
+
 func TestControlPlaneScaleDownRefusesUnprovenPreconditions(t *testing.T) {
 	t.Parallel()
 
@@ -902,38 +947,7 @@ func TestControlPlaneScaleDownRefusesUnprovenPreconditions(t *testing.T) {
 			t.Parallel()
 			fixture := newRemovalFixture(t)
 
-			switch scenario {
-			case "unready survivor":
-				fixture.nodes["fixture-control-plane-2"].Status.Conditions[0].Status = corev1.ConditionFalse
-			case "native provider mismatch":
-				fixture.nodes["fixture-control-plane-1"].Spec.ProviderID = "hcloud://99"
-			case "PVC on target":
-				fixture.pods = []corev1.Pod{
-					{
-						Name:      "storage",
-						Namespace: "default",
-						Spec: corev1.PodSpec{
-							NodeName: "fixture-control-plane-1",
-							Volumes: []corev1.Volume{
-								{
-									Name: "data",
-									PersistentVolumeClaim: &corev1.PersistentVolumeClaimVolumeSource{
-										ClaimName: "data",
-									},
-								},
-							},
-						},
-					},
-				}
-			case "Longhorn target":
-				fixture.storageNode = "fixture-control-plane-1"
-			case "API unhealthy":
-				fixture.apiBad = true
-			case "etcd unhealthy":
-				fixture.etcdBad = true
-			case "snapshot unavailable":
-				fixture.snapshotBad = true
-			}
+			configureUnprovenRemoval(fixture, scenario)
 
 			err := fixture.provisioner.removeHetznerNodes(
 				t.Context(),

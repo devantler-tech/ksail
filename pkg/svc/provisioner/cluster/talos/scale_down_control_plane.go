@@ -89,47 +89,16 @@ func (p *Provisioner) removeHetznerControlPlanes(
 		return err
 	}
 
-	slices.Reverse(targets)
-
-	expected := slices.Clone(existing)
-	for _, server := range targets {
-		state, readErr := p.readControlPlaneRemoval(
-			ctx,
-			cloud,
-			clientset,
-			expected,
-			floating,
-			clusterName,
-			server.Name,
-		)
-		if readErr != nil {
-			return readErr
-		}
-
-		removal := controlPlaneRemoval{
-			provisioner:    p,
-			cloud:          cloud,
-			clientset:      clientset,
-			clusterName:    clusterName,
-			state:          state,
-			floating:       floating,
-			recoveryParent: parent,
-		}
-
-		err = removal.run(ctx)
-		if err != nil {
-			return err
-		}
-
-		expected = slices.DeleteFunc(
-			expected,
-			func(current *hcloud.Server) bool { return current.ID == server.ID },
-		)
-
-		recordAppliedChange(result, RoleControlPlane, server.Name, "removed")
+	removal := &controlPlaneRemoval{
+		provisioner:    p,
+		cloud:          cloud,
+		clientset:      clientset,
+		clusterName:    clusterName,
+		floating:       floating,
+		recoveryParent: parent,
 	}
 
-	return nil
+	return removal.runSelected(ctx, existing, targets, result)
 }
 
 // The lock and every recovery record use the same canonical directory. The lock
@@ -473,6 +442,47 @@ type controlPlaneRemoval struct {
 	leaveInvoked    bool
 }
 
+func (removal *controlPlaneRemoval) runSelected(
+	ctx context.Context,
+	existing, targets []*hcloud.Server,
+	result *clusterupdate.UpdateResult,
+) error {
+	slices.Reverse(targets)
+
+	expected := slices.Clone(existing)
+	for _, server := range targets {
+		state, err := removal.provisioner.readControlPlaneRemoval(
+			ctx,
+			removal.cloud,
+			removal.clientset,
+			expected,
+			removal.floating,
+			removal.clusterName,
+			server.Name,
+		)
+		if err != nil {
+			return err
+		}
+
+		selected := *removal
+		selected.state = state
+
+		err = selected.run(ctx)
+		if err != nil {
+			return err
+		}
+
+		expected = slices.DeleteFunc(
+			expected,
+			func(current *hcloud.Server) bool { return current.ID == server.ID },
+		)
+
+		recordAppliedChange(result, RoleControlPlane, server.Name, "removed")
+	}
+
+	return nil
+}
+
 func (removal *controlPlaneRemoval) run(ctx context.Context) (result error) {
 	defer func() {
 		if result != nil && !removal.leaveInvoked {
@@ -574,7 +584,7 @@ func (removal *controlPlaneRemoval) prepare(ctx context.Context) error {
 	return err
 }
 
-func (removal controlPlaneRemoval) cordon(ctx context.Context) (string, error) {
+func (removal *controlPlaneRemoval) cordon(ctx context.Context) (string, error) {
 	target := removal.state.target
 	for _, node := range removal.state.nodes {
 		if node.Name != target.ServerName || node.UID != target.NodeUID {
@@ -600,7 +610,7 @@ func (removal controlPlaneRemoval) cordon(ctx context.Context) (string, error) {
 
 // An exact pre-leave failure can undo our own cordon. If that undo or record
 // publication is uncertain, preserve the active recovery record for review.
-func (removal controlPlaneRemoval) abortBeforeLeave(ctx context.Context) error {
+func (removal *controlPlaneRemoval) abortBeforeLeave(ctx context.Context) error {
 	if removal.cordonVersion != "" {
 		_, err := patchRemovalScheduling(
 			context.WithoutCancel(
@@ -688,7 +698,7 @@ func completeRemovalRecord(parent, clusterName string, serverID int64) error {
 	return syncRemovalDirectory(parent)
 }
 
-func (removal controlPlaneRemoval) reproveCordon(ctx context.Context) error {
+func (removal *controlPlaneRemoval) reproveCordon(ctx context.Context) error {
 	fresh, err := removal.provisioner.readControlPlaneRemoval(
 		ctx, removal.cloud, removal.clientset, removal.state.servers,
 		removal.floating, removal.clusterName, removal.state.target.ServerName,
@@ -810,7 +820,7 @@ func writeRemovalRecordFile(
 	return nil
 }
 
-func (removal controlPlaneRemoval) proveAfterMembership(
+func (removal *controlPlaneRemoval) proveAfterMembership(
 	ctx context.Context,
 	survivors []*hcloud.Server,
 ) error {
@@ -820,7 +830,7 @@ func (removal controlPlaneRemoval) proveAfterMembership(
 	)
 }
 
-func (removal controlPlaneRemoval) deleteProvider(
+func (removal *controlPlaneRemoval) deleteProvider(
 	ctx context.Context,
 	survivors []*hcloud.Server,
 ) error {
@@ -869,7 +879,7 @@ func (removal controlPlaneRemoval) deleteProvider(
 	return removal.confirmProviderAbsent(ctx)
 }
 
-func (removal controlPlaneRemoval) proveProviderTarget(server *hcloud.Server) error {
+func (removal *controlPlaneRemoval) proveProviderTarget(server *hcloud.Server) error {
 	planned := serverFromRemoval(removal.state.servers, removal.state.target.ServerID)
 	if server == nil || server.Name != removal.state.target.ServerName ||
 		!server.Created.Equal(planned.Created) {
@@ -882,7 +892,7 @@ func (removal controlPlaneRemoval) proveProviderTarget(server *hcloud.Server) er
 	return validateRemovalTarget(server, removal.clusterName)
 }
 
-func (removal controlPlaneRemoval) confirmProviderAbsent(ctx context.Context) error {
+func (removal *controlPlaneRemoval) confirmProviderAbsent(ctx context.Context) error {
 	err := wait.PollUntilContextTimeout(
 		ctx, time.Second, time.Minute, true,
 		func(readCtx context.Context) (bool, error) {
@@ -904,7 +914,7 @@ func (removal controlPlaneRemoval) confirmProviderAbsent(ctx context.Context) er
 	return nil
 }
 
-func (removal controlPlaneRemoval) deleteNative(ctx context.Context) error {
+func (removal *controlPlaneRemoval) deleteNative(ctx context.Context) error {
 	uid := removal.state.target.NodeUID
 
 	err := removal.clientset.CoreV1().Nodes().Delete(ctx, removal.state.target.ServerName,
@@ -947,7 +957,7 @@ func (removal controlPlaneRemoval) deleteNative(ctx context.Context) error {
 	return nil
 }
 
-func (removal controlPlaneRemoval) finish(ctx context.Context, survivors []*hcloud.Server) error {
+func (removal *controlPlaneRemoval) finish(ctx context.Context, survivors []*hcloud.Server) error {
 	current, err := removal.provisioner.listHetznerNodesByRole(
 		ctx,
 		removal.cloud,
@@ -1053,6 +1063,7 @@ func (removal *controlPlaneRemoval) leave(ctx context.Context, address string) e
 
 	// Exactly once. Once the call is invoked, retain the record and cordon on error.
 	removal.leaveInvoked = true
+
 	err = client.EtcdLeaveCluster(writeCtx, &machineapi.EtcdLeaveClusterRequest{})
 	if err != nil {
 		return fmt.Errorf("leave planned control-plane member: %w", err)
