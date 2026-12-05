@@ -191,7 +191,7 @@ printf '%s\n' "$*" >>"$HCLOUD_CALLS"
 case "$*" in
   "volume list -o json -l managed-by=csi-driver,pvc-namespace=ksail-hetzner-csi-42,pvc-name=ksail-csi-smoke")
     [[ "$CLOUD_MODE" != unreadable ]] || exit 99
-    if [[ "$CLOUD_MODE" == absent || -f "$HCLOUD_DELETED" && "$CLOUD_MODE" != retained ]]; then
+    if [[ "$CLOUD_MODE" == absent ]]; then
       echo '[]'
       exit
     fi
@@ -199,13 +199,23 @@ case "$*" in
     server=null
     [[ "$CLOUD_MODE" != foreign ]] || namespace=ksail-hetzner-csi-41
     [[ "$CLOUD_MODE" != attached ]] || server=55
-    pv=pvc-9072a414-15af-4ebb-a7c9-140f9c112f14
-    jq -nc --arg ns "$namespace" --arg pv "$pv" --argjson server "$server" '[
-      {id:123,name:$pv,server:$server,labels:{"managed-by":"csi-driver",
-        "pvc-namespace":$ns,"pvc-name":"ksail-csi-smoke","pv-name":$pv}}
-    ]'
+    deleted=false
+    deleted_second=false
+    [[ ! -f "$HCLOUD_DELETED" || "$CLOUD_MODE" == retained ]] || deleted=true
+    [[ ! -f "$HCLOUD_DELETED-second" ]] || deleted_second=true
+    jq -nc --arg ns "$namespace" --arg mode "$CLOUD_MODE" --argjson server "$server" \
+      --argjson deleted "$deleted" --argjson deleted_second "$deleted_second" '
+      def volume($id; $pv; $namespace; $server):
+        {id:$id,name:$pv,server:$server,labels:{"managed-by":"csi-driver",
+          "pvc-namespace":$namespace,"pvc-name":"ksail-csi-smoke","pv-name":$pv}};
+      [if $deleted then empty else volume(123; "pvc-9072a414-15af-4ebb-a7c9-140f9c112f14"; $ns; $server) end,
+       if $deleted_second or ($mode | IN("multiple","mixed-foreign","mixed-attached") | not) then empty
+       else volume(124; "pvc-13431f11-27af-4ebb-a7c9-140f9c112f14";
+         (if $mode == "mixed-foreign" then "ksail-hetzner-csi-41" else $ns end);
+         (if $mode == "mixed-attached" then 55 else null end)) end]'
     ;;
   "volume delete 123") touch "$HCLOUD_DELETED" ;;
+  "volume delete 124") touch "$HCLOUD_DELETED-second" ;;
   *) exit 99 ;;
 esac
 `
@@ -217,8 +227,25 @@ func TestHetznerCSIFallbackReclaimsOnlyTheWorkflowsDetachedVolume(t *testing.T) 
 
 	root := repositoryRootForSchematicTrial(t)
 
-	for _, mode := range []string{"absent", "owned", "unreadable", "foreign", "attached", "retained"} {
-		t.Run(mode, func(t *testing.T) {
+	tests := []struct {
+		mode        string
+		success     bool
+		deletions   []string
+		inventories int
+	}{
+		{mode: "absent", success: true, inventories: 1},
+		{mode: "owned", success: true, deletions: []string{"123"}, inventories: 2},
+		{mode: "unreadable", inventories: 1},
+		{mode: "foreign", inventories: 1},
+		{mode: "attached", inventories: 1},
+		{mode: "retained", deletions: []string{"123"}, inventories: 2},
+		{mode: "multiple", success: true, deletions: []string{"123", "124"}, inventories: 2},
+		{mode: "mixed-foreign", inventories: 1},
+		{mode: "mixed-attached", deletions: []string{"123"}, inventories: 2},
+	}
+
+	for _, testCase := range tests {
+		t.Run(testCase.mode, func(t *testing.T) {
 			t.Parallel()
 
 			temp := t.TempDir()
@@ -236,13 +263,13 @@ func TestHetznerCSIFallbackReclaimsOnlyTheWorkflowsDetachedVolume(t *testing.T) 
 				"HCLOUD_CALLS="+filepath.Join(temp, "calls"),
 				"HCLOUD_DELETED="+filepath.Join(temp, "deleted"),
 				"HCLOUD_TOKEN=fixture-credential",
-				"CLOUD_MODE="+mode,
+				"CLOUD_MODE="+testCase.mode,
 				"GITHUB_RUN_ID=42",
 				"GITHUB_RUN_ATTEMPT=3", // The first attempt's volume remains visible to a cleanup rerun.
 			)
 
 			out, err := command.CombinedOutput()
-			if mode == "owned" || mode == "absent" {
+			if testCase.success {
 				require.NoError(t, err, "%s", out)
 			} else {
 				require.Error(t, err, "%s", out)
@@ -251,12 +278,16 @@ func TestHetznerCSIFallbackReclaimsOnlyTheWorkflowsDetachedVolume(t *testing.T) 
 			trace, err := files.ReadFile("calls")
 			require.NoError(t, err)
 
-			if mode == "owned" || mode == "retained" {
-				assert.Contains(t, string(trace), "volume delete 123")
-				assert.Equal(t, 2, strings.Count(string(trace), "volume list "))
-			} else {
-				assert.NotContains(t, string(trace), "volume delete ")
+			var deletions []string
+
+			for line := range strings.SplitSeq(string(trace), "\n") {
+				if id, ok := strings.CutPrefix(line, "volume delete "); ok {
+					deletions = append(deletions, id)
+				}
 			}
+
+			assert.Equal(t, testCase.deletions, deletions)
+			assert.Equal(t, testCase.inventories, strings.Count(string(trace), "volume list "))
 		})
 	}
 }

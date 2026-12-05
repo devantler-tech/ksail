@@ -7,7 +7,7 @@ if [[ ! "$run_id" =~ ^[0-9]{1,20}$ ]]; then
 	exit 1
 fi
 
-# A cleanup-only rerun must find the same volume as the original test job.
+# A cleanup-only rerun must find the volumes left by every attempt of the same workflow run.
 namespace="ksail-hetzner-csi-${run_id}"
 deployment=deployment/hcloud-csi-controller
 claim_name=ksail-csi-smoke
@@ -22,7 +22,7 @@ list_trial_volumes() {
 	timeout --kill-after=5s 20s hcloud volume list -o json -l "$selector" 2>/dev/null |
 		jq -ces --arg ns "$namespace" --arg claim "$claim_name" '
       if length != 1 then error("invalid volume inventory") else .[0] end |
-      if type == "array" and length <= 1 and all(.[];
+      if type == "array" and (unique_by(.id) | length) == length and all(.[];
         (.id | type == "number" and floor == . and . > 0 and . <= 9007199254740991) and
         .labels["managed-by"] == "csi-driver" and
         .labels["pvc-namespace"] == $ns and .labels["pvc-name"] == $claim and
@@ -33,32 +33,38 @@ list_trial_volumes() {
     ' 2>/dev/null
 }
 
-reclaim_trial_volume() {
+reclaim_trial_volumes() {
 	: "${HCLOUD_TOKEN:?Hetzner CI project credential is required}"
-	local inventory id
+	local inventory detached_ids id
 	if ! inventory=$(list_trial_volumes); then
 		echo 'Cannot verify the disposable CSI volume inventory.' >&2
 		return 1
 	fi
 	if [[ "$inventory" != '[]' ]]; then
-		if ! id=$(jq -er '.[0] | select(.server == null) | .id' <<<"$inventory"); then
-			echo 'The disposable CSI volume is still attached.' >&2
+		if ! detached_ids=$(jq -r '.[] | select(.server == null) | .id' <<<"$inventory"); then
+			echo 'Cannot read the verified disposable CSI volume IDs.' >&2
 			return 1
 		fi
-		if ! timeout --kill-after=5s 20s hcloud volume delete "$id" >/dev/null 2>&1; then
-			echo 'Volume deletion was not acknowledged. Checking provider inventory.' >&2
+		if [[ -z "$detached_ids" ]]; then
+			echo 'The remaining disposable CSI volumes are still attached.' >&2
+			return 1
 		fi
+		while IFS= read -r id; do
+			if ! timeout --kill-after=5s 20s hcloud volume delete "$id" >/dev/null 2>&1; then
+				echo 'Volume deletion was not acknowledged. Checking provider inventory.' >&2
+			fi
+		done <<<"$detached_ids"
 		if ! inventory=$(list_trial_volumes) || [[ "$inventory" != '[]' ]]; then
-			echo 'Cannot prove that the disposable CSI volume was reclaimed.' >&2
+			echo 'Cannot prove that every disposable CSI volume was reclaimed.' >&2
 			return 1
 		fi
 	fi
-	echo 'Hetzner verified that the disposable CSI volume is absent.'
+	echo 'Hetzner verified that the disposable CSI volumes are absent.'
 }
 
 case "${1:-verify}" in
 cleanup)
-	reclaim_trial_volume
+	reclaim_trial_volumes
 	exit
 	;;
 verify) ;;
