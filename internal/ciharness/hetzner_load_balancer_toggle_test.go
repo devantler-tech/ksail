@@ -211,8 +211,7 @@ fi
 echo "kubectl $*"
 if [ "` + rollout + `" != 0 ]; then echo "deployment rollout timed out"; exit 1; fi
 `
-	//nolint:gosec // the fake must be executable
-	require.NoError(t, os.WriteFile(filepath.Join(fakeDir, "kubectl"), []byte(kubectl), 0o700))
+	writeExecutableStub(t, filepath.Join(fakeDir, "kubectl"), kubectl)
 
 	return fakeDir
 }
