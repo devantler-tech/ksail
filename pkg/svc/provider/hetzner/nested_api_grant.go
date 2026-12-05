@@ -123,13 +123,24 @@ func (p *Provider) GrantNestedAPIPort(
 		)
 	}
 
-	unlock, err := lockFirewallRules(ctx, hostCluster+FirewallSuffix)
+	_, err := p.ownedHostFirewall(ctx, hostCluster)
 	if err != nil {
 		return false, err
 	}
 
-	defer unlock()
+	return withFirewallRulesLock(ctx, p, hostCluster+FirewallSuffix,
+		func(lock *firewallRulesLock) (bool, error) {
+			return p.grantLockedNestedAPIPort(ctx, lock, hostCluster, nestedCluster, port)
+		},
+	)
+}
 
+func (p *Provider) grantLockedNestedAPIPort(
+	ctx context.Context,
+	lock *firewallRulesLock,
+	hostCluster, nestedCluster string,
+	port int,
+) (bool, error) {
 	firewall, err := p.ownedHostFirewall(ctx, hostCluster)
 	if err != nil {
 		return false, err
@@ -150,7 +161,7 @@ func (p *Provider) GrantNestedAPIPort(
 		Description: new(nestedAPIRuleDescription(nestedCluster)),
 	})
 
-	return created, p.setRulesIfChanged(ctx, firewall, rules)
+	return created, p.setRulesIfChanged(ctx, lock, firewall, rules)
 }
 
 // RevokeNestedAPIPort removes the API grant of nestedCluster from the KSail-owned firewall
@@ -165,14 +176,7 @@ func (p *Provider) RevokeNestedAPIPort(
 		return fmt.Errorf("%w: nested cluster name is required", ErrInvalidNestedAPIGrant)
 	}
 
-	unlock, err := lockFirewallRules(ctx, hostCluster+FirewallSuffix)
-	if err != nil {
-		return err
-	}
-
-	defer unlock()
-
-	firewall, err := p.ownedHostFirewall(ctx, hostCluster)
+	_, err := p.ownedHostFirewall(ctx, hostCluster)
 	if errors.Is(err, ErrHostFirewallNotFound) {
 		return nil
 	}
@@ -181,12 +185,27 @@ func (p *Provider) RevokeNestedAPIPort(
 		return err
 	}
 
-	rules := withoutNestedAPIGrant(firewall.Rules, nestedCluster)
-	if len(rules) == len(firewall.Rules) {
-		return nil
-	}
+	return p.mutateFirewallRules(
+		ctx,
+		hostCluster+FirewallSuffix,
+		func(lock *firewallRulesLock) error {
+			firewall, err := p.ownedHostFirewall(ctx, hostCluster)
+			if errors.Is(err, ErrHostFirewallNotFound) {
+				return nil
+			}
 
-	return p.setRulesIfChanged(ctx, firewall, rules)
+			if err != nil {
+				return err
+			}
+
+			rules := withoutNestedAPIGrant(firewall.Rules, nestedCluster)
+			if len(rules) == len(firewall.Rules) {
+				return nil
+			}
+
+			return p.setRulesIfChanged(ctx, lock, firewall, rules)
+		},
+	)
 }
 
 // HasNestedAPIGrant reports whether the KSail-owned firewall of hostCluster admits the API

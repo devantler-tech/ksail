@@ -172,18 +172,20 @@ func (p *Provider) ensureFirewallRules(
 	clusterName string,
 	desiredRules []hcloud.FirewallRule,
 ) (*hcloud.Firewall, error) {
-	if p.client == nil {
-		return nil, provider.ErrProviderUnavailable
-	}
+	return withFirewallRulesLock(ctx, p, clusterName+FirewallSuffix,
+		func(lock *firewallRulesLock) (*hcloud.Firewall, error) {
+			return p.ensureLockedFirewallRules(ctx, lock, clusterName, desiredRules)
+		},
+	)
+}
 
+func (p *Provider) ensureLockedFirewallRules(
+	ctx context.Context,
+	lock *firewallRulesLock,
+	clusterName string,
+	desiredRules []hcloud.FirewallRule,
+) (*hcloud.Firewall, error) {
 	firewallName := clusterName + FirewallSuffix
-
-	unlock, err := lockFirewallRules(ctx, firewallName)
-	if err != nil {
-		return nil, err
-	}
-
-	defer unlock()
 
 	firewall, _, err := p.client.Firewall.GetByName(ctx, firewallName)
 	if err != nil {
@@ -205,7 +207,7 @@ func (p *Provider) ensureFirewallRules(
 		// cut them off; their sources follow the host API rule in desiredRules.
 		desiredRules = withNestedAPIGrants(desiredRules, firewall.Rules)
 
-		err = p.setRulesIfChanged(ctx, firewall, desiredRules)
+		err = p.setRulesIfChanged(ctx, lock, firewall, desiredRules)
 		if err != nil {
 			return nil, err
 		}
@@ -215,13 +217,24 @@ func (p *Provider) ensureFirewallRules(
 		return firewall, nil
 	}
 
-	result, _, err := p.client.Firewall.Create(ctx, hcloud.FirewallCreateOpts{
+	result, response, err := p.client.Firewall.Create(ctx, hcloud.FirewallCreateOpts{
 		Name:   firewallName,
 		Labels: ResourceLabels(clusterName),
 		Rules:  desiredRules,
 	})
 	if err != nil {
+		lock.recordWriteError(response, err)
+
 		return nil, fmt.Errorf("failed to create firewall %s: %w", firewallName, err)
+	}
+
+	err = lock.waitForActions(ctx, result.Actions)
+	if err != nil {
+		return nil, fmt.Errorf(
+			"failed to apply initial firewall rules for %s: %w",
+			firewallName,
+			err,
+		)
 	}
 
 	return result.Firewall, nil
@@ -239,31 +252,25 @@ func (p *Provider) SyncFirewallRules(
 	clusterName string,
 	allowedCIDRs []string,
 ) error {
-	if p.client == nil {
-		return provider.ErrProviderUnavailable
-	}
-
 	firewallName := clusterName + FirewallSuffix
 
-	unlock, err := lockFirewallRules(ctx, firewallName)
-	if err != nil {
-		return err
-	}
+	return p.mutateFirewallRules(ctx, firewallName, func(lock *firewallRulesLock) error {
+		firewall, _, err := p.client.Firewall.GetByName(ctx, firewallName)
+		if err != nil {
+			return fmt.Errorf("failed to get firewall %s: %w", firewallName, err)
+		}
 
-	defer unlock()
+		if firewall == nil {
+			return nil // No firewall to sync
+		}
 
-	firewall, _, err := p.client.Firewall.GetByName(ctx, firewallName)
-	if err != nil {
-		return fmt.Errorf("failed to get firewall %s: %w", firewallName, err)
-	}
-
-	if firewall == nil {
-		return nil // No firewall to sync
-	}
-
-	return p.setRulesIfChanged(
-		ctx, firewall, withNestedAPIGrants(buildFirewallRules(allowedCIDRs), firewall.Rules),
-	)
+		return p.setRulesIfChanged(
+			ctx,
+			lock,
+			firewall,
+			withNestedAPIGrants(buildFirewallRules(allowedCIDRs), firewall.Rules),
+		)
+	})
 }
 
 // setRulesIfChanged replaces the firewall's rules with desiredRules unless they
@@ -271,6 +278,7 @@ func (p *Provider) SyncFirewallRules(
 // effect (or their failure is reported) before the caller relies on them.
 func (p *Provider) setRulesIfChanged(
 	ctx context.Context,
+	lock *firewallRulesLock,
 	firewall *hcloud.Firewall,
 	desiredRules []hcloud.FirewallRule,
 ) error {
@@ -278,18 +286,18 @@ func (p *Provider) setRulesIfChanged(
 		return nil
 	}
 
-	actions, _, err := p.client.Firewall.SetRules(ctx, firewall, hcloud.FirewallSetRulesOpts{
+	actions, response, err := p.client.Firewall.SetRules(ctx, firewall, hcloud.FirewallSetRulesOpts{
 		Rules: desiredRules,
 	})
 	if err != nil {
+		lock.recordWriteError(response, err)
+
 		return fmt.Errorf("failed to sync firewall rules for %s: %w", firewall.Name, err)
 	}
 
-	for _, action := range actions {
-		err = p.waitForAction(ctx, action)
-		if err != nil {
-			return fmt.Errorf("failed to apply firewall rules for %s: %w", firewall.Name, err)
-		}
+	err = lock.waitForActions(ctx, actions)
+	if err != nil {
+		return fmt.Errorf("failed to apply firewall rules for %s: %w", firewall.Name, err)
 	}
 
 	return nil

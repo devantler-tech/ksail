@@ -152,6 +152,8 @@ Without that credential or verified host ownership, KSail leaves firewall rules 
 
 KSail needs permission to list host nodes before deleting a nested cluster or releasing its existing NodePort through an exposure change. If host inspection is forbidden, KSail returns the authorization error and keeps the existing port allocated.
 
+Updating Hetzner firewall rules temporarily reserves one unattached firewall in the same project. KSail releases it once the provider confirms the update. If the operation reports that it retained the reservation, verify the recorded provider actions have finished and the owning KSail process has stopped before removing the reported reservation by ID. The reservation consumes a firewall slot while it exists. Use a KSail version with firewall coordination for every KSail client that updates the same host firewall.
+
 ## Operations
 
 ### Start / Stop

@@ -3,6 +3,7 @@ package hetzner_test
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -10,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/devantler-tech/ksail/v7/internal/testutil/firewalllocktest"
 	"github.com/devantler-tech/ksail/v7/pkg/svc/provider/hetzner"
 	"github.com/hetznercloud/hcloud-go/v2/hcloud/schema"
 	"github.com/stretchr/testify/assert"
@@ -21,15 +23,21 @@ import (
 type statefulFirewallServer struct {
 	*httptest.Server
 
-	mu    sync.Mutex
-	rules []schema.FirewallRule
+	locks        firewalllocktest.Store
+	mu           sync.Mutex
+	rules        []schema.FirewallRule
+	actionStatus string
 }
 
-func newStatefulFirewallServer(t *testing.T, readDelay time.Duration) *statefulFirewallServer {
+func newStatefulFirewallServer(
+	t *testing.T,
+	readDelay time.Duration,
+	actionStatus string,
+) *statefulFirewallServer {
 	t.Helper()
 
 	sourceIPs := []string{"203.0.113.0/24"}
-	state := &statefulFirewallServer{rules: []schema.FirewallRule{{
+	state := &statefulFirewallServer{actionStatus: actionStatus, rules: []schema.FirewallRule{{
 		Direction: "in",
 		Protocol:  "tcp",
 		Port:      new("6443"),
@@ -61,7 +69,7 @@ func newStatefulFirewallServer(t *testing.T, readDelay time.Duration) *statefulF
 		},
 	)
 
-	state.Server = httptest.NewServer(mux)
+	state.Server = httptest.NewServer(state.locks.Wrap(mux))
 	t.Cleanup(state.Close)
 
 	return state
@@ -85,7 +93,7 @@ func (s *statefulFirewallServer) grantedNestedClusters() []string {
 func TestGrantNestedAPIPortConcurrentGrantsAreAllKept(t *testing.T) {
 	t.Parallel()
 
-	srv := newStatefulFirewallServer(t, 50*time.Millisecond)
+	srv := newStatefulFirewallServer(t, 50*time.Millisecond, "success")
 
 	const grants = 4
 
@@ -109,12 +117,89 @@ func TestGrantNestedAPIPortConcurrentGrantsAreAllKept(t *testing.T) {
 		require.NoError(t, err)
 	}
 
+	assert.Zero(t, srv.locks.Active(), "finished writers release their reservations")
+
 	assert.ElementsMatch(t, []string{
 		nestedGrantPrefix + "nested-0",
 		nestedGrantPrefix + "nested-1",
 		nestedGrantPrefix + "nested-2",
 		nestedGrantPrefix + "nested-3",
 	}, srv.grantedNestedClusters(), "no grant may be lost to an overlapping rule write")
+}
+
+func TestGrantNestedAPIPortKeepsReservationWhenActionCannotBeObserved(t *testing.T) {
+	t.Parallel()
+
+	srv := newStatefulFirewallServer(t, 0, "running")
+	prov := hetzner.NewProvider(newTestHcloudClient(t, srv.URL))
+
+	_, err := prov.GrantNestedAPIPort(t.Context(), "test-cluster", "nested-a", 30000)
+
+	require.ErrorContains(t, err, "rule update outcome is unknown, firewall lock retained")
+	assert.Equal(t, 1, srv.locks.Active())
+}
+
+func TestHostSyncAndNestedGrantChangesShareFirewallReservation(t *testing.T) {
+	t.Parallel()
+
+	srv := newStatefulFirewallServer(t, 25*time.Millisecond, "success")
+	prov := hetzner.NewProvider(newTestHcloudClient(t, srv.URL))
+	_, err := prov.GrantNestedAPIPort(t.Context(), "test-cluster", "nested-a", 30000)
+	require.NoError(t, err)
+
+	nextSources := []string{"198.51.100.0/24"}
+	operations := []func(*hetzner.Provider) error{
+		func(client *hetzner.Provider) error {
+			return client.SyncFirewallRules(t.Context(), "test-cluster", nextSources)
+		},
+		func(client *hetzner.Provider) error {
+			return client.RevokeNestedAPIPort(t.Context(), "test-cluster", "nested-a")
+		},
+		func(client *hetzner.Provider) error {
+			_, grantErr := client.GrantNestedAPIPort(t.Context(), "test-cluster", "nested-b", 30001)
+			if grantErr != nil {
+				return fmt.Errorf("grant nested API: %w", grantErr)
+			}
+
+			return nil
+		},
+	}
+
+	var writers sync.WaitGroup
+
+	errs := make([]error, len(operations))
+	for index, operation := range operations {
+		client := hetzner.NewProvider(newTestHcloudClient(t, srv.URL))
+
+		writers.Go(func() {
+			errs[index] = operation(client)
+		})
+	}
+
+	writers.Wait()
+
+	for _, writeErr := range errs {
+		require.NoError(t, writeErr)
+	}
+
+	assert.Zero(t, srv.locks.Active())
+	assert.NotContains(t, srv.grantedNestedClusters(), nestedGrantPrefix+"nested-a")
+
+	srv.mu.Lock()
+	defer srv.mu.Unlock()
+
+	nestedRule := nestedGrantPrefix + "nested-b"
+	found := false
+
+	for _, rule := range srv.rules {
+		if rule.Description != nil && *rule.Description == nestedRule {
+			assert.Equal(t, nextSources, rule.SourceIPs)
+
+			found = true
+		}
+	}
+
+	assert.True(t, found, "the current nested cluster's rule must be retained")
 }
 
 // setRules replaces the served rules with the ones the request sends.
@@ -124,6 +209,8 @@ func (s *statefulFirewallServer) setRules(
 	request *http.Request,
 ) {
 	t.Helper()
+
+	assert.Equal(t, 1, s.locks.Active(), "provider reservation must cover each rule write")
 
 	var body schema.FirewallActionSetRulesRequest
 
@@ -147,6 +234,6 @@ func (s *statefulFirewallServer) setRules(
 	s.rules = rules
 	s.mu.Unlock()
 
-	action := setRulesTestAction{ID: 77, Status: "success", Progress: 100}
+	action := setRulesTestAction{ID: 77, Status: s.actionStatus, Progress: 100}
 	writeJSONResponse(t, writer, map[string]any{"actions": []setRulesTestAction{action}})
 }

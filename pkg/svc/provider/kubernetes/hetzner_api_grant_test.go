@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"testing"
 
+	"github.com/devantler-tech/ksail/v7/internal/testutil/firewalllocktest"
 	"github.com/devantler-tech/ksail/v7/pkg/apis/cluster/v1alpha1"
 	kubeprovider "github.com/devantler-tech/ksail/v7/pkg/svc/provider/kubernetes"
 	"github.com/hetznercloud/hcloud-go/v2/hcloud"
@@ -136,7 +137,8 @@ func newAPIGrantCloud(t *testing.T) *apiGrantCloud {
 			"source_ips": []string{"192.0.2.7/32"}, "description": "KSail nested API: sibling",
 		},
 	}}
-	server := httptest.NewServer(
+	locks := new(firewalllocktest.Store)
+	server := httptest.NewServer(locks.Wrap(
 		http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 			writer.Header().Set("Content-Type", "application/json")
 
@@ -166,7 +168,7 @@ func newAPIGrantCloud(t *testing.T) *apiGrantCloud {
 				http.Error(writer, "unexpected cloud request", http.StatusBadRequest)
 			}
 		}),
-	)
+	))
 	t.Cleanup(server.Close)
 
 	cloud.client = hcloud.NewClient(hcloud.WithToken("fixture"), hcloud.WithEndpoint(server.URL))

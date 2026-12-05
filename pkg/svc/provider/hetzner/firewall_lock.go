@@ -2,28 +2,239 @@ package hetzner
 
 import (
 	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"errors"
 	"fmt"
-	"sync"
+	"net/http"
+	"time"
+
+	"github.com/devantler-tech/ksail/v7/pkg/svc/provider"
+	"github.com/hetznercloud/hcloud-go/v2/hcloud"
 )
 
-// firewallRuleLocks holds one lock per firewall name. Every read, build and write of a
-// firewall's rules holds that firewall's lock, so a rule list built from an older snapshot
-// cannot replace a newer one. It is shared by every Provider in the process; separate
-// KSail processes are not serialized.
-var firewallRuleLocks sync.Map
+const (
+	firewallRulesLockOwner = "ksail.firewall-lock.owner"
+	firewallLockWait       = 30 * time.Second
+	firewallLockRetry      = time.Second
+)
 
-// lockFirewallRules locks the rules of the firewall named firewallName and returns the
-// function that unlocks them. Waiting for the lock ends with ctx, so a bounded cleanup is
-// not held past its deadline by another operation's long action wait.
-func lockFirewallRules(ctx context.Context, firewallName string) (func(), error) {
-	value, _ := firewallRuleLocks.LoadOrStore(firewallName, make(chan struct{}, 1))
+var (
+	errFirewallLockBusy      = errors.New("another operation holds the firewall lock")
+	errFirewallLockOwnership = errors.New("firewall lock is not owned by this operation")
+	errFirewallLockRetained  = errors.New("rule update outcome is unknown, firewall lock retained")
+)
 
-	lock, _ := value.(chan struct{})
+type firewallRulesLock struct {
+	provider *Provider
+	firewall *hcloud.Firewall
+	owner    string
+	retain   bool
+}
 
-	select {
-	case lock <- struct{}{}:
-		return func() { <-lock }, nil
-	case <-ctx.Done():
-		return nil, fmt.Errorf("wait for firewall %s rules lock: %w", firewallName, ctx.Err())
+// The provider enforces firewall-name uniqueness within a project. An unattached
+// firewall reserves the same name for all clients of that project. Its name is
+// independent of the client token or working directory.
+func (p *Provider) lockFirewallRules(
+	ctx context.Context,
+	firewallName string,
+) (*firewallRulesLock, error) {
+	if p.client == nil {
+		return nil, provider.ErrProviderUnavailable
 	}
+
+	ctx, cancel := context.WithTimeout(ctx, firewallLockWait)
+	defer cancel()
+
+	name := fmt.Sprintf("ksail-firewall-lock-%x", sha256.Sum256([]byte(firewallName)))
+	owner := rand.Text()
+	opts := hcloud.FirewallCreateOpts{
+		Name:   name,
+		Labels: map[string]string{firewallRulesLockOwner: owner},
+	}
+
+	for {
+		resource, err := p.reserveFirewallRules(ctx, opts, owner)
+		if err == nil {
+			return &firewallRulesLock{provider: p, firewall: resource, owner: owner}, nil
+		}
+
+		if !errors.Is(err, errFirewallLockBusy) {
+			return nil, err
+		}
+
+		select {
+		case <-ctx.Done():
+			return nil, fmt.Errorf("wait for firewall rules lock %s: %w", name, ctx.Err())
+		case <-time.After(firewallLockRetry):
+		}
+	}
+}
+
+// ErrFirewallLockBusy lets a competing operation retry within its wait deadline.
+func (p *Provider) reserveFirewallRules(
+	ctx context.Context,
+	opts hcloud.FirewallCreateOpts,
+	owner string,
+) (*hcloud.Firewall, error) {
+	result, _, err := p.client.Firewall.Create(ctx, opts)
+	if err == nil {
+		if !ownsFirewallRulesLock(result.Firewall, opts.Name, owner) {
+			return nil, fmt.Errorf("%w: %s", errFirewallLockOwnership, opts.Name)
+		}
+
+		return result.Firewall, nil
+	}
+
+	if !hcloud.IsError(err, hcloud.ErrorCodeUniquenessError) {
+		return nil, fmt.Errorf("reserve firewall rules lock %s: %w", opts.Name, err)
+	}
+
+	existing, _, err := p.client.Firewall.GetByName(ctx, opts.Name)
+	if err != nil {
+		return nil, fmt.Errorf("read firewall rules lock %s: %w", opts.Name, err)
+	}
+
+	if existing == nil {
+		return nil, errFirewallLockBusy
+	}
+
+	if !isFirewallRulesLock(existing, opts.Name) {
+		return nil, fmt.Errorf("%w: %s", errFirewallLockOwnership, opts.Name)
+	}
+
+	if ownsFirewallRulesLock(existing, opts.Name, owner) {
+		// A repeated provider request can report a conflict after its create succeeded.
+		return existing, nil
+	}
+
+	return nil, errFirewallLockBusy
+}
+
+func withFirewallRulesLock[T any](
+	ctx context.Context,
+	p *Provider,
+	name string,
+	mutate func(*firewallRulesLock) (T, error),
+) (T, error) {
+	lock, err := p.lockFirewallRules(ctx, name)
+	if err != nil {
+		var zero T
+
+		return zero, err
+	}
+
+	result, err := mutate(lock)
+
+	releaseErr := lock.release(ctx)
+	if releaseErr != nil {
+		err = errors.Join(err, releaseErr)
+	}
+
+	return result, err
+}
+
+func (p *Provider) mutateFirewallRules(
+	ctx context.Context,
+	name string,
+	mutate func(*firewallRulesLock) error,
+) error {
+	_, err := withFirewallRulesLock(ctx, p, name, func(lock *firewallRulesLock) (struct{}, error) {
+		return struct{}{}, mutate(lock)
+	})
+
+	return err
+}
+
+func isFirewallRulesLock(resource *hcloud.Firewall, name string) bool {
+	return resource != nil && resource.ID > 0 && resource.Name == name &&
+		resource.Labels[firewallRulesLockOwner] != "" &&
+		len(resource.Rules) == 0 && len(resource.AppliedTo) == 0
+}
+
+func ownsFirewallRulesLock(resource *hcloud.Firewall, name, owner string) bool {
+	return isFirewallRulesLock(resource, name) && resource.Labels[firewallRulesLockOwner] == owner
+}
+
+func (l *firewallRulesLock) release(ctx context.Context) error {
+	if l.retain {
+		return fmt.Errorf("%w: %s (ID %d)", errFirewallLockRetained, l.firewall.Name, l.firewall.ID)
+	}
+
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), firewallLockWait)
+	defer cancel()
+
+	err := l.delete(ctx)
+	if err != nil {
+		return fmt.Errorf(
+			"release firewall rules lock %s (ID %d): %w",
+			l.firewall.Name,
+			l.firewall.ID,
+			err,
+		)
+	}
+
+	return nil
+}
+
+func (l *firewallRulesLock) delete(ctx context.Context) error {
+	resource, _, err := l.provider.client.Firewall.GetByID(ctx, l.firewall.ID)
+	switch {
+	case err != nil:
+		return fmt.Errorf("read firewall rules lock by ID: %w", err)
+	case resource == nil:
+		return nil
+	case resource.ID != l.firewall.ID || !ownsFirewallRulesLock(resource, l.firewall.Name, l.owner):
+		return errFirewallLockOwnership
+	}
+
+	_, err = l.provider.client.Firewall.Delete(ctx, resource)
+	if err != nil && !hcloud.IsError(err, hcloud.ErrorCodeNotFound) {
+		return fmt.Errorf("delete firewall rules lock: %w", err)
+	}
+
+	return nil
+}
+
+// An accepted write can outlive a disconnected client. Retain the reservation
+// on an ambiguous response instead of letting another client start a write.
+func (l *firewallRulesLock) recordWriteError(response *hcloud.Response, err error) {
+	var apiErr hcloud.Error
+
+	if response != nil && response.Response != nil &&
+		response.StatusCode >= http.StatusBadRequest &&
+		response.StatusCode <= http.StatusTooManyRequests &&
+		response.StatusCode != http.StatusRequestTimeout &&
+		errors.As(err, &apiErr) {
+		return
+	}
+
+	l.retain = true
+}
+
+func (l *firewallRulesLock) waitForActions(ctx context.Context, actions []*hcloud.Action) error {
+	var failures error
+
+	for _, action := range actions {
+		if action == nil || action.ID <= 0 {
+			l.retain = true
+			failures = errors.Join(failures, errFirewallLockRetained)
+
+			continue
+		}
+
+		err := l.provider.waitForAction(ctx, action)
+		if err != nil {
+			var actionErr hcloud.ActionError
+
+			if !errors.As(err, &actionErr) || actionErr.Action() == nil ||
+				actionErr.Action().ID != action.ID || actionErr.Action().Status != hcloud.ActionStatusError {
+				l.retain = true
+			}
+
+			failures = errors.Join(failures, err)
+		}
+	}
+
+	return failures
 }
