@@ -59,10 +59,11 @@ func TestTODOScannerExcludesOnlyVendoredSources(t *testing.T) {
 		"the shared scanner gets its token from the GitHub token broker, so KSail forwards no secret",
 	)
 
-	assert.Empty(
+	assert.Equal(
 		t,
+		map[string]any{"optional-project-auth": true},
 		job.With,
-		"the consumer must use the shared filter without changing project or authentication defaults",
+		"the consumer must opt into project authentication and inherit the shared project and filter",
 	)
 	assert.Regexp(
 		t,
