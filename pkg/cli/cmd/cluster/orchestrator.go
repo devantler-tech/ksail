@@ -51,6 +51,9 @@ type updateOrchestrator struct {
 	dryRun      bool
 	// cancelled records that the user declined the update at a confirmation prompt.
 	cancelled bool
+	// cniReconciledBeforeUpgrade records that the CNI was already brought up to
+	// date ahead of an in-place distribution upgrade in this run (ksail#8281).
+	cniReconciledBeforeUpgrade bool
 }
 
 // newUpdateOrchestrator builds the orchestrator from the resolved run state.
@@ -80,6 +83,13 @@ func newUpdateOrchestrator(
 // back to cluster recreation when necessary.
 func (o *updateOrchestrator) run(outputTimer timer.Timer) error {
 	provisioner, err := createAndVerifyProvisioner(o.cmd, o.ctx, o.clusterName)
+	if err != nil {
+		return err
+	}
+
+	// An implicit EKS context must be the one eksctl wrote, or every drift probe
+	// reads nothing and update cannot inspect the cluster it would change.
+	err = resolveImplicitEKSKubeContext(o.cmd.Context(), o.ctx)
 	if err != nil {
 		return err
 	}
@@ -133,6 +143,17 @@ func (o *updateOrchestrator) runVerifiedProvisioner(
 		return o.runEKSUpdate(provisioner, outputTimer)
 	}
 
+	updater, supportsUpdate := provisioner.(clusterprovisioner.Updater)
+	if supportsUpdate {
+		// Version reconciliation can mutate snapshots, autoscaler configuration and
+		// nodes before the regular diff. Refuse an unknown baseline first, then
+		// read it again after reconciliation because versions may have changed.
+		_, _, err := updater.GetCurrentConfig(o.cmd.Context(), o.clusterName)
+		if err != nil {
+			return fmt.Errorf("could not retrieve current cluster configuration: %w", err)
+		}
+	}
+
 	// Reconcile cluster versions declaratively on every update: each dimension
 	// follows the latest supported version when unset, or the pinned value when set
 	// (spec.cluster.kubernetesVersion / spec.cluster.talos.version, overridable via
@@ -148,7 +169,6 @@ func (o *updateOrchestrator) runVerifiedProvisioner(
 	}
 
 	// Check if provisioner supports updates
-	updater, supportsUpdate := provisioner.(clusterprovisioner.Updater)
 	if !supportsUpdate {
 		return o.runWithoutUpdater()
 	}
@@ -431,6 +451,13 @@ func (o *updateOrchestrator) executeVersionUpgrade(params versionUpgradeParams) 
 		return o.reportVersionUpgradeDryRun(params.upgradeType, path)
 	}
 
+	if params.upgradeType == distributionLabel {
+		err = o.reconcileCNIBeforeDistributionUpgrade(params.upgrader)
+		if err != nil {
+			return false, err
+		}
+	}
+
 	return o.applyVersionUpgradePath(params, path)
 }
 
@@ -668,6 +695,13 @@ func (o *updateOrchestrator) executePinnedUpgrade(
 	)
 	if err != nil || !proceed {
 		return false, err
+	}
+
+	if dimension == distributionLabel {
+		err = o.reconcileCNIBeforeDistributionUpgrade(upgrader)
+		if err != nil {
+			return false, err
+		}
 	}
 
 	upgradeErr := applyFn(o.cmd.Context(), o.clusterName, currentVersion, pinnedVersion)
@@ -983,6 +1017,42 @@ func resolveKubeContext(ctx *localregistry.Context) string {
 	}
 
 	return kubeContextFor(ctx.ClusterCfg, resolveClusterNameFromContext(ctx))
+}
+
+// resolveImplicitEKSKubeContext pins spec.cluster.connection.context for an
+// existing EKS cluster whose configuration leaves it empty (the `project init`
+// default). The distribution-derived fallback, "<name>.eksctl.io", never exists:
+// eksctl writes "<identity>@<name>.<region>.eksctl.io". So diff and update select
+// the context exactly as create does — the identity-qualified context whose
+// cluster entry reaches the owned cluster's verified API endpoint — instead of
+// probing a context that cannot resolve (ksail#7837). A pinned context and every
+// other distribution are left untouched.
+func resolveImplicitEKSKubeContext(ctx context.Context, clusterCtx *localregistry.Context) error {
+	clusterCfg := clusterCtx.ClusterCfg
+	if clusterCfg.Spec.Cluster.Distribution != v1alpha1.DistributionEKS ||
+		strings.TrimSpace(clusterCfg.Spec.Cluster.Connection.Context) != "" {
+		return nil
+	}
+
+	// Honour the region environment variable over eks.yaml, as create does, so both the
+	// endpoint read and the context match target the region the cluster runs in.
+	if clusterCtx.EKSConfig != nil {
+		clusterCtx.EKSConfig.Region = lifecycle.ResolveAWSRegion(
+			clusterCfg.Spec.Provider.AWS,
+			&clusterprovisioner.DistributionConfig{EKS: clusterCtx.EKSConfig},
+		)
+	}
+
+	// The endpoint read needs a frozen credential snapshot. A caller that already
+	// holds the verified endpoint needs no AWS call at all.
+	if strings.TrimSpace(clusterCtx.EKSEndpoint) == "" {
+		err := freezeEKSCreateCredentials(ctx, clusterCtx)
+		if err != nil {
+			return fmt.Errorf("resolve EKS kubeconfig context: %w", err)
+		}
+	}
+
+	return resolveEKSPostCreateContext(ctx, clusterCtx)
 }
 
 // kubeContextFor resolves the kubeconfig context for a cluster from its pinned

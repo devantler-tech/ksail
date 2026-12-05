@@ -8,6 +8,10 @@ inputs:
   label-selector:
     description: Label selector for resources to delete
     required: true
+  cleanup-csi-storage:
+    description: Reclaim the workflow run's disposable CSI volume after cluster cleanup
+    required: false
+    default: "false"
 
 runs:
   using: composite
@@ -21,4 +25,13 @@ runs:
       shell: bash
       env:
         LABEL_SELECTOR: ${{ inputs.label-selector }}
-      run: bash "$GITHUB_ACTION_PATH/cleanup-hetzner.sh"
+        CLEANUP_CSI_STORAGE: ${{ inputs.cleanup-csi-storage }}
+      run: |
+        set -euo pipefail
+        result=0
+        bash "$GITHUB_ACTION_PATH/cleanup-hetzner.sh" || result=$?
+        if [[ "$CLEANUP_CSI_STORAGE" == true ]]; then
+          # A failed resource deletion must not prevent the owned CSI volume readback.
+          bash "$GITHUB_ACTION_PATH/../ksail-system-test/verify-hetzner-csi-storage.sh" cleanup || result=1
+        fi
+        exit "$result"

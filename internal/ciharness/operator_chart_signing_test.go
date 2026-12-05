@@ -70,6 +70,9 @@ type operatorChartPublisherCase struct {
 	name, ref, receipt, reason                  string
 	packageExit, pushExit, signExit, verifyExit int
 	wantCalls                                   int
+	// tagFailures is how many pushes the registry answers with pushError before one succeeds.
+	tagFailures int
+	pushError   string
 }
 
 func operatorChartPublisherCases() []operatorChartPublisherCase {
@@ -148,6 +151,10 @@ case "$1" in
     if [ "$CHART_TEST_PACKAGE_EXIT" -ne 0 ]; then echo 'package failed' >&2; fi
     exit "$CHART_TEST_PACKAGE_EXIT" ;;
   push)
+    if [ "$(grep -c "^helm push" "$CHART_TEST_RECORD")" -le "$CHART_TEST_TAG_FAILURES" ]; then
+      printf '%s\n' "$CHART_TEST_PUSH_ERROR" >&2
+      exit 1
+    fi
     printf '%s' "$CHART_TEST_RECEIPT"
     if [ "$CHART_TEST_PUSH_EXIT" -ne 0 ]; then echo 'push failed' >&2; fi
     exit "$CHART_TEST_PUSH_EXIT" ;;
@@ -166,6 +173,9 @@ case "$1" in
   *) exit 99 ;;
 esac
 `)
+	writeExecutableStub(t, filepath.Join(directory, "sleep"), `#!/bin/sh
+printf 'sleep %s\n' "$*" >>"$CHART_TEST_RECORD"
+`)
 	command := exec.CommandContext(t.Context(), "bash", ".github/scripts/publish-operator-chart.sh")
 	command.Dir = filepath.Clean(filepath.Join(filepath.Dir(script), "../.."))
 
@@ -174,6 +184,8 @@ esac
 		"GITHUB_REF="+testCase.ref,
 		"CHART_TEST_RECORD="+record,
 		"CHART_TEST_RECEIPT="+testCase.receipt,
+		"CHART_TEST_PUSH_ERROR="+testCase.pushError,
+		fmt.Sprintf("CHART_TEST_TAG_FAILURES=%d", testCase.tagFailures),
 		fmt.Sprintf("CHART_TEST_PACKAGE_EXIT=%d", testCase.packageExit),
 		fmt.Sprintf("CHART_TEST_PUSH_EXIT=%d", testCase.pushExit),
 		fmt.Sprintf("CHART_TEST_SIGN_EXIT=%d", testCase.signExit),
@@ -252,6 +264,69 @@ func TestOperatorChartPublisherFailsClosed(t *testing.T) {
 			}
 
 			assertOperatorChartPublisherCalls(t, script, record, testCase)
+		})
+	}
+}
+
+func TestOperatorChartPublisherRetriesOnlyTheTagAnswer(t *testing.T) {
+	t.Parallel()
+
+	script, err := filepath.Abs("../../.github/scripts/publish-operator-chart.sh")
+	require.NoError(t, err)
+
+	digest := "sha256:" + strings.Repeat("a", 64)
+	tagError := `Error: failed to perform "Tag" on destination: ` + digest + ": not found"
+	receipt := "Pushed: " + operatorChartRepository + ":7.202.4\nDigest: " + digest + "\n"
+
+	for _, testCase := range []struct {
+		name, pushError string
+		tagFailures     int
+		wantErr         bool
+		wantCalls       []string
+	}{
+		{"published first time", tagError, 0, false, []string{"push", "sign", "verify"}},
+		{
+			"shown on the second push", tagError, 1, false,
+			[]string{"push", "10", "push", "sign", "verify"},
+		},
+		{
+			"shown on the last push", tagError, 2, false,
+			[]string{"push", "10", "push", "20", "push", "sign", "verify"},
+		},
+		{"never shown", tagError, 3, true, []string{"push", "10", "push", "20", "push"}},
+		{"denied", "Error: denied: not found", 3, true, []string{"push"}},
+		{
+			"tag answer with another cause", strings.TrimSuffix(tagError, "not found") + "denied",
+			3, true,
+			[]string{"push"},
+		},
+		{"tag answer inside another line", "warning " + tagError, 3, true, []string{"push"}},
+	} {
+		t.Run(testCase.name, func(t *testing.T) {
+			t.Parallel()
+
+			command, record := operatorChartPublisherCommand(t, script, operatorChartPublisherCase{
+				ref: "refs/tags/v7.202.4", receipt: receipt,
+				tagFailures: testCase.tagFailures, pushError: testCase.pushError,
+			})
+
+			output, runErr := command.CombinedOutput()
+			if testCase.wantErr {
+				require.Errorf(t, runErr, "failed push accepted: %s", output)
+				assert.Contains(t, string(output), testCase.pushError)
+			} else {
+				require.NoErrorf(t, runErr, "recovered push rejected: %s", output)
+			}
+
+			recorded, readErr := os.ReadFile(record) //nolint:gosec // Test-owned recording file.
+			require.NoError(t, readErr)
+
+			calls := []string{}
+			for line := range strings.Lines(string(recorded)) {
+				calls = append(calls, strings.Fields(line)[1])
+			}
+
+			assert.Equal(t, append([]string{"package"}, testCase.wantCalls...), calls)
 		})
 	}
 }

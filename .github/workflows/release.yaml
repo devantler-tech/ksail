@@ -23,6 +23,12 @@ permissions:
 jobs:
   release:
     name: 🎉 Create Release
-    uses: devantler-tech/.github/.github/workflows/create-release.yaml@1a0eb6f18b88a7816b91cbf692b8ad8ea9a08123 # v20.1.17
-    secrets:
-      APP_PRIVATE_KEY: ${{ secrets.APP_PRIVATE_KEY }}
+    # id-token: write lets the shared release workflow prove its identity to the
+    # GitHub token broker (devantler-tech/monorepo ADR 0020) instead of minting
+    # from the App key. Granting it is harmless until the workflow asks for it,
+    # and it must be here first: a reusable job that asks for more than its
+    # caller grants fails at startup.
+    permissions:
+      contents: read
+      id-token: write
+    uses: devantler-tech/.github/.github/workflows/create-release.yaml@5be4605057ef23abf1fb3dd13cfbec911e32871d # v24.0.4

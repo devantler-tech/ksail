@@ -128,11 +128,21 @@ func (r *HelmChartResolver) Render(
 		return "", err
 	}
 
+	postRenderKey, err := configurePostRenderers(spec, helmRelease)
+	if err != nil {
+		return "", fmt.Errorf(
+			"configure HelmRelease %s/%s post-renderers: %w",
+			helmRelease.Namespace,
+			helmRelease.Name,
+			err,
+		)
+	}
+
 	helmRenderMu.Lock()
 	defer helmRenderMu.Unlock()
 
 	if r.cache != nil {
-		if manifest, ok := r.cache.get(spec); ok {
+		if manifest, ok := r.cache.get(spec, postRenderKey); ok {
 			return manifest, nil
 		}
 	}
@@ -146,7 +156,7 @@ func (r *HelmChartResolver) Render(
 	}
 
 	if r.cache != nil {
-		r.cache.put(spec, manifest)
+		r.cache.put(spec, postRenderKey, manifest)
 	}
 
 	return manifest, nil
@@ -216,7 +226,13 @@ func applySourceRef(
 	sources SourceIndex,
 ) error {
 	chart := helmRelease.Spec.Chart.Spec
+
 	ref := chart.SourceRef
+	if ref == nil {
+		// The resolver renders only charts reached through a sourceRef; a
+		// chart template without one (an inline OCI repository) is unsupported.
+		return fmt.Errorf("%w: chart template has no sourceRef", ErrUnsupportedSourceKind)
+	}
 
 	switch ref.Kind {
 	case sourcev1.HelmRepositoryKind:
