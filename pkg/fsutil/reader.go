@@ -105,6 +105,8 @@ func ForEachYAMLFile(dir string, callback func(path string, content []byte) erro
 // paths that are about to be created or have not yet been written.
 // It returns an error if the path cannot be made absolute or if symlinks in the
 // parent directory cannot be resolved (e.g., due to a missing parent or permissions).
+// A final component that is a symlink to a missing target resolves to the canonical
+// form of that target, where a write through the symlink would land.
 func EvalCanonicalPath(p string) (string, error) {
 	canonical, err := pathutil.EvalCanonicalPath(p)
 	if err != nil {
