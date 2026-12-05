@@ -52,24 +52,25 @@ func schemaNeededDuringRender(meta metav1.TypeMeta) bool {
 }
 
 // finishRenderedValidationSubstitutions types deferred source documents after
-// CRD discovery without rebuilding or re-rendering. Helm-generated documents
-// never receive Flux substitution: Flux substitutes the HelmRelease, not its
-// later children. Explicit refresh still requires schemas for every final object.
+// CRD discovery without rebuilding or re-rendering, and then sets binding's
+// commonMetadata on those same documents. Helm-generated documents receive
+// neither: Flux substitutes and labels the HelmRelease, not its later children.
+// Explicit refresh still requires schemas for every final object.
 func finishRenderedValidationSubstitutions(
 	ctx context.Context,
 	result render.Result,
 	opts *kubeconform.ValidationOptions,
+	binding *fluxBinding,
 ) ([]byte, error) {
 	result.Documents = slices.Clone(result.Documents)
 	for index, document := range result.Documents {
-		if document.Provenance.Origin != render.OriginStream ||
-			!bytes.Contains(document.Bytes, []byte("${")) {
+		if document.Provenance.Origin != render.OriginStream {
 			continue
 		}
 
-		expanded, err := expandValidationSubstitutions(ctx, document.Bytes, opts)
+		expanded, err := finishStreamDocument(ctx, document.Bytes, opts, binding)
 		if err != nil {
-			return nil, fmt.Errorf("prepare deferred source schemas: %w", err)
+			return nil, err
 		}
 
 		result.Documents[index].Bytes = expanded
@@ -84,4 +85,30 @@ func finishRenderedValidationSubstitutions(
 	}
 
 	return data, nil
+}
+
+// finishStreamDocument substitutes one document the Kustomization applies itself
+// and then sets binding's commonMetadata on it.
+func finishStreamDocument(
+	ctx context.Context,
+	data []byte,
+	opts *kubeconform.ValidationOptions,
+	binding *fluxBinding,
+) ([]byte, error) {
+	if bytes.Contains(data, []byte("${")) {
+		expanded, err := expandValidationSubstitutions(ctx, data, opts)
+		if err != nil {
+			return nil, fmt.Errorf("prepare deferred source schemas: %w", err)
+		}
+
+		data = expanded
+	}
+
+	if binding == nil {
+		return data, nil
+	}
+
+	out, err := withCommonMetadata(data, binding.object)
+
+	return out, binding.wrap(err)
 }

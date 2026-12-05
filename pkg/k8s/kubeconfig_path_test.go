@@ -47,10 +47,24 @@ func TestResolveKubeconfigPath_DefaultsWhenEnvEmpty(t *testing.T) {
 	assert.Equal(t, k8s.DefaultKubeconfigPath(), resolved)
 }
 
-// TestResolveKubeconfigPath_LeadingSeparatorFallsBack verifies a leading
-// path-list separator (empty first entry) falls back to the default.
-func TestResolveKubeconfigPath_LeadingSeparatorFallsBack(t *testing.T) {
-	t.Setenv("KUBECONFIG", string(os.PathListSeparator)+filepath.Join(t.TempDir(), "second"))
+// TestResolveKubeconfigPath_LeadingSeparatorSkipsEmptyEntry verifies a leading
+// path-list separator (empty first entry) is skipped, as client-go skips it, so
+// the first file KUBECONFIG names is used rather than the default.
+func TestResolveKubeconfigPath_LeadingSeparatorSkipsEmptyEntry(t *testing.T) {
+	second := filepath.Join(t.TempDir(), "second")
+	t.Setenv("KUBECONFIG", string(os.PathListSeparator)+second)
+
+	resolved, err := k8s.ResolveKubeconfigPath("")
+
+	require.NoError(t, err)
+	assert.Equal(t, second, resolved)
+}
+
+// TestResolveKubeconfigPath_OnlySeparatorsFallsBack verifies a KUBECONFIG that
+// names no path (only separators) falls back to the default.
+func TestResolveKubeconfigPath_OnlySeparatorsFallsBack(t *testing.T) {
+	sep := string(os.PathListSeparator)
+	t.Setenv("KUBECONFIG", sep+sep)
 
 	resolved, err := k8s.ResolveKubeconfigPath("")
 

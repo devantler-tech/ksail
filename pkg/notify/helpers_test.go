@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/devantler-tech/ksail/v7/pkg/notify"
 	"github.com/stretchr/testify/assert"
@@ -279,6 +280,45 @@ func TestFitName_WithTimer(t *testing.T) {
 	// With timer, the suffix is longer so name should be truncated more aggressively
 	assert.Less(t, len(got), len(longName))
 	assert.Contains(t, got, "…")
+}
+
+func TestFitName_CompletedLineWithDurationFitsTerminal(t *testing.T) {
+	t.Parallel()
+
+	const (
+		termWidth = 60
+		// Unrounded, as a real task records it; prints as "1m23.456789012s".
+		duration = time.Minute + 23*time.Second + 456789012*time.Nanosecond
+	)
+
+	var buf bytes.Buffer
+
+	clock := newFakeClock(time.Unix(0, 0))
+	pg := notify.NewProgressGroup("Test", "►", &buf,
+		notify.WithLabels(notify.ReconcilingLabels()),
+		notify.WithTimer(&fixedTimer{}),
+		notify.WithClock(clock),
+	)
+	pgTest := notify.NewProgressGroupForTest(pg)
+	pgTest.SetTermWidthForTest(termWidth)
+
+	name := strings.Repeat("a", 80)
+	err := pgTest.RunTaskForTest(context.Background(), notify.ProgressTask{
+		Name: name,
+		Fn: func(context.Context) error {
+			clock.Advance(duration)
+
+			return nil
+		},
+	})
+	require.NoError(t, err)
+
+	line := pgTest.FormatTaskLine(name, notify.TaskCompleteForTest)
+
+	assert.Contains(t, line, "…")
+	assert.Contains(t, line, "[1m23.456789012s]")
+	assert.LessOrEqual(t, utf8.RuneCountInString(line), termWidth,
+		"completed line %q must not wrap the terminal", line)
 }
 
 // =============================================================================

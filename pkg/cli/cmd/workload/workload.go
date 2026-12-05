@@ -96,6 +96,7 @@ func addWorkloadSubcommands(cmd *cobra.Command) {
 	addGroupedCommand(cmd, NewInstallCmd(), groupGitOps)
 	addGroupedCommand(cmd, NewValidateCmd(), groupGitOps)
 	addGroupedCommand(cmd, NewScanCmd(), groupGitOps)
+	addGroupedCommand(cmd, newWorkloadDiffCmd(), groupGitOps)
 
 	addGroupedCommand(cmd, NewWatchCmd(), groupDevLoop)
 	addGroupedCommand(cmd, NewDebugCmd(), groupDevLoop)

@@ -191,6 +191,19 @@ type Provisioner struct {
 	// waitForServingCertificate; tests override it via export_test.go to avoid real
 	// network I/O.
 	apiServerServingCheck func(ctx context.Context, ip, serverName string, caPEM []byte) error
+	// apiServerStateReader reports what a control-plane node renders and runs as its
+	// kube-apiserver (#8633). Defaults to fetchAPIServerState; tests override it.
+	apiServerStateReader func(ctx context.Context, nodeIP string) (apiServerState, error)
+	// apiServerProbe returns a check whether one node's kube-apiserver is ready.
+	// Defaults to newAPIServerProbe; tests override it.
+	apiServerProbe func(
+		ctx context.Context, nodeIP string,
+	) (func(ctx context.Context, serverName string) error, error)
+	// reachesAPIServers records that some control plane answered this machine, so one
+	// that does not is down rather than out of reach.
+	reachesAPIServers bool
+	// apiServerRoll is the timing of the wait between control planes.
+	apiServerRoll apiServerRoll
 	// nodeConfigFetcher returns the running Talos machine config for a node by IP.
 	// Defaults to fetchNodeConfig; tests override it via export_test.go to inject a
 	// known running config without real Talos API connectivity (used by the per-node
@@ -296,6 +309,9 @@ func NewProvisioner(
 	}
 
 	prov.nodeConfigFetcher = prov.fetchNodeConfig
+	prov.apiServerStateReader = prov.fetchAPIServerState
+	prov.apiServerProbe = prov.newAPIServerProbe
+	prov.apiServerRoll = defaultAPIServerRoll()
 	prov.schematicRegistrar = registerWithImageFactory
 
 	return prov
