@@ -94,6 +94,7 @@ func TestHetznerNodePortFailedCreateRevokesWithCancelledContext(t *testing.T) {
 
 	cloud := newAPIGrantCloud(t)
 	prov := newAPIGrantProvider(t, cloud, "hcloud://42")
+
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 

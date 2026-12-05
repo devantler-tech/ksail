@@ -109,12 +109,7 @@ func (p *Provider) grantNestedAPI(
 				return errNestedAPILifecycleScope
 			}
 
-			err := cloud.RevokeNestedAPIPort(ctx, host, namespace)
-			if err != nil {
-				return fmt.Errorf("revoke nested API access: %w", err)
-			}
-
-			return nil
+			return revokeNestedAPIPort(ctx, cloud, host, namespace)
 		}
 	}
 
@@ -159,7 +154,15 @@ func (p *Provider) revokeNestedAPIGrant(ctx context.Context, namespace string) e
 		return errNestedAPILifecycleScope
 	}
 
-	err = hetzner.NewProvider(p.hetznerClient).RevokeNestedAPIPort(ctx, host, namespace)
+	return revokeNestedAPIPort(ctx, hetzner.NewProvider(p.hetznerClient), host, namespace)
+}
+
+func revokeNestedAPIPort(
+	ctx context.Context,
+	cloud *hetzner.Provider,
+	host, namespace string,
+) error {
+	err := cloud.RevokeNestedAPIPort(ctx, host, namespace)
 	if err != nil {
 		return fmt.Errorf("revoke nested API access: %w", err)
 	}

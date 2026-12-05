@@ -179,33 +179,26 @@ func NewK3kProvisioner(cfg K3kProvisionerConfig) (*K3kProvisioner, error) {
 
 // Create provisions a K3s cluster using the k3k operator on the host Kubernetes cluster.
 func (p *K3kProvisioner) Create(ctx context.Context, name string) error {
-	clusterName := p.effectiveClusterName(name)
+	return p.withNestedLifecycle(
+		ctx, name, "create", func(ctx context.Context, clusterName, namespace string) error {
+			// Keep the implicit host context selected after merging the nested kubeconfig.
+			restoreContext, err := k8s.PreserveCurrentContextUnlessExplicit(
+				p.kubeconfigPath, p.hostContext,
+			)
+			if err != nil {
+				return fmt.Errorf("preserve host kubeconfig context: %w", err)
+			}
 
-	namespace := k3kNamespacePrefix + clusterName
+			defer restoreContext()
 
-	err := p.k8sProvider.WithNestedAPILifecycle(ctx, namespace, func(ctx context.Context) error {
-		return p.createNestedCluster(ctx, clusterName, namespace)
-	})
-	if err != nil {
-		return fmt.Errorf("create k3k cluster: %w", err)
-	}
-
-	return nil
+			return p.createNestedCluster(ctx, clusterName, namespace)
+		},
+	)
 }
 
 // Delete removes the k3k cluster by deleting the Cluster CR and namespace.
 func (p *K3kProvisioner) Delete(ctx context.Context, name string) error {
-	clusterName := p.effectiveClusterName(name)
-	namespace := k3kNamespacePrefix + clusterName
-
-	err := p.k8sProvider.WithNestedAPILifecycle(ctx, namespace, func(ctx context.Context) error {
-		return p.deleteNestedCluster(ctx, clusterName, namespace)
-	})
-	if err != nil {
-		return fmt.Errorf("delete k3k cluster: %w", err)
-	}
-
-	return nil
+	return p.withNestedLifecycle(ctx, name, "delete", p.deleteNestedCluster)
 }
 
 // Exists checks whether the k3k cluster namespace exists.
@@ -289,6 +282,24 @@ func (p *K3kProvisioner) Kubeconfig(ctx context.Context, name string) ([]byte, e
 	}
 
 	return out, nil
+}
+
+func (p *K3kProvisioner) withNestedLifecycle(
+	ctx context.Context,
+	name, action string,
+	run func(context.Context, string, string) error,
+) error {
+	clusterName := p.effectiveClusterName(name)
+	namespace := k3kNamespacePrefix + clusterName
+
+	err := p.k8sProvider.WithNestedAPILifecycle(ctx, namespace, func(ctx context.Context) error {
+		return run(ctx, clusterName, namespace)
+	})
+	if err != nil {
+		return fmt.Errorf("%s k3k cluster: %w", action, err)
+	}
+
+	return nil
 }
 
 func (p *K3kProvisioner) effectiveClusterName(name string) string {
@@ -1130,16 +1141,6 @@ func rewriteK3kKubeconfig(kubeconfig, serverURL, clusterName string) string {
 func (p *K3kProvisioner) createNestedCluster(
 	ctx context.Context, clusterName, namespace string,
 ) error {
-	// Preserve the host kubeconfig's current-context (which MergeKubeconfig would otherwise
-	// overwrite with the nested cluster) when the host is resolved from current-context. With an
-	// explicit host context configured, leave the user pointed at the new nested cluster.
-	restoreContext, err := k8s.PreserveCurrentContextUnlessExplicit(p.kubeconfigPath, p.hostContext)
-	if err != nil {
-		return fmt.Errorf("preserve host kubeconfig context: %w", err)
-	}
-
-	defer restoreContext()
-
 	exposure, err := p.setupCluster(ctx, clusterName, namespace)
 	if err != nil {
 		return fmt.Errorf("create nested cluster: %w", exposure.CleanupOnFailure(ctx, err))
