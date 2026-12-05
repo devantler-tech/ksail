@@ -984,7 +984,18 @@ func (p *kubernetesCleanupProvisioner) verifyAndDeleteNamespace(
 	provider *kubernetesprovider.Provider,
 	namespaceName string,
 ) error {
-	err := provider.WithNestedAPILifecycle(ctx, namespaceName, func(ctx context.Context) error {
+	owned, identity, err := p.namespaceOwnership(ctx, namespaceName)
+	if err != nil {
+		return err
+	}
+
+	if !owned && identity != nil {
+		return nil
+	}
+
+	// A namespace can change while the provider determines whether to acquire
+	// a lease. Recheck ownership inside the scope before revoking or deleting.
+	err = provider.WithNestedAPILifecycle(ctx, namespaceName, func(ctx context.Context) error {
 		return p.deleteOwnedNamespace(ctx, provider, namespaceName)
 	})
 	if err != nil {
