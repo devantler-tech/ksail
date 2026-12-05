@@ -200,3 +200,114 @@ func TestConfigs_WithProviderNetworksKeepsHetznerAddressFamilies(t *testing.T) {
 		}
 	}
 }
+
+func flannelPatch(contract *talosconfig.VersionContract, arg string) talos.Patch {
+	content := "cluster:\n  network:\n    cni:\n      name: flannel\n      flannel:\n" +
+		"        extraArgs: ['" + arg + "']\n"
+	if contract.MultidocKubernetesConfigSupported() {
+		content = "apiVersion: v1alpha1\nkind: KubeFlannelCNIConfig\nextraArgs: ['" + arg + "']\n"
+	}
+
+	return talos.Patch{
+		Path: "flannel", Scope: talos.PatchScopeControlPlane, Content: []byte(content),
+	}
+}
+
+// Flannel takes the default route's interface, which on Hetzner is the public
+// one, where the firewalls drop its tunnel (ksail#8554).
+func TestConfigs_WithProviderNetworksSelectsHetznerFlannelInterface(t *testing.T) {
+	t.Parallel()
+
+	for _, contract := range providerNetworkContracts() {
+		for configured, want := range map[string]string{
+			"":              "--iface-can-reach=10.0.0.1",
+			"172.20.9.0/16": "--iface-can-reach=172.20.0.1",
+		} {
+			t.Run(contract.String()+"/"+want, func(t *testing.T) {
+				t.Parallel()
+
+				cluster := providerCluster(v1alpha1.ProviderHetzner, configured)
+				original := providerNetworkConfigs(t, contract)
+				updated, err := original.WithProviderNetworks(cluster)
+				require.NoError(t, err)
+
+				flannel := updated.ControlPlane().K8sFlannelCNIConfig()
+				assert.Equal(t, []string{want}, flannel.ExtraArgs())
+
+				before := original.ControlPlane().K8sFlannelCNIConfig()
+				assert.Equal(t, before.BackendType(), flannel.BackendType())
+				assert.Equal(t, before.BackendPort(), flannel.BackendPort())
+
+				again, err := updated.WithProviderNetworks(cluster)
+				require.NoError(t, err)
+				assert.Same(t, updated, again)
+			})
+		}
+	}
+}
+
+func TestConfigs_WithProviderNetworksKeepsPatchedFlannelInterface(t *testing.T) {
+	t.Parallel()
+
+	tests := map[string][]string{
+		"--iface=eth9":          {"--iface=eth9"},
+		"-public-ip=10.0.1.9":   {"-public-ip=10.0.1.9"},
+		"--public-ipv6=fd00::9": {"--public-ipv6=fd00::9", "--iface-can-reach=10.0.0.1"},
+	}
+
+	for _, contract := range providerNetworkContracts() {
+		for arg, want := range tests {
+			t.Run(contract.String()+"/"+arg, func(t *testing.T) {
+				t.Parallel()
+
+				updated, err := providerNetworkConfigs(t, contract, flannelPatch(contract, arg)).
+					WithProviderNetworks(providerCluster(v1alpha1.ProviderHetzner, ""))
+				require.NoError(t, err)
+				assert.Equal(t, want, updated.ControlPlane().K8sFlannelCNIConfig().ExtraArgs())
+			})
+		}
+	}
+}
+
+func TestConfigs_WithProviderNetworksKeepsDisabledFlannel(t *testing.T) {
+	t.Parallel()
+
+	for _, contract := range providerNetworkContracts() {
+		t.Run(contract.String(), func(t *testing.T) {
+			t.Parallel()
+
+			updated, err := providerNetworkConfigs(t, contract, talos.Patch{
+				Path:    "cni",
+				Scope:   talos.PatchScopeCluster,
+				Content: []byte("cluster:\n  network:\n    cni:\n      name: none\n"),
+			}).WithProviderNetworks(providerCluster(v1alpha1.ProviderHetzner, ""))
+			require.NoError(t, err)
+			assert.Nil(t, updated.ControlPlane().K8sFlannelCNIConfig())
+		})
+	}
+}
+
+// Flannel needs an IPv6 address on its interface for an IPv6 pod network, and
+// the private network has none.
+func TestConfigs_WithProviderNetworksKeepsFlannelDefaultForIPv6Pods(t *testing.T) {
+	t.Parallel()
+
+	for _, contract := range providerNetworkContracts() {
+		t.Run(contract.String(), func(t *testing.T) {
+			t.Parallel()
+
+			const pods = "podSubnets: [10.244.0.0/16, 'fd00:244::/56']\n"
+
+			content := "cluster:\n  network:\n    " + pods
+			if contract.MultidocKubernetesConfigSupported() {
+				content = "apiVersion: v1alpha1\nkind: KubeNetworkConfig\n" + pods
+			}
+
+			updated, err := providerNetworkConfigs(t, contract, talos.Patch{
+				Path: "pods", Scope: talos.PatchScopeCluster, Content: []byte(content),
+			}).WithProviderNetworks(providerCluster(v1alpha1.ProviderHetzner, ""))
+			require.NoError(t, err)
+			assert.Empty(t, updated.ControlPlane().K8sFlannelCNIConfig().ExtraArgs())
+		})
+	}
+}

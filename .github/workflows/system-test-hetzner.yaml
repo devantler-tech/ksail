@@ -44,6 +44,10 @@ on:
         type: choice
         options: [Default, Enabled, Disabled]
         default: Default
+      verify_csi_storage:
+        description: Verify both CSI controllers and a disposable claim on four initialized Talos control planes.
+        type: boolean
+        default: false
       load_balancer:
         description: "LoadBalancer support"
         required: false
@@ -415,17 +419,35 @@ jobs:
           LOAD_BALANCER_TOGGLE: ${{ inputs.load_balancer_toggle }}
           INVENTORY_TRIAL: ${{ inputs.autoscaler_inventory_trial }}
           SCHEMATIC_TRIAL: ${{ inputs.test_schematic_rollout }}
+          CSI_STORAGE_TRIAL: ${{ inputs.verify_csi_storage }}
         run: |
           set -euo pipefail
           if [[ "$DISTRIBUTION" != Talos || "$INIT" != true || ! "${CONTROL_PLANES:-1}" =~ ^[0-9]+$ ]] || (( CONTROL_PLANES < 4 )); then
             echo 'ERROR: the scale-down trial requires initialized Talos and at least four control planes, so three remain' >&2
             exit 1
           fi
-          if [[ -n "$ROLLING_RESIZE" || "$FLOATING_IP_TOGGLE" != false || "$LOAD_BALANCER_TOGGLE" != false || "$INVENTORY_TRIAL" != false || "$SCHEMATIC_TRIAL" != false ]]; then
-            echo 'ERROR: the scale-down trial runs alone, without a resize, floating IP toggle, load-balancer toggle, inventory or schematic trial' >&2
+          if [[ -n "$ROLLING_RESIZE" || "$FLOATING_IP_TOGGLE" != false || "$LOAD_BALANCER_TOGGLE" != false ||
+                "$INVENTORY_TRIAL" != false || "$SCHEMATIC_TRIAL" != false || "$CSI_STORAGE_TRIAL" != false ]]; then
+            echo 'ERROR: the scale-down trial runs alone, without a resize, floating IP toggle, load-balancer toggle, inventory, schematic or CSI storage trial' >&2
             exit 1
           fi
           echo "PASS: scale-down trial removes one of ${CONTROL_PLANES} control planes"
+
+      - name: ✅ Validate Hetzner CSI storage trial selection
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.verify_csi_storage }}
+        shell: bash
+        env:
+          DISTRIBUTION: ${{ matrix.distribution }}
+          INIT: ${{ matrix.init }}
+          CONTROL_PLANES: ${{ inputs.control_planes }}
+          CSI: ${{ inputs.csi }}
+          CREATE_RELEASE: ${{ inputs.create_with_release }}
+        run: |
+          set -euo pipefail
+          if [[ "$DISTRIBUTION" != Talos || "$INIT" != true || "$CONTROL_PLANES" != 4 || "$CSI" == Disabled || -n "$CREATE_RELEASE" ]]; then
+            echo '::error::The CSI storage trial requires four initialized Talos control planes, CSI enabled and the candidate build.' >&2
+            exit 1
+          fi
 
       - name: 🔧 Build args string
         id: args
@@ -594,6 +616,7 @@ jobs:
         uses: $/.github/actions/ksail-system-test
         env:
           HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN }}
+          HETZNER_CSI_STORAGE_TEST: ${{ inputs.verify_csi_storage && 'true' || 'false' }}
         with:
           test-autoscaler-inventory: ${{ inputs.autoscaler_inventory_trial && 'true' || 'false' }}
           inventory-trial-server-type: ${{ inputs.inventory_trial_server_type || 'cx23' }}
@@ -685,5 +708,6 @@ jobs:
         uses: $/.github/actions/cleanup-hetzner
         with:
           label-selector: "ksail.cluster.name=st-hetzner-dispatch-${{ github.run_id }}"
+          cleanup-csi-storage: ${{ inputs.verify_csi_storage && 'true' || 'false' }}
         env:
           HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN }}

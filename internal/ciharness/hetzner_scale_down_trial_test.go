@@ -29,6 +29,8 @@ func TestHetznerScaleDownTrialWiring(t *testing.T) {
 	assert.Equal(t, false, input.Default)
 
 	steps := workflow.Jobs["system-test"].Steps
+	assert.Equal(t, "${{ inputs.verify_csi_storage }}",
+		findHarnessStep(t, steps, hetznerScaleDownSelection).Env["CSI_STORAGE_TRIAL"])
 	assert.Less(
 		t,
 		harnessStepIndex(t, steps, hetznerScaleDownSelection),
@@ -70,6 +72,7 @@ func TestHetznerScaleDownTrialAdmission(t *testing.T) {
 		{name: "load balancer toggle", overrides: map[string]string{"LOAD_BALANCER_TOGGLE": "true"}},
 		{name: "inventory", overrides: map[string]string{"INVENTORY_TRIAL": "true"}},
 		{name: "schematic", overrides: map[string]string{"SCHEMATIC_TRIAL": "true"}},
+		{name: "CSI storage", overrides: map[string]string{"CSI_STORAGE_TRIAL": "true"}},
 	} {
 		t.Run(scenario.name, func(t *testing.T) {
 			t.Parallel()
@@ -95,6 +98,7 @@ func assertHetznerScaleDownAdmission(
 		"LOAD_BALANCER_TOGGLE": "false",
 		"INVENTORY_TRIAL":      "false",
 		"SCHEMATIC_TRIAL":      "false",
+		"CSI_STORAGE_TRIAL":    "false",
 	}
 	maps.Copy(values, overrides)
 

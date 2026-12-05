@@ -426,6 +426,11 @@ runs:
         cache: "false"
         validate: ${{ inputs.init }}
 
+    - name: 🧪 Verify Hetzner CSI storage
+      if: env.HETZNER_CSI_STORAGE_TEST == 'true'
+      shell: bash
+      run: bash "$GITHUB_WORKSPACE/.github/actions/ksail-system-test/verify-hetzner-csi-storage.sh"
+
     - name: 🧪 Migrate Calico with unchanged configuration
       if: inputs.calico-migration-binary != ''
       shell: bash
