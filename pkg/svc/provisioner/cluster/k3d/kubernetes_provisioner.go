@@ -72,6 +72,8 @@ const (
 // pod, so a port-forward timeout surfaces "pod not ready" rather than a bare deadline.
 var errNoRunningServerPod = errors.New("no running k3k server pod found")
 
+var errUnownedClusterCR = errors.New("existing k3k cluster is not owned by KSail")
+
 // K3kProvisioner creates and manages K3s clusters on a host Kubernetes cluster
 // using the rancher/k3k operator. Unlike the DinD approach used for Kind, k3k
 // provisions K3s server/agent pods natively as Kubernetes workloads.
@@ -528,11 +530,32 @@ func (p *K3kProvisioner) setupCluster(
 		return nil, fmt.Errorf("expose K3s API server: %w", exposure.CleanupOnFailure(ctx, err))
 	}
 
+	keepExposure, err := p.createAndWaitForCluster(ctx, clusterName, namespace, exposure.Address)
+	if err != nil {
+		if !keepExposure {
+			return nil, fmt.Errorf(
+				"configure cluster exposure: %w", exposure.CleanupOnFailure(ctx, err),
+			)
+		}
+
+		return nil, err
+	}
+
+	return exposure, nil
+}
+
+// createAndWaitForCluster reports whether exposure must stay available for a
+// cluster that was accepted or may have been accepted. The k3k operator can
+// finish provisioning after this client loses its connection.
+func (p *K3kProvisioner) createAndWaitForCluster(
+	ctx context.Context,
+	clusterName, namespace, address string,
+) (bool, error) {
 	_, _ = fmt.Fprintf(os.Stdout, "► creating k3k Cluster CR for %s\n", clusterName)
 
-	err = p.createClusterCR(ctx, clusterName, namespace, exposure.Address)
+	keepExposure, err := p.createClusterCR(ctx, clusterName, namespace, address)
 	if err != nil {
-		return nil, fmt.Errorf("create k3k cluster CR: %w", exposure.CleanupOnFailure(ctx, err))
+		return keepExposure, fmt.Errorf("create k3k cluster CR: %w", err)
 	}
 
 	_, _ = fmt.Fprintln(os.Stdout, "► waiting for k3k cluster to become ready")
@@ -541,13 +564,10 @@ func (p *K3kProvisioner) setupCluster(
 	if err != nil {
 		p.dumpNestedK3sFailureDiagnostics(ctx, namespace)
 
-		return nil, fmt.Errorf(
-			"wait for k3k cluster ready: %w",
-			exposure.CleanupOnFailure(ctx, err),
-		)
+		return true, fmt.Errorf("wait for k3k cluster ready: %w", err)
 	}
 
-	return exposure, nil
+	return true, nil
 }
 
 // dumpNestedK3sFailureDiagnostics is an opt-in (KSAIL_NESTED_DEBUG) diagnostic that dumps the
@@ -978,16 +998,16 @@ func (p *K3kProvisioner) buildClusterCR(
 	return cluster
 }
 
-// createClusterCR creates the k3k Cluster custom resource.
+// createClusterCR reports whether the request could leave a managed Cluster.
 func (p *K3kProvisioner) createClusterCR(
 	ctx context.Context,
 	clusterName, namespace, certSAN string,
-) error {
+) (bool, error) {
 	cluster := p.buildClusterCR(clusterName, namespace, certSAN)
 
 	restClient, paramCodec, err := p.buildK3kRESTClient()
 	if err != nil {
-		return err
+		return false, err
 	}
 
 	result := &k3kv1beta1.Cluster{}
@@ -1001,16 +1021,52 @@ func (p *K3kProvisioner) createClusterCR(
 		Into(result)
 
 	if apierrors.IsAlreadyExists(err) {
+		existing, err := readClusterCR(ctx, restClient, clusterName, namespace)
+		if err != nil {
+			return true, err
+		}
+
+		if existing.Labels[labelManagedBy] != managedByKSail ||
+			existing.Labels[labelCluster] != clusterName {
+			return false, fmt.Errorf("%w: %s", errUnownedClusterCR, clusterName)
+		}
+
 		_, _ = fmt.Fprintln(os.Stdout, "  k3k Cluster CR already exists")
 
-		return nil
+		return true, nil
 	}
 
 	if err != nil {
-		return fmt.Errorf("create cluster CR: %w", err)
+		return !k3kCreateRejected(err), fmt.Errorf("create cluster CR: %w", err)
 	}
 
-	return nil
+	return true, nil
+}
+
+// Only a definite API rejection lets the caller release exposure. A failed
+// connection or server response can follow a persisted write.
+func k3kCreateRejected(err error) bool {
+	return apierrors.IsBadRequest(err) || apierrors.IsUnauthorized(err) ||
+		apierrors.IsForbidden(err) || apierrors.IsNotFound(err) || apierrors.IsInvalid(err)
+}
+
+func readClusterCR(
+	ctx context.Context, restClient rest.Interface, clusterName, namespace string,
+) (*k3kv1beta1.Cluster, error) {
+	cluster := &k3kv1beta1.Cluster{}
+
+	err := restClient.Get().
+		AbsPath("/apis/k3k.io/v1beta1").
+		Namespace(namespace).
+		Resource("clusters").
+		Name(clusterName).
+		Do(ctx).
+		Into(cluster)
+	if err != nil {
+		return nil, fmt.Errorf("get k3k cluster CR: %w", err)
+	}
+
+	return cluster, nil
 }
 
 // k3kReadyTimeout returns the readiness wait budget for nested k3k clusters,
@@ -1032,15 +1088,7 @@ func (p *K3kProvisioner) waitForClusterReady(
 	err = wait.PollUntilContextTimeout(
 		ctx, k3kWaitInterval, k3kReadyTimeout(), true,
 		func(ctx context.Context) (bool, error) {
-			cluster := &k3kv1beta1.Cluster{}
-
-			err := restClient.Get().
-				AbsPath("/apis/k3k.io/v1beta1").
-				Namespace(namespace).
-				Resource("clusters").
-				Name(clusterName).
-				Do(ctx).
-				Into(cluster)
+			cluster, err := readClusterCR(ctx, restClient, clusterName, namespace)
 			if err != nil {
 				if apierrors.IsNotFound(err) {
 					return false, nil
@@ -1143,7 +1191,7 @@ func (p *K3kProvisioner) createNestedCluster(
 ) error {
 	exposure, err := p.setupCluster(ctx, clusterName, namespace)
 	if err != nil {
-		return fmt.Errorf("create nested cluster: %w", exposure.CleanupOnFailure(ctx, err))
+		return fmt.Errorf("create nested cluster: %w", err)
 	}
 
 	// Opt-in (KSAIL_NESTED_DEBUG) diagnostic: confirm the pinned K3s version and
@@ -1174,7 +1222,7 @@ func (p *K3kProvisioner) createNestedCluster(
 		// Avoid leaking the port-forward goroutine/listener if a later step fails.
 		p.closeAPIServerPortForward()
 
-		return fmt.Errorf("create nested cluster: %w", exposure.CleanupOnFailure(ctx, err))
+		return fmt.Errorf("create nested cluster: %w", err)
 	}
 
 	_, _ = fmt.Fprintf(
