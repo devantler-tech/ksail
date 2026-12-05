@@ -309,40 +309,73 @@ func partialNestedDeletionHost(
 				return
 			}
 
-			if request.URL.Path == "/api/v1/namespaces/ksail-nested" && !namespaceDeleted.Load() {
-				_ = json.NewEncoder(writer).Encode(corev1.Namespace{
-					Name:            "ksail-nested",
-					Labels:          nestedGuardOwnedLabels(),
-					UID:             "owned-uid",
-					ResourceVersion: "42",
-				})
-
-				return
-			}
-
-			if request.URL.Path == "/api/v1/namespaces/k3k-nested" && failLaterRead.Load() {
-				writePartialDeletionDenied(t, writer)
-
-				return
-			}
-			// A same-named but unowned namespace remains outside the deletion grant.
-			if request.URL.Path == "/api/v1/namespaces/vcluster-nested" {
-				_ = json.NewEncoder(writer).
-					Encode(corev1.Namespace{Name: "vcluster-nested"})
-
-				return
-			}
-
-			writer.WriteHeader(http.StatusNotFound)
-			_ = json.NewEncoder(writer).Encode(metav1.Status{
-				Status: "Failure", Reason: metav1.StatusReasonNotFound,
-				Code: http.StatusNotFound,
-			})
+			writePartialCleanupNamespace(
+				t, writer, request.URL.Path, namespaceDeleted.Load(), failLaterRead.Load(),
+			)
 		}),
 	)
 	t.Cleanup(host.Close)
 
 	return host
+}
+
+func writePartialCleanupNamespace(
+	t *testing.T,
+	writer http.ResponseWriter,
+	path string,
+	firstDeleted, failLaterRead bool,
+) {
+	t.Helper()
+
+	switch path {
+	case "/api/v1/namespaces/ksail-nested":
+		if !firstDeleted {
+			writeOwnedCleanupNamespace(t, writer, "ksail-nested")
+
+			return
+		}
+	case "/api/v1/namespaces/k3k-nested":
+		if failLaterRead {
+			if firstDeleted {
+				writePartialDeletionDenied(t, writer)
+			} else {
+				writeOwnedCleanupNamespace(t, writer, "k3k-nested")
+			}
+
+			return
+		}
+	case "/api/v1/namespaces/vcluster-nested":
+		// This same-named namespace remains outside the deletion grant.
+		err := json.NewEncoder(writer).Encode(corev1.Namespace{Name: "vcluster-nested"})
+		if err != nil {
+			t.Error(err)
+		}
+
+		return
+	}
+
+	writer.WriteHeader(http.StatusNotFound)
+
+	err := json.NewEncoder(writer).Encode(metav1.Status{
+		Status: "Failure", Reason: metav1.StatusReasonNotFound, Code: http.StatusNotFound,
+	})
+	if err != nil {
+		t.Error(err)
+	}
+}
+
+func writeOwnedCleanupNamespace(t *testing.T, writer http.ResponseWriter, name string) {
+	t.Helper()
+
+	err := json.NewEncoder(writer).Encode(corev1.Namespace{
+		Name:            name,
+		Labels:          nestedGuardOwnedLabels(),
+		UID:             types.UID(name + "-uid"),
+		ResourceVersion: "42",
+	})
+	if err != nil {
+		t.Error(err)
+	}
 }
 
 // writeEmptyHostNodes answers the host node list the nested API grant reads before

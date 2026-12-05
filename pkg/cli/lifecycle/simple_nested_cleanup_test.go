@@ -52,7 +52,7 @@ func TestKubernetesCleanupTargetsOwnedNamespaceBeforeRecoveringOrphans(t *testin
 	}
 
 	assert.Equal(t, 1, namespaces)
-	assert.Equal(t, 2, nodeReads, "only the owned namespace enters lifecycle and grant checks")
+	assert.Equal(t, 1, nodeReads, "only the owned namespace needs a host node check")
 }
 
 func TestKubernetesCleanupKeepsLifecycleGuardForOrphanRecovery(t *testing.T) {
