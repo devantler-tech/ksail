@@ -18,7 +18,7 @@ import (
 )
 
 var (
-	// ErrInvalidHetznerHost identifies an ambiguous host identity that cannot authorize a grant.
+	// ErrInvalidHetznerHost identifies an ambiguous host identity that prevents safe grant management.
 	ErrInvalidHetznerHost = errors.New("invalid Hetzner host identity")
 	// ErrHetznerGrantCredentials means the host nodes are Hetzner servers but no Hetzner
 	// credential is available to read their firewall, so deletion stops instead of possibly
@@ -305,7 +305,14 @@ func (p *Provider) ownedHetznerServers(
 			return "", nil, fmt.Errorf("read Hetzner host server: %w", getErr)
 		}
 
-		if server == nil || server.Labels[hetzner.LabelOwned] != hetzner.LabelOwnedValue {
+		if server == nil {
+			return "", nil, fmt.Errorf(
+				"%w: declared server is unavailable in the selected Hetzner project",
+				ErrInvalidHetznerHost,
+			)
+		}
+
+		if server.Labels[hetzner.LabelOwned] != hetzner.LabelOwnedValue {
 			return "", nil, nil
 		}
 

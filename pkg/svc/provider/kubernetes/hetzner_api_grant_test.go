@@ -279,6 +279,26 @@ func TestHetznerNodePortRevokeIgnoresUnidentifiedJoiningNode(t *testing.T) {
 	assert.Equal(t, "31235", cloud.rules[1]["port"], "keep the sibling cluster's grant")
 }
 
+func TestRevocationRequiresDeclaredHetznerHost(t *testing.T) {
+	t.Parallel()
+
+	handler := http.HandlerFunc(func(writer http.ResponseWriter, _ *http.Request) {
+		writer.Header().Set("Content-Type", "application/json")
+		writer.WriteHeader(http.StatusNotFound)
+		assert.NoError(t, json.NewEncoder(writer).Encode(map[string]any{
+			"error": map[string]string{"code": "not_found", "message": "server unavailable"},
+		}))
+	})
+	server := httptest.NewServer(handler)
+	t.Cleanup(server.Close)
+
+	cloud := &apiGrantCloud{client: hcloud.NewClient(hcloud.WithEndpoint(server.URL))}
+	provider := newAPIGrantProvider(t, cloud, "hcloud://42")
+
+	require.ErrorIs(t, provider.RevokeNestedAPIGrant(t.Context(), "ksail-demo"),
+		kubeprovider.ErrInvalidHetznerHost)
+}
+
 // A grant still needs every node to be a proven Hetzner server.
 func TestHetznerNodePortGrantRefusesMixedNodes(t *testing.T) {
 	t.Parallel()
