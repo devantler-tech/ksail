@@ -44,7 +44,7 @@ func DefaultKubeconfigPath() string {
 //
 // Resolution order:
 //  1. An explicit, non-empty path (expanded: tilde → home, relative → absolute).
-//  2. The first entry of the KUBECONFIG environment variable, when set.
+//  2. The first non-empty entry of the KUBECONFIG environment variable, when set.
 //  3. The default kubeconfig path (~/.kube/config).
 //
 // This is the single owner of kubeconfig-path resolution: the detector package
@@ -88,21 +88,19 @@ func ActiveKubeconfigPath() string {
 	return path
 }
 
-// firstKubeconfigEnvPath returns the first path in the KUBECONFIG environment
-// variable, or an empty string when KUBECONFIG is unset or its first entry is
-// empty (e.g. a leading path-list separator).
+// firstKubeconfigEnvPath returns the first non-empty path in the KUBECONFIG
+// environment variable, or an empty string when KUBECONFIG is unset or names no
+// path. Empty entries (a leading, trailing or doubled path-list separator, as
+// `export KUBECONFIG="$KUBECONFIG:..."` leaves when KUBECONFIG was empty) are
+// skipped, as client-go's loader and kind's kubeconfig writer skip them.
 func firstKubeconfigEnvPath() string {
-	envValue := os.Getenv("KUBECONFIG")
-	if envValue == "" {
-		return ""
+	for _, entry := range filepath.SplitList(os.Getenv("KUBECONFIG")) {
+		if entry != "" {
+			return entry
+		}
 	}
 
-	paths := strings.Split(envValue, string(os.PathListSeparator))
-	if len(paths) == 0 {
-		return ""
-	}
-
-	return paths[0]
+	return ""
 }
 
 // HostKubeconfigPath resolves the kubeconfig path for the host cluster used by
