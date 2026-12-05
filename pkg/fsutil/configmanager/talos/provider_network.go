@@ -43,8 +43,8 @@ func (c *Configs) withNestedNetworks(cluster *v1alpha1.Cluster) (*Configs, error
 	return c.WithKubernetesNetwork(podCIDR, serviceCIDR)
 }
 
-// withPrivateNodeNetwork pins the kubelet node IP and the etcd advertised
-// address to the private network the nodes share.
+// withPrivateNodeNetwork pins the kubelet node IP, the etcd advertised address
+// and flannel's interface to the private network the nodes share.
 //
 // Without it, Talos takes each node's numerically lowest routed address. That is
 // the private one only while the node's public IPv4 sorts above the private
@@ -55,7 +55,7 @@ func (c *Configs) withNestedNetworks(cluster *v1alpha1.Cluster) (*Configs, error
 // A role whose patches already select addresses keeps that selection: Talos
 // appends to these lists, so adding the network would widen it.
 func (c *Configs) withPrivateNodeNetwork(networkCIDR string) (*Configs, error) {
-	_, err := netip.ParsePrefix(networkCIDR)
+	network, err := netip.ParsePrefix(networkCIDR)
 	if err != nil {
 		return nil, fmt.Errorf("invalid private node network CIDR: %w", err)
 	}
@@ -64,6 +64,7 @@ func (c *Configs) withPrivateNodeNetwork(networkCIDR string) (*Configs, error) {
 		privateNodeIPPatches(c.ControlPlane(), PatchScopeControlPlane, networkCIDR),
 		privateEtcdPatches(c.ControlPlane(), networkCIDR),
 		privateNodeIPPatches(c.Worker(), PatchScopeWorker, networkCIDR),
+		c.flannelInterfacePatches(network),
 	)
 	if len(patches) == 0 {
 		return c, nil
@@ -150,4 +151,59 @@ func nodeIPValidSubnets(node talosconfig.Provider) []string {
 	}
 
 	return nodeConfig.NodeIP().ValidSubnets()
+}
+
+// flannelInterfacePatches makes flannel send pod traffic between nodes over the
+// private network. Left alone, flannel takes the interface of the default route:
+// on Hetzner the public one, where the firewalls drop its tunnel, so pods reach
+// only pods on their own node.
+//
+// Patches that already choose flannel's interface or address keep that choice. An
+// IPv6 pod network keeps flannel's default too: flannel needs an IPv6 address on
+// the interface it uses, and the private network has none.
+func (c *Configs) flannelInterfacePatches(network netip.Prefix) []Patch {
+	node := c.ControlPlane()
+	if node == nil {
+		return nil
+	}
+
+	flannel := node.K8sFlannelCNIConfig()
+	if flannel == nil || slices.ContainsFunc(flannel.ExtraArgs(), selectsFlannelAddress) {
+		return nil
+	}
+
+	if pods := node.K8sNetworkConfig(); pods != nil &&
+		slices.ContainsFunc(
+			pods.PodCIDRs(),
+			func(cidr netip.Prefix) bool { return cidr.Addr().Is6() },
+		) {
+		return nil
+	}
+
+	arg := "--iface-can-reach=" + network.Masked().Addr().Next().String()
+
+	content := fmt.Appendf(
+		nil,
+		"cluster:\n  network:\n    cni:\n      name: flannel\n      flannel:\n        extraArgs: [%q]\n",
+		arg,
+	)
+	if c.versionContract != nil && c.versionContract.MultidocKubernetesConfigSupported() {
+		content = fmt.Appendf(
+			nil, "apiVersion: v1alpha1\nkind: KubeFlannelCNIConfig\nextraArgs: [%q]\n", arg,
+		)
+	}
+
+	return []Patch{{
+		Path:    "ksail-private-flannel-interface",
+		Scope:   PatchScopeControlPlane,
+		Content: content,
+	}}
+}
+
+// selectsFlannelAddress matches --iface, --iface-regex, --iface-can-reach and
+// --public-ip, with one or two dashes.
+func selectsFlannelAddress(arg string) bool {
+	name, _, _ := strings.Cut(strings.TrimLeft(arg, "-"), "=")
+
+	return slices.Contains([]string{"iface", "iface-regex", "iface-can-reach", "public-ip"}, name)
 }

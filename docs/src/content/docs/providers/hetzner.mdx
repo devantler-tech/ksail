@@ -416,7 +416,7 @@ When using the Hetzner provider, KSail automatically installs:
 
 ### Node Addresses
 
-Nodes talk to each other over the private Hetzner Cloud Network, so KSail selects each node's Kubernetes and etcd address from `spec.provider.hetzner.networkCidr`, whatever public IPv4 Hetzner assigns. To choose differently for a role, set `machine.kubelet.nodeIP.validSubnets` or `cluster.etcd.advertisedSubnets` in your own Talos patches; KSail keeps a selection it finds there. An autoscaler pool's own patches add to the selection instead of replacing it. A cluster with an IPv6 service network keeps its IPv6 node addresses.
+Nodes talk to each other over the private Hetzner Cloud Network, so KSail selects each node's Kubernetes and etcd address from `spec.provider.hetzner.networkCidr`, whatever public IPv4 Hetzner assigns. With the default CNI, flannel also sends pod traffic between nodes over this network, unless the pod networks include IPv6. A cluster created by an earlier KSail version gets this when its Kubernetes version is next upgraded. To choose differently for a role, set `machine.kubelet.nodeIP.validSubnets` or `cluster.etcd.advertisedSubnets` in your own Talos patches; KSail keeps a selection it finds there. The same goes for a flannel `--iface` or `--public-ip` argument. An autoscaler pool's own patches add to the selection instead of replacing it. A cluster with an IPv6 service network keeps its IPv6 node addresses.
 
 ### Firewall Layers
 
