@@ -94,7 +94,7 @@ func validateGoMaintenanceInputs(uses string, with map[string]any) error {
 		goMaintenanceInputScannerRetryRevision, goMaintenanceInputLintHeadroomRevision,
 		goMaintenanceInputSetupGoRevision, goMaintenanceInputRunnerHardeningRevision,
 		goMaintenanceInputBrokerSignerRevision,
-		goMaintenanceInputRetiredSecretRevision,
+		goMaintenanceInputRetiredSecretRevision, goMaintenanceInputScannerDeadlineRevision,
 	}, uses):
 		if explicit {
 			return errGoMaintenanceRetiredInput
@@ -181,6 +181,9 @@ func validateGoMaintenanceIdentity(workflow ciWorkflow, caller todosWorkflow) er
 	// v23.6.0 drops the retired, unused APP_PRIVATE_KEY secret declaration, which this caller never
 	// passed, and moves the disabled signed-fix callee pins to v22.10.1, whose apply-signed-fixes
 	// workflow is byte-identical. Inputs, admission, permissions and the opt-out are unchanged.
+	// v23.14.1 gives the vulnerability scanner 30 minutes and moves the disabled signed-fix
+	// callee pins to v23.14.0. Caller inputs, admission, permissions and the opt-out are
+	// unchanged.
 	// Keep explicit reviewed identities: a syntactically valid SHA alone is insufficient.
 	reviewed := slices.Contains([]string{
 		prefix + "0600006235510307a04efebcac1ac1f363f5f862",
@@ -210,6 +213,7 @@ func validateGoMaintenanceIdentity(workflow ciWorkflow, caller todosWorkflow) er
 		goMaintenanceInputRunnerHardeningRevision,
 		goMaintenanceInputBrokerSignerRevision,
 		goMaintenanceInputRetiredSecretRevision,
+		goMaintenanceInputScannerDeadlineRevision,
 	}, job.Uses)
 	if !found || !reviewed || len(job.Steps) != 0 ||
 		caller.Jobs["ci-go"].RunsOn != "" || !reflect.DeepEqual(job.Needs, []string{"changes"}) {
@@ -367,6 +371,9 @@ const (
 	// The v23.6.0 retired-secret revision retains the retired-input contract.
 	goMaintenanceInputRetiredSecretRevision = "devantler-tech/.github/.github/workflows/validate-go-project.yaml@" +
 		"55732fd328b94359b1216357b78bb01a05819b59"
+	// The v23.14.1 scanner deadline revision retains the retired-input contract.
+	goMaintenanceInputScannerDeadlineRevision = "devantler-tech/.github/.github/workflows/validate-go-project.yaml@" +
+		"b4ff29fda61d656696313cbd5d4c1cda7af0864d"
 )
 
 type goMaintenanceMutation struct {
@@ -487,6 +494,7 @@ func goMaintenanceRetiredInputMutations() []goMaintenanceMutation {
 		{"retired input at lint headroom revision", goMaintenanceInputLintHeadroomRevision},
 		{"retired input at setup-go revision", goMaintenanceInputSetupGoRevision},
 		{"retired input at broker signer revision", goMaintenanceInputBrokerSignerRevision},
+		{"retired input at scanner deadline revision", goMaintenanceInputScannerDeadlineRevision},
 	}
 
 	mutations := make([]goMaintenanceMutation, 0, len(revisions))
