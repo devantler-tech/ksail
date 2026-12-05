@@ -235,7 +235,8 @@ func TestControlPlaneRemovalRefusesProviderVolume(t *testing.T) {
 	err := fixture.provisioner.removeHetznerNodes(
 		t.Context(), "fixture", RoleControlPlane, 2, clusterupdate.NewEmptyUpdateResult(),
 	)
-	require.Error(t, err)
+	require.ErrorIs(t, err, ErrControlPlaneScaleDownUnsafe)
+	require.ErrorContains(t, err, "provider target has attached storage volumes")
 	require.Empty(t, fixture.leaves)
 	require.Empty(t, fixture.deleted)
 }

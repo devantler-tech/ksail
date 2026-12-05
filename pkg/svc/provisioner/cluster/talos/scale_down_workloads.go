@@ -331,37 +331,66 @@ func proveRemovalStorageList(
 	return nil
 }
 
-func (p *Provisioner) cordonEmptyControlPlane(
+// patchRemovalScheduling binds the scheduling write to one observed Node.
+// To uncordon, require the exact version returned by this invocation's cordon.
+func patchRemovalScheduling(
 	ctx context.Context,
 	clientset kubernetes.Interface,
 	target replacementTarget,
-) error {
+	version string,
+	unschedulable bool,
+) (string, error) {
+	if version == "" {
+		return "", fmt.Errorf(
+			"%w: Node scheduling state has no resource version",
+			ErrControlPlaneScaleDownUnsafe,
+		)
+	}
+
 	ctx, cancel := context.WithTimeout(ctx, removalReadTimeout)
 	defer cancel()
 
-	patch, err := json.Marshal(
-		[]map[string]any{
-			{"op": "test", "path": "/metadata/uid", "value": target.NodeUID},
-			{"op": "add", "path": "/spec/unschedulable", "value": true},
-		},
-	)
+	type operation struct {
+		Op    string `json:"op"`
+		Path  string `json:"path"`
+		Value any    `json:"value"`
+	}
+
+	const testOp = "test"
+
+	operations := []operation{
+		{Op: testOp, Path: "/metadata/uid", Value: target.NodeUID},
+		{Op: testOp, Path: "/metadata/resourceVersion", Value: version},
+	}
+	if !unschedulable {
+		operations = append(operations, operation{
+			Op: testOp, Path: "/spec/unschedulable", Value: true,
+		})
+	}
+
+	operations = append(operations, operation{
+		Op: "add", Path: "/spec/unschedulable", Value: unschedulable,
+	})
+
+	patch, err := json.Marshal(operations)
 	if err != nil {
-		return fmt.Errorf("encode native identity cordon: %w", err)
+		return "", fmt.Errorf("encode native scheduling change: %w", err)
 	}
 
 	current, err := clientset.CoreV1().
 		Nodes().
 		Patch(ctx, target.ServerName, types.JSONPatchType, patch, metav1.PatchOptions{})
 	if err != nil {
-		return fmt.Errorf("cordon native identity: %w", err)
+		return "", fmt.Errorf("change native scheduling state: %w", err)
 	}
 
-	if current.UID != target.NodeUID || !current.Spec.Unschedulable {
-		return fmt.Errorf(
-			"%w: cordon did not bind the planned native identity",
+	if current.UID != target.NodeUID || current.Spec.Unschedulable != unschedulable ||
+		current.ResourceVersion == "" {
+		return "", fmt.Errorf(
+			"%w: scheduling change did not bind the planned native identity",
 			ErrControlPlaneScaleDownUnsafe,
 		)
 	}
 
-	return nil
+	return current.ResourceVersion, nil
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -12,13 +13,16 @@ import (
 	"strings"
 	"time"
 
+	"github.com/devantler-tech/ksail/v7/pkg/k8s"
 	"github.com/devantler-tech/ksail/v7/pkg/svc/provider/hetzner"
 	"github.com/devantler-tech/ksail/v7/pkg/svc/provisioner/cluster/clusterupdate"
+	"github.com/gofrs/flock"
 	"github.com/hetznercloud/hcloud-go/v2/hcloud"
 	machineapi "github.com/siderolabs/talos/pkg/machinery/api/machine"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/util/validation"
 	"k8s.io/apimachinery/pkg/util/wait"
 	"k8s.io/client-go/kubernetes"
 )
@@ -57,12 +61,30 @@ func (p *Provisioner) removeHetznerControlPlanes(
 		return err
 	}
 
-	clientset, err := p.createK8sClient(clusterName)
+	kubePath, kubeContext, err := p.resolveKubeconfig(clusterName)
+	if err != nil {
+		return err
+	}
+
+	parent := filepath.Dir(kubePath)
+
+	lock, err := acquireControlPlaneRemovalLock(ctx, parent, clusterName)
+	if err != nil {
+		return err
+	}
+	defer lock.Close() //nolint:errcheck // The lock is also released when the process exits.
+
+	err = proveNoRemovalRecord(parent, clusterName)
 	if err != nil {
 		return err
 	}
 
 	targets, floating, err := readRemovalSelection(ctx, cloud, existing, clusterName, count)
+	if err != nil {
+		return err
+	}
+
+	clientset, err := createRemovalClient(kubePath, kubeContext, existing, targets, floating)
 	if err != nil {
 		return err
 	}
@@ -84,7 +106,17 @@ func (p *Provisioner) removeHetznerControlPlanes(
 			return readErr
 		}
 
-		err = p.removeOneControlPlane(ctx, cloud, clientset, clusterName, state, floating)
+		removal := controlPlaneRemoval{
+			provisioner:    p,
+			cloud:          cloud,
+			clientset:      clientset,
+			clusterName:    clusterName,
+			state:          state,
+			floating:       floating,
+			recoveryParent: parent,
+		}
+
+		err = removal.run(ctx)
 		if err != nil {
 			return err
 		}
@@ -98,6 +130,63 @@ func (p *Provisioner) removeHetznerControlPlanes(
 	}
 
 	return nil
+}
+
+// The lock and every recovery record use the same canonical directory. The lock
+// file is never unlinked: the OS releases its ownership, while a durable active
+// record still blocks a later attempt after an uncertain removal.
+func acquireControlPlaneRemovalLock(
+	ctx context.Context,
+	parent, clusterName string,
+) (*flock.Flock, error) {
+	err := ctx.Err()
+	if err != nil {
+		return nil, fmt.Errorf("start control-plane removal: %w", err)
+	}
+
+	if len(validation.IsDNS1123Subdomain(clusterName)) > 0 {
+		return nil, fmt.Errorf(
+			"%w: invalid cluster name for removal lock",
+			ErrControlPlaneScaleDownUnsafe,
+		)
+	}
+
+	path := filepath.Join(parent, ".ksail-cp-removal-"+clusterName+".lock")
+	lock := flock.New(path, flock.SetPermissions(removalRecordPermissions))
+	locked, err := lock.TryLock()
+	if err != nil {
+		return nil, fmt.Errorf("acquire control-plane removal lock: %w", err)
+	}
+
+	if !locked {
+		return nil, fmt.Errorf(
+			"%w: a removal already in progress for this cluster",
+			ErrControlPlaneScaleDownUnsafe,
+		)
+	}
+
+	return lock, nil
+}
+
+func createRemovalClient(
+	kubePath, kubeContext string, servers, targets []*hcloud.Server, floating *hcloud.FloatingIP,
+) (kubernetes.Interface, error) {
+	config, err := k8s.BuildRESTConfig(kubePath, kubeContext)
+	if err != nil {
+		return nil, fmt.Errorf("load removal kubeconfig: %w", err)
+	}
+
+	err = proveRetainedRemovalRoute(config.Host, servers, targets, floating)
+	if err != nil {
+		return nil, err
+	}
+
+	clientset, err := kubernetes.NewForConfig(config)
+	if err != nil {
+		return nil, fmt.Errorf("create removal Kubernetes client: %w", err)
+	}
+
+	return clientset, nil
 }
 
 func readRemovalSelection(
@@ -372,56 +461,33 @@ func proveRemovalMembership(servers []*hcloud.Server, quorum etcdQuorumObservati
 }
 
 type controlPlaneRemoval struct {
-	provisioner *Provisioner
-	cloud       *hetzner.Provider
-	clientset   kubernetes.Interface
-	clusterName string
-	state       controlPlaneRemovalState
-	floating    *hcloud.FloatingIP
+	provisioner     *Provisioner
+	cloud           *hetzner.Provider
+	clientset       kubernetes.Interface
+	clusterName     string
+	state           controlPlaneRemovalState
+	floating        *hcloud.FloatingIP
+	recoveryParent  string
+	cordonVersion   string
+	recordPublished bool
+	leaveInvoked    bool
 }
 
-func (p *Provisioner) removeOneControlPlane(
-	ctx context.Context,
-	cloud *hetzner.Provider,
-	clientset kubernetes.Interface,
-	clusterName string,
-	state controlPlaneRemovalState,
-	floating *hcloud.FloatingIP,
-) error {
-	removal := controlPlaneRemoval{p, cloud, clientset, clusterName, state, floating}
+func (removal *controlPlaneRemoval) run(ctx context.Context) (result error) {
+	defer func() {
+		if result != nil && !removal.leaveInvoked {
+			result = errors.Join(result, removal.abortBeforeLeave(ctx))
+		}
+	}()
+
+	state := removal.state
 
 	err := removal.prepare(ctx)
 	if err != nil {
 		return err
 	}
 
-	// The provider can reassign the endpoint at any time, so read it once more after the
-	// recovery record is published. A move during the leave RPC itself is still caught only
-	// by the post-membership check.
-	err = checkRemovalEndpoint(ctx, cloud, clusterName, floating)
-	if err != nil {
-		return err
-	}
-
-	// Provider state can change at any time, so prove the target removable one last time,
-	// by immutable ID, right before the leave. Hetzner and etcd cannot change together, so a
-	// change during the RPC is still caught only by the deletion-time check.
-	latest, err := cloud.GetServerByID(ctx, state.target.ServerID)
-	if err != nil {
-		return fmt.Errorf("rebind removal target before membership change: %w", err)
-	}
-
-	err = removal.proveProviderTarget(latest)
-	if err != nil {
-		return err
-	}
-
-	address, err := p.hetznerNodeAddress(serverFromRemoval(state.servers, state.target.ServerID))
-	if err != nil {
-		return err
-	}
-
-	err = p.leaveControlPlaneRemoval(ctx, address, state.target)
+	err = removal.changeMembership(ctx)
 	if err != nil {
 		return err
 	}
@@ -449,27 +515,50 @@ func (p *Provisioner) removeOneControlPlane(
 	return removal.finish(ctx, survivors)
 }
 
-func (removal controlPlaneRemoval) prepare(ctx context.Context) error {
-	// Exclusive records persist beside the canonical kubeconfig across invocations.
-	kubePath, _, err := removal.provisioner.resolveKubeconfig(removal.clusterName)
+func (removal *controlPlaneRemoval) changeMembership(ctx context.Context) error {
+	state := removal.state
+
+	// The provider can reassign the endpoint at any time, so read it once more after the
+	// recovery record is published. A move during the leave RPC itself is still caught only
+	// by the post-membership check.
+	err := checkRemovalEndpoint(ctx, removal.cloud, removal.clusterName, removal.floating)
 	if err != nil {
 		return err
 	}
 
-	parent := filepath.Dir(kubePath)
+	// Provider state can change at any time, so prove the target removable one last time,
+	// by immutable ID, right before the leave. Hetzner and etcd cannot change together, so a
+	// change during the RPC is still caught only by the deletion-time check.
+	latest, err := removal.cloud.GetServerByID(ctx, state.target.ServerID)
+	if err != nil {
+		return fmt.Errorf("rebind removal target before membership change: %w", err)
+	}
+
+	err = removal.proveProviderTarget(latest)
+	if err != nil {
+		return err
+	}
+
+	address, err := removal.provisioner.hetznerNodeAddress(
+		serverFromRemoval(state.servers, state.target.ServerID),
+	)
+	if err != nil {
+		return err
+	}
+
+	return removal.leave(ctx, address)
+}
+
+func (removal *controlPlaneRemoval) prepare(ctx context.Context) error {
+	parent := removal.recoveryParent
 	recordName := removalRecordName(removal.clusterName, removal.state.target.ServerID)
-
-	err = proveNoRemovalRecord(parent, removal.clusterName)
-	if err != nil {
-		return err
-	}
 
 	artifact, err := removal.provisioner.captureRemovalSnapshot(ctx, removal.state, parent)
 	if err != nil {
 		return err
 	}
 
-	err = removal.provisioner.cordonEmptyControlPlane(ctx, removal.clientset, removal.state.target)
+	removal.cordonVersion, err = removal.cordon(ctx)
 	if err != nil {
 		return err
 	}
@@ -479,7 +568,76 @@ func (removal controlPlaneRemoval) prepare(ctx context.Context) error {
 		return err
 	}
 
-	return writeRemovalRecord(parent, recordName, removal.state.target, artifact)
+	err = writeRemovalRecord(parent, recordName, removal.state.target, artifact)
+	removal.recordPublished = err == nil
+
+	return err
+}
+
+func (removal controlPlaneRemoval) cordon(ctx context.Context) (string, error) {
+	target := removal.state.target
+	for _, node := range removal.state.nodes {
+		if node.Name != target.ServerName || node.UID != target.NodeUID {
+			continue
+		}
+
+		if node.Spec.Unschedulable {
+			return "", nil // The existing cordon belongs to someone else.
+		}
+
+		version, err := patchRemovalScheduling(
+			ctx, removal.clientset, target, node.ResourceVersion, true,
+		)
+		if err != nil {
+			return "", fmt.Errorf("cordon native identity: %w", err)
+		}
+
+		return version, nil
+	}
+
+	return "", fmt.Errorf("%w: native target is no longer present", ErrControlPlaneScaleDownUnsafe)
+}
+
+// An exact pre-leave failure can undo our own cordon. If that undo or record
+// publication is uncertain, preserve the active recovery record for review.
+func (removal controlPlaneRemoval) abortBeforeLeave(ctx context.Context) error {
+	if removal.cordonVersion != "" {
+		_, err := patchRemovalScheduling(
+			context.WithoutCancel(
+				ctx,
+			),
+			removal.clientset,
+			removal.state.target,
+			removal.cordonVersion,
+			false,
+		)
+		if err != nil {
+			return fmt.Errorf("restore scheduling after pre-membership failure: %w", err)
+		}
+	}
+
+	if !removal.recordPublished {
+		return nil
+	}
+
+	parent := removal.recoveryParent
+	targetID := removal.state.target.ServerID
+	archive := fmt.Sprintf(
+		".ksail-cp-aborted-%s@%d-%s.json",
+		removal.clusterName,
+		targetID,
+		rand.Text(),
+	)
+
+	err := os.Rename(
+		filepath.Join(parent, removalRecordName(removal.clusterName, targetID)),
+		filepath.Join(parent, archive),
+	)
+	if err != nil {
+		return fmt.Errorf("archive removal stopped before membership change: %w", err)
+	}
+
+	return syncRemovalDirectory(parent)
 }
 
 // removalRecordName names the attempt record of one server. Cluster names are DNS labels,
@@ -810,13 +968,8 @@ func (removal controlPlaneRemoval) finish(ctx context.Context, survivors []*hclo
 		return err
 	}
 
-	kubePath, _, err := removal.provisioner.resolveKubeconfig(removal.clusterName)
-	if err != nil {
-		return err
-	}
-
 	err = completeRemovalRecord(
-		filepath.Dir(kubePath), removal.clusterName, removal.state.target.ServerID,
+		removal.recoveryParent, removal.clusterName, removal.state.target.ServerID,
 	)
 	if err != nil {
 		return err
@@ -851,15 +1004,13 @@ func proveRemovalCordon(nodes []corev1.Node, target replacementTarget) error {
 	return fmt.Errorf("%w: native target is no longer present", ErrControlPlaneScaleDownUnsafe)
 }
 
-func (p *Provisioner) leaveControlPlaneRemoval(
-	ctx context.Context,
-	address string,
-	target replacementTarget,
-) error {
+func (removal *controlPlaneRemoval) leave(ctx context.Context, address string) error {
 	writeCtx, cancel := context.WithTimeout(ctx, removalReadTimeout)
 	defer cancel()
 
-	client, err := p.openEtcdMembershipClient(writeCtx, address)
+	target := removal.state.target
+
+	client, err := removal.provisioner.openEtcdMembershipClient(writeCtx, address)
 	if err != nil {
 		return err
 	}
@@ -893,7 +1044,15 @@ func (p *Provisioner) leaveControlPlaneRemoval(
 		)
 	}
 
-	// Exactly once. An error retains the exclusive attempt record and server.
+	// A volume can appear while publishing the record. Check again immediately
+	// before leave; Kubernetes and etcd do not provide a joint transaction.
+	err = proveNoRemovalPersistentVolumes(writeCtx, removal.clientset)
+	if err != nil {
+		return err
+	}
+
+	// Exactly once. Once the call is invoked, retain the record and cordon on error.
+	removal.leaveInvoked = true
 	err = client.EtcdLeaveCluster(writeCtx, &machineapi.EtcdLeaveClusterRequest{})
 	if err != nil {
 		return fmt.Errorf("leave planned control-plane member: %w", err)

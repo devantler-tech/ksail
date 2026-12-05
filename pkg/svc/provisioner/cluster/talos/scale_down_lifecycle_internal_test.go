@@ -23,6 +23,7 @@ import (
 
 	"github.com/devantler-tech/ksail/v7/pkg/svc/provider/hetzner"
 	"github.com/devantler-tech/ksail/v7/pkg/svc/provisioner/cluster/clusterupdate"
+	"github.com/gofrs/flock"
 	"github.com/hetznercloud/hcloud-go/v2/hcloud"
 	machineapi "github.com/siderolabs/talos/pkg/machinery/api/machine"
 	"github.com/stretchr/testify/require"
@@ -44,6 +45,7 @@ type removalFixture struct {
 	pods                  []corev1.Pod
 	budgets               []policyv1.PodDisruptionBudget
 	floatingHolder        int64
+	floatingAddress       string
 	storageNode           string
 	apiBad                bool
 	etcdBad               bool
@@ -53,6 +55,8 @@ type removalFixture struct {
 	fipChangesAfterLeave  bool
 	targetRoutingChanged  bool
 	storageAfterLeave     bool
+	volumesAfterRecord    bool
+	changeNodeAfterRecord bool
 	retainDeletedNode     bool
 	lateRoleChange        bool
 	lateFloatingOwner     bool
@@ -95,11 +99,12 @@ func newRemovalFixture(t *testing.T) *removalFixture {
 	}
 
 	fixture := &removalFixture{
-		t:              t,
-		servers:        map[int64]*hcloud.Server{},
-		nodes:          map[string]*corev1.Node{},
-		members:        map[uint64]bool{},
-		floatingHolder: 5,
+		t:               t,
+		servers:         map[int64]*hcloud.Server{},
+		nodes:           map[string]*corev1.Node{},
+		members:         map[uint64]bool{},
+		floatingHolder:  5,
+		floatingAddress: "127.0.0.1",
 	}
 
 	fixture.populateNodes()
@@ -396,7 +401,7 @@ func (fixture *removalFixture) serveFloatingIP(response http.ResponseWriter, _ *
 				map[string]any{
 					"id":     7,
 					"name":   "fixture-floating-ip",
-					"ip":     "192.0.2.100",
+					"ip":     fixture.floatingAddress,
 					"type":   "ipv4",
 					"server": fixture.floatingHolder,
 					"labels": map[string]string{
@@ -538,7 +543,7 @@ func (fixture *removalFixture) patchNode(
 		return
 	}
 
-	if !removalPatchMatches(operations, node.UID) {
+	if !removalPatchMatches(operations, node) {
 		response.WriteHeader(http.StatusConflict)
 		fixture.respond(
 			response,
@@ -559,26 +564,45 @@ func (fixture *removalFixture) patchNode(
 		}
 	}
 
+	version, err := strconv.Atoi(node.ResourceVersion)
+	if err != nil {
+		response.WriteHeader(http.StatusBadRequest)
+
+		return
+	}
+
+	node.ResourceVersion = strconv.Itoa(version + 1)
 	fixture.respond(response, node)
 }
 
-func removalPatchMatches(operations []removalPatchOperation, actual types.UID) bool {
+func removalPatchMatches(operations []removalPatchOperation, node *corev1.Node) bool {
+	matchedUID := false
 	for _, operation := range operations {
-		if operation.Op != "test" || operation.Path != "/metadata/uid" {
+		if operation.Op != "test" {
 			continue
 		}
 
-		var expected types.UID
+		var actual any
 
-		err := json.Unmarshal(operation.Value, &expected)
-		if err != nil || actual != expected {
+		switch operation.Path {
+		case "/metadata/uid":
+			actual = node.UID
+			matchedUID = true
+		case "/metadata/resourceVersion":
+			actual = node.ResourceVersion
+		case "/spec/unschedulable":
+			actual = node.Spec.Unschedulable
+		default:
 			return false
 		}
 
-		return true
+		encoded, err := json.Marshal(actual)
+		if err != nil || !bytes.Equal(encoded, operation.Value) {
+			return false
+		}
 	}
 
-	return false
+	return matchedUID
 }
 
 func (fixture *removalFixture) servePods(response http.ResponseWriter, request *http.Request) {
@@ -598,10 +622,26 @@ func (fixture *removalFixture) servePods(response http.ResponseWriter, request *
 func (fixture *removalFixture) serveDiscovery(response http.ResponseWriter, request *http.Request) {
 	switch request.URL.Path {
 	case "/api/v1/persistentvolumes":
+		volumes := fixture.volumes
+		if fixture.volumesAfterRecord {
+			parent := filepath.Dir(fixture.provisioner.options.KubeconfigPath)
+			record := filepath.Join(parent, removalRecordName("fixture", 1))
+
+			_, err := os.Stat(record)
+			if err == nil {
+				if fixture.changeNodeAfterRecord {
+					fixture.nodes["fixture-control-plane-1"].ResourceVersion = "99"
+				}
+
+				volumes = []corev1.PersistentVolume{{
+					Name: "new-volume",
+				}}
+			}
+		}
 		fixture.respond(response, corev1.PersistentVolumeList{
 			APIVersion: "v1", Kind: "PersistentVolumeList",
 			ResourceVersion: "1",
-			Items:           fixture.volumes,
+			Items:           volumes,
 		})
 	case "/apis/policy/v1/poddisruptionbudgets":
 		fixture.respond(response,
@@ -846,9 +886,17 @@ func TestControlPlaneScaleDownCompletesOnlyExactNewTargets(t *testing.T) {
 func TestControlPlaneScaleDownRefusesUnprovenPreconditions(t *testing.T) {
 	t.Parallel()
 
-	for _, scenario := range []string{
-		"unready survivor", "native provider mismatch", "PVC on target", "Longhorn target",
-		"API unhealthy", "etcd unhealthy", "snapshot unavailable",
+	for scenario, want := range map[string]struct {
+		cause  error
+		reason string
+	}{
+		"unready survivor":         {ErrReplacementIncomplete, "is not Ready"},
+		"native provider mismatch": {ErrReplacementIncomplete, "has provider ID"},
+		"PVC on target":            {ErrControlPlaneScaleDownUnsafe, "application pods must be absent"},
+		"Longhorn target":          {ErrControlPlaneScaleDownUnsafe, "target is a storage backend member"},
+		"API unhealthy":            {ErrControlPlaneScaleDownUnsafe, "original API route is not ready"},
+		"etcd unhealthy":           {ErrEtcdQuorumUnproven, "reports errors"},
+		"snapshot unavailable":     {errRemovalSnapshot, "snapshot unavailable"},
 	} {
 		t.Run(scenario, func(t *testing.T) {
 			t.Parallel()
@@ -894,7 +942,8 @@ func TestControlPlaneScaleDownRefusesUnprovenPreconditions(t *testing.T) {
 				2,
 				clusterupdate.NewEmptyUpdateResult(),
 			)
-			require.Error(t, err)
+			require.ErrorIs(t, err, want.cause)
+			require.ErrorContains(t, err, want.reason)
 			require.Empty(t, fixture.leaves)
 			require.Empty(t, fixture.deleted)
 		})
@@ -996,9 +1045,12 @@ func testUncertainMembershipStops(t *testing.T, fixture *removalFixture) {
 		2,
 		clusterupdate.NewEmptyUpdateResult(),
 	)
-	require.Error(t, err)
+	require.ErrorIs(t, err, errRemovalMembership)
 	require.Equal(t, []int64{1}, fixture.leaves)
 	require.Empty(t, fixture.deleted)
+	require.True(t, fixture.nodes["fixture-control-plane-1"].Spec.Unschedulable)
+	parent := filepath.Dir(fixture.provisioner.options.KubeconfigPath)
+	require.FileExists(t, filepath.Join(parent, removalRecordName("fixture", 1)))
 	err = fixture.provisioner.removeHetznerNodes(
 		t.Context(),
 		"fixture",
@@ -1006,13 +1058,120 @@ func testUncertainMembershipStops(t *testing.T, fixture *removalFixture) {
 		2,
 		clusterupdate.NewEmptyUpdateResult(),
 	)
-	require.Error(t, err)
+	require.ErrorIs(t, err, ErrControlPlaneScaleDownUnsafe)
+	require.ErrorContains(t, err, "a prior removal attempt for this cluster needs recovery review")
 	require.Equal(
 		t,
 		[]int64{1},
 		fixture.leaves,
 		"a new invocation must not blindly retry the uncertain membership RPC",
 	)
+}
+
+func TestControlPlaneScaleDownRefusesUnprovenKubeconfigRoute(t *testing.T) {
+	t.Parallel()
+
+	for name, routeOwner := range map[string]int64{"unowned route": 0, "route on last removal target": 3} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			fixture := newRemovalFixture(t)
+
+			fixture.floatingAddress = "192.0.2.100"
+			if routeOwner != 0 {
+				fixture.servers[routeOwner].PublicNet.IPv4.IP = net.ParseIP("127.0.0.1")
+			}
+
+			err := fixture.provisioner.removeHetznerNodes(
+				t.Context(), "fixture", RoleControlPlane, 2, clusterupdate.NewEmptyUpdateResult(),
+			)
+			require.ErrorIs(t, err, ErrControlPlaneScaleDownUnsafe)
+			require.ErrorContains(t, err, "kubeconfig API route is not on a retained control plane")
+			require.Empty(t, fixture.apiWrites)
+			require.Empty(t, fixture.leaves)
+		})
+	}
+}
+
+func TestControlPlaneScaleDownRefusesWhileAnotherAttemptHoldsClusterLock(t *testing.T) {
+	t.Parallel()
+
+	fixture := newRemovalFixture(t)
+	parent := filepath.Dir(fixture.provisioner.options.KubeconfigPath)
+	lock := flock.New(filepath.Join(parent, ".ksail-cp-removal-fixture.lock"))
+
+	t.Cleanup(func() {
+		require.NoError(t, lock.Close())
+	})
+
+	acquired, err := lock.TryLock()
+	require.NoError(t, err)
+	require.True(t, acquired)
+
+	err = fixture.provisioner.removeHetznerNodes(
+		t.Context(), "fixture", RoleControlPlane, 2, clusterupdate.NewEmptyUpdateResult(),
+	)
+	require.ErrorIs(t, err, ErrControlPlaneScaleDownUnsafe)
+	require.ErrorContains(t, err, "removal already in progress")
+	require.Empty(t, fixture.apiWrites)
+	require.Empty(t, fixture.leaves)
+}
+
+func TestControlPlaneScaleDownRechecksStorageAfterPublishingRecoveryRecord(t *testing.T) {
+	t.Parallel()
+
+	fixture := newRemovalFixture(t)
+	fixture.volumesAfterRecord = true
+
+	err := fixture.provisioner.removeHetznerNodes(
+		t.Context(), "fixture", RoleControlPlane, 2, clusterupdate.NewEmptyUpdateResult(),
+	)
+	require.ErrorIs(t, err, ErrControlPlaneScaleDownUnsafe)
+	require.ErrorContains(t, err, "the cluster has 1 persistent volumes")
+	require.Empty(t, fixture.leaves)
+	require.Empty(t, fixture.deleted)
+	require.False(t, fixture.nodes["fixture-control-plane-1"].Spec.Unschedulable)
+	parent := filepath.Dir(fixture.provisioner.options.KubeconfigPath)
+	require.NoFileExists(t, filepath.Join(parent, removalRecordName("fixture", 1)))
+	archived, err := filepath.Glob(filepath.Join(parent, ".ksail-cp-aborted-fixture@1-*.json"))
+	require.NoError(t, err)
+	require.Len(t, archived, 1)
+}
+
+func TestControlPlaneScaleDownPreservesPreexistingCordon(t *testing.T) {
+	t.Parallel()
+
+	fixture := newRemovalFixture(t)
+	node := fixture.nodes["fixture-control-plane-1"]
+	node.Spec.Unschedulable = true
+	fixture.volumesAfterRecord = true
+
+	err := fixture.provisioner.removeHetznerNodes(
+		t.Context(), "fixture", RoleControlPlane, 2, clusterupdate.NewEmptyUpdateResult(),
+	)
+	require.ErrorIs(t, err, ErrControlPlaneScaleDownUnsafe)
+	require.ErrorContains(t, err, "the cluster has 1 persistent volumes")
+	require.True(t, node.Spec.Unschedulable)
+	require.Empty(t, fixture.apiWrites)
+	require.Empty(t, fixture.leaves)
+}
+
+func TestControlPlaneScaleDownPreservesChangedNodeAndRecoveryRecord(t *testing.T) {
+	t.Parallel()
+
+	fixture := newRemovalFixture(t)
+	fixture.volumesAfterRecord = true
+	fixture.changeNodeAfterRecord = true
+
+	err := fixture.provisioner.removeHetznerNodes(
+		t.Context(), "fixture", RoleControlPlane, 2, clusterupdate.NewEmptyUpdateResult(),
+	)
+	require.ErrorIs(t, err, ErrControlPlaneScaleDownUnsafe)
+	require.ErrorContains(t, err, "restore scheduling after pre-membership failure")
+	require.True(t, fixture.nodes["fixture-control-plane-1"].Spec.Unschedulable)
+	require.Empty(t, fixture.leaves)
+	parent := filepath.Dir(fixture.provisioner.options.KubeconfigPath)
+	require.FileExists(t, filepath.Join(parent, removalRecordName("fixture", 1)))
 }
 
 func TestControlPlaneScaleDownStopsIfEndpointMovesAfterMembership(t *testing.T) {
@@ -1026,7 +1185,8 @@ func TestControlPlaneScaleDownStopsIfEndpointMovesAfterMembership(t *testing.T) 
 		2,
 		clusterupdate.NewEmptyUpdateResult(),
 	)
-	require.Error(t, err)
+	require.ErrorIs(t, err, ErrControlPlaneScaleDownUnsafe)
+	require.ErrorContains(t, err, "assigned API endpoint changed")
 	require.Equal(t, []int64{1}, fixture.leaves)
 	require.Empty(t, fixture.deleted)
 }
@@ -1042,7 +1202,8 @@ func TestControlPlaneScaleDownBindsMembershipClientToTarget(t *testing.T) {
 		2,
 		clusterupdate.NewEmptyUpdateResult(),
 	)
-	require.Error(t, err)
+	require.ErrorIs(t, err, ErrControlPlaneScaleDownUnsafe)
+	require.ErrorContains(t, err, "membership client does not prove the planned nonleader target")
 	require.Empty(
 		t,
 		fixture.leaves,
@@ -1062,7 +1223,8 @@ func TestControlPlaneScaleDownStopsIfStorageAppearsAfterMembership(t *testing.T)
 		2,
 		clusterupdate.NewEmptyUpdateResult(),
 	)
-	require.Error(t, err)
+	require.ErrorIs(t, err, ErrControlPlaneScaleDownUnsafe)
+	require.ErrorContains(t, err, "target still uses storage volumes")
 	require.Equal(t, []int64{1}, fixture.leaves)
 	require.Empty(t, fixture.deleted)
 }
@@ -1078,7 +1240,8 @@ func TestControlPlaneScaleDownRequiresNativeDeletionReadback(t *testing.T) {
 		2,
 		clusterupdate.NewEmptyUpdateResult(),
 	)
-	require.Error(t, err)
+	require.ErrorIs(t, err, ErrControlPlaneScaleDownUnsafe)
+	require.ErrorContains(t, err, "native target deletion is not confirmed")
 	require.Equal(t, []int64{1}, fixture.leaves)
 	require.Equal(t, []int64{1}, fixture.deleted)
 }

@@ -3,6 +3,8 @@ package talosprovisioner
 import (
 	"errors"
 	"fmt"
+	"net"
+	"net/url"
 	"slices"
 	"strings"
 
@@ -72,6 +74,67 @@ func controlPlaneScaleDownTargets(
 	}
 
 	return targets, nil
+}
+
+// The client keeps its configured route throughout removal. The entire batch
+// must preserve that route, including the last target, before either is cordoned.
+func proveRetainedRemovalRoute(
+	serverURL string, servers, targets []*hcloud.Server, floating *hcloud.FloatingIP,
+) error {
+	endpoint, err := url.Parse(serverURL)
+	if err != nil {
+		return fmt.Errorf(
+			"%w: cannot parse the kubeconfig API route",
+			ErrControlPlaneScaleDownUnsafe,
+		)
+	}
+
+	address := net.ParseIP(endpoint.Hostname())
+	if address == nil || address.IsUnspecified() {
+		return fmt.Errorf(
+			"%w: kubeconfig API route must use a verified IP address",
+			ErrControlPlaneScaleDownUnsafe,
+		)
+	}
+
+	if floating.IP.Equal(address) {
+		return nil // Target selection has already excluded the floating endpoint owner.
+	}
+
+	var owner *hcloud.Server
+
+	for _, server := range servers {
+		if !hasRemovalRouteAddress(server, address) {
+			continue
+		}
+
+		if owner != nil {
+			return fmt.Errorf(
+				"%w: kubeconfig API route has ambiguous provider ownership",
+				ErrControlPlaneScaleDownUnsafe,
+			)
+		}
+
+		owner = server
+	}
+
+	if owner == nil || slices.ContainsFunc(targets, func(target *hcloud.Server) bool {
+		return target.ID == owner.ID
+	}) {
+		return fmt.Errorf(
+			"%w: kubeconfig API route is not on a retained control plane",
+			ErrControlPlaneScaleDownUnsafe,
+		)
+	}
+
+	return nil
+}
+
+func hasRemovalRouteAddress(server *hcloud.Server, address net.IP) bool {
+	return address.Equal(server.PublicNet.IPv4.IP) || address.Equal(server.PublicNet.IPv6.IP) ||
+		slices.ContainsFunc(server.PrivateNet, func(network hcloud.ServerPrivateNet) bool {
+			return address.Equal(network.IP)
+		})
 }
 
 func proveRemovableTargets(targets []*hcloud.Server) error {

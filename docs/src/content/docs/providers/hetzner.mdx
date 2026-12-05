@@ -229,10 +229,13 @@ fails a safety check, removal stops; KSail does not pick an older server instead
 Empty the selected servers first. Removal refuses a selected server that has
 application pods, even terminating or completed ones, attached Hetzner volumes,
 delete protection, a floating IP, Longhorn membership or unqualified local storage.
-KSail checks these again immediately before each membership change. Automatic
-control-plane removal supports only clusters without PersistentVolumes: if the
-cluster has any, removal refuses before changing anything. Only node agents and native static pods with rebuildable system
-volumes are permitted. KSail cordons the exact Node UID;
+Before cordoning any target, KSail verifies that the API server address in the selected
+kubeconfig context belongs to the retained floating IP or a retained control plane.
+Automated control-plane removal supports clusters without PersistentVolumes. KSail checks
+again immediately before asking etcd to remove the member and before deleting the server.
+Kubernetes and etcd handle these operations separately, so a change during the leave call
+can still stop deletion and require recovery review. Only node agents and native static pods
+with rebuildable system volumes are permitted. KSail cordons the exact Node UID;
 this path never evicts or deletes Pods through the API, so it does not consult
 PodDisruptionBudgets. Removing the server still stops the node agents and static
 Pods left on it. The kube-apiserver audit log directory that Talos keeps on each
@@ -242,13 +245,24 @@ Before each membership change, KSail verifies a private etcd snapshot beside the
 canonical kubeconfig in a `.ksail-control-plane-recovery-*` directory. These files
 contain cluster secrets: retain them in private recovery storage and never publish
 them as plaintext artifacts. A `.ksail-cp-removal-<cluster>@<server-id>.json` attempt record
-blocks every new removal for that cluster until the uncertain attempt is reviewed.
-A verified removal renames its record to `.ksail-cp-removed-<cluster>@<server-id>.json`,
-which is kept as evidence and blocks nothing.
-Automated control-plane removal runs from Linux, macOS or WSL2 and refuses to run on
-Windows, where the recovery record cannot be made durable before the membership change.
-If removal stops, inspect the actual member, server, Node and endpoint state before
-recovering that attempt; a failed RPC is not proof that nothing changed.
+blocks new removal attempts that use the same canonical kubeconfig directory.
+Run all automated removals for the cluster from that directory. The local cluster lock
+serializes those attempts, and the active record persists across process exits.
+
+A verified removal archives its record as `.ksail-cp-removed-<cluster>@<server-id>.json`.
+If KSail proves it stopped before invoking leave, it restores only the cordon it still
+owns and archives the record under `.ksail-cp-aborted-*`. Retain both kinds of archive
+and their snapshots in private recovery storage.
+
+If an active record remains, use the saved identities to verify etcd membership and
+quorum, the Hetzner server, the Kubernetes Node UID and the API endpoint. Resolve any
+partial removal first. After confirming a consistent cluster state and recording that
+evidence privately, move the active JSON record and its snapshot to private recovery
+storage before retrying. Leave the record active while any outcome remains uncertain.
+Keep the cluster lock file in place.
+
+Automated control-plane removal runs from Linux, macOS or WSL2, which can make the
+recovery record durable before membership changes.
 
 ### Autoscaler Configuration
 
