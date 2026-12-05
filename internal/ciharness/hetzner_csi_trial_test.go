@@ -147,37 +147,42 @@ func TestHetznerCSIProbeRequiresBindingAndDeletesItsNamespace(t *testing.T) {
 				require.Error(t, err, "%s", out)
 			}
 
-			trace, err := files.ReadFile("calls")
-			require.NoError(t, err)
-			assert.Contains(t, string(trace), "delete namespace ksail-hetzner-csi-42 ")
-			wait := strings.Index(string(trace), "wait --for=create serviceaccount/default ")
-			require.NotEqual(t, -1, wait)
-
-			apply := strings.Index(string(trace), "apply --request-timeout=15s -f -")
-			if mode == "waiting-for-account" {
-				assert.Equal(t, -1, apply)
-				require.NoFileExists(t, filepath.Join(temp, "resources"))
-
-				return
-			}
-
-			assert.Greater(t, apply, wait)
-			assert.Contains(
-				t,
-				string(trace),
-				"wait --for=jsonpath={.status.phase}=Bound pvc/ksail-csi-smoke",
-			)
-
-			if mode != "unbound" {
-				assert.Contains(t, string(trace), "wait --for=delete pv/pvc-test-volume")
-			}
-
-			objects, err := files.ReadFile("resources")
-			require.NoError(t, err)
-			assert.Contains(t, string(objects), "storageClassName: hcloud-volumes")
-			assert.Contains(t, string(objects), "claimName: ksail-csi-smoke")
+			assertHetznerCSIProbeEffects(t, files, mode)
 		})
 	}
+}
+
+func assertHetznerCSIProbeEffects(t *testing.T, files *os.Root, mode string) {
+	t.Helper()
+
+	trace, err := files.ReadFile("calls")
+	require.NoError(t, err)
+
+	calls := string(trace)
+	assert.Contains(t, calls, "delete namespace ksail-hetzner-csi-42 ")
+
+	wait := strings.Index(calls, "wait --for=create serviceaccount/default ")
+	require.NotEqual(t, -1, wait)
+
+	apply := strings.Index(calls, "apply --request-timeout=15s -f -")
+	if mode == "waiting-for-account" {
+		assert.Equal(t, -1, apply)
+		require.NoFileExists(t, filepath.Join(files.Name(), "resources"))
+
+		return
+	}
+
+	assert.Greater(t, apply, wait)
+	assert.Contains(t, calls, "wait --for=jsonpath={.status.phase}=Bound pvc/ksail-csi-smoke")
+
+	if mode != "unbound" {
+		assert.Contains(t, calls, "wait --for=delete pv/pvc-test-volume")
+	}
+
+	objects, err := files.ReadFile("resources")
+	require.NoError(t, err)
+	assert.Contains(t, string(objects), "storageClassName: hcloud-volumes")
+	assert.Contains(t, string(objects), "claimName: ksail-csi-smoke")
 }
 
 const hetznerCSIProbeHCloud = `#!/usr/bin/env bash
@@ -225,7 +230,8 @@ func TestHetznerCSIFallbackReclaimsOnlyTheWorkflowsDetachedVolume(t *testing.T) 
 			command := exec.CommandContext(t.Context(), "bash", script, "cleanup")
 			command.Dir = root
 
-			command.Env = append(os.Environ(),
+			command.Env = append(
+				os.Environ(),
 				"PATH="+temp+string(os.PathListSeparator)+os.Getenv("PATH"),
 				"HCLOUD_CALLS="+filepath.Join(temp, "calls"),
 				"HCLOUD_DELETED="+filepath.Join(temp, "deleted"),
