@@ -153,6 +153,22 @@ func (p *Provider) ResolveExposure(
 ) (*ExposureResult, error) {
 	spec = spec.withDefaults()
 
+	var result *ExposureResult
+
+	err := p.WithNestedAPILifecycle(ctx, spec.Namespace, func(ctx context.Context) error {
+		var err error
+
+		result, err = p.resolveExposure(ctx, dynamicClient, spec)
+
+		return err
+	})
+
+	return result, err
+}
+
+func (p *Provider) resolveExposure(
+	ctx context.Context, dynamicClient dynamic.Interface, spec APIExposureSpec,
+) (*ExposureResult, error) {
 	prior, err := p.priorNestedAPIGrant(ctx, spec.Namespace)
 	if err != nil {
 		return nil, err
@@ -678,6 +694,14 @@ func (p *Provider) DeleteAPIExposure(
 ) error {
 	namespace := NamespaceName(clusterName)
 
+	return p.WithNestedAPILifecycle(ctx, namespace, func(ctx context.Context) error {
+		return p.deleteAPIExposure(ctx, dynamicClient, namespace)
+	})
+}
+
+func (p *Provider) deleteAPIExposure(
+	ctx context.Context, dynamicClient dynamic.Interface, namespace string,
+) error {
 	err := p.RevokeNestedAPIGrant(ctx, namespace)
 	if err != nil {
 		return err

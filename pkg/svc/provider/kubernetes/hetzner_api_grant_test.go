@@ -15,14 +15,45 @@ import (
 	"github.com/hetznercloud/hcloud-go/v2/hcloud"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	coordinationv1 "k8s.io/api/coordination/v1"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/apimachinery/pkg/util/uuid"
 	dynamicfake "k8s.io/client-go/dynamic/fake"
 	"k8s.io/client-go/kubernetes/fake"
 	k8stesting "k8s.io/client-go/testing"
 )
+
+func TestManagedExposureRequiresLifecycleLease(t *testing.T) {
+	t.Parallel()
+
+	cloud := newAPIGrantCloud(t)
+	provider, client := newAPIGrantProviderWithClient(t, cloud, "hcloud://42")
+	busyLease := &coordinationv1.Lease{}
+	busyLease.Name = "ksail-nested-api.ksail-demo"
+
+	_, err := client.CoordinationV1().Leases(metav1.NamespaceSystem).Create(
+		t.Context(), busyLease, metav1.CreateOptions{},
+	)
+	require.NoError(t, err)
+
+	client.ClearActions()
+
+	_, err = provider.ResolveExposure(t.Context(), nil, apiGrantSpec())
+	require.ErrorContains(t, err, "nested API lifecycle is busy")
+
+	err = provider.DeleteAPIExposure(t.Context(), nil, "demo")
+	require.ErrorContains(t, err, "nested API lifecycle is busy")
+
+	assert.Zero(t, cloud.writes, "the current operation owns all exposure changes")
+
+	for _, action := range client.Actions() {
+		assert.NotEqual(t, "services", action.GetResource().Resource)
+	}
+}
 
 // Removing the grant or using the service's target port instead of its allocated
 // NodePort must fail this test. The real Hetzner rule writer talks only to httptest.
@@ -64,14 +95,18 @@ func TestHetznerNodePortFailedCreateRevokesWithCancelledContext(t *testing.T) {
 	cloud := newAPIGrantCloud(t)
 	prov := newAPIGrantProvider(t, cloud, "hcloud://42")
 	ctx, cancel := context.WithCancel(t.Context())
-	result, err := prov.ResolveExposure(ctx, nil, apiGrantSpec())
-	require.NoError(t, err)
-	cancel()
+	defer cancel()
 
 	failure := context.DeadlineExceeded
-	createErr := failure
-	createErr = result.CleanupOnFailure(ctx, createErr)
-	require.ErrorIs(t, createErr, failure)
+	err := prov.WithNestedAPILifecycle(ctx, "ksail-demo", func(ctx context.Context) error {
+		result, err := prov.ResolveExposure(ctx, nil, apiGrantSpec())
+		require.NoError(t, err)
+		cancel()
+
+		return result.CleanupOnFailure(ctx, failure)
+	})
+	require.ErrorIs(t, err, failure)
+	require.Equal(t, failure, err, "only the original readiness failure should remain")
 	require.Len(t, cloud.rules, 2, "cancelled readiness must not strand the port grant")
 }
 
@@ -249,6 +284,23 @@ func newAPIGrantProviderWithClient(
 		},
 	})
 	client := fake.NewClientset(objects...)
+	client.PrependReactor(
+		"create",
+		"leases",
+		func(action k8stesting.Action) (bool, runtime.Object, error) {
+			create, ok := action.(k8stesting.CreateAction)
+			require.True(t, ok)
+
+			created, ok := create.GetObject().(*coordinationv1.Lease)
+			require.True(t, ok)
+
+			created.UID = uuid.NewUUID()
+			created.ResourceVersion = "1"
+
+			return false, nil, nil
+		},
+	)
+
 	prov, err := kubeprovider.NewProvider(client, v1alpha1.OptionsKubernetes{})
 	require.NoError(t, err)
 
@@ -397,18 +449,60 @@ func TestHetznerNodePortFailedRetryRemovesItsOwnGrant(t *testing.T) {
 
 	cloud := newAPIGrantCloud(t)
 	prov := newAPIGrantProvider(t, cloud, "hcloud://42")
+
+	failure := context.DeadlineExceeded
+
+	for range 2 {
+		err := prov.WithNestedAPILifecycle(
+			t.Context(),
+			"ksail-demo",
+			func(ctx context.Context) error {
+				result, err := prov.ResolveExposure(ctx, nil, apiGrantSpec())
+				require.NoError(t, err)
+				require.Len(t, cloud.rules, 3)
+
+				return result.CleanupOnFailure(ctx, failure)
+			},
+		)
+		require.Equal(t, failure, err)
+		require.Len(t, cloud.rules, 2, "each failed attempt removes its own grant")
+	}
+}
+
+func TestManagedExposureCleanupRequiresOriginalScope(t *testing.T) {
+	t.Parallel()
+
+	cloud := newAPIGrantCloud(t)
+	prov, client := newAPIGrantProviderWithClient(t, cloud, "hcloud://42")
 	result, err := prov.ResolveExposure(t.Context(), nil, apiGrantSpec())
 	require.NoError(t, err)
 
 	failure := context.DeadlineExceeded
-	require.ErrorIs(t, result.CleanupOnFailure(t.Context(), failure), failure)
-	require.Len(t, cloud.rules, 2)
+	err = prov.WithNestedAPILifecycle(t.Context(), "ksail-demo", func(ctx context.Context) error {
+		return result.CleanupOnFailure(ctx, failure)
+	})
+	require.ErrorIs(t, err, failure)
+	require.ErrorContains(t, err, "require the active lifecycle lease")
+	assert.Len(t, cloud.rules, 3)
 
-	retry, err := prov.ResolveExposure(t.Context(), nil, apiGrantSpec())
-	require.NoError(t, err)
-	require.Len(t, cloud.rules, 3)
-	require.ErrorIs(t, retry.CleanupOnFailure(t.Context(), failure), failure)
-	require.Len(t, cloud.rules, 2, "a failed retry removes its own grant")
+	released := 0
+
+	for _, action := range client.Actions() {
+		deletion, ok := action.(k8stesting.DeleteAction)
+		if !ok || action.GetResource().Resource != "leases" {
+			continue
+		}
+
+		released++
+		preconditions := deletion.GetDeleteOptions().Preconditions
+		require.NotNil(t, preconditions)
+		require.NotNil(t, preconditions.UID)
+		require.NotEmpty(t, *preconditions.UID)
+		require.NotNil(t, preconditions.ResourceVersion)
+		require.Equal(t, "1", *preconditions.ResourceVersion)
+	}
+
+	require.Equal(t, 2, released, "both scopes release their exact lease")
 }
 
 // An unreadable host firewall stops exposure before any grant, so no rule is written

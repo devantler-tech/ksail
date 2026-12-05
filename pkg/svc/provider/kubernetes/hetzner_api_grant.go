@@ -95,11 +95,20 @@ func (p *Provider) grantNestedAPI(
 		return err
 	}
 
+	scope := p.currentNestedAPIScope(ctx, namespace)
+	if scope == nil || !scope.leased {
+		return errNestedAPILifecycleScope
+	}
+
 	cloud := hetzner.NewProvider(p.hetznerClient)
 
 	created, err := cloud.GrantNestedAPIPort(ctx, host, namespace, int(result.Port))
 	if created && !prior {
 		result.cleanupGrant = func(ctx context.Context) error {
+			if p.currentNestedAPIScope(ctx, namespace) != scope {
+				return errNestedAPILifecycleScope
+			}
+
 			err := cloud.RevokeNestedAPIPort(ctx, host, namespace)
 			if err != nil {
 				return fmt.Errorf("revoke nested API access: %w", err)
@@ -129,6 +138,12 @@ func (p *Provider) RevokeNestedAPIGrant(ctx context.Context, namespace string) e
 		return nil
 	}
 
+	return p.WithNestedAPILifecycle(ctx, namespace, func(ctx context.Context) error {
+		return p.revokeNestedAPIGrant(ctx, namespace)
+	})
+}
+
+func (p *Provider) revokeNestedAPIGrant(ctx context.Context, namespace string) error {
 	if p.hetznerClient == nil {
 		return p.requireNoHetznerHost(ctx, namespace)
 	}
@@ -137,6 +152,11 @@ func (p *Provider) RevokeNestedAPIGrant(ctx context.Context, namespace string) e
 	if err != nil || host == "" {
 		// No owned host firewall means KSail never granted this namespace anything.
 		return err
+	}
+
+	scope := p.currentNestedAPIScope(ctx, namespace)
+	if scope == nil || !scope.leased {
+		return errNestedAPILifecycleScope
 	}
 
 	err = hetzner.NewProvider(p.hetznerClient).RevokeNestedAPIPort(ctx, host, namespace)

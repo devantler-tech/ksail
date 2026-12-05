@@ -49,6 +49,18 @@ func (p *Provider) TeardownDinD(
 	dynClient dynamic.Interface,
 	clusterName string,
 ) error {
+	return p.WithNestedAPILifecycle(
+		ctx,
+		NamespaceName(clusterName),
+		func(ctx context.Context) error {
+			return p.teardownDinD(ctx, dynClient, clusterName)
+		},
+	)
+}
+
+func (p *Provider) teardownDinD(
+	ctx context.Context, dynClient dynamic.Interface, clusterName string,
+) error {
 	err := p.DeleteAPIExposure(ctx, dynClient, clusterName)
 	if err != nil {
 		return fmt.Errorf("delete API exposure: %w", err)

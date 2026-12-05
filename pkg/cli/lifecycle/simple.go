@@ -984,6 +984,32 @@ func (p *kubernetesCleanupProvisioner) verifyAndDeleteNamespace(
 	provider *kubernetesprovider.Provider,
 	namespaceName string,
 ) error {
+	err := provider.WithNestedAPILifecycle(ctx, namespaceName, func(ctx context.Context) error {
+		return p.deleteOwnedNamespace(ctx, provider, namespaceName)
+	})
+	if err != nil {
+		return fmt.Errorf("clean up nested namespace: %w", err)
+	}
+
+	return nil
+}
+
+// resolveKubernetesOption resolves a value from an environment variable (preferred) or direct config value.
+func resolveKubernetesOption(value, envVar string) string {
+	if envVar != "" {
+		if envValue := os.Getenv(envVar); envValue != "" {
+			return envValue
+		}
+	}
+
+	return value
+}
+
+func (p *kubernetesCleanupProvisioner) deleteOwnedNamespace(
+	ctx context.Context,
+	provider *kubernetesprovider.Provider,
+	namespaceName string,
+) error {
 	owned, identity, err := p.namespaceOwnership(ctx, namespaceName)
 	if err != nil {
 		return err
@@ -1009,15 +1035,4 @@ func (p *kubernetesCleanupProvisioner) verifyAndDeleteNamespace(
 	}
 
 	return nil
-}
-
-// resolveKubernetesOption resolves a value from an environment variable (preferred) or direct config value.
-func resolveKubernetesOption(value, envVar string) string {
-	if envVar != "" {
-		if envValue := os.Getenv(envVar); envValue != "" {
-			return envValue
-		}
-	}
-
-	return value
 }

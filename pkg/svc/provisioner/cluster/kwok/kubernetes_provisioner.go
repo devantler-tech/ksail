@@ -96,154 +96,16 @@ func kwokContainerNames(clusterName string) []string {
 }
 
 // Create creates a KWOK cluster inside a DinD pod on the host Kubernetes cluster.
-//
-//nolint:cyclop,funlen // Sequential multi-step provisioning flow — extracting steps would obscure the overall sequence.
 func (p *KubernetesProvisioner) Create(ctx context.Context, name string) error {
 	target := p.resolveName(name)
 
-	// Step 1: Ensure namespace + DinD pod
-	err := p.setupDinD(ctx, target)
-	if err != nil {
-		return err
-	}
-
-	// Step 1b: Resolve a stable, server-side exposure (Gateway → LoadBalancer → NodePort) for the
-	// nested API server. The API server is pinned to a fixed port (below) so the address can be
-	// resolved up-front and added to the API server cert SANs.
-	exposure, err := p.k8sProvider.ResolveExposure(
-		ctx, p.dynamicClient,
-		kubernetesprovider.APIExposureSpec{
-			ClusterName:      target,
-			APIPort:          kubernetesprovider.DinDAPIServerPort,
-			GatewayClassName: p.gatewayClassName,
-			HostAddress:      p.restConfig.Host,
+	err := p.k8sProvider.WithNestedAPILifecycle(
+		ctx, kubernetesprovider.NamespaceName(target), func(ctx context.Context) error {
+			return p.createNestedCluster(ctx, name, target)
 		},
 	)
 	if err != nil {
-		return fmt.Errorf("expose API server: %w", exposure.CleanupOnFailure(ctx, err))
-	}
-
-	// Step 1c: Pin the API server port and add the exposure address to the API server cert SANs
-	// (kwokctl reads this from a generated KwokctlConfiguration), so kubectl verifies TLS when
-	// connecting via the stable address.
-	cleanupCfg, err := p.applyKwokCertSANs(exposure.Address)
-	if err != nil {
-		return fmt.Errorf("configure kwok cert SANs: %w", exposure.CleanupOnFailure(ctx, err))
-	}
-	defer cleanupCfg()
-
-	// Step 2: Pre-create placeholder files in DinD at the exact paths kwokctl
-	// will reference in Docker bind mounts. Without this, Docker auto-creates
-	// missing bind mount sources as directories, causing kube-apiserver to fail
-	// with "read /etc/kubernetes/pki/admin.key: is a directory".
-	_, _ = fmt.Fprintln(os.Stdout, "► preparing DinD bind mount paths")
-
-	err = p.createPlaceholderFiles(ctx, target)
-	if err != nil {
-		return fmt.Errorf("create placeholder files: %w", exposure.CleanupOnFailure(ctx, err))
-	}
-
-	// Step 3: Start exec tunnel for Docker API (2375)
-	dockerPF, err := p.k8sProvider.StartExecTunnel(
-		ctx, p.restConfig, target,
-		kubernetesprovider.DinDPodName, kubernetesprovider.DinDContainerName,
-		kubernetesprovider.DinDDockerPort,
-	)
-	if err != nil {
-		return fmt.Errorf("exec tunnel Docker API: %w", exposure.CleanupOnFailure(ctx, err))
-	}
-
-	defer dockerPF.Close()
-
-	// Step 4: Create the KWOK cluster via kwokctl SDK with DOCKER_HOST → DinD.
-	// kwokctl generates PKI locally, writes Docker Compose containers inside DinD.
-	// Containers are created with file-level bind mounts (thanks to placeholders)
-	// but crash-loop because the placeholder files are empty.
-	_, _ = fmt.Fprintln(
-		os.Stdout,
-		"► creating KWOK cluster via SDK (DOCKER_HOST → exec tunnel → DinD)",
-	)
-
-	err = kubernetesprovider.WithRemoteDockerHost(dockerPF, func() error {
-		return p.CreateCluster(ctx, name)
-	})
-	if err != nil {
-		return fmt.Errorf("kwok create via SDK: %w", exposure.CleanupOnFailure(ctx, err))
-	}
-
-	// Step 5: Copy real PKI, kubeconfig, and kwok.yaml from the local host
-	// (where kwokctl wrote them) into DinD, overwriting the placeholders.
-	_, _ = fmt.Fprintln(os.Stdout, "► syncing PKI and config into DinD")
-
-	err = p.copyStateToDinD(ctx, target)
-	if err != nil {
-		return fmt.Errorf("copy state to DinD: %w", exposure.CleanupOnFailure(ctx, err))
-	}
-
-	// Step 6: Restart crash-looping containers so they pick up the real files.
-	// Bind mounts reference the DinD filesystem; a restart rereads the content.
-	_, _ = fmt.Fprintln(os.Stdout, "► restarting KWOK containers in DinD")
-
-	err = p.restartContainersInDinD(ctx, target)
-	if err != nil {
-		return fmt.Errorf("restart containers: %w", exposure.CleanupOnFailure(ctx, err))
-	}
-
-	// Step 7: Discover the API server port from the kubeconfig that kwokctl wrote.
-	apiServerPort, err := p.discoverAPIServerPort(name)
-	if err != nil {
-		return fmt.Errorf("discover API server port: %w", exposure.CleanupOnFailure(ctx, err))
-	}
-
-	// Step 8: Port-forward the nested API server from DinD to localhost. This forward is
-	// transient — it is only used for the readiness check and node scaling below, and is closed
-	// before Create returns. Steady-state access goes through the stable exposure address.
-	_, _ = fmt.Fprintln(os.Stdout, "► port-forwarding nested API server to localhost")
-
-	portForward, err := p.k8sProvider.StartPortForward(
-		ctx, p.restConfig, target,
-		kubernetesprovider.DinDPodName, apiServerPort,
-	)
-	if err != nil {
-		return fmt.Errorf("port-forward API server: %w", exposure.CleanupOnFailure(ctx, err))
-	}
-
-	defer portForward.Close()
-
-	// Step 9: Temporarily point the kubeconfig at the loopback port-forward so the readiness
-	// check and node scaling can reach the API during creation (the cert includes 127.0.0.1).
-	err = p.rewriteKubeconfig(name, fmt.Sprintf("https://127.0.0.1:%d", portForward.LocalPort))
-	if err != nil {
-		return fmt.Errorf("rewrite kubeconfig: %w", exposure.CleanupOnFailure(ctx, err))
-	}
-
-	// Step 10: Wait for the nested API server to be reachable through port-forward.
-	_, _ = fmt.Fprintln(os.Stdout, "► waiting for nested API server to be ready")
-
-	err = k8s.WaitForAPIServer(ctx, p.kubeconfigPath, "kwok-"+target)
-	if err != nil {
-		return fmt.Errorf("wait for API server: %w", exposure.CleanupOnFailure(ctx, err))
-	}
-
-	// Step 11: Scale simulated nodes — now the API server is accessible via port-forward
-	_, _ = fmt.Fprintln(os.Stdout, "► creating simulated KWOK node")
-
-	err = p.ScaleNodes(ctx, name)
-	if err != nil {
-		return fmt.Errorf("kwok scale via SDK: %w", exposure.CleanupOnFailure(ctx, err))
-	}
-
-	// Step 12: Point the kubeconfig at the stable exposure address (survives the CLI process exit).
-	err = p.rewriteKubeconfig(name, exposure.ServerURL())
-	if err != nil {
-		return fmt.Errorf("rewrite kubeconfig: %w", exposure.CleanupOnFailure(ctx, err))
-	}
-
-	// Step 13: Publish the nested cluster's kubeconfig as a host-cluster Secret so the operator's
-	// Connector can install components into the child cluster (see connector.go).
-	err = p.publishConnectorKubeconfig(ctx, target)
-	if err != nil {
-		return fmt.Errorf("publish connector kubeconfig: %w", exposure.CleanupOnFailure(ctx, err))
+		return fmt.Errorf("create nested KWOK cluster: %w", err)
 	}
 
 	return nil
@@ -607,6 +469,159 @@ func (p *KubernetesProvisioner) publishConnectorKubeconfig(
 	)
 	if err != nil {
 		return fmt.Errorf("kwok: %w", err)
+	}
+
+	return nil
+}
+
+//nolint:cyclop,funlen // Sequential multi-step provisioning flow — extracting steps would obscure the overall sequence.
+func (p *KubernetesProvisioner) createNestedCluster(
+	ctx context.Context,
+	name, target string,
+) error {
+	// Step 1: Ensure namespace + DinD pod
+	err := p.setupDinD(ctx, target)
+	if err != nil {
+		return err
+	}
+
+	// Step 1b: Resolve a stable, server-side exposure (Gateway → LoadBalancer → NodePort) for the
+	// nested API server. The API server is pinned to a fixed port (below) so the address can be
+	// resolved up-front and added to the API server cert SANs.
+	exposure, err := p.k8sProvider.ResolveExposure(
+		ctx, p.dynamicClient,
+		kubernetesprovider.APIExposureSpec{
+			ClusterName:      target,
+			APIPort:          kubernetesprovider.DinDAPIServerPort,
+			GatewayClassName: p.gatewayClassName,
+			HostAddress:      p.restConfig.Host,
+		},
+	)
+	if err != nil {
+		return fmt.Errorf("expose API server: %w", exposure.CleanupOnFailure(ctx, err))
+	}
+
+	// Step 1c: Pin the API server port and add the exposure address to the API server cert SANs
+	// (kwokctl reads this from a generated KwokctlConfiguration), so kubectl verifies TLS when
+	// connecting via the stable address.
+	cleanupCfg, err := p.applyKwokCertSANs(exposure.Address)
+	if err != nil {
+		return fmt.Errorf("configure kwok cert SANs: %w", exposure.CleanupOnFailure(ctx, err))
+	}
+	defer cleanupCfg()
+
+	// Step 2: Pre-create placeholder files in DinD at the exact paths kwokctl
+	// will reference in Docker bind mounts. Without this, Docker auto-creates
+	// missing bind mount sources as directories, causing kube-apiserver to fail
+	// with "read /etc/kubernetes/pki/admin.key: is a directory".
+	_, _ = fmt.Fprintln(os.Stdout, "► preparing DinD bind mount paths")
+
+	err = p.createPlaceholderFiles(ctx, target)
+	if err != nil {
+		return fmt.Errorf("create placeholder files: %w", exposure.CleanupOnFailure(ctx, err))
+	}
+
+	// Step 3: Start exec tunnel for Docker API (2375)
+	dockerPF, err := p.k8sProvider.StartExecTunnel(
+		ctx, p.restConfig, target,
+		kubernetesprovider.DinDPodName, kubernetesprovider.DinDContainerName,
+		kubernetesprovider.DinDDockerPort,
+	)
+	if err != nil {
+		return fmt.Errorf("exec tunnel Docker API: %w", exposure.CleanupOnFailure(ctx, err))
+	}
+
+	defer dockerPF.Close()
+
+	// Step 4: Create the KWOK cluster via kwokctl SDK with DOCKER_HOST → DinD.
+	// kwokctl generates PKI locally, writes Docker Compose containers inside DinD.
+	// Containers are created with file-level bind mounts (thanks to placeholders)
+	// but crash-loop because the placeholder files are empty.
+	_, _ = fmt.Fprintln(
+		os.Stdout,
+		"► creating KWOK cluster via SDK (DOCKER_HOST → exec tunnel → DinD)",
+	)
+
+	err = kubernetesprovider.WithRemoteDockerHost(dockerPF, func() error {
+		return p.CreateCluster(ctx, name)
+	})
+	if err != nil {
+		return fmt.Errorf("kwok create via SDK: %w", exposure.CleanupOnFailure(ctx, err))
+	}
+
+	// Step 5: Copy real PKI, kubeconfig, and kwok.yaml from the local host
+	// (where kwokctl wrote them) into DinD, overwriting the placeholders.
+	_, _ = fmt.Fprintln(os.Stdout, "► syncing PKI and config into DinD")
+
+	err = p.copyStateToDinD(ctx, target)
+	if err != nil {
+		return fmt.Errorf("copy state to DinD: %w", exposure.CleanupOnFailure(ctx, err))
+	}
+
+	// Step 6: Restart crash-looping containers so they pick up the real files.
+	// Bind mounts reference the DinD filesystem; a restart rereads the content.
+	_, _ = fmt.Fprintln(os.Stdout, "► restarting KWOK containers in DinD")
+
+	err = p.restartContainersInDinD(ctx, target)
+	if err != nil {
+		return fmt.Errorf("restart containers: %w", exposure.CleanupOnFailure(ctx, err))
+	}
+
+	// Step 7: Discover the API server port from the kubeconfig that kwokctl wrote.
+	apiServerPort, err := p.discoverAPIServerPort(name)
+	if err != nil {
+		return fmt.Errorf("discover API server port: %w", exposure.CleanupOnFailure(ctx, err))
+	}
+
+	// Step 8: Port-forward the nested API server from DinD to localhost. This forward is
+	// transient — it is only used for the readiness check and node scaling below, and is closed
+	// before Create returns. Steady-state access goes through the stable exposure address.
+	_, _ = fmt.Fprintln(os.Stdout, "► port-forwarding nested API server to localhost")
+
+	portForward, err := p.k8sProvider.StartPortForward(
+		ctx, p.restConfig, target,
+		kubernetesprovider.DinDPodName, apiServerPort,
+	)
+	if err != nil {
+		return fmt.Errorf("port-forward API server: %w", exposure.CleanupOnFailure(ctx, err))
+	}
+
+	defer portForward.Close()
+
+	// Step 9: Temporarily point the kubeconfig at the loopback port-forward so the readiness
+	// check and node scaling can reach the API during creation (the cert includes 127.0.0.1).
+	err = p.rewriteKubeconfig(name, fmt.Sprintf("https://127.0.0.1:%d", portForward.LocalPort))
+	if err != nil {
+		return fmt.Errorf("rewrite kubeconfig: %w", exposure.CleanupOnFailure(ctx, err))
+	}
+
+	// Step 10: Wait for the nested API server to be reachable through port-forward.
+	_, _ = fmt.Fprintln(os.Stdout, "► waiting for nested API server to be ready")
+
+	err = k8s.WaitForAPIServer(ctx, p.kubeconfigPath, "kwok-"+target)
+	if err != nil {
+		return fmt.Errorf("wait for API server: %w", exposure.CleanupOnFailure(ctx, err))
+	}
+
+	// Step 11: Scale simulated nodes — now the API server is accessible via port-forward
+	_, _ = fmt.Fprintln(os.Stdout, "► creating simulated KWOK node")
+
+	err = p.ScaleNodes(ctx, name)
+	if err != nil {
+		return fmt.Errorf("kwok scale via SDK: %w", exposure.CleanupOnFailure(ctx, err))
+	}
+
+	// Step 12: Point the kubeconfig at the stable exposure address (survives the CLI process exit).
+	err = p.rewriteKubeconfig(name, exposure.ServerURL())
+	if err != nil {
+		return fmt.Errorf("rewrite kubeconfig: %w", exposure.CleanupOnFailure(ctx, err))
+	}
+
+	// Step 13: Publish the nested cluster's kubeconfig as a host-cluster Secret so the operator's
+	// Connector can install components into the child cluster (see connector.go).
+	err = p.publishConnectorKubeconfig(ctx, target)
+	if err != nil {
+		return fmt.Errorf("publish connector kubeconfig: %w", exposure.CleanupOnFailure(ctx, err))
 	}
 
 	return nil

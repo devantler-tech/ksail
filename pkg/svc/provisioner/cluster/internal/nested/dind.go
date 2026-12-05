@@ -50,36 +50,13 @@ func (l DinDLifecycle) Delete(
 	target, contextName string,
 	innerDelete func() error,
 ) error {
-	// Best-effort: delete the child cluster inside DinD via the inner SDK.
-	dockerPF, pfErr := l.Provider.StartExecTunnel(
-		ctx, l.RestConfig, target,
-		kubernetesprovider.DinDPodName, kubernetesprovider.DinDContainerName,
-		kubernetesprovider.DinDDockerPort,
+	err := l.Provider.WithNestedAPILifecycle(
+		ctx, kubernetesprovider.NamespaceName(target), func(ctx context.Context) error {
+			return l.deleteNestedCluster(ctx, target, contextName, innerDelete)
+		},
 	)
-	if pfErr == nil {
-		defer dockerPF.Close()
-
-		_ = kubernetesprovider.WithRemoteDockerHost(dockerPF, innerDelete)
-	}
-
-	// Clean up API exposure, DinD, and namespace.
-	err := l.Provider.TeardownDinD(ctx, l.DynamicClient, target)
 	if err != nil {
-		return fmt.Errorf("teardown DinD: %w", err)
-	}
-
-	if l.KubeconfigPath == "" {
-		return nil
-	}
-
-	writer := l.LogWriter
-	if writer == nil {
-		writer = io.Discard
-	}
-
-	err = k8s.CleanupKubeconfig(l.KubeconfigPath, contextName, contextName, contextName, writer)
-	if err != nil {
-		return fmt.Errorf("cleanup kubeconfig: %w", err)
+		return fmt.Errorf("teardown nested cluster: %w", err)
 	}
 
 	return nil
@@ -117,6 +94,44 @@ func (l DinDLifecycle) SetupDinD(
 	err := l.Provider.SetupDinD(ctx, target, distribution, persistence)
 	if err != nil {
 		return fmt.Errorf("setup DinD: %w", err)
+	}
+
+	return nil
+}
+
+func (l DinDLifecycle) deleteNestedCluster(
+	ctx context.Context, target, contextName string, innerDelete func() error,
+) error {
+	// Best-effort: delete the child cluster inside DinD via the inner SDK.
+	dockerPF, pfErr := l.Provider.StartExecTunnel(
+		ctx, l.RestConfig, target,
+		kubernetesprovider.DinDPodName, kubernetesprovider.DinDContainerName,
+		kubernetesprovider.DinDDockerPort,
+	)
+	if pfErr == nil {
+		defer dockerPF.Close()
+
+		_ = kubernetesprovider.WithRemoteDockerHost(dockerPF, innerDelete)
+	}
+
+	// Clean up API exposure, DinD, and namespace.
+	err := l.Provider.TeardownDinD(ctx, l.DynamicClient, target)
+	if err != nil {
+		return fmt.Errorf("teardown DinD: %w", err)
+	}
+
+	if l.KubeconfigPath == "" {
+		return nil
+	}
+
+	writer := l.LogWriter
+	if writer == nil {
+		writer = io.Discard
+	}
+
+	err = k8s.CleanupKubeconfig(l.KubeconfigPath, contextName, contextName, contextName, writer)
+	if err != nil {
+		return fmt.Errorf("cleanup kubeconfig: %w", err)
 	}
 
 	return nil

@@ -183,58 +183,12 @@ func (p *K3kProvisioner) Create(ctx context.Context, name string) error {
 
 	namespace := k3kNamespacePrefix + clusterName
 
-	// Preserve the host kubeconfig's current-context (which MergeKubeconfig would otherwise
-	// overwrite with the nested cluster) when the host is resolved from current-context. With an
-	// explicit host context configured, leave the user pointed at the new nested cluster.
-	restoreContext, err := k8s.PreserveCurrentContextUnlessExplicit(p.kubeconfigPath, p.hostContext)
+	err := p.k8sProvider.WithNestedAPILifecycle(ctx, namespace, func(ctx context.Context) error {
+		return p.createNestedCluster(ctx, clusterName, namespace)
+	})
 	if err != nil {
-		return fmt.Errorf("preserve host kubeconfig context: %w", err)
+		return fmt.Errorf("create k3k cluster: %w", err)
 	}
-
-	defer restoreContext()
-
-	exposure, err := p.setupCluster(ctx, clusterName, namespace)
-	if err != nil {
-		return fmt.Errorf("create nested cluster: %w", exposure.CleanupOnFailure(ctx, err))
-	}
-
-	// Opt-in (KSAIL_NESTED_DEBUG) diagnostic: confirm the pinned K3s version and
-	// feature-gate serverArgs actually reached the nested apiserver (Calico's CRD
-	// chart needs admissionregistration.k8s.io/v1beta1 MutatingAdmissionPolicy).
-	p.dumpNestedK3sDiagnostics(ctx, clusterName, namespace)
-
-	// Persist the stable exposure URL in the kubeconfig (so it stays valid after the
-	// CLI exits), and make it reachable for in-process post-creation setup (e.g.
-	// installing Calico) by binding a session port-forward to that same NodePort. The
-	// NodePort address is otherwise typically not host-reachable. Best-effort: if the
-	// forward can't be established, the persisted endpoint is still the stable address
-	// (default-CNI clusters don't need to reach the nested API during creation).
-	serverURL := exposure.ServerURL()
-
-	err = p.startAPIServerPortForward(ctx, clusterName, namespace, int(exposure.Port))
-	if err != nil {
-		_, _ = fmt.Fprintf(
-			os.Stdout,
-			"⚠ could not port-forward nested API server on port %d (%v); "+
-				"post-creation CNI install may be unreachable\n",
-			exposure.Port, err,
-		)
-	}
-
-	err = p.connectAndMergeKubeconfig(ctx, clusterName, namespace, serverURL)
-	if err != nil {
-		// Avoid leaking the port-forward goroutine/listener if a later step fails.
-		p.closeAPIServerPortForward()
-
-		return fmt.Errorf("create nested cluster: %w", exposure.CleanupOnFailure(ctx, err))
-	}
-
-	_, _ = fmt.Fprintf(
-		os.Stdout,
-		"✓ k3k cluster %q ready (context: k3k-%s)\n",
-		clusterName,
-		clusterName,
-	)
 
 	return nil
 }
@@ -242,36 +196,14 @@ func (p *K3kProvisioner) Create(ctx context.Context, name string) error {
 // Delete removes the k3k cluster by deleting the Cluster CR and namespace.
 func (p *K3kProvisioner) Delete(ctx context.Context, name string) error {
 	clusterName := p.effectiveClusterName(name)
-
-	p.closeAPIServerPortForward()
-
 	namespace := k3kNamespacePrefix + clusterName
 
-	err := p.k8sProvider.RevokeNestedAPIGrant(ctx, namespace)
+	err := p.k8sProvider.WithNestedAPILifecycle(ctx, namespace, func(ctx context.Context) error {
+		return p.deleteNestedCluster(ctx, clusterName, namespace)
+	})
 	if err != nil {
-		return fmt.Errorf("revoke nested API before deletion: %w", err)
+		return fmt.Errorf("delete k3k cluster: %w", err)
 	}
-
-	// Delete the namespace (cascading delete removes Cluster CR, pods, services, etc.)
-	_, _ = fmt.Fprintf(os.Stdout, "► deleting namespace %s\n", namespace)
-
-	err = p.hostClientset.CoreV1().Namespaces().Delete(ctx, namespace, metav1.DeleteOptions{})
-	if err != nil && !apierrors.IsNotFound(err) {
-		return fmt.Errorf("delete namespace %s: %w", namespace, err)
-	}
-
-	// The guard policy and binding are cluster-scoped, so the namespace delete above does not
-	// reach them.
-	err = p.deletePrivilegedPodGuard(ctx, clusterName)
-	if err != nil {
-		return err
-	}
-
-	// Clean up kubeconfig entries
-	contextName := "k3k-" + clusterName
-	_ = k8s.CleanupKubeconfig(p.kubeconfigPath, contextName, contextName, contextName, os.Stdout)
-
-	_, _ = fmt.Fprintf(os.Stdout, "✓ k3k cluster %q deleted\n", clusterName)
 
 	return nil
 }
@@ -1193,4 +1125,97 @@ func rewriteK3kKubeconfig(kubeconfig, serverURL, clusterName string) string {
 	result = strings.ReplaceAll(result, "current-context: default", "current-context: "+contextName)
 
 	return result
+}
+
+func (p *K3kProvisioner) createNestedCluster(
+	ctx context.Context, clusterName, namespace string,
+) error {
+	// Preserve the host kubeconfig's current-context (which MergeKubeconfig would otherwise
+	// overwrite with the nested cluster) when the host is resolved from current-context. With an
+	// explicit host context configured, leave the user pointed at the new nested cluster.
+	restoreContext, err := k8s.PreserveCurrentContextUnlessExplicit(p.kubeconfigPath, p.hostContext)
+	if err != nil {
+		return fmt.Errorf("preserve host kubeconfig context: %w", err)
+	}
+
+	defer restoreContext()
+
+	exposure, err := p.setupCluster(ctx, clusterName, namespace)
+	if err != nil {
+		return fmt.Errorf("create nested cluster: %w", exposure.CleanupOnFailure(ctx, err))
+	}
+
+	// Opt-in (KSAIL_NESTED_DEBUG) diagnostic: confirm the pinned K3s version and
+	// feature-gate serverArgs actually reached the nested apiserver (Calico's CRD
+	// chart needs admissionregistration.k8s.io/v1beta1 MutatingAdmissionPolicy).
+	p.dumpNestedK3sDiagnostics(ctx, clusterName, namespace)
+
+	// Persist the stable exposure URL in the kubeconfig (so it stays valid after the
+	// CLI exits), and make it reachable for in-process post-creation setup (e.g.
+	// installing Calico) by binding a session port-forward to that same NodePort. The
+	// NodePort address is otherwise typically not host-reachable. Best-effort: if the
+	// forward can't be established, the persisted endpoint is still the stable address
+	// (default-CNI clusters don't need to reach the nested API during creation).
+	serverURL := exposure.ServerURL()
+
+	err = p.startAPIServerPortForward(ctx, clusterName, namespace, int(exposure.Port))
+	if err != nil {
+		_, _ = fmt.Fprintf(
+			os.Stdout,
+			"⚠ could not port-forward nested API server on port %d (%v); "+
+				"post-creation CNI install may be unreachable\n",
+			exposure.Port, err,
+		)
+	}
+
+	err = p.connectAndMergeKubeconfig(ctx, clusterName, namespace, serverURL)
+	if err != nil {
+		// Avoid leaking the port-forward goroutine/listener if a later step fails.
+		p.closeAPIServerPortForward()
+
+		return fmt.Errorf("create nested cluster: %w", exposure.CleanupOnFailure(ctx, err))
+	}
+
+	_, _ = fmt.Fprintf(
+		os.Stdout,
+		"✓ k3k cluster %q ready (context: k3k-%s)\n",
+		clusterName,
+		clusterName,
+	)
+
+	return nil
+}
+
+func (p *K3kProvisioner) deleteNestedCluster(
+	ctx context.Context, clusterName, namespace string,
+) error {
+	p.closeAPIServerPortForward()
+
+	err := p.k8sProvider.RevokeNestedAPIGrant(ctx, namespace)
+	if err != nil {
+		return fmt.Errorf("revoke nested API before deletion: %w", err)
+	}
+
+	// Delete the namespace (cascading delete removes Cluster CR, pods, services, etc.)
+	_, _ = fmt.Fprintf(os.Stdout, "► deleting namespace %s\n", namespace)
+
+	err = p.hostClientset.CoreV1().Namespaces().Delete(ctx, namespace, metav1.DeleteOptions{})
+	if err != nil && !apierrors.IsNotFound(err) {
+		return fmt.Errorf("delete namespace %s: %w", namespace, err)
+	}
+
+	// The guard policy and binding are cluster-scoped, so the namespace delete above does not
+	// reach them.
+	err = p.deletePrivilegedPodGuard(ctx, clusterName)
+	if err != nil {
+		return err
+	}
+
+	// Clean up kubeconfig entries
+	contextName := "k3k-" + clusterName
+	_ = k8s.CleanupKubeconfig(p.kubeconfigPath, contextName, contextName, contextName, os.Stdout)
+
+	_, _ = fmt.Fprintf(os.Stdout, "✓ k3k cluster %q deleted\n", clusterName)
+
+	return nil
 }
