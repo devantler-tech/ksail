@@ -5828,9 +5828,9 @@ github.com/gookit/color
 Material: m259d89a7ce2757d2 (license), SHA-256 42c8d055a76a6a91e8f7102a106cd5929592d193aab7d43cdd816a93b24fa218
 Files: LICENSE
 
-Component: github.com/gopacket/gopacket@v1.8.0
-Source: https://proxy.golang.org/github.com/gopacket/gopacket/@v/v1.8.0.zip
-Selected Go source checksum: h1:1kiBo8+AXwzvqRBpJ01HvU6GQsb0oPK10tLJpuutEiw=
+Component: github.com/gopacket/gopacket@v1.8.1
+Source: https://proxy.golang.org/github.com/gopacket/gopacket/@v/v1.8.1.zip
+Selected Go source checksum: h1:QFijl78RTLywawsF+0JWcYx821Spqq0KPA99aUnW8w8=
 Raw classifier detections: BSD-3-Clause
 Effective package-admission terms: BSD-3-Clause
 Packages:
