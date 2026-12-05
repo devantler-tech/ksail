@@ -59,6 +59,9 @@ func (p *Provider) priorNestedAPIGrant(ctx context.Context, namespace string) (b
 	}
 
 	host, err := p.ownedHetznerHost(ctx, false)
+	if apierrors.IsForbidden(err) {
+		return false, nil
+	}
 	if err != nil || host == "" {
 		return false, err
 	}
@@ -83,6 +86,9 @@ func (p *Provider) grantNestedAPI(
 	result *ExposureResult,
 ) error {
 	host, err := p.ownedHetznerHost(ctx, true)
+	if apierrors.IsForbidden(err) {
+		return nil
+	}
 	if err != nil || host == "" {
 		return err
 	}
@@ -163,15 +169,10 @@ func (p *Provider) requireNoHetznerHost(ctx context.Context, namespace string) e
 	return nil
 }
 
-// hostNodes lists the host nodes for a grant decision. An identity that may not read nodes
-// cannot prove a Hetzner host, so a forbidden read yields no nodes: KSail then neither grants
-// nor requires a Hetzner credential, and ordinary exposure and deletion keep working.
+// hostNodes preserves authorization errors so cleanup can distinguish an unreadable host
+// from a host without Hetzner nodes.
 func (p *Provider) hostNodes(ctx context.Context) ([]corev1.Node, error) {
 	nodes, err := p.client.CoreV1().Nodes().List(ctx, metav1.ListOptions{})
-	if apierrors.IsForbidden(err) {
-		return nil, nil
-	}
-
 	if err != nil {
 		return nil, fmt.Errorf("read host nodes for nested API grant: %w", err)
 	}

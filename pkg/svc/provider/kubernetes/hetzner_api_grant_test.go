@@ -473,9 +473,9 @@ func TestHetznerNodePortGatewayFallbackKeepsRunningClusterGrant(t *testing.T) {
 	require.Len(t, cloud.rules, 3, "the running cluster keeps its grant")
 }
 
-// An identity that may not read host nodes cannot prove a Hetzner host. Exposure and
-// deletion keep working without touching the firewall, with or without a credential.
-func TestHetznerNodePortForbiddenNodeReadKeepsLifecycleWorking(t *testing.T) {
+// Revocation requires enough access to inspect the host, with or without a
+// Hetzner credential.
+func TestHetznerNodePortRevocationPreservesNodeListAuthorization(t *testing.T) {
 	t.Parallel()
 
 	for _, withCredential := range []bool{false, true} {
@@ -492,7 +492,13 @@ func TestHetznerNodePortForbiddenNodeReadKeepsLifecycleWorking(t *testing.T) {
 					schema.GroupResource{Resource: "nodes"}, "", errGatewayUnavailable)
 			})
 
-		require.NoError(t, prov.RevokeNestedAPIGrant(t.Context(), "ksail-demo"))
+		exposure, err := prov.ResolveExposure(t.Context(), nil, apiGrantSpec())
+		require.NoError(t, err)
+		assert.Equal(t, kubeprovider.ExposureNodePort, exposure.Kind)
+
+		err = prov.RevokeNestedAPIGrant(t.Context(), "ksail-demo")
+		require.Error(t, err)
+		assert.True(t, apierrors.IsForbidden(err))
 		assert.Zero(t, cloud.writes)
 	}
 }

@@ -150,6 +150,8 @@ On a KSail-managed Hetzner host, setting `HCLOUD_TOKEN` also lets KSail admit th
 
 Without that credential or verified host ownership, KSail leaves firewall rules unchanged, and the NodePort still needs to be reachable from your machine. On a Hetzner host without `HCLOUD_TOKEN`, KSail cannot confirm that no earlier NodePort grant remains, so it refuses Gateway exposure with a warning that names the token. It still tries the LoadBalancer tier, which can delay the fallback while it waits for an address, but refuses to move the API onto it. In both cases the API ends up on the NodePort. Elsewhere, Gateway and LoadBalancer exposure use their existing network configuration.
 
+KSail needs permission to list host nodes before deleting a nested cluster or releasing its existing NodePort through an exposure change. If host inspection is forbidden, KSail returns the authorization error and keeps the existing port allocated.
+
 ## Operations
 
 ### Start / Stop
