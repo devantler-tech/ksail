@@ -277,7 +277,7 @@ func (p *KubernetesProvisioner) Create(ctx context.Context, name string) error {
 		// container logs to understand why the kubelet stalls in "Preparing" (image
 		// pull) — is it using the mirror, is the upstream pull failing/auth-falling-
 		// back, or just slow on a cold cache? No-op unless the env var is set.
-		p.dumpNestedDiagnostics(ctx, dindClient, clusterName)
+		p.dumpNestedDiagnostics(ctx, dindClient, clusterName, clusterAccess)
 
 		return fmt.Errorf("bootstrap: %w", exposure.CleanupOnFailure(ctx, err))
 	}
@@ -639,9 +639,9 @@ func (p *KubernetesProvisioner) applyMirrorsToTalosConfig(clusterName string) er
 // system test to capture bootstrap-failure diagnostics).
 const nestedDebugEnvVar = "KSAIL_NESTED_DEBUG"
 
-// dumpNestedDiagnostics is a best-effort, opt-in diagnostic that dumps the tail of
-// logs for the DinD containers belonging to this cluster (the Talos node containers
-// and the pull-through mirror containers, named "<cluster>-..."). It is invoked when
+// dumpNestedDiagnostics is a best-effort, opt-in diagnostic that dumps the Talos
+// services and the logs of the DinD containers belonging to this cluster (the Talos node
+// containers and the pull-through mirror containers, named "<cluster>-..."). It is invoked when
 // the nested Talos bootstrap readiness check fails, to reveal why the kubelet stalls
 // in "Preparing" (e.g. image-pull errors on the node, or upstream/auth failures on
 // the mirrors). It is a no-op unless KSAIL_NESTED_DEBUG is set, so the default path
@@ -650,12 +650,26 @@ func (p *KubernetesProvisioner) dumpNestedDiagnostics(
 	ctx context.Context,
 	dindClient dockerpkg.Client,
 	clusterName string,
+	clusterAccess *access.Adapter,
 ) {
 	if os.Getenv(nestedDebugEnvVar) == "" {
 		return
 	}
 
 	writer := p.inner.logWriter
+
+	talosClient, err := clusterAccess.Client()
+	if err != nil {
+		_, _ = fmt.Fprintf(writer, "diagnostics: no Talos API client: %v\n", err)
+	} else {
+		dumpNodeServices(ctx, writer, talosClient)
+
+		// The adapter does not track this client, so its Close does not close it.
+		closeErr := talosClient.Close()
+		if closeErr != nil {
+			_, _ = fmt.Fprintf(writer, "diagnostics: close Talos API client: %v\n", closeErr)
+		}
+	}
 
 	containers, err := dindClient.ContainerList(ctx, container.ListOptions{All: true})
 	if err != nil {
@@ -681,25 +695,57 @@ func (p *KubernetesProvisioner) dumpNestedDiagnostics(
 		}
 
 		_, _ = fmt.Fprintf(
-			writer,
-			"\n===== DinD container %q (image=%s state=%s) logs (tail 100) =====\n",
+			writer, "\n===== DinD container %q (image=%s state=%s) logs =====\n",
 			name, cnt.Image, cnt.State,
 		)
 
-		logs, logErr := dindClient.ContainerLogs(ctx, cnt.ID, container.LogsOptions{
-			ShowStdout: true,
-			ShowStderr: true,
-			Tail:       "100",
-		})
+		logErr := dumpContainerLogs(ctx, dindClient, writer, cnt)
 		if logErr != nil {
 			_, _ = fmt.Fprintf(writer, "diagnostics: logs for %q failed: %v\n", name, logErr)
+		}
+	}
+}
 
-			continue
+// dumpContainerLogs writes one container's log: all of a Talos node's, without its
+// repeats (see copyNodeLog), and the last 100 lines of any other container's.
+func dumpContainerLogs(
+	ctx context.Context,
+	dindClient dockerpkg.Client,
+	writer io.Writer,
+	cnt container.Summary,
+) error {
+	isNode := cnt.Labels[LabelTalosOwned] == labelValueTrue
+
+	options := container.LogsOptions{ShowStdout: true, ShowStderr: true, Tail: "100"}
+	if isNode {
+		options.Tail = "all"
+	}
+
+	logs, err := dindClient.ContainerLogs(ctx, cnt.ID, options)
+	if err != nil {
+		return fmt.Errorf("open log: %w", err)
+	}
+
+	defer func() { _ = logs.Close() }()
+
+	if !isNode {
+		_, err = stdcopy.StdCopy(writer, writer, logs)
+		if err != nil {
+			return fmt.Errorf("copy log: %w", err)
 		}
 
-		_, _ = stdcopy.StdCopy(writer, writer, logs)
-		_ = logs.Close()
+		return nil
 	}
+
+	reader, demuxed := io.Pipe()
+	defer func() { _ = reader.Close() }()
+
+	go func() {
+		_, copyErr := stdcopy.StdCopy(demuxed, demuxed, logs)
+		_ = demuxed.CloseWithError(copyErr)
+	}()
+
+	return copyNodeLog(writer, reader)
 }
 
 // progressWriter returns where Create reports its progress: the inner Talos

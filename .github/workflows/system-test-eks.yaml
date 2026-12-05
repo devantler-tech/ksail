@@ -102,7 +102,7 @@ jobs:
 
       - name: ⚙️ Setup Go
         id: setup-go
-        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
           cache: false
@@ -176,7 +176,7 @@ jobs:
 
       - name: 🔐 Configure AWS credentials (OIDC)
         timeout-minutes: 5
-        uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
+        uses: aws-actions/configure-aws-credentials@45666896f5d8e0f10ae255413f3a4cdd03bdc8f5 # v6.3.1
         with:
           role-to-assume: ${{ env.AWS_OIDC_ROLE_ARN }}
           role-session-name: ksail-system-test-eks-${{ github.run_id }}
@@ -214,7 +214,7 @@ jobs:
       - name: ⚙️ Setup Go
         id: setup-go
         timeout-minutes: 10
-        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
           cache: false
@@ -225,7 +225,7 @@ jobs:
       - name: 📥 Restore KSail binary
         timeout-minutes: 5
         # Pin the identical published action until actionlint supports $/ references.
-        uses: devantler-tech/ksail/.github/actions/restore-ksail-binary@4a36d987d64e34a915867f296151812fe9011f09
+        uses: devantler-tech/ksail/.github/actions/restore-ksail-binary@a7458217b42a6edb7e4135a5d2b3089bd929db90
         with:
           artifact-id: ${{ needs.build-artifact.outputs.artifact-id }}
           binary-sha256: ${{ needs.build-artifact.outputs.binary-sha256 }}
@@ -352,7 +352,7 @@ jobs:
       - name: 🔐 Refresh AWS credentials before EKS update and cleanup
         if: always() && steps.init.outcome == 'success'
         timeout-minutes: 5
-        uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
+        uses: aws-actions/configure-aws-credentials@45666896f5d8e0f10ae255413f3a4cdd03bdc8f5 # v6.3.1
         with:
           role-to-assume: ${{ env.AWS_OIDC_ROLE_ARN }}
           role-session-name: ksail-system-test-eks-refresh-${{ github.run_id }}
@@ -534,7 +534,7 @@ jobs:
       - name: 🔐 Refresh AWS credentials before EKS recovery
         if: always() && steps.init.outcome == 'success'
         timeout-minutes: 5
-        uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
+        uses: aws-actions/configure-aws-credentials@45666896f5d8e0f10ae255413f3a4cdd03bdc8f5 # v6.3.1
         with:
           role-to-assume: ${{ env.AWS_OIDC_ROLE_ARN }}
           role-session-name: ksail-system-test-eks-recovery-${{ github.run_id }}

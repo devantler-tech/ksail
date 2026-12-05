@@ -45,9 +45,12 @@ publication; rerun the complete workflow to obtain a fresh decision.
 Replay never deletes or unlocks an immutable release, moves its tag, replaces its
 assets, rebuilds its published Go executables or overwrites its OCI publications.
 Missing or conflicting immutable content needs a separate reviewed recovery.
-VS Code Marketplace publication is attempted only during normal first publication;
-this replay path does not recover a missing optional Marketplace publication.
-It reuses the verified VSIX release asset without rebuilding or uploading it.
+The VS Code Marketplace job runs independently of the GitHub release. When a
+retry still needs to build the release, it verifies an existing Marketplace
+package against the rebuilt VSIX before reusing it. It can publish a missing
+version and stops if the package differs or cannot be read. After the immutable
+GitHub release exists, replay reuses its verified VSIX asset and does not recover
+a missing Marketplace publication.
 Normal first publication retains the complete build, signing, asset-completeness
 and publication gates. CD keeps its existing serialized release queue.
 

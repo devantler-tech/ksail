@@ -65,10 +65,12 @@ func validateGoMaintenanceCaller(contents []byte) error {
 	}
 
 	if !reflect.DeepEqual(job.Permissions, map[string]string{
-		"contents": "write", "issues": "write", "pull-requests": "write", "code-quality": "write",
-	}) || !reflect.DeepEqual(caller.Jobs["ci-go"].Secrets, map[string]string{
-		"APP_PRIVATE_KEY": "${{ secrets.APP_PRIVATE_KEY }}",
-	}) {
+		"contents":      "write",
+		"issues":        "write",
+		"pull-requests": "write",
+		"code-quality":  "write",
+		"id-token":      "write", // lets the shared Go validation reach the GitHub token broker (ADR 0020)
+	}) || len(caller.Jobs["ci-go"].Secrets) != 0 {
 		return errGoMaintenanceEnvelope
 	}
 
@@ -89,7 +91,10 @@ func validateGoMaintenanceInputs(uses string, with map[string]any) error {
 		goMaintenanceInputRetiredRevision, goMaintenanceInputPreviousRevision,
 		goMaintenanceInputLatestRevision, goMaintenanceInputDiagnosticsRevision,
 		goMaintenanceInputHeadroomRevision, goMaintenanceInputSignedFixPinRevision,
-		goMaintenanceInputScannerRetryRevision,
+		goMaintenanceInputScannerRetryRevision, goMaintenanceInputLintHeadroomRevision,
+		goMaintenanceInputSetupGoRevision, goMaintenanceInputRunnerHardeningRevision,
+		goMaintenanceInputBrokerSignerRevision,
+		goMaintenanceInputRetiredSecretRevision, goMaintenanceInputScannerDeadlineRevision,
 	}, uses):
 		if explicit {
 			return errGoMaintenanceRetiredInput
@@ -162,6 +167,23 @@ func validateGoMaintenanceIdentity(workflow ciWorkflow, caller todosWorkflow) er
 	// admission, permissions, secrets and the signed-fix opt-out are unchanged.
 	// v21.12.3 prepares scanner state once and reuses it on timeout retry. The caller contract
 	// remains the same, and the updated signed-fix callees stay disabled.
+	// v22.0.0 gives the lint job 40 minutes and a soft Go heap target for cold-cache analyses,
+	// and moves the disabled signed-fix callee pins to v21.12.3. Its inputs, admission,
+	// permissions, secrets and the signed-fix opt-out are unchanged.
+	// v22.3.0 only moves setup-go to v7.1.0 and the disabled signed-fix callee pins
+	// to v22.0.5. Its inputs, admission, permissions, secrets and the signed-fix
+	// opt-out are unchanged.
+	// v22.7.4 moves runner hardening to v2.23.0 and the disabled signed-fix callees
+	// to v22.7.3. The inputs, admission and credential envelope are unchanged.
+	// v22.10.0 changes only the three signed-fix jobs, which this caller keeps off: they mint from
+	// the GitHub token broker and take no App key, so the caller passes no secret. Every caller
+	// must grant id-token: write, which this one already does.
+	// v23.6.0 drops the retired, unused APP_PRIVATE_KEY secret declaration, which this caller never
+	// passed, and moves the disabled signed-fix callee pins to v22.10.1, whose apply-signed-fixes
+	// workflow is byte-identical. Inputs, admission, permissions and the opt-out are unchanged.
+	// v23.14.1 gives the vulnerability scanner 30 minutes and moves the disabled signed-fix
+	// callee pins to v23.14.0. Caller inputs, admission, permissions and the opt-out are
+	// unchanged.
 	// Keep explicit reviewed identities: a syntactically valid SHA alone is insufficient.
 	reviewed := slices.Contains([]string{
 		prefix + "0600006235510307a04efebcac1ac1f363f5f862",
@@ -186,6 +208,12 @@ func validateGoMaintenanceIdentity(workflow ciWorkflow, caller todosWorkflow) er
 		prefix + "d70d50665465117f01104313e53057374a96a1a3",
 		prefix + "cc156a3693019fdbe9817c46f1a91cd50a124695",
 		goMaintenanceInputScannerRetryRevision,
+		goMaintenanceInputLintHeadroomRevision,
+		goMaintenanceInputSetupGoRevision,
+		goMaintenanceInputRunnerHardeningRevision,
+		goMaintenanceInputBrokerSignerRevision,
+		goMaintenanceInputRetiredSecretRevision,
+		goMaintenanceInputScannerDeadlineRevision,
 	}, job.Uses)
 	if !found || !reviewed || len(job.Steps) != 0 ||
 		caller.Jobs["ci-go"].RunsOn != "" || !reflect.DeepEqual(job.Needs, []string{"changes"}) {
@@ -329,6 +357,23 @@ const (
 	// The scanner retry revision retains the retired-input contract.
 	goMaintenanceInputScannerRetryRevision = "devantler-tech/.github/.github/workflows/validate-go-project.yaml@" +
 		"711337ea623e44536204b40fff5278166aa64ffa"
+	// The v22.0.0 lint headroom revision retains the retired-input contract.
+	goMaintenanceInputLintHeadroomRevision = "devantler-tech/.github/.github/workflows/validate-go-project.yaml@" +
+		"cd371c6003deca3a3b417b783da73e05b4bf690f"
+	// The v22.3.0 setup-go revision retains the retired-input contract.
+	goMaintenanceInputSetupGoRevision = "devantler-tech/.github/.github/workflows/validate-go-project.yaml@" +
+		"946fff9cb37042f4c26c3342665727e28bd66c01"
+	goMaintenanceInputRunnerHardeningRevision = "devantler-tech/.github/.github/workflows/validate-go-project.yaml@" +
+		"61d8f70f25d7d5deb8bd914136b329b5a59ff43b"
+	// The v22.10.0 broker signer revision retains the retired-input contract.
+	goMaintenanceInputBrokerSignerRevision = "devantler-tech/.github/.github/workflows/validate-go-project.yaml@" +
+		"6b3ada42edc356f738823b9ebeec3353f5acced3"
+	// The v23.6.0 retired-secret revision retains the retired-input contract.
+	goMaintenanceInputRetiredSecretRevision = "devantler-tech/.github/.github/workflows/validate-go-project.yaml@" +
+		"55732fd328b94359b1216357b78bb01a05819b59"
+	// The v23.14.1 scanner deadline revision retains the retired-input contract.
+	goMaintenanceInputScannerDeadlineRevision = "devantler-tech/.github/.github/workflows/validate-go-project.yaml@" +
+		"b4ff29fda61d656696313cbd5d4c1cda7af0864d"
 )
 
 type goMaintenanceMutation struct {
@@ -446,6 +491,10 @@ func goMaintenanceRetiredInputMutations() []goMaintenanceMutation {
 		{"retired input at headroom revision", goMaintenanceInputHeadroomRevision},
 		{"retired input at signed-fix pin revision", goMaintenanceInputSignedFixPinRevision},
 		{"retired input at scanner retry revision", goMaintenanceInputScannerRetryRevision},
+		{"retired input at lint headroom revision", goMaintenanceInputLintHeadroomRevision},
+		{"retired input at setup-go revision", goMaintenanceInputSetupGoRevision},
+		{"retired input at broker signer revision", goMaintenanceInputBrokerSignerRevision},
+		{"retired input at scanner deadline revision", goMaintenanceInputScannerDeadlineRevision},
 	}
 
 	mutations := make([]goMaintenanceMutation, 0, len(revisions))
@@ -488,15 +537,25 @@ func goMaintenanceSignedFixMutations() []goMaintenanceMutation {
 
 func goMaintenanceEnvelopeMutations() []goMaintenanceMutation {
 	return []goMaintenanceMutation{
-		{"new OIDC grant", func(t *testing.T, job map[string]any) {
+		{"new actions write grant", func(t *testing.T, job map[string]any) {
 			t.Helper()
 
-			goMaintenanceMap(t, job, "permissions")["id-token"] = "write"
+			goMaintenanceMap(t, job, "permissions")["actions"] = "write"
 		}, "credential envelope"},
 		{"new secret", func(t *testing.T, job map[string]any) {
 			t.Helper()
 
-			goMaintenanceMap(t, job, "secrets")["EXTRA"] = "${{ secrets.EXTRA }}"
+			job["secrets"] = map[string]any{"EXTRA": "${{ secrets.EXTRA }}"}
+		}, "credential envelope"},
+		{"retired App key passed", func(t *testing.T, job map[string]any) {
+			t.Helper()
+
+			job["secrets"] = map[string]any{"APP_PRIVATE_KEY": "${{ secrets.APP_PRIVATE_KEY }}"}
+		}, "credential envelope"},
+		{"broker identity grant removed", func(t *testing.T, job map[string]any) {
+			t.Helper()
+
+			delete(goMaintenanceMap(t, job, "permissions"), "id-token")
 		}, "credential envelope"},
 		{"inherited secrets", func(t *testing.T, job map[string]any) {
 			t.Helper()

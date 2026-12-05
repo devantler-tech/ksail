@@ -24,7 +24,8 @@ jobs:
     permissions:
       contents: write
       pull-requests: write
-    uses: devantler-tech/update-agent-skills-action/.github/workflows/update-agent-skills.yaml@ef115f991d843885b69a33ca955e966b1108084a # v1.1.3
+      id-token: write # lets update-agent-skills-action's skill updater prove its identity to the GitHub token broker (ADR 0020)
+    uses: devantler-tech/update-agent-skills-action/.github/workflows/update-agent-skills.yaml@1a46425a8d429a868cbfb1b6dbef7a9dae384a68 # v2.0.1
     with:
       dir: .agents/skills
       # These are development skills our own agents use, not skills KSail publishes. Marking
@@ -42,5 +43,3 @@ jobs:
       # the required `CI - Required Checks` never reports and the PR stays
       # blocked — see #5223). Matches platform + plugins, the other consumers.
       use-app-token: true
-    secrets:
-      APP_PRIVATE_KEY: ${{ secrets.APP_PRIVATE_KEY }}

@@ -62,6 +62,7 @@ func (p *Provider) priorNestedAPIGrant(ctx context.Context, namespace string) (b
 	if apierrors.IsForbidden(err) {
 		return false, nil
 	}
+
 	if err != nil || host == "" {
 		return false, err
 	}
@@ -89,6 +90,7 @@ func (p *Provider) grantNestedAPI(
 	if apierrors.IsForbidden(err) {
 		return nil
 	}
+
 	if err != nil || host == "" {
 		return err
 	}

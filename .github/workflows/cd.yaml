@@ -47,7 +47,7 @@ jobs:
         run: .github/scripts/validate-release-ref.sh
       - name: 🔏 Install Cosign for replay verification
         if: github.run_attempt > 1
-        uses: sigstore/cosign-installer@756fe2d284c7292c4e9b62c8a28f1e5629c59532 # v4.1.3
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
       # Other automation shares this token's request budget, so the next queued tag can start
       # with it at zero and stop before anything is built (devantler-tech/ksail#7907).
       - name: ⏳ Wait for the repository token's request budget
@@ -152,7 +152,7 @@ jobs:
 
       - name: ⚙️ Setup Go
         if: needs.validate-release-ref.outputs.release-mode == 'build'
-        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
           # Disable module cache restoration in release workflows to avoid
@@ -184,7 +184,7 @@ jobs:
 
       - name: 🔏 Install Cosign
         if: needs.validate-release-ref.outputs.release-mode == 'build'
-        uses: sigstore/cosign-installer@756fe2d284c7292c4e9b62c8a28f1e5629c59532 # v4.1.3
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
 
       - name: 🏗️ Run GoReleaser
         if: needs.validate-release-ref.outputs.release-mode == 'build'
@@ -276,20 +276,6 @@ jobs:
         if: needs.validate-release-ref.outputs.release-mode == 'build'
         run: npm run package
 
-      - name: 📤 Publish to VS Code Marketplace
-        if: needs.validate-release-ref.outputs.release-mode == 'build'
-        run: npx @vscode/vsce publish "$VERSION"
-        env:
-          VSCE_PAT: ${{ secrets.VSCE_PAT }}
-          VERSION: ${{ steps.get_version.outputs.version }}
-        continue-on-error: true
-
-      # - name: 📤 Publish to Open VSX Registry
-      #   run: npx ovsx publish --pat ${{ secrets.OVSX_PAT }}
-      #   env:
-      #     OVSX_PAT: ${{ secrets.OVSX_PAT }}
-      #   continue-on-error: true
-
       - name: 📦 Create VSIX package
         if: needs.validate-release-ref.outputs.release-mode == 'build'
         run: npx @vscode/vsce package "$VERSION" --out ksail_"$VERSION".vsix
@@ -305,6 +291,96 @@ jobs:
           name: release-vscode
           path: vsce/ksail_*.vsix
           if-no-files-found: error
+
+      - name: ♻️ Reuse verified publication
+        if: needs.validate-release-ref.outputs.release-mode == 'verify'
+        shell: bash
+        run: printf 'Reusing the immutable publication verified for %s.\n' "$GITHUB_SHA"
+
+  # Publishes the exact VSIX that the release carries. No stored token is needed: the Marketplace
+  # trusts this workflow's identity (Trusted Publishing, devantler-tech/ksail#8640). Its own job, so
+  # only the steps that publish can request that identity, and no dependency's install script or
+  # build runs beside it. Nothing depends on this job: a failed publication turns the run red and
+  # leaves the release alone.
+  vscode-marketplace:
+    name: 📤 Publish VSCode Extension
+    needs: [validate-release-ref, vscode-extension]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write # prove this workflow's identity to the Marketplace
+    defaults:
+      run:
+        working-directory: vsce
+    steps:
+      - name: 📄 Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: 🔒 Verify release admission
+        uses: devantler-tech/ksail/.github/actions/release-admission@ac2dd2ee401030b2fac81dc985b42fae45b0788b
+        with:
+          attempt: ${{ needs.validate-release-ref.outputs.release-attempt }}
+          mode: ${{ needs.validate-release-ref.outputs.release-mode }}
+          proof: ${{ needs.validate-release-ref.outputs.replay-proof }}
+
+      - name: ⚙️ Setup Node.js
+        if: needs.validate-release-ref.outputs.release-mode == 'build'
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v6.4.0 # zizmor: ignore[cache-poisoning]
+        with:
+          node-version: "24"
+
+      - name: 📦 Install the publisher without running install scripts
+        if: needs.validate-release-ref.outputs.release-mode == 'build'
+        run: npm ci --ignore-scripts
+
+      - name: 📥 Download the released VSIX
+        if: needs.validate-release-ref.outputs.release-mode == 'build'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-vscode
+          path: vsce
+
+      - name: ⚙️ Set up Go for Marketplace verification
+        if: needs.validate-release-ref.outputs.release-mode == 'build' && github.run_attempt > 1
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - name: 🔎 Verify an existing Marketplace package
+        id: marketplace
+        if: needs.validate-release-ref.outputs.release-mode == 'build' && github.run_attempt > 1
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash ../.github/scripts/validate-release-ref.sh
+          version=${GITHUB_REF_NAME#v}
+          publisher=devantler
+          extension=ksail
+          gallery_host="$publisher.gallery.vsassets.io"
+          package_path="/_apis/public/gallery/publisher/$publisher/extension/$extension/$version/assetbyname/Microsoft.VisualStudio.Services.VSIXPackage"
+          existing=$(mktemp)
+          trap 'rm -f -- "$existing"' EXIT
+          status=$(curl --disable --silent --show-error --compressed --location \
+            --proto '=https' --proto-redir '=https' --max-time 30 --max-filesize 16777216 \
+            --output "$existing" --write-out '%{http_code}' \
+            "https://$gallery_host$package_path")
+          case "$status" in
+            200)
+              go run ../.github/scripts/compare-marketplace-vsix.go "${extension}_$version.vsix" "$existing"
+              echo 'reuse=true' >> "$GITHUB_OUTPUT"
+              echo 'Verified the existing Marketplace package against the release artifact.'
+              ;;
+            404) echo 'Marketplace version is absent. Proceeding to publish.' ;;
+            *) echo "Could not verify the Marketplace package (HTTP $status)." >&2; exit 1 ;;
+          esac
+
+      - name: 📤 Publish to VS Code Marketplace
+        if: needs.validate-release-ref.outputs.release-mode == 'build' && steps.marketplace.outputs.reuse != 'true'
+        run: npx --no-install vsce publish --oidc --packagePath ksail_"${GITHUB_REF_NAME#v}".vsix
 
       - name: ♻️ Reuse verified publication
         if: needs.validate-release-ref.outputs.release-mode == 'verify'
@@ -341,7 +417,7 @@ jobs:
 
       - name: ⚙️ Setup Go
         if: needs.validate-release-ref.outputs.release-mode == 'build'
-        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
           cache: false
@@ -426,7 +502,7 @@ jobs:
 
       - name: 🛠️ Setup desktop build (Go, Node.js, webview deps, staged web UI)
         if: needs.validate-release-ref.outputs.release-mode == 'build'
-        uses: devantler-tech/ksail/.github/actions/setup-desktop-build@e63f0babb7424228315e45ebe5ce43e2c2c0fa11
+        uses: devantler-tech/ksail/.github/actions/setup-desktop-build@a7458217b42a6edb7e4135a5d2b3089bd929db90
 
       - name: 🏷️ Extract version from tag
         if: needs.validate-release-ref.outputs.release-mode == 'build'
@@ -547,7 +623,7 @@ jobs:
       # automatically. The chart lands at ghcr.io/devantler-tech/charts/ksail-operator:<version>.
       - name: 🔏 Install Cosign
         if: needs.goreleaser.outputs.release-mode == 'build'
-        uses: sigstore/cosign-installer@756fe2d284c7292c4e9b62c8a28f1e5629c59532 # v4.1.3
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
 
       - name: 📦 Publish signed operator chart
         if: needs.goreleaser.outputs.release-mode == 'build'
@@ -860,7 +936,7 @@ jobs:
 
       - name: 🔏 Install Cosign for replay readback
         if: needs.goreleaser.outputs.release-mode == 'verify'
-        uses: sigstore/cosign-installer@756fe2d284c7292c4e9b62c8a28f1e5629c59532 # v4.1.3
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
       - name: 🔎 Recheck immutable release proof
         if: needs.goreleaser.outputs.release-mode == 'verify'
         env:

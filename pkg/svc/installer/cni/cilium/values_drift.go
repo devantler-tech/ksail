@@ -4,16 +4,20 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/devantler-tech/ksail/v7/pkg/client/helm"
 	"github.com/devantler-tech/ksail/v7/pkg/svc/installer/internal/helmutil"
 )
 
-// RenderedValues returns the user-supplied values Install sends to Helm for the
-// Cilium chart, as Helm stores them on the release.
+// RenderedValues returns the user-supplied values Install sends to Helm for a
+// new Cilium release, as Helm stores them on it. An existing VCluster release
+// keeps the pod range it was installed with (see releaseSpec).
 func (c *Installer) RenderedValues() (map[string]any, error) {
-	base, err := c.valuesBase()
+	client, err := c.GetClient()
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("cilium values client: %w", err)
 	}
+
+	base := c.valuesBase(client, c.chartSpec())
 
 	//nolint:wrapcheck // helmutil already wraps with the component name
 	return base.RenderedValues()
@@ -27,24 +31,22 @@ func (c *Installer) RenderedValues() (map[string]any, error) {
 // Argo CD) never reports a reconcile that would not happen. A missing release
 // is not drift either: installing it is the cluster.cni field's job.
 func (c *Installer) ValuesDrifted(ctx context.Context) (bool, error) {
-	base, err := c.valuesBase()
+	client, err := c.GetClient()
+	if err != nil {
+		return false, fmt.Errorf("cilium values client: %w", err)
+	}
+
+	spec, err := c.releaseSpec(ctx, client)
 	if err != nil {
 		return false, err
 	}
 
 	//nolint:wrapcheck // helmutil already wraps with the component name
-	return base.ValuesDrifted(ctx)
+	return c.valuesBase(client, spec).ValuesDrifted(ctx)
 }
 
 // valuesBase wraps the chart spec Install uses, so the comparison reads the
 // values of exactly the release Install would upgrade.
-func (c *Installer) valuesBase() (*helmutil.Base, error) {
-	client, err := c.GetClient()
-	if err != nil {
-		return nil, fmt.Errorf("cilium values client: %w", err)
-	}
-
-	spec := c.chartSpec()
-
-	return helmutil.NewBase(spec.ReleaseName, client, c.GetTimeout(), nil, spec), nil
+func (c *Installer) valuesBase(client helm.Interface, spec *helm.ChartSpec) *helmutil.Base {
+	return helmutil.NewBase(spec.ReleaseName, client, c.GetTimeout(), nil, spec)
 }
