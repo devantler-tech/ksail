@@ -139,6 +139,18 @@ func TestGrantNestedAPIPortKeepsReservationWhenActionCannotBeObserved(t *testing
 	assert.Equal(t, 1, srv.locks.Active())
 }
 
+func TestGrantNestedAPIPortKeepsReservationWhenProviderReportsLocked(t *testing.T) {
+	t.Parallel()
+
+	srv := newStatefulFirewallServer(t, 0, "locked")
+	prov := hetzner.NewProvider(newTestHcloudClient(t, srv.URL))
+
+	_, err := prov.GrantNestedAPIPort(t.Context(), "test-cluster", "nested-a", 30000)
+
+	require.ErrorContains(t, err, "rule update outcome is unknown, firewall lock retained")
+	assert.Equal(t, 1, srv.locks.Active())
+}
+
 func TestHostSyncAndNestedGrantChangesShareFirewallReservation(t *testing.T) {
 	t.Parallel()
 
@@ -211,6 +223,12 @@ func (s *statefulFirewallServer) setRules(
 	t.Helper()
 
 	assert.Equal(t, 1, s.locks.Active(), "provider reservation must cover each rule write")
+
+	if s.actionStatus == "locked" {
+		writeHcloudError(writer, http.StatusLocked, "locked")
+
+		return
+	}
 
 	var body schema.FirewallActionSetRulesRequest
 

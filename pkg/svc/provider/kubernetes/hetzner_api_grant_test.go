@@ -389,11 +389,14 @@ func TestHetznerNodePortFailedDuplicateCreateKeepsExistingGrant(t *testing.T) {
 	_, err := prov.ResolveExposure(t.Context(), nil, apiGrantSpec())
 	require.NoError(t, err)
 
-	duplicate, err := prov.ResolveExposure(t.Context(), nil, apiGrantSpec())
-	require.NoError(t, err)
-
 	failure := context.DeadlineExceeded
-	require.ErrorIs(t, duplicate.CleanupOnFailure(t.Context(), failure), failure)
+	err = prov.WithNestedAPILifecycle(t.Context(), "ksail-demo", func(ctx context.Context) error {
+		duplicate, err := prov.ResolveExposure(ctx, nil, apiGrantSpec())
+		require.NoError(t, err)
+
+		return duplicate.CleanupOnFailure(ctx, failure)
+	})
+	require.Equal(t, failure, err)
 	require.Len(t, cloud.rules, 3, "the existing cluster's grant is kept")
 }
 
@@ -419,6 +422,47 @@ func TestHetznerNodePortRevokeWithoutCredentialRefusesHetznerHost(t *testing.T) 
 
 	other := newAPIGrantProvider(t, cloud, "aws:///zone/i-123", "").WithHetznerAPIFirewall(nil)
 	require.NoError(t, other.RevokeNestedAPIGrant(t.Context(), "ksail-demo"))
+}
+
+func TestTeardownDinDRequiresGrantRevocationBeforeInnerCleanup(t *testing.T) {
+	t.Parallel()
+
+	cloud := newAPIGrantCloud(t)
+	provider, client := newAPIGrantProviderWithClient(t, cloud, "hcloud://42")
+	provider.WithHetznerAPIFirewall(nil)
+
+	err := provider.TeardownDinDWithCleanup(t.Context(), nil, "demo", func(context.Context) {
+		t.Error("inner cleanup ran after grant revocation was refused")
+	})
+	require.ErrorIs(t, err, kubeprovider.ErrHetznerGrantCredentials)
+
+	for _, action := range client.Actions() {
+		assert.False(t, action.Matches("delete", "services"))
+		assert.False(t, action.Matches("delete", "pods"))
+		assert.False(t, action.Matches("delete", "namespaces"))
+	}
+}
+
+func TestTeardownDinDRunsInnerCleanupBeforeDeletingHostResources(t *testing.T) {
+	t.Parallel()
+
+	cloud := newAPIGrantCloud(t)
+	provider, client := newAPIGrantProviderWithClient(t, cloud, "aws:///zone/i-123")
+	called := false
+	err := provider.TeardownDinDWithCleanup(t.Context(), nil, "demo", func(context.Context) {
+		called = true
+		apiServiceRemoved := false
+
+		for _, action := range client.Actions() {
+			apiServiceRemoved = apiServiceRemoved || action.Matches("delete", "services")
+			assert.False(t, action.Matches("delete", "pods"))
+			assert.False(t, action.Matches("delete", "namespaces"))
+		}
+
+		assert.True(t, apiServiceRemoved)
+	})
+	require.NoError(t, err)
+	assert.True(t, called)
 }
 
 // The firewall alone records a grant: rebuilding the API Service without a credential
@@ -580,13 +624,16 @@ func TestHetznerNodePortGatewayFallbackKeepsRunningClusterGrant(t *testing.T) {
 
 	spec := apiGrantSpec()
 	spec.GatewayClassName = "unavailable"
-	duplicate, err := prov.ResolveExposure(t.Context(), gateway, spec)
-	require.NoError(t, err)
-	require.Equal(t, kubeprovider.ExposureNodePort, duplicate.Kind)
-	require.Len(t, cloud.rules, 3, "the fallback grants the NodePort again")
-
 	failure := context.DeadlineExceeded
-	require.ErrorIs(t, duplicate.CleanupOnFailure(t.Context(), failure), failure)
+	err = prov.WithNestedAPILifecycle(t.Context(), "ksail-demo", func(ctx context.Context) error {
+		duplicate, err := prov.ResolveExposure(ctx, gateway, spec)
+		require.NoError(t, err)
+		require.Equal(t, kubeprovider.ExposureNodePort, duplicate.Kind)
+		require.Len(t, cloud.rules, 3, "the fallback grants the NodePort again")
+
+		return duplicate.CleanupOnFailure(ctx, failure)
+	})
+	require.Equal(t, failure, err)
 	require.Len(t, cloud.rules, 3, "the running cluster keeps its grant")
 }
 

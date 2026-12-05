@@ -871,12 +871,12 @@ func (p *kubernetesCleanupProvisioner) Delete(ctx context.Context, _ string) err
 
 	provider.WithHetznerAPIFirewallFromEnvironment()
 
-	// Try all known namespace prefixes used by nested cluster provisioners:
-	// - "ksail-" for DinD-based Kind-on-Kubernetes
-	// - "k3k-" for k3k-based K3s-on-Kubernetes
-	// - "vcluster-" for vCluster-on-Kubernetes (Helm driver)
-	for _, prefix := range []string{namespaceKsailPrefix, namespaceK3kPrefix, namespaceVClusterPrefix} {
-		namespaceName := prefix + p.clusterName
+	targets, err := p.cleanupTargets(ctx)
+	if err != nil {
+		return err
+	}
+
+	for _, namespaceName := range targets {
 		err := p.verifyAndDeleteNamespace(ctx, provider, namespaceName)
 		//nolint:wsl
 		if err != nil {
@@ -975,27 +975,44 @@ func (p *kubernetesCleanupProvisioner) namespaceOwnership(
 	}, nil
 }
 
-// verifyAndDeleteNamespace rechecks exact ownership before deleting. Unowned namespaces
-// are left untouched; a failed ownership read stops cleanup. The nested API grant keyed
-// by the namespace is revoked first, and also when the namespace is already gone, so a
-// retry after namespace removal still closes the port.
+// cleanupTargets selects the live owned namespaces first. When all owned
+// namespaces are gone, missing names can still have grants from an earlier attempt.
+func (p *kubernetesCleanupProvisioner) cleanupTargets(ctx context.Context) ([]string, error) {
+	var owned, absent []string
+
+	for _, prefix := range []string{namespaceKsailPrefix, namespaceK3kPrefix, namespaceVClusterPrefix} {
+		name := prefix + p.clusterName
+
+		isOwned, identity, err := p.namespaceOwnership(ctx, name)
+		if err != nil {
+			return nil, err
+		}
+
+		switch {
+		case isOwned:
+			owned = append(owned, name)
+		case identity == nil:
+			absent = append(absent, name)
+		}
+	}
+
+	if len(owned) > 0 {
+		return owned, nil
+	}
+
+	return absent, nil
+}
+
+// verifyAndDeleteNamespace acquires the lifecycle scope and rechecks ownership
+// before revoking a grant or deleting a namespace.
 func (p *kubernetesCleanupProvisioner) verifyAndDeleteNamespace(
 	ctx context.Context,
 	provider *kubernetesprovider.Provider,
 	namespaceName string,
 ) error {
-	owned, identity, err := p.namespaceOwnership(ctx, namespaceName)
-	if err != nil {
-		return err
-	}
-
-	if !owned && identity != nil {
-		return nil
-	}
-
 	// A namespace can change while the provider determines whether to acquire
 	// a lease. Recheck ownership inside the scope before revoking or deleting.
-	err = provider.WithNestedAPILifecycle(ctx, namespaceName, func(ctx context.Context) error {
+	err := provider.WithNestedAPILifecycle(ctx, namespaceName, func(ctx context.Context) error {
 		return p.deleteOwnedNamespace(ctx, provider, namespaceName)
 	})
 	if err != nil {

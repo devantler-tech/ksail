@@ -198,6 +198,7 @@ func (l *firewallRulesLock) delete(ctx context.Context) error {
 
 // An accepted write can outlive a disconnected client. Retain the reservation
 // on an ambiguous response instead of letting another client start a write.
+// A Locked response can describe an earlier action that is still in flight.
 func (l *firewallRulesLock) recordWriteError(response *hcloud.Response, err error) {
 	var apiErr hcloud.Error
 
@@ -205,6 +206,7 @@ func (l *firewallRulesLock) recordWriteError(response *hcloud.Response, err erro
 		response.StatusCode >= http.StatusBadRequest &&
 		response.StatusCode <= http.StatusTooManyRequests &&
 		response.StatusCode != http.StatusRequestTimeout &&
+		response.StatusCode != http.StatusLocked &&
 		errors.As(err, &apiErr) {
 		return
 	}
