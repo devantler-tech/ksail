@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strconv"
 	"testing"
 
@@ -207,7 +208,13 @@ func newAPIGrantCloud(t *testing.T) *apiGrantCloud {
 	))
 	t.Cleanup(server.Close)
 
-	cloud.client = hcloud.NewClient(hcloud.WithToken("fixture"), hcloud.WithEndpoint(server.URL))
+	cloud.client = hcloud.NewClient(
+		hcloud.WithToken(
+			"fixture",
+		),
+		hcloud.WithEndpoint(server.URL),
+		hcloud.WithHTTPClient(server.Client()),
+	)
 
 	return cloud
 }
@@ -278,8 +285,11 @@ func newAPIGrantProviderWithClient(
 	}
 
 	objects = append(objects, &corev1.Service{
-		Name:      kubeprovider.APIServiceName,
-		Namespace: "ksail-demo",
+		Name:            kubeprovider.APIServiceName,
+		Namespace:       "ksail-demo",
+		UID:             uuid.NewUUID(),
+		ResourceVersion: "1",
+		Labels:          kubeprovider.CommonLabels("demo"),
 		Spec: corev1.ServiceSpec{
 			Ports: []corev1.ServicePort{{Name: "https", Port: 6443, NodePort: 31234}},
 		},
@@ -400,9 +410,7 @@ func TestHetznerNodePortFailedDuplicateCreateKeepsExistingGrant(t *testing.T) {
 	require.Len(t, cloud.rules, 3, "the existing cluster's grant is kept")
 }
 
-// Deletion without a Hetzner credential stops on a host whose nodes are Hetzner servers,
-// because only the firewall can tell whether a grant exists, and stays a no-op elsewhere.
-func TestHetznerNodePortRevokeWithoutCredentialRefusesHetznerHost(t *testing.T) {
+func TestHetznerNodePortRevokeWithoutCredentialPreservesHeldPort(t *testing.T) {
 	t.Parallel()
 
 	cloud := newAPIGrantCloud(t)
@@ -415,10 +423,7 @@ func TestHetznerNodePortRevokeWithoutCredentialRefusesHetznerHost(t *testing.T) 
 	require.ErrorIs(t, err, kubeprovider.ErrHetznerGrantCredentials)
 	require.Len(t, cloud.rules, 3)
 
-	// A Hetzner host that never granted this namespace still needs the credential to prove it.
-	require.ErrorIs(t,
-		prov.RevokeNestedAPIGrant(t.Context(), "k3k-demo"),
-		kubeprovider.ErrHetznerGrantCredentials)
+	require.NoError(t, prov.RevokeNestedAPIGrant(t.Context(), "k3k-demo"))
 
 	other := newAPIGrantProvider(t, cloud, "aws:///zone/i-123", "").WithHetznerAPIFirewall(nil)
 	require.NoError(t, other.RevokeNestedAPIGrant(t.Context(), "ksail-demo"))
@@ -429,9 +434,12 @@ func TestTeardownDinDRequiresGrantRevocationBeforeInnerCleanup(t *testing.T) {
 
 	cloud := newAPIGrantCloud(t)
 	provider, client := newAPIGrantProviderWithClient(t, cloud, "hcloud://42")
+	_, err := provider.ResolveExposure(t.Context(), nil, apiGrantSpec())
+	require.NoError(t, err)
+
 	provider.WithHetznerAPIFirewall(nil)
 
-	err := provider.TeardownDinDWithCleanup(t.Context(), nil, "demo", func(context.Context) {
+	err = provider.TeardownDinDWithCleanup(t.Context(), nil, "demo", func(context.Context) {
 		t.Error("inner cleanup ran after grant revocation was refused")
 	})
 	require.ErrorIs(t, err, kubeprovider.ErrHetznerGrantCredentials)
@@ -637,9 +645,7 @@ func TestHetznerNodePortGatewayFallbackKeepsRunningClusterGrant(t *testing.T) {
 	require.Len(t, cloud.rules, 3, "the running cluster keeps its grant")
 }
 
-// Revocation requires enough access to inspect the host, with or without a
-// Hetzner credential.
-func TestHetznerNodePortRevocationPreservesNodeListAuthorization(t *testing.T) {
+func TestNamespaceOnlyTeardownAllowsServiceWithoutGrant(t *testing.T) {
 	t.Parallel()
 
 	for _, withCredential := range []bool{false, true} {
@@ -660,21 +666,98 @@ func TestHetznerNodePortRevocationPreservesNodeListAuthorization(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, kubeprovider.ExposureNodePort, exposure.Kind)
 
-		err = prov.RevokeNestedAPIGrant(t.Context(), "ksail-demo")
-		require.Error(t, err)
-		assert.True(t, apierrors.IsForbidden(err))
+		require.NoError(t, prov.DeleteAPIExposure(t.Context(), nil, "demo"))
+		_, err = client.CoreV1().Services("ksail-demo").Get(
+			t.Context(), kubeprovider.APIServiceName, metav1.GetOptions{},
+		)
+		assert.True(t, apierrors.IsNotFound(err))
 		assert.Zero(t, cloud.writes)
 	}
 }
 
-// Without a credential, a Hetzner host's firewall cannot show whether a NodePort grant
-// remains, so the Gateway tier, which would release that port, refuses and exposure falls
-// back to the NodePort. It must not touch the firewall or a Gateway resource on the way.
-func TestHetznerGatewayWithoutCredentialFallsBackToNodePort(t *testing.T) {
+func TestNamespaceOnlyTeardownKeepsGrantedServiceUntilVerified(t *testing.T) {
 	t.Parallel()
 
 	cloud := newAPIGrantCloud(t)
-	prov := newAPIGrantProvider(t, cloud, "hcloud://42").WithHetznerAPIFirewall(nil)
+	prov, client := newAPIGrantProviderWithClient(t, cloud, "hcloud://42")
+	_, err := prov.ResolveExposure(t.Context(), nil, apiGrantSpec())
+	require.NoError(t, err)
+
+	services := client.CoreV1().Services("ksail-demo")
+	service, err := services.Get(t.Context(), kubeprovider.APIServiceName, metav1.GetOptions{})
+	require.NoError(t, err)
+	require.Contains(t, service.Finalizers, "ksail.io/nested-api-grant")
+
+	denied := true
+
+	client.PrependReactor("list", "nodes", func(k8stesting.Action) (bool, runtime.Object, error) {
+		if !denied {
+			return false, nil, nil
+		}
+
+		return true, nil, apierrors.NewForbidden(
+			schema.GroupResource{Resource: "nodes"}, "", errGatewayUnavailable,
+		)
+	})
+
+	require.Error(t, prov.DeleteAPIExposure(t.Context(), nil, "demo"))
+	service, err = services.Get(t.Context(), kubeprovider.APIServiceName, metav1.GetOptions{})
+	require.NoError(t, err)
+	assert.Equal(t, int32(31234), service.Spec.Ports[0].NodePort)
+	assert.Len(t, cloud.rules, 3)
+
+	denied = false
+
+	require.NoError(t, prov.RevokeNestedAPIGrant(t.Context(), "ksail-demo"))
+	service, err = services.Get(t.Context(), kubeprovider.APIServiceName, metav1.GetOptions{})
+	require.NoError(t, err)
+	assert.NotContains(t, service.Finalizers, "ksail.io/nested-api-grant")
+	assert.Len(t, cloud.rules, 2)
+}
+
+func TestManagedGrantRequiresPersistedServiceReservation(t *testing.T) {
+	t.Parallel()
+
+	cloud := newAPIGrantCloud(t)
+	prov, client := newAPIGrantProviderWithClient(t, cloud, "hcloud://42")
+	client.PrependReactor(
+		"update",
+		"services",
+		func(action k8stesting.Action) (bool, runtime.Object, error) {
+			update, ok := action.(k8stesting.UpdateAction)
+			require.True(t, ok)
+
+			service, ok := update.GetObject().(*corev1.Service)
+			require.True(t, ok)
+
+			if !slices.Contains(service.Finalizers, "ksail.io/nested-api-grant") {
+				return false, nil, nil
+			}
+
+			assert.NotEmpty(t, service.UID)
+			assert.NotEmpty(t, service.ResourceVersion)
+
+			return true, nil, apierrors.NewConflict(
+				schema.GroupResource{Resource: "services"}, service.Name, errGatewayUnavailable,
+			)
+		},
+	)
+
+	_, err := prov.ResolveExposure(t.Context(), nil, apiGrantSpec())
+	require.True(t, apierrors.IsConflict(err))
+	assert.Zero(t, cloud.writes, "a failed reservation never reaches the firewall")
+}
+
+func TestHetznerGatewayWithoutCredentialPreservesHeldNodePort(t *testing.T) {
+	t.Parallel()
+
+	cloud := newAPIGrantCloud(t)
+	prov := newAPIGrantProvider(t, cloud, "hcloud://42")
+	_, err := prov.ResolveExposure(t.Context(), nil, apiGrantSpec())
+	require.NoError(t, err)
+	require.Equal(t, 1, cloud.writes)
+
+	prov.WithHetznerAPIFirewall(nil)
 
 	gatewayCalls := 0
 	gateway := dynamicfake.NewSimpleDynamicClient(runtime.NewScheme())
@@ -690,5 +773,5 @@ func TestHetznerGatewayWithoutCredentialFallsBackToNodePort(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, kubeprovider.ExposureNodePort, result.Kind)
 	assert.Zero(t, gatewayCalls, "the Gateway tier stops before creating Gateway resources")
-	assert.Zero(t, cloud.writes, "no credential means no firewall change")
+	assert.Equal(t, 1, cloud.writes, "no credential means no additional firewall change")
 }

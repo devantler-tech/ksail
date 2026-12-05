@@ -280,7 +280,8 @@ func (p *Provider) exposeViaNodePort(
 		return nil, err
 	}
 
-	if len(svc.Spec.Ports) == 0 || svc.Spec.Ports[0].NodePort == 0 {
+	port := serviceAPINodePort(svc)
+	if port == 0 {
 		return nil, ErrNodePortNotAssigned
 	}
 
@@ -291,11 +292,11 @@ func (p *Provider) exposeViaNodePort(
 
 	result := &ExposureResult{
 		Address: addr,
-		Port:    svc.Spec.Ports[0].NodePort,
+		Port:    port,
 		Kind:    ExposureNodePort,
 	}
 
-	err = p.grantNestedAPI(ctx, spec.Namespace, spec.priorGrant, result)
+	err = p.grantNestedAPI(ctx, spec.priorGrant, svc, result)
 	if err != nil {
 		return nil, err
 	}
@@ -374,8 +375,16 @@ func (p *Provider) ensureService(
 			return nil, fmt.Errorf("get existing API server service: %w", getErr)
 		}
 
+		svc.UID = existing.UID
 		svc.ResourceVersion = existing.ResourceVersion
+		svc.Finalizers = existing.Finalizers
+		svc.Annotations = existing.Annotations
 		preserveImmutableServiceFields(svc, existing, serviceType)
+
+		if hasNestedAPIPortHold(existing) &&
+			serviceAPINodePort(svc) != serviceAPINodePort(existing) {
+			return nil, errUnverifiedNestedAPIPort
+		}
 
 		created, err = p.client.CoreV1().
 			Services(spec.Namespace).
@@ -724,7 +733,29 @@ func (p *Provider) deleteAPIExposure(
 		}
 	}
 
-	err = p.client.CoreV1().Services(namespace).Delete(ctx, APIServiceName, metav1.DeleteOptions{})
+	return p.deleteReleasableAPIService(ctx, namespace)
+}
+
+func (p *Provider) deleteReleasableAPIService(ctx context.Context, namespace string) error {
+	service, err := p.nestedAPIService(ctx, namespace)
+	if errors.IsNotFound(err) {
+		return nil
+	}
+
+	if err != nil {
+		return err
+	}
+
+	if hasNestedAPIPortHold(service) {
+		return errUnverifiedNestedAPIPort
+	}
+
+	err = p.client.CoreV1().Services(namespace).Delete(ctx, APIServiceName, metav1.DeleteOptions{
+		Preconditions: &metav1.Preconditions{
+			UID:             &service.UID,
+			ResourceVersion: &service.ResourceVersion,
+		},
+	})
 	if err != nil && !errors.IsNotFound(err) {
 		return fmt.Errorf("delete API service: %w", err)
 	}
@@ -736,8 +767,9 @@ func buildAPIService(spec APIExposureSpec, serviceType corev1.ServiceType) *core
 	labels := CommonLabels(spec.ClusterName)
 
 	return &corev1.Service{
-		Name:   APIServiceName,
-		Labels: labels,
+		Name:      APIServiceName,
+		Namespace: spec.Namespace,
+		Labels:    labels,
 		Spec: corev1.ServiceSpec{
 			Type:     serviceType,
 			Selector: spec.BackendSelector,
