@@ -275,19 +275,30 @@ func TestHetznerCSIFallbackReclaimsOnlyTheWorkflowsDetachedVolume(t *testing.T) 
 				require.Error(t, err, "%s", out)
 			}
 
-			trace, err := files.ReadFile("calls")
-			require.NoError(t, err)
-
-			var deletions []string
-
-			for line := range strings.SplitSeq(string(trace), "\n") {
-				if id, ok := strings.CutPrefix(line, "volume delete "); ok {
-					deletions = append(deletions, id)
-				}
-			}
-
-			assert.Equal(t, testCase.deletions, deletions)
-			assert.Equal(t, testCase.inventories, strings.Count(string(trace), "volume list "))
+			assertHetznerCSIReclaimCalls(t, files, testCase.deletions, testCase.inventories)
 		})
 	}
+}
+
+func assertHetznerCSIReclaimCalls(
+	t *testing.T,
+	files *os.Root,
+	expectedDeletions []string,
+	inventoryReads int,
+) {
+	t.Helper()
+
+	trace, err := files.ReadFile("calls")
+	require.NoError(t, err)
+
+	var deletions []string
+
+	for line := range strings.SplitSeq(string(trace), "\n") {
+		if id, ok := strings.CutPrefix(line, "volume delete "); ok {
+			deletions = append(deletions, id)
+		}
+	}
+
+	assert.Equal(t, expectedDeletions, deletions)
+	assert.Equal(t, inventoryReads, strings.Count(string(trace), "volume list "))
 }
