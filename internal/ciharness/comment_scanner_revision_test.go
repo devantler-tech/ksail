@@ -49,17 +49,16 @@ func TestCommentScannerRevisionRejectsInvalidCallerBeforePublishing(t *testing.T
 	resolver := findHarnessStep(t, workflow.Jobs["native-consumer"].Steps,
 		"Resolve the consumer's immutable scanner revision")
 	caller := scannerCallerAtRevision(t, "498fb4b11f129928d3af9a90e9c5a46f1c4dbd77")
-	optIn := "      optional-project-auth: true\n"
 
 	for name, invalid := range map[string]string{
 		"mutable tag":            strings.ReplaceAll(caller, "498fb4b11f129928d3af9a90e9c5a46f1c4dbd77", "v7.0.0"),
 		"wrong owner":            strings.ReplaceAll(caller, "devantler-tech/.github/", "other/.github/"),
 		"wrong path":             strings.ReplaceAll(caller, "scan-for-todo-comments.yaml@", "other.yaml@"),
-		"retired vendor input":   strings.Replace(caller, optIn, optIn+"      exclude-vendored: true\n", 1),
-		"custom filter override": strings.Replace(caller, optIn, optIn+"      ignore: '^$'\n", 1),
-		"project override":       strings.Replace(caller, optIn, optIn+"      project: ''\n", 1),
-		"project auth opt-out":   strings.Replace(caller, optIn, "      optional-project-auth: false\n", 1),
-		"missing project auth":   strings.Replace(caller, "    with:\n"+optIn, "", 1),
+		"retired vendor input":   caller + "    with:\n      exclude-vendored: true\n",
+		"custom filter override": caller + "    with:\n      ignore: '^$'\n",
+		"project override":       caller + "    with:\n      project: ''\n",
+		"project auth opt-out":   caller + "    with:\n      optional-project-auth: false\n",
+		"project auth opt-in":    caller + "    with:\n      optional-project-auth: true\n",
 		"forwarded App key": strings.Replace(caller, "    uses: ",
 			"    secrets:\n      APP_PRIVATE_KEY: ${{ secrets.APP_PRIVATE_KEY }}\n    uses: ", 1),
 		"extra job": caller + "\n  extra:\n    runs-on: ubuntu-latest\n",
