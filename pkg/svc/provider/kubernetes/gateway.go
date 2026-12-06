@@ -20,7 +20,6 @@ import (
 	"k8s.io/apimachinery/pkg/util/intstr"
 	"k8s.io/apimachinery/pkg/util/wait"
 	"k8s.io/client-go/dynamic"
-	"k8s.io/utils/ptr"
 	gatewayv1 "sigs.k8s.io/gateway-api/apis/v1"
 )
 
@@ -687,21 +686,11 @@ func tcpRouteAccepted(
 }
 
 func nestedGatewayParent(ref gatewayv1.ParentReference, namespace string) bool {
-	return ref.Name == GatewayName &&
-		ptr.Deref(
-			ref.Group,
-			gatewayv1.Group(gatewayGVR().Group),
-		) == gatewayv1.Group(
-			gatewayGVR().Group,
-		) &&
-		ptr.Deref(ref.Kind, "Gateway") == "Gateway" &&
-		ptr.Deref(
-			ref.Namespace,
-			gatewayv1.Namespace(namespace),
-		) == gatewayv1.Namespace(
-			namespace,
-		) &&
-		ptr.Deref(ref.SectionName, APIServiceName) == APIServiceName && ref.Port == nil
+	return ref.Name == GatewayName && ref.Port == nil &&
+		(ref.Group == nil || *ref.Group == gatewayv1.Group(gatewayGVR().Group)) &&
+		(ref.Kind == nil || *ref.Kind == "Gateway") &&
+		(ref.Namespace == nil || *ref.Namespace == gatewayv1.Namespace(namespace)) &&
+		(ref.SectionName == nil || *ref.SectionName == APIServiceName)
 }
 
 func currentGatewayCondition(
