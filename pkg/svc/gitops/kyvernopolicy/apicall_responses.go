@@ -33,13 +33,6 @@ type APICallRequest struct {
 // evaluation error.
 type APICallResponses map[APICallRequest]json.RawMessage
 
-// EngineOption configures optional offline policy-evaluation context.
-type EngineOption func(*engineOptions)
-
-type engineOptions struct {
-	apiCallResponses APICallResponses
-}
-
 // WithAPICallResponses enables Kubernetes apiCall context entries backed only
 // by responses supplied here. Service calls remain disabled.
 func WithAPICallResponses(responses APICallResponses) EngineOption {

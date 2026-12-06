@@ -139,6 +139,22 @@ type Engine struct {
 	engine     engineapi.Engine
 }
 
+// EngineOption configures offline policy evaluation.
+type EngineOption func(*engineOptions)
+
+type engineOptions struct {
+	apiCallResponses  APICallResponses
+	observedResources bool
+}
+
+// WithObservedResources validates objects as they were collected from a
+// cluster. They have already passed admission, so mutations do not run again.
+func WithObservedResources() EngineOption {
+	return func(options *engineOptions) {
+		options.observedResources = true
+	}
+}
+
 // NewEngine returns an Engine for the given policies. As at admission, it
 // keeps only policies with mutate or validate rules and admission processing enabled.
 // namespaces are the source's rendered documents; the Namespace documents
@@ -173,7 +189,7 @@ func NewEngine(
 			validating = append(validating, policy)
 		}
 
-		if policy.GetSpec().HasMutate() {
+		if !options.observedResources && policy.GetSpec().HasMutate() {
 			mutating = append(mutating, policy)
 		}
 	}
