@@ -84,7 +84,7 @@ func (p *Provisioner) removeHetznerControlPlanes(
 		return err
 	}
 
-	clientset, err := createRemovalClient(kubePath, kubeContext, existing, targets, floating)
+	clientset, route, err := createRemovalClient(kubePath, kubeContext, existing, targets, floating)
 	if err != nil {
 		return err
 	}
@@ -93,6 +93,7 @@ func (p *Provisioner) removeHetznerControlPlanes(
 		provisioner:    p,
 		cloud:          cloud,
 		clientset:      clientset,
+		apiRoute:       route,
 		clusterName:    clusterName,
 		floating:       floating,
 		recoveryParent: parent,
@@ -139,23 +140,23 @@ func acquireControlPlaneRemovalLock(
 
 func createRemovalClient(
 	kubePath, kubeContext string, servers, targets []*hcloud.Server, floating *hcloud.FloatingIP,
-) (kubernetes.Interface, error) {
+) (kubernetes.Interface, string, error) {
 	config, err := k8s.BuildRESTConfig(kubePath, kubeContext)
 	if err != nil {
-		return nil, fmt.Errorf("load removal kubeconfig: %w", err)
+		return nil, "", fmt.Errorf("load removal kubeconfig: %w", err)
 	}
 
 	err = proveRetainedRemovalRoute(config.Host, servers, targets, floating)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 
 	clientset, err := kubernetes.NewForConfig(config)
 	if err != nil {
-		return nil, fmt.Errorf("create removal Kubernetes client: %w", err)
+		return nil, "", fmt.Errorf("create removal Kubernetes client: %w", err)
 	}
 
-	return clientset, nil
+	return clientset, config.Host, nil
 }
 
 func readRemovalSelection(
@@ -433,11 +434,13 @@ type controlPlaneRemoval struct {
 	provisioner     *Provisioner
 	cloud           *hetzner.Provider
 	clientset       kubernetes.Interface
+	apiRoute        string
 	clusterName     string
 	state           controlPlaneRemovalState
 	floating        *hcloud.FloatingIP
 	recoveryParent  string
 	cordonVersion   string
+	cordonUncertain bool
 	recordPublished bool
 	leaveInvoked    bool
 }
@@ -527,28 +530,6 @@ func (removal *controlPlaneRemoval) run(ctx context.Context) (result error) {
 
 func (removal *controlPlaneRemoval) changeMembership(ctx context.Context) error {
 	state := removal.state
-
-	// The provider can reassign the endpoint at any time, so read it once more after the
-	// recovery record is published. A move during the leave RPC itself is still caught only
-	// by the post-membership check.
-	err := checkRemovalEndpoint(ctx, removal.cloud, removal.clusterName, removal.floating)
-	if err != nil {
-		return err
-	}
-
-	// Provider state can change at any time, so prove the target removable one last time,
-	// by immutable ID, right before the leave. Hetzner and etcd cannot change together, so a
-	// change during the RPC is still caught only by the deletion-time check.
-	latest, err := removal.cloud.GetServerByID(ctx, state.target.ServerID)
-	if err != nil {
-		return fmt.Errorf("rebind removal target before membership change: %w", err)
-	}
-
-	err = removal.proveProviderTarget(latest)
-	if err != nil {
-		return err
-	}
-
 	address, err := removal.provisioner.hetznerNodeAddress(
 		serverFromRemoval(state.servers, state.target.ServerID),
 	)
@@ -568,18 +549,15 @@ func (removal *controlPlaneRemoval) prepare(ctx context.Context) error {
 		return err
 	}
 
-	removal.cordonVersion, err = removal.cordon(ctx)
-	if err != nil {
-		return err
-	}
-
-	err = removal.reproveCordon(ctx)
-	if err != nil {
-		return err
-	}
-
+	// A scheduling PATCH may take effect even if its response is lost. Persist the
+	// attempt first so an uncertain cordon still has a durable recovery record.
 	err = writeRemovalRecord(parent, recordName, removal.state.target, artifact)
-	removal.recordPublished = err == nil
+	if err != nil {
+		return err
+	}
+
+	removal.recordPublished = true
+	removal.cordonVersion, err = removal.cordon(ctx)
 
 	return err
 }
@@ -599,6 +577,9 @@ func (removal *controlPlaneRemoval) cordon(ctx context.Context) (string, error) 
 			ctx, removal.clientset, target, node.ResourceVersion, true,
 		)
 		if err != nil {
+			// The attempted PATCH did not return a version proving we own the cordon.
+			removal.cordonUncertain = true
+
 			return "", fmt.Errorf("cordon native identity: %w", err)
 		}
 
@@ -611,6 +592,11 @@ func (removal *controlPlaneRemoval) cordon(ctx context.Context) (string, error) 
 // An exact pre-leave failure can undo our own cordon. If that undo or record
 // publication is uncertain, preserve the active recovery record for review.
 func (removal *controlPlaneRemoval) abortBeforeLeave(ctx context.Context) error {
+	if removal.cordonUncertain {
+		return fmt.Errorf("%w: cordon outcome for Node %s needs recovery review",
+			ErrControlPlaneScaleDownUnsafe, removal.state.target.ServerName)
+	}
+
 	if removal.cordonVersion != "" {
 		_, err := patchRemovalScheduling(
 			context.WithoutCancel(
@@ -716,7 +702,7 @@ func (removal *controlPlaneRemoval) reproveCordon(ctx context.Context) error {
 		return err
 	}
 
-	return proveRemovalCordon(fresh.nodes, removal.state.target)
+	return removal.proveNativeTargetCordon(ctx)
 }
 
 // sameRemovalMembership refuses any membership change between the observation the recovery
@@ -745,12 +731,11 @@ func sameRemovalMembership(before, fresh etcdQuorumObservation) error {
 	return nil
 }
 
-// writeRemovalRecord publishes the membership-attempt record before the leave RPC. The record
+// writeRemovalRecord publishes the membership-attempt record before cordoning the Node. The record
 // is written and synced under a partial name unique to this attempt and then linked to its
 // final name, which never replaces an existing record. A concurrent attempt for the same
-// target therefore cannot publish this attempt's file before it is complete. A failed write
-// leaves no final record behind and stays retryable, while every attempt that can reach the
-// leave has a complete record.
+// target therefore cannot publish this attempt's file before it is complete. If an error
+// occurs after linking, the final record remains active for review.
 func writeRemovalRecord(
 	parent, recordName string,
 	target replacementTarget,
@@ -849,24 +834,12 @@ func (removal *controlPlaneRemoval) deleteProvider(
 		return err
 	}
 
-	native, err := removal.clientset.CoreV1().
-		Nodes().
-		Get(ctx, removal.state.target.ServerName, metav1.GetOptions{})
-	if err != nil {
-		return fmt.Errorf("rebind native target before provider deletion: %w", err)
-	}
-
-	err = proveRemovalCordon([]corev1.Node{*native}, removal.state.target)
+	err = removal.proveNativeTargetCordon(ctx)
 	if err != nil {
 		return err
 	}
 
-	server, err := removal.cloud.GetServerByID(ctx, removal.state.target.ServerID)
-	if err != nil {
-		return fmt.Errorf("rebind provider deletion target: %w", err)
-	}
-
-	err = removal.proveProviderTarget(server)
+	server, err := removal.rebindProviderTarget(ctx)
 	if err != nil {
 		return err
 	}
@@ -879,9 +852,61 @@ func (removal *controlPlaneRemoval) deleteProvider(
 	return removal.confirmProviderAbsent(ctx)
 }
 
+// rebindProviderTarget verifies both the exact target and the retained API route
+// against current provider observations before either irreversible operation.
+func (removal *controlPlaneRemoval) rebindProviderTarget(
+	ctx context.Context,
+) (*hcloud.Server, error) {
+	current, err := removal.provisioner.listHetznerNodesByRole(
+		ctx, removal.cloud, removal.clusterName, RoleControlPlane,
+	)
+	if err != nil {
+		return nil, err
+	}
+
+	err = sameRemovalInventory(removal.state.servers, current)
+	if err != nil {
+		return nil, err
+	}
+
+	server, err := removal.cloud.GetServerByID(ctx, removal.state.target.ServerID)
+	if err != nil {
+		return nil, fmt.Errorf("rebind provider removal target: %w", err)
+	}
+
+	err = removal.proveProviderTarget(server)
+	if err != nil {
+		return nil, err
+	}
+
+	err = checkRemovalEndpoint(ctx, removal.cloud, removal.clusterName, removal.floating)
+	if err != nil {
+		return nil, err
+	}
+
+	targets := []*hcloud.Server{server}
+
+	err = proveRetainedRemovalRoute(removal.apiRoute, current, targets, removal.floating)
+	if err != nil {
+		return nil, err
+	}
+
+	// The ID lookup is newer than the list. Also refuse a route that moved to the
+	// target between those reads without dropping the list's ownership proof.
+	index := slices.IndexFunc(current, func(observed *hcloud.Server) bool {
+		return observed.ID == server.ID
+	})
+	current[index] = server
+
+	err = proveRetainedRemovalRoute(removal.apiRoute, current, targets, removal.floating)
+
+	return server, err
+}
+
 func (removal *controlPlaneRemoval) proveProviderTarget(server *hcloud.Server) error {
 	planned := serverFromRemoval(removal.state.servers, removal.state.target.ServerID)
-	if server == nil || server.Name != removal.state.target.ServerName ||
+	if server == nil || server.ID != removal.state.target.ServerID ||
+		server.Name != removal.state.target.ServerName ||
 		!server.Created.Equal(planned.Created) {
 		return fmt.Errorf(
 			"%w: target provider identity changed before deletion",
@@ -1014,6 +1039,17 @@ func proveRemovalCordon(nodes []corev1.Node, target replacementTarget) error {
 	return fmt.Errorf("%w: native target is no longer present", ErrControlPlaneScaleDownUnsafe)
 }
 
+func (removal *controlPlaneRemoval) proveNativeTargetCordon(ctx context.Context) error {
+	native, err := removal.clientset.CoreV1().
+		Nodes().
+		Get(ctx, removal.state.target.ServerName, metav1.GetOptions{})
+	if err != nil {
+		return fmt.Errorf("rebind cordoned native target: %w", err)
+	}
+
+	return proveRemovalCordon([]corev1.Node{*native}, removal.state.target)
+}
+
 func (removal *controlPlaneRemoval) leave(ctx context.Context, address string) error {
 	writeCtx, cancel := context.WithTimeout(ctx, removalReadTimeout)
 	defer cancel()
@@ -1054,9 +1090,16 @@ func (removal *controlPlaneRemoval) leave(ctx context.Context, address string) e
 		)
 	}
 
-	// A volume can appear while publishing the record. Check again immediately
-	// before leave; Kubernetes and etcd do not provide a joint transaction.
-	err = proveNoRemovalPersistentVolumes(writeCtx, removal.clientset)
+	// Recheck storage, the native cordon and the surviving membership after the
+	// target connection is established and the attempt record is durable.
+	err = removal.reproveCordon(writeCtx)
+	if err != nil {
+		return err
+	}
+
+	// Check the provider route last. Changes during the RPC itself are still
+	// caught only before deletion, since the APIs cannot commit atomically.
+	_, err = removal.rebindProviderTarget(writeCtx)
 	if err != nil {
 		return err
 	}

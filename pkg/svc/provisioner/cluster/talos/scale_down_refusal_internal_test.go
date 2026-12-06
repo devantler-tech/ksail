@@ -3,6 +3,7 @@ package talosprovisioner
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 	"time"
 
@@ -492,6 +493,11 @@ func TestControlPlaneRemovalRefusesWritableKubeletSubdirectory(t *testing.T) {
 
 func TestControlPlaneRemovalRecordNeverReplacesAnAttempt(t *testing.T) {
 	t.Parallel()
+
+	if runtime.GOOS == "windows" {
+		t.Skip("automated control-plane removal refuses to run on Windows")
+	}
+
 	parent := t.TempDir()
 	target := replacementTarget{ServerID: 1, ServerName: "fixture-control-plane-1"}
 	// Another attempt's incomplete partial file under the old shared name must never be the
@@ -648,6 +654,27 @@ func TestControlPlaneRemovalRefusesWritableLogOutsideAuditOnMirrorPod(t *testing
 	err := runRemovalScaleDown(fixture)
 	require.ErrorContains(t, err, "unqualified node-local hostPath")
 	require.Empty(t, fixture.leaves)
+}
+
+func TestControlPlaneRemovalRefusesAuditWriteFromUnrelatedNodeAgent(t *testing.T) {
+	t.Parallel()
+	fixture := newRemovalFixture(t)
+	pod := removalApplicationPod()
+	pod.Name = "unrelated-agent"
+	pod.Namespace = metav1.NamespaceSystem
+	pod.OwnerReferences[0].Kind = "DaemonSet"
+	pod.Annotations = map[string]string{corev1.MirrorPodAnnotationKey: "mirror-hash"}
+	pod.Spec.Volumes = []corev1.Volume{
+		{Name: "state", HostPath: &corev1.HostPathVolumeSource{Path: talosAPIServerAuditDir}},
+	}
+	pod.Spec.Containers[0].VolumeMounts = []corev1.VolumeMount{{Name: "state", MountPath: "/state"}}
+	fixture.pods = []corev1.Pod{pod}
+
+	err := runRemovalScaleDown(fixture)
+	require.ErrorIs(t, err, ErrControlPlaneScaleDownUnsafe)
+	require.ErrorContains(t, err, "unqualified node-local hostPath")
+	require.Empty(t, fixture.leaves)
+	require.Empty(t, fixture.deleted)
 }
 
 func TestControlPlaneRemovalRecordsScopeToCluster(t *testing.T) {

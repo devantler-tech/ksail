@@ -116,7 +116,13 @@ func removalNodeAgent(pod *corev1.Pod, target replacementTarget) bool {
 		return true
 	}
 
-	return pod.Namespace == metav1.NamespaceSystem &&
+	return removalMirrorPod(pod, target)
+}
+
+func removalMirrorPod(pod *corev1.Pod, target replacementTarget) bool {
+	owner := metav1.GetControllerOf(pod)
+
+	return owner != nil && pod.Namespace == metav1.NamespaceSystem &&
 		pod.Annotations[corev1.MirrorPodAnnotationKey] != "" &&
 		owner.Kind == "Node" && owner.UID == target.NodeUID && owner.Name == target.ServerName
 }
@@ -130,7 +136,7 @@ func proveRemovalPod(pod *corev1.Pod, target replacementTarget) error {
 	}
 
 	for _, volume := range pod.Spec.Volumes {
-		err := proveRemovalVolume(pod, volume)
+		err := proveRemovalVolume(pod, target, volume)
 		if err != nil {
 			return err
 		}
@@ -139,10 +145,10 @@ func proveRemovalPod(pod *corev1.Pod, target replacementTarget) error {
 	return nil
 }
 
-func proveRemovalVolume(pod *corev1.Pod, volume corev1.Volume) error {
+func proveRemovalVolume(pod *corev1.Pod, target replacementTarget, volume corev1.Volume) error {
 	switch {
 	case volume.HostPath != nil:
-		if !removalSystemPath(pod, volume) {
+		if !removalSystemPath(pod, target, volume) {
 			return fmt.Errorf(
 				"%w: unqualified node-local hostPath on target",
 				ErrControlPlaneScaleDownUnsafe,
@@ -170,7 +176,7 @@ func proveRemovalVolume(pod *corev1.Pod, volume corev1.Volume) error {
 // talosAPIServerAuditDir is where Talos writes kube-apiserver audit logs on a control plane.
 const talosAPIServerAuditDir = "/var/log/audit/kube"
 
-func removalSystemPath(pod *corev1.Pod, volume corev1.Volume) bool {
+func removalSystemPath(pod *corev1.Pod, target replacementTarget, volume corev1.Volume) bool {
 	clean := path.Clean(volume.HostPath.Path)
 	within := func(prefix string) bool { return clean == prefix || strings.HasPrefix(clean, prefix+"/") }
 
@@ -180,7 +186,8 @@ func removalSystemPath(pod *corev1.Pod, volume corev1.Volume) bool {
 
 	mounted, writable := removalMountState(pod, volume.Name)
 
-	if pod.Namespace == metav1.NamespaceSystem && removalKubeSystemPath(pod, within, writable) {
+	if pod.Namespace == metav1.NamespaceSystem &&
+		removalKubeSystemPath(pod, target, within, writable) {
 		return true
 	}
 
@@ -189,7 +196,9 @@ func removalSystemPath(pod *corev1.Pod, volume corev1.Volume) bool {
 
 // removalKubeSystemPath reports whether a kube-system node agent or static Pod mounts a
 // host path that is rebuilt with the node or holds only node-local data.
-func removalKubeSystemPath(pod *corev1.Pod, within func(string) bool, writable bool) bool {
+func removalKubeSystemPath(
+	pod *corev1.Pod, target replacementTarget, within func(string) bool, writable bool,
+) bool {
 	if slices.ContainsFunc([]string{
 		"/dev",
 		"/opt/cni/bin",
@@ -205,7 +214,8 @@ func removalKubeSystemPath(pod *corev1.Pod, within func(string) bool, writable b
 
 	// Talos mounts the kube-apiserver audit directory writable in its static Pod. That
 	// audit history is node-local by design and is discarded with the removed server.
-	if pod.Annotations[corev1.MirrorPodAnnotationKey] != "" && within(talosAPIServerAuditDir) {
+	if within(talosAPIServerAuditDir) && pod.Name == "kube-apiserver-"+target.ServerName &&
+		removalMirrorPod(pod, target) {
 		return true
 	}
 

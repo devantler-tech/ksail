@@ -75,6 +75,9 @@ type removalFixture struct {
 	wrongResponseID       bool
 	cordonReplacesNode    bool
 	cordonRejoinsSurvivor bool
+	cordonResponseLost    bool
+	afterTargetStatus     func(*removalFixture)
+	afterLeave            func(*removalFixture)
 	rejoined              map[int64]uint64
 	volumes               []corev1.PersistentVolume
 	events                []string
@@ -254,13 +257,14 @@ func (fixture *removalFixture) serveServers(response http.ResponseWriter, reques
 		servers = append(
 			servers,
 			map[string]any{
-				"id":         serverID,
-				"name":       server.Name,
-				"created":    server.Created,
-				"status":     "running",
-				"labels":     server.Labels,
-				"volumes":    removalVolumeIDs(server),
-				"protection": map[string]any{"delete": server.Protection.Delete},
+				"id":          serverID,
+				"name":        server.Name,
+				"created":     server.Created,
+				"status":      "running",
+				"labels":      server.Labels,
+				"volumes":     removalVolumeIDs(server),
+				"protection":  map[string]any{"delete": server.Protection.Delete},
+				"private_net": server.PrivateNet,
 				"public_net": map[string]any{
 					"ipv4":         map[string]any{"ip": server.PublicNet.IPv4.IP.String()},
 					"floating_ips": fixture.floatingIDs(serverID),
@@ -379,13 +383,14 @@ func (fixture *removalFixture) serverResponse(server *hcloud.Server) map[string]
 
 	return map[string]any{
 		"server": map[string]any{
-			"id":         responseID,
-			"name":       server.Name,
-			"created":    server.Created,
-			"labels":     labels,
-			"status":     "running",
-			"volumes":    volumes,
-			"protection": map[string]any{"delete": server.Protection.Delete},
+			"id":          responseID,
+			"name":        server.Name,
+			"created":     server.Created,
+			"labels":      labels,
+			"status":      "running",
+			"volumes":     volumes,
+			"protection":  map[string]any{"delete": server.Protection.Delete},
+			"private_net": server.PrivateNet,
 			"public_net": map[string]any{
 				"ipv4":         map[string]any{"ip": server.PublicNet.IPv4.IP.String()},
 				"floating_ips": floating,
@@ -576,6 +581,12 @@ func (fixture *removalFixture) patchNode(
 	}
 
 	node.ResourceVersion = strconv.Itoa(version + 1)
+	if fixture.cordonResponseLost && node.Spec.Unschedulable {
+		response.WriteHeader(http.StatusInternalServerError)
+
+		return
+	}
+
 	fixture.respond(response, node)
 }
 
@@ -778,6 +789,11 @@ func (c *removalTalosClient) EtcdLeaveCluster(
 		c.fixture.servers[5].Volumes = []*hcloud.Volume{{ID: 72}}
 	}
 
+	if c.fixture.afterLeave != nil {
+		c.fixture.afterLeave(c.fixture)
+		c.fixture.afterLeave = nil
+	}
+
 	return nil
 }
 
@@ -822,6 +838,11 @@ func (c *removalTalosClient) EtcdStatus(
 	}
 	if c.fixture.etcdBad {
 		status.Errors = []string{"unhealthy fixture"}
+	}
+
+	if c.serverID == 1 && c.fixture.afterTargetStatus != nil {
+		c.fixture.afterTargetStatus(c.fixture)
+		c.fixture.afterTargetStatus = nil
 	}
 
 	return &machineapi.EtcdStatusResponse{
@@ -1270,13 +1291,21 @@ func TestRemoveHetznerNodes_CleanupFailurePreservesServer(t *testing.T) {
 		t.Run(scenario, func(t *testing.T) {
 			t.Parallel()
 			fixture := newRemovalFixture(t)
+			targetConnected := false
 
 			switch scenario {
 			case "missing target address":
 				fixture.servers[1].PublicNet.IPv4.IP = nil
 			case "connection failure":
-				fixture.provisioner.etcdClientFactory = func(context.Context, string) (etcdMembershipClient, error) {
-					return nil, errRemovalMembership
+				open := fixture.provisioner.etcdClientFactory
+				fixture.provisioner.etcdClientFactory = func(ctx context.Context, address string) (etcdMembershipClient, error) {
+					if address == "192.0.2.1" {
+						targetConnected = true
+
+						return nil, errRemovalMembership
+					}
+
+					return open(ctx, address)
 				}
 			case "leave failure":
 				fixture.leaveBad = true
@@ -1295,11 +1324,98 @@ func TestRemoveHetznerNodes_CleanupFailurePreservesServer(t *testing.T) {
 			require.Empty(t, result.AppliedChanges)
 			require.Len(t, result.FailedChanges, 1)
 
+			if scenario == "connection failure" {
+				require.True(t, targetConnected)
+				require.Empty(t, fixture.leaves)
+			}
+
 			if scenario != "missing target address" {
 				require.ErrorIs(t, err, errRemovalMembership)
 			}
 		})
 	}
+}
+
+func TestControlPlaneScaleDownRetainsRecordWhenCordonResponseIsLost(t *testing.T) {
+	t.Parallel()
+	fixture := newRemovalFixture(t)
+	fixture.cordonResponseLost = true
+
+	err := runRemovalScaleDown(fixture)
+	require.ErrorContains(t, err, "cordon")
+	require.True(t, fixture.nodes["fixture-control-plane-1"].Spec.Unschedulable)
+	require.Empty(t, fixture.leaves)
+	require.Empty(t, fixture.deleted)
+	parent := filepath.Dir(fixture.provisioner.options.KubeconfigPath)
+	require.FileExists(t, filepath.Join(parent, removalRecordName("fixture", 1)))
+	require.ErrorContains(t, runRemovalScaleDown(fixture), "prior removal attempt")
+}
+
+func TestControlPlaneScaleDownRechecksSafetyAfterTargetStatus(t *testing.T) {
+	t.Parallel()
+
+	for _, scenario := range []struct {
+		name string
+		want string
+		edit func(*removalFixture)
+	}{
+		{"endpoint", "endpoint", func(f *removalFixture) { f.floatingHolder = 1 }},
+		{"cordon", "cordon", func(f *removalFixture) {
+			node := f.nodes["fixture-control-plane-1"]
+			node.Spec.Unschedulable = false
+			node.ResourceVersion = "42"
+		}},
+		{"Longhorn", "target is a storage backend member", func(f *removalFixture) {
+			f.storageNode = "fixture-control-plane-1"
+		}},
+		{"membership", "membership changed", func(f *removalFixture) {
+			delete(f.members, removalMemberID(2))
+			f.rejoined = map[int64]uint64{2: 2002}
+			f.members[2002] = true
+		}},
+		{"kubeconfig route", "API route is not on a retained control plane", moveRemovalFixtureAPIRoute},
+	} {
+		t.Run(scenario.name, func(t *testing.T) {
+			t.Parallel()
+
+			fixture := newRemovalFixture(t)
+			if scenario.name == "kubeconfig route" {
+				useRemovalFixturePrivateAPIRoute(fixture)
+			}
+
+			fixture.afterTargetStatus = scenario.edit
+
+			err := runRemovalScaleDown(fixture)
+			require.ErrorIs(t, err, ErrControlPlaneScaleDownUnsafe)
+			require.ErrorContains(t, err, scenario.want)
+			require.Nil(t, fixture.afterTargetStatus)
+			require.Empty(t, fixture.leaves)
+			require.Empty(t, fixture.deleted)
+		})
+	}
+}
+
+func TestControlPlaneScaleDownRechecksPrivateAPIRouteBeforeServerDeletion(t *testing.T) {
+	t.Parallel()
+	fixture := newRemovalFixture(t)
+	useRemovalFixturePrivateAPIRoute(fixture)
+	fixture.afterLeave = moveRemovalFixtureAPIRoute
+
+	err := runRemovalScaleDown(fixture)
+	require.ErrorIs(t, err, ErrControlPlaneScaleDownUnsafe)
+	require.ErrorContains(t, err, "API route is not on a retained control plane")
+	require.Equal(t, []int64{1}, fixture.leaves)
+	require.Empty(t, fixture.deleted)
+}
+
+func useRemovalFixturePrivateAPIRoute(fixture *removalFixture) {
+	fixture.floatingAddress = "203.0.113.1"
+	fixture.servers[5].PrivateNet = []hcloud.ServerPrivateNet{{IP: net.IPv4(127, 0, 0, 1)}}
+}
+
+func moveRemovalFixtureAPIRoute(fixture *removalFixture) {
+	fixture.servers[1].PrivateNet = fixture.servers[5].PrivateNet
+	fixture.servers[5].PrivateNet = nil
 }
 
 func removalLocalVolume(nodeName string) corev1.PersistentVolume {

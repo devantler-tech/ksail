@@ -1138,11 +1138,11 @@ runs:
       run: |
         set -euo pipefail
         LOG_DIR="/tmp/ksail-system-test-logs"
-        CLUSTER_NAME=$(echo "$ARGS" | grep -oP '(?<=--name\s)\S+' || true)
-        if [ -z "$CLUSTER_NAME" ]; then
+        if [[ ! "$ARGS" =~ (^|[[:space:]])--name(=|[[:space:]]+)([^[:space:]]+) ]]; then
           echo "❌ ERROR: the control-plane scale-down needs an explicit --name in the args"
           exit 1
         fi
+        CLUSTER_NAME=${BASH_REMATCH[3]}
         # Strip init-only flags that cluster update does not accept.
         UPDATE_ARGS=$(echo "$ARGS" | sed 's/--image-verification [^ ]*//')
 
@@ -1231,7 +1231,8 @@ runs:
           echo "❌ ERROR: the kubeconfig no longer uses the floating IP ${FLOATING_IP}"
           exit 1
         fi
-        if kubectl get node "$TARGET_NAME" >/dev/null 2>&1; then
+        TARGET_NODE=$(kubectl get node "$TARGET_NAME" --ignore-not-found -o name)
+        if [[ -n "$TARGET_NODE" ]]; then
           echo "❌ ERROR: Node ${TARGET_NAME} is still registered"
           exit 1
         fi
