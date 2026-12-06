@@ -15,6 +15,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
+	"strings"
 
 	"github.com/go-logr/logr"
 	"github.com/kyverno/kyverno/api/kyverno"
@@ -194,6 +196,12 @@ func NewEngine(
 		}
 	}
 
+	// The native policy cache returns ClusterPolicies before Policies in the
+	// request namespace. Keep the input order within each scope.
+	slices.SortStableFunc(mutating, func(a, b kyvernov1.PolicyInterface) int {
+		return strings.Compare(a.GetNamespace(), b.GetNamespace())
+	})
+
 	contextLoader := factories.DefaultContextLoaderFactory(nil)
 	if options.apiCallResponses != nil {
 		contextLoader = apiCallFixtureLoaderFactory(options.apiCallResponses)
@@ -296,7 +304,7 @@ func (e *Engine) EvaluateAdmission(
 
 	for _, policy := range e.validating {
 		policyContext, unsupported, err := e.admissionPolicyContext(
-			resource, policy, admissionInfo, validationPhase,
+			resource, policy, admissionInfo, validationPhase, nil,
 		)
 		if err != nil {
 			return nil, nil, err
@@ -340,6 +348,7 @@ func (e *Engine) admissionPolicyContext(
 	policy kyvernov1.PolicyInterface,
 	admissionInfo *kyvernov2.RequestInfo,
 	phase admissionPhase,
+	requestContext *policycontext.PolicyContext,
 ) (*policycontext.PolicyContext, []Violation, error) {
 	var unsupported []Violation
 
@@ -373,14 +382,19 @@ func (e *Engine) admissionPolicyContext(
 		return nil, nil, fmt.Errorf("resolve namespace labels for %s: %w", policyName(policy), err)
 	}
 
-	policyContext, err := policycontext.NewPolicyContext(
-		e.jp, resource, kyvernov1.Create, admissionInfo, e.config,
-	)
-	if err != nil {
-		return nil, nil, fmt.Errorf("build policy context for %s: %w", policyName(policy), err)
+	if requestContext == nil {
+		requestContext, err = policycontext.NewPolicyContext(
+			e.jp, resource, kyvernov1.Create, admissionInfo, e.config,
+		)
+		if err != nil {
+			return nil, nil, fmt.Errorf("build policy context for %s: %w", policyName(policy), err)
+		}
 	}
 
-	return policyContext.WithNamespaceLabels(namespaceLabels).WithPolicy(policy), unsupported, nil
+	policyContext := requestContext.WithNewResource(resource).
+		WithNamespaceLabels(namespaceLabels).WithPolicy(policy)
+
+	return policyContext, unsupported, nil
 }
 
 // namespaceLabels resolves the labels of resource's Namespace when policy selects

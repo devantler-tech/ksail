@@ -9,6 +9,7 @@ import (
 	"github.com/kyverno/kyverno/pkg/autogen"
 	engineapi "github.com/kyverno/kyverno/pkg/engine/api"
 	"github.com/kyverno/kyverno/pkg/engine/mutate/patch"
+	"github.com/kyverno/kyverno/pkg/engine/policycontext"
 	engineutils "github.com/kyverno/kyverno/pkg/engine/utils"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 )
@@ -20,11 +21,73 @@ func (e *Engine) mutateAdmission(
 ) (unstructured.Unstructured, []Violation, error) {
 	var violations []Violation
 
-	evaluated := resource
+	for _, policies := range mutationWebhookGroups(ctx, e.mutating) {
+		admitted, findings, err := e.evaluateMutationWebhook(ctx, resource, policies, admissionInfo)
+		if err != nil {
+			return resource, nil, err
+		}
 
-	var admissionPatches [][]byte
+		resource = admitted
 
-	for _, policy := range e.mutating {
+		violations = append(violations, findings...)
+	}
+
+	return resource, violations, nil
+}
+
+func mutationWebhookGroups(
+	ctx context.Context,
+	policies []kyvernov1.PolicyInterface,
+) [][]kyvernov1.PolicyInterface {
+	if len(policies) == 0 {
+		return nil
+	}
+
+	// Kyverno registers the shared Ignore and Fail webhooks first. Policies
+	// with custom match conditions each run in a separate webhook.
+	var (
+		sharedIgnore, sharedFail       []kyvernov1.PolicyInterface
+		dedicatedIgnore, dedicatedFail [][]kyvernov1.PolicyInterface
+	)
+
+	for _, policy := range policies {
+		spec := policy.GetSpec()
+		ignore := spec.GetFailurePolicy(ctx) == kyvernov1.Ignore
+		dedicated := spec.CustomWebhookMatchConditions()
+
+		switch {
+		case dedicated && ignore:
+			dedicatedIgnore = append(dedicatedIgnore, []kyvernov1.PolicyInterface{policy})
+		case dedicated:
+			dedicatedFail = append(dedicatedFail, []kyvernov1.PolicyInterface{policy})
+		case ignore:
+			sharedIgnore = append(sharedIgnore, policy)
+		default:
+			sharedFail = append(sharedFail, policy)
+		}
+	}
+
+	groups := make([][]kyvernov1.PolicyInterface, 0, 2+len(dedicatedIgnore)+len(dedicatedFail))
+	groups = append(groups, sharedIgnore, sharedFail)
+	groups = append(groups, dedicatedIgnore...)
+
+	return append(groups, dedicatedFail...)
+}
+
+func (e *Engine) evaluateMutationWebhook(
+	ctx context.Context,
+	resource unstructured.Unstructured,
+	policies []kyvernov1.PolicyInterface,
+	admissionInfo *kyvernov2.RequestInfo,
+) (unstructured.Unstructured, []Violation, error) {
+	var (
+		evaluated        = resource
+		requestContext   *policycontext.PolicyContext
+		violations       []Violation
+		admissionPatches [][]byte
+	)
+
+	for _, policy := range policies {
 		if policy.GetSpec().HasMutateExisting() {
 			violations = append(
 				violations, existingObjectWarnings(evaluated, policy, admissionInfo)...,
@@ -36,7 +99,7 @@ func (e *Engine) mutateAdmission(
 		}
 
 		policyContext, unsupported, err := e.admissionPolicyContext(
-			evaluated, policy, admissionInfo, mutationPhase,
+			evaluated, policy, admissionInfo, mutationPhase, requestContext,
 		)
 		if err != nil {
 			return resource, nil, err
@@ -49,30 +112,31 @@ func (e *Engine) mutateAdmission(
 		}
 
 		response := e.engine.Mutate(ctx, policyContext.WithAdmissionOperation(true))
-		if !response.IsSuccessful() {
+		if response.IsSuccessful() {
+			patches := patch.ConvertPatches(response.GetPatches()...)
+			admissionPatches = append(admissionPatches, patches...)
+		} else {
 			violations = append(violations, mutationErrors(ctx, policy, response)...)
 
-			// The webhook uses an ignored policy's partial result to evaluate
-			// later policies without including its patches in the response.
-			if policy.GetSpec().GetFailurePolicy(ctx) == kyvernov1.Ignore {
-				evaluated = response.PatchedResource
+			if policy.GetSpec().GetFailurePolicy(ctx) == kyvernov1.Fail {
+				return resource, violations, nil
 			}
-
-			continue
 		}
 
+		// Within this webhook, even an ignored partial mutation changes
+		// request.object. The images context is from the start of the webhook.
 		evaluated = response.PatchedResource
-		admissionPatches = append(
-			admissionPatches,
-			patch.ConvertPatches(response.GetPatches()...)...)
+		requestContext = policyContext
+
+		err = requestContext.JSONContext().AddResource(evaluated.Object)
+		if err != nil {
+			return resource, nil, fmt.Errorf("update context for %s: %w", policyName(policy), err)
+		}
 	}
 
 	resource, err := applyAdmissionPatches(resource, admissionPatches)
-	if err != nil {
-		return resource, nil, err
-	}
 
-	return resource, violations, nil
+	return resource, violations, err
 }
 
 func applyAdmissionPatches(
