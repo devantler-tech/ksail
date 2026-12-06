@@ -317,19 +317,7 @@ func TestNarrowChecksDownloadPackageModulesThroughBoundedRetry(t *testing.T) {
 				path = "../../" + script
 			}
 
-			scriptBody := strings.ReplaceAll(download.Run, "\\\n", " ")
-			commands := strings.Split(strings.TrimSpace(scriptBody), "\n")
-			require.Len(t, commands, len(want.packages), "run one bounded download per file group")
-
-			for i, packages := range want.packages {
-				assert.Equal(
-					t,
-					"bash "+path+" "+packages,
-					strings.Join(strings.Fields(commands[i]), " "),
-					"download exactly the packages the check compiles",
-				)
-			}
-
+			assertPackageDownloadCommands(t, download.Run, path, want.packages)
 			assert.Equal(t, want.directory, download.WorkingDirectory)
 			assert.Empty(t, download.If, "every run must download through the retry")
 			assert.False(t, download.ContinueOnError, "an exhausted download must fail the job")
@@ -338,6 +326,20 @@ func TestNarrowChecksDownloadPackageModulesThroughBoundedRetry(t *testing.T) {
 			assert.Less(t, harnessStepIndex(t, steps, download.Name),
 				harnessStepIndex(t, steps, want.operation), "download before the check compiles")
 		})
+	}
+}
+
+func assertPackageDownloadCommands(t *testing.T, run, script string, groups []string) {
+	t.Helper()
+
+	body := strings.ReplaceAll(run, "\\\n", " ")
+	commands := strings.Split(strings.TrimSpace(body), "\n")
+	require.Len(t, commands, len(groups), "run one bounded download per file group")
+
+	for i, packages := range groups {
+		want := "bash " + script + " " + packages
+		got := strings.Join(strings.Fields(commands[i]), " ")
+		assert.Equal(t, want, got, "download exactly the packages the check compiles")
 	}
 }
 
