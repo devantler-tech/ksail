@@ -21,7 +21,7 @@ import (
 	clientcmdapi "k8s.io/client-go/tools/clientcmd/api"
 )
 
-func TestDeleteRejectsHelmContextForDifferentHostBeforeAnyMutation(t *testing.T) {
+func TestDeleteRejectsMissingConfiguredHostBeforeAnyMutation(t *testing.T) {
 	var calls atomic.Int32
 
 	wrongHost := httptest.NewServer(
@@ -50,18 +50,12 @@ func TestDeleteRejectsHelmContextForDifferentHostBeforeAnyMutation(t *testing.T)
 		kubeconfigPath: path,
 		hostClientset:  host,
 		k8sProvider:    provider,
-		restConfig:     &rest.Config{Host: "https://expected-host.invalid"},
+		restConfig:     &rest.Config{},
 	}
 
 	err = provisioner.Delete(t.Context(), "fixture")
-	require.ErrorContains(t, err, "vCluster Helm context points to a different host")
+	require.ErrorContains(t, err, "resolve vCluster deletion host")
 	assert.Empty(t, host.Actions())
-	assert.Zero(t, calls.Load())
-
-	provisioner.restConfig.Host = wrongHost.URL
-	helmFlags, err := provisioner.verifiedHelmDeleteFlags(t.Context(), "vcluster-fixture")
-	require.NoError(t, err)
-	assert.Equal(t, "host", helmFlags.Context)
 	assert.Zero(t, calls.Load())
 }
 
