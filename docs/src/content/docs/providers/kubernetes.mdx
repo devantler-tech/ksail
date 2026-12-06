@@ -146,6 +146,20 @@ The nested cluster's API server is exposed through the first mechanism that yiel
 
 In every case the resolved address is added to the nested API server's certificate SANs and written to the nested cluster's kubeconfig, so `kubectl` verifies TLS and connects directly — the connection survives the `ksail` process exiting.
 
+On a KSail-managed Hetzner host, setting `HCLOUD_TOKEN` also lets KSail admit the nested API's exact NodePort through the host firewall. Every host node must identify an owned Hetzner server with the host's owned firewall applied. The grant uses the same allowed source addresses as the host's own Kubernetes API. Each grant belongs to the nested cluster's namespace. Deleting the nested cluster removes its own grant. If a running cluster encounters a connection or connector publication error, KSail preserves the grant so the endpoint remains available for recovery. Moving the API to a Gateway or load balancer removes the NodePort grant after the replacement is ready.
+
+Without that credential or verified host ownership, KSail leaves the firewall rules unchanged. A NodePort needs to be reachable from your machine. A present KSail-managed API Service without a port hold allows deletion or a move to Gateway or LoadBalancer exposure without the token. If the Service holds a port, supply `HCLOUD_TOKEN` so KSail can check the firewall before releasing it. Orphan cleanup on a known Hetzner host also requires the token when the Service is gone.
+
+When KSail needs to check the firewall, it needs permission to list host nodes. A restricted caller can finish deleting a verified KSail-owned namespace whose API Service is absent. KSail reports the skipped inspection and preserves any Service that holds a port.
+
+If a namespace is already gone, configure the exact host context with `spec.provider.kubernetes.context` or `KSAIL_HOST_CONTEXT` and provide `HCLOUD_TOKEN`. Run `ksail cluster delete --provider Kubernetes --name <cluster> --recover-api-grant <namespace>` to remove its remaining firewall grant. KSail verifies that the namespace is absent and that the host firewall belongs to the selected Hetzner cluster.
+
+On Hetzner, the host kubeconfig also needs permission to read, create, and delete `coordination.k8s.io` Leases in `kube-system`. KSail holds one Lease per nested namespace while creating, changing, or deleting its API exposure. If the operation reports that the lifecycle is busy, retry after the current operation finishes. If KSail reports that work completed but its Lease remains, restore permission to delete Leases and retry. With permission to update Leases, KSail can record completion and safely recover that exact Lease on retry. For an interrupted operation or a Lease without a completion record, confirm the holder has stopped and any outstanding Hetzner firewall action has finished before removing the identified Lease.
+
+Updating Hetzner firewall rules requires one free firewall slot in the same project. KSail uses it for a temporary unattached reservation and releases it after Hetzner confirms the update. At the firewall limit, KSail reports the reservation failure and leaves the existing firewall rules and granted ports in place. Retry when a slot is available. If KSail retains a reservation, verify the recorded provider actions have finished and the owning process has stopped before removing the reported reservation by ID. Use a KSail version with firewall coordination for every client that updates the same host firewall.
+
+For vCluster deletion, KSail uses the Kubernetes provider's host connection for both Helm and firewall grant operations.
+
 ## Operations
 
 ### Start / Stop
