@@ -1,0 +1,315 @@
+package kyvernopolicy_test
+
+import (
+	"testing"
+
+	"github.com/devantler-tech/ksail/v7/pkg/svc/gitops/kyvernopolicy"
+	kyvernov1 "github.com/kyverno/kyverno/api/kyverno/v1"
+	"github.com/kyverno/kyverno/pkg/toggle"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	admissionregistrationv1 "k8s.io/api/admissionregistration/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+)
+
+const cascadeWithUnknownNamespace = `
+apiVersion: kyverno.io/v1
+kind: ClusterPolicy
+metadata:
+  name: cascaded-mutation
+spec:
+  rules:
+  - name: add-stage
+    match:
+      any:
+      - resources:
+          kinds: [ConfigMap]
+    mutate:
+      patchStrategicMerge:
+        metadata:
+          labels:
+            stage: ready
+  - name: add-team
+    match:
+      any:
+      - resources:
+          kinds: [ConfigMap]
+          selector:
+            matchLabels:
+              stage: ready
+    mutate:
+      patchStrategicMerge:
+        metadata:
+          labels:
+            team: platform
+  - name: namespace-owner
+    match:
+      any:
+      - resources:
+          kinds: [ConfigMap]
+          namespaceSelector:
+            matchLabels:
+              env: production
+    mutate:
+      patchStrategicMerge:
+        metadata:
+          labels:
+            owner: platform
+`
+
+func TestMutationCascadesWhenNamespaceLabelsAreUnknown(t *testing.T) {
+	t.Parallel()
+
+	engine := kyvernopolicy.NewEngine(
+		[]kyvernov1.PolicyInterface{policy(t, cascadeWithUnknownNamespace)},
+		nil,
+	)
+	mutated, violations, err := engine.EvaluateAdmission(
+		t.Context(),
+		configMap("unrendered", nil),
+		nil,
+	)
+	require.NoError(t, err)
+
+	labels, _, err := unstructured.NestedStringMap(mutated, "metadata", "labels")
+	require.NoError(t, err)
+	assert.Equal(t, map[string]string{"stage": "ready", "team": "platform"}, labels)
+	require.Len(t, violations, 1)
+	assert.Equal(t, "namespace-owner", violations[0].Rule)
+	assert.True(t, violations[0].Unsupported)
+}
+
+const ignoredPartialMutation = `
+apiVersion: kyverno.io/v1
+kind: ClusterPolicy
+metadata:
+  name: add-partial
+spec:
+  failurePolicy: Ignore
+  rules:
+  - name: add-team
+    match:
+      any:
+      - resources:
+          kinds: [ConfigMap]
+    mutate:
+      patchStrategicMerge:
+        metadata:
+          labels:
+            team: platform
+  - name: error-in-context
+    match:
+      any:
+      - resources:
+          kinds: [ConfigMap]
+    context:
+    - name: invalidContext
+      variable:
+        jmesPath: "request.object["
+    mutate:
+      patchStrategicMerge:
+        metadata:
+          annotations:
+            fixture: unreachable
+`
+
+const mutationDependingOnPartialState = `
+apiVersion: kyverno.io/v1
+kind: Policy
+metadata:
+  name: derive-owner
+  namespace: default
+spec:
+  rules:
+  - name: add-owner
+    match:
+      any:
+      - resources:
+          kinds: [ConfigMap]
+          selector:
+            matchLabels:
+              team: platform
+    mutate:
+      patchStrategicMerge:
+        metadata:
+          labels:
+            owner: platform
+`
+
+type eagerKyvernoContext struct{ toggle.Toggles }
+
+func (eagerKyvernoContext) EnableDeferredLoading() bool { return false }
+
+func TestIgnoredMutationKeepsPartialStateInsideItsWebhook(t *testing.T) {
+	t.Parallel()
+
+	for _, failure := range []kyvernov1.FailurePolicyType{kyvernov1.Ignore, kyvernov1.Fail} {
+		t.Run(string(failure), func(t *testing.T) {
+			t.Parallel()
+
+			deriveOwner := policy(t, mutationDependingOnPartialState)
+			deriveOwner.GetSpec().FailurePolicy = &failure
+			engine := kyvernopolicy.NewEngine(
+				[]kyvernov1.PolicyInterface{policy(t, ignoredPartialMutation), deriveOwner},
+				nil,
+			)
+
+			source := configMap("default", map[string]any{"existing": "label"})
+			ctx := toggle.NewContext(
+				t.Context(), eagerKyvernoContext{toggle.FromContext(t.Context())},
+			)
+			mutated, violations, err := engine.EvaluateAdmission(ctx, source, nil)
+			require.NoError(t, err)
+
+			require.Len(t, violations, 1)
+			assert.Equal(t, "error-in-context", violations[0].Rule)
+			assert.True(t, violations[0].Error)
+			assert.False(t, violations[0].Blocking)
+
+			want := map[string]string{"existing": "label"}
+			if failure == kyvernov1.Ignore {
+				want["owner"] = "platform"
+			}
+
+			labels, _, err := unstructured.NestedStringMap(mutated, "metadata", "labels")
+			require.NoError(t, err)
+			assert.Equal(t, want, labels)
+		})
+	}
+}
+
+const clusterTeamMutation = `
+apiVersion: kyverno.io/v1
+kind: ClusterPolicy
+metadata:
+  name: add-team
+spec:
+  rules:
+  - name: add-team
+    match:
+      any:
+      - resources:
+          kinds: [ConfigMap]
+    mutate:
+      patchStrategicMerge:
+        metadata:
+          labels:
+            team: platform
+`
+
+func TestMutationAppliesClusterPoliciesBeforeNamespacePolicies(t *testing.T) {
+	t.Parallel()
+
+	// Shared ClusterPolicies are appended after the source's own policies.
+	engine := kyvernopolicy.NewEngine(
+		[]kyvernov1.PolicyInterface{
+			policy(t, mutationDependingOnPartialState),
+			policy(t, clusterTeamMutation),
+		},
+		nil,
+	)
+	source := configMap("default", nil)
+	mutated, violations, err := engine.EvaluateAdmission(t.Context(), source, nil)
+	require.NoError(t, err)
+	require.Empty(t, violations)
+
+	labels, _, err := unstructured.NestedStringMap(mutated, "metadata", "labels")
+	require.NoError(t, err)
+	assert.Equal(t, map[string]string{"team": "platform", "owner": "platform"}, labels)
+}
+
+const replaceAdmissionImage = `
+apiVersion: kyverno.io/v1
+kind: ClusterPolicy
+metadata:
+  name: replace-image
+spec:
+  rules:
+  - name: replace-image
+    match:
+      any:
+      - resources:
+          kinds: [Pod]
+    mutate:
+      patchStrategicMerge:
+        spec:
+          containers:
+          - (name): app
+            image: redis:7
+`
+
+const annotateAdmissionImage = `
+apiVersion: kyverno.io/v1
+kind: Policy
+metadata:
+  name: annotate-image
+  namespace: default
+spec:
+  rules:
+  - name: annotate-image
+    match:
+      any:
+      - resources:
+          kinds: [Pod]
+    mutate:
+      patchStrategicMerge:
+        metadata:
+          annotations:
+            request-image: "{{ request.object.spec.containers[0].image }}"
+            original-image-name: "{{ images.containers.app.name }}"
+`
+
+func TestMutationKeepsOriginalImageContextWithinEachWebhook(t *testing.T) {
+	t.Parallel()
+
+	for _, scenario := range []struct {
+		name               string
+		firstFailurePolicy kyvernov1.FailurePolicyType
+		dedicatedWebhook   bool
+		wantOriginal       string
+	}{
+		{"shared webhook", kyvernov1.Fail, false, "nginx"},
+		{"different failure policies", kyvernov1.Ignore, false, "redis"},
+		{"dedicated webhook", kyvernov1.Fail, true, "redis"},
+	} {
+		t.Run(scenario.name, func(t *testing.T) {
+			t.Parallel()
+
+			replaceImage := policy(t, replaceAdmissionImage)
+			replaceImage.GetSpec().FailurePolicy = &scenario.firstFailurePolicy
+
+			annotateImage := policy(t, annotateAdmissionImage)
+			if scenario.dedicatedWebhook {
+				annotateImage.GetSpec().WebhookConfiguration = &kyvernov1.WebhookConfiguration{
+					MatchConditions: []admissionregistrationv1.MatchCondition{
+						{Name: "always", Expression: "true"},
+					},
+				}
+			}
+
+			engine := kyvernopolicy.NewEngine(
+				[]kyvernov1.PolicyInterface{replaceImage, annotateImage},
+				nil,
+			)
+			source := decodeYAML(t, `
+apiVersion: v1
+kind: Pod
+metadata:
+  namespace: default
+  name: app
+spec:
+  containers:
+  - name: app
+    image: nginx:latest
+`)
+			mutated, violations, err := engine.EvaluateAdmission(t.Context(), source, nil)
+			require.NoError(t, err)
+			require.Empty(t, violations)
+
+			annotations, _, err := unstructured.NestedStringMap(mutated, "metadata", "annotations")
+			require.NoError(t, err)
+			assert.Equal(t, "redis:7", annotations["request-image"])
+			assert.Equal(t, scenario.wantOriginal, annotations["original-image-name"])
+		})
+	}
+}
