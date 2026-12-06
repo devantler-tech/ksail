@@ -1,8 +1,11 @@
 package vclusterprovisioner
 
 import (
+	"bytes"
 	"context"
+	"errors"
 	"fmt"
+	"net/http"
 	"os"
 	"time"
 
@@ -38,6 +41,8 @@ const (
 	// vclusterWaitInterval is the polling interval when waiting for the cluster.
 	vclusterWaitInterval = 5 * time.Second
 )
+
+var errHelmHostMismatch = errors.New("vCluster Helm context points to a different host")
 
 // KubernetesProvisioner provisions vCluster instances on a host Kubernetes cluster
 // using the vCluster SDK's Helm driver. Unlike the Docker-based Provisioner (Vind),
@@ -138,8 +143,13 @@ func (p *KubernetesProvisioner) Delete(ctx context.Context, name string) error {
 
 	namespace := NamespacePrefix + clusterName
 
-	err := p.k8sProvider.WithNestedAPILifecycle(ctx, namespace, func(ctx context.Context) error {
-		return p.deleteNestedCluster(ctx, clusterName, namespace)
+	helmFlags, err := p.verifiedHelmDeleteFlags(ctx, namespace)
+	if err != nil {
+		return err
+	}
+
+	err = p.k8sProvider.WithNestedAPILifecycle(ctx, namespace, func(ctx context.Context) error {
+		return p.deleteNestedCluster(ctx, clusterName, namespace, helmFlags)
 	})
 	if err != nil {
 		return fmt.Errorf("delete vCluster: %w", err)
@@ -343,6 +353,90 @@ func (p *KubernetesProvisioner) newHostGlobalFlags(namespace string) *flags.Glob
 	}
 }
 
+func (p *KubernetesProvisioner) verifiedHelmDeleteFlags(
+	ctx context.Context, namespace string,
+) (*flags.GlobalFlags, error) {
+	helmFlags := p.newHostGlobalFlags(namespace)
+	// DeleteHelm loads the process kubeconfig. Resolve the same context before
+	// deleting anything and check it against the provider that owns the grant.
+	loader := clientcmd.NewNonInteractiveDeferredLoadingClientConfig(
+		clientcmd.NewDefaultClientConfigLoadingRules(),
+		&clientcmd.ConfigOverrides{CurrentContext: helmFlags.Context},
+	)
+
+	helmHost, err := loader.ClientConfig()
+	if err != nil {
+		return nil, fmt.Errorf("resolve vCluster Helm host: %w", err)
+	}
+
+	err = verifyHelmHost(ctx, p.restConfig, helmHost)
+	if err != nil {
+		return nil, err
+	}
+
+	if helmFlags.Context == "" {
+		raw, err := loader.RawConfig()
+		if err != nil {
+			return nil, fmt.Errorf("read vCluster Helm context: %w", err)
+		}
+
+		helmFlags.Context = raw.CurrentContext
+	}
+
+	return helmFlags, nil
+}
+
+func verifyHelmHost(ctx context.Context, providerHost, helmHost *rest.Config) error {
+	if !sameHelmAPIEndpoint(providerHost, helmHost) {
+		return errHelmHostMismatch
+	}
+
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, helmHost.Host, nil)
+	if err != nil {
+		return fmt.Errorf("compare vCluster host connection: %w", err)
+	}
+
+	helmProxy, err := resolveHelmHostProxy(request, helmHost)
+	if err != nil {
+		return err
+	}
+
+	providerProxy, err := resolveHelmHostProxy(request, providerHost)
+	if err != nil {
+		return err
+	}
+
+	if helmProxy != providerProxy {
+		return errHelmHostMismatch
+	}
+
+	return nil
+}
+
+func sameHelmAPIEndpoint(providerHost, helmHost *rest.Config) bool {
+	return providerHost != nil && helmHost.Host == providerHost.Host &&
+		helmHost.ServerName == providerHost.ServerName && helmHost.Insecure == providerHost.Insecure &&
+		helmHost.CAFile == providerHost.CAFile && bytes.Equal(helmHost.CAData, providerHost.CAData)
+}
+
+func resolveHelmHostProxy(request *http.Request, host *rest.Config) (string, error) {
+	proxy := host.Proxy
+	if proxy == nil {
+		proxy = http.ProxyFromEnvironment
+	}
+
+	server, err := proxy(request)
+	if err != nil {
+		return "", fmt.Errorf("resolve vCluster host proxy: %w", err)
+	}
+
+	if server == nil {
+		return "", nil
+	}
+
+	return server.String(), nil
+}
+
 // newLogger creates a loft-sh/log Logger that writes to stdout.
 func (p *KubernetesProvisioner) newLogger() loftlog.Logger {
 	return loftlog.NewStreamLogger(os.Stdout, os.Stderr, logrus.InfoLevel)
@@ -482,7 +576,7 @@ func (p *KubernetesProvisioner) createNestedCluster(
 }
 
 func (p *KubernetesProvisioner) deleteNestedCluster(
-	ctx context.Context, clusterName, namespace string,
+	ctx context.Context, clusterName, namespace string, helmFlags *flags.GlobalFlags,
 ) error {
 	err := p.k8sProvider.RevokeNestedAPIGrant(ctx, namespace)
 	if err != nil {
@@ -495,7 +589,6 @@ func (p *KubernetesProvisioner) deleteNestedCluster(
 		IgnoreNotFound:  true,
 	}
 
-	globalFlags := p.newHostGlobalFlags(namespace)
 	logger := p.newLogger()
 
 	_, _ = fmt.Fprintf(
@@ -506,7 +599,7 @@ func (p *KubernetesProvisioner) deleteNestedCluster(
 	)
 
 	// platformClient is nil — no platform integration for local clusters.
-	err = cli.DeleteHelm(ctx, nil, deleteOpts, globalFlags, clusterName, logger)
+	err = cli.DeleteHelm(ctx, nil, deleteOpts, helmFlags, clusterName, logger)
 	if err != nil {
 		return fmt.Errorf("delete vCluster via Helm: %w", err)
 	}

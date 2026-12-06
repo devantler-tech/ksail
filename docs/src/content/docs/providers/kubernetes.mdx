@@ -156,6 +156,8 @@ On Hetzner, the host kubeconfig also needs permission to read, create, and delet
 
 Updating Hetzner firewall rules temporarily reserves one unattached firewall in the same project. KSail releases it once the provider confirms the update. If the operation reports that it retained the reservation, verify the recorded provider actions have finished and the owning KSail process has stopped before removing the reported reservation by ID. The reservation consumes a firewall slot while it exists. Use a KSail version with firewall coordination for every KSail client that updates the same host firewall.
 
+For vCluster deletion, the Helm context resolved from `KUBECONFIG` must select the same Kubernetes API as the Kubernetes provider. KSail checks that selection before revoking the nested API grant.
+
 ## Operations
 
 ### Start / Stop
