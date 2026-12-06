@@ -1,17 +1,21 @@
-package workload
+package workload_test
 
 import (
 	"testing"
 
+	"github.com/devantler-tech/ksail/v7/pkg/cli/cmd/workload"
 	"github.com/devantler-tech/ksail/v7/pkg/svc/ephemeral"
 	"github.com/stretchr/testify/require"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"sigs.k8s.io/yaml"
 )
 
 func TestObservedKyvernoValidatesLabelsAsCollected(t *testing.T) {
 	t.Parallel()
 
-	policy := decodeDocuments([]byte(`apiVersion: kyverno.io/v1
+	var policy map[string]any
+
+	require.NoError(t, yaml.Unmarshal([]byte(`apiVersion: kyverno.io/v1
 kind: ClusterPolicy
 metadata:
   name: child-team-label
@@ -39,11 +43,10 @@ spec:
           metadata:
             labels:
               team: platform
-`))
-	require.Len(t, policy, 1)
+`), &policy))
 
 	plan := &ephemeral.Plan{
-		Resources: []*unstructured.Unstructured{{Object: policy[0]}},
+		Resources: []*unstructured.Unstructured{{Object: policy}},
 	}
 	observed := []byte(`apiVersion: v1
 kind: ConfigMap
@@ -52,8 +55,8 @@ metadata:
   namespace: default
 `)
 
-	err := evaluateObservedKyverno(t.Context(), plan, observed, nil, &celViolationSink{})
-	require.ErrorIs(t, err, ErrKyvernoPolicyViolation)
+	err := workload.ExportEvaluateObservedKyverno(t.Context(), plan, observed)
+	require.ErrorIs(t, err, workload.ErrKyvernoPolicyViolation)
 	require.ErrorContains(
 		t, err, `rule "check-team" failed for ConfigMap/default/observed-child`,
 	)

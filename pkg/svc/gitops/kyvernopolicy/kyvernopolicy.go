@@ -296,7 +296,7 @@ func (e *Engine) EvaluateAdmission(
 
 	for _, policy := range e.validating {
 		policyContext, unsupported, err := e.admissionPolicyContext(
-			resource, policy, admissionInfo, (*kyvernov1.Rule).HasValidate,
+			resource, policy, admissionInfo, validationPhase,
 		)
 		if err != nil {
 			return nil, nil, err
@@ -313,6 +313,25 @@ func (e *Engine) EvaluateAdmission(
 	return resource.Object, violations, nil
 }
 
+type admissionPhase uint8
+
+const (
+	validationPhase admissionPhase = iota
+	mutationPhase
+)
+
+func (phase admissionPhase) includes(rule *kyvernov1.Rule) bool {
+	if phase == mutationPhase {
+		return rule.HasMutateStandard()
+	}
+
+	return rule.HasValidate()
+}
+
+func (phase admissionPhase) allowsCascade(applyOne bool) bool {
+	return phase == mutationPhase && !applyOne
+}
+
 // admissionPolicyContext resolves namespace labels for the rules of the current
 // admission phase. If labels are missing, the context may omit undecidable
 // rules, which are returned as named violations.
@@ -320,7 +339,7 @@ func (e *Engine) admissionPolicyContext(
 	resource unstructured.Unstructured,
 	policy kyvernov1.PolicyInterface,
 	admissionInfo *kyvernov2.RequestInfo,
-	selectRule func(*kyvernov1.Rule) bool,
+	phase admissionPhase,
 ) (*policycontext.PolicyContext, []Violation, error) {
 	var unsupported []Violation
 
@@ -331,13 +350,18 @@ func (e *Engine) admissionPolicyContext(
 			requestInfo = *admissionInfo
 		}
 
-		policy, unsupported, err = e.splitOnUnknownNamespace(
-			resource, policy, requestInfo, selectRule,
+		narrowed, unknown, splitErr := e.splitOnUnknownNamespace(
+			resource, policy, requestInfo, phase,
 		)
-		if err != nil {
-			return nil, nil, err
+		if splitErr != nil {
+			return nil, nil, fmt.Errorf(
+				"resolve namespace rules for %s: %w",
+				policyName(policy),
+				splitErr,
+			)
 		}
 
+		policy, unsupported = narrowed, unknown
 		if policy == nil {
 			return nil, unsupported, nil
 		}
@@ -395,7 +419,7 @@ func (e *Engine) splitOnUnknownNamespace(
 	resource unstructured.Unstructured,
 	policy kyvernov1.PolicyInterface,
 	requestInfo kyvernov2.RequestInfo,
-	selectRule func(*kyvernov1.Rule) bool,
+	phase admissionPhase,
 ) (kyvernov1.PolicyInterface, []Violation, error) {
 	rules := autogen.Default.ComputeRules(policy, resource.GetKind())
 	namespace := resource.GetNamespace()
@@ -408,7 +432,9 @@ func (e *Engine) splitOnUnknownNamespace(
 	// With applyRules: One the engine stops after the first rule it applies, so
 	// once a rule's outcome is unknown no later rule is known to run at all.
 	applyOne := policy.GetSpec().GetApplyRules() == kyvernov1.ApplyOne
+	cascades := phase.allowsCascade(applyOne)
 	unknownEarlierRule := false
+	metadataMayChange := false
 
 	// Compute generated controller rules from the full policy before pruning.
 	// Removing a rule can otherwise change whether Kyverno generates rules.
@@ -419,9 +445,15 @@ func (e *Engine) splitOnUnknownNamespace(
 		// that cannot match this resource would otherwise be reported as
 		// Unsupported instead of producing no result.
 		rule := &rules[index]
-		if !selectRule(rule) || !broadMatch(resource, policy, *rule, requestInfo) {
+		if !phase.includes(rule) || !matchesWithoutUnknownSelectors(
+			resource, policy, *rule, requestInfo, metadataMayChange,
+		) {
 			continue
 		}
+
+		// In an ordered mutation policy, an earlier rule can make a later
+		// resource label or annotation selector match.
+		metadataMayChange = cascades
 
 		if applyOne && unknownEarlierRule {
 			unsupported = append(unsupported, unknownReachViolation(policy, rule.Name, namespace))
@@ -436,16 +468,10 @@ func (e *Engine) splitOnUnknownNamespace(
 		case apierrors.IsNotFound(err):
 			unknownEarlierRule = true
 
-			unsupported = append(
-				unsupported, unknownNamespaceViolation(policy, rule.Name, namespace),
-			)
+			unknown := unknownNamespaceViolation(policy, rule.Name, namespace)
+			unsupported = append(unsupported, unknown)
 		case err != nil:
-			return nil, nil, fmt.Errorf(
-				"resolve namespace labels for %s rule %s: %w",
-				policyName(policy),
-				rule.Name,
-				err,
-			)
+			return nil, nil, fmt.Errorf("resolve namespace labels for rule %q: %w", rule.Name, err)
 		default:
 			evaluable = append(evaluable, *rule)
 		}
@@ -512,25 +538,42 @@ func unknownNamespaceViolation(
 	}
 }
 
-// broadMatch matches a copy of rule without its namespace selectors and
-// without its exclude block, both of which can only narrow a match. It
-// matches for the requester requestInfo.
+// broadMatch checks whether the rule can match the requester and resource
+// when namespace labels are unknown.
 func broadMatch(
 	resource unstructured.Unstructured,
 	policy kyvernov1.PolicyInterface,
 	rule kyvernov1.Rule,
 	requestInfo kyvernov2.RequestInfo,
 ) bool {
+	return matchesWithoutUnknownSelectors(resource, policy, rule, requestInfo, false)
+}
+
+func matchesWithoutUnknownSelectors(
+	resource unstructured.Unstructured,
+	policy kyvernov1.PolicyInterface,
+	rule kyvernov1.Rule,
+	requestInfo kyvernov2.RequestInfo,
+	metadataMayChange bool,
+) bool {
 	broadened := *rule.DeepCopy()
-	broadened.ExcludeResources = labelFreeExclusions(broadened.ExcludeResources)
-	broadened.MatchResources.NamespaceSelector = nil
+	broadened.ExcludeResources = knownExclusions(broadened.ExcludeResources, metadataMayChange)
+	clearUnknownSelectors := func(resource *kyvernov1.ResourceDescription) {
+		resource.NamespaceSelector = nil
+		if metadataMayChange {
+			resource.Selector = nil
+			resource.Annotations = nil
+		}
+	}
+
+	clearUnknownSelectors(&broadened.MatchResources.ResourceDescription)
 
 	for index := range broadened.MatchResources.Any {
-		broadened.MatchResources.Any[index].NamespaceSelector = nil
+		clearUnknownSelectors(&broadened.MatchResources.Any[index].ResourceDescription)
 	}
 
 	for index := range broadened.MatchResources.All {
-		broadened.MatchResources.All[index].NamespaceSelector = nil
+		clearUnknownSelectors(&broadened.MatchResources.All[index].ResourceDescription)
 	}
 
 	err := enginematch.MatchesResourceDescription(
@@ -639,19 +682,19 @@ func policyName(policy kyvernov1.PolicyInterface) string {
 	return policy.GetName()
 }
 
-// labelFreeExclusions returns the part of an exclude block that does not depend
-// on namespace labels, so an exclusion that holds whatever those labels are
-// still applies. A filter that selects on namespace labels is dropped from an
-// any block; an all block, or a plain block, that selects on them is dropped
-// entirely, because excluding less can only widen a match.
-func labelFreeExclusions(exclude *kyvernov1.MatchResources) *kyvernov1.MatchResources {
+// knownExclusions keeps exclusions that are decidable without namespace labels
+// or the results of earlier mutations. An unknown filter drops only itself from
+// an any block, and drops the whole block from an all or plain block.
+func knownExclusions(
+	exclude *kyvernov1.MatchResources, metadataMayChange bool,
+) *kyvernov1.MatchResources {
 	if exclude == nil {
 		return nil
 	}
 
 	switch {
 	case len(exclude.Any) > 0:
-		exclude.Any = labelFreeFilters(exclude.Any)
+		exclude.Any = knownExclusionFilters(exclude.Any, metadataMayChange)
 		if len(exclude.Any) == 0 {
 			return nil
 		}
@@ -659,30 +702,36 @@ func labelFreeExclusions(exclude *kyvernov1.MatchResources) *kyvernov1.MatchReso
 		return exclude
 	case len(exclude.All) > 0:
 		for _, filter := range exclude.All {
-			if filter.NamespaceSelector != nil {
+			if !exclusionDecidable(filter.ResourceDescription, metadataMayChange) {
 				return nil
 			}
 		}
 
 		return exclude
-	case exclude.NamespaceSelector != nil:
+	case !exclusionDecidable(exclude.ResourceDescription, metadataMayChange):
 		return nil
 	default:
 		return exclude
 	}
 }
 
-// labelFreeFilters returns the filters that do not select on namespace labels.
-func labelFreeFilters(filters kyvernov1.ResourceFilters) kyvernov1.ResourceFilters {
+func knownExclusionFilters(
+	filters kyvernov1.ResourceFilters, metadataMayChange bool,
+) kyvernov1.ResourceFilters {
 	var kept kyvernov1.ResourceFilters
 
 	for _, filter := range filters {
-		if filter.NamespaceSelector == nil {
+		if exclusionDecidable(filter.ResourceDescription, metadataMayChange) {
 			kept = append(kept, filter)
 		}
 	}
 
 	return kept
+}
+
+func exclusionDecidable(resource kyvernov1.ResourceDescription, metadataMayChange bool) bool {
+	return resource.NamespaceSelector == nil &&
+		(!metadataMayChange || (resource.Selector == nil && len(resource.Annotations) == 0))
 }
 
 // IsClusterScopedPolicy reports whether doc is a cluster-scoped Kyverno policy

@@ -2,11 +2,14 @@ package kyvernopolicy
 
 import (
 	"context"
+	"fmt"
 
 	kyvernov1 "github.com/kyverno/kyverno/api/kyverno/v1"
 	kyvernov2 "github.com/kyverno/kyverno/api/kyverno/v2"
 	"github.com/kyverno/kyverno/pkg/autogen"
 	engineapi "github.com/kyverno/kyverno/pkg/engine/api"
+	"github.com/kyverno/kyverno/pkg/engine/mutate/patch"
+	engineutils "github.com/kyverno/kyverno/pkg/engine/utils"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 )
 
@@ -17,10 +20,14 @@ func (e *Engine) mutateAdmission(
 ) (unstructured.Unstructured, []Violation, error) {
 	var violations []Violation
 
+	evaluated := resource
+
+	var admissionPatches [][]byte
+
 	for _, policy := range e.mutating {
 		if policy.GetSpec().HasMutateExisting() {
 			violations = append(
-				violations, existingObjectWarnings(resource, policy, admissionInfo)...,
+				violations, existingObjectWarnings(evaluated, policy, admissionInfo)...,
 			)
 		}
 
@@ -29,7 +36,7 @@ func (e *Engine) mutateAdmission(
 		}
 
 		policyContext, unsupported, err := e.admissionPolicyContext(
-			resource, policy, admissionInfo, (*kyvernov1.Rule).HasMutateStandard,
+			evaluated, policy, admissionInfo, mutationPhase,
 		)
 		if err != nil {
 			return resource, nil, err
@@ -43,17 +50,56 @@ func (e *Engine) mutateAdmission(
 
 		response := e.engine.Mutate(ctx, policyContext.WithAdmissionOperation(true))
 		if !response.IsSuccessful() {
-			// The mutating webhook does not send a policy's partial patches
-			// when any of its rules fail, even with failurePolicy: Ignore.
 			violations = append(violations, mutationErrors(ctx, policy, response)...)
+
+			// The webhook uses an ignored policy's partial result to evaluate
+			// later policies without including its patches in the response.
+			if policy.GetSpec().GetFailurePolicy(ctx) == kyvernov1.Ignore {
+				evaluated = response.PatchedResource
+			}
 
 			continue
 		}
 
-		resource = response.PatchedResource
+		evaluated = response.PatchedResource
+		admissionPatches = append(
+			admissionPatches,
+			patch.ConvertPatches(response.GetPatches()...)...)
+	}
+
+	resource, err := applyAdmissionPatches(resource, admissionPatches)
+	if err != nil {
+		return resource, nil, err
 	}
 
 	return resource, violations, nil
+}
+
+func applyAdmissionPatches(
+	resource unstructured.Unstructured, patches [][]byte,
+) (unstructured.Unstructured, error) {
+	if len(patches) == 0 {
+		return resource, nil
+	}
+
+	raw, err := resource.MarshalJSON()
+	if err != nil {
+		return resource, fmt.Errorf("encode document for Kyverno admission patches: %w", err)
+	}
+
+	admitted, err := engineutils.ApplyPatches(raw, patches)
+	if err != nil {
+		return resource, fmt.Errorf("apply Kyverno admission patches: %w", err)
+	}
+
+	var result unstructured.Unstructured
+
+	err = result.UnmarshalJSON(admitted)
+	if err != nil {
+		return resource, fmt.Errorf("decode document after Kyverno admission patches: %w", err)
+	}
+
+	return result, nil
 }
 
 // The engine skips mutate-existing rules at admission. Report applicable
