@@ -282,23 +282,27 @@ func TestNarrowChecksDownloadPackageModulesThroughBoundedRetry(t *testing.T) {
 
 	jobs := readCIWorkflow(t, ".github/workflows/ci.yaml").Jobs
 	for job, want := range map[string]struct {
-		directory, packages, operation string
+		directory, operation string
+		packages             []string
 	}{
 		"native-home-paths": {
-			packages:  "./pkg/fsutil/path_test.go",
-			operation: "🔎 Verify native home prefixes and literal paths",
+			packages: []string{
+				"./pkg/fsutil/path_test.go ./pkg/fsutil/containment_test.go ./pkg/fsutil/helpers_test.go",
+				"./pkg/k8s/kubeconfig_merge_test.go",
+			},
+			operation: "🔎 Verify native home paths and symlink handling",
 		},
 		"windows-notice-staging": {
-			packages:  ".github/scripts/go-notices.go",
+			packages:  []string{".github/scripts/go-notices.go"},
 			operation: "🔎 Stage the Windows desktop notices",
 		},
 		"verify-bash-32-workflow-contract": {
 			directory: "internal/ciharness",
-			packages:  "kubernetes_update_test.go system_test_harness_test.go",
+			packages:  []string{"kubernetes_update_test.go system_test_harness_test.go"},
 			operation: "🧪 Verify empty arguments under Bash 3.2",
 		},
 		"verify-go-archive": {
-			packages:  "./internal/moduleintegrity/cmd/verify",
+			packages:  []string{"./internal/moduleintegrity/cmd/verify"},
 			operation: "🧪 Verify parity guard behavior",
 		},
 	} {
@@ -313,8 +317,19 @@ func TestNarrowChecksDownloadPackageModulesThroughBoundedRetry(t *testing.T) {
 				path = "../../" + script
 			}
 
-			assert.Equal(t, "bash "+path+" "+want.packages, strings.TrimSpace(download.Run),
-				"download exactly the packages the check compiles")
+			scriptBody := strings.ReplaceAll(download.Run, "\\\n", " ")
+			commands := strings.Split(strings.TrimSpace(scriptBody), "\n")
+			require.Len(t, commands, len(want.packages), "run one bounded download per file group")
+
+			for i, packages := range want.packages {
+				assert.Equal(
+					t,
+					"bash "+path+" "+packages,
+					strings.Join(strings.Fields(commands[i]), " "),
+					"download exactly the packages the check compiles",
+				)
+			}
+
 			assert.Equal(t, want.directory, download.WorkingDirectory)
 			assert.Empty(t, download.If, "every run must download through the retry")
 			assert.False(t, download.ContinueOnError, "an exhausted download must fail the job")
