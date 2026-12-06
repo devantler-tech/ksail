@@ -1147,16 +1147,21 @@ runs:
         UPDATE_ARGS=$(echo "$ARGS" | sed 's/--image-verification [^ ]*//')
 
         hcloud_get() {
-          curl -fsS -H "Authorization: Bearer ${HCLOUD_TOKEN}" "https://api.hetzner.cloud/v1/$1"
+          local resource=$1
+          shift
+          curl -fsS --get -H "Authorization: Bearer ${HCLOUD_TOKEN}" \
+            "https://api.hetzner.cloud/v1/${resource}" "$@"
         }
-        # The cluster's control-plane servers as one JSON array.
+        # Provisioning uses control-plane; existing nodes may use controlplane.
         control_plane_servers() {
-          hcloud_get "servers?per_page=50&label_selector=ksail.cluster.name%3D${CLUSTER_NAME}%2Cksail.node.type%3Dcontrolplane" |
+          hcloud_get servers --data-urlencode 'per_page=50' \
+            --data-urlencode "label_selector=ksail.cluster.name=${CLUSTER_NAME},ksail.owned=true,ksail.node.type in (control-plane,controlplane)" |
             jq -c '.servers'
         }
         # The cluster's ksail-owned floating IP as {ip, server}, or nothing.
         owned_floating_ip() {
-          hcloud_get "floating_ips?label_selector=ksail.cluster.name%3D${CLUSTER_NAME}%2Cksail.owned%3Dtrue" |
+          hcloud_get floating_ips \
+            --data-urlencode "label_selector=ksail.cluster.name=${CLUSTER_NAME},ksail.owned=true" |
             jq -c '[.floating_ips[] | {ip, server}] | first // empty'
         }
         kubeconfig_host() {
