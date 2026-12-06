@@ -619,9 +619,10 @@ func (p *KubernetesProvisioner) createNestedCluster(
 
 	// Step 13: Publish the nested cluster's kubeconfig as a host-cluster Secret so the operator's
 	// Connector can install components into the child cluster (see connector.go).
+	// Keep the exposure available for the stable kubeconfig saved above.
 	err = p.publishConnectorKubeconfig(ctx, target)
 	if err != nil {
-		return fmt.Errorf("publish connector kubeconfig: %w", exposure.CleanupOnFailure(ctx, err))
+		return fmt.Errorf("publish connector kubeconfig: %w", err)
 	}
 
 	return nil

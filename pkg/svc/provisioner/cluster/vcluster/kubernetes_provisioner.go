@@ -401,7 +401,7 @@ func (p *KubernetesProvisioner) createNestedCluster(
 		kubernetesprovider.APIExposureSpec{
 			ClusterName:      clusterName,
 			Namespace:        namespace,
-			BackendSelector:  map[string]string{"app": "vcluster", "release": clusterName},
+			BackendSelector:  map[string]string{"app": vclusterChartName, "release": clusterName},
 			APIPort:          vclusterAPIServerPort,
 			GatewayClassName: p.gatewayClassName,
 			HostAddress:      p.restConfig.Host,
@@ -415,7 +415,7 @@ func (p *KubernetesProvisioner) createNestedCluster(
 	// Step 2: Deploy the vCluster Helm chart
 	opts := &cli.CreateOptions{
 		ChartVersion:    vclusterconfigmanager.ChartVersion(),
-		ChartName:       "vcluster",
+		ChartName:       vclusterChartName,
 		ChartRepo:       "https://charts.loft.sh",
 		Connect:         false,
 		CreateNamespace: false,

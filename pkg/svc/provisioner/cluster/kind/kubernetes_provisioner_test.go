@@ -61,13 +61,14 @@ func TestFinalizeKubeconfigVerifiesExposureBeforePublishing(t *testing.T) {
 
 			err := provisioner.FinalizeKubeconfigForTest(
 				t.Context(), kindConnectorTestCluster, exposedKindTestURL,
-				func(_ context.Context, err error) error { return err },
 			)
 			assert.True(t, verified, "create must verify the rewritten authenticated route")
 
 			if !testCase.reachable {
 				require.ErrorIs(t, err, assert.AnError)
 				assertNoKindConnector(t.Context(), t, clientset)
+
+				assertSavedKindEndpoint(t, path, conn.ContextName)
 
 				return
 			}
@@ -104,18 +105,19 @@ func TestFinalizeKubeconfigKeepsVerifiedEndpointWhenConnectorWriteFails(t *testi
 
 	err := provisioner.FinalizeKubeconfigForTest(
 		t.Context(), kindConnectorTestCluster, exposedKindTestURL,
-		func(_ context.Context, err error) error {
-			t.Error("must keep the verified endpoint after connector publication fails")
-
-			return err
-		},
 	)
 	require.ErrorIs(t, err, assert.AnError)
 	require.ErrorContains(t, err, "publish connector kubeconfig")
 
+	assertSavedKindEndpoint(t, path, "kind-"+kindConnectorTestCluster)
+}
+
+func assertSavedKindEndpoint(t *testing.T, path, contextName string) {
+	t.Helper()
+
 	config, err := clientcmd.LoadFromFile(path)
 	require.NoError(t, err)
-	assert.Equal(t, exposedKindTestURL, config.Clusters["kind-"+kindConnectorTestCluster].Server)
+	assert.Equal(t, exposedKindTestURL, config.Clusters[contextName].Server)
 }
 
 func assertKindExposureWait(ctx context.Context, t *testing.T, path, contextName string) {

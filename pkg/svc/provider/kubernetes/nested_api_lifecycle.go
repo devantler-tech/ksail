@@ -191,7 +191,18 @@ func createNestedAPILease(
 	checkCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), nestedGrantCleanupTimeout)
 	defer cancel()
 
-	recovered, readErr := leases.Get(checkCtx, request.Name, metav1.GetOptions{})
+	var recovered *coordinationv1.Lease
+
+	readErr := retry.OnError(retry.DefaultRetry, transientNestedAPIRequestError, func() error {
+		current, err := leases.Get(checkCtx, request.Name, metav1.GetOptions{})
+		if err != nil {
+			return fmt.Errorf("read lease after ambiguous create: %w", err)
+		}
+
+		recovered = current
+
+		return nil
+	})
 	if readErr == nil &&
 		isOwnedNestedAPILease(recovered, request.Name, *request.Spec.HolderIdentity) {
 		return recovered, nil

@@ -32,9 +32,14 @@ import (
 type deleteFlags struct {
 	lifecycle.ClusterTargetFlags
 
-	storage bool
-	force   bool
+	storage         bool
+	force           bool
+	orphanNamespace string
 }
+
+var errOrphanGrantFlags = errors.New(
+	"grant recovery requires --name and --provider Kubernetes and cannot be combined with --delete-storage",
+)
 
 // NewDeleteCmd creates and returns the delete command.
 // Delete uses --name and --provider flags to determine the cluster to delete.
@@ -71,6 +76,8 @@ func registerDeleteFlags(cmd *cobra.Command, flags *deleteFlags) {
 		"Delete storage volumes when cleaning up (registry volumes for Docker, block storage for Hetzner)")
 	cmd.Flags().BoolVarP(&flags.force, "force", "f", false,
 		"Skip confirmation prompt and delete immediately")
+	cmd.Flags().StringVar(&flags.orphanNamespace, "recover-api-grant", "",
+		"Revoke the Hetzner API grant for this exact missing nested namespace")
 	_ = cmd.Flags().SetAnnotation(
 		forceFlagName, annotations.AnnotationConfirmFlag,
 		[]string{annotations.AnnotationValueTrue},
@@ -104,6 +111,10 @@ func runDeleteAction(
 		return fmt.Errorf("failed to resolve cluster info: %w", err)
 	}
 
+	if cmd.Flags().Changed("recover-api-grant") {
+		return recoverOrphanGrant(cmd, flags, resolved)
+	}
+
 	err = lifecycle.ValidateStandaloneAWSTarget(resolved)
 	if err != nil {
 		return fmt.Errorf("validate standalone AWS target: %w", err)
@@ -130,6 +141,52 @@ func runDeleteAction(
 	}
 
 	return runResolvedDeleteAction(cmd, flags, tmr, resolved)
+}
+
+func recoverOrphanGrant(
+	cmd *cobra.Command,
+	flags *deleteFlags,
+	resolved *lifecycle.ResolvedClusterInfo,
+) error {
+	if resolved.Provider != v1alpha1.ProviderKubernetes || !cmd.Flags().Changed("provider") ||
+		flags.Name == "" || flags.storage {
+		return errOrphanGrantFlags
+	}
+
+	if !confirm.ShouldSkipPrompt(flags.force) {
+		_, _ = fmt.Fprintf(
+			cmd.OutOrStdout(),
+			"Revoke the API grant for missing namespace %q?\n",
+			flags.orphanNamespace,
+		)
+		if !confirm.PromptForConfirmation(cmd.OutOrStdout()) {
+			return confirm.ErrDeletionCancelled
+		}
+	}
+
+	opts := resolved.KubernetesOpts
+	if !resolved.ConfigSource {
+		opts.ContextEnvVar = "KSAIL_HOST_CONTEXT"
+		opts.KubeconfigEnvVar = "KSAIL_HOST_KUBECONFIG"
+	}
+
+	err := lifecycle.RecoverKubernetesOrphanGrant(
+		cmd.Context(),
+		resolved.ClusterName,
+		flags.orphanNamespace,
+		opts,
+	)
+	if err != nil {
+		return fmt.Errorf("recover nested API grant: %w", err)
+	}
+
+	_, _ = fmt.Fprintf(
+		cmd.OutOrStdout(),
+		"Verified API grant absent for namespace %q.\n",
+		flags.orphanNamespace,
+	)
+
+	return nil
 }
 
 // runResolvedDeleteAction guards and deletes a resolved target, with AWS callers holding its lock.

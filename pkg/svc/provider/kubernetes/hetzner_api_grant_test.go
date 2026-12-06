@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"slices"
 	"strconv"
+	"sync"
 	"testing"
 
 	"github.com/devantler-tech/ksail/v7/internal/testutil/firewalllocktest"
@@ -50,7 +51,7 @@ func TestManagedExposureRequiresLifecycleLease(t *testing.T) {
 	err = provider.DeleteAPIExposure(t.Context(), nil, "demo")
 	require.ErrorContains(t, err, "nested API lifecycle is busy")
 
-	assert.Zero(t, cloud.writes, "the current operation owns all exposure changes")
+	assert.Zero(t, cloud.snapshot().writes, "the current operation owns all exposure changes")
 
 	for _, action := range client.Actions() {
 		assert.NotEqual(t, "services", action.GetResource().Resource)
@@ -83,6 +84,17 @@ func TestNestedAPILifecycleRecoversCreatedLeaseAfterTimeout(t *testing.T) {
 		},
 	)
 
+	readAttempts := 0
+
+	client.PrependReactor("get", "leases", func(k8stesting.Action) (bool, runtime.Object, error) {
+		readAttempts++
+		if readAttempts == 1 {
+			return true, nil, apierrors.NewTimeoutError("fixture lost the first lease read", 0)
+		}
+
+		return false, nil, nil
+	})
+
 	called := 0
 	err := provider.WithNestedAPILifecycle(t.Context(), "ksail-demo", func(context.Context) error {
 		called++
@@ -91,6 +103,7 @@ func TestNestedAPILifecycleRecoversCreatedLeaseAfterTimeout(t *testing.T) {
 	})
 	require.NoError(t, err)
 	assert.Equal(t, 1, called)
+	assert.Equal(t, 2, readAttempts)
 
 	leases, err := client.CoordinationV1().Leases(metav1.NamespaceSystem).List(
 		t.Context(), metav1.ListOptions{},
@@ -197,7 +210,7 @@ func TestNestedAPINodePortUsesConfiguredHostWhenNodeListTimesOut(t *testing.T) {
 		require.NoError(t, err, "with Hetzner credential: %t", withCredential)
 		assert.Equal(t, kubeprovider.ExposureNodePort, exposure.Kind)
 		assert.Equal(t, "192.0.2.29", exposure.Address)
-		assert.Zero(t, cloud.writes)
+		assert.Zero(t, cloud.snapshot().writes)
 	}
 }
 
@@ -205,13 +218,13 @@ func TestHetznerNodePortClearsFreshHoldAfterRejectedReservation(t *testing.T) {
 	t.Parallel()
 
 	cloud := newAPIGrantCloud(t)
-	cloud.rejectFirewallReservation = true
+	cloud.configure(func(state *apiGrantCloudState) { state.rejectFirewallReservation = true })
 	provider, client := newAPIGrantProviderWithClient(t, cloud, "hcloud://42")
 
 	_, err := provider.ResolveExposure(t.Context(), nil, apiGrantSpec())
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "resource_limit_exceeded")
-	assert.Zero(t, cloud.writes)
+	assert.Zero(t, cloud.snapshot().writes)
 
 	service, err := client.CoreV1().Services("ksail-demo").Get(
 		t.Context(), kubeprovider.APIServiceName, metav1.GetOptions{},
@@ -231,8 +244,8 @@ func TestHetznerNodePortGrantLifecycle(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, result)
 	assert.Equal(t, int32(31234), result.Port)
-	require.Len(t, cloud.rules, 3)
-	grant := cloud.rules[2]
+	require.Len(t, cloud.snapshot().rules, 3)
+	grant := cloud.snapshot().rules[2]
 	assert.Equal(t, "31234", grant["port"])
 	assert.Equal(t, []any{"192.0.2.7/32"}, grant["source_ips"])
 	assert.Equal(t, "in", grant["direction"])
@@ -243,14 +256,14 @@ func TestHetznerNodePortGrantLifecycle(t *testing.T) {
 
 	createErr = result.CleanupOnFailure(t.Context(), createErr)
 	require.NoError(t, createErr)
-	require.Len(t, cloud.rules, 3)
+	require.Len(t, cloud.snapshot().rules, 3)
 	otherProcess := newAPIGrantProvider(t, cloud, "hcloud://42")
-	cloud.unattached = true
+	cloud.configure(func(state *apiGrantCloudState) { state.unattached = true })
 
 	require.NoError(t, otherProcess.RevokeNestedAPIGrant(t.Context(), "ksail-demo"))
-	require.Len(t, cloud.rules, 2)
-	assert.Equal(t, "6443", cloud.rules[0]["port"])
-	assert.Equal(t, "31235", cloud.rules[1]["port"], "keep the sibling cluster's grant")
+	require.Len(t, cloud.snapshot().rules, 2)
+	assert.Equal(t, "6443", cloud.snapshot().rules[0]["port"])
+	assert.Equal(t, "31235", cloud.snapshot().rules[1]["port"], "keep the sibling cluster's grant")
 	require.NoError(t, otherProcess.RevokeNestedAPIGrant(t.Context(), "ksail-demo"))
 }
 
@@ -273,7 +286,7 @@ func TestHetznerNodePortFailedCreateRevokesWithCancelledContext(t *testing.T) {
 	})
 	require.ErrorIs(t, err, failure)
 	require.Equal(t, failure, err, "only the original readiness failure should remain")
-	require.Len(t, cloud.rules, 2, "cancelled readiness must not strand the port grant")
+	require.Len(t, cloud.snapshot().rules, 2, "cancelled readiness must not strand the port grant")
 }
 
 func TestHetznerNodePortOwnershipBoundary(t *testing.T) {
@@ -296,8 +309,10 @@ func TestHetznerNodePortOwnershipBoundary(t *testing.T) {
 			t.Parallel()
 
 			cloud := newAPIGrantCloud(t)
-			cloud.unowned = testCase.unowned
-			cloud.unattached = testCase.unattached
+			cloud.configure(func(state *apiGrantCloudState) {
+				state.unowned = testCase.unowned
+				state.unattached = testCase.unattached
+			})
 			prov := newAPIGrantProvider(t, cloud, testCase.providerID)
 
 			result, err := prov.ResolveExposure(t.Context(), nil, apiGrantSpec())
@@ -310,13 +325,22 @@ func TestHetznerNodePortOwnershipBoundary(t *testing.T) {
 				assert.Equal(t, int32(31234), result.Port)
 			}
 
-			assert.Zero(t, cloud.writes, "unproven ownership never authorizes a firewall write")
+			assert.Zero(
+				t,
+				cloud.snapshot().writes,
+				"unproven ownership never authorizes a firewall write",
+			)
 		})
 	}
 }
 
 type apiGrantCloud struct {
-	client         *hcloud.Client
+	client *hcloud.Client
+	mu     sync.Mutex
+	state  apiGrantCloudState
+}
+
+type apiGrantCloudState struct {
 	rules          []map[string]any
 	writes         int
 	unowned        bool
@@ -327,10 +351,26 @@ type apiGrantCloud struct {
 	rejectFirewallReservation bool
 }
 
+func (cloud *apiGrantCloud) snapshot() apiGrantCloudState {
+	cloud.mu.Lock()
+	defer cloud.mu.Unlock()
+
+	// The handler replaces the rules as a unit. Published rule maps are immutable.
+	return cloud.state
+}
+
+func (cloud *apiGrantCloud) configure(change func(*apiGrantCloudState)) {
+	cloud.mu.Lock()
+	defer cloud.mu.Unlock()
+
+	change(&cloud.state)
+}
+
 func newAPIGrantCloud(t *testing.T) *apiGrantCloud {
 	t.Helper()
 
-	cloud := &apiGrantCloud{rules: []map[string]any{
+	cloud := &apiGrantCloud{}
+	cloud.state.rules = []map[string]any{
 		{
 			"direction": "in", "protocol": "tcp", "port": "6443",
 			"source_ips": []string{"192.0.2.7/32"}, "description": "Kubernetes API",
@@ -339,7 +379,7 @@ func newAPIGrantCloud(t *testing.T) *apiGrantCloud {
 			"direction": "in", "protocol": "tcp", "port": "31235",
 			"source_ips": []string{"192.0.2.7/32"}, "description": "KSail nested API: sibling",
 		},
-	}}
+	}
 	locks := new(firewalllocktest.Store)
 	firewalls := locks.Wrap(
 		http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
@@ -360,8 +400,8 @@ func newAPIGrantCloud(t *testing.T) *apiGrantCloud {
 					return
 				}
 
-				cloud.rules = payload["rules"]
-				cloud.writes++
+				cloud.state.rules = payload["rules"]
+				cloud.state.writes++
 
 				assert.NoError(
 					t,
@@ -388,7 +428,10 @@ func newAPIGrantCloud(t *testing.T) *apiGrantCloud {
 
 func (cloud *apiGrantCloud) withReservationQuota(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
-		if cloud.rejectFirewallReservation && request.Method == http.MethodPost &&
+		cloud.mu.Lock()
+		defer cloud.mu.Unlock()
+
+		if cloud.state.rejectFirewallReservation && request.Method == http.MethodPost &&
 			request.URL.Path == "/firewalls" {
 			writer.Header().Set("Content-Type", "application/json")
 			writer.WriteHeader(http.StatusForbidden)
@@ -406,7 +449,7 @@ func (cloud *apiGrantCloud) withReservationQuota(next http.Handler) http.Handler
 func (cloud *apiGrantCloud) writeFirewalls(t *testing.T, writer http.ResponseWriter) {
 	t.Helper()
 
-	if cloud.failFirewallReads {
+	if cloud.state.failFirewallReads {
 		http.Error(writer, "forbidden", http.StatusForbidden)
 
 		return
@@ -415,14 +458,14 @@ func (cloud *apiGrantCloud) writeFirewalls(t *testing.T, writer http.ResponseWri
 	assert.NoError(t, json.NewEncoder(writer).Encode(map[string]any{"firewalls": []map[string]any{{
 		"id": 7, "name": "host-firewall",
 		"labels": map[string]string{"ksail.owned": "true", "ksail.cluster.name": "host"},
-		"rules":  cloud.rules,
+		"rules":  cloud.state.rules,
 	}}}))
 }
 
 func (cloud *apiGrantCloud) writeHostServer(t *testing.T, writer http.ResponseWriter) {
 	t.Helper()
 
-	if cloud.foreignProject {
+	if cloud.state.foreignProject {
 		writer.WriteHeader(http.StatusNotFound)
 		assert.NoError(t, json.NewEncoder(writer).Encode(map[string]any{
 			"error": map[string]string{"code": "not_found", "message": "fixture missing server"},
@@ -432,12 +475,12 @@ func (cloud *apiGrantCloud) writeHostServer(t *testing.T, writer http.ResponseWr
 	}
 
 	labels := map[string]string{"ksail.owned": "true", "ksail.cluster.name": "host"}
-	if cloud.unowned {
+	if cloud.state.unowned {
 		delete(labels, "ksail.owned")
 	}
 
 	firewalls := []map[string]any{{"id": 7, "status": "applied"}}
-	if cloud.unattached {
+	if cloud.state.unattached {
 		firewalls = nil
 	}
 
@@ -527,12 +570,12 @@ func TestHetznerNodePortRevokeIgnoresUnidentifiedJoiningNode(t *testing.T) {
 	prov := newAPIGrantProvider(t, cloud, "hcloud://42")
 	_, err := prov.ResolveExposure(t.Context(), nil, apiGrantSpec())
 	require.NoError(t, err)
-	require.Len(t, cloud.rules, 3)
+	require.Len(t, cloud.snapshot().rules, 3)
 
 	afterJoin := newAPIGrantProvider(t, cloud, "hcloud://42", "")
 	require.NoError(t, afterJoin.RevokeNestedAPIGrant(t.Context(), "ksail-demo"))
-	require.Len(t, cloud.rules, 2, "revoke must remove the grant despite a joining node")
-	assert.Equal(t, "31235", cloud.rules[1]["port"], "keep the sibling cluster's grant")
+	require.Len(t, cloud.snapshot().rules, 2, "revoke must remove the grant despite a joining node")
+	assert.Equal(t, "31235", cloud.snapshot().rules[1]["port"], "keep the sibling cluster's grant")
 }
 
 func TestRevocationRequiresDeclaredHetznerHost(t *testing.T) {
@@ -563,7 +606,11 @@ func TestHetznerNodePortGrantRefusesMixedNodes(t *testing.T) {
 	prov := newAPIGrantProvider(t, cloud, "hcloud://42", "")
 	_, err := prov.ResolveExposure(t.Context(), nil, apiGrantSpec())
 	require.NoError(t, err)
-	assert.Zero(t, cloud.writes, "a node without a Hetzner identity never authorizes a grant")
+	assert.Zero(
+		t,
+		cloud.snapshot().writes,
+		"a node without a Hetzner identity never authorizes a grant",
+	)
 }
 
 // The grant is keyed by the namespace, which is unique on the host, so a same-named
@@ -575,11 +622,11 @@ func TestHetznerNodePortGrantIsKeyedByNamespace(t *testing.T) {
 	prov := newAPIGrantProvider(t, cloud, "hcloud://42")
 	_, err := prov.ResolveExposure(t.Context(), nil, apiGrantSpec())
 	require.NoError(t, err)
-	require.Len(t, cloud.rules, 3)
-	assert.Equal(t, "KSail nested API: ksail-demo", cloud.rules[2]["description"])
+	require.Len(t, cloud.snapshot().rules, 3)
+	assert.Equal(t, "KSail nested API: ksail-demo", cloud.snapshot().rules[2]["description"])
 
 	require.NoError(t, prov.RevokeNestedAPIGrant(t.Context(), "k3k-demo"))
-	require.Len(t, cloud.rules, 3, "another namespace's revoke keeps this grant")
+	require.Len(t, cloud.snapshot().rules, 3, "another namespace's revoke keeps this grant")
 }
 
 // A failed create of a cluster that already holds a grant must not revoke it: the attempt
@@ -600,7 +647,7 @@ func TestHetznerNodePortFailedDuplicateCreateKeepsExistingGrant(t *testing.T) {
 		return duplicate.CleanupOnFailure(ctx, failure)
 	})
 	require.Equal(t, failure, err)
-	require.Len(t, cloud.rules, 3, "the existing cluster's grant is kept")
+	require.Len(t, cloud.snapshot().rules, 3, "the existing cluster's grant is kept")
 }
 
 func TestHetznerNodePortRevokeWithoutCredentialPreservesHeldPort(t *testing.T) {
@@ -614,7 +661,7 @@ func TestHetznerNodePortRevokeWithoutCredentialPreservesHeldPort(t *testing.T) {
 	prov.WithHetznerAPIFirewall(nil)
 	err = prov.RevokeNestedAPIGrant(t.Context(), "ksail-demo")
 	require.ErrorIs(t, err, kubeprovider.ErrHetznerGrantCredentials)
-	require.Len(t, cloud.rules, 3)
+	require.Len(t, cloud.snapshot().rules, 3)
 
 	require.ErrorIs(
 		t,
@@ -684,11 +731,11 @@ func TestHetznerNodePortServiceRebuildKeepsGrantRevocable(t *testing.T) {
 	prov.WithHetznerAPIFirewall(nil)
 	_, err = prov.ResolveExposure(t.Context(), nil, apiGrantSpec())
 	require.NoError(t, err)
-	require.Len(t, cloud.rules, 3)
+	require.Len(t, cloud.snapshot().rules, 3)
 
 	prov.WithHetznerAPIFirewall(cloud.client)
 	require.NoError(t, prov.RevokeNestedAPIGrant(t.Context(), "ksail-demo"))
-	require.Len(t, cloud.rules, 2)
+	require.Len(t, cloud.snapshot().rules, 2)
 }
 
 var errGatewayUnavailable = errors.New("gateway unavailable")
@@ -710,13 +757,13 @@ func TestHetznerNodePortFailedRetryRemovesItsOwnGrant(t *testing.T) {
 			func(ctx context.Context) error {
 				result, err := prov.ResolveExposure(ctx, nil, apiGrantSpec())
 				require.NoError(t, err)
-				require.Len(t, cloud.rules, 3)
+				require.Len(t, cloud.snapshot().rules, 3)
 
 				return result.CleanupOnFailure(ctx, failure)
 			},
 		)
 		require.Equal(t, failure, err)
-		require.Len(t, cloud.rules, 2, "each failed attempt removes its own grant")
+		require.Len(t, cloud.snapshot().rules, 2, "each failed attempt removes its own grant")
 	}
 }
 
@@ -734,7 +781,7 @@ func TestManagedExposureCleanupRequiresOriginalScope(t *testing.T) {
 	})
 	require.ErrorIs(t, err, failure)
 	require.ErrorContains(t, err, "require the active lifecycle lease")
-	assert.Len(t, cloud.rules, 3)
+	assert.Len(t, cloud.snapshot().rules, 3)
 
 	released := 0
 
@@ -762,12 +809,12 @@ func TestHetznerNodePortUnreadableFirewallStopsExposure(t *testing.T) {
 	t.Parallel()
 
 	cloud := newAPIGrantCloud(t)
-	cloud.failFirewallReads = true
+	cloud.configure(func(state *apiGrantCloudState) { state.failFirewallReads = true })
 	prov := newAPIGrantProvider(t, cloud, "hcloud://42")
 
 	_, err := prov.ResolveExposure(t.Context(), nil, apiGrantSpec())
 	require.Error(t, err)
-	assert.Zero(t, cloud.writes)
+	assert.Zero(t, cloud.snapshot().writes)
 }
 
 // Moving the API to a load balancer removes the NodePort grant once clients reach the
@@ -779,7 +826,7 @@ func TestHetznerNodePortGrantRemovedWhenLoadBalancerTakesOver(t *testing.T) {
 	prov, client := newAPIGrantProviderWithClient(t, cloud, "hcloud://42")
 	_, err := prov.ResolveExposure(t.Context(), nil, apiGrantSpec())
 	require.NoError(t, err)
-	require.Len(t, cloud.rules, 3)
+	require.Len(t, cloud.snapshot().rules, 3)
 
 	client.PrependReactor("update", "services",
 		func(action k8stesting.Action) (bool, runtime.Object, error) {
@@ -795,7 +842,7 @@ func TestHetznerNodePortGrantRemovedWhenLoadBalancerTakesOver(t *testing.T) {
 	result, err := prov.ResolveExposure(t.Context(), nil, spec)
 	require.NoError(t, err)
 	assert.Equal(t, kubeprovider.ExposureLoadBalancer, result.Kind)
-	require.Len(t, cloud.rules, 2, "the NodePort grant is removed")
+	require.Len(t, cloud.snapshot().rules, 2, "the NodePort grant is removed")
 }
 
 // A failed Gateway attempt must retain the running cluster's allocated port.
@@ -844,8 +891,156 @@ func TestHetznerNodePortGatewayFallbackKeepsRunningClusterGrant(t *testing.T) {
 	})
 	require.Equal(t, failure, err)
 	require.False(t, portReleased)
-	require.Len(t, cloud.rules, 3, "the running cluster keeps its grant")
-	assert.Equal(t, strconv.Itoa(int(original.Port)), cloud.rules[2]["port"])
+	require.Len(t, cloud.snapshot().rules, 3, "the running cluster keeps its grant")
+	assert.Equal(t, strconv.Itoa(int(original.Port)), cloud.snapshot().rules[2]["port"])
+}
+
+func TestHetznerNodePortRemainsWhenAnAddressedGatewayCannotVerifyTheRoute(t *testing.T) {
+	t.Parallel()
+
+	cloud := newAPIGrantCloud(t)
+	provider := newAPIGrantProvider(t, cloud, "hcloud://42")
+	spec := apiGrantSpec()
+	original, err := provider.ResolveExposure(t.Context(), nil, spec)
+	require.NoError(t, err)
+
+	gateway := programmedAPIGateway(t)
+	gateway.PrependReactor(
+		"get",
+		"tcproutes",
+		func(k8stesting.Action) (bool, runtime.Object, error) {
+			return true, nil, errGatewayUnavailable
+		},
+	)
+
+	spec.GatewayClassName = "fixture"
+	result, err := provider.ResolveExposure(t.Context(), gateway, spec)
+	require.NoError(t, err)
+	assert.Equal(t, kubeprovider.ExposureNodePort, result.Kind)
+	assert.Equal(t, original.Port, result.Port)
+	assert.Len(t, cloud.snapshot().rules, 3, "keep the working API grant")
+}
+
+func TestHetznerNodePortRetiresAfterTheCurrentGatewayRouteIsAccepted(t *testing.T) {
+	t.Parallel()
+
+	cloud := newAPIGrantCloud(t)
+	provider, client := newAPIGrantProviderWithClient(t, cloud, "hcloud://42")
+	spec := apiGrantSpec()
+	_, err := provider.ResolveExposure(t.Context(), nil, spec)
+	require.NoError(t, err)
+
+	client.PrependReactor(
+		"update",
+		"services",
+		func(action k8stesting.Action) (bool, runtime.Object, error) {
+			update, ok := action.(k8stesting.UpdateAction)
+			require.True(t, ok)
+
+			service, ok := update.GetObject().(*corev1.Service)
+			require.True(t, ok)
+
+			if service.Spec.Type == corev1.ServiceTypeClusterIP {
+				assert.Len(
+					t,
+					cloud.snapshot().rules,
+					2,
+					"revoke the grant before releasing its port",
+				)
+			}
+
+			return false, nil, nil
+		},
+	)
+
+	gateway := acceptingAPIGateway(t)
+	spec.GatewayClassName = "fixture"
+	result, err := provider.ResolveExposure(t.Context(), gateway, spec)
+	require.NoError(t, err)
+	assert.Equal(t, kubeprovider.ExposureGateway, result.Kind)
+	assert.Len(t, cloud.snapshot().rules, 2, "keep the host and sibling API grants")
+}
+
+func acceptingAPIGateway(t *testing.T) *dynamicfake.FakeDynamicClient {
+	t.Helper()
+
+	gateway := programmedAPIGateway(t)
+	gateway.PrependReactor(
+		"create",
+		"tcproutes",
+		func(action k8stesting.Action) (bool, runtime.Object, error) {
+			create, ok := action.(k8stesting.CreateAction)
+			require.True(t, ok)
+
+			route, ok := create.GetObject().(*unstructured.Unstructured)
+			require.True(t, ok)
+			route.SetGeneration(2)
+			require.NoError(t, unstructured.SetNestedSlice(route.Object, []any{
+				map[string]any{
+					"parentRef": map[string]any{
+						"name":      kubeprovider.GatewayName,
+						"namespace": action.GetNamespace(),
+					},
+					"conditions": []any{
+						map[string]any{
+							"type":               "Accepted",
+							"status":             "True",
+							"observedGeneration": int64(2),
+						},
+						map[string]any{
+							"type":               "ResolvedRefs",
+							"status":             "True",
+							"observedGeneration": int64(2),
+						},
+					},
+				},
+			}, "status", "parents"))
+
+			return false, nil, nil
+		},
+	)
+
+	return gateway
+}
+
+func programmedAPIGateway(t *testing.T) *dynamicfake.FakeDynamicClient {
+	t.Helper()
+
+	pub := readyAPIGateway(t)
+	programmed := map[string]any{
+		"type":               "Programmed",
+		"status":             "True",
+		"observedGeneration": int64(1),
+	}
+
+	pub.PrependReactor(
+		"create",
+		"gateways",
+		func(action k8stesting.Action) (bool, runtime.Object, error) {
+			create, ok := action.(k8stesting.CreateAction)
+			require.True(t, ok)
+
+			gateway, ok := create.GetObject().(*unstructured.Unstructured)
+			require.True(t, ok)
+			gateway.SetGeneration(1)
+			require.NoError(
+				t,
+				unstructured.SetNestedSlice(
+					gateway.Object,
+					[]any{programmed},
+					"status",
+					"conditions",
+				),
+			)
+			require.NoError(t, unstructured.SetNestedSlice(gateway.Object, []any{map[string]any{
+				"name": kubeprovider.APIServiceName, "conditions": []any{programmed},
+			}}, "status", "listeners"))
+
+			return false, nil, nil
+		},
+	)
+
+	return pub
 }
 
 func TestNamespaceOnlyTeardownAllowsServiceWithoutGrant(t *testing.T) {
@@ -874,7 +1069,20 @@ func TestNamespaceOnlyTeardownAllowsServiceWithoutGrant(t *testing.T) {
 			t.Context(), kubeprovider.APIServiceName, metav1.GetOptions{},
 		)
 		assert.True(t, apierrors.IsNotFound(err))
-		assert.Zero(t, cloud.writes)
+		require.True(t, apierrors.IsForbidden(prov.RevokeNestedAPIGrant(t.Context(), "ksail-demo")))
+		require.Error(t, prov.DeleteAPIExposure(t.Context(), nil, "demo"),
+			"absent Service and no verified Namespace cannot authorize cleanup")
+
+		namespace := &corev1.Namespace{}
+		namespace.Name = "ksail-demo"
+		namespace.UID = "owned-namespace"
+		namespace.Labels = kubeprovider.CommonLabels("demo")
+		_, err = client.CoreV1().Namespaces().Create(t.Context(), namespace, metav1.CreateOptions{})
+		require.NoError(t, err)
+
+		require.NoError(t, prov.DeleteAPIExposure(t.Context(), nil, "demo"),
+			"resume only with an independently verified live Namespace")
+		assert.Zero(t, cloud.snapshot().writes)
 	}
 }
 
@@ -907,7 +1115,7 @@ func TestNamespaceOnlyTeardownKeepsGrantedServiceUntilVerified(t *testing.T) {
 	service, err = services.Get(t.Context(), kubeprovider.APIServiceName, metav1.GetOptions{})
 	require.NoError(t, err)
 	assert.Equal(t, int32(31234), service.Spec.Ports[0].NodePort)
-	assert.Len(t, cloud.rules, 3)
+	assert.Len(t, cloud.snapshot().rules, 3)
 
 	denied = false
 
@@ -915,7 +1123,41 @@ func TestNamespaceOnlyTeardownKeepsGrantedServiceUntilVerified(t *testing.T) {
 	service, err = services.Get(t.Context(), kubeprovider.APIServiceName, metav1.GetOptions{})
 	require.NoError(t, err)
 	assert.NotContains(t, service.Finalizers, "ksail.io/nested-api-grant")
-	assert.Len(t, cloud.rules, 2)
+	assert.Len(t, cloud.snapshot().rules, 2)
+}
+
+func TestRecoverOrphanedNestedAPIGrantRequiresTheExactNamespaceToBeAbsent(t *testing.T) {
+	t.Parallel()
+
+	cloud := newAPIGrantCloud(t)
+	provider, client := newAPIGrantProviderWithClient(t, cloud, "hcloud://42")
+	namespace := &corev1.Namespace{}
+	namespace.Name = "ksail-demo"
+
+	_, err := client.CoreV1().Namespaces().Create(t.Context(), namespace, metav1.CreateOptions{})
+	require.NoError(t, err)
+
+	_, err = provider.ResolveExposure(t.Context(), nil, apiGrantSpec())
+	require.NoError(t, err)
+	require.ErrorContains(
+		t,
+		provider.RecoverOrphanedNestedAPIGrant(t.Context(), namespace.Name),
+		"still exists",
+	)
+	assert.Len(t, cloud.snapshot().rules, 3)
+
+	require.NoError(
+		t,
+		client.CoreV1().Namespaces().Delete(t.Context(), namespace.Name, metav1.DeleteOptions{}),
+	)
+	require.NoError(t, client.CoreV1().Services(namespace.Name).Delete(
+		t.Context(), kubeprovider.APIServiceName, metav1.DeleteOptions{},
+	))
+
+	require.NoError(t, provider.RecoverOrphanedNestedAPIGrant(t.Context(), namespace.Name))
+	require.NoError(t, provider.RecoverOrphanedNestedAPIGrant(t.Context(), namespace.Name))
+	assert.Len(t, cloud.snapshot().rules, 2, "retain the host and sibling grants")
+	assert.Equal(t, 2, cloud.snapshot().writes, "apply only the create and first recovery")
 }
 
 func TestManagedGrantRequiresPersistedServiceReservation(t *testing.T) {
@@ -948,7 +1190,7 @@ func TestManagedGrantRequiresPersistedServiceReservation(t *testing.T) {
 
 	_, err := prov.ResolveExposure(t.Context(), nil, apiGrantSpec())
 	require.True(t, apierrors.IsConflict(err))
-	assert.Zero(t, cloud.writes, "a failed reservation never reaches the firewall")
+	assert.Zero(t, cloud.snapshot().writes, "a failed reservation never reaches the firewall")
 }
 
 func TestHetznerGatewayWithoutCredentialPreservesHeldNodePort(t *testing.T) {
@@ -958,7 +1200,7 @@ func TestHetznerGatewayWithoutCredentialPreservesHeldNodePort(t *testing.T) {
 	prov := newAPIGrantProvider(t, cloud, "hcloud://42")
 	_, err := prov.ResolveExposure(t.Context(), nil, apiGrantSpec())
 	require.NoError(t, err)
-	require.Equal(t, 1, cloud.writes)
+	require.Equal(t, 1, cloud.snapshot().writes)
 
 	prov.WithHetznerAPIFirewall(nil)
 
@@ -976,14 +1218,14 @@ func TestHetznerGatewayWithoutCredentialPreservesHeldNodePort(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, kubeprovider.ExposureNodePort, result.Kind)
 	assert.Zero(t, gatewayCalls, "the Gateway tier stops before creating Gateway resources")
-	assert.Equal(t, 1, cloud.writes, "no credential means no additional firewall change")
+	assert.Equal(t, 1, cloud.snapshot().writes, "no credential means no additional firewall change")
 }
 
 func TestFreshGatewayWorksWithCredentialForOtherProject(t *testing.T) {
 	t.Parallel()
 
 	cloud := newAPIGrantCloud(t)
-	cloud.foreignProject = true
+	cloud.configure(func(state *apiGrantCloudState) { state.foreignProject = true })
 	provider, client := newAPIGrantProviderWithClient(t, cloud, "hcloud://42")
 	require.NoError(t, client.CoreV1().Services("ksail-demo").Delete(
 		t.Context(), kubeprovider.APIServiceName, metav1.DeleteOptions{},
@@ -995,11 +1237,53 @@ func TestFreshGatewayWorksWithCredentialForOtherProject(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, kubeprovider.ExposureGateway, result.Kind)
 	assert.Equal(t, "203.0.113.42", result.Address)
-	assert.Zero(t, cloud.writes)
+	assert.Zero(t, cloud.snapshot().writes)
+
+	result, err = provider.ResolveExposure(t.Context(), readyAPIGateway(t), spec)
+	require.NoError(t, err, "reconcile the existing Gateway without touching the firewall")
+	assert.Equal(t, kubeprovider.ExposureGateway, result.Kind)
+	assert.Zero(t, cloud.snapshot().writes)
 
 	err = provider.RevokeNestedAPIGrant(t.Context(), "ksail-orphan")
 	require.ErrorIs(t, err, kubeprovider.ErrInvalidHetznerHost)
-	assert.Zero(t, cloud.writes, "unverified orphan cleanup must not change the firewall")
+	assert.Zero(
+		t,
+		cloud.snapshot().writes,
+		"unverified orphan cleanup must not change the firewall",
+	)
+}
+
+func TestLoadBalancerFallbackKeepsHeldNodePortWithoutCredential(t *testing.T) {
+	t.Parallel()
+
+	cloud := newAPIGrantCloud(t)
+	provider, client := newAPIGrantProviderWithClient(t, cloud, "hcloud://42")
+	spec := apiGrantSpec()
+	original, err := provider.ResolveExposure(t.Context(), nil, spec)
+	require.NoError(t, err)
+	provider.WithHetznerAPIFirewall(nil)
+
+	client.PrependReactor(
+		"update",
+		"services",
+		func(action k8stesting.Action) (bool, runtime.Object, error) {
+			update, ok := action.(k8stesting.UpdateAction)
+			require.True(t, ok)
+
+			service, ok := update.GetObject().(*corev1.Service)
+			require.True(t, ok)
+			assert.Equal(t, corev1.ServiceTypeNodePort, service.Spec.Type)
+
+			return false, nil, nil
+		},
+	)
+
+	spec.SkipLoadBalancer = false
+	result, err := provider.ResolveExposure(t.Context(), nil, spec)
+	require.NoError(t, err)
+	assert.Equal(t, original.Port, result.Port)
+	assert.Equal(t, kubeprovider.ExposureNodePort, result.Kind)
+	assert.Equal(t, 1, cloud.snapshot().writes)
 }
 
 func readyAPIGateway(t *testing.T) *dynamicfake.FakeDynamicClient {

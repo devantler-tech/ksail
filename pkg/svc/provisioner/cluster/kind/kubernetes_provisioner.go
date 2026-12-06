@@ -179,16 +179,15 @@ func (p *KubernetesProvisioner) dindLifecycle() nested.DinDLifecycle {
 }
 
 // finalizeKubeconfig verifies the advertised route with the nested credentials
-// before publishing the connector Secret. Keep the verified route available if
-// publication fails because the cluster and its client kubeconfig already exist.
+// before publishing the connector Secret. The inner cluster already exists, so
+// retain its exposure while the caller recovers from a connection failure.
 func (p *KubernetesProvisioner) finalizeKubeconfig(
 	ctx context.Context,
 	target, serverURL string,
-	onUnready func(context.Context, error) error,
 ) error {
 	err := p.rewriteKindKubeconfig(target, serverURL)
 	if err != nil {
-		return onUnready(ctx, fmt.Errorf("rewrite kubeconfig: %w", err))
+		return fmt.Errorf("rewrite kubeconfig: %w", err)
 	}
 
 	readyCtx, cancel := context.WithTimeout(ctx, kindExposureReadinessTimeout)
@@ -196,10 +195,7 @@ func (p *KubernetesProvisioner) finalizeKubeconfig(
 
 	err = p.waitForReady(readyCtx, p.kubeconfigPath, ConnectionFor(target).ContextName)
 	if err != nil {
-		return onUnready(
-			ctx,
-			fmt.Errorf("verify exposed Kind API before publishing connector: %w", err),
-		)
+		return fmt.Errorf("verify exposed Kind API before publishing connector: %w", err)
 	}
 
 	err = p.publishConnectorKubeconfig(ctx, target)
@@ -346,7 +342,7 @@ func (p *KubernetesProvisioner) createNestedCluster(ctx context.Context, target 
 
 	// Step 6: Point the kubeconfig at the stable exposure address and publish it as a host-cluster
 	// Secret so the operator's Connector can install components into the child cluster.
-	err = p.finalizeKubeconfig(ctx, target, exposure.ServerURL(), exposure.CleanupOnFailure)
+	err = p.finalizeKubeconfig(ctx, target, exposure.ServerURL())
 	if err != nil {
 		return fmt.Errorf("create nested cluster: %w", err)
 	}

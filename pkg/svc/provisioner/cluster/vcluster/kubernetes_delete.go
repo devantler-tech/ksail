@@ -15,6 +15,9 @@ import (
 	"github.com/loft-sh/vcluster/pkg/util/translate"
 	helmaction "helm.sh/helm/v4/pkg/action"
 	helmkube "helm.sh/helm/v4/pkg/kube"
+	"helm.sh/helm/v4/pkg/release/common"
+	helmrelease "helm.sh/helm/v4/pkg/release/v1"
+	helmdriver "helm.sh/helm/v4/pkg/storage/driver"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -35,9 +38,18 @@ var (
 		"the vCluster Helm client uses the provider REST configuration",
 	)
 	errNestedVClusterNamespaceIdentity = errors.New("the vCluster namespace UID is unavailable")
+	errNestedVClusterReleaseIdentity   = errors.New(
+		"the stored release identity does not match the vCluster",
+	)
+	errNestedVClusterReleaseRestored = errors.New(
+		"the vCluster release reappeared during cleanup",
+	)
 )
 
-const vclusterDeletionPreventedValue = "true"
+const (
+	vclusterChartName              = "vcluster"
+	vclusterDeletionPreventedValue = "true"
+)
 
 // The vCluster SDK's DeleteHelm reloads the process kubeconfig. Use the same
 // provider connection as the firewall grant throughout release discovery,
@@ -63,9 +75,18 @@ func (p *KubernetesProvisioner) deleteNestedHelmRelease(
 		return fmt.Errorf("%w: %q", errNestedVClusterDeletionPrevented, name)
 	}
 
-	if !found {
-		// Deletion can be retried after the release or its namespace is gone.
+	helmConfig, err := nestedHelmActionConfig(hostConfig, namespace)
+	if err != nil {
+		return err
+	}
+
+	stored, err := storedNestedVClusterRelease(helmConfig, name, namespace)
+	if !found && errors.Is(err, helmdriver.ErrReleaseNotFound) {
 		return p.revokeVClusterGrant(ctx, namespace)
+	}
+
+	if err != nil {
+		return err
 	}
 
 	err = checkVClusterPlatformDeletion(ctx, host, name, namespace)
@@ -73,17 +94,60 @@ func (p *KubernetesProvisioner) deleteNestedHelmRelease(
 		return err
 	}
 
+	namespaceUID, err := nestedVClusterNamespaceUID(ctx, host, namespace)
+	if err != nil {
+		return err
+	}
+
+	return p.uninstallNestedVCluster(ctx, host, helmConfig, stored, namespaceUID)
+}
+
+func nestedVClusterNamespaceUID(
+	ctx context.Context,
+	host kubernetes.Interface,
+	namespace string,
+) (types.UID, error) {
 	selected, err := host.CoreV1().Namespaces().Get(ctx, namespace, metav1.GetOptions{})
 	if apierrors.IsForbidden(err) {
 		// A namespace-scoped caller can still uninstall the exact release.
-		return p.uninstallNestedVCluster(ctx, hostConfig, name, namespace, "")
+		return "", nil
 	}
 
 	if err != nil {
-		return fmt.Errorf("verify vCluster namespace before uninstall: %w", err)
+		return "", fmt.Errorf("verify vCluster namespace before uninstall: %w", err)
 	}
 
-	return p.uninstallNestedVCluster(ctx, hostConfig, name, namespace, selected.UID)
+	if selected.UID == "" {
+		return "", fmt.Errorf(
+			"verify vCluster namespace before uninstall: %w",
+			errNestedVClusterNamespaceIdentity,
+		)
+	}
+
+	return selected.UID, nil
+}
+
+func storedNestedVClusterRelease(
+	cfg *helmaction.Configuration,
+	name, namespace string,
+) (*helmrelease.Release, error) {
+	stored, err := cfg.Releases.Last(name)
+	if apierrors.IsNotFound(err) {
+		err = helmdriver.ErrReleaseNotFound
+	}
+
+	if err != nil {
+		return nil, fmt.Errorf("read vCluster Helm release %q: %w", name, err)
+	}
+
+	release, ok := stored.(*helmrelease.Release)
+	if !ok || release.Info == nil || release.Name != name || release.Namespace != namespace ||
+		release.Chart == nil || release.Chart.Metadata == nil ||
+		release.Chart.Metadata.Name != vclusterChartName {
+		return nil, fmt.Errorf("%q in %q: %w", name, namespace, errNestedVClusterReleaseIdentity)
+	}
+
+	return release, nil
 }
 
 func nestedVClusterControllers(
@@ -160,15 +224,13 @@ func (p *KubernetesProvisioner) revokeVClusterGrant(ctx context.Context, namespa
 }
 
 func (p *KubernetesProvisioner) uninstallNestedVCluster(
-	ctx context.Context, hostConfig *rest.Config, name, namespace string, namespaceUID types.UID,
+	ctx context.Context, host kubernetes.Interface, helmConfig *helmaction.Configuration,
+	release *helmrelease.Release, namespaceUID types.UID,
 ) error {
-	helmConfig, err := nestedHelmActionConfig(hostConfig, namespace)
-	if err != nil {
-		return err
-	}
-
+	name, namespace := release.Name, release.Namespace
 	getValues := helmaction.NewGetValues(helmConfig)
 	getValues.AllValues = true
+	getValues.Version = release.Version
 
 	values, err := getValues.Run(name)
 	if err != nil {
@@ -180,18 +242,48 @@ func (p *KubernetesProvisioner) uninstallNestedVCluster(
 		return err
 	}
 
-	_, _ = fmt.Fprintf(os.Stdout, "► deleting vCluster %q from namespace %s\n", name, namespace)
+	if release.Info.Status != common.StatusUninstalled {
+		_, _ = fmt.Fprintf(os.Stdout, "► deleting vCluster %q from namespace %s\n", name, namespace)
 
-	err = runNestedHelmUninstall(ctx, helmConfig, name)
+		err = runNestedHelmUninstall(ctx, helmConfig, name)
+		if err != nil {
+			return err
+		}
+	}
+
+	err = verifyNestedVClusterUninstalled(helmConfig, release)
 	if err != nil {
 		return err
 	}
 
-	return p.cleanupNestedVCluster(ctx, hostConfig, name, namespace, namespaceUID, values)
+	return p.cleanupNestedVCluster(ctx, host, helmConfig, release, namespaceUID, values)
+}
+
+func verifyNestedVClusterUninstalled(
+	cfg *helmaction.Configuration, release *helmrelease.Release,
+) error {
+	current, err := storedNestedVClusterRelease(cfg, release.Name, release.Namespace)
+	if err != nil {
+		return err
+	}
+
+	if current.Info.Status != common.StatusUninstalled ||
+		current.Version != release.Version || !current.Info.FirstDeployed.Equal(release.Info.FirstDeployed) {
+		return fmt.Errorf(
+			"%q in %q: %w",
+			release.Name,
+			release.Namespace,
+			errNestedVClusterReleaseRestored,
+		)
+	}
+
+	return nil
 }
 
 func runNestedHelmUninstall(ctx context.Context, cfg *helmaction.Configuration, name string) error {
 	uninstall := helmaction.NewUninstall(cfg)
+	// Keep the values and the uninstalled status until ancillary cleanup succeeds.
+	uninstall.KeepHistory = true
 	uninstall.Timeout = ksailhelm.DefaultTimeout
 	uninstall.WaitStrategy = helmkube.HookOnlyStrategy
 	uninstall.WaitOptions = []helmkube.WaitOption{helmkube.WithWaitContext(ctx)}
@@ -205,13 +297,10 @@ func runNestedHelmUninstall(ctx context.Context, cfg *helmaction.Configuration, 
 }
 
 func (p *KubernetesProvisioner) cleanupNestedVCluster(
-	ctx context.Context, hostConfig *rest.Config, name, namespace string, namespaceUID types.UID,
-	values map[string]any,
+	ctx context.Context, host kubernetes.Interface, helmConfig *helmaction.Configuration,
+	release *helmrelease.Release, namespaceUID types.UID, values map[string]any,
 ) error {
-	host, err := kubernetes.NewForConfig(hostConfig)
-	if err != nil {
-		return fmt.Errorf("create vCluster cleanup host client: %w", err)
-	}
+	name, namespace := release.Name, release.Namespace
 
 	logger := p.newLogger()
 	if p.hostContext != "" {
@@ -219,7 +308,7 @@ func (p *KubernetesProvisioner) cleanupNestedVCluster(
 		_ = localkubernetes.CleanupBackgroundProxy(proxyName, logger)
 	}
 
-	err = deleteNestedVClusterPriorityClasses(ctx, host, name, namespace)
+	err := deleteNestedVClusterPriorityClasses(ctx, host, name, namespace)
 	if err != nil {
 		return err
 	}
@@ -232,7 +321,14 @@ func (p *KubernetesProvisioner) cleanupNestedVCluster(
 		"enabled",
 	)
 	if syncNamespaces {
-		err = cli.CleanupSyncedNamespaces(ctx, namespace, name, hostConfig, host, logger)
+		hostConfig := rest.CopyConfig(p.restConfig)
+
+		syncHost, err := kubernetes.NewForConfig(hostConfig)
+		if err != nil {
+			return fmt.Errorf("create vCluster synced namespace client: %w", err)
+		}
+
+		err = cli.CleanupSyncedNamespaces(ctx, namespace, name, hostConfig, syncHost, logger)
 		if err != nil {
 			return fmt.Errorf("clean up vCluster synced namespaces: %w", err)
 		}
@@ -246,8 +342,13 @@ func (p *KubernetesProvisioner) cleanupNestedVCluster(
 	// A successful Helm uninstall can leave its workload terminating.
 	delete(releases, name)
 
-	if len(releases) != 0 {
-		return nil
+	err = verifyNestedVClusterUninstalled(helmConfig, release)
+	if err != nil {
+		return err
+	}
+
+	if len(releases) != 0 || namespaceUID == "" {
+		return purgeUninstalledNestedVClusterHistory(ctx, host, helmConfig, release)
 	}
 
 	// Namespace deletion also removes the CoreDNS objects managed separately from the chart.

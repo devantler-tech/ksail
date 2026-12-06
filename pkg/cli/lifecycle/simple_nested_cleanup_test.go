@@ -1,6 +1,7 @@
 package lifecycle_test
 
 import (
+	"errors"
 	"path/filepath"
 	"testing"
 
@@ -12,9 +13,12 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/client-go/kubernetes/fake"
 	k8stesting "k8s.io/client-go/testing"
 )
+
+var errFixtureAccessDenied = errors.New("fixture access denied")
 
 func TestKubernetesCleanupTargetsOwnedNamespaceBeforeRecoveringOrphans(t *testing.T) {
 	t.Setenv(v1alpha1.DefaultHetznerTokenEnvVar, "")
@@ -81,4 +85,57 @@ func TestKubernetesCleanupKeepsLifecycleGuardForOrphanRecovery(t *testing.T) {
 	err := provisioner.Delete(t.Context(), "demo")
 	require.Error(t, err)
 	assert.True(t, apierrors.IsAlreadyExists(err))
+
+	var acquired []string
+
+	for _, action := range client.Actions() {
+		if action.Matches("create", "leases") {
+			createAction, ok := action.(k8stesting.CreateAction)
+			require.True(t, ok)
+
+			lease, ok := createAction.GetObject().(*coordinationv1.Lease)
+			require.True(t, ok)
+
+			acquired = append(acquired, lease.Name)
+		}
+	}
+
+	assert.Contains(t, acquired, "ksail-nested-api.k3k-demo")
+	assert.Contains(t, acquired, "ksail-nested-api.vcluster-demo")
+}
+
+func TestKubernetesCleanupKeepsVerifiedTargetWhenAnotherNamespaceIsForbidden(t *testing.T) {
+	t.Setenv(v1alpha1.DefaultHetznerTokenEnvVar, "")
+
+	owned := &corev1.Namespace{}
+	owned.Name = "ksail-demo"
+	owned.UID = "owned-id"
+	owned.Labels = map[string]string{"ksail.io/managed-by": "ksail", "ksail.io/cluster": "demo"}
+
+	client := fake.NewSimpleClientset(owned)
+	client.PrependReactor(
+		"get",
+		"namespaces",
+		func(action k8stesting.Action) (bool, runtime.Object, error) {
+			get, ok := action.(k8stesting.GetAction)
+			if !ok || get.GetName() != "k3k-demo" {
+				return false, nil, nil
+			}
+
+			err := apierrors.NewForbidden(
+				corev1.Resource("namespaces"),
+				"k3k-demo",
+				errFixtureAccessDenied,
+			)
+
+			return true, nil, err
+		},
+	)
+	provisioner := lifecycle.NewKubernetesCleanupProvisionerForTest(
+		client, "demo", filepath.Join(t.TempDir(), "kubeconfig"),
+	)
+
+	require.NoError(t, provisioner.Delete(t.Context(), "demo"))
+	_, err := client.CoreV1().Namespaces().Get(t.Context(), "ksail-demo", metav1.GetOptions{})
+	require.True(t, apierrors.IsNotFound(err))
 }

@@ -12,12 +12,16 @@ import (
 
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/util/intstr"
 	"k8s.io/apimachinery/pkg/util/wait"
 	"k8s.io/client-go/dynamic"
+	"k8s.io/utils/ptr"
+	gatewayv1 "sigs.k8s.io/gateway-api/apis/v1"
 )
 
 const (
@@ -232,7 +236,7 @@ func (p *Provider) exposeViaGateway(
 		return nil, err
 	}
 
-	addr, port, err := p.WaitForGateway(ctx, dynamicClient, spec.Namespace)
+	addr, port, err := p.waitForGateway(ctx, dynamicClient, spec.Namespace, keepNodePort)
 	if err != nil {
 		return nil, err
 	}
@@ -287,6 +291,18 @@ func (p *Provider) exposeViaLoadBalancer(
 	ctx context.Context,
 	spec APIExposureSpec,
 ) (*ExposureResult, error) {
+	// Preserve the existing Service when this caller cannot verify its held grant.
+	if p.hetznerClient == nil || spec.skipHetznerFirewall {
+		service, err := p.nestedAPIService(ctx, spec.Namespace)
+		if err != nil && !errors.IsNotFound(err) {
+			return nil, err
+		}
+
+		if hasNestedAPIPortHold(service) {
+			return nil, errUnverifiedNestedAPIPort
+		}
+	}
+
 	_, err := p.ensureService(ctx, spec, corev1.ServiceTypeLoadBalancer)
 	if err != nil {
 		return nil, err
@@ -551,6 +567,15 @@ func (p *Provider) WaitForGateway(
 	dynamicClient dynamic.Interface,
 	namespace string,
 ) (string, int32, error) {
+	return p.waitForGateway(ctx, dynamicClient, namespace, false)
+}
+
+func (p *Provider) waitForGateway(
+	ctx context.Context,
+	dynamicClient dynamic.Interface,
+	namespace string,
+	verifyRoute bool,
+) (string, int32, error) {
 	var (
 		addr    string
 		port    int32
@@ -575,8 +600,11 @@ func (p *Provider) WaitForGateway(
 			var found bool
 
 			addr, port, found = extractGatewayAddress(gateway)
+			if found && verifyRoute {
+				found, condErr = gatewayCanRouteAPI(ctx, dynamicClient, namespace, gateway)
+			}
 
-			return found, nil
+			return found, condErr
 		},
 	)
 	if err == nil {
@@ -584,6 +612,107 @@ func (p *Provider) WaitForGateway(
 	}
 
 	return "", 0, mapWaitError(err, condErr, "waiting for Gateway", ErrGatewayNotReady)
+}
+
+// Before releasing an existing port, require status for the current Gateway
+// listener and the current TCPRoute attached to that Gateway.
+func gatewayCanRouteAPI(
+	ctx context.Context,
+	dynamicClient dynamic.Interface,
+	namespace string,
+	object *unstructured.Unstructured,
+) (bool, error) {
+	var gateway gatewayv1.Gateway
+
+	err := runtime.DefaultUnstructuredConverter.FromUnstructured(object.Object, &gateway)
+	if err != nil {
+		return false, fmt.Errorf("decode Gateway status: %w", err)
+	}
+
+	if !currentGatewayCondition(
+		gateway.Status.Conditions,
+		gateway.Generation,
+		string(gatewayv1.GatewayConditionProgrammed),
+	) {
+		return false, nil
+	}
+
+	for _, listener := range gateway.Status.Listeners {
+		if listener.Name == APIServiceName && currentGatewayCondition(
+			listener.Conditions, gateway.Generation, string(gatewayv1.ListenerConditionProgrammed),
+		) {
+			return tcpRouteAccepted(ctx, dynamicClient, namespace)
+		}
+	}
+
+	return false, nil
+}
+
+func tcpRouteAccepted(
+	ctx context.Context,
+	dynamicClient dynamic.Interface,
+	namespace string,
+) (bool, error) {
+	object, err := dynamicClient.Resource(tcpRouteGVR()).Namespace(namespace).Get(
+		ctx, TCPRouteName, metav1.GetOptions{},
+	)
+	if err != nil {
+		return false, fmt.Errorf("get TCPRoute: %w", err)
+	}
+
+	var route gatewayv1.TCPRoute
+
+	err = runtime.DefaultUnstructuredConverter.FromUnstructured(object.Object, &route)
+	if err != nil {
+		return false, fmt.Errorf("decode TCPRoute status: %w", err)
+	}
+
+	for _, parent := range route.Status.Parents {
+		if nestedGatewayParent(parent.ParentRef, namespace) &&
+			currentGatewayCondition(
+				parent.Conditions,
+				route.Generation,
+				string(gatewayv1.RouteConditionAccepted),
+			) &&
+			currentGatewayCondition(
+				parent.Conditions,
+				route.Generation,
+				string(gatewayv1.RouteConditionResolvedRefs),
+			) {
+			return true, nil
+		}
+	}
+
+	return false, nil
+}
+
+func nestedGatewayParent(ref gatewayv1.ParentReference, namespace string) bool {
+	return ref.Name == GatewayName &&
+		ptr.Deref(
+			ref.Group,
+			gatewayv1.Group(gatewayGVR().Group),
+		) == gatewayv1.Group(
+			gatewayGVR().Group,
+		) &&
+		ptr.Deref(ref.Kind, "Gateway") == "Gateway" &&
+		ptr.Deref(
+			ref.Namespace,
+			gatewayv1.Namespace(namespace),
+		) == gatewayv1.Namespace(
+			namespace,
+		) &&
+		ptr.Deref(ref.SectionName, APIServiceName) == APIServiceName && ref.Port == nil
+}
+
+func currentGatewayCondition(
+	conditions []metav1.Condition,
+	generation int64,
+	conditionType string,
+) bool {
+	condition := meta.FindStatusCondition(conditions, conditionType)
+
+	return generation > 0 && condition != nil && condition.ObservedGeneration == generation &&
+		condition.Status == metav1.ConditionTrue
 }
 
 // waitForLoadBalancer waits for the API server LoadBalancer Service to be assigned an ingress
@@ -760,14 +889,14 @@ func (p *Provider) DeleteAPIExposure(
 	namespace := NamespaceName(clusterName)
 
 	return p.WithNestedAPILifecycle(ctx, namespace, func(ctx context.Context) error {
-		return p.deleteAPIExposure(ctx, dynamicClient, namespace)
+		return p.deleteAPIExposure(ctx, dynamicClient, namespace, clusterName)
 	})
 }
 
 func (p *Provider) deleteAPIExposure(
-	ctx context.Context, dynamicClient dynamic.Interface, namespace string,
+	ctx context.Context, dynamicClient dynamic.Interface, namespace, clusterName string,
 ) error {
-	err := p.RevokeNestedAPIGrant(ctx, namespace)
+	err := p.RevokeNestedAPIGrantForNamespaceDeletion(ctx, namespace, clusterName)
 	if err != nil {
 		return err
 	}

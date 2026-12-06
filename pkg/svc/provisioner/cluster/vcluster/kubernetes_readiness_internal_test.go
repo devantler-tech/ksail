@@ -11,53 +11,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/devantler-tech/ksail/v7/pkg/apis/cluster/v1alpha1"
-	kubernetesprovider "github.com/devantler-tech/ksail/v7/pkg/svc/provider/kubernetes"
-	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"k8s.io/client-go/kubernetes/fake"
-	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/clientcmd"
 	clientcmdapi "k8s.io/client-go/tools/clientcmd/api"
 )
-
-func TestDeleteRejectsMissingConfiguredHostBeforeAnyMutation(t *testing.T) {
-	var calls atomic.Int32
-
-	wrongHost := httptest.NewServer(
-		http.HandlerFunc(func(writer http.ResponseWriter, _ *http.Request) {
-			calls.Add(1)
-			http.Error(writer, "unused host", http.StatusBadRequest)
-		}),
-	)
-	t.Cleanup(wrongHost.Close)
-
-	path, contents := readinessHostKubeconfig(t)
-	config, err := clientcmd.Load(contents)
-	require.NoError(t, err)
-
-	config.Clusters["host"].Server = wrongHost.URL
-	require.NoError(t, clientcmd.WriteToFile(*config, path))
-	t.Setenv("KUBECONFIG", path)
-
-	host := fake.NewClientset()
-	provider, err := kubernetesprovider.NewProvider(host, v1alpha1.OptionsKubernetes{})
-	require.NoError(t, err)
-
-	provisioner := &KubernetesProvisioner{
-		clusterName:    "fixture",
-		hostContext:    "host",
-		kubeconfigPath: path,
-		hostClientset:  host,
-		k8sProvider:    provider,
-		restConfig:     &rest.Config{},
-	}
-
-	err = provisioner.Delete(t.Context(), "fixture")
-	require.ErrorContains(t, err, "resolve vCluster deletion host")
-	assert.Empty(t, host.Actions())
-	assert.Zero(t, calls.Load())
-}
 
 func TestMergeReadyVClusterKubeconfigDoesNotPublishUnreadyEndpoint(t *testing.T) {
 	t.Parallel()

@@ -1240,7 +1240,7 @@ func (p *K3kProvisioner) deleteNestedCluster(
 ) error {
 	p.closeAPIServerPortForward()
 
-	err := p.k8sProvider.RevokeNestedAPIGrant(ctx, namespace)
+	err := p.k8sProvider.RevokeNestedAPIGrantForNamespaceDeletion(ctx, namespace, clusterName)
 	if err != nil {
 		return fmt.Errorf("revoke nested API before deletion: %w", err)
 	}

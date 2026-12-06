@@ -792,17 +792,15 @@ func (p *KubernetesProvisioner) createNestedCluster(ctx context.Context, cluster
 
 	// Publish the kubeconfig as an in-cluster Secret so the operator (Connector contract) can
 	// reach the nested cluster without a DinD-internal or host-only address.
+	// Keep the exposure available for the stable kubeconfig saved above.
 	raw, err := clusterAccess.Kubeconfig(ctx)
 	if err != nil {
-		return fmt.Errorf(
-			"fetch kubeconfig for connector publish: %w",
-			exposure.CleanupOnFailure(ctx, err),
-		)
+		return fmt.Errorf("fetch kubeconfig for connector publish: %w", err)
 	}
 
 	err = p.publishConnectorKubeconfig(ctx, clusterName, raw)
 	if err != nil {
-		return fmt.Errorf("publish connector kubeconfig: %w", exposure.CleanupOnFailure(ctx, err))
+		return fmt.Errorf("publish connector kubeconfig: %w", err)
 	}
 
 	return nil

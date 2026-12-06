@@ -94,6 +94,38 @@ func TestUnmanagedClusterGuard_KubernetesHostAliases(t *testing.T) {
 	assert.Positive(t, hostReads.Load())
 }
 
+func TestDeleteRecoverAPIGrantUsesTheExplicitRecoveryPath(t *testing.T) {
+	isolateNestedGuardProviders(t)
+	t.Chdir(t.TempDir())
+
+	resolved, hostReads := nestedGuardHost(t, "", nil, http.StatusOK)
+	t.Setenv("KSAIL_HOST_KUBECONFIG", resolved.KubernetesOpts.Kubeconfig)
+	t.Setenv("KSAIL_HOST_CONTEXT", resolved.KubernetesOpts.Context)
+	t.Setenv("KUBECONFIG", resolved.KubernetesOpts.Kubeconfig)
+	t.Setenv("HCLOUD_TOKEN", "")
+
+	for _, trial := range []struct {
+		namespace, errorContains string
+	}{
+		{"vcluster-other", "select an exact nested namespace"},
+		{"vcluster-nested", "hetzner credential required"},
+	} {
+		cmd := cluster.NewDeleteCmd()
+		cmd.SetArgs([]string{
+			"--name", "nested", "--provider", "Kubernetes", "--force",
+			"--recover-api-grant", trial.namespace,
+		})
+
+		require.ErrorContains(
+			t,
+			cmd.ExecuteContext(t.Context()),
+			trial.errorContains,
+			trial.namespace,
+		)
+		assert.Zero(t, hostReads.Load(), "fail before the ordinary delete or any host request")
+	}
+}
+
 //nolint:paralleltest // keeps the production guard isolated from real provider credentials.
 func TestUnmanagedClusterGuard_KubernetesHostFailures(t *testing.T) {
 	isolateNestedGuardProviders(t)
@@ -173,9 +205,9 @@ func TestKubernetesCleanup_NamespaceReadFailureStopsDeletion(t *testing.T) {
 	require.Error(t, provisioner.Delete(t.Context(), resolved.ClusterName))
 	assert.EqualValues(
 		t,
-		1,
+		3,
 		hostReads.Load(),
-		"a failed ownership read must stop cleanup immediately",
+		"only check the three candidate namespaces when none can be verified",
 	)
 
 	kubeconfig, err := clientcmd.LoadFromFile(resolved.KubeconfigPath)

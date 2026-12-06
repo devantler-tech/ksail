@@ -3,6 +3,14 @@ package vclusterprovisioner
 
 import "time"
 
+// ReadinessHostKubeconfigForTest creates a host-selection fixture in a temporary directory.
+var ReadinessHostKubeconfigForTest = readinessHostKubeconfig
+
+// ClearDeletionHostForTest simulates an unset provider REST configuration.
+func (p *KubernetesProvisioner) ClearDeletionHostForTest() {
+	p.restConfig = nil
+}
+
 // MergeReadyVClusterKubeconfigWithClientForTest exposes the readiness publication boundary.
 var MergeReadyVClusterKubeconfigWithClientForTest = mergeReadyVClusterKubeconfigWithClient
 
