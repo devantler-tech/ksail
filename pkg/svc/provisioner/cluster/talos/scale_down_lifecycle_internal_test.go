@@ -581,6 +581,10 @@ func (fixture *removalFixture) patchNode(
 	}
 
 	node.ResourceVersion = strconv.Itoa(version + 1)
+	fixture.respondToNodePatch(response, node)
+}
+
+func (fixture *removalFixture) respondToNodePatch(response http.ResponseWriter, node *corev1.Node) {
 	if fixture.cordonResponseLost && node.Spec.Unschedulable {
 		response.WriteHeader(http.StatusInternalServerError)
 

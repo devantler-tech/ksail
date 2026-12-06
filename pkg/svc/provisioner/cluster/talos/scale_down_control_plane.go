@@ -530,6 +530,7 @@ func (removal *controlPlaneRemoval) run(ctx context.Context) (result error) {
 
 func (removal *controlPlaneRemoval) changeMembership(ctx context.Context) error {
 	state := removal.state
+
 	address, err := removal.provisioner.hetznerNodeAddress(
 		serverFromRemoval(state.servers, state.target.ServerID),
 	)
