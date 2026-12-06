@@ -77,6 +77,26 @@ func (p *Provider) priorNestedAPIGrant(ctx context.Context, namespace string) (b
 	return granted, nil
 }
 
+// A credential from another project must never authorize a firewall change.
+// A fresh exposure can still use the host's ordinary Kubernetes networking.
+func (p *Provider) readPriorExposureGrant(ctx context.Context, spec *APIExposureSpec) error {
+	prior, err := p.priorNestedAPIGrant(ctx, spec.Namespace)
+	if errors.Is(err, errHetznerHostOutsideProject) {
+		_, readErr := p.nestedAPIService(ctx, spec.Namespace)
+		if apierrors.IsNotFound(readErr) {
+			spec.freshUnmanagedExposure = true
+
+			return nil
+		}
+
+		return errors.Join(err, readErr)
+	}
+
+	spec.priorGrant = prior
+
+	return err
+}
+
 // grantNestedAPI admits the NodePort of the nested cluster in namespace on its owned Hetzner
 // host. The grant is keyed by namespace, which is unique on the host. Compensation removes
 // it only when this attempt created it and the firewall held no grant for the namespace
@@ -131,12 +151,44 @@ func (p *Provider) grantOwnedNestedAPIPort(
 	if err != nil {
 		// A failed action wait can follow an applied rule. Retain both failures if
 		// compensating cleanup cannot establish removal.
+		err = errors.Join(
+			err,
+			p.clearUnusedNestedAPIPortHold(ctx, cloud, host, service, prior, err),
+		)
 		err = result.CleanupOnFailure(ctx, err)
 
 		return fmt.Errorf("grant nested API access: %w", err)
 	}
 
 	return nil
+}
+
+func (p *Provider) clearUnusedNestedAPIPortHold(
+	ctx context.Context,
+	cloud *hetzner.Provider,
+	host string,
+	service *corev1.Service,
+	prior bool,
+	grantErr error,
+) error {
+	if prior || hasNestedAPIPortHold(service) ||
+		!errors.Is(grantErr, hetzner.ErrNestedAPIGrantNotAttempted) {
+		return nil
+	}
+
+	checkCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), nestedGrantCleanupTimeout)
+	defer cancel()
+
+	granted, err := cloud.HasNestedAPIGrant(checkCtx, host, service.Namespace)
+	if err != nil {
+		return fmt.Errorf("verify unapplied nested API grant: %w", err)
+	}
+
+	if granted {
+		return errUnverifiedNestedAPIPort
+	}
+
+	return p.clearNestedAPIPortHold(checkCtx, service.Namespace, service.UID)
 }
 
 // RevokeNestedAPIGrant removes the grant of the nested cluster in namespace. It discovers
@@ -226,6 +278,14 @@ func (p *Provider) revokeHeldNestedAPIPort(
 		return err
 	}
 
+	return p.clearNestedAPIPortHold(ctx, namespace, serviceUID)
+}
+
+func (p *Provider) clearNestedAPIPortHold(
+	ctx context.Context,
+	namespace string,
+	serviceUID types.UID,
+) error {
 	service, err := p.nestedAPIService(ctx, namespace)
 	if apierrors.IsNotFound(err) {
 		return nil
@@ -255,8 +315,8 @@ func revokeNestedAPIPort(
 	return nil
 }
 
-// requireNoHetznerHost verifies the host when an unowned Service cannot provide
-// evidence about whether a firewall rule may continue to admit its port.
+// requireNoHetznerHost verifies the host when an absent or unowned Service cannot
+// establish whether a firewall rule still admits a port.
 func (p *Provider) requireNoHetznerHost(ctx context.Context, namespace string) error {
 	nodes, err := p.hostNodes(ctx)
 	if err != nil {
@@ -294,6 +354,8 @@ const nestedGrantCleanupTimeout = 30 * time.Second
 
 // CleanupOnFailure compensates only an exposure that actually granted access.
 // It preserves the create error and bounds cleanup independently of cancelled readiness.
+// Callers that can fail after ResolveExposure must perform both operations in the
+// same WithNestedAPILifecycle callback and pass that callback's context here.
 func (r *ExposureResult) CleanupOnFailure(ctx context.Context, createErr error) error {
 	if r == nil || r.cleanupGrant == nil || createErr == nil {
 		return createErr
@@ -406,6 +468,7 @@ func (p *Provider) ownedHetznerServers(
 	var host string
 
 	servers := make([]*hcloud.Server, 0, len(ids))
+	missing := 0
 
 	for _, id := range ids {
 		server, _, getErr := p.hetznerClient.Server.GetByID(ctx, id)
@@ -414,10 +477,9 @@ func (p *Provider) ownedHetznerServers(
 		}
 
 		if server == nil {
-			return "", nil, fmt.Errorf(
-				"%w: declared server is unavailable in the selected Hetzner project",
-				ErrInvalidHetznerHost,
-			)
+			missing++
+
+			continue
 		}
 
 		if server.Labels[hetzner.LabelOwned] != hetzner.LabelOwnedValue {
@@ -434,5 +496,17 @@ func (p *Provider) ownedHetznerServers(
 		servers = append(servers, server)
 	}
 
+	if missing == len(ids) {
+		return "", nil, fmt.Errorf("%w: %w", ErrInvalidHetznerHost, errHetznerHostOutsideProject)
+	}
+
+	if missing > 0 {
+		return "", nil, ErrInvalidHetznerHost
+	}
+
 	return host, servers, nil
 }
+
+var errHetznerHostOutsideProject = errors.New(
+	"host servers are unavailable in the selected Hetzner project",
+)

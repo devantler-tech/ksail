@@ -2,6 +2,7 @@ package kubernetes
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"strings"
@@ -10,9 +11,16 @@ import (
 	coordinationv1 "k8s.io/api/coordination/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	utilnet "k8s.io/apimachinery/pkg/util/net"
+	coordinationclient "k8s.io/client-go/kubernetes/typed/coordination/v1"
+	"k8s.io/client-go/util/retry"
 )
 
 var (
+	// ErrNestedAPILeaseRetained reports completed work with a possible residual lease.
+	ErrNestedAPILeaseRetained = errors.New(
+		"nested API operation completed, but its lifecycle lease may remain",
+	)
 	errNestedAPILifecycleScope = errors.New(
 		"nested API firewall changes require the active lifecycle lease",
 	)
@@ -20,6 +28,8 @@ var (
 		"nested API lifecycle lease is missing its server identity",
 	)
 )
+
+const nestedAPILeaseCompleted = "ksail.io/nested-api-completed"
 
 type nestedAPIScopeKey struct{}
 
@@ -47,52 +57,199 @@ func (p *Provider) WithNestedAPILifecycle(
 	}
 
 	scope := &nestedAPIScope{provider: p, namespace: namespace, leased: managed}
+	completed := false
+
 	if managed {
 		leases := p.client.CoordinationV1().Leases(metav1.NamespaceSystem)
-		name := "ksail-nested-api." + namespace
 
-		// The lock outlives nested namespace deletion and has no expiry. An
-		// interrupted operation might still have an outstanding firewall write.
-		request := &coordinationv1.Lease{}
-		request.Name = name
-		request.Labels = map[string]string{LabelManagedBy: LabelManagedByValue}
-
-		lease, err := leases.Create(ctx, request, metav1.CreateOptions{})
-		if apierrors.IsAlreadyExists(err) {
-			return fmt.Errorf("nested API lifecycle is busy for namespace %q: %w", namespace, err)
-		}
-
+		lease, err := acquireNestedAPILifecycleLease(ctx, leases, namespace)
 		if err != nil {
-			return fmt.Errorf("acquire nested API lifecycle for namespace %q: %w", namespace, err)
-		}
-
-		if lease.UID == "" || lease.ResourceVersion == "" {
-			return fmt.Errorf("namespace %q: %w", namespace, errNestedAPILeaseIdentity)
+			return err
 		}
 
 		defer func() {
-			releaseCtx, cancel := context.WithTimeout(
-				context.WithoutCancel(ctx), nestedGrantCleanupTimeout,
-			)
-			defer cancel()
-
-			err := leases.Delete(releaseCtx, name, metav1.DeleteOptions{
-				Preconditions: &metav1.Preconditions{
-					UID: &lease.UID, ResourceVersion: &lease.ResourceVersion,
-				},
-			})
-			if err != nil {
-				operationErr = errors.Join(operationErr, fmt.Errorf(
-					"release nested API lifecycle for namespace %q: %w", namespace, err,
-				))
-			}
+			operationErr = finishNestedAPILifecycle(ctx, leases, lease, completed, operationErr)
 		}()
+	}
+
+	err = ctx.Err()
+	if err != nil {
+		return fmt.Errorf("nested API lifecycle canceled: %w", err)
 	}
 
 	scope.active.Store(true)
 	defer scope.active.Store(false)
 
-	return operation(context.WithValue(ctx, nestedAPIScopeKey{}, scope))
+	operationErr = operation(context.WithValue(ctx, nestedAPIScopeKey{}, scope))
+	completed = operationErr == nil
+
+	return operationErr
+}
+
+func finishNestedAPILifecycle(
+	ctx context.Context,
+	leases coordinationclient.LeaseInterface,
+	lease *coordinationv1.Lease,
+	completed bool,
+	operationErr error,
+) error {
+	releaseCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), nestedGrantCleanupTimeout)
+	defer cancel()
+
+	err := releaseNestedAPILifecycleLease(releaseCtx, leases, lease)
+	if err == nil {
+		return operationErr
+	}
+
+	if !completed {
+		return errors.Join(operationErr, err)
+	}
+
+	recordErr := recordNestedAPILifecycleCompletion(ctx, leases, lease)
+	if recordErr != nil {
+		err = errors.Join(err, recordErr)
+	}
+
+	return fmt.Errorf("%w: %w", ErrNestedAPILeaseRetained, err)
+}
+
+func recordNestedAPILifecycleCompletion(
+	ctx context.Context,
+	leases coordinationclient.LeaseInterface,
+	lease *coordinationv1.Lease,
+) error {
+	recordCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), nestedGrantCleanupTimeout)
+	defer cancel()
+
+	completed := lease.DeepCopy()
+	if completed.Annotations == nil {
+		completed.Annotations = make(map[string]string)
+	}
+
+	completed.Annotations[nestedAPILeaseCompleted] = *lease.Spec.HolderIdentity
+
+	// Preserve the server UID and resourceVersion. Only mark the exact lease
+	// from the completed operation, even if a different holder took its name.
+	_, err := leases.Update(recordCtx, completed, metav1.UpdateOptions{})
+	if err != nil && !apierrors.IsNotFound(err) {
+		return fmt.Errorf("record completion of lifecycle lease %q: %w", lease.Name, err)
+	}
+
+	return nil
+}
+
+func acquireNestedAPILifecycleLease(
+	ctx context.Context,
+	leases coordinationclient.LeaseInterface,
+	namespace string,
+) (*coordinationv1.Lease, error) {
+	// The lock outlives namespace deletion and has no expiry. The holder
+	// identity identifies this create attempt if its response is lost.
+	name := "ksail-nested-api." + namespace
+	owner := rand.Text()
+	request := new(coordinationv1.Lease)
+	request.Name = name
+	request.Labels = map[string]string{LabelManagedBy: LabelManagedByValue}
+	request.Spec.HolderIdentity = &owner
+
+	lease, err := createNestedAPILease(ctx, leases, request)
+	if apierrors.IsAlreadyExists(err) && isCompletedNestedAPILease(lease, name) {
+		err = releaseNestedAPILifecycleLease(ctx, leases, lease)
+		if err != nil {
+			return nil, fmt.Errorf("recover completed nested API lifecycle: %w", err)
+		}
+
+		lease, err = createNestedAPILease(ctx, leases, request)
+	}
+
+	if err != nil {
+		return nil, nestedAPILeaseAcquireError(namespace, err)
+	}
+
+	if !hasNestedAPILeaseIdentity(lease) || !isOwnedNestedAPILease(lease, name, owner) {
+		return nil, fmt.Errorf("namespace %q: %w", namespace, errNestedAPILeaseIdentity)
+	}
+
+	return lease, nil
+}
+
+func createNestedAPILease(
+	ctx context.Context,
+	leases coordinationclient.LeaseInterface,
+	request *coordinationv1.Lease,
+) (*coordinationv1.Lease, error) {
+	lease, err := leases.Create(ctx, request, metav1.CreateOptions{})
+	if err == nil {
+		return lease, nil
+	}
+
+	checkCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), nestedGrantCleanupTimeout)
+	defer cancel()
+
+	recovered, readErr := leases.Get(checkCtx, request.Name, metav1.GetOptions{})
+	if readErr == nil &&
+		isOwnedNestedAPILease(recovered, request.Name, *request.Spec.HolderIdentity) {
+		return recovered, nil
+	}
+
+	return recovered, fmt.Errorf("create lease %q: %w", request.Name, err)
+}
+
+func hasNestedAPILeaseIdentity(lease *coordinationv1.Lease) bool {
+	return lease != nil && lease.UID != "" && lease.ResourceVersion != ""
+}
+
+func isCompletedNestedAPILease(lease *coordinationv1.Lease, name string) bool {
+	if !hasNestedAPILeaseIdentity(lease) {
+		return false
+	}
+
+	owner := lease.Annotations[nestedAPILeaseCompleted]
+
+	return owner != "" && isOwnedNestedAPILease(lease, name, owner)
+}
+
+func isOwnedNestedAPILease(lease *coordinationv1.Lease, name, owner string) bool {
+	return lease != nil && lease.Name == name && lease.Spec.HolderIdentity != nil &&
+		*lease.Spec.HolderIdentity == owner && lease.Labels[LabelManagedBy] == LabelManagedByValue
+}
+
+func nestedAPILeaseAcquireError(namespace string, err error) error {
+	if apierrors.IsAlreadyExists(err) {
+		return fmt.Errorf("nested API lifecycle is busy for namespace %q: %w", namespace, err)
+	}
+
+	return fmt.Errorf("acquire nested API lifecycle for namespace %q: %w", namespace, err)
+}
+
+func releaseNestedAPILifecycleLease(
+	ctx context.Context,
+	leases coordinationclient.LeaseInterface,
+	lease *coordinationv1.Lease,
+) error {
+	options := metav1.DeleteOptions{Preconditions: &metav1.Preconditions{
+		UID: &lease.UID, ResourceVersion: &lease.ResourceVersion,
+	}}
+
+	err := retry.OnError(retry.DefaultRetry, transientNestedAPIRequestError, func() error {
+		err := leases.Delete(ctx, lease.Name, options)
+		if err != nil && !apierrors.IsNotFound(err) {
+			return fmt.Errorf("delete lease %q: %w", lease.Name, err)
+		}
+
+		return nil
+	})
+	if err != nil {
+		return fmt.Errorf("release lease %q: %w", lease.Name, err)
+	}
+
+	return nil
+}
+
+func transientNestedAPIRequestError(err error) bool {
+	return apierrors.IsTimeout(err) || apierrors.IsServerTimeout(err) ||
+		apierrors.IsServiceUnavailable(err) || apierrors.IsTooManyRequests(err) ||
+		utilnet.IsConnectionReset(err) || utilnet.IsProbableEOF(err)
 }
 
 func (p *Provider) currentNestedAPIScope(ctx context.Context, namespace string) *nestedAPIScope {
@@ -106,7 +263,8 @@ func (p *Provider) currentNestedAPIScope(ctx context.Context, namespace string) 
 
 func (p *Provider) hasHetznerHost(ctx context.Context) (bool, error) {
 	nodes, err := p.hostNodes(ctx)
-	if apierrors.IsForbidden(err) {
+	if apierrors.IsForbidden(err) ||
+		(p.hetznerClient == nil && transientNestedAPIRequestError(err)) {
 		// Namespace-only access can still resolve an endpoint. Firewall reads,
 		// writes and port release separately require host ownership information.
 		return false, nil

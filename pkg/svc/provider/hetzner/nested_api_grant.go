@@ -114,25 +114,40 @@ func (p *Provider) GrantNestedAPIPort(
 	port int,
 ) (bool, error) {
 	if nestedCluster == "" {
-		return false, fmt.Errorf("%w: nested cluster name is required", ErrInvalidNestedAPIGrant)
+		return false, fmt.Errorf(
+			"%w: %w: nested cluster name is required",
+			ErrNestedAPIGrantNotAttempted,
+			ErrInvalidNestedAPIGrant,
+		)
 	}
 
 	if port < 1 || port > maxPort {
 		return false, fmt.Errorf(
-			"%w: port %d is outside 1-%d", ErrInvalidNestedAPIGrant, port, maxPort,
+			"%w: %w: port %d is outside 1-%d",
+			ErrNestedAPIGrantNotAttempted, ErrInvalidNestedAPIGrant, port, maxPort,
 		)
 	}
 
 	_, err := p.ownedHostFirewall(ctx, hostCluster)
 	if err != nil {
-		return false, err
+		return false, fmt.Errorf("%w: %w", ErrNestedAPIGrantNotAttempted, err)
 	}
 
-	return withFirewallRulesLock(ctx, p, hostCluster+FirewallSuffix,
-		func(lock *firewallRulesLock) (bool, error) {
+	result, err := withFirewallRulesLock(ctx, p, hostCluster+FirewallSuffix,
+		func(lock *firewallRulesLock) (nestedGrantMutation, error) {
 			return p.grantLockedNestedAPIPort(ctx, lock, hostCluster, nestedCluster, port)
 		},
 	)
+	if err != nil && !result.mayHaveWritten {
+		err = fmt.Errorf("%w: %w", ErrNestedAPIGrantNotAttempted, err)
+	}
+
+	return result.created, err
+}
+
+type nestedGrantMutation struct {
+	created        bool
+	mayHaveWritten bool
 }
 
 func (p *Provider) grantLockedNestedAPIPort(
@@ -140,15 +155,15 @@ func (p *Provider) grantLockedNestedAPIPort(
 	lock *firewallRulesLock,
 	hostCluster, nestedCluster string,
 	port int,
-) (bool, error) {
+) (nestedGrantMutation, error) {
 	firewall, err := p.ownedHostFirewall(ctx, hostCluster)
 	if err != nil {
-		return false, err
+		return nestedGrantMutation{}, err
 	}
 
 	sources, ok := kubernetesAPISourceIPs(firewall.Rules)
 	if !ok {
-		return false, fmt.Errorf("%w: %s", ErrNoKubernetesAPIRule, firewall.Name)
+		return nestedGrantMutation{}, fmt.Errorf("%w: %s", ErrNoKubernetesAPIRule, firewall.Name)
 	}
 
 	rules := withoutNestedAPIGrant(firewall.Rules, nestedCluster)
@@ -161,7 +176,8 @@ func (p *Provider) grantLockedNestedAPIPort(
 		Description: new(nestedAPIRuleDescription(nestedCluster)),
 	})
 
-	return created, p.setRulesIfChanged(ctx, lock, firewall, rules)
+	return nestedGrantMutation{created: created, mayHaveWritten: true},
+		p.setRulesIfChanged(ctx, lock, firewall, rules)
 }
 
 // RevokeNestedAPIPort removes the API grant of nestedCluster from the KSail-owned firewall

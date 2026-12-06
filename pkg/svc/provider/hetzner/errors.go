@@ -41,6 +41,8 @@ var (
 	// ErrInvalidNestedAPIGrant indicates a nested API grant request without a nested cluster
 	// name or with a port outside the valid range.
 	ErrInvalidNestedAPIGrant = errors.New("invalid nested API grant")
+	// ErrNestedAPIGrantNotAttempted identifies a failure before any rule write.
+	ErrNestedAPIGrantNotAttempted = errors.New("nested API firewall write was not attempted")
 	// ErrServerTypeUnavailable indicates that the server type is not available in any configured location.
 	ErrServerTypeUnavailable = errors.New("server type unavailable in all configured locations")
 	// ErrNoLocationsConfigured indicates that no valid locations were provided for server creation.

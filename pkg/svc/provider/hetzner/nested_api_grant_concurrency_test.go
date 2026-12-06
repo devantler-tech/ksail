@@ -151,6 +151,34 @@ func TestGrantNestedAPIPortKeepsReservationWhenProviderReportsLocked(t *testing.
 	assert.Equal(t, 1, srv.locks.Active())
 }
 
+func TestGrantNestedAPIPortRecoversReservationAfterCreateResponseFails(t *testing.T) {
+	t.Parallel()
+
+	srv := newStatefulFirewallServer(t, 0, "success")
+	handler := srv.Config.Handler
+	server := httptest.NewServer(
+		http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+			if request.Method == http.MethodPost && request.URL.Path == "/firewalls" {
+				handler.ServeHTTP(httptest.NewRecorder(), request)
+				writeHcloudError(writer, http.StatusInternalServerError, "server_error")
+
+				return
+			}
+
+			handler.ServeHTTP(writer, request)
+		}),
+	)
+	t.Cleanup(server.Close)
+
+	prov := hetzner.NewProvider(newTestHcloudClient(t, server.URL))
+
+	_, err := prov.GrantNestedAPIPort(t.Context(), "test-cluster", "nested-a", 30000)
+
+	require.NoError(t, err)
+	assert.Contains(t, srv.grantedNestedClusters(), nestedGrantPrefix+"nested-a")
+	assert.Zero(t, srv.locks.Active(), "the recovered reservation is released")
+}
+
 func TestHostSyncAndNestedGrantChangesShareFirewallReservation(t *testing.T) {
 	t.Parallel()
 

@@ -228,12 +228,16 @@ func TestKubernetesCleanup_PartialDeletionRequiresExplicitLocalRecovery(t *testi
 	t.Parallel()
 
 	var (
-		requests, deletes atomic.Int32
-		failLaterRead     atomic.Bool
+		requests, deletes                    atomic.Int32
+		failLaterRead, laterNamespacePresent atomic.Bool
 	)
 
 	failLaterRead.Store(true)
-	host := partialNestedDeletionHost(t, &requests, &deletes, &failLaterRead)
+	laterNamespacePresent.Store(true)
+
+	host := partialNestedDeletionHost(
+		t, &requests, &deletes, &failLaterRead, &laterNamespacePresent,
+	)
 	path := filepath.Join(t.TempDir(), "config")
 	config := forgetFixture(host.URL, filepath.Join(t.TempDir(), "exec-plugin-ran"), false)
 	require.NoError(t, clientcmd.WriteToFile(*config, path))
@@ -259,17 +263,16 @@ func TestKubernetesCleanup_PartialDeletionRequiresExplicitLocalRecovery(t *testi
 	assert.Contains(t, afterFailure.Contexts, "kind-nested")
 
 	failLaterRead.Store(false)
+	require.NoError(t, cluster.ExportUnmanagedClusterGuard(t.Context(), resolved))
+
+	// Simulate separate cleanup of the remaining owned namespace before local recovery.
+	laterNamespacePresent.Store(false)
 
 	err = cluster.ExportUnmanagedClusterGuard(t.Context(), resolved)
 	require.ErrorIs(t, err, cluster.ErrUnmanagedCluster)
 	require.ErrorContains(t, err, "cluster forget")
-	assert.NotContains(
-		t,
-		err.Error(),
-		"--experimental",
-		"the recovery hint names the stable command",
-	)
-	assert.EqualValues(t, 1, deletes.Load(), "retry must not delete the unowned namespace")
+	assert.NotContains(t, err.Error(), "--experimental")
+	assert.EqualValues(t, 1, deletes.Load(), "the guard must not delete any namespace")
 	beforeRecovery := requests.Load()
 	_, err = executeForget(t, "--kubeconfig", path, "--context", "kind-nested")
 	require.NoError(t, err)
@@ -284,7 +287,7 @@ func TestKubernetesCleanup_PartialDeletionRequiresExplicitLocalRecovery(t *testi
 func partialNestedDeletionHost(
 	t *testing.T,
 	requests, deletes *atomic.Int32,
-	failLaterRead *atomic.Bool,
+	failLaterRead, laterNamespacePresent *atomic.Bool,
 ) *httptest.Server {
 	t.Helper()
 
@@ -310,7 +313,8 @@ func partialNestedDeletionHost(
 			}
 
 			writePartialCleanupNamespace(
-				t, writer, request.URL.Path, namespaceDeleted.Load(), failLaterRead.Load(),
+				t, writer, request.URL.Path, namespaceDeleted.Load(),
+				laterNamespacePresent.Load(), failLaterRead.Load(),
 			)
 		}),
 	)
@@ -323,7 +327,7 @@ func writePartialCleanupNamespace(
 	t *testing.T,
 	writer http.ResponseWriter,
 	path string,
-	firstDeleted, failLaterRead bool,
+	firstDeleted, laterNamespacePresent, failLaterRead bool,
 ) {
 	t.Helper()
 
@@ -335,8 +339,8 @@ func writePartialCleanupNamespace(
 			return
 		}
 	case "/api/v1/namespaces/k3k-nested":
-		if failLaterRead {
-			if firstDeleted {
+		if laterNamespacePresent {
+			if firstDeleted && failLaterRead {
 				writePartialDeletionDenied(t, writer)
 			} else {
 				writeOwnedCleanupNamespace(t, writer, "k3k-nested")

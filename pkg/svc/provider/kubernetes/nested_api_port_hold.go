@@ -20,11 +20,11 @@ func hasNestedAPIPortHold(service *corev1.Service) bool {
 	return service != nil && slices.Contains(service.Finalizers, nestedAPIPortFinalizer)
 }
 
-// Every KSail grant requires a persisted reservation before the firewall can
-// admit the port. A namespace-only caller can read that reservation directly.
+// A present managed Service proves whether its port is held. An absent Service
+// does not prove that the host firewall contains no orphaned grant.
 func serviceShowsNoNestedAPIPortHold(service *corev1.Service) bool {
-	return !hasNestedAPIPortHold(service) &&
-		(service == nil || service.Labels[LabelManagedBy] == LabelManagedByValue)
+	return service != nil && service.Labels[LabelManagedBy] == LabelManagedByValue &&
+		!hasNestedAPIPortHold(service)
 }
 
 func serviceAPINodePort(service *corev1.Service) int32 {

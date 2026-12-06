@@ -87,7 +87,7 @@ func (p *Provider) reserveFirewallRules(
 	}
 
 	if !hcloud.IsError(err, hcloud.ErrorCodeUniquenessError) {
-		return nil, fmt.Errorf("reserve firewall rules lock %s: %w", opts.Name, err)
+		return p.recoverFirewallRulesReservation(ctx, opts.Name, owner, err)
 	}
 
 	existing, _, err := p.client.Firewall.GetByName(ctx, opts.Name)
@@ -109,6 +109,33 @@ func (p *Provider) reserveFirewallRules(
 	}
 
 	return nil, errFirewallLockBusy
+}
+
+// A provider can create the reservation before the response is lost. Read it
+// back by name and adopt it only when it carries this attempt's owner label.
+func (p *Provider) recoverFirewallRulesReservation(
+	ctx context.Context,
+	name, owner string,
+	createErr error,
+) (*hcloud.Firewall, error) {
+	checkCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), firewallLockWait)
+	defer cancel()
+
+	resource, _, err := p.client.Firewall.GetByName(checkCtx, name)
+	if err != nil || !ownsFirewallRulesLock(resource, name, owner) {
+		return nil, fmt.Errorf("reserve firewall rules lock %s: %w", name, createErr)
+	}
+
+	if ctx.Err() != nil {
+		lock := &firewallRulesLock{provider: p, firewall: resource, owner: owner}
+
+		return nil, errors.Join(
+			fmt.Errorf("reserve firewall rules lock %s: %w", name, createErr),
+			lock.release(ctx),
+		)
+	}
+
+	return resource, nil
 }
 
 func withFirewallRulesLock[T any](

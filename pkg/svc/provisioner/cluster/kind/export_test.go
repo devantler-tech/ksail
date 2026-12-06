@@ -32,8 +32,9 @@ func (k *KubernetesProvisioner) PublishConnectorKubeconfigForTest(
 // FinalizeKubeconfigForTest exposes the create-time exposure verification and publication path.
 func (k *KubernetesProvisioner) FinalizeKubeconfigForTest(
 	ctx context.Context, target, serverURL string,
+	onUnready func(context.Context, error) error,
 ) error {
-	return k.finalizeKubeconfig(ctx, target, serverURL)
+	return k.finalizeKubeconfig(ctx, target, serverURL, onUnready)
 }
 
 // KubeConfigForTest returns the kubeConfig field for testing purposes.

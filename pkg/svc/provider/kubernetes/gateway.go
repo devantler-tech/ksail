@@ -85,6 +85,9 @@ type APIExposureSpec struct {
 	// namespace before any tier runs, so a grant re-created during this resolution is never
 	// removed as a new one.
 	priorGrant bool
+	// freshUnmanagedExposure leaves the firewall alone when this new Service
+	// has no previous port and the supplied credential cannot see the host.
+	freshUnmanagedExposure bool
 }
 
 // ExposureResult is the resolved, stable endpoint for a nested cluster's API server.
@@ -169,12 +172,10 @@ func (p *Provider) ResolveExposure(
 func (p *Provider) resolveExposure(
 	ctx context.Context, dynamicClient dynamic.Interface, spec APIExposureSpec,
 ) (*ExposureResult, error) {
-	prior, err := p.priorNestedAPIGrant(ctx, spec.Namespace)
+	err := p.readPriorExposureGrant(ctx, &spec)
 	if err != nil {
 		return nil, err
 	}
-
-	spec.priorGrant = prior
 
 	if spec.GatewayClassName != "" {
 		if dynamicClient == nil {
@@ -216,13 +217,7 @@ func (p *Provider) exposeViaGateway(
 	dynamicClient dynamic.Interface,
 	spec APIExposureSpec,
 ) (*ExposureResult, error) {
-	// A ClusterIP Service releases its NodePort, so the grant on that port goes first.
-	err := p.RevokeNestedAPIGrant(ctx, spec.Namespace)
-	if err != nil {
-		return nil, err
-	}
-
-	_, err = p.ensureService(ctx, spec, corev1.ServiceTypeClusterIP)
+	keepNodePort, err := p.prepareGatewayService(ctx, spec)
 	if err != nil {
 		return nil, err
 	}
@@ -242,7 +237,45 @@ func (p *Provider) exposeViaGateway(
 		return nil, err
 	}
 
+	if keepNodePort {
+		err = p.ensureGatewayService(ctx, spec)
+		if err != nil {
+			return nil, err
+		}
+	}
+
 	return &ExposureResult{Address: addr, Port: port, Kind: ExposureGateway}, nil
+}
+
+func (p *Provider) prepareGatewayService(ctx context.Context, spec APIExposureSpec) (bool, error) {
+	service, err := p.nestedAPIService(ctx, spec.Namespace)
+	if err != nil && !errors.IsNotFound(err) {
+		return false, err
+	}
+
+	if hasNestedAPIPortHold(service) || spec.priorGrant {
+		if p.hetznerClient == nil {
+			return false, p.checkNestedAPIPortWithoutCredential(ctx, spec.Namespace, service)
+		}
+
+		// TCPRoute can use the existing Service while the Gateway is coming up.
+		// A failed Gateway must leave its port allocated for existing clients.
+		return true, nil
+	}
+
+	return false, p.ensureGatewayService(ctx, spec)
+}
+
+func (p *Provider) ensureGatewayService(ctx context.Context, spec APIExposureSpec) error {
+	// ClusterIP releases the NodePort. Verify its grant is gone first.
+	err := p.retirePortForExposure(ctx, spec)
+	if err != nil {
+		return err
+	}
+
+	_, err = p.ensureService(ctx, spec, corev1.ServiceTypeClusterIP)
+
+	return err
 }
 
 // exposeViaLoadBalancer ensures a LoadBalancer Service and waits for an external address.
@@ -262,12 +295,29 @@ func (p *Provider) exposeViaLoadBalancer(
 
 	// A LoadBalancer Service keeps its NodePort, so an earlier NodePort grant is removed only
 	// once clients reach the load balancer instead.
-	err = p.RevokeNestedAPIGrant(ctx, spec.Namespace)
+	err = p.retirePortForExposure(ctx, spec)
 	if err != nil {
 		return nil, err
 	}
 
 	return &ExposureResult{Address: addr, Port: spec.APIPort, Kind: ExposureLoadBalancer}, nil
+}
+
+func (p *Provider) retirePortForExposure(ctx context.Context, spec APIExposureSpec) error {
+	if !spec.freshUnmanagedExposure {
+		return p.RevokeNestedAPIGrant(ctx, spec.Namespace)
+	}
+
+	service, err := p.nestedAPIService(ctx, spec.Namespace)
+	if errors.IsNotFound(err) || serviceShowsNoNestedAPIPortHold(service) {
+		return nil
+	}
+
+	if err != nil {
+		return err
+	}
+
+	return errUnverifiedNestedAPIPort
 }
 
 // exposeViaNodePort ensures a NodePort Service and resolves a reachable node address.
@@ -296,9 +346,11 @@ func (p *Provider) exposeViaNodePort(
 		Kind:    ExposureNodePort,
 	}
 
-	err = p.grantNestedAPI(ctx, spec.priorGrant, svc, result)
-	if err != nil {
-		return nil, err
+	if !spec.freshUnmanagedExposure {
+		err = p.grantNestedAPI(ctx, spec.priorGrant, svc, result)
+		if err != nil {
+			return nil, err
+		}
 	}
 
 	warnNodePortReachability(result)
