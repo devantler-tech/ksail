@@ -35,7 +35,10 @@ func TestKubernetesCleanupTargetsOwnedNamespaceBeforeRecoveringOrphans(t *testin
 
 	require.NoError(t, provisioner.Delete(t.Context(), "demo"))
 
-	var namespaces, nodeReads int
+	var (
+		namespaces   int
+		grantTargets []string
+	)
 
 	for _, action := range client.Actions() {
 		if action.Matches("delete", "namespaces") {
@@ -46,13 +49,18 @@ func TestKubernetesCleanupTargetsOwnedNamespaceBeforeRecoveringOrphans(t *testin
 			assert.Equal(t, "vcluster-demo", deleteAction.GetName())
 		}
 
-		if action.Matches("list", "nodes") {
-			nodeReads++
+		if action.Matches("get", "services") {
+			grantTargets = append(grantTargets, action.GetNamespace())
 		}
 	}
 
 	assert.Equal(t, 1, namespaces)
-	assert.Equal(t, 1, nodeReads, "only the owned namespace needs a host node check")
+	assert.Equal(
+		t,
+		[]string{"vcluster-demo"},
+		grantTargets,
+		"only the owned namespace needs a grant check",
+	)
 }
 
 func TestKubernetesCleanupKeepsLifecycleGuardForOrphanRecovery(t *testing.T) {
