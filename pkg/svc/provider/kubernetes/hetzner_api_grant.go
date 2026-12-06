@@ -80,11 +80,18 @@ func (p *Provider) priorNestedAPIGrant(ctx context.Context, namespace string) (b
 // A credential from another project must never authorize a firewall change.
 // A fresh exposure can still use the host's ordinary Kubernetes networking.
 func (p *Provider) readPriorExposureGrant(ctx context.Context, spec *APIExposureSpec) error {
+	scope := p.currentNestedAPIScope(ctx, spec.Namespace)
+	if scope != nil && scope.hostReadUncertain {
+		spec.skipHetznerFirewall = true
+
+		return nil
+	}
+
 	prior, err := p.priorNestedAPIGrant(ctx, spec.Namespace)
 	if errors.Is(err, errHetznerHostOutsideProject) {
 		_, readErr := p.nestedAPIService(ctx, spec.Namespace)
 		if apierrors.IsNotFound(readErr) {
-			spec.freshUnmanagedExposure = true
+			spec.skipHetznerFirewall = true
 
 			return nil
 		}

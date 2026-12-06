@@ -34,10 +34,11 @@ const nestedAPILeaseCompleted = "ksail.io/nested-api-completed"
 type nestedAPIScopeKey struct{}
 
 type nestedAPIScope struct {
-	provider  *Provider
-	namespace string
-	leased    bool
-	active    atomic.Bool
+	provider          *Provider
+	namespace         string
+	leased            bool
+	hostReadUncertain bool
+	active            atomic.Bool
 }
 
 // WithNestedAPILifecycle owns nested API changes for a namespace until operation
@@ -52,11 +53,15 @@ func (p *Provider) WithNestedAPILifecycle(
 	}
 
 	managed, err := p.hasHetznerHost(ctx)
-	if err != nil {
+
+	hostReadUncertain := transientNestedAPIRequestError(err)
+	if err != nil && !hostReadUncertain {
 		return err
 	}
 
-	scope := &nestedAPIScope{provider: p, namespace: namespace, leased: managed}
+	scope := &nestedAPIScope{
+		provider: p, namespace: namespace, leased: managed, hostReadUncertain: hostReadUncertain,
+	}
 	completed := false
 
 	if managed {
@@ -263,8 +268,7 @@ func (p *Provider) currentNestedAPIScope(ctx context.Context, namespace string) 
 
 func (p *Provider) hasHetznerHost(ctx context.Context) (bool, error) {
 	nodes, err := p.hostNodes(ctx)
-	if apierrors.IsForbidden(err) ||
-		(p.hetznerClient == nil && transientNestedAPIRequestError(err)) {
+	if apierrors.IsForbidden(err) {
 		// Namespace-only access can still resolve an endpoint. Firewall reads,
 		// writes and port release separately require host ownership information.
 		return false, nil

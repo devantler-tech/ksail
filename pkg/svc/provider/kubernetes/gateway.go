@@ -85,9 +85,9 @@ type APIExposureSpec struct {
 	// namespace before any tier runs, so a grant re-created during this resolution is never
 	// removed as a new one.
 	priorGrant bool
-	// freshUnmanagedExposure leaves the firewall alone when this new Service
-	// has no previous port and the supplied credential cannot see the host.
-	freshUnmanagedExposure bool
+	// skipHetznerFirewall permits ordinary networking when the host cannot
+	// be verified. An existing port hold still prevents releasing that port.
+	skipHetznerFirewall bool
 }
 
 // ExposureResult is the resolved, stable endpoint for a nested cluster's API server.
@@ -258,6 +258,10 @@ func (p *Provider) prepareGatewayService(ctx context.Context, spec APIExposureSp
 			return false, p.checkNestedAPIPortWithoutCredential(ctx, spec.Namespace, service)
 		}
 
+		if spec.skipHetznerFirewall {
+			return false, errUnverifiedNestedAPIPort
+		}
+
 		// TCPRoute can use the existing Service while the Gateway is coming up.
 		// A failed Gateway must leave its port allocated for existing clients.
 		return true, nil
@@ -304,7 +308,7 @@ func (p *Provider) exposeViaLoadBalancer(
 }
 
 func (p *Provider) retirePortForExposure(ctx context.Context, spec APIExposureSpec) error {
-	if !spec.freshUnmanagedExposure {
+	if !spec.skipHetznerFirewall {
 		return p.RevokeNestedAPIGrant(ctx, spec.Namespace)
 	}
 
@@ -346,7 +350,7 @@ func (p *Provider) exposeViaNodePort(
 		Kind:    ExposureNodePort,
 	}
 
-	if !spec.freshUnmanagedExposure {
+	if !spec.skipHetznerFirewall {
 		err = p.grantNestedAPI(ctx, spec.priorGrant, svc, result)
 		if err != nil {
 			return nil, err

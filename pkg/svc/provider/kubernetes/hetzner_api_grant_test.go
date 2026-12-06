@@ -175,20 +175,30 @@ func TestNestedAPILifecycleRecoversCompletedLeaseAfterDeletePermissionReturns(t 
 func TestNestedAPINodePortUsesConfiguredHostWhenNodeListTimesOut(t *testing.T) {
 	t.Parallel()
 
-	cloud := newAPIGrantCloud(t)
-	provider, client := newAPIGrantProviderWithClient(t, cloud, "aws:///zone/i-123")
-	provider.WithHetznerAPIFirewall(nil)
-	client.PrependReactor("list", "nodes", func(k8stesting.Action) (bool, runtime.Object, error) {
-		return true, nil, apierrors.NewTimeoutError("fixture interrupted list", 0)
-	})
+	for _, withCredential := range []bool{false, true} {
+		cloud := newAPIGrantCloud(t)
 
-	spec := apiGrantSpec()
-	spec.HostAddress = "https://192.0.2.29:6443"
-	exposure, err := provider.ResolveExposure(t.Context(), nil, spec)
-	require.NoError(t, err)
-	assert.Equal(t, kubeprovider.ExposureNodePort, exposure.Kind)
-	assert.Equal(t, "192.0.2.29", exposure.Address)
-	assert.Len(t, cloud.rules, 2)
+		provider, client := newAPIGrantProviderWithClient(t, cloud, "aws:///zone/i-123")
+		if !withCredential {
+			provider.WithHetznerAPIFirewall(nil)
+		}
+
+		client.PrependReactor(
+			"list",
+			"nodes",
+			func(k8stesting.Action) (bool, runtime.Object, error) {
+				return true, nil, apierrors.NewTimeoutError("fixture interrupted list", 0)
+			},
+		)
+
+		spec := apiGrantSpec()
+		spec.HostAddress = "https://192.0.2.29:6443"
+		exposure, err := provider.ResolveExposure(t.Context(), nil, spec)
+		require.NoError(t, err, "with Hetzner credential: %t", withCredential)
+		assert.Equal(t, kubeprovider.ExposureNodePort, exposure.Kind)
+		assert.Equal(t, "192.0.2.29", exposure.Address)
+		assert.Zero(t, cloud.writes)
+	}
 }
 
 func TestHetznerNodePortClearsFreshHoldAfterRejectedReservation(t *testing.T) {
