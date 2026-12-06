@@ -63,7 +63,16 @@ func TestRebindEKSOwnershipRecoversWithoutProjectOrCreationState(t *testing.T) {
 	require.ErrorIs(t, err, state.ErrStateNotFound)
 	ownership, err := state.LoadEKSOwnershipState(name, "ap-southeast-2")
 	require.NoError(t, err)
+	assert.Equal(t, "ap-southeast-2", ownership.Region)
 	assert.Equal(t, "AWS_ACCESS_KEY_ID", ownership.AWSOptions.AccessKeyIDEnvVar)
+
+	home, err := os.UserHomeDir()
+	require.NoError(t, err)
+
+	recordPath := filepath.Join(
+		home, ".ksail", "clusters", name, "eks-ownership-ap-southeast-2.json",
+	)
+	require.FileExists(t, recordPath)
 
 	configureStandaloneEKSNodegroupAction(t, "stop")
 	runStandaloneEKSCommand(t, cluster.NewStopCmd, "--name", name, "--provider", "AWS")
