@@ -742,30 +742,27 @@ func (v *kustomizationValidator) composer(ctx context.Context) composeFunc {
 // folders that include it, whose outputs already carry it as composed, so its
 // own raw output is left out: a base policy a composed overlay strengthens must
 // not stand in for the composed one.
-func (v *kustomizationValidator) admittedOutputs(
-	ctx context.Context,
-	plan fluxBindingPlan,
-) [][]byte {
-	dirs := slices.Sorted(maps.Keys(v.built))
-	dirs = append(dirs, plan.generatedTargets()...)
-
+func (v *kustomizationValidator) admittedOutputs(ctx context.Context) [][]byte {
+	dirs := v.checkTargets()
 	outputs := make([][]byte, 0, len(dirs))
 
 	for _, dir := range dirs {
-		if !plan.admits(dir) {
+		if !v.plan.admits(dir) {
 			continue
 		}
 
-		data := v.built[dir].data
-
-		if binding, bound := plan.bindings[dir]; bound && binding.composed() {
+		if binding, bound := v.plan.bindings[dir]; bound && binding.composed() {
 			composed, _, err := binding.render(dir, v.composer(ctx))
 			if err == nil {
-				data = composed
+				outputs = append(outputs, composed)
+
+				continue
 			}
 		}
 
-		outputs = append(outputs, data)
+		if manifests, built := v.built[dir]; built {
+			outputs = append(outputs, manifests.data)
+		}
 	}
 
 	return outputs

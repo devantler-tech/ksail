@@ -1122,11 +1122,14 @@ type kustomizationValidator struct {
 	kustomizations   []string                       // every kustomization folder in the tree
 	sourceRoots      fluxSourceRoots                // where Flux Kustomization paths resolve
 
-	// mu guards built and passed, which the concurrent passes fill.
+	// mu guards built, buildFailures and passed, which the concurrent passes fill.
 	mu sync.Mutex
 	// built holds every kustomization's rendered output. A folder that then fails its
 	// checks keeps its entry, so its Namespaces still reach sharedNamespaces.
 	built map[string]builtManifests
+	// buildFailures holds standalone rendering errors until Flux binding decides
+	// which folders require a successful standalone build.
+	buildFailures map[string]error
 	// passed holds every folder whose checks passed; only those reach the Kyverno pass.
 	passed map[string]struct{}
 	// plan is how Flux applies the tree, decided once every folder is built.
