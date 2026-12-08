@@ -39,12 +39,11 @@ jq -e '
   .jobs.todos.steps[3].uses == "$/actions/create-issues-from-todos" and
   .jobs.todos.steps[3].with == {
     "ignore":"${{ inputs.ignore }}",
-    "project":"${{ inputs.project }}",
-    "optional-project-auth":"${{ inputs.optional-project-auth }}"
+    "project":"${{ inputs.project }}"
   } and
   (.jobs.todos.steps[3] | has("if") | not) and
   .on.workflow_call.inputs.ignore.default == "" and
-  .on.workflow_call.inputs["optional-project-auth"].default == true and
+  (.on.workflow_call.inputs | has("optional-project-auth") | not) and
   (.on.workflow_call.inputs.project.default | type=="string" and length>0) and
   (.on.workflow_call.inputs | has("exclude-vendored") | not)
 ' "$work/shared.json" >/dev/null || fail 'Shared production delegation no longer matches reviewed forwarding'
