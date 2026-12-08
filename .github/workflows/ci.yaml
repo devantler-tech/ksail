@@ -2958,7 +2958,7 @@ jobs:
     name: Retired repository links
     permissions:
       contents: read
-    uses: devantler-tech/.github/.github/workflows/validate-retired-repo-links.yaml@f96d20e84e09561dca58d91bcaffdce0d813d009 # v26.6.0
+    uses: devantler-tech/.github/.github/workflows/validate-retired-repo-links.yaml@8c19afb14188c91fcf089b4ed04c2b033d7a66f8 # v26.9.0
 
   require-checks-in-pr:
     name: ${{ github.event_name == 'workflow_dispatch' && inputs.run_local_recovery_trial && 'Local Recovery Trial - Checks' || 'CI - Required Checks' }}
