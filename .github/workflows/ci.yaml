@@ -2958,7 +2958,7 @@ jobs:
     name: Retired repository links
     permissions:
       contents: read
-    uses: devantler-tech/.github/.github/workflows/validate-retired-repo-links.yaml@cd8e7102307d071ca4c42852aecb21148b575e9f # v26.10.1
+    uses: devantler-tech/.github/.github/workflows/validate-retired-repo-links.yaml@c397bbc3bee9ec3fc5c87570ec957664f2a39df9 # v26.10.3
 
   require-checks-in-pr:
     name: ${{ github.event_name == 'workflow_dispatch' && inputs.run_local_recovery_trial && 'Local Recovery Trial - Checks' || 'CI - Required Checks' }}
@@ -3010,7 +3010,7 @@ jobs:
       ]
     if: ${{ always() }}
     steps:
-      - uses: devantler-tech/.github/actions/aggregate-job-checks@cd8e7102307d071ca4c42852aecb21148b575e9f # v26.10.1
+      - uses: devantler-tech/.github/actions/aggregate-job-checks@c397bbc3bee9ec3fc5c87570ec957664f2a39df9 # v26.10.3
         with:
           check-workflow-startup: ${{ contains(fromJSON('["pull_request","push","merge_group"]'), github.event_name) }}
           job-results: >-
