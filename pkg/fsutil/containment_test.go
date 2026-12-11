@@ -133,3 +133,67 @@ func TestIsPathWithinDirectory_symlinkEscape(t *testing.T) {
 		t.Error("expected symlink escaping root to be denied, but was allowed")
 	}
 }
+
+func TestIsPathWithinDirectoryMissingSymlinkTargets(t *testing.T) {
+	t.Parallel()
+
+	root := t.TempDir()
+	target := filepath.Join(root, "future-file")
+	link := filepath.Join(root, "linked-file")
+	chain := filepath.Join(root, "linked-twice")
+	unverifiable := filepath.Join(root, "linked-to-missing-directory")
+
+	for _, symlink := range []struct{ name, target string }{
+		{link, target},
+		{chain, filepath.Base(link)},
+		{unverifiable, filepath.Join(root, "future-directory", "future-file")},
+	} {
+		err := os.Symlink(symlink.target, symlink.name)
+		skipWindowsSymlinkPrivilegeError(t, err)
+
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	for _, path := range []string{target, link, chain} {
+		if !fsutil.IsPathWithinDirectory(path, root) {
+			t.Error("expected a missing destination with a verified parent to be allowed")
+		}
+	}
+
+	if fsutil.IsPathWithinDirectory(unverifiable, root) {
+		t.Error("expected a symlink with an unverifiable destination parent to be denied")
+	}
+}
+
+func TestIsPathWithinDirectoryDeniesMissingSymlinkTargetsOutsideRoot(t *testing.T) {
+	t.Parallel()
+
+	base := t.TempDir()
+	root := filepath.Join(base, "root")
+	outsideDir := filepath.Join(base, "outside")
+
+	for _, dir := range []string{root, outsideDir} {
+		err := os.MkdirAll(dir, 0o750)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	for _, symlink := range []struct{ name, target string }{
+		{filepath.Join(root, "absolute-link"), filepath.Join(outsideDir, "future-file")},
+		{filepath.Join(root, "relative-link"), filepath.Join("..", "outside", "future-file")},
+	} {
+		err := os.Symlink(symlink.target, symlink.name)
+		skipWindowsSymlinkPrivilegeError(t, err)
+
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		if fsutil.IsPathWithinDirectory(symlink.name, root) {
+			t.Errorf("expected %s to be denied: its destination is outside the root", symlink.name)
+		}
+	}
+}

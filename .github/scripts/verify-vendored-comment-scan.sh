@@ -14,8 +14,7 @@ fail() {
 yq -o=json '.' "$root/.github/workflows/todos.yaml" >"$work/caller.json"
 jq -e '
   (.jobs | keys) == ["todos"] and
-  (.jobs.todos | keys) == ["uses", "with"] and
-  .jobs.todos.with == {"optional-project-auth":true} and
+  (.jobs.todos | keys) == ["uses"] and
   .permissions == {"contents":"read", "issues":"write", "id-token":"write"}
 ' "$work/caller.json" >/dev/null || fail 'Consumer declaration changed outside the reviewed adoption'
 reference="$(jq -er '.jobs.todos.uses' "$work/caller.json")"
@@ -45,6 +44,7 @@ jq -e '
   } and
   (.jobs.todos.steps[3] | has("if") | not) and
   .on.workflow_call.inputs.ignore.default == "" and
+  .on.workflow_call.inputs["optional-project-auth"].default == true and
   (.on.workflow_call.inputs.project.default | type=="string" and length>0) and
   (.on.workflow_call.inputs | has("exclude-vendored") | not)
 ' "$work/shared.json" >/dev/null || fail 'Shared production delegation no longer matches reviewed forwarding'
