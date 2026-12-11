@@ -82,6 +82,14 @@ func (p *K3kProvisioner) BuildClusterCRForTest(
 	return p.buildClusterCR(clusterName, namespace, certSAN)
 }
 
+// CreateAndWaitForClusterForTest exposes the k3k resource's creation boundary.
+func (p *K3kProvisioner) CreateAndWaitForClusterForTest(
+	ctx context.Context,
+	name, namespace, address string,
+) (bool, error) {
+	return p.createAndWaitForCluster(ctx, name, namespace, address)
+}
+
 // EnsureNamespaceForTest exposes ensureNamespace for unit testing. name is the lifecycle argument
 // Create/Delete pass, so a test can exercise the case where the operator's provisioned name
 // differs from the factory's configured fallback.

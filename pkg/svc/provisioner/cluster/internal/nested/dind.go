@@ -34,11 +34,9 @@ type DinDLifecycle struct {
 	LogWriter io.Writer
 }
 
-// Delete tears down a DinD-hosted nested cluster: it best-effort deletes the
-// child cluster inside DinD through the inner provisioner (run with DOCKER_HOST
-// pointed at the DinD Docker API via an exec tunnel), then removes the API
-// exposure, DinD pod, and namespace, and finally cleans up the host kubeconfig
-// entries for contextName.
+// Delete withdraws API exposure, then best-effort deletes the child cluster
+// inside DinD through an exec tunnel. It removes the DinD pod and namespace
+// before cleaning up the kubeconfig entries for contextName.
 //
 // target is the resolved cluster name (used for DinD/namespace teardown and the
 // kubeconfig context). innerDelete performs the in-DinD delete; its callers pass
@@ -50,36 +48,13 @@ func (l DinDLifecycle) Delete(
 	target, contextName string,
 	innerDelete func() error,
 ) error {
-	// Best-effort: delete the child cluster inside DinD via the inner SDK.
-	dockerPF, pfErr := l.Provider.StartExecTunnel(
-		ctx, l.RestConfig, target,
-		kubernetesprovider.DinDPodName, kubernetesprovider.DinDContainerName,
-		kubernetesprovider.DinDDockerPort,
+	err := l.Provider.WithNestedAPILifecycle(
+		ctx, kubernetesprovider.NamespaceName(target), func(ctx context.Context) error {
+			return l.deleteNestedCluster(ctx, target, contextName, innerDelete)
+		},
 	)
-	if pfErr == nil {
-		defer dockerPF.Close()
-
-		_ = kubernetesprovider.WithRemoteDockerHost(dockerPF, innerDelete)
-	}
-
-	// Clean up API exposure, DinD, and namespace.
-	err := l.Provider.TeardownDinD(ctx, l.DynamicClient, target)
 	if err != nil {
-		return fmt.Errorf("teardown DinD: %w", err)
-	}
-
-	if l.KubeconfigPath == "" {
-		return nil
-	}
-
-	writer := l.LogWriter
-	if writer == nil {
-		writer = io.Discard
-	}
-
-	err = k8s.CleanupKubeconfig(l.KubeconfigPath, contextName, contextName, contextName, writer)
-	if err != nil {
-		return fmt.Errorf("cleanup kubeconfig: %w", err)
+		return fmt.Errorf("teardown nested cluster: %w", err)
 	}
 
 	return nil
@@ -117,6 +92,47 @@ func (l DinDLifecycle) SetupDinD(
 	err := l.Provider.SetupDinD(ctx, target, distribution, persistence)
 	if err != nil {
 		return fmt.Errorf("setup DinD: %w", err)
+	}
+
+	return nil
+}
+
+func (l DinDLifecycle) deleteNestedCluster(
+	ctx context.Context, target, contextName string, innerDelete func() error,
+) error {
+	cleanup := func(ctx context.Context) {
+		// Best-effort: delete the child cluster inside DinD via the inner SDK.
+		dockerPF, pfErr := l.Provider.StartExecTunnel(
+			ctx, l.RestConfig, target,
+			kubernetesprovider.DinDPodName, kubernetesprovider.DinDContainerName,
+			kubernetesprovider.DinDDockerPort,
+		)
+		if pfErr != nil {
+			return
+		}
+
+		defer dockerPF.Close()
+
+		_ = kubernetesprovider.WithRemoteDockerHost(dockerPF, innerDelete)
+	}
+
+	err := l.Provider.TeardownDinDWithCleanup(ctx, l.DynamicClient, target, cleanup)
+	if err != nil {
+		return fmt.Errorf("teardown DinD: %w", err)
+	}
+
+	if l.KubeconfigPath == "" {
+		return nil
+	}
+
+	writer := l.LogWriter
+	if writer == nil {
+		writer = io.Discard
+	}
+
+	err = k8s.CleanupKubeconfig(l.KubeconfigPath, contextName, contextName, contextName, writer)
+	if err != nil {
+		return fmt.Errorf("cleanup kubeconfig: %w", err)
 	}
 
 	return nil

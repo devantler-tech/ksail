@@ -20,6 +20,7 @@ import (
 	"github.com/devantler-tech/ksail/v7/pkg/svc/credentials"
 	clusterdetector "github.com/devantler-tech/ksail/v7/pkg/svc/detector/cluster"
 	"github.com/devantler-tech/ksail/v7/pkg/svc/eksidentity"
+	kubernetesprovider "github.com/devantler-tech/ksail/v7/pkg/svc/provider/kubernetes"
 	clusterprovisioner "github.com/devantler-tech/ksail/v7/pkg/svc/provisioner/cluster"
 	"github.com/devantler-tech/ksail/v7/pkg/svc/provisioner/cluster/clustererr"
 	talosprovisioner "github.com/devantler-tech/ksail/v7/pkg/svc/provisioner/cluster/talos"
@@ -39,6 +40,9 @@ var (
 	// ErrAWSTargetConfigMismatch indicates that a resolved EKS target would inherit the region
 	// from a local EKS config describing a different cluster.
 	ErrAWSTargetConfigMismatch = errors.New("resolved EKS target does not match local config")
+	errOrphanGrantTarget       = errors.New(
+		"select an exact nested namespace and explicit Kubernetes host context",
+	)
 )
 
 const (
@@ -844,10 +848,14 @@ func KubernetesClusterIsManaged(
 		return false, err
 	}
 
+	var ownershipErr error
+
 	for _, prefix := range []string{namespaceKsailPrefix, namespaceK3kPrefix, namespaceVClusterPrefix} {
 		owned, _, err := provisioner.namespaceOwnership(ctx, prefix+clusterName)
 		if err != nil {
-			return false, err
+			ownershipErr = errors.Join(ownershipErr, err)
+
+			continue
 		}
 
 		if owned {
@@ -855,7 +863,47 @@ func KubernetesClusterIsManaged(
 		}
 	}
 
-	return false, nil
+	return false, ownershipErr
+}
+
+// RecoverKubernetesOrphanGrant uses the configured host and the exact namespace
+// of the named cluster; it leaves the cluster's local state and kubeconfig intact.
+func RecoverKubernetesOrphanGrant(
+	ctx context.Context,
+	clusterName, namespace string,
+	opts v1alpha1.OptionsKubernetes,
+) error {
+	if clusterName == "" || resolveKubernetesOption(opts.Context, opts.ContextEnvVar) == "" {
+		return errOrphanGrantTarget
+	}
+
+	switch namespace {
+	case namespaceKsailPrefix + clusterName, namespaceK3kPrefix + clusterName,
+		namespaceVClusterPrefix + clusterName:
+	default:
+		return fmt.Errorf("%s: %w", namespace, errOrphanGrantTarget)
+	}
+
+	provisioner, err := newKubernetesCleanupProvisioner(clusterName, opts, "")
+	if err != nil {
+		return err
+	}
+
+	provider, err := kubernetesprovider.NewProvider(
+		provisioner.clientset,
+		v1alpha1.OptionsKubernetes{},
+	)
+	if err != nil {
+		return fmt.Errorf("create orphan grant recovery provider: %w", err)
+	}
+
+	err = provider.WithHetznerAPIFirewallFromEnvironment().
+		RecoverOrphanedNestedAPIGrant(ctx, namespace)
+	if err != nil {
+		return fmt.Errorf("verify and revoke orphaned API grant: %w", err)
+	}
+
+	return nil
 }
 
 func (p *kubernetesCleanupProvisioner) Create(_ context.Context, _ string) error {
@@ -863,17 +911,28 @@ func (p *kubernetesCleanupProvisioner) Create(_ context.Context, _ string) error
 }
 
 func (p *kubernetesCleanupProvisioner) Delete(ctx context.Context, _ string) error {
-	// Try all known namespace prefixes used by nested cluster provisioners:
-	// - "ksail-" for DinD-based Kind-on-Kubernetes
-	// - "k3k-" for k3k-based K3s-on-Kubernetes
-	// - "vcluster-" for vCluster-on-Kubernetes (Helm driver)
-	for _, prefix := range []string{namespaceKsailPrefix, namespaceK3kPrefix, namespaceVClusterPrefix} {
-		namespaceName := prefix + p.clusterName
-		err := p.verifyAndDeleteNamespace(ctx, namespaceName)
-		//nolint:wsl
-		if err != nil {
-			return err
-		}
+	provider, err := kubernetesprovider.NewProvider(p.clientset, v1alpha1.OptionsKubernetes{})
+	if err != nil {
+		return fmt.Errorf("create nested cleanup provider: %w", err)
+	}
+
+	provider.WithHetznerAPIFirewallFromEnvironment()
+
+	targets, err := p.cleanupTargets(ctx)
+	if err != nil {
+		return err
+	}
+
+	var cleanupErr error
+	for _, namespaceName := range targets {
+		cleanupErr = errors.Join(
+			cleanupErr,
+			p.verifyAndDeleteNamespace(ctx, provider, namespaceName),
+		)
+	}
+
+	if cleanupErr != nil {
+		return cleanupErr
 	}
 
 	// Clean up nested cluster kubeconfig entries using the nested cluster's kubeconfig
@@ -967,26 +1026,56 @@ func (p *kubernetesCleanupProvisioner) namespaceOwnership(
 	}, nil
 }
 
-// verifyAndDeleteNamespace rechecks exact ownership before deleting. Missing or
-// unowned namespaces are left untouched; a failed ownership read stops cleanup.
+// cleanupTargets selects the live owned namespaces first. When all owned
+// namespaces are gone, missing names can still have grants from an earlier attempt.
+func (p *kubernetesCleanupProvisioner) cleanupTargets(ctx context.Context) ([]string, error) {
+	var owned, absent []string
+
+	var ownershipErr error
+
+	for _, prefix := range []string{namespaceKsailPrefix, namespaceK3kPrefix, namespaceVClusterPrefix} {
+		name := prefix + p.clusterName
+
+		isOwned, identity, err := p.namespaceOwnership(ctx, name)
+		if err != nil {
+			ownershipErr = errors.Join(ownershipErr, err)
+
+			continue
+		}
+
+		switch {
+		case isOwned:
+			owned = append(owned, name)
+		case identity == nil:
+			absent = append(absent, name)
+		}
+	}
+
+	if len(owned) > 0 {
+		return owned, nil
+	}
+
+	if ownershipErr != nil {
+		return nil, ownershipErr
+	}
+
+	return absent, nil
+}
+
+// verifyAndDeleteNamespace acquires the lifecycle scope and rechecks ownership
+// before revoking a grant or deleting a namespace.
 func (p *kubernetesCleanupProvisioner) verifyAndDeleteNamespace(
 	ctx context.Context,
+	provider *kubernetesprovider.Provider,
 	namespaceName string,
 ) error {
-	owned, identity, err := p.namespaceOwnership(ctx, namespaceName)
-	if err != nil {
-		return err
-	}
-
-	if !owned {
-		return nil
-	}
-
-	err = p.clientset.CoreV1().Namespaces().Delete(ctx, namespaceName, metav1.DeleteOptions{
-		Preconditions: identity,
+	// A namespace can change while the provider determines whether to acquire
+	// a lease. Recheck ownership inside the scope before revoking or deleting.
+	err := provider.WithNestedAPILifecycle(ctx, namespaceName, func(ctx context.Context) error {
+		return p.deleteOwnedNamespace(ctx, provider, namespaceName)
 	})
-	if err != nil && !apierrors.IsNotFound(err) {
-		return fmt.Errorf("delete namespace %s: %w", namespaceName, err)
+	if err != nil {
+		return fmt.Errorf("clean up nested namespace: %w", err)
 	}
 
 	return nil
@@ -1001,4 +1090,41 @@ func resolveKubernetesOption(value, envVar string) string {
 	}
 
 	return value
+}
+
+func (p *kubernetesCleanupProvisioner) deleteOwnedNamespace(
+	ctx context.Context,
+	provider *kubernetesprovider.Provider,
+	namespaceName string,
+) error {
+	owned, identity, err := p.namespaceOwnership(ctx, namespaceName)
+	if err != nil {
+		return err
+	}
+
+	gone := !owned && identity == nil
+	if owned || gone {
+		clusterName := ""
+		if owned {
+			clusterName = p.clusterName
+		}
+
+		err = provider.RevokeNestedAPIGrantForNamespaceDeletion(ctx, namespaceName, clusterName)
+		if err != nil {
+			return fmt.Errorf("revoke nested API before deleting %s: %w", namespaceName, err)
+		}
+	}
+
+	if !owned {
+		return nil
+	}
+
+	err = p.clientset.CoreV1().Namespaces().Delete(ctx, namespaceName, metav1.DeleteOptions{
+		Preconditions: identity,
+	})
+	if err != nil && !apierrors.IsNotFound(err) {
+		return fmt.Errorf("delete namespace %s: %w", namespaceName, err)
+	}
+
+	return nil
 }

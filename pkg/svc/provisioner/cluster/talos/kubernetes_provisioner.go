@@ -119,213 +119,19 @@ func NewKubernetesProvisioner(cfg KubernetesProvisionerConfig) (*KubernetesProvi
 //  2. Discover DinD-internal mapped ports → port-forward Talos API + K8s API → bootstrap
 //
 // would obscure the overall sequence.
-//
-//nolint:cyclop,funlen // Sequential multi-phase provisioning flow — extracting phases
 func (p *KubernetesProvisioner) Create(ctx context.Context, name string) error {
 	clusterName := name
 	if clusterName == "" {
 		clusterName = p.clusterName
 	}
 
-	// Preserve the host kubeconfig's current-context (which MergeKubeconfig would otherwise
-	// overwrite with the nested cluster) when the host is resolved from current-context. With an
-	// explicit host context configured, leave the user pointed at the new nested cluster.
-	restoreContext, err := k8s.PreserveCurrentContextUnlessExplicit(p.kubeconfigPath, p.hostContext)
-	if err != nil {
-		return fmt.Errorf("preserve host kubeconfig context: %w", err)
-	}
-
-	defer restoreContext()
-
-	// Step 1: Ensure the DinD pod and resolve stable server-side exposure for the API server
-	// cert SANs (the Service target port is corrected once the DinD-mapped K8s port is known).
-	exposure, podIP, err := p.prepareNestedAPI(ctx, clusterName)
-	if err != nil {
-		return err
-	}
-
-	// Step 2: Start exec tunnel for Docker API (2375) to localhost.
-	// The exec tunnel uses CRI exec + nc instead of SPDY port-forward,
-	// which correctly handles Docker's HTTP connection hijacking (101 Upgrade)
-	// for docker exec operations.
-	dockerPF, err := p.k8sProvider.StartExecTunnel(
-		ctx, p.restConfig, clusterName,
-		kubernetesprovider.DinDPodName, kubernetesprovider.DinDContainerName,
-		kubernetesprovider.DinDDockerPort,
+	err := p.k8sProvider.WithNestedAPILifecycle(
+		ctx, kubernetesprovider.NamespaceName(clusterName), func(ctx context.Context) error {
+			return p.createNestedCluster(ctx, clusterName)
+		},
 	)
 	if err != nil {
-		return fmt.Errorf("port-forward Docker API: %w", err)
-	}
-
-	p.portForwards = append(p.portForwards, dockerPF)
-
-	// Step 3: Point DOCKER_HOST at the DinD daemon for the remainder of Create (the
-	// Talos SDK reads DOCKER_HOST across the sequential provisioning steps below, so
-	// the env var stays set until Create returns) and create a Docker client for DinD.
-	_, _ = fmt.Fprintf(
-		p.progressWriter(),
-		"► creating Talos cluster via SDK (DOCKER_HOST=tcp://127.0.0.1:%d)\n",
-		dockerPF.LocalPort,
-	)
-
-	restoreDockerHost, err := nested.SetDockerHost(dockerPF.LocalPort)
-	if err != nil {
-		return err //nolint:wrapcheck // helper already wraps with "set DOCKER_HOST" context
-	}
-
-	defer restoreDockerHost()
-
-	// Create a Docker client pointing at DinD and inject it into the inner provisioner
-	dindClient, err := dockerclient.NewClientWithOpts(
-		dockerclient.FromEnv,
-		dockerclient.WithAPIVersionNegotiation(),
-	)
-	if err != nil {
-		return fmt.Errorf("create DinD Docker client: %w", err)
-	}
-
-	defer func() { _ = dindClient.Close() }()
-
-	p.inner.WithDockerClient(dindClient)
-
-	err = p.inner.kernelModuleLoader(ctx, p.inner.logWriter)
-	if err != nil {
-		return fmt.Errorf("kernel module check: %w", err)
-	}
-
-	err = p.inner.checkDockerAvailable(ctx)
-	if err != nil {
-		return fmt.Errorf("DinD Docker not available: %w", err)
-	}
-
-	err = p.inner.ensureTalosImage(ctx)
-	if err != nil {
-		return fmt.Errorf("ensure Talos image: %w", err)
-	}
-
-	// Set up authenticated pull-through registry mirrors inside DinD so the nested
-	// cluster pulls k8s/control-plane images through them (avoiding anonymous upstream
-	// rate limits that otherwise stall the kubelet). Must run before Bundle() so the
-	// mirror config is baked into the machine config the nodes boot with.
-	err = p.setupDinDMirrors(ctx, dindClient, clusterName)
-	if err != nil {
-		return fmt.Errorf("set up nested registry mirrors: %w", err)
-	}
-
-	configBundle := p.inner.talosConfigs.Bundle()
-
-	provisionStart := time.Now()
-
-	cluster, err := p.provisionNestedCluster(ctx, clusterName, configBundle, podIP)
-	if err != nil {
-		return fmt.Errorf("provision cluster: %w", err)
-	}
-
-	_, _ = fmt.Fprintf(p.progressWriter(), "► containers provisioned inside DinD [%s]\n",
-		time.Since(provisionStart).Truncate(time.Second))
-
-	// === Phase 2: Port-forward Talos API + K8s API from DinD, then bootstrap ===
-
-	// Discover the host ports the Talos API and K8s API are mapped to inside DinD.
-	talosPort, k8sPort, err := p.discoverMappedPorts(ctx, clusterName)
-	if err != nil {
-		return err
-	}
-
-	servicePort, err := p.discoverServicePort(ctx, clusterName, podIP)
-	if err != nil {
-		return err
-	}
-
-	// Port-forward Talos API from DinD to host
-	talosPF, err := p.k8sProvider.StartPortForward(
-		ctx, p.restConfig, clusterName,
-		kubernetesprovider.DinDPodName, talosPort,
-	)
-	if err != nil {
-		return fmt.Errorf("port-forward Talos API: %w", err)
-	}
-
-	p.portForwards = append(p.portForwards, talosPF)
-
-	// Port-forward K8s API from DinD to host
-	k8sPF, err := p.k8sProvider.StartPortForward(
-		ctx, p.restConfig, clusterName,
-		kubernetesprovider.DinDPodName, k8sPort,
-	)
-	if err != nil {
-		return fmt.Errorf("port-forward K8s API: %w", err)
-	}
-
-	p.portForwards = append(p.portForwards, k8sPF)
-
-	hostTalosEndpoint := net.JoinHostPort(loopbackIPv4, strconv.Itoa(talosPF.LocalPort))
-	hostK8sEndpoint := fmt.Sprintf("https://127.0.0.1:%d", k8sPF.LocalPort)
-
-	_, _ = fmt.Fprintf(p.progressWriter(), "► Talos API → localhost:%d\n", talosPF.LocalPort)
-	_, _ = fmt.Fprintf(p.progressWriter(), "► K8s API → localhost:%d\n", k8sPF.LocalPort)
-
-	// Save talosconfig with host-accessible endpoint
-	talosConfig := configBundle.TalosConfig()
-	patchTalosConfigEndpoint(talosConfig, hostTalosEndpoint)
-
-	if p.inner.options.TalosconfigPath != "" {
-		saveErr := p.inner.saveTalosconfig(configBundle)
-		if saveErr != nil {
-			return fmt.Errorf("save talosconfig: %w", saveErr)
-		}
-	}
-
-	// Create cluster access with host-accessible endpoints
-	clusterAccess := access.NewAdapter(
-		cluster,
-		provision.WithTalosConfig(talosConfig),
-		provision.WithKubernetesEndpoint(hostK8sEndpoint),
-	)
-
-	defer func() { _ = clusterAccess.Close() }()
-
-	// Bootstrap and wait for readiness
-	err = p.inner.bootstrapAndWaitForReady(ctx, clusterAccess)
-	if err != nil {
-		// Opt-in (KSAIL_NESTED_DEBUG) diagnostic: dump nested Talos node + mirror
-		// container logs to understand why the kubelet stalls in "Preparing" (image
-		// pull) — is it using the mirror, is the upstream pull failing/auth-falling-
-		// back, or just slow on a cold cache? No-op unless the env var is set.
-		p.dumpNestedDiagnostics(ctx, dindClient, clusterName, clusterAccess)
-
-		return fmt.Errorf("bootstrap: %w", err)
-	}
-
-	// Fetch and save kubeconfig (server set to the loopback endpoint used for bootstrap).
-	err = p.inner.fetchAndSaveKubeconfig(ctx, clusterAccess)
-	if err != nil {
-		return fmt.Errorf("save kubeconfig: %w", err)
-	}
-
-	// Point the exposure Service at the DinD-mapped K8s API port (only known now).
-	//nolint:gosec // port value is bounded within TCP port range (1-65535)
-	err = p.k8sProvider.UpdateAPIServiceTargetPort(ctx, clusterName, int32(servicePort))
-	if err != nil {
-		return fmt.Errorf("update API exposure target port: %w", err)
-	}
-
-	// Repoint the persisted kubeconfig at the stable exposure address (survives the CLI exit).
-	err = k8s.ModifyKubeconfigCluster(p.kubeconfigPath, clusterName, exposure.ServerURL())
-	if err != nil {
-		return fmt.Errorf("repoint kubeconfig at exposure address: %w", err)
-	}
-
-	// Publish the kubeconfig as an in-cluster Secret so the operator (Connector contract) can
-	// reach the nested cluster without a DinD-internal or host-only address.
-	raw, err := clusterAccess.Kubeconfig(ctx)
-	if err != nil {
-		return fmt.Errorf("fetch kubeconfig for connector publish: %w", err)
-	}
-
-	err = p.publishConnectorKubeconfig(ctx, clusterName, raw)
-	if err != nil {
-		return fmt.Errorf("publish connector kubeconfig: %w", err)
+		return fmt.Errorf("create nested Talos cluster: %w", err)
 	}
 
 	return nil
@@ -417,6 +223,35 @@ func (p *KubernetesProvisioner) Stop(_ context.Context, _ string) error {
 	return ErrStopNotSupported
 }
 
+// prepareNestedTalos prepares the runtime and mirrors before the node config is bundled.
+func (p *KubernetesProvisioner) prepareNestedTalos(
+	ctx context.Context,
+	dindClient *dockerclient.Client,
+	clusterName string,
+) error {
+	err := p.inner.kernelModuleLoader(ctx, p.inner.logWriter)
+	if err != nil {
+		return fmt.Errorf("kernel module check: %w", err)
+	}
+
+	err = p.inner.checkDockerAvailable(ctx)
+	if err != nil {
+		return fmt.Errorf("DinD Docker not available: %w", err)
+	}
+
+	err = p.inner.ensureTalosImage(ctx)
+	if err != nil {
+		return fmt.Errorf("ensure Talos image: %w", err)
+	}
+
+	err = p.setupDinDMirrors(ctx, dindClient, clusterName)
+	if err != nil {
+		return fmt.Errorf("set up nested registry mirrors: %w", err)
+	}
+
+	return nil
+}
+
 // prepareExposure resolves a stable, server-side exposure for the nested Kubernetes API server and
 // regenerates the Talos config so the API server certificate is valid for that address (preserving
 // the existing PKI). The Service target port is corrected later, once the DinD-mapped K8s port is
@@ -436,7 +271,7 @@ func (p *KubernetesProvisioner) prepareExposure(
 		},
 	)
 	if err != nil {
-		return nil, fmt.Errorf("expose API server: %w", err)
+		return nil, fmt.Errorf("expose API server: %w", exposure.CleanupOnFailure(ctx, err))
 	}
 
 	// The in-cluster Service DNS names (Connection.CertSANs) are included so the kubeconfig
@@ -448,7 +283,10 @@ func (p *KubernetesProvisioner) prepareExposure(
 		),
 	)
 	if err != nil {
-		return nil, fmt.Errorf("add exposure address to cert SANs: %w", err)
+		return nil, fmt.Errorf(
+			"add exposure address to cert SANs: %w",
+			exposure.CleanupOnFailure(ctx, err),
+		)
 	}
 
 	p.inner.talosConfigs = newConfigs
@@ -768,4 +606,202 @@ func parsePort(endpoint string) (int, error) {
 	}
 
 	return port, nil
+}
+
+//nolint:cyclop,funlen // Sequential multi-phase provisioning flow — extracting phases
+func (p *KubernetesProvisioner) createNestedCluster(ctx context.Context, clusterName string) error {
+	// Preserve the host kubeconfig's current-context (which MergeKubeconfig would otherwise
+	// overwrite with the nested cluster) when the host is resolved from current-context. With an
+	// explicit host context configured, leave the user pointed at the new nested cluster.
+	restoreContext, err := k8s.PreserveCurrentContextUnlessExplicit(p.kubeconfigPath, p.hostContext)
+	if err != nil {
+		return fmt.Errorf("preserve host kubeconfig context: %w", err)
+	}
+
+	defer restoreContext()
+
+	// Step 1: Ensure the DinD pod and resolve stable server-side exposure for the API server
+	// cert SANs (the Service target port is corrected once the DinD-mapped K8s port is known).
+	exposure, podIP, err := p.prepareNestedAPI(ctx, clusterName)
+	if err != nil {
+		return fmt.Errorf("create nested cluster: %w", exposure.CleanupOnFailure(ctx, err))
+	}
+
+	// Step 2: Start exec tunnel for Docker API (2375) to localhost.
+	// The exec tunnel uses CRI exec + nc instead of SPDY port-forward,
+	// which correctly handles Docker's HTTP connection hijacking (101 Upgrade)
+	// for docker exec operations.
+	dockerPF, err := p.k8sProvider.StartExecTunnel(
+		ctx, p.restConfig, clusterName,
+		kubernetesprovider.DinDPodName, kubernetesprovider.DinDContainerName,
+		kubernetesprovider.DinDDockerPort,
+	)
+	if err != nil {
+		return fmt.Errorf("port-forward Docker API: %w", exposure.CleanupOnFailure(ctx, err))
+	}
+
+	p.portForwards = append(p.portForwards, dockerPF)
+
+	// Step 3: Point DOCKER_HOST at the DinD daemon for the remainder of Create (the
+	// Talos SDK reads DOCKER_HOST across the sequential provisioning steps below, so
+	// the env var stays set until Create returns) and create a Docker client for DinD.
+	_, _ = fmt.Fprintf(
+		p.progressWriter(),
+		"► creating Talos cluster via SDK (DOCKER_HOST=tcp://127.0.0.1:%d)\n",
+		dockerPF.LocalPort,
+	)
+
+	restoreDockerHost, err := nested.SetDockerHost(dockerPF.LocalPort)
+	if err != nil {
+		return fmt.Errorf("set nested Docker host: %w", exposure.CleanupOnFailure(ctx, err))
+	}
+
+	defer restoreDockerHost()
+
+	// Create a Docker client pointing at DinD and inject it into the inner provisioner
+	dindClient, err := dockerclient.NewClientWithOpts(
+		dockerclient.FromEnv,
+		dockerclient.WithAPIVersionNegotiation(),
+	)
+	if err != nil {
+		return fmt.Errorf("create DinD Docker client: %w", exposure.CleanupOnFailure(ctx, err))
+	}
+
+	defer func() { _ = dindClient.Close() }()
+
+	p.inner.WithDockerClient(dindClient)
+
+	// Set up authenticated pull-through registry mirrors inside DinD so the nested
+	// cluster pulls k8s/control-plane images through them (avoiding anonymous upstream
+	// rate limits that otherwise stall the kubelet). Must run before Bundle() so the
+	// mirror config is baked into the machine config the nodes boot with.
+	err = p.prepareNestedTalos(ctx, dindClient, clusterName)
+	if err != nil {
+		return fmt.Errorf("prepare nested Talos: %w", exposure.CleanupOnFailure(ctx, err))
+	}
+
+	configBundle := p.inner.talosConfigs.Bundle()
+
+	provisionStart := time.Now()
+
+	cluster, err := p.provisionNestedCluster(ctx, clusterName, configBundle, podIP)
+	if err != nil {
+		return fmt.Errorf("provision cluster: %w", exposure.CleanupOnFailure(ctx, err))
+	}
+
+	_, _ = fmt.Fprintf(p.progressWriter(), "► containers provisioned inside DinD [%s]\n",
+		time.Since(provisionStart).Truncate(time.Second))
+
+	// === Phase 2: Port-forward Talos API + K8s API from DinD, then bootstrap ===
+
+	// Discover the host ports the Talos API and K8s API are mapped to inside DinD.
+	talosPort, k8sPort, err := p.discoverMappedPorts(ctx, clusterName)
+	if err != nil {
+		return fmt.Errorf("create nested cluster: %w", exposure.CleanupOnFailure(ctx, err))
+	}
+
+	servicePort, err := p.discoverServicePort(ctx, clusterName, podIP)
+	if err != nil {
+		return fmt.Errorf("create nested cluster: %w", exposure.CleanupOnFailure(ctx, err))
+	}
+
+	// Port-forward Talos API from DinD to host
+	talosPF, err := p.k8sProvider.StartPortForward(
+		ctx, p.restConfig, clusterName,
+		kubernetesprovider.DinDPodName, talosPort,
+	)
+	if err != nil {
+		return fmt.Errorf("port-forward Talos API: %w", exposure.CleanupOnFailure(ctx, err))
+	}
+
+	p.portForwards = append(p.portForwards, talosPF)
+
+	// Port-forward K8s API from DinD to host
+	k8sPF, err := p.k8sProvider.StartPortForward(
+		ctx, p.restConfig, clusterName,
+		kubernetesprovider.DinDPodName, k8sPort,
+	)
+	if err != nil {
+		return fmt.Errorf("port-forward K8s API: %w", exposure.CleanupOnFailure(ctx, err))
+	}
+
+	p.portForwards = append(p.portForwards, k8sPF)
+
+	hostTalosEndpoint := net.JoinHostPort(loopbackIPv4, strconv.Itoa(talosPF.LocalPort))
+	hostK8sEndpoint := fmt.Sprintf("https://127.0.0.1:%d", k8sPF.LocalPort)
+
+	_, _ = fmt.Fprintf(p.progressWriter(), "► Talos API → localhost:%d\n", talosPF.LocalPort)
+	_, _ = fmt.Fprintf(p.progressWriter(), "► K8s API → localhost:%d\n", k8sPF.LocalPort)
+
+	// Save talosconfig with host-accessible endpoint
+	talosConfig := configBundle.TalosConfig()
+	patchTalosConfigEndpoint(talosConfig, hostTalosEndpoint)
+
+	if p.inner.options.TalosconfigPath != "" {
+		saveErr := p.inner.saveTalosconfig(configBundle)
+		if saveErr != nil {
+			return fmt.Errorf("save talosconfig: %w", exposure.CleanupOnFailure(ctx, saveErr))
+		}
+	}
+
+	// Create cluster access with host-accessible endpoints
+	clusterAccess := access.NewAdapter(
+		cluster,
+		provision.WithTalosConfig(talosConfig),
+		provision.WithKubernetesEndpoint(hostK8sEndpoint),
+	)
+
+	defer func() { _ = clusterAccess.Close() }()
+
+	// Bootstrap and wait for readiness
+	err = p.inner.bootstrapAndWaitForReady(ctx, clusterAccess)
+	if err != nil {
+		// Opt-in (KSAIL_NESTED_DEBUG) diagnostic: dump nested Talos node + mirror
+		// container logs to understand why the kubelet stalls in "Preparing" (image
+		// pull) — is it using the mirror, is the upstream pull failing/auth-falling-
+		// back, or just slow on a cold cache? No-op unless the env var is set.
+		p.dumpNestedDiagnostics(ctx, dindClient, clusterName, clusterAccess)
+
+		return fmt.Errorf("bootstrap: %w", exposure.CleanupOnFailure(ctx, err))
+	}
+
+	// Fetch and save kubeconfig (server set to the loopback endpoint used for bootstrap).
+	err = p.inner.fetchAndSaveKubeconfig(ctx, clusterAccess)
+	if err != nil {
+		return fmt.Errorf("save kubeconfig: %w", exposure.CleanupOnFailure(ctx, err))
+	}
+
+	// Point the exposure Service at the DinD-mapped K8s API port (only known now).
+	//nolint:gosec // port value is bounded within TCP port range (1-65535)
+	err = p.k8sProvider.UpdateAPIServiceTargetPort(ctx, clusterName, int32(servicePort))
+	if err != nil {
+		return fmt.Errorf(
+			"update API exposure target port: %w",
+			exposure.CleanupOnFailure(ctx, err),
+		)
+	}
+
+	// Repoint the persisted kubeconfig at the stable exposure address (survives the CLI exit).
+	err = k8s.ModifyKubeconfigCluster(p.kubeconfigPath, clusterName, exposure.ServerURL())
+	if err != nil {
+		return fmt.Errorf(
+			"repoint kubeconfig at exposure address: %w",
+			exposure.CleanupOnFailure(ctx, err),
+		)
+	}
+
+	// Publish the kubeconfig as an in-cluster Secret so the operator (Connector contract) can
+	// reach the nested cluster without a DinD-internal or host-only address.
+	// Keep the exposure available for the stable kubeconfig saved above.
+	raw, err := clusterAccess.Kubeconfig(ctx)
+	if err != nil {
+		return fmt.Errorf("fetch kubeconfig for connector publish: %w", err)
+	}
+
+	err = p.publishConnectorKubeconfig(ctx, clusterName, raw)
+	if err != nil {
+		return fmt.Errorf("publish connector kubeconfig: %w", err)
+	}
+
+	return nil
 }
