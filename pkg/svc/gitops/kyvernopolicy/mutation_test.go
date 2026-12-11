@@ -218,6 +218,50 @@ func TestMutationAppliesClusterPoliciesBeforeNamespacePolicies(t *testing.T) {
 	assert.Equal(t, map[string]string{"team": "platform", "owner": "platform"}, labels)
 }
 
+func TestMutationReinvokesEarlierWebhookAfterLaterChange(t *testing.T) {
+	t.Parallel()
+
+	deriveOwner := policy(t, mutationDependingOnPartialState)
+	ignore := kyvernov1.Ignore
+	deriveOwner.GetSpec().FailurePolicy = &ignore
+
+	acknowledgeOwner := policy(t, `
+apiVersion: kyverno.io/v1
+kind: Policy
+metadata:
+  name: acknowledge-owner
+  namespace: default
+spec:
+  rules:
+  - name: acknowledge-owner
+    match:
+      any:
+      - resources:
+          kinds: [ConfigMap]
+          selector:
+            matchLabels:
+              owner: platform
+    mutate:
+      patchStrategicMerge:
+        metadata:
+          labels:
+            acknowledged: "true"
+`)
+	engine := kyvernopolicy.NewEngine(
+		[]kyvernov1.PolicyInterface{deriveOwner, policy(t, clusterTeamMutation), acknowledgeOwner},
+		nil,
+	)
+	mutated, violations, err := engine.EvaluateAdmission(t.Context(), configMap("default", nil), nil)
+	require.NoError(t, err)
+	require.Empty(t, violations)
+
+	// Fail adds team, making the earlier Ignore webhook eligible to add owner.
+	// Fail stays out of the follow-up pass because nothing changed after Fail.
+	labels, _, err := unstructured.NestedStringMap(mutated, "metadata", "labels")
+	require.NoError(t, err)
+	assert.Equal(t, map[string]string{"team": "platform", "owner": "platform"}, labels)
+}
+
 const replaceAdmissionImage = `
 apiVersion: kyverno.io/v1
 kind: ClusterPolicy
@@ -263,22 +307,25 @@ func TestMutationKeepsOriginalImageContextWithinEachWebhook(t *testing.T) {
 	t.Parallel()
 
 	for _, scenario := range []struct {
-		name               string
-		firstFailurePolicy kyvernov1.FailurePolicyType
-		dedicatedWebhook   bool
-		wantOriginal       string
+		name             string
+		replaceFailure   kyvernov1.FailurePolicyType
+		annotateFailure  kyvernov1.FailurePolicyType
+		dedicatedWebhook bool
+		wantOriginal     string
 	}{
-		{"shared webhook", kyvernov1.Fail, false, "nginx"},
-		{"different failure policies", kyvernov1.Ignore, false, "redis"},
-		{"dedicated webhook", kyvernov1.Fail, true, "redis"},
+		{"shared webhook", kyvernov1.Fail, kyvernov1.Fail, false, "nginx"},
+		{"different failure policies", kyvernov1.Ignore, kyvernov1.Fail, false, "redis"},
+		{"dedicated webhook", kyvernov1.Fail, kyvernov1.Fail, true, "redis"},
+		{"reinvoked webhook", kyvernov1.Fail, kyvernov1.Ignore, false, "redis"},
 	} {
 		t.Run(scenario.name, func(t *testing.T) {
 			t.Parallel()
 
 			replaceImage := policy(t, replaceAdmissionImage)
-			replaceImage.GetSpec().FailurePolicy = &scenario.firstFailurePolicy
+			replaceImage.GetSpec().FailurePolicy = &scenario.replaceFailure
 
 			annotateImage := policy(t, annotateAdmissionImage)
+			annotateImage.GetSpec().FailurePolicy = &scenario.annotateFailure
 			if scenario.dedicatedWebhook {
 				annotateImage.GetSpec().WebhookConfiguration = &kyvernov1.WebhookConfiguration{
 					MatchConditions: []admissionregistrationv1.MatchCondition{

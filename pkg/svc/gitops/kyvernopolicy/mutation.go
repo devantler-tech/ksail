@@ -3,6 +3,7 @@ package kyvernopolicy
 import (
 	"context"
 	"fmt"
+	"slices"
 
 	kyvernov1 "github.com/kyverno/kyverno/api/kyverno/v1"
 	kyvernov2 "github.com/kyverno/kyverno/api/kyverno/v2"
@@ -11,6 +12,7 @@ import (
 	"github.com/kyverno/kyverno/pkg/engine/mutate/patch"
 	"github.com/kyverno/kyverno/pkg/engine/policycontext"
 	engineutils "github.com/kyverno/kyverno/pkg/engine/utils"
+	apiequality "k8s.io/apimachinery/pkg/api/equality"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 )
 
@@ -19,9 +21,29 @@ func (e *Engine) mutateAdmission(
 	resource unstructured.Unstructured,
 	admissionInfo *kyvernov2.RequestInfo,
 ) (unstructured.Unstructured, []Violation, error) {
+	groups := mutationWebhookGroups(ctx, e.mutating)
+	reinvokeBefore := 0
+
 	var violations []Violation
 
-	for _, policies := range mutationWebhookGroups(ctx, e.mutating) {
+	for index, policies := range groups {
+		admitted, findings, err := e.evaluateMutationWebhook(ctx, resource, policies, admissionInfo)
+		if err != nil {
+			return resource, nil, err
+		}
+
+		if !apiequality.Semantic.DeepEqual(resource.Object, admitted.Object) {
+			reinvokeBefore = index
+		}
+
+		resource = admitted
+
+		violations = append(violations, findings...)
+	}
+
+	// Kyverno webhooks opt into IfNeeded. The API server makes one additional
+	// pass over webhooks invoked before a later one changed the object.
+	for _, policies := range groups[:reinvokeBefore] {
 		admitted, findings, err := e.evaluateMutationWebhook(ctx, resource, policies, admissionInfo)
 		if err != nil {
 			return resource, nil, err
@@ -29,7 +51,11 @@ func (e *Engine) mutateAdmission(
 
 		resource = admitted
 
-		violations = append(violations, findings...)
+		for _, finding := range findings {
+			if !slices.Contains(violations, finding) {
+				violations = append(violations, finding)
+			}
+		}
 	}
 
 	return resource, violations, nil
@@ -68,7 +94,12 @@ func mutationWebhookGroups(
 	}
 
 	groups := make([][]kyvernov1.PolicyInterface, 0, 2+len(dedicatedIgnore)+len(dedicatedFail))
-	groups = append(groups, sharedIgnore, sharedFail)
+	for _, shared := range [][]kyvernov1.PolicyInterface{sharedIgnore, sharedFail} {
+		if len(shared) > 0 {
+			groups = append(groups, shared)
+		}
+	}
+
 	groups = append(groups, dedicatedIgnore...)
 
 	return append(groups, dedicatedFail...)
