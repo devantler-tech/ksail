@@ -813,7 +813,7 @@ jobs:
       || (github.event_name == 'pull_request'
       && github.event.pull_request.head.repo.full_name == github.repository
       && needs.changes.outputs.govuln-allowlist == 'true')
-    uses: devantler-tech/.github/.github/workflows/validate-go-project.yaml@b4ff29fda61d656696313cbd5d4c1cda7af0864d # v23.14.1
+    uses: devantler-tech/.github/.github/workflows/validate-go-project.yaml@1bae941c20a0ac15bd0ac87ef55be742e3101c56 # v25.0.0
     # The canonical defaults make a default-branch run answer "did the check run" rather than
     # "did the diff touch a Go file". On main the branch's green IS the protection
     # signal, so a path filter that skips the suite or the scan leaves main green
