@@ -251,7 +251,9 @@ spec:
 		[]kyvernov1.PolicyInterface{deriveOwner, policy(t, clusterTeamMutation), acknowledgeOwner},
 		nil,
 	)
-	mutated, violations, err := engine.EvaluateAdmission(t.Context(), configMap("default", nil), nil)
+	mutated, violations, err := engine.EvaluateAdmission(
+		t.Context(), configMap("default", nil), nil,
+	)
 	require.NoError(t, err)
 	require.Empty(t, violations)
 
@@ -326,6 +328,7 @@ func TestMutationKeepsOriginalImageContextWithinEachWebhook(t *testing.T) {
 
 			annotateImage := policy(t, annotateAdmissionImage)
 			annotateImage.GetSpec().FailurePolicy = &scenario.annotateFailure
+
 			if scenario.dedicatedWebhook {
 				annotateImage.GetSpec().WebhookConfiguration = &kyvernov1.WebhookConfiguration{
 					MatchConditions: []admissionregistrationv1.MatchCondition{
