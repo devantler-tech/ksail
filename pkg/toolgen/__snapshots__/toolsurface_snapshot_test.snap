@@ -561,6 +561,10 @@ workload_write
         "description": "Behavior depends on the selected subcommand; see the matching CLI subcommand's --help for details",
         "type": "string"
       },
+      "recover-api-grant": {
+        "description": "Revoke the Hetzner API grant for this exact missing nested namespace (applies to: delete)",
+        "type": "string"
+      },
       "ttl": {
         "description": "Auto-destroy cluster after duration (e.g. 1h, 30m, 2h30m). If not set, cluster persists indefinitely. (applies to: create)",
         "type": "string"
