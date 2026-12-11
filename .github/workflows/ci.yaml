@@ -197,6 +197,8 @@ jobs:
               - '.github/workflows/ci.yaml'
             native-home-paths:
               - 'pkg/fsutil/**'
+              - 'pkg/k8s/kubeconfig.go'
+              - 'pkg/k8s/kubeconfig_merge_test.go'
               - '.github/scripts/download-go-package-modules.sh'
               - 'go.mod'
               - 'go.sum'
@@ -506,7 +508,7 @@ jobs:
   native-home-paths:
     name: 🪟 Validate Native Home Paths
     runs-on: windows-latest
-    timeout-minutes: 5
+    timeout-minutes: 10
     needs: [changes]
     if: needs.changes.outputs.native-home-paths == 'true'
     permissions:
@@ -523,16 +525,30 @@ jobs:
           go-version-file: go.mod
           cache: false
 
-      # Fetch only this file's modules, with a bounded retry, so one dropped Go proxy
+      # Fetch only the test modules, with a bounded retry, so one dropped Go proxy
       # stream does not fail the check (#8053). Windows has no shared module archive.
       - name: 📥 Download Go modules
         shell: bash
-        run: bash .github/scripts/download-go-package-modules.sh ./pkg/fsutil/path_test.go
+        run: |
+          bash .github/scripts/download-go-package-modules.sh \
+            ./pkg/fsutil/path_test.go ./pkg/fsutil/containment_test.go ./pkg/fsutil/helpers_test.go
+          bash .github/scripts/download-go-package-modules.sh ./pkg/k8s/kubeconfig_merge_test.go
 
-      # This black-box test file imports the actual filesystem API without
+      # These black-box test files import the actual filesystem API without
       # loading unrelated test fixtures into the native Windows check.
-      - name: 🔎 Verify native home prefixes and literal paths
-        run: go test ./pkg/fsutil/path_test.go -count=1
+      - name: 🔎 Verify native home paths and symlink handling
+        shell: bash
+        run: |
+          set -euo pipefail
+          go test -v ./pkg/fsutil/path_test.go ./pkg/fsutil/containment_test.go \
+            ./pkg/fsutil/helpers_test.go -count=1 | tee "$RUNNER_TEMP/ksail-native-paths.log"
+          grep -q '^--- PASS: TestIsPathWithinDirectoryMissingSymlinkTargets ' \
+            "$RUNNER_TEMP/ksail-native-paths.log"
+          go test -v ./pkg/k8s/kubeconfig_merge_test.go \
+            -run '^TestMergeKubeconfigReplacesDanglingFinalSymlink$' -count=1 \
+            | tee "$RUNNER_TEMP/ksail-native-kubeconfig.log"
+          grep -q '^--- PASS: TestMergeKubeconfigReplacesDanglingFinalSymlink ' \
+            "$RUNNER_TEMP/ksail-native-kubeconfig.log"
 
   windows-notice-staging:
     name: 🪟 Stage Go Notices on Windows
