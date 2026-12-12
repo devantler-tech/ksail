@@ -8,4 +8,4 @@
 # - ghcr.io/loft-sh/kubernetes → KubernetesVersion() in images.go
 
 FROM ghcr.io/loft-sh/vcluster-pro:0.38.0@sha256:8327603f74696f3c81f8d3f4541b7069c74b8ab8d607e5ff97fe914bc2f77334
-FROM ghcr.io/loft-sh/kubernetes:v1.37.3@sha256:ddada86f142e717d36552c4538f7f8c8ddb9c233fc7dfd37dba6e4515065c638
+FROM ghcr.io/loft-sh/kubernetes:v1.37.4@sha256:20cbcf293a152412efc59de51250202dfd848b948a19accaab924db1e6550d29
