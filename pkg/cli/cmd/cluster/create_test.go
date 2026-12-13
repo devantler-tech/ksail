@@ -1120,7 +1120,7 @@ func TestSetupK3dCSI_DoesNothingWhenCSINotDisabled(t *testing.T) {
 	}
 }
 
-func TestSetupK3dCNI_CiliumDisablesFlannelNetworkPolicyAndTraefik(t *testing.T) {
+func TestSetupK3dCNI_CiliumDisablesFlannelNetworkPolicyTraefikAndGatewayAPICRD(t *testing.T) {
 	t.Parallel()
 
 	clusterCfg := &v1alpha1.Cluster{
@@ -1145,8 +1145,9 @@ func TestSetupK3dCNI_CiliumDisablesFlannelNetworkPolicyAndTraefik(t *testing.T) 
 	require.Len(
 		t,
 		args,
-		3,
-		"Cilium should add flannel-backend=none, disable-network-policy, and disable=traefik",
+		4,
+		"Cilium should add flannel-backend=none, disable-network-policy, disable=traefik "+
+			"and disable=gateway-api-crd",
 	)
 
 	argMap := make(map[string]v1alpha5.K3sArgWithNodeFilters, len(args))
@@ -1154,7 +1155,9 @@ func TestSetupK3dCNI_CiliumDisablesFlannelNetworkPolicyAndTraefik(t *testing.T) 
 		argMap[a.Arg] = a
 	}
 
-	for _, flag := range []string{"--flannel-backend=none", "--disable-network-policy", disableTraefikArg} {
+	for _, flag := range []string{
+		"--flannel-backend=none", "--disable-network-policy", disableTraefikArg, disableGatewayAPICRDArg,
+	} {
 		a, ok := argMap[flag]
 		require.Truef(t, ok, "%q should be present", flag)
 		require.Equalf(
@@ -1205,6 +1208,7 @@ func assertK3dCiliumTransformation(t *testing.T, k3dConfig *v1alpha5.SimpleConfi
 		)
 		require.ElementsMatch(t, []string{
 			"--flannel-backend=none", "--disable-network-policy", disableTraefikArg,
+			disableGatewayAPICRDArg,
 		}, node.Args)
 	}
 
@@ -1272,10 +1276,16 @@ func TestSetupK3dCNI_CalicoDoesNotDisableTraefik(t *testing.T) {
 			arg.Arg,
 			"--disable=traefik should NOT be added for Calico",
 		)
+		require.NotEqual(
+			t,
+			disableGatewayAPICRDArg,
+			arg.Arg,
+			"--disable=gateway-api-crd should NOT be added for Calico",
+		)
 	}
 }
 
-func TestSetupK3dCNI_DoesNotDuplicateTraefikFlag(t *testing.T) {
+func TestSetupK3dCNI_DoesNotDuplicateCiliumDisableFlags(t *testing.T) {
 	t.Parallel()
 
 	clusterCfg := &v1alpha1.Cluster{
@@ -1291,6 +1301,7 @@ func TestSetupK3dCNI_DoesNotDuplicateTraefikFlag(t *testing.T) {
 			K3sOptions: v1alpha5.SimpleConfigOptionsK3s{
 				ExtraArgs: []v1alpha5.K3sArgWithNodeFilters{
 					{Arg: disableTraefikArg, NodeFilters: []string{"server:*"}},
+					{Arg: disableGatewayAPICRDArg, NodeFilters: []string{"server:*"}},
 				},
 			},
 		},
@@ -1298,15 +1309,17 @@ func TestSetupK3dCNI_DoesNotDuplicateTraefikFlag(t *testing.T) {
 
 	cluster.ExportSetupK3dCNI(clusterCfg, k3dConfig)
 
-	count := 0
+	for _, flag := range []string{disableTraefikArg, disableGatewayAPICRDArg} {
+		count := 0
 
-	for _, arg := range k3dConfig.Options.K3sOptions.ExtraArgs {
-		if arg.Arg == disableTraefikArg {
-			count++
+		for _, arg := range k3dConfig.Options.K3sOptions.ExtraArgs {
+			if arg.Arg == flag {
+				count++
+			}
 		}
-	}
 
-	require.Equal(t, 1, count, "--disable=traefik should not be duplicated")
+		require.Equalf(t, 1, count, "%s should not be duplicated", flag)
+	}
 }
 
 func TestSetupK3dCNI_AgentScopedTraefikFlagDoesNotPreventServerScopedAdd(t *testing.T) {

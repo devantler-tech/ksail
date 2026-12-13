@@ -135,6 +135,19 @@ func (s *Scaffolder) applyK3dImageVerificationVolumes(
 	k3dconfigmanager.ApplyImageVerificationVolumes(config, relativeTemplatePath)
 }
 
+// ciliumDisabledK3sComponents returns the K3s server arguments that disable the packaged
+// components conflicting with the Gateway API CRDs KSail installs for Cilium:
+//   - Traefik claims ownership of the same CRDs (e.g. backendtlspolicies.gateway.networking.k8s.io),
+//     causing helm-install-traefik to enter CrashLoopBackOff.
+//   - The bundled Gateway API CRD chart (gateway-api-crd) installs, from K3s v1.37.3, a newer
+//     Gateway API release whose admission policy rejects the release KSail installs for Cilium.
+func ciliumDisabledK3sComponents() []k3dv1alpha5.K3sArgWithNodeFilters {
+	return []k3dv1alpha5.K3sArgWithNodeFilters{
+		{Arg: "--disable=traefik", NodeFilters: []string{serverNodeFilter}},
+		{Arg: "--disable=gateway-api-crd", NodeFilters: []string{serverNodeFilter}},
+	}
+}
+
 // buildK3dExtraArgs constructs K3s server arguments that disable built-in
 // components when the KSail configuration specifies alternative or disabled values.
 func (s *Scaffolder) buildK3dExtraArgs() []k3dv1alpha5.K3sArgWithNodeFilters {
@@ -155,16 +168,9 @@ func (s *Scaffolder) buildK3dExtraArgs() []k3dv1alpha5.K3sArgWithNodeFilters {
 		)
 	}
 
-	// Disable K3s built-in Traefik when using Cilium CNI. Cilium installs Gateway API CRDs
-	// (e.g. backendtlspolicies.gateway.networking.k8s.io) that conflict with Traefik's CRD
-	// ownership, causing helm-install-traefik to enter CrashLoopBackOff.
+	// Disable the K3s components that conflict with the Gateway API CRDs Cilium uses.
 	if s.KSailConfig.Spec.Cluster.CNI == v1alpha1.CNICilium {
-		extraArgs = append(extraArgs,
-			k3dv1alpha5.K3sArgWithNodeFilters{
-				Arg:         "--disable=traefik",
-				NodeFilters: []string{serverNodeFilter},
-			},
-		)
+		extraArgs = append(extraArgs, ciliumDisabledK3sComponents()...)
 	}
 
 	// Disable metrics-server if explicitly disabled (K3s includes it by default)
