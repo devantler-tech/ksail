@@ -7,7 +7,10 @@ import (
 	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
 )
 
-var ValidateLocalGatewayAPICRDs = validateLocalGatewayAPICRDs
+// ValidateLocalGatewayAPICRDs exposes the archived-bundle admission check for tests.
+func ValidateLocalGatewayAPICRDs(definitions []apiextensionsv1.CustomResourceDefinition) error {
+	return validateLocalGatewayAPICRDs(definitions)
+}
 
 // SetGatewayAPICRDInstaller overrides the Gateway API CRD installer function for testing.
 func (c *Installer) SetGatewayAPICRDInstaller(fn GatewayAPICRDInstallerFunc) {
