@@ -172,10 +172,19 @@ func (p *Provider) ensureFirewallRules(
 	clusterName string,
 	desiredRules []hcloud.FirewallRule,
 ) (*hcloud.Firewall, error) {
-	if p.client == nil {
-		return nil, provider.ErrProviderUnavailable
-	}
+	return withFirewallRulesLock(ctx, p, clusterName+FirewallSuffix,
+		func(lock *firewallRulesLock) (*hcloud.Firewall, error) {
+			return p.ensureLockedFirewallRules(ctx, lock, clusterName, desiredRules)
+		},
+	)
+}
 
+func (p *Provider) ensureLockedFirewallRules(
+	ctx context.Context,
+	lock *firewallRulesLock,
+	clusterName string,
+	desiredRules []hcloud.FirewallRule,
+) (*hcloud.Firewall, error) {
 	firewallName := clusterName + FirewallSuffix
 
 	firewall, _, err := p.client.Firewall.GetByName(ctx, firewallName)
@@ -194,7 +203,11 @@ func (p *Provider) ensureFirewallRules(
 			)
 		}
 
-		err = p.setRulesIfChanged(ctx, firewall, desiredRules)
+		// Keep the API grants of nested clusters hosted here, so a host update does not
+		// cut them off; their sources follow the host API rule in desiredRules.
+		desiredRules = withNestedAPIGrants(desiredRules, firewall.Rules)
+
+		err = p.setRulesIfChanged(ctx, lock, firewall, desiredRules)
 		if err != nil {
 			return nil, err
 		}
@@ -204,13 +217,24 @@ func (p *Provider) ensureFirewallRules(
 		return firewall, nil
 	}
 
-	result, _, err := p.client.Firewall.Create(ctx, hcloud.FirewallCreateOpts{
+	result, response, err := p.client.Firewall.Create(ctx, hcloud.FirewallCreateOpts{
 		Name:   firewallName,
 		Labels: ResourceLabels(clusterName),
 		Rules:  desiredRules,
 	})
 	if err != nil {
+		lock.recordWriteError(response, err)
+
 		return nil, fmt.Errorf("failed to create firewall %s: %w", firewallName, err)
+	}
+
+	err = lock.waitForActions(ctx, result.Actions)
+	if err != nil {
+		return nil, fmt.Errorf(
+			"failed to apply initial firewall rules for %s: %w",
+			firewallName,
+			err,
+		)
 	}
 
 	return result.Firewall, nil
@@ -219,6 +243,8 @@ func (p *Provider) ensureFirewallRules(
 // SyncFirewallRules updates an existing firewall's rules to match the current secure
 // rule set. This migrates already-created clusters to the hardened configuration
 // on the next `ksail cluster update`.
+// API grants of nested clusters hosted on this cluster are kept, with their sources
+// following the host Kubernetes API rule.
 // When allowedCIDRs is non-empty, the Kubernetes API and Talos API rules
 // restrict source IPs to the specified CIDR blocks instead of 0.0.0.0/0 and ::/0.
 func (p *Provider) SyncFirewallRules(
@@ -226,22 +252,25 @@ func (p *Provider) SyncFirewallRules(
 	clusterName string,
 	allowedCIDRs []string,
 ) error {
-	if p.client == nil {
-		return provider.ErrProviderUnavailable
-	}
-
 	firewallName := clusterName + FirewallSuffix
 
-	firewall, _, err := p.client.Firewall.GetByName(ctx, firewallName)
-	if err != nil {
-		return fmt.Errorf("failed to get firewall %s: %w", firewallName, err)
-	}
+	return p.mutateFirewallRules(ctx, firewallName, func(lock *firewallRulesLock) error {
+		firewall, _, err := p.client.Firewall.GetByName(ctx, firewallName)
+		if err != nil {
+			return fmt.Errorf("failed to get firewall %s: %w", firewallName, err)
+		}
 
-	if firewall == nil {
-		return nil // No firewall to sync
-	}
+		if firewall == nil {
+			return nil // No firewall to sync
+		}
 
-	return p.setRulesIfChanged(ctx, firewall, buildFirewallRules(allowedCIDRs))
+		return p.setRulesIfChanged(
+			ctx,
+			lock,
+			firewall,
+			withNestedAPIGrants(buildFirewallRules(allowedCIDRs), firewall.Rules),
+		)
+	})
 }
 
 // setRulesIfChanged replaces the firewall's rules with desiredRules unless they
@@ -249,6 +278,7 @@ func (p *Provider) SyncFirewallRules(
 // effect (or their failure is reported) before the caller relies on them.
 func (p *Provider) setRulesIfChanged(
 	ctx context.Context,
+	lock *firewallRulesLock,
 	firewall *hcloud.Firewall,
 	desiredRules []hcloud.FirewallRule,
 ) error {
@@ -256,18 +286,18 @@ func (p *Provider) setRulesIfChanged(
 		return nil
 	}
 
-	actions, _, err := p.client.Firewall.SetRules(ctx, firewall, hcloud.FirewallSetRulesOpts{
+	actions, response, err := p.client.Firewall.SetRules(ctx, firewall, hcloud.FirewallSetRulesOpts{
 		Rules: desiredRules,
 	})
 	if err != nil {
+		lock.recordWriteError(response, err)
+
 		return fmt.Errorf("failed to sync firewall rules for %s: %w", firewall.Name, err)
 	}
 
-	for _, action := range actions {
-		err = p.waitForAction(ctx, action)
-		if err != nil {
-			return fmt.Errorf("failed to apply firewall rules for %s: %w", firewall.Name, err)
-		}
+	err = lock.waitForActions(ctx, actions)
+	if err != nil {
+		return fmt.Errorf("failed to apply firewall rules for %s: %w", firewall.Name, err)
 	}
 
 	return nil

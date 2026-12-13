@@ -3,7 +3,19 @@ package lifecycle
 import (
 	"github.com/devantler-tech/ksail/v7/pkg/apis/cluster/v1alpha1"
 	clusterprovisioner "github.com/devantler-tech/ksail/v7/pkg/svc/provisioner/cluster"
+	"k8s.io/client-go/kubernetes"
 )
+
+// NewKubernetesCleanupProvisionerForTest constructs a fallback provisioner with a test client.
+func NewKubernetesCleanupProvisionerForTest(
+	client kubernetes.Interface, name, kubeconfigPath string,
+) clusterprovisioner.Provisioner {
+	return &kubernetesCleanupProvisioner{
+		clusterName:    name,
+		clientset:      client,
+		kubeconfigPath: kubeconfigPath,
+	}
+}
 
 // ResolveAWSRegionWithSourceForTest exposes resolveAWSRegion, which also reports whether the
 // region came from eks.yaml.

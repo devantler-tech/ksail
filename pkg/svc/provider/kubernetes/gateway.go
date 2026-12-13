@@ -12,12 +12,15 @@ import (
 
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/util/intstr"
 	"k8s.io/apimachinery/pkg/util/wait"
 	"k8s.io/client-go/dynamic"
+	gatewayv1 "sigs.k8s.io/gateway-api/apis/v1"
 )
 
 const (
@@ -80,6 +83,14 @@ type APIExposureSpec struct {
 	// directly to NodePort. Use this when the host cluster's LB controller (e.g. K3s
 	// klipper-lb) would bind the API port on the node, conflicting with the host API server.
 	SkipLoadBalancer bool
+
+	// priorGrant is set by ResolveExposure when the host firewall already admits the
+	// namespace before any tier runs, so a grant re-created during this resolution is never
+	// removed as a new one.
+	priorGrant bool
+	// skipHetznerFirewall permits ordinary networking when the host cannot
+	// be verified. An existing port hold still prevents releasing that port.
+	skipHetznerFirewall bool
 }
 
 // ExposureResult is the resolved, stable endpoint for a nested cluster's API server.
@@ -89,7 +100,8 @@ type ExposureResult struct {
 	// Port is the port clients should connect to.
 	Port int32
 	// Kind is one of ExposureGateway, ExposureLoadBalancer, or ExposureNodePort.
-	Kind string
+	Kind         string
+	cleanupGrant func(context.Context) error
 }
 
 // ServerURL returns the kubeconfig server URL for the resolved exposure.
@@ -147,6 +159,27 @@ func (p *Provider) ResolveExposure(
 ) (*ExposureResult, error) {
 	spec = spec.withDefaults()
 
+	var result *ExposureResult
+
+	err := p.WithNestedAPILifecycle(ctx, spec.Namespace, func(ctx context.Context) error {
+		var err error
+
+		result, err = p.resolveExposure(ctx, dynamicClient, spec)
+
+		return err
+	})
+
+	return result, err
+}
+
+func (p *Provider) resolveExposure(
+	ctx context.Context, dynamicClient dynamic.Interface, spec APIExposureSpec,
+) (*ExposureResult, error) {
+	err := p.readPriorExposureGrant(ctx, &spec)
+	if err != nil {
+		return nil, err
+	}
+
 	if spec.GatewayClassName != "" {
 		if dynamicClient == nil {
 			return nil, fmt.Errorf(
@@ -187,7 +220,7 @@ func (p *Provider) exposeViaGateway(
 	dynamicClient dynamic.Interface,
 	spec APIExposureSpec,
 ) (*ExposureResult, error) {
-	_, err := p.ensureService(ctx, spec, corev1.ServiceTypeClusterIP)
+	keepNodePort, err := p.prepareGatewayService(ctx, spec)
 	if err != nil {
 		return nil, err
 	}
@@ -202,12 +235,54 @@ func (p *Provider) exposeViaGateway(
 		return nil, err
 	}
 
-	addr, port, err := p.WaitForGateway(ctx, dynamicClient, spec.Namespace)
+	addr, port, err := p.waitForGateway(ctx, dynamicClient, spec.Namespace, keepNodePort)
 	if err != nil {
 		return nil, err
 	}
 
+	if keepNodePort {
+		err = p.ensureGatewayService(ctx, spec)
+		if err != nil {
+			return nil, err
+		}
+	}
+
 	return &ExposureResult{Address: addr, Port: port, Kind: ExposureGateway}, nil
+}
+
+func (p *Provider) prepareGatewayService(ctx context.Context, spec APIExposureSpec) (bool, error) {
+	service, err := p.nestedAPIService(ctx, spec.Namespace)
+	if err != nil && !errors.IsNotFound(err) {
+		return false, err
+	}
+
+	if hasNestedAPIPortHold(service) || spec.priorGrant {
+		if p.hetznerClient == nil {
+			return false, p.checkNestedAPIPortWithoutCredential(ctx, spec.Namespace, service)
+		}
+
+		if spec.skipHetznerFirewall {
+			return false, errUnverifiedNestedAPIPort
+		}
+
+		// TCPRoute can use the existing Service while the Gateway is coming up.
+		// A failed Gateway must leave its port allocated for existing clients.
+		return true, nil
+	}
+
+	return false, p.ensureGatewayService(ctx, spec)
+}
+
+func (p *Provider) ensureGatewayService(ctx context.Context, spec APIExposureSpec) error {
+	// ClusterIP releases the NodePort. Verify its grant is gone first.
+	err := p.retirePortForExposure(ctx, spec)
+	if err != nil {
+		return err
+	}
+
+	_, err = p.ensureService(ctx, spec, corev1.ServiceTypeClusterIP)
+
+	return err
 }
 
 // exposeViaLoadBalancer ensures a LoadBalancer Service and waits for an external address.
@@ -215,6 +290,18 @@ func (p *Provider) exposeViaLoadBalancer(
 	ctx context.Context,
 	spec APIExposureSpec,
 ) (*ExposureResult, error) {
+	// Preserve the existing Service when this caller cannot verify its held grant.
+	if p.hetznerClient == nil || spec.skipHetznerFirewall {
+		service, err := p.nestedAPIService(ctx, spec.Namespace)
+		if err != nil && !errors.IsNotFound(err) {
+			return nil, err
+		}
+
+		if hasNestedAPIPortHold(service) {
+			return nil, errUnverifiedNestedAPIPort
+		}
+	}
+
 	_, err := p.ensureService(ctx, spec, corev1.ServiceTypeLoadBalancer)
 	if err != nil {
 		return nil, err
@@ -225,7 +312,31 @@ func (p *Provider) exposeViaLoadBalancer(
 		return nil, err
 	}
 
+	// A LoadBalancer Service keeps its NodePort, so an earlier NodePort grant is removed only
+	// once clients reach the load balancer instead.
+	err = p.retirePortForExposure(ctx, spec)
+	if err != nil {
+		return nil, err
+	}
+
 	return &ExposureResult{Address: addr, Port: spec.APIPort, Kind: ExposureLoadBalancer}, nil
+}
+
+func (p *Provider) retirePortForExposure(ctx context.Context, spec APIExposureSpec) error {
+	if !spec.skipHetznerFirewall {
+		return p.RevokeNestedAPIGrant(ctx, spec.Namespace)
+	}
+
+	service, err := p.nestedAPIService(ctx, spec.Namespace)
+	if errors.IsNotFound(err) || serviceShowsNoNestedAPIPortHold(service) {
+		return nil
+	}
+
+	if err != nil {
+		return err
+	}
+
+	return errUnverifiedNestedAPIPort
 }
 
 // exposeViaNodePort ensures a NodePort Service and resolves a reachable node address.
@@ -238,7 +349,8 @@ func (p *Provider) exposeViaNodePort(
 		return nil, err
 	}
 
-	if len(svc.Spec.Ports) == 0 || svc.Spec.Ports[0].NodePort == 0 {
+	port := serviceAPINodePort(svc)
+	if port == 0 {
 		return nil, ErrNodePortNotAssigned
 	}
 
@@ -249,8 +361,15 @@ func (p *Provider) exposeViaNodePort(
 
 	result := &ExposureResult{
 		Address: addr,
-		Port:    svc.Spec.Ports[0].NodePort,
+		Port:    port,
 		Kind:    ExposureNodePort,
+	}
+
+	if !spec.skipHetznerFirewall {
+		err = p.grantNestedAPI(ctx, spec.priorGrant, svc, result)
+		if err != nil {
+			return nil, err
+		}
 	}
 
 	warnNodePortReachability(result)
@@ -327,8 +446,16 @@ func (p *Provider) ensureService(
 			return nil, fmt.Errorf("get existing API server service: %w", getErr)
 		}
 
+		svc.UID = existing.UID
 		svc.ResourceVersion = existing.ResourceVersion
+		svc.Finalizers = existing.Finalizers
+		svc.Annotations = existing.Annotations
 		preserveImmutableServiceFields(svc, existing, serviceType)
+
+		if hasNestedAPIPortHold(existing) &&
+			serviceAPINodePort(svc) != serviceAPINodePort(existing) {
+			return nil, errUnverifiedNestedAPIPort
+		}
 
 		created, err = p.client.CoreV1().
 			Services(spec.Namespace).
@@ -439,6 +566,15 @@ func (p *Provider) WaitForGateway(
 	dynamicClient dynamic.Interface,
 	namespace string,
 ) (string, int32, error) {
+	return p.waitForGateway(ctx, dynamicClient, namespace, false)
+}
+
+func (p *Provider) waitForGateway(
+	ctx context.Context,
+	dynamicClient dynamic.Interface,
+	namespace string,
+	verifyRoute bool,
+) (string, int32, error) {
 	var (
 		addr    string
 		port    int32
@@ -463,8 +599,11 @@ func (p *Provider) WaitForGateway(
 			var found bool
 
 			addr, port, found = extractGatewayAddress(gateway)
+			if found && verifyRoute {
+				found, condErr = gatewayCanRouteAPI(ctx, dynamicClient, namespace, gateway)
+			}
 
-			return found, nil
+			return found, condErr
 		},
 	)
 	if err == nil {
@@ -472,6 +611,97 @@ func (p *Provider) WaitForGateway(
 	}
 
 	return "", 0, mapWaitError(err, condErr, "waiting for Gateway", ErrGatewayNotReady)
+}
+
+// Before releasing an existing port, require status for the current Gateway
+// listener and the current TCPRoute attached to that Gateway.
+func gatewayCanRouteAPI(
+	ctx context.Context,
+	dynamicClient dynamic.Interface,
+	namespace string,
+	object *unstructured.Unstructured,
+) (bool, error) {
+	var gateway gatewayv1.Gateway
+
+	err := runtime.DefaultUnstructuredConverter.FromUnstructured(object.Object, &gateway)
+	if err != nil {
+		return false, fmt.Errorf("decode Gateway status: %w", err)
+	}
+
+	if !currentGatewayCondition(
+		gateway.Status.Conditions,
+		gateway.Generation,
+		string(gatewayv1.GatewayConditionProgrammed),
+	) {
+		return false, nil
+	}
+
+	for _, listener := range gateway.Status.Listeners {
+		if listener.Name == APIServiceName && currentGatewayCondition(
+			listener.Conditions, gateway.Generation, string(gatewayv1.ListenerConditionProgrammed),
+		) {
+			return tcpRouteAccepted(ctx, dynamicClient, namespace)
+		}
+	}
+
+	return false, nil
+}
+
+func tcpRouteAccepted(
+	ctx context.Context,
+	dynamicClient dynamic.Interface,
+	namespace string,
+) (bool, error) {
+	object, err := dynamicClient.Resource(tcpRouteGVR()).Namespace(namespace).Get(
+		ctx, TCPRouteName, metav1.GetOptions{},
+	)
+	if err != nil {
+		return false, fmt.Errorf("get TCPRoute: %w", err)
+	}
+
+	var route gatewayv1.TCPRoute
+
+	err = runtime.DefaultUnstructuredConverter.FromUnstructured(object.Object, &route)
+	if err != nil {
+		return false, fmt.Errorf("decode TCPRoute status: %w", err)
+	}
+
+	for _, parent := range route.Status.Parents {
+		if nestedGatewayParent(parent.ParentRef, namespace) &&
+			currentGatewayCondition(
+				parent.Conditions,
+				route.Generation,
+				string(gatewayv1.RouteConditionAccepted),
+			) &&
+			currentGatewayCondition(
+				parent.Conditions,
+				route.Generation,
+				string(gatewayv1.RouteConditionResolvedRefs),
+			) {
+			return true, nil
+		}
+	}
+
+	return false, nil
+}
+
+func nestedGatewayParent(ref gatewayv1.ParentReference, namespace string) bool {
+	return ref.Name == GatewayName && ref.Port == nil &&
+		(ref.Group == nil || *ref.Group == gatewayv1.Group(gatewayGVR().Group)) &&
+		(ref.Kind == nil || *ref.Kind == "Gateway") &&
+		(ref.Namespace == nil || *ref.Namespace == gatewayv1.Namespace(namespace)) &&
+		(ref.SectionName == nil || *ref.SectionName == APIServiceName)
+}
+
+func currentGatewayCondition(
+	conditions []metav1.Condition,
+	generation int64,
+	conditionType string,
+) bool {
+	condition := meta.FindStatusCondition(conditions, conditionType)
+
+	return generation > 0 && condition != nil && condition.ObservedGeneration == generation &&
+		condition.Status == metav1.ConditionTrue
 }
 
 // waitForLoadBalancer waits for the API server LoadBalancer Service to be assigned an ingress
@@ -647,6 +877,19 @@ func (p *Provider) DeleteAPIExposure(
 ) error {
 	namespace := NamespaceName(clusterName)
 
+	return p.WithNestedAPILifecycle(ctx, namespace, func(ctx context.Context) error {
+		return p.deleteAPIExposure(ctx, dynamicClient, namespace, clusterName)
+	})
+}
+
+func (p *Provider) deleteAPIExposure(
+	ctx context.Context, dynamicClient dynamic.Interface, namespace, clusterName string,
+) error {
+	err := p.RevokeNestedAPIGrantForNamespaceDeletion(ctx, namespace, clusterName)
+	if err != nil {
+		return err
+	}
+
 	// Delete TCPRoute + Gateway (only present on the Gateway path).
 	if dynamicClient != nil {
 		err := dynamicClient.Resource(tcpRouteGVR()).Namespace(namespace).Delete(
@@ -664,7 +907,29 @@ func (p *Provider) DeleteAPIExposure(
 		}
 	}
 
-	err := p.client.CoreV1().Services(namespace).Delete(ctx, APIServiceName, metav1.DeleteOptions{})
+	return p.deleteReleasableAPIService(ctx, namespace)
+}
+
+func (p *Provider) deleteReleasableAPIService(ctx context.Context, namespace string) error {
+	service, err := p.nestedAPIService(ctx, namespace)
+	if errors.IsNotFound(err) {
+		return nil
+	}
+
+	if err != nil {
+		return err
+	}
+
+	if hasNestedAPIPortHold(service) {
+		return errUnverifiedNestedAPIPort
+	}
+
+	err = p.client.CoreV1().Services(namespace).Delete(ctx, APIServiceName, metav1.DeleteOptions{
+		Preconditions: &metav1.Preconditions{
+			UID:             &service.UID,
+			ResourceVersion: &service.ResourceVersion,
+		},
+	})
 	if err != nil && !errors.IsNotFound(err) {
 		return fmt.Errorf("delete API service: %w", err)
 	}
@@ -676,8 +941,9 @@ func buildAPIService(spec APIExposureSpec, serviceType corev1.ServiceType) *core
 	labels := CommonLabels(spec.ClusterName)
 
 	return &corev1.Service{
-		Name:   APIServiceName,
-		Labels: labels,
+		Name:      APIServiceName,
+		Namespace: spec.Namespace,
+		Labels:    labels,
 		Spec: corev1.ServiceSpec{
 			Type:     serviceType,
 			Selector: spec.BackendSelector,

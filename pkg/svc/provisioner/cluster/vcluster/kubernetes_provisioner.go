@@ -107,8 +107,6 @@ func NewKubernetesProvisioner(cfg KubernetesProvisionerConfig) (*KubernetesProvi
 // After chart installation, it manually extracts the kubeconfig from the vc-<name>
 // Secret and sets up a port-forward to the vCluster pod (bypassing ConnectHelm which
 // blocks indefinitely on port-forwarding).
-//
-//nolint:funlen,cyclop // sequential setup with many error-checks and branches
 func (p *KubernetesProvisioner) Create(
 	ctx context.Context,
 	name string,
@@ -121,130 +119,22 @@ func (p *KubernetesProvisioner) Create(
 
 	namespace := NamespacePrefix + clusterName
 
-	// Preserve the host kubeconfig's current-context (which MergeKubeconfig would otherwise
-	// overwrite with the nested cluster) when the host is resolved from current-context. With an
-	// explicit host context configured, leave the user pointed at the new nested cluster.
-	restoreContext, err := k8s.PreserveCurrentContextUnlessExplicit(p.kubeconfigPath, p.hostContext)
+	err := p.k8sProvider.WithNestedAPILifecycle(ctx, namespace, func(ctx context.Context) error {
+		return p.createNestedCluster(ctx, clusterName, namespace)
+	})
 	if err != nil {
-		return fmt.Errorf("preserve host kubeconfig context: %w", err)
+		return fmt.Errorf("create vCluster: %w", err)
 	}
-
-	defer restoreContext()
-
-	// Step 1: Pre-create the namespace with KSail labels so it is discoverable
-	// via `ksail cluster list --provider Kubernetes`. Setting CreateNamespace: false
-	// below prevents the Helm driver from creating it without our labels.
-	nsObj := &corev1.Namespace{
-		Name:   namespace,
-		Labels: kubernetesprovider.CommonLabels(clusterName),
-	}
-
-	_, nsErr := p.hostClientset.CoreV1().Namespaces().Create(
-		ctx, nsObj, metav1.CreateOptions{},
-	)
-	if nsErr != nil && !apierrors.IsAlreadyExists(nsErr) {
-		return fmt.Errorf("pre-create vCluster namespace %s: %w", namespace, nsErr)
-	}
-
-	// Step 1b: Resolve a stable, server-side exposure (Gateway → NodePort) for the vCluster API
-	// server. The LoadBalancer tier is skipped to avoid the host LB controller (e.g. K3s
-	// klipper-lb) binding the API server port on the node. The Service targets the vCluster pods,
-	// which the Helm release creates; the address is resolved up-front for the proxy cert SANs.
-	exposure, err := p.k8sProvider.ResolveExposure(
-		ctx, p.dynamicClient,
-		kubernetesprovider.APIExposureSpec{
-			ClusterName:      clusterName,
-			Namespace:        namespace,
-			BackendSelector:  map[string]string{"app": "vcluster", "release": clusterName},
-			APIPort:          vclusterAPIServerPort,
-			GatewayClassName: p.gatewayClassName,
-			HostAddress:      p.restConfig.Host,
-			SkipLoadBalancer: true,
-		},
-	)
-	if err != nil {
-		return fmt.Errorf("expose vCluster API server: %w", err)
-	}
-
-	// Step 2: Deploy the vCluster Helm chart
-	opts := &cli.CreateOptions{
-		ChartVersion:    vclusterconfigmanager.ChartVersion(),
-		ChartName:       "vcluster",
-		ChartRepo:       "https://charts.loft.sh",
-		Connect:         false,
-		CreateNamespace: false,
-	}
-
-	// Resolve the storage precedence (explicit vcluster.yaml > host StorageClass auto-detect >
-	// emptyDir default) before deploying. This fails fast if the user requested persistent
-	// storage the host cannot provide, and otherwise decides whether to force emptyDir.
-	disablePersistence, err := resolvePersistenceDisabled(ctx, p.hostClientset, p.valuesPath)
-	if err != nil {
-		return fmt.Errorf("resolve vCluster persistence: %w", err)
-	}
-
-	valuesFiles, cleanup, err := buildValuesFiles(
-		p.valuesPath, p.disableFlannel, exposure.Address, disablePersistence,
-	)
-	if err != nil {
-		return fmt.Errorf("prepare values files: %w", err)
-	}
-	defer cleanup()
-
-	opts.Values = valuesFiles
-
-	globalFlags := p.newHostGlobalFlags(namespace)
-	logger := p.newLogger()
-
-	_, _ = fmt.Fprintf(os.Stdout,
-		"► creating vCluster %q in namespace %s on host context %s\n",
-		clusterName, namespace, p.hostContext,
-	)
-
-	err = cli.CreateHelm(ctx, opts, globalFlags, clusterName, logger)
-	if err != nil {
-		return fmt.Errorf("create vCluster via Helm: %w", err)
-	}
-
-	// Step 3: Wait for the kubeconfig Secret to appear
-	_, _ = fmt.Fprintln(os.Stdout, "► waiting for vCluster kubeconfig secret")
-
-	kubeconfigData, err := p.waitForKubeconfigSecret(ctx, clusterName, namespace)
-	if err != nil {
-		p.dumpNestedVClusterFailureDiagnostics(ctx, namespace)
-
-		return fmt.Errorf("get kubeconfig secret: %w", err)
-	}
-
-	// Step 4: Rewrite kubeconfig to point at the stable exposure address.
-	contextName := KubernetesContextName(clusterName)
-
-	rewrittenKubeconfig, err := rewriteVClusterKubeconfig(
-		kubeconfigData, exposure.ServerURL(), clusterName,
-	)
-	if err != nil {
-		return fmt.Errorf("rewrite vCluster kubeconfig: %w", err)
-	}
-
-	// Step 5: Verify the saved endpoint is ready before publishing its kubeconfig.
-	_, _ = fmt.Fprintln(os.Stdout, "► waiting for vCluster API server")
-
-	err = mergeReadyVClusterKubeconfig(
-		ctx, p.kubeconfigPath, rewrittenKubeconfig, vclusterWaitInterval, vclusterReadyTimeout(),
-	)
-	if err != nil {
-		p.dumpNestedVClusterFailureDiagnostics(ctx, namespace)
-
-		return fmt.Errorf("publish vCluster kubeconfig: %w", err)
-	}
-
-	_, _ = fmt.Fprintf(os.Stdout, "✓ vCluster %q ready (context: %s)\n", clusterName, contextName)
 
 	return nil
 }
 
 // Delete removes the vCluster from the host cluster using the Helm driver.
 func (p *KubernetesProvisioner) Delete(ctx context.Context, name string) error {
+	if p.restConfig == nil || p.restConfig.Host == "" {
+		return fmt.Errorf("resolve vCluster deletion host: %w", clustererr.ErrConfigNil)
+	}
+
 	clusterName := p.clusterName
 	if clusterName == "" {
 		clusterName = name
@@ -252,32 +142,15 @@ func (p *KubernetesProvisioner) Delete(ctx context.Context, name string) error {
 
 	namespace := NamespacePrefix + clusterName
 
-	deleteOpts := &cli.DeleteOptions{
-		DeleteNamespace: true,
-		DeleteContext:   true,
-		IgnoreNotFound:  true,
-	}
-
-	globalFlags := p.newHostGlobalFlags(namespace)
-	logger := p.newLogger()
-
-	_, _ = fmt.Fprintf(
-		os.Stdout,
-		"► deleting vCluster %q from namespace %s\n",
-		clusterName,
-		namespace,
-	)
-
-	// platformClient is nil — no platform integration for local clusters.
-	err := cli.DeleteHelm(ctx, nil, deleteOpts, globalFlags, clusterName, logger)
+	err := p.k8sProvider.WithNestedAPILifecycle(ctx, namespace, func(ctx context.Context) error {
+		return p.deleteNestedHelmRelease(ctx, clusterName, namespace)
+	})
 	if err != nil {
-		return fmt.Errorf("delete vCluster via Helm: %w", err)
+		return fmt.Errorf("delete vCluster: %w", err)
 	}
 
-	// Clean up kubeconfig entries
 	contextName := KubernetesContextName(clusterName)
 	_ = k8s.CleanupKubeconfig(p.kubeconfigPath, contextName, contextName, contextName, os.Stdout)
-
 	_, _ = fmt.Fprintf(os.Stdout, "✓ vCluster %q deleted\n", clusterName)
 
 	return nil
@@ -488,4 +361,130 @@ func (p *KubernetesProvisioner) newLogger() loftlog.Logger {
 // resolve the created context must use this rather than the distribution default.
 func KubernetesContextName(clusterName string) string {
 	return "vcluster-" + clusterName
+}
+
+//nolint:funlen,cyclop // sequential setup with many error-checks and branches
+func (p *KubernetesProvisioner) createNestedCluster(
+	ctx context.Context, clusterName, namespace string,
+) error {
+	// Preserve the host kubeconfig's current-context (which MergeKubeconfig would otherwise
+	// overwrite with the nested cluster) when the host is resolved from current-context. With an
+	// explicit host context configured, leave the user pointed at the new nested cluster.
+	restoreContext, err := k8s.PreserveCurrentContextUnlessExplicit(p.kubeconfigPath, p.hostContext)
+	if err != nil {
+		return fmt.Errorf("preserve host kubeconfig context: %w", err)
+	}
+
+	defer restoreContext()
+
+	// Step 1: Pre-create the namespace with KSail labels so it is discoverable
+	// via `ksail cluster list --provider Kubernetes`. Setting CreateNamespace: false
+	// below prevents the Helm driver from creating it without our labels.
+	nsObj := &corev1.Namespace{
+		Name:   namespace,
+		Labels: kubernetesprovider.CommonLabels(clusterName),
+	}
+
+	_, nsErr := p.hostClientset.CoreV1().Namespaces().Create(
+		ctx, nsObj, metav1.CreateOptions{},
+	)
+	if nsErr != nil && !apierrors.IsAlreadyExists(nsErr) {
+		return fmt.Errorf("pre-create vCluster namespace %s: %w", namespace, nsErr)
+	}
+
+	// Step 1b: Resolve a stable, server-side exposure (Gateway → NodePort) for the vCluster API
+	// server. The LoadBalancer tier is skipped to avoid the host LB controller (e.g. K3s
+	// klipper-lb) binding the API server port on the node. The Service targets the vCluster pods,
+	// which the Helm release creates; the address is resolved up-front for the proxy cert SANs.
+	exposure, err := p.k8sProvider.ResolveExposure(
+		ctx, p.dynamicClient,
+		kubernetesprovider.APIExposureSpec{
+			ClusterName:      clusterName,
+			Namespace:        namespace,
+			BackendSelector:  map[string]string{"app": vclusterChartName, "release": clusterName},
+			APIPort:          vclusterAPIServerPort,
+			GatewayClassName: p.gatewayClassName,
+			HostAddress:      p.restConfig.Host,
+			SkipLoadBalancer: true,
+		},
+	)
+	if err != nil {
+		return fmt.Errorf("expose vCluster API server: %w", exposure.CleanupOnFailure(ctx, err))
+	}
+
+	// Step 2: Deploy the vCluster Helm chart
+	opts := &cli.CreateOptions{
+		ChartVersion:    vclusterconfigmanager.ChartVersion(),
+		ChartName:       vclusterChartName,
+		ChartRepo:       "https://charts.loft.sh",
+		Connect:         false,
+		CreateNamespace: false,
+	}
+
+	// Resolve the storage precedence (explicit vcluster.yaml > host StorageClass auto-detect >
+	// emptyDir default) before deploying. This fails fast if the user requested persistent
+	// storage the host cannot provide, and otherwise decides whether to force emptyDir.
+	disablePersistence, err := resolvePersistenceDisabled(ctx, p.hostClientset, p.valuesPath)
+	if err != nil {
+		return fmt.Errorf("resolve vCluster persistence: %w", exposure.CleanupOnFailure(ctx, err))
+	}
+
+	valuesFiles, cleanup, err := buildValuesFiles(
+		p.valuesPath, p.disableFlannel, exposure.Address, disablePersistence,
+	)
+	if err != nil {
+		return fmt.Errorf("prepare values files: %w", exposure.CleanupOnFailure(ctx, err))
+	}
+	defer cleanup()
+
+	opts.Values = valuesFiles
+
+	globalFlags := p.newHostGlobalFlags(namespace)
+	logger := p.newLogger()
+
+	_, _ = fmt.Fprintf(os.Stdout,
+		"► creating vCluster %q in namespace %s on host context %s\n",
+		clusterName, namespace, p.hostContext,
+	)
+
+	err = cli.CreateHelm(ctx, opts, globalFlags, clusterName, logger)
+	if err != nil {
+		return fmt.Errorf("create vCluster via Helm: %w", exposure.CleanupOnFailure(ctx, err))
+	}
+
+	// Step 3: Wait for the kubeconfig Secret to appear
+	_, _ = fmt.Fprintln(os.Stdout, "► waiting for vCluster kubeconfig secret")
+
+	kubeconfigData, err := p.waitForKubeconfigSecret(ctx, clusterName, namespace)
+	if err != nil {
+		p.dumpNestedVClusterFailureDiagnostics(ctx, namespace)
+
+		return fmt.Errorf("get kubeconfig secret: %w", exposure.CleanupOnFailure(ctx, err))
+	}
+
+	// Step 4: Rewrite kubeconfig to point at the stable exposure address.
+	contextName := KubernetesContextName(clusterName)
+
+	rewrittenKubeconfig, err := rewriteVClusterKubeconfig(
+		kubeconfigData, exposure.ServerURL(), clusterName,
+	)
+	if err != nil {
+		return fmt.Errorf("rewrite vCluster kubeconfig: %w", exposure.CleanupOnFailure(ctx, err))
+	}
+
+	// Step 5: Verify the saved endpoint is ready before publishing its kubeconfig.
+	_, _ = fmt.Fprintln(os.Stdout, "► waiting for vCluster API server")
+
+	err = mergeReadyVClusterKubeconfig(
+		ctx, p.kubeconfigPath, rewrittenKubeconfig, vclusterWaitInterval, vclusterReadyTimeout(),
+	)
+	if err != nil {
+		p.dumpNestedVClusterFailureDiagnostics(ctx, namespace)
+
+		return fmt.Errorf("publish vCluster kubeconfig: %w", exposure.CleanupOnFailure(ctx, err))
+	}
+
+	_, _ = fmt.Fprintf(os.Stdout, "✓ vCluster %q ready (context: %s)\n", clusterName, contextName)
+
+	return nil
 }

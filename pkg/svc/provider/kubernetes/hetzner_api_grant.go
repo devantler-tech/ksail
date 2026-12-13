@@ -1,0 +1,612 @@
+package kubernetes
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/devantler-tech/ksail/v7/pkg/apis/cluster/v1alpha1"
+	"github.com/devantler-tech/ksail/v7/pkg/svc/credentials"
+	"github.com/devantler-tech/ksail/v7/pkg/svc/provider/hetzner"
+	"github.com/hetznercloud/hcloud-go/v2/hcloud"
+	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
+)
+
+var (
+	// ErrInvalidHetznerHost identifies an ambiguous host identity that prevents safe grant management.
+	ErrInvalidHetznerHost = errors.New("invalid Hetzner host identity")
+	// ErrHetznerGrantCredentials means the host nodes are Hetzner servers but no Hetzner
+	// credential is available to read their firewall, so deletion stops instead of possibly
+	// leaving a nested API port open.
+	ErrHetznerGrantCredentials = errors.New(
+		"hetzner credential required to revoke nested API grant",
+	)
+	errOrphanedNestedAPINamespacePresent = errors.New("the nested namespace still exists")
+	errOrphanedNestedAPIHostUnverified   = errors.New("the Hetzner host could not be verified")
+)
+
+// WithHetznerAPIFirewall enables source-restricted grants for owned Hetzner host nodes.
+// Configure it before sharing the provider. Nil grants nothing and leaves exposure unchanged on
+// hosts without Hetzner nodes. On a Hetzner host the firewall cannot be read without it, so a
+// tier that would release a granted NodePort (Gateway, LoadBalancer) fails and exposure falls
+// back to NodePort, and deletion stops (ErrHetznerGrantCredentials) when a grant
+// cannot be ruled out with the caller's permissions.
+func (p *Provider) WithHetznerAPIFirewall(client *hcloud.Client) *Provider {
+	p.hetznerClient = client
+
+	return p
+}
+
+// WithHetznerAPIFirewallFromEnvironment uses the same optional credential as cloud discovery.
+// No token means no cloud reads or mutations, preserving other Kubernetes hosts' behavior.
+func (p *Provider) WithHetznerAPIFirewallFromEnvironment() *Provider {
+	token := (credentials.EnvResolver{}).Value(credentials.HetznerToken)
+	if token != "" {
+		p.hetznerClient = hcloud.NewClient(hcloud.WithToken(token))
+	}
+
+	return p
+}
+
+// priorNestedAPIGrant reports whether the owned host firewall already admits the nested
+// cluster in namespace. The firewall is the only record of a grant, so a resolution reads it
+// before any tier runs and compensation never removes a grant that predates the attempt.
+func (p *Provider) priorNestedAPIGrant(ctx context.Context, namespace string) (bool, error) {
+	if p == nil || p.hetznerClient == nil {
+		return false, nil
+	}
+
+	host, err := p.ownedHetznerHost(ctx, false)
+	if apierrors.IsForbidden(err) {
+		return false, nil
+	}
+
+	if err != nil || host == "" {
+		return false, err
+	}
+
+	granted, err := hetzner.NewProvider(p.hetznerClient).HasNestedAPIGrant(ctx, host, namespace)
+	if err != nil {
+		return false, fmt.Errorf("read nested API grant: %w", err)
+	}
+
+	return granted, nil
+}
+
+// A credential from another project must never authorize a firewall change.
+// Fresh exposure and an existing Gateway without a held port can still use
+// the host's ordinary Kubernetes networking.
+func (p *Provider) readPriorExposureGrant(ctx context.Context, spec *APIExposureSpec) error {
+	scope := p.currentNestedAPIScope(ctx, spec.Namespace)
+	if scope != nil && scope.hostReadUncertain {
+		spec.skipHetznerFirewall = true
+
+		return nil
+	}
+
+	prior, err := p.priorNestedAPIGrant(ctx, spec.Namespace)
+	if errors.Is(err, errHetznerHostOutsideProject) {
+		service, readErr := p.nestedAPIService(ctx, spec.Namespace)
+		if apierrors.IsNotFound(readErr) || isUnheldGatewayService(spec, service) {
+			spec.skipHetznerFirewall = true
+
+			return nil
+		}
+
+		return errors.Join(err, readErr)
+	}
+
+	spec.priorGrant = prior
+
+	return err
+}
+
+func isUnheldGatewayService(spec *APIExposureSpec, service *corev1.Service) bool {
+	return spec.GatewayClassName != "" && serviceShowsNoNestedAPIPortHold(service) &&
+		service.Spec.Type == corev1.ServiceTypeClusterIP && serviceAPINodePort(service) == 0
+}
+
+// grantNestedAPI admits the NodePort of the nested cluster in namespace on its owned Hetzner
+// host. The grant is keyed by namespace, which is unique on the host. Compensation removes
+// it only when this attempt created it and the firewall held no grant for the namespace
+// before the resolution started (prior), so a failed duplicate create keeps a running
+// cluster's grant.
+func (p *Provider) grantNestedAPI(
+	ctx context.Context,
+	prior bool,
+	service *corev1.Service,
+	result *ExposureResult,
+) error {
+	host, err := p.ownedHetznerHost(ctx, true)
+	if apierrors.IsForbidden(err) {
+		return nil
+	}
+
+	if err != nil || host == "" {
+		return err
+	}
+
+	return p.grantOwnedNestedAPIPort(ctx, host, service, prior, result)
+}
+
+func (p *Provider) grantOwnedNestedAPIPort(
+	ctx context.Context, host string, service *corev1.Service, prior bool, result *ExposureResult,
+) error {
+	namespace := service.Namespace
+
+	scope := p.currentNestedAPIScope(ctx, namespace)
+	if scope == nil || !scope.leased {
+		return errNestedAPILifecycleScope
+	}
+
+	err := p.setNestedAPIPortHold(ctx, service, true)
+	if err != nil {
+		return err
+	}
+
+	cloud := hetzner.NewProvider(p.hetznerClient)
+
+	created, err := cloud.GrantNestedAPIPort(ctx, host, namespace, int(result.Port))
+	if created && !prior {
+		result.cleanupGrant = func(ctx context.Context) error {
+			if p.currentNestedAPIScope(ctx, namespace) != scope {
+				return errNestedAPILifecycleScope
+			}
+
+			return p.revokeHeldNestedAPIPort(ctx, cloud, host, namespace, service.UID)
+		}
+	}
+
+	if err != nil {
+		// A failed action wait can follow an applied rule. Retain both failures if
+		// compensating cleanup cannot establish removal.
+		err = errors.Join(
+			err,
+			p.clearUnusedNestedAPIPortHold(ctx, cloud, host, service, prior, err),
+		)
+		err = result.CleanupOnFailure(ctx, err)
+
+		return fmt.Errorf("grant nested API access: %w", err)
+	}
+
+	return nil
+}
+
+func (p *Provider) clearUnusedNestedAPIPortHold(
+	ctx context.Context,
+	cloud *hetzner.Provider,
+	host string,
+	service *corev1.Service,
+	prior bool,
+	grantErr error,
+) error {
+	if prior || hasNestedAPIPortHold(service) ||
+		!errors.Is(grantErr, hetzner.ErrNestedAPIGrantNotAttempted) {
+		return nil
+	}
+
+	checkCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), nestedGrantCleanupTimeout)
+	defer cancel()
+
+	granted, err := cloud.HasNestedAPIGrant(checkCtx, host, service.Namespace)
+	if err != nil {
+		return fmt.Errorf("verify unapplied nested API grant: %w", err)
+	}
+
+	if granted {
+		return errUnverifiedNestedAPIPort
+	}
+
+	return p.clearNestedAPIPortHold(checkCtx, service.Namespace, service.UID)
+}
+
+// RevokeNestedAPIGrant removes the grant of the nested cluster in namespace. It discovers
+// the host independently of the namespace, so deletion can retry after a failed create or
+// after namespace removal. Firewall verification requires a Hetzner credential.
+// Namespace-only clients can proceed when the managed Service shows no port reservation.
+func (p *Provider) RevokeNestedAPIGrant(ctx context.Context, namespace string) error {
+	return p.RevokeNestedAPIGrantForNamespaceDeletion(ctx, namespace, "")
+}
+
+// RecoverOrphanedNestedAPIGrant removes only the owned Hetzner firewall grant
+// for a namespace confirmed absent while the lifecycle Lease is held.
+func (p *Provider) RecoverOrphanedNestedAPIGrant(ctx context.Context, namespace string) error {
+	if p.hetznerClient == nil {
+		return ErrHetznerGrantCredentials
+	}
+
+	return p.WithNestedAPILifecycle(ctx, namespace, func(ctx context.Context) error {
+		scope := p.currentNestedAPIScope(ctx, namespace)
+		if scope == nil || !scope.leased {
+			return errOrphanedNestedAPIHostUnverified
+		}
+
+		_, err := p.client.CoreV1().Namespaces().Get(ctx, namespace, metav1.GetOptions{})
+		switch {
+		case apierrors.IsNotFound(err):
+			return p.revokeVerifiedOrphanedNestedAPIGrant(ctx, namespace)
+		case err != nil:
+			return fmt.Errorf("verify orphaned nested API namespace: %w", err)
+		default:
+			return fmt.Errorf("%s: %w", namespace, errOrphanedNestedAPINamespacePresent)
+		}
+	})
+}
+
+func (p *Provider) revokeVerifiedOrphanedNestedAPIGrant(
+	ctx context.Context,
+	namespace string,
+) error {
+	host, err := p.ownedHetznerHost(ctx, false)
+	if err != nil {
+		return err
+	}
+
+	if host == "" {
+		return errOrphanedNestedAPIHostUnverified
+	}
+
+	cloud := hetzner.NewProvider(p.hetznerClient)
+
+	return revokeNestedAPIPort(ctx, cloud, host, namespace)
+}
+
+// RevokeNestedAPIGrantForNamespaceDeletion lets a caller that cannot read host
+// nodes continue when the live KSail-owned namespace contains no API Service.
+// For a missing namespace or a held Service, firewall verification still applies.
+func (p *Provider) RevokeNestedAPIGrantForNamespaceDeletion(
+	ctx context.Context,
+	namespace, clusterName string,
+) error {
+	if p == nil {
+		return nil
+	}
+
+	return p.WithNestedAPILifecycle(ctx, namespace, func(ctx context.Context) error {
+		return p.revokeNestedAPIGrant(ctx, namespace, clusterName)
+	})
+}
+
+func (p *Provider) revokeNestedAPIGrant(ctx context.Context, namespace, clusterName string) error {
+	service, err := p.nestedAPIService(ctx, namespace)
+	if err != nil && !apierrors.IsNotFound(err) {
+		return err
+	}
+
+	if p.hetznerClient == nil {
+		err = p.checkNestedAPIPortWithoutCredential(ctx, namespace, service)
+	} else {
+		err = p.revokeNestedAPIPortWithCredential(ctx, namespace, service)
+	}
+
+	scope := p.currentNestedAPIScope(ctx, namespace)
+	if !apierrors.IsForbidden(err) || service != nil || clusterName == "" ||
+		scope == nil || scope.leased {
+		return err
+	}
+
+	owned, verifyErr := p.liveNamespaceOwnsNestedAPI(ctx, namespace, clusterName)
+	if !owned {
+		return errors.Join(err, verifyErr)
+	}
+
+	_, _ = fmt.Fprintf(
+		os.Stderr,
+		"warning: deleting the owned namespace %s without a host firewall inspection; its API Service is absent\n",
+		namespace,
+	)
+
+	return nil
+}
+
+func (p *Provider) liveNamespaceOwnsNestedAPI(
+	ctx context.Context, namespace, clusterName string,
+) (bool, error) {
+	active, err := p.client.CoreV1().Namespaces().Get(ctx, namespace, metav1.GetOptions{})
+	if err != nil {
+		return false, fmt.Errorf("verify live namespace before restricted API cleanup: %w", err)
+	}
+
+	return active.UID != "" && active.Labels[LabelManagedBy] == LabelManagedByValue &&
+		active.Labels[LabelClusterName] == clusterName, nil
+}
+
+func (p *Provider) checkNestedAPIPortWithoutCredential(
+	ctx context.Context, namespace string, service *corev1.Service,
+) error {
+	if serviceShowsNoNestedAPIPortHold(service) {
+		return nil
+	}
+
+	if hasNestedAPIPortHold(service) {
+		return fmt.Errorf(
+			"%w: set %s and retry",
+			ErrHetznerGrantCredentials,
+			v1alpha1.DefaultHetznerTokenEnvVar,
+		)
+	}
+
+	return p.requireNoHetznerHost(ctx, namespace)
+}
+
+func (p *Provider) revokeNestedAPIPortWithCredential(
+	ctx context.Context, namespace string, service *corev1.Service,
+) error {
+	host, err := p.ownedHetznerHost(ctx, false)
+	if apierrors.IsForbidden(err) && serviceShowsNoNestedAPIPortHold(service) {
+		return nil
+	}
+
+	if err != nil {
+		return err
+	}
+
+	held := hasNestedAPIPortHold(service)
+	if host == "" {
+		if held {
+			return errUnverifiedNestedAPIPort
+		}
+
+		return nil
+	}
+
+	scope := p.currentNestedAPIScope(ctx, namespace)
+	if scope == nil || !scope.leased {
+		return errNestedAPILifecycleScope
+	}
+
+	cloud := hetzner.NewProvider(p.hetznerClient)
+	if held {
+		return p.revokeHeldNestedAPIPort(ctx, cloud, host, namespace, service.UID)
+	}
+
+	return revokeNestedAPIPort(ctx, cloud, host, namespace)
+}
+
+func (p *Provider) revokeHeldNestedAPIPort(
+	ctx context.Context, cloud *hetzner.Provider, host, namespace string, serviceUID types.UID,
+) error {
+	err := revokeNestedAPIPort(ctx, cloud, host, namespace)
+	if err != nil {
+		return err
+	}
+
+	return p.clearNestedAPIPortHold(ctx, namespace, serviceUID)
+}
+
+func (p *Provider) clearNestedAPIPortHold(
+	ctx context.Context,
+	namespace string,
+	serviceUID types.UID,
+) error {
+	service, err := p.nestedAPIService(ctx, namespace)
+	if apierrors.IsNotFound(err) {
+		return nil
+	}
+
+	if err != nil || !hasNestedAPIPortHold(service) {
+		return err
+	}
+
+	if service.UID != serviceUID {
+		return errUnverifiedNestedAPIPort
+	}
+
+	return p.setNestedAPIPortHold(ctx, service, false)
+}
+
+func revokeNestedAPIPort(
+	ctx context.Context,
+	cloud *hetzner.Provider,
+	host, namespace string,
+) error {
+	err := cloud.RevokeNestedAPIPort(ctx, host, namespace)
+	if err != nil {
+		return fmt.Errorf("revoke nested API access: %w", err)
+	}
+
+	return nil
+}
+
+// requireNoHetznerHost verifies the host when an absent or unowned Service cannot
+// establish whether a firewall rule still admits a port.
+func (p *Provider) requireNoHetznerHost(ctx context.Context, namespace string) error {
+	nodes, err := p.hostNodes(ctx)
+	if err != nil {
+		return err
+	}
+
+	for _, node := range nodes {
+		if strings.HasPrefix(node.Spec.ProviderID, "hcloud://") {
+			return fmt.Errorf(
+				"%w: host node %q is a Hetzner server whose firewall may admit %s; "+
+					"set %s and retry",
+				ErrHetznerGrantCredentials,
+				node.Name,
+				namespace,
+				v1alpha1.DefaultHetznerTokenEnvVar,
+			)
+		}
+	}
+
+	return nil
+}
+
+// hostNodes preserves authorization errors so cleanup can distinguish an unreadable host
+// from a host without Hetzner nodes.
+func (p *Provider) hostNodes(ctx context.Context) ([]corev1.Node, error) {
+	nodes, err := p.client.CoreV1().Nodes().List(ctx, metav1.ListOptions{})
+	if err != nil {
+		return nil, fmt.Errorf("read host nodes for nested API grant: %w", err)
+	}
+
+	return nodes.Items, nil
+}
+
+const nestedGrantCleanupTimeout = 30 * time.Second
+
+// CleanupOnFailure compensates only an exposure that actually granted access.
+// It preserves the create error and bounds cleanup independently of cancelled readiness.
+// Callers that can fail after ResolveExposure must perform both operations in the
+// same WithNestedAPILifecycle callback and pass that callback's context here.
+func (r *ExposureResult) CleanupOnFailure(ctx context.Context, createErr error) error {
+	if r == nil || r.cleanupGrant == nil || createErr == nil {
+		return createErr
+	}
+
+	cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), nestedGrantCleanupTimeout)
+	defer cancel()
+
+	err := r.cleanupGrant(cleanupCtx)
+	if err != nil {
+		return errors.Join(createErr, fmt.Errorf("cleanup nested API grant: %w", err))
+	}
+
+	return createErr
+}
+
+// ownedHetznerHost requires all host nodes to belong to one KSail cluster and
+// have its owned firewall applied. Names and addresses alone grant no authority.
+func (p *Provider) ownedHetznerHost(ctx context.Context, requireAttached bool) (string, error) {
+	ids, err := p.hetznerHostNodeIDs(ctx, requireAttached)
+	if err != nil || len(ids) == 0 {
+		return "", err
+	}
+
+	host, servers, err := p.ownedHetznerServers(ctx, ids)
+	if err != nil || host == "" {
+		return "", err
+	}
+
+	firewall, _, err := p.hetznerClient.Firewall.GetByName(ctx, host+hetzner.FirewallSuffix)
+	if err != nil {
+		return "", fmt.Errorf("read Hetzner host firewall: %w", err)
+	}
+
+	if !ownedHostFirewall(firewall, host) ||
+		(requireAttached && !hostFirewallApplied(servers, firewall.ID)) {
+		return "", nil
+	}
+
+	return host, nil
+}
+
+// hetznerHostNodeIDs reads the host nodes' Hetzner server IDs. A grant needs every node to be
+// a Hetzner server, so any other node means no grant. A revoke skips nodes without a Hetzner
+// identity, such as a node that is still joining, so it cannot leave an opened port behind;
+// the remaining servers and the firewall must still prove ownership.
+func (p *Provider) hetznerHostNodeIDs(ctx context.Context, requireAll bool) ([]int64, error) {
+	if p == nil || p.hetznerClient == nil {
+		return nil, nil
+	}
+
+	nodes, err := p.hostNodes(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	ids := make([]int64, 0, len(nodes))
+
+	for _, node := range nodes {
+		text, ok := strings.CutPrefix(node.Spec.ProviderID, "hcloud://")
+		if !ok {
+			if requireAll {
+				return nil, nil
+			}
+
+			continue
+		}
+
+		id, parseErr := strconv.ParseInt(text, 10, 64)
+		if parseErr != nil || id <= 0 || strconv.FormatInt(id, 10) != text {
+			return nil, ErrInvalidHetznerHost
+		}
+
+		ids = append(ids, id)
+	}
+
+	return ids, nil
+}
+
+func ownedHostFirewall(firewall *hcloud.Firewall, host string) bool {
+	return firewall != nil && firewall.Labels[hetzner.LabelOwned] == hetzner.LabelOwnedValue &&
+		firewall.Labels[hetzner.LabelClusterName] == host
+}
+
+func hostFirewallApplied(servers []*hcloud.Server, firewallID int64) bool {
+	for _, server := range servers {
+		attached := false
+
+		for _, status := range server.PublicNet.Firewalls {
+			if status != nil && status.Firewall.ID == firewallID &&
+				status.Status == hcloud.FirewallStatusApplied {
+				attached = true
+
+				break
+			}
+		}
+
+		if !attached {
+			return false
+		}
+	}
+
+	return true
+}
+
+func (p *Provider) ownedHetznerServers(
+	ctx context.Context,
+	ids []int64,
+) (string, []*hcloud.Server, error) {
+	var host string
+
+	servers := make([]*hcloud.Server, 0, len(ids))
+	missing := 0
+
+	for _, id := range ids {
+		server, _, getErr := p.hetznerClient.Server.GetByID(ctx, id)
+		if getErr != nil {
+			return "", nil, fmt.Errorf("read Hetzner host server: %w", getErr)
+		}
+
+		if server == nil {
+			missing++
+
+			continue
+		}
+
+		if server.Labels[hetzner.LabelOwned] != hetzner.LabelOwnedValue {
+			return "", nil, nil
+		}
+
+		name := server.Labels[hetzner.LabelClusterName]
+		if name == "" || (host != "" && host != name) {
+			return "", nil, ErrInvalidHetznerHost
+		}
+
+		host = name
+
+		servers = append(servers, server)
+	}
+
+	if missing == len(ids) {
+		return "", nil, fmt.Errorf("%w: %w", ErrInvalidHetznerHost, errHetznerHostOutsideProject)
+	}
+
+	if missing > 0 {
+		return "", nil, ErrInvalidHetznerHost
+	}
+
+	return host, servers, nil
+}
+
+var errHetznerHostOutsideProject = errors.New(
+	"host servers are unavailable in the selected Hetzner project",
+)

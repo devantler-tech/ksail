@@ -150,10 +150,17 @@ Register the redirect URL with your provider, and point `ksail.local` at your In
 | `operator.image.pullPolicy`       | Operator image pull policy.                                                                                                          | `IfNotPresent`                          |
 | `operator.replicas`               | Number of operator replicas.                                                                                                         | `1`                                     |
 | `operator.leaderElection`         | Ensure a single active operator across replicas.                                                                                     | `true`                                  |
+| `operator.hetznerTokenSecret`     | Reference an existing Secret in the release namespace with an `HCLOUD_TOKEN` key for nested API firewall grants.                     | `""`                                    |
 | `operator.dockerSocket.enabled`   | Mount the host Docker socket for Docker-based distributions (Kind/K3d). Privileged and single-node — prefer VCluster/K3s in-cluster. | `false`                                 |
 | `operator.metricsBindAddress`     | Metrics bind address (`"0"` disables).                                                                                               | `"0"`                                   |
 | `operator.healthProbeBindAddress` | Health probe bind address.                                                                                                           | `":8081"`                               |
 | `operator.resources`              | Operator resource requests/limits.                                                                                                   | requests `100m`/`128Mi`, limits `256Mi` |
+
+For an operator that manages nested API firewall grants on a KSail-managed Hetzner host, configure
+`operator.hetznerTokenSecret` before upgrading. The referenced Secret must already exist in the
+release namespace and its `HCLOUD_TOKEN` key must hold a token for the host's Hetzner project
+with permission to manage its firewall. Supply the Secret through your normal secret delivery
+process and put only its name in the chart values.
 
 ### API
 
