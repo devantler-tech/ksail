@@ -223,10 +223,14 @@ func hasWorkloadImage(doc map[string]any, skipKinds []string) bool {
 		return false
 	}
 
-	template, _, _ := unstructured.NestedMap(doc, spec...)
+	podSpec, _, _ := unstructured.NestedMap(doc, spec...)
 
+	return podSpecHasImage(podSpec)
+}
+
+func podSpecHasImage(podSpec map[string]any) bool {
 	for _, kind := range []string{"containers", "initContainers", "ephemeralContainers"} {
-		containers, _, _ := unstructured.NestedSlice(template, kind)
+		containers, _, _ := unstructured.NestedSlice(podSpec, kind)
 		for _, item := range containers {
 			container, _ := item.(map[string]any)
 
