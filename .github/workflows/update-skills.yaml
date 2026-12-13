@@ -25,7 +25,7 @@ jobs:
       contents: write
       pull-requests: write
       id-token: write # lets update-agent-skills-action's skill updater prove its identity to the GitHub token broker (ADR 0020)
-    uses: devantler-tech/update-agent-skills-action/.github/workflows/update-agent-skills.yaml@1a46425a8d429a868cbfb1b6dbef7a9dae384a68 # v2.0.1
+    uses: devantler-tech/update-agent-skills-action/.github/workflows/update-agent-skills.yaml@c5e14b90c02d92e70905821d54ffcb4ca6b73445 # v2.0.2
     with:
       dir: .agents/skills
       # These are development skills our own agents use, not skills KSail publishes. Marking

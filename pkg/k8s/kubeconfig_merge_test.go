@@ -245,3 +245,28 @@ func TestMergeKubeconfig_InvalidExistingFile(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "failed to load existing kubeconfig")
 }
+
+func TestMergeKubeconfigReplacesDanglingFinalSymlink(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	path := filepath.Join(dir, "kubeconfig")
+	target := filepath.Join(dir, "missing-config")
+
+	err := os.Symlink(target, path)
+	if os.IsPermission(err) {
+		t.Skipf("symlinks are unavailable: %v", err)
+	}
+
+	require.NoError(t, err)
+	require.NoError(t, k8s.MergeKubeconfig(path, []byte(newKubeconfigCluster)))
+
+	info, err := os.Lstat(path)
+	require.NoError(t, err)
+	require.True(t, info.Mode().IsRegular())
+	require.NoFileExists(t, target)
+
+	merged, err := clientcmd.LoadFromFile(path)
+	require.NoError(t, err)
+	assert.Equal(t, "new-context", merged.CurrentContext)
+}
