@@ -71,6 +71,8 @@ func NewCreateCmd() *cobra.Command {
 
 	cmd.Flags().String("ttl", "",
 		"Auto-destroy cluster after duration (e.g. 1h, 30m, 2h30m). If not set, cluster persists indefinitely.")
+	cmd.Flags().String("bootstrap-assets", "",
+		"Use local Cilium, Gateway API and cloud controller release assets when creating Talos on Hetzner")
 
 	cmd.RunE = lifecycle.WrapHandler(cfgManager, handleCreateRunE)
 
@@ -98,6 +100,11 @@ func handleCreateRunE(
 	clusterflags.ApplyClusterMutationFlags(cmd, ctx.ClusterCfg)
 
 	err = validatePostMutationFlags(ctx)
+	if err != nil {
+		return err
+	}
+
+	err = prepareCreateBootstrapAssets(cmd, ctx.ClusterCfg)
 	if err != nil {
 		return err
 	}

@@ -44,6 +44,22 @@ func TestBaseInstallSuccess(t *testing.T) {
 	assert.True(t, mutated)
 }
 
+func TestBaseWithLocalChartSkipsRepository(t *testing.T) {
+	t.Parallel()
+
+	base, client := newBaseWithDefaults(t)
+	client.EXPECT().
+		GetReleaseStorageLabels(mock.Anything, "test-release", "test-namespace").
+		Return(nil, nil)
+	client.EXPECT().
+		InstallOrUpgradeChart(mock.Anything, mock.MatchedBy(func(spec *helm.ChartSpec) bool {
+			return spec.ChartName == "/fixture/vendor.tgz" && spec.RepoURL == ""
+		})).
+		Return(nil, nil)
+
+	require.NoError(t, base.WithLocalChart("/fixture/vendor.tgz").Install(t.Context()))
+}
+
 func TestBaseInstallProceedsWhenNoReleaseSecrets(t *testing.T) {
 	t.Parallel()
 

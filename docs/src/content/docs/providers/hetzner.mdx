@@ -24,6 +24,27 @@ The Hetzner provider is ideal when you:
 3. **Talos ISO or Schematic** *(Talos distribution only)* — Either KSail's automatically tracked default x86 Talos ISO must be available in your Hetzner Cloud project (for ARM, look up the matching ISO ID in the Hetzner Cloud Console), or a [Talos factory schematic ID](https://factory.talos.dev) can be provided via `spec.cluster.talos.schematicId` so KSail builds the snapshot automatically. See [Talos options](/configuration/declarative-configuration/#distribution-and-tool-options).
 4. **Docker** — Required locally for `ksail` CLI operations
 
+## Create a Talos cluster from archived bootstrap assets
+
+Talos clusters on Hetzner using Cilium can install three bootstrap
+components from a local directory:
+
+```bash
+ksail cluster create --bootstrap-assets /path/to/approved/bootstrap-assets
+```
+
+Provide the release-pinned Cilium chart as `cilium.tgz`, the matching
+experimental Gateway API release bundle as `gateway-api.yaml`, and the
+release-pinned Hetzner cloud controller chart as `hcloud-ccm.tgz`. KSail
+validates their release identities before provisioning and uses the
+supplied files during installation. Keep the approved directory available
+throughout creation.
+
+The target still needs an approved Talos boot image, Kubernetes and workload
+container images, and Hetzner API access. If the public image registries are
+unavailable, configure the targets to use an independently reachable mirror
+with the required images. Prepare any other enabled add-ons separately.
+
 ## Configuration
 
 ### Environment Variable

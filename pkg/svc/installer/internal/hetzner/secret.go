@@ -9,6 +9,7 @@ import (
 
 	"github.com/devantler-tech/ksail/v7/pkg/client/helm"
 	"github.com/devantler-tech/ksail/v7/pkg/k8s"
+	"github.com/devantler-tech/ksail/v7/pkg/svc/installer/bootstrapassets"
 	"github.com/devantler-tech/ksail/v7/pkg/svc/installer/internal/helmutil"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -277,7 +278,14 @@ func NewInstaller(
 // Install creates the required Hetzner Cloud API token secret and then
 // installs or upgrades the component via its Helm chart.
 func (h *Installer) Install(ctx context.Context) error {
-	err := InstallWithSecret(ctx, h.Base, h.kubeconfig, h.context, h.secretData)
+	base := h.Base
+
+	path := bootstrapassets.Path(ctx, bootstrapassets.HetznerChart)
+	if h.name == "hcloud-ccm" && path != "" {
+		base = base.WithLocalChart(path)
+	}
+
+	err := InstallWithSecret(ctx, base, h.kubeconfig, h.context, h.secretData)
 	if err != nil {
 		return fmt.Errorf("install %s: %w", h.name, err)
 	}

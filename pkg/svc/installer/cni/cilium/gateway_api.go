@@ -9,10 +9,13 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"path/filepath"
 	"strings"
 	"time"
 
 	"github.com/devantler-tech/ksail/v7/pkg/client/netretry"
+	"github.com/devantler-tech/ksail/v7/pkg/fsutil"
+	"github.com/devantler-tech/ksail/v7/pkg/svc/installer/bootstrapassets"
 	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
 	apiextensionsclient "k8s.io/apiextensions-apiserver/pkg/client/clientset/clientset"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -52,7 +55,7 @@ func gatewayAPICRDsURL() string {
 // Cilium requires these CRDs to be pre-installed when gatewayAPI.enabled is true.
 // See: https://docs.cilium.io/en/stable/network/servicemesh/gateway-api/gateway-api/#prerequisites
 func (c *Installer) installGatewayAPICRDs(ctx context.Context) error {
-	crds, err := fetchGatewayAPICRDs(ctx, gatewayAPICRDsURL(), c.GetTimeout())
+	crds, err := c.gatewayAPICRDs(ctx)
 	if err != nil {
 		return fmt.Errorf("fetch Gateway API CRDs: %w", err)
 	}
@@ -83,6 +86,83 @@ func (c *Installer) installGatewayAPICRDs(ctx context.Context) error {
 			})
 		if patchErr != nil {
 			return fmt.Errorf("apply CRD %s: %w", crd.Name, patchErr)
+		}
+	}
+
+	return nil
+}
+
+// ValidateBootstrapAssets ensures the local Cilium chart and Gateway API bundle
+// match the versions used by the online installer.
+func ValidateBootstrapAssets(ctx context.Context) error {
+	err := bootstrapassets.ValidateChart(
+		bootstrapassets.Path(ctx, bootstrapassets.CiliumChart), "cilium", chartVersion(),
+	)
+	if err != nil {
+		return fmt.Errorf("validate local Cilium chart: %w", err)
+	}
+
+	_, err = readLocalGatewayAPICRDs(bootstrapassets.Path(ctx, bootstrapassets.GatewayCRDs))
+
+	return err
+}
+
+func (c *Installer) gatewayAPICRDs(
+	ctx context.Context,
+) ([]apiextensionsv1.CustomResourceDefinition, error) {
+	if path := bootstrapassets.Path(ctx, bootstrapassets.GatewayCRDs); path != "" {
+		return readLocalGatewayAPICRDs(path)
+	}
+
+	return fetchGatewayAPICRDs(ctx, gatewayAPICRDsURL(), c.GetTimeout())
+}
+
+var errInvalidGatewayBundle = errors.New("invalid local experimental Gateway API bundle")
+
+func readLocalGatewayAPICRDs(path string) ([]apiextensionsv1.CustomResourceDefinition, error) {
+	err := bootstrapassets.ValidateFile(path, maxGatewayAPICRDResponseSize)
+	if err != nil {
+		return nil, fmt.Errorf("validate local Gateway API file: %w", err)
+	}
+
+	data, err := fsutil.ReadFileSafe(filepath.Dir(path), path)
+	if err != nil {
+		return nil, fmt.Errorf("read local Gateway API bundle: %w", err)
+	}
+
+	crds, err := parseGatewayAPICRDs(data)
+	if err != nil {
+		return nil, fmt.Errorf("parse local Gateway API bundle: %w", err)
+	}
+
+	return crds, validateLocalGatewayAPICRDs(crds)
+}
+
+func validateLocalGatewayAPICRDs(crds []apiextensionsv1.CustomResourceDefinition) error {
+	const (
+		group             = "gateway.networking.k8s.io"
+		experimentalGroup = "gateway.networking.x-k8s.io"
+	)
+
+	found := make(map[string]bool, len(crds))
+	for _, crd := range crds {
+		if (crd.Spec.Group != group && crd.Spec.Group != experimentalGroup) ||
+			crd.Name != crd.Spec.Names.Plural+"."+crd.Spec.Group ||
+			crd.Annotations[group+"/bundle-version"] != gatewayapiconsts.BundleVersion ||
+			crd.Annotations[group+"/channel"] != "experimental" || found[crd.Name] {
+			return fmt.Errorf(
+				"%w: unexpected definition or version for %s",
+				errInvalidGatewayBundle,
+				crd.Name,
+			)
+		}
+
+		found[crd.Name] = true
+	}
+
+	for _, plural := range []string{"gatewayclasses", "gateways", "httproutes", "referencegrants", "tlsroutes"} {
+		if !found[plural+"."+group] {
+			return fmt.Errorf("%w: missing %s", errInvalidGatewayBundle, plural)
 		}
 	}
 

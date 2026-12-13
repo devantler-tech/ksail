@@ -362,6 +362,10 @@ workload_write
         },
         "type": "array"
       },
+      "bootstrap-assets": {
+        "description": "Use local Cilium, Gateway API and cloud controller release assets when creating Talos on Hetzner (applies to: create)",
+        "type": "string"
+      },
       "cdi": {
         "description": "Container Device Interface (Default: use distribution, Enabled: enable CDI, Disabled: disable CDI) (applies to: create, update)",
         "type": "string"

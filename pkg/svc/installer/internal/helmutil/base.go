@@ -23,6 +23,15 @@ type Base struct {
 	spec    *helm.ChartSpec
 }
 
+// WithLocalChart returns a copy of the installer backed by a chart archive.
+func (b *Base) WithLocalChart(path string) *Base {
+	base, spec := *b, *b.spec
+	spec.ChartName, spec.RepoURL = path, ""
+	base.repo, base.spec = nil, &spec
+
+	return &base
+}
+
 // NewBase creates a new Base with the given configuration. The name parameter
 // is used in error messages to identify the component (e.g. "kyverno",
 // "cert-manager").
@@ -68,9 +77,11 @@ func (b *Base) InstallWithResult(ctx context.Context) (bool, error) {
 		return false, nil
 	}
 
-	err = b.client.AddRepository(ctx, b.repo, b.timeout)
-	if err != nil {
-		return false, fmt.Errorf("failed to add %s repository: %w", b.repo.Name, err)
+	if b.repo != nil {
+		err = b.client.AddRepository(ctx, b.repo, b.timeout)
+		if err != nil {
+			return false, fmt.Errorf("failed to add %s repository: %w", b.repo.Name, err)
+		}
 	}
 
 	installCtx, cancel := context.WithTimeout(ctx, b.timeout+helm.ContextTimeoutBuffer)
