@@ -1,0 +1,161 @@
+package workload_test
+
+import (
+	"maps"
+	"testing"
+
+	"github.com/stretchr/testify/require"
+)
+
+const fluxCoverageConfig = `apiVersion: ksail.io/v1alpha1
+kind: Cluster
+metadata:
+  name: test
+spec:
+  cluster:
+    gitOpsEngine: Flux
+    policyEngine: Kyverno
+  workload:
+    sourceDirectory: .
+    kustomizationFile: clusters/prod
+`
+
+//nolint:paralleltest // t.Chdir cannot be combined with t.Parallel.
+func TestValidateRequireFluxWorkloads(t *testing.T) {
+	const (
+		pinnedImage = "nginx:1.27.0"
+		noImages    = `Flux overlay "clusters/prod" has no reachable workload images`
+	)
+
+	suspended := fluxCoverageLayer(floatingDeployment(pinnedImage))
+	suspended["clusters/prod/apps.yaml"] = fluxKustomization(
+		"prod", "flux-system", "./prod-apps", "  suspend: true\n",
+	)
+
+	tests := []struct {
+		name       string
+		prod       map[string]string
+		sourceWide bool
+		want       string
+	}{
+		{
+			name:       "source-wide validation remains available",
+			sourceWide: true,
+		},
+		{
+			name: "missing overlay does not borrow coverage from another environment",
+			want: `Flux overlay "clusters/prod" does not exist`,
+		},
+		{
+			name: "empty overlay",
+			prod: map[string]string{
+				"clusters/prod/kustomization.yaml": "apiVersion: kustomize.config.k8s.io/v1beta1\n" +
+					"kind: Kustomization\nresources: []\n",
+			},
+			want: noImages,
+		},
+		{
+			name: "config map with image data does not count",
+			prod: fluxCoverageLayer(configMap("settings") + "  image: " + pinnedImage + "\n"),
+			want: noImages,
+		},
+		{
+			name: "suspended binding does not count",
+			prod: suspended,
+			want: noImages,
+		},
+		{
+			name: "bound workload passes",
+			prod: fluxCoverageLayer(floatingDeployment(pinnedImage)),
+		},
+		{
+			name: "bound workload still fails its policy",
+			prod: fluxCoverageLayer(floatingDeployment("nginx:latest")),
+			want: `policy "no-floating-tags"`,
+		},
+	}
+
+	for _, testCase := range tests {
+		t.Run(testCase.name, func(t *testing.T) {
+			checkFluxWorkloadCoverage(t, testCase.prod, testCase.sourceWide, testCase.want)
+		})
+	}
+}
+
+//nolint:paralleltest // t.Chdir cannot be combined with t.Parallel.
+func TestValidateRequireFluxWorkloadsDirect(t *testing.T) {
+	files := map[string]string{
+		"clusters/prod/kustomization.yaml": kustomizationOf("deployment.yaml"),
+		"clusters/prod/deployment.yaml":    floatingDeployment("nginx:1.27.0"),
+	}
+
+	t.Run("included", func(t *testing.T) {
+		checkFluxWorkloadCoverage(t, files, false, "")
+	})
+	t.Run("skipped kind", func(t *testing.T) {
+		checkFluxWorkloadCoverage(
+			t,
+			files,
+			false,
+			"no reachable workload images",
+			"--skip-kinds=Deployment",
+		)
+	})
+}
+
+func checkFluxWorkloadCoverage(
+	t *testing.T, prod map[string]string, sourceWide bool, want string, extraArgs ...string,
+) {
+	t.Helper()
+
+	files := map[string]string{
+		"ksail.yaml":                        fluxCoverageConfig,
+		"clusters/other/kustomization.yaml": kustomizationOf("apps.yaml"),
+		"clusters/other/apps.yaml": fluxKustomization(
+			"other",
+			"flux-system",
+			"./other-apps",
+			"",
+		),
+		"other-apps/kustomization.yaml": kustomizationOf("deployment.yaml"),
+		"other-apps/deployment.yaml":    floatingDeployment("nginx:1.27.0"),
+	}
+	maps.Copy(files, prod)
+	t.Chdir(writeTree(t, files))
+
+	args := []string{"--require-flux-workloads"}
+	if sourceWide {
+		args = nil
+	}
+
+	_, err := runValidate(t, append(args, extraArgs...)...)
+	if want == "" {
+		require.NoError(t, err)
+
+		return
+	}
+
+	require.ErrorContains(t, err, want)
+}
+
+func fluxCoverageLayer(resource string) map[string]string {
+	return map[string]string{
+		"clusters/prod/kustomization.yaml": kustomizationOf("apps.yaml", "policy.yaml"),
+		"clusters/prod/apps.yaml": fluxKustomization(
+			"prod",
+			"flux-system",
+			"./prod-apps",
+			"",
+		),
+		"clusters/prod/policy.yaml":    noFloatingTagsPolicy("Deny"),
+		"prod-apps/kustomization.yaml": kustomizationOf("apps.yaml"),
+		"prod-apps/apps.yaml": fluxKustomization(
+			"nested-apps",
+			"flux-system",
+			"./nested-apps",
+			"",
+		),
+		"nested-apps/kustomization.yaml": kustomizationOf("resource.yaml"),
+		"nested-apps/resource.yaml":      resource,
+	}
+}
