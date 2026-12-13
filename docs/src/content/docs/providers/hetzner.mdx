@@ -35,10 +35,22 @@ ksail cluster create --bootstrap-assets /path/to/approved/bootstrap-assets
 
 Provide the release-pinned Cilium chart as `cilium.tgz`, the matching
 experimental Gateway API release bundle as `gateway-api.yaml`, and the
-release-pinned Hetzner cloud controller chart as `hcloud-ccm.tgz`. KSail
-validates their release identities before provisioning and uses the
-supplied files during installation. Keep the approved directory available
-throughout creation.
+release-pinned Hetzner cloud controller chart as `hcloud-ccm.tgz`. Include
+`hetzner-bootstrap.json` with the approved network ID, protected Talos snapshot
+ID, and private gateway. The IDs and address below are examples.
+
+```json
+{"schema":1,"network_id":12344,"image_id":15780,"gateway":"10.77.0.5"}
+```
+
+KSail validates the local release identities and reads the network and snapshot
+by exact ID before its first provider write. The network must match the target
+name, private subnet, and default route. The x86 snapshot must match the Talos
+version, schematic, and target name. Keep the approved directory available
+throughout creation. If either prepared resource is absent or mismatched, this
+mode stops before creating a replacement network or contacting Image Factory.
+The cloud controller uses the approved network ID and leaves its routes under
+operator control. Cilium handles pod routing.
 
 The target still needs an approved Talos boot image, Kubernetes and workload
 container images, and Hetzner API access. If the public image registries are

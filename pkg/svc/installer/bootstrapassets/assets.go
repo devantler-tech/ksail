@@ -14,10 +14,11 @@ import (
 
 // Bootstrap asset filenames agreed by the producer and the installers.
 const (
-	CiliumChart     = "cilium.tgz"
-	GatewayCRDs     = "gateway-api.yaml"
-	HetznerChart    = "hcloud-ccm.tgz"
-	maxArchiveBytes = 32 << 20
+	CiliumChart      = "cilium.tgz"
+	GatewayCRDs      = "gateway-api.yaml"
+	HetznerChart     = "hcloud-ccm.tgz"
+	HetznerResources = "hetzner-bootstrap.json"
+	maxArchiveBytes  = 32 << 20
 )
 
 var errInvalidAsset = errors.New("invalid bootstrap asset")

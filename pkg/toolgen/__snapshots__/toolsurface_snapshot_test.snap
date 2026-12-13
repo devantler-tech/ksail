@@ -363,7 +363,7 @@ workload_write
         "type": "array"
       },
       "bootstrap-assets": {
-        "description": "Use local Cilium, Gateway API and cloud controller release assets when creating Talos on Hetzner (applies to: create)",
+        "description": "Create Talos on Hetzner using local charts, Gateway API and the IDs in hetzner-bootstrap.json (applies to: create)",
         "type": "string"
       },
       "cdi": {
@@ -1979,6 +1979,10 @@ workload_write
         "default": 1,
         "description": "Number of replicas to create. Default is 1. (applies to: gen_deployment)",
         "type": "integer"
+      },
+      "require-flux-workloads": {
+        "description": "Require a workload image reachable from the configured Flux overlay. (applies to: validate)",
+        "type": "boolean"
       },
       "resource": {
         "description": "Behavior depends on the selected subcommand; see the matching CLI subcommand's --help for details (applies to: gen_clusterrole, gen_receiver, gen_role)",

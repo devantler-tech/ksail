@@ -53,11 +53,13 @@ func TestBaseWithLocalChartSkipsRepository(t *testing.T) {
 		Return(nil, nil)
 	client.EXPECT().
 		InstallOrUpgradeChart(mock.Anything, mock.MatchedBy(func(spec *helm.ChartSpec) bool {
-			return spec.ChartName == "/fixture/vendor.tgz" && spec.RepoURL == ""
+			return spec.ChartName == "/fixture/vendor.tgz" && spec.RepoURL == "" &&
+				spec.SetJSONVals["env.HCLOUD_NETWORK_ROUTES_ENABLED.value"] == `"false"`
 		})).
 		Return(nil, nil)
 
-	require.NoError(t, base.WithLocalChart("/fixture/vendor.tgz").Install(t.Context()))
+	overrides := map[string]string{"env.HCLOUD_NETWORK_ROUTES_ENABLED.value": `"false"`}
+	require.NoError(t, base.WithLocalChart("/fixture/vendor.tgz", overrides).Install(t.Context()))
 }
 
 func TestBaseInstallProceedsWhenNoReleaseSecrets(t *testing.T) {

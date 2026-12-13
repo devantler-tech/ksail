@@ -1,13 +1,20 @@
 package cluster
 
 import (
+	"bytes"
+	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"path/filepath"
 
 	"github.com/devantler-tech/ksail/v7/pkg/apis/cluster/v1alpha1"
+	"github.com/devantler-tech/ksail/v7/pkg/fsutil"
 	"github.com/devantler-tech/ksail/v7/pkg/svc/installer/bootstrapassets"
 	ciliuminstaller "github.com/devantler-tech/ksail/v7/pkg/svc/installer/cni/cilium"
 	hcloudccminstaller "github.com/devantler-tech/ksail/v7/pkg/svc/installer/hcloudccm"
+	"github.com/devantler-tech/ksail/v7/pkg/svc/provider/hetzner"
 	"github.com/spf13/cobra"
 )
 
@@ -18,14 +25,14 @@ var (
 	errBootstrapAssetsDirectory = errors.New("--bootstrap-assets needs a directory")
 )
 
+const maxHetznerResourcesBytes = 1024
+
 func prepareCreateBootstrapAssets(cmd *cobra.Command, cluster *v1alpha1.Cluster) error {
 	if !cmd.Flags().Changed("bootstrap-assets") {
 		return nil
 	}
 
-	cfg := cluster.Spec.Cluster
-	if cfg.Distribution != v1alpha1.DistributionTalos ||
-		cfg.Provider != v1alpha1.ProviderHetzner || cfg.CNI != v1alpha1.CNICilium {
+	if !supportsBootstrapAssets(cluster.Spec.Cluster) {
 		return errBootstrapAssetsTarget
 	}
 
@@ -53,7 +60,52 @@ func prepareCreateBootstrapAssets(cmd *cobra.Command, cluster *v1alpha1.Cluster)
 		return fmt.Errorf("prepare Hetzner cloud controller bootstrap: %w", err)
 	}
 
+	ctx, err = prepareHetznerBootstrapResources(ctx)
+	if err != nil {
+		return err
+	}
+
 	cmd.SetContext(ctx)
 
 	return nil
+}
+
+func supportsBootstrapAssets(cfg v1alpha1.ClusterSpec) bool {
+	return cfg.Distribution == v1alpha1.DistributionTalos &&
+		cfg.Provider == v1alpha1.ProviderHetzner && cfg.CNI == v1alpha1.CNICilium
+}
+
+func prepareHetznerBootstrapResources(ctx context.Context) (context.Context, error) {
+	path := bootstrapassets.Path(ctx, bootstrapassets.HetznerResources)
+
+	err := bootstrapassets.ValidateFile(path, maxHetznerResourcesBytes)
+	if err != nil {
+		return nil, fmt.Errorf("validate prepared Hetzner resources: %w", err)
+	}
+
+	data, err := fsutil.ReadFileSafe(filepath.Dir(path), path)
+	if err != nil {
+		return nil, fmt.Errorf("read prepared Hetzner resources: %w", err)
+	}
+
+	var binding hetzner.BootstrapResources
+
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.DisallowUnknownFields()
+
+	err = decoder.Decode(&binding)
+	if err != nil {
+		return nil, fmt.Errorf("decode prepared Hetzner resources: %w", err)
+	}
+
+	if !errors.Is(decoder.Decode(new(json.RawMessage)), io.EOF) {
+		return nil, fmt.Errorf("%w: expected one JSON object", hetzner.ErrBootstrapResourceMismatch)
+	}
+
+	ctx, err = hetzner.WithBootstrapResources(ctx, binding)
+	if err != nil {
+		return nil, fmt.Errorf("bind prepared Hetzner resources: %w", err)
+	}
+
+	return ctx, nil
 }

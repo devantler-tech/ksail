@@ -3,6 +3,7 @@ package helmutil
 import (
 	"context"
 	"fmt"
+	"maps"
 	"time"
 
 	"github.com/devantler-tech/ksail/v7/pkg/client/helm"
@@ -23,15 +24,6 @@ type Base struct {
 	spec    *helm.ChartSpec
 }
 
-// WithLocalChart returns a copy of the installer backed by a chart archive.
-func (b *Base) WithLocalChart(path string) *Base {
-	base, spec := *b, *b.spec
-	spec.ChartName, spec.RepoURL = path, ""
-	base.repo, base.spec = nil, &spec
-
-	return &base
-}
-
 // NewBase creates a new Base with the given configuration. The name parameter
 // is used in error messages to identify the component (e.g. "kyverno",
 // "cert-manager").
@@ -49,6 +41,22 @@ func NewBase(
 		repo:    repo,
 		spec:    spec,
 	}
+}
+
+// WithLocalChart returns a copy backed by an archive and local value overrides.
+func (b *Base) WithLocalChart(path string, overrides map[string]string) *Base {
+	base, spec := *b, *b.spec
+	spec.ChartName, spec.RepoURL = path, ""
+
+	if len(overrides) != 0 {
+		spec.SetJSONVals = make(map[string]string, len(b.spec.SetJSONVals)+len(overrides))
+		maps.Copy(spec.SetJSONVals, b.spec.SetJSONVals)
+		maps.Copy(spec.SetJSONVals, overrides)
+	}
+
+	base.repo, base.spec = nil, &spec
+
+	return &base
 }
 
 // Install adds the Helm repository and installs or upgrades the chart.

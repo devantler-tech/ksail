@@ -72,7 +72,7 @@ func NewCreateCmd() *cobra.Command {
 	cmd.Flags().String("ttl", "",
 		"Auto-destroy cluster after duration (e.g. 1h, 30m, 2h30m). If not set, cluster persists indefinitely.")
 	cmd.Flags().String("bootstrap-assets", "",
-		"Use local Cilium, Gateway API and cloud controller release assets when creating Talos on Hetzner")
+		"Create Talos on Hetzner using local charts, Gateway API and the IDs in hetzner-bootstrap.json")
 
 	cmd.RunE = lifecycle.WrapHandler(cfgManager, handleCreateRunE)
 
@@ -92,19 +92,7 @@ func handleCreateRunE(
 		return err
 	}
 
-	err = validateEKSMutationConfigSource(ctx)
-	if err != nil {
-		return err
-	}
-
-	clusterflags.ApplyClusterMutationFlags(cmd, ctx.ClusterCfg)
-
-	err = validatePostMutationFlags(ctx)
-	if err != nil {
-		return err
-	}
-
-	err = prepareCreateBootstrapAssets(cmd, ctx.ClusterCfg)
+	err = prepareCreateConfig(cmd, ctx)
 	if err != nil {
 		return err
 	}
@@ -143,6 +131,22 @@ func handleCreateRunE(
 			return maybeWaitForTTL(cmd, clusterName, ctx.ClusterCfg, ctx.EKSConfig)
 		},
 	)
+}
+
+func prepareCreateConfig(cmd *cobra.Command, ctx *localregistry.Context) error {
+	err := validateEKSMutationConfigSource(ctx)
+	if err != nil {
+		return err
+	}
+
+	clusterflags.ApplyClusterMutationFlags(cmd, ctx.ClusterCfg)
+
+	err = validatePostMutationFlags(ctx)
+	if err != nil {
+		return err
+	}
+
+	return prepareCreateBootstrapAssets(cmd, ctx.ClusterCfg)
 }
 
 // recordCreatedCluster keeps the best-effort records of a successful create: the saved
