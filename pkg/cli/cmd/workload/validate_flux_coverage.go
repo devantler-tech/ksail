@@ -187,13 +187,27 @@ func hasWorkloadImage(doc map[string]any, skipKinds []string) bool {
 	)
 
 	object := unstructured.Unstructured{Object: doc}
-	if slices.Contains(skipKinds, object.GetKind()) {
+	gvk := object.GroupVersionKind()
+
+	// Validation expands Kubernetes Lists before applying exclusions to their items.
+	if gvk == (schema.GroupVersionKind{Version: "v1", Kind: "List"}) {
+		items, _ := doc["items"].([]any)
+
+		return slices.ContainsFunc(items, func(item any) bool {
+			child, ok := item.(map[string]any)
+
+			return ok && hasWorkloadImage(child, skipKinds)
+		})
+	}
+
+	if slices.Contains(skipKinds, gvk.Kind) ||
+		slices.Contains(skipKinds, object.GetAPIVersion()+"/"+gvk.Kind) {
 		return false
 	}
 
 	var spec []string
 
-	switch object.GroupVersionKind().GroupKind() {
+	switch gvk.GroupKind() {
 	case schema.GroupKind{Kind: "Pod"}:
 		spec = []string{specField}
 	case schema.GroupKind{Group: "batch", Kind: "CronJob"}:

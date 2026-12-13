@@ -2,6 +2,9 @@ package workload_test
 
 import (
 	"maps"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -100,6 +103,70 @@ func TestValidateRequireFluxWorkloadsDirect(t *testing.T) {
 			"no reachable workload images",
 			"--skip-kinds=Deployment",
 		)
+	})
+	t.Run("skipped qualified kind", func(t *testing.T) {
+		checkFluxWorkloadCoverage(
+			t, files, false, "no reachable workload images",
+			"--skip-kinds=apps/v1/Deployment", "--kyverno-policies=false",
+		)
+	})
+}
+
+//nolint:paralleltest // t.Chdir cannot be combined with t.Parallel.
+func TestValidateRequireFluxWorkloadsStandaloneEntrypoint(t *testing.T) {
+	files := fluxCoverageLayer(floatingDeployment("nginx:1.27.0"))
+	files["clusters/preview/kustomization.yaml"] = kustomizationOf("../prod") + `patches:
+  - target:
+      group: kustomize.toolkit.fluxcd.io
+      kind: Kustomization
+      name: prod
+    patch: |-
+      - op: replace
+        path: /spec/path
+        value: ./preview-apps
+`
+	files["preview-apps/kustomization.yaml"] = kustomizationOf("configmap.yaml")
+	files["preview-apps/configmap.yaml"] = configMap("preview")
+
+	checkFluxWorkloadCoverage(t, files, false, "")
+}
+
+//nolint:paralleltest // t.Chdir cannot be combined with t.Parallel.
+func TestValidateRequireFluxWorkloadsRenderedList(t *testing.T) {
+	const heading = "apiVersion: v1\nkind: List\nitems:\n- "
+
+	deployment := strings.TrimSpace(floatingDeployment("nginx:1.27.0"))
+	chart := writeTree(t, map[string]string{
+		"Chart.yaml":          "apiVersion: v2\nname: list-chart\nversion: 0.1.0\n",
+		"templates/list.yaml": heading + strings.ReplaceAll(deployment, "\n", "\n  ") + "\n",
+	})
+	root := writeTree(t, map[string]string{"ksail.yaml": fluxCoverageConfig})
+	dir := filepath.Join(root, "clusters", "prod")
+	require.NoError(t, os.MkdirAll(dir, 0o750))
+	writeKustomizationFiles(t, dir, chart)
+	t.Chdir(root)
+
+	t.Run("workload item counts", func(t *testing.T) {
+		_, err := runValidate(
+			t,
+			"clusters/prod",
+			"--require-flux-workloads",
+			"--kyverno-policies=false",
+			"--skip-kinds=OCIRepository,HelmRelease",
+			"--ignore-missing-schemas=false",
+		)
+		require.NoError(t, err)
+	})
+	t.Run("skipped workload item does not count", func(t *testing.T) {
+		_, err := runValidate(
+			t,
+			"clusters/prod",
+			"--require-flux-workloads",
+			"--kyverno-policies=false",
+			"--skip-kinds=OCIRepository,HelmRelease,apps/v1/Deployment",
+			"--ignore-missing-schemas=false",
+		)
+		require.ErrorContains(t, err, "no reachable workload images")
 	})
 }
 
