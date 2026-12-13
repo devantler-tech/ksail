@@ -48,31 +48,8 @@ runs:
         echo "📋 Extracting images for all system test configurations..."
 
         # All unique distribution × component combinations from CI matrix
-        CONFIGS=(
-          # Default (Cilium CNI)
-          "--distribution Vanilla --cni Cilium"
-
-          # Full featured (Cilium + Flux + all extras)
-          "--distribution Vanilla --cni Cilium --csi Enabled --load-balancer Enabled --metrics-server Enabled --policy-engine Kyverno --cert-manager Enabled --gitops-engine Flux"
-
-          # Calico + ArgoCD + Gatekeeper
-          "--distribution Vanilla --cni Calico --policy-engine Gatekeeper --gitops-engine ArgoCD"
-
-          # K3s specific (no cloud-provider-kind)
-          "--distribution K3s --cni Cilium --gitops-engine Flux"
-          "--distribution K3s --cni Cilium --gitops-engine ArgoCD"
-
-          # Talos specific
-          "--distribution Talos --cni Cilium --gitops-engine Flux"
-          "--distribution Talos --cni Cilium --gitops-engine ArgoCD"
-
-          # Talos + MetalLB (only installed for Talos×Docker×LB=Enabled)
-          "--distribution Talos --cni Cilium --load-balancer Enabled --gitops-engine Flux"
-
-          # VCluster specific
-          "--distribution VCluster --cni Cilium --gitops-engine Flux"
-          "--distribution VCluster --cni Cilium --gitops-engine ArgoCD"
-        )
+        inventory="$GITHUB_ACTION_PATH/image-inventory.sh"
+        configs="$("$inventory" configs)"
 
         # Create temp file for all images
         IMAGES_FILE="/tmp/all-images.txt"
@@ -81,16 +58,16 @@ runs:
         > "$ERRORS_FILE"
         > /tmp/extraction-failed-configs.txt
 
-        for config in "${CONFIGS[@]}"; do
+        while IFS= read -r config; do
           echo "  Extracting: $config"
-          # shellcheck disable=SC2086
-          if ! ksail workload images $config >> "$IMAGES_FILE" 2>> "$ERRORS_FILE"; then
+          read -r -a flags <<< "$config"
+          if ! ksail workload images "${flags[@]}" >> "$IMAGES_FILE" 2>> "$ERRORS_FILE"; then
             echo "  ⚠️ Warning: Failed to extract images for: $config"
             # Read by the ECR Public copy step: that mirror cannot refill from
             # upstream, so an incomplete inventory must not be cached as complete.
             echo "$config" >> /tmp/extraction-failed-configs.txt
           fi
-        done
+        done <<< "$configs"
 
         # Show any errors that occurred
         if [ -s "$ERRORS_FILE" ]; then
@@ -98,44 +75,7 @@ runs:
           cat "$ERRORS_FILE"
         fi
 
-        # Append VCluster provisioner-level images that ksail workload images
-        # cannot enumerate (pulled by the vCluster SDK, not the installer factory).
-        # Source of truth: pkg/fsutil/configmanager/vcluster/Dockerfile
-        grep '^FROM ' pkg/fsutil/configmanager/vcluster/Dockerfile | sed 's/^FROM //' >> "$IMAGES_FILE"
-
-        # Append Flux distribution controller images that the Flux operator deploys
-        # when creating a FluxInstance. These are not part of the operator Helm chart
-        # but are critical for avoiding image pull timeouts (see issue #3012).
-        # Source of truth: pkg/svc/installer/flux/Dockerfile.distribution
-        grep '^FROM ' pkg/svc/installer/flux/Dockerfile.distribution | sed 's/^FROM //' >> "$IMAGES_FILE"
-
-        # Append KWOK control plane images pulled by kwokctl on the host Docker daemon.
-        # kwokctl calls "docker inspect <image>" first and skips the pull if the image
-        # already exists locally. Pre-pulling via mirror and saving with docker save/load
-        # ensures KWOK clusters are created without hitting registry.k8s.io rate limits
-        # when many KWOK system tests run in parallel. See issue #4058.
-        # Source of truth: pkg/svc/provisioner/cluster/kwok/Dockerfile.controlplane
-        grep '^FROM ' pkg/svc/provisioner/cluster/kwok/Dockerfile.controlplane | sed 's/^FROM //' >> "$IMAGES_FILE"
-
-        # Append distribution node images pulled by the host Docker daemon during
-        # cluster creation. These are NOT discovered by `ksail workload images`
-        # (which only lists component/installer images). Without pre-warming,
-        # Docker Hub / GHCR pulls can hit rate limits under high CI concurrency,
-        # causing extended cluster creation times or timeouts. See issue #4301.
-        # Source of truth: pkg/fsutil/configmanager/*/Dockerfile
-        grep '^FROM ' pkg/fsutil/configmanager/k3d/Dockerfile | sed 's/^FROM //' >> "$IMAGES_FILE"
-        grep '^FROM ' pkg/fsutil/configmanager/kind/Dockerfile | sed 's/^FROM //' >> "$IMAGES_FILE"
-        grep '^FROM ' pkg/fsutil/configmanager/talos/Dockerfile | sed 's/^FROM //' >> "$IMAGES_FILE"
-
-        # Append CI test workload images that are not part of any cluster component
-        # but are used by ksail-test-workload, ksail-test-backup-restore,
-        # ksail-test-workload-watch, ksail-test-workload-mirror, and the in-cluster
-        # API connectivity pre-flight pod. Without pre-warming, transient Docker Hub
-        # or proxy registry errors can cause ImagePullBackOff timeouts in system tests
-        # (see issue #3822).
-        echo "docker.io/traefik/whoami:v1.10" >> "$IMAGES_FILE"
-        echo "docker.io/library/busybox:1.36.1" >> "$IMAGES_FILE"
-        echo "docker.io/nicolaka/netshoot:v0.16" >> "$IMAGES_FILE"
+        "$inventory" additional-images >> "$IMAGES_FILE"
 
         # Deduplicate and sort
         sort -u "$IMAGES_FILE" > /tmp/unique-images.txt
