@@ -125,6 +125,7 @@ type validateFlags struct {
 	ignoreMissingSchemas bool
 	skipHelmRender       bool
 	includeCRDSchemas    bool
+	requireFluxWorkloads bool
 	kyvernoPolicies      bool
 	// kyvernoPoliciesFromConfig makes resolveKyvernoPolicies derive the Kyverno
 	// check from spec.cluster.policyEngine instead of using kyvernoPolicies. It is
@@ -147,6 +148,12 @@ func addValidateFlags(cmd *cobra.Command, flags *validateFlags) {
 	addKubeconformValidateFlags(cmd, flags)
 	addPolicyValidateFlags(cmd, flags)
 	addKyvernoAPICallResponsesFlag(cmd, flags)
+	cmd.Flags().BoolVar(
+		&flags.requireFluxWorkloads,
+		"require-flux-workloads",
+		false,
+		"Require a workload image reachable from the configured Flux overlay.",
+	)
 	cmd.Flags().BoolVar(
 		&flags.ephemeral,
 		"ephemeral",
@@ -291,20 +298,12 @@ func runValidateCmdInner(
 	// independent).
 	cfg, configFound, loadErr := loadValidateConfigSilently(cmd)
 
-	path, err := resolveValidatePath(args, cfg, configFound, loadErr)
+	path, coverage, err := resolveValidationTarget(
+		args, cfg, configFound, loadErr, flags.requireFluxWorkloads,
+	)
 	if err != nil {
 		return err
 	}
-
-	// Canonicalize user-supplied path (resolve symlinks + absolute) so that
-	// validation targets the real directory and symlink-escape attacks are
-	// prevented in CI pipelines processing external manifests.
-	canonPath, err := fsutil.EvalCanonicalPath(path)
-	if err != nil {
-		return fmt.Errorf("resolve path %q: %w", path, err)
-	}
-
-	path = canonPath
 
 	// Create kubeconform client
 	kubeconformClient := kubeconform.NewClient()
@@ -359,8 +358,32 @@ func runValidateCmdInner(
 
 	return validatePath(
 		ctx, cmd, path, kubeconformClient, validationOpts, renderer, engine, kyvernoPolicies,
-		apiCallFixture, fluxArtifactRoot(cfg, configFound, loadErr),
+		apiCallFixture, fluxArtifactRoot(cfg, configFound, loadErr), coverage,
 	)
+}
+
+// resolveValidationTarget canonicalizes the input before comparing it with any
+// required Flux overlay. Both paths must point inside the actual validation scope.
+func resolveValidationTarget(
+	args []string, cfg *v1alpha1.Cluster, found bool, loadErr error, requireCoverage bool,
+) (string, *fluxWorkloadCoverage, error) {
+	path, err := resolveValidatePath(args, cfg, found, loadErr)
+	if err != nil {
+		return "", nil, err
+	}
+
+	canonical, err := fsutil.EvalCanonicalPath(path)
+	if err != nil {
+		return "", nil, fmt.Errorf("resolve path %q: %w", path, err)
+	}
+
+	if !requireCoverage {
+		return canonical, nil, nil
+	}
+
+	coverage, err := resolveFluxWorkloadCoverage(cfg, found, loadErr, canonical)
+
+	return canonical, coverage, err
 }
 
 // fluxArtifactRoot is the folder Flux Kustomization paths from a pushed artifact
@@ -901,6 +924,7 @@ func validatePath(
 	kyvernoPolicies bool,
 	apiCallFixture kyvernoAPICallFixture,
 	artifactRoot string,
+	coverage *fluxWorkloadCoverage,
 ) error {
 	// Check if path exists
 	info, err := os.Stat(path)
@@ -918,7 +942,7 @@ func validatePath(
 	// If it's a directory, walk it to find YAML files and kustomizations
 	return validateDirectory(
 		ctx, cmd, path, kubeconformClient, opts, renderer, engine, kyvernoPolicies,
-		apiCallFixture, artifactRoot,
+		apiCallFixture, artifactRoot, coverage,
 	)
 }
 
@@ -972,6 +996,7 @@ func validateDirectory(
 	kyvernoPolicies bool,
 	apiCallFixture kyvernoAPICallFixture,
 	artifactRoot string,
+	coverage *fluxWorkloadCoverage,
 ) error {
 	targets, err := discoverValidationTargets(dirPath)
 	if err != nil {
@@ -997,7 +1022,7 @@ func validateDirectory(
 	kyvernoSink := &celViolationSink{content: "Kyverno policy warning: %s"}
 	defer kyvernoSink.report(cmd)
 
-	if len(kustomizations) > 0 {
+	if len(kustomizations) > 0 || coverage != nil {
 		validator := &kustomizationValidator{
 			dirPath:          dirPath,
 			kubeconform:      kubeconformClient,
@@ -1011,6 +1036,7 @@ func validateDirectory(
 			kyvernoSink:      kyvernoSink,
 			apiCallResponses: apiCallFixture.responses,
 			sourceRoots:      resolveFluxSourceRoots(dirPath, artifactRoot),
+			coverage:         coverage,
 		}
 
 		err := validator.run(ctx, cmd, kustomizations, progressOpts)
@@ -1121,6 +1147,7 @@ type kustomizationValidator struct {
 	apiCallResponses kyvernopolicy.APICallResponses // reviewed offline Kubernetes API context
 	kustomizations   []string                       // every kustomization folder in the tree
 	sourceRoots      fluxSourceRoots                // where Flux Kustomization paths resolve
+	coverage         *fluxWorkloadCoverage          // selected overlay when coverage is required
 
 	// mu guards built, buildFailures and passed, which the concurrent passes fill.
 	mu sync.Mutex
