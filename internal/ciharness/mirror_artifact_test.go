@@ -38,22 +38,30 @@ func TestMirrorRestoreReusesSuppliedCacheKey(t *testing.T) {
 
 	run := func(key, inventoryHash, want string) string {
 		t.Helper()
-		outputFile := filepath.Join(t.TempDir(), "outputs")
+
+		directory, err := os.OpenRoot(t.TempDir())
+		require.NoError(t, err)
+		t.Cleanup(func() { require.NoError(t, directory.Close()) })
+
+		outputFile := filepath.Join(directory.Name(), "outputs")
 		command := exec.CommandContext(t.Context(), "bash", "-e", "-o", "pipefail")
 		command.Dir = "../.."
 		command.Stdin = strings.NewReader(keys.Run)
+
 		command.Env = append(os.Environ(), "GITHUB_OUTPUT="+outputFile,
 			"PRODUCER_CACHE_KEY="+key, "IMAGES_HASH="+inventoryHash,
 			"CACHE_VERSION=v1", "RUNNER_OS=Linux", "RUNNER_ARCH=X64")
 		output, err := command.CombinedOutput()
 		require.NoError(t, err, "%s", output)
-		written, err := os.ReadFile(outputFile)
+		written, err := directory.ReadFile("outputs")
 		require.NoError(t, err)
+
 		mirrorKey, independentKeys, ok := strings.Cut(string(written), "\n")
 		require.True(t, ok)
 		assert.Equal(t, "cache-key="+want, mirrorKey)
 		assert.Contains(t, independentKeys, "kwok-cache-key=kwok-controlplane-v1-")
 		assert.Contains(t, independentKeys, "dist-node-cache-key=dist-node-v1-")
+
 		return independentKeys
 	}
 
