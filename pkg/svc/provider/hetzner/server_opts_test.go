@@ -92,6 +92,13 @@ func TestBuildServerCreateOpts_PublicNet(t *testing.T) {
 			wantEnableIPv6: true,
 		},
 		{
+			name:           "IPv6LessKeepsIPv4",
+			enableIPv4:     nil,
+			enableIPv6:     new(false),
+			wantEnableIPv4: true,
+			wantEnableIPv6: false,
+		},
+		{
 			name:           "BothDisabled",
 			enableIPv4:     new(false),
 			enableIPv6:     new(false),
@@ -112,18 +119,25 @@ func TestBuildServerCreateOpts_PublicNet(t *testing.T) {
 			t.Parallel()
 
 			result, err := hetzner.BuildServerCreateOptsForTest(hetzner.CreateServerOpts{
-				Name:       "test-node",
-				ServerType: "cx22",
-				ISOID:      12345,
-				Location:   "fsn1",
-				EnableIPv4: testCase.enableIPv4,
-				EnableIPv6: testCase.enableIPv6,
+				Name:        "test-node",
+				ServerType:  "cx22",
+				ImageID:     12345,
+				Location:    "fsn1",
+				NetworkID:   42,
+				FirewallIDs: []int64{10},
+				EnableIPv4:  testCase.enableIPv4,
+				EnableIPv6:  testCase.enableIPv6,
 			})
 
 			require.NoError(t, err)
 			require.NotNil(t, result.PublicNet, "PublicNet must always be set explicitly")
 			assert.Equal(t, testCase.wantEnableIPv4, result.PublicNet.EnableIPv4)
 			assert.Equal(t, testCase.wantEnableIPv6, result.PublicNet.EnableIPv6)
+			require.Len(t, result.Networks, 1)
+			assert.Equal(t, int64(42), result.Networks[0].ID)
+
+			wantFirewall := testCase.wantEnableIPv4 || testCase.wantEnableIPv6
+			assert.Equal(t, wantFirewall, len(result.Firewalls) > 0)
 		})
 	}
 }
