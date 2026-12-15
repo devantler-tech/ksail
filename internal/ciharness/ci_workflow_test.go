@@ -31,11 +31,20 @@ func TestChangeDetectionChecksAPIQuotaBeforeFiltering(t *testing.T) {
 	workflow := readCIWorkflow(t, ".github/workflows/ci.yaml")
 	_, separateQuotaJob := workflow.Jobs["rate-limit-gate"]
 	require.False(t, separateQuotaJob, "quota validation must share the path selector's runner")
+
 	changes, found := workflow.Jobs["changes"]
 	require.True(t, found)
 	assert.Empty(t, changes.Needs)
-	assert.Equal(t, "github.event_name != 'merge_group' && !inputs.run_local_recovery_trial", changes.If)
-	assert.Equal(t, map[string]string{"contents": "read", "pull-requests": "read"}, changes.Permissions)
+	assert.Equal(
+		t,
+		"github.event_name != 'merge_group' && !inputs.run_local_recovery_trial",
+		changes.If,
+	)
+	assert.Equal(
+		t,
+		map[string]string{"contents": "read", "pull-requests": "read"},
+		changes.Permissions,
+	)
 
 	checkout := harnessStepIndex(t, changes.Steps, "📄 Checkout")
 	quota := harnessStepIndex(t, changes.Steps, "⏳ Check GitHub API quota")
@@ -55,13 +64,27 @@ func TestChangeDetectionChecksAPIQuotaBeforeFiltering(t *testing.T) {
 	maxWait, err := strconv.Atoi(quotaStep.Env["MAX_WAIT"])
 	require.NoError(t, err)
 	require.Positive(t, maxWait)
-	assert.LessOrEqual(t, maxWait+60, quotaStep.TimeoutMinutes*60, "allow the gate to report why it stopped")
-	assert.Greater(t, changes.TimeoutMinutes, quotaStep.TimeoutMinutes, "allow path filtering after the quota check")
+	assert.LessOrEqual(
+		t,
+		maxWait+60,
+		quotaStep.TimeoutMinutes*60,
+		"allow the gate to report why it stopped",
+	)
+	assert.Greater(
+		t,
+		changes.TimeoutMinutes,
+		quotaStep.TimeoutMinutes,
+		"allow path filtering after the quota check",
+	)
 
 	aggregate := workflow.Jobs["require-checks-in-pr"]
 	assert.Contains(t, aggregate.Needs, "changes")
 	require.NotEmpty(t, aggregate.Steps)
-	assert.Contains(t, stringValue(aggregate.Steps[0].With["job-results"]), "${{ needs.changes.result }}")
+	assert.Contains(
+		t,
+		stringValue(aggregate.Steps[0].With["job-results"]),
+		"${{ needs.changes.result }}",
+	)
 }
 
 func TestCIWorkflowKeepsDefaultBranchRunsAlive(t *testing.T) {
