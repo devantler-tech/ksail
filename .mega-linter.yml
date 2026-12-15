@@ -3,6 +3,7 @@ APPLY_FIXES: all
 FLAVOR_SUGGESTIONS: false
 IGNORE_GITIGNORED_FILES: true
 REPORTERS_MARKDOWN_SUMMARY_TYPE: sections
+ERROR_ON_MISSING_EXEC_BIT: true
 LINTER_RULES_PATH: .
 # Keep per-cataloger completion timings when the native inventory scan stalls
 # (8078). This adds diagnostics; coverage and the 300-second deadline are unchanged.

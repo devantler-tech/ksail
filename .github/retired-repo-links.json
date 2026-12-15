@@ -1,6 +1,6 @@
 {
   "version": 1,
   "repositories": ["devantler-tech/reusable-workflows"],
-  "paths": ["README.md", "AGENTS.md"],
+  "paths": ["README.md", "AGENTS.md", "ARCHITECTURE.md"],
   "exceptions": []
 }

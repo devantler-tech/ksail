@@ -1976,6 +1976,10 @@ workload_write
         "description": "Number of replicas to create. Default is 1. (applies to: gen_deployment)",
         "type": "integer"
       },
+      "require-flux-workloads": {
+        "description": "Require a workload image reachable from the configured Flux overlay. (applies to: validate)",
+        "type": "boolean"
+      },
       "resource": {
         "description": "Behavior depends on the selected subcommand; see the matching CLI subcommand's --help for details (applies to: gen_clusterrole, gen_receiver, gen_role)",
         "items": {

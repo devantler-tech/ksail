@@ -5,7 +5,7 @@ Admitted third-party Go source packages; other artifact contents require separat
 
 For a release-source:<path> locator, read the exact source= commit from GoNotices/release.txt and obtain that public source at https://github.com/devantler-tech/ksail/tree/<source-commit>/<path>. This locates repository modifications; it does not grant additional rights.
 
-Go runtime and standard library toolchain: go1.27.4
+Go runtime and standard library toolchain: go1.27.5
 License SHA-256: 911f8f5782931320f5b8d1160a76365b83aea6447ee6c04fa6d5591467db9dad
 Exact package/file/material associations and recipient-only exclusions are recorded in manifest.json. Material identifiers below refer to that manifest; complete included text is pooled by SHA-256.
 
@@ -12150,9 +12150,9 @@ Files: LICENSE
 Material: m34629cf4edcf2fda (copyright-header), SHA-256 2fb7d9e93ce405fee7c7ce8f4a5ca8c078827b937259c8d7e76ed44670fb215f
 Material: mb4718c0d2f0eafe3 (copyright-header), SHA-256 905bd2dda10017b0f70029cef5e2bd44fd4c1a5c24fe9f79c97a5d4e82ec7e57
 
-Component: golang.org/x/crypto@v0.59.0
-Source: https://proxy.golang.org/golang.org/x/crypto/@v/v0.59.0.zip
-Selected Go source checksum: h1:xS2jhqYbzNrpvkWP2YTDf4TJwBy3ykR03i8vFDxEc7c=
+Component: golang.org/x/crypto@v0.60.0
+Source: https://proxy.golang.org/golang.org/x/crypto/@v/v0.60.0.zip
+Selected Go source checksum: h1:ZZMKc4TJTB73XU6H3cfAlI5bOWTnn47DUwAop52Vv/I=
 Raw classifier detections: BSD-3-Clause
 Effective package-admission terms: BSD-3-Clause
 Packages:
@@ -12277,9 +12277,9 @@ Material: m4a74781cd64ccb4b (license), SHA-256 911f8f5782931320f5b8d1160a76365b8
 Files: LICENSE
 Material: m69e735fcdc92f0dd (copyright-header), SHA-256 119068dd82212dba2aedcb667d6e3d7802b04606d52240b646c71ed89122a6f6
 
-Component: golang.org/x/net@v0.62.0
-Source: https://proxy.golang.org/golang.org/x/net/@v/v0.62.0.zip
-Selected Go source checksum: h1:18ELalfM5+XNRwzM2nYqXsZQ9ByS1uhj2O/U7+5jqRY=
+Component: golang.org/x/net@v0.64.0
+Source: https://proxy.golang.org/golang.org/x/net/@v/v0.64.0.zip
+Selected Go source checksum: h1:53ifrhEzp+ONK30skBCpjs0ucZyn/eIpWUhqQQjrFNM=
 Raw classifier detections: BSD-3-Clause
 Effective package-admission terms: BSD-3-Clause
 Packages:
