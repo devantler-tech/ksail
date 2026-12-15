@@ -109,33 +109,12 @@ jobs:
   #             }
   #           }
 
-  # Wait for sufficient GitHub API rate limit before proceeding
-  rate-limit-gate:
-    name: ⏳ Rate Limit Gate
-    if: github.event_name != 'merge_group' && !inputs.run_local_recovery_trial
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    permissions:
-      contents: read
-    steps:
-      - name: 📄 Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - uses: ./.github/actions/rate-limit-gate
-        with:
-          # Stay under this job's 5-minute timeout so the gate can report an outage or exhaustion
-          # itself instead of being cancelled by the runner.
-          max-wait: "240"
-
-  # Detect which file categories changed to conditionally run jobs
+  # Check API quota before selecting jobs, using the same checkout and runner.
   changes:
     name: 🔍 Detect Changes
-    if: github.event_name != 'merge_group'
-    needs: [rate-limit-gate]
+    if: github.event_name != 'merge_group' && !inputs.run_local_recovery_trial
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 10
     permissions:
       contents: read
       pull-requests: read
@@ -172,7 +151,18 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: ⏳ Check GitHub API quota
+        timeout-minutes: 5
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MIN_REMAINING: "100"
+          # Leave time for the script to report why it could not proceed.
+          MAX_WAIT: "240"
+        run: bash .github/actions/rate-limit-gate/wait-for-rate-limit.sh
+
       - name: 🔍 Filter paths
+        timeout-minutes: 5
         uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
         id: filter
         with:
@@ -2985,7 +2975,6 @@ jobs:
     needs:
       [
         retired-repo-links,
-        rate-limit-gate,
         changes,
         ci-go,
         wait-for-validate-go,
@@ -3031,7 +3020,6 @@ jobs:
           check-workflow-startup: ${{ contains(fromJSON('["pull_request","push","merge_group"]'), github.event_name) }}
           job-results: >-
             ${{ needs.retired-repo-links.result }}
-            ${{ needs.rate-limit-gate.result }}
             ${{ needs.changes.result }}
             ${{ needs.ci-go.result }}
             ${{ needs.wait-for-validate-go.result }}
