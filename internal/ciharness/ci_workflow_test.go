@@ -43,7 +43,7 @@ func TestChangeDetectionChecksAPIQuotaBeforeFiltering(t *testing.T) {
 	assert.Less(t, checkout, quota)
 	assert.Less(t, quota, filter)
 	quotaStep := changes.Steps[quota]
-	assert.Equal(t, "./.github/actions/rate-limit-gate", quotaStep.Uses)
+	assert.Equal(t, "$/.github/actions/rate-limit-gate", quotaStep.Uses)
 	assert.Empty(t, quotaStep.If)
 	assert.False(t, quotaStep.ContinueOnError)
 	assert.False(t, changes.ContinueOnError)

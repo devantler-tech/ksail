@@ -153,7 +153,7 @@ jobs:
 
       - name: ⏳ Check GitHub API quota
         timeout-minutes: 5
-        uses: ./.github/actions/rate-limit-gate
+        uses: $/.github/actions/rate-limit-gate
         with:
           # Leave time for the script to report why it could not proceed.
           max-wait: "240"
