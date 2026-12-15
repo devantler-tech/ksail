@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/devantler-tech/ksail/v7/pkg/fsutil"
 	chartloader "helm.sh/helm/v4/pkg/chart/loader"
 	chartv2 "helm.sh/helm/v4/pkg/chart/v2"
 )
@@ -27,7 +28,7 @@ type directoryKey struct{}
 
 // WithDirectory binds the operator's selected asset directory to this creation.
 func WithDirectory(ctx context.Context, directory string) (context.Context, error) {
-	root, err := filepath.Abs(directory)
+	root, err := fsutil.EvalCanonicalPath(directory)
 	if err != nil {
 		return nil, fmt.Errorf("resolve bootstrap asset directory: %w", err)
 	}

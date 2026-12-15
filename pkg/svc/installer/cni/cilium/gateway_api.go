@@ -30,6 +30,7 @@ const (
 	gatewayAPICRDRetryBaseWait   = 3 * time.Second
 	gatewayAPICRDRetryMaxWait    = 30 * time.Second
 	maxGatewayAPICRDResponseSize = 10 << 20
+	gatewayAPIGroup              = "gateway.networking.k8s.io"
 )
 
 // gatewayAPICRDsVersion returns the Gateway API release whose CRDs KSail installs: the release
@@ -139,19 +140,19 @@ func readLocalGatewayAPICRDs(path string) ([]apiextensionsv1.CustomResourceDefin
 }
 
 func validateLocalGatewayAPICRDs(crds []apiextensionsv1.CustomResourceDefinition) error {
-	const (
-		group             = "gateway.networking.k8s.io"
-		experimentalGroup = "gateway.networking.x-k8s.io"
-	)
-
 	found := make(map[string]bool, len(crds))
 	for _, crd := range crds {
-		if (crd.Spec.Group != group && crd.Spec.Group != experimentalGroup) ||
-			crd.Name != crd.Spec.Names.Plural+"."+crd.Spec.Group ||
-			crd.Annotations[group+"/bundle-version"] != gatewayapiconsts.BundleVersion ||
-			crd.Annotations[group+"/channel"] != "experimental" || found[crd.Name] {
+		if found[crd.Name] || !matchesGatewayAPIRelease(crd) {
 			return fmt.Errorf(
 				"%w: unexpected definition or version for %s",
+				errInvalidGatewayBundle,
+				crd.Name,
+			)
+		}
+
+		if !hasSingleStorageVersion(crd.Spec.Versions) {
+			return fmt.Errorf(
+				"%w: %s must have exactly one storage version",
 				errInvalidGatewayBundle,
 				crd.Name,
 			)
@@ -161,12 +162,33 @@ func validateLocalGatewayAPICRDs(crds []apiextensionsv1.CustomResourceDefinition
 	}
 
 	for _, plural := range []string{"gatewayclasses", "gateways", "httproutes", "referencegrants", "tlsroutes"} {
-		if !found[plural+"."+group] {
+		if !found[plural+"."+gatewayAPIGroup] {
 			return fmt.Errorf("%w: missing %s", errInvalidGatewayBundle, plural)
 		}
 	}
 
 	return nil
+}
+
+func matchesGatewayAPIRelease(crd apiextensionsv1.CustomResourceDefinition) bool {
+	const experimentalGroup = "gateway.networking.x-k8s.io"
+
+	return (crd.Spec.Group == gatewayAPIGroup || crd.Spec.Group == experimentalGroup) &&
+		crd.Name == crd.Spec.Names.Plural+"."+crd.Spec.Group &&
+		crd.Annotations[gatewayAPIGroup+"/bundle-version"] == gatewayapiconsts.BundleVersion &&
+		crd.Annotations[gatewayAPIGroup+"/channel"] == "experimental"
+}
+
+func hasSingleStorageVersion(versions []apiextensionsv1.CustomResourceDefinitionVersion) bool {
+	count := 0
+
+	for _, version := range versions {
+		if version.Storage {
+			count++
+		}
+	}
+
+	return count == 1
 }
 
 // errUnexpectedHTTPStatus is returned when the CRD download receives a non-200 response.

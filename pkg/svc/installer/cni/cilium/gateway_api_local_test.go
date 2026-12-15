@@ -15,12 +15,7 @@ func TestLocalGatewayBundleIncludesExperimentalDefinitions(t *testing.T) {
 
 	const standardGroup = "gateway.networking.k8s.io"
 
-	definitions := make([]apiextensionsv1.CustomResourceDefinition, 0, 7)
-
-	for _, plural := range []string{"gatewayclasses", "gateways", "httproutes", "referencegrants", "tlsroutes"} {
-		definitions = append(definitions, localGatewayDefinition(standardGroup, plural))
-	}
-
+	definitions := localGatewayDefinitions()
 	experimental := localGatewayDefinition("gateway.networking.x-k8s.io", "xbackends")
 	definitions = append(definitions, experimental)
 
@@ -45,6 +40,44 @@ func TestLocalGatewayBundleIncludesExperimentalDefinitions(t *testing.T) {
 	)
 }
 
+func TestLocalGatewayBundleRejectsInvalidStorageVersions(t *testing.T) {
+	t.Parallel()
+
+	for name, versions := range map[string][]apiextensionsv1.CustomResourceDefinitionVersion{
+		"missing versions": nil,
+		"no storage version": {
+			{Name: "v1", Served: true},
+		},
+		"multiple storage versions": {
+			{Name: "v1", Served: true, Storage: true},
+			{Name: "v1beta1", Served: true, Storage: true},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			definitions := localGatewayDefinitions()
+			definitions[0].Spec.Versions = versions
+			require.ErrorContains(t,
+				ciliuminstaller.ValidateLocalGatewayAPICRDs(definitions),
+				"exactly one storage version",
+			)
+		})
+	}
+}
+
+func localGatewayDefinitions() []apiextensionsv1.CustomResourceDefinition {
+	definitions := make([]apiextensionsv1.CustomResourceDefinition, 0, 6)
+	for _, plural := range []string{"gatewayclasses", "gateways", "httproutes", "referencegrants", "tlsroutes"} {
+		definitions = append(
+			definitions,
+			localGatewayDefinition("gateway.networking.k8s.io", plural),
+		)
+	}
+
+	return definitions
+}
+
 func localGatewayDefinition(group, plural string) apiextensionsv1.CustomResourceDefinition {
 	metadata := metav1.ObjectMeta{
 		Name: plural + "." + group,
@@ -59,6 +92,9 @@ func localGatewayDefinition(group, plural string) apiextensionsv1.CustomResource
 		Spec: apiextensionsv1.CustomResourceDefinitionSpec{
 			Group: group,
 			Names: apiextensionsv1.CustomResourceDefinitionNames{Plural: plural},
+			Versions: []apiextensionsv1.CustomResourceDefinitionVersion{
+				{Name: "v1", Served: true, Storage: true},
+			},
 		},
 	}
 }

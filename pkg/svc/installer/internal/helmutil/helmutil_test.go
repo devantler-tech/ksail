@@ -2,6 +2,7 @@ package helmutil_test
 
 import (
 	"context"
+	"maps"
 	"testing"
 	"time"
 
@@ -47,19 +48,79 @@ func TestBaseInstallSuccess(t *testing.T) {
 func TestBaseWithLocalChartSkipsRepository(t *testing.T) {
 	t.Parallel()
 
-	base, client := newBaseWithDefaults(t)
+	const (
+		routesKey  = "env.HCLOUD_NETWORK_ROUTES_ENABLED.value"
+		routesOn   = `"true"`
+		routesOff  = `"false"`
+		imageKey   = "image.pullPolicy"
+		imageValue = `"IfNotPresent"`
+	)
+
+	existing := map[string]string{routesKey: routesOn, imageKey: imageValue}
+	cases := []struct {
+		name      string
+		overrides map[string]string
+		want      map[string]string
+	}{
+		{
+			name: "empty overrides",
+			want: existing,
+		},
+		{
+			name:      "add an override",
+			overrides: map[string]string{"replicaCount": "2"},
+			want: map[string]string{
+				routesKey:      routesOn,
+				imageKey:       imageValue,
+				"replicaCount": "2",
+			},
+		},
+		{
+			name:      "replace an existing value",
+			overrides: map[string]string{routesKey: routesOff},
+			want:      map[string]string{routesKey: routesOff, imageKey: imageValue},
+		},
+	}
+
+	for _, testCase := range cases {
+		t.Run(testCase.name, func(t *testing.T) {
+			t.Parallel()
+
+			assertLocalChartValues(t, existing, testCase.overrides, testCase.want)
+		})
+	}
+}
+
+func assertLocalChartValues(t *testing.T, existing, overrides, want map[string]string) {
+	t.Helper()
+
+	const localChart = "/fixture/vendor.tgz"
+
+	client := helm.NewMockInterface(t)
+	repo := &helm.RepositoryEntry{Name: "test-repo", URL: "https://example.com/charts"}
+	original := helm.ChartSpec{
+		ReleaseName: "test-release",
+		Namespace:   "test-namespace",
+		ChartName:   "test-repo/test",
+		RepoURL:     repo.URL,
+		SetJSONVals: existing,
+	}
+	spec := original
+	spec.SetJSONVals = maps.Clone(original.SetJSONVals)
+	base := helmutil.NewBase("test", client, 2*time.Minute, repo, &spec)
+
 	client.EXPECT().
-		GetReleaseStorageLabels(mock.Anything, "test-release", "test-namespace").
+		GetReleaseStorageLabels(mock.Anything, spec.ReleaseName, spec.Namespace).
 		Return(nil, nil)
 	client.EXPECT().
-		InstallOrUpgradeChart(mock.Anything, mock.MatchedBy(func(spec *helm.ChartSpec) bool {
-			return spec.ChartName == "/fixture/vendor.tgz" && spec.RepoURL == "" &&
-				spec.SetJSONVals["env.HCLOUD_NETWORK_ROUTES_ENABLED.value"] == `"false"`
+		InstallOrUpgradeChart(mock.Anything, mock.MatchedBy(func(chart *helm.ChartSpec) bool {
+			return chart.ChartName == localChart && chart.RepoURL == "" &&
+				maps.Equal(chart.SetJSONVals, want)
 		})).
 		Return(nil, nil)
 
-	overrides := map[string]string{"env.HCLOUD_NETWORK_ROUTES_ENABLED.value": `"false"`}
-	require.NoError(t, base.WithLocalChart("/fixture/vendor.tgz", overrides).Install(t.Context()))
+	require.NoError(t, base.WithLocalChart(localChart, overrides).Install(t.Context()))
+	require.Equal(t, original, spec)
 }
 
 func TestBaseInstallProceedsWhenNoReleaseSecrets(t *testing.T) {
