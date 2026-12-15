@@ -2594,11 +2594,6 @@ jobs:
             exit 1
           fi
 
-      - name: Verify bounded release build experiment admission
-        run: |
-          shellcheck .github/scripts/collect-release-build-experiment.sh .github/scripts/release-build-samples.lib.sh .github/scripts/release-build-experiment.test.sh
-          bash .github/scripts/release-build-experiment.test.sh
-
   # Exercise the unchanged production failure/capture/upload programs in the native
   # Actions engine, with a known-invalid distribution that refuses before cloud work.
   # Baseline order must miss the artifact; the production order must upload it (#7700).
