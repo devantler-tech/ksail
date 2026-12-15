@@ -153,10 +153,13 @@ jobs:
 
       - name: ⏳ Check GitHub API quota
         timeout-minutes: 5
-        uses: $/.github/actions/rate-limit-gate
-        with:
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MIN_REMAINING: "100"
           # Leave time for the script to report why it could not proceed.
-          max-wait: "240"
+          MAX_WAIT: "240"
+        run: bash .github/actions/rate-limit-gate/wait-for-rate-limit.sh
 
       - name: 🔍 Filter paths
         timeout-minutes: 5

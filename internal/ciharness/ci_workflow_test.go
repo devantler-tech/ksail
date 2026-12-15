@@ -43,13 +43,16 @@ func TestChangeDetectionChecksAPIQuotaBeforeFiltering(t *testing.T) {
 	assert.Less(t, checkout, quota)
 	assert.Less(t, quota, filter)
 	quotaStep := changes.Steps[quota]
-	assert.Equal(t, "$/.github/actions/rate-limit-gate", quotaStep.Uses)
+	assert.Empty(t, quotaStep.Uses)
+	assert.Equal(t, "bash .github/actions/rate-limit-gate/wait-for-rate-limit.sh", quotaStep.Run)
+	assert.Equal(t, "${{ github.token }}", quotaStep.Env["GH_TOKEN"])
+	assert.Equal(t, "100", quotaStep.Env["MIN_REMAINING"])
 	assert.Empty(t, quotaStep.If)
 	assert.False(t, quotaStep.ContinueOnError)
 	assert.False(t, changes.ContinueOnError)
 	assert.Empty(t, changes.Steps[filter].If, "path filtering must stop when the quota step fails")
 
-	maxWait, err := strconv.Atoi(stringValue(quotaStep.With["max-wait"]))
+	maxWait, err := strconv.Atoi(quotaStep.Env["MAX_WAIT"])
 	require.NoError(t, err)
 	require.Positive(t, maxWait)
 	assert.LessOrEqual(t, maxWait+60, quotaStep.TimeoutMinutes*60, "allow the gate to report why it stopped")
