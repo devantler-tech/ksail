@@ -29,7 +29,7 @@ const (
 	gatewayAPICRDFetchMaxRetries = 5
 	gatewayAPICRDRetryBaseWait   = 3 * time.Second
 	gatewayAPICRDRetryMaxWait    = 30 * time.Second
-	maxGatewayAPICRDResponseSize = 10 << 20
+	maxGatewayAPICRDResponseSize = bootstrapassets.MaxGatewayBytes
 	gatewayAPIGroup              = "gateway.networking.k8s.io"
 )
 

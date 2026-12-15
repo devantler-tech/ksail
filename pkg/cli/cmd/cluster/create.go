@@ -73,6 +73,8 @@ func NewCreateCmd() *cobra.Command {
 		"Auto-destroy cluster after duration (e.g. 1h, 30m, 2h30m). If not set, cluster persists indefinitely.")
 	cmd.Flags().String("bootstrap-assets", "",
 		"Create Talos on Hetzner using local charts, Gateway API and the IDs in hetzner-bootstrap.json")
+	cmd.Flags().StringArray("bootstrap-asset-sha256", nil,
+		"Trusted filename=SHA256 pin for a local bootstrap asset (repeat for every asset)")
 
 	cmd.RunE = lifecycle.WrapHandler(cfgManager, handleCreateRunE)
 
@@ -96,6 +98,12 @@ func handleCreateRunE(
 	if err != nil {
 		return err
 	}
+
+	releaseAssets, err := prepareCreateBootstrapAssets(cmd, ctx.ClusterCfg)
+	if err != nil {
+		return err
+	}
+	defer releaseAssets()
 
 	controllerReconciliationStarted, creationErr := runClusterCreationWorkflow(
 		cmd,
@@ -141,12 +149,7 @@ func prepareCreateConfig(cmd *cobra.Command, ctx *localregistry.Context) error {
 
 	clusterflags.ApplyClusterMutationFlags(cmd, ctx.ClusterCfg)
 
-	err = validatePostMutationFlags(ctx)
-	if err != nil {
-		return err
-	}
-
-	return prepareCreateBootstrapAssets(cmd, ctx.ClusterCfg)
+	return validatePostMutationFlags(ctx)
 }
 
 // recordCreatedCluster keeps the best-effort records of a successful create: the saved

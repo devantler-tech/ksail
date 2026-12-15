@@ -25,49 +25,67 @@ var (
 	errBootstrapAssetsDirectory = errors.New("--bootstrap-assets needs a directory")
 )
 
-const maxHetznerResourcesBytes = 1024
-
-func prepareCreateBootstrapAssets(cmd *cobra.Command, cluster *v1alpha1.Cluster) error {
+func prepareCreateBootstrapAssets(cmd *cobra.Command, cluster *v1alpha1.Cluster) (func(), error) {
 	if !cmd.Flags().Changed("bootstrap-assets") {
-		return nil
+		if cmd.Flags().Changed("bootstrap-asset-sha256") {
+			return nil, errBootstrapAssetsDirectory
+		}
+
+		return func() {}, nil
 	}
 
 	if !supportsBootstrapAssets(cluster.Spec.Cluster) {
-		return errBootstrapAssetsTarget
+		return nil, errBootstrapAssetsTarget
 	}
 
 	directory, err := cmd.Flags().GetString("bootstrap-assets")
 	if err != nil {
-		return fmt.Errorf("read bootstrap asset directory: %w", err)
+		return nil, fmt.Errorf("read bootstrap asset directory: %w", err)
 	}
 
 	if directory == "" {
-		return errBootstrapAssetsDirectory
+		return nil, errBootstrapAssetsDirectory
 	}
 
-	ctx, err := bootstrapassets.WithDirectory(cmd.Context(), directory)
+	pins, err := cmd.Flags().GetStringArray("bootstrap-asset-sha256")
 	if err != nil {
-		return fmt.Errorf("prepare bootstrap asset directory: %w", err)
+		return nil, fmt.Errorf("read trusted bootstrap asset pins: %w", err)
 	}
 
-	err = ciliuminstaller.ValidateBootstrapAssets(ctx)
+	parent := cmd.Context()
+
+	ctx, cleanup, err := bootstrapassets.StageVerified(parent, directory, pins)
 	if err != nil {
-		return fmt.Errorf("prepare Cilium bootstrap: %w", err)
+		return nil, fmt.Errorf("prepare bootstrap asset directory: %w", err)
 	}
 
-	err = hcloudccminstaller.ValidateBootstrapAssets(ctx)
+	ctx, err = validateStagedBootstrapAssets(ctx)
 	if err != nil {
-		return fmt.Errorf("prepare Hetzner cloud controller bootstrap: %w", err)
-	}
+		cleanup()
 
-	ctx, err = prepareHetznerBootstrapResources(ctx)
-	if err != nil {
-		return err
+		return nil, err
 	}
 
 	cmd.SetContext(ctx)
 
-	return nil
+	return func() {
+		cmd.SetContext(parent)
+		cleanup()
+	}, nil
+}
+
+func validateStagedBootstrapAssets(ctx context.Context) (context.Context, error) {
+	err := ciliuminstaller.ValidateBootstrapAssets(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("prepare Cilium bootstrap: %w", err)
+	}
+
+	err = hcloudccminstaller.ValidateBootstrapAssets(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("prepare Hetzner cloud controller bootstrap: %w", err)
+	}
+
+	return prepareHetznerBootstrapResources(ctx)
 }
 
 func supportsBootstrapAssets(cfg v1alpha1.ClusterSpec) bool {
@@ -78,7 +96,7 @@ func supportsBootstrapAssets(cfg v1alpha1.ClusterSpec) bool {
 func prepareHetznerBootstrapResources(ctx context.Context) (context.Context, error) {
 	path := bootstrapassets.Path(ctx, bootstrapassets.HetznerResources)
 
-	err := bootstrapassets.ValidateFile(path, maxHetznerResourcesBytes)
+	err := bootstrapassets.ValidateFile(path, bootstrapassets.MaxResourceBytes)
 	if err != nil {
 		return nil, fmt.Errorf("validate prepared Hetzner resources: %w", err)
 	}

@@ -27,10 +27,14 @@ The Hetzner provider is ideal when you:
 ## Create a Talos cluster from archived bootstrap assets
 
 Talos clusters on Hetzner using Cilium can install three bootstrap
-components from a local directory:
+components from a local directory.
 
 ```bash
-ksail cluster create --bootstrap-assets /path/to/approved/bootstrap-assets
+ksail cluster create --bootstrap-assets /path/to/approved/bootstrap-assets \
+  --bootstrap-asset-sha256 "cilium.tgz=$CILIUM_SHA256" \
+  --bootstrap-asset-sha256 "gateway-api.yaml=$GATEWAY_SHA256" \
+  --bootstrap-asset-sha256 "hcloud-ccm.tgz=$HCLOUD_CCM_SHA256" \
+  --bootstrap-asset-sha256 "hetzner-bootstrap.json=$HETZNER_BINDING_SHA256"
 ```
 
 Provide the release-pinned Cilium chart as `cilium.tgz`, the matching
@@ -43,11 +47,13 @@ ID, and private gateway. The IDs and address below are examples.
 {"schema":1,"network_id":12344,"image_id":15780,"gateway":"10.77.0.5"}
 ```
 
-KSail validates the local release identities and reads the network and snapshot
-by exact ID before its first provider write. The network must match the target
-name, private subnet, and default route. The x86 snapshot must match the Talos
-version, schematic, and target name. Keep the approved directory available
-throughout creation. If either prepared resource is absent or mismatched, this
+Supply lowercase SHA-256 digests from an independently trusted release or
+recovery record. KSail verifies the bytes against those pins and stages the
+verified files in a private directory before its first provider write. It
+then checks the release identities and reads the network and snapshot by
+exact ID. The network must match the target name, private subnet, and
+default route. The x86 snapshot must match the Talos version, schematic,
+and target name. If either prepared resource is absent or mismatched, this
 mode stops before creating a replacement network or contacting Image Factory.
 The cloud controller uses the approved network ID and leaves its routes under
 operator control. Cilium handles pod routing.
