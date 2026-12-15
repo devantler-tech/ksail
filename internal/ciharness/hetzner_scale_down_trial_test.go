@@ -29,8 +29,9 @@ func TestHetznerScaleDownTrialWiring(t *testing.T) {
 	assert.Equal(t, false, input.Default)
 
 	steps := workflow.Jobs["system-test"].Steps
-	assert.Equal(t, "${{ inputs.verify_csi_storage }}",
-		findHarnessStep(t, steps, hetznerScaleDownSelection).Env["CSI_STORAGE_TRIAL"])
+	env := findHarnessStep(t, steps, hetznerScaleDownSelection).Env
+	assert.Equal(t, "${{ inputs.verify_csi_storage }}", env["CSI_STORAGE_TRIAL"])
+	assert.Equal(t, "${{ inputs.csi }}", env["CSI"])
 	assert.Less(
 		t,
 		harnessStepIndex(t, steps, hetznerScaleDownSelection),
@@ -60,7 +61,7 @@ func TestHetznerScaleDownTrialAdmission(t *testing.T) {
 		overrides map[string]string
 		admitted  bool
 	}{
-		{name: "four control planes", admitted: true},
+		{name: "four control planes with CSI disabled", admitted: true},
 		{name: "five control planes", overrides: map[string]string{"CONTROL_PLANES": "5"}, admitted: true},
 		{name: "three control planes", overrides: map[string]string{"CONTROL_PLANES": "3"}},
 		{name: "default control planes", overrides: map[string]string{"CONTROL_PLANES": ""}},
@@ -73,6 +74,9 @@ func TestHetznerScaleDownTrialAdmission(t *testing.T) {
 		{name: "inventory", overrides: map[string]string{"INVENTORY_TRIAL": "true"}},
 		{name: "schematic", overrides: map[string]string{"SCHEMATIC_TRIAL": "true"}},
 		{name: "CSI storage", overrides: map[string]string{"CSI_STORAGE_TRIAL": "true"}},
+		{name: "default CSI", overrides: map[string]string{"CSI": "Default"}},
+		{name: "enabled CSI", overrides: map[string]string{"CSI": "Enabled"}},
+		{name: "missing CSI selection", overrides: map[string]string{"CSI": ""}},
 	} {
 		t.Run(scenario.name, func(t *testing.T) {
 			t.Parallel()
@@ -93,6 +97,7 @@ func assertHetznerScaleDownAdmission(
 		"DISTRIBUTION":         "Talos",
 		"INIT":                 "true",
 		"CONTROL_PLANES":       "4",
+		"CSI":                  "Disabled",
 		"ROLLING_RESIZE":       "",
 		"FLOATING_IP_TOGGLE":   "false",
 		"LOAD_BALANCER_TOGGLE": "false",
