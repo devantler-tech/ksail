@@ -23,7 +23,8 @@ Changes are classified into the following categories:
     migration); requires --force-drain
   - Rolling-Recreate: Nodes are replaced one at a time (e.g. a Talos × Hetzner
     server-type change); requires confirmation (or --yes to skip the prompt)
-  - Recreate-Required: Require full cluster recreation
+  - Recreate-Required: Require full cluster recreation; requires confirmation
+    (or --yes). Without a terminal, as in CI, it is refused unless --yes is passed
 
 Confirmation vs. disruption are two separate flags:
   - --yes (-y) skips KSail's interactive confirmation prompts only.
