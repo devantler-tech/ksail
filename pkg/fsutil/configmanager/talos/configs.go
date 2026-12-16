@@ -914,6 +914,20 @@ func newConfigsWithEndpointAndSecrets(
 		return nil, fmt.Errorf("failed to create config bundle: %w", err)
 	}
 
+	if scoped.legacyKubelet.controlPlane {
+		err = validateLegacyKubeletImage(configBundle.ControlPlane(), kubernetesVersion)
+		if err != nil {
+			return nil, fmt.Errorf("control-plane configuration: %w", err)
+		}
+	}
+
+	if scoped.legacyKubelet.worker {
+		err = validateLegacyKubeletImage(configBundle.Worker(), kubernetesVersion)
+		if err != nil {
+			return nil, fmt.Errorf("worker configuration: %w", err)
+		}
+	}
+
 	schematic, err := applySchematic(extensions, configBundle)
 	if err != nil {
 		return nil, err
@@ -930,6 +944,31 @@ func newConfigsWithEndpointAndSecrets(
 		extensions:        extensions,
 		schematic:         schematic,
 	}, nil
+}
+
+// validateLegacyKubeletImage reads the explicit pin. Talos's Image accessor
+// supplies a default when the field was omitted, which would mask a lost pin.
+func validateLegacyKubeletImage(provider talosconfig.Provider, kubernetesVersion string) error {
+	image, legacy, err := LegacyKubeletImagePin(provider)
+	if err != nil {
+		return err
+	}
+
+	if !legacy || image == "" {
+		return errLegacyKubeletPinMissing
+	}
+
+	if strings.TrimPrefix(
+		extractImageTag(image),
+		"v",
+	) != strings.TrimPrefix(
+		kubernetesVersion,
+		"v",
+	) {
+		return errLegacyKubeletPinMismatch
+	}
+
+	return nil
 }
 
 // MirrorRegistry represents a registry mirror configuration.
