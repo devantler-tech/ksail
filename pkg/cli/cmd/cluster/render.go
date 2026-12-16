@@ -76,7 +76,7 @@ func reportFailedChanges(cmd *cobra.Command, result *clusterupdate.UpdateResult)
 // displayChangesSummary outputs a human-readable summary of configuration changes
 // as a before/after table with one row per changed field and impact icons.
 // Rows are ordered by severity: recreate-required → rolling-recreate → wipe-required →
-// reboot-required → in-place.
+// reboot-required → in-place-rescale → in-place.
 // Fields with no change are omitted.
 // When --output json is set, emits machine-readable JSON instead of the table.
 func displayChangesSummary(cmd *cobra.Command, diff *clusterupdate.UpdateResult) {
@@ -118,6 +118,8 @@ func categoryIcon(cat clusterupdate.ChangeCategory) string {
 		return "⚠️"
 	case clusterupdate.ChangeCategoryRebootRequired:
 		return "🟡"
+	case clusterupdate.ChangeCategoryInPlaceRescale:
+		return "🔵"
 	case clusterupdate.ChangeCategoryInPlace:
 		return "🟢"
 	case clusterupdate.ChangeCategoryUnknown:
@@ -130,7 +132,7 @@ func categoryIcon(cat clusterupdate.ChangeCategory) string {
 // formatDiffTable builds the formatted diff table string.
 // The table has four columns: Component, Before, After, Impact.
 // Rows are ordered by severity: 🔴 recreate → 🟠 rolling-recreate → ⚠️ wipe →
-// 🟡 reboot → 🟢 in-place → ⚪ unknown.
+// 🟡 reboot → 🔵 in-place-rescale → 🟢 in-place → ⚪ unknown.
 func formatDiffTable(
 	diff *clusterupdate.UpdateResult,
 ) string {
@@ -182,7 +184,7 @@ func appendChangesAsRows(rows []diffRow, changes []clusterupdate.Change) []diffR
 
 // collectDiffRows builds an ordered list of diff rows.
 // Order: 🔴 recreate-required → 🟠 rolling-recreate → ⚠️ wipe-required →
-// 🟡 reboot-required → 🟢 in-place → ⚪ unknown.
+// 🟡 reboot-required → 🔵 in-place-rescale → 🟢 in-place → ⚪ unknown.
 func collectDiffRows(
 	diff *clusterupdate.UpdateResult,
 	totalRows int,
@@ -192,6 +194,7 @@ func collectDiffRows(
 	rows = appendChangesAsRows(rows, diff.RollingRecreate)
 	rows = appendChangesAsRows(rows, diff.WipeRequired)
 	rows = appendChangesAsRows(rows, diff.RebootRequired)
+	rows = appendChangesAsRows(rows, diff.InPlaceRescale)
 	rows = appendChangesAsRows(rows, diff.InPlaceChanges)
 	rows = appendChangesAsRows(rows, diff.UnknownBaseline)
 

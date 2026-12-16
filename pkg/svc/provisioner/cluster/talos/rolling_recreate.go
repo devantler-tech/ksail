@@ -17,78 +17,16 @@ import (
 )
 
 // ErrFloatingIPReconcileBeforeControlPlaneRoll prevents a combined endpoint
-// enablement/drift repair and destructive control-plane replacement. The
-// endpoint must be established in a separate update before its current direct
-// control-plane address can safely be replaced.
+// enablement/drift repair and a control-plane server-type change (a rolling
+// recreate or an in-place rescale). The endpoint must be established in a
+// separate update before control planes are replaced or power-cycled.
 var ErrFloatingIPReconcileBeforeControlPlaneRoll = errors.New(
-	"floating IP endpoint must be reconciled before a control-plane rolling recreate; " +
+	"floating IP endpoint must be reconciled before a control-plane server-type change; " +
 		"apply floatingIPEnabled without server-type changes, then retry",
 )
 
-// applyRollingRecreateChanges replaces Hetzner nodes one at a time to apply a
-// server-type change recorded in result.RollingRecreate. Workers are replaced
-// before control planes to minimise control-plane disruption. Each replacement
-// drains and removes the outgoing node (with etcd membership cleanup for control
-// planes), provisions a server with the new type, applies config so it rejoins
-// the cluster, and waits for it to become Ready before moving on — preserving
-// etcd quorum throughout.
-func (p *Provisioner) applyRollingRecreateChanges(
-	ctx context.Context,
-	clusterName string,
-	result *clusterupdate.UpdateResult,
-) error {
-	if len(result.RollingRecreate) == 0 {
-		return nil
-	}
-
-	// Rolling node replacement is only implemented for the Hetzner provider.
-	// Other providers never classify server-type changes as rolling-recreate.
-	if p.hetznerOpts == nil || p.infraProvider == nil {
-		return nil
-	}
-
-	validateErr := p.validateUpdatePlan(result)
-	if validateErr != nil {
-		return validateErr
-	}
-
-	rollControlPlane, rollWorker := rolesFromRollingChanges(result.RollingRecreate)
-
-	clientset, err := p.createK8sClient(clusterName)
-	if err != nil {
-		return err
-	}
-
-	return p.rollRolesWorkerFirst(ctx, clientset, clusterName, rollWorker, rollControlPlane, result)
-}
-
-// rollRolesWorkerFirst replaces the requested roles' nodes, workers before
-// control planes to minimise control-plane disruption.
-func (p *Provisioner) rollRolesWorkerFirst(
-	ctx context.Context,
-	clientset kubernetes.Interface,
-	clusterName string,
-	rollWorker, rollControlPlane bool,
-	result *clusterupdate.UpdateResult,
-) error {
-	if rollWorker {
-		workerErr := p.rollingReplaceRole(ctx, clientset, clusterName, RoleWorker, result)
-		if workerErr != nil {
-			return workerErr
-		}
-	}
-
-	if rollControlPlane {
-		cpErr := p.rollingReplaceRole(ctx, clientset, clusterName, RoleControlPlane, result)
-		if cpErr != nil {
-			return cpErr
-		}
-	}
-
-	return nil
-}
-
-// rolesFromRollingChanges reports which roles have a rolling server-type change.
+// rolesFromRollingChanges reports which roles a list of server-type changes
+// covers, as (control plane, worker).
 func rolesFromRollingChanges(changes []clusterupdate.Change) (bool, bool) {
 	var controlPlane, worker bool
 

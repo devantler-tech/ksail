@@ -546,6 +546,8 @@ func routeChange(result *clusterupdate.UpdateResult, change clusterupdate.Change
 		result.WipeRequired = append(result.WipeRequired, change)
 	case clusterupdate.ChangeCategoryRollingRecreate:
 		result.RollingRecreate = append(result.RollingRecreate, change)
+	case clusterupdate.ChangeCategoryInPlaceRescale:
+		result.InPlaceRescale = append(result.InPlaceRescale, change)
 	case clusterupdate.ChangeCategoryUnknown:
 		// Unknown-baseline entries are produced by appendUnknownIfChanged, not
 		// here; route defensively so the category is never silently dropped.
@@ -890,6 +892,8 @@ func serverTypeChangeReason(role string, category clusterupdate.ChangeCategory) 
 	switch category {
 	case clusterupdate.ChangeCategoryRollingRecreate:
 		return "existing " + role + " servers are replaced one at a time to apply the new VM type"
+	case clusterupdate.ChangeCategoryInPlaceRescale:
+		return clusterupdate.InPlaceRescaleReason(role)
 	case clusterupdate.ChangeCategoryRecreateRequired:
 		return "control plane lacks etcd-quorum redundancy to roll (need at least " +
 			strconv.Itoa(clusterupdate.MinControlPlanesForRollingReplace) +

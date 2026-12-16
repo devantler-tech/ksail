@@ -482,7 +482,17 @@ Displays Kubernetes control-plane and core service endpoints for the current con
 ksail cluster update
 ```
 
-Applies in-place changes to components (CNI, GitOps engine, cert-manager, etc.). Node scaling changes for Talos are applied in-place. A Talos or Kubernetes version bump rolls the static nodes in place and **recycles autoscaler nodes** so they follow the new baseline (see [Autoscaler Node Upgrades](#autoscaler-node-upgrades)). Changes to `hetzner.location`, `hetzner.controlPlaneServerType`, or `hetzner.networkCidr` require cluster recreation. See the [Update Behavior table](/support-matrix/#update-behavior) for details.
+Applies in-place changes to components (CNI, GitOps engine, cert-manager, etc.). Node scaling changes for Talos are applied in-place. A Talos or Kubernetes version bump rolls the static nodes in place and **recycles autoscaler nodes** so they follow the new baseline (see [Autoscaler Node Upgrades](#autoscaler-node-upgrades)). Changes to `hetzner.location` or `hetzner.networkCidr` require cluster recreation. A server-type change is covered in [Changing server types](#changing-server-types). See the [Update Behavior table](/support-matrix/#update-behavior) for details.
+
+#### Changing server types
+
+A change to `controlPlaneServerType` or `workerServerType` resizes the existing servers in place when every server can keep its disk: the new type has the same CPU architecture and storage type and a disk at least as large. Control planes are resized this way only when there are at least 3. `ksail cluster update` applies this without `--yes`, also in CI. The plan lists the change as `in-place-rescale`. If Hetzner reports the new type as unavailable in a server's location, the update stops before it touches any server.
+
+KSail resizes one server at a time, workers first. For each server it drains the node, shuts the server down, changes its type while keeping the disk, powers it on, and waits until the node has booted again and is `Ready` before it uncordons it. Before and after each control plane, every etcd member must be healthy, membership must match the control planes, and every control-plane node must be `Ready`. If a check fails or cannot be read, the update stops, and the node stays cordoned for you to check.
+
+With `floatingIPEnabled: true`, Talos moves the API floating IP to another control plane when the one holding it shuts down. KSail waits for that move and checks that the Kubernetes API answers on the floating IP before it changes the server's type. If the address does not move, KSail powers the server back on unchanged and stops.
+
+Any other server-type change, such as a smaller disk or a different CPU architecture, replaces the servers one at a time. A control-plane change on a cluster with fewer than 3 control planes recreates the cluster instead. Both ask for confirmation first.
 
 #### Server addresses in progress output
 

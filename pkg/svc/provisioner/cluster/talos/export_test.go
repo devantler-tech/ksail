@@ -1054,13 +1054,13 @@ func RolesFromRollingChangesForTest(changes []clusterupdate.Change) (bool, bool)
 	return rolesFromRollingChanges(changes)
 }
 
-// ApplyRollingRecreateChangesForTest exposes applyRollingRecreateChanges for unit testing.
-func (p *Provisioner) ApplyRollingRecreateChangesForTest(
+// ApplyServerTypeChangesForTest exposes applyServerTypeChanges for unit testing.
+func (p *Provisioner) ApplyServerTypeChangesForTest(
 	ctx context.Context,
 	clusterName string,
 	result *clusterupdate.UpdateResult,
 ) error {
-	return p.applyRollingRecreateChanges(ctx, clusterName, result)
+	return p.applyServerTypeChanges(ctx, clusterName, result)
 }
 
 // ServersNeedingReplacementForTest exposes serversNeedingReplacement for unit testing.
@@ -1076,8 +1076,9 @@ func AppendServerTypeChangeForTest(
 	diff *clusterupdate.UpdateResult,
 	role, current, desired string,
 	category clusterupdate.ChangeCategory,
+	blocker string,
 ) {
-	appendServerTypeChange(diff, role, current, desired, category)
+	appendServerTypeChange(diff, role, current, desired, category, blocker)
 }
 
 // NodeMatchesServerForTest exposes nodeMatchesServer for unit testing.

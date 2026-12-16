@@ -133,7 +133,7 @@ Changes are classified by impact: **in-place** (no disruption), **reboot-require
 | Mirrors Dir              | Recreate       | N/A       | N/A      | N/A             | N/A            | ❌         |
 | Control Planes           | Recreate       | Recreate  | In-place | Recreate        | Recreate       | 🚧¹⁰      |
 | Workers                  | Recreate       | In-place  | In-place | N/A             | N/A            | In-place¹⁰ |
-| Hetzner Server Type (CP) | N/A            | N/A       | Recreate | N/A             | N/A            | N/A        |
+| Hetzner Server Type      | N/A            | N/A       | Resize¹³ | N/A             | N/A            | N/A        |
 | Hetzner Location         | N/A            | N/A       | Recreate | N/A             | N/A            | N/A        |
 | Hetzner Network          | N/A            | N/A       | Recreate | N/A             | N/A            | N/A        |
 
@@ -149,6 +149,7 @@ Changes are classified by impact: **in-place** (no disruption), **reboot-require
 - **¹ Load Balancer for Talos**: For Talos, the provider determines which LoadBalancer implementation is used (MetalLB on Docker, Hetzner Cloud Controller Manager on Hetzner). The `spec.cluster.loadBalancer` setting controls whether KSail installs LoadBalancer support. See [FAQ](/faq/#which-distributions-support-loadbalancer-services) for details.
 - **⁵ CSI for Vanilla (Kind)**: Kind bundles local-path-provisioner by default. KSail's detector reports it as `CSIEnabled` but cannot distinguish Kind's bundled CSI from a KSail-installed CSI driver, so CSI comparison is skipped entirely during `ksail cluster update`. To change CSI settings on a Vanilla cluster, recreate it with `ksail cluster delete && ksail cluster create`.
 - **⁶ Image Verification for Vanilla (Kind)**: Uses the containerd `io.containerd.image-verifier.v1.bindir` plugin (requires containerd 2.x / Kind `v0.31.0+` / `kindest/node:v1.35.1+`). Verifier binaries (e.g., Cosign, Notation) must be pre-installed in a custom Kind node image at `/opt/image-verifier/bin`. See [Vanilla Image Verification](/distributions/vanilla/#image-verification).
+- **¹³ Hetzner server type for Talos**: A change to `controlPlaneServerType` or `workerServerType` resizes the existing servers in place, one at a time, when every server keeps its CPU architecture and storage type and the new type has a disk at least as large; control planes only when there are at least 3. It needs no `--yes`. Any other server-type change replaces the servers one at a time (a control-plane change with fewer than 3 control planes recreates the cluster) and asks for confirmation first. See [Changing server types](/providers/hetzner/#changing-server-types).
 
 ## Platform Requirements
 

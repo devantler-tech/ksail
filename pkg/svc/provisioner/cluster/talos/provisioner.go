@@ -169,6 +169,13 @@ type Provisioner struct {
 	// etcdClientFactory optionally supplies the membership RPC client. A nil
 	// factory uses the ordinary authenticated connection and Version probe.
 	etcdClientFactory func(context.Context, string) (etcdMembershipClient, error)
+	// etcdObservationOpener optionally supplies the read-only etcd client the
+	// in-place rescale health gate uses. A nil opener uses the ordinary
+	// authenticated connection; tests override it via export_test.go.
+	etcdObservationOpener etcdObservationOpener
+	// rescaleWaits bounds the waits of an in-place rescale. Zero values use the
+	// defaults; tests shorten them via export_test.go.
+	rescaleWaits rescaleWaits
 	// nodeReachabilityCheck reports when a node's Talos API (apid) is accepting
 	// connections at ip:talosAPIPort, retrying until it succeeds or the context is
 	// done. It gates Docker scale-up: a freshly started container returns from

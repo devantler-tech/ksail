@@ -208,8 +208,11 @@ func TestAppendServerTypeChange(t *testing.T) { //nolint:funlen // table-driven 
 		current      string
 		desired      string
 		category     clusterupdate.ChangeCategory
+		blocker      string
 		wantRolling  int
 		wantRecreate int
+		wantRescale  int
+		wantReason   string
 	}{
 		{
 			name:        "rolling control plane",
@@ -218,6 +221,25 @@ func TestAppendServerTypeChange(t *testing.T) { //nolint:funlen // table-driven 
 			desired:     testRollingServerType,
 			category:    clusterupdate.ChangeCategoryRollingRecreate,
 			wantRolling: 1,
+		},
+		{
+			name:        "in-place rescale control plane",
+			role:        talosprovisioner.RoleControlPlane,
+			current:     testTypeCX23,
+			desired:     testRollingServerType,
+			category:    clusterupdate.ChangeCategoryInPlaceRescale,
+			wantRescale: 1,
+			wantReason:  "resized in place",
+		},
+		{
+			name:        "rolling worker names why it is not rescaled",
+			role:        talosprovisioner.RoleWorker,
+			current:     testTypeCX23,
+			desired:     testRollingServerType,
+			category:    clusterupdate.ChangeCategoryRollingRecreate,
+			blocker:     "worker-1: the CPU architecture changes",
+			wantRolling: 1,
+			wantReason:  "not resized in place: worker-1: the CPU architecture changes",
 		},
 		{
 			name:         "recreate below quorum",
@@ -257,10 +279,17 @@ func TestAppendServerTypeChange(t *testing.T) { //nolint:funlen // table-driven 
 			diff := clusterupdate.NewEmptyUpdateResult()
 			talosprovisioner.AppendServerTypeChangeForTest(
 				diff, testCase.role, testCase.current, testCase.desired, testCase.category,
+				testCase.blocker,
 			)
 
 			assert.Len(t, diff.RollingRecreate, testCase.wantRolling)
 			assert.Len(t, diff.RecreateRequired, testCase.wantRecreate)
+			assert.Len(t, diff.InPlaceRescale, testCase.wantRescale)
+
+			if testCase.wantReason != "" {
+				require.Len(t, diff.AllChanges(), 1)
+				assert.Contains(t, diff.AllChanges()[0].Reason, testCase.wantReason)
+			}
 		})
 	}
 }
@@ -297,7 +326,7 @@ func TestApplyRollingRecreateChanges_NoOp(t *testing.T) {
 
 		provisioner := talosprovisioner.NewProvisioner(nil, nil).WithLogWriter(io.Discard)
 
-		err := provisioner.ApplyRollingRecreateChangesForTest(
+		err := provisioner.ApplyServerTypeChangesForTest(
 			context.Background(), "demo", clusterupdate.NewEmptyUpdateResult(),
 		)
 		require.NoError(t, err)
@@ -313,7 +342,7 @@ func TestApplyRollingRecreateChanges_NoOp(t *testing.T) {
 			Field: "provider.hetzner.controlPlaneServerType",
 		})
 
-		err := provisioner.ApplyRollingRecreateChangesForTest(context.Background(), "demo", result)
+		err := provisioner.ApplyServerTypeChangesForTest(context.Background(), "demo", result)
 		require.NoError(t, err)
 	})
 }
@@ -337,7 +366,7 @@ func TestApplyRollingRecreateChanges_BlocksAbsentFloatingIP(t *testing.T) {
 		Field: floatingIPEnabledField,
 	})
 
-	err := provisioner.ApplyRollingRecreateChangesForTest(t.Context(), "fip-cluster", result)
+	err := provisioner.ApplyServerTypeChangesForTest(t.Context(), "fip-cluster", result)
 	require.ErrorIs(t, err, talosprovisioner.ErrFloatingIPReconcileBeforeControlPlaneRoll)
 }
 

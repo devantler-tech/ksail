@@ -4,12 +4,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/devantler-tech/ksail/v7/pkg/apis/cluster/v1alpha1"
 	talosconfigmanager "github.com/devantler-tech/ksail/v7/pkg/fsutil/configmanager/talos"
+	svcprovider "github.com/devantler-tech/ksail/v7/pkg/svc/provider"
 	"github.com/devantler-tech/ksail/v7/pkg/svc/provider/hetzner"
 	"github.com/devantler-tech/ksail/v7/pkg/svc/provisioner/cluster/clustererr"
 	"github.com/devantler-tech/ksail/v7/pkg/svc/provisioner/cluster/clusterupdate"
@@ -59,9 +61,13 @@ func (p *Provisioner) Update(
 	// into diff before PrepareUpdate, so --dry-run includes wipe-required changes.
 	p.mergeDisruptiveChanges(ctx, name, diff, diffErr)
 
-	// Detect Hetzner server-type changes (rolling node replacement) and merge into
-	// diff before PrepareUpdate, so the --force gate and apply phase both see them.
-	p.mergeServerTypeRollingChanges(ctx, name, diff, diffErr)
+	// Detect Hetzner server-type changes DiffConfig left out (rolling node
+	// replacement or recreation) and merge them into diff before PrepareUpdate,
+	// so the consent gate and apply phase both see them. DiffConfig already
+	// reported any role that is rescaled in place.
+	if diffErr == nil {
+		p.mergeServerTypeChanges(ctx, name, diff, false)
+	}
 
 	result, proceed, prepErr := clusterupdate.PrepareUpdate(
 		diff, diffErr, opts, clustererr.ErrRecreationRequired,
@@ -138,27 +144,28 @@ func (p *Provisioner) mergeDisruptiveChanges(
 	}
 }
 
-// mergeServerTypeRollingChanges detects Hetzner control-plane / worker
-// server-type changes by comparing the running servers against the desired
-// configuration, and merges them into diff so that PrepareUpdate can gate them
-// (behind --force) and applyRollingRecreateChanges can apply them. It is a no-op
-// for non-Hetzner providers, or when the desired and running types already match.
+// mergeServerTypeChanges detects Hetzner control-plane / worker server-type
+// changes by comparing the running servers against the desired configuration,
+// and merges them into diff so that PrepareUpdate can gate them and
+// applyServerTypeChanges can apply them. It is a no-op for non-Hetzner
+// providers, or when the desired and running types already match.
 //
 // Change impact is classified from the *current* node inventory (not the desired
 // spec), so a control-plane roll is only offered when enough control planes are
-// actually present to preserve etcd quorum. A runtime guard in rollingReplaceRole
-// re-checks this immediately before any node is deleted.
-func (p *Provisioner) mergeServerTypeRollingChanges(
+// actually present to preserve etcd quorum. A rolling recreate is refined into
+// an in-place rescale when every server that changes can keep its disk (see
+// refineServerTypeCategory). The apply phase re-checks both before it touches
+// any node.
+//
+// With rescaleOnly, only in-place rescales are merged. A role whose field diff
+// already carries is skipped, so a second call never classifies it twice.
+func (p *Provisioner) mergeServerTypeChanges(
 	ctx context.Context,
 	name string,
 	diff *clusterupdate.UpdateResult,
-	diffErr error,
+	rescaleOnly bool,
 ) {
-	if diffErr != nil || diff == nil {
-		return
-	}
-
-	if p.hetznerOpts == nil || p.infraProvider == nil {
+	if diff == nil || p.hetznerOpts == nil || p.infraProvider == nil {
 		return
 	}
 
@@ -168,53 +175,103 @@ func (p *Provisioner) mergeServerTypeRollingChanges(
 	if listErr != nil {
 		_, _ = fmt.Fprintf(
 			p.logWriter,
-			"  ⚠ Failed to detect server types for rolling update: %v\n",
+			"  ⚠ Failed to detect server types for a server-type change: %v\n",
 			listErr,
 		)
 
 		return
 	}
 
-	cpDesired := p.hetznerServerType(RoleControlPlane)
-	workerDesired := p.hetznerServerType(RoleWorker)
 	cpCount, workerCount := countServerNodesByRole(nodes)
 
-	appendServerTypeChange(diff, RoleControlPlane,
-		representativeServerType(nodes, RoleControlPlane, cpDesired), cpDesired,
-		clusterupdate.ControlPlaneServerTypeChangeCategory(cpCount))
-	appendServerTypeChange(diff, RoleWorker,
-		representativeServerType(nodes, RoleWorker, workerDesired), workerDesired,
-		clusterupdate.WorkerServerTypeChangeCategory(workerCount))
+	for _, role := range []struct {
+		name     string
+		category clusterupdate.ChangeCategory
+	}{
+		{RoleControlPlane, clusterupdate.ControlPlaneServerTypeChangeCategory(cpCount)},
+		{RoleWorker, clusterupdate.WorkerServerTypeChangeCategory(workerCount)},
+	} {
+		p.mergeRoleServerTypeChange(
+			ctx, clusterName, nodes, role.name, role.category, diff, rescaleOnly,
+		)
+	}
+}
+
+// mergeRoleServerTypeChange classifies and records one role's server-type
+// change for mergeServerTypeChanges.
+func (p *Provisioner) mergeRoleServerTypeChange(
+	ctx context.Context,
+	clusterName string,
+	nodes []svcprovider.NodeInfo,
+	role string,
+	countCategory clusterupdate.ChangeCategory,
+	diff *clusterupdate.UpdateResult,
+	rescaleOnly bool,
+) {
+	desired := p.hetznerServerType(role)
+	current := representativeServerType(nodes, role, desired)
+
+	if current == "" || desired == "" || strings.EqualFold(current, desired) ||
+		diffHasField(diff, serverTypeField(role)) {
+		return
+	}
+
+	category, blocker := p.refineServerTypeCategory(ctx, clusterName, role, desired, countCategory)
+	if rescaleOnly && category != clusterupdate.ChangeCategoryInPlaceRescale {
+		return
+	}
+
+	appendServerTypeChange(diff, role, current, desired, category, blocker)
+}
+
+// serverTypeField returns the diff field of a role's Hetzner server type.
+func serverTypeField(role string) string {
+	if role == RoleControlPlane {
+		return "provider.hetzner.controlPlaneServerType"
+	}
+
+	return "provider.hetzner.workerServerType"
+}
+
+// diffHasField reports whether diff already carries a change to field.
+func diffHasField(diff *clusterupdate.UpdateResult, field string) bool {
+	return slices.ContainsFunc(diff.AllChanges(), func(change clusterupdate.Change) bool {
+		return change.Field == field
+	})
 }
 
 // appendServerTypeChange appends a server-type change to the appropriate diff
 // slice based on its classified category. It is a no-op when the current type is
 // unknown (no running nodes of the role), when the types match, or for the
-// in-place category (no existing nodes to replace).
+// in-place category (no existing nodes to replace). A non-empty blocker says why
+// a rolling recreate could not be an in-place rescale.
 func appendServerTypeChange(
 	diff *clusterupdate.UpdateResult,
 	role, current, desired string,
 	category clusterupdate.ChangeCategory,
+	blocker string,
 ) {
 	if current == "" || desired == "" || strings.EqualFold(current, desired) {
 		return
 	}
 
-	field := "provider.hetzner.workerServerType"
-	if role == RoleControlPlane {
-		field = "provider.hetzner.controlPlaneServerType"
-	}
-
 	change := clusterupdate.Change{
-		Field:    field,
+		Field:    serverTypeField(role),
 		OldValue: current,
 		NewValue: desired,
 		Category: category,
 		Reason:   "existing " + role + " servers are replaced one at a time to apply the new VM type",
 	}
 
-	switch category { //nolint:exhaustive // only rolling/recreate categories are actionable here
+	switch category { //nolint:exhaustive // only rescale/rolling/recreate categories are actionable here
+	case clusterupdate.ChangeCategoryInPlaceRescale:
+		change.Reason = clusterupdate.InPlaceRescaleReason(role)
+		diff.InPlaceRescale = append(diff.InPlaceRescale, change)
 	case clusterupdate.ChangeCategoryRollingRecreate:
+		if blocker != "" {
+			change.Reason += " (not resized in place: " + blocker + ")"
+		}
+
 		diff.RollingRecreate = append(diff.RollingRecreate, change)
 	case clusterupdate.ChangeCategoryRecreateRequired:
 		change.Reason = "control plane lacks etcd-quorum redundancy to roll; recreation required"
@@ -777,7 +834,9 @@ func (p *Provisioner) validateUpdatePlan(result *clusterupdate.UpdateResult) err
 	}
 
 	rollControlPlane, _ := rolesFromRollingChanges(result.RollingRecreate)
-	if rollControlPlane && hasFloatingIPChange(result) {
+	rescaleControlPlane, _ := rolesFromRollingChanges(result.InPlaceRescale)
+
+	if (rollControlPlane || rescaleControlPlane) && hasFloatingIPChange(result) {
 		return ErrFloatingIPReconcileBeforeControlPlaneRoll
 	}
 
@@ -862,9 +921,11 @@ func (p *Provisioner) updateApplySteps(
 				"failed to apply node scaling changes",
 			)
 		}},
-		{"apply rolling recreate changes", func(ctx context.Context) error {
-			return wrapStepErr(p.applyRollingRecreateChanges(ctx, clusterName, result),
-				"failed to apply rolling recreate changes")
+		{"apply server-type changes", func(ctx context.Context) error {
+			// Workers before control planes; each role is rescaled in place or
+			// replaced one node at a time, as the plan classified it.
+			return wrapStepErr(p.applyServerTypeChanges(ctx, clusterName, result),
+				"failed to apply server-type changes")
 		}},
 		{"refresh floating IP endpoint after node changes", func(ctx context.Context) error {
 			// Re-run the idempotent reconcile after scaling/rolling replacement so
@@ -988,6 +1049,14 @@ func (p *Provisioner) diffConfig(
 	// result as its preflight gate. Detecting it only inside Update is unreachable
 	// when floatingIPEnabled is the sole desired change: the CLI would otherwise
 	// report "No changes detected" and never call Update (#5947).
+	// A Hetzner server-type change that can be applied as an in-place rescale is
+	// reported here, from the running servers, so the CLI's plan names it: only
+	// the provisioner can prove a change keeps every disk. Rolling recreates and
+	// recreations are left to the CLI's diff engine and to Update, so a caller
+	// that applies whatever DiffConfig reports (the operator) never gains a
+	// destructive path from this.
+	p.mergeServerTypeChanges(ctx, name, result, true)
+
 	err = p.mergeFloatingIPChanges(ctx, name, result)
 	if err != nil {
 		return result, err

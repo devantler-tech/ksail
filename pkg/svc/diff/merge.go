@@ -19,8 +19,13 @@ func MergeProvisionerDiff(main, provisioner *clusterupdate.UpdateResult) {
 		return
 	}
 
+	refineRollingToRescale(main, provisioner.InPlaceRescale)
+
 	existingFields := collectExistingFields(main)
 
+	main.InPlaceRescale = appendUniqueChanges(
+		main.InPlaceRescale, provisioner.InPlaceRescale, existingFields,
+	)
 	main.InPlaceChanges = appendUniqueChanges(
 		main.InPlaceChanges, provisioner.InPlaceChanges, existingFields,
 	)
@@ -33,6 +38,34 @@ func MergeProvisionerDiff(main, provisioner *clusterupdate.UpdateResult) {
 	main.RollingRecreate = appendUniqueChanges(
 		main.RollingRecreate, provisioner.RollingRecreate, existingFields,
 	)
+}
+
+// refineRollingToRescale drops the Engine's rolling-recreate entry for every
+// field the provisioner classified as an in-place rescale. The Engine only sees
+// node counts, so it reports every server-type change on enough nodes as a
+// rolling recreate; the provisioner reads the live servers and can prove the
+// change keeps each one's disk. Only a rolling recreate is refined: a field the
+// Engine put in any other category keeps that category, and the provisioner's
+// rescale entry is then dropped as a duplicate.
+func refineRollingToRescale(main *clusterupdate.UpdateResult, rescales []clusterupdate.Change) {
+	if len(rescales) == 0 {
+		return
+	}
+
+	refined := make(map[string]bool, len(rescales))
+	for _, change := range rescales {
+		refined[normalizeFieldName(change.Field)] = true
+	}
+
+	kept := make([]clusterupdate.Change, 0, len(main.RollingRecreate))
+
+	for _, change := range main.RollingRecreate {
+		if !refined[normalizeFieldName(change.Field)] {
+			kept = append(kept, change)
+		}
+	}
+
+	main.RollingRecreate = kept
 }
 
 // normalizeFieldName strips the "cluster." prefix for deduplication purposes,

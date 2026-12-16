@@ -1280,6 +1280,7 @@ func TestCategoryIcon(t *testing.T) {
 		{"recreate", clusterupdate.ChangeCategoryRecreateRequired, "🔴"},
 		{"rolling-recreate", clusterupdate.ChangeCategoryRollingRecreate, "🟠"},
 		{"reboot", clusterupdate.ChangeCategoryRebootRequired, "🟡"},
+		{"in-place-rescale", clusterupdate.ChangeCategoryInPlaceRescale, "🔵"},
 		{"in-place", clusterupdate.ChangeCategoryInPlace, "🟢"},
 		{"unknown", clusterupdate.ChangeCategory(99), "⚪"},
 	}
@@ -1419,6 +1420,14 @@ func TestConfirmDisruptiveChanges( //nolint:funlen // Table-driven tests are nat
 	inPlace := &clusterupdate.UpdateResult{
 		InPlaceChanges: []clusterupdate.Change{{Field: testFieldClusterCNI}},
 	}
+	rescale := &clusterupdate.UpdateResult{
+		InPlaceRescale: []clusterupdate.Change{
+			{
+				Field:    testFieldHetznerCPServerType,
+				Category: clusterupdate.ChangeCategoryInPlaceRescale,
+			},
+		},
+	}
 
 	// Only branches that do not depend on TTY state are asserted: the
 	// no-disruptive-change path, and the consent path (ShouldSkipPrompt always
@@ -1435,6 +1444,13 @@ func TestConfirmDisruptiveChanges( //nolint:funlen // Table-driven tests are nat
 		{
 			name:             "no disruptive changes proceeds without elevating consent",
 			diff:             inPlace,
+			consent:          false,
+			wantAllowRolling: false,
+			wantProceed:      true,
+		},
+		{
+			name:             "in-place rescale proceeds without consent or a prompt",
+			diff:             rescale,
 			consent:          false,
 			wantAllowRolling: false,
 			wantProceed:      true,

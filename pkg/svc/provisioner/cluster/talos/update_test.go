@@ -234,7 +234,7 @@ func TestUpdateApplyStepOrder_AutoscalerBeforeScaling(t *testing.T) {
 		"reconcile floating IP endpoint",
 		"ensure autoscaler config secret",
 		"apply node scaling changes",
-		"apply rolling recreate changes",
+		"apply server-type changes",
 		"refresh floating IP endpoint after node changes",
 		"apply in-place config changes",
 		"refresh floating IP kubeconfig",

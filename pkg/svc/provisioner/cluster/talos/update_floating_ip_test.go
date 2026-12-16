@@ -1355,7 +1355,7 @@ func TestUpdateApplySteps_FloatingIPEndpointOrdering(t *testing.T) {
 	assert.Equal(t, "validate update plan", names[0])
 
 	reconcileIndex := slices.Index(names, "reconcile floating IP endpoint")
-	rollIndex := slices.Index(names, "apply rolling recreate changes")
+	rollIndex := slices.Index(names, "apply server-type changes")
 	applyIndex := slices.Index(names, "apply in-place config changes")
 	refreshKubeconfigIndex := slices.Index(names, "refresh floating IP kubeconfig")
 	rebootIndex := slices.Index(names, "apply reboot-required changes")
@@ -1365,7 +1365,7 @@ func TestUpdateApplySteps_FloatingIPEndpointOrdering(t *testing.T) {
 		index int
 	}{
 		{name: "reconcile floating IP endpoint", index: reconcileIndex},
-		{name: "apply rolling recreate changes", index: rollIndex},
+		{name: "apply server-type changes", index: rollIndex},
 		{name: "apply in-place config changes", index: applyIndex},
 		{name: "refresh floating IP kubeconfig", index: refreshKubeconfigIndex},
 		{name: "apply reboot-required changes", index: rebootIndex},

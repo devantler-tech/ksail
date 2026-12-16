@@ -1555,7 +1555,8 @@ func (o *updateOrchestrator) applyOrReportChanges(
 		return o.handleRecreateRequired(diff)
 	}
 
-	if !diff.HasInPlaceChanges() && !diff.HasRebootRequired() && !diff.HasRollingRecreate() {
+	if !diff.HasInPlaceChanges() && !diff.HasRebootRequired() && !diff.HasRollingRecreate() &&
+		!diff.HasInPlaceRescale() {
 		err := o.auditUnchangedUpdate(updater)
 		if err != nil {
 			return err

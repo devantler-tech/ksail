@@ -291,7 +291,8 @@ func appendVersionChange(
 	case clusterupdate.ChangeCategoryRebootRequired:
 		mainDiff.RebootRequired = append(mainDiff.RebootRequired, change)
 	case clusterupdate.ChangeCategoryRecreateRequired, clusterupdate.ChangeCategoryWipeRequired,
-		clusterupdate.ChangeCategoryUnknown, clusterupdate.ChangeCategoryRollingRecreate:
+		clusterupdate.ChangeCategoryUnknown, clusterupdate.ChangeCategoryRollingRecreate,
+		clusterupdate.ChangeCategoryInPlaceRescale:
 		mainDiff.RecreateRequired = append(mainDiff.RecreateRequired, change)
 	}
 }

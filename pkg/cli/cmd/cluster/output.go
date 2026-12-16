@@ -42,6 +42,7 @@ type DiffJSONOutput struct {
 	RebootRequired       []ChangeJSON `json:"rebootRequired"`
 	RecreateRequired     []ChangeJSON `json:"recreateRequired"`
 	RollingRecreate      []ChangeJSON `json:"rollingRecreate"`
+	InPlaceRescale       []ChangeJSON `json:"inPlaceRescale"`
 	WipeRequired         []ChangeJSON `json:"wipeRequired"`
 	UnknownBaseline      []ChangeJSON `json:"unknownBaseline"`
 	RequiresConfirmation bool         `json:"requiresConfirmation"`
@@ -185,6 +186,7 @@ func diffToJSON(diff *clusterupdate.UpdateResult) DiffJSONOutput {
 		RebootRequired:       convertChanges(diff.RebootRequired),
 		RecreateRequired:     convertChanges(diff.RecreateRequired),
 		RollingRecreate:      convertChanges(diff.RollingRecreate),
+		InPlaceRescale:       convertChanges(diff.InPlaceRescale),
 		WipeRequired:         convertChanges(diff.WipeRequired),
 		UnknownBaseline:      convertChanges(diff.UnknownBaseline),
 		RequiresConfirmation: diff.NeedsUserConfirmation(),

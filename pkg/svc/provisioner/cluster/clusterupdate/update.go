@@ -28,12 +28,23 @@ const MinControlPlanesForRollingReplace = 3
 // change based on the number of running control-plane nodes. Clusters with
 // enough redundancy (>= MinControlPlanesForRollingReplace) can roll one node at
 // a time; smaller clusters must be recreated to avoid losing etcd quorum.
+// A provisioner that can prove the change keeps every server's disk may refine
+// a rolling recreate into ChangeCategoryInPlaceRescale; it never refines a
+// recreate, since taking one of fewer than three control planes offline loses
+// quorum either way.
 func ControlPlaneServerTypeChangeCategory(controlPlanes int) ChangeCategory {
 	if controlPlanes >= MinControlPlanesForRollingReplace {
 		return ChangeCategoryRollingRecreate
 	}
 
 	return ChangeCategoryRecreateRequired
+}
+
+// InPlaceRescaleReason explains an in-place rescale of the given role's servers,
+// so the plan reads the same whichever component classified the change.
+func InPlaceRescaleReason(role string) string {
+	return "existing " + role + " servers are resized in place one at a time; " +
+		"each keeps its disk, addresses and cluster membership"
 }
 
 // WorkerServerTypeChangeCategory classifies a worker server-type change based on
@@ -182,6 +193,14 @@ const (
 	// without recreating the whole cluster. Example: a Hetzner server-type change
 	// on a Talos cluster with enough redundancy to preserve etcd quorum.
 	ChangeCategoryRollingRecreate
+
+	// ChangeCategoryInPlaceRescale indicates the change is applied by resizing the
+	// existing servers one at a time (drain → power off → change type → power on),
+	// keeping each server's disk, addresses and etcd membership. It is reversible,
+	// so unlike ChangeCategoryRollingRecreate it needs no consent. Example: a
+	// Hetzner server-type change to a type with the same architecture and storage
+	// and a disk at least as large.
+	ChangeCategoryInPlaceRescale
 )
 
 // String returns a human-readable name for the change category.
@@ -197,6 +216,8 @@ func (c ChangeCategory) String() string {
 		return "wipe-required"
 	case ChangeCategoryRollingRecreate:
 		return "rolling-recreate"
+	case ChangeCategoryInPlaceRescale:
+		return "in-place-rescale"
 	case ChangeCategoryUnknown:
 		return "unknown"
 	default:
@@ -231,6 +252,10 @@ type UpdateResult struct {
 	// RollingRecreate lists changes applied by replacing nodes one at a time
 	// (drain → delete → recreate) without recreating the whole cluster.
 	RollingRecreate []Change
+	// InPlaceRescale lists changes applied by resizing the existing servers one
+	// at a time (drain → power off → change type → power on). Each server keeps
+	// its disk, addresses and etcd membership, so these need no consent.
+	InPlaceRescale []Change
 	// UnknownBaseline lists fields whose current value could not be read from the
 	// cluster. These are informational only and never drive an apply or recreate.
 	UnknownBaseline []Change
@@ -254,6 +279,7 @@ func NewEmptyUpdateResult() *UpdateResult {
 		RecreateRequired: make([]Change, 0),
 		WipeRequired:     make([]Change, 0),
 		RollingRecreate:  make([]Change, 0),
+		InPlaceRescale:   make([]Change, 0),
 		UnknownBaseline:  make([]Change, 0),
 		AppliedChanges:   make([]Change, 0),
 		FailedChanges:    make([]Change, 0),
@@ -278,6 +304,7 @@ func NewUpdateResultFromDiff(diff *UpdateResult) *UpdateResult {
 		RecreateRequired: diff.RecreateRequired,
 		WipeRequired:     diff.WipeRequired,
 		RollingRecreate:  diff.RollingRecreate,
+		InPlaceRescale:   diff.InPlaceRescale,
 		UnknownBaseline:  diff.UnknownBaseline,
 		AppliedChanges:   make([]Change, 0),
 		FailedChanges:    make([]Change, 0),
@@ -310,6 +337,12 @@ func (r *UpdateResult) HasRollingRecreate() bool {
 	return len(r.RollingRecreate) > 0
 }
 
+// HasInPlaceRescale returns true if there are changes applied by resizing the
+// existing servers in place.
+func (r *UpdateResult) HasInPlaceRescale() bool {
+	return len(r.InPlaceRescale) > 0
+}
+
 // HasUnknownBaseline returns true if any field's current value could not be read
 // from the cluster. Such entries are informational and never drive an apply.
 func (r *UpdateResult) HasUnknownBaseline() bool {
@@ -325,8 +358,9 @@ func (r *UpdateResult) HasFailedChanges() bool {
 }
 
 // NeedsUserConfirmation returns true if any changes require user confirmation.
-// In-place changes can be applied silently; reboot, recreate, wipe, or rolling
-// node replacement require confirmation.
+// In-place changes, including an in-place server rescale, can be applied
+// silently; reboot, recreate, wipe, or rolling node replacement require
+// confirmation.
 func (r *UpdateResult) NeedsUserConfirmation() bool {
 	return r.HasRebootRequired() || r.HasRecreateRequired() ||
 		r.HasWipeRequired() || r.HasRollingRecreate()
@@ -335,7 +369,8 @@ func (r *UpdateResult) NeedsUserConfirmation() bool {
 // TotalChanges returns the total number of detected changes.
 func (r *UpdateResult) TotalChanges() int {
 	return len(r.InPlaceChanges) + len(r.RebootRequired) +
-		len(r.RecreateRequired) + len(r.WipeRequired) + len(r.RollingRecreate)
+		len(r.RecreateRequired) + len(r.WipeRequired) + len(r.RollingRecreate) +
+		len(r.InPlaceRescale)
 }
 
 // AllChanges returns all detected changes in a single slice.
@@ -346,6 +381,7 @@ func (r *UpdateResult) AllChanges() []Change {
 	all = append(all, r.RecreateRequired...)
 	all = append(all, r.WipeRequired...)
 	all = append(all, r.RollingRecreate...)
+	all = append(all, r.InPlaceRescale...)
 
 	return all
 }
@@ -474,6 +510,10 @@ func PrepareUpdate(
 			len(diff.RollingRecreate),
 		)
 	}
+
+	// In-place rescale changes are deliberately not gated: they keep every
+	// server's disk, addresses and etcd membership, and the provisioner checks
+	// cluster health before and after each node, so they are reversible.
 
 	return result, true, nil
 }

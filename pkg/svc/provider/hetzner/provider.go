@@ -811,12 +811,21 @@ func (p *Provider) executeServerAction(
 
 // waitForAction waits for a Hetzner action to complete.
 func (p *Provider) waitForAction(ctx context.Context, action *hcloud.Action) error {
+	return p.waitForActionWithin(ctx, action, DefaultActionTimeout)
+}
+
+// waitForActionWithin waits up to timeout for a Hetzner action to complete.
+func (p *Provider) waitForActionWithin(
+	ctx context.Context,
+	action *hcloud.Action,
+	timeout time.Duration,
+) error {
 	if action == nil {
 		return nil
 	}
 
 	// Create a context with timeout
-	ctx, cancel := context.WithTimeout(ctx, DefaultActionTimeout)
+	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
 	// Poll for action completion

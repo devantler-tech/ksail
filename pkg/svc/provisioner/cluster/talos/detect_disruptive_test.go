@@ -597,6 +597,7 @@ func TestClassifyMachineConfigChanges(t *testing.T) { //nolint:funlen // table-d
 				case clusterupdate.ChangeCategoryInPlace,
 					clusterupdate.ChangeCategoryRecreateRequired,
 					clusterupdate.ChangeCategoryRollingRecreate,
+					clusterupdate.ChangeCategoryInPlaceRescale,
 					clusterupdate.ChangeCategoryUnknown:
 					// not counted in this test
 				}
