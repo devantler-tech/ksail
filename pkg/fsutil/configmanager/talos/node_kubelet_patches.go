@@ -139,7 +139,11 @@ func MigratePatchesForMultiDocumentConfig(
 	patches []Patch,
 	provider talosconfig.Provider,
 ) ([]Patch, error) {
-	return migrateMultiDocumentPatches(patches, usesLegacyKubelet(provider))
+	if usesLegacyKubelet(provider) {
+		return migrateMultiDocumentPatches(patches, true)
+	}
+
+	return MigratePatchesToMultiDocument(patches)
 }
 
 func usesLegacyKubelet(provider talosconfig.Provider) bool {
@@ -495,16 +499,11 @@ func migrateNodeAndKubeletDocument(
 		return nil, nil, false, err
 	}
 
-	candidates := []map[string]any{
+	moved := slices.DeleteFunc([]map[string]any{
 		moveLegacyClusterName(document), nodeDocument, kubeletDocument,
-	}
-	moved := make([]map[string]any, 0, len(candidates))
-
-	for _, candidate := range candidates {
-		if candidate != nil {
-			moved = append(moved, candidate)
-		}
-	}
+	}, func(candidate map[string]any) bool {
+		return candidate == nil
+	})
 
 	return allowScheduling, moved, found || kubeletRemoved || len(moved) > 0, nil
 }
