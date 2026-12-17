@@ -146,7 +146,7 @@ The same fields apply at creation time: `ksail cluster create` provisions at the
 | **VCluster** | Recreation | Cluster is deleted and recreated using KSail's embedded vCluster/Kubernetes defaults; versions only advance when those defaults change (for example, after updating KSail) |
 | **KWOK** | Not supported | KWOK has no version reconciliation; the controller image is pinned to the version bundled with KSail |
 
-For Talos (rolling upgrades), KSail steps through intermediate versions sequentially before reaching the final target. For recreation-based distributions, KSail skips intermediate versions and recreates the cluster once at the target version. You will be prompted for confirmation before any recreation; pass `--force` or `--yes` (`-y`) to skip the prompt.
+For Talos (rolling upgrades), KSail steps through intermediate versions sequentially before reaching the final target. For recreation-based distributions, KSail skips intermediate versions and recreates the cluster once at the target version. You will be prompted for confirmation before any recreation; pass `--force` or `--yes` (`-y`) to skip the prompt. Without a terminal, as in CI, KSail cannot ask, so it refuses the recreation unless `--yes` is passed.
 
 ## CLI Reference
 
