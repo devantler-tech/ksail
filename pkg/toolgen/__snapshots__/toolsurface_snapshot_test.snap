@@ -362,6 +362,17 @@ workload_write
         },
         "type": "array"
       },
+      "bootstrap-asset-sha256": {
+        "description": "Trusted filename=SHA256 pin for a local bootstrap asset (repeat for every asset) (applies to: create)",
+        "items": {
+          "type": "string"
+        },
+        "type": "array"
+      },
+      "bootstrap-assets": {
+        "description": "Create Talos on Hetzner using local charts, Gateway API and the IDs in hetzner-bootstrap.json (applies to: create)",
+        "type": "string"
+      },
       "cdi": {
         "description": "Container Device Interface (Default: use distribution, Enabled: enable CDI, Disabled: disable CDI) (applies to: create, update)",
         "type": "string"
