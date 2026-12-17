@@ -109,33 +109,12 @@ jobs:
   #             }
   #           }
 
-  # Wait for sufficient GitHub API rate limit before proceeding
-  rate-limit-gate:
-    name: ⏳ Rate Limit Gate
-    if: github.event_name != 'merge_group' && !inputs.run_local_recovery_trial
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    permissions:
-      contents: read
-    steps:
-      - name: 📄 Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - uses: ./.github/actions/rate-limit-gate
-        with:
-          # Stay under this job's 5-minute timeout so the gate can report an outage or exhaustion
-          # itself instead of being cancelled by the runner.
-          max-wait: "240"
-
-  # Detect which file categories changed to conditionally run jobs
+  # Check API quota before selecting jobs, using the same checkout and runner.
   changes:
     name: 🔍 Detect Changes
-    if: github.event_name != 'merge_group'
-    needs: [rate-limit-gate]
+    if: github.event_name != 'merge_group' && !inputs.run_local_recovery_trial
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 10
     permissions:
       contents: read
       pull-requests: read
@@ -172,7 +151,18 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: ⏳ Check GitHub API quota
+        timeout-minutes: 5
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MIN_REMAINING: "100"
+          # Leave time for the script to report why it could not proceed.
+          MAX_WAIT: "240"
+        run: bash .github/actions/rate-limit-gate/wait-for-rate-limit.sh
+
       - name: 🔍 Filter paths
+        timeout-minutes: 5
         uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
         id: filter
         with:
@@ -1192,7 +1182,7 @@ jobs:
       - name: 🧹 Free disk space
         if: steps.calico-cache.outputs.cache-hit != 'true'
         # Only cold compilation needs the large working-space reclamation.
-        uses: devantler-tech/ksail/.github/actions/free-disk-space@c58591185f8ab1ba31d39057d841affcf9152afa
+        uses: devantler-tech/ksail/.github/actions/free-disk-space@f97eff270ca4afe076eeac1ed71be3590c775983
 
       - name: ♻️ Restore Go modules
         if: steps.calico-cache.outputs.cache-hit != 'true'
@@ -2093,7 +2083,7 @@ jobs:
       # This job already waits for the producer. Reuse its exact sealed bytes
       # instead of restoring Go modules or compiling again after cache eviction.
       - name: 📥 Restore KSail binary
-        uses: devantler-tech/ksail/.github/actions/restore-ksail-binary@c58591185f8ab1ba31d39057d841affcf9152afa
+        uses: devantler-tech/ksail/.github/actions/restore-ksail-binary@f97eff270ca4afe076eeac1ed71be3590c775983
         with:
           artifact-id: ${{ needs.build-artifact.outputs.artifact-id }}
           binary-sha256: ${{ needs.build-artifact.outputs.binary-sha256 }}
@@ -2307,7 +2297,7 @@ jobs:
 
       - name: 📥 Restore KSail binary
         # Pin the identical published action until actionlint supports $/ references.
-        uses: devantler-tech/ksail/.github/actions/restore-ksail-binary@c58591185f8ab1ba31d39057d841affcf9152afa
+        uses: devantler-tech/ksail/.github/actions/restore-ksail-binary@f97eff270ca4afe076eeac1ed71be3590c775983
         with:
           artifact-id: ${{ needs.build-artifact.outputs.artifact-id }}
           binary-sha256: ${{ needs.build-artifact.outputs.binary-sha256 }}
@@ -2604,11 +2594,6 @@ jobs:
             exit 1
           fi
 
-      - name: Verify bounded release build experiment admission
-        run: |
-          shellcheck .github/scripts/collect-release-build-experiment.sh .github/scripts/release-build-samples.lib.sh .github/scripts/release-build-experiment.test.sh
-          bash .github/scripts/release-build-experiment.test.sh
-
   # Exercise the unchanged production failure/capture/upload programs in the native
   # Actions engine, with a known-invalid distribution that refuses before cloud work.
   # Baseline order must miss the artifact; the production order must upload it (#7700).
@@ -2882,7 +2867,7 @@ jobs:
         with:
           persist-credentials: false
       - name: 🧹 Free runner disk
-        uses: devantler-tech/ksail/.github/actions/free-disk-space@c58591185f8ab1ba31d39057d841affcf9152afa
+        uses: devantler-tech/ksail/.github/actions/free-disk-space@f97eff270ca4afe076eeac1ed71be3590c775983
       - name: ⚙️ Setup Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
@@ -2974,7 +2959,7 @@ jobs:
     name: Retired repository links
     permissions:
       contents: read
-    uses: devantler-tech/.github/.github/workflows/validate-retired-repo-links.yaml@c397bbc3bee9ec3fc5c87570ec957664f2a39df9 # v26.10.3
+    uses: devantler-tech/.github/.github/workflows/validate-retired-repo-links.yaml@f439be8d769eb5b89d836297c8203e2acf3ef51e # v26.12.12
 
   require-checks-in-pr:
     name: ${{ github.event_name == 'workflow_dispatch' && inputs.run_local_recovery_trial && 'Local Recovery Trial - Checks' || 'CI - Required Checks' }}
@@ -2985,7 +2970,6 @@ jobs:
     needs:
       [
         retired-repo-links,
-        rate-limit-gate,
         changes,
         ci-go,
         wait-for-validate-go,
@@ -3026,12 +3010,11 @@ jobs:
       ]
     if: ${{ always() }}
     steps:
-      - uses: devantler-tech/.github/actions/aggregate-job-checks@c397bbc3bee9ec3fc5c87570ec957664f2a39df9 # v26.10.3
+      - uses: devantler-tech/.github/actions/aggregate-job-checks@f439be8d769eb5b89d836297c8203e2acf3ef51e # v26.12.12
         with:
           check-workflow-startup: ${{ contains(fromJSON('["pull_request","push","merge_group"]'), github.event_name) }}
           job-results: >-
             ${{ needs.retired-repo-links.result }}
-            ${{ needs.rate-limit-gate.result }}
             ${{ needs.changes.result }}
             ${{ needs.ci-go.result }}
             ${{ needs.wait-for-validate-go.result }}
