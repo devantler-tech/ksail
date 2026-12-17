@@ -200,9 +200,9 @@ func appendServerTypeChange(
 		return
 	}
 
-	field := "provider.hetzner.workerServerType"
+	field := workerServerTypeField
 	if role == RoleControlPlane {
-		field = "provider.hetzner.controlPlaneServerType"
+		field = controlPlaneServerTypeField
 	}
 
 	change := clusterupdate.Change{
