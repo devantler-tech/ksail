@@ -124,9 +124,14 @@ for the full gate.
 ### Kyverno admission follows your Flux Kustomizations
 
 With `--kyverno-policies` (on by default when `spec.cluster.policyEngine` is `Kyverno`), `validate`
-checks your own Kyverno policies against what the cluster will actually admit. When the tree renders
-Flux `Kustomization` objects that read its own `flux-system` source, those objects decide what is
-checked and as whom:
+checks your own Kyverno policies against what the cluster will admit. It applies supported Kyverno
+admission mutations to each rendered object before checking validation rules. A Pod-only mutation
+applies to a standalone Pod. A Deployment template changes only when a mutation rule also matches
+the Deployment, such as a rule Kyverno generates for that controller. Background mutations of
+existing resources are reported by policy and rule name.
+
+When the tree renders Flux `Kustomization` objects that read its own `flux-system` source, those
+objects determine which inputs and identities to use:
 
 - The folder each `spec.path` names is the admitted object. The path is resolved against the Git top
   level for a `GitRepository` source, and against the configured source directory (the artifact

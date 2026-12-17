@@ -27,9 +27,12 @@ const kyvernoPoliciesFlagName = "kyverno-policies"
 // the scope, because a check that silently covers less than it appears to is
 // worse than none.
 const kyvernoPoliciesFlagDescription = "Evaluate the source's own Kyverno ClusterPolicy and " +
-	"Policy validate rules, and its CEL-based ValidatingPolicy and NamespacedValidatingPolicy " +
-	"validations, against the rendered manifests, as if each document were being " +
-	"created. On by default when ksail.yaml sets spec.cluster.policyEngine to Kyverno, off " +
+	"Policy admission mutate and validate rules, and its CEL-based ValidatingPolicy and " +
+	"NamespacedValidatingPolicy validations, against the rendered manifests as if each " +
+	"document were being created. " +
+	"Supported admission mutations run before validation on the same object. Background " +
+	"mutations that target existing objects are reported by policy and rule name. " +
+	"On by default when ksail.yaml sets spec.cluster.policyEngine to Kyverno, off " +
 	"otherwise; --kyverno-policies=false turns it off. Each kustomization is evaluated " +
 	"against the policies in its own rendered output plus every cluster-scoped " +
 	"ClusterPolicy and ValidatingPolicy any other kustomization renders (its own copy of " +
@@ -197,12 +200,12 @@ func evaluateKyvernoDocument(
 	source string,
 	identity *kyvernopolicy.Identity,
 ) ([]kyvernopolicy.Violation, error) {
-	violations, err := engine.EvaluateAs(ctx, doc, identity)
+	admitted, violations, err := engine.EvaluateAdmission(ctx, doc, identity)
 	if err != nil {
 		return nil, fmt.Errorf("evaluate Kyverno policies in %s: %w", source, err)
 	}
 
-	celViolations, err := celEngine.EvaluateAs(ctx, doc, identity)
+	celViolations, err := celEngine.EvaluateAs(ctx, admitted, identity)
 	if err != nil {
 		return nil, fmt.Errorf("evaluate Kyverno ValidatingPolicies in %s: %w", source, err)
 	}

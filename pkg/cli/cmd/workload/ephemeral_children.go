@@ -245,7 +245,9 @@ func evaluateObservedKyverno(
 		return err
 	}
 
-	engine := kyvernopolicy.NewEngine(policies.policies, contextDocs)
+	engine := kyvernopolicy.NewEngine(
+		policies.policies, contextDocs, kyvernopolicy.WithObservedResources(),
+	)
 
 	celEngine, err := kyvernopolicy.NewCELEngine(policies.celPolicies, contextDocs)
 	if err != nil {
