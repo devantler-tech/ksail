@@ -1801,13 +1801,18 @@ func finalizeInPlaceApply(
 func (o *updateOrchestrator) executeRecreateFlow() error {
 	outputTimer := flags.MaybeTimer(o.cmd, o.deps.Timer)
 
-	if !confirmRecreate(o.cmd, o.clusterName, o.consent) {
+	proceed, err := confirmRecreate(o.cmd, o.clusterName, o.consent)
+	if err != nil {
+		return err
+	}
+
+	if !proceed {
 		o.cancelled = true
 
 		return nil
 	}
 
-	err := lifecycle.VerifyAWSOwnershipBeforeMutation(
+	err = lifecycle.VerifyAWSOwnershipBeforeMutation(
 		o.cmd.Context(),
 		o.ctx.AWSOwnershipVerifier,
 	)
