@@ -772,7 +772,7 @@ jobs:
 
   publish-release:
     name: 📢 Publish Release
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04-arm
     # Room for the asset upload's full retry backoff on top of the rest of the job
     # (upload-release-assets.test.sh keeps the two in step).
     timeout-minutes: 10
