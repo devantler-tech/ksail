@@ -179,7 +179,7 @@ func migrateNodeAndKubeletPatchesForContract(
 // legacy content plus one patch per new document so no single patch carries
 // two documents of the same kind.
 func migrateNodeAndKubeletPatch(patch Patch) ([]Patch, *bool, error) {
-	documents, mapDocuments, err := decodeLegacyKubernetesDocuments(patch)
+	documents, mapDocuments, err := decodeStrategicMergeDocuments(patch)
 	if err != nil {
 		return nil, nil, err
 	}
