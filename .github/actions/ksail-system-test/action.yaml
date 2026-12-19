@@ -185,9 +185,7 @@ inputs:
       floatingIPEnabled in ksail.yaml and applies it via `ksail cluster update
       --force`, asserts the ksail-owned floating IP exists and is the kubeconfig
       API endpoint, then disables it again and asserts the address is released
-      and the API is reachable on the node address. While it is enabled, it also
-      plants a stale Hetzner token in the control plane's VIP config and asserts
-      that an update replaces it without a reboot. Needs an explicit --name.
+      and the API is reachable on the node address. Needs an explicit --name.
     required: false
     default: "false"
   upload-artifacts:
