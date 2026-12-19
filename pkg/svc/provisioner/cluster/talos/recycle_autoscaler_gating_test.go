@@ -27,6 +27,21 @@ func inPlaceDiff() *clusterupdate.UpdateResult {
 	return diff
 }
 
+// serverTypeDiff returns a diff carrying one rolling server-type change for the
+// given field. It replaces only KSail-owned servers, so it must NOT recycle
+// autoscaler nodes.
+func serverTypeDiff(field string) *clusterupdate.UpdateResult {
+	diff := clusterupdate.NewEmptyUpdateResult()
+	diff.RollingRecreate = append(diff.RollingRecreate, clusterupdate.Change{
+		Field:    field,
+		OldValue: "cx33",
+		NewValue: "cx43",
+		Category: clusterupdate.ChangeCategoryRollingRecreate,
+	})
+
+	return diff
+}
+
 func TestAutoscalerRecycleRequired(t *testing.T) {
 	t.Parallel()
 
@@ -42,6 +57,15 @@ func TestAutoscalerRecycleRequired(t *testing.T) {
 	rollingDiff := clusterupdate.NewEmptyUpdateResult()
 	rollingDiff.RollingRecreate = append(rollingDiff.RollingRecreate, clusterupdate.Change{})
 
+	controlPlaneTypeDiff := serverTypeDiff("provider.hetzner.controlPlaneServerType")
+	workerTypeDiff := serverTypeDiff("provider.hetzner.workerServerType")
+
+	mixedRollingDiff := serverTypeDiff("provider.hetzner.controlPlaneServerType")
+	mixedRollingDiff.RollingRecreate = append(
+		mixedRollingDiff.RollingRecreate,
+		clusterupdate.Change{},
+	)
+
 	tests := []struct {
 		name         string
 		diff         *clusterupdate.UpdateResult
@@ -55,6 +79,10 @@ func TestAutoscalerRecycleRequired(t *testing.T) {
 		{"wipe-required recycles", wipeDiff, false, true},
 		{"recreate-required recycles", recreateDiff, false, true},
 		{"rolling-recreate recycles", rollingDiff, false, true},
+		{"control-plane server type does not recycle", controlPlaneTypeDiff, false, false},
+		{"worker server type does not recycle", workerTypeDiff, false, false},
+		{"server type beside another rolling change recycles", mixedRollingDiff, false, true},
+		{"control-plane server type with image change recycles", controlPlaneTypeDiff, true, true},
 		{"nil diff without image change does not recycle", nil, false, false},
 		{"nil diff with image change recycles", nil, true, true},
 		{"empty diff does not recycle", clusterupdate.NewEmptyUpdateResult(), false, false},

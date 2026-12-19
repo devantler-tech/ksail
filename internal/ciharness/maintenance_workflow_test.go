@@ -24,7 +24,7 @@ type maintenanceWorkflow struct {
 	} `yaml:"jobs"`
 }
 
-func TestMaintenanceWorkflowUsesBoundedDailyRunCleanup(t *testing.T) {
+func TestMaintenanceWorkflowSeparatesRunCleanupFromPackagePreview(t *testing.T) {
 	t.Parallel()
 
 	contents := readRepoFile(t, ".github/workflows/maintenance.yaml")
@@ -42,7 +42,8 @@ func TestMaintenanceWorkflowUsesBoundedDailyRunCleanup(t *testing.T) {
 	workflowRunCleanup, found := workflow.Jobs["delete-old-workflow-runs"]
 	require.True(t, found, "workflow-run cleanup job is missing")
 	assert.Equal(t, 30, workflowRunCleanup.TimeoutMinutes)
-	assert.Contains(t, workflowRunCleanup.If, "github.event_name == 'workflow_dispatch'")
+	assert.Contains(t, workflowRunCleanup.If,
+		"github.event_name == 'workflow_dispatch' && !inputs.preview-package-retention")
 	assert.Contains(t, workflowRunCleanup.If, "github.event.schedule == '0 0 * * *'")
 	assert.Equal(t, "write", workflowRunCleanup.Permissions["actions"])
 	assert.Equal(t, "read", workflowRunCleanup.Permissions["contents"])
@@ -57,15 +58,24 @@ func TestMaintenanceWorkflowUsesBoundedDailyRunCleanup(t *testing.T) {
 	assert.Contains(t, cleanup.Run, "--max-deletions 750")
 	assert.Empty(t, cleanup.Uses)
 
-	packageCleanup, found := workflow.Jobs["delete-old-images"]
-	require.True(t, found, "package cleanup job is missing")
-	assert.Equal(t, 60, packageCleanup.TimeoutMinutes)
-	assert.Contains(t, packageCleanup.If, "github.event_name == 'workflow_dispatch'")
-	assert.Contains(
-		t,
-		packageCleanup.If,
-		"github.event.schedule == '15 0 1 * *'",
-	)
+	assert.NotContains(t, workflow.Jobs, "delete-old-images")
+
+	packagePreview, found := workflow.Jobs["preview-package-retention"]
+	require.True(t, found, "package retention preview job is missing")
+	assert.Equal(t, 60, packagePreview.TimeoutMinutes)
+	assert.Equal(t, map[string]string{"packages": "read"}, packagePreview.Permissions)
+	assert.Contains(t, packagePreview.If, "github.repository == 'devantler-tech/ksail'")
+	assert.Contains(t, packagePreview.If,
+		"github.event_name == 'workflow_dispatch' && inputs.preview-package-retention")
+	assert.Contains(t, packagePreview.If, "github.event.schedule == '15 0 1 * *'")
+
+	preview := findHarnessStep(t, packagePreview.Steps, "Preview deletion candidates for review")
+	assert.Contains(t, preview.Uses, "dataaxiom/ghcr-cleanup-action@")
+	assert.Equal(t, "ksail/system-test-manifests", preview.With["package"])
+	assert.Equal(t, true, preview.With["dry-run"])
+	assert.Equal(t, "30 days", preview.With["older-than"])
+	assert.Equal(t, 100, preview.With["keep-n-tagged"])
+	assert.Equal(t, false, preview.With["delete-untagged"])
 }
 
 func TestWorkflowRunCleanupScript(t *testing.T) {

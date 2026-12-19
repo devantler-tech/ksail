@@ -1,6 +1,7 @@
 package cluster
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 
@@ -358,12 +359,27 @@ func promptForDisruptiveChanges(cmd *cobra.Command, diff *clusterupdate.UpdateRe
 	return confirm.PromptForConfirmation(cmd.OutOrStdout())
 }
 
+// ErrRecreateConsentRequired is returned when an update would delete and
+// recreate the cluster without --yes and without a terminal to ask on (#8868).
+var ErrRecreateConsentRequired = errors.New("cluster recreation requires --yes")
+
 // confirmRecreate prompts the user to confirm cluster recreation unless consent
 // (--yes, or the deprecated --force) was given.
 // It returns true if the update should proceed (confirmed or consented), and false if the user cancels.
-func confirmRecreate(cmd *cobra.Command, clusterName string, consent bool) bool {
-	if confirm.ShouldSkipPrompt(consent) {
-		return true
+// Without a terminal and without consent it refuses with ErrRecreateConsentRequired: a
+// recreate deletes every workload and its data, so it is never approved silently, the
+// same way a rolling node replacement is refused without consent.
+func confirmRecreate(cmd *cobra.Command, clusterName string, consent bool) (bool, error) {
+	if consent {
+		return true, nil
+	}
+
+	if !confirm.IsTTY() {
+		return false, fmt.Errorf(
+			"%w: updating cluster %q would delete and recreate it, losing all workloads and data; "+
+				"no terminal is attached to confirm, so pass --yes to proceed",
+			ErrRecreateConsentRequired, clusterName,
+		)
 	}
 
 	var prompt strings.Builder
@@ -383,8 +399,8 @@ func confirmRecreate(cmd *cobra.Command, clusterName string, consent bool) bool 
 	if !confirm.PromptForConfirmation(cmd.OutOrStdout()) {
 		notify.Infof(cmd.OutOrStdout(), "Update cancelled")
 
-		return false
+		return false, nil
 	}
 
-	return true
+	return true, nil
 }

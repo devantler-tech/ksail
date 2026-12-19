@@ -315,7 +315,7 @@ func (p *fluxBindingPlan) generatedTargets() []string {
 
 // planFluxBindings binds each folder a Flux Kustomization from the tree's own
 // source applies. Kustomizations are read from the entry folders' output
-// (folders no other folder includes, so every rendered document is seen once)
+// (the standalone Flux entry and folders no other folder includes)
 // and, for a bound folder, from its output as Flux composes it: a parent's
 // targetNamespace or patches can change a child Kustomization's namespace,
 // path or serviceAccountName. Discovery repeats until the bindings stop
@@ -327,6 +327,7 @@ func planFluxBindings(
 	kustomizations []string,
 	outputs map[string][]byte,
 	compose composeFunc,
+	standaloneEntry string,
 ) (fluxBindingPlan, error) {
 	var (
 		previous map[string]*fluxBinding
@@ -334,7 +335,15 @@ func planFluxBindings(
 	)
 
 	for range maxFluxBindingRounds {
-		plan, err := discoverFluxBindings(tree, roots, kustomizations, outputs, previous, compose)
+		plan, err := discoverFluxBindings(
+			tree,
+			roots,
+			kustomizations,
+			outputs,
+			previous,
+			compose,
+			standaloneEntry,
+		)
 		if previous != nil && sameBindings(previous, plan.bindings) {
 			// Keep the bindings whose composed output is already rendered.
 			plan.bindings = previous
@@ -369,11 +378,16 @@ func discoverFluxBindings(
 	outputs map[string][]byte,
 	previous map[string]*fluxBinding,
 	compose composeFunc,
+	standaloneEntry string,
 ) (fluxBindingPlan, error) {
 	plan := fluxBindingPlan{
 		bindings: map[string]*fluxBinding{},
 		entries:  entryFolders(tree, kustomizations),
 		skipped:  map[string]struct{}{},
+	}
+
+	if standaloneEntry != "" {
+		plan.entries[standaloneEntry] = struct{}{}
 	}
 
 	scan := maps.Clone(plan.entries)
@@ -390,6 +404,11 @@ func discoverFluxBindings(
 		data := outputs[dir]
 
 		if binding, bound := previous[dir]; bound && binding.composed() {
+			// A separate binding can compose the same folder the Flux sync applies directly.
+			if dir == standaloneEntry {
+				errs = append(errs, plan.bindDocuments(tree, roots, kustomizations, dir, data))
+			}
+
 			composed, _, err := binding.render(dir, compose)
 			if err != nil {
 				errs = append(errs, err)
