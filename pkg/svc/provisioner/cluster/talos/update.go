@@ -230,7 +230,8 @@ const floatingIPEnabledField = "provider.hetzner.floatingIPEnabled"
 
 // mergeFloatingIPChanges detects a `floatingIPEnabled: true` configuration
 // whose ksail-owned floating IP is absent or whose stored control-plane config
-// lacks the matching endpoint/VIP block. Both states merge an idempotent
+// lacks the matching endpoint/VIP block or carries a VIP API token other than
+// the current one (ksail#8885). These states merge an idempotent
 // in-place reconcile change, so a retry can recover when a prior update created
 // the address but failed before pushing Talos config (#5947). Cloud state is
 // read live because introspection echoes the desired flag and cannot reveal
@@ -483,7 +484,8 @@ func (p *Provisioner) detectHetznerFloatingIPConfig(
 // already exists.
 func floatingIPReconcileReason(exists bool) string {
 	if exists {
-		return "the existing floating IP endpoint and missing VIP config are " +
+		return "the existing floating IP endpoint and missing or outdated VIP config " +
+			"(including a rotated Hetzner API token) are " +
 			"regenerated and pushed to control planes without reboot"
 	}
 
@@ -525,6 +527,11 @@ func (p *Provisioner) detectRunningHetznerFloatingIPConfig(
 	}
 
 	configured := allControlPlanesHaveHetznerFloatingIPConfig(controlPlaneConfigs, expectedIP) &&
+		allControlPlanesHaveHetznerVIPToken(
+			controlPlaneConfigs,
+			expectedIP,
+			p.currentHetznerVIPToken(),
+		) &&
 		allWorkersHaveHetznerFloatingIPEndpoint(workerConfigs, expectedIP)
 
 	return configured, true, nil
@@ -613,6 +620,63 @@ func allControlPlanesHaveHetznerFloatingIPConfig(
 	}
 
 	return true
+}
+
+// currentHetznerVIPToken returns the Hetzner API token this run would render into
+// the control-plane VIP block, or "" when it cannot be read. An unreadable token
+// leaves the comparison out instead of failing detection: the reconcile it would
+// request needs the same token and reports the missing variable itself.
+func (p *Provisioner) currentHetznerVIPToken() string {
+	token, err := p.hetznerAPIToken()
+	if err != nil {
+		return ""
+	}
+
+	return token
+}
+
+// allControlPlanesHaveHetznerVIPToken reports whether every supplied running
+// control-plane config carries expectedToken in its HCloud VIP block. An empty
+// expectedToken matches everything.
+//
+// Presence of the VIP block is not enough. Talos claims the floating IP with the
+// token stored in the machine config, and the in-place push grafts a running VIP
+// block back onto the desired config, so a rotated token never reached the control
+// planes: they kept the revoked one, and the API endpoint went dark at the next VIP
+// election (ksail#8885). Treating a different token as drift routes the rotation
+// through the same no-reboot reconcile that installs the block.
+func allControlPlanesHaveHetznerVIPToken(
+	configs []talosconfig.Provider,
+	expectedIP, expectedToken string,
+) bool {
+	if expectedToken == "" {
+		return true
+	}
+
+	for _, config := range configs {
+		if !hasHetznerVIPToken(config, expectedIP, expectedToken) {
+			return false
+		}
+	}
+
+	return true
+}
+
+// hasHetznerVIPToken reports whether config carries expectedToken on the HCloud
+// VIP for expectedIP.
+func hasHetznerVIPToken(config talosconfig.Provider, expectedIP, expectedToken string) bool {
+	if config == nil || config.Machine() == nil || config.Machine().Network() == nil {
+		return false
+	}
+
+	for _, device := range config.Machine().Network().Devices() {
+		vip := device.VIPConfig()
+		if vip != nil && vip.HCloud() != nil && vip.IP() == expectedIP {
+			return vip.HCloud().APIToken() == expectedToken
+		}
+	}
+
+	return false
 }
 
 // allWorkersHaveHetznerFloatingIPEndpoint reports whether every supplied worker
