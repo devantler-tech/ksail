@@ -1208,11 +1208,13 @@ runs:
         (cd "$TALOSCTL_DIR" && grep -E '  talosctl-linux-amd64$' sha256sum.txt | sha256sum --check --strict)
         chmod 0755 "$TALOSCTL_DIR/talosctl-linux-amd64"
 
-        CONTROL_PLANE_IP=$(curl -fsS -H "Authorization: Bearer ${HCLOUD_TOKEN}" \
-          "https://api.hetzner.cloud/v1/servers?label_selector=ksail.cluster.name%3D${CLUSTER_NAME}%2Cksail.node.type%3Dcontrolplane" |
-          jq -r '[.servers[].public_net.ipv4.ip] | first // empty')
+        SERVERS=$(curl -fsS -H "Authorization: Bearer ${HCLOUD_TOKEN}" \
+          "https://api.hetzner.cloud/v1/servers?label_selector=ksail.cluster.name%3D${CLUSTER_NAME}%2Cksail.owned%3Dtrue")
+        CONTROL_PLANE_IP=$(jq -r '[.servers[] | select(.name | contains("-control-plane-"))
+          | (.public_net.ipv4.ip // ((.public_net.ipv6.ip // empty) | sub("/64$"; "1")))] | first // empty' <<<"$SERVERS")
         if [ -z "$CONTROL_PLANE_IP" ]; then
-          echo "❌ ERROR: no control-plane server found for ${CLUSTER_NAME}"
+          echo "❌ ERROR: no control-plane server address found for ${CLUSTER_NAME}"
+          jq -r '.servers[] | "  server \(.name): labels \(.labels | keys | join(","))"' <<<"$SERVERS"
           exit 1
         fi
         node_talosctl() {
