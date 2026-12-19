@@ -185,7 +185,9 @@ inputs:
       floatingIPEnabled in ksail.yaml and applies it via `ksail cluster update
       --force`, asserts the ksail-owned floating IP exists and is the kubeconfig
       API endpoint, then disables it again and asserts the address is released
-      and the API is reachable on the node address. Needs an explicit --name.
+      and the API is reachable on the node address. While it is enabled, it also
+      plants a stale Hetzner token in the control plane's VIP config and asserts
+      that an update replaces it without a reboot. Needs an explicit --name.
     required: false
     default: "false"
   upload-artifacts:
@@ -1189,6 +1191,103 @@ runs:
           exit 1
         fi
         echo "✅ The unchanged update ran the stray floating IP check"
+
+        echo "=== Update replaces a stale Hetzner token in the control plane's VIP config ==="
+        # ksail#8885: after HCLOUD_TOKEN is rotated, each control plane still holds the
+        # old token in its VIP config. CI has one token, so a placeholder is planted the
+        # way a rotation leaves the old one behind. No token value is ever printed.
+        STALE_TOKEN="ksail-8885-stale-token"
+        TALOS_VERSION=$(awk '$1 == "github.com/siderolabs/talos" { print $2 }' "$GITHUB_WORKSPACE/go.mod")
+        [[ "$TALOS_VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] ||
+          { echo "❌ ERROR: cannot read the Talos version from go.mod"; exit 1; }
+        TALOSCTL_DIR="$RUNNER_TEMP/talosctl-${TALOS_VERSION}"
+        mkdir -p "$TALOSCTL_DIR"
+        TALOS_RELEASE="https://github.com/siderolabs/talos/releases/download/${TALOS_VERSION}"
+        curl -fsSL --retry 3 -o "$TALOSCTL_DIR/talosctl-linux-amd64" "$TALOS_RELEASE/talosctl-linux-amd64"
+        curl -fsSL --retry 3 -o "$TALOSCTL_DIR/sha256sum.txt" "$TALOS_RELEASE/sha256sum.txt"
+        (cd "$TALOSCTL_DIR" && grep -E '  talosctl-linux-amd64$' sha256sum.txt | sha256sum --check --strict)
+        chmod 0755 "$TALOSCTL_DIR/talosctl-linux-amd64"
+
+        CONTROL_PLANE_IP=$(curl -fsS -H "Authorization: Bearer ${HCLOUD_TOKEN}" \
+          "https://api.hetzner.cloud/v1/servers?label_selector=ksail.cluster.name%3D${CLUSTER_NAME}%2Cksail.node.type%3Dcontrolplane" |
+          jq -r '[.servers[].public_net.ipv4.ip] | first // empty')
+        if [ -z "$CONTROL_PLANE_IP" ]; then
+          echo "❌ ERROR: no control-plane server found for ${CLUSTER_NAME}"
+          exit 1
+        fi
+        node_talosctl() {
+          "$TALOSCTL_DIR/talosctl-linux-amd64" --talosconfig "$HOME/.talos/config" \
+            -e "$CONTROL_PLANE_IP" -n "$CONTROL_PLANE_IP" "$@"
+        }
+        # Prints "stale", "current" or "other" for the node's VIP token, never the token.
+        vip_token_state() {
+          local tokens
+          tokens=$(node_talosctl get machineconfig v1alpha1 -o yaml |
+            sed -n 's/^[[:space:]]*apiToken:[[:space:]]*//p' | tr -d "\"'" | sort -u)
+          if [[ "$tokens" == "$STALE_TOKEN" ]]; then
+            echo stale
+          elif [[ "$tokens" == "$HCLOUD_TOKEN" ]]; then
+            echo current
+          else
+            echo other
+          fi
+        }
+        node_boot_id() {
+          node_talosctl read /proc/sys/kernel/random/boot_id | tr -d '[:space:]'
+        }
+
+        if [[ "$(vip_token_state)" != current ]]; then
+          echo "❌ ERROR: the control plane's VIP config does not hold the current token before the trial"
+          exit 1
+        fi
+        BOOT_ID_BEFORE=$(node_boot_id)
+        STALE_PATCH="$RUNNER_TEMP/ksail-8885-stale-vip-token.yaml"
+        printf '%s\n' \
+          'machine:' \
+          '  network:' \
+          '    interfaces:' \
+          '      - deviceSelector:' \
+          '          busPath: "0000:01:00.0"' \
+          '        vip:' \
+          '          hcloud:' \
+          "            apiToken: ${STALE_TOKEN}" >"$STALE_PATCH"
+        node_talosctl patch machineconfig --mode=no-reboot --patch "@${STALE_PATCH}" >/dev/null
+        if [[ "$(vip_token_state)" != stale ]]; then
+          echo "❌ ERROR: the stale token was not planted on the control plane"
+          exit 1
+        fi
+        echo "✅ The control plane's VIP config holds a token that is not the current one"
+
+        # shellcheck disable=SC2086
+        ksail cluster update --force --distribution "$DISTRIBUTION" --provider "$PROVIDER" $UPDATE_ARGS $K8S_VERSION_FLAG \
+          2>&1 | tee "$LOG_DIR/cluster-update-floating-ip-token.log"
+        if [[ "$(vip_token_state)" != current ]]; then
+          echo "❌ ERROR: the update left a token that is not the current one in the VIP config"
+          exit 1
+        fi
+        if [[ "$(node_boot_id)" != "$BOOT_ID_BEFORE" ]]; then
+          echo "❌ ERROR: the control plane rebooted while its VIP token was replaced"
+          exit 1
+        fi
+        for attempt in $(seq 1 24); do
+          if kubectl get nodes --request-timeout=10s >/dev/null 2>&1; then
+            break
+          fi
+          if [ "$attempt" -eq 24 ]; then
+            echo "❌ ERROR: the API is not reachable at the floating IP after the token was replaced"
+            exit 1
+          fi
+          sleep 5
+        done
+        # shellcheck disable=SC2086
+        ksail cluster update --dry-run --distribution "$DISTRIBUTION" --provider "$PROVIDER" $UPDATE_ARGS $K8S_VERSION_FLAG \
+          2>&1 | tee "$LOG_DIR/cluster-update-floating-ip-token-settled.log"
+        if ! grep -qE "No changes detected|Would apply 0 in-place, 0 reboot-required, 0 recreate-required" \
+          "$LOG_DIR/cluster-update-floating-ip-token-settled.log"; then
+          echo "❌ ERROR: the update still plans a change after the token was replaced"
+          exit 1
+        fi
+        echo "✅ The update replaced the stale VIP token without a reboot; the API answers at ${FLOATING_IP}"
 
         echo "=== Disabling the floating IP ==="
         yq -i '.spec.provider.hetzner.floatingIPEnabled = false' ksail.yaml
