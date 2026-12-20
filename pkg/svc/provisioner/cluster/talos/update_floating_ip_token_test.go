@@ -62,12 +62,14 @@ func requireInPlaceTokenReconcile(t *testing.T, diff *clusterupdate.UpdateResult
 }
 
 // controlPlaneRunningOldToken returns the config of a control plane that was
-// configured while the old token was current. Its certificate SANs differ from
-// the set a full endpoint reconcile writes, as they do on a long-lived cluster.
+// configured while the old token was current. With endpointSANs it carries the
+// certificate SANs written when the floating IP was enabled; without, the SANs an
+// ordinary update leaves behind.
 func controlPlaneRunningOldToken(
 	t *testing.T,
 	hzProvider *hetzner.Provider,
 	hetznerOpts v1alpha1.OptionsHetzner,
+	endpointSANs bool,
 ) talosconfig.Provider {
 	t.Helper()
 
@@ -77,22 +79,34 @@ func controlPlaneRunningOldToken(
 		[]*hcloud.Server{controlPlaneServer(11, "fip-cluster-cp-0", "203.0.113.5")},
 	))
 
-	runningConfigs, err := configured.TalosConfigsForTest().
-		WithCertSANs([]string{"198.51.100.77", "fip-cluster-cp-0"})
-	require.NoError(t, err)
+	running := configured.TalosConfigsForTest().ControlPlane()
+	endpoint := running.K8sClusterConfig().ClusterEndpoint().Hostname()
+	require.Contains(t, running.K8sAPIServerConfig().CertSANs(), endpoint,
+		"fixture precondition: enabling the floating IP writes the endpoint SAN")
 
-	running := runningConfigs.ControlPlane()
+	if !endpointSANs {
+		ordinary, err := newFloatingIPTestProvisioner(t, hetznerOpts).TalosConfigsForTest().
+			WithEndpoint(endpoint)
+		require.NoError(t, err)
+
+		ordinary, err = ordinary.WithHetznerVIP(endpoint, revokedVIPToken)
+		require.NoError(t, err)
+
+		running = ordinary.ControlPlane()
+		require.NotContains(t, running.K8sAPIServerConfig().CertSANs(), endpoint,
+			"fixture precondition: an ordinary update leaves the endpoint SAN out")
+	}
+
 	require.Equal(t, []string{revokedVIPToken}, hcloudVIPTokens(t, running),
 		"fixture precondition: the running control plane carries the old token")
-	require.Contains(t, running.K8sAPIServerConfig().CertSANs(), "198.51.100.77",
-		"fixture precondition: the running SANs are not the set a full reconcile writes")
 
 	return running
 }
 
 // TestUpdate_RotatedHetznerTokenReachesControlPlaneVIP pins ksail#8885: after
 // the Hetzner token is rotated, `cluster update` must push the current token into
-// each control plane's VIP block, without a reboot.
+// each control plane's VIP block, without a reboot and without changing the API
+// server's certificate SANs, which would restart it.
 //
 // Before the fix the drift check only asked whether the VIP block existed, so a
 // control plane still carrying the revoked token read as fully configured. No
@@ -101,6 +115,22 @@ func controlPlaneRunningOldToken(
 // not claim the floating IP at the next VIP election.
 func TestUpdate_RotatedHetznerTokenReachesControlPlaneVIP(t *testing.T) {
 	t.Setenv(testFloatingIPTokenEnvVar, revokedVIPToken)
+
+	// The control plane runs the SANs written when the floating IP was enabled.
+	requireRotationReplacesOnlyTheToken(t, true)
+}
+
+// TestUpdate_RotatedHetznerTokenKeepsOrdinaryCertSANs is the same rotation on a
+// control plane that runs the SANs an ordinary update leaves behind, without the
+// endpoint: the reconcile must not write the endpoint SANs back.
+func TestUpdate_RotatedHetznerTokenKeepsOrdinaryCertSANs(t *testing.T) {
+	t.Setenv(testFloatingIPTokenEnvVar, revokedVIPToken)
+
+	requireRotationReplacesOnlyTheToken(t, false)
+}
+
+func requireRotationReplacesOnlyTheToken(t *testing.T, endpointSANs bool) {
+	t.Helper()
 
 	calls := &fipUpdateCalls{}
 	server := fipUpdateTestServer(t, true, calls)
@@ -111,7 +141,7 @@ func TestUpdate_RotatedHetznerTokenReachesControlPlaneVIP(t *testing.T) {
 		TokenEnvVar:        testFloatingIPTokenEnvVar,
 	}
 
-	running := controlPlaneRunningOldToken(t, hzProvider, hetznerOpts)
+	running := controlPlaneRunningOldToken(t, hzProvider, hetznerOpts, endpointSANs)
 
 	newUpdate := func() *talosprovisioner.Provisioner {
 		return newFloatingIPTestProvisioner(t, hetznerOpts).
@@ -154,7 +184,6 @@ func TestUpdate_RotatedHetznerTokenReachesControlPlaneVIP(t *testing.T) {
 
 	assert.Equal(t, []string{rotatedVIPToken}, hcloudVIPTokens(t, desired),
 		"the config pushed to the control plane must carry the rotated token")
-
 	assert.Equal(t,
 		running.K8sAPIServerConfig().CertSANs(), desired.K8sAPIServerConfig().CertSANs(),
 		"a token-only reconcile must push the certificate SANs the node already runs")

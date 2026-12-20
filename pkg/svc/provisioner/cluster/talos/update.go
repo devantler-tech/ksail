@@ -623,25 +623,25 @@ func allControlPlanesHaveHetznerFloatingIPConfig(
 	return true
 }
 
-// onlyHetznerVIPTokenDiffers reports whether every node already carries the
-// floating-IP endpoint and VIP config and the sole difference is the VIP's
-// Hetzner API token on a control plane. It then also returns the API server
-// certificate SANs to render so the result equals the list those control planes
-// share. Anything it cannot establish, control planes that disagree on their
-// SANs included, reads as false, which keeps the full reconcile.
+// onlyHetznerVIPTokenDiffers reports whether the floating-IP config on the
+// running nodes is complete apart from a stale Hetzner API token on a control
+// plane, and the control planes run the certificate SANs an ordinary update
+// pushes. Writing the endpoint SANs would then change the API server's
+// configuration for a credential rotation. Anything it cannot establish reads
+// as false, which keeps the full reconcile.
 func (p *Provisioner) onlyHetznerVIPTokenDiffers(
 	ctx context.Context,
 	hzProvider *hetzner.Provider,
 	clusterName string,
-) ([]string, bool) {
+) bool {
 	floatingIP, err := hzProvider.GetOwnedFloatingIP(ctx, clusterName)
 	if err != nil || floatingIP == nil {
-		return nil, false
+		return false
 	}
 
 	nodes, err := p.getNodesByRole(ctx, clusterName)
 	if err != nil {
-		return nil, false
+		return false
 	}
 
 	controlPlaneConfigs, workerConfigs, fetchedAll, err := p.fetchFloatingIPConfigsByRole(
@@ -649,7 +649,7 @@ func (p *Provisioner) onlyHetznerVIPTokenDiffers(
 		nodes,
 	)
 	if err != nil || !fetchedAll || len(controlPlaneConfigs) == 0 {
-		return nil, false
+		return false
 	}
 
 	expectedIP := floatingIP.IP.String()
@@ -660,57 +660,32 @@ func (p *Provisioner) onlyHetznerVIPTokenDiffers(
 			controlPlaneConfigs, expectedIP, p.currentHetznerVIPToken(),
 		)
 	if !tokenOnly {
-		return nil, false
+		return false
 	}
 
-	return p.certSANsReproducing(controlPlaneConfigs)
+	return p.runsBundleCertSANs(controlPlaneConfigs)
 }
 
-// certSANsReproducing returns the SANs to render so the loaded bundle ends up
-// with exactly the list the supplied control planes share. Rendering appends the supplied SANs to the
-// ones the bundle already carries, so only the remainder is returned. It
-// reports false when the control planes disagree or their list does not start
-// with the bundle's own.
-func (p *Provisioner) certSANsReproducing(
-	controlPlaneConfigs []talosconfig.Provider,
-) ([]string, bool) {
-	running, shared := sharedAPIServerCertSANs(controlPlaneConfigs)
-	if !shared || p.talosConfigs == nil || p.talosConfigs.ControlPlane() == nil ||
+// runsBundleCertSANs reports whether every supplied control plane runs exactly
+// the API server certificate SANs of the loaded bundle, the list an ordinary
+// update pushes. Anything else, a list with the endpoint SANs included, reads
+// as false.
+func (p *Provisioner) runsBundleCertSANs(controlPlaneConfigs []talosconfig.Provider) bool {
+	if p.talosConfigs == nil || p.talosConfigs.ControlPlane() == nil ||
 		p.talosConfigs.ControlPlane().K8sAPIServerConfig() == nil {
-		return nil, false
+		return false
 	}
 
-	rendered := p.talosConfigs.ControlPlane().K8sAPIServerConfig().CertSANs()
-	if len(running) < len(rendered) || !slices.Equal(running[:len(rendered)], rendered) {
-		return nil, false
-	}
+	bundle := p.talosConfigs.ControlPlane().K8sAPIServerConfig().CertSANs()
 
-	return slices.Clone(running[len(rendered):]), true
-}
-
-// sharedAPIServerCertSANs returns the API server certificate SANs when every
-// supplied control plane carries the same list.
-func sharedAPIServerCertSANs(configs []talosconfig.Provider) ([]string, bool) {
-	var shared []string
-
-	for index, config := range configs {
-		if config == nil || config.K8sAPIServerConfig() == nil {
-			return nil, false
-		}
-
-		sans := config.K8sAPIServerConfig().CertSANs()
-		if index == 0 {
-			shared = sans
-
-			continue
-		}
-
-		if !slices.Equal(shared, sans) {
-			return nil, false
+	for _, config := range controlPlaneConfigs {
+		if config == nil || config.K8sAPIServerConfig() == nil ||
+			!slices.Equal(bundle, config.K8sAPIServerConfig().CertSANs()) {
+			return false
 		}
 	}
 
-	return shared, true
+	return true
 }
 
 // currentHetznerVIPToken returns the Hetzner API token this run would render into
