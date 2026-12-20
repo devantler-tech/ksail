@@ -9,8 +9,54 @@ import (
 	"github.com/getsops/sops/v3"
 	"github.com/getsops/sops/v3/cmd/sops/codes"
 	"github.com/getsops/sops/v3/cmd/sops/common"
+	sopsconfig "github.com/getsops/sops/v3/config"
 	"github.com/getsops/sops/v3/version"
 )
+
+// LoadEncryptConfig resolves the SOPS creation rule for the target file.
+func LoadEncryptConfig(inputPath string) (EncryptConfig, error) {
+	configPath := os.Getenv("SOPS_CONFIG")
+	if configPath == "" {
+		var err error
+
+		configPath, err = sopsconfig.FindConfigFile(inputPath)
+		if err != nil {
+			return EncryptConfig{}, fmt.Errorf("find .sops.yaml for the input file: %w", err)
+		}
+	}
+
+	configPath, err := filepath.Abs(configPath)
+	if err != nil {
+		return EncryptConfig{}, fmt.Errorf("resolve the SOPS configuration: %w", err)
+	}
+
+	rule, err := sopsconfig.LoadCreationRuleForFile(configPath, inputPath, nil)
+	if err != nil {
+		return EncryptConfig{}, fmt.Errorf("load the SOPS creation rule: %w", err)
+	}
+
+	if rule == nil || len(rule.KeyGroups) == 0 {
+		return EncryptConfig{}, ErrNoEncryptionRecipients
+	}
+
+	for _, recipients := range rule.KeyGroups {
+		if len(recipients) == 0 {
+			return EncryptConfig{}, ErrNoEncryptionRecipients
+		}
+	}
+
+	return EncryptConfig{
+		UnencryptedSuffix:       rule.UnencryptedSuffix,
+		EncryptedSuffix:         rule.EncryptedSuffix,
+		UnencryptedRegex:        rule.UnencryptedRegex,
+		EncryptedRegex:          rule.EncryptedRegex,
+		UnencryptedCommentRegex: rule.UnencryptedCommentRegex,
+		EncryptedCommentRegex:   rule.EncryptedCommentRegex,
+		MACOnlyEncrypted:        rule.MACOnlyEncrypted,
+		KeyGroups:               rule.KeyGroups,
+		GroupThreshold:          rule.ShamirThreshold,
+	}, nil
+}
 
 // Encrypt performs the core encryption logic for a file.
 // It loads the file, validates that it's not already encrypted, generates
