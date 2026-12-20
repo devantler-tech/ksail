@@ -18,6 +18,63 @@ func TestGoValidationGateWaitsForInvokedWorkflow(t *testing.T) {
 	require.True(t, found)
 	assert.Contains(t, gate.Needs, "ci-go", "the gate must wait for the actual invoked workflow")
 	assert.Contains(t, gate.If, "!cancelled()", "failed dependencies must reach the result guard")
+	assert.Contains(t, gate.If, "&& !("+deliberatelyUnselectedGoValidation+")")
+}
+
+const deliberatelyUnselectedGoValidation = "needs.changes.result == 'success'" +
+	" && needs.changes.outputs.govuln-allowlist == 'false' && needs.ci-go.result == 'skipped'"
+
+func TestDockerCachePreparationRequiresVerifiedGoValidation(t *testing.T) {
+	t.Parallel()
+
+	workflow := readCIWorkflow(t, ".github/workflows/ci.yaml")
+	for _, name := range []string{"warm-helm-cache", "warm-mirror-cache"} {
+		job := workflow.Jobs[name]
+		assert.Contains(t, job.Needs, "ci-go", name)
+		assert.Contains(t, job.Needs, "wait-for-validate-go", name)
+		assert.Contains(t, job.If,
+			"&& (needs.wait-for-validate-go.result == 'success'"+
+				" || (needs.wait-for-validate-go.result == 'skipped'"+
+				" && (github.event_name == 'workflow_dispatch' || ("+deliberatelyUnselectedGoValidation+"))))",
+			name,
+		)
+	}
+
+	docker := workflow.Jobs["system-test-docker"]
+	for _, name := range []string{"warm-helm-cache", "warm-mirror-cache"} {
+		assert.Contains(t, docker.Needs, name)
+		assert.Contains(t, docker.If, "needs."+name+".result == 'success'")
+	}
+}
+
+func TestSelectedDockerSystemTestsCannotPassWithUnverifiedResult(t *testing.T) {
+	t.Parallel()
+
+	workflow := readCIWorkflow(t, ".github/workflows/ci.yaml")
+	required := workflow.Jobs["require-checks-in-pr"]
+	assert.Contains(t, required.Needs, "system-test-docker")
+	step := findHarnessStep(t, required.Steps, "Require selected Docker system tests")
+	assert.Equal(t, "(github.event_name == 'pull_request'"+
+		" && github.event.pull_request.head.repo.full_name == github.repository"+
+		" && needs.changes.outputs.system-test == 'true')"+
+		" || (github.event_name == 'workflow_dispatch' && inputs.run_system_tests == true"+
+		" && !inputs.run_local_recovery_trial)", step.If)
+	assert.Equal(t, "${{ needs.system-test-docker.result }}", step.Env["DOCKER_RESULT"])
+	assert.False(t, step.ContinueOnError)
+
+	for _, result := range []string{"success", "failure", "cancelled", "skipped", "abandoned", ""} {
+		t.Run(result, func(t *testing.T) {
+			t.Parallel()
+
+			output, err := runBinaryArtifactStep(t, step, "DOCKER_RESULT="+result)
+			if result == "success" {
+				require.NoError(t, err, output)
+			} else {
+				require.Error(t, err)
+				assert.Contains(t, output, "::error::Selected Docker system tests must succeed")
+			}
+		})
+	}
 }
 
 func TestGoValidationGateRejectsUnverifiedResults(t *testing.T) {

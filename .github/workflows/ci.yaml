@@ -833,8 +833,9 @@ jobs:
       id-token: write # lets the shared Go validation (its signed-fix jobs) prove its identity to the GitHub token broker (ADR 0020)
 
   # Gate: wait for the invoked Go workflow, then retain the independent check
-  # verification before starting expensive system tests. Organization-required
-  # checks remain enforced separately. This gate does not run on workflow_dispatch.
+  # verification before starting expensive system tests. Allocate no runner
+  # when successful change detection and the invocation result prove it was
+  # deliberately unselected. Organization-required checks are separate.
   wait-for-validate-go:
     name: ⏳ Wait for Go Validation
     runs-on: ubuntu-latest
@@ -845,6 +846,8 @@ jobs:
       && github.event_name == 'pull_request'
       && needs.changes.outputs.system-test == 'true'
       && github.event.pull_request.head.repo.full_name == github.repository
+      && !(needs.changes.result == 'success'
+      && needs.changes.outputs.govuln-allowlist == 'false' && needs.ci-go.result == 'skipped')
     permissions:
       checks: read
     steps:
@@ -1989,10 +1992,14 @@ jobs:
     name: 🔥 Warm Helm Cache
     runs-on: ubuntu-latest
     timeout-minutes: 20
-    needs: [changes, build-artifact, wait-for-validate-go]
+    needs: [changes, build-artifact, ci-go, wait-for-validate-go]
     if: >-
       !cancelled()
-      && (needs.wait-for-validate-go.result == 'success' || needs.wait-for-validate-go.result == 'skipped')
+      && (needs.wait-for-validate-go.result == 'success'
+      || (needs.wait-for-validate-go.result == 'skipped'
+      && (github.event_name == 'workflow_dispatch'
+      || (needs.changes.result == 'success' && needs.changes.outputs.govuln-allowlist == 'false'
+      && needs.ci-go.result == 'skipped'))))
       && (
         (github.event_name == 'pull_request'
         && needs.changes.outputs.system-test == 'true'
@@ -2039,10 +2046,14 @@ jobs:
     name: 🔥 Warm Mirror Cache
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    needs: [changes, build-artifact, wait-for-validate-go]
+    needs: [changes, build-artifact, ci-go, wait-for-validate-go]
     if: >-
       !cancelled()
-      && (needs.wait-for-validate-go.result == 'success' || needs.wait-for-validate-go.result == 'skipped')
+      && (needs.wait-for-validate-go.result == 'success'
+      || (needs.wait-for-validate-go.result == 'skipped'
+      && (github.event_name == 'workflow_dispatch'
+      || (needs.changes.result == 'success' && needs.changes.outputs.govuln-allowlist == 'false'
+      && needs.ci-go.result == 'skipped'))))
       && (
         (github.event_name == 'pull_request'
         && needs.changes.outputs.system-test == 'true'
@@ -2130,13 +2141,12 @@ jobs:
         build-calico-baseline,
         warm-helm-cache,
         warm-mirror-cache,
-        wait-for-validate-go,
       ]
     if: >-
       !cancelled()
       && needs.build-calico-baseline.result == 'success'
+      && needs.warm-helm-cache.result == 'success'
       && needs.warm-mirror-cache.result == 'success'
-      && (needs.wait-for-validate-go.result == 'success' || needs.wait-for-validate-go.result == 'skipped')
       && (
         (github.event_name == 'pull_request'
         && needs.changes.outputs.system-test == 'true'
@@ -3052,6 +3062,22 @@ jobs:
             ${{ needs.hetzner-cleanup-script.result }}
             ${{ needs.gitops-assert-scripts.result }}
             ${{ needs.local-recovery-trial.result }}
+
+      # The general aggregate accepts skips. Selected Docker coverage needs a
+      # successful result even if a prerequisite closed the scheduling gate.
+      - name: Require selected Docker system tests
+        if: >-
+          (github.event_name == 'pull_request'
+          && github.event.pull_request.head.repo.full_name == github.repository
+          && needs.changes.outputs.system-test == 'true')
+          || (github.event_name == 'workflow_dispatch' && inputs.run_system_tests == true && !inputs.run_local_recovery_trial)
+        env:
+          DOCKER_RESULT: ${{ needs.system-test-docker.result }}
+        run: |
+          if [[ "$DOCKER_RESULT" != success ]]; then
+            echo "::error::Selected Docker system tests must succeed, got: $DOCKER_RESULT"
+            exit 1
+          fi
 
       - name: 🔍 Require the selected Calico baseline
         if: >-
