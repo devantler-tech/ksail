@@ -190,8 +190,9 @@ func (p *Provisioner) updateConfigsWithEndpoint(
 
 		endpointIP = floatingEndpoint
 
-		if !p.keepEndpointCertSANs {
-			certSANs = sans
+		certSANs = sans
+		if p.keepEndpointCertSANs {
+			certSANs = p.runningEndpointCertSANs
 		}
 	}
 
@@ -904,8 +905,8 @@ func hasControlPlaneTopologyChange(
 // the operation necessary.
 //
 // When the control-plane set is unchanged and the only difference on the
-// running nodes is the VIP's Hetzner API token, the certificate SANs are left
-// as an ordinary update leaves them. A token rotation then changes nothing
+// running nodes is the VIP's Hetzner API token, the certificate SANs the control
+// planes already run are rendered again. A token rotation then changes nothing
 // outside the VIP block, so it cannot restart an API server (ksail#8885).
 func (p *Provisioner) applyFloatingIPEndpointConfig(
 	ctx context.Context,
@@ -923,10 +924,13 @@ func (p *Provisioner) applyFloatingIPEndpointConfig(
 		return fmt.Errorf("list control-plane servers: %w", err)
 	}
 
-	p.keepEndpointCertSANs = !controlPlanesChanged &&
-		p.onlyHetznerVIPTokenDiffers(ctx, hzProvider, clusterName)
+	if !controlPlanesChanged {
+		p.runningEndpointCertSANs, p.keepEndpointCertSANs = p.onlyHetznerVIPTokenDiffers(
+			ctx, hzProvider, clusterName,
+		)
+	}
 
-	defer func() { p.keepEndpointCertSANs = false }()
+	defer func() { p.runningEndpointCertSANs, p.keepEndpointCertSANs = nil, false }()
 
 	return p.updateConfigsWithEndpoint(ctx, hzProvider, clusterName, controlPlaneServers)
 }

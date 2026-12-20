@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/devantler-tech/ksail/v7/pkg/apis/cluster/v1alpha1"
+	"github.com/devantler-tech/ksail/v7/pkg/svc/provider/hetzner"
 	"github.com/devantler-tech/ksail/v7/pkg/svc/provisioner/cluster/clusterupdate"
 	talosprovisioner "github.com/devantler-tech/ksail/v7/pkg/svc/provisioner/cluster/talos"
 	"github.com/hetznercloud/hcloud-go/v2/hcloud"
@@ -60,22 +61,33 @@ func requireInPlaceTokenReconcile(t *testing.T, diff *clusterupdate.UpdateResult
 	}
 }
 
-// requireCertSANsLeftAlone asserts that a token-only reconcile did not write the
-// endpoint into the API server's certificate SANs, as a full endpoint reconcile
-// does. A SAN change restarts the API server; a rotation must not.
-func requireCertSANsLeftAlone(
+// controlPlaneRunningOldToken returns the config of a control plane that was
+// configured while the old token was current. Its certificate SANs differ from
+// the set a full endpoint reconcile writes, as they do on a long-lived cluster.
+func controlPlaneRunningOldToken(
 	t *testing.T,
-	running talosconfig.Provider,
-	provisioner *talosprovisioner.Provisioner,
-) {
+	hzProvider *hetzner.Provider,
+	hetznerOpts v1alpha1.OptionsHetzner,
+) talosconfig.Provider {
 	t.Helper()
 
-	endpoint := running.K8sClusterConfig().ClusterEndpoint().Hostname()
-	require.Contains(t, running.K8sAPIServerConfig().CertSANs(), endpoint,
-		"fixture precondition: a full reconcile sets the endpoint SAN")
-	assert.NotContains(t,
-		provisioner.TalosConfigsForTest().ControlPlane().K8sAPIServerConfig().CertSANs(), endpoint,
-		"a token-only reconcile must leave the certificate SANs to the ordinary update")
+	configured := newFloatingIPTestProvisioner(t, hetznerOpts).WithInfraProvider(hzProvider)
+	require.NoError(t, configured.UpdateConfigsWithEndpointForTest(
+		t.Context(), hzProvider, "fip-cluster",
+		[]*hcloud.Server{controlPlaneServer(11, "fip-cluster-cp-0", "203.0.113.5")},
+	))
+
+	runningConfigs, err := configured.TalosConfigsForTest().
+		WithCertSANs([]string{"198.51.100.77", "fip-cluster-cp-0"})
+	require.NoError(t, err)
+
+	running := runningConfigs.ControlPlane()
+	require.Equal(t, []string{revokedVIPToken}, hcloudVIPTokens(t, running),
+		"fixture precondition: the running control plane carries the old token")
+	require.Contains(t, running.K8sAPIServerConfig().CertSANs(), "198.51.100.77",
+		"fixture precondition: the running SANs are not the set a full reconcile writes")
+
+	return running
 }
 
 // TestUpdate_RotatedHetznerTokenReachesControlPlaneVIP pins ksail#8885: after
@@ -99,17 +111,7 @@ func TestUpdate_RotatedHetznerTokenReachesControlPlaneVIP(t *testing.T) {
 		TokenEnvVar:        testFloatingIPTokenEnvVar,
 	}
 
-	// The running control plane: configured while the old token was current.
-	configuredProvisioner := newFloatingIPTestProvisioner(t, hetznerOpts).
-		WithInfraProvider(hzProvider)
-	require.NoError(t, configuredProvisioner.UpdateConfigsWithEndpointForTest(
-		t.Context(), hzProvider, "fip-cluster",
-		[]*hcloud.Server{controlPlaneServer(11, "fip-cluster-cp-0", "203.0.113.5")},
-	))
-
-	running := configuredProvisioner.TalosConfigsForTest().ControlPlane()
-	require.Equal(t, []string{revokedVIPToken}, hcloudVIPTokens(t, running),
-		"fixture precondition: the running control plane carries the old token")
+	running := controlPlaneRunningOldToken(t, hzProvider, hetznerOpts)
 
 	newUpdate := func() *talosprovisioner.Provisioner {
 		return newFloatingIPTestProvisioner(t, hetznerOpts).
@@ -153,5 +155,7 @@ func TestUpdate_RotatedHetznerTokenReachesControlPlaneVIP(t *testing.T) {
 	assert.Equal(t, []string{rotatedVIPToken}, hcloudVIPTokens(t, desired),
 		"the config pushed to the control plane must carry the rotated token")
 
-	requireCertSANsLeftAlone(t, running, provisioner)
+	assert.Equal(t,
+		running.K8sAPIServerConfig().CertSANs(), desired.K8sAPIServerConfig().CertSANs(),
+		"a token-only reconcile must push the certificate SANs the node already runs")
 }

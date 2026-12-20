@@ -1177,19 +1177,6 @@ runs:
         ksail cluster info
         echo "✅ Floating IP ${FLOATING_IP} is the API endpoint"
 
-        echo "=== Unchanged update with the floating IP enabled ==="
-        # ksail#7695: an update that changes nothing still runs the read-only stray
-        # floating IP check and says that it ran.
-        # shellcheck disable=SC2086
-        ksail cluster update --force --distribution "$DISTRIBUTION" --provider "$PROVIDER" $UPDATE_ARGS $K8S_VERSION_FLAG \
-          2>&1 | tee "$LOG_DIR/cluster-update-floating-ip-unchanged.log"
-        if ! grep -qE 'No stray floating IPs labelled for this cluster|is labelled for this cluster but not managed by it' \
-          "$LOG_DIR/cluster-update-floating-ip-unchanged.log"; then
-          echo "❌ ERROR: the unchanged update did not report the stray floating IP check"
-          exit 1
-        fi
-        echo "✅ The unchanged update ran the stray floating IP check"
-
         echo "=== Update replaces a stale Hetzner token in the control plane's VIP config ==="
         # ksail#8885: after HCLOUD_TOKEN is rotated, each control plane still holds the
         # old token in its VIP config. CI has one token, so a placeholder is planted the
@@ -1240,12 +1227,14 @@ runs:
           echo "❌ ERROR: the control plane's VIP config does not hold the current token before the trial"
           exit 1
         fi
-        # When the API server's container last started. A restart changes it.
+        # When each node's API server container last started. A restart changes it.
         api_server_started() {
           kubectl -n kube-system get pods -l k8s-app=kube-apiserver --request-timeout=10s \
-            -o jsonpath='{.items[0].status.containerStatuses[0].state.running.startedAt}'
+            -o jsonpath='{range .items[*]}{.spec.nodeName}={.status.containerStatuses[0].state.running.startedAt}{"\n"}{end}' | sort
         }
-        # The update before this one may have restarted the API server; let that settle.
+        # This runs straight after the enable, while the control plane still carries
+        # the certificate SANs the enable wrote: replacing the token must keep them.
+        # The enable restarted the API server; let that settle first.
         sleep 60
         API_SERVER_STARTED_BEFORE=$(api_server_started)
         if [ -z "$API_SERVER_STARTED_BEFORE" ]; then
@@ -1306,6 +1295,19 @@ runs:
           exit 1
         fi
         echo "✅ The update replaced the stale VIP token without a reboot or an API server restart; the API answers at ${FLOATING_IP}"
+
+        echo "=== Unchanged update with the floating IP enabled ==="
+        # ksail#7695: an update that changes nothing still runs the read-only stray
+        # floating IP check and says that it ran.
+        # shellcheck disable=SC2086
+        ksail cluster update --force --distribution "$DISTRIBUTION" --provider "$PROVIDER" $UPDATE_ARGS $K8S_VERSION_FLAG \
+          2>&1 | tee "$LOG_DIR/cluster-update-floating-ip-unchanged.log"
+        if ! grep -qE 'No stray floating IPs labelled for this cluster|is labelled for this cluster but not managed by it' \
+          "$LOG_DIR/cluster-update-floating-ip-unchanged.log"; then
+          echo "❌ ERROR: the unchanged update did not report the stray floating IP check"
+          exit 1
+        fi
+        echo "✅ The unchanged update ran the stray floating IP check"
 
         echo "=== Disabling the floating IP ==="
         yq -i '.spec.provider.hetzner.floatingIPEnabled = false' ksail.yaml
