@@ -97,7 +97,11 @@ func runValidate(t *testing.T, args ...string) (string, error) {
 func runValidateWithRenderSchemas(t *testing.T, args ...string) (string, error) {
 	t.Helper()
 
-	schemaLocation := filepath.Join("testdata", "schema-selection", "{{.ResourceKind}}-{{.ResourceAPIVersion}}.json")
+	schemaLocation := filepath.Join(
+		"testdata",
+		"schema-selection",
+		"{{.ResourceKind}}-{{.ResourceAPIVersion}}.json",
+	)
 
 	return runValidate(t, append(args,
 		"--schema-location-mode", "only",
@@ -148,7 +152,13 @@ func TestValidateSkipHelmRenderValidatesCRAsIs(t *testing.T) {
 
 	dir := writeHelmReleaseKustomization(t, localChartURL(t, "invalidchart"))
 
-	_, err := runValidateWithRenderSchemas(t, dir, "--skip-helm-render", "--skip-kinds", "OCIRepository")
+	_, err := runValidateWithRenderSchemas(
+		t,
+		dir,
+		"--skip-helm-render",
+		"--skip-kinds",
+		"OCIRepository",
+	)
 	require.NoError(t, err, "with --skip-helm-render the invalid chart is not rendered")
 }
 
