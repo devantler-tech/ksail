@@ -225,7 +225,10 @@ func (p *Provisioner) updateConfigsWithEndpoint(
 		}
 
 		endpointIP = floatingEndpoint
-		certSANs = sans
+
+		if !p.keepEndpointCertSANs {
+			certSANs = sans
+		}
 	}
 
 	return p.regenerateHetznerEndpointConfigs(endpointIP, certSANs)
@@ -550,7 +553,7 @@ func (p *Provisioner) reconcileFloatingIPEndpoint(
 		return nil
 	}
 
-	return p.applyFloatingIPEndpointConfig(ctx, clusterName)
+	return p.applyFloatingIPEndpointConfig(ctx, clusterName, false)
 }
 
 // prepareFloatingIPEndpointBeforeNodeChanges makes the desired bundle safe for
@@ -586,7 +589,7 @@ func (p *Provisioner) prepareFloatingIPEndpointBeforeNodeChanges(
 	// floating-IP state when the in-place push rebuilds each node's config.
 	p.revertFloatingIPEndpoint = hasEndpointDrift && !p.floatingIPEnabled()
 
-	err = p.applyFloatingIPEndpointConfig(ctx, clusterName)
+	err = p.applyFloatingIPEndpointConfig(ctx, clusterName, hasControlPlaneChange)
 	if err != nil {
 		return err
 	}
@@ -910,7 +913,7 @@ func (p *Provisioner) refreshFloatingIPEndpointAfterNodeChanges(
 		return nil
 	}
 
-	return p.applyFloatingIPEndpointConfig(ctx, clusterName)
+	return p.applyFloatingIPEndpointConfig(ctx, clusterName, true)
 }
 
 // hasControlPlaneTopologyChange reports whether scaling or rolling replacement
@@ -935,9 +938,18 @@ func hasControlPlaneTopologyChange(
 // applyFloatingIPEndpointConfig regenerates the loaded Talos config bundle from
 // live control-plane inventory. Callers decide whether drift or topology makes
 // the operation necessary.
+//
+// When the control-plane set is unchanged, the floating-IP config on the running
+// nodes is complete apart from the VIP's Hetzner API token, and the control
+// planes run the certificate SANs of an ordinary update, the endpoint SANs are
+// not written.
+// Control planes that already run the endpoint SANs get the same list again from
+// the full reconcile. Either way a token rotation changes nothing
+// outside the VIP block, so it cannot restart an API server (ksail#8885).
 func (p *Provisioner) applyFloatingIPEndpointConfig(
 	ctx context.Context,
 	clusterName string,
+	controlPlanesChanged bool,
 ) error {
 	if p.talosConfigs == nil {
 		return errFloatingIPConfigsUnavailable
@@ -949,6 +961,11 @@ func (p *Provisioner) applyFloatingIPEndpointConfig(
 	if err != nil {
 		return fmt.Errorf("list control-plane servers: %w", err)
 	}
+
+	p.keepEndpointCertSANs = !controlPlanesChanged &&
+		p.floatingIPSettledWithoutEndpointCertSANs(ctx, hzProvider, clusterName)
+
+	defer func() { p.keepEndpointCertSANs = false }()
 
 	return p.updateConfigsWithEndpoint(ctx, hzProvider, clusterName, controlPlaneServers)
 }

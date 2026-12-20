@@ -75,6 +75,22 @@ export default defineConfig({
             href: "https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500..800&family=Hanken+Grotesque:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap",
           },
         },
+        // Link-preview image. Starlight already declares a large-image Twitter card but sets no
+        // image, so shared links rendered without one. Absolute URL: some crawlers ignore relative.
+        {
+          tag: "meta",
+          attrs: { property: "og:image", content: "https://ksail.devantler.tech/og-image.jpg" },
+        },
+        { tag: "meta", attrs: { property: "og:image:width", content: "1200" } },
+        { tag: "meta", attrs: { property: "og:image:height", content: "630" } },
+        {
+          tag: "meta",
+          attrs: { property: "og:image:alt", content: "A sailboat named KSail on open water beside a whale" },
+        },
+        {
+          tag: "meta",
+          attrs: { name: "twitter:image", content: "https://ksail.devantler.tech/og-image.jpg" },
+        },
         // Umami privacy-first web analytics (self-hosted on the platform).
         {
           tag: "script",

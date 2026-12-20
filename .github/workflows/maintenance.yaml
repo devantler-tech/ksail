@@ -1,9 +1,14 @@
 name: Maintenance
 on:
   workflow_dispatch:
+    inputs:
+      preview-package-retention:
+        description: Preview system-test package retention
+        type: boolean
+        default: false
   schedule:
     - cron: "0 0 * * *" # Daily bounded workflow-run cleanup
-    - cron: "15 0 1 * *" # Monthly package cleanup
+    - cron: "15 0 1 * *" # Monthly package retention preview
 
 concurrency:
   group: "${{ github.workflow }}-${{ github.ref }}"
@@ -18,7 +23,7 @@ permissions:
 jobs:
   delete-old-workflow-runs:
     if: >-
-      github.event_name == 'workflow_dispatch'
+      (github.event_name == 'workflow_dispatch' && !inputs.preview-package-retention)
       || github.event.schedule == '0 0 * * *'
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -48,7 +53,7 @@ jobs:
   # retries fails the run. The 10-minute job timeout bounds the worst case.
   check-docs-site-availability:
     if: >-
-      github.event_name == 'workflow_dispatch'
+      (github.event_name == 'workflow_dispatch' && !inputs.preview-package-retention)
       || github.event.schedule == '0 0 * * *'
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -69,7 +74,7 @@ jobs:
   # for good turns this scheduled run red within a day instead of passing forever.
   check-external-links-strict:
     if: >-
-      github.event_name == 'workflow_dispatch'
+      (github.event_name == 'workflow_dispatch' && !inputs.preview-package-retention)
       || github.event.schedule == '0 0 * * *'
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -93,18 +98,35 @@ jobs:
             --files-from ${{ runner.temp }}/link-check-files.txt
           fail: true
 
-  delete-old-images:
+  preview-package-retention:
     if: >-
-      github.event_name == 'workflow_dispatch'
-      || github.event.schedule == '15 0 1 * *'
+      github.repository == 'devantler-tech/ksail'
+      && (
+        (github.event_name == 'workflow_dispatch' && inputs.preview-package-retention)
+        || github.event.schedule == '15 0 1 * *'
+      )
     runs-on: ubuntu-latest
     timeout-minutes: 60
     permissions:
-      packages: write
+      packages: read
+    env:
+      # Registry runs pass extra arguments, which the system-test action
+      # sanitizes to 1–30 characters before adding the commit suffix.
+      SYSTEM_TEST_TAG: >-
+        (?:vanilla|k3s|talos|vcluster|kwok)-(?:docker|hetzner|omni|aws|eks)-(?:init|no-init)-[a-z0-9-]{1,30}-[0-9a-f]{7}
     steps:
-      - name: Delete old package versions
-        uses: actions/delete-package-versions@e5bc658cc4c965c472efe991f8beea3981499c55 # v5.0.0
+      - name: Preview deletion candidates for review
+        uses: dataaxiom/ghcr-cleanup-action@ac45a8c04b1eb4b27974ca79a0a74f344c93664b # v1.3.0
         with:
-          package-name: "ksail/system-test-manifests"
-          package-type: "container"
-          min-versions-to-keep: 100
+          package: ksail/system-test-manifests
+          dry-run: true
+          manifest-cache: false
+          older-than: 30 days
+          keep-n-tagged: 100
+          delete-untagged: false
+          use-regex: true
+          delete-tags: ${{ format('^{0}$', env.SYSTEM_TEST_TAG) }}
+          # A digest carrying any other tag, including dev, stays out of the
+          # plan. The action also applies this expression to raw digests.
+          exclude-tags: ${{ format('^(?!sha256:[0-9a-f]{{64}}$|{0}$).+$', env.SYSTEM_TEST_TAG) }}
+          write-summary: false
