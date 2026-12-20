@@ -1,0 +1,29 @@
+name: Compare KSail Docker runner admission
+on:
+  push:
+    branches:
+      - codex/probe-ksail-docker-runner-8901
+
+permissions: {}
+
+jobs:
+  inspect:
+    name: Docker runner (${{ matrix.runner }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 5
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-latest, ubuntu-26.04, ubuntu-24.04]
+    steps:
+      - name: Verify the native Docker runtime
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = x86_64
+          uname -srm
+          awk -F= '/^PRETTY_NAME=/{print $2}' /etc/os-release
+          docker version --format '{{.Server.Version}}'
+          docker info --format '{{.Driver}}'
+          docker_root="$(docker info --format '{{.DockerRootDir}}')"
+          df -k --output=avail "$docker_root" | awk 'NR == 2 { print "Docker filesystem free KiB:", $1 }'
