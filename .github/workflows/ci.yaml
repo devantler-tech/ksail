@@ -1680,17 +1680,20 @@ jobs:
             exit 1
           fi
           LC_ALL=C sort "$sandbox/packages" >"$sandbox/sorted-packages"
-          mapfile -t all_packages < "$sandbox/sorted-packages"
+          index=0
           shard_packages=()
-          for ((index = HOME_ISOLATION_SHARD; index < ${#all_packages[@]}; index += 2)); do
-            shard_packages+=("${all_packages[index]}")
-          done
-          if (( ${#shard_packages[@]} == 0 )); then
+          while IFS= read -r package; do
+            if (( index % 2 == HOME_ISOLATION_SHARD )); then
+              shard_packages+=("$package")
+            fi
+            index=$((index + 1))
+          done < "$sandbox/sorted-packages"
+          if [[ -z "${shard_packages[0]:-}" ]]; then
             echo "::error::Home isolation was not verified: no packages were assigned to the shard."
             exit 1
           fi
           printf 'Home isolation shard %s checks %s of %s packages\n' \
-            "$HOME_ISOLATION_SHARD" "${#shard_packages[@]}" "${#all_packages[@]}"
+            "$HOME_ISOLATION_SHARD" "${#shard_packages[@]}" "$index"
 
           # A failed command cannot prove isolation, and cached test verdicts
           # cannot prove that this run left the canaries untouched. Retain the
