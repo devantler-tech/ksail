@@ -1985,58 +1985,8 @@ jobs:
       - name: 🧪 Run Operator Chart E2E
         uses: ./.github/actions/operator-chart-e2e
 
-  warm-helm-cache:
-    name: 🔥 Warm Helm Cache
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    needs: [changes, build-artifact, wait-for-validate-go]
-    if: >-
-      !cancelled()
-      && (needs.wait-for-validate-go.result == 'success' || needs.wait-for-validate-go.result == 'skipped')
-      && (
-        (github.event_name == 'pull_request'
-        && needs.changes.outputs.system-test == 'true'
-        && github.event.pull_request.head.repo.full_name == github.repository)
-        || (github.event_name == 'workflow_dispatch' && inputs.run_system_tests == true && !inputs.run_local_recovery_trial)
-      )
-    permissions:
-      contents: read
-    outputs:
-      cache-key: ${{ steps.warm.outputs.cache-key }}
-    steps:
-      - name: 📄 Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: 🧹 Free disk space
-        # Builds the ksail binary on a cache miss and pulls Helm charts —
-        # reclaim disk first to avoid runner "no space left on device".
-        uses: ./.github/actions/free-disk-space
-
-      - name: ⚙️ Setup Go
-        id: setup-go
-        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version-file: go.mod
-          cache: false
-
-      - name: ♻️ Restore Go modules
-        uses: devantler-tech/ksail/.github/actions/restore-go-modules@93412f612d35018a21eafd7cf28b523b92f5038a
-
-      - name: 📦 Cache KSail Binary
-        uses: ./.github/actions/cache-ksail-binary
-        with:
-          go-version: ${{ steps.setup-go.outputs.go-version }}
-          output-path: /usr/local/bin/ksail
-          save: "false"
-
-      - name: 🔥 Warm Helm chart cache
-        id: warm
-        uses: ./.github/actions/warm-helm-cache
-
   warm-mirror-cache:
-    name: 🔥 Warm Mirror Cache
+    name: 🔥 Prepare Docker Caches
     runs-on: ubuntu-latest
     timeout-minutes: 30
     needs: [changes, build-artifact, wait-for-validate-go]
@@ -2088,6 +2038,10 @@ jobs:
           artifact-id: ${{ needs.build-artifact.outputs.artifact-id }}
           binary-sha256: ${{ needs.build-artifact.outputs.binary-sha256 }}
 
+      # Both cache warmers use the same verified KSail binary and runner.
+      - name: 🔥 Warm Helm chart cache
+        uses: ./.github/actions/warm-helm-cache
+
       # The ECR Public copy falls back to Docker Hub for Docker Official
       # Images when ECR Public rate-limits the runner; skopeo reads this login.
       - name: 🔐 Login to Docker Hub
@@ -2128,7 +2082,6 @@ jobs:
         changes,
         build-artifact,
         build-calico-baseline,
-        warm-helm-cache,
         warm-mirror-cache,
         wait-for-validate-go,
       ]
@@ -2979,7 +2932,6 @@ jobs:
         build-calico-baseline,
         generate,
         auto-commit,
-        warm-helm-cache,
         warm-mirror-cache,
         system-test-docker,
         home-isolation,
@@ -3024,7 +2976,6 @@ jobs:
             ${{ needs.build-calico-baseline.result }}
             ${{ needs.generate.result }}
             ${{ needs.auto-commit.result }}
-            ${{ needs.warm-helm-cache.result }}
             ${{ needs.warm-mirror-cache.result }}
             ${{ needs.system-test-docker.result }}
             ${{ needs.home-isolation.result }}

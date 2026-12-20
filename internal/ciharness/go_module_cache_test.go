@@ -27,9 +27,7 @@ func TestGoModuleRestoreConsumerBindings(t *testing.T) {
 	for path, jobs := range map[string][]string{
 		"ci.yaml": {
 			"build-artifact", "generate", "home-isolation", "operator-chart-e2e",
-			// Mirror warming is now a binary-only consumer, guarded by
-			// TestKSailBinaryArtifactMirrorWarmerConsumer instead.
-			"warm-helm-cache", "test-release-config",
+			"test-release-config",
 			"release-graph-audit", "local-recovery-trial",
 			// Module-resolving checks that set up Go without a build cache (#8053).
 			"eks-smoke-scripts", "verify-vulnerability-identities",
