@@ -133,7 +133,11 @@ func TestKSailBinaryArtifactDockerCacheWarmerConsumer(t *testing.T) {
 	assert.Less(t, harnessStepIndex(t, consumer.Steps, "🧹 Free disk space"),
 		harnessStepIndex(t, consumer.Steps, restore.Name))
 	helm := findHarnessStep(t, consumer.Steps, "🔥 Warm Helm chart cache")
-	assert.Equal(t, "./.github/actions/warm-helm-cache", helm.Uses)
+	assert.Regexp(
+		t,
+		`^devantler-tech/ksail/\.github/actions/warm-helm-cache@[0-9a-f]{40}$`,
+		helm.Uses,
+	)
 	assert.Empty(t, helm.If)
 	assert.False(t, helm.ContinueOnError)
 	assert.Less(t, harnessStepIndex(t, consumer.Steps, restore.Name),
