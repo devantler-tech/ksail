@@ -27,6 +27,7 @@ const (
 
 var (
 	errVaultAddress = errors.New("transit recipient must match the HTTPS endpoint in VAULT_ADDR")
+	errVaultAgent   = errors.New("VAULT_AGENT_ADDR must match VAULT_ADDR for SOPS Transit")
 	errVaultTLS     = errors.New("invalid CA certificates in VAULT_CACERT")
 	errVaultPath    = errors.New("SOPS Transit recipient must name a valid engine and key")
 	errVaultFile    = errors.New("vault file exceeds its read limit")
@@ -141,6 +142,11 @@ func trustedTransitAddress(recipient string) (string, error) {
 		return "", errVaultAddress
 	}
 
+	agent := strings.TrimSuffix(os.Getenv("VAULT_AGENT_ADDR"), "/")
+	if agent != "" && agent != configured {
+		return "", errVaultAgent
+	}
+
 	return configured, nil
 }
 
@@ -159,7 +165,11 @@ func transitHTTPClient(origin string) (*http.Client, error) {
 		}
 	}
 
-	transport := &http.Transport{Proxy: http.ProxyFromEnvironment, TLSClientConfig: config}
+	transport := &http.Transport{
+		Proxy:             http.ProxyFromEnvironment,
+		TLSClientConfig:   config,
+		DisableKeepAlives: true,
+	}
 
 	return &http.Client{
 		Transport: transitTransport{origin: origin, transport: transport},

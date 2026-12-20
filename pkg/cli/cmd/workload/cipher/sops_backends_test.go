@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -80,12 +81,60 @@ func TestTransitReadsRenewedWorkloadToken(t *testing.T) {
 		t.Fatal("the renewed workload token did not restore the fixture")
 	}
 
+	t.Setenv("VAULT_AGENT_ADDR", "https://different-vault.invalid")
+	requireTransitRefusal(t, path, "VAULT_AGENT_ADDR")
+	t.Setenv("VAULT_AGENT_ADDR", "")
+
 	t.Setenv("KSAIL_VAULT_TOKEN_FILE", "")
 	requireTransitRefusal(t, path, "KSAIL_VAULT_TOKEN_FILE")
 
 	t.Setenv("KSAIL_VAULT_TOKEN_FILE", tokenFile)
 	t.Setenv("VAULT_ADDR", "https://different-vault.invalid")
 	requireTransitRefusal(t, path, "VAULT_ADDR")
+}
+
+func TestEditCreatesAFileUsingItsSOPSCreationRule(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the fixture editor is a POSIX shell script")
+	}
+
+	identity, err := age.GenerateX25519Identity()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	root := t.TempDir()
+	path := filepath.Join(root, "fixture.enc.yaml")
+	fixtureEditor := filepath.Join(root, "edit-fixture")
+	writeCipherFixture(t, filepath.Join(root, ".sops.yaml"), fmt.Sprintf(
+		"creation_rules:\n  - encrypted_regex: ^private$\n    age: %s\n", identity.Recipient(),
+	))
+
+	err = os.WriteFile(fixtureEditor, []byte(`#!/bin/sh
+printf '%s\n' 'public: status' 'private: fixture-value' >"$1"
+`), 0o700)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	t.Setenv("SOPS_CONFIG", "")
+	t.Setenv("SOPS_AGE_KEY", identity.String())
+	t.Setenv("SOPS_EDITOR", fixtureEditor)
+	requireCipherRun(t, "edit", path)
+
+	ciphertext, err := os.ReadFile(filepath.Clean(path))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if bytes.Contains(ciphertext, []byte("fixture-value")) ||
+		!bytes.Contains(ciphertext, []byte("public: status")) {
+		t.Fatal("editing a new file did not apply the creation rule")
+	}
+
+	if !strings.Contains(requireCipherRun(t, "decrypt", path), "private: fixture-value") {
+		t.Fatal("the creation rule recipient could not restore the edited file")
+	}
 }
 
 const (

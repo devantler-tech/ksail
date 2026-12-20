@@ -1,13 +1,94 @@
 package argocdinstaller_test
 
 import (
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
 	"testing"
 
 	"github.com/devantler-tech/ksail/v7/pkg/apis/cluster/v1alpha1"
 	argocdinstaller "github.com/devantler-tech/ksail/v7/pkg/svc/installer/argocd"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"sigs.k8s.io/yaml"
 )
+
+func TestSOPSPluginStopsRenderingWhenDecryptionFails(t *testing.T) {
+	t.Parallel()
+
+	if runtime.GOOS == "windows" {
+		t.Skip("the ArgoCD plugin runs a POSIX shell in its container")
+	}
+
+	var values struct {
+		Configs struct {
+			CMP struct {
+				Plugins map[string]struct {
+					Generate struct {
+						Args []string
+					}
+				}
+			}
+		}
+	}
+
+	err := yaml.Unmarshal([]byte(argocdinstaller.BuildSOPSValuesYaml()), &values)
+	require.NoError(t, err)
+
+	args := values.Configs.CMP.Plugins["kustomize-sops"].Generate.Args
+	require.Len(t, args, 1)
+
+	for _, mode := range []string{"plain manifests", "Kustomize"} {
+		t.Run(mode, func(t *testing.T) {
+			t.Parallel()
+			assertDecryptionStopsRender(t, args[0], mode == "Kustomize")
+		})
+	}
+}
+
+func assertDecryptionStopsRender(t *testing.T, script string, kustomize bool) {
+	t.Helper()
+
+	dir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "generate.sh"), []byte(script), 0o600))
+	require.NoError(
+		t,
+		os.WriteFile(filepath.Join(dir, "secret.enc.yaml"), []byte("sops: {}\n"), 0o600),
+	)
+
+	if kustomize {
+		require.NoError(
+			t,
+			os.WriteFile(filepath.Join(dir, "kustomization.yaml"), []byte("{}\n"), 0o600),
+		)
+	}
+
+	require.NoError(
+		t,
+		os.WriteFile(
+			filepath.Join(dir, "sops"),
+			[]byte("#!/bin/sh\n: > decrypt-attempted\nexit 1\n"),
+			0o700,
+		),
+	)
+	require.NoError(
+		t,
+		os.WriteFile(
+			filepath.Join(dir, "kustomize"),
+			[]byte("#!/bin/sh\necho unexpected-render\n"),
+			0o700,
+		),
+	)
+
+	command := exec.CommandContext(t.Context(), "sh", "./generate.sh")
+	command.Dir = dir
+	command.Env = append(os.Environ(), "PATH="+dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	output, err := command.CombinedOutput()
+	require.Error(t, err)
+	require.FileExists(t, filepath.Join(dir, "decrypt-attempted"))
+	assert.Empty(t, output)
+}
 
 func TestShouldEnableSOPS(t *testing.T) {
 	tests := []struct {

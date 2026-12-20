@@ -15,22 +15,25 @@ import (
 
 // LoadEncryptConfig resolves the SOPS creation rule for the target file.
 func LoadEncryptConfig(inputPath string) (EncryptConfig, error) {
+	absoluteInput, err := filepath.Abs(inputPath)
+	if err != nil {
+		return EncryptConfig{}, fmt.Errorf("resolve the encryption input path: %w", err)
+	}
+
 	configPath := os.Getenv("SOPS_CONFIG")
 	if configPath == "" {
-		var err error
-
-		configPath, err = sopsconfig.FindConfigFile(inputPath)
+		configPath, err = sopsconfig.FindConfigFile(absoluteInput)
 		if err != nil {
 			return EncryptConfig{}, fmt.Errorf("find .sops.yaml for the input file: %w", err)
 		}
 	}
 
-	configPath, err := filepath.Abs(configPath)
+	configPath, err = filepath.Abs(configPath)
 	if err != nil {
 		return EncryptConfig{}, fmt.Errorf("resolve the SOPS configuration: %w", err)
 	}
 
-	rule, err := sopsconfig.LoadCreationRuleForFile(configPath, inputPath, nil)
+	rule, err := sopsconfig.LoadCreationRuleForFile(configPath, absoluteInput, nil)
 	if err != nil {
 		return EncryptConfig{}, fmt.Errorf("load the SOPS creation rule: %w", err)
 	}
