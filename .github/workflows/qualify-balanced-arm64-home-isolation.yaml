@@ -1,0 +1,198 @@
+name: Qualify balanced KSail home-isolation shards on Arm64
+on:
+  push:
+    branches:
+      - codex/qualify-balanced-arm64-home-8898
+env:
+  GOPROXY: https://proxy.golang.org,direct
+  GOMEMLIMIT: 6GiB
+permissions: {}
+jobs:
+  shards:
+    name: Balanced Arm64 home isolation shard
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 40
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        shard:
+          - 0
+          - 1
+    steps:
+      - name: "\U0001F4C4 Checkout"
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          ref: 87ec19ebca89b196ac4b4315c22e9cbc7a699fc5
+      - name: ⚙️ Setup Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: ♻️ Restore Go modules
+        uses: devantler-tech/ksail/.github/actions/restore-go-modules@93412f612d35018a21eafd7cf28b523b92f5038a
+      - name: "\U0001F3E0 Verify tests never touch the real home directory"
+        shell: bash
+        env:
+          HOME_ISOLATION_SHARD: ${{ matrix.shard }}
+        run: |
+          set -euo pipefail
+
+          # Preserve Go caches so redirecting $HOME does not trigger a cold
+          # rebuild and so build/module artifacts land outside the sandbox.
+          GOCACHE="$(go env GOCACHE)"
+          GOMODCACHE="$(go env GOMODCACHE)"
+          GOPATH="$(go env GOPATH)"
+          export GOCACHE GOMODCACHE GOPATH
+
+          sandbox="$(mktemp -d)"
+          trap 'rm -rf "$sandbox"' EXIT
+          mkdir -p "$sandbox/.kube" "$sandbox/.ksail"
+          cat > "$sandbox/.kube/config" <<'EOF'
+          apiVersion: v1
+          kind: Config
+          current-context: admin@home-isolation-guard
+          clusters:
+            - cluster:
+                server: https://localhost:6443
+              name: home-isolation-guard
+          contexts:
+            - context:
+                cluster: home-isolation-guard
+                user: admin@home-isolation-guard
+              name: admin@home-isolation-guard
+          users:
+            - name: admin@home-isolation-guard
+          EOF
+          printf '{"recent":["__home_isolation_guard__"]}' > "$sandbox/.ksail/switch-history.json"
+
+          kube_before="$(sha256sum "$sandbox/.kube/config" | cut -d' ' -f1)"
+          hist_before="$(sha256sum "$sandbox/.ksail/switch-history.json" | cut -d' ' -f1)"
+          tree_before="$(find "$sandbox/.kube" "$sandbox/.ksail" | sort)"
+
+          # Resolve the original ./... package set under the guarded home,
+          # then move the measured cluster and Helm workloads onto shard 1.
+          if ! HOME="$sandbox" go list ./... >"$sandbox/packages" 2>"$sandbox/package-errors.log"; then
+            echo "::error::Home isolation was not verified: Go package discovery failed."
+            exit 1
+          fi
+          LC_ALL=C sort "$sandbox/packages" >"$sandbox/sorted-packages"
+          index=0
+          shard_packages=()
+          while IFS= read -r package; do
+            package_shard=$((index % 2))
+            case "$package" in
+              github.com/devantler-tech/ksail/v7/pkg/cli/cmd/cluster|github.com/devantler-tech/ksail/v7/pkg/client/helm)
+                package_shard=1 ;;
+            esac
+            if (( package_shard == HOME_ISOLATION_SHARD )); then
+              shard_packages+=("$package")
+            fi
+            index=$((index + 1))
+          done < "$sandbox/sorted-packages"
+          if [[ -z "${shard_packages[0]:-}" ]]; then
+            echo "::error::Home isolation was not verified: no packages were assigned to the shard."
+            exit 1
+          fi
+          printf 'Home isolation shard %s checks %s of %s packages\n' \
+            "$HOME_ISOLATION_SHARD" "${#shard_packages[@]}" "$index"
+
+          # A failed command cannot prove isolation, and cached test verdicts
+          # cannot prove that this run left the canaries untouched. Retain the
+          # result so even a failing suite reaches every canary check below.
+          test_status=0
+          printf '%s\n' "${shard_packages[@]}" > "$RUNNER_TEMP/home-isolation-packages.txt"
+          HOME="$sandbox" go test -count=1 -json "${shard_packages[@]}" >"$sandbox/test.log" 2>&1 || test_status=$?
+
+          # Capture the post-run state with errexit disabled: a test that
+          # deletes the canary files/dirs is itself a violation, and the empty
+          # captures below will differ from the "before" values and trip the
+          # actionable ::error:: messages rather than aborting the step.
+          set +e
+          kube_after="$(sha256sum "$sandbox/.kube/config" 2>/dev/null | cut -d' ' -f1)"
+          hist_after="$(sha256sum "$sandbox/.ksail/switch-history.json" 2>/dev/null | cut -d' ' -f1)"
+          tree_after="$(find "$sandbox/.kube" "$sandbox/.ksail" 2>/dev/null | sort)"
+          set -e
+
+          status=0
+          if [ "$test_status" -ne 0 ]; then
+            echo "::error::Home isolation was not verified: go test exited $test_status."
+            status=1
+          fi
+          if [ "$kube_before" != "$kube_after" ]; then
+            echo "::error::A test mutated \$HOME/.kube/config. Add a homeenv.Run/Isolate TestMain to the offending package (see internal/testutil/homeenv)."
+            status=1
+          fi
+          if [ "$hist_before" != "$hist_after" ]; then
+            echo "::error::A test mutated \$HOME/.ksail/switch-history.json. Add a homeenv.Run/Isolate TestMain to the offending package."
+            status=1
+          fi
+          if [ "$tree_before" != "$tree_after" ]; then
+            echo "::error::A test created or removed files under \$HOME/.kube or \$HOME/.ksail. Add a homeenv.Run/Isolate TestMain to the offending package."
+            diff <(printf '%s\n' "$tree_before") <(printf '%s\n' "$tree_after") || true
+            status=1
+          fi
+          if [ "$test_status" -ne 0 ] && [ -f "$sandbox/test.log" ]; then
+            # Go metadata distinguishes build failures and test functions. Keep
+            # only public package identifiers and the root function name: subtest
+            # arguments, FailedBuild details and raw Output remain private.
+            failures="$(jq -Rnr '
+              limit(40; foreach (inputs | fromjson? | objects
+                | select(.Action == "fail")
+                | select(.Package | strings
+                    | test("^github\\.com/devantler-tech/ksail/v7(/[[:alnum:]_.-]+)*$"))
+                | if (has("Test") | not) then
+                    if ((.FailedBuild | type) == "string" and .FailedBuild != "") then
+                      "::error::Failed test build for package: " + .Package
+                    else
+                      "::error::Failed test package: " + .Package
+                    end
+                  elif (.Test | type) == "string" then
+                    (.Test | split("/")[0]) as $test
+                    | select($test | test("^Test[A-Z0-9_][A-Za-z0-9_]{0,127}$"))
+                    | "::error::Failed test function: " + .Package + "/" + $test
+                  else empty end) as $failure
+                ({seen: {}, emit: null};
+                  if .seen[$failure] then .emit = null
+                  else .seen[$failure] = true | .emit = $failure end;
+                  .emit // empty))
+            ' "$sandbox/test.log")"
+            if [ -n "$failures" ]; then
+              printf '%s\n' "$failures"
+            else
+              echo "::error::No failed-package summary was emitted; reproduce the guard locally."
+            fi
+            # BuildEvent output may identify a runner resource failure, but it
+            # can also contain private paths and test data. Emit fixed labels
+            # only; ordinary test Output must never become a build diagnosis.
+            resource_errors="$(jq -Rnr '
+              limit(4; foreach (inputs | fromjson? | objects
+                | select(.Action == "build-output")
+                | .Output | strings
+                | if test("no space left on device|disk quota exceeded"; "i") then "disk-full"
+                  elif test("out of memory|cannot allocate memory") then "memory-exhausted"
+                  elif test("(compile|link): signal: killed") then "tool-killed"
+                  elif test("resource temporarily unavailable|failed to create new OS thread")
+                    then "process-limit"
+                  else empty end) as $category
+                ({seen: {}, emit: null};
+                  if .seen[$category] then .emit = null
+                  else .seen[$category] = true | .emit = $category end;
+                  .emit // empty))
+            ' "$sandbox/test.log")"
+            while IFS= read -r category; do
+              if [ -n "$category" ]; then
+                printf "::error::Go build resource error: %s\n" "$category"
+              fi
+            done <<< "$resource_errors"
+          fi
+          exit "$status"
+      - name: Retain public package inventory
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: home-isolation-balanced-${{ matrix.shard }}
+          path: ${{ runner.temp }}/home-isolation-packages.txt
+          if-no-files-found: error
+          retention-days: 7
