@@ -701,8 +701,17 @@ func allControlPlanesHaveHetznerVIPToken(
 // hasHetznerVIPToken reports whether config carries expectedToken on the HCloud
 // VIP for expectedIP.
 func hasHetznerVIPToken(config talosconfig.Provider, expectedIP, expectedToken string) bool {
+	token, found := hetznerPublicNICVIPToken(config, expectedIP)
+
+	return found && token == expectedToken
+}
+
+// hetznerPublicNICVIPToken returns the Hetzner API token of the HCloud VIP for
+// expectedIP on the public NIC, the one declaration KSail's patch renders. found
+// is false when config carries no such declaration.
+func hetznerPublicNICVIPToken(config talosconfig.Provider, expectedIP string) (string, bool) {
 	if config == nil || config.Machine() == nil || config.Machine().Network() == nil {
-		return false
+		return "", false
 	}
 
 	for _, device := range config.Machine().Network().Devices() {
@@ -711,14 +720,13 @@ func hasHetznerVIPToken(config talosconfig.Provider, expectedIP, expectedToken s
 			continue
 		}
 
-		// The same public-NIC declaration hasHetznerFloatingIPConfig accepts.
 		selector := device.Selector()
 		if selector != nil && selector.Bus() == talosconfigmanager.HetznerPublicNICBusPath {
-			return vip.HCloud().APIToken() == expectedToken
+			return vip.HCloud().APIToken(), true
 		}
 	}
 
-	return false
+	return "", false
 }
 
 // allWorkersHaveHetznerFloatingIPEndpoint reports whether every supplied worker
@@ -764,19 +772,9 @@ func hasHetznerFloatingIPConfig(config talosconfig.Provider, expectedIP string) 
 		return false
 	}
 
-	for _, device := range config.Machine().Network().Devices() {
-		vip := device.VIPConfig()
-		if vip == nil || vip.HCloud() == nil || vip.IP() != expectedIP {
-			continue
-		}
+	_, found := hetznerPublicNICVIPToken(config, expectedIP)
 
-		selector := device.Selector()
-		if selector != nil && selector.Bus() == talosconfigmanager.HetznerPublicNICBusPath {
-			return true
-		}
-	}
-
-	return false
+	return found
 }
 
 // detectOwnedFloatingIP reads the cluster's ksail-owned floating IP, returning
