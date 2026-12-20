@@ -41,6 +41,8 @@ jobs:
         with:
           ref: ${{ env.CANDIDATE }}
           path: candidate
+          # The comparison verifies the candidate's immediate parent.
+          fetch-depth: 2
           persist-credentials: false
 
       - name: Set up the common Go toolchain
