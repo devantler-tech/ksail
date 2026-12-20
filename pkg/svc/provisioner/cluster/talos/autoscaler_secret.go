@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -330,6 +331,11 @@ func (p *Provisioner) propagateAutoscalerBaseline(
 // capacity-constrained project at its Hetzner server limit still converges (#5219).
 // Wipe/recreate-class configuration replaces the entire tier. An image-only
 // replacement filters out completed target-image servers before the reboot path.
+//
+// A control-plane or worker server-type change is not here either: its rolling
+// recreate replaces only the KSail-owned servers of that role, and autoscaler
+// pools set their own server type. Recycling them for it would drain and delete
+// every autoscaler server, including servers that hold storage replicas.
 func autoscalerRecycleRequired(diff *clusterupdate.UpdateResult, imageChanged bool) bool {
 	if imageChanged {
 		return true
@@ -339,8 +345,20 @@ func autoscalerRecycleRequired(diff *clusterupdate.UpdateResult, imageChanged bo
 		return false
 	}
 
-	return diff.HasWipeRequired() ||
-		diff.HasRecreateRequired() || diff.HasRollingRecreate()
+	return diff.HasWipeRequired() || diff.HasRecreateRequired() ||
+		slices.ContainsFunc(diff.RollingRecreate, rollingRecreateReachesAutoscalerNodes)
+}
+
+// rollingRecreateReachesAutoscalerNodes reports whether a rolling-recreate change
+// needs fresh autoscaler servers. Server-type changes do not; see
+// autoscalerRecycleRequired.
+func rollingRecreateReachesAutoscalerNodes(change clusterupdate.Change) bool {
+	switch change.Field {
+	case controlPlaneServerTypeField, workerServerTypeField:
+		return false
+	default:
+		return true
+	}
 }
 
 // autoscalerRebootRequired reports whether the refreshed baseline carries a
