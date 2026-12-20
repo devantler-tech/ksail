@@ -149,10 +149,7 @@ func proveRemovalVolume(pod *corev1.Pod, target replacementTarget, volume corev1
 	switch {
 	case volume.HostPath != nil:
 		if !removalSystemPath(pod, target, volume) {
-			return fmt.Errorf(
-				"%w: unqualified node-local hostPath on target",
-				ErrControlPlaneScaleDownUnsafe,
-			)
+			return refusedRemovalHostPath(pod, target, volume)
 		}
 	case volume.EmptyDir != nil, volume.Secret != nil, volume.ConfigMap != nil,
 		volume.Projected != nil, volume.DownwardAPI != nil:
@@ -166,6 +163,47 @@ func proveRemovalVolume(pod *corev1.Pod, target replacementTarget, volume corev1
 	}
 
 	return nil
+}
+
+// Report only fixed categories so the refusal is useful in shared logs without
+// disclosing the workload, node, or host path.
+func refusedRemovalHostPath(pod *corev1.Pod, target replacementTarget, volume corev1.Volume) error {
+	workload := "DaemonSet outside kube-system"
+	switch {
+	case removalMirrorPod(pod, target):
+		workload = "control-plane static Pod"
+		component, _ := strings.CutSuffix(pod.Name, "-"+target.ServerName)
+		switch component {
+		case "etcd", "kube-apiserver", "kube-controller-manager", "kube-scheduler":
+			workload += " (" + component + ")"
+		}
+	case pod.Namespace == metav1.NamespaceSystem:
+		workload = "kube-system DaemonSet"
+	}
+
+	mounted, writable := removalMountState(pod, volume.Name)
+
+	use := "unmounted"
+	switch {
+	case writable:
+		use = "writable"
+	case mounted:
+		use = "read-only"
+	}
+
+	clean := path.Clean(volume.HostPath.Path)
+	class := "other host path"
+	switch {
+	case clean == "/var/log" || strings.HasPrefix(clean, "/var/log/"):
+		class = "system logs"
+	case clean == "/var/lib/kubelet" || strings.HasPrefix(clean, "/var/lib/kubelet/"):
+		class = "kubelet state"
+	}
+
+	return fmt.Errorf(
+		"%w: unqualified node-local hostPath on target (%s, %s, %s)",
+		ErrControlPlaneScaleDownUnsafe, workload, use, class,
+	)
 }
 
 // removalSystemPath accepts a hostPath only when its contents are rebuilt without the node's

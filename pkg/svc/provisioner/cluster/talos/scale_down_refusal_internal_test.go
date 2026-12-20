@@ -90,6 +90,7 @@ func TestControlPlaneRemovalRefusesUnknownSystemHostPath(t *testing.T) {
 	t.Parallel()
 	fixture := newRemovalFixture(t)
 	pod := removalApplicationPod()
+	pod.Namespace = "private-workload"
 	pod.OwnerReferences[0].Kind = "DaemonSet"
 	pod.Spec.Volumes = []corev1.Volume{
 		{Name: "data", HostPath: &corev1.HostPathVolumeSource{Path: "/application-data"}},
@@ -105,6 +106,11 @@ func TestControlPlaneRemovalRefusesUnknownSystemHostPath(t *testing.T) {
 	)
 	require.ErrorIs(t, err, ErrControlPlaneScaleDownUnsafe)
 	require.ErrorContains(t, err, "unqualified node-local hostPath")
+	require.ErrorContains(t, err, "DaemonSet outside kube-system, unmounted, other host path")
+	require.NotContains(t, err.Error(), pod.Namespace)
+	require.NotContains(t, err.Error(), pod.Name)
+	require.NotContains(t, err.Error(), pod.Spec.NodeName)
+	require.NotContains(t, err.Error(), pod.Spec.Volumes[0].HostPath.Path)
 	require.Empty(t, fixture.apiWrites)
 }
 
@@ -463,6 +469,7 @@ func TestControlPlaneRemovalRefusesWritableSystemLogPath(t *testing.T) {
 	err := runRemovalScaleDown(fixture)
 	require.ErrorIs(t, err, ErrControlPlaneScaleDownUnsafe)
 	require.ErrorContains(t, err, "unqualified node-local hostPath")
+	require.ErrorContains(t, err, "kube-system DaemonSet, writable, system logs")
 	require.Empty(t, fixture.leaves)
 	require.Empty(t, fixture.deleted)
 }
@@ -641,6 +648,7 @@ func TestControlPlaneRemovalRefusesWritableLogOutsideAuditOnMirrorPod(t *testing
 	fixture := newRemovalFixture(t)
 	pod := removalApplicationPod()
 	pod.Namespace = metav1.NamespaceSystem
+	pod.Name = "kube-apiserver-" + pod.Spec.NodeName
 	pod.Annotations = map[string]string{corev1.MirrorPodAnnotationKey: "mirror-hash"}
 	pod.OwnerReferences[0].Kind = "Node"
 	pod.OwnerReferences[0].Name = pod.Spec.NodeName
@@ -652,7 +660,10 @@ func TestControlPlaneRemovalRefusesWritableLogOutsideAuditOnMirrorPod(t *testing
 	fixture.pods = []corev1.Pod{pod}
 
 	err := runRemovalScaleDown(fixture)
+	require.ErrorIs(t, err, ErrControlPlaneScaleDownUnsafe)
 	require.ErrorContains(t, err, "unqualified node-local hostPath")
+	require.ErrorContains(t, err, "control-plane static Pod (kube-apiserver), writable, system logs")
+	require.NotContains(t, err.Error(), pod.Spec.NodeName)
 	require.Empty(t, fixture.leaves)
 }
 
