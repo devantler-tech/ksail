@@ -61,6 +61,9 @@ func TestReleaseGraphAuditRunsForReleaseOnlyChanges(t *testing.T) {
 		".govulncheck-allow.txt",
 		"pkg/client/kubescape/cilium_linkage_test.go",
 		"desktop/main.go",
+		"web/ui/package.json",
+		"web/ui/package-lock.json",
+		"web/ui/src/generated/ksail-config.ts",
 		"internal/ciharness/release_graph_workflow_test.go",
 	)
 	for _, input := range inputs {
