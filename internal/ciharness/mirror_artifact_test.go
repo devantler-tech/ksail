@@ -25,6 +25,51 @@ func mirrorArchiveNames() []string {
 	}
 }
 
+func TestMirrorRestoreReusesSuppliedCacheKey(t *testing.T) {
+	t.Parallel()
+
+	action := readCompositeAction(t, ".github/actions/restore-mirror-cache/action.yaml")
+	inventory := findHarnessStep(t, action.Runs.Steps, "📋 Extract images for cache key computation")
+	require.Equal(t, "inputs.cache-key == ''", inventory.If)
+	keys := findHarnessStep(t, action.Runs.Steps, "🔑 Generate cache key")
+	require.Equal(t, "${{ inputs.cache-key }}", keys.Env["PRODUCER_CACHE_KEY"])
+	restore := findHarnessStep(t, action.Runs.Steps, "📥 Restore mirror cache")
+	require.Equal(t, "${{ steps.generate-key.outputs.cache-key }}", restore.With["key"])
+
+	run := func(key, inventoryHash, want string) string {
+		t.Helper()
+
+		directory, err := os.OpenRoot(t.TempDir())
+		require.NoError(t, err)
+		t.Cleanup(func() { require.NoError(t, directory.Close()) })
+
+		outputFile := filepath.Join(directory.Name(), "outputs")
+		command := exec.CommandContext(t.Context(), "bash", "-e", "-o", "pipefail")
+		command.Dir = "../.."
+		command.Stdin = strings.NewReader(keys.Run)
+
+		command.Env = append(os.Environ(), "GITHUB_OUTPUT="+outputFile,
+			"PRODUCER_CACHE_KEY="+key, "IMAGES_HASH="+inventoryHash,
+			"CACHE_VERSION=v1", "RUNNER_OS=Linux", "RUNNER_ARCH=X64")
+		output, err := command.CombinedOutput()
+		require.NoError(t, err, "%s", output)
+		written, err := directory.ReadFile("outputs")
+		require.NoError(t, err)
+
+		mirrorKey, independentKeys, ok := strings.Cut(string(written), "\n")
+		require.True(t, ok)
+		assert.Equal(t, "cache-key="+want, mirrorKey)
+		assert.Contains(t, independentKeys, "kwok-cache-key=kwok-controlplane-v1-")
+		assert.Contains(t, independentKeys, "dist-node-cache-key=dist-node-v1-")
+
+		return independentKeys
+	}
+
+	producer := run("mirror-repair-key", "", "mirror-repair-key")
+	standalone := run("", "0123456789ab", "mirror-cache-v1-m7-0123456789ab-Linux-X64")
+	assert.Equal(t, producer, standalone)
+}
+
 // TestMirrorCachePersistenceRequiresDefaultBranch checks reusable cache scope.
 // A PR-scoped multi-GB mirror entry duplicates the mandatory producer artifact
 // and cannot be reused by other PRs. Exercise the policy rather than assuming

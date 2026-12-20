@@ -41,7 +41,7 @@ In the pull request, say which of these you ran. If your change touches cluster 
 
 To get started with contributing to KSail, you'll need to set up your development environment, and understand the codebase, the CI setup and its requirements.
 
-To understand the codebase, it is recommended to read the [AGENTS.md](AGENTS.md) file, which provides an overview of the project structure and key components. You can also use GitHub Copilot to assist you in navigating the codebase and understanding its functionality.
+To understand the codebase, it is recommended to read [ARCHITECTURE.md](ARCHITECTURE.md), which maps the project structure and key components, and [AGENTS.md](AGENTS.md), which holds the working rules. You can also use GitHub Copilot to assist you in navigating the codebase and understanding its functionality.
 
 For a deeper dive into KSail's design and internals, refer to:
 
@@ -253,7 +253,7 @@ See [vsce/README.md](vsce/README.md) for end-user feature documentation, or [ksa
 
 ## Project Structure
 
-The repository is organized around the top-level CLI entry point (`main.go`) and the public packages in `pkg/`. See [AGENTS.md](AGENTS.md) for the full annotated structure tree.
+The repository is organized around the top-level CLI entry point (`main.go`) and the public packages in `pkg/`. See [ARCHITECTURE.md](ARCHITECTURE.md#project-structure) for the full annotated structure tree.
 
 - **main.go** - CLI entry point
 - **pkg/cli/cmd/** - CLI command implementations

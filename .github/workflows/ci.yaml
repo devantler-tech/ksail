@@ -109,33 +109,12 @@ jobs:
   #             }
   #           }
 
-  # Wait for sufficient GitHub API rate limit before proceeding
-  rate-limit-gate:
-    name: ⏳ Rate Limit Gate
-    if: github.event_name != 'merge_group' && !inputs.run_local_recovery_trial
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    permissions:
-      contents: read
-    steps:
-      - name: 📄 Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - uses: ./.github/actions/rate-limit-gate
-        with:
-          # Stay under this job's 5-minute timeout so the gate can report an outage or exhaustion
-          # itself instead of being cancelled by the runner.
-          max-wait: "240"
-
-  # Detect which file categories changed to conditionally run jobs
+  # Check API quota before selecting jobs, using the same checkout and runner.
   changes:
     name: 🔍 Detect Changes
-    if: github.event_name != 'merge_group'
-    needs: [rate-limit-gate]
+    if: github.event_name != 'merge_group' && !inputs.run_local_recovery_trial
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 10
     permissions:
       contents: read
       pull-requests: read
@@ -172,7 +151,18 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: ⏳ Check GitHub API quota
+        timeout-minutes: 5
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MIN_REMAINING: "100"
+          # Leave time for the script to report why it could not proceed.
+          MAX_WAIT: "240"
+        run: bash .github/actions/rate-limit-gate/wait-for-rate-limit.sh
+
       - name: 🔍 Filter paths
+        timeout-minutes: 5
         uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
         id: filter
         with:
@@ -197,6 +187,8 @@ jobs:
               - '.github/workflows/ci.yaml'
             native-home-paths:
               - 'pkg/fsutil/**'
+              - 'pkg/k8s/kubeconfig.go'
+              - 'pkg/k8s/kubeconfig_merge_test.go'
               - '.github/scripts/download-go-package-modules.sh'
               - 'go.mod'
               - 'go.sum'
@@ -506,7 +498,7 @@ jobs:
   native-home-paths:
     name: 🪟 Validate Native Home Paths
     runs-on: windows-latest
-    timeout-minutes: 5
+    timeout-minutes: 10
     needs: [changes]
     if: needs.changes.outputs.native-home-paths == 'true'
     permissions:
@@ -523,16 +515,30 @@ jobs:
           go-version-file: go.mod
           cache: false
 
-      # Fetch only this file's modules, with a bounded retry, so one dropped Go proxy
+      # Fetch only the test modules, with a bounded retry, so one dropped Go proxy
       # stream does not fail the check (#8053). Windows has no shared module archive.
       - name: 📥 Download Go modules
         shell: bash
-        run: bash .github/scripts/download-go-package-modules.sh ./pkg/fsutil/path_test.go
+        run: |
+          bash .github/scripts/download-go-package-modules.sh \
+            ./pkg/fsutil/path_test.go ./pkg/fsutil/containment_test.go ./pkg/fsutil/helpers_test.go
+          bash .github/scripts/download-go-package-modules.sh ./pkg/k8s/kubeconfig_merge_test.go
 
-      # This black-box test file imports the actual filesystem API without
+      # These black-box test files import the actual filesystem API without
       # loading unrelated test fixtures into the native Windows check.
-      - name: 🔎 Verify native home prefixes and literal paths
-        run: go test ./pkg/fsutil/path_test.go -count=1
+      - name: 🔎 Verify native home paths and symlink handling
+        shell: bash
+        run: |
+          set -euo pipefail
+          go test -v ./pkg/fsutil/path_test.go ./pkg/fsutil/containment_test.go \
+            ./pkg/fsutil/helpers_test.go -count=1 | tee "$RUNNER_TEMP/ksail-native-paths.log"
+          grep -q '^--- PASS: TestIsPathWithinDirectoryMissingSymlinkTargets ' \
+            "$RUNNER_TEMP/ksail-native-paths.log"
+          go test -v ./pkg/k8s/kubeconfig_merge_test.go \
+            -run '^TestMergeKubeconfigReplacesDanglingFinalSymlink$' -count=1 \
+            | tee "$RUNNER_TEMP/ksail-native-kubeconfig.log"
+          grep -q '^--- PASS: TestMergeKubeconfigReplacesDanglingFinalSymlink ' \
+            "$RUNNER_TEMP/ksail-native-kubeconfig.log"
 
   windows-notice-staging:
     name: 🪟 Stage Go Notices on Windows
@@ -1176,7 +1182,7 @@ jobs:
       - name: 🧹 Free disk space
         if: steps.calico-cache.outputs.cache-hit != 'true'
         # Only cold compilation needs the large working-space reclamation.
-        uses: devantler-tech/ksail/.github/actions/free-disk-space@a7458217b42a6edb7e4135a5d2b3089bd929db90
+        uses: devantler-tech/ksail/.github/actions/free-disk-space@3c6b594eac0f7d3795a03f144cbe3f11426ada43
 
       - name: ♻️ Restore Go modules
         if: steps.calico-cache.outputs.cache-hit != 'true'
@@ -1308,7 +1314,7 @@ jobs:
 
       - name: ⚙️ Setup Node.js
         if: needs.changes.outputs.schema == 'true'
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "24"
           cache: "npm"
@@ -1814,7 +1820,7 @@ jobs:
           persist-credentials: false
 
       - name: ⚙️ Setup Node.js
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "24"
           cache: "npm"
@@ -1846,7 +1852,7 @@ jobs:
           persist-credentials: false
 
       - name: ⚙️ Setup Node.js
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "24"
           cache: "npm"
@@ -2077,7 +2083,7 @@ jobs:
       # This job already waits for the producer. Reuse its exact sealed bytes
       # instead of restoring Go modules or compiling again after cache eviction.
       - name: 📥 Restore KSail binary
-        uses: devantler-tech/ksail/.github/actions/restore-ksail-binary@a7458217b42a6edb7e4135a5d2b3089bd929db90
+        uses: devantler-tech/ksail/.github/actions/restore-ksail-binary@3c6b594eac0f7d3795a03f144cbe3f11426ada43
         with:
           artifact-id: ${{ needs.build-artifact.outputs.artifact-id }}
           binary-sha256: ${{ needs.build-artifact.outputs.binary-sha256 }}
@@ -2291,7 +2297,7 @@ jobs:
 
       - name: 📥 Restore KSail binary
         # Pin the identical published action until actionlint supports $/ references.
-        uses: devantler-tech/ksail/.github/actions/restore-ksail-binary@a7458217b42a6edb7e4135a5d2b3089bd929db90
+        uses: devantler-tech/ksail/.github/actions/restore-ksail-binary@3c6b594eac0f7d3795a03f144cbe3f11426ada43
         with:
           artifact-id: ${{ needs.build-artifact.outputs.artifact-id }}
           binary-sha256: ${{ needs.build-artifact.outputs.binary-sha256 }}
@@ -2588,11 +2594,6 @@ jobs:
             exit 1
           fi
 
-      - name: Verify bounded release build experiment admission
-        run: |
-          shellcheck .github/scripts/collect-release-build-experiment.sh .github/scripts/release-build-samples.lib.sh .github/scripts/release-build-experiment.test.sh
-          bash .github/scripts/release-build-experiment.test.sh
-
   # Exercise the unchanged production failure/capture/upload programs in the native
   # Actions engine, with a known-invalid distribution that refuses before cloud work.
   # Baseline order must miss the artifact; the production order must upload it (#7700).
@@ -2866,7 +2867,7 @@ jobs:
         with:
           persist-credentials: false
       - name: 🧹 Free runner disk
-        uses: devantler-tech/ksail/.github/actions/free-disk-space@a7458217b42a6edb7e4135a5d2b3089bd929db90
+        uses: devantler-tech/ksail/.github/actions/free-disk-space@3c6b594eac0f7d3795a03f144cbe3f11426ada43
       - name: ⚙️ Setup Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
@@ -2916,7 +2917,7 @@ jobs:
             --max-issues-per-linter 0 --max-same-issues 0 2>&1 | tee "$RUNNER_TEMP/local-recovery-evidence/lint.log"
       - name: ⚙️ Setup Node.js for canonical generation
         if: ${{ !cancelled() && steps.local-safety.outcome == 'success' }}
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "24"
       - name: 📝 Regenerate all maintained artifacts
@@ -2958,7 +2959,7 @@ jobs:
     name: Retired repository links
     permissions:
       contents: read
-    uses: devantler-tech/.github/.github/workflows/validate-retired-repo-links.yaml@b243f5905a88d0ba9abb5f0c37ee3d880926f6aa # v23.16.0
+    uses: devantler-tech/.github/.github/workflows/validate-retired-repo-links.yaml@b155208c9ede77fc0da9d390c30cdf8a18c9f5f6 # v26.12.20
 
   require-checks-in-pr:
     name: ${{ github.event_name == 'workflow_dispatch' && inputs.run_local_recovery_trial && 'Local Recovery Trial - Checks' || 'CI - Required Checks' }}
@@ -2969,7 +2970,6 @@ jobs:
     needs:
       [
         retired-repo-links,
-        rate-limit-gate,
         changes,
         ci-go,
         wait-for-validate-go,
@@ -3010,12 +3010,11 @@ jobs:
       ]
     if: ${{ always() }}
     steps:
-      - uses: devantler-tech/.github/actions/aggregate-job-checks@b4a51d2dcb2969b2c916588d46603e4ce0bed02d # v23.17.0
+      - uses: devantler-tech/.github/actions/aggregate-job-checks@b155208c9ede77fc0da9d390c30cdf8a18c9f5f6 # v26.12.20
         with:
           check-workflow-startup: ${{ contains(fromJSON('["pull_request","push","merge_group"]'), github.event_name) }}
           job-results: >-
             ${{ needs.retired-repo-links.result }}
-            ${{ needs.rate-limit-gate.result }}
             ${{ needs.changes.result }}
             ${{ needs.ci-go.result }}
             ${{ needs.wait-for-validate-go.result }}

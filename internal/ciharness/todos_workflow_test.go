@@ -62,7 +62,7 @@ func TestTODOScannerExcludesOnlyVendoredSources(t *testing.T) {
 	assert.Empty(
 		t,
 		job.With,
-		"the consumer must use the shared filter without changing project or authentication defaults",
+		"the consumer inherits the shared authentication, project and filter",
 	)
 	assert.Regexp(
 		t,
