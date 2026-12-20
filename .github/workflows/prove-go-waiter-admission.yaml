@@ -1,0 +1,129 @@
+name: Prove KSail Go waiter runner admission
+on:
+  push:
+    branches: [codex/probe-ksail-go-admission-8840]
+permissions: {}
+jobs:
+  changes:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 3
+    outputs:
+      system-test: ${{ steps.selection.outputs.system-test }}
+      selected: ${{ steps.selection.outputs.selected }}
+      unselected: ${{ steps.selection.outputs.unselected }}
+    steps:
+      - id: selection
+        run: |
+          {
+            echo 'system-test=true'
+            echo 'selected=true'
+            echo 'unselected=false'
+          } >> "$GITHUB_OUTPUT"
+
+  go-selected:
+    name: Go validation (selected)
+    needs: [changes]
+    if: >-
+      ('pull_request' == 'push' && github.ref == 'refs/heads/main') || ('pull_request' == 'pull_request' && github.repository == github.repository && needs.changes.outputs.selected == 'true')
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 3
+    steps:
+      - run: echo 'The selected Go validation fixture ran.'
+
+  waiter-selected:
+    name: Go validation waiter (selected)
+    needs: [changes, go-selected]
+    if: >-
+      !cancelled() && 'pull_request' == 'pull_request' && needs.changes.outputs.system-test == 'true' && github.repository == github.repository && !(needs.changes.result == 'success' && needs.changes.outputs.selected == 'false' && needs.go-selected.result == 'skipped')
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 3
+    steps:
+      - env:
+          GO_VALIDATION_RESULT: ${{ needs.go-selected.result }}
+          GO_VALIDATION_SELECTED: ${{ needs.changes.outputs.selected }}
+        run: |
+          case "$GO_VALIDATION_RESULT:$GO_VALIDATION_SELECTED" in
+            success:true|success:false)
+              echo 'Invoked Go validation passed.'
+              ;;
+            skipped:false)
+              echo 'Go validation invocation was deliberately unselected.'
+              ;;
+            *)
+              echo "::error::Unverified Go validation result: $GO_VALIDATION_RESULT (selected=$GO_VALIDATION_SELECTED)"
+              exit 1
+              ;;
+          esac
+
+  cache-selected:
+    name: Cache preparation admission (selected)
+    needs: [changes, go-selected, waiter-selected]
+    if: >-
+      !cancelled() && (needs.waiter-selected.result == 'success' || (needs.waiter-selected.result == 'skipped' && ('pull_request' == 'workflow_dispatch' || (needs.changes.result == 'success' && needs.changes.outputs.selected == 'false' && needs.go-selected.result == 'skipped')))) && ( ('pull_request' == 'pull_request' && needs.changes.outputs.system-test == 'true' && github.repository == github.repository) || ('pull_request' == 'workflow_dispatch' && false == true && !false) )
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 3
+    steps:
+      - run: echo 'Cache preparation was admitted.'
+
+  go-unselected:
+    name: Go validation (unselected)
+    needs: [changes]
+    if: >-
+      ('pull_request' == 'push' && github.ref == 'refs/heads/main') || ('pull_request' == 'pull_request' && github.repository == github.repository && needs.changes.outputs.unselected == 'true')
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 3
+    steps:
+      - run: echo 'The selected Go validation fixture ran.'
+
+  waiter-unselected:
+    name: Go validation waiter (unselected)
+    needs: [changes, go-unselected]
+    if: >-
+      !cancelled() && 'pull_request' == 'pull_request' && needs.changes.outputs.system-test == 'true' && github.repository == github.repository && !(needs.changes.result == 'success' && needs.changes.outputs.unselected == 'false' && needs.go-unselected.result == 'skipped')
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 3
+    steps:
+      - env:
+          GO_VALIDATION_RESULT: ${{ needs.go-unselected.result }}
+          GO_VALIDATION_SELECTED: ${{ needs.changes.outputs.unselected }}
+        run: |
+          case "$GO_VALIDATION_RESULT:$GO_VALIDATION_SELECTED" in
+            success:true|success:false)
+              echo 'Invoked Go validation passed.'
+              ;;
+            skipped:false)
+              echo 'Go validation invocation was deliberately unselected.'
+              ;;
+            *)
+              echo "::error::Unverified Go validation result: $GO_VALIDATION_RESULT (selected=$GO_VALIDATION_SELECTED)"
+              exit 1
+              ;;
+          esac
+
+  cache-unselected:
+    name: Cache preparation admission (unselected)
+    needs: [changes, go-unselected, waiter-unselected]
+    if: >-
+      !cancelled() && (needs.waiter-unselected.result == 'success' || (needs.waiter-unselected.result == 'skipped' && ('pull_request' == 'workflow_dispatch' || (needs.changes.result == 'success' && needs.changes.outputs.unselected == 'false' && needs.go-unselected.result == 'skipped')))) && ( ('pull_request' == 'pull_request' && needs.changes.outputs.system-test == 'true' && github.repository == github.repository) || ('pull_request' == 'workflow_dispatch' && false == true && !false) )
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 3
+    steps:
+      - run: echo 'Cache preparation was admitted.'
+
+  verdict:
+    name: Verify the native admission results
+    needs: [go-selected, waiter-selected, cache-selected, go-unselected, waiter-unselected, cache-unselected]
+    if: ${{ always() }}
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 3
+    steps:
+      - env:
+          GO_SELECTED: ${{ needs.go-selected.result }}
+          WAITER_SELECTED: ${{ needs.waiter-selected.result }}
+          CACHE_SELECTED: ${{ needs.cache-selected.result }}
+          GO_UNSELECTED: ${{ needs.go-unselected.result }}
+          WAITER_UNSELECTED: ${{ needs.waiter-unselected.result }}
+          CACHE_UNSELECTED: ${{ needs.cache-unselected.result }}
+        run: |
+          [[ "$GO_SELECTED:$WAITER_SELECTED:$CACHE_SELECTED" == success:success:success ]]
+          [[ "$GO_UNSELECTED:$WAITER_UNSELECTED:$CACHE_UNSELECTED" == skipped:skipped:success ]]
