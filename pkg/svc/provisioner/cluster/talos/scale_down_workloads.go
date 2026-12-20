@@ -169,9 +169,11 @@ func proveRemovalVolume(pod *corev1.Pod, target replacementTarget, volume corev1
 // disclosing the workload, node, or host path.
 func refusedRemovalHostPath(pod *corev1.Pod, target replacementTarget, volume corev1.Volume) error {
 	workload := "DaemonSet outside kube-system"
+
 	switch {
 	case removalMirrorPod(pod, target):
 		workload = "control-plane static Pod"
+
 		component, _ := strings.CutSuffix(pod.Name, "-"+target.ServerName)
 		switch component {
 		case "etcd", "kube-apiserver", "kube-controller-manager", "kube-scheduler":
@@ -184,6 +186,7 @@ func refusedRemovalHostPath(pod *corev1.Pod, target replacementTarget, volume co
 	mounted, writable := removalMountState(pod, volume.Name)
 
 	use := "unmounted"
+
 	switch {
 	case writable:
 		use = "writable"
@@ -193,6 +196,7 @@ func refusedRemovalHostPath(pod *corev1.Pod, target replacementTarget, volume co
 
 	clean := path.Clean(volume.HostPath.Path)
 	class := "other host path"
+
 	switch {
 	case clean == "/var/log" || strings.HasPrefix(clean, "/var/log/"):
 		class = "system logs"

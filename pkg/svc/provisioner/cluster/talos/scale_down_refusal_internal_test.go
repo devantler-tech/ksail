@@ -662,7 +662,11 @@ func TestControlPlaneRemovalRefusesWritableLogOutsideAuditOnMirrorPod(t *testing
 	err := runRemovalScaleDown(fixture)
 	require.ErrorIs(t, err, ErrControlPlaneScaleDownUnsafe)
 	require.ErrorContains(t, err, "unqualified node-local hostPath")
-	require.ErrorContains(t, err, "control-plane static Pod (kube-apiserver), writable, system logs")
+	require.ErrorContains(
+		t,
+		err,
+		"control-plane static Pod (kube-apiserver), writable, system logs",
+	)
 	require.NotContains(t, err.Error(), pod.Spec.NodeName)
 	require.Empty(t, fixture.leaves)
 }
