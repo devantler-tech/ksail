@@ -146,6 +146,15 @@ func ensureNoMetadata(opts EncryptOpts, branch sops.TreeBranch) error {
 // It converts the EncryptConfig fields into a sops.Metadata structure that will be
 // stored in the encrypted file.
 func metadataFromEncryptionConfig(config EncryptConfig) sops.Metadata {
+	if config.UnencryptedSuffix == "" &&
+		config.EncryptedSuffix == "" &&
+		config.UnencryptedRegex == "" &&
+		config.EncryptedRegex == "" &&
+		config.UnencryptedCommentRegex == "" &&
+		config.EncryptedCommentRegex == "" {
+		config.UnencryptedSuffix = sops.DefaultUnencryptedSuffix
+	}
+
 	return sops.Metadata{
 		KeyGroups:               config.KeyGroups,
 		UnencryptedSuffix:       config.UnencryptedSuffix,

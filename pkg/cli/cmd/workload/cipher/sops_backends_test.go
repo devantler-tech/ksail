@@ -2,9 +2,14 @@ package cipher_test
 
 import (
 	"bytes"
+	"crypto/ed25519"
+	"crypto/rand"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/json"
 	"encoding/pem"
 	"fmt"
+	"math/big"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -13,6 +18,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"filippo.io/age"
 	"github.com/devantler-tech/ksail/v7/pkg/cli/cmd/workload/cipher"
@@ -60,10 +66,46 @@ func TestHybridAgeWithMatchingCreationRule(t *testing.T) {
 	}
 }
 
+func TestEncryptAppliesDefaultUnencryptedSuffix(t *testing.T) {
+	const plain = "label_unencrypted: visible\nprivate: fixture-value\n"
+
+	identity, err := age.GenerateX25519Identity()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	root := t.TempDir()
+	path := filepath.Join(root, "fixture.enc.yaml")
+	writeCipherFixture(t, path, plain)
+	writeCipherFixture(t, filepath.Join(root, ".sops.yaml"), fmt.Sprintf(
+		"creation_rules:\n  - age: %s\n", identity.Recipient(),
+	))
+
+	t.Setenv("SOPS_CONFIG", "")
+	t.Setenv("SOPS_AGE_KEY", identity.String())
+	requireCipherRun(t, "encrypt", path)
+
+	ciphertext, err := os.ReadFile(filepath.Clean(path))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if !bytes.Contains(ciphertext, []byte("label_unencrypted: visible")) ||
+		bytes.Contains(ciphertext, []byte("fixture-value")) {
+		t.Fatal("encryption did not apply the default SOPS suffix")
+	}
+
+	if requireCipherRun(t, "decrypt", path) != plain {
+		t.Fatal("SOPS could not decrypt the file using the default suffix")
+	}
+}
+
 func TestTransitReadsRenewedWorkloadToken(t *testing.T) {
 	const plain = "private: fixture-value\n"
 
 	server := transitFixture()
+
+	server.StartTLS()
 	defer server.Close()
 
 	path, tokenFile := configureTransitFixture(t, server, plain)
@@ -91,6 +133,92 @@ func TestTransitReadsRenewedWorkloadToken(t *testing.T) {
 	t.Setenv("KSAIL_VAULT_TOKEN_FILE", tokenFile)
 	t.Setenv("VAULT_ADDR", "https://different-vault.invalid")
 	requireTransitRefusal(t, path, "VAULT_ADDR")
+}
+
+func TestTransitPresentsConfiguredClientCertificate(t *testing.T) {
+	pool, certificate, key := transitClientCertificate(t)
+	server := transitFixture()
+	server.TLS = &tls.Config{
+		MinVersion: tls.VersionTLS12,
+		ClientAuth: tls.RequireAndVerifyClientCert,
+		ClientCAs:  pool,
+	}
+
+	server.StartTLS()
+	defer server.Close()
+
+	path, tokenFile := configureTransitFixture(t, server, "private: fixture-value\n")
+
+	_, err := runCipherFixture("encrypt", path)
+	if err == nil {
+		t.Fatal("encryption succeeded without the required client certificate")
+	}
+
+	t.Setenv("VAULT_CLIENT_CERT", certificate)
+
+	_, err = runCipherFixture("encrypt", path)
+	if err == nil || !strings.Contains(err.Error(), "VAULT_CLIENT_KEY") {
+		t.Fatal("encryption did not reject the incomplete client certificate settings")
+	}
+
+	t.Setenv("VAULT_CLIENT_KEY", key)
+	requireCipherRun(t, "encrypt", path)
+	writeCipherFixture(t, tokenFile, renewedFixtureToken+"\n")
+
+	if requireCipherRun(t, "decrypt", path) != "private: fixture-value\n" {
+		t.Fatal("the mutual TLS endpoint could not restore the fixture")
+	}
+}
+
+func transitClientCertificate(t *testing.T) (*x509.CertPool, string, string) {
+	t.Helper()
+
+	publicKey, privateKey, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	template := &x509.Certificate{
+		SerialNumber: big.NewInt(1),
+		NotBefore:    time.Now().Add(-time.Hour),
+		NotAfter:     time.Now().Add(time.Hour),
+		KeyUsage:     x509.KeyUsageDigitalSignature,
+		ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth},
+	}
+
+	certificate, err := x509.CreateCertificate(
+		rand.Reader,
+		template,
+		template,
+		publicKey,
+		privateKey,
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	key, err := x509.MarshalPKCS8PrivateKey(privateKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	certificatePEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: certificate})
+	pool := x509.NewCertPool()
+
+	if !pool.AppendCertsFromPEM(certificatePEM) {
+		t.Fatal("could not trust the fixture client certificate")
+	}
+
+	root := t.TempDir()
+	certPath, keyPath := filepath.Join(root, "client.pem"), filepath.Join(root, "client-key.pem")
+	writeCipherFixture(t, certPath, string(certificatePEM))
+	writeCipherFixture(
+		t,
+		keyPath,
+		string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: key})),
+	)
+
+	return pool, certPath, keyPath
 }
 
 func TestEditCreatesAFileUsingItsSOPSCreationRule(t *testing.T) {
@@ -145,7 +273,7 @@ func transitFixture() *httptest.Server {
 
 	var dataKey atomic.Value
 
-	return httptest.NewTLSServer(
+	return httptest.NewUnstartedServer(
 		http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 			var payload map[string]string
 
@@ -215,6 +343,8 @@ func configureTransitFixture(
 	t.Setenv("VAULT_ADDR", server.URL)
 	t.Setenv("VAULT_AGENT_ADDR", "")
 	t.Setenv("VAULT_CACERT", anchor)
+	t.Setenv("VAULT_CLIENT_CERT", "")
+	t.Setenv("VAULT_CLIENT_KEY", "")
 	t.Setenv("VAULT_SKIP_VERIFY", "false")
 	t.Setenv("VAULT_TOKEN", "ambient-token-must-not-be-used")
 	t.Setenv("KSAIL_VAULT_TOKEN_FILE", tokenFile)

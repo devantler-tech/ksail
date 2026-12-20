@@ -38,7 +38,7 @@ func TestMetadataFromEncryptionConfig(t *testing.T) {
 
 		metadata := sopsclient.MetadataFromEncryptionConfig(config)
 
-		assert.Empty(t, metadata.UnencryptedSuffix)
+		assert.Equal(t, sops.DefaultUnencryptedSuffix, metadata.UnencryptedSuffix)
 		assert.Empty(t, metadata.EncryptedSuffix)
 		assert.Empty(t, metadata.UnencryptedRegex)
 		assert.Empty(t, metadata.EncryptedRegex)

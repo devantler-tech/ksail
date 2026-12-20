@@ -21,7 +21,7 @@ import (
 
 const (
 	maxVaultTokenSize = 64 * 1024
-	maxVaultCABytes   = 4 * 1024 * 1024
+	maxVaultPEMSize   = 4 * 1024 * 1024
 	transitTimeout    = 30 * time.Second
 )
 
@@ -29,9 +29,12 @@ var (
 	errVaultAddress = errors.New("transit recipient must match the HTTPS endpoint in VAULT_ADDR")
 	errVaultAgent   = errors.New("VAULT_AGENT_ADDR must match VAULT_ADDR for SOPS Transit")
 	errVaultTLS     = errors.New("invalid CA certificates in VAULT_CACERT")
-	errVaultPath    = errors.New("SOPS Transit recipient must name a valid engine and key")
-	errVaultFile    = errors.New("vault file exceeds its read limit")
-	errVaultToken   = errors.New(
+	errVaultKeyPair = errors.New(
+		"VAULT_CLIENT_CERT and VAULT_CLIENT_KEY must be configured together",
+	)
+	errVaultPath  = errors.New("SOPS Transit recipient must name a valid engine and key")
+	errVaultFile  = errors.New("vault file exceeds its read limit")
+	errVaultToken = errors.New(
 		"SOPS Transit needs a nonempty workload token from KSAIL_VAULT_TOKEN_FILE",
 	)
 )
@@ -154,7 +157,7 @@ func transitHTTPClient(origin string) (*http.Client, error) {
 	config := &tls.Config{MinVersion: tls.VersionTLS12}
 
 	if caPath := os.Getenv("VAULT_CACERT"); caPath != "" {
-		pem, err := readVaultFile(caPath, maxVaultCABytes)
+		pem, err := readVaultFile(caPath, maxVaultPEMSize)
 		if err != nil {
 			return nil, fmt.Errorf("read the Vault CA: %w", err)
 		}
@@ -163,6 +166,16 @@ func transitHTTPClient(origin string) (*http.Client, error) {
 		if !config.RootCAs.AppendCertsFromPEM(pem) {
 			return nil, errVaultTLS
 		}
+	}
+
+	certPath, keyPath := os.Getenv("VAULT_CLIENT_CERT"), os.Getenv("VAULT_CLIENT_KEY")
+	if certPath != "" || keyPath != "" {
+		certificate, err := readVaultClientCertificate(certPath, keyPath)
+		if err != nil {
+			return nil, err
+		}
+
+		config.Certificates = []tls.Certificate{certificate}
 	}
 
 	transport := &http.Transport{
@@ -175,6 +188,29 @@ func transitHTTPClient(origin string) (*http.Client, error) {
 		Transport: transitTransport{origin: origin, transport: transport},
 		Timeout:   transitTimeout,
 	}, nil
+}
+
+func readVaultClientCertificate(certPath, keyPath string) (tls.Certificate, error) {
+	if certPath == "" || keyPath == "" {
+		return tls.Certificate{}, errVaultKeyPair
+	}
+
+	certPEM, err := readVaultFile(certPath, maxVaultPEMSize)
+	if err != nil {
+		return tls.Certificate{}, fmt.Errorf("read VAULT_CLIENT_CERT: %w", err)
+	}
+
+	keyPEM, err := readVaultFile(keyPath, maxVaultPEMSize)
+	if err != nil {
+		return tls.Certificate{}, fmt.Errorf("read VAULT_CLIENT_KEY: %w", err)
+	}
+
+	certificate, err := tls.X509KeyPair(certPEM, keyPEM)
+	if err != nil {
+		return tls.Certificate{}, fmt.Errorf("load VAULT_CLIENT_CERT and VAULT_CLIENT_KEY: %w", err)
+	}
+
+	return certificate, nil
 }
 
 func validTransitPath(value string) bool {
