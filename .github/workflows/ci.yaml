@@ -1609,7 +1609,7 @@ jobs:
 
   home-isolation:
     name: 🏠 Home Isolation Guard
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-24.04-arm
     timeout-minutes: 40
     needs: [changes]
     if: github.event_name != 'merge_group' && needs.changes.outputs.code == 'true'
@@ -1673,8 +1673,8 @@ jobs:
           hist_before="$(sha256sum "$sandbox/.ksail/switch-history.json" | cut -d' ' -f1)"
           tree_before="$(find "$sandbox/.kube" "$sandbox/.ksail" | sort)"
 
-          # Resolve the original ./... package set under the guarded home,
-          # then assign alternating packages to the two independent homes.
+          # Keep the original ./... package set. The hosted profile in #8898
+          # put cluster, Kubescape and Talos on the same alternating shard.
           if ! HOME="$sandbox" go list ./... >"$sandbox/packages" 2>"$sandbox/package-errors.log"; then
             echo "::error::Home isolation was not verified: Go package discovery failed."
             exit 1
@@ -1683,7 +1683,12 @@ jobs:
           index=0
           shard_packages=()
           while IFS= read -r package; do
-            if (( index % 2 == HOME_ISOLATION_SHARD )); then
+            package_shard=$((index % 2))
+            case "$package" in
+              github.com/devantler-tech/ksail/v7/pkg/cli/cmd/cluster|github.com/devantler-tech/ksail/v7/pkg/client/helm)
+                package_shard=1 ;;
+            esac
+            if (( package_shard == HOME_ISOLATION_SHARD )); then
               shard_packages+=("$package")
             fi
             index=$((index + 1))

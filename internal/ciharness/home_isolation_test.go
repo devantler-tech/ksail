@@ -22,9 +22,13 @@ type homeGuardCase struct {
 const (
 	homeGuardFirstShard = "test\n-count=1\n-json\n" +
 		"github.com/devantler-tech/ksail/v7/internal/ciharness\n" +
-		"github.com/devantler-tech/ksail/v7/pkg/client/kubescape\n"
+		"github.com/devantler-tech/ksail/v7/pkg/client/oci\n"
 	homeGuardSecondShard = "test\n-count=1\n-json\n" +
-		"github.com/devantler-tech/ksail/v7/internal/gonotices\n"
+		"github.com/devantler-tech/ksail/v7/internal/gonotices\n" +
+		"github.com/devantler-tech/ksail/v7/pkg/cli/cmd/cluster\n" +
+		"github.com/devantler-tech/ksail/v7/pkg/client/docker\n" +
+		"github.com/devantler-tech/ksail/v7/pkg/client/helm\n" +
+		"github.com/devantler-tech/ksail/v7/pkg/client/kubescape\n"
 )
 
 // TestHomeIsolationGuardWorkflow executes the actual workflow fence. A failed command must not
@@ -348,7 +352,9 @@ case "$1" in
       printf 'PRIVATE_FIXTURE_DETAIL\n' >&2
       exit 75
     fi
-    printf 'github.com/devantler-tech/ksail/v7/%s\n' pkg/client/kubescape internal/ciharness internal/gonotices
+    printf 'github.com/devantler-tech/ksail/v7/%s\n' \
+      pkg/client/kubescape internal/ciharness pkg/client/helm internal/gonotices \
+      pkg/client/docker pkg/cli/cmd/cluster pkg/client/oci
     ;;
   test)
     [[ "$HOME" == "$HOME_GUARD_FIXTURE"/tmp/* ]] || {
