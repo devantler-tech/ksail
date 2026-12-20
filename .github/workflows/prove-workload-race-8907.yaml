@@ -1,0 +1,54 @@
+name: Profile workload command race coverage
+on:
+  push:
+    branches:
+      - codex/prove-workload-race-offline-8907
+permissions:
+  contents: read
+
+jobs:
+  profile:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    steps:
+      - name: Audit runner egress
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        with:
+          egress-policy: audit
+      - name: Check out KSail test candidate
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: 6d97edf055f1e96179e4d4a59007573630e51584
+          persist-credentials: false
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Download Go modules
+        uses: devantler-tech/.github/.github/actions/download-go-modules@577c24614b76ccba51a59d8de802c1d09d4df1b7 # v26.16.5
+        with:
+          module-directory: .
+      - name: Enable the coverage tool and use disk for Go scratch files
+        shell: bash
+        run: |
+          set -euo pipefail
+          go env -w GOTOOLCHAIN=go1.26.0+auto
+          mkdir -p -- "$RUNNER_TEMP/go-tmp"
+          printf 'GOTMPDIR=%s\n' "$RUNNER_TEMP/go-tmp" >> "$GITHUB_ENV"
+      - name: Record individual test timings
+        shell: bash
+        run: |
+          set -euo pipefail
+          output="$RUNNER_TEMP/workload-race.jsonl"
+          result=0
+          go test -json -count=1 -race -covermode=atomic \
+            -coverprofile="$RUNNER_TEMP/workload-race.cover" \
+            ./pkg/cli/cmd/workload > "$output" || result=$?
+          jq -s '[.[] | select(.Action == "pass" and .Test and (.Test | contains("/") | not))
+            | {test: .Test, seconds: .Elapsed}] | sort_by(-.seconds) | .[:20]' "$output"
+          jq -r 'select(.Action == "fail") | .Test // .Package' "$output"
+          if (( result == 0 )); then
+            test -s "$RUNNER_TEMP/workload-race.cover"
+          fi
+          exit "$result"
