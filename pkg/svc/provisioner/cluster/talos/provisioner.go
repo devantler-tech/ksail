@@ -258,8 +258,9 @@ type Provisioner struct {
 	staleFloatingIPAddress string
 	// keepEndpointCertSANs, when true, makes the floating-IP config regeneration
 	// leave the endpoint out of the certificate SANs. It is set for the one
-	// reconcile whose only cause is a rotated VIP token on control planes that
-	// run the SANs of an ordinary update, and is request-scoped like
+	// reconcile that finds the floating-IP config complete, the VIP token aside,
+	// on control planes that run the SANs of an ordinary update, and is
+	// request-scoped like
 	// revertFloatingIPEndpoint.
 	keepEndpointCertSANs bool
 }

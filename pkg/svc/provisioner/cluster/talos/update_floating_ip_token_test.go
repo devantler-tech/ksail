@@ -143,7 +143,7 @@ func requireRotationReplacesOnlyTheToken(t *testing.T, endpointSANs bool) {
 
 	running := controlPlaneRunningOldToken(t, hzProvider, hetznerOpts, endpointSANs)
 
-	newUpdate := func() *talosprovisioner.Provisioner {
+	newUpdate := func(running talosconfig.Provider) *talosprovisioner.Provisioner {
 		return newFloatingIPTestProvisioner(t, hetznerOpts).
 			WithInfraProvider(hzProvider).
 			WithNodeConfigFetcherForTest(
@@ -157,14 +157,14 @@ func requireRotationReplacesOnlyTheToken(t *testing.T, endpointSANs bool) {
 	// change below is caused by the rotation and by nothing else in the fixture.
 	unchanged := &clusterupdate.UpdateResult{}
 	require.NoError(t,
-		newUpdate().MergeFloatingIPChangesForTest(t.Context(), "fip-cluster", unchanged))
+		newUpdate(running).MergeFloatingIPChangesForTest(t.Context(), "fip-cluster", unchanged))
 	require.Empty(t, unchanged.InPlaceChanges,
 		"an unchanged token must not plan a reconcile")
 
 	// The token is rotated; a fresh provisioner models the next CLI invocation.
 	t.Setenv(testFloatingIPTokenEnvVar, rotatedVIPToken)
 
-	provisioner := newUpdate()
+	provisioner := newUpdate(running)
 
 	diff := &clusterupdate.UpdateResult{}
 	require.NoError(t,
@@ -187,4 +187,29 @@ func requireRotationReplacesOnlyTheToken(t *testing.T, endpointSANs bool) {
 	assert.Equal(t,
 		running.K8sAPIServerConfig().CertSANs(), desired.K8sAPIServerConfig().CertSANs(),
 		"a token-only reconcile must push the certificate SANs the node already runs")
+
+	requireLatePlanChangesNoCertSANs(t, newUpdate(desired), desired, diff)
+}
+
+// requireLatePlanChangesNoCertSANs covers a second update that planned the same
+// rotation and applies after the first one finished: converged is the config
+// the control plane then runs, and the late reconcile must leave its SANs alone.
+func requireLatePlanChangesNoCertSANs(
+	t *testing.T,
+	late *talosprovisioner.Provisioner,
+	converged talosconfig.Provider,
+	diff *clusterupdate.UpdateResult,
+) {
+	t.Helper()
+
+	require.NoError(t,
+		late.ReconcileFloatingIPEndpointForTest(t.Context(), "fip-cluster", diff))
+
+	again, err := late.BuildDesiredNodeConfigForTest(
+		converged, converged, talosprovisioner.RoleControlPlane,
+	)
+	require.NoError(t, err)
+	assert.Equal(t,
+		converged.K8sAPIServerConfig().CertSANs(), again.K8sAPIServerConfig().CertSANs(),
+		"a plan that another update already applied must not change the certificate SANs")
 }

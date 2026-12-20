@@ -903,9 +903,10 @@ func hasControlPlaneTopologyChange(
 // live control-plane inventory. Callers decide whether drift or topology makes
 // the operation necessary.
 //
-// When the control-plane set is unchanged and the only difference on the
-// running nodes is the VIP's Hetzner API token, and the control planes run the
-// certificate SANs of an ordinary update, the endpoint SANs are not written.
+// When the control-plane set is unchanged, the floating-IP config on the running
+// nodes is complete apart from the VIP's Hetzner API token, and the control
+// planes run the certificate SANs of an ordinary update, the endpoint SANs are
+// not written.
 // Control planes that already run the endpoint SANs get the same list again from
 // the full reconcile. Either way a token rotation changes nothing
 // outside the VIP block, so it cannot restart an API server (ksail#8885).
@@ -926,7 +927,7 @@ func (p *Provisioner) applyFloatingIPEndpointConfig(
 	}
 
 	p.keepEndpointCertSANs = !controlPlanesChanged &&
-		p.onlyHetznerVIPTokenDiffers(ctx, hzProvider, clusterName)
+		p.floatingIPSettledWithoutEndpointCertSANs(ctx, hzProvider, clusterName)
 
 	defer func() { p.keepEndpointCertSANs = false }()
 

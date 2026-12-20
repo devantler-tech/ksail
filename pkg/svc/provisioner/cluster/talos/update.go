@@ -623,13 +623,14 @@ func allControlPlanesHaveHetznerFloatingIPConfig(
 	return true
 }
 
-// onlyHetznerVIPTokenDiffers reports whether the floating-IP config on the
-// running nodes is complete apart from a stale Hetzner API token on a control
-// plane, and the control planes run the certificate SANs an ordinary update
-// pushes. Writing the endpoint SANs would then change the API server's
-// configuration for a credential rotation. Anything it cannot establish reads
-// as false, which keeps the full reconcile.
-func (p *Provisioner) onlyHetznerVIPTokenDiffers(
+// floatingIPSettledWithoutEndpointCertSANs reports whether the floating-IP
+// config on the running nodes is complete, the Hetzner API token aside, and the
+// control planes run the certificate SANs an ordinary update pushes. The only
+// thing left to reconcile is then the token, or nothing when another update got
+// there first, and writing the endpoint SANs would change the API server's
+// configuration for it. Anything it cannot establish reads as false, which
+// keeps the full reconcile.
+func (p *Provisioner) floatingIPSettledWithoutEndpointCertSANs(
 	ctx context.Context,
 	hzProvider *hetzner.Provider,
 	clusterName string,
@@ -654,16 +655,9 @@ func (p *Provisioner) onlyHetznerVIPTokenDiffers(
 
 	expectedIP := floatingIP.IP.String()
 
-	tokenOnly := allControlPlanesHaveHetznerFloatingIPConfig(controlPlaneConfigs, expectedIP) &&
+	return allControlPlanesHaveHetznerFloatingIPConfig(controlPlaneConfigs, expectedIP) &&
 		allWorkersHaveHetznerFloatingIPEndpoint(workerConfigs, expectedIP) &&
-		!allControlPlanesHaveHetznerVIPToken(
-			controlPlaneConfigs, expectedIP, p.currentHetznerVIPToken(),
-		)
-	if !tokenOnly {
-		return false
-	}
-
-	return p.runsBundleCertSANs(controlPlaneConfigs)
+		p.runsBundleCertSANs(controlPlaneConfigs)
 }
 
 // runsBundleCertSANs reports whether every supplied control plane runs exactly
