@@ -336,19 +336,17 @@ func (collector *Collector) collectComponent(
 		return component{}, nil, err
 	}
 
+	identity := selected.Directory + "\x00" + selected.Path + "\x00" + selected.Version + "\x00" + selected.Sum
+
 	if replaced != nil && replaced.Kind == repositoryReplacementKind {
 		// Local replacements can change independently of the authenticated module cache.
 		directories = directoryNotices{}
+		identity += "\x00" + replaced.ContentHash
 	}
 
 	files, err := componentMaterials(selected.Directory, pkg, directories)
 	if err != nil {
 		return component{}, nil, err
-	}
-
-	identity := selected.Directory + "\x00" + selected.Path + "\x00" + selected.Version + "\x00" + selected.Sum
-	if replaced != nil && replaced.Kind == repositoryReplacementKind {
-		identity += "\x00" + replaced.ContentHash
 	}
 
 	contents, err := collector.componentMaterialContents(
