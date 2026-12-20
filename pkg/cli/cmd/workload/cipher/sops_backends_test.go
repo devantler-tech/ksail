@@ -105,17 +105,15 @@ func TestEditCreatesAFileUsingItsSOPSCreationRule(t *testing.T) {
 
 	root := t.TempDir()
 	path := filepath.Join(root, "fixture.enc.yaml")
-	fixtureEditor := filepath.Join(root, "edit-fixture")
-	writeCipherFixture(t, filepath.Join(root, ".sops.yaml"), fmt.Sprintf(
-		"creation_rules:\n  - encrypted_regex: ^private$\n    age: %s\n", identity.Recipient(),
-	))
 
-	err = os.WriteFile(fixtureEditor, []byte(`#!/bin/sh
-printf '%s\n' 'public: status' 'private: fixture-value' >"$1"
-`), 0o700)
+	fixtureEditor, err := filepath.Abs("testdata/edit-fixture.sh")
 	if err != nil {
 		t.Fatal(err)
 	}
+
+	writeCipherFixture(t, filepath.Join(root, ".sops.yaml"), fmt.Sprintf(
+		"creation_rules:\n  - encrypted_regex: ^private$\n    age: %s\n", identity.Recipient(),
+	))
 
 	t.Setenv("SOPS_CONFIG", "")
 	t.Setenv("SOPS_AGE_KEY", identity.String())

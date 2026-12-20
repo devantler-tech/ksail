@@ -64,26 +64,16 @@ func assertDecryptionStopsRender(t *testing.T, script string, kustomize bool) {
 		)
 	}
 
-	require.NoError(
-		t,
-		os.WriteFile(
-			filepath.Join(dir, "sops"),
-			[]byte("#!/bin/sh\n: > decrypt-attempted\nexit 1\n"),
-			0o700,
-		),
-	)
-	require.NoError(
-		t,
-		os.WriteFile(
-			filepath.Join(dir, "kustomize"),
-			[]byte("#!/bin/sh\necho unexpected-render\n"),
-			0o700,
-		),
-	)
+	fixtureBin, err := filepath.Abs("testdata/sops-failure")
+	require.NoError(t, err)
 
 	command := exec.CommandContext(t.Context(), "sh", "./generate.sh")
 	command.Dir = dir
-	command.Env = append(os.Environ(), "PATH="+dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	command.Env = append(
+		os.Environ(),
+		"PATH="+fixtureBin+string(os.PathListSeparator)+os.Getenv("PATH"),
+	)
 	output, err := command.CombinedOutput()
 	require.Error(t, err)
 	require.FileExists(t, filepath.Join(dir, "decrypt-attempted"))
