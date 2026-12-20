@@ -59,7 +59,8 @@ concurrency:
 jobs:
   analyze:
     name: Analyze (${{ matrix.language }})
-    runs-on: ubuntu-latest
+    # Keep Go autobuild on its measured runner while the build-free scans use Arm64.
+    runs-on: ${{ matrix.language == 'go' && 'ubuntu-latest' || 'ubuntu-24.04-arm' }}
     timeout-minutes: 60
     permissions:
       security-events: write
