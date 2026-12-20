@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"testing/synctest"
 
 	"github.com/devantler-tech/ksail/v7/pkg/cli/cmd/workload"
 	"github.com/stretchr/testify/assert"
@@ -91,6 +92,24 @@ func runValidate(t *testing.T, args ...string) (string, error) {
 	return output.String(), err
 }
 
+// runValidateWithRenderSchemas keeps the real validation of rendered objects
+// and Flux sources independent of the public schema registries.
+func runValidateWithRenderSchemas(t *testing.T, args ...string) (string, error) {
+	t.Helper()
+
+	schemaLocation := filepath.Join(
+		"testdata",
+		"schema-selection",
+		"{{.ResourceKind}}-{{.ResourceAPIVersion}}.json",
+	)
+
+	return runValidate(t, append(args,
+		"--schema-location-mode", "only",
+		"--schema-location", schemaLocation,
+		"--ignore-missing-schemas=false",
+	)...)
+}
+
 // TestValidateRendersHelmReleaseFromLocalChart verifies a HelmRelease whose
 // chart renders valid manifests passes validation (the rendered output is what
 // gets validated). OCIRepository is skipped because its spec.url is a local path
@@ -100,7 +119,7 @@ func TestValidateRendersHelmReleaseFromLocalChart(t *testing.T) {
 
 	dir := writeHelmReleaseKustomization(t, localChartURL(t, "validchart"))
 
-	_, err := runValidate(t, dir, "--skip-kinds", "OCIRepository")
+	_, err := runValidateWithRenderSchemas(t, dir, "--skip-kinds", "OCIRepository")
 	require.NoError(t, err, "rendered valid chart output should pass validation")
 }
 
@@ -113,7 +132,7 @@ func TestValidateCatchesInvalidRenderedManifest(t *testing.T) {
 
 	dir := writeHelmReleaseKustomization(t, localChartURL(t, "invalidchart"))
 
-	_, err := runValidate(t, dir, "--skip-kinds", "OCIRepository")
+	_, err := runValidateWithRenderSchemas(t, dir, "--skip-kinds", "OCIRepository")
 	require.Error(t, err, "rendered invalid chart output should fail validation")
 	// The invalid ConfigMap is rendered from the HelmRelease flux-system/app, so the
 	// failure carries its source layer (SourceHelmRelease is "namespace/name").
@@ -133,22 +152,30 @@ func TestValidateSkipHelmRenderValidatesCRAsIs(t *testing.T) {
 
 	dir := writeHelmReleaseKustomization(t, localChartURL(t, "invalidchart"))
 
-	_, err := runValidate(t, dir, "--skip-helm-render", "--skip-kinds", "OCIRepository")
+	_, err := runValidateWithRenderSchemas(
+		t,
+		dir,
+		"--skip-helm-render",
+		"--skip-kinds",
+		"OCIRepository",
+	)
 	require.NoError(t, err, "with --skip-helm-render the invalid chart is not rendered")
 }
 
 // TestValidateDegradesWhenChartUnreachable verifies graceful degradation: when a
 // chart cannot be resolved offline the HelmRelease CR is validated instead, a
 // warning is emitted, and the run does not hard-fail.
+//
+//nolint:paralleltest // Keep other callers of the shared Helm chart state outside the fake clock.
 func TestValidateDegradesWhenChartUnreachable(t *testing.T) {
-	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		// Exercise all retries after a refused loopback connection with fake time.
+		dir := writeHelmReleaseKustomization(t, "oci://127.0.0.1:1/charts/missing")
 
-	// 127.0.0.1:1 refuses connections immediately, so the OCI pull fails fast.
-	dir := writeHelmReleaseKustomization(t, "oci://127.0.0.1:1/charts/missing")
-
-	output, err := runValidate(t, dir)
-	require.NoError(t, err, "an unreachable chart must degrade, not fail the run")
-	assert.Contains(t, output, "skipped Helm render", "degradation should warn the user")
+		output, err := runValidateWithRenderSchemas(t, dir)
+		require.NoError(t, err, "an unreachable chart must degrade, not fail the run")
+		assert.Contains(t, output, "skipped Helm render", "degradation should warn the user")
+	})
 }
 
 // TestValidateWarnsOnUnresolvableValuesFrom verifies the render-fidelity honesty
@@ -197,7 +224,7 @@ spec:
 		require.NoError(t, os.WriteFile(filepath.Join(dir, name), []byte(content), 0o600))
 	}
 
-	output, err := runValidate(t, dir, "--skip-kinds", "OCIRepository")
+	output, err := runValidateWithRenderSchemas(t, dir, "--skip-kinds", "OCIRepository")
 	require.NoError(t, err, "an unresolvable valuesFrom must warn, not fail the run")
 	assert.Contains(t, output, "incomplete values", "the user should be warned values were partial")
 	assert.Contains(
@@ -238,7 +265,7 @@ spec:
 `
 	require.NoError(t, os.WriteFile(file, []byte(content), 0o600))
 
-	_, err := runValidate(t, file)
+	_, err := runValidateWithRenderSchemas(t, file)
 	require.NoError(t, err, "a single HelmRelease file must validate as a CR (no render)")
 }
 
@@ -258,7 +285,7 @@ func TestValidateRendersConcurrentlyNoRace(t *testing.T) {
 		writeKustomizationFiles(t, appDir, chartURL)
 	}
 
-	_, err := runValidate(t, root, "--skip-kinds", "OCIRepository")
+	_, err := runValidateWithRenderSchemas(t, root, "--skip-kinds", "OCIRepository")
 	require.NoError(t, err, "concurrent rendering of multiple kustomizations must succeed")
 }
 
@@ -296,7 +323,7 @@ spec:
 		require.NoError(t, os.WriteFile(filepath.Join(dir, name), []byte(content), 0o600))
 	}
 
-	output, err := runValidate(t, dir)
+	output, err := runValidateWithRenderSchemas(t, dir)
 	require.NoError(t, err, "a GitRepository-sourced HelmRelease must degrade silently, not fail")
 	assert.NotContains(t, output, "skipped Helm render", "GitRepository sources skip silently")
 }
