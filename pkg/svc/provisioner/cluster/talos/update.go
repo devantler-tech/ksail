@@ -622,6 +622,42 @@ func allControlPlanesHaveHetznerFloatingIPConfig(
 	return true
 }
 
+// onlyHetznerVIPTokenDiffers reports whether every node already carries the
+// floating-IP endpoint and VIP config and the sole difference is the VIP's
+// Hetzner API token on a control plane. Anything it cannot establish reads as
+// false, which keeps the full reconcile.
+func (p *Provisioner) onlyHetznerVIPTokenDiffers(
+	ctx context.Context,
+	hzProvider *hetzner.Provider,
+	clusterName string,
+) bool {
+	floatingIP, err := hzProvider.GetOwnedFloatingIP(ctx, clusterName)
+	if err != nil || floatingIP == nil {
+		return false
+	}
+
+	nodes, err := p.getNodesByRole(ctx, clusterName)
+	if err != nil {
+		return false
+	}
+
+	controlPlaneConfigs, workerConfigs, fetchedAll, err := p.fetchFloatingIPConfigsByRole(
+		ctx,
+		nodes,
+	)
+	if err != nil || !fetchedAll || len(controlPlaneConfigs) == 0 {
+		return false
+	}
+
+	expectedIP := floatingIP.IP.String()
+
+	return allControlPlanesHaveHetznerFloatingIPConfig(controlPlaneConfigs, expectedIP) &&
+		allWorkersHaveHetznerFloatingIPEndpoint(workerConfigs, expectedIP) &&
+		!allControlPlanesHaveHetznerVIPToken(
+			controlPlaneConfigs, expectedIP, p.currentHetznerVIPToken(),
+		)
+}
+
 // currentHetznerVIPToken returns the Hetzner API token this run would render into
 // the control-plane VIP block, or "" when it cannot be read. An unreadable token
 // leaves the comparison out instead of failing detection: the reconcile it would
@@ -671,7 +707,13 @@ func hasHetznerVIPToken(config talosconfig.Provider, expectedIP, expectedToken s
 
 	for _, device := range config.Machine().Network().Devices() {
 		vip := device.VIPConfig()
-		if vip != nil && vip.HCloud() != nil && vip.IP() == expectedIP {
+		if vip == nil || vip.HCloud() == nil || vip.IP() != expectedIP {
+			continue
+		}
+
+		// The same public-NIC declaration hasHetznerFloatingIPConfig accepts.
+		selector := device.Selector()
+		if selector != nil && selector.Bus() == talosconfigmanager.HetznerPublicNICBusPath {
 			return vip.HCloud().APIToken() == expectedToken
 		}
 	}

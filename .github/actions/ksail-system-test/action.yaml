@@ -1240,6 +1240,18 @@ runs:
           echo "❌ ERROR: the control plane's VIP config does not hold the current token before the trial"
           exit 1
         fi
+        # When the API server's container last started. A restart changes it.
+        api_server_started() {
+          kubectl -n kube-system get pods -l k8s-app=kube-apiserver --request-timeout=10s \
+            -o jsonpath='{.items[0].status.containerStatuses[0].state.running.startedAt}'
+        }
+        # The update before this one may have restarted the API server; let that settle.
+        sleep 60
+        API_SERVER_STARTED_BEFORE=$(api_server_started)
+        if [ -z "$API_SERVER_STARTED_BEFORE" ]; then
+          echo "❌ ERROR: cannot read when the API server started"
+          exit 1
+        fi
         BOOT_ID_BEFORE=$(node_boot_id)
         STALE_PATCH="$RUNNER_TEMP/ksail-8885-stale-vip-token.yaml"
         printf '%s\n' \
@@ -1279,6 +1291,11 @@ runs:
           fi
           sleep 5
         done
+        sleep 30
+        if [[ "$(api_server_started)" != "$API_SERVER_STARTED_BEFORE" ]]; then
+          echo "❌ ERROR: the API server restarted while the VIP token was replaced"
+          exit 1
+        fi
         # shellcheck disable=SC2086
         ksail cluster update --dry-run --distribution "$DISTRIBUTION" --provider "$PROVIDER" $UPDATE_ARGS $K8S_VERSION_FLAG \
           2>&1 | tee "$LOG_DIR/cluster-update-floating-ip-token-settled.log"
@@ -1288,7 +1305,7 @@ runs:
           echo "❌ ERROR: the update still plans a floating IP change after the token was replaced"
           exit 1
         fi
-        echo "✅ The update replaced the stale VIP token without a reboot; the API answers at ${FLOATING_IP}"
+        echo "✅ The update replaced the stale VIP token without a reboot or an API server restart; the API answers at ${FLOATING_IP}"
 
         echo "=== Disabling the floating IP ==="
         yq -i '.spec.provider.hetzner.floatingIPEnabled = false' ksail.yaml

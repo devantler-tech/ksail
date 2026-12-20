@@ -60,6 +60,24 @@ func requireInPlaceTokenReconcile(t *testing.T, diff *clusterupdate.UpdateResult
 	}
 }
 
+// requireCertSANsLeftAlone asserts that a token-only reconcile did not write the
+// endpoint into the API server's certificate SANs, as a full endpoint reconcile
+// does. A SAN change restarts the API server; a rotation must not.
+func requireCertSANsLeftAlone(
+	t *testing.T,
+	running talosconfig.Provider,
+	provisioner *talosprovisioner.Provisioner,
+) {
+	t.Helper()
+
+	endpoint := running.K8sClusterConfig().ClusterEndpoint().Hostname()
+	require.Contains(t, running.K8sAPIServerConfig().CertSANs(), endpoint,
+		"fixture precondition: a full reconcile sets the endpoint SAN")
+	assert.NotContains(t,
+		provisioner.TalosConfigsForTest().ControlPlane().K8sAPIServerConfig().CertSANs(), endpoint,
+		"a token-only reconcile must leave the certificate SANs to the ordinary update")
+}
+
 // TestUpdate_RotatedHetznerTokenReachesControlPlaneVIP pins ksail#8885: after
 // the Hetzner token is rotated, `cluster update` must push the current token into
 // each control plane's VIP block, without a reboot.
@@ -134,4 +152,6 @@ func TestUpdate_RotatedHetznerTokenReachesControlPlaneVIP(t *testing.T) {
 
 	assert.Equal(t, []string{rotatedVIPToken}, hcloudVIPTokens(t, desired),
 		"the config pushed to the control plane must carry the rotated token")
+
+	requireCertSANsLeftAlone(t, running, provisioner)
 }

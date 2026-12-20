@@ -256,6 +256,11 @@ type Provisioner struct {
 	// transition can move the talosconfig off it; it is request-scoped like
 	// revertFloatingIPEndpoint.
 	staleFloatingIPAddress string
+	// keepEndpointCertSANs, when true, makes the floating-IP config regeneration
+	// leave the certificate SANs alone. It is set for the one reconcile whose
+	// only cause is a rotated VIP token, and is request-scoped like
+	// revertFloatingIPEndpoint.
+	keepEndpointCertSANs bool
 }
 
 // NewProvisioner creates a new Provisioner.
