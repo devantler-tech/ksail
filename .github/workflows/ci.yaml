@@ -1119,7 +1119,7 @@ jobs:
       - name: 🧹 Free disk space
         if: steps.calico-cache.outputs.cache-hit != 'true'
         # Only cold compilation needs the large working-space reclamation.
-        uses: devantler-tech/ksail/.github/actions/free-disk-space@3c6b594eac0f7d3795a03f144cbe3f11426ada43
+        uses: devantler-tech/ksail/.github/actions/free-disk-space@c9ef698b7ea94be42a6196adc7074c0a766a30f4
 
       - name: ♻️ Restore Go modules
         if: steps.calico-cache.outputs.cache-hit != 'true'
@@ -2020,7 +2020,7 @@ jobs:
       # This job already waits for the producer. Reuse its exact sealed bytes
       # instead of restoring Go modules or compiling again after cache eviction.
       - name: 📥 Restore KSail binary
-        uses: devantler-tech/ksail/.github/actions/restore-ksail-binary@3c6b594eac0f7d3795a03f144cbe3f11426ada43
+        uses: devantler-tech/ksail/.github/actions/restore-ksail-binary@c9ef698b7ea94be42a6196adc7074c0a766a30f4
         with:
           artifact-id: ${{ needs.build-artifact.outputs.artifact-id }}
           binary-sha256: ${{ needs.build-artifact.outputs.binary-sha256 }}
@@ -2234,7 +2234,7 @@ jobs:
 
       - name: 📥 Restore KSail binary
         # Pin the identical published action until actionlint supports $/ references.
-        uses: devantler-tech/ksail/.github/actions/restore-ksail-binary@3c6b594eac0f7d3795a03f144cbe3f11426ada43
+        uses: devantler-tech/ksail/.github/actions/restore-ksail-binary@c9ef698b7ea94be42a6196adc7074c0a766a30f4
         with:
           artifact-id: ${{ needs.build-artifact.outputs.artifact-id }}
           binary-sha256: ${{ needs.build-artifact.outputs.binary-sha256 }}
@@ -2804,7 +2804,7 @@ jobs:
         with:
           persist-credentials: false
       - name: 🧹 Free runner disk
-        uses: devantler-tech/ksail/.github/actions/free-disk-space@3c6b594eac0f7d3795a03f144cbe3f11426ada43
+        uses: devantler-tech/ksail/.github/actions/free-disk-space@c9ef698b7ea94be42a6196adc7074c0a766a30f4
       - name: ⚙️ Setup Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
@@ -2898,6 +2898,16 @@ jobs:
       contents: read
     uses: devantler-tech/.github/.github/workflows/validate-retired-repo-links.yaml@478f92b44ca32c2ea815d86e8ca60888476ada04 # v26.21.6
 
+  megalinter:
+    name: MegaLinter
+    if: ${{ !inputs.run_local_recovery_trial }}
+    permissions:
+      contents: read
+    uses: devantler-tech/.github/.github/workflows/validate-megalinter.yaml@4a069ce504d6953e97f965cc822683783525e68b # v26.21.13
+    with:
+      flavor: go
+      use-current-actionlint: true
+
   require-checks-in-pr:
     name: ${{ github.event_name == 'workflow_dispatch' && inputs.run_local_recovery_trial && 'Local Recovery Trial - Checks' || 'CI - Required Checks' }}
     runs-on: ubuntu-latest
@@ -2907,6 +2917,7 @@ jobs:
     needs:
       [
         retired-repo-links,
+        megalinter,
         changes,
         ci-go,
         wait-for-validate-go,
@@ -2952,6 +2963,7 @@ jobs:
           check-workflow-startup: ${{ contains(fromJSON('["pull_request","push","merge_group"]'), github.event_name) }}
           job-results: >-
             ${{ needs.retired-repo-links.result }}
+            ${{ !inputs.run_local_recovery_trial && (needs.megalinter.result == 'success' && 'success' || 'failure') || 'skipped' }}
             ${{ needs.changes.result }}
             ${{ needs.ci-go.result }}
             ${{ needs.wait-for-validate-go.result }}
