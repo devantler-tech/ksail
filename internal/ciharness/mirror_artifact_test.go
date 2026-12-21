@@ -139,7 +139,7 @@ func TestAnonymousDockerHubTrialUsesFreshImagesThroughTheMatrix(t *testing.T) {
 
 		config := findHarnessStep(t, steps, "Use anonymous registry configuration")
 		assert.Equal(t, "inputs.dockerhub_anonymous", config.If)
-		assert.Equal(t, "$/.github/actions/use-anonymous-registry-config", config.Uses)
+		assert.Equal(t, "bash .github/scripts/use-anonymous-registry-config.sh", config.Run)
 	}
 
 	warm := findHarnessStep(t, producer.Steps, "🔥 Warm mirror cache")
@@ -186,8 +186,6 @@ func TestAnonymousDockerHubTrialUsesFreshImagesThroughTheMatrix(t *testing.T) {
 func TestAnonymousDockerRegistryConfigurationDoesNotReuseAmbientAuth(t *testing.T) {
 	t.Parallel()
 
-	action := readCompositeAction(t, ".github/actions/use-anonymous-registry-config/action.yaml")
-	step := findHarnessStep(t, action.Runs.Steps, "Create empty registry credentials")
 	directory, err := os.OpenRoot(t.TempDir())
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, directory.Close()) })
@@ -200,8 +198,7 @@ func TestAnonymousDockerRegistryConfigurationDoesNotReuseAmbientAuth(t *testing.
 		directory.WriteFile("config.json", []byte(`{"auths":{"fixture.invalid":{}}}`), 0o600),
 	)
 
-	command := exec.CommandContext(t.Context(), "bash", "-e", "-o", "pipefail")
-	command.Stdin = strings.NewReader(step.Run)
+	command := exec.CommandContext(t.Context(), "bash", "../../.github/scripts/use-anonymous-registry-config.sh")
 
 	command.Env = append(os.Environ(), "RUNNER_TEMP="+directory.Name(), "GITHUB_ENV="+environment,
 		"DOCKER_CONFIG="+directory.Name(), "REGISTRY_AUTH_FILE="+ambient)

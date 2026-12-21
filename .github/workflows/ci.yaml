@@ -2040,7 +2040,8 @@ jobs:
 
       - name: Use anonymous registry configuration
         if: inputs.dockerhub_anonymous
-        uses: $/.github/actions/use-anonymous-registry-config
+        shell: bash
+        run: bash .github/scripts/use-anonymous-registry-config.sh
 
       - name: 🔥 Warm mirror cache
         id: warm
@@ -2237,7 +2238,8 @@ jobs:
 
       - name: Use anonymous registry configuration
         if: inputs.dockerhub_anonymous
-        uses: $/.github/actions/use-anonymous-registry-config
+        shell: bash
+        run: bash .github/scripts/use-anonymous-registry-config.sh
 
       - name: ⚙️ Setup Go
         id: setup-go
