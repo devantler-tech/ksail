@@ -4,7 +4,12 @@ on:
   pull_request:
     paths:
       - ".github/workflows/system-test-k3k-calico.yaml"
-  workflow_dispatch: {}
+  workflow_dispatch:
+    inputs:
+      dockerhub_anonymous:
+        description: Run the sentinel without a Docker Hub login or reusable mirror cache
+        type: boolean
+        default: false
   schedule:
     # This third-party compatibility path can regress without a repository diff.
     # Run one bounded sentinel weekly on the default branch instead of the full matrix.
@@ -39,6 +44,7 @@ jobs:
       - name: 🔐 Login to Docker Hub
         if: >-
           ${{ github.event_name != 'pull_request'
+          && !inputs.dockerhub_anonymous
           && github.ref_type == 'branch'
           && github.ref_name == github.event.repository.default_branch
           && vars.DOCKERHUB_USERNAME != ''
@@ -49,6 +55,10 @@ jobs:
         with:
           username: ${{ vars.DOCKERHUB_USERNAME }}
           password: ${{ env.DOCKERHUB_TOKEN }}
+
+      - name: Use anonymous registry configuration
+        if: inputs.dockerhub_anonymous
+        uses: ./.github/actions/use-anonymous-registry-config
 
       - name: ⚙️ Setup Go
         id: setup-go
@@ -68,6 +78,7 @@ jobs:
         uses: ./.github/actions/restore-helm-cache
 
       - name: 📥 Restore Mirror Cache
+        if: ${{ !inputs.dockerhub_anonymous }}
         uses: ./.github/actions/restore-mirror-cache
 
       - name: 🧪 Run k3k + Calico Sentinel
@@ -89,9 +100,10 @@ jobs:
             && github.ref_type == 'branch'
             && github.ref_name == github.event.repository.default_branch
             && secrets.GITHUB_TOKEN || '' }}
-          dockerhub-user: ${{ vars.DOCKERHUB_USERNAME }}
+          dockerhub-user: ${{ !inputs.dockerhub_anonymous && vars.DOCKERHUB_USERNAME || '' }}
           dockerhub-token: >-
             ${{ github.event_name != 'pull_request'
+            && !inputs.dockerhub_anonymous
             && github.ref_type == 'branch'
             && github.ref_name == github.event.repository.default_branch
             && secrets.DOCKERHUB_TOKEN || '' }}
