@@ -2898,6 +2898,15 @@ jobs:
       contents: read
     uses: devantler-tech/.github/.github/workflows/validate-retired-repo-links.yaml@89080307ad265dd63f46379d532332efe3549144 # v26.16.6
 
+  megalinter:
+    name: MegaLinter
+    if: ${{ !inputs.run_local_recovery_trial }}
+    permissions:
+      contents: read
+    uses: devantler-tech/.github/.github/workflows/validate-megalinter.yaml@b7924213e81aca515c174172d51750a49472f1a2 # Protected zero-duplication gate
+    with:
+      flavor: go
+
   require-checks-in-pr:
     name: ${{ github.event_name == 'workflow_dispatch' && inputs.run_local_recovery_trial && 'Local Recovery Trial - Checks' || 'CI - Required Checks' }}
     runs-on: ubuntu-latest
@@ -2907,6 +2916,7 @@ jobs:
     needs:
       [
         retired-repo-links,
+        megalinter,
         changes,
         ci-go,
         wait-for-validate-go,
@@ -2952,6 +2962,7 @@ jobs:
           check-workflow-startup: ${{ contains(fromJSON('["pull_request","push","merge_group"]'), github.event_name) }}
           job-results: >-
             ${{ needs.retired-repo-links.result }}
+            ${{ !inputs.run_local_recovery_trial && (needs.megalinter.result == 'success' && 'success' || 'failure') || 'skipped' }}
             ${{ needs.changes.result }}
             ${{ needs.ci-go.result }}
             ${{ needs.wait-for-validate-go.result }}
