@@ -16,6 +16,7 @@ import (
 	"sort"
 	"strings"
 
+	clusterapi "github.com/devantler-tech/ksail/v7/pkg/apis/cluster/v1alpha1"
 	clusterautoscalerinstaller "github.com/devantler-tech/ksail/v7/pkg/svc/installer/clusterautoscaler"
 	"github.com/devantler-tech/ksail/v7/pkg/svc/provider/hetzner"
 	"github.com/devantler-tech/ksail/v7/pkg/svc/provisioner/cluster/clusterupdate"
@@ -830,26 +831,8 @@ func desiredWorkerTemplateFingerprints(
 // regenerates the Secret.
 func existingWorkerTemplateFingerprints(secret *corev1.Secret) map[string]string {
 	out := map[string]string{}
-	if secret == nil {
-		return out
-	}
 
-	raw := secret.Data[clusterautoscalerinstaller.AutoscalerConfigHcloudClusterConfigKey]
-	if len(raw) == 0 {
-		return out
-	}
-
-	jsonBytes, err := base64.StdEncoding.DecodeString(string(raw))
-	if err != nil {
-		return out
-	}
-
-	var clusterConfig hcloudClusterConfig
-	if json.Unmarshal(jsonBytes, &clusterConfig) != nil {
-		return out
-	}
-
-	for name, node := range clusterConfig.NodeConfigs {
+	for name, node := range installedAutoscalerNodeConfigs(secret) {
 		workerYAML, decodeErr := decodeAutoscalerCloudInit(node.CloudInit)
 		if decodeErr != nil {
 			continue
@@ -864,6 +847,86 @@ func existingWorkerTemplateFingerprints(secret *corev1.Secret) map[string]string
 	}
 
 	return out
+}
+
+func installedAutoscalerNodeConfigs(secret *corev1.Secret) map[string]hcloudNodeConfig {
+	if secret == nil {
+		return nil
+	}
+
+	raw := secret.Data[clusterautoscalerinstaller.AutoscalerConfigHcloudClusterConfigKey]
+	if len(raw) == 0 {
+		return nil
+	}
+
+	jsonBytes, err := base64.StdEncoding.DecodeString(string(raw))
+	if err != nil {
+		return nil
+	}
+
+	var clusterConfig hcloudClusterConfig
+	if json.Unmarshal(jsonBytes, &clusterConfig) != nil {
+		return nil
+	}
+
+	return clusterConfig.NodeConfigs
+}
+
+// Helm records pool sizes and locations, while the autoscaler takes pool labels
+// and taints from its installed worker template. An unreadable template leaves
+// the Helm baseline in place so the existing drift check can repair it.
+func (p *Provisioner) introspectAutoscalerPoolMetadata(
+	ctx context.Context,
+	pools []clusterapi.NodePool,
+) {
+	if p.hetznerOpts == nil || len(pools) == 0 {
+		return
+	}
+
+	secret, err := p.readAutoscalerConfigSecret(ctx)
+	if err != nil {
+		return
+	}
+
+	applyAutoscalerPoolMetadata(
+		pools, p.hetznerOpts.AutoscalerNodePools, installedAutoscalerNodeConfigs(secret),
+	)
+}
+
+func applyAutoscalerPoolMetadata(
+	pools, configuredPools []clusterapi.NodePool,
+	installed map[string]hcloudNodeConfig,
+) {
+	for i := range pools {
+		pool := &pools[i]
+
+		node, found := installed[pool.Name]
+		if !found {
+			continue
+		}
+
+		pool.Labels = maps.Clone(node.Labels)
+		// KSail adds this marker even when the user omitted it. Preserve it in
+		// the baseline if it is explicitly configured or has an unexpected value.
+		markerConfigured := slices.ContainsFunc(
+			configuredPools,
+			func(configured clusterapi.NodePool) bool {
+				_, declared := configured.Labels[LabelAutoscaled]
+
+				return configured.Name == pool.Name && declared
+			},
+		)
+		if pool.Labels[LabelAutoscaled] == labelValueTrue && !markerConfigured {
+			delete(pool.Labels, LabelAutoscaled)
+		}
+
+		pool.Taints = nil
+		for _, taint := range node.Taints {
+			pool.Taints = append(pool.Taints, clusterapi.NodePoolTaint{
+				Key: taint.Key, Value: taint.Value, Effect: clusterapi.TaintEffect(taint.Effect),
+			})
+		}
+	}
 }
 
 // decodeAutoscalerCloudInit reverses compressWorkerConfigToUserData: it
