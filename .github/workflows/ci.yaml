@@ -2903,9 +2903,10 @@ jobs:
     if: ${{ !inputs.run_local_recovery_trial }}
     permissions:
       contents: read
-    uses: devantler-tech/.github/.github/workflows/validate-megalinter.yaml@b7924213e81aca515c174172d51750a49472f1a2 # Protected zero-duplication gate
+    uses: devantler-tech/.github/.github/workflows/validate-megalinter.yaml@4a069ce504d6953e97f965cc822683783525e68b # v26.21.13
     with:
       flavor: go
+      use-current-actionlint: true
 
   require-checks-in-pr:
     name: ${{ github.event_name == 'workflow_dispatch' && inputs.run_local_recovery_trial && 'Local Recovery Trial - Checks' || 'CI - Required Checks' }}
