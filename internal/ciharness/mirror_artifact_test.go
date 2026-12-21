@@ -198,7 +198,11 @@ func TestAnonymousDockerRegistryConfigurationDoesNotReuseAmbientAuth(t *testing.
 		directory.WriteFile("config.json", []byte(`{"auths":{"fixture.invalid":{}}}`), 0o600),
 	)
 
-	command := exec.CommandContext(t.Context(), "bash", "../../.github/scripts/use-anonymous-registry-config.sh")
+	command := exec.CommandContext(
+		t.Context(),
+		"bash",
+		"../../.github/scripts/use-anonymous-registry-config.sh",
+	)
 
 	command.Env = append(os.Environ(), "RUNNER_TEMP="+directory.Name(), "GITHUB_ENV="+environment,
 		"DOCKER_CONFIG="+directory.Name(), "REGISTRY_AUTH_FILE="+ambient)
