@@ -1,0 +1,3 @@
+#!/bin/sh
+: >decrypt-attempted
+exit 1
