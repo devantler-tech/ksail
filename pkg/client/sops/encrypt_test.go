@@ -1,6 +1,7 @@
 package sops_test
 
 import (
+	"os"
 	"testing"
 
 	sopsclient "github.com/devantler-tech/ksail/v7/pkg/client/sops"
@@ -10,6 +11,22 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+func TestLoadEncryptConfigForRelativeInput(t *testing.T) {
+	t.Chdir(t.TempDir())
+	t.Setenv("SOPS_CONFIG", "")
+
+	require.NoError(t, os.Mkdir("fixtures", 0o700))
+	require.NoError(t, os.WriteFile("fixtures/.sops.yaml", []byte(`creation_rules:
+  - path_regex: ^fixture\.enc\.yaml$
+    age: age1ql3z7hjy54pw3hyww5ayyfg7zqgvc7w3j2elw8zmrj2kg5sfn9aqmcac8p
+`), 0o600))
+
+	config, err := sopsclient.LoadEncryptConfig("fixtures/fixture.enc.yaml")
+	require.NoError(t, err)
+	require.Len(t, config.KeyGroups, 1)
+	require.Len(t, config.KeyGroups[0], 1)
+}
 
 func TestMetadataFromEncryptionConfig(t *testing.T) {
 	t.Parallel()
@@ -21,7 +38,7 @@ func TestMetadataFromEncryptionConfig(t *testing.T) {
 
 		metadata := sopsclient.MetadataFromEncryptionConfig(config)
 
-		assert.Empty(t, metadata.UnencryptedSuffix)
+		assert.Equal(t, sops.DefaultUnencryptedSuffix, metadata.UnencryptedSuffix)
 		assert.Empty(t, metadata.EncryptedSuffix)
 		assert.Empty(t, metadata.UnencryptedRegex)
 		assert.Empty(t, metadata.EncryptedRegex)
