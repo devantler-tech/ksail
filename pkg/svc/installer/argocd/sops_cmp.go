@@ -59,10 +59,17 @@ func buildCMPPluginYaml() string {
             - -c
           args:
             - |
+              set -eu
               find . -type f \( -name '*.yaml' -o -name '*.yml' \) \
-                -exec grep -l '^sops:' {} \; | while read -r f; do
-                sops --decrypt --in-place "$f"
-              done
+                -exec sh -c '
+                  for f do
+                    if grep -q "^sops:" "$f"; then
+                      sops --decrypt --in-place "$f" || exit 1
+                    elif [ "$?" -ne 1 ]; then
+                      exit 1
+                    fi
+                  done
+                ' sh {} +
               if [ -f kustomization.yaml ] || [ -f kustomization.yml ] \
                 || [ -f Kustomization ]; then
                 kustomize build .
