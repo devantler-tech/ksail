@@ -13,10 +13,8 @@ import (
 	sopsclient "github.com/devantler-tech/ksail/v7/pkg/client/sops"
 	"github.com/devantler-tech/ksail/v7/pkg/fsutil"
 	"github.com/devantler-tech/ksail/v7/pkg/notify"
-	"github.com/getsops/sops/v3"
 	"github.com/getsops/sops/v3/aes"
 	"github.com/getsops/sops/v3/keys"
-	"github.com/getsops/sops/v3/keyservice"
 	"github.com/spf13/cobra"
 )
 
@@ -162,7 +160,7 @@ func handleDecryptRunE(
 		ReadFromStdin:   readFromStdin,
 		IgnoreMAC:       ignoreMac,
 		Extract:         extractPath,
-		KeyServices:     []keyservice.KeyServiceClient{keyservice.NewLocalClient()},
+		KeyServices:     sopsclient.LocalKeyServices(),
 		DecryptionOrder: []string{},
 	}
 
@@ -251,7 +249,7 @@ func handleEditRunE(
 		OutputStore:     outputStore,
 		InputPath:       inputPath,
 		IgnoreMAC:       ignoreMac,
-		KeyServices:     []keyservice.KeyServiceClient{keyservice.NewLocalClient()},
+		KeyServices:     sopsclient.LocalKeyServices(),
 		DecryptionOrder: []string{},
 		ShowMasterKeys:  showMasterKeys,
 	}
@@ -377,15 +375,18 @@ func handleEncryptRunE(cmd *cobra.Command, args []string) error {
 		return fmt.Errorf("failed to get stores for encrypt: %w", err)
 	}
 
+	encryptConfig, err := sopsclient.LoadEncryptConfig(inputPath)
+	if err != nil {
+		return fmt.Errorf("encryption failed: %w", err)
+	}
+
 	opts := sopsclient.EncryptOpts{
-		KeyGroups:      []sops.KeyGroup{},
-		GroupThreshold: 0,
-		Cipher:         aes.NewCipher(),
-		InputStore:     inputStore,
-		OutputStore:    outputStore,
-		InputPath:      inputPath,
-		ReadFromStdin:  false,
-		KeyServices:    []keyservice.KeyServiceClient{keyservice.NewLocalClient()},
+		EncryptConfig: encryptConfig,
+		Cipher:        aes.NewCipher(),
+		InputStore:    inputStore,
+		OutputStore:   outputStore,
+		InputPath:     inputPath,
+		KeyServices:   sopsclient.LocalKeyServices(),
 	}
 
 	encryptedData, err := sopsclient.Encrypt(opts)
@@ -687,7 +688,7 @@ func collectRotateTargets(
 // and is mutually exclusive with addKey/removeKey.
 func buildRotateOpts(addKey, removeKey string, setKeys []string) (sopsclient.RotateOpts, error) {
 	opts := sopsclient.RotateOpts{
-		KeyServices:     []keyservice.KeyServiceClient{keyservice.NewLocalClient()},
+		KeyServices:     sopsclient.LocalKeyServices(),
 		DecryptionOrder: []string{},
 	}
 
