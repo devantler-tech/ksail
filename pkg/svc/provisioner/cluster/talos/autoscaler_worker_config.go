@@ -48,7 +48,7 @@ const (
 
 	// The autoscaler submits each pool's cloudInit verbatim as server user_data.
 	hetznerUserDataLimitBytes = hetzner.UserDataLimitBytes
-	longhornDefaultDiskLabel  = "node.longhorn.io/create-default-disk"
+	longhornDefaultDiskLabel  = clusterapi.LonghornDefaultDiskLabel
 )
 
 // LabelAutoscaled is a Kubernetes node label stamped on every
@@ -63,7 +63,7 @@ const (
 // kubelet — those only seed the in-memory scheduling-simulation template — so
 // stamping the label in the worker cloud-init is the canonical mechanism (see
 // kubernetes/autoscaler#8492, closed as working-as-intended).
-const LabelAutoscaled = "ksail.io/autoscaled"
+const LabelAutoscaled = clusterapi.AutoscaledNodeLabel
 
 // labelValueTrue is the string value stamped for boolean marker node/container
 // labels (LabelAutoscaled, LabelTalosOwned) — extracted so the repeated literal

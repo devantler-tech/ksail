@@ -2,6 +2,7 @@ package talosprovisioner
 
 import (
 	"encoding/base64"
+	"encoding/json"
 	"testing"
 
 	"github.com/devantler-tech/ksail/v7/pkg/apis/cluster/v1alpha1"
@@ -9,6 +10,7 @@ import (
 	clusterautoscalerinstaller "github.com/devantler-tech/ksail/v7/pkg/svc/installer/clusterautoscaler"
 	"github.com/devantler-tech/ksail/v7/pkg/svc/provisioner/cluster/clusterupdate"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	corev1 "k8s.io/api/core/v1"
 )
 
@@ -17,14 +19,7 @@ func TestInstalledAutoscalerPoolMetadataDiff(t *testing.T) {
 
 	labels := map[string]string{"role": "batch"}
 	taints := []v1alpha1.NodePoolTaint{{Key: "role", Value: "batch", Effect: "NoSchedule"}}
-	encoded := base64.StdEncoding.EncodeToString([]byte(`{
-		"nodeConfigs": {
-			"worker": {
-				"labels": {"ksail.io/autoscaled": "true", "role": "batch"},
-				"taints": [{"key": "role", "value": "batch", "effect": "NoSchedule"}]
-			}
-		}
-	}`))
+	encoded := poolMetadataTemplate(t, map[string]string{"role": "batch", LabelAutoscaled: "true"})
 
 	tests := []struct {
 		name       string
@@ -34,10 +29,6 @@ func TestInstalledAutoscalerPoolMetadataDiff(t *testing.T) {
 		wantFields []string
 	}{
 		{name: "unchanged", installed: encoded, labels: labels, taints: taints},
-		{
-			name: "explicit provider marker", installed: encoded, taints: taints,
-			labels: map[string]string{"role": "batch", LabelAutoscaled: labelValueTrue},
-		},
 		{
 			name: "edited label", installed: encoded, taints: taints,
 			labels:     map[string]string{"role": "changed"},
@@ -72,6 +63,37 @@ func TestInstalledAutoscalerPoolMetadataDiff(t *testing.T) {
 			)
 		})
 	}
+}
+
+func TestInstalledAutoscalerManagedPoolLabels(t *testing.T) {
+	t.Parallel()
+
+	taints := []v1alpha1.NodePoolTaint{{Key: "role", Value: "batch", Effect: "NoSchedule"}}
+	encoded := poolMetadataTemplate(t, map[string]string{"role": "batch", LabelAutoscaled: "true"})
+	withStorage := poolMetadataTemplate(t, map[string]string{
+		"role": "batch", LabelAutoscaled: "true", longhornDefaultDiskLabel: "true",
+	})
+	desiredLabels := map[string]string{
+		"role": "batch", LabelAutoscaled: "false", longhornDefaultDiskLabel: "true",
+	}
+
+	assert.Empty(t, autoscalerPoolDiffFields(encoded, desiredLabels, taints))
+	assert.Equal(t, []string{"cluster.autoscaler.node.pools[worker].labels"},
+		autoscalerPoolDiffFields(withStorage, desiredLabels, taints),
+	)
+}
+
+func poolMetadataTemplate(t *testing.T, labels map[string]string) string {
+	t.Helper()
+
+	raw, err := json.Marshal(hcloudClusterConfig{NodeConfigs: map[string]hcloudNodeConfig{
+		"worker": {Labels: labels, Taints: []corev1.Taint{
+			{Key: "role", Value: "batch", Effect: corev1.TaintEffectNoSchedule},
+		}},
+	}})
+	require.NoError(t, err)
+
+	return base64.StdEncoding.EncodeToString(raw)
 }
 
 func autoscalerPoolDiffFields(
