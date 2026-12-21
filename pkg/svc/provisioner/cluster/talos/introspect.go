@@ -56,6 +56,8 @@ func (p *Provisioner) GetCurrentConfig(
 		clusterupdate.ApplyDetectedComponents(spec, detected)
 	}
 
+	p.introspectAutoscalerPoolMetadata(ctx, spec.Autoscaler.Node.Pools)
+
 	// Introspect actual node counts from the running cluster
 	// to avoid false-positive diffs from hardcoded defaults.
 	controlPlanes, workers, err := p.introspectNodeCounts(ctx)
