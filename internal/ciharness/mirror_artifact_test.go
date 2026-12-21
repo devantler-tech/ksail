@@ -139,7 +139,7 @@ func TestAnonymousDockerHubTrialUsesFreshImagesThroughTheMatrix(t *testing.T) {
 
 		config := findHarnessStep(t, steps, "Use anonymous registry configuration")
 		assert.Equal(t, "inputs.dockerhub_anonymous", config.If)
-		assert.Equal(t, "./.github/actions/use-anonymous-registry-config", config.Uses)
+		assert.Equal(t, "$/.github/actions/use-anonymous-registry-config", config.Uses)
 	}
 
 	warm := findHarnessStep(t, producer.Steps, "🔥 Warm mirror cache")

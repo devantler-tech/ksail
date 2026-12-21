@@ -353,7 +353,7 @@ jobs:
 
       - name: Use anonymous registry configuration
         if: inputs.dockerhub_anonymous
-        uses: ./.github/actions/use-anonymous-registry-config
+        uses: $/.github/actions/use-anonymous-registry-config
 
       - name: ⚙️ Setup Go
         id: setup-go
