@@ -35,21 +35,25 @@ spec:
             team: "%s"
 `
 
-func TestMutationDependingOnUnknownRequesterIsNamed(t *testing.T) {
-	t.Parallel()
+type requesterCase struct {
+	match, exclude, value string
+	identity              *kyvernopolicy.Identity
+	applied               string
+}
 
+func requesterCases() map[string]requesterCase {
 	const adminRole = "clusterRoles: [cluster-admin]"
 
 	bob := "subjects: [{kind: User, name: bob}]"
 	known := &kyvernopolicy.Identity{Username: "bob", Groups: []string{"system:authenticated"}}
 
-	cases := map[string]struct {
-		match, exclude, value string
-		identity              *kyvernopolicy.Identity
-		applied               string
-	}{
+	return map[string]requesterCase{
 		"user name without identity": {value: "{{ request.userInfo.username }}"},
 		"user name with default":     {value: "{{ request.userInfo.username || 'x' }}"},
+		"quoted user info":           {value: "{{ request.\\\"userInfo\\\".username || 'x' }}"},
+		"spaced user info":           {value: "{{ request . userInfo . username || 'x' }}"},
+		"selected user info":         {value: "{{ request.[userInfo.username][0] || 'x' }}"},
+		"whole request":              {value: "{{ to_string(request) }}"},
 		"service account":            {value: "{{ serviceAccountName }}"},
 		"user name with identity": {
 			value:    "{{ request.userInfo.username }}",
@@ -58,6 +62,10 @@ func TestMutationDependingOnUnknownRequesterIsNamed(t *testing.T) {
 		},
 		"roles with identity": {
 			value:    "{{ request.clusterRoles[0] || 'x' }}",
+			identity: known,
+		},
+		"quoted roles with identity": {
+			value:    "{{ request.\\\"clusterRoles\\\"[0] || 'x' }}",
 			identity: known,
 		},
 		"match role with identity":    {match: adminRole, value: "a", identity: known},
@@ -69,8 +77,12 @@ func TestMutationDependingOnUnknownRequesterIsNamed(t *testing.T) {
 			applied: "a",
 		},
 	}
+}
 
-	for name, testCase := range cases {
+func TestMutationDependingOnUnknownRequesterIsNamed(t *testing.T) {
+	t.Parallel()
+
+	for name, testCase := range requesterCases() {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
@@ -194,6 +206,135 @@ spec:
           labels:
             team: platform
 `
+
+const labelFromLabelMutation = `
+apiVersion: kyverno.io/v1
+kind: Policy
+metadata:
+  name: label-from-label
+  namespace: default
+spec:
+  rules:
+  - name: derived
+    match:
+      any:
+      - resources:
+          kinds: [ConfigMap]
+    %s
+    mutate:
+      %s
+`
+
+type dependentCase struct {
+	rule, mutate string
+	applied      bool
+}
+
+func dependentCases() map[string]dependentCase {
+	const fixed = "patchStrategicMerge: {metadata: {labels: {derived: fixed}}}"
+
+	return map[string]dependentCase{
+		"fixed value": {mutate: fixed, applied: true},
+		"excluded by label": {
+			rule:   "exclude: {any: [{resources: {selector: {matchLabels: {first: x}}}}]}",
+			mutate: fixed,
+		},
+		"precondition": {
+			rule: "preconditions: {all: [{key: '{{ request.object.metadata.name }}', " +
+				"operator: Equals, value: example}]}",
+			mutate: fixed,
+		},
+		"variable": {
+			mutate: "patchStrategicMerge: {metadata: {labels: {derived: '{{ request.object.metadata.name }}'}}}",
+		},
+		"add if absent": {
+			mutate: "patchStrategicMerge: {metadata: {labels: {+(derived): fixed}}}",
+		},
+		"replace operation": {
+			mutate: "patchesJson6902: '[{op: replace, path: /metadata/name, value: x}]'",
+		},
+		"foreach": {
+			mutate: "foreach: [{list: \"['x']\", " + fixed + "}]",
+		},
+	}
+}
+
+func TestRulesDependingOnAnUnknownObjectAreNamed(t *testing.T) {
+	t.Parallel()
+
+	for name, testCase := range dependentCases() {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			engine := kyvernopolicy.NewEngine([]kyvernov1.PolicyInterface{
+				policy(
+					t,
+					sprintf(contextMutation, "configMap: {name: teams, namespace: default}", ""),
+				),
+				policy(t, sprintf(labelFromLabelMutation, testCase.rule, testCase.mutate)),
+			}, nil)
+
+			mutated, violations, err := engine.EvaluateAdmission(
+				t.Context(), configMap("default", nil), nil,
+			)
+			require.NoError(t, err)
+
+			if testCase.applied {
+				require.Len(t, violations, 1)
+				assert.Equal(t, map[string]string{"derived": "fixed"}, labelsOf(t, mutated))
+
+				return
+			}
+
+			require.Len(t, violations, 2)
+			assert.Equal(t, "derived", violations[1].Rule)
+			assert.True(t, violations[1].Unsupported)
+			assert.Empty(t, labelsOf(t, mutated))
+		})
+	}
+}
+
+func TestNamespaceWithUnknownMutationHasUnknownLabels(t *testing.T) {
+	t.Parallel()
+
+	labelRequester := policy(t, `
+apiVersion: kyverno.io/v1
+kind: ClusterPolicy
+metadata:
+  name: label-requester
+spec:
+  rules:
+  - name: requester
+    match:
+      any:
+      - resources:
+          kinds: [Namespace]
+    mutate:
+      patchStrategicMerge:
+        metadata:
+          labels:
+            requester: "{{ request.userInfo.username }}"
+`)
+	identity := &kyvernopolicy.Identity{Username: "bob"}
+	engine := kyvernopolicy.NewEngine([]kyvernov1.PolicyInterface{labelRequester}, nil)
+
+	var named []string
+
+	admitted, err := engine.AdmitNamespaces(
+		t.Context(),
+		[]map[string]any{namespace("own", nil), configMap("own", nil)},
+		[]map[string]any{namespace("imported", nil)},
+		identity,
+		func(doc map[string]any, violation kyvernopolicy.Violation) {
+			name, _ := kyvernopolicy.NamespaceDocumentName(doc)
+			named = append(named, name+"/"+violation.Rule)
+		},
+	)
+	require.NoError(t, err)
+	require.Len(t, admitted, 1)
+	assert.Equal(t, map[string]string{"requester": "bob"}, labelsOf(t, admitted[0]))
+	assert.Equal(t, []string{"imported/requester"}, named)
+}
 
 func TestKnownNamespaceLabelsDecideWhetherAMutationMatches(t *testing.T) {
 	t.Parallel()

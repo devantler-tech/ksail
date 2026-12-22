@@ -76,13 +76,24 @@ func (r *ExportValidationRenderer) Validate(
 // source/Flux path resolution and formatting. They are only compiled during
 // testing and should be changed together with the tests that depend on them.
 
-// ExportEvaluateObservedKyverno runs the production policy check on collected children.
+// ExportEvaluateObservedKyverno runs the production policy check on collected children
+// and returns the warnings it reports.
 func ExportEvaluateObservedKyverno(
 	ctx context.Context,
 	plan *ephemeral.Plan,
 	observed []byte,
-) error {
-	return evaluateObservedKyverno(ctx, plan, observed, nil, &celViolationSink{})
+) (string, error) {
+	var warnings bytes.Buffer
+
+	cmd := &cobra.Command{}
+	cmd.SetOut(&warnings)
+	cmd.SetErr(&warnings)
+
+	sink := &celViolationSink{}
+	err := evaluateObservedKyverno(ctx, plan, observed, nil, sink)
+	sink.report(cmd)
+
+	return warnings.String(), err
 }
 
 // ExportLoadWorkloadConfig exercises the shared reconcile, push, and watch configuration path.

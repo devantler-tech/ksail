@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -13,7 +14,9 @@ import (
 	"github.com/devantler-tech/ksail/v7/pkg/svc/ephemeral"
 	"github.com/devantler-tech/ksail/v7/pkg/svc/gitops/celrules"
 	"github.com/devantler-tech/ksail/v7/pkg/svc/gitops/kyvernopolicy"
+	kyvernov1 "github.com/kyverno/kyverno/api/kyverno/v1"
 	"github.com/spf13/cobra"
+	apiequality "k8s.io/apimachinery/pkg/api/equality"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 )
 
@@ -169,9 +172,7 @@ func (v *observedValidator) validate(
 		return err
 	}
 
-	const source = "operator-generated children"
-
-	err = kubeconform.NewClient().ValidateBytes(ctx, source, data, v.opts)
+	err = kubeconform.NewClient().ValidateBytes(ctx, observedChildrenSource, data, v.opts)
 	if err != nil {
 		return fmt.Errorf("validate observed manifests: %w", err)
 	}
@@ -179,7 +180,7 @@ func (v *observedValidator) validate(
 	sink := &celViolationSink{}
 	defer sink.report(cmd)
 
-	err = evaluateCELDocuments(v.engine, data, source, v.opts.SkipKinds, sink, nil)
+	err = evaluateCELDocuments(v.engine, data, observedChildrenSource, v.opts.SkipKinds, sink, nil)
 	if err != nil {
 		return err
 	}
@@ -219,6 +220,37 @@ func observedManifestBytes(children []*unstructured.Unstructured) ([]byte, error
 	return data.Bytes(), nil
 }
 
+const observedChildrenSource = "operator-generated children"
+
+// settledNamespaces returns the rendered Namespaces whose labels do not depend on
+// the policies' mutations. The disposable cluster creates its Namespaces before the
+// policies are active, so whether such a mutation ran there is unknown, and a rule
+// that selects on those labels is reported instead of evaluated.
+func settledNamespaces(
+	ctx context.Context,
+	policies []kyvernov1.PolicyInterface,
+	docs []map[string]any,
+	sink *celViolationSink,
+) ([]map[string]any, error) {
+	admitted, err := kyvernopolicy.NewEngine(policies, nil).AdmitNamespaces(
+		ctx, docs, nil, nil,
+		func(doc map[string]any, violation kyvernopolicy.Violation) {
+			sink.addKyverno(violation, doc, observedChildrenSource, describeKyvernoViolation(
+				violation, doc, observedChildrenSource, nil,
+			))
+		},
+	)
+	if err != nil {
+		return nil, fmt.Errorf("apply Kyverno mutations to observed-child Namespaces: %w", err)
+	}
+
+	return slices.DeleteFunc(admitted, func(namespace map[string]any) bool {
+		return !slices.ContainsFunc(docs, func(doc map[string]any) bool {
+			return apiequality.Semantic.DeepEqual(doc, namespace)
+		})
+	}), nil
+}
+
 func evaluateObservedKyverno(
 	ctx context.Context,
 	plan *ephemeral.Plan,
@@ -245,18 +277,16 @@ func evaluateObservedKyverno(
 		return err
 	}
 
-	// The children are observed after admission, but their Namespaces are rendered.
-	contextDocs, err = kyvernopolicy.NewEngine(policies.policies, contextDocs).
-		AdmitNamespaces(ctx, contextDocs, nil, nil)
+	namespaces, err := settledNamespaces(ctx, policies.policies, contextDocs, sink)
 	if err != nil {
-		return fmt.Errorf("apply Kyverno mutations to observed-child Namespaces: %w", err)
+		return err
 	}
 
 	engine := kyvernopolicy.NewEngine(
-		policies.policies, contextDocs, kyvernopolicy.WithObservedResources(),
+		policies.policies, namespaces, kyvernopolicy.WithObservedResources(),
 	)
 
-	celEngine, err := kyvernopolicy.NewCELEngine(policies.celPolicies, contextDocs)
+	celEngine, err := kyvernopolicy.NewCELEngine(policies.celPolicies, namespaces)
 	if err != nil {
 		return fmt.Errorf("load observed-child Kyverno policies: %w", err)
 	}
@@ -266,7 +296,7 @@ func evaluateObservedKyverno(
 		engine,
 		celEngine,
 		targets.targets,
-		"operator-generated children",
+		observedChildrenSource,
 		sink,
 		nil,
 		nil,

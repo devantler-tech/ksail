@@ -5,7 +5,6 @@ import (
 
 	"github.com/devantler-tech/ksail/v7/pkg/svc/gitops/kyvernopolicy"
 	kyvernov1 "github.com/kyverno/kyverno/api/kyverno/v1"
-	"github.com/kyverno/kyverno/pkg/toggle"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	admissionregistrationv1 "k8s.io/api/admissionregistration/v1"
@@ -97,6 +96,7 @@ spec:
         metadata:
           labels:
             team: platform
+            partial: applied
   - name: error-in-context
     match:
       any:
@@ -110,7 +110,7 @@ spec:
       patchStrategicMerge:
         metadata:
           annotations:
-            fixture: unreachable
+            fixture: "{{ invalidContext }}"
 `
 
 const mutationDependingOnPartialState = `
@@ -136,45 +136,50 @@ spec:
             owner: platform
 `
 
-type eagerKyvernoContext struct{ toggle.Toggles }
-
-func (eagerKyvernoContext) EnableDeferredLoading() bool { return false }
-
-func TestIgnoredMutationKeepsPartialStateInsideItsWebhook(t *testing.T) {
+func TestRulesDependingOnAFailedMutationAreNamed(t *testing.T) {
 	t.Parallel()
 
 	for _, failure := range []kyvernov1.FailurePolicyType{kyvernov1.Ignore, kyvernov1.Fail} {
-		t.Run(string(failure), func(t *testing.T) {
-			t.Parallel()
+		for name, labels := range map[string]map[string]any{
+			"without labels": nil,
+			"with labels":    {"existing": "label"},
+		} {
+			t.Run(string(failure)+" "+name, func(t *testing.T) {
+				t.Parallel()
 
-			deriveOwner := policy(t, mutationDependingOnPartialState)
-			deriveOwner.GetSpec().FailurePolicy = &failure
-			engine := kyvernopolicy.NewEngine(
-				[]kyvernov1.PolicyInterface{policy(t, ignoredPartialMutation), deriveOwner},
-				nil,
-			)
+				deriveOwner := policy(t, mutationDependingOnPartialState)
+				deriveOwner.GetSpec().FailurePolicy = &failure
+				engine := kyvernopolicy.NewEngine([]kyvernov1.PolicyInterface{
+					policy(
+						t,
+						ignoredPartialMutation,
+					),
+					deriveOwner,
+					policy(t, namespacedTeamMutation),
+				}, nil)
 
-			source := configMap("default", map[string]any{"existing": "label"})
-			ctx := toggle.NewContext(
-				t.Context(), eagerKyvernoContext{toggle.FromContext(t.Context())},
-			)
-			mutated, violations, err := engine.EvaluateAdmission(ctx, source, nil)
-			require.NoError(t, err)
+				source := configMap("default", labels)
+				mutated, violations, err := engine.EvaluateAdmission(t.Context(), source, nil)
+				require.NoError(t, err)
 
-			require.Len(t, violations, 1)
-			assert.Equal(t, "error-in-context", violations[0].Rule)
-			assert.True(t, violations[0].Error)
-			assert.False(t, violations[0].Blocking)
+				require.Len(t, violations, 2)
+				assert.Equal(t, "error-in-context", violations[0].Rule)
+				assert.True(t, violations[0].Error)
+				assert.Equal(t, "add-owner", violations[1].Rule)
+				assert.True(t, violations[1].Unsupported)
 
-			want := map[string]string{"existing": "label"}
-			if failure == kyvernov1.Ignore {
-				want["owner"] = "platform"
-			}
+				// The rule that writes a fixed value on every ConfigMap still applies.
+				want := map[string]string{"team": "platform"}
 
-			labels, _, err := unstructured.NestedStringMap(mutated, "metadata", "labels")
-			require.NoError(t, err)
-			assert.Equal(t, want, labels)
-		})
+				assert.NotContains(t, labelsOf(t, mutated), "partial")
+
+				if labels != nil {
+					want["existing"] = "label"
+				}
+
+				assert.Equal(t, want, labelsOf(t, mutated))
+			})
+		}
 	}
 }
 

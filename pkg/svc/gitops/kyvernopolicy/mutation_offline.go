@@ -1,6 +1,7 @@
 package kyvernopolicy
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -13,6 +14,7 @@ import (
 	"github.com/kyverno/kyverno/pkg/admissionpolicy"
 	"github.com/kyverno/kyverno/pkg/autogen"
 	"github.com/kyverno/kyverno/pkg/engine/policycontext"
+	admissionregistrationv1 "k8s.io/api/admissionregistration/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
@@ -21,15 +23,32 @@ import (
 	"k8s.io/apiserver/pkg/admission/plugin/webhook/matchconditions"
 )
 
-// The requester data a rule can read. Roles, the request's UID and extra user info
-// are never known offline; the rest is unknown only without an identity.
+// The request data an expression can read. Roles, the request's UID and extra user
+// info are never known offline, and an expression that takes the whole request may
+// read them; the user name and groups are unknown only without an identity.
+// expressionText first removes the quoting and spacing that make no difference.
 var (
 	neverKnownRequest = regexp.MustCompile(
-		`\brequest\.(roles|clusterRoles|uid|userInfo\.(uid|extra))\b`,
+		`\brequest\.(roles|clusterRoles|uid|userInfo\.(uid|extra))\b` +
+			`|(^|[^\w.])request(\s*(\}\}|\||\)|,)|\.[*{\[])`,
 	)
 	identityRequest = regexp.MustCompile(
-		`\brequest\.userInfo\b|\{\{(?:[^}]*[^.\w}])?serviceAccountName(?:space)?\b`,
+		`\buserInfo\b|\{\{([^}]*[^.\w}])?serviceAccountName(space)?\b`,
 	)
+	// A CEL match condition is evaluated without the request's resource, UID,
+	// options or authorizer, and the evaluation does not say so.
+	neverKnownCondition = regexp.MustCompile(
+		`\brequest\.\??(resource|subResource|requestResource|requestSubResource|` +
+			`requestKind|uid|options|userInfo\.\??(uid|extra))\b|\bauthorizer\b`,
+	)
+	identityCondition = regexp.MustCompile(`\brequest\.\??userInfo\b`)
+	objectCondition   = regexp.MustCompile(`\bobject\b`)
+	// readsObject finds variables, the anchors of a strategic merge patch, and JSON
+	// patch operations that need an existing value.
+	readsObject = regexp.MustCompile(
+		`\{\{|\$\(|"[-+<=^X]?\([^"]*\)":|\bop\W+(remove|replace|move|copy|test)\b`,
+	)
+	pathSeparator = regexp.MustCompile(`(\s|\\[nrt])*\.(\s|\\[nrt])*`)
 )
 
 // UnsupportedMutatingPolicy reports a policies.kyverno.io document that changes
@@ -98,35 +117,36 @@ func asList(value any) []any {
 	return list
 }
 
-// AdmitNamespaces applies the policies' mutations to the Namespaces among docs
-// and matches namespaceSelectors against the result, as a cluster matches the
-// stored Namespace and not the one in Git. It returns docs with those Namespaces
-// replaced. warn receives the mutations that
-// could not be evaluated, so the caller can name them; it may be nil.
+// AdmitNamespaces applies the policies' mutations to the Namespaces that a source
+// renders and matches namespaceSelectors against the result, as a cluster matches
+// the stored Namespace and not the one in Git. imported Namespaces come from other
+// sources, whose requester is not identity, so theirs counts as unknown.
+//
+// It returns the resulting Namespaces. One with a mutation that could not be
+// evaluated is left out: its labels are unknown, not those in Git. warn receives
+// those mutations so the caller can name them; it may be nil.
 func (e *Engine) AdmitNamespaces(
 	ctx context.Context,
-	docs []map[string]any,
+	own, imported []map[string]any,
 	identity *Identity,
 	warn func(doc map[string]any, violation Violation),
 ) ([]map[string]any, error) {
-	admitted := make([]map[string]any, len(docs))
+	var admitted []map[string]any
 
-	var admissionInfo *kyvernov2.RequestInfo
-
-	if identity != nil {
-		requestInfo := identity.requestInfo()
-		admissionInfo = &requestInfo
-	}
-
-	for index, doc := range docs {
-		admitted[index] = doc
-
-		if _, ok := NamespaceDocumentName(doc); !ok || len(e.mutating)+len(e.external) == 0 {
+	for index, doc := range slices.Concat(own, imported) {
+		if _, ok := NamespaceDocumentName(doc); !ok {
 			continue
 		}
 
+		state := &mutationState{}
+
+		if identity != nil && index < len(own) {
+			requestInfo := identity.requestInfo()
+			state.admissionInfo = &requestInfo
+		}
+
 		resource, violations, err := e.mutateAdmission(
-			ctx, unstructured.Unstructured{Object: doc}, admissionInfo,
+			ctx, unstructured.Unstructured{Object: doc}, state,
 		)
 		if err != nil {
 			return nil, err
@@ -138,7 +158,9 @@ func (e *Engine) AdmitNamespaces(
 			}
 		}
 
-		admitted[index] = resource.Object
+		if !state.uncertain {
+			admitted = append(admitted, resource.Object)
+		}
 	}
 
 	e.namespaces = namespaceLister(admitted)
@@ -149,11 +171,12 @@ func (e *Engine) AdmitNamespaces(
 // withoutUnknownInput removes the mutate rules that depend on something this
 // offline run does not have, and reports each one that may match resource.
 // Evaluating such a rule would apply a made-up default or decide its match on
-// missing data, without an error. It returns nil when no mutate rule is left.
+// missing data, without an error. After one such rule, the rules that depend on
+// the object are unknown as well. It returns nil when no mutate rule is left.
 func (e *Engine) withoutUnknownInput(
 	resource unstructured.Unstructured,
 	policy kyvernov1.PolicyInterface,
-	admissionInfo *kyvernov2.RequestInfo,
+	state *mutationState,
 ) (kyvernov1.PolicyInterface, []Violation) {
 	var (
 		kept        []kyvernov1.Rule
@@ -161,29 +184,33 @@ func (e *Engine) withoutUnknownInput(
 	)
 
 	applyOne := policy.GetSpec().GetApplyRules() == kyvernov1.ApplyOne
-	metadataMayChange := false
+	uncertain := state.uncertain
+	metadataMayChange := state.uncertain
 
 	for _, rule := range autogen.Default.ComputeRules(policy, resource.GetKind()) {
 		if !rule.HasMutateStandard() || !e.mayMatch(
-			resource, policy, rule, admissionInfo, metadataMayChange,
+			resource, policy, rule, state.admissionInfo, metadataMayChange,
 		) {
 			continue
 		}
 
 		// An earlier rule can make a later label or annotation selector match.
-		metadataMayChange = !applyOne
+		metadataMayChange = metadataMayChange || !applyOne
 
-		reason := e.unknownInput(rule, admissionInfo != nil)
-		if reason == "" && applyOne && len(unsupported) > 0 {
-			reason = "an earlier rule cannot be evaluated offline and this policy sets " +
-				"applyRules: One, so whether this rule runs is unknown"
-		}
+		reason := cmp.Or(
+			e.unknownInput(rule, state.admissionInfo != nil),
+			unknownAfterEarlierRule(rule, applyOne && len(unsupported) > 0, uncertain),
+		)
 
 		if reason == "" {
 			kept = append(kept, rule)
+			// The caller reports a rule whose Namespace labels are unknown.
+			uncertain = uncertain || e.namespaceUnknown(resource, policy, rule)
 
 			continue
 		}
+
+		uncertain = true
 
 		unsupported = append(unsupported, Violation{
 			Policy: policyName(policy), Rule: rule.Name, Message: reason, Unsupported: true,
@@ -201,6 +228,65 @@ func (e *Engine) withoutUnknownInput(
 	remaining.GetSpec().Rules = kept
 
 	return remaining, unsupported
+}
+
+// unknownAfterEarlierRule explains why a rule's result is unknown because of a mutation
+// before it, or returns an empty string when it is known.
+func unknownAfterEarlierRule(rule kyvernov1.Rule, mayNotRun, objectUnknown bool) string {
+	switch {
+	case mayNotRun:
+		return "an earlier rule cannot be evaluated offline and this policy sets " +
+			"applyRules: One, so whether this rule runs is unknown"
+	case objectUnknown && dependsOnObject(rule):
+		return "it depends on the object, which an earlier mutation that cannot be " +
+			"evaluated offline may change, so its mutation is not applied"
+	default:
+		return ""
+	}
+}
+
+func (e *Engine) namespaceUnknown(
+	resource unstructured.Unstructured, policy kyvernov1.PolicyInterface, rule kyvernov1.Rule,
+) bool {
+	single := policyWithAutogenDisabled(policy)
+	single.GetSpec().Rules = []kyvernov1.Rule{rule}
+
+	_, err := e.namespaceLabels(resource, single)
+
+	return err != nil
+}
+
+// dependsOnObject reports whether the object's content can decide if rule applies or
+// what it writes. A rule that matches by kind, name or Namespace and writes fixed
+// values does not depend on it.
+func dependsOnObject(rule kyvernov1.Rule) bool {
+	metadata := unknownMatch{metadata: true}
+	matches := []kyvernov1.MatchResources{rule.MatchResources}
+
+	if rule.ExcludeResources != nil {
+		matches = append(matches, *rule.ExcludeResources)
+	}
+
+	for _, match := range matches {
+		if !metadata.decidable(match.UserInfo, match.ResourceDescription) {
+			return true
+		}
+
+		for _, filter := range slices.Concat(match.Any, match.All) {
+			if !metadata.decidable(filter.UserInfo, filter.ResourceDescription) {
+				return true
+			}
+		}
+	}
+
+	if len(rule.Context)+len(rule.CELPreconditions)+len(rule.Mutation.ForEachMutation) > 0 ||
+		rule.GetAnyAllConditions() != nil {
+		return true
+	}
+
+	encoded, err := json.Marshal(rule.Mutation)
+
+	return err != nil || readsObject.Match(encoded)
 }
 
 // unknownInput explains which input of rule is not available offline, or returns an
@@ -263,12 +349,20 @@ func unknownRequester(rule kyvernov1.Rule, identityKnown bool) string {
 	}
 
 	encoded, err := json.Marshal(rule)
-	if err != nil || neverKnownRequest.Match(encoded) ||
-		(!identityKnown && identityRequest.Match(encoded)) {
+	expressions := expressionText(string(encoded))
+
+	if err != nil || neverKnownRequest.MatchString(expressions) ||
+		(!identityKnown && identityRequest.MatchString(expressions)) {
 		return "it reads requester data that is unknown offline, so its mutation is not applied"
 	}
 
 	return ""
+}
+
+// expressionText returns text, which may be JSON, with the field paths of its
+// expressions in one form: request . "userInfo" becomes request.userInfo.
+func expressionText(text string) string {
+	return pathSeparator.ReplaceAllString(strings.ReplaceAll(text, `\"`, ""), ".")
 }
 
 // unloadableContext explains which context entry of rule cannot be loaded
@@ -320,16 +414,16 @@ func (e *Engine) mutationPolicyContext(
 	ctx context.Context,
 	resource unstructured.Unstructured,
 	policy kyvernov1.PolicyInterface,
-	admissionInfo *kyvernov2.RequestInfo,
+	state *mutationState,
 	requestContext *policycontext.PolicyContext,
 ) (*policycontext.PolicyContext, []Violation, error) {
-	offline, unsupported, err := e.offlineMutations(ctx, resource, policy, admissionInfo)
+	offline, unsupported, err := e.offlineMutations(ctx, resource, policy, state)
 	if err != nil || offline == nil {
 		return nil, unsupported, err
 	}
 
 	policyContext, unknown, err := e.admissionPolicyContext(
-		resource, offline, admissionInfo, mutationPhase, requestContext,
+		resource, offline, state.admissionInfo, mutationPhase, requestContext,
 	)
 
 	return policyContext, append(unsupported, unknown...), err
@@ -341,16 +435,16 @@ func (e *Engine) offlineMutations(
 	ctx context.Context,
 	resource unstructured.Unstructured,
 	policy kyvernov1.PolicyInterface,
-	admissionInfo *kyvernov2.RequestInfo,
+	state *mutationState,
 ) (kyvernov1.PolicyInterface, []Violation, error) {
-	condition, err := e.matchConditions(ctx, resource, policy, admissionInfo)
+	condition, err := e.matchConditions(ctx, resource, policy, state)
 	if err != nil {
 		return nil, nil, err
 	}
 
 	if condition.unknown != "" {
 		return nil, e.ruleWarnings(
-			resource, policy, admissionInfo,
+			resource, policy, state,
 			"this policy's matchConditions cannot be evaluated offline, "+
 				"so its mutation is not applied: "+condition.unknown,
 			(*kyvernov1.Rule).HasMutateStandard,
@@ -361,7 +455,7 @@ func (e *Engine) offlineMutations(
 		return nil, nil, nil
 	}
 
-	offline, unsupported := e.withoutUnknownInput(resource, policy, admissionInfo)
+	offline, unsupported := e.withoutUnknownInput(resource, policy, state)
 
 	return offline, unsupported, nil
 }
@@ -389,6 +483,31 @@ func errorText(err error) string {
 	return err.Error()
 }
 
+// unknownCondition explains which input of the match conditions is not available
+// offline, or returns an empty string when all of it is.
+func unknownCondition(
+	conditions []admissionregistrationv1.MatchCondition, state *mutationState,
+) string {
+	expressions := make([]string, 0, len(conditions))
+	for _, condition := range conditions {
+		expressions = append(expressions, expressionText(condition.Expression))
+	}
+
+	expression := strings.Join(expressions, "\n")
+
+	switch {
+	case neverKnownCondition.MatchString(expression):
+		return "a condition reads request data that is unknown offline"
+	case state.admissionInfo == nil && identityCondition.MatchString(expression):
+		return "a condition reads the requester, which is unknown offline"
+	case state.uncertain && objectCondition.MatchString(expression):
+		return "a condition reads the object, which an earlier mutation that cannot be " +
+			"evaluated offline may change"
+	default:
+		return ""
+	}
+}
+
 // matchConditions evaluates the policy's webhook match conditions the way
 // Kyverno does. Kyverno discards an evaluation error and treats the policy as not
 // matching, so its text is kept in the result for the caller to report.
@@ -396,15 +515,19 @@ func (e *Engine) matchConditions(
 	ctx context.Context,
 	resource unstructured.Unstructured,
 	policy kyvernov1.PolicyInterface,
-	admissionInfo *kyvernov2.RequestInfo,
+	state *mutationState,
 ) (conditionResult, error) {
 	conditions := policy.GetSpec().GetMatchConditions()
 	if len(conditions) == 0 {
 		return conditionResult{matches: true}, nil
 	}
 
+	if unknown := unknownCondition(conditions, state); unknown != "" {
+		return conditionResult{unknown: unknown}, nil
+	}
+
 	policyContext, err := policycontext.NewPolicyContext(
-		e.jp, resource, kyvernov1.Create, admissionInfo, e.config,
+		e.jp, resource, kyvernov1.Create, state.admissionInfo, e.config,
 	)
 	if err != nil {
 		return conditionResult{}, fmt.Errorf(
@@ -456,14 +579,16 @@ func (e *Engine) matchConditions(
 func (e *Engine) ruleWarnings(
 	resource unstructured.Unstructured,
 	policy kyvernov1.PolicyInterface,
-	admissionInfo *kyvernov2.RequestInfo,
+	state *mutationState,
 	message string,
 	selected func(*kyvernov1.Rule) bool,
 ) []Violation {
 	var warnings []Violation
 
 	for _, rule := range autogen.Default.ComputeRules(policy, resource.GetKind()) {
-		if selected(&rule) && e.mayMatch(resource, policy, rule, admissionInfo, false) {
+		if selected(&rule) && e.mayMatch(
+			resource, policy, rule, state.admissionInfo, state.uncertain,
+		) {
 			warnings = append(warnings, Violation{
 				Policy: policyName(policy), Rule: rule.Name, Message: message, Unsupported: true,
 			})
@@ -479,12 +604,12 @@ func (e *Engine) ruleWarnings(
 func (e *Engine) externalMutationWarnings(
 	ctx context.Context,
 	resource unstructured.Unstructured,
-	admissionInfo *kyvernov2.RequestInfo,
+	state *mutationState,
 ) ([]Violation, error) {
 	var warnings []Violation
 
 	for _, policy := range e.external {
-		condition, err := e.matchConditions(ctx, resource, policy, admissionInfo)
+		condition, err := e.matchConditions(ctx, resource, policy, state)
 		if err != nil {
 			return nil, err
 		}
@@ -494,12 +619,12 @@ func (e *Engine) externalMutationWarnings(
 		}
 
 		warnings = append(warnings, e.ruleWarnings(
-			resource, policy, admissionInfo,
+			resource, policy, state,
 			"background mutation requires access to existing cluster resources",
 			(*kyvernov1.Rule).HasMutateExisting,
 		)...)
 		warnings = append(warnings, e.ruleWarnings(
-			resource, policy, admissionInfo,
+			resource, policy, state,
 			"replacing image tags with digests requires access to the image registry",
 			mutatesImageDigest,
 		)...)

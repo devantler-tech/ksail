@@ -8,17 +8,28 @@ import (
 	kyvernov1 "github.com/kyverno/kyverno/api/kyverno/v1"
 	kyvernov2 "github.com/kyverno/kyverno/api/kyverno/v2"
 	engineapi "github.com/kyverno/kyverno/pkg/engine/api"
-	"github.com/kyverno/kyverno/pkg/engine/mutate/patch"
 	"github.com/kyverno/kyverno/pkg/engine/policycontext"
-	engineutils "github.com/kyverno/kyverno/pkg/engine/utils"
 	apiequality "k8s.io/apimachinery/pkg/api/equality"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 )
 
+// mutationState is what one object's mutations carry from policy to policy.
+type mutationState struct {
+	// admissionInfo is the requester, or nil when it is unknown.
+	admissionInfo *kyvernov2.RequestInfo
+	// uncertain is set once a mutation that may apply could not be evaluated. The
+	// object may then differ from the cluster's, so a later rule whose result
+	// depends on the object is reported instead of applied.
+	uncertain bool
+	// failed holds the policies that were reported as failed. None of their
+	// mutations are applied, so they are not evaluated in the second pass either.
+	failed []kyvernov1.PolicyInterface
+}
+
 func (e *Engine) mutateAdmission(
 	ctx context.Context,
 	resource unstructured.Unstructured,
-	admissionInfo *kyvernov2.RequestInfo,
+	state *mutationState,
 ) (unstructured.Unstructured, []Violation, error) {
 	groups := mutationWebhookGroups(ctx, e.mutating)
 	reinvokeBefore := 0
@@ -26,12 +37,14 @@ func (e *Engine) mutateAdmission(
 	var violations []Violation
 
 	for index, policies := range groups {
-		admitted, findings, err := e.evaluateMutationWebhook(ctx, resource, policies, admissionInfo)
+		admitted, findings, err := e.evaluateMutationWebhook(ctx, resource, policies, state)
 		if err != nil {
 			return resource, nil, err
 		}
 
-		if !apiequality.Semantic.DeepEqual(resource.Object, admitted.Object) {
+		// A mutation that was not evaluated may have changed the object too.
+		if len(findings) > 0 ||
+			!apiequality.Semantic.DeepEqual(resource.Object, admitted.Object) {
 			reinvokeBefore = index
 		}
 
@@ -43,28 +56,38 @@ func (e *Engine) mutateAdmission(
 	// Kyverno webhooks opt into IfNeeded. The API server makes one additional
 	// pass over webhooks invoked before a later one changed the object.
 	for _, policies := range groups[:reinvokeBefore] {
-		admitted, findings, err := e.evaluateMutationWebhook(ctx, resource, policies, admissionInfo)
+		admitted, findings, err := e.evaluateMutationWebhook(ctx, resource, policies, state)
 		if err != nil {
 			return resource, nil, err
 		}
 
 		resource = admitted
 
-		for _, finding := range findings {
-			if !slices.Contains(violations, finding) {
-				violations = append(violations, finding)
-			}
-		}
+		violations = appendUnnamed(violations, findings)
 	}
 
 	// Kyverno starts background mutations from its validating webhook, so they are
 	// matched against the object that all admission mutations produced.
-	external, err := e.externalMutationWarnings(ctx, resource, admissionInfo)
+	external, err := e.externalMutationWarnings(ctx, resource, state)
 	if err != nil {
 		return resource, nil, err
 	}
 
 	return resource, append(violations, external...), nil
+}
+
+// appendUnnamed adds the findings about rules that violations does not name yet.
+func appendUnnamed(violations, findings []Violation) []Violation {
+	for _, finding := range findings {
+		named := slices.ContainsFunc(violations, func(earlier Violation) bool {
+			return earlier.Policy == finding.Policy && earlier.Rule == finding.Rule
+		})
+		if !named {
+			violations = append(violations, finding)
+		}
+	}
+
+	return violations
 }
 
 func mutationWebhookGroups(
@@ -115,84 +138,56 @@ func (e *Engine) evaluateMutationWebhook(
 	ctx context.Context,
 	resource unstructured.Unstructured,
 	policies []kyvernov1.PolicyInterface,
-	admissionInfo *kyvernov2.RequestInfo,
+	state *mutationState,
 ) (unstructured.Unstructured, []Violation, error) {
 	var (
-		evaluated        = resource
-		requestContext   *policycontext.PolicyContext
-		violations       []Violation
-		admissionPatches [][]byte
+		requestContext *policycontext.PolicyContext
+		violations     []Violation
 	)
 
 	for _, policy := range policies {
+		if slices.Contains(state.failed, policy) {
+			continue
+		}
+
 		policyContext, unsupported, err := e.mutationPolicyContext(
-			ctx, evaluated, policy, admissionInfo, requestContext,
+			ctx, resource, policy, state, requestContext,
 		)
 		if err != nil {
 			return resource, nil, err
 		}
 
 		violations = append(violations, unsupported...)
+		state.uncertain = state.uncertain || len(unsupported) > 0
 
 		if policyContext == nil {
 			continue
 		}
 
 		response := e.engine.Mutate(ctx, policyContext.WithAdmissionOperation(true))
-		if response.IsSuccessful() {
-			patches := patch.ConvertPatches(response.GetPatches()...)
-			admissionPatches = append(admissionPatches, patches...)
-		} else {
+
+		switch {
+		case !response.IsSuccessful():
 			// A mutation that fails offline may read something only the cluster has,
-			// so it is reported and the other policies are still evaluated.
+			// so none of its changes are known. It is reported and left out.
 			violations = append(violations, mutationErrors(policy, response)...)
+			state.uncertain = true
+			state.failed = append(state.failed, policy)
+		case len(response.PatchedResource.Object) > 0:
+			resource = response.PatchedResource
 		}
 
-		// Within this webhook, even an ignored partial mutation changes
-		// request.object. The images context is from the start of the webhook.
-		// Kyverno returns an empty object when a rule fails: keep the last one then.
-		if len(response.PatchedResource.Object) > 0 {
-			evaluated = response.PatchedResource
-		}
-
+		// The images context stays as it was at the start of the webhook, while
+		// request.object follows the mutations.
 		requestContext = policyContext
 
-		err = requestContext.JSONContext().AddResource(evaluated.Object)
+		err = requestContext.JSONContext().AddResource(resource.Object)
 		if err != nil {
 			return resource, nil, fmt.Errorf("update context for %s: %w", policyName(policy), err)
 		}
 	}
 
-	resource, err := applyAdmissionPatches(resource, admissionPatches)
-
-	return resource, violations, err
-}
-
-func applyAdmissionPatches(
-	resource unstructured.Unstructured, patches [][]byte,
-) (unstructured.Unstructured, error) {
-	if len(patches) == 0 {
-		return resource, nil
-	}
-
-	raw, err := resource.MarshalJSON()
-	if err != nil {
-		return resource, fmt.Errorf("encode document for Kyverno admission patches: %w", err)
-	}
-
-	admitted, err := engineutils.ApplyPatches(raw, patches)
-	if err != nil {
-		return resource, fmt.Errorf("apply Kyverno admission patches: %w", err)
-	}
-
-	var result unstructured.Unstructured
-
-	err = result.UnmarshalJSON(admitted)
-	if err != nil {
-		return resource, fmt.Errorf("decode document after Kyverno admission patches: %w", err)
-	}
-
-	return result, nil
+	return resource, violations, nil
 }
 
 func mutationErrors(

@@ -30,8 +30,10 @@ const kyvernoPoliciesFlagDescription = "Evaluate the source's own Kyverno Cluste
 	"Policy admission mutate and validate rules, and its CEL-based ValidatingPolicy and " +
 	"NamespacedValidatingPolicy validations, against the rendered manifests as if each " +
 	"document were being created. " +
-	"Supported admission mutations run before validation on the same object. Background " +
-	"mutations that target existing objects are reported by policy and rule name. " +
+	"Supported admission mutations run before validation on the same object. A mutation " +
+	"that cannot be evaluated offline is not applied, nor is a later one that depends on " +
+	"the object; each is reported by policy and rule name, as are background mutations " +
+	"that target existing objects. " +
 	"On by default when ksail.yaml sets spec.cluster.policyEngine to Kyverno, off " +
 	"otherwise; --kyverno-policies=false turns it off. Each kustomization is evaluated " +
 	"against the policies in its own rendered output plus every cluster-scoped " +
@@ -124,13 +126,12 @@ func evaluateKyvernoDocuments(
 		return nil
 	}
 
-	namespaces := withSharedNamespaces(docs, shared.namespaces)
+	engine := newKyvernoEngine(split.policies, nil, apiCallResponses)
 
-	engine := newKyvernoEngine(split.policies, namespaces, apiCallResponses)
-
-	namespaces, err = engine.AdmitNamespaces(
+	namespaces, err := engine.AdmitNamespaces(
 		ctx,
-		namespaces,
+		docs,
+		importedNamespaces(docs, shared.namespaces),
 		identity,
 		skippedNamespaceWarner(docs, skipKinds, source, sink, attribution),
 	)
@@ -352,13 +353,8 @@ func sharedNamespaces(outputs [][]byte) []map[string]any {
 	return shared
 }
 
-// withSharedNamespaces returns docs plus every shared Namespace docs does not
-// render itself, as the policy engine's namespace context. docs is not modified.
-func withSharedNamespaces(docs, shared []map[string]any) []map[string]any {
-	if len(shared) == 0 {
-		return docs
-	}
-
+// importedNamespaces returns the shared Namespaces that docs does not render itself.
+func importedNamespaces(docs, shared []map[string]any) []map[string]any {
 	own := map[string]struct{}{}
 
 	for _, doc := range docs {
@@ -367,16 +363,16 @@ func withSharedNamespaces(docs, shared []map[string]any) []map[string]any {
 		}
 	}
 
-	combined := slices.Clone(docs)
+	var imported []map[string]any
 
 	for _, doc := range shared {
 		name, _ := kyvernopolicy.NamespaceDocumentName(doc)
 		if _, rendered := own[name]; !rendered {
-			combined = append(combined, doc)
+			imported = append(imported, doc)
 		}
 	}
 
-	return combined
+	return imported
 }
 
 // kyvernoShared is what the whole validated tree contributes to each

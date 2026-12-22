@@ -9,6 +9,19 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+// validateKyvernoPolicies runs the real policy evaluation with one local schema that
+// accepts every kind, so these tests need no schema registry.
+func validateKyvernoPolicies(t *testing.T, args ...string) (string, error) {
+	t.Helper()
+
+	schema := filepath.Join(t.TempDir(), "any.json")
+	require.NoError(t, os.WriteFile(schema, []byte("{}"), 0o600))
+
+	return runValidate(t, append(
+		args, "--kyverno-policies", "--schema-location-mode", "only", "--schema-location", schema,
+	)...)
+}
+
 const configMapTeamMutation = `apiVersion: kyverno.io/v1
 kind: ClusterPolicy
 metadata:
@@ -34,7 +47,7 @@ func TestValidateKyvernoMutatesConfigMapBeforeValidation(t *testing.T) {
 		requireTeamLabelValidatingPolicy("Deny") + "---\n" + configMapTeamMutation
 	dir := writeKyvernoKustomization(t, policies, false)
 
-	out, err := runValidate(t, dir, "--kyverno-policies")
+	out, err := validateKyvernoPolicies(t, dir)
 	require.NoError(t, err)
 	assert.NotContains(t, out, "not evaluable offline")
 }
@@ -115,7 +128,7 @@ func TestValidateKyvernoKeepsPodMutationOffController(t *testing.T) {
 		filepath.Join(dir, "configmap.yaml"), []byte(podAndDeployment), 0o600,
 	))
 
-	_, err := runValidate(t, dir, "--kyverno-policies")
+	_, err := validateKyvernoPolicies(t, dir)
 	require.ErrorContains(
 		t, err, `rule "autogen-check-team" failed for Deployment/default/controller`,
 	)
@@ -150,7 +163,7 @@ spec:
 
 	dir := writeKyvernoKustomization(t, mutation, false)
 
-	out, err := runValidate(t, dir, "--kyverno-policies")
+	out, err := validateKyvernoPolicies(t, dir)
 	require.NoError(t, err)
 	assert.Contains(
 		t, out, `policy "add-team-to-other-object" rule "add-team-to-target" not evaluable offline`,
@@ -231,13 +244,13 @@ func TestValidateKyvernoSelectsOnMutatedNamespaceLabels(t *testing.T) {
 			t.Parallel()
 
 			withoutMutation := writeKyvernoKustomization(t, required+namespace, false)
-			_, err := runValidate(t, withoutMutation, "--kyverno-policies")
+			_, err := validateKyvernoPolicies(t, withoutMutation)
 			require.NoError(t, err)
 
 			mutated := writeKyvernoKustomization(
 				t, required+"---\n"+namespaceLabelMutation+namespace, false,
 			)
-			_, err = runValidate(t, mutated, "--kyverno-policies")
+			_, err = validateKyvernoPolicies(t, mutated)
 			require.ErrorContains(t, err, name)
 		})
 	}
@@ -273,8 +286,8 @@ metadata:
 spec: {}
 `
 
-	out, err := runValidate(
-		t, writeKyvernoKustomization(t, policies, false), "--kyverno-policies",
+	out, err := validateKyvernoPolicies(
+		t, writeKyvernoKustomization(t, policies, false),
 	)
 	require.NoError(t, err)
 	assert.Contains(t, out, `policy "owner-from-configmap" rule "add-owner" not evaluable offline`)
@@ -311,7 +324,7 @@ func TestValidateKyvernoNamesNamespaceMutationWhenNamespacesAreSkipped(t *testin
 	)
 
 	for _, args := range [][]string{nil, {"--skip-kinds", "Namespace"}} {
-		out, err := runValidate(t, append([]string{dir, "--kyverno-policies"}, args...)...)
+		out, err := validateKyvernoPolicies(t, append([]string{dir}, args...)...)
 		require.NoError(t, err)
 		assert.Contains(
 			t, out, `policy "label-namespaces-from-configmap" rule "add-env" not evaluable offline`,
@@ -322,12 +335,15 @@ func TestValidateKyvernoNamesNamespaceMutationWhenNamespacesAreSkipped(t *testin
 func TestValidateKyvernoNamesMutatingPolicyWithoutOtherPolicies(t *testing.T) {
 	t.Parallel()
 
-	out, err := runValidate(t, writeKyvernoKustomization(t, `apiVersion: policies.kyverno.io/v1
+	out, err := validateKyvernoPolicies(
+		t,
+		writeKyvernoKustomization(t, `apiVersion: policies.kyverno.io/v1
 kind: MutatingPolicy
 metadata:
   name: only-policy
 spec: {}
-`, false), "--kyverno-policies")
+`, false),
+	)
 	require.NoError(t, err)
 	assert.Contains(t, out, `policy "only-policy" not evaluable offline`)
 }

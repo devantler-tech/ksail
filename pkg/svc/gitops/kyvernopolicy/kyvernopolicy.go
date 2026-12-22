@@ -319,7 +319,9 @@ func (e *Engine) EvaluateAdmission(
 		admissionInfo = &requestInfo
 	}
 
-	resource, violations, err := e.mutateAdmission(ctx, resource, admissionInfo)
+	resource, violations, err := e.mutateAdmission(
+		ctx, resource, &mutationState{admissionInfo: admissionInfo},
+	)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -555,8 +557,8 @@ func unknownReachViolation(policy kyvernov1.PolicyInterface, rule, namespace str
 }
 
 // unknownNamespaceViolation reports a rule whose namespaceSelector cannot be
-// evaluated because the resource's Namespace is not among the rendered
-// documents, so its labels are unknown.
+// evaluated because the labels of the resource's Namespace are unknown: it is not
+// among the rendered documents, or a mutation of it cannot be evaluated offline.
 func unknownNamespaceViolation(
 	policy kyvernov1.PolicyInterface,
 	rule, namespace string,
@@ -565,7 +567,8 @@ func unknownNamespaceViolation(
 		Policy: policyName(policy),
 		Rule:   rule,
 		Message: fmt.Sprintf(
-			"namespace %q is not among the rendered documents, so its labels are unknown "+
+			"namespace %q is not among the rendered documents, or a mutation of it cannot "+
+				"be evaluated offline, so its labels are unknown "+
 				"and this rule's namespaceSelector cannot be evaluated offline",
 			namespace,
 		),

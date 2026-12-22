@@ -173,6 +173,14 @@ func TestMutationMatchConditions(t *testing.T) {
 			expression: "object.metadata.labels['missing'] == 'x'",
 			message:    "matchConditions cannot be evaluated offline",
 		},
+		"request resource": {
+			expression: "request.resource.resource != 'configmaps'",
+			message:    "request data that is unknown offline",
+		},
+		"defaulted requester": {
+			expression: "request.userInfo.username != 'bob'",
+			message:    "the requester, which is unknown offline",
+		},
 		"unknown requester": {
 			expression: "!('system:nodes' in request.userInfo.groups)",
 			message:    "matchConditions cannot be evaluated offline",
