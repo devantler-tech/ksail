@@ -105,6 +105,13 @@ updates:
 
   - package-ecosystem: github-actions
     directory: /
+    # These updates change how KSail is built, not what users install, and semantic-release
+    # publishes a version for every `fix`. Without a prefix Dependabot copies the `fix` it
+    # finds in the history, so each update shipped the same program again as a new version.
+    # internal/depcontract holds the prefixes of this entry, /docs and /vsce.
+    commit-message:
+      prefix: ci
+      include: scope
     schedule:
       interval: daily
       time: "00:50"
@@ -141,6 +148,10 @@ updates:
 
   - package-ecosystem: npm
     directory: /docs
+    # The documentation site is not part of the program. See the github-actions entry.
+    commit-message:
+      prefix: docs
+      include: scope
     schedule:
       interval: daily
       time: "01:10"
@@ -162,6 +173,13 @@ updates:
 
   - package-ecosystem: npm
     directory: /vsce
+    # Runtime dependencies ship in the extension; development ones only build and check it.
+    # When a build tool update (esbuild) fixes the shipped bundle, retitle its PR to `fix`.
+    # See the github-actions entry.
+    commit-message:
+      prefix: fix
+      prefix-development: chore
+      include: scope
     schedule:
       interval: daily
       time: "01:20"
