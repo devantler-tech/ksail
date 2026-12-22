@@ -11,6 +11,7 @@ import * as vscode from "vscode";
 import type { API, CloudExplorerV1, ClusterExplorerV1_1 } from "vscode-kubernetes-tools-api";
 import {
   backupCluster,
+  chooseCluster,
   clusterInfo,
   createCluster,
   deleteCluster,
@@ -24,6 +25,7 @@ import {
   stopCluster,
   switchCluster,
   updateCluster,
+  type ClusterTarget,
 } from "../ksail/index.js";
 import type { KSailCloudCluster } from "../kubernetes/index.js";
 import {
@@ -107,6 +109,19 @@ export function registerCommands(deps: CommandDeps): void {
     const clusters = await listClusters();
     const selected = await promptClusterSelection(clusters, promptMessage);
     return selected?.name;
+  }
+
+  /** Choose one cluster, with its provider, for a command that stops, starts or deletes it. */
+  async function chooseClusterFor(
+    target: unknown | undefined,
+    promptMessage: string
+  ): Promise<ClusterTarget | undefined> {
+    return chooseCluster({
+      listed: resolveCloudTarget(cloudExplorerAPI, target),
+      contextCluster: resolveClusterExplorerTarget(clusterExplorerAPI, target),
+      list: () => listClusters(),
+      pick: (clusters) => promptClusterSelection(clusters, promptMessage),
+    });
   }
 
   /**
@@ -239,12 +254,13 @@ export function registerCommands(deps: CommandDeps): void {
       "ksail.cluster.delete",
       async (target?: unknown) => {
         try {
-          const clusterName = await resolveClusterNameOrPrompt(target, "Select cluster to delete");
-          if (!clusterName) {return;}
+          const cluster = await chooseClusterFor(target, "Select cluster to delete");
+          if (!cluster) {return;}
+          const clusterName = cluster.name;
 
           // Confirm deletion
           const confirm = await vscode.window.showWarningMessage(
-            `Are you sure you want to delete cluster "${clusterName}"?`,
+            `Are you sure you want to delete cluster "${clusterName}" on ${cluster.provider}?`,
             { modal: true },
             "Delete"
           );
@@ -260,8 +276,8 @@ export function registerCommands(deps: CommandDeps): void {
 
           await executeWithProgress("Deleting cluster...", async () => {
             await deleteCluster(
+              cluster,
               {
-                name: clusterName,
                 deleteStorage,
                 force: true,
               },
@@ -285,11 +301,12 @@ export function registerCommands(deps: CommandDeps): void {
       "ksail.cluster.start",
       async (target?: unknown) => {
         try {
-          const clusterName = await resolveClusterNameOrPrompt(target, "Select cluster to start");
-          if (!clusterName) {return;}
+          const cluster = await chooseClusterFor(target, "Select cluster to start");
+          if (!cluster) {return;}
+          const clusterName = cluster.name;
 
           await executeWithProgress("Starting cluster...", async () => {
-            await startCluster(clusterName, outputChannel);
+            await startCluster(cluster, outputChannel);
             vscode.window.showInformationMessage(
               `Cluster "${clusterName}" started successfully`
             );
@@ -308,11 +325,12 @@ export function registerCommands(deps: CommandDeps): void {
       "ksail.cluster.stop",
       async (target?: unknown) => {
         try {
-          const clusterName = await resolveClusterNameOrPrompt(target, "Select cluster to stop");
-          if (!clusterName) {return;}
+          const cluster = await chooseClusterFor(target, "Select cluster to stop");
+          if (!cluster) {return;}
+          const clusterName = cluster.name;
 
           await executeWithProgress("Stopping cluster...", async () => {
-            await stopCluster(clusterName, outputChannel);
+            await stopCluster(cluster, outputChannel);
             vscode.window.showInformationMessage(
               `Cluster "${clusterName}" stopped successfully`
             );
@@ -470,7 +488,7 @@ export function registerCommands(deps: CommandDeps): void {
           if (!saveUri) {return;}
 
           await executeWithProgress("Backing up cluster...", async () => {
-            await backupCluster(saveUri.fsPath, outputChannel);
+            await backupCluster(saveUri.fsPath, clusterName, outputChannel);
             vscode.window.showInformationMessage(
               `Cluster "${clusterName}" backed up to ${saveUri.fsPath}`
             );
@@ -507,7 +525,7 @@ export function registerCommands(deps: CommandDeps): void {
           if (!openUris || openUris.length === 0) {return;}
 
           await executeWithProgress("Restoring cluster...", async () => {
-            await restoreCluster(openUris[0].fsPath, outputChannel);
+            await restoreCluster(openUris[0].fsPath, clusterName, outputChannel);
             vscode.window.showInformationMessage(
               `Cluster "${clusterName}" restored successfully`
             );
