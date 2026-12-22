@@ -171,6 +171,7 @@ func TestAHangingServerCannotHoldUpACommand(t *testing.T) {
 
 		<-r.Context().Done()
 	}))
+
 	t.Cleanup(func() {
 		hanging.CloseClientConnections()
 		hanging.Close()
