@@ -7,7 +7,6 @@ import (
 
 	kyvernov1 "github.com/kyverno/kyverno/api/kyverno/v1"
 	kyvernov2 "github.com/kyverno/kyverno/api/kyverno/v2"
-	"github.com/kyverno/kyverno/pkg/autogen"
 	engineapi "github.com/kyverno/kyverno/pkg/engine/api"
 	"github.com/kyverno/kyverno/pkg/engine/mutate/patch"
 	"github.com/kyverno/kyverno/pkg/engine/policycontext"
@@ -58,7 +57,14 @@ func (e *Engine) mutateAdmission(
 		}
 	}
 
-	return resource, violations, nil
+	// Kyverno starts background mutations from its validating webhook, so they are
+	// matched against the object that all admission mutations produced.
+	external, err := e.externalMutationWarnings(ctx, resource, admissionInfo)
+	if err != nil {
+		return resource, nil, err
+	}
+
+	return resource, append(violations, external...), nil
 }
 
 func mutationWebhookGroups(
@@ -119,18 +125,8 @@ func (e *Engine) evaluateMutationWebhook(
 	)
 
 	for _, policy := range policies {
-		if policy.GetSpec().HasMutateExisting() {
-			violations = append(
-				violations, existingObjectWarnings(evaluated, policy, admissionInfo)...,
-			)
-		}
-
-		if !policy.GetSpec().HasMutateStandard() {
-			continue
-		}
-
-		policyContext, unsupported, err := e.admissionPolicyContext(
-			evaluated, policy, admissionInfo, mutationPhase, requestContext,
+		policyContext, unsupported, err := e.mutationPolicyContext(
+			ctx, evaluated, policy, admissionInfo, requestContext,
 		)
 		if err != nil {
 			return resource, nil, err
@@ -195,34 +191,6 @@ func applyAdmissionPatches(
 	}
 
 	return result, nil
-}
-
-// The engine skips mutate-existing rules at admission. Report applicable
-// triggers without evaluating their background work or applying patches.
-func existingObjectWarnings(
-	resource unstructured.Unstructured,
-	policy kyvernov1.PolicyInterface,
-	admissionInfo *kyvernov2.RequestInfo,
-) []Violation {
-	var requestInfo kyvernov2.RequestInfo
-	if admissionInfo != nil {
-		requestInfo = *admissionInfo
-	}
-
-	var warnings []Violation
-
-	for _, rule := range autogen.Default.ComputeRules(policy, resource.GetKind()) {
-		if rule.HasMutateExisting() && broadMatch(resource, policy, rule, requestInfo) {
-			warnings = append(warnings, Violation{
-				Policy:      policyName(policy),
-				Rule:        rule.Name,
-				Message:     "background mutation requires access to existing cluster resources",
-				Unsupported: true,
-			})
-		}
-	}
-
-	return warnings
 }
 
 func mutationErrors(

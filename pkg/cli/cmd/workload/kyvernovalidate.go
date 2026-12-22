@@ -124,15 +124,11 @@ func evaluateKyvernoDocuments(
 
 	namespaces := withSharedNamespaces(docs, shared.namespaces)
 
-	var engine *kyvernopolicy.Engine
-	if apiCallResponses == nil {
-		engine = kyvernopolicy.NewEngine(split.policies, namespaces)
-	} else {
-		engine = kyvernopolicy.NewEngine(
-			split.policies,
-			namespaces,
-			kyvernopolicy.WithAPICallResponses(apiCallResponses),
-		)
+	engine := newKyvernoEngine(split.policies, namespaces, apiCallResponses)
+
+	namespaces, err = engine.AdmitNamespaces(ctx, namespaces)
+	if err != nil {
+		return fmt.Errorf("apply Kyverno mutations to Namespaces in %s: %w", source, err)
 	}
 
 	celEngine, err := kyvernopolicy.NewCELEngine(split.celPolicies, namespaces)
@@ -152,6 +148,22 @@ func evaluateKyvernoDocuments(
 	}
 
 	return nil
+}
+
+// newKyvernoEngine returns an engine that answers API calls from apiCallResponses,
+// when the caller supplied any.
+func newKyvernoEngine(
+	policies []kyvernov1.PolicyInterface,
+	namespaces []map[string]any,
+	apiCallResponses kyvernopolicy.APICallResponses,
+) *kyvernopolicy.Engine {
+	if apiCallResponses == nil {
+		return kyvernopolicy.NewEngine(policies, namespaces)
+	}
+
+	return kyvernopolicy.NewEngine(
+		policies, namespaces, kyvernopolicy.WithAPICallResponses(apiCallResponses),
+	)
 }
 
 // evaluateKyvernoTargets evaluates every target document and returns the
@@ -210,7 +222,13 @@ func evaluateKyvernoDocument(
 		return nil, fmt.Errorf("evaluate Kyverno ValidatingPolicies in %s: %w", source, err)
 	}
 
-	return append(violations, celViolations...), nil
+	violations = append(violations, celViolations...)
+
+	if unsupported, ok := kyvernopolicy.UnsupportedMutatingPolicy(doc); ok {
+		violations = append(violations, unsupported)
+	}
+
+	return violations, nil
 }
 
 // decodeDocuments decodes every mapping document in data, dropping empty and

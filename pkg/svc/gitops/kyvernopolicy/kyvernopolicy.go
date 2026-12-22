@@ -8,7 +8,7 @@
 // Scope: admission mutate and validate rules of kyverno.io/v1 ClusterPolicy and Policy, and the
 // validations of CEL-based policies.kyverno.io ValidatingPolicy and
 // NamespacedValidatingPolicy (see CELEngine). Other policies.kyverno.io kinds
-// are not evaluated here.
+// are not evaluated here; the mutating ones are reported by name.
 package kyvernopolicy
 
 import (
@@ -135,10 +135,13 @@ func NamespaceDocumentName(doc map[string]any) (string, bool) {
 type Engine struct {
 	validating []kyvernov1.PolicyInterface
 	mutating   []kyvernov1.PolicyInterface
-	namespaces corev1listers.NamespaceLister
-	config     config.Configuration
-	jp         jmespath.Interface
-	engine     engineapi.Engine
+	// external holds the policies with mutations that need a cluster or registry.
+	external        []kyvernov1.PolicyInterface
+	apiCallFixtures bool
+	namespaces      corev1listers.NamespaceLister
+	config          config.Configuration
+	jp              jmespath.Interface
+	engine          engineapi.Engine
 }
 
 // EngineOption configures offline policy evaluation.
@@ -178,23 +181,7 @@ func NewEngine(
 	jmesPath := jmespath.New(cfg)
 	isCluster := false
 
-	validating := make([]kyvernov1.PolicyInterface, 0, len(policies))
-
-	var mutating []kyvernov1.PolicyInterface
-
-	for _, policy := range policies {
-		if !policy.AdmissionProcessingEnabled() {
-			continue
-		}
-
-		if policy.GetSpec().HasValidate() {
-			validating = append(validating, policy)
-		}
-
-		if !options.observedResources && policy.GetSpec().HasMutate() {
-			mutating = append(mutating, policy)
-		}
-	}
+	validating, mutating, external := admissionPolicies(policies, options.observedResources)
 
 	// The native policy cache returns ClusterPolicies before Policies in the
 	// request namespace. Keep the input order within each scope.
@@ -208,11 +195,13 @@ func NewEngine(
 	}
 
 	return &Engine{
-		validating: validating,
-		mutating:   mutating,
-		namespaces: namespaceLister(namespaces),
-		config:     cfg,
-		jp:         jmesPath,
+		validating:      validating,
+		mutating:        mutating,
+		external:        external,
+		apiCallFixtures: options.apiCallResponses != nil,
+		namespaces:      namespaceLister(namespaces),
+		config:          cfg,
+		jp:              jmesPath,
 		engine: engine.NewEngine(
 			cfg,
 			jmesPath,
@@ -224,6 +213,38 @@ func NewEngine(
 			&isCluster,
 		),
 	}
+}
+
+// admissionPolicies returns the policies that validate, that mutate the admitted
+// object, and whose mutations need a cluster or registry.
+func admissionPolicies(
+	policies []kyvernov1.PolicyInterface, observed bool,
+) ([]kyvernov1.PolicyInterface, []kyvernov1.PolicyInterface, []kyvernov1.PolicyInterface) {
+	var validating, mutating, external []kyvernov1.PolicyInterface
+
+	for _, policy := range policies {
+		if !policy.AdmissionProcessingEnabled() {
+			continue
+		}
+
+		if policy.GetSpec().HasValidate() {
+			validating = append(validating, policy)
+		}
+
+		if observed {
+			continue
+		}
+
+		if policy.GetSpec().HasMutateStandard() {
+			mutating = append(mutating, policy)
+		}
+
+		if hasExternalMutation(policy) {
+			external = append(external, policy)
+		}
+	}
+
+	return validating, mutating, external
 }
 
 // namespaceLister indexes the Namespace documents among docs.

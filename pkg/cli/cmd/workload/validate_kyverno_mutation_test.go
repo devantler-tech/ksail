@@ -156,3 +156,127 @@ spec:
 		t, out, `policy "add-team-to-other-object" rule "add-team-to-target" not evaluable offline`,
 	)
 }
+
+const namespaceLabelMutation = `apiVersion: kyverno.io/v1
+kind: ClusterPolicy
+metadata:
+  name: label-namespaces
+spec:
+  rules:
+    - name: add-env
+      match:
+        any:
+          - resources:
+              kinds: [Namespace]
+      mutate:
+        patchStrategicMerge:
+          metadata:
+            labels:
+              env: prod
+`
+
+const teamRequiredInProd = `apiVersion: kyverno.io/v1
+kind: ClusterPolicy
+metadata:
+  name: require-team-in-prod
+spec:
+  rules:
+    - name: check-team
+      match:
+        any:
+          - resources:
+              kinds: [ConfigMap]
+              namespaceSelector:
+                matchLabels:
+                  env: prod
+      validate:
+        failureAction: Enforce
+        message: ConfigMaps in prod must carry a team label
+        pattern:
+          metadata:
+            labels:
+              team: "?*"
+`
+
+const teamRequiredInProdCEL = `apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
+metadata:
+  name: require-team-in-prod-cel
+spec:
+  validationActions: [Deny]
+  matchConstraints:
+    namespaceSelector:
+      matchLabels:
+        env: prod
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: [v1]
+        operations: [CREATE]
+        resources: [configmaps]
+  validations:
+    - expression: "has(object.metadata.labels) && 'team' in object.metadata.labels"
+      message: ConfigMaps in prod must carry a team label
+`
+
+func TestValidateKyvernoSelectsOnMutatedNamespaceLabels(t *testing.T) {
+	t.Parallel()
+
+	namespace := "---\napiVersion: v1\nkind: Namespace\nmetadata:\n  name: default\n"
+
+	for name, required := range map[string]string{
+		"require-team-in-prod":     teamRequiredInProd,
+		"require-team-in-prod-cel": teamRequiredInProdCEL,
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			withoutMutation := writeKyvernoKustomization(t, required+namespace, false)
+			_, err := runValidate(t, withoutMutation, "--kyverno-policies")
+			require.NoError(t, err)
+
+			mutated := writeKyvernoKustomization(
+				t, required+"---\n"+namespaceLabelMutation+namespace, false,
+			)
+			_, err = runValidate(t, mutated, "--kyverno-policies")
+			require.ErrorContains(t, err, name)
+		})
+	}
+}
+
+func TestValidateKyvernoWarnsForMutationsItCannotEvaluate(t *testing.T) {
+	t.Parallel()
+
+	policies := `apiVersion: kyverno.io/v1
+kind: ClusterPolicy
+metadata:
+  name: owner-from-configmap
+spec:
+  rules:
+    - name: add-owner
+      match:
+        any:
+          - resources:
+              kinds: [ConfigMap]
+      context:
+        - name: src
+          configMap: {name: owners, namespace: default}
+      mutate:
+        patchStrategicMerge:
+          metadata:
+            labels:
+              owner: "{{ src.data.owner }}"
+---
+apiVersion: policies.kyverno.io/v1
+kind: MutatingPolicy
+metadata:
+  name: cel-mutation
+spec: {}
+`
+
+	out, err := runValidate(
+		t, writeKyvernoKustomization(t, policies, false), "--kyverno-policies",
+	)
+	require.NoError(t, err)
+	assert.Contains(t, out, `policy "owner-from-configmap" rule "add-owner" not evaluable offline`)
+	assert.Contains(t, out, `policy "cel-mutation" not evaluable offline`)
+}
