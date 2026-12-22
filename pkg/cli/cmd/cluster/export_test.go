@@ -1154,3 +1154,13 @@ func ExportConfirmNodeRemoval(
 ) (bool, error) {
 	return confirmNodeRemoval(cmd, "prod", diff, consent)
 }
+
+// ExportResolveNamedContext exposes resolveNamedContext for the given context names.
+func ExportResolveNamedContext(contextNames []string, clusterName string) (string, error) {
+	config := clientcmdapi.NewConfig()
+	for _, name := range contextNames {
+		config.Contexts[name] = clientcmdapi.NewContext()
+	}
+
+	return resolveNamedContext(config, clusterName)
+}
