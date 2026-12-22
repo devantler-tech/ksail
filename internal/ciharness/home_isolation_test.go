@@ -19,6 +19,18 @@ type homeGuardCase struct {
 	wantFailure                bool
 }
 
+const (
+	homeGuardFirstShard = "test\n-count=1\n-json\n" +
+		"github.com/devantler-tech/ksail/v7/internal/ciharness\n" +
+		"github.com/devantler-tech/ksail/v7/pkg/client/oci\n"
+	homeGuardSecondShard = "test\n-count=1\n-json\n" +
+		"github.com/devantler-tech/ksail/v7/internal/gonotices\n" +
+		"github.com/devantler-tech/ksail/v7/pkg/cli/cmd/cluster\n" +
+		"github.com/devantler-tech/ksail/v7/pkg/client/docker\n" +
+		"github.com/devantler-tech/ksail/v7/pkg/client/helm\n" +
+		"github.com/devantler-tech/ksail/v7/pkg/client/kubescape\n"
+)
+
 // TestHomeIsolationGuardWorkflow executes the actual workflow fence. A failed command must not
 // turn an unexamined home into a verified one, and retaining its status must
 // not short-circuit the existing canary diagnostics or cleanup.
@@ -123,6 +135,53 @@ func TestHomeIsolationGuardRepeatedFailures(t *testing.T) {
 	})
 }
 
+func TestHomeIsolationGuardPackageShards(t *testing.T) {
+	t.Parallel()
+
+	workflow := readCIWorkflow(t, ".github/workflows/ci.yaml")
+	job := workflow.Jobs["home-isolation"]
+	step := findHarnessStep(t, job.Steps, "🏠 Verify tests never touch the real home directory")
+	assert.Equal(t, map[string]any{
+		"fail-fast": false,
+		"matrix":    map[string]any{"shard": []any{0, 1}},
+	}, job.Strategy)
+	assert.Equal(t, "${{ matrix.shard }}", step.Env["HOME_ISOLATION_SHARD"])
+
+	for shard, want := range []string{homeGuardFirstShard, homeGuardSecondShard} {
+		command, fixture := homeIsolationGuardCommand(t, step.Run, "", "", 0)
+		command.Env = append(command.Env, "HOME_ISOLATION_SHARD="+strconv.Itoa(shard))
+
+		output, err := command.CombinedOutput()
+		require.NoError(t, err, "%s", output)
+
+		directory, err := os.OpenRoot(fixture)
+		require.NoError(t, err)
+
+		args, err := directory.ReadFile("arguments")
+		require.NoError(t, directory.Close())
+		require.NoError(t, err)
+		assert.Equal(t, want, string(args))
+	}
+}
+
+func TestHomeIsolationGuardRefusesFailedPackageDiscovery(t *testing.T) {
+	t.Parallel()
+
+	workflow := readCIWorkflow(t, ".github/workflows/ci.yaml")
+	step := findHarnessStep(t, workflow.Jobs["home-isolation"].Steps,
+		"🏠 Verify tests never touch the real home directory")
+	command, fixture := homeIsolationGuardCommand(t, step.Run, "", "discovery", 0)
+	output, err := command.CombinedOutput()
+	require.Error(t, err)
+	assert.Contains(t, string(output), "Go package discovery failed.")
+	assert.NotContains(t, string(output), "PRIVATE_FIXTURE_DETAIL")
+	assert.NoFileExists(t, filepath.Join(fixture, "arguments"))
+
+	entries, err := os.ReadDir(filepath.Join(fixture, "tmp"))
+	require.NoError(t, err)
+	assert.Empty(t, entries)
+}
+
 // exerciseHomeIsolationGuard checks execution, privacy, canaries and cleanup.
 func exerciseHomeIsolationGuard(t *testing.T, script string, test homeGuardCase) {
 	t.Helper()
@@ -166,7 +225,7 @@ func exerciseHomeIsolationGuard(t *testing.T, script string, test homeGuardCase)
 	// a cached test verdict cannot satisfy the isolation guard.
 	arguments, readErr := directory.ReadFile("arguments")
 	require.NoError(t, readErr)
-	assert.Equal(t, "test\n-count=1\n-json\n./...\n", string(arguments))
+	assert.Equal(t, homeGuardFirstShard, string(arguments))
 
 	hashCalls, readErr := directory.ReadFile("hash-calls")
 	require.NoError(t, readErr)
@@ -260,6 +319,7 @@ exec "$HOME_GUARD_MKTEMP" -d "$HOME_GUARD_FIXTURE/tmp/sandbox.XXXXXXXX"
 		"PATH="+filepath.Join(fixture, "bin")+string(os.PathListSeparator)+os.Getenv("PATH"),
 		"HOME="+filepath.Join(fixture, "real-home"),
 		"TMPDIR="+filepath.Join(fixture, "tmp"),
+		"HOME_ISOLATION_SHARD=0",
 		"HOME_GUARD_FIXTURE="+fixture,
 		"HOME_GUARD_MKTEMP="+mktemp,
 		"HOME_GUARD_HASH="+hashProgram,
@@ -284,6 +344,17 @@ case "$1" in
       GOPATH) printf '%s/gopath\n' "$HOME_GUARD_FIXTURE" ;;
       *) exit 75 ;;
     esac
+    ;;
+  list)
+    [[ "$#" == 2 && "$2" == ./... ]]
+    [[ "$HOME" == "$HOME_GUARD_FIXTURE"/tmp/* ]]
+    if [[ "$HOME_GUARD_FAILURE_CLASS" == discovery ]]; then
+      printf 'PRIVATE_FIXTURE_DETAIL\n' >&2
+      exit 75
+    fi
+    printf 'github.com/devantler-tech/ksail/v7/%s\n' \
+      pkg/client/kubescape internal/ciharness pkg/client/helm internal/gonotices \
+      pkg/client/docker pkg/cli/cmd/cluster pkg/client/oci
     ;;
   test)
     [[ "$HOME" == "$HOME_GUARD_FIXTURE"/tmp/* ]] || {

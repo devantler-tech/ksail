@@ -1550,14 +1550,16 @@ jobs:
 
   home-isolation:
     name: 🏠 Home Isolation Guard
-    runs-on: ubuntu-latest
-    # The step runs the whole go test suite: passing runs took 16-24 minutes
-    # on 2026-11-24, and two main pushes hit a 25-minute ceiling mid-suite.
+    runs-on: ubuntu-24.04-arm
     timeout-minutes: 40
     needs: [changes]
     if: github.event_name != 'merge_group' && needs.changes.outputs.code == 'true'
     permissions:
       contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1]
     steps:
       - name: 📄 Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -1575,6 +1577,8 @@ jobs:
 
       - name: 🏠 Verify tests never touch the real home directory
         shell: bash
+        env:
+          HOME_ISOLATION_SHARD: ${{ matrix.shard }}
         run: |
           set -euo pipefail
 
@@ -1610,11 +1614,38 @@ jobs:
           hist_before="$(sha256sum "$sandbox/.ksail/switch-history.json" | cut -d' ' -f1)"
           tree_before="$(find "$sandbox/.kube" "$sandbox/.ksail" | sort)"
 
+          # Keep the original ./... package set. The hosted profile in #8898
+          # put cluster, Kubescape and Talos on the same alternating shard.
+          if ! HOME="$sandbox" go list ./... >"$sandbox/packages" 2>"$sandbox/package-errors.log"; then
+            echo "::error::Home isolation was not verified: Go package discovery failed."
+            exit 1
+          fi
+          LC_ALL=C sort "$sandbox/packages" >"$sandbox/sorted-packages"
+          index=0
+          shard_packages=()
+          while IFS= read -r package; do
+            package_shard=$((index % 2))
+            case "$package" in
+              github.com/devantler-tech/ksail/v7/pkg/cli/cmd/cluster|github.com/devantler-tech/ksail/v7/pkg/client/helm)
+                package_shard=1 ;;
+            esac
+            if (( package_shard == HOME_ISOLATION_SHARD )); then
+              shard_packages+=("$package")
+            fi
+            index=$((index + 1))
+          done < "$sandbox/sorted-packages"
+          if [[ -z "${shard_packages[0]:-}" ]]; then
+            echo "::error::Home isolation was not verified: no packages were assigned to the shard."
+            exit 1
+          fi
+          printf 'Home isolation shard %s checks %s of %s packages\n' \
+            "$HOME_ISOLATION_SHARD" "${#shard_packages[@]}" "$index"
+
           # A failed command cannot prove isolation, and cached test verdicts
           # cannot prove that this run left the canaries untouched. Retain the
           # result so even a failing suite reaches every canary check below.
           test_status=0
-          HOME="$sandbox" go test -count=1 -json ./... >"$sandbox/test.log" 2>&1 || test_status=$?
+          HOME="$sandbox" go test -count=1 -json "${shard_packages[@]}" >"$sandbox/test.log" 2>&1 || test_status=$?
 
           # Capture the post-run state with errexit disabled: a test that
           # deletes the canary files/dirs is itself a violation, and the empty
