@@ -165,6 +165,8 @@ jobs:
               - '.github/workflows/**'
               - '.github/actions/**'
               - '.github/scripts/**'
+              # Token-broker trust policies: the harness pins each reviewed grant exactly.
+              - '.github/chainguard/**'
               - '.github/fixtures/workflow-run-cleanup/**'
               - '.github/fixtures/talos-schematic-trial.yaml'
               - 'internal/ciharness/**'
