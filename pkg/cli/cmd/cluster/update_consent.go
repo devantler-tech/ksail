@@ -4,7 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"strconv"
+	"slices"
 	"strings"
 
 	"github.com/devantler-tech/ksail/v7/pkg/apis/cluster/v1alpha1"
@@ -25,6 +25,9 @@ var (
 	// ErrNodeRemovalConsentRequired is returned when an update would remove nodes without --yes and
 	// without a terminal to ask on (#8970).
 	ErrNodeRemovalConsentRequired = errors.New("removing nodes requires --yes")
+
+	// ErrUpdateDeclined is returned under --output json when the user declines an update.
+	ErrUpdateDeclined = errors.New("update cancelled")
 )
 
 // describedCluster is the part of ksail.yaml that tells which cluster the file describes.
@@ -34,34 +37,108 @@ type describedCluster struct {
 	} `json:"metadata"`
 	Spec struct {
 		Cluster struct {
-			Distribution string `json:"distribution"`
-			Provider     string `json:"provider"`
+			Distribution v1alpha1.Distribution `json:"distribution"`
+			Provider     v1alpha1.Provider     `json:"provider"`
+			Connection   struct {
+				Context string `json:"context"`
+			} `json:"connection"`
 		} `json:"cluster"`
 	} `json:"spec"`
 }
 
-// differencesFromFile tells how the target of an update differs from the cluster that the config file
-// describes. An update applies the whole file, so a file for a small local cluster would otherwise
-// change any cluster that --name or --provider points at.
-func differencesFromFile(
-	configFile, clusterName string,
-	target v1alpha1.ClusterSpec,
-) ([]string, error) {
-	if configFile == "" {
-		return nil, nil
-	}
+func readDescribedCluster(configFile string) (describedCluster, error) {
+	var described describedCluster
 
 	//nolint:gosec // The same file that the config manager has already loaded.
 	content, err := os.ReadFile(configFile)
 	if err != nil {
-		return nil, fmt.Errorf("read config file: %w", err)
+		return described, fmt.Errorf("read config file: %w", err)
 	}
-
-	var described describedCluster
 
 	err = yaml.Unmarshal(content, &described)
 	if err != nil {
-		return nil, fmt.Errorf("parse config file: %w", err)
+		return described, fmt.Errorf("parse config file: %w", err)
+	}
+
+	cluster := &described.Spec.Cluster
+	if cluster.Distribution == "" {
+		cluster.Distribution = v1alpha1.DistributionVanilla
+	}
+
+	// KSail leaves the default provider out of the files that it writes.
+	if cluster.Provider == "" && !isCloudDistribution(cluster.Distribution) {
+		cluster.Provider = v1alpha1.ProviderDocker
+	}
+
+	return described, nil
+}
+
+func isCloudDistribution(distribution v1alpha1.Distribution) bool {
+	return slices.ContainsFunc([]v1alpha1.Distribution{
+		v1alpha1.DistributionEKS, v1alpha1.DistributionGKE, v1alpha1.DistributionAKS,
+	}, func(cloud v1alpha1.Distribution) bool {
+		return strings.EqualFold(string(distribution), string(cloud))
+	})
+}
+
+// context is the kubeconfig context of the described cluster, or empty when it is not known.
+func (d describedCluster) context() string {
+	cluster := d.Spec.Cluster
+	if cluster.Connection.Context != "" || d.Metadata.Name == "" ||
+		isCloudDistribution(cluster.Distribution) {
+		return cluster.Connection.Context
+	}
+
+	return resolveCreatedContextName(cluster.Distribution, cluster.Provider, d.Metadata.Name)
+}
+
+// nameOrContext returns what to compare for --name: the field, its value in the file, and the value
+// that the option stands for. A file without a name can still tell the cluster by its context.
+func (d describedCluster) nameOrContext(name string) (string, string, string) {
+	inFile := d.Spec.Cluster
+
+	switch {
+	case name == "" || isCloudDistribution(inFile.Distribution):
+		// The name of a cloud cluster comes from its own config, and KSail already refuses another
+		// one for EKS.
+		return "", "", ""
+	case d.Metadata.Name != "":
+		return "name", d.Metadata.Name, name
+	case followsContextConvention(
+		v1alpha1.ClusterSpec{Distribution: inFile.Distribution, Provider: inFile.Provider},
+		inFile.Connection.Context,
+	):
+		return "context", inFile.Connection.Context,
+			resolveCreatedContextName(inFile.Distribution, inFile.Provider, name)
+	default:
+		return "", "", ""
+	}
+}
+
+// differencesFromFile tells how the options of an update point at another cluster than the config file
+// describes. An update applies the whole file, so a file for a small local cluster would otherwise
+// change any cluster that --name or --provider points at. Environment variables are part of the
+// configuration, so only options count.
+func differencesFromFile(cmd *cobra.Command, configFile string) ([]string, error) {
+	option := func(name string) string {
+		flag := cmd.Flags().Lookup(name)
+		if flag == nil || !flag.Changed {
+			return ""
+		}
+
+		return flag.Value.String()
+	}
+
+	name, contextName := option("name"), option("context")
+	provider, distribution := option("provider"), option("distribution")
+
+	if configFile == "" || name+contextName+provider+distribution == "" {
+		return nil, nil
+	}
+
+	described, err := readDescribedCluster(configFile)
+	if err != nil {
+		return nil, err
 	}
 
 	var differences []string
@@ -74,31 +151,14 @@ func differencesFromFile(
 		}
 	}
 
-	distribution := described.Spec.Cluster.Distribution
+	inFile := described.Spec.Cluster
 
-	provider := described.Spec.Cluster.Provider
-	if provider == "" && !isCloudDistribution(distribution) {
-		// KSail leaves the default provider out of the files that it writes.
-		provider = string(v1alpha1.ProviderDocker)
-	}
-
-	compare("name", described.Metadata.Name, clusterName)
-	compare("distribution", distribution, string(target.Distribution))
-	compare("provider", provider, string(target.Provider))
+	compare(described.nameOrContext(name))
+	compare("context", described.context(), contextName)
+	compare("provider", string(inFile.Provider), provider)
+	compare("distribution", string(inFile.Distribution), distribution)
 
 	return differences, nil
-}
-
-func isCloudDistribution(distribution string) bool {
-	for _, cloud := range []v1alpha1.Distribution{
-		v1alpha1.DistributionEKS, v1alpha1.DistributionGKE, v1alpha1.DistributionAKS,
-	} {
-		if strings.EqualFold(distribution, string(cloud)) {
-			return true
-		}
-	}
-
-	return false
 }
 
 // confirmOtherCluster asks before an update of another cluster than the config file describes. It
@@ -106,10 +166,9 @@ func isCloudDistribution(distribution string) bool {
 func confirmOtherCluster(
 	cmd *cobra.Command,
 	configFile, clusterName string,
-	target v1alpha1.ClusterSpec,
 	consent bool,
 ) (bool, error) {
-	differences, err := differencesFromFile(configFile, clusterName, target)
+	differences, err := differencesFromFile(cmd, configFile)
 	if err != nil || len(differences) == 0 {
 		return err == nil, err
 	}
@@ -133,9 +192,17 @@ func confirmNodeRemoval(
 	diff *clusterupdate.UpdateResult,
 	consent bool,
 ) (bool, error) {
-	removals := nodeRemovals(diff)
+	removals := diff.NodeRemovals()
 	if len(removals) == 0 {
 		return true, nil
+	}
+
+	counts := make([]string, 0, len(removals))
+	for _, change := range removals {
+		counts = append(
+			counts,
+			fmt.Sprintf("%s: %s → %s", change.Field, change.OldValue, change.NewValue),
+		)
 	}
 
 	return requireConsent(
@@ -143,47 +210,9 @@ func confirmNodeRemoval(
 		fmt.Sprintf(
 			"the update would remove nodes from cluster %q (%s), with the data that is stored only there",
 			clusterName,
-			strings.Join(removals, "; "),
+			strings.Join(counts, "; "),
 		),
 	)
-}
-
-const (
-	controlPlaneNodes = "control planes"
-	workerNodes       = "workers"
-)
-
-// nodeRemovals lists the node counts that the update lowers. The names are those of the diff engine and
-// of the Talos and K3d provisioners.
-func nodeRemovals(diff *clusterupdate.UpdateResult) []string {
-	kinds := map[string]string{
-		"cluster.controlPlanes": controlPlaneNodes,
-		"controlPlanes":         controlPlaneNodes,
-		"cluster.workers":       workerNodes,
-		workerNodes:             workerNodes,
-		"k3d.agents":            workerNodes,
-	}
-	seen := map[string]bool{}
-
-	var removals []string
-
-	for _, change := range diff.InPlaceChanges {
-		kind, counted := kinds[change.Field]
-		if !counted || seen[kind] {
-			continue
-		}
-
-		before, beforeErr := strconv.Atoi(change.OldValue)
-		after, afterErr := strconv.Atoi(change.NewValue)
-
-		if beforeErr == nil && afterErr == nil && after < before {
-			seen[kind] = true
-
-			removals = append(removals, fmt.Sprintf("%s: %d → %d", kind, before, after))
-		}
-	}
-
-	return removals
 }
 
 // requireConsent lets a consented change through, asks on a terminal, and refuses without one.
@@ -218,14 +247,20 @@ func (o *updateOrchestrator) confirmTarget() (bool, error) {
 		o.cmd,
 		o.cfgManager.Viper.ConfigFileUsed(),
 		o.clusterName,
-		o.ctx.ClusterCfg.Spec.Cluster,
 		o.consent,
 	)
-	if err == nil && !proceed {
-		notify.Infof(o.cmd.OutOrStdout(), "Update cancelled")
+	if err != nil || proceed {
+		return proceed, err
 	}
 
-	return proceed, err
+	// An empty change summary would read as "nothing to change".
+	if getOutputFormat(o.cmd) == outputFormatJSON {
+		return false, ErrUpdateDeclined
+	}
+
+	notify.Infof(o.cmd.OutOrStdout(), "Update cancelled")
+
+	return false, nil
 }
 
 // confirmChanges asks before changes that remove, reboot or replace nodes. It returns whether rolling

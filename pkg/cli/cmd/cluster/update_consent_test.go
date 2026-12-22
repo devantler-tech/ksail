@@ -7,7 +7,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/devantler-tech/ksail/v7/pkg/apis/cluster/v1alpha1"
 	"github.com/devantler-tech/ksail/v7/pkg/cli/cmd/cluster"
 	"github.com/devantler-tech/ksail/v7/pkg/cli/ui/confirm"
 	"github.com/devantler-tech/ksail/v7/pkg/svc/provisioner/cluster/clusterupdate"
@@ -16,14 +15,15 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-const localTalosFile = `apiVersion: ksail.io/v1alpha1
-kind: Cluster
-metadata:
-  name: local
-spec:
-  cluster:
-    distribution: Talos
-`
+const (
+	configHead       = "apiVersion: ksail.io/v1alpha1\nkind: Cluster\n"
+	localTalosFile   = configHead + "metadata:\n  name: local\nspec:\n  cluster:\n    distribution: Talos\n"
+	hetznerTalosFile = localTalosFile + "    provider: hetzner\n"
+	namelessFile     = configHead + "spec:\n  cluster:\n    distribution: Talos\n"
+	contextOnlyFile  = namelessFile + "    connection:\n      context: admin@local\n"
+	customContext    = localTalosFile + "    connection:\n      context: my-lab\n"
+	eksFile          = configHead + "metadata:\n  name: my-project\nspec:\n  cluster:\n    distribution: EKS\n"
+)
 
 func quietCommand(t *testing.T) (*cobra.Command, *bytes.Buffer) {
 	t.Helper()
@@ -38,54 +38,35 @@ func quietCommand(t *testing.T) (*cobra.Command, *bytes.Buffer) {
 	return cmd, &out
 }
 
-func configFile(t *testing.T, content string) string {
-	t.Helper()
-
-	path := filepath.Join(t.TempDir(), "ksail.yaml")
-	require.NoError(t, os.WriteFile(path, []byte(content), 0o600))
-
-	return path
-}
-
 //nolint:paralleltest // overrides the process-global TTY checker.
 func TestUpdateOfAnotherClusterNeedsConsent(t *testing.T) {
 	t.Cleanup(confirm.SetTTYCheckerForTests(func() bool { return false }))
 
-	talos := v1alpha1.ClusterSpec{
-		Distribution: v1alpha1.DistributionTalos, Provider: v1alpha1.ProviderDocker,
-	}
-	hetzner := talos
-	hetzner.Provider = v1alpha1.ProviderHetzner
-	kind := talos
-	kind.Distribution = v1alpha1.DistributionVanilla
-
-	withoutName := strings.Replace(localTalosFile, "  name: local\n", "  labels: {}\n", 1)
-	onHetzner := localTalosFile + "    provider: hetzner\n"
-
-	for name, test := range map[string]struct {
-		file, target string
-		spec         v1alpha1.ClusterSpec
-		refusal      string
-	}{
-		"the described cluster":          {localTalosFile, "local", talos, ""},
-		"another case in the file":       {onHetzner, "local", hetzner, ""},
-		"a file without a name":          {withoutName, "prod", talos, ""},
-		"another name":                   {localTalosFile, "prod", talos, "name is prod, not local"},
-		"another provider than default":  {localTalosFile, "local", hetzner, "provider is Hetzner, not Docker"},
-		"another provider than the file": {onHetzner, "local", talos, "provider is Docker, not hetzner"},
-		"another distribution":           {localTalosFile, "local", kind, "distribution is Vanilla, not Talos"},
+	for name, test := range map[string]struct{ file, args, refusal string }{
+		"no options":                    {localTalosFile, "", ""},
+		"other options":                 {localTalosFile, "--workers 3 --yes", ""},
+		"the described cluster":         {hetznerTalosFile, "--name local --provider Hetzner --distribution talos", ""},
+		"the default provider":          {localTalosFile, "--provider Docker", ""},
+		"the described context":         {localTalosFile, "--context admin@local", ""},
+		"a file without a name":         {namelessFile, "--name prod", ""},
+		"a file with only its context":  {contextOnlyFile, "--name local", ""},
+		"EKS, named in its own config":  {eksFile, "--name eks-prod", ""},
+		"another name":                  {localTalosFile, "--name prod", "name is prod, not local"},
+		"another provider than default": {localTalosFile, "--provider Hetzner", "provider is Hetzner, not Docker"},
+		"another provider":              {hetznerTalosFile, "--provider Docker", "provider is Docker, not hetzner"},
+		"another distribution":          {localTalosFile, "--distribution K3s", "distribution is K3s, not Talos"},
+		"another context":               {localTalosFile, "--context admin@prod", "context is admin@prod, not admin@local"},
+		"another context than a custom": {customContext, "--context admin@local", "context is admin@local, not my-lab"},
+		"another name than the context": {contextOnlyFile, "--name prod", "context is admin@prod, not admin@local"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			cmd, _ := quietCommand(t)
-			path := configFile(t, test.file)
+			path := filepath.Join(t.TempDir(), "ksail.yaml")
+			require.NoError(t, os.WriteFile(path, []byte(test.file), 0o600))
 
-			proceed, err := cluster.ExportConfirmOtherCluster(
-				cmd,
-				path,
-				test.target,
-				test.spec,
-				false,
-			)
+			cmd := cluster.NewUpdateCmd()
+			require.NoError(t, cmd.ParseFlags(strings.Fields(test.args)))
+
+			proceed, err := cluster.ExportConfirmOtherCluster(cmd, path, false)
 			assert.Equal(t, test.refusal == "", proceed)
 
 			if test.refusal == "" {
@@ -97,13 +78,7 @@ func TestUpdateOfAnotherClusterNeedsConsent(t *testing.T) {
 			require.ErrorIs(t, err, cluster.ErrOtherClusterConsentRequired)
 			require.ErrorContains(t, err, test.refusal)
 
-			proceed, err = cluster.ExportConfirmOtherCluster(
-				cmd,
-				path,
-				test.target,
-				test.spec,
-				true,
-			)
+			proceed, err = cluster.ExportConfirmOtherCluster(cmd, path, true)
 			require.NoError(t, err)
 			assert.True(t, proceed, "--yes allows it")
 		})
@@ -113,14 +88,10 @@ func TestUpdateOfAnotherClusterNeedsConsent(t *testing.T) {
 func TestUpdateWithoutAConfigFileNeedsNoConsent(t *testing.T) {
 	t.Parallel()
 
-	cmd, _ := quietCommand(t)
-	proceed, err := cluster.ExportConfirmOtherCluster(
-		cmd,
-		"",
-		"prod",
-		v1alpha1.ClusterSpec{},
-		false,
-	)
+	cmd := cluster.NewUpdateCmd()
+	require.NoError(t, cmd.ParseFlags([]string{"--name", "prod"}))
+
+	proceed, err := cluster.ExportConfirmOtherCluster(cmd, "", false)
 	require.NoError(t, err)
 	assert.True(t, proceed)
 }
@@ -142,83 +113,126 @@ func TestRemovingNodesNeedsConsent(t *testing.T) {
 		"cluster.workers", "workers", "k3d.agents", "cluster.controlPlanes", "controlPlanes",
 	} {
 		cmd, _ := quietCommand(t)
+		fewer, more := countChange(field, "10", "9"), countChange(field, "9", "10")
 
-		_, err := cluster.ExportConfirmNodeRemoval(cmd, countChange(field, "10", "9"), false)
+		assert.True(t, fewer.NeedsUserConfirmation(), "the JSON plan says so")
+		assert.False(t, more.NeedsUserConfirmation())
+
+		_, err := cluster.ExportConfirmNodeRemoval(cmd, fewer, false)
 		require.ErrorIs(t, err, cluster.ErrNodeRemovalConsentRequired, field)
-		require.ErrorContains(t, err, "10 → 9")
+		require.ErrorContains(t, err, field+": 10 → 9")
 
-		for _, allowed := range []struct {
-			before, after string
-			consent       bool
-		}{{"10", "9", true}, {"9", "10", false}} {
-			proceed, err := cluster.ExportConfirmNodeRemoval(
-				cmd, countChange(field, allowed.before, allowed.after), allowed.consent,
-			)
-			require.NoError(t, err)
-			assert.True(t, proceed)
-		}
+		proceed, err := cluster.ExportConfirmNodeRemoval(cmd, fewer, true)
+		require.NoError(t, err)
+		assert.True(t, proceed)
+
+		proceed, err = cluster.ExportConfirmNodeRemoval(cmd, more, false)
+		require.NoError(t, err)
+		assert.True(t, proceed)
 	}
 }
 
-//nolint:paralleltest // overrides the process-global TTY checker and stdin.
-func TestRemovingNodesAsksOnATerminal(t *testing.T) {
-	t.Cleanup(confirm.SetTTYCheckerForTests(func() bool { return true }))
+func TestEveryKindOfRemovedNodeIsReportedOnce(t *testing.T) {
+	t.Parallel()
 
-	for answer, want := range map[string]bool{"no\n": false, "yes\n": true} {
-		restore := confirm.SetStdinReaderForTests(strings.NewReader(answer))
-		cmd, out := quietCommand(t)
+	diff := countChange("cluster.workers", "3", "1")
+	diff.InPlaceChanges = append(
+		diff.InPlaceChanges,
+		countChange("workers", "3", "1").InPlaceChanges...)
+	diff.InPlaceChanges = append(
+		diff.InPlaceChanges,
+		countChange("controlPlanes", "3", "1").InPlaceChanges...)
 
-		proceed, err := cluster.ExportConfirmNodeRemoval(
-			cmd,
-			countChange("workers", "3", "1"),
-			false,
-		)
-
-		restore()
-		require.NoError(t, err)
-		assert.Equal(t, want, proceed)
-		assert.Contains(t, out.String(), "workers: 3 → 1")
-	}
+	removals := diff.NodeRemovals()
+	require.Len(t, removals, 2)
+	assert.Equal(t, "cluster.workers", removals[0].Field)
+	assert.Equal(t, "controlPlanes", removals[1].Field)
 }
 
 // The whole command stops before it changes anything.
 //
 //nolint:paralleltest // uses t.Chdir and replaces the process's stdout/stderr.
-func TestUpdateCommandStopsWithoutConsent(t *testing.T) {
-	t.Cleanup(confirm.SetTTYCheckerForTests(func() bool { return false }))
+func TestUpdateCommandAsksFirst(t *testing.T) {
+	const (
+		other     = "--provider Hetzner"
+		declined  = "no\n"
+		confirmed = "yes\n"
+	)
 
-	t.Run("another cluster than the file", func(t *testing.T) {
-		provisioner := inPlaceUpgraderFake()
+	reboot := func() *clusterupdate.UpdateResult {
+		diff := clusterupdate.NewEmptyUpdateResult()
+		diff.RebootRequired = countChange("talos.kubelet", "a", "b").InPlaceChanges
 
-		_, _, err := executeUpdateCommand(t, provisioner, "--provider", "Hetzner")
-		require.ErrorIs(t, err, cluster.ErrOtherClusterConsentRequired)
-		assert.Empty(t, provisioner.upgrades, "refused before the version upgrade")
-		assert.Zero(t, provisioner.updates)
-	})
+		return diff
+	}
+	fewer := func() *clusterupdate.UpdateResult { return countChange("workers", "3", "1") }
+	more := func() *clusterupdate.UpdateResult { return countChange("workers", "1", "3") }
 
-	t.Run("a dry run of another cluster", func(t *testing.T) {
-		_, _, err := executeUpdateCommand(
-			t, inPlaceUpgraderFake(), "--provider", "Hetzner", "--dry-run",
-		)
-		require.NotErrorIs(t, err, cluster.ErrOtherClusterConsentRequired)
-	})
+	for name, test := range map[string]struct {
+		diff         func() *clusterupdate.UpdateResult
+		args, answer string // Without an answer, there is no terminal.
+		updates      int
+		refusal      error
+	}{
+		"more nodes":                      {more, "", "", 1, nil},
+		"fewer nodes":                     {fewer, "", "", 0, cluster.ErrNodeRemovalConsentRequired},
+		"fewer nodes, consented":          {fewer, "--yes", "", 1, nil},
+		"fewer nodes, declined":           {fewer, "", declined, 0, nil},
+		"fewer nodes, confirmed":          {fewer, "", confirmed, 1, nil},
+		"reboot, declined":                {reboot, "", declined, 0, nil},
+		"another cluster":                 {more, other, "", 0, cluster.ErrOtherClusterConsentRequired},
+		"another cluster, declined":       {more, other, declined, 0, nil},
+		"another cluster, declined, JSON": {more, other + " --output json", declined, 0, cluster.ErrUpdateDeclined},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Cleanup(confirm.SetTTYCheckerForTests(func() bool { return test.answer != "" }))
+			t.Cleanup(confirm.SetStdinReaderForTests(strings.NewReader(test.answer)))
 
-	for _, test := range []struct {
-		args    []string
-		updates int
-	}{{nil, 0}, {[]string{"--yes"}, 1}} {
-		t.Run(strings.Join(append([]string{"fewer nodes"}, test.args...), " "), func(t *testing.T) {
 			provisioner := pinnedUpgraderFake()
-			provisioner.diff = countChange("workers", "3", "1")
+			provisioner.diff = test.diff()
 
-			_, _, err := executeUpdateCommand(t, provisioner, test.args...)
+			_, _, err := executeUpdateCommand(t, provisioner, strings.Fields(test.args)...)
+			require.ErrorIs(t, err, test.refusal)
 			assert.Equal(t, test.updates, provisioner.updates)
 
-			if test.updates == 0 {
-				require.ErrorIs(t, err, cluster.ErrNodeRemovalConsentRequired)
-			} else {
-				require.NoError(t, err)
+			if strings.HasPrefix(test.args, other) {
+				assert.Empty(t, provisioner.upgrades, "stopped before the version upgrade")
 			}
 		})
 	}
+}
+
+//nolint:paralleltest // uses t.Chdir and replaces the process's stdout/stderr.
+func TestUpdateCommandRunsOnAnotherClusterWithConsent(t *testing.T) {
+	t.Cleanup(confirm.SetTTYCheckerForTests(func() bool { return false }))
+
+	named := func(dir string) {
+		writeFile(t, dir, "ksail.yaml", configHead+"metadata:\n  name: local\nspec:\n  cluster:\n"+
+			"    distribution: Vanilla\n    distributionConfig: kind.yaml\n    metricsServer: Disabled\n"+
+			"    localRegistry:\n      enabled: false\n    connection:\n      kubeconfig: ./kubeconfig\n")
+	}
+
+	for args, updates := range map[string]int{
+		"--name test": 0, "--name test --yes": 1,
+	} {
+		provisioner := inPlaceUpgraderFake()
+
+		_, _, err := executeUpdateCommandIn(t, provisioner, named, strings.Fields(args)...)
+		assert.Equal(t, updates, provisioner.updates, args)
+		assert.Equal(t, updates == 1, err == nil, args)
+	}
+
+	t.Run("a dry run compares with any cluster", func(t *testing.T) {
+		_, _, err := executeUpdateCommandIn(
+			t, inPlaceUpgraderFake(), named, "--name", "test", "--dry-run",
+		)
+		require.NoError(t, err)
+	})
+
+	t.Run("an environment variable is configuration", func(t *testing.T) {
+		t.Setenv("KSAIL_METADATA_NAME", "test")
+
+		_, _, err := executeUpdateCommandIn(t, inPlaceUpgraderFake(), named)
+		require.NoError(t, err)
+	})
 }

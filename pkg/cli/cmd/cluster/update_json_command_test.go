@@ -136,9 +136,22 @@ func executeUpdateCommand(
 ) (string, string, error) {
 	t.Helper()
 
+	return executeUpdateCommandIn(t, provisioner, func(string) {}, args...)
+}
+
+// executeUpdateCommandIn lets a test change the config files before the command runs.
+func executeUpdateCommandIn(
+	t *testing.T,
+	provisioner *updatableUpgraderFake,
+	configure func(dir string),
+	args ...string,
+) (string, string, error) {
+	t.Helper()
+
 	workingDir := t.TempDir()
 	t.Chdir(workingDir)
 	writeTestConfigFiles(t, workingDir)
+	configure(workingDir)
 
 	useFakeIdentityMarker(t)
 	t.Cleanup(cluster.SetProvisionerFactoryForTests(updatableUpgraderFactory{provisioner}))

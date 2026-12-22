@@ -1140,11 +1140,10 @@ func ExportSetEKSCreationIDGenerator(generate func() string) func() {
 // ExportConfirmOtherCluster exports confirmOtherCluster for testing.
 func ExportConfirmOtherCluster(
 	cmd *cobra.Command,
-	configFile, clusterName string,
-	target v1alpha1.ClusterSpec,
+	configFile string,
 	consent bool,
 ) (bool, error) {
-	return confirmOtherCluster(cmd, configFile, clusterName, target, consent)
+	return confirmOtherCluster(cmd, configFile, "prod", consent)
 }
 
 // ExportConfirmNodeRemoval exports confirmNodeRemoval for testing.
