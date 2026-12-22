@@ -3,8 +3,6 @@
 package telemetry
 
 import (
-	"bytes"
-	"encoding/json"
 	"fmt"
 	"runtime"
 	"time"
@@ -77,16 +75,11 @@ func newStatusCmd() *cobra.Command {
 		Args:         cobra.NoArgs,
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			example, err := exampleEvent()
-			if err != nil {
-				return err
-			}
-
-			_, err = fmt.Fprintf(
+			_, err := fmt.Fprintf(
 				cmd.OutOrStdout(),
-				"%s\n\nAn example of everything KSail sends when telemetry is on, once per command:\n\n%s\n",
+				"%s\n\nAn example of everything KSail sends when telemetry is on, once per command:\n\n%s",
 				describe(newClient()),
-				example,
+				exampleEvent(),
 			)
 			if err != nil {
 				return fmt.Errorf("print the telemetry status: %w", err)
@@ -111,7 +104,7 @@ func describe(client *telemetry.Client) string {
 	}
 }
 
-func exampleEvent() (string, error) {
+func exampleEvent() telemetry.Event {
 	event, _ := telemetry.NewEvent(telemetry.Facts{
 		Version:      "7.0.0",
 		OS:           runtime.GOOS,
@@ -127,17 +120,5 @@ func exampleEvent() (string, error) {
 		Duration:     exampleDuration,
 	})
 
-	body, err := event.JSON()
-	if err != nil {
-		return "", fmt.Errorf("build the example: %w", err)
-	}
-
-	var indented bytes.Buffer
-
-	err = json.Indent(&indented, body, "", "  ")
-	if err != nil {
-		return "", fmt.Errorf("format the example: %w", err)
-	}
-
-	return indented.String(), nil
+	return event
 }

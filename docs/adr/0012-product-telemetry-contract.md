@@ -18,8 +18,8 @@ never collected, how to turn it off, where events go, and how it is rolled out.
 
 ### One event for each finished operation
 
-KSail reports an operation once, when it finishes. The event is an OpenTelemetry log record named
-`ksail.operation.completed` with exactly these attributes. Every value except
+KSail reports an operation once, when it finishes. The event is an OpenTelemetry counter named
+`ksail.operations` that goes up by one, with exactly these attributes and no resource attributes. Every value except
 `version` comes from a fixed list in the code, and `version` is the one stamped into the release. There
 is no free-form field.
 
@@ -44,7 +44,8 @@ Showing help, shell completion and `ksail telemetry` itself are not operations.
 
 A value outside its list becomes `other` before the event is built. An error is classified from its
 type, never from its text. One Go type builds events and is the only thing that can be sent, so an
-interface cannot add an attribute of its own.
+interface cannot add an attribute of its own. The OpenTelemetry exporter sends it, with every option set in
+code, so the user's own `OTEL_*` settings can neither redirect the event nor add to it.
 
 Adding a value to a list keeps the schema version. Adding, removing or redefining an attribute raises
 it, changes this ADR and needs the same privacy review.
@@ -87,16 +88,22 @@ Sending starts after the operation's own output and exit status are decided. A c
 them once a minute. Nothing is retried or written to disk; an event that cannot be sent is dropped
 without a message.
 
-### The server keeps counts, not events
+### Standard parts receive the counts
 
-The platform receives events over HTTPS, checks them against the same fixed lists and the release
-version format, and rejects anything else. It adds each accepted event to a daily count per combination of
-attributes, and discards the event. Counts are kept for 13 months so a month can be compared with the same month a year earlier,
-then deleted automatically.
+An OpenTelemetry Collector on the platform receives the counter over OTLP and HTTPS. It drops every other
+metric, value and attribute, adds the counts up, and discards the events. Coroot scrapes the totals like any
+other application metric and shows them on a dashboard. No custom server is built.
 
-Devantler Tech operates the server and is responsible for the data. No analytics provider receives it.
-The platform's website statistics are not reused, because they derive a visitor from the IP address
-and browser.
+The collector stamps each count with its own arrival time. A user's clock can be wrong, and without this the
+collector drops counts that seem to arrive out of order.
+
+Totals are kept as long as Coroot keeps metrics, which is 7 days today, and never longer than 13 months. A
+longer comparison needs a longer retention there or a stored summary; decide that once there are counts to
+compare.
+
+Devantler Tech operates the collector and Coroot and is responsible for the data. No analytics provider
+receives it. The platform's website statistics are not reused, because they derive a visitor from the IP
+address and browser.
 
 Raw counts are private. Public issues and reports use totals of at least 20 operations, so that a rare
 combination does not point at one installation.
@@ -124,7 +131,7 @@ accepting events at once, which released clients treat like any other failed del
 | Private data leaks through an attribute       | Fixed lists on the client and again on the server; tests feed secrets, paths and URLs into every input and expect `other` |
 | A rare combination identifies an installation | No identifiers, daily counts only, a minimum of 20 in anything public                                                     |
 | Someone floods the server with false events   | Rate limit per address, small request limit; counts are evidence to check, not proof                                      |
-| The server is compromised                     | It holds counts only, and clients never act on its response                                                               |
+| The collector is compromised                  | It holds counts only, and clients never act on its response                                                               |
 | Telemetry slows or breaks a command           | The 250 ms limit, tested against a server that hangs, refuses and returns errors                                          |
 
 ## Why KSail asks instead of being on by default
@@ -174,5 +181,9 @@ Many command-line tools are on by default. That shows what is common, not what i
 - **Release download counts** exist today. They mix people with automation and say nothing about
   features.
 - **Crash reports only** miss successful use, slow operations and features people give up on.
+- **A log record for each event**, counted by the collector, was the first design. Counting is what is
+  needed, and the count connector for logs is still alpha.
+- **A custom server** would enforce the contract in its own code. The collector's filter and transform
+  processors do the same with configuration.
 - **Keeping raw events** allows new questions later, at the price of data to protect, delete and
   explain.

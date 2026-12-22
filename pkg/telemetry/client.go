@@ -1,7 +1,6 @@
 package telemetry
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -10,6 +9,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"go.opentelemetry.io/otel/exporters/otlp/otlpmetric/otlpmetrichttp"
 )
 
 const (
@@ -113,36 +114,29 @@ func (c *Client) CanSend() bool {
 
 // send delivers the event once. A failure is dropped: telemetry never affects the user.
 func (c *Client) send(event Event) {
-	body, err := event.JSON()
-	if err != nil {
-		return
-	}
-
 	// The command's own context may already be cancelled, so this one stands alone.
 	ctx, cancel := context.WithTimeout(context.Background(), sendTimeout)
 	defer cancel()
 
-	request, err := http.NewRequestWithContext(
+	// A redirect could take the event to another server.
+	httpClient := *c.HTTPClient
+	httpClient.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+
+	// Every option is set here because the exporter otherwise reads the user's own OTEL_* settings,
+	// which are for another server and can hold credentials.
+	exporter, err := otlpmetrichttp.New(
 		ctx,
-		http.MethodPost,
-		c.Endpoint,
-		bytes.NewReader(body),
+		otlpmetrichttp.WithEndpointURL(c.Endpoint),
+		otlpmetrichttp.WithHeaders(map[string]string{"User-Agent": "ksail"}),
+		otlpmetrichttp.WithCompression(otlpmetrichttp.NoCompression),
+		otlpmetrichttp.WithTimeout(sendTimeout),
+		otlpmetrichttp.WithRetry(otlpmetrichttp.RetryConfig{Enabled: false}),
+		otlpmetrichttp.WithHTTPClient(&httpClient),
 	)
 	if err != nil {
 		return
 	}
 
-	request.Header.Set("Content-Type", "application/json")
-	request.Header.Set("User-Agent", "ksail")
-
-	// A redirect could take the event to another server.
-	client := *c.HTTPClient
-	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-
-	response, err := client.Do(request)
-	if err != nil {
-		return
-	}
-
-	_ = response.Body.Close()
+	_ = exporter.Export(ctx, event.metrics(time.Now()))
+	_ = exporter.Shutdown(ctx)
 }

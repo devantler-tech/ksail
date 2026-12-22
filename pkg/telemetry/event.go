@@ -1,18 +1,20 @@
 package telemetry
 
 import (
-	"encoding/json"
-	"fmt"
 	"regexp"
 	"slices"
 	"strings"
 	"time"
 
 	"github.com/devantler-tech/ksail/v7/pkg/apis/cluster/v1alpha1"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/sdk/metric/metricdata"
+	"go.opentelemetry.io/otel/sdk/resource"
 )
 
 const (
-	eventName     = "ksail.operation.completed"
+	// metricName is a counter that goes up by one for each finished operation.
+	metricName    = "ksail.operations"
 	schemaVersion = "1"
 
 	valueNone  = "none"
@@ -60,7 +62,7 @@ type Facts struct {
 
 // Event is a finished operation in the only form that can be sent.
 type Event struct {
-	attributes []attribute
+	attributes []attribute.KeyValue
 }
 
 // NewEvent builds the event for facts. It returns false for a development build, which sends nothing.
@@ -70,72 +72,67 @@ func NewEvent(facts Facts) (Event, bool) {
 		return Event{}, false
 	}
 
-	return Event{attributes: []attribute{
-		text("schema", schemaVersion),
-		text("version", version),
-		text("os", listed(facts.OS, []string{"darwin", "linux", "windows"})),
-		text("arch", listed(facts.Arch, []string{"amd64", "arm64"})),
-		text("interface", listed(facts.Interface, []string{
+	return Event{attributes: []attribute.KeyValue{
+		attribute.String("schema", schemaVersion),
+		attribute.String("version", version),
+		attribute.String("os", listed(facts.OS, []string{"darwin", "linux", "windows"})),
+		attribute.String("arch", listed(facts.Arch, []string{"amd64", "arm64"})),
+		attribute.String("interface", listed(facts.Interface, []string{
 			InterfaceCLI, "tui", "vscode", "mcp", "desktop", "web",
 		})),
-		text("operation", listed(facts.Operation, facts.Operations)),
-		text("distribution", listedOrNone(facts.Distribution, v1alpha1.ValidDistributions())),
-		text("provider", listedOrNone(facts.Provider, v1alpha1.ValidProviders())),
-		text("gitops", listedOrNone(facts.GitOps, v1alpha1.ValidGitOpsEngines())),
-		{Key: "experimental", Value: attributeValue{Bool: &facts.Experimental}},
-		text("outcome", listed(facts.Outcome, []string{outcomeOK, outcomeError, outcomeCancelled})),
-		text("error_class", listed(facts.ErrorClass, []string{
+		attribute.String("operation", listed(facts.Operation, facts.Operations)),
+		attribute.String(
+			"distribution",
+			listedOrNone(facts.Distribution, v1alpha1.ValidDistributions()),
+		),
+		attribute.String("provider", listedOrNone(facts.Provider, v1alpha1.ValidProviders())),
+		attribute.String("gitops", listedOrNone(facts.GitOps, v1alpha1.ValidGitOpsEngines())),
+		attribute.Bool("experimental", facts.Experimental),
+		attribute.String(
+			"outcome",
+			listed(facts.Outcome, []string{outcomeOK, outcomeError, outcomeCancelled}),
+		),
+		attribute.String("error_class", listed(facts.ErrorClass, []string{
 			valueNone, classUsage, classConfig, classDocker, classProvider,
 			classNetwork, classTimeout, classCluster, classInternal,
 		})),
-		text("duration", durationBucket(facts.Duration)),
+		attribute.String("duration", durationBucket(facts.Duration)),
 	}}, true
 }
 
-// JSON returns the OTLP log request that carries the event. It holds no timestamp and no
-// resource attributes, because the contract lists neither.
-func (e Event) JSON() ([]byte, error) {
-	body, err := json.Marshal(logsRequest{ResourceLogs: []resourceLogs{{
-		ScopeLogs: []scopeLogs{{
-			LogRecords: []logRecord{{EventName: eventName, Attributes: e.attributes}},
-		}},
-	}}})
-	if err != nil {
-		return nil, fmt.Errorf("encode telemetry event: %w", err)
+// String lists everything the event holds, one attribute on each line.
+func (e Event) String() string {
+	var text strings.Builder
+
+	for _, item := range e.attributes {
+		text.WriteString(string(item.Key) + ": " + item.Value.String() + "\n")
 	}
 
-	return body, nil
+	return text.String()
 }
 
-type logsRequest struct {
-	ResourceLogs []resourceLogs `json:"resourceLogs"`
-}
-
-type resourceLogs struct {
-	ScopeLogs []scopeLogs `json:"scopeLogs"`
-}
-
-type scopeLogs struct {
-	LogRecords []logRecord `json:"logRecords"`
-}
-
-type logRecord struct {
-	EventName  string      `json:"eventName"`
-	Attributes []attribute `json:"attributes"`
-}
-
-type attribute struct {
-	Key   string         `json:"key"`
-	Value attributeValue `json:"value"`
-}
-
-type attributeValue struct {
-	String *string `json:"stringValue,omitempty"`
-	Bool   *bool   `json:"boolValue,omitempty"`
-}
-
-func text(key, value string) attribute {
-	return attribute{Key: key, Value: attributeValue{String: &value}}
+// metrics returns the event as one OpenTelemetry counter that went up by one. It is built here instead of
+// by a meter provider, because a provider adds the user's OTEL_RESOURCE_ATTRIBUTES to everything.
+func (e Event) metrics(now time.Time) *metricdata.ResourceMetrics {
+	return &metricdata.ResourceMetrics{
+		Resource: resource.Empty(),
+		ScopeMetrics: []metricdata.ScopeMetrics{{
+			Metrics: []metricdata.Metrics{{
+				Name: metricName,
+				Unit: "{operation}",
+				Data: metricdata.Sum[int64]{
+					Temporality: metricdata.DeltaTemporality,
+					IsMonotonic: true,
+					DataPoints: []metricdata.DataPoint[int64]{{
+						Attributes: attribute.NewSet(e.attributes...),
+						StartTime:  now,
+						Time:       now,
+						Value:      1,
+					}},
+				},
+			}},
+		}},
+	}
 }
 
 func listed(value string, list []string) string {

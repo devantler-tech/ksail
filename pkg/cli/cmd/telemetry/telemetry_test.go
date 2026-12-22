@@ -36,7 +36,7 @@ func TestTelemetryIsTurnedOnOnlyBehindTheGateAndOffAlways(t *testing.T) {
 	out, err := execute(t, "status")
 	require.NoError(t, err)
 	assert.Contains(t, out, "Telemetry is off: you have not turned it on.")
-	assert.Contains(t, out, `"stringValue": "cluster.create"`)
+	assert.Contains(t, out, "operation: cluster.create\n")
 
 	_, err = execute(t, "on")
 	require.ErrorIs(t, err, experimental.ErrDisabled)

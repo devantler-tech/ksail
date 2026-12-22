@@ -2,7 +2,6 @@ package telemetry_test
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -11,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -24,6 +24,8 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	collector "go.opentelemetry.io/proto/otlp/collector/metrics/v1"
+	"google.golang.org/protobuf/proto"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 )
@@ -142,36 +144,49 @@ func run(client *telemetry.Client, result error, args ...string) {
 	telemetryRun.Finish(executed, err)
 }
 
+// attributes decodes the request and fails if it holds anything outside the contract.
 func attributes(t *testing.T, body []byte) map[string]string {
 	t.Helper()
 
-	var request struct {
-		ResourceLogs []struct {
-			ScopeLogs []struct {
-				LogRecords []struct {
-					EventName  string `json:"eventName"`
-					Attributes []struct {
-						Key   string         `json:"key"`
-						Value map[string]any `json:"value"`
-					} `json:"attributes"`
-				} `json:"logRecords"`
-			} `json:"scopeLogs"`
-		} `json:"resourceLogs"`
-	}
+	var request collector.ExportMetricsServiceRequest
 
-	decoder := json.NewDecoder(strings.NewReader(string(body)))
-	decoder.DisallowUnknownFields()
-	require.NoError(t, decoder.Decode(&request), "the request holds something outside the contract")
+	require.NoError(t, proto.Unmarshal(body, &request))
+	require.Len(t, request.GetResourceMetrics(), 1)
 
-	record := request.ResourceLogs[0].ScopeLogs[0].LogRecords[0]
-	assert.Equal(t, "ksail.operation.completed", record.EventName)
+	resource := request.GetResourceMetrics()[0]
+	assert.Empty(t, resource.GetResource().GetAttributes(), "the resource must stay empty")
+	require.Len(t, resource.GetScopeMetrics(), 1)
+	assert.Empty(t, resource.GetScopeMetrics()[0].GetScope().GetName())
+	require.Len(t, resource.GetScopeMetrics()[0].GetMetrics(), 1)
+
+	metric := resource.GetScopeMetrics()[0].GetMetrics()[0]
+	assert.Equal(t, "ksail.operations", metric.GetName())
+	require.Len(t, metric.GetSum().GetDataPoints(), 1)
+
+	point := metric.GetSum().GetDataPoints()[0]
+	assert.EqualValues(t, 1, point.GetAsInt())
+	assert.Empty(t, point.GetExemplars())
 
 	result := map[string]string{}
 
-	for _, item := range record.Attributes {
-		for _, value := range item.Value {
-			result[item.Key] = fmt.Sprint(value)
+	for _, item := range point.GetAttributes() {
+		if item.GetKey() == "experimental" {
+			result[item.GetKey()] = strconv.FormatBool(item.GetValue().GetBoolValue())
+		} else {
+			result[item.GetKey()] = item.GetValue().GetStringValue()
 		}
+	}
+
+	return result
+}
+
+// shown reads the attributes from the text that `ksail telemetry status` prints.
+func shown(event telemetry.Event) map[string]string {
+	result := map[string]string{}
+
+	for line := range strings.Lines(event.String()) {
+		key, value, _ := strings.Cut(strings.TrimSpace(line), ": ")
+		result[key] = value
 	}
 
 	return result
@@ -258,12 +273,17 @@ func TestAnUnencryptedServerIsNeverUsed(t *testing.T) {
 }
 
 func TestSentEventHoldsOnlyTheContract(t *testing.T) {
-	t.Parallel()
+	// These are for the user's own OpenTelemetry server. None may change or join the event.
+	t.Setenv("OTEL_RESOURCE_ATTRIBUTES", "user=hunter2")
+	t.Setenv("OTEL_SERVICE_NAME", "hunter2")
+	t.Setenv("OTEL_EXPORTER_OTLP_HEADERS", "authorization=hunter2")
+	t.Setenv("OTEL_EXPORTER_OTLP_METRICS_HEADERS", "authorization=hunter2")
+	t.Setenv("OTEL_EXPORTER_OTLP_ENDPOINT", "http://127.0.0.1:1")
+	t.Setenv("OTEL_EXPORTER_OTLP_INSECURE", "true")
+	t.Setenv("OTEL_EXPORTER_OTLP_COMPRESSION", "gzip")
 
 	target := newServer(t, nil)
-	client := newClient(t, target, "on\n", map[string]string{
-		"DO_NOT_TRACK": "0", "OTEL_EXPORTER_OTLP_HEADERS": "authorization=hunter2",
-	})
+	client := newClient(t, target, "on\n", map[string]string{"DO_NOT_TRACK": "0"})
 
 	run(client, errPrivate, "cluster", "create", "acme", "--name", "hunter2")
 
@@ -304,10 +324,7 @@ func TestPrivateValuesNeverReachAnEvent(t *testing.T) {
 		})
 		require.True(t, built)
 
-		body, err := event.JSON()
-		require.NoError(t, err)
-
-		got := attributes(t, body)
+		got := shown(event)
 		assert.Len(t, got, 13)
 
 		for _, key := range []string{"os", "arch", "interface", "operation", "outcome", "error_class"} {
@@ -390,9 +407,7 @@ func TestDurationBuckets(t *testing.T) {
 		event, built := telemetry.NewEvent(telemetry.Facts{Version: "v7.0.0", Duration: duration})
 		require.True(t, built)
 
-		body, err := event.JSON()
-		require.NoError(t, err)
-		assert.Equal(t, want, attributes(t, body)["duration"], duration)
+		assert.Equal(t, want, shown(event)["duration"], duration)
 	}
 }
 
@@ -405,7 +420,7 @@ func TestABrokenServerCannotHoldUpACommand(t *testing.T) {
 
 	for name, handle := range map[string]http.HandlerFunc{
 		"hangs":  func(_ http.ResponseWriter, r *http.Request) { <-r.Context().Done() },
-		"errors": func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusInternalServerError) },
+		"errors": func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusServiceUnavailable) },
 		"redirects": func(w http.ResponseWriter, r *http.Request) {
 			http.Redirect(w, r, elsewhere.URL, http.StatusTemporaryRedirect)
 		},
