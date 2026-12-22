@@ -11,6 +11,7 @@ exercise, not which commands, distributions or interfaces people rely on, or whe
 can tell an unused feature from a quietly popular one, so nothing is safely simplified or removed.
 
 # 6523 asks for aggregate usage evidence from every interface, inside a hard privacy boundary. This
+
 ADR fixes the contract the code will be built and reviewed against: what one event holds, what is
 never collected, how to turn it off, where events go, and how it is rolled out.
 
