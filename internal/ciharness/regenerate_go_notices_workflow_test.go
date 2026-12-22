@@ -17,7 +17,7 @@ import (
 func TestRegenerateGoNoticesKeepsGenerationApartFromWriteAuthority(t *testing.T) {
 	t.Parallel()
 
-	const tokenAction = "octo-sts/action@"
+	const mintAction = "octo-sts/action@"
 
 	workflow := readCIWorkflow(t, ".github/workflows/regenerate-go-notices.yaml")
 
@@ -30,7 +30,7 @@ func TestRegenerateGoNoticesKeepsGenerationApartFromWriteAuthority(t *testing.T)
 	)
 
 	for _, step := range regenerate.Steps {
-		assert.Falsef(t, strings.HasPrefix(step.Uses, tokenAction),
+		assert.Falsef(t, strings.HasPrefix(step.Uses, mintAction),
 			"step %q must not mint a write token beside the generator", step.Name)
 	}
 
@@ -44,7 +44,7 @@ func TestRegenerateGoNoticesKeepsGenerationApartFromWriteAuthority(t *testing.T)
 	)
 
 	token := findHarnessStep(t, commit.Steps, "🔑 Generate GitHub App Token")
-	assert.True(t, strings.HasPrefix(token.Uses, tokenAction))
+	assert.True(t, strings.HasPrefix(token.Uses, mintAction))
 	assert.Equal(t, "devantler-tech/ksail", token.With["scope"])
 	assert.Equal(t, "regenerate-go-notices", token.With["identity"])
 	assert.NotContains(t, token.With, "private-key")
@@ -68,8 +68,13 @@ func TestRegenerateGoNoticesKeepsGenerationApartFromWriteAuthority(t *testing.T)
 				"commit step %q must not execute %q", step.Name, command)
 		}
 	}
+}
 
-	// The whole policy, parsed: an added grant, App pin or scope, or a wider subject, fails here.
+// The commit job's whole authority is the repository trust policy, so the policy is compared
+// whole: an added grant, App pin or scope, or a wider subject, fails here.
+func TestRegenerateGoNoticesTrustPolicyIsExactlyTheReviewedGrant(t *testing.T) {
+	t.Parallel()
+
 	var policy map[string]any
 
 	require.NoError(t, yaml.Unmarshal(
