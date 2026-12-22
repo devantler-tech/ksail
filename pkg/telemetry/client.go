@@ -10,6 +10,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/go-logr/logr"
+	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/exporters/otlp/otlpmetric/otlpmetrichttp"
 )
 
@@ -121,6 +123,9 @@ func (c *Client) send(event Event) {
 	// A redirect could take the event to another server.
 	httpClient := *c.HTTPClient
 	httpClient.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+
+	// The exporter still reads those settings and prints a complaint about each invalid one.
+	otel.SetLogger(logr.Discard())
 
 	// Every option is set here because the exporter otherwise reads the user's own OTEL_* settings,
 	// which are for another server and can hold credentials.

@@ -13,6 +13,7 @@ import (
 	"github.com/devantler-tech/ksail/v7/pkg/addressmask"
 	"github.com/devantler-tech/ksail/v7/pkg/cli/cmd"
 	"github.com/devantler-tech/ksail/v7/pkg/client/klogutil"
+	"github.com/devantler-tech/ksail/v7/pkg/client/kubectl"
 	"github.com/devantler-tech/ksail/v7/pkg/notify"
 	"github.com/devantler-tech/ksail/v7/pkg/telemetry"
 	"github.com/devantler-tech/ksail/v7/pkg/tracing"
@@ -80,6 +81,11 @@ func runWithArgs(args []string) int {
 	rootCmd.SetContext(ctx)
 
 	run := telemetry.NewClient(buildmeta.Version, buildmeta.TelemetryEndpoint).StartRun(rootCmd)
+
+	kubectl.BeforeExit(func(err error) {
+		executed, _, _ := rootCmd.Find(args)
+		run.Finish(executed, err)
+	})
 
 	executed, err := cmd.ExecuteC(rootCmd)
 	exitCode := report(rootCmd, err)

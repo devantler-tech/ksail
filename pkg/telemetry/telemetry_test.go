@@ -20,10 +20,12 @@ import (
 	"github.com/devantler-tech/ksail/v7/pkg/cli/experimental"
 	"github.com/devantler-tech/ksail/v7/pkg/cli/flags"
 	"github.com/devantler-tech/ksail/v7/pkg/telemetry"
+	"github.com/go-logr/logr/funcr"
 	"github.com/hetznercloud/hcloud-go/v2/hcloud"
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.opentelemetry.io/otel"
 	collector "go.opentelemetry.io/proto/otlp/collector/metrics/v1"
 	"google.golang.org/protobuf/proto"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -308,6 +310,21 @@ func TestSentEventHoldsOnlyTheContract(t *testing.T) {
 	}
 
 	assert.Equal(t, "ksail", header.Get("User-Agent"))
+}
+
+func TestTheUsersInvalidOpenTelemetrySettingsStayQuiet(t *testing.T) {
+	t.Setenv("OTEL_EXPORTER_OTLP_ENDPOINT", "::::")
+	t.Setenv("OTEL_EXPORTER_OTLP_HEADERS", "not a header")
+
+	var complaints atomic.Int32
+
+	otel.SetLogger(funcr.New(func(_, _ string) { complaints.Add(1) }, funcr.Options{}))
+
+	target := newServer(t, nil)
+	run(newClient(t, target, "on", nil), nil, "cluster", "create")
+
+	assert.Equal(t, int32(1), target.requests.Load())
+	assert.Zero(t, complaints.Load())
 }
 
 func TestPrivateValuesNeverReachAnEvent(t *testing.T) {
