@@ -330,7 +330,7 @@ export async function backupCluster(
   outputPath: string,
   outputChannel?: vscode.OutputChannel
 ): Promise<void> {
-  const args = ["cluster", "backup", "--output", outputPath];
+  const args = ["cluster", "backup", outputPath];
 
   const result = await runKsailCommand(args, undefined, outputChannel);
 
@@ -346,7 +346,7 @@ export async function restoreCluster(
   inputPath: string,
   outputChannel?: vscode.OutputChannel
 ): Promise<void> {
-  const args = ["cluster", "restore", "--input", inputPath];
+  const args = ["cluster", "restore", inputPath];
 
   const result = await runKsailCommand(args, undefined, outputChannel);
 
