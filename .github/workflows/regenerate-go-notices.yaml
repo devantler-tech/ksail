@@ -5,24 +5,20 @@ name: Regenerate Go Notices
 # so notices/go/** and .github/go-notice-receipts.json go stale and the compare-only
 # audit in ci.yaml fails until they are regenerated. Dependabot cannot run the
 # generator, and pull request validation must never repair notices, so a maintainer
-# or agent starts this workflow for one named pull request:
+# or agent starts this workflow on the pull request's own branch:
 #
-#   gh workflow run regenerate-go-notices.yaml --ref main -f pull-request=<number>
+#   gh workflow run regenerate-go-notices.yaml --ref dependabot/go_modules/<branch>
 #
-# The generator runs in a job that holds no write credential. A second job, which
-# executes nothing from the pull request, commits only the regenerated notice files
-# as a signed commit. The pull request's own CI then compares that commit like any
-# other head.
+# It runs on that branch, never on main, so the bumped dependency code it compiles
+# and runs gets the branch's cache scope and no default-branch context. The
+# generator runs in a job that holds no write credential. A second job, which
+# executes nothing from the checkout, commits only the regenerated notice files as
+# signed commits. The pull request's own CI then compares them like any other head.
 on:
   workflow_dispatch:
-    inputs:
-      pull-request:
-        description: "Number of the Dependabot Go module pull request"
-        required: true
-        type: string
 
 concurrency:
-  group: "${{ github.workflow }}-${{ inputs.pull-request }}"
+  group: "${{ github.workflow }}-${{ github.ref }}"
   cancel-in-progress: false
 
 permissions: {}
@@ -42,18 +38,16 @@ jobs:
       contents: read
       pull-requests: read
     outputs:
-      head-sha: ${{ steps.admit.outputs.head-sha }}
-      head-ref: ${{ steps.admit.outputs.head-ref }}
       changed: ${{ steps.patch.outputs.changed }}
     steps:
-      - name: 🔎 Admit the pull request
-        id: admit
+      - name: 🔎 Admit the branch
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
-          PULL_REQUEST: ${{ inputs.pull-request }}
-          WORKFLOW_REF: ${{ github.ref }}
+          OWNER: ${{ github.repository_owner }}
+          REF: ${{ github.ref }}
+          HEAD_SHA: ${{ github.sha }}
         run: |
           set -euo pipefail
 
@@ -62,54 +56,50 @@ jobs:
             exit 1
           }
 
-          # The token broker and the generator's hosted-run guard both admit only
-          # the reviewed workflow on main, so refuse any other ref before working.
-          [[ "$WORKFLOW_REF" == "refs/heads/main" ]] ||
-            refuse "Start this workflow from main, not ${WORKFLOW_REF}."
-          [[ "$PULL_REQUEST" =~ ^[1-9][0-9]{0,9}$ ]] ||
-            refuse "The pull-request input must be a pull request number."
+          # The token broker and the generator's hosted-run guard admit this
+          # workflow on Dependabot Go module branches only; refuse anything else
+          # before doing any work.
+          [[ "$REF" =~ ^refs/heads/dependabot/go_modules/[A-Za-z0-9._/-]+$ ]] ||
+            refuse "Start this workflow on a Dependabot Go module branch, not ${REF}."
+          branch="${REF#refs/heads/}"
 
-          pull="$(gh api "repos/${REPO}/pulls/${PULL_REQUEST}")"
+          pulls="$(gh api --method GET "repos/${REPO}/pulls" \
+            -f state=open -f base=main -f "head=${OWNER}:${branch}")"
 
-          # Exact author, by login and by account id: a look-alike login cannot match.
-          jq -e --arg repo "$REPO" '
-            .state == "open" and
-            .user.login == "dependabot[bot]" and .user.id == 49699333 and
-            .user.type == "Bot" and
-            .head.repo.full_name == $repo and .base.repo.full_name == $repo and
-            .base.ref == "main"
-          ' <<<"$pull" >/dev/null ||
-            refuse "Pull request ${PULL_REQUEST} is not an open Dependabot pull request from this repository against main."
+          # Exactly one open pull request, at the commit this run checked out, by
+          # exactly Dependabot: login and account id, so a look-alike cannot match.
+          jq -e --arg repo "$REPO" --arg branch "$branch" --arg sha "$HEAD_SHA" '
+            length == 1 and (.[0] |
+              .user.login == "dependabot[bot]" and .user.id == 49699333 and
+              .user.type == "Bot" and
+              .head.repo.full_name == $repo and .head.ref == $branch and
+              .head.sha == $sha and
+              .base.repo.full_name == $repo and .base.ref == "main")
+          ' <<<"$pulls" >/dev/null ||
+            refuse "No single open Dependabot pull request against main has ${branch} at ${HEAD_SHA}."
+          number="$(jq -r '.[0].number' <<<"$pulls")"
+          [[ "$number" =~ ^[1-9][0-9]*$ ]] || refuse "Unexpected pull request number."
 
-          head_sha="$(jq -r '.head.sha' <<<"$pull")"
-          head_ref="$(jq -r '.head.ref' <<<"$pull")"
-          [[ "$head_sha" =~ ^[0-9a-f]{40}$ ]] || refuse "Unexpected head commit."
-          [[ "$head_ref" =~ ^dependabot/go_modules/[A-Za-z0-9._/-]+$ ]] ||
-            refuse "Head branch ${head_ref} is not a Dependabot Go module branch."
-
-          # The head may differ from main only in the module files Dependabot edits
-          # and the notice files this workflow writes. Anything else, such as a test,
-          # a script or the Makefile, would be code this job runs without review.
+          # The branch may differ from main only in the module files Dependabot
+          # edits and the notice files this workflow writes. Anything else, such as
+          # a test, a script, the Makefile or this workflow, would be unreviewed
+          # code that this run executes.
           allowed='^(go\.mod|go\.sum|\.github/go-notice-receipts\.json|notices/go/[a-z0-9-]+/(THIRD_PARTY_NOTICES\.txt|manifest\.json))$'
-          gh api --paginate "repos/${REPO}/pulls/${PULL_REQUEST}/files?per_page=100" \
+          gh api --paginate "repos/${REPO}/pulls/${number}/files?per_page=100" \
             --jq '.[] | .filename, (.previous_filename // empty)' >"${RUNNER_TEMP}/changed-files"
           [[ -s "${RUNNER_TEMP}/changed-files" ]] || refuse "The pull request changes no files."
           if grep -Evq "$allowed" "${RUNNER_TEMP}/changed-files"; then
             grep -Ev "$allowed" "${RUNNER_TEMP}/changed-files" | head -n 20
-            refuse "The pull request changes files other than go.mod, go.sum and the generated notices."
+            refuse "Pull request ${number} changes files other than go.mod, go.sum and the generated notices."
           fi
           grep -Eq '^go\.(mod|sum)$' "${RUNNER_TEMP}/changed-files" ||
-            refuse "The pull request changes neither go.mod nor go.sum."
+            refuse "Pull request ${number} changes neither go.mod nor go.sum."
 
-          {
-            echo "head-sha=${head_sha}"
-            echo "head-ref=${head_ref}"
-          } >>"$GITHUB_OUTPUT"
+          echo "Admitted pull request ${number} at ${HEAD_SHA}."
 
-      - name: 📄 Checkout the pull request head
+      - name: 📄 Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ steps.admit.outputs.head-sha }}
           persist-credentials: false
 
       - name: 🧹 Free disk space
@@ -128,8 +118,8 @@ jobs:
 
       - name: 🧾 Regenerate Go notices
         # The audited owner is the only writer. Its hosted-run guard admits update
-        # mode for this workflow on main alone; every other hosted run stays
-        # compare-only (pkg/client/kubescape/license_policy_test.go).
+        # mode for this workflow on a Dependabot Go module branch alone; every other
+        # hosted run stays compare-only (pkg/client/kubescape/license_policy_test.go).
         run: make generate-go-notices
 
       - name: 📦 Collect the regenerated notices
@@ -178,8 +168,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     # The write token comes from the GitHub token broker, so GITHUB_TOKEN stays
-    # read-only. This job runs no code from the pull request: it applies the patch
-    # as data and sends the listed files to the commit API.
+    # read-only. This job runs no code from the checkout: it applies the patch as
+    # data and sends the listed files to the commit API.
     permissions:
       contents: read
       id-token: write # proves this job to the GitHub token broker (devantler-tech/monorepo ADR 0020)
@@ -192,10 +182,9 @@ jobs:
           scope: devantler-tech/ksail
           identity: regenerate-go-notices
 
-      - name: 📄 Checkout the pull request head
+      - name: 📄 Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ needs.regenerate.outputs.head-sha }}
           persist-credentials: false
 
       - name: 📥 Download the regenerated notices
@@ -209,8 +198,8 @@ jobs:
         env:
           GH_TOKEN: ${{ steps.generate-token.outputs.token }}
           REPO: ${{ github.repository }}
-          BRANCH: ${{ needs.regenerate.outputs.head-ref }}
-          HEAD_SHA: ${{ needs.regenerate.outputs.head-sha }}
+          BRANCH: ${{ github.ref_name }}
+          HEAD_SHA: ${{ github.sha }}
           COMMIT_MESSAGE: "chore(deps): regenerate Go notices"
           # One request carries the files as base64. The eight targets together
           # are about 50 MB, so the files go in several commits below this size.

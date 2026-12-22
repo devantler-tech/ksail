@@ -282,13 +282,14 @@ refuse update mode and independently compare the checked-in notice set in the
 existing audit; stale or missing data must fail, not be repaired silently.
 **Dependabot Go module bumps:** a bump changes the shipped graph, so its notices
 are stale until regenerated. Bring the branch up to date with `main`, then run
-`gh workflow run regenerate-go-notices.yaml --ref main -f pull-request=<number>`.
-That workflow admits only an open `dependabot[bot]` pull request that changes
-`go.mod`, `go.sum` and notice files, runs the generator without a write
-credential, and commits only the notice files as signed commits; the pull
-request's own audit then compares them. Its commits stop Dependabot rebasing the
-branch, so merge it next; if it then conflicts with `main`, regenerate in a
-batch pull request instead. Reviewed recipient-only applicability facts
+`gh workflow run regenerate-go-notices.yaml --ref dependabot/go_modules/<branch>`.
+That workflow runs on the branch itself, admits only an open `dependabot[bot]`
+pull request that changes `go.mod`, `go.sum` and notice files, runs the
+generator without a write credential, and commits only the notice files as
+signed commits; the pull request's own audit then compares them. Its commits
+stop Dependabot rebasing the branch, so merge it next; if it then conflicts
+with `main`, regenerate in a batch pull request instead. Reviewed
+recipient-only applicability facts
 live in `.github/go-notice-materials.json`; they never change package admission.
 **Shared machine / autonomous worktrees:** only create/inspect/delete
 clusters you created; build throwaway binaries to `/tmp` (not `./ksail`) to avoid polluting the

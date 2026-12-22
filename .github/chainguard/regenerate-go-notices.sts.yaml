@@ -1,12 +1,14 @@
 # Repository trust policy for the commit job in .github/workflows/regenerate-go-notices.yaml,
 # served by the GitHub token broker (devantler-tech/monorepo ADR 0020). That job commits the
-# regenerated Go recipient notices onto one Dependabot Go module branch, so only this workflow,
-# started from main, may exchange its Actions OIDC token. It grants contents write on this
-# repository alone and nothing else. It names no App, so the broker mints from either botantler App.
+# regenerated Go recipient notices onto the Dependabot Go module branch it was started on, so only
+# this workflow, running on such a branch, may exchange its Actions OIDC token. It grants contents
+# write on this repository alone and nothing else. It names no App, so the broker mints from either
+# botantler App.
 issuer: https://token.actions.githubusercontent.com
-subject: repo:devantler-tech/ksail:ref:refs/heads/main
+# Git forbids `:` in ref names, so `[^:]+` admits every valid branch name under the prefix only.
+subject_pattern: repo:devantler-tech/ksail:ref:refs/heads/dependabot/go_modules/[^:]+
 claim_pattern:
   repository_owner_id: "178524219"
-  job_workflow_ref: devantler-tech/ksail/\.github/workflows/regenerate-go-notices\.yaml@refs/heads/main
+  job_workflow_ref: devantler-tech/ksail/\.github/workflows/regenerate-go-notices\.yaml@refs/heads/dependabot/go_modules/[^:]+
 permissions:
   contents: write

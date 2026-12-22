@@ -171,16 +171,18 @@ func newLicenseNoticeAudit(t *testing.T, root, goRoot, goVersion string) *licens
 }
 
 // hostedNoticeRegenerationWorkflow is the one hosted workflow admitted to update
-// mode. It runs only when someone starts it for a named Dependabot Go module
-// pull request, and it commits nothing itself (ksail#8334).
+// mode, on the branch prefix it may run on. It runs only when someone starts it
+// on a Dependabot Go module branch, and the job that regenerates holds no write
+// credential (ksail#8334).
 const hostedNoticeRegenerationWorkflow = "devantler-tech/ksail/" +
-	".github/workflows/regenerate-go-notices.yaml@refs/heads/main"
+	".github/workflows/regenerate-go-notices.yaml@refs/heads/dependabot/go_modules/"
 
 // hostedNoticeRegenerationAdmitted reports whether a hosted run may regenerate
 // recipient material. Pull request, merge queue and push validation never match,
 // so they keep comparing the committed files and fail on stale ones.
 func hostedNoticeRegenerationAdmitted(event, workflowRef string) bool {
-	return event == "workflow_dispatch" && workflowRef == hostedNoticeRegenerationWorkflow
+	return event == "workflow_dispatch" &&
+		strings.HasPrefix(workflowRef, hostedNoticeRegenerationWorkflow)
 }
 
 func (audit *licenseNoticeAudit) selectedToolchain(

@@ -1,6 +1,7 @@
 package ciharness_test
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
@@ -48,6 +49,17 @@ func TestRegenerateGoNoticesKeepsGenerationApartFromWriteAuthority(t *testing.T)
 	assert.Equal(t, "regenerate-go-notices", token.With["identity"])
 	assert.NotContains(t, token.With, "private-key")
 
+	// Both jobs run on the dispatched Dependabot branch itself. A checkout that names another ref
+	// would bring in code the branch admission never looked at.
+	for _, step := range append(slices.Clone(regenerate.Steps), commit.Steps...) {
+		if strings.HasPrefix(step.Uses, "actions/checkout@") {
+			assert.NotContainsf(t, step.With, "ref",
+				"step %q must check out the run's own commit", step.Name)
+			assert.NotContainsf(t, step.With, "repository",
+				"step %q must stay in this repository", step.Name)
+		}
+	}
+
 	// The commit job treats the generated files as data: it must never run the generator, a
 	// build or a repository script while the write token exists.
 	for _, step := range commit.Steps {
@@ -64,12 +76,13 @@ func TestRegenerateGoNoticesKeepsGenerationApartFromWriteAuthority(t *testing.T)
 		readRepoFile(t, ".github/chainguard/regenerate-go-notices.sts.yaml"), &policy,
 	))
 	assert.Equal(t, map[string]any{
-		"issuer":  "https://token.actions.githubusercontent.com",
-		"subject": "repo:devantler-tech/ksail:ref:refs/heads/main",
+		"issuer": "https://token.actions.githubusercontent.com",
+		"subject_pattern": "repo:devantler-tech/ksail:ref:" +
+			`refs/heads/dependabot/go_modules/[^:]+`,
 		"claim_pattern": map[string]any{
 			"repository_owner_id": "178524219",
 			"job_workflow_ref": `devantler-tech/ksail/\.github/workflows/` +
-				`regenerate-go-notices\.yaml@refs/heads/main`,
+				`regenerate-go-notices\.yaml@refs/heads/dependabot/go_modules/[^:]+`,
 		},
 		"permissions": map[string]any{"contents": "write"},
 	}, policy)
