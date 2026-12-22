@@ -122,6 +122,7 @@ func runUpdateCommandWith(
 	t.Chdir(workingDir)
 	writeTestConfigFiles(t, workingDir)
 
+	useFakeIdentityMarker(t)
 	t.Cleanup(cluster.SetProvisionerFactoryForTests(updatableUpgraderFactory{provisioner}))
 	t.Cleanup(cluster.ExportSetUpdateUnmanagedGuard(
 		func(context.Context, *lifecycle.ResolvedClusterInfo) error { return nil },
