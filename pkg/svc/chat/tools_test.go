@@ -34,8 +34,12 @@ func TestGetKSailToolMetadata(t *testing.T) {
 	assert.NotEmpty(t, tools)
 }
 
+// marker stops the started copy of this test program, also when the tool does not name the interface.
+// Without it, every copy would run this test again and start another one.
+const marker = "KSAIL_TEST_STARTED_AS_A_TOOL"
+
 func TestKSailToolsNameTheInterface(t *testing.T) {
-	t.Parallel()
+	t.Setenv(marker, "1")
 
 	root := &cobra.Command{Use: "ksail"}
 	root.AddCommand(&cobra.Command{Use: "test", Run: func(*cobra.Command, []string) {}})
@@ -50,8 +54,8 @@ func TestKSailToolsNameTheInterface(t *testing.T) {
 }
 
 func TestMain(m *testing.M) {
-	if startedBy := os.Getenv("KSAIL_STARTED_BY"); startedBy != "" {
-		_, _ = fmt.Fprintln(os.Stdout, "started by "+startedBy)
+	if os.Getenv(marker) != "" {
+		_, _ = fmt.Fprintln(os.Stdout, "started by "+os.Getenv("KSAIL_STARTED_BY"))
 
 		return
 	}
