@@ -38,7 +38,7 @@ const (
 var (
 	errUnsupportedProtocol = errors.New("unsupported OTEL_EXPORTER_OTLP_PROTOCOL")
 	errNotStarted          = errors.New("tracing could not start")
-	errInvalidServer       = errors.New("not an http or https address, so no traces are sent")
+	errInvalidServer       = errors.New("not a usable address, so no traces are sent")
 	errInvalidHeaders      = errors.New(
 		"not a list of name=value, so the server may refuse the traces",
 	)
@@ -161,8 +161,7 @@ func enabled() bool {
 		}
 
 		server, err := url.Parse(value)
-		if err != nil || server.Host == "" ||
-			(server.Scheme != "http" && server.Scheme != "https") {
+		if err != nil || (protocol() != "grpc" && !isWebAddress(server)) {
 			otel.Handle(fmt.Errorf("%s is %w", name, errInvalidServer))
 
 			return false
@@ -180,7 +179,7 @@ func checkHeaders() {
 		"OTEL_EXPORTER_OTLP_TRACES_HEADERS", "OTEL_EXPORTER_OTLP_HEADERS",
 	} {
 		for header := range strings.SplitSeq(os.Getenv(name), ",") {
-			if strings.TrimSpace(header) != "" && !strings.Contains(header, "=") {
+			if strings.TrimSpace(header) != "" && !isReadable(header) {
 				otel.Handle(fmt.Errorf("%s is %w", name, errInvalidHeaders))
 
 				break
@@ -189,24 +188,41 @@ func checkHeaders() {
 	}
 }
 
-func newExporter(ctx context.Context) (*otlptrace.Exporter, error) {
-	protocol := os.Getenv("OTEL_EXPORTER_OTLP_TRACES_PROTOCOL")
-	if protocol == "" {
-		protocol = os.Getenv("OTEL_EXPORTER_OTLP_PROTOCOL")
+// isReadable tells whether OpenTelemetry can use a header. It drops the others without a word.
+func isReadable(header string) bool {
+	name, value, found := strings.Cut(header, "=")
+	_, err := url.PathUnescape(value)
+
+	return found && err == nil && !strings.ContainsAny(strings.TrimSpace(name), " :")
+}
+
+// isWebAddress leaves out the sockets and name lookups that only gRPC can use.
+func isWebAddress(server *url.URL) bool {
+	return server.Host != "" && (server.Scheme == "http" || server.Scheme == "https")
+}
+
+func protocol() string {
+	value := os.Getenv("OTEL_EXPORTER_OTLP_TRACES_PROTOCOL")
+	if value == "" {
+		value = os.Getenv("OTEL_EXPORTER_OTLP_PROTOCOL")
 	}
 
+	return value
+}
+
+func newExporter(ctx context.Context) (*otlptrace.Exporter, error) {
 	var (
 		exporter *otlptrace.Exporter
 		err      error
 	)
 
-	switch protocol {
+	switch protocol() {
 	case "", "http/protobuf":
 		exporter, err = otlptracehttp.New(ctx)
 	case "grpc":
 		exporter, err = otlptracegrpc.New(ctx)
 	default:
-		return nil, fmt.Errorf("%w: %q", errUnsupportedProtocol, protocol)
+		return nil, fmt.Errorf("%w: %q", errUnsupportedProtocol, protocol())
 	}
 
 	if err != nil {

@@ -14,15 +14,19 @@ otelc="$(env -u GOOS -u GOARCH -u GOFLAGS go tool -n go.opentelemetry.io/otelc/t
 binary=''
 previous=''
 for argument in "$@"; do
-  case "$argument" in
-  -o=*) binary="${argument#-o=}" ;;
-  *) [[ "$previous" != -o ]] || binary="$argument" ;;
-  esac
-  previous="$argument"
+	case "$argument" in
+	-o=*) binary="${argument#-o=}" ;;
+	*) [[ "$previous" != -o ]] || binary="$argument" ;;
+	esac
+	previous="$argument"
 done
+if [[ -z "$binary" || -d "$binary" ]]; then
+	echo "Name the output file with -o, so the build can be checked." >&2
+	exit 1
+fi
 for hook in otelchttp/client.BeforeRoundTrip otelcgrpc/client.BeforeNewClient; do
-  if ! LC_ALL=C grep -aqF "$hook" "$binary"; then
-    echo "The build does not contain the hook $hook, so it would record no calls." >&2
-    exit 1
-  fi
+	if ! LC_ALL=C grep -aqF "$hook" "$binary"; then
+		echo "The build does not contain the hook $hook, so it would record no calls." >&2
+		exit 1
+	fi
 done

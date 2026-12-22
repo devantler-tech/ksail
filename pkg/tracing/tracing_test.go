@@ -171,6 +171,7 @@ func TestAHangingServerCannotHoldUpACommand(t *testing.T) {
 
 		<-r.Context().Done()
 	}))
+
 	t.Cleanup(func() {
 		hanging.CloseClientConnections()
 		hanging.Close()
@@ -217,14 +218,47 @@ func TestAnInvalidKeyIsNeverPrinted(t *testing.T) {
 
 	url, _ := server(t)
 	t.Setenv("OTEL_EXPORTER_OTLP_ENDPOINT", url)
-	t.Setenv("OTEL_EXPORTER_OTLP_HEADERS", "Authorization: Bearer "+secret)
 	t.Setenv("KSAIL_TEST_INVALID_KEY", "1")
+
+	for name, header := range map[string]string{
+		"colon":       "Authorization: Bearer " + secret,
+		"padded key":  "Authorization: Basic " + secret + "==",
+		"escape":      "authorization=%zz" + secret,
+		"second item": "a=b," + secret,
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Setenv("OTEL_EXPORTER_OTLP_HEADERS", header)
+
+			output := runAgain(t)
+			assert.NotContains(t, output, secret)
+			assert.Contains(t, output, "OTEL_EXPORTER_OTLP_HEADERS")
+		})
+	}
+
+	t.Run("valid", func(t *testing.T) {
+		t.Setenv("OTEL_EXPORTER_OTLP_HEADERS", "authorization=Bearer%20"+secret+", x-team=a==")
+		assert.NotContains(t, runAgain(t), "OTEL_")
+	})
+}
+
+func runAgain(t *testing.T) string {
+	t.Helper()
 
 	//nolint:gosec // This test's own program.
 	output, err := exec.CommandContext(
 		t.Context(), os.Args[0], "-test.run=^TestAnInvalidKeyIsNeverPrinted$",
 	).CombinedOutput()
 	require.NoError(t, err)
-	assert.NotContains(t, string(output), secret)
-	assert.Contains(t, string(output), "OTEL_EXPORTER_OTLP_HEADERS")
+
+	return string(output)
+}
+
+func TestGRPCAcceptsASocket(t *testing.T) {
+	clearEnvironment(t)
+	t.Setenv("OTEL_EXPORTER_OTLP_PROTOCOL", "grpc")
+	t.Setenv("OTEL_EXPORTER_OTLP_ENDPOINT", "unix:///nowhere.sock")
+
+	_, traced := tracing.Start(context.Background(), "1.2.3")
+	require.NotNil(t, traced)
+	traced.Finish(command(), nil)
 }

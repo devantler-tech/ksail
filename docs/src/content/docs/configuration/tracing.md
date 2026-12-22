@@ -36,7 +36,7 @@ A trace holds the command's name, addresses, resource names, status codes and ti
 
 KSail does not record the command's arguments, your user name, or the text of error messages. It shortens every address to its host and path, so selectors and tokens in the rest are not recorded. It adds no trace headers to its requests.
 
-If the server does not answer, KSail waits at most two seconds at the end of the command and then gives up. The command's result does not change.
+If the server does not answer, KSail waits at most two seconds at the end of the command and then gives up with a one-line warning. The command's result does not change.
 
 A command that you stop with Ctrl+C sends no trace.
 
