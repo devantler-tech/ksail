@@ -11,6 +11,8 @@ before:
 
 builds:
   - binary: ksail
+    # Runs go with OpenTelemetry instrumentation, so commands can be traced to the user's own server.
+    tool: ./scripts/go-instrumented.sh
     goos:
       - darwin
       - linux

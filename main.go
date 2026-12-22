@@ -2,6 +2,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -14,6 +15,7 @@ import (
 	"github.com/devantler-tech/ksail/v7/pkg/client/klogutil"
 	"github.com/devantler-tech/ksail/v7/pkg/notify"
 	"github.com/devantler-tech/ksail/v7/pkg/telemetry"
+	"github.com/devantler-tech/ksail/v7/pkg/tracing"
 	"github.com/spf13/cobra"
 )
 
@@ -74,6 +76,9 @@ func runWithArgs(args []string) int {
 	rootCmd := cmd.NewRootCmd(buildmeta.Version, buildmeta.Commit, buildmeta.Date)
 	rootCmd.SetArgs(args)
 
+	ctx, traced := tracing.Start(context.Background(), buildmeta.Version)
+	rootCmd.SetContext(ctx)
+
 	run := telemetry.NewClient(buildmeta.Version, buildmeta.TelemetryEndpoint).StartRun(rootCmd)
 
 	executed, err := cmd.ExecuteC(rootCmd)
@@ -81,6 +86,7 @@ func runWithArgs(args []string) int {
 
 	// Everything the user waits for is done by now.
 	run.Finish(executed, err)
+	traced.Finish(executed, err)
 
 	return exitCode
 }

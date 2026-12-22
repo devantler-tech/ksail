@@ -225,6 +225,7 @@ export default defineConfig({
             { label: "LoadBalancer", link: "/configuration/loadbalancer/" },
             { label: "Gateway API with Cilium", link: "/configuration/gateway-api/" },
             { label: "Substitution Expansion (validate)", link: "/configuration/workload-validate/" },
+            { label: "Tracing", link: "/configuration/tracing/" },
             {
               label: "CLI Flags",
               collapsed: true,
