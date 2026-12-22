@@ -111,7 +111,7 @@ export function registerCommands(deps: CommandDeps): void {
     return selected?.name;
   }
 
-  /** Choose one cluster, with its provider, for a command that stops, starts or deletes it. */
+  /** Choose one cluster, with its provider, for a command that changes or deletes it. */
   async function chooseClusterFor(
     target: unknown | undefined,
     promptMessage: string
@@ -454,11 +454,12 @@ export function registerCommands(deps: CommandDeps): void {
       "ksail.cluster.update",
       async (target?: unknown) => {
         try {
-          const clusterName = await resolveClusterNameOrPrompt(target, "Select cluster to update");
-          if (!clusterName) {return;}
+          const cluster = await chooseClusterFor(target, "Select cluster to update");
+          if (!cluster) {return;}
+          const clusterName = cluster.name;
 
           await executeWithProgress("Updating cluster...", async () => {
-            await updateCluster(clusterName, outputChannel);
+            await updateCluster(cluster, outputChannel);
             vscode.window.showInformationMessage(
               `Cluster "${clusterName}" updated successfully`
             );

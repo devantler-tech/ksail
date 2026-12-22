@@ -26,7 +26,7 @@ function asking(clusters: ClusterInfo[], answer?: ClusterInfo) {
 }
 
 test("a command names both the cluster and its provider", () => {
-  for (const verb of ["delete", "start", "stop"]) {
+  for (const verb of ["delete", "start", "stop", "update"]) {
     assert.deepEqual(clusterTargetArgs(verb, { name: "dev", provider: "hetzner" }), [
       "cluster", verb, "--name", "dev", "--provider", "hetzner",
     ]);

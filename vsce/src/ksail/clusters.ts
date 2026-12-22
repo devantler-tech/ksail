@@ -267,22 +267,14 @@ export async function initCluster(
 }
 
 /**
- * Update a cluster to what the workspace's ksail.yaml describes.
- *
- * The provider comes from that file too. Passing the chosen one would apply the
- * file to a cluster that it does not describe.
+ * Update a cluster to what the workspace's ksail.yaml describes. KSail stops when
+ * the file describes another cluster than this one.
  */
 export async function updateCluster(
-  name?: string,
+  target: ClusterTarget,
   outputChannel?: vscode.OutputChannel
 ): Promise<void> {
-  const args = ["cluster", "update"];
-
-  if (name) {
-    args.push("--name", name);
-  }
-
-  await runClusterCommand(args, "update", outputChannel);
+  await runClusterCommand(clusterTargetArgs("update", target), "update", outputChannel);
 }
 
 /**

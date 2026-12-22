@@ -46,7 +46,7 @@ export interface ClusterChoice {
 }
 
 /**
- * Choose exactly one cluster for a command that stops, starts or deletes it.
+ * Choose exactly one cluster for a command that changes or deletes it.
  *
  * A kubeconfig context does not tell its provider, and the cluster list leaves
  * out providers that KSail cannot reach. So a single match can still be another
