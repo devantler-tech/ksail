@@ -97,7 +97,7 @@ other application metric and shows them on a dashboard. No custom server is buil
 The collector stamps each count with its own arrival time. A user's clock can be wrong, and without this the
 collector drops counts that seem to arrive out of order.
 
-Totals are kept as long as Coroot keeps metrics, which is 7 days today, and never longer than 13 months. A
+Totals are kept as long as Coroot keeps metrics, which is 14 days today, and never longer than 13 months. A
 longer comparison needs a longer retention there or a stored summary; decide that once there are counts to
 compare.
 
