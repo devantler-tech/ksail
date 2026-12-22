@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"testing"
 
 	"gopkg.in/yaml.v3"
@@ -59,6 +60,16 @@ func TestCheckToolingUpdatesDoNotRelease(t *testing.T) {
 			actions + quietPrefix + docs + quietPrefix + vsce + fix,
 			errToolingUpdateReleases,
 		},
+		{
+			"documentation development updates release",
+			actions + quietPrefix + docs + quietPrefix + "      prefix-development: fix\n" + vsce + dev,
+			errToolingUpdateReleases,
+		},
+		{
+			"releasing prefix that carries its scope",
+			actions + "    commit-message:\n      prefix: fix(deps)\n" + docs + quietPrefix + vsce + dev,
+			errToolingUpdateReleases,
+		},
 		{"missing entry", actions + quietPrefix + docs + quietPrefix, errToolingUpdateReleases},
 		{"unparseable configuration", "updates: [\n", errUnreadableContractInput},
 	}
@@ -89,12 +100,12 @@ func checkToolingUpdatesDoNotRelease(contents []byte) error {
 
 	for _, entry := range []struct {
 		ecosystem, directory string
-		// prefix picks the prefix the entry's tooling updates get.
-		prefix func(dependabotUpdate) string
+		// prefixes picks the prefixes the entry's tooling updates get.
+		prefixes func(dependabotUpdate) []string
 	}{
-		{"github-actions", "/", productionPrefix},
-		{"npm", "/docs", productionPrefix},
-		{"npm", "/vsce", developmentPrefix},
+		{"github-actions", "/", allPrefixes},
+		{"npm", "/docs", allPrefixes},
+		{"npm", "/vsce", developmentPrefixes},
 	} {
 		index := slices.IndexFunc(config.Updates, func(update dependabotUpdate) bool {
 			return update.Ecosystem == entry.ecosystem && update.Directory == entry.directory
@@ -104,26 +115,36 @@ func checkToolingUpdatesDoNotRelease(contents []byte) error {
 				errToolingUpdateReleases, dependabotConfigPath, entry.ecosystem, entry.directory)
 		}
 
-		// The types semantic-release publishes a version for, and no prefix at all.
-		prefix := entry.prefix(config.Updates[index])
-		if slices.Contains([]string{"", "fix", "feat", "perf", "revert"}, prefix) {
-			return fmt.Errorf("%w: the %s entry for %s uses the prefix %q",
-				errToolingUpdateReleases, entry.ecosystem, entry.directory, prefix)
+		for _, prefix := range entry.prefixes(config.Updates[index]) {
+			if publishesRelease(prefix) {
+				return fmt.Errorf("%w: the %s entry for %s uses the prefix %q",
+					errToolingUpdateReleases, entry.ecosystem, entry.directory, prefix)
+			}
 		}
 	}
 
 	return nil
 }
 
-func productionPrefix(update dependabotUpdate) string {
-	return update.CommitMessage.Prefix
+// publishesRelease reports whether semantic-release publishes a version for a commit prefix.
+// No prefix counts as one, because Dependabot then copies the prefix it finds in the history.
+func publishesRelease(prefix string) bool {
+	commitType, _, _ := strings.Cut(prefix, "(")
+	commitType = strings.TrimRight(commitType, ": ")
+
+	return strings.Contains(prefix, "!") ||
+		slices.Contains([]string{"", "fix", "feat", "perf", "revert"}, commitType)
 }
 
-// developmentPrefix is the prefix of development updates, which falls back to the general one.
-func developmentPrefix(update dependabotUpdate) string {
+func allPrefixes(update dependabotUpdate) []string {
+	return append(developmentPrefixes(update), update.CommitMessage.Prefix)
+}
+
+// developmentPrefixes holds the prefix of development updates, which falls back to the general one.
+func developmentPrefixes(update dependabotUpdate) []string {
 	if update.CommitMessage.PrefixDevelopment != "" {
-		return update.CommitMessage.PrefixDevelopment
+		return []string{update.CommitMessage.PrefixDevelopment}
 	}
 
-	return update.CommitMessage.Prefix
+	return []string{update.CommitMessage.Prefix}
 }

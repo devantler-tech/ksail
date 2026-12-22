@@ -174,6 +174,7 @@ updates:
   - package-ecosystem: npm
     directory: /vsce
     # Runtime dependencies ship in the extension; development ones only build and check it.
+    # When a build tool update (esbuild) fixes the shipped bundle, retitle its PR to `fix`.
     # See the github-actions entry.
     commit-message:
       prefix: fix
