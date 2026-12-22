@@ -168,6 +168,15 @@ updates:
     cooldown:
       default-days: 7
       semver-major-days: 14
+    # typescript-eslint publishes its packages in lockstep, and each one requires
+    # its siblings at the same version as a peer. Bumped alone, the plugin cannot
+    # install beside the older parser and `npm ci` fails with ERESOLVE (ksail#8942).
+    # Group them so Dependabot raises a single PR that moves the whole set together.
+    groups:
+      typescript-eslint:
+        patterns:
+          - "typescript-eslint"
+          - "@typescript-eslint/*"
     ignore:
       # @types/vscode must not be newer than engines.vscode in vsce/package.json,
       # or `vsce package` refuses to build. Both move together, on purpose, when
