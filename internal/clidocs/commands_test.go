@@ -74,8 +74,7 @@ func TestExtensionCommandsExist(t *testing.T) {
 	require.Len(t, serverCommands, 1, "the command that starts the AI server")
 	requireCommand(t, server, literals(serverCommands[0][1]))
 
-	source := read(t, clusters)
-	functions := strings.Split(source, "\n}\n")
+	functions := strings.Split(read(t, clusters), "\n}\n")
 	common := functions[slices.IndexFunc(functions, func(function string) bool {
 		return strings.Contains(function, "function addCommonClusterArgs(")
 	})]
@@ -96,21 +95,24 @@ func TestExtensionCommandsExist(t *testing.T) {
 
 			requireCommand(t, clusters, args)
 
-			// Options that the function adds later.
 			for _, option := range appended.FindAllStringSubmatch(function, -1) {
 				requireCommand(t, clusters, []string{args[0], args[1], option[1]})
 			}
 		}
-	}
 
-	for _, match := range namedVerb.FindAllStringSubmatch(source, -1) {
-		checked++
+		for _, match := range namedVerb.FindAllStringSubmatch(function, -1) {
+			checked++
 
-		requireCommand(
-			t,
-			clusters,
-			[]string{"cluster", match[1], "--name", "value", "--provider", "Docker"},
-		)
+			requireCommand(
+				t,
+				clusters,
+				[]string{"cluster", match[1], "--name", "value", "--provider", "Docker"},
+			)
+
+			for _, option := range appended.FindAllStringSubmatch(function, -1) {
+				requireCommand(t, clusters, []string{"cluster", match[1], option[1]})
+			}
+		}
 	}
 
 	require.GreaterOrEqual(t, checked, 11, "the search no longer finds the extension's commands")
