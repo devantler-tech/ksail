@@ -38,7 +38,7 @@ KSail does not record the command's arguments, your user name, or the text of er
 
 If the server does not answer, KSail waits at most two seconds at the end of the command and then gives up with a one-line warning. The command's result does not change.
 
-A command that you stop with Ctrl+C sends no trace.
+If you stop a command with Ctrl+C, its trace can be missing or incomplete.
 
 ## Which builds are instrumented
 

@@ -39,6 +39,7 @@ var (
 	errUnsupportedProtocol = errors.New("unsupported OTEL_EXPORTER_OTLP_PROTOCOL")
 	errNotStarted          = errors.New("tracing could not start")
 	errInvalidServer       = errors.New("not a usable address, so no traces are sent")
+	errInvalidAttributes   = errors.New("OTEL_RESOURCE_ATTRIBUTES is not a list of name=value")
 	errInvalidHeaders      = errors.New(
 		"not a list of name=value, so the server may refuse the traces",
 	)
@@ -59,8 +60,9 @@ func Start(ctx context.Context, version string) (context.Context, *Command) {
 	func() {
 		// An invalid setting must not stop the command.
 		defer func() {
-			if recovered := recover(); recovered != nil {
-				otel.Handle(fmt.Errorf("%w: %v", errNotStarted, recovered))
+			// What it recovers can quote a setting, so it is not printed.
+			if recover() != nil {
+				warn(errNotStarted)
 			}
 		}()
 
@@ -81,11 +83,18 @@ func start(ctx context.Context, version string) *Command {
 
 	// OpenTelemetry quotes an invalid setting in its own log, also when it holds a key.
 	otel.SetLogger(logr.Discard())
+	otel.SetErrorHandler(otel.ErrorHandlerFunc(report))
 	checkHeaders()
 
 	exporter, err := newExporter(ctx)
+	if errors.Is(err, errUnsupportedProtocol) {
+		warn(err)
+
+		return nil
+	}
+
 	if err != nil {
-		otel.Handle(err)
+		report(err)
 
 		return nil
 	}
@@ -102,7 +111,7 @@ func start(ctx context.Context, version string) *Command {
 		resource.WithFromEnv(),
 	)
 	if err != nil {
-		otel.Handle(err)
+		warn(errInvalidAttributes)
 	}
 
 	provider := sdktrace.NewTracerProvider(
@@ -142,7 +151,7 @@ func (c *Command) Finish(executed *cobra.Command, failure error) {
 
 	err := c.provider.Shutdown(ctx)
 	if err != nil {
-		otel.Handle(fmt.Errorf("send traces: %w", err))
+		report(err)
 	}
 }
 
@@ -162,7 +171,7 @@ func enabled() bool {
 
 		server, err := url.Parse(value)
 		if err != nil || (protocol() != "grpc" && !isWebAddress(server)) {
-			otel.Handle(fmt.Errorf("%s is %w", name, errInvalidServer))
+			warn(fmt.Errorf("%s is %w", name, errInvalidServer))
 
 			return false
 		}
@@ -180,7 +189,7 @@ func checkHeaders() {
 	} {
 		for header := range strings.SplitSeq(os.Getenv(name), ",") {
 			if strings.TrimSpace(header) != "" && !isReadable(header) {
-				otel.Handle(fmt.Errorf("%s is %w", name, errInvalidHeaders))
+				warn(fmt.Errorf("%s is %w", name, errInvalidHeaders))
 
 				break
 			}
@@ -217,12 +226,12 @@ func newExporter(ctx context.Context) (*otlptrace.Exporter, error) {
 	)
 
 	switch protocol() {
-	case "", "http/protobuf":
-		exporter, err = otlptracehttp.New(ctx)
+	case "", "http/protobuf", "http/json":
+		exporter, err = otlptracehttp.New(ctx, otlptracehttp.WithProxy(directProxy))
 	case "grpc":
 		exporter, err = otlptracegrpc.New(ctx)
 	default:
-		return nil, fmt.Errorf("%w: %q", errUnsupportedProtocol, protocol())
+		return nil, errUnsupportedProtocol
 	}
 
 	if err != nil {
