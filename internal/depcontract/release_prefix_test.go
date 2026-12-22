@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"slices"
-	"strings"
 	"testing"
 
 	"gopkg.in/yaml.v3"
@@ -50,11 +49,7 @@ func TestCheckToolingUpdatesDoNotRelease(t *testing.T) {
 	}{
 		{"quiet prefixes", actions + quietPrefix + docs + quietPrefix + vsce + dev, nil},
 		{"no prefix", actions + docs + quietPrefix + vsce + dev, errToolingUpdateReleases},
-		{
-			"releasing prefix",
-			actions + quietPrefix + docs + fix + vsce + dev,
-			errToolingUpdateReleases,
-		},
+		{"releasing prefix", actions + quietPrefix + docs + fix + vsce + dev, errToolingUpdateReleases},
 		{
 			"development updates fall back to a releasing prefix",
 			actions + quietPrefix + docs + quietPrefix + vsce + fix,
@@ -68,6 +63,16 @@ func TestCheckToolingUpdatesDoNotRelease(t *testing.T) {
 		{
 			"releasing prefix that carries its scope",
 			actions + "    commit-message:\n      prefix: fix(deps)\n" + docs + quietPrefix + vsce + dev,
+			errToolingUpdateReleases,
+		},
+		{
+			"releasing prefix that carries a subject",
+			actions + "    commit-message:\n      prefix: \"fix: update\"\n" + docs + quietPrefix + vsce + dev,
+			errToolingUpdateReleases,
+		},
+		{
+			"releasing prefix in capitals",
+			actions + "    commit-message:\n      prefix: FIX\n" + docs + quietPrefix + vsce + dev,
 			errToolingUpdateReleases,
 		},
 		{"missing entry", actions + quietPrefix + docs + quietPrefix, errToolingUpdateReleases},
@@ -126,14 +131,11 @@ func checkToolingUpdatesDoNotRelease(contents []byte) error {
 	return nil
 }
 
-// publishesRelease reports whether semantic-release publishes a version for a commit prefix.
-// No prefix counts as one, because Dependabot then copies the prefix it finds in the history.
+// publishesRelease reports whether semantic-release may publish a version for a commit prefix.
+// Only plain types that are known to publish nothing pass, so no spelling of a releasing type
+// can slip through. No prefix fails too: Dependabot then copies the one it finds in the history.
 func publishesRelease(prefix string) bool {
-	commitType, _, _ := strings.Cut(prefix, "(")
-	commitType = strings.TrimRight(commitType, ": ")
-
-	return strings.Contains(prefix, "!") ||
-		slices.Contains([]string{"", "fix", "feat", "perf", "revert"}, commitType)
+	return !slices.Contains([]string{"build", "chore", "ci", "docs", "test"}, prefix)
 }
 
 func allPrefixes(update dependabotUpdate) []string {
