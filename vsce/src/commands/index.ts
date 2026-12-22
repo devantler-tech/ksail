@@ -14,16 +14,20 @@ import {
   clusterInfo,
   createCluster,
   deleteCluster,
+  findManagedClusters,
   getBinaryPath,
   initCluster,
   listClusters,
   parseClusterName,
+  parseContextDistribution,
+  requireProvider,
   resolveContext,
   restoreCluster,
   startCluster,
   stopCluster,
   switchCluster,
   updateCluster,
+  type ClusterTarget,
 } from "../ksail/index.js";
 import type { KSailCloudCluster } from "../kubernetes/index.js";
 import {
@@ -51,10 +55,9 @@ function resolveCloudTarget(
 }
 
 /**
- * Resolve a Cluster Explorer command target to a KSail cluster name.
- * Returns the cluster name if the target is a KSail-managed context node.
+ * Resolve a Cluster Explorer command target to its kubeconfig context name.
  */
-function resolveClusterExplorerTarget(
+function resolveClusterExplorerContext(
   clusterExplorerAPI: API<ClusterExplorerV1_1> | undefined,
   target?: unknown
 ): string | undefined {
@@ -62,10 +65,19 @@ function resolveClusterExplorerTarget(
     return undefined;
   }
   const node = clusterExplorerAPI.api.resolveCommandTarget(target);
-  if (!node || node.nodeType !== "context") {
-    return undefined;
-  }
-  return parseClusterName(node.name);
+  return node?.nodeType === "context" ? node.name : undefined;
+}
+
+/**
+ * Resolve a Cluster Explorer command target to a KSail cluster name.
+ * Returns the cluster name if the target is a KSail-managed context node.
+ */
+function resolveClusterExplorerTarget(
+  clusterExplorerAPI: API<ClusterExplorerV1_1> | undefined,
+  target?: unknown
+): string | undefined {
+  const contextName = resolveClusterExplorerContext(clusterExplorerAPI, target);
+  return contextName ? parseClusterName(contextName) : undefined;
 }
 
 /**
@@ -107,6 +119,40 @@ export function registerCommands(deps: CommandDeps): void {
     const clusters = await listClusters();
     const selected = await promptClusterSelection(clusters, promptMessage);
     return selected?.name;
+  }
+
+  /**
+   * Resolve exactly one cluster, with its provider, for a command that changes
+   * or deletes it. Asks when a context fits clusters on several providers.
+   * Returns undefined if the user cancels the selection.
+   */
+  async function resolveManagedClusterOrPrompt(
+    target: unknown | undefined,
+    promptMessage: string
+  ): Promise<ClusterTarget | undefined> {
+    const cloud = resolveCloudTarget(cloudExplorerAPI, target);
+    if (cloud) {
+      return requireProvider(cloud);
+    }
+
+    const contextName = resolveClusterExplorerContext(clusterExplorerAPI, target);
+    const clusterName = contextName ? parseClusterName(contextName) : undefined;
+    const clusters = await listClusters();
+    if (!contextName || !clusterName) {
+      return promptClusterSelection(clusters.filter((c) => c.provider !== ""), promptMessage);
+    }
+
+    const matches = findManagedClusters(
+      clusters,
+      clusterName,
+      parseContextDistribution(contextName)
+    );
+    if (matches.length === 0) {
+      throw new Error(
+        `KSail did not find cluster "${clusterName}" on any provider that it can reach`
+      );
+    }
+    return matches.length === 1 ? matches[0] : promptClusterSelection(matches, promptMessage);
   }
 
   /**
@@ -239,12 +285,13 @@ export function registerCommands(deps: CommandDeps): void {
       "ksail.cluster.delete",
       async (target?: unknown) => {
         try {
-          const clusterName = await resolveClusterNameOrPrompt(target, "Select cluster to delete");
-          if (!clusterName) {return;}
+          const cluster = await resolveManagedClusterOrPrompt(target, "Select cluster to delete");
+          if (!cluster) {return;}
+          const clusterName = cluster.name;
 
           // Confirm deletion
           const confirm = await vscode.window.showWarningMessage(
-            `Are you sure you want to delete cluster "${clusterName}"?`,
+            `Are you sure you want to delete cluster "${clusterName}" on ${cluster.provider}?`,
             { modal: true },
             "Delete"
           );
@@ -260,8 +307,8 @@ export function registerCommands(deps: CommandDeps): void {
 
           await executeWithProgress("Deleting cluster...", async () => {
             await deleteCluster(
+              cluster,
               {
-                name: clusterName,
                 deleteStorage,
                 force: true,
               },
@@ -285,11 +332,12 @@ export function registerCommands(deps: CommandDeps): void {
       "ksail.cluster.start",
       async (target?: unknown) => {
         try {
-          const clusterName = await resolveClusterNameOrPrompt(target, "Select cluster to start");
-          if (!clusterName) {return;}
+          const cluster = await resolveManagedClusterOrPrompt(target, "Select cluster to start");
+          if (!cluster) {return;}
+          const clusterName = cluster.name;
 
           await executeWithProgress("Starting cluster...", async () => {
-            await startCluster(clusterName, outputChannel);
+            await startCluster(cluster, outputChannel);
             vscode.window.showInformationMessage(
               `Cluster "${clusterName}" started successfully`
             );
@@ -308,11 +356,12 @@ export function registerCommands(deps: CommandDeps): void {
       "ksail.cluster.stop",
       async (target?: unknown) => {
         try {
-          const clusterName = await resolveClusterNameOrPrompt(target, "Select cluster to stop");
-          if (!clusterName) {return;}
+          const cluster = await resolveManagedClusterOrPrompt(target, "Select cluster to stop");
+          if (!cluster) {return;}
+          const clusterName = cluster.name;
 
           await executeWithProgress("Stopping cluster...", async () => {
-            await stopCluster(clusterName, outputChannel);
+            await stopCluster(cluster, outputChannel);
             vscode.window.showInformationMessage(
               `Cluster "${clusterName}" stopped successfully`
             );
@@ -436,11 +485,12 @@ export function registerCommands(deps: CommandDeps): void {
       "ksail.cluster.update",
       async (target?: unknown) => {
         try {
-          const clusterName = await resolveClusterNameOrPrompt(target, "Select cluster to update");
-          if (!clusterName) {return;}
+          const cluster = await resolveManagedClusterOrPrompt(target, "Select cluster to update");
+          if (!cluster) {return;}
+          const clusterName = cluster.name;
 
           await executeWithProgress("Updating cluster...", async () => {
-            await updateCluster(clusterName, outputChannel);
+            await updateCluster(cluster, outputChannel);
             vscode.window.showInformationMessage(
               `Cluster "${clusterName}" updated successfully`
             );
