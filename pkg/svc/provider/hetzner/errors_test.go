@@ -146,6 +146,22 @@ func TestIsRetryableHetznerError(t *testing.T) {
 			wantRetry: true,
 		},
 		{
+			name: "Unavailable",
+			err: hcloud.Error{
+				Code:    "unavailable",
+				Message: "service temporarily unavailable",
+			},
+			wantRetry: true,
+		},
+		{
+			name: "Unauthorized_NotRetryable",
+			err: hcloud.Error{
+				Code:    hcloud.ErrorCodeUnauthorized,
+				Message: "unauthorized",
+			},
+			wantRetry: false,
+		},
+		{
 			name: "PlacementError_NotRetryable",
 			err: hcloud.Error{
 				Code:    hcloud.ErrorCodePlacementError,

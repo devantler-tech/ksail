@@ -41,6 +41,10 @@ var (
 	ErrFloatingIPNotOwned = errors.New("floating IP exists but is not ksail-owned")
 )
 
+// errorCodeUnavailable is the code Hetzner sends with "service temporarily unavailable".
+// The Hetzner client has no constant for it.
+const errorCodeUnavailable hcloud.ErrorCode = "unavailable"
+
 // retryableErrorCodes are Hetzner API error codes that warrant a retry.
 // These represent transient conditions that may resolve on subsequent attempts.
 //
@@ -55,6 +59,7 @@ var retryableErrorCodes = []hcloud.ErrorCode{
 	hcloud.ErrorCodeMaintenance,         // Service under maintenance
 	hcloud.ErrorCodeRobotUnavailable,    // Robot service unavailable
 	hcloud.ErrorCodeLocked,              // Resource locked by another action
+	errorCodeUnavailable,                // Whole service temporarily unavailable
 }
 
 // IsRetryableHetznerError returns true if the error is a transient Hetzner API error
@@ -65,6 +70,13 @@ func IsRetryableHetznerError(err error) bool {
 	}
 
 	return hcloud.IsError(err, retryableErrorCodes...)
+}
+
+// isRetryableListError also retries a rejected token. Hetzner can briefly reject a
+// token that is valid, and repeating a list changes nothing. A token that really is
+// invalid still fails once the retries run out.
+func isRetryableListError(err error) bool {
+	return IsRetryableHetznerError(err) || hcloud.IsError(err, hcloud.ErrorCodeUnauthorized)
 }
 
 // IsPlacementError returns true if the error is a Hetzner placement error,
