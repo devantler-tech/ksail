@@ -3,6 +3,9 @@ package kubectl_test
 import (
 	"context"
 	"errors"
+	"fmt"
+	"os"
+	"os/exec"
 	"strings"
 	"sync"
 	"testing"
@@ -132,4 +135,35 @@ func TestExecuteSafelyConcurrent(t *testing.T) {
 	for i, err := range errs {
 		require.Errorf(t, err, "goroutine %d expected a recovered fatal error", i)
 	}
+}
+
+// failingProcess tells the test below to be the process that a failed command ends.
+const failingProcess = "KSAIL_TEST_FAILING_KUBECTL_PROCESS"
+
+// TestBeforeExitRunsWhenACommandEndsTheProcess needs a second process, because the failure ends it.
+func TestBeforeExitRunsWhenACommandEndsTheProcess(t *testing.T) {
+	t.Parallel()
+
+	if os.Getenv(failingProcess) != "" {
+		kubectl.BeforeExit(func(err error) { _, _ = fmt.Fprintln(os.Stderr, "hook got:", err) })
+
+		// A safe run overrides how failures end, and must put the hook back.
+		_ = kubectl.ExecuteSafely(context.Background(), newSilentCmd(
+			func(_ *cobra.Command, _ []string) { cmdutil.CheckErr(errBoom) },
+		))
+
+		cmdutil.CheckDiffErr(errBoom)
+	}
+
+	process := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^"+t.Name()+"$") //nolint:gosec // runs itself
+
+	process.Env = append(os.Environ(), failingProcess+"=1")
+
+	output, err := process.CombinedOutput()
+
+	var exit *exec.ExitError
+
+	require.ErrorAs(t, err, &exit)
+	require.Equal(t, 2, exit.ExitCode())
+	require.Equal(t, "error: boom\nhook got: error: boom\n", string(output))
 }
