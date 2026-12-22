@@ -15,8 +15,8 @@ import (
 )
 
 var (
-	errNotSent  = errors.New("traces were not sent")
-	errRedirect = errors.New("the server sent the traces to another address")
+	errProblem  = errors.New("problem with OpenTelemetry")
+	errRedirect = errors.New("the server tried to redirect the traces, which KSail refuses")
 
 	refusal = regexp.MustCompile(`^(?:.*: )?failed to send to \S+: (\d{3})\b`)
 )
@@ -29,7 +29,7 @@ func warn(err error) {
 // report prints an error of OpenTelemetry. Such an error can quote the answer of the server or a setting,
 // and with it a key, so only its kind is printed.
 func report(err error) {
-	warn(fmt.Errorf("%w: %s", errNotSent, kind(err)))
+	warn(fmt.Errorf("%w: %s", errProblem, kind(err)))
 }
 
 func kind(err error) string {
@@ -41,7 +41,7 @@ func kind(err error) string {
 	case errors.Is(err, errRedirect):
 		return errRedirect.Error()
 	case errors.Is(err, context.DeadlineExceeded), code == codes.DeadlineExceeded:
-		return "the server did not answer in time"
+		return "the server did not accept the traces in time"
 	case errors.As(err, &connection), code == codes.Unavailable:
 		return "no connection to the server"
 	case answer != nil:
@@ -49,11 +49,11 @@ func kind(err error) string {
 	case code != codes.Unknown:
 		return "the server answered " + code.String()
 	default:
-		return "check the OTEL_ settings"
+		return "check the OTEL_ settings and the server"
 	}
 }
 
-// directProxy keeps the user's proxy settings and stops redirects. A redirect would take the traces, and a
+// directProxy keeps the user's proxy settings and stops redirects to another server. They would take the traces, and a
 // key in a header that Go does not know, to a server that the user did not name.
 func directProxy(request *http.Request) (*url.URL, error) {
 	if request.Response != nil {

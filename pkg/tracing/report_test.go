@@ -73,7 +73,7 @@ func TestARedirectDoesNotTakeTheTracesElsewhere(t *testing.T) {
 
 	output := printed(t)
 	assert.Zero(t, elsewhere.Load())
-	assert.Contains(t, output, "another address")
+	assert.Contains(t, output, "which KSail refuses")
 }
 
 func TestJSONIsAccepted(t *testing.T) {
