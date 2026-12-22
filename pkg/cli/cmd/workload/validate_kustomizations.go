@@ -39,11 +39,23 @@ func (v *kustomizationValidator) run(
 		}))...,
 	)
 
+	// The configured Flux sync applies its entrypoint in standalone form.
+	var standaloneEntry string
+	if v.coverage != nil {
+		standaloneEntry = v.coverage.dir
+	}
+
 	plan, bindingErr := planFluxBindings(
-		v.dirPath, v.sourceRoots, v.kustomizations, v.renderedOutputs(), v.composer(ctx),
+		v.dirPath,
+		v.sourceRoots,
+		v.kustomizations,
+		v.renderedOutputs(),
+		v.composer(ctx),
+		standaloneEntry,
 	)
 	v.plan = plan
 	v.composedOnly = v.findComposedOnly(ctx, bindingErr)
+	delete(v.composedOnly, standaloneEntry)
 
 	// Report each folder's build and validation verdict after determining how
 	// the cluster receives it.
@@ -64,7 +76,12 @@ func (v *kustomizationValidator) run(
 
 	v.sink.report(cmd)
 
-	return errors.Join(err, kyvernoErr)
+	err = errors.Join(err, kyvernoErr)
+	if err != nil {
+		return err
+	}
+
+	return v.checkFluxWorkloadCoverage(ctx)
 }
 
 // build records the standalone output or failure for Flux binding and validation.

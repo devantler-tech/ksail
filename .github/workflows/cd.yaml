@@ -175,13 +175,6 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: 🔐 Login to Docker Hub
-        if: (vars.DOCKERHUB_USERNAME != '') && needs.validate-release-ref.outputs.release-mode == 'build'
-        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
-        with:
-          username: ${{ vars.DOCKERHUB_USERNAME }}
-          password: ${{ secrets.DOCKERHUB_TOKEN }}
-
       - name: 🔏 Install Cosign
         if: needs.validate-release-ref.outputs.release-mode == 'build'
         uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
@@ -502,7 +495,7 @@ jobs:
 
       - name: 🛠️ Setup desktop build (Go, Node.js, webview deps, staged web UI)
         if: needs.validate-release-ref.outputs.release-mode == 'build'
-        uses: devantler-tech/ksail/.github/actions/setup-desktop-build@c58591185f8ab1ba31d39057d841affcf9152afa
+        uses: devantler-tech/ksail/.github/actions/setup-desktop-build@b5d30c20c01d258601673635b233619ff4069865
 
       - name: 🏷️ Extract version from tag
         if: needs.validate-release-ref.outputs.release-mode == 'build'

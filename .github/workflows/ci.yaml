@@ -46,96 +46,12 @@ concurrency:
 permissions: {}
 
 jobs:
-  # cancel-stale-merge-queue — kept for future use when jobs are moved to merge_group
-  # cancel-stale-merge-queue:
-  #   name: 🧹 Cancel Stale Merge Queue Runs
-  #   if: github.event_name == 'merge_group'
-  #   runs-on: ubuntu-latest
-  #   timeout-minutes: 2
-  #   permissions:
-  #     actions: write
-  #   steps:
-  #     - name: Cancel previous runs for same merge queue entry
-  #       uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
-  #       with:
-  #         script: |
-  #           const ref = context.ref;
-  #           const match = ref.match(/^(refs\/heads\/gh-readonly-queue\/.+)-[0-9a-f]+$/);
-  #           if (!match) {
-  #             console.log('Not a merge queue ref, skipping');
-  #             return;
-  #           }
-  #           const stablePrefix = match[1];
-  #
-  #           for (const status of ['in_progress', 'queued']) {
-  #             let page = 1;
-  #             while (true) {
-  #               const { data: { workflow_runs: runs } } = await github.rest.actions.listWorkflowRuns({
-  #                 owner: context.repo.owner,
-  #                 repo: context.repo.repo,
-  #                 workflow_id: 'ci.yaml',
-  #                 event: 'merge_group',
-  #                 status,
-  #                 per_page: 100,
-  #                 page,
-  #               });
-  #
-  #               if (runs.length === 0) break;
-  #
-  #               for (const run of runs) {
-  #                 if (run.run_number >= context.runNumber) continue;
-  #                 const runRef = `refs/heads/${run.head_branch}`;
-  #                 const runMatch = runRef.match(/^(refs\/heads\/gh-readonly-queue\/.+)-[0-9a-f]+$/);
-  #                 if (runMatch && runMatch[1] === stablePrefix) {
-  #                   console.log(`Cancelling stale run ${run.id} (${runRef})`);
-  #                   try {
-  #                     await github.rest.actions.cancelWorkflowRun({
-  #                       owner: context.repo.owner,
-  #                       repo: context.repo.repo,
-  #                       run_id: run.id,
-  #                     });
-  #                   } catch (error) {
-  #                     if (error && (error.status === 409 || error.status === 422)) {
-  #                       console.log(`Skipping run ${run.id}; it is no longer cancellable (${error.status})`);
-  #                       continue;
-  #                     }
-  #                     throw error;
-  #                   }
-  #                 }
-  #               }
-  #
-  #               if (runs.length < 100) break;
-  #               page += 1;
-  #             }
-  #           }
-
-  # Wait for sufficient GitHub API rate limit before proceeding
-  rate-limit-gate:
-    name: ⏳ Rate Limit Gate
-    if: github.event_name != 'merge_group' && !inputs.run_local_recovery_trial
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    permissions:
-      contents: read
-    steps:
-      - name: 📄 Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - uses: ./.github/actions/rate-limit-gate
-        with:
-          # Stay under this job's 5-minute timeout so the gate can report an outage or exhaustion
-          # itself instead of being cancelled by the runner.
-          max-wait: "240"
-
-  # Detect which file categories changed to conditionally run jobs
+  # Check API quota before selecting jobs, using the same checkout and runner.
   changes:
     name: 🔍 Detect Changes
-    if: github.event_name != 'merge_group'
-    needs: [rate-limit-gate]
+    if: github.event_name != 'merge_group' && !inputs.run_local_recovery_trial
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 10
     permissions:
       contents: read
       pull-requests: read
@@ -172,7 +88,18 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: ⏳ Check GitHub API quota
+        timeout-minutes: 5
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MIN_REMAINING: "100"
+          # Leave time for the script to report why it could not proceed.
+          MAX_WAIT: "240"
+        run: bash .github/actions/rate-limit-gate/wait-for-rate-limit.sh
+
       - name: 🔍 Filter paths
+        timeout-minutes: 5
         uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
         id: filter
         with:
@@ -1192,7 +1119,7 @@ jobs:
       - name: 🧹 Free disk space
         if: steps.calico-cache.outputs.cache-hit != 'true'
         # Only cold compilation needs the large working-space reclamation.
-        uses: devantler-tech/ksail/.github/actions/free-disk-space@c58591185f8ab1ba31d39057d841affcf9152afa
+        uses: devantler-tech/ksail/.github/actions/free-disk-space@b5d30c20c01d258601673635b233619ff4069865
 
       - name: ♻️ Restore Go modules
         if: steps.calico-cache.outputs.cache-hit != 'true'
@@ -1592,7 +1519,7 @@ jobs:
       - name: 📤 Open PR for generated changes (protected branch)
         id: protected-repair
         if: github.event_name != 'pull_request'
-        uses: peter-evans/create-pull-request@3ffccacd46053766916f087ce41d627c0b8cf2d1 # v8.1.3
+        uses: peter-evans/create-pull-request@197560e40247a4a511e4a792e6dbcfbcabd37b03 # v8.1.4
         with:
           token: ${{ steps.generate-token.outputs.token }}
           commit-message: "chore: sync modules and update generated files"
@@ -2093,7 +2020,7 @@ jobs:
       # This job already waits for the producer. Reuse its exact sealed bytes
       # instead of restoring Go modules or compiling again after cache eviction.
       - name: 📥 Restore KSail binary
-        uses: devantler-tech/ksail/.github/actions/restore-ksail-binary@c58591185f8ab1ba31d39057d841affcf9152afa
+        uses: devantler-tech/ksail/.github/actions/restore-ksail-binary@b5d30c20c01d258601673635b233619ff4069865
         with:
           artifact-id: ${{ needs.build-artifact.outputs.artifact-id }}
           binary-sha256: ${{ needs.build-artifact.outputs.binary-sha256 }}
@@ -2307,7 +2234,7 @@ jobs:
 
       - name: 📥 Restore KSail binary
         # Pin the identical published action until actionlint supports $/ references.
-        uses: devantler-tech/ksail/.github/actions/restore-ksail-binary@c58591185f8ab1ba31d39057d841affcf9152afa
+        uses: devantler-tech/ksail/.github/actions/restore-ksail-binary@b5d30c20c01d258601673635b233619ff4069865
         with:
           artifact-id: ${{ needs.build-artifact.outputs.artifact-id }}
           binary-sha256: ${{ needs.build-artifact.outputs.binary-sha256 }}
@@ -2604,11 +2531,6 @@ jobs:
             exit 1
           fi
 
-      - name: Verify bounded release build experiment admission
-        run: |
-          shellcheck .github/scripts/collect-release-build-experiment.sh .github/scripts/release-build-samples.lib.sh .github/scripts/release-build-experiment.test.sh
-          bash .github/scripts/release-build-experiment.test.sh
-
   # Exercise the unchanged production failure/capture/upload programs in the native
   # Actions engine, with a known-invalid distribution that refuses before cloud work.
   # Baseline order must miss the artifact; the production order must upload it (#7700).
@@ -2882,7 +2804,7 @@ jobs:
         with:
           persist-credentials: false
       - name: 🧹 Free runner disk
-        uses: devantler-tech/ksail/.github/actions/free-disk-space@c58591185f8ab1ba31d39057d841affcf9152afa
+        uses: devantler-tech/ksail/.github/actions/free-disk-space@b5d30c20c01d258601673635b233619ff4069865
       - name: ⚙️ Setup Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
@@ -2974,7 +2896,17 @@ jobs:
     name: Retired repository links
     permissions:
       contents: read
-    uses: devantler-tech/.github/.github/workflows/validate-retired-repo-links.yaml@c397bbc3bee9ec3fc5c87570ec957664f2a39df9 # v26.10.3
+    uses: devantler-tech/.github/.github/workflows/validate-retired-repo-links.yaml@c1b899d8d7169adb849e3765f2722b7f19fec533 # v26.21.23
+
+  megalinter:
+    name: MegaLinter
+    if: ${{ !inputs.run_local_recovery_trial }}
+    permissions:
+      contents: read
+    uses: devantler-tech/.github/.github/workflows/validate-megalinter.yaml@c1b899d8d7169adb849e3765f2722b7f19fec533 # v26.21.23
+    with:
+      flavor: go
+      use-current-actionlint: true
 
   require-checks-in-pr:
     name: ${{ github.event_name == 'workflow_dispatch' && inputs.run_local_recovery_trial && 'Local Recovery Trial - Checks' || 'CI - Required Checks' }}
@@ -2985,7 +2917,7 @@ jobs:
     needs:
       [
         retired-repo-links,
-        rate-limit-gate,
+        megalinter,
         changes,
         ci-go,
         wait-for-validate-go,
@@ -3026,12 +2958,12 @@ jobs:
       ]
     if: ${{ always() }}
     steps:
-      - uses: devantler-tech/.github/actions/aggregate-job-checks@c397bbc3bee9ec3fc5c87570ec957664f2a39df9 # v26.10.3
+      - uses: devantler-tech/.github/actions/aggregate-job-checks@c1b899d8d7169adb849e3765f2722b7f19fec533 # v26.21.23
         with:
           check-workflow-startup: ${{ contains(fromJSON('["pull_request","push","merge_group"]'), github.event_name) }}
           job-results: >-
             ${{ needs.retired-repo-links.result }}
-            ${{ needs.rate-limit-gate.result }}
+            ${{ !inputs.run_local_recovery_trial && (needs.megalinter.result == 'success' && 'success' || 'failure') || 'skipped' }}
             ${{ needs.changes.result }}
             ${{ needs.ci-go.result }}
             ${{ needs.wait-for-validate-go.result }}

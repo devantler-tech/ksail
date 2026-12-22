@@ -344,9 +344,9 @@ func EditNewFile(opts EditOpts, inputStore sops.Store) ([]byte, error) {
 		return nil, fmt.Errorf("%w", ErrStoreNoExampleGeneration)
 	}
 
-	encConfig := EncryptConfig{
-		KeyGroups:      []sops.KeyGroup{},
-		GroupThreshold: 0,
+	encConfig, err := LoadEncryptConfig(opts.InputPath)
+	if err != nil {
+		return nil, err
 	}
 
 	return editExample(EditExampleOpts{
