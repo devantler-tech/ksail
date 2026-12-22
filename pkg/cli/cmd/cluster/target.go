@@ -6,7 +6,6 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/devantler-tech/ksail/v7/pkg/apis/cluster/v1alpha1"
 	"github.com/devantler-tech/ksail/v7/pkg/cli/kubeconfig"
 	"github.com/devantler-tech/ksail/v7/pkg/cli/lifecycle"
 	clusterdetector "github.com/devantler-tech/ksail/v7/pkg/svc/detector/cluster"
@@ -77,30 +76,28 @@ func resolveNamedContext(config *clientcmdapi.Config, clusterName string) (strin
 		return resolveContextName(config, clusterName)
 	}
 
-	for _, name := range []string{clusterName, withoutDistribution(clusterName)} {
-		var matches []string
+	var matches []string
 
-		for contextName := range config.Contexts {
-			if clusterdetector.NamesCluster(contextName, name) {
-				matches = append(matches, contextName)
-			}
+	for contextName := range config.Contexts {
+		if clusterdetector.NamesCluster(contextName, clusterName) {
+			matches = append(matches, contextName)
 		}
+	}
 
-		switch len(matches) {
-		case 0:
-		case 1:
-			return matches[0], nil
-		default:
-			slices.Sort(matches)
+	if len(matches) == 1 {
+		return matches[0], nil
+	}
 
-			return "", fmt.Errorf(
-				"%w: '%s' is the name of several contexts: %s (%s)",
-				ErrAmbiguousCluster,
-				clusterName,
-				strings.Join(matches, ", "),
-				howToChoose(clusterName, matches),
-			)
-		}
+	if len(matches) > 1 {
+		slices.Sort(matches)
+
+		return "", fmt.Errorf(
+			"%w: '%s' is the name of several contexts: %s (%s)",
+			ErrAmbiguousCluster,
+			clusterName,
+			strings.Join(matches, ", "),
+			howToChoose(clusterName, matches),
+		)
 	}
 
 	closest, err := resolveContextName(config, clusterName)
@@ -125,16 +122,4 @@ func howToChoose(clusterName string, matches []string) string {
 	}
 
 	return hint
-}
-
-// withoutDistribution removes the distribution that the cluster list shows behind a name, such as
-// " (Vanilla)". Other text in parentheses belongs to the name.
-func withoutDistribution(clusterName string) string {
-	for _, distribution := range v1alpha1.ValidDistributions() {
-		if name, found := strings.CutSuffix(clusterName, " ("+distribution.String()+")"); found {
-			return name
-		}
-	}
-
-	return clusterName
 }
