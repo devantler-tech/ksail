@@ -499,3 +499,20 @@ func TestFinishNeverPanics(t *testing.T) {
 	assert.NotPanics(t, func() { telemetryRun.Finish(nil, errPrivate) })
 	assert.NotPanics(t, func() { telemetry.NoteConfig(context.Background(), nil, nil) })
 }
+
+func TestTheInterfaceIsTheOneThatStartedTheCommand(t *testing.T) {
+	t.Parallel()
+
+	for startedBy, want := range map[string]string{
+		"": "cli", "vscode": "vscode", telemetry.InterfaceMCP: "mcp", "/home/jane": "other",
+	} {
+		target := newServer(t, nil)
+		key, _, _ := strings.Cut(telemetry.StartedBy(""), "=")
+
+		run(newClient(t, target, "on", map[string]string{key: startedBy}), nil, "cluster", "info")
+
+		body, sent := target.body.Load().([]byte)
+		require.True(t, sent)
+		assert.Equal(t, want, attributes(t, body)["interface"])
+	}
+}

@@ -287,6 +287,7 @@ func executeCommand(
 		command,
 		args...)
 	cmd.Dir = opts.WorkingDirectory
+	cmd.Env = append(cmd.Environ(), opts.Environment...)
 
 	// Log command execution for debugging
 	if opts.Logger != nil {

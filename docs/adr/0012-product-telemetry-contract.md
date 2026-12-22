@@ -42,6 +42,9 @@ is no free-form field.
 `distribution`, `provider` and `gitops` are `none` when the operation loaded no cluster configuration.
 Showing help, shell completion and `ksail telemetry` itself are not operations.
 
+The AI assistant, the chats and the VS Code extension run KSail as a program. They set `KSAIL_STARTED_BY`
+to their interface, so that their commands do not count as `cli`.
+
 A value outside its list becomes `other` before the event is built. An error is classified from its
 type, never from its text. One Go type builds events and is the only thing that can be sent, so an
 interface cannot add an attribute of its own. The OpenTelemetry exporter sends it, with every option set in
