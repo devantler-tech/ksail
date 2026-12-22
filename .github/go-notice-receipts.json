@@ -3,67 +3,67 @@
   "inputs": {
     ".github/go-license-policy.json": "c507824138b7bb69619a885de617dae724f2ad35b98842610999f10c03a13432",
     ".github/go-notice-materials.json": "2b7e6824550e65f2140492390a3bfc81f7f456ad786bc2974c57f4e1663ef353",
-    "go.mod": "d4a7645f6d5ba115d25e1866ab293be8eda8343e7874f916cf3d30e18ec9b7e0",
-    "go.sum": "602be6c82143f91fc64d31af023f755dc8ce148436605f126150b58c23acb879"
+    "go.mod": "46baac39b3124196e8d36b65111a3ebea1388393039cb129620c1e3615c3dd81",
+    "go.sum": "5f571012ad2570af076ac87df6bad4f70755a0ee21a9b14da7f2beb5f3b54120"
   },
   "toolchainVersion": "go1.27.5",
   "toolchainLicenseSha256": "911f8f5782931320f5b8d1160a76365b83aea6447ee6c04fa6d5591467db9dad",
   "targets": [
     {
       "target": "cli-darwin-arm64",
-      "noticesSha256": "f24c2103d387bc59a4715f78d5f0bc61679ccc6d5550f3069909264fa8fac704",
-      "manifestSha256": "60834b229c780e13cfddee1d8a334afcd32f71da93e5424d7613d0f8344664ab",
-      "packages": 5483,
-      "files": 27875
+      "noticesSha256": "9fa719dc7a8d863111d1038a49010ec1b8ea204f58ce9985ae9dce0ba0eb2ff3",
+      "manifestSha256": "1859b4d1a0649a5336742135278fad2f972941ee2b9b587da30d53d1b6cbf13c",
+      "packages": 5485,
+      "files": 27887
     },
     {
       "target": "cli-linux-amd64",
-      "noticesSha256": "2df38f40ce698e76614381cbc0ef15182e0580667ef06494ff6e42263f42742b",
-      "manifestSha256": "b3ef71b375e7e371e23564b6b6cd21027ea4b2e149d764f4dbfac086a16b806c",
-      "packages": 5498,
-      "files": 28267
+      "noticesSha256": "87c34d033aa7ef6eaa0763c510f4c30b9180ec3f5bcb1c847de60c6e9ef65ee2",
+      "manifestSha256": "ea581789685db0f740ceeb0dcf7280aa762fd2ac21cf9bbb31bd3dd757c07e6b",
+      "packages": 5500,
+      "files": 28279
     },
     {
       "target": "cli-linux-arm64",
-      "noticesSha256": "14edfc65c090449bd8ced47b28aef94eb55272a55bf932df0c7138cbb4dc0219",
-      "manifestSha256": "56d45144de3e60629f2ccb6a9382edc3eaad50a7ed334b270d42335a552f8311",
-      "packages": 5496,
-      "files": 28177
+      "noticesSha256": "059acbdd2bf62c82a65a0cf270ca7bdca9d32ad7d291c3e1b7092e9a6d746fa7",
+      "manifestSha256": "a7a7ee5e52749239e83476a31f5619a724d886162a9a0b814ba2b2e5970fb6c8",
+      "packages": 5498,
+      "files": 28189
     },
     {
       "target": "cli-windows-amd64",
-      "noticesSha256": "8c92bee63745a0b97a0b11fed312f54234a01fe29c57ad0c7290670efb76a8d9",
-      "manifestSha256": "6d303aebc5a07b19898f564d1df1e2f9e8cc6999e5497a0a7f711df8dbb4efbc",
-      "packages": 5484,
-      "files": 28028
+      "noticesSha256": "30d5e3efa249d93103e63acc12b4013476503a59a4869beaa05b544ca50054f0",
+      "manifestSha256": "5ca8a7d4af283474449601285977fdbd3d39a9ae7d2f3071590188ca25fa5df6",
+      "packages": 5486,
+      "files": 28040
     },
     {
       "target": "cli-windows-arm64",
-      "noticesSha256": "8deae1ee8db573b30c90eb14a63d7c842fa13270fa542ce3bc83a10ea10b3491",
-      "manifestSha256": "685bedeb05c330df386a522dac44470368e92877e229457066fd924536de93e7",
-      "packages": 5482,
-      "files": 27943
+      "noticesSha256": "d830be8a314e2b5afbba5fcddc8eedbbc225bb51cd59b1b220e5af62c4edf30a",
+      "manifestSha256": "a23d3409185cf436e14ae853d04ab7272c402f5a4e17c006935b55623a76a8d7",
+      "packages": 5484,
+      "files": 27955
     },
     {
       "target": "desktop-darwin-arm64",
-      "noticesSha256": "e52b7b19577f06bd43d4c23adb825ad9590d25e8903499189862eccb773675f4",
-      "manifestSha256": "727b0fa77fd818c6b7ac1f808bb113eef53d49d49eb0ac5bee30b005f62ad35a",
-      "packages": 5513,
-      "files": 28226
+      "noticesSha256": "23fbf6c08755cbdec0cf62ccbb8b8afece36f7247e1eca776549fce38584ffe0",
+      "manifestSha256": "70e5cbbf72985ce9946aef25e5241fb4c8dbb5329e2816f464d60c397f425ecd",
+      "packages": 5515,
+      "files": 28238
     },
     {
       "target": "desktop-linux-amd64",
-      "noticesSha256": "3e53af38c6d8ac51a35e6bf445d0bdcc32520fb9696fab7e3f371cc8a4e908cf",
-      "manifestSha256": "da02f05c08401efab8cc4fc14eddd1f892be7cd3baf919d7191e34874203a1dd",
-      "packages": 5533,
-      "files": 28619
+      "noticesSha256": "69af2044dba99b1ba2d66df5966b090c8690857d03f2ee50e1493411f1afb21d",
+      "manifestSha256": "ac60c6550ffc19e40a86443042066860553a767903d60f89802c5755749971de",
+      "packages": 5535,
+      "files": 28631
     },
     {
       "target": "desktop-windows-amd64",
-      "noticesSha256": "bbecbd02e9b706cf03659dda760ea086fa27d1e894394527166baa651bf873f7",
-      "manifestSha256": "c3edff78fd19f428875c09ac4778b1b2c53642f849023bd98cc087cd86f2cde6",
-      "packages": 5533,
-      "files": 28551
+      "noticesSha256": "61381e0dc4331670f0820a7a5b92ced996226cca917014cea7cbdbc7df22e6f1",
+      "manifestSha256": "4ebfc9cbec88c82b846b01365c721a3ee35376b765f430b5bf8b2701cb3ab465",
+      "packages": 5535,
+      "files": 28563
     }
   ]
 }
