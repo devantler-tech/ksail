@@ -49,7 +49,7 @@ func TestCheckToolingUpdatesDoNotRelease(t *testing.T) {
 	}{
 		{"quiet prefixes", actions + quietPrefix + docs + quietPrefix + vsce + dev, nil},
 		{"no prefix", actions + docs + quietPrefix + vsce + dev, errToolingUpdateReleases},
-		{"releasing prefix", actions + quietPrefix + docs + fix + vsce + dev, errToolingUpdateReleases},
+		{"fix prefix", actions + quietPrefix + docs + fix + vsce + dev, errToolingUpdateReleases},
 		{
 			"development updates fall back to a releasing prefix",
 			actions + quietPrefix + docs + quietPrefix + vsce + fix,
