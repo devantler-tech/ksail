@@ -73,6 +73,7 @@ func prepareAuditUpdateCommand(t *testing.T, provisioner clusterprovisioner.Prov
 	t.Chdir(workingDir)
 	writeTestConfigFiles(t, workingDir)
 
+	useFakeIdentityMarker(t)
 	t.Cleanup(cluster.SetProvisionerFactoryForTests(auditUpdateFactory{provisioner}))
 	t.Cleanup(cluster.ExportSetUpdateUnmanagedGuard(
 		func(context.Context, *lifecycle.ResolvedClusterInfo) error { return nil },
