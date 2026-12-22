@@ -1,6 +1,6 @@
 # 0012: Count what KSail is used for, without recording who uses it
 
-- Status: Proposed; nothing is implemented
+- Status: Proposed; the command line client exists behind the experimental gate and has no server to send to
 - Date: 2026-12-22
 - Related: #6523 (epic), #7966 (this decision)
 
@@ -38,6 +38,9 @@ is no free-form field.
 | `outcome`      | `ok`, `error`, `cancelled`                                                                             |
 | `error_class`  | `none`, `usage`, `config`, `docker`, `provider`, `network`, `timeout`, `cluster`, `internal`           |
 | `duration`     | `<1s`, `1-10s`, `10-60s`, `1-5m`, `>5m`                                                                |
+
+`distribution`, `provider` and `gitops` are `none` when the operation loaded no cluster configuration.
+Showing help, shell completion and `ksail telemetry` itself are not operations.
 
 A value outside its list becomes `other` before the event is built. An error is classified from its
 type, never from its text. One Go type builds events and is the only thing that can be sent, so an
@@ -105,6 +108,7 @@ open issues and discussions.
 ### Rollout and rollback
 
 1. The client ships behind the experimental gate, without the question. Tests cover both states.
+   Only turning telemetry on needs `--experimental`; turning it off always works.
 2. The maintainer's own machines run it as a canary. One canary event must reach the counts, and an
    opted-out run must produce no request.
 3. The documentation page lists every attribute, the retention, the operator and the off switch.

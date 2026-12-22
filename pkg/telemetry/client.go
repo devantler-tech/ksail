@@ -1,0 +1,148 @@
+package telemetry
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+)
+
+const (
+	doNotTrackEnvVar = "DO_NOT_TRACK"
+
+	settingOn       = "on"
+	settingOff      = "off"
+	settingDirMode  = 0o700
+	settingFileMode = 0o600
+
+	// sendTimeout is the longest that telemetry may hold up a command.
+	sendTimeout = 250 * time.Millisecond
+)
+
+// Client reads and stores the user's choice, and sends events when it allows that.
+type Client struct {
+	// Version is the build's version. Only a release sends events.
+	Version string
+	// Endpoint is the HTTPS address that receives events. A build without one sends nothing.
+	Endpoint string
+	// SettingPath is the file that holds the user's choice.
+	SettingPath string
+	// HTTPClient sends the event.
+	HTTPClient *http.Client
+	// Getenv reads the environment.
+	Getenv func(key string) string
+}
+
+// NewClient returns the client for this user and build.
+func NewClient(version, endpoint string) *Client {
+	settingPath := ""
+
+	home, err := os.UserHomeDir()
+	if err == nil {
+		settingPath = filepath.Join(home, ".ksail", "telemetry")
+	}
+
+	return &Client{
+		Version:     version,
+		Endpoint:    endpoint,
+		SettingPath: settingPath,
+		HTTPClient:  &http.Client{},
+		Getenv:      os.Getenv,
+	}
+}
+
+// Status is whether telemetry is on, and why.
+type Status struct {
+	Enabled bool
+	Reason  string
+}
+
+// Status reads the user's choice. Everything except a readable "on" means off.
+func (c *Client) Status() Status {
+	switch c.Getenv(doNotTrackEnvVar) {
+	case "", "0", "false":
+	default:
+		return Status{Reason: doNotTrackEnvVar + " is set"}
+	}
+
+	content, err := os.ReadFile(c.SettingPath)
+	if errors.Is(err, os.ErrNotExist) {
+		return Status{Reason: "you have not turned it on"}
+	}
+
+	switch setting := strings.TrimSpace(string(content)); {
+	case err == nil && setting == settingOn:
+		return Status{Enabled: true, Reason: "you turned it on"}
+	case err == nil && setting == settingOff:
+		return Status{Reason: "you turned it off"}
+	default:
+		return Status{Reason: "the setting in " + c.SettingPath + " cannot be read"}
+	}
+}
+
+// Set stores the user's choice.
+func (c *Client) Set(enabled bool) error {
+	setting := settingOff
+	if enabled {
+		setting = settingOn
+	}
+
+	err := os.MkdirAll(filepath.Dir(c.SettingPath), settingDirMode)
+	if err != nil {
+		return fmt.Errorf("create the settings directory: %w", err)
+	}
+
+	err = os.WriteFile(c.SettingPath, []byte(setting+"\n"), settingFileMode)
+	if err != nil {
+		return fmt.Errorf("store the telemetry setting: %w", err)
+	}
+
+	return nil
+}
+
+// CanSend reports whether this build has a server to send to.
+func (c *Client) CanSend() bool {
+	return releaseVersion.MatchString(strings.TrimPrefix(c.Version, "v")) &&
+		strings.HasPrefix(c.Endpoint, "https://")
+}
+
+// send delivers the event once. A failure is dropped: telemetry never affects the user.
+func (c *Client) send(event Event) {
+	body, err := event.JSON()
+	if err != nil {
+		return
+	}
+
+	// The command's own context may already be cancelled, so this one stands alone.
+	ctx, cancel := context.WithTimeout(context.Background(), sendTimeout)
+	defer cancel()
+
+	request, err := http.NewRequestWithContext(
+		ctx,
+		http.MethodPost,
+		c.Endpoint,
+		bytes.NewReader(body),
+	)
+	if err != nil {
+		return
+	}
+
+	request.Header.Set("Content-Type", "application/json")
+	request.Header.Set("User-Agent", "ksail")
+
+	// A redirect could take the event to another server.
+	client := *c.HTTPClient
+	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+
+	response, err := client.Do(request)
+	if err != nil {
+		return
+	}
+
+	_ = response.Body.Close()
+}

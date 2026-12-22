@@ -1,0 +1,176 @@
+package telemetry
+
+import (
+	"encoding/json"
+	"fmt"
+	"regexp"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/devantler-tech/ksail/v7/pkg/apis/cluster/v1alpha1"
+)
+
+const (
+	eventName     = "ksail.operation.completed"
+	schemaVersion = "1"
+
+	valueNone  = "none"
+	valueOther = "other"
+
+	// InterfaceCLI is the command line.
+	InterfaceCLI = "cli"
+
+	outcomeOK        = "ok"
+	outcomeError     = "error"
+	outcomeCancelled = "cancelled"
+
+	classUsage    = "usage"
+	classConfig   = "config"
+	classDocker   = "docker"
+	classProvider = "provider"
+	classNetwork  = "network"
+	classTimeout  = "timeout"
+	classCluster  = "cluster"
+	classInternal = "internal"
+)
+
+// releaseVersion matches a published release. Anything else, such as "dev" or a snapshot, is a
+// development build.
+var releaseVersion = regexp.MustCompile(`^[0-9]{1,5}\.[0-9]{1,5}\.[0-9]{1,5}$`)
+
+// Facts describes one finished operation. Its strings are not trusted: [NewEvent] replaces every value
+// that is not on the matching list.
+type Facts struct {
+	Version   string
+	OS        string
+	Arch      string
+	Interface string
+	// Operation must be one of Operations, the commands that KSail registers.
+	Operation    string
+	Operations   []string
+	Distribution string
+	Provider     string
+	GitOps       string
+	Experimental bool
+	Outcome      string
+	ErrorClass   string
+	Duration     time.Duration
+}
+
+// Event is a finished operation in the only form that can be sent.
+type Event struct {
+	attributes []attribute
+}
+
+// NewEvent builds the event for facts. It returns false for a development build, which sends nothing.
+func NewEvent(facts Facts) (Event, bool) {
+	version := strings.TrimPrefix(facts.Version, "v")
+	if !releaseVersion.MatchString(version) {
+		return Event{}, false
+	}
+
+	return Event{attributes: []attribute{
+		text("schema", schemaVersion),
+		text("version", version),
+		text("os", listed(facts.OS, []string{"darwin", "linux", "windows"})),
+		text("arch", listed(facts.Arch, []string{"amd64", "arm64"})),
+		text("interface", listed(facts.Interface, []string{
+			InterfaceCLI, "tui", "vscode", "mcp", "desktop", "web",
+		})),
+		text("operation", listed(facts.Operation, facts.Operations)),
+		text("distribution", listedOrNone(facts.Distribution, v1alpha1.ValidDistributions())),
+		text("provider", listedOrNone(facts.Provider, v1alpha1.ValidProviders())),
+		text("gitops", listedOrNone(facts.GitOps, v1alpha1.ValidGitOpsEngines())),
+		{Key: "experimental", Value: attributeValue{Bool: &facts.Experimental}},
+		text("outcome", listed(facts.Outcome, []string{outcomeOK, outcomeError, outcomeCancelled})),
+		text("error_class", listed(facts.ErrorClass, []string{
+			valueNone, classUsage, classConfig, classDocker, classProvider,
+			classNetwork, classTimeout, classCluster, classInternal,
+		})),
+		text("duration", durationBucket(facts.Duration)),
+	}}, true
+}
+
+// JSON returns the OTLP log request that carries the event. It holds no timestamp and no
+// resource attributes, because the contract lists neither.
+func (e Event) JSON() ([]byte, error) {
+	body, err := json.Marshal(logsRequest{ResourceLogs: []resourceLogs{{
+		ScopeLogs: []scopeLogs{{
+			LogRecords: []logRecord{{EventName: eventName, Attributes: e.attributes}},
+		}},
+	}}})
+	if err != nil {
+		return nil, fmt.Errorf("encode telemetry event: %w", err)
+	}
+
+	return body, nil
+}
+
+type logsRequest struct {
+	ResourceLogs []resourceLogs `json:"resourceLogs"`
+}
+
+type resourceLogs struct {
+	ScopeLogs []scopeLogs `json:"scopeLogs"`
+}
+
+type scopeLogs struct {
+	LogRecords []logRecord `json:"logRecords"`
+}
+
+type logRecord struct {
+	EventName  string      `json:"eventName"`
+	Attributes []attribute `json:"attributes"`
+}
+
+type attribute struct {
+	Key   string         `json:"key"`
+	Value attributeValue `json:"value"`
+}
+
+type attributeValue struct {
+	String *string `json:"stringValue,omitempty"`
+	Bool   *bool   `json:"boolValue,omitempty"`
+}
+
+func text(key, value string) attribute {
+	return attribute{Key: key, Value: attributeValue{String: &value}}
+}
+
+func listed(value string, list []string) string {
+	if slices.Contains(list, value) {
+		return value
+	}
+
+	return valueOther
+}
+
+// listedOrNone reports a supported value in lower case, and an absent one as none.
+func listedOrNone[T ~string](value string, supported []T) string {
+	if value == "" {
+		return valueNone
+	}
+
+	list := []string{valueNone}
+	for _, item := range supported {
+		list = append(list, strings.ToLower(string(item)))
+	}
+
+	return listed(strings.ToLower(value), list)
+}
+
+func durationBucket(duration time.Duration) string {
+	switch {
+	case duration < time.Second:
+		return "<1s"
+	case duration < 10*time.Second:
+		return "1-10s"
+	case duration < time.Minute:
+		return "10-60s"
+	case duration <= 5*time.Minute:
+		return "1-5m"
+	default:
+		return ">5m"
+	}
+}
