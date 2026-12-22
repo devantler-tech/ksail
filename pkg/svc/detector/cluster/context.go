@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/devantler-tech/ksail/v7/pkg/apis/cluster/v1alpha1"
+	"github.com/devantler-tech/ksail/v7/pkg/client/gke"
 	clientcmdapi "k8s.io/client-go/tools/clientcmd/api"
 )
 
@@ -243,5 +244,15 @@ func NamesCluster(contextName, clusterName string) bool {
 
 	eksName, _, found := ParseEksctlContextTarget(contextName)
 
-	return found && eksName == clusterName
+	if found {
+		return eksName == clusterName
+	}
+
+	// The AWS CLI names a context after the cluster's ARN: arn:aws:eks:<region>:<account>:cluster/<name>.
+	if strings.HasPrefix(contextName, "arn:") &&
+		strings.HasSuffix(contextName, ":cluster/"+clusterName) {
+		return true
+	}
+
+	return gke.ClusterNameFromContext(contextName) == clusterName
 }
