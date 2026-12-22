@@ -9,13 +9,28 @@
 
 # 🛥️🐳 KSail
 
-![KSail command-line interface](docs/src/assets/ksail-cli-dark.png)
+![KSail creates a Kind cluster, deploys nginx until both pods run, then deletes the cluster](docs/public/demos/cluster-lifecycle.gif)
 
 KSail brings Kubernetes cluster setup, application deployment and everyday operations into one tool.
 Create local clusters with Docker, or work with supported cloud providers and existing Kubernetes
 clusters. Use it from your terminal, VS Code or an AI assistant.
 
 📖 **[Documentation](https://ksail.devantler.tech)** · **[Quickstart](https://ksail.devantler.tech/start/quickstart/)** · **[Support](#community--support)**
+
+## Why KSail
+
+A local Kubernetes setup usually means installing and connecting Kind or K3d, kubectl, Helm, a GitOps
+engine and SOPS, often with scripts in between. KSail embeds those tools in one program and drives them
+from one `ksail.yaml`.
+
+- **Same commands everywhere.** Create, update and delete a cluster the same way in Docker on your laptop
+  or at a supported cloud provider.
+- **No lock-in to KSail's own format.** It writes the native files, such as `kind.yaml` and Talos patches,
+  so the original tools still work on your project.
+- **GitOps from the first cluster.** Add Flux or ArgoCD when you create the project.
+
+If you only need a throwaway cluster and already know Kind or K3d, those tools alone are enough. KSail
+helps when you also deploy to the cluster, keep secrets in Git or use more than one kind of cluster.
 
 ## What you get
 

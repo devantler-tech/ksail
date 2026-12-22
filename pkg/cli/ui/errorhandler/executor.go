@@ -35,8 +35,15 @@ func NewExecutor() *Executor {
 // same text and the entrypoint prints it once. A custom exit-code result (e.g.
 // DriftExitError from `cluster diff --exit-code`) prints no error at all.
 func (e *Executor) Execute(cmd *cobra.Command) error {
+	_, err := e.ExecuteC(cmd)
+
+	return err
+}
+
+// ExecuteC is Execute, and also returns the command that ran.
+func (e *Executor) ExecuteC(cmd *cobra.Command) (*cobra.Command, error) {
 	if cmd == nil {
-		return nil
+		return nil, nil //nolint:nilnil // Without a command, nothing ran and nothing failed.
 	}
 
 	originalErrWriter := cmd.ErrOrStderr()
@@ -57,17 +64,17 @@ func (e *Executor) Execute(cmd *cobra.Command) error {
 	addressmask.Flush(liveErrWriter)
 
 	if err == nil {
-		return nil
+		return executed, nil
 	}
 
 	if !silenceErrors && strings.HasPrefix(err.Error(), unknownCommandPrefix) {
-		return &CommandError{
+		return executed, &CommandError{
 			cause: err,
 			hint:  "Run '" + executed.CommandPath() + " --help' for usage.",
 		}
 	}
 
-	return &CommandError{cause: err}
+	return executed, &CommandError{cause: err}
 }
 
 // CommandError type.

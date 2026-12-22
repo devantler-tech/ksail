@@ -63,7 +63,8 @@ jobs:
   goreleaser:
     name: 🧩 Release CLI
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    # Building five targets takes 40 to 57 minutes. Being stopped halfway breaks the release.
+    timeout-minutes: 120
     needs: [validate-release-ref]
     permissions:
       contents: write
@@ -495,7 +496,7 @@ jobs:
 
       - name: 🛠️ Setup desktop build (Go, Node.js, webview deps, staged web UI)
         if: needs.validate-release-ref.outputs.release-mode == 'build'
-        uses: devantler-tech/ksail/.github/actions/setup-desktop-build@c9ef698b7ea94be42a6196adc7074c0a766a30f4
+        uses: devantler-tech/ksail/.github/actions/setup-desktop-build@b5d30c20c01d258601673635b233619ff4069865
 
       - name: 🏷️ Extract version from tag
         if: needs.validate-release-ref.outputs.release-mode == 'build'
