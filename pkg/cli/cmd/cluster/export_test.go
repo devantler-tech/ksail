@@ -1136,3 +1136,22 @@ func ExportSetEKSCreationIDGenerator(generate func() string) func() {
 
 	return func() { newEKSCreationID = previous }
 }
+
+// ExportConfirmOtherCluster exports confirmOtherCluster for testing.
+func ExportConfirmOtherCluster(
+	cmd *cobra.Command,
+	configFile, clusterName string,
+	target v1alpha1.ClusterSpec,
+	consent bool,
+) (bool, error) {
+	return confirmOtherCluster(cmd, configFile, clusterName, target, consent)
+}
+
+// ExportConfirmNodeRemoval exports confirmNodeRemoval for testing.
+func ExportConfirmNodeRemoval(
+	cmd *cobra.Command,
+	diff *clusterupdate.UpdateResult,
+	consent bool,
+) (bool, error) {
+	return confirmNodeRemoval(cmd, "prod", diff, consent)
+}

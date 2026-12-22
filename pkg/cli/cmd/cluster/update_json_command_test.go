@@ -23,12 +23,16 @@ type updatableUpgraderFake struct {
 
 	// diff is the provisioner-level diff DiffConfig reports; nil reports none.
 	diff *clusterupdate.UpdateResult
+	// updates counts the calls of Update.
+	updates int
 }
 
 func (f *updatableUpgraderFake) Update(
 	context.Context, string, *v1alpha1.ClusterSpec, *v1alpha1.ClusterSpec,
 	clusterupdate.UpdateOptions,
 ) (*clusterupdate.UpdateResult, error) {
+	f.updates++
+
 	result := clusterupdate.NewEmptyUpdateResult()
 
 	if f.diff != nil {
@@ -118,6 +122,20 @@ func runUpdateCommandWith(
 ) (string, string) {
 	t.Helper()
 
+	stdout, stderr, err := executeUpdateCommand(t, provisioner, args...)
+	require.NoError(t, err, "stdout:\n%s\nstderr:\n%s", stdout, stderr)
+
+	return stdout, stderr
+}
+
+// executeUpdateCommand is runUpdateCommandWith for a command that may fail.
+func executeUpdateCommand(
+	t *testing.T,
+	provisioner *updatableUpgraderFake,
+	args ...string,
+) (string, string, error) {
+	t.Helper()
+
 	workingDir := t.TempDir()
 	t.Chdir(workingDir)
 	writeTestConfigFiles(t, workingDir)
@@ -142,9 +160,7 @@ func runUpdateCommandWith(
 	stderr, err := os.ReadFile(stderrPath) //nolint:gosec // path is under t.TempDir
 	require.NoError(t, err)
 
-	require.NoError(t, execErr, "stdout:\n%s\nstderr:\n%s", stdout, stderr)
-
-	return string(stdout), string(stderr)
+	return string(stdout), string(stderr), execErr
 }
 
 // `ksail cluster update --dry-run --output json` is the preview the docs pipe
