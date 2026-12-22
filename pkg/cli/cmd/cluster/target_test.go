@@ -17,7 +17,7 @@ func TestBackupAndRestoreFindTheNamedCluster(t *testing.T) {
 	for name, contextName := range map[string]string{
 		"dev": "kind-dev", "a": "k3d-a", "b": "k3k-b", "c": "admin@c", "d": "vcluster-docker_d",
 		"e": vclusterprovisioner.KubernetesContextName("e"), "f": "kwok-f", "plain": "plain",
-		"prod-dev-eu": "prod-dev-eu", "g (Vanilla)": "kind-g", "prod (eu)": "prod (eu)",
+		"prod-dev-eu": "prod-dev-eu", "g (Vanilla)": "g (Vanilla)", "prod (eu)": "prod (eu)",
 		"mine (unmanaged)": "mine",
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -66,12 +66,11 @@ func TestBackupAndRestoreRefuseANameWithTwoClusters(t *testing.T) {
 func TestTextInParenthesesBelongsToTheName(t *testing.T) {
 	t.Parallel()
 
-	for _, contextName := range []string{"kind-prod", "prod"} {
-		_, err := cluster.ExportResolveNamedContext(
-			[]string{"kind-active", contextName},
-			"prod (eu)",
-		)
-		require.ErrorIs(t, err, cluster.ErrContextNotFound)
+	for _, name := range []string{"prod (eu)", "prod (Vanilla)"} {
+		for _, contextName := range []string{"kind-prod", "k3d-prod", "prod"} {
+			_, err := cluster.ExportResolveNamedContext([]string{"kind-active", contextName}, name)
+			require.ErrorIs(t, err, cluster.ErrContextNotFound)
+		}
 	}
 }
 
