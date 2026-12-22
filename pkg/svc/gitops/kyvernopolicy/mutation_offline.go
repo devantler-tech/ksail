@@ -14,7 +14,6 @@ import (
 	"github.com/kyverno/kyverno/pkg/admissionpolicy"
 	"github.com/kyverno/kyverno/pkg/autogen"
 	"github.com/kyverno/kyverno/pkg/engine/policycontext"
-	admissionregistrationv1 "k8s.io/api/admissionregistration/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
@@ -30,24 +29,20 @@ import (
 var (
 	neverKnownRequest = regexp.MustCompile(
 		`\brequest\.(roles|clusterRoles|uid|userInfo\.(uid|extra))\b` +
-			`|(^|[^\w.])request(\s*(\}\}|\||\)|,)|\.[*{\[])`,
+			`|(^|[^\w.])request(\s*[})\]|,&=!<>]|\.[*{\[])`,
 	)
 	identityRequest = regexp.MustCompile(
 		`\buserInfo\b|\{\{([^}]*[^.\w}])?serviceAccountName(space)?\b`,
 	)
-	// A CEL match condition is evaluated without the request's resource, UID,
-	// options or authorizer, and the evaluation does not say so.
-	neverKnownCondition = regexp.MustCompile(
-		`\brequest\.\??(resource|subResource|requestResource|requestSubResource|` +
-			`requestKind|uid|options|userInfo\.\??(uid|extra))\b|\bauthorizer\b`,
-	)
-	identityCondition = regexp.MustCompile(`\brequest\.\??userInfo\b`)
-	objectCondition   = regexp.MustCompile(`\bobject\b`)
 	// readsObject finds variables, the anchors of a strategic merge patch, and JSON
 	// patch operations that need an existing value.
 	readsObject = regexp.MustCompile(
 		`\{\{|\$\(|"[-+<=^X]?\([^"]*\)":|\bop\W+(remove|replace|move|copy|test)\b`,
 	)
+	// An offline identity holds a user name and groups, so any other use of the user
+	// info reads data that is unknown even with one.
+	knownUserInfo = regexp.MustCompile(`\brequest\.userInfo\.(username|groups)\b`)
+	anyUserInfo   = regexp.MustCompile(`\brequest\.(userInfo\b|\[[^\]]*userInfo\b)`)
 	pathSeparator = regexp.MustCompile(`(\s|\\[nrt])*\.(\s|\\[nrt])*`)
 )
 
@@ -352,6 +347,7 @@ func unknownRequester(rule kyvernov1.Rule, identityKnown bool) string {
 	expressions := expressionText(string(encoded))
 
 	if err != nil || neverKnownRequest.MatchString(expressions) ||
+		anyUserInfo.MatchString(knownUserInfo.ReplaceAllString(expressions, "")) ||
 		(!identityKnown && identityRequest.MatchString(expressions)) {
 		return "it reads requester data that is unknown offline, so its mutation is not applied"
 	}
@@ -483,31 +479,6 @@ func errorText(err error) string {
 	return err.Error()
 }
 
-// unknownCondition explains which input of the match conditions is not available
-// offline, or returns an empty string when all of it is.
-func unknownCondition(
-	conditions []admissionregistrationv1.MatchCondition, state *mutationState,
-) string {
-	expressions := make([]string, 0, len(conditions))
-	for _, condition := range conditions {
-		expressions = append(expressions, expressionText(condition.Expression))
-	}
-
-	expression := strings.Join(expressions, "\n")
-
-	switch {
-	case neverKnownCondition.MatchString(expression):
-		return "a condition reads request data that is unknown offline"
-	case state.admissionInfo == nil && identityCondition.MatchString(expression):
-		return "a condition reads the requester, which is unknown offline"
-	case state.uncertain && objectCondition.MatchString(expression):
-		return "a condition reads the object, which an earlier mutation that cannot be " +
-			"evaluated offline may change"
-	default:
-		return ""
-	}
-}
-
 // matchConditions evaluates the policy's webhook match conditions the way
 // Kyverno does. Kyverno discards an evaluation error and treats the policy as not
 // matching, so its text is kept in the result for the caller to report.
@@ -522,8 +493,9 @@ func (e *Engine) matchConditions(
 		return conditionResult{matches: true}, nil
 	}
 
-	if unknown := unknownCondition(conditions, state); unknown != "" {
-		return conditionResult{unknown: unknown}, nil
+	unknown, err := unknownCondition(conditions, state)
+	if err != nil || unknown != "" {
+		return conditionResult{unknown: unknown}, err
 	}
 
 	policyContext, err := policycontext.NewPolicyContext(
@@ -550,14 +522,9 @@ func (e *Engine) matchConditions(
 		admission.Operation(policyContext.Operation()), nil, false, &user,
 	)
 
-	scheme := runtime.NewScheme()
-	scheme.AddKnownTypes(gvk.GroupVersion())
-
-	versioned, err := admission.NewVersionedAttributes(
-		attributes, attributes.GetKind(), admission.NewObjectInterfacesFromScheme(scheme),
-	)
+	versioned, err := versionedAttributes(attributes)
 	if err != nil {
-		return conditionResult{}, fmt.Errorf("prepare match condition input: %w", err)
+		return conditionResult{}, err
 	}
 
 	compiler, err := admissionpolicy.NewCompiler(conditions, nil)
@@ -572,6 +539,20 @@ func (e *Engine) matchConditions(
 		Match(ctx, versioned, nil, nil)
 
 	return conditionResult{matches: result.Matches, unknown: errorText(result.Error)}, nil
+}
+
+func versionedAttributes(attributes admission.Attributes) (*admission.VersionedAttributes, error) {
+	scheme := runtime.NewScheme()
+	scheme.AddKnownTypes(attributes.GetKind().GroupVersion())
+
+	versioned, err := admission.NewVersionedAttributes(
+		attributes, attributes.GetKind(), admission.NewObjectInterfacesFromScheme(scheme),
+	)
+	if err != nil {
+		return nil, fmt.Errorf("prepare match condition input: %w", err)
+	}
+
+	return versioned, nil
 }
 
 // ruleWarnings reports each rule of policy that selected accepts and that may

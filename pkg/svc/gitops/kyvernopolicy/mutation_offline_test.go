@@ -156,14 +156,14 @@ spec:
             team: platform
 `
 
-func TestMutationMatchConditions(t *testing.T) {
-	t.Parallel()
+type conditionCase struct {
+	expression string
+	labels     map[string]string
+	message    string
+}
 
-	cases := map[string]struct {
-		expression string
-		labels     map[string]string
-		message    string
-	}{
+func conditionCases() map[string]conditionCase {
+	return map[string]conditionCase{
 		"true": {
 			expression: "object.kind == 'ConfigMap'",
 			labels:     map[string]string{"team": "platform"},
@@ -177,6 +177,30 @@ func TestMutationMatchConditions(t *testing.T) {
 			expression: "request.resource.resource != 'configmaps'",
 			message:    "request data that is unknown offline",
 		},
+		"grouped request resource": {
+			expression: "(request).resource.resource != 'configmaps'",
+			message:    "request data that is unknown offline",
+		},
+		"optional request resource": {
+			expression: "request.?resource.resource.orValue('') != 'configmaps'",
+			message:    "request data that is unknown offline",
+		},
+		"aliased request": {
+			expression: "[request].exists(r, r.resource.resource != 'configmaps')",
+			message:    "request data that is unknown offline",
+		},
+		"grouped authorizer": {
+			expression: "!(authorizer).group('').resource('x').check('get').allowed()",
+			message:    "request data that is unknown offline",
+		},
+		"known request data": {
+			expression: "(request).namespace == 'default' && request.operation == 'CREATE'",
+			labels:     map[string]string{"team": "platform"},
+		},
+		"resource named in text": {
+			expression: "object.metadata.name != 'request.resource'",
+			labels:     map[string]string{"team": "platform"},
+		},
 		"defaulted requester": {
 			expression: "request.userInfo.username != 'bob'",
 			message:    "the requester, which is unknown offline",
@@ -186,8 +210,12 @@ func TestMutationMatchConditions(t *testing.T) {
 			message:    "matchConditions cannot be evaluated offline",
 		},
 	}
+}
 
-	for name, testCase := range cases {
+func TestMutationMatchConditions(t *testing.T) {
+	t.Parallel()
+
+	for name, testCase := range conditionCases() {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 

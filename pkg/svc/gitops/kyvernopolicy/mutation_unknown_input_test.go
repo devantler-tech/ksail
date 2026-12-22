@@ -68,6 +68,18 @@ func requesterCases() map[string]requesterCase {
 			value:    "{{ request.\\\"clusterRoles\\\"[0] || 'x' }}",
 			identity: known,
 		},
+		"piped user info with identity": {
+			value:    "{{ request.userInfo | uid || 'x' }}",
+			identity: known,
+		},
+		"grouped user info with identity": {
+			value:    "{{ (request.userInfo).uid || 'x' }}",
+			identity: known,
+		},
+		"request in a hash with identity": {
+			value:    "{{ {a: request}.a.uid || 'x' }}",
+			identity: known,
+		},
 		"match role with identity":    {match: adminRole, value: "a", identity: known},
 		"exclude role with identity":  {exclude: adminRole, value: "a", identity: known},
 		"match subject":               {match: bob, value: "a"},
