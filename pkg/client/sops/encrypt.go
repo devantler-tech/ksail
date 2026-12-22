@@ -9,8 +9,57 @@ import (
 	"github.com/getsops/sops/v3"
 	"github.com/getsops/sops/v3/cmd/sops/codes"
 	"github.com/getsops/sops/v3/cmd/sops/common"
+	sopsconfig "github.com/getsops/sops/v3/config"
 	"github.com/getsops/sops/v3/version"
 )
+
+// LoadEncryptConfig resolves the SOPS creation rule for the target file.
+func LoadEncryptConfig(inputPath string) (EncryptConfig, error) {
+	absoluteInput, err := filepath.Abs(inputPath)
+	if err != nil {
+		return EncryptConfig{}, fmt.Errorf("resolve the encryption input path: %w", err)
+	}
+
+	configPath := os.Getenv("SOPS_CONFIG")
+	if configPath == "" {
+		configPath, err = sopsconfig.FindConfigFile(absoluteInput)
+		if err != nil {
+			return EncryptConfig{}, fmt.Errorf("find .sops.yaml for the input file: %w", err)
+		}
+	}
+
+	configPath, err = filepath.Abs(configPath)
+	if err != nil {
+		return EncryptConfig{}, fmt.Errorf("resolve the SOPS configuration: %w", err)
+	}
+
+	rule, err := sopsconfig.LoadCreationRuleForFile(configPath, absoluteInput, nil)
+	if err != nil {
+		return EncryptConfig{}, fmt.Errorf("load the SOPS creation rule: %w", err)
+	}
+
+	if rule == nil || len(rule.KeyGroups) == 0 {
+		return EncryptConfig{}, ErrNoEncryptionRecipients
+	}
+
+	for _, recipients := range rule.KeyGroups {
+		if len(recipients) == 0 {
+			return EncryptConfig{}, ErrNoEncryptionRecipients
+		}
+	}
+
+	return EncryptConfig{
+		UnencryptedSuffix:       rule.UnencryptedSuffix,
+		EncryptedSuffix:         rule.EncryptedSuffix,
+		UnencryptedRegex:        rule.UnencryptedRegex,
+		EncryptedRegex:          rule.EncryptedRegex,
+		UnencryptedCommentRegex: rule.UnencryptedCommentRegex,
+		EncryptedCommentRegex:   rule.EncryptedCommentRegex,
+		MACOnlyEncrypted:        rule.MACOnlyEncrypted,
+		KeyGroups:               rule.KeyGroups,
+		GroupThreshold:          rule.ShamirThreshold,
+	}, nil
+}
 
 // Encrypt performs the core encryption logic for a file.
 // It loads the file, validates that it's not already encrypted, generates
@@ -97,6 +146,15 @@ func ensureNoMetadata(opts EncryptOpts, branch sops.TreeBranch) error {
 // It converts the EncryptConfig fields into a sops.Metadata structure that will be
 // stored in the encrypted file.
 func metadataFromEncryptionConfig(config EncryptConfig) sops.Metadata {
+	if config.UnencryptedSuffix == "" &&
+		config.EncryptedSuffix == "" &&
+		config.UnencryptedRegex == "" &&
+		config.EncryptedRegex == "" &&
+		config.UnencryptedCommentRegex == "" &&
+		config.EncryptedCommentRegex == "" {
+		config.UnencryptedSuffix = sops.DefaultUnencryptedSuffix
+	}
+
 	return sops.Metadata{
 		KeyGroups:               config.KeyGroups,
 		UnencryptedSuffix:       config.UnencryptedSuffix,
