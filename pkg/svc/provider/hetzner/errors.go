@@ -59,7 +59,6 @@ var retryableErrorCodes = []hcloud.ErrorCode{
 	hcloud.ErrorCodeMaintenance,         // Service under maintenance
 	hcloud.ErrorCodeRobotUnavailable,    // Robot service unavailable
 	hcloud.ErrorCodeLocked,              // Resource locked by another action
-	errorCodeUnavailable,                // Whole service temporarily unavailable
 }
 
 // IsRetryableHetznerError returns true if the error is a transient Hetzner API error
@@ -72,11 +71,13 @@ func IsRetryableHetznerError(err error) bool {
 	return hcloud.IsError(err, retryableErrorCodes...)
 }
 
-// isRetryableListError also retries a rejected token. Hetzner can briefly reject a
-// token that is valid, and repeating a list changes nothing. A token that really is
-// invalid still fails once the retries run out.
+// isRetryableListError also retries an unavailable service and a rejected token. Hetzner can
+// briefly reject a token that is valid. Both stay out of retryableErrorCodes because creating a
+// server uses those codes, and repeating a create can ask for a second server. Repeating a list
+// changes nothing, and a token that really is invalid still fails once the retries run out.
 func isRetryableListError(err error) bool {
-	return IsRetryableHetznerError(err) || hcloud.IsError(err, hcloud.ErrorCodeUnauthorized)
+	return IsRetryableHetznerError(err) ||
+		hcloud.IsError(err, errorCodeUnavailable, hcloud.ErrorCodeUnauthorized)
 }
 
 // IsPlacementError returns true if the error is a Hetzner placement error,

@@ -146,12 +146,12 @@ func TestIsRetryableHetznerError(t *testing.T) {
 			wantRetry: true,
 		},
 		{
-			name: "Unavailable",
+			name: "Unavailable_NotRetryable",
 			err: hcloud.Error{
 				Code:    "unavailable",
 				Message: "service temporarily unavailable",
 			},
-			wantRetry: true,
+			wantRetry: false,
 		},
 		{
 			name: "Unauthorized_NotRetryable",
