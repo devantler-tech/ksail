@@ -35,6 +35,7 @@ rules for changing them.
 │   ├── operator/           # Kubernetes operator manager and REST API server (reconcilers in internal/controller)
 │   ├── runner/             # Cobra command execution helpers
 │   ├── strutil/            # String utilities
+│   ├── telemetry/          # Opt-in usage counts; the contract is docs/adr/0012
 │   ├── timer/              # Command timing and performance tracking
 │   ├── webui/              # Embedded web UI assets (built from web/ui, served by `ksail open web` and the operator)
 │   └── svc/                # Services (installers, managers, etc.)
