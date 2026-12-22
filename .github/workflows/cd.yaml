@@ -63,7 +63,8 @@ jobs:
   goreleaser:
     name: 🧩 Release CLI
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    # Building five targets takes 40 to 57 minutes. Being stopped halfway breaks the release.
+    timeout-minutes: 120
     needs: [validate-release-ref]
     permissions:
       contents: write
