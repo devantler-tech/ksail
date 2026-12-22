@@ -82,17 +82,21 @@ func runWithArgs(args []string) int {
 
 	run := telemetry.NewClient(buildmeta.Version, buildmeta.TelemetryEndpoint).StartRun(rootCmd)
 
+	finish := func(executed *cobra.Command, err error) {
+		run.Finish(executed, err)
+		traced.Finish(executed, err)
+	}
+
 	kubectl.BeforeExit(func(err error) {
 		executed, _, _ := rootCmd.Find(args)
-		run.Finish(executed, err)
+		finish(executed, err)
 	})
 
 	executed, err := cmd.ExecuteC(rootCmd)
 	exitCode := report(rootCmd, err)
 
 	// Everything the user waits for is done by now.
-	run.Finish(executed, err)
-	traced.Finish(executed, err)
+	finish(executed, err)
 
 	return exitCode
 }
