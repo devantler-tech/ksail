@@ -245,6 +245,13 @@ func evaluateObservedKyverno(
 		return err
 	}
 
+	// The children are observed after admission, but their Namespaces are rendered.
+	contextDocs, err = kyvernopolicy.NewEngine(policies.policies, contextDocs).
+		AdmitNamespaces(ctx, contextDocs, nil, nil)
+	if err != nil {
+		return fmt.Errorf("apply Kyverno mutations to observed-child Namespaces: %w", err)
+	}
+
 	engine := kyvernopolicy.NewEngine(
 		policies.policies, contextDocs, kyvernopolicy.WithObservedResources(),
 	)

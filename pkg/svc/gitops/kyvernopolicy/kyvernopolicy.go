@@ -65,7 +65,8 @@ type Violation struct {
 	Error bool
 	// Blocking is true when a cluster enforcing this policy would reject the
 	// document: Kyverno resolves an Enforce action for the failing rule, or
-	// failurePolicy is Fail for an admission mutation error or enforcing validation error.
+	// failurePolicy is Fail for an error in an enforcing validation. A mutation
+	// error is never Blocking: the cluster may have what the rule reads.
 	Blocking bool
 	// Unsupported is true when the rule could not be evaluated offline;
 	// Message says why. It is never Blocking.
@@ -98,7 +99,7 @@ func DecodePolicy(doc map[string]any) (kyvernov1.PolicyInterface, error) {
 		policy = &kyvernov1.Policy{}
 	}
 
-	err := decodeInto(doc, policy)
+	err := decodeInto(withImageDigestDefault(doc), policy)
 	if err != nil {
 		return nil, err
 	}
@@ -573,17 +574,6 @@ func unknownNamespaceViolation(
 	}
 }
 
-// broadMatch checks whether the rule can match the requester and resource
-// when namespace labels are unknown.
-func broadMatch(
-	resource unstructured.Unstructured,
-	policy kyvernov1.PolicyInterface,
-	rule kyvernov1.Rule,
-	requestInfo kyvernov2.RequestInfo,
-) bool {
-	return matchesWithoutUnknownSelectors(resource, policy, rule, requestInfo, false)
-}
-
 func matchesWithoutUnknownSelectors(
 	resource unstructured.Unstructured,
 	policy kyvernov1.PolicyInterface,
@@ -591,31 +581,89 @@ func matchesWithoutUnknownSelectors(
 	requestInfo kyvernov2.RequestInfo,
 	metadataMayChange bool,
 ) bool {
-	broadened := *rule.DeepCopy()
-	broadened.ExcludeResources = knownExclusions(broadened.ExcludeResources, metadataMayChange)
-	clearUnknownSelectors := func(resource *kyvernov1.ResourceDescription) {
+	return matchesDespite(
+		resource, policy, rule, requestInfo, nil,
+		unknownMatch{namespace: true, metadata: metadataMayChange},
+	)
+}
+
+// unknownMatch names the parts of a match or exclude block whose result is not
+// known offline.
+type unknownMatch struct {
+	// namespace: the labels of the resource's Namespace.
+	namespace bool
+	// metadata: labels and annotations that an earlier mutation may change.
+	metadata bool
+	// subjects: the requester's user name and groups.
+	subjects bool
+	// roles: the requester's roles, which come from cluster RBAC.
+	roles bool
+}
+
+func (unknown unknownMatch) requester(info kyvernov1.UserInfo) bool {
+	return (unknown.subjects && len(info.Subjects) > 0) ||
+		(unknown.roles && len(info.Roles)+len(info.ClusterRoles) > 0)
+}
+
+func (unknown unknownMatch) decidable(
+	info kyvernov1.UserInfo, resource kyvernov1.ResourceDescription,
+) bool {
+	return !unknown.requester(info) &&
+		(!unknown.namespace || resource.NamespaceSelector == nil) &&
+		(!unknown.metadata || (resource.Selector == nil && len(resource.Annotations) == 0))
+}
+
+// broaden clears the undecidable parts, so the filter matches whenever it could.
+func (unknown unknownMatch) broaden(
+	info *kyvernov1.UserInfo, resource *kyvernov1.ResourceDescription,
+) {
+	if unknown.namespace {
 		resource.NamespaceSelector = nil
-		if metadataMayChange {
-			resource.Selector = nil
-			resource.Annotations = nil
+	}
+
+	if unknown.metadata {
+		resource.Selector = nil
+		resource.Annotations = nil
+	}
+
+	if unknown.requester(*info) {
+		*info = kyvernov1.UserInfo{}
+
+		// Kyverno rejects an empty filter, while this one only named requesters.
+		if resource.IsEmpty() {
+			resource.Kinds = []string{"*"}
 		}
 	}
+}
 
-	clearUnknownSelectors(&broadened.MatchResources.ResourceDescription)
+// matchesDespite reports whether rule could match, given what is unknown.
+func matchesDespite(
+	resource unstructured.Unstructured,
+	policy kyvernov1.PolicyInterface,
+	rule kyvernov1.Rule,
+	requestInfo kyvernov2.RequestInfo,
+	namespaceLabels map[string]string,
+	unknown unknownMatch,
+) bool {
+	broadened := *rule.DeepCopy()
+	broadened.ExcludeResources = knownExclusions(broadened.ExcludeResources, unknown)
 
-	for index := range broadened.MatchResources.Any {
-		clearUnknownSelectors(&broadened.MatchResources.Any[index].ResourceDescription)
+	match := &broadened.MatchResources
+	unknown.broaden(&match.UserInfo, &match.ResourceDescription)
+
+	for index := range match.Any {
+		unknown.broaden(&match.Any[index].UserInfo, &match.Any[index].ResourceDescription)
 	}
 
-	for index := range broadened.MatchResources.All {
-		clearUnknownSelectors(&broadened.MatchResources.All[index].ResourceDescription)
+	for index := range match.All {
+		unknown.broaden(&match.All[index].UserInfo, &match.All[index].ResourceDescription)
 	}
 
 	err := enginematch.MatchesResourceDescription(
 		resource,
 		broadened,
 		requestInfo,
-		nil,
+		namespaceLabels,
 		policy.GetNamespace(),
 		resource.GroupVersionKind(),
 		"",
@@ -717,11 +765,10 @@ func policyName(policy kyvernov1.PolicyInterface) string {
 	return policy.GetName()
 }
 
-// knownExclusions keeps exclusions that are decidable without namespace labels
-// or the results of earlier mutations. An unknown filter drops only itself from
+// knownExclusions keeps exclusions that are decidable despite what is unknown. An unknown filter drops only itself from
 // an any block, and drops the whole block from an all or plain block.
 func knownExclusions(
-	exclude *kyvernov1.MatchResources, metadataMayChange bool,
+	exclude *kyvernov1.MatchResources, unknown unknownMatch,
 ) *kyvernov1.MatchResources {
 	if exclude == nil {
 		return nil
@@ -729,7 +776,7 @@ func knownExclusions(
 
 	switch {
 	case len(exclude.Any) > 0:
-		exclude.Any = knownExclusionFilters(exclude.Any, metadataMayChange)
+		exclude.Any = knownExclusionFilters(exclude.Any, unknown)
 		if len(exclude.Any) == 0 {
 			return nil
 		}
@@ -737,13 +784,13 @@ func knownExclusions(
 		return exclude
 	case len(exclude.All) > 0:
 		for _, filter := range exclude.All {
-			if !exclusionDecidable(filter.ResourceDescription, metadataMayChange) {
+			if !unknown.decidable(filter.UserInfo, filter.ResourceDescription) {
 				return nil
 			}
 		}
 
 		return exclude
-	case !exclusionDecidable(exclude.ResourceDescription, metadataMayChange):
+	case !unknown.decidable(exclude.UserInfo, exclude.ResourceDescription):
 		return nil
 	default:
 		return exclude
@@ -751,22 +798,17 @@ func knownExclusions(
 }
 
 func knownExclusionFilters(
-	filters kyvernov1.ResourceFilters, metadataMayChange bool,
+	filters kyvernov1.ResourceFilters, unknown unknownMatch,
 ) kyvernov1.ResourceFilters {
 	var kept kyvernov1.ResourceFilters
 
 	for _, filter := range filters {
-		if exclusionDecidable(filter.ResourceDescription, metadataMayChange) {
+		if unknown.decidable(filter.UserInfo, filter.ResourceDescription) {
 			kept = append(kept, filter)
 		}
 	}
 
 	return kept
-}
-
-func exclusionDecidable(resource kyvernov1.ResourceDescription, metadataMayChange bool) bool {
-	return resource.NamespaceSelector == nil &&
-		(!metadataMayChange || (resource.Selector == nil && len(resource.Annotations) == 0))
 }
 
 // IsClusterScopedPolicy reports whether doc is a cluster-scoped Kyverno policy

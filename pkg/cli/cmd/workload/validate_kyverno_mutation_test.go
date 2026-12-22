@@ -280,3 +280,54 @@ spec: {}
 	assert.Contains(t, out, `policy "owner-from-configmap" rule "add-owner" not evaluable offline`)
 	assert.Contains(t, out, `policy "cel-mutation" not evaluable offline`)
 }
+
+const namespaceLabelFromConfigMap = `apiVersion: kyverno.io/v1
+kind: ClusterPolicy
+metadata:
+  name: label-namespaces-from-configmap
+spec:
+  rules:
+    - name: add-env
+      match:
+        any:
+          - resources:
+              kinds: [Namespace]
+      context:
+        - name: src
+          configMap: {name: environments, namespace: default}
+      mutate:
+        patchStrategicMerge:
+          metadata:
+            labels:
+              env: "{{ src.data.env }}"
+`
+
+func TestValidateKyvernoNamesNamespaceMutationWhenNamespacesAreSkipped(t *testing.T) {
+	t.Parallel()
+
+	dir := writeKyvernoKustomization(
+		t, teamRequiredInProd+"---\n"+namespaceLabelFromConfigMap+
+			"---\napiVersion: v1\nkind: Namespace\nmetadata:\n  name: default\n", false,
+	)
+
+	for _, args := range [][]string{nil, {"--skip-kinds", "Namespace"}} {
+		out, err := runValidate(t, append([]string{dir, "--kyverno-policies"}, args...)...)
+		require.NoError(t, err)
+		assert.Contains(
+			t, out, `policy "label-namespaces-from-configmap" rule "add-env" not evaluable offline`,
+		)
+	}
+}
+
+func TestValidateKyvernoNamesMutatingPolicyWithoutOtherPolicies(t *testing.T) {
+	t.Parallel()
+
+	out, err := runValidate(t, writeKyvernoKustomization(t, `apiVersion: policies.kyverno.io/v1
+kind: MutatingPolicy
+metadata:
+  name: only-policy
+spec: {}
+`, false), "--kyverno-policies")
+	require.NoError(t, err)
+	assert.Contains(t, out, `policy "only-policy" not evaluable offline`)
+}

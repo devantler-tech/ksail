@@ -135,9 +135,13 @@ each one by policy name, with the rule name when there is one:
 
 - Mutations that read a ConfigMap, a global context entry, an image registry, or an API call without a
   recorded response.
+- Mutations that depend on a requester that is unknown, or on the requester's roles, which are never
+  known offline.
+- Mutations that fail for any other reason. None of that policy's changes to the object are applied.
 - Mutations of other, existing resources, and image tags replaced by digests.
 - Policies whose `matchConditions` cannot be evaluated, for example because the requester is unknown.
-- `MutatingPolicy` and `NamespacedMutatingPolicy` documents.
+- `MutatingPolicy` and `NamespacedMutatingPolicy` documents, and `ImageValidatingPolicy` documents that
+  replace tags with digests, which is their default.
 
 A validation rule still fails when only a mutation from this list would have made the resource pass.
 

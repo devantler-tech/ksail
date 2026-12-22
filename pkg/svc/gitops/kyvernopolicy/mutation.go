@@ -143,16 +143,18 @@ func (e *Engine) evaluateMutationWebhook(
 			patches := patch.ConvertPatches(response.GetPatches()...)
 			admissionPatches = append(admissionPatches, patches...)
 		} else {
-			violations = append(violations, mutationErrors(ctx, policy, response)...)
-
-			if policy.GetSpec().GetFailurePolicy(ctx) == kyvernov1.Fail {
-				return resource, violations, nil
-			}
+			// A mutation that fails offline may read something only the cluster has,
+			// so it is reported and the other policies are still evaluated.
+			violations = append(violations, mutationErrors(policy, response)...)
 		}
 
 		// Within this webhook, even an ignored partial mutation changes
 		// request.object. The images context is from the start of the webhook.
-		evaluated = response.PatchedResource
+		// Kyverno returns an empty object when a rule fails: keep the last one then.
+		if len(response.PatchedResource.Object) > 0 {
+			evaluated = response.PatchedResource
+		}
+
 		requestContext = policyContext
 
 		err = requestContext.JSONContext().AddResource(evaluated.Object)
@@ -194,23 +196,19 @@ func applyAdmissionPatches(
 }
 
 func mutationErrors(
-	ctx context.Context,
 	policy kyvernov1.PolicyInterface,
 	response engineapi.EngineResponse,
 ) []Violation {
-	blocking := policy.GetSpec().GetFailurePolicy(ctx) == kyvernov1.Fail
-
 	var violations []Violation
 
 	for i := range response.PolicyResponse.Rules {
 		rule := &response.PolicyResponse.Rules[i]
 		if rule.HasStatus(engineapi.RuleStatusFail, engineapi.RuleStatusError) {
 			violations = append(violations, Violation{
-				Policy:   policyName(policy),
-				Rule:     rule.Name(),
-				Message:  rule.Message(),
-				Error:    true,
-				Blocking: blocking,
+				Policy:  policyName(policy),
+				Rule:    rule.Name(),
+				Message: "none of this policy's mutations are applied: " + rule.Message(),
+				Error:   true,
 			})
 		}
 	}

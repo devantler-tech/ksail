@@ -61,3 +61,38 @@ metadata:
 		t, err, `rule "check-team" failed for ConfigMap/default/observed-child`,
 	)
 }
+
+func TestObservedKyvernoSelectsOnMutatedNamespaceLabels(t *testing.T) {
+	t.Parallel()
+
+	observed := []byte(`apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: observed-child
+  namespace: default
+`)
+
+	for name, required := range map[string]string{
+		"require-team-in-prod":     teamRequiredInProd,
+		"require-team-in-prod-cel": teamRequiredInProdCEL,
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			plan := &ephemeral.Plan{}
+
+			for _, content := range []string{
+				required, namespaceLabelMutation,
+				"apiVersion: v1\nkind: Namespace\nmetadata:\n  name: default\n",
+			} {
+				var doc map[string]any
+
+				require.NoError(t, yaml.Unmarshal([]byte(content), &doc))
+				plan.Resources = append(plan.Resources, &unstructured.Unstructured{Object: doc})
+			}
+
+			err := workload.ExportEvaluateObservedKyverno(t.Context(), plan, observed)
+			require.ErrorContains(t, err, name)
+		})
+	}
+}

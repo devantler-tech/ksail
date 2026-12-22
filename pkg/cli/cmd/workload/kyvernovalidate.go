@@ -59,7 +59,8 @@ const kyvernoPoliciesFlagDescription = "Evaluate the source's own Kyverno Cluste
 	"library, or a CEL lookup of cluster, " +
 	"registry or global-context data, cannot be evaluated offline. A classic policy's Kubernetes " +
 	"apiCall context requires a reviewed --kyverno-api-call-responses fixture; the fixture never " +
-	"enables live cluster or service access, and a missing response fails closed. Namespace labels come " +
+	"enables live cluster or service access, and a missing response fails a validation closed " +
+	"and leaves a mutation out with a warning. Namespace labels come " +
 	"from the kustomization's own Namespaces first, then from " +
 	"a Namespace another kustomization renders, unless two render it with different labels. " +
 	"For an unrendered Namespace, selectors are evaluated only when Kubernetes' immutable " +
@@ -110,6 +111,7 @@ func evaluateKyvernoDocuments(
 	}
 
 	docs := decodeDocuments(data)
+	warnUnsupportedMutatingPolicies(docs, source, sink, attribution)
 
 	split, err := splitKyvernoPolicies(docs, skipKinds)
 	if err != nil {
@@ -126,7 +128,12 @@ func evaluateKyvernoDocuments(
 
 	engine := newKyvernoEngine(split.policies, namespaces, apiCallResponses)
 
-	namespaces, err = engine.AdmitNamespaces(ctx, namespaces)
+	namespaces, err = engine.AdmitNamespaces(
+		ctx,
+		namespaces,
+		identity,
+		skippedNamespaceWarner(docs, skipKinds, source, sink, attribution),
+	)
 	if err != nil {
 		return fmt.Errorf("apply Kyverno mutations to Namespaces in %s: %w", source, err)
 	}
@@ -148,6 +155,53 @@ func evaluateKyvernoDocuments(
 	}
 
 	return nil
+}
+
+// warnUnsupportedMutatingPolicies names the policies whose mutations are never
+// applied offline, whether or not their kustomization has anything to validate.
+func warnUnsupportedMutatingPolicies(
+	docs []map[string]any,
+	source string,
+	sink *celViolationSink,
+	attribution map[string]string,
+) {
+	for _, doc := range docs {
+		if violation, found := kyvernopolicy.UnsupportedMutatingPolicy(doc); found {
+			described := describeKyvernoViolation(violation, doc, source, attribution)
+			sink.addKyverno(violation, doc, source, described)
+		}
+	}
+}
+
+// skippedNamespaceWarner records the mutations that could not be applied to this
+// source's own Namespaces when Namespace is a skipped kind. Otherwise evaluating
+// the Namespace itself already names them, and nil is returned.
+func skippedNamespaceWarner(
+	docs []map[string]any,
+	skipKinds []string,
+	source string,
+	sink *celViolationSink,
+	attribution map[string]string,
+) func(map[string]any, kyvernopolicy.Violation) {
+	if !slices.Contains(skipKinds, "Namespace") {
+		return nil
+	}
+
+	own := map[string]struct{}{}
+
+	for _, doc := range docs {
+		if name, ok := kyvernopolicy.NamespaceDocumentName(doc); ok {
+			own[name] = struct{}{}
+		}
+	}
+
+	return func(doc map[string]any, violation kyvernopolicy.Violation) {
+		name, _ := kyvernopolicy.NamespaceDocumentName(doc)
+		if _, found := own[name]; found {
+			described := describeKyvernoViolation(violation, doc, source, attribution)
+			sink.addKyverno(violation, doc, source, described)
+		}
+	}
 }
 
 // newKyvernoEngine returns an engine that answers API calls from apiCallResponses,
@@ -223,10 +277,6 @@ func evaluateKyvernoDocument(
 	}
 
 	violations = append(violations, celViolations...)
-
-	if unsupported, ok := kyvernopolicy.UnsupportedMutatingPolicy(doc); ok {
-		violations = append(violations, unsupported)
-	}
 
 	return violations, nil
 }
