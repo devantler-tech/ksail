@@ -470,7 +470,7 @@ export function registerCommands(deps: CommandDeps): void {
           if (!saveUri) {return;}
 
           await executeWithProgress("Backing up cluster...", async () => {
-            await backupCluster(saveUri.fsPath, outputChannel);
+            await backupCluster(saveUri.fsPath, clusterName, outputChannel);
             vscode.window.showInformationMessage(
               `Cluster "${clusterName}" backed up to ${saveUri.fsPath}`
             );
@@ -507,7 +507,7 @@ export function registerCommands(deps: CommandDeps): void {
           if (!openUris || openUris.length === 0) {return;}
 
           await executeWithProgress("Restoring cluster...", async () => {
-            await restoreCluster(openUris[0].fsPath, outputChannel);
+            await restoreCluster(openUris[0].fsPath, clusterName, outputChannel);
             vscode.window.showInformationMessage(
               `Cluster "${clusterName}" restored successfully`
             );

@@ -324,13 +324,14 @@ export async function clusterInfo(
 }
 
 /**
- * Backup a cluster
+ * Back up a cluster. Without --name, KSail would use the active kubeconfig context.
  */
 export async function backupCluster(
   outputPath: string,
+  name: string,
   outputChannel?: vscode.OutputChannel
 ): Promise<void> {
-  const args = ["cluster", "backup", outputPath];
+  const args = ["cluster", "backup", outputPath, "--name", name];
 
   const result = await runKsailCommand(args, undefined, outputChannel);
 
@@ -340,13 +341,14 @@ export async function backupCluster(
 }
 
 /**
- * Restore a cluster
+ * Restore into a cluster. Without --name, KSail would use the active kubeconfig context.
  */
 export async function restoreCluster(
   inputPath: string,
+  name: string,
   outputChannel?: vscode.OutputChannel
 ): Promise<void> {
-  const args = ["cluster", "restore", inputPath];
+  const args = ["cluster", "restore", inputPath, "--name", name];
 
   const result = await runKsailCommand(args, undefined, outputChannel);
 

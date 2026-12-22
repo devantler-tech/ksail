@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -20,13 +21,16 @@ import (
 const repositoryRoot = "../.."
 
 var (
-	documentedCommand = regexp.MustCompile("(?m)(?:^|[`$|&;(] *)ksail ([a-z][^\n`]*)")
+	documentedCommand = regexp.MustCompile("(?m)(?:^[ \t]*|[`$|&;(] *)ksail ([a-z][^\n`]*)")
 	// commandEnd starts a comment, another command or a sentence behind the command.
+	// quotedValue holds words that belong to another program, such as --editor "code --wait".
+	quotedValue    = regexp.MustCompile(`"[^"]*"|'[^']*'`)
 	commandEnd     = regexp.MustCompile(`\s+(#|\||&&|>|\\).*|[;)].*|\s{2}.*`)
 	subcommandName = regexp.MustCompile(`^[a-z][a-z-]*$`)
 	stringArray    = regexp.MustCompile(`\[("[^\]]*)\]`)
 	quoted         = regexp.MustCompile(`"([^"]*)"`)
 	namedVerb      = regexp.MustCompile(`runNamedClusterCommand\("([^"]+)"`)
+	appended       = regexp.MustCompile(`"(--[a-z][a-z-]*)"`)
 )
 
 func TestDocumentedCommandsExist(t *testing.T) {
@@ -51,7 +55,7 @@ func TestDocumentedCommandsExist(t *testing.T) {
 		for _, match := range documentedCommand.FindAllStringSubmatch(text, -1) {
 			checked++
 
-			requireCommand(t, file, strings.Fields(commandEnd.ReplaceAllString(match[1], "")))
+			requireCommand(t, file, words(match[1]))
 		}
 	}
 
@@ -71,13 +75,31 @@ func TestExtensionCommandsExist(t *testing.T) {
 	requireCommand(t, server, literals(serverCommands[0][1]))
 
 	source := read(t, clusters)
+	functions := strings.Split(source, "\n}\n")
+	common := functions[slices.IndexFunc(functions, func(function string) bool {
+		return strings.Contains(function, "function addCommonClusterArgs(")
+	})]
 	checked := 0
 
-	for _, match := range stringArray.FindAllStringSubmatch(source, -1) {
-		if args := literals(match[1]); args[0] == "cluster" && len(args) > 1 {
+	for _, function := range functions {
+		if strings.Contains(function, "  addCommonClusterArgs(") {
+			function += common
+		}
+
+		for _, match := range stringArray.FindAllStringSubmatch(function, -1) {
+			args := literals(match[1])
+			if args[0] != "cluster" || len(args) < 2 {
+				continue
+			}
+
 			checked++
 
 			requireCommand(t, clusters, args)
+
+			// Options that the function adds later.
+			for _, option := range appended.FindAllStringSubmatch(function, -1) {
+				requireCommand(t, clusters, []string{args[0], args[1], option[1]})
+			}
 		}
 	}
 
@@ -104,8 +126,8 @@ func requireCommand(t *testing.T, file string, args []string) {
 		return
 	}
 
-	if command.HasSubCommands() && !command.Runnable() && len(rest) > 0 &&
-		subcommandName.MatchString(rest[0]) {
+	if command.HasSubCommands() && len(rest) > 0 && subcommandName.MatchString(rest[0]) &&
+		(!command.Runnable() || command.ValidateArgs(rest[:1]) != nil) {
 		t.Errorf("%s: %q: there is no %q", file, line, rest[0])
 	}
 
@@ -119,22 +141,53 @@ func requireOptions(t *testing.T, where string, command *cobra.Command, args []s
 		return
 	}
 
-	for _, arg := range args {
-		if arg == "--" {
-			return
-		}
+	for len(args) > 0 && args[0] != "--" {
+		name, _, hasValue := strings.Cut(args[0], "=")
+		args = args[1:]
 
-		name, _, _ := strings.Cut(arg, "=")
-		if len(name) < 2 || name[0] != '-' || name == "--help" || name == "-h" {
+		if !isOption(name) {
 			continue
 		}
 
-		if flag := option(command, name); flag == nil {
+		flag := option(command, name)
+		if flag == nil {
 			t.Errorf("%s: there is no option %s", where, name)
-		} else if flag.Deprecated != "" {
-			t.Errorf("%s: %s is outdated: %s", where, name, flag.Deprecated)
+
+			continue
+		}
+
+		if outdated := deprecation(flag, name); outdated != "" {
+			t.Errorf("%s: %s is outdated: %s", where, name, outdated)
+		}
+
+		if takesNext(flag, name) && !hasValue && len(args) > 0 {
+			args = args[1:]
 		}
 	}
+}
+
+func isOption(word string) bool {
+	return len(word) > 1 && word[0] == '-' && word != "--help" && word != "-h"
+}
+
+func deprecation(flag *pflag.Flag, name string) string {
+	if flag.Deprecated == "" && !strings.HasPrefix(name, "--") {
+		return flag.ShorthandDeprecated
+	}
+
+	return flag.Deprecated
+}
+
+// takesNext tells whether the next word is the option's value. In -n5, the value is in the same word.
+func takesNext(flag *pflag.Flag, name string) bool {
+	return flag.NoOptDefVal == "" && (strings.HasPrefix(name, "--") || len(name) == 2)
+}
+
+// words splits a documented command and leaves out what follows it.
+func words(line string) []string {
+	line = quotedValue.ReplaceAllString(line, "value")
+
+	return strings.Fields(commandEnd.ReplaceAllString(line, ""))
 }
 
 func option(command *cobra.Command, name string) *pflag.Flag {

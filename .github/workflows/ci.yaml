@@ -343,6 +343,9 @@ jobs:
               # which only the docs build runs, but not Go generators.
               # Avoid negative patterns — see system-test comment above.
               - 'docs/src/**'
+              # The command check in internal/clidocs reads these two.
+              - 'README.md'
+              - 'CONTRIBUTING.md'
               - 'docs/public/**'
               - 'docs/tests/**'
               - 'docs/astro.config.*'
