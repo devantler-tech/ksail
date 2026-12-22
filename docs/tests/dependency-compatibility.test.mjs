@@ -89,3 +89,25 @@ test("Expressive Code expands nested selectors and preserves highlighted blocks"
   assert.match(serialized, /ConfigMap/);
   assert.match(serialized, /highlight/);
 });
+
+// Astro optimizes SVG with SVGO, which matches styles through css-select. The
+// override moves css-select past a vulnerable domutils, so exercise the pair.
+test("SVGO applies styles through the overridden css-select", async () => {
+  const astroRequire = createRequire(import.meta.resolve("astro"));
+  const { optimize } = await import(pathToFileURL(astroRequire.resolve("svgo")));
+  const { data } = optimize(
+    `<svg xmlns="http://www.w3.org/2000/svg"><style>
+      #a > .child { fill: red }
+      rect + circle { stroke: blue }
+      [data-k="v"] { opacity: .5 }
+      g path:last-child { stroke-width: 3 }
+    </style><g id="a"><rect class="child" width="1" height="1"/><circle r="2"/>
+    <path data-k="v" d="M0 0h1"/><path d="M0 0v9"/></g></svg>`,
+    { plugins: [{ name: "inlineStyles", params: { onlyMatchedOnce: false } }] },
+  );
+  assert.match(data, /<rect[^>]*style="fill:red"/);
+  assert.match(data, /<circle[^>]*style="stroke:blue"/);
+  assert.match(data, /<path[^>]*data-k="v"[^>]*style="opacity:\.5"/);
+  assert.match(data, /<path[^>]*style="stroke-width:3"[^>]*\/>/);
+  assert.doesNotMatch(data, /<style/);
+});
