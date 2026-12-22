@@ -2,6 +2,7 @@ package diff
 
 import (
 	"fmt"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -1202,8 +1203,9 @@ func (e *Engine) checkAutoscalerPoolsModified(
 			"pool max can be updated in-place via Helm chart upgrade",
 			clusterupdate.ChangeCategoryInPlace)
 
+		desiredLabels := e.desiredPoolLabels(newPool.Labels)
 		appendChange(result, poolField+".labels",
-			formatPoolLabels(oldPool.Labels), formatPoolLabels(newPool.Labels), "",
+			formatPoolLabels(oldPool.Labels), formatPoolLabels(desiredLabels), "",
 			"pool labels updated in-place (autoscaler config secret + Helm upgrade); "+
 				"existing autoscaler nodes are recycled to pick up the change",
 			clusterupdate.ChangeCategoryInPlace)
@@ -1214,6 +1216,23 @@ func (e *Engine) checkAutoscalerPoolsModified(
 				"existing autoscaler nodes are recycled to pick up the change",
 			clusterupdate.ChangeCategoryInPlace)
 	}
+}
+
+// The Talos templates on Hetzner always mark autoscaled nodes and exclude their
+// Longhorn default disk label. Compare desired labels after those rules apply.
+func (e *Engine) desiredPoolLabels(labels map[string]string) map[string]string {
+	if e.distribution != v1alpha1.DistributionTalos || e.provider != v1alpha1.ProviderHetzner {
+		return labels
+	}
+
+	labels = maps.Clone(labels)
+	delete(labels, v1alpha1.LonghornDefaultDiskLabel)
+
+	if _, explicit := labels[v1alpha1.AutoscaledNodeLabel]; explicit {
+		labels[v1alpha1.AutoscaledNodeLabel] = "true"
+	}
+
+	return labels
 }
 
 // formatPoolLabels renders a pool's labels as a stable, sorted "k=v,k=v" string
