@@ -3,6 +3,8 @@ package kubectl
 import (
 	"context"
 	"fmt"
+	"os"
+	"strings"
 	"sync"
 
 	"github.com/spf13/cobra"
@@ -14,6 +16,9 @@ import (
 // site that touches BehaviorOnFatal must hold this lock.
 var fatalMu sync.RWMutex //nolint:gochecknoglobals // required: kubectl's BehaviorOnFatal is a process-global
 
+// beforeExit is what BeforeExit registered. fatalMu guards it.
+var beforeExit func(err error) //nolint:gochecknoglobals // required: it extends the process-global above
+
 // kubectlFatalError wraps errors from kubectl's CheckErr/BehaviorOnFatal
 // that would normally cause os.Exit.
 type kubectlFatalError struct {
@@ -23,6 +28,37 @@ type kubectlFatalError struct {
 
 func (e *kubectlFatalError) Error() string {
 	return e.msg
+}
+
+// BeforeExit registers what must still happen when a kubectl command fails. Such a command does not return an
+// error: it prints a message and ends the process, so nothing after it runs. The user sees the message first.
+func BeforeExit(hook func(err error)) {
+	fatalMu.Lock()
+	defer fatalMu.Unlock()
+
+	beforeExit = hook
+
+	restoreFatal()
+}
+
+// restoreFatal puts back how a failed kubectl command ends. The caller holds fatalMu.
+func restoreFatal() {
+	if beforeExit == nil {
+		cmdutil.DefaultBehaviorOnFatal()
+
+		return
+	}
+
+	hook := beforeExit
+
+	cmdutil.BehaviorOnFatal(func(msg string, code int) {
+		if msg != "" {
+			_, _ = fmt.Fprintln(os.Stderr, strings.TrimSuffix(msg, "\n"))
+		}
+
+		hook(&kubectlFatalError{msg: msg, code: code})
+		os.Exit(code)
+	})
 }
 
 // withSafeFatal runs fn with kubectl's BehaviorOnFatal overridden to panic
@@ -37,7 +73,7 @@ func withSafeFatal(action func()) (retErr error) {
 	})
 
 	defer func() {
-		cmdutil.DefaultBehaviorOnFatal()
+		restoreFatal()
 
 		if recovered := recover(); recovered != nil {
 			if fatalErr, ok := recovered.(*kubectlFatalError); ok {

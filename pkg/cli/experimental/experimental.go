@@ -21,6 +21,7 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/devantler-tech/ksail/v7/pkg/cli/annotations"
 	"github.com/devantler-tech/ksail/v7/pkg/cli/flags"
 	"github.com/spf13/cobra"
 )
@@ -48,6 +49,12 @@ func Guard(cmd *cobra.Command) *cobra.Command {
 	}
 
 	cmd.Hidden = true
+
+	if cmd.Annotations == nil {
+		cmd.Annotations = map[string]string{}
+	}
+
+	cmd.Annotations[annotations.AnnotationExperimental] = annotations.AnnotationValueTrue
 
 	inner := cmd.RunE
 	cmd.RunE = func(cmd *cobra.Command, args []string) error {
