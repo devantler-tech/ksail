@@ -608,11 +608,12 @@ func TestGenerateK3dConfigHandlesCNI(t *testing.T) {
 		{
 			name:        "CiliumCNI",
 			cni:         v1alpha1.CNICilium,
-			expectArgs:  3,
+			expectArgs:  4,
 			expectValue: flannelBackendNoneArg,
 			expectContainsArgs: []k3dArgExpectation{
 				{arg: "--disable-network-policy", nodeFilters: []string{serverPlaceholder}},
 				{arg: "--disable=traefik", nodeFilters: []string{serverPlaceholder}},
+				{arg: "--disable=gateway-api-crd", nodeFilters: []string{serverPlaceholder}},
 			},
 		},
 	}
