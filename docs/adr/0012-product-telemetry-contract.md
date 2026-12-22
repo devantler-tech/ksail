@@ -10,7 +10,7 @@ KSail has no evidence of how it is used. Issues and CI show what is reported and
 exercise, not which commands, distributions or interfaces people rely on, or where they fail. Nobody
 can tell an unused feature from a quietly popular one, so nothing is safely simplified or removed.
 
-#6523 asks for aggregate usage evidence from every interface, inside a hard privacy boundary. This
+# 6523 asks for aggregate usage evidence from every interface, inside a hard privacy boundary. This
 ADR fixes the contract the code will be built and reviewed against: what one event holds, what is
 never collected, how to turn it off, where events go, and how it is rolled out.
 
@@ -23,21 +23,21 @@ KSail reports an operation once, when it finishes. The event is an OpenTelemetry
 `version` comes from a fixed list in the code, and `version` is the one stamped into the release. There
 is no free-form field.
 
-| Attribute | Values |
-|---|---|
-| `schema` | `1` |
-| `version` | The release version, such as `7.219.14`. Development builds send nothing |
-| `os` | `darwin`, `linux`, `windows` |
-| `arch` | `amd64`, `arm64` |
-| `interface` | `cli`, `tui`, `vscode`, `mcp`, `desktop`, `web` |
-| `operation` | The registered command, such as `cluster.create`; other interfaces map their actions to the same names |
-| `distribution` | The supported distributions, or `none` |
-| `provider` | The supported providers, or `none` |
-| `gitops` | `flux`, `argocd`, `none` |
-| `experimental` | `true` when the operation is behind the experimental gate |
-| `outcome` | `ok`, `error`, `cancelled` |
-| `error_class` | `none`, `usage`, `config`, `docker`, `provider`, `network`, `timeout`, `cluster`, `internal` |
-| `duration` | `<1s`, `1-10s`, `10-60s`, `1-5m`, `>5m` |
+| Attribute      | Values                                                                                                 |
+|----------------|--------------------------------------------------------------------------------------------------------|
+| `schema`       | `1`                                                                                                    |
+| `version`      | The release version, such as `7.219.14`. Development builds send nothing                               |
+| `os`           | `darwin`, `linux`, `windows`                                                                           |
+| `arch`         | `amd64`, `arm64`                                                                                       |
+| `interface`    | `cli`, `tui`, `vscode`, `mcp`, `desktop`, `web`                                                        |
+| `operation`    | The registered command, such as `cluster.create`; other interfaces map their actions to the same names |
+| `distribution` | The supported distributions, or `none`                                                                 |
+| `provider`     | The supported providers, or `none`                                                                     |
+| `gitops`       | `flux`, `argocd`, `none`                                                                               |
+| `experimental` | `true` when the operation is behind the experimental gate                                              |
+| `outcome`      | `ok`, `error`, `cancelled`                                                                             |
+| `error_class`  | `none`, `usage`, `config`, `docker`, `provider`, `network`, `timeout`, `cluster`, `internal`           |
+| `duration`     | `<1s`, `1-10s`, `10-60s`, `1-5m`, `>5m`                                                                |
 
 A value outside its list becomes `other` before the event is built. An error is classified from its
 type, never from its text. One Go type builds events and is the only thing that can be sent, so an
@@ -111,13 +111,13 @@ accepting events at once, which released clients treat like any other failed del
 
 ## Threat model
 
-| Risk | Control |
-|---|---|
-| Private data leaks through an attribute | Fixed lists on the client and again on the server; tests feed secrets, paths and URLs into every input and expect `other` |
-| A rare combination identifies an installation | No identifiers, daily counts only, a minimum of 20 in anything public |
-| Someone floods the server with false events | Rate limit per address, small request limit; counts are evidence to check, not proof |
-| The server is compromised | It holds counts only, and clients never act on its response |
-| Telemetry slows or breaks a command | The 250 ms limit, tested against a server that hangs, refuses and returns errors |
+| Risk                                          | Control                                                                                                                   |
+|-----------------------------------------------|---------------------------------------------------------------------------------------------------------------------------|
+| Private data leaks through an attribute       | Fixed lists on the client and again on the server; tests feed secrets, paths and URLs into every input and expect `other` |
+| A rare combination identifies an installation | No identifiers, daily counts only, a minimum of 20 in anything public                                                     |
+| Someone floods the server with false events   | Rate limit per address, small request limit; counts are evidence to check, not proof                                      |
+| The server is compromised                     | It holds counts only, and clients never act on its response                                                               |
+| Telemetry slows or breaks a command           | The 250 ms limit, tested against a server that hangs, refuses and returns errors                                          |
 
 ## Needs a decision by the maintainer
 
