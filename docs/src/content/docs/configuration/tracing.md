@@ -22,13 +22,13 @@ KSail uses OTLP over HTTP. For gRPC, also set `OTEL_EXPORTER_OTLP_PROTOCOL=grpc`
 
 ## Turn it down
 
-| To                                | Set                                                                |
-|-----------------------------------|--------------------------------------------------------------------|
-| Leave out HTTP calls              | `OTEL_GO_DISABLED_INSTRUMENTATIONS=nethttp`                        |
-| Leave out gRPC calls              | `OTEL_GO_DISABLED_INSTRUMENTATIONS=grpc`                           |
+| To                                | Set                                                                  |
+|-----------------------------------|----------------------------------------------------------------------|
+| Leave out HTTP calls              | `OTEL_GO_DISABLED_INSTRUMENTATIONS=nethttp`                          |
+| Leave out gRPC calls              | `OTEL_GO_DISABLED_INSTRUMENTATIONS=grpc`                             |
 | Record one command in ten         | `OTEL_TRACES_SAMPLER=traceidratio` and `OTEL_TRACES_SAMPLER_ARG=0.1` |
-| Turn traces off                   | `OTEL_TRACES_EXPORTER=none`                                        |
-| Turn all OpenTelemetry output off | `OTEL_SDK_DISABLED=true`                                           |
+| Turn traces off                   | `OTEL_TRACES_EXPORTER=none`                                          |
+| Turn all OpenTelemetry output off | `OTEL_SDK_DISABLED=true`                                             |
 
 ## What a trace holds
 
