@@ -2020,7 +2020,7 @@ jobs:
   # constraints — each job gets its own runner with local Docker containers.
   system-test-docker:
     name: 🧪 System Test (Docker) (${{ matrix.distribution }}, ${{ matrix.provider }}, ${{ matrix.init }}, ${{ matrix.effective-args || matrix.args }})
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     # The Talos host + full nested Kubernetes-provider coverage (Vanilla,K3s,VCluster,Talos)
     # has a ~77-min worst case. 120 gives comfortable headroom to absorb runtime variance
     # without trimming test coverage.
