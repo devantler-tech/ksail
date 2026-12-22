@@ -5,47 +5,68 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { ClusterInfo } from "../ksail/clusterList.js";
-import { clusterTargetArgs, findManagedClusters } from "../ksail/clusterTarget.js";
-import { parseContextDistribution } from "../ksail/contexts.js";
+import { chooseCluster, clusterTargetArgs } from "../ksail/clusterTarget.js";
 
-const clusters: ClusterInfo[] = [
-  { name: "dev", provider: "docker", distribution: "Vanilla" },
-  { name: "dev", provider: "docker", distribution: "Talos" },
-  { name: "dev", provider: "hetzner", distribution: "Talos" },
-  { name: "dev", provider: "", distribution: "" },
-  { name: "dev-eu", provider: "hetzner", distribution: "Talos" },
-];
+const onDocker: ClusterInfo = { name: "dev", provider: "docker", distribution: "Vanilla" };
+const onHetzner: ClusterInfo = { name: "dev", provider: "hetzner", distribution: "Talos" };
+const unmanaged: ClusterInfo = { name: "dev", provider: "", distribution: "" };
+const other: ClusterInfo = { name: "dev-eu", provider: "hetzner", distribution: "Talos" };
+
+/** Answer the question with one cluster, and record what was offered. */
+function asking(clusters: ClusterInfo[], answer?: ClusterInfo) {
+  const offered: ClusterInfo[][] = [];
+  return {
+    offered,
+    list: async () => clusters,
+    pick: async (choices: ClusterInfo[]) => {
+      offered.push(choices);
+      return answer;
+    },
+  };
+}
 
 test("a command names both the cluster and its provider", () => {
-  for (const verb of ["delete", "start", "stop", "update"]) {
+  for (const verb of ["delete", "start", "stop"]) {
     assert.deepEqual(clusterTargetArgs(verb, { name: "dev", provider: "hetzner" }), [
       "cluster", verb, "--name", "dev", "--provider", "hetzner",
     ]);
   }
 });
 
-test("a cluster without a provider is refused", () => {
-  assert.throws(
-    () => clusterTargetArgs("delete", { name: "dev", provider: "" }),
-    /does not manage cluster "dev"/
+test("a cluster without a provider is refused", async () => {
+  assert.throws(() => clusterTargetArgs("delete", unmanaged), /provider of cluster "dev"/);
+  await assert.rejects(
+    chooseCluster({ ...asking([onDocker]), listed: unmanaged }),
+    /provider of cluster "dev"/
   );
 });
 
-test("clusters with the same name on two providers are both found", () => {
-  assert.deepEqual(
-    findManagedClusters(clusters, "dev", "talos").map((c) => c.provider),
-    ["docker", "hetzner"]
-  );
+test("a cluster from KSail's own list is used without a question", async () => {
+  const questions = asking([onDocker, onHetzner]);
+  assert.equal(await chooseCluster({ ...questions, listed: onHetzner }), onHetzner);
+  assert.equal(questions.offered.length, 0);
 });
 
-test("the distribution narrows the match, and unmanaged clusters are left out", () => {
-  assert.deepEqual(findManagedClusters(clusters, "dev", "vanilla"), [clusters[0]]);
-  assert.equal(findManagedClusters(clusters, "dev").length, 3);
-  assert.deepEqual(findManagedClusters(clusters, "de"), []);
+test("a context asks which provider, and offers every cluster with that name", async () => {
+  const questions = asking([onDocker, onHetzner, unmanaged, other], onHetzner);
+  assert.equal(await chooseCluster({ ...questions, contextCluster: "dev" }), onHetzner);
+  assert.deepEqual(questions.offered, [[onDocker, onHetzner]]);
 });
 
-test("a context tells its distribution", () => {
-  assert.equal(parseContextDistribution("kind-dev"), "vanilla");
-  assert.equal(parseContextDistribution("admin@dev"), "talos");
-  assert.equal(parseContextDistribution("dev"), undefined);
+test("a context asks even when the list shows only one cluster, as others may be missing", async () => {
+  const questions = asking([onDocker]);
+  assert.equal(await chooseCluster({ ...questions, contextCluster: "dev" }), undefined);
+  assert.deepEqual(questions.offered, [[onDocker]]);
+});
+
+test("a context without a cluster is refused", async () => {
+  const questions = asking([unmanaged, other]);
+  await assert.rejects(chooseCluster({ ...questions, contextCluster: "dev" }), /did not find cluster "dev"/);
+  assert.equal(questions.offered.length, 0);
+});
+
+test("without a target, only clusters with a provider are offered", async () => {
+  const questions = asking([onDocker, unmanaged, other], other);
+  assert.equal(await chooseCluster(questions), other);
+  assert.deepEqual(questions.offered, [[onDocker, other]]);
 });

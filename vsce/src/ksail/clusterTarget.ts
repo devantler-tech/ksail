@@ -18,7 +18,7 @@ export interface ClusterTarget {
 /** Refuse a cluster that KSail does not manage. */
 export function requireProvider<T extends ClusterTarget>(target: T): T {
   if (!target.provider) {
-    throw new Error(`KSail does not manage cluster "${target.name}", so it cannot change it`);
+    throw new Error(`KSail does not know the provider of cluster "${target.name}", so it cannot change it`);
   }
   return target;
 }
@@ -34,19 +34,41 @@ export function clusterTargetArgs(verb: string, target: ClusterTarget): string[]
   return ["cluster", verb, "--name", target.name, "--provider", target.provider];
 }
 
+/** How a user pointed at a cluster, and how to look it up and ask. */
+export interface ClusterChoice {
+  /** The entry of KSail's own cluster list that the user clicked. */
+  listed?: ClusterTarget;
+  /** The cluster name from the kubeconfig context that the user clicked. */
+  contextCluster?: string;
+  list: () => Promise<ClusterInfo[]>;
+  /** Ask the user for one of these clusters, shown with their providers. */
+  pick: (clusters: ClusterInfo[]) => Promise<ClusterInfo | undefined>;
+}
+
 /**
- * Find the managed clusters that a kubeconfig context can stand for: the same
- * name, and the same distribution when the context tells it.
+ * Choose exactly one cluster for a command that stops, starts or deletes it.
+ *
+ * A kubeconfig context does not tell its provider, and the cluster list leaves
+ * out providers that KSail cannot reach. So a single match can still be another
+ * cluster with the same name, and the user confirms it.
+ *
+ * Returns undefined when the user cancels.
  */
-export function findManagedClusters(
-  clusters: ClusterInfo[],
-  name: string,
-  distribution?: string
-): ClusterInfo[] {
-  return clusters.filter(
-    (cluster) =>
-      cluster.provider !== "" &&
-      cluster.name === name &&
-      (!distribution || cluster.distribution?.toLowerCase() === distribution.toLowerCase())
-  );
+export async function chooseCluster(choice: ClusterChoice): Promise<ClusterTarget | undefined> {
+  if (choice.listed) {
+    return requireProvider(choice.listed);
+  }
+
+  const managed = (await choice.list()).filter((cluster) => cluster.provider !== "");
+  if (!choice.contextCluster) {
+    return choice.pick(managed);
+  }
+
+  const matches = managed.filter((cluster) => cluster.name === choice.contextCluster);
+  if (matches.length === 0) {
+    throw new Error(
+      `KSail did not find cluster "${choice.contextCluster}" on any provider that it can reach`
+    );
+  }
+  return choice.pick(matches);
 }

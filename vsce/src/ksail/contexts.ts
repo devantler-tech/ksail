@@ -101,11 +101,3 @@ export function parseClusterName(contextName: string): string | undefined {
   }
   return undefined;
 }
-
-/**
- * Tell the distribution from a KSail-managed kubeconfig context name, or
- * undefined when the context matches no known prefix.
- */
-export function parseContextDistribution(contextName: string): DistributionKey | undefined {
-  return CONTEXT_PREFIXES.find(({ pattern }) => pattern.test(contextName))?.distribution;
-}

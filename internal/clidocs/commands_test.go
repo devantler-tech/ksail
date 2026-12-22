@@ -29,7 +29,7 @@ var (
 	subcommandName = regexp.MustCompile(`^[a-z][a-z-]*$`)
 	stringArray    = regexp.MustCompile(`\[("[^\]]*)\]`)
 	quoted         = regexp.MustCompile(`"([^"]*)"`)
-	namedVerb      = regexp.MustCompile(`runNamedClusterCommand\("([^"]+)"`)
+	namedVerb      = regexp.MustCompile(`clusterTargetArgs\("([^"]+)"`)
 	appended       = regexp.MustCompile(`"(--[a-z][a-z-]*)"`)
 )
 
@@ -106,7 +106,11 @@ func TestExtensionCommandsExist(t *testing.T) {
 	for _, match := range namedVerb.FindAllStringSubmatch(source, -1) {
 		checked++
 
-		requireCommand(t, clusters, []string{"cluster", match[1], "--name"})
+		requireCommand(
+			t,
+			clusters,
+			[]string{"cluster", match[1], "--name", "value", "--provider", "Docker"},
+		)
 	}
 
 	require.GreaterOrEqual(t, checked, 11, "the search no longer finds the extension's commands")
