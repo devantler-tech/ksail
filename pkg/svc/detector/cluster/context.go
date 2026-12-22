@@ -1,6 +1,7 @@
 package cluster
 
 import (
+	"slices"
 	"strings"
 
 	"github.com/devantler-tech/ksail/v7/pkg/apis/cluster/v1alpha1"
@@ -13,6 +14,10 @@ import (
 // it here, once, keeps the k3k special case out of every inverse-mapping call
 // site (mirrors resolveCreatedContextName, which sets this context on create).
 const k3kContextPrefix = "k3k-"
+
+// nestedVClusterContextPrefix is the prefix of a vCluster on the Kubernetes provider
+// (vclusterprovisioner.KubernetesContextName).
+const nestedVClusterContextPrefix = "vcluster-"
 
 // contextNameSentinel is a placeholder substituted into ContextName so the
 // cluster-name slot can be stripped, leaving just the prefix.
@@ -214,4 +219,29 @@ func fallbackMatches(config *clientcmdapi.Config, clusterName string) []string {
 	}
 
 	return matches
+}
+
+// NamesCluster reports whether a context belongs to the cluster with exactly this name. MatchContexts
+// also returns a context that only contains the name, which is not safe for an action that writes.
+func NamesCluster(contextName, clusterName string) bool {
+	if clusterName == "" {
+		return false
+	}
+
+	names := []string{
+		clusterName,
+		k3kContextPrefix + clusterName,
+		nestedVClusterContextPrefix + clusterName,
+	}
+	for _, distribution := range v1alpha1.ValidDistributions() {
+		names = append(names, distribution.ContextName(clusterName))
+	}
+
+	if slices.Contains(names, contextName) {
+		return true
+	}
+
+	eksName, _, found := ParseEksctlContextTarget(contextName)
+
+	return found && eksName == clusterName
 }
