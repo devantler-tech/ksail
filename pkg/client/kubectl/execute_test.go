@@ -155,7 +155,8 @@ func TestBeforeExitRunsWhenACommandEndsTheProcess(t *testing.T) {
 		cmdutil.CheckDiffErr(errBoom)
 	}
 
-	process := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^"+t.Name()+"$") //nolint:gosec // runs itself
+	//nolint:gosec // It runs this test binary again.
+	process := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^"+t.Name()+"$")
 
 	process.Env = append(os.Environ(), failingProcess+"=1")
 
