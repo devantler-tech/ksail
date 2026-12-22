@@ -34,10 +34,14 @@ KSail uses OTLP over HTTP. For gRPC, also set `OTEL_EXPORTER_OTLP_PROTOCOL=grpc`
 
 A trace holds the command's name, addresses, resource names, status codes and times. Treat it as you treat your logs.
 
-KSail does not record the command's arguments, your user name, or the text of error messages. It adds no trace headers to its requests.
+KSail does not record the command's arguments, your user name, or the text of error messages. It shortens every address to its host and path, so selectors and tokens in the rest are not recorded. It adds no trace headers to its requests.
 
 If the server does not answer, KSail waits at most two seconds at the end of the command and then gives up. The command's result does not change.
 
+A command that you stop with Ctrl+C sends no trace.
+
 ## Which builds are instrumented
 
-Released binaries and container images record every call. If you build KSail yourself with `go build`, only the command itself is recorded. Use `make build-instrumented` to record the calls too.
+Released binaries and container images record every call. If you build KSail yourself with `go build`, calls to clusters and registries are not recorded. Use `make build-instrumented` to record the calls too.
+
+The desktop app does not send traces.

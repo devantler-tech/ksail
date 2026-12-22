@@ -6,6 +6,8 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"os/exec"
 	"testing"
 	"time"
 
@@ -14,8 +16,12 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/codes"
 	"go.opentelemetry.io/otel/propagation"
+	"go.opentelemetry.io/otel/trace"
 	collector "go.opentelemetry.io/proto/otlp/collector/trace/v1"
+	tracepb "go.opentelemetry.io/proto/otlp/trace/v1"
 	"google.golang.org/protobuf/proto"
 )
 
@@ -46,7 +52,8 @@ func clearEnvironment(t *testing.T) {
 		"OTEL_SDK_DISABLED", "OTEL_TRACES_EXPORTER", "OTEL_EXPORTER_OTLP_ENDPOINT",
 		"OTEL_EXPORTER_OTLP_TRACES_ENDPOINT", "OTEL_EXPORTER_OTLP_PROTOCOL",
 		"OTEL_EXPORTER_OTLP_TRACES_PROTOCOL", "OTEL_TRACES_SAMPLER", "OTEL_RESOURCE_ATTRIBUTES",
-		"OTEL_SERVICE_NAME",
+		"OTEL_SERVICE_NAME", "OTEL_EXPORTER_OTLP_HEADERS", "OTEL_EXPORTER_OTLP_TRACES_HEADERS",
+		"OTEL_BSP_MAX_QUEUE_SIZE",
 	} {
 		t.Setenv(name, "")
 	}
@@ -67,7 +74,17 @@ func TestACommandIsTraced(t *testing.T) {
 	t.Setenv("OTEL_EXPORTER_OTLP_ENDPOINT", url)
 
 	ctx, traced := tracing.Start(context.Background(), "1.2.3")
-	_, call := otel.Tracer("test").Start(ctx, "GET")
+	_, call := otel.Tracer("test").Start(ctx, "GET", trace.WithAttributes(
+		// What the automatic instrumentation records for a failed request.
+		attribute.String(
+			"url.full",
+			"https://"+secret+":"+secret+"@api.example/pods?labelSelector="+secret+"#"+secret,
+		),
+		attribute.String("url.query", secret),
+		attribute.Int("http.response.status_code", http.StatusTeapot),
+	))
+	call.RecordError(errCommand)
+	call.SetStatus(codes.Error, errCommand.Error())
 	call.End()
 	traced.Finish(command(), errCommand)
 
@@ -93,16 +110,25 @@ func TestACommandIsTraced(t *testing.T) {
 
 	parents := map[string][]byte{}
 	identifiers := map[string][]byte{}
+	called := map[string]string{}
 
 	for _, scope := range request.GetResourceSpans()[0].GetScopeSpans() {
 		for _, span := range scope.GetSpans() {
 			parents[span.GetName()] = span.GetParentSpanId()
 			identifiers[span.GetName()] = span.GetSpanId()
+
+			for _, item := range span.GetAttributes() {
+				called[item.GetKey()] = item.GetValue().String()
+			}
+
+			assert.Equal(t, tracepb.Status_STATUS_CODE_ERROR, span.GetStatus().GetCode())
 		}
 	}
 
 	require.Contains(t, identifiers, "ksail create")
 	assert.Equal(t, identifiers["ksail create"], parents["GET"])
+	assert.Contains(t, called["url.full"], "https://api.example/pods")
+	assert.Contains(t, called["http.response.status_code"], "418")
 }
 
 func TestNothingIsSentUnlessAServerIsNamed(t *testing.T) {
@@ -114,6 +140,9 @@ func TestNothingIsSentUnlessAServerIsNamed(t *testing.T) {
 		"traces off": {
 			"OTEL_EXPORTER_OTLP_ENDPOINT": url, "OTEL_TRACES_EXPORTER": "none",
 		},
+		"blank server":  {"OTEL_EXPORTER_OTLP_ENDPOINT": " "},
+		"broken server": {"OTEL_EXPORTER_OTLP_ENDPOINT": "http://me:" + secret + "@[bad"},
+		"invalid queue": {"OTEL_EXPORTER_OTLP_ENDPOINT": url, "OTEL_BSP_MAX_QUEUE_SIZE": "-1"},
 		"unknown protocol": {
 			"OTEL_EXPORTER_OTLP_ENDPOINT": url, "OTEL_EXPORTER_OTLP_PROTOCOL": "carrier-pigeon",
 		},
@@ -142,10 +171,16 @@ func TestAHangingServerCannotHoldUpACommand(t *testing.T) {
 
 		<-r.Context().Done()
 	}))
-	t.Cleanup(hanging.Close)
+	t.Cleanup(func() {
+		hanging.CloseClientConnections()
+		hanging.Close()
+	})
 	t.Setenv("OTEL_EXPORTER_OTLP_ENDPOINT", hanging.URL)
 
 	_, traced := tracing.Start(context.Background(), "1.2.3")
+
+	require.NotNil(t, traced)
+
 	start := time.Now()
 
 	traced.Finish(command(), nil)
@@ -159,9 +194,37 @@ func TestRequestsCarryNoTraceHeaders(t *testing.T) {
 	t.Setenv("OTEL_EXPORTER_OTLP_ENDPOINT", url)
 
 	ctx, traced := tracing.Start(context.Background(), "1.2.3")
+
+	require.NotNil(t, traced)
+
 	headers := propagation.HeaderCarrier{}
 	otel.GetTextMapPropagator().Inject(ctx, headers)
 	traced.Finish(command(), nil)
 
 	assert.Empty(t, headers)
+}
+
+// TestAnInvalidKeyIsNeverPrinted uses a separate process, because OpenTelemetry's log is global.
+func TestAnInvalidKeyIsNeverPrinted(t *testing.T) {
+	if os.Getenv("KSAIL_TEST_INVALID_KEY") != "" {
+		_, traced := tracing.Start(context.Background(), "1.2.3")
+		traced.Finish(command(), nil)
+
+		return
+	}
+
+	clearEnvironment(t)
+
+	url, _ := server(t)
+	t.Setenv("OTEL_EXPORTER_OTLP_ENDPOINT", url)
+	t.Setenv("OTEL_EXPORTER_OTLP_HEADERS", "Authorization: Bearer "+secret)
+	t.Setenv("KSAIL_TEST_INVALID_KEY", "1")
+
+	//nolint:gosec // This test's own program.
+	output, err := exec.CommandContext(
+		t.Context(), os.Args[0], "-test.run=^TestAnInvalidKeyIsNeverPrinted$",
+	).CombinedOutput()
+	require.NoError(t, err)
+	assert.NotContains(t, string(output), secret)
+	assert.Contains(t, string(output), "OTEL_EXPORTER_OTLP_HEADERS")
 }

@@ -499,3 +499,15 @@ func TestFinishNeverPanics(t *testing.T) {
 	assert.NotPanics(t, func() { telemetryRun.Finish(nil, errPrivate) })
 	assert.NotPanics(t, func() { telemetry.NoteConfig(context.Background(), nil, nil) })
 }
+
+func TestStartRunKeepsTheTraceOfTheCommand(t *testing.T) {
+	t.Parallel()
+
+	type key struct{}
+
+	root := &cobra.Command{Use: "ksail"}
+	root.SetContext(context.WithValue(t.Context(), key{}, "trace"))
+
+	telemetry.NewClient("1.2.3", "").StartRun(root)
+	assert.Equal(t, "trace", root.Context().Value(key{}))
+}

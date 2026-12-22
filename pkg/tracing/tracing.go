@@ -10,10 +10,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"strings"
 	"time"
 
+	"github.com/go-logr/logr"
 	"github.com/spf13/cobra"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
@@ -33,7 +35,14 @@ const (
 	flushTimeout = 2 * time.Second
 )
 
-var errUnsupportedProtocol = errors.New("unsupported OTEL_EXPORTER_OTLP_PROTOCOL")
+var (
+	errUnsupportedProtocol = errors.New("unsupported OTEL_EXPORTER_OTLP_PROTOCOL")
+	errNotStarted          = errors.New("tracing could not start")
+	errInvalidServer       = errors.New("not an http or https address, so no traces are sent")
+	errInvalidHeaders      = errors.New(
+		"not a list of name=value, so the server may refuse the traces",
+	)
+)
 
 // Command is the trace of one KSail command. A nil Command does nothing.
 type Command struct {
@@ -45,15 +54,40 @@ type Command struct {
 //
 // It sets no propagator: KSail's requests go to other people's servers, and must not carry trace headers.
 func Start(ctx context.Context, version string) (context.Context, *Command) {
-	if !enabled() {
+	var command *Command
+
+	func() {
+		// An invalid setting must not stop the command.
+		defer func() {
+			if recovered := recover(); recovered != nil {
+				otel.Handle(fmt.Errorf("%w: %v", errNotStarted, recovered))
+			}
+		}()
+
+		command = start(ctx, version)
+	}()
+
+	if command == nil {
 		return ctx, nil
 	}
+
+	return trace.ContextWithSpan(ctx, command.span), command
+}
+
+func start(ctx context.Context, version string) *Command {
+	if !enabled() {
+		return nil
+	}
+
+	// OpenTelemetry quotes an invalid setting in its own log, also when it holds a key.
+	otel.SetLogger(logr.Discard())
+	checkHeaders()
 
 	exporter, err := newExporter(ctx)
 	if err != nil {
 		otel.Handle(err)
 
-		return ctx, nil
+		return nil
 	}
 
 	// The command line and the user's name stay out: arguments can hold secrets.
@@ -72,15 +106,15 @@ func Start(ctx context.Context, version string) (context.Context, *Command) {
 	}
 
 	provider := sdktrace.NewTracerProvider(
-		sdktrace.WithBatcher(exporter),
+		sdktrace.WithBatcher(redactor{exporter}),
 		sdktrace.WithResource(attributes),
 	)
 	otel.SetTracerProvider(provider)
 
 	//nolint:spancheck // Finish ends it.
-	ctx, span := provider.Tracer(serviceName).Start(ctx, serviceName)
+	_, span := provider.Tracer(serviceName).Start(ctx, serviceName)
 
-	return ctx, &Command{provider: provider, span: span} //nolint:spancheck // Finish ends it.
+	return &Command{provider: provider, span: span} //nolint:spancheck // Finish ends it.
 }
 
 // Finish names the trace after the command that ran, ends it and sends what is left.
@@ -88,6 +122,9 @@ func (c *Command) Finish(executed *cobra.Command, failure error) {
 	if c == nil {
 		return
 	}
+
+	// Tracing must never change how a command ends.
+	defer func() { _ = recover() }()
 
 	if executed != nil {
 		c.span.SetName(executed.CommandPath())
@@ -115,8 +152,41 @@ func enabled() bool {
 		return false
 	}
 
-	return os.Getenv("OTEL_EXPORTER_OTLP_ENDPOINT") != "" ||
-		os.Getenv("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT") != ""
+	for _, name := range []string{
+		"OTEL_EXPORTER_OTLP_TRACES_ENDPOINT", "OTEL_EXPORTER_OTLP_ENDPOINT",
+	} {
+		value := strings.TrimSpace(os.Getenv(name))
+		if value == "" {
+			continue
+		}
+
+		server, err := url.Parse(value)
+		if err != nil || server.Host == "" ||
+			(server.Scheme != "http" && server.Scheme != "https") {
+			otel.Handle(fmt.Errorf("%s is %w", name, errInvalidServer))
+
+			return false
+		}
+
+		return true
+	}
+
+	return false
+}
+
+// checkHeaders names a setting that holds an unreadable key. It never prints the value.
+func checkHeaders() {
+	for _, name := range []string{
+		"OTEL_EXPORTER_OTLP_TRACES_HEADERS", "OTEL_EXPORTER_OTLP_HEADERS",
+	} {
+		for header := range strings.SplitSeq(os.Getenv(name), ",") {
+			if strings.TrimSpace(header) != "" && !strings.Contains(header, "=") {
+				otel.Handle(fmt.Errorf("%s is %w", name, errInvalidHeaders))
+
+				break
+			}
+		}
+	}
 }
 
 func newExporter(ctx context.Context) (*otlptrace.Exporter, error) {
