@@ -244,9 +244,10 @@ func (v *kustomizationValidator) runKyverno(
 
 	outputs := v.admittedOutputs(ctx)
 
+	policies := sharedClusterPolicies(outputs)
 	shared := kyvernoShared{
-		namespaces: sharedNamespaces(outputs),
-		policies:   sharedClusterPolicies(outputs),
+		namespaces: sharedNamespaces(ctx, outputs, policies, v.apiCallResponses),
+		policies:   policies,
 	}
 
 	dirs := slices.DeleteFunc(slices.Sorted(maps.Keys(v.passed)), func(dir string) bool {
