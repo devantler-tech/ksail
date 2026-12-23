@@ -97,7 +97,7 @@ func TestReleaseConfigChangesRunTheGoTests(t *testing.T) {
 	job, found := workflow.Jobs["test-release-config"]
 	require.True(t, found, "test-release-config job is missing")
 	assert.Contains(t, job.Needs, "changes")
-	assert.Contains(t, job.If, "github.event_name == 'pull_request'")
+	assert.Contains(t, job.If, pullRequestOrMergeQueueCondition)
 	assert.Contains(t, job.If, "needs.changes.outputs.release-config == 'true'")
 
 	// -count=1 is load-bearing: the suite's subject here is files the Go build graph cannot see,

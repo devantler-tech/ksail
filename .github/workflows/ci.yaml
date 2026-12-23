@@ -54,7 +54,7 @@ jobs:
   # Check API quota before selecting jobs, using the same checkout and runner.
   changes:
     name: 🔍 Detect Changes
-    if: github.event_name != 'merge_group' && !inputs.run_local_recovery_trial
+    if: ${{ !inputs.run_local_recovery_trial }}
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 10
     permissions:
@@ -987,7 +987,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 40
     needs: [changes]
-    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && (needs.changes.outputs.code == 'true' || needs.changes.outputs.cli == 'true' || needs.changes.outputs.system-test == 'true' || needs.changes.outputs.kubeconform-cancellation == 'true'))
+    if: github.event_name == 'workflow_dispatch' || (contains(fromJSON('["pull_request","merge_group"]'), github.event_name) && (needs.changes.outputs.code == 'true' || needs.changes.outputs.cli == 'true' || needs.changes.outputs.system-test == 'true' || needs.changes.outputs.kubeconform-cancellation == 'true'))
     permissions:
       actions: read # downloads the Go build cache that main published
       contents: read
@@ -1027,9 +1027,9 @@ jobs:
         with:
           go-version: ${{ steps.setup-go.outputs.go-version }}
           output-path: /usr/local/bin/ksail
-          # Only this pull request could read its copy, which saves half a minute and takes the space
+          # Only that pull request or queue entry could read its copy, which saves half a minute and takes the space
           # of the shared caches.
-          save: ${{ github.event_name != 'pull_request' }}
+          save: ${{ github.event_name == 'workflow_dispatch' }}
 
       - name: 🧪 Repeat schema cancellation acceptance
         id: schema-cancellation
@@ -1144,7 +1144,7 @@ jobs:
     timeout-minutes: 40
     needs: [changes]
     if: >-
-      (github.event_name == 'pull_request' && needs.changes.outputs.system-test == 'true')
+      (contains(fromJSON('["pull_request","merge_group"]'), github.event_name) && needs.changes.outputs.system-test == 'true')
       || (github.event_name == 'workflow_dispatch' && inputs.run_system_tests == true && !inputs.run_local_recovery_trial)
       || (github.event_name == 'push' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch))
     permissions:
@@ -1280,6 +1280,8 @@ jobs:
     # (pkg/svc/chat/docs_generated.go) are generated from docs/src/content/docs
     # and go stale on docs-only PRs otherwise.
     needs: [changes]
+    # Not in the merge queue, where nothing can be committed: a run on main opens a pull request
+    # when two merged changes together leave a generated file out of date.
     if: >-
       github.event_name != 'merge_group'
       && (needs.changes.outputs.schema == 'true'
@@ -1642,7 +1644,7 @@ jobs:
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 40
     needs: [changes]
-    if: github.event_name != 'merge_group' && needs.changes.outputs.code == 'true'
+    if: needs.changes.outputs.code == 'true'
     permissions:
       contents: read
     strategy:
@@ -1870,7 +1872,7 @@ jobs:
     name: 📚 Build Documentation
     runs-on: ubuntu-latest
     needs: [changes]
-    if: github.event_name == 'pull_request' && needs.changes.outputs.docs == 'true'
+    if: contains(fromJSON('["pull_request","merge_group"]'), github.event_name) && needs.changes.outputs.docs == 'true'
     timeout-minutes: 10
     permissions:
       contents: read
@@ -1900,7 +1902,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     needs: [changes]
-    if: github.event_name != 'merge_group' && needs.changes.outputs.vsce == 'true'
+    if: needs.changes.outputs.vsce == 'true'
     permissions:
       contents: read
     defaults:
@@ -1945,7 +1947,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     needs: [changes]
-    if: github.event_name != 'merge_group' && needs.changes.outputs.copilot-plugin == 'true'
+    if: needs.changes.outputs.copilot-plugin == 'true'
     permissions:
       contents: read
     steps:
@@ -1973,7 +1975,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     needs: [changes]
-    if: github.event_name != 'merge_group' && needs.changes.outputs.operator-chart == 'true'
+    if: needs.changes.outputs.operator-chart == 'true'
     permissions:
       contents: read
     steps:
@@ -2016,7 +2018,7 @@ jobs:
       !cancelled()
       && !inputs.run_local_recovery_trial
       && (
-        (github.event_name == 'pull_request' && needs.changes.outputs.operator-chart == 'true')
+        (contains(fromJSON('["pull_request","merge_group"]'), github.event_name) && needs.changes.outputs.operator-chart == 'true')
         || github.event_name == 'workflow_dispatch'
       )
     permissions:
@@ -2058,6 +2060,7 @@ jobs:
         (github.event_name == 'pull_request'
         && needs.changes.outputs.system-test == 'true'
         && github.event.pull_request.head.repo.full_name == github.repository)
+        || (github.event_name == 'merge_group' && needs.changes.outputs.system-test == 'true')
         || (github.event_name == 'workflow_dispatch' && inputs.run_system_tests == true && !inputs.run_local_recovery_trial)
       )
     permissions:
@@ -2226,6 +2229,7 @@ jobs:
         (github.event_name == 'pull_request'
         && needs.changes.outputs.system-test == 'true'
         && github.event.pull_request.head.repo.full_name == github.repository)
+        || (github.event_name == 'merge_group' && needs.changes.outputs.system-test == 'true')
         || (github.event_name == 'workflow_dispatch' && inputs.run_system_tests == true && !inputs.run_local_recovery_trial)
       )
     permissions:
@@ -2575,7 +2579,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     needs: [changes]
-    if: github.event_name != 'merge_group' && needs.changes.outputs.dependency-test-graph == 'true'
+    if: needs.changes.outputs.dependency-test-graph == 'true'
     permissions:
       contents: read
     steps:
@@ -2659,7 +2663,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     needs: [changes]
-    if: github.event_name != 'merge_group' && needs.changes.outputs.todos-contract == 'true'
+    if: needs.changes.outputs.todos-contract == 'true'
     permissions:
       contents: read
     steps:
@@ -2707,7 +2711,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     needs: [changes]
-    if: github.event_name != 'merge_group' && needs.changes.outputs.todos-contract == 'true'
+    if: needs.changes.outputs.todos-contract == 'true'
     permissions:
       contents: read # Fetch the exact candidate programs.
       actions: read # Read back artifact metadata for this run only.
@@ -2816,7 +2820,7 @@ jobs:
     runs-on: macos-latest
     timeout-minutes: 10
     needs: [changes]
-    if: github.event_name != 'merge_group' && needs.changes.outputs.todos-contract == 'true'
+    if: needs.changes.outputs.todos-contract == 'true'
     permissions:
       contents: read
     steps:
@@ -2853,14 +2857,14 @@ jobs:
   # Runs the Go suite when only the release build configuration changed. The org-required Go
   # validation skips its test job on such a pull request, because no Go file changed, while
   # Go tests assert on exactly these files (see the release-config filter, ksail#7400).
-  # Pull requests only: on main, ci-go already runs the whole suite on every push
+  # Pull requests and the merge queue only: on main, ci-go already runs the whole suite on every push
   # (test-default-branch).
   test-release-config:
     name: 🧪 Test Release Configuration
     runs-on: ubuntu-latest
     timeout-minutes: 30
     needs: [changes]
-    if: github.event_name == 'pull_request' && needs.changes.outputs.release-config == 'true'
+    if: contains(fromJSON('["pull_request","merge_group"]'), github.event_name) && needs.changes.outputs.release-config == 'true'
     permissions:
       contents: read
     steps:
@@ -2868,8 +2872,8 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          repository: ${{ github.event.pull_request.head.repo.full_name }}
-          ref: ${{ github.event.pull_request.head.sha }}
+          repository: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name || github.repository }}
+          ref: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
 
       - name: 🧹 Free disk space
         # This tree is the pull request head, which may be older than the early script.
@@ -3188,7 +3192,7 @@ jobs:
 
       - name: 🔍 Require the selected Calico baseline
         if: >-
-          (github.event_name == 'pull_request' && needs.changes.outputs.system-test == 'true')
+          (contains(fromJSON('["pull_request","merge_group"]'), github.event_name) && needs.changes.outputs.system-test == 'true')
           || (github.event_name == 'workflow_dispatch' && inputs.run_system_tests == true && !inputs.run_local_recovery_trial)
           || (github.event_name == 'push' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch))
         env:
