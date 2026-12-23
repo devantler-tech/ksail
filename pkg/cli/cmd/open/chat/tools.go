@@ -53,10 +53,10 @@ func confirmFlagsForInvocation(
 	return meta.ConfirmFlagsFor(args)
 }
 
-// pathArgKeys returns the argument keys that SDK-managed file tools use for paths.
-// Checked in order; the first match is validated.
+// pathArgKeys returns the argument keys that tools use for local paths. The last one is the
+// host directory that cluster creation reads archived assets from.
 func pathArgKeys() []string {
-	return []string{"path", "filePath", "file", "target", "directory"}
+	return []string{"path", "filePath", "file", "target", "directory", "bootstrap-assets"}
 }
 
 // BuildPreToolUseHook creates a PreToolUseHandler that enforces path sandboxing on ALL tool
