@@ -189,16 +189,12 @@ func (v *observedValidator) validate(
 		return nil
 	}
 
-	// Only the policies read the Namespaces, so the other checks do not depend on them.
-	namespaces, err := observer.ObserveNamespaces(ctx)
-	if err != nil {
-		return fmt.Errorf("observe Namespaces of generated children: %w", err)
-	}
-
 	policySink := &celViolationSink{content: "Kyverno policy warning: %s"}
 	defer policySink.report(cmd)
 
-	return evaluateObservedKyverno(ctx, plan, namespaces, data, v.opts.SkipKinds, policySink)
+	return evaluateObservedKyverno(
+		ctx, plan, observer.ObserveNamespaces, data, v.opts.SkipKinds, policySink,
+	)
 }
 
 // Runtime state is excluded from the manifest view; payloads stay in memory.
@@ -228,14 +224,15 @@ func observedManifestBytes(children []*unstructured.Unstructured) ([]byte, error
 
 const observedChildrenSource = "operator-generated children"
 
-// evaluateObservedKyverno checks the collected children in data. observedNamespaces are
-// the Namespaces of the disposable cluster: it creates them before the policies are
-// active. The children were admitted with the labels they have there, so those are used,
-// and a Namespace that the policies may label differently is named.
+// evaluateObservedKyverno checks the collected children in data. observeNamespaces reads
+// the Namespaces of the disposable cluster, only if there are policies: it creates them
+// before the policies are active. The children were admitted with the labels they have
+// there, so those are used, and a Namespace that the policies may label differently is
+// named.
 func evaluateObservedKyverno(
 	ctx context.Context,
 	plan *ephemeral.Plan,
-	observedNamespaces []*unstructured.Unstructured,
+	observeNamespaces func(context.Context) ([]*unstructured.Unstructured, error),
 	data []byte,
 	skipKinds []string,
 	sink *celViolationSink,
@@ -247,9 +244,18 @@ func evaluateObservedKyverno(
 		return err
 	}
 
+	if len(policies.policies) == 0 && len(policies.celPolicies) == 0 {
+		return nil
+	}
+
 	targets, err := splitKyvernoPolicies(decodeDocuments(data), skipKinds)
 	if err != nil {
 		return err
+	}
+
+	observedNamespaces, err := observeNamespaces(ctx)
+	if err != nil {
+		return fmt.Errorf("observe Namespaces of generated children: %w", err)
 	}
 
 	namespaces := documentsOf(observedNamespaces)
@@ -269,14 +275,7 @@ func evaluateObservedKyverno(
 	}
 
 	blocking, err := evaluateKyvernoTargets(
-		ctx,
-		engine,
-		celEngine,
-		targets.targets,
-		observedChildrenSource,
-		sink,
-		nil,
-		nil,
+		ctx, engine, celEngine, targets.targets, observedChildrenSource, sink, nil, nil,
 	)
 	if err != nil {
 		return err

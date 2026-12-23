@@ -139,7 +139,9 @@ type Engine struct {
 	// external holds the policies with mutations that need a cluster or registry.
 	external []kyvernov1.PolicyInterface
 	// unapplied holds the policies.kyverno.io documents whose mutations are not applied.
-	unapplied       []map[string]any
+	unapplied []map[string]any
+	// observed is set when the objects have already passed admission.
+	observed        bool
 	apiCallFixtures bool
 	namespaces      corev1listers.NamespaceLister
 	config          config.Configuration
@@ -166,7 +168,8 @@ func WithUnappliedPolicies(docs []map[string]any) EngineOption {
 }
 
 // WithObservedResources validates objects as they were collected from a
-// cluster. They have already passed admission, so mutations do not run again.
+// cluster. They have already passed admission, so mutations do not run again. One that
+// changes other, existing objects is still named, because its result is not checked.
 func WithObservedResources() EngineOption {
 	return func(options *engineOptions) {
 		options.observedResources = true
@@ -212,6 +215,7 @@ func NewEngine(
 		mutating:        mutating,
 		external:        external,
 		unapplied:       options.unapplied,
+		observed:        options.observedResources,
 		apiCallFixtures: options.apiCallResponses != nil,
 		namespaces:      namespaceLister(namespaces),
 		config:          cfg,
@@ -245,11 +249,7 @@ func admissionPolicies(
 			validating = append(validating, policy)
 		}
 
-		if observed {
-			continue
-		}
-
-		if policy.GetSpec().HasMutateStandard() {
+		if policy.GetSpec().HasMutateStandard() && !observed {
 			mutating = append(mutating, policy)
 		}
 

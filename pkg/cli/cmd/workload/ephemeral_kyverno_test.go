@@ -1,6 +1,7 @@
 package workload_test
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/devantler-tech/ksail/v7/pkg/cli/cmd/workload"
@@ -145,4 +146,39 @@ func evaluateObserved(
 
 	//nolint:wrapcheck // The test asserts on the production error itself.
 	return workload.ExportEvaluateObservedKyverno(t.Context(), plan, namespaces, observed)
+}
+
+// A mutation that a child starts on another object is not evaluated, so it is named.
+func TestObservedKyvernoNamesBackgroundMutation(t *testing.T) {
+	t.Parallel()
+
+	const policy = `apiVersion: kyverno.io/v1
+kind: ClusterPolicy
+metadata: {name: update-others}
+spec:
+  rules:
+  - name: update-config
+    match: {any: [{resources: {kinds: [Secret]}}]}
+    mutate:
+      targets: [{apiVersion: v1, kind: ConfigMap, name: other, namespace: apps}]
+      patchStrategicMerge: {metadata: {annotations: {touched: "true"}}}
+`
+
+	for kind, named := range map[string]bool{"Secret": true, "Service": false} {
+		child := []byte(`{"apiVersion":"v1","kind":"` + kind +
+			`","metadata":{"name":"child","namespace":"apps"}}`)
+
+		warnings, err := evaluateObserved(t, child, "", policy)
+		require.NoError(t, err)
+		assert.Equal(t, named, strings.Contains(
+			warnings, `policy "update-others" rule "update-config" not evaluable offline`,
+		), warnings)
+	}
+}
+
+// Without policies nothing selects on Namespace labels, so they are not read.
+func TestObservedKyvernoReadsNamespacesOnlyForPolicies(t *testing.T) {
+	t.Parallel()
+
+	require.NoError(t, workload.ExportEvaluateObservedWithoutNamespaces(t.Context()))
 }

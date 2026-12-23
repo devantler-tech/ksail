@@ -34,6 +34,7 @@ type labelWriteCase struct {
 	known    bool
 }
 
+//nolint:funlen // A table of cases.
 func labelWriteCases() map[string]labelWriteCase {
 	return map[string]labelWriteCase{
 		"annotation": {
@@ -59,6 +60,14 @@ func labelWriteCases() map[string]labelWriteCase {
 		"patch of an annotation about labels": {
 			`patchesJson6902: '[{"op":"add","path":"/metadata/annotations/labels","value":"x"}]'`,
 			true,
+		},
+		"patch of an annotation named by a variable": {
+			`patchesJson6902: '[{"op":"add","path":"/metadata/annotations/{{ src.data.key }}","value":"x"}]'`,
+			true,
+		},
+		"patch of a metadata field named by a variable": {
+			`patchesJson6902: '[{"op":"add","path":"/metadata/{{ src.data.key }}","value":"x"}]'`,
+			false,
 		},
 		"field named by a variable": {
 			`patchStrategicMerge: {metadata: {"{{ src.data.field }}": {owner: me}}}`, false,
@@ -215,34 +224,63 @@ func TestMutatingPolicyExpressionDecidesWhetherLabelsAreKnown(t *testing.T) {
 		`[JSONPatch{op: "remove", path: variables.path}]`:                                                   false,
 		`[JSONPatch{op: "move", from: "/metadata/labels/env", path: "/metadata/annotations/env"}]`:          false,
 		`[JSONPatch{op: "add", path: "/metadata/annotations/a", value: "b"}, JSONPatch{path: "/metadata"}]`: false,
+		`[JSONPatch{op: "add", path: "/metadata/annotations/a", value: "from: x"}]`:                         true,
+		`[JSONPatch{op: "add", path: "/metadata/annotations/" + variables.key, value: "x"}]`:                true,
+		`[JSONPatch{op: "add", path: "/metadata/" + variables.key, value: "x"}]`:                            false,
+		`[JSONPatch{op: "add", path: "/metadata/annotations/a", from: variables.path}]`:                     false,
+		`[JSONPatch{op: "remove"}]`: false,
+		"[JSONPatch{op: \"remove\", path // target\n : \"/metadata/labels/env\"}]":              false,
+		`Object{metadata: Object.metadata{annotations: Object.metadata.annotations{a: "b"}}}`:   true,
+		`Object{metadata: Object.metadata{labels: Object.metadata.labels{env: "prod"}}}`:        false,
+		"Object{metadata: Object.metadata{labels // all\n : Object.metadata.labels{a: \"b\"}}}": false,
+		`Object{metadata: variables.metadata}`:                                                  false,
+		`not an expression`:                                                                     false,
 	} {
 		t.Run(expression, func(t *testing.T) {
 			t.Parallel()
 
-			doc := map[string]any{
-				"apiVersion": "policies.kyverno.io/v1", "kind": "MutatingPolicy",
-				"metadata": map[string]any{"name": "patch-namespaces"},
-				"spec": map[string]any{
-					"matchConstraints": map[string]any{"resourceRules": []any{map[string]any{
-						"apiGroups": []any{""}, "apiVersions": []any{"v1"},
-						"operations": []any{"CREATE"}, "resources": []any{"namespaces"},
-					}}},
-					"mutations": []any{map[string]any{
-						"patchType": "JSONPatch",
-						"jsonPatch": map[string]any{"expression": expression},
-					}},
-				},
-			}
-
-			admitted, err := kyvernopolicy.NewEngine(
-				nil, nil, kyvernopolicy.WithUnappliedPolicies([]map[string]any{doc}),
-			).AdmitNamespaces(
-				t.Context(), []map[string]any{namespace("apps", nil)}, nil, nil, nil,
-			)
-			require.NoError(t, err)
-			assert.Equal(t, known, len(admitted) == 1)
+			assert.Equal(t, known, labelsKnownAfter(t, "CREATE", expression))
 		})
 	}
+}
+
+// Offline validation simulates the creation of a Namespace, so a policy that only acts on
+// updates does not take its labels away.
+func TestMutatingPolicyForUpdatesKeepsLabelsKnown(t *testing.T) {
+	t.Parallel()
+
+	const removeLabel = `[JSONPatch{op: "remove", path: "/metadata/labels/env"}]`
+
+	assert.True(t, labelsKnownAfter(t, "UPDATE", removeLabel))
+	assert.False(t, labelsKnownAfter(t, "*", removeLabel))
+}
+
+func labelsKnownAfter(t *testing.T, operation, expression string) bool {
+	t.Helper()
+
+	doc := map[string]any{
+		"apiVersion": "policies.kyverno.io/v1", "kind": "MutatingPolicy",
+		"metadata": map[string]any{"name": "patch-namespaces"},
+		"spec": map[string]any{
+			"matchConstraints": map[string]any{"resourceRules": []any{map[string]any{
+				"apiGroups": []any{""}, "apiVersions": []any{"v1"},
+				"operations": []any{operation}, "resources": []any{"namespaces"},
+			}}},
+			"mutations": []any{map[string]any{
+				"patchType": "JSONPatch",
+				"jsonPatch": map[string]any{"expression": expression},
+			}},
+		},
+	}
+
+	admitted, err := kyvernopolicy.NewEngine(
+		nil, nil, kyvernopolicy.WithUnappliedPolicies([]map[string]any{doc}),
+	).AdmitNamespaces(
+		t.Context(), []map[string]any{namespace("apps", nil)}, nil, nil, nil,
+	)
+	require.NoError(t, err)
+
+	return len(admitted) == 1
 }
 
 // A quoted literal stands for itself, so it reads nothing whatever it says.

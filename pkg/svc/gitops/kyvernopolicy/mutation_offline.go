@@ -830,6 +830,11 @@ func (e *Engine) externalMutationWarnings(
 			"background mutation requires access to existing cluster resources",
 			(*kyvernov1.Rule).HasMutateExisting,
 		)...)
+
+		if e.observed {
+			continue
+		}
+
 		warnings = append(warnings, e.ruleWarnings(
 			resource, policy, state,
 			"replacing image tags with digests requires access to the image registry",

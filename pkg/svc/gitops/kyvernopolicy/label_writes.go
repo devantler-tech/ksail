@@ -1,10 +1,12 @@
 package kyvernopolicy
 
 import (
-	"regexp"
 	"slices"
 	"strings"
 
+	"cel.dev/cel-go/cel"
+	celast "cel.dev/cel-go/common/ast"
+	"cel.dev/cel-go/common/operators"
 	policieskyvernoio "github.com/kyverno/api/api/policies.kyverno.io"
 	policiesv1beta1 "github.com/kyverno/api/api/policies.kyverno.io/v1beta1"
 	kyvernov1 "github.com/kyverno/kyverno/api/kyverno/v1"
@@ -16,20 +18,11 @@ import (
 const (
 	metadataField = "metadata"
 	labelsField   = "labels"
-)
+	labelsPath    = "/metadata/labels"
 
-// Parts of a CEL expression that builds a patch.
-var (
-	// celPatchPath finds each path of a JSON patch, and fixedCELPatchPath those that are
-	// one plain text, which it captures.
-	celPatchPath      = regexp.MustCompile(`\b(?:path|from)\s*:`)
-	fixedCELPatchPath = regexp.MustCompile(
-		`\b(?:path|from)\s*:\s*(?:"([^"\\]*)"|'([^'\\]*)')\s*[,}]`,
-	)
-	// celLabels finds the labels field of an object that the expression builds.
-	celLabels = regexp.MustCompile(`\blabels\s*:`)
-	// celText finds the plain texts of an expression.
-	celText = regexp.MustCompile(`"[^"]*"|'[^']*'`)
+	// The types that a CEL expression builds patches from.
+	celPatchType  = "JSONPatch"
+	celObjectType = "Object"
 )
 
 // unknownLabelWrite reports whether one of the rules that unsupported names may write
@@ -117,8 +110,8 @@ func variableOrDirective(fields map[string]any) bool {
 }
 
 // jsonPatchMayWriteLabels reports whether a JSON patch can change labels: an operation
-// writes them, the metadata or the object, or a variable supplies the path. A move also
-// changes the place it moves from.
+// writes them, the metadata or the object, or a variable may supply such a path. A move
+// also changes the place it moves from.
 func jsonPatchMayWriteLabels(patch string) bool {
 	if patch == "" {
 		return false
@@ -135,8 +128,8 @@ func jsonPatchMayWriteLabels(patch string) bool {
 	}
 
 	for _, operation := range operations {
-		if pathMayHoldLabels(operation.Path) ||
-			(operation.From != "" && pathMayHoldLabels(operation.From)) {
+		if templateMayHoldLabels(operation.Path) ||
+			(operation.From != "" && templateMayHoldLabels(operation.From)) {
 			return true
 		}
 	}
@@ -144,12 +137,27 @@ func jsonPatchMayWriteLabels(patch string) bool {
 	return false
 }
 
-// pathMayHoldLabels reports whether the JSON patch path is, holds or is in the labels of
-// an object, or is not known because it has a variable.
-func pathMayHoldLabels(path string) bool {
-	return strings.Contains(path, "{{") ||
-		slices.Contains([]string{"", "/", "/metadata", "/metadata/labels"}, path) ||
-		strings.HasPrefix(path, "/metadata/labels/")
+// templateMayHoldLabels is pathMayHoldLabels for a path that can have Kyverno variables
+// and references, which are known only from their first character on.
+func templateMayHoldLabels(path string) bool {
+	fixed, _, computed := strings.Cut(strings.ReplaceAll(path, "$(", "{{"), "{{")
+
+	return pathMayHoldLabels(fixed, !computed)
+}
+
+// pathMayHoldLabels reports whether a JSON patch path is, holds or is in the labels of an
+// object. When the path is not complete it only starts with path, and the answer covers
+// every way it can go on: "/metadata/annotations/" never leads to the labels.
+func pathMayHoldLabels(path string, complete bool) bool {
+	if path == labelsPath || strings.HasPrefix(path, labelsPath+"/") {
+		return true
+	}
+
+	if complete {
+		return slices.Contains([]string{"", "/", "/metadata"}, path)
+	}
+
+	return strings.HasPrefix(labelsPath, path)
 }
 
 // unappliedLabelWrite reports whether a policies.kyverno.io mutating policy, which is
@@ -189,6 +197,18 @@ func mutatingPolicyMayLabel(doc map[string]any, namespace string) bool {
 		return false
 	}
 
+	parser, err := newIdentifierParser()
+	if err != nil {
+		return true
+	}
+
+	return slices.ContainsFunc(patchExpressions(spec), func(expression string) bool {
+		return celMayWriteLabels(parser, expression)
+	})
+}
+
+// patchExpressions returns the CEL expressions that build the patches of a policy.
+func patchExpressions(spec policiesv1beta1.MutatingPolicySpec) []string {
 	var expressions []string
 
 	for _, variable := range spec.Variables {
@@ -205,47 +225,107 @@ func mutatingPolicyMayLabel(doc map[string]any, namespace string) bool {
 		}
 	}
 
-	return slices.ContainsFunc(expressions, celMayWriteLabels)
+	return expressions
 }
 
 // celMayWriteLabels reports whether a CEL expression may build a patch that changes
-// labels. A patch path that is not one plain text is unknown, so it may.
-func celMayWriteLabels(expression string) bool {
-	fixed := fixedCELPatchPath.FindAllStringSubmatch(expression, -1)
-	if len(fixed) != len(celPatchPath.FindAllString(expression, -1)) {
+// labels. One that does not parse is unknown, so it may.
+func celMayWriteLabels(parser *cel.Env, expression string) bool {
+	parsed, issues := parser.Parse(expression)
+	if issues != nil && issues.Err() != nil {
 		return true
 	}
 
-	for _, path := range fixed {
-		if pathMayHoldLabels(path[1] + path[2]) {
+	writes := false
+
+	celast.PreOrderVisit(parsed.NativeRep().Expr(), celast.NewExprVisitor(func(expr celast.Expr) {
+		if expr.Kind() != celast.StructKind {
+			return
+		}
+
+		object := expr.AsStruct()
+		if object.TypeName() == celPatchType {
+			writes = writes || celPatchMayWriteLabels(object)
+		} else {
+			writes = writes || celObjectMayWriteLabels(object)
+		}
+	}))
+
+	return writes
+}
+
+// celPatchMayWriteLabels reports whether a JSON patch operation is on labels, or on a path
+// that is not known.
+func celPatchMayWriteLabels(operation celast.StructExpr) bool {
+	hasPath := false
+
+	for _, entry := range operation.Fields() {
+		field := entry.AsStructField()
+		if field.Name() != "path" && field.Name() != "from" {
+			continue
+		}
+
+		hasPath = hasPath || field.Name() == "path"
+
+		if pathMayHoldLabels(leadingText(field.Value())) {
 			return true
 		}
 	}
 
-	// An escape or a triple quote can move the end of a text, so those are searched too.
-	if !strings.Contains(expression, `\`) &&
-		!strings.Contains(expression, `"""`) && !strings.Contains(expression, "'''") {
-		expression = celText.ReplaceAllString(expression, "")
+	return !hasPath
+}
+
+// celObjectMayWriteLabels reports whether a part of an apply configuration has labels, or
+// takes the metadata from elsewhere.
+func celObjectMayWriteLabels(object celast.StructExpr) bool {
+	return slices.ContainsFunc(object.Fields(), func(entry celast.EntryExpr) bool {
+		field := entry.AsStructField()
+
+		return field.Name() == labelsField ||
+			(object.TypeName() == celObjectType && field.Name() == metadataField &&
+				field.Value().Kind() != celast.StructKind)
+	})
+}
+
+// leadingText returns the fixed text that the value of expr starts with, and whether that
+// is all of it.
+func leadingText(expr celast.Expr) (string, bool) {
+	if expr.Kind() == celast.LiteralKind {
+		text, isText := expr.AsLiteral().Value().(string)
+
+		return text, isText
 	}
 
-	return celLabels.MatchString(expression)
+	if expr.Kind() != celast.CallKind || expr.AsCall().FunctionName() != operators.Add {
+		return "", false
+	}
+
+	var text strings.Builder
+
+	for _, arg := range expr.AsCall().Args() {
+		part, complete := leadingText(arg)
+		text.WriteString(part)
+
+		if !complete {
+			return text.String(), false
+		}
+	}
+
+	return text.String(), true
 }
 
 // selectsNamespace reports whether the resource rules of constraints select the creation
-// or an update of the named Namespace. Its selectors and conditions are not evaluated, so
-// they may still leave the Namespace out.
+// of the named Namespace, which is the request that offline validation simulates. Its
+// selectors and conditions are not evaluated, so they may still leave the Namespace out.
 func selectsNamespace(constraints *admissionregistrationv1.MatchResources, name string) bool {
 	if constraints == nil {
 		return false
 	}
 
-	selected := func(
-		rules []admissionregistrationv1.NamedRuleWithOperations,
-		operation admissionregistrationv1.OperationType,
-	) bool {
+	selected := func(rules []admissionregistrationv1.NamedRuleWithOperations) bool {
 		return slices.ContainsFunc(
 			rules, func(rule admissionregistrationv1.NamedRuleWithOperations) bool {
-				return containsAny(rule.Operations, operation, "*") &&
+				return containsAny(rule.Operations, admissionregistrationv1.Create, "*") &&
 					containsAny(rule.APIGroups, "", "*") &&
 					containsAny(rule.APIVersions, "v1", "*") &&
 					containsAny(rule.Resources, "namespaces", "*", "*/*") &&
@@ -254,15 +334,7 @@ func selectsNamespace(constraints *admissionregistrationv1.MatchResources, name 
 		)
 	}
 
-	return slices.ContainsFunc(
-		[]admissionregistrationv1.OperationType{
-			admissionregistrationv1.Create, admissionregistrationv1.Update,
-		},
-		func(operation admissionregistrationv1.OperationType) bool {
-			return selected(constraints.ResourceRules, operation) &&
-				!selected(constraints.ExcludeResourceRules, operation)
-		},
-	)
+	return selected(constraints.ResourceRules) && !selected(constraints.ExcludeResourceRules)
 }
 
 func containsAny[T comparable](values []T, wanted ...T) bool {

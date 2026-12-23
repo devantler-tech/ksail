@@ -3,6 +3,7 @@ package workload
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"time"
@@ -92,7 +93,10 @@ func ExportEvaluateObservedKyverno(
 	cmd.SetErr(&warnings)
 
 	sink := &celViolationSink{}
-	err := evaluateObservedKyverno(ctx, plan, namespaces, observed, nil, sink)
+	observe := func(context.Context) ([]*unstructured.Unstructured, error) {
+		return namespaces, nil
+	}
+	err := evaluateObservedKyverno(ctx, plan, observe, observed, nil, sink)
 	sink.report(cmd)
 
 	return warnings.String(), err
@@ -797,4 +801,20 @@ func WithCommonMetadata(data []byte, object map[string]any) ([]byte, error) {
 // DecodeDocuments exposes decodeDocuments for black-box tests.
 func DecodeDocuments(data []byte) []map[string]any {
 	return decodeDocuments(data)
+}
+
+// errNamespacesRead is what ExportEvaluateObservedWithoutNamespaces returns when the
+// check reads the Namespaces.
+var errNamespacesRead = errors.New("namespaces were read")
+
+// ExportEvaluateObservedWithoutNamespaces checks children of a plan without policies in a
+// cluster whose Namespaces cannot be read.
+func ExportEvaluateObservedWithoutNamespaces(ctx context.Context) error {
+	return evaluateObservedKyverno(
+		ctx, &ephemeral.Plan{},
+		func(context.Context) ([]*unstructured.Unstructured, error) {
+			return nil, errNamespacesRead
+		},
+		nil, nil, &celViolationSink{},
+	)
 }
