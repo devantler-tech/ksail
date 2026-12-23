@@ -1167,3 +1167,8 @@ func ExportResolveNamedContext(contextNames []string, clusterName string) (strin
 
 	return resolveNamedContext(config, clusterName)
 }
+
+// ExportNewDiscoverer exports newDiscoverer for testing.
+func ExportNewDiscoverer(deps ListDeps) *clusterdiscovery.Discoverer {
+	return newDiscoverer(deps)
+}
