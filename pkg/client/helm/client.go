@@ -325,9 +325,9 @@ func (c *Client) ReleaseExists(
 	return latestVersion >= 0 && strings.EqualFold(latestStatus, "deployed"), nil
 }
 
-// ListReleases returns Helm releases across all namespaces for all statuses in a
-// single Kubernetes API call. Use this instead of multiple ReleaseExists calls
-// to reduce API roundtrips when detecting many components at once.
+// ListReleases returns the latest revision of every Helm release across all
+// namespaces and statuses. Use this instead of multiple ReleaseExists calls to
+// reduce API roundtrips when detecting many components at once.
 func (c *Client) ListReleases(ctx context.Context) ([]ReleaseInfo, error) {
 	err := ctx.Err()
 	if err != nil {

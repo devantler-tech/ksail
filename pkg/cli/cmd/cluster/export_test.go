@@ -70,23 +70,26 @@ func ExportExecuteVersionUpgrade(
 }
 
 // ExportExecuteDistributionUpgrade exercises a discovered distribution upgrade path
-// for a cluster configuration with an injected registry.
+// for a cluster configuration with an injected registry. The second result reports
+// whether the live configuration must be read again before the diff.
 func ExportExecuteDistributionUpgrade(
 	cmd *cobra.Command,
 	cfg *v1alpha1.Cluster,
 	upgrader clusterupdate.Upgrader,
 	resolver versionresolver.Resolver,
 	currentVersion string,
-) (bool, error) {
+) (bool, bool, error) {
 	orchestrator := &updateOrchestrator{
 		cmd: cmd, ctx: &localregistry.Context{ClusterCfg: cfg}, clusterName: "demo",
 	}
 
-	return orchestrator.executeVersionUpgrade(versionUpgradeParams{
+	recreated, err := orchestrator.executeVersionUpgrade(versionUpgradeParams{
 		upgrader: upgrader, resolver: resolver, upgradeType: distributionLabel,
 		imageRef: "registry.invalid/ksail/node", currentVersion: currentVersion,
 		applyFn: upgrader.UpgradeDistribution,
 	})
+
+	return recreated, orchestrator.versionsReconciled, err
 }
 
 // ExportSetupMutationCmdFlags exposes the command's real configuration/flag bindings.

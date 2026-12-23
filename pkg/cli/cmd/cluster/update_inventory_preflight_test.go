@@ -60,19 +60,23 @@ func TestUpdateReadsBaselineAgainOnlyAfterVersionChange(t *testing.T) {
 	tests := map[string]struct {
 		pin          string
 		dryRun       bool
+		imageChanged bool
 		wantUpgrades int
 		wantReads    int
 	}{
 		"versions match":            {pin: "v1.12.0", wantReads: 1},
 		"dry run of an upgrade":     {pin: "v1.13.0", dryRun: true, wantReads: 1},
 		"upgraded to a new version": {pin: "v1.13.0", wantUpgrades: 1, wantReads: 2},
+		"new image, same version": {
+			pin: "v1.12.0", imageChanged: true, wantUpgrades: 1, wantReads: 2,
+		},
 	}
 
 	for name, testCase := range tests {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
-			provisioner := &updatableUpgraderFake{}
+			provisioner := &updatableUpgraderFake{imageChanged: testCase.imageChanged}
 			provisioner.current = clusterupdate.VersionInfo{DistributionVersion: "v1.12.0"}
 			provisioner.distributionPin = testCase.pin
 

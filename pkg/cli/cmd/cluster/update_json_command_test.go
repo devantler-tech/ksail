@@ -27,6 +27,12 @@ type updatableUpgraderFake struct {
 	updates int
 	// reads counts the calls of GetCurrentConfig.
 	reads int
+	// imageChanged reports a new distribution image at an unchanged version.
+	imageChanged bool
+}
+
+func (f *updatableUpgraderFake) DistributionImageChanged(context.Context, string) (bool, error) {
+	return f.imageChanged, nil
 }
 
 func (f *updatableUpgraderFake) Update(

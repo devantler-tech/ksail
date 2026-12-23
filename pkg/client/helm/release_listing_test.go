@@ -1,8 +1,10 @@
 package helm_test
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"net/http"
+	"strings"
 	"testing"
 
 	"github.com/devantler-tech/ksail/v7/pkg/client/helm"
@@ -22,8 +24,35 @@ func storedRelease(namespace, name, version, status string) metav1.PartialObject
 	}
 }
 
-// listReleasesFrom runs the real ListReleases against an API server that only
-// answers metadata requests for path, so a request for full objects fails.
+// targetNamespaceAnnotation tells the test server which namespace the release
+// payload names, when that differs from the namespace that stores it.
+const targetNamespaceAnnotation = "test/target-namespace"
+
+// releasePayload returns the storage object's data the way Helm stores it:
+// base64-encoded JSON, encoded once more by Kubernetes for a Secret.
+func releasePayload(object metav1.PartialObjectMetadata, resource string) map[string]any {
+	namespace := object.Annotations[targetNamespaceAnnotation]
+	if namespace == "" {
+		namespace = object.Namespace
+	}
+
+	release := base64.StdEncoding.EncodeToString(
+		[]byte(`{"name":"` + object.Labels["name"] + `","namespace":"` + namespace + `"}`),
+	)
+	if resource == "secrets" {
+		release = base64.StdEncoding.EncodeToString([]byte(release))
+	}
+
+	return map[string]any{
+		"apiVersion": "v1",
+		"metadata":   object.ObjectMeta,
+		"data":       map[string]string{"release": release},
+	}
+}
+
+// listReleasesFrom runs the real ListReleases against an API server that lists
+// only metadata at path and serves the payload of the latest revisions only, so
+// listing full objects or reading an older revision fails.
 func listReleasesFrom(
 	t *testing.T, driver, path string, objects ...metav1.PartialObjectMetadata,
 ) ([]helm.ReleaseInfo, error) {
@@ -33,6 +62,18 @@ func listReleasesFrom(
 	kubeconfigPath := newTestHelmKubeconfigWithHandler(t, func(
 		resp http.ResponseWriter, req *http.Request,
 	) {
+		resource := path[strings.LastIndex(path, "/")+1:]
+
+		for _, object := range objects {
+			if object.Annotations["test/superseded"] == "" && req.URL.Path ==
+				"/api/v1/namespaces/"+object.Namespace+"/"+resource+"/"+object.Name {
+				resp.Header().Set("Content-Type", "application/json")
+				assert.NoError(t, json.NewEncoder(resp).Encode(releasePayload(object, resource)))
+
+				return
+			}
+		}
+
 		if req.URL.Path != path || req.URL.Query().Get("labelSelector") != "owner=helm" {
 			http.NotFound(resp, req)
 
@@ -73,10 +114,14 @@ func TestListReleases_ReadsLatestRevisionFromMetadata(t *testing.T) {
 		{driver: "configmap", resource: "configmaps"},
 	} {
 		t.Run("driver "+testCase.driver, func(t *testing.T) {
-			// Revision 10 must beat 9, which a text comparison would get wrong.
+			// Revision 10 must beat 9, which a text comparison would get wrong,
+			// and the payload of 9 must never be read.
+			superseded := storedRelease("kube-system", "cilium", "9", "deployed")
+			superseded.Annotations = map[string]string{"test/superseded": "true"}
+
 			releases, err := listReleasesFrom(t, testCase.driver, "/api/v1/"+testCase.resource,
 				storedRelease("kube-system", "cilium", "10", "failed"),
-				storedRelease("kube-system", "cilium", "9", "deployed"),
+				superseded,
 				storedRelease("two", "shared", "3", "deployed"),
 				storedRelease("one", "shared", "1", "deployed"),
 			)
@@ -85,6 +130,33 @@ func TestListReleases_ReadsLatestRevisionFromMetadata(t *testing.T) {
 			assert.Equal(t, want, releases)
 		})
 	}
+}
+
+// Flux stores a release in the HelmRelease's namespace and can install it into
+// another. Callers look a release up by the namespace it is installed in.
+//
+//nolint:paralleltest // helper sets HELM_DRIVER.
+func TestListReleases_ReportsTheTargetNamespace(t *testing.T) {
+	stored := storedRelease("flux-system", "cert-manager", "2", "deployed")
+	stored.Annotations = map[string]string{targetNamespaceAnnotation: "cert-manager"}
+
+	releases, err := listReleasesFrom(t, "", "/api/v1/secrets", stored)
+
+	require.NoError(t, err)
+	assert.Equal(t, []helm.ReleaseInfo{
+		{Name: "cert-manager", Namespace: "cert-manager", Revision: 2, Status: "deployed"},
+	}, releases)
+}
+
+//nolint:paralleltest // helper sets HELM_DRIVER.
+func TestListReleases_ReportsUnreadablePayload(t *testing.T) {
+	unreadable := storedRelease("kube-system", "cilium", "1", "deployed")
+	unreadable.Annotations = map[string]string{"test/superseded": "true"}
+
+	_, err := listReleasesFrom(t, "", "/api/v1/secrets",
+		storedRelease("one", "shared", "1", "deployed"), unreadable)
+
+	require.ErrorContains(t, err, "read helm release storage kube-system/")
 }
 
 //nolint:paralleltest // helper sets HELM_DRIVER.
