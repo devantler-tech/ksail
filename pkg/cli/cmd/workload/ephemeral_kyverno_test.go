@@ -63,6 +63,24 @@ metadata:
 	)
 }
 
+const namespaceAnnotationMutation = `apiVersion: kyverno.io/v1
+kind: ClusterPolicy
+metadata:
+  name: annotate-namespaces
+spec:
+  rules:
+    - name: add-owner
+      match:
+        any:
+          - resources:
+              kinds: [Namespace]
+      mutate:
+        patchStrategicMerge:
+          metadata:
+            annotations:
+              owner: platform
+`
+
 // The disposable cluster creates Namespaces before the policies are active, so only
 // labels that no mutation touches are known.
 func TestObservedKyvernoSelectsOnDeclaredNamespaceLabels(t *testing.T) {
@@ -91,6 +109,11 @@ metadata:
 			require.ErrorContains(t, err, name)
 
 			_, err = evaluateObserved(t, observed, required, namespaceLabelMutation, inProd)
+			require.ErrorContains(t, err, name)
+
+			_, err = evaluateObserved(
+				t, observed, required, namespaceAnnotationMutation, inProd,
+			)
 			require.ErrorContains(t, err, name)
 
 			warnings, err := evaluateObserved(

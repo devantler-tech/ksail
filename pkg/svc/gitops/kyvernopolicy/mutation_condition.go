@@ -61,11 +61,46 @@ func readConditionInputs(
 			celast.NavigateAST(parsed.NativeRep()), celast.KindMatcher(celast.IdentKind),
 		)
 		for _, identifier := range identifiers {
-			inputs.add(identifier)
+			if !boundLocally(identifier) {
+				inputs.add(identifier)
+			}
 		}
 	}
 
 	return inputs, nil
+}
+
+// boundLocally reports whether identifier names a variable of an enclosing
+// comprehension, such as r in items.exists(r, r == 'a'), and not an admission input. The
+// range and the initial value of a comprehension are outside that variable's scope.
+func boundLocally(identifier celast.NavigableExpr) bool {
+	child := identifier
+
+	for {
+		parent, found := child.Parent()
+		if !found {
+			return false
+		}
+
+		if parent.Kind() == celast.ComprehensionKind &&
+			slices.Contains(variablesIn(parent.AsComprehension(), child), identifier.AsIdent()) {
+			return true
+		}
+
+		child = parent
+	}
+}
+
+// variablesIn returns the variables of loop that part, one of its operands, can read.
+func variablesIn(loop celast.ComprehensionExpr, part celast.Expr) []string {
+	switch part.ID() {
+	case loop.IterRange().ID(), loop.AccuInit().ID():
+		return nil
+	case loop.Result().ID():
+		return []string{loop.AccuVar()}
+	default:
+		return []string{loop.AccuVar(), loop.IterVar(), loop.IterVar2()}
+	}
 }
 
 // add records what identifier reads.

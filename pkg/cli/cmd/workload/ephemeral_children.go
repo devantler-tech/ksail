@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -16,7 +17,6 @@ import (
 	"github.com/devantler-tech/ksail/v7/pkg/svc/gitops/kyvernopolicy"
 	kyvernov1 "github.com/kyverno/kyverno/api/kyverno/v1"
 	"github.com/spf13/cobra"
-	apiequality "k8s.io/apimachinery/pkg/api/equality"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 )
 
@@ -245,10 +245,21 @@ func settledNamespaces(
 	}
 
 	return slices.DeleteFunc(admitted, func(namespace map[string]any) bool {
+		name, _ := kyvernopolicy.NamespaceDocumentName(namespace)
+
 		return !slices.ContainsFunc(docs, func(doc map[string]any) bool {
-			return apiequality.Semantic.DeepEqual(doc, namespace)
+			declared, ok := kyvernopolicy.NamespaceDocumentName(doc)
+
+			return ok && declared == name &&
+				maps.Equal(namespaceLabels(doc), namespaceLabels(namespace))
 		})
 	}), nil
+}
+
+func namespaceLabels(namespace map[string]any) map[string]string {
+	object := unstructured.Unstructured{Object: namespace}
+
+	return object.GetLabels()
 }
 
 func evaluateObservedKyverno(

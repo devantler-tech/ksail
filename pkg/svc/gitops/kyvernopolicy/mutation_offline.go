@@ -20,25 +20,27 @@ import (
 	"k8s.io/apiserver/pkg/admission"
 	"k8s.io/apiserver/pkg/admission/plugin/cel"
 	"k8s.io/apiserver/pkg/admission/plugin/webhook/matchconditions"
+	"sigs.k8s.io/yaml"
 )
 
-// The request data an expression can read. Roles, the request's UID and extra user
-// info are never known offline, and an expression that takes the whole request may
-// read them; the user name and groups are unknown only without an identity.
+// The request data an expression can read. The offline request holds only the object,
+// its Namespace, the operation and an identity's user name and groups. Its other
+// fields are never known, and an expression that takes the whole request may read
+// them; the user name and groups are unknown only without an identity.
 // expressionText first removes the quoting and spacing that make no difference.
 var (
 	neverKnownRequest = regexp.MustCompile(
-		`\brequest\.(roles|clusterRoles|uid|userInfo\.(uid|extra))\b` +
+		`\brequest\.(roles|clusterRoles|uid|userInfo\.(uid|extra)|name|kind|resource|subResource` +
+			`|requestKind|requestResource|requestSubResource|dryRun|options)\b` +
 			`|(^|[^\w.])request(\s*[})\]|,&=!<>]|\.[*{\[])`,
 	)
 	identityRequest = regexp.MustCompile(
 		`\buserInfo\b|\{\{([^}]*[^.\w}])?serviceAccountName(space)?\b`,
 	)
-	// readsObject finds variables, the anchors of a strategic merge patch, and JSON
-	// patch operations that need an existing value.
-	readsObject = regexp.MustCompile(
-		`\{\{|\$\(|"[-+<=^X]?\([^"]*\)":|\bop\W+(remove|replace|move|copy|test)\b`,
-	)
+	// readsObject finds variables and the anchors of a strategic merge patch.
+	readsObject = regexp.MustCompile(`\{\{|\$\(|"[-+<=^X]?\([^"]*\)":`)
+	// arrayPosition finds a JSON patch path that counts the items of a list.
+	arrayPosition = regexp.MustCompile(`/\d+(/|$)`)
 	// An offline identity holds a user name and groups, so any other use of the user
 	// info reads data that is unknown even with one.
 	knownUserInfo = regexp.MustCompile(`\brequest\.userInfo\.(username|groups)\b`)
@@ -279,9 +281,44 @@ func dependsOnObject(rule kyvernov1.Rule) bool {
 		return true
 	}
 
-	encoded, err := json.Marshal(rule.Mutation)
+	encoded, err := ruleText(rule.Mutation)
 
-	return err != nil || readsObject.Match(encoded)
+	return err != nil || readsObject.MatchString(encoded) ||
+		patchReadsObject(rule.Mutation.PatchesJSON6902)
+}
+
+// patchReadsObject reports whether a JSON patch needs a value that is already in the
+// object, or counts the items of a list that another mutation may have changed.
+func patchReadsObject(patch string) bool {
+	var operations []struct {
+		Op   string `json:"op"`
+		Path string `json:"path"`
+	}
+
+	err := yaml.Unmarshal([]byte(patch), &operations)
+	if err != nil {
+		return true
+	}
+
+	for _, operation := range operations {
+		if operation.Op != "add" || arrayPosition.MatchString(operation.Path) {
+			return true
+		}
+	}
+
+	return false
+}
+
+// ruleText returns value as JSON in which <, > and & stand for themselves. The encoder
+// escapes them, which would hide an anchor or an operator from the patterns above.
+func ruleText(value any) (string, error) {
+	encoded, err := json.Marshal(value)
+	if err != nil {
+		return "", fmt.Errorf("encode rule: %w", err)
+	}
+
+	return strings.NewReplacer(`\u003c`, "<", `\u003e`, ">", `\u0026`, "&").
+		Replace(string(encoded)), nil
 }
 
 // unknownInput explains which input of rule is not available offline, or returns an
@@ -319,7 +356,7 @@ func (e *Engine) mayMatch(
 	)
 }
 
-// unknownRequester explains how rule depends on requester data that is not known
+// unknownRequester explains how rule depends on request data that is not known
 // offline, or returns an empty string when it does not.
 func unknownRequester(rule kyvernov1.Rule, identityKnown bool) string {
 	unknown := unknownMatch{subjects: !identityKnown, roles: true}
@@ -343,13 +380,13 @@ func unknownRequester(rule kyvernov1.Rule, identityKnown bool) string {
 			"so its mutation is not applied"
 	}
 
-	encoded, err := json.Marshal(rule)
-	expressions := expressionText(string(encoded))
+	encoded, err := ruleText(rule)
+	expressions := expressionText(encoded)
 
 	if err != nil || neverKnownRequest.MatchString(expressions) ||
 		anyUserInfo.MatchString(knownUserInfo.ReplaceAllString(expressions, "")) ||
 		(!identityKnown && identityRequest.MatchString(expressions)) {
-		return "it reads requester data that is unknown offline, so its mutation is not applied"
+		return "it reads request data that is unknown offline, so its mutation is not applied"
 	}
 
 	return ""
@@ -556,7 +593,8 @@ func versionedAttributes(attributes admission.Attributes) (*admission.VersionedA
 }
 
 // ruleWarnings reports each rule of policy that selected accepts and that may
-// match resource as not evaluable offline.
+// match resource as not evaluable offline. A reported mutation of the object itself
+// can make a later rule's label or annotation selector match.
 func (e *Engine) ruleWarnings(
 	resource unstructured.Unstructured,
 	policy kyvernov1.PolicyInterface,
@@ -566,14 +604,21 @@ func (e *Engine) ruleWarnings(
 ) []Violation {
 	var warnings []Violation
 
+	applyOne := policy.GetSpec().GetApplyRules() == kyvernov1.ApplyOne
+	metadataMayChange := state.uncertain
+
 	for _, rule := range autogen.Default.ComputeRules(policy, resource.GetKind()) {
-		if selected(&rule) && e.mayMatch(
-			resource, policy, rule, state.admissionInfo, state.uncertain,
+		if !selected(&rule) || !e.mayMatch(
+			resource, policy, rule, state.admissionInfo, metadataMayChange,
 		) {
-			warnings = append(warnings, Violation{
-				Policy: policyName(policy), Rule: rule.Name, Message: message, Unsupported: true,
-			})
+			continue
 		}
+
+		metadataMayChange = metadataMayChange || (!applyOne && rule.HasMutateStandard())
+
+		warnings = append(warnings, Violation{
+			Policy: policyName(policy), Rule: rule.Name, Message: message, Unsupported: true,
+		})
 	}
 
 	return warnings

@@ -2,6 +2,7 @@ package kyvernopolicy_test
 
 import (
 	"encoding/json"
+	"maps"
 	"testing"
 
 	"github.com/devantler-tech/ksail/v7/pkg/svc/gitops/kyvernopolicy"
@@ -212,10 +213,35 @@ func conditionCases() map[string]conditionCase {
 	}
 }
 
+// namesakeCases use a local variable with the name of an admission input.
+func namesakeCases() map[string]conditionCase {
+	return map[string]conditionCase{
+		"variable named like the request": {
+			expression: "['a'].exists(request, request == 'a')",
+			labels:     map[string]string{"team": "platform"},
+		},
+		"variable named like the authorizer": {
+			expression: "['a'].all(authorizer, authorizer == 'a')",
+			labels:     map[string]string{"team": "platform"},
+		},
+		"request in the range of its namesake": {
+			expression: "[request].exists(request, request.resource.resource != 'configmaps')",
+			message:    "request data that is unknown offline",
+		},
+		"root request beside its namesake": {
+			expression: "['a'].exists(request, .request.resource.resource != request)",
+			message:    "request data that is unknown offline",
+		},
+	}
+}
+
 func TestMutationMatchConditions(t *testing.T) {
 	t.Parallel()
 
-	for name, testCase := range conditionCases() {
+	cases := conditionCases()
+	maps.Copy(cases, namesakeCases())
+
+	for name, testCase := range cases {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
@@ -235,6 +261,72 @@ func TestMutationMatchConditions(t *testing.T) {
 			}
 
 			requireOneUnsupported(t, violations, "add-team", testCase.message)
+		})
+	}
+}
+
+const cascadeBehindUnknownCondition = `
+apiVersion: kyverno.io/v1
+kind: ClusterPolicy
+metadata:
+  name: cascade
+spec:
+  applyRules: %s
+  webhookConfiguration:
+    matchConditions:
+    - name: resource
+      expression: "request.resource.resource == 'configmaps'"
+  rules:
+  - name: add-stage
+    match:
+      any:
+      - resources:
+          kinds: [ConfigMap]
+    mutate:
+      patchStrategicMerge:
+        metadata:
+          labels:
+            stage: ready
+  - name: on-stage
+    match:
+      any:
+      - resources:
+          kinds: [ConfigMap]
+          selector:
+            matchLabels:
+              stage: ready
+    mutate:
+      patchStrategicMerge:
+        metadata:
+          labels:
+            team: platform
+`
+
+// A rule that an earlier rule of the same policy could make match is named as well.
+func TestUnknownMatchConditionNamesCascadingRules(t *testing.T) {
+	t.Parallel()
+
+	for applyRules, expected := range map[string][]string{
+		"All": {"add-stage", "on-stage"},
+		"One": {"add-stage"},
+	} {
+		t.Run(applyRules, func(t *testing.T) {
+			t.Parallel()
+
+			engine := kyvernopolicy.NewEngine([]kyvernov1.PolicyInterface{
+				policy(t, sprintf(cascadeBehindUnknownCondition, applyRules)),
+			}, nil)
+			_, violations, err := engine.EvaluateAdmission(
+				t.Context(), configMap("default", nil), nil,
+			)
+			require.NoError(t, err)
+
+			named := make([]string, 0, len(violations))
+			for _, violation := range violations {
+				named = append(named, violation.Rule)
+			}
+
+			assert.Equal(t, expected, named)
 		})
 	}
 }

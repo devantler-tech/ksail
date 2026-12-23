@@ -84,6 +84,14 @@ func requesterCases() map[string]requesterCase {
 		"exclude role with identity":  {exclude: adminRole, value: "a", identity: known},
 		"match subject":               {match: bob, value: "a"},
 		"match subject with identity": {match: bob, value: "a", identity: known, applied: "a"},
+		"defaulted request name":      {value: "{{ request.name || 'x' }}"},
+		"defaulted request kind":      {value: "{{ request.kind.kind || 'x' }}"},
+		"defaulted request resource":  {value: "{{ request.\\\"resource\\\".resource || 'x' }}"},
+		"whole request before and":    {value: "{{ request&&'x' }}"},
+		"known request namespace": {
+			value:   "{{ request.namespace || 'x' }}",
+			applied: "default",
+		},
 		"object field of similar name": {
 			value:   "{{ request.object.serviceAccountName || 'a' }}",
 			applied: "a",
@@ -261,6 +269,16 @@ func dependentCases() map[string]dependentCase {
 		},
 		"add if absent": {
 			mutate: "patchStrategicMerge: {metadata: {labels: {+(derived): fixed}}}",
+		},
+		"global anchor": {
+			mutate: "patchStrategicMerge: {metadata: {<(name): other, labels: {derived: fixed}}}",
+		},
+		"add operation": {
+			mutate:  `patchesJson6902: '[{"op": "add", "path": "/metadata/labels/derived", "value": "fixed"}]'`,
+			applied: true,
+		},
+		"positional add operation": {
+			mutate: `patchesJson6902: '[{"op": "add", "path": "/data/list/0", "value": "x"}]'`,
 		},
 		"replace operation": {
 			mutate: "patchesJson6902: '[{op: replace, path: /metadata/name, value: x}]'",
