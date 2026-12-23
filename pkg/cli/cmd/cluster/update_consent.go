@@ -54,12 +54,20 @@ type describedCluster struct {
 	}
 }
 
-// readDescribedCluster returns the cluster that the file describes by itself, and the one that KSail reads
-// from the file and the environment together.
-func readDescribedCluster(configFile string) (describedCluster, describedCluster, error) {
+// descriptions are the ways to read which cluster a config file describes.
+type descriptions struct {
+	// fileOnly is the file by itself.
+	fileOnly describedCluster
+	// recorded keeps every value of the file. The environment adds only what the file leaves out.
+	recorded describedCluster
+	// effective is what KSail uses. The environment replaces values of the file.
+	effective describedCluster
+}
+
+func readDescriptions(configFile string) (descriptions, error) {
 	config, err := ksailconfigmanager.InitializeViper(configFile)
 	if err != nil {
-		return describedCluster{}, describedCluster{}, fmt.Errorf("find config file: %w", err)
+		return descriptions{}, fmt.Errorf("find config file: %w", err)
 	}
 
 	fileOnly := viper.New()
@@ -68,29 +76,39 @@ func readDescribedCluster(configFile string) (describedCluster, describedCluster
 
 	err = errors.Join(config.ReadInConfig(), fileOnly.ReadInConfig())
 	if err != nil {
-		return describedCluster{}, describedCluster{}, fmt.Errorf("read config file: %w", err)
+		return descriptions{}, fmt.Errorf("read config file: %w", err)
 	}
 
-	return describeCluster(fileOnly), describeCluster(config), nil
+	recorded := func(key string) string {
+		return cmp.Or(fileOnly.GetString(key), config.GetString(key))
+	}
+
+	return descriptions{
+		fileOnly:  describeCluster(fileOnly.GetString),
+		recorded:  describeCluster(recorded),
+		effective: describeCluster(config.GetString),
+	}, nil
 }
 
-func describeCluster(config *viper.Viper) describedCluster {
+func describeCluster(setting func(key string) string) describedCluster {
 	var described describedCluster
 
 	cluster := &described.Spec.Cluster
 
 	// Of these settings, KSail expands variables only in the context.
-	described.Metadata.Name = config.GetString("metadata.name")
+	described.Metadata.Name = setting("metadata.name")
 	cluster.Distribution = canonical(
 		v1alpha1.Distribution(
-			config.GetString("spec.cluster.distribution"),
+			setting("spec.cluster.distribution"),
 		),
 		v1alpha1.ValidDistributions(),
 	)
 	cluster.Provider = canonical(
-		v1alpha1.Provider(config.GetString("spec.cluster.provider")), v1alpha1.ValidProviders(),
+		v1alpha1.Provider(setting("spec.cluster.provider")), v1alpha1.ValidProviders(),
 	)
-	cluster.Connection.Context = envvar.Expand(config.GetString("spec.cluster.connection.context"))
+	cluster.Connection.Context = strings.TrimSpace(
+		envvar.Expand(setting("spec.cluster.connection.context")),
+	)
 
 	if cluster.Distribution == "" {
 		cluster.Distribution = v1alpha1.DistributionVanilla
@@ -210,7 +228,7 @@ func differencesFromFile(cmd *cobra.Command, configFile string) ([]string, error
 		return nil, nil
 	}
 
-	fileOnly, described, err := readDescribedCluster(configFile)
+	described, err := readDescriptions(configFile)
 	if err != nil {
 		return nil, err
 	}
@@ -231,14 +249,17 @@ func differencesFromFile(cmd *cobra.Command, configFile string) ([]string, error
 		}
 	}
 
-	inFile := described.Spec.Cluster
-
 	// A variable that is left over in the shell must not hide that the file was written for another cluster.
-	compare(fileOnly.nameOrContext(options.name))
-	compare(described.nameOrContext(options.name))
-	compare("context", described.context(), described.targetedContext(options))
-	compareAnyCase("provider", string(inFile.Provider), options.provider)
-	compareAnyCase("distribution", string(inFile.Distribution), options.distribution)
+	compare(described.fileOnly.nameOrContext(options.name))
+	compare(described.effective.nameOrContext(options.name))
+
+	for _, cluster := range []describedCluster{described.recorded, described.effective} {
+		compare("context", cluster.context(), cluster.targetedContext(options))
+		compareAnyCase("provider", string(cluster.Spec.Cluster.Provider), options.provider)
+		compareAnyCase(
+			"distribution", string(cluster.Spec.Cluster.Distribution), options.distribution,
+		)
+	}
 
 	return differences, nil
 }

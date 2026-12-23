@@ -27,6 +27,7 @@ const (
 	customContext  = localTalosFile + "    connection:\n      context: my-lab\n"
 	namelessCustom = namelessFile + "    connection:\n      context: my-lab\n"
 	oldContext     = localTalosFile + "    connection:\n      context: admin@old\n"
+	spacedContext  = localTalosFile + "    connection:\n      context: \" admin@old \"\n"
 	eksFile        = configHead + "metadata:\n  name: my-project\nspec:\n  cluster:\n    distribution: EKS\n"
 )
 
@@ -67,6 +68,7 @@ func TestUpdateOfAnotherClusterNeedsConsent(t *testing.T) {
 		"another name, custom context":  {namelessCustom, "--name prod", "context is admin@prod, not my-lab"},
 		"the same name, custom context": {customContext, "--name local", "context is admin@local, not my-lab"},
 		"the same name, old context":    {oldContext, "--name local", ""},
+		"spaces around the old context": {spacedContext, "--name local", ""},
 		"a lowercase distribution":      {lowercaseFile, "--name prod", "context is admin@prod, not admin@local"},
 		"another case in the context":   {customContext, "--context My-Lab", "context is My-Lab, not my-lab"},
 		"another case in the name":      {localTalosFile, "--name Local", "name is Local, not local"},
@@ -189,6 +191,21 @@ func TestTheEnvironmentDoesNotReplaceTheClusterInTheFile(t *testing.T) {
 		"another context in the variable": {
 			contextOnlyFile, "KSAIL_SPEC_CONNECTION_CONTEXT", "admin@prod", "--name prod",
 			"context is admin@prod, not admin@local",
+		},
+		"--context repeats the variable": {
+			contextOnlyFile, "KSAIL_SPEC_CONNECTION_CONTEXT", "lab", "--context lab", "context is lab, not admin@local",
+		},
+		"--context follows the name in the variable": {
+			localTalosFile, "KSAIL_METADATA_NAME", "prod", "--context admin@prod",
+			"context is admin@prod, not admin@local",
+		},
+		"--provider repeats the variable": {
+			hetznerTalosFile, "KSAIL_SPEC_CLUSTER_PROVIDER", "Docker", "--provider Docker",
+			"provider is Docker, not Hetzner",
+		},
+		"--distribution repeats the variable": {
+			localTalosFile, "KSAIL_SPEC_CLUSTER_DISTRIBUTION", "K3s", "--distribution K3s",
+			"distribution is K3s, not Talos",
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -374,7 +391,8 @@ func clearTargetSettings(t *testing.T) {
 
 	for _, variable := range []string{
 		"KSAIL_METADATA_NAME", "KSAIL_SPEC_CLUSTER_PROVIDER", "KSAIL_SPEC_CLUSTER_DISTRIBUTION",
-		"KSAIL_SPEC_DISTRIBUTION", "KSAIL_SPEC_CONNECTION_CONTEXT", "TEST_CONTEXT",
+		"KSAIL_SPEC_DISTRIBUTION", "KSAIL_SPEC_CONNECTION_CONTEXT",
+		"KSAIL_SPEC_CLUSTER_CONNECTION_CONTEXT", "KSAIL_SPEC_PROVIDER", "TEST_CONTEXT",
 	} {
 		t.Setenv(variable, "")
 	}
