@@ -28,7 +28,9 @@ const (
 	namelessCustom = namelessFile + "    connection:\n      context: my-lab\n"
 	oldContext     = localTalosFile + "    connection:\n      context: admin@old\n"
 	spacedContext  = localTalosFile + "    connection:\n      context: \" admin@old \"\n"
-	eksFile        = configHead + "metadata:\n  name: my-project\nspec:\n  cluster:\n    distribution: EKS\n"
+	undistributed  = configHead + "metadata:\n  name: local\nspec:\n  cluster:\n" +
+		"    connection:\n      context: admin@local\n"
+	eksFile = configHead + "metadata:\n  name: my-project\nspec:\n  cluster:\n    distribution: EKS\n"
 )
 
 func quietCommand(t *testing.T) (*cobra.Command, *bytes.Buffer) {
@@ -138,6 +140,38 @@ func TestUpdateWithoutAConfigFileNeedsConsentForANamedCluster(t *testing.T) {
 	}
 }
 
+// An option that agrees with the file needs no question, whatever the shell says.
+func TestOptionsMayRepeatTheFileDespiteTheEnvironment(t *testing.T) {
+	t.Cleanup(confirm.SetTTYCheckerForTests(func() bool { return false }))
+
+	for name, test := range map[string]struct{ file, variable, value, args string }{
+		"name":     {localTalosFile, "KSAIL_METADATA_NAME", "prod", "--name local"},
+		"context":  {contextOnlyFile, "KSAIL_SPEC_CONNECTION_CONTEXT", "lab", "--context admin@local"},
+		"provider": {hetznerTalosFile, "KSAIL_SPEC_CLUSTER_PROVIDER", "Docker", "--provider Hetzner"},
+		"name of the context": {
+			contextOnlyFile, "KSAIL_METADATA_NAME", "prod", "--name local",
+		},
+		"distribution from the environment": {
+			undistributed, "KSAIL_SPEC_CLUSTER_DISTRIBUTION", "Talos", "--name local",
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			clearTargetSettings(t)
+			t.Setenv(test.variable, test.value)
+
+			path := filepath.Join(t.TempDir(), "ksail.yaml")
+			require.NoError(t, os.WriteFile(path, []byte(test.file), 0o600))
+
+			cmd := cluster.NewUpdateCmd()
+			require.NoError(t, cmd.ParseFlags(strings.Fields(test.args)))
+
+			proceed, err := cluster.ExportConfirmOtherCluster(cmd, path, false)
+			require.NoError(t, err)
+			assert.True(t, proceed)
+		})
+	}
+}
+
 func TestOptionsMayRepeatTheEffectiveConfiguration(t *testing.T) {
 	t.Cleanup(confirm.SetTTYCheckerForTests(func() bool { return false }))
 
@@ -179,14 +213,11 @@ func TestTheEnvironmentDoesNotReplaceTheClusterInTheFile(t *testing.T) {
 		"a name in the file": {
 			localTalosFile, "KSAIL_METADATA_NAME", "prod", "--name prod", "name is prod, not local",
 		},
-		"the name in the file, not the variable": {
-			localTalosFile, "KSAIL_METADATA_NAME", "prod", "--name local", "name is local, not prod",
-		},
 		"only a context in the file": {
 			contextOnlyFile, "KSAIL_METADATA_NAME", "prod", "--name prod", "context is admin@prod, not admin@local",
 		},
 		"only a context in the file, a third name": {
-			contextOnlyFile, "KSAIL_METADATA_NAME", "prod", "--name other", "name is other, not prod",
+			contextOnlyFile, "KSAIL_METADATA_NAME", "prod", "--name other", "context is admin@other, not admin@local",
 		},
 		"another context in the variable": {
 			contextOnlyFile, "KSAIL_SPEC_CONNECTION_CONTEXT", "admin@prod", "--name prod",

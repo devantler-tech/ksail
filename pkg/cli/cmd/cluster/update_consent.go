@@ -54,20 +54,13 @@ type describedCluster struct {
 	}
 }
 
-// descriptions are the ways to read which cluster a config file describes.
-type descriptions struct {
-	// fileOnly is the file by itself.
-	fileOnly describedCluster
-	// recorded keeps every value of the file. The environment adds only what the file leaves out.
-	recorded describedCluster
-	// effective is what KSail uses. The environment replaces values of the file.
-	effective describedCluster
-}
-
-func readDescriptions(configFile string) (descriptions, error) {
+// readDescribedCluster tells which cluster the config file describes. The environment adds only what the file
+// leaves out, so a variable that is left over in the shell cannot hide that the file was written for another
+// cluster.
+func readDescribedCluster(configFile string) (describedCluster, error) {
 	config, err := ksailconfigmanager.InitializeViper(configFile)
 	if err != nil {
-		return descriptions{}, fmt.Errorf("find config file: %w", err)
+		return describedCluster{}, fmt.Errorf("find config file: %w", err)
 	}
 
 	fileOnly := viper.New()
@@ -76,18 +69,21 @@ func readDescriptions(configFile string) (descriptions, error) {
 
 	err = errors.Join(config.ReadInConfig(), fileOnly.ReadInConfig())
 	if err != nil {
-		return descriptions{}, fmt.Errorf("read config file: %w", err)
+		return describedCluster{}, fmt.Errorf("read config file: %w", err)
 	}
 
-	recorded := func(key string) string {
+	described := describeCluster(func(key string) string {
 		return cmp.Or(fileOnly.GetString(key), config.GetString(key))
+	})
+
+	// The context alone also tells which cluster the file was written for. A name from the environment does not
+	// replace it.
+	inFile := describeCluster(fileOnly.GetString)
+	if inFile.Metadata.Name == "" && inFile.Spec.Cluster.Connection.Context != "" {
+		described.Metadata.Name = ""
 	}
 
-	return descriptions{
-		fileOnly:  describeCluster(fileOnly.GetString),
-		recorded:  describeCluster(recorded),
-		effective: describeCluster(config.GetString),
-	}, nil
+	return described, nil
 }
 
 func describeCluster(setting func(key string) string) describedCluster {
@@ -228,7 +224,7 @@ func differencesFromFile(cmd *cobra.Command, configFile string) ([]string, error
 		return nil, nil
 	}
 
-	described, err := readDescriptions(configFile)
+	described, err := readDescribedCluster(configFile)
 	if err != nil {
 		return nil, err
 	}
@@ -236,10 +232,11 @@ func differencesFromFile(cmd *cobra.Command, configFile string) ([]string, error
 	var differences []string
 
 	compare := func(field, inFile, targeted string) {
-		difference := fmt.Sprintf("%s is %s, not %s", field, targeted, inFile)
-		if inFile != "" && targeted != "" && inFile != targeted &&
-			!slices.Contains(differences, difference) {
-			differences = append(differences, difference)
+		if inFile != "" && targeted != "" && inFile != targeted {
+			differences = append(
+				differences,
+				fmt.Sprintf("%s is %s, not %s", field, targeted, inFile),
+			)
 		}
 	}
 	// KSail reads providers and distributions without regard to case. Names and contexts are exact.
@@ -249,17 +246,12 @@ func differencesFromFile(cmd *cobra.Command, configFile string) ([]string, error
 		}
 	}
 
-	// A variable that is left over in the shell must not hide that the file was written for another cluster.
-	compare(described.fileOnly.nameOrContext(options.name))
-	compare(described.effective.nameOrContext(options.name))
+	inFile := described.Spec.Cluster
 
-	for _, cluster := range []describedCluster{described.recorded, described.effective} {
-		compare("context", cluster.context(), cluster.targetedContext(options))
-		compareAnyCase("provider", string(cluster.Spec.Cluster.Provider), options.provider)
-		compareAnyCase(
-			"distribution", string(cluster.Spec.Cluster.Distribution), options.distribution,
-		)
-	}
+	compare(described.nameOrContext(options.name))
+	compare("context", described.context(), described.targetedContext(options))
+	compareAnyCase("provider", string(inFile.Provider), options.provider)
+	compareAnyCase("distribution", string(inFile.Distribution), options.distribution)
 
 	return differences, nil
 }
