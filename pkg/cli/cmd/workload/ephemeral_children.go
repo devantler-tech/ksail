@@ -5,6 +5,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
 	"time"
 
@@ -30,6 +32,7 @@ type childObserver interface {
 		roots []*unstructured.Unstructured,
 		delay time.Duration,
 	) ([]*unstructured.Unstructured, error)
+	ObserveNamespaces(ctx context.Context) ([]*unstructured.Unstructured, error)
 }
 
 func addEphemeralChildFlags(cmd *cobra.Command, opts *ephemeralChildOptions) {
@@ -108,7 +111,7 @@ func runValidateWithChildren(
 				Args:    []any{len(children), flags.children.wait},
 			})
 
-			err = validator.validate(ctx, cmd, plan, children, validator.kyvernoPolicies)
+			err = validator.validate(ctx, cmd, plan, children, observer)
 			if err != nil {
 				return fmt.Errorf("validate operator-generated children: %w", err)
 			}
@@ -127,6 +130,8 @@ type observedValidator struct {
 	opts            *kubeconform.ValidationOptions
 	engine          *celrules.Engine
 	kyvernoPolicies bool
+	// apiCallResponses are the reviewed responses that the offline checks use too.
+	apiCallResponses kyvernopolicy.APICallResponses
 }
 
 // Prepare source-derived schema and rule context before provisioning or waiting.
@@ -153,25 +158,35 @@ func prepareObservedValidator(
 		return nil, nil, err
 	}
 
+	kyvernoPolicies := resolveKyvernoPolicies(cfg, found, loadErr, flags)
+
+	fixture, err := loadAPICallFixture(
+		cmd, cfg, found, loadErr, flags.kyvernoAPICallResponses, kyvernoPolicies, path,
+	)
+	if err != nil {
+		cleanup()
+
+		return nil, nil, err
+	}
+
 	return &observedValidator{
-		opts:            opts,
-		engine:          engine,
-		kyvernoPolicies: resolveKyvernoPolicies(cfg, found, loadErr, flags),
+		opts:             opts,
+		engine:           engine,
+		kyvernoPolicies:  kyvernoPolicies,
+		apiCallResponses: fixture.responses,
 	}, cleanup, nil
 }
 
 func (v *observedValidator) validate(
 	ctx context.Context, cmd *cobra.Command, plan *ephemeral.Plan,
-	children []*unstructured.Unstructured, kyverno bool,
+	children []*unstructured.Unstructured, observer childObserver,
 ) error {
 	data, err := observedManifestBytes(children)
 	if err != nil {
 		return err
 	}
 
-	const source = "operator-generated children"
-
-	err = kubeconform.NewClient().ValidateBytes(ctx, source, data, v.opts)
+	err = kubeconform.NewClient().ValidateBytes(ctx, observedChildrenSource, data, v.opts)
 	if err != nil {
 		return fmt.Errorf("validate observed manifests: %w", err)
 	}
@@ -179,19 +194,27 @@ func (v *observedValidator) validate(
 	sink := &celViolationSink{}
 	defer sink.report(cmd)
 
-	err = evaluateCELDocuments(v.engine, data, source, v.opts.SkipKinds, sink, nil)
+	err = evaluateCELDocuments(v.engine, data, observedChildrenSource, v.opts.SkipKinds, sink, nil)
 	if err != nil {
 		return err
 	}
 
-	if !kyverno {
+	if !v.kyvernoPolicies {
 		return nil
 	}
 
 	policySink := &celViolationSink{content: "Kyverno policy warning: %s"}
 	defer policySink.report(cmd)
 
-	return evaluateObservedKyverno(ctx, plan, data, v.opts.SkipKinds, policySink)
+	return evaluateObservedKyverno(
+		ctx,
+		plan,
+		observer.ObserveNamespaces,
+		data,
+		v.opts.SkipKinds,
+		v.apiCallResponses,
+		policySink,
+	)
 }
 
 // Runtime state is excluded from the manifest view; payloads stay in memory.
@@ -219,25 +242,31 @@ func observedManifestBytes(children []*unstructured.Unstructured) ([]byte, error
 	return data.Bytes(), nil
 }
 
+const observedChildrenSource = "operator-generated children"
+
+// evaluateObservedKyverno checks the collected children in data. observeNamespaces reads
+// the Namespaces of the disposable cluster, only if there are policies: it creates them
+// before the policies are active. The children were admitted with the labels they have
+// there, so those are used, and a Namespace that the policies may label differently is
+// named.
 func evaluateObservedKyverno(
 	ctx context.Context,
 	plan *ephemeral.Plan,
+	observeNamespaces func(context.Context) ([]*unstructured.Unstructured, error),
 	data []byte,
 	skipKinds []string,
+	apiCallResponses kyvernopolicy.APICallResponses,
 	sink *celViolationSink,
 ) error {
-	contextDocs := make([]map[string]any, 0, len(plan.Resources)+len(plan.Namespaces))
-	for _, obj := range plan.Resources {
-		contextDocs = append(contextDocs, obj.Object)
-	}
-
-	for _, obj := range plan.Namespaces {
-		contextDocs = append(contextDocs, obj.Object)
-	}
-
-	policies, err := splitKyvernoPolicies(contextDocs, skipKinds)
+	policies, err := splitKyvernoPolicies(
+		documentsOf(slices.Concat(plan.Resources, plan.Namespaces)), skipKinds,
+	)
 	if err != nil {
 		return err
+	}
+
+	if len(policies.policies) == 0 && len(policies.celPolicies) == 0 {
+		return nil
 	}
 
 	targets, err := splitKyvernoPolicies(decodeDocuments(data), skipKinds)
@@ -245,22 +274,31 @@ func evaluateObservedKyverno(
 		return err
 	}
 
-	engine := kyvernopolicy.NewEngine(policies.policies, contextDocs)
+	observedNamespaces, err := observeNamespaces(ctx)
+	if err != nil {
+		return fmt.Errorf("observe Namespaces of generated children: %w", err)
+	}
 
-	celEngine, err := kyvernopolicy.NewCELEngine(policies.celPolicies, contextDocs)
+	namespaces := documentsOf(observedNamespaces)
+
+	err = warnUnmutatedNamespaces(
+		ctx, newKyvernoEngine(policies, apiCallResponses), namespaces, targets.targets, sink,
+	)
+	if err != nil {
+		return err
+	}
+
+	engine := kyvernopolicy.NewEngine(
+		policies.policies, namespaces, kyvernopolicy.WithObservedResources(),
+	)
+
+	celEngine, err := kyvernopolicy.NewCELEngine(policies.celPolicies, namespaces)
 	if err != nil {
 		return fmt.Errorf("load observed-child Kyverno policies: %w", err)
 	}
 
 	blocking, err := evaluateKyvernoTargets(
-		ctx,
-		engine,
-		celEngine,
-		targets.targets,
-		"operator-generated children",
-		sink,
-		nil,
-		nil,
+		ctx, engine, celEngine, targets.targets, observedChildrenSource, sink, nil, nil,
 	)
 	if err != nil {
 		return err
@@ -268,6 +306,67 @@ func evaluateObservedKyverno(
 
 	if len(blocking) > 0 {
 		return fmt.Errorf("%w:\n  %s", ErrKyvernoPolicyViolation, strings.Join(blocking, "\n  "))
+	}
+
+	return nil
+}
+
+func documentsOf(objects []*unstructured.Unstructured) []map[string]any {
+	docs := make([]map[string]any, 0, len(objects))
+	for _, object := range objects {
+		docs = append(docs, object.Object)
+	}
+
+	return docs
+}
+
+// warnUnmutatedNamespaces names the Namespaces of targets whose labels would differ, or
+// may differ, had the mutations of engine's policies run when the Namespace was created.
+func warnUnmutatedNamespaces(
+	ctx context.Context,
+	engine *kyvernopolicy.Engine,
+	namespaces, targets []map[string]any,
+	sink *celViolationSink,
+) error {
+	var used []map[string]any
+
+	for _, namespace := range namespaces {
+		name, _ := kyvernopolicy.NamespaceDocumentName(namespace)
+		if slices.ContainsFunc(targets, func(target map[string]any) bool {
+			object := unstructured.Unstructured{Object: target}
+
+			return object.GetNamespace() == name
+		}) {
+			used = append(used, namespace)
+		}
+	}
+
+	admitted, err := engine.AdmitNamespaces(
+		ctx, used, nil, nil,
+		func(doc map[string]any, violation kyvernopolicy.Violation) {
+			described := describeKyvernoViolation(violation, doc, observedChildrenSource, nil)
+			sink.addKyverno(violation, doc, observedChildrenSource, described)
+		},
+	)
+	if err != nil {
+		return fmt.Errorf("apply Kyverno mutations to observed Namespaces: %w", err)
+	}
+
+	for _, namespace := range used {
+		observed := unstructured.Unstructured{Object: namespace}
+
+		if !slices.ContainsFunc(admitted, func(doc map[string]any) bool {
+			mutated := unstructured.Unstructured{Object: doc}
+
+			return mutated.GetName() == observed.GetName() &&
+				maps.Equal(mutated.GetLabels(), observed.GetLabels())
+		}) {
+			sink.add(fmt.Sprintf(
+				"Namespace %q was created before the policies were active, and a mutation of "+
+					"theirs may give it other labels in a cluster; rules that select on its "+
+					"labels were evaluated with the ones observed", observed.GetName(),
+			))
+		}
 	}
 
 	return nil

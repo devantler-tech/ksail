@@ -324,7 +324,47 @@ func TestSnapshotManager_DeleteTalosSnapshots_DeletesImages(t *testing.T) {
 	}
 
 	assert.ElementsMatch(t, []int64{10, 11}, got)
-	assert.Contains(t, logBuf.String(), "Deleting 2 Talos snapshot(s)")
+	assert.Contains(t, logBuf.String(), "Cleaning up 2 Talos snapshot(s)")
+}
+
+func TestSnapshotManager_DeleteTalosSnapshots_KeepsProtectedImage(t *testing.T) {
+	t.Parallel()
+
+	mux := http.NewServeMux()
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+
+	mux.HandleFunc("/images", func(responseWriter http.ResponseWriter, _ *http.Request) {
+		responseWriter.Header().Set("Content-Type", "application/json")
+
+		_, _ = responseWriter.Write([]byte(
+			`{"images":[{"id":12,"type":"snapshot","status":"available","protection":{"delete":true}},` +
+				`{"id":13,"type":"snapshot","status":"available","protection":{"delete":false}}]}`,
+		))
+	})
+
+	var deleted atomic.Int64
+
+	mux.HandleFunc("DELETE /images/{id}", func(writer http.ResponseWriter, r *http.Request) {
+		if r.PathValue("id") != "13" {
+			writer.WriteHeader(http.StatusForbidden)
+
+			return
+		}
+
+		deleted.Add(1)
+		writer.WriteHeader(http.StatusNoContent)
+	})
+
+	var logBuf bytes.Buffer
+
+	sm := hetzner.NewSnapshotManagerWithUploaderForTest(
+		newTestHcloudClient(t, srv.URL), &mockUploader{}, &logBuf,
+	)
+
+	require.NoError(t, sm.DeleteTalosSnapshots(t.Context(), "recovered"))
+	assert.Equal(t, int64(1), deleted.Load())
+	assert.Contains(t, logBuf.String(), "Kept protected snapshot 12")
 }
 
 func TestSnapshotManager_DeleteTalosSnapshots_NoOp(t *testing.T) {

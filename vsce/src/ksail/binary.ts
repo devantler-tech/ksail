@@ -46,7 +46,8 @@ export async function runKsailCommand(
   return new Promise((resolve, reject) => {
     const proc = spawn(binaryPath, args, {
       cwd: workingDir,
-      env: { ...process.env },
+      // Lets the usage counts tell the extension from a person who types a command.
+      env: { ...process.env, KSAIL_STARTED_BY: "vscode" },
     });
 
     let stdout = "";

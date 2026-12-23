@@ -40,6 +40,7 @@ func (collector *Collector) collectToolchain(
 	}
 
 	files := map[string]string{}
+	directories := directoryNotices{}
 
 	seen := map[string]bool{}
 	for _, pkg := range selected.Packages {
@@ -49,7 +50,11 @@ func (collector *Collector) collectToolchain(
 
 		seen[pkg.ImportPath] = true
 
-		selectedFiles, fileErr := collectToolchainPackageFiles(selected.Directory, pkg, files)
+		selectedFiles, fileErr := directories.collectToolchainPackageFiles(
+			selected.Directory,
+			pkg,
+			files,
+		)
 		if fileErr != nil {
 			return toolchainRecord{}, nil, fileErr
 		}
@@ -110,7 +115,7 @@ func validToolchainSelection(selected Toolchain) bool {
 		len(selected.Packages) != 0
 }
 
-func collectToolchainPackageFiles(
+func (directories directoryNotices) collectToolchainPackageFiles(
 	directory string,
 	pkg ToolchainPackage,
 	files map[string]string,
@@ -120,7 +125,7 @@ func collectToolchainPackageFiles(
 		return nil, ErrIncomplete
 	}
 
-	err = collectNoticeAncestors(directory, relative, files)
+	err = directories.collectAncestors(directory, relative, files)
 	if err != nil {
 		return nil, err
 	}
@@ -138,7 +143,7 @@ func collectToolchainPackageFiles(
 		return nil, err
 	}
 
-	embedded, err := collectEmbeddedNotices(directory, relative, pkg.EmbedFiles, files)
+	embedded, err := directories.collectEmbedded(directory, relative, pkg.EmbedFiles, files)
 	if err != nil {
 		return nil, err
 	}

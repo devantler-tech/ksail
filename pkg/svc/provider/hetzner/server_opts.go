@@ -136,7 +136,9 @@ func applyOptionalServerFields(opts CreateServerOpts, createOpts *hcloud.ServerC
 		}
 	}
 
-	if len(opts.FirewallIDs) > 0 {
+	// Hetzner Cloud Firewalls attach only to servers with a public IP.
+	hasPublicIP := createOpts.PublicNet.EnableIPv4 || createOpts.PublicNet.EnableIPv6
+	if hasPublicIP && len(opts.FirewallIDs) > 0 {
 		firewalls := make([]*hcloud.ServerCreateFirewall, len(opts.FirewallIDs))
 
 		for i, id := range opts.FirewallIDs {

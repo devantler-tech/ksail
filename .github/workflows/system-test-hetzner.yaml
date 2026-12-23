@@ -3,6 +3,10 @@ name: "System Test - Hetzner"
 on:
   workflow_dispatch:
     inputs:
+      dockerhub_anonymous:
+        description: Run the selected trial without a Docker Hub login on the runner
+        type: boolean
+        default: false
       nested_provider_trial:
         description: Repeat nested-provider checks on one initialized Talos host with default components
         type: boolean
@@ -341,11 +345,16 @@ jobs:
           echo 'PASS: all five run-owned resource inventories are empty before provisioning'
 
       - name: 🔐 Login to Docker Hub
-        if: vars.DOCKERHUB_USERNAME != ''
+        if: ${{ !inputs.dockerhub_anonymous && vars.DOCKERHUB_USERNAME != '' }}
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           username: ${{ vars.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }} # zizmor: ignore[secrets-outside-env] - third-party action input, no environment scoping available
+
+      - name: Use anonymous registry configuration
+        if: inputs.dockerhub_anonymous
+        shell: bash
+        run: bash .github/scripts/use-anonymous-registry-config.sh
 
       - name: ⚙️ Setup Go
         id: setup-go
