@@ -5,9 +5,11 @@ import (
 
 	"github.com/devantler-tech/ksail/v7/pkg/apis/cluster/v1alpha1"
 	"github.com/devantler-tech/ksail/v7/pkg/cli/setup/mirrorregistry"
+	k3dprovisioner "github.com/devantler-tech/ksail/v7/pkg/svc/provisioner/cluster/k3d"
 	"github.com/devantler-tech/ksail/v7/pkg/svc/provisioner/registry"
 	"github.com/k3d-io/k3d/v5/pkg/config/v1alpha5"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 //nolint:funlen // Table-driven tests with comprehensive test cases.
@@ -206,4 +208,41 @@ func TestPrepareK3dConfigWithMirrors(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A scaffolded k3d.yaml names the local registry after the cluster in the file. When --name
+// gives the cluster another name, the old registry never exists, so nothing may mirror it.
+func TestPrepareK3dConfigWithMirrorsForgetsTheLocalRegistryOfTheOldName(t *testing.T) {
+	t.Parallel()
+
+	k3dConfig := &v1alpha5.SimpleConfig{
+		Name: "renamed",
+		Registries: v1alpha5.SimpleConfigRegistries{
+			Create: &v1alpha5.SimpleConfigRegistryCreateConfig{
+				Name:     "k3d-default-local-registry",
+				HostPort: "5050",
+			},
+			Config: registry.RenderK3dMirrorConfig(map[string][]string{
+				"k3d-default-local-registry:5000": {"http://k3d-default-local-registry:5000"},
+				"docker.io":                       {"https://registry-1.docker.io"},
+			}),
+		},
+	}
+	clusterCfg := &v1alpha1.Cluster{
+		Spec: v1alpha1.Spec{
+			Cluster: v1alpha1.ClusterSpec{
+				Distribution:  v1alpha1.DistributionK3s,
+				LocalRegistry: v1alpha1.LocalRegistry{Registry: "localhost:5050"},
+			},
+		},
+	}
+
+	require.True(t, mirrorregistry.PrepareK3dConfigWithMirrors(clusterCfg, k3dConfig, nil))
+
+	assert.Equal(t, "renamed-local-registry", k3dConfig.Registries.Create.Name)
+	assert.Contains(t, k3dConfig.Registries.Config, "renamed-local-registry:5000")
+
+	infos := k3dprovisioner.ExtractRegistriesFromConfig(k3dConfig, "renamed")
+	require.Len(t, infos, 1)
+	assert.Equal(t, "docker.io", infos[0].Host)
 }

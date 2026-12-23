@@ -203,6 +203,15 @@ func configureK3dNativeLocalRegistry(
 		hostPort = int(clusterCfg.Spec.Cluster.LocalRegistry.ResolvedPort())
 	}
 
+	// The registry in the file belongs to the name in the file. Under another cluster
+	// name it is never created, and a mirror of it would only crash and restart.
+	if previous := k3dConfig.Registries.Create; previous != nil && previous.Name != registryName {
+		delete(hostEndpoints, net.JoinHostPort(
+			previous.Name,
+			strconv.Itoa(dockerclient.DefaultRegistryPort),
+		))
+	}
+
 	// Configure K3d to create and manage the local registry.
 	// Container is named with cluster prefix (e.g., "k3d-default-local-registry").
 	k3dConfig.Registries.Create = &v1alpha5.SimpleConfigRegistryCreateConfig{
