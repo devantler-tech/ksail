@@ -94,7 +94,6 @@ runs:
         CACHE_KEY="${PRODUCER_CACHE_KEY:-mirror-cache-${CACHE_VERSION}-m7-${IMAGES_HASH}-${RUNNER_OS}-${RUNNER_ARCH}}"
         echo "cache-key=$CACHE_KEY" >> "$GITHUB_OUTPUT"
 
-
     - name: 📥 Restore mirror cache
       id: restore-cache
       if: inputs.artifact-ids == ''
