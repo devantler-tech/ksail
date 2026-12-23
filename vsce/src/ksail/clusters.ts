@@ -7,6 +7,7 @@
 import * as vscode from "vscode";
 import { runKsailCommand } from "./binary.js";
 import { parseClusterListJson, type ClusterInfo, type ClusterStatus } from "./clusterList.js";
+import { clusterTargetArgs, type ClusterTarget, contextNameArgs } from "./clusterTarget.js";
 
 export type { ClusterInfo, ClusterStatus } from "./clusterList.js";
 
@@ -41,7 +42,6 @@ export interface CreateClusterOptions extends CommonClusterOptions {
  * Options for deleting a cluster
  */
 export interface DeleteClusterOptions {
-  name?: string;
   deleteStorage?: boolean;
   force?: boolean;
 }
@@ -186,23 +186,6 @@ async function runClusterCommand(
 }
 
 /**
- * Run a `ksail cluster <verb>` command that takes only an optional --name.
- */
-async function runNamedClusterCommand(
-  verb: string,
-  name?: string,
-  outputChannel?: vscode.OutputChannel
-): Promise<void> {
-  const args = ["cluster", verb];
-
-  if (name) {
-    args.push("--name", name);
-  }
-
-  await runClusterCommand(args, verb, outputChannel);
-}
-
-/**
  * Create a cluster
  *
  * Note: The CLI reads ksail.yaml from the current working directory automatically.
@@ -226,14 +209,12 @@ export async function createCluster(
  * Delete a cluster
  */
 export async function deleteCluster(
+  target: ClusterTarget,
   options: DeleteClusterOptions = {},
   outputChannel?: vscode.OutputChannel
 ): Promise<void> {
-  const args = ["cluster", "delete"];
+  const args = clusterTargetArgs("delete", target);
 
-  if (options.name) {
-    args.push("--name", options.name);
-  }
   if (options.deleteStorage) {
     args.push("--delete-storage");
   }
@@ -248,20 +229,20 @@ export async function deleteCluster(
  * Start a cluster
  */
 export async function startCluster(
-  name?: string,
+  target: ClusterTarget,
   outputChannel?: vscode.OutputChannel
 ): Promise<void> {
-  await runNamedClusterCommand("start", name, outputChannel);
+  await runClusterCommand(clusterTargetArgs("start", target), "start", outputChannel);
 }
 
 /**
  * Stop a cluster
  */
 export async function stopCluster(
-  name?: string,
+  target: ClusterTarget,
   outputChannel?: vscode.OutputChannel
 ): Promise<void> {
-  await runNamedClusterCommand("stop", name, outputChannel);
+  await runClusterCommand(clusterTargetArgs("stop", target), "stop", outputChannel);
 }
 
 /**
@@ -286,13 +267,14 @@ export async function initCluster(
 }
 
 /**
- * Update a cluster
+ * Update a cluster to what the workspace's ksail.yaml describes. KSail stops when
+ * the file describes another cluster than this one.
  */
 export async function updateCluster(
-  name?: string,
+  target: ClusterTarget,
   outputChannel?: vscode.OutputChannel
 ): Promise<void> {
-  await runNamedClusterCommand("update", name, outputChannel);
+  await runClusterCommand(clusterTargetArgs("update", target), "update", outputChannel);
 }
 
 /**
@@ -324,13 +306,14 @@ export async function clusterInfo(
 }
 
 /**
- * Backup a cluster
+ * Back up the cluster behind a kubeconfig context. Without a name, KSail would use the active one.
  */
 export async function backupCluster(
   outputPath: string,
+  context: string,
   outputChannel?: vscode.OutputChannel
 ): Promise<void> {
-  const args = ["cluster", "backup", "--output", outputPath];
+  const args = ["cluster", "backup", outputPath, ...contextNameArgs(context)];
 
   const result = await runKsailCommand(args, undefined, outputChannel);
 
@@ -340,13 +323,14 @@ export async function backupCluster(
 }
 
 /**
- * Restore a cluster
+ * Restore into the cluster behind a kubeconfig context. Without a name, KSail would use the active one.
  */
 export async function restoreCluster(
   inputPath: string,
+  context: string,
   outputChannel?: vscode.OutputChannel
 ): Promise<void> {
-  const args = ["cluster", "restore", "--input", inputPath];
+  const args = ["cluster", "restore", inputPath, ...contextNameArgs(context)];
 
   const result = await runKsailCommand(args, undefined, outputChannel);
 
