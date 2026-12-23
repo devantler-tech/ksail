@@ -129,6 +129,7 @@ func (sm *SnapshotManager) EnsureTalosSnapshot(
 }
 
 // DeleteTalosSnapshots deletes all ksail-managed Talos snapshot images for the given cluster.
+// KSail never protects its own snapshots, so a protected one belongs to the operator and stays.
 func (sm *SnapshotManager) DeleteTalosSnapshots(ctx context.Context, clusterName string) error {
 	images, err := sm.hcloudClient.Image.AllWithOpts(ctx, hcloud.ImageListOpts{
 		Type:          []hcloud.ImageType{hcloud.ImageTypeSnapshot},
@@ -144,11 +145,17 @@ func (sm *SnapshotManager) DeleteTalosSnapshots(ctx context.Context, clusterName
 
 	_, _ = fmt.Fprintf(
 		sm.logWriter,
-		"Deleting %d Talos snapshot(s) for cluster %q...\n",
+		"Cleaning up %d Talos snapshot(s) for cluster %q...\n",
 		len(images), clusterName,
 	)
 
 	for _, image := range images {
+		if image.Protection.Delete {
+			_, _ = fmt.Fprintf(sm.logWriter, "  ✓ Kept protected snapshot %d\n", image.ID)
+
+			continue
+		}
+
 		_, err := sm.hcloudClient.Image.Delete(ctx, image)
 		if err != nil {
 			return fmt.Errorf("failed to delete Talos snapshot %d: %w", image.ID, err)
