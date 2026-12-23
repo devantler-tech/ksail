@@ -95,6 +95,16 @@ func newClient(
 
 // run executes args against a small command tree and finishes the run, as main does.
 func run(client *telemetry.Client, result error, args ...string) {
+	runAndAsk(client, result, telemetry.Terminal{}, args...)
+}
+
+// runAndAsk is run with a terminal where the user can be asked.
+func runAndAsk(
+	client *telemetry.Client,
+	result error,
+	terminal telemetry.Terminal,
+	args ...string,
+) {
 	root := &cobra.Command{Use: "ksail", SilenceErrors: true, SilenceUsage: true}
 	root.PersistentFlags().Bool(flags.ExperimentalFlagName, false, "")
 
@@ -144,6 +154,7 @@ func run(client *telemetry.Client, result error, args ...string) {
 
 	executed, err := root.ExecuteC()
 	telemetryRun.Finish(executed, err)
+	telemetryRun.Ask(executed, err, terminal)
 }
 
 // attributes decodes the request and fails if it holds anything outside the contract.

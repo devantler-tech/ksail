@@ -1,6 +1,6 @@
 # 0012: Count what KSail is used for, without recording who uses it
 
-- Status: Proposed; the command line client is behind the experimental gate and can send to the server. It does not ask yet
+- Status: Accepted; the command line client asks once and sends the counts of users who say yes
 - Date: 2026-12-22
 - Related: #6523 (epic), #7966 (this decision)
 
@@ -80,9 +80,11 @@ limiting only, and is not written to logs or stored with an event.
 - Telemetry is off until the user says yes. The first interactive run asks once, after the command's own
   output. The question names Devantler Tech, says what is collected and why, and how to change the answer.
   Yes and no are equally easy to choose, and nothing is preselected.
-- No, or no answer, means off. KSail remembers a no and does not ask again.
-- CI jobs and other unattended runs are never asked, so they send nothing unless someone turned telemetry
-  on for that user.
+- Only a typed `yes` means yes. Anything else, or 30 seconds without an answer, means off. KSail remembers
+  that it asked before it waits, so the question never comes back.
+- CI jobs, commands without a terminal, and commands that an assistant or the VS Code extension starts are never
+  asked, so they send nothing unless someone turned telemetry on for that user. A failed command does not ask
+  either.
 
 ### Delivery cannot affect the user
 
@@ -121,9 +123,10 @@ open issues and discussions.
 ### Rollout and rollback
 
 1. The client ships behind the experimental gate, without the question. Tests cover both states.
-   Only turning telemetry on needs `--experimental`; turning it off always works.
+   The gate was removed together with step 4.
 2. The maintainer's own machines run it as a canary. One canary event must reach the counts, and an
-   opted-out run must produce no request.
+   opted-out run must produce no request. Done on 23 December 2026: four commands with telemetry on gave four
+   counts, and four with it off gave none.
 3. The documentation page lists every attribute, the retention, the operator and the off switch.
 4. The question ships in a separate pull request and release note that change nothing else.
 
