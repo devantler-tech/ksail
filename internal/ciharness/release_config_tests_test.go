@@ -27,6 +27,9 @@ func releaseConfigFiles() []string {
 		".github/scripts/publish-operator-chart.sh",
 		".github/scripts/resolve-release-replay.sh",
 		".github/scripts/go-notices.go",
+		".github/scripts/download-go-modules.sh",
+		".github/scripts/generate-completions.sh",
+		".github/scripts/free-disk-space-early.sh",
 		".github/actions/release-admission/action.yaml",
 		".github/actions/setup-desktop-build/action.yml",
 		".github/actions/free-disk-space/free-disk-space.sh",
@@ -126,9 +129,10 @@ func TestReleaseConfigChangesRunTheGoTests(t *testing.T) {
 	)
 }
 
-// TestReleaseConfigTestsCoverEveryReader fails when a test outside the packages that
-// test-release-config runs names a release file: a pull request changing only that file would
-// otherwise merge without running it.
+// TestReleaseConfigTestsCoverEveryReader fails when Go code outside the packages that
+// test-release-config runs names a release file: a pull request changing only that file could
+// otherwise merge without running a test that reads it. Helpers count, because a test may read
+// the file through them.
 func TestReleaseConfigTestsCoverEveryReader(t *testing.T) {
 	t.Parallel()
 
@@ -151,7 +155,7 @@ func TestReleaseConfigTestsCoverEveryReader(t *testing.T) {
 			return nil
 		}
 
-		if !strings.HasSuffix(path, "_test.go") {
+		if !strings.HasSuffix(path, ".go") {
 			return nil
 		}
 
@@ -181,10 +185,10 @@ func TestReleaseConfigTestsCoverEveryReader(t *testing.T) {
 		return nil
 	})
 	require.NoError(t, err)
-	assert.Positive(t, readers, "no test names a release file, so this check examined nothing")
+	assert.Positive(t, readers, "no Go file names a release file, so this check examined nothing")
 }
 
-// namedReleaseFile returns the first release file that a non-comment line of a test names.
+// namedReleaseFile returns the first release file that a non-comment line of a Go file names.
 func namedReleaseFile(t *testing.T, path string) string {
 	t.Helper()
 
@@ -197,14 +201,20 @@ func namedReleaseFile(t *testing.T, path string) string {
 		}
 
 		for _, file := range releaseConfigFiles() {
-			name := filepath.Base(file)
-			if strings.HasPrefix(name, "action.y") || name == "cd.yaml" {
-				// Too common on its own: many projects have a file with this name.
-				name = strings.TrimPrefix(file, ".github/")
+			names := []string{filepath.Base(file)}
+
+			switch {
+			case strings.HasPrefix(names[0], "action.y"):
+				names = []string{filepath.Base(filepath.Dir(file))}
+			case names[0] == "cd.yaml":
+				// Whole path or last path element, so "abcd.yaml" does not count.
+				names = []string{"workflows/cd.yaml", "\"cd.yaml\""}
 			}
 
-			if strings.Contains(line, name) {
-				return file
+			for _, name := range names {
+				if strings.Contains(line, name) {
+					return file
+				}
 			}
 		}
 	}
