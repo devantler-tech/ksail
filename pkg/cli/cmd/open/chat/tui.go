@@ -10,6 +10,7 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 	chatui "github.com/devantler-tech/ksail/v7/pkg/cli/ui/chat"
 	chatsvc "github.com/devantler-tech/ksail/v7/pkg/svc/chat"
+	"github.com/devantler-tech/ksail/v7/pkg/telemetry"
 	"github.com/devantler-tech/ksail/v7/pkg/toolgen"
 	copilot "github.com/github/copilot-sdk/go"
 	"github.com/github/copilot-sdk/go/rpc"
@@ -44,7 +45,12 @@ func setupChatTools(
 	outputChan chan toolgen.OutputChunk,
 	sessionLog *toolgen.SessionLogRef,
 ) (*chatui.ChatModeRef, error) {
-	tools, toolMetadata := chatsvc.GetKSailToolMetadata(rootCmd, outputChan, sessionLog)
+	tools, toolMetadata := chatsvc.GetKSailToolMetadata(
+		rootCmd,
+		outputChan,
+		sessionLog,
+		telemetry.InterfaceTUI,
+	)
 	chatModeRef := chatui.NewChatModeRef(chatui.InteractiveMode)
 	tools = WrapToolsWithForceInjection(tools, toolMetadata)
 	sessionConfig.Tools = tools
