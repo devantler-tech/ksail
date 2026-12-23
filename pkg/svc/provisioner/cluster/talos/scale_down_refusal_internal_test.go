@@ -1,6 +1,7 @@
 package talosprovisioner
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -740,4 +741,52 @@ func TestControlPlaneRemovalMarksVerifiedRemovalsComplete(t *testing.T) {
 	}
 
 	require.NoError(t, proveNoRemovalRecord(parent, "fixture"), "completed removals never block")
+}
+
+// Talos runs kube-proxy and Flannel on every node of a cluster without another CNI. Their host
+// mounts come from its built-in manifests, which are the same in Talos v1.13 through v1.15.
+func TestControlPlaneRemovalAdmitsTalosNetworkAgents(t *testing.T) {
+	t.Parallel()
+
+	paths := []string{"/usr/lib/modules", "/etc/ssl/certs", "/run/flannel", "/etc/cni/net.d"}
+	target := replacementTarget{ServerName: "cp-4", NodeUID: "node-4"}
+
+	require.NoError(
+		t,
+		proveRemovalPod(networkAgentPod(metav1.NamespaceSystem, true, paths), target),
+	)
+
+	for _, hostPath := range paths[:2] {
+		err := proveRemovalPod(
+			networkAgentPod(metav1.NamespaceSystem, false, []string{hostPath}), target,
+		)
+		require.ErrorIs(t, err, ErrControlPlaneScaleDownUnsafe, "writable %s", hostPath)
+
+		err = proveRemovalPod(networkAgentPod("tenant", true, []string{hostPath}), target)
+		require.ErrorIs(t, err, ErrControlPlaneScaleDownUnsafe, "%s outside kube-system", hostPath)
+	}
+}
+
+func networkAgentPod(namespace string, readOnly bool, hostPaths []string) *corev1.Pod {
+	controller := true
+	pod := &corev1.Pod{
+		Name: "network-agent", Namespace: namespace,
+		OwnerReferences: []metav1.OwnerReference{{Kind: "DaemonSet", Controller: &controller}},
+	}
+	container := corev1.Container{Name: "agent"}
+
+	for index, hostPath := range hostPaths {
+		name := fmt.Sprintf("host-%d", index)
+		pod.Spec.Volumes = append(pod.Spec.Volumes, corev1.Volume{
+			Name:     name,
+			HostPath: &corev1.HostPathVolumeSource{Path: hostPath},
+		})
+		container.VolumeMounts = append(container.VolumeMounts, corev1.VolumeMount{
+			Name: name, MountPath: "/host" + hostPath, ReadOnly: readOnly,
+		})
+	}
+
+	pod.Spec.Containers = []corev1.Container{container}
+
+	return pod
 }

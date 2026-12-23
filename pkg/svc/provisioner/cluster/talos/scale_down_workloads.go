@@ -263,6 +263,9 @@ func removalKubeSystemPath(
 
 	if !writable && slices.ContainsFunc([]string{
 		"/lib/modules",
+		// Talos' built-in kube-proxy and Flannel mount these two from its read-only image.
+		"/usr/lib/modules",
+		"/etc/ssl/certs",
 		"/var/lib/kubelet",
 		"/system/config/kubernetes",
 		"/system/secrets/kubernetes",
