@@ -223,6 +223,16 @@ func TestTheEnvironmentDoesNotReplaceTheClusterInTheFile(t *testing.T) {
 			contextOnlyFile, "KSAIL_SPEC_CONNECTION_CONTEXT", "admin@prod", "--name prod",
 			"context is admin@prod, not admin@local",
 		},
+		"--context repeats the file, another name in the variable": {
+			localTalosFile, "KSAIL_METADATA_NAME", "prod", "--context admin@local", "name is prod, not local",
+		},
+		"--context repeats the only context, another name in the variable": {
+			contextOnlyFile, "KSAIL_METADATA_NAME", "prod", "--context admin@local",
+			"context is admin@prod, not admin@local",
+		},
+		"--name repeats the file, another distribution in the variable": {
+			localTalosFile, "KSAIL_SPEC_CLUSTER_DISTRIBUTION", "K3s", "--name local", "distribution is K3s, not Talos",
+		},
 		"--context repeats the variable": {
 			contextOnlyFile, "KSAIL_SPEC_CONNECTION_CONTEXT", "lab", "--context lab", "context is lab, not admin@local",
 		},
@@ -387,6 +397,17 @@ func TestUpdateCommandRunsOnAnotherClusterWithConsent(t *testing.T) {
 			t, inPlaceUpgraderFake(), named, "--name", "test", "--dry-run",
 		)
 		require.NoError(t, err)
+	})
+
+	t.Run("an environment variable that moves the target needs consent", func(t *testing.T) {
+		t.Setenv("KSAIL_METADATA_NAME", "test")
+
+		provisioner := inPlaceUpgraderFake()
+
+		_, _, err := executeUpdateCommandIn(t, provisioner, named, "--context", "kind-local")
+		require.ErrorIs(t, err, cluster.ErrOtherClusterConsentRequired)
+		require.ErrorContains(t, err, "name is test, not local")
+		assert.Zero(t, provisioner.updates)
 	})
 
 	t.Run("an environment variable is configuration", func(t *testing.T) {

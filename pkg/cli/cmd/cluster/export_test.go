@@ -1,8 +1,11 @@
 package cluster
 
 import (
+	"cmp"
 	"context"
+	"fmt"
 	"io"
+	"strings"
 	"time"
 
 	"github.com/devantler-tech/ksail/v7/pkg/apis/cluster/v1alpha1"
@@ -11,6 +14,7 @@ import (
 	"github.com/devantler-tech/ksail/v7/pkg/cli/setup/localregistry"
 	eksctlclient "github.com/devantler-tech/ksail/v7/pkg/client/eksctl"
 	ksailconfigmanager "github.com/devantler-tech/ksail/v7/pkg/fsutil/configmanager/ksail"
+	talosconfigmanager "github.com/devantler-tech/ksail/v7/pkg/fsutil/configmanager/talos"
 	"github.com/devantler-tech/ksail/v7/pkg/k8s"
 	"github.com/devantler-tech/ksail/v7/pkg/svc/clusterdiscovery"
 	"github.com/devantler-tech/ksail/v7/pkg/svc/credentials"
@@ -1140,13 +1144,53 @@ func ExportSetEKSCreationIDGenerator(generate func() string) func() {
 	return func() { newEKSCreationID = previous }
 }
 
-// ExportConfirmOtherCluster exports confirmOtherCluster for testing.
+// ExportConfirmOtherCluster exports confirmOtherCluster for testing. It resolves the target the way the update
+// command does, without the distribution configs that loading the whole configuration needs.
 func ExportConfirmOtherCluster(
 	cmd *cobra.Command,
 	configFile string,
 	consent bool,
 ) (bool, error) {
-	return confirmOtherCluster(cmd, configFile, "prod", consent)
+	target := &v1alpha1.Cluster{}
+
+	if configFile != "" {
+		config, err := ksailconfigmanager.InitializeViper(configFile)
+		if err != nil {
+			return false, fmt.Errorf("find config file: %w", err)
+		}
+
+		err = config.ReadInConfig()
+		if err != nil {
+			return false, fmt.Errorf("read config file: %w", err)
+		}
+
+		effective := identityFrom(func(key string) string {
+			option := key[strings.LastIndex(key, ".")+1:]
+			if key != "metadata.name" && cmd.Flags().Changed(option) {
+				return optionValue(cmd, option)
+			}
+
+			return config.GetString(key)
+		})
+		target.Name = effective.name
+		target.Spec.Cluster.Distribution = effective.distribution
+		target.Spec.Cluster.Provider = effective.provider
+		target.Spec.Cluster.Connection.Context = effective.context
+
+		name := optionValue(cmd, "name")
+		override := clusterNameOverride{name: cmp.Or(name, target.Name), fromFlag: name != ""}
+
+		ctx := &localregistry.Context{
+			ClusterCfg: target, TalosConfig: &talosconfigmanager.Configs{Name: override.name},
+		}
+
+		// applyResolvedNameOverride would also generate new certificates for each Talos case.
+		if override.name != "" && !keepsConfiguredContext(ctx, override, existingClusterTarget) {
+			retargetConnectionContext(ctx, override.name)
+		}
+	}
+
+	return confirmOtherCluster(cmd, configFile, "prod", target, consent)
 }
 
 // ExportConfirmNodeRemoval exports confirmNodeRemoval for testing.
