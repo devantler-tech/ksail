@@ -32,6 +32,8 @@ func (o *updateOrchestrator) reconcileDistributionImage(
 		return false, nil
 	}
 
+	o.versionsReconciled = true
+
 	err = upgrader.UpgradeDistribution(
 		o.cmd.Context(),
 		o.clusterName,
