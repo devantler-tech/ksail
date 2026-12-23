@@ -22,11 +22,12 @@ const (
 	hetznerTalosFile = localTalosFile + "    provider: hetzner\n"
 	namelessFile     = configHead + "spec:\n  cluster:\n    distribution: Talos\n"
 	contextOnlyFile  = namelessFile + "    connection:\n      context: admin@local\n"
-	lowercaseFile    = configHead + "spec:\n  cluster:\n    distribution: talos\n    connection:\n      context: admin@local\n"
-	customContext    = localTalosFile + "    connection:\n      context: my-lab\n"
-	namelessCustom   = namelessFile + "    connection:\n      context: my-lab\n"
-	oldContext       = localTalosFile + "    connection:\n      context: admin@old\n"
-	eksFile          = configHead + "metadata:\n  name: my-project\nspec:\n  cluster:\n    distribution: EKS\n"
+	lowercaseFile    = configHead + "spec:\n  cluster:\n    distribution: talos\n" +
+		"    connection:\n      context: admin@local\n"
+	customContext  = localTalosFile + "    connection:\n      context: my-lab\n"
+	namelessCustom = namelessFile + "    connection:\n      context: my-lab\n"
+	oldContext     = localTalosFile + "    connection:\n      context: admin@old\n"
+	eksFile        = configHead + "metadata:\n  name: my-project\nspec:\n  cluster:\n    distribution: EKS\n"
 )
 
 func quietCommand(t *testing.T) (*cobra.Command, *bytes.Buffer) {
