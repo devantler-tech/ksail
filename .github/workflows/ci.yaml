@@ -343,6 +343,9 @@ jobs:
               # which only the docs build runs, but not Go generators.
               # Avoid negative patterns — see system-test comment above.
               - 'docs/src/**'
+              # The command check in internal/clidocs reads these two.
+              - 'README.md'
+              - 'CONTRIBUTING.md'
               - 'docs/public/**'
               - 'docs/tests/**'
               - 'docs/astro.config.*'
@@ -1119,7 +1122,7 @@ jobs:
       - name: 🧹 Free disk space
         if: steps.calico-cache.outputs.cache-hit != 'true'
         # Only cold compilation needs the large working-space reclamation.
-        uses: devantler-tech/ksail/.github/actions/free-disk-space@bca5e7068f9f6610b7f55e5bf20acdb823513572
+        uses: devantler-tech/ksail/.github/actions/free-disk-space@749ce4fa7764aacd57cdce300b1785a1b4743657
 
       - name: ♻️ Restore Go modules
         if: steps.calico-cache.outputs.cache-hit != 'true'
@@ -1199,7 +1202,8 @@ jobs:
       && github.event_name != 'merge_group'
       && (needs.changes.outputs.schema == 'true'
         || needs.changes.outputs.cli == 'true'
-        || needs.changes.outputs.docs == 'true')
+        || needs.changes.outputs.docs == 'true'
+        || needs.changes.outputs.vsce == 'true')
       && (needs.build-artifact.result == 'success' || needs.build-artifact.result == 'skipped')
     permissions:
       contents: read
@@ -1283,6 +1287,10 @@ jobs:
           path: /tmp/generate.patch
           if-no-files-found: ignore
           retention-days: 1
+
+      # The shared Go tests skip pull requests that change only the documentation or the extension.
+      - name: 📖 Verify the commands in the documentation and the VS Code extension
+        run: go test ./internal/clidocs -count=1
 
       - name: ❌ Fail if generated files are out of date (fork PR)
         if: >-
@@ -2020,7 +2028,7 @@ jobs:
       # This job already waits for the producer. Reuse its exact sealed bytes
       # instead of restoring Go modules or compiling again after cache eviction.
       - name: 📥 Restore KSail binary
-        uses: devantler-tech/ksail/.github/actions/restore-ksail-binary@bca5e7068f9f6610b7f55e5bf20acdb823513572
+        uses: devantler-tech/ksail/.github/actions/restore-ksail-binary@749ce4fa7764aacd57cdce300b1785a1b4743657
         with:
           artifact-id: ${{ needs.build-artifact.outputs.artifact-id }}
           binary-sha256: ${{ needs.build-artifact.outputs.binary-sha256 }}
@@ -2234,7 +2242,7 @@ jobs:
 
       - name: 📥 Restore KSail binary
         # Pin the identical published action until actionlint supports $/ references.
-        uses: devantler-tech/ksail/.github/actions/restore-ksail-binary@bca5e7068f9f6610b7f55e5bf20acdb823513572
+        uses: devantler-tech/ksail/.github/actions/restore-ksail-binary@749ce4fa7764aacd57cdce300b1785a1b4743657
         with:
           artifact-id: ${{ needs.build-artifact.outputs.artifact-id }}
           binary-sha256: ${{ needs.build-artifact.outputs.binary-sha256 }}
@@ -2804,7 +2812,7 @@ jobs:
         with:
           persist-credentials: false
       - name: 🧹 Free runner disk
-        uses: devantler-tech/ksail/.github/actions/free-disk-space@bca5e7068f9f6610b7f55e5bf20acdb823513572
+        uses: devantler-tech/ksail/.github/actions/free-disk-space@749ce4fa7764aacd57cdce300b1785a1b4743657
       - name: ⚙️ Setup Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
@@ -2896,14 +2904,14 @@ jobs:
     name: Retired repository links
     permissions:
       contents: read
-    uses: devantler-tech/.github/.github/workflows/validate-retired-repo-links.yaml@c1b899d8d7169adb849e3765f2722b7f19fec533 # v26.21.23
+    uses: devantler-tech/.github/.github/workflows/validate-retired-repo-links.yaml@ab2b3e3c2b8e77595d8e6694341adee4cb61ad77 # v26.21.40
 
   megalinter:
     name: MegaLinter
     if: ${{ !inputs.run_local_recovery_trial }}
     permissions:
       contents: read
-    uses: devantler-tech/.github/.github/workflows/validate-megalinter.yaml@c1b899d8d7169adb849e3765f2722b7f19fec533 # v26.21.23
+    uses: devantler-tech/.github/.github/workflows/validate-megalinter.yaml@ab2b3e3c2b8e77595d8e6694341adee4cb61ad77 # v26.21.40
     with:
       flavor: go
       use-current-actionlint: true
@@ -2958,7 +2966,7 @@ jobs:
       ]
     if: ${{ always() }}
     steps:
-      - uses: devantler-tech/.github/actions/aggregate-job-checks@c1b899d8d7169adb849e3765f2722b7f19fec533 # v26.21.23
+      - uses: devantler-tech/.github/actions/aggregate-job-checks@ab2b3e3c2b8e77595d8e6694341adee4cb61ad77 # v26.21.40
         with:
           check-workflow-startup: ${{ contains(fromJSON('["pull_request","push","merge_group"]'), github.event_name) }}
           job-results: >-
