@@ -18,25 +18,28 @@ ksail workload get pods
 
 Each command becomes one trace, named after the command. Every HTTP and gRPC call that it makes is recorded under it.
 
-KSail uses OTLP over HTTP. For gRPC, also set `OTEL_EXPORTER_OTLP_PROTOCOL=grpc`. If your server needs a key, set `OTEL_EXPORTER_OTLP_HEADERS`.
+KSail uses OTLP over HTTP. For gRPC, also set `OTEL_EXPORTER_OTLP_PROTOCOL=grpc` and use the server's gRPC port, usually 4317. If your server needs a key, set `OTEL_EXPORTER_OTLP_HEADERS`. Use the server's final address, because KSail does not follow redirects over HTTP/1.1.
 
 An AI assistant starts KSail itself, and some assistants pass on only a few variables. If its commands give no traces, set the `OTEL_*` variables in the assistant's settings for the KSail MCP server.
 
 ## Turn it down
 
-| To                                | Set                                                                  |
-|-----------------------------------|----------------------------------------------------------------------|
-| Leave out HTTP calls              | `OTEL_GO_DISABLED_INSTRUMENTATIONS=nethttp`                          |
-| Leave out gRPC calls              | `OTEL_GO_DISABLED_INSTRUMENTATIONS=grpc`                             |
-| Record one command in ten         | `OTEL_TRACES_SAMPLER=traceidratio` and `OTEL_TRACES_SAMPLER_ARG=0.1` |
-| Turn traces off                   | `OTEL_TRACES_EXPORTER=none`                                          |
-| Turn all OpenTelemetry output off | `OTEL_SDK_DISABLED=true`                                             |
+| To                        | Set                                                                  |
+|---------------------------|----------------------------------------------------------------------|
+| Leave out HTTP calls      | `OTEL_GO_DISABLED_INSTRUMENTATIONS=nethttp`                          |
+| Leave out gRPC calls      | `OTEL_GO_DISABLED_INSTRUMENTATIONS=grpc`                             |
+| Record one command in ten | `OTEL_TRACES_SAMPLER=traceidratio` and `OTEL_TRACES_SAMPLER_ARG=0.1` |
+| Turn traces off           | `OTEL_TRACES_EXPORTER=none`                                          |
+
+These settings are about traces only.
 
 ## What a trace holds
 
 A trace holds the command's name, addresses, resource names, status codes and times. Treat it as you treat your logs.
 
 KSail does not record the command's arguments, your user name, or the text of error messages. It shortens every address to its host and path, so selectors and tokens in the rest are not recorded. It adds no trace headers to its requests.
+
+If `OTEL_RESOURCE_ATTRIBUTES` is set, its values are sent with every trace.
 
 If the server does not answer, KSail waits at most two seconds at the end of the command and then gives up with a one-line warning. The command's result does not change.
 

@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"os"
 	"regexp"
+	"sync"
 
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -26,10 +27,20 @@ func warn(err error) {
 	_, _ = fmt.Fprintln(os.Stderr, "tracing: "+err.Error())
 }
 
-// report prints an error of OpenTelemetry. Such an error can quote the answer of the server or a setting,
-// and with it a key, so only its kind is printed.
-func report(err error) {
-	warn(fmt.Errorf("%w: %s", errProblem, kind(err)))
+// problems prints the errors of OpenTelemetry during one command.
+type problems struct {
+	printed sync.Map
+}
+
+// Handle prints each kind of error once, because a long command sends its traces every few seconds. The
+// error itself can quote the answer of the server or a setting, and with it a key, so it stays out.
+func (p *problems) Handle(err error) {
+	problem := kind(err)
+
+	_, known := p.printed.LoadOrStore(problem, true)
+	if !known {
+		warn(fmt.Errorf("%w: %s", errProblem, problem))
+	}
 }
 
 func kind(err error) string {

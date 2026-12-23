@@ -6,16 +6,25 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/devantler-tech/ksail/v7/pkg/tracing"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.opentelemetry.io/otel"
 )
 
 // printed traces a command and returns what KSail wrote to the error output.
 func printed(t *testing.T) string {
+	t.Helper()
+
+	return printedDuring(t, func(context.Context) {})
+}
+
+func printedDuring(t *testing.T, work func(context.Context)) string {
 	t.Helper()
 
 	path := filepath.Join(t.TempDir(), "stderr")
@@ -27,8 +36,9 @@ func printed(t *testing.T) string {
 
 	t.Cleanup(func() { os.Stderr = original })
 
-	_, traced := tracing.Start(context.Background(), "1.2.3")
+	ctx, traced := tracing.Start(context.Background(), "1.2.3")
 	require.NotNil(t, traced)
+	work(ctx)
 	traced.Finish(command(), nil)
 
 	os.Stderr = original
@@ -85,4 +95,33 @@ func TestJSONIsAccepted(t *testing.T) {
 
 	assert.Empty(t, printed(t))
 	assert.Contains(t, string(<-bodies), `"resourceSpans"`)
+}
+
+// A long command sends its traces every few seconds, and must not repeat the same problem each time.
+func TestAProblemIsPrintedOncePerCommand(t *testing.T) {
+	clearEnvironment(t)
+
+	var attempts atomic.Int32
+
+	refusing := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		attempts.Add(1)
+		w.WriteHeader(http.StatusUnauthorized)
+	}))
+	t.Cleanup(refusing.Close)
+	t.Setenv("OTEL_EXPORTER_OTLP_ENDPOINT", refusing.URL)
+	t.Setenv("OTEL_BSP_SCHEDULE_DELAY", "1")
+
+	for range 2 {
+		attempts.Store(0)
+
+		output := printedDuring(t, func(ctx context.Context) {
+			for want := range int32(3) {
+				_, span := otel.Tracer("test").Start(ctx, "call")
+				span.End()
+				require.Eventually(t, func() bool { return attempts.Load() > want },
+					10*time.Second, time.Millisecond)
+			}
+		})
+		assert.Equal(t, 1, strings.Count(output, "the server answered 401"), output)
+	}
 }

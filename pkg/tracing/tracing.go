@@ -49,6 +49,7 @@ var (
 type Command struct {
 	provider *sdktrace.TracerProvider
 	span     trace.Span
+	problems *problems
 }
 
 // Start begins a trace if the user named a server. The returned context carries it to the command.
@@ -83,7 +84,9 @@ func start(ctx context.Context, version string) *Command {
 
 	// OpenTelemetry quotes an invalid setting in its own log, also when it holds a key.
 	otel.SetLogger(logr.Discard())
-	otel.SetErrorHandler(otel.ErrorHandlerFunc(report))
+
+	problems := new(problems)
+	otel.SetErrorHandler(problems)
 	checkHeaders()
 
 	exporter, err := newExporter(ctx)
@@ -94,7 +97,7 @@ func start(ctx context.Context, version string) *Command {
 	}
 
 	if err != nil {
-		report(err)
+		problems.Handle(err)
 
 		return nil
 	}
@@ -123,7 +126,8 @@ func start(ctx context.Context, version string) *Command {
 	//nolint:spancheck // Finish ends it.
 	_, span := provider.Tracer(serviceName).Start(ctx, serviceName)
 
-	return &Command{provider: provider, span: span} //nolint:spancheck // Finish ends it.
+	//nolint:spancheck // Finish ends it.
+	return &Command{provider: provider, span: span, problems: problems}
 }
 
 // Finish names the trace after the command that ran, ends it and sends what is left.
@@ -151,7 +155,7 @@ func (c *Command) Finish(executed *cobra.Command, failure error) {
 
 	err := c.provider.Shutdown(ctx)
 	if err != nil {
-		report(err)
+		c.problems.Handle(err)
 	}
 }
 
