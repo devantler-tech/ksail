@@ -141,6 +141,8 @@ jobs:
           if-no-files-found: error
           compression-level: 1
           retention-days: 3
+          # A rerun of a failed release builds everything again, under the same names.
+          overwrite: true
 
       - name: ♻️ Reuse verified publication
         if: needs.validate-release-ref.outputs.release-mode == 'verify'
@@ -275,9 +277,9 @@ jobs:
           merge-multiple: true
           path: ${{ runner.temp }}/cli-build
 
-      # Any job in this run can upload an artifact, and these programs go into the signed images.
+      # Any job in this run can upload an artifact. GoReleaser signs these programs and runs one of them
+      # to write the shell completions, so only what `cli-build` recorded for this commit may pass.
       - name: 🔒 Verify the programs
-        id: verify_programs
         if: needs.validate-release-ref.outputs.release-mode == 'build'
         shell: bash
         env:
