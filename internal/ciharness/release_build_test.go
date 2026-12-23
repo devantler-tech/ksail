@@ -57,10 +57,12 @@ func TestReleaseBuildsEveryPlatformOnce(t *testing.T) {
 
 	require.NoError(t, yaml.Unmarshal(readRepoFile(t, ".github/workflows/cd.yaml"), &workflow))
 
-	var got []string
+	entries := workflow.Jobs["cli-build"].Strategy.Matrix.Include
+	got := make([]string, 0, len(entries))
 
-	for _, entry := range workflow.Jobs["cli-build"].Strategy.Matrix.Include {
-		assert.Equal(t, entry["goos"]+"_"+entry["goarch"]+"_"+levels[entry["goarch"]], entry["target"])
+	for _, entry := range entries {
+		goarch := entry["goarch"]
+		assert.Equal(t, entry["goos"]+"_"+goarch+"_"+levels[goarch], entry["target"])
 		got = append(got, entry["target"])
 	}
 
@@ -71,66 +73,113 @@ func TestReleaseBuildsEveryPlatformOnce(t *testing.T) {
 // TestPrebuiltProgramMustMatchTheRelease runs the build wrapper the way the packaging job does.
 func TestPrebuiltProgramMustMatchTheRelease(t *testing.T) {
 	t.Parallel()
-	requireTestExecutable(t, "bash")
-	requireTestExecutable(t, "git")
-	requireTestExecutable(t, "go")
+
+	for _, name := range []string{"bash", "git", "go"} {
+		requireTestExecutable(t, name)
+	}
+
+	repo, prebuilt := newProgramRepo(t), t.TempDir()
+	program := filepath.Join(prebuilt, "ksail-windows-arm64")
+	output, err := runInRepo(t, repo, []string{"GOOS=windows", "GOARCH=arm64"},
+		"go", "build", "-buildvcs=true", "-o", program, ".")
+	require.NoError(t, err, output)
+
+	output, err = takePrebuilt(t, repo, prebuilt, "arm64")
+	require.NoError(t, err, output)
+
+	_, err = takePrebuilt(t, repo, prebuilt, "amd64")
+	require.Error(t, err, "a platform without a program must stop the release")
+
+	require.NoError(t, os.Link(program, filepath.Join(prebuilt, "ksail-windows-amd64")))
+
+	output, err = takePrebuilt(t, repo, prebuilt, "amd64")
+	require.Error(t, err)
+	assert.Contains(t, output, "was not built with GOARCH=amd64")
+
+	commitProgram(t, repo)
+
+	output, err = takePrebuilt(t, repo, prebuilt, "arm64")
+	require.Error(t, err)
+	assert.Contains(t, output, "was not built with vcs.revision=")
+}
+
+// newProgramRepo commits a small program that names the two instrumentation hooks the wrapper
+// looks for.
+func newProgramRepo(t *testing.T) string {
+	t.Helper()
+
+	repo := t.TempDir()
+
+	for name, content := range map[string]string{
+		"go.mod": "module example.com/t\n\ngo 1.27\n",
+		"main.go": "package main\n\nfunc main() {\n\tprintln(\"otelchttp/client.BeforeRoundTrip\", " +
+			"\"otelcgrpc/client.BeforeNewClient\")\n}\n",
+	} {
+		require.NoError(t, os.WriteFile(filepath.Join(repo, name), []byte(content), 0o600))
+	}
+
+	for _, args := range [][]string{{"init", "-q"}, {"add", "main.go", "go.mod"}} {
+		output, err := runInRepo(t, repo, nil, "git", args...)
+		require.NoError(t, err, output)
+	}
+
+	commitProgram(t, repo)
+
+	return repo
+}
+
+// commitProgram adds a commit, so a program built before it belongs to another commit.
+func commitProgram(t *testing.T, repo string) {
+	t.Helper()
+
+	output, err := runInRepo(
+		t,
+		repo,
+		nil,
+		"git",
+		"-c",
+		"user.name=t",
+		"-c",
+		"user.email=t@example.com",
+		"-c",
+		"commit.gpgsign=false",
+		"commit",
+		"-q",
+		"--allow-empty",
+		"-m",
+		"change",
+	)
+	require.NoError(t, err, output)
+}
+
+// takePrebuilt asks the wrapper for the prebuilt Windows program of one architecture.
+func takePrebuilt(t *testing.T, repo, prebuilt, goarch string) (string, error) {
+	t.Helper()
 
 	wrapper, err := filepath.Abs(filepath.Join("..", "..", "scripts", "go-instrumented.sh"))
 	require.NoError(t, err)
 
-	repo, prebuilt := t.TempDir(), t.TempDir()
-	run := func(env []string, name string, args ...string) (string, error) {
-		command := exec.CommandContext(t.Context(), name, args...)
-		command.Dir = repo
-		command.Env = append(os.Environ(), "CGO_ENABLED=0", "GOFLAGS=", "GOWORK=off")
-		command.Env = append(command.Env, env...)
-		output, runErr := command.CombinedOutput()
+	return runInRepo(t, repo,
+		[]string{"GOOS=windows", "GOARCH=" + goarch, "KSAIL_PREBUILT_DIR=" + prebuilt},
+		"bash", wrapper, "build", "-o", filepath.Join(t.TempDir(), "ksail.exe"), ".")
+}
 
-		return string(output), runErr
-	}
-	must := func(env []string, name string, args ...string) {
-		output, runErr := run(env, name, args...)
-		require.NoError(t, runErr, output)
-	}
-	commit := func(message string) {
-		must(nil, "git", "-c", "user.name=t", "-c", "user.email=t@example.com",
-			"-c", "commit.gpgsign=false", "commit", "-q", "--allow-empty", "-m", message)
-	}
+// runInRepo runs one command in the test repository and returns everything it printed.
+func runInRepo(
+	t *testing.T,
+	repo string,
+	env []string,
+	name string,
+	args ...string,
+) (string, error) {
+	t.Helper()
 
-	// The wrapper also looks for the names of the two instrumentation hooks.
-	source := "package main\n\nfunc main() {\n\tprintln(\"otelchttp/client.BeforeRoundTrip\", " +
-		"\"otelcgrpc/client.BeforeNewClient\")\n}\n"
-	require.NoError(t, os.WriteFile(filepath.Join(repo, "main.go"), []byte(source), 0o600))
-	require.NoError(t, os.WriteFile(filepath.Join(repo, "go.mod"), []byte("module example.com/t\n\ngo 1.27\n"), 0o600))
-	must(nil, "git", "init", "-q")
-	must(nil, "git", "add", "main.go", "go.mod")
-	commit("first")
+	//nolint:gosec // G204: the callers above name fixed commands and test folders.
+	command := exec.CommandContext(t.Context(), name, args...)
+	command.Dir = repo
+	command.Env = slices.Concat(os.Environ(), []string{"CGO_ENABLED=0", "GOFLAGS=", "GOWORK=off"}, env)
 
-	target := []string{"GOOS=windows", "GOARCH=arm64"}
-	program := filepath.Join(prebuilt, "ksail-windows-arm64")
-	must(target, "go", "build", "-buildvcs=true", "-o", program, ".")
+	output, err := command.CombinedOutput()
 
-	take := func(goarch string) (string, error) {
-		return run(
-			[]string{"GOOS=windows", "GOARCH=" + goarch, "KSAIL_PREBUILT_DIR=" + prebuilt},
-			"bash", wrapper, "build", "-o", filepath.Join(t.TempDir(), "ksail.exe"), ".",
-		)
-	}
-
-	output, err := take("arm64")
-	require.NoError(t, err, output)
-
-	_, err = take("amd64")
-	require.Error(t, err, "a platform without a program must stop the release")
-
-	require.NoError(t, os.Link(program, filepath.Join(prebuilt, "ksail-windows-amd64")))
-	output, err = take("amd64")
-	require.Error(t, err)
-	assert.Contains(t, output, "was not built with GOARCH=amd64")
-
-	commit("second")
-
-	output, err = take("arm64")
-	require.Error(t, err)
-	assert.Contains(t, output, "was not built with vcs.revision=")
+	return string(output), err
 }
