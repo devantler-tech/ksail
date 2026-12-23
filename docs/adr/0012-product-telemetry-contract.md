@@ -1,6 +1,6 @@
 # 0012: Count what KSail is used for, without recording who uses it
 
-- Status: Proposed; the command line client exists behind the experimental gate and has no server to send to
+- Status: Proposed; the command line client is behind the experimental gate and can send to the server. It does not ask yet
 - Date: 2026-12-22
 - Related: #6523 (epic), #7966 (this decision)
 
