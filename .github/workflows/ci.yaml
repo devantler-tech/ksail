@@ -2410,7 +2410,7 @@ jobs:
           ${{ !inputs.dockerhub_anonymous && (matrix.distribution == 'KWOK'
           && needs.warm-mirror-cache.outputs.kwok-images-artifact-id
           || matrix.distribution != 'KWOK' && needs.warm-mirror-cache.outputs.distribution-images-artifact-id) }}
-        uses: ./.github/actions/load-node-images
+        uses: $/.github/actions/load-node-images
         with:
           artifact-id: >-
             ${{ matrix.distribution == 'KWOK'
