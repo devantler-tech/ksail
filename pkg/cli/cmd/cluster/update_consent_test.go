@@ -58,6 +58,11 @@ func TestUpdateOfAnotherClusterNeedsConsent(t *testing.T) {
 		"another context":               {localTalosFile, "--context admin@prod", "context is admin@prod, not admin@local"},
 		"another context than a custom": {customContext, "--context admin@local", "context is admin@local, not my-lab"},
 		"another name than the context": {contextOnlyFile, "--name prod", "context is admin@prod, not admin@local"},
+		"another case in the context":   {customContext, "--context My-Lab", "context is My-Lab, not my-lab"},
+		"another case in the name":      {localTalosFile, "--name Local", "name is Local, not local"},
+		"a cleared custom context":      {customContext, "--context=", "context is admin@local, not my-lab"},
+		"a cleared context, no name":    {contextOnlyFile, "--context=", "context is not set, not admin@local"},
+		"a cleared default context":     {localTalosFile, "--context=", ""},
 	} {
 		t.Run(name, func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "ksail.yaml")
@@ -83,6 +88,19 @@ func TestUpdateOfAnotherClusterNeedsConsent(t *testing.T) {
 			assert.True(t, proceed, "--yes allows it")
 		})
 	}
+}
+
+//nolint:paralleltest // overrides the process-global TTY checker.
+func TestABlankContextSetsTheContextOfTheFileAside(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "ksail.yaml")
+	require.NoError(t, os.WriteFile(path, []byte(customContext), 0o600))
+	t.Cleanup(confirm.SetTTYCheckerForTests(func() bool { return false }))
+
+	cmd := cluster.NewUpdateCmd()
+	require.NoError(t, cmd.ParseFlags([]string{"--context", " "}))
+
+	_, err := cluster.ExportConfirmOtherCluster(cmd, path, false)
+	require.ErrorContains(t, err, "context is admin@local, not my-lab")
 }
 
 func TestUpdateWithoutAConfigFileNeedsNoConsent(t *testing.T) {

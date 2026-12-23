@@ -3,6 +3,7 @@
 package clidocs_test
 
 import (
+	"cmp"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -21,10 +22,12 @@ import (
 const repositoryRoot = "../.."
 
 var (
-	documentedCommand = regexp.MustCompile("(?m)(?:^[ \t]*|[`$|&;(] *)ksail ([a-z][^\n`]*)")
+	documentedCommand = regexp.MustCompile("(?m)(?:^[ \t]*|[`$|&;(] *)ksail (-{0,2}[a-z][^\n`]*)")
 	// commandEnd starts a comment, another command or a sentence behind the command.
 	// quotedValue holds words that belong to another program, such as --editor "code --wait".
-	quotedValue    = regexp.MustCompile(`"[^"]*"|'[^']*'`)
+	quotedValue = regexp.MustCompile(`"[^"]*"|'[^']*'`)
+	// continuedLine is one command written on two lines.
+	continuedLine  = regexp.MustCompile(`[ \t]*\\\n[ \t]*`)
 	commandEnd     = regexp.MustCompile(`\s+(#|\||&&|>|\\).*|[;)].*|\s{2}.*`)
 	subcommandName = regexp.MustCompile(`^[a-z][a-z-]*$`)
 	stringArray    = regexp.MustCompile(`\[("[^\]]*)\]`)
@@ -51,7 +54,7 @@ func TestDocumentedCommandsExist(t *testing.T) {
 	checked := 0
 
 	for _, file := range files {
-		text := strings.ReplaceAll(read(t, file), "\\\n", " ")
+		text := continuedLine.ReplaceAllString(read(t, file), " ")
 		for _, match := range documentedCommand.FindAllStringSubmatch(text, -1) {
 			checked++
 
@@ -124,34 +127,51 @@ func requireCommand(t *testing.T, file string, args []string) {
 
 	line := "ksail " + strings.Join(args, " ")
 	root := cmd.NewRootCmd("1.0.0", "", "")
+	root.InitDefaultVersionFlag()
 
 	command, rest, err := root.Find(args)
-	if err != nil || command == root {
+	if err != nil || (command == root && !isFlagOnly(args)) {
 		t.Errorf("%s: %q is not a command", file, line)
 
 		return
 	}
 
-	if command.HasSubCommands() && len(rest) > 0 && subcommandName.MatchString(rest[0]) &&
-		(!command.Runnable() || command.ValidateArgs(rest[:1]) != nil) {
-		t.Errorf("%s: %q: there is no %q", file, line, rest[0])
+	operand := requireOptions(t, file+": "+strconv.Quote(line), command, rest)
+	if command.HasSubCommands() && subcommandName.MatchString(operand) &&
+		(!command.Runnable() || command.ValidateArgs([]string{operand}) != nil) {
+		t.Errorf("%s: %q: there is no %q", file, line, operand)
 	}
-
-	requireOptions(t, file+": "+strconv.Quote(line), command, rest)
 }
 
-func requireOptions(t *testing.T, where string, command *cobra.Command, args []string) {
+// isFlagOnly tells whether the root command is called with one option and nothing else, as in ksail --version.
+func isFlagOnly(args []string) bool {
+	return len(args) == 1 && strings.HasPrefix(args[0], "-")
+}
+
+// requireOptions fails the test for an unknown or outdated option. It returns the first word that is
+// neither an option nor the value of one.
+func requireOptions(
+	t *testing.T,
+	where string,
+	command *cobra.Command,
+	args []string,
+) string {
 	t.Helper()
 
+	operand := ""
+
 	if command.DisableFlagParsing {
-		return
+		return operand
 	}
 
 	for len(args) > 0 && args[0] != "--" {
 		name, _, hasValue := strings.Cut(args[0], "=")
+		word := args[0]
 		args = args[1:]
 
 		if !isOption(name) {
+			operand = cmp.Or(operand, operandOf(word))
+
 			continue
 		}
 
@@ -170,6 +190,17 @@ func requireOptions(t *testing.T, where string, command *cobra.Command, args []s
 			args = args[1:]
 		}
 	}
+
+	return operand
+}
+
+// operandOf returns the word, or nothing for -h and --help.
+func operandOf(word string) string {
+	if strings.HasPrefix(word, "-") {
+		return ""
+	}
+
+	return word
 }
 
 func isOption(word string) bool {

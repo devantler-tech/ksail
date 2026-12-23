@@ -12,6 +12,7 @@ import type { API, CloudExplorerV1, ClusterExplorerV1_1 } from "vscode-kubernete
 import {
   backupCluster,
   chooseCluster,
+  chooseContext,
   clusterInfo,
   createCluster,
   deleteCluster,
@@ -26,6 +27,7 @@ import {
   switchCluster,
   updateCluster,
   type ClusterTarget,
+  type ContextTarget,
 } from "../ksail/index.js";
 import type { KSailCloudCluster } from "../kubernetes/index.js";
 import {
@@ -52,11 +54,8 @@ function resolveCloudTarget(
   return undefined;
 }
 
-/**
- * Resolve a Cluster Explorer command target to a KSail cluster name.
- * Returns the cluster name if the target is a KSail-managed context node.
- */
-function resolveClusterExplorerTarget(
+/** The name of the kubeconfig context that was clicked in the Cluster Explorer. */
+function clickedContext(
   clusterExplorerAPI: API<ClusterExplorerV1_1> | undefined,
   target?: unknown
 ): string | undefined {
@@ -67,7 +66,19 @@ function resolveClusterExplorerTarget(
   if (!node || node.nodeType !== "context") {
     return undefined;
   }
-  return parseClusterName(node.name);
+  return node.name;
+}
+
+/**
+ * Resolve a Cluster Explorer command target to a KSail cluster name.
+ * Returns the cluster name if the target is a KSail-managed context node.
+ */
+function resolveClusterExplorerTarget(
+  clusterExplorerAPI: API<ClusterExplorerV1_1> | undefined,
+  target?: unknown
+): string | undefined {
+  const context = clickedContext(clusterExplorerAPI, target);
+  return context ? parseClusterName(context) : undefined;
 }
 
 /**
@@ -119,6 +130,19 @@ export function registerCommands(deps: CommandDeps): void {
     return chooseCluster({
       listed: resolveCloudTarget(cloudExplorerAPI, target),
       contextCluster: resolveClusterExplorerTarget(clusterExplorerAPI, target),
+      list: () => listClusters(),
+      pick: (clusters) => promptClusterSelection(clusters, promptMessage),
+    });
+  }
+
+  /** Choose one kubeconfig context, for a command that reaches a cluster through it. */
+  async function chooseContextFor(
+    target: unknown | undefined,
+    promptMessage: string
+  ): Promise<ContextTarget | undefined> {
+    return chooseContext({
+      clickedContext: clickedContext(clusterExplorerAPI, target),
+      listed: resolveCloudTarget(cloudExplorerAPI, target),
       list: () => listClusters(),
       pick: (clusters) => promptClusterSelection(clusters, promptMessage),
     });
@@ -479,20 +503,20 @@ export function registerCommands(deps: CommandDeps): void {
       "ksail.cluster.backup",
       async (target?: unknown) => {
         try {
-          const clusterName = await resolveClusterNameOrPrompt(target, "Select cluster to backup");
-          if (!clusterName) {return;}
+          const cluster = await chooseContextFor(target, "Select cluster to backup");
+          if (!cluster) {return;}
 
           const saveUri = await vscode.window.showSaveDialog({
-            defaultUri: vscode.Uri.file(`${clusterName}-backup.tar.gz`),
+            defaultUri: vscode.Uri.file(`${cluster.name.replace(/[\\/:]/g, "-")}-backup.tar.gz`),
             filters: { "Backup archives": ["tar.gz"] },
             title: "Save cluster backup",
           });
           if (!saveUri) {return;}
 
           await executeWithProgress("Backing up cluster...", async () => {
-            await backupCluster(saveUri.fsPath, clusterName, outputChannel);
+            await backupCluster(saveUri.fsPath, cluster.context, outputChannel);
             vscode.window.showInformationMessage(
-              `Cluster "${clusterName}" backed up to ${saveUri.fsPath}`
+              `Cluster "${cluster.name}" (context "${cluster.context}") backed up to ${saveUri.fsPath}`
             );
           });
         } catch (error) {
@@ -508,12 +532,12 @@ export function registerCommands(deps: CommandDeps): void {
       "ksail.cluster.restore",
       async (target?: unknown) => {
         try {
-          const clusterName = await resolveClusterNameOrPrompt(target, "Select cluster to restore");
-          if (!clusterName) {return;}
+          const cluster = await chooseContextFor(target, "Select cluster to restore");
+          if (!cluster) {return;}
 
           // Confirm restore
           const confirm = await vscode.window.showWarningMessage(
-            `Are you sure you want to restore cluster "${clusterName}"? This will overwrite current state.`,
+            `Are you sure you want to restore cluster "${cluster.name}" (context "${cluster.context}")? This will overwrite current state.`,
             { modal: true },
             "Restore"
           );
@@ -527,9 +551,9 @@ export function registerCommands(deps: CommandDeps): void {
           if (!openUris || openUris.length === 0) {return;}
 
           await executeWithProgress("Restoring cluster...", async () => {
-            await restoreCluster(openUris[0].fsPath, clusterName, outputChannel);
+            await restoreCluster(openUris[0].fsPath, cluster.context, outputChannel);
             vscode.window.showInformationMessage(
-              `Cluster "${clusterName}" restored successfully`
+              `Cluster "${cluster.name}" restored successfully`
             );
             refreshAllViews();
           });

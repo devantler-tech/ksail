@@ -1,6 +1,7 @@
 package cluster
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"os"
@@ -115,24 +116,53 @@ func (d describedCluster) nameOrContext(name string) (string, string, string) {
 	}
 }
 
-// differencesFromFile tells how the options of an update point at another cluster than the config file
-// describes. An update applies the whole file, so a file for a small local cluster would otherwise
-// change any cluster that --name or --provider points at. Environment variables are part of the
-// configuration, so only options count.
-func differencesFromFile(cmd *cobra.Command, configFile string) ([]string, error) {
+// targetOptions are the options of an update that say which cluster to change.
+type targetOptions struct {
+	name, context, provider, distribution string
+	// clearsContext is set for --context "", which sets the context of the file aside.
+	clearsContext bool
+}
+
+// targetOptionsOf reads the options from the command line only. Environment variables are part of the
+// configuration.
+func targetOptionsOf(cmd *cobra.Command) targetOptions {
 	option := func(name string) string {
-		flag := cmd.Flags().Lookup(name)
-		if flag == nil || !flag.Changed {
+		if !cmd.Flags().Changed(name) {
 			return ""
 		}
 
-		return flag.Value.String()
+		return cmd.Flags().Lookup(name).Value.String()
 	}
 
-	name, contextName := option("name"), option("context")
-	provider, distribution := option("provider"), option("distribution")
+	options := targetOptions{
+		name:         option("name"),
+		context:      option("context"),
+		provider:     option("provider"),
+		distribution: option("distribution"),
+	}
+	options.clearsContext = cmd.Flags().Changed("context") &&
+		strings.TrimSpace(options.context) == ""
 
-	if configFile == "" || name+contextName+provider+distribution == "" {
+	return options
+}
+
+// targetedContext is the context that the options point at, or empty when they leave it alone.
+func (d describedCluster) targetedContext(options targetOptions) string {
+	if !options.clearsContext {
+		return options.context
+	}
+
+	d.Spec.Cluster.Connection.Context = ""
+
+	return cmp.Or(d.context(), "not set")
+}
+
+// differencesFromFile tells how the options of an update point at another cluster than the config file
+// describes. An update applies the whole file, so a file for a small local cluster would otherwise
+// change any cluster that --name or --provider points at.
+func differencesFromFile(cmd *cobra.Command, configFile string) ([]string, error) {
+	options := targetOptionsOf(cmd)
+	if configFile == "" || options == (targetOptions{}) {
 		return nil, nil
 	}
 
@@ -144,19 +174,25 @@ func differencesFromFile(cmd *cobra.Command, configFile string) ([]string, error
 	var differences []string
 
 	compare := func(field, inFile, targeted string) {
-		if inFile != "" && targeted != "" && !strings.EqualFold(inFile, targeted) {
+		if inFile != "" && targeted != "" && inFile != targeted {
 			differences = append(
 				differences, fmt.Sprintf("%s is %s, not %s", field, targeted, inFile),
 			)
 		}
 	}
+	// KSail reads providers and distributions without regard to case. Names and contexts are exact.
+	compareAnyCase := func(field, inFile, targeted string) {
+		if !strings.EqualFold(inFile, targeted) {
+			compare(field, inFile, targeted)
+		}
+	}
 
 	inFile := described.Spec.Cluster
 
-	compare(described.nameOrContext(name))
-	compare("context", described.context(), contextName)
-	compare("provider", string(inFile.Provider), provider)
-	compare("distribution", string(inFile.Distribution), distribution)
+	compare(described.nameOrContext(options.name))
+	compare("context", described.context(), described.targetedContext(options))
+	compareAnyCase("provider", string(inFile.Provider), options.provider)
+	compareAnyCase("distribution", string(inFile.Distribution), options.distribution)
 
 	return differences, nil
 }

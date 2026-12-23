@@ -7,7 +7,7 @@
 import * as vscode from "vscode";
 import { runKsailCommand } from "./binary.js";
 import { parseClusterListJson, type ClusterInfo, type ClusterStatus } from "./clusterList.js";
-import { clusterTargetArgs, type ClusterTarget } from "./clusterTarget.js";
+import { clusterTargetArgs, type ClusterTarget, contextNameArgs } from "./clusterTarget.js";
 
 export type { ClusterInfo, ClusterStatus } from "./clusterList.js";
 
@@ -306,14 +306,14 @@ export async function clusterInfo(
 }
 
 /**
- * Back up a cluster. Without --name, KSail would use the active kubeconfig context.
+ * Back up the cluster behind a kubeconfig context. Without a name, KSail would use the active one.
  */
 export async function backupCluster(
   outputPath: string,
-  name: string,
+  context: string,
   outputChannel?: vscode.OutputChannel
 ): Promise<void> {
-  const args = ["cluster", "backup", outputPath, "--name", name];
+  const args = ["cluster", "backup", outputPath, ...contextNameArgs(context)];
 
   const result = await runKsailCommand(args, undefined, outputChannel);
 
@@ -323,14 +323,14 @@ export async function backupCluster(
 }
 
 /**
- * Restore into a cluster. Without --name, KSail would use the active kubeconfig context.
+ * Restore into the cluster behind a kubeconfig context. Without a name, KSail would use the active one.
  */
 export async function restoreCluster(
   inputPath: string,
-  name: string,
+  context: string,
   outputChannel?: vscode.OutputChannel
 ): Promise<void> {
-  const args = ["cluster", "restore", inputPath, "--name", name];
+  const args = ["cluster", "restore", inputPath, ...contextNameArgs(context)];
 
   const result = await runKsailCommand(args, undefined, outputChannel);
 
