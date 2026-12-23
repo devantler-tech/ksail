@@ -973,6 +973,18 @@ runs:
           echo "⚠️ Only ${SAVED_COUNT}/3 distribution node tars produced; skipping dist-node cache save so the next warm run retries"
         fi
 
+    # An ordinary run falls back to live pulls when these images are missing. A cold run has to
+    # prove that they can be prepared, so there a missing one fails the job.
+    - name: 🔍 Require every node image in a cold run
+      if: >-
+        inputs.cold-run == 'true'
+        && (steps.save-kwok-images.outputs.saved != 'true'
+        || steps.save-distribution-images.outputs.saved != 'true')
+      shell: bash
+      run: |
+        echo "::error::A cold run could not prepare every node image. See the two save steps above."
+        exit 1
+
     - name: 🔍 Verify all mirror volumes exported
       id: verify-exports
       shell: bash

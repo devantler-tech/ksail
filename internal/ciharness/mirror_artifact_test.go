@@ -892,3 +892,20 @@ func TestStandaloneMirrorConsumerRetainsLivePullFallback(t *testing.T) {
 		}
 	}
 }
+
+// Ordinary runs may continue without a node image. The trial may not: it has to prove that
+// each one can be prepared without the stored login.
+func TestColdMirrorRunRequiresEveryNodeImage(t *testing.T) {
+	t.Parallel()
+
+	action := readCompositeAction(t, ".github/actions/warm-mirror-cache/action.yaml")
+	step := findHarnessStep(t, action.Runs.Steps, "🔍 Require every node image in a cold run")
+
+	assert.Equal(
+		t,
+		"inputs.cold-run == 'true' && (steps.save-kwok-images.outputs.saved != 'true' || "+
+			"steps.save-distribution-images.outputs.saved != 'true')",
+		step.If,
+	)
+	assert.Contains(t, step.Run, "exit 1")
+}

@@ -209,8 +209,8 @@ func exerciseHomeIsolationGuard(t *testing.T, script string, test homeGuardCase)
 	}
 
 	assert.NotContains(t, string(output), "PRIVATE_FIXTURE_DETAIL")
-	assert.LessOrEqual(t, strings.Count(string(output), "::error::Failed test package:"), 40)
-	assert.LessOrEqual(t, strings.Count(string(output), "::error::Failed test "), 40)
+	assert.LessOrEqual(t, strings.Count(string(output), "::error::Failed test package:"), 20)
+	assert.LessOrEqual(t, strings.Count(string(output), "::error::Failed test "), 20)
 	assertHomeFailureClasses(t, string(output), test.failureClass)
 
 	if !strings.HasPrefix(test.failureClass, "resource-") {
@@ -258,7 +258,7 @@ func assertHomeFailureClasses(t *testing.T, output, failureClass string) {
 		"resource-memory", "resource-killed", "resource-process":
 		wantCounts[2] = 1
 	case "repeated":
-		wantCounts = []int{36, 3, 1}
+		wantCounts = []int{16, 3, 1}
 
 		assert.Equal(t, 1, strings.Count(output, "::error::Failed test function: "+
 			"github.com/devantler-tech/ksail/v7/internal/ciharness/TestIsolationProbe\n"))

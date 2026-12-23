@@ -23,8 +23,8 @@ Optional KWOK and distribution-node image caches are independent. The standalone
 supplies no artifact ID and retains its cache restore and live-pull fallback.
 
 For a Docker Hub credential retirement trial, dispatch CI with `dockerhub_anonymous` and
-`run_system_tests` enabled. The mirror producer pulls without a Docker Hub login and skips shared
-image caches. The Docker matrix imports that run's verified mirror artifact, skips reusable node
+`run_system_tests` enabled. The mirror producer pulls without a Docker Hub login, skips shared
+image caches and fails when it cannot prepare a node image. The Docker matrix imports that run's verified mirror artifact, skips reusable node
 image caches, and gives nested clusters empty Docker Hub credentials. The aggregate check requires
 the producer and full matrix to succeed.
 
