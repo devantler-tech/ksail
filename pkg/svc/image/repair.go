@@ -450,11 +450,29 @@ func (e *Exporter) exportImagesOneByOne(
 
 	for number, indexes := range indexesByRepository(images) {
 		group.Go(func() error {
+			// Removing an archive outlives a cancellation, so an export that was
+			// cancelled must not start one more for every image that still waits.
+			err := ctx.Err()
+			if err != nil {
+				for _, index := range indexes {
+					attempts[index].err = err
+				}
+
+				return nil
+			}
+
 			archive := tmpPath
 			if number > 0 {
 				archive = tmpPath + "." + strconv.Itoa(number)
 
 				defer e.removeNodeArchive(ctx, nodeName, archive)
+			} else {
+				// The caller removes this one again, also after a cancellation.
+				defer func() {
+					_, _ = e.executor.ExecInContainer(
+						ctx, nodeName, []string{"rm", "-f", archive},
+					)
+				}()
 			}
 
 			for _, index := range indexes {
@@ -469,9 +487,6 @@ func (e *Exporter) exportImagesOneByOne(
 	}
 
 	_ = group.Wait()
-
-	// Clean up test export file
-	_, _ = e.executor.ExecInContainer(ctx, nodeName, []string{"rm", "-f", tmpPath})
 
 	return splitExportAttempts(images, attempts)
 }

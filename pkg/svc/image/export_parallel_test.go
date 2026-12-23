@@ -30,6 +30,7 @@ type slowNode struct {
 	broken   string
 	archives []string
 	removed  []string
+	onExport func()
 }
 
 func (n *slowNode) client(t *testing.T) *docker.MockAPIClient {
@@ -76,6 +77,10 @@ func (n *slowNode) run(command string) {
 
 	time.Sleep(slowNodeExport)
 
+	if n.onExport != nil {
+		n.onExport()
+	}
+
 	n.mutex.Lock()
 	defer n.mutex.Unlock()
 
@@ -83,6 +88,7 @@ func (n *slowNode) run(command string) {
 }
 
 func exportOneByOne(
+	ctx context.Context,
 	t *testing.T,
 	node *slowNode,
 	images []string,
@@ -92,7 +98,7 @@ func exportOneByOne(
 	started := time.Now()
 	successful, failed, failures := image.ExportImagesOneByOneForTest(
 		image.NewExporter(node.client(t)),
-		t.Context(), kindExporterNodeName, slowNodeArchive, "linux/amd64", images,
+		ctx, kindExporterNodeName, slowNodeArchive, "linux/amd64", images,
 	)
 
 	require.Len(t, failures, len(failed))
@@ -109,13 +115,13 @@ func TestExportOneByOneHandlesDifferentImagesTogether(t *testing.T) {
 		images := []string{
 			"docker.io/library/a:v1", "docker.io/library/b:v1", "docker.io/library/c:v1",
 			"docker.io/library/d:v1", "docker.io/library/e:v1", "docker.io/library/f:v1",
-			"docker.io/library/g:v1", "docker.io/library/h:v1",
+			"docker.io/library/g:v1", "docker.io/library/h:v1", "docker.io/library/i:v1",
 		}
 		node := &slowNode{broken: images[2]}
 
-		successful, failed, elapsed := exportOneByOne(t, node, images)
+		successful, failed, elapsed := exportOneByOne(t.Context(), t, node, images)
 
-		assert.Equal(t, 2*slowNodeExport, elapsed)
+		assert.Equal(t, 3*slowNodeExport, elapsed, "nine images need three rounds of four")
 		assert.Equal(t, slices.Concat(images[:2], images[3:]), successful)
 		assert.Equal(t, images[2:3], failed)
 
@@ -138,14 +144,40 @@ func TestExportOneByOneKeepsNamesOfOneRepositoryInOrder(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		images := []string{
 			"docker.io/library/a:v1@sha256:abc",
-			"docker.io/library/a:v1",
+			"a:v1",
 			"docker.io/library/a@sha256:abc",
 		}
 
-		successful, failed, elapsed := exportOneByOne(t, &slowNode{}, images)
+		successful, failed, elapsed := exportOneByOne(t.Context(), t, &slowNode{}, images)
 
 		assert.Equal(t, 3*slowNodeExport, elapsed)
 		assert.Equal(t, images, successful)
 		assert.Empty(t, failed)
+	})
+}
+
+// Every removal of an archive has its own time limit, so one for each waiting
+// image would keep a cancelled export busy for minutes when Docker is stuck.
+func TestExportOneByOneStartsNothingAfterACancellation(t *testing.T) {
+	t.Parallel()
+
+	synctest.Test(t, func(t *testing.T) {
+		images := []string{
+			"docker.io/library/a:v1", "docker.io/library/b:v1", "docker.io/library/c:v1",
+			"docker.io/library/d:v1", "docker.io/library/e:v1", "docker.io/library/f:v1",
+		}
+
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+
+		node := &slowNode{onExport: cancel}
+
+		successful, failed, elapsed := exportOneByOne(ctx, t, node, images)
+
+		assert.Equal(t, slowNodeExport, elapsed)
+		assert.Empty(t, successful)
+		assert.Equal(t, images, failed)
+		assert.NotContains(t, node.removed, slowNodeArchive+".4", "a waiting image must not start")
+		assert.NotContains(t, node.removed, slowNodeArchive+".5", "a waiting image must not start")
 	})
 }
