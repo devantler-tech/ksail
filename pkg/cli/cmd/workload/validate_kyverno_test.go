@@ -447,6 +447,48 @@ func TestValidateKyvernoConflictingNamespaceLabelsAreNotEvaluable(t *testing.T) 
 	)
 }
 
+// Two kustomizations rendering the same Namespace with equal labels can still differ in
+// an annotation that a mutation turns into a label. Whichever is applied last decides
+// the label in the cluster, so it is unknown here.
+func TestValidateKyvernoNamespacesMutatedDifferentlyAreNotEvaluable(t *testing.T) {
+	t.Parallel()
+
+	root := writeLayeredTree(t, "", "dev", "dev")
+
+	require.NoError(t, os.WriteFile(filepath.Join(root, "app", "policy.yaml"), []byte(
+		teamNamespacePolicy+`
+---
+apiVersion: kyverno.io/v1
+kind: ClusterPolicy
+metadata:
+  name: tier-from-annotation
+spec:
+  rules:
+  - name: tier
+    match:
+      any:
+      - resources:
+          kinds: [Namespace]
+          annotations: {promoted: "true"}
+    mutate:
+      patchStrategicMerge:
+        metadata:
+          labels:
+            tier: prod
+`), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(root, "namespaces-b", "namespace.yaml"), []byte(
+		"apiVersion: v1\nkind: Namespace\nmetadata:\n  name: apps\n"+
+			"  annotations:\n    promoted: \"true\"\n  labels:\n    tier: dev\n"), 0o600))
+
+	output, err := runValidate(t, root, "--kyverno-policies")
+	require.NoError(t, err, "disputed Namespace labels must not produce an enforced failure")
+	assert.Contains(
+		t,
+		output,
+		`policy "require-team-label-in-prod" rule "check-team" not evaluable offline`,
+	)
+}
+
 // A kustomization's own Namespace wins over one rendered elsewhere, even when the
 // others disagree among themselves.
 func TestValidateKyvernoOwnNamespaceWins(t *testing.T) {

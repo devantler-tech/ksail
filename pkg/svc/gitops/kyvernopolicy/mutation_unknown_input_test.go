@@ -8,6 +8,7 @@ import (
 	kyvernov1 "github.com/kyverno/kyverno/api/kyverno/v1"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 )
 
 const requesterMutation = `
@@ -88,6 +89,11 @@ func requesterCases() map[string]requesterCase {
 		"defaulted request kind":      {value: "{{ request.kind.kind || 'x' }}"},
 		"defaulted request resource":  {value: "{{ request.\\\"resource\\\".resource || 'x' }}"},
 		"whole request before and":    {value: "{{ request&&'x' }}"},
+		"literal request field":       {value: "request.name", applied: "request.name"},
+		"literal user info": {
+			value:   "request.userInfo.uid",
+			applied: "request.userInfo.uid",
+		},
 		"known request namespace": {
 			value:   "{{ request.namespace || 'x' }}",
 			applied: "default",
@@ -364,6 +370,57 @@ spec:
 	require.Len(t, admitted, 1)
 	assert.Equal(t, map[string]string{"requester": "bob"}, labelsOf(t, admitted[0]))
 	assert.Equal(t, []string{"imported/requester"}, named)
+}
+
+// Two sources can render one Namespace with the same labels but other differences, and
+// a mutation can turn those into different labels. Neither result is then known.
+func TestNamespaceVariantsThatAreAdmittedDifferentlyHaveUnknownLabels(t *testing.T) {
+	t.Parallel()
+
+	engine := kyvernopolicy.NewEngine([]kyvernov1.PolicyInterface{policy(t, `
+apiVersion: kyverno.io/v1
+kind: ClusterPolicy
+metadata:
+  name: tier-from-annotation
+spec:
+  rules:
+  - name: tier
+    match:
+      any:
+      - resources:
+          kinds: [Namespace]
+          annotations: {tier: prod}
+    mutate:
+      patchStrategicMerge:
+        metadata:
+          labels:
+            tier: prod
+`)}, nil)
+
+	annotated := func(name, tier string) map[string]any {
+		doc := namespace(name, nil)
+		require.NoError(t, unstructured.SetNestedField(
+			doc, tier, "metadata", "annotations", "tier",
+		))
+
+		return doc
+	}
+
+	admitted, err := engine.AdmitNamespaces(
+		t.Context(),
+		nil,
+		[]map[string]any{
+			annotated("disputed", "prod"), annotated("disputed", "dev"),
+			annotated("agreed", "dev"), annotated("agreed", "test"),
+		},
+		nil,
+		nil,
+	)
+	require.NoError(t, err)
+	require.Len(t, admitted, 1)
+
+	name, _ := kyvernopolicy.NamespaceDocumentName(admitted[0])
+	assert.Equal(t, "agreed", name)
 }
 
 func TestKnownNamespaceLabelsDecideWhetherAMutationMatches(t *testing.T) {

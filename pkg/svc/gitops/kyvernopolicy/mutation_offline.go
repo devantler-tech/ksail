@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"regexp"
 	"slices"
 	"strings"
@@ -120,8 +121,9 @@ func asList(value any) []any {
 // sources, whose requester is not identity, so theirs counts as unknown.
 //
 // It returns the resulting Namespaces. One with a mutation that could not be
-// evaluated is left out: its labels are unknown, not those in Git. warn receives
-// those mutations so the caller can name them; it may be nil.
+// evaluated is left out: its labels are unknown, not those in Git. So is one that is
+// given more than once and ends up with different labels. warn receives the mutations
+// that could not be evaluated so the caller can name them; it may be nil.
 func (e *Engine) AdmitNamespaces(
 	ctx context.Context,
 	own, imported []map[string]any,
@@ -130,8 +132,11 @@ func (e *Engine) AdmitNamespaces(
 ) ([]map[string]any, error) {
 	var admitted []map[string]any
 
+	unknown := map[string]bool{}
+
 	for index, doc := range slices.Concat(own, imported) {
-		if _, ok := NamespaceDocumentName(doc); !ok {
+		name, ok := NamespaceDocumentName(doc)
+		if !ok {
 			continue
 		}
 
@@ -155,14 +160,55 @@ func (e *Engine) AdmitNamespaces(
 			}
 		}
 
-		if !state.uncertain {
-			admitted = append(admitted, resource.Object)
-		}
+		unknown[name] = unknown[name] || state.uncertain
+
+		admitted = append(admitted, resource.Object)
 	}
 
+	admitted = knownNamespaces(admitted, unknown)
 	e.namespaces = namespaceLister(admitted)
 
 	return admitted, nil
+}
+
+// knownNamespaces returns one document for each Namespace in admitted whose labels are
+// known: it is not in unknown, and all of its documents have the same labels.
+func knownNamespaces(admitted []map[string]any, unknown map[string]bool) []map[string]any {
+	first := map[string]map[string]any{}
+
+	var order []string
+
+	for _, doc := range admitted {
+		name, _ := NamespaceDocumentName(doc)
+
+		earlier, found := first[name]
+		if !found {
+			first[name] = doc
+			order = append(order, name)
+
+			continue
+		}
+
+		if !maps.Equal(namespaceDocumentLabels(earlier), namespaceDocumentLabels(doc)) {
+			unknown[name] = true
+		}
+	}
+
+	var known []map[string]any
+
+	for _, name := range order {
+		if !unknown[name] {
+			known = append(known, first[name])
+		}
+	}
+
+	return known
+}
+
+func namespaceDocumentLabels(doc map[string]any) map[string]string {
+	object := unstructured.Unstructured{Object: doc}
+
+	return object.GetLabels()
 }
 
 // withoutUnknownInput removes the mutate rules that depend on something this
@@ -321,6 +367,68 @@ func ruleText(value any) (string, error) {
 		Replace(string(encoded)), nil
 }
 
+// ruleExpressions returns the text of rule without the fixed text of its patches, which
+// is written to the object as it stands and reads nothing, whatever it says.
+func ruleExpressions(rule kyvernov1.Rule) (string, error) {
+	encoded, err := json.Marshal(rule)
+	if err != nil {
+		return "", fmt.Errorf("encode rule: %w", err)
+	}
+
+	var decoded any
+
+	err = json.Unmarshal(encoded, &decoded)
+	if err != nil {
+		return "", fmt.Errorf("decode rule: %w", err)
+	}
+
+	return ruleText(withoutFixedPatchText(decoded))
+}
+
+// withoutFixedPatchText returns value, a part of a rule, with each patch in it replaced
+// by its texts that hold a variable.
+func withoutFixedPatchText(value any) any {
+	switch typed := value.(type) {
+	case map[string]any:
+		for key, child := range typed {
+			if key == "patchStrategicMerge" || key == "patchesJson6902" {
+				typed[key] = variableTexts(child)
+			} else {
+				typed[key] = withoutFixedPatchText(child)
+			}
+		}
+	case []any:
+		for index, child := range typed {
+			typed[index] = withoutFixedPatchText(child)
+		}
+	}
+
+	return value
+}
+
+// variableTexts returns the field names and values in patch that hold a variable.
+func variableTexts(patch any) []string {
+	var texts []string
+
+	switch typed := patch.(type) {
+	case map[string]any:
+		for key, child := range typed {
+			texts = append(texts, variableTexts(key)...)
+			texts = append(texts, variableTexts(child)...)
+		}
+	case []any:
+		for _, child := range typed {
+			texts = append(texts, variableTexts(child)...)
+		}
+	case string:
+		if strings.Contains(typed, "{{") {
+			texts = append(texts, typed)
+		}
+	}
+
+	return texts
+}
+
 // unknownInput explains which input of rule is not available offline, or returns an
 // empty string when all of it is.
 func (e *Engine) unknownInput(rule kyvernov1.Rule, identityKnown bool) string {
@@ -380,7 +488,7 @@ func unknownRequester(rule kyvernov1.Rule, identityKnown bool) string {
 			"so its mutation is not applied"
 	}
 
-	encoded, err := ruleText(rule)
+	encoded, err := ruleExpressions(rule)
 	expressions := expressionText(encoded)
 
 	if err != nil || neverKnownRequest.MatchString(expressions) ||

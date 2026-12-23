@@ -305,10 +305,12 @@ func decodeDocuments(data []byte) []map[string]any {
 // it. When two outputs render the same Namespace with different labels, or any
 // output renders it with labels that cannot be read, that Namespace is left out:
 // its labels are unknown, and a rule selecting on them is reported as not
-// evaluable rather than guessed.
+// evaluable rather than guessed. Outputs that agree on the labels but differ
+// otherwise are all returned, because a mutation can turn that difference into
+// different labels; AdmitNamespaces compares the results.
 func sharedNamespaces(outputs [][]byte) []map[string]any {
 	type seen struct {
-		doc        map[string]any
+		docs       []map[string]any
 		labels     map[string]string
 		conflicted bool
 	}
@@ -330,7 +332,11 @@ func sharedNamespaces(outputs [][]byte) []map[string]any {
 
 			existing, found := byName[name]
 			if !found {
-				byName[name] = &seen{doc: doc, labels: labels, conflicted: malformed}
+				byName[name] = &seen{
+					docs:       []map[string]any{doc},
+					labels:     labels,
+					conflicted: malformed,
+				}
 				order = append(order, name)
 
 				continue
@@ -339,6 +345,8 @@ func sharedNamespaces(outputs [][]byte) []map[string]any {
 			if malformed || !maps.Equal(existing.labels, labels) {
 				existing.conflicted = true
 			}
+
+			existing.docs = append(existing.docs, doc)
 		}
 	}
 
@@ -346,7 +354,7 @@ func sharedNamespaces(outputs [][]byte) []map[string]any {
 
 	for _, name := range order {
 		if entry := byName[name]; !entry.conflicted {
-			shared = append(shared, entry.doc)
+			shared = append(shared, entry.docs...)
 		}
 	}
 
