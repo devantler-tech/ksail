@@ -115,7 +115,7 @@ func readReleaseNamespaces(
 		return nil, fmt.Errorf("failed to list helm releases: %w", err)
 	}
 
-	slices.SortFunc(result, func(a, b ReleaseInfo) int {
+	slices.SortStableFunc(result, func(a, b ReleaseInfo) int {
 		return cmp.Or(cmp.Compare(a.Name, b.Name), cmp.Compare(a.Namespace, b.Namespace))
 	})
 
@@ -184,7 +184,14 @@ func latestStoredReleases(objects []metav1.PartialObjectMetadata) ([]storedRelea
 		}
 	}
 
-	return slices.Collect(maps.Values(latest)), nil
+	// Two storage namespaces can hold the same release at the same revision. Keep
+	// the API server's order, so such a pair never swaps between two runs.
+	return slices.SortedFunc(maps.Values(latest), func(a, b storedRelease) int {
+		return cmp.Or(
+			cmp.Compare(a.storageNamespace, b.storageNamespace),
+			cmp.Compare(a.storageKey, b.storageKey),
+		)
+	}), nil
 }
 
 // listReleasesWithHelm lists releases through Helm itself, for storage drivers

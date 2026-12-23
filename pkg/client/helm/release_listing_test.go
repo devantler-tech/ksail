@@ -175,3 +175,24 @@ func TestListReleases_ReportsListFailure(t *testing.T) {
 
 	require.ErrorContains(t, err, "failed to list helm releases")
 }
+
+// TestListReleases_KeepsOneOrderForEqualRevisions covers a release stored in two
+// namespaces at the same revision, for example after Flux takes it over. Callers
+// keep the last entry, so the order must not change between two runs.
+//
+//nolint:paralleltest // helper sets HELM_DRIVER.
+func TestListReleases_KeepsOneOrderForEqualRevisions(t *testing.T) {
+	first := storedRelease("cert-manager", "cert-manager", "1", "deployed")
+	second := storedRelease("flux-system", "cert-manager", "1", "failed")
+	second.Annotations = map[string]string{targetNamespaceAnnotation: "cert-manager"}
+
+	for range 20 {
+		releases, err := listReleasesFrom(t, "", "/api/v1/secrets", first, second)
+
+		require.NoError(t, err)
+		assert.Equal(t, []helm.ReleaseInfo{
+			{Name: "cert-manager", Namespace: "cert-manager", Revision: 1, Status: "deployed"},
+			{Name: "cert-manager", Namespace: "cert-manager", Revision: 1, Status: "failed"},
+		}, releases)
+	}
+}
