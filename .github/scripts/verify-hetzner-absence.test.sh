@@ -76,6 +76,7 @@ if [[ "$kind" == "${TEST_FAMILY:-}" ]]; then
   residual) items='[{"id":928374,"name":"private-resource-name"}]'; total=1 ;;
   failure) echo 'private-provider-error' >&2; code=000; exit 6 ;;
   refused-key) echo 'private-provider-error' >&2; code=401; exit 22 ;;
+  interrupted) printf '{"%s":[' "$key" >"$output"; exit 18 ;;
   object) items='{}' ;;
   multiple) printf '{}\n{}\n' >"$output"; exit ;;
   empty) : >"$output"; exit ;;
@@ -137,6 +138,7 @@ run_case redirect-with-valid-body server redirect-with-json 2 UNVERIFIED 10 http
 # A refused key, no answer and a malformed answer need different repairs.
 run_case refused-key server refused-key 2 UNVERIFIED 10 http-401
 run_case no-answer server failure 2 UNVERIFIED 10 no-response
+run_case interrupted-answer server interrupted 2 UNVERIFIED 10 incomplete-response
 run_case malformed-answer server object 2 UNVERIFIED 10 invalid-response
 # Omitting any family would turn its residual case into a false empty verdict.
 for family in server primary-ip floating-ip volume load-balancer network firewall placement-group ssh-key image; do

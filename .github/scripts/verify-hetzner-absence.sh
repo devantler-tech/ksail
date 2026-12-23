@@ -78,6 +78,8 @@ failure_reason() {
 	http_status="$(<"${inventory_dir}/status")"
 	case "${http_status}" in
 	000) echo no-response ;;
+	# A status is only recorded for a failed read, so 200 means the body was cut off.
+	200) echo incomplete-response ;;
 	[1-9][0-9][0-9]) echo "http-${http_status}" ;;
 	*) echo invalid-response ;;
 	esac
