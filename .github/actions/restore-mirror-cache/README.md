@@ -16,7 +16,7 @@ pushes or dispatches save the large mirror-volume cache; PRs and other refs
 still restore reusable entries, then publish their validated run artifact.
 A cold PR warms its mirrors once for the whole matrix without retaining a
 second multi-gigabyte copy in the repository cache budget. The warm job currently
-runs for PRs and opt-in dispatches, so dispatching the full CI suite on the default
+runs for PRs, merge queue entries and opt-in dispatches, so dispatching the full CI suite on the default
 branch also refreshes the reusable warming cache.
 
 The node images travel as two more artifacts of the same run: one for KWOK and one for the other
