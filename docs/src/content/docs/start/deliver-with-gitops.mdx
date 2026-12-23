@@ -72,7 +72,9 @@ no separate `flux bootstrap` step required.
 
 ## 3. Push and reconcile
 
-Add or edit manifests under `k8s/`, then:
+Add `nginx.yaml` and list it in `kustomization.yaml`, both under `k8s/`, exactly as in the
+[Quickstart](/start/quickstart/#3-deploy-your-first-workload). Flux needs a `namespace` in every manifest that
+belongs in one, and it deploys only the files that `kustomization.yaml` lists. Then:
 
 ```bash
 ksail workload push        # compile k8s/ and push the OCI artifact
@@ -82,7 +84,7 @@ ksail workload reconcile   # tell Flux to pull and apply it
 Watch it converge:
 
 ```bash
-ksail workload get pods -A
+ksail workload get pods
 ```
 
 Every change from now on is the same two commands — or just a `git push` once you wire `push`/`reconcile`

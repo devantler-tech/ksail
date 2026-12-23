@@ -124,10 +124,9 @@ type Discoverer struct {
 	// RunStateUnknown (never a discovery failure). Primarily for tests.
 	DockerStatus func(ctx context.Context, distribution v1alpha1.Distribution, name string) RunState
 
-	// ProbeRunState gates the per-cluster Docker run-state probe in listDocker. Callers that render
-	// run-state (the web UI) set it true; callers that only enumerate names (the `cluster list` CLI,
-	// which does not display run-state) leave it false to avoid N wasted Docker round-trips per
-	// invocation. A configured DockerStatus seam also enables probing so tests need not set this.
+	// ProbeRunState gates the per-cluster Docker run-state probe in listDocker. Callers that show the
+	// run-state (the web UI and `cluster list`) set it; callers that only need names leave it false, which
+	// saves a Docker round-trip per cluster. A configured DockerStatus seam also enables probing.
 	ProbeRunState bool
 
 	// ReportDockerFailures makes listDocker return the per-distribution failures it otherwise swallows
@@ -317,9 +316,7 @@ func (d *Discoverer) listDocker(ctx context.Context) ([]Cluster, error) {
 
 			seen[name] = struct{}{}
 
-			// Only probe run-state when a caller actually renders it (web UI). The
-			// `cluster list` CLI does not display run-state, so it skips the per-cluster
-			// Docker round-trip and leaves RunStateUnknown.
+			// Only probe the run-state when a caller shows it.
 			runState := RunStateUnknown
 			if d.ProbeRunState || d.DockerStatus != nil {
 				runState = d.dockerRunState(ctx, distribution, name)

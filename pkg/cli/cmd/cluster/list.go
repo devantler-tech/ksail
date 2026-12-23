@@ -206,7 +206,7 @@ func HandleListRunE(
 // optional test seams (Docker factory + run-state probe) from deps. With no seams it queries real
 // providers and probes the real Docker daemon for run-state.
 func newDiscoverer(deps ListDeps) *clusterdiscovery.Discoverer {
-	discoverer := &clusterdiscovery.Discoverer{}
+	discoverer := &clusterdiscovery.Discoverer{ProbeRunState: true}
 	if deps.DistributionFactoryCreator != nil {
 		discoverer.DockerFactory = func(
 			distribution v1alpha1.Distribution,
