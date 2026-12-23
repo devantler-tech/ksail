@@ -8,6 +8,7 @@
  */
 
 import type { ClusterInfo } from "./clusterList.js";
+import { parseClusterName, writtenContext } from "./contexts.js";
 
 /** One cluster on one provider. */
 export interface ClusterTarget {
@@ -71,4 +72,66 @@ export async function chooseCluster(choice: ClusterChoice): Promise<ClusterTarge
     );
   }
   return choice.pick(matches);
+}
+
+/** A cluster and the kubeconfig context that reaches it. */
+export interface ContextTarget {
+  name: string;
+  context: string;
+}
+
+/** How a user pointed at a cluster to back up or restore. */
+export interface ContextChoice {
+  /** The kubeconfig context that the user clicked. */
+  clickedContext?: string;
+  /** The entry of KSail's own cluster list that the user clicked. */
+  listed?: ClusterInfo;
+  list: () => Promise<ClusterInfo[]>;
+  /** Ask the user for one of these clusters, shown with their providers. */
+  pick: (clusters: ClusterInfo[]) => Promise<ClusterInfo | undefined>;
+}
+
+/**
+ * Choose exactly one kubeconfig context to back up or restore.
+ *
+ * These commands reach a cluster through its context, not its provider. When the
+ * context of a chosen cluster is unknown, or another cluster has the same one,
+ * this throws instead of guessing.
+ *
+ * Returns undefined when the user cancels.
+ */
+export async function chooseContext(choice: ContextChoice): Promise<ContextTarget | undefined> {
+  if (choice.clickedContext) {
+    const context = choice.clickedContext;
+    return { name: parseClusterName(context) ?? context, context };
+  }
+
+  const clusters = await choice.list();
+  const chosen = choice.listed ?? (await choice.pick(clusters));
+  if (!chosen) {
+    return undefined;
+  }
+
+  const context = writtenContext(chosen);
+  if (!context) {
+    throw new Error(
+      `KSail does not know the kubeconfig context of cluster "${chosen.name}". Start from its context in the Kubernetes view instead`
+    );
+  }
+
+  const same = clusters.filter((cluster) => writtenContext(cluster) === context);
+  if (same.some((cluster) => cluster.provider !== chosen.provider)) {
+    throw new Error(
+      `Several providers have a cluster "${chosen.name}" with the context "${context}", so KSail cannot tell which one it reaches`
+    );
+  }
+  return { name: chosen.name, context };
+}
+
+/**
+ * Build the arguments that name exactly this context. KSail reads the mark, which
+ * its own cluster list uses, as "this context and no other".
+ */
+export function contextNameArgs(context: string): string[] {
+  return ["--name", `${context} (unmanaged)`];
 }

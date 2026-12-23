@@ -58,6 +58,11 @@ func TestUpdateOfAnotherClusterNeedsConsent(t *testing.T) {
 		"another context":               {localTalosFile, "--context admin@prod", "context is admin@prod, not admin@local"},
 		"another context than a custom": {customContext, "--context admin@local", "context is admin@local, not my-lab"},
 		"another name than the context": {contextOnlyFile, "--name prod", "context is admin@prod, not admin@local"},
+		"another case in the context":   {customContext, "--context My-Lab", "context is My-Lab, not my-lab"},
+		"another case in the name":      {localTalosFile, "--name Local", "name is Local, not local"},
+		"a cleared custom context":      {customContext, "--context=", "context is admin@local, not my-lab"},
+		"a cleared context, no name":    {contextOnlyFile, "--context=", "context is not set, not admin@local"},
+		"a cleared default context":     {localTalosFile, "--context=", ""},
 	} {
 		t.Run(name, func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "ksail.yaml")
