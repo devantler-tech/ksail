@@ -63,16 +63,21 @@ func (p *KubernetesProvisioner) bootstrapNested(
 		return nil, err
 	}
 
-	var connection *nestedConnection
+	var (
+		connection *nestedConnection
+		connected  bool
+	)
 
 	err = restartStuckRuntimeOnce(
-		func() error {
+		func(watchRuntime bool) error {
 			connection, err = p.connectNested(ctx, target)
 			if err != nil {
 				return err
 			}
 
-			return p.bootstrapConnection(ctx, target, connection, node)
+			connected = true
+
+			return p.bootstrapConnection(ctx, target, connection, node, watchRuntime)
 		},
 		func(cause error) error {
 			_, _ = fmt.Fprintf(p.progressWriter(), "► %v; restarting node %s\n",
@@ -81,27 +86,38 @@ func (p *KubernetesProvisioner) bootstrapNested(
 			return restartNestedNode(ctx, target.dockerClient, node.ID)
 		},
 	)
-	if err != nil {
-		return nil, err
+
+	// Saved once, after the last attempt: a restart changes the endpoint, and saving adds a
+	// context each time. A failed bootstrap saves it too, because the nodes keep running and
+	// can only be inspected with these credentials.
+	if connected && p.inner.options.TalosconfigPath != "" {
+		saveErr := p.inner.saveTalosconfig(p.inner.talosConfigs.Bundle())
+		if saveErr != nil {
+			saveErr = fmt.Errorf("save talosconfig: %w", saveErr)
+
+			if err == nil {
+				_ = connection.access.Close()
+			}
+
+			err = errors.Join(err, saveErr)
+		}
 	}
 
-	// Saved only now: a restart changes the endpoint, and saving adds a context each time.
-	if p.inner.options.TalosconfigPath != "" {
-		err = p.inner.saveTalosconfig(p.inner.talosConfigs.Bundle())
-		if err != nil {
-			_ = connection.access.Close()
-
-			return nil, fmt.Errorf("save talosconfig: %w", err)
-		}
+	if err != nil {
+		return nil, err
 	}
 
 	return connection, nil
 }
 
 // restartStuckRuntimeOnce runs bootstrap, and runs it once more after a restart when the
-// node's container runtime was stuck. Any other failure is returned as it is.
-func restartStuckRuntimeOnce(bootstrap func() error, restart func(cause error) error) error {
-	err := bootstrap()
+// node's container runtime was stuck. Any other failure is returned as it is. The second run
+// does not watch the runtime: with no restart left, a slow node gets the full bootstrap time.
+func restartStuckRuntimeOnce(
+	bootstrap func(watchRuntime bool) error,
+	restart func(cause error) error,
+) error {
+	err := bootstrap(true)
 	if !errors.Is(err, errNestedRuntimeStuck) {
 		return err
 	}
@@ -111,7 +127,7 @@ func restartStuckRuntimeOnce(bootstrap func() error, restart func(cause error) e
 		return err
 	}
 
-	return bootstrap()
+	return bootstrap(false)
 }
 
 // bootstrapConnection bootstraps the nested cluster through connection, which it closes when
@@ -121,8 +137,15 @@ func (p *KubernetesProvisioner) bootstrapConnection(
 	target nestedCluster,
 	connection *nestedConnection,
 	node provision.NodeInfo,
+	watchRuntime bool,
 ) error {
-	err := p.bootstrapNestedNode(ctx, connection.access, node)
+	var err error
+	if watchRuntime {
+		err = p.bootstrapNestedNode(ctx, connection.access, node)
+	} else {
+		err = p.inner.bootstrapAndWaitForReady(ctx, connection.access)
+	}
+
 	if err == nil {
 		return nil
 	}

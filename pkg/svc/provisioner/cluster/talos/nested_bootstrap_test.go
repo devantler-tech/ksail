@@ -127,9 +127,11 @@ func TestRestartStuckRuntimeOnce(t *testing.T) {
 		want       error
 		restarts   int
 	}{
-		"succeeds at once":            {results: []error{nil}},
-		"recovers after a restart":    {results: []error{stuck, nil}, restarts: 1},
-		"restarts only once":          {results: []error{stuck, stuck}, want: stuck, restarts: 1},
+		"succeeds at once":         {results: []error{nil}},
+		"recovers after a restart": {results: []error{stuck, nil}, restarts: 1},
+		"restarts only once": {
+			results: []error{stuck, errBootstrap}, want: errBootstrap, restarts: 1,
+		},
 		"leaves other failures alone": {results: []error{errBootstrap}, want: errBootstrap},
 		"reports a failed restart": {
 			results: []error{stuck}, restartErr: errNodeGone, want: errNodeGone, restarts: 1,
@@ -141,8 +143,10 @@ func TestRestartStuckRuntimeOnce(t *testing.T) {
 			bootstraps, restarts := 0, 0
 
 			err := talosprovisioner.RestartStuckRuntimeOnceForTest(
-				func() error {
+				func(watchRuntime bool) error {
 					bootstraps++
+
+					assert.Equal(t, bootstraps == 1, watchRuntime, "only the first try is watched")
 
 					return testCase.results[bootstraps-1]
 				},

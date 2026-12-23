@@ -1523,7 +1523,9 @@ func BootstrapUnlessRuntimeStuckForTest(
 }
 
 // RestartStuckRuntimeOnceForTest exposes restartStuckRuntimeOnce for unit testing.
-func RestartStuckRuntimeOnceForTest(bootstrap func() error, restart func(error) error) error {
+func RestartStuckRuntimeOnceForTest(
+	bootstrap func(watchRuntime bool) error, restart func(error) error,
+) error {
 	return restartStuckRuntimeOnce(bootstrap, restart)
 }
 
