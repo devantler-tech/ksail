@@ -595,7 +595,7 @@ func matchesWithoutUnknownSelectors(
 type unknownMatch struct {
 	// namespace: the labels of the resource's Namespace.
 	namespace bool
-	// undeclared: the name of the resource's Namespace.
+	// undeclared: which Namespace the resource is in, so its name and its labels.
 	undeclared bool
 	// metadata: labels and annotations that an earlier mutation may change.
 	metadata bool
@@ -651,7 +651,7 @@ func (unknown unknownMatch) decidable(
 	info kyvernov1.UserInfo, resource kyvernov1.ResourceDescription,
 ) bool {
 	return !unknown.requester(info) &&
-		(!unknown.namespace || resource.NamespaceSelector == nil) &&
+		(resource.NamespaceSelector == nil || (!unknown.namespace && !unknown.undeclared)) &&
 		(!unknown.undeclared || len(resource.Namespaces) == 0 ||
 			slices.Contains(resource.Namespaces, "*")) &&
 		(!unknown.metadata || (resource.Selector == nil && len(resource.Annotations) == 0))
@@ -663,7 +663,7 @@ func (unknown unknownMatch) broaden(
 ) {
 	named := !resource.IsEmpty() || !info.IsEmpty()
 
-	if unknown.namespace {
+	if unknown.namespace || unknown.undeclared {
 		resource.NamespaceSelector = nil
 	}
 

@@ -170,6 +170,14 @@ func conditionCases() map[string]conditionCase {
 			labels:     map[string]string{"team": "platform"},
 		},
 		"false": {expression: "object.kind == 'Secret'"},
+		// The API server sees no old object, so it never calls the webhook.
+		"old object": {expression: "oldObject != null"},
+		// The API server calls the webhook, but Kyverno sees an empty old object.
+		"no old object": {expression: "oldObject == null"},
+		"any old object": {
+			expression: "oldObject == null || !has(oldObject.metadata)",
+			labels:     map[string]string{"team": "platform"},
+		},
 		"error": {
 			expression: "object.metadata.labels['missing'] == 'x'",
 			message:    "matchConditions cannot be evaluated offline",

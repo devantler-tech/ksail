@@ -358,23 +358,34 @@ spec:
 
 	var named []string
 
+	warn := func(doc map[string]any, violation kyvernopolicy.Violation) {
+		name, _ := kyvernopolicy.NamespaceDocumentName(doc)
+		named = append(named, name+"/"+violation.Rule)
+	}
+
+	// The source that renders the imported Namespace has admitted it already.
 	admitted, err := engine.AdmitNamespaces(
 		t.Context(),
 		[]map[string]any{namespace("own", nil), configMap("own", nil)},
-		[]map[string]any{namespace("imported", nil)},
+		[]map[string]any{namespace("imported", map[string]any{"env": "prod"})},
 		identity,
-		func(doc map[string]any, violation kyvernopolicy.Violation) {
-			name, _ := kyvernopolicy.NamespaceDocumentName(doc)
-			named = append(named, name+"/"+violation.Rule)
-		},
+		warn,
 	)
 	require.NoError(t, err)
-	require.Len(t, admitted, 1)
+	require.Len(t, admitted, 2)
 	assert.Equal(t, map[string]string{"requester": "bob"}, labelsOf(t, admitted[0]))
-	assert.Equal(t, []string{"imported/requester"}, named)
+	assert.Equal(t, map[string]string{"env": "prod"}, labelsOf(t, admitted[1]))
+	assert.Empty(t, named)
+
+	admitted, err = engine.AdmitNamespaces(
+		t.Context(), []map[string]any{namespace("own", nil)}, nil, nil, warn,
+	)
+	require.NoError(t, err)
+	assert.Empty(t, admitted)
+	assert.Equal(t, []string{"own/requester"}, named)
 }
 
-// Two sources can render one Namespace with the same labels but other differences, and
+// A source can render one Namespace twice with the same labels but other differences, and
 // a mutation can turn those into different labels. Neither result is then known.
 func TestNamespaceVariantsThatAreAdmittedDifferentlyHaveUnknownLabels(t *testing.T) {
 	t.Parallel()
@@ -410,11 +421,11 @@ spec:
 
 	admitted, err := engine.AdmitNamespaces(
 		t.Context(),
-		nil,
 		[]map[string]any{
 			annotated("disputed", "prod"), annotated("disputed", "dev"),
 			annotated("agreed", "dev"), annotated("agreed", "test"),
 		},
+		nil,
 		nil,
 		nil,
 	)
@@ -499,6 +510,7 @@ func TestMutationReadingAnUndeclaredNamespaceIsNamed(t *testing.T) {
 		"piped object":       {value: "{{ request.object | metadata.namespace || 'x' }}"},
 		"metadata in a hash": {value: "{{ {m: request.object.metadata}.m.namespace || 'x' }}"},
 		"object projection":  {value: "{{ request.object.[metadata.namespace][0] || 'x' }}"},
+		"escaped namespace":  {value: "{{ request.\\\"na\\\\u006despace\\\" || 'x' }}"},
 		"other metadata":     {value: "{{ request.object.metadata.name || 'x' }}", applied: "settings"},
 		"fixed value":        {value: "a", applied: "a"},
 	} {
@@ -561,10 +573,16 @@ type undeclaredCase struct {
 
 func undeclaredCases() map[string]undeclaredCase {
 	return map[string]undeclaredCase{
-		"no namespace read":           {applied: true},
-		"matched namespace":           {match: "namespaces: [prod]"},
-		"excluded namespace":          {exclude: "namespaces: [prod]"},
-		"any namespace":               {match: "namespaces: ['*']", applied: true},
+		"no namespace read":  {applied: true},
+		"matched namespace":  {match: "namespaces: [prod]"},
+		"excluded namespace": {exclude: "namespaces: [prod]"},
+		"any namespace":      {match: "namespaces: ['*']", applied: true},
+		"matched namespace label": {
+			match: "kinds: [ConfigMap], namespaceSelector: {matchLabels: {env: prod}}",
+		},
+		"excluded namespace label": {
+			exclude: "kinds: [ConfigMap], namespaceSelector: {matchLabels: {env: prod}}",
+		},
 		"policy of a namespace":       {kind: "Policy", namespace: ", namespace: prod"},
 		"namespace anchor":            {patch: "(namespace): '?*'"},
 		"request namespace condition": {condition: "request.namespace == ''"},
@@ -577,6 +595,11 @@ func undeclaredCases() map[string]undeclaredCase {
 		},
 		"excluded namespace, cluster scope": {
 			exclude:       "namespaces: [prod]",
+			clusterScoped: true,
+			applied:       true,
+		},
+		"excluded namespace label, cluster scope": {
+			exclude:       "namespaceSelector: {matchLabels: {env: prod}}",
 			clusterScoped: true,
 			applied:       true,
 		},

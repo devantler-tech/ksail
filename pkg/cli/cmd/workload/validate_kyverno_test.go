@@ -489,6 +489,51 @@ spec:
 	)
 }
 
+// Two kustomizations each bring a policy that labels Namespaces, with different values.
+// Every kustomization must see the label that the one rendering the Namespace ends up
+// with, whatever the order of its own policies.
+func TestValidateKyvernoSharesTheAdmittedNamespace(t *testing.T) {
+	t.Parallel()
+
+	setTier := func(tier string) string {
+		return `apiVersion: kyverno.io/v1
+kind: ClusterPolicy
+metadata:
+  name: tier-` + tier + `
+spec:
+  rules:
+  - name: tier
+    match:
+      any:
+      - resources:
+          kinds: [Namespace]
+    mutate:
+      patchStrategicMerge:
+        metadata:
+          labels:
+            tier: ` + tier + "\n"
+	}
+
+	results := map[string]bool{}
+
+	for _, tiers := range [][]string{{"dev", "prod"}, {"prod", "dev"}} {
+		root := writeLayeredTree(t, "", "staging")
+		require.NoError(t, os.WriteFile(filepath.Join(root, "app", "policy.yaml"),
+			[]byte(teamNamespacePolicy+"\n---\n"+setTier(tiers[0])), 0o600))
+		require.NoError(t, os.WriteFile(filepath.Join(root, "namespaces-a", "namespace.yaml"),
+			[]byte("apiVersion: v1\nkind: Namespace\nmetadata:\n  name: apps\n"+
+				"  labels:\n    tier: staging\n---\n"+setTier(tiers[1])), 0o600))
+
+		output, err := runValidate(t, root, "--kyverno-policies")
+		assert.NotContains(t, output, "not evaluable offline")
+
+		// The Namespace's own source applies its policy first, so the shared one decides.
+		results[tiers[0]] = err != nil
+	}
+
+	assert.Equal(t, map[string]bool{"dev": false, "prod": true}, results)
+}
+
 // A kustomization's own Namespace wins over one rendered elsewhere, even when the
 // others disagree among themselves.
 func TestValidateKyvernoOwnNamespaceWins(t *testing.T) {

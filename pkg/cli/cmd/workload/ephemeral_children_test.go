@@ -23,10 +23,11 @@ import (
 type childAdmission struct {
 	admissionRecorder
 
-	children []*unstructured.Unstructured
-	err      error
-	observed int
-	roots    []*unstructured.Unstructured
+	children   []*unstructured.Unstructured
+	namespaces []*unstructured.Unstructured
+	err        error
+	observed   int
+	roots      []*unstructured.Unstructured
 }
 
 func (c *childAdmission) ObserveChildren(
@@ -38,6 +39,12 @@ func (c *childAdmission) ObserveChildren(
 	c.roots = roots
 
 	return c.children, c.err
+}
+
+func (c *childAdmission) ObserveNamespaces(
+	context.Context,
+) ([]*unstructured.Unstructured, error) {
+	return c.namespaces, c.err
 }
 
 //nolint:paralleltest // replaces the isolated lifecycle/client factories
@@ -259,6 +266,16 @@ func childAPI(t *testing.T, outcome string) http.HandlerFunc {
 			"/apis/kyverno.io/v1/clusterpolicies/safe-children",
 			"/apis/example.test/v1/namespaces/default/generators/parent":
 			body = submittedChildRoot(t, request)
+		case "/api/v1/namespaces":
+			body = &unstructured.UnstructuredList{
+				Object: map[string]any{"apiVersion": "v1", "kind": "NamespaceList"},
+				Items: []unstructured.Unstructured{{Object: map[string]any{
+					"apiVersion": "v1", "kind": "Namespace",
+					"metadata": map[string]any{
+						"name": "default", "labels": map[string]any{"environment": "test"},
+					},
+				}}},
+			}
 		case "/apis/example.test/v1/generators":
 			body = &unstructured.UnstructuredList{
 				Object: map[string]any{"apiVersion": "example.test/v1", "kind": "GeneratorList"},

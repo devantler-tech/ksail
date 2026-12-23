@@ -27,6 +27,7 @@ import (
 	"github.com/fsnotify/fsnotify"
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/cli-runtime/pkg/genericiooptions"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
@@ -81,6 +82,7 @@ func (r *ExportValidationRenderer) Validate(
 func ExportEvaluateObservedKyverno(
 	ctx context.Context,
 	plan *ephemeral.Plan,
+	namespaces []*unstructured.Unstructured,
 	observed []byte,
 ) (string, error) {
 	var warnings bytes.Buffer
@@ -90,7 +92,7 @@ func ExportEvaluateObservedKyverno(
 	cmd.SetErr(&warnings)
 
 	sink := &celViolationSink{}
-	err := evaluateObservedKyverno(ctx, plan, observed, nil, sink)
+	err := evaluateObservedKyverno(ctx, plan, namespaces, observed, nil, sink)
 	sink.report(cmd)
 
 	return warnings.String(), err

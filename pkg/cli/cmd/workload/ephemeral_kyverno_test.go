@@ -56,34 +56,16 @@ metadata:
   namespace: default
 `)
 
-	_, err := workload.ExportEvaluateObservedKyverno(t.Context(), plan, observed)
+	_, err := workload.ExportEvaluateObservedKyverno(t.Context(), plan, nil, observed)
 	require.ErrorIs(t, err, workload.ErrKyvernoPolicyViolation)
 	require.ErrorContains(
 		t, err, `rule "check-team" failed for ConfigMap/default/observed-child`,
 	)
 }
 
-const namespaceAnnotationMutation = `apiVersion: kyverno.io/v1
-kind: ClusterPolicy
-metadata:
-  name: annotate-namespaces
-spec:
-  rules:
-    - name: add-owner
-      match:
-        any:
-          - resources:
-              kinds: [Namespace]
-      mutate:
-        patchStrategicMerge:
-          metadata:
-            annotations:
-              owner: platform
-`
-
-// The disposable cluster creates Namespaces before the policies are active, so only
-// labels that no mutation touches are known.
-func TestObservedKyvernoSelectsOnDeclaredNamespaceLabels(t *testing.T) {
+// The disposable cluster creates Namespaces before the policies are active, so the labels
+// are the ones it has, whatever the source declares or a mutation would add.
+func TestObservedKyvernoSelectsOnObservedNamespaceLabels(t *testing.T) {
 	t.Parallel()
 
 	observed := []byte(`apiVersion: v1
@@ -105,49 +87,50 @@ metadata:
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
-			_, err := evaluateObserved(t, observed, required, inProd)
-			require.ErrorContains(t, err, name)
-
-			_, err = evaluateObserved(t, observed, required, namespaceLabelMutation, inProd)
-			require.ErrorContains(t, err, name)
-
-			_, err = evaluateObserved(
-				t, observed, required, namespaceAnnotationMutation, inProd,
+			_, err := evaluateObserved(
+				t, observed, inProd, required, namespaceLabelFromConfigMap, namespace,
 			)
 			require.ErrorContains(t, err, name)
 
 			warnings, err := evaluateObserved(
-				t, observed, required, namespaceLabelMutation, namespace,
+				t, observed, namespace, required, namespaceLabelMutation, inProd,
 			)
+			require.NoError(t, err)
+			assert.Empty(t, warnings)
+
+			warnings, err = evaluateObserved(t, observed, "", required, inProd)
 			require.NoError(t, err)
 			assert.Contains(t, warnings, name)
 			assert.Contains(t, warnings, "namespaceSelector cannot be evaluated offline")
-
-			warnings, err = evaluateObserved(
-				t, observed, required, namespaceLabelFromConfigMap, namespace,
-			)
-			require.NoError(t, err)
-			assert.Contains(t, warnings, "namespaceSelector cannot be evaluated offline")
-			assert.Contains(
-				t, warnings,
-				`policy "label-namespaces-from-configmap" rule "add-env" not evaluable offline`,
-			)
 		})
 	}
 }
 
-func evaluateObserved(t *testing.T, observed []byte, contents ...string) (string, error) {
+// evaluateObserved checks the observed children in a cluster whose only Namespace is
+// namespace, or that has none when it is empty, against the source in contents.
+func evaluateObserved(
+	t *testing.T, observed []byte, namespace string, contents ...string,
+) (string, error) {
 	t.Helper()
 
-	plan := &ephemeral.Plan{}
-
-	for _, content := range contents {
+	decode := func(content string) *unstructured.Unstructured {
 		var doc map[string]any
 
 		require.NoError(t, yaml.Unmarshal([]byte(content), &doc))
-		plan.Resources = append(plan.Resources, &unstructured.Unstructured{Object: doc})
+
+		return &unstructured.Unstructured{Object: doc}
+	}
+
+	plan := &ephemeral.Plan{}
+	for _, content := range contents {
+		plan.Resources = append(plan.Resources, decode(content))
+	}
+
+	var namespaces []*unstructured.Unstructured
+	if namespace != "" {
+		namespaces = append(namespaces, decode(namespace))
 	}
 
 	//nolint:wrapcheck // The test asserts on the production error itself.
-	return workload.ExportEvaluateObservedKyverno(t.Context(), plan, observed)
+	return workload.ExportEvaluateObservedKyverno(t.Context(), plan, namespaces, observed)
 }

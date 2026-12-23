@@ -8,6 +8,7 @@ import (
 	"maps"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 
 	kyvernov1 "github.com/kyverno/kyverno/api/kyverno/v1"
@@ -56,6 +57,9 @@ var (
 	// namespaceAnchor finds an anchor of a strategic merge patch on a Namespace.
 	namespaceAnchor = regexp.MustCompile(`"[-+<=^X]?\(namespace\)":`)
 	pathSeparator   = regexp.MustCompile(`(\s|\\[nrt])*\.(\s|\\[nrt])*`)
+	// escapedCharacter finds a character that a quoted identifier writes as \uXXXX. The
+	// text is JSON, which doubles the backslash.
+	escapedCharacter = regexp.MustCompile(`\\\\u([0-9a-fA-F]{4})`)
 )
 
 // UnsupportedMutatingPolicy reports a policies.kyverno.io document that changes
@@ -127,12 +131,13 @@ func asList(value any) []any {
 // AdmitNamespaces applies the policies' mutations to the Namespaces that a source
 // renders and matches namespaceSelectors against the result, as a cluster matches
 // the stored Namespace and not the one in Git. imported Namespaces come from other
-// sources, whose requester is not identity, so theirs counts as unknown.
+// sources and are used as they are: only the source that renders a Namespace has the
+// policies and the requester that decide its labels, so it admits them.
 //
 // It returns the resulting Namespaces. One with a mutation that could not be
 // evaluated is left out: its labels are unknown, not those in Git. So is one that is
-// given more than once and ends up with different labels. warn receives the mutations
-// that could not be evaluated so the caller can name them; it may be nil.
+// rendered more than once and ends up with different labels. warn receives the
+// mutations that could not be evaluated so the caller can name them; it may be nil.
 func (e *Engine) AdmitNamespaces(
 	ctx context.Context,
 	own, imported []map[string]any,
@@ -143,7 +148,7 @@ func (e *Engine) AdmitNamespaces(
 
 	unknown := map[string]bool{}
 
-	for index, doc := range slices.Concat(own, imported) {
+	for _, doc := range own {
 		name, ok := NamespaceDocumentName(doc)
 		if !ok {
 			continue
@@ -151,7 +156,7 @@ func (e *Engine) AdmitNamespaces(
 
 		state := &mutationState{}
 
-		if identity != nil && index < len(own) {
+		if identity != nil {
 			requestInfo := identity.requestInfo()
 			state.admissionInfo = &requestInfo
 		}
@@ -174,7 +179,7 @@ func (e *Engine) AdmitNamespaces(
 		admitted = append(admitted, resource.Object)
 	}
 
-	admitted = knownNamespaces(admitted, unknown)
+	admitted = slices.Concat(knownNamespaces(admitted, unknown), imported)
 	e.namespaces = namespaceLister(admitted)
 
 	return admitted, nil
@@ -528,9 +533,18 @@ func readsUnknownRequest(expressions string, identityKnown, namespaceKnown bool)
 }
 
 // expressionText returns text, which may be JSON, with the field paths of its
-// expressions in one form: request . "userInfo" becomes request.userInfo.
+// expressions in one form: request . "user\u0049nfo" becomes request.userInfo.
 func expressionText(text string) string {
-	return pathSeparator.ReplaceAllString(strings.ReplaceAll(text, `\"`, ""), ".")
+	decoded := escapedCharacter.ReplaceAllStringFunc(text, func(escaped string) string {
+		code, err := strconv.ParseUint(escaped[len(escaped)-4:], 16, 16)
+		if err != nil {
+			return escaped
+		}
+
+		return string(rune(code))
+	})
+
+	return pathSeparator.ReplaceAllString(strings.ReplaceAll(decoded, `\"`, ""), ".")
 }
 
 // unloadableContext explains which context entry of rule cannot be loaded
@@ -651,9 +665,11 @@ func errorText(err error) string {
 	return err.Error()
 }
 
-// matchConditions evaluates the policy's webhook match conditions the way
-// Kyverno does. Kyverno discards an evaluation error and treats the policy as not
-// matching, so its text is kept in the result for the caller to report.
+// matchConditions evaluates the policy's webhook match conditions. The cluster does so
+// twice: the API server before it calls the policy's webhook, and Kyverno before it
+// applies the policy. A create request has no old object, which the API server passes on
+// as null and Kyverno as an object without fields, so the conditions must hold for both.
+// An evaluation error is kept in the result for the caller to report.
 func (e *Engine) matchConditions(
 	ctx context.Context,
 	resource unstructured.Unstructured,
@@ -686,19 +702,6 @@ func (e *Engine) matchConditions(
 	previous := policyContext.OldResource()
 	previous.SetGroupVersionKind(gvk)
 
-	user := admissionpolicy.NewUser(policyContext.AdmissionInfo().AdmissionUserInfo)
-	attributes := admission.NewAttributesRecord(
-		created.DeepCopyObject(), previous.DeepCopyObject(), gvk,
-		created.GetNamespace(), created.GetName(),
-		schema.GroupVersionResource(policyContext.RequestResource()), subresource,
-		admission.Operation(policyContext.Operation()), nil, false, &user,
-	)
-
-	versioned, err := versionedAttributes(attributes)
-	if err != nil {
-		return conditionResult{}, err
-	}
-
 	compiler, err := admissionpolicy.NewCompiler(conditions, nil)
 	if err != nil {
 		return conditionResult{}, fmt.Errorf(
@@ -707,10 +710,27 @@ func (e *Engine) matchConditions(
 	}
 
 	filter := compiler.CompileMatchConditions(cel.OptionalVariableDeclarations{})
-	result := matchconditions.NewMatcher(filter, nil, policy.GetKind(), "", policy.GetName()).
-		Match(ctx, versioned, nil, nil)
+	matcher := matchconditions.NewMatcher(filter, nil, policy.GetKind(), "", policy.GetName())
+	user := admissionpolicy.NewUser(policyContext.AdmissionInfo().AdmissionUserInfo)
 
-	return conditionResult{matches: result.Matches, unknown: errorText(result.Error)}, nil
+	for _, oldObject := range []runtime.Object{nil, previous.DeepCopyObject()} {
+		versioned, err := versionedAttributes(admission.NewAttributesRecord(
+			created.DeepCopyObject(), oldObject, gvk,
+			created.GetNamespace(), created.GetName(),
+			schema.GroupVersionResource(policyContext.RequestResource()), subresource,
+			admission.Operation(policyContext.Operation()), nil, false, &user,
+		))
+		if err != nil {
+			return conditionResult{}, err
+		}
+
+		result := matcher.Match(ctx, versioned, nil, nil)
+		if unknown := errorText(result.Error); unknown != "" || !result.Matches {
+			return conditionResult{unknown: unknown}, nil
+		}
+	}
+
+	return conditionResult{matches: true}, nil
 }
 
 func versionedAttributes(attributes admission.Attributes) (*admission.VersionedAttributes, error) {
