@@ -145,8 +145,11 @@ each one by policy name, with the rule name when there is one:
   replace tags with digests, which is their default.
 
 A validation rule still fails when only a mutation from this list would have made the resource pass.
-A rule that selects on Namespace labels which such a mutation may change is not evaluated, and
-`validate` warns about it by name instead. The reverse can also happen: a mutation that was not applied may change a resource that passed, or a
+When such a mutation may change the labels of the Namespace it runs for, a rule that selects on them is
+not evaluated, and `validate` warns about it by name instead. A background mutation that another resource
+starts is named too, but rules then use the labels in the rendered Namespace.
+
+The reverse can also happen: a mutation that was not applied may change a resource that passed, or a
 Namespace label that a rule selects on. A pass with such a warning is therefore not proof that the
 cluster admits the resource, so check the rules that read what the named mutation writes.
 
