@@ -671,6 +671,20 @@ func proveNoRemovalRecord(parent, clusterName string) error {
 	return nil
 }
 
+// warnUnfinishedRemoval shows an unfinished removal on every update. Once its server is gone
+// the node counts match again, so an update could otherwise report "No changes detected".
+func (p *Provisioner) warnUnfinishedRemoval(clusterName string) {
+	kubePath, _, err := p.resolveKubeconfig(clusterName)
+	if err != nil {
+		return
+	}
+
+	err = proveNoRemovalRecord(filepath.Dir(kubePath), clusterName)
+	if errors.Is(err, ErrControlPlaneScaleDownUnsafe) {
+		_, _ = fmt.Fprintf(p.logWriter, "  ⚠ %v\n", err)
+	}
+}
+
 // completeRemovalRecord marks a verified removal by renaming its attempt record. The
 // completed record is kept as private recovery evidence.
 func completeRemovalRecord(parent, clusterName string, serverID int64) error {
@@ -941,12 +955,17 @@ func (removal *controlPlaneRemoval) confirmProviderAbsent(ctx context.Context) e
 }
 
 func (removal *controlPlaneRemoval) deleteNative(ctx context.Context) error {
+	// The limit covers the DELETE too: an API that never answers must not hold the lock forever.
+	ctx, cancel := context.WithTimeout(ctx, time.Minute)
+	defer cancel()
+
 	uid := removal.state.target.NodeUID
 
 	err := removal.clientset.CoreV1().Nodes().Delete(ctx, removal.state.target.ServerName,
 		metav1.DeleteOptions{Preconditions: &metav1.Preconditions{UID: &uid}})
 	if err != nil && !apierrors.IsNotFound(err) {
-		return fmt.Errorf("delete removed native target: %w", err)
+		return fmt.Errorf("%w: delete removed native target: %w",
+			ErrControlPlaneScaleDownUnsafe, err)
 	}
 
 	// A finalizer can keep an accepted deletion visible for a while, so wait for it to finish.

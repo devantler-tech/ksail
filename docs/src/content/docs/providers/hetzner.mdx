@@ -302,6 +302,8 @@ quorum, the Hetzner server, the Kubernetes Node UID and the API endpoint. Resolv
 partial removal first. After confirming a consistent cluster state and recording that
 evidence privately, move the active JSON record and its snapshot to private recovery
 storage before retrying. Leave the record active while any outcome remains uncertain.
+While a record is active, every `ksail cluster update` from that directory shows a warning,
+also when there is nothing to change.
 Keep the cluster lock file in place.
 
 Automated control-plane removal runs from Linux, macOS or WSL2, which can make the

@@ -1072,6 +1072,8 @@ func (p *Provisioner) diffConfig(
 		return nil, validationErr
 	}
 
+	p.warnUnfinishedRemoval(p.resolveClusterName(name))
+
 	// Talos clusters support in-place changes for most config paths.
 	result, ok := clusterupdate.NewDiffResult(oldSpec, newSpec)
 	if !ok {
