@@ -69,6 +69,13 @@ jobs:
     timeout-minutes: 45
     permissions:
       contents: read
+    # Each platform fills in its own output, so `goreleaser` can tell its program from any other.
+    outputs:
+      darwin-arm64: ${{ steps.digest.outputs.darwin-arm64 }}
+      linux-amd64: ${{ steps.digest.outputs.linux-amd64 }}
+      linux-arm64: ${{ steps.digest.outputs.linux-arm64 }}
+      windows-amd64: ${{ steps.digest.outputs.windows-amd64 }}
+      windows-arm64: ${{ steps.digest.outputs.windows-arm64 }}
     strategy:
       matrix:
         include:
@@ -113,6 +120,16 @@ jobs:
           args: build --clean --single-target --output ${{ runner.temp }}/ksail-${{ matrix.goos }}-${{ matrix.goarch }}
         env:
           TARGET: ${{ matrix.target }}
+
+      - name: 🔏 Record the program's digest
+        id: digest
+        if: needs.validate-release-ref.outputs.release-mode == 'build'
+        env:
+          PLATFORM: ${{ matrix.goos }}-${{ matrix.goarch }}
+        run: |
+          set -euo pipefail
+          digest="$(sha256sum "$RUNNER_TEMP/ksail-$PLATFORM" | cut -d ' ' -f 1)"
+          printf '%s=%s\n' "$PLATFORM" "$digest" >>"$GITHUB_OUTPUT"
 
       - name: 📤 Upload the program
         if: needs.validate-release-ref.outputs.release-mode == 'build'
@@ -257,6 +274,23 @@ jobs:
           pattern: cli-build-*
           merge-multiple: true
           path: ${{ runner.temp }}/cli-build
+
+      # Any job in this run can upload an artifact, and these programs go into the signed images.
+      - name: 🔒 Verify the programs
+        id: verify_programs
+        if: needs.validate-release-ref.outputs.release-mode == 'build'
+        shell: bash
+        env:
+          DIGESTS: ${{ toJSON(needs.cli-build.outputs) }}
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/cli-build"
+          sums="$(jq -r 'to_entries[] | "\(.value)  ksail-\(.key)"' <<<"$DIGESTS")"
+          sha256sum --strict --check <<<"$sums"
+          if ! diff <(cut -c 67- <<<"$sums" | sort) <(find . -mindepth 1 -printf '%P\n' | sort); then
+            echo '::error::The downloaded programs are not exactly the ones that were built.'
+            exit 1
+          fi
 
       - name: 🏗️ Run GoReleaser
         if: needs.validate-release-ref.outputs.release-mode == 'build'

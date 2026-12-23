@@ -4,7 +4,9 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -47,6 +49,7 @@ func TestReleaseBuildsEveryPlatformOnce(t *testing.T) {
 
 	var workflow struct {
 		Jobs map[string]struct {
+			Outputs  map[string]string `yaml:"outputs"`
 			Strategy struct {
 				Matrix struct {
 					Include []map[string]string `yaml:"include"`
@@ -64,10 +67,71 @@ func TestReleaseBuildsEveryPlatformOnce(t *testing.T) {
 		goarch := entry["goarch"]
 		assert.Equal(t, entry["goos"]+"_"+goarch+"_"+levels[goarch], entry["target"])
 		got = append(got, entry["target"])
+
+		platform := entry["goos"] + "-" + goarch
+		assert.Equal(
+			t,
+			"${{ steps.digest.outputs."+platform+" }}",
+			workflow.Jobs["cli-build"].Outputs[platform],
+		)
 	}
 
 	assert.ElementsMatch(t, want, got)
 	assert.Contains(t, readReleaseJobs(t)["goreleaser"].Needs, "cli-build")
+}
+
+// TestReleaseRefusesASwappedProgram runs the digest check of the packaging job.
+func TestReleaseRefusesASwappedProgram(t *testing.T) {
+	t.Parallel()
+
+	if runtime.GOOS != "linux" {
+		t.Skip("the release runs on Linux and uses its GNU tools")
+	}
+
+	step := findHarnessStep(t, readReleaseJobs(t)["goreleaser"].Steps, "🔒 Verify the programs")
+	require.False(t, step.ContinueOnError)
+
+	const built = "5feceb66ffc86f38d952786c6d696c79c2dbc239dd4e91b46729d73a27fb57e9" // sha256 of "0"
+
+	for _, test := range []struct {
+		name, digests string
+		files         map[string]string
+		valid         bool
+	}{
+		{"built", `{"linux-amd64":"` + built + `"}`, map[string]string{"ksail-linux-amd64": "0"}, true},
+		{"swapped", `{"linux-amd64":"` + built + `"}`, map[string]string{"ksail-linux-amd64": "1"}, false},
+		{"missing program", `{"linux-amd64":"` + built + `"}`, nil, false},
+		{"missing digest", `{}`, map[string]string{"ksail-linux-amd64": "0"}, false},
+		{
+			"extra program", `{"linux-amd64":"` + built + `"}`,
+			map[string]string{"ksail-linux-amd64": "0", "ksail-linux-arm64": "0"},
+			false,
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+
+			temp := t.TempDir()
+			require.NoError(t, os.Mkdir(filepath.Join(temp, "cli-build"), 0o700))
+
+			for name, content := range test.files {
+				require.NoError(
+					t,
+					os.WriteFile(filepath.Join(temp, "cli-build", name), []byte(content), 0o600),
+				)
+			}
+
+			command := exec.CommandContext(t.Context(), "bash", "-e", "-o", "pipefail")
+			command.Stdin = strings.NewReader(step.Run)
+			command.Env = slices.Concat(
+				os.Environ(),
+				[]string{"RUNNER_TEMP=" + temp, "DIGESTS=" + test.digests},
+			)
+
+			output, err := command.CombinedOutput()
+			assert.Equal(t, test.valid, err == nil, string(output))
+		})
+	}
 }
 
 // TestPrebuiltProgramMustMatchTheRelease runs the build wrapper the way the packaging job does.
