@@ -40,9 +40,6 @@ var (
 
 // describedCluster is the part of ksail.yaml that tells which cluster the file describes.
 type describedCluster struct {
-	// declaredName is the name that the file itself gives, without environment variables.
-	declaredName string
-
 	Metadata struct {
 		Name string
 	}
@@ -57,52 +54,54 @@ type describedCluster struct {
 	}
 }
 
-func readDescribedCluster(configFile string) (describedCluster, error) {
-	var described describedCluster
-
-	// An option that repeats what the environment already says points at the same cluster, so read the file as
-	// KSail does. Of these settings, it expands variables only in the context.
+// readDescribedCluster returns the cluster that the file describes by itself, and the one that KSail reads
+// from the file and the environment together.
+func readDescribedCluster(configFile string) (describedCluster, describedCluster, error) {
 	config, err := ksailconfigmanager.InitializeViper(configFile)
 	if err != nil {
-		return described, fmt.Errorf("find config file: %w", err)
+		return describedCluster{}, describedCluster{}, fmt.Errorf("find config file: %w", err)
 	}
 
-	err = config.ReadInConfig()
-	if err != nil {
-		return described, fmt.Errorf("read config file: %w", err)
-	}
-
-	cluster := &described.Spec.Cluster
-
-	// Read again without the environment: a name that is set there does not change what the file was written for.
 	fileOnly := viper.New()
 	fileOnly.SetConfigFile(config.ConfigFileUsed())
 	fileOnly.SetConfigType("yaml")
 
-	err = fileOnly.ReadInConfig()
+	err = errors.Join(config.ReadInConfig(), fileOnly.ReadInConfig())
 	if err != nil {
-		return described, fmt.Errorf("read config file: %w", err)
+		return describedCluster{}, describedCluster{}, fmt.Errorf("read config file: %w", err)
 	}
 
-	described.declaredName = fileOnly.GetString("metadata.name")
+	return describeCluster(fileOnly), describeCluster(config), nil
+}
+
+func describeCluster(config *viper.Viper) describedCluster {
+	var described describedCluster
+
+	cluster := &described.Spec.Cluster
+
+	// Of these settings, KSail expands variables only in the context.
 	described.Metadata.Name = config.GetString("metadata.name")
-	cluster.Distribution = v1alpha1.Distribution(config.GetString("spec.cluster.distribution"))
-	cluster.Provider = v1alpha1.Provider(config.GetString("spec.cluster.provider"))
+	cluster.Distribution = canonical(
+		v1alpha1.Distribution(
+			config.GetString("spec.cluster.distribution"),
+		),
+		v1alpha1.ValidDistributions(),
+	)
+	cluster.Provider = canonical(
+		v1alpha1.Provider(config.GetString("spec.cluster.provider")), v1alpha1.ValidProviders(),
+	)
 	cluster.Connection.Context = envvar.Expand(config.GetString("spec.cluster.connection.context"))
 
 	if cluster.Distribution == "" {
 		cluster.Distribution = v1alpha1.DistributionVanilla
 	}
 
-	cluster.Distribution = canonical(cluster.Distribution, v1alpha1.ValidDistributions())
-	cluster.Provider = canonical(cluster.Provider, v1alpha1.ValidProviders())
-
 	// KSail leaves the default provider out of the files that it writes.
 	if cluster.Provider == "" && !isCloudDistribution(cluster.Distribution) {
 		cluster.Provider = v1alpha1.ProviderDocker
 	}
 
-	return described, nil
+	return described
 }
 
 // canonical spells a value the way KSail does, so that "talos" also leads to the context of a Talos cluster.
@@ -150,8 +149,8 @@ func (d describedCluster) nameOrContext(name string) (string, string, string) {
 		// The name of a cloud cluster comes from its own config, and KSail already refuses another
 		// one for EKS.
 		return "", "", ""
-	case d.declaredName != "" && d.declaredName != name:
-		return "name", d.declaredName, name
+	case d.Metadata.Name != "" && d.Metadata.Name != name:
+		return "name", d.Metadata.Name, name
 	case d.Metadata.Name != "" && followsContextConvention(inFile, inFileContext):
 		// Without --name, KSail derives this context from the name as well (see keepsConfiguredContext).
 		return "", "", ""
@@ -211,7 +210,7 @@ func differencesFromFile(cmd *cobra.Command, configFile string) ([]string, error
 		return nil, nil
 	}
 
-	described, err := readDescribedCluster(configFile)
+	fileOnly, described, err := readDescribedCluster(configFile)
 	if err != nil {
 		return nil, err
 	}
@@ -219,10 +218,10 @@ func differencesFromFile(cmd *cobra.Command, configFile string) ([]string, error
 	var differences []string
 
 	compare := func(field, inFile, targeted string) {
-		if inFile != "" && targeted != "" && inFile != targeted {
-			differences = append(
-				differences, fmt.Sprintf("%s is %s, not %s", field, targeted, inFile),
-			)
+		difference := fmt.Sprintf("%s is %s, not %s", field, targeted, inFile)
+		if inFile != "" && targeted != "" && inFile != targeted &&
+			!slices.Contains(differences, difference) {
+			differences = append(differences, difference)
 		}
 	}
 	// KSail reads providers and distributions without regard to case. Names and contexts are exact.
@@ -234,6 +233,8 @@ func differencesFromFile(cmd *cobra.Command, configFile string) ([]string, error
 
 	inFile := described.Spec.Cluster
 
+	// A variable that is left over in the shell must not hide that the file was written for another cluster.
+	compare(fileOnly.nameOrContext(options.name))
 	compare(described.nameOrContext(options.name))
 	compare("context", described.context(), described.targetedContext(options))
 	compareAnyCase("provider", string(inFile.Provider), options.provider)

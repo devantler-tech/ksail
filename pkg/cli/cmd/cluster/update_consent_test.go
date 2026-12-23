@@ -170,19 +170,42 @@ func TestOptionsMayRepeatTheEffectiveConfiguration(t *testing.T) {
 }
 
 // A variable that is left over in the shell must not hide that the file was written for another cluster.
-func TestANameFromTheEnvironmentDoesNotReplaceTheNameInTheFile(t *testing.T) {
+func TestTheEnvironmentDoesNotReplaceTheClusterInTheFile(t *testing.T) {
 	t.Cleanup(confirm.SetTTYCheckerForTests(func() bool { return false }))
-	clearTargetSettings(t)
-	t.Setenv("KSAIL_METADATA_NAME", "prod")
 
-	path := filepath.Join(t.TempDir(), "ksail.yaml")
-	require.NoError(t, os.WriteFile(path, []byte(localTalosFile), 0o600))
+	for name, test := range map[string]struct{ file, variable, value, args, refusal string }{
+		"a name in the file": {
+			localTalosFile, "KSAIL_METADATA_NAME", "prod", "--name prod", "name is prod, not local",
+		},
+		"the name in the file, not the variable": {
+			localTalosFile, "KSAIL_METADATA_NAME", "prod", "--name local", "name is local, not prod",
+		},
+		"only a context in the file": {
+			contextOnlyFile, "KSAIL_METADATA_NAME", "prod", "--name prod", "context is admin@prod, not admin@local",
+		},
+		"only a context in the file, a third name": {
+			contextOnlyFile, "KSAIL_METADATA_NAME", "prod", "--name other", "name is other, not prod",
+		},
+		"another context in the variable": {
+			contextOnlyFile, "KSAIL_SPEC_CONNECTION_CONTEXT", "admin@prod", "--name prod",
+			"context is admin@prod, not admin@local",
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			clearTargetSettings(t)
+			t.Setenv(test.variable, test.value)
 
-	cmd := cluster.NewUpdateCmd()
-	require.NoError(t, cmd.ParseFlags([]string{"--name", "prod"}))
+			path := filepath.Join(t.TempDir(), "ksail.yaml")
+			require.NoError(t, os.WriteFile(path, []byte(test.file), 0o600))
 
-	_, err := cluster.ExportConfirmOtherCluster(cmd, path, false)
-	require.ErrorContains(t, err, "name is prod, not local")
+			cmd := cluster.NewUpdateCmd()
+			require.NoError(t, cmd.ParseFlags(strings.Fields(test.args)))
+
+			_, err := cluster.ExportConfirmOtherCluster(cmd, path, false)
+			require.ErrorIs(t, err, cluster.ErrOtherClusterConsentRequired)
+			require.ErrorContains(t, err, test.refusal)
+		})
+	}
 }
 
 func countChange(field, before, after string) *clusterupdate.UpdateResult {
