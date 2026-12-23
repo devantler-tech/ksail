@@ -296,11 +296,7 @@ func partialNestedDeletionHost(
 			writer.Header().Set("Content-Type", "application/json")
 
 			if request.Method == http.MethodDelete {
-				assert.Equal(t, "/api/v1/namespaces/ksail-nested", request.URL.Path)
-				deletes.Add(1)
-				namespaceDeleted.Store(true)
-
-				_ = json.NewEncoder(writer).Encode(metav1.Status{Status: "Success"})
+				acceptNestedDeletion(t, writer, request, deletes, &namespaceDeleted)
 
 				return
 			}
@@ -339,6 +335,25 @@ func partialNestedDeletionHost(
 	t.Cleanup(host.Close)
 
 	return host
+}
+
+// acceptNestedDeletion accepts the owned namespace and, once that is going, the pods in it.
+func acceptNestedDeletion(
+	t *testing.T,
+	writer http.ResponseWriter,
+	request *http.Request,
+	deletes *atomic.Int32,
+	namespaceDeleted *atomic.Bool,
+) {
+	t.Helper()
+
+	if !namespaceDeleted.Load() || request.URL.Path != "/api/v1/namespaces/ksail-nested/pods" {
+		assert.Equal(t, "/api/v1/namespaces/ksail-nested", request.URL.Path)
+		deletes.Add(1)
+		namespaceDeleted.Store(true)
+	}
+
+	assert.NoError(t, json.NewEncoder(writer).Encode(metav1.Status{Status: "Success"}))
 }
 
 func writePartialDeletionDenied(t *testing.T, writer http.ResponseWriter) {
