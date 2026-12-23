@@ -208,19 +208,6 @@ func (p *KubernetesProvisioner) bootstrapNestedNode(
 
 	nodeAddress := node.IPs[0].String()
 
-	// TEMPORARY, removed before review: the first attempt acts like a stuck node.
-	if p.forcedStuck.CompareAndSwap(false, true) {
-		return bootstrapUnlessRuntimeStuck(
-			ctx,
-			func(context.Context) (string, error) { return nestedServiceWaiting, nil },
-			func(ctx context.Context) error {
-				<-ctx.Done()
-
-				return ctx.Err()
-			},
-		)
-	}
-
 	return bootstrapUnlessRuntimeStuck(
 		ctx,
 		func(ctx context.Context) (string, error) {

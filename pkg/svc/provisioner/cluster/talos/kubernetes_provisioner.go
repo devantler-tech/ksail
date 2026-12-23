@@ -8,7 +8,6 @@ import (
 	"os"
 	"strconv"
 	"strings"
-	"sync/atomic"
 	"time"
 
 	"github.com/devantler-tech/ksail/v7/pkg/apis/cluster/v1alpha1"
@@ -51,7 +50,6 @@ type KubernetesProvisioner struct {
 	persistence      v1alpha1.KubernetesPersistence
 	mirrorSpecs      []registry.MirrorSpec
 	portForwards     []*kubernetesprovider.PortForwardSession
-	forcedStuck      atomic.Bool
 }
 
 // KubernetesProvisionerConfig holds configuration for creating a KubernetesProvisioner.
