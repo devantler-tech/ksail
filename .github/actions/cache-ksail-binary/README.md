@@ -32,6 +32,7 @@ Before lookup, the action generates the embedded chat documentation. It asks
 selected Go sources, linked object files and embedded files, including local replacement modules.
 Module manifests, checksums and vendor metadata bind dependency selection. The active toolchain,
 target and architecture settings, build flags, runner image,
+release instrumentation (`scripts/go-instrumented.sh`, `otel.instrumentation.go`),
 bundled Copilot CLI version and the action's complete build/key recipe also enter
 the digest. Checkout paths do not.
 

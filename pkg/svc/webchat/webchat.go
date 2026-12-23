@@ -29,6 +29,7 @@ import (
 
 	"github.com/devantler-tech/ksail/v7/pkg/apis/cluster/v1alpha1"
 	chatsvc "github.com/devantler-tech/ksail/v7/pkg/svc/chat"
+	"github.com/devantler-tech/ksail/v7/pkg/telemetry"
 	"github.com/devantler-tech/ksail/v7/pkg/toolgen"
 	"github.com/devantler-tech/ksail/v7/pkg/webui/api"
 	copilot "github.com/github/copilot-sdk/go"
@@ -141,7 +142,12 @@ func (r *Runner) Run(ctx context.Context, req api.ChatRequest, emit func(api.Cha
 		return err
 	}
 
-	tools, _ := chatsvc.GetKSailToolMetadata(r.rootCmd, nil, toolgen.NewSessionLogRef())
+	tools, _ := chatsvc.GetKSailToolMetadata(
+		r.rootCmd,
+		nil,
+		toolgen.NewSessionLogRef(),
+		telemetry.InterfaceWeb,
+	)
 	streaming := true
 
 	sessionConfig := buildSessionConfig(

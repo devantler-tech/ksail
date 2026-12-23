@@ -21,6 +21,9 @@ ui: ## Build the web UI and stage it for embedding into the Go binary (pkg/webui
 build: ui ## Build the ksail binary with the web UI embedded.
 	go build -o ksail .
 
+build-instrumented: ui ## Build the ksail binary as released, with every HTTP and gRPC call traced.
+	scripts/go-instrumented.sh build -o ksail .
+
 desktop: ui ## Build the KSail desktop app (CGO + a system webview required); output: ./ksail-desktop.
 	cd $(DESKTOP_DIR) && go build -tags desktop -o ../ksail-desktop .
 
