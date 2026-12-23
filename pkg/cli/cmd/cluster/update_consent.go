@@ -118,10 +118,7 @@ func (d describedCluster) nameOrContext(name string) (string, string, string) {
 		return "", "", ""
 	case d.Metadata.Name != "":
 		return "name", d.Metadata.Name, name
-	case followsContextConvention(
-		v1alpha1.ClusterSpec{Distribution: inFile.Distribution, Provider: inFile.Provider},
-		inFile.Connection.Context,
-	):
+	case inFile.Connection.Context != "":
 		return "context", inFile.Connection.Context,
 			resolveCreatedContextName(inFile.Distribution, inFile.Provider, name)
 	default:

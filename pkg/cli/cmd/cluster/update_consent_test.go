@@ -23,6 +23,7 @@ const (
 	namelessFile     = configHead + "spec:\n  cluster:\n    distribution: Talos\n"
 	contextOnlyFile  = namelessFile + "    connection:\n      context: admin@local\n"
 	customContext    = localTalosFile + "    connection:\n      context: my-lab\n"
+	namelessCustom   = namelessFile + "    connection:\n      context: my-lab\n"
 	eksFile          = configHead + "metadata:\n  name: my-project\nspec:\n  cluster:\n    distribution: EKS\n"
 )
 
@@ -59,6 +60,8 @@ func TestUpdateOfAnotherClusterNeedsConsent(t *testing.T) {
 		"another context":               {localTalosFile, "--context admin@prod", "context is admin@prod, not admin@local"},
 		"another context than a custom": {customContext, "--context admin@local", "context is admin@local, not my-lab"},
 		"another name than the context": {contextOnlyFile, "--name prod", "context is admin@prod, not admin@local"},
+		"another name, custom context":  {namelessCustom, "--name prod", "context is admin@prod, not my-lab"},
+		"the same name, custom context": {customContext, "--name local", ""},
 		"another case in the context":   {customContext, "--context My-Lab", "context is My-Lab, not my-lab"},
 		"another case in the name":      {localTalosFile, "--name Local", "name is Local, not local"},
 		"a cleared custom context":      {customContext, "--context=", "context is admin@local, not my-lab"},
@@ -139,13 +142,7 @@ func TestOptionsMayRepeatTheEffectiveConfiguration(t *testing.T) {
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
-			// The developer's own environment must not decide the result. KSail ignores empty values.
-			for _, variable := range []string{
-				"KSAIL_METADATA_NAME", "KSAIL_SPEC_CLUSTER_PROVIDER", "KSAIL_SPEC_DISTRIBUTION",
-				"KSAIL_SPEC_CONNECTION_CONTEXT", "TEST_CONTEXT",
-			} {
-				t.Setenv(variable, "")
-			}
+			clearTargetSettings(t)
 
 			path := filepath.Join(t.TempDir(), "ksail.yaml")
 			require.NoError(t, os.WriteFile(path, []byte(test.file), 0o600))
@@ -309,6 +306,7 @@ func TestUpdateCommandRunsOnAnotherClusterWithConsent(t *testing.T) {
 //nolint:paralleltest // overrides the process-global TTY checker.
 func TestAnUnusedVariableInTheNameStillNeedsConsent(t *testing.T) {
 	t.Cleanup(confirm.SetTTYCheckerForTests(func() bool { return false }))
+	clearTargetSettings(t)
 
 	path := filepath.Join(t.TempDir(), "ksail.yaml")
 	require.NoError(t, os.WriteFile(
@@ -322,4 +320,16 @@ func TestAnUnusedVariableInTheNameStillNeedsConsent(t *testing.T) {
 
 	_, err := cluster.ExportConfirmOtherCluster(cmd, path, false)
 	require.ErrorIs(t, err, cluster.ErrOtherClusterConsentRequired)
+}
+
+// clearTargetSettings keeps the developer's own environment out of a test. KSail ignores empty values.
+func clearTargetSettings(t *testing.T) {
+	t.Helper()
+
+	for _, variable := range []string{
+		"KSAIL_METADATA_NAME", "KSAIL_SPEC_CLUSTER_PROVIDER", "KSAIL_SPEC_DISTRIBUTION",
+		"KSAIL_SPEC_CONNECTION_CONTEXT", "TEST_CONTEXT",
+	} {
+		t.Setenv(variable, "")
+	}
 }

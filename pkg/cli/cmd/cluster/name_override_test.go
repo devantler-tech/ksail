@@ -17,13 +17,14 @@ type nameOverrideCase struct {
 	name            string
 	distribution    v1alpha1.Distribution
 	context         string
+	configuredName  string
 	fromFlag        bool
 	existingCluster bool
 	wantContext     string
 }
 
 // TestApplyResolvedNameOverride pins which name overrides retarget the
-// connection context. Create and --name always derive it from the new name; for
+// connection context. Create and another --name always derive it from the new name; for
 // diff and update a configured metadata.name names the cluster but keeps an
 // explicit context, such as a custom or OIDC context, and still derives a blank
 // one. In every case the cluster name itself resolves to the override.
@@ -69,12 +70,29 @@ func TestApplyResolvedNameOverride(t *testing.T) {
 			wantContext:     "kind-named",
 		},
 		{
-			name:            "--name retargets an explicit context on update",
+			name:            "another --name retargets an explicit context on update",
 			distribution:    v1alpha1.DistributionVanilla,
 			context:         "custom-context",
 			fromFlag:        true,
 			existingCluster: true,
 			wantContext:     "kind-named",
+		},
+		{
+			name:            "--name that repeats metadata.name keeps an explicit context on update",
+			distribution:    v1alpha1.DistributionVanilla,
+			context:         "custom-context",
+			configuredName:  "named",
+			fromFlag:        true,
+			existingCluster: true,
+			wantContext:     "custom-context",
+		},
+		{
+			name:           "--name that repeats metadata.name still derives the context on create",
+			distribution:   v1alpha1.DistributionVanilla,
+			context:        "custom-context",
+			configuredName: "named",
+			fromFlag:       true,
+			wantContext:    "kind-named",
 		},
 		{
 			name:            "Talos update keeps an explicit OIDC context",
@@ -112,6 +130,7 @@ func TestApplyResolvedNameOverride(t *testing.T) {
 			t.Parallel()
 
 			ctx := newNameOverrideContext(t, testCase.distribution, testCase.context)
+			ctx.ClusterCfg.Name = testCase.configuredName
 
 			require.NoError(t, cluster.ExportApplyResolvedNameOverride(
 				ctx, "named", testCase.fromFlag, testCase.existingCluster,
