@@ -72,6 +72,13 @@ func TestKSailBinaryArtifactDockerConsumer(t *testing.T) {
 	workflow := readCIWorkflow(t, ".github/workflows/ci.yaml")
 	consumer := workflow.Jobs["system-test-docker"]
 	assert.Contains(t, consumer.Needs, "build-artifact")
+	assert.Contains(t, consumer.Needs, "warm-mirror-cache")
+	assert.Contains(t, consumer.If, "needs.warm-mirror-cache.result == 'success'")
+
+	required := workflow.Jobs["require-checks-in-pr"]
+	assert.Contains(t, required.Needs, "warm-mirror-cache")
+	assert.Contains(t, required.Steps[0].With["job-results"], "needs.warm-mirror-cache.result")
+
 	restore := findHarnessStep(t, consumer.Steps, "📥 Restore KSail binary")
 	assert.Equal(t, ksailActionPin(t, "restore-ksail-binary"), restore.Uses)
 	assert.Equal(
@@ -100,7 +107,7 @@ func TestKSailBinaryArtifactDockerConsumer(t *testing.T) {
 	}
 }
 
-func TestKSailBinaryArtifactMirrorWarmerConsumer(t *testing.T) {
+func TestKSailBinaryArtifactDockerCacheWarmerConsumer(t *testing.T) {
 	t.Parallel()
 	workflow := readCIWorkflow(t, ".github/workflows/ci.yaml")
 	consumer := workflow.Jobs["warm-mirror-cache"]
@@ -125,8 +132,20 @@ func TestKSailBinaryArtifactMirrorWarmerConsumer(t *testing.T) {
 	assert.Len(t, restore.With, 2, "retain the verified action's default executable destination")
 	assert.Less(t, harnessStepIndex(t, consumer.Steps, "🧹 Free disk space"),
 		harnessStepIndex(t, consumer.Steps, restore.Name))
+	helm := findHarnessStep(t, consumer.Steps, "🔥 Warm Helm chart cache")
+	assert.Regexp(
+		t,
+		`^devantler-tech/ksail/\.github/actions/warm-helm-cache@[0-9a-f]{40}$`,
+		helm.Uses,
+	)
+	assert.Empty(t, helm.If)
+	assert.False(t, helm.ContinueOnError)
 	assert.Less(t, harnessStepIndex(t, consumer.Steps, restore.Name),
+		harnessStepIndex(t, consumer.Steps, helm.Name))
+	assert.Less(t, harnessStepIndex(t, consumer.Steps, helm.Name),
 		harnessStepIndex(t, consumer.Steps, "🔥 Warm mirror cache"))
+
+	assert.NotContains(t, workflow.Jobs, "warm-helm-cache", "both caches use one runner")
 
 	for _, step := range consumer.Steps {
 		assert.NotContains(

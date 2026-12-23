@@ -139,7 +139,7 @@ func TestCalicoBaselineBuildDoesNotDelayCandidateConsumers(t *testing.T) {
 	assert.Equal(t, "read", baseline.Permissions["contents"])
 	assert.Len(t, baseline.Permissions, 1)
 
-	for _, name := range []string{"build-artifact", "generate", "warm-helm-cache", "warm-mirror-cache"} {
+	for _, name := range []string{"build-artifact", "generate", "warm-mirror-cache"} {
 		job := workflow.Jobs[name]
 		assert.NotContains(t, job.Needs, "build-calico-baseline", name)
 
