@@ -22,6 +22,7 @@ const (
 	hetznerTalosFile = localTalosFile + "    provider: hetzner\n"
 	namelessFile     = configHead + "spec:\n  cluster:\n    distribution: Talos\n"
 	contextOnlyFile  = namelessFile + "    connection:\n      context: admin@local\n"
+	lowercaseFile    = configHead + "spec:\n  cluster:\n    distribution: talos\n    connection:\n      context: admin@local\n"
 	customContext    = localTalosFile + "    connection:\n      context: my-lab\n"
 	namelessCustom   = namelessFile + "    connection:\n      context: my-lab\n"
 	oldContext       = localTalosFile + "    connection:\n      context: admin@old\n"
@@ -57,7 +58,7 @@ func TestUpdateOfAnotherClusterNeedsConsent(t *testing.T) {
 		"EKS, named in its own config":  {eksFile, "--name eks-prod", ""},
 		"another name":                  {localTalosFile, "--name prod", "name is prod, not local"},
 		"another provider than default": {localTalosFile, "--provider Hetzner", "provider is Hetzner, not Docker"},
-		"another provider":              {hetznerTalosFile, "--provider Docker", "provider is Docker, not hetzner"},
+		"another provider":              {hetznerTalosFile, "--provider Docker", "provider is Docker, not Hetzner"},
 		"another distribution":          {localTalosFile, "--distribution K3s", "distribution is K3s, not Talos"},
 		"another context":               {localTalosFile, "--context admin@prod", "context is admin@prod, not admin@local"},
 		"another context than a custom": {customContext, "--context admin@local", "context is admin@local, not my-lab"},
@@ -65,6 +66,7 @@ func TestUpdateOfAnotherClusterNeedsConsent(t *testing.T) {
 		"another name, custom context":  {namelessCustom, "--name prod", "context is admin@prod, not my-lab"},
 		"the same name, custom context": {customContext, "--name local", "context is admin@local, not my-lab"},
 		"the same name, old context":    {oldContext, "--name local", ""},
+		"a lowercase distribution":      {lowercaseFile, "--name prod", "context is admin@prod, not admin@local"},
 		"another case in the context":   {customContext, "--context My-Lab", "context is My-Lab, not my-lab"},
 		"another case in the name":      {localTalosFile, "--name Local", "name is Local, not local"},
 		"a cleared custom context":      {customContext, "--context=", "context is admin@local, not my-lab"},
@@ -140,7 +142,6 @@ func TestOptionsMayRepeatTheEffectiveConfiguration(t *testing.T) {
 		"provider from the environment": {
 			localTalosFile, "KSAIL_SPEC_CLUSTER_PROVIDER", "Hetzner", "--name local --provider Hetzner",
 		},
-		"name from the environment":    {localTalosFile, "KSAIL_METADATA_NAME", "prod", "--name prod"},
 		"context from the environment": {localTalosFile, "KSAIL_SPEC_CONNECTION_CONTEXT", "lab", "--context lab"},
 		"a variable in the context": {
 			localTalosFile + "    connection:\n      context: ${TEST_CONTEXT}\n", "TEST_CONTEXT", "lab", "--context lab",
@@ -165,6 +166,22 @@ func TestOptionsMayRepeatTheEffectiveConfiguration(t *testing.T) {
 			assert.True(t, proceed)
 		})
 	}
+}
+
+// A variable that is left over in the shell must not hide that the file was written for another cluster.
+func TestANameFromTheEnvironmentDoesNotReplaceTheNameInTheFile(t *testing.T) {
+	t.Cleanup(confirm.SetTTYCheckerForTests(func() bool { return false }))
+	clearTargetSettings(t)
+	t.Setenv("KSAIL_METADATA_NAME", "prod")
+
+	path := filepath.Join(t.TempDir(), "ksail.yaml")
+	require.NoError(t, os.WriteFile(path, []byte(localTalosFile), 0o600))
+
+	cmd := cluster.NewUpdateCmd()
+	require.NoError(t, cmd.ParseFlags([]string{"--name", "prod"}))
+
+	_, err := cluster.ExportConfirmOtherCluster(cmd, path, false)
+	require.ErrorContains(t, err, "name is prod, not local")
 }
 
 func countChange(field, before, after string) *clusterupdate.UpdateResult {
@@ -332,8 +349,8 @@ func clearTargetSettings(t *testing.T) {
 	t.Helper()
 
 	for _, variable := range []string{
-		"KSAIL_METADATA_NAME", "KSAIL_SPEC_CLUSTER_PROVIDER", "KSAIL_SPEC_DISTRIBUTION",
-		"KSAIL_SPEC_CONNECTION_CONTEXT", "TEST_CONTEXT",
+		"KSAIL_METADATA_NAME", "KSAIL_SPEC_CLUSTER_PROVIDER", "KSAIL_SPEC_CLUSTER_DISTRIBUTION",
+		"KSAIL_SPEC_DISTRIBUTION", "KSAIL_SPEC_CONNECTION_CONTEXT", "TEST_CONTEXT",
 	} {
 		t.Setenv(variable, "")
 	}

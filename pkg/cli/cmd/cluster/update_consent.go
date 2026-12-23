@@ -14,6 +14,7 @@ import (
 	"github.com/devantler-tech/ksail/v7/pkg/notify"
 	"github.com/devantler-tech/ksail/v7/pkg/svc/provisioner/cluster/clusterupdate"
 	"github.com/spf13/cobra"
+	"github.com/spf13/viper"
 )
 
 var (
@@ -39,6 +40,9 @@ var (
 
 // describedCluster is the part of ksail.yaml that tells which cluster the file describes.
 type describedCluster struct {
+	// declaredName is the name that the file itself gives, without environment variables.
+	declaredName string
+
 	Metadata struct {
 		Name string
 	}
@@ -70,6 +74,17 @@ func readDescribedCluster(configFile string) (describedCluster, error) {
 
 	cluster := &described.Spec.Cluster
 
+	// Read again without the environment: a name that is set there does not change what the file was written for.
+	fileOnly := viper.New()
+	fileOnly.SetConfigFile(config.ConfigFileUsed())
+	fileOnly.SetConfigType("yaml")
+
+	err = fileOnly.ReadInConfig()
+	if err != nil {
+		return described, fmt.Errorf("read config file: %w", err)
+	}
+
+	described.declaredName = fileOnly.GetString("metadata.name")
 	described.Metadata.Name = config.GetString("metadata.name")
 	cluster.Distribution = v1alpha1.Distribution(config.GetString("spec.cluster.distribution"))
 	cluster.Provider = v1alpha1.Provider(config.GetString("spec.cluster.provider"))
@@ -79,12 +94,26 @@ func readDescribedCluster(configFile string) (describedCluster, error) {
 		cluster.Distribution = v1alpha1.DistributionVanilla
 	}
 
+	cluster.Distribution = canonical(cluster.Distribution, v1alpha1.ValidDistributions())
+	cluster.Provider = canonical(cluster.Provider, v1alpha1.ValidProviders())
+
 	// KSail leaves the default provider out of the files that it writes.
 	if cluster.Provider == "" && !isCloudDistribution(cluster.Distribution) {
 		cluster.Provider = v1alpha1.ProviderDocker
 	}
 
 	return described, nil
+}
+
+// canonical spells a value the way KSail does, so that "talos" also leads to the context of a Talos cluster.
+func canonical[T ~string](value T, valid []T) T {
+	for _, candidate := range valid {
+		if strings.EqualFold(string(value), string(candidate)) {
+			return candidate
+		}
+	}
+
+	return value
 }
 
 func isCloudDistribution(distribution v1alpha1.Distribution) bool {
@@ -121,10 +150,10 @@ func (d describedCluster) nameOrContext(name string) (string, string, string) {
 		// The name of a cloud cluster comes from its own config, and KSail already refuses another
 		// one for EKS.
 		return "", "", ""
-	case d.Metadata.Name != "" && d.Metadata.Name != name:
-		return "name", d.Metadata.Name, name
+	case d.declaredName != "" && d.declaredName != name:
+		return "name", d.declaredName, name
 	case d.Metadata.Name != "" && followsContextConvention(inFile, inFileContext):
-		// KSail derives this context from the name with or without --name.
+		// Without --name, KSail derives this context from the name as well (see keepsConfiguredContext).
 		return "", "", ""
 	default:
 		return "context", inFileContext,
