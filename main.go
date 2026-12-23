@@ -98,20 +98,24 @@ func runWithArgs(args []string) int {
 
 	// Everything the user waits for is done by now.
 	finish(executed, err)
-	run.Ask(executed, err, terminal())
+
+	if hasTerminal() {
+		run.Notice(executed, err, os.Stderr)
+	}
 
 	return exitCode
 }
 
-// terminal is where the user can be asked. Every stream must be a terminal: with a pipe or a file on one of
-// them, the question would disturb another program or never be seen.
-func terminal() telemetry.Terminal {
-	interactive := true
+// hasTerminal reports whether a person sees this command's output. With a pipe or a file on one of the streams,
+// the notice could disturb another program or never be seen.
+func hasTerminal() bool {
 	for _, stream := range []*os.File{os.Stdin, os.Stdout, os.Stderr} {
-		interactive = interactive && term.IsTerminal(int(stream.Fd()))
+		if !term.IsTerminal(int(stream.Fd())) {
+			return false
+		}
 	}
 
-	return telemetry.Terminal{Interactive: interactive, In: os.Stdin, Out: os.Stderr}
+	return true
 }
 
 // report prints a failed command's error and returns the exit code.

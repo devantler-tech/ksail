@@ -3,9 +3,7 @@ title: Usage counts
 description: What KSail counts if you allow it, who receives it and how to turn it off
 ---
 
-KSail can count which commands are used and whether they work. This helps us improve what people use and fix what fails. It is off until you say yes. KSail asks once, after a command that you run in a terminal. Anything other than `yes` means no.
-
-You can change your answer at any time:
+KSail can count which commands are used and whether they work. This helps us improve what people use and fix what fails. It is off until you turn it on. KSail tells you about it once, after a command that you run in a terminal.
 
 ```bash
 ksail telemetry on
@@ -15,7 +13,7 @@ ksail telemetry status
 
 `ksail telemetry status` shows whether it is on, why, and an example of what KSail sends.
 
-`DO_NOT_TRACK=1` always keeps it off. CI jobs are never asked, and neither are commands that an AI assistant or the VS Code extension starts. They send nothing unless someone turned it on for that user.
+`DO_NOT_TRACK=1` always keeps it off. CI jobs and scripts send nothing unless someone turned it on for that user.
 
 ## What is sent
 
@@ -34,7 +32,7 @@ One count for each finished command, with the time it was sent, these values and
 | Kind of error                       | `none`, `network`, `docker`             |
 | How long it took                    | `<1s`, `1-10s`, `10-60s`, `1-5m`, `>5m` |
 
-Every value comes from a fixed list. KSail never sends names, paths, arguments, configuration, error text, or a number that identifies you or your machine. We therefore count commands, not people.
+Every value except the KSail version comes from a fixed list. KSail never sends names, paths, arguments, configuration, error text, or a number that identifies you or your machine. We therefore count commands, not people. The desktop app does not send counts.
 
 ## Who receives it
 
@@ -42,7 +40,7 @@ Every value comes from a fixed list. KSail never sends names, paths, arguments, 
 
 Your IP address reaches our network, as it does for every connection on the internet. Cloudflare passes the request on to our server. We remove the address before the count is stored, and we keep no access log. Our network keeps a short list of recent connections in memory to find faults.
 
-We replace the time with the server's own, and keep the history of the counts for 14 days. The server also keeps a running total of each combination of values in memory. That total is deleted when the server restarts, or when 30 days pass without a new count. Nothing in the counts points to a person, so we cannot find or delete the counts of one user.
+We replace the time with the server's own, and keep the history of the counts for 14 days. Our backups keep it for up to 14 more days. The server also keeps a running total of each combination of values in memory. That total is deleted when the server restarts, or when 30 days pass without a new count. Nothing in the counts points to a person, so we cannot find or delete the counts of one user.
 
 ## If the server does not answer
 

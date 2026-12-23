@@ -22,7 +22,7 @@ const (
 
 	settingOn       = "on"
 	settingOff      = "off"
-	settingAsked    = "asked"
+	settingNoticed  = "noticed"
 	settingDirMode  = 0o700
 	settingFileMode = 0o600
 
@@ -89,7 +89,7 @@ func (c *Client) Status() Status {
 		return Status{Enabled: true, Reason: "you turned it on"}
 	case err == nil && setting == settingOff:
 		return Status{Reason: "you turned it off"}
-	case err == nil && setting == settingAsked:
+	case err == nil && setting == settingNoticed:
 		return Status{Reason: "you have not turned it on"}
 	default:
 		return Status{Reason: "the setting in " + c.SettingPath + " cannot be read"}
@@ -103,7 +103,17 @@ func (c *Client) Set(enabled bool) error {
 		setting = settingOn
 	}
 
-	return c.store(setting)
+	err := os.MkdirAll(filepath.Dir(c.SettingPath), settingDirMode)
+	if err != nil {
+		return fmt.Errorf("create the settings directory: %w", err)
+	}
+
+	err = os.WriteFile(c.SettingPath, []byte(setting+"\n"), settingFileMode)
+	if err != nil {
+		return fmt.Errorf("store the telemetry setting: %w", err)
+	}
+
+	return nil
 }
 
 // CanSend reports whether this build has a server to send to.
@@ -119,20 +129,6 @@ func (c *Client) doNotTrack() bool {
 	default:
 		return true
 	}
-}
-
-func (c *Client) store(setting string) error {
-	err := os.MkdirAll(filepath.Dir(c.SettingPath), settingDirMode)
-	if err != nil {
-		return fmt.Errorf("create the settings directory: %w", err)
-	}
-
-	err = os.WriteFile(c.SettingPath, []byte(setting+"\n"), settingFileMode)
-	if err != nil {
-		return fmt.Errorf("store the telemetry setting: %w", err)
-	}
-
-	return nil
 }
 
 // send delivers the event once. A failure is dropped: telemetry never affects the user.
