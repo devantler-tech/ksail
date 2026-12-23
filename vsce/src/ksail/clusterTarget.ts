@@ -95,8 +95,8 @@ export interface ContextChoice {
  * Choose exactly one kubeconfig context to back up or restore.
  *
  * These commands reach a cluster through its context, not its provider. When the
- * context of a chosen cluster is unknown, or another cluster has the same one,
- * this throws instead of guessing.
+ * context of a chosen cluster is unknown, or another provider has a cluster with
+ * the same name, this throws instead of guessing.
  *
  * Returns undefined when the user cancels.
  */
@@ -112,6 +112,11 @@ export async function chooseContext(choice: ContextChoice): Promise<ContextTarge
     return undefined;
   }
 
+  if (chosen.provider === "") {
+    // KSail lists a cluster that it does not manage under the name of its context.
+    return { name: chosen.name, context: chosen.name };
+  }
+
   const context = writtenContext(chosen);
   if (!context) {
     throw new Error(
@@ -119,10 +124,11 @@ export async function chooseContext(choice: ContextChoice): Promise<ContextTarge
     );
   }
 
-  const same = clusters.filter((cluster) => writtenContext(cluster) === context);
-  if (same.some((cluster) => cluster.provider !== chosen.provider)) {
+  // The list does not always know the distribution, so the name alone decides whether
+  // two clusters may share a context.
+  if (clusters.some((c) => c.name === chosen.name && c.provider !== "" && c.provider !== chosen.provider)) {
     throw new Error(
-      `Several providers have a cluster "${chosen.name}" with the context "${context}", so KSail cannot tell which one it reaches`
+      `Several providers have a cluster "${chosen.name}", so KSail cannot tell which one the context "${context}" reaches. Start from its context in the Kubernetes view instead`
     );
   }
   return { name: chosen.name, context };

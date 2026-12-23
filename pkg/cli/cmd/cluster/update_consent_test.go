@@ -90,6 +90,19 @@ func TestUpdateOfAnotherClusterNeedsConsent(t *testing.T) {
 	}
 }
 
+//nolint:paralleltest // overrides the process-global TTY checker.
+func TestABlankContextSetsTheContextOfTheFileAside(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "ksail.yaml")
+	require.NoError(t, os.WriteFile(path, []byte(customContext), 0o600))
+	t.Cleanup(confirm.SetTTYCheckerForTests(func() bool { return false }))
+
+	cmd := cluster.NewUpdateCmd()
+	require.NoError(t, cmd.ParseFlags([]string{"--context", " "}))
+
+	_, err := cluster.ExportConfirmOtherCluster(cmd, path, false)
+	require.ErrorContains(t, err, "context is admin@local, not my-lab")
+}
+
 func TestUpdateWithoutAConfigFileNeedsNoConsent(t *testing.T) {
 	t.Parallel()
 

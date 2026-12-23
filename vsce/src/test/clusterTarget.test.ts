@@ -81,19 +81,23 @@ test("backup and restore use exactly the context that was clicked", async () => 
 });
 
 test("backup and restore use the context of the chosen provider's cluster", async () => {
-  const both = [onDocker, onHetzner];
-  assert.equal((await chooseContext({ ...asking(both), listed: onHetzner }))?.context, "admin@dev");
-  assert.equal((await chooseContext(asking(both, onDocker)))?.context, "kind-dev");
-  assert.equal(await chooseContext(asking(both)), undefined);
+  const clusters = [onDocker, unmanaged, other];
+  assert.equal((await chooseContext({ ...asking(clusters), listed: other }))?.context, "admin@dev-eu");
+  assert.equal((await chooseContext(asking(clusters, onDocker)))?.context, "kind-dev");
+  assert.equal((await chooseContext(asking(clusters, unmanaged)))?.context, "dev");
+  assert.equal(await chooseContext(asking(clusters)), undefined);
 
-  const nested: ClusterInfo = { name: "dev", provider: "Kubernetes", distribution: "K3s" };
-  assert.equal((await chooseContext(asking([nested], nested)))?.context, "k3k-dev");
+  for (const [distribution, context] of [["K3s", "k3k-dev"], ["VCluster", "vcluster-dev"]]) {
+    const nested: ClusterInfo = { name: "dev", provider: "Kubernetes", distribution };
+    assert.equal((await chooseContext(asking([nested], nested)))?.context, context);
+  }
 });
 
-test("backup and restore refuse a context that is unknown or shared", async () => {
+test("backup and restore refuse an unknown context and a name on two providers", async () => {
   const eks: ClusterInfo = { name: "dev", provider: "aws", distribution: "EKS" };
   await assert.rejects(chooseContext(asking([eks, onDocker], eks)), /does not know the kubeconfig context/);
 
-  const localTalos: ClusterInfo = { name: "dev", provider: "docker", distribution: "Talos" };
-  await assert.rejects(chooseContext(asking([localTalos, onHetzner], localTalos)), /Several providers/);
+  // KSail lists every Hetzner cluster as Talos, so the distributions do not tell them apart.
+  await assert.rejects(chooseContext(asking([onDocker, onHetzner], onDocker)), /Several providers/);
+  await assert.rejects(chooseContext({ ...asking([onDocker, onHetzner]), listed: onHetzner }), /Several providers/);
 });
