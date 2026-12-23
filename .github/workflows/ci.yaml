@@ -2067,6 +2067,8 @@ jobs:
         steps.mirror-artifact-ghcr.outputs.artifact-id,
         steps.mirror-artifact-quay.outputs.artifact-id,
         steps.mirror-artifact-other.outputs.artifact-id) }}
+      kwok-images-artifact-id: ${{ steps.kwok-images.outputs.artifact-id }}
+      distribution-images-artifact-id: ${{ steps.distribution-images.outputs.artifact-id }}
     steps:
       - name: 📄 Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -2170,6 +2172,28 @@ jobs:
             ${{ steps.warm.outputs.archive-path }}/ecr-public.aws.com.tar
             ${{ steps.warm.outputs.archive-path }}/cache-key
             ${{ steps.warm.outputs.archive-path }}/SHA256SUMS
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+
+      - name: 📤 Publish KWOK images
+        id: kwok-images
+        if: steps.warm.outputs.kwok-images-saved == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: kwok-images-${{ github.run_id }}-${{ github.run_attempt }}
+          path: /tmp/kwok-cache/*.tar
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+
+      - name: 📤 Publish distribution node images
+        id: distribution-images
+        if: steps.warm.outputs.distribution-images-saved == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: distribution-images-${{ github.run_id }}-${{ github.run_attempt }}
+          path: /tmp/dist-node-cache/*.tar
           if-no-files-found: error
           compression-level: 0
           retention-days: 1
@@ -2399,6 +2423,12 @@ jobs:
         with:
           cache-key: ${{ needs.warm-mirror-cache.outputs.cache-key }}
           artifact-ids: ${{ needs.warm-mirror-cache.outputs.artifact-ids }}
+          # Only KWOK hosts use the KWOK images, and only the others use the node images.
+          node-images-artifact-id: >-
+            ${{ matrix.distribution == 'KWOK'
+            && needs.warm-mirror-cache.outputs.kwok-images-artifact-id
+            || matrix.distribution != 'KWOK' && needs.warm-mirror-cache.outputs.distribution-images-artifact-id
+            || '' }}
           require-artifact: "true"
           run-artifact-only: ${{ inputs.dockerhub_anonymous && 'true' || 'false' }}
 
