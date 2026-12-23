@@ -281,6 +281,12 @@ add another graph/scanner pass. Hosted CI refuses update mode and independently
 compares the checked-in notice set in the existing audit; stale or missing data
 must fail, not be repaired silently. Reviewed recipient-only applicability facts
 live in `.github/go-notice-materials.json`; they never change package admission.
+**Dependabot's Go module updates always fail until the notices are regenerated.** Do not repair
+them one by one: each merge makes the others stale again. Combine all open ones in one PR instead:
+from current `main`, `go get <module>@<version>` for each, `go mod tidy`, `go build ./...`,
+`make generate-go-notices`, then run the tests of the packages that use them. List the replaced PRs
+in the body; Dependabot closes them after the merge. Leave out an update that does not build, and
+link the issue that blocks it.
 **Shared machine / autonomous worktrees:** only create/inspect/delete
 clusters you created; build throwaway binaries to `/tmp` (not `./ksail`) to avoid polluting the
 worktree. Maintainers building locally should still use the standard `make build` (`go build -o

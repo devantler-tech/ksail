@@ -142,7 +142,7 @@ func TestNothingIsSentUnlessAServerIsNamed(t *testing.T) {
 		},
 		"blank server":  {"OTEL_EXPORTER_OTLP_ENDPOINT": " "},
 		"broken server": {"OTEL_EXPORTER_OTLP_ENDPOINT": "http://me:" + secret + "@[bad"},
-		"invalid queue": {"OTEL_EXPORTER_OTLP_ENDPOINT": url, "OTEL_BSP_MAX_QUEUE_SIZE": "-1"},
+
 		"unknown protocol": {
 			"OTEL_EXPORTER_OTLP_ENDPOINT": url, "OTEL_EXPORTER_OTLP_PROTOCOL": "carrier-pigeon",
 		},
@@ -160,6 +160,20 @@ func TestNothingIsSentUnlessAServerIsNamed(t *testing.T) {
 			assert.Empty(t, bodies)
 		})
 	}
+}
+
+// OpenTelemetry uses its default for a negative queue size, so the named server still gets traces.
+func TestAnInvalidQueueSizeKeepsTracing(t *testing.T) {
+	clearEnvironment(t)
+
+	url, bodies := server(t)
+	t.Setenv("OTEL_EXPORTER_OTLP_ENDPOINT", url)
+	t.Setenv("OTEL_BSP_MAX_QUEUE_SIZE", "-1")
+
+	_, traced := tracing.Start(context.Background(), "1.2.3")
+	require.NotNil(t, traced)
+	traced.Finish(command(), nil)
+	assert.NotEmpty(t, <-bodies)
 }
 
 func TestAHangingServerCannotHoldUpACommand(t *testing.T) {
