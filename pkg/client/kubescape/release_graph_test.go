@@ -462,7 +462,7 @@ func auditedReleaseConfigDigests() map[string]string {
 		"scripts/go-instrumented.sh":                         "92cba447932e6f5a65f8c799e706c8c2be6aaa68afb29b6f552e81079f17dc76",
 		"scripts/stage-webui.sh":                             "56f99977b9e5026eedd693e59da4e0cd82d0167e94d0ce4b9c7bb5ce2cd8ed3c",
 		".github/actions/free-disk-space/free-disk-space.sh": "2dd12fcf3779137ca1cb5f21194947f6a10d3f94f8fb438a1a29ec9021fbdc30",
-		".github/workflows/cd.yaml#without-uses":             "2de776a17a404070c102245b9435512b8daddb43691203e01a0b2a2a3c66dce3",
+		".github/workflows/cd.yaml#without-uses":             "9cbfe1a1a1804436be7d97249bd340ad10741b36d8d7795754cf1343e6f02d9b",
 	}
 }
 
