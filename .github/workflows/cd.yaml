@@ -27,7 +27,7 @@ permissions:
 jobs:
   validate-release-ref:
     name: 🏷️ Validate release ref
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04-arm
     # The checks themselves take seconds. The rest is room to wait out an exhausted request budget;
     # GitHub's window is one hour.
     timeout-minutes: 70
@@ -766,7 +766,7 @@ jobs:
 
   publish-release:
     name: 📢 Publish Release
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04-arm
     # Room for the asset upload's full retry backoff on top of the rest of the job
     # (upload-release-assets.test.sh keeps the two in step).
     timeout-minutes: 10

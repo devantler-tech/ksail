@@ -27,9 +27,14 @@ const kyvernoPoliciesFlagName = "kyverno-policies"
 // the scope, because a check that silently covers less than it appears to is
 // worse than none.
 const kyvernoPoliciesFlagDescription = "Evaluate the source's own Kyverno ClusterPolicy and " +
-	"Policy validate rules, and its CEL-based ValidatingPolicy and NamespacedValidatingPolicy " +
-	"validations, against the rendered manifests, as if each document were being " +
-	"created. On by default when ksail.yaml sets spec.cluster.policyEngine to Kyverno, off " +
+	"Policy admission mutate and validate rules, and its CEL-based ValidatingPolicy and " +
+	"NamespacedValidatingPolicy validations, against the rendered manifests as if each " +
+	"document were being created. " +
+	"Supported admission mutations run before validation on the same object. A mutation " +
+	"that cannot be evaluated offline is not applied, nor is a later one that depends on " +
+	"the object; each is reported by policy and rule name, as are background mutations " +
+	"that target existing objects. " +
+	"On by default when ksail.yaml sets spec.cluster.policyEngine to Kyverno, off " +
 	"otherwise; --kyverno-policies=false turns it off. Each kustomization is evaluated " +
 	"against the policies in its own rendered output plus every cluster-scoped " +
 	"ClusterPolicy and ValidatingPolicy any other kustomization renders (its own copy of " +
@@ -56,7 +61,8 @@ const kyvernoPoliciesFlagDescription = "Evaluate the source's own Kyverno Cluste
 	"library, or a CEL lookup of cluster, " +
 	"registry or global-context data, cannot be evaluated offline. A classic policy's Kubernetes " +
 	"apiCall context requires a reviewed --kyverno-api-call-responses fixture; the fixture never " +
-	"enables live cluster or service access, and a missing response fails closed. Namespace labels come " +
+	"enables live cluster or service access, and a missing response fails a validation closed " +
+	"and leaves a mutation out with a warning. Namespace labels come " +
 	"from the kustomization's own Namespaces first, then from " +
 	"a Namespace another kustomization renders, unless two render it with different labels. " +
 	"For an unrendered Namespace, selectors are evaluated only when Kubernetes' immutable " +
@@ -107,6 +113,7 @@ func evaluateKyvernoDocuments(
 	}
 
 	docs := decodeDocuments(data)
+	warnUnsupportedMutatingPolicies(docs, source, sink, attribution)
 
 	split, err := splitKyvernoPolicies(docs, skipKinds)
 	if err != nil {
@@ -119,17 +126,17 @@ func evaluateKyvernoDocuments(
 		return nil
 	}
 
-	namespaces := withSharedNamespaces(docs, shared.namespaces)
+	engine := newKyvernoEngine(split, apiCallResponses)
 
-	var engine *kyvernopolicy.Engine
-	if apiCallResponses == nil {
-		engine = kyvernopolicy.NewEngine(split.policies, namespaces)
-	} else {
-		engine = kyvernopolicy.NewEngine(
-			split.policies,
-			namespaces,
-			kyvernopolicy.WithAPICallResponses(apiCallResponses),
-		)
+	namespaces, err := engine.AdmitNamespaces(
+		ctx,
+		docs,
+		importedNamespaces(docs, shared.namespaces),
+		identity,
+		skippedNamespaceWarner(skipKinds, source, sink, attribution),
+	)
+	if err != nil {
+		return fmt.Errorf("apply Kyverno mutations to Namespaces in %s: %w", source, err)
 	}
 
 	celEngine, err := kyvernopolicy.NewCELEngine(split.celPolicies, namespaces)
@@ -149,6 +156,54 @@ func evaluateKyvernoDocuments(
 	}
 
 	return nil
+}
+
+// warnUnsupportedMutatingPolicies names the policies whose mutations are never
+// applied offline, whether or not their kustomization has anything to validate.
+func warnUnsupportedMutatingPolicies(
+	docs []map[string]any,
+	source string,
+	sink *celViolationSink,
+	attribution map[string]string,
+) {
+	for _, doc := range docs {
+		if violation, found := kyvernopolicy.UnsupportedMutatingPolicy(doc); found {
+			described := describeKyvernoViolation(violation, doc, source, attribution)
+			sink.addKyverno(violation, doc, source, described)
+		}
+	}
+}
+
+// skippedNamespaceWarner records the mutations that could not be applied to this
+// source's own Namespaces when Namespace is a skipped kind. Otherwise evaluating
+// the Namespace itself already names them, and nil is returned.
+func skippedNamespaceWarner(
+	skipKinds []string,
+	source string,
+	sink *celViolationSink,
+	attribution map[string]string,
+) func(map[string]any, kyvernopolicy.Violation) {
+	if !slices.Contains(skipKinds, "Namespace") {
+		return nil
+	}
+
+	return func(doc map[string]any, violation kyvernopolicy.Violation) {
+		described := describeKyvernoViolation(violation, doc, source, attribution)
+		sink.addKyverno(violation, doc, source, described)
+	}
+}
+
+// newKyvernoEngine returns an engine for split's policies that answers API calls from
+// apiCallResponses, when the caller supplied any.
+func newKyvernoEngine(
+	split kyvernoSplit, apiCallResponses kyvernopolicy.APICallResponses,
+) *kyvernopolicy.Engine {
+	options := []kyvernopolicy.EngineOption{kyvernopolicy.WithUnappliedPolicies(split.unapplied)}
+	if apiCallResponses != nil {
+		options = append(options, kyvernopolicy.WithAPICallResponses(apiCallResponses))
+	}
+
+	return kyvernopolicy.NewEngine(split.policies, nil, options...)
 }
 
 // evaluateKyvernoTargets evaluates every target document and returns the
@@ -197,17 +252,19 @@ func evaluateKyvernoDocument(
 	source string,
 	identity *kyvernopolicy.Identity,
 ) ([]kyvernopolicy.Violation, error) {
-	violations, err := engine.EvaluateAs(ctx, doc, identity)
+	admitted, violations, err := engine.EvaluateAdmission(ctx, doc, identity)
 	if err != nil {
 		return nil, fmt.Errorf("evaluate Kyverno policies in %s: %w", source, err)
 	}
 
-	celViolations, err := celEngine.EvaluateAs(ctx, doc, identity)
+	celViolations, err := celEngine.EvaluateAs(ctx, admitted, identity)
 	if err != nil {
 		return nil, fmt.Errorf("evaluate Kyverno ValidatingPolicies in %s: %w", source, err)
 	}
 
-	return append(violations, celViolations...), nil
+	violations = append(violations, celViolations...)
+
+	return violations, nil
 }
 
 // decodeDocuments decodes every mapping document in data, dropping empty and
@@ -226,68 +283,131 @@ func decodeDocuments(data []byte) []map[string]any {
 	return docs
 }
 
-// sharedNamespaces collects the Namespace documents rendered across every
-// kustomization's output, so a namespaced document in one kustomization can be
-// evaluated against a namespaceSelector whose Namespace another renders. A
-// Namespace is cluster-scoped, so its labels do not depend on which layer renders
-// it. When two outputs render the same Namespace with different labels, or any
-// output renders it with labels that cannot be read, that Namespace is left out:
-// its labels are unknown, and a rule selecting on them is reported as not
-// evaluable rather than guessed.
-func sharedNamespaces(outputs [][]byte) []map[string]any {
-	type seen struct {
-		doc        map[string]any
-		labels     map[string]string
-		conflicted bool
+// admittedOutput is what the cluster is asked to admit from one folder, and the
+// requester that applies it, which is nil when it is unknown.
+type admittedOutput struct {
+	data     []byte
+	identity *kyvernopolicy.Identity
+}
+
+// admitNamespaces returns the Namespaces of output as the cluster stores them, after
+// the mutations of output's own policies and the shared ones.
+func (output admittedOutput) admitNamespaces(
+	ctx context.Context,
+	docs []map[string]any,
+	policies []sharedClusterPolicy,
+	apiCallResponses kyvernopolicy.APICallResponses,
+) ([]map[string]any, error) {
+	split, err := splitKyvernoPolicies(docs, nil)
+	if err != nil {
+		return nil, err
 	}
 
-	byName := map[string]*seen{}
+	split.addSharedClusterPolicies(docs, policies)
 
-	var order []string
+	admitted, err := newKyvernoEngine(split, apiCallResponses).
+		AdmitNamespaces(ctx, docs, nil, output.identity, nil)
+	if err != nil {
+		return nil, fmt.Errorf("admit Namespaces: %w", err)
+	}
 
-	for _, data := range outputs {
-		for _, doc := range decodeDocuments(data) {
+	return admitted, nil
+}
+
+// sharedNamespaces collects the Namespaces rendered across every kustomization's
+// output, so a namespaced document in one kustomization can be evaluated against a
+// namespaceSelector whose Namespace another renders. Each output admits its own, and
+// every other one uses that result: its policies and requester decide the labels.
+//
+// A Namespace is left out when its labels are unknown: two outputs render or admit it
+// with different labels, an output renders labels that cannot be read, or an output
+// cannot evaluate a mutation of it. A rule selecting on its labels is then reported as
+// not evaluable rather than guessed.
+func sharedNamespaces(
+	ctx context.Context,
+	outputs []admittedOutput,
+	policies []sharedClusterPolicy,
+	apiCallResponses kyvernopolicy.APICallResponses,
+) []map[string]any {
+	rendered, admitted := namespaceVariants{}, namespaceVariants{}
+
+	for _, output := range outputs {
+		docs := decodeDocuments(output.data)
+		if !slices.ContainsFunc(docs, isNamespaceDocument) {
+			continue
+		}
+
+		own, err := output.admitNamespaces(ctx, docs, policies, apiCallResponses)
+		if err != nil {
+			// The output's own evaluation reports the error.
+			own = nil
+		}
+
+		for _, doc := range docs {
 			name, ok := kyvernopolicy.NamespaceDocumentName(doc)
 			if !ok {
 				continue
 			}
 
-			// Labels that cannot be read are unknown, exactly like conflicting ones.
-			labels, _, err := unstructured.NestedStringMap(doc, "metadata", "labels")
-			malformed := err != nil
+			rendered.add(name, doc)
 
-			existing, found := byName[name]
-			if !found {
-				byName[name] = &seen{doc: doc, labels: labels, conflicted: malformed}
-				order = append(order, name)
+			index := slices.IndexFunc(own, func(candidate map[string]any) bool {
+				candidateName, _ := kyvernopolicy.NamespaceDocumentName(candidate)
 
-				continue
-			}
-
-			if malformed || !maps.Equal(existing.labels, labels) {
-				existing.conflicted = true
+				return candidateName == name
+			})
+			if index < 0 {
+				admitted[name] = nil
+			} else {
+				admitted.add(name, own[index])
 			}
 		}
 	}
 
 	var shared []map[string]any
 
-	for _, name := range order {
-		if entry := byName[name]; !entry.conflicted {
-			shared = append(shared, entry.doc)
+	for _, name := range slices.Sorted(maps.Keys(admitted)) {
+		if rendered[name] != nil && admitted[name] != nil {
+			shared = append(shared, admitted[name])
 		}
 	}
 
 	return shared
 }
 
-// withSharedNamespaces returns docs plus every shared Namespace docs does not
-// render itself, as the policy engine's namespace context. docs is not modified.
-func withSharedNamespaces(docs, shared []map[string]any) []map[string]any {
-	if len(shared) == 0 {
-		return docs
+func isNamespaceDocument(doc map[string]any) bool {
+	_, ok := kyvernopolicy.NamespaceDocumentName(doc)
+
+	return ok
+}
+
+// namespaceVariants holds one document for each Namespace, or nil for a Namespace whose
+// labels are unknown.
+type namespaceVariants map[string]map[string]any
+
+// add records doc as a variant of the named Namespace. Labels that cannot be read are
+// unknown, exactly like conflicting ones.
+func (v namespaceVariants) add(name string, doc map[string]any) {
+	labels, _, err := unstructured.NestedStringMap(doc, "metadata", "labels")
+
+	earlier, found := v[name]
+	if !found {
+		earlier = doc
 	}
 
+	earlierLabels, _, _ := unstructured.NestedStringMap(earlier, "metadata", "labels")
+
+	if err != nil || earlier == nil || !maps.Equal(earlierLabels, labels) {
+		v[name] = nil
+
+		return
+	}
+
+	v[name] = earlier
+}
+
+// importedNamespaces returns the shared Namespaces that docs does not render itself.
+func importedNamespaces(docs, shared []map[string]any) []map[string]any {
 	own := map[string]struct{}{}
 
 	for _, doc := range docs {
@@ -296,16 +416,16 @@ func withSharedNamespaces(docs, shared []map[string]any) []map[string]any {
 		}
 	}
 
-	combined := slices.Clone(docs)
+	var imported []map[string]any
 
 	for _, doc := range shared {
 		name, _ := kyvernopolicy.NamespaceDocumentName(doc)
 		if _, rendered := own[name]; !rendered {
-			combined = append(combined, doc)
+			imported = append(imported, doc)
 		}
 	}
 
-	return combined
+	return imported
 }
 
 // kyvernoShared is what the whole validated tree contributes to each
@@ -318,17 +438,19 @@ type kyvernoShared struct {
 }
 
 // sharedClusterPolicy is one decoded cluster-scoped Kyverno policy, keyed by kind
-// and name. Exactly one of classic and cel is set.
+// and name. Exactly one of classic, cel and unapplied is set.
 type sharedClusterPolicy struct {
 	key     string
 	classic kyvernov1.PolicyInterface
 	cel     policiesv1beta1.ValidatingPolicyLike
+	// unapplied is a mutating policy that is not applied offline.
+	unapplied map[string]any
 }
 
 // clusterPolicyKey identifies a cluster-scoped policy document by kind and name,
 // the identity a cluster stores it under. ok is false for any other document.
 func clusterPolicyKey(doc map[string]any) (string, bool) {
-	if !kyvernopolicy.IsClusterScopedPolicy(doc) {
+	if !kyvernopolicy.IsClusterScopedPolicy(doc) && !kyvernopolicy.IsClusterMutatingPolicy(doc) {
 		return "", false
 	}
 
@@ -339,7 +461,7 @@ func clusterPolicyKey(doc map[string]any) (string, bool) {
 }
 
 // sharedClusterPolicies collects the cluster-scoped Kyverno policies —
-// ClusterPolicy and ValidatingPolicy — rendered across every kustomization's
+// ClusterPolicy, ValidatingPolicy and MutatingPolicy — rendered across every kustomization's
 // output. A cluster-scoped policy governs every namespace once applied, so it
 // applies to documents whichever kustomization delivers them: a policy shipped by
 // an infrastructure layer must still catch a workload in an apps layer.
@@ -348,13 +470,13 @@ func clusterPolicyKey(doc map[string]any) (string, bool) {
 // (in the order given) supplies it. A policy that does not decode is left out:
 // the kustomization that renders it fails on it in its own evaluation, so the
 // run cannot report clean.
-func sharedClusterPolicies(outputs [][]byte) []sharedClusterPolicy {
+func sharedClusterPolicies(outputs []admittedOutput) []sharedClusterPolicy {
 	seen := map[string]struct{}{}
 
 	var shared []sharedClusterPolicy
 
-	for _, data := range outputs {
-		for _, doc := range decodeDocuments(data) {
+	for _, output := range outputs {
+		for _, doc := range decodeDocuments(output.data) {
 			key, ok := clusterPolicyKey(doc)
 			if !ok {
 				continue
@@ -367,9 +489,13 @@ func sharedClusterPolicies(outputs [][]byte) []sharedClusterPolicy {
 			entry := sharedClusterPolicy{key: key}
 
 			var err error
-			if kyvernopolicy.IsPolicy(doc) {
+
+			switch {
+			case kyvernopolicy.IsPolicy(doc):
 				entry.classic, err = kyvernopolicy.DecodePolicy(doc)
-			} else {
+			case kyvernopolicy.IsClusterMutatingPolicy(doc):
+				entry.unapplied = doc
+			default:
 				entry.cel, err = kyvernopolicy.DecodeValidatingPolicy(doc)
 			}
 
@@ -410,9 +536,12 @@ func (s *kyvernoSplit) addSharedClusterPolicies(
 			continue
 		}
 
-		if policy.classic != nil {
+		switch {
+		case policy.classic != nil:
 			s.policies = append(s.policies, policy.classic)
-		} else {
+		case policy.unapplied != nil:
+			s.unapplied = append(s.unapplied, policy.unapplied)
+		default:
 			s.celPolicies = append(s.celPolicies, policy.cel)
 		}
 	}
@@ -423,7 +552,9 @@ func (s *kyvernoSplit) addSharedClusterPolicies(
 type kyvernoSplit struct {
 	policies    []kyvernov1.PolicyInterface
 	celPolicies []policiesv1beta1.ValidatingPolicyLike
-	targets     []map[string]any
+	// unapplied holds the mutating policies that are not applied offline.
+	unapplied []map[string]any
+	targets   []map[string]any
 }
 
 // splitKyvernoPolicies separates the Kyverno policies in docs, classic and CEL,
@@ -458,6 +589,10 @@ func splitKyvernoPolicies(docs []map[string]any, skipKinds []string) (kyvernoSpl
 			split.celPolicies = append(split.celPolicies, policy)
 
 			continue
+		}
+
+		if kyvernopolicy.IsClusterMutatingPolicy(doc) {
+			split.unapplied = append(split.unapplied, doc)
 		}
 
 		if kind, _ := doc["kind"].(string); kind != "" {

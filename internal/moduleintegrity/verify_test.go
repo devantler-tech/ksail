@@ -7,12 +7,26 @@ import (
 
 	"github.com/devantler-tech/ksail/v7/internal/moduleintegrity"
 	"github.com/stretchr/testify/require"
+	"golang.org/x/mod/sumdb/dirhash"
 )
 
 const (
 	fixturePrefix = "example.invalid/fixture@v1.0.0"
 	fixtureSum    = "h1:FaDXuH+aUAlD5lJj7Abt6R9mYtDLv7OCzA4aBtx+Oz0="
 )
+
+func TestVerifyMatchesGoChecksumForNestedSource(t *testing.T) {
+	t.Parallel()
+
+	directory := moduleFixture(t)
+	require.NoError(t, os.MkdirAll(filepath.Join(directory, "nested", "empty"), 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(directory, "nested", "a file.txt"),
+		[]byte("nested source material\n"), 0o600))
+
+	checksum, err := dirhash.HashDir(directory, fixturePrefix, dirhash.Hash1)
+	require.NoError(t, err)
+	require.NoError(t, moduleintegrity.Verify(directory, fixturePrefix, checksum))
+}
 
 func TestVerifyRejectsChangedExtractedSource(t *testing.T) {
 	t.Parallel()

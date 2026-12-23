@@ -103,4 +103,5 @@ The [reader reference](docs/reader-reference.md) covers local setup details, clo
 
 KSail is source-available under [PolyForm Shield 1.0.0](LICENSE), with use, redistribution and
 noncompetition terms. See the [licensing guide](docs/reader-reference.md#license) and full license
-before reusing it.
+before reusing it. Copied agent skills keep their own licenses, listed in the
+[third-party notices](.agents/THIRD-PARTY-NOTICES.md).
