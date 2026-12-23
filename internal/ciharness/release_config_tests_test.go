@@ -1,6 +1,8 @@
 package ciharness_test
 
 import (
+	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -32,12 +34,15 @@ func releaseConfigFiles() []string {
 	}
 }
 
+// releaseConfigTestCommand runs every package whose tests read a release file.
+const releaseConfigTestCommand = "go test ./internal/... ./pkg/client/kubescape/... -count=1"
+
 // TestReleaseConfigFilterCoversTheReleaseFiles keeps a pull request that changes only the
 // release build configuration from merging with the Go tests about it unexecuted (ksail#7400).
 //
 // The org-required Go validation gates its test job on Go sources and module files, so on such
 // a pull request it skips the suite by its own rule, and the mismatch surfaces later on an
-// unrelated Go change. ci.yaml therefore runs the suite itself whenever its release-config
+// unrelated Go change. ci.yaml therefore runs those tests itself whenever its release-config
 // filter matches; this test pins what that filter matches.
 func TestReleaseConfigFilterCoversTheReleaseFiles(t *testing.T) {
 	t.Parallel()
@@ -72,7 +77,7 @@ func TestReleaseConfigFilterCoversTheReleaseFiles(t *testing.T) {
 }
 
 // TestReleaseConfigChangesRunTheGoTests pins the job the release-config filter feeds: it runs
-// the whole Go suite on a matching pull request, and the required-checks aggregator counts its
+// the tests that read release files on a matching pull request, and the required-checks aggregator counts its
 // result, so a red run blocks the merge instead of being recorded as an ordinary skip.
 func TestReleaseConfigChangesRunTheGoTests(t *testing.T) {
 	t.Parallel()
@@ -95,7 +100,7 @@ func TestReleaseConfigChangesRunTheGoTests(t *testing.T) {
 	// -count=1 is load-bearing: the suite's subject here is files the Go build graph cannot see,
 	// so a cached PASS from an earlier run would be replayed over the changed configuration.
 	testStep := findHarnessStep(t, job.Steps, "🧪 Test")
-	assert.Contains(t, testStep.Run, "go test ./... -count=1")
+	assert.Equal(t, releaseConfigTestCommand, strings.TrimSpace(testStep.Run))
 
 	aggregator, found := workflow.Jobs["require-checks-in-pr"]
 	require.True(t, found, "require-checks-in-pr job is missing")
@@ -119,6 +124,92 @@ func TestReleaseConfigChangesRunTheGoTests(t *testing.T) {
 		"needs.test-release-config.result",
 		"the required-checks aggregator must count test-release-config's result",
 	)
+}
+
+// TestReleaseConfigTestsCoverEveryReader fails when a test outside the packages that
+// test-release-config runs names a release file: a pull request changing only that file would
+// otherwise merge without running it.
+func TestReleaseConfigTestsCoverEveryReader(t *testing.T) {
+	t.Parallel()
+
+	root := filepath.Join("..", "..")
+	readers := 0
+
+	err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+
+		if entry.IsDir() {
+			if slices.Contains(
+				[]string{".git", ".claude", "node_modules", "vendor"},
+				entry.Name(),
+			) {
+				return filepath.SkipDir
+			}
+
+			return nil
+		}
+
+		if !strings.HasSuffix(path, "_test.go") {
+			return nil
+		}
+
+		relative, err := filepath.Rel(root, path)
+		if err != nil {
+			return fmt.Errorf("resolve %s: %w", path, err)
+		}
+
+		relative = filepath.ToSlash(relative)
+
+		file := namedReleaseFile(t, path)
+		if file == "" {
+			return nil
+		}
+
+		readers++
+
+		assert.Truef(
+			t,
+			strings.HasPrefix(relative, "internal/") ||
+				strings.HasPrefix(relative, "pkg/client/kubescape/"),
+			"%s names %s, but test-release-config in ci.yaml does not run its package: "+
+				"add the package to that job and to this test",
+			relative, file,
+		)
+
+		return nil
+	})
+	require.NoError(t, err)
+	assert.Positive(t, readers, "no test names a release file, so this check examined nothing")
+}
+
+// namedReleaseFile returns the first release file that a non-comment line of a test names.
+func namedReleaseFile(t *testing.T, path string) string {
+	t.Helper()
+
+	content, err := os.ReadFile(path) //nolint:gosec // The path comes from walking this repository.
+	require.NoError(t, err)
+
+	for line := range strings.Lines(string(content)) {
+		if strings.HasPrefix(strings.TrimSpace(line), "//") {
+			continue
+		}
+
+		for _, file := range releaseConfigFiles() {
+			name := filepath.Base(file)
+			if strings.HasPrefix(name, "action.y") || name == "cd.yaml" {
+				// Too common on its own: many projects have a file with this name.
+				name = strings.TrimPrefix(file, ".github/")
+			}
+
+			if strings.Contains(line, name) {
+				return file
+			}
+		}
+	}
+
+	return ""
 }
 
 // changesJobOutputs returns the outputs ci.yaml's changes job publishes.

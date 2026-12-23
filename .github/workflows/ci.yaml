@@ -215,6 +215,7 @@ jobs:
               - '.github/scripts/publish-operator-chart.sh'
               - '.github/actions/setup-desktop-build/**'
               - '.github/actions/free-disk-space/**'
+              - '.github/scripts/free-disk-space-early.sh'
               - 'scripts/stage-webui.sh'
               - '.github/workflows/ci.yaml'
             # Deliberately NARROWER than `code`: the job resolves a module graph, so only the
@@ -266,6 +267,7 @@ jobs:
               - '.github/workflows/cd.yaml'
               - '.github/actions/setup-desktop-build/**'
               - '.github/actions/free-disk-space/**'
+              - '.github/scripts/free-disk-space-early.sh'
               - 'scripts/stage-webui.sh'
               - 'scripts/go-instrumented.sh'
               - 'otel.instrumentation.go'
@@ -2806,8 +2808,9 @@ jobs:
 
       # -count=1 is load-bearing: the files under test are invisible to the Go build graph,
       # so a cached PASS from an earlier run would be replayed over the changed configuration.
+      # Only these packages read release files; TestReleaseConfigTestsCoverEveryReader keeps it so.
       - name: 🧪 Test
-        run: go test ./... -count=1
+        run: go test ./internal/... ./pkg/client/kubescape/... -count=1
 
   release-graph-audit:
     name: 🔐 Audit Shipped Dependency Graphs
