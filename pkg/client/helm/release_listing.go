@@ -13,7 +13,6 @@ import (
 	helmv4release "helm.sh/helm/v4/pkg/release"
 	helmv4driver "helm.sh/helm/v4/pkg/storage/driver"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/metadata"
 	"k8s.io/client-go/rest"
@@ -49,12 +48,7 @@ func (c *Client) listStoredReleases(ctx context.Context, driver string) ([]Relea
 		return nil, fmt.Errorf("create metadata client for listing helm releases: %w", err)
 	}
 
-	resource := schema.GroupVersionResource{Version: "v1", Resource: "secrets"}
-	if isConfigMapReleaseStorage(driver) {
-		resource.Resource = "configmaps"
-	}
-
-	objects, err := client.Resource(resource).
+	objects, err := client.Resource(releaseStorageResource(driver)).
 		List(ctx, metav1.ListOptions{LabelSelector: "owner=helm"})
 	if err != nil {
 		return nil, fmt.Errorf("failed to list helm releases: %w", err)
