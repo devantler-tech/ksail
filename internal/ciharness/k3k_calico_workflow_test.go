@@ -12,7 +12,7 @@ const (
 	defaultBranchGHCRToken = "${{ github.event_name != 'pull_request' && " +
 		"github.ref_type == 'branch' && github.ref_name == github.event.repository.default_branch && " +
 		"secrets.GITHUB_TOKEN || '' }}"
-	defaultBranchDockerHubToken = "${{ github.event_name != 'pull_request' && " +
+	defaultBranchDockerHubToken = "${{ github.event_name != 'pull_request' && !inputs.dockerhub_anonymous && " +
 		"github.ref_type == 'branch' && github.ref_name == github.event.repository.default_branch && " +
 		"secrets.DOCKERHUB_TOKEN || '' }}"
 )
@@ -102,6 +102,7 @@ func assertDockerHubLoginGuard(t *testing.T, steps []harnessStep) {
 	dockerHubLogin := findHarnessStep(t, steps, "🔐 Login to Docker Hub")
 	assert.Equal(t, "${{ secrets.DOCKERHUB_TOKEN }}", dockerHubLogin.Env["DOCKERHUB_TOKEN"])
 	assert.Contains(t, dockerHubLogin.If, "github.event_name != 'pull_request'")
+	assert.Contains(t, dockerHubLogin.If, "!inputs.dockerhub_anonymous")
 	assert.Contains(t, dockerHubLogin.If, "github.ref_type == 'branch'")
 	assert.Contains(
 		t,
@@ -111,4 +112,24 @@ func assertDockerHubLoginGuard(t *testing.T, steps []harnessStep) {
 	assert.Contains(t, dockerHubLogin.If, "vars.DOCKERHUB_USERNAME != ''")
 	assert.Contains(t, dockerHubLogin.If, "env.DOCKERHUB_TOKEN != ''")
 	assert.Equal(t, "${{ env.DOCKERHUB_TOKEN }}", dockerHubLogin.With["password"])
+
+	anonymous := findHarnessStep(t, steps, "Use anonymous registry configuration")
+	assert.Equal(t, "inputs.dockerhub_anonymous", anonymous.If)
+
+	restore := findHarnessStep(t, steps, "📥 Restore Mirror Cache")
+	assert.Equal(t, "${{ !inputs.dockerhub_anonymous }}", restore.If)
+}
+
+func TestK3KCalicoAnonymousTrialKeepsTheWaitingWeeklyCheck(t *testing.T) {
+	t.Parallel()
+
+	contents := readRepoFile(t, ".github/workflows/system-test-k3k-calico.yaml")
+
+	var workflow concurrencyWorkflow
+	require.NoError(t, yaml.Unmarshal(contents, &workflow))
+	assert.Equal(
+		t,
+		"system-test-k3k-calico-${{ github.ref }}${{ inputs.dockerhub_anonymous && ':anonymous' || '' }}",
+		workflow.Concurrency.Group,
+	)
 }
