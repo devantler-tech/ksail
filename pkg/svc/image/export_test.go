@@ -50,3 +50,6 @@ func ArchivePartialPlatformImagesForTest(path string) ([]string, []string, error
 
 // ImportCommandForTest exposes importCommand for white-box testing.
 var ImportCommandForTest = importCommand
+
+// GetHostsDirForTest exposes getHostsDir.
+var GetHostsDirForTest = getHostsDir
