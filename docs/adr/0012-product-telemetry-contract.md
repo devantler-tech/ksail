@@ -104,6 +104,9 @@ Totals are kept as long as Coroot keeps metrics, which is 14 days today, and nev
 longer comparison needs a longer retention there or a stored summary; decide that once there are counts to
 compare.
 
+The collector keeps one running total for each combination of values in memory. It is deleted when the
+collector restarts, or when 30 days pass without a new count.
+
 Devantler Tech operates the collector and Coroot and is responsible for the data. No analytics provider
 receives it. The platform's website statistics are not reused, because they derive a visitor from the IP
 address and browser.

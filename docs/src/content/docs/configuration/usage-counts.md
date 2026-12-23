@@ -11,13 +11,13 @@ ksail telemetry off
 ksail telemetry status
 ```
 
-`ksail telemetry status` shows whether it is on, why, and an example of everything KSail sends.
+`ksail telemetry status` shows whether it is on, why, and an example of what KSail sends.
 
 `DO_NOT_TRACK=1` always keeps it off. CI jobs and scripts send nothing unless someone turned it on for that user.
 
 ## What is sent
 
-One count for each finished command, with these values and nothing else:
+One count for each finished command, with the time it was sent, these values and nothing else:
 
 | Value                               | Example                                 |
 |-------------------------------------|-----------------------------------------|
@@ -40,7 +40,7 @@ Every value comes from a fixed list. KSail never sends names, paths, arguments, 
 
 Your IP address reaches our network, as it does for every connection on the internet. Cloudflare passes the request on to our server. We remove the address before the count is stored, and we keep no access log. Our network keeps a short list of recent connections in memory to find faults.
 
-We keep the history of the counts for 14 days. The server also keeps a running total of each combination of values, and deletes it when 30 days pass without a new count. Nothing in the counts points to a person, so we cannot find or delete the counts of one user.
+We replace the time with the server's own, and keep the history of the counts for 14 days. The server also keeps a running total of each combination of values in memory. That total is deleted when the server restarts, or when 30 days pass without a new count. Nothing in the counts points to a person, so we cannot find or delete the counts of one user.
 
 ## If the server does not answer
 
