@@ -283,11 +283,26 @@ func TestDetectStore_FallsBackToMemoryWhenProbeFails(t *testing.T) {
 }
 
 func TestDetectStore_NeverWritesWithoutASystemStore(t *testing.T) {
-	// The mocked keyring accepts every write, so only the missing store can lead to the fallback.
-	keyring.MockInit()
+	seedProbe(t)
 
 	store, available := credentials.DetectStoreForTest(false)
 
 	assert.False(t, available)
 	assert.IsType(t, &credentials.MemoryStore{}, store)
+	assertProbeUntouched(t)
+}
+
+// seedProbe mocks the keyring and fills the entry that detection would write and then delete.
+func seedProbe(t *testing.T) {
+	t.Helper()
+	keyring.MockInit()
+	require.NoError(t, keyring.Set("ksail", "ksail.store.probe", "untouched"))
+}
+
+func assertProbeUntouched(t *testing.T) {
+	t.Helper()
+
+	value, err := keyring.Get("ksail", "ksail.store.probe")
+	require.NoError(t, err)
+	assert.Equal(t, "untouched", value)
 }

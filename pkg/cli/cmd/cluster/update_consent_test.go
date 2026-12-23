@@ -134,11 +134,19 @@ func TestOptionsMayRepeatTheEffectiveConfiguration(t *testing.T) {
 		},
 		"name from the environment":    {localTalosFile, "KSAIL_METADATA_NAME", "prod", "--name prod"},
 		"context from the environment": {localTalosFile, "KSAIL_SPEC_CONNECTION_CONTEXT", "lab", "--context lab"},
-		"a variable in the file": {
-			localTalosFile + "    provider: ${TEST_PROVIDER}\n", "TEST_PROVIDER", "Hetzner", "--provider Hetzner",
+		"a variable in the context": {
+			localTalosFile + "    connection:\n      context: ${TEST_CONTEXT}\n", "TEST_CONTEXT", "lab", "--context lab",
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
+			// The developer's own environment must not decide the result. KSail ignores empty values.
+			for _, variable := range []string{
+				"KSAIL_METADATA_NAME", "KSAIL_SPEC_CLUSTER_PROVIDER", "KSAIL_SPEC_DISTRIBUTION",
+				"KSAIL_SPEC_CONNECTION_CONTEXT", "TEST_CONTEXT",
+			} {
+				t.Setenv(variable, "")
+			}
+
 			path := filepath.Join(t.TempDir(), "ksail.yaml")
 			require.NoError(t, os.WriteFile(path, []byte(test.file), 0o600))
 
@@ -296,4 +304,22 @@ func TestUpdateCommandRunsOnAnotherClusterWithConsent(t *testing.T) {
 		_, _, err := executeUpdateCommandIn(t, inPlaceUpgraderFake(), named)
 		require.NoError(t, err)
 	})
+}
+
+//nolint:paralleltest // overrides the process-global TTY checker.
+func TestAnUnusedVariableInTheNameStillNeedsConsent(t *testing.T) {
+	t.Cleanup(confirm.SetTTYCheckerForTests(func() bool { return false }))
+
+	path := filepath.Join(t.TempDir(), "ksail.yaml")
+	require.NoError(t, os.WriteFile(
+		path,
+		[]byte(strings.Replace(localTalosFile, "name: local", "name: ${UNSET_NAME}", 1)),
+		0o600,
+	))
+
+	cmd := cluster.NewUpdateCmd()
+	require.NoError(t, cmd.ParseFlags([]string{"--name", "prod"}))
+
+	_, err := cluster.ExportConfirmOtherCluster(cmd, path, false)
+	require.ErrorIs(t, err, cluster.ErrOtherClusterConsentRequired)
 }

@@ -56,8 +56,8 @@ type describedCluster struct {
 func readDescribedCluster(configFile string) (describedCluster, error) {
 	var described describedCluster
 
-	// An option that repeats what the environment or a variable in the file already says points at the same
-	// cluster, so read the file as KSail does.
+	// An option that repeats what the environment already says points at the same cluster, so read the file as
+	// KSail does. Of these settings, it expands variables only in the context.
 	config, err := ksailconfigmanager.InitializeViper(configFile)
 	if err != nil {
 		return described, fmt.Errorf("find config file: %w", err)
@@ -68,13 +68,12 @@ func readDescribedCluster(configFile string) (describedCluster, error) {
 		return described, fmt.Errorf("read config file: %w", err)
 	}
 
-	value := func(key string) string { return envvar.Expand(config.GetString(key)) }
 	cluster := &described.Spec.Cluster
 
-	described.Metadata.Name = value("metadata.name")
-	cluster.Distribution = v1alpha1.Distribution(value("spec.cluster.distribution"))
-	cluster.Provider = v1alpha1.Provider(value("spec.cluster.provider"))
-	cluster.Connection.Context = value("spec.cluster.connection.context")
+	described.Metadata.Name = config.GetString("metadata.name")
+	cluster.Distribution = v1alpha1.Distribution(config.GetString("spec.cluster.distribution"))
+	cluster.Provider = v1alpha1.Provider(config.GetString("spec.cluster.provider"))
+	cluster.Connection.Context = envvar.Expand(config.GetString("spec.cluster.connection.context"))
 
 	if cluster.Distribution == "" {
 		cluster.Distribution = v1alpha1.DistributionVanilla
