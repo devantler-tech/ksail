@@ -1,6 +1,7 @@
 package telemetry
 
 import (
+	"cmp"
 	"context"
 	"runtime"
 	"slices"
@@ -92,7 +93,7 @@ func (r *Run) event(executed *cobra.Command, err error) (Event, bool) {
 		Version:      r.client.Version,
 		OS:           runtime.GOOS,
 		Arch:         runtime.GOARCH,
-		Interface:    InterfaceCLI,
+		Interface:    cmp.Or(r.client.Getenv(startedByEnvVar), InterfaceCLI),
 		Operation:    operation,
 		Operations:   operations,
 		Experimental: isExperimental(executed),

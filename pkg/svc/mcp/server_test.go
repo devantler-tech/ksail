@@ -231,3 +231,33 @@ func TestNewServer_CallTool(t *testing.T) {
 	assert.Equal(t, "echo hello", response["command"])
 	assert.Contains(t, response["output"], "hello")
 }
+
+// TestNewServer_CallToolNamesTheInterface runs `printenv KSAIL_STARTED_BY` as the tool, so that the
+// answer is what a KSail command would read.
+func TestNewServer_CallToolNamesTheInterface(t *testing.T) {
+	t.Parallel()
+
+	if runtime.GOOS == windowsOS {
+		t.Skip("Windows has no printenv")
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), testTimeout)
+	defer cancel()
+
+	root := &cobra.Command{Use: "printenv"}
+	root.AddCommand(&cobra.Command{Use: "KSAIL_STARTED_BY", Run: func(*cobra.Command, []string) {}})
+
+	session := connectClientServer(ctx, t, mcp.ServerConfig{Name: "test-server", RootCmd: root})
+
+	result, err := session.CallTool(ctx, &mcpsdk.CallToolParams{Name: "KSAIL_STARTED_BY"})
+	require.NoError(t, err)
+	require.False(t, result.IsError)
+	require.Len(t, result.Content, 1)
+
+	text, isText := result.Content[0].(*mcpsdk.TextContent)
+	require.True(t, isText)
+
+	var response map[string]any
+	require.NoError(t, json.Unmarshal([]byte(text.Text), &response))
+	assert.Equal(t, "mcp\n", response["output"])
+}
