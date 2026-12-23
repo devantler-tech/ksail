@@ -216,6 +216,48 @@ func TestSnapshotManager_EnsureTalosSnapshot_CancelledWhileAMissingImageIsReport
 	assert.ElementsMatch(t, []string{buildServerPath, buildSSHKeyPath}, api.deletedPaths())
 }
 
+func TestSnapshotManager_EnsureTalosSnapshot_CancelledDuringTheLastCleanup(t *testing.T) {
+	t.Parallel()
+
+	for _, end := range []struct {
+		name     string
+		status   int
+		attempts int
+	}{
+		{name: "missing image", status: http.StatusNotFound, attempts: 1},
+		{name: "attempts used up", status: http.StatusOK, attempts: 3},
+	} {
+		t.Run(end.name, func(t *testing.T) {
+			t.Parallel()
+
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+
+			uploader := &sequenceUploader{results: []uploadOutcome{{err: errDownloadExited}}}
+			api := &buildResourcesAPI{created: func() bool {
+				// Only the cleanup looks for the build's resources.
+				if uploader.callCount() == end.attempts {
+					cancel()
+				}
+
+				return true
+			}}
+			client := newBuildResourcesAPI(t, api)
+			manager := hetzner.NewSnapshotManagerWithUploaderForTest(client, uploader, nil)
+			manager.SetImageProbeForTest(func(context.Context, *url.URL) (int, error) {
+				return end.status, nil
+			})
+
+			_, err := manager.EnsureTalosSnapshot(ctx, "retry-cluster", "v1.9.0", "abc123", nil)
+
+			require.ErrorIs(t, err, context.Canceled)
+			require.ErrorIs(t, err, errDownloadExited)
+			assert.Equal(t, end.attempts, uploader.callCount())
+			assert.Len(t, api.deletedPaths(), 2*end.attempts, "the cleanup still finishes")
+		})
+	}
+}
+
 func TestSnapshotManager_EnsureTalosSnapshot_ReportsAFailedCleanupWhenTheBuildStops(t *testing.T) {
 	t.Parallel()
 

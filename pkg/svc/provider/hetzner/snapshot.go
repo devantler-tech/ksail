@@ -320,13 +320,20 @@ func (sm *SnapshotManager) prepareDownloadRetry(
 
 // withBuildCleanup deletes the failed attempt's temporary server and SSH key before a download
 // failure ends the build, so a resource the uploader could not remove does not keep running.
-// A failed deletion is reported together with buildErr.
+// A failed deletion is reported together with buildErr, and so is a cancellation that arrives
+// while the deletion runs, which the cancellation itself does not stop.
 func (sm *SnapshotManager) withBuildCleanup(
 	ctx context.Context,
 	buildID string,
 	buildErr error,
 ) error {
 	cleanupErr := sm.deleteBuildResources(ctx, buildID)
+
+	ctxErr := ctx.Err()
+	if ctxErr != nil && !errors.Is(buildErr, ctxErr) {
+		buildErr = errors.Join(buildErr, ctxErr)
+	}
+
 	if cleanupErr == nil {
 		return buildErr
 	}
