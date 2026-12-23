@@ -24,12 +24,12 @@ An AI assistant starts KSail itself, and some assistants pass on only a few vari
 
 ## Turn it down
 
-| To                                | Set                                                                  |
-|-----------------------------------|----------------------------------------------------------------------|
-| Leave out HTTP calls              | `OTEL_GO_DISABLED_INSTRUMENTATIONS=nethttp`                          |
-| Leave out gRPC calls              | `OTEL_GO_DISABLED_INSTRUMENTATIONS=grpc`                             |
-| Record one command in ten         | `OTEL_TRACES_SAMPLER=traceidratio` and `OTEL_TRACES_SAMPLER_ARG=0.1` |
-| Turn traces off                   | `OTEL_TRACES_EXPORTER=none`                                          |
+| To                        | Set                                                                  |
+|---------------------------|----------------------------------------------------------------------|
+| Leave out HTTP calls      | `OTEL_GO_DISABLED_INSTRUMENTATIONS=nethttp`                          |
+| Leave out gRPC calls      | `OTEL_GO_DISABLED_INSTRUMENTATIONS=grpc`                             |
+| Record one command in ten | `OTEL_TRACES_SAMPLER=traceidratio` and `OTEL_TRACES_SAMPLER_ARG=0.1` |
+| Turn traces off           | `OTEL_TRACES_EXPORTER=none`                                          |
 
 These settings are about traces only.
 
