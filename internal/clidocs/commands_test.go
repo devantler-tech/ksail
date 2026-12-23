@@ -40,17 +40,22 @@ func TestDocumentedCommandsExist(t *testing.T) {
 	t.Parallel()
 
 	files := []string{"README.md", "vsce/README.md", "CONTRIBUTING.md"}
-	root := os.DirFS(repositoryRoot)
+	repository := os.DirFS(repositoryRoot)
 
-	err := fs.WalkDir(root, "docs/src/content", func(path string, _ fs.DirEntry, err error) error {
-		if extension := filepath.Ext(path); extension == ".md" || extension == ".mdx" {
-			files = append(files, path)
-		}
+	err := fs.WalkDir(
+		repository,
+		"docs/src/content",
+		func(path string, _ fs.DirEntry, err error) error {
+			if extension := filepath.Ext(path); extension == ".md" || extension == ".mdx" {
+				files = append(files, path)
+			}
 
-		return err
-	})
+			return err
+		},
+	)
 	require.NoError(t, err)
 
+	root := newRootCommand()
 	checked := 0
 
 	for _, file := range files {
@@ -58,7 +63,7 @@ func TestDocumentedCommandsExist(t *testing.T) {
 		for _, match := range documentedCommand.FindAllStringSubmatch(text, -1) {
 			checked++
 
-			requireCommand(t, file, words(match[1]))
+			requireCommand(t, root, file, words(match[1]))
 		}
 	}
 
@@ -73,9 +78,10 @@ func TestExtensionCommandsExist(t *testing.T) {
 		clusters = "vsce/src/ksail/clusters.ts"
 	)
 
+	root := newRootCommand()
 	serverCommands := stringArray.FindAllStringSubmatch(read(t, server), -1)
 	require.Len(t, serverCommands, 1, "the command that starts the AI server")
-	requireCommand(t, server, literals(serverCommands[0][1]))
+	requireCommand(t, root, server, literals(serverCommands[0][1]))
 
 	functions := strings.Split(read(t, clusters), "\n}\n")
 	common := functions[slices.IndexFunc(functions, func(function string) bool {
@@ -96,10 +102,10 @@ func TestExtensionCommandsExist(t *testing.T) {
 
 			checked++
 
-			requireCommand(t, clusters, args)
+			requireCommand(t, root, clusters, args)
 
 			for _, option := range appended.FindAllStringSubmatch(function, -1) {
-				requireCommand(t, clusters, []string{args[0], args[1], option[1]})
+				requireCommand(t, root, clusters, []string{args[0], args[1], option[1]})
 			}
 		}
 
@@ -108,12 +114,13 @@ func TestExtensionCommandsExist(t *testing.T) {
 
 			requireCommand(
 				t,
+				root,
 				clusters,
 				[]string{"cluster", match[1], "--name", "value", "--provider", "Docker"},
 			)
 
 			for _, option := range appended.FindAllStringSubmatch(function, -1) {
-				requireCommand(t, clusters, []string{"cluster", match[1], option[1]})
+				requireCommand(t, root, clusters, []string{"cluster", match[1], option[1]})
 			}
 		}
 	}
@@ -121,13 +128,19 @@ func TestExtensionCommandsExist(t *testing.T) {
 	require.GreaterOrEqual(t, checked, 11, "the search no longer finds the extension's commands")
 }
 
+// newRootCommand builds every command of KSail. That is slow, so each test does it once.
+func newRootCommand() *cobra.Command {
+	root := cmd.NewRootCmd("1.0.0", "", "")
+	root.InitDefaultVersionFlag()
+
+	return root
+}
+
 // requireCommand fails the test unless args name a command with current options.
-func requireCommand(t *testing.T, file string, args []string) {
+func requireCommand(t *testing.T, root *cobra.Command, file string, args []string) {
 	t.Helper()
 
 	line := "ksail " + strings.Join(args, " ")
-	root := cmd.NewRootCmd("1.0.0", "", "")
-	root.InitDefaultVersionFlag()
 
 	command, rest, err := root.Find(args)
 	if err != nil || (command == root && !isFlagOnly(args)) {
