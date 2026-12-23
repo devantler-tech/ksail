@@ -57,6 +57,10 @@ var (
 	// namespaceAnchor finds an anchor of a strategic merge patch on a Namespace.
 	namespaceAnchor = regexp.MustCompile(`"[-+<=^X]?\(namespace\)":`)
 	pathSeparator   = regexp.MustCompile(`(\s|\\[nrt])*\.(\s|\\[nrt])*`)
+	// variable finds an innermost variable, as Kyverno does.
+	variable = regexp.MustCompile(`\{\{(?:\{[^{}]*\}|[^{}])*\}\}`)
+	// quoted finds the quoted field names and literals of an expression without escapes.
+	quoted = regexp.MustCompile("\"[^\"]*\"|'[^']*'|`[^`]*`")
 	// escapedCharacter finds a character that a quoted identifier writes as \uXXXX. The
 	// text is JSON, which doubles the backslash.
 	escapedCharacter = regexp.MustCompile(`\\\\u([0-9a-fA-F]{4})`)
@@ -134,9 +138,9 @@ func asList(value any) []any {
 // sources and are used as they are: only the source that renders a Namespace has the
 // policies and the requester that decide its labels, so it admits them.
 //
-// It returns the resulting Namespaces. One with a mutation that could not be
-// evaluated is left out: its labels are unknown, not those in Git. So is one that is
-// rendered more than once and ends up with different labels. warn receives the
+// It returns the resulting Namespaces. One with a mutation that may write labels and
+// could not be evaluated is left out: its labels are unknown, not those in Git. So is one
+// that is rendered more than once and ends up with different labels. warn receives the
 // mutations that could not be evaluated so the caller can name them; it may be nil.
 func (e *Engine) AdmitNamespaces(
 	ctx context.Context,
@@ -174,7 +178,7 @@ func (e *Engine) AdmitNamespaces(
 			}
 		}
 
-		unknown[name] = unknown[name] || state.uncertain
+		unknown[name] = unknown[name] || state.labelsUnknown || e.unappliedLabelWrite(name)
 
 		admitted = append(admitted, resource.Object)
 	}
@@ -416,6 +420,8 @@ func withoutFixedPatchText(value any) any {
 		for index, child := range typed {
 			typed[index] = withoutFixedPatchText(child)
 		}
+	case string:
+		return withoutLiterals(typed)
 	}
 
 	return value
@@ -437,11 +443,31 @@ func variableTexts(patch any) []string {
 		}
 	case string:
 		if strings.Contains(typed, "{{") {
-			texts = append(texts, typed)
+			texts = append(texts, withoutLiterals(typed))
 		}
 	}
 
 	return texts
+}
+
+// withoutLiterals empties the quoted literals in the variables of text. They stand for
+// themselves, so {{ 'request.name' }} reads no request. A variable with an escape is kept
+// as it is, because the escape can move the end of a literal.
+func withoutLiterals(text string) string {
+	return variable.ReplaceAllStringFunc(text, func(expression string) string {
+		if strings.Contains(expression, `\`) {
+			return expression
+		}
+
+		return quoted.ReplaceAllStringFunc(expression, func(token string) string {
+			// Double quotes hold a field name, which is read.
+			if token[0] == '"' {
+				return token
+			}
+
+			return token[:1] + token[:1]
+		})
+	})
 }
 
 // unknownInput explains which input of rule is not available offline, or returns an

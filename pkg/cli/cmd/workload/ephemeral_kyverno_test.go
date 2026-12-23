@@ -64,7 +64,8 @@ metadata:
 }
 
 // The disposable cluster creates Namespaces before the policies are active, so the labels
-// are the ones it has, whatever the source declares or a mutation would add.
+// are the ones it has, whatever the source declares. A Namespace that a mutation would or
+// may label differently is named.
 func TestObservedKyvernoSelectsOnObservedNamespaceLabels(t *testing.T) {
 	t.Parallel()
 
@@ -87,15 +88,24 @@ metadata:
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
-			_, err := evaluateObserved(
+			const unmutated = `Namespace "default" was created before the policies were active`
+
+			warnings, err := evaluateObserved(
 				t, observed, inProd, required, namespaceLabelFromConfigMap, namespace,
 			)
 			require.ErrorContains(t, err, name)
+			assert.Contains(t, warnings, unmutated)
 
-			warnings, err := evaluateObserved(
+			warnings, err = evaluateObserved(
 				t, observed, namespace, required, namespaceLabelMutation, inProd,
 			)
 			require.NoError(t, err)
+			assert.Contains(t, warnings, unmutated)
+
+			warnings, err = evaluateObserved(
+				t, observed, inProd, required, namespaceLabelMutation, namespace,
+			)
+			require.ErrorContains(t, err, name)
 			assert.Empty(t, warnings)
 
 			warnings, err = evaluateObserved(t, observed, "", required, inProd)

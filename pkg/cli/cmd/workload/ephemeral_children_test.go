@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -26,8 +27,10 @@ type childAdmission struct {
 	children   []*unstructured.Unstructured
 	namespaces []*unstructured.Unstructured
 	err        error
-	observed   int
-	roots      []*unstructured.Unstructured
+	// namespacesErr fails only the read of the Namespaces.
+	namespacesErr error
+	observed      int
+	roots         []*unstructured.Unstructured
 }
 
 func (c *childAdmission) ObserveChildren(
@@ -44,7 +47,7 @@ func (c *childAdmission) ObserveChildren(
 func (c *childAdmission) ObserveNamespaces(
 	context.Context,
 ) ([]*unstructured.Unstructured, error) {
-	return c.namespaces, c.err
+	return c.namespaces, errors.Join(c.err, c.namespacesErr)
 }
 
 //nolint:paralleltest // replaces the isolated lifecycle/client factories
@@ -64,6 +67,8 @@ func TestValidateObservedChildFailsCELAndCleansUp(t *testing.T) {
 	client := &childAdmission{
 		apply:    func(context.Context, *unstructured.Unstructured) error { return nil },
 		children: []*unstructured.Unstructured{child},
+		// Only the Kyverno policies, which are off here, need the Namespaces.
+		namespacesErr: assert.AnError,
 	}
 	restore := workload.ExportSetEphemeralAdmissionClient(
 		func(string, string) (ephemeral.Client, error) { return client, nil },
@@ -85,17 +90,10 @@ func TestValidateObservedChildFailsCELAndCleansUp(t *testing.T) {
 	var output bytes.Buffer
 	cmd.SetOut(&output)
 	cmd.SetErr(&output)
-	cmd.SetArgs(
-		[]string{
-			root,
-			"--ephemeral",
-			"--ephemeral-children",
-			"--schema-location",
-			schemaPath,
-			"--rules",
-			rules,
-		},
-	)
+	cmd.SetArgs([]string{
+		root, "--ephemeral", "--ephemeral-children",
+		"--schema-location", schemaPath, "--rules", rules,
+	})
 	err = cmd.ExecuteContext(t.Context())
 	require.ErrorContains(t, err, "no-privileged-children")
 	require.ErrorContains(t, err, "unsafe-child")

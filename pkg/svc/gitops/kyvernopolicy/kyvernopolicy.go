@@ -137,7 +137,9 @@ type Engine struct {
 	validating []kyvernov1.PolicyInterface
 	mutating   []kyvernov1.PolicyInterface
 	// external holds the policies with mutations that need a cluster or registry.
-	external        []kyvernov1.PolicyInterface
+	external []kyvernov1.PolicyInterface
+	// unapplied holds the policies.kyverno.io documents whose mutations are not applied.
+	unapplied       []map[string]any
 	apiCallFixtures bool
 	namespaces      corev1listers.NamespaceLister
 	config          config.Configuration
@@ -151,6 +153,16 @@ type EngineOption func(*engineOptions)
 type engineOptions struct {
 	apiCallResponses  APICallResponses
 	observedResources bool
+	unapplied         []map[string]any
+}
+
+// WithUnappliedPolicies names the policies.kyverno.io mutating policies that also act on
+// the objects. Their mutations are not applied offline, so AdmitNamespaces leaves out a
+// Namespace whose labels one of them may change.
+func WithUnappliedPolicies(docs []map[string]any) EngineOption {
+	return func(options *engineOptions) {
+		options.unapplied = docs
+	}
 }
 
 // WithObservedResources validates objects as they were collected from a
@@ -199,6 +211,7 @@ func NewEngine(
 		validating:      validating,
 		mutating:        mutating,
 		external:        external,
+		unapplied:       options.unapplied,
 		apiCallFixtures: options.apiCallResponses != nil,
 		namespaces:      namespaceLister(namespaces),
 		config:          cfg,

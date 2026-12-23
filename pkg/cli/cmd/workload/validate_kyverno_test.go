@@ -534,6 +534,49 @@ spec:
 	assert.Equal(t, map[string]bool{"dev": false, "prod": true}, results)
 }
 
+// A MutatingPolicy is not applied offline. Whichever kustomization renders it, a rule that
+// selects on a label it may write must be named, not skipped.
+func TestValidateKyvernoNamesRuleBehindUnappliedNamespaceLabel(t *testing.T) {
+	t.Parallel()
+
+	const labelNamespaces = `apiVersion: policies.kyverno.io/v1
+kind: MutatingPolicy
+metadata:
+  name: tier-namespaces
+spec:
+  matchConstraints:
+    resourceRules:
+    - apiGroups: [""]
+      apiVersions: [v1]
+      operations: [CREATE]
+      resources: [namespaces]
+  mutations:
+  - patchType: ApplyConfiguration
+    applyConfiguration:
+      expression: 'Object{metadata: Object.metadata{labels: {"tier": "prod"}}}'
+`
+
+	for _, folder := range []string{"app", "namespaces-a"} {
+		root := writeLayeredTree(t, "", "staging")
+
+		content := teamNamespacePolicy
+		file := "policy.yaml"
+
+		if folder == "namespaces-a" {
+			content = "apiVersion: v1\nkind: Namespace\nmetadata:\n  name: apps\n"
+			file = "namespace.yaml"
+		}
+
+		require.NoError(t, os.WriteFile(
+			filepath.Join(root, folder, file), []byte(content+"\n---\n"+labelNamespaces), 0o600,
+		))
+
+		output, err := runValidate(t, root, "--kyverno-policies")
+		require.NoError(t, err)
+		assert.Contains(t, output, `rule "check-team" not evaluable offline`, folder)
+	}
+}
+
 // A kustomization's own Namespace wins over one rendered elsewhere, even when the
 // others disagree among themselves.
 func TestValidateKyvernoOwnNamespaceWins(t *testing.T) {

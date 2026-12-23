@@ -22,9 +22,29 @@ type mutationState struct {
 	// object may then differ from the cluster's, so a later rule whose result
 	// depends on the object is reported instead of applied.
 	uncertain bool
+	// labelsUnknown is set once such a mutation may write labels.
+	labelsUnknown bool
 	// failed holds the policies that were reported as failed. None of their
 	// mutations are applied, so they are not evaluated in the second pass either.
 	failed []kyvernov1.PolicyInterface
+}
+
+// leaveOut records the rules of policy that were reported instead of applied.
+func (state *mutationState) leaveOut(policy kyvernov1.PolicyInterface, reported []Violation) {
+	if len(reported) == 0 {
+		return
+	}
+
+	state.uncertain = true
+	state.labelsUnknown = state.labelsUnknown || unknownLabelWrite(policy, reported)
+}
+
+// fail records that none of policy's mutations are applied.
+func (state *mutationState) fail(policy kyvernov1.PolicyInterface) {
+	state.uncertain = true
+	state.labelsUnknown = state.labelsUnknown ||
+		slices.ContainsFunc(policy.GetSpec().Rules, mayWriteLabels)
+	state.failed = append(state.failed, policy)
 }
 
 func (e *Engine) mutateAdmission(
@@ -159,7 +179,8 @@ func (e *Engine) evaluateMutationWebhook(
 		}
 
 		violations = append(violations, unsupported...)
-		state.uncertain = state.uncertain || len(unsupported) > 0
+
+		state.leaveOut(policy, unsupported)
 
 		if policyContext == nil {
 			continue
@@ -172,8 +193,7 @@ func (e *Engine) evaluateMutationWebhook(
 			// A mutation that fails offline may read something only the cluster has,
 			// so none of its changes are known. It is reported and left out.
 			violations = append(violations, mutationErrors(policy, response)...)
-			state.uncertain = true
-			state.failed = append(state.failed, policy)
+			state.fail(policy)
 		case len(response.PatchedResource.Object) > 0:
 			resource = response.PatchedResource
 		}

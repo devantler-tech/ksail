@@ -5,6 +5,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
 	"time"
 
@@ -93,9 +95,13 @@ func runValidateWithChildren(
 				flags.children.wait,
 			)
 
-			children, namespaces, err := observeChildren(ctx, observer, plan, flags.children.wait)
+			children, err := observer.ObserveChildren(ctx, plan.Resources, flags.children.wait)
 			if err != nil {
-				return err
+				return fmt.Errorf("observe operator-generated children: %w", err)
+			}
+
+			if len(children) == 0 {
+				return fmt.Errorf("%w: no children returned", ephemeral.ErrObservation)
 			}
 
 			notify.WriteMessage(notify.Message{
@@ -105,7 +111,7 @@ func runValidateWithChildren(
 				Args:    []any{len(children), flags.children.wait},
 			})
 
-			err = validator.validate(ctx, cmd, plan, children, namespaces)
+			err = validator.validate(ctx, cmd, plan, children, observer)
 			if err != nil {
 				return fmt.Errorf("validate operator-generated children: %w", err)
 			}
@@ -118,28 +124,6 @@ func runValidateWithChildren(
 			return nil
 		},
 	})
-}
-
-// observeChildren returns the children of the plan's resources and the Namespaces of the
-// cluster they are in.
-func observeChildren(
-	ctx context.Context, observer childObserver, plan *ephemeral.Plan, wait time.Duration,
-) ([]*unstructured.Unstructured, []*unstructured.Unstructured, error) {
-	children, err := observer.ObserveChildren(ctx, plan.Resources, wait)
-	if err != nil {
-		return nil, nil, fmt.Errorf("observe operator-generated children: %w", err)
-	}
-
-	if len(children) == 0 {
-		return nil, nil, fmt.Errorf("%w: no children returned", ephemeral.ErrObservation)
-	}
-
-	namespaces, err := observer.ObserveNamespaces(ctx)
-	if err != nil {
-		return nil, nil, fmt.Errorf("observe Namespaces of generated children: %w", err)
-	}
-
-	return children, namespaces, nil
 }
 
 type observedValidator struct {
@@ -181,7 +165,7 @@ func prepareObservedValidator(
 
 func (v *observedValidator) validate(
 	ctx context.Context, cmd *cobra.Command, plan *ephemeral.Plan,
-	children, namespaces []*unstructured.Unstructured,
+	children []*unstructured.Unstructured, observer childObserver,
 ) error {
 	data, err := observedManifestBytes(children)
 	if err != nil {
@@ -203,6 +187,12 @@ func (v *observedValidator) validate(
 
 	if !v.kyvernoPolicies {
 		return nil
+	}
+
+	// Only the policies read the Namespaces, so the other checks do not depend on them.
+	namespaces, err := observer.ObserveNamespaces(ctx)
+	if err != nil {
+		return fmt.Errorf("observe Namespaces of generated children: %w", err)
 	}
 
 	policySink := &celViolationSink{content: "Kyverno policy warning: %s"}
@@ -240,7 +230,8 @@ const observedChildrenSource = "operator-generated children"
 
 // evaluateObservedKyverno checks the collected children in data. observedNamespaces are
 // the Namespaces of the disposable cluster: it creates them before the policies are
-// active, so what their mutations did to the labels there can only be read, not derived.
+// active. The children were admitted with the labels they have there, so those are used,
+// and a Namespace that the policies may label differently is named.
 func evaluateObservedKyverno(
 	ctx context.Context,
 	plan *ephemeral.Plan,
@@ -249,16 +240,9 @@ func evaluateObservedKyverno(
 	skipKinds []string,
 	sink *celViolationSink,
 ) error {
-	contextDocs := make([]map[string]any, 0, len(plan.Resources)+len(plan.Namespaces))
-	for _, obj := range plan.Resources {
-		contextDocs = append(contextDocs, obj.Object)
-	}
-
-	for _, obj := range plan.Namespaces {
-		contextDocs = append(contextDocs, obj.Object)
-	}
-
-	policies, err := splitKyvernoPolicies(contextDocs, skipKinds)
+	policies, err := splitKyvernoPolicies(
+		documentsOf(slices.Concat(plan.Resources, plan.Namespaces)), skipKinds,
+	)
 	if err != nil {
 		return err
 	}
@@ -268,9 +252,11 @@ func evaluateObservedKyverno(
 		return err
 	}
 
-	namespaces := make([]map[string]any, 0, len(observedNamespaces))
-	for _, namespace := range observedNamespaces {
-		namespaces = append(namespaces, namespace.Object)
+	namespaces := documentsOf(observedNamespaces)
+
+	err = warnUnmutatedNamespaces(ctx, policies, namespaces, targets.targets, sink)
+	if err != nil {
+		return err
 	}
 
 	engine := kyvernopolicy.NewEngine(
@@ -298,6 +284,61 @@ func evaluateObservedKyverno(
 
 	if len(blocking) > 0 {
 		return fmt.Errorf("%w:\n  %s", ErrKyvernoPolicyViolation, strings.Join(blocking, "\n  "))
+	}
+
+	return nil
+}
+
+func documentsOf(objects []*unstructured.Unstructured) []map[string]any {
+	docs := make([]map[string]any, 0, len(objects))
+	for _, object := range objects {
+		docs = append(docs, object.Object)
+	}
+
+	return docs
+}
+
+// warnUnmutatedNamespaces names the Namespaces of targets whose labels would differ, or
+// may differ, had the policies' mutations run when the Namespace was created.
+func warnUnmutatedNamespaces(
+	ctx context.Context,
+	policies kyvernoSplit,
+	namespaces, targets []map[string]any,
+	sink *celViolationSink,
+) error {
+	var used []map[string]any
+
+	for _, namespace := range namespaces {
+		name, _ := kyvernopolicy.NamespaceDocumentName(namespace)
+		if slices.ContainsFunc(targets, func(target map[string]any) bool {
+			object := unstructured.Unstructured{Object: target}
+
+			return object.GetNamespace() == name
+		}) {
+			used = append(used, namespace)
+		}
+	}
+
+	admitted, err := newKyvernoEngine(policies, nil).AdmitNamespaces(ctx, used, nil, nil, nil)
+	if err != nil {
+		return fmt.Errorf("apply Kyverno mutations to observed Namespaces: %w", err)
+	}
+
+	for _, namespace := range used {
+		observed := unstructured.Unstructured{Object: namespace}
+
+		if !slices.ContainsFunc(admitted, func(doc map[string]any) bool {
+			mutated := unstructured.Unstructured{Object: doc}
+
+			return mutated.GetName() == observed.GetName() &&
+				maps.Equal(mutated.GetLabels(), observed.GetLabels())
+		}) {
+			sink.add(fmt.Sprintf(
+				"Namespace %q was created before the policies were active, and a mutation of "+
+					"theirs may give it other labels in a cluster; rules that select on its "+
+					"labels were evaluated with the ones observed", observed.GetName(),
+			))
+		}
 	}
 
 	return nil

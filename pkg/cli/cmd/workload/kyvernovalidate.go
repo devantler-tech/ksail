@@ -126,7 +126,7 @@ func evaluateKyvernoDocuments(
 		return nil
 	}
 
-	engine := newKyvernoEngine(split.policies, nil, apiCallResponses)
+	engine := newKyvernoEngine(split, apiCallResponses)
 
 	namespaces, err := engine.AdmitNamespaces(
 		ctx,
@@ -193,20 +193,17 @@ func skippedNamespaceWarner(
 	}
 }
 
-// newKyvernoEngine returns an engine that answers API calls from apiCallResponses,
-// when the caller supplied any.
+// newKyvernoEngine returns an engine for split's policies that answers API calls from
+// apiCallResponses, when the caller supplied any.
 func newKyvernoEngine(
-	policies []kyvernov1.PolicyInterface,
-	namespaces []map[string]any,
-	apiCallResponses kyvernopolicy.APICallResponses,
+	split kyvernoSplit, apiCallResponses kyvernopolicy.APICallResponses,
 ) *kyvernopolicy.Engine {
-	if apiCallResponses == nil {
-		return kyvernopolicy.NewEngine(policies, namespaces)
+	options := []kyvernopolicy.EngineOption{kyvernopolicy.WithUnappliedPolicies(split.unapplied)}
+	if apiCallResponses != nil {
+		options = append(options, kyvernopolicy.WithAPICallResponses(apiCallResponses))
 	}
 
-	return kyvernopolicy.NewEngine(
-		policies, namespaces, kyvernopolicy.WithAPICallResponses(apiCallResponses),
-	)
+	return kyvernopolicy.NewEngine(split.policies, nil, options...)
 }
 
 // evaluateKyvernoTargets evaluates every target document and returns the
@@ -308,7 +305,7 @@ func (output admittedOutput) admitNamespaces(
 
 	split.addSharedClusterPolicies(docs, policies)
 
-	admitted, err := newKyvernoEngine(split.policies, nil, apiCallResponses).
+	admitted, err := newKyvernoEngine(split, apiCallResponses).
 		AdmitNamespaces(ctx, docs, nil, output.identity, nil)
 	if err != nil {
 		return nil, fmt.Errorf("admit Namespaces: %w", err)
@@ -441,17 +438,19 @@ type kyvernoShared struct {
 }
 
 // sharedClusterPolicy is one decoded cluster-scoped Kyverno policy, keyed by kind
-// and name. Exactly one of classic and cel is set.
+// and name. Exactly one of classic, cel and unapplied is set.
 type sharedClusterPolicy struct {
 	key     string
 	classic kyvernov1.PolicyInterface
 	cel     policiesv1beta1.ValidatingPolicyLike
+	// unapplied is a mutating policy that is not applied offline.
+	unapplied map[string]any
 }
 
 // clusterPolicyKey identifies a cluster-scoped policy document by kind and name,
 // the identity a cluster stores it under. ok is false for any other document.
 func clusterPolicyKey(doc map[string]any) (string, bool) {
-	if !kyvernopolicy.IsClusterScopedPolicy(doc) {
+	if !kyvernopolicy.IsClusterScopedPolicy(doc) && !kyvernopolicy.IsClusterMutatingPolicy(doc) {
 		return "", false
 	}
 
@@ -462,7 +461,7 @@ func clusterPolicyKey(doc map[string]any) (string, bool) {
 }
 
 // sharedClusterPolicies collects the cluster-scoped Kyverno policies —
-// ClusterPolicy and ValidatingPolicy — rendered across every kustomization's
+// ClusterPolicy, ValidatingPolicy and MutatingPolicy — rendered across every kustomization's
 // output. A cluster-scoped policy governs every namespace once applied, so it
 // applies to documents whichever kustomization delivers them: a policy shipped by
 // an infrastructure layer must still catch a workload in an apps layer.
@@ -490,9 +489,13 @@ func sharedClusterPolicies(outputs []admittedOutput) []sharedClusterPolicy {
 			entry := sharedClusterPolicy{key: key}
 
 			var err error
-			if kyvernopolicy.IsPolicy(doc) {
+
+			switch {
+			case kyvernopolicy.IsPolicy(doc):
 				entry.classic, err = kyvernopolicy.DecodePolicy(doc)
-			} else {
+			case kyvernopolicy.IsClusterMutatingPolicy(doc):
+				entry.unapplied = doc
+			default:
 				entry.cel, err = kyvernopolicy.DecodeValidatingPolicy(doc)
 			}
 
@@ -533,9 +536,12 @@ func (s *kyvernoSplit) addSharedClusterPolicies(
 			continue
 		}
 
-		if policy.classic != nil {
+		switch {
+		case policy.classic != nil:
 			s.policies = append(s.policies, policy.classic)
-		} else {
+		case policy.unapplied != nil:
+			s.unapplied = append(s.unapplied, policy.unapplied)
+		default:
 			s.celPolicies = append(s.celPolicies, policy.cel)
 		}
 	}
@@ -546,7 +552,9 @@ func (s *kyvernoSplit) addSharedClusterPolicies(
 type kyvernoSplit struct {
 	policies    []kyvernov1.PolicyInterface
 	celPolicies []policiesv1beta1.ValidatingPolicyLike
-	targets     []map[string]any
+	// unapplied holds the mutating policies that are not applied offline.
+	unapplied []map[string]any
+	targets   []map[string]any
 }
 
 // splitKyvernoPolicies separates the Kyverno policies in docs, classic and CEL,
@@ -581,6 +589,10 @@ func splitKyvernoPolicies(docs []map[string]any, skipKinds []string) (kyvernoSpl
 			split.celPolicies = append(split.celPolicies, policy)
 
 			continue
+		}
+
+		if kyvernopolicy.IsClusterMutatingPolicy(doc) {
+			split.unapplied = append(split.unapplied, doc)
 		}
 
 		if kind, _ := doc["kind"].(string); kind != "" {
