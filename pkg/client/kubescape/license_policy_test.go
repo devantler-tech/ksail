@@ -1,6 +1,7 @@
 package kubescape_test
 
 import (
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -38,7 +39,16 @@ func (classifier *strictLicenseClassifier) Identify(path string) ([]licenses.Lic
 	classifier.mutex.Lock()
 	defer classifier.mutex.Unlock()
 
-	if identified, exists := classifier.cache[path]; exists {
+	// Many modules ship the same text, and the classifier reads nothing but the text. A file that
+	// cannot be read goes to the classifier, which reports why.
+	key := path
+
+	text, err := os.ReadFile(path) //nolint:gosec // A source file of a selected module.
+	if err == nil {
+		key = fmt.Sprintf("%x", sha256.Sum256(text))
+	}
+
+	if identified, exists := classifier.cache[key]; exists {
 		return slices.Clone(identified), nil
 	}
 
@@ -53,7 +63,7 @@ func (classifier *strictLicenseClassifier) Identify(path string) ([]licenses.Lic
 		classifier.cache = make(map[string][]licenses.License)
 	}
 
-	classifier.cache[path] = slices.Clone(identified)
+	classifier.cache[key] = slices.Clone(identified)
 
 	return slices.Clone(identified), nil
 }
