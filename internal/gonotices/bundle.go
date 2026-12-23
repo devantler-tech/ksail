@@ -154,8 +154,6 @@ func (collector *Collector) Build(input Input) (Payload, error) {
 		return Payload{}, err
 	}
 
-	collector.verifyModules(input.Packages)
-
 	err = collector.collectTargetPackages(input, &metadata, pool)
 	if err != nil {
 		return Payload{}, err
@@ -238,6 +236,8 @@ func (collector *Collector) collectTargetPackages(
 		packages,
 		func(left, right Package) int { return strings.Compare(left.ImportPath, right.ImportPath) },
 	)
+
+	collector.verifyPublishedSources(packages)
 
 	directories := directoryNotices{}
 
@@ -570,10 +570,10 @@ func (collector *Collector) repositorySource(
 	}, nil
 }
 
-// verifyModules authenticates the selected published modules side by side, because hashing
-// them one after another takes minutes. It records only the modules that pass: collecting a
-// component verifies any other module again and reports the failure.
-func (collector *Collector) verifyModules(packages []Package) {
+// verifyPublishedSources checks the published modules at the same time, because reading every file of
+// one module after the other takes minutes. It records only modules that pass. publishedSource checks
+// any other module again and reports it.
+func (collector *Collector) verifyPublishedSources(packages []Package) {
 	pending := map[string]Module{}
 
 	for _, pkg := range packages {
@@ -582,27 +582,28 @@ func (collector *Collector) verifyModules(packages []Package) {
 			selected = *selected.Replace
 		}
 
-		key := sourceKey(selected)
-		if !pkg.Module.Main && selected.Version != "" && !collector.verified[key] {
-			pending[key] = selected
+		key := publishedSourceKey(selected)
+		if selected.Main || selected.Version == "" || selected.Sum == "" ||
+			collector.verified[key] {
+			continue
 		}
+
+		pending[key] = selected
 	}
 
 	var (
-		mutex   sync.Mutex
-		workers errgroup.Group
+		group errgroup.Group
+		mutex sync.Mutex
 	)
 
-	workers.SetLimit(runtime.GOMAXPROCS(0))
+	group.SetLimit(runtime.GOMAXPROCS(0))
 
 	for key, selected := range pending {
-		workers.Go(func() error {
-			err := verifyModule(selected)
+		group.Go(func() error {
+			if verifyPublishedSource(selected) == nil {
+				mutex.Lock()
+				defer mutex.Unlock()
 
-			mutex.Lock()
-			defer mutex.Unlock()
-
-			if err == nil {
 				collector.verified[key] = true
 			}
 
@@ -610,21 +611,21 @@ func (collector *Collector) verifyModules(packages []Package) {
 		})
 	}
 
-	_ = workers.Wait()
+	_ = group.Wait()
 }
 
-func sourceKey(selected Module) string {
+func publishedSourceKey(selected Module) string {
 	return selected.Directory + "\x00" + selected.Path + "@" + selected.Version + "\x00" + selected.Sum
 }
 
-func verifyModule(selected Module) error {
+func verifyPublishedSource(selected Module) error {
 	err := moduleintegrity.Verify(
 		selected.Directory,
 		selected.Path+"@"+selected.Version,
 		selected.Sum,
 	)
 	if err != nil {
-		return fmt.Errorf("verify module source: %w", err)
+		return fmt.Errorf("verify published source: %w", err)
 	}
 
 	return nil
@@ -638,9 +639,9 @@ func (collector *Collector) publishedSource(selected Module) (string, error) {
 		return "", ErrIncomplete
 	}
 
-	key := sourceKey(selected)
+	key := publishedSourceKey(selected)
 	if !collector.verified[key] {
-		err := verifyModule(selected)
+		err := verifyPublishedSource(selected)
 		if err != nil {
 			return "", ErrIncomplete
 		}

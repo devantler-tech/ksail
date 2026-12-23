@@ -4,11 +4,13 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"math"
 	"path/filepath"
 
 	"github.com/devantler-tech/ksail/v7/pkg/fsutil"
 	fluxkustomize "github.com/fluxcd/pkg/kustomize"
 	fluxfilesys "github.com/fluxcd/pkg/kustomize/filesys"
+	"golang.org/x/sync/semaphore"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"sigs.k8s.io/kustomize/kyaml/filesys"
 )
@@ -23,47 +25,55 @@ func NewClient() *Client {
 
 // Build runs kustomize build on the specified directory and returns the output.
 func (c *Client) Build(ctx context.Context, path string) (*bytes.Buffer, error) {
-	return build(ctx, filesys.MakeFsOnDisk(), path)
+	return Render(ctx, filesys.MakeFsOnDisk(), path)
 }
 
-// buildGate admits one build at a time ahead of Flux's own lock. Flux acquires
-// that lock without a context, so a caller canceled while it waits would still
-// build once the lock frees; waiting here instead lets it give up.
+// schemaReaders is more than the number of readers that can hold the schema at once.
+const schemaReaders = math.MaxInt64
+
+// schemaGate guards the OpenAPI schema that kustomize keeps in package globals. A build
+// replaces it and takes the whole gate; anything else that applies a strategic merge
+// patch reads it and takes one part. Unlike a mutex, and unlike Flux's own lock behind
+// it, a caller that is canceled stops waiting.
 //
-//nolint:gochecknoglobals // guards Flux's process-wide build lock
-var buildGate = make(chan struct{}, 1)
+//nolint:gochecknoglobals // guards kustomize's process-wide schema
+var schemaGate = semaphore.NewWeighted(schemaReaders)
 
-// admitBuild waits for the build gate or for ctx to end, and returns the
-// release function on admission.
-func admitBuild(ctx context.Context) (func(), error) {
-	select {
-	case buildGate <- struct{}{}:
-	case <-ctx.Done():
-		return nil, fmt.Errorf("wait for kustomize build: %w", ctx.Err())
-	}
-
-	// The gate and ctx can both be ready; never start a build for a canceled caller.
-	err := ctx.Err()
+// enterSchemaGate waits for a share of the gate or for ctx to end, and returns the
+// function that gives the share back.
+func enterSchemaGate(ctx context.Context, share int64) (func(), error) {
+	err := schemaGate.Acquire(ctx, share)
 	if err != nil {
-		<-buildGate
-
-		return nil, fmt.Errorf("wait for kustomize build: %w", err)
+		return nil, fmt.Errorf("wait for kustomize schema: %w", err)
 	}
 
-	return func() { <-buildGate }, nil
+	return func() { schemaGate.Release(share) }, nil
 }
 
-// build runs one kustomize build through Flux's own Build, the one
-// kustomize-controller uses. kustomize keeps its OpenAPI schema in package
-// globals that a kustomization's `openapi` field replaces and that are not safe
-// for concurrent use (#5858), so Flux serializes every build behind one lock
-// and resets the schema to the built-in one before and after each build. Every
-// build here goes through it, so one folder's custom schema never reaches
-// another folder's build and two builds never touch the schema at once.
-// Callers are admitted through buildGate first, so a canceled one stops
-// waiting instead of building late.
-func build(ctx context.Context, fSys filesys.FileSystem, path string) (*bytes.Buffer, error) {
-	release, err := admitBuild(ctx)
+// WithSchema runs read while no build replaces kustomize's OpenAPI schema. Code outside
+// this package that applies strategic merge patches must do so inside it. read must not
+// start a build. It returns an error, without running read, when ctx ends first.
+func WithSchema(ctx context.Context, read func()) error {
+	release, err := enterSchemaGate(ctx, 1)
+	if err != nil {
+		return err
+	}
+	defer release()
+
+	read()
+
+	return nil
+}
+
+// Render runs one build of path in fSys through Flux's own Build, the one
+// kustomize-controller uses, and returns its output. kustomize keeps its OpenAPI schema
+// in package globals that a kustomization's `openapi` field replaces and that are not
+// safe for concurrent use (#5858), so Flux resets the schema to the built-in one before
+// and after each build. Every build in the process goes through here, one at a time, so
+// one folder's custom schema never reaches another folder's build and none replaces the
+// schema that WithSchema protects.
+func Render(ctx context.Context, fSys filesys.FileSystem, path string) (*bytes.Buffer, error) {
+	release, err := enterSchemaGate(ctx, schemaReaders)
 	if err != nil {
 		return nil, fmt.Errorf("kustomize build %s: %w", path, err)
 	}
@@ -108,7 +118,7 @@ func (c *Client) BuildFlux(
 		return nil, err
 	}
 
-	return build(ctx, fSys, dir)
+	return Render(ctx, fSys, dir)
 }
 
 // fluxBuildFS generates the kustomization Flux builds for dir and returns the

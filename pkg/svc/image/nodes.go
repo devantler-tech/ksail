@@ -145,3 +145,12 @@ func getTempPath(distribution v1alpha1.Distribution) string {
 
 	return tmpPathTmp
 }
+
+// getHostsDir returns the folder where a node keeps its registry mirrors.
+func getHostsDir(distribution v1alpha1.Distribution) string {
+	if distribution == v1alpha1.DistributionK3s {
+		return "/var/lib/rancher/k3s/agent/etc/containerd/certs.d"
+	}
+
+	return "/etc/containerd/certs.d"
+}
