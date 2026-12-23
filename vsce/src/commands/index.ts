@@ -416,6 +416,7 @@ export function registerCommands(deps: CommandDeps): void {
           const terminal = vscode.window.createTerminal({
             name: `KSail: K9s${clusterName ? ` (${clusterName})` : ""}`,
             cwd: workspaceFolder,
+            env: { KSAIL_STARTED_BY: "vscode" },
           });
           terminal.show();
 
