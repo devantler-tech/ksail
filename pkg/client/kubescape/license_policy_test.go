@@ -84,7 +84,16 @@ type licenseReportSource struct {
 
 // This test deliberately runs sequentially: packages.Load consumes Go's target
 // environment. Its scanner import is test-only and never enters a shipped CLI.
+//
+// It skips under -race: the audit is sequential, so the detector finds nothing in it, yet makes it
+// slow enough to push this package past Go's ten-minute limit in the coverage job. The required
+// release-graph-audit job and the ordinary test job always run it. The concurrent classifier keeps
+// its own test, which runs under -race.
 func TestReleasedGoDependencyLicenses(t *testing.T) {
+	if raceDetectorEnabled {
+		t.Skip("sequential audit; the required release-graph-audit CI job runs it without -race")
+	}
+
 	root := moduleRoot(t)
 	t.Chdir(root)
 	goRoot, goVersion := activeLicenseToolchain(t, root)

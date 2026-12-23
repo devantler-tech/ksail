@@ -14,6 +14,8 @@ metadata without building or running foreign executables. It independently joins
 every scanner package to Go's selected dependency graph, rejects missing or
 repeated membership, and treats loading and classifier errors as failures.
 Cached test verdicts cannot replace the required check.
+The coverage job builds with `-race` and skips this test, because the audit runs
+sequentially and the detector only slows it down.
 
 ## The policy
 
