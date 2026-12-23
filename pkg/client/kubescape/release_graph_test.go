@@ -459,10 +459,10 @@ func auditedReleaseConfigDigests() map[string]string {
 		".github/scripts/go-notices.go":                      "e7b4840dd9245a7576e578ed14d4e01efc6ed3aca664f20949bd133fbb8c61d9",
 		".github/actions/release-admission/action.yaml":      "a8ac217c7e2195fee64b364748a6724b99aa0aa4a9988127084f1d6b45953f0c",
 		"otel.instrumentation.go":                            "930e7d9478ce299a437cd4059e09072724a703776be06e28d60f95d2a57dda26",
-		"scripts/go-instrumented.sh":                         "92cba447932e6f5a65f8c799e706c8c2be6aaa68afb29b6f552e81079f17dc76",
+		"scripts/go-instrumented.sh":                         "e3cc41224ad01f402c2ac78adc1e26d12dc19732d7eb66906f43b301527757fb",
 		"scripts/stage-webui.sh":                             "56f99977b9e5026eedd693e59da4e0cd82d0167e94d0ce4b9c7bb5ce2cd8ed3c",
 		".github/actions/free-disk-space/free-disk-space.sh": "2dd12fcf3779137ca1cb5f21194947f6a10d3f94f8fb438a1a29ec9021fbdc30",
-		".github/workflows/cd.yaml#without-uses":             "9cbfe1a1a1804436be7d97249bd340ad10741b36d8d7795754cf1343e6f02d9b",
+		".github/workflows/cd.yaml#without-uses":             "fadf0ffe3277c56c41a99580b8d687a7e6f2e9ff75a8ac7187165c179a59e1a6",
 	}
 }
 
