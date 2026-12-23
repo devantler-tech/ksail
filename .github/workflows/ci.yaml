@@ -1106,19 +1106,23 @@ jobs:
       # The same build as in a pull request, so that its compiled packages match.
       - name: 📦 Build KSail
         id: build
-        uses: ./.github/actions/cache-ksail-binary
+        uses: $/.github/actions/cache-ksail-binary
         with:
           go-version: ${{ steps.setup-go.outputs.go-version }}
           output-path: /usr/local/bin/ksail
           save: "false"
 
-      # A cached binary means that nothing was compiled, so there is nothing to share.
+      # A cached binary means that nothing was compiled, so there is nothing to share. The cache is
+      # optional, so failing to share it does not fail main.
       - name: 🗜️ Pack the Go build cache
+        id: pack
+        continue-on-error: true
         if: steps.build.outputs.cache-hit != 'true'
         run: tar -C "$(go env GOCACHE)" -cf - . | zstd -T0 -3 -q -o "$RUNNER_TEMP/go-build-cache.tar.zst"
 
       - name: 📤 Publish the Go build cache
-        if: steps.build.outputs.cache-hit != 'true'
+        continue-on-error: true
+        if: steps.pack.outcome == 'success'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: go-build-cache-main
@@ -1292,7 +1296,11 @@ jobs:
         # (kubectl, helm, kind, k3d, vcluster, flux, argocd, eksctl, …) into a
         # large binary; on a stock ubuntu-latest runner the linker can exhaust
         # disk ("no space left on device"). Reclaim space before Go is set up.
-        run: bash .github/scripts/free-disk-space-early.sh
+        # This tree is the pull request head, which may be older than the early script.
+        run: |
+          script=.github/scripts/free-disk-space-early.sh
+          [[ -f "$script" ]] || script=.github/actions/free-disk-space/free-disk-space.sh
+          bash "$script"
 
       - name: ⚙️ Setup Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
@@ -2781,7 +2789,11 @@ jobs:
           ref: ${{ github.event.pull_request.head.sha }}
 
       - name: 🧹 Free disk space
-        run: bash .github/scripts/free-disk-space-early.sh
+        # This tree is the pull request head, which may be older than the early script.
+        run: |
+          script=.github/scripts/free-disk-space-early.sh
+          [[ -f "$script" ]] || script=.github/actions/free-disk-space/free-disk-space.sh
+          bash "$script"
 
       - name: ⚙️ Setup Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
@@ -2814,7 +2826,11 @@ jobs:
           ref: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
 
       - name: 🧹 Free disk space
-        run: bash .github/scripts/free-disk-space-early.sh
+        # This tree is the pull request head, which may be older than the early script.
+        run: |
+          script=.github/scripts/free-disk-space-early.sh
+          [[ -f "$script" ]] || script=.github/actions/free-disk-space/free-disk-space.sh
+          bash "$script"
 
       - name: ⚙️ Setup Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0

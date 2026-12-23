@@ -11,7 +11,7 @@ trap 'rm -rf "$work"' EXIT
 
 restore() {
 	local id cache
-	id="$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=$name&per_page=30" --jq '
+	id="$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=$name&per_page=100" --jq '
 		[.artifacts[]
 			| select(.expired | not)
 			| select(.workflow_run.head_branch == "main")
