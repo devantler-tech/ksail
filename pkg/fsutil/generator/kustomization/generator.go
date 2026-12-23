@@ -49,6 +49,14 @@ func (g *Generator) Generate(
 		out += "resources: []\n"
 	}
 
+	// Kustomize ignores files that are not listed, so an empty list says how to add one.
+	out = strings.Replace(
+		out,
+		"resources: []\n",
+		"# List your manifests here, or they are not deployed. Example: resources: [nginx.yaml]\nresources: []\n",
+		1,
+	)
+
 	// If no output file specified, just return the YAML
 	if opts.Output == "" {
 		return out, nil

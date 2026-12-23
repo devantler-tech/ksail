@@ -2,6 +2,7 @@
 [TestGenerate/with_file - 1]
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
+# List your manifests here, or they are not deployed. Example: resources: [nginx.yaml]
 resources: []
 
 ---
@@ -9,6 +10,7 @@ resources: []
 [TestGenerate/with_force_overwrite - 1]
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
+# List your manifests here, or they are not deployed. Example: resources: [nginx.yaml]
 resources: []
 
 ---
@@ -16,6 +18,7 @@ resources: []
 [TestGenerate/without_file - 1]
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
+# List your manifests here, or they are not deployed. Example: resources: [nginx.yaml]
 resources: []
 
 ---
