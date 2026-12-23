@@ -18,6 +18,7 @@ import (
 	"github.com/devantler-tech/ksail/v7/pkg/telemetry"
 	"github.com/devantler-tech/ksail/v7/pkg/tracing"
 	"github.com/spf13/cobra"
+	"golang.org/x/term"
 )
 
 func main() {
@@ -98,7 +99,23 @@ func runWithArgs(args []string) int {
 	// Everything the user waits for is done by now.
 	finish(executed, err)
 
+	if hasTerminal() {
+		run.Notice(executed, err, os.Stderr)
+	}
+
 	return exitCode
+}
+
+// hasTerminal reports whether a person sees this command's output. With a pipe or a file on one of the streams,
+// the notice could disturb another program or never be seen.
+func hasTerminal() bool {
+	for _, stream := range []*os.File{os.Stdin, os.Stdout, os.Stderr} {
+		if !term.IsTerminal(int(stream.Fd())) {
+			return false
+		}
+	}
+
+	return true
 }
 
 // report prints a failed command's error and returns the exit code.

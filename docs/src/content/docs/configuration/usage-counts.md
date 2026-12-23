@@ -3,17 +3,17 @@ title: Usage counts
 description: What KSail counts if you allow it, who receives it and how to turn it off
 ---
 
-KSail can count which commands are used and whether they work. This helps us improve what people use and fix what fails. It is off until you turn it on.
+KSail can count which commands are used and whether they work. This helps us improve what people use and fix what fails. It is off until you turn it on. KSail tells you about it once, after a command that you run in a terminal.
 
 ```bash
-ksail telemetry on --experimental
+ksail telemetry on
 ksail telemetry off
 ksail telemetry status
 ```
 
 `ksail telemetry status` shows whether it is on, why, and an example of what KSail sends.
 
-`DO_NOT_TRACK=1` always keeps it off. CI jobs and scripts send nothing unless someone turned it on for that user.
+`DO_NOT_TRACK=1` always keeps it off. CI jobs and scripts send nothing unless someone turned it on for that user. Only released versions can send counts; a KSail that you build yourself never does.
 
 ## What is sent
 

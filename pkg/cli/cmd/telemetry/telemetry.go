@@ -9,7 +9,6 @@ import (
 
 	"github.com/devantler-tech/ksail/v7/internal/buildmeta"
 	"github.com/devantler-tech/ksail/v7/pkg/cli/annotations"
-	"github.com/devantler-tech/ksail/v7/pkg/cli/experimental"
 	"github.com/devantler-tech/ksail/v7/pkg/notify"
 	"github.com/devantler-tech/ksail/v7/pkg/telemetry"
 	"github.com/spf13/cobra"
@@ -17,8 +16,8 @@ import (
 
 const exampleDuration = 42 * time.Second
 
-// NewTelemetryCmd creates the telemetry command group. It is hidden while telemetry is experimental,
-// and never offered to AI assistants, because the choice is the user's.
+// NewTelemetryCmd creates the telemetry command group. It is never offered to AI assistants, because the
+// choice is the user's.
 func NewTelemetryCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "telemetry",
@@ -27,7 +26,6 @@ func NewTelemetryCmd() *cobra.Command {
 			`turn it on. It never sends names, paths, configuration, error text or anything that ` +
 			`identifies you or your machine. DO_NOT_TRACK=1 also keeps it off.`,
 		Args:         cobra.NoArgs,
-		Hidden:       true,
 		SilenceUsage: true,
 		Annotations: map[string]string{
 			annotations.AnnotationExclude: annotations.AnnotationValueTrue,
@@ -35,8 +33,7 @@ func NewTelemetryCmd() *cobra.Command {
 		RunE: func(cmd *cobra.Command, _ []string) error { return cmd.Help() },
 	}
 
-	// Only turning it on needs --experimental. Turning it off must always work.
-	cmd.AddCommand(experimental.Guard(newSetCmd("on", "Turn telemetry on", true)))
+	cmd.AddCommand(newSetCmd("on", "Turn telemetry on", true))
 	cmd.AddCommand(newSetCmd("off", "Turn telemetry off", false))
 	cmd.AddCommand(newStatusCmd())
 
