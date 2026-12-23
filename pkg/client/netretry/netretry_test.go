@@ -56,6 +56,10 @@ var (
 		"fetch Gateway API CRDs: unexpected HTTP status: 618  downloading CRDs from " +
 			"https://github.com/example/releases/download/v1/install.yaml",
 	)
+	errDroppedAPIResponse = errors.New(
+		"unexpected error when reading response body. Please retry. Original error: " +
+			"stream error: stream ID 89; INTERNAL_ERROR; received from peer",
+	)
 	errUnrelated618      = errors.New("manifest too large: 618 bytes exceeds the limit")
 	errExpiredCredential = errors.New("401 Unauthorized: jwt expired")
 	errContextDeadline   = errors.New(
@@ -136,6 +140,7 @@ func isRetryableCases() []isRetryableCase {
 		{name: "wrapped 500", err: errWrapped500, expected: true},
 		// TCP-level transient errors.
 		{name: "connection reset by peer", err: errConnReset, expected: true},
+		{name: "dropped Kubernetes API response", err: errDroppedAPIResponse, expected: true},
 		{name: "connection refused", err: errConnRefused, expected: true},
 		{name: "i/o timeout", err: errIOTimeout, expected: true},
 		{name: "TLS handshake timeout", err: errTLSTimeout, expected: true},
