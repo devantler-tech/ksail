@@ -103,6 +103,8 @@ jobs:
           MAX_WAIT: "240"
         run: bash .github/actions/rate-limit-gate/wait-for-rate-limit.sh
 
+      # In the merge queue this sees one entry's own changes, not those of the entries
+      # ahead of it. The queue must therefore require every entry to pass (ALLGREEN).
       - name: 🔍 Filter paths
         timeout-minutes: 5
         uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
@@ -744,7 +746,8 @@ jobs:
     # more. validate-go-project.yaml carries its own `pull_request:` / `merge_group:`
     # triggers alongside its `workflow_call` interface, so GitHub already runs the
     # complete Go suite directly on every pull request here, with no help from this
-    # file. That direct run publishes its checks WITHOUT this caller's name
+    # file. Its Go jobs skip themselves in the merge queue, where `home-isolation`
+    # below is the run that tests the whole module. That direct run publishes its checks WITHOUT this caller's name
     # prefix, which is why a prefix-filtered read of a pull request shows "skipped"
     # over a suite that has in fact passed (ksail#6563, ksail#6564 — both closed as
     # measurement errors of exactly that shape).
@@ -796,7 +799,8 @@ jobs:
 
   # Gate: wait for the invoked Go workflow, then retain the independent check
   # verification before starting expensive system tests. Organization-required
-  # checks remain enforced separately. This gate does not run on workflow_dispatch.
+  # checks remain enforced separately. This gate runs on pull requests only: in the
+  # merge queue the system tests start without waiting.
   wait-for-validate-go:
     name: ⏳ Wait for Go Validation
     runs-on: ubuntu-latest
