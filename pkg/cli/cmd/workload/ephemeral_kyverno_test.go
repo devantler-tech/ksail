@@ -95,6 +95,8 @@ metadata:
 			)
 			require.ErrorContains(t, err, name)
 			assert.Contains(t, warnings, unmutated)
+			assert.Contains(t, warnings,
+				`policy "label-namespaces-from-configmap" rule "add-env" not evaluable offline`)
 
 			warnings, err = evaluateObserved(
 				t, observed, namespace, required, namespaceLabelMutation, inProd,

@@ -1,7 +1,6 @@
 package kyvernopolicy
 
 import (
-	"encoding/json"
 	"regexp"
 	"slices"
 	"strings"
@@ -16,11 +15,22 @@ import (
 
 const (
 	metadataField = "metadata"
-	labelText     = "label"
+	labelsField   = "labels"
 )
 
-// computedPatchPath finds a CEL JSON patch path that is not a fixed text.
-var computedPatchPath = regexp.MustCompile(`\bpath\s*:\s*[^"'\s]`)
+// Parts of a CEL expression that builds a patch.
+var (
+	// celPatchPath finds each path of a JSON patch, and fixedCELPatchPath those that are
+	// one plain text, which it captures.
+	celPatchPath      = regexp.MustCompile(`\b(?:path|from)\s*:`)
+	fixedCELPatchPath = regexp.MustCompile(
+		`\b(?:path|from)\s*:\s*(?:"([^"\\]*)"|'([^'\\]*)')\s*[,}]`,
+	)
+	// celLabels finds the labels field of an object that the expression builds.
+	celLabels = regexp.MustCompile(`\blabels\s*:`)
+	// celText finds the plain texts of an expression.
+	celText = regexp.MustCompile(`"[^"]*"|'[^']*'`)
+)
 
 // unknownLabelWrite reports whether one of the rules that unsupported names may write
 // labels. Such a rule was not applied, so the labels of the object are unknown, while a
@@ -38,11 +48,6 @@ func unknownLabelWrite(policy kyvernov1.PolicyInterface, unsupported []Violation
 func mayWriteLabels(rule kyvernov1.Rule) bool {
 	if !rule.HasMutateStandard() {
 		return false
-	}
-
-	encoded, err := ruleText(rule.Mutation)
-	if err != nil || strings.Contains(strings.ToLower(encoded), labelText) {
-		return true
 	}
 
 	if mergeMayWriteLabels(rule.Mutation.GetPatchStrategicMerge()) ||
@@ -64,9 +69,8 @@ func mayWriteLabels(rule kyvernov1.Rule) bool {
 	return false
 }
 
-// mergeMayWriteLabels reports whether a strategic merge patch that does not mention
-// labels can still change them: a variable supplies the field, or a directive replaces
-// the object or its metadata.
+// mergeMayWriteLabels reports whether a strategic merge patch can change labels: it has
+// them, a variable supplies the field, or a directive replaces the object or its metadata.
 func mergeMayWriteLabels(patch any) bool {
 	if patch == nil {
 		return false
@@ -84,7 +88,17 @@ func mergeMayWriteLabels(patch any) bool {
 		}
 
 		nested, isMap := value.(map[string]any)
-		if !isMap || variableOrDirective(nested) {
+		if !isMap || variableOrDirective(nested) || hasLabels(nested) {
+			return true
+		}
+	}
+
+	return false
+}
+
+func hasLabels(metadata map[string]any) bool {
+	for key := range metadata {
+		if strings.Contains(key, labelsField) {
 			return true
 		}
 	}
@@ -102,9 +116,9 @@ func variableOrDirective(fields map[string]any) bool {
 	return false
 }
 
-// jsonPatchMayWriteLabels reports whether a JSON patch that does not mention labels can
-// still change them: a variable supplies a path, or an operation writes the object or
-// its metadata as a whole.
+// jsonPatchMayWriteLabels reports whether a JSON patch can change labels: an operation
+// writes them, the metadata or the object, or a variable supplies the path. A move also
+// changes the place it moves from.
 func jsonPatchMayWriteLabels(patch string) bool {
 	if patch == "" {
 		return false
@@ -112,6 +126,7 @@ func jsonPatchMayWriteLabels(patch string) bool {
 
 	var operations []struct {
 		Path string `json:"path"`
+		From string `json:"from"`
 	}
 
 	err := yaml.Unmarshal([]byte(patch), &operations)
@@ -120,13 +135,21 @@ func jsonPatchMayWriteLabels(patch string) bool {
 	}
 
 	for _, operation := range operations {
-		if strings.Contains(operation.Path, "{{") ||
-			slices.Contains([]string{"", "/", "/metadata"}, operation.Path) {
+		if pathMayHoldLabels(operation.Path) ||
+			(operation.From != "" && pathMayHoldLabels(operation.From)) {
 			return true
 		}
 	}
 
 	return false
+}
+
+// pathMayHoldLabels reports whether the JSON patch path is, holds or is in the labels of
+// an object, or is not known because it has a variable.
+func pathMayHoldLabels(path string) bool {
+	return strings.Contains(path, "{{") ||
+		slices.Contains([]string{"", "/", "/metadata", "/metadata/labels"}, path) ||
+		strings.HasPrefix(path, "/metadata/labels/")
 }
 
 // unappliedLabelWrite reports whether a policies.kyverno.io mutating policy, which is
@@ -166,15 +189,46 @@ func mutatingPolicyMayLabel(doc map[string]any, namespace string) bool {
 		return false
 	}
 
-	encoded, err := json.Marshal([]any{spec.Mutations, spec.Variables})
-	if err != nil {
+	var expressions []string
+
+	for _, variable := range spec.Variables {
+		expressions = append(expressions, variable.Expression)
+	}
+
+	for _, mutation := range spec.Mutations {
+		if mutation.ApplyConfiguration != nil {
+			expressions = append(expressions, mutation.ApplyConfiguration.Expression)
+		}
+
+		if mutation.JSONPatch != nil {
+			expressions = append(expressions, mutation.JSONPatch.Expression)
+		}
+	}
+
+	return slices.ContainsFunc(expressions, celMayWriteLabels)
+}
+
+// celMayWriteLabels reports whether a CEL expression may build a patch that changes
+// labels. A patch path that is not one plain text is unknown, so it may.
+func celMayWriteLabels(expression string) bool {
+	fixed := fixedCELPatchPath.FindAllStringSubmatch(expression, -1)
+	if len(fixed) != len(celPatchPath.FindAllString(expression, -1)) {
 		return true
 	}
 
-	text := strings.ReplaceAll(string(encoded), `\"`, `"`)
+	for _, path := range fixed {
+		if pathMayHoldLabels(path[1] + path[2]) {
+			return true
+		}
+	}
 
-	return strings.Contains(strings.ToLower(text), labelText) ||
-		computedPatchPath.MatchString(text)
+	// An escape or a triple quote can move the end of a text, so those are searched too.
+	if !strings.Contains(expression, `\`) &&
+		!strings.Contains(expression, `"""`) && !strings.Contains(expression, "'''") {
+		expression = celText.ReplaceAllString(expression, "")
+	}
+
+	return celLabels.MatchString(expression)
 }
 
 // selectsNamespace reports whether the resource rules of constraints select the creation

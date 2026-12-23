@@ -319,7 +319,13 @@ func warnUnmutatedNamespaces(
 		}
 	}
 
-	admitted, err := newKyvernoEngine(policies, nil).AdmitNamespaces(ctx, used, nil, nil, nil)
+	admitted, err := newKyvernoEngine(policies, nil).AdmitNamespaces(
+		ctx, used, nil, nil,
+		func(doc map[string]any, violation kyvernopolicy.Violation) {
+			described := describeKyvernoViolation(violation, doc, observedChildrenSource, nil)
+			sink.addKyverno(violation, doc, observedChildrenSource, described)
+		},
+	)
 	if err != nil {
 		return fmt.Errorf("apply Kyverno mutations to observed Namespaces: %w", err)
 	}

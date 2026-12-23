@@ -2,6 +2,7 @@ package render
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 
@@ -85,7 +86,8 @@ func (r fluxHelmPostRenderer) Run(manifests *bytes.Buffer) (*bytes.Buffer, error
 			return nil, fmt.Errorf("prepare Helm post-renderer %d configuration: %w", index+1, err)
 		}
 
-		manifests, err = kustomize.Render(filesystem, ".")
+		// Helm gives a post-renderer no context.
+		manifests, err = kustomize.Render(context.Background(), filesystem, ".")
 		if err != nil {
 			return nil, fmt.Errorf("apply Helm post-renderer %d: %w", index+1, err)
 		}

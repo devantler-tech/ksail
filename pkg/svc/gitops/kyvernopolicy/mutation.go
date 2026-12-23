@@ -186,7 +186,10 @@ func (e *Engine) evaluateMutationWebhook(
 			continue
 		}
 
-		response := e.mutate(ctx, policyContext)
+		response, err := e.mutate(ctx, policyContext)
+		if err != nil {
+			return resource, nil, err
+		}
 
 		switch {
 		case !response.IsSuccessful():
@@ -215,14 +218,17 @@ func (e *Engine) evaluateMutationWebhook(
 // kustomize build replaces, so no build runs meanwhile.
 func (e *Engine) mutate(
 	ctx context.Context, policyContext *policycontext.PolicyContext,
-) engineapi.EngineResponse {
+) (engineapi.EngineResponse, error) {
 	var response engineapi.EngineResponse
 
-	kustomize.WithSchema(func() {
+	err := kustomize.WithSchema(ctx, func() {
 		response = e.engine.Mutate(ctx, policyContext.WithAdmissionOperation(true))
 	})
+	if err != nil {
+		return response, fmt.Errorf("mutate: %w", err)
+	}
 
-	return response
+	return response, nil
 }
 
 func mutationErrors(

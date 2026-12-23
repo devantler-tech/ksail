@@ -29,20 +29,36 @@ spec:
       %s
 `
 
-// A mutation that cannot be evaluated makes the labels unknown only when it may write
-// them. Otherwise a rule that selects on a declared label must still be enforced.
-func TestUnevaluatedMutationKeepsLabelsItCannotWrite(t *testing.T) {
-	t.Parallel()
+type labelWriteCase struct {
+	mutation string
+	known    bool
+}
 
-	for name, test := range map[string]struct {
-		mutation string
-		known    bool
-	}{
+func labelWriteCases() map[string]labelWriteCase {
+	return map[string]labelWriteCase{
 		"annotation": {
 			`patchStrategicMerge: {metadata: {annotations: {owner: "{{ src.data.owner }}"}}}`, true,
 		},
 		"label": {
 			`patchStrategicMerge: {metadata: {labels: {owner: "{{ src.data.owner }}"}}}`, false,
+		},
+		"annotation about labels": {
+			`patchStrategicMerge: {metadata: {annotations: {labels: "{{ src.data.labels }}"}}}`,
+			true,
+		},
+		"label if absent": {
+			`patchStrategicMerge: {metadata: {+(labels): {owner: "{{ src.data.owner }}"}}}`, false,
+		},
+		"patch of an escaped label": {
+			`patchesJson6902: '[{"op":"remove","path":"/metadata/labe\u006cs/env"}]'`, false,
+		},
+		"move of a label": {
+			`patchesJson6902: '[{"op":"move","from":"/metadata/labels/env","path":"/metadata/annotations/env"}]'`,
+			false,
+		},
+		"patch of an annotation about labels": {
+			`patchesJson6902: '[{"op":"add","path":"/metadata/annotations/labels","value":"x"}]'`,
+			true,
 		},
 		"field named by a variable": {
 			`patchStrategicMerge: {metadata: {"{{ src.data.field }}": {owner: me}}}`, false,
@@ -51,7 +67,8 @@ func TestUnevaluatedMutationKeepsLabelsItCannotWrite(t *testing.T) {
 			`patchStrategicMerge: {metadata: "{{ src.data.metadata }}"}`, false,
 		},
 		"replaced metadata": {
-			`patchStrategicMerge: {metadata: {$patch: replace, name: "{{ src.data.name }}"}}`, false,
+			`patchStrategicMerge: {metadata: {$patch: replace, name: "{{ src.data.name }}"}}`,
+			false,
 		},
 		"patch of an annotation": {
 			`patchesJson6902: '[{"op":"add","path":"/metadata/annotations/a","value":"{{ src.data.a }}"}]'`,
@@ -72,7 +89,15 @@ func TestUnevaluatedMutationKeepsLabelsItCannotWrite(t *testing.T) {
 			`foreach: [{list: src.data.items, ` +
 				`patchStrategicMerge: {metadata: {"{{ element }}": {a: b}}}}]`, false,
 		},
-	} {
+	}
+}
+
+// A mutation that cannot be evaluated makes the labels unknown only when it may write
+// them. Otherwise a rule that selects on a declared label must still be enforced.
+func TestUnevaluatedMutationKeepsLabelsItCannotWrite(t *testing.T) {
+	t.Parallel()
+
+	for name, test := range labelWriteCases() {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
@@ -171,6 +196,51 @@ spec:
 			)
 			require.NoError(t, err)
 			assert.Equal(t, test.known, len(admitted) == 1)
+		})
+	}
+}
+
+// The labels of a Namespace stay known only when a MutatingPolicy's expressions show that
+// it leaves them alone.
+func TestMutatingPolicyExpressionDecidesWhetherLabelsAreKnown(t *testing.T) {
+	t.Parallel()
+
+	for expression, known := range map[string]bool{
+		`[JSONPatch{op: "add", path: "/metadata/annotations/a", value: "b"}]`:                               true,
+		`[JSONPatch{op: "add", path: '/metadata/annotations/labels', value: "labels: x"}]`:                  true,
+		`[JSONPatch{op: "add", path: "/metadata/annotations/a", value: object.metadata.labels.env}]`:        true,
+		`[JSONPatch{op: "remove", path: "/metadata/labels/env"}]`:                                           false,
+		`[JSONPatch{op: "remove", path: "/metadata/la" + "bels/env"}]`:                                      false,
+		`[JSONPatch{op: "remove", path: "/metadata/la\u0062els/env"}]`:                                      false,
+		`[JSONPatch{op: "remove", path: variables.path}]`:                                                   false,
+		`[JSONPatch{op: "move", from: "/metadata/labels/env", path: "/metadata/annotations/env"}]`:          false,
+		`[JSONPatch{op: "add", path: "/metadata/annotations/a", value: "b"}, JSONPatch{path: "/metadata"}]`: false,
+	} {
+		t.Run(expression, func(t *testing.T) {
+			t.Parallel()
+
+			doc := map[string]any{
+				"apiVersion": "policies.kyverno.io/v1", "kind": "MutatingPolicy",
+				"metadata": map[string]any{"name": "patch-namespaces"},
+				"spec": map[string]any{
+					"matchConstraints": map[string]any{"resourceRules": []any{map[string]any{
+						"apiGroups": []any{""}, "apiVersions": []any{"v1"},
+						"operations": []any{"CREATE"}, "resources": []any{"namespaces"},
+					}}},
+					"mutations": []any{map[string]any{
+						"patchType": "JSONPatch",
+						"jsonPatch": map[string]any{"expression": expression},
+					}},
+				},
+			}
+
+			admitted, err := kyvernopolicy.NewEngine(
+				nil, nil, kyvernopolicy.WithUnappliedPolicies([]map[string]any{doc}),
+			).AdmitNamespaces(
+				t.Context(), []map[string]any{namespace("apps", nil)}, nil, nil, nil,
+			)
+			require.NoError(t, err)
+			assert.Equal(t, known, len(admitted) == 1)
 		})
 	}
 }
