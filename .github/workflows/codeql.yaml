@@ -98,6 +98,10 @@ jobs:
           languages: ${{ matrix.language }}
           build-mode: ${{ matrix.language == 'go' && 'autobuild' || 'none' }}
           queries: security-extended
+          # GitHub's own code scan of a pull request looks for these Go modules on main. When it finds
+          # none, each pull request stores 2.7 GB of its own, which fills the 10 GB limit and evicts
+          # the caches of every other job. That scan may only read on main, so this one stores them.
+          dependency-caching: ${{ matrix.language != 'go' && 'none' || github.ref == 'refs/heads/main' && 'full' || 'restore' }}
 
       - name: 🏗️ Autobuild
         if: matrix.language == 'go'
