@@ -620,3 +620,63 @@ func TestBuildNamesTheOneChangedModuleAmongMany(t *testing.T) {
 	require.ErrorIs(t, err, gonotices.ErrIncomplete)
 	require.ErrorContains(t, err, "github.com/example/component13")
 }
+
+// One module must never vouch for another folder or checksum under the same name and version.
+func TestBuildChecksEachFolderAndChecksumOfTheSameModule(t *testing.T) {
+	t.Parallel()
+
+	for _, fault := range []string{"none", "folder", "checksum"} {
+		t.Run(fault, func(t *testing.T) {
+			t.Parallel()
+
+			input, _ := noticeInputFixture(t)
+			directories := []string{t.TempDir(), t.TempDir()}
+
+			for _, directory := range directories {
+				writeNoticeFixture(t, directory, "LICENSE", "Permission notice of one component.\n")
+				writeNoticeFixture(t, directory, "source.go", "package component\n")
+			}
+
+			checksum, err := dirhash.HashDir(
+				directories[0], "github.com/example/component@v1.0.0", dirhash.Hash1,
+			)
+			require.NoError(t, err)
+
+			good := input.Packages[0]
+			good.ImportPath = "github.com/example/component/first"
+			good.Directory = directories[0]
+			good.LicenseFile = filepath.Join(directories[0], "LICENSE")
+			good.Module = gonotices.Module{
+				Path: "github.com/example/component", Version: "v1.0.0", Sum: checksum,
+				Directory: directories[0],
+			}
+
+			other := good
+			other.ImportPath = "github.com/example/component/second"
+			other.Directory = directories[1]
+			other.LicenseFile = filepath.Join(directories[1], "LICENSE")
+			other.Module.Directory = directories[1]
+
+			switch fault {
+			case "folder":
+				writeNoticeFixture(t, directories[1], "source.go", "package changed\n")
+			case "checksum":
+				other = good
+				other.ImportPath = "github.com/example/component/second"
+				other.Module.Sum = "h1:other"
+			}
+
+			input.Packages = []gonotices.Package{good, other}
+
+			_, err = gonotices.Build(input)
+			if fault == "none" {
+				require.NoError(t, err)
+
+				return
+			}
+
+			require.ErrorIs(t, err, gonotices.ErrIncomplete)
+			require.ErrorContains(t, err, "component/second")
+		})
+	}
+}
