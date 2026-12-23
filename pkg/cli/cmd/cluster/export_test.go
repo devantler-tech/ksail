@@ -1183,4 +1183,8 @@ func ExportLoadMutationConfig(cmd *cobra.Command) (*v1alpha1.Cluster, error) {
 	}
 
 	return ctx.ClusterCfg, nil
+} 
+// ExportNewDiscoverer exports newDiscoverer for testing.
+func ExportNewDiscoverer(deps ListDeps) *clusterdiscovery.Discoverer {
+	return newDiscoverer(deps)
 }
