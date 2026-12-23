@@ -121,7 +121,8 @@ runs:
           # The key already covers generated docs. Bundle the selected Copilot CLI.
           mkdir -p ./.cache
           go tool bundler --cli-version "$COPILOT_CLI_VERSION"
-          go build -buildvcs=false -trimpath -ldflags="-s -w" -o ./.cache/ksail .
+          # As in a release, so the system tests run the program that users get.
+          scripts/go-instrumented.sh build -buildvcs=false -trimpath -ldflags="-s -w" -o ./.cache/ksail .
           # Copy to target location
           if [[ "$output_target" = /* ]]; then
             sudo cp ./.cache/ksail "$output_target"

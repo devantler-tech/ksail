@@ -37,7 +37,7 @@ function createKSailServerDefinition(): vscode.McpStdioServerDefinition {
   const serverDef = new vscode.McpStdioServerDefinition(
     "KSail",           // label
     binaryPath,        // command
-    ["mcp"],           // args
+    ["open", "mcp"],   // args
     {},                // env
     extensionVersion   // version
   );
