@@ -124,6 +124,9 @@ func PrepareK3dConfigWithMirrors(
 
 	hostEndpoints := k3dconfigmanager.ParseRegistryConfig(original)
 
+	// Older versions of project init wrote the default name, whatever the cluster was called.
+	renameMirrorEndpoints(hostEndpoints, k3dconfigmanager.DefaultClusterName, clusterName)
+
 	// Use cluster name as prefix for mirror registries
 	updatedMap, _ := registry.BuildHostEndpointMap(mirrorSpecs, clusterName, hostEndpoints)
 
@@ -150,6 +153,44 @@ func PrepareK3dConfigWithMirrors(
 	k3dConfig.Registries.Config = rendered
 
 	return true
+}
+
+// RenameK3dMirrors points the nodes at the mirrors of newName instead of those of oldName. Mirror
+// containers are named after the cluster, so a renamed cluster would otherwise look for mirrors
+// that do not exist and pull every image from the internet.
+func RenameK3dMirrors(k3dConfig *v1alpha5.SimpleConfig, oldName, newName string) {
+	hostEndpoints := k3dconfigmanager.ParseRegistryConfig(k3dConfig.Registries.Config)
+
+	if renameMirrorEndpoints(hostEndpoints, oldName, newName) {
+		k3dConfig.Registries.Config = registry.RenderK3dMirrorConfig(hostEndpoints)
+	}
+}
+
+// renameMirrorEndpoints changes the endpoints that KSail generated for oldName and leaves all
+// others alone. It reports whether it changed any.
+func renameMirrorEndpoints(hostEndpoints map[string][]string, oldName, newName string) bool {
+	if oldName == newName {
+		return false
+	}
+
+	renamed := false
+
+	for host, endpoints := range hostEndpoints {
+		oldMirror := registry.BuildRegistryName(oldName, host)
+
+		for index, endpoint := range endpoints {
+			if registry.ExtractNameFromEndpoint(endpoint) != oldMirror {
+				continue
+			}
+
+			endpoints[index] = strings.Replace(
+				endpoint, oldMirror, registry.BuildRegistryName(newName, host), 1,
+			)
+			renamed = true
+		}
+	}
+
+	return renamed
 }
 
 // filterOutLocalRegistry removes entries for the local registry from the registry list.
@@ -203,8 +244,8 @@ func configureK3dNativeLocalRegistry(
 		hostPort = int(clusterCfg.Spec.Cluster.LocalRegistry.ResolvedPort())
 	}
 
-	// The registry in the file belongs to the name in the file. Under another cluster
-	// name it is never created, and a mirror of it would only crash and restart.
+	// The new name below replaces the one in the file, so a registry with the old name is
+	// never created, and a mirror of it would only crash and restart.
 	if previous := k3dConfig.Registries.Create; previous != nil && previous.Name != registryName {
 		delete(hostEndpoints, net.JoinHostPort(
 			previous.Name,

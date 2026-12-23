@@ -246,3 +246,51 @@ func TestPrepareK3dConfigWithMirrorsForgetsTheLocalRegistryOfTheOldName(t *testi
 	require.Len(t, infos, 1)
 	assert.Equal(t, "docker.io", infos[0].Host)
 }
+
+// Mirrors in k3d.yaml carry the name of the cluster they were written for. A cluster with
+// another name creates its own mirrors, so the nodes must be pointed at those.
+func TestRenameK3dMirrorsPointsTheNodesAtTheMirrorsOfTheNewName(t *testing.T) {
+	t.Parallel()
+
+	k3dConfig := &v1alpha5.SimpleConfig{
+		Registries: v1alpha5.SimpleConfigRegistries{
+			Config: registry.RenderK3dMirrorConfig(map[string][]string{
+				"ghcr.io":   {"http://first-ghcr.io:5000", "https://ghcr.io"},
+				"docker.io": {"http://my-own-cache:5000", "https://registry-1.docker.io"},
+			}),
+		},
+	}
+
+	mirrorregistry.RenameK3dMirrors(k3dConfig, "first", "second")
+
+	assert.Equal(t, registry.RenderK3dMirrorConfig(map[string][]string{
+		"ghcr.io":   {"http://second-ghcr.io:5000", "https://ghcr.io"},
+		"docker.io": {"http://my-own-cache:5000", "https://registry-1.docker.io"},
+	}), k3dConfig.Registries.Config)
+}
+
+// Older versions of project init wrote the default name here, whatever the cluster was called.
+func TestPrepareK3dConfigWithMirrorsCorrectsMirrorsOfTheDefaultName(t *testing.T) {
+	t.Parallel()
+
+	k3dConfig := &v1alpha5.SimpleConfig{
+		Name: "named",
+		Registries: v1alpha5.SimpleConfigRegistries{
+			Config: registry.RenderK3dMirrorConfig(map[string][]string{
+				"ghcr.io": {"http://k3d-default-ghcr.io:5000", "https://ghcr.io"},
+			}),
+		},
+	}
+	clusterCfg := &v1alpha1.Cluster{
+		Spec: v1alpha1.Spec{
+			Cluster: v1alpha1.ClusterSpec{Distribution: v1alpha1.DistributionK3s},
+		},
+	}
+	specs := []registry.MirrorSpec{{Host: "ghcr.io", Remote: "https://ghcr.io"}}
+
+	require.True(t, mirrorregistry.PrepareK3dConfigWithMirrors(clusterCfg, k3dConfig, specs))
+
+	assert.Equal(t, registry.RenderK3dMirrorConfig(map[string][]string{
+		"ghcr.io": {"http://named-ghcr.io:5000", "https://ghcr.io"},
+	}), k3dConfig.Registries.Config)
+}

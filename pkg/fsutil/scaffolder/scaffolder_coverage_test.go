@@ -348,6 +348,32 @@ func TestScaffoldK3d_WithClusterName(t *testing.T) {
 	assert.Equal(t, "my-custom-cluster", config.Name)
 }
 
+// The registries belong to the cluster, so they carry its name and not the default one.
+func TestScaffoldK3d_RegistriesFollowTheClusterName(t *testing.T) {
+	t.Parallel()
+
+	cluster := v1alpha1.Cluster{
+		Spec: v1alpha1.Spec{
+			Cluster: v1alpha1.ClusterSpec{
+				Distribution:  v1alpha1.DistributionK3s,
+				LocalRegistry: v1alpha1.LocalRegistry{Registry: "localhost:5050"},
+			},
+		},
+	}
+
+	instance := scaffolder.NewScaffolder(
+		cluster, &bytes.Buffer{}, []string{"ghcr.io=https://ghcr.io"},
+	)
+	instance.WithClusterName("mine")
+
+	config, err := instance.CreateK3dConfig(".")
+	require.NoError(t, err)
+
+	assert.Equal(t, "mine-local-registry", config.Registries.Create.Name)
+	assert.Contains(t, config.Registries.Config, "http://mine-ghcr.io:5000")
+	assert.NotContains(t, config.Registries.Config, "k3d-default")
+}
+
 // TestScaffoldK3d_LocalRegistryEnabled tests K3d config with local registry.
 func TestScaffoldK3d_LocalRegistryEnabled(t *testing.T) {
 	t.Parallel()
