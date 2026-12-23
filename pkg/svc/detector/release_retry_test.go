@@ -17,7 +17,7 @@ import (
 	"k8s.io/client-go/kubernetes/fake"
 )
 
-var errRunnerRefused = errors.New(`User "system:serviceaccount:ci:runner-500" is refused`)
+var errRunnerRefused = errors.New(`user "system:serviceaccount:ci:runner-500" is refused`)
 
 var (
 	// The error client-go returned when a production update was refused over one dropped read.
