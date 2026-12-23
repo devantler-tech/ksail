@@ -1123,7 +1123,7 @@ jobs:
       - name: 🧹 Free disk space
         if: steps.calico-cache.outputs.cache-hit != 'true'
         # Only cold compilation needs the large working-space reclamation.
-        uses: devantler-tech/ksail/.github/actions/free-disk-space@bca5e7068f9f6610b7f55e5bf20acdb823513572
+        uses: devantler-tech/ksail/.github/actions/free-disk-space@749ce4fa7764aacd57cdce300b1785a1b4743657
 
       - name: ♻️ Restore Go modules
         if: steps.calico-cache.outputs.cache-hit != 'true'
@@ -2005,7 +2005,7 @@ jobs:
       # This job already waits for the producer. Reuse its exact sealed bytes
       # instead of restoring Go modules or compiling again after cache eviction.
       - name: 📥 Restore KSail binary
-        uses: devantler-tech/ksail/.github/actions/restore-ksail-binary@bca5e7068f9f6610b7f55e5bf20acdb823513572
+        uses: devantler-tech/ksail/.github/actions/restore-ksail-binary@749ce4fa7764aacd57cdce300b1785a1b4743657
         with:
           artifact-id: ${{ needs.build-artifact.outputs.artifact-id }}
           binary-sha256: ${{ needs.build-artifact.outputs.binary-sha256 }}
@@ -2234,7 +2234,7 @@ jobs:
 
       - name: 📥 Restore KSail binary
         # Pin the identical published action until actionlint supports $/ references.
-        uses: devantler-tech/ksail/.github/actions/restore-ksail-binary@bca5e7068f9f6610b7f55e5bf20acdb823513572
+        uses: devantler-tech/ksail/.github/actions/restore-ksail-binary@749ce4fa7764aacd57cdce300b1785a1b4743657
         with:
           artifact-id: ${{ needs.build-artifact.outputs.artifact-id }}
           binary-sha256: ${{ needs.build-artifact.outputs.binary-sha256 }}
@@ -2805,7 +2805,7 @@ jobs:
         with:
           persist-credentials: false
       - name: 🧹 Free runner disk
-        uses: devantler-tech/ksail/.github/actions/free-disk-space@bca5e7068f9f6610b7f55e5bf20acdb823513572
+        uses: devantler-tech/ksail/.github/actions/free-disk-space@749ce4fa7764aacd57cdce300b1785a1b4743657
       - name: ⚙️ Setup Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
@@ -2897,14 +2897,14 @@ jobs:
     name: Retired repository links
     permissions:
       contents: read
-    uses: devantler-tech/.github/.github/workflows/validate-retired-repo-links.yaml@5c002b0f60794ffde5d1152422363c94801fb81c # v26.21.30
+    uses: devantler-tech/.github/.github/workflows/validate-retired-repo-links.yaml@ab2b3e3c2b8e77595d8e6694341adee4cb61ad77 # v26.21.40
 
   megalinter:
     name: MegaLinter
     if: ${{ !inputs.run_local_recovery_trial }}
     permissions:
       contents: read
-    uses: devantler-tech/.github/.github/workflows/validate-megalinter.yaml@5c002b0f60794ffde5d1152422363c94801fb81c # v26.21.30
+    uses: devantler-tech/.github/.github/workflows/validate-megalinter.yaml@ab2b3e3c2b8e77595d8e6694341adee4cb61ad77 # v26.21.40
     with:
       flavor: go
       use-current-actionlint: true
@@ -2958,7 +2958,7 @@ jobs:
       ]
     if: ${{ always() }}
     steps:
-      - uses: devantler-tech/.github/actions/aggregate-job-checks@5c002b0f60794ffde5d1152422363c94801fb81c # v26.21.30
+      - uses: devantler-tech/.github/actions/aggregate-job-checks@ab2b3e3c2b8e77595d8e6694341adee4cb61ad77 # v26.21.40
         with:
           check-workflow-startup: ${{ contains(fromJSON('["pull_request","push","merge_group"]'), github.event_name) }}
           job-results: >-
