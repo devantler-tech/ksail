@@ -435,6 +435,24 @@ func ExportExecuteRecreateFlow(
 	return orchestrator.executeRecreateFlow()
 }
 
+// ExportExecuteRecreateFlowWithConsent exposes the recreate flow with an explicit consent
+// value, so tests can prove what happens before --yes was given.
+func ExportExecuteRecreateFlowWithConsent(
+	cmd *cobra.Command,
+	ctx *localregistry.Context,
+	clusterName string,
+	consent bool,
+) error {
+	orchestrator := &updateOrchestrator{
+		cmd:         cmd,
+		ctx:         ctx,
+		clusterName: clusterName,
+		consent:     consent,
+	}
+
+	return orchestrator.executeRecreateFlow()
+}
+
 // ExportFinishRecreateFlow exposes successful recreation finalization for safety tests.
 func ExportFinishRecreateFlow(
 	ctx *localregistry.Context,
@@ -1117,4 +1135,32 @@ func ExportSetEKSCreationIDGenerator(generate func() string) func() {
 	newEKSCreationID = generate
 
 	return func() { newEKSCreationID = previous }
+}
+
+// ExportConfirmOtherCluster exports confirmOtherCluster for testing.
+func ExportConfirmOtherCluster(
+	cmd *cobra.Command,
+	configFile string,
+	consent bool,
+) (bool, error) {
+	return confirmOtherCluster(cmd, configFile, "prod", consent)
+}
+
+// ExportConfirmNodeRemoval exports confirmNodeRemoval for testing.
+func ExportConfirmNodeRemoval(
+	cmd *cobra.Command,
+	diff *clusterupdate.UpdateResult,
+	consent bool,
+) (bool, error) {
+	return confirmNodeRemoval(cmd, "prod", diff, consent)
+}
+
+// ExportResolveNamedContext exposes resolveNamedContext for the given context names.
+func ExportResolveNamedContext(contextNames []string, clusterName string) (string, error) {
+	config := clientcmdapi.NewConfig()
+	for _, name := range contextNames {
+		config.Contexts[name] = clientcmdapi.NewContext()
+	}
+
+	return resolveNamedContext(config, clusterName)
 }

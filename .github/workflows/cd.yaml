@@ -27,7 +27,7 @@ permissions:
 jobs:
   validate-release-ref:
     name: 🏷️ Validate release ref
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04-arm
     # The checks themselves take seconds. The rest is room to wait out an exhausted request budget;
     # GitHub's window is one hour.
     timeout-minutes: 70
@@ -63,7 +63,8 @@ jobs:
   goreleaser:
     name: 🧩 Release CLI
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    # Building five targets takes 40 to 57 minutes. Being stopped halfway breaks the release.
+    timeout-minutes: 120
     needs: [validate-release-ref]
     permissions:
       contents: write
@@ -175,13 +176,6 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: 🔐 Login to Docker Hub
-        if: (vars.DOCKERHUB_USERNAME != '') && needs.validate-release-ref.outputs.release-mode == 'build'
-        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
-        with:
-          username: ${{ vars.DOCKERHUB_USERNAME }}
-          password: ${{ secrets.DOCKERHUB_TOKEN }}
-
       - name: 🔏 Install Cosign
         if: needs.validate-release-ref.outputs.release-mode == 'build'
         uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
@@ -255,7 +249,7 @@ jobs:
 
       - name: ⚙️ Setup Node.js
         if: needs.validate-release-ref.outputs.release-mode == 'build'
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v6.4.0 # zizmor: ignore[cache-poisoning]
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v6.4.0 # zizmor: ignore[cache-poisoning]
         with:
           node-version: "24"
 
@@ -328,7 +322,7 @@ jobs:
 
       - name: ⚙️ Setup Node.js
         if: needs.validate-release-ref.outputs.release-mode == 'build'
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v6.4.0 # zizmor: ignore[cache-poisoning]
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v6.4.0 # zizmor: ignore[cache-poisoning]
         with:
           node-version: "24"
 
@@ -424,7 +418,7 @@ jobs:
 
       - name: ⚙️ Setup Node.js
         if: needs.validate-release-ref.outputs.release-mode == 'build'
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v6.4.0 # zizmor: ignore[cache-poisoning]
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v6.4.0 # zizmor: ignore[cache-poisoning]
         with:
           node-version: "24"
 
@@ -502,7 +496,7 @@ jobs:
 
       - name: 🛠️ Setup desktop build (Go, Node.js, webview deps, staged web UI)
         if: needs.validate-release-ref.outputs.release-mode == 'build'
-        uses: devantler-tech/ksail/.github/actions/setup-desktop-build@a7458217b42a6edb7e4135a5d2b3089bd929db90
+        uses: devantler-tech/ksail/.github/actions/setup-desktop-build@749ce4fa7764aacd57cdce300b1785a1b4743657
 
       - name: 🏷️ Extract version from tag
         if: needs.validate-release-ref.outputs.release-mode == 'build'
@@ -714,7 +708,7 @@ jobs:
           proof: ${{ needs.validate-release-ref.outputs.replay-proof }}
 
       - name: ⚙️ Setup Node.js
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v6.4.0 # zizmor: ignore[cache-poisoning]
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v6.4.0 # zizmor: ignore[cache-poisoning]
         with:
           node-version: "24"
           cache: "npm"
@@ -772,7 +766,7 @@ jobs:
 
   publish-release:
     name: 📢 Publish Release
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04-arm
     # Room for the asset upload's full retry backoff on top of the rest of the job
     # (upload-release-assets.test.sh keeps the two in step).
     timeout-minutes: 10

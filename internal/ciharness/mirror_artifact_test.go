@@ -25,6 +25,51 @@ func mirrorArchiveNames() []string {
 	}
 }
 
+func TestMirrorRestoreReusesSuppliedCacheKey(t *testing.T) {
+	t.Parallel()
+
+	action := readCompositeAction(t, ".github/actions/restore-mirror-cache/action.yaml")
+	inventory := findHarnessStep(t, action.Runs.Steps, "📋 Extract images for cache key computation")
+	require.Equal(t, "inputs.cache-key == ''", inventory.If)
+	keys := findHarnessStep(t, action.Runs.Steps, "🔑 Generate cache key")
+	require.Equal(t, "${{ inputs.cache-key }}", keys.Env["PRODUCER_CACHE_KEY"])
+	restore := findHarnessStep(t, action.Runs.Steps, "📥 Restore mirror cache")
+	require.Equal(t, "${{ steps.generate-key.outputs.cache-key }}", restore.With["key"])
+
+	run := func(key, inventoryHash, want string) string {
+		t.Helper()
+
+		directory, err := os.OpenRoot(t.TempDir())
+		require.NoError(t, err)
+		t.Cleanup(func() { require.NoError(t, directory.Close()) })
+
+		outputFile := filepath.Join(directory.Name(), "outputs")
+		command := exec.CommandContext(t.Context(), "bash", "-e", "-o", "pipefail")
+		command.Dir = "../.."
+		command.Stdin = strings.NewReader(keys.Run)
+
+		command.Env = append(os.Environ(), "GITHUB_OUTPUT="+outputFile,
+			"PRODUCER_CACHE_KEY="+key, "IMAGES_HASH="+inventoryHash,
+			"CACHE_VERSION=v1", "RUNNER_OS=Linux", "RUNNER_ARCH=X64")
+		output, err := command.CombinedOutput()
+		require.NoError(t, err, "%s", output)
+		written, err := directory.ReadFile("outputs")
+		require.NoError(t, err)
+
+		mirrorKey, independentKeys, ok := strings.Cut(string(written), "\n")
+		require.True(t, ok)
+		assert.Equal(t, "cache-key="+want, mirrorKey)
+		assert.Contains(t, independentKeys, "kwok-cache-key=kwok-controlplane-v1-")
+		assert.Contains(t, independentKeys, "dist-node-cache-key=dist-node-v1-")
+
+		return independentKeys
+	}
+
+	producer := run("mirror-repair-key", "", "mirror-repair-key")
+	standalone := run("", "0123456789ab", "mirror-cache-v1-m7-0123456789ab-Linux-X64")
+	assert.Equal(t, producer, standalone)
+}
+
 // TestMirrorCachePersistenceRequiresDefaultBranch checks reusable cache scope.
 // A PR-scoped multi-GB mirror entry duplicates the mandatory producer artifact
 // and cannot be reused by other PRs. Exercise the policy rather than assuming
@@ -37,7 +82,8 @@ func TestMirrorCachePersistenceRequiresDefaultBranch(t *testing.T) {
 	save := findHarnessStep(t, action.Runs.Steps, "💾 Save mirror cache")
 	require.Equal(
 		t,
-		"steps.cache-policy.outputs.save == 'true' && steps.check-cache.outputs.complete != 'true'",
+		"inputs.cold-run != 'true' && steps.cache-policy.outputs.save == 'true' && "+
+			"steps.check-cache.outputs.complete != 'true'",
 		save.If,
 		"the persistence decision must gate the large cache write",
 	)
@@ -76,6 +122,107 @@ func TestMirrorCachePersistenceRequiresDefaultBranch(t *testing.T) {
 			assert.Equal(t, test.want, string(decision))
 		})
 	}
+}
+
+func TestAnonymousDockerHubTrialUsesFreshImagesThroughTheMatrix(t *testing.T) {
+	t.Parallel()
+
+	const optIn = "${{ inputs.dockerhub_anonymous && 'true' || 'false' }}"
+
+	workflow := readCIWorkflow(t, ".github/workflows/ci.yaml")
+	producer := workflow.Jobs["warm-mirror-cache"]
+	matrix := workflow.Jobs["system-test-docker"]
+
+	for _, steps := range [][]harnessStep{producer.Steps, matrix.Steps} {
+		login := findHarnessStep(t, steps, "🔐 Login to Docker Hub")
+		assert.Contains(t, login.If, "!inputs.dockerhub_anonymous")
+
+		config := findHarnessStep(t, steps, "Use anonymous registry configuration")
+		assert.Equal(t, "inputs.dockerhub_anonymous", config.If)
+		assert.Equal(t, "bash .github/scripts/use-anonymous-registry-config.sh", config.Run)
+	}
+
+	warm := findHarnessStep(t, producer.Steps, "🔥 Warm mirror cache")
+	assert.Equal(t, optIn, warm.With["cold-run"])
+	restore := findHarnessStep(t, matrix.Steps, "📥 Restore Mirror Cache")
+	assert.Equal(t, optIn, restore.With["run-artifact-only"])
+	assert.Equal(
+		t,
+		"${{ needs.warm-mirror-cache.outputs.artifact-id }}",
+		restore.With["artifact-id"],
+	)
+	nested := findHarnessStep(t, matrix.Steps, "🧪 Run KSail System Test")
+	assert.Equal(
+		t,
+		"${{ !inputs.dockerhub_anonymous && vars.DOCKERHUB_USERNAME || '' }}",
+		nested.With["dockerhub-user"],
+	)
+	assert.Equal(
+		t,
+		"${{ !inputs.dockerhub_anonymous && secrets.DOCKERHUB_TOKEN || '' }}",
+		nested.With["dockerhub-token"],
+	)
+
+	producerAction := readCompositeAction(t, ".github/actions/warm-mirror-cache/action.yaml")
+	for _, step := range producerAction.Runs.Steps {
+		if strings.HasPrefix(step.Uses, "actions/cache/") {
+			assert.Contains(t, step.If, "inputs.cold-run != 'true'", step.Name)
+		}
+	}
+
+	consumerAction := readCompositeAction(t, ".github/actions/restore-mirror-cache/action.yaml")
+	artifactGuard := findHarnessStep(t, consumerAction.Runs.Steps, "🔍 Require producer artifact")
+	assert.Contains(t, artifactGuard.Env["REQUIRE_ARTIFACT"], "inputs.run-artifact-only == 'true'")
+
+	for _, name := range []string{"📥 Restore KWOK control plane cache", "📥 Restore distribution node cache"} {
+		assert.Equal(
+			t,
+			"inputs.run-artifact-only != 'true'",
+			findHarnessStep(t, consumerAction.Runs.Steps, name).If,
+		)
+	}
+}
+
+func TestAnonymousDockerRegistryConfigurationDoesNotReuseAmbientAuth(t *testing.T) {
+	t.Parallel()
+
+	directory, err := os.OpenRoot(t.TempDir())
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, directory.Close()) })
+
+	ambient := filepath.Join(directory.Name(), "config.json")
+	environment := filepath.Join(directory.Name(), "job-environment")
+
+	require.NoError(
+		t,
+		directory.WriteFile("config.json", []byte(`{"auths":{"fixture.invalid":{}}}`), 0o600),
+	)
+
+	command := exec.CommandContext(
+		t.Context(),
+		"bash",
+		"../../.github/scripts/use-anonymous-registry-config.sh",
+	)
+
+	command.Env = append(os.Environ(), "RUNNER_TEMP="+directory.Name(), "GITHUB_ENV="+environment,
+		"DOCKER_CONFIG="+directory.Name(), "REGISTRY_AUTH_FILE="+ambient)
+	output, err := command.CombinedOutput()
+	require.NoError(t, err, "%s", output)
+
+	written, err := directory.ReadFile("job-environment")
+	require.NoError(t, err)
+
+	lines := strings.Split(strings.TrimSpace(string(written)), "\n")
+	require.Len(t, lines, 2)
+	config := strings.TrimPrefix(lines[0], "DOCKER_CONFIG=")
+	require.NotEqual(t, directory.Name(), config)
+	clean := filepath.Join(config, "config.json")
+	assert.Equal(t, "REGISTRY_AUTH_FILE="+clean, lines[1])
+	relative, err := filepath.Rel(directory.Name(), clean)
+	require.NoError(t, err)
+	contents, err := directory.ReadFile(relative)
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"auths":{}}`, string(contents))
 }
 
 func mirrorArchiveFixture(t *testing.T) *os.Root {
@@ -744,4 +891,21 @@ func TestStandaloneMirrorConsumerRetainsLivePullFallback(t *testing.T) {
 			})
 		}
 	}
+}
+
+// Ordinary runs may continue without a node image. The trial may not: it has to prove that
+// each one can be prepared without the stored login.
+func TestColdMirrorRunRequiresEveryNodeImage(t *testing.T) {
+	t.Parallel()
+
+	action := readCompositeAction(t, ".github/actions/warm-mirror-cache/action.yaml")
+	step := findHarnessStep(t, action.Runs.Steps, "🔍 Require every node image in a cold run")
+
+	assert.Equal(
+		t,
+		"inputs.cold-run == 'true' && (steps.save-kwok-images.outputs.saved != 'true' || "+
+			"steps.save-distribution-images.outputs.saved != 'true')",
+		step.If,
+	)
+	assert.Contains(t, step.Run, "exit 1")
 }

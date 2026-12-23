@@ -14,4 +14,7 @@ var (
 	Commit = "none"
 	// Date is the build timestamp.
 	Date = "unknown"
+	// TelemetryEndpoint is the HTTPS address that receives telemetry events. While it is empty, KSail
+	// sends nothing, even when the user turned telemetry on.
+	TelemetryEndpoint = ""
 )

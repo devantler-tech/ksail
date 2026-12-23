@@ -13,6 +13,7 @@ import (
 	configmanagerinterface "github.com/devantler-tech/ksail/v7/pkg/fsutil/configmanager"
 	clusterprovisioner "github.com/devantler-tech/ksail/v7/pkg/svc/provisioner/cluster"
 	"github.com/devantler-tech/ksail/v7/pkg/svc/provisioner/cluster/clusterupdate"
+	"github.com/devantler-tech/ksail/v7/pkg/telemetry"
 	"github.com/devantler-tech/ksail/v7/pkg/timer"
 	mapstructure "github.com/go-viper/mapstructure/v2"
 	"github.com/spf13/cobra"
@@ -106,13 +107,19 @@ func NewCommandConfigManager(
 func (m *ConfigManager) Load(opts configmanagerinterface.LoadOptions) (*v1alpha1.Cluster, error) {
 	m.skipTalosMachineConfig = opts.SkipValidation && opts.SkipTalosMachineConfig
 
-	return m.loadConfigWithOptions(
+	cluster, err := m.loadConfigWithOptions(
 		opts.Timer,
 		opts.Silent,
 		opts.IgnoreConfigFile,
 		opts.SkipValidation,
 		opts.SkipDistributionConfig,
 	)
+
+	if m.command != nil {
+		telemetry.NoteConfig(m.command.Context(), cluster, err)
+	}
+
+	return cluster, err
 }
 
 // IsConfigFileFound returns true if a configuration file was found during LoadConfig.

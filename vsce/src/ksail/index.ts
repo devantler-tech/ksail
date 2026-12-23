@@ -13,6 +13,8 @@ export {
 
 export { type ClusterInfo, type ClusterStatus } from "./clusterList.js";
 
+export { chooseCluster, chooseContext, type ClusterTarget, type ContextTarget } from "./clusterTarget.js";
+
 export {
   isKSailContext, parseClusterName, resolveContext, type DistributionKey
 } from "./contexts.js";

@@ -9,4 +9,4 @@
 # Image mappings:
 # - docker.io/rancher/local-path-provisioner → localPathProvisionerVersion (release tag)
 
-FROM docker.io/rancher/local-path-provisioner:v0.0.37@sha256:e757967a5ec338f6a9b371c5a9688bedaa8c3578ea3dd4db329ea0084be0a86f
+FROM docker.io/rancher/local-path-provisioner:v0.0.39@sha256:1032cd465cdc5be1a30ac0516d19faa853effcb8affba6b5a3d9c71779dc54a7

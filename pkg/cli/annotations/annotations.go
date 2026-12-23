@@ -33,6 +33,10 @@ const (
 	// destructive --force, or init's force=overwrite) must NOT carry it.
 	AnnotationConfirmFlag = "ai.toolgen.confirm-flag"
 
+	// AnnotationExperimental marks a command that experimental.Guard put behind the global
+	// --experimental flag.
+	AnnotationExperimental = "ksail.experimental"
+
 	// AnnotationValueTrue is the value that enables boolean annotations such as
 	// AnnotationExclude and AnnotationConfirmFlag.
 	AnnotationValueTrue = "true"

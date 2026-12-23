@@ -59,7 +59,8 @@ concurrency:
 jobs:
   analyze:
     name: Analyze (${{ matrix.language }})
-    runs-on: ubuntu-latest
+    # Keep Go autobuild on its measured runner while the build-free scans use Arm64.
+    runs-on: ${{ matrix.language == 'go' && 'ubuntu-latest' || 'ubuntu-24.04-arm' }}
     timeout-minutes: 60
     permissions:
       security-events: write
@@ -91,7 +92,7 @@ jobs:
 
       - name: 🔍 Initialize CodeQL
         id: init
-        uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with:
           db-location: ${{ runner.temp }}/codeql-databases
           languages: ${{ matrix.language }}
@@ -100,7 +101,7 @@ jobs:
 
       - name: 🏗️ Autobuild
         if: matrix.language == 'go'
-        uses: github/codeql-action/autobuild@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        uses: github/codeql-action/autobuild@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         env:
           # Soft heap limit for the Go extractor (a Go program), measured in #7131.
           GOMEMLIMIT: 8GiB
@@ -114,7 +115,7 @@ jobs:
         run: bash .github/scripts/verify-desktop-codeql.sh --diagnostics-only "$RUNNER_TEMP/codeql-databases/go"
 
       - name: 🔬 Perform CodeQL analysis
-        uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with:
           category: /language:${{ matrix.language }}
 

@@ -366,6 +366,64 @@ func TestRecreateRechecksEKSIdentityAfterConsentBeforeDeleteFactory(t *testing.T
 	)
 }
 
+// TestRecreateWithoutConsentOrTerminalIsRefused is the regression test for #8868: a run
+// with no terminal (CI) and no --yes used to approve a full recreate on its own.
+//
+//nolint:paralleltest // overrides the process-global provisioner factory and TTY checker.
+func TestRecreateWithoutConsentOrTerminalIsRefused(t *testing.T) {
+	factory := &countingFactory{}
+	t.Cleanup(cluster.SetProvisionerFactoryForTests(factory))
+	t.Cleanup(confirm.SetTTYCheckerForTests(func() bool { return false }))
+
+	verified := 0
+	ctx := &localregistry.Context{
+		ClusterCfg: &v1alpha1.Cluster{},
+		AWSOwnershipVerifier: func(context.Context) error {
+			verified++
+
+			return nil
+		},
+	}
+	cmd := &cobra.Command{}
+	cmd.SetContext(t.Context())
+	cmd.SetOut(&bytes.Buffer{})
+	cmd.SetErr(&bytes.Buffer{})
+
+	err := cluster.ExportExecuteRecreateFlowWithConsent(cmd, ctx, "prod", false)
+
+	require.ErrorIs(t, err, cluster.ErrRecreateConsentRequired)
+	assert.Contains(t, err.Error(), "--yes")
+	assert.Zero(t, verified, "a refused recreate must stop before any pre-delete check")
+	assert.Zero(t, factory.calls, "a refused recreate must not construct a delete provisioner")
+}
+
+// TestRecreateOnTerminalStillAsks proves a terminal run without --yes still prompts,
+// and that answering no deletes nothing.
+//
+//nolint:paralleltest // overrides the process-global provisioner factory, TTY checker and stdin.
+func TestRecreateOnTerminalStillAsks(t *testing.T) {
+	factory := &countingFactory{}
+	t.Cleanup(cluster.SetProvisionerFactoryForTests(factory))
+	t.Cleanup(confirm.SetTTYCheckerForTests(func() bool { return true }))
+	t.Cleanup(confirm.SetStdinReaderForTests(strings.NewReader("no\n")))
+
+	ctx := &localregistry.Context{ClusterCfg: &v1alpha1.Cluster{}}
+	cmd := &cobra.Command{}
+	cmd.SetContext(t.Context())
+
+	var out bytes.Buffer
+
+	cmd.SetOut(&out)
+	cmd.SetErr(&bytes.Buffer{})
+
+	err := cluster.ExportExecuteRecreateFlowWithConsent(cmd, ctx, "prod", false)
+
+	require.NoError(t, err)
+	assert.Contains(t, out.String(), "Type \"yes\" to proceed with updating cluster \"prod\"")
+	assert.Contains(t, out.String(), "Update cancelled")
+	assert.Zero(t, factory.calls, "a declined recreate must not construct a delete provisioner")
+}
+
 func TestNewUpdateCmd(t *testing.T) { //nolint:cyclop // flag assertion test
 	t.Parallel()
 

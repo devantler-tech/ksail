@@ -109,3 +109,4 @@ zcopilot_*
 zcopilotruntime*
 vsce/node_modules/
 vsce/dist/
+.otelc-build*

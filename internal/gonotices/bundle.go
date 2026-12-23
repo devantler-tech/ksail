@@ -13,6 +13,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -21,6 +22,7 @@ import (
 	"github.com/devantler-tech/ksail/v7/internal/moduleintegrity"
 	"golang.org/x/mod/module"
 	"golang.org/x/mod/sumdb/dirhash"
+	"golang.org/x/sync/errgroup"
 )
 
 // ErrIncomplete means a notice payload lacks source-bound recipient evidence.
@@ -235,6 +237,10 @@ func (collector *Collector) collectTargetPackages(
 		func(left, right Package) int { return strings.Compare(left.ImportPath, right.ImportPath) },
 	)
 
+	collector.verifyPublishedSources(packages)
+
+	directories := directoryNotices{}
+
 	for index, pkg := range packages {
 		if pkg.ImportPath == "" || index > 0 && packages[index-1].ImportPath == pkg.ImportPath {
 			return ErrIncomplete
@@ -244,7 +250,7 @@ func (collector *Collector) collectTargetPackages(
 			continue
 		}
 
-		record, materials, err := collector.collectComponent(input.Root, pkg)
+		record, materials, err := collector.collectComponent(input.Root, pkg, directories)
 		if err != nil {
 			return fmt.Errorf("%w: recipient material for %s", err, pkg.ImportPath)
 		}
@@ -313,6 +319,7 @@ func validTarget(target string) bool {
 func (collector *Collector) collectComponent(
 	root string,
 	pkg Package,
+	directories directoryNotices,
 ) (component, map[string][]byte, error) {
 	if !validNoticePackage(pkg) {
 		return component{}, nil, ErrIncomplete
@@ -333,14 +340,17 @@ func (collector *Collector) collectComponent(
 		return component{}, nil, err
 	}
 
-	files, err := componentMaterials(selected.Directory, pkg)
-	if err != nil {
-		return component{}, nil, err
+	identity := selected.Directory + "\x00" + selected.Path + "\x00" + selected.Version + "\x00" + selected.Sum
+
+	if replaced != nil && replaced.Kind == repositoryReplacementKind {
+		// Local replacements can change independently of the authenticated module cache.
+		directories = directoryNotices{}
+		identity += "\x00" + replaced.ContentHash
 	}
 
-	identity := selected.Directory + "\x00" + selected.Path + "\x00" + selected.Version + "\x00" + selected.Sum
-	if replaced != nil && replaced.Kind == repositoryReplacementKind {
-		identity += "\x00" + replaced.ContentHash
+	files, err := componentMaterials(selected.Directory, pkg, directories)
+	if err != nil {
+		return component{}, nil, err
 	}
 
 	contents, err := collector.componentMaterialContents(
@@ -560,6 +570,67 @@ func (collector *Collector) repositorySource(
 	}, nil
 }
 
+// verifyPublishedSources checks the published modules at the same time, because reading every file of
+// one module after the other takes minutes. It records only modules that pass. publishedSource checks
+// any other module again and reports it.
+func (collector *Collector) verifyPublishedSources(packages []Package) {
+	pending := map[string]Module{}
+
+	for _, pkg := range packages {
+		selected := pkg.Module
+		if selected.Replace != nil {
+			selected = *selected.Replace
+		}
+
+		key := publishedSourceKey(selected)
+		if selected.Main || selected.Version == "" || selected.Sum == "" ||
+			collector.verified[key] {
+			continue
+		}
+
+		pending[key] = selected
+	}
+
+	var (
+		group errgroup.Group
+		mutex sync.Mutex
+	)
+
+	group.SetLimit(runtime.GOMAXPROCS(0))
+
+	for key, selected := range pending {
+		group.Go(func() error {
+			if verifyPublishedSource(selected) == nil {
+				mutex.Lock()
+				defer mutex.Unlock()
+
+				collector.verified[key] = true
+			}
+
+			return nil
+		})
+	}
+
+	_ = group.Wait()
+}
+
+func publishedSourceKey(selected Module) string {
+	return selected.Directory + "\x00" + selected.Path + "@" + selected.Version + "\x00" + selected.Sum
+}
+
+func verifyPublishedSource(selected Module) error {
+	err := moduleintegrity.Verify(
+		selected.Directory,
+		selected.Path+"@"+selected.Version,
+		selected.Sum,
+	)
+	if err != nil {
+		return fmt.Errorf("verify published source: %w", err)
+	}
+
+	return nil
+}
+
 func (collector *Collector) publishedSource(selected Module) (string, error) {
 	escapedPath, pathErr := module.EscapePath(selected.Path)
 
@@ -568,13 +639,9 @@ func (collector *Collector) publishedSource(selected Module) (string, error) {
 		return "", ErrIncomplete
 	}
 
-	key := selected.Directory + "\x00" + selected.Path + "@" + selected.Version + "\x00" + selected.Sum
+	key := publishedSourceKey(selected)
 	if !collector.verified[key] {
-		err := moduleintegrity.Verify(
-			selected.Directory,
-			selected.Path+"@"+selected.Version,
-			selected.Sum,
-		)
+		err := verifyPublishedSource(selected)
 		if err != nil {
 			return "", ErrIncomplete
 		}
@@ -625,7 +692,7 @@ func SupplementalPaths(pkg Package) ([]string, error) {
 		selected = *selected.Replace
 	}
 
-	files, err := componentMaterials(selected.Directory, pkg)
+	files, err := componentMaterials(selected.Directory, pkg, directoryNotices{})
 	if err != nil {
 		return nil, err
 	}
@@ -655,7 +722,11 @@ type sourceFileGroup struct {
 	kind  string
 }
 
-func componentMaterials(directory string, pkg Package) ([]materialFile, error) {
+func componentMaterials(
+	directory string,
+	pkg Package,
+	directories directoryNotices,
+) ([]materialFile, error) {
 	files, err := componentDeclarations(directory, pkg)
 	if err != nil {
 		return nil, err
@@ -666,7 +737,7 @@ func componentMaterials(directory string, pkg Package) ([]materialFile, error) {
 		return nil, err
 	}
 
-	err = collectNoticeAncestors(directory, packageDir, files)
+	err = directories.collectAncestors(directory, packageDir, files)
 	if err != nil {
 		return nil, err
 	}
@@ -684,7 +755,7 @@ func componentMaterials(directory string, pkg Package) ([]materialFile, error) {
 		return nil, err
 	}
 
-	_, err = collectEmbeddedNotices(directory, packageDir, pkg.EmbedFiles, files)
+	_, err = directories.collectEmbedded(directory, packageDir, pkg.EmbedFiles, files)
 	if err != nil {
 		return nil, err
 	}
@@ -746,7 +817,7 @@ func collectHeaderFileGroups(
 	return selected, nil
 }
 
-func collectEmbeddedNotices(
+func (directories directoryNotices) collectEmbedded(
 	directory, relative string,
 	names []string,
 	files map[string]string,
@@ -769,7 +840,7 @@ func collectEmbeddedNotices(
 			return nil, ErrIncomplete
 		}
 
-		err = collectNoticeAncestors(directory, filepath.Dir(path), files)
+		err = directories.collectAncestors(directory, filepath.Dir(path), files)
 		if err != nil {
 			return nil, err
 		}
@@ -794,22 +865,24 @@ func sortedMaterialFiles(files map[string]string) []materialFile {
 	return result
 }
 
-func collectNoticeAncestors(directory, relative string, files map[string]string) error {
+// Directory candidates are shared within a target. Each component resolves the
+// names relative to its own source root and verifies its selected material.
+type directoryNotices map[string][]materialFile
+
+func (directories directoryNotices) collectAncestors(
+	directory, relative string,
+	files map[string]string,
+) error {
 	for current := relative; ; current = filepath.Dir(current) {
-		entries, err := os.ReadDir(filepath.Join(directory, current))
+		entries, err := directories.candidates(filepath.Join(directory, current))
 		if err != nil {
-			return ErrIncomplete
+			return err
 		}
 
 		for _, entry := range entries {
-			kind := noticeCandidateKind(entry)
-			if kind == "" {
-				continue
-			}
-
-			name := filepath.Join(current, entry.Name())
+			name := filepath.Join(current, entry.path)
 			if _, exists := files[name]; !exists {
-				files[name] = kind
+				files[name] = entry.kind
 			}
 		}
 
@@ -817,6 +890,29 @@ func collectNoticeAncestors(directory, relative string, files map[string]string)
 			return nil
 		}
 	}
+}
+
+func (directories directoryNotices) candidates(directory string) ([]materialFile, error) {
+	if candidates, ok := directories[directory]; ok {
+		return candidates, nil
+	}
+
+	entries, err := os.ReadDir(directory)
+	if err != nil {
+		return nil, ErrIncomplete
+	}
+
+	var candidates []materialFile
+
+	for _, entry := range entries {
+		if kind := noticeCandidateKind(entry); kind != "" {
+			candidates = append(candidates, materialFile{entry.Name(), kind})
+		}
+	}
+
+	directories[directory] = candidates
+
+	return candidates, nil
 }
 
 func noticeCandidateKind(entry fs.DirEntry) string {
