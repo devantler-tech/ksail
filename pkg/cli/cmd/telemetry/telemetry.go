@@ -77,7 +77,7 @@ func newStatusCmd() *cobra.Command {
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			_, err := fmt.Fprintf(
 				cmd.OutOrStdout(),
-				"%s\n\nAn example of what KSail sends when telemetry is on, once per command, "+
+				"%s\n\nAn example of what KSail sends when telemetry is on, once per counted command, "+
 					"with the time:\n\n%s",
 				describe(newClient()),
 				exampleEvent(),
