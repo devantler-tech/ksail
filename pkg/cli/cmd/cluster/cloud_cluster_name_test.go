@@ -328,3 +328,26 @@ func TestResolveClusterNameFromContext_OtherDistributionsUnchanged(t *testing.T)
 		})
 	}
 }
+
+// A renamed K3s cluster creates mirrors under its new name, so its nodes must look for those.
+func TestApplyClusterNameOverrideRenamesTheK3dMirrors(t *testing.T) {
+	t.Parallel()
+
+	clusterCfg := v1alpha1.NewCluster()
+	clusterCfg.Spec.Cluster.Distribution = v1alpha1.DistributionK3s
+	ctx := &localregistry.Context{
+		ClusterCfg: clusterCfg,
+		K3dConfig: &v1alpha5.SimpleConfig{
+			Registries: v1alpha5.SimpleConfigRegistries{
+				Config: "mirrors:\n  \"ghcr.io\":\n    endpoint:\n      - http://first-ghcr.io:5000\n",
+			},
+		},
+	}
+	ctx.K3dConfig.Name = "first"
+
+	require.NoError(t, cluster.ExportApplyClusterNameOverride(ctx, "second"))
+
+	assert.Equal(t, "second", ctx.K3dConfig.Name)
+	assert.Contains(t, ctx.K3dConfig.Registries.Config, "http://second-ghcr.io:5000")
+	assert.NotContains(t, ctx.K3dConfig.Registries.Config, "first-ghcr.io")
+}
