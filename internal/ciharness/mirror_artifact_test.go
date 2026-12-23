@@ -790,6 +790,9 @@ func TestDockerTestsDownloadOnlyTheirOwnNodeImages(t *testing.T) {
 	// and a failed load must stop it.
 	assert.True(t, load.Background)
 	assert.False(t, load.ContinueOnError)
+	assert.False(t, findHarnessStep(t,
+		readCompositeAction(t, ".github/actions/load-node-images/action.yaml").Runs.Steps,
+		"📥 Download node images").ContinueOnError)
 
 	position := func(name string) int {
 		return slices.IndexFunc(steps, func(step harnessStep) bool { return step.Name == name })
@@ -804,6 +807,30 @@ func TestDockerTestsDownloadOnlyTheirOwnNodeImages(t *testing.T) {
 		assert.NotRegexp(t, `path: /tmp/(kwok-cache|dist-node-cache)`,
 			string(readRepoFile(t, ".github/actions/"+action+"/action.yaml")),
 			"a cache per pull request evicts the shared Go caches")
+	}
+}
+
+// actionlint does not know the wait key, so ci.yaml ignores its report of a step that runs nothing.
+// A misspelled key or step ID would otherwise go unnoticed, and nothing would be waited for.
+func TestCIStepsRunOrWait(t *testing.T) {
+	t.Parallel()
+
+	for name, job := range readCIWorkflow(t, ".github/workflows/ci.yaml").Jobs {
+		var background []string
+
+		for number, step := range job.Steps {
+			assert.True(t, step.Run != "" || step.Uses != "" || step.Wait != "",
+				"step %d (%s) of job %s does nothing", number+1, step.Name, name)
+
+			if step.Wait != "" {
+				assert.Contains(t, background, step.Wait,
+					"%s in job %s waits for no earlier background step", step.Name, name)
+			}
+
+			if step.Background {
+				background = append(background, step.ID)
+			}
+		}
 	}
 }
 
