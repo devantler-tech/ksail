@@ -24,6 +24,49 @@ The Hetzner provider is ideal when you:
 3. **Talos ISO or Schematic** *(Talos distribution only)* — Either KSail's automatically tracked default x86 Talos ISO must be available in your Hetzner Cloud project (for ARM, look up the matching ISO ID in the Hetzner Cloud Console), or a [Talos factory schematic ID](https://factory.talos.dev) can be provided via `spec.cluster.talos.schematicId` so KSail builds the snapshot automatically. See [Talos options](/configuration/declarative-configuration/#distribution-and-tool-options).
 4. **Docker** — Required locally for `ksail` CLI operations
 
+## Create a Talos cluster from archived bootstrap assets
+
+Talos clusters on Hetzner using Cilium can install three bootstrap
+components from a local directory.
+
+```bash
+ksail cluster create --bootstrap-assets /path/to/approved/bootstrap-assets \
+  --bootstrap-asset-sha256 "cilium.tgz=$CILIUM_SHA256" \
+  --bootstrap-asset-sha256 "gateway-api.yaml=$GATEWAY_SHA256" \
+  --bootstrap-asset-sha256 "hcloud-ccm.tgz=$HCLOUD_CCM_SHA256" \
+  --bootstrap-asset-sha256 "hetzner-bootstrap.json=$HETZNER_BINDING_SHA256"
+```
+
+Provide the release-pinned Cilium chart as `cilium.tgz`, the matching
+experimental Gateway API release bundle as `gateway-api.yaml`, and the
+release-pinned Hetzner cloud controller chart as `hcloud-ccm.tgz`. Include
+`hetzner-bootstrap.json` with the approved network ID, protected Talos snapshot
+ID, and private gateway. The IDs and address below are examples.
+
+```json
+{"schema":1,"network_id":12344,"image_id":15780,"gateway":"10.77.0.5"}
+```
+
+Supply lowercase SHA-256 digests from an independently trusted release or
+recovery record. KSail verifies the bytes against those pins and stages the
+verified files in a private directory before its first provider write. It
+then checks the release identities and reads the network and snapshot by
+exact ID. The network must match the target name, private subnet, and
+default route. The x86 snapshot must match the Talos version, schematic,
+and target name. If either prepared resource is absent or mismatched, this
+mode stops before creating a replacement network or contacting Image Factory.
+The cloud controller uses the approved network ID and leaves its routes under
+operator control. Cilium handles pod routing. A later `ksail cluster update`
+installs the cloud controller from its public chart repository with KSail's
+normal route settings, unless GitOps manages that release.
+
+`ksail cluster delete` keeps the protected snapshot.
+
+The target still needs an approved Talos boot image, Kubernetes and workload
+container images, and Hetzner API access. If the public image registries are
+unavailable, configure the targets to use an independently reachable mirror
+with the required images. Prepare any other enabled add-ons separately.
+
 ## Configuration
 
 ### Environment Variable
