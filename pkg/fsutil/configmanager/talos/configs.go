@@ -11,7 +11,6 @@ import (
 
 	talosconfig "github.com/siderolabs/talos/pkg/machinery/config"
 	"github.com/siderolabs/talos/pkg/machinery/config/bundle"
-	"github.com/siderolabs/talos/pkg/machinery/config/configpatcher"
 	"github.com/siderolabs/talos/pkg/machinery/config/generate"
 	"github.com/siderolabs/talos/pkg/machinery/config/generate/secrets"
 	talosruntime "github.com/siderolabs/talos/pkg/machinery/config/types/runtime"
@@ -844,14 +843,14 @@ func buildBaseGenOptions(
 	}
 }
 
-// buildBundleOptions creates bundle options with patches applied.
-func buildBundleOptions(
+// newConfigBundle applies the scoped patches and checks legacy kubelet image pins.
+func newConfigBundle(
 	clusterName string,
 	controlPlaneEndpoint string,
 	kubernetesVersion string,
 	genOptions []generate.Option,
-	clusterPatches, controlPlanePatches, workerPatches []configpatcher.Patch,
-) []bundle.Option {
+	scoped scopedPatches,
+) (*bundle.Bundle, error) {
 	bundleOpts := []bundle.Option{
 		bundle.WithInputOptions(&bundle.InputOptions{
 			ClusterName: clusterName,
@@ -863,19 +862,38 @@ func buildBundleOptions(
 	}
 
 	// Add patches by scope
-	if len(clusterPatches) > 0 {
-		bundleOpts = append(bundleOpts, bundle.WithPatch(clusterPatches))
+	if len(scoped.cluster) > 0 {
+		bundleOpts = append(bundleOpts, bundle.WithPatch(scoped.cluster))
 	}
 
-	if len(controlPlanePatches) > 0 {
-		bundleOpts = append(bundleOpts, bundle.WithPatchControlPlane(controlPlanePatches))
+	if len(scoped.controlPlane) > 0 {
+		bundleOpts = append(bundleOpts, bundle.WithPatchControlPlane(scoped.controlPlane))
 	}
 
-	if len(workerPatches) > 0 {
-		bundleOpts = append(bundleOpts, bundle.WithPatchWorker(workerPatches))
+	if len(scoped.worker) > 0 {
+		bundleOpts = append(bundleOpts, bundle.WithPatchWorker(scoped.worker))
 	}
 
-	return bundleOpts
+	configBundle, err := bundle.NewBundle(bundleOpts...)
+	if err != nil {
+		return nil, fmt.Errorf("failed to create config bundle: %w", err)
+	}
+
+	if scoped.legacyKubelet.controlPlane {
+		err = validateLegacyKubeletImage(configBundle.ControlPlane(), kubernetesVersion)
+		if err != nil {
+			return nil, fmt.Errorf("control-plane configuration: %w", err)
+		}
+	}
+
+	if scoped.legacyKubelet.worker {
+		err = validateLegacyKubeletImage(configBundle.Worker(), kubernetesVersion)
+		if err != nil {
+			return nil, fmt.Errorf("worker configuration: %w", err)
+		}
+	}
+
+	return configBundle, nil
 }
 
 // newConfigsWithEndpointAndSecrets creates Configs with an explicit endpoint IP while preserving
@@ -913,19 +931,15 @@ func newConfigsWithEndpointAndSecrets(
 		genOptions = append(genOptions, generate.WithSecretsBundle(existingSecrets))
 	}
 
-	bundleOpts := buildBundleOptions(
+	configBundle, err := newConfigBundle(
 		clusterName,
 		"https://"+net.JoinHostPort(controlPlaneIP, "6443"),
 		kubernetesVersion,
 		genOptions,
-		scoped.cluster,
-		scoped.controlPlane,
-		scoped.worker,
+		scoped,
 	)
-
-	configBundle, err := bundle.NewBundle(bundleOpts...)
 	if err != nil {
-		return nil, fmt.Errorf("failed to create config bundle: %w", err)
+		return nil, err
 	}
 
 	schematic, err := applySchematic(configBundle, factory)
@@ -944,6 +958,31 @@ func newConfigsWithEndpointAndSecrets(
 		factory:           factory,
 		schematic:         schematic,
 	}, nil
+}
+
+// validateLegacyKubeletImage reads the explicit pin. Talos's Image accessor
+// supplies a default when the field was omitted, which would mask a lost pin.
+func validateLegacyKubeletImage(provider talosconfig.Provider, kubernetesVersion string) error {
+	image, legacy, err := LegacyKubeletImagePin(provider)
+	if err != nil {
+		return err
+	}
+
+	if !legacy || image == "" {
+		return errLegacyKubeletPinMissing
+	}
+
+	if strings.TrimPrefix(
+		extractImageTag(image),
+		"v",
+	) != strings.TrimPrefix(
+		kubernetesVersion,
+		"v",
+	) {
+		return errLegacyKubeletPinMismatch
+	}
+
+	return nil
 }
 
 // MirrorRegistry represents a registry mirror configuration.
