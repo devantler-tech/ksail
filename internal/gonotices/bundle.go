@@ -13,6 +13,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -21,6 +22,7 @@ import (
 	"github.com/devantler-tech/ksail/v7/internal/moduleintegrity"
 	"golang.org/x/mod/module"
 	"golang.org/x/mod/sumdb/dirhash"
+	"golang.org/x/sync/errgroup"
 )
 
 // ErrIncomplete means a notice payload lacks source-bound recipient evidence.
@@ -234,6 +236,8 @@ func (collector *Collector) collectTargetPackages(
 		packages,
 		func(left, right Package) int { return strings.Compare(left.ImportPath, right.ImportPath) },
 	)
+
+	collector.verifyPublishedSources(packages)
 
 	for index, pkg := range packages {
 		if pkg.ImportPath == "" || index > 0 && packages[index-1].ImportPath == pkg.ImportPath {
@@ -560,6 +564,67 @@ func (collector *Collector) repositorySource(
 	}, nil
 }
 
+// verifyPublishedSources checks the published modules at the same time, because reading every file of
+// one module after the other takes minutes. It records only modules that pass. publishedSource checks
+// any other module again and reports it.
+func (collector *Collector) verifyPublishedSources(packages []Package) {
+	pending := map[string]Module{}
+
+	for _, pkg := range packages {
+		selected := pkg.Module
+		if selected.Replace != nil {
+			selected = *selected.Replace
+		}
+
+		key := publishedSourceKey(selected)
+		if selected.Main || selected.Version == "" || selected.Sum == "" ||
+			collector.verified[key] {
+			continue
+		}
+
+		pending[key] = selected
+	}
+
+	var (
+		group errgroup.Group
+		mutex sync.Mutex
+	)
+
+	group.SetLimit(runtime.GOMAXPROCS(0))
+
+	for key, selected := range pending {
+		group.Go(func() error {
+			if verifyPublishedSource(selected) == nil {
+				mutex.Lock()
+				defer mutex.Unlock()
+
+				collector.verified[key] = true
+			}
+
+			return nil
+		})
+	}
+
+	_ = group.Wait()
+}
+
+func publishedSourceKey(selected Module) string {
+	return selected.Directory + "\x00" + selected.Path + "@" + selected.Version + "\x00" + selected.Sum
+}
+
+func verifyPublishedSource(selected Module) error {
+	err := moduleintegrity.Verify(
+		selected.Directory,
+		selected.Path+"@"+selected.Version,
+		selected.Sum,
+	)
+	if err != nil {
+		return fmt.Errorf("verify published source: %w", err)
+	}
+
+	return nil
+}
+
 func (collector *Collector) publishedSource(selected Module) (string, error) {
 	escapedPath, pathErr := module.EscapePath(selected.Path)
 
@@ -568,13 +633,9 @@ func (collector *Collector) publishedSource(selected Module) (string, error) {
 		return "", ErrIncomplete
 	}
 
-	key := selected.Directory + "\x00" + selected.Path + "@" + selected.Version + "\x00" + selected.Sum
+	key := publishedSourceKey(selected)
 	if !collector.verified[key] {
-		err := moduleintegrity.Verify(
-			selected.Directory,
-			selected.Path+"@"+selected.Version,
-			selected.Sum,
-		)
+		err := verifyPublishedSource(selected)
 		if err != nil {
 			return "", ErrIncomplete
 		}

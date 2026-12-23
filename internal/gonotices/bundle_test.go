@@ -3,6 +3,7 @@ package gonotices_test
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -582,4 +583,40 @@ func mplReplacementFixture(t *testing.T) (gonotices.Input, string, string) {
 	}
 
 	return input, directory, checksum
+}
+
+func TestBuildNamesTheOneChangedModuleAmongMany(t *testing.T) {
+	t.Parallel()
+
+	input, _ := noticeInputFixture(t)
+	template := input.Packages[0]
+	input.Packages = nil
+
+	for index := range 20 {
+		directory := t.TempDir()
+		writeNoticeFixture(t, directory, "LICENSE", "Permission notice of one component.\n")
+		writeNoticeFixture(t, directory, "source.go", "package component\n")
+
+		pkg := template
+		pkg.Directory = directory
+		pkg.LicenseFile = filepath.Join(directory, "LICENSE")
+		pkg.ImportPath = fmt.Sprintf("github.com/example/component%02d", index)
+
+		checksum, err := dirhash.HashDir(directory, pkg.ImportPath+"@v1.0.0", dirhash.Hash1)
+		require.NoError(t, err)
+
+		pkg.Module = gonotices.Module{
+			Path: pkg.ImportPath, Version: "v1.0.0", Sum: checksum, Directory: directory,
+		}
+		input.Packages = append(input.Packages, pkg)
+	}
+
+	_, err := gonotices.Build(input)
+	require.NoError(t, err)
+
+	writeNoticeFixture(t, input.Packages[13].Module.Directory, "source.go", "package changed\n")
+
+	_, err = gonotices.Build(input)
+	require.ErrorIs(t, err, gonotices.ErrIncomplete)
+	require.ErrorContains(t, err, "github.com/example/component13")
 }
