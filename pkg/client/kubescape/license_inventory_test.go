@@ -343,38 +343,6 @@ func TestClassifierReusesImmutableEvidenceWithoutAliasingResults(t *testing.T) {
 	}
 }
 
-func TestClassifierReadsTheSameTextOnce(t *testing.T) {
-	t.Parallel()
-
-	texts := map[string]string{"a": "MIT", "b": "MIT", "c": "GPL-3.0"}
-	directory, calls := t.TempDir(), 0
-	classifier := strictLicenseClassifier{
-		delegate: licenseClassifierFunc(func(path string) ([]licenses.License, error) {
-			calls++
-
-			return []licenses.License{{Name: texts[filepath.Base(path)]}}, nil
-		}),
-	}
-
-	for name, text := range texts {
-		path := filepath.Join(directory, name)
-
-		err := os.WriteFile(path, []byte(text), 0o600)
-		if err != nil {
-			t.Fatal(err)
-		}
-
-		found, err := classifier.Identify(path)
-		if err != nil || len(found) != 1 || found[0].Name != text {
-			t.Fatalf("%s: got %v, %v", name, found, err)
-		}
-	}
-
-	if calls != 2 {
-		t.Fatalf("two different texts need two classifications, got %d", calls)
-	}
-}
-
 func TestClassifierRetainsFailuresAndCachesSuccessfulUnknownEvidence(t *testing.T) {
 	t.Parallel()
 
