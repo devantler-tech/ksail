@@ -6,7 +6,7 @@ paths:
       # GitHub runs a step with the background key beside the ones after it, and a
       # step with the wait key waits for it. actionlint v1.7.12 knows neither yet.
       # TestCIStepsRunOrWait checks what the second ignore hides.
-      - 'unexpected key "background" for step to execute action'
+      - 'unexpected key "background" for step to (execute action|run shell command)'
       - 'step must run script with "run" section or run action with "uses" section'
   .github/workflows/system-test-hetzner.yaml:
     ignore:
