@@ -2,6 +2,7 @@ package cluster_test
 
 import (
 	"bytes"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -103,15 +104,57 @@ func TestABlankContextSetsTheContextOfTheFileAside(t *testing.T) {
 	require.ErrorContains(t, err, "context is admin@local, not my-lab")
 }
 
-func TestUpdateWithoutAConfigFileNeedsNoConsent(t *testing.T) {
-	t.Parallel()
+//nolint:paralleltest // overrides the process-global TTY checker.
+func TestUpdateWithoutAConfigFileNeedsConsentForANamedCluster(t *testing.T) {
+	t.Cleanup(confirm.SetTTYCheckerForTests(func() bool { return false }))
 
-	cmd := cluster.NewUpdateCmd()
-	require.NoError(t, cmd.ParseFlags([]string{"--name", "prod"}))
+	for args, refused := range map[string]bool{
+		"": false, "--workers 3": false, "--name prod": true, "--name prod --provider Hetzner": true,
+		"--context admin@prod": true,
+	} {
+		cmd := cluster.NewUpdateCmd()
+		require.NoError(t, cmd.ParseFlags(strings.Fields(args)))
 
-	proceed, err := cluster.ExportConfirmOtherCluster(cmd, "", false)
-	require.NoError(t, err)
-	assert.True(t, proceed)
+		proceed, err := cluster.ExportConfirmOtherCluster(cmd, "", false)
+		assert.Equal(t, !refused, proceed, args)
+		assert.Equal(t, refused, errors.Is(err, cluster.ErrNoConfigFileConsentRequired), args)
+
+		proceed, err = cluster.ExportConfirmOtherCluster(cmd, "", true)
+		require.NoError(t, err)
+		assert.True(t, proceed, "--yes allows it")
+	}
+}
+
+func TestOptionsMayRepeatTheEffectiveConfiguration(t *testing.T) {
+	t.Cleanup(confirm.SetTTYCheckerForTests(func() bool { return false }))
+
+	for name, test := range map[string]struct{ file, variable, value, args string }{
+		"provider from the environment": {
+			localTalosFile, "KSAIL_SPEC_CLUSTER_PROVIDER", "Hetzner", "--name local --provider Hetzner",
+		},
+		"name from the environment":    {localTalosFile, "KSAIL_METADATA_NAME", "prod", "--name prod"},
+		"context from the environment": {localTalosFile, "KSAIL_SPEC_CONNECTION_CONTEXT", "lab", "--context lab"},
+		"a variable in the file": {
+			localTalosFile + "    provider: ${TEST_PROVIDER}\n", "TEST_PROVIDER", "Hetzner", "--provider Hetzner",
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "ksail.yaml")
+			require.NoError(t, os.WriteFile(path, []byte(test.file), 0o600))
+
+			cmd := cluster.NewUpdateCmd()
+			require.NoError(t, cmd.ParseFlags(strings.Fields(test.args)))
+
+			_, err := cluster.ExportConfirmOtherCluster(cmd, path, false)
+			require.ErrorIs(t, err, cluster.ErrOtherClusterConsentRequired, "without the variable")
+
+			t.Setenv(test.variable, test.value)
+
+			proceed, err := cluster.ExportConfirmOtherCluster(cmd, path, false)
+			require.NoError(t, err)
+			assert.True(t, proceed)
+		})
+	}
 }
 
 func countChange(field, before, after string) *clusterupdate.UpdateResult {

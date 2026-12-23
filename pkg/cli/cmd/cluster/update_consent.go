@@ -4,16 +4,16 @@ import (
 	"cmp"
 	"errors"
 	"fmt"
-	"os"
 	"slices"
 	"strings"
 
 	"github.com/devantler-tech/ksail/v7/pkg/apis/cluster/v1alpha1"
 	"github.com/devantler-tech/ksail/v7/pkg/cli/ui/confirm"
+	"github.com/devantler-tech/ksail/v7/pkg/envvar"
+	ksailconfigmanager "github.com/devantler-tech/ksail/v7/pkg/fsutil/configmanager/ksail"
 	"github.com/devantler-tech/ksail/v7/pkg/notify"
 	"github.com/devantler-tech/ksail/v7/pkg/svc/provisioner/cluster/clusterupdate"
 	"github.com/spf13/cobra"
-	"sigs.k8s.io/yaml"
 )
 
 var (
@@ -21,6 +21,12 @@ var (
 	// file describes, without --yes and without a terminal to ask on (#8970).
 	ErrOtherClusterConsentRequired = errors.New(
 		"updating another cluster than the config file describes requires --yes",
+	)
+
+	// ErrNoConfigFileConsentRequired is returned when an update names a cluster but there is no config file
+	// to apply, without --yes and without a terminal to ask on (#8970).
+	ErrNoConfigFileConsentRequired = errors.New(
+		"updating a cluster without a config file requires --yes",
 	)
 
 	// ErrNodeRemovalConsentRequired is returned when an update would remove nodes without --yes and
@@ -34,34 +40,42 @@ var (
 // describedCluster is the part of ksail.yaml that tells which cluster the file describes.
 type describedCluster struct {
 	Metadata struct {
-		Name string `json:"name"`
-	} `json:"metadata"`
+		Name string
+	}
 	Spec struct {
 		Cluster struct {
-			Distribution v1alpha1.Distribution `json:"distribution"`
-			Provider     v1alpha1.Provider     `json:"provider"`
+			Distribution v1alpha1.Distribution
+			Provider     v1alpha1.Provider
 			Connection   struct {
-				Context string `json:"context"`
-			} `json:"connection"`
-		} `json:"cluster"`
-	} `json:"spec"`
+				Context string
+			}
+		}
+	}
 }
 
 func readDescribedCluster(configFile string) (describedCluster, error) {
 	var described describedCluster
 
-	//nolint:gosec // The same file that the config manager has already loaded.
-	content, err := os.ReadFile(configFile)
+	// An option that repeats what the environment or a variable in the file already says points at the same
+	// cluster, so read the file as KSail does.
+	config, err := ksailconfigmanager.InitializeViper(configFile)
+	if err != nil {
+		return described, fmt.Errorf("find config file: %w", err)
+	}
+
+	err = config.ReadInConfig()
 	if err != nil {
 		return described, fmt.Errorf("read config file: %w", err)
 	}
 
-	err = yaml.Unmarshal(content, &described)
-	if err != nil {
-		return described, fmt.Errorf("parse config file: %w", err)
-	}
-
+	value := func(key string) string { return envvar.Expand(config.GetString(key)) }
 	cluster := &described.Spec.Cluster
+
+	described.Metadata.Name = value("metadata.name")
+	cluster.Distribution = v1alpha1.Distribution(value("spec.cluster.distribution"))
+	cluster.Provider = v1alpha1.Provider(value("spec.cluster.provider"))
+	cluster.Connection.Context = value("spec.cluster.connection.context")
+
 	if cluster.Distribution == "" {
 		cluster.Distribution = v1alpha1.DistributionVanilla
 	}
@@ -162,7 +176,7 @@ func (d describedCluster) targetedContext(options targetOptions) string {
 // change any cluster that --name or --provider points at.
 func differencesFromFile(cmd *cobra.Command, configFile string) ([]string, error) {
 	options := targetOptionsOf(cmd)
-	if configFile == "" || options == (targetOptions{}) {
+	if options == (targetOptions{}) {
 		return nil, nil
 	}
 
@@ -204,6 +218,10 @@ func confirmOtherCluster(
 	configFile, clusterName string,
 	consent bool,
 ) (bool, error) {
+	if configFile == "" {
+		return confirmDefaults(cmd, clusterName, consent)
+	}
+
 	differences, err := differencesFromFile(cmd, configFile)
 	if err != nil || len(differences) == 0 {
 		return err == nil, err
@@ -215,6 +233,23 @@ func confirmOtherCluster(
 			"%s describes another cluster (%s), and the update would change cluster %q to match the file",
 			configFile,
 			strings.Join(differences, "; "),
+			clusterName,
+		),
+	)
+}
+
+// confirmDefaults asks before an update that names a cluster but has no config file. Everything that the
+// options leave out then becomes a default, which can remove components from the cluster.
+func confirmDefaults(cmd *cobra.Command, clusterName string, consent bool) (bool, error) {
+	if targetOptionsOf(cmd) == (targetOptions{}) {
+		return true, nil
+	}
+
+	return requireConsent(
+		cmd, ErrNoConfigFileConsentRequired, consent,
+		fmt.Sprintf(
+			"no ksail.yaml was found, and the update would set everything that the options leave out on "+
+				"cluster %q to the defaults of KSail",
 			clusterName,
 		),
 	)
