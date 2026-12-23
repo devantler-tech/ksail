@@ -259,7 +259,7 @@ func TestKeyringStore_WrapsBackendErrors(t *testing.T) {
 func TestDetectStore_ReturnsKeyringWhenAvailable(t *testing.T) {
 	keyring.MockInit()
 
-	store, available := credentials.DetectStore()
+	store, available := credentials.DetectStoreForTest(true)
 
 	assert.True(t, available)
 	assert.IsType(t, credentials.KeyringStore{}, store)
@@ -268,7 +268,7 @@ func TestDetectStore_ReturnsKeyringWhenAvailable(t *testing.T) {
 func TestDetectStore_FallsBackToMemoryWhenProbeFails(t *testing.T) {
 	keyring.MockInitWithError(errKeyring)
 
-	store, available := credentials.DetectStore()
+	store, available := credentials.DetectStoreForTest(true)
 
 	assert.False(t, available)
 	assert.IsType(t, &credentials.MemoryStore{}, store)
@@ -280,4 +280,14 @@ func TestDetectStore_FallsBackToMemoryWhenProbeFails(t *testing.T) {
 	require.NoError(t, err)
 	assert.True(t, present)
 	assert.Equal(t, "eu-central-1", value)
+}
+
+func TestDetectStore_NeverWritesWithoutASystemStore(t *testing.T) {
+	// The mocked keyring accepts every write, so only the missing store can lead to the fallback.
+	keyring.MockInit()
+
+	store, available := credentials.DetectStoreForTest(false)
+
+	assert.False(t, available)
+	assert.IsType(t, &credentials.MemoryStore{}, store)
 }
