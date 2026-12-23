@@ -177,7 +177,11 @@ func runInRepo(
 	//nolint:gosec // G204: the callers above name fixed commands and test folders.
 	command := exec.CommandContext(t.Context(), name, args...)
 	command.Dir = repo
-	command.Env = slices.Concat(os.Environ(), []string{"CGO_ENABLED=0", "GOFLAGS=", "GOWORK=off"}, env)
+	command.Env = slices.Concat(
+		os.Environ(),
+		[]string{"CGO_ENABLED=0", "GOFLAGS=", "GOWORK=off"},
+		env,
+	)
 
 	output, err := command.CombinedOutput()
 
