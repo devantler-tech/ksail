@@ -124,9 +124,37 @@ for the full gate.
 ### Kyverno admission follows your Flux Kustomizations
 
 With `--kyverno-policies` (on by default when `spec.cluster.policyEngine` is `Kyverno`), `validate`
-checks your own Kyverno policies against what the cluster will actually admit. When the tree renders
-Flux `Kustomization` objects that read its own `flux-system` source, those objects decide what is
-checked and as whom:
+checks your own Kyverno policies against what the cluster will admit. It applies supported Kyverno
+admission mutations to each rendered object before checking validation rules. A Pod-only mutation
+applies to a standalone Pod. A Deployment template changes only when a mutation rule also matches
+the Deployment, such as a rule Kyverno generates for that controller. A mutation
+that labels a Namespace also counts when a rule selects on Namespace labels.
+
+Some mutations need a running cluster or a registry. They are not applied, and `validate` warns about
+each one by policy name, with the rule name when there is one:
+
+- Mutations that read a ConfigMap, a global context entry, an image registry, or an API call without a
+  recorded response.
+- Mutations that depend on a requester that is unknown, or on the requester's roles, which are never
+  known offline.
+- Mutations that fail for any other reason. None of the changes from that run of the policy are
+  applied. Kyverno can run a policy a second time, and then the changes from its first run stay.
+- Mutations of other, existing resources, and image tags replaced by digests.
+- Policies whose `matchConditions` cannot be evaluated, for example because the requester is unknown.
+- `MutatingPolicy` and `NamespacedMutatingPolicy` documents, and `ImageValidatingPolicy` documents that
+  replace tags with digests, which is their default.
+
+A validation rule still fails when only a mutation from this list would have made the resource pass.
+When such a mutation may change the labels of the Namespace it runs for, a rule that selects on them is
+not evaluated, and `validate` warns about it by name instead. A background mutation that another resource
+starts is named too, but rules then use the labels in the rendered Namespace.
+
+The reverse can also happen: a mutation that was not applied may change a resource that passed, or a
+Namespace label that a rule selects on. A pass with such a warning is therefore not proof that the
+cluster admits the resource, so check the rules that read what the named mutation writes.
+
+When the tree renders Flux `Kustomization` objects that read its own `flux-system` source, those
+objects determine which inputs and identities to use:
 
 - The folder each `spec.path` names is the admitted object. The path is resolved against the Git top
   level for a `GitRepository` source, and against the configured source directory (the artifact

@@ -703,6 +703,9 @@ func applyDirectClusterNameOverrides(ctx *localregistry.Context, name string) {
 	}
 
 	if ctx.K3dConfig != nil {
+		oldName := k3dconfigmanager.ResolveClusterName(ctx.ClusterCfg, ctx.K3dConfig)
+		mirrorregistry.RenameK3dMirrors(ctx.K3dConfig, oldName, name)
+
 		ctx.K3dConfig.Name = name
 	}
 

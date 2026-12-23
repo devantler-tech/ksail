@@ -635,7 +635,11 @@ func (e *CELEngine) offlineLimitation(
 			return ""
 		}
 
-		unknown = fmt.Sprintf("namespace %q is not among the rendered documents, so it", namespace)
+		unknown = fmt.Sprintf(
+			"namespace %q is not among the rendered documents, or a mutation of it cannot "+
+				"be evaluated offline, so it",
+			namespace,
+		)
 	}
 
 	return unknownNamespaceLimitation(entry, namespace, unknown)

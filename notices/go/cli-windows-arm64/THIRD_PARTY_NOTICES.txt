@@ -2502,9 +2502,9 @@ github.com/bmatcuk/doublestar/v2
 Material: m7ea24ba818b3ed47 (license), SHA-256 2391eb152e1f700051c1618a7aaa7ad86186585190ca9a30e7579c9b9d459332
 Files: LICENSE
 
-Component: github.com/bmatcuk/doublestar/v4@v4.10.2
-Source: https://proxy.golang.org/github.com/bmatcuk/doublestar/v4/@v/v4.10.2.zip
-Selected Go source checksum: h1:eF7W7HWKg3z9NrWV9pTLnNeoXaqq3Tq9DNKXVMfoCnw=
+Component: github.com/bmatcuk/doublestar/v4@v4.10.3
+Source: https://proxy.golang.org/github.com/bmatcuk/doublestar/v4/@v/v4.10.3.zip
+Selected Go source checksum: h1:1UIv1+fqH3++ViVkpnaPTB+Pi1UHycnPFAq14zgK+gI=
 Raw classifier detections: MIT
 Effective package-admission terms: MIT
 Packages:
@@ -11652,6 +11652,17 @@ Material: m6fe495275e41dd29 (copyright-header), SHA-256 51aeb5be913089c38c43a56a
 Material: m8075fdfc10abb28f (license), SHA-256 c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4
 Files: LICENSE
 
+Component: go.opentelemetry.io/contrib/bridges/prometheus@v0.72.0
+Source: https://proxy.golang.org/go.opentelemetry.io/contrib/bridges/prometheus/@v/v0.72.0.zip
+Selected Go source checksum: h1:OUIUu7ovHCEvG4IE5LQd2PNBH2eVYh50w/1ROwHEM7M=
+Raw classifier detections: Apache-2.0, BSD-3-Clause
+Effective package-admission terms: Apache-2.0, BSD-3-Clause
+Packages:
+go.opentelemetry.io/contrib/bridges/prometheus
+Material: m6fe495275e41dd29 (copyright-header), SHA-256 51aeb5be913089c38c43a56aaac4619f09bd68d308a6c313db6a6891b7b52951
+Material: m80c9516fd01653d2 (license), SHA-256 1ae07514be1d7bb33f0698f8d91fb51b8b9fe1463157ec1c72081a49b9bc6f40
+Files: LICENSE
+
 Component: go.opentelemetry.io/contrib/detectors/gcp@v1.45.0
 Source: https://proxy.golang.org/go.opentelemetry.io/contrib/detectors/gcp/@v/v1.45.0.zip
 Selected Go source checksum: h1:9jR0ZPRok9ryaOQ2Wx8rg5F7Aon59mxrqbVI60/vlBk=
@@ -11659,6 +11670,17 @@ Raw classifier detections: Apache-2.0, BSD-3-Clause
 Effective package-admission terms: Apache-2.0, BSD-3-Clause
 Packages:
 go.opentelemetry.io/contrib/detectors/gcp
+Material: m6fe495275e41dd29 (copyright-header), SHA-256 51aeb5be913089c38c43a56aaac4619f09bd68d308a6c313db6a6891b7b52951
+Material: m80c9516fd01653d2 (license), SHA-256 1ae07514be1d7bb33f0698f8d91fb51b8b9fe1463157ec1c72081a49b9bc6f40
+Files: LICENSE
+
+Component: go.opentelemetry.io/contrib/exporters/autoexport@v0.72.0
+Source: https://proxy.golang.org/go.opentelemetry.io/contrib/exporters/autoexport/@v/v0.72.0.zip
+Selected Go source checksum: h1:TPXrl7vEkmh69tp7dHTpz+Y6AUenFg1Du3Nx3a6dlxY=
+Raw classifier detections: Apache-2.0, BSD-3-Clause
+Effective package-admission terms: Apache-2.0, BSD-3-Clause
+Packages:
+go.opentelemetry.io/contrib/exporters/autoexport
 Material: m6fe495275e41dd29 (copyright-header), SHA-256 51aeb5be913089c38c43a56aaac4619f09bd68d308a6c313db6a6891b7b52951
 Material: m80c9516fd01653d2 (license), SHA-256 1ae07514be1d7bb33f0698f8d91fb51b8b9fe1463157ec1c72081a49b9bc6f40
 Files: LICENSE
@@ -11700,17 +11722,72 @@ Material: m6fe495275e41dd29 (copyright-header), SHA-256 51aeb5be913089c38c43a56a
 Material: m80c9516fd01653d2 (license), SHA-256 1ae07514be1d7bb33f0698f8d91fb51b8b9fe1463157ec1c72081a49b9bc6f40
 Files: LICENSE
 
-Component: go.opentelemetry.io/contrib/instrumentation/runtime@v0.62.0
-Source: https://proxy.golang.org/go.opentelemetry.io/contrib/instrumentation/runtime/@v/v0.62.0.zip
-Selected Go source checksum: h1:ZIt0ya9/y4WyRIzfLC8hQRRsWg0J9M9GyaGtIMiElZI=
-Raw classifier detections: Apache-2.0
-Effective package-admission terms: Apache-2.0
+Component: go.opentelemetry.io/contrib/instrumentation/runtime@v0.72.0
+Source: https://proxy.golang.org/go.opentelemetry.io/contrib/instrumentation/runtime/@v/v0.72.0.zip
+Selected Go source checksum: h1:rv8t3kKjyC2/9D99L1MZt4tJSZO4aYUmHus7L//iKKg=
+Raw classifier detections: Apache-2.0, BSD-3-Clause
+Effective package-admission terms: Apache-2.0, BSD-3-Clause
 Packages:
 go.opentelemetry.io/contrib/instrumentation/runtime
 go.opentelemetry.io/contrib/instrumentation/runtime/internal/deprecatedruntime
 go.opentelemetry.io/contrib/instrumentation/runtime/internal/x
 Material: m6fe495275e41dd29 (copyright-header), SHA-256 51aeb5be913089c38c43a56aaac4619f09bd68d308a6c313db6a6891b7b52951
-Material: m8075fdfc10abb28f (license), SHA-256 c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4
+Material: m80c9516fd01653d2 (license), SHA-256 1ae07514be1d7bb33f0698f8d91fb51b8b9fe1463157ec1c72081a49b9bc6f40
+Files: LICENSE
+
+Component: go.opentelemetry.io/contrib/propagators/autoprop@v0.72.0
+Source: https://proxy.golang.org/go.opentelemetry.io/contrib/propagators/autoprop/@v/v0.72.0.zip
+Selected Go source checksum: h1:/Kv8DucXan87cGRpa3NeZtlk26kFahF2YrL6Sz3GFsI=
+Raw classifier detections: Apache-2.0, BSD-3-Clause
+Effective package-admission terms: Apache-2.0, BSD-3-Clause
+Packages:
+go.opentelemetry.io/contrib/propagators/autoprop
+Material: m6fe495275e41dd29 (copyright-header), SHA-256 51aeb5be913089c38c43a56aaac4619f09bd68d308a6c313db6a6891b7b52951
+Material: m80c9516fd01653d2 (license), SHA-256 1ae07514be1d7bb33f0698f8d91fb51b8b9fe1463157ec1c72081a49b9bc6f40
+Files: LICENSE
+
+Component: go.opentelemetry.io/contrib/propagators/aws@v1.47.0
+Source: https://proxy.golang.org/go.opentelemetry.io/contrib/propagators/aws/@v/v1.47.0.zip
+Selected Go source checksum: h1:n/2x/vQki1ojD7R2jYHdnNdI74Yx/OFdY4YXFFesm8M=
+Raw classifier detections: Apache-2.0, BSD-3-Clause
+Effective package-admission terms: Apache-2.0, BSD-3-Clause
+Packages:
+go.opentelemetry.io/contrib/propagators/aws/xray
+Material: m6fe495275e41dd29 (copyright-header), SHA-256 51aeb5be913089c38c43a56aaac4619f09bd68d308a6c313db6a6891b7b52951
+Material: m80c9516fd01653d2 (license), SHA-256 1ae07514be1d7bb33f0698f8d91fb51b8b9fe1463157ec1c72081a49b9bc6f40
+Files: LICENSE
+
+Component: go.opentelemetry.io/contrib/propagators/b3@v1.47.0
+Source: https://proxy.golang.org/go.opentelemetry.io/contrib/propagators/b3/@v/v1.47.0.zip
+Selected Go source checksum: h1:vlKDmtjhe1R0d7kdov/+KVTKWOKeGLyohB+iXoDPRMQ=
+Raw classifier detections: Apache-2.0, BSD-3-Clause
+Effective package-admission terms: Apache-2.0, BSD-3-Clause
+Packages:
+go.opentelemetry.io/contrib/propagators/b3
+Material: m6fe495275e41dd29 (copyright-header), SHA-256 51aeb5be913089c38c43a56aaac4619f09bd68d308a6c313db6a6891b7b52951
+Material: m80c9516fd01653d2 (license), SHA-256 1ae07514be1d7bb33f0698f8d91fb51b8b9fe1463157ec1c72081a49b9bc6f40
+Files: LICENSE
+
+Component: go.opentelemetry.io/contrib/propagators/jaeger@v1.47.0
+Source: https://proxy.golang.org/go.opentelemetry.io/contrib/propagators/jaeger/@v/v1.47.0.zip
+Selected Go source checksum: h1:2lDw6AKPV33/7Qw9oN5YdxuSJIlUz7q3tkfSlJX5rh0=
+Raw classifier detections: Apache-2.0, BSD-3-Clause
+Effective package-admission terms: Apache-2.0, BSD-3-Clause
+Packages:
+go.opentelemetry.io/contrib/propagators/jaeger
+Material: m6fe495275e41dd29 (copyright-header), SHA-256 51aeb5be913089c38c43a56aaac4619f09bd68d308a6c313db6a6891b7b52951
+Material: m80c9516fd01653d2 (license), SHA-256 1ae07514be1d7bb33f0698f8d91fb51b8b9fe1463157ec1c72081a49b9bc6f40
+Files: LICENSE
+
+Component: go.opentelemetry.io/contrib/propagators/ot@v1.47.0
+Source: https://proxy.golang.org/go.opentelemetry.io/contrib/propagators/ot/@v/v1.47.0.zip
+Selected Go source checksum: h1:nZUqh0/8CMRh7fQMfJl3HWFW92vqJ4FcTRQ7lrubOO4=
+Raw classifier detections: Apache-2.0, BSD-3-Clause
+Effective package-admission terms: Apache-2.0, BSD-3-Clause
+Packages:
+go.opentelemetry.io/contrib/propagators/ot
+Material: m6fe495275e41dd29 (copyright-header), SHA-256 51aeb5be913089c38c43a56aaac4619f09bd68d308a6c313db6a6891b7b52951
+Material: m80c9516fd01653d2 (license), SHA-256 1ae07514be1d7bb33f0698f8d91fb51b8b9fe1463157ec1c72081a49b9bc6f40
 Files: LICENSE
 
 Component: go.opentelemetry.io/otel@v1.47.0
@@ -11736,17 +11813,33 @@ go.opentelemetry.io/otel/semconv/v1.17.0
 go.opentelemetry.io/otel/semconv/v1.21.0
 go.opentelemetry.io/otel/semconv/v1.24.0
 go.opentelemetry.io/otel/semconv/v1.26.0
-go.opentelemetry.io/otel/semconv/v1.34.0/goconv
 go.opentelemetry.io/otel/semconv/v1.37.0
+go.opentelemetry.io/otel/semconv/v1.37.0/httpconv
 go.opentelemetry.io/otel/semconv/v1.37.0/rpcconv
 go.opentelemetry.io/otel/semconv/v1.4.0
 go.opentelemetry.io/otel/semconv/v1.41.0
 go.opentelemetry.io/otel/semconv/v1.41.0/httpconv
-go.opentelemetry.io/otel/semconv/v1.41.0/otelconv
 go.opentelemetry.io/otel/semconv/v1.43.0
+go.opentelemetry.io/otel/semconv/v1.43.0/goconv
 go.opentelemetry.io/otel/semconv/v1.43.0/httpconv
 go.opentelemetry.io/otel/semconv/v1.43.0/otelconv
 go.opentelemetry.io/otel/semconv/v1.43.0/rpcconv
+Material: m6fe495275e41dd29 (copyright-header), SHA-256 51aeb5be913089c38c43a56aaac4619f09bd68d308a6c313db6a6891b7b52951
+Material: m80c9516fd01653d2 (license), SHA-256 1ae07514be1d7bb33f0698f8d91fb51b8b9fe1463157ec1c72081a49b9bc6f40
+Files: LICENSE
+
+Component: go.opentelemetry.io/otel/exporters/otlp/otlplog/otlploggrpc@v0.23.0
+Source: https://proxy.golang.org/go.opentelemetry.io/otel/exporters/otlp/otlplog/otlploggrpc/@v/v0.23.0.zip
+Selected Go source checksum: h1:5Ek4qQ5XX0PSQfY7lMW3CvcR36yy8YFDfGnYnaku8zE=
+Raw classifier detections: Apache-2.0, BSD-3-Clause
+Effective package-admission terms: Apache-2.0, BSD-3-Clause
+Packages:
+go.opentelemetry.io/otel/exporters/otlp/otlplog/otlploggrpc
+go.opentelemetry.io/otel/exporters/otlp/otlplog/otlploggrpc/internal
+go.opentelemetry.io/otel/exporters/otlp/otlplog/otlploggrpc/internal/observ
+go.opentelemetry.io/otel/exporters/otlp/otlplog/otlploggrpc/internal/retry
+go.opentelemetry.io/otel/exporters/otlp/otlplog/otlploggrpc/internal/transform
+go.opentelemetry.io/otel/exporters/otlp/otlplog/otlploggrpc/internal/x
 Material: m6fe495275e41dd29 (copyright-header), SHA-256 51aeb5be913089c38c43a56aaac4619f09bd68d308a6c313db6a6891b7b52951
 Material: m80c9516fd01653d2 (license), SHA-256 1ae07514be1d7bb33f0698f8d91fb51b8b9fe1463157ec1c72081a49b9bc6f40
 Files: LICENSE
@@ -11767,9 +11860,9 @@ Material: m6fe495275e41dd29 (copyright-header), SHA-256 51aeb5be913089c38c43a56a
 Material: m80c9516fd01653d2 (license), SHA-256 1ae07514be1d7bb33f0698f8d91fb51b8b9fe1463157ec1c72081a49b9bc6f40
 Files: LICENSE
 
-Component: go.opentelemetry.io/otel/exporters/otlp/otlpmetric/otlpmetricgrpc@v1.44.0
-Source: https://proxy.golang.org/go.opentelemetry.io/otel/exporters/otlp/otlpmetric/otlpmetricgrpc/@v/v1.44.0.zip
-Selected Go source checksum: h1:SUplec5dp06reu1zaXmOXdvqH398taqrDXqUl99jxSc=
+Component: go.opentelemetry.io/otel/exporters/otlp/otlpmetric/otlpmetricgrpc@v1.47.0
+Source: https://proxy.golang.org/go.opentelemetry.io/otel/exporters/otlp/otlpmetric/otlpmetricgrpc/@v/v1.47.0.zip
+Selected Go source checksum: h1:LaLVGJtIzHcvHjVs2OftmKcc+M9mdOqS8vZ1fBD1Yes=
 Raw classifier detections: Apache-2.0, BSD-3-Clause
 Effective package-admission terms: Apache-2.0, BSD-3-Clause
 Packages:
@@ -11786,9 +11879,9 @@ Material: m6fe495275e41dd29 (copyright-header), SHA-256 51aeb5be913089c38c43a56a
 Material: m80c9516fd01653d2 (license), SHA-256 1ae07514be1d7bb33f0698f8d91fb51b8b9fe1463157ec1c72081a49b9bc6f40
 Files: LICENSE
 
-Component: go.opentelemetry.io/otel/exporters/otlp/otlpmetric/otlpmetrichttp@v1.44.0
-Source: https://proxy.golang.org/go.opentelemetry.io/otel/exporters/otlp/otlpmetric/otlpmetrichttp/@v/v1.44.0.zip
-Selected Go source checksum: h1:RuynHbfU8JUEw7DyONgkVYg2SVtsoF28y0LGIr69jgA=
+Component: go.opentelemetry.io/otel/exporters/otlp/otlpmetric/otlpmetrichttp@v1.47.0
+Source: https://proxy.golang.org/go.opentelemetry.io/otel/exporters/otlp/otlpmetric/otlpmetrichttp/@v/v1.47.0.zip
+Selected Go source checksum: h1:7kszRN4Ze5GeAkUnBjBSUIunVBMA+mZIG04auueqguM=
 Raw classifier detections: Apache-2.0, BSD-3-Clause
 Effective package-admission terms: Apache-2.0, BSD-3-Clause
 Packages:
@@ -11835,9 +11928,9 @@ Material: m6fe495275e41dd29 (copyright-header), SHA-256 51aeb5be913089c38c43a56a
 Material: m80c9516fd01653d2 (license), SHA-256 1ae07514be1d7bb33f0698f8d91fb51b8b9fe1463157ec1c72081a49b9bc6f40
 Files: LICENSE
 
-Component: go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracehttp@v1.46.0
-Source: https://proxy.golang.org/go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracehttp/@v/v1.46.0.zip
-Selected Go source checksum: h1:KrC1YrQeSt46ITMWAbgQx1M1eV1/1TKzttrBzymPmss=
+Component: go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracehttp@v1.47.0
+Source: https://proxy.golang.org/go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracehttp/@v/v1.47.0.zip
+Selected Go source checksum: h1:aXZXsZ012wOgVkqaiQv+Z/d8V0xKjmg70F6m4CE94lc=
 Raw classifier detections: Apache-2.0, BSD-3-Clause
 Effective package-admission terms: Apache-2.0, BSD-3-Clause
 Packages:
@@ -11865,6 +11958,36 @@ go.opentelemetry.io/otel/exporters/prometheus/internal
 go.opentelemetry.io/otel/exporters/prometheus/internal/counter
 go.opentelemetry.io/otel/exporters/prometheus/internal/observ
 go.opentelemetry.io/otel/exporters/prometheus/internal/x
+Material: m6fe495275e41dd29 (copyright-header), SHA-256 51aeb5be913089c38c43a56aaac4619f09bd68d308a6c313db6a6891b7b52951
+Material: m80c9516fd01653d2 (license), SHA-256 1ae07514be1d7bb33f0698f8d91fb51b8b9fe1463157ec1c72081a49b9bc6f40
+Files: LICENSE
+
+Component: go.opentelemetry.io/otel/exporters/stdout/stdoutlog@v0.23.0
+Source: https://proxy.golang.org/go.opentelemetry.io/otel/exporters/stdout/stdoutlog/@v/v0.23.0.zip
+Selected Go source checksum: h1:PW/E9Tw6ZykC88pey0MZY8hKOUeEw+hX6PU+oXA4A9o=
+Raw classifier detections: Apache-2.0, BSD-3-Clause
+Effective package-admission terms: Apache-2.0, BSD-3-Clause
+Packages:
+go.opentelemetry.io/otel/exporters/stdout/stdoutlog
+go.opentelemetry.io/otel/exporters/stdout/stdoutlog/internal
+go.opentelemetry.io/otel/exporters/stdout/stdoutlog/internal/counter
+go.opentelemetry.io/otel/exporters/stdout/stdoutlog/internal/observ
+go.opentelemetry.io/otel/exporters/stdout/stdoutlog/internal/x
+Material: m6fe495275e41dd29 (copyright-header), SHA-256 51aeb5be913089c38c43a56aaac4619f09bd68d308a6c313db6a6891b7b52951
+Material: m80c9516fd01653d2 (license), SHA-256 1ae07514be1d7bb33f0698f8d91fb51b8b9fe1463157ec1c72081a49b9bc6f40
+Files: LICENSE
+
+Component: go.opentelemetry.io/otel/exporters/stdout/stdoutmetric@v1.47.0
+Source: https://proxy.golang.org/go.opentelemetry.io/otel/exporters/stdout/stdoutmetric/@v/v1.47.0.zip
+Selected Go source checksum: h1:ww5DYBpMKcqLdxjWrhGUIh6O+ZfvZUaMk4niVyNQPEQ=
+Raw classifier detections: Apache-2.0, BSD-3-Clause
+Effective package-admission terms: Apache-2.0, BSD-3-Clause
+Packages:
+go.opentelemetry.io/otel/exporters/stdout/stdoutmetric
+go.opentelemetry.io/otel/exporters/stdout/stdoutmetric/internal
+go.opentelemetry.io/otel/exporters/stdout/stdoutmetric/internal/counter
+go.opentelemetry.io/otel/exporters/stdout/stdoutmetric/internal/observ
+go.opentelemetry.io/otel/exporters/stdout/stdoutmetric/internal/x
 Material: m6fe495275e41dd29 (copyright-header), SHA-256 51aeb5be913089c38c43a56aaac4619f09bd68d308a6c313db6a6891b7b52951
 Material: m80c9516fd01653d2 (license), SHA-256 1ae07514be1d7bb33f0698f8d91fb51b8b9fe1463157ec1c72081a49b9bc6f40
 Files: LICENSE
@@ -11977,6 +12100,94 @@ go.opentelemetry.io/otel/trace/internal/telemetry
 go.opentelemetry.io/otel/trace/noop
 Material: m6fe495275e41dd29 (copyright-header), SHA-256 51aeb5be913089c38c43a56aaac4619f09bd68d308a6c313db6a6891b7b52951
 Material: m80c9516fd01653d2 (license), SHA-256 1ae07514be1d7bb33f0698f8d91fb51b8b9fe1463157ec1c72081a49b9bc6f40
+Files: LICENSE
+
+Component: go.opentelemetry.io/otelc-contrib/instrumentation/go.opentelemetry.io/otel/sdk/trace/otelctrace@v0.1.0
+Source: https://proxy.golang.org/go.opentelemetry.io/otelc-contrib/instrumentation/go.opentelemetry.io/otel/sdk/trace/otelctrace/@v/v0.1.0.zip
+Selected Go source checksum: h1:RVUXd1FDoarSpN+CY3Wvqnxp8f6VpPmvQI/8nK8EvOM=
+Raw classifier detections: Apache-2.0
+Effective package-admission terms: Apache-2.0
+Packages:
+go.opentelemetry.io/otelc-contrib/instrumentation/go.opentelemetry.io/otel/sdk/trace/otelctrace
+Material: m1d7f646279c6049a (license), SHA-256 cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30
+Files: LICENSE
+Material: m6fe495275e41dd29 (copyright-header), SHA-256 51aeb5be913089c38c43a56aaac4619f09bd68d308a6c313db6a6891b7b52951
+
+Component: go.opentelemetry.io/otelc-contrib/instrumentation/go.opentelemetry.io/otel/trace/otelctrace@v0.1.0
+Source: https://proxy.golang.org/go.opentelemetry.io/otelc-contrib/instrumentation/go.opentelemetry.io/otel/trace/otelctrace/@v/v0.1.0.zip
+Selected Go source checksum: h1:C2yaogRwU6LhSIZYhzOI4hJZUpf8tF617YeEv3M6YpI=
+Raw classifier detections: Apache-2.0
+Effective package-admission terms: Apache-2.0
+Packages:
+go.opentelemetry.io/otelc-contrib/instrumentation/go.opentelemetry.io/otel/trace/otelctrace
+Material: m1d7f646279c6049a (license), SHA-256 cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30
+Files: LICENSE
+Material: m6fe495275e41dd29 (copyright-header), SHA-256 51aeb5be913089c38c43a56aaac4619f09bd68d308a6c313db6a6891b7b52951
+
+Component: go.opentelemetry.io/otelc-contrib/instrumentation/google.golang.org/grpc/otelcgrpc@v0.1.0
+Source: https://proxy.golang.org/go.opentelemetry.io/otelc-contrib/instrumentation/google.golang.org/grpc/otelcgrpc/@v/v0.1.0.zip
+Selected Go source checksum: h1:3k4rnCzqim1PqQrmlvUrF7A6TOXGTorebEYie+HO3uo=
+Raw classifier detections: Apache-2.0
+Effective package-admission terms: Apache-2.0
+Packages:
+go.opentelemetry.io/otelc-contrib/instrumentation/google.golang.org/grpc/otelcgrpc/semconv
+Material: m1d7f646279c6049a (license), SHA-256 cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30
+Files: LICENSE
+Material: m6fe495275e41dd29 (copyright-header), SHA-256 51aeb5be913089c38c43a56aaac4619f09bd68d308a6c313db6a6891b7b52951
+
+Component: go.opentelemetry.io/otelc-contrib/instrumentation/google.golang.org/grpc/otelcgrpc/client@v0.1.0
+Source: https://proxy.golang.org/go.opentelemetry.io/otelc-contrib/instrumentation/google.golang.org/grpc/otelcgrpc/client/@v/v0.1.0.zip
+Selected Go source checksum: h1:OUBF5gComoij1fBZ440HWSPxKA1zhPrGbiF3CEDlB2E=
+Raw classifier detections: Apache-2.0
+Effective package-admission terms: Apache-2.0
+Packages:
+go.opentelemetry.io/otelc-contrib/instrumentation/google.golang.org/grpc/otelcgrpc/client
+Material: m1d7f646279c6049a (license), SHA-256 cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30
+Files: LICENSE
+Material: m6fe495275e41dd29 (copyright-header), SHA-256 51aeb5be913089c38c43a56aaac4619f09bd68d308a6c313db6a6891b7b52951
+
+Component: go.opentelemetry.io/otelc-contrib/instrumentation/net/http/otelchttp@v0.1.0
+Source: https://proxy.golang.org/go.opentelemetry.io/otelc-contrib/instrumentation/net/http/otelchttp/@v/v0.1.0.zip
+Selected Go source checksum: h1:F/X5UQr1gKNpX6WW7YYAl+ptoHsqaZq2YNzMl6kTD4Q=
+Raw classifier detections: Apache-2.0
+Effective package-admission terms: Apache-2.0
+Packages:
+go.opentelemetry.io/otelc-contrib/instrumentation/net/http/otelchttp/semconv
+Material: m1d7f646279c6049a (license), SHA-256 cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30
+Files: LICENSE
+Material: m6fe495275e41dd29 (copyright-header), SHA-256 51aeb5be913089c38c43a56aaac4619f09bd68d308a6c313db6a6891b7b52951
+
+Component: go.opentelemetry.io/otelc-contrib/instrumentation/net/http/otelchttp/client@v0.1.0
+Source: https://proxy.golang.org/go.opentelemetry.io/otelc-contrib/instrumentation/net/http/otelchttp/client/@v/v0.1.0.zip
+Selected Go source checksum: h1:99Ye22qXl/gGrQtqZstoBcNIDzPGQ8DzUkCSFvo4md4=
+Raw classifier detections: Apache-2.0
+Effective package-admission terms: Apache-2.0
+Packages:
+go.opentelemetry.io/otelc-contrib/instrumentation/net/http/otelchttp/client
+Material: m1d7f646279c6049a (license), SHA-256 cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30
+Files: LICENSE
+Material: m6fe495275e41dd29 (copyright-header), SHA-256 51aeb5be913089c38c43a56aaac4619f09bd68d308a6c313db6a6891b7b52951
+
+Component: go.opentelemetry.io/otelc-contrib/pkg/runtime@v0.1.0
+Source: https://proxy.golang.org/go.opentelemetry.io/otelc-contrib/pkg/runtime/@v/v0.1.0.zip
+Selected Go source checksum: h1:qzPoHW8LfmYMn/3Ngzsy1BUAT760XE/i5/aPrkeLsUw=
+Raw classifier detections: Apache-2.0
+Effective package-admission terms: Apache-2.0
+Packages:
+go.opentelemetry.io/otelc-contrib/pkg/runtime
+Material: m1d7f646279c6049a (license), SHA-256 cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30
+Files: LICENSE
+Material: m6fe495275e41dd29 (copyright-header), SHA-256 51aeb5be913089c38c43a56aaac4619f09bd68d308a6c313db6a6891b7b52951
+
+Component: go.opentelemetry.io/otelc/pkg@v0.1.0
+Source: https://proxy.golang.org/go.opentelemetry.io/otelc/pkg/@v/v0.1.0.zip
+Selected Go source checksum: h1:4FFTabwJteMyBSF+Lk05zZwc2DhlmeoHBLkXWFU1e7E=
+Raw classifier detections: Apache-2.0
+Effective package-admission terms: Apache-2.0
+Packages:
+go.opentelemetry.io/otelc/pkg/hook
+Material: m6fe495275e41dd29 (copyright-header), SHA-256 51aeb5be913089c38c43a56aaac4619f09bd68d308a6c313db6a6891b7b52951
+Material: m8075fdfc10abb28f (license), SHA-256 c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4
 Files: LICENSE
 
 Component: go.opentelemetry.io/proto/otlp@v1.11.1

@@ -134,9 +134,14 @@ func calculate(
 		}
 	}
 
-	err = addFile(root, "vendor/modules.txt", data.Files, true)
-	if err != nil {
-		return "", err
+	// The last two decide what the build adds to the program. Go does not list them as its sources.
+	for _, name := range []string{
+		"vendor/modules.txt", "scripts/go-instrumented.sh", "otel.instrumentation.go",
+	} {
+		err = addFile(root, name, data.Files, true)
+		if err != nil {
+			return "", err
+		}
 	}
 
 	err = collectPackages(ctx, directory, root, environment, data.Files)

@@ -17,6 +17,7 @@ import (
 	chatui "github.com/devantler-tech/ksail/v7/pkg/cli/ui/chat"
 	"github.com/devantler-tech/ksail/v7/pkg/notify"
 	chatsvc "github.com/devantler-tech/ksail/v7/pkg/svc/chat"
+	"github.com/devantler-tech/ksail/v7/pkg/telemetry"
 	"github.com/devantler-tech/ksail/v7/pkg/toolgen"
 	copilot "github.com/github/copilot-sdk/go"
 	"github.com/spf13/cobra"
@@ -73,7 +74,7 @@ func runNonTUIChat(
 
 	// Set up tools without streaming
 	tools, toolMetadata := chatsvc.GetKSailToolMetadata(
-		cmd.Root(), nil, sessionLog,
+		cmd.Root(), nil, sessionLog, telemetry.InterfaceTUI,
 	)
 	tools = WrapToolsWithForceInjection(tools, toolMetadata)
 	sessionConfig.Tools = tools

@@ -9,6 +9,8 @@ paths:
       - 'unexpected key "queue" for "concurrency" section'
 self-hosted-runner:
   labels:
+    # GitHub-hosted Docker runner whose label is newer than our actionlint version.
+    - ubuntu-26.04
     # Repository-scoped ARC scale set; used only by explicit analysis preflight.
     - ksail-code-quality
     # Platform-owned ARC pool; used only by the main-only delivery preflight.

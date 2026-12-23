@@ -17,6 +17,8 @@ import (
 
 const (
 	doNotTrackEnvVar = "DO_NOT_TRACK"
+	// startedByEnvVar names the interface that started this KSail. The VS Code extension sets it too.
+	startedByEnvVar = "KSAIL_STARTED_BY"
 
 	settingOn       = "on"
 	settingOff      = "off"
@@ -57,6 +59,11 @@ func NewClient(version, endpoint string) *Client {
 		HTTPClient:  &http.Client{},
 		Getenv:      os.Getenv,
 	}
+}
+
+// StartedBy returns the environment entry for a KSail command that the given interface starts.
+func StartedBy(name string) string {
+	return startedByEnvVar + "=" + name
 }
 
 // Status is whether telemetry is on, and why.

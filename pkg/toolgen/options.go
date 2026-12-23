@@ -41,6 +41,8 @@ type ToolOptions struct {
 	// environment). When empty, the executor falls back to the tool's
 	// recorded root command name (PATH lookup).
 	ExecutablePath string
+	// Environment holds entries ("KEY=value") that are added to the environment of tool commands.
+	Environment []string
 	// CommandTimeout is the timeout for command execution.
 	CommandTimeout time.Duration
 	// WorkingDirectory is the directory to run commands in.

@@ -7,6 +7,7 @@ import (
 	"os"
 	"time"
 
+	"github.com/devantler-tech/ksail/v7/pkg/telemetry"
 	"github.com/devantler-tech/ksail/v7/pkg/toolgen"
 	mcpsdk "github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/spf13/cobra"
@@ -80,6 +81,7 @@ func NewServer(cfg ServerConfig) (*mcpsdk.Server, error) {
 	// Run tools via the configured executable (DefaultConfig resolves the
 	// running binary) instead of relying on a PATH lookup of "ksail".
 	opts.ExecutablePath = cfg.ExecutablePath
+	opts.Environment = []string{telemetry.StartedBy(telemetry.InterfaceMCP)}
 	// Pass logger for debug logging during command execution
 	opts.Logger = cfg.Logger
 

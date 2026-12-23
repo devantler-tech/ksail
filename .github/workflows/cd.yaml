@@ -27,7 +27,7 @@ permissions:
 jobs:
   validate-release-ref:
     name: 🏷️ Validate release ref
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04-arm
     # The checks themselves take seconds. The rest is room to wait out an exhausted request budget;
     # GitHub's window is one hour.
     timeout-minutes: 70
@@ -496,7 +496,7 @@ jobs:
 
       - name: 🛠️ Setup desktop build (Go, Node.js, webview deps, staged web UI)
         if: needs.validate-release-ref.outputs.release-mode == 'build'
-        uses: devantler-tech/ksail/.github/actions/setup-desktop-build@b5d30c20c01d258601673635b233619ff4069865
+        uses: devantler-tech/ksail/.github/actions/setup-desktop-build@749ce4fa7764aacd57cdce300b1785a1b4743657
 
       - name: 🏷️ Extract version from tag
         if: needs.validate-release-ref.outputs.release-mode == 'build'
@@ -766,7 +766,7 @@ jobs:
 
   publish-release:
     name: 📢 Publish Release
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04-arm
     # Room for the asset upload's full retry backoff on top of the rest of the job
     # (upload-release-assets.test.sh keeps the two in step).
     timeout-minutes: 10

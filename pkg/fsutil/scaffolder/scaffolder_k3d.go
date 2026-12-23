@@ -34,7 +34,7 @@ func (s *Scaffolder) GenerateK3dRegistryConfig() k3dv1alpha5.SimpleConfigRegistr
 	// Resolve cluster name for registry container prefixing.
 	// This ensures registry containers are named like "k3d-ghcr.io" instead of "ghcr.io"
 	// to avoid Docker DNS collisions when running multiple clusters.
-	clusterName := k3dconfigmanager.ResolveClusterName(&s.KSailConfig, nil)
+	clusterName := s.k3dClusterName()
 
 	hostEndpoints, updated := registry.BuildHostEndpointMap(specs, clusterName, nil)
 	if len(hostEndpoints) == 0 || !updated {
@@ -46,21 +46,23 @@ func (s *Scaffolder) GenerateK3dRegistryConfig() k3dv1alpha5.SimpleConfigRegistr
 	return registryConfig
 }
 
+// k3dClusterName returns the name given to project init, or else the name in the configuration.
+// The cluster and its registries must use the same one.
+func (s *Scaffolder) k3dClusterName() string {
+	if s.ClusterName != "" {
+		return s.ClusterName
+	}
+
+	return k3dconfigmanager.ResolveClusterName(&s.KSailConfig, nil)
+}
+
 // CreateK3dConfig creates a K3d configuration with distribution-specific settings.
 // Node counts can be set via --control-planes and --workers CLI flags.
 func (s *Scaffolder) CreateK3dConfig(output string) (k3dv1alpha5.SimpleConfig, error) {
-	// Resolve cluster name - use explicit ClusterName if set, otherwise resolve from config
-	var clusterName string
-	if s.ClusterName != "" {
-		clusterName = s.ClusterName
-	} else {
-		clusterName = k3dconfigmanager.ResolveClusterName(&s.KSailConfig, nil)
-	}
-
 	config := k3dv1alpha5.SimpleConfig{
 		APIVersion: "k3d.io/v1alpha5",
 		Kind:       "Simple",
-		Name:       clusterName,
+		Name:       s.k3dClusterName(),
 	}
 
 	// Apply node counts from CLI flags (stored in Talos options)
@@ -268,7 +270,7 @@ func (s *Scaffolder) addK3dLocalRegistryConfig(
 ) k3dv1alpha5.SimpleConfigRegistries {
 	// Resolve cluster name to build the registry container name.
 	// K3d creates the registry with the exact name specified.
-	clusterName := k3dconfigmanager.ResolveClusterName(&s.KSailConfig, nil)
+	clusterName := s.k3dClusterName()
 	registryName := registry.BuildLocalRegistryName(clusterName)
 
 	// Determine the host port from config or use default
