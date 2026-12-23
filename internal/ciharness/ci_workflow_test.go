@@ -37,7 +37,7 @@ func TestChangeDetectionChecksAPIQuotaBeforeFiltering(t *testing.T) {
 	assert.Empty(t, changes.Needs)
 	assert.Equal(
 		t,
-		"github.event_name != 'merge_group' && !inputs.run_local_recovery_trial",
+		"${{ !inputs.run_local_recovery_trial }}",
 		changes.If,
 	)
 	assert.Equal(
