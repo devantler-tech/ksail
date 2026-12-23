@@ -280,29 +280,38 @@ func NewInstaller(
 // Install creates the required Hetzner Cloud API token secret and then
 // installs or upgrades the component via its Helm chart.
 func (h *Installer) Install(ctx context.Context) error {
-	base, secretData := h.Base, h.secretData
+	base := h.Base
 
 	path := bootstrapassets.Path(ctx, bootstrapassets.HetznerChart)
 	if h.name == "hcloud-ccm" && path != "" {
-		resources, ok := hetznerprovider.BootstrapResourcesFromContext(ctx)
-		if !ok {
+		if _, prepared := hetznerprovider.BootstrapResourcesFromContext(ctx); !prepared {
 			return fmt.Errorf(
 				"%w: cloud controller needs the approved network",
 				hetznerprovider.ErrBootstrapResourceMismatch,
 			)
 		}
 
-		secretData = BuildNetworkSecretData(strconv.FormatInt(resources.NetworkID, 10))
 		// The archived Cilium chart uses overlay networking. Keep the approved provider route intact.
 		base = base.WithLocalChart(path, map[string]string{
 			"env.HCLOUD_NETWORK_ROUTES_ENABLED.value": `"false"`,
 		})
 	}
 
-	err := InstallWithSecret(ctx, base, h.kubeconfig, h.context, secretData)
+	err := InstallWithSecret(ctx, base, h.kubeconfig, h.context, h.networkSecretData(ctx))
 	if err != nil {
 		return fmt.Errorf("install %s: %w", h.name, err)
 	}
 
 	return nil
+}
+
+// networkSecretData returns the data this component adds to the shared secret. Every component
+// writes the same network key, so with prepared resources each one writes the approved ID.
+func (h *Installer) networkSecretData(ctx context.Context) map[string][]byte {
+	resources, prepared := hetznerprovider.BootstrapResourcesFromContext(ctx)
+	if !prepared {
+		return h.secretData
+	}
+
+	return BuildNetworkSecretData(strconv.FormatInt(resources.NetworkID, 10))
 }

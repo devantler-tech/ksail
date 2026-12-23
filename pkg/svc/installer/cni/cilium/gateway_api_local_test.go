@@ -31,13 +31,19 @@ func TestLocalGatewayBundleIncludesExperimentalDefinitions(t *testing.T) {
 		"unexpected definition",
 	)
 
-	experimental.Annotations[standardGroup+"/bundle-version"] = "v0.0.0"
+	for annotation, value := range map[string]string{"bundle-version": "v0.0.0", "channel": "standard"} {
+		original := experimental.Annotations[standardGroup+"/"+annotation]
+		experimental.Annotations[standardGroup+"/"+annotation] = value
 
-	require.ErrorContains(
-		t,
-		ciliuminstaller.ValidateLocalGatewayAPICRDs(definitions),
-		"unexpected definition or version",
-	)
+		require.ErrorContains(
+			t,
+			ciliuminstaller.ValidateLocalGatewayAPICRDs(definitions),
+			"unexpected definition or version",
+			annotation,
+		)
+
+		experimental.Annotations[standardGroup+"/"+annotation] = original
+	}
 }
 
 func TestLocalGatewayBundleRejectsInvalidStorageVersions(t *testing.T) {

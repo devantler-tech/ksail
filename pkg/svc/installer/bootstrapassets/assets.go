@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 
 	"github.com/devantler-tech/ksail/v7/pkg/fsutil"
 	chartloader "helm.sh/helm/v4/pkg/chart/loader"
@@ -166,15 +167,9 @@ func stageAsset(root *os.Root, asset assetSpec, destination, expected string) er
 		return fmt.Errorf("%w: %s must be a regular file", errInvalidAsset, asset.name)
 	}
 
-	file, err := root.Open(asset.name)
+	data, err := readRegularFile(root, asset)
 	if err != nil {
-		return fmt.Errorf("open bootstrap asset %s: %w", asset.name, err)
-	}
-	defer func() { _ = file.Close() }()
-
-	data, err := io.ReadAll(io.LimitReader(file, asset.size+1))
-	if err != nil {
-		return fmt.Errorf("read bootstrap asset %s: %w", asset.name, err)
+		return err
 	}
 
 	sum := sha256.Sum256(data)
@@ -188,6 +183,32 @@ func stageAsset(root *os.Root, asset assetSpec, destination, expected string) er
 	}
 
 	return nil
+}
+
+// readRegularFile reads at most one byte past the asset's size limit. Opening must not wait for a
+// writer when a named pipe has replaced the checked file, so it checks the opened file again.
+func readRegularFile(root *os.Root, asset assetSpec) ([]byte, error) {
+	file, err := root.OpenFile(asset.name, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return nil, fmt.Errorf("open bootstrap asset %s: %w", asset.name, err)
+	}
+	defer func() { _ = file.Close() }()
+
+	info, err := file.Stat()
+	if err != nil {
+		return nil, fmt.Errorf("check bootstrap asset %s: %w", asset.name, err)
+	}
+
+	if !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("%w: %s must be a regular file", errInvalidAsset, asset.name)
+	}
+
+	data, err := io.ReadAll(io.LimitReader(file, asset.size+1))
+	if err != nil {
+		return nil, fmt.Errorf("read bootstrap asset %s: %w", asset.name, err)
+	}
+
+	return data, nil
 }
 
 // ValidateFile checks the fixed asset path before any provider mutation.

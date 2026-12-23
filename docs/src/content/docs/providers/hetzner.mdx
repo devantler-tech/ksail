@@ -56,7 +56,11 @@ default route. The x86 snapshot must match the Talos version, schematic,
 and target name. If either prepared resource is absent or mismatched, this
 mode stops before creating a replacement network or contacting Image Factory.
 The cloud controller uses the approved network ID and leaves its routes under
-operator control. Cilium handles pod routing.
+operator control. Cilium handles pod routing. A later `ksail cluster update`
+installs the cloud controller from its public chart repository with KSail's
+normal route settings, unless GitOps manages that release.
+
+`ksail cluster delete` keeps the protected snapshot.
 
 The target still needs an approved Talos boot image, Kubernetes and workload
 container images, and Hetzner API access. If the public image registries are
