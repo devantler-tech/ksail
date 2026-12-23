@@ -5,8 +5,15 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"strconv"
 	"strings"
+
+	"golang.org/x/sync/errgroup"
 )
+
+// maxParallelImageRepairs bounds the images one node exports, and fetches again
+// when needed, at the same time.
+const maxParallelImageRepairs = 4
 
 func (e *Exporter) tryExportImagesWithRepair(
 	ctx context.Context,
@@ -414,9 +421,20 @@ func preferSuccessfulRepairRefs(
 	return preferred
 }
 
+// exportAttempt is the outcome of exporting one image on its own.
+type exportAttempt struct {
+	ref string
+	err error
+}
+
 // exportImagesOneByOne tests each image individually and returns the list of
 // images that can be successfully exported, the list of failed images, and one
-// error per failed image naming it.
+// error per failed image naming it, all in the order of images.
+//
+// A Kind node drops an image's layers once they are unpacked, so a whole-cluster
+// export can fetch every image again here. A few images are therefore handled at
+// once. Names of one repository stay in order: repairing one of them removes and
+// pulls references that another can be using.
 func (e *Exporter) exportImagesOneByOne(
 	ctx context.Context,
 	nodeName string,
@@ -424,29 +442,82 @@ func (e *Exporter) exportImagesOneByOne(
 	platform string,
 	images []string,
 ) ([]string, []string, []error) {
+	attempts := make([]exportAttempt, len(images))
+
+	var group errgroup.Group
+
+	group.SetLimit(maxParallelImageRepairs)
+
+	for number, indexes := range indexesByRepository(images) {
+		group.Go(func() error {
+			archive := tmpPath
+			if number > 0 {
+				archive = tmpPath + "." + strconv.Itoa(number)
+
+				defer e.removeNodeArchive(ctx, nodeName, archive)
+			}
+
+			for _, index := range indexes {
+				ref, err := e.tryExportSingleImageWithRepair(
+					ctx, nodeName, archive, platform, images[index],
+				)
+				attempts[index] = exportAttempt{ref: ref, err: err}
+			}
+
+			return nil
+		})
+	}
+
+	_ = group.Wait()
+
+	// Clean up test export file
+	_, _ = e.executor.ExecInContainer(ctx, nodeName, []string{"rm", "-f", tmpPath})
+
+	return splitExportAttempts(images, attempts)
+}
+
+// indexesByRepository groups the positions of images that name the same
+// repository, in the order the repositories first appear.
+func indexesByRepository(images []string) [][]int {
+	groups := make([][]int, 0, len(images))
+	positions := make(map[string]int, len(images))
+
+	for index, imageRef := range images {
+		repository := imageRepository(NormalizeImageRef(imageRef))
+
+		position, exists := positions[repository]
+		if !exists {
+			position = len(groups)
+			positions[repository] = position
+
+			groups = append(groups, nil)
+		}
+
+		groups[position] = append(groups[position], index)
+	}
+
+	return groups
+}
+
+func splitExportAttempts(
+	images []string,
+	attempts []exportAttempt,
+) ([]string, []string, []error) {
 	successful := make([]string, 0, len(images))
 	failed := make([]string, 0, len(images))
 
 	var failures []error
 
-	for _, image := range images {
-		successfulRef, err := e.tryExportSingleImageWithRepair(
-			ctx,
-			nodeName,
-			tmpPath,
-			platform,
-			image,
-		)
-		if err == nil {
-			successful = append(successful, successfulRef)
-		} else {
-			failed = append(failed, image)
-			failures = append(failures, fmt.Errorf("%s: %w", image, err))
-		}
-	}
+	for index, attempt := range attempts {
+		if attempt.err == nil {
+			successful = append(successful, attempt.ref)
 
-	// Clean up test export file
-	_, _ = e.executor.ExecInContainer(ctx, nodeName, []string{"rm", "-f", tmpPath})
+			continue
+		}
+
+		failed = append(failed, images[index])
+		failures = append(failures, fmt.Errorf("%s: %w", images[index], attempt.err))
+	}
 
 	return successful, failed, failures
 }
