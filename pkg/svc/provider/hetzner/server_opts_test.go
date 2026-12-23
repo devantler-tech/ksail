@@ -128,6 +128,44 @@ func TestBuildServerCreateOpts_PublicNet(t *testing.T) {
 	}
 }
 
+func TestBuildServerCreateOpts_CloudFirewalls(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name         string
+		enableIPv4   bool
+		enableIPv6   bool
+		wantFirewall bool
+	}{
+		{name: "PrivateOnly"},
+		{name: "PublicIPv4", enableIPv4: true, wantFirewall: true},
+		{name: "PublicIPv6", enableIPv6: true, wantFirewall: true},
+		{name: "DualStack", enableIPv4: true, enableIPv6: true, wantFirewall: true},
+	}
+
+	for _, testCase := range tests {
+		t.Run(testCase.name, func(t *testing.T) {
+			t.Parallel()
+
+			result, err := hetzner.BuildServerCreateOptsForTest(hetzner.CreateServerOpts{
+				Name:        "test-node",
+				ServerType:  "cx22",
+				ImageID:     12345,
+				Location:    "fsn1",
+				NetworkID:   42,
+				FirewallIDs: []int64{10},
+				EnableIPv4:  new(testCase.enableIPv4),
+				EnableIPv6:  new(testCase.enableIPv6),
+			})
+
+			require.NoError(t, err)
+			require.Len(t, result.Networks, 1)
+			assert.Equal(t, int64(42), result.Networks[0].ID)
+			assert.Equal(t, testCase.wantFirewall, len(result.Firewalls) > 0)
+		})
+	}
+}
+
 func TestBuildServerCreateOpts_InvalidArgs(t *testing.T) {
 	t.Parallel()
 

@@ -2,6 +2,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -12,7 +13,11 @@ import (
 	"github.com/devantler-tech/ksail/v7/pkg/addressmask"
 	"github.com/devantler-tech/ksail/v7/pkg/cli/cmd"
 	"github.com/devantler-tech/ksail/v7/pkg/client/klogutil"
+	"github.com/devantler-tech/ksail/v7/pkg/client/kubectl"
 	"github.com/devantler-tech/ksail/v7/pkg/notify"
+	"github.com/devantler-tech/ksail/v7/pkg/telemetry"
+	"github.com/devantler-tech/ksail/v7/pkg/tracing"
+	"github.com/spf13/cobra"
 )
 
 func main() {
@@ -72,7 +77,32 @@ func runWithArgs(args []string) int {
 	rootCmd := cmd.NewRootCmd(buildmeta.Version, buildmeta.Commit, buildmeta.Date)
 	rootCmd.SetArgs(args)
 
-	err := cmd.Execute(rootCmd)
+	ctx, traced := tracing.Start(context.Background(), buildmeta.Version)
+	rootCmd.SetContext(ctx)
+
+	run := telemetry.NewClient(buildmeta.Version, buildmeta.TelemetryEndpoint).StartRun(rootCmd)
+
+	finish := func(executed *cobra.Command, err error) {
+		run.Finish(executed, err)
+		traced.Finish(executed, err)
+	}
+
+	kubectl.BeforeExit(func(err error) {
+		executed, _, _ := rootCmd.Find(args)
+		finish(executed, err)
+	})
+
+	executed, err := cmd.ExecuteC(rootCmd)
+	exitCode := report(rootCmd, err)
+
+	// Everything the user waits for is done by now.
+	finish(executed, err)
+
+	return exitCode
+}
+
+// report prints a failed command's error and returns the exit code.
+func report(rootCmd *cobra.Command, err error) int {
 	if err != nil {
 		// Check if this is an error with a custom exit code (e.g., DriftExitError).
 		// This allows commands to return non-standard exit codes without coupling the

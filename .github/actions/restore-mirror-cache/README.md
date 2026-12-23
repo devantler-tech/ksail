@@ -22,6 +22,15 @@ branch also refreshes the reusable warming cache.
 Optional KWOK and distribution-node image caches are independent. The standalone k3k sentinel
 supplies no artifact ID and retains its cache restore and live-pull fallback.
 
+For a Docker Hub credential retirement trial, dispatch CI with `dockerhub_anonymous` and
+`run_system_tests` enabled. The mirror producer pulls without a Docker Hub login, skips shared
+image caches and fails when it cannot prepare a node image. The Docker matrix imports that run's verified mirror artifact, skips reusable node
+image caches, and gives nested clusters empty Docker Hub credentials. The aggregate check requires
+the producer and full matrix to succeed.
+
+The standalone k3k sentinel accepts the same input and skips mirror-cache restore. A Hetzner dispatch
+with that input skips the runner's Docker Hub login while exercising its selected system test.
+
 Importing and exporting a mirror volume runs a small helper container. Both
 actions pull that helper image first through `pull-helper-image.sh`, with three
 attempts. If those are refused, it tries three more times to pull a copy pinned

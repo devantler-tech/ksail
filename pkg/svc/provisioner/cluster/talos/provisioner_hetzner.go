@@ -37,12 +37,12 @@ func (p *Provisioner) ensureHetznerInfra(
 ) (HetznerInfra, error) {
 	_, _ = fmt.Fprintf(p.logWriter, "Creating infrastructure resources...\n")
 
-	network, err := hzProvider.EnsureNetwork(ctx, clusterName, p.hetznerOpts.NetworkCIDR)
+	network, err := p.selectHetznerNetwork(ctx, hzProvider, clusterName)
 	if err != nil {
-		return HetznerInfra{}, fmt.Errorf("failed to create network: %w", err)
+		return HetznerInfra{}, fmt.Errorf("failed to prepare Hetzner network: %w", err)
 	}
 
-	_, _ = fmt.Fprintf(p.logWriter, "  ✓ Network %s created\n", network.Name)
+	_, _ = fmt.Fprintf(p.logWriter, "  ✓ Network %s ready\n", network.Name)
 
 	firewall, err := hzProvider.EnsureFirewall(ctx, clusterName, p.hetznerOpts.AllowedCIDRs)
 	if err != nil {
@@ -90,6 +90,42 @@ func (p *Provisioner) ensureHetznerInfra(
 		PlacementGroupID: placementGroupID,
 		SSHKeyID:         sshKeyID,
 	}, nil
+}
+
+func (p *Provisioner) selectHetznerNetwork(
+	ctx context.Context,
+	hzProvider *hetzner.Provider,
+	clusterName string,
+) (*hcloud.Network, error) {
+	binding, prepared := hetzner.BootstrapResourcesFromContext(ctx)
+	if !prepared {
+		network, err := hzProvider.EnsureNetwork(ctx, clusterName, p.hetznerOpts.NetworkCIDR)
+		if err != nil {
+			return nil, fmt.Errorf("ensure network: %w", err)
+		}
+
+		return network, nil
+	}
+
+	name := p.hetznerOpts.NetworkName
+	if name != "" && name != clusterName+hetzner.NetworkSuffix {
+		return nil, fmt.Errorf(
+			"%w: configured network name differs",
+			hetzner.ErrBootstrapResourceMismatch,
+		)
+	}
+
+	network, err := hzProvider.RequireBootstrapNetwork(
+		ctx,
+		binding,
+		clusterName,
+		p.hetznerOpts.NetworkCIDR,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("check prepared network: %w", err)
+	}
+
+	return network, nil
 }
 
 // createHetznerNodeGroups creates both control plane and worker node groups.
@@ -1305,7 +1341,7 @@ func poolTaintsToCoreV1(taints []v1alpha1.NodePoolTaint) []corev1.Taint {
 func autoscalerTemplateLabels(poolLabels map[string]string) map[string]string {
 	labels := make(map[string]string, len(poolLabels)+1)
 	maps.Copy(labels, poolLabels)
-	delete(labels, "node.longhorn.io/create-default-disk")
+	delete(labels, longhornDefaultDiskLabel)
 	labels[LabelAutoscaled] = labelValueTrue
 
 	return labels
@@ -1440,6 +1476,10 @@ func (p *Provisioner) createHetznerCluster(ctx context.Context, clusterName stri
 //   - Explicit spec.cluster.talos.schematicId (takes precedence)
 //   - Auto-computed from spec.cluster.talos.extensions via the Configs
 func (p *Provisioner) ensureSnapshotImage(ctx context.Context, clusterName string) (int64, error) {
+	if binding, prepared := hetzner.BootstrapResourcesFromContext(ctx); prepared {
+		return p.preparedSnapshotImage(ctx, clusterName, binding)
+	}
+
 	if p.snapshotManager == nil || p.talosOpts == nil {
 		return 0, nil
 	}
@@ -1460,8 +1500,7 @@ func (p *Provisioner) ensureSnapshotImage(ctx context.Context, clusterName strin
 		return 0, ErrSchematicRequiresVersion
 	}
 
-	if strings.HasPrefix(strings.ToLower(p.hetznerOpts.ControlPlaneServerType), "cax") ||
-		strings.HasPrefix(strings.ToLower(p.hetznerOpts.WorkerServerType), "cax") {
+	if p.hetznerUsesARM() {
 		return 0, ErrARM64SnapshotNotSupported
 	}
 
@@ -1479,6 +1518,41 @@ func (p *Provisioner) ensureSnapshotImage(ctx context.Context, clusterName strin
 	}
 
 	return snapshotImageID, nil
+}
+
+func (p *Provisioner) preparedSnapshotImage(
+	ctx context.Context,
+	clusterName string,
+	binding hetzner.BootstrapResources,
+) (int64, error) {
+	if p.talosOpts == nil || p.hetznerOpts == nil {
+		return 0, fmt.Errorf(
+			"%w: Talos settings are required",
+			hetzner.ErrBootstrapResourceMismatch,
+		)
+	}
+
+	if p.hetznerUsesARM() {
+		return 0, ErrARM64SnapshotNotSupported
+	}
+
+	provider, err := p.hetznerProvider()
+	if err != nil {
+		return 0, err
+	}
+
+	imageID, err := provider.RequireBootstrapImage(ctx, binding, clusterName,
+		strings.TrimSpace(p.talosOpts.Version), p.resolveSchematicID())
+	if err != nil {
+		return 0, fmt.Errorf("check prepared snapshot: %w", err)
+	}
+
+	return imageID, nil
+}
+
+func (p *Provisioner) hetznerUsesARM() bool {
+	return strings.HasPrefix(strings.ToLower(p.hetznerOpts.ControlPlaneServerType), "cax") ||
+		strings.HasPrefix(strings.ToLower(p.hetznerOpts.WorkerServerType), "cax")
 }
 
 // checkHetznerAvailability verifies that the configured server types exist and

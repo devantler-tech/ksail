@@ -43,6 +43,7 @@ func TestBinaryCacheKeyTracksEffectiveBuildInputs(t *testing.T) {
 		"generated source": {"docs_generated.go", "package main\nconst docs = `updated`\n", true},
 		"ordinary test":    {"main_test.go", "package main\n// Test-only edit.\n", false},
 		"embedded test":    {"assets/example_test.go", "embedded test text\n", true},
+		"instrumentation":  {"otel.instrumentation.go", "//go:build tools\n\npackage tools\n", true},
 		"ignored source":   {"ignored.go", "//go:build ignore\n\npackage main\nconst ignored = 1\n", false},
 	} {
 		t.Run(name, func(t *testing.T) {

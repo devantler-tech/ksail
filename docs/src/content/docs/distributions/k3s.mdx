@@ -145,7 +145,7 @@ spec:
     cni: Cilium
 ```
 
-When `cni: Cilium` is set, KSail automatically passes `--flannel-backend=none`, `--disable-network-policy`, and `--disable=traefik` to the K3s server. Traefik is disabled because Cilium installs Gateway API CRDs (e.g. `backendtlspolicies.gateway.networking.k8s.io`) that conflict with Traefik's CRD ownership, causing the K3s `helm-install-traefik` pod to enter `CrashLoopBackOff`. You do **not** need to add these flags manually in `k3d.yaml`.
+When `cni: Cilium` is set, KSail automatically passes `--flannel-backend=none`, `--disable-network-policy`, `--disable=traefik` and `--disable=gateway-api-crd` to the K3s server. Traefik is disabled because Cilium installs Gateway API CRDs (e.g. `backendtlspolicies.gateway.networking.k8s.io`) that conflict with Traefik's CRD ownership, causing the K3s `helm-install-traefik` pod to enter `CrashLoopBackOff`. K3s's bundled Gateway API CRD chart is disabled so KSail stays the only owner of the Gateway API CRDs Cilium uses: from K3s v1.37.3 that chart installs a newer Gateway API release whose admission policy rejects the one KSail installs. You do **not** need to add these flags manually in `k3d.yaml`.
 
 ### Kubernetes Version
 

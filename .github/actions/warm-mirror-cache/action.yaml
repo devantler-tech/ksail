@@ -18,6 +18,10 @@ description: |
   that affect image extraction, not just go.mod changes).
 
 inputs:
+  cold-run:
+    description: Build the run artifact from fresh pulls without reading or writing shared image caches.
+    required: false
+    default: "false"
   cache-version:
     description: |
       Version salt for cache key. Bump this to invalidate all caches.
@@ -228,6 +232,7 @@ runs:
 
     - name: 📥 Restore mirror cache
       id: restore-cache
+      if: inputs.cold-run != 'true'
       uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
       with:
         path: /tmp/mirror-cache
@@ -240,6 +245,7 @@ runs:
 
     - name: 📥 Restore KWOK control plane cache
       id: restore-kwok-cache
+      if: inputs.cold-run != 'true'
       uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
       with:
         path: /tmp/kwok-cache
@@ -250,6 +256,7 @@ runs:
 
     - name: 📥 Restore distribution node cache
       id: restore-dist-node-cache
+      if: inputs.cold-run != 'true'
       uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
       with:
         path: /tmp/dist-node-cache
@@ -966,6 +973,18 @@ runs:
           echo "⚠️ Only ${SAVED_COUNT}/3 distribution node tars produced; skipping dist-node cache save so the next warm run retries"
         fi
 
+    # An ordinary run falls back to live pulls when these images are missing. A cold run has to
+    # prove that they can be prepared, so there a missing one fails the job.
+    - name: 🔍 Require every node image in a cold run
+      if: >-
+        inputs.cold-run == 'true'
+        && (steps.save-kwok-images.outputs.saved != 'true'
+        || steps.save-distribution-images.outputs.saved != 'true')
+      shell: bash
+      run: |
+        echo "::error::A cold run could not prepare every node image. See the two save steps above."
+        exit 1
+
     - name: 🔍 Verify all mirror volumes exported
       id: verify-exports
       shell: bash
@@ -982,7 +1001,7 @@ runs:
         docker network rm ksail-mirrors 2>/dev/null || true
 
     - name: 💾 Save mirror cache
-      if: steps.cache-policy.outputs.save == 'true' && steps.check-cache.outputs.complete != 'true'
+      if: inputs.cold-run != 'true' && steps.cache-policy.outputs.save == 'true' && steps.check-cache.outputs.complete != 'true'
       uses: actions/cache/save@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
       with:
         path: /tmp/mirror-cache
@@ -995,7 +1014,7 @@ runs:
       # entry is immutable once written, so persisting a partial/empty tar here
       # would defeat the self-heal: skipping the save leaves the key absent and the
       # next warm run retries it.
-      if: steps.restore-kwok-cache.outputs.cache-hit != 'true' && steps.save-kwok-images.outputs.saved == 'true'
+      if: inputs.cold-run != 'true' && steps.restore-kwok-cache.outputs.cache-hit != 'true' && steps.save-kwok-images.outputs.saved == 'true'
       uses: actions/cache/save@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
       with:
         path: /tmp/kwok-cache
@@ -1006,7 +1025,7 @@ runs:
       # is immutable once written, so persisting a partial set here would defeat the
       # self-heal — the missing tar could never be repaired under this key. Skipping
       # leaves the key absent so the next warm run retries the save.
-      if: steps.restore-dist-node-cache.outputs.cache-hit != 'true' && steps.save-distribution-images.outputs.saved == 'true'
+      if: inputs.cold-run != 'true' && steps.restore-dist-node-cache.outputs.cache-hit != 'true' && steps.save-distribution-images.outputs.saved == 'true'
       uses: actions/cache/save@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
       with:
         path: /tmp/dist-node-cache

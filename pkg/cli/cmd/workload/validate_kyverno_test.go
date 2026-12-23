@@ -447,6 +447,136 @@ func TestValidateKyvernoConflictingNamespaceLabelsAreNotEvaluable(t *testing.T) 
 	)
 }
 
+// Two kustomizations rendering the same Namespace with equal labels can still differ in
+// an annotation that a mutation turns into a label. Whichever is applied last decides
+// the label in the cluster, so it is unknown here.
+func TestValidateKyvernoNamespacesMutatedDifferentlyAreNotEvaluable(t *testing.T) {
+	t.Parallel()
+
+	root := writeLayeredTree(t, "", "dev", "dev")
+
+	require.NoError(t, os.WriteFile(filepath.Join(root, "app", "policy.yaml"), []byte(
+		teamNamespacePolicy+`
+---
+apiVersion: kyverno.io/v1
+kind: ClusterPolicy
+metadata:
+  name: tier-from-annotation
+spec:
+  rules:
+  - name: tier
+    match:
+      any:
+      - resources:
+          kinds: [Namespace]
+          annotations: {promoted: "true"}
+    mutate:
+      patchStrategicMerge:
+        metadata:
+          labels:
+            tier: prod
+`), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(root, "namespaces-b", "namespace.yaml"), []byte(
+		"apiVersion: v1\nkind: Namespace\nmetadata:\n  name: apps\n"+
+			"  annotations:\n    promoted: \"true\"\n  labels:\n    tier: dev\n"), 0o600))
+
+	output, err := runValidate(t, root, "--kyverno-policies")
+	require.NoError(t, err, "disputed Namespace labels must not produce an enforced failure")
+	assert.Contains(
+		t,
+		output,
+		`policy "require-team-label-in-prod" rule "check-team" not evaluable offline`,
+	)
+}
+
+// Two kustomizations each bring a policy that labels Namespaces, with different values.
+// Every kustomization must see the label that the one rendering the Namespace ends up
+// with, whatever the order of its own policies.
+func TestValidateKyvernoSharesTheAdmittedNamespace(t *testing.T) {
+	t.Parallel()
+
+	setTier := func(tier string) string {
+		return `apiVersion: kyverno.io/v1
+kind: ClusterPolicy
+metadata:
+  name: tier-` + tier + `
+spec:
+  rules:
+  - name: tier
+    match:
+      any:
+      - resources:
+          kinds: [Namespace]
+    mutate:
+      patchStrategicMerge:
+        metadata:
+          labels:
+            tier: ` + tier + "\n"
+	}
+
+	results := map[string]bool{}
+
+	for _, tiers := range [][]string{{"dev", "prod"}, {"prod", "dev"}} {
+		root := writeLayeredTree(t, "", "staging")
+		require.NoError(t, os.WriteFile(filepath.Join(root, "app", "policy.yaml"),
+			[]byte(teamNamespacePolicy+"\n---\n"+setTier(tiers[0])), 0o600))
+		require.NoError(t, os.WriteFile(filepath.Join(root, "namespaces-a", "namespace.yaml"),
+			[]byte("apiVersion: v1\nkind: Namespace\nmetadata:\n  name: apps\n"+
+				"  labels:\n    tier: staging\n---\n"+setTier(tiers[1])), 0o600))
+
+		output, err := runValidate(t, root, "--kyverno-policies")
+		assert.NotContains(t, output, "not evaluable offline")
+
+		// The Namespace's own source applies its policy first, so the shared one decides.
+		results[tiers[0]] = err != nil
+	}
+
+	assert.Equal(t, map[string]bool{"dev": false, "prod": true}, results)
+}
+
+// A MutatingPolicy is not applied offline. Whichever kustomization renders it, a rule that
+// selects on a label it may write must be named, not skipped.
+func TestValidateKyvernoNamesRuleBehindUnappliedNamespaceLabel(t *testing.T) {
+	t.Parallel()
+
+	const labelNamespaces = `apiVersion: policies.kyverno.io/v1
+kind: MutatingPolicy
+metadata:
+  name: tier-namespaces
+spec:
+  matchConstraints:
+    resourceRules:
+    - apiGroups: [""]
+      apiVersions: [v1]
+      operations: [CREATE]
+      resources: [namespaces]
+  mutations:
+  - patchType: ApplyConfiguration
+    applyConfiguration:
+      expression: 'Object{metadata: Object.metadata{labels: {"tier": "prod"}}}'
+`
+
+	for _, folder := range []string{"app", "namespaces-a"} {
+		root := writeLayeredTree(t, "", "staging")
+
+		content := teamNamespacePolicy
+		file := "policy.yaml"
+
+		if folder == "namespaces-a" {
+			content = "apiVersion: v1\nkind: Namespace\nmetadata:\n  name: apps\n"
+			file = "namespace.yaml"
+		}
+
+		require.NoError(t, os.WriteFile(
+			filepath.Join(root, folder, file), []byte(content+"\n---\n"+labelNamespaces), 0o600,
+		))
+
+		output, err := runValidate(t, root, "--kyverno-policies")
+		require.NoError(t, err)
+		assert.Contains(t, output, `rule "check-team" not evaluable offline`, folder)
+	}
+}
+
 // A kustomization's own Namespace wins over one rendered elsewhere, even when the
 // others disagree among themselves.
 func TestValidateKyvernoOwnNamespaceWins(t *testing.T) {
