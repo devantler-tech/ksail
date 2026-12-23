@@ -392,6 +392,18 @@ func TestValidatePathAccess(t *testing.T) {
 		assert.Equal(t, "deny", output.PermissionDecision)
 	})
 
+	t.Run("bootstrap asset directory also checked", func(t *testing.T) {
+		t.Parallel()
+
+		input := copilot.PreToolUseHookInput{
+			ToolArgs: map[string]any{"command": "create", "bootstrap-assets": "/etc"},
+		}
+		output, err := validate(input, root)
+		require.NoError(t, err)
+		require.NotNil(t, output)
+		assert.Equal(t, "deny", output.PermissionDecision)
+	})
+
 	t.Run("non-path args ignored", func(t *testing.T) {
 		t.Parallel()
 
