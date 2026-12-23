@@ -148,8 +148,8 @@ func TestAnonymousDockerHubTrialUsesFreshImagesThroughTheMatrix(t *testing.T) {
 	assert.Equal(t, optIn, restore.With["run-artifact-only"])
 	assert.Equal(
 		t,
-		"${{ needs.warm-mirror-cache.outputs.artifact-id }}",
-		restore.With["artifact-id"],
+		"${{ needs.warm-mirror-cache.outputs.artifact-ids }}",
+		restore.With["artifact-ids"],
 	)
 	nested := findHarnessStep(t, matrix.Steps, "🧪 Run KSail System Test")
 	assert.Equal(
@@ -748,34 +748,66 @@ func TestMirrorConsumerRejectsChangedOrUnboundArtifact(t *testing.T) {
 	}
 }
 
+// The archives travel in four artifacts so that they download at the same time. Together they must
+// hold every archive and its checksums, and the output must name each of them.
+func TestMirrorProducerPublishesEveryArchiveOnce(t *testing.T) {
+	t.Parallel()
+
+	job := readCIWorkflow(t, ".github/workflows/ci.yaml").Jobs["warm-mirror-cache"]
+
+	var published, wantIDs []string
+
+	for _, step := range job.Steps {
+		if !strings.HasPrefix(step.Name, "📤 Publish validated mirror archives") {
+			continue
+		}
+
+		wantIDs = append(wantIDs, "steps."+step.ID+".outputs.artifact-id")
+
+		for path := range strings.FieldsSeq(strings.ReplaceAll(
+			stringValue(step.With["path"]), "${{ steps.warm.outputs.archive-path }}/", "",
+		)) {
+			published = append(published, path)
+		}
+	}
+
+	assert.ElementsMatch(t, append(mirrorArchiveNames(), "cache-key", "SHA256SUMS"), published)
+	assert.Equal(t,
+		"${{ format('{0},{1},{2},{3}', "+strings.Join(wantIDs, ", ")+") }}",
+		job.Outputs["artifact-ids"],
+	)
+}
+
 func TestMirrorArtifactIdentityGuardsDownload(t *testing.T) {
 	t.Parallel()
 	action := readCompositeAction(t, ".github/actions/restore-mirror-cache/action.yaml")
 
 	step := findHarnessStep(t, action.Runs.Steps, "🔍 Require producer artifact")
 	for _, testCase := range []struct {
-		name, id, key, required string
-		wantError               bool
+		name, ids, key, required string
+		wantError                bool
 	}{
-		{name: "consumer-only-rerun", id: "123456", key: "mirror-fixture", required: "true"},
+		{name: "consumer-only-rerun", ids: "12,34,56,78", key: "mirror-fixture", required: "true"},
 		{name: "standalone-cache", required: "false"},
 		{name: "missing-producer", key: "mirror-fixture", required: "true", wantError: true},
-		{name: "multiple-artifacts", id: "123,456", key: "mirror-fixture", required: "true", wantError: true},
-		{name: "invalid-artifact", id: "garbage", key: "mirror-fixture", required: "true", wantError: true},
-		{name: "missing-key", id: "123456", required: "true", wantError: true},
+		{name: "too-few-artifacts", ids: "12,34,56", key: "mirror-fixture", required: "true", wantError: true},
+		{name: "too-many-artifacts", ids: "12,34,56,78,90", key: "mirror-fixture", required: "true", wantError: true},
+		{name: "unpublished-artifact", ids: "12,,56,78", key: "mirror-fixture", required: "true", wantError: true},
+		{name: "invalid-artifact", ids: "garbage", key: "mirror-fixture", required: "true", wantError: true},
+		{name: "missing-key", ids: "12,34,56,78", required: "true", wantError: true},
 	} {
 		t.Run(testCase.name, func(t *testing.T) {
 			t.Parallel()
 			command := exec.CommandContext(t.Context(), "bash", "-e", "-o", "pipefail")
 			command.Stdin = strings.NewReader(step.Run)
 
-			command.Env = append(os.Environ(), "ARTIFACT_ID="+testCase.id,
+			command.Env = append(os.Environ(), "ARTIFACT_IDS="+testCase.ids,
 				"CACHE_KEY="+testCase.key, "REQUIRE_ARTIFACT="+testCase.required)
 
 			output, err := command.CombinedOutput()
 			if testCase.wantError {
 				require.Error(t, err, string(output))
-				assert.Contains(t, string(output), "exact producer artifact")
+				assert.Contains(t, string(output), "four exact producer artifact IDs")
 			} else {
 				require.NoError(t, err, string(output))
 			}
@@ -787,7 +819,7 @@ func runMirrorVolumeImport(t *testing.T, registry, stage, artifact string) (stri
 	t.Helper()
 	action := readCompositeAction(t, ".github/actions/restore-mirror-cache/action.yaml")
 	step := findHarnessStep(t, action.Runs.Steps, "📦 Import mirror volumes")
-	require.Equal(t, "${{ inputs.artifact-id }}", step.Env["ARTIFACT_ID"])
+	require.Equal(t, "${{ inputs.artifact-ids }}", step.Env["ARTIFACT_IDS"])
 	directory := mirrorArchiveFixture(t)
 	bin := t.TempDir()
 	writeExecutableStub(t, filepath.Join(bin, "docker"), `#!/bin/bash
@@ -816,7 +848,7 @@ exit 0
 	)
 
 	command.Env = append(os.Environ(), "FAIL_REGISTRY="+registry, "FAIL_STAGE="+stage,
-		"ARTIFACT_ID="+artifact,
+		"ARTIFACT_IDS="+artifact,
 		"FIXTURE_MIRROR_DIR="+directory.Name(),
 		"GITHUB_ACTION_PATH="+actionPath,
 		"PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"))

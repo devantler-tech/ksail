@@ -8,12 +8,12 @@ inputs:
     description: Use the producer artifact without restoring reusable node image caches.
     required: false
     default: "false"
-  artifact-id:
-    description: Exact current-run artifact ID emitted by the successful warm job
+  artifact-ids:
+    description: The four exact current-run artifact IDs emitted by the successful warm job, separated by commas
     required: false
     default: ""
   require-artifact:
-    description: Refuse cache fallback when the producer artifact ID is missing
+    description: Refuse cache fallback when the producer artifact IDs are missing
     required: false
     default: "false"
   cache-key:
@@ -37,13 +37,13 @@ runs:
     - name: 🔍 Require producer artifact
       shell: bash
       env:
-        ARTIFACT_ID: ${{ inputs.artifact-id }}
+        ARTIFACT_IDS: ${{ inputs.artifact-ids }}
         REQUIRE_ARTIFACT: ${{ inputs.require-artifact == 'true' || inputs.run-artifact-only == 'true' }}
         CACHE_KEY: ${{ inputs.cache-key }}
       run: |
-        if [[ "$REQUIRE_ARTIFACT" == true || -n "$ARTIFACT_ID" ]]; then
-          if [[ ! "$ARTIFACT_ID" =~ ^[1-9][0-9]*$ || -z "$CACHE_KEY" ]]; then
-            echo "Expected the exact producer artifact ID and validated mirror key" >&2
+        if [[ "$REQUIRE_ARTIFACT" == true || -n "$ARTIFACT_IDS" ]]; then
+          if [[ ! "$ARTIFACT_IDS" =~ ^[1-9][0-9]*(,[1-9][0-9]*){3}$ || -z "$CACHE_KEY" ]]; then
+            echo "Expected the four exact producer artifact IDs and validated mirror key" >&2
             exit 1
           fi
         fi
@@ -105,7 +105,7 @@ runs:
 
     - name: 📥 Restore mirror cache
       id: restore-cache
-      if: inputs.artifact-id == ''
+      if: inputs.artifact-ids == ''
       uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
       with:
         path: /tmp/mirror-cache
@@ -114,23 +114,23 @@ runs:
           mirror-cache-${{ inputs.cache-version }}-m7-
 
     - name: 🔍 Require validated mirror cache
-      if: inputs.artifact-id == '' && inputs.cache-key != '' && steps.restore-cache.outputs.cache-hit != 'true'
+      if: inputs.artifact-ids == '' && inputs.cache-key != '' && steps.restore-cache.outputs.cache-hit != 'true'
       shell: bash
       run: |
         echo "Expected the exact validated mirror cache from the warm job" >&2
         exit 1
 
     - name: 📥 Download validated mirror artifact
-      if: inputs.artifact-id != ''
+      if: inputs.artifact-ids != ''
       uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
       with:
-        artifact-ids: ${{ inputs.artifact-id }}
+        artifact-ids: ${{ inputs.artifact-ids }}
         path: /tmp/mirror-cache
         merge-multiple: true
 
     - name: 🔍 Verify producer mirror artifact
       id: verify-artifact
-      if: inputs.artifact-id != ''
+      if: inputs.artifact-ids != ''
       shell: bash
       env:
         CACHE_KEY: ${{ inputs.cache-key }}
@@ -165,7 +165,7 @@ runs:
       if: steps.verify-artifact.outputs.cache-hit == 'true' || steps.restore-cache.outputs.cache-hit == 'true'
       shell: bash
       env:
-        ARTIFACT_ID: ${{ inputs.artifact-id }}
+        ARTIFACT_IDS: ${{ inputs.artifact-ids }}
       run: |
         echo "📦 Importing mirror registry volumes..."
 
@@ -191,7 +191,7 @@ runs:
             echo "⚠️ Failed to import $registry mirror" >&2
             # Producer-dependent jobs require every validated archive to import.
             # Independent cache callers can still refill these mirrors upstream.
-            if [ -n "$ARTIFACT_ID" ]; then
+            if [ -n "$ARTIFACT_IDS" ]; then
               exit 1
             fi
             return 0
@@ -323,7 +323,7 @@ runs:
         done
 
     - name: ℹ️ Cache miss notice
-      if: inputs.artifact-id == '' && steps.restore-cache.outputs.cache-hit != 'true'
+      if: inputs.artifact-ids == '' && steps.restore-cache.outputs.cache-hit != 'true'
       shell: bash
       run: |
         echo "⚠️ Mirror cache not found. Images will be pulled directly."
