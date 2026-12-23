@@ -11,6 +11,7 @@ import (
 	configmanagerinterface "github.com/devantler-tech/ksail/v7/pkg/fsutil/configmanager"
 	configmanager "github.com/devantler-tech/ksail/v7/pkg/fsutil/configmanager/ksail"
 	talosconfigmanager "github.com/devantler-tech/ksail/v7/pkg/fsutil/configmanager/talos"
+	talosconfig "github.com/siderolabs/talos/pkg/machinery/config"
 	"github.com/siderolabs/talos/pkg/machinery/config/container"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -129,6 +130,67 @@ func TestLoadConfig_TalosFallbackUsesPinnedVersionContract(t *testing.T) {
 	require.True(t, ok)
 	assert.True(t, hasTalosDocumentKind(controlPlane, "KubeAPIServerConfig"),
 		"pinned Talos 1.14 fallback must use the multi-document version contract")
+}
+
+// TestLoadConfig_TalosFallbackAppliesImageFactorySettings guards a project without a
+// talos/ directory: its extensions and pinned release must still select the installer.
+//
+//nolint:paralleltest // Uses t.Chdir to isolate filesystem state for config loading.
+func TestLoadConfig_TalosFallbackAppliesImageFactorySettings(t *testing.T) {
+	const extension = "siderolabs/iscsi-tools"
+
+	for _, test := range []struct {
+		name        string
+		schematicID string
+		wantFactory bool
+	}{
+		{name: "extensions select the factory installer", wantFactory: true},
+		{name: "an explicit schematic takes precedence", schematicID: "      schematicId: abc\n"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Chdir(t.TempDir())
+
+			ksailConfig := "apiVersion: ksail.io/v1alpha1\n" +
+				"kind: Cluster\n" +
+				"spec:\n" +
+				"  cluster:\n" +
+				"    distribution: Talos\n" +
+				"    talos:\n" +
+				"      version: v1.14.4\n" +
+				test.schematicID +
+				"      extensions:\n" +
+				"        - " + extension + "\n"
+			require.NoError(t, os.WriteFile("ksail.yaml", []byte(ksailConfig), 0o600))
+
+			manager := configmanager.NewConfigManager(io.Discard, "")
+			manager.Viper.SetConfigFile("ksail.yaml")
+
+			_, err := manager.Load(configmanagerinterface.LoadOptions{})
+			require.NoError(t, err)
+			require.NotNil(t, manager.DistributionConfig)
+
+			configs := manager.DistributionConfig.Talos
+			require.NotNil(t, configs)
+
+			if !test.wantFactory {
+				assert.Empty(t, configs.SchematicID())
+
+				return
+			}
+
+			schematicID, err := talosconfigmanager.NewSchematic([]string{extension}, nil).ID()
+			require.NoError(t, err)
+			assert.Equal(t, schematicID, configs.SchematicID())
+
+			want := talosconfigmanager.SchematicInstallerImage(schematicID, "v1.14.4")
+
+			for _, cfg := range []talosconfig.Provider{configs.ControlPlane(), configs.Worker()} {
+				install := cfg.UnattendedInstallConfig()
+				require.NotNil(t, install)
+				assert.Equal(t, want, install.InstallerImage())
+			}
+		})
+	}
 }
 
 func findTalosPatch(

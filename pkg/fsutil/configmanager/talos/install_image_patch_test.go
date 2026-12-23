@@ -5,6 +5,7 @@ import (
 
 	configmanager "github.com/devantler-tech/ksail/v7/pkg/fsutil/configmanager"
 	"github.com/devantler-tech/ksail/v7/pkg/fsutil/configmanager/talos"
+	talosconfig "github.com/siderolabs/talos/pkg/machinery/config"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -123,4 +124,56 @@ func TestConfigsInstallImagePatchLastWins(t *testing.T) {
 		assert.False(t, ok, "an explicit clear leaves no effective pin")
 		assert.Empty(t, image)
 	})
+}
+
+func TestConfigsInstallImagePatchKeepsLegacyImageWhenNativeDocumentIsDeleted(t *testing.T) {
+	t.Parallel()
+
+	const (
+		legacyImage = "registry.example.com/legacy:v1.14.4"
+		nativeImage = "registry.example.com/native:v1.14.4"
+	)
+
+	nativeDocument := "apiVersion: v1alpha1\nkind: UnattendedInstallConfig\n"
+	deletion := talos.Patch{
+		Path:    "talos/cluster/delete-native.yaml",
+		Scope:   talos.PatchScopeCluster,
+		Content: []byte(nativeDocument + "$patch: delete\n"),
+	}
+	native := talos.Patch{
+		Path:    "talos/cluster/native.yaml",
+		Scope:   talos.PatchScopeCluster,
+		Content: []byte(nativeDocument + "installer:\n  image: " + nativeImage + "\n"),
+	}
+
+	for _, test := range []struct {
+		name    string
+		patches []talos.Patch
+		want    string
+	}{
+		{
+			name:    "legacy image survives the deletion",
+			patches: []talos.Patch{installImagePatch("legacy.yaml", legacyImage), native, deletion},
+			want:    legacyImage,
+		},
+		{
+			name:    "native image is removed by the deletion",
+			patches: []talos.Patch{native, deletion},
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+
+			configs, err := talos.NewConfigManager(t.TempDir(), "talos-14", "1.36.4", "").
+				WithVersionContract(talosconfig.TalosVersion1_14).
+				WithExtensions([]string{"siderolabs/iscsi-tools"}).
+				WithAdditionalPatches(test.patches).
+				Load(configmanager.LoadOptions{})
+			require.NoError(t, err)
+
+			image, ok := configs.InstallImagePatch()
+			assert.Equal(t, test.want != "", ok)
+			assert.Equal(t, test.want, image)
+		})
+	}
 }

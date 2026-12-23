@@ -536,6 +536,22 @@ func (c *Configs) WithKubernetesVersion(version string) (*Configs, error) {
 	})
 }
 
+// WithImageFactory returns Configs whose installer comes from the Image Factory with the
+// given extensions and Talos release. PKI is preserved. Without extensions it returns the
+// original unchanged, because the installer then stays user-controlled.
+func (c *Configs) WithImageFactory(extensions []string, installerVersion string) (*Configs, error) {
+	extensions = NormalizeExtensions(extensions)
+	if len(extensions) == 0 {
+		return c, nil
+	}
+
+	return c.regenerate(func(params *regenParams) error {
+		params.factory = factoryConfig{extensions: extensions, version: installerVersion}
+
+		return c.preserveSecrets(params)
+	})
+}
+
 // ExtractSecrets extracts the secrets bundle from the current config for reuse.
 // Returns nil if the bundle or control plane config is not set, or an error if
 // the secrets bundle cannot be derived from the control plane config.
@@ -598,49 +614,57 @@ func (c *Configs) Extensions() []string {
 }
 
 // InstallImagePatch reports the effective installer image requested in the raw
-// strategic-merge patches before Image Factory overrides it. The last image wins,
-// and clearing an image removes the earlier override.
+// strategic-merge patches before Image Factory overrides it. The legacy and the native
+// document each keep their own image: the last value set in each wins, and clearing or
+// deleting one leaves the other. The native image is reported when both remain.
 func (c *Configs) InstallImagePatch() (string, bool) {
-	image := ""
+	var images installImages
 
 	for _, patch := range c.patches {
-		if patchImage, present := installImageFromPatch(patch); present {
-			image = patchImage
-		}
+		images.apply(patch)
+	}
+
+	image := images.native
+	if image == "" {
+		image = images.legacy
 	}
 
 	return image, image != ""
 }
 
-func installImageFromPatch(patch Patch) (string, bool) {
+// installImages holds the installer image that patches request in machine.install and in
+// UnattendedInstallConfig.
+type installImages struct {
+	legacy string
+	native string
+}
+
+func (i *installImages) apply(patch Patch) {
 	documents, strategicMerge, err := decodeStrategicMergeDocuments(patch)
 	if err != nil || !strategicMerge {
-		return "", false
+		return
 	}
 
-	var image string
-
-	var present bool
-
 	for _, doc := range documents {
-		if doc["kind"] == talosruntime.UnattendedInstallConfigKind && doc["$patch"] == "delete" {
-			image, present = "", true
+		target := &i.legacy
+		parent, _ := mapValue(doc, "machine")
+		installer, _ := mapValue(parent, "install")
 
-			continue
-		}
+		if doc["kind"] == talosruntime.UnattendedInstallConfigKind {
+			if doc["$patch"] == "delete" {
+				i.native = ""
 
-		installer, _ := mapValue(doc, "installer")
-		if doc["kind"] != talosruntime.UnattendedInstallConfigKind {
-			machine, _ := mapValue(doc, "machine")
-			installer, _ = mapValue(machine, "install")
+				continue
+			}
+
+			target = &i.native
+			installer, _ = mapValue(doc, "installer")
 		}
 
 		if value, ok := installer["image"].(string); ok {
-			image, present = strings.TrimSpace(value), true
+			*target = strings.TrimSpace(value)
 		}
 	}
-
-	return image, present
 }
 
 // IsCNIDisabled returns true if the default CNI is disabled (set to "none").

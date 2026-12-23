@@ -148,14 +148,9 @@ func (m *ConfigManager) loadTalosConfig() (*talosconfigmanager.Configs, error) {
 	m.removeWorkerRoleLabelPatch(patchesDir)
 
 	// Generate the installer image for the requested Talos release and extensions.
-	// Skip when an explicit SchematicID is set — it takes precedence over extensions.
-	// Normalize first so whitespace-only or empty entries don't trigger schematic computation.
-	if strings.TrimSpace(m.Config.Spec.Cluster.Talos.SchematicID) == "" {
-		normalized := talosconfigmanager.NormalizeExtensions(m.Config.Spec.Cluster.Talos.Extensions)
-		if len(normalized) > 0 {
-			talosManager.WithExtensions(normalized).
-				WithInstallerVersion(m.Config.Spec.Cluster.Talos.Version)
-		}
+	if extensions := m.factoryExtensions(); len(extensions) > 0 {
+		talosManager.WithExtensions(extensions).
+			WithInstallerVersion(m.Config.Spec.Cluster.Talos.Version)
 	}
 
 	config, err := talosManager.Load(configmanagerinterface.LoadOptions{})
@@ -164,6 +159,16 @@ func (m *ConfigManager) loadTalosConfig() (*talosconfigmanager.Configs, error) {
 	}
 
 	return config, nil
+}
+
+// factoryExtensions returns the normalized extensions KSail builds an Image Factory
+// installer from, or nil when an explicit SchematicID takes precedence over them.
+func (m *ConfigManager) factoryExtensions() []string {
+	if strings.TrimSpace(m.Config.Spec.Cluster.Talos.SchematicID) != "" {
+		return nil
+	}
+
+	return talosconfigmanager.NormalizeExtensions(m.Config.Spec.Cluster.Talos.Extensions)
 }
 
 // addCalicoFeatureGatePatch enables the MutatingAdmissionPolicy feature gate /
@@ -465,6 +470,15 @@ func (m *ConfigManager) cacheTalosConfig() error {
 		)
 		if err != nil {
 			return fmt.Errorf("failed to create default Talos config: %w", err)
+		}
+
+		// A project without a talos/ directory still gets its extensions and pinned
+		// installer release.
+		talosConfig, err = talosConfig.WithImageFactory(
+			m.factoryExtensions(), m.Config.Spec.Cluster.Talos.Version,
+		)
+		if err != nil {
+			return fmt.Errorf("apply Image Factory settings to default Talos config: %w", err)
 		}
 	}
 
