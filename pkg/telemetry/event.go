@@ -20,8 +20,14 @@ const (
 	valueNone  = "none"
 	valueOther = "other"
 
-	// InterfaceCLI is the command line.
+	// InterfaceCLI is a person or a script that runs a command.
 	InterfaceCLI = "cli"
+	// InterfaceTUI is the chat in the terminal.
+	InterfaceTUI = "tui"
+	// InterfaceMCP is an AI assistant that uses KSail as a tool.
+	InterfaceMCP = "mcp"
+	// InterfaceWeb is the chat in the web interface.
+	InterfaceWeb = "web"
 
 	outcomeOK        = "ok"
 	outcomeError     = "error"
@@ -78,7 +84,7 @@ func NewEvent(facts Facts) (Event, bool) {
 		attribute.String("os", listed(facts.OS, []string{"darwin", "linux", "windows"})),
 		attribute.String("arch", listed(facts.Arch, []string{"amd64", "arm64"})),
 		attribute.String("interface", listed(facts.Interface, []string{
-			InterfaceCLI, "tui", "vscode", "mcp", "desktop", "web",
+			InterfaceCLI, InterfaceTUI, "vscode", InterfaceMCP, "desktop", InterfaceWeb,
 		})),
 		attribute.String("operation", listed(facts.Operation, facts.Operations)),
 		attribute.String(

@@ -1,6 +1,7 @@
 package telemetry
 
 import (
+	"cmp"
 	"context"
 	"runtime"
 	"slices"
@@ -26,7 +27,13 @@ type Run struct {
 // StartRun begins a run of root, which has not been executed yet.
 func (c *Client) StartRun(root *cobra.Command) *Run {
 	run := &Run{client: c, started: time.Now()}
-	root.SetContext(context.WithValue(context.Background(), runKey{}, run))
+
+	parent := root.Context()
+	if parent == nil {
+		parent = context.Background()
+	}
+
+	root.SetContext(context.WithValue(parent, runKey{}, run))
 
 	help := root.HelpFunc()
 	root.SetHelpFunc(func(cmd *cobra.Command, args []string) {
@@ -86,7 +93,7 @@ func (r *Run) event(executed *cobra.Command, err error) (Event, bool) {
 		Version:      r.client.Version,
 		OS:           runtime.GOOS,
 		Arch:         runtime.GOARCH,
-		Interface:    InterfaceCLI,
+		Interface:    cmp.Or(r.client.Getenv(startedByEnvVar), InterfaceCLI),
 		Operation:    operation,
 		Operations:   operations,
 		Experimental: isExperimental(executed),
