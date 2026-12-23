@@ -157,6 +157,16 @@ func TestBuildDeduplicatesOnlyIdenticalTextWithoutLosingPackageAssociations(t *t
 		"second/source.go",
 		"// Copyright 2025 Selected Authors\npackage second\n",
 	)
+	writeNoticeFixture(t, directory, "NOTICE", "Shared module terms.\n")
+	writeNoticeFixture(t, directory, "second/NOTICE", "Nested package terms.\n")
+
+	selected := &input.Packages[0].Module
+	selected.Directory = directory
+	selected.Replace = nil
+	checksum, err := dirhash.HashDir(directory, selected.Path+"@"+selected.Version, dirhash.Hash1)
+	require.NoError(t, err)
+
+	selected.Sum = checksum
 
 	second := input.Packages[0]
 	second.ImportPath += "/second"
@@ -172,6 +182,26 @@ func TestBuildDeduplicatesOnlyIdenticalTextWithoutLosingPackageAssociations(t *t
 	require.Contains(t, string(payload.Manifest), "example.com/component/second")
 	require.Contains(t, string(payload.Manifest), "second/source.go")
 	require.Contains(t, string(payload.Manifest), "source.go")
+
+	var receipt manifestOwnershipFixture
+
+	require.NoError(t, json.Unmarshal(payload.Manifest, &receipt))
+	require.Len(t, receipt.Packages, 2)
+
+	for _, pkg := range receipt.Packages {
+		paths := make([]string, 0, len(pkg.Materials))
+		for _, material := range pkg.Materials {
+			paths = append(paths, material.Path)
+		}
+
+		require.Contains(t, paths, "NOTICE")
+
+		if pkg.Name == second.ImportPath {
+			require.Contains(t, paths, "second/NOTICE")
+		} else {
+			require.NotContains(t, paths, "second/NOTICE")
+		}
+	}
 }
 
 func TestBuildRetainsNoticesAlongSelectedEmbeddedAssetPaths(t *testing.T) {
@@ -259,6 +289,8 @@ func TestCollectorKeepsEachTargetFileSetAndIsolatesCachedText(t *testing.T) {
 		unix.Text[index] = 'X'
 	}
 
+	writeNoticeFixture(t, directory, "NOTICE", "Notices in the next target's source.\n")
+
 	input.Target = "cli-windows-amd64"
 	input.Packages[0].GoFiles = []string{"windows.go"}
 	windows, err := collector.Build(input)
@@ -266,6 +298,7 @@ func TestCollectorKeepsEachTargetFileSetAndIsolatesCachedText(t *testing.T) {
 	require.Contains(t, string(windows.Text), "Copyright 2025 Windows Authors")
 	require.NotContains(t, string(windows.Text), "Copyright 2025 Unix Authors")
 	require.Contains(t, string(windows.Manifest), "windows.go")
+	require.Contains(t, string(windows.Text), "Notices in the next target's source.")
 
 	input.Target = "cli-linux-amd64"
 	input.Packages[0].GoFiles = []string{"source.go"}
