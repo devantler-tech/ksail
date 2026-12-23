@@ -821,7 +821,7 @@ runs:
             fi
           fi
 
-          # Direct-pull fallback for the self-heal / targeted-refresh path: when the
+          # Direct-pull fallback: when the
           # five mirror volumes are already cached the mirror registries were never
           # created this run, so neither the canonical tag nor the localhost mirror
           # ref exists locally. Pull the exact digest-pinned reference from upstream.
@@ -829,8 +829,8 @@ runs:
           # For a digest-pinned ref, base the presence check on whether a LOCAL image
           # actually carries the pinned digest — not merely whether the tag-only
           # $TAG_TARGET exists. A stale tag-only image could point at a different
-          # digest, and saving that would persist the wrong image under a cache key
-          # derived from the pinned digest. After pulling, (re)tag the exact digest
+          # digest, and saving that would publish the wrong image as the pinned
+          # one. After pulling, (re)tag the exact digest
           # ref to $TAG_TARGET: docker pull of a tag+digest ref fetches by digest
           # without creating the tag-only ref, and this also overwrites a stale tag.
           if [ -n "$PINNED_DIGEST" ]; then

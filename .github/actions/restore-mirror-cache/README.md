@@ -1,15 +1,15 @@
 # Mirror archives for system tests
 
-The Docker CI matrix consumes a validated mirror artifact from its warm job.
-Each artifact contains five registry-volume archives, their exact producer key,
-and a checksum manifest. Missing identity, incomplete archives, invalid tar data,
+The Docker CI matrix consumes validated mirror artifacts from its warm job.
+Four artifacts, which download at the same time, together contain five registry-volume
+archives, their exact producer key, and a checksum manifest. Missing identity, incomplete archives, invalid tar data,
 or changed checksums stop the restore before cluster creation.
 
-The producer publishes an artifact even when its shared cache already contains
+The producer publishes the artifacts even when its shared cache already contains
 valid archives. Artifacts have one-day retention and a unique name per producer
-attempt. Consumers receive the artifact ID through job outputs, so retrying only
-a consumer reuses its successful producer's artifact. Rerun the producer as well
-if the artifact has expired or was deleted.
+attempt. Consumers receive the artifact IDs through job outputs, so retrying only
+a consumer reuses its successful producer's artifacts. Rerun the producer as well
+if an artifact has expired or was deleted.
 
 The shared mirror cache remains a warm-up optimization. Only default-branch
 pushes or dispatches save the large mirror-volume cache; PRs and other refs
@@ -19,13 +19,15 @@ second multi-gigabyte copy in the repository cache budget. The warm job currentl
 runs for PRs and opt-in dispatches, so dispatching the full CI suite on the default
 branch also refreshes the reusable warming cache.
 
-Optional KWOK and distribution-node image caches are independent. The standalone k3k sentinel
-supplies no artifact ID and retains its cache restore and live-pull fallback.
+The node images travel as two more artifacts of the same run: one for KWOK and one for the other
+distributions. Each test host receives only the one it can use. When the producer could not prepare
+them, the tests pull their node images from the registries. The standalone k3k sentinel supplies no
+artifact IDs: it restores the shared mirror cache and pulls its node image from the registry.
 
 For a Docker Hub credential retirement trial, dispatch CI with `dockerhub_anonymous` and
 `run_system_tests` enabled. The mirror producer pulls without a Docker Hub login, skips shared
-image caches and fails when it cannot prepare a node image. The Docker matrix imports that run's verified mirror artifact, skips reusable node
-image caches, and gives nested clusters empty Docker Hub credentials. The aggregate check requires
+image caches and fails when it cannot prepare a node image. The Docker matrix imports that run's verified mirror artifacts, does not load the
+prepared node images, and gives nested clusters empty Docker Hub credentials. The aggregate check requires
 the producer and full matrix to succeed.
 
 The standalone k3k sentinel accepts the same input and skips mirror-cache restore. A Hetzner dispatch

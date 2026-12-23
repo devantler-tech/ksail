@@ -2206,8 +2206,7 @@ jobs:
   system-test-docker:
     name: 🧪 System Test (Docker) (${{ matrix.distribution }}, ${{ matrix.provider }}, ${{ matrix.init }}, ${{ matrix.effective-args || matrix.args }})
     runs-on: ubuntu-26.04
-    # The Talos host + full nested Kubernetes-provider coverage (Vanilla,K3s,VCluster,Talos)
-    # has a ~77-min worst case. 120 gives comfortable headroom to absorb runtime variance
+    # The longest scenarios take about 15 minutes. 120 leaves room for slow runners and registries
     # without trimming test coverage.
     timeout-minutes: 120
     needs:
@@ -2241,8 +2240,9 @@ jobs:
       # them start together: no max-parallel.
       fail-fast: false
       matrix:
-        # The first axis is outermost: when runners are scarce, create every default/nested host
-        # and full-stack case early, with the measured long Talos upgrade first.
+        # The first axis is outermost: when runners are scarce, create every default host and
+        # full-stack case early, with the measured long Talos upgrade first. The nested Talos host has
+        # arguments of its own, so it is created after them.
         args:
           - ""
           - "--name system-test-cluster --cni Cilium --csi Enabled --load-balancer Enabled --metrics-server Enabled --policy-engine Kyverno --cert-manager Enabled --gitops-engine Flux"
