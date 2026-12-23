@@ -3,7 +3,6 @@ package clusterprovisioner
 import (
 	"fmt"
 	"log/slog"
-	"os"
 
 	"github.com/devantler-tech/ksail/v7/pkg/apis/cluster/v1alpha1"
 	"github.com/devantler-tech/ksail/v7/pkg/fsutil"
@@ -14,12 +13,23 @@ import (
 	"k8s.io/client-go/rest"
 )
 
+// HostOptions returns how the Kubernetes provider options choose the host cluster.
+func HostOptions(opts v1alpha1.OptionsKubernetes) k8s.HostOptions {
+	return k8s.HostOptions{
+		Kubeconfig:       opts.Kubeconfig,
+		KubeconfigEnvVar: opts.KubeconfigEnvVar,
+		Context:          opts.Context,
+		ContextEnvVar:    opts.ContextEnvVar,
+	}
+}
+
 // buildHostClusterClients builds Kubernetes clients for the host cluster
 // from the Kubernetes provider options.
 func buildHostClusterClients(
 	opts v1alpha1.OptionsKubernetes,
 ) (kubernetes.Interface, *rest.Config, dynamic.Interface, error) {
-	kubeconfig := resolveKubernetesOption(opts.Kubeconfig, opts.KubeconfigEnvVar)
+	host := HostOptions(opts)
+	kubeconfig := host.ConfiguredKubeconfig()
 
 	// When no kubeconfig is configured, prefer the in-cluster service account if we are
 	// running inside a pod (e.g. the KSail operator). rest.InClusterConfig returns an error
@@ -44,9 +54,7 @@ func buildHostClusterClients(
 		return nil, nil, nil, fmt.Errorf("canonicalize kubeconfig path: %w", err)
 	}
 
-	context := resolveKubernetesOption(opts.Context, opts.ContextEnvVar)
-
-	restConfig, err := k8s.BuildRESTConfig(kubeconfig, context)
+	restConfig, err := k8s.BuildRESTConfig(kubeconfig, host.ConfiguredContext())
 	if err != nil {
 		return nil, nil, nil, fmt.Errorf("build host REST config: %w", err)
 	}
@@ -89,18 +97,6 @@ func clientsFromRESTConfig(
 	}
 
 	return clientset, restConfig, dynClient, nil
-}
-
-// resolveKubernetesOption returns the value from the environment variable
-// if set, otherwise returns the direct value.
-func resolveKubernetesOption(directValue, envVar string) string {
-	if envVar != "" {
-		if envValue := os.Getenv(envVar); envValue != "" {
-			return envValue
-		}
-	}
-
-	return directValue
 }
 
 // buildKubernetesInfra creates the host-cluster clients and Kubernetes provider in one call.
