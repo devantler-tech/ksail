@@ -105,7 +105,7 @@ on:
         options: [Default, cx23, cx33, cpx22]
         default: Default
       floating_ip_toggle:
-        description: "Talos only: enable the floating IP via cluster update, then disable it and assert the address is released."
+        description: "Talos only: enable the floating IP via cluster update, check that an update replaces a stale VIP token, then disable it and assert the address is released."
         required: false
         type: boolean
         default: false

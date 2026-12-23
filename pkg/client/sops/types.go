@@ -125,9 +125,12 @@ var (
 	ErrNoEditorAvailable        = errors.New("no editor available")
 	ErrStoreNoExampleGeneration = errors.New("store does not support example file generation")
 	ErrCouldNotGenerateDataKey  = errors.New("could not generate data key")
-	ErrUnsupportedFileFormat    = errors.New("unsupported file format")
-	ErrInvalidAgeKey            = errors.New("invalid age key format")
-	ErrFailedToCreateDir        = errors.New("failed to create directory")
-	ErrFailedToWriteKey         = errors.New("failed to write key")
-	ErrFailedToDetermineAge     = errors.New("failed to determine age key path")
+	ErrNoEncryptionRecipients   = errors.New(
+		"each SOPS creation rule key group must contain a recipient",
+	)
+	ErrUnsupportedFileFormat = errors.New("unsupported file format")
+	ErrInvalidAgeKey         = errors.New("invalid age key format")
+	ErrFailedToCreateDir     = errors.New("failed to create directory")
+	ErrFailedToWriteKey      = errors.New("failed to write key")
+	ErrFailedToDetermineAge  = errors.New("failed to determine age key path")
 )

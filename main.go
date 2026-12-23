@@ -12,7 +12,10 @@ import (
 	"github.com/devantler-tech/ksail/v7/pkg/addressmask"
 	"github.com/devantler-tech/ksail/v7/pkg/cli/cmd"
 	"github.com/devantler-tech/ksail/v7/pkg/client/klogutil"
+	"github.com/devantler-tech/ksail/v7/pkg/client/kubectl"
 	"github.com/devantler-tech/ksail/v7/pkg/notify"
+	"github.com/devantler-tech/ksail/v7/pkg/telemetry"
+	"github.com/spf13/cobra"
 )
 
 func main() {
@@ -72,7 +75,24 @@ func runWithArgs(args []string) int {
 	rootCmd := cmd.NewRootCmd(buildmeta.Version, buildmeta.Commit, buildmeta.Date)
 	rootCmd.SetArgs(args)
 
-	err := cmd.Execute(rootCmd)
+	run := telemetry.NewClient(buildmeta.Version, buildmeta.TelemetryEndpoint).StartRun(rootCmd)
+
+	kubectl.BeforeExit(func(err error) {
+		executed, _, _ := rootCmd.Find(args)
+		run.Finish(executed, err)
+	})
+
+	executed, err := cmd.ExecuteC(rootCmd)
+	exitCode := report(rootCmd, err)
+
+	// Everything the user waits for is done by now.
+	run.Finish(executed, err)
+
+	return exitCode
+}
+
+// report prints a failed command's error and returns the exit code.
+func report(rootCmd *cobra.Command, err error) int {
 	if err != nil {
 		// Check if this is an error with a custom exit code (e.g., DriftExitError).
 		// This allows commands to return non-standard exit codes without coupling the

@@ -63,7 +63,8 @@ jobs:
   goreleaser:
     name: 🧩 Release CLI
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    # Building five targets takes 40 to 57 minutes. Being stopped halfway breaks the release.
+    timeout-minutes: 120
     needs: [validate-release-ref]
     permissions:
       contents: write
@@ -174,13 +175,6 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: 🔐 Login to Docker Hub
-        if: (vars.DOCKERHUB_USERNAME != '') && needs.validate-release-ref.outputs.release-mode == 'build'
-        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
-        with:
-          username: ${{ vars.DOCKERHUB_USERNAME }}
-          password: ${{ secrets.DOCKERHUB_TOKEN }}
 
       - name: 🔏 Install Cosign
         if: needs.validate-release-ref.outputs.release-mode == 'build'
@@ -502,7 +496,7 @@ jobs:
 
       - name: 🛠️ Setup desktop build (Go, Node.js, webview deps, staged web UI)
         if: needs.validate-release-ref.outputs.release-mode == 'build'
-        uses: devantler-tech/ksail/.github/actions/setup-desktop-build@1d1f622cf70dd08017bb488fc2fa81bc905f2da7
+        uses: devantler-tech/ksail/.github/actions/setup-desktop-build@749ce4fa7764aacd57cdce300b1785a1b4743657
 
       - name: 🏷️ Extract version from tag
         if: needs.validate-release-ref.outputs.release-mode == 'build'

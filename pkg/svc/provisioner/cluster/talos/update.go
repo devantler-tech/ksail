@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -200,9 +201,9 @@ func appendServerTypeChange(
 		return
 	}
 
-	field := "provider.hetzner.workerServerType"
+	field := workerServerTypeField
 	if role == RoleControlPlane {
-		field = "provider.hetzner.controlPlaneServerType"
+		field = controlPlaneServerTypeField
 	}
 
 	change := clusterupdate.Change{
@@ -230,7 +231,8 @@ const floatingIPEnabledField = "provider.hetzner.floatingIPEnabled"
 
 // mergeFloatingIPChanges detects a `floatingIPEnabled: true` configuration
 // whose ksail-owned floating IP is absent or whose stored control-plane config
-// lacks the matching endpoint/VIP block. Both states merge an idempotent
+// lacks the matching endpoint/VIP block or carries a VIP API token other than
+// the current one (ksail#8885). These states merge an idempotent
 // in-place reconcile change, so a retry can recover when a prior update created
 // the address but failed before pushing Talos config (#5947). Cloud state is
 // read live because introspection echoes the desired flag and cannot reveal
@@ -483,7 +485,8 @@ func (p *Provisioner) detectHetznerFloatingIPConfig(
 // already exists.
 func floatingIPReconcileReason(exists bool) string {
 	if exists {
-		return "the existing floating IP endpoint and missing VIP config are " +
+		return "the existing floating IP endpoint and missing or outdated VIP config " +
+			"(including a rotated Hetzner API token) are " +
 			"regenerated and pushed to control planes without reboot"
 	}
 
@@ -525,6 +528,11 @@ func (p *Provisioner) detectRunningHetznerFloatingIPConfig(
 	}
 
 	configured := allControlPlanesHaveHetznerFloatingIPConfig(controlPlaneConfigs, expectedIP) &&
+		allControlPlanesHaveHetznerVIPToken(
+			controlPlaneConfigs,
+			expectedIP,
+			p.currentHetznerVIPToken(),
+		) &&
 		allWorkersHaveHetznerFloatingIPEndpoint(workerConfigs, expectedIP)
 
 	return configured, true, nil
@@ -615,6 +623,136 @@ func allControlPlanesHaveHetznerFloatingIPConfig(
 	return true
 }
 
+// floatingIPSettledWithoutEndpointCertSANs reports whether the floating-IP
+// config on the running nodes is complete, the Hetzner API token aside, and the
+// control planes run the certificate SANs an ordinary update pushes. The only
+// thing left to reconcile is then the token, or nothing when another update got
+// there first, and writing the endpoint SANs would change the API server's
+// configuration for it. Anything it cannot establish reads as false, which
+// keeps the full reconcile.
+func (p *Provisioner) floatingIPSettledWithoutEndpointCertSANs(
+	ctx context.Context,
+	hzProvider *hetzner.Provider,
+	clusterName string,
+) bool {
+	floatingIP, err := hzProvider.GetOwnedFloatingIP(ctx, clusterName)
+	if err != nil || floatingIP == nil {
+		return false
+	}
+
+	nodes, err := p.getNodesByRole(ctx, clusterName)
+	if err != nil {
+		return false
+	}
+
+	controlPlaneConfigs, workerConfigs, fetchedAll, err := p.fetchFloatingIPConfigsByRole(
+		ctx,
+		nodes,
+	)
+	if err != nil || !fetchedAll || len(controlPlaneConfigs) == 0 {
+		return false
+	}
+
+	expectedIP := floatingIP.IP.String()
+
+	return allControlPlanesHaveHetznerFloatingIPConfig(controlPlaneConfigs, expectedIP) &&
+		allWorkersHaveHetznerFloatingIPEndpoint(workerConfigs, expectedIP) &&
+		p.runsBundleCertSANs(controlPlaneConfigs)
+}
+
+// runsBundleCertSANs reports whether every supplied control plane runs exactly
+// the API server certificate SANs of the loaded bundle, the list an ordinary
+// update pushes. Anything else, a list with the endpoint SANs included, reads
+// as false.
+func (p *Provisioner) runsBundleCertSANs(controlPlaneConfigs []talosconfig.Provider) bool {
+	if p.talosConfigs == nil || p.talosConfigs.ControlPlane() == nil ||
+		p.talosConfigs.ControlPlane().K8sAPIServerConfig() == nil {
+		return false
+	}
+
+	bundle := p.talosConfigs.ControlPlane().K8sAPIServerConfig().CertSANs()
+
+	for _, config := range controlPlaneConfigs {
+		if config == nil || config.K8sAPIServerConfig() == nil ||
+			!slices.Equal(bundle, config.K8sAPIServerConfig().CertSANs()) {
+			return false
+		}
+	}
+
+	return true
+}
+
+// currentHetznerVIPToken returns the Hetzner API token this run would render into
+// the control-plane VIP block, or "" when it cannot be read. An unreadable token
+// leaves the comparison out instead of failing detection: the reconcile it would
+// request needs the same token and reports the missing variable itself.
+func (p *Provisioner) currentHetznerVIPToken() string {
+	token, err := p.hetznerAPIToken()
+	if err != nil {
+		return ""
+	}
+
+	return token
+}
+
+// allControlPlanesHaveHetznerVIPToken reports whether every supplied running
+// control-plane config carries expectedToken in its HCloud VIP block. An empty
+// expectedToken matches everything.
+//
+// Presence of the VIP block is not enough. Talos claims the floating IP with the
+// token stored in the machine config, and the in-place push grafts a running VIP
+// block back onto the desired config, so a rotated token never reached the control
+// planes: they kept the revoked one, and the API endpoint went dark at the next VIP
+// election (ksail#8885). Treating a different token as drift routes the rotation
+// through the same no-reboot reconcile that installs the block.
+func allControlPlanesHaveHetznerVIPToken(
+	configs []talosconfig.Provider,
+	expectedIP, expectedToken string,
+) bool {
+	if expectedToken == "" {
+		return true
+	}
+
+	for _, config := range configs {
+		if !hasHetznerVIPToken(config, expectedIP, expectedToken) {
+			return false
+		}
+	}
+
+	return true
+}
+
+// hasHetznerVIPToken reports whether config carries expectedToken on the HCloud
+// VIP for expectedIP.
+func hasHetznerVIPToken(config talosconfig.Provider, expectedIP, expectedToken string) bool {
+	token, found := hetznerPublicNICVIPToken(config, expectedIP)
+
+	return found && token == expectedToken
+}
+
+// hetznerPublicNICVIPToken returns the Hetzner API token of the HCloud VIP for
+// expectedIP on the public NIC, the one declaration KSail's patch renders. found
+// is false when config carries no such declaration.
+func hetznerPublicNICVIPToken(config talosconfig.Provider, expectedIP string) (string, bool) {
+	if config == nil || config.Machine() == nil || config.Machine().Network() == nil {
+		return "", false
+	}
+
+	for _, device := range config.Machine().Network().Devices() {
+		vip := device.VIPConfig()
+		if vip == nil || vip.HCloud() == nil || vip.IP() != expectedIP {
+			continue
+		}
+
+		selector := device.Selector()
+		if selector != nil && selector.Bus() == talosconfigmanager.HetznerPublicNICBusPath {
+			return vip.HCloud().APIToken(), true
+		}
+	}
+
+	return "", false
+}
+
 // allWorkersHaveHetznerFloatingIPEndpoint reports whether every supplied worker
 // uses the stable floating-IP cluster endpoint. Workers do not carry the HCloud
 // VIP block, so endpoint equality is the complete invariant for that role.
@@ -658,19 +796,9 @@ func hasHetznerFloatingIPConfig(config talosconfig.Provider, expectedIP string) 
 		return false
 	}
 
-	for _, device := range config.Machine().Network().Devices() {
-		vip := device.VIPConfig()
-		if vip == nil || vip.HCloud() == nil || vip.IP() != expectedIP {
-			continue
-		}
+	_, found := hetznerPublicNICVIPToken(config, expectedIP)
 
-		selector := device.Selector()
-		if selector != nil && selector.Bus() == talosconfigmanager.HetznerPublicNICBusPath {
-			return true
-		}
-	}
-
-	return false
+	return found
 }
 
 // detectOwnedFloatingIP reads the cluster's ksail-owned floating IP, returning

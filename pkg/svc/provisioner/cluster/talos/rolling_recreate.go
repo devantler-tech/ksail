@@ -88,15 +88,21 @@ func (p *Provisioner) rollRolesWorkerFirst(
 	return nil
 }
 
+// Diff fields of the Hetzner server-type changes, the rolling-recreate changes.
+const (
+	controlPlaneServerTypeField = "provider.hetzner.controlPlaneServerType"
+	workerServerTypeField       = "provider.hetzner.workerServerType"
+)
+
 // rolesFromRollingChanges reports which roles have a rolling server-type change.
 func rolesFromRollingChanges(changes []clusterupdate.Change) (bool, bool) {
 	var controlPlane, worker bool
 
 	for _, change := range changes {
 		switch change.Field {
-		case "provider.hetzner.controlPlaneServerType":
+		case controlPlaneServerTypeField:
 			controlPlane = true
-		case "provider.hetzner.workerServerType":
+		case workerServerTypeField:
 			worker = true
 		}
 	}

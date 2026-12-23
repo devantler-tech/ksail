@@ -1,5 +1,11 @@
 package v1alpha1
 
+// AutoscaledNodeLabel marks nodes provisioned by KSail's Hetzner autoscaler.
+const AutoscaledNodeLabel = "ksail.io/autoscaled"
+
+// LonghornDefaultDiskLabel selects nodes where Longhorn may create a default disk.
+const LonghornDefaultDiskLabel = "node.longhorn.io/create-default-disk"
+
 // ManagedNamespaceLabel marks a Namespace that the KSail operator created on demand to hold a
 // Cluster resource. The operator only ever deletes namespaces carrying this label, so namespaces
 // that already existed (e.g. "default" or user-managed namespaces) are never removed.
