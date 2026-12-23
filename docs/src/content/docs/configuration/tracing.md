@@ -18,7 +18,7 @@ ksail workload get pods
 
 Each command becomes one trace, named after the command. Every HTTP and gRPC call that it makes is recorded under it.
 
-KSail uses OTLP over HTTP. For gRPC, also set `OTEL_EXPORTER_OTLP_PROTOCOL=grpc`. If your server needs a key, set `OTEL_EXPORTER_OTLP_HEADERS`. Use the server's final address, because KSail does not follow redirects over HTTP/1.1.
+KSail uses OTLP over HTTP. For gRPC, also set `OTEL_EXPORTER_OTLP_PROTOCOL=grpc` and use the server's gRPC port, usually 4317. If your server needs a key, set `OTEL_EXPORTER_OTLP_HEADERS`. Use the server's final address, because KSail does not follow redirects over HTTP/1.1.
 
 An AI assistant starts KSail itself, and some assistants pass on only a few variables. If its commands give no traces, set the `OTEL_*` variables in the assistant's settings for the KSail MCP server.
 
