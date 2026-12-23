@@ -32,7 +32,7 @@ func TestAnnounceHostClusterNamesTheContext(t *testing.T) {
 	assert.Contains(
 		t,
 		announce(v1alpha1.ProviderKubernetes),
-		"using host cluster context 'kind-host'",
+		"host cluster: context 'kind-host'",
 	)
 	assert.Empty(t, announce(v1alpha1.ProviderDocker))
 }

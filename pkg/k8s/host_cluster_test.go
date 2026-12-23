@@ -8,6 +8,7 @@ import (
 	"github.com/devantler-tech/ksail/v7/pkg/k8s"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"k8s.io/client-go/rest"
 )
 
 func TestHostOptionsConfiguredValues(t *testing.T) {
@@ -81,19 +82,25 @@ func TestHostOptionsNothingChosen(t *testing.T) {
 	assert.Empty(t, k8s.HostOptions{}.ConfiguredContext())
 }
 
-func TestHostOptionsEffectiveContext(t *testing.T) {
+func TestHostOptionsDescribe(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config")
 	require.NoError(t, os.WriteFile(path, []byte("current-context: from-file\n"), 0o600))
-	t.Setenv(k8s.HostKubeconfigEnvVar, path)
+	t.Setenv(k8s.HostKubeconfigEnvVar, "")
 	t.Setenv(k8s.HostContextEnvVar, "")
 
-	current, err := k8s.HostOptions{}.EffectiveContext()
-	require.NoError(t, err)
-	assert.Equal(t, "from-file", current)
+	inPod := func() (*rest.Config, error) { return &rest.Config{}, nil }
+	outsidePod := func() (*rest.Config, error) { return nil, rest.ErrNotInCluster }
+	fromFile := k8s.HostOptions{Kubeconfig: path}
+	contextOnly := k8s.HostOptions{Context: "chosen"}
 
-	t.Setenv(k8s.HostContextEnvVar, "chosen")
+	assert.Equal(t, "context 'from-file'", k8s.DescribeHostForTest(fromFile, outsidePod))
+	assert.Equal(t, "context 'chosen'", k8s.DescribeHostForTest(contextOnly, outsidePod))
+	assert.Equal(t, "context 'from-file'", k8s.DescribeHostForTest(fromFile, inPod),
+		"a chosen kubeconfig wins over the pod's login")
+	assert.Equal(t, "the cluster this pod runs in", k8s.DescribeHostForTest(contextOnly, inPod),
+		"without a kubeconfig the pod's login is used, whatever the context says")
 
-	chosen, err := k8s.HostOptions{}.EffectiveContext()
-	require.NoError(t, err)
-	assert.Equal(t, "chosen", chosen)
+	missing := filepath.Join(t.TempDir(), "missing", "config")
+	assert.Empty(t, k8s.DescribeHostForTest(k8s.HostOptions{Kubeconfig: missing}, outsidePod))
+	assert.NoDirExists(t, filepath.Dir(missing), "describing the host must not create folders")
 }

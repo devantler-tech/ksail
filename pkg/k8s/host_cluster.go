@@ -5,6 +5,8 @@ import (
 	"os"
 
 	"github.com/devantler-tech/ksail/v7/pkg/fsutil"
+	"k8s.io/client-go/rest"
+	"k8s.io/client-go/tools/clientcmd"
 )
 
 const (
@@ -53,19 +55,53 @@ func (o HostOptions) KubeconfigPath() (string, error) {
 	return expanded, nil
 }
 
-// EffectiveContext returns the kubeconfig context KSail uses for the host cluster, reading the
-// kubeconfig's current context when nothing chooses one.
-func (o HostOptions) EffectiveContext() (string, error) {
-	if context := o.ConfiguredContext(); context != "" {
-		return context, nil
+// InClusterConfig returns the login of the pod KSail runs in, when nothing chooses a kubeconfig.
+// It returns nil when a kubeconfig is chosen or KSail does not run in a pod.
+func (o HostOptions) InClusterConfig() *rest.Config {
+	return o.inClusterConfig(rest.InClusterConfig)
+}
+
+
+// Describe names the host cluster new nested clusters are created on, or returns an empty string
+// when it is not known. It only reads.
+func (o HostOptions) Describe() string {
+	return o.describe(rest.InClusterConfig)
+}
+
+func (o HostOptions) inClusterConfig(podLogin func() (*rest.Config, error)) *rest.Config {
+	if o.ConfiguredKubeconfig() != "" {
+		return nil
 	}
 
-	path, err := o.KubeconfigPath()
+	config, err := podLogin()
 	if err != nil {
-		return "", err
+		return nil
 	}
 
-	return GetKubeconfigCurrentContext(path)
+	return config
+}
+
+func (o HostOptions) describe(podLogin func() (*rest.Config, error)) string {
+	if o.inClusterConfig(podLogin) != nil {
+		return "the cluster this pod runs in"
+	}
+
+	context := o.ConfiguredContext()
+	if context == "" {
+		path, err := o.KubeconfigPath()
+		if err != nil {
+			return ""
+		}
+
+		config, err := clientcmd.LoadFromFile(path)
+		if err != nil || config.CurrentContext == "" {
+			return ""
+		}
+
+		context = config.CurrentContext
+	}
+
+	return fmt.Sprintf("context '%s'", context)
 }
 
 // hostOption reads the environment variable the configuration names, else the configured value.

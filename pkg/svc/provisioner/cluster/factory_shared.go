@@ -29,24 +29,16 @@ func buildHostClusterClients(
 	opts v1alpha1.OptionsKubernetes,
 ) (kubernetes.Interface, *rest.Config, dynamic.Interface, error) {
 	host := HostOptions(opts)
-	kubeconfig := host.ConfiguredKubeconfig()
 
 	// When no kubeconfig is configured, prefer the in-cluster service account if we are
-	// running inside a pod (e.g. the KSail operator). rest.InClusterConfig returns an error
-	// when not in a pod, so CLI behavior outside a cluster is unchanged.
-	if kubeconfig == "" {
-		inClusterConfig, inClusterErr := rest.InClusterConfig()
-		if inClusterErr == nil {
-			return clientsFromRESTConfig(inClusterConfig)
-		}
-
-		kubeconfig = k8s.DefaultKubeconfigPath()
+	// running inside a pod (e.g. the KSail operator).
+	if inClusterConfig := host.InClusterConfig(); inClusterConfig != nil {
+		return clientsFromRESTConfig(inClusterConfig)
 	}
 
-	// Canonicalize the path (expand ~, resolve symlinks)
-	kubeconfig, err := fsutil.ExpandHomePath(kubeconfig)
+	kubeconfig, err := host.KubeconfigPath()
 	if err != nil {
-		return nil, nil, nil, fmt.Errorf("expand kubeconfig path: %w", err)
+		return nil, nil, nil, fmt.Errorf("resolve host kubeconfig: %w", err)
 	}
 
 	kubeconfig, err = fsutil.EvalCanonicalPath(kubeconfig)
