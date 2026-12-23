@@ -24,6 +24,7 @@ const (
 	contextOnlyFile  = namelessFile + "    connection:\n      context: admin@local\n"
 	customContext    = localTalosFile + "    connection:\n      context: my-lab\n"
 	namelessCustom   = namelessFile + "    connection:\n      context: my-lab\n"
+	oldContext       = localTalosFile + "    connection:\n      context: admin@old\n"
 	eksFile          = configHead + "metadata:\n  name: my-project\nspec:\n  cluster:\n    distribution: EKS\n"
 )
 
@@ -43,6 +44,7 @@ func quietCommand(t *testing.T) (*cobra.Command, *bytes.Buffer) {
 //nolint:paralleltest // overrides the process-global TTY checker.
 func TestUpdateOfAnotherClusterNeedsConsent(t *testing.T) {
 	t.Cleanup(confirm.SetTTYCheckerForTests(func() bool { return false }))
+	clearTargetSettings(t)
 
 	for name, test := range map[string]struct{ file, args, refusal string }{
 		"no options":                    {localTalosFile, "", ""},
@@ -61,7 +63,8 @@ func TestUpdateOfAnotherClusterNeedsConsent(t *testing.T) {
 		"another context than a custom": {customContext, "--context admin@local", "context is admin@local, not my-lab"},
 		"another name than the context": {contextOnlyFile, "--name prod", "context is admin@prod, not admin@local"},
 		"another name, custom context":  {namelessCustom, "--name prod", "context is admin@prod, not my-lab"},
-		"the same name, custom context": {customContext, "--name local", ""},
+		"the same name, custom context": {customContext, "--name local", "context is admin@local, not my-lab"},
+		"the same name, old context":    {oldContext, "--name local", ""},
 		"another case in the context":   {customContext, "--context My-Lab", "context is My-Lab, not my-lab"},
 		"another case in the name":      {localTalosFile, "--name Local", "name is Local, not local"},
 		"a cleared custom context":      {customContext, "--context=", "context is admin@local, not my-lab"},
@@ -99,6 +102,7 @@ func TestABlankContextSetsTheContextOfTheFileAside(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "ksail.yaml")
 	require.NoError(t, os.WriteFile(path, []byte(customContext), 0o600))
 	t.Cleanup(confirm.SetTTYCheckerForTests(func() bool { return false }))
+	clearTargetSettings(t)
 
 	cmd := cluster.NewUpdateCmd()
 	require.NoError(t, cmd.ParseFlags([]string{"--context", " "}))
@@ -110,6 +114,7 @@ func TestABlankContextSetsTheContextOfTheFileAside(t *testing.T) {
 //nolint:paralleltest // overrides the process-global TTY checker.
 func TestUpdateWithoutAConfigFileNeedsConsentForANamedCluster(t *testing.T) {
 	t.Cleanup(confirm.SetTTYCheckerForTests(func() bool { return false }))
+	clearTargetSettings(t)
 
 	for args, refused := range map[string]bool{
 		"": false, "--workers 3": false, "--name prod": true, "--name prod --provider Hetzner": true,

@@ -107,22 +107,28 @@ func (d describedCluster) context() string {
 }
 
 // nameOrContext returns what to compare for --name: the field, its value in the file, and the value
-// that the option stands for. A file without a name can still tell the cluster by its context.
+// that the option stands for. An update with --name connects through the context derived from the name,
+// so it can leave the cluster of a custom context even when the name is the same.
 func (d describedCluster) nameOrContext(name string) (string, string, string) {
-	inFile := d.Spec.Cluster
+	inFile := v1alpha1.ClusterSpec{
+		Distribution: d.Spec.Cluster.Distribution,
+		Provider:     d.Spec.Cluster.Provider,
+	}
+	inFileContext := d.Spec.Cluster.Connection.Context
 
 	switch {
 	case name == "" || isCloudDistribution(inFile.Distribution):
 		// The name of a cloud cluster comes from its own config, and KSail already refuses another
 		// one for EKS.
 		return "", "", ""
-	case d.Metadata.Name != "":
+	case d.Metadata.Name != "" && d.Metadata.Name != name:
 		return "name", d.Metadata.Name, name
-	case inFile.Connection.Context != "":
-		return "context", inFile.Connection.Context,
-			resolveCreatedContextName(inFile.Distribution, inFile.Provider, name)
-	default:
+	case d.Metadata.Name != "" && followsContextConvention(inFile, inFileContext):
+		// KSail derives this context from the name with or without --name.
 		return "", "", ""
+	default:
+		return "context", inFileContext,
+			resolveCreatedContextName(inFile.Distribution, inFile.Provider, name)
 	}
 }
 

@@ -248,9 +248,9 @@ func resolveMutationNameOverride(
 }
 
 // applyResolvedNameOverride applies a resolved cluster name override to the distribution configs.
-// On create, and for a --name other than metadata.name, the context derived from the name replaces
-// spec.cluster.connection.context. Diff and update keep a custom context when the name is
-// metadata.name: the name identifies the cluster, and the context says how to reach it, so
+// On create, and for --name, the context derived from the name replaces
+// spec.cluster.connection.context. Diff and update keep a custom context when the name comes
+// from metadata.name: the name identifies the cluster, and the context says how to reach it, so
 // replacing it would inspect a context the user never selected. A blank context, and one that
 // follows the distribution's naming convention, is still derived from the name.
 func applyResolvedNameOverride(
@@ -304,7 +304,7 @@ func recreatedClusterContext(
 }
 
 // keepsConfiguredContext reports whether diff or update keeps the configured context for a cluster
-// name that is metadata.name. It holds only for a custom context: a blank one is derived from the
+// name from metadata.name. It holds only for a custom context: a blank one is derived from the
 // name, and one that follows the distribution's naming convention (kind-<name>, admin@<name>, …)
 // is a context KSail derives from a name, such as the one `project env add` writes, so it follows
 // a renamed metadata.name rather than pinning the old cluster. GKE and AKS read their cluster
@@ -315,9 +315,7 @@ func keepsConfiguredContext(
 	override clusterNameOverride,
 	target clusterConfigTarget,
 ) bool {
-	// A --name that repeats the configured name points at the same cluster, so it changes nothing.
-	anotherName := override.fromFlag && override.name != ctx.ClusterCfg.Name
-	if anotherName || target != existingClusterTarget {
+	if override.fromFlag || target != existingClusterTarget {
 		return false
 	}
 
