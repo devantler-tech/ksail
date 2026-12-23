@@ -241,7 +241,7 @@ func (e *Exporter) refreshSingleImageContent(
 		_, err := e.executor.ExecInContainer(
 			ctx,
 			nodeName,
-			buildCtrPullCommand(platform, candidate),
+			buildCtrPullCommand(e.hostsDir, platform, candidate),
 		)
 		if err != nil {
 			errs = append(errs, fmt.Errorf("%s: %w", candidate, err))
@@ -255,7 +255,7 @@ func (e *Exporter) refreshSingleImageContent(
 		_, _ = e.executor.ExecInContainer(
 			ctx,
 			nodeName,
-			buildCtrContentFetchCommand(platform, candidate),
+			buildCtrContentFetchCommand(e.hostsDir, platform, candidate),
 		)
 
 		if successfulRef == "" || preferBaseRef(successfulRef, candidate) {
@@ -280,24 +280,29 @@ func buildCtrImagesRmCommand(imageRef string) []string {
 	}
 }
 
-func buildCtrPullCommand(platform string, imageRef string) []string {
+func buildCtrPullCommand(hostsDir, platform, imageRef string) []string {
 	return []string{
 		ctrCommand,
 		ctrNamespaceArg,
 		ctrImages,
 		"pull",
+		// ctr ignores the mirrors of the node without this, and accepts a folder that does not exist.
+		"--hosts-dir",
+		hostsDir,
 		"--platform",
 		platform,
 		imageRef,
 	}
 }
 
-func buildCtrContentFetchCommand(platform string, imageRef string) []string {
+func buildCtrContentFetchCommand(hostsDir, platform, imageRef string) []string {
 	return []string{
 		ctrCommand,
 		ctrNamespaceArg,
 		"content",
 		"fetch",
+		"--hosts-dir",
+		hostsDir,
 		"--platform",
 		platform,
 		imageRef,

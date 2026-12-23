@@ -27,7 +27,7 @@ permissions:
 jobs:
   validate-release-ref:
     name: 🏷️ Validate release ref
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04-arm
     # The checks themselves take seconds. The rest is room to wait out an exhausted request budget;
     # GitHub's window is one hour.
     timeout-minutes: 70
@@ -63,7 +63,8 @@ jobs:
   goreleaser:
     name: 🧩 Release CLI
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    # Building five targets takes 40 to 57 minutes. Being stopped halfway breaks the release.
+    timeout-minutes: 120
     needs: [validate-release-ref]
     permissions:
       contents: write
@@ -495,7 +496,7 @@ jobs:
 
       - name: 🛠️ Setup desktop build (Go, Node.js, webview deps, staged web UI)
         if: needs.validate-release-ref.outputs.release-mode == 'build'
-        uses: devantler-tech/ksail/.github/actions/setup-desktop-build@c9ef698b7ea94be42a6196adc7074c0a766a30f4
+        uses: devantler-tech/ksail/.github/actions/setup-desktop-build@749ce4fa7764aacd57cdce300b1785a1b4743657
 
       - name: 🏷️ Extract version from tag
         if: needs.validate-release-ref.outputs.release-mode == 'build'
@@ -765,7 +766,7 @@ jobs:
 
   publish-release:
     name: 📢 Publish Release
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04-arm
     # Room for the asset upload's full retry backoff on top of the rest of the job
     # (upload-release-assets.test.sh keeps the two in step).
     timeout-minutes: 10

@@ -109,7 +109,12 @@ func (o *updateOrchestrator) run(outputTimer timer.Timer) error {
 // declined update changes nothing, so it writes nothing either.
 func (o *updateOrchestrator) runAndRecordIdentity(outputTimer timer.Timer) error {
 	return recordIdentityAfterUpdate(o.cmd, o.clusterName, o.ctx.ClusterCfg, func() (bool, error) {
-		err := o.run(outputTimer)
+		proceed, err := o.confirmTarget()
+		if err != nil || !proceed {
+			return false, err
+		}
+
+		err = o.run(outputTimer)
 
 		return !o.dryRun && !o.cancelled, err
 	})
@@ -1571,7 +1576,11 @@ func (o *updateOrchestrator) applyOrReportChanges(
 		return nil
 	}
 
-	allowRolling, proceed := confirmDisruptiveChanges(o.cmd, diff, o.consent)
+	allowRolling, proceed, err := o.confirmChanges(diff)
+	if err != nil {
+		return err
+	}
+
 	if !proceed {
 		o.cancelled = true
 

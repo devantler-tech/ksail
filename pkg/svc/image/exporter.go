@@ -89,6 +89,8 @@ type Exporter struct {
 	executor     *ContainerExecutor
 	localExport  bool
 	ociOnly      bool
+	// hostsDir is the folder on the node that holds its registry mirrors.
+	hostsDir string
 }
 
 // NewExporter creates a new image exporter.
@@ -181,8 +183,11 @@ func (e *Exporter) exportSource(
 		repairImages = mergeRepairImages(images, resolveImages)
 	}
 
+	exporter := *e
+	exporter.hostsDir = getHostsDir(distribution)
+
 	// Export images using ctr inside the node container
-	return e.exportImagesFromNode(
+	return exporter.exportImagesFromNode(
 		ctx,
 		source.node,
 		opts.OutputPath,

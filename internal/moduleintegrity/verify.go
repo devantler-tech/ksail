@@ -4,6 +4,7 @@ package moduleintegrity
 import (
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -24,23 +25,32 @@ var (
 func Verify(directory, prefix, checksum string) error {
 	directory = filepath.Clean(directory)
 
-	root, err := os.Lstat(directory)
-	if err != nil {
-		return fmt.Errorf("inspect module root: %w", err)
-	}
+	var names []string
 
-	if !root.IsDir() {
-		return fmt.Errorf("%w: %s", ErrInvalidTree, directory)
-	}
+	paths := map[string]string{}
 
-	err = filepath.WalkDir(directory, func(path string, entry fs.DirEntry, walkErr error) error {
+	err := filepath.WalkDir(directory, func(path string, entry fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return walkErr
 		}
 
-		if !entry.IsDir() && !entry.Type().IsRegular() {
+		if entry.IsDir() {
+			return nil
+		}
+
+		if path == directory || !entry.Type().IsRegular() {
 			return fmt.Errorf("%w: %s", ErrInvalidTree, path)
 		}
+
+		relative, err := filepath.Rel(directory, path)
+		if err != nil {
+			return fmt.Errorf("resolve source path: %w", err)
+		}
+
+		// Match dirhash.DirFiles while collecting only entries that passed the type check.
+		name := filepath.ToSlash(filepath.Join(prefix, relative))
+		names = append(names, name)
+		paths[name] = path
 
 		return nil
 	})
@@ -48,7 +58,9 @@ func Verify(directory, prefix, checksum string) error {
 		return fmt.Errorf("inspect module source: %w", err)
 	}
 
-	actual, err := dirhash.HashDir(directory, prefix, dirhash.Hash1)
+	actual, err := dirhash.Hash1(names, func(name string) (io.ReadCloser, error) {
+		return os.Open(paths[name])
+	})
 	if err != nil {
 		return fmt.Errorf("hash module source: %w", err)
 	}

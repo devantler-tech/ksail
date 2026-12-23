@@ -221,6 +221,34 @@ func TestObserveChildrenFollowsUIDsTransitivelyAcrossPages(t *testing.T) {
 	)
 }
 
+func TestObserveNamespacesReturnsTheirCurrentLabels(t *testing.T) {
+	t.Parallel()
+
+	server := httptest.NewServer(
+		http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+			assert.Equal(t, "/api/v1/namespaces", request.URL.Path)
+
+			namespace := ownedObject("Namespace", "apps", "", "apps-uid", nil)
+			namespace.SetLabels(map[string]string{"env": "prod"})
+			writer.Header().Set("Content-Type", "application/json")
+			assert.NoError(t, json.NewEncoder(writer).Encode(&unstructured.UnstructuredList{
+				Object: map[string]any{"apiVersion": "v1", "kind": "NamespaceList"},
+				Items:  []unstructured.Unstructured{*namespace},
+			}))
+		}),
+	)
+	defer server.Close()
+
+	client, err := ephemeral.NewApplier(kubeconfigFor(t, server.URL), "isolated")
+	require.NoError(t, err)
+
+	namespaces, err := client.ObserveNamespaces(t.Context())
+	require.NoError(t, err)
+	require.Len(t, namespaces, 1)
+	assert.Equal(t, "apps", namespaces[0].GetName())
+	assert.Equal(t, map[string]string{"env": "prod"}, namespaces[0].GetLabels())
+}
+
 func TestObserveChildrenFindsKindsServedOnlyAtANonPreferredVersion(t *testing.T) {
 	t.Parallel()
 

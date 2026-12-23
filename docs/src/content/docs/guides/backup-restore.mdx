@@ -8,8 +8,8 @@ import { Steps } from "@astrojs/starlight/components";
 Export cluster resources to a compressed archive and restore them to any cluster — even one running a different distribution. Because backups capture portable YAML rather than disk images, they double as a migration path between Vanilla, K3s, Talos, and VCluster clusters.
 
 ```bash
-ksail cluster backup --output ./backup.tar.gz
-ksail cluster restore --input ./backup.tar.gz
+ksail cluster backup ./backup.tar.gz
+ksail cluster restore ./backup.tar.gz
 ```
 
 > [!NOTE]
@@ -25,13 +25,13 @@ By default everything is captured (minus `events`). Narrow the scope when you ne
 
 ```bash
 # Only specific namespaces
-ksail cluster backup -o ./backup.tar.gz --namespaces default,kube-system
+ksail cluster backup ./backup.tar.gz --namespaces default,kube-system
 
 # Skip noisy or ephemeral resource types
-ksail cluster backup -o ./backup.tar.gz --exclude-types events,pods
+ksail cluster backup ./backup.tar.gz --exclude-types events,pods
 
 # Trade speed for size with the gzip level (-1 = default, 9 = smallest)
-ksail cluster backup -o ./backup.tar.gz --compression 9
+ksail cluster backup ./backup.tar.gz --compression 9
 ```
 
 ## Restoring
@@ -46,8 +46,8 @@ Resources are restored in dependency order — CRDs first, then namespaces, stor
 Preview before you commit:
 
 ```bash
-ksail cluster restore -i ./backup.tar.gz --dry-run
-ksail cluster restore -i ./backup.tar.gz --existing-resource-policy update
+ksail cluster restore ./backup.tar.gz --dry-run
+ksail cluster restore ./backup.tar.gz --existing-resource-policy update
 ```
 
 ## Migrating Between Clusters
@@ -57,7 +57,7 @@ ksail cluster restore -i ./backup.tar.gz --existing-resource-policy update
 1. **Back up the source cluster:**
 
    ```bash
-   ksail cluster backup -o ./migrate.tar.gz --exclude-types events,pods
+   ksail cluster backup ./migrate.tar.gz --exclude-types events,pods
    ```
 
 2. **Create the target cluster** — any distribution works:
@@ -70,13 +70,13 @@ ksail cluster restore -i ./backup.tar.gz --existing-resource-policy update
 3. **Dry-run the restore** to spot conflicts early:
 
    ```bash
-   ksail cluster restore -i ./migrate.tar.gz --dry-run
+   ksail cluster restore ./migrate.tar.gz --dry-run
    ```
 
 4. **Restore for real:**
 
    ```bash
-   ksail cluster restore -i ./migrate.tar.gz
+   ksail cluster restore ./migrate.tar.gz
    ```
 
 </Steps>

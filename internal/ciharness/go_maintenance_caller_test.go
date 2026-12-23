@@ -95,6 +95,7 @@ func validateGoMaintenanceInputs(uses string, with map[string]any) error {
 		goMaintenanceInputSetupGoRevision, goMaintenanceInputRunnerHardeningRevision,
 		goMaintenanceInputBrokerSignerRevision,
 		goMaintenanceInputRetiredSecretRevision, goMaintenanceInputScannerDeadlineRevision,
+		goMaintenanceInputReleaseEgressRevision,
 	}, uses):
 		if explicit {
 			return errGoMaintenanceRetiredInput
@@ -184,6 +185,8 @@ func validateGoMaintenanceIdentity(workflow ciWorkflow, caller todosWorkflow) er
 	// v23.14.1 gives the vulnerability scanner 30 minutes and moves the disabled signed-fix
 	// callee pins to v23.14.0. Caller inputs, admission, permissions and the opt-out are
 	// unchanged.
+	// v25.0.0 only updates the three signed-fix callee pins in this workflow.
+	// This caller still keeps those jobs off and passes the same inputs and permissions.
 	// Keep explicit reviewed identities: a syntactically valid SHA alone is insufficient.
 	reviewed := slices.Contains([]string{
 		prefix + "0600006235510307a04efebcac1ac1f363f5f862",
@@ -214,6 +217,7 @@ func validateGoMaintenanceIdentity(workflow ciWorkflow, caller todosWorkflow) er
 		goMaintenanceInputBrokerSignerRevision,
 		goMaintenanceInputRetiredSecretRevision,
 		goMaintenanceInputScannerDeadlineRevision,
+		goMaintenanceInputReleaseEgressRevision,
 	}, job.Uses)
 	if !found || !reviewed || len(job.Steps) != 0 ||
 		caller.Jobs["ci-go"].RunsOn != "" || !reflect.DeepEqual(job.Needs, []string{"changes"}) {
@@ -374,6 +378,8 @@ const (
 	// The v23.14.1 scanner deadline revision retains the retired-input contract.
 	goMaintenanceInputScannerDeadlineRevision = "devantler-tech/.github/.github/workflows/validate-go-project.yaml@" +
 		"b4ff29fda61d656696313cbd5d4c1cda7af0864d"
+	goMaintenanceInputReleaseEgressRevision = "devantler-tech/.github/.github/workflows/validate-go-project.yaml@" +
+		"1bae941c20a0ac15bd0ac87ef55be742e3101c56"
 )
 
 type goMaintenanceMutation struct {
@@ -495,6 +501,7 @@ func goMaintenanceRetiredInputMutations() []goMaintenanceMutation {
 		{"retired input at setup-go revision", goMaintenanceInputSetupGoRevision},
 		{"retired input at broker signer revision", goMaintenanceInputBrokerSignerRevision},
 		{"retired input at scanner deadline revision", goMaintenanceInputScannerDeadlineRevision},
+		{"retired input at release egress revision", goMaintenanceInputReleaseEgressRevision},
 	}
 
 	mutations := make([]goMaintenanceMutation, 0, len(revisions))
