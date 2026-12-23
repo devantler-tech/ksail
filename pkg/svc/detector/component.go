@@ -137,7 +137,7 @@ func (d *ComponentDetector) DetectComponents(
 	}
 
 	cached := &ComponentDetector{
-		helmClient:   &cachedHelmClient{Interface: d.helmClient, set: releaseIndex},
+		helmClient:   &cachedHelmClient{Interface: helmClient, set: releaseIndex},
 		k8sClientset: d.k8sClientset,
 		dockerClient: d.dockerClient,
 	}

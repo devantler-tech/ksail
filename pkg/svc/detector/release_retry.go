@@ -2,10 +2,12 @@ package detector
 
 import (
 	"context"
+	"strings"
 	"time"
 
 	"github.com/devantler-tech/ksail/v7/pkg/client/helm"
 	"github.com/devantler-tech/ksail/v7/pkg/client/netretry"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 )
 
 const (
@@ -39,6 +41,32 @@ func (c *retryingHelmClient) ReleaseExists(
 	})
 }
 
+func (c *retryingHelmClient) GetReleaseValues(
+	ctx context.Context,
+	name, namespace string,
+) (map[string]any, error) {
+	return retryRead(ctx, c.delay, func() (map[string]any, error) {
+		return c.Interface.GetReleaseValues(ctx, name, namespace)
+	})
+}
+
+// isRetryableRead reports whether repeating a read can help. The dropped-response rule stays here
+// rather than in netretry: the installers share that list, and after a dropped response nobody
+// knows whether an install or upgrade changed anything.
+func isRetryableRead(err error) bool {
+	// client-go words both forms of a dropped response this way.
+	if strings.Contains(err.Error(), "when reading response body") {
+		return true
+	}
+
+	// The API answered and refused. Its message can still contain a number such as 500.
+	if apierrors.IsForbidden(err) || apierrors.IsUnauthorized(err) {
+		return false
+	}
+
+	return netretry.IsRetryable(err)
+}
+
 func retryRead[T any](
 	ctx context.Context,
 	delay time.Duration,
@@ -55,6 +83,7 @@ func retryRead[T any](
 
 			return readErr
 		},
+		netretry.WithRetryable(isRetryableRead),
 	)
 
 	return result, err //nolint:wrapcheck // Callers add the component they were detecting.

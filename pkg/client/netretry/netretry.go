@@ -21,9 +21,6 @@ var transientTextPatterns = []string{
 	"i/o timeout", "TLS handshake timeout",
 	"unexpected EOF", "no such host",
 	"context deadline exceeded",
-	// client-go lost the connection while reading an answer from the Kubernetes API, for
-	// example "stream error: stream ID 89; INTERNAL_ERROR; received from peer".
-	"unexpected error when reading response body. Please retry",
 	// Malformed/truncated downloaded document: a flaky upstream (e.g. a CDN or
 	// GitHub Pages) momentarily serving a partial Helm repository index.yaml
 	// surfaces as a YAML->JSON conversion failure. A repository index is
