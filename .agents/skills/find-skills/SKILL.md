@@ -2,10 +2,10 @@
 description: Helps users discover and install agent skills. Use when the user asks to find or install a skill, or asks whether one exists for a task. Skip ordinary how-to questions that need no new capability.
 metadata:
     github-path: skills/find-skills
-    github-ref: refs/tags/v1.12.1
+    github-ref: refs/tags/v1.12.2
     github-repo: https://github.com/vercel-labs/skills
     github-repo-id: "1134543109"
-    github-tree-sha: 0608b9862f6392aae590a5c5fc936dd76c7206ad
+    github-tree-sha: 6cb366873ddff7901347c9518a34e9c0a828eaa0
     internal: true
 name: find-skills
 ---
@@ -31,7 +31,10 @@ The Skills CLI (`npx skills`) is the package manager for the open agent skills e
 
 - `npx skills find [query] [--owner <owner>]` - Search for skills interactively or by keyword, optionally scoped to a GitHub owner
 - `npx skills add <package>` - Install a skill from GitHub or other sources
-- `npx skills update` - Update all installed skills
+- `npx skills check` - List available updates without installing them. Only project skills are checked for local edits
+- `npx skills update <skill>` - Update the named skill in both scopes by default. Use `-p` for project skills only or `-g` for global skills only
+
+When upstream changes, updating a skill replaces local edits. In non-interactive shells, `npx skills update` without a name defaults to updating all project skills, or all global skills if no project skills are detected.
 
 **Browse skills at:** https://skills.sh/
 
