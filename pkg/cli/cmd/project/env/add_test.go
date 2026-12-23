@@ -11,6 +11,7 @@ import (
 	"github.com/devantler-tech/ksail/v7/pkg/apis/cluster/v1alpha1"
 	"github.com/devantler-tech/ksail/v7/pkg/cli/annotations"
 	"github.com/devantler-tech/ksail/v7/pkg/cli/cmd/project/env"
+	"github.com/devantler-tech/ksail/v7/pkg/svc/environment"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"sigs.k8s.io/yaml"
@@ -717,4 +718,35 @@ spec:
 	}
 
 	return root, sourceFile, source
+}
+
+// TestHandleAddEnvironmentRunE_RejectsReservedBaseName pins that "base" — the
+// shared overlay's reserved name — is refused as the destination, with or
+// without --force, before anything is written under clusters/base/.
+//
+//nolint:paralleltest // uses t.Chdir to set the working directory
+func TestHandleAddEnvironmentRunE_RejectsReservedBaseName(t *testing.T) {
+	for _, force := range []bool{false, true} {
+		t.Run(fmt.Sprintf("force=%t", force), func(t *testing.T) {
+			repoRoot := writeAddEnvSourceRepo(t)
+			baseKustomization := filepath.Join(repoRoot, "k8s/clusters/base/kustomization.yaml")
+			require.NoError(t, os.MkdirAll(filepath.Dir(baseKustomization), 0o750))
+			require.NoError(t, os.WriteFile(baseKustomization, []byte("shared base\n"), 0o600))
+			t.Chdir(repoRoot)
+
+			args := []string{"base", "--from", "prod"}
+			if force {
+				args = append(args, "--force")
+			}
+
+			_, err := runAddEnvironment(t, args...)
+			require.ErrorIs(t, err, environment.ErrReservedEnvironmentName)
+			assert.Equal(
+				t,
+				"shared base\n",
+				readAddEnv(t, repoRoot, "k8s/clusters/base/kustomization.yaml"),
+			)
+			assert.NoFileExists(t, filepath.Join(repoRoot, "ksail.base.yaml"))
+		})
+	}
 }
