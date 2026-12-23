@@ -9,6 +9,7 @@ import (
 	snapshottest "github.com/devantler-tech/ksail/v7/internal/testutil/snapshottest"
 	v1alpha1 "github.com/devantler-tech/ksail/v7/pkg/apis/cluster/v1alpha1"
 	"github.com/devantler-tech/ksail/v7/pkg/client/helm"
+	"github.com/devantler-tech/ksail/v7/pkg/svc/installer/bootstrapassets"
 	ciliuminstaller "github.com/devantler-tech/ksail/v7/pkg/svc/installer/cni/cilium"
 	"github.com/gkampitakis/go-snaps/snaps"
 	"github.com/stretchr/testify/assert"
@@ -75,6 +76,27 @@ func TestInstaller_Install_VanillaDistribution(t *testing.T) {
 	err := installer.Install(context.Background())
 
 	require.NoError(t, err)
+}
+
+func TestInstallerUsesLocalCiliumChart(t *testing.T) {
+	t.Parallel()
+
+	ctx, err := bootstrapassets.WithDirectory(t.Context(), t.TempDir())
+	require.NoError(t, err)
+
+	installer, client := newInstallerWithDistribution(t, v1alpha1.DistributionTalos)
+	installer.SetAPIServerCheckerForTest(func(context.Context) error { return nil })
+	client.EXPECT().
+		GetReleaseStorageLabels(mock.Anything, "cilium", "kube-system").
+		Return(nil, nil)
+	client.EXPECT().
+		InstallOrUpgradeChart(mock.Anything, mock.MatchedBy(func(spec *helm.ChartSpec) bool {
+			return spec.RepoURL == "" &&
+				spec.ChartName == bootstrapassets.Path(ctx, bootstrapassets.CiliumChart)
+		})).
+		Return(nil, nil)
+
+	require.NoError(t, installer.Install(ctx))
 }
 
 func TestInstaller_Install_K3sDistribution(t *testing.T) {
