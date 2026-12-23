@@ -1027,6 +1027,9 @@ jobs:
         with:
           go-version: ${{ steps.setup-go.outputs.go-version }}
           output-path: /usr/local/bin/ksail
+          # Only this pull request could read its copy, which saves half a minute and takes the space
+          # of the shared caches.
+          save: ${{ github.event_name != 'pull_request' }}
 
       - name: 🧪 Repeat schema cancellation acceptance
         id: schema-cancellation
