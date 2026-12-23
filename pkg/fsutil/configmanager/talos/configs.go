@@ -1,6 +1,7 @@
 package talos
 
 import (
+	"cmp"
 	"fmt"
 	"net"
 	"net/netip"
@@ -131,6 +132,20 @@ func NewDefaultConfigsWithVersionContractAndPatches(
 	versionContract *talosconfig.VersionContract,
 	additionalPatches []Patch,
 ) (*Configs, error) {
+	return NewDefaultConfigsWithExtensions(
+		kubernetesVersion, versionContract, additionalPatches, nil, "",
+	)
+}
+
+// NewDefaultConfigsWithExtensions is like NewDefaultConfigsWithVersionContractAndPatches but
+// also selects the Image Factory installer for the extensions and the Talos version.
+func NewDefaultConfigsWithExtensions(
+	kubernetesVersion string,
+	versionContract *talosconfig.VersionContract,
+	additionalPatches []Patch,
+	extensions []string,
+	installerVersion string,
+) (*Configs, error) {
 	if kubernetesVersion == "" {
 		kubernetesVersion = DefaultKubernetesVersion
 	}
@@ -152,12 +167,13 @@ func NewDefaultConfigsWithVersionContractAndPatches(
 		return nil, fmt.Errorf("failed to migrate Kubernetes patches: %w", err)
 	}
 
-	return newConfigs(
+	return newConfigsWithFactory(
 		DefaultClusterName,
 		kubernetesVersion,
 		DefaultNetworkCIDR,
 		patches,
 		versionContract,
+		factoryConfig{extensions: extensions, version: installerVersion},
 	)
 }
 
@@ -597,50 +613,62 @@ func (c *Configs) Extensions() []string {
 	return slices.Clone(c.factory.extensions)
 }
 
-// InstallImagePatch reports the effective installer image requested in the raw
-// strategic-merge patches before Image Factory overrides it. The last image wins,
-// and clearing an image removes the earlier override.
+// InstallImagePatch reports the installer image that the raw strategic-merge patches
+// request before Image Factory overrides it. Each node role keeps its own legacy and native
+// image, so removing one of them does not hide another that KSail still replaces.
 func (c *Configs) InstallImagePatch() (string, bool) {
-	image := ""
+	for _, role := range []PatchScope{PatchScopeControlPlane, PatchScopeWorker} {
+		var images installerImages
 
-	for _, patch := range c.patches {
-		if patchImage, present := installImageFromPatch(patch); present {
-			image = patchImage
+		for _, scope := range []PatchScope{PatchScopeCluster, role} {
+			for _, patch := range c.patches {
+				if patch.Scope == scope {
+					images.apply(patch)
+				}
+			}
+		}
+
+		if image := cmp.Or(images.native, images.legacy); image != "" {
+			return image, true
 		}
 	}
 
-	return image, image != ""
+	return "", false
 }
 
-func installImageFromPatch(patch Patch) (string, bool) {
+// installerImages holds the images set by machine.install and by UnattendedInstallConfig.
+type installerImages struct{ legacy, native string }
+
+func (images *installerImages) apply(patch Patch) {
 	documents, strategicMerge, err := decodeStrategicMergeDocuments(patch)
 	if err != nil || !strategicMerge {
-		return "", false
+		return
 	}
 
-	var image string
-
-	var present bool
-
 	for _, doc := range documents {
-		if doc["kind"] == talosruntime.UnattendedInstallConfigKind && doc["$patch"] == "delete" {
-			image, present = "", true
+		if doc["kind"] != talosruntime.UnattendedInstallConfigKind {
+			machine, _ := mapValue(doc, "machine")
+			install, _ := mapValue(machine, "install")
+			setInstallerImage(&images.legacy, install)
+
+			continue
+		}
+
+		if doc["$patch"] == "delete" {
+			images.native = ""
 
 			continue
 		}
 
 		installer, _ := mapValue(doc, "installer")
-		if doc["kind"] != talosruntime.UnattendedInstallConfigKind {
-			machine, _ := mapValue(doc, "machine")
-			installer, _ = mapValue(machine, "install")
-		}
-
-		if value, ok := installer["image"].(string); ok {
-			image, present = strings.TrimSpace(value), true
-		}
+		setInstallerImage(&images.native, installer)
 	}
+}
 
-	return image, present
+func setInstallerImage(target *string, installer map[string]any) {
+	if image, ok := installer["image"].(string); ok {
+		*target = strings.TrimSpace(image)
+	}
 }
 
 // IsCNIDisabled returns true if the default CNI is disabled (set to "none").

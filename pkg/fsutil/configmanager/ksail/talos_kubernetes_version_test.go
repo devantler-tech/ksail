@@ -284,3 +284,49 @@ spec:
 		}
 	}
 }
+
+// Without a talos/ directory, the requested extensions must still select the Image
+// Factory installer, unless an explicit schematic takes precedence.
+//
+//nolint:paralleltest // Uses t.Chdir to isolate filesystem state for config loading.
+func TestLoadConfig_TalosFallbackKeepsExtensions(t *testing.T) {
+	const extension = "siderolabs/iscsi-tools"
+
+	for _, version := range []string{"v1.13.4", "v1.14.4"} {
+		for _, schematicID := range []string{"", "deadbeef"} {
+			t.Run(version+"/schematic="+schematicID, func(t *testing.T) {
+				t.Chdir(t.TempDir())
+
+				ksailConfig := "apiVersion: ksail.io/v1alpha1\nkind: Cluster\nspec:\n  cluster:\n" +
+					"    distribution: Talos\n    talos:\n      version: " + version + "\n" +
+					"      extensions: [\" " + extension + " \"]\n" +
+					"      schematicId: \"" + schematicID + "\"\n"
+				require.NoError(t, os.WriteFile("ksail.yaml", []byte(ksailConfig), 0o600))
+
+				manager := configmanager.NewConfigManager(io.Discard, "")
+				manager.Viper.SetConfigFile("ksail.yaml")
+
+				_, err := manager.Load(configmanagerinterface.LoadOptions{})
+				require.NoError(t, err)
+
+				configs := manager.DistributionConfig.Talos
+				require.NotNil(t, configs)
+
+				if schematicID != "" {
+					assert.Empty(t, configs.SchematicID())
+
+					return
+				}
+
+				wantID, err := talosconfigmanager.NewSchematic([]string{extension}, nil).ID()
+				require.NoError(t, err)
+				assert.Equal(t, wantID, configs.SchematicID())
+
+				rendered, err := configs.ControlPlane().Bytes()
+				require.NoError(t, err)
+				assert.Contains(t, string(rendered),
+					talosconfigmanager.SchematicInstallerImage(wantID, version))
+			})
+		}
+	}
+}
