@@ -428,6 +428,8 @@ jobs:
               - '.github/workflows/ci.yaml'
             rate-limit-gate-script:
               - '.github/actions/rate-limit-gate/**'
+              - '.github/actions/free-disk-space/**'
+              - '.github/scripts/free-disk-space-early*.sh'
               - '.github/workflows/ci.yaml'
             hetzner-cleanup-script:
               - '.github/actions/cleanup-hetzner/**'
@@ -630,6 +632,11 @@ jobs:
             .github/actions/rate-limit-gate/wait-for-rate-limit.sh \
             .github/actions/rate-limit-gate/wait-for-rate-limit.test.sh
           .github/actions/rate-limit-gate/wait-for-rate-limit.test.sh
+
+      - name: 🧹 Verify that jobs wait for disk cleanup only when space is low
+        run: |
+          shellcheck .github/scripts/free-disk-space-early.sh .github/scripts/free-disk-space-early.test.sh
+          .github/scripts/free-disk-space-early.test.sh
 
   hetzner-cleanup-script:
     name: 🧹 Validate Hetzner Cleanup
@@ -988,7 +995,7 @@ jobs:
         # The KSail binary links the full embedded-CLI import graph into a large
         # binary; the Go linker can exhaust a stock runner's disk on a cache-miss
         # build ("no space left on device"). Reclaim space before building.
-        uses: ./.github/actions/free-disk-space
+        run: bash .github/scripts/free-disk-space-early.sh
 
       - name: ⚙️ Setup Go
         id: setup-go
@@ -1196,22 +1203,16 @@ jobs:
     name: 📝 Generate Schema, CRD & Docs
     runs-on: ubuntu-latest
     timeout-minutes: 25
-    # Depend on build-artifact so the Go build cache is warm by the time
-    # `go generate ./docs/...` (and ./schemas/...) re-compiles the cli import
-    # graph. On events where build-artifact is skipped (push to main), this
-    # falls through and the job still runs.
     # Docs-content changes also trigger this job: the chat assistant docs
     # (pkg/svc/chat/docs_generated.go) are generated from docs/src/content/docs
     # and go stale on docs-only PRs otherwise.
-    needs: [changes, build-artifact]
+    needs: [changes]
     if: >-
-      !cancelled()
-      && github.event_name != 'merge_group'
+      github.event_name != 'merge_group'
       && (needs.changes.outputs.schema == 'true'
         || needs.changes.outputs.cli == 'true'
         || needs.changes.outputs.docs == 'true'
         || needs.changes.outputs.vsce == 'true')
-      && (needs.build-artifact.result == 'success' || needs.build-artifact.result == 'skipped')
     permissions:
       contents: read
     steps:
@@ -1227,7 +1228,7 @@ jobs:
         # (kubectl, helm, kind, k3d, vcluster, flux, argocd, eksctl, …) into a
         # large binary; on a stock ubuntu-latest runner the linker can exhaust
         # disk ("no space left on device"). Reclaim space before Go is set up.
-        uses: ./.github/actions/free-disk-space
+        run: bash .github/scripts/free-disk-space-early.sh
 
       - name: ⚙️ Setup Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
@@ -1952,9 +1953,9 @@ jobs:
       - name: 🧹 Free disk space
         # E2E builds the operator image and spins up a Kubernetes cluster in
         # Docker — reclaim disk first to avoid runner "no space left on device".
-        uses: ./.github/actions/free-disk-space
-        with:
-          docker-prune: "true"
+        env:
+          DOCKER_PRUNE: "true"
+        run: bash .github/scripts/free-disk-space-early.sh
 
       - name: ⚙️ Setup Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
@@ -2011,7 +2012,7 @@ jobs:
         # Pulls every system-test image through five mirror registries and tars
         # the volumes (multi-GB) — the prime "no space left on device" offender
         # (e.g. run 27774791970). Reclaim disk before warming the cache.
-        uses: ./.github/actions/free-disk-space
+        run: bash .github/scripts/free-disk-space-early.sh
 
       # This job already waits for the producer. Reuse its exact sealed bytes
       # instead of restoring Go modules or compiling again after cache eviction.
@@ -2220,9 +2221,9 @@ jobs:
       - name: 🧹 Free disk space
         # Reclaim ~30 GB before pulling system-test images and spinning up
         # clusters in Docker; docker-prune also clears the Docker daemon.
-        uses: ./.github/actions/free-disk-space
-        with:
-          docker-prune: "true"
+        env:
+          DOCKER_PRUNE: "true"
+        run: bash .github/scripts/free-disk-space-early.sh
 
       - name: 🔐 Login to Docker Hub
         if: ${{ !inputs.dockerhub_anonymous && vars.DOCKERHUB_USERNAME != '' }}
@@ -2716,9 +2717,7 @@ jobs:
           ref: ${{ github.event.pull_request.head.sha }}
 
       - name: 🧹 Free disk space
-        env:
-          DOCKER_PRUNE: "false"
-        run: bash .github/actions/free-disk-space/free-disk-space.sh
+        run: bash .github/scripts/free-disk-space-early.sh
 
       - name: ⚙️ Setup Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
@@ -2751,9 +2750,7 @@ jobs:
           ref: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
 
       - name: 🧹 Free disk space
-        env:
-          DOCKER_PRUNE: "false"
-        run: bash .github/actions/free-disk-space/free-disk-space.sh
+        run: bash .github/scripts/free-disk-space-early.sh
 
       - name: ⚙️ Setup Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
