@@ -412,15 +412,20 @@ export function registerCommands(deps: CommandDeps): void {
 
           // K9s requires interactive TTY - use VSCode Terminal API
           const workspaceFolder = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
+          const binaryPath = getBinaryPath();
           const terminal = vscode.window.createTerminal({
             name: `KSail: K9s${clusterName ? ` (${clusterName})` : ""}`,
             cwd: workspaceFolder,
-            // The terminal runs KSail itself and no shell, so it holds no commands of the user.
-            shellPath: getBinaryPath(),
-            shellArgs: ["cluster", "connect", ...(contextName ? ["--context", contextName] : [])],
             env: { KSAIL_STARTED_BY: "vscode" },
           });
           terminal.show();
+
+          // Pass --context flag with correctly derived context name
+          if (contextName) {
+            terminal.sendText(`${binaryPath} cluster connect --context ${contextName}`);
+          } else {
+            terminal.sendText(`${binaryPath} cluster connect`);
+          }
         } catch (error) {
           showError("connect to cluster", error, outputChannel);
         }
