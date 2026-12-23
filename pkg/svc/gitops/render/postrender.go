@@ -6,8 +6,8 @@ import (
 	"fmt"
 
 	"github.com/devantler-tech/ksail/v7/pkg/client/helm"
+	"github.com/devantler-tech/ksail/v7/pkg/client/kustomize"
 	helmv2 "github.com/fluxcd/helm-controller/api/v2"
-	fluxkustomize "github.com/fluxcd/pkg/kustomize"
 	helmaction "helm.sh/helm/v4/pkg/action"
 	"sigs.k8s.io/kustomize/api/types"
 	"sigs.k8s.io/kustomize/kyaml/filesys"
@@ -85,17 +85,10 @@ func (r fluxHelmPostRenderer) Run(manifests *bytes.Buffer) (*bytes.Buffer, error
 			return nil, fmt.Errorf("prepare Helm post-renderer %d configuration: %w", index+1, err)
 		}
 
-		resources, err := fluxkustomize.Build(filesystem, ".")
+		manifests, err = kustomize.Render(filesystem, ".")
 		if err != nil {
 			return nil, fmt.Errorf("apply Helm post-renderer %d: %w", index+1, err)
 		}
-
-		yaml, err := resources.AsYaml()
-		if err != nil {
-			return nil, fmt.Errorf("serialize Helm post-renderer %d output: %w", index+1, err)
-		}
-
-		manifests = bytes.NewBuffer(yaml)
 	}
 
 	return manifests, nil

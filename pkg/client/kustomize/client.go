@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"path/filepath"
+	"sync"
 
 	"github.com/devantler-tech/ksail/v7/pkg/fsutil"
 	fluxkustomize "github.com/fluxcd/pkg/kustomize"
@@ -32,6 +33,42 @@ func (c *Client) Build(ctx context.Context, path string) (*bytes.Buffer, error) 
 //
 //nolint:gochecknoglobals // guards Flux's process-wide build lock
 var buildGate = make(chan struct{}, 1)
+
+// schemaLock guards the OpenAPI schema that kustomize keeps in package globals. A build
+// replaces it, and anything else that applies a strategic merge patch reads it.
+//
+//nolint:gochecknoglobals // guards kustomize's process-wide schema
+var schemaLock sync.RWMutex
+
+// WithSchema runs read while no build replaces kustomize's OpenAPI schema. Code outside
+// this package that applies strategic merge patches must do so inside it. read must not
+// start a build.
+func WithSchema(read func()) {
+	schemaLock.RLock()
+	defer schemaLock.RUnlock()
+
+	read()
+}
+
+// Render runs one build of path in fSys through Flux's own Build and returns its
+// output. Every build in the process goes through it, so that none replaces the schema
+// that WithSchema protects.
+func Render(fSys filesys.FileSystem, path string) (*bytes.Buffer, error) {
+	schemaLock.Lock()
+	defer schemaLock.Unlock()
+
+	resMap, err := fluxkustomize.Build(fSys, path)
+	if err != nil {
+		return nil, fmt.Errorf("kustomize build %s: %w", path, err)
+	}
+
+	yaml, err := resMap.AsYaml()
+	if err != nil {
+		return nil, fmt.Errorf("convert resources to yaml: %w", err)
+	}
+
+	return bytes.NewBuffer(yaml), nil
+}
 
 // admitBuild waits for the build gate or for ctx to end, and returns the
 // release function on admission.
@@ -69,17 +106,7 @@ func build(ctx context.Context, fSys filesys.FileSystem, path string) (*bytes.Bu
 	}
 	defer release()
 
-	resMap, err := fluxkustomize.Build(fSys, path)
-	if err != nil {
-		return nil, fmt.Errorf("kustomize build %s: %w", path, err)
-	}
-
-	yaml, err := resMap.AsYaml()
-	if err != nil {
-		return nil, fmt.Errorf("convert resources to yaml: %w", err)
-	}
-
-	return bytes.NewBuffer(yaml), nil
+	return Render(fSys, path)
 }
 
 // BuildFlux builds dir the way Flux's kustomize-controller builds the folder a

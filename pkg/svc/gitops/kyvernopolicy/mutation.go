@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"slices"
 
+	"github.com/devantler-tech/ksail/v7/pkg/client/kustomize"
 	kyvernov1 "github.com/kyverno/kyverno/api/kyverno/v1"
 	kyvernov2 "github.com/kyverno/kyverno/api/kyverno/v2"
 	engineapi "github.com/kyverno/kyverno/pkg/engine/api"
@@ -164,7 +165,7 @@ func (e *Engine) evaluateMutationWebhook(
 			continue
 		}
 
-		response := e.engine.Mutate(ctx, policyContext.WithAdmissionOperation(true))
+		response := e.mutate(ctx, policyContext)
 
 		switch {
 		case !response.IsSuccessful():
@@ -188,6 +189,20 @@ func (e *Engine) evaluateMutationWebhook(
 	}
 
 	return resource, violations, nil
+}
+
+// mutate applies one policy. Its strategic merge patches read the schema that a
+// kustomize build replaces, so no build runs meanwhile.
+func (e *Engine) mutate(
+	ctx context.Context, policyContext *policycontext.PolicyContext,
+) engineapi.EngineResponse {
+	var response engineapi.EngineResponse
+
+	kustomize.WithSchema(func() {
+		response = e.engine.Mutate(ctx, policyContext.WithAdmissionOperation(true))
+	})
+
+	return response
 }
 
 func mutationErrors(

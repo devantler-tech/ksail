@@ -1,12 +1,17 @@
 package kyvernopolicy_test
 
 import (
+	"fmt"
+	"os"
+	"path/filepath"
 	"testing"
 
+	"github.com/devantler-tech/ksail/v7/pkg/client/kustomize"
 	"github.com/devantler-tech/ksail/v7/pkg/svc/gitops/kyvernopolicy"
 	kyvernov1 "github.com/kyverno/kyverno/api/kyverno/v1"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"golang.org/x/sync/errgroup"
 	admissionregistrationv1 "k8s.io/api/admissionregistration/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 )
@@ -367,4 +372,47 @@ spec:
 			assert.Equal(t, scenario.wantOriginal, annotations["original-image-name"])
 		})
 	}
+}
+
+// A kustomize build replaces the schema that a mutation's merge patch reads. validate
+// renders some folders while it evaluates others, so both must be safe at once. The race
+// detector reports it when they are not.
+func TestMutationIsSafeDuringKustomizeBuilds(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "kustomization.yaml"), []byte(
+		"apiVersion: kustomize.config.k8s.io/v1beta1\nkind: Kustomization\n"+
+			"configMapGenerator:\n- name: settings\n  literals: [a=b]\n"), 0o600))
+
+	addTeam := policy(t, sprintf(requesterMutation, "", "", "a"))
+
+	var group errgroup.Group
+
+	for range 4 {
+		group.Go(func() error {
+			for range 20 {
+				_, err := kustomize.NewClient().Build(t.Context(), dir)
+				if err != nil {
+					return fmt.Errorf("build: %w", err)
+				}
+			}
+
+			return nil
+		})
+		group.Go(func() error {
+			engine := kyvernopolicy.NewEngine([]kyvernov1.PolicyInterface{addTeam}, nil)
+
+			for range 20 {
+				_, _, err := engine.EvaluateAdmission(t.Context(), configMap("default", nil), nil)
+				if err != nil {
+					return fmt.Errorf("evaluate: %w", err)
+				}
+			}
+
+			return nil
+		})
+	}
+
+	require.NoError(t, group.Wait())
 }
