@@ -44,7 +44,8 @@ concurrency:
   # Pull requests and merge-queue entries keep the ref-keyed group, so superseded
   # runs there still cancel exactly as before.
   # An opted-in local recovery or anonymous trial cannot cancel ordinary CI on the same ref.
-  group: "ci-ksail-${{ github.workflow }}-${{ github.ref == 'refs/heads/main' && github.run_id || github.ref }}${{ inputs.run_local_recovery_trial && '-local-recovery-trial' || '' }}${{ inputs.dockerhub_anonymous && '-anonymous' || '' }}"
+  # A Git ref cannot contain a colon, so a trial never shares a group with another branch.
+  group: "ci-ksail-${{ github.workflow }}-${{ github.ref == 'refs/heads/main' && github.run_id || github.ref }}${{ inputs.run_local_recovery_trial && ':local-recovery-trial' || '' }}${{ inputs.dockerhub_anonymous && ':anonymous' || '' }}"
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 permissions: {}

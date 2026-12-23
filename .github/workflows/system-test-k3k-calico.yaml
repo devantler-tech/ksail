@@ -16,7 +16,8 @@ on:
     - cron: "30 2 * * 1"
 
 concurrency:
-  group: "system-test-k3k-calico-${{ github.ref }}"
+  # An anonymous trial must not replace a waiting weekly check: it skips the ordinary registry path.
+  group: "system-test-k3k-calico-${{ github.ref }}${{ inputs.dockerhub_anonymous && ':anonymous' || '' }}"
   cancel-in-progress: false
 
 permissions:

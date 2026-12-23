@@ -119,3 +119,17 @@ func assertDockerHubLoginGuard(t *testing.T, steps []harnessStep) {
 	restore := findHarnessStep(t, steps, "📥 Restore Mirror Cache")
 	assert.Equal(t, "${{ !inputs.dockerhub_anonymous }}", restore.If)
 }
+
+func TestK3KCalicoAnonymousTrialKeepsTheWaitingWeeklyCheck(t *testing.T) {
+	t.Parallel()
+
+	contents := readRepoFile(t, ".github/workflows/system-test-k3k-calico.yaml")
+
+	var workflow concurrencyWorkflow
+	require.NoError(t, yaml.Unmarshal(contents, &workflow))
+	assert.Equal(
+		t,
+		"system-test-k3k-calico-${{ github.ref }}${{ inputs.dockerhub_anonymous && ':anonymous' || '' }}",
+		workflow.Concurrency.Group,
+	)
+}
