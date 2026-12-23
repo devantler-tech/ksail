@@ -54,7 +54,8 @@ func kind(err error) string {
 }
 
 // directProxy keeps the user's proxy settings and stops redirects to another server. They would take the traces, and a
-// key in a header that Go does not know, to a server that the user did not name.
+// key in a header that Go does not know, to a server that the user did not name. A redirect within
+// the same server is harmless, and Go can follow it on an open HTTP/2 connection.
 func directProxy(request *http.Request) (*url.URL, error) {
 	if request.Response != nil {
 		return nil, errRedirect
