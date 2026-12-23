@@ -177,6 +177,8 @@ jobs:
               # run them, so renaming or adding one re-checks the docs filter.
               - 'docs/tests/**'
               - 'docs/package.json'
+              # TestEveryThirdPartySkillHasANotice reads the installed skills and their notices.
+              - '.agents/**'
               # Authenticate every copied byte, including embedded data and
               # metadata edits that the shared Go source filter does not select.
               - 'third_party/cel-go/**'
