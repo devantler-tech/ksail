@@ -46,7 +46,10 @@ var (
 	// info reads data that is unknown even with one.
 	knownUserInfo = regexp.MustCompile(`\brequest\.userInfo\.(username|groups)\b`)
 	anyUserInfo   = regexp.MustCompile(`\brequest\.(userInfo\b|\[[^\]]*userInfo\b)`)
-	pathSeparator = regexp.MustCompile(`(\s|\\[nrt])*\.(\s|\\[nrt])*`)
+	// namespaceRequest finds reads of the Namespace the object is applied to. The cluster
+	// fills it in, so an object that does not declare one leaves it unknown.
+	namespaceRequest = regexp.MustCompile(`\brequest\.(object\.metadata\.)?namespace\b`)
+	pathSeparator    = regexp.MustCompile(`(\s|\\[nrt])*\.(\s|\\[nrt])*`)
 )
 
 // UnsupportedMutatingPolicy reports a policies.kyverno.io document that changes
@@ -241,7 +244,7 @@ func (e *Engine) withoutUnknownInput(
 		metadataMayChange = metadataMayChange || !applyOne
 
 		reason := cmp.Or(
-			e.unknownInput(rule, state.admissionInfo != nil),
+			e.unknownInput(rule, state.admissionInfo != nil, resource.GetNamespace() != ""),
 			unknownAfterEarlierRule(rule, applyOne && len(unsupported) > 0, uncertain),
 		)
 
@@ -431,12 +434,12 @@ func variableTexts(patch any) []string {
 
 // unknownInput explains which input of rule is not available offline, or returns an
 // empty string when all of it is.
-func (e *Engine) unknownInput(rule kyvernov1.Rule, identityKnown bool) string {
+func (e *Engine) unknownInput(rule kyvernov1.Rule, identityKnown, namespaceKnown bool) string {
 	if reason := e.unloadableContext(rule); reason != "" {
 		return reason
 	}
 
-	return unknownRequester(rule, identityKnown)
+	return unknownRequester(rule, identityKnown, namespaceKnown)
 }
 
 // mayMatch reports whether rule could match resource. Known Namespace labels are
@@ -466,7 +469,7 @@ func (e *Engine) mayMatch(
 
 // unknownRequester explains how rule depends on request data that is not known
 // offline, or returns an empty string when it does not.
-func unknownRequester(rule kyvernov1.Rule, identityKnown bool) string {
+func unknownRequester(rule kyvernov1.Rule, identityKnown, namespaceKnown bool) string {
 	unknown := unknownMatch{subjects: !identityKnown, roles: true}
 	infos := []kyvernov1.UserInfo{rule.MatchResources.UserInfo}
 
@@ -491,13 +494,20 @@ func unknownRequester(rule kyvernov1.Rule, identityKnown bool) string {
 	encoded, err := ruleExpressions(rule)
 	expressions := expressionText(encoded)
 
-	if err != nil || neverKnownRequest.MatchString(expressions) ||
-		anyUserInfo.MatchString(knownUserInfo.ReplaceAllString(expressions, "")) ||
-		(!identityKnown && identityRequest.MatchString(expressions)) {
+	if err != nil || readsUnknownRequest(expressions, identityKnown, namespaceKnown) {
 		return "it reads request data that is unknown offline, so its mutation is not applied"
 	}
 
 	return ""
+}
+
+// readsUnknownRequest reports whether expressions read a request field that the offline
+// request does not hold.
+func readsUnknownRequest(expressions string, identityKnown, namespaceKnown bool) bool {
+	return neverKnownRequest.MatchString(expressions) ||
+		anyUserInfo.MatchString(knownUserInfo.ReplaceAllString(expressions, "")) ||
+		(!identityKnown && identityRequest.MatchString(expressions)) ||
+		(!namespaceKnown && namespaceRequest.MatchString(expressions))
 }
 
 // expressionText returns text, which may be JSON, with the field paths of its

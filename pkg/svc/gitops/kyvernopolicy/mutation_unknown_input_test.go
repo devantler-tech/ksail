@@ -483,3 +483,38 @@ func TestImageValidatingPolicyIsNamedUnlessItKeepsTags(t *testing.T) {
 	_, found = kyvernopolicy.UnsupportedMutatingPolicy(doc)
 	assert.False(t, found)
 }
+
+// A manifest can leave the Namespace out and get the one it is applied with.
+func TestMutationReadingAnUndeclaredNamespaceIsNamed(t *testing.T) {
+	t.Parallel()
+
+	for name, testCase := range map[string]struct {
+		value, applied string
+	}{
+		"request namespace": {value: "{{ request.namespace || 'x' }}"},
+		"object namespace":  {value: "{{ request.object.metadata.namespace || 'x' }}"},
+		"fixed value":       {value: "a", applied: "a"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			object := configMap("", nil)
+			unstructured.RemoveNestedField(object, "metadata", "namespace")
+
+			engine := kyvernopolicy.NewEngine([]kyvernov1.PolicyInterface{policy(t, sprintf(
+				requesterMutation, "", "", testCase.value,
+			))}, nil)
+			mutated, violations, err := engine.EvaluateAdmission(t.Context(), object, nil)
+			require.NoError(t, err)
+
+			if testCase.applied == "" {
+				requireOneUnsupported(t, violations, "add-team", "unknown offline")
+
+				return
+			}
+
+			assert.Empty(t, violations)
+			assert.Equal(t, map[string]string{"team": testCase.applied}, labelsOf(t, mutated))
+		})
+	}
+}
