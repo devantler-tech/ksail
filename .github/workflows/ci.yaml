@@ -54,7 +54,7 @@ jobs:
   changes:
     name: 🔍 Detect Changes
     if: github.event_name != 'merge_group' && !inputs.run_local_recovery_trial
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04-arm
     timeout-minutes: 10
     permissions:
       contents: read
@@ -2919,7 +2919,7 @@ jobs:
 
   require-checks-in-pr:
     name: ${{ github.event_name == 'workflow_dispatch' && inputs.run_local_recovery_trial && 'Local Recovery Trial - Checks' || 'CI - Required Checks' }}
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04-arm
     permissions:
       actions: read
     timeout-minutes: 5
