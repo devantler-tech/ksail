@@ -2417,8 +2417,21 @@ jobs:
             && needs.warm-mirror-cache.outputs.kwok-images-artifact-id
             || needs.warm-mirror-cache.outputs.distribution-images-artifact-id }}
 
+      # A download sometimes crawls for up to 20 minutes on one machine. The three downloads below then
+      # stop early and start again, which opens a new connection.
       - name: 📥 Restore KSail binary
+        id: ksail-binary
+        timeout-minutes: 2
+        continue-on-error: true
         # Pin the identical published action until actionlint supports $/ references.
+        uses: devantler-tech/ksail/.github/actions/restore-ksail-binary@749ce4fa7764aacd57cdce300b1785a1b4743657
+        with:
+          artifact-id: ${{ needs.build-artifact.outputs.artifact-id }}
+          binary-sha256: ${{ needs.build-artifact.outputs.binary-sha256 }}
+
+      - name: 🔁 Restore KSail binary again
+        if: steps.ksail-binary.outcome == 'failure'
+        timeout-minutes: 20
         uses: devantler-tech/ksail/.github/actions/restore-ksail-binary@749ce4fa7764aacd57cdce300b1785a1b4743657
         with:
           artifact-id: ${{ needs.build-artifact.outputs.artifact-id }}
@@ -2436,7 +2449,18 @@ jobs:
           }
 
       - name: 📥 Download Calico migration baseline
+        id: calico-baseline
+        timeout-minutes: 2
+        continue-on-error: true
         if: ${{ matrix.calico-migration == 'true' }}
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.build-calico-baseline.outputs.calico-baseline-artifact-id }}
+          path: ${{ runner.temp }}/calico-legacy-download
+
+      - name: 🔁 Download Calico migration baseline again
+        if: steps.calico-baseline.outcome == 'failure'
+        timeout-minutes: 20
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           artifact-ids: ${{ needs.build-calico-baseline.outputs.calico-baseline-artifact-id }}
@@ -2446,6 +2470,19 @@ jobs:
         uses: $/.github/actions/restore-helm-cache
 
       - name: 📥 Restore Mirror Cache
+        id: mirror-cache
+        timeout-minutes: 4
+        continue-on-error: true
+        uses: $/.github/actions/restore-mirror-cache
+        with:
+          cache-key: ${{ needs.warm-mirror-cache.outputs.cache-key }}
+          artifact-ids: ${{ needs.warm-mirror-cache.outputs.artifact-ids }}
+          require-artifact: "true"
+          run-artifact-only: ${{ inputs.dockerhub_anonymous && 'true' || 'false' }}
+
+      - name: 🔁 Restore Mirror Cache again
+        if: steps.mirror-cache.outcome == 'failure'
+        timeout-minutes: 20
         uses: $/.github/actions/restore-mirror-cache
         with:
           cache-key: ${{ needs.warm-mirror-cache.outputs.cache-key }}

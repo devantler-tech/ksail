@@ -997,3 +997,35 @@ func TestColdMirrorRunRequiresEveryNodeImage(t *testing.T) {
 	)
 	assert.Contains(t, step.Run, "exit 1")
 }
+
+// A first attempt that may fail must have a second one that may not, with the same action and input.
+// Otherwise a test would start without its files.
+func TestSystemTestRetriesEachDownloadThatMayFail(t *testing.T) {
+	t.Parallel()
+
+	steps := readCIWorkflow(t, ".github/workflows/ci.yaml").Jobs["system-test-docker"].Steps
+
+	var retried []string
+
+	for number, first := range steps {
+		if !strings.HasPrefix(first.Name, "📥 ") || !first.ContinueOnError {
+			continue
+		}
+
+		require.Less(t, number+1, len(steps), first.Name)
+		again := steps[number+1]
+
+		assert.Equal(t, "🔁 "+strings.TrimPrefix(first.Name, "📥 ")+" again", again.Name)
+		assert.Equal(t, "steps."+first.ID+".outcome == 'failure'", again.If)
+		assert.Equal(t, first.Uses, again.Uses)
+		assert.Equal(t, first.With, again.With)
+		assert.False(t, again.ContinueOnError, again.Name)
+		assert.Positive(t, first.TimeoutMinutes, first.Name)
+
+		retried = append(retried, first.Name)
+	}
+
+	assert.Equal(t, []string{
+		"📥 Restore KSail binary", "📥 Download Calico migration baseline", "📥 Restore Mirror Cache",
+	}, retried)
+}
