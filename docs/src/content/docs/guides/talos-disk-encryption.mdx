@@ -28,7 +28,7 @@ KSail compares the running node configs against the desired configs and reports 
 KSail can orchestrate a rolling encryption migration automatically:
 
 ```bash
-ksail cluster update --force
+ksail cluster update --yes --force-drain
 ```
 
 Workers are processed before control-plane nodes. The procedure differs by partition:
@@ -96,7 +96,7 @@ kubectl uncordon <node>
 
 ## Removing Encryption
 
-Removing encryption follows the same process: the partition must be wiped so it can be reformatted without LUKS2. Use the same `ksail cluster update --force` workflow or the manual steps above with a config that removes the encryption settings.
+Removing encryption follows the same process: the partition must be wiped so it can be reformatted without LUKS2. Use the same `ksail cluster update --yes --force-drain` workflow or the manual steps above with a config that removes the encryption settings.
 
 ## Related Links
 

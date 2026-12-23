@@ -1136,3 +1136,31 @@ func ExportSetEKSCreationIDGenerator(generate func() string) func() {
 
 	return func() { newEKSCreationID = previous }
 }
+
+// ExportConfirmOtherCluster exports confirmOtherCluster for testing.
+func ExportConfirmOtherCluster(
+	cmd *cobra.Command,
+	configFile string,
+	consent bool,
+) (bool, error) {
+	return confirmOtherCluster(cmd, configFile, "prod", consent)
+}
+
+// ExportConfirmNodeRemoval exports confirmNodeRemoval for testing.
+func ExportConfirmNodeRemoval(
+	cmd *cobra.Command,
+	diff *clusterupdate.UpdateResult,
+	consent bool,
+) (bool, error) {
+	return confirmNodeRemoval(cmd, "prod", diff, consent)
+}
+
+// ExportResolveNamedContext exposes resolveNamedContext for the given context names.
+func ExportResolveNamedContext(contextNames []string, clusterName string) (string, error) {
+	config := clientcmdapi.NewConfig()
+	for _, name := range contextNames {
+		config.Contexts[name] = clientcmdapi.NewContext()
+	}
+
+	return resolveNamedContext(config, clusterName)
+}
