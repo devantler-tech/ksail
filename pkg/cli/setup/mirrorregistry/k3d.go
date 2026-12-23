@@ -176,21 +176,25 @@ func renameMirrorEndpoints(hostEndpoints map[string][]string, oldName, newName s
 	renamed := false
 
 	for host, endpoints := range hostEndpoints {
-		oldMirror := registry.BuildRegistryName(oldName, host)
+		oldMirror := mirrorEndpoint(oldName, host)
 
 		for index, endpoint := range endpoints {
-			if registry.ExtractNameFromEndpoint(endpoint) != oldMirror {
-				continue
+			if endpoint == oldMirror {
+				endpoints[index] = mirrorEndpoint(newName, host)
+				renamed = true
 			}
-
-			endpoints[index] = strings.Replace(
-				endpoint, oldMirror, registry.BuildRegistryName(newName, host), 1,
-			)
-			renamed = true
 		}
 	}
 
 	return renamed
+}
+
+// mirrorEndpoint returns the address KSail writes for a cluster's mirror of host.
+func mirrorEndpoint(clusterName, host string) string {
+	return "http://" + net.JoinHostPort(
+		registry.BuildRegistryName(clusterName, host),
+		strconv.Itoa(dockerclient.DefaultRegistryPort),
+	)
 }
 
 // filterOutLocalRegistry removes entries for the local registry from the registry list.

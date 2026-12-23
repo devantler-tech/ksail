@@ -257,6 +257,7 @@ func TestRenameK3dMirrorsPointsTheNodesAtTheMirrorsOfTheNewName(t *testing.T) {
 			Config: registry.RenderK3dMirrorConfig(map[string][]string{
 				"ghcr.io":   {"http://first-ghcr.io:5000", "https://ghcr.io"},
 				"docker.io": {"http://my-own-cache:5000", "https://registry-1.docker.io"},
+				"quay.io":   {"https://first-quay.io:8443"},
 			}),
 		},
 	}
@@ -266,6 +267,7 @@ func TestRenameK3dMirrorsPointsTheNodesAtTheMirrorsOfTheNewName(t *testing.T) {
 	assert.Equal(t, registry.RenderK3dMirrorConfig(map[string][]string{
 		"ghcr.io":   {"http://second-ghcr.io:5000", "https://ghcr.io"},
 		"docker.io": {"http://my-own-cache:5000", "https://registry-1.docker.io"},
+		"quay.io":   {"https://first-quay.io:8443"},
 	}), k3dConfig.Registries.Config)
 }
 
