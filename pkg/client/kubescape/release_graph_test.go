@@ -2,6 +2,7 @@ package kubescape_test
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
@@ -12,6 +13,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"gopkg.in/yaml.v3"
@@ -105,6 +107,24 @@ func listDependencyPackages(
 	return listDependencyEntry(t, moduleDir, target, cgo, tags, "./...")
 }
 
+// dependencyListing names one listing. Several audits read the same ones, and each takes
+// up to half a minute on a CI runner, so every listing runs once per test binary.
+type dependencyListing struct {
+	moduleDir        string
+	target           platform
+	cgo, tags, entry string
+}
+
+type dependencyResult struct {
+	once     sync.Once
+	packages []goListPackage
+	err      error
+}
+
+//nolint:gochecknoglobals // shares the listings between the tests of this package.
+var dependencyResults sync.Map
+
+// listDependencyEntry returns a listing that other tests may share: do not change it.
 func listDependencyEntry(
 	t *testing.T,
 	moduleDir string,
@@ -113,20 +133,40 @@ func listDependencyEntry(
 ) []goListPackage {
 	t.Helper()
 
+	listing := dependencyListing{moduleDir, target, cgo, tags, entry}
+	stored, _ := dependencyResults.LoadOrStore(listing, &dependencyResult{})
+
+	result, ok := stored.(*dependencyResult)
+	if !ok {
+		t.Fatalf("unexpected dependency listing %T", stored)
+	}
+
+	result.once.Do(func() { result.packages, result.err = listing.run(t.Context()) })
+
+	if result.err != nil {
+		t.Fatal(result.err)
+	}
+
+	return result.packages
+}
+
+func (listing dependencyListing) run(ctx context.Context) ([]goListPackage, error) {
 	//nolint:gosec // G204: a fixed go subcommand; tags come from moduleBuildTags.
 	cmd := exec.CommandContext(
-		t.Context(),
+		ctx,
 		"go",
 		"list",
 		"-deps",
 		"-mod=readonly",
-		"-tags="+tags,
+		"-tags="+listing.tags,
 		"-json="+goListPackageFields,
-		entry,
+		listing.entry,
 	)
-	cmd.Dir = moduleDir
+	cmd.Dir = listing.moduleDir
 
-	cmd.Env = auditGoEnv("GOOS="+target.goos, "GOARCH="+target.goarch, "CGO_ENABLED="+cgo)
+	cmd.Env = auditGoEnv(
+		"GOOS="+listing.target.goos, "GOARCH="+listing.target.goarch, "CGO_ENABLED="+listing.cgo,
+	)
 
 	var stderr bytes.Buffer
 
@@ -134,7 +174,7 @@ func listDependencyEntry(
 
 	out, err := cmd.Output()
 	if err != nil {
-		t.Fatalf("list dependency packages for %s: %v\n%s", target, err,
+		return nil, fmt.Errorf("list dependency packages for %s: %w\n%s", listing.target, err,
 			boundGoStderr(stderr.String(), goCommandStderrLimit))
 	}
 
@@ -147,17 +187,15 @@ func listDependencyEntry(
 
 		err := decoder.Decode(&pkg)
 		if errors.Is(err, io.EOF) {
-			break
+			return packages, nil
 		}
 
 		if err != nil {
-			t.Fatalf("decode go list output for %q: %v", moduleDir, err)
+			return nil, fmt.Errorf("decode go list output for %q: %w", listing.moduleDir, err)
 		}
 
 		packages = append(packages, pkg)
 	}
-
-	return packages
 }
 
 // releaseTarget is one GOOS/GOARCH pair a release configuration builds.
