@@ -2,6 +2,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -15,6 +16,7 @@ import (
 	"github.com/devantler-tech/ksail/v7/pkg/client/kubectl"
 	"github.com/devantler-tech/ksail/v7/pkg/notify"
 	"github.com/devantler-tech/ksail/v7/pkg/telemetry"
+	"github.com/devantler-tech/ksail/v7/pkg/tracing"
 	"github.com/spf13/cobra"
 )
 
@@ -75,18 +77,26 @@ func runWithArgs(args []string) int {
 	rootCmd := cmd.NewRootCmd(buildmeta.Version, buildmeta.Commit, buildmeta.Date)
 	rootCmd.SetArgs(args)
 
+	ctx, traced := tracing.Start(context.Background(), buildmeta.Version)
+	rootCmd.SetContext(ctx)
+
 	run := telemetry.NewClient(buildmeta.Version, buildmeta.TelemetryEndpoint).StartRun(rootCmd)
+
+	finish := func(executed *cobra.Command, err error) {
+		run.Finish(executed, err)
+		traced.Finish(executed, err)
+	}
 
 	kubectl.BeforeExit(func(err error) {
 		executed, _, _ := rootCmd.Find(args)
-		run.Finish(executed, err)
+		finish(executed, err)
 	})
 
 	executed, err := cmd.ExecuteC(rootCmd)
 	exitCode := report(rootCmd, err)
 
 	// Everything the user waits for is done by now.
-	run.Finish(executed, err)
+	finish(executed, err)
 
 	return exitCode
 }
