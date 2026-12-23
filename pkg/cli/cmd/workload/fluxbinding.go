@@ -761,26 +761,33 @@ func (v *kustomizationValidator) composer(ctx context.Context) composeFunc {
 // folders that include it, whose outputs already carry it as composed, so its
 // own raw output is left out: a base policy a composed overlay strengthens must
 // not stand in for the composed one.
-func (v *kustomizationValidator) admittedOutputs(ctx context.Context) [][]byte {
+func (v *kustomizationValidator) admittedOutputs(ctx context.Context) []admittedOutput {
 	dirs := v.checkTargets()
-	outputs := make([][]byte, 0, len(dirs))
+	outputs := make([]admittedOutput, 0, len(dirs))
 
 	for _, dir := range dirs {
 		if !v.plan.admits(dir) {
 			continue
 		}
 
-		if binding, bound := v.plan.bindings[dir]; bound && binding.composed() {
+		var identity *kyvernopolicy.Identity
+
+		binding, bound := v.plan.bindings[dir]
+		if bound {
+			identity = &binding.identity
+		}
+
+		if bound && binding.composed() {
 			composed, _, err := binding.render(dir, v.composer(ctx))
 			if err == nil {
-				outputs = append(outputs, composed)
+				outputs = append(outputs, admittedOutput{data: composed, identity: identity})
 
 				continue
 			}
 		}
 
 		if manifests, built := v.built[dir]; built {
-			outputs = append(outputs, manifests.data)
+			outputs = append(outputs, admittedOutput{data: manifests.data, identity: identity})
 		}
 	}
 
