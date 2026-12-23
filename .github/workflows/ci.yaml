@@ -215,6 +215,7 @@ jobs:
               - '.github/scripts/publish-operator-chart.sh'
               - '.github/actions/setup-desktop-build/**'
               - '.github/actions/free-disk-space/**'
+              - '.github/scripts/free-disk-space-early.sh'
               - 'scripts/stage-webui.sh'
               - '.github/workflows/ci.yaml'
             # Deliberately NARROWER than `code`: the job resolves a module graph, so only the
@@ -266,6 +267,7 @@ jobs:
               - '.github/workflows/cd.yaml'
               - '.github/actions/setup-desktop-build/**'
               - '.github/actions/free-disk-space/**'
+              - '.github/scripts/free-disk-space-early.sh'
               - 'scripts/stage-webui.sh'
               - 'scripts/go-instrumented.sh'
               - 'otel.instrumentation.go'
@@ -1204,7 +1206,7 @@ jobs:
       - name: 🧹 Free disk space
         if: steps.calico-cache.outputs.cache-hit != 'true'
         # Only cold compilation needs the large working-space reclamation.
-        uses: devantler-tech/ksail/.github/actions/free-disk-space@749ce4fa7764aacd57cdce300b1785a1b4743657
+        run: bash .github/scripts/free-disk-space-early.sh
 
       - name: ♻️ Restore Go modules
         if: steps.calico-cache.outputs.cache-hit != 'true'
@@ -2167,11 +2169,12 @@ jobs:
       # every failing distribution/arg combination in one run (aligning with the goal of
       # making all CI errors visible and blocking) instead of masking later legs behind the
       # first failure, and it lets the diagnostic-bearing legs run to completion.
+      # Every scenario has a runner of its own, so they do not compete for Docker and all of
+      # them start together: no max-parallel.
       fail-fast: false
-      max-parallel: 15
       matrix:
-        # The first axis is outermost: create every default/nested host and
-        # full-stack case early, with the measured long Talos upgrade first.
+        # The first axis is outermost: when runners are scarce, create every default/nested host
+        # and full-stack case early, with the measured long Talos upgrade first.
         args:
           - ""
           - "--name system-test-cluster --cni Cilium --csi Enabled --load-balancer Enabled --metrics-server Enabled --policy-engine Kyverno --cert-manager Enabled --gitops-engine Flux"
@@ -2806,8 +2809,9 @@ jobs:
 
       # -count=1 is load-bearing: the files under test are invisible to the Go build graph,
       # so a cached PASS from an earlier run would be replayed over the changed configuration.
+      # Only these packages read release files; TestReleaseConfigTestsCoverEveryReader keeps it so.
       - name: 🧪 Test
-        run: go test ./... -count=1
+        run: go test ./internal/... ./pkg/client/kubescape/... -count=1
 
   release-graph-audit:
     name: 🔐 Audit Shipped Dependency Graphs
