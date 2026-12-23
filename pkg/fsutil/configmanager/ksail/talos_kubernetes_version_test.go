@@ -11,6 +11,7 @@ import (
 	configmanagerinterface "github.com/devantler-tech/ksail/v7/pkg/fsutil/configmanager"
 	configmanager "github.com/devantler-tech/ksail/v7/pkg/fsutil/configmanager/ksail"
 	talosconfigmanager "github.com/devantler-tech/ksail/v7/pkg/fsutil/configmanager/talos"
+	talosconfig "github.com/siderolabs/talos/pkg/machinery/config"
 	"github.com/siderolabs/talos/pkg/machinery/config/container"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -322,10 +323,14 @@ func TestLoadConfig_TalosFallbackKeepsExtensions(t *testing.T) {
 				require.NoError(t, err)
 				assert.Equal(t, wantID, configs.SchematicID())
 
-				rendered, err := configs.ControlPlane().Bytes()
-				require.NoError(t, err)
-				assert.Contains(t, string(rendered),
-					talosconfigmanager.SchematicInstallerImage(wantID, version))
+				for _, config := range []talosconfig.Provider{
+					configs.ControlPlane(), configs.Worker(),
+				} {
+					rendered, err := config.Bytes()
+					require.NoError(t, err)
+					assert.Contains(t, string(rendered),
+						talosconfigmanager.SchematicInstallerImage(wantID, version))
+				}
 			})
 		}
 	}
