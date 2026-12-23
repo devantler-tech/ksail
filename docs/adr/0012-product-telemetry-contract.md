@@ -65,8 +65,8 @@ The consequence is accepted: the data counts operations, not people. It cannot a
 KSail has or whether they come back. It also covers only people who said yes, who are likely the more engaged
 users, so compare features with each other rather than reading a count as a total.
 
-An IP address reaches the server because every connection has one. It is used for transport and rate
-limiting only, and is not written to logs or stored with an event.
+An IP address reaches the server because every connection has one. It is used for transport
+only, and is not written to logs or stored with an event.
 
 ### Asking first, and turning it off
 
@@ -100,9 +100,9 @@ other application metric and shows them on a dashboard. No custom server is buil
 The collector stamps each count with its own arrival time. A user's clock can be wrong, and without this the
 collector drops counts that seem to arrive out of order.
 
-Totals are kept as long as Coroot keeps metrics, which is 14 days today, and never longer than 13 months. A
-longer comparison needs a longer retention there or a stored summary; decide that once there are counts to
-compare.
+Totals are kept as long as Coroot keeps metrics, which is 14 days today, and never longer than 13 months.
+The platform's daily backups hold them for up to 14 more days. A longer comparison needs a longer retention
+there or a stored summary; decide that once there are counts to compare.
 
 The collector keeps one running total for each combination of values in memory. It is deleted when the
 collector restarts, or when 30 days pass without a new count.
@@ -136,7 +136,7 @@ accepting events at once, which released clients treat like any other failed del
 |-----------------------------------------------|---------------------------------------------------------------------------------------------------------------------------|
 | Private data leaks through an attribute       | Fixed lists on the client and again on the server; tests feed secrets, paths and URLs into every input and expect `other` |
 | A rare combination identifies an installation | No identifiers, daily counts only, a minimum of 20 in anything public                                                     |
-| Someone floods the server with false events   | Rate limit per address, small request limit; counts are evidence to check, not proof                                      |
+| Someone floods the server with false events   | Small request limit, a cap on kept combinations; counts are evidence to check, not proof                                  |
 | The collector is compromised                  | It holds counts only, and clients never act on its response                                                               |
 | Telemetry slows or breaks a command           | The 250 ms limit, tested against a server that hangs, refuses and returns errors                                          |
 
