@@ -11,7 +11,10 @@ import (
 	policiesv1beta1 "github.com/kyverno/api/api/policies.kyverno.io/v1beta1"
 	kyvernov1 "github.com/kyverno/kyverno/api/kyverno/v1"
 	admissionregistrationv1 "k8s.io/api/admissionregistration/v1"
+	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apiserver/pkg/admission"
+	"k8s.io/apiserver/pkg/admission/plugin/webhook/predicates/rules"
 	"sigs.k8s.io/yaml"
 )
 
@@ -30,6 +33,10 @@ const (
 // rule that only writes other fields leaves them known.
 func unknownLabelWrite(policy kyvernov1.PolicyInterface, unsupported []Violation) bool {
 	return slices.ContainsFunc(policy.GetSpec().Rules, func(rule kyvernov1.Rule) bool {
+		if rule.HasMutateExisting() && !existingMutationMayLabel(rule) {
+			return false
+		}
+
 		return mayWriteLabels(rule) && slices.ContainsFunc(unsupported, func(v Violation) bool {
 			return v.Rule == rule.Name
 		})
@@ -39,7 +46,7 @@ func unknownLabelWrite(policy kyvernov1.PolicyInterface, unsupported []Violation
 // mayWriteLabels reports whether rule's mutation can change the labels of an object. A
 // patch that only writes fixed fields other than the labels cannot.
 func mayWriteLabels(rule kyvernov1.Rule) bool {
-	if !rule.HasMutateStandard() {
+	if !rule.HasMutate() {
 		return false
 	}
 
@@ -327,13 +334,16 @@ func selectsNamespace(constraints *admissionregistrationv1.MatchResources, name 
 		return false
 	}
 
-	selected := func(rules []admissionregistrationv1.NamedRuleWithOperations) bool {
+	request := admission.NewAttributesRecord(
+		nil, nil, corev1.SchemeGroupVersion.WithKind(kindNamespace), name, name,
+		corev1.SchemeGroupVersion.WithResource("namespaces"), "", admission.Create, nil, false, nil,
+	)
+	selected := func(named []admissionregistrationv1.NamedRuleWithOperations) bool {
 		return slices.ContainsFunc(
-			rules, func(rule admissionregistrationv1.NamedRuleWithOperations) bool {
-				return containsAny(rule.Operations, admissionregistrationv1.Create, "*") &&
-					containsAny(rule.APIGroups, "", "*") &&
-					containsAny(rule.APIVersions, "v1", "*") &&
-					containsAny(rule.Resources, "namespaces", "*", "*/*") &&
+			named, func(rule admissionregistrationv1.NamedRuleWithOperations) bool {
+				matcher := rules.Matcher{Rule: rule.RuleWithOperations, Attr: request}
+
+				return matcher.Matches() &&
 					(len(rule.ResourceNames) == 0 || slices.Contains(rule.ResourceNames, name))
 			},
 		)
@@ -342,8 +352,14 @@ func selectsNamespace(constraints *admissionregistrationv1.MatchResources, name 
 	return selected(constraints.ResourceRules) && !selected(constraints.ExcludeResourceRules)
 }
 
-func containsAny[T comparable](values []T, wanted ...T) bool {
-	return slices.ContainsFunc(values, func(value T) bool {
-		return slices.Contains(wanted, value)
-	})
+// existingMutationMayLabel reports whether rule changes existing objects and may write the
+// labels of a Namespace among them. Which Namespace a target selects is not evaluated.
+func existingMutationMayLabel(rule kyvernov1.Rule) bool {
+	return rule.HasMutateExisting() && mayWriteLabels(rule) &&
+		slices.ContainsFunc(
+			rule.Mutation.Targets, func(target kyvernov1.TargetResourceSpec) bool {
+				return target.Kind == "" || strings.ContainsAny(target.Kind, "*?{$") ||
+					target.Kind == kindNamespace || strings.HasSuffix(target.Kind, "/"+kindNamespace)
+			},
+		)
 }

@@ -119,6 +119,41 @@ func TestUnevaluatedMutationKeepsLabelsItCannotWrite(t *testing.T) {
 	}
 }
 
+// A background mutation can also change the Namespace that starts it.
+func TestBackgroundMutationOfNamespacesMakesLabelsUnknown(t *testing.T) {
+	t.Parallel()
+
+	for target, known := range map[string]bool{
+		`{apiVersion: v1, kind: Namespace, name: "{{ request.object.metadata.name }}"}`: false,
+		`{apiVersion: v1, kind: "*", name: apps}`:                                       false,
+		`{apiVersion: v1, kind: ConfigMap, name: other, namespace: apps}`:               true,
+	} {
+		for patch, writesLabels := range map[string]bool{
+			`{metadata: {labels: {env: test}}}`:       true,
+			`{metadata: {annotations: {touched: x}}}`: false,
+		} {
+			t.Run(target+patch, func(t *testing.T) {
+				t.Parallel()
+
+				engine := kyvernopolicy.NewEngine([]kyvernov1.PolicyInterface{
+					policy(t, sprintf(`
+apiVersion: kyverno.io/v1
+kind: ClusterPolicy
+metadata: {name: background}
+spec:
+  rules:
+  - name: from-configmap
+    match: {any: [{resources: {kinds: [Namespace]}}]}
+    mutate: {targets: [%s], patchStrategicMerge: %s}
+`, target, patch)),
+				}, nil)
+
+				assertLabelsKnown(t, engine, known || !writesLabels)
+			})
+		}
+	}
+}
+
 // assertLabelsKnown admits a Namespace whose only mutation cannot be evaluated.
 func assertLabelsKnown(t *testing.T, engine *kyvernopolicy.Engine, known bool) {
 	t.Helper()
@@ -147,6 +182,8 @@ func assertLabelsKnown(t *testing.T, engine *kyvernopolicy.Engine, known bool) {
 }
 
 // A MutatingPolicy is not applied offline, so a Namespace it may label has unknown labels.
+//
+//nolint:funlen // Table-driven test coverage is naturally long.
 func TestUnappliedMutatingPolicyMakesNamespaceLabelsUnknown(t *testing.T) {
 	t.Parallel()
 
@@ -161,9 +198,23 @@ func TestUnappliedMutatingPolicyMakesNamespaceLabelsUnknown(t *testing.T) {
 		constraints, expression, extra string
 		known                          bool
 	}{
-		"labels":           {constraints: sprintf(constraints, "namespaces", ""), expression: labels},
-		"every resource":   {constraints: sprintf(constraints, `"*"`, ""), expression: labels},
-		"this Namespace":   {constraints: sprintf(constraints, "namespaces", ", resourceNames: [apps]"), expression: labels},
+		"labels":            {constraints: sprintf(constraints, "namespaces", ""), expression: labels},
+		"every resource":    {constraints: sprintf(constraints, `"*"`, ""), expression: labels},
+		"this Namespace":    {constraints: sprintf(constraints, "namespaces", ", resourceNames: [apps]"), expression: labels},
+		"every subresource": {constraints: sprintf(constraints, `"namespaces/*"`, ""), expression: labels},
+		"namespaced scope": {
+			constraints: sprintf(constraints, `"*"`, ", scope: Namespaced"),
+			expression:  labels, known: true,
+		},
+		"cluster scope": {
+			constraints: sprintf(constraints, `"*"`, ", scope: Cluster"), expression: labels,
+		},
+		"excluded in namespaced scope": {
+			constraints: `{resourceRules: [{apiGroups: [""], apiVersions: [v1], operations: [CREATE], ` +
+				`resources: [namespaces]}], excludeResourceRules: [{apiGroups: [""], ` +
+				`apiVersions: [v1], operations: [CREATE], resources: ["*"], scope: Namespaced}]}`,
+			expression: labels,
+		},
 		"another resource": {constraints: sprintf(constraints, "pods", ""), expression: labels, known: true},
 		"another Namespace": {
 			constraints: sprintf(constraints, "namespaces", ", resourceNames: [web]"),

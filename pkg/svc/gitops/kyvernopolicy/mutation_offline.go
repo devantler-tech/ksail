@@ -825,11 +825,14 @@ func (e *Engine) externalMutationWarnings(
 			continue
 		}
 
-		warnings = append(warnings, e.ruleWarnings(
+		existing := e.ruleWarnings(
 			resource, policy, state,
 			"background mutation requires access to existing cluster resources",
 			(*kyvernov1.Rule).HasMutateExisting,
-		)...)
+		)
+		warnings = append(warnings, existing...)
+		// It can change the Namespace that starts it too.
+		state.labelsUnknown = state.labelsUnknown || unknownLabelWrite(policy, existing)
 
 		if e.observed {
 			continue

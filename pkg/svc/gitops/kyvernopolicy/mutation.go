@@ -43,7 +43,9 @@ func (state *mutationState) leaveOut(policy kyvernov1.PolicyInterface, reported 
 func (state *mutationState) fail(policy kyvernov1.PolicyInterface) {
 	state.uncertain = true
 	state.labelsUnknown = state.labelsUnknown ||
-		slices.ContainsFunc(policy.GetSpec().Rules, mayWriteLabels)
+		slices.ContainsFunc(policy.GetSpec().Rules, func(rule kyvernov1.Rule) bool {
+			return rule.HasMutateStandard() && mayWriteLabels(rule)
+		})
 	state.failed = append(state.failed, policy)
 }
 

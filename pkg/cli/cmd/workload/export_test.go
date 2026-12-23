@@ -19,6 +19,7 @@ import (
 	"github.com/devantler-tech/ksail/v7/pkg/svc/crdschema"
 	"github.com/devantler-tech/ksail/v7/pkg/svc/ephemeral"
 	"github.com/devantler-tech/ksail/v7/pkg/svc/fluxsubst"
+	"github.com/devantler-tech/ksail/v7/pkg/svc/gitops/kyvernopolicy"
 	"github.com/devantler-tech/ksail/v7/pkg/svc/gitops/render"
 	"github.com/devantler-tech/ksail/v7/pkg/svc/hostdebug"
 	"github.com/devantler-tech/ksail/v7/pkg/svc/mirror"
@@ -85,6 +86,7 @@ func ExportEvaluateObservedKyverno(
 	plan *ephemeral.Plan,
 	namespaces []*unstructured.Unstructured,
 	observed []byte,
+	apiCallResponses kyvernopolicy.APICallResponses,
 ) (string, error) {
 	var warnings bytes.Buffer
 
@@ -96,7 +98,7 @@ func ExportEvaluateObservedKyverno(
 	observe := func(context.Context) ([]*unstructured.Unstructured, error) {
 		return namespaces, nil
 	}
-	err := evaluateObservedKyverno(ctx, plan, observe, observed, nil, sink)
+	err := evaluateObservedKyverno(ctx, plan, observe, observed, nil, apiCallResponses, sink)
 	sink.report(cmd)
 
 	return warnings.String(), err
@@ -815,6 +817,6 @@ func ExportEvaluateObservedWithoutNamespaces(ctx context.Context) error {
 		func(context.Context) ([]*unstructured.Unstructured, error) {
 			return nil, errNamespacesRead
 		},
-		nil, nil, &celViolationSink{},
+		nil, nil, nil, &celViolationSink{},
 	)
 }

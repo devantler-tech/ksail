@@ -137,14 +137,16 @@ each one by policy name, with the rule name when there is one:
   recorded response.
 - Mutations that depend on a requester that is unknown, or on the requester's roles, which are never
   known offline.
-- Mutations that fail for any other reason. None of that policy's changes to the object are applied.
+- Mutations that fail for any other reason. None of the changes from that run of the policy are
+  applied. Kyverno can run a policy a second time, and then the changes from its first run stay.
 - Mutations of other, existing resources, and image tags replaced by digests.
 - Policies whose `matchConditions` cannot be evaluated, for example because the requester is unknown.
 - `MutatingPolicy` and `NamespacedMutatingPolicy` documents, and `ImageValidatingPolicy` documents that
   replace tags with digests, which is their default.
 
 A validation rule still fails when only a mutation from this list would have made the resource pass.
-The reverse can also happen: a mutation that was not applied may change a resource that passed, or a
+A rule that selects on Namespace labels which such a mutation may change is not evaluated, and
+`validate` warns about it by name instead. The reverse can also happen: a mutation that was not applied may change a resource that passed, or a
 Namespace label that a rule selects on. A pass with such a warning is therefore not proof that the
 cluster admits the resource, so check the rules that read what the named mutation writes.
 

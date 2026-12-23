@@ -130,6 +130,8 @@ type observedValidator struct {
 	opts            *kubeconform.ValidationOptions
 	engine          *celrules.Engine
 	kyvernoPolicies bool
+	// apiCallResponses are the reviewed responses that the offline checks use too.
+	apiCallResponses kyvernopolicy.APICallResponses
 }
 
 // Prepare source-derived schema and rule context before provisioning or waiting.
@@ -156,10 +158,22 @@ func prepareObservedValidator(
 		return nil, nil, err
 	}
 
+	kyvernoPolicies := resolveKyvernoPolicies(cfg, found, loadErr, flags)
+
+	fixture, err := loadAPICallFixture(
+		cmd, cfg, found, loadErr, flags.kyvernoAPICallResponses, kyvernoPolicies, path,
+	)
+	if err != nil {
+		cleanup()
+
+		return nil, nil, err
+	}
+
 	return &observedValidator{
-		opts:            opts,
-		engine:          engine,
-		kyvernoPolicies: resolveKyvernoPolicies(cfg, found, loadErr, flags),
+		opts:             opts,
+		engine:           engine,
+		kyvernoPolicies:  kyvernoPolicies,
+		apiCallResponses: fixture.responses,
 	}, cleanup, nil
 }
 
@@ -193,7 +207,13 @@ func (v *observedValidator) validate(
 	defer policySink.report(cmd)
 
 	return evaluateObservedKyverno(
-		ctx, plan, observer.ObserveNamespaces, data, v.opts.SkipKinds, policySink,
+		ctx,
+		plan,
+		observer.ObserveNamespaces,
+		data,
+		v.opts.SkipKinds,
+		v.apiCallResponses,
+		policySink,
 	)
 }
 
@@ -235,6 +255,7 @@ func evaluateObservedKyverno(
 	observeNamespaces func(context.Context) ([]*unstructured.Unstructured, error),
 	data []byte,
 	skipKinds []string,
+	apiCallResponses kyvernopolicy.APICallResponses,
 	sink *celViolationSink,
 ) error {
 	policies, err := splitKyvernoPolicies(
@@ -260,7 +281,9 @@ func evaluateObservedKyverno(
 
 	namespaces := documentsOf(observedNamespaces)
 
-	err = warnUnmutatedNamespaces(ctx, policies, namespaces, targets.targets, sink)
+	err = warnUnmutatedNamespaces(
+		ctx, newKyvernoEngine(policies, apiCallResponses), namespaces, targets.targets, sink,
+	)
 	if err != nil {
 		return err
 	}
@@ -298,10 +321,10 @@ func documentsOf(objects []*unstructured.Unstructured) []map[string]any {
 }
 
 // warnUnmutatedNamespaces names the Namespaces of targets whose labels would differ, or
-// may differ, had the policies' mutations run when the Namespace was created.
+// may differ, had the mutations of engine's policies run when the Namespace was created.
 func warnUnmutatedNamespaces(
 	ctx context.Context,
-	policies kyvernoSplit,
+	engine *kyvernopolicy.Engine,
 	namespaces, targets []map[string]any,
 	sink *celViolationSink,
 ) error {
@@ -318,7 +341,7 @@ func warnUnmutatedNamespaces(
 		}
 	}
 
-	admitted, err := newKyvernoEngine(policies, nil).AdmitNamespaces(
+	admitted, err := engine.AdmitNamespaces(
 		ctx, used, nil, nil,
 		func(doc map[string]any, violation kyvernopolicy.Violation) {
 			described := describeKyvernoViolation(violation, doc, observedChildrenSource, nil)

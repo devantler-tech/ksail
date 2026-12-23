@@ -1,11 +1,13 @@
 package workload_test
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 
 	"github.com/devantler-tech/ksail/v7/pkg/cli/cmd/workload"
 	"github.com/devantler-tech/ksail/v7/pkg/svc/ephemeral"
+	"github.com/devantler-tech/ksail/v7/pkg/svc/gitops/kyvernopolicy"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -57,7 +59,7 @@ metadata:
   namespace: default
 `)
 
-	_, err := workload.ExportEvaluateObservedKyverno(t.Context(), plan, nil, observed)
+	_, err := workload.ExportEvaluateObservedKyverno(t.Context(), plan, nil, observed, nil)
 	require.ErrorIs(t, err, workload.ErrKyvernoPolicyViolation)
 	require.ErrorContains(
 		t, err, `rule "check-team" failed for ConfigMap/default/observed-child`,
@@ -126,6 +128,16 @@ func evaluateObserved(
 ) (string, error) {
 	t.Helper()
 
+	return evaluateObservedWith(t, nil, observed, namespace, contents...)
+}
+
+// evaluateObservedWith is evaluateObserved with reviewed API responses.
+func evaluateObservedWith(
+	t *testing.T, responses kyvernopolicy.APICallResponses,
+	observed []byte, namespace string, contents ...string,
+) (string, error) {
+	t.Helper()
+
 	decode := func(content string) *unstructured.Unstructured {
 		var doc map[string]any
 
@@ -145,7 +157,58 @@ func evaluateObserved(
 	}
 
 	//nolint:wrapcheck // The test asserts on the production error itself.
-	return workload.ExportEvaluateObservedKyverno(t.Context(), plan, namespaces, observed)
+	return workload.ExportEvaluateObservedKyverno(
+		t.Context(), plan, namespaces, observed, responses,
+	)
+}
+
+// The reviewed API responses that the offline checks use also decide whether a mutation
+// would give an observed Namespace other labels.
+func TestObservedKyvernoUsesReviewedAPIResponses(t *testing.T) {
+	t.Parallel()
+
+	const (
+		namespace = "apiVersion: v1\nkind: Namespace\nmetadata:\n  name: apps\n  labels: {env: prod}\n"
+		policy    = `apiVersion: kyverno.io/v1
+kind: ClusterPolicy
+metadata: {name: label-from-api}
+spec:
+  rules:
+  - name: add-env
+    match: {any: [{resources: {kinds: [Namespace]}}]}
+    context:
+    - name: env
+      apiCall: {method: GET, urlPath: /api/v1/namespaces/source, jmesPath: metadata.labels.env}
+    mutate:
+      patchStrategicMerge: {metadata: {labels: {env: "{{ env }}"}}}
+`
+		unmutated = `Namespace "apps" was created before the policies were active`
+	)
+
+	child := []byte(
+		`{"apiVersion":"v1","kind":"Secret","metadata":{"name":"child","namespace":"apps"}}`,
+	)
+	respond := func(env string) kyvernopolicy.APICallResponses {
+		return kyvernopolicy.APICallResponses{
+			{Method: "GET", URLPath: "/api/v1/namespaces/source"}: json.RawMessage(
+				`{"metadata":{"labels":{"env":"` + env + `"}}}`,
+			),
+		}
+	}
+
+	warnings, err := evaluateObservedWith(t, respond("prod"), child, namespace, policy)
+	require.NoError(t, err)
+	assert.Empty(t, warnings)
+
+	warnings, err = evaluateObservedWith(t, respond("test"), child, namespace, policy)
+	require.NoError(t, err)
+	assert.Contains(t, warnings, unmutated)
+	assert.NotContains(t, warnings, "not evaluable offline")
+
+	warnings, err = evaluateObserved(t, child, namespace, policy)
+	require.NoError(t, err)
+	assert.Contains(t, warnings, unmutated)
+	assert.Contains(t, warnings, "not evaluable offline")
 }
 
 // A mutation that a child starts on another object is not evaluated, so it is named.
