@@ -71,11 +71,7 @@ func TestDockerMatrixPreservesEveryEffectiveScenario(t *testing.T) {
 	require.NoError(t, yaml.Unmarshal(readRepoFile(t, ".github/workflows/ci.yaml"), &workflow))
 	job, ok := workflow.Jobs["system-test-docker"]
 	require.True(t, ok)
-	assert.Zero(
-		t,
-		job.Strategy.MaxParallel,
-		"a limit makes half the scenarios wait for a second wave",
-	)
+	assert.Zero(t, job.Strategy.MaxParallel, "a limit makes scenarios wait for a second wave")
 	require.NotNil(t, job.Strategy.FailFast, "GitHub defaults an omitted fail-fast to true")
 	assert.False(
 		t,
