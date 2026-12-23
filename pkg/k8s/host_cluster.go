@@ -61,7 +61,6 @@ func (o HostOptions) InClusterConfig() *rest.Config {
 	return o.inClusterConfig(rest.InClusterConfig)
 }
 
-
 // Describe names the host cluster new nested clusters are created on, or returns an empty string
 // when it is not known. It only reads.
 func (o HostOptions) Describe() string {
