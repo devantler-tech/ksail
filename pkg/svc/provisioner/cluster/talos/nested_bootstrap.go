@@ -85,6 +85,16 @@ func (p *KubernetesProvisioner) bootstrapNested(
 		return nil, err
 	}
 
+	// Saved only now: a restart changes the endpoint, and saving adds a context each time.
+	if p.inner.options.TalosconfigPath != "" {
+		err = p.inner.saveTalosconfig(p.inner.talosConfigs.Bundle())
+		if err != nil {
+			_ = connection.access.Close()
+
+			return nil, fmt.Errorf("save talosconfig: %w", err)
+		}
+	}
+
 	return connection, nil
 }
 
@@ -165,19 +175,10 @@ func (p *KubernetesProvisioner) connectNested(
 	_, _ = fmt.Fprintf(p.progressWriter(), "► Talos API → localhost:%d\n", talosPF.LocalPort)
 	_, _ = fmt.Fprintf(p.progressWriter(), "► K8s API → localhost:%d\n", k8sPF.LocalPort)
 
-	// Save talosconfig with host-accessible endpoint
-	configBundle := p.inner.talosConfigs.Bundle()
-	talosConfig := configBundle.TalosConfig()
+	talosConfig := p.inner.talosConfigs.Bundle().TalosConfig()
 	patchTalosConfigEndpoint(
 		talosConfig, net.JoinHostPort(loopbackIPv4, strconv.Itoa(talosPF.LocalPort)),
 	)
-
-	if p.inner.options.TalosconfigPath != "" {
-		err = p.inner.saveTalosconfig(configBundle)
-		if err != nil {
-			return nil, fmt.Errorf("save talosconfig: %w", err)
-		}
-	}
 
 	return &nestedConnection{
 		access: access.NewAdapter(
