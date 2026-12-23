@@ -460,8 +460,8 @@ func assertNestedTalosTrialInputs(t *testing.T, step harnessStep) {
 	}
 }
 
-// assertNamedTalosUpgradeEntry keeps the real nested trial on a named host,
-// whose inherited name patch reproduces a kubeconfig overwrite missed by unnamed hosts.
+// assertNamedTalosUpgradeEntry keeps the upgrade on a named host of its own. The nested clusters
+// run on another one: see TestNestedTalosTrialUsesANamedHost.
 func assertNamedTalosUpgradeEntry(t *testing.T, entry map[string]any) {
 	t.Helper()
 
@@ -469,7 +469,11 @@ func assertNamedTalosUpgradeEntry(t *testing.T, entry map[string]any) {
 	assert.Equal(t, "Docker", entry["provider"])
 	assert.Equal(t, true, entry["init"])
 	assert.Regexp(t, `(?:^|\s)--name(?:=|\s+)\S+`, entry["effective-args"])
-	assert.Equal(t, "true", entry["test-kubernetes-provider"])
+	assert.Nil(
+		t,
+		entry["test-kubernetes-provider"],
+		"the two longest Talos trials must not share a host",
+	)
 	assert.Equal(t, "v1.36.2", entry["kubernetes-upgrade-from"])
 	assert.Equal(t, "v1.37.1", entry["kubernetes-upgrade-to"])
 }

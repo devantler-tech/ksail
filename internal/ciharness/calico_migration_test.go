@@ -183,7 +183,7 @@ func TestSelectedCalicoBaselineCannotSilentlySkip(t *testing.T) {
 	workflow := readCIWorkflow(t, ".github/workflows/ci.yaml")
 	gate := workflow.Jobs["require-checks-in-pr"]
 	step := findHarnessStep(t, gate.Steps, "🔍 Require the selected Calico baseline")
-	assert.Contains(t, step.If, "github.event_name == 'pull_request'")
+	assert.Contains(t, step.If, pullRequestOrMergeQueueCondition)
 	assert.Contains(t, step.If, "needs.changes.outputs.system-test == 'true'")
 	assert.Contains(t, step.If, "inputs.run_system_tests == true")
 	assert.Contains(t, step.If, "!inputs.run_local_recovery_trial")
