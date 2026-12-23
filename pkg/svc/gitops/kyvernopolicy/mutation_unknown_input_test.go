@@ -1,7 +1,9 @@
 package kyvernopolicy_test
 
 import (
+	"cmp"
 	"encoding/json"
+	"strings"
 	"testing"
 
 	"github.com/devantler-tech/ksail/v7/pkg/svc/gitops/kyvernopolicy"
@@ -491,9 +493,14 @@ func TestMutationReadingAnUndeclaredNamespaceIsNamed(t *testing.T) {
 	for name, testCase := range map[string]struct {
 		value, applied string
 	}{
-		"request namespace": {value: "{{ request.namespace || 'x' }}"},
-		"object namespace":  {value: "{{ request.object.metadata.namespace || 'x' }}"},
-		"fixed value":       {value: "a", applied: "a"},
+		"request namespace":  {value: "{{ request.namespace || 'x' }}"},
+		"object namespace":   {value: "{{ request.object.metadata.namespace || 'x' }}"},
+		"piped metadata":     {value: "{{ request.object.metadata | namespace || 'x' }}"},
+		"piped object":       {value: "{{ request.object | metadata.namespace || 'x' }}"},
+		"metadata in a hash": {value: "{{ {m: request.object.metadata}.m.namespace || 'x' }}"},
+		"object projection":  {value: "{{ request.object.[metadata.namespace][0] || 'x' }}"},
+		"other metadata":     {value: "{{ request.object.metadata.name || 'x' }}", applied: "settings"},
+		"fixed value":        {value: "a", applied: "a"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -509,12 +516,114 @@ func TestMutationReadingAnUndeclaredNamespaceIsNamed(t *testing.T) {
 
 			if testCase.applied == "" {
 				requireOneUnsupported(t, violations, "add-team", "unknown offline")
+				assert.Empty(t, labelsOf(t, mutated))
 
 				return
 			}
 
 			assert.Empty(t, violations)
 			assert.Equal(t, map[string]string{"team": testCase.applied}, labelsOf(t, mutated))
+		})
+	}
+}
+
+const undeclaredNamespaceMutation = `
+apiVersion: kyverno.io/v1
+kind: %s
+metadata:
+  name: team%s
+spec:
+  webhookConfiguration:
+    matchConditions:
+    - name: condition
+      expression: "%s"
+  rules:
+  - name: add-team
+    match:
+      any:
+      - resources: {%s}
+    exclude:
+      any:
+      - resources: {%s}
+    mutate:
+      patchStrategicMerge:
+        metadata:
+          %s
+          labels:
+            team: added
+`
+
+type undeclaredCase struct {
+	kind, namespace, condition, match, exclude, patch string
+	clusterScoped                                     bool
+	applied                                           bool
+}
+
+func undeclaredCases() map[string]undeclaredCase {
+	return map[string]undeclaredCase{
+		"no namespace read":           {applied: true},
+		"matched namespace":           {match: "namespaces: [prod]"},
+		"excluded namespace":          {exclude: "namespaces: [prod]"},
+		"any namespace":               {match: "namespaces: ['*']", applied: true},
+		"policy of a namespace":       {kind: "Policy", namespace: ", namespace: prod"},
+		"namespace anchor":            {patch: "(namespace): '?*'"},
+		"request namespace condition": {condition: "request.namespace == ''"},
+		"object namespace condition":  {condition: "!has(object.metadata.namespace)"},
+		"request object condition":    {condition: "!has(request.object.metadata.namespace)"},
+		"whole metadata condition":    {condition: "!('namespace' in object.metadata)"},
+		"other object condition": {
+			condition: "object.metadata.name != ''",
+			applied:   true,
+		},
+		"excluded namespace, cluster scope": {
+			exclude:       "namespaces: [prod]",
+			clusterScoped: true,
+			applied:       true,
+		},
+		"namespace condition, cluster scope": {
+			condition: "!has(request.namespace)", clusterScoped: true, applied: true,
+		},
+	}
+}
+
+// Kyverno decides these with the Namespace that the cluster fills in, so the empty one in
+// the document must neither apply nor drop the rule.
+func TestRuleDecidedByAnUndeclaredNamespaceIsNamed(t *testing.T) {
+	t.Parallel()
+
+	for name, testCase := range undeclaredCases() {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			object := configMap("", nil)
+			unstructured.RemoveNestedField(object, "metadata", "namespace")
+
+			if testCase.clusterScoped {
+				object["apiVersion"] = "rbac.authorization.k8s.io/v1"
+				object["kind"] = "ClusterRole"
+			}
+
+			engine := kyvernopolicy.NewEngine([]kyvernov1.PolicyInterface{policy(t, sprintf(
+				undeclaredNamespaceMutation,
+				cmp.Or(testCase.kind, "ClusterPolicy"),
+				strings.ReplaceAll(testCase.namespace, ", ", "\n  "),
+				cmp.Or(testCase.condition, "true"),
+				cmp.Or(testCase.match, "kinds: [ConfigMap, ClusterRole]"),
+				cmp.Or(testCase.exclude, "kinds: [Secret]"),
+				testCase.patch,
+			))}, nil)
+			mutated, violations, err := engine.EvaluateAdmission(t.Context(), object, nil)
+			require.NoError(t, err)
+
+			if testCase.applied {
+				assert.Empty(t, violations)
+				assert.Equal(t, map[string]string{"team": "added"}, labelsOf(t, mutated))
+
+				return
+			}
+
+			requireOneUnsupported(t, violations, "add-team", "")
+			assert.Empty(t, labelsOf(t, mutated))
 		})
 	}
 }

@@ -595,12 +595,51 @@ func matchesWithoutUnknownSelectors(
 type unknownMatch struct {
 	// namespace: the labels of the resource's Namespace.
 	namespace bool
+	// undeclared: the name of the resource's Namespace.
+	undeclared bool
 	// metadata: labels and annotations that an earlier mutation may change.
 	metadata bool
 	// subjects: the requester's user name and groups.
 	subjects bool
 	// roles: the requester's roles, which come from cluster RBAC.
 	roles bool
+}
+
+// undeclaredNamespace reports whether the cluster decides the Namespace of resource
+// because its document does not. A kind that is not built in may be cluster-scoped, but
+// nothing offline tells.
+func undeclaredNamespace(resource unstructured.Unstructured) bool {
+	return resource.GetNamespace() == "" &&
+		!isBuiltinClusterScoped(resource.GroupVersionKind().GroupKind())
+}
+
+// requestNamespaceKnown reports whether an expression reads the same Namespace offline as
+// at admission. The request for a Namespace carries its own name, which is not set offline.
+func requestNamespaceKnown(resource unstructured.Unstructured) bool {
+	return !undeclaredNamespace(resource) && resource.GetKind() != kindNamespace
+}
+
+// decides reports whether every part of the match and exclude blocks of rule can be
+// decided, given what is unknown.
+func (unknown unknownMatch) decides(rule kyvernov1.Rule) bool {
+	matches := []kyvernov1.MatchResources{rule.MatchResources}
+	if rule.ExcludeResources != nil {
+		matches = append(matches, *rule.ExcludeResources)
+	}
+
+	for _, match := range matches {
+		if !unknown.decidable(match.UserInfo, match.ResourceDescription) {
+			return false
+		}
+
+		for _, filter := range slices.Concat(match.Any, match.All) {
+			if !unknown.decidable(filter.UserInfo, filter.ResourceDescription) {
+				return false
+			}
+		}
+	}
+
+	return true
 }
 
 func (unknown unknownMatch) requester(info kyvernov1.UserInfo) bool {
@@ -613,6 +652,8 @@ func (unknown unknownMatch) decidable(
 ) bool {
 	return !unknown.requester(info) &&
 		(!unknown.namespace || resource.NamespaceSelector == nil) &&
+		(!unknown.undeclared || len(resource.Namespaces) == 0 ||
+			slices.Contains(resource.Namespaces, "*")) &&
 		(!unknown.metadata || (resource.Selector == nil && len(resource.Annotations) == 0))
 }
 
@@ -620,8 +661,14 @@ func (unknown unknownMatch) decidable(
 func (unknown unknownMatch) broaden(
 	info *kyvernov1.UserInfo, resource *kyvernov1.ResourceDescription,
 ) {
+	named := !resource.IsEmpty() || !info.IsEmpty()
+
 	if unknown.namespace {
 		resource.NamespaceSelector = nil
+	}
+
+	if unknown.undeclared {
+		resource.Namespaces = nil
 	}
 
 	if unknown.metadata {
@@ -631,11 +678,11 @@ func (unknown unknownMatch) broaden(
 
 	if unknown.requester(*info) {
 		*info = kyvernov1.UserInfo{}
+	}
 
-		// Kyverno rejects an empty filter, while this one only named requesters.
-		if resource.IsEmpty() {
-			resource.Kinds = []string{"*"}
-		}
+	// Kyverno rejects an empty filter, while this one only named what is unknown.
+	if named && resource.IsEmpty() && info.IsEmpty() {
+		resource.Kinds = []string{"*"}
 	}
 }
 
@@ -662,12 +709,17 @@ func matchesDespite(
 		unknown.broaden(&match.All[index].UserInfo, &match.All[index].ResourceDescription)
 	}
 
+	policyNamespace := policy.GetNamespace()
+	if unknown.undeclared {
+		policyNamespace = ""
+	}
+
 	err := enginematch.MatchesResourceDescription(
 		resource,
 		broadened,
 		requestInfo,
 		namespaceLabels,
-		policy.GetNamespace(),
+		policyNamespace,
 		resource.GroupVersionKind(),
 		"",
 		kyvernov1.Create,

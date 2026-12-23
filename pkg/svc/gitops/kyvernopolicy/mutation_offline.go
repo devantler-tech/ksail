@@ -48,8 +48,14 @@ var (
 	anyUserInfo   = regexp.MustCompile(`\brequest\.(userInfo\b|\[[^\]]*userInfo\b)`)
 	// namespaceRequest finds reads of the Namespace the object is applied to. The cluster
 	// fills it in, so an object that does not declare one leaves it unknown.
-	namespaceRequest = regexp.MustCompile(`\brequest\.(object\.metadata\.)?namespace\b`)
-	pathSeparator    = regexp.MustCompile(`(\s|\\[nrt])*\.(\s|\\[nrt])*`)
+	// Taking the object or its metadata as a whole can pass the Namespace on.
+	namespaceRequest = regexp.MustCompile(
+		`\brequest\.(object\.metadata\.)?namespace\b` +
+			`|\brequest\.object(\.metadata)?(\s*([^.\w\s]|$)|\.[*{\[])`,
+	)
+	// namespaceAnchor finds an anchor of a strategic merge patch on a Namespace.
+	namespaceAnchor = regexp.MustCompile(`"[-+<=^X]?\(namespace\)":`)
+	pathSeparator   = regexp.MustCompile(`(\s|\\[nrt])*\.(\s|\\[nrt])*`)
 )
 
 // UnsupportedMutatingPolicy reports a policies.kyverno.io document that changes
@@ -244,7 +250,8 @@ func (e *Engine) withoutUnknownInput(
 		metadataMayChange = metadataMayChange || !applyOne
 
 		reason := cmp.Or(
-			e.unknownInput(rule, state.admissionInfo != nil, resource.GetNamespace() != ""),
+			e.unknownInput(rule, state.admissionInfo != nil, requestNamespaceKnown(resource)),
+			unknownNamespaceFilter(resource, policy, rule),
 			unknownAfterEarlierRule(rule, applyOne && len(unsupported) > 0, uncertain),
 		)
 
@@ -291,6 +298,21 @@ func unknownAfterEarlierRule(rule kyvernov1.Rule, mayNotRun, objectUnknown bool)
 	}
 }
 
+// unknownNamespaceFilter explains that a Namespace the object does not declare decides
+// whether rule applies, or returns an empty string when it does not.
+func unknownNamespaceFilter(
+	resource unstructured.Unstructured, policy kyvernov1.PolicyInterface, rule kyvernov1.Rule,
+) string {
+	unknown := unknownMatch{undeclared: undeclaredNamespace(resource)}
+
+	if (unknown.undeclared && policy.IsNamespaced()) || !unknown.decides(rule) {
+		return "whether it applies depends on the object's namespace, which the object does " +
+			"not declare and is unknown offline, so its mutation is not applied"
+	}
+
+	return ""
+}
+
 func (e *Engine) namespaceUnknown(
 	resource unstructured.Unstructured, policy kyvernov1.PolicyInterface, rule kyvernov1.Rule,
 ) bool {
@@ -306,23 +328,8 @@ func (e *Engine) namespaceUnknown(
 // what it writes. A rule that matches by kind, name or Namespace and writes fixed
 // values does not depend on it.
 func dependsOnObject(rule kyvernov1.Rule) bool {
-	metadata := unknownMatch{metadata: true}
-	matches := []kyvernov1.MatchResources{rule.MatchResources}
-
-	if rule.ExcludeResources != nil {
-		matches = append(matches, *rule.ExcludeResources)
-	}
-
-	for _, match := range matches {
-		if !metadata.decidable(match.UserInfo, match.ResourceDescription) {
-			return true
-		}
-
-		for _, filter := range slices.Concat(match.Any, match.All) {
-			if !metadata.decidable(filter.UserInfo, filter.ResourceDescription) {
-				return true
-			}
-		}
+	if !(unknownMatch{metadata: true}).decides(rule) {
+		return true
 	}
 
 	if len(rule.Context)+len(rule.CELPreconditions)+len(rule.Mutation.ForEachMutation) > 0 ||
@@ -459,10 +466,11 @@ func (e *Engine) mayMatch(
 	return matchesDespite(
 		resource, policy, rule, requesterOf(admissionInfo), namespaceLabels,
 		unknownMatch{
-			namespace: err != nil,
-			metadata:  metadataMayChange,
-			subjects:  admissionInfo == nil,
-			roles:     true,
+			namespace:  err != nil,
+			undeclared: undeclaredNamespace(resource),
+			metadata:   metadataMayChange,
+			subjects:   admissionInfo == nil,
+			roles:      true,
 		},
 	)
 }
@@ -494,11 +502,20 @@ func unknownRequester(rule kyvernov1.Rule, identityKnown, namespaceKnown bool) s
 	encoded, err := ruleExpressions(rule)
 	expressions := expressionText(encoded)
 
-	if err != nil || readsUnknownRequest(expressions, identityKnown, namespaceKnown) {
+	if err != nil || readsUnknownRequest(expressions, identityKnown, namespaceKnown) ||
+		(!namespaceKnown && anchorsNamespace(rule.Mutation)) {
 		return "it reads request data that is unknown offline, so its mutation is not applied"
 	}
 
 	return ""
+}
+
+// anchorsNamespace reports whether a patch of mutation depends on a Namespace that is
+// already in the object.
+func anchorsNamespace(mutation any) bool {
+	encoded, err := ruleText(mutation)
+
+	return err != nil || namespaceAnchor.MatchString(encoded)
 }
 
 // readsUnknownRequest reports whether expressions read a request field that the offline
@@ -648,7 +665,7 @@ func (e *Engine) matchConditions(
 		return conditionResult{matches: true}, nil
 	}
 
-	unknown, err := unknownCondition(conditions, state)
+	unknown, err := unknownCondition(conditions, state, requestNamespaceKnown(resource))
 	if err != nil || unknown != "" {
 		return conditionResult{unknown: unknown}, err
 	}

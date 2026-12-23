@@ -14,12 +14,16 @@ type conditionInputs struct {
 	unavailable bool
 	requester   bool
 	object      bool
+	// namespace is the Namespace of the object, on its own or in a larger value.
+	namespace bool
 }
 
 // unknownCondition explains which input of the match conditions is not available
 // offline, or returns an empty string when all of them are.
 func unknownCondition(
-	conditions []admissionregistrationv1.MatchCondition, state *mutationState,
+	conditions []admissionregistrationv1.MatchCondition,
+	state *mutationState,
+	namespaceKnown bool,
 ) (string, error) {
 	inputs, err := readConditionInputs(conditions)
 	if err != nil {
@@ -31,6 +35,8 @@ func unknownCondition(
 		return "a condition reads request data that is unknown offline", nil
 	case state.admissionInfo == nil && inputs.requester:
 		return "a condition reads the requester, which is unknown offline", nil
+	case !namespaceKnown && inputs.namespace:
+		return "a condition reads the namespace, which the object does not declare", nil
 	case state.uncertain && inputs.object:
 		return "a condition reads the object, which an earlier mutation that cannot be " +
 			"evaluated offline may change", nil
@@ -109,10 +115,18 @@ func (i *conditionInputs) add(identifier celast.NavigableExpr) {
 	case "authorizer", ".authorizer":
 		i.unavailable = true
 	case "object", ".object":
-		i.object = true
+		i.addObject(selectedPath(identifier))
 	case "request", ".request":
 		i.addRequest(selectedPath(identifier))
 	}
+}
+
+// addObject records a read of the object's field at path. The object or its metadata used
+// as a value can pass the Namespace on.
+func (i *conditionInputs) addObject(path []string) {
+	i.object = true
+	i.namespace = i.namespace || len(path) == 0 ||
+		(path[0] == "metadata" && (len(path) == 1 || path[1] == "namespace"))
 }
 
 // addRequest records a read of the request field at path. The evaluation leaves the
@@ -127,9 +141,11 @@ func (i *conditionInputs) addRequest(path []string) {
 	}
 
 	switch path[0] {
-	case "kind", "name", "namespace", "operation", "oldObject", "dryRun":
+	case "kind", "name", "operation", "oldObject", "dryRun":
+	case "namespace":
+		i.namespace = true
 	case "object":
-		i.object = true
+		i.addObject(path[1:])
 	case "userInfo":
 		i.requester = true
 		i.unavailable = i.unavailable || len(path) == 1 ||
