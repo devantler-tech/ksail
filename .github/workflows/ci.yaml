@@ -2446,7 +2446,7 @@ jobs:
         uses: ./.github/actions/restore-helm-cache
 
       - name: 📥 Restore Mirror Cache
-        uses: ./.github/actions/restore-mirror-cache
+        uses: $/.github/actions/restore-mirror-cache
         with:
           cache-key: ${{ needs.warm-mirror-cache.outputs.cache-key }}
           artifact-ids: ${{ needs.warm-mirror-cache.outputs.artifact-ids }}
