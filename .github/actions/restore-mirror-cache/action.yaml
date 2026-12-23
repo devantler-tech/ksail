@@ -5,15 +5,11 @@ description: |
 
 inputs:
   run-artifact-only:
-    description: Use the producer artifact without loading its node images.
+    description: Require the producer artifact, so that no cache takes its place.
     required: false
     default: "false"
   artifact-ids:
     description: The four exact current-run artifact IDs emitted by the successful warm job, separated by commas
-    required: false
-    default: ""
-  node-images-artifact-id:
-    description: Artifact with the node images for this test's distribution. Empty when there is none.
     required: false
     default: ""
   require-artifact:
@@ -129,15 +125,6 @@ runs:
         bash "$GITHUB_ACTION_PATH/../warm-mirror-cache/mirror-artifact.sh" verify /tmp/mirror-cache "$CACHE_KEY"
         echo "cache-hit=true" >> "$GITHUB_OUTPUT"
 
-    # Test jobs without this artifact pull their node images from the registries.
-    - name: 📥 Download node images
-      if: inputs.run-artifact-only != 'true' && inputs.node-images-artifact-id != ''
-      uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
-      with:
-        artifact-ids: ${{ inputs.node-images-artifact-id }}
-        path: /tmp/node-images
-        merge-multiple: true
-
     - name: 📦 Import mirror volumes
       if: steps.verify-artifact.outputs.cache-hit == 'true' || steps.restore-cache.outputs.cache-hit == 'true'
       shell: bash
@@ -195,110 +182,6 @@ runs:
           fi
           echo "✅ Restored ecr-public.aws.com mirror cache"
         fi
-
-    - name: 🐳 Load KWOK control plane images
-      if: inputs.run-artifact-only != 'true' && inputs.node-images-artifact-id != ''
-      shell: bash
-      run: |
-        # Pre-load KWOK control plane images into Docker's local cache.
-        # kwokctl's EnsureImage() calls "docker inspect <image>" before pulling;
-        # if the image already exists locally, the pull is skipped entirely.
-        # This avoids Google Artifact Registry rate limits when many KWOK test
-        # jobs run in parallel. See issue #4058 for context. Only KWOK jobs receive
-        # this archive; the others receive the distribution node images instead.
-        if [ -f "/tmp/node-images/kwok-control-plane.tar" ]; then
-          docker load -i /tmp/node-images/kwok-control-plane.tar
-          echo "✅ KWOK control plane images pre-loaded (kwokctl will skip registry.k8s.io pulls)"
-        fi
-
-    - name: 🐳 Load distribution node images
-      if: inputs.run-artifact-only != 'true' && inputs.node-images-artifact-id != ''
-      shell: bash
-      run: |
-        # Pre-load distribution node images (K3s, Kind, Talos) into Docker's
-        # local cache. These images are pulled by the host Docker daemon during
-        # cluster creation — not through containerd mirrors. If the image
-        # already exists locally, the provisioner skips the upstream pull,
-        # avoiding Docker Hub / GHCR rate limits during high-concurrency CI.
-        # See issue #4301 for context.
-        #
-        # docker load restores tag-based lookups but NOT repo digest mappings.
-        # The provisioners/config managers use digest-pinned references from
-        # pkg/fsutil/configmanager/{k3d,kind,talos}/Dockerfile. After loading,
-        # we verify each exact digest reference and re-pull if needed so Docker
-        # records the repo digest mapping. Since layers are already present
-        # from docker load, the re-pull is a lightweight manifest fetch only.
-        if [ -f "/tmp/node-images/kwok-control-plane.tar" ]; then
-          echo "KWOK jobs create no distribution nodes"
-          exit 0
-        fi
-
-        for name in k3s-node kind-node talos-node; do
-          if [ -f "/tmp/node-images/${name}.tar" ]; then
-            if docker load -i "/tmp/node-images/${name}.tar"; then
-              echo "✅ ${name} image pre-loaded"
-            else
-              echo "⚠️ Failed to load ${name}.tar — provisioner will pull from upstream registry"
-            fi
-          else
-            echo "⚠️ ${name}.tar not found — provisioner will pull from upstream registry"
-          fi
-        done
-
-        # Verify exact digest-pinned references resolve after docker load.
-        # If they don't (expected — docker load only restores tags), re-pull
-        # the exact reference. Layers are already present locally so this is
-        # just a manifest download to register the digest mapping.
-        DOCKERFILES=(
-          "pkg/fsutil/configmanager/k3d/Dockerfile"
-          "pkg/fsutil/configmanager/kind/Dockerfile"
-          "pkg/fsutil/configmanager/talos/Dockerfile"
-        )
-
-        for dockerfile in "${DOCKERFILES[@]}"; do
-          if [ ! -f "$dockerfile" ]; then
-            echo "⚠️ Expected Dockerfile not found: $dockerfile"
-            continue
-          fi
-
-          # Extract image reference (skip --platform flags, handle AS stage)
-          from_line=$(grep '^FROM ' "$dockerfile" | head -1)
-          # shellcheck disable=SC2086
-          set -- $from_line
-          shift  # remove FROM
-          while [ $# -gt 0 ] && [[ "$1" == --* ]]; do shift; done
-          image_ref="$1"
-
-          if [ -z "$image_ref" ]; then
-            echo "⚠️ No image reference found in $dockerfile"
-            continue
-          fi
-
-          # Only verify digest-pinned references (tag-only refs work fine after load)
-          if [[ "$image_ref" != *"@"* ]]; then
-            echo "✅ Tag-only reference, no digest verification needed: $image_ref"
-            continue
-          fi
-
-          if docker image inspect "$image_ref" >/dev/null 2>&1; then
-            echo "✅ Exact digest reference available: $image_ref"
-            continue
-          fi
-
-          echo "ℹ️ Digest reference missing after docker load: $image_ref"
-          echo "   Re-pulling to register digest mapping (layers already present)..."
-          if docker pull "$image_ref" --quiet; then
-            if docker image inspect "$image_ref" >/dev/null 2>&1; then
-              echo "✅ Digest reference registered: $image_ref"
-            else
-              echo "⚠️ Pull succeeded but digest still not resolvable: $image_ref"
-              echo "   Provisioner will attempt its own pull at cluster creation time."
-            fi
-          else
-            echo "⚠️ Failed to re-pull digest reference: $image_ref"
-            echo "   Provisioner will attempt its own pull at cluster creation time."
-          fi
-        done
 
     - name: ℹ️ Cache miss notice
       if: inputs.artifact-ids == '' && steps.restore-cache.outputs.cache-hit != 'true'

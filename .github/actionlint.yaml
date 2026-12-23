@@ -3,6 +3,11 @@ paths:
     ignore:
       # Same as below: actionlint v1.7.12 does not recognize GitHub's $/ syntax yet.
       - 'specifying action "\$/\.github/actions/.+" in invalid format because ref is missing'
+      # GitHub runs a step with the background key beside the ones after it, and a
+      # step with the wait key waits for it. actionlint v1.7.12 knows neither yet.
+      # GitHub itself refuses a step without any known key.
+      - 'unexpected key "background" for step to execute action'
+      - 'step must run script with "run" section or run action with "uses" section'
   .github/workflows/system-test-hetzner.yaml:
     ignore:
       # GitHub supports $/ for actions in the same repository at the running

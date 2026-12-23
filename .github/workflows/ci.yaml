@@ -2401,6 +2401,22 @@ jobs:
           go-version-file: go.mod
           cache: false
 
+      # Only KWOK hosts use the KWOK images, and only the others use the node images.
+      # The other restore steps do not need them, so they load in the background.
+      - name: 🐳 Load node images
+        id: node-images
+        background: true
+        if: >-
+          ${{ !inputs.dockerhub_anonymous && (matrix.distribution == 'KWOK'
+          && needs.warm-mirror-cache.outputs.kwok-images-artifact-id
+          || matrix.distribution != 'KWOK' && needs.warm-mirror-cache.outputs.distribution-images-artifact-id) }}
+        uses: ./.github/actions/load-node-images
+        with:
+          artifact-id: >-
+            ${{ matrix.distribution == 'KWOK'
+            && needs.warm-mirror-cache.outputs.kwok-images-artifact-id
+            || needs.warm-mirror-cache.outputs.distribution-images-artifact-id }}
+
       - name: 📥 Restore KSail binary
         # Pin the identical published action until actionlint supports $/ references.
         uses: devantler-tech/ksail/.github/actions/restore-ksail-binary@749ce4fa7764aacd57cdce300b1785a1b4743657
@@ -2434,14 +2450,11 @@ jobs:
         with:
           cache-key: ${{ needs.warm-mirror-cache.outputs.cache-key }}
           artifact-ids: ${{ needs.warm-mirror-cache.outputs.artifact-ids }}
-          # Only KWOK hosts use the KWOK images, and only the others use the node images.
-          node-images-artifact-id: >-
-            ${{ matrix.distribution == 'KWOK'
-            && needs.warm-mirror-cache.outputs.kwok-images-artifact-id
-            || matrix.distribution != 'KWOK' && needs.warm-mirror-cache.outputs.distribution-images-artifact-id
-            || '' }}
           require-artifact: "true"
           run-artifact-only: ${{ inputs.dockerhub_anonymous && 'true' || 'false' }}
+
+      - name: ⏳ Wait for the node images
+        wait: node-images
 
       - name: 📥 Pre-pull registry image for offline ECR check
         if: ${{ matrix.ecr-public-offline == 'true' }}
