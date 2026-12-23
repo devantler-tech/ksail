@@ -20,7 +20,8 @@ import (
 	v1 "helm.sh/helm/v4/pkg/release/v1"
 	helmv4driver "helm.sh/helm/v4/pkg/storage/driver"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/client-go/kubernetes"
+	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/client-go/metadata"
 )
 
 const (
@@ -54,6 +55,12 @@ func normalizeReleaseStorageDriver(driver string) string {
 
 func configuredReleaseStorageDriver() string {
 	return normalizeReleaseStorageDriver(os.Getenv("HELM_DRIVER"))
+}
+
+// usesKubernetesReleaseStorage reports whether Helm keeps its releases in
+// Secrets or ConfigMaps.
+func usesKubernetesReleaseStorage() bool {
+	return ValidateKubernetesReleaseStorageDriver(configuredReleaseStorageDriver()) == nil
 }
 
 // Client represents the default helm implementation used by KSail.
@@ -278,51 +285,18 @@ func (c *Client) UninstallRelease(ctx context.Context, releaseName, namespace st
 // name is deployed in the specified namespace. Failed, pending, uninstalled,
 // and superseded history must not be treated as a live component.
 func (c *Client) ReleaseExists(
-	_ context.Context,
+	ctx context.Context,
 	releaseName, namespace string,
 ) (bool, error) {
 	if releaseName == "" {
 		return false, errReleaseNameRequired
 	}
 
-	cleanup, err := c.switchNamespace(namespace)
-	if err != nil {
-		return false, err
+	if usesKubernetesReleaseStorage() {
+		return c.latestStoredReleaseDeployed(ctx, releaseName, namespace)
 	}
 
-	defer cleanup()
-
-	histClient := helmv4action.NewHistory(c.actionConfig)
-
-	releases, err := histClient.Run(releaseName)
-	if err != nil {
-		if errors.Is(err, helmv4driver.ErrReleaseNotFound) {
-			return false, nil
-		}
-
-		return false, fmt.Errorf("failed to check release history for %q: %w", releaseName, err)
-	}
-
-	latestVersion := -1
-	latestStatus := ""
-
-	for _, release := range releases {
-		accessor, accessorErr := helmv4release.NewAccessor(release)
-		if accessorErr != nil {
-			return false, fmt.Errorf(
-				"failed to access release history for %q: %w",
-				releaseName,
-				accessorErr,
-			)
-		}
-
-		if accessor.Version() > latestVersion {
-			latestVersion = accessor.Version()
-			latestStatus = accessor.Status()
-		}
-	}
-
-	return latestVersion >= 0 && strings.EqualFold(latestStatus, "deployed"), nil
+	return c.latestReleaseDeployed(releaseName, namespace)
 }
 
 // ListReleases returns the latest revision of every Helm release across all
@@ -379,28 +353,28 @@ func (c *Client) GetReleaseStorageLabels(
 		return labels, err
 	}
 
-	metadata, err := c.GetReleaseStorageMetadata(ctx, releaseName, namespace)
+	stored, err := c.GetReleaseStorageMetadata(ctx, releaseName, namespace)
 	if err != nil {
 		return nil, err
 	}
 
-	if _, labelled := metadata.Labels[ArgoCDManagedByLabel]; labelled {
-		return metadata.Labels, nil
+	if _, labelled := stored.Labels[ArgoCDManagedByLabel]; labelled {
+		return stored.Labels, nil
 	}
 
 	// Argo CD writes no Helm records, so an Application that adopted this release leaves its
 	// record unlabelled: ask Argo CD whether it tracks the release's objects.
 	argoLabels, err := c.argoCDReleaseOwnershipLabels(ctx, releaseName, namespace)
 	if errors.Is(err, errArgoCDReleaseNotOwned) {
-		return metadata.Labels, nil
+		return stored.Labels, nil
 	}
 
 	if err != nil {
 		return nil, err
 	}
 
-	owned := make(map[string]string, len(metadata.Labels)+len(argoLabels))
-	maps.Copy(owned, metadata.Labels)
+	owned := make(map[string]string, len(stored.Labels)+len(argoLabels))
+	maps.Copy(owned, stored.Labels)
 	maps.Copy(owned, argoLabels)
 
 	return owned, nil
@@ -432,14 +406,14 @@ func (c *Client) GetReleaseStorageMetadata(
 		return nil, fmt.Errorf("get REST config for release storage labels: %w", err)
 	}
 
-	clientset, err := kubernetes.NewForConfig(restConfig)
+	client, err := metadata.NewForConfig(restConfig)
 	if err != nil {
-		return nil, fmt.Errorf("create kubernetes clientset for release storage labels: %w", err)
+		return nil, fmt.Errorf("create metadata client for release storage labels: %w", err)
 	}
 
 	selector := fmt.Sprintf("name=%s,owner=helm", releaseName)
 
-	return c.fetchReleaseStorageMetadata(ctx, clientset, driver, namespace, selector)
+	return fetchReleaseStorageMetadata(ctx, client, driver, namespace, selector)
 }
 
 // GetReleaseValues returns the user-supplied values for the latest revision of
@@ -462,6 +436,11 @@ func (c *Client) GetReleaseValues(
 		return nil, fmt.Errorf("get release values context cancelled: %w", err)
 	}
 
+	revision, err := c.latestReleaseRevision(ctx, releaseName, namespace)
+	if err != nil {
+		return nil, fmt.Errorf("get release values for %s/%s: %w", namespace, releaseName, err)
+	}
+
 	cleanup, err := c.switchNamespace(namespace)
 	if err != nil {
 		return nil, err
@@ -470,6 +449,7 @@ func (c *Client) GetReleaseValues(
 	defer cleanup()
 
 	getValues := helmv4action.NewGetValues(c.actionConfig)
+	getValues.Version = revision
 
 	values, err := getValues.Run(releaseName)
 	if err != nil {
@@ -479,16 +459,118 @@ func (c *Client) GetReleaseValues(
 	return values, nil
 }
 
+// latestStoredReleaseDeployed reads the latest revision's status from the
+// labels of its storage object. Helm's own history downloads and decodes every
+// retained revision, each up to 1 MB.
+func (c *Client) latestStoredReleaseDeployed(
+	ctx context.Context,
+	releaseName, namespace string,
+) (bool, error) {
+	latest, err := c.GetReleaseStorageMetadata(ctx, releaseName, namespace)
+	if errors.Is(err, ErrNoReleaseStorage) {
+		return false, nil
+	}
+
+	if err != nil {
+		return false, fmt.Errorf("failed to check release history for %q: %w", releaseName, err)
+	}
+
+	return strings.EqualFold(latest.Labels["status"], "deployed"), nil
+}
+
+// latestReleaseDeployed reads the latest revision's status through Helm, for
+// storage drivers that keep no Kubernetes objects.
+func (c *Client) latestReleaseDeployed(releaseName, namespace string) (bool, error) {
+	cleanup, err := c.switchNamespace(namespace)
+	if err != nil {
+		return false, err
+	}
+
+	defer cleanup()
+
+	histClient := helmv4action.NewHistory(c.actionConfig)
+
+	releases, err := histClient.Run(releaseName)
+	if err != nil {
+		if errors.Is(err, helmv4driver.ErrReleaseNotFound) {
+			return false, nil
+		}
+
+		return false, fmt.Errorf("failed to check release history for %q: %w", releaseName, err)
+	}
+
+	latestVersion := -1
+	latestStatus := ""
+
+	for _, release := range releases {
+		accessor, accessorErr := helmv4release.NewAccessor(release)
+		if accessorErr != nil {
+			return false, fmt.Errorf(
+				"failed to access release history for %q: %w",
+				releaseName,
+				accessorErr,
+			)
+		}
+
+		if accessor.Version() > latestVersion {
+			latestVersion = accessor.Version()
+			latestStatus = accessor.Status()
+		}
+	}
+
+	return latestVersion >= 0 && strings.EqualFold(latestStatus, "deployed"), nil
+}
+
+// latestReleaseRevision returns the latest revision of the release, so Helm can
+// read that one instead of downloading every retained revision to find it. It
+// returns 0, which makes Helm look for itself, when Kubernetes holds no storage
+// object for the release or Helm uses another storage driver.
+func (c *Client) latestReleaseRevision(
+	ctx context.Context,
+	releaseName, namespace string,
+) (int, error) {
+	if !usesKubernetesReleaseStorage() {
+		return 0, nil
+	}
+
+	latest, err := c.GetReleaseStorageMetadata(ctx, releaseName, namespace)
+	if errors.Is(err, ErrNoReleaseStorage) {
+		return 0, nil
+	}
+
+	if err != nil {
+		return 0, err
+	}
+
+	revision, err := strconv.Atoi(latest.Labels["version"])
+	if err != nil {
+		return 0, fmt.Errorf("read latest revision: %w", err)
+	}
+
+	return revision, nil
+}
+
 type releaseStorageItem struct {
 	Labels map[string]string
 	UID    string
 }
 
+// releaseStorageResource names the Kubernetes resource that holds Helm releases
+// for a normalized storage driver.
+func releaseStorageResource(driver string) schema.GroupVersionResource {
+	if isConfigMapReleaseStorage(driver) {
+		return schema.GroupVersionResource{Version: "v1", Resource: "configmaps"}
+	}
+
+	return schema.GroupVersionResource{Version: "v1", Resource: "secrets"}
+}
+
 // fetchReleaseStorageMetadata queries either ConfigMaps or Secrets based on
-// the configured Helm storage driver.
-func (c *Client) fetchReleaseStorageMetadata(
+// the configured Helm storage driver. It reads only their metadata, never the
+// release payloads.
+func fetchReleaseStorageMetadata(
 	ctx context.Context,
-	clientset kubernetes.Interface,
+	client metadata.Interface,
 	driver, namespace, selector string,
 ) (*ReleaseStorageMetadata, error) {
 	driver = normalizeReleaseStorageDriver(driver)
@@ -498,41 +580,22 @@ func (c *Client) fetchReleaseStorageMetadata(
 		return nil, err
 	}
 
-	var items []releaseStorageItem
+	resource := releaseStorageResource(driver)
 
-	switch {
-	case isConfigMapReleaseStorage(driver):
-		cmList, err := clientset.CoreV1().ConfigMaps(namespace).List(ctx, metav1.ListOptions{
-			LabelSelector: selector,
+	objects, err := client.Resource(resource).Namespace(namespace).
+		List(ctx, metav1.ListOptions{LabelSelector: selector})
+	if err != nil {
+		return nil, fmt.Errorf(
+			"list helm release %s in namespace %q: %w", resource.Resource, namespace, err,
+		)
+	}
+
+	items := make([]releaseStorageItem, 0, len(objects.Items))
+	for i := range objects.Items {
+		items = append(items, releaseStorageItem{
+			Labels: objects.Items[i].Labels,
+			UID:    string(objects.Items[i].UID),
 		})
-		if err != nil {
-			return nil, fmt.Errorf(
-				"list helm release configmaps in namespace %q: %w", namespace, err,
-			)
-		}
-
-		for i := range cmList.Items {
-			items = append(items, releaseStorageItem{
-				Labels: cmList.Items[i].Labels,
-				UID:    string(cmList.Items[i].UID),
-			})
-		}
-	default:
-		secretList, err := clientset.CoreV1().Secrets(namespace).List(ctx, metav1.ListOptions{
-			LabelSelector: selector,
-		})
-		if err != nil {
-			return nil, fmt.Errorf(
-				"list helm release secrets in namespace %q: %w", namespace, err,
-			)
-		}
-
-		for i := range secretList.Items {
-			items = append(items, releaseStorageItem{
-				Labels: secretList.Items[i].Labels,
-				UID:    string(secretList.Items[i].UID),
-			})
-		}
 	}
 
 	return latestReleaseStorageMetadata(items)
