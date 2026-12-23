@@ -338,60 +338,12 @@ func (c *Client) ListReleases(ctx context.Context) ([]ReleaseInfo, error) {
 		return nil, errListReleasesUnsupported
 	}
 
-	// Helm v4's List.AllNamespaces field is declared but never referenced in
-	// Run(), so setting it has no effect. The only way to query releases across
-	// all namespaces is to reinitialise the action configuration with an empty
-	// namespace, which causes the underlying Secrets storage driver to call
-	// client.CoreV1().Secrets("") — equivalent to v1.NamespaceAll.
-	previousNamespace := c.settings.Namespace()
-	c.settings.SetNamespace("")
-
-	reinitErr := c.actionConfig.Init(
-		c.settings.RESTClientGetter(),
-		"",
-		configuredReleaseStorageDriver(),
-	)
-	if reinitErr != nil {
-		restoreErr := c.restoreNamespace(previousNamespace)
-		if restoreErr != nil {
-			c.debugLog("failed to restore helm namespace after list init failure: %v", restoreErr)
-		}
-
-		return nil, fmt.Errorf("failed to list helm releases: %w", reinitErr)
+	driver := configuredReleaseStorageDriver()
+	if ValidateKubernetesReleaseStorageDriver(driver) == nil {
+		return c.listStoredReleases(ctx, driver)
 	}
 
-	defer func() {
-		restoreErr := c.restoreNamespace(previousNamespace)
-		if restoreErr != nil {
-			c.debugLog("failed to restore helm namespace after listing releases: %v", restoreErr)
-		}
-	}()
-
-	listClient := helmv4action.NewList(c.actionConfig)
-	listClient.All = true
-
-	releases, err := listClient.Run()
-	if err != nil {
-		return nil, fmt.Errorf("failed to list helm releases: %w", err)
-	}
-
-	result := make([]ReleaseInfo, 0, len(releases))
-
-	for _, rel := range releases {
-		accessor, accErr := helmv4release.NewAccessor(rel)
-		if accErr != nil {
-			return nil, fmt.Errorf("failed to access helm release from list result: %w", accErr)
-		}
-
-		result = append(result, ReleaseInfo{
-			Name:      accessor.Name(),
-			Namespace: accessor.Namespace(),
-			Revision:  accessor.Version(),
-			Status:    accessor.Status(),
-		})
-	}
-
-	return result, nil
+	return c.listReleasesWithHelm(driver)
 }
 
 // GetReleaseStorageLabels returns a matching Flux HelmRelease's ownership

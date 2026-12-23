@@ -25,6 +25,8 @@ type updatableUpgraderFake struct {
 	diff *clusterupdate.UpdateResult
 	// updates counts the calls of Update.
 	updates int
+	// reads counts the calls of GetCurrentConfig.
+	reads int
 }
 
 func (f *updatableUpgraderFake) Update(
@@ -52,9 +54,11 @@ func (f *updatableUpgraderFake) DiffConfig(
 	return clusterupdate.NewEmptyUpdateResult(), nil
 }
 
-func (*updatableUpgraderFake) GetCurrentConfig(
+func (f *updatableUpgraderFake) GetCurrentConfig(
 	context.Context, string,
 ) (*v1alpha1.ClusterSpec, *v1alpha1.ProviderSpec, error) {
+	f.reads++
+
 	// Match the distribution and provider writeTestConfigFiles declares, so the
 	// spec diff reports no recreation and only the fake's own diff remains.
 	return &v1alpha1.ClusterSpec{

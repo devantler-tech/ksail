@@ -487,7 +487,7 @@ func ExportComputeUpdateDiff(
 		clusterName: clusterName,
 	}
 
-	return orchestrator.computeUpdateDiff(updater)
+	return orchestrator.computeUpdateDiff(updater, nil)
 }
 
 // ExportApplyOrReportChanges exposes the no-change state-repair boundary for tests.
