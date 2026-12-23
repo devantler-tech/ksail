@@ -20,6 +20,8 @@ Each command becomes one trace, named after the command. Every HTTP and gRPC cal
 
 KSail uses OTLP over HTTP. For gRPC, also set `OTEL_EXPORTER_OTLP_PROTOCOL=grpc`. If your server needs a key, set `OTEL_EXPORTER_OTLP_HEADERS`.
 
+An AI assistant starts KSail itself, and some assistants pass on only a few variables. If its commands give no traces, set the `OTEL_*` variables in the assistant's settings for the KSail MCP server.
+
 ## Turn it down
 
 | To                                | Set                                                                  |
