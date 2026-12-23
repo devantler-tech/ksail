@@ -2443,7 +2443,7 @@ jobs:
           path: ${{ runner.temp }}/calico-legacy-download
 
       - name: 📥 Restore Helm Cache
-        uses: ./.github/actions/restore-helm-cache
+        uses: $/.github/actions/restore-helm-cache
 
       - name: 📥 Restore Mirror Cache
         uses: $/.github/actions/restore-mirror-cache
