@@ -8,6 +8,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/client-go/kubernetes/fake"
 	k8stesting "k8s.io/client-go/testing"
@@ -62,6 +63,23 @@ func TestNestedCleanupLeavesPodsInAnUnownedNamespace(t *testing.T) {
 
 	for _, action := range clientset.Actions() {
 		assert.Equal(t, "get", action.GetVerb())
+	}
+}
+
+// A namespace that is already gone may have a new owner, so its pods are left alone.
+func TestNestedCleanupLeavesPodsWhenTheNamespaceIsAlreadyGone(t *testing.T) {
+	t.Parallel()
+
+	clientset := fake.NewClientset(ownedNamespace("ksail-nested"))
+	clientset.PrependReactor("delete", "namespaces",
+		func(k8stesting.Action) (bool, runtime.Object, error) {
+			return true, nil, apierrors.NewNotFound(corev1.Resource("namespaces"), "ksail-nested")
+		})
+
+	require.NoError(t, lifecycle.DeleteNestedNamespacesForTest(t, clientset, "nested"))
+
+	for _, action := range clientset.Actions() {
+		assert.NotEqual(t, "delete-collection", action.GetVerb())
 	}
 }
 

@@ -985,13 +985,17 @@ func (p *kubernetesCleanupProvisioner) verifyAndDeleteNamespace(
 	err = p.clientset.CoreV1().Namespaces().Delete(ctx, namespaceName, metav1.DeleteOptions{
 		Preconditions: identity,
 	})
-	if err != nil && !apierrors.IsNotFound(err) {
+	if apierrors.IsNotFound(err) {
+		return nil
+	}
+
+	if err != nil {
 		return fmt.Errorf("delete namespace %s: %w", namespaceName, err)
 	}
 
-	// The cluster and its data are going away, so its pods have nothing to finish. Without this, the
-	// namespace waits for their full grace period of 30 seconds or more. It is only faster: when it
-	// fails, the namespace still removes the pods.
+	// The cluster is going away, so its pods get one second to stop instead of their own grace period,
+	// which is 30 seconds by default. This only saves time: when it fails, the namespace still removes
+	// the pods.
 	gracePeriod := int64(1)
 	_ = p.clientset.CoreV1().Pods(namespaceName).DeleteCollection(
 		ctx,
