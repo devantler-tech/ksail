@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"os"
 	"strings"
+	"time"
 
 	"github.com/devantler-tech/ksail/v7/pkg/apis/cluster/v1alpha1"
 	"github.com/devantler-tech/ksail/v7/pkg/cli/flags"
@@ -25,6 +26,7 @@ import (
 	talosprovisioner "github.com/devantler-tech/ksail/v7/pkg/svc/provisioner/cluster/talos"
 	"github.com/devantler-tech/ksail/v7/pkg/svc/state"
 	"github.com/spf13/cobra"
+	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes"
@@ -45,6 +47,10 @@ const (
 	namespaceKsailPrefix    = "ksail-"
 	namespaceK3kPrefix      = "k3k-"
 	namespaceVClusterPrefix = "vcluster-"
+
+	// podStopRequestTimeout limits the requests that only make a deletion faster, so that a host that
+	// does not answer them cannot hold up the deletion itself.
+	podStopRequestTimeout = 5 * time.Second
 )
 
 // SimpleLifecycleConfig defines the configuration for a simple lifecycle command.
@@ -982,6 +988,10 @@ func (p *kubernetesCleanupProvisioner) verifyAndDeleteNamespace(
 		return nil
 	}
 
+	// List the pods while the namespace is known to be ours. Once it is gone, someone else may create
+	// a namespace with the same name.
+	pods := p.listPods(ctx, namespaceName)
+
 	err = p.clientset.CoreV1().Namespaces().Delete(ctx, namespaceName, metav1.DeleteOptions{
 		Preconditions: identity,
 	})
@@ -993,17 +1003,42 @@ func (p *kubernetesCleanupProvisioner) verifyAndDeleteNamespace(
 		return fmt.Errorf("delete namespace %s: %w", namespaceName, err)
 	}
 
-	// The cluster is going away, so its pods get one second to stop instead of their own grace period,
-	// which is 30 seconds by default. This only saves time: when it fails, the namespace still removes
-	// the pods.
-	gracePeriod := int64(1)
-	_ = p.clientset.CoreV1().Pods(namespaceName).DeleteCollection(
-		ctx,
-		metav1.DeleteOptions{GracePeriodSeconds: &gracePeriod},
-		metav1.ListOptions{},
-	)
+	p.stopPods(ctx, pods)
 
 	return nil
+}
+
+// listPods returns the pods in a namespace, or none when the host does not answer in time.
+func (p *kubernetesCleanupProvisioner) listPods(
+	ctx context.Context,
+	namespaceName string,
+) []corev1.Pod {
+	listCtx, cancel := context.WithTimeout(ctx, podStopRequestTimeout)
+	defer cancel()
+
+	pods, err := p.clientset.CoreV1().Pods(namespaceName).List(listCtx, metav1.ListOptions{})
+	if err != nil {
+		return nil
+	}
+
+	return pods.Items
+}
+
+// stopPods gives the pods of a deleted cluster one second to stop instead of their own grace period,
+// which is 30 seconds by default. This only saves time: when it fails, the namespace still removes
+// the pods. The UID keeps a new pod with the same name safe.
+func (p *kubernetesCleanupProvisioner) stopPods(ctx context.Context, pods []corev1.Pod) {
+	stopCtx, cancel := context.WithTimeout(ctx, podStopRequestTimeout)
+	defer cancel()
+
+	gracePeriod := int64(1)
+
+	for _, pod := range pods {
+		_ = p.clientset.CoreV1().Pods(pod.Namespace).Delete(stopCtx, pod.Name, metav1.DeleteOptions{
+			GracePeriodSeconds: &gracePeriod,
+			Preconditions:      &metav1.Preconditions{UID: &pod.UID},
+		})
+	}
 }
 
 // resolveKubernetesOption resolves a value from an environment variable (preferred) or direct config value.
