@@ -244,7 +244,7 @@ func celMayWriteLabels(parser *cel.Env, expression string) bool {
 		}
 
 		object := expr.AsStruct()
-		if object.TypeName() == celPatchType {
+		if celTypeName(object) == celPatchType {
 			writes = writes || celPatchMayWriteLabels(object)
 		} else {
 			writes = writes || celObjectMayWriteLabels(object)
@@ -252,6 +252,11 @@ func celMayWriteLabels(parser *cel.Env, expression string) bool {
 	}))
 
 	return writes
+}
+
+// celTypeName returns the type of object without the leading dot that names the root scope.
+func celTypeName(object celast.StructExpr) string {
+	return strings.TrimPrefix(object.TypeName(), ".")
 }
 
 // celPatchMayWriteLabels reports whether a JSON patch operation is on labels, or on a path
@@ -282,7 +287,7 @@ func celObjectMayWriteLabels(object celast.StructExpr) bool {
 		field := entry.AsStructField()
 
 		return field.Name() == labelsField ||
-			(object.TypeName() == celObjectType && field.Name() == metadataField &&
+			(celTypeName(object) == celObjectType && field.Name() == metadataField &&
 				field.Value().Kind() != celast.StructKind)
 	})
 }

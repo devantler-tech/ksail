@@ -233,6 +233,8 @@ func TestMutatingPolicyExpressionDecidesWhetherLabelsAreKnown(t *testing.T) {
 		`Object{metadata: Object.metadata{annotations: Object.metadata.annotations{a: "b"}}}`:   true,
 		`Object{metadata: Object.metadata{labels: Object.metadata.labels{env: "prod"}}}`:        false,
 		"Object{metadata: Object.metadata{labels // all\n : Object.metadata.labels{a: \"b\"}}}": false,
+		`[.JSONPatch{op: "remove", path: "/metadata/labels/env"}]`:                              false,
+		`.Object{metadata: variables.metadata}`:                                                 false,
 		`Object{metadata: variables.metadata}`:                                                  false,
 		`not an expression`:                                                                     false,
 	} {
