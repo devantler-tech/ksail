@@ -54,7 +54,7 @@ jobs:
   # Check API quota before selecting jobs, using the same checkout and runner.
   changes:
     name: 🔍 Detect Changes
-    if: github.event_name != 'merge_group' && !inputs.run_local_recovery_trial
+    if: ${{ !inputs.run_local_recovery_trial }}
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 10
     permissions:
@@ -103,6 +103,8 @@ jobs:
           MAX_WAIT: "240"
         run: bash .github/actions/rate-limit-gate/wait-for-rate-limit.sh
 
+      # In the merge queue this sees one entry's own changes, not those of the entries
+      # ahead of it. The queue must therefore require every entry to pass (ALLGREEN).
       - name: 🔍 Filter paths
         timeout-minutes: 5
         uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
@@ -744,7 +746,8 @@ jobs:
     # more. validate-go-project.yaml carries its own `pull_request:` / `merge_group:`
     # triggers alongside its `workflow_call` interface, so GitHub already runs the
     # complete Go suite directly on every pull request here, with no help from this
-    # file. That direct run publishes its checks WITHOUT this caller's name
+    # file. Its Go jobs skip themselves in the merge queue, where `home-isolation`
+    # below is the run that tests the whole module. That direct run publishes its checks WITHOUT this caller's name
     # prefix, which is why a prefix-filtered read of a pull request shows "skipped"
     # over a suite that has in fact passed (ksail#6563, ksail#6564 — both closed as
     # measurement errors of exactly that shape).
@@ -796,7 +799,8 @@ jobs:
 
   # Gate: wait for the invoked Go workflow, then retain the independent check
   # verification before starting expensive system tests. Organization-required
-  # checks remain enforced separately. This gate does not run on workflow_dispatch.
+  # checks remain enforced separately. This gate runs on pull requests only: in the
+  # merge queue the system tests start without waiting.
   wait-for-validate-go:
     name: ⏳ Wait for Go Validation
     runs-on: ubuntu-latest
@@ -987,7 +991,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 40
     needs: [changes]
-    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && (needs.changes.outputs.code == 'true' || needs.changes.outputs.cli == 'true' || needs.changes.outputs.system-test == 'true' || needs.changes.outputs.kubeconform-cancellation == 'true'))
+    if: github.event_name == 'workflow_dispatch' || (contains(fromJSON('["pull_request","merge_group"]'), github.event_name) && (needs.changes.outputs.code == 'true' || needs.changes.outputs.cli == 'true' || needs.changes.outputs.system-test == 'true' || needs.changes.outputs.kubeconform-cancellation == 'true'))
     permissions:
       actions: read # downloads the Go build cache that main published
       contents: read
@@ -1027,6 +1031,9 @@ jobs:
         with:
           go-version: ${{ steps.setup-go.outputs.go-version }}
           output-path: /usr/local/bin/ksail
+          # Only that pull request or queue entry could read its copy, which saves half a minute and takes the space
+          # of the shared caches.
+          save: ${{ github.event_name == 'workflow_dispatch' }}
 
       - name: 🧪 Repeat schema cancellation acceptance
         id: schema-cancellation
@@ -1141,7 +1148,7 @@ jobs:
     timeout-minutes: 40
     needs: [changes]
     if: >-
-      (github.event_name == 'pull_request' && needs.changes.outputs.system-test == 'true')
+      (contains(fromJSON('["pull_request","merge_group"]'), github.event_name) && needs.changes.outputs.system-test == 'true')
       || (github.event_name == 'workflow_dispatch' && inputs.run_system_tests == true && !inputs.run_local_recovery_trial)
       || (github.event_name == 'push' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch))
     permissions:
@@ -1277,6 +1284,8 @@ jobs:
     # (pkg/svc/chat/docs_generated.go) are generated from docs/src/content/docs
     # and go stale on docs-only PRs otherwise.
     needs: [changes]
+    # Not in the merge queue, where nothing can be committed: a run on main opens a pull request
+    # when two merged changes together leave a generated file out of date.
     if: >-
       github.event_name != 'merge_group'
       && (needs.changes.outputs.schema == 'true'
@@ -1639,7 +1648,7 @@ jobs:
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 40
     needs: [changes]
-    if: github.event_name != 'merge_group' && needs.changes.outputs.code == 'true'
+    if: needs.changes.outputs.code == 'true'
     permissions:
       contents: read
     strategy:
@@ -1867,7 +1876,7 @@ jobs:
     name: 📚 Build Documentation
     runs-on: ubuntu-latest
     needs: [changes]
-    if: github.event_name == 'pull_request' && needs.changes.outputs.docs == 'true'
+    if: contains(fromJSON('["pull_request","merge_group"]'), github.event_name) && needs.changes.outputs.docs == 'true'
     timeout-minutes: 10
     permissions:
       contents: read
@@ -1897,7 +1906,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     needs: [changes]
-    if: github.event_name != 'merge_group' && needs.changes.outputs.vsce == 'true'
+    if: needs.changes.outputs.vsce == 'true'
     permissions:
       contents: read
     defaults:
@@ -1942,7 +1951,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     needs: [changes]
-    if: github.event_name != 'merge_group' && needs.changes.outputs.copilot-plugin == 'true'
+    if: needs.changes.outputs.copilot-plugin == 'true'
     permissions:
       contents: read
     steps:
@@ -1970,7 +1979,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     needs: [changes]
-    if: github.event_name != 'merge_group' && needs.changes.outputs.operator-chart == 'true'
+    if: needs.changes.outputs.operator-chart == 'true'
     permissions:
       contents: read
     steps:
@@ -2013,7 +2022,7 @@ jobs:
       !cancelled()
       && !inputs.run_local_recovery_trial
       && (
-        (github.event_name == 'pull_request' && needs.changes.outputs.operator-chart == 'true')
+        (contains(fromJSON('["pull_request","merge_group"]'), github.event_name) && needs.changes.outputs.operator-chart == 'true')
         || github.event_name == 'workflow_dispatch'
       )
     permissions:
@@ -2055,13 +2064,21 @@ jobs:
         (github.event_name == 'pull_request'
         && needs.changes.outputs.system-test == 'true'
         && github.event.pull_request.head.repo.full_name == github.repository)
+        || (github.event_name == 'merge_group' && needs.changes.outputs.system-test == 'true')
         || (github.event_name == 'workflow_dispatch' && inputs.run_system_tests == true && !inputs.run_local_recovery_trial)
       )
     permissions:
       contents: read
     outputs:
       cache-key: ${{ steps.warm.outputs.cache-key }}
-      artifact-id: ${{ steps.mirror-artifact.outputs.artifact-id }}
+      artifact-ids: >-
+        ${{ format('{0},{1},{2},{3}',
+        steps.mirror-artifact-docker.outputs.artifact-id,
+        steps.mirror-artifact-ghcr.outputs.artifact-id,
+        steps.mirror-artifact-quay.outputs.artifact-id,
+        steps.mirror-artifact-other.outputs.artifact-id) }}
+      kwok-images-artifact-id: ${{ steps.kwok-images.outputs.artifact-id }}
+      distribution-images-artifact-id: ${{ steps.distribution-images.outputs.artifact-id }}
     steps:
       - name: 📄 Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -2120,15 +2137,73 @@ jobs:
         with:
           cold-run: ${{ inputs.dockerhub_anonymous && 'true' || 'false' }}
 
-      - name: 📤 Publish validated mirror artifact
-        id: mirror-artifact
+      # Every cluster test downloads all of these. Separate artifacts download at the same time,
+      # which one 2.6 GB artifact cannot. SHA256SUMS covers every archive, so a missing part fails.
+      - name: 📤 Publish validated mirror archives (Docker Hub)
+        id: mirror-artifact-docker
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: mirror-cache-${{ github.run_id }}-${{ github.run_attempt }}
+          name: mirror-cache-docker-${{ github.run_id }}-${{ github.run_attempt }}
           path: |
-            ${{ steps.warm.outputs.archive-path }}/*.tar
+            ${{ steps.warm.outputs.archive-path }}/docker.io.tar
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+
+      - name: 📤 Publish validated mirror archives (GHCR)
+        id: mirror-artifact-ghcr
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: mirror-cache-ghcr-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ steps.warm.outputs.archive-path }}/ghcr.io.tar
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+
+      - name: 📤 Publish validated mirror archives (Quay)
+        id: mirror-artifact-quay
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: mirror-cache-quay-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ steps.warm.outputs.archive-path }}/quay.io.tar
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+
+      - name: 📤 Publish validated mirror archives (other registries and checksums)
+        id: mirror-artifact-other
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: mirror-cache-other-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ steps.warm.outputs.archive-path }}/registry.k8s.io.tar
+            ${{ steps.warm.outputs.archive-path }}/ecr-public.aws.com.tar
             ${{ steps.warm.outputs.archive-path }}/cache-key
             ${{ steps.warm.outputs.archive-path }}/SHA256SUMS
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+
+      - name: 📤 Publish KWOK images
+        id: kwok-images
+        if: steps.warm.outputs.kwok-images-saved == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: kwok-images-${{ github.run_id }}-${{ github.run_attempt }}
+          path: /tmp/kwok-cache/*.tar
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+
+      - name: 📤 Publish distribution node images
+        id: distribution-images
+        if: steps.warm.outputs.distribution-images-saved == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: distribution-images-${{ github.run_id }}-${{ github.run_attempt }}
+          path: /tmp/dist-node-cache/*.tar
           if-no-files-found: error
           compression-level: 0
           retention-days: 1
@@ -2138,8 +2213,7 @@ jobs:
   system-test-docker:
     name: 🧪 System Test (Docker) (${{ matrix.distribution }}, ${{ matrix.provider }}, ${{ matrix.init }}, ${{ matrix.effective-args || matrix.args }})
     runs-on: ubuntu-26.04
-    # The Talos host + full nested Kubernetes-provider coverage (Vanilla,K3s,VCluster,Talos)
-    # has a ~77-min worst case. 120 gives comfortable headroom to absorb runtime variance
+    # The longest scenarios take about 15 minutes. 120 leaves room for slow runners and registries
     # without trimming test coverage.
     timeout-minutes: 120
     needs:
@@ -2159,6 +2233,7 @@ jobs:
         (github.event_name == 'pull_request'
         && needs.changes.outputs.system-test == 'true'
         && github.event.pull_request.head.repo.full_name == github.repository)
+        || (github.event_name == 'merge_group' && needs.changes.outputs.system-test == 'true')
         || (github.event_name == 'workflow_dispatch' && inputs.run_system_tests == true && !inputs.run_local_recovery_trial)
       )
     permissions:
@@ -2173,8 +2248,9 @@ jobs:
       # them start together: no max-parallel.
       fail-fast: false
       matrix:
-        # The first axis is outermost: when runners are scarce, create every default/nested host
-        # and full-stack case early, with the measured long Talos upgrade first.
+        # The first axis is outermost: when runners are scarce, create every default host and
+        # full-stack case early, with the measured long Talos upgrade first. The nested Talos host has
+        # arguments of its own, so it is created after them.
         args:
           - ""
           - "--name system-test-cluster --cni Cilium --csi Enabled --load-balancer Enabled --metrics-server Enabled --policy-engine Kyverno --cert-manager Enabled --gitops-engine Flux"
@@ -2217,6 +2293,12 @@ jobs:
             effective-args: "--name system-test-cluster"
             kubernetes-upgrade-from: "v1.36.2"
             kubernetes-upgrade-to: "v1.37.1"
+          # The upgrade above and the nested clusters are the two longest Talos trials, so each
+          # has a host of its own.
+          - distribution: Talos
+            provider: Docker
+            init: true
+            args: "--name nested-talos-host"
             test-kubernetes-provider: "true"
           - distribution: VCluster
             provider: Docker
@@ -2351,7 +2433,13 @@ jobs:
         uses: ./.github/actions/restore-mirror-cache
         with:
           cache-key: ${{ needs.warm-mirror-cache.outputs.cache-key }}
-          artifact-id: ${{ needs.warm-mirror-cache.outputs.artifact-id }}
+          artifact-ids: ${{ needs.warm-mirror-cache.outputs.artifact-ids }}
+          # Only KWOK hosts use the KWOK images, and only the others use the node images.
+          node-images-artifact-id: >-
+            ${{ matrix.distribution == 'KWOK'
+            && needs.warm-mirror-cache.outputs.kwok-images-artifact-id
+            || matrix.distribution != 'KWOK' && needs.warm-mirror-cache.outputs.distribution-images-artifact-id
+            || '' }}
           require-artifact: "true"
           run-artifact-only: ${{ inputs.dockerhub_anonymous && 'true' || 'false' }}
 
@@ -2495,7 +2583,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     needs: [changes]
-    if: github.event_name != 'merge_group' && needs.changes.outputs.dependency-test-graph == 'true'
+    if: needs.changes.outputs.dependency-test-graph == 'true'
     permissions:
       contents: read
     steps:
@@ -2579,7 +2667,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     needs: [changes]
-    if: github.event_name != 'merge_group' && needs.changes.outputs.todos-contract == 'true'
+    if: needs.changes.outputs.todos-contract == 'true'
     permissions:
       contents: read
     steps:
@@ -2627,7 +2715,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     needs: [changes]
-    if: github.event_name != 'merge_group' && needs.changes.outputs.todos-contract == 'true'
+    if: needs.changes.outputs.todos-contract == 'true'
     permissions:
       contents: read # Fetch the exact candidate programs.
       actions: read # Read back artifact metadata for this run only.
@@ -2736,7 +2824,7 @@ jobs:
     runs-on: macos-latest
     timeout-minutes: 10
     needs: [changes]
-    if: github.event_name != 'merge_group' && needs.changes.outputs.todos-contract == 'true'
+    if: needs.changes.outputs.todos-contract == 'true'
     permissions:
       contents: read
     steps:
@@ -2773,14 +2861,14 @@ jobs:
   # Runs the Go suite when only the release build configuration changed. The org-required Go
   # validation skips its test job on such a pull request, because no Go file changed, while
   # Go tests assert on exactly these files (see the release-config filter, ksail#7400).
-  # Pull requests only: on main, ci-go already runs the whole suite on every push
+  # Pull requests and the merge queue only: on main, ci-go already runs the whole suite on every push
   # (test-default-branch).
   test-release-config:
     name: 🧪 Test Release Configuration
     runs-on: ubuntu-latest
     timeout-minutes: 30
     needs: [changes]
-    if: github.event_name == 'pull_request' && needs.changes.outputs.release-config == 'true'
+    if: contains(fromJSON('["pull_request","merge_group"]'), github.event_name) && needs.changes.outputs.release-config == 'true'
     permissions:
       contents: read
     steps:
@@ -2788,8 +2876,8 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          repository: ${{ github.event.pull_request.head.repo.full_name }}
-          ref: ${{ github.event.pull_request.head.sha }}
+          repository: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name || github.repository }}
+          ref: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
 
       - name: 🧹 Free disk space
         # This tree is the pull request head, which may be older than the early script.
@@ -3108,7 +3196,7 @@ jobs:
 
       - name: 🔍 Require the selected Calico baseline
         if: >-
-          (github.event_name == 'pull_request' && needs.changes.outputs.system-test == 'true')
+          (contains(fromJSON('["pull_request","merge_group"]'), github.event_name) && needs.changes.outputs.system-test == 'true')
           || (github.event_name == 'workflow_dispatch' && inputs.run_system_tests == true && !inputs.run_local_recovery_trial)
           || (github.event_name == 'push' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch))
         env:

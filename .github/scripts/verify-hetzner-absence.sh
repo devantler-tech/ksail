@@ -21,6 +21,7 @@ read_family() {
 	local query_args=(--data-urlencode per_page=50)
 	[[ "${root}" != images ]] || query_args+=(--data-urlencode type=snapshot --data-urlencode type=backup --data-urlencode include_deprecated=true)
 	: >"${inventory_dir}/ids" || return 2
+	: >"${inventory_dir}/status" || return 2
 	# This is bounded pagination, not polling. Never follow a response-supplied URL.
 	while [[ "${page}" -le 100 ]]; do
 		# Keep the credential out of argv and ignore any ambient curl configuration.
@@ -31,6 +32,7 @@ read_family() {
 				--url "https://api.hetzner.cloud/v1/${root}" \
 				--output "${inventory_dir}/response.json" --write-out '%{http_code}' 2>"${inventory_dir}/error")" ||
 			[[ "${http_status}" != 200 ]]; then
+			printf '%s' "${http_status}" >"${inventory_dir}/status"
 			return 2
 		fi
 		if ! page_info="$(jq -ser --arg root "${root}" --argjson page "${page}" '
@@ -70,12 +72,25 @@ read_family() {
 	return 2
 }
 
+# Name what stopped a read without printing anything the provider sent.
+failure_reason() {
+	local http_status
+	http_status="$(<"${inventory_dir}/status")"
+	case "${http_status}" in
+	000) echo no-response ;;
+	# A status is only recorded for a failed read, so 200 means the body was cut off.
+	200) echo incomplete-response ;;
+	[1-9][0-9][0-9]) echo "http-${http_status}" ;;
+	*) echo invalid-response ;;
+	esac
+}
+
 # Include resources created by the provider, CCM, CSI and Talos image uploader.
 # Images exclude vendor-supplied system/app images, which are not project assets.
 for family in server:servers primary-ip:primary_ips floating-ip:floating_ips volume:volumes load-balancer:load_balancers network:networks firewall:firewalls placement-group:placement_groups ssh-key:ssh_keys image:images; do
 	kind="${family%%:*}"
 	if ! count="$(read_family "${family#*:}")"; then
-		echo "FAMILY ${kind} UNVERIFIED reason=read-or-invalid-response"
+		echo "FAMILY ${kind} UNVERIFIED reason=$(failure_reason)"
 		unverified=1
 	elif [[ "${count}" -ne 0 ]]; then
 		echo "FAMILY ${kind} NONEMPTY count=${count}"
