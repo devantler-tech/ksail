@@ -45,6 +45,9 @@ ksail cluster update --dry-run
 ksail cluster update --dry-run --output json | jq .recreateRequired
 ```
 
+Without `--yes`, KSail asks before it removes nodes, and before it updates another cluster than `ksail.yaml` describes
+(another name, provider or distribution). Without a terminal, as in CI, such an update stops until you pass `--yes`.
+
 ## Drift Detection
 
 `ksail cluster diff` compares the desired configuration in `ksail.yaml` against the live cluster state and reports any drift — without applying changes. Use it in CI pipelines or monitoring workflows to catch unintended drift early.

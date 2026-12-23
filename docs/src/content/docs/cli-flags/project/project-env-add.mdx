@@ -24,7 +24,7 @@ the destination discovers its own context after cluster creation.
 
 SOPS-encrypted files (*.enc.yaml) are copied verbatim with only their path
 repointed; re-encrypt them to the new environment's recipients afterwards with
-`ksail cipher` if the environments use different keys.
+`ksail workload cipher` if the environments use different keys.
 
 Examples:
   # Clone the "prod" environment into a new "staging" environment
