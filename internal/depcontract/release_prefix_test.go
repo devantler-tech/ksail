@@ -9,14 +9,20 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-const quietPrefix = "    commit-message:\n      prefix: ci\n"
+const (
+	quietPrefix = "    commit-message:\n      prefix: ci\n"
+
+	// guideEntry is the entry for the example workflow in the CI/CD guide.
+	guideEntry = "  - package-ecosystem: github-actions\n    directory: /docs/src/examples\n"
+)
 
 var errToolingUpdateReleases = errors.New(
 	"a dependency update that does not reach users would publish a KSail release",
 )
 
 // TestToolingUpdatesDoNotRelease guards the commit prefix of the updates that never reach users:
-// workflow actions, the documentation site and the VS Code extension's development tools.
+// workflow actions, the example workflow in the CI/CD guide, the documentation site and the VS Code
+// extension's development tools.
 //
 // Without an explicit prefix Dependabot copies the one it finds in the history, `fix`, and
 // semantic-release publishes a version for each `fix`. In December 2026 that was more than half
@@ -64,7 +70,7 @@ func TestCheckToolingUpdatesDoNotRelease(t *testing.T) {
 
 	const (
 		actions = "updates:\n  - package-ecosystem: github-actions\n    directory: /\n"
-		docs    = "  - package-ecosystem: npm\n    directory: /docs\n"
+		docs    = guideEntry + quietPrefix + "  - package-ecosystem: npm\n    directory: /docs\n"
 		vsce    = "  - package-ecosystem: npm\n    directory: /vsce\n"
 		fix     = "    commit-message:\n      prefix: fix\n"
 		dev     = fix + "      prefix-development: chore\n"
@@ -119,6 +125,35 @@ func TestCheckToolingUpdatesDoNotRelease(t *testing.T) {
 	}
 }
 
+// TestGuideExampleUpdatesDoNotRelease covers the entry for the example workflow in the CI/CD guide.
+func TestGuideExampleUpdatesDoNotRelease(t *testing.T) {
+	t.Parallel()
+
+	const (
+		actions = "updates:\n  - package-ecosystem: github-actions\n    directory: /\n" + quietPrefix
+		others  = "  - package-ecosystem: npm\n    directory: /docs\n" + quietPrefix +
+			"  - package-ecosystem: npm\n    directory: /vsce\n" + quietPrefix
+	)
+
+	for name, testCase := range map[string]struct {
+		guide   string
+		wantErr error
+	}{
+		"quiet prefix":     {guideEntry + quietPrefix, nil},
+		"releasing prefix": {guideEntry + "    commit-message:\n      prefix: fix\n", errToolingUpdateReleases},
+		"missing entry":    {"", errToolingUpdateReleases},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			err := checkToolingUpdatesDoNotRelease([]byte(actions + testCase.guide + others))
+			if !errors.Is(err, testCase.wantErr) {
+				t.Fatalf("check error = %v, want %v", err, testCase.wantErr)
+			}
+		})
+	}
+}
+
 // checkToolingUpdatesDoNotRelease reports whether every tooling entry names a commit prefix that
 // publishes nothing.
 func checkToolingUpdatesDoNotRelease(contents []byte) error {
@@ -137,6 +172,7 @@ func checkToolingUpdatesDoNotRelease(contents []byte) error {
 		prefixes func(dependabotUpdate) []string
 	}{
 		{"github-actions", "/", allPrefixes},
+		{"github-actions", "/docs/src/examples", allPrefixes},
 		{"npm", "/docs", allPrefixes},
 		{"npm", "/vsce", developmentPrefixes},
 	} {

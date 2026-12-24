@@ -4,4 +4,4 @@
 # Image mappings:
 # - ghcr.io/argoproj/argo-helm/argo-cd → chart version (OCI chart artifact tag)
 
-FROM ghcr.io/argoproj/argo-helm/argo-cd:10.20.13@sha256:d5aacf6d0a8ee5a2f80dca2eac9d1a184bc92c41aaeb1e9916b50e3efa911ee5
+FROM ghcr.io/argoproj/argo-helm/argo-cd:10.20.14@sha256:2709b205f2cc5c2e9e013e2c7bb47b6ae295978e4a2bbcd02778862ecbdcaca3
