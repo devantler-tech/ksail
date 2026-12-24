@@ -12,6 +12,7 @@ import (
 	"github.com/docker/docker/api/types/container"
 	"github.com/docker/docker/api/types/image"
 	"github.com/docker/docker/api/types/network"
+	"github.com/docker/docker/api/types/system"
 	"github.com/docker/docker/api/types/volume"
 	"github.com/docker/docker/client"
 	"github.com/opencontainers/image-spec/specs-go/v1"
@@ -1101,6 +1102,66 @@ func (_c *MockAPIClient_ImagePull_Call) Return(readCloser io.ReadCloser, err err
 }
 
 func (_c *MockAPIClient_ImagePull_Call) RunAndReturn(run func(ctx context.Context, ref string, options image.PullOptions) (io.ReadCloser, error)) *MockAPIClient_ImagePull_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
+// Info provides a mock function for the type MockAPIClient
+func (_mock *MockAPIClient) Info(ctx context.Context) (system.Info, error) {
+	ret := _mock.Called(ctx)
+
+	if len(ret) == 0 {
+		panic("no return value specified for Info")
+	}
+
+	var r0 system.Info
+	var r1 error
+	if returnFunc, ok := ret.Get(0).(func(context.Context) (system.Info, error)); ok {
+		return returnFunc(ctx)
+	}
+	if returnFunc, ok := ret.Get(0).(func(context.Context) system.Info); ok {
+		r0 = returnFunc(ctx)
+	} else {
+		r0 = ret.Get(0).(system.Info)
+	}
+	if returnFunc, ok := ret.Get(1).(func(context.Context) error); ok {
+		r1 = returnFunc(ctx)
+	} else {
+		r1 = ret.Error(1)
+	}
+	return r0, r1
+}
+
+// MockAPIClient_Info_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'Info'
+type MockAPIClient_Info_Call struct {
+	*mock.Call
+}
+
+// Info is a helper method to define mock.On call
+//   - ctx context.Context
+func (_e *MockAPIClient_Expecter) Info(ctx any) *MockAPIClient_Info_Call {
+	return &MockAPIClient_Info_Call{Call: _e.mock.On("Info", ctx)}
+}
+
+func (_c *MockAPIClient_Info_Call) Run(run func(ctx context.Context)) *MockAPIClient_Info_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 context.Context
+		if args[0] != nil {
+			arg0 = args[0].(context.Context)
+		}
+		run(
+			arg0,
+		)
+	})
+	return _c
+}
+
+func (_c *MockAPIClient_Info_Call) Return(info system.Info, err error) *MockAPIClient_Info_Call {
+	_c.Call.Return(info, err)
+	return _c
+}
+
+func (_c *MockAPIClient_Info_Call) RunAndReturn(run func(ctx context.Context) (system.Info, error)) *MockAPIClient_Info_Call {
 	_c.Call.Return(run)
 	return _c
 }
