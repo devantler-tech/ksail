@@ -100,6 +100,7 @@ func runWithArgs(args []string) int {
 	finish(executed, err)
 
 	if hasTerminal() {
+		allowBackgroundOutput()
 		run.Notice(executed, err, os.Stderr)
 	}
 
