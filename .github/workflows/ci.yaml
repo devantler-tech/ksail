@@ -2512,9 +2512,28 @@ jobs:
           require-artifact: "true"
           run-artifact-only: ${{ inputs.dockerhub_anonymous && 'true' || 'false' }}
 
-      # On a slow machine the new connection can crawl as well, and this download is the largest.
+      # Single connections sometimes crawl while the same machine downloads other files at full speed.
+      # So the second try is cut short too, and only the last one may take its time.
       - name: 🔁 Restore Mirror Cache again
+        id: mirror-cache-again
         if: steps.mirror-cache.outcome == 'failure'
+        timeout-minutes: 5
+        continue-on-error: true
+        uses: $/.github/actions/restore-mirror-cache
+        with:
+          cache-key: ${{ needs.warm-mirror-cache.outputs.cache-key }}
+          artifact-ids: ${{ needs.warm-mirror-cache.outputs.artifact-ids }}
+          # Only KWOK hosts use the KWOK images, and only the others use the node images.
+          node-images-artifact-id: >-
+            ${{ matrix.distribution == 'KWOK'
+            && needs.warm-mirror-cache.outputs.kwok-images-artifact-id
+            || matrix.distribution != 'KWOK' && needs.warm-mirror-cache.outputs.distribution-images-artifact-id
+            || '' }}
+          require-artifact: "true"
+          run-artifact-only: ${{ inputs.dockerhub_anonymous && 'true' || 'false' }}
+
+      - name: 🔁 Restore Mirror Cache a last time
+        if: steps.mirror-cache-again.outcome == 'failure'
         timeout-minutes: 60
         uses: $/.github/actions/restore-mirror-cache
         with:
