@@ -11,7 +11,6 @@ import (
 	"github.com/devantler-tech/ksail/v7/pkg/apis/cluster/v1alpha1"
 	"github.com/devantler-tech/ksail/v7/pkg/cli/ui/confirm"
 	"github.com/devantler-tech/ksail/v7/pkg/envvar"
-	ksailconfigmanager "github.com/devantler-tech/ksail/v7/pkg/fsutil/configmanager/ksail"
 	"github.com/devantler-tech/ksail/v7/pkg/notify"
 	"github.com/devantler-tech/ksail/v7/pkg/svc/provisioner/cluster/clusterupdate"
 	"github.com/spf13/cobra"
@@ -44,28 +43,20 @@ type clusterIdentity struct {
 	name, context string
 	// writtenContext is the context before KSail expands variables in it or derives one from the name.
 	writtenContext string
-	// loadedContext is the context that KSail loads, also before that. The environment can replace the one in the file.
-	loadedContext string
-	distribution  v1alpha1.Distribution
-	provider      v1alpha1.Provider
+	// environmentContext is the context from the environment, when it adds or replaces the one in the file.
+	environmentContext string
+	distribution       v1alpha1.Distribution
+	provider           v1alpha1.Provider
 }
 
 // identityInFile tells which cluster the config file was written for. The environment adds only what the
 // file leaves out, so a variable that is left over in the shell cannot hide another cluster in the file. It reads
 // the content that KSail loaded: the file itself can have changed since.
-func identityInFile(configFile string, content []byte) (clusterIdentity, error) {
-	config, err := ksailconfigmanager.InitializeViper(configFile)
-	if err != nil {
-		return clusterIdentity{}, fmt.Errorf("find config file: %w", err)
-	}
-
+func identityInFile(config *viper.Viper, content []byte) (clusterIdentity, error) {
 	fileOnly := viper.New()
 	fileOnly.SetConfigType("yaml")
-	config.SetConfigType("yaml")
 
-	err = errors.Join(
-		config.ReadConfig(bytes.NewReader(content)), fileOnly.ReadConfig(bytes.NewReader(content)),
-	)
+	err := fileOnly.ReadConfig(bytes.NewReader(content))
 	if err != nil {
 		return clusterIdentity{}, fmt.Errorf("parse config file: %w", err)
 	}
@@ -74,9 +65,10 @@ func identityInFile(configFile string, content []byte) (clusterIdentity, error) 
 		return cmp.Or(fileOnly.GetString(key), loadedSetting(config, key))
 	})
 
-	inFile.loadedContext = strings.TrimSpace(
-		loadedSetting(config, "spec.cluster.connection.context"),
-	)
+	loadedContext := loadedSetting(config, "spec.cluster.connection.context")
+	if loadedContext != fileOnly.GetString("spec.cluster.connection.context") {
+		inFile.environmentContext = strings.TrimSpace(envvar.Expand(loadedContext))
+	}
 
 	// The context alone also tells which cluster the file was written for. A name from the environment does
 	// not replace it.
@@ -160,7 +152,7 @@ func isCloudDistribution(distribution v1alpha1.Distribution) bool {
 func identityOfTarget(target *v1alpha1.Cluster, nameOption string) clusterIdentity {
 	return clusterIdentity{
 		name:         cmp.Or(nameOption, target.Name),
-		context:      strings.TrimSpace(envvar.Expand(target.Spec.Cluster.Connection.Context)),
+		context:      strings.TrimSpace(target.Spec.Cluster.Connection.Context),
 		distribution: canonical(target.Spec.Cluster.Distribution, v1alpha1.ValidDistributions()),
 		provider:     canonical(target.Spec.Cluster.Provider, v1alpha1.ValidProviders()),
 	}
@@ -189,9 +181,9 @@ func pointsAtCluster(cmd *cobra.Command) bool {
 // describes. An update applies the whole file, so a file for a small local cluster would otherwise change
 // any cluster that --name or --provider points at.
 func differencesFromFile(
-	cmd *cobra.Command, configFile string, content []byte, target *v1alpha1.Cluster,
+	cmd *cobra.Command, config *viper.Viper, content []byte, target *v1alpha1.Cluster,
 ) ([]string, error) {
-	inFile, err := identityInFile(configFile, content)
+	inFile, err := identityInFile(config, content)
 	if err != nil {
 		return nil, err
 	}
@@ -203,10 +195,14 @@ func differencesFromFile(
 
 	// A variable can hold a secret, so the question shows the variable and not its value.
 	writtenValue := strings.TrimSpace(envvar.Expand(inFile.writtenContext))
-	shown := map[string]string{expandedOption: contextOption, writtenValue: inFile.writtenContext}
+	shown := map[string]string{
+		writtenValue:   inFile.writtenContext,
+		expandedOption: contextOption,
+	}
 
-	loadedValue := strings.TrimSpace(envvar.Expand(inFile.loadedContext))
-	shown[loadedValue] = cmp.Or(shown[loadedValue], inFile.loadedContext)
+	if inFile.environmentContext != "" && inFile.environmentContext != expandedOption {
+		shown[inFile.environmentContext] = "one from the environment"
+	}
 
 	compare := func(field, inFile, targeted string) {
 		difference := fmt.Sprintf(
@@ -245,7 +241,7 @@ func differencesFromFile(
 // returns whether the update should proceed.
 func confirmOtherCluster(
 	cmd *cobra.Command,
-	configFile string,
+	config *viper.Viper,
 	content []byte,
 	clusterName string,
 	target *v1alpha1.Cluster,
@@ -255,11 +251,11 @@ func confirmOtherCluster(
 		return true, nil
 	}
 
-	if configFile == "" {
+	if content == nil {
 		return confirmDefaults(cmd, clusterName, consent)
 	}
 
-	differences, err := differencesFromFile(cmd, configFile, content, target)
+	differences, err := differencesFromFile(cmd, config, content, target)
 	if err != nil || len(differences) == 0 {
 		return err == nil, err
 	}
@@ -268,7 +264,7 @@ func confirmOtherCluster(
 		cmd, ErrOtherClusterConsentRequired, consent,
 		fmt.Sprintf(
 			"%s describes another cluster (%s), and the update would change cluster %q to match the file",
-			configFile,
+			config.ConfigFileUsed(),
 			strings.Join(differences, "; "),
 			clusterName,
 		),
@@ -349,7 +345,7 @@ func (o *updateOrchestrator) confirmTarget() (bool, error) {
 
 	proceed, err := confirmOtherCluster(
 		o.cmd,
-		o.cfgManager.Viper.ConfigFileUsed(),
+		o.cfgManager.Viper,
 		o.cfgManager.ConfigContent(),
 		o.clusterName,
 		o.ctx.ClusterCfg,

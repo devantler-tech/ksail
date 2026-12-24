@@ -1,7 +1,6 @@
 package configmanager
 
 import (
-	"bytes"
 	"errors"
 	"fmt"
 	"io"
@@ -11,6 +10,7 @@ import (
 
 	"github.com/devantler-tech/ksail/v7/pkg/apis/cluster/v1alpha1"
 	"github.com/devantler-tech/ksail/v7/pkg/cli/flags"
+	"github.com/devantler-tech/ksail/v7/pkg/envvar"
 	configmanagerinterface "github.com/devantler-tech/ksail/v7/pkg/fsutil/configmanager"
 	clusterprovisioner "github.com/devantler-tech/ksail/v7/pkg/svc/provisioner/cluster"
 	"github.com/devantler-tech/ksail/v7/pkg/svc/provisioner/cluster/clusterupdate"
@@ -37,7 +37,7 @@ type ConfigManager struct {
 	DistributionConfig     *clusterprovisioner.DistributionConfig
 	configLoaded           bool
 	configFileFound        bool
-	configContent          []byte
+	decoded                *capturingDecoder
 	skipTalosMachineConfig bool
 	Writer                 io.Writer
 	command                *cobra.Command
@@ -63,7 +63,9 @@ func NewConfigManager(
 	configFile string,
 	fieldSelectors ...FieldSelector[v1alpha1.Cluster],
 ) *ConfigManager {
-	viperInstance, initErr := InitializeViper(configFile)
+	decoded := &capturingDecoder{}
+
+	viperInstance, initErr := initializeViper(configFile, viper.WithDecoderRegistry(decoded))
 	if viperInstance == nil {
 		// Ensure a valid (empty) Viper so callers never dereference nil.
 		viperInstance = viper.New()
@@ -79,6 +81,7 @@ func NewConfigManager(
 		Writer:         writer,
 		ConfigFile:     configFile,
 		initErr:        initErr,
+		decoded:        decoded,
 	}
 
 	return manager
@@ -132,7 +135,11 @@ func (m *ConfigManager) IsConfigFileFound() bool {
 
 // ConfigContent is the config file as it was loaded, or nil without one.
 func (m *ConfigManager) ConfigContent() []byte {
-	return m.configContent
+	if !m.configFileFound {
+		return nil
+	}
+
+	return m.decoded.content
 }
 
 // shouldSkipValidation determines if validation should be skipped.
@@ -324,17 +331,6 @@ func (m *ConfigManager) readConfig(silent bool) error {
 		}
 
 		return nil
-	}
-
-	// Everything that looks at the file later sees the version that is applied, also when the file changes.
-	m.configContent, err = os.ReadFile(m.Viper.ConfigFileUsed())
-	if err != nil {
-		return fmt.Errorf("failed to read config file: %w", err)
-	}
-
-	err = m.Viper.ReadConfig(bytes.NewReader(m.configContent))
-	if err != nil {
-		return fmt.Errorf("failed to read config file: %w", err)
 	}
 
 	m.configFileFound = true
@@ -556,6 +552,11 @@ func (m *ConfigManager) applyFlagOverrides(overrides map[string]string) error {
 		value, ok := overrides[flagName]
 		if !ok {
 			continue
+		}
+
+		// The context in the file may be a variable as well.
+		if flagName == "context" {
+			value = envvar.Expand(value)
 		}
 
 		err := setFieldValueFromFlag(fieldPtr, value)

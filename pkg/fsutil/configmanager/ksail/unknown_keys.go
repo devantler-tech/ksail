@@ -250,7 +250,7 @@ func (m *ConfigManager) warnUnknownConfigKeys() {
 		return
 	}
 
-	content := m.configContent
+	content := m.decoded.content
 
 	if hasIgnoredYAMLDocuments(content) {
 		notify.WriteMessage(notify.Message{

@@ -1,6 +1,7 @@
 package uiserver
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -75,6 +76,13 @@ func (s settingsService) Update(
 		})
 	}
 
+	if !s.secureStorageAvailable {
+		err := refuseUnkeptChanges(s.manager, updates)
+		if err != nil {
+			return api.SettingsResponse{}, err
+		}
+	}
+
 	err := s.manager.Update(updates)
 	if errors.Is(err, credentials.ErrInvalidEnvVarName) ||
 		errors.Is(err, credentials.ErrUnknownCredential) {
@@ -86,6 +94,46 @@ func (s settingsService) Update(
 	}
 
 	return s.Get(ctx)
+}
+
+// refuseUnkeptChanges stops changes that seem to last, but that a restart would undo. Without the system's store,
+// KSail cannot see or change a credential that was saved there earlier.
+func refuseUnkeptChanges(
+	manager *credentials.Manager,
+	updates []credentials.CredentialUpdate,
+) error {
+	renamed := map[credentials.Key]bool{}
+
+	for _, update := range updates {
+		if update.EnvVar != nil {
+			name := cmp.Or(*update.EnvVar, credentials.DefaultEnvVar(update.Key))
+			renamed[update.Key] = renamed[update.Key] || name != manager.EnvVar(update.Key)
+		}
+	}
+
+	for _, update := range updates {
+		if update.Value == nil {
+			continue
+		}
+
+		// The name would last and the value would not, so an old value could return under the new name.
+		if renamed[update.Key] {
+			return fmt.Errorf(
+				"%w: the system's credential store is unavailable, so the new value of %q cannot be saved with a new name",
+				api.ErrInvalid,
+				update.Key,
+			)
+		}
+
+		if *update.Value == "" && manager.ExplicitValue(update.Key) == "" {
+			return fmt.Errorf(
+				"%w: the system's credential store is unavailable, so %q cannot be removed from it",
+				api.ErrInvalid, update.Key,
+			)
+		}
+	}
+
+	return nil
 }
 
 func (s settingsService) AppSettings(_ context.Context) (api.AppSettings, error) {

@@ -223,7 +223,11 @@ func TestTheQuestionDoesNotShowTheValueOfAVariable(t *testing.T) {
 	for name, test := range map[string]struct{ value, loaded, args, difference string }{
 		"a variable that replaces the context in the file": {
 			"lab", "${TEST_OPTION}", "--provider Docker",
-			"context is ${TEST_OPTION}, not ${TEST_CONTEXT}",
+			"context is one from the environment, not ${TEST_CONTEXT}",
+		},
+		"a value that replaces the context in the file": {
+			"lab", "hidden-value", "--provider Docker",
+			"context is one from the environment, not ${TEST_CONTEXT}",
 		},
 		"a variable in the option": {
 			"admin@local", "", "--context ${TEST_OPTION}", "context is ${TEST_OPTION}, not ${TEST_CONTEXT}",
@@ -278,7 +282,7 @@ func TestTheEnvironmentDoesNotReplaceTheClusterInTheFile(t *testing.T) {
 		},
 		"another context in the variable": {
 			contextOnlyFile, "KSAIL_SPEC_CONNECTION_CONTEXT", "admin@prod", "--name prod",
-			"context is admin@prod, not admin@local",
+			"context is one from the environment, not admin@local",
 		},
 		"--context repeats the file, another name in the variable": {
 			localTalosFile, "KSAIL_METADATA_NAME", "prod", "--context admin@local", "name is prod, not local",
@@ -538,6 +542,22 @@ func TestUpdateCommandJudgesTheConfigFileThatItLoaded(t *testing.T) {
 	require.ErrorIs(t, err, cluster.ErrOtherClusterConsentRequired)
 	require.ErrorContains(t, err, "name is test, not local")
 	assert.Zero(t, provisioner.updates)
+}
+
+func TestUpdateCommandExpandsAVariableInTheContextOption(t *testing.T) {
+	t.Cleanup(confirm.SetTTYCheckerForTests(func() bool { return false }))
+	clearTargetSettings(t)
+	t.Setenv("TEST_CONTEXT", "kind-test")
+
+	provisioner := inPlaceUpgraderFake()
+
+	_, _, err := executeUpdateCommandIn(t, provisioner, func(dir string) {
+		writeFile(t, dir, "ksail.yaml", configHead+"metadata:\n  name: test\nspec:\n  cluster:\n"+
+			"    distribution: Vanilla\n    metricsServer: Disabled\n    localRegistry:\n      enabled: false\n"+
+			"    connection:\n      kubeconfig: ./kubeconfig\n      context: ${TEST_CONTEXT}\n")
+	}, "--context", "${TEST_CONTEXT}")
+	require.NoError(t, err)
+	assert.Equal(t, 1, provisioner.updates)
 }
 
 //nolint:paralleltest // overrides the process-global TTY checker.
