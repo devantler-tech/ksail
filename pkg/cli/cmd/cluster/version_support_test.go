@@ -132,13 +132,19 @@ func TestKubernetesTargetIgnoresAnUpgradeItCannotDo(t *testing.T) {
 		"os": {"v1.13.10", "v1.14.6"}, "kubelet": {"v1.36.0", "v1.36.8", "v1.37.1"},
 	}
 
-	cmd := &cobra.Command{Use: "diff"}
+	var out bytes.Buffer
+
+	cmd := &cobra.Command{Use: "update"}
 	cmd.SetContext(t.Context())
+	cmd.SetOut(&out)
 
 	upgrader := newLimitedUpgrader(false)
 	assert.Equal(t, "v1.36.8", kubernetesDrift(
 		cluster.ExportVersionDrift(cmd, upgrader, registry, &upgrader.current),
 	))
+
+	require.NoError(t, cluster.ExportReconcileVersions(cmd, upgrader, registry, true))
+	assert.Contains(t, out.String(), "Kubernetes upgrade path: v1.36.0 → v1.36.8")
 }
 
 func kubernetesDrift(diff *clusterupdate.UpdateResult) string {

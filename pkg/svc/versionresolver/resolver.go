@@ -95,7 +95,7 @@ func ComputeUpgradePath(
 
 	newer := NewerThan(stable, current)
 	for _, isSupported := range supported {
-		newer = newer[:lastIndexFunc(newer, isSupported)+1]
+		newer = keepSupported(newer, current, isSupported)
 	}
 
 	if len(newer) == 0 {
@@ -105,6 +105,23 @@ func ComputeUpgradePath(
 	}
 
 	return newestPatches(imageRef, newer), nil
+}
+
+// keepSupported drops the versions above the newest supported one. When the next minor version
+// is supported and the running one no longer is, it also drops the running one's patches.
+// Other unsupported versions stay: an upgrade cannot skip a minor version.
+func keepSupported(versions []Version, current Version, isSupported func(Version) bool) []Version {
+	versions = versions[:lastIndexFunc(versions, isSupported)+1]
+
+	next := slices.IndexFunc(versions, func(version Version) bool {
+		return version.Major != current.Major || version.Minor != current.Minor
+	})
+	if next > 0 && versions[next].Minor == current.Minor+1 &&
+		!isSupported(versions[next-1]) && isSupported(versions[next]) {
+		return versions[next:]
+	}
+
+	return versions
 }
 
 // lastIndexFunc returns the index of the last version accept allows, or -1.

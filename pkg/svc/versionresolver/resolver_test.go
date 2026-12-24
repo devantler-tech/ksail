@@ -3,6 +3,7 @@ package versionresolver_test
 import (
 	"context"
 	"errors"
+	"slices"
 	"testing"
 
 	"github.com/devantler-tech/ksail/v7/pkg/svc/versionresolver"
@@ -164,5 +165,37 @@ func TestComputeUpgradePath_LeavesOutUnsupportedVersions(t *testing.T) {
 		context.Background(), resolver, "kubelet", "v1.36.8", "", below37)
 	if !errors.Is(err, versionresolver.ErrNoUpgradesAvailable) {
 		t.Fatalf("error = %v, want ErrNoUpgradesAvailable", err)
+	}
+}
+
+func TestComputeUpgradePath_CurrentMinorIsTooOld(t *testing.T) {
+	t.Parallel()
+
+	from32 := func(version versionresolver.Version) bool { return version.Minor >= 32 }
+
+	for current, want := range map[string][]string{
+		// The next minor version is one step away, so the unsupported patch is skipped.
+		"v1.31.2": {"v1.32.5", "v1.33.1"},
+		// Two minor versions away: the plan keeps every minor version.
+		"v1.30.0": {"v1.30.9", "v1.31.9", "v1.32.5", "v1.33.1"},
+	} {
+		resolver := &mockResolver{
+			versions: parseTags([]string{"v1.30.9", "v1.31.2", "v1.31.9", "v1.32.5", "v1.33.1"}),
+		}
+
+		steps, err := versionresolver.ComputeUpgradePath(
+			context.Background(), resolver, "kubelet", current, "", from32)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+
+		got := make([]string, 0, len(steps))
+		for _, step := range steps {
+			got = append(got, step.Version.Original)
+		}
+
+		if !slices.Equal(got, want) {
+			t.Errorf("steps from %s = %v, want %v", current, got, want)
+		}
 	}
 }
