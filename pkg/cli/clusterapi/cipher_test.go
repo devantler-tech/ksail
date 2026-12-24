@@ -62,7 +62,7 @@ func TestCipherRoundTripDefaultRecipient(t *testing.T) { //nolint:paralleltest /
 }
 
 // A key file that holds an X25519 and a post-quantum key must offer both and use the matching one.
-func TestCipherRoundTripPostQuantumKey(t *testing.T) { //nolint:paralleltest // t.Setenv
+func TestCipherRoundTripPostQuantumKey(t *testing.T) {
 	classic, err := age.GenerateX25519Identity()
 	require.NoError(t, err)
 
