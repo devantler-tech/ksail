@@ -60,12 +60,101 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: bash .github/scripts/resolve-release-replay.sh
 
+  # Compiles each CLI program on its own machine. The instrumentation tool runs one build at a time,
+  # so together on one machine they took 46 minutes. `goreleaser` checks and packages the results.
+  cli-build:
+    name: 🏗️ Build CLI
+    needs: [validate-release-ref]
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    # Each platform fills in its own output, so `goreleaser` can tell its program from any other.
+    outputs:
+      darwin-arm64: ${{ steps.digest.outputs.darwin-arm64 }}
+      linux-amd64: ${{ steps.digest.outputs.linux-amd64 }}
+      linux-arm64: ${{ steps.digest.outputs.linux-arm64 }}
+      windows-amd64: ${{ steps.digest.outputs.windows-amd64 }}
+      windows-arm64: ${{ steps.digest.outputs.windows-arm64 }}
+    strategy:
+      matrix:
+        include:
+          - { goos: darwin, goarch: arm64, target: darwin_arm64_v8.0 }
+          - { goos: linux, goarch: amd64, target: linux_amd64_v1 }
+          - { goos: linux, goarch: arm64, target: linux_arm64_v8.0 }
+          - { goos: windows, goarch: amd64, target: windows_amd64_v1 }
+          - { goos: windows, goarch: arm64, target: windows_arm64_v8.0 }
+    steps:
+      - name: 📑 Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: 🔒 Verify release admission
+        uses: devantler-tech/ksail/.github/actions/release-admission@ac2dd2ee401030b2fac81dc985b42fae45b0788b
+        with:
+          attempt: ${{ needs.validate-release-ref.outputs.release-attempt }}
+          mode: ${{ needs.validate-release-ref.outputs.release-mode }}
+          proof: ${{ needs.validate-release-ref.outputs.replay-proof }}
+
+      - name: ⚙️ Setup Go
+        if: needs.validate-release-ref.outputs.release-mode == 'build'
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          # Disable module cache restoration in release workflows to avoid
+          # cache-poisoning risk for runtime artifacts (see https://docs.zizmor.sh/audits/#cache-poisoning)
+          cache: false
+
+      - name: 📦 Download Go modules
+        if: needs.validate-release-ref.outputs.release-mode == 'build'
+        run: bash .github/scripts/download-go-modules.sh
+
+      - name: 🏗️ Build one platform
+        if: needs.validate-release-ref.outputs.release-mode == 'build'
+        uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
+        with:
+          distribution: goreleaser
+          version: "~> v2"
+          args: build --clean --single-target --output ${{ runner.temp }}/ksail-${{ matrix.goos }}-${{ matrix.goarch }}
+        env:
+          TARGET: ${{ matrix.target }}
+
+      - name: 🔏 Record the program's digest
+        id: digest
+        if: needs.validate-release-ref.outputs.release-mode == 'build'
+        env:
+          PLATFORM: ${{ matrix.goos }}-${{ matrix.goarch }}
+        run: |
+          set -euo pipefail
+          digest="$(sha256sum "$RUNNER_TEMP/ksail-$PLATFORM" | cut -d ' ' -f 1)"
+          printf '%s=%s\n' "$PLATFORM" "$digest" >>"$GITHUB_OUTPUT"
+
+      - name: 📤 Upload the program
+        if: needs.validate-release-ref.outputs.release-mode == 'build'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          # Not release-*: `publish-release` attaches every artifact with that prefix.
+          name: cli-build-${{ matrix.goos }}-${{ matrix.goarch }}
+          path: ${{ runner.temp }}/ksail-${{ matrix.goos }}-${{ matrix.goarch }}
+          if-no-files-found: error
+          compression-level: 1
+          retention-days: 3
+          # A rerun of a failed release builds everything again, under the same names.
+          overwrite: true
+
+      - name: ♻️ Reuse verified publication
+        if: needs.validate-release-ref.outputs.release-mode == 'verify'
+        shell: bash
+        run: printf 'Reusing the immutable publication verified for %s.\n' "$GITHUB_SHA"
+
   goreleaser:
     name: 🧩 Release CLI
     runs-on: ubuntu-latest
-    # Building five targets takes 40 to 57 minutes. Being stopped halfway breaks the release.
-    timeout-minutes: 120
-    needs: [validate-release-ref]
+    # Packaging and signing takes about 10 minutes. Being stopped halfway breaks the release.
+    timeout-minutes: 60
+    needs: [validate-release-ref, cli-build]
     permissions:
       contents: write
       packages: write
@@ -89,7 +178,7 @@ jobs:
           mode: ${{ needs.validate-release-ref.outputs.release-mode }}
           proof: ${{ needs.validate-release-ref.outputs.replay-proof }}
 
-      # GoReleaser cross-compiles every OS/arch and builds+signs the images in one job. That outgrew the
+      # GoReleaser packages every OS/arch and builds+signs the images in one job. That once outgrew the
       # runner's root filesystem: v7.169.3 died 32 minutes in with `mkdir /tmp/go-build…: no space left
       # on device`, which surfaces as a compiler error and silently dropped the release (#6137).
       # So: reclaim more of the preinstalled toolchains, keep Go's scratch off the root filesystem, and
@@ -180,6 +269,31 @@ jobs:
         if: needs.validate-release-ref.outputs.release-mode == 'build'
         uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
 
+      - name: 📥 Download the programs
+        if: needs.validate-release-ref.outputs.release-mode == 'build'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: cli-build-*
+          merge-multiple: true
+          path: ${{ runner.temp }}/cli-build
+
+      # Any job in this run can upload an artifact. GoReleaser signs these programs and runs one of them
+      # to write the shell completions, so only what `cli-build` recorded for this commit may pass.
+      - name: 🔒 Verify the programs
+        if: needs.validate-release-ref.outputs.release-mode == 'build'
+        shell: bash
+        env:
+          DIGESTS: ${{ toJSON(needs.cli-build.outputs) }}
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/cli-build"
+          sums="$(jq -r 'to_entries[] | "\(.value)  ksail-\(.key)"' <<<"$DIGESTS")"
+          sha256sum --strict --check <<<"$sums"
+          if ! diff <(cut -c 67- <<<"$sums" | sort) <(find . -mindepth 1 -printf '%P\n' | sort); then
+            echo '::error::The downloaded programs are not exactly the ones that were built.'
+            exit 1
+          fi
+
       - name: 🏗️ Run GoReleaser
         if: needs.validate-release-ref.outputs.release-mode == 'build'
         uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
@@ -189,6 +303,7 @@ jobs:
           args: release --clean
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          KSAIL_PREBUILT_DIR: ${{ runner.temp }}/cli-build
 
       - name: 🔎 Verify CLI archive Go notices
         id: verify_cli_notices
