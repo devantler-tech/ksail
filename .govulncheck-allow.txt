@@ -33,6 +33,13 @@
 # plugin request handling) that ksail does not run. No upstream fix.
 GO-2026-4887  # Moby AuthZ plugin bypass on oversized request bodies (daemon-side; no fix)
 GO-2026-4883  # Moby off-by-one in plugin privilege validation (daemon-side; no fix)
+# GO-2026-7067 measured 2026-12-13 (#8807): frame injection into encrypted
+# Swarm overlay networks, also a daemon-side issue. ksail never runs a daemon
+# and has no Swarm or overlay-network code. The Go advisory lists no symbols,
+# so any linked docker/docker package counts as reachable. It is fixed only on
+# the v25.0 line and in moby/moby/v2; the v26+ docker/docker line ksail pins
+# has no fix. Remove it when ksail moves to a fixed module line.
+GO-2026-7067  # Moby Swarm overlay-network frame injection (CVE-2026-92542; daemon-side; no fix on the pinned v28 line)
 
 # --- k8s.io/kubernetes @ v1.36.0 --------------------------------------------
 # Imported for client/config types only; ksail does not run kube-apiserver,
@@ -147,3 +154,9 @@ GO-2026-6225  # ACR credential helper unanchored host match (no registry client 
 # never catalogs an image filesystem. The module has no maintained release, so
 # no fix will ship; remove this entry if syft drops it or a fixed version appears.
 GO-2026-6905  # ar Reader.Read panic on negative member size (only syft's .deb cataloger builds a reader; not reached by local manifest scans; no fix)
+# GO-2026-7043 measured 2026-12-13 (#8807) is the GitHub advisory
+# (GHSA-8r27-mm5g-38ww) for the same negative-size bug. It lists no symbols,
+# so govulncheck counts any linked ar package as reachable, and the analysis
+# above applies unchanged. Remove both entries together when syft drops the
+# module (#8731, #8739) or a fixed version appears.
+GO-2026-7043  # ar negative member size, GHSA import of GO-2026-6905 (same bug and path; no fix)

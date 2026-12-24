@@ -70,6 +70,14 @@ type dependabotUpdate struct {
 	Ignore      []dependabotIgnore `yaml:"ignore"`
 	// RebaseStrategy is read by the rebase contract in rebase_strategy_test.go.
 	RebaseStrategy string `yaml:"rebase-strategy"`
+	// CommitMessage is read by the release contract in release_prefix_test.go.
+	CommitMessage dependabotCommitMessage `yaml:"commit-message"`
+}
+
+//nolint:tagliatelle // Dependabot defines these keys in kebab-case.
+type dependabotCommitMessage struct {
+	Prefix            string `yaml:"prefix"`
+	PrefixDevelopment string `yaml:"prefix-development"`
 }
 
 //nolint:tagliatelle // Dependabot defines these keys in kebab-case.

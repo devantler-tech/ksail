@@ -147,15 +147,10 @@ func (m *ConfigManager) loadTalosConfig() (*talosconfigmanager.Configs, error) {
 	// and remove the stale patch file so it is no longer applied at create time.
 	m.removeWorkerRoleLabelPatch(patchesDir)
 
-	// Wire extensions from ksail.yaml so that machine.install.image is patched
-	// to use a Talos Image Factory installer containing the requested extensions.
-	// Skip when an explicit SchematicID is set — it takes precedence over extensions.
-	// Normalize first so whitespace-only or empty entries don't trigger schematic computation.
-	if strings.TrimSpace(m.Config.Spec.Cluster.Talos.SchematicID) == "" {
-		normalized := talosconfigmanager.NormalizeExtensions(m.Config.Spec.Cluster.Talos.Extensions)
-		if len(normalized) > 0 {
-			talosManager.WithExtensions(normalized)
-		}
+	// Generate the installer image for the requested Talos release and extensions.
+	if extensions := m.talosExtensions(); len(extensions) > 0 {
+		talosManager.WithExtensions(extensions).
+			WithInstallerVersion(m.Config.Spec.Cluster.Talos.Version)
 	}
 
 	config, err := talosManager.Load(configmanagerinterface.LoadOptions{})
@@ -164,6 +159,16 @@ func (m *ConfigManager) loadTalosConfig() (*talosconfigmanager.Configs, error) {
 	}
 
 	return config, nil
+}
+
+// talosExtensions returns the extensions that select the installer image. An explicit
+// schematic takes precedence over them, and blank entries are dropped.
+func (m *ConfigManager) talosExtensions() []string {
+	if strings.TrimSpace(m.Config.Spec.Cluster.Talos.SchematicID) != "" {
+		return nil
+	}
+
+	return talosconfigmanager.NormalizeExtensions(m.Config.Spec.Cluster.Talos.Extensions)
 }
 
 // addCalicoFeatureGatePatch enables the MutatingAdmissionPolicy feature gate /
@@ -460,8 +465,9 @@ func (m *ConfigManager) cacheTalosConfig() error {
 			return fmt.Errorf("resolve pinned Talos version contract: %w", contractErr)
 		}
 
-		talosConfig, err = talosconfigmanager.NewDefaultConfigsWithVersionContractAndPatches(
+		talosConfig, err = talosconfigmanager.NewDefaultConfigsWithExtensions(
 			m.resolveTalosKubernetesVersion(), versionContract, patches,
+			m.talosExtensions(), m.Config.Spec.Cluster.Talos.Version,
 		)
 		if err != nil {
 			return fmt.Errorf("failed to create default Talos config: %w", err)

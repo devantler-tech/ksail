@@ -101,3 +101,21 @@ export function parseClusterName(contextName: string): string | undefined {
   }
   return undefined;
 }
+
+/**
+ * The kubeconfig context that KSail writes for this cluster, or undefined when it
+ * cannot be known: cloud tools choose their own names.
+ */
+export function writtenContext(cluster: {
+  name: string;
+  provider: string;
+  distribution?: string;
+}): string | undefined {
+  const distribution = normalizeDistribution(cluster.distribution);
+  if (cluster.provider.toLowerCase() === "kubernetes") {
+    if (distribution === "k3s") { return `k3k-${cluster.name}`; }
+    if (distribution === "vcluster") { return `vcluster-${cluster.name}`; }
+  }
+  const entry = CONTEXT_PREFIXES.find((e) => e.distribution === distribution);
+  return entry && `${entry.prefix}${cluster.name}`;
+}

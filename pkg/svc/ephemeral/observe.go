@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
@@ -82,6 +83,17 @@ func (a *Applier) ObserveChildren(
 	}
 
 	return children, nil
+}
+
+// ObserveNamespaces returns the Namespaces of the cluster as they are now, so that a
+// check of its objects can select on the labels they really have.
+func (a *Applier) ObserveNamespaces(ctx context.Context) ([]*unstructured.Unstructured, error) {
+	ctx, cancel := context.WithTimeout(ctx, inventoryTimeout)
+	defer cancel()
+
+	return a.inventoryResource(
+		ctx, corev1.SchemeGroupVersion.WithResource("namespaces"), maxInventoryObjects,
+	)
 }
 
 type observationRoot struct {

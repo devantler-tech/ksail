@@ -2,6 +2,7 @@ package kubescape_test
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
@@ -12,6 +13,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"gopkg.in/yaml.v3"
@@ -105,6 +107,24 @@ func listDependencyPackages(
 	return listDependencyEntry(t, moduleDir, target, cgo, tags, "./...")
 }
 
+// dependencyListing names one listing. Several audits read the same ones, and each takes
+// up to half a minute on a CI runner, so every listing runs once per test binary.
+type dependencyListing struct {
+	moduleDir        string
+	target           platform
+	cgo, tags, entry string
+}
+
+type dependencyResult struct {
+	once     sync.Once
+	packages []goListPackage
+	err      error
+}
+
+//nolint:gochecknoglobals // shares the listings between the tests of this package.
+var dependencyResults sync.Map
+
+// listDependencyEntry returns a listing that other tests may share: do not change it.
 func listDependencyEntry(
 	t *testing.T,
 	moduleDir string,
@@ -113,20 +133,40 @@ func listDependencyEntry(
 ) []goListPackage {
 	t.Helper()
 
+	listing := dependencyListing{moduleDir, target, cgo, tags, entry}
+	stored, _ := dependencyResults.LoadOrStore(listing, &dependencyResult{})
+
+	result, ok := stored.(*dependencyResult)
+	if !ok {
+		t.Fatalf("unexpected dependency listing %T", stored)
+	}
+
+	result.once.Do(func() { result.packages, result.err = listing.run(t.Context()) })
+
+	if result.err != nil {
+		t.Fatal(result.err)
+	}
+
+	return result.packages
+}
+
+func (listing dependencyListing) run(ctx context.Context) ([]goListPackage, error) {
 	//nolint:gosec // G204: a fixed go subcommand; tags come from moduleBuildTags.
 	cmd := exec.CommandContext(
-		t.Context(),
+		ctx,
 		"go",
 		"list",
 		"-deps",
 		"-mod=readonly",
-		"-tags="+tags,
+		"-tags="+listing.tags,
 		"-json="+goListPackageFields,
-		entry,
+		listing.entry,
 	)
-	cmd.Dir = moduleDir
+	cmd.Dir = listing.moduleDir
 
-	cmd.Env = auditGoEnv("GOOS="+target.goos, "GOARCH="+target.goarch, "CGO_ENABLED="+cgo)
+	cmd.Env = auditGoEnv(
+		"GOOS="+listing.target.goos, "GOARCH="+listing.target.goarch, "CGO_ENABLED="+listing.cgo,
+	)
 
 	var stderr bytes.Buffer
 
@@ -134,7 +174,7 @@ func listDependencyEntry(
 
 	out, err := cmd.Output()
 	if err != nil {
-		t.Fatalf("list dependency packages for %s: %v\n%s", target, err,
+		return nil, fmt.Errorf("list dependency packages for %s: %w\n%s", listing.target, err,
 			boundGoStderr(stderr.String(), goCommandStderrLimit))
 	}
 
@@ -147,17 +187,15 @@ func listDependencyEntry(
 
 		err := decoder.Decode(&pkg)
 		if errors.Is(err, io.EOF) {
-			break
+			return packages, nil
 		}
 
 		if err != nil {
-			t.Fatalf("decode go list output for %q: %v", moduleDir, err)
+			return nil, fmt.Errorf("decode go list output for %q: %w", listing.moduleDir, err)
 		}
 
 		packages = append(packages, pkg)
 	}
-
-	return packages
 }
 
 // releaseTarget is one GOOS/GOARCH pair a release configuration builds.
@@ -413,16 +451,18 @@ func goreleaserCGO(t *testing.T, path string) string {
 func auditedReleaseConfigDigests() map[string]string {
 	return map[string]string{
 		".gitattributes":                                     "6d6df31015cd1fda78e02fb51fb5f31cbf030fd289f7680a6674c23a216ae058",
-		".goreleaser.yaml":                                   "9a8951a919f590bf0353a151a7d64bbc290422ebca03ef5415dff6746d0350ea",
+		".goreleaser.yaml":                                   "c36fac19e7ad2174523bdca0ba2830405ed74fcea0b80f0f6e0a2f7581a8aa3c",
 		".goreleaser.desktop.yaml":                           "85a8d69957d6882817112faf5c7b9935932747c6696e49050205aa636178e6ed",
 		".github/actions/setup-desktop-build/action.yml":     "148ab46c474e23a9bef1107ef18002c9b69c3c8a2ba0a7762f2693784d1bc8e0",
 		".github/scripts/download-go-modules.sh":             "e5af8edf61a77de4397e952a05b1cc6ca0f83cd848523c4cf6b3aaa2539561fa",
 		".github/scripts/resolve-release-replay.sh":          "e4ee032575f7b9bbfacfdbdf7036206fcd3ab890782feb7b869ae02cb3faaa7a",
 		".github/scripts/go-notices.go":                      "e7b4840dd9245a7576e578ed14d4e01efc6ed3aca664f20949bd133fbb8c61d9",
 		".github/actions/release-admission/action.yaml":      "a8ac217c7e2195fee64b364748a6724b99aa0aa4a9988127084f1d6b45953f0c",
+		"otel.instrumentation.go":                            "930e7d9478ce299a437cd4059e09072724a703776be06e28d60f95d2a57dda26",
+		"scripts/go-instrumented.sh":                         "e3cc41224ad01f402c2ac78adc1e26d12dc19732d7eb66906f43b301527757fb",
 		"scripts/stage-webui.sh":                             "56f99977b9e5026eedd693e59da4e0cd82d0167e94d0ce4b9c7bb5ce2cd8ed3c",
 		".github/actions/free-disk-space/free-disk-space.sh": "2dd12fcf3779137ca1cb5f21194947f6a10d3f94f8fb438a1a29ec9021fbdc30",
-		".github/workflows/cd.yaml#without-uses":             "ec9b6b34d8c77a9c161aecb8fa4fb91bcf41ea1ab08458f63cedd0cd39b9e55f",
+		".github/workflows/cd.yaml#without-uses":             "318062832a217b2bde2eec64932d6f4f7d9bfd0cc0b9563f0ec5c330d4d1e6a7",
 	}
 }
 
@@ -464,6 +504,7 @@ func releaseConfigDigests(t *testing.T, root string) map[string]string {
 	for _, name := range []string{
 		".gitattributes",
 		".goreleaser.yaml", ".goreleaser.desktop.yaml", ".github/actions/setup-desktop-build/action.yml",
+		"otel.instrumentation.go", "scripts/go-instrumented.sh",
 		"scripts/stage-webui.sh",
 		".github/scripts/download-go-modules.sh",
 		".github/scripts/resolve-release-replay.sh",

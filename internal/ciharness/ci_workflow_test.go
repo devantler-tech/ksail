@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -22,6 +23,68 @@ type concurrencyWorkflow struct {
 		Group            string `yaml:"group"`
 		CancelInProgress any    `yaml:"cancel-in-progress"`
 	} `yaml:"concurrency"`
+}
+
+func TestChangeDetectionChecksAPIQuotaBeforeFiltering(t *testing.T) {
+	t.Parallel()
+
+	workflow := readCIWorkflow(t, ".github/workflows/ci.yaml")
+	_, separateQuotaJob := workflow.Jobs["rate-limit-gate"]
+	require.False(t, separateQuotaJob, "quota validation must share the path selector's runner")
+
+	changes, found := workflow.Jobs["changes"]
+	require.True(t, found)
+	assert.Empty(t, changes.Needs)
+	assert.Equal(
+		t,
+		"${{ !inputs.run_local_recovery_trial }}",
+		changes.If,
+	)
+	assert.Equal(
+		t,
+		map[string]string{"contents": "read", "pull-requests": "read"},
+		changes.Permissions,
+	)
+
+	checkout := harnessStepIndex(t, changes.Steps, "📄 Checkout")
+	quota := harnessStepIndex(t, changes.Steps, "⏳ Check GitHub API quota")
+	filter := harnessStepIndex(t, changes.Steps, "🔍 Filter paths")
+	assert.Less(t, checkout, quota)
+	assert.Less(t, quota, filter)
+	quotaStep := changes.Steps[quota]
+	assert.Empty(t, quotaStep.Uses)
+	assert.Equal(t, "bash .github/actions/rate-limit-gate/wait-for-rate-limit.sh", quotaStep.Run)
+	assert.Equal(t, "${{ github.token }}", quotaStep.Env["GH_TOKEN"])
+	assert.Equal(t, "100", quotaStep.Env["MIN_REMAINING"])
+	assert.Empty(t, quotaStep.If)
+	assert.False(t, quotaStep.ContinueOnError)
+	assert.False(t, changes.ContinueOnError)
+	assert.Empty(t, changes.Steps[filter].If, "path filtering must stop when the quota step fails")
+
+	maxWait, err := strconv.Atoi(quotaStep.Env["MAX_WAIT"])
+	require.NoError(t, err)
+	require.Positive(t, maxWait)
+	assert.LessOrEqual(
+		t,
+		maxWait+60,
+		quotaStep.TimeoutMinutes*60,
+		"allow the gate to report why it stopped",
+	)
+	assert.Greater(
+		t,
+		changes.TimeoutMinutes,
+		quotaStep.TimeoutMinutes,
+		"allow path filtering after the quota check",
+	)
+
+	aggregate := workflow.Jobs["require-checks-in-pr"]
+	assert.Contains(t, aggregate.Needs, "changes")
+	require.NotEmpty(t, aggregate.Steps)
+	assert.Contains(
+		t,
+		stringValue(aggregate.Steps[0].With["job-results"]),
+		"${{ needs.changes.result }}",
+	)
 }
 
 func TestCIWorkflowKeepsDefaultBranchRunsAlive(t *testing.T) {
@@ -176,11 +239,13 @@ func TestMayCancelDefaultBranchRuns(t *testing.T) {
 // approvedGroupExpression is the only concurrency group allowed for ci.yaml. It
 // gives main a run-unique key while leaving every other ref — pull requests and
 // merge-queue entries — sharing the ref-keyed group so superseded runs cancel.
-// The default-off manual recovery trial gets a suffix to protect ordinary CI on
-// its ref. Main remains run-unique and the suffix is absent on PR and queue events.
+// The default-off manual trials get a suffix to protect ordinary CI on their ref.
+// A ref cannot contain the colon, so no other branch name can produce a suffixed key.
+// Main remains run-unique and the suffixes are absent on PR and queue events.
 const approvedGroupExpression = "ci-ksail-${{ github.workflow }}-" +
 	"${{ github.ref == 'refs/heads/main' && github.run_id || github.ref }}" +
-	"${{ inputs.run_local_recovery_trial && '-local-recovery-trial' || '' }}"
+	"${{ inputs.run_local_recovery_trial && ':local-recovery-trial' || '' }}" +
+	"${{ inputs.dockerhub_anonymous && ':anonymous' || '' }}"
 
 // runsOnDefaultBranch reports whether a workflow's triggers admit a push to
 // main. It FAILS OPEN toward inclusion: anything that might run there is

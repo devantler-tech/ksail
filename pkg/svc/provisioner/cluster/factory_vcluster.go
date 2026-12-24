@@ -72,7 +72,7 @@ func (f DefaultFactory) createVClusterKubernetesProvisioner(
 	provisioner, err := vclusterprovisioner.NewKubernetesProvisioner(
 		vclusterprovisioner.KubernetesProvisionerConfig{
 			ClusterName:      clusterName,
-			HostContext:      resolveKubernetesOption(opts.Context, opts.ContextEnvVar),
+			HostContext:      HostOptions(opts).ConfiguredContext(),
 			KubeconfigPath:   cluster.Spec.Cluster.Connection.Kubeconfig,
 			HostClientset:    hostClient,
 			RestConfig:       restConfig,

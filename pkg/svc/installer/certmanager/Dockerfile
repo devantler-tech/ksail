@@ -4,4 +4,4 @@
 # Image mappings:
 # - quay.io/jetstack/cert-manager-controller → chart version (tag matches chart version)
 
-FROM quay.io/jetstack/cert-manager-controller:v1.21.3@sha256:9f4f96a33c7774cef24466fcd85031997531a03a8d117f151126baa8d1290dcc
+FROM quay.io/jetstack/cert-manager-controller:v1.22.0@sha256:cf1702d844d598bb53e8a4dd4effe4f841b3794859283f82fb8f450dd0e46802

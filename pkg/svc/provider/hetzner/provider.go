@@ -835,10 +835,11 @@ func (p *Provider) listServersByLabelSelector(
 	ctx context.Context,
 	labelSelector string,
 ) ([]*hcloud.Server, error) {
-	servers, err := retryTransientHetznerOperation(
+	servers, err := retryHetznerOperation(
 		ctx,
 		DefaultTransientRetryCount,
 		p.calculateRetryDelay,
+		isRetryableListError,
 		func() ([]*hcloud.Server, error) {
 			return p.client.Server.AllWithOpts(ctx, hcloud.ServerListOpts{
 				LabelSelector: labelSelector,
@@ -858,6 +859,18 @@ func retryTransientHetznerOperation[T any](
 	delayFunc func(int) time.Duration,
 	operation func() (T, error),
 ) (T, error) {
+	return retryHetznerOperation(ctx, retryCount, delayFunc, IsRetryableHetznerError, operation)
+}
+
+// retryHetznerOperation repeats operation while retryable accepts its error, at most
+// retryCount more times.
+func retryHetznerOperation[T any](
+	ctx context.Context,
+	retryCount int,
+	delayFunc func(int) time.Duration,
+	retryable func(error) bool,
+	operation func() (T, error),
+) (T, error) {
 	var zeroValue T
 
 	if retryCount < 0 {
@@ -865,7 +878,7 @@ func retryTransientHetznerOperation[T any](
 	}
 
 	result, err := operation()
-	for attempt := 0; err != nil && IsRetryableHetznerError(err) && attempt < retryCount; attempt++ {
+	for attempt := 0; err != nil && retryable(err) && attempt < retryCount; attempt++ {
 		delay := delayFunc(attempt + 1)
 
 		select {

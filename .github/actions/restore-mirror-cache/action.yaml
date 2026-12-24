@@ -4,12 +4,20 @@ description: |
   cached mirror volumes for independent callers without a warm producer.
 
 inputs:
-  artifact-id:
-    description: Exact current-run artifact ID emitted by the successful warm job
+  run-artifact-only:
+    description: Use the producer artifact without loading its node images.
+    required: false
+    default: "false"
+  artifact-ids:
+    description: The four exact current-run artifact IDs emitted by the successful warm job, separated by commas
+    required: false
+    default: ""
+  node-images-artifact-id:
+    description: Artifact with the node images for this test's distribution. Empty when there is none.
     required: false
     default: ""
   require-artifact:
-    description: Refuse cache fallback when the producer artifact ID is missing
+    description: Refuse cache fallback when the producer artifact IDs are missing
     required: false
     default: "false"
   cache-key:
@@ -33,70 +41,36 @@ runs:
     - name: 🔍 Require producer artifact
       shell: bash
       env:
-        ARTIFACT_ID: ${{ inputs.artifact-id }}
-        REQUIRE_ARTIFACT: ${{ inputs.require-artifact }}
+        ARTIFACT_IDS: ${{ inputs.artifact-ids }}
+        REQUIRE_ARTIFACT: ${{ inputs.require-artifact == 'true' || inputs.run-artifact-only == 'true' }}
         CACHE_KEY: ${{ inputs.cache-key }}
       run: |
-        if [[ "$REQUIRE_ARTIFACT" == true || -n "$ARTIFACT_ID" ]]; then
-          if [[ ! "$ARTIFACT_ID" =~ ^[1-9][0-9]*$ || -z "$CACHE_KEY" ]]; then
-            echo "Expected the exact producer artifact ID and validated mirror key" >&2
+        if [[ "$REQUIRE_ARTIFACT" == true || -n "$ARTIFACT_IDS" ]]; then
+          if [[ ! "$ARTIFACT_IDS" =~ ^[1-9][0-9]*(,[1-9][0-9]*){3}$ || -z "$CACHE_KEY" ]]; then
+            echo "Expected the four exact producer artifact IDs and validated mirror key" >&2
             exit 1
           fi
         fi
 
     - name: 📋 Extract images for cache key computation
       id: extract-images
+      if: inputs.cache-key == ''
       shell: bash
       run: |
         echo "📋 Extracting images to compute cache key..."
 
-        # Same configurations as warm-mirror-cache to get identical hash
-        CONFIGS=(
-          "--distribution Vanilla --cni Cilium"
-          "--distribution Vanilla --cni Cilium --csi Enabled --load-balancer Enabled --metrics-server Enabled --policy-engine Kyverno --cert-manager Enabled --gitops-engine Flux"
-          "--distribution Vanilla --cni Calico --policy-engine Gatekeeper --gitops-engine ArgoCD"
-          "--distribution K3s --cni Cilium --gitops-engine Flux"
-          "--distribution K3s --cni Cilium --gitops-engine ArgoCD"
-          "--distribution Talos --cni Cilium --gitops-engine Flux"
-          "--distribution Talos --cni Cilium --gitops-engine ArgoCD"
-          "--distribution Talos --cni Cilium --load-balancer Enabled --gitops-engine Flux"
-          "--distribution VCluster --cni Cilium --gitops-engine Flux"
-          "--distribution VCluster --cni Cilium --gitops-engine ArgoCD"
-        )
+        inventory="$GITHUB_ACTION_PATH/../warm-mirror-cache/image-inventory.sh"
+        configs="$("$inventory" configs)"
 
         IMAGES_FILE="/tmp/all-images.txt"
         > "$IMAGES_FILE"
 
-        for config in "${CONFIGS[@]}"; do
-          # shellcheck disable=SC2086
-          ksail workload images $config >> "$IMAGES_FILE" 2>/dev/null || true
-        done
+        while IFS= read -r config; do
+          read -r -a flags <<< "$config"
+          ksail workload images "${flags[@]}" >> "$IMAGES_FILE" 2>/dev/null || true
+        done <<< "$configs"
 
-        # Append VCluster provisioner-level images (must match warm-mirror-cache exactly)
-        # Source of truth: pkg/fsutil/configmanager/vcluster/Dockerfile
-        grep '^FROM ' pkg/fsutil/configmanager/vcluster/Dockerfile | sed 's/^FROM //' >> "$IMAGES_FILE"
-
-        # Append Flux distribution controller images (must match warm-mirror-cache exactly)
-        # Source of truth: pkg/svc/installer/flux/Dockerfile.distribution
-        grep '^FROM ' pkg/svc/installer/flux/Dockerfile.distribution | sed 's/^FROM //' >> "$IMAGES_FILE"
-
-        # Append KWOK control plane images (must match warm-mirror-cache exactly).
-        # Source of truth: pkg/svc/provisioner/cluster/kwok/Dockerfile.controlplane
-        grep '^FROM ' pkg/svc/provisioner/cluster/kwok/Dockerfile.controlplane | sed 's/^FROM //' >> "$IMAGES_FILE"
-
-        # Append distribution node images (must match warm-mirror-cache exactly).
-        # Source of truth: pkg/fsutil/configmanager/*/Dockerfile
-        grep '^FROM ' pkg/fsutil/configmanager/k3d/Dockerfile | sed 's/^FROM //' >> "$IMAGES_FILE"
-        grep '^FROM ' pkg/fsutil/configmanager/kind/Dockerfile | sed 's/^FROM //' >> "$IMAGES_FILE"
-        grep '^FROM ' pkg/fsutil/configmanager/talos/Dockerfile | sed 's/^FROM //' >> "$IMAGES_FILE"
-
-        # Append CI test workload images (must match warm-mirror-cache exactly).
-        # This also includes the workload-mirror tap and API connectivity pre-flight
-        # pod images so mirror restores cover those pull paths too. See issue #3822
-        # for related context.
-        echo "docker.io/traefik/whoami:v1.10" >> "$IMAGES_FILE"
-        echo "docker.io/library/busybox:1.36.1" >> "$IMAGES_FILE"
-        echo "docker.io/nicolaka/netshoot:v0.16" >> "$IMAGES_FILE"
+        "$inventory" additional-images >> "$IMAGES_FILE"
 
         # Deduplicate and sort (must match warm-mirror-cache exactly)
         sort -u "$IMAGES_FILE" > /tmp/unique-images.txt
@@ -107,24 +81,6 @@ runs:
         echo "images-hash=$IMAGES_HASH" >> "$GITHUB_OUTPUT"
         echo "🔑 Images hash: $IMAGES_HASH"
 
-        # Compute the KWOK control plane image hash (must match warm-mirror-cache
-        # exactly). The KWOK pre-load tar lives in its own cache entry so it can be
-        # regenerated independently of the five mirror volumes.
-        KWOK_IMAGES_HASH=$(grep '^FROM ' pkg/svc/provisioner/cluster/kwok/Dockerfile.controlplane | sed 's/^FROM //' | sort -u | sha256sum | cut -c1-12)
-        echo "kwok-images-hash=$KWOK_IMAGES_HASH" >> "$GITHUB_OUTPUT"
-        echo "🔑 KWOK images hash: $KWOK_IMAGES_HASH"
-
-        # Compute the distribution node image hash (must match warm-mirror-cache
-        # exactly). The dist-node pre-load tars live in their own cache entry so they
-        # can be regenerated independently of the five mirror volumes.
-        DIST_NODE_IMAGES_HASH=$(grep -h '^FROM ' \
-          pkg/fsutil/configmanager/k3d/Dockerfile \
-          pkg/fsutil/configmanager/kind/Dockerfile \
-          pkg/fsutil/configmanager/talos/Dockerfile \
-          | sed 's/^FROM //' | sort -u | sha256sum | cut -c1-12)
-        echo "dist-node-images-hash=$DIST_NODE_IMAGES_HASH" >> "$GITHUB_OUTPUT"
-        echo "🔑 Distribution node images hash: $DIST_NODE_IMAGES_HASH"
-
     - name: 🔑 Generate cache key
       id: generate-key
       shell: bash
@@ -133,48 +89,39 @@ runs:
         RUNNER_OS: ${{ runner.os }}
         RUNNER_ARCH: ${{ runner.arch }}
         IMAGES_HASH: ${{ steps.extract-images.outputs.images-hash }}
-        KWOK_IMAGES_HASH: ${{ steps.extract-images.outputs.kwok-images-hash }}
-        DIST_NODE_IMAGES_HASH: ${{ steps.extract-images.outputs.dist-node-images-hash }}
+        PRODUCER_CACHE_KEY: ${{ inputs.cache-key }}
       run: |
-        CACHE_KEY="mirror-cache-${CACHE_VERSION}-m7-${IMAGES_HASH}-${RUNNER_OS}-${RUNNER_ARCH}"
+        CACHE_KEY="${PRODUCER_CACHE_KEY:-mirror-cache-${CACHE_VERSION}-m7-${IMAGES_HASH}-${RUNNER_OS}-${RUNNER_ARCH}}"
         echo "cache-key=$CACHE_KEY" >> "$GITHUB_OUTPUT"
-
-        # Must match warm-mirror-cache's KWOK cache key exactly.
-        KWOK_CACHE_KEY="kwok-controlplane-${CACHE_VERSION}-${KWOK_IMAGES_HASH}-${RUNNER_OS}-${RUNNER_ARCH}"
-        echo "kwok-cache-key=$KWOK_CACHE_KEY" >> "$GITHUB_OUTPUT"
-
-        # Must match warm-mirror-cache's dist-node cache key exactly.
-        DIST_NODE_CACHE_KEY="dist-node-${CACHE_VERSION}-${DIST_NODE_IMAGES_HASH}-${RUNNER_OS}-${RUNNER_ARCH}"
-        echo "dist-node-cache-key=$DIST_NODE_CACHE_KEY" >> "$GITHUB_OUTPUT"
 
     - name: 📥 Restore mirror cache
       id: restore-cache
-      if: inputs.artifact-id == ''
+      if: inputs.artifact-ids == ''
       uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
       with:
         path: /tmp/mirror-cache
-        key: ${{ inputs.cache-key || steps.generate-key.outputs.cache-key }}
+        key: ${{ steps.generate-key.outputs.cache-key }}
         restore-keys: |
           mirror-cache-${{ inputs.cache-version }}-m7-
 
     - name: 🔍 Require validated mirror cache
-      if: inputs.artifact-id == '' && inputs.cache-key != '' && steps.restore-cache.outputs.cache-hit != 'true'
+      if: inputs.artifact-ids == '' && inputs.cache-key != '' && steps.restore-cache.outputs.cache-hit != 'true'
       shell: bash
       run: |
         echo "Expected the exact validated mirror cache from the warm job" >&2
         exit 1
 
     - name: 📥 Download validated mirror artifact
-      if: inputs.artifact-id != ''
+      if: inputs.artifact-ids != ''
       uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
       with:
-        artifact-ids: ${{ inputs.artifact-id }}
+        artifact-ids: ${{ inputs.artifact-ids }}
         path: /tmp/mirror-cache
         merge-multiple: true
 
     - name: 🔍 Verify producer mirror artifact
       id: verify-artifact
-      if: inputs.artifact-id != ''
+      if: inputs.artifact-ids != ''
       shell: bash
       env:
         CACHE_KEY: ${{ inputs.cache-key }}
@@ -182,32 +129,20 @@ runs:
         bash "$GITHUB_ACTION_PATH/../warm-mirror-cache/mirror-artifact.sh" verify /tmp/mirror-cache "$CACHE_KEY"
         echo "cache-hit=true" >> "$GITHUB_OUTPUT"
 
-    - name: 📥 Restore KWOK control plane cache
-      id: restore-kwok-cache
-      uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
+    # Test jobs without this artifact pull their node images from the registries.
+    - name: 📥 Download node images
+      if: inputs.run-artifact-only != 'true' && inputs.node-images-artifact-id != ''
+      uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
       with:
-        path: /tmp/kwok-cache
-        # Exact match only (no restore-keys): a tar from a different tag set would
-        # miss kwokctl's "docker inspect" anyway, so a miss simply falls back to a
-        # live pull (with the provisioner's create retry) rather than a stale load.
-        key: ${{ steps.generate-key.outputs.kwok-cache-key }}
-
-    - name: 📥 Restore distribution node cache
-      id: restore-dist-node-cache
-      uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
-      with:
-        path: /tmp/dist-node-cache
-        # Exact match only (no restore-keys): a dist-node tar from a different tag
-        # set would miss the provisioner's pinned digest and trigger a live pull
-        # anyway, so a miss simply falls back to that live pull rather than loading
-        # a stale tar.
-        key: ${{ steps.generate-key.outputs.dist-node-cache-key }}
+        artifact-ids: ${{ inputs.node-images-artifact-id }}
+        path: /tmp/node-images
+        merge-multiple: true
 
     - name: 📦 Import mirror volumes
       if: steps.verify-artifact.outputs.cache-hit == 'true' || steps.restore-cache.outputs.cache-hit == 'true'
       shell: bash
       env:
-        ARTIFACT_ID: ${{ inputs.artifact-id }}
+        ARTIFACT_IDS: ${{ inputs.artifact-ids }}
       run: |
         echo "📦 Importing mirror registry volumes..."
 
@@ -233,7 +168,7 @@ runs:
             echo "⚠️ Failed to import $registry mirror" >&2
             # Producer-dependent jobs require every validated archive to import.
             # Independent cache callers can still refill these mirrors upstream.
-            if [ -n "$ARTIFACT_ID" ]; then
+            if [ -n "$ARTIFACT_IDS" ]; then
               exit 1
             fi
             return 0
@@ -262,26 +197,22 @@ runs:
         fi
 
     - name: 🐳 Load KWOK control plane images
-      if: steps.restore-kwok-cache.outputs.cache-hit == 'true'
+      if: inputs.run-artifact-only != 'true' && inputs.node-images-artifact-id != ''
       shell: bash
       run: |
         # Pre-load KWOK control plane images into Docker's local cache.
         # kwokctl's EnsureImage() calls "docker inspect <image>" before pulling;
         # if the image already exists locally, the pull is skipped entirely.
         # This avoids Google Artifact Registry rate limits when many KWOK test
-        # jobs run in parallel. See issue #4058 for context. The tar is cached
-        # under its own key (see warm-mirror-cache) so it is decoupled from the
-        # five mirror volumes.
-        if [ -f "/tmp/kwok-cache/kwok-control-plane.tar" ]; then
-          docker load -i /tmp/kwok-cache/kwok-control-plane.tar
+        # jobs run in parallel. See issue #4058 for context. Only KWOK jobs receive
+        # this archive; the others receive the distribution node images instead.
+        if [ -f "/tmp/node-images/kwok-control-plane.tar" ]; then
+          docker load -i /tmp/node-images/kwok-control-plane.tar
           echo "✅ KWOK control plane images pre-loaded (kwokctl will skip registry.k8s.io pulls)"
-        else
-          echo "⚠️ KWOK control plane tar not found in cache. KWOK tests will pull from registry.k8s.io."
-          echo "   This may hit rate limits if many KWOK tests run in parallel."
         fi
 
     - name: 🐳 Load distribution node images
-      if: steps.restore-dist-node-cache.outputs.cache-hit == 'true'
+      if: inputs.run-artifact-only != 'true' && inputs.node-images-artifact-id != ''
       shell: bash
       run: |
         # Pre-load distribution node images (K3s, Kind, Talos) into Docker's
@@ -297,9 +228,14 @@ runs:
         # we verify each exact digest reference and re-pull if needed so Docker
         # records the repo digest mapping. Since layers are already present
         # from docker load, the re-pull is a lightweight manifest fetch only.
+        if [ -f "/tmp/node-images/kwok-control-plane.tar" ]; then
+          echo "KWOK jobs create no distribution nodes"
+          exit 0
+        fi
+
         for name in k3s-node kind-node talos-node; do
-          if [ -f "/tmp/dist-node-cache/${name}.tar" ]; then
-            if docker load -i "/tmp/dist-node-cache/${name}.tar"; then
+          if [ -f "/tmp/node-images/${name}.tar" ]; then
+            if docker load -i "/tmp/node-images/${name}.tar"; then
               echo "✅ ${name} image pre-loaded"
             else
               echo "⚠️ Failed to load ${name}.tar — provisioner will pull from upstream registry"
@@ -365,7 +301,7 @@ runs:
         done
 
     - name: ℹ️ Cache miss notice
-      if: inputs.artifact-id == '' && steps.restore-cache.outputs.cache-hit != 'true'
+      if: inputs.artifact-ids == '' && steps.restore-cache.outputs.cache-hit != 'true'
       shell: bash
       run: |
         echo "⚠️ Mirror cache not found. Images will be pulled directly."

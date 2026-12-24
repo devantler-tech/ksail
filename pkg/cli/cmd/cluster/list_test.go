@@ -781,3 +781,10 @@ func TestListCmd_UnmanagedDiscoveryReadsKUBECONFIG(t *testing.T) {
 	assert.Equal(t, "colleague-cluster", rows[0].Name)
 	assert.Equal(t, "Unmanaged", rows[0].Status)
 }
+
+// The other tests inject a status, which turns the probe on by itself.
+func TestListProbesTheStatusThatItShows(t *testing.T) {
+	t.Parallel()
+
+	assert.True(t, cluster.ExportNewDiscoverer(cluster.ListDeps{}).ProbeRunState)
+}

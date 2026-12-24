@@ -109,20 +109,21 @@ func (p *Provisioner) buildDesiredConfigForNode(
 	return shapeAutoscalerWorker(desired, pool.Labels, poolTaintsToCoreV1(pool.Taints))
 }
 
-// poolPatchContents returns a pool patch as the patches to apply. A worker
-// rendered under the Talos 1.14 contract keeps its node, kubelet and Kubernetes
-// settings in their own documents, so the patch is migrated to that layout
-// first, exactly as the shared patches are.
-func poolPatchContents(patch string, multiDocument bool) ([][]byte, error) {
-	if !multiDocument {
+// poolPatchContents migrates a pool patch to the worker's existing Talos
+// document layout, including its selected kubelet representation.
+func poolPatchContents(patch string, worker talosconfig.Provider) ([][]byte, error) {
+	if !hasKubeNodeConfig(worker) {
 		return [][]byte{[]byte(patch)}, nil
 	}
 
-	migrated, err := talosconfigmanager.MigratePatchesToMultiDocument([]talosconfigmanager.Patch{{
-		Path:    "autoscaler pool patch",
-		Scope:   talosconfigmanager.PatchScopeWorker,
-		Content: []byte(patch),
-	}})
+	migrated, err := talosconfigmanager.MigratePatchesForMultiDocumentConfig(
+		[]talosconfigmanager.Patch{{
+			Path:    "autoscaler pool patch",
+			Scope:   talosconfigmanager.PatchScopeWorker,
+			Content: []byte(patch),
+		}},
+		worker,
+	)
 	if err != nil {
 		return nil, fmt.Errorf("migrate to the Talos 1.14 documents: %w", err)
 	}
@@ -139,11 +140,11 @@ func poolPatchContents(patch string, multiDocument bool) ([][]byte, error) {
 // document layout. Errors name the patch by position, never by content.
 func loadAutoscalerPoolPatches(
 	patches []string,
-	multiDocument bool,
+	worker talosconfig.Provider,
 ) ([]configpatcher.Patch, error) {
 	parsed := make([]configpatcher.Patch, 0, len(patches))
 	for index, patch := range patches {
-		contents, err := poolPatchContents(patch, multiDocument)
+		contents, err := poolPatchContents(patch, worker)
 		if err != nil {
 			return nil, fmt.Errorf(
 				"migrating pool machine config patch %d: %w",
@@ -183,7 +184,7 @@ func applyAutoscalerPoolPatches(
 		return nil, ErrNilWorkerConfig
 	}
 
-	parsed, err := loadAutoscalerPoolPatches(patches, hasKubeNodeConfig(worker))
+	parsed, err := loadAutoscalerPoolPatches(patches, worker)
 	if err != nil {
 		return nil, err
 	}
@@ -215,7 +216,42 @@ func applyAutoscalerPoolPatches(
 		)
 	}
 
+	if hasKubeNodeConfig(worker) {
+		err = preservePoolKubeletLayout(worker, config)
+		if err != nil {
+			return nil, err
+		}
+	}
+
 	return config, nil
+}
+
+func preservePoolKubeletLayout(worker, patched talosconfig.Provider) error {
+	before, wasLegacy, err := talosconfigmanager.LegacyKubeletImagePin(worker)
+	if err != nil {
+		return fmt.Errorf("%w: %w", errInvalidAutoscalerPoolPatch, err)
+	}
+
+	after, isLegacy, err := talosconfigmanager.LegacyKubeletImagePin(patched)
+	if err != nil {
+		return fmt.Errorf("%w: %w", errInvalidAutoscalerPoolPatch, err)
+	}
+
+	if wasLegacy != isLegacy {
+		return fmt.Errorf(
+			"%w: pool patches cannot change the worker's kubelet document layout",
+			errInvalidAutoscalerPoolPatch,
+		)
+	}
+
+	if wasLegacy && (after == "" || after != before) {
+		return fmt.Errorf(
+			"%w: pool patches must preserve the worker's explicit kubelet image pin",
+			errInvalidAutoscalerPoolPatch,
+		)
+	}
+
+	return nil
 }
 
 // validateAutoscalerPoolPatches rejects invalid configured pool templates before

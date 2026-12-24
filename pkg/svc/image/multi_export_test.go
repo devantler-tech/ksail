@@ -255,6 +255,7 @@ func TestExportPartialNodeFailureRetainsOriginalDiagnostics(t *testing.T) {
 		Maybe()
 	optionalNodeExec(callerOrDetachedContext(ctx), client, kindExporterNodeName, "cleanup",
 		[]string{"rm", "-f", kindExporterTarPath}, "")
+	expectNodeFileRemoval(t, client, kindExporterNodeName, kindExporterTarPath+".1")
 	setupNodeArchive(ctx, t, client, "my-cluster-worker", "docker.io/library/fixture-b:v1")
 	output := filepath.Join(t.TempDir(), "images.tar")
 	require.NoError(t, os.WriteFile(output, []byte("existing export"), 0o600))

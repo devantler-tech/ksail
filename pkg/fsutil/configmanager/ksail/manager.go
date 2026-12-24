@@ -13,6 +13,7 @@ import (
 	configmanagerinterface "github.com/devantler-tech/ksail/v7/pkg/fsutil/configmanager"
 	clusterprovisioner "github.com/devantler-tech/ksail/v7/pkg/svc/provisioner/cluster"
 	"github.com/devantler-tech/ksail/v7/pkg/svc/provisioner/cluster/clusterupdate"
+	"github.com/devantler-tech/ksail/v7/pkg/telemetry"
 	"github.com/devantler-tech/ksail/v7/pkg/timer"
 	mapstructure "github.com/go-viper/mapstructure/v2"
 	"github.com/spf13/cobra"
@@ -35,6 +36,8 @@ type ConfigManager struct {
 	DistributionConfig     *clusterprovisioner.DistributionConfig
 	configLoaded           bool
 	configFileFound        bool
+	decoded                *capturingDecoder
+	typedFlags             map[string]string
 	skipTalosMachineConfig bool
 	Writer                 io.Writer
 	command                *cobra.Command
@@ -60,7 +63,9 @@ func NewConfigManager(
 	configFile string,
 	fieldSelectors ...FieldSelector[v1alpha1.Cluster],
 ) *ConfigManager {
-	viperInstance, initErr := InitializeViper(configFile)
+	decoded := &capturingDecoder{}
+
+	viperInstance, initErr := initializeViper(configFile, viper.WithDecoderRegistry(decoded))
 	if viperInstance == nil {
 		// Ensure a valid (empty) Viper so callers never dereference nil.
 		viperInstance = viper.New()
@@ -76,6 +81,7 @@ func NewConfigManager(
 		Writer:         writer,
 		ConfigFile:     configFile,
 		initErr:        initErr,
+		decoded:        decoded,
 	}
 
 	return manager
@@ -106,19 +112,40 @@ func NewCommandConfigManager(
 func (m *ConfigManager) Load(opts configmanagerinterface.LoadOptions) (*v1alpha1.Cluster, error) {
 	m.skipTalosMachineConfig = opts.SkipValidation && opts.SkipTalosMachineConfig
 
-	return m.loadConfigWithOptions(
+	cluster, err := m.loadConfigWithOptions(
 		opts.Timer,
 		opts.Silent,
 		opts.IgnoreConfigFile,
 		opts.SkipValidation,
 		opts.SkipDistributionConfig,
 	)
+
+	if m.command != nil {
+		telemetry.NoteConfig(m.command.Context(), cluster, err)
+	}
+
+	return cluster, err
 }
 
 // IsConfigFileFound returns true if a configuration file was found during LoadConfig.
 // This should only be called after LoadConfig has been called.
 func (m *ConfigManager) IsConfigFileFound() bool {
 	return m.configFileFound
+}
+
+// ConfigContent is the config file as it was loaded, or nil without one.
+func (m *ConfigManager) ConfigContent() []byte {
+	if !m.configFileFound {
+		return nil
+	}
+
+	return m.decoded.content
+}
+
+// TypedFlag is the value of a flag as it stood on the command line. Loading the configuration can write another
+// value into the flag itself, because many flags share their storage with the configuration.
+func (m *ConfigManager) TypedFlag(name string) string {
+	return m.typedFlags[name]
 }
 
 // shouldSkipValidation determines if validation should be skipped.
@@ -204,6 +231,7 @@ func (m *ConfigManager) loadConfigWithOptions(
 // an explicit output directory later (e.g., during init command scaffolding).
 func (m *ConfigManager) unmarshalWithFlagOverrides(ignoreConfigFile bool) error {
 	flagOverrides := m.captureChangedFlagValues()
+	m.typedFlags = flagOverrides
 
 	err := m.unmarshalAndApplyDefaults(ignoreConfigFile)
 	if err != nil {

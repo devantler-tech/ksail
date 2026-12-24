@@ -35,6 +35,7 @@ const (
 	k3sDisableLocalStorageFlag  = "--disable=local-storage"
 	k3sDisableServiceLBFlag     = "--disable=servicelb"
 	k3sDisableTraefikFlag       = "--disable=traefik"
+	k3sDisableGatewayAPICRDFlag = "--disable=gateway-api-crd"
 	k3sFlanelBackendNoneFlag    = "--flannel-backend=none"
 	k3sDisableNetworkPolicyFlag = "--disable-network-policy"
 	// k3dAllServersNodeFilter targets all server (control-plane) nodes when applying K3s extra args.
@@ -71,6 +72,10 @@ func NewCreateCmd() *cobra.Command {
 
 	cmd.Flags().String("ttl", "",
 		"Auto-destroy cluster after duration (e.g. 1h, 30m, 2h30m). If not set, cluster persists indefinitely.")
+	cmd.Flags().String("bootstrap-assets", "",
+		"Create Talos on Hetzner using local charts, Gateway API and the IDs in hetzner-bootstrap.json")
+	cmd.Flags().StringArray("bootstrap-asset-sha256", nil,
+		"Trusted filename=SHA256 pin for a local bootstrap asset (repeat for every asset)")
 
 	cmd.RunE = lifecycle.WrapHandler(cfgManager, handleCreateRunE)
 
@@ -90,17 +95,16 @@ func handleCreateRunE(
 		return err
 	}
 
-	err = validateEKSMutationConfigSource(ctx)
+	err = prepareCreateConfig(cmd, ctx)
 	if err != nil {
 		return err
 	}
 
-	clusterflags.ApplyClusterMutationFlags(cmd, ctx.ClusterCfg)
-
-	err = validatePostMutationFlags(ctx)
+	releaseAssets, err := prepareCreateBootstrapAssets(cmd, ctx.ClusterCfg)
 	if err != nil {
 		return err
 	}
+	defer releaseAssets()
 
 	controllerReconciliationStarted, creationErr := runClusterCreationWorkflow(
 		cmd,
@@ -136,6 +140,17 @@ func handleCreateRunE(
 			return maybeWaitForTTL(cmd, clusterName, ctx.ClusterCfg, ctx.EKSConfig)
 		},
 	)
+}
+
+func prepareCreateConfig(cmd *cobra.Command, ctx *localregistry.Context) error {
+	err := validateEKSMutationConfigSource(ctx)
+	if err != nil {
+		return err
+	}
+
+	clusterflags.ApplyClusterMutationFlags(cmd, ctx.ClusterCfg)
+
+	return validatePostMutationFlags(ctx)
 }
 
 // recordCreatedCluster keeps the best-effort records of a successful create: the saved
@@ -246,6 +261,22 @@ func resolveNestedMirrorSpecs(
 	ctx.MirrorSpecs = specs
 
 	return nil
+}
+
+// announceHostCluster names the host cluster a nested cluster is created on, before anything
+// changes there. It is silent for other providers, and when the host is not known: creation then
+// reports the problem itself.
+func announceHostCluster(cmd *cobra.Command, clusterCfg *v1alpha1.Cluster) {
+	if clusterCfg.Spec.Cluster.Provider != v1alpha1.ProviderKubernetes {
+		return
+	}
+
+	host := clusterprovisioner.HostOptions(clusterCfg.Spec.Provider.Kubernetes).Describe()
+	if host == "" {
+		return
+	}
+
+	notify.Activityf(cmd.OutOrStdout(), "host cluster: %s", host)
 }
 
 // maybeImportCachedImages imports cached container images if configured.
@@ -504,8 +535,8 @@ func maybeDisableK3dFeature(
 // setupK3dCNI configures K3d to disable flannel and network policy when a non-default
 // CNI (Cilium or Calico) is selected. Without this, K3s starts with flannel enabled,
 // causing conflicts when the custom CNI is installed post-creation.
-// When Cilium is selected, K3s's built-in Traefik is also disabled because Cilium
-// installs Gateway API CRDs that conflict with Traefik's CRD ownership on install.
+// When Cilium is selected, K3s's built-in Traefik and its bundled Gateway API CRD chart
+// are also disabled, so KSail is the only owner of the Gateway API CRDs Cilium uses.
 func setupK3dCNI(clusterCfg *v1alpha1.Cluster, k3dConfig *v1alpha5.SimpleConfig) {
 	if clusterCfg.Spec.Cluster.Distribution != v1alpha1.DistributionK3s || k3dConfig == nil {
 		return
@@ -516,7 +547,22 @@ func setupK3dCNI(clusterCfg *v1alpha1.Cluster, k3dConfig *v1alpha5.SimpleConfig)
 		return
 	}
 
-	for _, flag := range []string{k3sFlanelBackendNoneFlag, k3sDisableNetworkPolicyFlag} {
+	flags := []string{k3sFlanelBackendNoneFlag, k3sDisableNetworkPolicyFlag}
+
+	// Cilium installs Gateway API CRDs (e.g. backendtlspolicies.gateway.networking.k8s.io)
+	// that conflict with K3s's built-in Traefik chart which claims ownership of the same CRDs.
+	// Disabling Traefik avoids the CRD ownership conflict and the resulting CrashLoopBackOff.
+	// K3s also bundles its own Gateway API CRD chart (gateway-api-crd). From K3s v1.37.3 that
+	// chart installs a newer Gateway API release whose admission policy rejects the release
+	// KSail installs for Cilium, and stops serving the alpha route versions Cilium reads, so it
+	// is disabled too.
+	if cni == v1alpha1.CNICilium {
+		flags = append(flags, k3sDisableTraefikFlag, k3sDisableGatewayAPICRDFlag)
+	}
+
+	// We check specifically for server-scoped entries because an agent-scoped entry would not
+	// apply these flags to control-plane nodes.
+	for _, flag := range flags {
 		if !hasK3sArgForServers(k3dConfig, flag) {
 			k3dConfig.Options.K3sOptions.ExtraArgs = append(
 				k3dConfig.Options.K3sOptions.ExtraArgs,
@@ -526,21 +572,6 @@ func setupK3dCNI(clusterCfg *v1alpha1.Cluster, k3dConfig *v1alpha5.SimpleConfig)
 				},
 			)
 		}
-	}
-
-	// Cilium installs Gateway API CRDs (e.g. backendtlspolicies.gateway.networking.k8s.io)
-	// that conflict with K3s's built-in Traefik chart which claims ownership of the same CRDs.
-	// Disabling Traefik avoids the CRD ownership conflict and the resulting CrashLoopBackOff.
-	// We check specifically for a server-scoped entry because an agent-scoped entry would not
-	// suppress Traefik on control-plane nodes.
-	if cni == v1alpha1.CNICilium && !hasK3sArgForServers(k3dConfig, k3sDisableTraefikFlag) {
-		k3dConfig.Options.K3sOptions.ExtraArgs = append(
-			k3dConfig.Options.K3sOptions.ExtraArgs,
-			v1alpha5.K3sArgWithNodeFilters{
-				Arg:         k3sDisableTraefikFlag,
-				NodeFilters: []string{k3dAllServersNodeFilter},
-			},
-		)
 	}
 }
 
@@ -688,6 +719,9 @@ func applyDirectClusterNameOverrides(ctx *localregistry.Context, name string) {
 	}
 
 	if ctx.K3dConfig != nil {
+		oldName := k3dconfigmanager.ResolveClusterName(ctx.ClusterCfg, ctx.K3dConfig)
+		mirrorregistry.RenameK3dMirrors(ctx.K3dConfig, oldName, name)
+
 		ctx.K3dConfig.Name = name
 	}
 

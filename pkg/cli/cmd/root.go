@@ -8,6 +8,7 @@ import (
 	"github.com/devantler-tech/ksail/v7/pkg/cli/cmd/operator"
 	"github.com/devantler-tech/ksail/v7/pkg/cli/cmd/project"
 	"github.com/devantler-tech/ksail/v7/pkg/cli/cmd/steeragent"
+	"github.com/devantler-tech/ksail/v7/pkg/cli/cmd/telemetry"
 	"github.com/devantler-tech/ksail/v7/pkg/cli/cmd/tenant"
 	"github.com/devantler-tech/ksail/v7/pkg/cli/cmd/workload"
 	"github.com/devantler-tech/ksail/v7/pkg/cli/flags"
@@ -67,20 +68,26 @@ func NewRootCmd(version, commit, date string) *cobra.Command {
 	cmd.AddCommand(project.NewProjectCmd())
 	cmd.AddCommand(tenant.NewTenantCmd())
 	cmd.AddCommand(open.NewOpenCmd())
+	cmd.AddCommand(telemetry.NewTelemetryCmd())
 
 	return cmd
 }
 
 // Execute runs the provided root command and handles errors.
 func Execute(cmd *cobra.Command) error {
-	executor := errorhandler.NewExecutor()
+	_, err := ExecuteC(cmd)
 
-	err := executor.Execute(cmd)
+	return err
+}
+
+// ExecuteC is Execute, and also returns the command that ran.
+func ExecuteC(cmd *cobra.Command) (*cobra.Command, error) {
+	executed, err := errorhandler.NewExecutor().ExecuteC(cmd)
 	if err != nil {
-		return fmt.Errorf("%w", err)
+		return executed, fmt.Errorf("%w", err)
 	}
 
-	return nil
+	return executed, nil
 }
 
 // --- internals ---

@@ -115,8 +115,17 @@ const storeProbeName = "ksail.store.probe"
 // DetectStore returns a KeyringStore when the OS secure store is usable, otherwise an in-memory
 // store (env resolution still works; overrides just are not persisted). The boolean reports whether
 // persistence is available, so callers can surface "keychain unavailable" in the UI. The probe is a
-// write+delete of a throwaway key, which is the only reliable cross-platform availability check.
+// write+delete of a throwaway key, which is the only reliable cross-platform availability check. It runs
+// only when the system has a store to write to.
 func DetectStore() (Store, bool) {
+	return detectStore(hasSystemStore)
+}
+
+func detectStore(hasStore func() bool) (Store, bool) {
+	if !hasStore() {
+		return NewMemoryStore(), false
+	}
+
 	keyringStore := KeyringStore{}
 
 	err := keyringStore.Set(Key(storeProbeName), "probe")

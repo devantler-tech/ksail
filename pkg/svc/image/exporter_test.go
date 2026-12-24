@@ -1043,6 +1043,8 @@ func buildCtrPullCommand(platform string, imageRef string) []string {
 		"--namespace=k8s.io",
 		"images",
 		"pull",
+		"--hosts-dir",
+		"/etc/containerd/certs.d",
 		"--platform",
 		platform,
 		imageRef,
@@ -1055,6 +1057,8 @@ func buildCtrContentFetchCommand(platform string, imageRef string) []string {
 		"--namespace=k8s.io",
 		"content",
 		"fetch",
+		"--hosts-dir",
+		"/etc/containerd/certs.d",
 		"--platform",
 		platform,
 		imageRef,
@@ -1357,6 +1361,7 @@ func setupFallbackExportMocks(
 
 	setupBulkExportFailMock(ctx, t, mockClient, nodeName)
 	setupIndividualImageExportMocks(ctx, t, mockClient, nodeName)
+	expectNodeFileRemoval(t, mockClient, nodeName, kindExporterTarPath+".1")
 	setupExecMockForExporter(ctx, t, mockClient, nodeName)
 	setupReexportSuccessfulImageMock(ctx, t, mockClient, nodeName)
 }
@@ -1720,12 +1725,25 @@ func expectNodeArchiveCleanup(t *testing.T, mockClient *docker.MockAPIClient) {
 func expectNodeArchiveRemoval(t *testing.T, mockClient *docker.MockAPIClient, node string) {
 	t.Helper()
 
-	const execID = "exec-archive-removal"
+	expectNodeFileRemoval(t, mockClient, node, kindExporterTarPath)
+}
+
+// expectNodeFileRemoval expects one removal of path from node, run on the
+// detached cleanup context.
+func expectNodeFileRemoval(
+	t *testing.T,
+	mockClient *docker.MockAPIClient,
+	node string,
+	path string,
+) {
+	t.Helper()
+
+	execID := "exec-removal-" + path
 
 	cleanupCtx := detachedCleanupContext()
 	mockClient.EXPECT().
 		ContainerExecCreate(cleanupCtx, node, mock.MatchedBy(func(opts container.ExecOptions) bool {
-			return slices.Equal(opts.Cmd, []string{"rm", "-f", kindExporterTarPath})
+			return slices.Equal(opts.Cmd, []string{"rm", "-f", path})
 		})).
 		Return(container.ExecCreateResponse{ID: execID}, nil).Once()
 	mockClient.EXPECT().

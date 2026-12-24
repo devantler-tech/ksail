@@ -30,6 +30,9 @@ import (
 // disableTraefikArg is the K3s argument to disable the built-in Traefik ingress controller.
 const disableTraefikArg = "--disable=traefik"
 
+// disableGatewayAPICRDArg is the K3s argument to disable the bundled Gateway API CRD chart.
+const disableGatewayAPICRDArg = "--disable=gateway-api-crd"
+
 type fakeProvisioner struct{ createName *string }
 
 func (p *fakeProvisioner) Create(_ context.Context, name string) error {

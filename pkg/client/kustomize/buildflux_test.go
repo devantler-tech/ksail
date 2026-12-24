@@ -171,11 +171,13 @@ func TestBuildFluxObservesCancellation(t *testing.T) {
 // building once the lock frees. The gate is freed only after the deadline the
 // test asserts against, so a caller that kept waiting would build and succeed.
 //
-//nolint:paralleltest // holds the process-wide build gate, so it must not overlap other builds
+//nolint:paralleltest // holds the process-wide schema gate, so it must not overlap other builds
 func TestBuildFluxStopsWaitingWhenCanceled(t *testing.T) {
 	dir := writeFiles(t, map[string]string{"configmap.yaml": webConfigMap})
 
-	release := kustomize.HoldBuildGate()
+	release, err := kustomize.HoldSchemaGate(t.Context())
+	require.NoError(t, err)
+
 	freed := make(chan struct{})
 
 	go func() {
@@ -189,10 +191,28 @@ func TestBuildFluxStopsWaitingWhenCanceled(t *testing.T) {
 	defer cancel()
 
 	start := time.Now()
-	_, err := kustomize.NewClient().BuildFlux(ctx, dir, dir, fluxSpec(map[string]any{}))
+	_, err = kustomize.NewClient().BuildFlux(ctx, dir, dir, fluxSpec(map[string]any{}))
 
 	require.ErrorIs(t, err, context.DeadlineExceeded)
-	require.Less(t, time.Since(start), time.Second, "the canceled caller stopped waiting")
+	require.ErrorIs(t, kustomize.WithSchema(ctx, func() {
+		t.Error("the schema was read during a build")
+	}), context.DeadlineExceeded)
+	require.Less(t, time.Since(start), time.Second, "the canceled callers stopped waiting")
 
 	<-freed
+}
+
+// A build replaces the schema, so it must wait for a reader, and stop when canceled.
+//
+//nolint:paralleltest // holds the process-wide schema gate, so it must not overlap other builds
+func TestBuildWaitsForSchemaReaderUntilCanceled(t *testing.T) {
+	dir := writeFiles(t, map[string]string{"configmap.yaml": webConfigMap})
+
+	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+	defer cancel()
+
+	require.NoError(t, kustomize.WithSchema(t.Context(), func() {
+		_, err := kustomize.NewClient().BuildFlux(ctx, dir, dir, fluxSpec(map[string]any{}))
+		require.ErrorIs(t, err, context.DeadlineExceeded)
+	}))
 }

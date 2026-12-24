@@ -45,6 +45,10 @@ ksail cluster update --dry-run
 ksail cluster update --dry-run --output json | jq .recreateRequired
 ```
 
+Without `--yes`, KSail asks before it removes nodes, and before it updates another cluster than `ksail.yaml` describes
+(another name, context, provider or distribution). It also asks when you name a cluster without a `ksail.yaml`, because
+everything else is then set to the defaults. Without a terminal, as in CI, such an update stops until you pass `--yes`.
+
 ## Drift Detection
 
 `ksail cluster diff` compares the desired configuration in `ksail.yaml` against the live cluster state and reports any drift — without applying changes. Use it in CI pipelines or monitoring workflows to catch unintended drift early.
@@ -146,7 +150,7 @@ The same fields apply at creation time: `ksail cluster create` provisions at the
 | **VCluster** | Recreation | Cluster is deleted and recreated using KSail's embedded vCluster/Kubernetes defaults; versions only advance when those defaults change (for example, after updating KSail) |
 | **KWOK** | Not supported | KWOK has no version reconciliation; the controller image is pinned to the version bundled with KSail |
 
-For Talos (rolling upgrades), KSail steps through intermediate versions sequentially before reaching the final target. For recreation-based distributions, KSail skips intermediate versions and recreates the cluster once at the target version. You will be prompted for confirmation before any recreation; pass `--force` or `--yes` (`-y`) to skip the prompt.
+For Talos (rolling upgrades), KSail steps through intermediate versions sequentially before reaching the final target. For recreation-based distributions, KSail skips intermediate versions and recreates the cluster once at the target version. You will be prompted for confirmation before any recreation; pass `--force` or `--yes` (`-y`) to skip the prompt. Without a terminal, as in CI, KSail cannot ask, so it refuses the recreation unless `--yes` is passed.
 
 ## CLI Reference
 

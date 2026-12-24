@@ -26,26 +26,39 @@ func (v *kustomizationValidator) run(
 ) error {
 	v.kustomizations = kustomizations
 	v.built = map[string]builtManifests{}
+	v.buildFailures = map[string]error{}
 	v.passed = map[string]struct{}{}
 
 	progressOpts = append(slices.Clone(progressOpts), notify.WithCountLabel("kustomizations"))
 
 	buildErr := runParallelValidation(
-		ctx, cmd, kustomizations, v.dirPath, "Building kustomizations", "🔨",
+		ctx, cmd, kustomizations, v.dirPath, "Inspecting kustomization inputs", "🔨",
 		v.build,
 		append(slices.Clone(progressOpts), notify.WithLabels(notify.ProgressLabels{
-			Pending: "pending", Running: "building", Completed: "built",
+			Pending: "pending", Running: "building", Completed: "inspected",
 		}))...,
 	)
 
+	// The configured Flux sync applies its entrypoint in standalone form.
+	var standaloneEntry string
+	if v.coverage != nil {
+		standaloneEntry = v.coverage.dir
+	}
+
 	plan, bindingErr := planFluxBindings(
-		v.dirPath, v.sourceRoots, v.kustomizations, v.renderedOutputs(), v.composer(ctx),
+		v.dirPath,
+		v.sourceRoots,
+		v.kustomizations,
+		v.renderedOutputs(),
+		v.composer(ctx),
+		standaloneEntry,
 	)
 	v.plan = plan
 	v.composedOnly = v.findComposedOnly(ctx, bindingErr)
+	delete(v.composedOnly, standaloneEntry)
 
-	// A folder that does not build fails the run, and the others are still checked,
-	// so every verdict is reported at once.
+	// Report each folder's build and validation verdict after determining how
+	// the cluster receives it.
 	checkErr := runParallelValidation(
 		ctx, cmd, v.checkTargets(), v.dirPath, "Validating kustomizations", "✅",
 		v.check,
@@ -63,19 +76,29 @@ func (v *kustomizationValidator) run(
 
 	v.sink.report(cmd)
 
-	return errors.Join(err, kyvernoErr)
+	err = errors.Join(err, kyvernoErr)
+	if err != nil {
+		return err
+	}
+
+	return v.checkFluxWorkloadCoverage(ctx)
 }
 
-// build renders a kustomization as it is on disk and keeps the output,
-// simplifying any kustomize build error for readability.
+// build records the standalone output or failure for Flux binding and validation.
 func (v *kustomizationValidator) build(ctx context.Context, kustDir string) error {
 	data, attribution, err := v.manifests(ctx, kustDir)
-	if err != nil {
-		return simplifyBuildError(err, v.dirPath)
+	if ctx.Err() != nil {
+		return fmt.Errorf("build kustomization: %w", ctx.Err())
 	}
 
 	v.mu.Lock()
 	defer v.mu.Unlock()
+
+	if err != nil {
+		v.buildFailures[kustDir] = simplifyBuildError(err, v.dirPath)
+
+		return nil
+	}
 
 	v.built[kustDir] = builtManifests{data: data, attribution: attribution}
 
@@ -92,16 +115,25 @@ func (v *kustomizationValidator) renderedOutputs() map[string][]byte {
 	return outputs
 }
 
-// checkTargets are the folders the schema and --rules checks cover: every folder
-// that built, and the folders Flux generates a kustomization for.
+// checkTargets includes discovered folders and the folders Flux builds from
+// generated kustomizations. Discovery also includes failed standalone builds
+// that have a composed output or a build error to report.
 func (v *kustomizationValidator) checkTargets() []string {
-	return append(slices.Sorted(maps.Keys(v.built)), v.plan.generatedTargets()...)
+	dirs := append(slices.Clone(v.kustomizations), v.plan.generatedTargets()...)
+	slices.Sort(dirs)
+
+	return slices.Compact(dirs)
 }
 
 // check runs the schema and --rules CEL checks on a folder as the cluster
 // receives it: its own output, its output as a Flux Kustomization composes it,
 // or both when an entry also includes the folder and so applies it uncomposed.
 func (v *kustomizationValidator) check(ctx context.Context, dir string) error {
+	buildErr := v.buildFailures[dir]
+	if buildErr != nil && !v.judgedComposed(dir) {
+		return buildErr
+	}
+
 	err := v.checkForms(ctx, dir)
 	if err != nil {
 		return err
@@ -210,11 +242,12 @@ func (v *kustomizationValidator) runKyverno(
 		return nil
 	}
 
-	outputs := v.admittedOutputs(ctx, v.plan)
+	outputs := v.admittedOutputs(ctx)
 
+	policies := sharedClusterPolicies(outputs)
 	shared := kyvernoShared{
-		namespaces: sharedNamespaces(outputs),
-		policies:   sharedClusterPolicies(outputs),
+		namespaces: sharedNamespaces(ctx, outputs, policies, v.apiCallResponses),
+		policies:   policies,
 	}
 
 	dirs := slices.DeleteFunc(slices.Sorted(maps.Keys(v.passed)), func(dir string) bool {
