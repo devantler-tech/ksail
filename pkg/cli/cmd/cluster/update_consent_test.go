@@ -148,6 +148,9 @@ func TestOptionsMayRepeatTheFileDespiteTheEnvironment(t *testing.T) {
 		"name":     {localTalosFile, "KSAIL_METADATA_NAME", "prod", "--name local"},
 		"context":  {contextOnlyFile, "KSAIL_SPEC_CONNECTION_CONTEXT", "lab", "--context admin@local"},
 		"provider": {hetznerTalosFile, "KSAIL_SPEC_CLUSTER_PROVIDER", "Docker", "--provider Hetzner"},
+		"provider in another case": {
+			hetznerTalosFile, "KSAIL_SPEC_CLUSTER_PROVIDER", "hetzner", "--name local",
+		},
 		"name of the context": {
 			contextOnlyFile, "KSAIL_METADATA_NAME", "prod", "--name local",
 		},
@@ -400,6 +403,7 @@ func TestUpdateCommandRunsOnAnotherClusterWithConsent(t *testing.T) {
 	})
 
 	t.Run("an environment variable that moves the target needs consent", func(t *testing.T) {
+		clearTargetSettings(t)
 		t.Setenv("KSAIL_METADATA_NAME", "test")
 
 		provisioner := inPlaceUpgraderFake()

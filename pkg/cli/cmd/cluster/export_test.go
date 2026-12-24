@@ -1164,17 +1164,21 @@ func ExportConfirmOtherCluster(
 			return false, fmt.Errorf("read config file: %w", err)
 		}
 
-		effective := identityFrom(func(key string) string {
+		setting := func(key string) string {
 			option := key[strings.LastIndex(key, ".")+1:]
 			if key != "metadata.name" && cmd.Flags().Changed(option) {
 				return optionValue(cmd, option)
 			}
 
 			return config.GetString(key)
-		})
+		}
+		effective := identityFrom(setting)
 		target.Name = effective.name
 		target.Spec.Cluster.Distribution = effective.distribution
-		target.Spec.Cluster.Provider = effective.provider
+		// KSail loads a provider as it is written.
+		target.Spec.Cluster.Provider = cmp.Or(
+			v1alpha1.Provider(setting("spec.cluster.provider")), effective.provider,
+		)
 		target.Spec.Cluster.Connection.Context = effective.context
 
 		name := optionValue(cmd, "name")

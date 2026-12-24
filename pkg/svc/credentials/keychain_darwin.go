@@ -3,7 +3,10 @@ package credentials
 import (
 	"context"
 	"errors"
+	"io/fs"
+	"os"
 	"os/exec"
+	"strings"
 	"time"
 )
 
@@ -11,14 +14,21 @@ const keychainQueryTimeout = 5 * time.Second
 
 // hasSystemStore reports whether macOS has a default keychain for this user. Writing without one, such as
 // with a temporary home directory, makes macOS offer to reset the user's keychains. This query only reads.
-// Only its clear "no" counts. When the query itself fails, the trial write decides, as on other systems.
+// Only a clear "no" counts: an answer without a keychain, or one whose file is gone. When the query itself
+// fails, the trial write decides, as on other systems.
 func hasSystemStore() bool {
 	ctx, cancel := context.WithTimeout(context.Background(), keychainQueryTimeout)
 	defer cancel()
 
-	var refusal *exec.ExitError
+	output, err := exec.CommandContext(ctx, "/usr/bin/security", "default-keychain").Output()
+	if err != nil {
+		var refusal *exec.ExitError
 
-	err := exec.CommandContext(ctx, "/usr/bin/security", "default-keychain").Run()
+		return !errors.As(err, &refusal) || !refusal.Exited()
+	}
 
-	return !errors.As(err, &refusal) || !refusal.Exited()
+	// The answer is the quoted path of the keychain.
+	_, err = os.Stat(strings.Trim(string(output), "\" \n"))
+
+	return !errors.Is(err, fs.ErrNotExist)
 }

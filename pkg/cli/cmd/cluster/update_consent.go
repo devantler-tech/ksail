@@ -139,8 +139,8 @@ func identityOfTarget(target *v1alpha1.Cluster, nameOption string) clusterIdenti
 	return clusterIdentity{
 		name:         cmp.Or(nameOption, target.Name),
 		context:      strings.TrimSpace(target.Spec.Cluster.Connection.Context),
-		distribution: target.Spec.Cluster.Distribution,
-		provider:     target.Spec.Cluster.Provider,
+		distribution: canonical(target.Spec.Cluster.Distribution, v1alpha1.ValidDistributions()),
+		provider:     canonical(target.Spec.Cluster.Provider, v1alpha1.ValidProviders()),
 	}
 }
 
