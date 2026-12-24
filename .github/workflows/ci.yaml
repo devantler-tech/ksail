@@ -2444,7 +2444,7 @@ jobs:
       - name: 🔁 Restore KSail binary again
         if: steps.ksail-binary.outcome == 'failure'
         timeout-minutes: 20
-        uses: devantler-tech/ksail/.github/actions/restore-ksail-binary@749ce4fa7764aacd57cdce300b1785a1b4743657
+        uses: devantler-tech/ksail/.github/actions/restore-ksail-binary@cf50e5a41b39c94dd3aac666d3d6717e3ed3c5d6
         with:
           artifact-id: ${{ needs.build-artifact.outputs.artifact-id }}
           binary-sha256: ${{ needs.build-artifact.outputs.binary-sha256 }}
