@@ -880,8 +880,13 @@ runs:
       id: artifact-names
       shell: bash
       env:
-        # Empty when nothing was pulled, or when a mirror lacks an image.
-        ALL_MIRRORED: ${{ steps.pull-images.outputs.all-mirrored }}
+        # Only a complete set that this run made itself. A rejected copy leaves a repair key and no
+        # node images of its own.
+        COMPLETE: >-
+          ${{ steps.pull-images.outputs.all-mirrored == 'true'
+          && steps.save-kwok-images.outputs.saved == 'true'
+          && steps.save-distribution-images.outputs.saved == 'true'
+          && steps.check-cache.outputs.repair-key == '' }}
         COLD_RUN: ${{ inputs.cold-run }}
         SHARED_SUFFIX: ${{ steps.reuse.outputs.suffix }}
       run: |
@@ -889,7 +894,7 @@ runs:
         # tag that has moved since would never be pulled again.
         SUFFIX="$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
         DAYS=1
-        if [[ "$GITHUB_EVENT_NAME" == merge_group && "$COLD_RUN" != true && "$ALL_MIRRORED" == true ]]; then
+        if [[ "$GITHUB_EVENT_NAME" == merge_group && "$COLD_RUN" != true && "$COMPLETE" == true ]]; then
           SUFFIX="${SHARED_SUFFIX:?}"
           DAYS=7
         fi

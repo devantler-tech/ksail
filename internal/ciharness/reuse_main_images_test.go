@@ -225,9 +225,9 @@ func TestOnlyFreshQueueImagesAreShared(t *testing.T) {
 		own    = "suffix=5-1\nretention-days=1\n"
 	)
 
-	for _, test := range []struct{ name, event, cold, mirrored, want string }{
+	for _, test := range []struct{ name, event, cold, complete, want string }{
 		{"pulled in the queue", "merge_group", "false", "true", shared},
-		{"copied or incomplete in the queue", "merge_group", "false", "", own},
+		{"copied or incomplete in the queue", "merge_group", "false", "false", own},
 		{"pull request", "pull_request", "false", "true", own},
 		{"manual run", "workflow_dispatch", "false", "true", own},
 		{"cold run", "merge_group", "true", "true", own},
@@ -241,7 +241,7 @@ func TestOnlyFreshQueueImagesAreShared(t *testing.T) {
 
 			command.Env = append(os.Environ(), "GITHUB_OUTPUT="+outputs, "GITHUB_RUN_ID=5",
 				"GITHUB_RUN_ATTEMPT=1", "GITHUB_EVENT_NAME="+test.event, "COLD_RUN="+test.cold,
-				"ALL_MIRRORED="+test.mirrored, "SHARED_SUFFIX=main-fixture")
+				"COMPLETE="+test.complete, "SHARED_SUFFIX=main-fixture")
 			output, err := command.CombinedOutput()
 			require.NoError(t, err, "%s", output)
 
@@ -251,6 +251,12 @@ func TestOnlyFreshQueueImagesAreShared(t *testing.T) {
 			assert.Equal(t, test.want, string(got))
 		})
 	}
+
+	assert.Equal(t, "${{ steps.pull-images.outputs.all-mirrored == 'true' "+
+		"&& steps.save-kwok-images.outputs.saved == 'true' "+
+		"&& steps.save-distribution-images.outputs.saved == 'true' "+
+		"&& steps.check-cache.outputs.repair-key == '' }}", step.Env["COMPLETE"],
+		"later runs could not use an incomplete set or one with a repair key")
 
 	reuse := findHarnessStep(t, steps, "♻️ Reuse the images from main")
 	assert.Equal(t, "inputs.cold-run != 'true'", reuse.If)
