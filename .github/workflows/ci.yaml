@@ -400,6 +400,7 @@ jobs:
               # operator chart release, leaving the derived version unpublished,
               # so guard a bump to this file with validate-calico-chart.
               - 'pkg/svc/installer/cni/calico/Dockerfile'
+              - '.github/scripts/verify-calico-chart*.sh'
               - '.github/workflows/ci.yaml'
             release-publication-scripts:
               - 'server.json'
@@ -2639,7 +2640,8 @@ jobs:
   validate-calico-chart:
     name: 🔍 Validate Calico Chart Version
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    # Helm waits up to two minutes per download, and the check tries nine at most.
+    timeout-minutes: 20
     needs: [changes]
     # Cheap pre-flight: a calico/node image bump (Dependabot updates the
     # Dockerfile) can outpace the tigera-operator chart release, so the chart
@@ -2656,36 +2658,11 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: 🧪 Test the chart check
+        run: bash .github/scripts/verify-calico-chart.test.sh
+
       - name: 🔍 Verify the derived tigera-operator chart version is published
-        run: |
-          set -euo pipefail
-          dockerfile="pkg/svc/installer/cni/calico/Dockerfile"
-          # Mirror version.go's chartVersion(): the chart version is the
-          # calico/node image tag (FROM docker.io/calico/node:<tag>@sha256:…).
-          version="$(sed -nE 's|.*docker\.io/calico/node:([^@[:space:]]+).*|\1|p' "$dockerfile" | head -1)"
-          if [ -z "$version" ]; then
-            echo "::error file=$dockerfile::Could not derive the calico/node tag from $dockerfile — has the FROM line format changed? Update this guard and version.go together."
-            exit 1
-          fi
-          echo "Derived Calico chart version: $version"
-
-          repo_url="https://docs.tigera.io/calico/charts"
-          helm repo add projectcalico "$repo_url" >/dev/null
-          helm repo update projectcalico >/dev/null
-
-          # The installer installs BOTH the operator chart and the CRD chart at
-          # this version (installer.go chartSpec/crdChartSpec); a bump that
-          # outpaces either chart leaves the install unresolvable.
-          status=0
-          for chart in tigera-operator projectcalico.org.v3; do
-            if helm show chart "projectcalico/$chart" --version "$version" >/dev/null 2>&1; then
-              echo "✅ projectcalico/$chart $version is published"
-            else
-              echo "::error file=$dockerfile::projectcalico/$chart has no published $version chart. The calico/node image tag was bumped ahead of the tigera-operator chart release — pin $dockerfile to a calico/node tag whose matching chart is published at $repo_url (the calico/node tag must equal the chart version)."
-              status=1
-            fi
-          done
-          exit "$status"
+        run: bash .github/scripts/verify-calico-chart.sh
 
   verify-dependency-test-graph:
     name: 🔗 Verify Dependency Test Graph
