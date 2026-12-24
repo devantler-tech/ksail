@@ -1,9 +1,11 @@
 package cluster
 
 import (
+	"bytes"
 	"cmp"
 	"errors"
 	"fmt"
+	"os"
 	"slices"
 	"strings"
 
@@ -41,7 +43,7 @@ var (
 // clusterIdentity is what tells one cluster from another.
 type clusterIdentity struct {
 	name, context string
-	// writtenContext is the context before KSail derives one from the name.
+	// writtenContext is the context before KSail expands variables in it or derives one from the name.
 	writtenContext string
 	distribution   v1alpha1.Distribution
 	provider       v1alpha1.Provider
@@ -55,13 +57,21 @@ func identityInFile(configFile string) (clusterIdentity, error) {
 		return clusterIdentity{}, fmt.Errorf("find config file: %w", err)
 	}
 
-	fileOnly := viper.New()
-	fileOnly.SetConfigFile(config.ConfigFileUsed())
-	fileOnly.SetConfigType("yaml")
-
-	err = errors.Join(config.ReadInConfig(), fileOnly.ReadInConfig())
+	// One read serves both views, so a file that changes meanwhile cannot mix two versions.
+	content, err := os.ReadFile(config.ConfigFileUsed())
 	if err != nil {
 		return clusterIdentity{}, fmt.Errorf("read config file: %w", err)
+	}
+
+	fileOnly := viper.New()
+	fileOnly.SetConfigType("yaml")
+	config.SetConfigType("yaml")
+
+	err = errors.Join(
+		config.ReadConfig(bytes.NewReader(content)), fileOnly.ReadConfig(bytes.NewReader(content)),
+	)
+	if err != nil {
+		return clusterIdentity{}, fmt.Errorf("parse config file: %w", err)
 	}
 
 	inFile := identityFrom(func(key string) string {
@@ -74,8 +84,6 @@ func identityInFile(configFile string) (clusterIdentity, error) {
 	if recorded.name == "" && recorded.context != "" {
 		inFile.name = ""
 	}
-
-	inFile.writtenContext = inFile.context
 
 	// KSail derives the context from the name, unless the context is a custom one (see
 	// keepsConfiguredContext) or belongs to EKS (see createdContextName).
@@ -93,12 +101,12 @@ func identityInFile(configFile string) (clusterIdentity, error) {
 }
 
 func identityFrom(setting func(key string) string) clusterIdentity {
+	writtenContext := setting("spec.cluster.connection.context")
 	// Of these settings, KSail expands variables only in the context.
 	identity := clusterIdentity{
-		name: setting("metadata.name"),
-		context: strings.TrimSpace(
-			envvar.Expand(setting("spec.cluster.connection.context")),
-		),
+		name:           setting("metadata.name"),
+		context:        strings.TrimSpace(envvar.Expand(writtenContext)),
+		writtenContext: strings.TrimSpace(writtenContext),
 		distribution: canonical(
 			v1alpha1.Distribution(setting("spec.cluster.distribution")),
 			v1alpha1.ValidDistributions(),
@@ -180,8 +188,17 @@ func differencesFromFile(
 
 	var differences []string
 
+	// A variable in the file can hold a secret, so the question shows the variable and not its value.
+	writtenValue := strings.TrimSpace(envvar.Expand(inFile.writtenContext))
+	shown := map[string]string{writtenValue: inFile.writtenContext}
+
 	compare := func(field, inFile, targeted string) {
-		difference := fmt.Sprintf("%s is %s, not %s", field, targeted, inFile)
+		difference := fmt.Sprintf(
+			"%s is %s, not %s",
+			field,
+			targeted,
+			cmp.Or(shown[inFile], inFile),
+		)
 		if inFile != "" && targeted != "" && inFile != targeted &&
 			!slices.Contains(differences, difference) {
 			differences = append(differences, difference)
@@ -197,7 +214,7 @@ func differencesFromFile(
 
 	// KSail can replace the context of the option by the one that belongs to the name. An option that asks for
 	// another cluster than the file still needs an answer.
-	if option := strings.TrimSpace(optionValue(cmd, "context")); option != inFile.writtenContext {
+	if option := strings.TrimSpace(optionValue(cmd, "context")); option != writtenValue {
 		compare("context", inFile.context, option)
 	}
 

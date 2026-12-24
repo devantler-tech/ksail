@@ -213,6 +213,31 @@ func TestOptionsMayRepeatTheEffectiveConfiguration(t *testing.T) {
 	}
 }
 
+func TestTheQuestionDoesNotShowTheValueOfAVariable(t *testing.T) {
+	t.Cleanup(confirm.SetTTYCheckerForTests(func() bool { return false }))
+	clearTargetSettings(t)
+	t.Setenv("TEST_CONTEXT", "hidden-value")
+
+	path := filepath.Join(t.TempDir(), "ksail.yaml")
+	file := localTalosFile + "    connection:\n      context: ${TEST_CONTEXT}\n"
+	require.NoError(t, os.WriteFile(path, []byte(file), 0o600))
+
+	cmd := cluster.NewUpdateCmd()
+
+	var output strings.Builder
+
+	cmd.SetOut(&output)
+	cmd.SetErr(&output)
+	require.NoError(t, cmd.ParseFlags([]string{"--context", "lab"}))
+
+	_, err := cluster.ExportConfirmOtherCluster(cmd, path, false)
+	require.ErrorIs(t, err, cluster.ErrOtherClusterConsentRequired)
+
+	message := output.String() + err.Error()
+	assert.Contains(t, message, "context is lab, not ${TEST_CONTEXT}")
+	assert.NotContains(t, message, "hidden-value")
+}
+
 // A variable that is left over in the shell must not hide that the file was written for another cluster.
 func TestTheEnvironmentDoesNotReplaceTheClusterInTheFile(t *testing.T) {
 	t.Cleanup(confirm.SetTTYCheckerForTests(func() bool { return false }))
