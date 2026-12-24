@@ -1,8 +1,10 @@
 package telemetry
 
 import (
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 
@@ -11,6 +13,9 @@ import (
 
 const (
 	ciEnvVar = "CI"
+	// noticedSuffix names the empty file that remembers the notice. It is not the setting itself, so the notice can
+	// never damage or replace a choice, also when two commands run at once.
+	noticedSuffix = "-noticed"
 
 	notice = `
 KSail can send Devantler Tech, who makes it, a count of the commands you use and
@@ -42,7 +47,12 @@ func (r *Run) wantsNotice(executed *cobra.Command, err error) bool {
 		return false
 	}
 
-	if !client.CanSend() || client.doNotTrack() {
+	if client.SettingPath == "" || !client.CanSend() || client.doNotTrack() {
+		return false
+	}
+
+	_, statErr := os.Lstat(client.SettingPath)
+	if !errors.Is(statErr, fs.ErrNotExist) {
 		return false
 	}
 
@@ -51,28 +61,24 @@ func (r *Run) wantsNotice(executed *cobra.Command, err error) bool {
 	return isOperation
 }
 
-// rememberNotice fails when the setting exists, so it can never replace a choice.
+// rememberNotice succeeds once. It runs before the notice is printed, so an interrupted notice does not come back:
+// missing it is better than seeing it after every command.
 func (c *Client) rememberNotice() error {
 	err := os.MkdirAll(filepath.Dir(c.SettingPath), settingDirMode)
 	if err != nil {
 		return fmt.Errorf("create the settings directory: %w", err)
 	}
 
-	file, err := os.OpenFile(c.SettingPath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, settingFileMode)
+	file, err := os.OpenFile(
+		c.SettingPath+noticedSuffix, os.O_WRONLY|os.O_CREATE|os.O_EXCL, settingFileMode,
+	)
 	if err != nil {
-		return fmt.Errorf("create the telemetry setting: %w", err)
-	}
-
-	_, err = file.WriteString(settingNoticed + "\n")
-	if err != nil {
-		_ = file.Close()
-
-		return fmt.Errorf("store the telemetry setting: %w", err)
+		return fmt.Errorf("remember the notice: %w", err)
 	}
 
 	err = file.Close()
 	if err != nil {
-		return fmt.Errorf("store the telemetry setting: %w", err)
+		return fmt.Errorf("remember the notice: %w", err)
 	}
 
 	return nil

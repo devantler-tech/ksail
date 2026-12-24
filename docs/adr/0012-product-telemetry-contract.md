@@ -82,6 +82,7 @@ only, and is not written to logs or stored with an event.
   says what is counted and why, gives the command and links to the documentation page.
 - The notice is not shown in CI, without a terminal, after a failed command, or when KSail's own assistant tools
   or the VS Code extension started the command.
+- KSail tries to show the notice once. If that is interrupted, the notice does not come back.
 - KSail does not ask a question. A trial version did. It took an answer typed for something else as consent,
   stopped background commands, and made a successful command fail on Ctrl+C. The notice gets fewer users to
   turn telemetry on, and that is accepted.
@@ -89,9 +90,9 @@ only, and is not written to logs or stored with an event.
 ### Delivery cannot affect the user
 
 Sending starts after the operation's own output and exit status are decided. A command waits at most
-250 ms for it. The TUI, desktop app, web UI and MCP server hold at most 50 events in memory and send
-them once a minute. Nothing is retried or written to disk; an event that cannot be sent is dropped
-without a message.
+250 ms for it. Each finished command sends one event, also when an assistant or the VS Code extension
+started it. Nothing is retried or written to disk; an event that cannot be sent is dropped without a
+message.
 
 ### Standard parts receive the counts
 

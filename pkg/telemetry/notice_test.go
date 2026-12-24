@@ -28,6 +28,8 @@ func TestTheNoticeComesOnceAndTurnsNothingOn(t *testing.T) {
 	assert.Equal(t, telemetry.Status{Reason: "you have not turned it on"}, client.Status())
 	assert.Zero(t, target.requests.Load())
 
+	assert.NoFileExists(t, client.SettingPath, "the notice must not write to the setting")
+
 	require.NoError(t, client.Set(true))
 	assert.True(t, client.Status().Enabled)
 }
@@ -95,6 +97,19 @@ func TestANoticeThatCannotBeRememberedIsNotShown(t *testing.T) {
 	require.NoError(t, os.WriteFile(blocker, nil, 0o600))
 
 	client.SettingPath = filepath.Join(blocker, "telemetry")
+
+	var seen bytes.Buffer
+
+	runWithTerminal(client, nil, &seen, "cluster", "create")
+
+	assert.Empty(t, seen.String())
+}
+
+func TestThereIsNoNoticeWithoutAPlaceForTheSetting(t *testing.T) {
+	t.Parallel()
+
+	client := newClient(t, newServer(t, nil), "", nil)
+	client.SettingPath = ""
 
 	var seen bytes.Buffer
 

@@ -22,7 +22,6 @@ const (
 
 	settingOn       = "on"
 	settingOff      = "off"
-	settingNoticed  = "noticed"
 	settingDirMode  = 0o700
 	settingFileMode = 0o600
 
@@ -89,8 +88,6 @@ func (c *Client) Status() Status {
 		return Status{Enabled: true, Reason: "you turned it on"}
 	case err == nil && setting == settingOff:
 		return Status{Reason: "you turned it off"}
-	case err == nil && setting == settingNoticed:
-		return Status{Reason: "you have not turned it on"}
 	default:
 		return Status{Reason: "the setting in " + c.SettingPath + " cannot be read"}
 	}
