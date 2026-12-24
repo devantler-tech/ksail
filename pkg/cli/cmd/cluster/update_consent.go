@@ -74,9 +74,9 @@ func identityInFile(configFile string) (clusterIdentity, error) {
 	}
 
 	// KSail derives the context from the name, unless the context is a custom one (see
-	// keepsConfiguredContext).
+	// keepsConfiguredContext) or belongs to EKS (see createdContextName).
 	spec := v1alpha1.ClusterSpec{Distribution: inFile.distribution, Provider: inFile.provider}
-	if inFile.name != "" && !isCloudDistribution(inFile.distribution) &&
+	if inFile.name != "" && inFile.distribution != v1alpha1.DistributionEKS &&
 		(inFile.context == "" || followsContextConvention(spec, inFile.context)) {
 		inFile.context = resolveCreatedContextName(
 			inFile.distribution,
@@ -186,8 +186,8 @@ func differencesFromFile(
 
 	targeted := identityOfTarget(target, optionValue(cmd, "name"))
 
-	// The name of a cloud cluster comes from its own config, and KSail already refuses another one for EKS.
-	if !isCloudDistribution(inFile.distribution) {
+	// The name of an EKS cluster comes from its own config, and KSail already refuses another one.
+	if inFile.distribution != v1alpha1.DistributionEKS {
 		compare("name", inFile.name, targeted.name)
 	}
 

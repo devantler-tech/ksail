@@ -31,6 +31,8 @@ const (
 	undistributed  = configHead + "metadata:\n  name: local\nspec:\n  cluster:\n" +
 		"    connection:\n      context: admin@local\n"
 	eksFile = configHead + "metadata:\n  name: my-project\nspec:\n  cluster:\n    distribution: EKS\n"
+	aksFile = configHead + "metadata:\n  name: local\nspec:\n  cluster:\n    distribution: AKS\n" +
+		"    provider: Azure\n    connection:\n      context: old\n"
 )
 
 func quietCommand(t *testing.T) (*cobra.Command, *bytes.Buffer) {
@@ -60,6 +62,8 @@ func TestUpdateOfAnotherClusterNeedsConsent(t *testing.T) {
 		"a file without a name":         {namelessFile, "--name prod", ""},
 		"a file with only its context":  {contextOnlyFile, "--name local", ""},
 		"EKS, named in its own config":  {eksFile, "--name eks-prod", ""},
+		"AKS, the described cluster":    {aksFile, "--name local --provider Azure", ""},
+		"AKS, another name":             {aksFile, "--name prod --provider Azure", "name is prod, not local"},
 		"another name":                  {localTalosFile, "--name prod", "name is prod, not local"},
 		"another provider than default": {localTalosFile, "--provider Hetzner", "provider is Hetzner, not Docker"},
 		"another provider":              {hetznerTalosFile, "--provider Docker", "provider is Docker, not Hetzner"},

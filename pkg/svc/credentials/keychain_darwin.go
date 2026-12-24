@@ -27,8 +27,10 @@ func hasSystemStore() bool {
 		return !errors.As(err, &refusal) || !refusal.Exited()
 	}
 
-	// The answer is the quoted path of the keychain.
-	_, err = os.Stat(strings.Trim(string(output), "\" \n"))
+	// The answer is the path of the keychain between quotes, with spaces around it.
+	path := strings.TrimSuffix(strings.TrimPrefix(strings.TrimSpace(string(output)), `"`), `"`)
+
+	_, err = os.Stat(path)
 
 	return !errors.Is(err, fs.ErrNotExist)
 }
