@@ -72,7 +72,8 @@ func (k *Provisioner) removeFromKubeconfigs(clusterName string) {
 		}
 
 		if err != nil {
-			k3dlogger.Log().Warnf("cluster %q could not be removed from a kubeconfig: %v", clusterName, err)
+			k3dlogger.Log().
+				Warnf("cluster %q could not be removed from a kubeconfig: %v", clusterName, err)
 		}
 	}
 }
