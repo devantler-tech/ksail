@@ -419,7 +419,7 @@ func (p *Provisioner) createTalosContainer(
 		},
 	}
 
-	hostConfig := buildTalosHostConfig()
+	hostConfig := buildTalosHostConfig(p.options.TalosImage)
 
 	networkConfig := &network.NetworkingConfig{
 		EndpointsConfig: map[string]*network.EndpointSettings{
@@ -466,7 +466,7 @@ func (p *Provisioner) removeDockerContainer(ctx context.Context, containerID str
 // buildTalosHostConfig creates the HostConfig matching the Talos SDK's spec:
 // privileged, seccomp:unconfined, readonly rootfs, tmpfs for /run /system /tmp,
 // anonymous volumes for data paths, and resource limits.
-func buildTalosHostConfig() *container.HostConfig {
+func buildTalosHostConfig(image string) *container.HostConfig {
 	mounts := make([]mount.Mount, 0, len(constants.Overlays)+5) //nolint:mnd
 
 	// Tmpfs mounts for /run, /system, /tmp
@@ -484,6 +484,8 @@ func buildTalosHostConfig() *container.HostConfig {
 	for _, overlay := range constants.Overlays {
 		volumePaths = append(volumePaths, overlay.Path)
 	}
+
+	volumePaths = append(volumePaths, legacyVolumePaths(image)...)
 
 	for _, path := range volumePaths {
 		mounts = append(mounts, mount.Mount{

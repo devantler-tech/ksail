@@ -48,6 +48,11 @@ func (p *Provisioner) createDockerCluster(ctx context.Context, clusterName strin
 		return fmt.Errorf("%w: %s", ErrClusterAlreadyExists, clusterName)
 	}
 
+	err = CheckDockerHostKernel(ctx, p.dockerClient, p.options.TalosImage)
+	if err != nil {
+		return err
+	}
+
 	// Use the pre-loaded configs (already have all patches applied)
 	configBundle := p.talosConfigs.Bundle()
 
@@ -660,6 +665,7 @@ func (p *Provisioner) buildNodeRequests(
 			Type:   machine.TypeControlPlane,
 			IPs:    []netip.Addr{nodeIP},
 			Config: configBundle.ControlPlane(),
+			Mounts: legacyNodeMounts(p.options.TalosImage),
 		}
 
 		// Only the first control-plane node gets port mappings to avoid host port collisions
@@ -686,6 +692,7 @@ func (p *Provisioner) buildNodeRequests(
 			Type:   machine.TypeWorker,
 			IPs:    []netip.Addr{nodeIP},
 			Config: configBundle.Worker(),
+			Mounts: legacyNodeMounts(p.options.TalosImage),
 		})
 	}
 
