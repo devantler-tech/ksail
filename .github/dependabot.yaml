@@ -86,6 +86,11 @@ updates:
           - "filippo.io/age"
           # Waits for the Kubernetes version that KSail builds on (ksail#8382).
           - "github.com/siderolabs/go-kubernetes"
+          # Both need newer libraries than Kyverno and vCluster support (ksail#7259).
+          - "github.com/derailed/k9s"
+          - "github.com/sigstore/sigstore-go"
+          # Its glob library does not work with the Open Policy Agent yet (ksail#9046).
+          - "github.com/golangci/golangci-lint/v2"
         update-types:
           - minor
           - patch
