@@ -194,6 +194,7 @@ jobs:
               - 'third_party/redisotel/**'
               - 'third_party/rediscmd/**'
               - 'third_party/dynamiclistener/**'
+              - 'third_party/glob/**'
               - '.gitattributes'
               - '.mega-linter.yml'
               - '.jscpd.json'
