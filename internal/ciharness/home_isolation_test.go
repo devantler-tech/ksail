@@ -119,6 +119,37 @@ func TestHomeIsolationGuardBuildResourceDiagnostics(t *testing.T) {
 	}
 }
 
+// TestHomeIsolationGuardNetworkDiagnostics names a failed test that met a network error, and only
+// that test.
+func TestHomeIsolationGuardNetworkDiagnostics(t *testing.T) {
+	t.Parallel()
+
+	workflow := readCIWorkflow(t, ".github/workflows/ci.yaml")
+	step := findHarnessStep(t, workflow.Jobs["home-isolation"].Steps,
+		"🏠 Verify tests never touch the real home directory")
+
+	for _, test := range []struct{ class, diagnostic string }{
+		{
+			"network",
+			"Network error in a failed test, a rerun may pass: " +
+				"github.com/devantler-tech/ksail/v7/internal/ciharness/TestIsolationProbe\n",
+		},
+		{
+			"network-elsewhere",
+			"Failed test function: github.com/devantler-tech/ksail/v7/internal/ciharness/TestIsolationProbe",
+		},
+	} {
+		t.Run(test.class, func(t *testing.T) {
+			t.Parallel()
+
+			exerciseHomeIsolationGuard(t, step.Run, homeGuardCase{
+				name: test.class, exitCode: 1, wantFailure: true, failureClass: test.class,
+				diagnostic: test.diagnostic,
+			})
+		})
+	}
+}
+
 // TestHomeIsolationGuardRepeatedFailures preserves distinct later failures within the annotation budget.
 func TestHomeIsolationGuardRepeatedFailures(t *testing.T) {
 	t.Parallel()
@@ -252,7 +283,7 @@ func assertHomeFailureClasses(t *testing.T, output, failureClass string) {
 	switch failureClass {
 	case "package":
 		wantCounts[0] = 1
-	case "test":
+	case "test", "network", "network-elsewhere":
 		wantCounts[1] = 1
 	case "build", "resource-disk", "resource-disk-uppercase", "resource-quota",
 		"resource-memory", "resource-killed", "resource-process":
@@ -266,6 +297,14 @@ func assertHomeFailureClasses(t *testing.T, output, failureClass string) {
 
 	assert.Equal(t, wantCounts, counts,
 		"only the selected distinct failure classes should be emitted: %s", output)
+
+	wantNetwork := 0
+	if failureClass == "network" {
+		wantNetwork = 1
+	}
+
+	assert.Equal(t, wantNetwork, strings.Count(output, "Network error in a failed test"),
+		"only a test that failed after a network error should be named, once: %s", output)
 }
 
 // homeIsolationGuardCommand isolates the workflow while retaining real hashing.
@@ -385,6 +424,27 @@ case "$1" in
         test)
           printf '{"Action":"fail","Package":"%s","Test":"%s"}\n' \
             'github.com/devantler-tech/ksail/v7/internal/ciharness' 'TestIsolationProbe/PRIVATE_FIXTURE_DETAIL'
+          printf '{"Action":"fail","Package":"%s","Test":"TestIsolationProbe"}\n' \
+            'github.com/devantler-tech/ksail/v7/internal/ciharness'
+          ;;
+        network)
+          for ((i = 0; i < 3; i++)); do
+            printf '{"Action":"output","Package":"%s","Test":"TestIsolationProbe/PRIVATE_FIXTURE_DETAIL_%s","Output":"%s"}\n' \
+              'github.com/devantler-tech/ksail/v7/internal/ciharness' "$i" \
+              'GET https://PRIVATE_FIXTURE_DETAIL giving up after 3 attempt(s)'
+            printf '{"Action":"fail","Package":"%s","Test":"TestIsolationProbe/PRIVATE_FIXTURE_DETAIL_%s"}\n' \
+              'github.com/devantler-tech/ksail/v7/internal/ciharness' "$i"
+          done
+          printf '{"Action":"fail","Package":"%s","Test":"TestIsolationProbe"}\n' \
+            'github.com/devantler-tech/ksail/v7/internal/ciharness'
+          ;;
+        network-elsewhere)
+          for test in TestPassingProbe TestIsolationProbe/PRIVATE_FIXTURE_DETAIL; do
+            printf '{"Action":"output","Package":"%s","Test":"%s","Output":"dial: i/o timeout"}\n' \
+              'github.com/devantler-tech/ksail/v7/internal/ciharness' "$test"
+            printf '{"Action":"pass","Package":"%s","Test":"%s"}\n' \
+              'github.com/devantler-tech/ksail/v7/internal/ciharness' "$test"
+          done
           printf '{"Action":"fail","Package":"%s","Test":"TestIsolationProbe"}\n' \
             'github.com/devantler-tech/ksail/v7/internal/ciharness'
           ;;

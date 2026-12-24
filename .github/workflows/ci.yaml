@@ -1833,6 +1833,33 @@ jobs:
             else
               echo "::error::No failed-package summary was emitted; reproduce the guard locally."
             fi
+            # A test that failed after a network error may pass on a rerun. Name
+            # it, and only it: a network error in a test that passed, or in the
+            # one beside it, explains nothing. Output itself stays private.
+            network_failures="$(jq -Rnr '
+              limit(5; foreach (inputs | fromjson? | objects
+                | select(.Package | strings
+                    | test("^github\\.com/devantler-tech/ksail/v7(/[[:alnum:]_.-]+)*$"))
+                | select((.Test | type) == "string")) as $event
+                ({network: {}, seen: {}, emit: null};
+                  .emit = null
+                  | ($event.Package + "/" + $event.Test) as $key
+                  | ($event.Test | split("/")[0]) as $test
+                  | ($event.Package + "/" + $test) as $name
+                  | if $event.Action == "output" and ($event.Output | type) == "string"
+                      and ($event.Output | test("failed downloading schema|giving up after [0-9]+ attempt|TLS handshake timeout|i/o timeout|connection reset by peer|no such host|server misbehaving|network is unreachable"))
+                    then .network[$key] = true
+                    elif $event.Action == "fail" and .network[$key] and (.seen[$name] | not)
+                      and ($test | test("^Test[A-Z0-9_][A-Za-z0-9_]{0,127}$"))
+                    then .seen[$name] = true | .emit = $name
+                    else . end;
+                  .emit // empty))
+            ' "$sandbox/test.log")"
+            while IFS= read -r name; do
+              if [ -n "$name" ]; then
+                printf "::error::Network error in a failed test, a rerun may pass: %s\n" "$name"
+              fi
+            done <<< "$network_failures"
             # BuildEvent output may identify a runner resource failure, but it
             # can also contain private paths and test data. Emit fixed labels
             # only; ordinary test Output must never become a build diagnosis.
