@@ -6,6 +6,7 @@ import (
 	"strings"
 	"text/template"
 
+	"github.com/devantler-tech/ksail/v7/pkg/client/kubeconform"
 	"github.com/yannh/kubeconform/pkg/cache"
 	"github.com/yannh/kubeconform/pkg/registry"
 )
@@ -41,7 +42,7 @@ type SchemaOptions struct {
 // the actual schema errors and never treats fallback typing as a valid verdict.
 func fetchSchemaWithOptions(apiVersion, kind string, opts SchemaOptions) map[string]any {
 	locations := make([]string, 0, len(opts.SchemaLocations)+schemaFallbackLocationCount)
-	if !opts.SchemaLocationsOnly {
+	if !opts.SchemaLocationsOnly && !kubeconform.IsCustomResourceVersion(apiVersion) {
 		locations = append(locations, "default")
 	}
 

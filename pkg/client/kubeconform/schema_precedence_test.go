@@ -48,10 +48,10 @@ func TestValidateBytesSchemaPrecedence(t *testing.T) {
 	for _, scenario := range schemaPrecedenceCases() {
 		t.Run(scenario.name, func(t *testing.T) {
 			seedSchemaCache(t, map[string]string{
-				// A null cached response exercises kubeconform's absent-schema
-				// fallback without reaching either public registry over the network.
+				// Custom resources must never consult the built-in registry, so a
+				// schema that rejects everything there must not change any result.
 				"https://raw.githubusercontent.com/yannh/kubernetes-json-schema/master/" +
-					"master-standalone-strict/widgetthing-example-v1.json": "null",
+					"master-standalone-strict/widgetthing-example-v1.json": `{"not": {}}`,
 				"https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/" +
 					"example.com/widgetthing_v1.json": scenario.catalog,
 			})

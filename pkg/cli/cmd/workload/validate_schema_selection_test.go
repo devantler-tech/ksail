@@ -97,12 +97,9 @@ func TestValidateSelectedSchemaLocations(t *testing.T) {
 	run("warm")
 	require.Positive(t, requests.Load(), "warming must use real registry responses")
 	offline.Store(true)
-	requests.Store(0)
-	run("default-control")
-	require.Positive(t, requests.Load(), "the absent earlier registry must reproduce the failure")
 
 	for _, phase := range []string{
-		"only", "invalid-enum", "invalid-type", "local", "typing-choice",
+		"default", "only", "invalid-enum", "invalid-type", "local", "typing-choice",
 		"missing-local", "empty", "blank", "invalid-mode", "empty-mode",
 	} {
 		requests.Store(0)
@@ -329,7 +326,7 @@ func selectedSchemaArguments(phase, location string) []string {
 	}
 
 	switch phase {
-	case "warm", "default-control":
+	case "warm", "default":
 		return args
 	case "invalid-mode":
 		return append(args, "--schema-location-mode", "unsupported")
@@ -349,7 +346,7 @@ func assertSelectedSchemaResult(t *testing.T, phase, output string, err error) {
 	case "warm":
 		require.NoError(t, err, output)
 		selectedCachedSchema(t)
-	case "only", "local", "typing-choice":
+	case "default", "only", "local", "typing-choice":
 		require.NoError(t, err, output)
 	case "empty":
 		require.Error(t, err, output)
