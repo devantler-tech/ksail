@@ -323,9 +323,15 @@ func (o *updateOrchestrator) reconcileClusterVersions(
 		return true, nil
 	}
 
-	// Then Kubernetes version. A non-recreating distribution upgrade does not move
-	// the running Kubernetes version (Talos upgrades the OS only; Kind/K3d recreate,
-	// which returns above), so the versions fetched above are still current.
+	// Then Kubernetes version. A distribution upgrade in place does not move the running
+	// Kubernetes version, but it can raise the newest one the cluster can run.
+	if _, ok := upgrader.(clusterupdate.KubernetesVersionLimiter); ok && o.versionsReconciled {
+		currentVersions, err = upgrader.GetCurrentVersions(o.cmd.Context(), o.clusterName)
+		if err != nil {
+			return false, fmt.Errorf("failed to get versions after the upgrade: %w", err)
+		}
+	}
+
 	return o.reconcileKubernetesVersion(upgrader, resolver, currentVersions)
 }
 
@@ -404,7 +410,24 @@ func (o *updateOrchestrator) reconcileKubernetesVersion(
 		currentVersion: currentVersions.KubernetesVersion,
 		suffix:         upgrader.VersionSuffix(),
 		applyFn:        upgrader.UpgradeKubernetes,
+		supported:      supportedKubernetesVersions(upgrader, currentVersions),
 	})
+}
+
+// supportedKubernetesVersions returns the filter that leaves out Kubernetes versions the
+// cluster's distribution version cannot run. It is empty when there is no such limit.
+func supportedKubernetesVersions(
+	upgrader clusterupdate.Upgrader,
+	current *clusterupdate.VersionInfo,
+) []func(versionresolver.Version) bool {
+	limiter, ok := upgrader.(clusterupdate.KubernetesVersionLimiter)
+	if !ok {
+		return nil
+	}
+
+	return []func(versionresolver.Version) bool{func(version versionresolver.Version) bool {
+		return limiter.SupportsKubernetesVersion(current.DistributionVersion, version.Original)
+	}}
 }
 
 // distributionLabel names the distribution (OS) version dimension in user output
@@ -425,6 +448,8 @@ type versionUpgradeParams struct {
 	currentVersion string
 	suffix         string
 	applyFn        upgradeFunc
+	// supported leaves out versions the cluster cannot run.
+	supported []func(versionresolver.Version) bool
 }
 
 // executeVersionUpgrade discovers available versions, computes an upgrade path,
@@ -448,6 +473,7 @@ func (o *updateOrchestrator) executeVersionUpgrade(params versionUpgradeParams) 
 
 	path, err := versionresolver.ComputeUpgradePath(
 		o.cmd.Context(), params.resolver, params.imageRef, params.currentVersion, params.suffix,
+		params.supported...,
 	)
 	if err != nil {
 		if params.upgradeType == distributionLabel &&
@@ -495,7 +521,7 @@ func (o *updateOrchestrator) handleUpgradePathError(
 ) (bool, error) {
 	if errors.Is(err, versionresolver.ErrNoUpgradesAvailable) {
 		notify.Infof(progressWriter(o.cmd),
-			"%s is already at the latest stable version (%s)", upgradeType, currentVersion)
+			"%s is already at the latest supported version (%s)", upgradeType, currentVersion)
 
 		return false, nil
 	}

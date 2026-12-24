@@ -37,6 +37,8 @@ type versionDimension struct {
 	// imagePlanner checks boot-image drift when the OS version already matches.
 	imagePlanner clusterupdate.DistributionImagePlanner
 	clusterName  string
+	// supported leaves out versions the cluster cannot run.
+	supported []func(versionresolver.Version) bool
 }
 
 // mergeVersionDrift computes read-only version-reconciliation drift — the same
@@ -141,6 +143,7 @@ func versionDimensions(
 			pinnedVersion:  kubePin,
 			rolling:        false,
 			planner:        planner,
+			supported:      supportedKubernetesVersions(upgrader, current),
 		},
 	}
 }
@@ -243,6 +246,7 @@ func resolveDimensionTarget(
 
 	path, err := versionresolver.ComputeUpgradePath(
 		cmd.Context(), resolver, dimension.imageRef, dimension.currentVersion, dimension.suffix,
+		dimension.supported...,
 	)
 	if err != nil {
 		if errors.Is(err, versionresolver.ErrNoUpgradesAvailable) &&

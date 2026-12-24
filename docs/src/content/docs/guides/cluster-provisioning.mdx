@@ -124,7 +124,7 @@ If a release cannot be inspected, KSail prints a warning and continues with the 
 
 `ksail cluster update` reconciles the cluster's distribution and Kubernetes versions declaratively on every run — there are no opt-in upgrade flags. Each version follows one of two rules:
 
-- **Unset → follow latest.** When you do not declare a version, KSail upgrades toward the latest stable version available in the OCI registry.
+- **Unset → follow latest.** When you do not declare a version, KSail upgrades toward the latest stable version available in the OCI registry. On Talos, that is the newest Kubernetes version your Talos version supports. KSail goes one minor version at a time and straight to the newest patch of each.
 - **Set → pin.** When you declare a version, KSail reconciles toward exactly that version (and never downgrades). Declare it in `ksail.yaml` (`spec.cluster.kubernetesVersion` and, for Talos, `spec.cluster.talos.version`) or per invocation with `--kubernetes-version` / `--distribution-version`. Precedence is flag > environment variable > config file > default.
 
 ```bash

@@ -2,6 +2,7 @@ package versionresolver_test
 
 import (
 	"context"
+	"errors"
 	"testing"
 
 	"github.com/devantler-tech/ksail/v7/pkg/svc/versionresolver"
@@ -43,12 +44,12 @@ func TestComputeUpgradePath_StableOnly(t *testing.T) {
 		t.Fatalf("unexpected error: %v", err)
 	}
 
-	// Should only include stable versions: v1.35.1, v1.35.2, v1.36.0
-	if len(steps) != 3 {
-		t.Fatalf("expected 3 steps, got %d", len(steps))
+	// Only stable versions, and only the newest patch of each minor version.
+	if len(steps) != 2 {
+		t.Fatalf("expected 2 steps, got %d", len(steps))
 	}
 
-	expected := []string{"v1.35.1", "v1.35.2", "v1.36.0"}
+	expected := []string{"v1.35.2", "v1.36.0"}
 	for i, step := range steps {
 		if step.Version.Original != expected[i] {
 			t.Errorf("step %d = %q, want %q", i, step.Version.Original, expected[i])
@@ -94,17 +95,13 @@ func TestComputeUpgradePath_K3sSuffix(t *testing.T) {
 		t.Fatalf("unexpected error: %v", err)
 	}
 
-	// Should include: v1.35.0-k3s2, v1.35.1-k3s1, v1.35.1-k3s2
-	// (filtered to k3s suffix, newer than v1.35.0-k3s1, ascending)
-	if len(steps) != 3 {
-		t.Fatalf("expected 3 steps, got %d: %v", len(steps), steps)
+	// Only k3s tags count, and v1.35.1-k3s2 is the newest of the minor version.
+	if len(steps) != 1 {
+		t.Fatalf("expected 1 step, got %d: %v", len(steps), steps)
 	}
 
-	expected := []string{"v1.35.0-k3s2", "v1.35.1-k3s1", "v1.35.1-k3s2"}
-	for i, step := range steps {
-		if step.Version.Original != expected[i] {
-			t.Errorf("step %d = %q, want %q", i, step.Version.Original, expected[i])
-		}
+	if steps[0].Version.Original != "v1.35.1-k3s2" {
+		t.Errorf("step = %q, want v1.35.1-k3s2", steps[0].Version.Original)
 	}
 }
 
@@ -142,5 +139,30 @@ func TestComputeUpgradePath_ImageRef(t *testing.T) {
 	wantRef := "kindest/node:v1.35.1"
 	if steps[0].ImageRef != wantRef {
 		t.Errorf("imageRef = %q, want %q", steps[0].ImageRef, wantRef)
+	}
+}
+
+func TestComputeUpgradePath_LeavesOutUnsupportedVersions(t *testing.T) {
+	t.Parallel()
+
+	resolver := &mockResolver{
+		versions: parseTags([]string{"v1.36.0", "v1.36.7", "v1.36.8", "v1.37.0"}),
+	}
+	below37 := func(version versionresolver.Version) bool { return version.Minor < 37 }
+
+	steps, err := versionresolver.ComputeUpgradePath(
+		context.Background(), resolver, "kubelet", "v1.36.0", "", below37)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	if len(steps) != 1 || steps[0].Version.Original != "v1.36.8" {
+		t.Fatalf("steps = %v, want only v1.36.8", steps)
+	}
+
+	_, err = versionresolver.ComputeUpgradePath(
+		context.Background(), resolver, "kubelet", "v1.36.8", "", below37)
+	if !errors.Is(err, versionresolver.ErrNoUpgradesAvailable) {
+		t.Fatalf("error = %v, want ErrNoUpgradesAvailable", err)
 	}
 }

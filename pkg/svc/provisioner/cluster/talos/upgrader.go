@@ -16,6 +16,8 @@ import (
 	"github.com/siderolabs/go-kubernetes/kubernetes/upgrade"
 	"github.com/siderolabs/talos/pkg/cluster"
 	k8s "github.com/siderolabs/talos/pkg/cluster/kubernetes"
+	"github.com/siderolabs/talos/pkg/machinery/api/machine"
+	"github.com/siderolabs/talos/pkg/machinery/compatibility"
 	"github.com/siderolabs/talos/pkg/machinery/config/encoder"
 	"github.com/siderolabs/talos/pkg/machinery/constants"
 	talosmachineryversion "github.com/siderolabs/talos/pkg/machinery/version"
@@ -548,6 +550,24 @@ func (p *Provisioner) PinnedDistributionVersion() string {
 // SDK-embedded pin.
 func (p *Provisioner) PinnedKubernetesVersion() string {
 	return ""
+}
+
+// SupportsKubernetesVersion reports whether a Talos version can run a Kubernetes version. A
+// version that cannot be read is accepted, which leaves the decision to the upgrade itself.
+func (p *Provisioner) SupportsKubernetesVersion(talosVersion, kubernetesVersion string) bool {
+	talos, err := compatibility.ParseTalosVersion(&machine.VersionInfo{Tag: talosVersion})
+	if err != nil {
+		return true
+	}
+
+	kubernetes, err := compatibility.ParseKubernetesVersion(
+		strings.TrimPrefix(kubernetesVersion, "v"),
+	)
+	if err != nil {
+		return true
+	}
+
+	return kubernetes.SupportedWith(talos) == nil
 }
 
 // VersionSuffix returns an empty string since Talos uses plain semver tags.
