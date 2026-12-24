@@ -30,6 +30,34 @@ func TestToolingUpdatesDoNotRelease(t *testing.T) {
 	}
 }
 
+// TestGoModuleUpdatesRelease guards the opposite for the Go modules: they are part of the program
+// users install, so an update, such as a security fix in Helm, must publish a version.
+func TestGoModuleUpdatesRelease(t *testing.T) {
+	t.Parallel()
+
+	var config struct {
+		Updates []dependabotUpdate `yaml:"updates"`
+	}
+
+	err := yaml.Unmarshal(readRepositoryFile(t, dependabotConfigPath), &config)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	index := slices.IndexFunc(config.Updates, func(update dependabotUpdate) bool {
+		return update.Ecosystem == "gomod" && update.Directory == "/"
+	})
+	if index < 0 {
+		t.Fatalf("%s has no gomod entry for /", dependabotConfigPath)
+	}
+
+	for _, prefix := range allPrefixes(config.Updates[index]) {
+		if prefix != "fix" {
+			t.Errorf("the Go module entry uses the prefix %q, want %q", prefix, "fix")
+		}
+	}
+}
+
 // TestCheckToolingUpdatesDoNotRelease covers the configurations the check accepts and rejects.
 func TestCheckToolingUpdatesDoNotRelease(t *testing.T) {
 	t.Parallel()
