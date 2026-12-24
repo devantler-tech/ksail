@@ -2104,6 +2104,9 @@ jobs:
           shellcheck .github/actions/warm-mirror-cache/pull-helper-image.sh \
             .github/actions/warm-mirror-cache/pull-helper-image.test.sh
           bash .github/actions/warm-mirror-cache/pull-helper-image.test.sh
+          shellcheck .github/actions/warm-mirror-cache/pull-images.sh \
+            .github/actions/warm-mirror-cache/pull-images.test.sh
+          bash .github/actions/warm-mirror-cache/pull-images.test.sh
           shellcheck .github/actions/ksail-system-test/offline-ecr-upstream.sh \
             .github/actions/ksail-system-test/offline-ecr-upstream.test.sh \
             .github/actions/ksail-system-test/verify-offline-ecr-pull.sh \
@@ -2413,22 +2416,6 @@ jobs:
           go-version-file: go.mod
           cache: false
 
-      # Only KWOK hosts use the KWOK images, and only the others use the node images.
-      # The other restore steps do not need them, so they load in the background.
-      - name: 🐳 Load node images
-        id: node-images
-        background: true
-        if: >-
-          ${{ !inputs.dockerhub_anonymous && (matrix.distribution == 'KWOK'
-          && needs.warm-mirror-cache.outputs.kwok-images-artifact-id
-          || matrix.distribution != 'KWOK' && needs.warm-mirror-cache.outputs.distribution-images-artifact-id) }}
-        uses: $/.github/actions/load-node-images
-        with:
-          artifact-id: >-
-            ${{ matrix.distribution == 'KWOK'
-            && needs.warm-mirror-cache.outputs.kwok-images-artifact-id
-            || needs.warm-mirror-cache.outputs.distribution-images-artifact-id }}
-
       # A download sometimes crawls for up to 20 minutes on one machine. The three downloads below then
       # stop early and start again, which opens a new connection.
       - name: 📥 Restore KSail binary
@@ -2479,16 +2466,22 @@ jobs:
           path: ${{ runner.temp }}/calico-legacy-download
 
       - name: 📥 Restore Helm Cache
-        uses: $/.github/actions/restore-helm-cache
+        uses: ./.github/actions/restore-helm-cache
 
       - name: 📥 Restore Mirror Cache
         id: mirror-cache
-        timeout-minutes: 4
+        timeout-minutes: 5
         continue-on-error: true
         uses: $/.github/actions/restore-mirror-cache
         with:
           cache-key: ${{ needs.warm-mirror-cache.outputs.cache-key }}
           artifact-ids: ${{ needs.warm-mirror-cache.outputs.artifact-ids }}
+          # Only KWOK hosts use the KWOK images, and only the others use the node images.
+          node-images-artifact-id: >-
+            ${{ matrix.distribution == 'KWOK'
+            && needs.warm-mirror-cache.outputs.kwok-images-artifact-id
+            || matrix.distribution != 'KWOK' && needs.warm-mirror-cache.outputs.distribution-images-artifact-id
+            || '' }}
           require-artifact: "true"
           run-artifact-only: ${{ inputs.dockerhub_anonymous && 'true' || 'false' }}
 
@@ -2499,11 +2492,14 @@ jobs:
         with:
           cache-key: ${{ needs.warm-mirror-cache.outputs.cache-key }}
           artifact-ids: ${{ needs.warm-mirror-cache.outputs.artifact-ids }}
+          # Only KWOK hosts use the KWOK images, and only the others use the node images.
+          node-images-artifact-id: >-
+            ${{ matrix.distribution == 'KWOK'
+            && needs.warm-mirror-cache.outputs.kwok-images-artifact-id
+            || matrix.distribution != 'KWOK' && needs.warm-mirror-cache.outputs.distribution-images-artifact-id
+            || '' }}
           require-artifact: "true"
           run-artifact-only: ${{ inputs.dockerhub_anonymous && 'true' || 'false' }}
-
-      - name: ⏳ Wait for the node images
-        wait: node-images
 
       - name: 📥 Pre-pull registry image for offline ECR check
         if: ${{ matrix.ecr-public-offline == 'true' }}

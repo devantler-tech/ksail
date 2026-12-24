@@ -8,7 +8,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"slices"
 	"strings"
 	"testing"
 
@@ -168,8 +167,15 @@ func TestAnonymousDockerHubTrialUsesFreshImagesThroughTheMatrix(t *testing.T) {
 	artifactGuard := findHarnessStep(t, consumerAction.Runs.Steps, "🔍 Require producer artifact")
 	assert.Contains(t, artifactGuard.Env["REQUIRE_ARTIFACT"], "inputs.run-artifact-only == 'true'")
 
-	loadNodeImages := findHarnessStep(t, matrix.Steps, "🐳 Load node images")
-	assert.Contains(t, loadNodeImages.If, "!inputs.dockerhub_anonymous &&")
+	for _, name := range []string{
+		"📥 Download node images", "🐳 Load KWOK control plane images", "🐳 Load distribution node images",
+	} {
+		assert.Equal(
+			t,
+			"inputs.run-artifact-only != 'true' && inputs.node-images-artifact-id != ''",
+			findHarnessStep(t, consumerAction.Runs.Steps, name).If,
+		)
+	}
 }
 
 func TestAnonymousDockerRegistryConfigurationDoesNotReuseAmbientAuth(t *testing.T) {
@@ -772,65 +778,20 @@ func TestMirrorProducerPublishesEveryArchiveOnce(t *testing.T) {
 func TestDockerTestsDownloadOnlyTheirOwnNodeImages(t *testing.T) {
 	t.Parallel()
 
-	steps := readCIWorkflow(t, ".github/workflows/ci.yaml").Jobs["system-test-docker"].Steps
-	load := findHarnessStep(t, steps, "🐳 Load node images")
-	assert.Equal(t,
-		"${{ !inputs.dockerhub_anonymous && (matrix.distribution == 'KWOK' "+
-			"&& needs.warm-mirror-cache.outputs.kwok-images-artifact-id "+
-			"|| matrix.distribution != 'KWOK' "+
-			"&& needs.warm-mirror-cache.outputs.distribution-images-artifact-id) }}",
-		load.If)
+	restore := findHarnessStep(t,
+		readCIWorkflow(t, ".github/workflows/ci.yaml").Jobs["system-test-docker"].Steps,
+		"📥 Restore Mirror Cache")
 	assert.Equal(t,
 		"${{ matrix.distribution == 'KWOK' "+
 			"&& needs.warm-mirror-cache.outputs.kwok-images-artifact-id "+
-			"|| needs.warm-mirror-cache.outputs.distribution-images-artifact-id }}",
-		load.With["artifact-id"])
+			"|| matrix.distribution != 'KWOK' "+
+			"&& needs.warm-mirror-cache.outputs.distribution-images-artifact-id || '' }}",
+		restore.With["node-images-artifact-id"])
 
-	// The images load beside the other restore steps. The test must not start before they are there,
-	// and a failed load must stop it.
-	assert.True(t, load.Background)
-	assert.False(t, load.ContinueOnError)
-	assert.False(t, findHarnessStep(t,
-		readCompositeAction(t, ".github/actions/load-node-images/action.yaml").Runs.Steps,
-		"📥 Download node images").ContinueOnError)
-
-	position := func(name string) int {
-		return slices.IndexFunc(steps, func(step harnessStep) bool { return step.Name == name })
-	}
-	wait := findHarnessStep(t, steps, "⏳ Wait for the node images")
-	assert.Equal(t, load.ID, wait.Wait)
-	assert.Less(t, position("🧹 Free disk space"), position(load.Name))
-	assert.Less(t, position(load.Name), position(wait.Name))
-	assert.Less(t, position(wait.Name), position("🧪 Run KSail System Test"))
-
-	for _, action := range []string{"warm-mirror-cache", "restore-mirror-cache", "load-node-images"} {
+	for _, action := range []string{"warm-mirror-cache", "restore-mirror-cache"} {
 		assert.NotRegexp(t, `path: /tmp/(kwok-cache|dist-node-cache)`,
 			string(readRepoFile(t, ".github/actions/"+action+"/action.yaml")),
 			"a cache per pull request evicts the shared Go caches")
-	}
-}
-
-// actionlint does not know the wait key, so ci.yaml ignores its report of a step that runs nothing.
-// A misspelled key or step ID would otherwise go unnoticed, and nothing would be waited for.
-func TestCIStepsRunOrWait(t *testing.T) {
-	t.Parallel()
-
-	for name, job := range readCIWorkflow(t, ".github/workflows/ci.yaml").Jobs {
-		var background []string
-
-		for number, step := range job.Steps {
-			assert.True(t, step.Run != "" || step.Uses != "" || step.Wait != "",
-				"step %d (%s) of job %s does nothing", number+1, step.Name, name)
-
-			if step.Wait != "" {
-				assert.Contains(t, background, step.Wait,
-					"%s in job %s waits for no earlier background step", step.Name, name)
-			}
-
-			if step.Background {
-				background = append(background, step.ID)
-			}
-		}
 	}
 }
 

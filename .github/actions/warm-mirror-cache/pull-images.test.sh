@@ -1,0 +1,77 @@
+#!/usr/bin/env bash
+# Every image goes through the mirror of its registry, several at once, and a failure stays visible
+# without stopping the rest.
+set -euo pipefail
+
+action_dir=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd -P)
+fixture=$(mktemp -d)
+trap 'rm -rf "$fixture"' EXIT
+mkdir -p "$fixture/bin"
+
+# A pull marks itself as running, waits until a second one runs too, and refuses the references in
+# $REFUSED.
+cat >"$fixture/bin/docker" <<'SH'
+#!/usr/bin/env bash
+[[ "$1 $3" == "pull --quiet" ]] || exit 99
+printf '%s\n' "$2" >>"$FIXTURE/pulls"
+: >"$FIXTURE/running.$$"
+for _ in $(seq 1 50); do
+	running=("$FIXTURE"/running.*)
+	if ((${#running[@]} > 1)); then
+		touch "$FIXTURE/together"
+	fi
+	[[ -e "$FIXTURE/together" ]] && break
+	sleep 0.1
+done
+rm "$FIXTURE/running.$$"
+! grep -qxF -- "$2" "$FIXTURE/refused"
+SH
+chmod +x "$fixture/bin/docker"
+
+fail() {
+	echo "FAIL: $1" >&2
+	printf '%s\n' "$output" >&2
+	exit 1
+}
+
+cat >"$fixture/images" <<'TXT'
+docker.io/library/busybox:1.37
+ghcr.io/fluxcd/helm-controller:v1
+quay.io/argoproj/argocd:v3
+registry.k8s.io/pause:3.10
+ecr-public.aws.com/docker/library/redis:8
+reg.kyverno.io/kyverno/kyverno:v1
+rancher/k3s:v1
+library/nginx:1
+nginx:latest
+ghcr.io/refused/everywhere:v1
+quay.io/refused/mirror:v1
+TXT
+printf '%s\n' localhost:5001/refused/everywhere:v1 ghcr.io/refused/everywhere:v1 \
+	localhost:5002/refused/mirror:v1 >"$fixture/refused"
+
+output=$(FIXTURE="$fixture" PATH="$fixture/bin:$PATH" bash "$action_dir/pull-images.sh" "$fixture/images") ||
+	fail "a failed image must not stop the rest"
+
+want=$(
+	sort <<'TXT'
+localhost:5000/library/busybox:1.37
+localhost:5001/fluxcd/helm-controller:v1
+localhost:5002/argoproj/argocd:v3
+localhost:5003/pause:3.10
+reg.kyverno.io/kyverno/kyverno:v1
+localhost:5000/rancher/k3s:v1
+localhost:5000/library/nginx:1
+localhost:5000/library/nginx:latest
+localhost:5001/refused/everywhere:v1
+ghcr.io/refused/everywhere:v1
+localhost:5002/refused/mirror:v1
+quay.io/refused/mirror:v1
+TXT
+)
+[[ "$(sort "$fixture/pulls")" == "$want" ]] || fail "unexpected pulls: $(sort "$fixture/pulls")"
+[[ -e "$fixture/together" ]] || fail "the images were pulled one at a time"
+grep -qxF "FAILED ghcr.io/refused/everywhere:v1" <<<"$output" || fail "the failed image is not named"
+grep -qF "Pulled 10/11 images successfully" <<<"$output" || fail "wrong count"
+
+echo "PASS: pull-images"

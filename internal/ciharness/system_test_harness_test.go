@@ -66,8 +66,6 @@ type harnessStep struct {
 	ContinueOnError  bool              `yaml:"continue-on-error"`
 	WorkingDirectory string            `yaml:"working-directory"`
 	With             map[string]any    `yaml:"with"`
-	Background       bool              `yaml:"background"`
-	Wait             string            `yaml:"wait"`
 }
 
 type compositeAction struct {
