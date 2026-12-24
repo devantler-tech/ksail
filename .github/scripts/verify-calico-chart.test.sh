@@ -8,7 +8,7 @@ trap 'rm -rf "$work"' EXIT
 mkdir "$work/bin"
 
 # The stand-in fails the first $ADD_FAILURES index downloads and the first $SHOW_FAILURES downloads
-# of the operator chart, and serves $INDEX.
+# of $FAILING_CHART (the operator chart by default), and serves $INDEX.
 cat >"$work/bin/helm" <<'HELM'
 #!/usr/bin/env bash
 count() {
@@ -23,7 +23,7 @@ case "$1 $2" in
   ;;
 "search repo") echo "$INDEX" ;;
 "show chart")
-  [ "$3" = "projectcalico/tigera-operator" ] || exit 0
+  [ "$3" = "${FAILING_CHART:-projectcalico/tigera-operator}" ] || exit 0
   [ "$(count show)" -gt "${SHOW_FAILURES:-0}" ] || { echo "Error: 503 from the chart server" >&2; exit 1; }
   ;;
 *) echo "unexpected helm call: $*" >&2; exit 2 ;;
@@ -60,9 +60,14 @@ check "a failed chart download is tried again" 0 "tigera-operator v3.33.1 is pub
 check "a failed index download is tried again" 0 "tigera-operator v3.33.1 is published" "::error" ADD_FAILURES=2
 check "a chart missing from the index is a wrong pin" 1 "$wrong_pin" "$outage" INDEX="$missing"
 check "an unavailable chart is an outage" 1 "$outage" "$wrong_pin" SHOW_FAILURES=3
+check "the CRD chart is checked too" 1 "Could not download projectcalico/projectcalico.org.v3" "$wrong_pin" \
+	FAILING_CHART=projectcalico/projectcalico.org.v3 SHOW_FAILURES=3
 check "an outage shows Helm's error" 1 "Error: 503 from the chart server" "$wrong_pin" SHOW_FAILURES=3
 check "an error is shown even when a later attempt works" 0 "Error: 503 from the chart server" "::error" SHOW_FAILURES=1
 check "an unavailable index is an outage" 1 "Error: index unreachable" "$wrong_pin" ADD_FAILURES=3
+
+printf '%s\n' "# Not the image: docker.io/calico/node:v1.0.0" "FROM docker.io/calico/node:v3.33.1@sha256:abc" >"$work/Dockerfile"
+check "only the FROM line sets the version" 0 "tigera-operator v3.33.1 is published" "v1.0.0"
 
 echo "FROM docker.io/calico/node" >"$work/Dockerfile"
 check "an image without a tag fails" 1 "Could not derive the calico/node tag" "$outage"

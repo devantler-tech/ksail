@@ -33,7 +33,7 @@ download_failed() {
 
 # Mirror version.go's chartVersion(): the chart version is the calico/node image tag
 # (FROM docker.io/calico/node:<tag>@sha256:…).
-version="$(sed -nE 's|.*docker\.io/calico/node:([^@[:space:]]+).*|\1|p' "$dockerfile" | head -1)"
+version="$(sed -nE 's|.*FROM[[:space:]]+docker\.io/calico/node:([^@[:space:]]+).*|\1|p' "$dockerfile" | head -1)"
 if [ -z "$version" ]; then
 	echo "::error file=$dockerfile::Could not derive the calico/node tag from $dockerfile — has the FROM line format changed? Update this guard and version.go together."
 	exit 1
@@ -57,7 +57,7 @@ for chart in tigera-operator projectcalico.org.v3; do
 		echo "::error file=$dockerfile::projectcalico/$chart has no published $version chart. The calico/node image tag was bumped ahead of the tigera-operator chart release — pin $dockerfile to a calico/node tag whose matching chart is published at $repo_url (the calico/node tag must equal the chart version)."
 		status=1
 	elif ! retry helm show chart "projectcalico/$chart" --version "$version"; then
-		download_failed "projectcalico/$chart $version, although it is listed in the chart index"
+		download_failed "projectcalico/$chart $version (listed in the chart index)"
 		status=1
 	else
 		echo "✅ projectcalico/$chart $version is published"
