@@ -111,6 +111,27 @@ func TestDerivePublicKey(t *testing.T) {
 		assert.Equal(t, identity.Recipient().String(), publicKey)
 	})
 
+	t.Run("invalid private key returns error", func(t *testing.T) {
+		t.Parallel()
+
+		_, err := sopsclient.DerivePublicKey("not-a-valid-key")
+
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "failed to parse private key")
+	})
+
+	t.Run("empty private key returns error", func(t *testing.T) {
+		t.Parallel()
+
+		_, err := sopsclient.DerivePublicKey("")
+
+		require.Error(t, err)
+	})
+}
+
+func TestDerivePublicKeyPostQuantum(t *testing.T) {
+	t.Parallel()
+
 	t.Run("post-quantum private key returns public key", func(t *testing.T) {
 		t.Parallel()
 
@@ -130,23 +151,6 @@ func TestDerivePublicKey(t *testing.T) {
 
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "failed to parse private key")
-	})
-
-	t.Run("invalid private key returns error", func(t *testing.T) {
-		t.Parallel()
-
-		_, err := sopsclient.DerivePublicKey("not-a-valid-key")
-
-		require.Error(t, err)
-		assert.Contains(t, err.Error(), "failed to parse private key")
-	})
-
-	t.Run("empty private key returns error", func(t *testing.T) {
-		t.Parallel()
-
-		_, err := sopsclient.DerivePublicKey("")
-
-		require.Error(t, err)
 	})
 }
 
