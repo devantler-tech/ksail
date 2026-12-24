@@ -1099,10 +1099,6 @@ replace (
 	// everything on the monolith type system.
 	github.com/docker/cli => github.com/docker/cli v28.3.1+incompatible
 	github.com/docker/docker => github.com/docker/docker v28.5.2+incompatible
-
-	// Kyverno still uses the Glob interface that glob v1 removed, and the Open Policy
-	// Agent needs glob v1. See third_party/glob/KSail-PATCH.md (ksail#9046).
-	github.com/gobwas/glob v1.1.0 => ./third_party/glob
 	// Same source authentication and removal condition as ADR 0010, without
 	// replacing newer CEL releases.
 	github.com/google/cel-go v0.31.0 => ./third_party/cel-go
