@@ -95,32 +95,82 @@ func TestInstaller_Images_ServesManifestFromFixture(t *testing.T) {
 	assert.Contains(t, images, "docker.io/library/busybox:latest")
 }
 
-func TestInstaller_Images_PropagatesNonOKStatus(t *testing.T) {
-	t.Parallel()
+// newFailingManifestServer answers the first requests with status and serves the fixture after that.
+func newFailingManifestServer(
+	t *testing.T,
+	status int,
+	failures int64,
+) (*httptest.Server, *atomic.Int64) {
+	t.Helper()
+
+	manifest, err := os.ReadFile(filepath.Join("testdata", "local-path-storage.yaml"))
+	require.NoError(t, err)
+
+	var requests atomic.Int64
 
 	server := httptest.NewServer(
 		http.HandlerFunc(func(writer http.ResponseWriter, _ *http.Request) {
-			writer.WriteHeader(http.StatusNotFound)
+			if requests.Add(1) <= failures {
+				writer.WriteHeader(status)
+
+				return
+			}
+
+			_, _ = writer.Write(manifest)
 		}),
 	)
 	t.Cleanup(server.Close)
 
-	installer := localpathstorageinstaller.NewInstaller(
-		"/path/to/kubeconfig",
-		"test-context",
-		30*time.Second,
-		v1alpha1.DistributionVanilla,
-	)
-	localpathstorageinstaller.SetManifestServerForTest(
-		installer,
-		server.URL,
-		server.Client().Transport,
-	)
+	return server, &requests
+}
 
-	images, err := installer.Images(context.Background())
+// A temporary server error is tried again. A permanent one, such as a missing file, is not.
+func TestInstaller_Images_RetriesOnlyTemporaryErrors(t *testing.T) {
+	t.Parallel()
 
-	require.ErrorIs(t, err, localpathstorageinstaller.ErrManifestFetchFailed)
-	assert.Empty(t, images)
+	for _, testCase := range []struct {
+		name         string
+		status       int
+		failures     int64
+		wantRequests int64
+		wantError    bool
+	}{
+		{"recovers", http.StatusServiceUnavailable, 2, 3, false},
+		{"keeps failing", http.StatusServiceUnavailable, 100, 4, true},
+		{"missing file", http.StatusNotFound, 100, 1, true},
+	} {
+		t.Run(testCase.name, func(t *testing.T) {
+			t.Parallel()
+
+			server, requests := newFailingManifestServer(t, testCase.status, testCase.failures)
+
+			installer := localpathstorageinstaller.NewInstaller(
+				"/path/to/kubeconfig",
+				"test-context",
+				30*time.Second,
+				v1alpha1.DistributionVanilla,
+			)
+			localpathstorageinstaller.SetManifestServerForTest(
+				installer,
+				server.URL,
+				server.Client().Transport,
+			)
+
+			images, err := installer.Images(context.Background())
+
+			assert.Equal(t, testCase.wantRequests, requests.Load())
+
+			if testCase.wantError {
+				require.ErrorIs(t, err, localpathstorageinstaller.ErrManifestFetchFailed)
+				assert.Empty(t, images)
+
+				return
+			}
+
+			require.NoError(t, err)
+			assert.NotEmpty(t, images)
+		})
+	}
 }
 
 func TestInstaller_ManifestURLDefaultsToUpstream(t *testing.T) {
