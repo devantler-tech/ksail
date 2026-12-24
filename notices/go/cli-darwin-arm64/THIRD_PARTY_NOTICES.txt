@@ -2768,9 +2768,9 @@ Material: m1d7f646279c6049a (license), SHA-256 cfc7749b96f63bd31c3c42b5c471bf756
 Files: LICENSE
 Material: m69ec84c626c7c3bc (copyright-header), SHA-256 f140526398d825cf9461e449e4d96369bd7ec8df7f2bb34493e7a45d198e93ea
 
-Component: github.com/cilium/cilium@v1.20.6
-Source: https://proxy.golang.org/github.com/cilium/cilium/@v/v1.20.6.zip
-Selected Go source checksum: h1:PqVtdSpw5di87wZSrGuX/AS4sMWp9wg53YWVDThOhiQ=
+Component: github.com/cilium/cilium@v1.20.5
+Source: https://proxy.golang.org/github.com/cilium/cilium/@v/v1.20.5.zip
+Selected Go source checksum: h1:kqhMiKzzcSm6rScvoNW4E6Ev3qoXR9xsxiBhNGucNn4=
 Raw classifier detections: Apache-2.0
 Effective package-admission terms: Apache-2.0
 Packages:

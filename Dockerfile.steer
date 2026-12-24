@@ -9,7 +9,7 @@
 # a `sleep` holder, since InjectSteer runs `sleep infinity` as the container
 # command while the real agent is exec'd over the exec channel.
 # The release workflow gets this from public copies of Docker Hub first, so it needs no stored login.
-FROM docker.io/library/alpine:3.25@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc
+FROM docker.io/library/alpine:3.25@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e
 
 # iptables userspace, including the `comment` match the steering rule tags itself
 # with (SteeringRuleComment). It is the only extra package the agent needs —

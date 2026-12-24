@@ -129,11 +129,7 @@ func newClient(
 
 	actionConfig := new(helmv4action.Configuration)
 
-	initErr := actionConfig.Init(
-		settings.RESTClientGetter(),
-		settings.Namespace(),
-		configuredReleaseStorageDriver(),
-	)
+	initErr := initActionConfig(actionConfig, settings.RESTClientGetter(), settings.Namespace())
 	if initErr != nil {
 		return nil, fmt.Errorf("failed to initialize helm v4 action config: %w", initErr)
 	}
@@ -184,11 +180,7 @@ func (c *Client) RefreshDiscovery() error {
 
 	c.settings = settings
 
-	initErr := c.actionConfig.Init(
-		settings.RESTClientGetter(),
-		settings.Namespace(),
-		configuredReleaseStorageDriver(),
-	)
+	initErr := initActionConfig(c.actionConfig, settings.RESTClientGetter(), settings.Namespace())
 	if initErr != nil {
 		return fmt.Errorf("reinitialize helm action config after discovery refresh: %w", initErr)
 	}
@@ -665,15 +657,14 @@ func (c *Client) installRelease(
 	var rel *v1.Release
 
 	if upgrade {
-		histClient := helmv4action.NewHistory(c.actionConfig)
-		histClient.Max = 1
+		recorded, lookupErr := c.releaseRecorded(spec.ReleaseName)
+		if lookupErr != nil {
+			return nil, lookupErr
+		}
 
-		releases, histErr := histClient.Run(spec.ReleaseName)
-		if histErr == nil && len(releases) > 0 {
-			// Release exists, perform upgrade
+		if recorded {
 			rel, err = c.upgradeRelease(ctx, spec, postRenderer)
 		} else {
-			// Release doesn't exist, perform install
 			rel, err = c.performInstall(ctx, spec, postRenderer)
 		}
 	} else {
