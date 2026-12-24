@@ -187,6 +187,20 @@ updates:
           - minor
           - patch
 
+  # The workflow that the CI/CD guide shows. It is only an example, so once a month is enough.
+  - package-ecosystem: github-actions
+    directory: /docs/src/examples
+    commit-message:
+      prefix: docs
+      include: scope
+    schedule:
+      interval: monthly
+      time: "00:40"
+    groups:
+      example-actions:
+        patterns:
+          - "*"
+
   - package-ecosystem: npm
     directory: /docs
     # The documentation site is not part of the program. See the github-actions entry.
