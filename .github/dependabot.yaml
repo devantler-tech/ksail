@@ -67,6 +67,22 @@ updates:
         update-types:
           - minor
           - patch
+      # Every other routine update, in one pull request. Each Go bump makes the licence
+      # notices stale, and merging one makes every other open one stale again, so single
+      # updates never got merged (ksail#8334). A dependency joins the first group it
+      # matches, so keep this one last. An update that cannot merge yet would hold up all
+      # the others: exclude it here with the reason, and remove it once it can.
+      go-modules:
+        patterns:
+          - "*"
+        exclude-patterns:
+          # 1.4 deprecates the X25519 keys that KSail still accepts (ksail#8934).
+          - "filippo.io/age"
+          # Waits for the Kubernetes version that KSail builds on (ksail#8382).
+          - "github.com/siderolabs/go-kubernetes"
+        update-types:
+          - minor
+          - patch
     # Kubernetes modules share APIs across repositories but Dependabot groups
     # only the updates eligible in a given run. A minor-line bump can therefore
     # move one module ahead of the rest and make the graph uncompilable
