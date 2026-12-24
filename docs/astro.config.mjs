@@ -226,6 +226,7 @@ export default defineConfig({
             { label: "Gateway API with Cilium", link: "/configuration/gateway-api/" },
             { label: "Substitution Expansion (validate)", link: "/configuration/workload-validate/" },
             { label: "Tracing", link: "/configuration/tracing/" },
+            { label: "Usage Counts", link: "/configuration/usage-counts/" },
             {
               label: "CLI Flags",
               collapsed: true,
