@@ -448,6 +448,7 @@ func executeReleaseReplay(t *testing.T, step harnessStep, directory, scenario st
 func releaseReplayDependencies() map[string]string {
 	return map[string]string{
 		"goreleaser":       "validate-release-ref",
+		"cli-build":        "validate-release-ref",
 		"vscode-extension": "validate-release-ref", "desktop-macos": "validate-release-ref",
 		"vscode-marketplace": "validate-release-ref",
 		"desktop":            "validate-release-ref", "operator-chart": "goreleaser",
@@ -547,7 +548,7 @@ func TestReleaseReplayReusesPublishedArtifacts(t *testing.T) {
 	admission := ksailActionPin(t, "release-admission")
 
 	for _, name := range []string{
-		"goreleaser", "vscode-extension", "vscode-marketplace", "desktop-macos", "desktop",
+		"cli-build", "goreleaser", "vscode-extension", "vscode-marketplace", "desktop-macos", "desktop",
 		"operator-chart",
 	} {
 		job := jobs[name]

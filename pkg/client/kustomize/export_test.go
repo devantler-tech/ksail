@@ -1,9 +1,9 @@
 package kustomize
 
-// HoldBuildGate takes the build gate as another build would and returns the
-// function that frees it, so tests can make a caller wait for admission.
-func HoldBuildGate() func() {
-	buildGate <- struct{}{}
+import "context"
 
-	return func() { <-buildGate }
+// HoldSchemaGate takes the schema gate as another build would and returns the function
+// that frees it, so tests can make a caller wait for admission.
+func HoldSchemaGate(ctx context.Context) (func(), error) {
+	return enterSchemaGate(ctx, schemaReaders)
 }

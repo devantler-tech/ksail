@@ -3,6 +3,7 @@ package helmutil
 import (
 	"context"
 	"fmt"
+	"maps"
 	"time"
 
 	"github.com/devantler-tech/ksail/v7/pkg/client/helm"
@@ -42,6 +43,22 @@ func NewBase(
 	}
 }
 
+// WithLocalChart returns a copy backed by an archive and local value overrides.
+func (b *Base) WithLocalChart(path string, overrides map[string]string) *Base {
+	base, spec := *b, *b.spec
+	spec.ChartName, spec.RepoURL = path, ""
+
+	if len(overrides) != 0 {
+		spec.SetJSONVals = make(map[string]string, len(b.spec.SetJSONVals)+len(overrides))
+		maps.Copy(spec.SetJSONVals, b.spec.SetJSONVals)
+		maps.Copy(spec.SetJSONVals, overrides)
+	}
+
+	base.repo, base.spec = nil, &spec
+
+	return &base
+}
+
 // Install adds the Helm repository and installs or upgrades the chart.
 // It wraps the context with a deadline that includes [helm.ContextTimeoutBuffer]
 // beyond the chart timeout so that Helm's internal kstatus watchers can
@@ -68,9 +85,11 @@ func (b *Base) InstallWithResult(ctx context.Context) (bool, error) {
 		return false, nil
 	}
 
-	err = b.client.AddRepository(ctx, b.repo, b.timeout)
-	if err != nil {
-		return false, fmt.Errorf("failed to add %s repository: %w", b.repo.Name, err)
+	if b.repo != nil {
+		err = b.client.AddRepository(ctx, b.repo, b.timeout)
+		if err != nil {
+			return false, fmt.Errorf("failed to add %s repository: %w", b.repo.Name, err)
+		}
 	}
 
 	installCtx, cancel := context.WithTimeout(ctx, b.timeout+helm.ContextTimeoutBuffer)

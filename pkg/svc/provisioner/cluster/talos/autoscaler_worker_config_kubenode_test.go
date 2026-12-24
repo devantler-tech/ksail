@@ -217,6 +217,85 @@ func TestAutoscalerPoolPatchesMigrateToKubeNodeConfig(t *testing.T) {
 	require.NoError(t, err, "Talos must accept the patched autoscaler worker configuration")
 }
 
+const legacyWorkerImagePin = "ghcr.io/siderolabs/kubelet:v1.36.4"
+
+func legacyKubeletAutoscalerConfigs(t *testing.T) *talosconfigmanager.Configs {
+	t.Helper()
+
+	const removeDocumentAndKeepMount = "apiVersion: v1alpha1\nkind: KubeletConfig\n$patch: delete\n---\n" +
+		"machine:\n  kubelet:\n    image: " + legacyWorkerImagePin + "\n" +
+		"    extraMounts:\n      - destination: /var/lib/example\n" +
+		"        source: /var/lib/example\n        type: bind\n        options: [bind, rw]\n"
+
+	configs, err := talosconfigmanager.NewDefaultConfigsWithVersionContractAndPatches(
+		"1.36.4", talosconfig.TalosVersion1_14, []talosconfigmanager.Patch{{
+			Path:    "worker-kubelet-layout",
+			Scope:   talosconfigmanager.PatchScopeWorker,
+			Content: []byte(removeDocumentAndKeepMount),
+		}},
+	)
+	require.NoError(t, err)
+
+	return configs
+}
+
+func TestAutoscalerPoolPreservesTalos114LegacyKubelet(t *testing.T) {
+	t.Parallel()
+
+	configs := legacyKubeletAutoscalerConfigs(t)
+
+	for _, testCase := range []struct {
+		name  string
+		patch string
+		want  string
+	}{
+		{
+			name:  "legacy-pool-args",
+			patch: "machine:\n  kubelet:\n    extraArgs:\n      event-qps: '20'\n",
+		},
+		{
+			name:  "mismatched-image",
+			patch: "machine:\n  kubelet:\n    image: ghcr.io/siderolabs/kubelet:v1.37.1\n",
+			want:  "preserve the worker's explicit kubelet image pin",
+		},
+	} {
+		t.Run(testCase.name, func(t *testing.T) {
+			t.Parallel()
+
+			prov := talosprovisioner.NewProvisioner(configs, nil).
+				WithHetznerOptions(ksailv1alpha1.OptionsHetzner{
+					NodeAutoscalerEnabled: true,
+					AutoscalerNodePools: []ksailv1alpha1.NodePool{{
+						Name:         autoscalerTestPool,
+						TalosPatches: []string{testCase.patch},
+					}},
+				})
+
+			templates, err := prov.BuildAutoscalerPoolConfigsForTest(configs.Bundle())
+			if testCase.want != "" {
+				require.ErrorContains(t, err, testCase.want)
+
+				return
+			}
+
+			require.NoError(t, err)
+			require.Len(t, templates, 1)
+
+			worker, err := configloader.NewFromBytes(templates[0].WorkerConfigYAML)
+			require.NoError(t, err)
+			assert.Nil(t, kubeletConfigDocument(worker))
+			assert.Equal(t, legacyWorkerImagePin, worker.K8sKubeletConfig().Image())
+			assert.Equal(t, []string{"20"}, worker.K8sKubeletConfig().ExtraArgs()["event-qps"])
+			mounts := worker.K8sKubeletConfig().ExtraMounts()
+			require.Len(t, mounts, 1)
+			assert.Equal(t, "/var/lib/example", mounts[0].Destination)
+
+			_, err = worker.ValidateAsClient(metalClientMode{})
+			require.NoError(t, err)
+		})
+	}
+}
+
 // TestAutoscalerTemplateDrift_IgnoresSplitDocumentIdentity guards the Talos 1.14
 // worker, whose endpoint, accepted Kubernetes CA certificates and cluster ID live
 // in the KubeClusterConfig, KubeAPIServerCAConfig and DiscoveryIdentityConfig

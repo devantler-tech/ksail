@@ -53,7 +53,9 @@ Targeted `rm -rf` is deliberately used instead of the slower `apt-get remove` pa
 
 ## Where It Is Used
 
-Disk-heavy jobs in [`ci.yaml`](../../workflows/ci.yaml): `build-artifact`, `generate`,
-`operator-chart-e2e`, `warm-helm-cache`, `warm-mirror-cache`, and `system-test-docker`. The
-`release-graph-audit` job there and the desktop workflow run the script directly, and the
-k3k + Calico sentinel workflow uses the action too.
+The Calico baseline and local recovery jobs in [`ci.yaml`](../../workflows/ci.yaml) and the
+k3k + Calico sentinel workflow use this action. The desktop build runs its script directly.
+
+The other disk-heavy jobs in `ci.yaml` run
+[`free-disk-space-early.sh`](../../scripts/free-disk-space-early.sh). With at least 64 GB free it
+runs the same cleanup in the background, so the job starts at once. Below that it waits.

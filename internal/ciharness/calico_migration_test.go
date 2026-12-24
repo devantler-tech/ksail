@@ -139,7 +139,7 @@ func TestCalicoBaselineBuildDoesNotDelayCandidateConsumers(t *testing.T) {
 	assert.Equal(t, "read", baseline.Permissions["contents"])
 	assert.Len(t, baseline.Permissions, 1)
 
-	for _, name := range []string{"build-artifact", "generate", "warm-helm-cache", "warm-mirror-cache"} {
+	for _, name := range []string{"build-artifact", "generate", "warm-mirror-cache"} {
 		job := workflow.Jobs[name]
 		assert.NotContains(t, job.Needs, "build-calico-baseline", name)
 
@@ -157,14 +157,15 @@ func TestCalicoBaselineBuildDoesNotDelayCandidateConsumers(t *testing.T) {
 	assert.Contains(t, gate.Steps[0].With["job-results"], "needs.build-calico-baseline.result")
 }
 
-func TestCalicoBaselineSetupPinsReviewedAction(t *testing.T) {
+func TestCalicoBaselineSetupRunsReviewedCleanup(t *testing.T) {
 	t.Parallel()
 
 	workflow := readCIWorkflow(t, ".github/workflows/ci.yaml")
 	step := findHarnessStep(t, workflow.Jobs["build-calico-baseline"].Steps, "🧹 Free disk space")
-	assert.Equal(t, ksailActionPin(t, "free-disk-space"), step.Uses)
+	assert.Equal(t, "bash .github/scripts/free-disk-space-early.sh", step.Run)
 
-	// The working tree carries exactly the reviewed bytes. The bytes at the commit the workflows
+	// That script runs the action's cleanup from the working tree, which carries exactly the
+	// reviewed bytes. The bytes at the commit the workflows
 	// pin are audited against the same witnesses by TestReleaseActionPinsMatchAuditedContent
 	// (pkg/client/kubescape), so changing the action needs a reviewed witness in both places.
 	for path, digest := range map[string]string{
@@ -182,7 +183,7 @@ func TestSelectedCalicoBaselineCannotSilentlySkip(t *testing.T) {
 	workflow := readCIWorkflow(t, ".github/workflows/ci.yaml")
 	gate := workflow.Jobs["require-checks-in-pr"]
 	step := findHarnessStep(t, gate.Steps, "🔍 Require the selected Calico baseline")
-	assert.Contains(t, step.If, "github.event_name == 'pull_request'")
+	assert.Contains(t, step.If, pullRequestOrMergeQueueCondition)
 	assert.Contains(t, step.If, "needs.changes.outputs.system-test == 'true'")
 	assert.Contains(t, step.If, "inputs.run_system_tests == true")
 	assert.Contains(t, step.If, "!inputs.run_local_recovery_trial")

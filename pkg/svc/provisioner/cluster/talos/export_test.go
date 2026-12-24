@@ -1506,3 +1506,44 @@ func DumpContainerLogsForTest(
 ) error {
 	return dumpContainerLogs(ctx, dindClient, writer, cnt)
 }
+
+// ErrNestedRuntimeStuckForTest exposes errNestedRuntimeStuck for unit testing.
+var ErrNestedRuntimeStuckForTest = errNestedRuntimeStuck
+
+// NestedRuntimeStuckAfterForTest exposes nestedRuntimeStuckAfter for unit testing.
+const NestedRuntimeStuckAfterForTest = nestedRuntimeStuckAfter
+
+// BootstrapUnlessRuntimeStuckForTest exposes bootstrapUnlessRuntimeStuck for unit testing.
+func BootstrapUnlessRuntimeStuckForTest(
+	ctx context.Context,
+	runtimeState func(context.Context) (string, error),
+	bootstrap func(context.Context) error,
+) error {
+	return bootstrapUnlessRuntimeStuck(ctx, runtimeState, bootstrap)
+}
+
+// RestartStuckRuntimeOnceForTest exposes restartStuckRuntimeOnce for unit testing.
+func RestartStuckRuntimeOnceForTest(
+	bootstrap func(watchRuntime bool) error, restart func(error) error,
+) error {
+	return restartStuckRuntimeOnce(bootstrap, restart)
+}
+
+// NestedRuntimeStateForTest exposes nestedRuntimeState for unit testing.
+func NestedRuntimeStateForTest(ctx context.Context, services nodeServices) (string, error) {
+	return nestedRuntimeState(ctx, services)
+}
+
+// NestedBootstrapNodeForTest exposes nestedBootstrapNode for unit testing.
+func NestedBootstrapNodeForTest(cluster provision.Cluster) (provision.NodeInfo, error) {
+	return nestedBootstrapNode(cluster)
+}
+
+// RestartNestedNodeForTest exposes restartNestedNode for unit testing.
+func RestartNestedNodeForTest(
+	ctx context.Context,
+	client dockerpkg.Client,
+	containerID string,
+) error {
+	return restartNestedNode(ctx, client, containerID)
+}

@@ -142,7 +142,7 @@ func (f DefaultFactory) createTalosKubernetesProvisioner(
 			ClusterName:      clusterName,
 			Distribution:     string(cluster.Spec.Cluster.Distribution),
 			GatewayClassName: opts.GatewayClassName,
-			HostContext:      resolveKubernetesOption(opts.Context, opts.ContextEnvVar),
+			HostContext:      HostOptions(opts).ConfiguredContext(),
 			ControlPlanes:    int(cluster.Spec.Cluster.ControlPlanes),
 			Workers:          int(cluster.Spec.Cluster.Workers),
 			Persistence:      opts.Persistence,

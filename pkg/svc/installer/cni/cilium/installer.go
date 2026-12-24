@@ -9,6 +9,7 @@ import (
 
 	v1alpha1 "github.com/devantler-tech/ksail/v7/pkg/apis/cluster/v1alpha1"
 	"github.com/devantler-tech/ksail/v7/pkg/client/helm"
+	"github.com/devantler-tech/ksail/v7/pkg/svc/installer/bootstrapassets"
 	"github.com/devantler-tech/ksail/v7/pkg/svc/installer/cni"
 )
 
@@ -175,12 +176,16 @@ func (c *Installer) installCiliumChart(ctx context.Context, client helm.Interfac
 		return err
 	}
 
-	addErr := client.AddRepository(ctx, &helm.RepositoryEntry{
-		Name: "cilium",
-		URL:  "https://helm.cilium.io",
-	}, c.GetTimeout())
-	if addErr != nil {
-		return fmt.Errorf("failed to add cilium repository: %w", addErr)
+	if path := bootstrapassets.Path(ctx, bootstrapassets.CiliumChart); path != "" {
+		spec.ChartName, spec.RepoURL = path, ""
+	} else {
+		addErr := client.AddRepository(ctx, &helm.RepositoryEntry{
+			Name: "cilium",
+			URL:  spec.RepoURL,
+		}, c.GetTimeout())
+		if addErr != nil {
+			return fmt.Errorf("failed to add cilium repository: %w", addErr)
+		}
 	}
 
 	installCtx, cancel := context.WithTimeout(ctx, c.GetTimeout()+helm.ContextTimeoutBuffer)

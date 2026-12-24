@@ -19,11 +19,7 @@ func TestAnalysisSourceIntegrityRunsForEveryCopiedByte(t *testing.T) {
 	workflow := readCIWorkflow(t, ".github/workflows/ci.yaml")
 	job, found := workflow.Jobs["verify-todos-workflow-contract"]
 	require.True(t, found)
-	assert.Equal(
-		t,
-		"github.event_name != 'merge_group' && needs.changes.outputs.todos-contract == 'true'",
-		job.If,
-	)
+	assert.Equal(t, "needs.changes.outputs.todos-contract == 'true'", job.If)
 	assert.False(t, job.ContinueOnError)
 	assert.Contains(
 		t,

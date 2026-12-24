@@ -71,7 +71,7 @@ func TestDockerMatrixPreservesEveryEffectiveScenario(t *testing.T) {
 	require.NoError(t, yaml.Unmarshal(readRepoFile(t, ".github/workflows/ci.yaml"), &workflow))
 	job, ok := workflow.Jobs["system-test-docker"]
 	require.True(t, ok)
-	assert.Equal(t, 15, job.Strategy.MaxParallel, "ordering must not buy speed with more runners")
+	assert.Zero(t, job.Strategy.MaxParallel, "a limit makes scenarios wait for a second wave")
 	require.NotNil(t, job.Strategy.FailFast, "GitHub defaults an omitted fail-fast to true")
 	assert.False(
 		t,
@@ -86,7 +86,7 @@ func TestDockerMatrixPreservesEveryEffectiveScenario(t *testing.T) {
 	want := expandDockerMatrix(t, baseline)
 	got := expandDockerMatrix(t, job.Strategy.Matrix)
 	require.Len(t, want, 30, "the frozen baseline contains all thirty scenarios")
-	want = append(want, nestedKindRoutingScenario())
+	want = append(separateNestedTalosHost(t, want), nestedKindRoutingScenario())
 	require.Len(t, got, len(want))
 
 	run := findHarnessStep(t, job.Steps, "🧪 Run KSail System Test")
@@ -108,11 +108,69 @@ func TestDockerMatrixPreservesEveryEffectiveScenario(t *testing.T) {
 	)
 	require.Equal(t, "Talos", got[0]["distribution"], "start the measured critical path first")
 	assert.Equal(t, "--name system-test-cluster", got[0]["args"])
-	assert.Equal(t, "true", got[0]["test-kubernetes-provider"])
 	assert.Equal(t, "v1.36.2", got[0]["kubernetes-upgrade-from"])
 	assert.Equal(t, "v1.37.1", got[0]["kubernetes-upgrade-to"])
 	assertDockerLongCasesInFirstWave(t, got[:15])
 	assertDockerJobNamesRemainDistinct(t, job.Name, got)
+}
+
+// separateNestedTalosHost moves the nested clusters from the baseline's Talos upgrade host to a
+// host of their own, so that the two longest Talos trials run at the same time.
+func separateNestedTalosHost(t *testing.T, baseline []map[string]string) []map[string]string {
+	t.Helper()
+
+	for _, scenario := range baseline {
+		if scenario["kubernetes-upgrade-from"] == "" {
+			continue
+		}
+
+		require.Equal(t, "true", scenario["test-kubernetes-provider"])
+		delete(scenario, "test-kubernetes-provider")
+
+		return append(baseline, map[string]string{
+			"distribution": "Talos", "provider": "Docker", "init": "true",
+			"args": "--name nested-talos-host", "test-kubernetes-provider": "true",
+		})
+	}
+
+	t.Fatal("the baseline has no Talos upgrade")
+
+	return nil
+}
+
+// TestNestedTalosTrialUsesANamedHost keeps the nested clusters on a named Talos host, whose
+// inherited name patch reproduces a kubeconfig overwrite missed by unnamed hosts.
+func TestNestedTalosTrialUsesANamedHost(t *testing.T) {
+	t.Parallel()
+
+	var workflow struct {
+		Jobs map[string]struct {
+			Strategy struct {
+				Matrix dockerMatrix `yaml:"matrix"`
+			} `yaml:"strategy"`
+		} `yaml:"jobs"`
+	}
+
+	require.NoError(t, yaml.Unmarshal(readRepoFile(t, ".github/workflows/ci.yaml"), &workflow))
+
+	var hosts int
+
+	for _, scenario := range expandDockerMatrix(t, workflow.Jobs["system-test-docker"].Strategy.Matrix) {
+		if scenario["distribution"] != "Talos" || scenario["test-kubernetes-provider"] != "true" {
+			continue
+		}
+
+		hosts++
+
+		assert.Regexp(t, `(?:^|\s)--name(?:=|\s+)\S+`, scenario["args"])
+		assert.Empty(
+			t,
+			scenario["kubernetes-provider-distributions"],
+			"all four distributions must run",
+		)
+	}
+
+	assert.Equal(t, 1, hosts)
 }
 
 func nestedKindRoutingScenario() map[string]string {
@@ -164,11 +222,18 @@ func assertDockerLongCasesInFirstWave(t *testing.T, firstWave []map[string]strin
 				continue
 			}
 
-			nested = nested || scenario["test-kubernetes-provider"] == "true"
+			// Talos runs its nested clusters on a separate host; its long trial here is the upgrade.
+			nested = nested || scenario["test-kubernetes-provider"] == "true" ||
+				scenario["kubernetes-upgrade-from"] != ""
 			fullStack = fullStack || scenario["args"] == fullStackArgs
 		}
 
-		assert.True(t, nested, "%s nested trials must be created in the first wave", distribution)
+		assert.True(
+			t,
+			nested,
+			"%s nested or upgrade trials must be created in the first wave",
+			distribution,
+		)
 		assert.True(t, fullStack, "%s full stack must be created in the first wave", distribution)
 	}
 }

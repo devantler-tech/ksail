@@ -70,23 +70,26 @@ func ExportExecuteVersionUpgrade(
 }
 
 // ExportExecuteDistributionUpgrade exercises a discovered distribution upgrade path
-// for a cluster configuration with an injected registry.
+// for a cluster configuration with an injected registry. The second result reports
+// whether the live configuration must be read again before the diff.
 func ExportExecuteDistributionUpgrade(
 	cmd *cobra.Command,
 	cfg *v1alpha1.Cluster,
 	upgrader clusterupdate.Upgrader,
 	resolver versionresolver.Resolver,
 	currentVersion string,
-) (bool, error) {
+) (bool, bool, error) {
 	orchestrator := &updateOrchestrator{
 		cmd: cmd, ctx: &localregistry.Context{ClusterCfg: cfg}, clusterName: "demo",
 	}
 
-	return orchestrator.executeVersionUpgrade(versionUpgradeParams{
+	recreated, err := orchestrator.executeVersionUpgrade(versionUpgradeParams{
 		upgrader: upgrader, resolver: resolver, upgradeType: distributionLabel,
 		imageRef: "registry.invalid/ksail/node", currentVersion: currentVersion,
 		applyFn: upgrader.UpgradeDistribution,
 	})
+
+	return recreated, orchestrator.versionsReconciled, err
 }
 
 // ExportSetupMutationCmdFlags exposes the command's real configuration/flag bindings.
@@ -487,7 +490,7 @@ func ExportComputeUpdateDiff(
 		clusterName: clusterName,
 	}
 
-	return orchestrator.computeUpdateDiff(updater)
+	return orchestrator.computeUpdateDiff(updater, nil)
 }
 
 // ExportApplyOrReportChanges exposes the no-change state-repair boundary for tests.
@@ -1163,4 +1166,26 @@ func ExportResolveNamedContext(contextNames []string, clusterName string) (strin
 	}
 
 	return resolveNamedContext(config, clusterName)
+}
+
+// ExportAnnounceHostCluster exposes announceHostCluster for testing.
+func ExportAnnounceHostCluster(cmd *cobra.Command, clusterCfg *v1alpha1.Cluster) {
+	announceHostCluster(cmd, clusterCfg)
+}
+
+// ExportLoadMutationConfig loads the configuration the way create and update do.
+func ExportLoadMutationConfig(cmd *cobra.Command) (*v1alpha1.Cluster, error) {
+	manager := setupMutationCmdFlags(cmd)
+
+	ctx, err := loadClusterConfiguration(manager, timer.New())
+	if err != nil {
+		return nil, err
+	}
+
+	return ctx.ClusterCfg, nil
+}
+
+// ExportNewDiscoverer exports newDiscoverer for testing.
+func ExportNewDiscoverer(deps ListDeps) *clusterdiscovery.Discoverer {
+	return newDiscoverer(deps)
 }

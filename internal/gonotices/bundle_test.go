@@ -3,6 +3,7 @@ package gonotices_test
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -156,6 +157,16 @@ func TestBuildDeduplicatesOnlyIdenticalTextWithoutLosingPackageAssociations(t *t
 		"second/source.go",
 		"// Copyright 2025 Selected Authors\npackage second\n",
 	)
+	writeNoticeFixture(t, directory, "NOTICE", "Shared module terms.\n")
+	writeNoticeFixture(t, directory, "second/NOTICE", "Nested package terms.\n")
+
+	selected := &input.Packages[0].Module
+	selected.Directory = directory
+	selected.Replace = nil
+	checksum, err := dirhash.HashDir(directory, selected.Path+"@"+selected.Version, dirhash.Hash1)
+	require.NoError(t, err)
+
+	selected.Sum = checksum
 
 	second := input.Packages[0]
 	second.ImportPath += "/second"
@@ -171,6 +182,26 @@ func TestBuildDeduplicatesOnlyIdenticalTextWithoutLosingPackageAssociations(t *t
 	require.Contains(t, string(payload.Manifest), "example.com/component/second")
 	require.Contains(t, string(payload.Manifest), "second/source.go")
 	require.Contains(t, string(payload.Manifest), "source.go")
+
+	var receipt manifestOwnershipFixture
+
+	require.NoError(t, json.Unmarshal(payload.Manifest, &receipt))
+	require.Len(t, receipt.Packages, 2)
+
+	for _, pkg := range receipt.Packages {
+		paths := make([]string, 0, len(pkg.Materials))
+		for _, material := range pkg.Materials {
+			paths = append(paths, material.Path)
+		}
+
+		require.Contains(t, paths, "NOTICE")
+
+		if pkg.Name == second.ImportPath {
+			require.Contains(t, paths, "second/NOTICE")
+		} else {
+			require.NotContains(t, paths, "second/NOTICE")
+		}
+	}
 }
 
 func TestBuildRetainsNoticesAlongSelectedEmbeddedAssetPaths(t *testing.T) {
@@ -258,6 +289,8 @@ func TestCollectorKeepsEachTargetFileSetAndIsolatesCachedText(t *testing.T) {
 		unix.Text[index] = 'X'
 	}
 
+	writeNoticeFixture(t, directory, "NOTICE", "Notices in the next target's source.\n")
+
 	input.Target = "cli-windows-amd64"
 	input.Packages[0].GoFiles = []string{"windows.go"}
 	windows, err := collector.Build(input)
@@ -265,6 +298,7 @@ func TestCollectorKeepsEachTargetFileSetAndIsolatesCachedText(t *testing.T) {
 	require.Contains(t, string(windows.Text), "Copyright 2025 Windows Authors")
 	require.NotContains(t, string(windows.Text), "Copyright 2025 Unix Authors")
 	require.Contains(t, string(windows.Manifest), "windows.go")
+	require.Contains(t, string(windows.Text), "Notices in the next target's source.")
 
 	input.Target = "cli-linux-amd64"
 	input.Packages[0].GoFiles = []string{"source.go"}
@@ -582,4 +616,100 @@ func mplReplacementFixture(t *testing.T) (gonotices.Input, string, string) {
 	}
 
 	return input, directory, checksum
+}
+
+func TestBuildNamesTheOneChangedModuleAmongMany(t *testing.T) {
+	t.Parallel()
+
+	input, _ := noticeInputFixture(t)
+	template := input.Packages[0]
+	input.Packages = nil
+
+	for index := range 20 {
+		directory := t.TempDir()
+		writeNoticeFixture(t, directory, "LICENSE", "Permission notice of one component.\n")
+		writeNoticeFixture(t, directory, "source.go", "package component\n")
+
+		pkg := template
+		pkg.Directory = directory
+		pkg.LicenseFile = filepath.Join(directory, "LICENSE")
+		pkg.ImportPath = fmt.Sprintf("github.com/example/component%02d", index)
+
+		checksum, err := dirhash.HashDir(directory, pkg.ImportPath+"@v1.0.0", dirhash.Hash1)
+		require.NoError(t, err)
+
+		pkg.Module = gonotices.Module{
+			Path: pkg.ImportPath, Version: "v1.0.0", Sum: checksum, Directory: directory,
+		}
+		input.Packages = append(input.Packages, pkg)
+	}
+
+	_, err := gonotices.Build(input)
+	require.NoError(t, err)
+
+	writeNoticeFixture(t, input.Packages[13].Module.Directory, "source.go", "package changed\n")
+
+	_, err = gonotices.Build(input)
+	require.ErrorIs(t, err, gonotices.ErrIncomplete)
+	require.ErrorContains(t, err, "github.com/example/component13")
+}
+
+// One module must never vouch for another folder or checksum under the same name and version.
+func TestBuildChecksEachFolderAndChecksumOfTheSameModule(t *testing.T) {
+	t.Parallel()
+
+	for _, fault := range []string{"none", "folder", "checksum"} {
+		t.Run(fault, func(t *testing.T) {
+			t.Parallel()
+
+			input, _ := noticeInputFixture(t)
+			directories := []string{t.TempDir(), t.TempDir()}
+
+			for _, directory := range directories {
+				writeNoticeFixture(t, directory, "LICENSE", "Permission notice of one component.\n")
+				writeNoticeFixture(t, directory, "source.go", "package component\n")
+			}
+
+			checksum, err := dirhash.HashDir(
+				directories[0], "github.com/example/component@v1.0.0", dirhash.Hash1,
+			)
+			require.NoError(t, err)
+
+			good := input.Packages[0]
+			good.ImportPath = "github.com/example/component/first"
+			good.Directory = directories[0]
+			good.LicenseFile = filepath.Join(directories[0], "LICENSE")
+			good.Module = gonotices.Module{
+				Path: "github.com/example/component", Version: "v1.0.0", Sum: checksum,
+				Directory: directories[0],
+			}
+
+			other := good
+			other.ImportPath = "github.com/example/component/second"
+			other.Directory = directories[1]
+			other.LicenseFile = filepath.Join(directories[1], "LICENSE")
+			other.Module.Directory = directories[1]
+
+			switch fault {
+			case "folder":
+				writeNoticeFixture(t, directories[1], "source.go", "package changed\n")
+			case "checksum":
+				other = good
+				other.ImportPath = "github.com/example/component/second"
+				other.Module.Sum = "h1:other"
+			}
+
+			input.Packages = []gonotices.Package{good, other}
+
+			_, err = gonotices.Build(input)
+			if fault == "none" {
+				require.NoError(t, err)
+
+				return
+			}
+
+			require.ErrorIs(t, err, gonotices.ErrIncomplete)
+			require.ErrorContains(t, err, "component/second")
+		})
+	}
 }

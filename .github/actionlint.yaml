@@ -1,4 +1,8 @@
 paths:
+  .github/workflows/ci.yaml:
+    ignore:
+      # Same as below: actionlint v1.7.12 does not recognize GitHub's $/ syntax yet.
+      - 'specifying action "\$/\.github/actions/.+" in invalid format because ref is missing'
   .github/workflows/system-test-hetzner.yaml:
     ignore:
       # GitHub supports $/ for actions in the same repository at the running
@@ -9,6 +13,8 @@ paths:
       - 'unexpected key "queue" for "concurrency" section'
 self-hosted-runner:
   labels:
+    # GitHub-hosted Docker runner whose label is newer than our actionlint version.
+    - ubuntu-26.04
     # Repository-scoped ARC scale set; used only by explicit analysis preflight.
     - ksail-code-quality
     # Platform-owned ARC pool; used only by the main-only delivery preflight.

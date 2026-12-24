@@ -456,6 +456,7 @@ func runClusterCreationWorkflow(
 	}
 
 	configureProvisionerFactory(&deps, ctx)
+	announceHostCluster(cmd, ctx.ClusterCfg)
 
 	err = executeClusterCreationAndCapture(cmd, ctx, deps)
 	if err != nil {
