@@ -12,6 +12,7 @@ import (
 
 	"github.com/devantler-tech/ksail/v7/pkg/apis/cluster/v1alpha1"
 	"github.com/devantler-tech/ksail/v7/pkg/client/kubectl"
+	"github.com/devantler-tech/ksail/v7/pkg/client/netretry"
 	"github.com/devantler-tech/ksail/v7/pkg/k8s"
 	"github.com/devantler-tech/ksail/v7/pkg/k8s/readiness"
 	"github.com/devantler-tech/ksail/v7/pkg/svc/image"
@@ -22,6 +23,12 @@ import (
 
 //go:embed Dockerfile
 var dockerfile string
+
+const (
+	manifestFetchAttempts = 4
+	manifestFetchBaseWait = 2 * time.Second
+	manifestFetchMaxWait  = 10 * time.Second
+)
 
 // ErrManifestFetchFailed is returned when the manifest cannot be fetched from the remote URL.
 var ErrManifestFetchFailed = errors.New("failed to fetch manifest")
@@ -56,6 +63,8 @@ type Installer struct {
 	// tests set their own server's transport so a parallel test tearing down its
 	// server cannot close a connection this installer is using.
 	transport http.RoundTripper
+	// retryWait is the wait before the second manifest request. Unit tests shorten it.
+	retryWait time.Duration
 }
 
 // NewInstaller creates a new local-path-storage installer instance.
@@ -70,6 +79,7 @@ func NewInstaller(
 		timeout:      timeout,
 		distribution: distribution,
 		manifestURL:  localPathProvisionerManifestURL(),
+		retryWait:    manifestFetchBaseWait,
 	}
 }
 
@@ -96,42 +106,67 @@ func (l *Installer) Images(ctx context.Context) ([]string, error) {
 		return nil, nil
 	}
 
-	// Fetch the manifest from the URL
-	req, err := http.NewRequestWithContext(
-		ctx,
-		http.MethodGet,
-		l.manifestURL,
-		nil,
+	// The timeout covers every try together, so retries never make a command hang for longer.
+	if l.timeout > 0 {
+		var cancel context.CancelFunc
+
+		ctx, cancel = context.WithTimeout(ctx, l.timeout)
+		defer cancel()
+	}
+
+	var manifest string
+
+	// One temporary server error must not fail the whole command.
+	err := netretry.Do(ctx, manifestFetchAttempts, l.retryWait, manifestFetchMaxWait,
+		func() error {
+			var fetchErr error
+
+			manifest, fetchErr = l.fetchManifest(ctx)
+
+			return fetchErr
+		},
+		netretry.WithCancelError(func(ctxErr error) error {
+			return fmt.Errorf("%w: %w", ErrManifestFetchFailed, ctxErr)
+		}),
 	)
 	if err != nil {
-		return nil, fmt.Errorf("failed to create request: %w", err)
+		return nil, err //nolint:wrapcheck // fetchManifest already describes the failure
 	}
 
-	// Use a client with timeout to avoid hanging indefinitely
-	client := &http.Client{Timeout: l.timeout, Transport: l.transport}
-
-	resp, err := client.Do(req)
-	if err != nil {
-		return nil, fmt.Errorf("failed to fetch manifest: %w", err)
-	}
-
-	defer func() { _ = resp.Body.Close() }()
-
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("%w: status %d", ErrManifestFetchFailed, resp.StatusCode)
-	}
-
-	body, err := io.ReadAll(resp.Body)
-	if err != nil {
-		return nil, fmt.Errorf("failed to read manifest: %w", err)
-	}
-
-	images, err := image.ExtractImagesFromManifest(string(body))
+	images, err := image.ExtractImagesFromManifest(manifest)
 	if err != nil {
 		return nil, fmt.Errorf("extract images from local-path-storage manifest: %w", err)
 	}
 
 	return images, nil
+}
+
+// fetchManifest downloads the manifest once.
+func (l *Installer) fetchManifest(ctx context.Context) (string, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, l.manifestURL, nil)
+	if err != nil {
+		return "", fmt.Errorf("failed to create request: %w", err)
+	}
+
+	client := &http.Client{Transport: l.transport}
+
+	resp, err := client.Do(req)
+	if err != nil {
+		return "", fmt.Errorf("failed to fetch manifest: %w", err)
+	}
+
+	defer func() { _ = resp.Body.Close() }()
+
+	if resp.StatusCode != http.StatusOK {
+		return "", fmt.Errorf("%w: status %d", ErrManifestFetchFailed, resp.StatusCode)
+	}
+
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return "", fmt.Errorf("failed to read manifest: %w", err)
+	}
+
+	return string(body), nil
 }
 
 // installLocalPathProvisioner installs Rancher local-path-provisioner on Kind clusters.
