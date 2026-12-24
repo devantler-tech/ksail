@@ -13,7 +13,7 @@ import (
 	"testing"
 )
 
-// Isolate points the home directory at a fresh temporary directory and returns
+// Isolate points the home directory at a fresh temporary directory, empties KUBECONFIG and returns
 // a cleanup function that restores the previous environment and removes the
 // temporary directory. It is intended for use from TestMain, where *testing.T
 // is unavailable, and is safe to use with parallel tests because the
@@ -24,14 +24,15 @@ func Isolate() func() {
 		panic(fmt.Sprintf("homeenv: create temp home: %v", err))
 	}
 
-	// os.UserHomeDir consults HOME on unix/darwin and USERPROFILE on Windows.
-	homeVars := []string{"HOME", "USERPROFILE"}
-	restore := make([]func(), 0, len(homeVars))
+	// os.UserHomeDir consults HOME on unix/darwin and USERPROFILE on Windows. An inherited
+	// KUBECONFIG names the developer's own files, so it is emptied.
+	values := map[string]string{"HOME": dir, "USERPROFILE": dir, "KUBECONFIG": ""}
+	restore := make([]func(), 0, len(values))
 
-	for _, key := range homeVars {
+	for key, value := range values {
 		prev, had := os.LookupEnv(key)
 
-		err = os.Setenv(key, dir)
+		err = os.Setenv(key, value)
 		if err != nil {
 			panic(fmt.Sprintf("homeenv: set %s: %v", key, err))
 		}
