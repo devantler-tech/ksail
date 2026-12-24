@@ -14,7 +14,15 @@ func (p *Provisioner) NodeConnectionOptionsForTest(
 	return p.nodeConnectionOptions(ctx, nodeIP)
 }
 
-// ForcedKubernetesEndpointForTest exposes forcedKubernetesEndpoint for unit testing.
-func (p *Provisioner) ForcedKubernetesEndpointForTest(ctx context.Context) string {
-	return p.forcedKubernetesEndpoint(ctx)
+// UpgradeKubernetesEndpointForTest returns the endpoint given to the Talos upgrade SDK.
+func (p *Provisioner) UpgradeKubernetesEndpointForTest(ctx context.Context) string {
+	return p.newUpgradeKubernetesClient(ctx, nil).ForceEndpoint
+}
+
+// CreateTalosClientForTest exposes createTalosClient for unit testing.
+func (p *Provisioner) CreateTalosClientForTest(
+	ctx context.Context,
+	nodeIP string,
+) (*talosclient.Client, error) {
+	return p.createTalosClient(ctx, nodeIP)
 }

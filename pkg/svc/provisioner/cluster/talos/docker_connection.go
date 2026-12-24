@@ -6,8 +6,10 @@ import (
 	"net/netip"
 
 	"github.com/siderolabs/go-retry/retry"
+	"github.com/siderolabs/talos/pkg/cluster"
 	talosclient "github.com/siderolabs/talos/pkg/machinery/client"
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/metadata"
 )
 
 // nodeConnectionOptions returns the client options that reach the Talos API of a node.
@@ -40,16 +42,27 @@ func (p *Provisioner) nodeConnectionOptions(
 				ctx context.Context, method string, req, reply any,
 				conn *grpc.ClientConn, invoker grpc.UnaryInvoker, opts ...grpc.CallOption,
 			) error {
-				return invoker(talosclient.WithNode(ctx, nodeIP), method, req, reply, conn, opts...)
+				return invoker(withDefaultNode(ctx, nodeIP), method, req, reply, conn, opts...)
 			}),
 			grpc.WithChainStreamInterceptor(func(
 				ctx context.Context, desc *grpc.StreamDesc, conn *grpc.ClientConn,
 				method string, streamer grpc.Streamer, opts ...grpc.CallOption,
 			) (grpc.ClientStream, error) {
-				return streamer(talosclient.WithNode(ctx, nodeIP), desc, conn, method, opts...)
+				return streamer(withDefaultNode(ctx, nodeIP), desc, conn, method, opts...)
 			}),
 		),
 	}
+}
+
+// withDefaultNode names the node a request is for, unless the caller already did: the Talos
+// SDK upgrades every node of a cluster through one client.
+func withDefaultNode(ctx context.Context, nodeIP string) context.Context {
+	outgoing, _ := metadata.FromOutgoingContext(ctx)
+	if len(outgoing.Get("node")) > 0 || len(outgoing.Get("nodes")) > 0 {
+		return ctx
+	}
+
+	return talosclient.WithNode(ctx, nodeIP)
 }
 
 // waitForNodeTalosAPI waits until a node answers a Talos API request.
@@ -75,6 +88,17 @@ func (p *Provisioner) waitForNodeTalosAPI(ctx context.Context, nodeIP string) er
 	}
 
 	return nil
+}
+
+// newUpgradeKubernetesClient returns the Kubernetes client of the Talos upgrade SDK.
+func (p *Provisioner) newUpgradeKubernetesClient(
+	ctx context.Context,
+	clientProvider cluster.ClientProvider,
+) *cluster.KubernetesClient {
+	return &cluster.KubernetesClient{
+		ClientProvider: clientProvider,
+		ForceEndpoint:  p.forcedKubernetesEndpoint(ctx),
+	}
 }
 
 // forcedKubernetesEndpoint returns the published Kubernetes API address of a Docker

@@ -2,25 +2,32 @@ package talosprovisioner_test
 
 import (
 	"bytes"
+	"context"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/devantler-tech/ksail/v7/pkg/client/docker"
 	"github.com/devantler-tech/ksail/v7/pkg/svc/provisioner/cluster/clusterupdate"
 	talosprovisioner "github.com/devantler-tech/ksail/v7/pkg/svc/provisioner/cluster/talos"
 	"github.com/docker/docker/api/types/container"
+	"github.com/docker/docker/api/types/network"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 )
 
-// removeWorker removes the only worker of a cluster whose Kubernetes API answers with
+// removeNode removes the last node of a role from a cluster whose Kubernetes API answers with
 // status, and returns the requests it received, the output and the update result.
-func removeWorker(t *testing.T, status int) ([]string, string, *clusterupdate.UpdateResult) {
+func removeNode(
+	t *testing.T,
+	role string,
+	status int,
+) ([]string, string, *clusterupdate.UpdateResult) {
 	t.Helper()
 
 	var requests []string
@@ -47,40 +54,63 @@ users: [{name: admin, user: {}}]
 
 	client := docker.NewMockAPIClient(t)
 	client.EXPECT().ContainerList(mock.Anything, mock.Anything).Return(
-		[]container.Summary{{ID: "w-1", Names: []string{"/scale-cluster-worker-1"}}}, nil,
+		[]container.Summary{
+			nodeContainer("node-1", role, "192.0.2.1"), nodeContainer("node-2", role, "192.0.2.2"),
+		}, nil,
 	)
-	client.EXPECT().ContainerStop(mock.Anything, "w-1", mock.Anything).Return(nil)
-	client.EXPECT().ContainerRemove(mock.Anything, "w-1", mock.Anything).Return(nil)
+	client.EXPECT().ContainerStop(mock.Anything, "node-2", mock.Anything).Return(nil)
+	client.EXPECT().ContainerRemove(mock.Anything, "node-2", mock.Anything).Return(nil)
 
 	var output bytes.Buffer
 
 	result := clusterupdate.NewEmptyUpdateResult()
 	provisioner := talosprovisioner.NewProvisioner(
 		nil, talosprovisioner.NewOptions().WithKubeconfigPath(kubeconfig),
-	).WithDockerClient(client).WithLogWriter(&output)
+	).WithDockerClient(client).WithLogWriter(&output).WithEtcdClientFactoryForTest(
+		func(context.Context, string) (talosprovisioner.EtcdMembershipClientForTest, error) {
+			return &membershipClient{}, nil
+		},
+	)
 
 	require.NoError(t, provisioner.RemoveDockerNodesForTest(
-		t.Context(), "scale-cluster", talosprovisioner.RoleWorker, 1, result,
+		t.Context(), "scale-cluster", role, 1, result,
 	))
 
 	return requests, output.String(), result
 }
 
+func nodeContainer(containerID, role, address string) container.Summary {
+	index := strings.TrimPrefix(containerID, "node-")
+
+	return container.Summary{
+		ID: containerID, Names: []string{"/scale-cluster-" + role + "-" + index},
+		NetworkSettings: &container.NetworkSettingsSummary{
+			Networks: map[string]*network.EndpointSettings{"scale-cluster": {IPAddress: address}},
+		},
+	}
+}
+
 func TestRemovedDockerNodeIsDeletedFromKubernetes(t *testing.T) {
 	t.Parallel()
 
-	requests, _, result := removeWorker(t, http.StatusOK)
+	for _, role := range []string{talosprovisioner.RoleWorker, talosprovisioner.RoleControlPlane} {
+		t.Run(role, func(t *testing.T) {
+			t.Parallel()
 
-	assert.Equal(t, []string{"DELETE /api/v1/nodes/scale-cluster-worker-1"}, requests)
-	assert.Len(t, result.AppliedChanges, 1)
+			requests, _, result := removeNode(t, role, http.StatusOK)
+
+			assert.Equal(t, []string{"DELETE /api/v1/nodes/scale-cluster-" + role + "-2"}, requests)
+			assert.Len(t, result.AppliedChanges, 1)
+		})
+	}
 }
 
 func TestRemovedDockerNodeThatStaysListedIsOnlyReported(t *testing.T) {
 	t.Parallel()
 
-	_, output, result := removeWorker(t, http.StatusForbidden)
+	_, output, result := removeNode(t, talosprovisioner.RoleWorker, http.StatusForbidden)
 
-	assert.Contains(t, output, "Failed to remove stale node object scale-cluster-worker-1")
+	assert.Contains(t, output, "Failed to remove stale node object scale-cluster-worker-2")
 	assert.Len(t, result.AppliedChanges, 1)
 	assert.Empty(t, result.FailedChanges)
 }

@@ -5,12 +5,14 @@ import (
 	"crypto/tls"
 	"net"
 	"net/http/httptest"
+	"path/filepath"
 	"testing"
 
 	"github.com/devantler-tech/ksail/v7/pkg/client/docker"
 	talosprovisioner "github.com/devantler-tech/ksail/v7/pkg/svc/provisioner/cluster/talos"
 	"github.com/docker/docker/api/types/container"
 	"github.com/docker/go-connections/nat"
+	"github.com/siderolabs/talos/pkg/machinery/api/common"
 	"github.com/siderolabs/talos/pkg/machinery/api/machine"
 	talosclient "github.com/siderolabs/talos/pkg/machinery/client"
 	"github.com/stretchr/testify/assert"
@@ -44,6 +46,16 @@ func (r *nodeRecorder) Version(
 	return &machine.VersionResponse{}, nil
 }
 
+func (r *nodeRecorder) Dmesg(
+	_ *machine.DmesgRequest,
+	stream grpc.ServerStreamingServer[common.Data],
+) error {
+	requestMetadata, _ := metadata.FromIncomingContext(stream.Context())
+	r.nodes <- requestMetadata.Get("node")
+
+	return nil
+}
+
 // startNodeRecorder serves a nodeRecorder on a local port and returns the port.
 func startNodeRecorder(t *testing.T) (*nodeRecorder, string) {
 	t.Helper()
@@ -55,7 +67,7 @@ func startNodeRecorder(t *testing.T) (*nodeRecorder, string) {
 	listener, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
 	require.NoError(t, err)
 
-	recorder := &nodeRecorder{nodes: make(chan []string, 1)}
+	recorder := &nodeRecorder{nodes: make(chan []string, 2)}
 	server := grpc.NewServer(grpc.Creds(credentials.NewServerTLSFromCert(
 		&certificates.TLS.Certificates[0],
 	)))
@@ -72,7 +84,11 @@ func startNodeRecorder(t *testing.T) (*nodeRecorder, string) {
 }
 
 // dockerProvisionerWithPorts returns a provisioner whose control plane publishes ports.
-func dockerProvisionerWithPorts(t *testing.T, ports nat.PortMap) *talosprovisioner.Provisioner {
+func dockerProvisionerWithPorts(
+	t *testing.T,
+	ports nat.PortMap,
+	talosconfigPath string,
+) *talosprovisioner.Provisioner {
 	t.Helper()
 
 	client := docker.NewMockAPIClient(t)
@@ -83,8 +99,10 @@ func dockerProvisionerWithPorts(t *testing.T, ports nat.PortMap) *talosprovision
 			NetworkSettings: &container.NetworkSettings{Ports: ports},
 		}, nil).Maybe()
 
-	return talosprovisioner.NewProvisioner(nil,
-		talosprovisioner.NewOptions()).WithDockerClient(client)
+	return talosprovisioner.NewProvisioner(
+		createTestTalosConfigs(t, "docker-ports"),
+		talosprovisioner.NewOptions().WithTalosconfigPath(talosconfigPath),
+	).WithDockerClient(client)
 }
 
 func publishedOn(containerPort nat.Port, hostPort string) nat.PortMap {
@@ -97,7 +115,7 @@ func TestDockerNodeIsReachedThroughThePublishedPort(t *testing.T) {
 	t.Parallel()
 
 	recorder, port := startNodeRecorder(t)
-	provisioner := dockerProvisionerWithPorts(t, publishedOn("50000/tcp", port))
+	provisioner := dockerProvisionerWithPorts(t, publishedOn("50000/tcp", port), "")
 
 	client, err := talosclient.New(t.Context(), append(
 		provisioner.NodeConnectionOptionsForTest(t.Context(), unroutableNodeIP),
@@ -111,13 +129,27 @@ func TestDockerNodeIsReachedThroughThePublishedPort(t *testing.T) {
 	_, err = client.Version(t.Context())
 	require.NoError(t, err)
 	assert.Equal(t, []string{unroutableNodeIP}, <-recorder.nodes)
+
+	// The Talos SDK upgrades every node through one client and names the node itself.
+	_, err = client.Version(talosclient.WithNode(t.Context(), "10.5.0.4"))
+	require.NoError(t, err)
+	assert.Equal(t, []string{"10.5.0.4"}, <-recorder.nodes)
+
+	_, _ = client.Dmesg(talosclient.WithNode(t.Context(), "10.5.0.4"), false, false)
+	stream, err := client.Dmesg(t.Context(), false, false)
+	require.NoError(t, err)
+
+	_, _ = stream.Recv()
+
+	assert.ElementsMatch(t, [][]string{{"10.5.0.4"}, {unroutableNodeIP}},
+		[][]string{<-recorder.nodes, <-recorder.nodes})
 }
 
 func TestNodeIsReachedDirectlyWhenNoPortIsPublished(t *testing.T) {
 	t.Parallel()
 
 	for name, provisioner := range map[string]*talosprovisioner.Provisioner{
-		"docker without a published port": dockerProvisionerWithPorts(t, nat.PortMap{}),
+		"docker without a published port": dockerProvisionerWithPorts(t, nat.PortMap{}, ""),
 		"no docker client": talosprovisioner.NewProvisioner(
 			nil, talosprovisioner.NewOptions(),
 		),
@@ -134,7 +166,7 @@ func TestNodeIsReachedDirectlyWhenNoPortIsPublished(t *testing.T) {
 			defer client.Close() //nolint:errcheck
 
 			assert.Equal(t, []string{unroutableNodeIP}, client.GetEndpoints())
-			assert.Empty(t, provisioner.ForcedKubernetesEndpointForTest(t.Context()))
+			assert.Empty(t, provisioner.UpgradeKubernetesEndpointForTest(t.Context()))
 		})
 	}
 }
@@ -142,7 +174,33 @@ func TestNodeIsReachedDirectlyWhenNoPortIsPublished(t *testing.T) {
 func TestKubernetesUpgradeUsesThePublishedPort(t *testing.T) {
 	t.Parallel()
 
-	provisioner := dockerProvisionerWithPorts(t, publishedOn("6443/tcp", "44444"))
+	provisioner := dockerProvisionerWithPorts(t, publishedOn("6443/tcp", "44444"), "")
 
-	assert.Equal(t, "127.0.0.1:44444", provisioner.ForcedKubernetesEndpointForTest(t.Context()))
+	assert.Equal(t, "127.0.0.1:44444", provisioner.UpgradeKubernetesEndpointForTest(t.Context()))
+}
+
+// Both ways to create a client, from the saved talosconfig and from memory, have to use the
+// published port.
+func TestTalosClientsUseThePublishedPort(t *testing.T) {
+	t.Parallel()
+
+	saved := filepath.Join(t.TempDir(), "talosconfig")
+	require.NoError(t, createTestTalosConfigs(t, "docker-ports").Bundle().TalosConfig().Save(saved))
+
+	for name, talosconfigPath := range map[string]string{"saved": saved, "in memory": ""} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			provisioner := dockerProvisionerWithPorts(
+				t, publishedOn("50000/tcp", "55555"), talosconfigPath,
+			)
+
+			client, err := provisioner.CreateTalosClientForTest(t.Context(), unroutableNodeIP)
+			require.NoError(t, err)
+
+			defer client.Close() //nolint:errcheck
+
+			assert.Equal(t, []string{"127.0.0.1:55555"}, client.GetEndpoints())
+		})
+	}
 }

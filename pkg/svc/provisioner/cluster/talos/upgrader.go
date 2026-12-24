@@ -315,10 +315,9 @@ func (p *Provisioner) withKubernetesUpgradeProvider(
 		cluster.K8sProvider
 	}{
 		ClientProvider: clientProvider,
-		K8sProvider: kubernetesUpgradeProvider(&cluster.KubernetesClient{
-			ClientProvider: clientProvider,
-			ForceEndpoint:  p.forcedKubernetesEndpoint(ctx),
-		}),
+		K8sProvider: kubernetesUpgradeProvider(
+			p.newUpgradeKubernetesClient(ctx, clientProvider),
+		),
 	}
 	defer state.K8sClose() //nolint:errcheck
 
