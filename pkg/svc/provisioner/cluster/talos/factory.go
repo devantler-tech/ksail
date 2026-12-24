@@ -133,6 +133,9 @@ func configureInfraProvider(
 	hetznerOpts v1alpha1.OptionsHetzner,
 	omniOpts v1alpha1.OptionsOmni,
 ) error {
+	// Every provider needs these: they hold the pinned Talos version.
+	provisioner.WithTalosOptions(applyTalosDefaults(opts))
+
 	var infraProvider provider.Provider
 
 	switch providerType {
@@ -154,8 +157,6 @@ func configureInfraProvider(
 		infraProvider = hetznerProvider
 		// Store Hetzner options with defaults applied for cluster creation
 		provisioner.WithHetznerOptions(applyHetznerDefaults(hetznerOpts))
-		// Store Talos options with defaults applied (includes ISO)
-		provisioner.WithTalosOptions(applyTalosDefaults(opts))
 
 		// Wire the snapshot manager so EnsureTalosSnapshot / DeleteTalosSnapshots can be called.
 		snapshotManager := hetzner.NewSnapshotManager(hcloudClient, provisioner.logWriter)
