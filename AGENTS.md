@@ -287,7 +287,8 @@ arrive in one `go-modules` pull request. Bring its branch up to date with `main`
 Merge it in the same sitting: Dependabot may replace the pull request when its contents change, and then
 you start again. If several Go pull requests are open, do not repair them one by one: each merge makes the
 others stale again. Combine them in one PR from current `main` (`go get <module>@<version>` for each, then
-the same steps) and list the replaced ones in the body; Dependabot closes them after the merge. Exclude an update that cannot merge yet from the group in `.github/dependabot.yaml`, and link
+the same steps) and list the replaced ones in the body; Dependabot closes them after the merge.
+Title it `fix(deps): …`, because only then does the update publish a KSail version. Exclude an update that cannot merge yet from the group in `.github/dependabot.yaml`, and link
 the issue that blocks it.
 **Shared machine / autonomous worktrees:** only create/inspect/delete
 clusters you created; build throwaway binaries to `/tmp` (not `./ksail`) to avoid polluting the
