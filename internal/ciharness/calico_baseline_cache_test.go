@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -47,13 +48,13 @@ func TestCalicoBaselineCacheUsesExactMainBackedEntry(t *testing.T) {
 
 	restore := findHarnessStep(t, job.Steps, "♻️ Restore Calico baseline binary")
 	assert.Contains(t, restore.Run,
-		`.github/scripts/download-main-artifact.sh "$KEY" "$RUNNER_TEMP/calico-legacy-bin"`)
-	assert.Equal(t, "${{ steps.calico-cache-key.outputs.key }}", restore.Env["KEY"])
+		`.github/scripts/download-main-artifact.sh "$ARTIFACT" "$RUNNER_TEMP/calico-legacy-bin"`)
+	assert.Equal(t, "${{ steps.calico-cache-key.outputs.artifact }}", restore.Env["ARTIFACT"])
 	assert.Empty(t, restore.If)
 
 	save := findHarnessStep(t, job.Steps, "♻️ Save main Calico baseline binary")
 	assert.Contains(t, save.Uses, "actions/upload-artifact@")
-	assert.Equal(t, "${{ steps.calico-cache-key.outputs.key }}", save.With["name"])
+	assert.Equal(t, "${{ steps.calico-cache-key.outputs.artifact }}", save.With["name"])
 	assert.Equal(t, "${{ runner.temp }}/calico-legacy-bin/ksail", save.With["path"])
 	assert.Equal(
 		t,
@@ -136,6 +137,10 @@ func TestCalicoBaselineCacheKeyBindsRecipeAndTarget(t *testing.T) {
 	assert.Contains(t, string(first), "key=calico-baseline-bin-v1-")
 	assert.Contains(t, string(first), "66ba54d8de006cac38575c3697c863f453fc0f1b-recipe-a")
 
+	artifact := regexp.MustCompile(`(?m)^artifact=calico-baseline-main-[0-9a-f]{64}$`)
+	firstArtifact := artifact.FindString(string(first))
+	require.NotEmpty(t, firstArtifact)
+
 	for _, change := range []string{
 		"BASELINE_REF=other-source", "RECIPE_HASH=recipe-b",
 		"ImageVersion=other-image", "GOARCH=arm64",
@@ -149,6 +154,8 @@ func TestCalicoBaselineCacheKeyBindsRecipeAndTarget(t *testing.T) {
 		contents, readErr := root.ReadFile(name)
 		require.NoError(t, readErr)
 		assert.NotEqual(t, string(first), string(contents))
+		assert.NotEmpty(t, artifact.FindString(string(contents)))
+		assert.NotEqual(t, firstArtifact, artifact.FindString(string(contents)))
 	}
 
 	for _, field := range []string{"go-version=", "goos=", "goarch=", "cgo-enabled="} {

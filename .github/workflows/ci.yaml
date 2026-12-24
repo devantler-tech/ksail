@@ -336,6 +336,7 @@ jobs:
               - '.github/fixtures/**'
               - '.github/scripts/assert-gitops-deployed.sh'
               - '.github/scripts/build-calico-migration-baseline.sh'
+              - '.github/scripts/download-main-artifact.sh'
               - '.github/scripts/prepare-nested-kind-host.sh'
               - '.github/workflows/ci.yaml'
             schema:
@@ -1207,15 +1208,17 @@ jobs:
             "$build_env" "$BASELINE_REF" "$RECIPE_HASH" >> "$GITHUB_OUTPUT"
           printf 'go-version=%s\ngoos=%s\ngoarch=%s\ncgo-enabled=%s\n' \
             "$go_version" "$goos" "$goarch" "$cgo_enabled" >> "$GITHUB_OUTPUT"
+          # The key is too long for an artifact name.
+          printf 'artifact=calico-baseline-main-%s\n' "$(sha256sum "$GITHUB_OUTPUT" | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT"
 
       - name: ♻️ Restore Calico baseline binary
         id: calico-cache
         env:
           GH_TOKEN: ${{ github.token }}
-          KEY: ${{ steps.calico-cache-key.outputs.key }}
+          ARTIFACT: ${{ steps.calico-cache-key.outputs.artifact }}
         run: |
           set -euo pipefail
-          if bash .github/scripts/download-main-artifact.sh "$KEY" "$RUNNER_TEMP/calico-legacy-bin"; then
+          if bash .github/scripts/download-main-artifact.sh "$ARTIFACT" "$RUNNER_TEMP/calico-legacy-bin"; then
             chmod +x "$RUNNER_TEMP/calico-legacy-bin/ksail"
             echo "cache-hit=true" >> "$GITHUB_OUTPUT"
           else
@@ -1278,11 +1281,11 @@ jobs:
         if: github.event_name == 'push' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: ${{ steps.calico-cache-key.outputs.key }}
+          name: ${{ steps.calico-cache-key.outputs.artifact }}
           path: ${{ runner.temp }}/calico-legacy-bin/ksail
           if-no-files-found: error
-          compression-level: 0
-          retention-days: 30
+          compression-level: 1
+          retention-days: 7
 
       - name: 📤 Publish Calico migration baseline
         id: calico-baseline-artifact
