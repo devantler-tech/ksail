@@ -1168,6 +1168,23 @@ func ExportResolveNamedContext(contextNames []string, clusterName string) (strin
 	return resolveNamedContext(config, clusterName)
 }
 
+// ExportAnnounceHostCluster exposes announceHostCluster for testing.
+func ExportAnnounceHostCluster(cmd *cobra.Command, clusterCfg *v1alpha1.Cluster) {
+	announceHostCluster(cmd, clusterCfg)
+}
+
+// ExportLoadMutationConfig loads the configuration the way create and update do.
+func ExportLoadMutationConfig(cmd *cobra.Command) (*v1alpha1.Cluster, error) {
+	manager := setupMutationCmdFlags(cmd)
+
+	ctx, err := loadClusterConfiguration(manager, timer.New())
+	if err != nil {
+		return nil, err
+	}
+
+	return ctx.ClusterCfg, nil
+}
+
 // ExportNewDiscoverer exports newDiscoverer for testing.
 func ExportNewDiscoverer(deps ListDeps) *clusterdiscovery.Discoverer {
 	return newDiscoverer(deps)
