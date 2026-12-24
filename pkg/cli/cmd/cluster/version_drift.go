@@ -4,6 +4,7 @@ import (
 	"errors"
 	"strings"
 
+	v1alpha1 "github.com/devantler-tech/ksail/v7/pkg/apis/cluster/v1alpha1"
 	"github.com/devantler-tech/ksail/v7/pkg/cli/setup/localregistry"
 	"github.com/devantler-tech/ksail/v7/pkg/notify"
 	"github.com/devantler-tech/ksail/v7/pkg/svc/provisioner/cluster/clusterupdate"
@@ -118,7 +119,6 @@ func versionDimensions(
 
 	planner, _ := upgrader.(clusterupdate.KubernetesUpgradePlanner)
 	imagePlanner, _ := upgrader.(clusterupdate.DistributionImagePlanner)
-	inPlace, _ := upgrader.(clusterupdate.InPlaceDistributionUpgrader)
 
 	return []versionDimension{
 		{
@@ -127,9 +127,11 @@ func versionDimensions(
 			currentVersion: current.DistributionVersion,
 			suffix:         upgrader.VersionSuffix(),
 			pinnedVersion:  upgrader.PinnedDistributionVersion(),
-			// Talos reboots its nodes into the new version, except on Docker, where only
-			// recreation moves it.
-			rolling:      inPlace != nil && inPlace.UpgradesDistributionInPlace(),
+			// A distinct distribution image ref means a separately-versioned OS
+			// (Talos) that upgrades by rolling reboot, except on Docker. Otherwise
+			// only recreation moves the version.
+			rolling: upgrader.DistributionImageRef() != "" &&
+				ctx.ClusterCfg.Spec.Cluster.Provider != v1alpha1.ProviderDocker,
 			imagePlanner: imagePlanner,
 			clusterName:  resolveClusterNameFromContext(ctx),
 		},

@@ -292,25 +292,37 @@ func TestUnreadableCiliumStopsInPlaceDistributionUpgrade(t *testing.T) {
 	assert.Zero(t, cilium.installs)
 }
 
+// talosVersionFake has its own distribution image, like Talos.
+type talosVersionFake struct{ versionUpgraderFake }
+
+func (*talosVersionFake) DistributionImageRef() string { return "ghcr.io/siderolabs/talos" }
+
 // The diff must announce a recreation, because that deletes the cluster.
 func TestVersionDriftSaysHowTheDistributionIsUpgraded(t *testing.T) {
 	t.Parallel()
 
-	for name, inPlace := range map[string]bool{"reboots nodes": true, "recreates the cluster": false} {
-		t.Run(name, func(t *testing.T) {
+	for provider, recreated := range map[v1alpha1.Provider]bool{
+		v1alpha1.ProviderDocker:  true,
+		v1alpha1.ProviderHetzner: false,
+		v1alpha1.ProviderOmni:    false,
+	} {
+		t.Run(string(provider), func(t *testing.T) {
 			t.Parallel()
-
-			upgrader := &inPlaceDistributionUpgrader{inPlace: inPlace}
-			upgrader.distributionPin = "v1.13.10"
 
 			cmd := &cobra.Command{}
 			cmd.SetContext(t.Context())
 
-			result := cluster.ExportPlannedVersionDrift(cmd, &v1alpha1.Cluster{}, upgrader,
+			cfg := &v1alpha1.Cluster{}
+			cfg.Spec.Cluster.Provider = provider
+
+			upgrader := &talosVersionFake{}
+			upgrader.distributionPin = "v1.13.10"
+
+			result := cluster.ExportPlannedVersionDrift(cmd, cfg, upgrader,
 				&clusterupdate.VersionInfo{DistributionVersion: "v1.13.9"})
 
-			assert.Equal(t, inPlace, result.HasRebootRequired())
-			assert.Equal(t, !inPlace, result.HasRecreateRequired())
+			assert.Equal(t, !recreated, result.HasRebootRequired())
+			assert.Equal(t, recreated, result.HasRecreateRequired())
 		})
 	}
 }
