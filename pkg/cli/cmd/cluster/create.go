@@ -263,6 +263,22 @@ func resolveNestedMirrorSpecs(
 	return nil
 }
 
+// announceHostCluster names the host cluster a nested cluster is created on, before anything
+// changes there. It is silent for other providers, and when the host is not known: creation then
+// reports the problem itself.
+func announceHostCluster(cmd *cobra.Command, clusterCfg *v1alpha1.Cluster) {
+	if clusterCfg.Spec.Cluster.Provider != v1alpha1.ProviderKubernetes {
+		return
+	}
+
+	host := clusterprovisioner.HostOptions(clusterCfg.Spec.Provider.Kubernetes).Describe()
+	if host == "" {
+		return
+	}
+
+	notify.Activityf(cmd.OutOrStdout(), "host cluster: %s", host)
+}
+
 // maybeImportCachedImages imports cached container images if configured.
 // Logs warnings but does not fail cluster creation on import errors.
 func maybeImportCachedImages(

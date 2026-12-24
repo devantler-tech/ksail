@@ -252,7 +252,7 @@ type legacyAPIServerPatchValues struct {
 func migrateLegacyKubernetesPatch(
 	patch Patch,
 ) ([]byte, bool, error) {
-	documents, mapDocuments, err := decodeLegacyKubernetesDocuments(patch)
+	documents, mapDocuments, err := decodeStrategicMergeDocuments(patch)
 	if err != nil {
 		return nil, false, err
 	}
@@ -377,7 +377,7 @@ func migrateDisableDefaultCNIDocuments(documents []map[string]any) bool {
 	return migrated
 }
 
-func decodeLegacyKubernetesDocuments(patch Patch) ([]map[string]any, bool, error) {
+func decodeStrategicMergeDocuments(patch Patch) ([]map[string]any, bool, error) {
 	decoder := yamlv3.NewDecoder(bytes.NewReader(patch.Content))
 	documents := []map[string]any{}
 
@@ -391,7 +391,7 @@ func decodeLegacyKubernetesDocuments(patch Patch) ([]map[string]any, bool, error
 
 		if decodeErr != nil {
 			return nil, false, fmt.Errorf(
-				"decode legacy Kubernetes patch %q: %w",
+				"decode Talos patch %q: %w",
 				patch.Path,
 				decodeErr,
 			)

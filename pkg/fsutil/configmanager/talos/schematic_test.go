@@ -204,6 +204,146 @@ func TestConfigsWithExtensions(t *testing.T) {
 	})
 }
 
+func TestTalos14FactoryInstallerPreservesNativeProvisioning(t *testing.T) {
+	t.Parallel()
+
+	const nativeOverride = `apiVersion: v1alpha1
+kind: UnattendedInstallConfig
+installer:
+  image: registry.example.com/installer:v1.14.4
+provisioning:
+  diskSelector:
+    match: 'disk.dev_path == "/dev/nvme0n1"'
+  wipe: true
+`
+
+	extensions := []string{"siderolabs/iscsi-tools"}
+	manager := talos.NewConfigManager(t.TempDir(), "talos-14", "1.36.4", "").
+		WithVersionContract(talosconfig.TalosVersion1_14).
+		WithExtensions(extensions).
+		WithAdditionalPatches([]talos.Patch{
+			{
+				Scope:   talos.PatchScopeControlPlane,
+				Content: []byte(nativeOverride),
+			},
+			{
+				Scope:   talos.PatchScopeCluster,
+				Content: []byte("machine:\n  install:\n    extraKernelArgs: [apparmor=1]\n"),
+			},
+		})
+
+	configs, err := manager.Load(configmanager.LoadOptions{})
+	require.NoError(t, err)
+
+	wantID := mustID(t, talos.NewSchematic(extensions, []string{"apparmor=1"}))
+	assert.Equal(t, wantID, configs.SchematicID())
+
+	wantImage := talos.SchematicInstallerImage(wantID, "v1.14.4")
+
+	for _, cfg := range []talosconfig.Provider{configs.ControlPlane(), configs.Worker()} {
+		install := cfg.UnattendedInstallConfig()
+		require.NotNil(t, install)
+		assert.Equal(t, wantImage, install.InstallerImage())
+		//nolint:staticcheck // verifying the absence of the legacy section
+		assert.Nil(t, cfg.RawV1Alpha1().MachineConfig.MachineInstall)
+	}
+
+	controlPlane := configs.ControlPlane().UnattendedInstallConfig()
+	worker := configs.Worker().UnattendedInstallConfig()
+
+	assert.Equal(t, `disk.dev_path == "/dev/nvme0n1"`, controlPlane.VolumeSelector().String())
+	assert.Equal(t, `disk.dev_path == "/dev/sda"`, worker.VolumeSelector().String())
+	assert.True(t, controlPlane.VolumeWipe())
+	assert.False(t, worker.VolumeWipe())
+
+	override, found := configs.InstallImagePatch()
+	require.True(t, found)
+	assert.Equal(t, "registry.example.com/installer:v1.14.4", override)
+}
+
+func TestTalos14FactoryInstallerRetainsVersionOnRegeneration(t *testing.T) {
+	t.Parallel()
+
+	pinned, err := talos.NewConfigManager(t.TempDir(), "talos-14", "1.36.4", "").
+		WithVersionContract(talosconfig.TalosVersion1_14).
+		WithExtensions([]string{"siderolabs/iscsi-tools"}).
+		WithInstallerVersion("1.14.6").
+		Load(configmanager.LoadOptions{})
+	require.NoError(t, err)
+
+	regenerated, err := pinned.WithEndpoint("192.0.2.1")
+	require.NoError(t, err)
+	assert.Equal(t, pinned.SchematicID(), regenerated.SchematicID())
+	assert.Equal(
+		t,
+		talos.SchematicInstallerImage(pinned.SchematicID(), "v1.14.6"),
+		regenerated.Worker().UnattendedInstallConfig().InstallerImage(),
+	)
+}
+
+func TestTalos14InstallerCompatibility(t *testing.T) {
+	t.Parallel()
+
+	const installerImage = "registry.example.com/installer:v1.14.4"
+
+	for _, test := range []struct {
+		name       string
+		content    string
+		errorText  string
+		wantLegacy bool
+	}{
+		{
+			name:    "legacy image moves to native document without extensions",
+			content: "machine:\n  install:\n    image: " + installerImage + "\n",
+		},
+		{
+			name:      "ambiguous legacy provisioning must be migrated explicitly",
+			content:   "machine:\n  install:\n    disk: /dev/nvme0n1\n    wipe: true\n",
+			errorText: "UnattendedInstallConfig.provisioning",
+		},
+		{
+			name:      "kernel arguments may not be discarded",
+			content:   "machine:\n  install:\n    extraKernelArgs: [apparmor=1]\n",
+			errorText: "UKI kernel command line",
+		},
+		{
+			name: "legacy install works after deleting the native document",
+			content: "apiVersion: v1alpha1\nkind: UnattendedInstallConfig\n$patch: delete\n---\n" +
+				"machine:\n  install:\n    image: " + installerImage + "\n    disk: /dev/nvme0n1\n",
+			wantLegacy: true,
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+
+			manager := talos.NewConfigManager(t.TempDir(), "talos-14", "1.36.4", "").
+				WithVersionContract(talosconfig.TalosVersion1_14).
+				WithAdditionalPatches([]talos.Patch{{Scope: talos.PatchScopeCluster, Content: []byte(test.content)}})
+
+			configs, err := manager.Load(configmanager.LoadOptions{})
+			if test.errorText != "" {
+				require.ErrorContains(t, err, test.errorText)
+
+				return
+			}
+
+			require.NoError(t, err)
+
+			cfg := configs.ControlPlane()
+			if test.wantLegacy {
+				require.Nil(t, cfg.UnattendedInstallConfig())
+				assert.Equal(t, installerImage, cfg.Machine().Install().Image())
+				assert.Equal(t, "/dev/nvme0n1", cfg.Machine().Install().Disk())
+
+				return
+			}
+
+			require.NotNil(t, cfg.UnattendedInstallConfig())
+			assert.Equal(t, installerImage, cfg.UnattendedInstallConfig().InstallerImage())
+		})
+	}
+}
+
 func loadWithExtensions(t *testing.T, extensions []string) *talos.Configs {
 	t.Helper()
 

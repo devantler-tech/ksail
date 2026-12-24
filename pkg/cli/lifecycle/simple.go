@@ -803,14 +803,11 @@ func newKubernetesCleanupProvisioner(
 	opts v1alpha1.OptionsKubernetes,
 	nestedKubeconfigPath string,
 ) (*kubernetesCleanupProvisioner, error) {
-	kubeconfig := resolveKubernetesOption(opts.Kubeconfig, opts.KubeconfigEnvVar)
-	if kubeconfig == "" {
-		kubeconfig = k8s.DefaultKubeconfigPath()
-	}
+	host := clusterprovisioner.HostOptions(opts)
 
-	kubeconfig, err := fsutil.ExpandHomePath(kubeconfig)
+	kubeconfig, err := host.KubeconfigPath()
 	if err != nil {
-		return nil, fmt.Errorf("expand kubeconfig path: %w", err)
+		return nil, fmt.Errorf("resolve host kubeconfig: %w", err)
 	}
 
 	kubeconfig, err = fsutil.EvalCanonicalPath(kubeconfig)
@@ -818,9 +815,7 @@ func newKubernetesCleanupProvisioner(
 		return nil, fmt.Errorf("canonicalize kubeconfig path: %w", err)
 	}
 
-	contextName := resolveKubernetesOption(opts.Context, opts.ContextEnvVar)
-
-	restConfig, err := k8s.BuildRESTConfig(kubeconfig, contextName)
+	restConfig, err := k8s.BuildRESTConfig(kubeconfig, host.ConfiguredContext())
 	if err != nil {
 		return nil, fmt.Errorf("build host REST config: %w", err)
 	}
@@ -1039,15 +1034,4 @@ func (p *kubernetesCleanupProvisioner) stopPods(ctx context.Context, pods []core
 			Preconditions:      &metav1.Preconditions{UID: &pod.UID},
 		})
 	}
-}
-
-// resolveKubernetesOption resolves a value from an environment variable (preferred) or direct config value.
-func resolveKubernetesOption(value, envVar string) string {
-	if envVar != "" {
-		if envValue := os.Getenv(envVar); envValue != "" {
-			return envValue
-		}
-	}
-
-	return value
 }
