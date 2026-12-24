@@ -50,7 +50,9 @@ TXT
 printf '%s\n' localhost:5001/refused/everywhere:v1 ghcr.io/refused/everywhere:v1 \
 	localhost:5002/refused/mirror:v1 >"$fixture/refused"
 
-output=$(FIXTURE="$fixture" PATH="$fixture/bin:$PATH" bash "$action_dir/pull-images.sh" "$fixture/images") ||
+export FIXTURE="$fixture" PATH="$fixture/bin:$PATH" GITHUB_OUTPUT="$fixture/output"
+: >"$GITHUB_OUTPUT"
+output=$(bash "$action_dir/pull-images.sh" "$fixture/images") ||
 	fail "a failed image must not stop the rest"
 
 want=$(
@@ -73,5 +75,16 @@ TXT
 [[ -e "$fixture/together" ]] || fail "the images were pulled one at a time"
 grep -qxF "FAILED ghcr.io/refused/everywhere:v1" <<<"$output" || fail "the failed image is not named"
 grep -qF "Pulled 10/11 images successfully" <<<"$output" || fail "wrong count"
+
+[[ ! -s "$GITHUB_OUTPUT" ]] || fail "mirrors without every image must not be reused"
+
+# An image that only its own registry could provide is missing from the mirror as well.
+grep -v '^ghcr.io/refused/' "$fixture/images" >"$fixture/direct"
+output=$(bash "$action_dir/pull-images.sh" "$fixture/direct") || fail "the direct pull failed"
+[[ ! -s "$GITHUB_OUTPUT" ]] || fail "a direct pull does not fill the mirror"
+
+grep -v refused "$fixture/images" >"$fixture/mirrored"
+output=$(bash "$action_dir/pull-images.sh" "$fixture/mirrored") || fail "the pull failed"
+[[ "$(cat "$GITHUB_OUTPUT")" == all-mirrored=true ]] || fail "complete mirrors are not reported"
 
 echo "PASS: pull-images"

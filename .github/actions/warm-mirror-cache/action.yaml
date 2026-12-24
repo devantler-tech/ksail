@@ -19,7 +19,7 @@ description: |
 
 inputs:
   cold-run:
-    description: Build the run artifact from fresh pulls without reading or writing shared image caches.
+    description: Build the run artifact from fresh pulls without reading or writing shared images.
     required: false
     default: "false"
   cache-version:
@@ -43,10 +43,18 @@ outputs:
     value: /tmp/mirror-cache
   kwok-images-saved:
     description: Whether /tmp/kwok-cache holds every KWOK control plane image
-    value: ${{ steps.save-kwok-images.outputs.saved }}
+    value: ${{ steps.reuse.outputs.reused || steps.save-kwok-images.outputs.saved }}
   distribution-images-saved:
     description: Whether /tmp/dist-node-cache holds every distribution node image
-    value: ${{ steps.save-distribution-images.outputs.saved }}
+    value: ${{ steps.reuse.outputs.reused || steps.save-distribution-images.outputs.saved }}
+  artifact-suffix:
+    description: |
+      Ending for the names of the artifacts that the caller publishes. A merge queue run that pulled
+      the images gets a fixed one, by which later runs find them once the commit is on main.
+    value: ${{ steps.artifact-names.outputs.suffix }}
+  artifact-retention-days:
+    description: How many days the caller keeps those artifacts
+    value: ${{ steps.artifact-names.outputs.retention-days }}
 
 runs:
   using: composite
@@ -190,9 +198,27 @@ runs:
         echo "save=$SAVE" >> "$GITHUB_OUTPUT"
         echo "Reusable mirror cache write: $SAVE"
 
+    # The recipe is part of the name, so a change to it is tested and not skipped.
+    - name: ♻️ Reuse the images from main
+      id: reuse
+      if: inputs.cold-run != 'true'
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        CACHE_KEY: ${{ steps.generate-key.outputs.cache-key }}
+        RECIPE_HASH: ${{ hashFiles('.github/actions/warm-mirror-cache/**', '.github/actions/pull-registry-image/**') }}
+      run: |
+        SUFFIX="main-$(printf '%s %s' "$CACHE_KEY" "${RECIPE_HASH:?}" | sha256sum | cut -c1-32)"
+        echo "suffix=$SUFFIX" >> "$GITHUB_OUTPUT"
+        if bash "$GITHUB_ACTION_PATH/reuse-main-images.sh" "$SUFFIX" "$CACHE_KEY"; then
+          echo "reused=true" >> "$GITHUB_OUTPUT"
+        else
+          echo "::notice::Main has no images for this list. Pulling them."
+        fi
+
     - name: 📥 Restore mirror cache
       id: restore-cache
-      if: inputs.cold-run != 'true'
+      if: inputs.cold-run != 'true' && steps.reuse.outputs.reused != 'true'
       uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
       with:
         path: /tmp/mirror-cache
@@ -215,7 +241,7 @@ runs:
 
     - name: 🔍 Check if cache is complete
       id: check-cache
-      if: steps.restore-cache.outputs.cache-matched-key != ''
+      if: steps.reuse.outputs.reused == 'true' || steps.restore-cache.outputs.cache-matched-key != ''
       shell: bash
       env:
         CACHE_KEY: ${{ steps.generate-key.outputs.cache-key }}
@@ -608,6 +634,7 @@ runs:
 
     - name: 🐳 Save KWOK control plane images
       id: save-kwok-images
+      if: steps.reuse.outputs.reused != 'true'
       # Every run prepares these images afresh, which takes seconds, and passes them to the test
       # jobs as an artifact. A cache would be stored once per pull request, and that evicts the
       # shared Go caches from the repository's 10 GB.
@@ -655,6 +682,7 @@ runs:
 
     - name: 🐳 Save distribution node images
       id: save-distribution-images
+      if: steps.reuse.outputs.reused != 'true'
       shell: bash
       run: |
         echo "🐳 Saving distribution node images for Docker pre-loading on test runners..."
@@ -847,6 +875,30 @@ runs:
         CACHE_KEY: ${{ steps.check-cache.outputs.complete == 'true' && steps.restore-cache.outputs.cache-matched-key || steps.check-cache.outputs.repair-key || steps.generate-key.outputs.cache-key }}
       run: |
         bash "$GITHUB_ACTION_PATH/mirror-artifact.sh" prepare /tmp/mirror-cache "$CACHE_KEY"
+
+    - name: 🏷️ Name the artifacts
+      id: artifact-names
+      shell: bash
+      env:
+        # Only a complete set that this run made itself. A rejected copy leaves a repair key and no
+        # node images of its own.
+        COMPLETE: >-
+          ${{ steps.pull-images.outputs.all-mirrored == 'true'
+          && steps.save-kwok-images.outputs.saved == 'true'
+          && steps.save-distribution-images.outputs.saved == 'true'
+          && steps.check-cache.outputs.repair-key == '' }}
+        COLD_RUN: ${{ inputs.cold-run }}
+        SHARED_SUFFIX: ${{ steps.reuse.outputs.suffix }}
+      run: |
+        # Copies keep a name of their own. Otherwise they would renew the same images forever, and a
+        # tag that has moved since would never be pulled again.
+        SUFFIX="$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+        DAYS=1
+        if [[ "$GITHUB_EVENT_NAME" == merge_group && "$COLD_RUN" != true && "$COMPLETE" == true ]]; then
+          SUFFIX="${SHARED_SUFFIX:?}"
+          DAYS=7
+        fi
+        printf 'suffix=%s\nretention-days=%s\n' "$SUFFIX" "$DAYS" >> "$GITHUB_OUTPUT"
 
     - name: 🧹 Cleanup containers
       if: always() && steps.check-cache.outputs.complete != 'true'
