@@ -770,7 +770,7 @@ jobs:
       || (github.event_name == 'pull_request'
       && github.event.pull_request.head.repo.full_name == github.repository
       && needs.changes.outputs.govuln-allowlist == 'true')
-    uses: devantler-tech/.github/.github/workflows/validate-go-project.yaml@1bae941c20a0ac15bd0ac87ef55be742e3101c56 # v25.0.0
+    uses: devantler-tech/.github/.github/workflows/validate-go-project.yaml@178822b8e7b9ee7ab73eaa78e7a033695077a526 # v26.22.2
     # The canonical defaults make a default-branch run answer "did the check run" rather than
     # "did the diff touch a Go file". On main the branch's green IS the protection
     # signal, so a path filter that skips the suite or the scan leaves main green
@@ -2104,6 +2104,9 @@ jobs:
           shellcheck .github/actions/warm-mirror-cache/pull-helper-image.sh \
             .github/actions/warm-mirror-cache/pull-helper-image.test.sh
           bash .github/actions/warm-mirror-cache/pull-helper-image.test.sh
+          shellcheck .github/actions/warm-mirror-cache/pull-images.sh \
+            .github/actions/warm-mirror-cache/pull-images.test.sh
+          bash .github/actions/warm-mirror-cache/pull-images.test.sh
           shellcheck .github/actions/ksail-system-test/offline-ecr-upstream.sh \
             .github/actions/ksail-system-test/offline-ecr-upstream.test.sh \
             .github/actions/ksail-system-test/verify-offline-ecr-pull.sh \
@@ -2413,8 +2416,21 @@ jobs:
           go-version-file: go.mod
           cache: false
 
+      # A download sometimes crawls for up to 50 minutes on one machine. The three downloads below then
+      # stop early and start again, which opens a new connection.
       - name: 📥 Restore KSail binary
+        id: ksail-binary
+        timeout-minutes: 2
+        continue-on-error: true
         # Pin the identical published action until actionlint supports $/ references.
+        uses: devantler-tech/ksail/.github/actions/restore-ksail-binary@cf50e5a41b39c94dd3aac666d3d6717e3ed3c5d6
+        with:
+          artifact-id: ${{ needs.build-artifact.outputs.artifact-id }}
+          binary-sha256: ${{ needs.build-artifact.outputs.binary-sha256 }}
+
+      - name: 🔁 Restore KSail binary again
+        if: steps.ksail-binary.outcome == 'failure'
+        timeout-minutes: 20
         uses: devantler-tech/ksail/.github/actions/restore-ksail-binary@cf50e5a41b39c94dd3aac666d3d6717e3ed3c5d6
         with:
           artifact-id: ${{ needs.build-artifact.outputs.artifact-id }}
@@ -2432,7 +2448,18 @@ jobs:
           }
 
       - name: 📥 Download Calico migration baseline
+        id: calico-baseline
+        timeout-minutes: 2
+        continue-on-error: true
         if: ${{ matrix.calico-migration == 'true' }}
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.build-calico-baseline.outputs.calico-baseline-artifact-id }}
+          path: ${{ runner.temp }}/calico-legacy-download
+
+      - name: 🔁 Download Calico migration baseline again
+        if: steps.calico-baseline.outcome == 'failure'
+        timeout-minutes: 20
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           artifact-ids: ${{ needs.build-calico-baseline.outputs.calico-baseline-artifact-id }}
@@ -2442,7 +2469,27 @@ jobs:
         uses: ./.github/actions/restore-helm-cache
 
       - name: 📥 Restore Mirror Cache
-        uses: ./.github/actions/restore-mirror-cache
+        id: mirror-cache
+        timeout-minutes: 5
+        continue-on-error: true
+        uses: $/.github/actions/restore-mirror-cache
+        with:
+          cache-key: ${{ needs.warm-mirror-cache.outputs.cache-key }}
+          artifact-ids: ${{ needs.warm-mirror-cache.outputs.artifact-ids }}
+          # Only KWOK hosts use the KWOK images, and only the others use the node images.
+          node-images-artifact-id: >-
+            ${{ matrix.distribution == 'KWOK'
+            && needs.warm-mirror-cache.outputs.kwok-images-artifact-id
+            || matrix.distribution != 'KWOK' && needs.warm-mirror-cache.outputs.distribution-images-artifact-id
+            || '' }}
+          require-artifact: "true"
+          run-artifact-only: ${{ inputs.dockerhub_anonymous && 'true' || 'false' }}
+
+      # On a slow machine the new connection can crawl as well, and this download is the largest.
+      - name: 🔁 Restore Mirror Cache again
+        if: steps.mirror-cache.outcome == 'failure'
+        timeout-minutes: 60
+        uses: $/.github/actions/restore-mirror-cache
         with:
           cache-key: ${{ needs.warm-mirror-cache.outputs.cache-key }}
           artifact-ids: ${{ needs.warm-mirror-cache.outputs.artifact-ids }}
