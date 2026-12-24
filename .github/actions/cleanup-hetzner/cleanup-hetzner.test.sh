@@ -131,6 +131,9 @@ run_case() {
 	if [[ -n "${CASE_IMAGE_LABELS:-}" ]]; then
 		printf "%s\n" "${CASE_IMAGE_LABELS}" >"${state}/image.labels"
 	fi
+	if [[ -n "${CASE_SSH_KEY_LABELS:-}" ]]; then
+		printf "%s\n" "${CASE_SSH_KEY_LABELS}" >"${state}/ssh-key.labels"
+	fi
 
 	local output status=0
 	output="$(PATH="${fake_bin}:${PATH}" FAKE_HCLOUD_STATE="${state}" FAKE_HCLOUD_FAIL="${fail_rules}" \
@@ -229,9 +232,11 @@ CASE_SERVER_LABELS='11|ksail.io/cluster=test
 12|ksail.io/cluster=other' \
 	CASE_IMAGE_LABELS='61|ksail.io/cluster=test
 62|ksail.io/cluster=other' \
-	CASE_REMAINING='server=12 image=62 ' \
+	CASE_SSH_KEY_LABELS='71|ksail.io/cluster=test
+72|ksail.io/cluster=other' \
+	CASE_REMAINING='server=12 image=62 ssh-key=72 ' \
 	run_case removes-only-own-snapshot-build 0 "✅ Hetzner Cloud cleanup complete!" "" \
-	server=11,12 image=61,62 ssh-key=71
+	server=11,12 image=61,62 ssh-key=71,72
 
 CASE_REMAINING="image=61 " run_case snapshot-delete-fails 1 "❌ Failed to delete image 61" \
 	"image delete 61" image=61 ssh-key=71
