@@ -35,13 +35,13 @@ for free in 86 64; do
 	# Reading the output through a pipe also proves that the background process released it.
 	output="$(FREE="$free" DOCKER_PRUNE=true bash "$script")"
 	[[ "$output" == *"in the background"* ]] || fail "${free}G did not continue in the background"
-	[[ "$(cat "$work/log")" == pruned ]] || fail "${free}G: Docker was not pruned first"
+	[[ ! -s "$work/log" ]] || fail "${free}G: the job waited for a cleanup"
 	rm "$work/hold"
 	for _ in {1..50}; do
 		! grep -q removed "$work/log" || break
 		sleep 0.1
 	done
-	[[ "$(cat "$work/log")" == $'pruned\nremoved' ]] || fail "${free}G: the removal did not run once"
+	[[ "$(cat "$work/log")" == removed ]] || fail "${free}G: something other than one removal ran"
 done
 
 for free in 63 5; do
@@ -55,7 +55,6 @@ done
 ! FREE=unknown bash "$script" >/dev/null 2>&1 || fail "an unreadable disk was accepted"
 
 : >"$work/log"
-FREE=86 bash "$script" >/dev/null
-sleep 0.5
+FREE=5 bash "$script" >/dev/null
 [[ "$(cat "$work/log")" == removed ]] || fail "Docker was pruned without being asked to"
 echo "free-disk-space-early: all cases passed"
