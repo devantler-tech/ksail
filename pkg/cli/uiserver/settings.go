@@ -119,7 +119,8 @@ func refuseUnkeptChanges(
 		// The name would last and the value would not, so an old value could return under the new name.
 		if renamed[update.Key] {
 			return fmt.Errorf(
-				"%w: the system's credential store is unavailable, so save the new name of %q first, and then its value",
+				"%w: the system's credential store is unavailable, so save the new name of %q first, "+
+					"and then its value, which lasts for this session only",
 				api.ErrInvalid,
 				update.Key,
 			)

@@ -58,12 +58,9 @@ func TestUpdateRefusesChangesThatWouldNotLastWithoutTheCredentialStore(t *testin
 	}
 
 	require.ErrorIs(t, update(nil, new("")), api.ErrInvalid, "nothing here to clear")
-	require.ErrorIs(
-		t,
-		update(new("TEST_HCLOUD"), new("new")),
-		api.ErrInvalid,
-		"a new name and value",
-	)
+	refused := update(new("TEST_HCLOUD"), new("new"))
+	require.ErrorIs(t, refused, api.ErrInvalid, "a new name and value")
+	require.ErrorContains(t, refused, "this session only", "the value will not last")
 	require.Equal(t, credentials.DefaultEnvVar(key), manager.EnvVar(key), "the name is not saved")
 
 	require.NoError(t, update(new(credentials.DefaultEnvVar(key)), new("new")), "the same name")
