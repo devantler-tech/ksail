@@ -2,7 +2,7 @@
 # Frees disk space without making the job wait for it. Runners start with about 86 GB free, and
 # removing the unused tools took a median of two minutes in every job. With at least 64 GB free,
 # the removal continues in the background, and Docker's preinstalled images stay: deleting them
-# took each job about half a minute and freed 1 GB. Below that, or when the space is unknown, the
+# took each job about 15 seconds and freed 1 GB. Below that, or when the space is unknown, the
 # job waits for everything.
 set -euo pipefail
 
