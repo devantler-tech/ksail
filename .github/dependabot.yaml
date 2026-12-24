@@ -196,6 +196,11 @@ updates:
     schedule:
       interval: monthly
       time: "00:40"
+    cooldown:
+      default-days: 7
+      # devantler-tech actions are our own code — bump now, no cooldown.
+      exclude:
+        - "devantler-tech/*"
     groups:
       example-actions:
         patterns:
