@@ -164,6 +164,10 @@ func TestOptionsMayRepeatTheFileDespiteTheEnvironment(t *testing.T) {
 		"distribution from the environment": {
 			undistributed, "KSAIL_SPEC_CLUSTER_DISTRIBUTION", "Talos", "--name local",
 		},
+		"a context that is a variable": {
+			localTalosFile + "    connection:\n      context: ${TEST_CONTEXT}\n", "TEST_CONTEXT", "admin@old",
+			"--name local --context ${TEST_CONTEXT}",
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			clearTargetSettings(t)

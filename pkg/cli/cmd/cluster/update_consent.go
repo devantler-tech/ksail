@@ -215,7 +215,8 @@ func differencesFromFile(
 
 	// KSail can replace the context of the option by the one that belongs to the name. An option that asks for
 	// another cluster than the file still needs an answer.
-	if option := strings.TrimSpace(optionValue(cmd, "context")); option != writtenValue {
+	option := strings.TrimSpace(envvar.Expand(optionValue(cmd, "context")))
+	if option != writtenValue {
 		compare("context", inFile.context, option)
 	}
 
