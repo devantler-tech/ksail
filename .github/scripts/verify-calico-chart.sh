@@ -9,17 +9,16 @@ retry_delay="${CALICO_RETRY_DELAY_SECONDS:-10}"
 repo_url="https://docs.tigera.io/calico/charts"
 attempts=3
 
-output="$(mktemp)"
-trap 'rm -f "$output"' EXIT
-
-# retry runs a command up to $attempts times and leaves its last output in $output.
+# retry runs a command up to $attempts times. It prints the output of each failed attempt at once, so
+# the error is in the log even if the job is stopped before the last attempt.
 retry() {
-	local attempt
+	local attempt output
 	for ((attempt = 1; attempt <= attempts; attempt++)); do
-		if "$@" >"$output" 2>&1; then
+		if output="$("$@" 2>&1)"; then
 			return 0
 		fi
 		echo "Attempt $attempt of $attempts failed: $*"
+		printf '%s\n' "$output"
 		if ((attempt < attempts)); then
 			sleep "$retry_delay"
 		fi
@@ -29,8 +28,7 @@ retry() {
 
 # download_failed reports a problem that says nothing about the pinned version.
 download_failed() {
-	echo "::error::Could not download $1 after $attempts attempts. This does not mean that the pinned version is wrong. Helm's error is below."
-	cat "$output"
+	echo "::error::Could not download $1 after $attempts attempts. This does not mean that the pinned version is wrong. Helm's error is above."
 }
 
 # Mirror version.go's chartVersion(): the chart version is the calico/node image tag

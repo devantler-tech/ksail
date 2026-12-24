@@ -2640,7 +2640,8 @@ jobs:
   validate-calico-chart:
     name: 🔍 Validate Calico Chart Version
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    # Helm waits up to two minutes per download, and the check tries nine at most.
+    timeout-minutes: 20
     needs: [changes]
     # Cheap pre-flight: a calico/node image bump (Dependabot updates the
     # Dockerfile) can outpace the tigera-operator chart release, so the chart

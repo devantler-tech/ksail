@@ -61,6 +61,7 @@ check "a failed index download is tried again" 0 "tigera-operator v3.33.1 is pub
 check "a chart missing from the index is a wrong pin" 1 "$wrong_pin" "$outage" INDEX="$missing"
 check "an unavailable chart is an outage" 1 "$outage" "$wrong_pin" SHOW_FAILURES=3
 check "an outage shows Helm's error" 1 "Error: 503 from the chart server" "$wrong_pin" SHOW_FAILURES=3
+check "an error is shown even when a later attempt works" 0 "Error: 503 from the chart server" "::error" SHOW_FAILURES=1
 check "an unavailable index is an outage" 1 "Error: index unreachable" "$wrong_pin" ADD_FAILURES=3
 
 echo "FROM docker.io/calico/node" >"$work/Dockerfile"
