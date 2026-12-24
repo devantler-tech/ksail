@@ -31,4 +31,4 @@ jobs:
     permissions:
       contents: read
       id-token: write
-    uses: devantler-tech/.github/.github/workflows/create-release.yaml@178822b8e7b9ee7ab73eaa78e7a033695077a526 # v26.22.2
+    uses: devantler-tech/.github/.github/workflows/create-release.yaml@48aa13607b8e543312569ddace43968cf0dd2715 # v26.24.0
