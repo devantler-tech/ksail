@@ -162,3 +162,13 @@ func (k *Provisioner) AppendConfigFlagForTest(args []string) []string {
 func (k *Provisioner) AppendImageFlagForTest(args []string) []string {
 	return k.appendImageFlag(args)
 }
+
+// WithFetchKubeconfigForTest replaces reading the cluster's access from its server node, so
+// Create can be exercised without a live cluster.
+func (k *Provisioner) WithFetchKubeconfigForTest(
+	fetch func(ctx context.Context, clusterName string) ([]byte, error),
+) *Provisioner {
+	k.fetchKubeconfig = fetch
+
+	return k
+}

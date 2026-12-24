@@ -8,6 +8,7 @@ import (
 	"github.com/docker/docker/api/types/container"
 	"github.com/docker/docker/api/types/image"
 	"github.com/docker/docker/api/types/network"
+	"github.com/docker/docker/api/types/system"
 	"github.com/docker/docker/api/types/volume"
 	"github.com/docker/docker/client"
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
@@ -118,6 +119,8 @@ type Client interface {
 	// NetworkRemove removes an existing network.
 	NetworkRemove(ctx context.Context, network string) error
 
+	// Info returns information about the Docker server and the system it runs on.
+	Info(ctx context.Context) (system.Info, error)
 	// Ping pings the Docker server and returns its capabilities.
 	Ping(ctx context.Context) (types.Ping, error)
 

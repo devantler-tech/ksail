@@ -378,6 +378,11 @@ func ensureLocalRegistriesReady(
 		return err
 	}
 
+	err = checkDockerHost(cmd, ctx.ClusterCfg, localDeps)
+	if err != nil {
+		return err
+	}
+
 	if provider.NeedsLocalDocker() {
 		// Stage 1: Provision local registry (skipped for external registries)
 		err := localregistry.ExecuteStage(
