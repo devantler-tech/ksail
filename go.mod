@@ -1108,6 +1108,10 @@ replace (
 	// replacing newer CEL releases.
 	github.com/google/cel-go v0.31.0 => ./third_party/cel-go
 
+	// Kyverno still uses the Glob interface that glob v1 removed, and the Open Policy
+	// Agent needs glob v1. See third_party/glob/KSail-PATCH.md (ksail#9046).
+	github.com/gobwas/glob v1.1.0 => ./third_party/glob
+
 	// Authenticate the selected JMESPath source independently of shallow Git fetches.
 	github.com/jmespath/go-jmespath v0.4.1-0.20220621161143-b0104c826a24 => ./third_party/jmespath
 	// The v5.9.0 tag moved after Go's checksum database recorded its original
