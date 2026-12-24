@@ -9,6 +9,8 @@ issuer: https://token.actions.githubusercontent.com
 subject_pattern: repo:devantler-tech/ksail:ref:refs/heads/dependabot/go_modules/[^:]+
 claim_pattern:
   repository_owner_id: "178524219"
+  # Only a start by hand counts, so pushing a changed copy of the workflow to such a branch gets no token.
+  event_name: workflow_dispatch
   job_workflow_ref: devantler-tech/ksail/\.github/workflows/regenerate-go-notices\.yaml@refs/heads/dependabot/go_modules/[^:]+
 permissions:
   contents: write

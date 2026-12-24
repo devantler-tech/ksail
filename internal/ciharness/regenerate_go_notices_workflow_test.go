@@ -86,6 +86,7 @@ func TestRegenerateGoNoticesTrustPolicyIsExactlyTheReviewedGrant(t *testing.T) {
 			`refs/heads/dependabot/go_modules/[^:]+`,
 		"claim_pattern": map[string]any{
 			"repository_owner_id": "178524219",
+			"event_name":          "workflow_dispatch",
 			"job_workflow_ref": `devantler-tech/ksail/\.github/workflows/` +
 				`regenerate-go-notices\.yaml@refs/heads/dependabot/go_modules/[^:]+`,
 		},
