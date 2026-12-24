@@ -1171,7 +1171,7 @@ func ExportConfirmOtherCluster(
 				return optionValue(cmd, option)
 			}
 
-			return config.GetString(key)
+			return loadedSetting(config, key)
 		}
 		effective := identityFrom(setting)
 		target.Name = effective.name

@@ -75,7 +75,7 @@ func identityInFile(configFile string) (clusterIdentity, error) {
 	}
 
 	inFile := identityFrom(func(key string) string {
-		return cmp.Or(fileOnly.GetString(key), config.GetString(key))
+		return cmp.Or(fileOnly.GetString(key), loadedSetting(config, key))
 	})
 
 	// The context alone also tells which cluster the file was written for. A name from the environment does
@@ -98,6 +98,16 @@ func identityInFile(configFile string) (clusterIdentity, error) {
 	}
 
 	return inFile, nil
+}
+
+// loadedSetting is a setting the way KSail loads it. A variable whose setting is neither in the file nor bound,
+// such as KSAIL_SPEC_CLUSTER_PROVIDER, never reaches the configuration, although viper returns its value.
+func loadedSetting(config *viper.Viper, key string) string {
+	if !slices.Contains(config.AllKeys(), key) {
+		return ""
+	}
+
+	return config.GetString(key)
 }
 
 func identityFrom(setting func(key string) string) clusterIdentity {
@@ -188,18 +198,20 @@ func differencesFromFile(
 
 	var differences []string
 
-	// A variable in the file can hold a secret, so the question shows the variable and not its value.
-	writtenValue := strings.TrimSpace(envvar.Expand(inFile.writtenContext))
-	show := func(value string) string {
-		if value == writtenValue {
-			return cmp.Or(inFile.writtenContext, value)
-		}
+	contextOption := strings.TrimSpace(optionValue(cmd, "context"))
+	expandedOption := strings.TrimSpace(envvar.Expand(contextOption))
 
-		return value
-	}
+	// A variable can hold a secret, so the question shows the variable and not its value.
+	writtenValue := strings.TrimSpace(envvar.Expand(inFile.writtenContext))
+	shown := map[string]string{expandedOption: contextOption, writtenValue: inFile.writtenContext}
 
 	compare := func(field, inFile, targeted string) {
-		difference := fmt.Sprintf("%s is %s, not %s", field, show(targeted), show(inFile))
+		difference := fmt.Sprintf(
+			"%s is %s, not %s",
+			field,
+			cmp.Or(shown[targeted], targeted),
+			cmp.Or(shown[inFile], inFile),
+		)
 		if inFile != "" && targeted != "" && inFile != targeted &&
 			!slices.Contains(differences, difference) {
 			differences = append(differences, difference)
@@ -215,9 +227,8 @@ func differencesFromFile(
 
 	// KSail can replace the context of the option by the one that belongs to the name. An option that asks for
 	// another cluster than the file still needs an answer.
-	option := strings.TrimSpace(envvar.Expand(optionValue(cmd, "context")))
-	if option != writtenValue {
-		compare("context", inFile.context, option)
+	if expandedOption != writtenValue {
+		compare("context", inFile.context, expandedOption)
 	}
 
 	compare("context", inFile.context, cmp.Or(targeted.context, "not set"))
