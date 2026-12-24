@@ -2099,6 +2099,7 @@ jobs:
         || (github.event_name == 'workflow_dispatch' && inputs.run_system_tests == true && !inputs.run_local_recovery_trial)
       )
     permissions:
+      actions: read # downloads the images that main published
       contents: read
     outputs:
       cache-key: ${{ steps.warm.outputs.cache-key }}
@@ -2126,6 +2127,7 @@ jobs:
           shellcheck .github/actions/warm-mirror-cache/pull-images.sh \
             .github/actions/warm-mirror-cache/pull-images.test.sh
           bash .github/actions/warm-mirror-cache/pull-images.test.sh
+          shellcheck .github/actions/warm-mirror-cache/reuse-main-images.sh
           shellcheck .github/actions/ksail-system-test/offline-ecr-upstream.sh \
             .github/actions/ksail-system-test/offline-ecr-upstream.test.sh \
             .github/actions/ksail-system-test/verify-offline-ecr-pull.sh \
@@ -2177,40 +2179,44 @@ jobs:
         id: mirror-artifact-docker
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: mirror-cache-docker-${{ github.run_id }}-${{ github.run_attempt }}
+          name: mirror-cache-docker-${{ steps.warm.outputs.artifact-suffix }}
+          overwrite: true # for another attempt of the same run
           path: |
             ${{ steps.warm.outputs.archive-path }}/docker.io.tar
           if-no-files-found: error
           compression-level: 0
-          retention-days: 1
+          retention-days: ${{ steps.warm.outputs.artifact-retention-days }}
 
       - name: 📤 Publish validated mirror archives (GHCR)
         id: mirror-artifact-ghcr
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: mirror-cache-ghcr-${{ github.run_id }}-${{ github.run_attempt }}
+          name: mirror-cache-ghcr-${{ steps.warm.outputs.artifact-suffix }}
+          overwrite: true # for another attempt of the same run
           path: |
             ${{ steps.warm.outputs.archive-path }}/ghcr.io.tar
           if-no-files-found: error
           compression-level: 0
-          retention-days: 1
+          retention-days: ${{ steps.warm.outputs.artifact-retention-days }}
 
       - name: 📤 Publish validated mirror archives (Quay)
         id: mirror-artifact-quay
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: mirror-cache-quay-${{ github.run_id }}-${{ github.run_attempt }}
+          name: mirror-cache-quay-${{ steps.warm.outputs.artifact-suffix }}
+          overwrite: true # for another attempt of the same run
           path: |
             ${{ steps.warm.outputs.archive-path }}/quay.io.tar
           if-no-files-found: error
           compression-level: 0
-          retention-days: 1
+          retention-days: ${{ steps.warm.outputs.artifact-retention-days }}
 
       - name: 📤 Publish validated mirror archives (other registries and checksums)
         id: mirror-artifact-other
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: mirror-cache-other-${{ github.run_id }}-${{ github.run_attempt }}
+          name: mirror-cache-other-${{ steps.warm.outputs.artifact-suffix }}
+          overwrite: true # for another attempt of the same run
           path: |
             ${{ steps.warm.outputs.archive-path }}/registry.k8s.io.tar
             ${{ steps.warm.outputs.archive-path }}/ecr-public.aws.com.tar
@@ -2218,29 +2224,31 @@ jobs:
             ${{ steps.warm.outputs.archive-path }}/SHA256SUMS
           if-no-files-found: error
           compression-level: 0
-          retention-days: 1
+          retention-days: ${{ steps.warm.outputs.artifact-retention-days }}
 
       - name: 📤 Publish KWOK images
         id: kwok-images
         if: steps.warm.outputs.kwok-images-saved == 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: kwok-images-${{ github.run_id }}-${{ github.run_attempt }}
+          name: kwok-images-${{ steps.warm.outputs.artifact-suffix }}
+          overwrite: true # for another attempt of the same run
           path: /tmp/kwok-cache/*.tar
           if-no-files-found: error
           compression-level: 0
-          retention-days: 1
+          retention-days: ${{ steps.warm.outputs.artifact-retention-days }}
 
       - name: 📤 Publish distribution node images
         id: distribution-images
         if: steps.warm.outputs.distribution-images-saved == 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: distribution-images-${{ github.run_id }}-${{ github.run_attempt }}
+          name: distribution-images-${{ steps.warm.outputs.artifact-suffix }}
+          overwrite: true # for another attempt of the same run
           path: /tmp/dist-node-cache/*.tar
           if-no-files-found: error
           compression-level: 0
-          retention-days: 1
+          retention-days: ${{ steps.warm.outputs.artifact-retention-days }}
 
   # Docker-based system tests run in full parallelism with no concurrency
   # constraints — each job gets its own runner with local Docker containers.

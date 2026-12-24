@@ -63,3 +63,8 @@ echo "✅ Pulled $((total - failed))/$total images successfully"
 if [[ "$failed" -gt 0 ]]; then
 	echo "⚠️ $failed images failed (may be platform-specific)"
 fi
+
+# Later runs may only reuse the mirrors when they hold every image.
+if ! grep -qE '^(FAILED|⚠️ Mirror failed)' "$log"; then
+	echo "all-mirrored=true" >>"${GITHUB_OUTPUT:-/dev/null}"
+fi
