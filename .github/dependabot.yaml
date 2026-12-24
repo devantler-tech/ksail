@@ -139,6 +139,10 @@ updates:
       # gap here (ksail#6607). Scoped to 1.2.0 so a fixed 1.2.1 still comes through.
       - dependency-name: "github.com/rancher/k3k"
         versions: ["1.2.0"]
+      # lipgloss v1.1.1 is v1.1.0 with a deprecation note: a higher number, but 15 commits older than
+      # the version KSail uses. It loses table fixes, so a shortened header looks complete (ksail#9045).
+      - dependency-name: "github.com/charmbracelet/lipgloss"
+        versions: ["1.1.1"]
 
   - package-ecosystem: github-actions
     directory: /

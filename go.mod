@@ -28,7 +28,7 @@ require (
 	github.com/charmbracelet/bubbles v1.0.1
 	github.com/charmbracelet/bubbletea v1.3.11
 	github.com/charmbracelet/glamour v1.0.0
-	github.com/charmbracelet/lipgloss v1.1.1
+	github.com/charmbracelet/lipgloss v1.1.1-0.20250404203927-76690c660834
 	github.com/charmbracelet/x/ansi v0.11.8
 	github.com/cilium/cilium v1.20.5
 	github.com/cli/go-gh/v2 v2.17.1
@@ -1189,9 +1189,9 @@ tool (
 // Qualify this mapping so a later requirement cannot reuse it without validation.
 replace k8s.io/apimachinery v0.37.3 => k8s.io/apimachinery v0.36.6
 
-// helm v4.3.3 requires Kubernetes v0.37.2 for these modules, fluxcd/pkg/kustomize v1.46.0 raises api,
-// client-go and streaming to v0.37.3, and fluxcd/pkg/apis/kustomize v1.24.0 raises
-// apiextensions-apiserver to v0.37.3. Hold them on the embedded v0.36 tools until #7259 lands;
+// helm v4.3.3 requires Kubernetes v0.37.2 for these modules, fluxcd/pkg/kustomize v1.46.0 raises api
+// and client-go to v0.37.3 (streaming stays in step with them), and fluxcd/pkg/apis/kustomize v1.24.0
+// raises apiextensions-apiserver to v0.37.3. Hold them on the embedded v0.36 tools until #7259 lands;
 // each mapping is qualified to its exact version so a later requirement cannot reuse it without
 // validation.
 replace (

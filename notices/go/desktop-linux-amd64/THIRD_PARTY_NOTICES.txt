@@ -2725,9 +2725,9 @@ github.com/charmbracelet/glamour/styles
 Material: m0397782186ef1aff (license), SHA-256 30bf812ed0c30e86192cb609b74cf5f2a7303553f7e10ddbfc926172af115b89
 Files: LICENSE
 
-Component: github.com/charmbracelet/lipgloss@v1.1.1
-Source: https://proxy.golang.org/github.com/charmbracelet/lipgloss/@v/v1.1.1.zip
-Selected Go source checksum: h1:VIoGs3r434Pg4i5ce7w4HwUponuyIPuTNwQz9J5tC+A=
+Component: github.com/charmbracelet/lipgloss@v1.1.1-0.20250404203927-76690c660834
+Source: https://proxy.golang.org/github.com/charmbracelet/lipgloss/@v/v1.1.1-0.20250404203927-76690c660834.zip
+Selected Go source checksum: h1:ZR7e0ro+SZZiIZD7msJyA+NjkCNNavuiPBLgerbOziE=
 Raw classifier detections: MIT
 Effective package-admission terms: MIT
 Packages:
