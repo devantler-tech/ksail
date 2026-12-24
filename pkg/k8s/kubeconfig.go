@@ -184,6 +184,12 @@ func CleanupKubeconfig(
 		return nil
 	}
 
+	// Write through a symlink instead of replacing it, as MergeKubeconfig does.
+	kubeconfigPath, err := fsutil.EvalCanonicalPath(kubeconfigPath)
+	if err != nil {
+		return fmt.Errorf("canonicalize kubeconfig path: %w", err)
+	}
+
 	return removeEntriesFromKubeconfig(
 		kubeconfigPath,
 		clusterName,
