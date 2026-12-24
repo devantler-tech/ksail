@@ -12,7 +12,8 @@ import (
 const (
 	quietPrefix = "    commit-message:\n      prefix: ci\n"
 
-	guide = "  - package-ecosystem: github-actions\n    directory: /docs/src/examples\n"
+	guide      = "  - package-ecosystem: github-actions\n    directory: /docs/src/examples\n"
+	quietGuide = guide + quietPrefix
 )
 
 var errToolingUpdateReleases = errors.New(
@@ -70,7 +71,7 @@ func TestCheckToolingUpdatesDoNotRelease(t *testing.T) {
 	const (
 		actions = "updates:\n  - package-ecosystem: github-actions\n    directory: /\n"
 		docs    = "  - package-ecosystem: npm\n    directory: /docs\n"
-		vsce    = guide + quietPrefix + "  - package-ecosystem: npm\n    directory: /vsce\n"
+		vsce    = quietGuide + "  - package-ecosystem: npm\n    directory: /vsce\n"
 		fix     = "    commit-message:\n      prefix: fix\n"
 		dev     = fix + "      prefix-development: chore\n"
 	)
@@ -115,7 +116,7 @@ func TestCheckToolingUpdatesDoNotRelease(t *testing.T) {
 		},
 		{
 			"missing entry",
-			actions + quietPrefix + guide + quietPrefix + docs + quietPrefix,
+			actions + quietPrefix + quietGuide + docs + quietPrefix,
 			errToolingUpdateReleases,
 		},
 		{"unparseable configuration", "updates: [\n", errUnreadableContractInput},
