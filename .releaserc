@@ -13,6 +13,10 @@
           {
             "breaking": true,
             "release": "major"
+          },
+          {
+            "scope": "ci",
+            "release": false
           }
         ]
       }
