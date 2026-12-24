@@ -336,6 +336,7 @@ jobs:
               - '.github/fixtures/**'
               - '.github/scripts/assert-gitops-deployed.sh'
               - '.github/scripts/build-calico-migration-baseline.sh'
+              - '.github/scripts/download-main-artifact.sh'
               - '.github/scripts/prepare-nested-kind-host.sh'
               - '.github/workflows/ci.yaml'
             schema:
@@ -437,6 +438,7 @@ jobs:
               - '.github/actions/free-disk-space/**'
               - '.github/scripts/free-disk-space-early*.sh'
               - '.github/scripts/restore-main-go-build-cache*.sh'
+              - '.github/scripts/download-main-artifact.sh'
               - '.github/workflows/ci.yaml'
             hetzner-cleanup-script:
               - '.github/actions/cleanup-hetzner/**'
@@ -647,7 +649,7 @@ jobs:
 
       - name: ♻️ Verify that only main's Go build cache is restored
         run: |
-          shellcheck .github/scripts/restore-main-go-build-cache.sh .github/scripts/restore-main-go-build-cache.test.sh
+          shellcheck .github/scripts/download-main-artifact.sh .github/scripts/restore-main-go-build-cache.sh .github/scripts/restore-main-go-build-cache.test.sh
           .github/scripts/restore-main-go-build-cache.test.sh
 
   hetzner-cleanup-script:
@@ -1142,7 +1144,8 @@ jobs:
           compression-level: 0
           retention-days: 7
 
-  # Reuse the immutable migration CLI from a main-populated, exact-key cache.
+  # Reuse the immutable migration CLI that main published under this exact key. GitHub's cache cannot
+  # hold it: the managed code scans fill the 10 GB limit and evict it, and a rebuild takes ten minutes.
   # Every selected run still validates and publishes its own immutable artifact.
   build-calico-baseline:
     name: 🏗️ Build Calico Migration Baseline
@@ -1154,6 +1157,7 @@ jobs:
       || (github.event_name == 'workflow_dispatch' && inputs.run_system_tests == true && !inputs.run_local_recovery_trial)
       || (github.event_name == 'push' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch))
     permissions:
+      actions: read # downloads the baseline that main published
       contents: read
     outputs:
       calico-baseline-artifact-id: ${{ steps.calico-baseline-artifact.outputs.artifact-id }}
@@ -1202,15 +1206,24 @@ jobs:
           printf 'key=calico-baseline-bin-v1-%s-%s-%s-cgo%s-%s-%s-%s-%s-%s\n' \
             "$go_version" "$goos" "$goarch" "$cgo_enabled" "${ImageOS:?}" "${ImageVersion:?}" \
             "$build_env" "$BASELINE_REF" "$RECIPE_HASH" >> "$GITHUB_OUTPUT"
-          printf 'go-version=%s\ngoos=%s\ngoarch=%s\ncgo-enabled=%s\n' \
-            "$go_version" "$goos" "$goarch" "$cgo_enabled" >> "$GITHUB_OUTPUT"
+          # The key is too long for an artifact name, so that gets a hash of the line above.
+          artifact_hash=$(sha256sum "$GITHUB_OUTPUT" | cut -d ' ' -f 1)
+          printf 'go-version=%s\ngoos=%s\ngoarch=%s\ncgo-enabled=%s\nartifact=calico-baseline-main-%s\n' \
+            "$go_version" "$goos" "$goarch" "$cgo_enabled" "$artifact_hash" >> "$GITHUB_OUTPUT"
 
       - name: ♻️ Restore Calico baseline binary
         id: calico-cache
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ${{ runner.temp }}/calico-legacy-bin/ksail
-          key: ${{ steps.calico-cache-key.outputs.key }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ARTIFACT: ${{ steps.calico-cache-key.outputs.artifact }}
+        run: |
+          set -euo pipefail
+          if bash .github/scripts/download-main-artifact.sh "$ARTIFACT" "$RUNNER_TEMP/calico-legacy-bin"; then
+            chmod +x "$RUNNER_TEMP/calico-legacy-bin/ksail"
+            echo "cache-hit=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::Main has no Calico baseline for this key. Building it."
+          fi
 
       - name: 🧹 Free disk space
         if: steps.calico-cache.outputs.cache-hit != 'true'
@@ -1261,12 +1274,18 @@ jobs:
           checksum=$(sha256sum "$BASELINE_BINARY" | cut -d ' ' -f 1)
           echo "binary-sha256=$checksum" >> "$GITHUB_OUTPUT"
 
+      # Every push renews it, so that it does not expire while main is active. It only saves time, so
+      # failing to share it does not fail main.
       - name: ♻️ Save main Calico baseline binary
-        if: github.event_name == 'push' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && steps.calico-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        continue-on-error: true
+        if: github.event_name == 'push' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
+          name: ${{ steps.calico-cache-key.outputs.artifact }}
           path: ${{ runner.temp }}/calico-legacy-bin/ksail
-          key: ${{ steps.calico-cache-key.outputs.key }}
+          if-no-files-found: error
+          compression-level: 1
+          retention-days: 7
 
       - name: 📤 Publish Calico migration baseline
         id: calico-baseline-artifact
