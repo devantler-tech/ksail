@@ -48,7 +48,7 @@ func (p *Provisioner) createDockerCluster(ctx context.Context, clusterName strin
 		return fmt.Errorf("%w: %s", ErrClusterAlreadyExists, clusterName)
 	}
 
-	err = CheckDockerHostKernel(ctx, p.dockerClient, p.options.TalosImage)
+	err = CheckDockerHostKernel(ctx, p.dockerClient, p.options.TalosImage, p.logWriter)
 	if err != nil {
 		return err
 	}

@@ -197,7 +197,7 @@ func (p *KubernetesProvisioner) Create(ctx context.Context, name string) error {
 		return fmt.Errorf("DinD Docker not available: %w", err)
 	}
 
-	err = CheckDockerHostKernel(ctx, dindClient, p.inner.options.TalosImage)
+	err = CheckDockerHostKernel(ctx, dindClient, p.inner.options.TalosImage, p.inner.logWriter)
 	if err != nil {
 		return err
 	}

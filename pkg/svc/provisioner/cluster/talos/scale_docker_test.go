@@ -13,6 +13,7 @@ import (
 	talosprovisioner "github.com/devantler-tech/ksail/v7/pkg/svc/provisioner/cluster/talos"
 	"github.com/docker/docker/api/types/container"
 	"github.com/docker/docker/api/types/network"
+	"github.com/docker/docker/api/types/system"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
@@ -132,6 +133,10 @@ func TestAddDockerNodes_ControlPlane_CreatesAllNodes(t *testing.T) {
 	t.Parallel()
 
 	mockClient := docker.NewMockAPIClient(t)
+	mockClient.EXPECT().
+		Info(mock.Anything).
+		Return(system.Info{KernelVersion: "6.15.0"}, nil).
+		Maybe()
 
 	// listDockerNodesByRole: no existing CP nodes
 	mockClient.On("ContainerList", mock.Anything, mock.Anything).
@@ -173,6 +178,10 @@ func TestAddDockerNodes_Workers_CreatesAllNodes(t *testing.T) {
 	t.Parallel()
 
 	mockClient := docker.NewMockAPIClient(t)
+	mockClient.EXPECT().
+		Info(mock.Anything).
+		Return(system.Info{KernelVersion: "6.15.0"}, nil).
+		Maybe()
 
 	// 1 call for listDockerNodesByRole (existing workers) + 1 call for countDockerRole (CP count)
 	mockClient.On("ContainerList", mock.Anything, mock.Anything).
@@ -210,6 +219,10 @@ func TestAddDockerNodes_ContainerCreateFails_ReturnsError(t *testing.T) {
 	t.Parallel()
 
 	mockClient := docker.NewMockAPIClient(t)
+	mockClient.EXPECT().
+		Info(mock.Anything).
+		Return(system.Info{KernelVersion: "6.15.0"}, nil).
+		Maybe()
 
 	// listDockerNodesByRole: no existing nodes
 	mockClient.On("ContainerList", mock.Anything, mock.Anything).
@@ -246,6 +259,10 @@ func TestAddDockerNodes_ZeroCount_NoOp(t *testing.T) {
 	t.Parallel()
 
 	mockClient := docker.NewMockAPIClient(t)
+	mockClient.EXPECT().
+		Info(mock.Anything).
+		Return(system.Info{KernelVersion: "6.15.0"}, nil).
+		Maybe()
 
 	// listDockerNodesByRole: no existing nodes
 	mockClient.On("ContainerList", mock.Anything, mock.Anything).
@@ -271,6 +288,10 @@ func TestAddDockerNodes_ListExistingFails_ReturnsError(t *testing.T) {
 	t.Parallel()
 
 	mockClient := docker.NewMockAPIClient(t)
+	mockClient.EXPECT().
+		Info(mock.Anything).
+		Return(system.Info{KernelVersion: "6.15.0"}, nil).
+		Maybe()
 
 	// listDockerNodesByRole fails
 	mockClient.On("ContainerList", mock.Anything, mock.Anything).

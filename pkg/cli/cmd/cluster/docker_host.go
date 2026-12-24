@@ -26,6 +26,7 @@ func checkDockerHost(
 	err := localDeps.DockerInvoker(cmd, func(dockerClient dockerclient.Client) error {
 		return talosprovisioner.CheckDockerHostKernel(
 			cmd.Context(), dockerClient, talosprovisioner.NodeImage(spec.Talos.Version),
+			cmd.ErrOrStderr(),
 		)
 	})
 	if err != nil {

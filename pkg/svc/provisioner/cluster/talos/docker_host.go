@@ -4,10 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"strings"
 
 	"github.com/devantler-tech/ksail/v7/pkg/client/docker"
 	talosconfigmanager "github.com/devantler-tech/ksail/v7/pkg/fsutil/configmanager/talos"
+	"github.com/devantler-tech/ksail/v7/pkg/notify"
 	"github.com/devantler-tech/ksail/v7/pkg/svc/versionresolver"
 	mobymount "github.com/moby/moby/api/types/mount"
 )
@@ -52,22 +54,34 @@ func NodeImage(version string) string {
 // CheckDockerHostKernel returns ErrDockerHostKernelTooOld when the Docker host cannot run
 // the given Talos image. Docker reports the kernel of the machine that runs the containers,
 // so the answer is also right when Docker runs in a virtual machine, as on macOS. A kernel
-// version that cannot be read is no reason to stop.
-func CheckDockerHostKernel(ctx context.Context, client docker.Client, image string) error {
+// version that cannot be read is no reason to stop, so it only gives a warning on writer.
+func CheckDockerHostKernel(
+	ctx context.Context,
+	client docker.Client,
+	image string,
+	writer io.Writer,
+) error {
 	if !usesNewContainerLayout(image) {
 		return nil
 	}
 
 	info, err := client.Info(ctx)
-	if err != nil {
-		return nil //nolint:nilerr // Creating the cluster reports what is wrong with Docker.
-	}
 
 	var major, minor int
 
-	_, err = fmt.Sscanf(info.KernelVersion, "%d.%d", &major, &minor)
+	if err == nil {
+		_, err = fmt.Sscanf(info.KernelVersion, "%d.%d", &major, &minor)
+	}
+
 	if err != nil {
-		return nil //nolint:nilerr // An unknown kernel may well work.
+		notify.Warningf(
+			writer,
+			"could not read the Docker host's kernel version; Talos 1.14 and newer need Linux %d.%d or newer",
+			minKernelMajor,
+			minKernelMinor,
+		)
+
+		return nil //nolint:nilerr // An unknown kernel may well work; the warning says what to check.
 	}
 
 	if major > minKernelMajor || (major == minKernelMajor && minor >= minKernelMinor) {

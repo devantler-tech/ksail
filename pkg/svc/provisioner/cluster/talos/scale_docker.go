@@ -94,6 +94,11 @@ func (p *Provisioner) addDockerNodes(
 	count int,
 	result *clusterupdate.UpdateResult,
 ) error {
+	err := CheckDockerHostKernel(ctx, p.dockerClient, p.options.TalosImage, p.logWriter)
+	if err != nil {
+		return err
+	}
+
 	existing, err := p.listDockerNodesByRole(ctx, clusterName, role)
 	if err != nil {
 		return fmt.Errorf("failed to list %s nodes: %w", role, err)
