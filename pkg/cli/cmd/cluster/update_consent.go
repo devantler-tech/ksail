@@ -5,7 +5,6 @@ import (
 	"cmp"
 	"errors"
 	"fmt"
-	"os"
 	"slices"
 	"strings"
 
@@ -45,22 +44,19 @@ type clusterIdentity struct {
 	name, context string
 	// writtenContext is the context before KSail expands variables in it or derives one from the name.
 	writtenContext string
-	distribution   v1alpha1.Distribution
-	provider       v1alpha1.Provider
+	// loadedContext is the context that KSail loads, also before that. The environment can replace the one in the file.
+	loadedContext string
+	distribution  v1alpha1.Distribution
+	provider      v1alpha1.Provider
 }
 
 // identityInFile tells which cluster the config file was written for. The environment adds only what the
-// file leaves out, so a variable that is left over in the shell cannot hide another cluster in the file.
-func identityInFile(configFile string) (clusterIdentity, error) {
+// file leaves out, so a variable that is left over in the shell cannot hide another cluster in the file. It reads
+// the content that KSail loaded: the file itself can have changed since.
+func identityInFile(configFile string, content []byte) (clusterIdentity, error) {
 	config, err := ksailconfigmanager.InitializeViper(configFile)
 	if err != nil {
 		return clusterIdentity{}, fmt.Errorf("find config file: %w", err)
-	}
-
-	// One read serves both views, so a file that changes meanwhile cannot mix two versions.
-	content, err := os.ReadFile(config.ConfigFileUsed())
-	if err != nil {
-		return clusterIdentity{}, fmt.Errorf("read config file: %w", err)
 	}
 
 	fileOnly := viper.New()
@@ -77,6 +73,10 @@ func identityInFile(configFile string) (clusterIdentity, error) {
 	inFile := identityFrom(func(key string) string {
 		return cmp.Or(fileOnly.GetString(key), loadedSetting(config, key))
 	})
+
+	inFile.loadedContext = strings.TrimSpace(
+		loadedSetting(config, "spec.cluster.connection.context"),
+	)
 
 	// The context alone also tells which cluster the file was written for. A name from the environment does
 	// not replace it.
@@ -160,7 +160,7 @@ func isCloudDistribution(distribution v1alpha1.Distribution) bool {
 func identityOfTarget(target *v1alpha1.Cluster, nameOption string) clusterIdentity {
 	return clusterIdentity{
 		name:         cmp.Or(nameOption, target.Name),
-		context:      strings.TrimSpace(target.Spec.Cluster.Connection.Context),
+		context:      strings.TrimSpace(envvar.Expand(target.Spec.Cluster.Connection.Context)),
 		distribution: canonical(target.Spec.Cluster.Distribution, v1alpha1.ValidDistributions()),
 		provider:     canonical(target.Spec.Cluster.Provider, v1alpha1.ValidProviders()),
 	}
@@ -189,9 +189,9 @@ func pointsAtCluster(cmd *cobra.Command) bool {
 // describes. An update applies the whole file, so a file for a small local cluster would otherwise change
 // any cluster that --name or --provider points at.
 func differencesFromFile(
-	cmd *cobra.Command, configFile string, target *v1alpha1.Cluster,
+	cmd *cobra.Command, configFile string, content []byte, target *v1alpha1.Cluster,
 ) ([]string, error) {
-	inFile, err := identityInFile(configFile)
+	inFile, err := identityInFile(configFile, content)
 	if err != nil {
 		return nil, err
 	}
@@ -204,6 +204,9 @@ func differencesFromFile(
 	// A variable can hold a secret, so the question shows the variable and not its value.
 	writtenValue := strings.TrimSpace(envvar.Expand(inFile.writtenContext))
 	shown := map[string]string{expandedOption: contextOption, writtenValue: inFile.writtenContext}
+
+	loadedValue := strings.TrimSpace(envvar.Expand(inFile.loadedContext))
+	shown[loadedValue] = cmp.Or(shown[loadedValue], inFile.loadedContext)
 
 	compare := func(field, inFile, targeted string) {
 		difference := fmt.Sprintf(
@@ -242,7 +245,9 @@ func differencesFromFile(
 // returns whether the update should proceed.
 func confirmOtherCluster(
 	cmd *cobra.Command,
-	configFile, clusterName string,
+	configFile string,
+	content []byte,
+	clusterName string,
 	target *v1alpha1.Cluster,
 	consent bool,
 ) (bool, error) {
@@ -254,7 +259,7 @@ func confirmOtherCluster(
 		return confirmDefaults(cmd, clusterName, consent)
 	}
 
-	differences, err := differencesFromFile(cmd, configFile, target)
+	differences, err := differencesFromFile(cmd, configFile, content, target)
 	if err != nil || len(differences) == 0 {
 		return err == nil, err
 	}
@@ -345,6 +350,7 @@ func (o *updateOrchestrator) confirmTarget() (bool, error) {
 	proceed, err := confirmOtherCluster(
 		o.cmd,
 		o.cfgManager.Viper.ConfigFileUsed(),
+		o.cfgManager.ConfigContent(),
 		o.clusterName,
 		o.ctx.ClusterCfg,
 		o.consent,

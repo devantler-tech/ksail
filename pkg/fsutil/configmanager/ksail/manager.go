@@ -1,6 +1,7 @@
 package configmanager
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"io"
@@ -36,6 +37,7 @@ type ConfigManager struct {
 	DistributionConfig     *clusterprovisioner.DistributionConfig
 	configLoaded           bool
 	configFileFound        bool
+	configContent          []byte
 	skipTalosMachineConfig bool
 	Writer                 io.Writer
 	command                *cobra.Command
@@ -126,6 +128,11 @@ func (m *ConfigManager) Load(opts configmanagerinterface.LoadOptions) (*v1alpha1
 // This should only be called after LoadConfig has been called.
 func (m *ConfigManager) IsConfigFileFound() bool {
 	return m.configFileFound
+}
+
+// ConfigContent is the config file as it was loaded, or nil without one.
+func (m *ConfigManager) ConfigContent() []byte {
+	return m.configContent
 }
 
 // shouldSkipValidation determines if validation should be skipped.
@@ -317,6 +324,17 @@ func (m *ConfigManager) readConfig(silent bool) error {
 		}
 
 		return nil
+	}
+
+	// Everything that looks at the file later sees the version that is applied, also when the file changes.
+	m.configContent, err = os.ReadFile(m.Viper.ConfigFileUsed())
+	if err != nil {
+		return fmt.Errorf("failed to read config file: %w", err)
+	}
+
+	err = m.Viper.ReadConfig(bytes.NewReader(m.configContent))
+	if err != nil {
+		return fmt.Errorf("failed to read config file: %w", err)
 	}
 
 	m.configFileFound = true

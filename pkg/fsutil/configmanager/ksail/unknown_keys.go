@@ -3,7 +3,6 @@ package configmanager
 import (
 	"bytes"
 	"fmt"
-	"os"
 	"path/filepath"
 	"reflect"
 	"regexp"
@@ -244,18 +243,14 @@ func isEmptyDocument(document *yaml.Node) bool {
 // field:/fix: shape as validation errors. It is a warning, not an error: configs
 // carrying stray keys load today, and rejecting them would break those
 // workspaces on upgrade, while the warning already removes the silent part of
-// the failure. A file that cannot be re-read is skipped; the load reports it.
+// the failure.
 func (m *ConfigManager) warnUnknownConfigKeys() {
 	configFile := m.Viper.ConfigFileUsed()
 	if configFile == "" {
 		return
 	}
 
-	//nolint:gosec // G304: the path is the config file viper has just read.
-	content, err := os.ReadFile(configFile)
-	if err != nil {
-		return
-	}
+	content := m.configContent
 
 	if hasIgnoredYAMLDocuments(content) {
 		notify.WriteMessage(notify.Message{

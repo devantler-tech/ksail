@@ -220,20 +220,25 @@ func TestTheQuestionDoesNotShowTheValueOfAVariable(t *testing.T) {
 	t.Cleanup(confirm.SetTTYCheckerForTests(func() bool { return false }))
 	clearTargetSettings(t)
 
-	for name, test := range map[string]struct{ value, args, difference string }{
+	for name, test := range map[string]struct{ value, loaded, args, difference string }{
+		"a variable that replaces the context in the file": {
+			"lab", "${TEST_OPTION}", "--provider Docker",
+			"context is ${TEST_OPTION}, not ${TEST_CONTEXT}",
+		},
 		"a variable in the option": {
-			"admin@local", "--context ${TEST_OPTION}", "context is ${TEST_OPTION}, not ${TEST_CONTEXT}",
+			"admin@local", "", "--context ${TEST_OPTION}", "context is ${TEST_OPTION}, not ${TEST_CONTEXT}",
 		},
 		"replaced by an option": {
-			"hidden-value", "--context lab", "context is lab, not ${TEST_CONTEXT}",
+			"hidden-value", "", "--context lab", "context is lab, not ${TEST_CONTEXT}",
 		},
 		"kept for another distribution": {
-			"admin@hidden-value", "--distribution K3s", "context is ${TEST_CONTEXT}, not admin@local",
+			"admin@hidden-value", "", "--distribution K3s", "context is ${TEST_CONTEXT}, not admin@local",
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Setenv("TEST_CONTEXT", test.value)
 			t.Setenv("TEST_OPTION", "hidden-value")
+			t.Setenv("KSAIL_SPEC_CONNECTION_CONTEXT", test.loaded)
 
 			path := filepath.Join(t.TempDir(), "ksail.yaml")
 			file := localTalosFile + "    connection:\n      context: ${TEST_CONTEXT}\n"
@@ -505,6 +510,34 @@ func TestUpdateCommandIgnoresAProviderVariableThatKSailDoesNotLoad(t *testing.T)
 	require.ErrorIs(t, err, cluster.ErrOtherClusterConsentRequired)
 	require.ErrorContains(t, err, "provider is Hetzner, not Docker")
 	assert.Zero(t, updates)
+}
+
+//nolint:paralleltest // overrides the process-global TTY checker.
+func TestUpdateCommandJudgesTheConfigFileThatItLoaded(t *testing.T) {
+	t.Cleanup(confirm.SetTTYCheckerForTests(func() bool { return false }))
+	clearTargetSettings(t)
+
+	write := func(dir, name string) {
+		writeFile(
+			t,
+			dir,
+			"ksail.yaml",
+			configHead+"metadata:\n  name: "+name+"\nspec:\n  cluster:\n"+
+				"    distribution: Vanilla\n    metricsServer: Disabled\n    localRegistry:\n      enabled: false\n"+
+				"    connection:\n      kubeconfig: ./kubeconfig\n",
+		)
+	}
+
+	provisioner := inPlaceUpgraderFake()
+
+	_, _, err := executeUpdateCommandIn(t, provisioner, func(dir string) {
+		write(dir, "local")
+
+		provisioner.onTargetCheck = func() { write(dir, "test") }
+	}, "--name", "test")
+	require.ErrorIs(t, err, cluster.ErrOtherClusterConsentRequired)
+	require.ErrorContains(t, err, "name is test, not local")
+	assert.Zero(t, provisioner.updates)
 }
 
 //nolint:paralleltest // overrides the process-global TTY checker.

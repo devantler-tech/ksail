@@ -1,10 +1,12 @@
 package cluster
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"fmt"
 	"io"
+	"os"
 	"strings"
 	"time"
 
@@ -31,6 +33,7 @@ import (
 	v1alpha5 "github.com/k3d-io/k3d/v5/pkg/config/v1alpha5"
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
+	"github.com/spf13/viper"
 	"k8s.io/client-go/kubernetes"
 	clientcmdapi "k8s.io/client-go/tools/clientcmd/api"
 	kindv1alpha4 "sigs.k8s.io/kind/pkg/apis/config/v1alpha4"
@@ -1154,17 +1157,12 @@ func ExportConfirmOtherCluster(
 ) (bool, error) {
 	target := &v1alpha1.Cluster{}
 
+	config, content, err := loadConfigFile(configFile)
+	if err != nil {
+		return false, err
+	}
+
 	if configFile != "" {
-		config, err := ksailconfigmanager.InitializeViper(configFile)
-		if err != nil {
-			return false, fmt.Errorf("find config file: %w", err)
-		}
-
-		err = config.ReadInConfig()
-		if err != nil {
-			return false, fmt.Errorf("read config file: %w", err)
-		}
-
 		setting := func(key string) string {
 			option := key[strings.LastIndex(key, ".")+1:]
 			if key != "metadata.name" && cmd.Flags().Changed(option) {
@@ -1180,7 +1178,10 @@ func ExportConfirmOtherCluster(
 		target.Spec.Cluster.Provider = cmp.Or(
 			v1alpha1.Provider(setting("spec.cluster.provider")), effective.provider,
 		)
-		target.Spec.Cluster.Connection.Context = effective.context
+		// KSail expands variables in the file, and takes the option as it is.
+		target.Spec.Cluster.Connection.Context = cmp.Or(
+			optionValue(cmd, "context"), effective.context,
+		)
 
 		name := optionValue(cmd, "name")
 		override := clusterNameOverride{name: cmp.Or(name, target.Name), fromFlag: name != ""}
@@ -1199,7 +1200,31 @@ func ExportConfirmOtherCluster(
 		}
 	}
 
-	return confirmOtherCluster(cmd, configFile, "prod", target, consent)
+	return confirmOtherCluster(cmd, configFile, content, "prod", target, consent)
+}
+
+// loadConfigFile loads a config file the way the update command does. Without a file, it returns nothing.
+func loadConfigFile(configFile string) (*viper.Viper, []byte, error) {
+	if configFile == "" {
+		return nil, nil, nil
+	}
+
+	config, err := ksailconfigmanager.InitializeViper(configFile)
+	if err != nil {
+		return nil, nil, fmt.Errorf("find config file: %w", err)
+	}
+
+	content, err := os.ReadFile(configFile) //nolint:gosec // the test chooses the path
+	if err != nil {
+		return nil, nil, fmt.Errorf("read config file: %w", err)
+	}
+
+	err = config.ReadConfig(bytes.NewReader(content))
+	if err != nil {
+		return nil, nil, fmt.Errorf("parse config file: %w", err)
+	}
+
+	return config, content, nil
 }
 
 // ExportConfirmNodeRemoval exports confirmNodeRemoval for testing.
