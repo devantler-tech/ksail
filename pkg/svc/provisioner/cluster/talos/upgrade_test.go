@@ -13,6 +13,7 @@ import (
 	talosconfigmanager "github.com/devantler-tech/ksail/v7/pkg/fsutil/configmanager/talos"
 	"github.com/devantler-tech/ksail/v7/pkg/svc/provisioner/cluster/clustererr"
 	talosprovisioner "github.com/devantler-tech/ksail/v7/pkg/svc/provisioner/cluster/talos"
+	"github.com/docker/docker/api/types"
 	"github.com/docker/docker/api/types/image"
 	talosconfig "github.com/siderolabs/talos/pkg/machinery/config"
 	"github.com/stretchr/testify/assert"
@@ -161,21 +162,14 @@ func TestSupportsLifecycleUpgradeAPI(t *testing.T) {
 
 var errImageMissing = errors.New("manifest unknown")
 
-// dockerClientWithTalosImage returns a Docker client that has the Talos image, or cannot
-// pull it when pullErr is set.
-func dockerClientWithTalosImage(t *testing.T, pullErr error) *docker.MockAPIClient {
-	t.Helper()
+// newTalosImage is the image that the recreated Docker cluster needs.
+const newTalosImage = "ghcr.io/siderolabs/talos:v1.13.4"
 
-	client := docker.NewMockAPIClient(t)
-	client.EXPECT().ImageInspect(mock.Anything, mock.Anything).
-		Return(image.InspectResponse{}, pullErr)
-
-	if pullErr != nil {
-		client.EXPECT().ImagePull(mock.Anything, mock.Anything, mock.Anything).
-			Return(nil, pullErr)
-	}
-
-	return client
+// dockerProvisioner returns a provisioner for a Docker cluster that needs newTalosImage.
+func dockerProvisioner(client docker.Client) *talosprovisioner.Provisioner {
+	return talosprovisioner.NewProvisioner(
+		nil, talosprovisioner.NewOptions().WithTalosImage(newTalosImage),
+	).WithDockerClient(client)
 }
 
 // TestUpgradeDistribution_ContainerMode verifies how UpgradeDistribution dispatches
@@ -202,10 +196,13 @@ func TestUpgradeDistribution_ContainerMode(t *testing.T) {
 
 		// A bare provisioner has neither Hetzner nor Omni options, so it routes to
 		// the Docker (container-mode) provider — mirroring Create/Delete/Exists.
-		provisioner := talosprovisioner.NewProvisioner(nil, nil).
-			WithDockerClient(dockerClientWithTalosImage(t, nil))
+		client := docker.NewMockAPIClient(t)
+		client.EXPECT().Ping(mock.Anything).Return(types.Ping{}, nil)
+		client.EXPECT().
+			ImageInspect(mock.Anything, newTalosImage).
+			Return(image.InspectResponse{}, nil)
 
-		err := provisioner.UpgradeDistribution(
+		err := dockerProvisioner(client).UpgradeDistribution(
 			context.Background(), "test-cluster", "v1.13.3", "v1.13.4",
 		)
 
@@ -313,13 +310,45 @@ func TestReconcileNodeConfigBeforeUpgrade_BuildErrorPropagates(t *testing.T) {
 func TestUpgradeDistributionKeepsTheDockerClusterWithoutTheNewImage(t *testing.T) {
 	t.Parallel()
 
-	provisioner := talosprovisioner.NewProvisioner(nil, nil).
-		WithDockerClient(dockerClientWithTalosImage(t, errImageMissing))
+	brokenDownload := `{"errorDetail":{"message":"manifest unknown"},"error":"manifest unknown"}`
 
-	err := provisioner.UpgradeDistribution(
+	tests := map[string]struct {
+		output  io.ReadCloser
+		pullErr error
+	}{
+		"Docker refuses the download": {pullErr: errImageMissing},
+		"the download fails halfway":  {output: io.NopCloser(strings.NewReader(brokenDownload))},
+	}
+
+	for name, testCase := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			client := docker.NewMockAPIClient(t)
+			client.EXPECT().Ping(mock.Anything).Return(types.Ping{}, nil)
+			client.EXPECT().ImageInspect(mock.Anything, newTalosImage).
+				Return(image.InspectResponse{}, errImageMissing)
+			client.EXPECT().ImagePull(mock.Anything, newTalosImage, mock.Anything).
+				Return(testCase.output, testCase.pullErr)
+
+			err := dockerProvisioner(client).UpgradeDistribution(
+				context.Background(), "test-cluster", "v1.13.3", "v1.13.4",
+			)
+
+			require.ErrorContains(t, err, "the cluster was not changed")
+			require.ErrorContains(t, err, "manifest unknown")
+			require.NotErrorIs(t, err, clustererr.ErrRecreationRequired)
+		})
+	}
+}
+
+func TestUpgradeDistributionKeepsTheDockerClusterWithoutDocker(t *testing.T) {
+	t.Parallel()
+
+	err := talosprovisioner.NewProvisioner(nil, nil).UpgradeDistribution(
 		context.Background(), "test-cluster", "v1.13.3", "v1.13.4",
 	)
 
-	require.ErrorIs(t, err, errImageMissing)
+	require.ErrorIs(t, err, talosprovisioner.ErrDockerNotAvailable)
 	require.NotErrorIs(t, err, clustererr.ErrRecreationRequired)
 }

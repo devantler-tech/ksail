@@ -291,3 +291,26 @@ func TestUnreadableCiliumStopsInPlaceDistributionUpgrade(t *testing.T) {
 	assert.Empty(t, log.events, "no node may be upgraded")
 	assert.Zero(t, cilium.installs)
 }
+
+// The diff must announce a recreation, because that deletes the cluster.
+func TestVersionDriftSaysHowTheDistributionIsUpgraded(t *testing.T) {
+	t.Parallel()
+
+	for name, inPlace := range map[string]bool{"reboots nodes": true, "recreates the cluster": false} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			upgrader := &inPlaceDistributionUpgrader{inPlace: inPlace}
+			upgrader.distributionPin = "v1.13.10"
+
+			cmd := &cobra.Command{}
+			cmd.SetContext(t.Context())
+
+			result := cluster.ExportPlannedVersionDrift(cmd, &v1alpha1.Cluster{}, upgrader,
+				&clusterupdate.VersionInfo{DistributionVersion: "v1.13.9"})
+
+			assert.Equal(t, inPlace, result.HasRebootRequired())
+			assert.Equal(t, !inPlace, result.HasRecreateRequired())
+		})
+	}
+}

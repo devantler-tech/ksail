@@ -118,6 +118,7 @@ func versionDimensions(
 
 	planner, _ := upgrader.(clusterupdate.KubernetesUpgradePlanner)
 	imagePlanner, _ := upgrader.(clusterupdate.DistributionImagePlanner)
+	inPlace, _ := upgrader.(clusterupdate.InPlaceDistributionUpgrader)
 
 	return []versionDimension{
 		{
@@ -126,10 +127,9 @@ func versionDimensions(
 			currentVersion: current.DistributionVersion,
 			suffix:         upgrader.VersionSuffix(),
 			pinnedVersion:  upgrader.PinnedDistributionVersion(),
-			// A distinct distribution image ref means a separately-versioned OS
-			// (Talos) that upgrades by rolling reboot; otherwise the distribution
-			// version equals Kubernetes and only recreation moves it.
-			rolling:      upgrader.DistributionImageRef() != "",
+			// Talos reboots its nodes into the new version, except on Docker, where only
+			// recreation moves it.
+			rolling:      inPlace != nil && inPlace.UpgradesDistributionInPlace(),
 			imagePlanner: imagePlanner,
 			clusterName:  resolveClusterNameFromContext(ctx),
 		},

@@ -94,7 +94,11 @@ func (p *Provisioner) requestDockerRecreation(
 
 	// Recreation deletes the cluster first, so the image it needs must be here by then: a
 	// mistyped pin or an unreachable registry must not cost the user the cluster.
-	err := p.ensureTalosImage(ctx)
+	err := p.checkDockerAvailable(ctx)
+	if err == nil {
+		err = p.ensureTalosImage(ctx)
+	}
+
 	if err != nil {
 		return fmt.Errorf("the cluster was not changed: %w", err)
 	}
