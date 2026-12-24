@@ -10,8 +10,8 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// A pin that does not reach the provisioner makes update recreate a Docker cluster on
-// KSail's own Talos version instead of the declared one.
+// Without the pin, update compares a Docker cluster with the version KSail ships and recreates
+// it, on the pinned version again, every time it runs.
 func TestFactoryKeepsThePinnedTalosVersionForDocker(t *testing.T) {
 	t.Parallel()
 
