@@ -27,6 +27,7 @@ import (
 var (
 	_ clusterupdate.Upgrader                    = (*Provisioner)(nil)
 	_ clusterupdate.InPlaceDistributionUpgrader = (*Provisioner)(nil)
+	_ clusterupdate.KubernetesVersionLimiter    = (*Provisioner)(nil)
 )
 
 // UpgradesDistributionInPlace reports whether UpgradeDistribution reboots the
@@ -552,11 +553,16 @@ func (p *Provisioner) PinnedKubernetesVersion() string {
 	return ""
 }
 
-// SupportsKubernetesVersion reports whether a Talos version can run a Kubernetes version. A
-// version that cannot be read is accepted, which leaves the decision to the upgrade itself.
+// SupportsKubernetesVersion reports whether a Talos version can run a Kubernetes version. It
+// accepts what it cannot judge, such as a Talos minor version newer than this build knows:
+// the upgrade itself then fails with the reason.
 func (p *Provisioner) SupportsKubernetesVersion(talosVersion, kubernetesVersion string) bool {
 	talos, err := compatibility.ParseTalosVersion(&machine.VersionInfo{Tag: talosVersion})
 	if err != nil {
+		return true
+	}
+
+	if distributionMinorExceedsMachinerySupport(talosVersion) {
 		return true
 	}
 
@@ -604,4 +610,21 @@ func distributionVersionExceedsMachinerySupport(toVersion string) bool {
 	}
 
 	return machinery.Less(target)
+}
+
+// distributionMinorExceedsMachinerySupport reports whether a Talos version belongs to a
+// minor version that the vendored machinery does not know.
+func distributionMinorExceedsMachinerySupport(talosVersion string) bool {
+	target, err := versionresolver.ParseVersion(talosVersion)
+	if err != nil {
+		return false
+	}
+
+	machinery, err := versionresolver.ParseVersion(talosmachineryversion.Tag)
+	if err != nil {
+		return false
+	}
+
+	return target.Major > machinery.Major ||
+		(target.Major == machinery.Major && target.Minor > machinery.Minor)
 }

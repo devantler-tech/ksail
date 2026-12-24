@@ -58,6 +58,10 @@ type updateOrchestrator struct {
 	// cluster, so a baseline read before it is stale. It is set before each step
 	// that can write, never after, so a failed or partial step also counts.
 	versionsReconciled bool
+
+	// distributionTarget is the distribution version this run upgraded to, or would upgrade
+	// to in a dry run. It is empty when the distribution version stays as it is.
+	distributionTarget string
 }
 
 // clusterBaseline is the live configuration read before version reconciliation.
@@ -306,12 +310,20 @@ func (o *updateOrchestrator) reconcileClusterVersions(
 		return false, nil
 	}
 
+	return o.reconcileVersions(
+		upgrader, versionresolver.NewPromotionAwareResolver(versionresolver.NewOCIResolver()),
+	)
+}
+
+// reconcileVersions reconciles both versions against the ones the resolver finds.
+func (o *updateOrchestrator) reconcileVersions(
+	upgrader clusterupdate.Upgrader,
+	resolver versionresolver.Resolver,
+) (bool, error) {
 	currentVersions, err := upgrader.GetCurrentVersions(o.cmd.Context(), o.clusterName)
 	if err != nil {
 		return false, fmt.Errorf("failed to get current versions: %w", err)
 	}
-
-	resolver := versionresolver.NewPromotionAwareResolver(versionresolver.NewOCIResolver())
 
 	// Distribution version first (the runtime must support the target K8s version).
 	recreated, err := o.reconcileDistributionVersion(upgrader, resolver, currentVersions)
@@ -325,11 +337,10 @@ func (o *updateOrchestrator) reconcileClusterVersions(
 
 	// Then Kubernetes version. A distribution upgrade in place does not move the running
 	// Kubernetes version, but it can raise the newest one the cluster can run.
-	if _, ok := upgrader.(clusterupdate.KubernetesVersionLimiter); ok && o.versionsReconciled {
-		currentVersions, err = upgrader.GetCurrentVersions(o.cmd.Context(), o.clusterName)
-		if err != nil {
-			return false, fmt.Errorf("failed to get versions after the upgrade: %w", err)
-		}
+	if o.distributionTarget != "" && upgradesDistributionInPlace(upgrader) {
+		planned := *currentVersions
+		planned.DistributionVersion = o.distributionTarget
+		currentVersions = &planned
 	}
 
 	return o.reconcileKubernetesVersion(upgrader, resolver, currentVersions)
@@ -412,6 +423,21 @@ func (o *updateOrchestrator) reconcileKubernetesVersion(
 		applyFn:        upgrader.UpgradeKubernetes,
 		supported:      supportedKubernetesVersions(upgrader, currentVersions),
 	})
+}
+
+// upgradesDistributionInPlace reports whether a distribution upgrade keeps the cluster and
+// its Kubernetes version.
+func upgradesDistributionInPlace(upgrader clusterupdate.Upgrader) bool {
+	inPlace, ok := upgrader.(clusterupdate.InPlaceDistributionUpgrader)
+
+	return ok && inPlace.UpgradesDistributionInPlace()
+}
+
+// recordDistributionTarget remembers the distribution version the run ends on.
+func (o *updateOrchestrator) recordDistributionTarget(dimension, version string) {
+	if dimension == distributionLabel {
+		o.distributionTarget = version
+	}
 }
 
 // supportedKubernetesVersions returns the filter that leaves out Kubernetes versions the
@@ -498,6 +524,8 @@ func (o *updateOrchestrator) executeVersionUpgrade(params versionUpgradeParams) 
 	})
 
 	if o.dryRun {
+		o.recordDistributionTarget(params.upgradeType, path[len(path)-1].Version.Original)
+
 		return o.reportVersionUpgradeDryRun(params.upgradeType, path)
 	}
 
@@ -629,6 +657,8 @@ func (o *updateOrchestrator) applyRemainingUpgradeSteps(
 		})
 	}
 
+	o.recordDistributionTarget(params.upgradeType, targetVersion)
+
 	notify.WriteMessage(notify.Message{
 		Type: notify.SuccessType,
 		Content: fmt.Sprintf(
@@ -718,6 +748,7 @@ func (o *updateOrchestrator) reportPinnedUpgradePreamble(
 	})
 
 	if o.dryRun {
+		o.recordDistributionTarget(label, pinnedVersion)
 		notify.Infof(progressWriter(o.cmd),
 			"Dry run complete. Would upgrade %s to pinned version %s.", label, pinnedVersion)
 
@@ -764,6 +795,8 @@ func (o *updateOrchestrator) executePinnedUpgrade(
 			upgrader, label, dimension, pinnedVersion, currentVersion, upgradeErr,
 		)
 	}
+
+	o.recordDistributionTarget(dimension, pinnedVersion)
 
 	notify.WriteMessage(notify.Message{
 		Type:    notify.SuccessType,

@@ -64,8 +64,32 @@ func mergeVersionDrift(
 
 	resolver := versionresolver.NewPromotionAwareResolver(versionresolver.NewOCIResolver())
 
-	for _, dimension := range versionDimensions(ctx, upgrader, current) {
-		mergeDimensionDrift(cmd, mainDiff, resolver, dimension)
+	mergeDimensionsDrift(cmd, mainDiff, resolver, upgrader, current,
+		versionDimensions(ctx, upgrader, current))
+}
+
+// mergeDimensionsDrift merges the drift of each dimension. Like update, it checks which
+// Kubernetes versions are supported against the distribution version update would end on.
+func mergeDimensionsDrift(
+	cmd *cobra.Command,
+	mainDiff *clusterupdate.UpdateResult,
+	resolver versionresolver.Resolver,
+	upgrader clusterupdate.Upgrader,
+	current *clusterupdate.VersionInfo,
+	dimensions []versionDimension,
+) {
+	for _, dimension := range dimensions {
+		if dimension.supported != nil {
+			dimension.supported = supportedKubernetesVersions(upgrader, current)
+		}
+
+		target := mergeDimensionDrift(cmd, mainDiff, resolver, dimension)
+		if target != "" && dimension.label == distributionLabel &&
+			upgradesDistributionInPlace(upgrader) {
+			planned := *current
+			planned.DistributionVersion = target
+			current = &planned
+		}
 	}
 }
 
@@ -149,29 +173,31 @@ func versionDimensions(
 }
 
 // mergeDimensionDrift resolves one dimension's target version and, when the
-// cluster is behind it, appends a drift change to the diff result.
+// cluster is behind it, appends a drift change to the diff result and returns the target.
 func mergeDimensionDrift(
 	cmd *cobra.Command,
 	mainDiff *clusterupdate.UpdateResult,
 	resolver versionresolver.Resolver,
 	dimension versionDimension,
-) {
+) string {
 	target, reason, ok := resolveDimensionTarget(cmd, resolver, dimension)
 	if !ok {
-		return
+		return ""
 	}
 
 	if isDowngrade(dimension.currentVersion, target) {
-		return
+		return ""
 	}
 
 	if versionsEqual(dimension.currentVersion, target) {
 		mergeDistributionImageDrift(cmd, mainDiff, dimension)
 
-		return
+		return ""
 	}
 
 	appendVersionChange(mainDiff, dimension, target, reason)
+
+	return target
 }
 
 func mergeDistributionImageDrift(
@@ -262,7 +288,7 @@ func resolveDimensionTarget(
 		return "", "", false
 	}
 
-	return path[len(path)-1].Version.Original, "latest stable available upstream", true
+	return path[len(path)-1].Version.Original, "latest supported version", true
 }
 
 // appendVersionChange records a version drift as a Change in the appropriate

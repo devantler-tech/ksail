@@ -15,5 +15,7 @@ func TestSupportsKubernetesVersion(t *testing.T) {
 	assert.True(t, provisioner.SupportsKubernetesVersion("v1.13.10", "v1.36.8"))
 	assert.False(t, provisioner.SupportsKubernetesVersion("v1.13.10", "v1.37.0"))
 	assert.True(t, provisioner.SupportsKubernetesVersion("v1.14.6", "v1.37.0"))
+	// A Talos version newer than this build knows: the upgrade itself reports the problem.
+	assert.True(t, provisioner.SupportsKubernetesVersion("v1.99.0", "v1.37.0"))
 	assert.True(t, provisioner.SupportsKubernetesVersion("unknown", "v1.37.0"))
 }
