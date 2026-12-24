@@ -155,6 +155,8 @@ linters:
         - k8s.io/kubelet
         # containerd v2.4.1 asks for cri-client v0.37.0, which needs the held cri-api (#7259).
         - k8s.io/cri-client
+        # k9s v0.60.0 raises mpb past the one-value ProxyReader loft-sh/image calls.
+        - github.com/vbauerster/mpb/v8
         # rekor-tiles raises the exporter past the option Kyverno v1.19.2 still calls.
         - go.opentelemetry.io/otel/exporters/prometheus
     wsl_v5:
