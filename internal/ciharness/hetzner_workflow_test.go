@@ -33,8 +33,9 @@ type hetznerWorkflow struct {
 		} `yaml:"workflow_dispatch"`
 	} `yaml:"on"`
 	Jobs map[string]struct {
-		If       string   `yaml:"if"`
-		Needs    []string `yaml:"needs"`
+		If       string            `yaml:"if"`
+		Needs    []string          `yaml:"needs"`
+		Outputs  map[string]string `yaml:"outputs"`
 		Strategy struct {
 			Matrix map[string]any `yaml:"matrix"`
 		} `yaml:"strategy"`
@@ -826,7 +827,8 @@ func TestHetznerSystemTestStartsOnlyInAnEmptyProject(t *testing.T) {
 				t.Context(), "bash", "-c", step.Run,
 			)
 			command.Dir = dir
-			command.Env = append(os.Environ(), "PATH="+dir+":"+os.Getenv("PATH"))
+			command.Env = append(os.Environ(), "PATH="+dir+":"+os.Getenv("PATH"),
+				"GITHUB_RUN_ATTEMPT=1", "GITHUB_OUTPUT="+filepath.Join(dir, "output"))
 
 			output, err := command.CombinedOutput()
 
@@ -842,5 +844,44 @@ func TestHetznerSystemTestStartsOnlyInAnEmptyProject(t *testing.T) {
 			require.Error(t, err)
 			assert.Contains(t, string(output), wantErr)
 		})
+	}
+}
+
+// TestHetznerSystemTestRefusesACheckFromAnEarlierAttempt covers a retry of only the failed
+// test job, for which GitHub reuses the earlier check instead of running it again.
+func TestHetznerSystemTestRefusesACheckFromAnEarlierAttempt(t *testing.T) {
+	t.Parallel()
+
+	var workflow hetznerWorkflow
+	require.NoError(t, yaml.Unmarshal(
+		readRepoFile(t, ".github/workflows/system-test-hetzner.yaml"), &workflow,
+	))
+
+	guard := workflow.Jobs["verify-project-free"]
+	assert.Equal(t, "${{ steps.verify.outputs.attempt }}", guard.Outputs["attempt"])
+	assert.Contains(t,
+		findHarnessStep(t, guard.Steps, "🔎 Verify the project is empty").Run,
+		`printf 'attempt=%s\n' "$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"`,
+	)
+
+	step := workflow.Jobs["system-test"].Steps[0]
+	require.Equal(t, "🔎 Require a check from this attempt", step.Name)
+	assert.Equal(t,
+		"${{ needs.verify-project-free.outputs.attempt }}", step.Env["CHECKED_ATTEMPT"],
+	)
+
+	for checked, wantRefused := range map[string]bool{"2": false, "1": true, "": true} {
+		//nolint:gosec // Runs the reviewed workflow step.
+		command := exec.CommandContext(t.Context(), "bash", "-c", step.Run)
+
+		command.Env = append(os.Environ(), "CHECKED_ATTEMPT="+checked, "GITHUB_RUN_ATTEMPT=2")
+
+		output, err := command.CombinedOutput()
+		if wantRefused {
+			require.Error(t, err, "checked in attempt %q", checked)
+			assert.Contains(t, string(output), "Re-run all jobs")
+		} else {
+			require.NoError(t, err, string(output))
+		}
 	}
 }

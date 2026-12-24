@@ -219,6 +219,8 @@ jobs:
     environment: ci
     permissions:
       contents: read
+    outputs:
+      attempt: ${{ steps.verify.outputs.attempt }}
     steps:
       - name: 📄 Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -226,6 +228,7 @@ jobs:
           persist-credentials: false
 
       - name: 🔎 Verify the project is empty
+        id: verify
         shell: bash
         timeout-minutes: 7
         env:
@@ -240,6 +243,7 @@ jobs:
           elif [[ "$status" -ne 0 ]]; then
             echo '::error::The shared Hetzner project could not be read, so no test cluster was created.'
           fi
+          printf 'attempt=%s\n' "$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
           exit "$status"
 
   system-test:
@@ -260,6 +264,17 @@ jobs:
         # selected distribution; direct providers take the smoke path and Talos takes the full path.
         include: ${{ github.event_name == 'schedule' && fromJSON('[{"init":false,"distribution":"K3s","suffix":"k3s-smoke","args":"","smoke":true},{"init":false,"distribution":"Vanilla","suffix":"vanilla-smoke","args":"","smoke":true},{"init":true,"distribution":"Talos","suffix":"default-init","args":"","smoke":false},{"init":false,"distribution":"Talos","suffix":"default-noinit","args":"","smoke":false},{"init":true,"distribution":"Talos","suffix":"fullstack","args":"--cni Cilium --csi Enabled --load-balancer Enabled --metrics-server Enabled --policy-engine Kyverno --cert-manager Enabled --gitops-engine Flux --local-registry ghcr.io/devantler-tech/ksail/system-test-manifests","smoke":false},{"init":true,"distribution":"Talos","suffix":"altstack","args":"--cni Calico --csi Disabled --load-balancer Disabled --metrics-server Disabled --policy-engine Gatekeeper --gitops-engine ArgoCD --local-registry ghcr.io/devantler-tech/ksail/system-test-manifests","smoke":false}]') || fromJSON(format('[{{"init":{0},"distribution":"{1}","suffix":"dispatch","args":"","smoke":{2}}}]', inputs.init, inputs.distribution, inputs.distribution != 'Talos')) }}
     steps:
+      # Retrying only this job reuses the earlier check, and the project may be in use by now.
+      - name: 🔎 Require a check from this attempt
+        shell: bash
+        env:
+          CHECKED_ATTEMPT: ${{ needs.verify-project-free.outputs.attempt }}
+        run: |
+          if [[ "$CHECKED_ATTEMPT" != "$GITHUB_RUN_ATTEMPT" ]]; then
+            echo '::error::The Hetzner project was not checked in this attempt. Re-run all jobs instead of only the failed ones.'
+            exit 1
+          fi
+
       - name: 📄 Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
