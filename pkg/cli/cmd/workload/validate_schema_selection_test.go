@@ -97,12 +97,9 @@ func TestValidateSelectedSchemaLocations(t *testing.T) {
 	run("warm")
 	require.Positive(t, requests.Load(), "warming must use real registry responses")
 	offline.Store(true)
-	requests.Store(0)
-	run("default-control")
-	require.Positive(t, requests.Load(), "the absent earlier registry must reproduce the failure")
 
 	for _, phase := range []string{
-		"only", "invalid-enum", "invalid-type", "local", "typing-choice",
+		"default", "only", "invalid-enum", "invalid-type", "local", "typing-choice",
 		"missing-local", "empty", "blank", "invalid-mode", "empty-mode",
 	} {
 		requests.Store(0)
@@ -115,6 +112,9 @@ func TestValidateSelectedSchemaLocations(t *testing.T) {
 		)
 	}
 
+	requests.Store(0)
+	run("builtin-offline")
+	require.Positive(t, requests.Load(), "a built-in kind must still ask the built-in registry")
 	requests.Store(0)
 	run("missing-cache")
 	require.Positive(t, requests.Load(), "an incomplete cache can attempt transport and must fail")
@@ -236,6 +236,8 @@ func selectedSchemaInput(t *testing.T, phase string) (string, string) {
 	switch phase {
 	case "warm", "untrusted-tls", "missing-cache":
 		return strings.ReplaceAll(selectionHelmRelease, "${HISTORY}", "3"), selectionCatalogue
+	case "builtin-offline":
+		return "apiVersion: v1\nkind: Namespace\nmetadata:\n  name: demo\n", selectionCatalogue
 	case "invalid-enum":
 		return strings.ReplaceAll(
 			selectionHelmRelease,
@@ -329,7 +331,7 @@ func selectedSchemaArguments(phase, location string) []string {
 	}
 
 	switch phase {
-	case "warm", "default-control":
+	case "warm", "default", "builtin-offline":
 		return args
 	case "invalid-mode":
 		return append(args, "--schema-location-mode", "unsupported")
@@ -349,7 +351,7 @@ func assertSelectedSchemaResult(t *testing.T, phase, output string, err error) {
 	case "warm":
 		require.NoError(t, err, output)
 		selectedCachedSchema(t)
-	case "only", "local", "typing-choice":
+	case "default", "only", "local", "typing-choice":
 		require.NoError(t, err, output)
 	case "empty":
 		require.Error(t, err, output)
