@@ -33,6 +33,11 @@ linters:
       - linters:
           - goconst
         path: _test\.go$
+      # age 1.4.0 deprecates its X25519 functions in favour of post-quantum keys. KSail must keep
+      # reading the X25519 keys people already have. Other deprecations stay reported.
+      - linters:
+          - staticcheck
+        text: "SA1019: filippo\\.io/age\\.\\w*X25519\\w* is deprecated"
       # Tests that mutate shared global state (SetClusterStabilityCheckForTests) cannot run in parallel
       - linters:
           - paralleltest

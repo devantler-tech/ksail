@@ -443,9 +443,9 @@ Files: LICENSE
 Material: ma6571bb12a5d425f (copyright-header), SHA-256 903049794a1896ecdedc256d0e7bd802e269eb77eec690cbf158400fd3ae16ee
 Material: mb6f348007ba55fc6 (copyright-header), SHA-256 112e8414dd45ff260e20bfd952bfa31024a89e0d8bd10f83c52d59d2a2f98d6f
 
-Component: filippo.io/age@v1.3.2
-Source: https://proxy.golang.org/filippo.io/age/@v/v1.3.2.zip
-Selected Go source checksum: h1:r6RSZLFSMm6rzKepZ7ZAYkKCu14f3/Me8c7uKYh7C8c=
+Component: filippo.io/age@v1.4.0
+Source: https://proxy.golang.org/filippo.io/age/@v/v1.4.0.zip
+Selected Go source checksum: h1:1WiolPTPrUqRHJEnqIBkUs31omwmDJTLFwVln7MHorI=
 Raw classifier detections: BSD-3-Clause
 Effective package-admission terms: BSD-3-Clause
 Packages:
