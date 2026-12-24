@@ -58,9 +58,7 @@ type ConfigManager struct {
 	// versionContract controls which Talos version-gated config fields are generated.
 	// Defaults to the version contract for the tracked Hetzner bootstrap ISO.
 	versionContract *talosconfig.VersionContract
-	// extensions is the list of Talos Image Factory official extension names.
-	// When non-empty, machine.install.image is patched to use a factory installer.
-	extensions []string
+	factory         factoryConfig
 	// envLookup expands environment placeholders in machine config patches.
 	envLookup func(string) (string, bool)
 }
@@ -120,11 +118,19 @@ func (m *ConfigManager) WithAdditionalPatches(patches []Patch) *ConfigManager {
 	return m
 }
 
-// WithExtensions sets the Talos Image Factory official extension names.
-// When non-empty, machine.install.image is patched to use a factory installer
-// image containing the specified extensions.
+// WithExtensions sets the official extensions included in the Image Factory installer.
 func (m *ConfigManager) WithExtensions(extensions []string) *ConfigManager {
-	m.extensions = extensions
+	m.factory.extensions = extensions
+	m.config = nil
+	m.configLoaded = false
+
+	return m
+}
+
+// WithInstallerVersion sets the exact Talos release for the Image Factory installer.
+// The version contract separately controls the shape of the machine configuration.
+func (m *ConfigManager) WithInstallerVersion(version string) *ConfigManager {
+	m.factory.version = version
 	m.config = nil
 	m.configLoaded = false
 
@@ -175,13 +181,13 @@ func (m *ConfigManager) Load(_ configmanager.LoadOptions) (*Configs, error) {
 	}
 
 	// Create Configs from patches (with extensions if configured)
-	configs, err := newConfigsWithExtensions(
+	configs, err := newConfigsWithFactory(
 		m.clusterName,
 		m.kubernetesVersion,
 		m.networkCIDR,
 		patches,
 		versionContract,
-		m.extensions,
+		m.factory,
 	)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create Talos configs: %w", err)

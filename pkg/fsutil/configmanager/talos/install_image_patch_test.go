@@ -124,3 +124,42 @@ func TestConfigsInstallImagePatchLastWins(t *testing.T) {
 		assert.Empty(t, image)
 	})
 }
+
+// Deleting the native installer document must hide neither a legacy image pin nor
+// a pin that belongs to the other node role: KSail still replaces both.
+func TestConfigsInstallImagePatchSurvivesUnrelatedDeletion(t *testing.T) {
+	t.Parallel()
+
+	const (
+		pinned       = "registry.example.com/installer:v1.14.4"
+		legacy       = "machine:\n  install:\n    image: " + pinned + "\n"
+		native       = "apiVersion: v1alpha1\nkind: UnattendedInstallConfig\n"
+		nativePin    = native + "installer:\n  image: " + pinned + "\n"
+		nativeDelete = native + "$patch: delete\n"
+	)
+
+	cluster, controlPlane, worker := talos.PatchScopeCluster,
+		talos.PatchScopeControlPlane, talos.PatchScopeWorker
+
+	for name, test := range map[string]struct {
+		pinScope, deleteScope talos.PatchScope
+		pin, want             string
+	}{
+		"legacy pin":               {cluster, cluster, legacy, pinned},
+		"other role's legacy pin":  {controlPlane, worker, legacy, pinned},
+		"other role's native pin":  {controlPlane, worker, nativePin, pinned},
+		"shared pin, one deletion": {cluster, worker, nativePin, pinned},
+		"same native document":     {cluster, cluster, nativePin, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			image, found := talos.InstallImageFromPatchesForTest([]talos.Patch{
+				{Scope: test.pinScope, Content: []byte(test.pin)},
+				{Scope: test.deleteScope, Content: []byte(nativeDelete)},
+			})
+			assert.Equal(t, test.want, image)
+			assert.Equal(t, test.want != "", found)
+		})
+	}
+}
