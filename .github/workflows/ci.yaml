@@ -179,6 +179,8 @@ jobs:
               # run them, so renaming or adding one re-checks the docs filter.
               - 'docs/tests/**'
               - 'docs/package.json'
+              # TestEveryThirdPartySkillHasANotice reads the installed skills and their notices.
+              - '.agents/**'
               # Authenticate every copied byte, including embedded data and
               # metadata edits that the shared Go source filter does not select.
               - 'third_party/cel-go/**'
@@ -1314,6 +1316,7 @@ jobs:
           bash "$script"
 
       - name: ⚙️ Setup Go
+        id: setup-go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
@@ -1321,6 +1324,15 @@ jobs:
 
       - name: ♻️ Restore Go modules
         uses: devantler-tech/ksail/.github/actions/restore-go-modules@93412f612d35018a21eafd7cf28b523b92f5038a
+
+      # The shared Go tests keep these compiled packages on main. The step names their cache key and
+      # path exactly. Without a match everything is compiled here, which is only slower.
+      - name: ♻️ Restore the compiled Go tests from main
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: /home/runner/.cache/go-build
+          key: go-build-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.setup-go.outputs.go-version }}-.-test-${{ hashFiles('./go.mod', './go.sum') }}
+          restore-keys: go-build-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.setup-go.outputs.go-version }}-.-test-
 
       - name: 📝 Generate JSON schema
         if: needs.changes.outputs.schema == 'true'
@@ -2108,7 +2120,7 @@ jobs:
       # This job already waits for the producer. Reuse its exact sealed bytes
       # instead of restoring Go modules or compiling again after cache eviction.
       - name: 📥 Restore KSail binary
-        uses: devantler-tech/ksail/.github/actions/restore-ksail-binary@749ce4fa7764aacd57cdce300b1785a1b4743657
+        uses: devantler-tech/ksail/.github/actions/restore-ksail-binary@cf50e5a41b39c94dd3aac666d3d6717e3ed3c5d6
         with:
           artifact-id: ${{ needs.build-artifact.outputs.artifact-id }}
           binary-sha256: ${{ needs.build-artifact.outputs.binary-sha256 }}
@@ -2424,7 +2436,7 @@ jobs:
         timeout-minutes: 2
         continue-on-error: true
         # Pin the identical published action until actionlint supports $/ references.
-        uses: devantler-tech/ksail/.github/actions/restore-ksail-binary@749ce4fa7764aacd57cdce300b1785a1b4743657
+        uses: devantler-tech/ksail/.github/actions/restore-ksail-binary@cf50e5a41b39c94dd3aac666d3d6717e3ed3c5d6
         with:
           artifact-id: ${{ needs.build-artifact.outputs.artifact-id }}
           binary-sha256: ${{ needs.build-artifact.outputs.binary-sha256 }}
@@ -2729,6 +2741,7 @@ jobs:
           ref: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
 
       - name: ⚙️ Setup Go
+        id: setup-go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
@@ -2738,6 +2751,13 @@ jobs:
       # stream failed the job on a pull request that changed go.sum (#8053).
       - name: ♻️ Restore Go modules
         uses: devantler-tech/ksail/.github/actions/restore-go-modules@93412f612d35018a21eafd7cf28b523b92f5038a
+
+      - name: ♻️ Restore the compiled Go tests from main
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: /home/runner/.cache/go-build
+          key: go-build-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.setup-go.outputs.go-version }}-.-test-${{ hashFiles('./go.mod', './go.sum') }}
+          restore-keys: go-build-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.setup-go.outputs.go-version }}-.-test-
 
       # -count=1 is load-bearing: this test's real subject is a YAML file the Go build graph
       # cannot see, so a cached PASS from an earlier run would be replayed over a changed
@@ -2937,6 +2957,7 @@ jobs:
           bash "$script"
 
       - name: ⚙️ Setup Go
+        id: setup-go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
@@ -2944,6 +2965,13 @@ jobs:
 
       - name: ♻️ Restore Go modules
         uses: devantler-tech/ksail/.github/actions/restore-go-modules@93412f612d35018a21eafd7cf28b523b92f5038a
+
+      - name: ♻️ Restore the compiled Go tests from main
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: /home/runner/.cache/go-build
+          key: go-build-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.setup-go.outputs.go-version }}-.-test-${{ hashFiles('./go.mod', './go.sum') }}
+          restore-keys: go-build-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.setup-go.outputs.go-version }}-.-test-
 
       # -count=1 is load-bearing: the files under test are invisible to the Go build graph,
       # so a cached PASS from an earlier run would be replayed over the changed configuration.
@@ -2975,6 +3003,7 @@ jobs:
           bash "$script"
 
       - name: ⚙️ Setup Go
+        id: setup-go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
@@ -2982,6 +3011,13 @@ jobs:
 
       - name: ♻️ Restore Go modules
         uses: devantler-tech/ksail/.github/actions/restore-go-modules@93412f612d35018a21eafd7cf28b523b92f5038a
+
+      - name: ♻️ Restore the compiled Go tests from main
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: /home/runner/.cache/go-build
+          key: go-build-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.setup-go.outputs.go-version }}-.-test-${{ hashFiles('./go.mod', './go.sum') }}
+          restore-keys: go-build-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.setup-go.outputs.go-version }}-.-test-
 
       - name: 📥 Download Go modules before the audit
         # Retry transport failures here; the audit verdict itself remains a single run.
@@ -3035,7 +3071,7 @@ jobs:
         with:
           persist-credentials: false
       - name: 🧹 Free runner disk
-        uses: devantler-tech/ksail/.github/actions/free-disk-space@749ce4fa7764aacd57cdce300b1785a1b4743657
+        uses: devantler-tech/ksail/.github/actions/free-disk-space@cf50e5a41b39c94dd3aac666d3d6717e3ed3c5d6
       - name: ⚙️ Setup Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
@@ -3127,14 +3163,14 @@ jobs:
     name: Retired repository links
     permissions:
       contents: read
-    uses: devantler-tech/.github/.github/workflows/validate-retired-repo-links.yaml@ab2b3e3c2b8e77595d8e6694341adee4cb61ad77 # v26.21.40
+    uses: devantler-tech/.github/.github/workflows/validate-retired-repo-links.yaml@178822b8e7b9ee7ab73eaa78e7a033695077a526 # v26.22.2
 
   megalinter:
     name: MegaLinter
     if: ${{ !inputs.run_local_recovery_trial }}
     permissions:
       contents: read
-    uses: devantler-tech/.github/.github/workflows/validate-megalinter.yaml@ab2b3e3c2b8e77595d8e6694341adee4cb61ad77 # v26.21.40
+    uses: devantler-tech/.github/.github/workflows/validate-megalinter.yaml@178822b8e7b9ee7ab73eaa78e7a033695077a526 # v26.22.2
     with:
       flavor: go
       use-current-actionlint: true
@@ -3189,7 +3225,7 @@ jobs:
       ]
     if: ${{ always() }}
     steps:
-      - uses: devantler-tech/.github/actions/aggregate-job-checks@ab2b3e3c2b8e77595d8e6694341adee4cb61ad77 # v26.21.40
+      - uses: devantler-tech/.github/actions/aggregate-job-checks@178822b8e7b9ee7ab73eaa78e7a033695077a526 # v26.22.2
         with:
           check-workflow-startup: ${{ contains(fromJSON('["pull_request","push","merge_group"]'), github.event_name) }}
           job-results: >-
