@@ -33,6 +33,7 @@ import (
 	"github.com/spf13/pflag"
 	"k8s.io/client-go/kubernetes"
 	clientcmdapi "k8s.io/client-go/tools/clientcmd/api"
+	kindv1alpha4 "sigs.k8s.io/kind/pkg/apis/config/v1alpha4"
 )
 
 // ExportReconcileClusterVersions exercises the real version-update orchestration.
@@ -1185,8 +1186,12 @@ func ExportConfirmOtherCluster(
 		override := clusterNameOverride{name: cmp.Or(name, target.Name), fromFlag: name != ""}
 
 		ctx := &localregistry.Context{
-			ClusterCfg: target, TalosConfig: &talosconfigmanager.Configs{Name: override.name},
+			ClusterCfg:  target,
+			KindConfig:  &kindv1alpha4.Cluster{Name: override.name},
+			K3dConfig:   &v1alpha5.SimpleConfig{},
+			TalosConfig: &talosconfigmanager.Configs{Name: override.name},
 		}
+		ctx.K3dConfig.Name = override.name
 
 		// applyResolvedNameOverride would also generate new certificates for each Talos case.
 		if override.name != "" && !keepsConfiguredContext(ctx, override, existingClusterTarget) {

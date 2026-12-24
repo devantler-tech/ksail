@@ -30,8 +30,9 @@ const (
 	spacedContext  = localTalosFile + "    connection:\n      context: \" admin@old \"\n"
 	undistributed  = configHead + "metadata:\n  name: local\nspec:\n  cluster:\n" +
 		"    connection:\n      context: admin@local\n"
-	eksFile = configHead + "metadata:\n  name: my-project\nspec:\n  cluster:\n    distribution: EKS\n"
-	aksFile = configHead + "metadata:\n  name: local\nspec:\n  cluster:\n    distribution: AKS\n" +
+	customKind = configHead + "metadata:\n  name: local\nspec:\n  cluster:\n    connection:\n      context: lab\n"
+	eksFile    = configHead + "metadata:\n  name: my-project\nspec:\n  cluster:\n    distribution: EKS\n"
+	aksFile    = configHead + "metadata:\n  name: local\nspec:\n  cluster:\n    distribution: AKS\n" +
 		"    provider: Azure\n    connection:\n      context: old\n"
 )
 
@@ -61,6 +62,7 @@ func TestUpdateOfAnotherClusterNeedsConsent(t *testing.T) {
 		"the described context":         {localTalosFile, "--context admin@local", ""},
 		"a file without a name":         {namelessFile, "--name prod", ""},
 		"a file with only its context":  {contextOnlyFile, "--name local", ""},
+		"a custom context, kept":        {customKind, "--provider Docker", ""},
 		"EKS, named in its own config":  {eksFile, "--name eks-prod", ""},
 		"AKS, the described cluster":    {aksFile, "--name local --provider Azure", ""},
 		"AKS, another name":             {aksFile, "--name prod --provider Azure", "name is prod, not local"},
@@ -216,26 +218,38 @@ func TestOptionsMayRepeatTheEffectiveConfiguration(t *testing.T) {
 func TestTheQuestionDoesNotShowTheValueOfAVariable(t *testing.T) {
 	t.Cleanup(confirm.SetTTYCheckerForTests(func() bool { return false }))
 	clearTargetSettings(t)
-	t.Setenv("TEST_CONTEXT", "hidden-value")
 
-	path := filepath.Join(t.TempDir(), "ksail.yaml")
-	file := localTalosFile + "    connection:\n      context: ${TEST_CONTEXT}\n"
-	require.NoError(t, os.WriteFile(path, []byte(file), 0o600))
+	for name, test := range map[string]struct{ value, args, difference string }{
+		"replaced by an option": {
+			"hidden-value", "--context lab", "context is lab, not ${TEST_CONTEXT}",
+		},
+		"kept for another distribution": {
+			"admin@hidden-value", "--distribution K3s", "context is ${TEST_CONTEXT}, not admin@local",
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Setenv("TEST_CONTEXT", test.value)
 
-	cmd := cluster.NewUpdateCmd()
+			path := filepath.Join(t.TempDir(), "ksail.yaml")
+			file := localTalosFile + "    connection:\n      context: ${TEST_CONTEXT}\n"
+			require.NoError(t, os.WriteFile(path, []byte(file), 0o600))
 
-	var output strings.Builder
+			cmd := cluster.NewUpdateCmd()
 
-	cmd.SetOut(&output)
-	cmd.SetErr(&output)
-	require.NoError(t, cmd.ParseFlags([]string{"--context", "lab"}))
+			var output strings.Builder
 
-	_, err := cluster.ExportConfirmOtherCluster(cmd, path, false)
-	require.ErrorIs(t, err, cluster.ErrOtherClusterConsentRequired)
+			cmd.SetOut(&output)
+			cmd.SetErr(&output)
+			require.NoError(t, cmd.ParseFlags(strings.Fields(test.args)))
 
-	message := output.String() + err.Error()
-	assert.Contains(t, message, "context is lab, not ${TEST_CONTEXT}")
-	assert.NotContains(t, message, "hidden-value")
+			_, err := cluster.ExportConfirmOtherCluster(cmd, path, false)
+			require.ErrorIs(t, err, cluster.ErrOtherClusterConsentRequired)
+
+			message := output.String() + err.Error()
+			assert.Contains(t, message, test.difference)
+			assert.NotContains(t, message, "hidden-value")
+		})
+	}
 }
 
 // A variable that is left over in the shell must not hide that the file was written for another cluster.

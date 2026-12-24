@@ -190,15 +190,16 @@ func differencesFromFile(
 
 	// A variable in the file can hold a secret, so the question shows the variable and not its value.
 	writtenValue := strings.TrimSpace(envvar.Expand(inFile.writtenContext))
-	shown := map[string]string{writtenValue: inFile.writtenContext}
+	show := func(value string) string {
+		if value == writtenValue {
+			return cmp.Or(inFile.writtenContext, value)
+		}
+
+		return value
+	}
 
 	compare := func(field, inFile, targeted string) {
-		difference := fmt.Sprintf(
-			"%s is %s, not %s",
-			field,
-			targeted,
-			cmp.Or(shown[inFile], inFile),
-		)
+		difference := fmt.Sprintf("%s is %s, not %s", field, show(targeted), show(inFile))
 		if inFile != "" && targeted != "" && inFile != targeted &&
 			!slices.Contains(differences, difference) {
 			differences = append(differences, difference)
