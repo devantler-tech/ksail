@@ -1,6 +1,7 @@
 package pluginsig_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"errors"
@@ -24,7 +25,9 @@ func signedTarball(t *testing.T, data []byte) ([]byte, string) {
 		t.Fatalf("generate keypair: %v", err)
 	}
 
-	protoBundle, err := sign.Bundle(&sign.PlainData{Data: data}, keypair, sign.BundleOptions{})
+	protoBundle, err := sign.Bundle(
+		&sign.PlainData{DataReader: bytes.NewReader(data)}, keypair, sign.BundleOptions{},
+	)
 	if err != nil {
 		t.Fatalf("sign bundle: %v", err)
 	}
