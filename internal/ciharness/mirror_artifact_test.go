@@ -980,8 +980,21 @@ func TestSystemTestRetriesEachDownloadThatMayFail(t *testing.T) {
 		assert.Equal(t, "steps."+first.ID+".outcome == 'failure'", again.If)
 		assert.Equal(t, first.Uses, again.Uses)
 		assert.Equal(t, first.With, again.With)
-		assert.False(t, again.ContinueOnError, again.Name)
 		assert.Positive(t, first.TimeoutMinutes, first.Name)
+
+		// A second try that may fail as well needs a last one that may not.
+		last := again
+		if again.ContinueOnError {
+			assert.Positive(t, again.TimeoutMinutes, again.Name)
+			require.Less(t, number+2, len(steps), again.Name)
+
+			last = steps[number+2]
+			assert.Equal(t, "steps."+again.ID+".outcome == 'failure'", last.If)
+			assert.Equal(t, first.Uses, last.Uses)
+			assert.Equal(t, first.With, last.With)
+		}
+
+		assert.False(t, last.ContinueOnError, last.Name)
 
 		retried = append(retried, first.Name)
 	}
