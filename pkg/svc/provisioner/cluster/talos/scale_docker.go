@@ -297,6 +297,10 @@ func (p *Provisioner) removeDockerNodes(
 
 		group.Go(func() error {
 			removeErr := p.removeDockerContainer(ctx, ctr.ID)
+			if removeErr == nil {
+				p.deleteRemovedK8sNode(ctx, clusterName, nodeName)
+			}
+
 			results[idx] = nodeRemovalResult{name: nodeName, err: removeErr}
 
 			return nil // errors collected in results; don't cancel sibling goroutines
@@ -349,6 +353,7 @@ func (p *Provisioner) removeControlPlaneNodesSequentially(
 			)
 		}
 
+		p.deleteRemovedK8sNode(ctx, clusterName, nodeName)
 		recordAppliedChange(result, RoleControlPlane, nodeName, "removed")
 
 		_, _ = fmt.Fprintf(
@@ -358,6 +363,21 @@ func (p *Provisioner) removeControlPlaneNodesSequentially(
 	}
 
 	return nil
+}
+
+// deleteRemovedK8sNode deletes the Kubernetes entry of a node whose container is gone.
+// Without it the node stays listed as NotReady. The node itself is already removed, so a
+// failure is only reported.
+func (p *Provisioner) deleteRemovedK8sNode(ctx context.Context, clusterName, nodeName string) {
+	clientset, err := p.createK8sClient(clusterName)
+	if err != nil {
+		_, _ = fmt.Fprintf(p.logWriter,
+			"    ⚠ Node %s is still listed in Kubernetes: %v\n", nodeName, err)
+
+		return
+	}
+
+	p.deleteK8sNode(ctx, clientset, nodeName)
 }
 
 // collectResults records operation outcomes and returns the first error encountered.
