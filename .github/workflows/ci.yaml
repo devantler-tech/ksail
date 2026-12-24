@@ -1206,10 +1206,10 @@ jobs:
           printf 'key=calico-baseline-bin-v1-%s-%s-%s-cgo%s-%s-%s-%s-%s-%s\n' \
             "$go_version" "$goos" "$goarch" "$cgo_enabled" "${ImageOS:?}" "${ImageVersion:?}" \
             "$build_env" "$BASELINE_REF" "$RECIPE_HASH" >> "$GITHUB_OUTPUT"
-          printf 'go-version=%s\ngoos=%s\ngoarch=%s\ncgo-enabled=%s\n' \
-            "$go_version" "$goos" "$goarch" "$cgo_enabled" >> "$GITHUB_OUTPUT"
-          # The key is too long for an artifact name.
-          printf 'artifact=calico-baseline-main-%s\n' "$(sha256sum "$GITHUB_OUTPUT" | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT"
+          # The key is too long for an artifact name, so that gets a hash of the line above.
+          artifact_hash=$(sha256sum "$GITHUB_OUTPUT" | cut -d ' ' -f 1)
+          printf 'go-version=%s\ngoos=%s\ngoarch=%s\ncgo-enabled=%s\nartifact=calico-baseline-main-%s\n' \
+            "$go_version" "$goos" "$goarch" "$cgo_enabled" "$artifact_hash" >> "$GITHUB_OUTPUT"
 
       - name: ♻️ Restore Calico baseline binary
         id: calico-cache
