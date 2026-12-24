@@ -3,7 +3,8 @@ title: CI/CD Integration
 description: The recommended KSail CI/CD shape — an offline validate-and-scan gate on every pull request, ordered manifest-then-node delivery on merge, and one-step ephemeral clusters in GitHub Actions.
 ---
 
-import { Steps, TabItem, Tabs } from "@astrojs/starlight/components";
+import { Code, Steps, TabItem, Tabs } from "@astrojs/starlight/components";
+import checkManifests from "../../../examples/check-manifests.yaml?raw";
 
 KSail is a single static binary, so CI/CD is just the same commands you run on your laptop —
 `workload validate`, `workload scan`, `workload push`, `workload reconcile`, `cluster update` —
@@ -51,9 +52,30 @@ from a local schema cache) and `ksail workload scan` (security posture via [Kube
 both run **fully offline, without a cluster**. That makes them an ideal PR gate: fast, deterministic,
 and free of cloud access.
 
+Save this file as `.github/workflows/check-manifests.yaml`. It needs no secrets and creates no cluster:
+
+<Code code={checkManifests} lang="yaml" title=".github/workflows/check-manifests.yaml" />
+
+The [`setup-ksail-cli`](https://github.com/devantler-tech/.github/tree/main/actions/setup-ksail-cli)
+action installs the newest KSail and checks the download. Set its `version` input to stay on one version.
+
+:::note[New project?]
+`scan` fails with `no resources found to scan` until the project has an app, so that a check that looked at
+nothing never passes. Add one first:
+
 ```bash
-ksail workload validate
-ksail workload scan --framework nsa --compliance-threshold 85
+ksail workload gen deployment web --image=nginx:1.29 > k8s/deployment.yaml
+```
+
+Then list `deployment.yaml` under `resources` in `k8s/kustomization.yaml`. A file that is not listed there is
+neither scanned nor deployed.
+:::
+
+Without a limit, the scan prints a score and passes. Once you know your score, make it the lowest one you
+accept, and raise it as you fix findings:
+
+```bash
+ksail workload scan --framework nsa --compliance-threshold 60
 ```
 
 When a repository describes several environments, validate **each** config — a manifest can be valid
@@ -62,7 +84,7 @@ for one overlay and broken for another:
 ```bash
 ksail workload validate
 ksail --config ksail.prod.yaml workload validate
-ksail --config ksail.prod.yaml workload scan --framework nsa --compliance-threshold 85
+ksail --config ksail.prod.yaml workload scan --framework nsa --compliance-threshold 60
 ```
 
 `scan` fails the job when the compliance score drops below `--compliance-threshold`, so a regression in
@@ -121,8 +143,8 @@ See [Secret Management](/guides/secret-management/) and [Configuration](/configu
 
 ## 3. Provision a cluster in GitHub Actions
 
-The gate above needs no cluster. When a job *does* — integration tests, smoke tests, a per-PR preview —
-the `ksail-cluster` composite action sets up KSail, caches Helm charts and mirror-registry images
+The gate above needs no cluster, so it only installs KSail with `setup-ksail-cli`. When a job *does* need
+one — integration tests, smoke tests, a per-PR preview — the `ksail-cluster` composite action sets up KSail, caches Helm charts and mirror-registry images
 between runs, and runs `init` + `create` in one step:
 
 ```yaml
@@ -214,7 +236,7 @@ for the complete input list, including scan thresholds and host customization.
 
 ## Beyond GitHub Actions
 
-The composite action is a convenience, not a requirement. [Install KSail](/installation/) on any runner
+The actions are a convenience, not a requirement. [Install KSail](/installation/) on any runner
 image and run the same commands directly:
 
 ```bash

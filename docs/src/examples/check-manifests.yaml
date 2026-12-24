@@ -1,0 +1,14 @@
+name: Check manifests
+on: pull_request
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: devantler-tech/.github/actions/setup-ksail-cli@3e04ae104ccb0415f51b2ee599cbef97b52304c8 # v27.1.0
+      - run: ksail workload validate
+      - run: ksail workload scan --framework nsa
