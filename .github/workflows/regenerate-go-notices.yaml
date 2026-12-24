@@ -12,7 +12,7 @@ name: Regenerate Go Notices
 # It runs on that branch, never on main, so the bumped dependency code it compiles
 # and runs gets the branch's cache scope and no default-branch context. The
 # generator runs in a job that holds no write credential. A second job, defined in
-# commit-go-notices.yaml on main, executes nothing from the checkout and commits only
+# commit-go-notices.yaml, executes nothing from the checkout and commits only
 # the regenerated notice files as signed commits. The pull request's own CI then compares them like any other head.
 on:
   workflow_dispatch:
@@ -166,9 +166,9 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
-  # The commit runs from main's copy of its workflow, and the trust policy gives a token to that
-  # copy alone. A changed workflow on this branch can therefore only hand over another patch,
-  # which the reviewed copy refuses unless it holds nothing but notice files.
+  # The commit runs one reviewed commit of its workflow, and the trust policy gives a token to
+  # that commit alone. A changed workflow on this branch can therefore only hand over another
+  # patch, which the reviewed copy refuses unless it holds nothing but notice files.
   commit:
     name: 📤 Commit regenerated notices
     needs: [regenerate]
@@ -176,4 +176,4 @@ jobs:
     permissions:
       contents: read
       id-token: write # proves the called job to the GitHub token broker (devantler-tech/monorepo ADR 0020)
-    uses: devantler-tech/ksail/.github/workflows/commit-go-notices.yaml@main # zizmor: ignore[unpinned-uses] - our own reviewed file; the trust policy admits only its copy on main
+    uses: devantler-tech/ksail/.github/workflows/commit-go-notices.yaml@13e0e745767cae4356ba7090694679536b1cbfdd

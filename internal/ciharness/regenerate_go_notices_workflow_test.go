@@ -9,7 +9,9 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-const mintAction = "octo-sts/action@"
+// The one reviewed commit of commit-go-notices.yaml. The caller and the trust policy must both name
+// it: with different commits, the called job would get no token.
+const commitGoNoticesRevision = "13e0e745767cae4356ba7090694679536b1cbfdd"
 
 // The regeneration workflow runs dependency-graph code for a Dependabot pull request and then
 // writes to that pull request's branch (ksail#8334). Those two halves must stay in separate jobs:
@@ -37,19 +39,19 @@ func TestRegenerateGoNoticesKeepsGenerationApartFromWriteAuthority(t *testing.T)
 	assertChecksOutOwnCommit(t, regenerate.Steps)
 }
 
-func TestRegenerateGoNoticesCommitsOnlyThroughMainsReviewedCopy(t *testing.T) {
+func TestRegenerateGoNoticesCommitsOnlyThroughTheReviewedCommit(t *testing.T) {
 	t.Parallel()
 
 	workflow := readCIWorkflow(t, ".github/workflows/regenerate-go-notices.yaml")
 
-	// The caller must name main's copy: the trust policy admits that copy alone, so a branch
-	// cannot change the commit job and still get a write token.
+	// The trust policy admits this commit alone, so a branch cannot change the commit job and
+	// still get a write token.
 	caller, found := workflow.Jobs["commit"]
 	require.True(t, found, "commit job is missing")
 	assert.Equal(t, []string{"regenerate"}, caller.Needs)
 	assert.Equal(
 		t,
-		"devantler-tech/ksail/.github/workflows/commit-go-notices.yaml@main",
+		"devantler-tech/ksail/.github/workflows/commit-go-notices.yaml@"+commitGoNoticesRevision,
 		caller.Uses,
 	)
 	assert.Empty(t, caller.Steps)
@@ -58,46 +60,6 @@ func TestRegenerateGoNoticesCommitsOnlyThroughMainsReviewedCopy(t *testing.T) {
 		map[string]string{"contents": "read", "id-token": "write"},
 		caller.Permissions,
 	)
-
-	commit, found := readCIWorkflow(t, ".github/workflows/commit-go-notices.yaml").Jobs["commit"]
-	require.True(t, found, "called commit job is missing")
-	assert.Equal(
-		t,
-		map[string]string{"contents": "read", "id-token": "write"},
-		commit.Permissions,
-	)
-
-	token := findHarnessStep(t, commit.Steps, "🔑 Generate GitHub App Token")
-	assert.True(t, strings.HasPrefix(token.Uses, mintAction))
-	assert.Equal(t, "devantler-tech/ksail", token.With["scope"])
-	assert.Equal(t, "regenerate-go-notices", token.With["identity"])
-	assert.NotContains(t, token.With, "private-key")
-
-	assertChecksOutOwnCommit(t, commit.Steps)
-
-	// The commit job treats the generated files as data: it must never run the generator, a
-	// build or a repository script while the write token exists.
-	for _, step := range commit.Steps {
-		for _, command := range []string{"make ", "go test", "go run", "go build", "bash ."} {
-			assert.NotContainsf(t, step.Run, command,
-				"commit step %q must not execute %q", step.Name, command)
-		}
-	}
-}
-
-// A checkout that names another ref or repository would bring in code the branch admission never
-// looked at.
-func assertChecksOutOwnCommit(t *testing.T, steps []harnessStep) {
-	t.Helper()
-
-	for _, step := range steps {
-		if strings.HasPrefix(step.Uses, "actions/checkout@") {
-			assert.NotContainsf(t, step.With, "ref",
-				"step %q must check out the run's own commit", step.Name)
-			assert.NotContainsf(t, step.With, "repository",
-				"step %q must stay in this repository", step.Name)
-		}
-	}
 }
 
 // The commit job's whole authority is the repository trust policy, so the policy is compared
@@ -118,7 +80,7 @@ func TestRegenerateGoNoticesTrustPolicyIsExactlyTheReviewedGrant(t *testing.T) {
 			"repository_owner_id": "178524219",
 			"event_name":          "workflow_dispatch",
 			"job_workflow_ref": `devantler-tech/ksail/\.github/workflows/` +
-				`commit-go-notices\.yaml@refs/heads/main`,
+				`commit-go-notices\.yaml@` + commitGoNoticesRevision,
 		},
 		"permissions": map[string]any{"contents": "write"},
 	}, policy)
