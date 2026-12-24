@@ -1,10 +1,13 @@
 package helm_test
 
 import (
+	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
 	"path/filepath"
+	"strconv"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
@@ -20,6 +23,7 @@ import (
 	v1 "helm.sh/helm/v4/pkg/release/v1"
 	"helm.sh/helm/v4/pkg/storage"
 	"helm.sh/helm/v4/pkg/storage/driver"
+	corev1 "k8s.io/api/core/v1"
 )
 
 // errDroppedResponse has the text from the production deploy in #9002.
@@ -105,21 +109,19 @@ func TestReleaseReads_RetryOnlyDroppedResponses(t *testing.T) {
 	const key = "sh.helm.release.v1.cluster-autoscaler.v1"
 
 	labels := map[string]string{"name": "cluster-autoscaler", "owner": "helm"}
-	reads := map[string]func(driver.Driver) error{
-		"get": func(d driver.Driver) error {
-			_, err := d.Get(key)
+	reads := map[string]func(driver.Driver) ([]release.Releaser, error){
+		"get": func(d driver.Driver) ([]release.Releaser, error) {
+			found, err := d.Get(key)
 
-			return err //nolint:wrapcheck // the test asserts on the identity
+			return []release.Releaser{
+				found,
+			}, err //nolint:wrapcheck // the test asserts on the identity
 		},
-		"list": func(d driver.Driver) error {
-			_, err := d.List(func(release.Releaser) bool { return true })
-
-			return err //nolint:wrapcheck // the test asserts on the identity
+		"list": func(d driver.Driver) ([]release.Releaser, error) {
+			return d.List(func(release.Releaser) bool { return true })
 		},
-		"query": func(d driver.Driver) error {
-			_, err := d.Query(labels)
-
-			return err //nolint:wrapcheck // the test asserts on the identity
+		"query": func(d driver.Driver) ([]release.Releaser, error) {
+			return d.Query(labels)
 		},
 	}
 	outcomes := map[string]struct {
@@ -140,10 +142,18 @@ func TestReleaseReads_RetryOnlyDroppedResponses(t *testing.T) {
 				synctest.Test(t, func(t *testing.T) {
 					failing := newFailingDriver(t, outcome.err, outcome.failures)
 
-					err := read(helm.NewRetryingReleaseReads(failing))
+					found, err := read(helm.NewRetryingReleaseReads(failing))
 
 					require.ErrorIs(t, err, outcome.wantErr)
 					assert.Equal(t, outcome.wantCalls, failing.calls)
+
+					if outcome.wantErr == nil {
+						require.Len(t, found, 1)
+
+						rls, ok := found[0].(*v1.Release)
+						require.True(t, ok)
+						assert.Equal(t, "cluster-autoscaler", rls.Name)
+					}
 				})
 			})
 		}
@@ -168,10 +178,11 @@ func TestInstallOrUpgradeChart_InstallsOnlyWhenTheReleaseIsNotFound(t *testing.T
 		releaseName string
 		err         error
 		wantStopped bool
+		wantCalls   int
 	}{
-		"failed lookup stops":       {"cluster-autoscaler", errAccessDenied, true},
-		"missing release continues": {"not-installed", nil, false},
-		"found release continues":   {"cluster-autoscaler", nil, false},
+		"failed lookup stops":      {"cluster-autoscaler", errAccessDenied, true, 1},
+		"missing release installs": {"not-installed", nil, false, 1},
+		"found release upgrades":   {"cluster-autoscaler", nil, false, 2},
 	}
 
 	for name, testCase := range tests {
@@ -197,11 +208,12 @@ func TestInstallOrUpgradeChart_InstallsOnlyWhenTheReleaseIsNotFound(t *testing.T
 			)
 
 			require.Error(t, err)
+			// Only an upgrade reads the release again, for its last apply method.
+			assert.Equal(t, testCase.wantCalls, failing.calls)
 
 			if testCase.wantStopped {
 				require.ErrorIs(t, err, errAccessDenied)
 				require.ErrorContains(t, err, `look up release "cluster-autoscaler"`)
-				assert.Equal(t, 1, failing.calls, "nothing may run after the failed lookup")
 
 				return
 			}
@@ -217,6 +229,26 @@ func TestInstallOrUpgradeChart_InstallsOnlyWhenTheReleaseIsNotFound(t *testing.T
 func TestClientReleaseReads_SurviveADroppedResponse(t *testing.T) {
 	t.Setenv("HELM_DRIVER", "")
 
+	stored, err := json.Marshal(&v1.Release{
+		Name:        "cluster-autoscaler",
+		Namespace:   "default",
+		Version:     1,
+		Info:        &v1.Info{Status: common.StatusDeployed},
+		ApplyMethod: "ssa",
+	})
+	require.NoError(t, err)
+
+	body, err := json.Marshal(&corev1.SecretList{
+		Kind: "SecretList", APIVersion: "v1",
+		Items: []corev1.Secret{{
+			Name: "sh.helm.release.v1.cluster-autoscaler.v1",
+			Data: map[string][]byte{
+				"release": []byte(base64.StdEncoding.EncodeToString(stored)),
+			},
+		}},
+	})
+	require.NoError(t, err)
+
 	var lists atomic.Int32
 
 	kubeconfigPath := newTestHelmKubeconfigWithHandler(t, func(
@@ -230,14 +262,12 @@ func TestClientReleaseReads_SurviveADroppedResponse(t *testing.T) {
 
 		resp.Header().Set("Content-Type", "application/json")
 
-		body := `{"kind":"SecretList","apiVersion":"v1","items":[]}`
-
 		if lists.Add(1) == 1 {
 			// Promise more than is sent; the server then closes the connection.
-			resp.Header().Set("Content-Length", "4096")
+			resp.Header().Set("Content-Length", strconv.Itoa(len(body)+1))
 		}
 
-		_, _ = resp.Write([]byte(body))
+		_, _ = resp.Write(body)
 	})
 
 	client, err := helm.NewClient(kubeconfigPath, "fake")
@@ -246,6 +276,6 @@ func TestClientReleaseReads_SurviveADroppedResponse(t *testing.T) {
 	method, err := client.LastReleaseApplyMethod("cluster-autoscaler")
 
 	require.NoError(t, err)
-	assert.Empty(t, method)
+	assert.Equal(t, "ssa", method)
 	assert.Equal(t, int32(2), lists.Load(), "the dropped read is repeated once")
 }
