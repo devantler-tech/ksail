@@ -128,8 +128,8 @@ on:
     # created at most once a day. The scheduled run starts with the two direct-provider smoke
     # tests, then covers the four Talos configurations below; workflow_dispatch runs one selected
     # distribution on demand. K3s and Vanilla use the same direct-provider smoke path as the
-    # schedule. Credentials come from the org-wide HCLOUD_TOKEN, scoped to a dedicated Hetzner
-    # test project.
+    # schedule. Credentials come from the org-wide HCLOUD_TOKEN for the
+    # Hetzner Stage project, which Platform's Stage rehearsals also use.
     - cron: "0 3 * * 0"
 
 env:
@@ -208,11 +208,45 @@ jobs:
       - name: 🔥 Warm Helm chart cache
         uses: $/.github/actions/warm-helm-cache
 
+  # Platform's Stage rehearsals use the same Hetzner project and need it empty. Neither side
+  # deletes the other's resources, but overlapping runs fail each other. This runs right
+  # before the first cluster, so a rehearsal that started during the build is seen too.
+  verify-project-free:
+    name: 🔎 Verify the Hetzner project is free
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    needs: [build-artifact, warm-helm-cache]
+    environment: ci
+    permissions:
+      contents: read
+    steps:
+      - name: 📄 Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: 🔎 Verify the project is empty
+        shell: bash
+        timeout-minutes: 7
+        env:
+          HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN }}
+        run: |
+          set -euo pipefail
+          status=0
+          timeout --signal=TERM --kill-after=5s 360s \
+            bash .github/scripts/verify-hetzner-absence.sh || status=$?
+          if [[ "$status" -eq 1 ]]; then
+            echo '::error::The shared Hetzner project is in use or has leftovers. Run the tests again when it is empty.'
+          elif [[ "$status" -ne 0 ]]; then
+            echo '::error::The shared Hetzner project could not be read, so no test cluster was created.'
+          fi
+          exit "$status"
+
   system-test:
     name: "🧪 System Test (Hetzner / ${{ matrix.distribution }} / ${{ matrix.suffix }})"
     runs-on: ubuntu-latest
     timeout-minutes: 120
-    needs: [build-artifact, warm-helm-cache]
+    needs: [build-artifact, warm-helm-cache, verify-project-free]
     environment: ci
     permissions:
       contents: read

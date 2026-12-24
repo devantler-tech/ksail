@@ -33,7 +33,8 @@ type hetznerWorkflow struct {
 		} `yaml:"workflow_dispatch"`
 	} `yaml:"on"`
 	Jobs map[string]struct {
-		If       string `yaml:"if"`
+		If       string   `yaml:"if"`
+		Needs    []string `yaml:"needs"`
 		Strategy struct {
 			Matrix map[string]any `yaml:"matrix"`
 		} `yaml:"strategy"`
@@ -773,5 +774,73 @@ func assertHetznerFallbackCleanup(t *testing.T, steps []harnessStep) {
 		step := findHarnessStep(t, steps, want.name)
 		assert.Equal(t, "$/.github/actions/cleanup-hetzner", step.Uses)
 		assert.Equal(t, want.selector, step.With["label-selector"])
+	}
+}
+
+// TestHetznerSystemTestStartsOnlyInAnEmptyProject keeps the tests away from a running
+// Platform Stage rehearsal, which shares the Hetzner project.
+func TestHetznerSystemTestStartsOnlyInAnEmptyProject(t *testing.T) {
+	t.Parallel()
+
+	const guard = "verify-project-free"
+
+	var workflow hetznerWorkflow
+	require.NoError(t, yaml.Unmarshal(
+		readRepoFile(t, ".github/workflows/system-test-hetzner.yaml"), &workflow,
+	))
+
+	assert.Contains(t, workflow.Jobs["system-test"].Needs, guard)
+	assert.Empty(t, workflow.Jobs["system-test"].If, "a condition could run it after a refusal")
+	assert.ElementsMatch(t,
+		[]string{"build-artifact", "warm-helm-cache"}, workflow.Jobs[guard].Needs,
+		"the project must be read right before the first cluster",
+	)
+
+	step := findHarnessStep(t, workflow.Jobs[guard].Steps, "🔎 Verify the project is empty")
+	assert.Equal(t, "${{ secrets.HCLOUD_TOKEN }}", step.Env["HCLOUD_TOKEN"])
+
+	// Every verdict but EMPTY must stop the run.
+	for verdict, wantErr := range map[int]string{
+		0: "", 1: "is in use or has leftovers", 2: "could not be read",
+	} {
+		t.Run(fmt.Sprintf("verdict %d", verdict), func(t *testing.T) {
+			t.Parallel()
+
+			dir := t.TempDir()
+			scripts := filepath.Join(dir, ".github", "scripts")
+			require.NoError(t, os.MkdirAll(scripts, 0o750))
+			require.NoError(t, os.WriteFile(
+				filepath.Join(scripts, "verify-hetzner-absence.sh"),
+				fmt.Appendf(nil, "exit %d\n", verdict), 0o600,
+			))
+
+			// macOS has no timeout command; the double runs the wrapped command.
+			//nolint:gosec // The double must be executable.
+			require.NoError(t, os.WriteFile(
+				filepath.Join(dir, "timeout"), []byte("#!/bin/sh\nshift 3\nexec \"$@\"\n"),
+				0o700,
+			))
+
+			//nolint:gosec // Runs the reviewed workflow step.
+			command := exec.CommandContext(
+				t.Context(), "bash", "-c", step.Run,
+			)
+			command.Dir = dir
+			command.Env = append(os.Environ(), "PATH="+dir+":"+os.Getenv("PATH"))
+
+			output, err := command.CombinedOutput()
+
+			assert.Equal(t, verdict, command.ProcessState.ExitCode(), string(output))
+
+			if wantErr == "" {
+				require.NoError(t, err)
+				assert.NotContains(t, string(output), "::error::")
+
+				return
+			}
+
+			require.Error(t, err)
+			assert.Contains(t, string(output), wantErr)
+		})
 	}
 }
