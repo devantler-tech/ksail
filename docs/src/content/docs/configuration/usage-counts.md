@@ -17,7 +17,7 @@ ksail telemetry status
 
 ## What is sent
 
-One count for each finished command, except help, shell completion and `ksail telemetry` itself. It holds the time it was sent, these values and nothing else:
+One count for each finished command, except help, shell completion and `ksail telemetry` itself. A chat that you stop with Ctrl+C is not counted. A count holds the time it was sent, these values and nothing else:
 
 | Value                               | Example                                 |
 |-------------------------------------|-----------------------------------------|
