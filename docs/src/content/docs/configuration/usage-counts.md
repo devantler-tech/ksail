@@ -3,7 +3,7 @@ title: Usage counts
 description: What KSail counts if you allow it, who receives it and how to turn it off
 ---
 
-KSail can count which commands are used and whether they work. This helps us improve what people use and fix what fails. It is off until you turn it on. KSail tries to tell you about it once, after a command that you run in a terminal.
+KSail can count which commands are used and whether they work. This helps us improve what people use and fix what fails. It is off until you turn it on. KSail tries to tell you about it once, after a command that you run in a terminal, and creates the empty file `~/.ksail/telemetry-noticed` so that it does not repeat itself.
 
 ```bash
 ksail telemetry on

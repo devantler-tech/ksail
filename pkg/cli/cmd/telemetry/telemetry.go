@@ -22,9 +22,10 @@ func NewTelemetryCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "telemetry",
 		Short: "Show or change whether KSail counts how it is used",
-		Long: `KSail can count which commands are used and whether they work. It is off until you ` +
-			`turn it on. It never sends names, paths, configuration, error text or anything that ` +
-			`identifies you or your machine. DO_NOT_TRACK=1 also keeps it off.`,
+		Long: `KSail can send Devantler Tech, who makes it, a count of the commands you use and whether ` +
+			`they work. It is off until you turn it on. It never sends names, paths, configuration, error ` +
+			`text or anything that identifies you or your machine. DO_NOT_TRACK=1 also keeps it off.` + "\n\n" +
+			`What is sent: ` + telemetry.UsagePage,
 		Args:         cobra.NoArgs,
 		SilenceUsage: true,
 		Annotations: map[string]string{
@@ -98,7 +99,8 @@ func describe(client *telemetry.Client) string {
 		return "Telemetry is on: " + status.Reason + ". This build sends nothing, " +
 			"because it is not a release or has no server to send to."
 	default:
-		return "Telemetry is on: " + status.Reason + "."
+		return "Telemetry is on: " + status.Reason + ". Devantler Tech receives the counts: " +
+			telemetry.UsagePage
 	}
 }
 

@@ -82,7 +82,8 @@ only, and is not written to logs or stored with an event.
   says what is counted and why, gives the command and links to the documentation page.
 - The notice is not shown in CI, without a terminal, after a failed command, or when KSail's own assistant tools
   or the VS Code extension started the command.
-- KSail tries to show the notice once. If that is interrupted, the notice does not come back.
+- KSail tries to show the notice once. If that is interrupted, the notice does not come back. An empty file,
+  `~/.ksail/telemetry-noticed`, remembers it. It holds nothing about the user and is never read for a count.
 - KSail does not ask a question. A trial version did. It took an answer typed for something else as consent,
   stopped background commands, and made a successful command fail on Ctrl+C. The notice gets fewer users to
   turn telemetry on, and that is accepted.
@@ -140,7 +141,7 @@ accepting events at once, which released clients treat like any other failed del
 | Risk                                          | Control                                                                                                                   |
 |-----------------------------------------------|---------------------------------------------------------------------------------------------------------------------------|
 | Private data leaks through an attribute       | Fixed lists on the client and again on the server; tests feed secrets, paths and URLs into every input and expect `other` |
-| A rare combination identifies an installation | No identifiers, daily counts only, a minimum of 20 in anything public                                                     |
+| A rare combination identifies an installation | No identifiers, only counts, a minimum of 20 in anything public                                                           |
 | Someone floods the server with false events   | Small request limit, a cap on kept combinations; counts are evidence to check, not proof                                  |
 | The collector is compromised                  | It holds counts only, and clients never act on its response                                                               |
 | Telemetry slows or breaks a command           | The 250 ms limit, tested against a server that hangs, refuses and returns errors                                          |

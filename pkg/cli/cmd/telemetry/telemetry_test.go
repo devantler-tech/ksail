@@ -47,9 +47,11 @@ func TestTelemetryIsTurnedOnAndOff(t *testing.T) {
 	require.NoError(t, err)
 	assert.Contains(t, out, "Telemetry is off: DO_NOT_TRACK is set.")
 
+	t.Setenv("DO_NOT_TRACK", "")
+
 	out, err = execute(t, "off")
 	require.NoError(t, err)
-	assert.Contains(t, out, "Telemetry is off")
+	assert.Contains(t, out, "Telemetry is off: you turned it off.")
 }
 
 func TestAssistantsCannotChangeTelemetry(t *testing.T) {

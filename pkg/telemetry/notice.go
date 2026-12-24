@@ -11,6 +11,9 @@ import (
 	"github.com/spf13/cobra"
 )
 
+// UsagePage describes what is counted, who receives it and how to turn it off.
+const UsagePage = "https://ksail.devantler.tech/configuration/usage-counts/"
+
 const (
 	ciEnvVar = "CI"
 	// noticedSuffix names the empty file that remembers the notice. It is not the setting itself, so the notice can
@@ -22,7 +25,7 @@ KSail can send Devantler Tech, who makes it, a count of the commands you use and
 whether they work. This helps us improve KSail. It is off, and stays off unless
 you turn it on with: ksail telemetry on
 
-What is sent: https://ksail.devantler.tech/configuration/usage-counts/
+What is sent: ` + UsagePage + `
 You will not see this message again.
 `
 )
