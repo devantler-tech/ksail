@@ -1,6 +1,6 @@
 # 0012: Count what KSail is used for, without recording who uses it
 
-- Status: Proposed; the command line client exists behind the experimental gate and has no server to send to
+- Status: Accepted; the command line client mentions telemetry once and sends the counts of users who turn it on
 - Date: 2026-12-22
 - Related: #6523 (epic), #7966 (this decision)
 
@@ -62,13 +62,13 @@ it, changes this ADR and needs the same privacy review.
 - Any identifier of a person, machine, installation or session, including random ones.
 
 The consequence is accepted: the data counts operations, not people. It cannot answer how many users
-KSail has or whether they come back. It also covers only people who said yes, who are likely the more engaged
+KSail has or whether they come back. It also covers only people who turned it on, who are likely the more engaged
 users, so compare features with each other rather than reading a count as a total.
 
-An IP address reaches the server because every connection has one. It is used for transport and rate
-limiting only, and is not written to logs or stored with an event.
+An IP address reaches the server because every connection has one. It is used for transport
+only, and is not written to logs or stored with an event.
 
-### Asking first, and turning it off
+### Turning it on and off
 
 - `ksail telemetry off` and `ksail telemetry on` store one setting for the user. Every interface reads
   that same setting. `ksail telemetry status` shows whether telemetry is on, why, and an
@@ -77,19 +77,23 @@ limiting only, and is not written to logs or stored with an event.
   over the stored setting.
 - A setting that cannot be read counts as off.
 - When off, KSail makes no telemetry request at all, including none to say that it was turned off.
-- Telemetry is off until the user says yes. The first interactive run asks once, after the command's own
-  output. The question names Devantler Tech, says what is collected and why, and how to change the answer.
-  Yes and no are equally easy to choose, and nothing is preselected.
-- No, or no answer, means off. KSail remembers a no and does not ask again.
-- CI jobs and other unattended runs are never asked, so they send nothing unless someone turned telemetry
-  on for that user.
+- Telemetry is off until the user runs `ksail telemetry on`. Nothing else counts as consent.
+- KSail mentions this once, after the first successful command in a terminal. The notice names Devantler Tech,
+  says what is counted and why, gives the command and links to the documentation page.
+- The notice is not shown in CI, without a terminal, after a failed command, or when KSail's own assistant tools
+  or the VS Code extension started the command.
+- KSail tries to show the notice once. If that is interrupted, the notice does not come back. An empty file,
+  `~/.ksail/telemetry-noticed`, remembers it. It holds nothing about the user and is never read for a count.
+- KSail does not ask a question. A trial version did. It took an answer typed for something else as consent,
+  stopped background commands, and made a successful command fail on Ctrl+C. The notice gets fewer users to
+  turn telemetry on, and that is accepted.
 
 ### Delivery cannot affect the user
 
 Sending starts after the operation's own output and exit status are decided. A command waits at most
-250 ms for it. The TUI, desktop app, web UI and MCP server hold at most 50 events in memory and send
-them once a minute. Nothing is retried or written to disk; an event that cannot be sent is dropped
-without a message.
+250 ms for it. Each finished command sends one event, also when an assistant or the VS Code extension
+started it. Nothing is retried or written to disk; an event that cannot be sent is dropped without a
+message.
 
 ### Standard parts receive the counts
 
@@ -100,9 +104,12 @@ other application metric and shows them on a dashboard. No custom server is buil
 The collector stamps each count with its own arrival time. A user's clock can be wrong, and without this the
 collector drops counts that seem to arrive out of order.
 
-Totals are kept as long as Coroot keeps metrics, which is 14 days today, and never longer than 13 months. A
-longer comparison needs a longer retention there or a stored summary; decide that once there are counts to
-compare.
+Totals are kept as long as Coroot keeps metrics, which is 14 days today, and never longer than 13 months.
+The platform's daily backups hold them for up to 14 more days. A longer comparison needs a longer retention
+there or a stored summary; decide that once there are counts to compare.
+
+The collector keeps one running total for each combination of values in memory. It is deleted when the
+collector restarts, or when 30 days pass without a new count.
 
 Devantler Tech operates the collector and Coroot and is responsible for the data. No analytics provider
 receives it. The platform's website statistics are not reused, because they derive a visitor from the IP
@@ -117,14 +124,16 @@ open issues and discussions.
 
 ### Rollout and rollback
 
-1. The client ships behind the experimental gate, without the question. Tests cover both states.
-   Only turning telemetry on needs `--experimental`; turning it off always works.
+1. The client ships behind the experimental gate, without the notice. Tests cover both states.
+   The gate was removed together with step 4.
 2. The maintainer's own machines run it as a canary. One canary event must reach the counts, and an
-   opted-out run must produce no request.
+   opted-out run must produce no request. Done on 23 December 2026: four commands with telemetry on gave four
+   counts, and four with it off gave none.
 3. The documentation page lists every attribute, the retention, the operator and the off switch.
-4. The question ships in a separate pull request and release note that change nothing else.
+4. The notice ships together with the server address, so the first release that can send counts also tells
+   users about it.
 
-Reverting that one pull request stops KSail from asking in the next release. The server can stop
+Removing the address or the notice stops either one in the next release. The server can stop
 accepting events at once, which released clients treat like any other failed delivery.
 
 ## Threat model
@@ -132,15 +141,15 @@ accepting events at once, which released clients treat like any other failed del
 | Risk                                          | Control                                                                                                                   |
 |-----------------------------------------------|---------------------------------------------------------------------------------------------------------------------------|
 | Private data leaks through an attribute       | Fixed lists on the client and again on the server; tests feed secrets, paths and URLs into every input and expect `other` |
-| A rare combination identifies an installation | No identifiers, daily counts only, a minimum of 20 in anything public                                                     |
-| Someone floods the server with false events   | Rate limit per address, small request limit; counts are evidence to check, not proof                                      |
+| A rare combination identifies an installation | No identifiers, only counts, a minimum of 20 in anything public                                                           |
+| Someone floods the server with false events   | Small request limit, a cap on kept combinations; counts are evidence to check, not proof                                  |
 | The collector is compromised                  | It holds counts only, and clients never act on its response                                                               |
 | Telemetry slows or breaks a command           | The 250 ms limit, tested against a server that hangs, refuses and returns errors                                          |
 
-## Why KSail asks instead of being on by default
+## Why telemetry is not on by default
 
 The maintainer prefers telemetry on by default with an opt-out, if that is legal in Denmark. The sources
-below, checked on 22 December 2026, say that consent is needed first, so KSail asks. This is an
+below, checked on 22 December 2026, say that consent is needed first, so the user has to turn it on. This is an
 engineering reading of published rules, not legal advice.
 
 - **The Danish rule.** [The cookie order](https://www.retsinformation.dk/eli/lta/2011/1148) (BEK 1148 of

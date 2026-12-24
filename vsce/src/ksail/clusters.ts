@@ -268,7 +268,7 @@ export async function initCluster(
 
 /**
  * Update a cluster to what the workspace's ksail.yaml describes. KSail stops when
- * the file describes another cluster than this one.
+ * the file describes another cluster than this one, or when there is no file.
  */
 export async function updateCluster(
   target: ClusterTarget,

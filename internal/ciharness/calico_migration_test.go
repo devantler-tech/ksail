@@ -136,8 +136,7 @@ func TestCalicoBaselineBuildDoesNotDelayCandidateConsumers(t *testing.T) {
 	require.True(t, found, "the migration baseline needs an independent producer")
 	assert.Equal(t, []string{"changes"}, baseline.Needs)
 	assert.False(t, baseline.ContinueOnError)
-	assert.Equal(t, "read", baseline.Permissions["contents"])
-	assert.Len(t, baseline.Permissions, 1)
+	assert.Equal(t, map[string]string{"contents": "read", "actions": "read"}, baseline.Permissions)
 
 	for _, name := range []string{"build-artifact", "generate", "warm-mirror-cache"} {
 		job := workflow.Jobs[name]

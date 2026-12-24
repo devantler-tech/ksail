@@ -9,7 +9,6 @@ import (
 
 	"github.com/devantler-tech/ksail/v7/internal/buildmeta"
 	"github.com/devantler-tech/ksail/v7/pkg/cli/annotations"
-	"github.com/devantler-tech/ksail/v7/pkg/cli/experimental"
 	"github.com/devantler-tech/ksail/v7/pkg/notify"
 	"github.com/devantler-tech/ksail/v7/pkg/telemetry"
 	"github.com/spf13/cobra"
@@ -17,17 +16,17 @@ import (
 
 const exampleDuration = 42 * time.Second
 
-// NewTelemetryCmd creates the telemetry command group. It is hidden while telemetry is experimental,
-// and never offered to AI assistants, because the choice is the user's.
+// NewTelemetryCmd creates the telemetry command group. It is never offered to AI assistants, because the
+// choice is the user's.
 func NewTelemetryCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "telemetry",
 		Short: "Show or change whether KSail counts how it is used",
-		Long: `KSail can count which commands are used and whether they work. It is off until you ` +
-			`turn it on. It never sends names, paths, configuration, error text or anything that ` +
-			`identifies you or your machine. DO_NOT_TRACK=1 also keeps it off.`,
+		Long: `KSail can send Devantler Tech, who makes it, a count of the commands you use and whether ` +
+			`they work. It is off until you turn it on. It never sends names, paths, configuration, error ` +
+			`text or anything that identifies you or your machine. DO_NOT_TRACK=1 also keeps it off.` + "\n\n" +
+			`What is sent: ` + telemetry.UsagePage,
 		Args:         cobra.NoArgs,
-		Hidden:       true,
 		SilenceUsage: true,
 		Annotations: map[string]string{
 			annotations.AnnotationExclude: annotations.AnnotationValueTrue,
@@ -35,8 +34,7 @@ func NewTelemetryCmd() *cobra.Command {
 		RunE: func(cmd *cobra.Command, _ []string) error { return cmd.Help() },
 	}
 
-	// Only turning it on needs --experimental. Turning it off must always work.
-	cmd.AddCommand(experimental.Guard(newSetCmd("on", "Turn telemetry on", true)))
+	cmd.AddCommand(newSetCmd("on", "Turn telemetry on", true))
 	cmd.AddCommand(newSetCmd("off", "Turn telemetry off", false))
 	cmd.AddCommand(newStatusCmd())
 
@@ -77,7 +75,8 @@ func newStatusCmd() *cobra.Command {
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			_, err := fmt.Fprintf(
 				cmd.OutOrStdout(),
-				"%s\n\nAn example of everything KSail sends when telemetry is on, once per command:\n\n%s",
+				"%s\n\nAn example of what KSail sends when telemetry is on, once per counted command, "+
+					"with the time:\n\n%s",
 				describe(newClient()),
 				exampleEvent(),
 			)
@@ -100,7 +99,8 @@ func describe(client *telemetry.Client) string {
 		return "Telemetry is on: " + status.Reason + ". This build sends nothing, " +
 			"because it is not a release or has no server to send to."
 	default:
-		return "Telemetry is on: " + status.Reason + "."
+		return "Telemetry is on: " + status.Reason + ". Devantler Tech receives the counts: " +
+			telemetry.UsagePage
 	}
 }
 

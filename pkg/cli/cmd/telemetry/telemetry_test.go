@@ -5,7 +5,6 @@ import (
 	"testing"
 
 	"github.com/devantler-tech/ksail/v7/pkg/cli/cmd"
-	"github.com/devantler-tech/ksail/v7/pkg/cli/experimental"
 	"github.com/devantler-tech/ksail/v7/pkg/telemetry"
 	"github.com/devantler-tech/ksail/v7/pkg/toolgen"
 	"github.com/stretchr/testify/assert"
@@ -27,7 +26,7 @@ func execute(t *testing.T, args ...string) (string, error) {
 	return out.String(), err
 }
 
-func TestTelemetryIsTurnedOnOnlyBehindTheGateAndOffAlways(t *testing.T) {
+func TestTelemetryIsTurnedOnAndOff(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)
@@ -38,14 +37,7 @@ func TestTelemetryIsTurnedOnOnlyBehindTheGateAndOffAlways(t *testing.T) {
 	assert.Contains(t, out, "Telemetry is off: you have not turned it on.")
 	assert.Contains(t, out, "operation: cluster.create\n")
 
-	_, err = execute(t, "on")
-	require.ErrorIs(t, err, experimental.ErrDisabled)
-
-	out, err = execute(t, "status")
-	require.NoError(t, err)
-	assert.Contains(t, out, "Telemetry is off")
-
-	out, err = execute(t, "on", "--experimental")
+	out, err = execute(t, "on")
 	require.NoError(t, err)
 	assert.Contains(t, out, "Telemetry is on: you turned it on. This build sends nothing")
 
@@ -55,9 +47,11 @@ func TestTelemetryIsTurnedOnOnlyBehindTheGateAndOffAlways(t *testing.T) {
 	require.NoError(t, err)
 	assert.Contains(t, out, "Telemetry is off: DO_NOT_TRACK is set.")
 
+	t.Setenv("DO_NOT_TRACK", "")
+
 	out, err = execute(t, "off")
 	require.NoError(t, err)
-	assert.Contains(t, out, "Telemetry is off")
+	assert.Contains(t, out, "Telemetry is off: you turned it off.")
 }
 
 func TestAssistantsCannotChangeTelemetry(t *testing.T) {

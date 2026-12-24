@@ -23,6 +23,12 @@ updates:
     # comment `@dependabot rebase` on the pull request you are about to merge.
     # internal/depcontract holds this setting.
     rebase-strategy: disabled
+    # These modules are part of the program users install, so an update must publish a
+    # version. Without a prefix Dependabot guesses one from the history, and since the
+    # other entries got `ci` it guessed that here too, which publishes nothing.
+    commit-message:
+      prefix: fix
+      include: scope
     schedule:
       interval: daily
       time: "00:30"
@@ -43,7 +49,7 @@ updates:
       # build inside the dependency's own source (ksail#6801). omni/client joins the
       # set because it constrains machinery transitively and drags it forward on its
       # own bumps. The standalone siderolabs utility modules (crypto, gen, go-retry,
-      # net, ...) version independently and are deliberately NOT grouped.
+      # net, ...) version independently and are deliberately not in this group.
       # Scope: grouping batches whichever of these modules have an update available
       # into ONE pull request. It does not enforce version equality and does not
       # require every module to move, so a partial bump is still possible and would
@@ -64,6 +70,27 @@ updates:
       aws-sdk:
         patterns:
           - "github.com/aws/*"
+        update-types:
+          - minor
+          - patch
+      # Every other routine update, in one pull request. Each Go bump makes the licence
+      # notices stale, and merging one makes every other open one stale again, so single
+      # updates rarely merged without manual repair (ksail#8334). A dependency joins the first group it
+      # matches, so keep this one last. An update that cannot merge yet would hold up all
+      # the others: exclude it here with the reason, and remove it once it can.
+      go-modules:
+        patterns:
+          - "*"
+        exclude-patterns:
+          # 1.4 deprecates the X25519 keys that KSail still accepts (ksail#8934).
+          - "filippo.io/age"
+          # Waits for the Kubernetes version that KSail builds on (ksail#8382).
+          - "github.com/siderolabs/go-kubernetes"
+          # Both need newer libraries than Kyverno and vCluster support (ksail#7259).
+          - "github.com/derailed/k9s"
+          - "github.com/sigstore/sigstore-go"
+          # Its glob library does not work with the Open Policy Agent yet (ksail#9046).
+          - "github.com/golangci/golangci-lint/v2"
         update-types:
           - minor
           - patch
@@ -112,6 +139,10 @@ updates:
       # gap here (ksail#6607). Scoped to 1.2.0 so a fixed 1.2.1 still comes through.
       - dependency-name: "github.com/rancher/k3k"
         versions: ["1.2.0"]
+      # lipgloss v1.1.1 is v1.1.0 with a deprecation note: a higher number, but 15 commits older than
+      # the version KSail uses. It loses table fixes, so a shortened header looks complete (ksail#9045).
+      - dependency-name: "github.com/charmbracelet/lipgloss"
+        versions: ["1.1.1"]
 
   - package-ecosystem: github-actions
     directory: /

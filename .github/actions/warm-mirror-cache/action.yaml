@@ -19,7 +19,7 @@ description: |
 
 inputs:
   cold-run:
-    description: Build the run artifact from fresh pulls without reading or writing shared image caches.
+    description: Build the run artifact from fresh pulls without reading or writing shared images.
     required: false
     default: "false"
   cache-version:
@@ -43,10 +43,18 @@ outputs:
     value: /tmp/mirror-cache
   kwok-images-saved:
     description: Whether /tmp/kwok-cache holds every KWOK control plane image
-    value: ${{ steps.save-kwok-images.outputs.saved }}
+    value: ${{ steps.reuse.outputs.reused || steps.save-kwok-images.outputs.saved }}
   distribution-images-saved:
     description: Whether /tmp/dist-node-cache holds every distribution node image
-    value: ${{ steps.save-distribution-images.outputs.saved }}
+    value: ${{ steps.reuse.outputs.reused || steps.save-distribution-images.outputs.saved }}
+  artifact-suffix:
+    description: |
+      Ending for the names of the artifacts that the caller publishes. A merge queue run that pulled
+      the images gets a fixed one, by which later runs find them once the commit is on main.
+    value: ${{ steps.artifact-names.outputs.suffix }}
+  artifact-retention-days:
+    description: How many days the caller keeps those artifacts
+    value: ${{ steps.artifact-names.outputs.retention-days }}
 
 runs:
   using: composite
@@ -190,9 +198,27 @@ runs:
         echo "save=$SAVE" >> "$GITHUB_OUTPUT"
         echo "Reusable mirror cache write: $SAVE"
 
+    # The recipe is part of the name, so a change to it is tested and not skipped.
+    - name: ♻️ Reuse the images from main
+      id: reuse
+      if: inputs.cold-run != 'true'
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        CACHE_KEY: ${{ steps.generate-key.outputs.cache-key }}
+        RECIPE_HASH: ${{ hashFiles('.github/actions/warm-mirror-cache/**', '.github/actions/pull-registry-image/**') }}
+      run: |
+        SUFFIX="main-$(printf '%s %s' "$CACHE_KEY" "${RECIPE_HASH:?}" | sha256sum | cut -c1-32)"
+        echo "suffix=$SUFFIX" >> "$GITHUB_OUTPUT"
+        if bash "$GITHUB_ACTION_PATH/reuse-main-images.sh" "$SUFFIX" "$CACHE_KEY"; then
+          echo "reused=true" >> "$GITHUB_OUTPUT"
+        else
+          echo "::notice::Main has no images for this list. Pulling them."
+        fi
+
     - name: 📥 Restore mirror cache
       id: restore-cache
-      if: inputs.cold-run != 'true'
+      if: inputs.cold-run != 'true' && steps.reuse.outputs.reused != 'true'
       uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
       with:
         path: /tmp/mirror-cache
@@ -215,7 +241,7 @@ runs:
 
     - name: 🔍 Check if cache is complete
       id: check-cache
-      if: steps.restore-cache.outputs.cache-matched-key != ''
+      if: steps.reuse.outputs.reused == 'true' || steps.restore-cache.outputs.cache-matched-key != ''
       shell: bash
       env:
         CACHE_KEY: ${{ steps.generate-key.outputs.cache-key }}
@@ -405,77 +431,7 @@ runs:
       id: pull-images
       if: steps.check-cache.outputs.complete != 'true'
       shell: bash
-      run: |
-        echo "📥 Pulling images through mirrors..."
-
-        IMAGES_FILE="/tmp/all-images.txt"
-        TOTAL=$(wc -l < "$IMAGES_FILE" | tr -d ' ')
-        CURRENT=0
-        FAILED=0
-
-        while IFS= read -r image; do
-          CURRENT=$((CURRENT + 1))
-
-          # Determine which mirror to use based on registry.
-          # Images whose first path component contains a dot (.) or colon (:)
-          # or equals "localhost" are treated as having an explicit registry
-          # host (Docker's own resolution heuristic). Known registries are
-          # routed through their respective mirrors; unknown registries are
-          # pulled directly. Everything else is Docker Hub. See issue #4301.
-          FIRST_COMPONENT="${image%%/*}"
-          if [[ "$image" == ghcr.io/* ]]; then
-            PULL_REF="${image/ghcr.io\//localhost:5001/}"
-          elif [[ "$image" == quay.io/* ]]; then
-            PULL_REF="${image/quay.io\//localhost:5002/}"
-          elif [[ "$image" == registry.k8s.io/* ]]; then
-            PULL_REF="${image/registry.k8s.io\//localhost:5003/}"
-          elif [[ "$image" == ecr-public.aws.com/* ]]; then
-            # Copied into the plain ECR mirror by the next step; a proxy pull
-            # cannot fill it (see the mirror creation step).
-            echo "[$CURRENT/$TOTAL] Deferred to the ECR Public copy step: $image"
-            continue
-          elif [[ "$image" == docker.io/* ]]; then
-            PULL_REF="${image/docker.io\//localhost:5000/}"
-          elif [[ "$image" == */* ]] && { [[ "$FIRST_COMPONENT" == *"."* ]] || [[ "$FIRST_COMPONENT" == *":"* ]] || [[ "$FIRST_COMPONENT" == "localhost" ]]; }; then
-            # Unknown registry (e.g., mcr.microsoft.com, gcr.io) — pull directly
-            # Guard: only apply when image contains "/" (host/path split).
-            # Single-segment refs like "nginx:latest" have no "/" so the ":"
-            # is a tag separator, not a port — those are Docker Hub images.
-            echo "[$CURRENT/$TOTAL] Pulling directly: $image"
-            docker pull "$image" --quiet 2>/dev/null || {
-              echo "  ⚠️ Failed: $image"
-              FAILED=$((FAILED + 1))
-            }
-            continue
-          elif [[ "$image" == library/* ]]; then
-            PULL_REF="localhost:5000/$image"
-          elif [[ "$image" != */* ]]; then
-            PULL_REF="localhost:5000/library/$image"
-          else
-            # Docker Hub org/image without prefix (e.g., rancher/k3s, kindest/node)
-            PULL_REF="localhost:5000/$image"
-          fi
-
-          echo "[$CURRENT/$TOTAL] Pulling via mirror: $image"
-
-          # Pull through the mirror to populate cache
-          # The mirror acts as a pull-through cache
-          docker pull "$PULL_REF" --quiet 2>/dev/null || {
-            # Fallback to direct pull if mirror fails
-            echo "  ⚠️ Mirror failed, trying direct: $image"
-            docker pull "$image" --quiet 2>/dev/null || {
-              echo "  ⚠️ Failed: $image"
-              FAILED=$((FAILED + 1))
-            }
-          }
-
-        done < "$IMAGES_FILE"
-
-        echo ""
-        echo "✅ Pulled $((TOTAL - FAILED))/$TOTAL images successfully"
-        if [ "$FAILED" -gt 0 ]; then
-          echo "⚠️ $FAILED images failed (may be platform-specific)"
-        fi
+      run: bash "$GITHUB_ACTION_PATH/pull-images.sh" /tmp/all-images.txt
 
     - name: 📥 Copy ECR Public images into their mirror
       id: copy-ecr-images
@@ -678,6 +634,7 @@ runs:
 
     - name: 🐳 Save KWOK control plane images
       id: save-kwok-images
+      if: steps.reuse.outputs.reused != 'true'
       # Every run prepares these images afresh, which takes seconds, and passes them to the test
       # jobs as an artifact. A cache would be stored once per pull request, and that evicts the
       # shared Go caches from the repository's 10 GB.
@@ -725,6 +682,7 @@ runs:
 
     - name: 🐳 Save distribution node images
       id: save-distribution-images
+      if: steps.reuse.outputs.reused != 'true'
       shell: bash
       run: |
         echo "🐳 Saving distribution node images for Docker pre-loading on test runners..."
@@ -917,6 +875,30 @@ runs:
         CACHE_KEY: ${{ steps.check-cache.outputs.complete == 'true' && steps.restore-cache.outputs.cache-matched-key || steps.check-cache.outputs.repair-key || steps.generate-key.outputs.cache-key }}
       run: |
         bash "$GITHUB_ACTION_PATH/mirror-artifact.sh" prepare /tmp/mirror-cache "$CACHE_KEY"
+
+    - name: 🏷️ Name the artifacts
+      id: artifact-names
+      shell: bash
+      env:
+        # Only a complete set that this run made itself. A rejected copy leaves a repair key and no
+        # node images of its own.
+        COMPLETE: >-
+          ${{ steps.pull-images.outputs.all-mirrored == 'true'
+          && steps.save-kwok-images.outputs.saved == 'true'
+          && steps.save-distribution-images.outputs.saved == 'true'
+          && steps.check-cache.outputs.repair-key == '' }}
+        COLD_RUN: ${{ inputs.cold-run }}
+        SHARED_SUFFIX: ${{ steps.reuse.outputs.suffix }}
+      run: |
+        # Copies keep a name of their own. Otherwise they would renew the same images forever, and a
+        # tag that has moved since would never be pulled again.
+        SUFFIX="$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+        DAYS=1
+        if [[ "$GITHUB_EVENT_NAME" == merge_group && "$COLD_RUN" != true && "$COMPLETE" == true ]]; then
+          SUFFIX="${SHARED_SUFFIX:?}"
+          DAYS=7
+        fi
+        printf 'suffix=%s\nretention-days=%s\n' "$SUFFIX" "$DAYS" >> "$GITHUB_OUTPUT"
 
     - name: 🧹 Cleanup containers
       if: always() && steps.check-cache.outputs.complete != 'true'

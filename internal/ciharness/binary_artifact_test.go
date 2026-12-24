@@ -113,7 +113,7 @@ func TestKSailBinaryArtifactDockerCacheWarmerConsumer(t *testing.T) {
 	consumer := workflow.Jobs["warm-mirror-cache"]
 	assert.Contains(t, consumer.Needs, "build-artifact")
 	assert.Contains(t, consumer.Needs, "wait-for-validate-go")
-	assert.Equal(t, map[string]string{"contents": "read"}, consumer.Permissions)
+	assert.Equal(t, map[string]string{"actions": "read", "contents": "read"}, consumer.Permissions)
 	assert.False(t, consumer.ContinueOnError)
 	restore := findHarnessStep(t, consumer.Steps, "📥 Restore KSail binary")
 	assert.Equal(t, ksailActionPin(t, "restore-ksail-binary"), restore.Uses)
