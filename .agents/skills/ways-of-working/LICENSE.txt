@@ -1,0 +1,4 @@
+This skill is licensed under the PolyForm Shield License 1.0.0:
+https://polyformproject.org/licenses/shield/1.0.0
+
+Required Notice: Copyright (c) 2026 Nikolai Emil Damm, Devantler Tech (https://github.com/devantler-tech/agent-plugins)

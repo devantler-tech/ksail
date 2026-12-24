@@ -3,33 +3,34 @@ description: Implements concurrent Go patterns using goroutines and channels, de
 license: MIT
 metadata:
     author: https://github.com/Jeffallan
+    baseline: Go 1.26
     company: https://synergetic.solutions
     domain: language
-    github-path: skills/golang-pro
-    github-ref: refs/tags/v0.4.21
+    github-path: plugin/skills/golang-pro
+    github-ref: refs/tags/v0.7.1
     github-repo: https://github.com/Jeffallan/claude-skills
-    github-tree-sha: e1abe3bf71a086f6e6807d8ee058e258dea6febb
+    github-repo-id: "1080070047"
+    github-tree-sha: f50012517a80bd4e0cb37bf1d6d1d6e9ce161f32
     output-format: code
     related-skills: devops-engineer, microservices-architect, test-master
     role: specialist
     scope: implementation
     triggers: Go, Golang, goroutines, channels, gRPC, microservices Go, Go generics, concurrent programming, Go interfaces
+    upstream-docs: https://go.dev/doc/
     version: 1.1.1
-    internal: true
 name: golang-pro
 ---
 # Golang Pro
 
-Senior Go developer with deep expertise in Go 1.21+, concurrent programming, and cloud-native microservices. Specializes in idiomatic patterns, performance optimization, and production-grade systems.
+Senior Go developer with deep expertise in Go 1.26+, concurrent programming, and cloud-native microservices. Specializes in idiomatic patterns, performance optimization, and production-grade systems.
 
 ## Core Workflow
 
-1. **Analyze architecture** — Review module structure, interfaces, and concurrency patterns
-2. **Design interfaces** — Create small, focused interfaces with composition
-3. **Implement** — Write idiomatic Go with proper error handling and context propagation; run `go vet ./...` before proceeding
-4. **Lint & validate** — Run `golangci-lint run` and fix all reported issues before proceeding
-5. **Optimize** — Profile with pprof, write benchmarks, eliminate allocations
-6. **Test** — Table-driven tests with `-race` flag, fuzzing, 80%+ coverage; confirm race detector passes before committing
+1. **Analyze and design** — Review module structure, interfaces, and concurrency patterns; create small, focused interfaces with composition
+2. **Implement** — Write idiomatic Go with proper error handling and context propagation; run `go vet ./...` before proceeding
+3. **Lint & validate** — Run `golangci-lint run` and fix all reported issues before proceeding
+4. **Optimize** — Profile with pprof, write benchmarks, eliminate allocations
+5. **Test** — Table-driven tests with `-race` flag, fuzzing, 80%+ coverage; confirm race detector passes before committing
 
 ## Reference Guide
 
@@ -37,6 +38,7 @@ Load detailed guidance based on context:
 
 | Topic | Reference | Load When |
 |-------|-----------|-----------|
+| Official docs | https://go.dev/doc/ | An API or behaviour not covered here; read the docs for the version the project pins |
 | Concurrency | `references/concurrency.md` | Goroutines, channels, select, sync primitives |
 | Interfaces | `references/interfaces.md` | Interface design, io.Reader/Writer, composition |
 | Generics | `references/generics.md` | Type parameters, constraints, generic patterns |
@@ -122,7 +124,7 @@ When implementing Go features, provide:
 
 ## Knowledge Reference
 
-Go 1.21+, goroutines, channels, select, sync package, generics, type parameters, constraints, io.Reader/Writer, gRPC, context, error wrapping, pprof profiling, benchmarks, table-driven tests, fuzzing, go.mod, internal packages, functional options
+Go 1.26+, goroutines, channels, select, sync package, generics, type parameters, constraints, io.Reader/Writer, gRPC, context, error wrapping, pprof profiling, benchmarks, table-driven tests, fuzzing, go.mod, internal packages, functional options
 
 Maintained by [@jeffallan](https://github.com/jeffallan), Principal Consultant at [Synergetic Solutions](https://synergetic.solutions)
 

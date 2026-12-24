@@ -11,7 +11,6 @@ license of this repository.
 | `copilot-sdk` | [github/awesome-copilot](https://github.com/github/awesome-copilot) | MIT |
 | `find-skills` | [vercel-labs/skills](https://github.com/vercel-labs/skills) | MIT |
 | `frontend-design` | [anthropics/skills](https://github.com/anthropics/skills) | Apache-2.0 |
-| `gh-cli` | [github/awesome-copilot](https://github.com/github/awesome-copilot) | MIT |
 | `gh-stack` | [github/gh-stack](https://github.com/github/gh-stack) | MIT |
 | `git-commit` | [github/awesome-copilot](https://github.com/github/awesome-copilot) | MIT |
 | `github-actions-docs` | [xixu-me/skills](https://github.com/xixu-me/skills) | MIT |
