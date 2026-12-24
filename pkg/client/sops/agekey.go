@@ -51,18 +51,34 @@ func validateAgeKey(privateKey string) error {
 	return nil
 }
 
-// DerivePublicKey derives the public key from an age private key.
-func DerivePublicKey(privateKey string) (string, error) {
-	// Parse the private key to get the identity
-	identity, err := age.ParseX25519Identity(strings.TrimSpace(privateKey))
-	if err != nil {
-		return "", fmt.Errorf("failed to parse private key: %w", err)
+// ParseAgeIdentity parses an age private key, either a post-quantum one
+// (AGE-SECRET-KEY-PQ-1...) or a classic X25519 one (AGE-SECRET-KEY-1...). It returns
+// the identity together with its public key.
+func ParseAgeIdentity(privateKey string) (age.Identity, string, error) {
+	privateKey = strings.TrimSpace(privateKey)
+
+	if strings.HasPrefix(privateKey, PostQuantumAgeKeyPrefix) {
+		identity, err := age.ParseHybridIdentity(privateKey)
+		if err != nil {
+			return nil, "", fmt.Errorf("failed to parse private key: %w", err)
+		}
+
+		return identity, identity.Recipient().String(), nil
 	}
 
-	// Get the recipient (public key) from the identity
-	recipient := identity.Recipient()
+	identity, err := age.ParseX25519Identity(privateKey)
+	if err != nil {
+		return nil, "", fmt.Errorf("failed to parse private key: %w", err)
+	}
 
-	return recipient.String(), nil
+	return identity, identity.Recipient().String(), nil
+}
+
+// DerivePublicKey derives the public key from an age private key.
+func DerivePublicKey(privateKey string) (string, error) {
+	_, publicKey, err := ParseAgeIdentity(privateKey)
+
+	return publicKey, err
 }
 
 // formatAgeKeyWithMetadata formats an age private key with metadata comments.

@@ -61,6 +61,37 @@ func TestCipherRoundTripDefaultRecipient(t *testing.T) { //nolint:paralleltest /
 	assert.Contains(t, decrypted, "token: abc123")
 }
 
+// A key file that holds an X25519 and a post-quantum key must offer both and use the matching one.
+func TestCipherRoundTripPostQuantumKey(t *testing.T) { //nolint:paralleltest // t.Setenv
+	classic, err := age.GenerateX25519Identity()
+	require.NoError(t, err)
+
+	identity, err := age.GenerateHybridIdentity()
+	require.NoError(t, err)
+
+	keysPath := filepath.Join(t.TempDir(), "keys.txt")
+	keys := classic.String() + "\n" + identity.String() + "\n"
+	require.NoError(t, os.WriteFile(keysPath, []byte(keys), 0o600))
+	t.Setenv("SOPS_AGE_KEY_FILE", keysPath)
+
+	service := clusterapi.NewTestService(nil)
+	ctx := context.Background()
+	recipient := identity.Recipient().String()
+
+	recipients, err := service.CipherRecipients(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, []string{classic.Recipient().String(), recipient}, recipients)
+
+	encrypted, err := service.EncryptSecret(ctx, "password: s3cret\n", recipient, "yaml")
+	require.NoError(t, err)
+	assert.Contains(t, encrypted, recipient)
+	assert.NotContains(t, encrypted, "s3cret")
+
+	decrypted, err := service.DecryptSecret(ctx, encrypted, "yaml")
+	require.NoError(t, err)
+	assert.Contains(t, decrypted, "password: s3cret")
+}
+
 func TestDecryptSecretRejectsNonAgeSopsMetadata(t *testing.T) {
 	t.Parallel()
 

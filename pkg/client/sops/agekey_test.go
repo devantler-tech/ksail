@@ -111,6 +111,27 @@ func TestDerivePublicKey(t *testing.T) {
 		assert.Equal(t, identity.Recipient().String(), publicKey)
 	})
 
+	t.Run("post-quantum private key returns public key", func(t *testing.T) {
+		t.Parallel()
+
+		identity, err := age.GenerateHybridIdentity()
+		require.NoError(t, err)
+
+		publicKey, err := sopsclient.DerivePublicKey(identity.String())
+
+		require.NoError(t, err)
+		assert.Equal(t, identity.Recipient().String(), publicKey)
+	})
+
+	t.Run("malformed post-quantum private key returns error", func(t *testing.T) {
+		t.Parallel()
+
+		_, err := sopsclient.DerivePublicKey(sopsclient.PostQuantumAgeKeyPrefix + "1INVALID")
+
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "failed to parse private key")
+	})
+
 	t.Run("invalid private key returns error", func(t *testing.T) {
 		t.Parallel()
 
