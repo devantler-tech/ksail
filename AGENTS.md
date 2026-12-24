@@ -277,17 +277,24 @@ regenerates `notices/go/<target>/THIRD_PARTY_NOTICES.txt`, `manifest.json`, and 
 eight-target hash receipt `.github/go-notice-receipts.json` from the existing
 eight-target admission audit. Never hand-edit these files. This explicit
 local command is separate from `make generate` so ordinary generation does not
-add another graph/scanner pass. Hosted CI refuses update mode and independently
-compares the checked-in notice set in the existing audit; stale or missing data
-must fail, not be repaired silently. Reviewed recipient-only applicability facts
+add another graph/scanner pass. Pull request, merge queue and push validation
+refuse update mode and independently compare the checked-in notice set in the
+existing audit; stale or missing data must fail, not be repaired silently.
+Reviewed recipient-only applicability facts
 live in `.github/go-notice-materials.json`; they never change package admission.
 **Dependabot's Go module updates always fail until the notices are regenerated.** Routine ones
-arrive in one `go-modules` pull request. Bring its branch up to date with `main`, run `go mod tidy`,
-`go build ./...` and `make generate-go-notices` there, then the tests of the packages that use the modules.
+arrive in one `go-modules` pull request. Bring its branch up to date with `main`, then run
+`gh workflow run regenerate-go-notices.yaml --ref dependabot/go_modules/<branch>`. That workflow
+admits only an open `dependabot[bot]` pull request that changes nothing but `go.mod`, `go.sum` and
+notice files, runs the generator without a write credential, and commits only the notice files as
+signed commits; the pull request's own audit then compares them. If the update needs
+`go mod tidy`, push that to the branch first. If it needs a code change, do that and
+`make generate-go-notices` on the branch by hand instead.
 Merge it in the same sitting: Dependabot may replace the pull request when its contents change, and then
 you start again. If several Go pull requests are open, do not repair them one by one: each merge makes the
 others stale again. Combine them in one PR from current `main` (`go get <module>@<version>` for each, then
-the same steps) and list the replaced ones in the body; Dependabot closes them after the merge.
+`go mod tidy`, `go build ./...`, `make generate-go-notices` and the tests of the packages that use them)
+and list the replaced ones in the body; Dependabot closes them after the merge.
 Title it `fix(deps): …`, because only then does the update publish a KSail version. Exclude an update that cannot merge yet from the group in `.github/dependabot.yaml`, and link
 the issue that blocks it.
 **Shared machine / autonomous worktrees:** only create/inspect/delete

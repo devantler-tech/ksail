@@ -41,7 +41,7 @@ generate: ## Regenerate ALL generated artifacts (JSON schema, CRD/deepcopy, refe
 	mockery
 	[ -d web/ui/node_modules ] || npm --prefix web/ui ci && npm --prefix web/ui run gen:types
 
-generate-go-notices: ## Regenerate source-audited Go recipient notices for every release target (local only).
+generate-go-notices: ## Regenerate source-audited Go recipient notices for every release target (local, or the regenerate-go-notices workflow).
 	KSAIL_UPDATE_GO_NOTICES=1 go test ./pkg/client/kubescape -run '^TestReleasedGoDependencyLicenses$$' -count=1
 
 codeql-autobuild-prepare:
