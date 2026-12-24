@@ -86,6 +86,11 @@ updates:
           - "filippo.io/age"
           # Waits for the Kubernetes version that KSail builds on (ksail#8382).
           - "github.com/siderolabs/go-kubernetes"
+          # Both need newer libraries than Kyverno and vCluster support (ksail#7259).
+          - "github.com/derailed/k9s"
+          - "github.com/sigstore/sigstore-go"
+          # Its glob library does not work with the Open Policy Agent yet (ksail#9046).
+          - "github.com/golangci/golangci-lint/v2"
         update-types:
           - minor
           - patch
@@ -134,6 +139,10 @@ updates:
       # gap here (ksail#6607). Scoped to 1.2.0 so a fixed 1.2.1 still comes through.
       - dependency-name: "github.com/rancher/k3k"
         versions: ["1.2.0"]
+      # lipgloss v1.1.1 is v1.1.0 with a deprecation note: a higher number, but 15 commits older than
+      # the version KSail uses. It loses table fixes, so a shortened header looks complete (ksail#9045).
+      - dependency-name: "github.com/charmbracelet/lipgloss"
+        versions: ["1.1.1"]
 
   - package-ecosystem: github-actions
     directory: /
