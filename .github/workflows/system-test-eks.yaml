@@ -129,7 +129,7 @@ jobs:
 
       - name: ⚙️ Setup Go
         timeout-minutes: 5
-        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
           cache: false
@@ -137,7 +137,7 @@ jobs:
       - name: 🔐 Check existing AWS OIDC role
         id: oidc
         timeout-minutes: 3
-        uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
+        uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
         with:
           role-to-assume: ${{ env.AWS_OIDC_ROLE_ARN }}
           role-session-name: ksail-eks-preflight-${{ github.run_id }}
@@ -738,7 +738,7 @@ jobs:
       - name: 🔐 Refresh AWS credentials for final cleanup
         if: always() && steps.create.outputs.attempted == 'true'
         timeout-minutes: 5
-        uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
+        uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
         with:
           role-to-assume: ${{ env.AWS_OIDC_ROLE_ARN }}
           role-session-name: ksail-system-test-eks-cleanup-${{ github.run_id }}
@@ -750,6 +750,7 @@ jobs:
         timeout-minutes: 41
         shell: bash
         run: timeout 40m bash .github/scripts/eks-upgrade-trial.sh --wait-before-cleanup
+
       - name: 🔎 Preserve EKS ownership before cleanup
         if: always() && inputs.capture_resource_ownership && steps.create.outputs.attempted == 'true'
         timeout-minutes: 5
