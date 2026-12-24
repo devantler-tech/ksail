@@ -113,7 +113,11 @@ func TestCheckToolingUpdatesDoNotRelease(t *testing.T) {
 			actions + quietPrefix + docs + quietPrefix + guide + fix + vsce + dev,
 			errToolingUpdateReleases,
 		},
-		{"missing entry", actions + quietPrefix + docs + quietPrefix, errToolingUpdateReleases},
+		{
+			"missing entry",
+			actions + quietPrefix + guide + quietPrefix + docs + quietPrefix,
+			errToolingUpdateReleases,
+		},
 		{"unparseable configuration", "updates: [\n", errUnreadableContractInput},
 	}
 
