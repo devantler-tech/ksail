@@ -73,6 +73,7 @@ func TestUpdateOfAnotherClusterNeedsConsent(t *testing.T) {
 		"another name than the context": {contextOnlyFile, "--name prod", "context is admin@prod, not admin@local"},
 		"another name, custom context":  {namelessCustom, "--name prod", "context is admin@prod, not my-lab"},
 		"the same name, custom context": {customContext, "--name local", "context is admin@local, not my-lab"},
+		"the same name and old context": {oldContext, "--name local --context admin@old", ""},
 		"the same name, old context":    {oldContext, "--name local", ""},
 		"spaces around the old context": {spacedContext, "--name local", ""},
 		"a lowercase distribution":      {lowercaseFile, "--name prod", "context is admin@prod, not admin@local"},

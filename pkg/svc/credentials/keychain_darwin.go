@@ -10,7 +10,11 @@ import (
 	"time"
 )
 
-const keychainQueryTimeout = 5 * time.Second
+const (
+	keychainQueryTimeout = 5 * time.Second
+	// macOS answers in English whatever the language of the user is.
+	noDefaultKeychain = "A default keychain could not be found"
+)
 
 // hasSystemStore reports whether macOS has a default keychain for this user. Writing without one, such as
 // with a temporary home directory, makes macOS offer to reset the user's keychains. This query only reads.
@@ -24,7 +28,8 @@ func hasSystemStore() bool {
 	if err != nil {
 		var refusal *exec.ExitError
 
-		return !errors.As(err, &refusal) || !refusal.Exited()
+		return !errors.As(err, &refusal) ||
+			!strings.Contains(string(refusal.Stderr), noDefaultKeychain)
 	}
 
 	// The answer is the path of the keychain between quotes, with spaces around it.

@@ -41,8 +41,10 @@ var (
 // clusterIdentity is what tells one cluster from another.
 type clusterIdentity struct {
 	name, context string
-	distribution  v1alpha1.Distribution
-	provider      v1alpha1.Provider
+	// writtenContext is the context before KSail derives one from the name.
+	writtenContext string
+	distribution   v1alpha1.Distribution
+	provider       v1alpha1.Provider
 }
 
 // identityInFile tells which cluster the config file was written for. The environment adds only what the
@@ -72,6 +74,8 @@ func identityInFile(configFile string) (clusterIdentity, error) {
 	if recorded.name == "" && recorded.context != "" {
 		inFile.name = ""
 	}
+
+	inFile.writtenContext = inFile.context
 
 	// KSail derives the context from the name, unless the context is a custom one (see
 	// keepsConfiguredContext) or belongs to EKS (see createdContextName).
@@ -191,8 +195,12 @@ func differencesFromFile(
 		compare("name", inFile.name, targeted.name)
 	}
 
-	// KSail can replace the context of the option by the one that belongs to the name.
-	compare("context", inFile.context, strings.TrimSpace(optionValue(cmd, "context")))
+	// KSail can replace the context of the option by the one that belongs to the name. An option that asks for
+	// another cluster than the file still needs an answer.
+	if option := strings.TrimSpace(optionValue(cmd, "context")); option != inFile.writtenContext {
+		compare("context", inFile.context, option)
+	}
+
 	compare("context", inFile.context, cmp.Or(targeted.context, "not set"))
 	compare("provider", string(inFile.provider), string(targeted.provider))
 	compare("distribution", string(inFile.distribution), string(targeted.distribution))
