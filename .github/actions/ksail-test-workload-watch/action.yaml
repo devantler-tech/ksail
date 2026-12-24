@@ -495,8 +495,8 @@ runs:
           --debug > "$WATCH_LOG" 2>&1 &
         WATCH_PID=$!
 
-        # Give the initial apply up to 15 seconds to be skipped, and a wrong apply time to show after that
-        for _ in $(seq 1 15); do
+        # Give the initial apply up to 30 seconds to be skipped, and a wrong apply time to show after that
+        for _ in $(seq 1 30); do
           grep -q "hook failed, apply skipped" "$WATCH_LOG" 2>/dev/null && break
           sleep 1
         done
@@ -512,6 +512,8 @@ runs:
         HOOK_FAIL_LOGGED=false
         if grep -q "hook failed, apply skipped" "$WATCH_LOG" 2>/dev/null; then
           HOOK_FAIL_LOGGED=true
+        else
+          cat "$WATCH_LOG" || true
         fi
 
         kill $WATCH_PID 2>/dev/null || true
@@ -531,12 +533,11 @@ runs:
           echo "❌ Failing hook did not prevent apply (ConfigMap was created)"
           exit 1
         fi
-        if [ "$HOOK_FAIL_LOGGED" = "true" ]; then
-          echo "✅ Failing hook correctly skipped apply"
-        else
-          echo "⚠️  Apply was skipped but hook failure message not found in log"
-          echo "✅ Test passed (ConfigMap was not created)"
+        if [ "$HOOK_FAIL_LOGGED" != "true" ]; then
+          echo "❌ Watcher never reported the failing hook, so the skipped apply was not tested"
+          exit 1
         fi
+        echo "✅ Failing hook correctly skipped apply"
 
     - name: 🐞 Debug Kubernetes failure
       if: failure() && (steps.watch-initial-apply.outcome == 'failure' || steps.watch-file-modify.outcome == 'failure' || steps.watch-boundary.outcome == 'failure' || steps.watch-sigterm.outcome == 'failure' || steps.watch-hook.outcome == 'failure' || steps.watch-hook-fail.outcome == 'failure')

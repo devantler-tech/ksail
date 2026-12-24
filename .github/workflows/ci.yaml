@@ -2416,7 +2416,7 @@ jobs:
           go-version-file: go.mod
           cache: false
 
-      # A download sometimes crawls for up to 20 minutes on one machine. The three downloads below then
+      # A download sometimes crawls for up to 50 minutes on one machine. The three downloads below then
       # stop early and start again, which opens a new connection.
       - name: 📥 Restore KSail binary
         id: ksail-binary
@@ -2485,9 +2485,10 @@ jobs:
           require-artifact: "true"
           run-artifact-only: ${{ inputs.dockerhub_anonymous && 'true' || 'false' }}
 
+      # On a slow machine the new connection can crawl as well, and this download is the largest.
       - name: 🔁 Restore Mirror Cache again
         if: steps.mirror-cache.outcome == 'failure'
-        timeout-minutes: 20
+        timeout-minutes: 60
         uses: $/.github/actions/restore-mirror-cache
         with:
           cache-key: ${{ needs.warm-mirror-cache.outputs.cache-key }}
