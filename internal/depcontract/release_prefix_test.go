@@ -9,14 +9,19 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-const quietPrefix = "    commit-message:\n      prefix: ci\n"
+const (
+	quietPrefix = "    commit-message:\n      prefix: ci\n"
+
+	guide = "  - package-ecosystem: github-actions\n    directory: /docs/src/examples\n"
+)
 
 var errToolingUpdateReleases = errors.New(
 	"a dependency update that does not reach users would publish a KSail release",
 )
 
 // TestToolingUpdatesDoNotRelease guards the commit prefix of the updates that never reach users:
-// workflow actions, the documentation site and the VS Code extension's development tools.
+// workflow actions, the example workflow in the CI/CD guide, the documentation site and the VS Code
+// extension's development tools.
 //
 // Without an explicit prefix Dependabot copies the one it finds in the history, `fix`, and
 // semantic-release publishes a version for each `fix`. In December 2026 that was more than half
@@ -65,7 +70,7 @@ func TestCheckToolingUpdatesDoNotRelease(t *testing.T) {
 	const (
 		actions = "updates:\n  - package-ecosystem: github-actions\n    directory: /\n"
 		docs    = "  - package-ecosystem: npm\n    directory: /docs\n"
-		vsce    = "  - package-ecosystem: npm\n    directory: /vsce\n"
+		vsce    = guide + quietPrefix + "  - package-ecosystem: npm\n    directory: /vsce\n"
 		fix     = "    commit-message:\n      prefix: fix\n"
 		dev     = fix + "      prefix-development: chore\n"
 	)
@@ -103,6 +108,11 @@ func TestCheckToolingUpdatesDoNotRelease(t *testing.T) {
 			actions + "    commit-message:\n      prefix: FIX\n" + docs + quietPrefix + vsce + dev,
 			errToolingUpdateReleases,
 		},
+		{
+			"guide",
+			actions + quietPrefix + docs + quietPrefix + guide + fix + vsce + dev,
+			errToolingUpdateReleases,
+		},
 		{"missing entry", actions + quietPrefix + docs + quietPrefix, errToolingUpdateReleases},
 		{"unparseable configuration", "updates: [\n", errUnreadableContractInput},
 	}
@@ -137,6 +147,7 @@ func checkToolingUpdatesDoNotRelease(contents []byte) error {
 		prefixes func(dependabotUpdate) []string
 	}{
 		{"github-actions", "/", allPrefixes},
+		{"github-actions", "/docs/src/examples", allPrefixes},
 		{"npm", "/docs", allPrefixes},
 		{"npm", "/vsce", developmentPrefixes},
 	} {

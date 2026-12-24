@@ -71,8 +71,8 @@ Then list `deployment.yaml` under `resources` in `k8s/kustomization.yaml`. A fil
 neither scanned nor deployed.
 :::
 
-The scan prints a score and passes. Once you know your score, make it the lowest one you accept, and raise it
-as you fix findings:
+Without a limit, the scan prints a score and passes. Once you know your score, make it the lowest one you
+accept, and raise it as you fix findings:
 
 ```bash
 ksail workload scan --framework nsa --compliance-threshold 60
