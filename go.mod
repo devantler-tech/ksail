@@ -1189,7 +1189,7 @@ tool (
 // Qualify this mapping so a later requirement cannot reuse it without validation.
 replace k8s.io/apimachinery v0.37.3 => k8s.io/apimachinery v0.36.6
 
-// helm v4.3.3 requires Kubernetes v0.37.2 for these modules, fluxcd/pkg/kustomize v1.46.0 raises api
+// k9s v0.60.0 requires Kubernetes v0.37.3 for these modules, fluxcd/pkg/kustomize v1.46.0 raises api
 // and client-go to v0.37.3 (streaming stays in step with them), and fluxcd/pkg/apis/kustomize v1.24.0
 // raises apiextensions-apiserver to v0.37.3. Hold them on the embedded v0.36 tools until #7259 lands;
 // each mapping is qualified to its exact version so a later requirement cannot reuse it without
@@ -1197,9 +1197,9 @@ replace k8s.io/apimachinery v0.37.3 => k8s.io/apimachinery v0.36.6
 replace (
 	k8s.io/api v0.37.3 => k8s.io/api v0.36.6
 	k8s.io/apiextensions-apiserver v0.37.3 => k8s.io/apiextensions-apiserver v0.36.6
-	k8s.io/apiserver v0.37.2 => k8s.io/apiserver v0.36.6
+	k8s.io/apiserver v0.37.3 => k8s.io/apiserver v0.36.6
 	k8s.io/client-go v0.37.3 => k8s.io/client-go v0.36.6
-	k8s.io/component-base v0.37.2 => k8s.io/component-base v0.36.6
+	k8s.io/component-base v0.37.3 => k8s.io/component-base v0.36.6
 	k8s.io/streaming v0.37.3 => k8s.io/streaming v0.36.6
 )
 
@@ -1209,18 +1209,22 @@ replace (
 // mapping is qualified to that exact requirement so a later one cannot reuse it without validation.
 replace k8s.io/kube-openapi v0.0.0-20261001230523-97fa35140926 => k8s.io/kube-openapi v0.0.0-20260721132016-d427ff9ee9ad
 
-// helm v4.3.3 and siderolabs/talos v1.14.6 require Kubernetes v0.37.2 or v0.37.1 for these modules, and
+// k9s v0.60.0 and siderolabs/talos v1.14.6 require Kubernetes v0.37.3 or v0.37.1 for these modules, and
 // fluxcd/pkg/kustomize v1.46.0 requires controller-runtime v0.25.3, which does not compile against v0.36 (it needs
 // events.AnnotatedEventRecorder). Hold them on the embedded v0.36 tools until #7259 lands; each
 // mapping is qualified so a later requirement cannot reuse it without validation.
 replace (
-	k8s.io/cli-runtime v0.37.2 => k8s.io/cli-runtime v0.36.6
-	k8s.io/component-helpers v0.37.2 => k8s.io/component-helpers v0.36.6
+	k8s.io/cli-runtime v0.37.3 => k8s.io/cli-runtime v0.36.6
+	k8s.io/component-helpers v0.37.3 => k8s.io/component-helpers v0.36.6
 	k8s.io/cri-api v0.37.1 => k8s.io/cri-api v0.36.3
 	k8s.io/cri-client v0.37.0 => k8s.io/cri-client v0.36.3
 	k8s.io/kube-proxy v0.37.1 => k8s.io/kube-proxy v0.36.2
-	k8s.io/kubectl v0.37.2 => k8s.io/kubectl v0.36.6
+	k8s.io/kubectl v0.37.3 => k8s.io/kubectl v0.36.6
 	k8s.io/kubelet v0.37.1 => k8s.io/kubelet v0.36.2
-	k8s.io/metrics v0.37.2 => k8s.io/metrics v0.36.6
+	k8s.io/metrics v0.37.3 => k8s.io/metrics v0.36.6
 	sigs.k8s.io/controller-runtime v0.25.3 => sigs.k8s.io/controller-runtime v0.24.1
 )
+
+// loft-sh/image, which vcluster uses, calls the one-value ProxyReader that mpb changed after v8.14.0.
+// Hold mpb there; the mapping is qualified so a later requirement cannot reuse it without validation.
+replace github.com/vbauerster/mpb/v8 v8.16.2 => github.com/vbauerster/mpb/v8 v8.14.0
