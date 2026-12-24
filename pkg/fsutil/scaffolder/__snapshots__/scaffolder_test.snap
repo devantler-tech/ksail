@@ -23,6 +23,7 @@ metadata:
 [TestScaffoldContentValidation/K3d_configuration_content - 3]
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
+# List your manifests here, or they are not deployed. Example: resources: [nginx.yaml]
 resources: []
 
 ---
@@ -42,6 +43,7 @@ kind: Cluster
 [TestScaffoldContentValidation/Kind_configuration_content - 3]
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
+# List your manifests here, or they are not deployed. Example: resources: [nginx.yaml]
 resources: []
 
 ---

@@ -11,6 +11,7 @@ import (
 	configmanagerinterface "github.com/devantler-tech/ksail/v7/pkg/fsutil/configmanager"
 	configmanager "github.com/devantler-tech/ksail/v7/pkg/fsutil/configmanager/ksail"
 	talosconfigmanager "github.com/devantler-tech/ksail/v7/pkg/fsutil/configmanager/talos"
+	talosconfig "github.com/siderolabs/talos/pkg/machinery/config"
 	"github.com/siderolabs/talos/pkg/machinery/config/container"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -280,6 +281,56 @@ spec:
 				require.NoError(t, err, output.String())
 				require.NotNil(t, manager.DistributionConfig.Talos)
 				assert.Equal(t, "1.35.0", manager.DistributionConfig.Talos.KubernetesVersion())
+			})
+		}
+	}
+}
+
+// Without a talos/ directory, the requested extensions must still select the Image
+// Factory installer, unless an explicit schematic takes precedence.
+//
+//nolint:paralleltest // Uses t.Chdir to isolate filesystem state for config loading.
+func TestLoadConfig_TalosFallbackKeepsExtensions(t *testing.T) {
+	const extension = "siderolabs/iscsi-tools"
+
+	for _, version := range []string{"v1.13.4", "v1.14.4"} {
+		for _, schematicID := range []string{"", "deadbeef"} {
+			t.Run(version+"/schematic="+schematicID, func(t *testing.T) {
+				t.Chdir(t.TempDir())
+
+				ksailConfig := "apiVersion: ksail.io/v1alpha1\nkind: Cluster\nspec:\n  cluster:\n" +
+					"    distribution: Talos\n    talos:\n      version: " + version + "\n" +
+					"      extensions: [\" " + extension + " \"]\n" +
+					"      schematicId: \"" + schematicID + "\"\n"
+				require.NoError(t, os.WriteFile("ksail.yaml", []byte(ksailConfig), 0o600))
+
+				manager := configmanager.NewConfigManager(io.Discard, "")
+				manager.Viper.SetConfigFile("ksail.yaml")
+
+				_, err := manager.Load(configmanagerinterface.LoadOptions{})
+				require.NoError(t, err)
+
+				configs := manager.DistributionConfig.Talos
+				require.NotNil(t, configs)
+
+				if schematicID != "" {
+					assert.Empty(t, configs.SchematicID())
+
+					return
+				}
+
+				wantID, err := talosconfigmanager.NewSchematic([]string{extension}, nil).ID()
+				require.NoError(t, err)
+				assert.Equal(t, wantID, configs.SchematicID())
+
+				for _, config := range []talosconfig.Provider{
+					configs.ControlPlane(), configs.Worker(),
+				} {
+					rendered, err := config.Bytes()
+					require.NoError(t, err)
+					assert.Contains(t, string(rendered),
+						talosconfigmanager.SchematicInstallerImage(wantID, version))
+				}
 			})
 		}
 	}

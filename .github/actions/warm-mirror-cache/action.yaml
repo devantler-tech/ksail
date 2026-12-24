@@ -19,7 +19,7 @@ description: |
 
 inputs:
   cold-run:
-    description: Build the run artifact from fresh pulls without reading or writing shared image caches.
+    description: Build the run artifact from fresh pulls without reading or writing shared images.
     required: false
     default: "false"
   cache-version:
@@ -41,6 +41,20 @@ outputs:
   archive-path:
     description: Directory containing the complete validated mirror artifact
     value: /tmp/mirror-cache
+  kwok-images-saved:
+    description: Whether /tmp/kwok-cache holds every KWOK control plane image
+    value: ${{ steps.reuse.outputs.reused || steps.save-kwok-images.outputs.saved }}
+  distribution-images-saved:
+    description: Whether /tmp/dist-node-cache holds every distribution node image
+    value: ${{ steps.reuse.outputs.reused || steps.save-distribution-images.outputs.saved }}
+  artifact-suffix:
+    description: |
+      Ending for the names of the artifacts that the caller publishes. A merge queue run that pulled
+      the images gets a fixed one, by which later runs find them once the commit is on main.
+    value: ${{ steps.artifact-names.outputs.suffix }}
+  artifact-retention-days:
+    description: How many days the caller keeps those artifacts
+    value: ${{ steps.artifact-names.outputs.retention-days }}
 
 runs:
   using: composite
@@ -102,36 +116,6 @@ runs:
         echo "images-hash=$IMAGES_HASH" >> "$GITHUB_OUTPUT"
         echo "🔑 Images hash: $IMAGES_HASH"
 
-        # Compute a separate hash of just the KWOK control plane image refs so the
-        # KWOK pre-load tar can be cached under its own key, independent of the four
-        # mirror volumes. A GitHub Actions cache entry is immutable once saved, so a
-        # KWOK tar that failed to save (e.g. a transient registry.k8s.io error) could
-        # never be repaired in place under the shared mirror-cache key — every later
-        # KWOK leg then pulled live and stalled. With its own key the tar self-heals:
-        # it is only ever saved when produced successfully, so an absent entry is
-        # retried on the next warm run. See issues #4058 / #4069 / #4495.
-        KWOK_IMAGES_HASH=$(grep '^FROM ' pkg/svc/provisioner/cluster/kwok/Dockerfile.controlplane | sed 's/^FROM //' | sort -u | sha256sum | cut -c1-12)
-        echo "kwok-images-hash=$KWOK_IMAGES_HASH" >> "$GITHUB_OUTPUT"
-        echo "🔑 KWOK images hash: $KWOK_IMAGES_HASH"
-
-        # Compute a separate hash of just the distribution node image refs (k3s,
-        # kind, talos) so the dist-node pre-load tars can be cached under their own
-        # key, independent of the five mirror volumes. A GitHub Actions cache entry
-        # is immutable once saved, so a dist-node tar that failed to save (e.g. a
-        # transient Docker Hub / GHCR error) could never be repaired in place under
-        # the shared mirror-cache key — every later cluster create then pulled the
-        # node image live and risked rate limits under high CI concurrency. With its
-        # own key the tars self-heal: they are only ever saved when all three were
-        # produced successfully, so an absent entry is retried on the next warm run.
-        # See issue #4301.
-        DIST_NODE_IMAGES_HASH=$(grep -h '^FROM ' \
-          pkg/fsutil/configmanager/k3d/Dockerfile \
-          pkg/fsutil/configmanager/kind/Dockerfile \
-          pkg/fsutil/configmanager/talos/Dockerfile \
-          | sed 's/^FROM //' | sort -u | sha256sum | cut -c1-12)
-        echo "dist-node-images-hash=$DIST_NODE_IMAGES_HASH" >> "$GITHUB_OUTPUT"
-        echo "🔑 Distribution node images hash: $DIST_NODE_IMAGES_HASH"
-
         # Show images for debugging
         echo "📦 Images to cache:"
         cat "$IMAGES_FILE" | head -30
@@ -187,8 +171,6 @@ runs:
         RUNNER_OS: ${{ runner.os }}
         RUNNER_ARCH: ${{ runner.arch }}
         IMAGES_HASH: ${{ steps.extract-images.outputs.images-hash }}
-        KWOK_IMAGES_HASH: ${{ steps.extract-images.outputs.kwok-images-hash }}
-        DIST_NODE_IMAGES_HASH: ${{ steps.extract-images.outputs.dist-node-images-hash }}
       run: |
         # Use hash of extracted image list to invalidate when images change
         # This covers both go.mod changes AND code changes affecting image extraction.
@@ -198,20 +180,6 @@ runs:
         CACHE_KEY="mirror-cache-${CACHE_VERSION}-m7-${IMAGES_HASH}-${RUNNER_OS}-${RUNNER_ARCH}"
         echo "cache-key=$CACHE_KEY" >> "$GITHUB_OUTPUT"
         echo "📦 Cache key: $CACHE_KEY"
-
-        # The KWOK control plane pre-load tar is cached under its own key (keyed on
-        # just the KWOK image refs) so it is (re)generated independently of the four
-        # mirror volumes.
-        KWOK_CACHE_KEY="kwok-controlplane-${CACHE_VERSION}-${KWOK_IMAGES_HASH}-${RUNNER_OS}-${RUNNER_ARCH}"
-        echo "kwok-cache-key=$KWOK_CACHE_KEY" >> "$GITHUB_OUTPUT"
-        echo "📦 KWOK cache key: $KWOK_CACHE_KEY"
-
-        # The distribution node pre-load tars are cached under their own key (keyed
-        # on just the k3s/kind/talos image refs) so they are (re)generated
-        # independently of the five mirror volumes.
-        DIST_NODE_CACHE_KEY="dist-node-${CACHE_VERSION}-${DIST_NODE_IMAGES_HASH}-${RUNNER_OS}-${RUNNER_ARCH}"
-        echo "dist-node-cache-key=$DIST_NODE_CACHE_KEY" >> "$GITHUB_OUTPUT"
-        echo "📦 Distribution node cache key: $DIST_NODE_CACHE_KEY"
 
     - name: 🧭 Select reusable mirror cache writes
       id: cache-policy
@@ -230,9 +198,27 @@ runs:
         echo "save=$SAVE" >> "$GITHUB_OUTPUT"
         echo "Reusable mirror cache write: $SAVE"
 
+    # The recipe is part of the name, so a change to it is tested and not skipped.
+    - name: ♻️ Reuse the images from main
+      id: reuse
+      if: inputs.cold-run != 'true'
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        CACHE_KEY: ${{ steps.generate-key.outputs.cache-key }}
+        RECIPE_HASH: ${{ hashFiles('.github/actions/warm-mirror-cache/**', '.github/actions/pull-registry-image/**') }}
+      run: |
+        SUFFIX="main-$(printf '%s %s' "$CACHE_KEY" "${RECIPE_HASH:?}" | sha256sum | cut -c1-32)"
+        echo "suffix=$SUFFIX" >> "$GITHUB_OUTPUT"
+        if bash "$GITHUB_ACTION_PATH/reuse-main-images.sh" "$SUFFIX" "$CACHE_KEY"; then
+          echo "reused=true" >> "$GITHUB_OUTPUT"
+        else
+          echo "::notice::Main has no images for this list. Pulling them."
+        fi
+
     - name: 📥 Restore mirror cache
       id: restore-cache
-      if: inputs.cold-run != 'true'
+      if: inputs.cold-run != 'true' && steps.reuse.outputs.reused != 'true'
       uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
       with:
         path: /tmp/mirror-cache
@@ -242,29 +228,6 @@ runs:
         key: ${{ steps.generate-key.outputs.cache-key }}-repair-
         restore-keys: |
           ${{ steps.generate-key.outputs.cache-key }}
-
-    - name: 📥 Restore KWOK control plane cache
-      id: restore-kwok-cache
-      if: inputs.cold-run != 'true'
-      uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
-      with:
-        path: /tmp/kwok-cache
-        # Exact match only (no restore-keys): a KWOK tar from a different tag set is
-        # useless — kwokctl's "docker inspect" would miss the new tags and pull live
-        # anyway — so a miss must trigger a fresh, correctly-tagged save below.
-        key: ${{ steps.generate-key.outputs.kwok-cache-key }}
-
-    - name: 📥 Restore distribution node cache
-      id: restore-dist-node-cache
-      if: inputs.cold-run != 'true'
-      uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
-      with:
-        path: /tmp/dist-node-cache
-        # Exact match only (no restore-keys): a dist-node tar from a different tag
-        # set is useless — the provisioner pins exact digests, so a stale tar would
-        # miss and the node image would be pulled live anyway — so a miss must
-        # trigger a fresh, correctly-pinned save below.
-        key: ${{ steps.generate-key.outputs.dist-node-cache-key }}
 
     - name: 📥 Pre-pull registry image
       uses: $/.github/actions/pull-registry-image
@@ -278,7 +241,7 @@ runs:
 
     - name: 🔍 Check if cache is complete
       id: check-cache
-      if: steps.restore-cache.outputs.cache-matched-key != ''
+      if: steps.reuse.outputs.reused == 'true' || steps.restore-cache.outputs.cache-matched-key != ''
       shell: bash
       env:
         CACHE_KEY: ${{ steps.generate-key.outputs.cache-key }}
@@ -358,8 +321,6 @@ runs:
         if [ -d "/tmp/mirror-cache" ] && [ -n "$(ls -A /tmp/mirror-cache 2>/dev/null)" ]; then
           echo "✅ Cache restored, checking completeness..."
           # Validate every cached archive before deciding to skip regeneration.
-          # The KWOK control plane tar is cached under its own key (see the KWOK
-          # cache steps), so it is intentionally not part of this completeness check.
           if bash "$GITHUB_ACTION_PATH/mirror-artifact.sh" check /tmp/mirror-cache "$CACHE_KEY"; then
             # The ECR Public volume is filled by an explicit copy rather than by
             # pull-through, so check it holds every ECR image: a volume saved
@@ -470,77 +431,7 @@ runs:
       id: pull-images
       if: steps.check-cache.outputs.complete != 'true'
       shell: bash
-      run: |
-        echo "📥 Pulling images through mirrors..."
-
-        IMAGES_FILE="/tmp/all-images.txt"
-        TOTAL=$(wc -l < "$IMAGES_FILE" | tr -d ' ')
-        CURRENT=0
-        FAILED=0
-
-        while IFS= read -r image; do
-          CURRENT=$((CURRENT + 1))
-
-          # Determine which mirror to use based on registry.
-          # Images whose first path component contains a dot (.) or colon (:)
-          # or equals "localhost" are treated as having an explicit registry
-          # host (Docker's own resolution heuristic). Known registries are
-          # routed through their respective mirrors; unknown registries are
-          # pulled directly. Everything else is Docker Hub. See issue #4301.
-          FIRST_COMPONENT="${image%%/*}"
-          if [[ "$image" == ghcr.io/* ]]; then
-            PULL_REF="${image/ghcr.io\//localhost:5001/}"
-          elif [[ "$image" == quay.io/* ]]; then
-            PULL_REF="${image/quay.io\//localhost:5002/}"
-          elif [[ "$image" == registry.k8s.io/* ]]; then
-            PULL_REF="${image/registry.k8s.io\//localhost:5003/}"
-          elif [[ "$image" == ecr-public.aws.com/* ]]; then
-            # Copied into the plain ECR mirror by the next step; a proxy pull
-            # cannot fill it (see the mirror creation step).
-            echo "[$CURRENT/$TOTAL] Deferred to the ECR Public copy step: $image"
-            continue
-          elif [[ "$image" == docker.io/* ]]; then
-            PULL_REF="${image/docker.io\//localhost:5000/}"
-          elif [[ "$image" == */* ]] && { [[ "$FIRST_COMPONENT" == *"."* ]] || [[ "$FIRST_COMPONENT" == *":"* ]] || [[ "$FIRST_COMPONENT" == "localhost" ]]; }; then
-            # Unknown registry (e.g., mcr.microsoft.com, gcr.io) — pull directly
-            # Guard: only apply when image contains "/" (host/path split).
-            # Single-segment refs like "nginx:latest" have no "/" so the ":"
-            # is a tag separator, not a port — those are Docker Hub images.
-            echo "[$CURRENT/$TOTAL] Pulling directly: $image"
-            docker pull "$image" --quiet 2>/dev/null || {
-              echo "  ⚠️ Failed: $image"
-              FAILED=$((FAILED + 1))
-            }
-            continue
-          elif [[ "$image" == library/* ]]; then
-            PULL_REF="localhost:5000/$image"
-          elif [[ "$image" != */* ]]; then
-            PULL_REF="localhost:5000/library/$image"
-          else
-            # Docker Hub org/image without prefix (e.g., rancher/k3s, kindest/node)
-            PULL_REF="localhost:5000/$image"
-          fi
-
-          echo "[$CURRENT/$TOTAL] Pulling via mirror: $image"
-
-          # Pull through the mirror to populate cache
-          # The mirror acts as a pull-through cache
-          docker pull "$PULL_REF" --quiet 2>/dev/null || {
-            # Fallback to direct pull if mirror fails
-            echo "  ⚠️ Mirror failed, trying direct: $image"
-            docker pull "$image" --quiet 2>/dev/null || {
-              echo "  ⚠️ Failed: $image"
-              FAILED=$((FAILED + 1))
-            }
-          }
-
-        done < "$IMAGES_FILE"
-
-        echo ""
-        echo "✅ Pulled $((TOTAL - FAILED))/$TOTAL images successfully"
-        if [ "$FAILED" -gt 0 ]; then
-          echo "⚠️ $FAILED images failed (may be platform-specific)"
-        fi
+      run: bash "$GITHUB_ACTION_PATH/pull-images.sh" /tmp/all-images.txt
 
     - name: 📥 Copy ECR Public images into their mirror
       id: copy-ecr-images
@@ -743,11 +634,10 @@ runs:
 
     - name: 🐳 Save KWOK control plane images
       id: save-kwok-images
-      # Gated on the KWOK cache (not the mirror-volume cache): regenerate the tar
-      # whenever its own cache is missing, regardless of mirror-volume state. This
-      # is the targeted re-save path — it never re-pulls or re-exports the four
-      # mirror volumes just because the KWOK tar is missing.
-      if: steps.restore-kwok-cache.outputs.cache-hit != 'true'
+      if: steps.reuse.outputs.reused != 'true'
+      # Every run prepares these images afresh, which takes seconds, and passes them to the test
+      # jobs as an artifact. A cache would be stored once per pull request, and that evicts the
+      # shared Go caches from the repository's 10 GB.
       shell: bash
       run: |
         echo "🐳 Preparing KWOK control plane images for Docker pre-loading on test runners..."
@@ -757,7 +647,7 @@ runs:
         # registry.k8s.io reference so kwokctl's EnsureImage() ("docker inspect
         # <image>" first; skip the pull if found) hits. During a full mirror warm the
         # images were already pulled as localhost:5003/... and only need retagging;
-        # on a targeted refresh (mirror cache complete but KWOK cache missing) the
+        # when the mirror cache was already complete the
         # mirror is not running, so fall back to a direct pull of just these few
         # images. Either path avoids the parallel KWOK matrix hammering
         # registry.k8s.io. See issue #4058.
@@ -775,9 +665,9 @@ runs:
         done < <(grep '^FROM ' pkg/svc/provisioner/cluster/kwok/Dockerfile.controlplane | sed 's/^FROM //')
 
         # Save all KWOK control plane images as a single tar for docker load on test
-        # runners. Non-fatal: if any image is missing, skip the save (and the cache
-        # save below) rather than persisting a partial tar — kwokctl pulls the missing
-        # images directly at test time, and the next warm run retries the save.
+        # runners. Non-fatal: if any image is missing, skip the save rather
+        # than publishing a partial tar — kwokctl pulls the missing images directly at
+        # test time.
         KWOK_IMAGES=$(grep '^FROM ' pkg/svc/provisioner/cluster/kwok/Dockerfile.controlplane | awk '{print $2}' | tr '\n' ' ')
         # shellcheck disable=SC2086
         if docker save $KWOK_IMAGES -o /tmp/kwok-cache/kwok-control-plane.tar 2>/dev/null; then
@@ -792,11 +682,7 @@ runs:
 
     - name: 🐳 Save distribution node images
       id: save-distribution-images
-      # Gated on the dist-node cache (not the mirror-volume cache): regenerate the
-      # tars whenever their own cache is missing, regardless of mirror-volume state.
-      # This is the targeted re-save path — it never re-pulls or re-exports the four
-      # mirror volumes just because a dist-node tar is missing.
-      if: steps.restore-dist-node-cache.outputs.cache-hit != 'true'
+      if: steps.reuse.outputs.reused != 'true'
       shell: bash
       run: |
         echo "🐳 Saving distribution node images for Docker pre-loading on test runners..."
@@ -810,15 +696,15 @@ runs:
         # See issue #4301 for context.
         #
         # Two source paths feed the save: during a full mirror warm the images were
-        # already pulled as localhost:500x/... and only need retagging; on a targeted
-        # refresh (mirror cache complete but dist-node cache missing) the mirror is
+        # already pulled as localhost:500x/... and only need retagging; when the
+        # mirror cache was already complete the mirror is
         # not running, so fall back to a direct pull of just these few images. Either
         # path avoids the parallel test matrix hammering Docker Hub / GHCR.
 
         # True when the local image referenced by $1 is recorded under the manifest
         # digest $2 (checked against its RepoDigests). docker save exports by tag, so
         # without this a stale tag-only image pointing at a different digest could be
-        # saved under our digest-derived cache key. See issue #4301.
+        # published as the pinned one. See issue #4301.
         image_has_digest() {
           local digests
           digests=$(docker image inspect "$1" --format '{{range .RepoDigests}}{{println .}}{{end}}' 2>/dev/null) || return 1
@@ -893,7 +779,7 @@ runs:
             fi
           fi
 
-          # Direct-pull fallback for the self-heal / targeted-refresh path: when the
+          # Direct-pull fallback: when the
           # five mirror volumes are already cached the mirror registries were never
           # created this run, so neither the canonical tag nor the localhost mirror
           # ref exists locally. Pull the exact digest-pinned reference from upstream.
@@ -901,8 +787,8 @@ runs:
           # For a digest-pinned ref, base the presence check on whether a LOCAL image
           # actually carries the pinned digest — not merely whether the tag-only
           # $TAG_TARGET exists. A stale tag-only image could point at a different
-          # digest, and saving that would persist the wrong image under a cache key
-          # derived from the pinned digest. After pulling, (re)tag the exact digest
+          # digest, and saving that would publish the wrong image as the pinned
+          # one. After pulling, (re)tag the exact digest
           # ref to $TAG_TARGET: docker pull of a tag+digest ref fetches by digest
           # without creating the tag-only ref, and this also overwrites a stale tag.
           if [ -n "$PINNED_DIGEST" ]; then
@@ -918,8 +804,8 @@ runs:
 
           # Final correctness gate: for a digest-pinned ref, only proceed if
           # $TAG_TARGET now resolves to the pinned digest (a failed pull may leave a
-          # stale image behind — never save that). Returning 1 leaves the dist-node
-          # cache unsaved so the next warm run retries.
+          # stale image behind — never save that). Returning 1 leaves the
+          # node images unpublished.
           if [ -n "$PINNED_DIGEST" ]; then
             if ! image_has_digest "$TAG_TARGET" "$PINNED_DIGEST"; then
               echo "  ⚠️ $description image not available at pinned digest: $NORMALIZED"
@@ -955,11 +841,8 @@ runs:
           return 0
         }
 
-        # Save all three tars, counting successes. The dist-node cache is only saved
-        # (below) when ALL three were produced — a cache entry is immutable once
-        # written, so persisting a partial set would defeat the self-heal: the
-        # missing tar could never be repaired under this key. A count short of three
-        # leaves the key absent so the next warm run retries from scratch.
+        # Save all three tars, counting successes. They are only published when all
+        # three were produced.
         SAVED_COUNT=0
         save_image "pkg/fsutil/configmanager/k3d/Dockerfile"   "k3s-node"   "K3s"   && SAVED_COUNT=$((SAVED_COUNT + 1))
         save_image "pkg/fsutil/configmanager/kind/Dockerfile"  "kind-node"  "Kind"  && SAVED_COUNT=$((SAVED_COUNT + 1))
@@ -967,10 +850,10 @@ runs:
 
         if [ "$SAVED_COUNT" -eq 3 ]; then
           echo "saved=true" >> "$GITHUB_OUTPUT"
-          echo "✅ All 3 distribution node tars produced; dist-node cache will be saved"
+          echo "✅ All 3 distribution node tars produced"
         else
           echo "saved=false" >> "$GITHUB_OUTPUT"
-          echo "⚠️ Only ${SAVED_COUNT}/3 distribution node tars produced; skipping dist-node cache save so the next warm run retries"
+          echo "⚠️ Only ${SAVED_COUNT}/3 distribution node tars produced; the tests will pull the node images themselves"
         fi
 
     # An ordinary run falls back to live pulls when these images are missing. A cold run has to
@@ -993,6 +876,30 @@ runs:
       run: |
         bash "$GITHUB_ACTION_PATH/mirror-artifact.sh" prepare /tmp/mirror-cache "$CACHE_KEY"
 
+    - name: 🏷️ Name the artifacts
+      id: artifact-names
+      shell: bash
+      env:
+        # Only a complete set that this run made itself. A rejected copy leaves a repair key and no
+        # node images of its own.
+        COMPLETE: >-
+          ${{ steps.pull-images.outputs.all-mirrored == 'true'
+          && steps.save-kwok-images.outputs.saved == 'true'
+          && steps.save-distribution-images.outputs.saved == 'true'
+          && steps.check-cache.outputs.repair-key == '' }}
+        COLD_RUN: ${{ inputs.cold-run }}
+        SHARED_SUFFIX: ${{ steps.reuse.outputs.suffix }}
+      run: |
+        # Copies keep a name of their own. Otherwise they would renew the same images forever, and a
+        # tag that has moved since would never be pulled again.
+        SUFFIX="$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+        DAYS=1
+        if [[ "$GITHUB_EVENT_NAME" == merge_group && "$COLD_RUN" != true && "$COMPLETE" == true ]]; then
+          SUFFIX="${SHARED_SUFFIX:?}"
+          DAYS=7
+        fi
+        printf 'suffix=%s\nretention-days=%s\n' "$SUFFIX" "$DAYS" >> "$GITHUB_OUTPUT"
+
     - name: 🧹 Cleanup containers
       if: always() && steps.check-cache.outputs.complete != 'true'
       shell: bash
@@ -1008,25 +915,3 @@ runs:
         # A restored bad entry is immutable. Save the repaired volume under a
         # new key and hand that exact key to the system-test jobs.
         key: ${{ steps.check-cache.outputs.repair-key || steps.generate-key.outputs.cache-key }}
-
-    - name: 💾 Save KWOK control plane cache
-      # Only save when the tar was actually produced (saved == 'true'). A cache
-      # entry is immutable once written, so persisting a partial/empty tar here
-      # would defeat the self-heal: skipping the save leaves the key absent and the
-      # next warm run retries it.
-      if: inputs.cold-run != 'true' && steps.restore-kwok-cache.outputs.cache-hit != 'true' && steps.save-kwok-images.outputs.saved == 'true'
-      uses: actions/cache/save@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
-      with:
-        path: /tmp/kwok-cache
-        key: ${{ steps.generate-key.outputs.kwok-cache-key }}
-
-    - name: 💾 Save distribution node cache
-      # Only save when all three tars were produced (saved == 'true'). A cache entry
-      # is immutable once written, so persisting a partial set here would defeat the
-      # self-heal — the missing tar could never be repaired under this key. Skipping
-      # leaves the key absent so the next warm run retries the save.
-      if: inputs.cold-run != 'true' && steps.restore-dist-node-cache.outputs.cache-hit != 'true' && steps.save-distribution-images.outputs.saved == 'true'
-      uses: actions/cache/save@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
-      with:
-        path: /tmp/dist-node-cache
-        key: ${{ steps.generate-key.outputs.dist-node-cache-key }}

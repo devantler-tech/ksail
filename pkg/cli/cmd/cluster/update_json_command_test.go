@@ -25,6 +25,16 @@ type updatableUpgraderFake struct {
 	diff *clusterupdate.UpdateResult
 	// updates counts the calls of Update.
 	updates int
+	// reads counts the calls of GetCurrentConfig.
+	reads int
+	// imageChanged reports a new distribution image at an unchanged version.
+	imageChanged bool
+	// onTargetCheck runs after the command loaded the configuration, and before it asks anything.
+	onTargetCheck func()
+}
+
+func (f *updatableUpgraderFake) DistributionImageChanged(context.Context, string) (bool, error) {
+	return f.imageChanged, nil
 }
 
 func (f *updatableUpgraderFake) Update(
@@ -52,9 +62,11 @@ func (f *updatableUpgraderFake) DiffConfig(
 	return clusterupdate.NewEmptyUpdateResult(), nil
 }
 
-func (*updatableUpgraderFake) GetCurrentConfig(
+func (f *updatableUpgraderFake) GetCurrentConfig(
 	context.Context, string,
 ) (*v1alpha1.ClusterSpec, *v1alpha1.ProviderSpec, error) {
+	f.reads++
+
 	// Match the distribution and provider writeTestConfigFiles declares, so the
 	// spec diff reports no recreation and only the fake's own diff remains.
 	return &v1alpha1.ClusterSpec{
@@ -156,7 +168,13 @@ func executeUpdateCommandIn(
 	useFakeIdentityMarker(t)
 	t.Cleanup(cluster.SetProvisionerFactoryForTests(updatableUpgraderFactory{provisioner}))
 	t.Cleanup(cluster.ExportSetUpdateUnmanagedGuard(
-		func(context.Context, *lifecycle.ResolvedClusterInfo) error { return nil },
+		func(context.Context, *lifecycle.ResolvedClusterInfo) error {
+			if provisioner.onTargetCheck != nil {
+				provisioner.onTargetCheck()
+			}
+
+			return nil
+		},
 	))
 
 	stdoutPath, stderrPath := redirectProcessOutput(t)

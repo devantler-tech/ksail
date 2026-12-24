@@ -94,7 +94,7 @@ func (f DefaultFactory) createK3dKubernetesProvisioner(
 			DynamicClient:    dynClient,
 			ClusterName:      clusterName,
 			KubeconfigPath:   cluster.Spec.Cluster.Connection.Kubeconfig,
-			HostContext:      resolveKubernetesOption(opts.Context, opts.ContextEnvVar),
+			HostContext:      HostOptions(opts).ConfiguredContext(),
 			GatewayClassName: opts.GatewayClassName,
 			ControlPlanes:    controlPlanes,
 			Workers:          workers,

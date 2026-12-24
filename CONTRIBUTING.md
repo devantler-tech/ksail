@@ -337,7 +337,7 @@ System tests exercise full cluster lifecycle scenarios on real clusters. They ar
 
 | Workflow                         | Covers                                                        | Runs                                                                                                |
 |----------------------------------|---------------------------------------------------------------|-----------------------------------------------------------------------------------------------------|
-| `ci.yaml` (`system-test-docker`) | Vanilla, K3s, Talos, VCluster and KWOK on the Docker provider | On pull requests (see below) and on manual dispatch                                                 |
+| `ci.yaml` (`system-test-docker`) | Vanilla, K3s, Talos, VCluster and KWOK on the Docker provider | On pull requests and in the merge queue (see below), and on manual dispatch                         |
 | `system-test-hetzner.yaml`       | Talos in full; K3s and Vanilla as a smoke check, on Hetzner   | Weekly (Sunday 03:00 UTC) and on manual dispatch                                                    |
 | `system-test-eks.yaml`           | EKS on AWS                                                    | Manual dispatch only                                                                                |
 | `system-test-k3k-calico.yaml`    | The nested Kubernetes provider with Calico                    | Weekly (Monday 02:30 UTC), on manual dispatch, and on pull requests that change the workflow itself |
@@ -351,7 +351,7 @@ The `system-test-docker` job in `.github/workflows/ci.yaml` runs on a pull reque
 - the pull request changes a file the system tests depend on (the `system-test` path list in the `changes` job of `ci.yaml`). Most documentation changes are not on that list and skip the tests, but everything under `.github/actions/` is, including the guides next to the actions;
 - the pull request comes from a branch in this repository. Pull requests from forks do not run them; they can be started by manual dispatch once the change is on a branch in this repository.
 
-When it runs, it is part of `CI - Required Checks`, so a failure blocks the pull request. It does not run in the merge queue.
+When it runs, it is part of `CI - Required Checks`, so a failure blocks the pull request. The merge queue runs it again on the merged result, by the same path list, before the change lands on `main`.
 
 The matrix runs each of the five distributions against several configuration variants (default, a full component stack, an alternative stack, and Flux and ArgoCD with a registry). Projects are always created with `ksail project init` first; the path without a `ksail.yaml` is covered by unit tests instead. The exact matrix is in the job definition.
 

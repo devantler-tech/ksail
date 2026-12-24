@@ -27,7 +27,11 @@ const (
 // The path is canonicalized (home-expanded, absolute, symlink-resolved) to prevent
 // symlink-escape issues.
 func InitializeViper(configFilePath string) (*viper.Viper, error) {
-	viperInstance := viper.New()
+	return initializeViper(configFilePath)
+}
+
+func initializeViper(configFilePath string, options ...viper.Option) (*viper.Viper, error) {
+	viperInstance := viper.NewWithOptions(options...)
 
 	err := configureViperConfigSource(viperInstance, configFilePath)
 	if err != nil {

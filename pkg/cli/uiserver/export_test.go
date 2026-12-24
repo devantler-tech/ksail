@@ -17,3 +17,12 @@ func UpdateAppSettingsForTest(
 ) (api.AppSettings, error) {
 	return settingsService{manager: manager}.UpdateAppSettings(ctx, request)
 }
+
+// UpdateCredentialsForTest saves credentials while the system's credential store is unavailable.
+func UpdateCredentialsForTest(
+	ctx context.Context,
+	manager *credentials.Manager,
+	request api.SettingsUpdateRequest,
+) (api.SettingsResponse, error) {
+	return settingsService{manager: manager}.Update(ctx, request)
+}

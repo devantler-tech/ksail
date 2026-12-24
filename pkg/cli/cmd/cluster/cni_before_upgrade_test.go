@@ -230,11 +230,12 @@ func TestDiscoveredDistributionUpgradeUpdatesCNIOnceBeforeFirstStep(t *testing.T
 	upgrader := &inPlaceDistributionUpgrader{log: log, inPlace: true}
 	cmd, _ := newCNIUpgradeCmd()
 
-	recreated, err := cluster.ExportExecuteDistributionUpgrade(
+	recreated, rereads, err := cluster.ExportExecuteDistributionUpgrade(
 		cmd, newCalicoHetznerTalosConfig(), upgrader, upgradeRegistry{}, "v1.35.0",
 	)
 
 	require.NoError(t, err)
+	assert.True(t, rereads, "the diff after an upgrade needs a fresh read")
 	assert.False(t, recreated)
 	assert.Equal(t, []string{
 		"calico probe", "calico install", "calico rollout",

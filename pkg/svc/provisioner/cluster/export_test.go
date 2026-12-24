@@ -46,3 +46,13 @@ func ExportWriteK3dConfigToTempFile(config *k3dv1alpha5.SimpleConfig) (string, e
 func ExportKubeadmInstallVersion() string {
 	return kubeadmInstallVersion()
 }
+
+// ExportHostClusterServer returns the API server the host cluster clients are built for.
+func ExportHostClusterServer(opts v1alpha1.OptionsKubernetes) (string, error) {
+	_, restConfig, _, err := buildHostClusterClients(opts)
+	if err != nil {
+		return "", err
+	}
+
+	return restConfig.Host, nil
+}

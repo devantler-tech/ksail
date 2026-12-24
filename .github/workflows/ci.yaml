@@ -54,7 +54,7 @@ jobs:
   # Check API quota before selecting jobs, using the same checkout and runner.
   changes:
     name: 🔍 Detect Changes
-    if: github.event_name != 'merge_group' && !inputs.run_local_recovery_trial
+    if: ${{ !inputs.run_local_recovery_trial }}
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 10
     permissions:
@@ -103,6 +103,8 @@ jobs:
           MAX_WAIT: "240"
         run: bash .github/actions/rate-limit-gate/wait-for-rate-limit.sh
 
+      # In the merge queue this sees one entry's own changes, not those of the entries
+      # ahead of it. The queue must therefore require every entry to pass (ALLGREEN).
       - name: 🔍 Filter paths
         timeout-minutes: 5
         uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
@@ -177,6 +179,8 @@ jobs:
               # run them, so renaming or adding one re-checks the docs filter.
               - 'docs/tests/**'
               - 'docs/package.json'
+              # TestEveryThirdPartySkillHasANotice reads the installed skills and their notices.
+              - '.agents/**'
               # Authenticate every copied byte, including embedded data and
               # metadata edits that the shared Go source filter does not select.
               - 'third_party/cel-go/**'
@@ -215,6 +219,7 @@ jobs:
               - '.github/scripts/publish-operator-chart.sh'
               - '.github/actions/setup-desktop-build/**'
               - '.github/actions/free-disk-space/**'
+              - '.github/scripts/free-disk-space-early.sh'
               - 'scripts/stage-webui.sh'
               - '.github/workflows/ci.yaml'
             # Deliberately NARROWER than `code`: the job resolves a module graph, so only the
@@ -266,6 +271,7 @@ jobs:
               - '.github/workflows/cd.yaml'
               - '.github/actions/setup-desktop-build/**'
               - '.github/actions/free-disk-space/**'
+              - '.github/scripts/free-disk-space-early.sh'
               - 'scripts/stage-webui.sh'
               - 'scripts/go-instrumented.sh'
               - 'otel.instrumentation.go'
@@ -330,6 +336,7 @@ jobs:
               - '.github/fixtures/**'
               - '.github/scripts/assert-gitops-deployed.sh'
               - '.github/scripts/build-calico-migration-baseline.sh'
+              - '.github/scripts/download-main-artifact.sh'
               - '.github/scripts/prepare-nested-kind-host.sh'
               - '.github/workflows/ci.yaml'
             schema:
@@ -428,6 +435,10 @@ jobs:
               - '.github/workflows/ci.yaml'
             rate-limit-gate-script:
               - '.github/actions/rate-limit-gate/**'
+              - '.github/actions/free-disk-space/**'
+              - '.github/scripts/free-disk-space-early*.sh'
+              - '.github/scripts/restore-main-go-build-cache*.sh'
+              - '.github/scripts/download-main-artifact.sh'
               - '.github/workflows/ci.yaml'
             hetzner-cleanup-script:
               - '.github/actions/cleanup-hetzner/**'
@@ -631,6 +642,16 @@ jobs:
             .github/actions/rate-limit-gate/wait-for-rate-limit.test.sh
           .github/actions/rate-limit-gate/wait-for-rate-limit.test.sh
 
+      - name: 🧹 Verify that jobs wait for disk cleanup only when space is low
+        run: |
+          shellcheck .github/scripts/free-disk-space-early.sh .github/scripts/free-disk-space-early.test.sh
+          .github/scripts/free-disk-space-early.test.sh
+
+      - name: ♻️ Verify that only main's Go build cache is restored
+        run: |
+          shellcheck .github/scripts/download-main-artifact.sh .github/scripts/restore-main-go-build-cache.sh .github/scripts/restore-main-go-build-cache.test.sh
+          .github/scripts/restore-main-go-build-cache.test.sh
+
   hetzner-cleanup-script:
     name: 🧹 Validate Hetzner Cleanup
     runs-on: ubuntu-latest
@@ -729,7 +750,8 @@ jobs:
     # more. validate-go-project.yaml carries its own `pull_request:` / `merge_group:`
     # triggers alongside its `workflow_call` interface, so GitHub already runs the
     # complete Go suite directly on every pull request here, with no help from this
-    # file. That direct run publishes its checks WITHOUT this caller's name
+    # file. Its Go jobs skip themselves in the merge queue, where `home-isolation`
+    # below is the run that tests the whole module. That direct run publishes its checks WITHOUT this caller's name
     # prefix, which is why a prefix-filtered read of a pull request shows "skipped"
     # over a suite that has in fact passed (ksail#6563, ksail#6564 — both closed as
     # measurement errors of exactly that shape).
@@ -750,7 +772,7 @@ jobs:
       || (github.event_name == 'pull_request'
       && github.event.pull_request.head.repo.full_name == github.repository
       && needs.changes.outputs.govuln-allowlist == 'true')
-    uses: devantler-tech/.github/.github/workflows/validate-go-project.yaml@1bae941c20a0ac15bd0ac87ef55be742e3101c56 # v25.0.0
+    uses: devantler-tech/.github/.github/workflows/validate-go-project.yaml@178822b8e7b9ee7ab73eaa78e7a033695077a526 # v26.22.2
     # The canonical defaults make a default-branch run answer "did the check run" rather than
     # "did the diff touch a Go file". On main the branch's green IS the protection
     # signal, so a path filter that skips the suite or the scan leaves main green
@@ -781,7 +803,8 @@ jobs:
 
   # Gate: wait for the invoked Go workflow, then retain the independent check
   # verification before starting expensive system tests. Organization-required
-  # checks remain enforced separately. This gate does not run on workflow_dispatch.
+  # checks remain enforced separately. This gate runs on pull requests only: in the
+  # merge queue the system tests start without waiting.
   wait-for-validate-go:
     name: ⏳ Wait for Go Validation
     runs-on: ubuntu-latest
@@ -972,8 +995,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 40
     needs: [changes]
-    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && (needs.changes.outputs.code == 'true' || needs.changes.outputs.cli == 'true' || needs.changes.outputs.system-test == 'true' || needs.changes.outputs.kubeconform-cancellation == 'true'))
+    if: github.event_name == 'workflow_dispatch' || (contains(fromJSON('["pull_request","merge_group"]'), github.event_name) && (needs.changes.outputs.code == 'true' || needs.changes.outputs.cli == 'true' || needs.changes.outputs.system-test == 'true' || needs.changes.outputs.kubeconform-cancellation == 'true'))
     permissions:
+      actions: read # downloads the Go build cache that main published
       contents: read
     outputs:
       artifact-id: ${{ steps.binary-artifact.outputs.artifact-id }}
@@ -988,7 +1012,7 @@ jobs:
         # The KSail binary links the full embedded-CLI import graph into a large
         # binary; the Go linker can exhaust a stock runner's disk on a cache-miss
         # build ("no space left on device"). Reclaim space before building.
-        uses: ./.github/actions/free-disk-space
+        run: bash .github/scripts/free-disk-space-early.sh
 
       - name: ⚙️ Setup Go
         id: setup-go
@@ -1000,12 +1024,20 @@ jobs:
       - name: ♻️ Restore Go modules
         uses: devantler-tech/ksail/.github/actions/restore-go-modules@93412f612d35018a21eafd7cf28b523b92f5038a
 
+      - name: ♻️ Restore the Go build cache from main
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash .github/scripts/restore-main-go-build-cache.sh
+
       - name: 📦 Cache KSail Binary
         id: binary
         uses: ./.github/actions/cache-ksail-binary
         with:
           go-version: ${{ steps.setup-go.outputs.go-version }}
           output-path: /usr/local/bin/ksail
+          # Only that pull request or queue entry could read its copy, which saves half a minute and takes the space
+          # of the shared caches.
+          save: ${{ github.event_name == 'workflow_dispatch' }}
 
       - name: 🧪 Repeat schema cancellation acceptance
         id: schema-cancellation
@@ -1056,7 +1088,64 @@ jobs:
           compression-level: 1
           retention-days: 1
 
-  # Reuse the immutable migration CLI from a main-populated, exact-key cache.
+  # Pull requests start from this cache instead of compiling KSail from scratch, which takes about
+  # ten minutes. It is an artifact because the shared cache evicts it within hours.
+  publish-go-build-cache:
+    name: ♻️ Publish the Go Build Cache
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    permissions:
+      contents: read
+    steps:
+      - name: 📄 Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: 🧹 Free disk space
+        run: bash .github/scripts/free-disk-space-early.sh
+
+      - name: ⚙️ Setup Go
+        id: setup-go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - name: ♻️ Restore Go modules
+        uses: devantler-tech/ksail/.github/actions/restore-go-modules@93412f612d35018a21eafd7cf28b523b92f5038a
+
+      # The same build as in a pull request, so that its compiled packages match.
+      - name: 📦 Build KSail
+        id: build
+        uses: $/.github/actions/cache-ksail-binary
+        with:
+          go-version: ${{ steps.setup-go.outputs.go-version }}
+          output-path: /usr/local/bin/ksail
+          save: "false"
+
+      # A cached binary means that nothing was compiled, so there is nothing to share. The cache is
+      # optional, so failing to share it does not fail main.
+      - name: 🗜️ Pack the Go build cache
+        id: pack
+        continue-on-error: true
+        if: steps.build.outputs.cache-hit != 'true'
+        run: tar -C "$(go env GOCACHE)" -cf - . | zstd -T0 -3 -q -o "$RUNNER_TEMP/go-build-cache.tar.zst"
+
+      - name: 📤 Publish the Go build cache
+        continue-on-error: true
+        if: steps.pack.outcome == 'success'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: go-build-cache-main
+          path: ${{ runner.temp }}/go-build-cache.tar.zst
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+
+  # Reuse the immutable migration CLI that main published under this exact key. GitHub's cache cannot
+  # hold it: the managed code scans fill the 10 GB limit and evict it, and a rebuild takes ten minutes.
   # Every selected run still validates and publishes its own immutable artifact.
   build-calico-baseline:
     name: 🏗️ Build Calico Migration Baseline
@@ -1064,10 +1153,11 @@ jobs:
     timeout-minutes: 40
     needs: [changes]
     if: >-
-      (github.event_name == 'pull_request' && needs.changes.outputs.system-test == 'true')
+      (contains(fromJSON('["pull_request","merge_group"]'), github.event_name) && needs.changes.outputs.system-test == 'true')
       || (github.event_name == 'workflow_dispatch' && inputs.run_system_tests == true && !inputs.run_local_recovery_trial)
       || (github.event_name == 'push' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch))
     permissions:
+      actions: read # downloads the baseline that main published
       contents: read
     outputs:
       calico-baseline-artifact-id: ${{ steps.calico-baseline-artifact.outputs.artifact-id }}
@@ -1116,20 +1206,29 @@ jobs:
           printf 'key=calico-baseline-bin-v1-%s-%s-%s-cgo%s-%s-%s-%s-%s-%s\n' \
             "$go_version" "$goos" "$goarch" "$cgo_enabled" "${ImageOS:?}" "${ImageVersion:?}" \
             "$build_env" "$BASELINE_REF" "$RECIPE_HASH" >> "$GITHUB_OUTPUT"
-          printf 'go-version=%s\ngoos=%s\ngoarch=%s\ncgo-enabled=%s\n' \
-            "$go_version" "$goos" "$goarch" "$cgo_enabled" >> "$GITHUB_OUTPUT"
+          # The key is too long for an artifact name, so that gets a hash of the line above.
+          artifact_hash=$(sha256sum "$GITHUB_OUTPUT" | cut -d ' ' -f 1)
+          printf 'go-version=%s\ngoos=%s\ngoarch=%s\ncgo-enabled=%s\nartifact=calico-baseline-main-%s\n' \
+            "$go_version" "$goos" "$goarch" "$cgo_enabled" "$artifact_hash" >> "$GITHUB_OUTPUT"
 
       - name: ♻️ Restore Calico baseline binary
         id: calico-cache
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ${{ runner.temp }}/calico-legacy-bin/ksail
-          key: ${{ steps.calico-cache-key.outputs.key }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ARTIFACT: ${{ steps.calico-cache-key.outputs.artifact }}
+        run: |
+          set -euo pipefail
+          if bash .github/scripts/download-main-artifact.sh "$ARTIFACT" "$RUNNER_TEMP/calico-legacy-bin"; then
+            chmod +x "$RUNNER_TEMP/calico-legacy-bin/ksail"
+            echo "cache-hit=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::Main has no Calico baseline for this key. Building it."
+          fi
 
       - name: 🧹 Free disk space
         if: steps.calico-cache.outputs.cache-hit != 'true'
         # Only cold compilation needs the large working-space reclamation.
-        uses: devantler-tech/ksail/.github/actions/free-disk-space@749ce4fa7764aacd57cdce300b1785a1b4743657
+        run: bash .github/scripts/free-disk-space-early.sh
 
       - name: ♻️ Restore Go modules
         if: steps.calico-cache.outputs.cache-hit != 'true'
@@ -1175,12 +1274,18 @@ jobs:
           checksum=$(sha256sum "$BASELINE_BINARY" | cut -d ' ' -f 1)
           echo "binary-sha256=$checksum" >> "$GITHUB_OUTPUT"
 
+      # Every push renews it, so that it does not expire while main is active. It only saves time, so
+      # failing to share it does not fail main.
       - name: ♻️ Save main Calico baseline binary
-        if: github.event_name == 'push' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && steps.calico-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        continue-on-error: true
+        if: github.event_name == 'push' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
+          name: ${{ steps.calico-cache-key.outputs.artifact }}
           path: ${{ runner.temp }}/calico-legacy-bin/ksail
-          key: ${{ steps.calico-cache-key.outputs.key }}
+          if-no-files-found: error
+          compression-level: 1
+          retention-days: 7
 
       - name: 📤 Publish Calico migration baseline
         id: calico-baseline-artifact
@@ -1196,22 +1301,18 @@ jobs:
     name: 📝 Generate Schema, CRD & Docs
     runs-on: ubuntu-latest
     timeout-minutes: 25
-    # Depend on build-artifact so the Go build cache is warm by the time
-    # `go generate ./docs/...` (and ./schemas/...) re-compiles the cli import
-    # graph. On events where build-artifact is skipped (push to main), this
-    # falls through and the job still runs.
     # Docs-content changes also trigger this job: the chat assistant docs
     # (pkg/svc/chat/docs_generated.go) are generated from docs/src/content/docs
     # and go stale on docs-only PRs otherwise.
-    needs: [changes, build-artifact]
+    needs: [changes]
+    # Not in the merge queue, where nothing can be committed: a run on main opens a pull request
+    # when two merged changes together leave a generated file out of date.
     if: >-
-      !cancelled()
-      && github.event_name != 'merge_group'
+      github.event_name != 'merge_group'
       && (needs.changes.outputs.schema == 'true'
         || needs.changes.outputs.cli == 'true'
         || needs.changes.outputs.docs == 'true'
         || needs.changes.outputs.vsce == 'true')
-      && (needs.build-artifact.result == 'success' || needs.build-artifact.result == 'skipped')
     permissions:
       contents: read
     steps:
@@ -1227,9 +1328,14 @@ jobs:
         # (kubectl, helm, kind, k3d, vcluster, flux, argocd, eksctl, …) into a
         # large binary; on a stock ubuntu-latest runner the linker can exhaust
         # disk ("no space left on device"). Reclaim space before Go is set up.
-        uses: ./.github/actions/free-disk-space
+        # This tree is the pull request head, which may be older than the early script.
+        run: |
+          script=.github/scripts/free-disk-space-early.sh
+          [[ -f "$script" ]] || script=.github/actions/free-disk-space/free-disk-space.sh
+          bash "$script"
 
       - name: ⚙️ Setup Go
+        id: setup-go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
@@ -1237,6 +1343,15 @@ jobs:
 
       - name: ♻️ Restore Go modules
         uses: devantler-tech/ksail/.github/actions/restore-go-modules@93412f612d35018a21eafd7cf28b523b92f5038a
+
+      # The shared Go tests keep these compiled packages on main. The step names their cache key and
+      # path exactly. Without a match everything is compiled here, which is only slower.
+      - name: ♻️ Restore the compiled Go tests from main
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: /home/runner/.cache/go-build
+          key: go-build-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.setup-go.outputs.go-version }}-.-test-${{ hashFiles('./go.mod', './go.sum') }}
+          restore-keys: go-build-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.setup-go.outputs.go-version }}-.-test-
 
       - name: 📝 Generate JSON schema
         if: needs.changes.outputs.schema == 'true'
@@ -1564,7 +1679,7 @@ jobs:
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 40
     needs: [changes]
-    if: github.event_name != 'merge_group' && needs.changes.outputs.code == 'true'
+    if: needs.changes.outputs.code == 'true'
     permissions:
       contents: read
     strategy:
@@ -1792,7 +1907,7 @@ jobs:
     name: 📚 Build Documentation
     runs-on: ubuntu-latest
     needs: [changes]
-    if: github.event_name == 'pull_request' && needs.changes.outputs.docs == 'true'
+    if: contains(fromJSON('["pull_request","merge_group"]'), github.event_name) && needs.changes.outputs.docs == 'true'
     timeout-minutes: 10
     permissions:
       contents: read
@@ -1822,7 +1937,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     needs: [changes]
-    if: github.event_name != 'merge_group' && needs.changes.outputs.vsce == 'true'
+    if: needs.changes.outputs.vsce == 'true'
     permissions:
       contents: read
     defaults:
@@ -1867,7 +1982,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     needs: [changes]
-    if: github.event_name != 'merge_group' && needs.changes.outputs.copilot-plugin == 'true'
+    if: needs.changes.outputs.copilot-plugin == 'true'
     permissions:
       contents: read
     steps:
@@ -1895,7 +2010,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     needs: [changes]
-    if: github.event_name != 'merge_group' && needs.changes.outputs.operator-chart == 'true'
+    if: needs.changes.outputs.operator-chart == 'true'
     permissions:
       contents: read
     steps:
@@ -1938,7 +2053,7 @@ jobs:
       !cancelled()
       && !inputs.run_local_recovery_trial
       && (
-        (github.event_name == 'pull_request' && needs.changes.outputs.operator-chart == 'true')
+        (contains(fromJSON('["pull_request","merge_group"]'), github.event_name) && needs.changes.outputs.operator-chart == 'true')
         || github.event_name == 'workflow_dispatch'
       )
     permissions:
@@ -1952,9 +2067,9 @@ jobs:
       - name: 🧹 Free disk space
         # E2E builds the operator image and spins up a Kubernetes cluster in
         # Docker — reclaim disk first to avoid runner "no space left on device".
-        uses: ./.github/actions/free-disk-space
-        with:
-          docker-prune: "true"
+        env:
+          DOCKER_PRUNE: "true"
+        run: bash .github/scripts/free-disk-space-early.sh
 
       - name: ⚙️ Setup Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
@@ -1980,13 +2095,22 @@ jobs:
         (github.event_name == 'pull_request'
         && needs.changes.outputs.system-test == 'true'
         && github.event.pull_request.head.repo.full_name == github.repository)
+        || (github.event_name == 'merge_group' && needs.changes.outputs.system-test == 'true')
         || (github.event_name == 'workflow_dispatch' && inputs.run_system_tests == true && !inputs.run_local_recovery_trial)
       )
     permissions:
+      actions: read # downloads the images that main published
       contents: read
     outputs:
       cache-key: ${{ steps.warm.outputs.cache-key }}
-      artifact-id: ${{ steps.mirror-artifact.outputs.artifact-id }}
+      artifact-ids: >-
+        ${{ format('{0},{1},{2},{3}',
+        steps.mirror-artifact-docker.outputs.artifact-id,
+        steps.mirror-artifact-ghcr.outputs.artifact-id,
+        steps.mirror-artifact-quay.outputs.artifact-id,
+        steps.mirror-artifact-other.outputs.artifact-id) }}
+      kwok-images-artifact-id: ${{ steps.kwok-images.outputs.artifact-id }}
+      distribution-images-artifact-id: ${{ steps.distribution-images.outputs.artifact-id }}
     steps:
       - name: 📄 Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -2000,6 +2124,10 @@ jobs:
           shellcheck .github/actions/warm-mirror-cache/pull-helper-image.sh \
             .github/actions/warm-mirror-cache/pull-helper-image.test.sh
           bash .github/actions/warm-mirror-cache/pull-helper-image.test.sh
+          shellcheck .github/actions/warm-mirror-cache/pull-images.sh \
+            .github/actions/warm-mirror-cache/pull-images.test.sh
+          bash .github/actions/warm-mirror-cache/pull-images.test.sh
+          shellcheck .github/actions/warm-mirror-cache/reuse-main-images.sh
           shellcheck .github/actions/ksail-system-test/offline-ecr-upstream.sh \
             .github/actions/ksail-system-test/offline-ecr-upstream.test.sh \
             .github/actions/ksail-system-test/verify-offline-ecr-pull.sh \
@@ -2011,12 +2139,12 @@ jobs:
         # Pulls every system-test image through five mirror registries and tars
         # the volumes (multi-GB) — the prime "no space left on device" offender
         # (e.g. run 27774791970). Reclaim disk before warming the cache.
-        uses: ./.github/actions/free-disk-space
+        run: bash .github/scripts/free-disk-space-early.sh
 
       # This job already waits for the producer. Reuse its exact sealed bytes
       # instead of restoring Go modules or compiling again after cache eviction.
       - name: 📥 Restore KSail binary
-        uses: devantler-tech/ksail/.github/actions/restore-ksail-binary@749ce4fa7764aacd57cdce300b1785a1b4743657
+        uses: devantler-tech/ksail/.github/actions/restore-ksail-binary@3f29e41d18f598fc94172d0f63289c95b97548b8
         with:
           artifact-id: ${{ needs.build-artifact.outputs.artifact-id }}
           binary-sha256: ${{ needs.build-artifact.outputs.binary-sha256 }}
@@ -2045,26 +2173,89 @@ jobs:
         with:
           cold-run: ${{ inputs.dockerhub_anonymous && 'true' || 'false' }}
 
-      - name: 📤 Publish validated mirror artifact
-        id: mirror-artifact
+      # Every cluster test downloads all of these. Separate artifacts download at the same time,
+      # which one 2.6 GB artifact cannot. SHA256SUMS covers every archive, so a missing part fails.
+      - name: 📤 Publish validated mirror archives (Docker Hub)
+        id: mirror-artifact-docker
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: mirror-cache-${{ github.run_id }}-${{ github.run_attempt }}
+          name: mirror-cache-docker-${{ steps.warm.outputs.artifact-suffix }}
+          overwrite: true # for another attempt of the same run
           path: |
-            ${{ steps.warm.outputs.archive-path }}/*.tar
+            ${{ steps.warm.outputs.archive-path }}/docker.io.tar
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: ${{ steps.warm.outputs.artifact-retention-days }}
+
+      - name: 📤 Publish validated mirror archives (GHCR)
+        id: mirror-artifact-ghcr
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: mirror-cache-ghcr-${{ steps.warm.outputs.artifact-suffix }}
+          overwrite: true # for another attempt of the same run
+          path: |
+            ${{ steps.warm.outputs.archive-path }}/ghcr.io.tar
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: ${{ steps.warm.outputs.artifact-retention-days }}
+
+      - name: 📤 Publish validated mirror archives (Quay)
+        id: mirror-artifact-quay
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: mirror-cache-quay-${{ steps.warm.outputs.artifact-suffix }}
+          overwrite: true # for another attempt of the same run
+          path: |
+            ${{ steps.warm.outputs.archive-path }}/quay.io.tar
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: ${{ steps.warm.outputs.artifact-retention-days }}
+
+      - name: 📤 Publish validated mirror archives (other registries and checksums)
+        id: mirror-artifact-other
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: mirror-cache-other-${{ steps.warm.outputs.artifact-suffix }}
+          overwrite: true # for another attempt of the same run
+          path: |
+            ${{ steps.warm.outputs.archive-path }}/registry.k8s.io.tar
+            ${{ steps.warm.outputs.archive-path }}/ecr-public.aws.com.tar
             ${{ steps.warm.outputs.archive-path }}/cache-key
             ${{ steps.warm.outputs.archive-path }}/SHA256SUMS
           if-no-files-found: error
           compression-level: 0
-          retention-days: 1
+          retention-days: ${{ steps.warm.outputs.artifact-retention-days }}
+
+      - name: 📤 Publish KWOK images
+        id: kwok-images
+        if: steps.warm.outputs.kwok-images-saved == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: kwok-images-${{ steps.warm.outputs.artifact-suffix }}
+          overwrite: true # for another attempt of the same run
+          path: /tmp/kwok-cache/*.tar
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: ${{ steps.warm.outputs.artifact-retention-days }}
+
+      - name: 📤 Publish distribution node images
+        id: distribution-images
+        if: steps.warm.outputs.distribution-images-saved == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: distribution-images-${{ steps.warm.outputs.artifact-suffix }}
+          overwrite: true # for another attempt of the same run
+          path: /tmp/dist-node-cache/*.tar
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: ${{ steps.warm.outputs.artifact-retention-days }}
 
   # Docker-based system tests run in full parallelism with no concurrency
   # constraints — each job gets its own runner with local Docker containers.
   system-test-docker:
     name: 🧪 System Test (Docker) (${{ matrix.distribution }}, ${{ matrix.provider }}, ${{ matrix.init }}, ${{ matrix.effective-args || matrix.args }})
     runs-on: ubuntu-26.04
-    # The Talos host + full nested Kubernetes-provider coverage (Vanilla,K3s,VCluster,Talos)
-    # has a ~77-min worst case. 120 gives comfortable headroom to absorb runtime variance
+    # The longest scenarios take about 15 minutes. 120 leaves room for slow runners and registries
     # without trimming test coverage.
     timeout-minutes: 120
     needs:
@@ -2084,6 +2275,7 @@ jobs:
         (github.event_name == 'pull_request'
         && needs.changes.outputs.system-test == 'true'
         && github.event.pull_request.head.repo.full_name == github.repository)
+        || (github.event_name == 'merge_group' && needs.changes.outputs.system-test == 'true')
         || (github.event_name == 'workflow_dispatch' && inputs.run_system_tests == true && !inputs.run_local_recovery_trial)
       )
     permissions:
@@ -2094,11 +2286,13 @@ jobs:
       # every failing distribution/arg combination in one run (aligning with the goal of
       # making all CI errors visible and blocking) instead of masking later legs behind the
       # first failure, and it lets the diagnostic-bearing legs run to completion.
+      # Every scenario has a runner of its own, so they do not compete for Docker and all of
+      # them start together: no max-parallel.
       fail-fast: false
-      max-parallel: 15
       matrix:
-        # The first axis is outermost: create every default/nested host and
-        # full-stack case early, with the measured long Talos upgrade first.
+        # The first axis is outermost: when runners are scarce, create every default host and
+        # full-stack case early, with the measured long Talos upgrade first. The nested Talos host has
+        # arguments of its own, so it is created after them.
         args:
           - ""
           - "--name system-test-cluster --cni Cilium --csi Enabled --load-balancer Enabled --metrics-server Enabled --policy-engine Kyverno --cert-manager Enabled --gitops-engine Flux"
@@ -2141,6 +2335,12 @@ jobs:
             effective-args: "--name system-test-cluster"
             kubernetes-upgrade-from: "v1.36.2"
             kubernetes-upgrade-to: "v1.37.1"
+          # The upgrade above and the nested clusters are the two longest Talos trials, so each
+          # has a host of its own.
+          - distribution: Talos
+            provider: Docker
+            init: true
+            args: "--name nested-talos-host"
             test-kubernetes-provider: "true"
           - distribution: VCluster
             provider: Docker
@@ -2219,10 +2419,10 @@ jobs:
 
       - name: 🧹 Free disk space
         # Reclaim ~30 GB before pulling system-test images and spinning up
-        # clusters in Docker; docker-prune also clears the Docker daemon.
-        uses: ./.github/actions/free-disk-space
-        with:
-          docker-prune: "true"
+        # clusters in Docker. When space is short, Docker's own images go too.
+        env:
+          DOCKER_PRUNE: "true"
+        run: bash .github/scripts/free-disk-space-early.sh
 
       - name: 🔐 Login to Docker Hub
         if: ${{ !inputs.dockerhub_anonymous && vars.DOCKERHUB_USERNAME != '' }}
@@ -2243,9 +2443,22 @@ jobs:
           go-version-file: go.mod
           cache: false
 
+      # A download sometimes crawls for up to 50 minutes on one machine. The three downloads below then
+      # stop early and start again, which opens a new connection.
       - name: 📥 Restore KSail binary
+        id: ksail-binary
+        timeout-minutes: 2
+        continue-on-error: true
         # Pin the identical published action until actionlint supports $/ references.
-        uses: devantler-tech/ksail/.github/actions/restore-ksail-binary@749ce4fa7764aacd57cdce300b1785a1b4743657
+        uses: devantler-tech/ksail/.github/actions/restore-ksail-binary@3f29e41d18f598fc94172d0f63289c95b97548b8
+        with:
+          artifact-id: ${{ needs.build-artifact.outputs.artifact-id }}
+          binary-sha256: ${{ needs.build-artifact.outputs.binary-sha256 }}
+
+      - name: 🔁 Restore KSail binary again
+        if: steps.ksail-binary.outcome == 'failure'
+        timeout-minutes: 20
+        uses: devantler-tech/ksail/.github/actions/restore-ksail-binary@3f29e41d18f598fc94172d0f63289c95b97548b8
         with:
           artifact-id: ${{ needs.build-artifact.outputs.artifact-id }}
           binary-sha256: ${{ needs.build-artifact.outputs.binary-sha256 }}
@@ -2262,7 +2475,18 @@ jobs:
           }
 
       - name: 📥 Download Calico migration baseline
+        id: calico-baseline
+        timeout-minutes: 2
+        continue-on-error: true
         if: ${{ matrix.calico-migration == 'true' }}
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.build-calico-baseline.outputs.calico-baseline-artifact-id }}
+          path: ${{ runner.temp }}/calico-legacy-download
+
+      - name: 🔁 Download Calico migration baseline again
+        if: steps.calico-baseline.outcome == 'failure'
+        timeout-minutes: 20
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           artifact-ids: ${{ needs.build-calico-baseline.outputs.calico-baseline-artifact-id }}
@@ -2272,10 +2496,55 @@ jobs:
         uses: ./.github/actions/restore-helm-cache
 
       - name: 📥 Restore Mirror Cache
-        uses: ./.github/actions/restore-mirror-cache
+        id: mirror-cache
+        timeout-minutes: 5
+        continue-on-error: true
+        uses: $/.github/actions/restore-mirror-cache
         with:
           cache-key: ${{ needs.warm-mirror-cache.outputs.cache-key }}
-          artifact-id: ${{ needs.warm-mirror-cache.outputs.artifact-id }}
+          artifact-ids: ${{ needs.warm-mirror-cache.outputs.artifact-ids }}
+          # Only KWOK hosts use the KWOK images, and only the others use the node images.
+          node-images-artifact-id: >-
+            ${{ matrix.distribution == 'KWOK'
+            && needs.warm-mirror-cache.outputs.kwok-images-artifact-id
+            || matrix.distribution != 'KWOK' && needs.warm-mirror-cache.outputs.distribution-images-artifact-id
+            || '' }}
+          require-artifact: "true"
+          run-artifact-only: ${{ inputs.dockerhub_anonymous && 'true' || 'false' }}
+
+      # Single connections sometimes crawl while the same machine downloads other files at full speed.
+      # So the second try is cut short too, and only the last one may take its time.
+      - name: 🔁 Restore Mirror Cache again
+        id: mirror-cache-again
+        if: steps.mirror-cache.outcome == 'failure'
+        timeout-minutes: 5
+        continue-on-error: true
+        uses: $/.github/actions/restore-mirror-cache
+        with:
+          cache-key: ${{ needs.warm-mirror-cache.outputs.cache-key }}
+          artifact-ids: ${{ needs.warm-mirror-cache.outputs.artifact-ids }}
+          # Only KWOK hosts use the KWOK images, and only the others use the node images.
+          node-images-artifact-id: >-
+            ${{ matrix.distribution == 'KWOK'
+            && needs.warm-mirror-cache.outputs.kwok-images-artifact-id
+            || matrix.distribution != 'KWOK' && needs.warm-mirror-cache.outputs.distribution-images-artifact-id
+            || '' }}
+          require-artifact: "true"
+          run-artifact-only: ${{ inputs.dockerhub_anonymous && 'true' || 'false' }}
+
+      - name: 🔁 Restore Mirror Cache a last time
+        if: steps.mirror-cache-again.outcome == 'failure'
+        timeout-minutes: 60
+        uses: $/.github/actions/restore-mirror-cache
+        with:
+          cache-key: ${{ needs.warm-mirror-cache.outputs.cache-key }}
+          artifact-ids: ${{ needs.warm-mirror-cache.outputs.artifact-ids }}
+          # Only KWOK hosts use the KWOK images, and only the others use the node images.
+          node-images-artifact-id: >-
+            ${{ matrix.distribution == 'KWOK'
+            && needs.warm-mirror-cache.outputs.kwok-images-artifact-id
+            || matrix.distribution != 'KWOK' && needs.warm-mirror-cache.outputs.distribution-images-artifact-id
+            || '' }}
           require-artifact: "true"
           run-artifact-only: ${{ inputs.dockerhub_anonymous && 'true' || 'false' }}
 
@@ -2419,7 +2688,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     needs: [changes]
-    if: github.event_name != 'merge_group' && needs.changes.outputs.dependency-test-graph == 'true'
+    if: needs.changes.outputs.dependency-test-graph == 'true'
     permissions:
       contents: read
     steps:
@@ -2503,7 +2772,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     needs: [changes]
-    if: github.event_name != 'merge_group' && needs.changes.outputs.todos-contract == 'true'
+    if: needs.changes.outputs.todos-contract == 'true'
     permissions:
       contents: read
     steps:
@@ -2515,6 +2784,7 @@ jobs:
           ref: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
 
       - name: ⚙️ Setup Go
+        id: setup-go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
@@ -2524,6 +2794,13 @@ jobs:
       # stream failed the job on a pull request that changed go.sum (#8053).
       - name: ♻️ Restore Go modules
         uses: devantler-tech/ksail/.github/actions/restore-go-modules@93412f612d35018a21eafd7cf28b523b92f5038a
+
+      - name: ♻️ Restore the compiled Go tests from main
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: /home/runner/.cache/go-build
+          key: go-build-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.setup-go.outputs.go-version }}-.-test-${{ hashFiles('./go.mod', './go.sum') }}
+          restore-keys: go-build-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.setup-go.outputs.go-version }}-.-test-
 
       # -count=1 is load-bearing: this test's real subject is a YAML file the Go build graph
       # cannot see, so a cached PASS from an earlier run would be replayed over a changed
@@ -2551,7 +2828,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     needs: [changes]
-    if: github.event_name != 'merge_group' && needs.changes.outputs.todos-contract == 'true'
+    if: needs.changes.outputs.todos-contract == 'true'
     permissions:
       contents: read # Fetch the exact candidate programs.
       actions: read # Read back artifact metadata for this run only.
@@ -2660,7 +2937,7 @@ jobs:
     runs-on: macos-latest
     timeout-minutes: 10
     needs: [changes]
-    if: github.event_name != 'merge_group' && needs.changes.outputs.todos-contract == 'true'
+    if: needs.changes.outputs.todos-contract == 'true'
     permissions:
       contents: read
     steps:
@@ -2697,14 +2974,14 @@ jobs:
   # Runs the Go suite when only the release build configuration changed. The org-required Go
   # validation skips its test job on such a pull request, because no Go file changed, while
   # Go tests assert on exactly these files (see the release-config filter, ksail#7400).
-  # Pull requests only: on main, ci-go already runs the whole suite on every push
+  # Pull requests and the merge queue only: on main, ci-go already runs the whole suite on every push
   # (test-default-branch).
   test-release-config:
     name: 🧪 Test Release Configuration
     runs-on: ubuntu-latest
     timeout-minutes: 30
     needs: [changes]
-    if: github.event_name == 'pull_request' && needs.changes.outputs.release-config == 'true'
+    if: contains(fromJSON('["pull_request","merge_group"]'), github.event_name) && needs.changes.outputs.release-config == 'true'
     permissions:
       contents: read
     steps:
@@ -2712,15 +2989,18 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          repository: ${{ github.event.pull_request.head.repo.full_name }}
-          ref: ${{ github.event.pull_request.head.sha }}
+          repository: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name || github.repository }}
+          ref: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
 
       - name: 🧹 Free disk space
-        env:
-          DOCKER_PRUNE: "false"
-        run: bash .github/actions/free-disk-space/free-disk-space.sh
+        # This tree is the pull request head, which may be older than the early script.
+        run: |
+          script=.github/scripts/free-disk-space-early.sh
+          [[ -f "$script" ]] || script=.github/actions/free-disk-space/free-disk-space.sh
+          bash "$script"
 
       - name: ⚙️ Setup Go
+        id: setup-go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
@@ -2729,10 +3009,18 @@ jobs:
       - name: ♻️ Restore Go modules
         uses: devantler-tech/ksail/.github/actions/restore-go-modules@93412f612d35018a21eafd7cf28b523b92f5038a
 
+      - name: ♻️ Restore the compiled Go tests from main
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: /home/runner/.cache/go-build
+          key: go-build-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.setup-go.outputs.go-version }}-.-test-${{ hashFiles('./go.mod', './go.sum') }}
+          restore-keys: go-build-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.setup-go.outputs.go-version }}-.-test-
+
       # -count=1 is load-bearing: the files under test are invisible to the Go build graph,
       # so a cached PASS from an earlier run would be replayed over the changed configuration.
+      # Only these packages read release files; TestReleaseConfigTestsCoverEveryReader keeps it so.
       - name: 🧪 Test
-        run: go test ./... -count=1
+        run: go test ./internal/... ./pkg/client/kubescape/... -count=1
 
   release-graph-audit:
     name: 🔐 Audit Shipped Dependency Graphs
@@ -2751,11 +3039,14 @@ jobs:
           ref: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
 
       - name: 🧹 Free disk space
-        env:
-          DOCKER_PRUNE: "false"
-        run: bash .github/actions/free-disk-space/free-disk-space.sh
+        # This tree is the pull request head, which may be older than the early script.
+        run: |
+          script=.github/scripts/free-disk-space-early.sh
+          [[ -f "$script" ]] || script=.github/actions/free-disk-space/free-disk-space.sh
+          bash "$script"
 
       - name: ⚙️ Setup Go
+        id: setup-go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
@@ -2763,6 +3054,13 @@ jobs:
 
       - name: ♻️ Restore Go modules
         uses: devantler-tech/ksail/.github/actions/restore-go-modules@93412f612d35018a21eafd7cf28b523b92f5038a
+
+      - name: ♻️ Restore the compiled Go tests from main
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: /home/runner/.cache/go-build
+          key: go-build-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.setup-go.outputs.go-version }}-.-test-${{ hashFiles('./go.mod', './go.sum') }}
+          restore-keys: go-build-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.setup-go.outputs.go-version }}-.-test-
 
       - name: 📥 Download Go modules before the audit
         # Retry transport failures here; the audit verdict itself remains a single run.
@@ -2816,7 +3114,7 @@ jobs:
         with:
           persist-credentials: false
       - name: 🧹 Free runner disk
-        uses: devantler-tech/ksail/.github/actions/free-disk-space@749ce4fa7764aacd57cdce300b1785a1b4743657
+        uses: devantler-tech/ksail/.github/actions/free-disk-space@3f29e41d18f598fc94172d0f63289c95b97548b8
       - name: ⚙️ Setup Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
@@ -2908,14 +3206,14 @@ jobs:
     name: Retired repository links
     permissions:
       contents: read
-    uses: devantler-tech/.github/.github/workflows/validate-retired-repo-links.yaml@ab2b3e3c2b8e77595d8e6694341adee4cb61ad77 # v26.21.40
+    uses: devantler-tech/.github/.github/workflows/validate-retired-repo-links.yaml@178822b8e7b9ee7ab73eaa78e7a033695077a526 # v26.22.2
 
   megalinter:
     name: MegaLinter
     if: ${{ !inputs.run_local_recovery_trial }}
     permissions:
       contents: read
-    uses: devantler-tech/.github/.github/workflows/validate-megalinter.yaml@ab2b3e3c2b8e77595d8e6694341adee4cb61ad77 # v26.21.40
+    uses: devantler-tech/.github/.github/workflows/validate-megalinter.yaml@178822b8e7b9ee7ab73eaa78e7a033695077a526 # v26.22.2
     with:
       flavor: go
       use-current-actionlint: true
@@ -2936,6 +3234,7 @@ jobs:
         verify-go-archive,
         verify-vulnerability-identities,
         build-artifact,
+        publish-go-build-cache,
         build-calico-baseline,
         generate,
         auto-commit,
@@ -2969,7 +3268,7 @@ jobs:
       ]
     if: ${{ always() }}
     steps:
-      - uses: devantler-tech/.github/actions/aggregate-job-checks@ab2b3e3c2b8e77595d8e6694341adee4cb61ad77 # v26.21.40
+      - uses: devantler-tech/.github/actions/aggregate-job-checks@178822b8e7b9ee7ab73eaa78e7a033695077a526 # v26.22.2
         with:
           check-workflow-startup: ${{ contains(fromJSON('["pull_request","push","merge_group"]'), github.event_name) }}
           job-results: >-
@@ -2981,6 +3280,7 @@ jobs:
             ${{ needs.verify-go-archive.result }}
             ${{ needs.verify-vulnerability-identities.result }}
             ${{ needs.build-artifact.result }}
+            ${{ needs.publish-go-build-cache.result }}
             ${{ needs.build-calico-baseline.result }}
             ${{ needs.generate.result }}
             ${{ needs.auto-commit.result }}
@@ -3025,7 +3325,7 @@ jobs:
 
       - name: 🔍 Require the selected Calico baseline
         if: >-
-          (github.event_name == 'pull_request' && needs.changes.outputs.system-test == 'true')
+          (contains(fromJSON('["pull_request","merge_group"]'), github.event_name) && needs.changes.outputs.system-test == 'true')
           || (github.event_name == 'workflow_dispatch' && inputs.run_system_tests == true && !inputs.run_local_recovery_trial)
           || (github.event_name == 'push' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch))
         env:
