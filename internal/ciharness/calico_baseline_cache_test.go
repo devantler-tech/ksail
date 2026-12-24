@@ -46,21 +46,19 @@ func TestCalicoBaselineCacheUsesExactMainBackedEntry(t *testing.T) {
 	)
 
 	restore := findHarnessStep(t, job.Steps, "♻️ Restore Calico baseline binary")
-	assert.Contains(t, restore.Uses, "actions/cache/restore@")
-	assert.Equal(t, "${{ steps.calico-cache-key.outputs.key }}", restore.With["key"])
-	assert.Equal(t, "${{ runner.temp }}/calico-legacy-bin/ksail", restore.With["path"])
-	assert.NotContains(t, restore.With, "restore-keys")
+	assert.Contains(t, restore.Run,
+		`.github/scripts/download-main-artifact.sh "$KEY" "$RUNNER_TEMP/calico-legacy-bin"`)
+	assert.Equal(t, "${{ steps.calico-cache-key.outputs.key }}", restore.Env["KEY"])
 	assert.Empty(t, restore.If)
 
 	save := findHarnessStep(t, job.Steps, "♻️ Save main Calico baseline binary")
-	assert.Contains(t, save.Uses, "actions/cache/save@")
-	assert.Equal(t, "${{ steps.calico-cache-key.outputs.key }}", save.With["key"])
-	assert.Equal(t, restore.With["path"], save.With["path"])
+	assert.Contains(t, save.Uses, "actions/upload-artifact@")
+	assert.Equal(t, "${{ steps.calico-cache-key.outputs.key }}", save.With["name"])
+	assert.Equal(t, "${{ runner.temp }}/calico-legacy-bin/ksail", save.With["path"])
 	assert.Equal(
 		t,
 		"github.event_name == 'push' && "+
-			"github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && "+
-			"steps.calico-cache.outputs.cache-hit != 'true'",
+			"github.ref == format('refs/heads/{0}', github.event.repository.default_branch)",
 		save.If,
 	)
 	assert.Contains(t, job.If, "github.event_name == 'push'")
