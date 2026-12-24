@@ -51,7 +51,11 @@ func (c *Client) createDefaultValidator(
 // ValidateResource picks the engine from the resource's API group. Resources
 // without a readable signature keep the ordinary engine's error reporting.
 func (v *customResourceValidator) ValidateResource(res resource.Resource) validator.Result {
-	sig, err := res.Signature()
+	// Signature caches its lenient result, and a cached one makes the engine skip
+	// its own strict checks. Read it from a copy.
+	probe := res
+
+	sig, err := probe.Signature()
 	if err == nil && sig != nil && IsCustomResourceVersion(sig.Version) {
 		return v.custom.ValidateResource(res)
 	}

@@ -70,3 +70,31 @@ items:
 		t.Fatal("a list with an invalid custom resource passed")
 	}
 }
+
+// TestValidateBytesListRejectsMalformedSignatures checks that choosing a registry
+// does not bypass the engine's own checks of a list item's apiVersion and kind.
+//
+//nolint:paralleltest // seedSchemaCache mutates cache environment variables with t.Setenv.
+func TestValidateBytesListRejectsMalformedSignatures(t *testing.T) {
+	seedSchemaCache(t, nil)
+
+	client := kubeconform.NewClient()
+	opts := &kubeconform.ValidationOptions{Strict: true, IgnoreMissingSchemas: true}
+
+	for name, item := range map[string]string{
+		"numeric apiVersion": "{apiVersion: 1, kind: ConfigMap, metadata: {name: demo}}",
+		"numeric kind":       "{apiVersion: example.com/v1, kind: 5, metadata: {name: demo}}",
+	} {
+		t.Run(name, func(t *testing.T) {
+			err := client.ValidateBytes(
+				context.Background(),
+				"list.yaml",
+				[]byte("apiVersion: v1\nkind: List\nitems:\n  - "+item+"\n"),
+				opts,
+			)
+			if err == nil {
+				t.Fatal("a list item with a malformed signature passed")
+			}
+		})
+	}
+}

@@ -113,6 +113,9 @@ func TestValidateSelectedSchemaLocations(t *testing.T) {
 	}
 
 	requests.Store(0)
+	run("builtin-offline")
+	require.Positive(t, requests.Load(), "a built-in kind must still ask the built-in registry")
+	requests.Store(0)
 	run("missing-cache")
 	require.Positive(t, requests.Load(), "an incomplete cache can attempt transport and must fail")
 	offline.Store(false)
@@ -233,6 +236,8 @@ func selectedSchemaInput(t *testing.T, phase string) (string, string) {
 	switch phase {
 	case "warm", "untrusted-tls", "missing-cache":
 		return strings.ReplaceAll(selectionHelmRelease, "${HISTORY}", "3"), selectionCatalogue
+	case "builtin-offline":
+		return "apiVersion: v1\nkind: Namespace\nmetadata:\n  name: demo\n", selectionCatalogue
 	case "invalid-enum":
 		return strings.ReplaceAll(
 			selectionHelmRelease,
@@ -326,7 +331,7 @@ func selectedSchemaArguments(phase, location string) []string {
 	}
 
 	switch phase {
-	case "warm", "default":
+	case "warm", "default", "builtin-offline":
 		return args
 	case "invalid-mode":
 		return append(args, "--schema-location-mode", "unsupported")
