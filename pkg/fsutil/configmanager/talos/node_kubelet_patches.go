@@ -11,6 +11,7 @@ import (
 	talosconfig "github.com/siderolabs/talos/pkg/machinery/config"
 	"github.com/siderolabs/talos/pkg/machinery/config/configpatcher"
 	"github.com/siderolabs/talos/pkg/machinery/config/generate"
+	yamlv3 "gopkg.in/yaml.v3"
 	"sigs.k8s.io/yaml"
 )
 
@@ -27,11 +28,22 @@ var (
 		"kubelet field has no Talos 1.14 KubeletConfig or KubeNodeConfig equivalent",
 	)
 	errLegacyAllowSchedulingType = errors.New("expected true or false")
+	errLegacyKubeletPinMissing   = errors.New(
+		"deleting KubeletConfig requires an explicit kubelet image pin in machine.kubelet.image",
+	)
+	errLegacyKubeletPinMismatch = errors.New(
+		"machine.kubelet.image pin must match the Kubernetes version",
+	)
+	errLegacyKubeletPinUnreadable = errors.New("cannot read the explicit legacy kubelet image pin")
+	errMixedKubeletLayout         = errors.New(
+		"cannot combine KubeletConfig with the legacy kubelet layout",
+	)
 )
 
 const (
 	kubeletImageField     = "image"
 	kubeletExtraArgsField = "extraArgs"
+	deleteDocument        = "delete"
 )
 
 // legacyNodeFields maps the v1alpha1 machine fields that Talos 1.14 moves into
@@ -118,6 +130,58 @@ func (s *controlPlaneScheduling) resolve() *bool {
 // control-plane taint, so it has no effect on a config that is already
 // generated and is dropped.
 func MigratePatchesToMultiDocument(patches []Patch) ([]Patch, error) {
+	return migrateMultiDocumentPatches(patches, false)
+}
+
+// MigratePatchesForMultiDocumentConfig keeps additional patches in the
+// kubelet layout selected by the already generated node configuration.
+func MigratePatchesForMultiDocumentConfig(
+	patches []Patch,
+	provider talosconfig.Provider,
+) ([]Patch, error) {
+	if usesLegacyKubelet(provider) {
+		return migrateMultiDocumentPatches(patches, true)
+	}
+
+	return MigratePatchesToMultiDocument(patches)
+}
+
+func usesLegacyKubelet(provider talosconfig.Provider) bool {
+	for _, document := range provider.Documents() {
+		if document.Kind() == kubeletConfigKind {
+			return false
+		}
+	}
+
+	return true
+}
+
+// LegacyKubeletImagePin returns the image explicitly set by an opted-in
+// legacy kubelet configuration. The SDK's Image accessor supplies a default
+// even when the image is missing, so read the serialized kubelet fields.
+func LegacyKubeletImagePin(provider talosconfig.Provider) (string, bool, error) {
+	if !usesLegacyKubelet(provider) {
+		return "", false, nil
+	}
+
+	fields, err := yamlv3.Marshal(provider.K8sKubeletConfig())
+	if err != nil {
+		return "", true, errLegacyKubeletPinUnreadable
+	}
+
+	var pin struct {
+		Image string `yaml:"image"`
+	}
+
+	err = yamlv3.Unmarshal(fields, &pin)
+	if err != nil {
+		return "", true, errLegacyKubeletPinUnreadable
+	}
+
+	return pin.Image, true, nil
+}
+
+func migrateMultiDocumentPatches(patches []Patch, keepLegacyKubelet bool) ([]Patch, error) {
 	migrated, err := migrateKubernetesPatchesForContract(patches, talosconfig.TalosVersion1_14)
 	if err != nil {
 		return nil, fmt.Errorf("migrate Kubernetes patches: %w", err)
@@ -126,6 +190,7 @@ func MigratePatchesToMultiDocument(patches []Patch) ([]Patch, error) {
 	migration, err := migrateNodeAndKubeletPatchesForContract(
 		migrated,
 		talosconfig.TalosVersion1_14,
+		keepLegacyKubelet,
 	)
 	if err != nil {
 		return nil, fmt.Errorf("migrate node and kubelet patches: %w", err)
@@ -150,6 +215,7 @@ func MigratePatchesToMultiDocument(patches []Patch) ([]Patch, error) {
 func migrateNodeAndKubeletPatchesForContract(
 	patches []Patch,
 	versionContract *talosconfig.VersionContract,
+	keepLegacyKubelet bool,
 ) (nodeKubeletMigration, error) {
 	if versionContract == nil || !versionContract.MultidocKubernetesConfigSupported() {
 		return nodeKubeletMigration{patches: patches}, nil
@@ -160,7 +226,7 @@ func migrateNodeAndKubeletPatchesForContract(
 	var scheduling controlPlaneScheduling
 
 	for _, patch := range patches {
-		migrated, allowScheduling, err := migrateNodeAndKubeletPatch(patch)
+		migrated, allowScheduling, err := migrateNodeAndKubeletPatch(patch, keepLegacyKubelet)
 		if err != nil {
 			return nodeKubeletMigration{}, err
 		}
@@ -178,7 +244,7 @@ func migrateNodeAndKubeletPatchesForContract(
 // migrateNodeAndKubeletPatch returns the patch, split into the remaining
 // legacy content plus one patch per new document so no single patch carries
 // two documents of the same kind.
-func migrateNodeAndKubeletPatch(patch Patch) ([]Patch, *bool, error) {
+func migrateNodeAndKubeletPatch(patch Patch, keepLegacyKubelet bool) ([]Patch, *bool, error) {
 	documents, mapDocuments, err := decodeLegacyKubernetesDocuments(patch)
 	if err != nil {
 		return nil, nil, err
@@ -198,6 +264,7 @@ func migrateNodeAndKubeletPatch(patch Patch) ([]Patch, *bool, error) {
 		allow, moved, documentChanged, migrateErr := migrateNodeAndKubeletDocument(
 			document,
 			patch.Path,
+			keepLegacyKubelet,
 		)
 		if migrateErr != nil {
 			return nil, nil, migrateErr
@@ -268,6 +335,7 @@ func popAllowScheduling(document map[string]any, patchPath string) (bool, bool, 
 func moveLegacyMachineFields(
 	document map[string]any,
 	patchPath string,
+	keepLegacyKubelet bool,
 ) (map[string]any, map[string]any, bool, error) {
 	machine, found := mapValue(document, "machine")
 	if !found {
@@ -280,35 +348,39 @@ func moveLegacyMachineFields(
 	moveFields(machine, nodeDocument, legacyNodeFields())
 
 	kubelet, hasKubelet := mapValue(machine, "kubelet")
+	kubeletFieldsBefore := len(kubelet)
+
 	if hasKubelet {
 		moveFields(kubelet, nodeDocument, legacyKubeletNodeFields())
-		moveFields(kubelet, kubeletDocument, legacyKubeletFields())
 
-		if len(kubelet) > 0 {
-			remaining := slices.Sorted(maps.Keys(kubelet))
+		if !keepLegacyKubelet {
+			moveFields(kubelet, kubeletDocument, legacyKubeletFields())
 
-			return nil, nil, false, fmt.Errorf(
-				"patch %q: machine.kubelet.%s: %w; move it into its own Talos 1.14 configuration document",
-				patchPath,
-				strings.Join(remaining, ", machine.kubelet."),
-				ErrLegacyKubeletFieldUnsupported,
-			)
+			if len(kubelet) > 0 {
+				remaining := slices.Sorted(maps.Keys(kubelet))
+
+				return nil, nil, false, fmt.Errorf(
+					"patch %q: machine.kubelet.%s: %w; move it into its own Talos 1.14 configuration document",
+					patchPath,
+					strings.Join(remaining, ", machine.kubelet."),
+					ErrLegacyKubeletFieldUnsupported,
+				)
+			}
 		}
 
-		delete(machine, "kubelet")
+		removeEmptyMap(machine, "kubelet", kubelet)
 	}
 
 	removeEmptyMap(document, "machine", machine)
 
-	// Removing a legacy kubelet object is a change even when it was empty:
-	// Talos rejects any machine.kubelet beside a KubeletConfig document.
+	// Removing even an empty object matters when a KubeletConfig is present.
 	return withKind(
 			nodeDocument,
 			kubeNodeConfigKind,
 		), withKind(
 			kubeletDocument,
 			kubeletConfigKind,
-		), hasKubelet, nil
+		), hasKubelet && (len(kubelet) == 0 || len(kubelet) != kubeletFieldsBefore), nil
 }
 
 func moveFields(source, target map[string]any, fields map[string]string) {
@@ -397,8 +469,13 @@ func moveLegacyClusterName(document map[string]any) map[string]any {
 func migrateNodeAndKubeletDocument(
 	document map[string]any,
 	patchPath string,
+	keepLegacyKubelet bool,
 ) (*bool, []map[string]any, bool, error) {
-	if _, multiDocument := document[kindField]; multiDocument {
+	if kind, multiDocument := document[kindField]; multiDocument {
+		if keepLegacyKubelet && kind == kubeletConfigKind && !deletesKubeletDocument(document) {
+			return nil, nil, false, fmt.Errorf("patch %q: %w", patchPath, errMixedKubeletLayout)
+		}
+
 		return nil, nil, false, nil
 	}
 
@@ -416,21 +493,17 @@ func migrateNodeAndKubeletDocument(
 	nodeDocument, kubeletDocument, kubeletRemoved, err := moveLegacyMachineFields(
 		document,
 		patchPath,
+		keepLegacyKubelet,
 	)
 	if err != nil {
 		return nil, nil, false, err
 	}
 
-	candidates := []map[string]any{
+	moved := slices.DeleteFunc([]map[string]any{
 		moveLegacyClusterName(document), nodeDocument, kubeletDocument,
-	}
-	moved := make([]map[string]any, 0, len(candidates))
-
-	for _, candidate := range candidates {
-		if candidate != nil {
-			moved = append(moved, candidate)
-		}
-	}
+	}, func(candidate map[string]any) bool {
+		return candidate == nil
+	})
 
 	return allowScheduling, moved, found || kubeletRemoved || len(moved) > 0, nil
 }
@@ -447,13 +520,52 @@ func (m nodeKubeletMigration) genOptions() []generate.Option {
 	}
 }
 
+type legacyKubeletRoles struct {
+	controlPlane bool
+	worker       bool
+}
+
+func selectLegacyKubeletRoles(
+	patches []Patch,
+	versionContract *talosconfig.VersionContract,
+) (legacyKubeletRoles, error) {
+	var roles legacyKubeletRoles
+
+	if versionContract == nil || !versionContract.MultidocKubernetesConfigSupported() {
+		return roles, nil
+	}
+
+	for _, patch := range patches {
+		documents, _, err := decodeLegacyKubernetesDocuments(patch)
+		if err != nil {
+			return roles, err
+		}
+
+		if slices.ContainsFunc(documents, deletesKubeletDocument) {
+			roles.controlPlane = roles.controlPlane || patch.Scope == PatchScopeCluster ||
+				patch.Scope == PatchScopeControlPlane
+			roles.worker = roles.worker || patch.Scope == PatchScopeCluster ||
+				patch.Scope == PatchScopeWorker
+		}
+	}
+
+	return roles, nil
+}
+
+func deletesKubeletDocument(document map[string]any) bool {
+	return document[kindField] == kubeletConfigKind &&
+		document[apiVersionField] == multiDocumentAPIVersion &&
+		document["$patch"] == deleteDocument
+}
+
 // scopedPatches are a contract's migrated patches split by scope, with the
-// generation options the migration lifted out of them.
+// options lifted into generation and the kubelet layout selected per role.
 type scopedPatches struct {
-	cluster      []configpatcher.Patch
-	controlPlane []configpatcher.Patch
-	worker       []configpatcher.Patch
-	genOptions   []generate.Option
+	cluster       []configpatcher.Patch
+	controlPlane  []configpatcher.Patch
+	worker        []configpatcher.Patch
+	genOptions    []generate.Option
+	legacyKubelet legacyKubeletRoles
 }
 
 // scopePatchesForContract migrates the node and kubelet fields for the
@@ -462,7 +574,59 @@ func scopePatchesForContract(
 	patches []Patch,
 	versionContract *talosconfig.VersionContract,
 ) (scopedPatches, error) {
-	migration, err := migrateNodeAndKubeletPatchesForContract(patches, versionContract)
+	roles, err := selectLegacyKubeletRoles(patches, versionContract)
+	if err != nil {
+		return scopedPatches{}, err
+	}
+
+	if roles.controlPlane == roles.worker {
+		scoped, err := migrateScopedPatches(patches, versionContract, roles.worker)
+		scoped.legacyKubelet = roles
+
+		return scoped, err
+	}
+
+	// Shared settings must be migrated for the layout of each role when
+	// only one role deletes KubeletConfig. Apply shared patches before its
+	// role-specific patches, as the Talos bundle normally does.
+	controlPlane, err := migrateScopedPatches(
+		patchesForRole(patches, PatchScopeControlPlane), versionContract, roles.controlPlane,
+	)
+	if err != nil {
+		return scopedPatches{}, err
+	}
+
+	worker, err := migrateScopedPatches(
+		patchesForRole(patches, PatchScopeWorker), versionContract, roles.worker,
+	)
+	if err != nil {
+		return scopedPatches{}, err
+	}
+
+	return scopedPatches{
+		controlPlane:  append(controlPlane.cluster, controlPlane.controlPlane...),
+		worker:        append(worker.cluster, worker.worker...),
+		genOptions:    controlPlane.genOptions,
+		legacyKubelet: roles,
+	}, nil
+}
+
+func patchesForRole(patches []Patch, role PatchScope) []Patch {
+	return slices.DeleteFunc(slices.Clone(patches), func(patch Patch) bool {
+		return patch.Scope != PatchScopeCluster && patch.Scope != role
+	})
+}
+
+func migrateScopedPatches(
+	patches []Patch,
+	versionContract *talosconfig.VersionContract,
+	keepLegacyKubelet bool,
+) (scopedPatches, error) {
+	migration, err := migrateNodeAndKubeletPatchesForContract(
+		patches,
+		versionContract,
+		keepLegacyKubelet,
+	)
 	if err != nil {
 		return scopedPatches{}, fmt.Errorf("failed to migrate node and kubelet patches: %w", err)
 	}

@@ -496,7 +496,7 @@ jobs:
 
       - name: 🛠️ Setup desktop build (Go, Node.js, webview deps, staged web UI)
         if: needs.validate-release-ref.outputs.release-mode == 'build'
-        uses: devantler-tech/ksail/.github/actions/setup-desktop-build@749ce4fa7764aacd57cdce300b1785a1b4743657
+        uses: devantler-tech/ksail/.github/actions/setup-desktop-build@cf50e5a41b39c94dd3aac666d3d6717e3ed3c5d6
 
       - name: 🏷️ Extract version from tag
         if: needs.validate-release-ref.outputs.release-mode == 'build'
@@ -727,7 +727,7 @@ jobs:
         run: npm run build
 
       - name: 📤 Upload artifact
-        uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
+        uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
         with:
           path: docs/dist
 

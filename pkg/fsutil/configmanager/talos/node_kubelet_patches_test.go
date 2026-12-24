@@ -140,6 +140,101 @@ func TestUnsupportedKubeletFieldNamesTheField(t *testing.T) {
 	assert.Contains(t, err.Error(), "kubelet-mounts")
 }
 
+const (
+	removeKubeletDocument = "apiVersion: v1alpha1\nkind: KubeletConfig\n$patch: delete\n"
+	legacyKubeletMount    = "machine:\n  kubelet:\n    extraMounts:\n" +
+		"      - destination: /var/lib/example\n        source: /var/lib/example\n" +
+		"        type: bind\n        options: [bind, rw]\n"
+	legacyKubeletPin = "machine:\n  kubelet:\n    image: ghcr.io/siderolabs/kubelet:v1.36.4\n"
+)
+
+func TestLegacyKubeletMountsPreserveRoleAndImagePin(t *testing.T) {
+	t.Parallel()
+
+	configs, err := talos.NewDefaultConfigsWithVersionContractAndPatches(
+		"1.36.4", talosconfig.TalosVersion1_14, []talos.Patch{
+			{
+				Path:    "worker-layout",
+				Scope:   talos.PatchScopeWorker,
+				Content: []byte(removeKubeletDocument),
+			},
+			{
+				Path:    "worker-mount",
+				Scope:   talos.PatchScopeWorker,
+				Content: []byte(legacyKubeletMount),
+			},
+			{Path: "image-pin", Scope: talos.PatchScopeCluster, Content: []byte(legacyKubeletPin)},
+		},
+	)
+	require.NoError(t, err)
+
+	_, err = configs.ControlPlane().ValidateAsClient(containerMode{})
+	require.NoError(t, err)
+	_, err = configs.Worker().ValidateAsClient(containerMode{})
+	require.NoError(t, err)
+
+	_, legacyControlPlane, err := talos.LegacyKubeletImagePin(configs.ControlPlane())
+	require.NoError(t, err)
+	assert.False(t, legacyControlPlane)
+	assert.Equal(
+		t,
+		"ghcr.io/siderolabs/kubelet:v1.36.4",
+		configs.ControlPlane().K8sKubeletConfig().Image(),
+	)
+
+	workerImage, legacyWorker, err := talos.LegacyKubeletImagePin(configs.Worker())
+	require.NoError(t, err)
+	assert.True(t, legacyWorker)
+	assert.Equal(t, "ghcr.io/siderolabs/kubelet:v1.36.4", workerImage)
+
+	mounts := configs.Worker().K8sKubeletConfig().ExtraMounts()
+	require.Len(t, mounts, 1)
+	assert.Equal(t, "/var/lib/example", mounts[0].Destination)
+}
+
+func TestLegacyKubeletRejectsMissingPinMismatchAndMixedLayout(t *testing.T) {
+	t.Parallel()
+
+	for _, testCase := range []struct {
+		name  string
+		patch string
+		want  string
+	}{
+		{name: "missing", patch: legacyKubeletMount, want: "explicit kubelet image pin"},
+		{
+			name:  "mismatch",
+			patch: "machine:\n  kubelet:\n    image: private.example.invalid/kubelet:v1.37.1\n",
+			want:  "must match the Kubernetes version",
+		},
+		{
+			name:  "mixed",
+			patch: "apiVersion: v1alpha1\nkind: KubeletConfig\nextraArgs:\n  v: '2'\n",
+			want:  "cannot combine KubeletConfig",
+		},
+	} {
+		t.Run(testCase.name, func(t *testing.T) {
+			t.Parallel()
+
+			_, err := talos.NewDefaultConfigsWithVersionContractAndPatches(
+				"1.36.4", talosconfig.TalosVersion1_14, []talos.Patch{
+					{
+						Path:    "worker-layout",
+						Scope:   talos.PatchScopeWorker,
+						Content: []byte(removeKubeletDocument),
+					},
+					{
+						Path:    "worker-input",
+						Scope:   talos.PatchScopeWorker,
+						Content: []byte(testCase.patch),
+					},
+				},
+			)
+			require.ErrorContains(t, err, testCase.want)
+			assert.NotContains(t, err.Error(), "private.example.invalid")
+		})
+	}
+}
+
 // TestAllowSchedulingHonoursPatchScope checks that the control-plane taint is
 // resolved the way Talos patches a control-plane node: cluster patches first,
 // then control-plane patches, whatever their input order, and never from a
