@@ -199,6 +199,8 @@ linters:
             - github.com/coreos/go-oidc
             - github.com/cosi-project
             - github.com/docker
+            # The Talos SDK describes extra node mounts with the Moby API types.
+            - github.com/moby/moby/api
             - github.com/opencontainers/image-spec
             - github.com/fatih/color
             - github.com/fsnotify/fsnotify
