@@ -250,8 +250,9 @@ export function CredentialsSettings({ onSaved }: { onSaved?: () => void }) {
       {!secureStorage ? (
         <p className="rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-800 dark:border-amber-700/60 dark:bg-amber-900/20 dark:text-amber-300">
           No OS secure store is available, so secret values entered here are kept only for this
-          running session and are <strong>not persisted</strong> — they are lost on restart. For
-          durable credentials, set the environment variables shown below instead.
+          running session and are <strong>not persisted</strong> — they are lost on restart. A
+          value saved earlier in the secure store can then be used again, even if you cleared or replaced it
+          here. For durable credentials, set the environment variables shown below instead.
         </p>
       ) : null}
 
