@@ -2392,7 +2392,7 @@ jobs:
 
       - name: 🧹 Free disk space
         # Reclaim ~30 GB before pulling system-test images and spinning up
-        # clusters in Docker; docker-prune also clears the Docker daemon.
+        # clusters in Docker. When space is short, Docker's own images go too.
         env:
           DOCKER_PRUNE: "true"
         run: bash .github/scripts/free-disk-space-early.sh

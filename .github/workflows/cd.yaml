@@ -191,6 +191,14 @@ jobs:
           df -h / /mnt 2>/dev/null || df -h /
           echo "::endgroup::"
 
+          # The programs are compiled in `cli-build`, so this job only packages them. Runners start with
+          # about 85 GB free, and the cleanup below takes two minutes.
+          free_gb=$(($(df -Pk / | awk 'NR==2 {print $4}') / 1024 / 1024))
+          if [ "$free_gb" -ge 64 ]; then
+            echo "${free_gb} GB free on /; no cleanup needed."
+            exit 0
+          fi
+
           # Do NOT add /usr/local/lib/node_modules here: that directory *is* npm, and GoReleaser's
           # `before` hook runs scripts/stage-webui.sh, which builds the web UI with `npm ci`. This job
           # has no setup-node step, so removing it would break the release at the hook — the very
