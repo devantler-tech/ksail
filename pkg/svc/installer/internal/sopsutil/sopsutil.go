@@ -8,8 +8,8 @@ import (
 	"os"
 	"strings"
 
-	"filippo.io/age"
 	"github.com/devantler-tech/ksail/v7/pkg/apis/cluster/v1alpha1"
+	sopsclient "github.com/devantler-tech/ksail/v7/pkg/client/sops"
 	"github.com/devantler-tech/ksail/v7/pkg/fsutil"
 	corev1 "k8s.io/api/core/v1"
 )
@@ -236,9 +236,8 @@ func ExtractAllAgeKeys(input string) []string {
 }
 
 // FilterKeysByPublicKeys filters private keys to only those whose derived
-// public key matches one of the given public keys. Uses age.ParseX25519Identity
-// to derive the public key from each private key. Empty entries in publicKeys
-// are silently skipped.
+// public key matches one of the given public keys. Post-quantum and X25519 keys
+// can be mixed. Empty entries in publicKeys are silently skipped.
 func FilterKeysByPublicKeys(privateKeys, publicKeys []string) ([]string, error) {
 	if len(privateKeys) == 0 {
 		return nil, nil
@@ -266,12 +265,11 @@ func FilterKeysByPublicKeys(privateKeys, publicKeys []string) ([]string, error) 
 	for i, privKey := range privateKeys {
 		trimmed := strings.TrimSpace(privKey)
 
-		identity, err := age.ParseX25519Identity(trimmed)
+		derivedPubKey, err := sopsclient.DerivePublicKey(trimmed)
 		if err != nil {
 			return nil, fmt.Errorf("parse private key at index %d: %w", i, err)
 		}
 
-		derivedPubKey := identity.Recipient().String()
 		if _, ok := pubKeySet[derivedPubKey]; ok {
 			matched = append(matched, trimmed)
 		}
