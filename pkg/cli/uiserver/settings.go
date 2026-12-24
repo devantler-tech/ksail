@@ -96,8 +96,8 @@ func (s settingsService) Update(
 	return s.Get(ctx)
 }
 
-// refuseUnkeptChanges stops changes that seem to last, but that a restart would undo. Without the system's store,
-// KSail cannot see or change a credential that was saved there earlier.
+// refuseUnkeptChanges stops single changes that seem to last, but that a restart would undo. Without the system's
+// store, KSail cannot see or change a credential that was saved there earlier.
 func refuseUnkeptChanges(
 	manager *credentials.Manager,
 	updates []credentials.CredentialUpdate,
@@ -119,7 +119,7 @@ func refuseUnkeptChanges(
 		// The name would last and the value would not, so an old value could return under the new name.
 		if renamed[update.Key] {
 			return fmt.Errorf(
-				"%w: the system's credential store is unavailable, so the new value of %q cannot be saved with a new name",
+				"%w: the system's credential store is unavailable, so save the new name of %q first, and then its value",
 				api.ErrInvalid,
 				update.Key,
 			)

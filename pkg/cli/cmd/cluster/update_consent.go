@@ -38,6 +38,15 @@ var (
 	ErrUpdateDeclined = errors.New("update cancelled")
 )
 
+// loadedConfig is what KSail loaded for an update.
+type loadedConfig struct {
+	settings *viper.Viper
+	// content is the config file, or nil without one.
+	content []byte
+	// contextOption is --context as typed. The option itself holds the context that KSail settled on.
+	contextOption string
+}
+
 // clusterIdentity is what tells one cluster from another.
 type clusterIdentity struct {
 	name, context string
@@ -177,34 +186,43 @@ func pointsAtCluster(cmd *cobra.Command) bool {
 		})
 }
 
+// shownContexts tells how the question shows a context. A variable can hold a secret, so its value stays out.
+func shownContexts(inFile clusterIdentity, writtenValue, contextOption string) map[string]string {
+	shown := map[string]string{writtenValue: inFile.writtenContext}
+
+	if inFile.environmentContext != "" {
+		shown[inFile.environmentContext] = "one from the environment"
+	}
+
+	if contextOption != "" {
+		shown[contextOption] = contextOption
+	}
+
+	if envvar.Expand(contextOption) != contextOption {
+		shown[contextOption] += " (KSail expands variables only in the config file)"
+	}
+
+	return shown
+}
+
 // differencesFromFile tells how the target of an update differs from the cluster that the config file
 // describes. An update applies the whole file, so a file for a small local cluster would otherwise change
 // any cluster that --name or --provider points at.
 func differencesFromFile(
-	cmd *cobra.Command, config *viper.Viper, content []byte, target *v1alpha1.Cluster,
+	cmd *cobra.Command, config loadedConfig, target *v1alpha1.Cluster,
 ) ([]string, error) {
-	inFile, err := identityInFile(config, content)
+	inFile, err := identityInFile(config.settings, config.content)
 	if err != nil {
 		return nil, err
 	}
 
 	var differences []string
 
-	contextOption := strings.TrimSpace(optionValue(cmd, "context"))
-	expandedOption := strings.TrimSpace(envvar.Expand(contextOption))
-
-	// A variable can hold a secret, so the question shows the variable and not its value.
+	contextOption := strings.TrimSpace(config.contextOption)
 	writtenValue := strings.TrimSpace(envvar.Expand(inFile.writtenContext))
-	shown := map[string]string{
-		writtenValue:   inFile.writtenContext,
-		expandedOption: contextOption,
-	}
+	shown := shownContexts(inFile, writtenValue, contextOption)
 
-	if inFile.environmentContext != "" && inFile.environmentContext != expandedOption {
-		shown[inFile.environmentContext] = "one from the environment"
-	}
-
-	compare := func(field, inFile, targeted string) {
+	compare := func(field, inFile, targeted string, shown map[string]string) {
 		difference := fmt.Sprintf(
 			"%s is %s, not %s",
 			field,
@@ -221,18 +239,18 @@ func differencesFromFile(
 
 	// The name of an EKS cluster comes from its own config, and KSail already refuses another one.
 	if inFile.distribution != v1alpha1.DistributionEKS {
-		compare("name", inFile.name, targeted.name)
+		compare("name", inFile.name, targeted.name, nil)
 	}
 
 	// KSail can replace the context of the option by the one that belongs to the name. An option that asks for
 	// another cluster than the file still needs an answer.
-	if expandedOption != writtenValue {
-		compare("context", inFile.context, expandedOption)
+	if contextOption != writtenValue {
+		compare("context", inFile.context, contextOption, shown)
 	}
 
-	compare("context", inFile.context, cmp.Or(targeted.context, "not set"))
-	compare("provider", string(inFile.provider), string(targeted.provider))
-	compare("distribution", string(inFile.distribution), string(targeted.distribution))
+	compare("context", inFile.context, cmp.Or(targeted.context, "not set"), shown)
+	compare("provider", string(inFile.provider), string(targeted.provider), nil)
+	compare("distribution", string(inFile.distribution), string(targeted.distribution), nil)
 
 	return differences, nil
 }
@@ -241,8 +259,7 @@ func differencesFromFile(
 // returns whether the update should proceed.
 func confirmOtherCluster(
 	cmd *cobra.Command,
-	config *viper.Viper,
-	content []byte,
+	config loadedConfig,
 	clusterName string,
 	target *v1alpha1.Cluster,
 	consent bool,
@@ -251,11 +268,11 @@ func confirmOtherCluster(
 		return true, nil
 	}
 
-	if content == nil {
+	if config.content == nil {
 		return confirmDefaults(cmd, clusterName, consent)
 	}
 
-	differences, err := differencesFromFile(cmd, config, content, target)
+	differences, err := differencesFromFile(cmd, config, target)
 	if err != nil || len(differences) == 0 {
 		return err == nil, err
 	}
@@ -264,7 +281,7 @@ func confirmOtherCluster(
 		cmd, ErrOtherClusterConsentRequired, consent,
 		fmt.Sprintf(
 			"%s describes another cluster (%s), and the update would change cluster %q to match the file",
-			config.ConfigFileUsed(),
+			config.settings.ConfigFileUsed(),
 			strings.Join(differences, "; "),
 			clusterName,
 		),
@@ -345,8 +362,11 @@ func (o *updateOrchestrator) confirmTarget() (bool, error) {
 
 	proceed, err := confirmOtherCluster(
 		o.cmd,
-		o.cfgManager.Viper,
-		o.cfgManager.ConfigContent(),
+		loadedConfig{
+			settings:      o.cfgManager.Viper,
+			content:       o.cfgManager.ConfigContent(),
+			contextOption: o.cfgManager.TypedFlag("context"),
+		},
 		o.clusterName,
 		o.ctx.ClusterCfg,
 		o.consent,

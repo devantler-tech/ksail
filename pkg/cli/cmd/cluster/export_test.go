@@ -1178,7 +1178,10 @@ func ExportConfirmOtherCluster(
 		target.Spec.Cluster.Provider = cmp.Or(
 			v1alpha1.Provider(setting("spec.cluster.provider")), effective.provider,
 		)
-		target.Spec.Cluster.Connection.Context = effective.context
+		// KSail expands variables only in the config file.
+		target.Spec.Cluster.Connection.Context = cmp.Or(
+			optionValue(cmd, "context"), effective.context,
+		)
 
 		name := optionValue(cmd, "name")
 		override := clusterNameOverride{name: cmp.Or(name, target.Name), fromFlag: name != ""}
@@ -1197,7 +1200,9 @@ func ExportConfirmOtherCluster(
 		}
 	}
 
-	return confirmOtherCluster(cmd, config, content, "prod", target, consent)
+	return confirmOtherCluster(cmd, loadedConfig{
+		settings: config, content: content, contextOption: optionValue(cmd, "context"),
+	}, "prod", target, consent)
 }
 
 // loadConfigFile loads a config file the way the update command does. Without a file, it returns nothing.

@@ -10,7 +10,6 @@ import (
 
 	"github.com/devantler-tech/ksail/v7/pkg/apis/cluster/v1alpha1"
 	"github.com/devantler-tech/ksail/v7/pkg/cli/flags"
-	"github.com/devantler-tech/ksail/v7/pkg/envvar"
 	configmanagerinterface "github.com/devantler-tech/ksail/v7/pkg/fsutil/configmanager"
 	clusterprovisioner "github.com/devantler-tech/ksail/v7/pkg/svc/provisioner/cluster"
 	"github.com/devantler-tech/ksail/v7/pkg/svc/provisioner/cluster/clusterupdate"
@@ -38,6 +37,7 @@ type ConfigManager struct {
 	configLoaded           bool
 	configFileFound        bool
 	decoded                *capturingDecoder
+	typedFlags             map[string]string
 	skipTalosMachineConfig bool
 	Writer                 io.Writer
 	command                *cobra.Command
@@ -142,6 +142,12 @@ func (m *ConfigManager) ConfigContent() []byte {
 	return m.decoded.content
 }
 
+// TypedFlag is the value of a flag as it stood on the command line. Loading the configuration can write another
+// value into the flag itself, because many flags share their storage with the configuration.
+func (m *ConfigManager) TypedFlag(name string) string {
+	return m.typedFlags[name]
+}
+
 // shouldSkipValidation determines if validation should be skipped.
 // Validation is skipped when:
 //   - Explicitly requested via skipValidation parameter.
@@ -225,6 +231,7 @@ func (m *ConfigManager) loadConfigWithOptions(
 // an explicit output directory later (e.g., during init command scaffolding).
 func (m *ConfigManager) unmarshalWithFlagOverrides(ignoreConfigFile bool) error {
 	flagOverrides := m.captureChangedFlagValues()
+	m.typedFlags = flagOverrides
 
 	err := m.unmarshalAndApplyDefaults(ignoreConfigFile)
 	if err != nil {
@@ -552,11 +559,6 @@ func (m *ConfigManager) applyFlagOverrides(overrides map[string]string) error {
 		value, ok := overrides[flagName]
 		if !ok {
 			continue
-		}
-
-		// The context in the file may be a variable as well.
-		if flagName == "context" {
-			value = envvar.Expand(value)
 		}
 
 		err := setFieldValueFromFlag(fieldPtr, value)

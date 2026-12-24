@@ -164,10 +164,6 @@ func TestOptionsMayRepeatTheFileDespiteTheEnvironment(t *testing.T) {
 		"distribution from the environment": {
 			undistributed, "KSAIL_SPEC_CLUSTER_DISTRIBUTION", "Talos", "--name local",
 		},
-		"a context that is a variable": {
-			localTalosFile + "    connection:\n      context: ${TEST_CONTEXT}\n", "TEST_CONTEXT", "admin@old",
-			"--name local --context ${TEST_CONTEXT}",
-		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			clearTargetSettings(t)
@@ -230,7 +226,8 @@ func TestTheQuestionDoesNotShowTheValueOfAVariable(t *testing.T) {
 			"context is one from the environment, not ${TEST_CONTEXT}",
 		},
 		"a variable in the option": {
-			"admin@local", "", "--context ${TEST_OPTION}", "context is ${TEST_OPTION}, not ${TEST_CONTEXT}",
+			"admin@local", "", "--context ${TEST_OPTION}",
+			"context is ${TEST_OPTION} (KSail expands variables only in the config file), not ${TEST_CONTEXT}",
 		},
 		"replaced by an option": {
 			"hidden-value", "", "--context lab", "context is lab, not ${TEST_CONTEXT}",
@@ -544,20 +541,50 @@ func TestUpdateCommandJudgesTheConfigFileThatItLoaded(t *testing.T) {
 	assert.Zero(t, provisioner.updates)
 }
 
-func TestUpdateCommandExpandsAVariableInTheContextOption(t *testing.T) {
+// Loading the configuration writes the resulting context into the option, so only the whole command shows
+// whether KSail still knows what the user typed.
+//
+
+func TestUpdateCommandJudgesTheContextOptionAsTyped(t *testing.T) {
 	t.Cleanup(confirm.SetTTYCheckerForTests(func() bool { return false }))
-	clearTargetSettings(t)
-	t.Setenv("TEST_CONTEXT", "kind-test")
 
-	provisioner := inPlaceUpgraderFake()
+	for args, difference := range map[string]string{
+		"--context kind-prod":               "context is kind-prod, not kind-test",
+		"--name test --context kind-prod":   "context is kind-prod, not kind-test",
+		"--name test --context lab":         "context is lab, not kind-test",
+		"--name test --context ${TEST_VAR}": "context is ${TEST_VAR}",
+		"--context kind-test":               "",
+		"--name test --context kind-test":   "",
+	} {
+		t.Run(args, func(t *testing.T) {
+			clearTargetSettings(t)
+			t.Setenv("TEST_VAR", "hidden-value")
 
-	_, _, err := executeUpdateCommandIn(t, provisioner, func(dir string) {
-		writeFile(t, dir, "ksail.yaml", configHead+"metadata:\n  name: test\nspec:\n  cluster:\n"+
-			"    distribution: Vanilla\n    metricsServer: Disabled\n    localRegistry:\n      enabled: false\n"+
-			"    connection:\n      kubeconfig: ./kubeconfig\n      context: ${TEST_CONTEXT}\n")
-	}, "--context", "${TEST_CONTEXT}")
-	require.NoError(t, err)
-	assert.Equal(t, 1, provisioner.updates)
+			provisioner := inPlaceUpgraderFake()
+
+			_, _, err := executeUpdateCommandIn(t, provisioner, func(dir string) {
+				writeFile(
+					t,
+					dir,
+					"ksail.yaml",
+					configHead+"metadata:\n  name: test\nspec:\n  cluster:\n"+
+						"    distribution: Vanilla\n    metricsServer: Disabled\n    localRegistry:\n      enabled: false\n"+
+						"    connection:\n      kubeconfig: ./kubeconfig\n",
+				)
+			}, strings.Fields(args)...)
+			if difference == "" {
+				require.NoError(t, err)
+				assert.Equal(t, 1, provisioner.updates)
+
+				return
+			}
+
+			require.ErrorIs(t, err, cluster.ErrOtherClusterConsentRequired)
+			require.ErrorContains(t, err, difference)
+			assert.NotContains(t, err.Error(), "hidden-value")
+			assert.Zero(t, provisioner.updates)
+		})
+	}
 }
 
 //nolint:paralleltest // overrides the process-global TTY checker.
