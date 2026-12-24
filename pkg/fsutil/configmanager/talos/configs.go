@@ -1,6 +1,7 @@
 package talos
 
 import (
+	"cmp"
 	"fmt"
 	"net"
 	"net/netip"
@@ -12,8 +13,8 @@ import (
 	"github.com/siderolabs/talos/pkg/machinery/config/bundle"
 	"github.com/siderolabs/talos/pkg/machinery/config/generate"
 	"github.com/siderolabs/talos/pkg/machinery/config/generate/secrets"
+	talosruntime "github.com/siderolabs/talos/pkg/machinery/config/types/runtime"
 	"github.com/siderolabs/talos/pkg/machinery/config/types/v1alpha1"
-	"sigs.k8s.io/yaml"
 )
 
 // Configs holds the loaded Talos machine configurations with patches applied.
@@ -53,10 +54,7 @@ type Configs struct {
 	nameOverride bool
 	// versionContract is stored for regeneration to preserve version contract across WithName/WithEndpoint calls.
 	versionContract *talosconfig.VersionContract
-	// extensions is the list of Talos Image Factory official extension names.
-	// When non-empty, machine.install.image is patched to use a factory installer
-	// image and a schematic ID is computed.
-	extensions []string
+	factory         factoryConfig
 	// schematic is the Image Factory schematic computed from extensions, with its ID.
 	schematic computedSchematic
 }
@@ -65,6 +63,11 @@ type Configs struct {
 type computedSchematic struct {
 	id   string
 	body *Schematic
+}
+
+type factoryConfig struct {
+	extensions []string
+	version    string
 }
 
 // NewDefaultConfigs creates a new Talos Configs with default settings.
@@ -128,6 +131,20 @@ func NewDefaultConfigsWithVersionContractAndPatches(
 	versionContract *talosconfig.VersionContract,
 	additionalPatches []Patch,
 ) (*Configs, error) {
+	return NewDefaultConfigsWithExtensions(
+		kubernetesVersion, versionContract, additionalPatches, nil, "",
+	)
+}
+
+// NewDefaultConfigsWithExtensions is like NewDefaultConfigsWithVersionContractAndPatches but
+// also selects the Image Factory installer for the extensions and the Talos version.
+func NewDefaultConfigsWithExtensions(
+	kubernetesVersion string,
+	versionContract *talosconfig.VersionContract,
+	additionalPatches []Patch,
+	extensions []string,
+	installerVersion string,
+) (*Configs, error) {
 	if kubernetesVersion == "" {
 		kubernetesVersion = DefaultKubernetesVersion
 	}
@@ -149,12 +166,13 @@ func NewDefaultConfigsWithVersionContractAndPatches(
 		return nil, fmt.Errorf("failed to migrate Kubernetes patches: %w", err)
 	}
 
-	return newConfigs(
+	return newConfigsWithFactory(
 		DefaultClusterName,
 		kubernetesVersion,
 		DefaultNetworkCIDR,
 		patches,
 		versionContract,
+		factoryConfig{extensions: extensions, version: installerVersion},
 	)
 }
 
@@ -591,69 +609,65 @@ func (c *Configs) Schematic() *Schematic {
 
 // Extensions returns a copy of the configured extensions list.
 func (c *Configs) Extensions() []string {
-	if c.extensions == nil {
-		return nil
-	}
-
-	result := make([]string, len(c.extensions))
-	copy(result, c.extensions)
-
-	return result
+	return slices.Clone(c.factory.extensions)
 }
 
-// InstallImagePatch reports whether any user-provided patch sets machine.install.image,
-// returning the effective value. KSail derives machine.install.image from
-// spec.cluster.talos.extensions (see applySchematic), so a patch that also sets it is
-// redundant and silently overridden during config generation — callers use this to warn
-// about the resulting skew. The raw patch content is inspected (not the already-overridden
-// bundle), so the user's intent is recovered rather than KSail's computed value.
-//
-// Patches are stored in application order (LoadPatches: cluster, control-plane, worker;
-// then runtime patches appended) and a later strategic-merge patch overrides an earlier
-// one, so the LAST patch that sets the image is the effective value. Only strategic-merge
-// patches are detected; an RFC-6902 op targeting /machine/install/image is not (none are
-// scaffolded, and such a patch is unusual).
+// InstallImagePatch reports the installer image that the raw strategic-merge patches
+// request before Image Factory overrides it. Each node role keeps its own legacy and native
+// image, so removing one of them does not hide another that KSail still replaces.
 func (c *Configs) InstallImagePatch() (string, bool) {
-	image := ""
+	for _, role := range []PatchScope{PatchScopeControlPlane, PatchScopeWorker} {
+		var images installerImages
 
-	for _, patch := range c.patches {
-		// Track field presence, not string-emptiness: the LAST patch that sets the
-		// machine.install.image field wins, even when it explicitly clears the image
-		// to "" (an earlier patch's value must not then be reported as effective).
-		if patchImage, present := installImageFromPatch(patch.Content); present {
-			image = patchImage
+		for _, scope := range []PatchScope{PatchScopeCluster, role} {
+			for _, patch := range c.patches {
+				if patch.Scope == scope {
+					images.apply(patch)
+				}
+			}
+		}
+
+		if image := cmp.Or(images.native, images.legacy); image != "" {
+			return image, true
 		}
 	}
 
-	// found is true only when the effective value is a real (non-empty) image — an
-	// explicit clear leaves no effective pin, so no skew warning is warranted.
-	return image, image != ""
+	return "", false
 }
 
-// installImageFromPatch extracts machine.install.image from a strategic-merge patch's raw
-// YAML content. The bool reports whether the patch sets the machine.install.image field at
-// all (independent of the string value, so an explicit empty clear is distinguishable from
-// an absent field). Returns ("", false) when the patch does not set it, or when the content
-// is not a strategic-merge document (e.g. an RFC-6902 patch list).
-func installImageFromPatch(content []byte) (string, bool) {
-	var doc struct {
-		Machine *struct {
-			Install *struct {
-				Image *string `json:"image"`
-			} `json:"install"`
-		} `json:"machine"`
+// installerImages holds the images set by machine.install and by UnattendedInstallConfig.
+type installerImages struct{ legacy, native string }
+
+func (images *installerImages) apply(patch Patch) {
+	documents, strategicMerge, err := decodeStrategicMergeDocuments(patch)
+	if err != nil || !strategicMerge {
+		return
 	}
 
-	err := yaml.Unmarshal(content, &doc)
-	if err != nil {
-		return "", false
-	}
+	for _, doc := range documents {
+		if doc["kind"] != talosruntime.UnattendedInstallConfigKind {
+			machine, _ := mapValue(doc, "machine")
+			install, _ := mapValue(machine, "install")
+			setInstallerImage(&images.legacy, install)
 
-	if doc.Machine == nil || doc.Machine.Install == nil || doc.Machine.Install.Image == nil {
-		return "", false
-	}
+			continue
+		}
 
-	return strings.TrimSpace(*doc.Machine.Install.Image), true
+		if doc["$patch"] == "delete" {
+			images.native = ""
+
+			continue
+		}
+
+		installer, _ := mapValue(doc, "installer")
+		setInstallerImage(&images.native, installer)
+	}
+}
+
+func setInstallerImage(target *string, installer map[string]any) {
+	if image, ok := installer["image"].(string); ok {
+		*target = strings.TrimSpace(image)
+	}
 }
 
 // IsCNIDisabled returns true if the default CNI is disabled (set to "none").
@@ -760,24 +774,24 @@ func newConfigs(
 	patches []Patch,
 	versionContract *talosconfig.VersionContract,
 ) (*Configs, error) {
-	return newConfigsWithExtensions(
+	return newConfigsWithFactory(
 		clusterName,
 		kubernetesVersion,
 		networkCIDR,
 		patches,
 		versionContract,
-		nil,
+		factoryConfig{},
 	)
 }
 
-// newConfigsWithExtensions creates Configs from patches and optional extensions.
-func newConfigsWithExtensions(
+// newConfigsWithFactory creates Configs with the requested Image Factory settings.
+func newConfigsWithFactory(
 	clusterName string,
 	kubernetesVersion string,
 	networkCIDR string,
 	patches []Patch,
 	versionContract *talosconfig.VersionContract,
-	extensions []string,
+	factory factoryConfig,
 ) (*Configs, error) {
 	return newConfigsWithEndpointAndSecrets(
 		clusterName,
@@ -787,7 +801,7 @@ func newConfigsWithExtensions(
 		patches,
 		nil,
 		versionContract,
-		extensions,
+		factory,
 	)
 }
 
@@ -894,7 +908,7 @@ func newConfigsWithEndpointAndSecrets(
 	patches []Patch,
 	existingSecrets *secrets.Bundle,
 	versionContract *talosconfig.VersionContract,
-	extensions []string,
+	factory factoryConfig,
 ) (*Configs, error) {
 	// Default nil versionContract so the stored and generated values always match.
 	versionContract, err := resolveVersionContract(versionContract)
@@ -928,7 +942,7 @@ func newConfigsWithEndpointAndSecrets(
 		return nil, err
 	}
 
-	schematic, err := applySchematic(extensions, configBundle)
+	schematic, err := applySchematic(configBundle, factory)
 	if err != nil {
 		return nil, err
 	}
@@ -941,7 +955,7 @@ func newConfigsWithEndpointAndSecrets(
 		endpoint:          endpointIP,
 		patches:           patches,
 		versionContract:   versionContract,
-		extensions:        extensions,
+		factory:           factory,
 		schematic:         schematic,
 	}, nil
 }
@@ -1036,7 +1050,7 @@ type regenParams struct {
 	patches           []Patch
 	secrets           *secrets.Bundle
 	versionContract   *talosconfig.VersionContract
-	extensions        []string
+	factory           factoryConfig
 }
 
 // snapshot captures the current Configs state as regenParams with the
@@ -1063,7 +1077,7 @@ func (c *Configs) snapshot() regenParams {
 		patches:           c.patches,
 		secrets:           nil,
 		versionContract:   c.versionContract,
-		extensions:        c.extensions,
+		factory:           c.factory,
 	}
 }
 
@@ -1104,7 +1118,7 @@ func (c *Configs) regenerate(mutate func(*regenParams) error) (*Configs, error) 
 		patches,
 		params.secrets,
 		params.versionContract,
-		params.extensions,
+		params.factory,
 	)
 	if err != nil {
 		return nil, err
@@ -1202,32 +1216,16 @@ func addRegistryAuth(cfg *v1alpha1.Config, mirror MirrorRegistry) {
 	}
 }
 
-// applySchematic computes a schematic and its ID from extensions and patches
-// machine.install.image. Returns an empty result if no extensions are configured (after
-// normalization).
-//
-// Any machine.install.extraKernelArgs the patches set on the (already generated) config are
-// folded into the Image Factory schematic — baked into the installer image alongside the
-// extensions, so they apply consistently to the static install image, the Hetzner autoscaler
-// snapshot, and the rolling-upgrade installer — and then cleared from the rendered config,
-// which is simultaneously pinned to install.grubUseUKICmdline=true so the now-UKI-embedded args
-// actually take effect (false would make GRUB rebuild the cmdline host-side and silently drop
-// them). This keeps kernel args declared in native Talos patch files while moving off the
-// deprecated machine.install.extraKernelArgs field, and avoids the Talos >=1.13.4 rejection of
-// that field alongside install.grubUseUKICmdline. Folding is gated on extensions being
-// configured, the same signal that already selects a factory installer (so container-mode
-// Docker clusters, which use no factory installer, are unaffected).
-func applySchematic(
-	extensions []string,
-	configBundle *bundle.Bundle,
-) (computedSchematic, error) {
-	normalized := NormalizeExtensions(extensions)
-	if len(normalized) == 0 {
-		return computedSchematic{}, nil
+// applySchematic folds legacy kernel arguments into the Image Factory schematic before
+// updating the installer document for each role. Without extensions, an explicit installer
+// remains user-controlled.
+func applySchematic(configBundle *bundle.Bundle, factory factoryConfig) (computedSchematic, error) {
+	extensions := NormalizeExtensions(factory.extensions)
+	if len(extensions) == 0 {
+		return computedSchematic{}, patchBundleInstallers(configBundle, "", false)
 	}
 
 	kernelArgs := schematicKernelArgs(configBundle)
-
 	schematic := NewSchematic(extensions, kernelArgs)
 
 	schematicID, err := schematic.ID()
@@ -1235,40 +1233,26 @@ func applySchematic(
 		return computedSchematic{}, fmt.Errorf("failed to compute schematic ID: %w", err)
 	}
 
-	talosVersion := resolveInstallerVersion(configBundle)
-	installerImage := SchematicInstallerImage(schematicID, talosVersion)
+	version := resolveInstallerVersion(configBundle.ControlPlane(), factory.version)
+	image := SchematicInstallerImage(schematicID, version)
 
-	err = applyInstallerImage(configBundle, installerImage)
+	err = patchBundleInstallers(configBundle, image, len(kernelArgs) > 0)
 	if err != nil {
-		return computedSchematic{}, fmt.Errorf("failed to apply installer image: %w", err)
-	}
-
-	if len(kernelArgs) > 0 {
-		err = reconcileFoldedKernelArgs(configBundle)
-		if err != nil {
-			return computedSchematic{}, fmt.Errorf(
-				"failed to reconcile folded kernel args: %w", err,
-			)
-		}
+		return computedSchematic{}, err
 	}
 
 	return computedSchematic{id: schematicID, body: schematic}, nil
 }
 
-// schematicKernelArgs returns the deduplicated union of machine.install.extraKernelArgs
-// across the control-plane and worker configs. A cluster-scope patch sets the same args on
-// both; a control-plane- or worker-scope patch sets them on one. These are folded into the
-// Image Factory schematic and then reconciled out of the rendered config by
-// reconcileFoldedKernelArgs.
+// schematicKernelArgs returns the deduplicated union of kernel arguments in role order.
+// Talos 1.14 uses the UKI for unattended installations, so the resulting schematic
+// carries the arguments even when the legacy section disappears from the rendered config.
 func schematicKernelArgs(configBundle *bundle.Bundle) []string {
 	seen := make(map[string]struct{})
 
 	var args []string
 
-	for _, provider := range []talosconfig.Provider{
-		configBundle.ControlPlane(),
-		configBundle.Worker(),
-	} {
+	for _, provider := range []talosconfig.Provider{configBundle.ControlPlane(), configBundle.Worker()} {
 		if provider == nil || provider.Machine() == nil || provider.Machine().Install() == nil {
 			continue
 		}
@@ -1289,142 +1273,6 @@ func schematicKernelArgs(configBundle *bundle.Bundle) []string {
 	}
 
 	return args
-}
-
-// reconcileFoldedKernelArgs reconciles the control-plane and worker configs after their
-// machine.install.extraKernelArgs have been folded into the Image Factory schematic. It (a)
-// clears the deprecated machine.install.extraKernelArgs field (which Talos >=1.13.4 rejects
-// together with install.grubUseUKICmdline) and (b) pins install.grubUseUKICmdline=true so the
-// args — now embedded in the installer image's UKI cmdline — actually apply. Pinning true is
-// what makes the migration safe regardless of what the patches set: a patch may carry
-// grubUseUKICmdline=false (e.g. a pre-fold workaround that let the host-built cmdline include
-// the args), but once the args live in the UKI cmdline, false would make GRUB rebuild the
-// cmdline host-side and silently drop them — so it must become true.
-//
-//nolint:staticcheck // v1alpha1 machine.install is still what KSail generates
-func reconcileFoldedKernelArgs(configBundle *bundle.Bundle) error {
-	useUKICmdline := true
-
-	patcher := func(cfg *v1alpha1.Config) error {
-		if cfg.MachineConfig == nil || cfg.MachineConfig.MachineInstall == nil {
-			return nil
-		}
-
-		// Clear the deprecated field (folded into the schematic) and use the UKI cmdline
-		// so the folded args apply.
-		cfg.MachineConfig.MachineInstall.InstallExtraKernelArgs = nil //nolint:staticcheck
-		cfg.MachineConfig.MachineInstall.InstallGrubUseUKICmdline = &useUKICmdline
-
-		return nil
-	}
-
-	if configBundle.ControlPlaneCfg != nil {
-		patched, err := configBundle.ControlPlaneCfg.PatchV1Alpha1(patcher)
-		if err != nil {
-			return fmt.Errorf("failed to reconcile control plane folded kernel args: %w", err)
-		}
-
-		configBundle.ControlPlaneCfg = patched
-	}
-
-	if configBundle.WorkerCfg != nil {
-		patched, err := configBundle.WorkerCfg.PatchV1Alpha1(patcher)
-		if err != nil {
-			return fmt.Errorf("failed to reconcile worker folded kernel args: %w", err)
-		}
-
-		configBundle.WorkerCfg = patched
-	}
-
-	return nil
-}
-
-// resolveInstallerVersion determines the Talos version tag for the factory installer image.
-// It extracts the tag from the config bundle's existing machine.install.image (set during
-// bundle generation to match the configured Talos version). Falls back to DefaultTalosImage.
-func resolveInstallerVersion(configBundle *bundle.Bundle) string {
-	if image := controlPlaneInstallImage(configBundle); image != "" {
-		if tag := extractImageTag(image); tag != "" {
-			return tag
-		}
-	}
-
-	if tag := extractImageTag(DefaultTalosImage); tag != "" {
-		return tag
-	}
-
-	return "latest"
-}
-
-// extractImageTag extracts the tag from an OCI image reference.
-// Strips any @digest suffix first, then extracts the tag after the last ":"
-// only if it does not contain "/" (which would indicate a port, not a tag).
-func extractImageTag(image string) string {
-	if digestIdx := strings.Index(image, "@"); digestIdx >= 0 {
-		image = image[:digestIdx]
-	}
-
-	if colonIdx := strings.LastIndex(image, ":"); colonIdx >= 0 {
-		candidate := image[colonIdx+1:]
-		if !strings.Contains(candidate, "/") {
-			return candidate
-		}
-	}
-
-	return ""
-}
-
-// controlPlaneInstallImage returns the control plane machine.install.image, or empty string.
-func controlPlaneInstallImage(configBundle *bundle.Bundle) string {
-	if configBundle == nil {
-		return ""
-	}
-
-	cp := configBundle.ControlPlane()
-	if cp == nil || cp.Machine() == nil || cp.Machine().Install() == nil {
-		return ""
-	}
-
-	return cp.Machine().Install().Image()
-}
-
-// applyInstallerImage patches machine.install.image on both control-plane and worker configs.
-//
-//nolint:staticcheck // v1alpha1 machine.install is still what KSail generates
-func applyInstallerImage(configBundle *bundle.Bundle, installerImage string) error {
-	patcher := func(cfg *v1alpha1.Config) error {
-		if cfg.MachineConfig == nil {
-			return nil
-		}
-
-		if cfg.MachineConfig.MachineInstall == nil {
-			cfg.MachineConfig.MachineInstall = &v1alpha1.InstallConfig{}
-		}
-
-		cfg.MachineConfig.MachineInstall.InstallImage = installerImage
-
-		return nil
-	}
-
-	if configBundle.ControlPlaneCfg != nil {
-		patched, err := configBundle.ControlPlaneCfg.PatchV1Alpha1(patcher)
-		if err != nil {
-			return fmt.Errorf("failed to patch control plane install image: %w", err)
-		}
-
-		configBundle.ControlPlaneCfg = patched
-	}
-
-	if configBundle.WorkerCfg != nil {
-		patched, err := configBundle.WorkerCfg.PatchV1Alpha1(patcher)
-		if err != nil {
-			return fmt.Errorf("failed to patch worker install image: %w", err)
-		}
-
-		configBundle.WorkerCfg = patched
-	}
-
-	return nil
 }
 
 // configClusterName returns the cluster name a Talos config carries, or "" when the config or its

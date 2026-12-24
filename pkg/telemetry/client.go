@@ -74,9 +74,7 @@ type Status struct {
 
 // Status reads the user's choice. Everything except a readable "on" means off.
 func (c *Client) Status() Status {
-	switch c.Getenv(doNotTrackEnvVar) {
-	case "", "0", "false":
-	default:
+	if c.doNotTrack() {
 		return Status{Reason: doNotTrackEnvVar + " is set"}
 	}
 
@@ -119,6 +117,15 @@ func (c *Client) Set(enabled bool) error {
 func (c *Client) CanSend() bool {
 	return releaseVersion.MatchString(strings.TrimPrefix(c.Version, "v")) &&
 		strings.HasPrefix(c.Endpoint, "https://")
+}
+
+func (c *Client) doNotTrack() bool {
+	switch c.Getenv(doNotTrackEnvVar) {
+	case "", "0", "false":
+		return false
+	default:
+		return true
+	}
 }
 
 // send delivers the event once. A failure is dropped: telemetry never affects the user.

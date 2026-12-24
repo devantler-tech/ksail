@@ -1,19 +1,20 @@
 package cluster
 
 import (
+	"bytes"
 	"cmp"
 	"errors"
 	"fmt"
-	"os"
 	"slices"
 	"strings"
 
 	"github.com/devantler-tech/ksail/v7/pkg/apis/cluster/v1alpha1"
 	"github.com/devantler-tech/ksail/v7/pkg/cli/ui/confirm"
+	"github.com/devantler-tech/ksail/v7/pkg/envvar"
 	"github.com/devantler-tech/ksail/v7/pkg/notify"
 	"github.com/devantler-tech/ksail/v7/pkg/svc/provisioner/cluster/clusterupdate"
 	"github.com/spf13/cobra"
-	"sigs.k8s.io/yaml"
+	"github.com/spf13/viper"
 )
 
 var (
@@ -21,6 +22,12 @@ var (
 	// file describes, without --yes and without a terminal to ask on (#8970).
 	ErrOtherClusterConsentRequired = errors.New(
 		"updating another cluster than the config file describes requires --yes",
+	)
+
+	// ErrNoConfigFileConsentRequired is returned when an update names a cluster but there is no config file
+	// to apply, without --yes and without a terminal to ask on (#8970).
+	ErrNoConfigFileConsentRequired = errors.New(
+		"updating a cluster without a config file requires --yes",
 	)
 
 	// ErrNodeRemovalConsentRequired is returned when an update would remove nodes without --yes and
@@ -31,168 +38,219 @@ var (
 	ErrUpdateDeclined = errors.New("update cancelled")
 )
 
-// describedCluster is the part of ksail.yaml that tells which cluster the file describes.
-type describedCluster struct {
-	Metadata struct {
-		Name string `json:"name"`
-	} `json:"metadata"`
-	Spec struct {
-		Cluster struct {
-			Distribution v1alpha1.Distribution `json:"distribution"`
-			Provider     v1alpha1.Provider     `json:"provider"`
-			Connection   struct {
-				Context string `json:"context"`
-			} `json:"connection"`
-		} `json:"cluster"`
-	} `json:"spec"`
+// loadedConfig is what KSail loaded for an update.
+type loadedConfig struct {
+	settings *viper.Viper
+	// content is the config file, or nil without one.
+	content []byte
+	// contextOption is --context as typed. The option itself holds the context that KSail settled on.
+	contextOption string
 }
 
-func readDescribedCluster(configFile string) (describedCluster, error) {
-	var described describedCluster
+// clusterIdentity is what tells one cluster from another.
+type clusterIdentity struct {
+	name, context string
+	// writtenContext is the context before KSail expands variables in it or derives one from the name.
+	writtenContext string
+	// environmentContext is the context from the environment, when it adds or replaces the one in the file.
+	environmentContext string
+	distribution       v1alpha1.Distribution
+	provider           v1alpha1.Provider
+}
 
-	//nolint:gosec // The same file that the config manager has already loaded.
-	content, err := os.ReadFile(configFile)
+// identityInFile tells which cluster the config file was written for. The environment adds only what the
+// file leaves out, so a variable that is left over in the shell cannot hide another cluster in the file. It reads
+// the content that KSail loaded: the file itself can have changed since.
+func identityInFile(config *viper.Viper, content []byte) (clusterIdentity, error) {
+	fileOnly := viper.New()
+	fileOnly.SetConfigType("yaml")
+
+	err := fileOnly.ReadConfig(bytes.NewReader(content))
 	if err != nil {
-		return described, fmt.Errorf("read config file: %w", err)
+		return clusterIdentity{}, fmt.Errorf("parse config file: %w", err)
 	}
 
-	err = yaml.Unmarshal(content, &described)
-	if err != nil {
-		return described, fmt.Errorf("parse config file: %w", err)
+	inFile := identityFrom(func(key string) string {
+		return cmp.Or(fileOnly.GetString(key), loadedSetting(config, key))
+	})
+
+	loadedContext := loadedSetting(config, "spec.cluster.connection.context")
+	if loadedContext != fileOnly.GetString("spec.cluster.connection.context") {
+		inFile.environmentContext = strings.TrimSpace(envvar.Expand(loadedContext))
 	}
 
-	cluster := &described.Spec.Cluster
-	if cluster.Distribution == "" {
-		cluster.Distribution = v1alpha1.DistributionVanilla
+	// The context alone also tells which cluster the file was written for. A name from the environment does
+	// not replace it.
+	recorded := identityFrom(fileOnly.GetString)
+	if recorded.name == "" && recorded.context != "" {
+		inFile.name = ""
+	}
+
+	// KSail derives the context from the name, unless the context is a custom one (see
+	// keepsConfiguredContext) or belongs to EKS (see createdContextName).
+	spec := v1alpha1.ClusterSpec{Distribution: inFile.distribution, Provider: inFile.provider}
+	if inFile.name != "" && inFile.distribution != v1alpha1.DistributionEKS &&
+		(inFile.context == "" || followsContextConvention(spec, inFile.context)) {
+		inFile.context = resolveCreatedContextName(
+			inFile.distribution,
+			inFile.provider,
+			inFile.name,
+		)
+	}
+
+	return inFile, nil
+}
+
+// loadedSetting is a setting the way KSail loads it. A variable whose setting is neither in the file nor bound,
+// such as KSAIL_SPEC_CLUSTER_PROVIDER, never reaches the configuration, although viper returns its value.
+func loadedSetting(config *viper.Viper, key string) string {
+	if !slices.Contains(config.AllKeys(), key) {
+		return ""
+	}
+
+	return config.GetString(key)
+}
+
+func identityFrom(setting func(key string) string) clusterIdentity {
+	writtenContext := setting("spec.cluster.connection.context")
+	// Of these settings, KSail expands variables only in the context.
+	identity := clusterIdentity{
+		name:           setting("metadata.name"),
+		context:        strings.TrimSpace(envvar.Expand(writtenContext)),
+		writtenContext: strings.TrimSpace(writtenContext),
+		distribution: canonical(
+			v1alpha1.Distribution(setting("spec.cluster.distribution")),
+			v1alpha1.ValidDistributions(),
+		),
+		provider: canonical(
+			v1alpha1.Provider(setting("spec.cluster.provider")), v1alpha1.ValidProviders(),
+		),
+	}
+
+	if identity.distribution == "" {
+		identity.distribution = v1alpha1.DistributionVanilla
 	}
 
 	// KSail leaves the default provider out of the files that it writes.
-	if cluster.Provider == "" && !isCloudDistribution(cluster.Distribution) {
-		cluster.Provider = v1alpha1.ProviderDocker
+	if identity.provider == "" && !isCloudDistribution(identity.distribution) {
+		identity.provider = v1alpha1.ProviderDocker
 	}
 
-	return described, nil
+	return identity
+}
+
+// canonical spells a value the way KSail does, so that "talos" also leads to the context of a Talos cluster.
+func canonical[T ~string](value T, valid []T) T {
+	for _, candidate := range valid {
+		if strings.EqualFold(string(value), string(candidate)) {
+			return candidate
+		}
+	}
+
+	return value
 }
 
 func isCloudDistribution(distribution v1alpha1.Distribution) bool {
-	return slices.ContainsFunc([]v1alpha1.Distribution{
+	return slices.Contains([]v1alpha1.Distribution{
 		v1alpha1.DistributionEKS, v1alpha1.DistributionGKE, v1alpha1.DistributionAKS,
-	}, func(cloud v1alpha1.Distribution) bool {
-		return strings.EqualFold(string(distribution), string(cloud))
-	})
+	}, distribution)
 }
 
-// context is the kubeconfig context of the described cluster, or empty when it is not known.
-func (d describedCluster) context() string {
-	cluster := d.Spec.Cluster
-	if cluster.Connection.Context != "" || d.Metadata.Name == "" ||
-		isCloudDistribution(cluster.Distribution) {
-		return cluster.Connection.Context
-	}
-
-	return resolveCreatedContextName(cluster.Distribution, cluster.Provider, d.Metadata.Name)
-}
-
-// nameOrContext returns what to compare for --name: the field, its value in the file, and the value
-// that the option stands for. A file without a name can still tell the cluster by its context.
-func (d describedCluster) nameOrContext(name string) (string, string, string) {
-	inFile := d.Spec.Cluster
-
-	switch {
-	case name == "" || isCloudDistribution(inFile.Distribution):
-		// The name of a cloud cluster comes from its own config, and KSail already refuses another
-		// one for EKS.
-		return "", "", ""
-	case d.Metadata.Name != "":
-		return "name", d.Metadata.Name, name
-	case followsContextConvention(
-		v1alpha1.ClusterSpec{Distribution: inFile.Distribution, Provider: inFile.Provider},
-		inFile.Connection.Context,
-	):
-		return "context", inFile.Connection.Context,
-			resolveCreatedContextName(inFile.Distribution, inFile.Provider, name)
-	default:
-		return "", "", ""
+// identityOfTarget tells which cluster the update changes: the configuration after the options, the
+// environment and the name are applied to it.
+func identityOfTarget(target *v1alpha1.Cluster, nameOption string) clusterIdentity {
+	return clusterIdentity{
+		name:         cmp.Or(nameOption, target.Name),
+		context:      strings.TrimSpace(target.Spec.Cluster.Connection.Context),
+		distribution: canonical(target.Spec.Cluster.Distribution, v1alpha1.ValidDistributions()),
+		provider:     canonical(target.Spec.Cluster.Provider, v1alpha1.ValidProviders()),
 	}
 }
 
-// targetOptions are the options of an update that say which cluster to change.
-type targetOptions struct {
-	name, context, provider, distribution string
-	// clearsContext is set for --context "", which sets the context of the file aside.
-	clearsContext bool
+// optionValue is the value of an option that stands on the command line. Environment variables are part of
+// the configuration.
+func optionValue(cmd *cobra.Command, name string) string {
+	if !cmd.Flags().Changed(name) {
+		return ""
+	}
+
+	return cmd.Flags().Lookup(name).Value.String()
 }
 
-// targetOptionsOf reads the options from the command line only. Environment variables are part of the
-// configuration.
-func targetOptionsOf(cmd *cobra.Command) targetOptions {
-	option := func(name string) string {
-		if !cmd.Flags().Changed(name) {
-			return ""
-		}
-
-		return cmd.Flags().Lookup(name).Value.String()
-	}
-
-	options := targetOptions{
-		name:         option("name"),
-		context:      option("context"),
-		provider:     option("provider"),
-		distribution: option("distribution"),
-	}
-	options.clearsContext = cmd.Flags().Changed("context") &&
-		strings.TrimSpace(options.context) == ""
-
-	return options
+// pointsAtCluster reports whether the options say which cluster to change. --context "" does as well: it
+// sets the context of the file aside.
+func pointsAtCluster(cmd *cobra.Command) bool {
+	return cmd.Flags().Changed("context") ||
+		slices.ContainsFunc([]string{"name", "provider", "distribution"}, func(name string) bool {
+			return optionValue(cmd, name) != ""
+		})
 }
 
-// targetedContext is the context that the options point at, or empty when they leave it alone.
-func (d describedCluster) targetedContext(options targetOptions) string {
-	if !options.clearsContext {
-		return options.context
+// shownContexts tells how the question shows a context. A variable can hold a secret, so its value stays out.
+func shownContexts(inFile clusterIdentity, writtenValue, contextOption string) map[string]string {
+	shown := map[string]string{writtenValue: inFile.writtenContext}
+
+	if inFile.environmentContext != "" {
+		shown[inFile.environmentContext] = "one from the environment"
 	}
 
-	d.Spec.Cluster.Connection.Context = ""
+	if contextOption != "" {
+		shown[contextOption] = contextOption
+	}
 
-	return cmp.Or(d.context(), "not set")
+	if envvar.Expand(contextOption) != contextOption {
+		shown[contextOption] += " (KSail expands variables only in the config file)"
+	}
+
+	return shown
 }
 
-// differencesFromFile tells how the options of an update point at another cluster than the config file
-// describes. An update applies the whole file, so a file for a small local cluster would otherwise
-// change any cluster that --name or --provider points at.
-func differencesFromFile(cmd *cobra.Command, configFile string) ([]string, error) {
-	options := targetOptionsOf(cmd)
-	if configFile == "" || options == (targetOptions{}) {
-		return nil, nil
-	}
-
-	described, err := readDescribedCluster(configFile)
+// differencesFromFile tells how the target of an update differs from the cluster that the config file
+// describes. An update applies the whole file, so a file for a small local cluster would otherwise change
+// any cluster that --name or --provider points at.
+func differencesFromFile(
+	cmd *cobra.Command, config loadedConfig, target *v1alpha1.Cluster,
+) ([]string, error) {
+	inFile, err := identityInFile(config.settings, config.content)
 	if err != nil {
 		return nil, err
 	}
 
 	var differences []string
 
-	compare := func(field, inFile, targeted string) {
-		if inFile != "" && targeted != "" && inFile != targeted {
-			differences = append(
-				differences, fmt.Sprintf("%s is %s, not %s", field, targeted, inFile),
-			)
-		}
-	}
-	// KSail reads providers and distributions without regard to case. Names and contexts are exact.
-	compareAnyCase := func(field, inFile, targeted string) {
-		if !strings.EqualFold(inFile, targeted) {
-			compare(field, inFile, targeted)
+	contextOption := strings.TrimSpace(config.contextOption)
+	writtenValue := strings.TrimSpace(envvar.Expand(inFile.writtenContext))
+	shown := shownContexts(inFile, writtenValue, contextOption)
+
+	compare := func(field, inFile, targeted string, shown map[string]string) {
+		difference := fmt.Sprintf(
+			"%s is %s, not %s",
+			field,
+			cmp.Or(shown[targeted], targeted),
+			cmp.Or(shown[inFile], inFile),
+		)
+		if inFile != "" && targeted != "" && inFile != targeted &&
+			!slices.Contains(differences, difference) {
+			differences = append(differences, difference)
 		}
 	}
 
-	inFile := described.Spec.Cluster
+	targeted := identityOfTarget(target, optionValue(cmd, "name"))
 
-	compare(described.nameOrContext(options.name))
-	compare("context", described.context(), described.targetedContext(options))
-	compareAnyCase("provider", string(inFile.Provider), options.provider)
-	compareAnyCase("distribution", string(inFile.Distribution), options.distribution)
+	// The name of an EKS cluster comes from its own config, and KSail already refuses another one.
+	if inFile.distribution != v1alpha1.DistributionEKS {
+		compare("name", inFile.name, targeted.name, nil)
+	}
+
+	// KSail can replace the context of the option by the one that belongs to the name. An option that asks for
+	// another cluster than the file still needs an answer.
+	if contextOption != writtenValue {
+		compare("context", inFile.context, contextOption, shown)
+	}
+
+	compare("context", inFile.context, cmp.Or(targeted.context, "not set"), shown)
+	compare("provider", string(inFile.provider), string(targeted.provider), nil)
+	compare("distribution", string(inFile.distribution), string(targeted.distribution), nil)
 
 	return differences, nil
 }
@@ -201,10 +259,20 @@ func differencesFromFile(cmd *cobra.Command, configFile string) ([]string, error
 // returns whether the update should proceed.
 func confirmOtherCluster(
 	cmd *cobra.Command,
-	configFile, clusterName string,
+	config loadedConfig,
+	clusterName string,
+	target *v1alpha1.Cluster,
 	consent bool,
 ) (bool, error) {
-	differences, err := differencesFromFile(cmd, configFile)
+	if !pointsAtCluster(cmd) {
+		return true, nil
+	}
+
+	if config.content == nil {
+		return confirmDefaults(cmd, clusterName, consent)
+	}
+
+	differences, err := differencesFromFile(cmd, config, target)
 	if err != nil || len(differences) == 0 {
 		return err == nil, err
 	}
@@ -213,8 +281,21 @@ func confirmOtherCluster(
 		cmd, ErrOtherClusterConsentRequired, consent,
 		fmt.Sprintf(
 			"%s describes another cluster (%s), and the update would change cluster %q to match the file",
-			configFile,
+			config.settings.ConfigFileUsed(),
 			strings.Join(differences, "; "),
+			clusterName,
+		),
+	)
+}
+
+// confirmDefaults asks before an update that names a cluster but has no config file. Everything that the
+// options leave out then becomes a default, which can remove components from the cluster.
+func confirmDefaults(cmd *cobra.Command, clusterName string, consent bool) (bool, error) {
+	return requireConsent(
+		cmd, ErrNoConfigFileConsentRequired, consent,
+		fmt.Sprintf(
+			"no ksail.yaml was found, and the update would set everything that the options leave out on "+
+				"cluster %q to the defaults of KSail",
 			clusterName,
 		),
 	)
@@ -281,8 +362,13 @@ func (o *updateOrchestrator) confirmTarget() (bool, error) {
 
 	proceed, err := confirmOtherCluster(
 		o.cmd,
-		o.cfgManager.Viper.ConfigFileUsed(),
+		loadedConfig{
+			settings:      o.cfgManager.Viper,
+			content:       o.cfgManager.ConfigContent(),
+			contextOption: o.cfgManager.TypedFlag("context"),
+		},
 		o.clusterName,
+		o.ctx.ClusterCfg,
 		o.consent,
 	)
 	if err != nil || proceed {

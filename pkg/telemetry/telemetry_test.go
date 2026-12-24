@@ -95,6 +95,16 @@ func newClient(
 
 // run executes args against a small command tree and finishes the run, as main does.
 func run(client *telemetry.Client, result error, args ...string) {
+	runWithTerminal(client, result, io.Discard, args...)
+}
+
+// runWithTerminal is run for a user who sees terminal.
+func runWithTerminal(
+	client *telemetry.Client,
+	result error,
+	terminal io.Writer,
+	args ...string,
+) {
 	root := &cobra.Command{Use: "ksail", SilenceErrors: true, SilenceUsage: true}
 	root.PersistentFlags().Bool(flags.ExperimentalFlagName, false, "")
 
@@ -144,6 +154,7 @@ func run(client *telemetry.Client, result error, args ...string) {
 
 	executed, err := root.ExecuteC()
 	telemetryRun.Finish(executed, err)
+	telemetryRun.Notice(executed, err, terminal)
 }
 
 // attributes decodes the request and fails if it holds anything outside the contract.

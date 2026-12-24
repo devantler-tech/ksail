@@ -524,9 +524,9 @@ func (v *Validator) validateTalosDefaultCNIAlignment(result *validator.Validatio
 // installImageSkewField is the ksail.yaml field path reported for install-image skew warnings.
 const installImageSkewField = "spec.cluster.talos.extensions"
 
-// validateTalosInstallImageSkew warns when a Talos machine config patch sets
-// machine.install.image while KSail is already deriving it from
-// spec.cluster.talos.extensions. KSail patches machine.install.image with the Image
+// validateTalosInstallImageSkew warns when a Talos machine config patch sets an
+// installer image while KSail is already deriving it from
+// spec.cluster.talos.extensions. KSail patches the role's installer with the Image
 // Factory installer computed from the extensions list (and the schematic also drives the
 // Hetzner autoscaler snapshot), overriding any user-provided install.image during config
 // generation — so the patch is redundant and can silently drift from the extensions list.
@@ -564,12 +564,13 @@ func (v *Validator) validateTalosInstallImageSkew(
 	result.AddWarning(validator.ValidationError{
 		Field: installImageSkewField,
 		Message: fmt.Sprintf(
-			"A Talos machine config patch sets machine.install.image (%s), but KSail derives the "+
+			"A Talos machine config patch sets machine.install.image or UnattendedInstallConfig.installer.image (%s), "+
+				"but KSail derives the "+
 				"installer image from spec.cluster.talos.extensions and overrides it during config "+
 				"generation. The patch is redundant and can silently drift from the extensions list.",
 			image,
 		),
-		FixSuggestion: "Remove the machine.install.image patch (e.g. talos/cluster/install-image.yaml); " +
+		FixSuggestion: "Remove the installer image override (e.g. talos/cluster/install-image.yaml). " +
 			"KSail computes and applies the Image Factory installer image from " +
 			"spec.cluster.talos.extensions. To pin a specific schematic instead, set " +
 			"spec.cluster.talos.schematicId.",

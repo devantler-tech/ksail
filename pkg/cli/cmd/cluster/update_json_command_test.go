@@ -29,6 +29,8 @@ type updatableUpgraderFake struct {
 	reads int
 	// imageChanged reports a new distribution image at an unchanged version.
 	imageChanged bool
+	// onTargetCheck runs after the command loaded the configuration, and before it asks anything.
+	onTargetCheck func()
 }
 
 func (f *updatableUpgraderFake) DistributionImageChanged(context.Context, string) (bool, error) {
@@ -166,7 +168,13 @@ func executeUpdateCommandIn(
 	useFakeIdentityMarker(t)
 	t.Cleanup(cluster.SetProvisionerFactoryForTests(updatableUpgraderFactory{provisioner}))
 	t.Cleanup(cluster.ExportSetUpdateUnmanagedGuard(
-		func(context.Context, *lifecycle.ResolvedClusterInfo) error { return nil },
+		func(context.Context, *lifecycle.ResolvedClusterInfo) error {
+			if provisioner.onTargetCheck != nil {
+				provisioner.onTargetCheck()
+			}
+
+			return nil
+		},
 	))
 
 	stdoutPath, stderrPath := redirectProcessOutput(t)

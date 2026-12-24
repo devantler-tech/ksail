@@ -53,3 +53,6 @@ var ImportCommandForTest = importCommand
 
 // GetHostsDirForTest exposes getHostsDir.
 var GetHostsDirForTest = getHostsDir
+
+// ExportImagesOneByOneForTest exposes exportImagesOneByOne for white-box testing.
+var ExportImagesOneByOneForTest = (*Exporter).exportImagesOneByOne

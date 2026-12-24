@@ -11,3 +11,8 @@ func MigrateKubernetesPatchesForContract(
 ) ([]Patch, error) {
 	return migrateKubernetesPatchesForContract(patches, versionContract)
 }
+
+// InstallImageFromPatchesForTest reports the installer image requested by the patches.
+func InstallImageFromPatchesForTest(patches []Patch) (string, bool) {
+	return (&Configs{patches: patches}).InstallImagePatch()
+}
