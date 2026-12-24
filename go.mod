@@ -1224,3 +1224,8 @@ replace (
 	k8s.io/metrics v0.37.2 => k8s.io/metrics v0.36.6
 	sigs.k8s.io/controller-runtime v0.25.3 => sigs.k8s.io/controller-runtime v0.24.1
 )
+
+// rekor-tiles v2.4.11 requires v0.70.0, which removed the WithoutUnits option that Kyverno
+// v1.19.2 still calls. Hold it at the release Kyverno compiles against; the mapping is qualified
+// so a later requirement cannot reuse it without validation.
+replace go.opentelemetry.io/otel/exporters/prometheus v0.70.0 => go.opentelemetry.io/otel/exporters/prometheus v0.69.0
