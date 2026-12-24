@@ -194,6 +194,7 @@ jobs:
               - 'third_party/redisotel/**'
               - 'third_party/rediscmd/**'
               - 'third_party/dynamiclistener/**'
+              - 'third_party/glob/**'
               - '.gitattributes'
               - '.mega-linter.yml'
               - '.jscpd.json'
@@ -2146,7 +2147,7 @@ jobs:
       # This job already waits for the producer. Reuse its exact sealed bytes
       # instead of restoring Go modules or compiling again after cache eviction.
       - name: 📥 Restore KSail binary
-        uses: devantler-tech/ksail/.github/actions/restore-ksail-binary@3f29e41d18f598fc94172d0f63289c95b97548b8
+        uses: devantler-tech/ksail/.github/actions/restore-ksail-binary@e715705346644b9511c06f13a7f12064adfa3489
         with:
           artifact-id: ${{ needs.build-artifact.outputs.artifact-id }}
           binary-sha256: ${{ needs.build-artifact.outputs.binary-sha256 }}
@@ -2452,7 +2453,7 @@ jobs:
         timeout-minutes: 2
         continue-on-error: true
         # Pin the identical published action until actionlint supports $/ references.
-        uses: devantler-tech/ksail/.github/actions/restore-ksail-binary@3f29e41d18f598fc94172d0f63289c95b97548b8
+        uses: devantler-tech/ksail/.github/actions/restore-ksail-binary@e715705346644b9511c06f13a7f12064adfa3489
         with:
           artifact-id: ${{ needs.build-artifact.outputs.artifact-id }}
           binary-sha256: ${{ needs.build-artifact.outputs.binary-sha256 }}
@@ -2460,7 +2461,7 @@ jobs:
       - name: 🔁 Restore KSail binary again
         if: steps.ksail-binary.outcome == 'failure'
         timeout-minutes: 20
-        uses: devantler-tech/ksail/.github/actions/restore-ksail-binary@3f29e41d18f598fc94172d0f63289c95b97548b8
+        uses: devantler-tech/ksail/.github/actions/restore-ksail-binary@e715705346644b9511c06f13a7f12064adfa3489
         with:
           artifact-id: ${{ needs.build-artifact.outputs.artifact-id }}
           binary-sha256: ${{ needs.build-artifact.outputs.binary-sha256 }}
@@ -2515,7 +2516,8 @@ jobs:
           run-artifact-only: ${{ inputs.dockerhub_anonymous && 'true' || 'false' }}
 
       # Single connections sometimes crawl while the same machine downloads other files at full speed.
-      # So the second try is cut short too, and only the last one may take its time.
+      # So the second try is cut short too, and only the last one may take longer. Even that one stops
+      # after 20 minutes: a normal try takes about one, and the merge queue waits for a crawling one.
       - name: 🔁 Restore Mirror Cache again
         id: mirror-cache-again
         if: steps.mirror-cache.outcome == 'failure'
@@ -2536,7 +2538,7 @@ jobs:
 
       - name: 🔁 Restore Mirror Cache a last time
         if: steps.mirror-cache-again.outcome == 'failure'
-        timeout-minutes: 60
+        timeout-minutes: 20
         uses: $/.github/actions/restore-mirror-cache
         with:
           cache-key: ${{ needs.warm-mirror-cache.outputs.cache-key }}
@@ -3116,7 +3118,7 @@ jobs:
         with:
           persist-credentials: false
       - name: 🧹 Free runner disk
-        uses: devantler-tech/ksail/.github/actions/free-disk-space@3f29e41d18f598fc94172d0f63289c95b97548b8
+        uses: devantler-tech/ksail/.github/actions/free-disk-space@e715705346644b9511c06f13a7f12064adfa3489
       - name: ⚙️ Setup Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
@@ -3215,7 +3217,7 @@ jobs:
     if: ${{ !inputs.run_local_recovery_trial }}
     permissions:
       contents: read
-    uses: devantler-tech/.github/.github/workflows/validate-megalinter.yaml@48aa13607b8e543312569ddace43968cf0dd2715 # v26.24.0
+    uses: devantler-tech/.github/.github/workflows/validate-megalinter.yaml@b9e8c0da7fe9b223b07fa1ec1a5d6263f5d9cc9e # v27.2.3
     with:
       flavor: go
       use-current-actionlint: true

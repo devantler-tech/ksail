@@ -1547,3 +1547,36 @@ func RestartNestedNodeForTest(
 ) error {
 	return restartNestedNode(ctx, client, containerID)
 }
+
+// AddedNodeMountTargetsForTest returns the mount targets of a node added to a cluster.
+func AddedNodeMountTargetsForTest(image string) []string {
+	mounts := buildTalosHostConfig(image).Mounts
+	targets := make([]string, 0, len(mounts))
+
+	for _, mount := range mounts {
+		targets = append(targets, mount.Target)
+	}
+
+	return targets
+}
+
+// CreatedNodeMountTargetsForTest returns the mount targets that KSail asks the Talos SDK to
+// add to each node of a new cluster.
+func CreatedNodeMountTargetsForTest(provisioner *Provisioner) ([][]string, error) {
+	nodes, err := provisioner.buildNodeRequests(
+		"test", netip.MustParsePrefix("10.5.0.0/24"), provisioner.talosConfigs.Bundle(),
+	)
+	if err != nil {
+		return nil, err
+	}
+
+	targets := make([][]string, len(nodes))
+
+	for index, node := range nodes {
+		for _, mount := range node.Mounts {
+			targets[index] = append(targets[index], mount.Target)
+		}
+	}
+
+	return targets, nil
+}

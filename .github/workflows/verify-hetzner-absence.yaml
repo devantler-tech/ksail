@@ -5,7 +5,7 @@ on:
   workflow_dispatch:
     inputs:
       confirmation:
-        description: "Type VERIFY_HETZNER_ABSENCE to read the dedicated CI project"
+        description: "Type VERIFY_HETZNER_ABSENCE to read the shared Hetzner Stage project"
         required: true
         type: string
 
