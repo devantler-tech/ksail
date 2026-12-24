@@ -12,8 +12,8 @@ import (
 const (
 	quietPrefix = "    commit-message:\n      prefix: ci\n"
 
-	guide      = "  - package-ecosystem: github-actions\n    directory: /docs/src/examples\n"
-	quietGuide = guide + quietPrefix
+	// guideEntry is the entry for the example workflow in the CI/CD guide.
+	guideEntry = "  - package-ecosystem: github-actions\n    directory: /docs/src/examples\n"
 )
 
 var errToolingUpdateReleases = errors.New(
@@ -70,8 +70,8 @@ func TestCheckToolingUpdatesDoNotRelease(t *testing.T) {
 
 	const (
 		actions = "updates:\n  - package-ecosystem: github-actions\n    directory: /\n"
-		docs    = "  - package-ecosystem: npm\n    directory: /docs\n"
-		vsce    = quietGuide + "  - package-ecosystem: npm\n    directory: /vsce\n"
+		docs    = guideEntry + quietPrefix + "  - package-ecosystem: npm\n    directory: /docs\n"
+		vsce    = "  - package-ecosystem: npm\n    directory: /vsce\n"
 		fix     = "    commit-message:\n      prefix: fix\n"
 		dev     = fix + "      prefix-development: chore\n"
 	)
@@ -109,16 +109,7 @@ func TestCheckToolingUpdatesDoNotRelease(t *testing.T) {
 			actions + "    commit-message:\n      prefix: FIX\n" + docs + quietPrefix + vsce + dev,
 			errToolingUpdateReleases,
 		},
-		{
-			"guide",
-			actions + quietPrefix + docs + quietPrefix + guide + fix + vsce + dev,
-			errToolingUpdateReleases,
-		},
-		{
-			"missing entry",
-			actions + quietPrefix + quietGuide + docs + quietPrefix,
-			errToolingUpdateReleases,
-		},
+		{"missing entry", actions + quietPrefix + docs + quietPrefix, errToolingUpdateReleases},
 		{"unparseable configuration", "updates: [\n", errUnreadableContractInput},
 	}
 
@@ -127,6 +118,35 @@ func TestCheckToolingUpdatesDoNotRelease(t *testing.T) {
 			t.Parallel()
 
 			err := checkToolingUpdatesDoNotRelease([]byte(testCase.dependabot))
+			if !errors.Is(err, testCase.wantErr) {
+				t.Fatalf("check error = %v, want %v", err, testCase.wantErr)
+			}
+		})
+	}
+}
+
+// TestGuideExampleUpdatesDoNotRelease covers the entry for the example workflow in the CI/CD guide.
+func TestGuideExampleUpdatesDoNotRelease(t *testing.T) {
+	t.Parallel()
+
+	const (
+		actions = "updates:\n  - package-ecosystem: github-actions\n    directory: /\n" + quietPrefix
+		others  = "  - package-ecosystem: npm\n    directory: /docs\n" + quietPrefix +
+			"  - package-ecosystem: npm\n    directory: /vsce\n" + quietPrefix
+	)
+
+	for name, testCase := range map[string]struct {
+		guide   string
+		wantErr error
+	}{
+		"quiet prefix":     {guideEntry + quietPrefix, nil},
+		"releasing prefix": {guideEntry + "    commit-message:\n      prefix: fix\n", errToolingUpdateReleases},
+		"missing entry":    {"", errToolingUpdateReleases},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			err := checkToolingUpdatesDoNotRelease([]byte(actions + testCase.guide + others))
 			if !errors.Is(err, testCase.wantErr) {
 				t.Fatalf("check error = %v, want %v", err, testCase.wantErr)
 			}
