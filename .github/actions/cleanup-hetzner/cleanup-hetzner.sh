@@ -9,6 +9,14 @@ set -uo pipefail
 
 : "${LABEL_SELECTOR:?LABEL_SELECTOR must be set}"
 
+# A Talos snapshot, and the temporary server and SSH key that build it, carry another cluster label.
+cluster_name="${LABEL_SELECTOR#ksail.cluster.name=}"
+if [[ "${cluster_name}" == "${LABEL_SELECTOR}" || ! "${cluster_name}" =~ ^[A-Za-z0-9._-]+$ ]]; then
+	echo "❌ LABEL_SELECTOR must be ksail.cluster.name=<cluster>" >&2
+	exit 1
+fi
+snapshot_selector="ksail.io/cluster=${cluster_name}"
+
 failed=0
 
 # list_ids KIND — print matching IDs. Floating IPs also require explicit KSail ownership because
@@ -121,17 +129,30 @@ done
 
 delete_kind network networks
 
+# A protected snapshot cannot be deleted; it stays and fails the cleanup, so that somebody looks.
+LABEL_SELECTOR="${snapshot_selector}" delete_kind server "snapshot build servers"
+LABEL_SELECTOR="${snapshot_selector}" delete_kind image "Talos snapshots"
+LABEL_SELECTOR="${snapshot_selector}" delete_kind ssh-key "snapshot build SSH keys"
+
 # Read the provider again after all delete calls. Acknowledged deletion is not
 # evidence that a resource is absent, and a failed verification list must never
 # be mistaken for an empty result. Inspect every kind even if an earlier one
 # failed, using the same ownership selector as deletion.
-for kind in server floating-ip placement-group firewall network; do
+verify_absent() {
+	local kind="$1" remaining_ids
 	if ! remaining_ids=$(list_ids "${kind}"); then
 		failed=1
 	elif [[ -n "${remaining_ids}" ]]; then
 		echo "❌ ${kind} resources still present after cleanup: ${remaining_ids//$'\n'/ }" >&2
 		failed=1
 	fi
+}
+
+for kind in server floating-ip placement-group firewall network; do
+	verify_absent "${kind}"
+done
+for kind in server image ssh-key; do
+	LABEL_SELECTOR="${snapshot_selector}" verify_absent "${kind}"
 done
 
 if [[ ${failed} -ne 0 ]]; then
