@@ -47,9 +47,6 @@ var (
 	logrusConfigOnce sync.Once //nolint:gochecknoglobals // Required for one-time logrus initialization
 )
 
-// defaultKubeconfigPath is the kubeconfig used when no explicit path is configured.
-const defaultKubeconfigPath = "~/.kube/config"
-
 // Provisioner executes k3d lifecycle commands via Cobra.
 type Provisioner struct {
 	// RecreationRequiredUpgrader supplies the recreation-based Upgrader behavior and
@@ -67,8 +64,8 @@ type Provisioner struct {
 	listClustersRaw   func(ctx context.Context) (string, error)
 	componentDetector *detector.ComponentDetector
 	// kubeconfig is the path of the kubeconfig the cluster is added to and removed
-	// from. Also used to build a client for the post-start readiness wait. Defaults to
-	// defaultKubeconfigPath; override via WithKubeconfig.
+	// from. Also used to build a client for the post-start readiness wait. Empty means
+	// the first KUBECONFIG entry, else ~/.kube/config; set it via WithKubeconfig.
 	kubeconfig string
 	// waitForReady blocks until the cluster is genuinely ready (API reachable
 	// and a basic authorized read succeeds). It is a seam so tests can run
@@ -126,7 +123,6 @@ func NewProvisioner(
 		simpleCfg:                  simpleCfg,
 		configPath:                 configPath,
 		runner:                     runner.NewCobraCommandRunner(nil, nil),
-		kubeconfig:                 defaultKubeconfigPath,
 		waitForReady:               k8s.WaitForClusterReady,
 		fetchKubeconfig:            fetchKubeconfig,
 		runtimeReachable:           defaultRuntimeReachable,
@@ -210,7 +206,9 @@ func (k *Provisioner) Delete(ctx context.Context, name string) error {
 		return err
 	}
 
-	return k.removeFromKubeconfigs(target)
+	k.removeFromKubeconfigs(target)
+
+	return nil
 }
 
 // Start resumes a stopped k3d cluster via Cobra, then waits for the cluster to
@@ -237,7 +235,12 @@ func (k *Provisioner) Start(ctx context.Context, name string) error {
 		return nil
 	}
 
-	err = k.waitForReady(ctx, k.kubeconfig, "k3d-"+target)
+	kubeconfig, err := k8s.ResolveKubeconfigPath(k.kubeconfig)
+	if err != nil {
+		return fmt.Errorf("resolve kubeconfig path: %w", err)
+	}
+
+	err = k.waitForReady(ctx, kubeconfig, "k3d-"+target)
 	if err != nil {
 		return fmt.Errorf("wait for k3d cluster ready: %w", err)
 	}

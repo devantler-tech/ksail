@@ -7,6 +7,7 @@ import (
 
 	"github.com/devantler-tech/ksail/v7/pkg/k8s"
 	k3dclient "github.com/k3d-io/k3d/v5/pkg/client"
+	k3dlogger "github.com/k3d-io/k3d/v5/pkg/logger"
 	"github.com/k3d-io/k3d/v5/pkg/runtimes"
 	k3dtypes "github.com/k3d-io/k3d/v5/pkg/types"
 	"github.com/spf13/cobra"
@@ -58,26 +59,27 @@ func (k *Provisioner) writeKubeconfig(ctx context.Context, clusterName string) e
 // removeFromKubeconfigs removes the cluster from the configured kubeconfig, and from the
 // default one, where KSail 7.224 and older always put it. A file without the cluster is not
 // written. If the cluster was the current context, no context is current afterwards.
-func (k *Provisioner) removeFromKubeconfigs(clusterName string) error {
+//
+// The cluster is already deleted at this point, so a file that cannot be cleaned up is only
+// reported: an error would make callers skip the rest of their own clean-up.
+func (k *Provisioner) removeFromKubeconfigs(clusterName string) {
 	name := k3dtypes.DefaultObjectNamePrefix + "-" + clusterName
 
 	for _, configured := range []string{k.kubeconfig, ""} {
 		path, err := k8s.ResolveKubeconfigPath(configured)
-		if err != nil {
-			return fmt.Errorf("resolve kubeconfig path: %w", err)
+		if err == nil {
+			err = k8s.CleanupKubeconfig(path, name, name, "admin@"+name, io.Discard)
 		}
 
-		err = k8s.CleanupKubeconfig(path, name, name, "admin@"+name, io.Discard)
 		if err != nil {
-			return fmt.Errorf("remove cluster from kubeconfig %q: %w", path, err)
+			k3dlogger.Log().Warnf("cluster %q is still in a kubeconfig: %v", clusterName, err)
 		}
 	}
-
-	return nil
 }
 
-// newDeleteCommand is k3d's delete command without its change to the default kubeconfig,
-// which k3d has no option for.
+// newDeleteCommand is k3d's delete command without its changes to kubeconfig files, which
+// k3d has no option for: it edits the default file, and removes the separate file that its
+// own "kubeconfig write" makes, which KSail never uses.
 func newDeleteCommand() *cobra.Command {
 	return &cobra.Command{
 		Use:  "delete NAME",

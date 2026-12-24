@@ -163,3 +163,73 @@ func TestK3dUsageHintEndsTheCommandSuccessfully(t *testing.T) {
 	require.NoError(t, err)
 	assert.False(t, reached, "k3d must not go on to print the hint")
 }
+
+// Without a configured path, KUBECONFIG decides, as it does for Kind and for the web app
+// that reads the file.
+//
+
+func TestCreateWithoutAConfiguredPathUsesTheKubeconfigVariable(t *testing.T) {
+	defaultPath, _ := kubeconfigFiles(t)
+	t.Setenv("HOME", t.TempDir())
+
+	require.NoError(t, provisionerWithKubeconfig(t, "").Create(context.Background(), "alpha"))
+
+	config, err := clientcmd.LoadFromFile(defaultPath)
+	require.NoError(t, err)
+	assert.Contains(t, config.Contexts, "k3d-alpha")
+	assert.Contains(t, config.Contexts, "production")
+}
+
+//nolint:paralleltest // sets KUBECONFIG
+func TestDeleteWritesThroughASymlink(t *testing.T) {
+	defaultPath, linkPath := kubeconfigFiles(t)
+	require.NoError(t, os.Symlink(defaultPath, linkPath))
+
+	prov := provisionerWithKubeconfig(t, linkPath)
+	require.NoError(t, prov.Create(context.Background(), "alpha"))
+	require.NoError(t, prov.Delete(context.Background(), "alpha"))
+
+	info, err := os.Lstat(linkPath)
+	require.NoError(t, err)
+	assert.NotZero(t, info.Mode()&os.ModeSymlink, "the link must stay a link")
+
+	config, err := clientcmd.LoadFromFile(defaultPath)
+	require.NoError(t, err)
+	assert.NotContains(t, config.Contexts, "k3d-alpha")
+	assert.NotContains(t, config.AuthInfos, "admin@k3d-alpha")
+}
+
+// The cluster is gone by the time the files are cleaned up, so a broken default file must
+// neither fail the delete nor keep the configured file from being cleaned.
+//
+//nolint:paralleltest // sets KUBECONFIG
+func TestDeleteSucceedsWhenTheDefaultKubeconfigIsBroken(t *testing.T) {
+	defaultPath, separatePath := kubeconfigFiles(t)
+	require.NoError(t, os.WriteFile(defaultPath, []byte("{broken"), 0o600))
+
+	prov := provisionerWithKubeconfig(t, separatePath)
+	require.NoError(t, prov.Create(context.Background(), "alpha"))
+	require.NoError(t, prov.Delete(context.Background(), "alpha"))
+
+	config, err := clientcmd.LoadFromFile(separatePath)
+	require.NoError(t, err)
+	assert.Empty(t, config.Contexts)
+}
+
+// k3d's own delete command edits the default kubeconfig and may select another cluster.
+func TestDeleteDoesNotRunK3dsOwnCommand(t *testing.T) {
+	t.Parallel()
+
+	var command *cobra.Command
+
+	commands := runner.NewMockCommandRunner(t)
+	commands.EXPECT().Run(mock.Anything, mock.Anything, mock.Anything).
+		Run(func(_ context.Context, cmd *cobra.Command, _ []string) { command = cmd }).
+		Return(runner.CommandResult{}, nil)
+
+	require.NoError(t, provisionerWithKubeconfig(t, filepath.Join(t.TempDir(), "kubeconfig")).
+		WithRunnerForTest(commands).
+		Delete(context.Background(), "alpha"))
+
+	assert.Nil(t, command.Flags().Lookup("all"), "only k3d's command has this flag")
+}

@@ -353,21 +353,16 @@ func TestProvisioner_StartReturnsWaitForReadyError(t *testing.T) {
 	assert.ErrorContains(t, err, "wait for k3d cluster ready")
 }
 
-// TestProvisioner_DefaultKubeconfig verifies the kubeconfig defaults to the
-// standard path and that WithKubeconfig ignores an empty override.
+// TestProvisioner_DefaultKubeconfig verifies that no path is assumed when none is configured
+// and that WithKubeconfig ignores an empty override.
 func TestProvisioner_DefaultKubeconfig(t *testing.T) {
 	t.Parallel()
 
 	prov := k3dprovisioner.NewProvisioner(nil, "")
-	assert.Equal(t, "~/.kube/config", prov.KubeconfigForTest())
+	assert.Empty(t, prov.KubeconfigForTest())
 
 	prov.WithKubeconfig("")
-	assert.Equal(
-		t,
-		"~/.kube/config",
-		prov.KubeconfigForTest(),
-		"empty path must not override default",
-	)
+	assert.Empty(t, prov.KubeconfigForTest())
 
 	prov.WithKubeconfig("/explicit")
 	assert.Equal(t, "/explicit", prov.KubeconfigForTest())
