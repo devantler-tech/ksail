@@ -38,18 +38,18 @@ missing='[{"name":"projectcalico/tigera-operator","version":"v3.33.10"},{"name":
 
 # check <name> <exit code> <text that must appear> <text that must not appear> [VAR=value...]
 check() {
-  local name="$1" want="$2" present="$3" absent="$4" got=0
-  shift 4
-  rm -rf "$work/calls"
-  mkdir "$work/calls"
-  env PATH="$work/bin:$PATH" CALLS="$work/calls" CALICO_DOCKERFILE="$work/Dockerfile" \
-    CALICO_RETRY_DELAY_SECONDS=0 INDEX="$both" "$@" bash "$script" >"$work/out" 2>&1 || got=$?
-  if [ "$got" -ne "$want" ] || ! grep -qF -- "$present" "$work/out" || grep -qF -- "$absent" "$work/out"; then
-    echo "FAIL: $name (exit $got, want $want)"
-    cat "$work/out"
-    exit 1
-  fi
-  echo "ok: $name"
+	local name="$1" want="$2" present="$3" absent="$4" got=0
+	shift 4
+	rm -rf "$work/calls"
+	mkdir "$work/calls"
+	env PATH="$work/bin:$PATH" CALLS="$work/calls" CALICO_DOCKERFILE="$work/Dockerfile" \
+		CALICO_RETRY_DELAY_SECONDS=0 INDEX="$both" "$@" bash "$script" >"$work/out" 2>&1 || got=$?
+	if [ "$got" -ne "$want" ] || ! grep -qF -- "$present" "$work/out" || grep -qF -- "$absent" "$work/out"; then
+		echo "FAIL: $name (exit $got, want $want)"
+		cat "$work/out"
+		exit 1
+	fi
+	echo "ok: $name"
 }
 
 wrong_pin="has no published v3.33.1 chart"
