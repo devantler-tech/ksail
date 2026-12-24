@@ -192,6 +192,7 @@ func validateGoMaintenanceIdentity(workflow ciWorkflow, caller todosWorkflow) er
 	// toolchains when 64 GiB is free. It adds two jobs that never run for this caller: the
 	// zero-findings check needs an input-free direct run, and the signed-commit check needs signed
 	// fixes. Input names, admission, permissions and the opt-out are unchanged.
+	// The v26.24.0 workflow is byte-identical to v26.22.2, so it replaces that revision here.
 	// Keep explicit reviewed identities: a syntactically valid SHA alone is insufficient.
 	reviewed := slices.Contains([]string{
 		prefix + "0600006235510307a04efebcac1ac1f363f5f862",
@@ -386,9 +387,9 @@ const (
 		"b4ff29fda61d656696313cbd5d4c1cda7af0864d"
 	goMaintenanceInputReleaseEgressRevision = "devantler-tech/.github/.github/workflows/validate-go-project.yaml@" +
 		"1bae941c20a0ac15bd0ac87ef55be742e3101c56"
-	// The v26.22.2 Arm64 runner revision retains the retired-input contract.
+	// The v26.24.0 Arm64 runner revision retains the retired-input contract.
 	goMaintenanceInputArmRunnerRevision = "devantler-tech/.github/.github/workflows/validate-go-project.yaml@" +
-		"178822b8e7b9ee7ab73eaa78e7a033695077a526"
+		"48aa13607b8e543312569ddace43968cf0dd2715"
 )
 
 type goMaintenanceMutation struct {
