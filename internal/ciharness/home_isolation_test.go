@@ -429,8 +429,8 @@ case "$1" in
           ;;
         network)
           for ((i = 0; i < 3; i++)); do
-            printf '{"Action":"output","Package":"%s","Test":"TestIsolationProbe/PRIVATE_FIXTURE_DETAIL_%s","Output":"%s"}\n' \
-              'github.com/devantler-tech/ksail/v7/internal/ciharness' "$i" \
+            printf '{"Action":"output","Package":"%s","Test":"%s/PRIVATE_FIXTURE_DETAIL_%s","Output":"%s"}\n' \
+              'github.com/devantler-tech/ksail/v7/internal/ciharness' TestIsolationProbe "$i" \
               'GET https://PRIVATE_FIXTURE_DETAIL giving up after 3 attempt(s)'
             printf '{"Action":"fail","Package":"%s","Test":"TestIsolationProbe/PRIVATE_FIXTURE_DETAIL_%s"}\n' \
               'github.com/devantler-tech/ksail/v7/internal/ciharness' "$i"
