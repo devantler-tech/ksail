@@ -2515,7 +2515,8 @@ jobs:
           run-artifact-only: ${{ inputs.dockerhub_anonymous && 'true' || 'false' }}
 
       # Single connections sometimes crawl while the same machine downloads other files at full speed.
-      # So the second try is cut short too, and only the last one may take its time.
+      # So the second try is cut short too, and only the last one may take longer. Even that one stops
+      # after 20 minutes: a normal try takes about one, and the merge queue waits for a crawling one.
       - name: 🔁 Restore Mirror Cache again
         id: mirror-cache-again
         if: steps.mirror-cache.outcome == 'failure'
@@ -2536,7 +2537,7 @@ jobs:
 
       - name: 🔁 Restore Mirror Cache a last time
         if: steps.mirror-cache-again.outcome == 'failure'
-        timeout-minutes: 60
+        timeout-minutes: 20
         uses: $/.github/actions/restore-mirror-cache
         with:
           cache-key: ${{ needs.warm-mirror-cache.outputs.cache-key }}
