@@ -203,3 +203,35 @@ func writeSchemaFixture(t *testing.T, path, schema string) {
 		t.Fatal(err)
 	}
 }
+
+// TestValidateBytesKeepsSuppliedDefaultLocation covers a caller that names the
+// built-in registry itself. Placeholder typing then reads that registry first, so
+// validation must too, or a typed value would be checked against another schema.
+//
+//nolint:paralleltest // seedSchemaCache mutates cache environment variables with t.Setenv.
+func TestValidateBytesKeepsSuppliedDefaultLocation(t *testing.T) {
+	seedSchemaCache(t, map[string]string{
+		"https://raw.githubusercontent.com/yannh/kubernetes-json-schema/master/" +
+			"master-standalone-strict/widgetthing-example-v1.json": currentWidgetSchema,
+		"https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/" +
+			"example.com/widgetthing_v1.json": widgetCRDSchema,
+	})
+
+	for name, scenario := range map[string]struct {
+		locations []string
+		wantErr   bool
+	}{
+		"supplied default is used":      {locations: []string{"default"}},
+		"implicit default stays unused": {wantErr: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			err := kubeconform.NewClient().ValidateBytes(
+				context.Background(), "widget.yaml", []byte(widgetWithListener),
+				&kubeconform.ValidationOptions{Strict: true, SchemaLocations: scenario.locations},
+			)
+			if (err != nil) != scenario.wantErr {
+				t.Fatalf("validation error = %v; want error = %v", err, scenario.wantErr)
+			}
+		})
+	}
+}

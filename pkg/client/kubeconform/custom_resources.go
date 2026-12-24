@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"io"
-	"slices"
 	"strings"
 
 	"github.com/yannh/kubeconform/pkg/resource"
@@ -35,12 +34,9 @@ func (c *Client) createDefaultValidator(
 		return nil, err
 	}
 
-	custom, err := c.createValidatorWithLocations(
-		opts,
-		slices.DeleteFunc(slices.Clone(schemaLocations), func(location string) bool {
-			return location == builtinSchemaLocation
-		}),
-	)
+	// The implicit registry always comes first. A "default" the caller supplied
+	// itself comes later and keeps its place.
+	custom, err := c.createValidatorWithLocations(opts, schemaLocations[1:])
 	if err != nil {
 		return nil, fmt.Errorf("custom resources: %w", err)
 	}
