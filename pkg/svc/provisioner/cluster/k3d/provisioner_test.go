@@ -3,6 +3,7 @@ package k3dprovisioner_test
 import (
 	"context"
 	"errors"
+	"path/filepath"
 	"slices"
 	"testing"
 
@@ -165,6 +166,10 @@ func TestProvisioner_Create(t *testing.T) {
 			})
 
 		prov := k3dprovisioner.NewProvisioner(&v1alpha5.SimpleConfig{}, "/tmp/k3d.yaml").
+			WithKubeconfig(filepath.Join(t.TempDir(), "kubeconfig")).
+			WithFetchKubeconfigForTest(func(context.Context, string) ([]byte, error) {
+				return kubeconfigFor("k3d-my-cluster", "admin@k3d-my-cluster"), nil
+			}).
 			WithRunnerForTest(mockRunner)
 
 		err := prov.Create(context.Background(), "my-cluster")
@@ -205,6 +210,7 @@ func TestProvisioner_Delete(t *testing.T) {
 			Return(runner.CommandResult{}, nil)
 
 		prov := k3dprovisioner.NewProvisioner(namedConfig("alpha"), "").
+			WithKubeconfig(filepath.Join(t.TempDir(), "kubeconfig")).
 			WithRunnerForTest(mockRunner).
 			WithListClustersRawForTest(func(_ context.Context) (string, error) {
 				return twoClusterJSON, nil

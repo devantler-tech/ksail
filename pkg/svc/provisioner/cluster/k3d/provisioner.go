@@ -20,6 +20,7 @@ import (
 	clustercommand "github.com/k3d-io/k3d/v5/cmd/cluster"
 	v1alpha5 "github.com/k3d-io/k3d/v5/pkg/config/v1alpha5"
 	k3dlogger "github.com/k3d-io/k3d/v5/pkg/logger"
+	k3dtypes "github.com/k3d-io/k3d/v5/pkg/types"
 	"github.com/sirupsen/logrus"
 	"github.com/spf13/cobra"
 )
@@ -46,8 +47,7 @@ var (
 	logrusConfigOnce sync.Once //nolint:gochecknoglobals // Required for one-time logrus initialization
 )
 
-// defaultKubeconfigPath is where k3d writes (and updates the current context in)
-// the kubeconfig when no explicit path is configured.
+// defaultKubeconfigPath is the kubeconfig used when no explicit path is configured.
 const defaultKubeconfigPath = "~/.kube/config"
 
 // Provisioner executes k3d lifecycle commands via Cobra.
@@ -66,14 +66,17 @@ type Provisioner struct {
 	// defaultListClustersRaw; tests override it via export_test.go.
 	listClustersRaw   func(ctx context.Context) (string, error)
 	componentDetector *detector.ComponentDetector
-	// kubeconfig is the path k3d writes the cluster's kubeconfig to. Used to
-	// build a client for the post-start readiness wait. Defaults to
+	// kubeconfig is the path of the kubeconfig the cluster is added to and removed
+	// from. Also used to build a client for the post-start readiness wait. Defaults to
 	// defaultKubeconfigPath; override via WithKubeconfig.
 	kubeconfig string
 	// waitForReady blocks until the cluster is genuinely ready (API reachable
 	// and a basic authorized read succeeds). It is a seam so tests can run
 	// Start() without a live cluster. Defaults to k8s.WaitForClusterReady.
 	waitForReady func(ctx context.Context, kubeconfigPath, contextName string) error
+	// fetchKubeconfig reads the cluster's access from its server node. It is a seam
+	// so tests can run Create() without a live cluster. Defaults to fetchKubeconfig.
+	fetchKubeconfig func(ctx context.Context, clusterName string) ([]byte, error)
 	// runtimeReachable reports whether k3d's runtime answers, so a fatal k3d exit
 	// is blamed on Docker only when Docker really cannot be reached. It is a seam
 	// so tests can choose the answer. Defaults to defaultRuntimeReachable.
@@ -114,6 +117,7 @@ func NewProvisioner(
 		// save/restore of the shared ExitFunc).
 		k3dLog := k3dlogger.Log()
 		k3dLog.AddHook(k3dFatalHook{})
+		k3dLog.AddHook(k3dUsageHook{})
 		k3dLog.ExitFunc = func(int) { panic(k3dFatal{}) }
 	})
 
@@ -124,6 +128,7 @@ func NewProvisioner(
 		runner:                     runner.NewCobraCommandRunner(nil, nil),
 		kubeconfig:                 defaultKubeconfigPath,
 		waitForReady:               k8s.WaitForClusterReady,
+		fetchKubeconfig:            fetchKubeconfig,
 		runtimeReachable:           defaultRuntimeReachable,
 	}
 	prov.listClustersRaw = prov.defaultListClustersRaw
@@ -131,8 +136,8 @@ func NewProvisioner(
 	return prov
 }
 
-// WithKubeconfig sets the kubeconfig path used to build a client for the
-// post-start readiness wait. An empty path leaves the default unchanged.
+// WithKubeconfig sets the kubeconfig the cluster is added to on create, read from on
+// start and removed from on delete. An empty path leaves the default unchanged.
 // Returns the provisioner for chaining.
 func (k *Provisioner) WithKubeconfig(path string) *Provisioner {
 	trimmed := strings.TrimSpace(path)
@@ -147,8 +152,14 @@ func (k *Provisioner) WithKubeconfig(path string) *Provisioner {
 func (k *Provisioner) Create(ctx context.Context, name string) error {
 	args := k.appendConfigFlag(nil)
 	args = k.appendImageFlag(args)
+	args = append(
+		args,
+		"--wait",
+		"--kubeconfig-update-default=false",
+		"--kubeconfig-switch-context=false",
+	)
 
-	return k.runLifecycleCommand(
+	err := k.runLifecycleCommand(
 		ctx,
 		clustercommand.NewCmdClusterCreate,
 		args,
@@ -160,6 +171,16 @@ func (k *Provisioner) Create(ctx context.Context, name string) error {
 			}
 		},
 	)
+	if err != nil {
+		return err
+	}
+
+	target := k.resolveName(name)
+	if target == "" {
+		target = k3dtypes.DefaultClusterName
+	}
+
+	return k.writeKubeconfig(ctx, target)
 }
 
 // Delete removes a k3d cluster via the Cobra command.
@@ -177,16 +198,19 @@ func (k *Provisioner) Delete(ctx context.Context, name string) error {
 		return fmt.Errorf("%w: %s", clustererr.ErrClusterNotFound, target)
 	}
 
-	args := k.appendConfigFlag(nil)
-
-	return k.runLifecycleCommand(
+	err = k.runLifecycleCommand(
 		ctx,
-		clustercommand.NewCmdClusterDelete,
-		args,
-		name,
+		newDeleteCommand,
+		nil,
+		target,
 		"cluster delete",
 		nil,
 	)
+	if err != nil {
+		return err
+	}
+
+	return k.removeFromKubeconfigs(target)
 }
 
 // Start resumes a stopped k3d cluster via Cobra, then waits for the cluster to
@@ -513,6 +537,10 @@ func (k *Provisioner) runK3dSafely(action func() error) (err error) {
 	defer func() {
 		recovered := recover()
 		if recovered == nil {
+			return
+		}
+
+		if recovered == (k3dUsage{}) {
 			return
 		}
 
