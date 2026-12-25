@@ -163,6 +163,11 @@ runs:
             kwok) NESTED_CONTEXT="kwok-$NESTED_NAME" ;;
             *) echo "❌ Unsupported nested distribution: $DIST"; exit 64 ;;
           esac
+          case "${DIST,,}" in
+            k3s) NESTED_NAMESPACE="k3k-$NESTED_NAME" ;;
+            vcluster) NESTED_NAMESPACE="vcluster-$NESTED_NAME" ;;
+            *) NESTED_NAMESPACE="ksail-$NESTED_NAME" ;;
+          esac
           dist_failed=false
           echo "──────────────────────────────────────────────────────"
           echo "🧪 Testing: $DIST on Kubernetes provider (name: $NESTED_NAME)"
@@ -221,6 +226,18 @@ runs:
               fi
             else
               echo "  ❌ $DIST nested API readiness FAILED"
+              record_failure
+            fi
+          fi
+
+          # On a Hetzner host the API must be open through this cluster's own grant and
+          # no wider. The endpoint is the one a user of the new cluster gets.
+          if [ "$create_ok" = "true" ] && [ -n "${HCLOUD_TOKEN:-}" ]; then
+            nested_url=$(kubectl --context "$NESTED_CONTEXT" config view --minify -o 'jsonpath={.clusters[0].cluster.server}' || true)
+            if bash "$GITHUB_WORKSPACE/.github/scripts/verify-nested-api-grant.sh" present "$NESTED_NAMESPACE" "$nested_url"; then
+              echo "  ✅ $DIST API grant is exact"
+            else
+              echo "  ❌ $DIST API grant check FAILED"
               record_failure
             fi
           fi
@@ -353,6 +370,16 @@ runs:
             record_failure
             finish_distribution
             break
+          fi
+
+          # Deletion must also close the port that the grant opened.
+          if [ -n "${HCLOUD_TOKEN:-}" ]; then
+            if bash "$GITHUB_WORKSPACE/.github/scripts/verify-nested-api-grant.sh" absent "$NESTED_NAMESPACE"; then
+              echo "  ✅ $DIST API grant removed"
+            else
+              echo "  ❌ $DIST API grant removal FAILED"
+              record_failure
+            fi
           fi
 
           finish_distribution

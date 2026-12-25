@@ -52,6 +52,13 @@ spec:
               valueFrom:
                 fieldRef:
                   fieldPath: metadata.namespace
+            {{- with .Values.operator.hetznerTokenSecret }}
+            - name: HCLOUD_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: {{ . | quote }}
+                  key: HCLOUD_TOKEN
+            {{- end }}
             {{- if .Values.auth.oidc.enabled }}
             - name: KSAIL_OPERATOR_OIDC_CLIENT_SECRET
               valueFrom:

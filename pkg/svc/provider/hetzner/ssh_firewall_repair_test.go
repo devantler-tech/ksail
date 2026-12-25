@@ -9,6 +9,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/devantler-tech/ksail/v7/internal/testutil/firewalllocktest"
 	"github.com/devantler-tech/ksail/v7/pkg/svc/provider/hetzner"
 	"github.com/hetznercloud/hcloud-go/v2/hcloud"
 	"github.com/hetznercloud/hcloud-go/v2/hcloud/schema"
@@ -100,7 +101,7 @@ func newFirewallRepairServer(
 		},
 	)
 
-	repair.Server = httptest.NewServer(mux)
+	repair.Server = httptest.NewServer(new(firewalllocktest.Store).Wrap(mux))
 	t.Cleanup(repair.Close)
 
 	return repair

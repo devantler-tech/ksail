@@ -12,7 +12,9 @@ import (
 	"github.com/stretchr/testify/require"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
 	k8sfake "k8s.io/client-go/kubernetes/fake"
+	k8stesting "k8s.io/client-go/testing"
 	"k8s.io/client-go/tools/clientcmd"
 )
 
@@ -58,15 +60,15 @@ func TestFinalizeKubeconfigVerifiesExposureBeforePublishing(t *testing.T) {
 			)
 
 			err := provisioner.FinalizeKubeconfigForTest(
-				t.Context(),
-				kindConnectorTestCluster,
-				exposedKindTestURL,
+				t.Context(), kindConnectorTestCluster, exposedKindTestURL,
 			)
 			assert.True(t, verified, "create must verify the rewritten authenticated route")
 
 			if !testCase.reachable {
 				require.ErrorIs(t, err, assert.AnError)
 				assertNoKindConnector(t.Context(), t, clientset)
+
+				assertSavedKindEndpoint(t, path, conn.ContextName)
 
 				return
 			}
@@ -79,6 +81,43 @@ func TestFinalizeKubeconfigVerifiesExposureBeforePublishing(t *testing.T) {
 			assert.Equal(t, exposedKindTestURL, config.Clusters[conn.ContextName].Server)
 		})
 	}
+}
+
+func TestFinalizeKubeconfigKeepsVerifiedEndpointWhenConnectorWriteFails(t *testing.T) {
+	t.Parallel()
+
+	path := filepath.Join(t.TempDir(), "kubeconfig")
+	require.NoError(t, os.WriteFile(path, []byte(kindHostKubeconfig), 0o600))
+
+	clientset := k8sfake.NewClientset()
+	clientset.PrependReactor(
+		"create",
+		"secrets",
+		func(k8stesting.Action) (bool, runtime.Object, error) {
+			return true, nil, assert.AnError
+		},
+	)
+
+	provisioner := kindprovisioner.NewKubernetesProvisionerForConnectorTest(
+		clientset, kindConnectorTestCluster, path,
+	)
+	provisioner.WithWaitForReadyForTest(func(context.Context, string, string) error { return nil })
+
+	err := provisioner.FinalizeKubeconfigForTest(
+		t.Context(), kindConnectorTestCluster, exposedKindTestURL,
+	)
+	require.ErrorIs(t, err, assert.AnError)
+	require.ErrorContains(t, err, "publish connector kubeconfig")
+
+	assertSavedKindEndpoint(t, path, "kind-"+kindConnectorTestCluster)
+}
+
+func assertSavedKindEndpoint(t *testing.T, path, contextName string) {
+	t.Helper()
+
+	config, err := clientcmd.LoadFromFile(path)
+	require.NoError(t, err)
+	assert.Equal(t, exposedKindTestURL, config.Clusters[contextName].Server)
 }
 
 func assertKindExposureWait(ctx context.Context, t *testing.T, path, contextName string) {

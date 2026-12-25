@@ -21,6 +21,7 @@ if [[ "${1:-}" == --context ]]; then
       kind-nested-vanilla|k3k-nested-k3s|vcluster-nested-vcluster|admin@nested-talos|kwok-nested-kwok) ;;
       *) exit 99 ;;
     esac
+    if [[ "$3 ${4:-}" == 'config view' ]]; then echo https://203.0.113.7:31234; exit 0; fi
     [[ "$3 ${4:-}" == 'get --raw=/readyz' ]] || exit 99
     case "$FIXTURE_MODE" in
       ready-error) echo 'fixture nested API unreachable' >&2; exit 1 ;;
@@ -386,6 +387,7 @@ func nestedCleanupEnvironment(t *testing.T, dir, mode string) []string {
 		"PATH="+dir+string(os.PathListSeparator)+os.Getenv("PATH"),
 		"DISTRIBUTIONS=Vanilla,K3s", "TIMEOUT=1200", "CNI=", "ASSERT_K3K_SERVER_CREATOR=false",
 		"DOCKERHUB_USERNAME=", "DOCKERHUB_TOKEN=", "GHCR_USERNAME=", "GHCR_TOKEN=",
+		"HCLOUD_TOKEN=",
 		"FIXTURE_MODE="+mode, "FIXTURE_CALLS="+filepath.Join(dir, "calls"),
 		"FIXTURE_LOG_DIR="+filepath.Join(dir, "logs"),
 	)

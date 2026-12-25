@@ -42,12 +42,13 @@ func nestedPod(namespace, name string) *corev1.Pod {
 	return &corev1.Pod{Namespace: namespace, Name: name, UID: types.UID(name + "-uid")}
 }
 
-// requestsForPodsAndDeletions lists what a deletion asked the host for, without the ownership reads.
+// requestsForPodsAndDeletions lists what a deletion asked the host for, without the reads that check
+// who owns the namespace and whether the host is a Hetzner server.
 func requestsForPodsAndDeletions(clientset *fake.Clientset) []string {
 	var requests []string
 
 	for _, action := range clientset.Actions() {
-		if action.GetVerb() == "get" {
+		if action.GetVerb() == "get" || action.Matches("list", "nodes") {
 			continue
 		}
 
@@ -193,6 +194,8 @@ func (h stalledPodsHost) RoundTrip(request *http.Request) (*http.Response, error
 			*nestedPod("ksail-nested", "two"),
 			*nestedPod("ksail-nested", "three"),
 		}}
+	case strings.HasSuffix(request.URL.Path, "/nodes"):
+		answer = corev1.NodeList{}
 	case strings.HasSuffix(request.URL.Path, "/ksail-nested"):
 		answer = ownedNamespace("ksail-nested")
 	default:

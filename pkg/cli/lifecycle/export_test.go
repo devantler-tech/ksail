@@ -9,6 +9,17 @@ import (
 	"k8s.io/client-go/kubernetes"
 )
 
+// NewKubernetesCleanupProvisionerForTest constructs a fallback provisioner with a test client.
+func NewKubernetesCleanupProvisionerForTest(
+	client kubernetes.Interface, name, kubeconfigPath string,
+) clusterprovisioner.Provisioner {
+	return &kubernetesCleanupProvisioner{
+		clusterName:    name,
+		clientset:      client,
+		kubeconfigPath: kubeconfigPath,
+	}
+}
+
 // DeleteNestedNamespacesForTest deletes a nested cluster on a fake host. The kubeconfig path is a
 // file that does not exist, so the test cannot change the kubeconfig of the person who runs it.
 func DeleteNestedNamespacesForTest(
