@@ -76,7 +76,7 @@ func (v *kustomizationValidator) run(
 
 	v.sink.report(cmd)
 
-	err = errors.Join(err, v.checkFluxVariables(cmd), kyvernoErr)
+	err = errors.Join(err, v.checkFluxVariables(cmd, bindingErr), kyvernoErr)
 	if err != nil {
 		return err
 	}

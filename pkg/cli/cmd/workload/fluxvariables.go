@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"maps"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -28,6 +29,28 @@ var (
 	ErrInvalidFluxSubstitution = errors.New("invalid Flux substitution")
 )
 
+const (
+	// fluxSSAAnnotation tells Flux how to apply an object that others change too.
+	fluxSSAAnnotation = "kustomize.toolkit.fluxcd.io/ssa"
+	// fluxReconcileAnnotation set to disabled makes Flux leave an object alone.
+	fluxReconcileAnnotation = "kustomize.toolkit.fluxcd.io/reconcile"
+	// lenientSubstitutionGate turns off strict substitution in kustomize-controller.
+	lenientSubstitutionGate = "StrictPostBuildSubstitutions=false"
+)
+
+// lenientFluxVersion matches a pin to Flux 2.0 to 2.8. Those ship a
+// kustomize-controller older than 1.9, which replaces an undefined variable with
+// nothing instead of refusing it.
+var lenientFluxVersion = regexp.MustCompile(`^\s*[=~v]*2\.[0-8](\.[0-9xX*]+)?\s*$`)
+
+// fluxCluster is everything one cluster folder delivers.
+type fluxCluster struct {
+	root      string
+	documents []map[string]any
+	// lenient is set when this cluster's Flux applies undefined variables.
+	lenient bool
+}
+
 // fluxDelivery is what one folder delivers: its documents, and the Flux
 // Kustomizations among them that apply a bound folder, keyed by that folder.
 type fluxDelivery struct {
@@ -35,35 +58,111 @@ type fluxDelivery struct {
 	applies   map[string][]*kustomizev1.Kustomization
 }
 
+// variableFindings are the variables Flux would refuse and those that could not be
+// checked, keyed by message, since several clusters can apply the same folder.
+type variableFindings struct {
+	failures map[string]error
+	warnings map[string]struct{}
+}
+
+func (f *variableFindings) fail(failures ...error) {
+	for _, failure := range failures {
+		f.failures[failure.Error()] = failure
+	}
+}
+
+func (f *variableFindings) warn(warning string) {
+	f.warnings[warning] = struct{}{}
+}
+
+// refuse adds undefined variables: as failures, or as warnings when the cluster's
+// Flux is lenient and applies them anyway.
+func (f *variableFindings) refuse(lenient bool, undefined []error) {
+	if !lenient {
+		f.fail(undefined...)
+
+		return
+	}
+
+	for _, failure := range undefined {
+		f.warn(failure.Error() + "; this cluster's Flux version replaces it with nothing")
+	}
+}
+
+// invalid adds syntax Flux cannot parse: as a failure once Flux substitutes at all,
+// which without a defined variable depends on the missing sources.
+func (f *variableFindings) invalid(failure error, substitutes bool, missing []string) {
+	if substitutes {
+		f.fail(failure)
+
+		return
+	}
+
+	f.warn(fmt.Sprintf(
+		"%v; this fails as soon as %s defines a variable", failure, strings.Join(missing, ", "),
+	))
+}
+
+// lenientFlux reports whether the Flux that documents or, without a FluxInstance
+// among them, ksail.yaml asks for applies undefined variables: it is an older one,
+// or its strict substitution is switched off.
+func lenientFlux(documents []map[string]any, pinned string) bool {
+	version := pinned
+
+	for _, document := range documents {
+		object := unstructured.Unstructured{Object: document}
+		if object.GetKind() != "FluxInstance" ||
+			!strings.HasPrefix(object.GetAPIVersion(), "fluxcd.controlplane.io/") {
+			continue
+		}
+
+		data, err := yaml.Marshal(document)
+		if err == nil && bytes.Contains(data, []byte(lenientSubstitutionGate)) {
+			return true
+		}
+
+		declared, _, _ := unstructured.NestedString(document, "spec", "distribution", "version")
+		if declared != "" {
+			version = declared
+		}
+	}
+
+	return lenientFluxVersion.MatchString(version)
+}
+
 // checkFluxVariables fails for every variable Flux would refuse to substitute.
 // Schema checks replace a variable with a placeholder, so they cannot see that
 // nothing defines it. A Kustomization's sources are looked up only in what its own
 // cluster folder delivers, since another cluster may define other names. When one
 // of them is not there, it may define anything: the variables are named in a
-// warning, and nothing fails.
-func (v *kustomizationValidator) checkFluxVariables(cmd *cobra.Command) error {
+// warning, and nothing fails. Folders bindingErr keeps from being bound are not
+// checked, which is a warning unless the Kyverno pass already reports it.
+func (v *kustomizationValidator) checkFluxVariables(cmd *cobra.Command, bindingErr error) error {
 	deliveries := v.fluxDeliveries()
-	failures := map[string]error{}
-	warnings := map[string]struct{}{}
+	findings := variableFindings{failures: map[string]error{}, warnings: map[string]struct{}{}}
+
+	if bindingErr != nil && !v.kyverno {
+		findings.warn(fmt.Sprintf("could not check every Flux variable: %v", bindingErr))
+	}
 
 	for root, reached := range fluxRoots(deliveries) {
-		var documents []map[string]any
+		cluster := fluxCluster{root: root}
 		for _, dir := range reached {
-			documents = append(documents, deliveries[dir].documents...)
+			cluster.documents = append(cluster.documents, deliveries[dir].documents...)
 		}
+
+		cluster.lenient = lenientFlux(cluster.documents, v.fluxVersion)
 
 		for _, dir := range reached {
 			for target, kustomizations := range deliveries[dir].applies {
 				for _, kustomization := range kustomizations {
-					v.checkKustomizationVariables(
-						root, target, kustomization, documents, failures, warnings,
-					)
+					v.checkKustomizationVariables(cluster, target, kustomization, &findings)
 				}
 			}
 		}
 	}
 
-	for _, warning := range slices.Sorted(maps.Keys(warnings)) {
+	for _, warning := range slices.Sorted(maps.Keys(findings.warnings)) {
 		notify.WriteMessage(notify.Message{
 			Type:    notify.WarningType,
 			Content: "%s",
@@ -72,19 +171,25 @@ func (v *kustomizationValidator) checkFluxVariables(cmd *cobra.Command) error {
 		})
 	}
 
-	errs := make([]error, 0, len(failures))
-	for _, message := range slices.Sorted(maps.Keys(failures)) {
-		errs = append(errs, failures[message])
+	errs := make([]error, 0, len(findings.failures))
+	for _, message := range slices.Sorted(maps.Keys(findings.failures)) {
+		errs = append(errs, findings.failures[message])
 	}
 
 	return errors.Join(errs...)
 }
 
-// fluxDeliveries reads every folder's output in the form the cluster receives it.
+// fluxDeliveries reads the output of every folder that reaches the cluster, in the
+// form the cluster receives it. A base that only other folders include is not one:
+// what an overlay adds to it is missing there.
 func (v *kustomizationValidator) fluxDeliveries() map[string]fluxDelivery {
 	deliveries := map[string]fluxDelivery{}
 
 	for _, dir := range v.checkTargets() {
+		if !v.plan.admits(dir) {
+			continue
+		}
+
 		data := v.built[dir].data
 
 		binding, bound := v.plan.bindings[dir]
@@ -92,45 +197,52 @@ func (v *kustomizationValidator) fluxDeliveries() map[string]fluxDelivery {
 			data = binding.data
 		}
 
-		delivery := fluxDelivery{
-			documents: decodeDocuments(data),
-			applies:   map[string][]*kustomizev1.Kustomization{},
-		}
-
-		for _, doc := range delivery.documents {
-			kustomization, isFlux, err := decodeFluxKustomization(doc)
-			if err != nil || !isFlux || !fromOwnSource(kustomization) {
-				continue
-			}
-
-			target, _, err := resolveBindingDir(
-				v.dirPath, v.sourceRoots, kustomization, kustomization.Name,
-			)
-			if err != nil {
-				continue
-			}
-
-			if _, bound := v.plan.bindings[target]; bound {
-				delivery.applies[target] = append(delivery.applies[target], kustomization)
-			}
-		}
-
-		deliveries[dir] = delivery
+		documents := decodeDocuments(data)
+		deliveries[dir] = fluxDelivery{documents: documents, applies: v.fluxApplies(documents)}
 	}
 
 	return deliveries
 }
 
+// fluxApplies returns the Flux Kustomizations among documents that apply a bound
+// folder, keyed by that folder.
+func (v *kustomizationValidator) fluxApplies(
+	documents []map[string]any,
+) map[string][]*kustomizev1.Kustomization {
+	applies := map[string][]*kustomizev1.Kustomization{}
+
+	for _, doc := range documents {
+		kustomization, isFlux, err := decodeFluxKustomization(doc)
+		if err != nil || !isFlux || !fromOwnSource(kustomization) {
+			continue
+		}
+
+		target, _, err := resolveBindingDir(
+			v.dirPath, v.sourceRoots, kustomization, kustomization.Name,
+		)
+		if err != nil {
+			continue
+		}
+
+		if _, bound := v.plan.bindings[target]; bound {
+			applies[target] = append(applies[target], kustomization)
+		}
+	}
+
+	return applies
+}
+
 // fluxRoots returns the folders where delivery starts, each with every folder it
-// reaches through Flux Kustomizations, itself included. A root is reached by no
+// delivers through Flux Kustomizations, itself included. A root is reached by no
 // folder that it does not reach itself, so a cluster folder that also applies
-// itself is still one.
+// itself is still one. A suspended Kustomization delivers nothing, but what only it
+// applies does not become a root either.
 func fluxRoots(deliveries map[string]fluxDelivery) map[string][]string {
 	reached := make(map[string][]string, len(deliveries))
 
 	for dir, delivery := range deliveries {
 		if len(delivery.applies) > 0 {
-			reached[dir] = reachedFolders(deliveries, dir)
+			reached[dir] = reachedFolders(deliveries, dir, true)
 		}
 	}
 
@@ -148,20 +260,22 @@ func fluxRoots(deliveries map[string]fluxDelivery) map[string][]string {
 		}
 
 		if root {
-			roots[dir] = folders
+			roots[dir] = reachedFolders(deliveries, dir, false)
 		}
 	}
 
 	return roots
 }
 
-// reachedFolders returns dir and every folder Flux applies because of it.
-func reachedFolders(deliveries map[string]fluxDelivery, dir string) []string {
+// reachedFolders returns dir and every folder Flux applies because of it, following
+// suspended Kustomizations only when suspended is set.
+func reachedFolders(deliveries map[string]fluxDelivery, dir string, suspended bool) []string {
 	folders := []string{dir}
 
 	for index := 0; index < len(folders); index++ {
-		for target := range deliveries[folders[index]].applies {
-			if !slices.Contains(folders, target) {
+		for target, kustomizations := range deliveries[folders[index]].applies {
+			applied := suspended || slices.ContainsFunc(kustomizations, isActive)
+			if applied && !slices.Contains(folders, target) {
 				folders = append(folders, target)
 			}
 		}
@@ -170,80 +284,87 @@ func reachedFolders(deliveries map[string]fluxDelivery, dir string) []string {
 	return folders
 }
 
+func isActive(kustomization *kustomizev1.Kustomization) bool {
+	return !kustomization.Spec.Suspend
+}
+
 // checkKustomizationVariables checks the objects kustomization applies from target
-// against the variables it defines, and adds what it finds to failures or, when a
-// source is not among documents, to warnings.
+// against the variables it defines, and adds what it finds to findings.
 func (v *kustomizationValidator) checkKustomizationVariables(
-	root string,
+	cluster fluxCluster,
 	target string,
 	kustomization *kustomizev1.Kustomization,
-	documents []map[string]any,
-	failures map[string]error,
-	warnings map[string]struct{},
+	findings *variableFindings,
 ) {
-	if !substitutes(kustomization) {
+	if kustomization.Spec.PostBuild == nil || !isActive(kustomization) {
 		return
 	}
 
-	defined, missing := fluxVariables(kustomization, documents)
-	if len(defined) == 0 && len(missing) == 0 &&
-		kustomization.GetSubstituteStrategy() != kustomizev1.SubstituteStrategyAlways {
-		// Flux leaves every object alone when no variable is defined.
+	defined, missing := fluxVariables(kustomization, cluster.documents)
+
+	// Flux leaves every object alone when no variable is defined.
+	substitutes := len(defined) > 0 ||
+		kustomization.GetSubstituteStrategy() == kustomizev1.SubstituteStrategyAlways
+	if !substitutes && len(missing) == 0 {
 		return
 	}
 
 	owner := fmt.Sprintf(
 		"Flux Kustomization %s/%s (from %s)",
-		kustomization.Namespace, kustomization.Name, relativeTo(v.dirPath, root),
+		kustomization.Namespace, kustomization.Name, relativeTo(v.dirPath, cluster.root),
 	)
 	unchecked := map[string]struct{}{}
 
 	for _, object := range decodeDocuments(v.plan.bindings[target].raw) {
 		undefined, err := undefinedVariables(object, defined)
-		if len(missing) > 0 {
-			for _, name := range undefined {
-				unchecked[name] = struct{}{}
-			}
-
-			continue
+		if err != nil {
+			findings.invalid(describeInvalid(object, owner, err), substitutes, missing)
 		}
 
-		for _, failure := range describeRefusals(object, owner, undefined, err) {
-			failures[failure.Error()] = failure
+		if len(missing) == 0 {
+			findings.refuse(cluster.lenient, describeUndefined(object, owner, undefined))
+		} else {
+			maps.Copy(unchecked, nameSet(undefined))
 		}
 	}
 
 	if len(unchecked) > 0 {
-		warnings[describeUnchecked(owner, unchecked, missing)] = struct{}{}
+		findings.warn(describeUnchecked(owner, unchecked, missing))
 	}
 }
 
-// substitutes reports whether Flux runs substitution for kustomization at all.
-func substitutes(kustomization *kustomizev1.Kustomization) bool {
-	return kustomization.Spec.PostBuild != nil && !kustomization.Spec.Suspend
+func nameSet(names []string) map[string]struct{} {
+	set := make(map[string]struct{}, len(names))
+	for _, name := range names {
+		set[name] = struct{}{}
+	}
+
+	return set
 }
 
 // describeUnchecked names the variables that only a missing source can define.
 func describeUnchecked(owner string, unchecked map[string]struct{}, missing []string) string {
 	return fmt.Sprintf(
-		"could not check whether %s defines %s: %s is not in the validated manifests",
+		"could not check whether %s defines %s: the validated manifests do not hold all of %s",
 		owner,
 		strings.Join(slices.Sorted(maps.Keys(unchecked)), ", "),
 		strings.Join(missing, ", "),
 	)
 }
 
-// describeRefusals returns one failure for each undefined variable in object, which
-// owner applies, and one for err when Flux cannot parse object's substitutions.
-func describeRefusals(object map[string]any, owner string, undefined []string, err error) []error {
-	var failures []error
+// describeInvalid reports that Flux cannot parse the substitutions of object, which
+// owner applies.
+func describeInvalid(object map[string]any, owner string, err error) error {
+	return fmt.Errorf(
+		"%w: %s, applied by %s: %w",
+		ErrInvalidFluxSubstitution, describeObject(object), owner, err,
+	)
+}
 
-	if err != nil {
-		failures = append(failures, fmt.Errorf(
-			"%w: %s, applied by %s: %w",
-			ErrInvalidFluxSubstitution, describeObject(object), owner, err,
-		))
-	}
+// describeUndefined returns one failure for each undefined variable in object, which
+// owner applies.
+func describeUndefined(object map[string]any, owner string, undefined []string) []error {
+	failures := make([]error, 0, len(undefined))
 
 	for _, name := range undefined {
 		failures = append(failures, fmt.Errorf(
@@ -257,8 +378,8 @@ func describeRefusals(object map[string]any, owner string, undefined []string, e
 }
 
 // fluxVariables returns the variable names kustomization's postBuild defines, and
-// the sources that are not among documents. An optional source counts as missing
-// too: the cluster may have it.
+// the sources that documents do not hold completely. An optional source counts as
+// missing too: the cluster may have it.
 func fluxVariables(
 	kustomization *kustomizev1.Kustomization,
 	documents []map[string]any,
@@ -287,7 +408,8 @@ func fluxVariables(
 }
 
 // sourceVariables returns the variable names source defines in documents, and
-// whether it is there at all. SOPS leaves a Secret's keys readable.
+// whether they are all of them: the source is there, and Flux does not leave some of
+// its keys to the cluster. SOPS leaves a Secret's keys readable.
 func sourceVariables(
 	source kustomizev1.SubstituteReference,
 	namespace string,
@@ -304,7 +426,10 @@ func sourceVariables(
 			continue
 		}
 
-		found = true
+		found = object.GetAnnotations()[fluxReconcileAnnotation] != "disabled" && !slices.Contains(
+			[]string{"merge", "ifnotpresent", "ignore"},
+			strings.ToLower(object.GetAnnotations()[fluxSSAAnnotation]),
+		)
 
 		data, _ := document["data"].(map[string]any)
 		names = slices.AppendSeq(names, maps.Keys(data))
@@ -320,7 +445,8 @@ func sourceVariables(
 
 // undefinedVariables returns the variables Flux would refuse in object, sorted. It
 // runs Flux's own substitution on the object's YAML, as kustomize-controller does
-// in its default strict mode, and accepts each refused variable to find the next.
+// in strict mode (the default since 1.9), and accepts each refused variable to find
+// the next.
 func undefinedVariables(object map[string]any, defined map[string]struct{}) ([]string, error) {
 	if fluxsubst.SubstitutionDisabled(object) {
 		return nil, nil

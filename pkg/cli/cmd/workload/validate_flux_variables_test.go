@@ -260,3 +260,216 @@ func TestValidateNotesFluxVariablesItCannotCheck(t *testing.T) {
 		})
 	}
 }
+
+// sharedBaseTree has a base Kustomization that the prod overlay completes with
+// overlayPatch before the cluster receives it.
+func sharedBaseTree(overlayPatch string) map[string]string {
+	files := variableTree(`echo ${cluster}`, "")
+	delete(files, "clusters/prod/variables.yaml")
+	files["clusters/base/kustomization.yaml"] = kustomizationOf("apps.yaml")
+	files["clusters/base/apps.yaml"] = fluxKustomization(
+		"apps", "flux-system", "./apps", "  postBuild:\n    substitute:\n      region: eu\n",
+	)
+	delete(files, "clusters/prod/apps.yaml")
+	files["clusters/prod/kustomization.yaml"] = kustomizationOf("../base") + overlayPatch
+
+	return files
+}
+
+// A base is never applied by itself, so only what an overlay makes of it counts.
+func TestValidateChecksFluxVariablesOfOverlaysNotBases(t *testing.T) {
+	t.Parallel()
+
+	output, err := runVariablesValidate(t, sharedBaseTree(`patches:
+  - patch: |
+      apiVersion: kustomize.toolkit.fluxcd.io/v1
+      kind: Kustomization
+      metadata:
+        name: apps
+        namespace: flux-system
+      spec:
+        postBuild:
+          substitute:
+            cluster: prod
+`))
+	require.NoError(t, err)
+	assert.NotContains(t, output, "could not check")
+
+	_, err = runVariablesValidate(t, sharedBaseTree(""))
+	require.ErrorIs(t, err, workload.ErrUndefinedFluxVariable)
+	require.ErrorContains(t, err, "(from clusters/prod)")
+}
+
+// Flux applies nothing for a suspended Kustomization, its children included.
+func TestValidateIgnoresFluxVariablesBelowSuspendedKustomization(t *testing.T) {
+	t.Parallel()
+
+	tree := func(spec string) map[string]string {
+		files := variableTree(seedScript, "  postBuild:\n    substitute:\n      region: eu\n")
+		files["old/kustomization.yaml"] = kustomizationOf("apps.yaml")
+		files["old/apps.yaml"] = files["clusters/prod/apps.yaml"]
+		files["clusters/prod/apps.yaml"] = fluxKustomization("old", "flux-system", "./old", spec)
+
+		return files
+	}
+
+	_, err := runVariablesValidate(t, tree("  suspend: true\n"))
+	require.NoError(t, err)
+
+	_, err = runVariablesValidate(t, tree(""))
+	require.ErrorIs(t, err, workload.ErrUndefinedFluxVariable)
+}
+
+// Syntax Flux cannot parse fails whatever a missing source holds, once Flux
+// substitutes at all.
+func TestValidateReportsUnparsableFluxSubstitutionWithMissingSource(t *testing.T) {
+	t.Parallel()
+
+	const script = `echo ${list[0]}`
+
+	_, err := runVariablesValidate(t, variableTree(
+		script, variablesFrom("Secret")+"    substitute:\n      region: eu\n",
+	))
+	require.ErrorIs(t, err, workload.ErrInvalidFluxSubstitution)
+
+	output, err := runVariablesValidate(t, variableTree(script, variablesFrom("Secret")))
+	require.NoError(t, err)
+	assert.Contains(t, output, "invalid Flux substitution")
+	assert.Contains(t, output, "Secret flux-system/variables")
+}
+
+// The cluster may hold more keys of a source that Flux only merges into.
+func TestValidateNotesFluxVariablesOfPartialSource(t *testing.T) {
+	t.Parallel()
+
+	files := variableTree(seedScript, variablesFrom("ConfigMap"))
+	files["clusters/prod/variables.yaml"] = `apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: variables
+  namespace: flux-system
+  annotations:
+    kustomize.toolkit.fluxcd.io/ssa: Merge
+data:
+  region: eu
+`
+
+	output, err := runVariablesValidate(t, files)
+	require.NoError(t, err)
+	assert.Contains(t, output, "could not check")
+}
+
+// Two clusters that compose one folder differently leave it unbound, which must
+// not look like a pass.
+func TestValidateNotesFluxVariablesOfUnboundFolder(t *testing.T) {
+	t.Parallel()
+
+	files := variableTree(seedScript, "  targetNamespace: web\n"+variablesFrom("ConfigMap"))
+	files["clusters/local/kustomization.yaml"] = kustomizationOf("variables.yaml", "apps.yaml")
+	files["clusters/local/variables.yaml"] = files["clusters/prod/variables.yaml"]
+	files["clusters/local/apps.yaml"] = fluxKustomization(
+		"apps", "flux-system", "./apps", "  targetNamespace: local\n"+variablesFrom("ConfigMap"),
+	)
+
+	output, err := runVariablesValidate(t, files)
+	require.NoError(t, err)
+	assert.Contains(t, output, "could not check every Flux variable")
+}
+
+// fluxInstance is a FluxInstance that installs version, with patches appended to
+// its spec.
+func fluxInstance(version, patches string) string {
+	return `apiVersion: fluxcd.controlplane.io/v1
+kind: FluxInstance
+metadata:
+  name: flux
+  namespace: flux-system
+spec:
+  distribution:
+    version: "` + version + `"
+    registry: ghcr.io/fluxcd
+` + patches
+}
+
+const lenientPatch = `  kustomize:
+    patches:
+      - target: {kind: Deployment, name: kustomize-controller}
+        patch: |
+          - op: add
+            path: /spec/template/spec/containers/0/args/-
+            value: --feature-gates=StrictPostBuildSubstitutions=false
+`
+
+// Flux before 2.9 applies undefined variables, and later ones can be told to.
+func TestValidateWarnsAboutUndefinedVariablesFluxApplies(t *testing.T) {
+	t.Parallel()
+
+	tests := map[string]struct {
+		instance string
+		lenient  bool
+	}{
+		"minor before strict": {instance: fluxInstance("2.8.x", ""), lenient: true},
+		"exact before strict": {instance: fluxInstance("v2.8.1", ""), lenient: true},
+		"switched off":        {instance: fluxInstance("2.x", lenientPatch), lenient: true},
+		"first strict":        {instance: fluxInstance("2.9.x", "")},
+		"two-digit minor":     {instance: fluxInstance("2.10.x", "")},
+		"latest":              {instance: fluxInstance("2.x", "")},
+	}
+
+	for name, test := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			files := variableTree(seedScript, variablesFrom("ConfigMap"))
+			files["clusters/prod/kustomization.yaml"] = kustomizationOf(
+				"variables.yaml", "apps.yaml", "flux.yaml",
+			)
+			files["clusters/prod/flux.yaml"] = test.instance
+
+			output, err := runVariablesValidate(t, files)
+			if !test.lenient {
+				require.ErrorIs(t, err, workload.ErrUndefinedFluxVariable)
+
+				return
+			}
+
+			require.NoError(t, err)
+			assert.Contains(t, output, "refers to ${seed}")
+			assert.Contains(t, output, "replaces it with nothing")
+		})
+	}
+}
+
+// ksail.yaml pins Flux when the repository has no FluxInstance. Syntax Flux cannot
+// parse fails on every version.
+//
+//nolint:paralleltest // t.Chdir cannot be combined with t.Parallel.
+func TestValidateReadsPinnedFluxVersionForVariables(t *testing.T) {
+	validate := func(script string) (string, error) {
+		files := map[string]string{"ksail.yaml": `apiVersion: ksail.io/v1alpha1
+kind: Cluster
+metadata:
+  name: test
+spec:
+  workload:
+    sourceDirectory: k8s
+    flux:
+      distributionVersion: 2.8.x
+`}
+		for path, content := range variableTree(script, variablesFrom("ConfigMap")) {
+			files["k8s/"+path] = content
+		}
+
+		t.Chdir(writeTree(t, files))
+
+		return runValidate(t, "k8s", "--skip-helm-render",
+			"--schema-location-mode", "only", "--schema-location", t.TempDir())
+	}
+
+	output, err := validate(seedScript)
+	require.NoError(t, err)
+	assert.Contains(t, output, "replaces it with nothing")
+
+	_, err = validate(`echo ${list[0]}`)
+	require.ErrorIs(t, err, workload.ErrInvalidFluxSubstitution)
+}
