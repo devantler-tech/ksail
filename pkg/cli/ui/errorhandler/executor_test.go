@@ -262,6 +262,7 @@ func TestCommandErrorNamesUnreachableDocker(t *testing.T) {
 	tunnel := wrap(unreachableDocker(t, "tcp://127.0.0.1:1"))
 	short := "Cannot connect to the Docker daemon at unix:///nonexistent.sock. " +
 		"Is the docker daemon running?"
+	hint := "\nStart Docker. If it already runs, set DOCKER_HOST to its address."
 	joined := errors.Join(wrap(unreachable), errTestBoom)
 	windows := wrap(unopenedPipe(t, fs.ErrNotExist))
 	noAccess := wrap(unopenedPipe(t, fs.ErrPermission))
@@ -272,16 +273,16 @@ func TestCommandErrorNamesUnreachableDocker(t *testing.T) {
 	}{
 		"nested": {
 			wrap(unreachable),
-			short + "\nStart Docker. If it already runs, set DOCKER_HOST to its address.\nDetails: failed to setup registries: failed to list: " + short,
+			short + hint + "\nDetails: failed to setup registries: failed to list: " + short,
 		},
-		"alone":           {unreachable, short + "\nStart Docker. If it already runs, set DOCKER_HOST to its address."},
+		"alone":           {unreachable, short + hint},
 		"other error":     {wrap(errTestBoom), "failed to setup registries: failed to list: boom"},
 		"two joined ones": {joined, joined.Error()},
 		"over a tunnel":   {tunnel, tunnel.Error()},
 		"stopped on Windows": {
 			windows,
 			"Cannot connect to the Docker daemon at npipe:////./pipe/docker_engine. " +
-				"Is the docker daemon running?\nStart Docker. If it already runs, set DOCKER_HOST to its address.\nDetails: " + windows.Error(),
+				"Is the docker daemon running?" + hint + "\nDetails: " + windows.Error(),
 		},
 		"no access on Windows": {noAccess, noAccess.Error()},
 	} {
