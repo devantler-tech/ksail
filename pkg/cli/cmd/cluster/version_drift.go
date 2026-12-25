@@ -4,6 +4,7 @@ import (
 	"errors"
 	"strings"
 
+	v1alpha1 "github.com/devantler-tech/ksail/v7/pkg/apis/cluster/v1alpha1"
 	"github.com/devantler-tech/ksail/v7/pkg/cli/setup/localregistry"
 	"github.com/devantler-tech/ksail/v7/pkg/notify"
 	"github.com/devantler-tech/ksail/v7/pkg/svc/provisioner/cluster/clusterupdate"
@@ -29,14 +30,20 @@ type versionDimension struct {
 	suffix string
 	// pinnedVersion is the explicitly pinned target, or "" to follow latest.
 	pinnedVersion string
-	// rolling reports whether reaching the target rolls nodes (Talos OS upgrade)
-	// rather than recreating; it selects the change impact category.
-	rolling bool
-	// planner validates pinned targets and reports a distribution-specific impact.
+	// category says what reaching the target does to the cluster.
+	category clusterupdate.ChangeCategory
+	// planner validates pinned Kubernetes targets.
 	planner clusterupdate.KubernetesUpgradePlanner
 	// imagePlanner checks boot-image drift when the OS version already matches.
 	imagePlanner clusterupdate.DistributionImagePlanner
 	clusterName  string
+	// upgrader says which upgrades it would skip.
+	upgrader clusterupdate.Upgrader
+	// recreatedVersion is the Kubernetes version the cluster gets when a new distribution version
+	// recreates it. Empty when that does not decide the version.
+	recreatedVersion string
+	// supported leaves out versions the cluster cannot run.
+	supported []func(versionresolver.Version) bool
 }
 
 // mergeVersionDrift computes read-only version-reconciliation drift — the same
@@ -50,21 +57,75 @@ type versionDimension struct {
 // because resolving "latest" performs OCI registry lookups, which would otherwise
 // make `cluster diff` network-dependent and fire its --exit-code CI gate whenever
 // upstream cuts a release.
+//
+// It returns false when it could not read the running versions.
 func mergeVersionDrift(
 	cmd *cobra.Command,
 	ctx *localregistry.Context,
 	mainDiff *clusterupdate.UpdateResult,
-) {
+) bool {
 	upgrader, current, ok := loadVersionUpgrader(cmd, ctx)
 	if !ok {
-		return
+		return false
 	}
 
 	resolver := versionresolver.NewPromotionAwareResolver(versionresolver.NewOCIResolver())
 
-	for _, dimension := range versionDimensions(ctx, upgrader, current) {
-		mergeDimensionDrift(cmd, mainDiff, resolver, dimension)
+	mergeDimensionsDrift(cmd, mainDiff, resolver, upgrader, current,
+		versionDimensions(ctx, upgrader, current))
+
+	return true
+}
+
+// mergeDimensionsDrift merges the drift of each dimension. Like update, it checks which
+// Kubernetes versions are supported against the distribution version update would end on.
+func mergeDimensionsDrift(
+	cmd *cobra.Command,
+	mainDiff *clusterupdate.UpdateResult,
+	resolver versionresolver.Resolver,
+	upgrader clusterupdate.Upgrader,
+	current *clusterupdate.VersionInfo,
+	dimensions []versionDimension,
+) {
+	recreated := false
+
+	for _, dimension := range dimensions {
+		if recreated && dimension.recreatedVersion != "" {
+			mergeRecreatedVersion(mainDiff, dimension)
+
+			continue
+		}
+
+		if dimension.supported != nil {
+			dimension.supported = supportedKubernetesVersions(upgrader, current)
+		}
+
+		target := mergeDimensionDrift(cmd, mainDiff, resolver, dimension)
+		if target == "" || dimension.label != distributionLabel {
+			continue
+		}
+
+		recreated = dimension.category == clusterupdate.ChangeCategoryRecreateRequired
+
+		if upgradesDistributionInPlace(upgrader) {
+			planned := *current
+			planned.DistributionVersion = target
+			current = &planned
+		}
 	}
+}
+
+// mergeRecreatedVersion reports the version that recreating the cluster gives it, which can also be
+// an older one.
+func mergeRecreatedVersion(mainDiff *clusterupdate.UpdateResult, dimension versionDimension) {
+	if versionsEqual(dimension.currentVersion, dimension.recreatedVersion) {
+		return
+	}
+
+	dimension.category = clusterupdate.ChangeCategoryRecreateRequired
+	appendVersionChange(
+		mainDiff, dimension, dimension.recreatedVersion, "version the recreated cluster gets",
+	)
 }
 
 // loadVersionUpgrader creates a provisioner for the configured cluster and, when
@@ -126,49 +187,62 @@ func versionDimensions(
 			currentVersion: current.DistributionVersion,
 			suffix:         upgrader.VersionSuffix(),
 			pinnedVersion:  upgrader.PinnedDistributionVersion(),
-			// A distinct distribution image ref means a separately-versioned OS
-			// (Talos) that upgrades by rolling reboot; otherwise the distribution
-			// version equals Kubernetes and only recreation moves it.
-			rolling:      upgrader.DistributionImageRef() != "",
-			imagePlanner: imagePlanner,
-			clusterName:  resolveClusterNameFromContext(ctx),
+			category:       versionUpgradeCategory(ctx, upgrader, distributionLabel),
+			imagePlanner:   imagePlanner,
+			upgrader:       upgrader,
+			clusterName:    resolveClusterNameFromContext(ctx),
 		},
 		{
-			label:          "Kubernetes",
-			imageRef:       upgrader.KubernetesImageRef(),
-			currentVersion: current.KubernetesVersion,
-			suffix:         upgrader.VersionSuffix(),
-			pinnedVersion:  kubePin,
-			rolling:        false,
-			planner:        planner,
+			label:            kubernetesLabel,
+			imageRef:         upgrader.KubernetesImageRef(),
+			currentVersion:   current.KubernetesVersion,
+			suffix:           upgrader.VersionSuffix(),
+			pinnedVersion:    kubePin,
+			category:         versionUpgradeCategory(ctx, upgrader, kubernetesLabel),
+			planner:          planner,
+			recreatedVersion: recreatedKubernetesVersion(ctx, upgrader),
+			upgrader:         upgrader,
+			supported:        supportedKubernetesVersions(upgrader, current),
 		},
 	}
 }
 
 // mergeDimensionDrift resolves one dimension's target version and, when the
-// cluster is behind it, appends a drift change to the diff result.
+// cluster is behind it, appends a drift change to the diff result and returns the target.
 func mergeDimensionDrift(
 	cmd *cobra.Command,
 	mainDiff *clusterupdate.UpdateResult,
 	resolver versionresolver.Resolver,
 	dimension versionDimension,
-) {
+) string {
 	target, reason, ok := resolveDimensionTarget(cmd, resolver, dimension)
 	if !ok {
-		return
+		return ""
 	}
 
 	if isDowngrade(dimension.currentVersion, target) {
-		return
+		return ""
 	}
 
 	if versionsEqual(dimension.currentVersion, target) {
 		mergeDistributionImageDrift(cmd, mainDiff, dimension)
 
-		return
+		return ""
+	}
+
+	if reportSkippedUpgrade(
+		cmd.Context(),
+		cmd.ErrOrStderr(),
+		dimension.upgrader,
+		dimension.label,
+		target,
+	) {
+		return ""
 	}
 
 	appendVersionChange(mainDiff, dimension, target, reason)
+
+	return target
 }
 
 func mergeDistributionImageDrift(
@@ -207,6 +281,30 @@ func mergeDistributionImageDrift(
 	}
 }
 
+// versionUpgradeCategory says what an upgrade of the distribution or Kubernetes version does
+// to the cluster. Only Talos upgrades running nodes. EKS plans its own Kubernetes upgrades.
+func versionUpgradeCategory(
+	ctx *localregistry.Context,
+	upgrader clusterupdate.Upgrader,
+	label string,
+) clusterupdate.ChangeCategory {
+	planner, ok := upgrader.(clusterupdate.KubernetesUpgradePlanner)
+
+	switch {
+	case ok && label != distributionLabel:
+		return planner.KubernetesUpgradeCategory()
+	case ctx.ClusterCfg.Spec.Cluster.Distribution != v1alpha1.DistributionTalos:
+		return clusterupdate.ChangeCategoryRecreateRequired
+	case label != distributionLabel:
+		// Talos upgrades Kubernetes on the running nodes.
+		return clusterupdate.ChangeCategoryInPlace
+	case ctx.ClusterCfg.Spec.Cluster.Provider == v1alpha1.ProviderDocker:
+		return clusterupdate.ChangeCategoryRecreateRequired
+	default:
+		return clusterupdate.ChangeCategoryRebootRequired
+	}
+}
+
 // resolveDimensionTarget returns the target version for a dimension: the pinned
 // value when set (no network access), otherwise the latest stable version
 // discovered from the OCI registry. ok is false when there is no target to
@@ -237,12 +335,33 @@ func resolveDimensionTarget(
 		return normalizeVersionTag(dimension.pinnedVersion), pinnedViaConfigurationReason, true
 	}
 
+	return latestDimensionTarget(cmd, resolver, dimension)
+}
+
+// latestDimensionTarget returns the newest version from the OCI registry that the cluster can
+// be upgraded to.
+func latestDimensionTarget(
+	cmd *cobra.Command,
+	resolver versionresolver.Resolver,
+	dimension versionDimension,
+) (string, string, bool) {
 	if dimension.imageRef == "" {
+		return "", "", false
+	}
+
+	if reportSkippedUpgrade(
+		cmd.Context(),
+		cmd.ErrOrStderr(),
+		dimension.upgrader,
+		dimension.label,
+		dimension.currentVersion,
+	) {
 		return "", "", false
 	}
 
 	path, err := versionresolver.ComputeUpgradePath(
 		cmd.Context(), resolver, dimension.imageRef, dimension.currentVersion, dimension.suffix,
+		dimension.supported...,
 	)
 	if err != nil {
 		if errors.Is(err, versionresolver.ErrNoUpgradesAvailable) &&
@@ -258,7 +377,7 @@ func resolveDimensionTarget(
 		return "", "", false
 	}
 
-	return path[len(path)-1].Version.Original, "latest stable available upstream", true
+	return path[len(path)-1].Version.Original, "latest supported version", true
 }
 
 // appendVersionChange records a version drift as a Change in the appropriate
@@ -273,16 +392,8 @@ func appendVersionChange(
 		Field:    strings.ToLower(dimension.label) + ".version",
 		OldValue: dimension.currentVersion,
 		NewValue: target,
-		Category: clusterupdate.ChangeCategoryRecreateRequired,
+		Category: dimension.category,
 		Reason:   "version reconciliation (" + reason + ")",
-	}
-
-	if dimension.rolling {
-		change.Category = clusterupdate.ChangeCategoryRebootRequired
-	}
-
-	if dimension.planner != nil {
-		change.Category = dimension.planner.KubernetesUpgradeCategory()
 	}
 
 	switch change.Category {

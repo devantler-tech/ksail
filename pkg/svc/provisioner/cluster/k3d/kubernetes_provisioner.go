@@ -257,7 +257,7 @@ func (p *K3kProvisioner) Delete(ctx context.Context, name string) error {
 
 	// The guard policy and binding are cluster-scoped, so the namespace delete above does not
 	// reach them.
-	err = p.deletePrivilegedPodGuard(ctx, clusterName)
+	err = DeletePrivilegedPodGuard(ctx, p.hostClientset, clusterName)
 	if err != nil {
 		return err
 	}
@@ -768,7 +768,7 @@ const privilegedPodGuardMessage = "only KSail-managed k3k server pods may use pr
 	"host-level pod settings in this namespace"
 
 func (p *K3kProvisioner) ensurePrivilegedPodGuard(ctx context.Context, clusterName string) error {
-	name := p.privilegedPodGuardName(clusterName)
+	name := privilegedPodGuardName(clusterName)
 
 	err := p.applyPrivilegedPodGuardPolicy(ctx, name, clusterName)
 	if err != nil {
@@ -945,11 +945,16 @@ func (p *K3kProvisioner) applyPrivilegedPodGuardBinding(
 	)
 }
 
-// deletePrivilegedPodGuard removes the cluster-scoped guard resources. They are not namespaced, so
-// deleting the cluster's namespace leaves them behind on the host cluster.
-func (p *K3kProvisioner) deletePrivilegedPodGuard(ctx context.Context, clusterName string) error {
-	name := p.privilegedPodGuardName(clusterName)
-	admission := p.hostClientset.AdmissionregistrationV1()
+// DeletePrivilegedPodGuard removes the guard policy and binding of one nested cluster from its host
+// cluster. They are not namespaced, so deleting the cluster's namespace leaves them behind. A guard
+// that is already gone is not an error.
+func DeletePrivilegedPodGuard(
+	ctx context.Context,
+	hostClientset kubernetes.Interface,
+	clusterName string,
+) error {
+	name := privilegedPodGuardName(clusterName)
+	admission := hostClientset.AdmissionregistrationV1()
 
 	err := admission.ValidatingAdmissionPolicyBindings().
 		Delete(ctx, name, metav1.DeleteOptions{})
@@ -965,7 +970,7 @@ func (p *K3kProvisioner) deletePrivilegedPodGuard(ctx context.Context, clusterNa
 	return nil
 }
 
-func (p *K3kProvisioner) privilegedPodGuardName(clusterName string) string {
+func privilegedPodGuardName(clusterName string) string {
 	name := fmt.Sprintf("ksail-k3k-%s-pod-security", clusterName)
 	if len(name) <= maxObjectNameLength {
 		return name

@@ -86,11 +86,8 @@ updates:
           - "filippo.io/age"
           # Waits for the Kubernetes version that KSail builds on (ksail#8382).
           - "github.com/siderolabs/go-kubernetes"
-          # Both need newer libraries than Kyverno and vCluster support (ksail#7259).
+          # Needs newer libraries than Kyverno and vCluster support (ksail#7259).
           - "github.com/derailed/k9s"
-          - "github.com/sigstore/sigstore-go"
-          # Its glob library does not work with the Open Policy Agent yet (ksail#9046).
-          - "github.com/golangci/golangci-lint/v2"
         update-types:
           - minor
           - patch
@@ -186,6 +183,12 @@ updates:
         update-types:
           - minor
           - patch
+    ignore:
+      # The notice workflow, its trust policy and a contract test must all name the same
+      # reviewed commit. Dependabot moves only one of the three, and offers every new commit
+      # on main although the file did not change, so each of its PRs fails (ksail#9129).
+      # When commit-go-notices.yaml changes, move all three by hand.
+      - dependency-name: "devantler-tech/ksail/.github/workflows/commit-go-notices.yaml"
 
   # The workflow that the CI/CD guide shows. It is only an example, so once a month is enough.
   - package-ecosystem: github-actions

@@ -21,6 +21,11 @@ func (c *Client) SetRetryConfig(maxAttempts int, baseWait, maxWait time.Duration
 	c.retryMaxWait = maxWait
 }
 
+// SetCatalogBaseURL points the lookup of custom resource schemas at a test server.
+func (c *Client) SetCatalogBaseURL(url string) {
+	c.catalogBaseURL = url
+}
+
 // MaxRetryAttempts exposes maxRetryAttempts for black-box test assertions.
 func (c *Client) MaxRetryAttempts() int {
 	return c.maxRetryAttempts

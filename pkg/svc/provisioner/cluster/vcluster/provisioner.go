@@ -83,6 +83,9 @@ const dockerDriver = "docker"
 // only handling it gets.
 // "unexpected status 618" is GitHub redirecting the install script's download to an
 // address that has already expired; a new request gets a fresh one (#8685).
+// "\": EOF" is a registry closing the connection before it answers; it follows the
+// quoted address in Go's HTTP error, so prose that mentions EOF does not match.
+// "unexpected EOF" is the connection closing partway through a download.
 func transientCreateErrors() []string {
 	return []string{
 		"Failed to connect to bus",
@@ -96,8 +99,15 @@ func transientCreateErrors() []string {
 		"temporary failure in name resolution",
 		"Node couldn't join",
 		"unexpected status 618",
+		"\": EOF",
+		"unexpected EOF",
 	}
 }
+
+// silentStartFailure is the start step ending without any output in a container that had
+// just come up. Its cause is unknown, so only a message that ends here is retried: output
+// after it names a cause, which another try may not change.
+const silentStartFailure = "failed to start vCluster standalone: exit status 6:"
 
 // createDockerFn matches the signature of cli.CreateDocker for dependency injection.
 type createDockerFn func(
@@ -265,7 +275,7 @@ func isTransientCreateError(err error) bool {
 		}
 	}
 
-	return false
+	return strings.HasSuffix(strings.TrimSpace(msg), silentStartFailure)
 }
 
 // cleanupFailedCreate attempts to delete a partially-created vCluster so that

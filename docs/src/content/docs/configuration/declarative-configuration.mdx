@@ -441,7 +441,7 @@ KSail cannot infer a Talos release from a custom ISO ID and refuses to generate 
 
 The Kubernetes version is set at the top level (`spec.cluster.kubernetesVersion`), not under `talos`:
 
-- `kubernetesVersion` – Pin the Kubernetes version (e.g. `v1.32.0`). When unset, `cluster update` keeps the version already running (no unrequested upgrade) and new clusters default to one compatible with the pinned `talos.version`
+- `kubernetesVersion` – Pin the Kubernetes version (e.g. `v1.32.0`). When unset, `cluster update` follows the newest version your Talos version supports and new clusters default to one compatible with the pinned `talos.version`
 
 **Provider options (`spec.provider`):** infrastructure provider options (Hetzner, Omni, AWS, GCP, Kubernetes) are documented in the generated [spec.provider (ProviderSpec)](#specprovider-providerspec) sections below.
 
@@ -697,7 +697,7 @@ ports:
 
 **Default:** `talos/` directory
 
-Talos uses a directory structure for [Talos machine configuration patches](https://www.talos.dev/latest/reference/configuration/). Place YAML patch files in `talos/cluster/` (all nodes), `talos/control-planes/`, or `talos/workers/`:
+Talos uses a directory structure for [Talos machine configuration patches](https://docs.siderolabs.com/talos/v1.14/reference/configuration/overview). Place YAML patch files in `talos/cluster/` (all nodes), `talos/control-planes/`, or `talos/workers/`:
 
 ```yaml
 # talos/cluster/kubelet.yaml  (applies to all nodes)
@@ -707,7 +707,7 @@ machine:
       max-pods: "250"
 ```
 
-See [Talos Configuration Reference](https://www.talos.dev/latest/reference/configuration/) for patch syntax. Use `spec.cluster.talos` to configure node counts:
+See [Talos Configuration Reference](https://docs.siderolabs.com/talos/v1.14/reference/configuration/overview) for patch syntax. Use `spec.cluster.talos` to configure node counts:
 
 ```yaml
 spec:

@@ -128,10 +128,9 @@ func (p *Provisioner) createTalosClientFromBundle(
 	// Fallback: use the in-memory bundle's TalosConfig (works for first-time creation).
 	if p.talosConfigs != nil && p.talosConfigs.Bundle() != nil {
 		if talosConf := p.talosConfigs.Bundle().TalosConfig(); talosConf != nil {
-			client, err := talosclient.New(ctx,
-				talosclient.WithEndpoints(nodeIP),
-				talosclient.WithConfig(talosConf),
-			)
+			client, err := talosclient.New(ctx, append(
+				p.nodeConnectionOptions(ctx, nodeIP), talosclient.WithConfig(talosConf),
+			)...)
 			if err != nil {
 				return nil, fmt.Errorf("failed to create Talos client with config: %w", err)
 			}
@@ -186,10 +185,9 @@ func (p *Provisioner) tryClientFromSavedConfig(
 		return nil, caErr
 	}
 
-	client, err := talosclient.New(ctx,
-		talosclient.WithEndpoints(nodeIP),
-		talosclient.WithConfig(savedCfg),
-	)
+	client, err := talosclient.New(ctx, append(
+		p.nodeConnectionOptions(ctx, nodeIP), talosclient.WithConfig(savedCfg),
+	)...)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create Talos client from saved config: %w", err)
 	}

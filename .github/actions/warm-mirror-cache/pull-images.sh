@@ -4,6 +4,19 @@
 # system tests can still get that image from its own registry.
 set -euo pipefail
 
+# fill_mirror <mirror reference>: downloads the whole image through the mirror and throws it away.
+# docker pull would skip a layer that another image already unpacked to the same content, so the
+# mirror would never receive it.
+fill_mirror() {
+	local ref=$1 name=${1%%@*} target status=0
+	# skopeo takes a tag or a digest, never both.
+	[[ "$ref" != *@* || "${name##*/}" != *:* ]] || ref="${name%:*}@${ref#*@}"
+	target=$(mktemp -d)
+	skopeo copy --quiet --retry-times 3 --src-tls-verify=false "docker://$ref" "dir:$target" || status=$?
+	rm -rf "$target"
+	return "$status"
+}
+
 # pull_image <image>: prints what it did, and "FAILED <image>" when nothing worked.
 pull_image() {
 	local image=$1 ref first="${1%%/*}"
@@ -30,16 +43,16 @@ pull_image() {
 	*) ref="localhost:5000/library/$image" ;;
 	esac
 
-	if docker pull "$ref" --quiet 2>/dev/null; then
-		return
-	fi
-
 	if [[ "$ref" != "$image" ]]; then
-		echo "⚠️ Mirror failed, trying direct: $image"
-
-		if docker pull "$image" --quiet 2>/dev/null; then
+		if fill_mirror "$ref"; then
+			echo "$ref"
 			return
 		fi
+		echo "⚠️ Mirror failed, trying direct: $image"
+	fi
+
+	if docker pull "$image" --quiet 2>/dev/null; then
+		return
 	fi
 
 	echo "FAILED $image"
