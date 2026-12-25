@@ -1,0 +1,48 @@
+---
+/**
+ * DemoVideo — a terminal recording that downloads only when it comes into view.
+ *
+ * The recordings are about 2 MB, so an `autoplay` attribute would make them compete
+ * with the page's own content on a slow connection. Playback starts from a script
+ * instead. Without JavaScript, or for visitors who ask for reduced motion, the
+ * recording waits for the play button.
+ *
+ * There is no GIF fallback inside `<video>`: browsers download it as well.
+ *
+ * Usage (from MDX):
+ *   <DemoVideo src="/demos/cluster-lifecycle.mp4" label="What the recording shows" />
+ */
+interface Props {
+  src: string;
+  label: string;
+}
+
+const { src, label } = Astro.props;
+---
+
+<video class="demo-recording" data-demo-video preload="none" loop muted playsinline controls width="900" height="525" aria-label={label}>
+  <source src={src} type="video/mp4" />
+  <a href={src}>{label}</a>
+</video>
+
+<style>
+  video {
+    height: auto;
+    aspect-ratio: 900 / 525;
+    background: #1e1e2e;
+  }
+</style>
+
+<script>
+  if (!matchMedia("(prefers-reduced-motion: reduce)").matches) {
+    const observer = new IntersectionObserver((entries) => {
+      for (const { isIntersecting, target } of entries) {
+        if (!isIntersecting) continue;
+        observer.unobserve(target);
+        // A browser may refuse to start playback; the controls still work then.
+        (target as HTMLVideoElement).play().catch(() => {});
+      }
+    });
+    document.querySelectorAll("[data-demo-video]").forEach((video) => observer.observe(video));
+  }
+</script>

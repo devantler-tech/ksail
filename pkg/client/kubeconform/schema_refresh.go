@@ -33,14 +33,23 @@ func DefaultSchemaCacheDir() string {
 }
 
 // NewSchemaRefresh creates an owned private cache without modifying persistent
-// entries. The caller must close it on every path and commit only after validation.
+// schemas. It first forgets which types the catalog had no schema for: such a type
+// also fails the refresh, so waiting for a success would keep the record.
+// The caller must close it on every path and commit only after validation.
 func NewSchemaRefresh() (*SchemaRefresh, error) {
+	target := DefaultSchemaCacheDir()
+
+	err := forgetMissingSchemas(target)
+	if err != nil {
+		return nil, err
+	}
+
 	directory, err := os.MkdirTemp("", "ksail-schema-refresh-")
 	if err != nil {
 		return nil, fmt.Errorf("create schema refresh cache: %w", err)
 	}
 
-	return &SchemaRefresh{directory: directory, target: DefaultSchemaCacheDir()}, nil
+	return &SchemaRefresh{directory: directory, target: target}, nil
 }
 
 // CacheDirectory exposes the private cache location without making its cleanup
@@ -94,7 +103,7 @@ func (refresh *SchemaRefresh) Commit() error {
 		}
 	}
 
-	return forgetMissingSchemas(refresh.target)
+	return nil
 }
 
 // Close removes only this refresh's owned temporary directory. It is idempotent.

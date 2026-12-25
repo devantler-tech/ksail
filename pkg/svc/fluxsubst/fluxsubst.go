@@ -499,6 +499,7 @@ func schemaCacheDir() string {
 // schemaURLs returns the URLs kubeconform downloads (and caches) a schema for the given
 // apiVersion/kind from, in lookup order: the built-in Kubernetes schemas, in kubeconform's
 // default and strict variants, then the datree CRDs catalog for a grouped API.
+// The catalog comes first for extensions such as gateway.networking.k8s.io.
 //
 // The built-in URL mirrors kubeconform's "default" schema location at Kubernetes version
 // "master": its kind suffix uses only the first label of the API group, so
@@ -524,10 +525,16 @@ func schemaURLs(apiVersion, kind string) []string {
 	}
 
 	if group != "" {
-		urls = append(urls, fmt.Sprintf(
+		catalogURL := fmt.Sprintf(
 			"https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/%s/%s_%s.json",
 			group, kindLower, version,
-		))
+		)
+
+		if kubeconform.IsKubernetesExtensionVersion(apiVersion) {
+			return append([]string{catalogURL}, urls...)
+		}
+
+		urls = append(urls, catalogURL)
 	}
 
 	return urls
