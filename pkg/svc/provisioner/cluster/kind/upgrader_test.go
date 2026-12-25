@@ -207,6 +207,10 @@ func TestGetCurrentVersions_RunningNodesDecide(t *testing.T) {
 		t.Errorf("KubernetesVersion = %q, want the one that runs", info.KubernetesVersion)
 	}
 
+	if cfg.Nodes[0].Image != "kindest/node:v1.37.0" {
+		t.Errorf("Image = %q, want the one that runs", cfg.Nodes[0].Image)
+	}
+
 	// An unknown version must stop the update, not count as the one in the file.
 	infra.On("ListNodes", mock.Anything, "test").Return(nil, context.DeadlineExceeded).Once()
 

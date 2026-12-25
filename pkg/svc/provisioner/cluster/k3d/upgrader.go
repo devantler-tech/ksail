@@ -51,6 +51,12 @@ func (k *Provisioner) GetCurrentVersions(
 		image = k3sImage(k)
 	}
 
+	// The rest of the update works from this config. A cluster that is recreated for another reason
+	// must keep the version it runs, and an added agent must get the version of the servers.
+	if k.simpleCfg != nil {
+		k.simpleCfg.Image = image
+	}
+
 	tag := clusterupdate.ExtractTag(image)
 
 	return &clusterupdate.VersionInfo{

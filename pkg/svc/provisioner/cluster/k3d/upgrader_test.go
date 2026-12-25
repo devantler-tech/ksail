@@ -191,6 +191,10 @@ func TestGetCurrentVersions_RunningNodesDecide(t *testing.T) {
 		t.Errorf("KubernetesVersion = %q, want the one that runs", info.KubernetesVersion)
 	}
 
+	if cfg.Image != "rancher/k3s:v1.37.4-k3s1" {
+		t.Errorf("Image = %q, want the one that runs for the rest of the update", cfg.Image)
+	}
+
 	// An unknown version must stop the update, not count as the one in the file.
 	_, err = k3dprovisioner.NewProvisioner(cfg, "").
 		WithRunningImageForTest("", context.DeadlineExceeded).

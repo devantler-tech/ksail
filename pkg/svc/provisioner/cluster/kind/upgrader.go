@@ -46,6 +46,10 @@ func (k *Provisioner) GetCurrentVersions(
 		image = nodeImage(k)
 	}
 
+	// The rest of the update works from this config. A cluster that is recreated for another reason
+	// must keep the version it runs.
+	k.setNodeImage(image)
+
 	tag := clusterupdate.ExtractTag(image)
 
 	return &clusterupdate.VersionInfo{
@@ -57,15 +61,20 @@ func (k *Provisioner) GetCurrentVersions(
 // PrepareConfigForVersion updates the Kind configuration to use the specified
 // version so that a subsequent cluster recreation uses the new image.
 func (k *Provisioner) PrepareConfigForVersion(_ string, version string) error {
+	k.setNodeImage("kindest/node:" + version)
+
+	return nil
+}
+
+// setNodeImage sets the image of every node in the config.
+func (k *Provisioner) setNodeImage(image string) {
 	if k.kindConfig == nil {
-		return nil
+		return
 	}
 
 	for i := range k.kindConfig.Nodes {
-		k.kindConfig.Nodes[i].Image = "kindest/node:" + version
+		k.kindConfig.Nodes[i].Image = image
 	}
-
-	return nil
 }
 
 // nodeImage returns the Kind node image from the config, falling back to the default.
