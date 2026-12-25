@@ -22,7 +22,11 @@ func TestInfoSaysWhatToDoWhenDockerIsNotRunning(t *testing.T) {
 
 	err := errorhandler.NewExecutor().Execute(cmd)
 
-	require.ErrorContains(t, err, "Cannot connect to the Docker daemon at unix:///no-docker/docker.sock")
+	require.ErrorContains(
+		t,
+		err,
+		"Cannot connect to the Docker daemon at unix:///no-docker/docker.sock",
+	)
 	require.ErrorContains(t, err, "Start Docker.")
 	require.ErrorContains(t, err, `look up cluster "local"`)
 }
