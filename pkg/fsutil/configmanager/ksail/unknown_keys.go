@@ -3,6 +3,8 @@ package configmanager
 import (
 	"bytes"
 	"fmt"
+	"io"
+	"maps"
 	"path/filepath"
 	"reflect"
 	"regexp"
@@ -14,6 +16,7 @@ import (
 	"github.com/devantler-tech/ksail/v7/pkg/apis/cluster/v1alpha1"
 	"github.com/devantler-tech/ksail/v7/pkg/notify"
 	mapstructure "github.com/go-viper/mapstructure/v2"
+	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
 	"gopkg.in/yaml.v3"
 )
@@ -238,13 +241,40 @@ func isEmptyDocument(document *yaml.Node) bool {
 	return true
 }
 
+// unknownKeysWarned marks a command that has warned about the config file's unknown keys.
+const unknownKeysWarned = "ksail.io/unknown-config-keys-warned"
+
+// WarnUnknownKeys writes the unknown-key warnings of an already loaded config to cmd's error output.
+// It is for commands that load the config silently, whose output can be read by a script. A command
+// that has warned already, here or while loading the config with output, does not warn again.
+func (m *ConfigManager) WarnUnknownKeys(cmd *cobra.Command) {
+	if cmd.Annotations[unknownKeysWarned] != "" {
+		return
+	}
+
+	markUnknownKeysWarned(cmd)
+	m.warnUnknownConfigKeys(cmd.ErrOrStderr())
+}
+
+// markUnknownKeysWarned records that cmd has warned. It copies the annotations, because commands can
+// share a map.
+func markUnknownKeysWarned(cmd *cobra.Command) {
+	annotations := maps.Clone(cmd.Annotations)
+	if annotations == nil {
+		annotations = map[string]string{}
+	}
+
+	annotations[unknownKeysWarned] = "true"
+	cmd.Annotations = annotations
+}
+
 // warnUnknownConfigKeys writes one warning per key in the loaded config file
 // that the loader ignores, naming the key's path and the fix in the same
 // field:/fix: shape as validation errors. It is a warning, not an error: configs
 // carrying stray keys load today, and rejecting them would break those
 // workspaces on upgrade, while the warning already removes the silent part of
 // the failure.
-func (m *ConfigManager) warnUnknownConfigKeys() {
+func (m *ConfigManager) warnUnknownConfigKeys(writer io.Writer) {
 	configFile := m.Viper.ConfigFileUsed()
 	if configFile == "" {
 		return
@@ -258,7 +288,7 @@ func (m *ConfigManager) warnUnknownConfigKeys() {
 			Content: "only the first YAML document in %s is read\n" +
 				"fix: move the settings of the other documents into the first one, or remove them",
 			Args:   []any{filepath.Base(configFile)},
-			Writer: m.Writer,
+			Writer: writer,
 		})
 	}
 
@@ -267,7 +297,7 @@ func (m *ConfigManager) warnUnknownConfigKeys() {
 			Type:    notify.WarningType,
 			Content: "unknown key in %s is ignored\nfield: %s\nfix: %s",
 			Args:    []any{filepath.Base(configFile), displayKeyPath(key.Path), unknownKeyFix(key)},
-			Writer:  m.Writer,
+			Writer:  writer,
 		})
 	}
 }

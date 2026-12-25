@@ -30,25 +30,37 @@ func GetKubeconfigPathFromConfig(cfg *v1alpha1.Cluster) (string, error) {
 	return kubeconfigPath, nil
 }
 
-// GetKubeconfigPath returns the kubeconfig a command works on, without printing anything. When cmd is
-// non-nil, its --config flag is honored.
+// GetKubeconfigPath returns the kubeconfig a command works on. When cmd is non-nil, its --config flag
+// is honored, and keys in ksail.yaml that KSail ignores are reported on its error output: a misspelled
+// kubeconfig or context would otherwise send the command to another cluster without a word.
 //
 // It fails when a ksail.yaml is there but cannot be loaded. The file may name another kubeconfig, so
 // carrying on with KUBECONFIG or ~/.kube/config could reach the wrong cluster. A file that loads but
 // is not valid is fine here: only the path matters. Without a ksail.yaml it returns the active
 // kubeconfig.
 func GetKubeconfigPath(cmd *cobra.Command) (string, error) {
-	return getKubeconfigPath(NewSilentConfigManager(cmd))
+	cfgManager := NewSilentConfigManager(cmd)
+
+	kubeconfigPath, err := getKubeconfigPath(cfgManager)
+	if err != nil {
+		return "", err
+	}
+
+	if cmd != nil {
+		cfgManager.WarnUnknownKeys(cmd)
+	}
+
+	return kubeconfigPath, nil
 }
 
 // GetKubeconfigPathSilently is GetKubeconfigPath for help texts and shell completion, which run no
-// command against a cluster: when the config cannot be loaded, it returns the active kubeconfig
-// (KUBECONFIG, else ~/.kube/config) instead of an error.
+// command against a cluster. It prints nothing, and when the config cannot be loaded, it returns the
+// active kubeconfig (KUBECONFIG, else ~/.kube/config) instead of an error.
 //
 // Like GetKubeconfigPath, it avoids NewCommandConfigManager, whose AddFlagsFromFields panics with
 // "flag redefined" on commands that already define --kubeconfig.
 func GetKubeconfigPathSilently(cmd *cobra.Command) string {
-	kubeconfigPath, err := GetKubeconfigPath(cmd)
+	kubeconfigPath, err := getKubeconfigPath(NewSilentConfigManager(cmd))
 	if err != nil {
 		// If we can't load config, use the active kubeconfig
 		return k8s.ActiveKubeconfigPath()

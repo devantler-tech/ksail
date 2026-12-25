@@ -1,13 +1,16 @@
 package kubeconfig_test
 
 import (
+	"bytes"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/devantler-tech/ksail/v7/pkg/apis/cluster/v1alpha1"
 	"github.com/devantler-tech/ksail/v7/pkg/cli/kubeconfig"
 	"github.com/gkampitakis/go-snaps/snaps"
+	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -154,4 +157,42 @@ func TestGetKubeconfigPath_StopsWhenProjectCannotBeLoaded(t *testing.T) {
 
 	_, err = kubeconfig.GetKubeconfigPath(nil)
 	require.ErrorContains(t, err, "ksail.yaml")
+}
+
+// TestGetKubeconfigPath_WarnsAboutIgnoredKeys covers the settings that choose the cluster: with a
+// misspelled one, the command works on another cluster than the project means to name.
+func TestGetKubeconfigPath_WarnsAboutIgnoredKeys(t *testing.T) {
+	for misspelled, intended := range map[string]string{
+		"kubeconfg": "kubeconfig", "contxt": "context",
+	} {
+		t.Run(misspelled, func(t *testing.T) {
+			t.Chdir(t.TempDir())
+			t.Setenv("KUBECONFIG", "/other/cluster")
+			require.NoError(t, os.WriteFile("ksail.yaml", []byte(
+				"spec:\n  cluster:\n    connection:\n      "+misspelled+": mine\n",
+			), 0o600))
+
+			var output, errorOutput bytes.Buffer
+
+			cmd := &cobra.Command{Use: "get"}
+			cmd.SetOut(&output)
+			cmd.SetErr(&errorOutput)
+
+			assert.Equal(t, "/other/cluster", kubeconfig.GetKubeconfigPathSilently(cmd))
+			assert.Empty(t, errorOutput.String(), "shell completion stays silent")
+
+			for range 2 {
+				path, err := kubeconfig.GetKubeconfigPath(cmd)
+				require.NoError(t, err)
+				assert.Equal(t, "/other/cluster", path)
+			}
+
+			assert.Empty(t, output.String(), "a script can read the output")
+			assert.Equal(t, 1, strings.Count(
+				errorOutput.String(), "unknown key in ksail.yaml is ignored",
+			))
+			assert.Contains(t, errorOutput.String(), "field: spec.cluster.connection."+misspelled)
+			assert.Contains(t, errorOutput.String(), "did you mean '"+intended+"'?")
+		})
+	}
 }
