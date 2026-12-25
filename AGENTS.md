@@ -290,7 +290,8 @@ notice files, runs the generator without a write credential, and commits only th
 signed commits; the pull request's own audit then compares them. If the update needs
 `go mod tidy`, push that to the branch first. If it needs a code change too, start the
 workflow first and push the code change after its commit; the workflow refuses a branch that already
-has one, and then you run `make generate-go-notices` on the branch by hand.
+has one, and then you run `make generate-go-notices` on the branch by hand, as you do when
+the code change adds or removes an imported package.
 Merge it in the same sitting: Dependabot may replace the pull request when its contents change, and then
 you start again. If several Go pull requests are open, do not repair them one by one: each merge makes the
 others stale again. Combine them in one PR from current `main` (`go get <module>@<version>` for each, then

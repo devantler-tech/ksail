@@ -49,6 +49,10 @@ var (
 	errSilentStart    = errors.New("failed to start vCluster standalone: exit status 6: ")
 	errStartStatus60  = errors.New("failed to start vCluster standalone: exit status 60: ")
 	errOtherStatus6   = errors.New("something else: exit status 6: ")
+	errStartWithCause = errors.New(
+		"failed to start vCluster standalone: exit status 6: Unit vcluster.service not loaded",
+	)
+	errDownloadCutOff = errors.New("copying blob sha256:0f7d: unexpected EOF")
 	errNodeJoinFailed = errors.New(
 		"failed to start vCluster standalone. Node couldn't join: signal: killed",
 	)
@@ -84,7 +88,9 @@ func TestIsTransientCreateError(t *testing.T) {
 		{"expired_redirect_is_transient", errExpired618, true},
 		{"registry_closing_an_image_pull_is_transient", errPullEOF, true},
 		{"prose_about_eof_is_not_transient", errProseEOF, false},
+		{"download_cut_off_is_transient", errDownloadCutOff, true},
 		{"start_ending_without_output_is_transient", errSilentStart, true},
+		{"start_ending_with_a_cause_is_not_transient", errStartWithCause, false},
 		{"start_with_another_status_is_not_transient", errStartStatus60, false},
 		{"status_6_of_another_step_is_not_transient", errOtherStatus6, false},
 		{"empty_error_is_not_transient", errEmpty, false},
