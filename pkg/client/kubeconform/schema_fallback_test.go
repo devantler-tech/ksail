@@ -4,7 +4,6 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -318,7 +317,11 @@ func TestUnusableSchemaFailsUntilItIsRepaired(t *testing.T) {
 func TestUnusablePartOfASchemaIsNotKept(t *testing.T) {
 	t.Parallel()
 
-	for name, body := range map[string]string{"web page": "<html></html>", "invalid": `{"type": 5}`, "bad pattern": `{"pattern": "("}`} {
+	for name, body := range map[string]string{
+		"web page":    "<html></html>",
+		"invalid":     `{"type": 5}`,
+		"bad pattern": `{"pattern": "("}`,
+	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
@@ -480,17 +483,19 @@ func TestReferenceToAMissingPartIsLoadedAgain(t *testing.T) {
 				files.Store("widget", `{"allOf": [{"$ref": "`+reference+`"}]}`)
 				files.Store("common", whole)
 
-				server := httptest.NewServer(http.HandlerFunc(
-					func(writer http.ResponseWriter, request *http.Request) {
-						file := strings.TrimSuffix(
-							strings.TrimPrefix(request.URL.Path, "/"),
-							".json",
-						)
-						content, _ := files.Load(file)
-						answer, _ := content.(string)
-						_, _ = writer.Write([]byte(answer))
-					},
-				))
+				handler := http.NewServeMux()
+				for _, file := range []string{"widget", "common"} {
+					handler.HandleFunc(
+						"/"+file+".json",
+						func(writer http.ResponseWriter, _ *http.Request) {
+							content, _ := files.Load(file)
+							answer, _ := content.(string)
+							_, _ = writer.Write([]byte(answer))
+						},
+					)
+				}
+
+				server := httptest.NewServer(handler)
 				t.Cleanup(server.Close)
 
 				_, client, opts := newSuppliedAndCatalog(t, http.StatusNotFound)
