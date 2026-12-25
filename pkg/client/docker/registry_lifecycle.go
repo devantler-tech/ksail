@@ -263,4 +263,217 @@ type RegistryInfo struct {
 	// FoundByLabel is true when the registry was found by that label and not on the cluster's
 	// network. It may then serve a cluster of another distribution with the same name.
 	FoundByLabel bool
+	// VolumeName is the volume that holds the registry's data, or empty when it is not known.
+	VolumeName string
+}
+
+// ListRegistriesOnNetwork returns all registry containers connected to a specific network.
+// This includes both KSail-managed and non-KSail registries (like K3d-managed ones).
+// It identifies registries by the "registry" image ancestor.
+func (rm *RegistryManager) ListRegistriesOnNetwork(
+	ctx context.Context,
+	networkName string,
+) ([]RegistryInfo, error) {
+	trimmedNetwork := strings.TrimSpace(networkName)
+	if trimmedNetwork == "" {
+		return nil, nil
+	}
+
+	// List all containers with registry image (includes non-KSail registries)
+	containers, err := rm.listAllRegistryImageContainers(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("failed to list registry containers: %w", err)
+	}
+
+	registries := make([]RegistryInfo, 0, len(containers))
+
+	for _, containerInfo := range containers {
+		regInfo, ok := rm.extractRegistryInfoIfOnNetwork(ctx, containerInfo, trimmedNetwork)
+		if ok {
+			registries = append(registries, regInfo)
+		}
+	}
+
+	return registries, nil
+}
+
+// ListRegistriesOfCluster returns the registry containers KSail created for the given cluster, on any
+// network or on none. It goes only by KSail's own labels, never by the container's name.
+func (rm *RegistryManager) ListRegistriesOfCluster(
+	ctx context.Context,
+	clusterName string,
+) ([]RegistryInfo, error) {
+	if clusterName == "" {
+		return nil, nil
+	}
+
+	containers, err := rm.listAllRegistryImageContainers(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("failed to list registry containers: %w", err)
+	}
+
+	registries := make([]RegistryInfo, 0, len(containers))
+
+	for _, summary := range containers {
+		_, isKSailOwned := summary.Labels[RegistryLabelKey]
+		if !isKSailOwned || summary.Labels[RegistryClusterLabelKey] != clusterName ||
+			len(summary.Names) == 0 {
+			continue
+		}
+
+		registries = append(registries, RegistryInfo{
+			Name:         strings.TrimPrefix(summary.Names[0], "/"),
+			ID:           summary.ID,
+			IsKSailOwned: true,
+			ClusterName:  clusterName,
+			FoundByLabel: true,
 			VolumeName:   dataVolume(summary.Mounts),
+		})
+	}
+
+	return registries, nil
+}
+
+// extractRegistryInfoIfOnNetwork checks if a container is on the target network and returns its info.
+func (rm *RegistryManager) extractRegistryInfoIfOnNetwork(
+	ctx context.Context,
+	containerSummary container.Summary,
+	networkName string,
+) (RegistryInfo, bool) {
+	inspect, inspectErr := inspectContainer(ctx, rm.client, containerSummary.ID)
+	if inspectErr != nil {
+		return RegistryInfo{}, false
+	}
+
+	// Check if container is connected to the target network
+	if _, connected := inspect.NetworkSettings.Networks[networkName]; !connected {
+		return RegistryInfo{}, false
+	}
+
+	// Get container name
+	containerName := ""
+	if len(containerSummary.Names) > 0 {
+		containerName = strings.TrimPrefix(containerSummary.Names[0], "/")
+	}
+
+	// Check if KSail-managed
+	_, isKSailOwned := containerSummary.Labels[RegistryLabelKey]
+
+	return RegistryInfo{
+		Name:         containerName,
+		ID:           containerSummary.ID,
+		IsKSailOwned: isKSailOwned,
+		ClusterName:  containerSummary.Labels[RegistryClusterLabelKey],
+		VolumeName:   registryDataVolume(inspect),
+	}, true
+}
+
+// DeleteRegistriesOnNetwork deletes all registry containers connected to a specific network.
+// This is used for cleaning up registries when deleting non-scaffolded clusters.
+// If deleteVolumes is true, associated volumes will also be deleted.
+func (rm *RegistryManager) DeleteRegistriesOnNetwork(
+	ctx context.Context,
+	networkName string,
+	deleteVolumes bool,
+) ([]string, error) {
+	registries, err := rm.ListRegistriesOnNetwork(ctx, networkName)
+	if err != nil {
+		return nil, err
+	}
+
+	deletedNames := make([]string, 0, len(registries))
+
+	for _, reg := range registries {
+		// Disconnect from network first
+		disconnectErr := rm.DisconnectFromNetwork(ctx, reg.Name, networkName)
+		if disconnectErr != nil {
+			// Log disconnect failure but continue - the registry may already be disconnected
+			// or we may still be able to delete it. This prevents cleanup from failing entirely
+			// when a single registry has network issues.
+			continue
+		}
+
+		deleted := rm.deleteRegistryContainer(ctx, reg, deleteVolumes)
+		if deleted {
+			deletedNames = append(deletedNames, reg.Name)
+		}
+	}
+
+	return deletedNames, nil
+}
+
+// deleteRegistryContainer stops, removes a registry container, and optionally its volume.
+// Returns true if the container was successfully deleted.
+func (rm *RegistryManager) deleteRegistryContainer(
+	ctx context.Context,
+	reg RegistryInfo,
+	deleteVolumes bool,
+) bool {
+	volumeName := rm.getRegistryVolumeName(ctx, reg.ID, deleteVolumes)
+
+	// Stop container
+	stopErr := rm.client.ContainerStop(ctx, reg.ID, container.StopOptions{})
+	if stopErr != nil {
+		return false
+	}
+
+	// Remove container
+	removeErr := rm.client.ContainerRemove(ctx, reg.ID, container.RemoveOptions{})
+	if removeErr != nil {
+		return false
+	}
+
+	// Delete volume if requested
+	if deleteVolumes && volumeName != "" {
+		_, _ = removeRegistryVolume(ctx, rm.client, volumeName)
+	}
+
+	return true
+}
+
+// getRegistryVolumeName returns the volume name for a registry container if deleteVolumes is true.
+func (rm *RegistryManager) getRegistryVolumeName(
+	ctx context.Context,
+	containerID string,
+	deleteVolumes bool,
+) string {
+	if !deleteVolumes {
+		return ""
+	}
+
+	inspect, inspectErr := inspectContainer(ctx, rm.client, containerID)
+	if inspectErr != nil {
+		return ""
+	}
+
+	return registryDataVolume(inspect)
+}
+
+// listAllRegistryImageContainers lists all containers using the registry image (any registry).
+func (rm *RegistryManager) listAllRegistryImageContainers(
+	ctx context.Context,
+) ([]container.Summary, error) {
+	filterArgs := filters.NewArgs()
+	filterArgs.Add("ancestor", RegistryImageName)
+
+	return rm.listRegistryContainersByFilter(ctx, filterArgs)
+}
+
+// DeleteRegistriesByInfo deletes registry containers using pre-discovered registry information.
+// This is used when registries need to be discovered before cluster deletion (e.g., Talos)
+// but deleted afterward, as the network may no longer exist.
+func (rm *RegistryManager) DeleteRegistriesByInfo(
+	ctx context.Context,
+	registries []RegistryInfo,
+	deleteVolumes bool,
+) ([]string, error) {
+	deletedNames := make([]string, 0, len(registries))
+
+	for _, reg := range registries {
+		if deleted := rm.deleteRegistryContainer(ctx, reg, deleteVolumes); deleted {
+			deletedNames = append(deletedNames, reg.Name)
+		}
+	}
+
+	return deletedNames, nil
+}
