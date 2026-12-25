@@ -59,29 +59,67 @@ func TestLegacyEtcdPatchReachesControlPlanesUnderEveryContract(t *testing.T) {
 	}
 }
 
-// TestLegacyEtcdPatchForWorkersIsDropped checks that a worker patch cannot put the control-plane
-// document on a worker, which Talos refuses.
-func TestLegacyEtcdPatchForWorkersIsDropped(t *testing.T) {
+// TestLegacyEtcdPatchForWorkersIsRefused checks that a misplaced patch says so instead of being
+// ignored, and that an empty section does no harm.
+func TestLegacyEtcdPatchForWorkersIsRefused(t *testing.T) {
 	t.Parallel()
 
-	configs, err := talos.NewDefaultConfigsWithVersionContractAndPatches(
-		"", talosconfig.TalosVersion1_15, []talos.Patch{{
-			Path:  "worker.yaml",
-			Scope: talos.PatchScopeWorker,
-			Content: []byte(
-				legacyEtcdPatch + "machine:\n  sysctls:\n    vm.max_map_count: \"262144\"\n",
-			),
-		}},
+	workerConfigs := func(content string) (*talos.Configs, error) {
+		return talos.NewDefaultConfigsWithVersionContractAndPatches(
+			"", talosconfig.TalosVersion1_15, []talos.Patch{{
+				Path: "worker.yaml", Scope: talos.PatchScopeWorker, Content: []byte(content),
+			}},
+		)
+	}
+
+	_, err := workerConfigs(legacyEtcdPatch)
+	require.ErrorIs(t, err, talos.ErrEtcdPatchForWorkers)
+	require.ErrorContains(t, err, "worker.yaml")
+
+	configs, err := workerConfigs(
+		"cluster:\n  etcd: {}\nmachine:\n  sysctls:\n    vm.max_map_count: \"262144\"\n",
 	)
 	require.NoError(t, err)
 
 	_, err = configs.Worker().ValidateAsClient(containerMode{})
 	require.NoError(t, err)
+	assert.Equal(t, "262144", configs.Worker().Machine().Sysctls()["vm.max_map_count"])
+}
 
-	worker, err := configs.Worker().Bytes()
+// TestLegacyEtcdPatchesCombine checks the image and repeated arguments, and that a control-plane
+// patch still wins over a cluster patch after both have moved.
+func TestLegacyEtcdPatchesCombine(t *testing.T) {
+	t.Parallel()
+
+	const image = "registry.k8s.io/etcd:v3.6.5"
+
+	configs, err := talos.NewDefaultConfigsWithVersionContractAndPatches(
+		"", talosconfig.TalosVersion1_15, []talos.Patch{
+			{
+				Path: "cluster.yaml", Scope: talos.PatchScopeCluster,
+				Content: []byte("cluster:\n  etcd:\n    image: " + image + "\n    extraArgs:\n" +
+					"      election-timeout: \"5000\"\n" +
+					"      listen-metrics-urls: [\"http://a:2381\", \"http://b:2381\"]\n"),
+			},
+			{
+				Path: "control-plane.yaml", Scope: talos.PatchScopeControlPlane,
+				Content: []byte(
+					"cluster:\n  etcd:\n    extraArgs:\n      election-timeout: \"9000\"\n",
+				),
+			},
+		},
+	)
 	require.NoError(t, err)
-	assert.NotContains(t, string(worker), "EtcdMemberConfig")
-	assert.Contains(t, string(worker), "vm.max_map_count")
+
+	member := configs.ControlPlane().EtcdMemberConfig()
+	require.NotNil(t, member)
+	assert.Equal(t, image, member.Image())
+	assert.Equal(t, []string{"9000"}, member.ExtraArgs()["election-timeout"])
+	assert.Equal(t,
+		[]string{"http://a:2381", "http://b:2381"}, member.ExtraArgs()["listen-metrics-urls"])
+
+	_, err = configs.ControlPlane().ValidateAsClient(containerMode{})
+	require.NoError(t, err)
 }
 
 // TestUnsupportedEtcdFieldNamesTheFieldOnly checks that a field with no 1.15 equivalent stops

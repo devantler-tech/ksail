@@ -1096,10 +1096,11 @@ replace (
 	k8s.io/streaming v0.39.0-alpha.0 => k8s.io/streaming v0.36.6
 )
 
-// kustomize v0.21.3 compiles unchanged against the kube-openapi that main already uses, but it
-// requires a newer one that moves to structured-merge-diff/v7, which the embedded v0.36
-// apimachinery cannot build against. Hold kube-openapi at main's version until #7259 lands; the
-// mapping is qualified to that exact requirement so a later one cannot reuse it without validation.
+// kustomize v0.21.3 and siderolabs/talos v1.15.0 compile unchanged against the kube-openapi that
+// main already uses, but they require newer ones that move to structured-merge-diff/v7, which the
+// embedded v0.36 apimachinery cannot build against. Hold kube-openapi at main's version until
+// #7259 lands; the mapping is qualified to the newest requirement, from talos, so a later one
+// cannot reuse it without validation.
 replace k8s.io/kube-openapi v0.0.0-20261124193638-7c5f465a2be7 => k8s.io/kube-openapi v0.0.0-20260721132016-d427ff9ee9ad
 
 // siderolabs/talos v1.15.0 requires Kubernetes v0.38.0 for these modules (cri-client v0.37.0; k9s v0.60.0

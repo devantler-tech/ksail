@@ -255,3 +255,30 @@ func rawVolumeSizes(cfg talosconfig.Provider) map[string]block.Size {
 
 	return sizes
 }
+
+// A cluster on an older Talos can run a Kubernetes version that the Talos release KSail embeds no
+// longer supports. Its pool patches must keep working.
+func TestAutoscalerPoolPatchKeepsAnOlderPinnedKubernetes(t *testing.T) {
+	t.Parallel()
+
+	configs, err := talosconfigmanager.NewDefaultConfigs()
+	require.NoError(t, err)
+
+	configs, err = configs.WithKubernetesVersion("1.32.0")
+	require.NoError(t, err)
+
+	prov := talosprovisioner.NewProvisioner(configs, nil).
+		WithHetznerOptions(ksailv1alpha1.OptionsHetzner{
+			NodeAutoscalerEnabled: true,
+			AutoscalerNodePools: []ksailv1alpha1.NodePool{{
+				Name:         autoscalerTestPool,
+				TalosPatches: []string{poolRawVolumePatch("scratch", "12GiB")},
+			}},
+		}).
+		WithNodeConfigFetcherForTest(func(context.Context, string) (talosconfig.Provider, error) {
+			return configs.Worker(), nil
+		})
+
+	_, err = prov.DiffConfig(t.Context(), "", nil, nil)
+	require.NoError(t, err)
+}

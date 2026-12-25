@@ -152,7 +152,10 @@ generating a Talos 1.15 or newer configuration, KSail moves `image`, `extraArgs`
 `EtcdMemberConfig` document on the control planes. Your files stay as they are.
 
 Any other `cluster.etcd` field, such as `ca`, stops the command with a message that names
-the file and the field. Move that setting into its own Talos document.
+the file and the field. Move that setting into its own Talos document. An etcd setting in
+`talos/workers/` also stops the command, because only control planes run etcd.
+
+This move does not happen for Omni clusters: KSail sends your patches to Omni unchanged.
 
 ## Backward Compatibility
 

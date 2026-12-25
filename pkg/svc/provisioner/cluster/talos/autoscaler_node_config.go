@@ -14,6 +14,7 @@ import (
 	talosconfig "github.com/siderolabs/talos/pkg/machinery/config"
 	talosconfigtypes "github.com/siderolabs/talos/pkg/machinery/config/config"
 	"github.com/siderolabs/talos/pkg/machinery/config/configpatcher"
+	"github.com/siderolabs/talos/pkg/machinery/config/validation"
 	"github.com/siderolabs/talos/pkg/machinery/constants"
 )
 
@@ -285,7 +286,9 @@ func validateAutoscalerPoolPatch(worker talosconfig.Provider, pool v1alpha1.Node
 		return err
 	}
 
-	_, err = config.ValidateAsClient(hetznerPoolValidationMode{})
+	// Local mode leaves out only the Kubernetes version check, which compares with the Talos version
+	// KSail embeds. The cluster can run an older Talos that supports an older Kubernetes.
+	_, err = config.ValidateAsClient(hetznerPoolValidationMode{}, validation.WithLocal())
 	if err != nil {
 		return fmt.Errorf(
 			"validating patched pool machine config: %w",

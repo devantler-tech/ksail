@@ -18,6 +18,11 @@ var ErrLegacyEtcdFieldUnsupported = errors.New(
 	"etcd field has no Talos 1.15 EtcdMemberConfig equivalent",
 )
 
+// ErrEtcdPatchForWorkers marks a cluster.etcd patch for workers. Only control planes run etcd.
+var ErrEtcdPatchForWorkers = errors.New(
+	"cluster.etcd only applies to control planes; move it to the control-plane patches",
+)
+
 // legacyEtcdFields maps the v1alpha1 cluster.etcd fields that Talos 1.15 moves into the
 // EtcdMemberConfig document to their name in that document.
 func legacyEtcdFields() map[string]string {
@@ -31,8 +36,8 @@ func legacyEtcdFields() map[string]string {
 
 // migrateEtcdPatchesForContract moves cluster.etcd out of v1alpha1 patches for the contracts whose
 // generated configuration holds etcd in its own documents. Talos refuses a configuration that has
-// both. The new document is only valid on control planes, so a cluster-scoped patch moves there;
-// Talos never accepted the legacy field on workers.
+// both. The new document is only valid on control planes, so a cluster-scoped patch moves there. A
+// worker patch with etcd settings is an error, as Talos never accepted them on workers.
 func migrateEtcdPatchesForContract(
 	patches []Patch,
 	versionContract *talosconfig.VersionContract,
@@ -79,8 +84,8 @@ func migrateEtcdPatch(patch Patch) ([]Patch, error) {
 		return nil, err
 	}
 
-	if patch.Scope == PatchScopeWorker {
-		return remaining, nil
+	if patch.Scope == PatchScopeWorker && len(members) > 0 {
+		return nil, fmt.Errorf("patch %q: %w", patch.Path, ErrEtcdPatchForWorkers)
 	}
 
 	controlPlanePatch := patch

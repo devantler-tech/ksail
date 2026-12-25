@@ -180,6 +180,14 @@ func TestOlderTalosNodesGetTheFoldersTheyExpect(t *testing.T) {
 	}
 }
 
+// Talos mounts an overlay on /opt and needs a volume there. The Talos SDK adds it to the nodes it
+// creates; KSail adds it to later ones.
+func TestAddedNodesGetTheOverlayFolder(t *testing.T) {
+	t.Parallel()
+
+	assert.Contains(t, addedNodeMountTargetsForTest(t, "ghcr.io/siderolabs/talos:v1.15.0"), "/opt")
+}
+
 func addedNodeMountTargetsForTest(_ *testing.T, image string) []string {
 	return talosprovisioner.AddedNodeMountTargetsForTest(image)
 }
