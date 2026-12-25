@@ -164,7 +164,7 @@ func removeRegistryVolume(
 	volumeName string,
 ) (bool, error) {
 	trimmed := strings.TrimSpace(volumeName)
-	if trimmed == "" {
+	if trimmed == "" || trimmed == SharedRegistryVolumeName {
 		return false, nil
 	}
 

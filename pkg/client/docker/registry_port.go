@@ -91,15 +91,15 @@ func (rm *RegistryManager) forceRemoveRegistry(ctx context.Context, containerID 
 }
 
 // reuseRegistry decides whether the existing KSail registry container serves the config. It returns
-// false after removing a container that does not serve the requested host port and that no cluster
-// uses. A container that a cluster uses is never removed; that case is an error.
+// false after removing a container that holds other images or does not serve the requested host port,
+// and that no cluster uses. A container that a cluster uses is never removed; that case is an error.
 func (rm *RegistryManager) reuseRegistry(
 	ctx context.Context,
 	existing container.Summary,
 	config RegistryConfig,
 ) (bool, error) {
-	// Mirrors have no host port.
-	if config.Port <= 0 || config.UpstreamURL != "" {
+	// Mirrors have no host port. They only cache public images, and share them on purpose.
+	if config.UpstreamURL != "" || (config.Port <= 0 && config.VolumeName == "") {
 		return true, nil
 	}
 
@@ -108,11 +108,16 @@ func (rm *RegistryManager) reuseRegistry(
 		return false, err
 	}
 
-	if servesHostPort(inspect, config.Port) {
+	holdsVolume := rm.holdsVolume(inspect, config)
+	if holdsVolume && servesHostPort(inspect, config.Port) {
 		return true, nil
 	}
 
 	if attachedToUserNetwork(inspect) {
+		if !holdsVolume {
+			return false, registryVolumeMismatchError(config)
+		}
+
 		return false, registryPortMismatchError(config, configuredRegistryPort(inspect))
 	}
 
@@ -143,10 +148,15 @@ func registryPortMismatchError(config RegistryConfig, configured int) error {
 	)
 }
 
-// servesHostPort reports whether the container publishes the port, or will once it is started.
+// servesHostPort reports whether the container publishes the port, or will once it is started. No
+// port to serve is fine.
 // Docker starts a container that once failed on a taken port without a network and without its port,
 // even when the port is free again. So a container that does not run must be on a cluster network.
 func servesHostPort(inspect container.InspectResponse, port int) bool {
+	if port <= 0 {
+		return true
+	}
+
 	if inspect.ContainerJSONBase != nil && inspect.State != nil && inspect.State.Running {
 		return inspect.NetworkSettings != nil &&
 			registryHostPort(inspect.NetworkSettings.Ports) == port
