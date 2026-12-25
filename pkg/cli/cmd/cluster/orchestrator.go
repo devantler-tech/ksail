@@ -1209,7 +1209,10 @@ func refreshAndVerifyKubeconfig(
 		return fmt.Errorf("failed to resolve kubeconfig path: %w", pathErr)
 	}
 
-	kubeconfigContext := clusterCfg.Spec.Cluster.Connection.Context
+	// Check the credentials of the cluster KSail manages: without a configured context an
+	// empty name would check the selected one, which can be another cluster. Only the Talos
+	// provisioner refreshes, and its context name follows from the cluster name.
+	kubeconfigContext := kubeContextFor(clusterCfg, clusterName)
 
 	_, statErr := os.Stat(kubeconfigPath)
 	if statErr != nil && !os.IsNotExist(statErr) {
@@ -1267,7 +1270,14 @@ func buildComponentDetector(
 	cmd *cobra.Command,
 	ctx *localregistry.Context,
 ) *detector.ComponentDetector {
-	helmClient, kubeconfig, err := setup.HelmClientForCluster(ctx.ClusterCfg)
+	kubeContext := resolveKubeContext(ctx)
+
+	// Both clients must read the managed cluster. An empty context would make the Helm client
+	// read the selected one, which can be another cluster.
+	targetCfg := ctx.ClusterCfg.DeepCopy()
+	targetCfg.Spec.Cluster.Connection.Context = kubeContext
+
+	helmClient, kubeconfig, err := setup.HelmClientForCluster(targetCfg)
 	if err != nil {
 		notify.Warningf(cmd.ErrOrStderr(),
 			"Cannot create Helm client for component detection, using defaults: %v", err)
@@ -1275,7 +1285,7 @@ func buildComponentDetector(
 		return nil
 	}
 
-	k8sClientset, err := k8s.NewClientset(kubeconfig, resolveKubeContext(ctx))
+	k8sClientset, err := k8s.NewClientset(kubeconfig, kubeContext)
 	if err != nil {
 		notify.Warningf(cmd.ErrOrStderr(),
 			"Cannot create K8s clientset for component detection, using defaults: %v", err)

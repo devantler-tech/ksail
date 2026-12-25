@@ -21,6 +21,7 @@ import (
 	"github.com/devantler-tech/ksail/v7/pkg/k8s"
 	"github.com/devantler-tech/ksail/v7/pkg/svc/clusterdiscovery"
 	"github.com/devantler-tech/ksail/v7/pkg/svc/credentials"
+	"github.com/devantler-tech/ksail/v7/pkg/svc/detector"
 	clusterdetector "github.com/devantler-tech/ksail/v7/pkg/svc/detector/cluster"
 	specdiff "github.com/devantler-tech/ksail/v7/pkg/svc/diff"
 	"github.com/devantler-tech/ksail/v7/pkg/svc/eksidentity"
@@ -1358,4 +1359,12 @@ func ExportCheckClusterIsNew(
 	clusterName string,
 ) error {
 	return checkClusterIsNew(ctx, regCtx, clusterName)
+}
+
+// ExportBuildComponentDetector exports buildComponentDetector for testing.
+func ExportBuildComponentDetector(
+	cmd *cobra.Command,
+	ctx *localregistry.Context,
+) *detector.ComponentDetector {
+	return buildComponentDetector(cmd, ctx)
 }

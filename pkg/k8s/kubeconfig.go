@@ -30,6 +30,22 @@ const kubeconfigDirMode = 0o700
 //
 // This prevents data loss when multiple clusters share the same kubeconfig file.
 func MergeKubeconfig(kubeconfigPath string, newKubeconfigData []byte) error {
+	return mergeKubeconfigFile(kubeconfigPath, newKubeconfigData, false)
+}
+
+// MergeRefreshedKubeconfig is MergeKubeconfig for new credentials of a cluster the file may
+// already hold. It keeps the current context the user selected, so refreshing one cluster does
+// not send kubectl to it. A file that selects no context, or one that does not exist, gets the
+// new config's current context.
+func MergeRefreshedKubeconfig(kubeconfigPath string, newKubeconfigData []byte) error {
+	return mergeKubeconfigFile(kubeconfigPath, newKubeconfigData, true)
+}
+
+func mergeKubeconfigFile(
+	kubeconfigPath string,
+	newKubeconfigData []byte,
+	keepCurrentContext bool,
+) error {
 	newConfig, err := clientcmd.Load(newKubeconfigData)
 	if err != nil {
 		return fmt.Errorf("failed to parse new kubeconfig: %w", err)
@@ -56,7 +72,13 @@ func MergeKubeconfig(kubeconfigPath string, newKubeconfigData []byte) error {
 		return fmt.Errorf("failed to load existing kubeconfig: %w", err)
 	}
 
+	selected := existing.CurrentContext
+
 	mergeKubeconfigEntries(existing, newConfig)
+
+	if _, found := existing.Contexts[selected]; keepCurrentContext && found {
+		existing.CurrentContext = selected
+	}
 
 	result, err := clientcmd.Write(*existing)
 	if err != nil {

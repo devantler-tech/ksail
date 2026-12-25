@@ -279,7 +279,7 @@ func (p *Provisioner) SaveOmniKubeconfigForTest(
 	omniProv *omniprovider.Provider,
 	clusterName string,
 ) error {
-	return p.saveOmniKubeconfig(ctx, omniProv, clusterName)
+	return p.saveOmniKubeconfig(ctx, omniProv, clusterName, k8s.MergeRefreshedKubeconfig)
 }
 
 // SaveOmniTalosconfigForTest exposes saveOmniTalosconfig for unit testing.
@@ -1651,4 +1651,9 @@ func UpdateLatestNodeForTest(
 	mutate func(node *corev1.Node) bool,
 ) error {
 	return updateLatestNode(ctx, clientset, nodeName, mutate)
+}
+
+// ReadAutoscalerConfigSecretForTest exposes readAutoscalerConfigSecret for unit testing.
+func (p *Provisioner) ReadAutoscalerConfigSecretForTest(ctx context.Context) (*corev1.Secret, error) {
+	return p.readAutoscalerConfigSecret(ctx)
 }

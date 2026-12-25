@@ -24,8 +24,17 @@ import (
 
 // writeKubeconfig merges the raw kubeconfig bytes into the existing kubeconfig file
 // at the configured path. It expands tilde in the path and delegates to MergeKubeconfig
-// which handles directory creation, path canonicalization, and merging.
+// which handles directory creation, path canonicalization, and merging. It selects the
+// cluster, so it is for creation only.
 func (p *Provisioner) writeKubeconfig(kubeconfig []byte) error {
+	return p.saveKubeconfig(kubeconfig, k8s.MergeKubeconfig)
+}
+
+// kubeconfigMerge merges kubeconfig data into the file at path: k8s.MergeKubeconfig selects the
+// cluster, for creation, and k8s.MergeRefreshedKubeconfig keeps the user's selection.
+type kubeconfigMerge func(path string, data []byte) error
+
+func (p *Provisioner) saveKubeconfig(kubeconfig []byte, merge kubeconfigMerge) error {
 	// Expand tilde in kubeconfig path (e.g., ~/.kube/config -> /home/user/.kube/config)
 	kubeconfigPath, err := fsutil.ExpandHomePath(p.options.KubeconfigPath)
 	if err != nil {
@@ -33,13 +42,13 @@ func (p *Provisioner) writeKubeconfig(kubeconfig []byte) error {
 	}
 
 	// Merge into existing kubeconfig to preserve other cluster entries.
-	// MergeKubeconfig handles directory creation and path canonicalization.
-	err = k8s.MergeKubeconfig(kubeconfigPath, kubeconfig)
+	// The merge handles directory creation and path canonicalization.
+	err = merge(kubeconfigPath, kubeconfig)
 	if err != nil {
 		return fmt.Errorf("failed to merge kubeconfig: %w", err)
 	}
 
-	// Log the canonical path for accuracy (MergeKubeconfig resolves symlinks internally).
+	// Log the canonical path for accuracy (the merge resolves symlinks internally).
 	canonicalPath, _ := fsutil.EvalCanonicalPath(kubeconfigPath)
 	if canonicalPath == "" {
 		canonicalPath = kubeconfigPath

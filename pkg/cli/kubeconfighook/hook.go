@@ -300,7 +300,7 @@ func clusterNameFromKubeconfig(kubeconfigPath string) string {
 // refreshKubeconfig creates an Omni client and fetches a fresh kubeconfig.
 // The Omni-generated context is renamed to desiredContext so the kubeconfig
 // matches spec.cluster.connection.context. The new entries are merged into
-// the existing kubeconfig to preserve other cluster configurations.
+// the existing kubeconfig to preserve other cluster configurations and the selected context.
 func refreshKubeconfig(
 	ctx context.Context,
 	omniOpts v1alpha1.OptionsOmni,
@@ -332,7 +332,7 @@ func refreshKubeconfig(
 		}
 	}
 
-	mergeErr := k8s.MergeKubeconfig(kubeconfigPath, data)
+	mergeErr := k8s.MergeRefreshedKubeconfig(kubeconfigPath, data)
 	if mergeErr != nil {
 		return fmt.Errorf("merge kubeconfig: %w", mergeErr)
 	}
