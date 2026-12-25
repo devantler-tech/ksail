@@ -15,7 +15,11 @@ import (
 // Only distributions whose own tool refuses an existing cluster are checked: KWOK accepts one.
 // When the check itself fails, for example because Docker is not running, the creation goes on
 // and reports the problem with its own advice.
-func checkClusterIsNew(ctx context.Context, regCtx *localregistry.Context, clusterName string) error {
+func checkClusterIsNew(
+	ctx context.Context,
+	regCtx *localregistry.Context,
+	clusterName string,
+) error {
 	spec := regCtx.ClusterCfg.Spec.Cluster
 	if !spec.Provider.NeedsLocalDocker() || !refusesExistingCluster(spec.Distribution) {
 		return nil

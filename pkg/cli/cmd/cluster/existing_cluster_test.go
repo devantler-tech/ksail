@@ -49,19 +49,59 @@ func TestCheckClusterIsNew(t *testing.T) {
 		factory      fakeFactory
 		wantErr      bool
 	}{
-		{"Vanilla exists", v1alpha1.DistributionVanilla, v1alpha1.ProviderDocker, fakeFactory{exists: true}, true},
-		{"K3s exists", v1alpha1.DistributionK3s, v1alpha1.ProviderDocker, fakeFactory{exists: true}, true},
-		{"Talos exists", v1alpha1.DistributionTalos, v1alpha1.ProviderDocker, fakeFactory{exists: true}, true},
-		{"VCluster exists", v1alpha1.DistributionVCluster, v1alpha1.ProviderDocker, fakeFactory{exists: true}, true},
-		{"Vanilla is new", v1alpha1.DistributionVanilla, v1alpha1.ProviderDocker, fakeFactory{}, false},
-		{"KWOK accepts it", v1alpha1.DistributionKWOK, v1alpha1.ProviderDocker, fakeFactory{exists: true}, false},
+		{
+			"Vanilla exists",
+			v1alpha1.DistributionVanilla,
+			v1alpha1.ProviderDocker,
+			fakeFactory{exists: true},
+			true,
+		},
+		{
+			"K3s exists",
+			v1alpha1.DistributionK3s,
+			v1alpha1.ProviderDocker,
+			fakeFactory{exists: true},
+			true,
+		},
+		{
+			"Talos exists",
+			v1alpha1.DistributionTalos,
+			v1alpha1.ProviderDocker,
+			fakeFactory{exists: true},
+			true,
+		},
+		{
+			"VCluster exists",
+			v1alpha1.DistributionVCluster,
+			v1alpha1.ProviderDocker,
+			fakeFactory{exists: true},
+			true,
+		},
+		{
+			"Vanilla is new",
+			v1alpha1.DistributionVanilla,
+			v1alpha1.ProviderDocker,
+			fakeFactory{},
+			false,
+		},
+		{
+			"KWOK accepts it",
+			v1alpha1.DistributionKWOK,
+			v1alpha1.ProviderDocker,
+			fakeFactory{exists: true},
+			false,
+		},
 		{
 			"nested cluster continues",
-			v1alpha1.DistributionVanilla, v1alpha1.ProviderKubernetes, fakeFactory{exists: true}, false,
+			v1alpha1.DistributionVanilla, v1alpha1.ProviderKubernetes,
+			fakeFactory{exists: true},
+			false,
 		},
 		{
 			"Docker cannot answer",
-			v1alpha1.DistributionVanilla, v1alpha1.ProviderDocker, fakeFactory{existsErr: errDockerUnreachable}, false,
+			v1alpha1.DistributionVanilla, v1alpha1.ProviderDocker,
+			fakeFactory{existsErr: errDockerUnreachable},
+			false,
 		},
 	}
 
