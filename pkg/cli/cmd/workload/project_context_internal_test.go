@@ -3,6 +3,7 @@ package workload
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -152,7 +153,7 @@ func TestWorkloadCommandsUseTheProjectsCluster(t *testing.T) {
 		"watch, reconcile": {watchStep(func(cmd *cobra.Command) error {
 			_, err := tryCreateFluxReconciler(cmd).ListKustomizations(cmd.Context())
 
-			return err
+			return fmt.Errorf("list kustomizations: %w", err)
 		}), nil},
 	} {
 		t.Run(name, func(t *testing.T) {
