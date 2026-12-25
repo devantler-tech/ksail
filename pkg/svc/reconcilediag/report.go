@@ -40,6 +40,9 @@ const (
 	// maxDetailLen caps the length of a cleaned condition/event message so a
 	// single verbose Flux message cannot blow up a row.
 	maxDetailLen = 100
+	// maxFailureLen caps the message of a resource that failed on its own. Errors
+	// wrap their cause, which comes last, so a short cap would hide it.
+	maxFailureLen = 1000
 	// blockedReason is the Flux condition reason for a resource waiting on a
 	// dependency. Such resources are cascade fallout, not root causes.
 	blockedReason = "DependencyNotReady"
@@ -104,8 +107,13 @@ func (f FailingResource) detail() string {
 		return "blocked (dependency not ready)"
 	}
 
+	maxLen := maxDetailLen
+	if f.state() == stateFailed {
+		maxLen = maxFailureLen
+	}
+
 	reason := f.Reason
-	message := cleanMessage(f.Message)
+	message := cleanMessage(f.Message, maxLen)
 
 	switch {
 	case reason != "" && message != "":
@@ -180,15 +188,15 @@ func dependencyKey(message string) string {
 
 // cleanMessage normalizes a condition or event message for compact display:
 // it collapses whitespace, compresses bracketed resource lists to a count,
-// strips sub-second duration precision, and truncates to maxDetailLen.
-func cleanMessage(message string) string {
+// strips sub-second duration precision, and truncates to maxLen.
+func cleanMessage(message string, maxLen int) string {
 	cleaned := strings.Join(strings.Fields(message), " ")
 	cleaned = compressBracketList(cleaned)
 	cleaned = fractionalSecondsRe.ReplaceAllString(cleaned, "${1}s")
 	cleaned = zeroSecondsRe.ReplaceAllString(cleaned, "$1")
 	cleaned = strings.TrimSpace(cleaned)
 
-	return truncate(cleaned, maxDetailLen)
+	return truncate(cleaned, maxLen)
 }
 
 // compressBracketList replaces a verbose bracketed list such as
@@ -257,7 +265,7 @@ func (e WarningEvent) String() string {
 		formatDuration(e.Age),
 		e.Kind,
 		e.Name,
-		cleanMessage(e.Message),
+		cleanMessage(e.Message, maxDetailLen),
 	)
 }
 

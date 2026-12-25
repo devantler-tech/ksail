@@ -64,6 +64,33 @@ func TestFailingResource_String_WithDetail(t *testing.T) {
 	})
 }
 
+// The cause of a wrapped error comes last, so a failure keeps its whole message
+// while a resource that is still reconciling stays on one short row.
+func TestFailingResource_String_KeepsTheCauseOfAFailure(t *testing.T) {
+	t.Parallel()
+
+	const (
+		wrapping = "Failed to load target state: failed to generate manifest for source 1 of 1: " +
+			"rpc error: code = Unknown desc = "
+		cause = "failed to do request: unexpected EOF"
+	)
+
+	failed := reconcilediag.FailingResource{
+		Name: "ksail", Reason: "ComparisonError", Message: wrapping + cause,
+	}
+	assert.Equal(t, "ksail: ComparisonError · "+wrapping+cause, failed.String())
+
+	progressing := reconcilediag.FailingResource{
+		Name: "ksail", Reason: "Progressing", Message: wrapping + cause,
+	}
+	assert.NotContains(t, progressing.String(), cause)
+
+	endless := reconcilediag.FailingResource{
+		Name: "ksail", Reason: "ComparisonError", Message: strings.Repeat("x", 5000),
+	}
+	assert.Less(t, len(endless.String()), 1100)
+}
+
 func TestFailingResource_String_Fallbacks(t *testing.T) {
 	t.Parallel()
 
