@@ -3,6 +3,7 @@ package cluster
 import (
 	"context"
 	"net/url"
+	"time"
 
 	"github.com/devantler-tech/ksail/v7/pkg/apis/cluster/v1alpha1"
 	"github.com/devantler-tech/ksail/v7/pkg/cli/kubeconfig"
@@ -14,6 +15,9 @@ import (
 	"github.com/spf13/cobra"
 	"k8s.io/client-go/tools/clientcmd"
 )
+
+// floatingIPLookupTimeout bounds the lookup of the floating IP at the end of an update.
+const floatingIPLookupTimeout = 30 * time.Second
 
 // floatingIPReader is implemented by provisioners that can look up the floating IP of a
 // cluster. The address is empty when the cluster has none.
@@ -101,8 +105,10 @@ func createProvisionerKeepingFloatingIP(
 // replaced one day, and the kubeconfig would then name an address that is gone. before is
 // the entry as it was before the update, moved the one the update worked with.
 //
-// It leaves the file alone when the update saved another server itself, and when the address
-// it had before is not the cluster's floating IP: that one is no better than the node.
+// It does so even when the floating IP still does not answer: the next update then goes
+// through a node again, but nothing would replace a node address later. It leaves the file
+// alone when the update saved another server, and when the address it had before is not the
+// cluster's floating IP: that one is no better than the node.
 func restoreFloatingIPServer(
 	cmd *cobra.Command,
 	provisioner clusterprovisioner.Provisioner,
@@ -121,7 +127,12 @@ func restoreFloatingIPServer(
 	}
 
 	// A cancelled update has to clean up after itself too.
-	address, err := reader.FloatingIPAddress(context.WithoutCancel(cmd.Context()), clusterName)
+	ctx, cancel := context.WithTimeout(
+		context.WithoutCancel(cmd.Context()), floatingIPLookupTimeout,
+	)
+	defer cancel()
+
+	address, err := reader.FloatingIPAddress(ctx, clusterName)
 	if err != nil {
 		notify.Warningf(cmd.ErrOrStderr(),
 			"the kubeconfig still names a control-plane node: %v", err)
@@ -138,5 +149,9 @@ func restoreFloatingIPServer(
 	if err != nil {
 		notify.Warningf(cmd.ErrOrStderr(),
 			"the kubeconfig still names a control-plane node: %v", err)
+
+		return
 	}
+
+	notify.Infof(cmd.ErrOrStderr(), "The kubeconfig names the floating IP %s again", address)
 }

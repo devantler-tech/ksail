@@ -12,9 +12,10 @@ import (
 	corev1 "k8s.io/api/core/v1"
 )
 
-// recordControlPlaneAddresses remembers the addresses of the control planes in nodes
-// for endpointCertSANs. Every rebuild of a node config lists the nodes first.
-func (p *Provisioner) recordControlPlaneAddresses(nodes []nodeWithRole) {
+// recordControlPlanes remembers the cluster and the addresses of the control planes in
+// nodes, for endpointCertSANs and kubernetesEndpoint. Every rebuild of a node config and
+// every version check lists the nodes first.
+func (p *Provisioner) recordControlPlanes(clusterName string, nodes []nodeWithRole) {
 	addresses := make([]string, 0, len(nodes))
 
 	for _, node := range nodes {
@@ -23,6 +24,7 @@ func (p *Provisioner) recordControlPlaneAddresses(nodes []nodeWithRole) {
 		}
 	}
 
+	p.controlPlaneCluster = clusterName
 	p.controlPlaneAddresses = addresses
 }
 
@@ -119,7 +121,7 @@ func graftClusterAPIServerCertSANs(
 	}
 
 	kept := keepEndpointSANs(current, runningSANs, endpointSANs)
-	if len(kept) == len(current) {
+	if slices.Equal(kept, current) {
 		return
 	}
 

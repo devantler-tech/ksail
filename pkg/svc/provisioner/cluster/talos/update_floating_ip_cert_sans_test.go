@@ -353,14 +353,23 @@ func TestStoredAutoscalerTemplate_ReplacesInvalidDocument(t *testing.T) {
 	assert.Len(t, changes, 1, "a template no worker can boot from must be replaced")
 }
 
-// TestBuildDesiredNodeConfig_MovesEndpointSANsToNewFormat covers a cluster that still
-// runs the format before Talos 1.14 while the update renders the new one. The names
-// must end up where the new format keeps them: Talos refuses a config with both.
+// TestBuildDesiredNodeConfig_MovesEndpointSANsBetweenFormats covers a cluster that runs
+// one config format while the update renders the other. The names must end up where the
+// rendered format keeps them: Talos refuses a config with both.
 //
 //nolint:paralleltest // the fixture sets the token's environment variable
-func TestBuildDesiredNodeConfig_MovesEndpointSANsToNewFormat(t *testing.T) {
-	cluster := newCertSANsUpdate(t, talosconfig.TalosVersion1_13)
-	cluster.contract = talosconfig.TalosVersion1_14
+func TestBuildDesiredNodeConfig_MovesEndpointSANsBetweenFormats(t *testing.T) {
+	forEachConfigFormat(t, testMovesEndpointSANsBetweenFormats)
+}
+
+func testMovesEndpointSANsBetweenFormats(t *testing.T, cluster *certSANsUpdate) {
+	t.Helper()
+
+	if cluster.contract == talosconfig.TalosVersion1_13 {
+		cluster.contract = talosconfig.TalosVersion1_14
+	} else {
+		cluster.contract = talosconfig.TalosVersion1_13
+	}
 
 	provisioner := cluster.provisioner(t)
 

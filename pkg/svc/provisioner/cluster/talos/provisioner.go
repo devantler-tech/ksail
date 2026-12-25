@@ -267,6 +267,8 @@ type Provisioner struct {
 	// floating-IP reconcile writes them into the certificate SANs, and a config
 	// rebuild needs them to recognise those SANs (see endpointCertSANs).
 	controlPlaneAddresses []string
+	// controlPlaneCluster is the name of the cluster controlPlaneAddresses belongs to.
+	controlPlaneCluster string
 }
 
 // NewProvisioner creates a new Provisioner.

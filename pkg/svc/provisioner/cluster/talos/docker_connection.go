@@ -131,19 +131,23 @@ func (p *Provisioner) kubernetesEndpoint(ctx context.Context) string {
 		return p.forcedKubernetesEndpoint(ctx)
 	}
 
-	// A failed lookup changes nothing here: the update reports it when it reads the state
-	// of the floating IP.
-	endpoint, err := p.FloatingIPAddress(ctx, "")
-	if err != nil || endpoint == "" {
+	endpoint, err := p.FloatingIPAddress(ctx, p.controlPlaneCluster)
+	if err != nil {
+		p.logf("  ⚠️ Cannot tell whether the floating IP answers: %v\n", err)
+
 		return ""
 	}
 
-	if p.apiEndpointReachabilityCheck(ctx, endpoint, secretsSyncEndpointProbeTimeout) == nil {
+	if endpoint == "" {
+		return ""
+	}
+
+	if p.apiEndpointReachabilityCheck(ctx, endpoint, kubernetesEndpointProbeTimeout) == nil {
 		return ""
 	}
 
 	for _, address := range p.controlPlaneAddresses {
-		if p.apiEndpointReachabilityCheck(ctx, address, secretsSyncEndpointProbeTimeout) != nil {
+		if p.apiEndpointReachabilityCheck(ctx, address, kubernetesEndpointProbeTimeout) != nil {
 			continue
 		}
 

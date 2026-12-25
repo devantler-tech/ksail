@@ -37,13 +37,8 @@ func TestKubernetesEndpoint_FloatingIP(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			provisioner := cluster.provisioner(t)
 
-			named, err := provisioner.TalosConfigsForTest().WithName("fip-cluster")
-			require.NoError(t, err)
-
-			provisioner.WithTalosConfigsForTest(named)
-
 			// Lists the nodes, as the version check and the upgrade do first.
-			_, err = provisioner.DiffConfig(
+			_, err := provisioner.DiffConfig(
 				t.Context(), "fip-cluster", spec, spec.DeepCopy(),
 			)
 			require.NoError(t, err)
