@@ -30,24 +30,25 @@ func GetKubeconfigPathFromConfig(cfg *v1alpha1.Cluster) (string, error) {
 	return kubeconfigPath, nil
 }
 
-// GetKubeconfigPathSilently attempts to load the KSail config and extract the kubeconfig path
-// without producing any output. All config loading output is suppressed using io.Discard.
+// GetKubeconfigPath returns the kubeconfig a command works on, without printing anything. When cmd is
+// non-nil, its --config flag is honored.
 //
-// When cmd is non-nil, the --config persistent flag is honored so that an explicit
-// config file is used instead of auto-discovery.
-//
-// This function intentionally avoids NewCommandConfigManager (which calls AddFlagsFromFields)
-// to prevent "flag redefined" panics on commands that already define flags like --kubeconfig.
-// Instead, it resolves the --config flag value directly and passes it to NewConfigManager.
-//
-// If config loading fails for any reason, this function returns the active kubeconfig path
-// (KUBECONFIG, else ~/.kube/config)
-// rather than propagating the error. This makes it suitable for scenarios where a best-effort
-// path is acceptable.
-func GetKubeconfigPathSilently(cmd *cobra.Command) string {
-	cfgManager := NewSilentConfigManager(cmd)
+// It fails when a ksail.yaml is there but cannot be loaded. The file may name another kubeconfig, so
+// carrying on with KUBECONFIG or ~/.kube/config could reach the wrong cluster. A file that loads but
+// is not valid is fine here: only the path matters. Without a ksail.yaml it returns the active
+// kubeconfig.
+func GetKubeconfigPath(cmd *cobra.Command) (string, error) {
+	return getKubeconfigPath(NewSilentConfigManager(cmd))
+}
 
-	kubeconfigPath, err := getKubeconfigPath(cfgManager)
+// GetKubeconfigPathSilently is GetKubeconfigPath for help texts and shell completion, which run no
+// command against a cluster: when the config cannot be loaded, it returns the active kubeconfig
+// (KUBECONFIG, else ~/.kube/config) instead of an error.
+//
+// Like GetKubeconfigPath, it avoids NewCommandConfigManager, whose AddFlagsFromFields panics with
+// "flag redefined" on commands that already define --kubeconfig.
+func GetKubeconfigPathSilently(cmd *cobra.Command) string {
+	kubeconfigPath, err := GetKubeconfigPath(cmd)
 	if err != nil {
 		// If we can't load config, use the active kubeconfig
 		return k8s.ActiveKubeconfigPath()
@@ -77,7 +78,7 @@ func NewSilentConfigManager(cmd *cobra.Command) *ksailconfigmanager.ConfigManage
 // getKubeconfigPath loads the KSail configuration using the provided manager
 // and extracts the kubeconfig path from the loaded cluster configuration.
 //
-// This is an internal helper function used by GetKubeconfigPathSilently.
+// This is an internal helper function used by GetKubeconfigPath.
 // It creates a minimal timer for config loading and delegates to GetKubeconfigPathFromConfig
 // for path extraction and expansion.
 func getKubeconfigPath(cfgManager *ksailconfigmanager.ConfigManager) (string, error) {
@@ -88,6 +89,7 @@ func getKubeconfigPath(cfgManager *ksailconfigmanager.ConfigManager) (string, er
 	clusterCfg, err := cfgManager.Load(configmanager.LoadOptions{
 		Timer:                  tmr,
 		Silent:                 true,
+		SkipValidation:         true,
 		SkipDistributionConfig: true,
 	})
 	if err != nil {

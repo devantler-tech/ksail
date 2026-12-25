@@ -62,3 +62,20 @@ func TestMain(m *testing.M) {
 
 	os.Exit(m.Run())
 }
+
+// The chat refuses calls that choose the editor program, so the assistant is not offered the flag.
+func TestKSailToolsLeaveOutTheEditorFlag(t *testing.T) {
+	t.Parallel()
+
+	edit := &cobra.Command{Use: "edit", Run: func(*cobra.Command, []string) {}}
+	edit.Flags().String("editor", "", "")
+	edit.Flags().String("other", "", "")
+
+	root := &cobra.Command{Use: "ksail"}
+	root.AddCommand(edit)
+
+	tools, _ := chat.GetKSailToolMetadata(root, nil, nil, "tui")
+	require.Len(t, tools, 1)
+	assert.Contains(t, tools[0].Parameters["properties"], "other")
+	assert.NotContains(t, tools[0].Parameters["properties"], "editor")
+}

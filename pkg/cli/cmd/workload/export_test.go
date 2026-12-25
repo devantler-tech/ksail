@@ -761,11 +761,11 @@ func ExportFinishRenderedValidationSubstitutions(
 
 // ExportResolveKubeconfigFlag exposes resolveKubeconfigFlag for testing.
 func ExportResolveKubeconfigFlag(
-	child *cobra.Command,
+	_ *cobra.Command,
 	kubeconfigFlag *pflag.Flag,
 	resolvedPath string,
 ) error {
-	return resolveKubeconfigFlag(child, kubeconfigFlag, resolvedPath)
+	return resolveKubeconfigFlag(kubeconfigFlag, resolvedPath)
 }
 
 // NewCreateCmdWithStreams exposes newCreateCmd so tests can capture what the merged
