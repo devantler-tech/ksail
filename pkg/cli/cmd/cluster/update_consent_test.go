@@ -64,6 +64,7 @@ func TestUpdateOfAnotherClusterNeedsConsent(t *testing.T) {
 		"a file with only its context":  {contextOnlyFile, "--name local", ""},
 		"a custom context, kept":        {customKind, "--provider Docker", ""},
 		"EKS, named in its own config":  {eksFile, "--name eks-prod", ""},
+		"EKS, the default provider":     {eksFile, "--provider AWS", ""},
 		"AKS, the described cluster":    {aksFile, "--name local --provider Azure", ""},
 		"AKS, another name":             {aksFile, "--name prod --provider Azure", "name is prod, not local"},
 		"another name":                  {localTalosFile, "--name prod", "name is prod, not local"},
@@ -360,8 +361,9 @@ func TestRemovingNodesNeedsConsent(t *testing.T) {
 	}
 }
 
+//nolint:paralleltest // overrides the process-global TTY checker.
 func TestEveryKindOfRemovedNodeIsReportedOnce(t *testing.T) {
-	t.Parallel()
+	t.Cleanup(confirm.SetTTYCheckerForTests(func() bool { return false }))
 
 	diff := countChange("cluster.workers", "3", "1")
 	diff.InPlaceChanges = append(
@@ -375,6 +377,10 @@ func TestEveryKindOfRemovedNodeIsReportedOnce(t *testing.T) {
 	require.Len(t, removals, 2)
 	assert.Equal(t, "cluster.workers", removals[0].Field)
 	assert.Equal(t, "controlPlanes", removals[1].Field)
+
+	cmd, _ := quietCommand(t)
+	_, err := cluster.ExportConfirmNodeRemoval(cmd, diff, false)
+	require.ErrorContains(t, err, "(cluster.workers: 3 → 1; controlPlanes: 3 → 1)")
 }
 
 // The whole command stops before it changes anything.
