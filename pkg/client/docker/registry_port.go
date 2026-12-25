@@ -144,13 +144,15 @@ func registryPortMismatchError(config RegistryConfig, configured int) error {
 }
 
 // servesHostPort reports whether the container publishes the port, or will once it is started.
+// Docker starts a container that once failed on a taken port without a network and without its port,
+// even when the port is free again. So a container that does not run must be on a cluster network.
 func servesHostPort(inspect container.InspectResponse, port int) bool {
 	if inspect.ContainerJSONBase != nil && inspect.State != nil && inspect.State.Running {
 		return inspect.NetworkSettings != nil &&
 			registryHostPort(inspect.NetworkSettings.Ports) == port
 	}
 
-	return configuredRegistryPort(inspect) == port
+	return attachedToUserNetwork(inspect) && configuredRegistryPort(inspect) == port
 }
 
 // configuredRegistryPort returns the host port the container was created with, or 0.

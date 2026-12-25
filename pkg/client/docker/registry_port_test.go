@@ -179,6 +179,11 @@ func usableRegistryCases() []existingRegistryCase {
 			replace: true,
 		},
 		{
+			name:    "never started with the requested port and without a cluster is replaced",
+			inspect: localRegistryInspect(false, "5052", ""),
+			replace: true,
+		},
+		{
 			// Docker runs a container like this on the second start after a port conflict.
 			name:    "running without its port and without a network is replaced",
 			inspect: localRegistryInspect(true, "5052", ""),
