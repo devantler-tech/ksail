@@ -1083,6 +1083,11 @@ func (p *Provisioner) diffConfig(
 		return nil, ErrMinimumControlPlanes
 	}
 
+	formatErr := p.checkConfigFormatAfterSkippedUpgrade(ctx, name)
+	if formatErr != nil {
+		return nil, formatErr
+	}
+
 	// Compare control plane count
 	if oldSpec.ControlPlanes != newSpec.ControlPlanes {
 		result.InPlaceChanges = append(result.InPlaceChanges, clusterupdate.Change{
@@ -1492,23 +1497,14 @@ func (p *Provisioner) syncSecretsFromCluster(
 		return nil
 	}
 
-	nodes, err := p.getNodesByRole(ctx, clusterName)
+	err := p.checkConfigFormat(ctx, clusterName)
 	if err != nil {
-		return fmt.Errorf("failed to discover nodes for secret sync: %w", err)
+		return err
 	}
 
-	var cpIP string
-
-	for _, node := range nodes {
-		if node.Role == RoleControlPlane {
-			cpIP = node.IP
-
-			break
-		}
-	}
-
-	if cpIP == "" {
-		return fmt.Errorf("%w: cluster %q", ErrNoControlPlaneForSecretSync, clusterName)
+	cpIP, err := p.controlPlaneForSecretSync(ctx, clusterName)
+	if err != nil {
+		return err
 	}
 
 	existingSecrets, runningConfig, endpointIP, err := p.fetchClusterSecretsAndEndpoint(ctx, cpIP)
@@ -1541,6 +1537,25 @@ func (p *Provisioner) syncSecretsFromCluster(
 	)
 
 	return nil
+}
+
+// controlPlaneForSecretSync returns the address of a control plane of the cluster.
+func (p *Provisioner) controlPlaneForSecretSync(
+	ctx context.Context,
+	clusterName string,
+) (string, error) {
+	nodes, err := p.getNodesByRole(ctx, clusterName)
+	if err != nil {
+		return "", fmt.Errorf("failed to discover nodes for secret sync: %w", err)
+	}
+
+	for _, node := range nodes {
+		if node.Role == RoleControlPlane {
+			return node.IP, nil
+		}
+	}
+
+	return "", fmt.Errorf("%w: cluster %q", ErrNoControlPlaneForSecretSync, clusterName)
 }
 
 // fetchClusterSecretsAndEndpoint connects to a control-plane node via the Talos

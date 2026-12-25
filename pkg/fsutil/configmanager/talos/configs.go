@@ -570,6 +570,13 @@ func (c *Configs) ExtractSecrets() (*secrets.Bundle, error) {
 	return bundle, nil
 }
 
+// UsesKubernetesDocuments reports whether the config keeps the Kubernetes settings in documents
+// of their own, which only Talos 1.14 and later can read.
+func (c *Configs) UsesKubernetesDocuments() bool {
+	return c != nil && c.versionContract != nil &&
+		c.versionContract.MultidocKubernetesConfigSupported()
+}
+
 // KubernetesVersion returns the Kubernetes version used for this config.
 // Falls back to DefaultKubernetesVersion if not set.
 func (c *Configs) KubernetesVersion() string {
