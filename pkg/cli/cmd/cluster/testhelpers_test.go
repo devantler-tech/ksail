@@ -35,6 +35,7 @@ const disableGatewayAPICRDArg = "--disable=gateway-api-crd"
 
 // fakeProvisioner reports that every cluster exists, unless missing is set.
 type fakeProvisioner struct {
+	onCreate   func() error
 	createName *string
 	missing    bool
 	existsErr  error
@@ -43,6 +44,10 @@ type fakeProvisioner struct {
 func (p *fakeProvisioner) Create(_ context.Context, name string) error {
 	if p.createName != nil {
 		*p.createName = name
+	}
+
+	if p.onCreate != nil {
+		return p.onCreate()
 	}
 
 	return nil
@@ -64,6 +69,7 @@ func (p *fakeProvisioner) Exists(context.Context, string) (bool, error) {
 
 // fakeFactory starts without a cluster, as most creations do. Set exists for the other case.
 type fakeFactory struct {
+	onCreate   func() error
 	createName *string
 	exists     bool
 	existsErr  error
@@ -76,7 +82,7 @@ func (f fakeFactory) Create(
 	cfg := &v1alpha4.Cluster{Name: "test"}
 
 	return &fakeProvisioner{
-		createName: f.createName, missing: !f.exists, existsErr: f.existsErr,
+		onCreate: f.onCreate, createName: f.createName, missing: !f.exists, existsErr: f.existsErr,
 	}, cfg, nil
 }
 

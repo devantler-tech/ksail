@@ -126,12 +126,21 @@ func CleanupK3dNetwork(
 ) error {
 	networkName := GetNetworkNameForDistribution(v1alpha1.DistributionK3s, clusterName)
 
+	return CleanupNetwork(cmd, networkName, cleanupDeps)
+}
+
+// CleanupNetwork removes the Docker network if KSail created it and no container uses it.
+func CleanupNetwork(
+	cmd *cobra.Command,
+	networkName string,
+	cleanupDeps CleanupDependencies,
+) error {
 	return cleanupDeps.DockerInvoker(cmd, func(dockerClient dockerclient.Client) error {
 		err := registry.RemoveOwnedNetwork(
 			cmd.Context(), dockerClient, networkName, cmd.OutOrStdout(),
 		)
 		if err != nil {
-			return fmt.Errorf("clean up k3d network: %w", err)
+			return fmt.Errorf("clean up network: %w", err)
 		}
 
 		return nil
