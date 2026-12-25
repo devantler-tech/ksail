@@ -32,7 +32,7 @@ var (
 			"Please retry. Original error: stream error: stream ID 89; INTERNAL_ERROR; " +
 			"received from peer",
 	)
-	// What client-go returns when the stream breaks before the answer starts.
+	// What client-go returns when a proxy answers that its connection to the API server broke.
 	errBrokenStream = errors.New(
 		`query: failed to query with labels: an error on the server ("stream error: stream ID 12171; ` +
 			`PROTOCOL_ERROR; received from peer") has prevented the request from succeeding (get secrets)`,

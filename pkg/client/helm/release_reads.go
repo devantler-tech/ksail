@@ -19,10 +19,11 @@ const (
 	releaseReadRetryBaseWait = 1 * time.Second
 	releaseReadRetryMaxWait  = 5 * time.Second
 
-	// client-go words a broken answer in two ways, depending on when the connection breaks:
-	// "unexpected error when reading response body. Please retry. Original error: stream error:
-	// stream ID 11; INTERNAL_ERROR", and "an error on the server ("stream error: stream ID 7;
-	// PROTOCOL_ERROR; received from peer") has prevented the request from succeeding".
+	// client-go words a broken answer in two ways. When the connection to it breaks: "unexpected
+	// error when reading response body. Please retry. Original error: stream error: stream ID 11;
+	// INTERNAL_ERROR". When something in front of the API server answers that its own connection
+	// broke: "an error on the server ("stream error: stream ID 7; PROTOCOL_ERROR; received from
+	// peer") has prevented the request from succeeding".
 	droppedResponseText = "error when reading response body"
 	brokenStreamText    = "an error on the server (\"stream error:"
 )
@@ -102,7 +103,7 @@ func retryDroppedRead[T any](ctx context.Context, read func() (T, error)) (T, er
 	return result, err //nolint:wrapcheck // Helm compares storage errors by identity
 }
 
-// IsDroppedResponse reports whether the connection broke before the API server's answer was read. For a
+// IsDroppedResponse reports whether the API server's answer was lost on its way to KSail. For a
 // write, that leaves unknown whether the cluster changed, so only a read may be repeated.
 func IsDroppedResponse(err error) bool {
 	return err != nil && (strings.Contains(err.Error(), droppedResponseText) ||
