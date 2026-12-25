@@ -3190,14 +3190,14 @@ jobs:
     name: Retired repository links
     permissions:
       contents: read
-    uses: devantler-tech/.github/.github/workflows/validate-retired-repo-links.yaml@1a96787df384d294af6cfc8fb669d831882abc0e # v27.3.0
+    uses: devantler-tech/.github/.github/workflows/validate-retired-repo-links.yaml@0dc304b6d3fea7076184f4487f09635708c72ae7 # v27.3.2
 
   megalinter:
     name: MegaLinter
     if: ${{ !inputs.run_local_recovery_trial }}
     permissions:
       contents: read
-    uses: devantler-tech/.github/.github/workflows/validate-megalinter.yaml@1a96787df384d294af6cfc8fb669d831882abc0e # v27.3.0
+    uses: devantler-tech/.github/.github/workflows/validate-megalinter.yaml@0dc304b6d3fea7076184f4487f09635708c72ae7 # v27.3.2
     with:
       flavor: go
       use-current-actionlint: true
@@ -3252,7 +3252,7 @@ jobs:
       ]
     if: ${{ always() }}
     steps:
-      - uses: devantler-tech/.github/actions/aggregate-job-checks@1a96787df384d294af6cfc8fb669d831882abc0e # v27.3.0
+      - uses: devantler-tech/.github/actions/aggregate-job-checks@0dc304b6d3fea7076184f4487f09635708c72ae7 # v27.3.2
         with:
           check-workflow-startup: ${{ contains(fromJSON('["pull_request","push","merge_group"]'), github.event_name) }}
           job-results: >-
