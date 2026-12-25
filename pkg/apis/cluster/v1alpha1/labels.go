@@ -46,6 +46,10 @@ const LastAppliedSpecAnnotation = "ksail.io/last-applied-spec"
 // user cannot forge it.
 const LastAppliedComponentsAnnotation = "ksail.io/last-applied-components"
 
+// AdoptAnnotation with the value "true" asks the operator to take over an existing cluster that it
+// did not create. Deleting the Cluster resource then deletes that cluster too.
+const AdoptAnnotation = "ksail.io/adopt"
+
 // AWSLoadBalancerControllerReleaseIdentityAnnotation stores the Kubernetes UID
 // of a Helm storage object created or upgraded by the operator for the AWS Load
 // Balancer Controller. The operator requires this positive, concrete ownership
