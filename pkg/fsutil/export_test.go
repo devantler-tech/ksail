@@ -1,6 +1,7 @@
 package fsutil
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 )
@@ -59,4 +60,26 @@ func NewFileOwner(path, sudoUID string) (FileOwner, bool) {
 	chosen, found := newFileOwner(path, sudoUID, ownersIn(folder, path))
 
 	return FileOwner{UID: chosen.uid, GID: chosen.gid}, found
+}
+
+// IsOnlyEntry opens the file or folder called name in dir, runs change, and exposes the check that
+// comes before its owner is set.
+func IsOnlyEntry(dir, name string, change func()) (bool, error) {
+	folder, err := os.OpenRoot(dir)
+	if err != nil {
+		return false, fmt.Errorf("open folder: %w", err)
+	}
+
+	defer func() { _ = folder.Close() }()
+
+	file, err := folder.Open(name)
+	if err != nil {
+		return false, fmt.Errorf("open entry: %w", err)
+	}
+
+	defer func() { _ = file.Close() }()
+
+	change()
+
+	return isOnlyEntry(folder, file), nil
 }

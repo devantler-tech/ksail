@@ -90,7 +90,7 @@ func keepOwner(replacement *os.File, path string) {
 	defer func() { _ = folder.Close() }()
 
 	target, ok := replacementOwner(path, os.Getenv(sudoUIDEnv), ownersIn(folder, path))
-	if ok && isEntry(folder, replacement) {
+	if ok && isOnlyEntry(folder, replacement) {
 		// The write itself works either way, so a filesystem without owners is no error.
 		_ = replacement.Chown(target.uid, target.gid)
 	}
@@ -123,13 +123,7 @@ func giveToUser(path string) {
 
 	defer func() { _ = file.Close() }()
 
-	info, err := file.Stat()
-	if err != nil || !isEntry(folder, file) {
-		return
-	}
-
-	current, ok := ownerFrom(info)
-	if ok && (info.IsDir() || current.regular && !current.shared) {
+	if isOnlyEntry(folder, file) {
 		_ = file.Chown(target.uid, target.gid)
 	}
 }
@@ -151,16 +145,24 @@ func ownersIn(folder *os.Root, path string) func(string) (owner, bool) {
 	}
 }
 
-// isEntry reports whether file is in folder itself, and not reached through a link.
-func isEntry(folder *os.Root, file *os.File) bool {
+// isOnlyEntry reports whether file is a folder or plain file in folder itself, and has no other name.
+//
+// The name and the number of names come from one lookup in the folder. Read one after the other, they
+// could describe different moments.
+func isOnlyEntry(folder *os.Root, file *os.File) bool {
 	opened, err := file.Stat()
 	if err != nil {
 		return false
 	}
 
 	entry, err := folder.Lstat(filepath.Base(file.Name()))
+	if err != nil || !os.SameFile(opened, entry) {
+		return false
+	}
 
-	return err == nil && os.SameFile(opened, entry)
+	found, ok := ownerFrom(entry)
+
+	return ok && (entry.IsDir() || found.regular && !found.shared)
 }
 
 // isRoot reports whether KSail may give files to another user. It is always false on Windows.

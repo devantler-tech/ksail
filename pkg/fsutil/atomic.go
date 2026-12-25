@@ -44,7 +44,7 @@ func atomicWriteFile(
 		_ = os.Remove(tmpPath)
 	}()
 
-	chmodErr := os.Chmod(tmpPath, perm)
+	chmodErr := tmp.Chmod(perm)
 	if chmodErr != nil {
 		_ = tmp.Close()
 

@@ -156,6 +156,49 @@ func TestNewFileOwnerLooksBehindLinks(t *testing.T) {
 	}
 }
 
+// TestIsOnlyEntry checks which files and folders can get another owner.
+func TestIsOnlyEntry(t *testing.T) {
+	t.Parallel()
+
+	if runtime.GOOS == "windows" {
+		t.Skip("files have no owner there")
+	}
+
+	dir, elsewhere := t.TempDir(), filepath.Join(t.TempDir(), "file")
+	inDir := func(name string) string { return filepath.Join(dir, name) }
+
+	require.NoError(t, os.Mkdir(inDir("folder"), 0o700))
+	require.NoError(t, os.WriteFile(inDir("file"), nil, 0o600))
+	require.NoError(t, os.Symlink("file", inDir("link")))
+	require.NoError(t, os.WriteFile(elsewhere, nil, 0o600))
+	require.NoError(t, os.Link(elsewhere, inDir("shared")))
+	require.NoError(t, os.WriteFile(inDir("replaced"), nil, 0o600))
+
+	replace := func() {
+		assert.NoError(t, os.Remove(inDir("replaced")))
+		assert.NoError(t, os.Link(elsewhere, inDir("replaced")))
+	}
+
+	for name, testCase := range map[string]struct {
+		change func()
+		want   bool
+	}{
+		"folder":   {want: true},
+		"file":     {want: true},
+		"link":     {},
+		"shared":   {},
+		"replaced": {change: replace},
+	} {
+		if testCase.change == nil {
+			testCase.change = func() {}
+		}
+
+		got, err := fsutil.IsOnlyEntry(dir, name, testCase.change)
+		require.NoError(t, err, name)
+		assert.Equal(t, testCase.want, got, name)
+	}
+}
+
 func TestMkdirAll(t *testing.T) {
 	t.Parallel()
 
