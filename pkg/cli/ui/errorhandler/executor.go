@@ -2,6 +2,7 @@ package errorhandler
 
 import (
 	"errors"
+	"io/fs"
 	"strings"
 
 	"github.com/devantler-tech/ksail/v7/pkg/addressmask"
@@ -101,6 +102,10 @@ func dockerSummary(err error) string {
 	}
 
 	message := err.Error()
+	if pipe := missingPipe(err); pipe != "" {
+		message = noDockerPrefix + "npipe://" + pipe + ". Is the docker daemon running?"
+	}
+
 	local := strings.HasPrefix(message, noDockerPrefix+"unix://") ||
 		strings.HasPrefix(message, noDockerPrefix+"npipe://")
 
@@ -113,6 +118,19 @@ func dockerSummary(err error) string {
 	}
 
 	return message + "\n" + startDockerHint + "\nDetails: " + details
+}
+
+// missingPipe returns the path of the Windows pipe that does not exist because Docker is stopped, or
+// an empty string. The Docker client reports this case as a failed open and never says that it cannot
+// connect. The system's own text is translated, so the check uses the kind of error instead.
+func missingPipe(err error) string {
+	var open *fs.PathError
+	if !errors.As(err, &open) || !errors.Is(open, fs.ErrNotExist) ||
+		!strings.HasPrefix(open.Path, "//./pipe/") {
+		return ""
+	}
+
+	return open.Path
 }
 
 // CommandError type.

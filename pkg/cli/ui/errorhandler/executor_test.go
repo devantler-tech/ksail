@@ -2,8 +2,11 @@ package errorhandler_test
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
+	"io/fs"
+	"net"
 	"os"
 	"strings"
 	"testing"
@@ -219,10 +222,10 @@ func TestCommandErrorErrorIsTheCause(t *testing.T) {
 }
 
 // unreachableDocker returns what the Docker client reports when nothing listens at host.
-func unreachableDocker(t *testing.T, host string) error {
+func unreachableDocker(t *testing.T, host string, options ...docker.Opt) error {
 	t.Helper()
 
-	client, err := docker.NewClientWithOpts(docker.WithHost(host))
+	client, err := docker.NewClientWithOpts(append([]docker.Opt{docker.WithHost(host)}, options...)...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -237,6 +240,17 @@ func unreachableDocker(t *testing.T, host string) error {
 	return err //nolint:wrapcheck // The tests need exactly what the Docker client returns.
 }
 
+// unopenedPipe returns what the Docker client reports on Windows when opening its pipe fails with reason.
+func unopenedPipe(t *testing.T, reason error) error {
+	t.Helper()
+
+	return unreachableDocker(t, "tcp://127.0.0.1:1", docker.WithDialContext(
+		func(context.Context, string, string) (net.Conn, error) {
+			return nil, &fs.PathError{Op: "open", Path: "//./pipe/docker_engine", Err: reason}
+		},
+	))
+}
+
 func TestCommandErrorNamesUnreachableDocker(t *testing.T) {
 	t.Parallel()
 
@@ -248,6 +262,8 @@ func TestCommandErrorNamesUnreachableDocker(t *testing.T) {
 	short := "Cannot connect to the Docker daemon at unix:///nonexistent.sock. " +
 		"Is the docker daemon running?"
 	joined := errors.Join(wrap(unreachable), errTestBoom)
+	windows := wrap(unopenedPipe(t, fs.ErrNotExist))
+	noAccess := wrap(unopenedPipe(t, fs.ErrPermission))
 
 	for name, test := range map[string]struct {
 		cause error
@@ -261,6 +277,12 @@ func TestCommandErrorNamesUnreachableDocker(t *testing.T) {
 		"other error":     {wrap(errTestBoom), "failed to setup registries: failed to list: boom"},
 		"two joined ones": {joined, joined.Error()},
 		"over a tunnel":   {tunnel, tunnel.Error()},
+		"stopped on Windows": {
+			windows,
+			"Cannot connect to the Docker daemon at npipe:////./pipe/docker_engine. " +
+				"Is the docker daemon running?\nStart Docker first.\nDetails: " + windows.Error(),
+		},
+		"no access on Windows": {noAccess, noAccess.Error()},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
