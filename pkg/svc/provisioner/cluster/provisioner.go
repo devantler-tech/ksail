@@ -74,6 +74,18 @@ type UpdateAuditor interface {
 	AuditUpdate(ctx context.Context, name string, result *clusterupdate.UpdateResult) error
 }
 
+// UpdateChecker is an optional capability for updaters that can refuse an update. CheckUpdate
+// refuses what Update would refuse before its first change, and changes nothing itself. The update
+// command calls it before a version upgrade, which comes before Update.
+type UpdateChecker interface {
+	CheckUpdate(
+		ctx context.Context,
+		name string,
+		oldSpec, newSpec *v1alpha1.ClusterSpec,
+		opts clusterupdate.UpdateOptions,
+	) error
+}
+
 // InPlaceFieldSupport is an optional capability for updaters that implement a
 // deliberately narrow subset of the spec-level in-place diff vocabulary. The
 // orchestrator promotes any unhandled field to recreate-required rather than

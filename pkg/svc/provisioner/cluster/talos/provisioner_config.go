@@ -279,7 +279,7 @@ func mergeTalosconfigBytes(talosconfigPath string, newData []byte) error {
 func prepareTalosconfigPath(talosconfigPath string) (string, error) {
 	talosconfigDir := filepath.Dir(talosconfigPath)
 	if talosconfigDir != "" && talosconfigDir != "." {
-		mkdirErr := os.MkdirAll(talosconfigDir, stateDirectoryPermissions)
+		mkdirErr := fsutil.MkdirAll(talosconfigDir, stateDirectoryPermissions)
 		if mkdirErr != nil {
 			return "", fmt.Errorf("failed to create talosconfig directory: %w", mkdirErr)
 		}

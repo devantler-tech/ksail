@@ -1191,7 +1191,7 @@ func (p *Provisioner) updateHcloudSecret(
 	secretsClient corev1client.SecretInterface,
 	desiredData map[string][]byte,
 ) error {
-	retryErr := retry.RetryOnConflict(retry.DefaultRetry, func() error {
+	retryErr := k8s.RetryOnConflict(retry.DefaultRetry, func() error {
 		latest, getErr := secretsClient.Get(ctx, hcloudSecretName, metav1.GetOptions{})
 		if getErr != nil {
 			return fmt.Errorf("get hcloud secret for update: %w", getErr)
@@ -1249,11 +1249,8 @@ func (p *Provisioner) ensureAutoscalerSecret(
 		return false, err
 	}
 
-	changed, err := ApplyAutoscalerConfigSecret(
-		ctx,
-		kubeclient,
-		strconv.FormatInt(snapshotImageID, 10),
-		poolConfigs,
+	changed, err := p.storeAutoscalerTemplates(
+		ctx, kubeclient, strconv.FormatInt(snapshotImageID, 10), poolConfigs,
 	)
 	if err != nil {
 		return false, fmt.Errorf("applying autoscaler config secret: %w", err)
@@ -1270,6 +1267,21 @@ func (p *Provisioner) ensureAutoscalerSecret(
 	}
 
 	return changed, p.restartAutoscalerAfterConfigChange(ctx, kubeclient)
+}
+
+// storeAutoscalerTemplates writes pools to the cluster-autoscaler-config Secret with the
+// endpoint SANs their stored templates carry. It reports whether the Secret changed.
+func (p *Provisioner) storeAutoscalerTemplates(
+	ctx context.Context,
+	kubeclient kubernetes.Interface,
+	snapshotImageID string,
+	pools []AutoscalerPoolConfig,
+) (bool, error) {
+	return applyAutoscalerTemplates(ctx, kubeclient, snapshotImageID,
+		func(stored *corev1.Secret) []AutoscalerPoolConfig {
+			return p.keepTemplateEndpointSANs(stored, pools)
+		},
+	)
 }
 
 // buildAutoscalerPoolConfigs builds the per-pool autoscaler configs from the

@@ -602,8 +602,12 @@ func TestWriteToolSubcommandCoverage(t *testing.T) {
 		// workload_write with a "cipher_" prefix (e.g. cipher_encrypt).
 		assertToolContainsSubcommands(t, toolMap, "workload_write",
 			"apply", "reconcile",
-			"cipher_encrypt", "cipher_decrypt", "cipher_edit", "cipher_import", "cipher_rotate",
+			"cipher_encrypt", "cipher_decrypt", "cipher_import", "cipher_rotate",
 		)
+
+		// Both open an editor, which an AI tool client cannot drive.
+		assertToolOmitsSubcommand(t, toolMap, "workload_write", "edit")
+		assertToolOmitsSubcommand(t, toolMap, "workload_write", "cipher_edit")
 	})
 
 	t.Run("cipher_not_generated_as_standalone_tool", func(t *testing.T) {
@@ -622,7 +626,8 @@ func TestWriteToolSubcommandCoverage(t *testing.T) {
 
 // assertToolOmitsSubcommand asserts the named tool does NOT advertise the given
 // subcommand — used to pin that experimental-gated (hidden) commands stay off
-// the generated tool surface until they graduate.
+// the generated tool surface until they graduate, and that interactive commands
+// always do.
 func assertToolOmitsSubcommand(
 	t *testing.T,
 	toolMap map[string]toolgen.ToolDefinition,
@@ -636,7 +641,7 @@ func assertToolOmitsSubcommand(
 	}
 
 	if _, exists := tool.Subcommands[sub]; exists {
-		t.Errorf("%s should not contain experimental-gated subcommand %q", toolName, sub)
+		t.Errorf("%s should not contain subcommand %q", toolName, sub)
 	}
 }
 

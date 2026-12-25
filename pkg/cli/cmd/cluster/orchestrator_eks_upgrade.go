@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/devantler-tech/ksail/v7/pkg/apis/cluster/v1alpha1"
 	"github.com/devantler-tech/ksail/v7/pkg/notify"
 	clusterprovisioner "github.com/devantler-tech/ksail/v7/pkg/svc/provisioner/cluster"
 	"github.com/devantler-tech/ksail/v7/pkg/svc/provisioner/cluster/clusterupdate"
@@ -53,24 +54,17 @@ func (o *updateOrchestrator) runEKSUpdate(
 	// Keep the version change in the final preview, but do not route it through
 	// the node-group/component Updater after the Upgrader has applied it.
 	summary := plan.summary(diff)
-	displayChangesSummary(o.cmd, &summary)
+	o.showChanges(&summary)
 
 	if o.dryRun {
 		return reportDryRun(o.cmd, &summary)
 	}
 
 	if plan.upgrader != nil {
-		err = plan.upgrader.UpgradeKubernetes(
-			o.cmd.Context(),
-			o.clusterName,
-			plan.change.OldValue,
-			plan.change.NewValue,
-		)
-		if err != nil {
-			return fmt.Errorf("upgrade EKS control plane: %w", err)
+		upgraded, err := o.upgradeEKSControlPlane(plan, updater, currentSpec, diff)
+		if err != nil || !upgraded {
+			return err
 		}
-
-		reportEKSUpgraded(o.cmd, plan.change.NewValue)
 
 		if diff.TotalChanges() == 0 {
 			return o.repairEKSComponentState()
@@ -78,6 +72,30 @@ func (o *updateOrchestrator) runEKSUpdate(
 	}
 
 	return o.applyOrReportChanges(updater, currentSpec, diff, outputTimer)
+}
+
+// upgradeEKSControlPlane settles the other changes and upgrades. It returns whether it upgraded.
+func (o *updateOrchestrator) upgradeEKSControlPlane(
+	plan eksVersionPlan,
+	updater clusterprovisioner.Updater,
+	currentSpec *v1alpha1.ClusterSpec,
+	diff *clusterupdate.UpdateResult,
+) (bool, error) {
+	proceed, err := o.settle(updater, currentSpec, diff)
+	if err != nil || !proceed {
+		return false, err
+	}
+
+	err = plan.upgrader.UpgradeKubernetes(
+		o.cmd.Context(), o.clusterName, plan.change.OldValue, plan.change.NewValue,
+	)
+	if err != nil {
+		return false, fmt.Errorf("upgrade EKS control plane: %w", err)
+	}
+
+	reportEKSUpgraded(o.cmd, plan.change.NewValue)
+
+	return true, nil
 }
 
 func (o *updateOrchestrator) planEKSVersionUpgrade(

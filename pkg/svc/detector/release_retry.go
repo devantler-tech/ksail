@@ -2,7 +2,6 @@ package detector
 
 import (
 	"context"
-	"strings"
 	"time"
 
 	"github.com/devantler-tech/ksail/v7/pkg/client/helm"
@@ -54,8 +53,7 @@ func (c *retryingHelmClient) GetReleaseValues(
 // rather than in netretry: the installers share that list, and after a dropped response nobody
 // knows whether an install or upgrade changed anything.
 func isRetryableRead(err error) bool {
-	// client-go words both forms of a dropped response this way.
-	if strings.Contains(err.Error(), "when reading response body") {
+	if helm.IsDroppedResponse(err) {
 		return true
 	}
 

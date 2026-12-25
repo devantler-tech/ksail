@@ -10,6 +10,7 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes"
+	corev1client "k8s.io/client-go/kubernetes/typed/core/v1"
 	"k8s.io/client-go/util/retry"
 )
 
@@ -94,9 +95,17 @@ func (p *Provisioner) completeAutoscalerImageBaseline(ctx context.Context, image
 		return err
 	}
 
-	secrets := kubeclient.CoreV1().Secrets(autoscalerConfigSecretNamespace)
+	return acknowledgeAutoscalerImage(
+		ctx, kubeclient.CoreV1().Secrets(autoscalerConfigSecretNamespace), imageID,
+	)
+}
 
-	err = retry.RetryOnConflict(retry.DefaultRetry, func() error {
+func acknowledgeAutoscalerImage(
+	ctx context.Context,
+	secrets corev1client.SecretInterface,
+	imageID string,
+) error {
+	err := k8s.RetryOnConflict(retry.DefaultRetry, func() error {
 		secret, getErr := secrets.Get(ctx, autoscalerConfigSecretName, metav1.GetOptions{})
 		if getErr != nil {
 			return fmt.Errorf("reading converged autoscaler Secret: %w", getErr)

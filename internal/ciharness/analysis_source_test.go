@@ -8,6 +8,7 @@ import (
 
 	"github.com/devantler-tech/ksail/v7/internal/moduleintegrity"
 	"github.com/stretchr/testify/require"
+	"golang.org/x/mod/modfile"
 )
 
 type analysisSource struct {
@@ -153,15 +154,7 @@ func TestAnalysisDependenciesUseAuthenticatedSource(t *testing.T) {
 func TestAnalysisStandaloneReplacementPreservesRootVersion(t *testing.T) {
 	t.Parallel()
 
-	for module, version := range map[string]string{
-		"github.com/redis/go-redis/v9": "v9.24.1",
-	} {
-		t.Run(module, func(t *testing.T) {
-			t.Parallel()
-			verifyUnreplacedRootVersion(t, module, version)
-		})
-	}
-
+	readModfileWithPublishedRedisClient(t, filepath.Join("..", "..", "go.mod"))
 	verifyAnalysisSource(t, authenticatedRuntimeANSISource())
 }
 
@@ -173,23 +166,31 @@ func TestAnalysisStandaloneANSIProtocol(t *testing.T) {
 	regressions, err := filepath.Abs("ansi_protocol_test.go")
 	require.NoError(t, err)
 	authenticatedSourceGoOutput(t,
-		"-C", "third_party/ansi", "test", "-count=1", regressions,
+		"test", "-count=1", "-modfile="+glamourANSIModfile(t), regressions,
 	)
 }
 
-func verifyUnreplacedRootVersion(t *testing.T, module, version string) {
+// glamourANSIModfile returns a copy of the root go.mod that selects Glamour's ANSI version. The
+// version's own go.mod needs modules that KSail does not use and CI does not download beforehand.
+func glamourANSIModfile(t *testing.T) string {
 	t.Helper()
 
-	var selected struct {
-		Version string          `json:"Version"` //nolint:tagliatelle // Go command output contract.
-		Replace json.RawMessage `json:"Replace"` //nolint:tagliatelle // Go command output contract.
+	directory := t.TempDir()
+
+	for _, name := range []string{"go.mod", "go.sum"} {
+		data, err := os.ReadFile(filepath.Join("..", "..", name)) //nolint:gosec // Fixed names.
+		require.NoError(t, err)
+		//nolint:gosec // Fixed names in the test's own folder.
+		require.NoError(t, os.WriteFile(filepath.Join(directory, name), data, 0o600))
 	}
-	require.NoError(t, json.Unmarshal(
-		authenticatedSourceGoOutput(t, "list", "-m", "-json", module),
-		&selected,
-	))
-	require.Equal(t, version, selected.Version)
-	require.Empty(t, selected.Replace, "the root graph must retain its selected upstream version")
+
+	runtimeSource := authenticatedRuntimeANSISource()
+	path := filepath.Join(directory, "go.mod")
+	authenticatedSourceGoOutput(t, "mod", "edit",
+		"-replace="+runtimeSource.module+"@"+runtimeSource.version+"=./third_party/ansi", path,
+	)
+
+	return path
 }
 
 // TestAnalysisRedisStandaloneUsesAuthenticatedCompanion checks both independent
@@ -204,21 +205,48 @@ func TestAnalysisRedisStandaloneUsesAuthenticatedCompanion(t *testing.T) {
 		}
 	}
 
-	for _, directory := range []string{"third_party/redisotel", "third_party/rediscmd"} {
-		var selected struct {
-			Version string          `json:"Version"` //nolint:tagliatelle // Go command output contract.
-			Replace json.RawMessage `json:"Replace"` //nolint:tagliatelle // Go command output contract.
-		}
-		require.NoError(t, json.Unmarshal(authenticatedSourceGoOutput(t,
-			"-C", directory, "list", "-m", "-json", "github.com/redis/go-redis/v9",
-		), &selected))
-		require.Equal(t, "v9.5.3", selected.Version)
-		require.Empty(
-			t,
-			selected.Replace,
-			"standalone graphs must select the published Redis client",
+	for _, directory := range []string{"redisotel", "rediscmd"} {
+		file := readModfileWithPublishedRedisClient(
+			t, filepath.Join("..", "..", "third_party", directory, "go.mod"),
 		)
+
+		var versions []string
+
+		for _, requirement := range file.Require {
+			if requirement.Mod.Path == redisClientModule {
+				versions = append(versions, requirement.Mod.Version)
+			}
+		}
+
+		require.Equal(t, []string{"v9.5.3"}, versions)
 	}
+}
+
+// redisClientModule is the published Redis client. KSail's own graph selects a newer version of it
+// than the copied Redis modules do.
+const redisClientModule = "github.com/redis/go-redis/v9"
+
+// readModfileWithPublishedRedisClient reads a go.mod file and requires that it neither replaces nor
+// excludes the Redis client, because nothing else can lower the version that Go selects. Asking Go
+// for the version would download modules that CI does not download beforehand.
+func readModfileWithPublishedRedisClient(t *testing.T, path string) *modfile.File {
+	t.Helper()
+
+	data, err := os.ReadFile(path) //nolint:gosec // Fixed repository paths.
+	require.NoError(t, err)
+
+	file, err := modfile.Parse(path, data, nil)
+	require.NoError(t, err)
+
+	for _, replacement := range file.Replace {
+		require.NotEqual(t, redisClientModule, replacement.Old.Path, "%s replaces it", path)
+	}
+
+	for _, exclusion := range file.Exclude {
+		require.NotEqual(t, redisClientModule, exclusion.Mod.Path, "%s excludes it", path)
+	}
+
+	return file
 }
 
 func verifyAnalysisSource(t *testing.T, source analysisSource) {

@@ -2,6 +2,7 @@ package docker
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strconv"
 	"strings"
@@ -100,16 +101,6 @@ func (rm *RegistryManager) GetContainerPort(
 
 // Container management helpers.
 
-// registryExists checks if a registry container with the given name exists.
-func (rm *RegistryManager) registryExists(ctx context.Context, name string) (bool, error) {
-	containers, err := rm.listRegistryContainers(ctx, name)
-	if err != nil {
-		return false, err
-	}
-
-	return len(containers) > 0, nil
-}
-
 // listRegistryContainersByFilter lists all containers (running and stopped) matching
 // the given filters. It centralizes the ContainerList call and error wrapping shared
 // by the registry container-listing helpers.
@@ -151,35 +142,6 @@ func (rm *RegistryManager) listContainersByNameOnly(
 	filterArgs.Add("name", "^/"+name+"$")
 
 	return rm.listRegistryContainersByFilter(ctx, filterArgs)
-}
-
-// FindContainerBySuffix finds a running container whose name ends with the given suffix.
-// Returns the container name if found, or empty string if not found.
-// This is used to detect cluster-prefixed registries (e.g., "*-local-registry").
-func (rm *RegistryManager) FindContainerBySuffix(
-	ctx context.Context,
-	suffix string,
-) (string, error) {
-	// List all containers
-	containers, err := rm.client.ContainerList(ctx, container.ListOptions{
-		All: false, // Only running containers
-	})
-	if err != nil {
-		return "", fmt.Errorf("failed to list containers: %w", err)
-	}
-
-	// Find first container matching the suffix
-	for _, c := range containers {
-		for _, name := range c.Names {
-			// Container names are prefixed with "/"
-			containerName := strings.TrimPrefix(name, "/")
-			if strings.HasSuffix(containerName, suffix) {
-				return containerName, nil
-			}
-		}
-	}
-
-	return "", nil
 }
 
 // listAllRegistryContainers lists all ksail-managed registry containers.
@@ -330,9 +292,9 @@ func (rm *RegistryManager) createAndStartContainer(
 	}
 
 	// Start container
-	err = rm.client.ContainerStart(ctx, resp.ID, container.StartOptions{})
+	err = StartRegistryContainer(ctx, rm.client, resp.ID)
 	if err != nil {
-		return fmt.Errorf("failed to start registry container: %w", err)
+		return errors.Join(err, rm.removeFailedRegistry(ctx, resp.ID))
 	}
 
 	return nil

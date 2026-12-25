@@ -51,7 +51,12 @@ func newCreateCmd(ioStreams genericiooptions.IOStreams) *cobra.Command {
 
 	createCmd.Annotations[annotations.AnnotationPermission] = permissionWrite
 
-	// Re-resolve kubeconfig after flags are parsed, honoring --config.
+	// Re-resolve kubeconfig after flags are parsed, honoring --config. The Flux sub-commands have
+	// their own client, which takes the resolved path before it runs.
+	createCmd.PersistentPreRun = func(*cobra.Command, []string) {
+		fluxClient.SetKubeconfigPath(createCmd.Flag("kubeconfig").Value.String())
+	}
+
 	wrapWithKubeconfigResolution(createCmd)
 
 	return createCmd
