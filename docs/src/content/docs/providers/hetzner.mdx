@@ -279,8 +279,16 @@ kubeconfig context belongs to the retained floating IP or a retained control pla
 KSail refuses to change the floating IP and remove control planes in one update. Turn
 `floatingIPEnabled` on before you remove control planes, but turn it off only afterwards:
 the removal needs the address, and turning it off releases it for good.
-Remove control planes in an update of their own, without changing `allowedCidrs` or versions:
-KSail may already have applied those changes when it refuses a removal.
+KSail checks whether the control planes can be removed before the update changes anything.
+It checks again right before each removal and can still refuse then, after other changes. So remove
+control planes in an update of their own, without changing `allowedCidrs` or versions. Two things
+must be in place first, or the early check refuses the removal:
+
+- The computer that runs KSail can reach the nodes. If that needs a change to `allowedCidrs`, make it
+  in an earlier update.
+- If the cluster uses a floating IP, it is attached to a control plane. If it is attached to no server,
+  attach it at Hetzner first.
+
 Automated control-plane removal supports clusters without PersistentVolumes. KSail checks
 again immediately before asking etcd to remove the member and before deleting the server.
 If the selected server leads etcd and passes every other check, KSail first moves
