@@ -33,7 +33,11 @@ const disableTraefikArg = "--disable=traefik"
 // disableGatewayAPICRDArg is the K3s argument to disable the bundled Gateway API CRD chart.
 const disableGatewayAPICRDArg = "--disable=gateway-api-crd"
 
-type fakeProvisioner struct{ createName *string }
+type fakeProvisioner struct {
+	createName *string
+	exists     bool
+	existsErr  error
+}
 
 func (p *fakeProvisioner) Create(_ context.Context, name string) error {
 	if p.createName != nil {
@@ -53,9 +57,15 @@ func (*fakeProvisioner) List(context.Context) ([]string, error) {
 	return nil, nil
 }
 
-func (*fakeProvisioner) Exists(context.Context, string) (bool, error) { return true, nil }
+func (p *fakeProvisioner) Exists(context.Context, string) (bool, error) {
+	return p.exists, p.existsErr
+}
 
-type fakeFactory struct{ createName *string }
+type fakeFactory struct {
+	createName *string
+	exists     bool
+	existsErr  error
+}
 
 func (f fakeFactory) Create(
 	_ context.Context,
@@ -63,7 +73,9 @@ func (f fakeFactory) Create(
 ) (clusterprovisioner.Provisioner, any, error) {
 	cfg := &v1alpha4.Cluster{Name: "test"}
 
-	return &fakeProvisioner{createName: f.createName}, cfg, nil
+	return &fakeProvisioner{
+		createName: f.createName, exists: f.exists, existsErr: f.existsErr,
+	}, cfg, nil
 }
 
 type fakeInstaller struct{ called bool }

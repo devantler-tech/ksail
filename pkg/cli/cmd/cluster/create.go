@@ -100,6 +100,11 @@ func handleCreateRunE(
 		return err
 	}
 
+	err = checkClusterIsNew(cmd.Context(), ctx, clusterName)
+	if err != nil {
+		return err
+	}
+
 	releaseAssets, err := prepareCreateBootstrapAssets(cmd, ctx.ClusterCfg)
 	if err != nil {
 		return err
