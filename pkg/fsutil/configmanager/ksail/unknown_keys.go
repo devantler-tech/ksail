@@ -230,6 +230,16 @@ func hasIgnoredYAMLDocuments(content []byte) bool {
 	}
 }
 
+// holdsSettings reports whether the first document of a config file holds anything but null. Content that
+// is not YAML never gets here, because the load has failed by then.
+func holdsSettings(content []byte) bool {
+	var document yaml.Node
+
+	err := yaml.Unmarshal(content, &document)
+
+	return err != nil || !isEmptyDocument(&document)
+}
+
 // isEmptyDocument reports whether a decoded document holds nothing but null.
 func isEmptyDocument(document *yaml.Node) bool {
 	for _, child := range document.Content {
@@ -287,6 +297,14 @@ func (m *ConfigManager) warnUnknownConfigKeys(writer io.Writer) {
 			Type: notify.WarningType,
 			Content: "only the first YAML document in %s is read\n" +
 				"fix: move the settings of the other documents into the first one, or remove them",
+			Args:   []any{filepath.Base(configFile)},
+			Writer: writer,
+		})
+	} else if !holdsSettings(content) {
+		notify.WriteMessage(notify.Message{
+			Type: notify.WarningType,
+			Content: "%s holds no settings\n" +
+				"fix: restore its content, or remove the file",
 			Args:   []any{filepath.Base(configFile)},
 			Writer: writer,
 		})

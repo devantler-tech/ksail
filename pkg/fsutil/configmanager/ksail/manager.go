@@ -333,6 +333,13 @@ func (m *ConfigManager) readConfig(silent bool) error {
 		return err
 	}
 
+	if m.ConfigFile == "" {
+		err = checkNearestConfigLink()
+		if err != nil {
+			return err
+		}
+	}
+
 	err = m.Viper.ReadInConfig()
 	if err != nil {
 		if _, ok := errors.AsType[viper.ConfigFileNotFoundError](err); !ok {

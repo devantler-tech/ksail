@@ -316,6 +316,10 @@ func loadConfig(
 		return nil, nil, fmt.Errorf("load cluster config: %w", err)
 	}
 
+	if cmd != nil {
+		cfgManager.WarnUnknownKeys(cmd)
+	}
+
 	if cfg == nil || !cfgManager.IsConfigFileFound() {
 		return nil, nil, nil
 	}

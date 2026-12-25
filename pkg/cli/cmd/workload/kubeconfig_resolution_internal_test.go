@@ -79,4 +79,20 @@ func TestWorkloadCommandWarnsAboutIgnoredKeys(t *testing.T) {
 	require.NoError(t, cmd.PersistentPreRunE(cmd, nil))
 	assert.Empty(t, output.String())
 	assert.Contains(t, errorOutput.String(), "field: spec.cluster.connection.kubeconfg")
+
+	errorOutput.Reset()
+
+	imageCmd := &cobra.Command{Use: "import"}
+	imageCmd.SetOut(&output)
+	imageCmd.SetErr(&errorOutput)
+
+	_, err := ExportLoadImageConfig(imageCmd)
+	require.NoError(t, err)
+	assert.Empty(t, output.String())
+	assert.Contains(
+		t,
+		errorOutput.String(),
+		"field: spec.cluster.connection.kubeconfg",
+		"import and export",
+	)
 }
