@@ -98,6 +98,11 @@ func (p *Provisioner) maskUpdateResult(result *clusterupdate.UpdateResult) {
 	}
 }
 
+// autoscalerWipeNote tells the user that a wipe goes further than the disks of the permanent
+// nodes: autoscalerRecycleRequired replaces every autoscaler server for it.
+const autoscalerWipeNote = "; if it also applies to the workers, every autoscaler server is " +
+	"deleted and the autoscaler creates new ones"
+
 // mergeDisruptiveChanges detects disruptive config changes (encryption, CNI, disk quota)
 // and merges them into the diff.
 func (p *Provisioner) mergeDisruptiveChanges(
@@ -126,6 +131,10 @@ func (p *Provisioner) mergeDisruptiveChanges(
 	for _, change := range wipeChanges {
 		switch change.Category { //nolint:exhaustive // only actionable categories need routing
 		case clusterupdate.ChangeCategoryWipeRequired:
+			if p.autoscalerSecretApplicable() {
+				change.Reason += autoscalerWipeNote
+			}
+
 			diff.WipeRequired = append(diff.WipeRequired, change)
 		case clusterupdate.ChangeCategoryRebootRequired:
 			diff.RebootRequired = append(diff.RebootRequired, change)

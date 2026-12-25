@@ -52,6 +52,7 @@ func TestDiffConfig_ReportsRebootsAndWipes(t *testing.T) {
 	provisioner := newFloatingIPTestProvisioner(t, v1alpha1.OptionsHetzner{
 		ControlPlaneServerType: "cx22",
 		WorkerServerType:       "cx22",
+		NodeAutoscalerEnabled:  true,
 	}).
 		WithInfraProvider(newFipUpdateProvider(server.URL)).
 		WithTalosConfigsForTest(desired)
@@ -70,6 +71,8 @@ func TestDiffConfig_ReportsRebootsAndWipes(t *testing.T) {
 		changedFields(plan.RebootRequired))
 	assert.Equal(t, []string{talosprovisioner.FieldEphemeralEncryption},
 		changedFields(plan.WipeRequired))
+	assert.Contains(t, plan.WipeRequired[0].Reason, "every autoscaler server is deleted",
+		"the user must know that a wipe also replaces the autoscaler servers")
 
 	update, err := provisioner.Update(t.Context(), "fip-cluster", spec, spec.DeepCopy(),
 		clusterupdate.UpdateOptions{DryRun: true})
