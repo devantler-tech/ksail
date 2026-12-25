@@ -41,48 +41,61 @@ func TestCreateStopsBeforeItTouchesAnExistingCluster(t *testing.T) {
 }
 
 //nolint:paralleltest // overrides the process-global provisioner factory.
-func TestCheckClusterIsNew(t *testing.T) {
-	tests := []struct {
-		name         string
+func TestCheckClusterIsNewRefusesAnExistingCluster(t *testing.T) {
+	for _, distribution := range []v1alpha1.Distribution{
+		v1alpha1.DistributionVanilla, v1alpha1.DistributionK3s,
+		v1alpha1.DistributionTalos, v1alpha1.DistributionVCluster,
+	} {
+		t.Run(string(distribution), func(t *testing.T) {
+			err := checkNewCluster(t, distribution, v1alpha1.ProviderDocker, fakeFactory{exists: true})
+
+			require.ErrorIs(t, err, clustererr.ErrClusterExists)
+			require.ErrorContains(t, err, `"local"`)
+		})
+	}
+}
+
+//nolint:paralleltest // overrides the process-global provisioner factory.
+func TestCheckClusterIsNewLetsTheCreationGoOn(t *testing.T) {
+	tests := map[string]struct {
 		distribution v1alpha1.Distribution
 		provider     v1alpha1.Provider
 		factory      fakeFactory
-		wantErr      bool
 	}{
-		{"Vanilla exists", v1alpha1.DistributionVanilla, v1alpha1.ProviderDocker, fakeFactory{exists: true}, true},
-		{"K3s exists", v1alpha1.DistributionK3s, v1alpha1.ProviderDocker, fakeFactory{exists: true}, true},
-		{"Talos exists", v1alpha1.DistributionTalos, v1alpha1.ProviderDocker, fakeFactory{exists: true}, true},
-		{"VCluster exists", v1alpha1.DistributionVCluster, v1alpha1.ProviderDocker, fakeFactory{exists: true}, true},
-		{"Vanilla is new", v1alpha1.DistributionVanilla, v1alpha1.ProviderDocker, fakeFactory{}, false},
-		{"KWOK accepts it", v1alpha1.DistributionKWOK, v1alpha1.ProviderDocker, fakeFactory{exists: true}, false},
-		{
-			"nested cluster continues",
-			v1alpha1.DistributionVanilla, v1alpha1.ProviderKubernetes, fakeFactory{exists: true}, false,
+		"new cluster": {v1alpha1.DistributionVanilla, v1alpha1.ProviderDocker, fakeFactory{}},
+		"KWOK accepts an existing cluster": {
+			v1alpha1.DistributionKWOK, v1alpha1.ProviderDocker, fakeFactory{exists: true},
 		},
-		{
-			"Docker cannot answer",
-			v1alpha1.DistributionVanilla, v1alpha1.ProviderDocker, fakeFactory{existsErr: errDockerUnreachable}, false,
+		"nested cluster": {
+			v1alpha1.DistributionVanilla, v1alpha1.ProviderKubernetes, fakeFactory{exists: true},
+		},
+		"Docker cannot answer": {
+			v1alpha1.DistributionVanilla, v1alpha1.ProviderDocker,
+			fakeFactory{existsErr: errDockerUnreachable},
 		},
 	}
 
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
-			t.Cleanup(cluster.SetProvisionerFactoryForTests(test.factory))
-
-			clusterCfg := &v1alpha1.Cluster{}
-			clusterCfg.Spec.Cluster.Distribution = test.distribution
-			clusterCfg.Spec.Cluster.Provider = test.provider
-
-			err := cluster.ExportCheckClusterIsNew(
-				t.Context(), &localregistry.Context{ClusterCfg: clusterCfg}, "local",
-			)
-
-			if test.wantErr {
-				require.ErrorIs(t, err, clustererr.ErrClusterExists)
-				assert.ErrorContains(t, err, `"local"`)
-			} else {
-				require.NoError(t, err)
-			}
+	for name, test := range tests {
+		t.Run(name, func(t *testing.T) {
+			require.NoError(t, checkNewCluster(t, test.distribution, test.provider, test.factory))
 		})
 	}
+}
+
+func checkNewCluster(
+	t *testing.T,
+	distribution v1alpha1.Distribution,
+	provider v1alpha1.Provider,
+	factory fakeFactory,
+) error {
+	t.Helper()
+	t.Cleanup(cluster.SetProvisionerFactoryForTests(factory))
+
+	clusterCfg := &v1alpha1.Cluster{}
+	clusterCfg.Spec.Cluster.Distribution = distribution
+	clusterCfg.Spec.Cluster.Provider = provider
+
+	return cluster.ExportCheckClusterIsNew(
+		t.Context(), &localregistry.Context{ClusterCfg: clusterCfg}, "local",
+	)
 }
