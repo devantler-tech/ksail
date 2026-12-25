@@ -490,20 +490,23 @@ export function registerCommands(deps: CommandDeps): void {
               outputChannel.show(true);
               await previewClusterUpdate(cluster, outputChannel);
             }),
-            // Not a modal dialog: the user reads the changes in the output while deciding.
-            ask: async () => {
-              const answer = await vscode.window.showWarningMessage(
-                `Update cluster "${clusterName}" on ${cluster.provider}? The planned changes are in the KSail output.`,
-                "Update"
-              );
-              return answer === "Update";
-            },
+            // This question closes when the user turns to something else, so an answer never
+            // belongs to an old preview. The output can still be scrolled.
+            ask: async () => (await promptYesNo(
+              `Apply the changes in the KSail output, with any version upgrades, to cluster "${clusterName}" on ${cluster.provider}?`,
+              "Update",
+              "Cancel"
+            )) === true,
             apply: () => executeWithProgress("Updating cluster...", async () => {
-              await updateCluster(cluster, outputChannel);
+              try {
+                await updateCluster(cluster, outputChannel);
+              } finally {
+                // A failed update can still have changed the cluster.
+                refreshAllViews();
+              }
               vscode.window.showInformationMessage(
                 `Cluster "${clusterName}" updated successfully`
               );
-              refreshAllViews();
             }),
           });
         } catch (error) {

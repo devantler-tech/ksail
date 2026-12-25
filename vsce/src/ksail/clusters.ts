@@ -7,7 +7,7 @@
 import * as vscode from "vscode";
 import { runKsailCommand } from "./binary.js";
 import { parseClusterListJson, type ClusterInfo, type ClusterStatus } from "./clusterList.js";
-import { clusterTargetArgs, type ClusterTarget, contextNameArgs } from "./clusterTarget.js";
+import { clusterTargetArgs, type ClusterTarget, contextNameArgs, updatePreviewArgs } from "./clusterTarget.js";
 
 export type { ClusterInfo, ClusterStatus } from "./clusterList.js";
 
@@ -276,14 +276,14 @@ export async function previewClusterUpdate(
   target: ClusterTarget,
   outputChannel?: vscode.OutputChannel
 ): Promise<void> {
-  await runClusterCommand([...clusterTargetArgs("update", target), "--dry-run"], "preview the update of", outputChannel);
+  await runClusterCommand(updatePreviewArgs(target), "check what would change on the", outputChannel);
 }
 
 /**
  * Update a cluster to what the workspace's ksail.yaml describes. KSail stops when
  * the file describes another cluster than this one, or when there is no file.
- * It also stops when the update would remove nodes or recreate the cluster: that needs
- * `--yes`, which this extension does not pass.
+ * It also refuses to remove or replace nodes and to recreate the cluster: that needs `--yes`,
+ * which this extension does not pass. It can have upgraded the cluster before it refuses.
  */
 export async function updateCluster(
   target: ClusterTarget,

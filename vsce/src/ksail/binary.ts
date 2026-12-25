@@ -73,11 +73,12 @@ export async function runKsailCommand(
       reject(new Error(`Failed to execute ${binaryPath}: ${error.message}`));
     });
 
-    proc.on("close", (code) => {
+    proc.on("close", (code, signal) => {
+      // A command that a signal ended has no exit code, and it did not finish its work.
       resolve({
         stdout,
-        stderr,
-        exitCode: code ?? 0,
+        stderr: signal ? `${stderr}KSail was stopped by ${signal}` : stderr,
+        exitCode: code ?? 1,
       });
     });
   });

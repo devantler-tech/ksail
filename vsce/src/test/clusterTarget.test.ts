@@ -5,7 +5,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { ClusterInfo } from "../ksail/clusterList.js";
-import { chooseCluster, chooseContext, clusterTargetArgs, contextNameArgs, updateAfterPreview } from "../ksail/clusterTarget.js";
+import { chooseCluster, chooseContext, clusterTargetArgs, contextNameArgs, updateAfterPreview, updatePreviewArgs } from "../ksail/clusterTarget.js";
 
 const onDocker: ClusterInfo = { name: "dev", provider: "docker", distribution: "Vanilla" };
 const onHetzner: ClusterInfo = { name: "dev", provider: "hetzner", distribution: "Talos" };
@@ -100,6 +100,12 @@ test("backup and restore refuse an unknown context and a name on two providers",
   // KSail lists every Hetzner cluster as Talos, so the distributions do not tell them apart.
   await assert.rejects(chooseContext(asking([onDocker, onHetzner], onDocker)), /Several providers/);
   await assert.rejects(chooseContext({ ...asking([onDocker, onHetzner]), listed: onHetzner }), /Several providers/);
+});
+
+test("a preview never changes the cluster", () => {
+  assert.deepEqual(updatePreviewArgs(onHetzner), [
+    "cluster", "update", "--name", "dev", "--provider", "hetzner", "--dry-run",
+  ]);
 });
 
 /** Run an update and record its steps. */

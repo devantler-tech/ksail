@@ -142,6 +142,11 @@ export function contextNameArgs(context: string): string[] {
   return ["--name", `${context} (unmanaged)`];
 }
 
+/** Build the arguments that only show what an update of this cluster would change. */
+export function updatePreviewArgs(target: ClusterTarget): string[] {
+  return [...clusterTargetArgs("update", target), "--dry-run"];
+}
+
 /** The steps of an update that the user agrees to first. */
 export interface UpdateSteps {
   /** Show what would change. Rejects when KSail cannot tell. */
