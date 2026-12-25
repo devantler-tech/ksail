@@ -9,6 +9,7 @@ import (
 	kubernetesprovider "github.com/devantler-tech/ksail/v7/pkg/svc/provider/kubernetes"
 	kindprovisioner "github.com/devantler-tech/ksail/v7/pkg/svc/provisioner/cluster/kind"
 	kubeadmhetznerprovisioner "github.com/devantler-tech/ksail/v7/pkg/svc/provisioner/cluster/kubeadmhetzner"
+	"sigs.k8s.io/kind/pkg/apis/config/defaults"
 	"sigs.k8s.io/kind/pkg/apis/config/v1alpha4"
 )
 
@@ -220,7 +221,7 @@ apiServer:
 
 // applyKindNodeCounts applies node count overrides from CLI flags / cluster-level
 // config to the Kind config. Enables --control-planes and --workers CLI flags to
-// override kind.yaml at runtime.
+// override the number of nodes in kind.yaml at runtime. The nodes that stay keep their settings.
 func applyKindNodeCounts(kindConfig *v1alpha4.Cluster, controlPlanes, workers int32) {
 	if controlPlanes <= 0 && workers <= 0 {
 		return
@@ -233,21 +234,50 @@ func applyKindNodeCounts(kindConfig *v1alpha4.Cluster, controlPlanes, workers in
 
 	targetWorkers := int(workers)
 
-	newNodes := make([]v1alpha4.Node, 0, targetCP+targetWorkers)
+	kindConfig.Nodes = append(
+		nodesOfRole(kindConfig.Nodes, v1alpha4.ControlPlaneRole, targetCP),
+		nodesOfRole(kindConfig.Nodes, v1alpha4.WorkerRole, targetWorkers)...,
+	)
+}
 
-	for range targetCP {
-		newNodes = append(newNodes, v1alpha4.Node{
-			Role:  v1alpha4.ControlPlaneRole,
-			Image: kindconfigmanager.DefaultKindNodeImage,
-		})
+// nodesOfRole returns count nodes of the role: first the ones from kind.yaml with all their settings
+// (#9277), then plain ones. The plain ones run the same image as the first node of the file, so that
+// a pinned Kubernetes version holds for the whole cluster.
+func nodesOfRole(configured []v1alpha4.Node, role v1alpha4.NodeRole, count int) []v1alpha4.Node {
+	nodes := make([]v1alpha4.Node, 0, count)
+
+	for _, node := range configured {
+		// Kind reads a node without a role as a control plane.
+		if node.Role == "" {
+			node.Role = v1alpha4.ControlPlaneRole
+		}
+
+		if node.Role != role || len(nodes) == count {
+			continue
+		}
+
+		node.Image = nodeImage(node)
+		nodes = append(nodes, node)
 	}
 
-	for range targetWorkers {
-		newNodes = append(newNodes, v1alpha4.Node{
-			Role:  v1alpha4.WorkerRole,
-			Image: kindconfigmanager.DefaultKindNodeImage,
-		})
+	image := kindconfigmanager.DefaultKindNodeImage
+	if len(configured) > 0 {
+		image = nodeImage(configured[0])
 	}
 
-	kindConfig.Nodes = newNodes
+	for len(nodes) < count {
+		nodes = append(nodes, v1alpha4.Node{Role: role, Image: image})
+	}
+
+	return nodes
+}
+
+// nodeImage returns the image set in kind.yaml, or the one KSail is tested with. Loading a file
+// without an image fills in Kind's own default, which is not a choice the user made.
+func nodeImage(node v1alpha4.Node) string {
+	if node.Image == "" || node.Image == defaults.Image {
+		return kindconfigmanager.DefaultKindNodeImage
+	}
+
+	return node.Image
 }

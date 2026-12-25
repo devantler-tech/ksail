@@ -47,6 +47,10 @@ type ConfigManager struct {
 	ConfigFile string
 	// localRegistryExplicit tracks if config explicitly set the local registry behavior
 	localRegistryExplicit bool
+	// controlPlanesExplicit and workersExplicit track whether the user set the node counts. If not,
+	// they come from kind.yaml or k3d.yaml.
+	controlPlanesExplicit bool
+	workersExplicit       bool
 	// initErr stores any error from Viper initialization (e.g. invalid --config path).
 	// It is surfaced on the first call to readConfig / Load.
 	initErr error
@@ -425,6 +429,12 @@ func (m *ConfigManager) unmarshalAndApplyDefaults(ignoreConfigFile bool) error {
 	// Track whether local-registry was explicitly set in config
 	m.localRegistryExplicit = m.Viper.IsSet("spec.cluster.localRegistry.registry") ||
 		m.Viper.IsSet("local-registry")
+
+	// Same for the node counts. A count above zero can also come from a migrated Talos field.
+	m.controlPlanesExplicit = m.Config.Spec.Cluster.ControlPlanes > 0
+	m.workersExplicit = m.Config.Spec.Cluster.Workers > 0 ||
+		m.Viper.IsSet("spec.cluster.workers") ||
+		m.Viper.IsSet("workers")
 
 	// Apply field selector defaults for empty fields
 	for _, fieldSelector := range m.fieldSelectors {
