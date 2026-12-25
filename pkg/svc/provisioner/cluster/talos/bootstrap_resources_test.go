@@ -139,6 +139,14 @@ func newBootstrapEndpoint(t *testing.T, invalid string, writes *atomic.Int32) st
 			handler.ServeHTTP(writer, request)
 		}),
 	)
+
+	return serveCountingWrites(t, resources, writes)
+}
+
+// serveCountingWrites also counts the requests that reserve and release the lock.
+func serveCountingWrites(t *testing.T, resources http.Handler, writes *atomic.Int32) string {
+	t.Helper()
+
 	server := httptest.NewServer(
 		http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 			if request.Method != http.MethodGet {
