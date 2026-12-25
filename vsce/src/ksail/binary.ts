@@ -77,7 +77,7 @@ export async function runKsailCommand(
       // A command that a signal ended has no exit code, and it did not finish its work.
       resolve({
         stdout,
-        stderr: signal ? `${stderr}KSail was stopped by ${signal}` : stderr,
+        stderr: signal ? `${stderr}\nKSail was stopped by ${signal}`.trim() : stderr,
         exitCode: code ?? 1,
       });
     });

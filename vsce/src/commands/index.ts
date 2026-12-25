@@ -490,13 +490,18 @@ export function registerCommands(deps: CommandDeps): void {
               outputChannel.show(true);
               await previewClusterUpdate(cluster, outputChannel);
             }),
-            // This question closes when the user turns to something else, so an answer never
-            // belongs to an old preview. The output can still be scrolled.
-            ask: async () => (await promptYesNo(
-              `Apply the changes in the KSail output, with any version upgrades, to cluster "${clusterName}" on ${cluster.provider}?`,
-              "Update",
-              "Cancel"
-            )) === true,
+            // This question closes when the user turns to something else, so an answer rarely
+            // belongs to an old preview. "Cancel" comes first: the question opens by itself
+            // and takes the keyboard, so a stray Enter must not start the update.
+            ask: async () => {
+              const answer = await vscode.window.showQuickPick(["Cancel", "Update"], {
+                placeHolder: `Apply the changes in the KSail output, with any version upgrades, to cluster "${clusterName}" on ${cluster.provider}?`,
+              });
+              if (answer !== "Update") {
+                outputChannel.appendLine("Not updated. Run Update Cluster again to apply the changes.");
+              }
+              return answer === "Update";
+            },
             apply: () => executeWithProgress("Updating cluster...", async () => {
               try {
                 await updateCluster(cluster, outputChannel);
