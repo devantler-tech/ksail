@@ -5,7 +5,7 @@
 
 // gen_docs.go reads documentation from docs/src/content/docs/ and generates
 // a Go source file (docs_generated.go) containing the pre-processed
-// documentation as a string constant. This eliminates the need to copy and
+// documentation as a list of lines. This eliminates the need to copy and
 // embed the entire docs directory in pkg/svc/chat/.
 //
 // Usage:
