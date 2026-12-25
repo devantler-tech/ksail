@@ -373,6 +373,13 @@ func (m *ConfigManager) unmarshalAndApplyDefaults(ignoreConfigFile bool) error {
 
 	err := m.Viper.Unmarshal(m.Config, decoderConfig)
 	if err != nil {
+		if m.configFileFound {
+			return fmt.Errorf(
+				"failed to unmarshal configuration (config file %s): %w",
+				m.Viper.ConfigFileUsed(), err,
+			)
+		}
+
 		return fmt.Errorf("failed to unmarshal configuration: %w", err)
 	}
 
