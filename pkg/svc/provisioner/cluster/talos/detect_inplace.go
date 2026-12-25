@@ -1074,7 +1074,7 @@ func (p *Provisioner) fetchNodeConfig(
 
 			machineConfig, fetchErr := safe.StateGet[*talosresconfig.MachineConfig](
 				ctx,
-				talosClient.COSI,
+				talosClient.State(),
 				talosresconfig.NewMachineConfig(nil).Metadata(),
 			)
 			if fetchErr != nil {

@@ -22,8 +22,8 @@ var ErrLegacyEtcdFieldUnsupported = errors.New(
 // EtcdMemberConfig document to their name in that document.
 func legacyEtcdFields() map[string]string {
 	return map[string]string{
-		"image":             "image",
-		"extraArgs":         "extraArgs",
+		imageField:          imageField,
+		extraArgsField:      extraArgsField,
 		"advertisedSubnets": "advertisedSubnets",
 		"listenSubnets":     "listenSubnets",
 	}
@@ -65,22 +65,9 @@ func migrateEtcdPatch(patch Patch) ([]Patch, error) {
 		return []Patch{patch}, nil
 	}
 
-	var (
-		members []map[string]any
-		changed bool
-	)
-
-	for _, document := range documents {
-		member, found, moveErr := moveLegacyEtcd(document, patch.Path)
-		if moveErr != nil {
-			return nil, moveErr
-		}
-
-		changed = changed || found
-
-		if member != nil {
-			members = append(members, member)
-		}
+	members, changed, err := moveLegacyEtcdDocuments(documents, patch.Path)
+	if err != nil {
+		return nil, err
 	}
 
 	if !changed {
@@ -105,6 +92,32 @@ func migrateEtcdPatch(patch Patch) ([]Patch, error) {
 	}
 
 	return append(remaining, moved...), nil
+}
+
+// moveLegacyEtcdDocuments moves cluster.etcd out of every document and reports whether any had it.
+func moveLegacyEtcdDocuments(
+	documents []map[string]any,
+	patchPath string,
+) ([]map[string]any, bool, error) {
+	var (
+		members []map[string]any
+		changed bool
+	)
+
+	for _, document := range documents {
+		member, found, err := moveLegacyEtcd(document, patchPath)
+		if err != nil {
+			return nil, false, err
+		}
+
+		changed = changed || found
+
+		if member != nil {
+			members = append(members, member)
+		}
+	}
+
+	return members, changed, nil
 }
 
 // moveLegacyEtcd removes cluster.etcd from a v1alpha1 document and returns it as an

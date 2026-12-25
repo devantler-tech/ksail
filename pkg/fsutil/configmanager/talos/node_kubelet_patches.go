@@ -41,9 +41,9 @@ var (
 )
 
 const (
-	kubeletImageField     = "image"
-	kubeletExtraArgsField = "extraArgs"
-	deleteDocument        = "delete"
+	imageField     = "image"
+	extraArgsField = "extraArgs"
+	deleteDocument = "delete"
 )
 
 // legacyNodeFields maps the v1alpha1 machine fields that Talos 1.14 moves into
@@ -70,9 +70,9 @@ func legacyKubeletNodeFields() map[string]string {
 // moves into the KubeletConfig document.
 func legacyKubeletFields() map[string]string {
 	return map[string]string{
-		kubeletImageField:                     kubeletImageField,
+		imageField:                            imageField,
 		"clusterDNS":                          "clusterDNS",
-		kubeletExtraArgsField:                 kubeletExtraArgsField,
+		extraArgsField:                        extraArgsField,
 		"extraConfig":                         "config",
 		"defaultRuntimeSeccompProfileEnabled": "defaultRuntimeSeccompProfileEnabled",
 	}
