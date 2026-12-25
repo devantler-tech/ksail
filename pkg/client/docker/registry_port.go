@@ -22,7 +22,9 @@ var (
 	ErrRegistryPortInUse = errors.New("registry port is already in use")
 	// ErrRegistryPortMismatch is returned when a registry that a cluster uses is not published on
 	// the requested host port.
-	ErrRegistryPortMismatch = errors.New("registry of an existing cluster uses another port")
+	ErrRegistryPortMismatch = errors.New(
+		"registry of an existing cluster does not serve the requested port",
+	)
 )
 
 // StartRegistryContainer starts a registry container. When Docker refuses because the host port is
@@ -111,12 +113,7 @@ func (rm *RegistryManager) reuseRegistry(
 	}
 
 	if attachedToUserNetwork(inspect) {
-		return false, fmt.Errorf(
-			"%w: %s does not listen on port %d (it was created with port %d)\n"+
-				"- set the port back in spec.cluster.localRegistry.registry, or delete the cluster "+
-				"first with 'ksail cluster delete'",
-			ErrRegistryPortMismatch, config.Name, config.Port, configuredRegistryPort(inspect),
-		)
+		return false, registryPortMismatchError(config, configuredRegistryPort(inspect))
 	}
 
 	err = rm.forceRemoveRegistry(ctx, existing.ID)
@@ -125,6 +122,25 @@ func (rm *RegistryManager) reuseRegistry(
 	}
 
 	return false, nil
+}
+
+// registryPortMismatchError explains why a registry that a cluster uses does not serve the port.
+// Restarting the container is no advice: Docker does not give a registry its lost networks back.
+func registryPortMismatchError(config RegistryConfig, configured int) error {
+	if configured == config.Port {
+		return fmt.Errorf(
+			"%w: %s runs, but Docker does not publish its port %d\n"+
+				"- delete the cluster with 'ksail cluster delete' and create it again",
+			ErrRegistryPortMismatch, config.Name, config.Port,
+		)
+	}
+
+	return fmt.Errorf(
+		"%w: %s uses port %d, but the configuration asks for port %d\n"+
+			"- set the port back in spec.cluster.localRegistry.registry, or delete the cluster "+
+			"first with 'ksail cluster delete'",
+		ErrRegistryPortMismatch, config.Name, configured, config.Port,
+	)
 }
 
 // servesHostPort reports whether the container publishes the port, or will once it is started.
@@ -166,7 +182,10 @@ func attachedToUserNetwork(inspect container.InspectResponse) bool {
 
 	for name := range inspect.NetworkSettings.Networks {
 		switch name {
-		case network.NetworkBridge, network.NetworkDefault, network.NetworkNone, network.NetworkHost:
+		case network.NetworkBridge,
+			network.NetworkDefault,
+			network.NetworkNone,
+			network.NetworkHost:
 		default:
 			return true
 		}

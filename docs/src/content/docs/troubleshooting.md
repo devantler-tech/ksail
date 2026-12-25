@@ -44,8 +44,10 @@ lsof -nP -iTCP:5050 -sTCP:LISTEN # programs, on macOS and Linux
 netstat -ano | findstr :5050
 ```
 
-If it says `registry of an existing cluster uses another port`, set the old port back, or delete that
-cluster first with `ksail cluster delete`.
+If it says
+`registry of an existing cluster does not serve the requested port`,
+follow the advice below that line: set the old port back, or delete the cluster first with
+`ksail cluster delete`.
 
 ## Incomplete Nested Cluster Deletion
 

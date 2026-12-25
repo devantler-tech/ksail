@@ -161,6 +161,8 @@ func TestCreateRegistry_ExistingLocalRegistry(t *testing.T) {
 		inspect container.InspectResponse
 		replace bool
 		wantErr error
+		// wantText is the part of the message that tells the cases apart.
+		wantText string
 	}{
 		{
 			name:    "running on the requested port is reused",
@@ -187,14 +189,22 @@ func TestCreateRegistry_ExistingLocalRegistry(t *testing.T) {
 			replace: true,
 		},
 		{
-			name:    "another port on a cluster network is kept and reported",
-			inspect: localRegistryInspect(true, "5051", "5051", "bridge", "kind"),
-			wantErr: docker.ErrRegistryPortMismatch,
+			name:     "another port on a cluster network is kept and reported",
+			inspect:  localRegistryInspect(true, "5051", "5051", "bridge", "kind"),
+			wantErr:  docker.ErrRegistryPortMismatch,
+			wantText: "uses port 5051, but the configuration asks for port 5052",
 		},
 		{
-			name:    "stopped with another port on a cluster network is kept and reported",
-			inspect: localRegistryInspect(false, "5051", "", "demo"),
-			wantErr: docker.ErrRegistryPortMismatch,
+			name:     "stopped with another port on a cluster network is kept and reported",
+			inspect:  localRegistryInspect(false, "5051", "", "demo"),
+			wantErr:  docker.ErrRegistryPortMismatch,
+			wantText: "uses port 5051, but the configuration asks for port 5052",
+		},
+		{
+			name:     "without its port on a cluster network is kept and does not ask for another port",
+			inspect:  localRegistryInspect(true, "5052", "", "kind"),
+			wantErr:  docker.ErrRegistryPortMismatch,
+			wantText: "Docker does not publish its port 5052",
 		},
 	}
 
@@ -226,9 +236,14 @@ func TestCreateRegistry_ExistingLocalRegistry(t *testing.T) {
 			}
 
 			require.ErrorIs(t, err, testCase.wantErr)
-			assert.ErrorContains(t, err, "port 5052")
-			assert.ErrorContains(t, err, "port 5051")
-			mockClient.AssertNotCalled(t, "ContainerRemove", mock.Anything, mock.Anything, mock.Anything)
+			require.ErrorContains(t, err, testCase.wantText)
+			mockClient.AssertNotCalled(
+				t,
+				"ContainerRemove",
+				mock.Anything,
+				mock.Anything,
+				mock.Anything,
+			)
 		})
 	}
 }
@@ -273,7 +288,10 @@ func TestStartRegistryContainer_RecognizesTakenPort(t *testing.T) {
 		message string
 		taken   bool
 	}{
-		"docker engine": {message: "Bind for 127.0.0.1:5051 failed: port is already allocated", taken: true},
+		"docker engine": {
+			message: "Bind for 127.0.0.1:5051 failed: port is already allocated",
+			taken:   true,
+		},
 		"another program": {
 			message: "listen tcp4 127.0.0.1:5051: bind: address already in use", taken: true,
 		},
