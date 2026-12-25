@@ -49,7 +49,8 @@ ksail cluster update --dry-run --output json | jq .recreateRequired
 
 Without `--yes`, KSail asks before it removes nodes, and before it updates another cluster than `ksail.yaml` describes
 (another name, context, provider or distribution). It also asks when you name a cluster without a `ksail.yaml`, because
-everything else is then set to the defaults. Without a terminal, as in CI, such an update stops until you pass `--yes`.
+everything else is then set to the defaults. Without a terminal, as in CI, such an update stops until you pass `--yes`. KSail asks
+about the planned changes before it upgrades Kubernetes or the distribution, so an update that you decline upgrades nothing.
 
 ## Drift Detection
 

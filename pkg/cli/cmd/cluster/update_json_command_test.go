@@ -33,10 +33,31 @@ type updatableUpgraderFake struct {
 	onTargetCheck func()
 	// skipReason is why distribution upgrades are skipped.
 	skipReason error
+	// running is the live configuration; nil reports the one that writeTestConfigFiles declares.
+	running *v1alpha1.ClusterSpec
+	// checkErr is why CheckUpdate refuses, and checks holds the options of its calls.
+	checkErr error
+	checks   []clusterupdate.UpdateOptions
+	// inPlace upgrades the distribution on the running nodes, and pathErr is why Kubernetes cannot
+	// be upgraded to its pinned version.
+	inPlace bool
+	pathErr error
 }
+
+func (f *updatableUpgraderFake) UpgradesDistributionInPlace() bool { return f.inPlace }
+
+func (f *updatableUpgraderFake) CheckKubernetesPath(string, string) error { return f.pathErr }
 
 func (f *updatableUpgraderFake) CheckDistributionUpgrade(context.Context, string) error {
 	return f.skipReason
+}
+
+func (f *updatableUpgraderFake) CheckUpdate(
+	_ context.Context, _ string, _, _ *v1alpha1.ClusterSpec, opts clusterupdate.UpdateOptions,
+) error {
+	f.checks = append(f.checks, opts)
+
+	return f.checkErr
 }
 
 func (*updatableUpgraderFake) CheckKubernetesUpgrade(context.Context, string) error { return nil }
@@ -74,6 +95,10 @@ func (f *updatableUpgraderFake) GetCurrentConfig(
 	context.Context, string,
 ) (*v1alpha1.ClusterSpec, *v1alpha1.ProviderSpec, error) {
 	f.reads++
+
+	if f.running != nil {
+		return f.running, nil, nil
+	}
 
 	// Match the distribution and provider writeTestConfigFiles declares, so the
 	// spec diff reports no recreation and only the fake's own diff remains.

@@ -17,6 +17,7 @@ import (
 	ekstypes "github.com/aws/aws-sdk-go-v2/service/eks/types"
 	"github.com/devantler-tech/ksail/v7/pkg/apis/cluster/v1alpha1"
 	"github.com/devantler-tech/ksail/v7/pkg/cli/cmd/cluster"
+	"github.com/devantler-tech/ksail/v7/pkg/cli/ui/confirm"
 	configmanager "github.com/devantler-tech/ksail/v7/pkg/fsutil/configmanager"
 	"github.com/devantler-tech/ksail/v7/pkg/svc/credentials"
 	clusterprovisioner "github.com/devantler-tech/ksail/v7/pkg/svc/provisioner/cluster"
@@ -365,6 +366,7 @@ type eksUpdatePipeline struct {
 	diffErr  error
 	recreate bool
 	unknown  bool
+	reboot   bool
 }
 
 func (p *eksUpdatePipeline) GetCurrentConfig(
@@ -397,7 +399,38 @@ func (p *eksUpdatePipeline) DiffConfig(
 		}
 	}
 
+	if p.reboot {
+		result.RebootRequired = countChange("eks.fixture", "a", "b").InPlaceChanges
+	}
+
 	return result, p.diffErr
+}
+
+//nolint:paralleltest // The HTTP fixture changes AWS endpoint environment.
+func TestADeclinedEKSUpdateUpgradesNothing(t *testing.T) {
+	t.Cleanup(confirm.SetTTYCheckerForTests(func() bool { return true }))
+	t.Cleanup(confirm.SetStdinReaderForTests(strings.NewReader("no\n")))
+
+	mutations := 0
+	factory := eksUpgradeFactory(t, &mutations)
+	cmd, cfg := loadEKSUpgradeConfig(t, eksUpgradeCase{target: "1.35", enabled: true})
+	p, _, err := factory.Create(t.Context(), cfg)
+	require.NoError(t, err)
+
+	upgrader, ok := p.(*eksprovisioner.UpgradableProvisioner)
+	require.True(t, ok)
+
+	pipeline := &eksUpdatePipeline{
+		UpgradableProvisioner: upgrader, current: cfg.Spec.Cluster, reboot: true,
+	}
+
+	var output bytes.Buffer
+
+	cmd.SetOut(&output)
+	cmd.SetErr(&output)
+	require.NoError(t, cluster.ExportRunVerifiedUpdate(cmd, cfg, pipeline, false))
+	assert.Contains(t, output.String(), "Update cancelled")
+	assert.Zero(t, mutations)
 }
 
 //nolint:paralleltest // The HTTP fixture changes AWS endpoint environment.

@@ -28,6 +28,7 @@ var (
 	_ clusterupdate.InPlaceDistributionUpgrader = (*Provisioner)(nil)
 	_ clusterupdate.KubernetesVersionLimiter    = (*Provisioner)(nil)
 	_ clusterupdate.UpgradeChecker              = (*Provisioner)(nil)
+	_ clusterupdate.KubernetesPathChecker       = (*Provisioner)(nil)
 )
 
 // UpgradesDistributionInPlace reports whether UpgradeDistribution reboots the

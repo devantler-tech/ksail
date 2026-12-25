@@ -68,6 +68,31 @@ func (b *Base) ValuesDrifted(ctx context.Context) (bool, error) {
 	return !reflect.DeepEqual(deployedNormalized, renderedNormalized), nil
 }
 
+// RecordedValues returns the user-supplied values of the newest revision Helm recorded, also when
+// that revision failed: ReleaseExists treats such a release as missing, but Helm upgrades it. The
+// boolean is false when nothing is recorded or a GitOps controller owns the release.
+func (b *Base) RecordedValues(ctx context.Context) (map[string]any, bool, error) {
+	labels, err := b.client.GetReleaseStorageLabels(ctx, b.spec.ReleaseName, b.spec.Namespace)
+	if errors.Is(err, helm.ErrNoReleaseStorage) {
+		return nil, false, nil
+	}
+
+	if err != nil {
+		return nil, false, fmt.Errorf("%s: check release ownership: %w", b.name, err)
+	}
+
+	if _, gitOpsManaged := IsGitOpsManaged(labels); gitOpsManaged {
+		return nil, false, nil
+	}
+
+	values, err := b.client.GetReleaseValues(ctx, b.spec.ReleaseName, b.spec.Namespace)
+	if err != nil {
+		return nil, false, fmt.Errorf("%s: read release values: %w", b.name, err)
+	}
+
+	return values, true, nil
+}
+
 // ksailManagedReleaseExists reports whether the release exists and is not owned
 // by a GitOps controller, reading release storage labels the way Install does.
 func (b *Base) ksailManagedReleaseExists(ctx context.Context) (bool, error) {

@@ -387,7 +387,8 @@ func (o *updateOrchestrator) confirmTarget() (bool, error) {
 
 // confirmChanges asks before changes that remove, reboot, wipe or replace nodes. It returns whether
 // rolling node replacement is authorized, and whether the update should proceed. A wipe needs
-// --force-drain; without it the update is refused before it asks anything.
+// --force-drain; without it the update is refused before it asks anything. It does not ask again
+// about changes that the user agreed to before a version upgrade.
 func (o *updateOrchestrator) confirmChanges(diff *clusterupdate.UpdateResult) (bool, bool, error) {
 	if diff.HasWipeRequired() && !o.forceDrain {
 		return false, false, fmt.Errorf(
@@ -396,6 +397,10 @@ func (o *updateOrchestrator) confirmChanges(diff *clusterupdate.UpdateResult) (b
 			clusterupdate.ErrWipeRequired,
 			len(diff.WipeRequired),
 		)
+	}
+
+	if o.agreed.covers(diff) {
+		return o.agreed.rolling, true, nil
 	}
 
 	proceed, err := confirmNodeRemoval(o.cmd, o.clusterName, diff, o.consent)
