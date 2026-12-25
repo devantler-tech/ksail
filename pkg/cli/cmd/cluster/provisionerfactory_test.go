@@ -99,7 +99,7 @@ func TestDefaultProvisionerFactory_CoversAllDistributions(t *testing.T) {
 //
 //nolint:paralleltest // mutates the global provisioner-factory override
 func TestCreateAndVerifyProvisioner_HonorsFactoryOverride(t *testing.T) {
-	restore := cluster.SetProvisionerFactoryForTests(fakeFactory{})
+	restore := cluster.SetProvisionerFactoryForTests(fakeFactory{exists: true})
 	defer restore()
 
 	cmd := &cobra.Command{}
@@ -152,7 +152,7 @@ func TestCreateAndVerifyProvisioner_EKSBindsExactContext(t *testing.T) {
 	}
 	require.NoError(t, clientcmd.WriteToFile(*config, kubeconfigPath))
 
-	restore := cluster.SetProvisionerFactoryForTests(fakeFactory{})
+	restore := cluster.SetProvisionerFactoryForTests(fakeFactory{exists: true})
 	defer restore()
 
 	cmd := &cobra.Command{}
