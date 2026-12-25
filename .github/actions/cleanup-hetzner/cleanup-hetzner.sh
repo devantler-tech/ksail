@@ -17,6 +17,16 @@ if [[ "${cluster_name}" == "${LABEL_SELECTOR}" || ! "${cluster_name}" =~ ^[A-Za-
 fi
 snapshot_selector="ksail.io/cluster=${cluster_name}"
 
+# A nested cluster's storage is a volume that the CSI driver creates, without the cluster label. It
+# carries the namespace of its claim, and the nested clusters of a run have the run number in theirs.
+# A cluster name without a run number has no such volumes.
+nested_namespaces=()
+if [[ "${cluster_name}" =~ -([0-9]+)$ ]]; then
+	run_id="${BASH_REMATCH[1]}"
+	nested_namespaces=("ksail-nested-vanilla-${run_id}" "k3k-nested-k3s-${run_id}"
+		"vcluster-nested-vcluster-${run_id}" "ksail-nested-talos-${run_id}")
+fi
+
 failed=0
 
 # list_ids KIND — print matching IDs. Floating IPs also require explicit KSail ownership because
@@ -58,6 +68,34 @@ delete_kind() {
 	done
 }
 
+# delete_until_gone KIND LABEL — delete every KIND resource matching LABEL_SELECTOR, at most 4 times.
+delete_until_gone() {
+	local kind="$1" label="$2" attempt ids id
+	echo "🗑️  Deleting: ${label}..."
+	for attempt in {1..5}; do
+		ids=$(list_ids "${kind}") || {
+			failed=1
+			return 0
+		}
+		if [[ -z "${ids}" ]]; then
+			[[ ${attempt} -ne 1 ]] || echo "  None found"
+			return 0
+		fi
+		if [[ ${attempt} -eq 5 ]]; then
+			echo "❌ ${label} still present after 4 attempts: ${ids//$'\n'/ }"
+			failed=1
+			return 0
+		fi
+		for id in ${ids}; do
+			echo "  Deleting ${kind} ID: ${id} (attempt ${attempt}/4)"
+			hcloud "${kind}" delete "${id}" ||
+				echo "  ⚠️  Failed to delete ${kind} ${id}, may be still attached"
+		done
+		echo "  Waiting 2s before re-checking..."
+		sleep 2
+	done
+}
+
 echo "🧹 Starting Hetzner Cloud cleanup for KSail-owned resources..."
 
 # Validate token access using the environment token. Probe Locations:
@@ -96,35 +134,12 @@ fi
 
 delete_kind placement-group "placement groups"
 
-# Delete all KSail-owned firewalls (with retry for detachment delays)
-echo "🗑️  Deleting firewalls..."
-for ATTEMPT in {1..5}; do
-	FW_IDS=$(list_ids firewall) || {
-		failed=1
-		break
-	}
-	if [[ -z "${FW_IDS}" ]]; then
-		[[ ${ATTEMPT} -eq 1 ]] && echo "  No firewalls found"
-		break
-	fi
+# A firewall or volume can stay attached for a moment after its server is gone, so retry these.
+delete_until_gone firewall Firewalls
 
-	if [[ ${ATTEMPT} -eq 5 ]]; then
-		echo "❌ Firewalls still present after 4 attempts: ${FW_IDS//$'\n'/ }"
-		failed=1
-		break
-	fi
-
-	for FW_ID in ${FW_IDS}; do
-		echo "  Deleting firewall ID: ${FW_ID} (attempt ${ATTEMPT}/4)"
-		if hcloud firewall delete "${FW_ID}"; then
-			echo "  ✓ Deleted firewall ${FW_ID}"
-		else
-			echo "  ⚠️  Failed to delete firewall ${FW_ID}, may be still attached"
-		fi
-	done
-
-	echo "  Waiting 2s before re-checking..."
-	sleep 2
+for namespace in "${nested_namespaces[@]}"; do
+	LABEL_SELECTOR="managed-by=csi-driver,pvc-namespace=${namespace}" \
+		delete_until_gone volume "Volumes of ${namespace}"
 done
 
 delete_kind network networks

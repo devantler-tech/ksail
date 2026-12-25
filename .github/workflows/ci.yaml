@@ -450,6 +450,9 @@ jobs:
               - '.github/scripts/verify-hetzner-absence.test.sh'
               - '.github/scripts/verify-nested-api-grant.sh'
               - '.github/scripts/verify-nested-api-grant.test.sh'
+              - '.github/scripts/nested-provider-grant-check.test.sh'
+              - '.github/actions/ksail-test-kubernetes-provider/action.yaml'
+              - '.github/actions/ksail-system-test/action.yaml'
               - '.github/workflows/verify-hetzner-absence.yaml'
               - '.github/workflows/ci.yaml'
             gitops-assert-scripts:
@@ -682,6 +685,8 @@ jobs:
           bash .github/scripts/verify-hetzner-absence.test.sh
           shellcheck .github/scripts/verify-nested-api-grant.sh .github/scripts/verify-nested-api-grant.test.sh
           bash .github/scripts/verify-nested-api-grant.test.sh
+          shellcheck .github/scripts/nested-provider-grant-check.test.sh
+          bash .github/scripts/nested-provider-grant-check.test.sh
 
   gitops-assert-scripts:
     name: 🔐 Validate GitOps And Workload Guards

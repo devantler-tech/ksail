@@ -128,6 +128,9 @@ run_case() {
 	if [[ -n "${CASE_SERVER_LABELS:-}" ]]; then
 		printf "%s\n" "${CASE_SERVER_LABELS}" >"${state}/server.labels"
 	fi
+	if [[ -n "${CASE_VOLUME_LABELS:-}" ]]; then
+		printf "%s\n" "${CASE_VOLUME_LABELS}" >"${state}/volume.labels"
+	fi
 	if [[ -n "${CASE_IMAGE_LABELS:-}" ]]; then
 		printf "%s\n" "${CASE_IMAGE_LABELS}" >"${state}/image.labels"
 	fi
@@ -138,10 +141,10 @@ run_case() {
 	local output status=0
 	output="$(PATH="${fake_bin}:${PATH}" FAKE_HCLOUD_STATE="${state}" FAKE_HCLOUD_FAIL="${fail_rules}" \
 		FAKE_HCLOUD_KEEP="${CASE_KEEP_KIND:-}" \
-		LABEL_SELECTOR="ksail.cluster.name=test" bash "${cleanup}" 2>&1)" || status=$?
+		LABEL_SELECTOR="ksail.cluster.name=${CASE_CLUSTER:-test}" bash "${cleanup}" 2>&1)" || status=$?
 
 	local remaining
-	remaining="$(cd "${state}" && for kind in server floating-ip placement-group firewall network image ssh-key; do
+	remaining="$(cd "${state}" && for kind in server floating-ip placement-group firewall network volume image ssh-key; do
 		if [[ -s "${kind}" ]]; then sed "s/^/${kind}=/" "${kind}"; fi
 	done | tr '\n' ' ')"
 
@@ -240,5 +243,33 @@ CASE_SERVER_LABELS='11|ksail.io/cluster=test
 
 CASE_REMAINING="image=61 " run_case snapshot-delete-fails 1 "❌ Failed to delete image 61" \
 	"image delete 61" image=61 ssh-key=71
+
+# The volumes of this run's nested clusters go; every volume that is not provably theirs stays.
+own_volumes='81|managed-by=csi-driver,pvc-namespace=vcluster-nested-vcluster-42
+82|managed-by=csi-driver,pvc-namespace=k3k-nested-k3s-42'
+CASE_CLUSTER=st-hetzner-dispatch-42 CASE_VOLUME_LABELS="${own_volumes}
+83|managed-by=csi-driver,pvc-namespace=vcluster-nested-vcluster-43
+84|managed-by=csi-driver,pvc-namespace=default
+85|pvc-namespace=vcluster-nested-vcluster-42
+86|" \
+	CASE_REMAINING='volume=83 volume=84 volume=85 volume=86 ' \
+	run_case removes-only-own-nested-volumes 0 "✅ Hetzner Cloud cleanup complete!" "" \
+	volume=81,82,83,84,85,86
+
+CASE_CLUSTER=st-hetzner-dispatch-42 CASE_VOLUME_LABELS="${own_volumes}" \
+	run_case volume-detaches-late 0 "✅ Hetzner Cloud cleanup complete!" \
+	"once:volume delete 81" volume=81,82
+
+CASE_CLUSTER=st-hetzner-dispatch-42 CASE_VOLUME_LABELS="${own_volumes}" CASE_REMAINING='volume=81 ' \
+	run_case volume-never-detaches 1 "Volumes of vcluster-nested-vcluster-42 still present after 4 attempts: 81" \
+	"volume delete 81" volume=81,82
+
+CASE_CLUSTER=st-hetzner-dispatch-42 CASE_VOLUME_LABELS="${own_volumes}" CASE_REMAINING='volume=81 volume=82 ' \
+	run_case volume-list-fails 1 "❌ Failed to list volume resources" "volume list" volume=81,82
+if ! grep -q '^network list ' "${tmp_dir}/volume-list-fails/calls"; then
+	echo 'FAIL: networks were not cleaned after the volume list failed' >&2
+	exit 1
+fi
+pass_count=$((pass_count + 1))
 
 echo "PASS: ${pass_count} cleanup-hetzner cases"
