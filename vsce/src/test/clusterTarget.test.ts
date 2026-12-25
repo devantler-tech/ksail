@@ -148,6 +148,7 @@ test("the question names what an update on Hetzner can delete", async () => {
   }
   assert.match(questions[0], /delete and replace the autoscaler's servers/);
   assert.doesNotMatch(questions[1], /autoscaler/);
+  assert.match(questions[1], /refuses to recreate .* but it can upgrade versions first/);
 });
 
 test("an update that the user does not confirm changes nothing", async () => {
