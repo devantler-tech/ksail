@@ -88,6 +88,16 @@ func TestDiffConfig_LeavesServerTypesToUpdate(t *testing.T) {
 		ControlPlaneServerType: "cx32",
 		WorkerServerType:       "cx32",
 	}).WithInfraProvider(newFipUpdateProvider(server.URL))
+	running := provisioner.TalosConfigsForTest()
+	provisioner.WithNodeConfigFetcherForTest(
+		func(_ context.Context, node string) (talosconfig.Provider, error) {
+			if node == "203.0.113.20" {
+				return running.Worker(), nil
+			}
+
+			return running.ControlPlane(), nil
+		},
+	)
 
 	spec := &v1alpha1.ClusterSpec{ControlPlanes: 1, Workers: 1}
 
