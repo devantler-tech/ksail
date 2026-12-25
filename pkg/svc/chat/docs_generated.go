@@ -1565,6 +1565,8 @@ func generatedDocumentation() string {
 		"\n",
 		"KSail references distribution-specific configuration files to customize cluster behavior. The path to these files is set via `spec.cluster.distributionConfig`.\n",
 		"\n",
+		"For Vanilla and K3s, the number of nodes comes from `kind.yaml` or `k3d.yaml`. If you set `controlPlanes` or `workers` in `ksail.yaml`, or with a flag, that number is used instead. The nodes in `kind.yaml` keep their other settings, such as port mappings.\n",
+		"\n",
 		"### Vanilla (implemented with Kind) Configuration\n",
 		"\n",
 		"**Default:** `kind.yaml`\n",
