@@ -19,10 +19,12 @@ const (
 	releaseReadRetryBaseWait = 1 * time.Second
 	releaseReadRetryMaxWait  = 5 * time.Second
 
-	// droppedResponseText is what client-go reports when the connection breaks while it
-	// reads an answer, for example "unexpected error when reading response body. Please
-	// retry. Original error: stream error: stream ID 11; INTERNAL_ERROR".
+	// client-go words a broken answer in two ways, depending on when the connection breaks:
+	// "unexpected error when reading response body. Please retry. Original error: stream error:
+	// stream ID 11; INTERNAL_ERROR", and "an error on the server ("stream error: stream ID 7;
+	// PROTOCOL_ERROR; received from peer") has prevented the request from succeeding".
 	droppedResponseText = "error when reading response body"
+	brokenStreamText    = "an error on the server (\"stream error:"
 )
 
 // initActionConfig points cfg at the release storage of one namespace, with reads that
@@ -55,9 +57,10 @@ type retryingReleaseReads struct {
 	helmv4driver.Driver
 }
 
-// Get reads one release record.
+// Get reads one release record. Helm's storage interface passes no context, so in these three the
+// attempts alone bound the wait.
 func (r retryingReleaseReads) Get(key string) (helmv4release.Releaser, error) {
-	return retryDroppedRead(func() (helmv4release.Releaser, error) {
+	return retryDroppedRead(context.Background(), func() (helmv4release.Releaser, error) {
 		return r.Driver.Get(key)
 	})
 }
@@ -66,24 +69,23 @@ func (r retryingReleaseReads) Get(key string) (helmv4release.Releaser, error) {
 func (r retryingReleaseReads) List(
 	filter func(helmv4release.Releaser) bool,
 ) ([]helmv4release.Releaser, error) {
-	return retryDroppedRead(func() ([]helmv4release.Releaser, error) {
+	return retryDroppedRead(context.Background(), func() ([]helmv4release.Releaser, error) {
 		return r.Driver.List(filter)
 	})
 }
 
 // Query reads the release records with the given labels.
 func (r retryingReleaseReads) Query(labels map[string]string) ([]helmv4release.Releaser, error) {
-	return retryDroppedRead(func() ([]helmv4release.Releaser, error) {
+	return retryDroppedRead(context.Background(), func() ([]helmv4release.Releaser, error) {
 		return r.Driver.Query(labels)
 	})
 }
 
-func retryDroppedRead[T any](read func() (T, error)) (T, error) {
+func retryDroppedRead[T any](ctx context.Context, read func() (T, error)) (T, error) {
 	var result T
 
-	// Helm's storage interface passes no context, so the attempts bound the wait.
 	err := netretry.Do(
-		context.Background(),
+		ctx,
 		releaseReadAttempts,
 		releaseReadRetryBaseWait,
 		releaseReadRetryMaxWait,
@@ -94,14 +96,17 @@ func retryDroppedRead[T any](read func() (T, error)) (T, error) {
 
 			return readErr
 		},
-		netretry.WithRetryable(isDroppedResponse),
+		netretry.WithRetryable(IsDroppedResponse),
 	)
 
 	return result, err //nolint:wrapcheck // Helm compares storage errors by identity
 }
 
-func isDroppedResponse(err error) bool {
-	return err != nil && strings.Contains(err.Error(), droppedResponseText)
+// IsDroppedResponse reports whether the connection broke before the API server's answer was read. For a
+// write, that leaves unknown whether the cluster changed, so only a read may be repeated.
+func IsDroppedResponse(err error) bool {
+	return err != nil && (strings.Contains(err.Error(), droppedResponseText) ||
+		strings.Contains(err.Error(), brokenStreamText))
 }
 
 // releaseRecorded reports whether the cluster holds any revision of a release. Only Helm's
