@@ -2,6 +2,8 @@ package chat
 
 import (
 	"fmt"
+	"slices"
+	"strings"
 
 	chatsvc "github.com/devantler-tech/ksail/v7/pkg/svc/chat"
 	"github.com/devantler-tech/ksail/v7/pkg/toolgen"
@@ -85,17 +87,7 @@ func validatePathAccess(
 		return nil, nil //nolint:nilnil // nil omits "output" key from JSON-RPC response
 	}
 
-	for _, key := range pathArgKeys() {
-		val, exists := args[key]
-		if !exists {
-			continue
-		}
-
-		pathStr, isStr := val.(string)
-		if !isStr || pathStr == "" {
-			continue
-		}
-
+	for _, pathStr := range collectPaths(nil, false, args) {
 		if !chatsvc.IsPathWithinDirectory(pathStr, allowedRoot) {
 			return &copilot.PreToolUseHookOutput{
 				PermissionDecision: "deny",
@@ -109,6 +101,49 @@ func validatePathAccess(
 	}
 
 	return nil, nil //nolint:nilnil // nil omits "output" key from JSON-RPC response
+}
+
+// collectPaths appends every path found in value. A path is text, also inside a list, under one of
+// the pathArgKeys at any depth (isPath), or the value of a flag with such a name in a list of
+// command-line words.
+func collectPaths(paths []string, isPath bool, value any) []string {
+	switch typed := value.(type) {
+	case string:
+		if isPath && typed != "" {
+			paths = append(paths, typed)
+		}
+	case map[string]any:
+		for key, nested := range typed {
+			paths = collectPaths(paths, slices.Contains(pathArgKeys(), key), nested)
+		}
+	case []any:
+		for index, item := range typed {
+			paths = collectPaths(paths, isPath, item)
+			paths = collectPaths(paths, true, pathFlagValue(typed[index:]))
+		}
+	}
+
+	return paths
+}
+
+// pathFlagValue returns the value of the first word when that is a flag named like one of the
+// pathArgKeys, written as "--name=value" or "--name value". The word "--" does not end the search
+// in collectPaths, because it can also be the value of the flag before it.
+func pathFlagValue(words []any) any {
+	word, _ := words[0].(string)
+	flag, isFlag := strings.CutPrefix(word, "--")
+	name, inline, hasInline := strings.Cut(flag, "=")
+
+	switch {
+	case !isFlag || !slices.Contains(pathArgKeys(), name):
+		return nil
+	case hasInline:
+		return inline
+	case len(words) > 1:
+		return words[1]
+	default:
+		return nil
+	}
 }
 
 // WrapToolsWithForceInjection wraps tools to inject confirmation-skip flags
