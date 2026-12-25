@@ -33,6 +33,10 @@ func (o *updateOrchestrator) reconcileDistributionImage(
 			version,
 		)
 
+		o.plannedUpgrades.RebootRequired = append(
+			o.plannedUpgrades.RebootRequired, distributionImageChange(),
+		)
+
 		return false, nil
 	}
 

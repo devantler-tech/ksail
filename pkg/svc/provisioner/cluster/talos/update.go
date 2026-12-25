@@ -114,12 +114,13 @@ func (p *Provisioner) planUpdate(
 ) (updatePlan, error) {
 	diff, diffErr := p.diffConfig(ctx, name, oldSpec, newSpec)
 
-	// Detect disruptive config changes (encryption, CNI, disk quota) and merge
-	// into diff before PrepareUpdate, so --dry-run includes wipe-required changes.
+	// Reboots and wipes: encryption, CNI and disk quota. DiffConfig reports the same ones, because
+	// the command shows, and asks about, what is found there (#9131).
 	unread := p.mergeDisruptiveChanges(ctx, name, diff, diffErr)
 
-	// Detect Hetzner server-type changes (rolling node replacement) and merge into
-	// diff before PrepareUpdate, so the --force gate and apply phase both see them.
+	// Server types are compared here and not in DiffConfig. The command already shows them,
+	// because it reads the live types. The operator calls Update for any change that DiffConfig
+	// reports, so a different server type alone would make it replace servers without asking.
 	unread = errors.Join(unread, p.mergeServerTypeRollingChanges(ctx, name, diff, diffErr))
 
 	result, proceed, err := clusterupdate.PrepareUpdate(
@@ -154,8 +155,14 @@ func (p *Provisioner) maskUpdateResult(result *clusterupdate.UpdateResult) {
 	}
 }
 
+// autoscalerWipeNote tells the user that a wipe goes further than the disks of the permanent
+// nodes: autoscalerRecycleRequired replaces every autoscaler server for it when the
+// worker template changes too, whatever setting that is.
+const autoscalerWipeNote = "; if the worker settings change in the same update, every " +
+	"autoscaler server is deleted and the autoscaler creates new ones"
+
 // mergeDisruptiveChanges detects disruptive config changes (encryption, CNI, disk quota)
-// and merges them into the diff before PrepareUpdate.
+// and merges them into the diff.
 func (p *Provisioner) mergeDisruptiveChanges(
 	ctx context.Context,
 	name string,
@@ -186,6 +193,10 @@ func (p *Provisioner) mergeDisruptiveChanges(
 	for _, change := range wipeChanges {
 		switch change.Category { //nolint:exhaustive // only actionable categories need routing
 		case clusterupdate.ChangeCategoryWipeRequired:
+			if p.autoscalerSecretApplicable() {
+				change.Reason += autoscalerWipeNote
+			}
+
 			diff.WipeRequired = append(diff.WipeRequired, change)
 		case clusterupdate.ChangeCategoryRebootRequired:
 			diff.RebootRequired = append(diff.RebootRequired, change)
@@ -1134,6 +1145,10 @@ func (p *Provisioner) DiffConfig(
 	oldSpec, newSpec *v1alpha1.ClusterSpec,
 ) (*clusterupdate.UpdateResult, error) {
 	result, err := p.diffConfig(ctx, name, oldSpec, newSpec)
+
+	// Reboots and wipes: encryption, CNI and disk quota. A check that fails is logged, and Update
+	// looks again.
+	_ = p.mergeDisruptiveChanges(ctx, name, result, err)
 
 	return result, p.maskErr(err)
 }

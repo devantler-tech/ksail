@@ -210,19 +210,32 @@ func (p *Provisioner) convergeAutoscalerBaseline(
 		}
 	}
 
-	if recycle != nil {
-		err = p.replaceMarkedAutoscalerServers(ctx, clusterName, recycle, result)
-	} else {
-		err = p.reconcileAutoscalerNodes(
-			ctx, clusterName, diff, secretChanged, imageChanged, result,
-		)
-	}
-
+	err = p.convergeAutoscalerServers(
+		ctx, clusterName, recycle, diff, result, secretChanged, imageChanged,
+	)
 	if err != nil || !imageChanged {
 		return err
 	}
 
 	return p.acknowledgeAutoscalerImage(ctx, result, desiredImageID)
+}
+
+// convergeAutoscalerServers replaces the marked servers, or brings the change to the running
+// ones when none has to be replaced.
+func (p *Provisioner) convergeAutoscalerServers(
+	ctx context.Context,
+	clusterName string,
+	recycle *autoscalerRecycle,
+	diff, result *clusterupdate.UpdateResult,
+	secretChanged, imageChanged bool,
+) error {
+	if recycle != nil {
+		return p.replaceMarkedAutoscalerServers(ctx, clusterName, recycle, result)
+	}
+
+	return p.reconcileAutoscalerNodes(
+		ctx, clusterName, diff, secretChanged, imageChanged, result,
+	)
 }
 
 // acknowledgeAutoscalerImage ends a boot image rollout unless a node failed to converge.

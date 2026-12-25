@@ -82,6 +82,9 @@ func TestARefusedUpdateUpgradesNothing(t *testing.T) {
 			diff: recreate(), kernel: "6.8.0", refusal: talosprovisioner.ErrDockerHostKernelTooOld,
 		},
 		"rolling replacement, declined": {diff: rollingChange(), answer: "no\n"},
+		"disk wipe without --force-drain": {
+			diff: wipeDiff(), refusal: clusterupdate.ErrWipeRequired,
+		},
 		"the provisioner refuses": {
 			diff: countChange("workers", "1", "3"), checkErr: errFixtureUpdateRefused,
 			refusal: errFixtureUpdateRefused,
@@ -109,6 +112,9 @@ func TestARefusedUpdateUpgradesNothing(t *testing.T) {
 func TestAnUnreachableKubernetesVersionUpgradesNoNode(t *testing.T) {
 	for name, pathErr := range map[string]error{"unreachable": errFixtureUpdateRefused, "reachable": nil} {
 		t.Run(name, func(t *testing.T) {
+			// An update that wrongly wants to recreate the cluster fails on this Docker host.
+			t.Cleanup(cluster.SetDockerClientInvokerForTests(kernelInvoker(t, "6.8.0")))
+
 			provisioner := waitingUpgraderFake(nil)
 			provisioner.distributionPin = "v1.13.0"
 			provisioner.inPlace = true
@@ -145,6 +151,16 @@ func TestAConfirmedUpdateAsksOnce(t *testing.T) {
 	require.Len(t, provisioner.checks, 1)
 	assert.True(t, provisioner.checks[0].AllowRollingRecreate, "the answer allows it")
 	assert.False(t, provisioner.checks[0].Force, "the answer allows no partition wipe")
+	require.NotNil(t, provisioner.checks[0].Planned)
+	assert.Equal(t, rollingChange().RollingRecreate, provisioner.checks[0].Planned.RollingRecreate)
+}
+
+// An answer from before the upgrade covers a disk wipe only when the wipe was in the question.
+func TestAnEarlierAnswerCoversOnlyAWipeThatItNamed(t *testing.T) {
+	t.Parallel()
+
+	assert.True(t, cluster.ExportAgreementCovers(wipeDiff(), wipeDiff()))
+	assert.False(t, cluster.ExportAgreementCovers(rollingChange(), wipeDiff()))
 }
 
 // A change that shows up only after the upgrade still needs its own answer.

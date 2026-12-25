@@ -185,22 +185,7 @@ func (p *Provisioner) markRestoredPoolServers(
 		return err
 	}
 
-	var restored, removed []int64
-
-	for _, server := range servers {
-		if !slices.Contains(listed, server.ID) {
-			continue
-		}
-
-		pool := server.Labels[hetzner.LabelAutoscalerNodeGroup]
-
-		_, poolErr := p.autoscalerNodePool(pool)
-		if poolErr == nil && !p.externallyManagedNodeGroup(pool) {
-			restored = append(restored, server.ID)
-		} else {
-			removed = append(removed, server.ID)
-		}
-	}
+	restored, removed := p.splitRestoredPoolServers(listed, servers)
 
 	setRemovedPoolServerIDs(secret, removed)
 
@@ -229,6 +214,32 @@ func (p *Provisioner) markRestoredPoolServers(
 	setAutoscalerRecycleMark(secret, joinServerIDs(restored))
 
 	return nil
+}
+
+// splitRestoredPoolServers tells the listed servers that still exist apart: those whose pool
+// is configured again, and those whose pool is still removed.
+func (p *Provisioner) splitRestoredPoolServers(
+	listed []int64,
+	servers []*hcloud.Server,
+) ([]int64, []int64) {
+	var restored, removed []int64
+
+	for _, server := range servers {
+		if !slices.Contains(listed, server.ID) {
+			continue
+		}
+
+		pool := server.Labels[hetzner.LabelAutoscalerNodeGroup]
+
+		_, err := p.autoscalerNodePool(pool)
+		if err == nil && !p.externallyManagedNodeGroup(pool) {
+			restored = append(restored, server.ID)
+		} else {
+			removed = append(removed, server.ID)
+		}
+	}
+
+	return restored, removed
 }
 
 func removedPoolServerIDs(secret *corev1.Secret) ([]int64, error) {

@@ -755,6 +755,8 @@ func TestAutoscalerRecycleReportsTimeoutWhileSaving(t *testing.T) {
 
 // A pool is restored, and its server is replaced. While a new boot image has not reached every
 // server yet, the other one is replaced as well: it must not keep the old image unnoticed.
+//
+//nolint:paralleltest // t.Setenv forbids parallel tests.
 func TestAutoscalerRecycleOfRestoredPool(t *testing.T) {
 	t.Setenv(autoscalerRetryEnvironmentVariable, "test-token")
 
