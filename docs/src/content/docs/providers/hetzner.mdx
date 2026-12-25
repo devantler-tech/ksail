@@ -299,8 +299,10 @@ selected server, so KSail also raises a placement fence: a temporary
 `ValidatingAdmissionPolicy` and binding that refuse new Pods on that one Node, also Pods that
 tolerate every taint. It evicts nothing, and other Nodes are not affected. KSail sends each
 control plane's API server a dry-run request on port 6443 and continues only when all of them
-refuse it, so that port must be reachable from where KSail runs. It checks the fence again
-before deleting the server, and removes it when the removal finishes or stops.
+refuse it, so that port must be reachable from where KSail runs. It then waits 35 seconds, because
+a placement accepted just before the fence can take that long to appear. KSail checks the fence
+again before deleting the server, and removes it when the removal finishes or stops. This needs
+Kubernetes 1.30 or newer and a kubeconfig that may manage admission policies.
 
 Before each membership change, KSail verifies a private etcd snapshot beside the
 canonical kubeconfig in a `.ksail-control-plane-recovery-*` directory. These files

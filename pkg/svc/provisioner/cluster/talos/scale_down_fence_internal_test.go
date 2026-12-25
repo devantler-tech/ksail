@@ -1,6 +1,7 @@
 package talosprovisioner
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"maps"
@@ -12,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/devantler-tech/ksail/v7/pkg/svc/provisioner/cluster/clusterupdate"
 	"github.com/stretchr/testify/require"
 	admissionv1 "k8s.io/api/admissionregistration/v1"
 	corev1 "k8s.io/api/core/v1"
@@ -49,6 +51,72 @@ type removalFixtureFence struct {
 	accepts      bool
 	onRaise      func(*removalFixture)
 	onOtherError bool
+	// trace is what the removal of the first target did, in order.
+	trace []fenceStep
+	// late are placements tried after the final Pod read; an unfenced one is stored.
+	late    []runtime.Object
+	refused []runtime.Object
+	policy  *admissionv1.ValidatingAdmissionPolicy
+	onProbe func(int64)
+}
+
+type fenceStep struct {
+	name string
+	at   time.Time
+}
+
+// traceFence records the requests whose order protects the target, one entry per run of them.
+func (fixture *removalFixture) traceFence(request *http.Request) {
+	fence := &fixture.fence
+	path := request.URL.Path
+	var name string
+
+	switch {
+	case strings.HasPrefix(path, removalFixtureAPIServers):
+		name = "proof"
+	case path == "/api/v1/pods":
+		name = "pods"
+	case request.Method != http.MethodDelete:
+		return
+	case strings.HasPrefix(path, "/servers/"):
+		name = "delete server"
+	case strings.HasPrefix(path, removalFixtureAdmission):
+		name = "release"
+	default:
+		return
+	}
+
+	if len(fixture.leaves) > 0 {
+		name += " after leave"
+	}
+
+	if len(fence.trace) == 0 || fence.trace[len(fence.trace)-1].name != name {
+		fence.trace = append(fence.trace, fenceStep{name, time.Now()})
+	}
+}
+
+// placeAfterFinalRead tries the late placements in the window that no Pod check can see.
+func (fixture *removalFixture) placeAfterFinalRead() {
+	fence := &fixture.fence
+	if len(fixture.leaves) != 1 || len(fence.late) == 0 {
+		return
+	}
+
+	enforced := 0
+
+	for key := range fence.objects {
+		if !strings.HasSuffix(key, removalFixtureForeign) {
+			enforced++
+		}
+	}
+
+	if enforced == 2 {
+		fence.refused = fence.late
+	} else {
+		fixture.pods = append(fixture.pods, applicationPod("late"))
+	}
+
+	fence.late = nil
 }
 
 func (fixture *removalFixture) openAPIServer(
@@ -107,6 +175,11 @@ func (fixture *removalFixture) createFenceObject(
 		fixture.refuse(response, http.StatusForbidden, metav1.StatusReasonForbidden, "no")
 
 		return
+	}
+
+	if policy, isPolicy := object.(*admissionv1.ValidatingAdmissionPolicy); isPolicy &&
+		fence.policy == nil {
+		fence.policy = policy
 	}
 
 	key := path + "/" + object.GetName()
@@ -199,6 +272,10 @@ func (fixture *removalFixture) serveFenceProbe(
 	serverID, name := fixture.readFenceProbe(request)
 	fence.probed = append(fence.probed, serverID)
 
+	if fence.onProbe != nil {
+		fence.onProbe(serverID)
+	}
+
 	enforced := fence.lag[serverID] == 0 &&
 		fence.objects["validatingadmissionpolicies/"+name] &&
 		fence.objects["validatingadmissionpolicybindings/"+name]
@@ -267,6 +344,97 @@ func TestControlPlaneRemovalFencesEachTargetAndReleasesIt(t *testing.T) {
 		[]int64{1, 2, 3, 4, 5, 2, 3, 4, 5, 2, 3, 4, 5, 2, 4, 5}, fixture.fence.probed,
 		"every API server before each leave, every remaining one before each deletion",
 	)
+}
+
+// A Pod that arrives after the final Pod read is seen by no check, so only the fence stops it.
+func TestControlPlaneRemovalRefusesPlacementsAfterFinalPodRead(t *testing.T) {
+	t.Parallel()
+	fixture := newFencedFixture(t)
+	pod := applicationPod("late")
+	binding := corev1.Binding{
+		Name: "late", Target: corev1.ObjectReference{Kind: "Node", Name: removalFixtureTarget},
+	}
+	fixture.fence.late = []runtime.Object{&pod, &binding}
+
+	require.NoError(t, runRemovalScaleDown(fixture))
+	require.Equal(t, []int64{1, 3}, fixture.deleted)
+	require.Len(t, fixture.fence.refused, 2)
+	require.Empty(t, fixture.pods, "nothing was stored on the deleted server")
+	require.False(t, evaluateRemovalFence(t, fixture.fence.policy, &pod, "pods", "", "someone"))
+	require.False(t, evaluateRemovalFence(
+		t, fixture.fence.policy, &binding, "pods", "binding", "system:kube-scheduler",
+	))
+
+	names := make([]string, 0, len(fixture.fence.trace))
+	for _, step := range fixture.fence.trace {
+		names = append(names, step.name)
+	}
+
+	first := slices.Index(names, "proof after leave")
+	require.Positive(t, first)
+	require.Equal(t, []string{
+		"proof after leave", "pods after leave", "delete server after leave", "release after leave",
+	}, names[first:first+4], "the fence is proven before the final Pod read and outlives the server")
+}
+
+// A placement that was admitted just before the fence may be stored a little later.
+func TestControlPlaneRemovalWaitsForEarlierPlacements(t *testing.T) {
+	t.Parallel()
+	require.Greater(t, defaultRemovalTiming().inFlight, 34*time.Second,
+		"the API server gives a create request up to 34 seconds")
+
+	const wait = 200 * time.Millisecond
+
+	fixture := newFencedFixture(t)
+	fixture.provisioner.removalTiming.inFlight = wait
+
+	require.NoError(t, runRemovalScaleDown(fixture))
+
+	proof := slices.IndexFunc(fixture.fence.trace, func(step fenceStep) bool {
+		return step.name == "proof"
+	})
+	require.GreaterOrEqual(t, proof, 0)
+	require.Equal(t, "pods", fixture.fence.trace[proof+1].name)
+	require.GreaterOrEqual(t,
+		fixture.fence.trace[proof+1].at.Sub(fixture.fence.trace[proof].at), wait)
+}
+
+func TestControlPlaneRemovalCancelledWhileWaitingReleasesFence(t *testing.T) {
+	t.Parallel()
+	fixture := newFencedFixture(t)
+	fixture.provisioner.removalTiming.inFlight = time.Hour
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+
+	fixture.fence.onProbe = func(serverID int64) {
+		if serverID == 5 {
+			time.AfterFunc(200*time.Millisecond, cancel)
+		}
+	}
+
+	err := fixture.provisioner.removeHetznerNodes(
+		ctx, "fixture", RoleControlPlane, 2, clusterupdate.NewEmptyUpdateResult(),
+	)
+	require.ErrorIs(t, err, context.Canceled)
+	require.ErrorContains(t, err, "wait for earlier placements")
+	require.Empty(t, fixture.leaves)
+	require.False(t, fixture.nodes[removalFixtureTarget].Spec.Unschedulable)
+	requireOnlyForeignPolicy(t, fixture)
+}
+
+// Credentials that may not manage admission policies leave nothing behind to report.
+func TestControlPlaneRemovalWithoutPolicyPermissionReportsNoLeftover(t *testing.T) {
+	t.Parallel()
+	fixture := newFencedFixture(t)
+	fixture.fence.createsFail = true
+	fixture.fence.deletesFail = true
+
+	err := runRemovalScaleDown(fixture)
+	require.ErrorContains(t, err, "create placement fence")
+	require.NotContains(t, err.Error(), "is not confirmed removed")
+	require.Empty(t, fixture.leaves)
+	require.NoFileExists(t, activeRemovalRecord(fixture))
 }
 
 func TestControlPlaneRemovalWaitsForEveryAPIServer(t *testing.T) {

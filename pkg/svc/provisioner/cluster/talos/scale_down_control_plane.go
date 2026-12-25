@@ -603,7 +603,7 @@ func (removal *controlPlaneRemoval) prepare(ctx context.Context) error {
 		return err
 	}
 
-	// Raised before the last workload checks, so nothing can be placed after them.
+	// Raised before the last workload checks, so nothing can be stored after them.
 	return removal.raiseFence(ctx)
 }
 

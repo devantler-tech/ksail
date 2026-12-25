@@ -89,7 +89,8 @@ func removalFenceMeta(name string, serverID int64) metav1.ObjectMeta {
 	}
 }
 
-// raiseFence creates the fence and waits until every API server enforces it. Its name is
+// raiseFence creates the fence, waits until every API server enforces it, and then until no
+// request that was admitted earlier can still be stored. Its name is
 // unique to this attempt, so whatever carries the name belongs to this attempt, also when the
 // answer to a create was lost.
 func (removal *controlPlaneRemoval) raiseFence(ctx context.Context) error {
@@ -106,6 +107,11 @@ func (removal *controlPlaneRemoval) raiseFence(ctx context.Context) error {
 		createCtx, removalFencePolicy(name, target.ServerName, target.ServerID), metav1.CreateOptions{},
 	)
 	if err != nil && !apierrors.IsAlreadyExists(err) {
+		// Refused outright: nothing was created, so there is nothing to release.
+		if apierrors.IsForbidden(err) || apierrors.IsNotFound(err) {
+			removal.fenceName = ""
+		}
+
 		return fmt.Errorf("create placement fence: %w", err)
 	}
 
@@ -116,10 +122,20 @@ func (removal *controlPlaneRemoval) raiseFence(ctx context.Context) error {
 		return fmt.Errorf("activate placement fence: %w", err)
 	}
 
-	return removal.provisioner.settleRemoval(
+	err = removal.provisioner.settleRemoval(
 		ctx, removal.provisioner.removalTiming.settle,
 		func(ctx context.Context) error { return removal.proveFence(ctx, removal.state.servers) },
 	)
+	if err != nil {
+		return err
+	}
+
+	select {
+	case <-ctx.Done():
+		return fmt.Errorf("wait for earlier placements: %w", ctx.Err())
+	case <-time.After(removal.provisioner.removalTiming.inFlight):
+		return nil
+	}
 }
 
 // proveFence asks the API server on each given control plane to place a Pod on the target.

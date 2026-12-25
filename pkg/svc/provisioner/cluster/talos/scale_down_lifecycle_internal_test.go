@@ -249,6 +249,8 @@ func (fixture *removalFixture) serve(response http.ResponseWriter, request *http
 		fixture.apiWrites = append(fixture.apiWrites, request.Method+" "+request.URL.Path)
 	}
 
+	fixture.traceFence(request)
+
 	if fixture.failsRead(request) {
 		response.WriteHeader(http.StatusBadRequest)
 
@@ -734,6 +736,7 @@ func (fixture *removalFixture) servePods(response http.ResponseWriter, request *
 	}
 
 	fixture.respond(response, list)
+	fixture.placeAfterFinalRead()
 }
 
 func (fixture *removalFixture) listRemovalVolumes(response http.ResponseWriter) {

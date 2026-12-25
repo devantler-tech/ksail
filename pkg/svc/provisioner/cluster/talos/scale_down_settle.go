@@ -15,6 +15,8 @@ const (
 	removalPassTimeout    = time.Minute
 	removalCatchUpTimeout = 10 * time.Second
 	removalSettleInterval = 500 * time.Millisecond
+	// The API server gives a create request at most 34 seconds, also when a webhook is slow.
+	removalInFlightTimeout = 35 * time.Second
 	// removalRequestTimeout limits one request while waiting for the server or the Node to
 	// disappear, so an unanswered one can be repeated within that wait.
 	removalRequestTimeout = 15 * time.Second
@@ -39,6 +41,8 @@ type removalTiming struct {
 	// healthy member taking writes shows for a moment.
 	catchUp  time.Duration
 	interval time.Duration
+	// inFlight is how long a placement that was admitted before the fence may still be stored.
+	inFlight time.Duration
 }
 
 func defaultRemovalTiming() removalTiming {
@@ -48,6 +52,7 @@ func defaultRemovalTiming() removalTiming {
 
 		catchUp:  removalCatchUpTimeout,
 		interval: removalSettleInterval,
+		inFlight: removalInFlightTimeout,
 	}
 }
 
