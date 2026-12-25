@@ -125,6 +125,16 @@ func TestSchemaURLs_MatchKubeconformLocations(t *testing.T) {
 			},
 		},
 		{
+			// Extensions of Kubernetes have their schema in the catalog.
+			apiVersion: "gateway.networking.k8s.io/v1",
+			kind:       "HTTPRoute",
+			want: []string{
+				catalog + "gateway.networking.k8s.io/httproute_v1.json",
+				builtin + "master-standalone/httproute-gateway-v1.json",
+				builtin + "master-standalone-strict/httproute-gateway-v1.json",
+			},
+		},
+		{
 			apiVersion: "helm.toolkit.fluxcd.io/v2",
 			kind:       "HelmRelease",
 			want: []string{
