@@ -1,6 +1,8 @@
 package cluster
 
 import (
+	"io"
+
 	"github.com/devantler-tech/ksail/v7/pkg/cli/annotations"
 	"github.com/devantler-tech/ksail/v7/pkg/cli/cmd/clusterflags"
 	"github.com/devantler-tech/ksail/v7/pkg/cli/lifecycle"
@@ -153,9 +155,15 @@ func handleDiffRunE(
 	diff := computeSpecOnlyDiff(cmd, ctx)
 	recordUnselectableKubeContext(diff, contextErr)
 
+	// The version drift says on its own why a version is skipped.
+	skipWriter := cmd.ErrOrStderr()
+	if opts.includeVersionDrift {
+		skipWriter = io.Discard
+	}
+
 	// Also try provisioner-level diff for Updater-capable provisioners.
 	// This adds distribution-specific changes (e.g., node counts, Talos config).
-	mergeProvisionerDiff(cmd, ctx, diff)
+	mergeProvisionerDiff(cmd, ctx, diff, skipWriter)
 
 	// Opt-in: also report version-reconciliation drift (matches update --dry-run).
 	if opts.includeVersionDrift {
@@ -210,6 +218,7 @@ func mergeProvisionerDiff(
 	cmd *cobra.Command,
 	ctx *localregistry.Context,
 	mainDiff *clusterupdate.UpdateResult,
+	skipWriter io.Writer,
 ) {
 	factory := newProvisionerFactory(ctx)
 
@@ -222,6 +231,11 @@ func mergeProvisionerDiff(
 		)
 
 		return
+	}
+
+	upgrader, supportsUpgrade := provisioner.(clusterupdate.Upgrader)
+	if supportsUpgrade {
+		defer dropSkippedVersions(cmd.Context(), skipWriter, upgrader, mainDiff)
 	}
 
 	updater, ok := provisioner.(clusterprovisioner.Updater)

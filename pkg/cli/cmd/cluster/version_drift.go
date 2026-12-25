@@ -120,7 +120,7 @@ func mergeRecreatedVersion(mainDiff *clusterupdate.UpdateResult, dimension versi
 
 	dimension.category = clusterupdate.ChangeCategoryRecreateRequired
 	appendVersionChange(
-		mainDiff, dimension, dimension.recreatedVersion, "default of a recreated cluster",
+		mainDiff, dimension, dimension.recreatedVersion, "version the recreated cluster gets",
 	)
 }
 
@@ -189,12 +189,12 @@ func versionDimensions(
 			clusterName:    resolveClusterNameFromContext(ctx),
 		},
 		{
-			label:            "Kubernetes",
+			label:            kubernetesLabel,
 			imageRef:         upgrader.KubernetesImageRef(),
 			currentVersion:   current.KubernetesVersion,
 			suffix:           upgrader.VersionSuffix(),
 			pinnedVersion:    kubePin,
-			category:         versionUpgradeCategory(ctx, upgrader, "Kubernetes"),
+			category:         versionUpgradeCategory(ctx, upgrader, kubernetesLabel),
 			planner:          planner,
 			recreatedVersion: recreatedKubernetesVersion(ctx, upgrader),
 			upgrader:         upgrader,
@@ -226,7 +226,13 @@ func mergeDimensionDrift(
 		return ""
 	}
 
-	if reportSkippedUpgrade(cmd.ErrOrStderr(), dimension.upgrader, dimension.label, target) {
+	if reportSkippedUpgrade(
+		cmd.Context(),
+		cmd.ErrOrStderr(),
+		dimension.upgrader,
+		dimension.label,
+		target,
+	) {
 		return ""
 	}
 
@@ -340,7 +346,11 @@ func latestDimensionTarget(
 	}
 
 	if reportSkippedUpgrade(
-		cmd.ErrOrStderr(), dimension.upgrader, dimension.label, dimension.currentVersion,
+		cmd.Context(),
+		cmd.ErrOrStderr(),
+		dimension.upgrader,
+		dimension.label,
+		dimension.currentVersion,
 	) {
 		return "", "", false
 	}

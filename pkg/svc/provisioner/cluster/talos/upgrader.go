@@ -120,7 +120,7 @@ func (p *Provisioner) UpgradeDistribution(
 		return validationErr
 	}
 
-	skipErr := p.CheckDistributionUpgrade(toVersion)
+	skipErr := p.CheckDistributionUpgrade(ctx, toVersion)
 	if skipErr != nil {
 		return skipErr
 	}
@@ -216,7 +216,7 @@ func (p *Provisioner) UpgradeKubernetes(
 	clusterName string,
 	_, toVersion string,
 ) error {
-	skipErr := p.CheckKubernetesUpgrade(toVersion)
+	skipErr := p.CheckKubernetesUpgrade(ctx, toVersion)
 	if skipErr != nil {
 		return skipErr
 	}

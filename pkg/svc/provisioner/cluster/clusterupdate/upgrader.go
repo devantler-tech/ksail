@@ -24,8 +24,8 @@ type DistributionImagePlanner interface {
 // that they do not announce an upgrade that will not happen. Both methods return an error that
 // wraps clustererr.ErrUpgradeSkipped and says why, or nil when the upgrade would run.
 type UpgradeChecker interface {
-	CheckDistributionUpgrade(toVersion string) error
-	CheckKubernetesUpgrade(toVersion string) error
+	CheckDistributionUpgrade(ctx context.Context, toVersion string) error
+	CheckKubernetesUpgrade(ctx context.Context, toVersion string) error
 }
 
 // UpgraderMetadata is the static-per-call descriptor an Upgrader exposes for the

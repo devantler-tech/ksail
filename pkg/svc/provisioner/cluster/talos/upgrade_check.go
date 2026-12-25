@@ -1,7 +1,9 @@
 package talosprovisioner
 
 import (
+	"context"
 	"fmt"
+	"io"
 
 	talosconfigmanager "github.com/devantler-tech/ksail/v7/pkg/fsutil/configmanager/talos"
 	"github.com/devantler-tech/ksail/v7/pkg/svc/provisioner/cluster/clustererr"
@@ -12,8 +14,8 @@ import (
 
 // CheckDistributionUpgrade says why KSail would skip an upgrade to a Talos version: Omni manages
 // the versions of its clusters, and on Docker KSail recreates the cluster, which it can only do
-// up to a certain Talos version.
-func (p *Provisioner) CheckDistributionUpgrade(toVersion string) error {
+// up to a certain Talos version and when the Docker host can run it.
+func (p *Provisioner) CheckDistributionUpgrade(ctx context.Context, toVersion string) error {
 	if p.omniOpts != nil {
 		return fmt.Errorf(
 			"talos upgrades are managed externally by Omni: %w", clustererr.ErrUpgradeSkipped,
@@ -28,12 +30,19 @@ func (p *Provisioner) CheckDistributionUpgrade(toVersion string) error {
 		)
 	}
 
+	if p.hetznerOpts == nil && p.dockerClient != nil {
+		err := CheckDockerHostKernel(ctx, p.dockerClient, NodeImage(toVersion), io.Discard)
+		if err != nil {
+			return fmt.Errorf("%w: %w", err, clustererr.ErrUpgradeSkipped)
+		}
+	}
+
 	return nil
 }
 
 // CheckKubernetesUpgrade says why KSail would skip a Kubernetes upgrade: Omni manages the
 // versions of its clusters.
-func (p *Provisioner) CheckKubernetesUpgrade(string) error {
+func (p *Provisioner) CheckKubernetesUpgrade(context.Context, string) error {
 	if p.omniOpts != nil {
 		return fmt.Errorf(
 			"kubernetes upgrades are managed externally by Omni: %w", clustererr.ErrUpgradeSkipped,

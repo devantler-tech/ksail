@@ -2,6 +2,7 @@ package cluster_test
 
 import (
 	"bytes"
+	"context"
 	"fmt"
 	"slices"
 	"testing"
@@ -26,7 +27,7 @@ type skippingUpgraderFake struct {
 
 func (*skippingUpgraderFake) DistributionImageRef() string { return "os" }
 
-func (f *skippingUpgraderFake) CheckDistributionUpgrade(version string) error {
+func (f *skippingUpgraderFake) CheckDistributionUpgrade(_ context.Context, version string) error {
 	if slices.Contains(f.skipDistribution, version) {
 		return fmt.Errorf("cannot provision %s: %w", version, clustererr.ErrUpgradeSkipped)
 	}
@@ -34,7 +35,7 @@ func (f *skippingUpgraderFake) CheckDistributionUpgrade(version string) error {
 	return nil
 }
 
-func (f *skippingUpgraderFake) CheckKubernetesUpgrade(string) error {
+func (f *skippingUpgraderFake) CheckKubernetesUpgrade(context.Context, string) error {
 	if f.skipKubernetes {
 		return fmt.Errorf("managed by someone else: %w", clustererr.ErrUpgradeSkipped)
 	}
@@ -111,9 +112,9 @@ func TestSkippedUpgradeIsNotAnnounced(t *testing.T) {
 
 				assert.NotContains(t, out.String(), "v1.14.6 (")
 
-				if len(testCase.upgrades) == 0 {
-					assert.NotContains(t, out.String(), "deletes and recreates")
-				}
+				assert.NotContains(
+					t, out.String(), "This distribution upgrade deletes and recreates",
+				)
 
 				out.Reset()
 			}
@@ -178,8 +179,39 @@ func TestPreviewShowsTheKubernetesVersionOfARecreatedCluster(t *testing.T) {
 	assert.ElementsMatch(t, []string{"v1.14.6", want}, newVersions(diff))
 	assert.Len(t, diff.RecreateRequired, 2)
 
+	// A pin older than the running version is no downgrade to skip: the new cluster gets it.
+	cfg.Spec.Cluster.KubernetesVersion = "v1.29.0"
+
+	out.Reset()
+	require.NoError(t, cluster.ExportReconcileVersions(cmd, fake, registry, true, cfg))
+	assert.Contains(t, out.String(), "The recreated cluster gets Kubernetes v1.29.0")
+
+	diff = cluster.ExportVersionDrift(cmd, fake, registry, &fake.current, cfg)
+	assert.ElementsMatch(t, []string{"v1.14.6", "v1.29.0"}, newVersions(diff))
+
+	cfg.Spec.Cluster.KubernetesVersion = ""
+
 	// Without a new Talos version the cluster stays, and Kubernetes is upgraded on it.
 	fake.distributionPin = "v1.13.10"
 	diff = cluster.ExportVersionDrift(cmd, fake, registry, &fake.current, cfg)
 	assert.Equal(t, []string{"v1.30.9"}, newVersions(diff))
+}
+
+// A configured version that is skipped is not a change to the cluster, so the summary must not
+// list it. Everything else stays.
+func TestSkippedVersionIsNotListedAsAChange(t *testing.T) {
+	t.Parallel()
+
+	fake := &skippingUpgraderFake{skipDistribution: []string{"v1.14.6"}}
+	diff := &clusterupdate.UpdateResult{InPlaceChanges: []clusterupdate.Change{
+		{Field: "cluster.talos.version", NewValue: "1.14.6"},
+		{Field: "cluster.kubernetesVersion", NewValue: "1.36.8"},
+		{Field: "cluster.workers", NewValue: "v1.14.6"},
+	}}
+
+	var out bytes.Buffer
+
+	cluster.ExportDropSkippedVersions(t.Context(), &out, fake, diff)
+	assert.Contains(t, out.String(), "distribution upgrade skipped: cannot provision v1.14.6")
+	assert.Equal(t, []string{"1.36.8", "v1.14.6"}, newVersions(diff))
 }

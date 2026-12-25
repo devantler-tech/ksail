@@ -1331,3 +1331,13 @@ func ExportSetK9sExecutor(execute func()) func() {
 
 	return func() { newK9sClient = previous }
 }
+
+// ExportDropSkippedVersions exports dropSkippedVersions for testing.
+func ExportDropSkippedVersions(
+	ctx context.Context,
+	writer io.Writer,
+	upgrader clusterupdate.Upgrader,
+	diff *clusterupdate.UpdateResult,
+) {
+	dropSkippedVersions(ctx, writer, upgrader, diff)
+}
