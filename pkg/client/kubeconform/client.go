@@ -143,16 +143,22 @@ func (c *Client) validateData(
 	}
 
 	return c.validateWithRetry(ctx, func() error {
+		kubeValidator.forgetRefusals()
+
 		results := make([]validator.Result, 0, len(documents))
 		for _, document := range documents {
 			if ctx.Err() != nil {
 				return fmt.Errorf("%w", ctx.Err())
 			}
 
-			results = append(
-				results,
-				kubeValidator.Validate(sourceName, io.NopCloser(bytes.NewReader(document)))...,
-			)
+			results = append(results, kubeValidator.ValidateWithContext(
+				ctx, sourceName, io.NopCloser(bytes.NewReader(document)),
+			)...)
+		}
+
+		// A cancelled run stops in the middle of a document, so its results are incomplete.
+		if ctx.Err() != nil {
+			return fmt.Errorf("%w", ctx.Err())
 		}
 
 		return c.processResults(results, opts.Attribution)
@@ -315,7 +321,7 @@ func (opts *ValidationOptions) cacheDirectory() string {
 }
 
 // createValidator creates a kubeconform validator with the given options.
-func (c *Client) createValidator(opts *ValidationOptions) (validator.Validator, error) {
+func (c *Client) createValidator(opts *ValidationOptions) (*sourceValidator, error) {
 	schemaLocations, err := c.validationSchemaLocations(opts)
 	if err != nil {
 		return nil, err
@@ -335,6 +341,7 @@ func (c *Client) createValidator(opts *ValidationOptions) (validator.Validator, 
 		return nil, err
 	}
 
+	only.all = sources
 	only.sources = func(*resource.Signature) []*schemaSource { return sources }
 
 	return only, nil

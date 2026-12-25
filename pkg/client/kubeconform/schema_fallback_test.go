@@ -78,7 +78,7 @@ func TestRefusedSchemaThatNoOtherLocationHasFails(t *testing.T) {
 
 			err := client.ValidateBytes(t.Context(), "a.yaml", []byte(widget), opts)
 			require.ErrorIs(t, err, kubeconform.ErrValidationFailed)
-			require.ErrorContains(t, err, "Widget/demo: schema could not be downloaded")
+			require.ErrorContains(t, err, "Widget/demo: schema could not be loaded")
 			require.ErrorContains(t, err, refusedReason)
 			require.Empty(t, missingRecords(t, opts.CacheDirectory))
 		})
@@ -96,7 +96,7 @@ func TestMissingSchemaInAnEarlierLocationIsNoRefusal(t *testing.T) {
 	opts.CacheDirectory = t.TempDir()
 	err := client.ValidateBytes(t.Context(), "a.yaml", []byte(widget), opts)
 	require.ErrorContains(t, err, "missing property 'spec'")
-	require.NotContains(t, err.Error(), "could not be downloaded")
+	require.NotContains(t, err.Error(), "could not be loaded")
 }
 
 // The catalog can be older than the supplied schema, so its verdict alone would mislead.
@@ -179,4 +179,156 @@ func TestRefreshFailsWhenAnEarlierLocationRefuses(t *testing.T) {
 	err = client.PrecacheSchemas(t.Context(), []byte(widget), refresh.ValidationOptions(opts))
 	require.ErrorContains(t, err, refusedReason)
 	requireRequests(t, catalog, 0, "catalog")
+}
+
+// An unreadable name must not hide a resource in a list from its schema, or from the exclusions.
+func TestListItemWithAnUnreadableNameIsStillChecked(t *testing.T) {
+	t.Parallel()
+
+	catalog, client, opts := newSuppliedAndCatalog(t, http.StatusNotFound)
+	catalog.answer(http.StatusOK, invalidWidget)
+
+	list := []byte("apiVersion: v1\nkind: List\nitems:\n" +
+		"  - {apiVersion: example.com/v1, kind: Widget, metadata: {name: [x]}}\n")
+
+	require.ErrorContains(t,
+		client.ValidateBytes(t.Context(), "a.yaml", list, opts), "missing property 'spec'",
+	)
+
+	opts.SkipKinds = []string{"Widget"}
+	require.NoError(t, client.ValidateBytes(t.Context(), "a.yaml", list, opts))
+}
+
+// newReferencingLocation starts a location whose schema refers to a file that gets the status.
+func newReferencingLocation(t *testing.T, status int, body string) (string, *atomic.Int32) {
+	t.Helper()
+
+	references := &atomic.Int32{}
+	mux := http.NewServeMux()
+	mux.HandleFunc("/widget.json", func(writer http.ResponseWriter, _ *http.Request) {
+		_, _ = writer.Write([]byte(`{"allOf": [{"$ref": "common.json"}]}`))
+	})
+	mux.HandleFunc("/common.json", func(writer http.ResponseWriter, _ *http.Request) {
+		references.Add(1)
+		writer.WriteHeader(status)
+
+		_, _ = writer.Write([]byte(body))
+	})
+
+	server := httptest.NewServer(mux)
+	t.Cleanup(server.Close)
+
+	return server.URL + "/{{.ResourceKind}}.json", references
+}
+
+// The engine cannot use a schema when a part of it is refused, and then skips the resource.
+func TestRefusedPartOfASchemaIsARefusal(t *testing.T) {
+	t.Parallel()
+
+	for name, status := range refusedStatuses() {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			catalog, client, opts := newSuppliedAndCatalog(t, http.StatusNotFound)
+			location, _ := newReferencingLocation(t, status, "")
+			opts.SchemaLocations = []string{location}
+
+			err := client.ValidateBytes(t.Context(), "a.yaml", []byte(widget), opts)
+			require.ErrorContains(t, err, refusedReason)
+			require.ErrorContains(t, err, "common.json")
+			require.Empty(t, missingRecords(t, opts.CacheDirectory))
+
+			catalog.answer(http.StatusOK, `{"type": "object"}`)
+			require.NoError(t, client.ValidateBytes(t.Context(), "a.yaml", []byte(widget), opts))
+		})
+	}
+}
+
+func TestSchemaWithAReferenceIsUsed(t *testing.T) {
+	t.Parallel()
+
+	_, client, opts := newSuppliedAndCatalog(t, http.StatusNotFound)
+	location, references := newReferencingLocation(t, http.StatusOK, invalidWidget)
+	opts.SchemaLocations = []string{location}
+
+	err := client.ValidateBytes(t.Context(), "a.yaml", []byte(widget), opts)
+	require.ErrorContains(t, err, "missing property 'spec'")
+	require.Equal(t, int32(1), references.Load())
+}
+
+// Each refused request takes seconds, so resources of one type share the answer in an attempt.
+func TestRefusalIsAskedOncePerAttempt(t *testing.T) {
+	t.Parallel()
+
+	refusing, client := newSchemaCatalog(t)
+	refusing.answer(http.StatusTooManyRequests, "")
+	client.SetRetryConfig(2, time.Millisecond, time.Millisecond)
+
+	three := []byte(widget + "---\n" + widget + "---\n" + widget)
+	require.Error(t, client.ValidateBytes(t.Context(), "a.yaml", three, ignoreMissing(t.TempDir())))
+	requireRequests(t, refusing, 2*downloadsPerAttempt, "catalog")
+}
+
+func TestMissingPartOfASchemaIsARefusal(t *testing.T) {
+	t.Parallel()
+
+	_, client, opts := newSuppliedAndCatalog(t, http.StatusNotFound)
+	location, _ := newReferencingLocation(t, http.StatusNotFound, "")
+	opts.SchemaLocations = []string{location}
+
+	err := client.ValidateBytes(t.Context(), "a.yaml", []byte(widget), opts)
+	require.ErrorContains(t, err, "schema could not be loaded")
+	require.ErrorContains(t, err, "common.json")
+}
+
+// A server can answer with a file that is no schema, such as an error page.
+func TestUnusableSchemaFailsUntilItIsRepaired(t *testing.T) {
+	t.Parallel()
+
+	for name, body := range map[string]string{
+		"web page":         "<html></html>",
+		"cut off":          `{"required": ["sp`,
+		"null":             "null",
+		"invalid":          `{"type": 5}`,
+		"broken reference": `{"allOf": [{"$ref": "#/definitions/none"}]}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			catalog, client := newSchemaCatalog(t)
+			catalog.answer(http.StatusOK, body)
+
+			opts := ignoreMissing(t.TempDir())
+			for range 2 {
+				err := client.ValidateBytes(t.Context(), "a.yaml", []byte(widget), opts)
+				require.ErrorContains(t, err, "schema could not be loaded")
+				require.ErrorContains(t, err, "/example.com/widget_v1.json")
+			}
+
+			// The broken answer is not kept.
+			catalog.answer(http.StatusOK, `{"type": "object"}`)
+			require.NoError(t, client.ValidateBytes(t.Context(), "a.yaml", []byte(widget), opts))
+		})
+	}
+}
+
+func TestUnusablePartOfASchemaIsNotKept(t *testing.T) {
+	t.Parallel()
+
+	for name, body := range map[string]string{"web page": "<html></html>", "invalid": `{"type": 5}`} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			_, client, opts := newSuppliedAndCatalog(t, http.StatusNotFound)
+			location, references := newReferencingLocation(t, http.StatusOK, body)
+			opts.SchemaLocations = []string{location}
+
+			for range 2 {
+				err := client.ValidateBytes(t.Context(), "a.yaml", []byte(widget), opts)
+				require.ErrorContains(t, err, "schema could not be loaded")
+			}
+
+			require.Equal(t, int32(2), references.Load())
+		})
+	}
 }

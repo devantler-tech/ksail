@@ -63,9 +63,7 @@ func (m *missingSchemas) known(sig *resource.Signature) bool {
 }
 
 // remember records that no source has a schema for a type the engine skipped.
-// The engine also skips types whose schema it downloaded but could not read. That does
-// not say that the schema is missing. An unwritten record only means that the next run
-// asks again.
+// An unwritten record only means that the next run asks again.
 func (m *missingSchemas) remember(sig *resource.Signature) {
 	if m.cached(sig) {
 		return
@@ -78,7 +76,7 @@ func (m *missingSchemas) remember(sig *resource.Signature) {
 // cached reports whether the cache has, or may have, a schema from one of the sources.
 func (m *missingSchemas) cached(sig *resource.Signature) bool {
 	return slices.ContainsFunc(m.schemaURLs(sig), func(url string) bool {
-		_, err := os.Stat(m.schemaPath(url))
+		_, err := os.Stat(cachedSchemaPath(m.directory, url))
 
 		return !os.IsNotExist(err)
 	})
@@ -89,14 +87,14 @@ func (m *missingSchemas) record(sig *resource.Signature) (string, string) {
 	urls := m.schemaURLs(sig)
 	last := urls[len(urls)-1]
 
-	return m.schemaPath(last) + missingSchemaSuffix, last
+	return cachedSchemaPath(m.directory, last) + missingSchemaSuffix, last
 }
 
-// schemaPath is the file in which the engine caches the schema from an address.
-func (m *missingSchemas) schemaPath(url string) string {
+// cachedSchemaPath is the file in which the engine caches the schema from an address.
+func cachedSchemaPath(directory, url string) string {
 	sum := sha256.Sum256([]byte(url))
 
-	return filepath.Join(m.directory, hex.EncodeToString(sum[:]))
+	return filepath.Join(directory, hex.EncodeToString(sum[:]))
 }
 
 // catalogSchemaURL is the address that catalogPathTemplate gives for the type.

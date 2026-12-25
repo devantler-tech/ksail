@@ -6,7 +6,6 @@ import (
 	"sync"
 
 	"github.com/yannh/kubeconform/pkg/resource"
-	"github.com/yannh/kubeconform/pkg/validator"
 	"k8s.io/apimachinery/pkg/runtime"
 	utilruntime "k8s.io/apimachinery/pkg/util/runtime"
 	"k8s.io/client-go/kubernetes/scheme"
@@ -24,7 +23,7 @@ const kubernetesGroupSuffix = ".k8s.io"
 func (c *Client) createDefaultValidator(
 	opts *ValidationOptions,
 	schemaLocations []string,
-) (validator.Validator, error) {
+) (*sourceValidator, error) {
 	combined, err := c.newSourceValidator(opts)
 	if err != nil {
 		return nil, err
@@ -40,6 +39,7 @@ func (c *Client) createDefaultValidator(
 	custom := builtin[1:]
 	extension := append(slices.Clone(custom), builtin[0])
 
+	combined.all = builtin
 	combined.sources = func(sig *resource.Signature) []*schemaSource {
 		switch {
 		case IsCustomResourceVersion(sig.Version):

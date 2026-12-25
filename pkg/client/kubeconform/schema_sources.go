@@ -5,20 +5,27 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"slices"
 	"strconv"
 	"strings"
 
+	"github.com/santhosh-tekuri/jsonschema/v6"
+	"github.com/yannh/kubeconform/pkg/cache"
 	"github.com/yannh/kubeconform/pkg/loader"
 	"github.com/yannh/kubeconform/pkg/registry"
 	"github.com/yannh/kubeconform/pkg/resource"
 	"github.com/yannh/kubeconform/pkg/validator"
 	"golang.org/x/sync/singleflight"
+	"sigs.k8s.io/yaml"
 )
 
 // errSchemaRefused is returned when a location did not say whether it has a schema.
-var errSchemaRefused = errors.New("schema could not be downloaded")
+var errSchemaRefused = errors.New("schema could not be loaded")
+
+// errSchemaUnusable is returned when a location has a file that is no usable schema.
+var errSchemaUnusable = errors.New("not a usable schema")
 
 // errSchemaNotFound is returned when no location has a schema.
 var errSchemaNotFound = errors.New("could not find schema")
@@ -27,10 +34,13 @@ var errSchemaNotFound = errors.New("could not find schema")
 type schemaSource struct {
 	location string
 	registry registry.Registry
+	// references loads the files that a schema refers to.
+	references jsonschema.URLLoader
+	cacheDir   string
 	// engine validates against this location only.
 	engine validator.Validator
-	// answers holds what the location said about a type: nil when it has the schema, and
-	// errSchemaNotFound when it does not. A refusal is not kept, so a retry asks again.
+	// answers holds what the location said about a type: nil when it has the schema,
+	// errSchemaNotFound when it does not, and errSchemaRefused when it did not say.
 	answers map[string]error
 }
 
@@ -51,6 +61,8 @@ type sourceValidator struct {
 	downloadKey   string
 	skipKinds     []string
 	ignoreMissing bool
+	// all holds every location, to forget its refusals.
+	all []*schemaSource
 	// refreshing asks for the current schemas, so another location cannot stand in for one that
 	// refuses.
 	refreshing bool
@@ -70,13 +82,25 @@ func (c *Client) newSource(opts *ValidationOptions, location string) (*schemaSou
 		return nil, fmt.Errorf("schema location: %w", err)
 	}
 
+	files, err := loader.NewHTTPURLLoader(false, cache.NewOnDiskCache(cacheDir))
+	if err != nil {
+		return nil, fmt.Errorf("schema references: %w", err)
+	}
+
 	engine, err := validator.New([]string{location}, engineOptions(opts, cacheDir))
 	if err != nil {
 		return nil, fmt.Errorf("failed to create validator: %w", err)
 	}
 
 	return &schemaSource{
-		location: location, registry: schemas, engine: engine, answers: map[string]error{},
+		location: location,
+		registry: schemas,
+		cacheDir: cacheDir,
+		references: jsonschema.SchemeURLLoader{
+			"file": jsonschema.FileLoader{}, "http": files, "https": files,
+		},
+		engine:  engine,
+		answers: map[string]error{},
 	}, nil
 }
 
@@ -119,12 +143,8 @@ func (c *Client) newSourceValidator(opts *ValidationOptions) (*sourceValidator, 
 
 // ValidateResource validates against the first location that has a usable schema.
 func (v *sourceValidator) ValidateResource(res resource.Resource) validator.Result {
-	// Signature caches its lenient result, and a cached one makes the engine skip
-	// its own strict checks. Read it from a copy.
-	probe := res
-
-	sig, err := probe.Signature()
-	if err != nil || sig == nil || isSkippedKind(v.skipKinds, sig) {
+	sig, err := signature(res)
+	if err != nil || isSkippedKind(v.skipKinds, sig) {
 		return v.withoutSchema.ValidateResource(res)
 	}
 
@@ -165,6 +185,15 @@ func (v *sourceValidator) Validate(filename string, reader io.ReadCloser) []vali
 	return v.ValidateWithContext(context.Background(), filename, reader)
 }
 
+// forgetRefusals makes the next attempt ask again where a location refused.
+func (v *sourceValidator) forgetRefusals() {
+	for _, source := range v.all {
+		maps.DeleteFunc(source.answers, func(_ string, answer error) bool {
+			return errors.Is(answer, errSchemaRefused)
+		})
+	}
+}
+
 // validateFrom asks the sources in order. When one refuses, a later one may still have the
 // schema. Without any, a refusal is an error: the type may have a schema after all.
 func (v *sourceValidator) validateFrom(
@@ -194,7 +223,9 @@ func (v *sourceValidator) validateFrom(
 
 		switch {
 		case result.Status == validator.Skipped:
-			// The location has a file, but it is no usable schema.
+			// lookup checked the schema, so this should not happen. It must not pass unchecked.
+			refused = errors.Join(refused, errSchemaUnusable)
+
 			continue
 		case result.Status != validator.Valid && refused != nil:
 			// A later schema can be older, so it must not reject what the first might accept.
@@ -251,27 +282,98 @@ func (v *sourceValidator) lookup(source *schemaSource, sig *resource.Signature) 
 	_, err, _ := v.downloads.Do(
 		v.downloadKey+"\n"+source.location+"\n"+name,
 		func() (any, error) {
-			_, _, err := source.registry.DownloadSchema(
-				sig.Kind, sig.Version, schemaKubernetesVersion,
-			)
-
-			return nil, err //nolint:wrapcheck // Classified below.
+			return nil, source.load(sig)
 		},
 	)
 
-	notFound := &loader.NotFoundError{}
-
-	switch {
-	case err == nil:
-	case errors.As(err, &notFound):
-		err = errSchemaNotFound
-	default:
-		return refusal(err)
+	if err != nil && !errors.Is(err, errSchemaNotFound) {
+		err = refusal(err)
 	}
 
 	source.answers[name] = err
 
 	return err
+}
+
+// load makes sure that the location has a schema that the engine can use. The engine skips a
+// resource when it cannot use the schema, and does not say why.
+func (s *schemaSource) load(sig *resource.Signature) error {
+	path, schema, err := s.registry.DownloadSchema(sig.Kind, sig.Version, schemaKubernetesVersion)
+	if err != nil && s.lacks(path, err) {
+		return errSchemaNotFound
+	}
+
+	if err != nil && !strings.Contains(err.Error(), path) {
+		err = fmt.Errorf("%w: %s: %w", errSchemaUnusable, path, err)
+	}
+
+	files := &recordingLoader{URLLoader: s.references, urls: []string{path}}
+	if err == nil {
+		err = compileSchema(path, schema, files)
+	}
+
+	failed := &jsonschema.LoadURLError{}
+	if errors.As(err, &failed) {
+		// Only this file is at fault.
+		files.urls = []string{failed.URL}
+	}
+
+	if err != nil {
+		// The downloader saves every answer. A broken one must not fail later runs too.
+		for _, url := range files.urls {
+			_ = os.Remove(cachedSchemaPath(s.cacheDir, url))
+		}
+	}
+
+	return err
+}
+
+// lacks reports whether the location answered that it has no schema. The downloader uses the same
+// error for an answer that is no JSON, but it saves that answer.
+func (s *schemaSource) lacks(url string, err error) bool {
+	notFound := &loader.NotFoundError{}
+	if !errors.As(err, &notFound) {
+		return false
+	}
+
+	_, statErr := os.Stat(cachedSchemaPath(s.cacheDir, url))
+
+	return os.IsNotExist(statErr)
+}
+
+// compileSchema loads the files that a schema refers to, and checks that it is a schema.
+func compileSchema(path string, schema any, files jsonschema.URLLoader) error {
+	if schema == nil {
+		return fmt.Errorf("%w: %s is empty", errSchemaUnusable, path)
+	}
+
+	compiler := jsonschema.NewCompiler()
+	compiler.UseLoader(files)
+	compiler.DefaultDraft(jsonschema.Draft4)
+
+	err := compiler.AddResource(path, schema)
+	if err == nil {
+		_, err = compiler.Compile(path)
+	}
+
+	if err != nil {
+		return fmt.Errorf("%w: %w", errSchemaUnusable, err)
+	}
+
+	return nil
+}
+
+// recordingLoader remembers which files it loaded.
+type recordingLoader struct {
+	jsonschema.URLLoader
+
+	urls []string
+}
+
+func (l *recordingLoader) Load(url string) (any, error) {
+	l.urls = append(l.urls, url)
+
+	return l.URLLoader.Load(url) //nolint:wrapcheck // The compiler adds the address.
 }
 
 // refusal explains a failed download. The downloader leaves out the reason when the server kept
@@ -286,6 +388,27 @@ func refusal(err error) error {
 	}
 
 	return fmt.Errorf("%w: %w", errSchemaRefused, err)
+}
+
+// signature reads a resource's signature like the engine does. Resource.Signature is stricter:
+// it fails on a name that is no text, and the resource would then get no schema.
+func signature(res resource.Resource) (*resource.Signature, error) {
+	var content map[string]any
+
+	err := yaml.Unmarshal(res.Bytes, &content)
+	if err != nil {
+		return nil, fmt.Errorf("read resource: %w", err)
+	}
+
+	// A new resource has no cached signature, which would make the engine skip its own checks.
+	unread := resource.Resource{Bytes: res.Bytes}
+
+	sig, err := unread.SignatureFromMap(content)
+	if err != nil {
+		return nil, fmt.Errorf("read signature: %w", err)
+	}
+
+	return sig, nil
 }
 
 // isSkippedKind reports whether the caller excluded a type.

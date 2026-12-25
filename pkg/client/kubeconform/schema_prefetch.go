@@ -42,6 +42,8 @@ func (c *Client) PrecacheSchemas(ctx context.Context, data []byte, opts *Validat
 	}
 
 	return c.validateWithRetry(ctx, func() error {
+		engine.forgetRefusals()
+
 		return c.precacheDocuments(ctx, engine, documents, strictOpts.Attribution)
 	})
 }
