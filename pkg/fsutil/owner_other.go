@@ -2,8 +2,8 @@
 
 package fsutil
 
-func ownerOf(string) (owner, bool) {
+import "os"
+
+func ownerFrom(os.FileInfo) (owner, bool) {
 	return owner{}, false
 }
-
-func giveTo(string, owner) {}
