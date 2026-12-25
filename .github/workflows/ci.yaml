@@ -776,7 +776,7 @@ jobs:
       || (github.event_name == 'pull_request'
       && github.event.pull_request.head.repo.full_name == github.repository
       && needs.changes.outputs.govuln-allowlist == 'true')
-    uses: devantler-tech/.github/.github/workflows/validate-go-project.yaml@ec3f8c93253b92d0211a23b2e562c63824fff71e # v27.3.3
+    uses: devantler-tech/.github/.github/workflows/validate-go-project.yaml@a597b3c8d0e532b1a154e1c9b3b6800c229c1d93 # v27.3.8
     # The canonical defaults make a default-branch run answer "did the check run" rather than
     # "did the diff touch a Go file". On main the branch's green IS the protection
     # signal, so a path filter that skips the suite or the scan leaves main green
@@ -3278,14 +3278,14 @@ jobs:
     name: Retired repository links
     permissions:
       contents: read
-    uses: devantler-tech/.github/.github/workflows/validate-retired-repo-links.yaml@ec3f8c93253b92d0211a23b2e562c63824fff71e # v27.3.3
+    uses: devantler-tech/.github/.github/workflows/validate-retired-repo-links.yaml@a597b3c8d0e532b1a154e1c9b3b6800c229c1d93 # v27.3.8
 
   megalinter:
     name: MegaLinter
     if: ${{ !inputs.run_local_recovery_trial }}
     permissions:
       contents: read
-    uses: devantler-tech/.github/.github/workflows/validate-megalinter.yaml@ec3f8c93253b92d0211a23b2e562c63824fff71e # v27.3.3
+    uses: devantler-tech/.github/.github/workflows/validate-megalinter.yaml@a597b3c8d0e532b1a154e1c9b3b6800c229c1d93 # v27.3.8
     with:
       flavor: go
       use-current-actionlint: true
@@ -3340,7 +3340,7 @@ jobs:
       ]
     if: ${{ always() }}
     steps:
-      - uses: devantler-tech/.github/actions/aggregate-job-checks@ec3f8c93253b92d0211a23b2e562c63824fff71e # v27.3.3
+      - uses: devantler-tech/.github/actions/aggregate-job-checks@a597b3c8d0e532b1a154e1c9b3b6800c229c1d93 # v27.3.8
         with:
           check-workflow-startup: ${{ contains(fromJSON('["pull_request","push","merge_group"]'), github.event_name) }}
           job-results: >-
