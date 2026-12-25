@@ -35,8 +35,8 @@ func TestCreateStopsBeforeItTouchesAnExistingCluster(t *testing.T) {
 	err := cmd.Execute()
 
 	require.ErrorIs(t, err, clustererr.ErrClusterExists)
-	assert.ErrorContains(t, err, "ksail cluster update")
-	assert.ErrorContains(t, err, "ksail cluster delete")
+	require.ErrorContains(t, err, "ksail cluster update")
+	require.ErrorContains(t, err, "ksail cluster delete")
 	assert.Empty(t, created, "the existing cluster must not be created again")
 }
 
