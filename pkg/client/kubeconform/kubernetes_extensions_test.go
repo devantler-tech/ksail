@@ -281,3 +281,27 @@ func TestIsKubernetesExtensionVersion(t *testing.T) {
 		require.Equal(t, want, kubeconform.IsKubernetesExtensionVersion(apiVersion), apiVersion)
 	}
 }
+
+//nolint:paralleltest // The refresh target comes from environment variables.
+func TestSchemaRefreshForgetsExtensionsWithoutASchema(t *testing.T) {
+	seedSchemaCache(t, nil)
+
+	registry, catalog, client := newSchemaSources(t)
+	directory := kubeconform.DefaultSchemaCacheDir()
+	opts := ignoreMissing("")
+
+	require.NoError(t, client.ValidateBytes(t.Context(), "a.yaml", []byte(referenceGrant), opts))
+	require.Len(t, missingRecords(t, directory), 1)
+
+	refresh, err := kubeconform.NewSchemaRefresh()
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = refresh.Close() })
+	require.Empty(t, missingRecords(t, directory))
+
+	// A schema that was published since then now applies.
+	catalog.answer(http.StatusOK, needsSpec)
+	require.ErrorContains(t,
+		client.ValidateBytes(t.Context(), "a.yaml", []byte(referenceGrant), opts), "spec")
+	requireRequests(t, registry, 1, "registry")
+	requireRequests(t, catalog, 2, "catalog")
+}

@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"io"
-	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -98,7 +97,7 @@ func (c *Client) rememberMissingSchemas(
 	// taken by a location that never has a schema.
 	suppliedOnly, err := c.createValidatorWithLocations(
 		opts,
-		append(slices.Clone(schemaLocations[1:last]), filepath.Join(cacheDir, noSchemaLocation)),
+		append(slices.Clone(schemaLocations[1:last]), noSchemaLocation),
 	)
 	if err != nil {
 		return fmt.Errorf("resources without a schema: %w", err)

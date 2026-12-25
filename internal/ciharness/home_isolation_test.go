@@ -120,7 +120,7 @@ func TestHomeIsolationGuardBuildResourceDiagnostics(t *testing.T) {
 }
 
 // TestHomeIsolationGuardNetworkDiagnostics names a failed test that met a network error, and only
-// that test.
+// that test. A download that the stored schemas refuse gets other advice: a rerun cannot help.
 func TestHomeIsolationGuardNetworkDiagnostics(t *testing.T) {
 	t.Parallel()
 
@@ -135,6 +135,12 @@ func TestHomeIsolationGuardNetworkDiagnostics(t *testing.T) {
 				"github.com/devantler-tech/ksail/v7/internal/ciharness/TestIsolationProbe\n",
 		},
 		{
+			"refused-download",
+			"Refused download in a failed test, a rerun will fail too. Store the missing schema, " +
+				"see internal/testutil/schemacache/testdata/README.md: " +
+				"github.com/devantler-tech/ksail/v7/internal/ciharness/TestIsolationProbe\n",
+		},
+		{
 			"network-elsewhere",
 			"Failed test function: github.com/devantler-tech/ksail/v7/internal/ciharness/TestIsolationProbe",
 		},
@@ -145,6 +151,33 @@ func TestHomeIsolationGuardNetworkDiagnostics(t *testing.T) {
 			exerciseHomeIsolationGuard(t, step.Run, homeGuardCase{
 				name: test.class, exitCode: 1, wantFailure: true, failureClass: test.class,
 				diagnostic: test.diagnostic,
+			})
+		})
+	}
+}
+
+// TestHomeIsolationGuardFailureCauses reports where and how a test failed, without its output.
+// Go names no failed test after a timeout, so the guard finds the one that was running.
+func TestHomeIsolationGuardFailureCauses(t *testing.T) {
+	t.Parallel()
+
+	workflow := readCIWorkflow(t, ".github/workflows/ci.yaml")
+	step := findHarnessStep(t, workflow.Jobs["home-isolation"].Steps,
+		"🏠 Verify tests never touch the real home directory")
+
+	for _, test := range []struct{ class, cause string }{
+		{"cause-assertion", "probe_test.go:12"},
+		{"cause-refused", "connection refused, probe_test.go:12"},
+		{"cause-timeout", "timed out, probe_test.go:12"},
+	} {
+		t.Run(test.class, func(t *testing.T) {
+			t.Parallel()
+
+			exerciseHomeIsolationGuard(t, step.Run, homeGuardCase{
+				name: test.class, exitCode: 1, wantFailure: true, failureClass: test.class,
+				diagnostic: "Cause of a failed test: " +
+					"github.com/devantler-tech/ksail/v7/internal/ciharness/TestIsolationProbe: " +
+					test.cause + "\n",
 			})
 		})
 	}
@@ -281,9 +314,10 @@ func assertHomeFailureClasses(t *testing.T, output, failureClass string) {
 	wantCounts := []int{0, 0, 0}
 
 	switch failureClass {
-	case "package":
+	case "package", "cause-timeout":
 		wantCounts[0] = 1
-	case "test", "network", "network-elsewhere":
+	case "test", "network", "network-elsewhere", "refused-download",
+		"cause-assertion", "cause-refused":
 		wantCounts[1] = 1
 	case "build", "resource-disk", "resource-disk-uppercase", "resource-quota",
 		"resource-memory", "resource-killed", "resource-process":
@@ -305,6 +339,19 @@ func assertHomeFailureClasses(t *testing.T, output, failureClass string) {
 
 	assert.Equal(t, wantNetwork, strings.Count(output, "Network error in a failed test"),
 		"only a test that failed after a network error should be named, once: %s", output)
+
+	wantRefused := 0
+	if failureClass == "refused-download" {
+		wantRefused = 1
+	}
+
+	assert.Equal(t, wantRefused, strings.Count(output, "Refused download in a failed test"),
+		"only a test whose download was refused should be named, once: %s", output)
+
+	if strings.HasPrefix(failureClass, "cause-") {
+		assert.Equal(t, 1, strings.Count(output, "Cause of a failed test:"),
+			"only the failed test should have its cause named, once: %s", output)
+	}
 }
 
 // homeIsolationGuardCommand isolates the workflow while retaining real hashing.
@@ -427,11 +474,13 @@ case "$1" in
           printf '{"Action":"fail","Package":"%s","Test":"TestIsolationProbe"}\n' \
             'github.com/devantler-tech/ksail/v7/internal/ciharness'
           ;;
-        network)
+        network|refused-download)
+          address=127.0.0.1:1080
+          if [[ "$HOME_GUARD_FAILURE_CLASS" == refused-download ]]; then address=127.0.0.1:1; fi
           for ((i = 0; i < 3; i++)); do
             printf '{"Action":"output","Package":"%s","Test":"%s/PRIVATE_FIXTURE_DETAIL_%s","Output":"%s"}\n' \
               'github.com/devantler-tech/ksail/v7/internal/ciharness' TestIsolationProbe "$i" \
-              'GET https://PRIVATE_FIXTURE_DETAIL giving up after 3 attempt(s)'
+              "PRIVATE_FIXTURE_DETAIL giving up after 3 attempt(s): dial tcp $address: connection refused"
             printf '{"Action":"fail","Package":"%s","Test":"TestIsolationProbe/PRIVATE_FIXTURE_DETAIL_%s"}\n' \
               'github.com/devantler-tech/ksail/v7/internal/ciharness' "$i"
           done
@@ -447,6 +496,30 @@ case "$1" in
           done
           printf '{"Action":"fail","Package":"%s","Test":"TestIsolationProbe"}\n' \
             'github.com/devantler-tech/ksail/v7/internal/ciharness'
+          ;;
+        cause-assertion|cause-refused|cause-timeout)
+          case "$HOME_GUARD_FAILURE_CLASS" in
+            cause-assertion) message='PRIVATE_FIXTURE_DETAIL' ;;
+            cause-refused) message='dial tcp PRIVATE_FIXTURE_DETAIL: connect: connection refused' ;;
+            cause-timeout) message='panic: test timed out after 10m0s' ;;
+          esac
+          # The passing test beside it has a place and an error too. Neither may be reported.
+          printf '{"Action":"output","Package":"%s","Test":"TestPassingProbe","Output":"%s"}\n' \
+            'github.com/devantler-tech/ksail/v7/internal/ciharness' '    passing_test.go:7: EOF\\n'
+          printf '{"Action":"pass","Package":"%s","Test":"TestPassingProbe"}\n' \
+            'github.com/devantler-tech/ksail/v7/internal/ciharness'
+          for output in "    probe_test.go:12: PRIVATE_FIXTURE_DETAIL\\n" "$message\\n"; do
+            printf '{"Action":"output","Package":"%s","Test":"%s","Output":"%s"}\n' \
+              'github.com/devantler-tech/ksail/v7/internal/ciharness' \
+              TestIsolationProbe/PRIVATE_FIXTURE_DETAIL "$output"
+          done
+          if [[ "$HOME_GUARD_FAILURE_CLASS" == cause-timeout ]]; then
+            printf '{"Action":"fail","Package":"%s"}\n' \
+              'github.com/devantler-tech/ksail/v7/internal/ciharness'
+          else
+            printf '{"Action":"fail","Package":"%s","Test":"TestIsolationProbe/PRIVATE_FIXTURE_DETAIL"}\n' \
+              'github.com/devantler-tech/ksail/v7/internal/ciharness'
+          fi
           ;;
         build)
           printf '{"Action":"fail","Package":"%s","FailedBuild":"%s"}\n' \
