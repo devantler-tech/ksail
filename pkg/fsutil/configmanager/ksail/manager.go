@@ -347,6 +347,13 @@ func (m *ConfigManager) readConfig(silent bool) error {
 		return err
 	}
 
+	if m.ConfigFile == "" {
+		err = checkNearestConfigLink()
+		if err != nil {
+			return err
+		}
+	}
+
 	err = m.Viper.ReadInConfig()
 	if err != nil {
 		if _, ok := errors.AsType[viper.ConfigFileNotFoundError](err); !ok {
@@ -366,7 +373,11 @@ func (m *ConfigManager) readConfig(silent bool) error {
 		m.notifyConfigFound()
 		// Surface keys the decoder is about to drop, so a misspelled or
 		// misplaced setting is not mistaken for an applied one.
-		m.warnUnknownConfigKeys()
+		m.warnUnknownConfigKeys(m.Writer)
+
+		if m.command != nil {
+			markUnknownKeysWarned(m.command)
+		}
 	}
 
 	return nil
