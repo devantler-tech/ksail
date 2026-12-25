@@ -28,6 +28,8 @@ watch_api() {
 		start=$(now_ms)
 		result=fail
 		# A new process each time, so an old connection cannot hide that new ones fail.
+		# kubectl can repeat a refused request by itself, beyond --request-timeout, so an outage can
+		# show up as one slow "ok". That is why verify judges the time and not the number of failures.
 		if kubectl --kubeconfig "$kubeconfig" get --raw=/readyz --request-timeout=2s >/dev/null 2>&1; then
 			result=ok
 		fi
@@ -51,7 +53,8 @@ verify_log() {
 			answers++
 			if (answers == 1) first = good = $1
 			last = $2
-			if ($3 == "ok") { gap($2); good = $2 } else { failures++; print "failed-at " $1 }
+			# From the start of one good request to the end of the next: never less than the real gap.
+			if ($3 == "ok") { gap($2); good = $1 } else { failures++; print "failed-at " $1 }
 		}
 		END {
 			gap(last)
