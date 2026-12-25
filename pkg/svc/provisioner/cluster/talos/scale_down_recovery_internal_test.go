@@ -276,6 +276,21 @@ func TestControlPlaneRemovalFinishesWhenTheDeletionAnswerIsLost(t *testing.T) {
 	require.Equal(t, []int64{1, 3}, fixture.deleted, "a deletion is never sent twice")
 }
 
+func TestControlPlaneRemovalReportsADeletionThatWasRefused(t *testing.T) {
+	t.Parallel()
+	fixture := newRemovalFixture(t)
+	fixture.deletionRefused = true
+
+	err := runRemovalScaleDown(fixture)
+	require.ErrorContains(t, err, "failed to delete server "+removalFixtureTarget)
+	require.ErrorContains(t, err, "confirm server absence")
+	require.Equal(t, 1, fixture.refusedDeletions, "a deletion is never sent twice")
+	require.Equal(t, []int64{1}, fixture.leaves, "the second target must not be touched")
+	require.Contains(t, fixture.servers, int64(1))
+	require.Contains(t, fixture.nodes, removalFixtureTarget, "the Node outlives its server")
+	require.FileExists(t, removalFixtureRecord(fixture))
+}
+
 func TestControlPlaneRemovalSurvivesARequestThatIsNeverAnswered(t *testing.T) {
 	t.Parallel()
 

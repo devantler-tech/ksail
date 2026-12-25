@@ -277,8 +277,9 @@ kubeconfig context belongs to the retained floating IP or a retained control pla
 Automated control-plane removal supports clusters without PersistentVolumes. KSail checks
 again immediately before asking etcd to remove the member and before deleting the server.
 If the selected server leads etcd and passes every other check, KSail first moves
-leadership to another control plane. It stops if the server still leads afterwards.
-Before the leave call, KSail gives an etcd member that is momentarily behind about ten
+leadership to another control plane and repeats its checks for a few minutes. It stops if
+the server still leads afterwards.
+Otherwise, before the leave call, KSail gives an etcd member that is momentarily behind about ten
 seconds to catch up; any other failed check stops the removal. After the leave call, KSail
 repeats its read-only checks for a few minutes, so a brief API failure is less likely to
 leave a removal half finished.

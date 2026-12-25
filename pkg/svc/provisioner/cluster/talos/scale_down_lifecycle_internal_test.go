@@ -86,6 +86,8 @@ type removalFixture struct {
 	hangingRequests       map[string]int
 	hangsAfterDeletion    bool
 	deletionAnswerLost    bool
+	deletionRefused       bool
+	refusedDeletions      int
 	noFloatingIP          bool
 	taintsOnCordon        bool
 	conflictsBeforeCordon int
@@ -367,6 +369,14 @@ func removalVolumeIDs(server *hcloud.Server) []int64 {
 func (fixture *removalFixture) serveServer(response http.ResponseWriter, request *http.Request) {
 	serverID, _ := strconv.ParseInt(strings.TrimPrefix(request.URL.Path, "/servers/"), 10, 64)
 	if request.Method == http.MethodDelete {
+		if fixture.deletionRefused {
+			fixture.refusedDeletions++
+
+			response.WriteHeader(http.StatusForbidden)
+
+			return
+		}
+
 		delete(fixture.servers, serverID)
 		fixture.deleted = append(fixture.deleted, serverID)
 		fixture.events = append(fixture.events, fmt.Sprintf("delete-%d", serverID))
