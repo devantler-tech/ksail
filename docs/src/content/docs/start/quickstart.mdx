@@ -7,8 +7,9 @@ import { Steps } from "@astrojs/starlight/components";
 
 This is the fastest path from nothing to a running cluster with a workload on it. It uses the
 **Vanilla** distribution (upstream Kubernetes via Kind) because it is the quickest to start and needs
-only Docker. The exact same commands work for every other [distribution](/distributions/) — only the
-`--distribution` flag changes.
+only Docker. The same commands work for every other [distribution](/distributions/); only the
+`--distribution` flag changes. Talos in Docker also
+[needs Linux 6.15 or newer](/distributions/talos/#talos-on-an-older-linux-kernel) on the system that runs Docker.
 
 :::note[Prerequisites]
 - **[KSail installed](/installation/)** — `ksail --version` should print a version.
@@ -103,6 +104,14 @@ ksail workload apply -k ./k8s
 
 ## 4. Inspect what you deployed
 
+Wait until nginx runs. The first time takes about half a minute, because the cluster downloads the image:
+
+```bash
+ksail workload rollout status deployment/nginx
+```
+
+Then look at the pod and its log:
+
 ```bash
 ksail workload get pods
 ksail workload logs deployment/nginx
@@ -119,6 +128,8 @@ ksail cluster connect
 ```bash
 ksail cluster delete
 ```
+
+KSail lists what it will remove. Type `yes` to confirm.
 
 ## What's next
 

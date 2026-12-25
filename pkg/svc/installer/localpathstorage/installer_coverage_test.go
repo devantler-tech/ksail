@@ -14,12 +14,7 @@ import (
 func TestInstaller_Install_VClusterDistribution(t *testing.T) {
 	// VCluster doesn't provide storage by default, so Install attempts
 	// local-path-provisioner installation — which will fail without a cluster.
-	installer := localpathstorageinstaller.NewInstaller(
-		"/nonexistent/kubeconfig",
-		"nonexistent-ctx",
-		5*time.Second,
-		v1alpha1.DistributionVCluster,
-	)
+	installer, _ := newFixtureInstaller(t, v1alpha1.DistributionVCluster)
 
 	t.Setenv("PATH", "")
 
@@ -88,12 +83,7 @@ func TestInstaller_Images_CanceledContext_VCluster(t *testing.T) {
 
 func TestInstaller_Install_CanceledContext(t *testing.T) {
 	// Non-K3s distribution with canceled context should fail.
-	installer := localpathstorageinstaller.NewInstaller(
-		"/nonexistent/kubeconfig",
-		"nonexistent-ctx",
-		5*time.Minute,
-		v1alpha1.DistributionVanilla,
-	)
+	installer, _ := newFixtureInstaller(t, v1alpha1.DistributionVanilla)
 
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
