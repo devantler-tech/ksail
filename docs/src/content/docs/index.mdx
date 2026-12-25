@@ -25,6 +25,7 @@ hero:
 ---
 
 import { Card, CardGrid } from "@astrojs/starlight/components";
+import DemoVideo from "../../components/DemoVideo.astro";
 import Features from "../../components/Features.astro";
 
 ## What is KSail?
@@ -38,10 +39,10 @@ whether it runs in Docker on your laptop or on cloud infrastructure. It writes n
 KSail is maintained by
 <a href="https://devantler.tech/about/" data-umami-event="home-maintainer-link">Devantler Tech</a>.
 
-<video class="demo-recording" autoplay loop muted playsinline controls aria-label="KSail full cluster lifecycle demo">
-  <source src="/demos/cluster-lifecycle.mp4" type="video/mp4" />
-  <img class="demo-recording" src="/demos/cluster-lifecycle.gif" alt="KSail creates a real Kind cluster, shows cluster info, deploys an nginx workload that reaches Running, then deletes the cluster" />
-</video>
+<DemoVideo
+  src="/demos/cluster-lifecycle.mp4"
+  label="KSail creates a real Kind cluster, shows cluster info, deploys an nginx workload that reaches Running, then deletes the cluster"
+/>
 
 ## What you can do
 
