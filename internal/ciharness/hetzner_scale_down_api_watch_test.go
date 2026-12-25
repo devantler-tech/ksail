@@ -48,11 +48,22 @@ func TestAPIWatchVerdict(t *testing.T) {
 		{name: "every request answered", log: apiLog(steady) + "end\n"},
 		{name: "single failures apart", log: apiLog("...x....x...") + "end\n"},
 		{
-			name: "away for the whole limit", log: apiLog("....xxxx....") + "end\n",
+			name: "away for less than the limit", log: apiLog("....xxx.....") + "end\n",
 		},
 		{
-			name: "away for longer than the limit", log: apiLog("....xxxxx...") + "end\n",
+			name: "away for longer than the limit", log: apiLog("....xxxx....") + "end\n",
 			reason: "the API was away too long",
+		},
+		{
+			name: "one slow answer", log: apiLog(steady) + "12600 19700 ok\nend\n",
+			reason: "the API was away too long",
+		},
+		{
+			name: "a failure and then a slow answer", log: apiLog(steady+"x") + "13600 17100 ok\nend\n",
+			reason: "the API was away too long",
+		},
+		{
+			name: "exactly the limit", log: apiLog(steady) + "12600 17000 ok\nend\n",
 		},
 		{
 			name: "away at the end", log: apiLog(".........."+"xxxxxx") + "end\n",
