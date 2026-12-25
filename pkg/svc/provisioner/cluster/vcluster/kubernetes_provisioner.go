@@ -56,7 +56,14 @@ type KubernetesProvisioner struct {
 	gatewayClassName string
 	valuesPath       string
 	disableFlannel   bool
+	installChart     chartInstaller
 }
+
+// chartInstaller deploys the vCluster chart. It is cli.CreateHelm outside of tests.
+type chartInstaller func(
+	ctx context.Context, options *cli.CreateOptions, globalFlags *flags.GlobalFlags,
+	vClusterName string, log loftlog.Logger,
+) error
 
 // KubernetesProvisionerConfig holds configuration for creating a KubernetesProvisioner.
 type KubernetesProvisionerConfig struct {
@@ -100,6 +107,7 @@ func NewKubernetesProvisioner(cfg KubernetesProvisionerConfig) (*KubernetesProvi
 		gatewayClassName: cfg.GatewayClassName,
 		valuesPath:       cfg.ValuesPath,
 		disableFlannel:   cfg.DisableFlannel,
+		installChart:     cli.CreateHelm,
 	}, nil
 }
 
@@ -447,10 +455,13 @@ func (p *KubernetesProvisioner) createNestedCluster(
 		clusterName, namespace, p.hostContext,
 	)
 
-	err = cli.CreateHelm(ctx, opts, globalFlags, clusterName, logger)
+	err = p.installChart(ctx, opts, globalFlags, clusterName, logger)
 	if err != nil {
 		return fmt.Errorf("create vCluster via Helm: %w", exposure.CleanupOnFailure(ctx, err))
 	}
+
+	// From here the cluster can still become healthy after an error, and nothing opens its
+	// port again, so the remaining steps keep the exposure. Deletion removes it.
 
 	// Step 3: Wait for the kubeconfig Secret to appear
 	_, _ = fmt.Fprintln(os.Stdout, "► waiting for vCluster kubeconfig secret")
@@ -459,7 +470,7 @@ func (p *KubernetesProvisioner) createNestedCluster(
 	if err != nil {
 		p.dumpNestedVClusterFailureDiagnostics(ctx, namespace)
 
-		return fmt.Errorf("get kubeconfig secret: %w", exposure.CleanupOnFailure(ctx, err))
+		return fmt.Errorf("get kubeconfig secret: %w", err)
 	}
 
 	// Step 4: Rewrite kubeconfig to point at the stable exposure address.
@@ -469,7 +480,7 @@ func (p *KubernetesProvisioner) createNestedCluster(
 		kubeconfigData, exposure.ServerURL(), clusterName,
 	)
 	if err != nil {
-		return fmt.Errorf("rewrite vCluster kubeconfig: %w", exposure.CleanupOnFailure(ctx, err))
+		return fmt.Errorf("rewrite vCluster kubeconfig: %w", err)
 	}
 
 	// Step 5: Verify the saved endpoint is ready before publishing its kubeconfig.
@@ -481,7 +492,7 @@ func (p *KubernetesProvisioner) createNestedCluster(
 	if err != nil {
 		p.dumpNestedVClusterFailureDiagnostics(ctx, namespace)
 
-		return fmt.Errorf("publish vCluster kubeconfig: %w", exposure.CleanupOnFailure(ctx, err))
+		return fmt.Errorf("publish vCluster kubeconfig: %w", err)
 	}
 
 	_, _ = fmt.Fprintf(os.Stdout, "✓ vCluster %q ready (context: %s)\n", clusterName, contextName)
