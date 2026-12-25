@@ -352,6 +352,7 @@ func TestEKSDryRunReportsVersionInFinalDiff(t *testing.T) {
 				require.NoError(t, json.Unmarshal(output.Bytes(), &diff))
 				require.Len(t, diff.InPlaceChanges, 1)
 				assert.Equal(t, "kubernetes.version", diff.InPlaceChanges[0].Field)
+				assert.Equal(t, 1, diff.InPlaceChanges[0].Steps)
 			} else {
 				assert.Contains(t, output.String(), "kubernetes.version")
 			}
