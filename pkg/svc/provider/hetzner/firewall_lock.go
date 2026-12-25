@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/devantler-tech/ksail/v7/pkg/svc/provider"
@@ -49,8 +50,12 @@ func (p *Provider) lockFirewallRules(
 	name := fmt.Sprintf("ksail-firewall-lock-%x", sha256.Sum256([]byte(firewallName)))
 	owner := rand.Text()
 	opts := hcloud.FirewallCreateOpts{
-		Name:   name,
-		Labels: map[string]string{firewallRulesLockOwner: owner},
+		Name: name,
+		// The cluster label lets a cleanup of that cluster find a lock that an interrupted run left.
+		Labels: map[string]string{
+			firewallRulesLockOwner: owner,
+			LabelClusterName:       strings.TrimSuffix(firewallName, FirewallSuffix),
+		},
 	}
 
 	for {

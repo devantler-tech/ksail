@@ -137,6 +137,8 @@ func TestGrantNestedAPIPortKeepsReservationWhenActionCannotBeObserved(t *testing
 
 	require.ErrorContains(t, err, "rule update outcome is unknown, firewall lock retained")
 	assert.Equal(t, 1, srv.locks.Active())
+	assert.Equal(t, 1, srv.locks.ActiveWithLabel(hetzner.LabelClusterName, "test-cluster"),
+		"the cluster's own cleanup must be able to find a lock that stays behind")
 }
 
 func TestGrantNestedAPIPortKeepsReservationWhenProviderReportsLocked(t *testing.T) {

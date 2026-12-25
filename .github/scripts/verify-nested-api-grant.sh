@@ -37,15 +37,18 @@ trap 'rm -rf -- "${scratch}"' EXIT
 # Keep the credential out of argv and ignore any ambient curl configuration.
 printf 'Authorization: Bearer %s\n' "${HCLOUD_TOKEN}" |
 	curl --disable --fail --silent --proto '=https' --tlsv1.2 \
-		--connect-timeout 10 --max-time 20 --header @- \
+		--connect-timeout 10 --max-time 20 --retry 3 --retry-all-errors --retry-max-time 60 --header @- \
 		--url 'https://api.hetzner.cloud/v1/firewalls?per_page=50' \
 		--output "${scratch}/firewalls.json" 2>/dev/null || unverified read-failed
 
 # One page holds every firewall of the trial project. More pages mean the list is incomplete.
+# Without the host's own API rule this is the wrong project, and an absent grant proves nothing.
 result="$(jq -er --arg mode "${mode}" --arg port "${port}" \
 	--arg description "KSail nested API: ${namespace}" '
   if (.firewalls | type) != "array" or (.meta.pagination | type) != "object" or
     .meta.pagination.next_page != null then error("incomplete list") else . end |
+  if any(.firewalls[].rules[]; .direction == "in" and .protocol == "tcp" and .port == "6443")
+  then . else error("no host firewall") end |
   [.firewalls[] |
     ([.rules[] | select(.direction == "in" and .protocol == "tcp" and .port == "6443") |
       .source_ips[]] | unique) as $host |

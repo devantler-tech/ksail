@@ -39,6 +39,22 @@ func (s *Store) Active() int {
 	return len(s.byID)
 }
 
+// ActiveWithLabel counts the outstanding reservations that a cleanup by this label would find.
+func (s *Store) ActiveWithLabel(key, value string) int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	count := 0
+
+	for _, item := range s.byID {
+		if item.Labels[key] == value {
+			count++
+		}
+	}
+
+	return count
+}
+
 // Wrap serves coordination objects and delegates ordinary fixture requests.
 func (s *Store) Wrap(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {

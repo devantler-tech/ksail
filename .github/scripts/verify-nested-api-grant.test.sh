@@ -77,6 +77,8 @@ done
 # An answer that may be incomplete proves nothing, for an absent grant least of all.
 firewalls '[]' 2
 expect 2 'NESTED-API-GRANT=UNVERIFIED reason=invalid-response' absent ksail-nested
+jq -n '{firewalls: [], meta: {pagination: {next_page: null}}}' >"${scratch}/response.json"
+expect 2 'NESTED-API-GRANT=UNVERIFIED reason=invalid-response' absent ksail-nested
 echo '{}' >"${scratch}/response.json"
 expect 2 'NESTED-API-GRANT=UNVERIFIED reason=invalid-response' absent ksail-nested
 : >"${scratch}/response.json"
