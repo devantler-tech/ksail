@@ -296,9 +296,7 @@ func NewProvisioner(
 		return prov.createTalosClient(ctx, ip)
 	}
 
-	prov.nodeReachabilityCheck = func(ctx context.Context, ip string) error {
-		return dialTCPUntilReachable(ctx, ip, talosAPIPort, talosAPIWaitTimeout, retryInterval)
-	}
+	prov.nodeReachabilityCheck = prov.waitForNodeTalosAPI
 
 	prov.apiEndpointReachabilityCheck = func(
 		ctx context.Context, ip string, timeout time.Duration,
