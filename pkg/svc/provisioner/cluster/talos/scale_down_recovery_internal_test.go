@@ -1,0 +1,339 @@
+package talosprovisioner
+
+import (
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/devantler-tech/ksail/v7/pkg/svc/provisioner/cluster/clusterupdate"
+	"github.com/hetznercloud/hcloud-go/v2/hcloud"
+	"github.com/stretchr/testify/require"
+	corev1 "k8s.io/api/core/v1"
+)
+
+const removalFixtureTarget = "fixture-control-plane-1"
+
+// failsRead answers a limited number of reads with a failure, as a provider or API that is
+// briefly unavailable does. The status is one no client retries on its own.
+func (fixture *removalFixture) failsRead(request *http.Request) bool {
+	if request.Method != http.MethodGet {
+		return false
+	}
+
+	if len(fixture.deleted) > 0 && fixture.failReadsAfterDelete > 0 {
+		fixture.failReadsAfterDelete--
+
+		return true
+	}
+
+	if len(fixture.leaves) > 0 && fixture.failReadsAfterLeave > 0 {
+		fixture.failReadsAfterLeave--
+
+		return true
+	}
+
+	return false
+}
+
+func (fixture *removalFixture) changeNodeBeforeCordon(node *corev1.Node) {
+	if fixture.conflictsBeforeCordon > 0 {
+		fixture.conflictsBeforeCordon--
+
+		bumpNodeVersion(node)
+	}
+
+	if fixture.foreignCordonOnWrite {
+		fixture.foreignCordonOnWrite = false
+		node.Spec.Unschedulable = true
+
+		bumpNodeVersion(node)
+	}
+}
+
+// changeNodeAfterCordon models the node lifecycle controller, which answers every scheduling
+// change by adding or removing the unschedulable taint.
+func (fixture *removalFixture) changeNodeAfterCordon(node *corev1.Node) {
+	if !fixture.taintsOnCordon {
+		return
+	}
+
+	node.Spec.Taints = nil
+	if node.Spec.Unschedulable {
+		node.Spec.Taints = []corev1.Taint{
+			{Key: corev1.TaintNodeUnschedulable, Effect: corev1.TaintEffectNoSchedule},
+		}
+	}
+
+	bumpNodeVersion(node)
+}
+
+func (fixture *removalFixture) changeNodeOnVolumeRead(node *corev1.Node) {
+	if fixture.changeNodeAfterRecord {
+		node.ResourceVersion = "99"
+	}
+
+	if fixture.stealsCordon {
+		node.Annotations[removalCordonAnnotation] = "other"
+	}
+}
+
+func bumpNodeVersion(node *corev1.Node) {
+	version, _ := strconv.Atoi(node.ResourceVersion)
+	node.ResourceVersion = strconv.Itoa(version + 1)
+}
+
+func applyRemovalPatch(operations []removalPatchOperation, node *corev1.Node) error {
+	annotation := strings.ReplaceAll(removalCordonAnnotation, "/", "~1")
+
+	for _, operation := range operations {
+		var err error
+
+		switch operation.Op + " " + operation.Path {
+		case "add /spec/unschedulable":
+			err = json.Unmarshal(operation.Value, &node.Spec.Unschedulable)
+		case "add /metadata/annotations":
+			node.Annotations = map[string]string{}
+		case "add /metadata/annotations/" + annotation:
+			var mark string
+
+			err = json.Unmarshal(operation.Value, &mark)
+			node.Annotations[removalCordonAnnotation] = mark
+		case "remove /metadata/annotations/" + annotation:
+			delete(node.Annotations, removalCordonAnnotation)
+		}
+
+		if err != nil {
+			return fmt.Errorf("apply fixture patch: %w", err)
+		}
+	}
+
+	return nil
+}
+
+func settlingRemovalTiming() removalTiming {
+	return removalTiming{
+		settle:   10 * time.Second,
+		catchUp:  5 * time.Second,
+		interval: time.Millisecond,
+	}
+}
+
+// Kubernetes taints a Node right after it is cordoned, so the undo must survive a Node that
+// changed since. The record is archived and a later run may try again.
+func TestControlPlaneRemovalReleasesItsCordonAfterKubernetesTaintsTheNode(t *testing.T) {
+	t.Parallel()
+	fixture := newRemovalFixture(t)
+	fixture.taintsOnCordon = true
+	fixture.volumesAfterRecord = true
+	fixture.changeNodeAfterRecord = true
+
+	err := runRemovalScaleDown(fixture)
+	require.ErrorContains(t, err, "the cluster has 1 persistent volumes")
+	require.NotContains(t, err.Error(), "restore scheduling")
+	require.Empty(t, fixture.leaves)
+
+	node := fixture.nodes[removalFixtureTarget]
+	require.False(t, node.Spec.Unschedulable)
+	require.NotContains(t, node.Annotations, removalCordonAnnotation)
+	require.NoFileExists(t, removalFixtureRecord(fixture))
+}
+
+func removalFixtureRecord(fixture *removalFixture) string {
+	return filepath.Join(
+		filepath.Dir(fixture.provisioner.options.KubeconfigPath),
+		removalRecordName("fixture", 1),
+	)
+}
+
+func TestControlPlaneRemovalCordonsANodeThatKeepsChanging(t *testing.T) {
+	t.Parallel()
+	fixture := newRemovalFixture(t)
+	fixture.conflictsBeforeCordon = 2
+
+	require.NoError(t, runRemovalScaleDown(fixture))
+	require.Equal(t, []int64{1, 3}, fixture.deleted)
+}
+
+// A cordon that lands between the read and the write belongs to whoever placed it.
+func TestControlPlaneRemovalNeverClaimsAForeignCordon(t *testing.T) {
+	t.Parallel()
+	fixture := newRemovalFixture(t)
+	fixture.foreignCordonOnWrite = true
+	fixture.volumesAfterRecord = true
+
+	err := runRemovalScaleDown(fixture)
+	require.ErrorContains(t, err, "the cluster has 1 persistent volumes")
+	require.NotContains(t, err.Error(), "restore scheduling", "there is no cordon to undo")
+	require.True(t, fixture.nodes[removalFixtureTarget].Spec.Unschedulable)
+	require.NoFileExists(t, removalFixtureRecord(fixture))
+	require.Empty(t, fixture.leaves)
+}
+
+func TestControlPlaneRemovalRidesOutMomentaryFailures(t *testing.T) {
+	t.Parallel()
+
+	for name, configure := range map[string]func(*removalFixture){
+		"survivor behind before the leave": func(f *removalFixture) { f.laggingReads = map[int64]int{2: 3} },
+		"target behind before the leave":   func(f *removalFixture) { f.laggingReads = map[int64]int{1: 3} },
+		"survivor behind after the leave": func(f *removalFixture) {
+			f.laggingAfterLeave = map[int64]int{2: 3}
+		},
+		"reads fail after the leave":           func(f *removalFixture) { f.failReadsAfterLeave = 4 },
+		"reads fail after the server deletion": func(f *removalFixture) { f.failReadsAfterDelete = 1 },
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			fixture := newRemovalFixture(t)
+			fixture.provisioner.removalTiming = settlingRemovalTiming()
+			configure(fixture)
+
+			require.NoError(t, runRemovalScaleDown(fixture))
+			require.Equal(t, []int64{1, 3}, fixture.leaves, "the leave is never repeated")
+			require.Equal(t, []int64{1, 3}, fixture.deleted)
+		})
+	}
+}
+
+func TestControlPlaneRemovalRefusesAMemberThatStaysBehind(t *testing.T) {
+	t.Parallel()
+
+	for name, scenario := range map[string]struct {
+		server  int64
+		refusal string
+	}{
+		"survivor": {2, "etcd member is not caught up"},
+		"target":   {1, "does not prove the planned nonleader target"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			fixture := newRemovalFixture(t)
+			fixture.provisioner.removalTiming = removalTiming{
+				settle:   20 * time.Millisecond,
+				catchUp:  20 * time.Millisecond,
+				interval: time.Millisecond,
+			}
+			fixture.laggingReads[scenario.server] = 1 << 30
+
+			err := runRemovalScaleDown(fixture)
+			require.ErrorIs(t, err, ErrControlPlaneScaleDownUnsafe)
+			require.ErrorContains(t, err, scenario.refusal)
+			require.Empty(t, fixture.leaves)
+			require.Empty(t, fixture.deleted)
+		})
+	}
+}
+
+func TestControlPlaneRemovalMovesLeadershipOffTheTarget(t *testing.T) {
+	t.Parallel()
+	fixture := newRemovalFixture(t)
+	fixture.leader = removalMemberID(1)
+
+	require.NoError(t, runRemovalScaleDown(fixture))
+	require.Equal(t, []int64{1}, fixture.forfeits, "only a leading target gives up leadership")
+	require.Equal(t, []int64{1, 3}, fixture.deleted)
+}
+
+func TestControlPlaneRemovalRefusesATargetThatKeepsLeading(t *testing.T) {
+	t.Parallel()
+	fixture := newRemovalFixture(t)
+	fixture.leader = removalMemberID(1)
+	fixture.forfeitKeepsLeader = true
+
+	err := runRemovalScaleDown(fixture)
+	require.ErrorIs(t, err, ErrControlPlaneScaleDownUnsafe)
+	require.ErrorContains(t, err, "target is the current etcd leader")
+	require.Empty(t, fixture.apiWrites, "nothing else may change while the target leads")
+	require.Empty(t, fixture.leaves)
+}
+
+// Leadership can return to the target between the first proof and the leave.
+func TestControlPlaneRemovalRefusesATargetThatStartsLeading(t *testing.T) {
+	t.Parallel()
+	fixture := newRemovalFixture(t)
+	fixture.afterTargetStatus = func(f *removalFixture) { f.leader = removalMemberID(1) }
+
+	err := runRemovalScaleDown(fixture)
+	require.ErrorContains(t, err, "target is the current etcd leader")
+	require.Empty(t, fixture.leaves)
+	require.False(t, fixture.nodes[removalFixtureTarget].Spec.Unschedulable)
+}
+
+func TestControlPlaneRemovalKeepsLeadershipWhenTheTargetIsNotRemovable(t *testing.T) {
+	t.Parallel()
+	fixture := newRemovalFixture(t)
+	fixture.leader = removalMemberID(1)
+	fixture.pods = []corev1.Pod{removalApplicationPod()}
+
+	require.ErrorContains(t, runRemovalScaleDown(fixture), "application pods must be absent")
+	require.Empty(t, fixture.forfeits)
+}
+
+func TestControlPlaneRemovalKeepsThreeControlPlanes(t *testing.T) {
+	t.Parallel()
+	fixture := newRemovalFixture(t)
+
+	err := fixture.provisioner.removeHetznerNodes(
+		t.Context(), "fixture", RoleControlPlane, 3, clusterupdate.NewEmptyUpdateResult(),
+	)
+	require.ErrorIs(t, err, ErrControlPlaneScaleDownUnsafe)
+	require.ErrorContains(t, err, "must retain at least three control planes")
+	require.Empty(t, fixture.apiWrites)
+	require.Empty(t, fixture.leaves)
+}
+
+func TestControlPlaneRemovalNeedsAnAssignedFloatingEndpoint(t *testing.T) {
+	t.Parallel()
+
+	for name, configure := range map[string]func(*removalFixture){
+		"absent":     func(f *removalFixture) { f.noFloatingIP = true },
+		"unassigned": func(f *removalFixture) { f.floatingHolder = 0 },
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			fixture := newRemovalFixture(t)
+			configure(fixture)
+
+			require.ErrorIs(t, runRemovalScaleDown(fixture), ErrControlPlaneScaleDownUnsafe)
+			require.Empty(t, fixture.apiWrites)
+			require.Empty(t, fixture.leaves)
+		})
+	}
+}
+
+// An etcd voter without a server is a member nobody accounts for.
+func TestControlPlaneRemovalRefusesAnUnknownEtcdMember(t *testing.T) {
+	t.Parallel()
+
+	servers := []*hcloud.Server{{ID: 2, Name: "fixture-control-plane-2"}}
+	fixture := newRemovalFixture(t)
+
+	quorum, err := fixture.provisioner.observeRemovalQuorum(
+		t.Context(), []*hcloud.Server{fixture.servers[2], fixture.servers[4], fixture.servers[5]},
+	)
+	require.NoError(t, err)
+	require.ErrorContains(
+		t, proveRemovalMembership(servers, quorum), "provider and etcd inventories differ",
+	)
+}
+
+func TestSameRemovalInventoryRefusesAChangedInventory(t *testing.T) {
+	t.Parallel()
+
+	first, second := &hcloud.Server{ID: 1, Name: "a"}, &hcloud.Server{ID: 2, Name: "b"}
+	expected := []*hcloud.Server{first, second}
+
+	require.NoError(t, sameRemovalInventory(expected, []*hcloud.Server{second, first}))
+	require.ErrorContains(
+		t, sameRemovalInventory(expected, []*hcloud.Server{first}), "inventory changed",
+	)
+	require.ErrorContains(
+		t,
+		sameRemovalInventory(expected, []*hcloud.Server{first, {ID: 3, Name: "b"}}),
+		"identity changed",
+	)
+}

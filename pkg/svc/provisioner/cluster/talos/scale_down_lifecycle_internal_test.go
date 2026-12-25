@@ -76,6 +76,18 @@ type removalFixture struct {
 	cordonReplacesNode    bool
 	cordonRejoinsSurvivor bool
 	cordonResponseLost    bool
+	leader                uint64
+	forfeitKeepsLeader    bool
+	forfeits              []int64
+	laggingReads          map[int64]int
+	laggingAfterLeave     map[int64]int
+	failReadsAfterLeave   int
+	failReadsAfterDelete  int
+	noFloatingIP          bool
+	taintsOnCordon        bool
+	conflictsBeforeCordon int
+	foreignCordonOnWrite  bool
+	stealsCordon          bool
 	afterTargetStatus     func(*removalFixture)
 	afterLeave            func(*removalFixture)
 	rejoined              map[int64]uint64
@@ -108,6 +120,8 @@ func newRemovalFixture(t *testing.T) *removalFixture {
 		members:         map[uint64]bool{},
 		floatingHolder:  5,
 		floatingAddress: "127.0.0.1",
+		leader:          1004,
+		laggingReads:    map[int64]int{},
 	}
 
 	fixture.populateNodes()
@@ -139,20 +153,27 @@ users:
 		NewOptions().WithKubeconfigPath(kubePath).WithKubeconfigContext("fixture"),
 	).WithInfraProvider(cloud).
 		WithLogWriter(io.Discard)
-	fixture.provisioner.etcdClientFactory = func(_ context.Context, address string) (etcdMembershipClient, error) {
-		serverID, err := strconv.ParseInt(strings.TrimPrefix(address, "192.0.2."), 10, 64)
-		if err != nil {
-			return nil, fmt.Errorf("parse fixture address: %wesponse", err)
-		}
-
-		if fixture.targetRoutingChanged && serverID == 1 {
-			serverID = 2
-		}
-
-		return &removalTalosClient{fixture: fixture, serverID: serverID}, nil
-	}
+	// Every check runs once unless a test allows it to settle.
+	fixture.provisioner.removalTiming = removalTiming{}
+	fixture.provisioner.etcdClientFactory = fixture.openTalosClient
 
 	return fixture
+}
+
+func (fixture *removalFixture) openTalosClient(
+	_ context.Context,
+	address string,
+) (etcdMembershipClient, error) {
+	serverID, err := strconv.ParseInt(strings.TrimPrefix(address, "192.0.2."), 10, 64)
+	if err != nil {
+		return nil, fmt.Errorf("parse fixture address: %w", err)
+	}
+
+	if fixture.targetRoutingChanged && serverID == 1 {
+		serverID = 2
+	}
+
+	return &removalTalosClient{fixture: fixture, serverID: serverID}, nil
 }
 
 func (fixture *removalFixture) populateNodes() {
@@ -209,6 +230,16 @@ func (fixture *removalFixture) serve(response http.ResponseWriter, request *http
 		fixture.apiWrites = append(fixture.apiWrites, request.Method+" "+request.URL.Path)
 	}
 
+	if fixture.failsRead(request) {
+		response.WriteHeader(http.StatusBadRequest)
+
+		return
+	}
+
+	fixture.route(response, request)
+}
+
+func (fixture *removalFixture) route(response http.ResponseWriter, request *http.Request) {
 	switch {
 	case request.URL.Path == "/readyz":
 		fixture.serveReady(response, request)
@@ -400,6 +431,12 @@ func (fixture *removalFixture) serverResponse(server *hcloud.Server) map[string]
 }
 
 func (fixture *removalFixture) serveFloatingIP(response http.ResponseWriter, _ *http.Request) {
+	if fixture.noFloatingIP {
+		fixture.respond(response, map[string]any{"floating_ips": []any{}})
+
+		return
+	}
+
 	fixture.respond(response,
 		map[string]any{
 			"floating_ips": []any{
@@ -552,6 +589,8 @@ func (fixture *removalFixture) patchNode(
 		return
 	}
 
+	fixture.changeNodeBeforeCordon(node)
+
 	if !removalPatchMatches(operations, node) {
 		response.WriteHeader(http.StatusConflict)
 		fixture.respond(
@@ -562,26 +601,16 @@ func (fixture *removalFixture) patchNode(
 		return
 	}
 
-	for _, operation := range operations {
-		if operation.Op == "add" && operation.Path == "/spec/unschedulable" {
-			err = json.Unmarshal(operation.Value, &node.Spec.Unschedulable)
-			if err != nil {
-				response.WriteHeader(http.StatusBadRequest)
-
-				return
-			}
-		}
-	}
-
-	version, err := strconv.Atoi(node.ResourceVersion)
+	err = applyRemovalPatch(operations, node)
 	if err != nil {
 		response.WriteHeader(http.StatusBadRequest)
 
 		return
 	}
 
-	node.ResourceVersion = strconv.Itoa(version + 1)
+	bumpNodeVersion(node)
 	fixture.respondToNodePatch(response, node)
+	fixture.changeNodeAfterCordon(node)
 }
 
 func (fixture *removalFixture) respondToNodePatch(response http.ResponseWriter, node *corev1.Node) {
@@ -647,9 +676,7 @@ func (fixture *removalFixture) listRemovalVolumes(response http.ResponseWriter) 
 
 		_, err := os.Stat(record)
 		if err == nil {
-			if fixture.changeNodeAfterRecord {
-				fixture.nodes["fixture-control-plane-1"].ResourceVersion = "99"
-			}
+			fixture.changeNodeOnVolumeRead(fixture.nodes[removalFixtureTarget])
 
 			volumes = []corev1.PersistentVolume{{
 				Name: "new-volume",
@@ -755,6 +782,14 @@ func (c *removalTalosClient) EtcdForfeitLeadership(
 	*machineapi.EtcdForfeitLeadershipRequest,
 	...grpc.CallOption,
 ) (*machineapi.EtcdForfeitLeadershipResponse, error) {
+	c.fixture.mu.Lock()
+	defer c.fixture.mu.Unlock()
+
+	c.fixture.forfeits = append(c.fixture.forfeits, c.serverID)
+	if !c.fixture.forfeitKeepsLeader {
+		c.fixture.leader = 1004
+	}
+
 	return &machineapi.EtcdForfeitLeadershipResponse{}, nil
 }
 
@@ -791,6 +826,10 @@ func (c *removalTalosClient) EtcdLeaveCluster(
 
 	if c.fixture.retainedVolumeOnLeave {
 		c.fixture.servers[5].Volumes = []*hcloud.Volume{{ID: 72}}
+	}
+
+	if c.fixture.laggingAfterLeave != nil {
+		c.fixture.laggingReads = c.fixture.laggingAfterLeave
 	}
 
 	if c.fixture.afterLeave != nil {
@@ -836,10 +875,15 @@ func (c *removalTalosClient) EtcdStatus(
 
 	status := &machineapi.EtcdMemberStatus{
 		MemberId:         c.fixture.memberID(c.serverID),
-		Leader:           1004,
+		Leader:           c.fixture.leader,
 		RaftIndex:        100,
 		RaftAppliedIndex: 100,
 	}
+	if c.fixture.laggingReads[c.serverID] > 0 {
+		c.fixture.laggingReads[c.serverID]--
+		status.RaftAppliedIndex--
+	}
+
 	if c.fixture.etcdBad {
 		status.Errors = []string{"unhealthy fixture"}
 	}
@@ -1200,7 +1244,7 @@ func TestControlPlaneScaleDownPreservesChangedNodeAndRecoveryRecord(t *testing.T
 
 	fixture := newRemovalFixture(t)
 	fixture.volumesAfterRecord = true
-	fixture.changeNodeAfterRecord = true
+	fixture.stealsCordon = true
 
 	err := fixture.provisioner.removeHetznerNodes(
 		t.Context(), "fixture", RoleControlPlane, 2, clusterupdate.NewEmptyUpdateResult(),

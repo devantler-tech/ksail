@@ -202,6 +202,8 @@ type Provisioner struct {
 	// reachesAPIServers records that some control plane answered this machine, so one
 	// that does not is down rather than out of reach.
 	reachesAPIServers bool
+	// removalTiming bounds the repeated read-only checks of a control-plane removal.
+	removalTiming removalTiming
 	// apiServerRoll is the timing of the wait between control planes.
 	apiServerRoll apiServerRoll
 	// nodeConfigFetcher returns the running Talos machine config for a node by IP.
@@ -290,6 +292,7 @@ func NewProvisioner(
 		logWriter:          addressMask.Writer(os.Stdout),
 		imagePullRetry:     defaultImagePullRetryConfig(),
 		talosAPIRetry:      defaultTalosAPIRetryConfig(),
+		removalTiming:      defaultRemovalTiming(),
 	}
 
 	prov.talosClientFactory = func(ctx context.Context, ip string) (kubeconfigFetcher, error) {

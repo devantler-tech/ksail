@@ -11,7 +11,6 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/kubernetes"
 )
 
@@ -210,14 +209,14 @@ func refusedRemovalHostPath(pod *corev1.Pod, target replacementTarget, volume co
 	)
 }
 
+// talosAPIServerAuditDir is where Talos writes kube-apiserver audit logs on a control plane.
+const talosAPIServerAuditDir = "/var/log/audit/kube"
+
 // removalSystemPath accepts a hostPath only when its contents are rebuilt without the node's
 // disk. Kernel and tmpfs paths are rebuilt on every boot. In kube-system, node-agent working
 // directories are rebuilt from the cluster and may be written; host configuration and kubelet
 // state may only be read, so an agent cannot keep its own state under them. Any namespace may
 // read system logs. Every other path, and any other write, is refused.
-// talosAPIServerAuditDir is where Talos writes kube-apiserver audit logs on a control plane.
-const talosAPIServerAuditDir = "/var/log/audit/kube"
-
 func removalSystemPath(pod *corev1.Pod, target replacementTarget, volume corev1.Volume) bool {
 	clean := path.Clean(volume.HostPath.Path)
 	within := func(prefix string) bool { return clean == prefix || strings.HasPrefix(clean, prefix+"/") }
@@ -384,68 +383,4 @@ func proveRemovalStorageList(
 	}
 
 	return nil
-}
-
-// patchRemovalScheduling binds the scheduling write to one observed Node.
-// To uncordon, require the exact version returned by this invocation's cordon.
-func patchRemovalScheduling(
-	ctx context.Context,
-	clientset kubernetes.Interface,
-	target replacementTarget,
-	version string,
-	unschedulable bool,
-) (string, error) {
-	if version == "" {
-		return "", fmt.Errorf(
-			"%w: Node scheduling state has no resource version",
-			ErrControlPlaneScaleDownUnsafe,
-		)
-	}
-
-	ctx, cancel := context.WithTimeout(ctx, removalReadTimeout)
-	defer cancel()
-
-	type operation struct {
-		Op    string `json:"op"`
-		Path  string `json:"path"`
-		Value any    `json:"value"`
-	}
-
-	const testOp = "test"
-
-	operations := []operation{
-		{Op: testOp, Path: "/metadata/uid", Value: target.NodeUID},
-		{Op: testOp, Path: "/metadata/resourceVersion", Value: version},
-	}
-	if !unschedulable {
-		operations = append(operations, operation{
-			Op: testOp, Path: "/spec/unschedulable", Value: true,
-		})
-	}
-
-	operations = append(operations, operation{
-		Op: "add", Path: "/spec/unschedulable", Value: unschedulable,
-	})
-
-	patch, err := json.Marshal(operations)
-	if err != nil {
-		return "", fmt.Errorf("encode native scheduling change: %w", err)
-	}
-
-	current, err := clientset.CoreV1().
-		Nodes().
-		Patch(ctx, target.ServerName, types.JSONPatchType, patch, metav1.PatchOptions{})
-	if err != nil {
-		return "", fmt.Errorf("change native scheduling state: %w", err)
-	}
-
-	if current.UID != target.NodeUID || current.Spec.Unschedulable != unschedulable ||
-		current.ResourceVersion == "" {
-		return "", fmt.Errorf(
-			"%w: scheduling change did not bind the planned native identity",
-			ErrControlPlaneScaleDownUnsafe,
-		)
-	}
-
-	return current.ResourceVersion, nil
 }

@@ -230,22 +230,43 @@ func (p *Provisioner) readControlPlaneRemoval(
 		return controlPlaneRemovalState{}, err
 	}
 
-	err = proveInitialRemovalMembership(current, target, quorum)
-	if err != nil {
-		return controlPlaneRemovalState{}, err
-	}
-
-	err = p.proveRemovalWorkloads(ctx, clientset, target, nodes)
-	if err != nil {
-		return controlPlaneRemovalState{}, err
-	}
-
-	return controlPlaneRemovalState{
+	state := controlPlaneRemovalState{
 		target:  target,
 		servers: current,
 		nodes:   nodes,
 		quorum:  quorum,
-	}, nil
+	}
+
+	err = p.proveRemovalState(ctx, clientset, state)
+	if err != nil {
+		return controlPlaneRemovalState{}, err
+	}
+
+	return state, nil
+}
+
+func (p *Provisioner) proveRemovalState(
+	ctx context.Context,
+	clientset kubernetes.Interface,
+	state controlPlaneRemovalState,
+) error {
+	err := proveInitialRemovalMembership(state.servers, state.target, state.quorum)
+	if err != nil {
+		return err
+	}
+
+	err = p.proveRemovalWorkloads(ctx, clientset, state.target, state.nodes)
+	if err != nil {
+		return err
+	}
+
+	// Checked last: leadership is the one refusal KSail resolves itself, and only for a
+	// target that is otherwise ready to be removed.
+	if state.quorum.Views[0].Status.GetLeader() == state.target.EtcdMemberID {
+		return fmt.Errorf("%w: %w", ErrControlPlaneScaleDownUnsafe, errRemovalTargetLeads)
+	}
+
+	return nil
 }
 
 func proveInitialRemovalMembership(
@@ -269,10 +290,6 @@ func proveInitialRemovalMembership(
 	err = proveRemovalMembership(servers, quorum)
 	if err != nil {
 		return err
-	}
-
-	if quorum.Views[0].Status.GetLeader() == target.EtcdMemberID {
-		return fmt.Errorf("%w: target is the current etcd leader", ErrControlPlaneScaleDownUnsafe)
 	}
 
 	return nil
@@ -376,7 +393,20 @@ func (p *Provisioner) observeRemovalQuorum(
 		addresses = append(addresses, address)
 	}
 
-	return observeEtcdQuorum(ctx, p.openRemovalObservation, addresses)
+	var quorum etcdQuorumObservation
+
+	err := p.settleRemoval(ctx, p.removalTiming.catchUp, func(ctx context.Context) error {
+		var err error
+
+		quorum, err = observeEtcdQuorum(ctx, p.openRemovalObservation, addresses)
+		if err != nil {
+			return err
+		}
+
+		return removalViewsCaughtUp(quorum)
+	})
+
+	return quorum, err
 }
 
 func proveRemovalMembership(servers []*hcloud.Server, quorum etcdQuorumObservation) error {
@@ -421,13 +451,7 @@ func proveRemovalMembership(servers []*hcloud.Server, quorum etcdQuorumObservati
 		return err
 	}
 
-	for _, view := range quorum.Views {
-		if view.Status.GetRaftAppliedIndex() != view.Status.GetRaftIndex() {
-			return fmt.Errorf("%w: etcd member is not caught up", ErrControlPlaneScaleDownUnsafe)
-		}
-	}
-
-	return nil
+	return removalViewsCaughtUp(quorum)
 }
 
 type controlPlaneRemoval struct {
@@ -439,7 +463,7 @@ type controlPlaneRemoval struct {
 	state           controlPlaneRemovalState
 	floating        *hcloud.FloatingIP
 	recoveryParent  string
-	cordonVersion   string
+	cordonMark      string
 	cordonUncertain bool
 	recordPublished bool
 	leaveInvoked    bool
@@ -454,15 +478,7 @@ func (removal *controlPlaneRemoval) runSelected(
 
 	expected := slices.Clone(existing)
 	for _, server := range targets {
-		state, err := removal.provisioner.readControlPlaneRemoval(
-			ctx,
-			removal.cloud,
-			removal.clientset,
-			expected,
-			removal.floating,
-			removal.clusterName,
-			server.Name,
-		)
+		state, err := removal.readTarget(ctx, expected, server)
 		if err != nil {
 			return err
 		}
@@ -558,36 +574,9 @@ func (removal *controlPlaneRemoval) prepare(ctx context.Context) error {
 	}
 
 	removal.recordPublished = true
-	removal.cordonVersion, err = removal.cordon(ctx)
+	removal.cordonMark, err = removal.cordon(ctx)
 
 	return err
-}
-
-func (removal *controlPlaneRemoval) cordon(ctx context.Context) (string, error) {
-	target := removal.state.target
-	for _, node := range removal.state.nodes {
-		if node.Name != target.ServerName || node.UID != target.NodeUID {
-			continue
-		}
-
-		if node.Spec.Unschedulable {
-			return "", nil // The existing cordon belongs to someone else.
-		}
-
-		version, err := patchRemovalScheduling(
-			ctx, removal.clientset, target, node.ResourceVersion, true,
-		)
-		if err != nil {
-			// The attempted PATCH did not return a version proving we own the cordon.
-			removal.cordonUncertain = true
-
-			return "", fmt.Errorf("cordon native identity: %w", err)
-		}
-
-		return version, nil
-	}
-
-	return "", fmt.Errorf("%w: native target is no longer present", ErrControlPlaneScaleDownUnsafe)
 }
 
 // An exact pre-leave failure can undo our own cordon. If that undo or record
@@ -598,16 +587,8 @@ func (removal *controlPlaneRemoval) abortBeforeLeave(ctx context.Context) error 
 			ErrControlPlaneScaleDownUnsafe, removal.state.target.ServerName)
 	}
 
-	if removal.cordonVersion != "" {
-		_, err := patchRemovalScheduling(
-			context.WithoutCancel(
-				ctx,
-			),
-			removal.clientset,
-			removal.state.target,
-			removal.cordonVersion,
-			false,
-		)
+	if removal.cordonMark != "" {
+		err := removal.uncordon(context.WithoutCancel(ctx))
 		if err != nil {
 			return fmt.Errorf("restore scheduling after pre-membership failure: %w", err)
 		}
@@ -824,9 +805,14 @@ func (removal *controlPlaneRemoval) proveAfterMembership(
 	ctx context.Context,
 	survivors []*hcloud.Server,
 ) error {
-	return removal.provisioner.proveRemovalAfterMembership(
-		ctx, removal.cloud, removal.clientset, removal.clusterName,
-		removal.state, survivors, removal.floating,
+	return removal.provisioner.settleRemoval(
+		ctx, removal.provisioner.removalTiming.settle,
+		func(ctx context.Context) error {
+			return removal.provisioner.proveRemovalAfterMembership(
+				ctx, removal.cloud, removal.clientset, removal.clusterName,
+				removal.state, survivors, removal.floating,
+			)
+		},
 	)
 }
 
@@ -834,27 +820,18 @@ func (removal *controlPlaneRemoval) deleteProvider(
 	ctx context.Context,
 	survivors []*hcloud.Server,
 ) error {
-	allNodes, err := removal.provisioner.readScaleDownNodes(ctx, removal.clientset, survivors)
-	if err != nil {
-		return err
-	}
+	var server *hcloud.Server
 
-	err = removal.provisioner.proveRemovalWorkloads(
-		ctx,
-		removal.clientset,
-		removal.state.target,
-		allNodes,
+	err := removal.provisioner.settleRemoval(
+		ctx, removal.provisioner.removalTiming.settle,
+		func(ctx context.Context) error {
+			var err error
+
+			server, err = removal.proveBeforeDeletion(ctx, survivors)
+
+			return err
+		},
 	)
-	if err != nil {
-		return err
-	}
-
-	err = removal.proveNativeTargetCordon(ctx)
-	if err != nil {
-		return err
-	}
-
-	server, err := removal.rebindProviderTarget(ctx)
 	if err != nil {
 		return err
 	}
@@ -865,6 +842,35 @@ func (removal *controlPlaneRemoval) deleteProvider(
 	}
 
 	return removal.confirmProviderAbsent(ctx)
+}
+
+// proveBeforeDeletion is one complete read-only pass over everything that must hold at the
+// moment the server is deleted. A repeated pass starts over, so no stale result is reused.
+func (removal *controlPlaneRemoval) proveBeforeDeletion(
+	ctx context.Context,
+	survivors []*hcloud.Server,
+) (*hcloud.Server, error) {
+	allNodes, err := removal.provisioner.readScaleDownNodes(ctx, removal.clientset, survivors)
+	if err != nil {
+		return nil, err
+	}
+
+	err = removal.provisioner.proveRemovalWorkloads(
+		ctx,
+		removal.clientset,
+		removal.state.target,
+		allNodes,
+	)
+	if err != nil {
+		return nil, err
+	}
+
+	err = removal.proveNativeTargetCordon(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	return removal.rebindProviderTarget(ctx)
 }
 
 // rebindProviderTarget verifies both the exact target and the retained API route
@@ -933,6 +939,8 @@ func (removal *controlPlaneRemoval) proveProviderTarget(server *hcloud.Server) e
 }
 
 func (removal *controlPlaneRemoval) confirmProviderAbsent(ctx context.Context) error {
+	var lastErr error
+
 	err := wait.PollUntilContextTimeout(
 		ctx, time.Second, time.Minute, true,
 		func(readCtx context.Context) (bool, error) {
@@ -940,15 +948,13 @@ func (removal *controlPlaneRemoval) confirmProviderAbsent(ctx context.Context) e
 				readCtx,
 				removal.state.target.ServerID,
 			)
-			if readErr != nil {
-				return false, fmt.Errorf("read removed provider target: %w", readErr)
-			}
+			lastErr = readErr
 
-			return remaining == nil, nil
+			return readErr == nil && remaining == nil, nil
 		},
 	)
 	if err != nil {
-		return fmt.Errorf("confirm server absence: %w", err)
+		return fmt.Errorf("confirm server absence: %w", errors.Join(err, lastErr))
 	}
 
 	return nil
@@ -960,19 +966,25 @@ func (removal *controlPlaneRemoval) deleteNative(ctx context.Context) error {
 	defer cancel()
 
 	uid := removal.state.target.NodeUID
+	accepted := false
 
-	err := removal.clientset.CoreV1().Nodes().Delete(ctx, removal.state.target.ServerName,
-		metav1.DeleteOptions{Preconditions: &metav1.Preconditions{UID: &uid}})
-	if err != nil && !apierrors.IsNotFound(err) {
-		return fmt.Errorf("%w: delete removed native target: %w",
-			ErrControlPlaneScaleDownUnsafe, err)
-	}
+	var lastErr error
 
-	// A finalizer can keep an accepted deletion visible for a while, so wait for it to finish.
-	// A Node with another UID is a replacement: stop without touching it.
-	err = wait.PollUntilContextTimeout(
+	// The deletion is bound to the UID, so repeating it after a failed answer cannot reach
+	// another Node. A finalizer can keep an accepted deletion visible for a while, so wait for
+	// it to finish. A Node with another UID is a replacement: stop without touching it.
+	err := wait.PollUntilContextTimeout(
 		ctx, time.Second, time.Minute, true,
 		func(readCtx context.Context) (bool, error) {
+			if !accepted {
+				deleteErr := removal.clientset.CoreV1().
+					Nodes().
+					Delete(readCtx, removal.state.target.ServerName,
+						metav1.DeleteOptions{Preconditions: &metav1.Preconditions{UID: &uid}})
+				accepted = deleteErr == nil || apierrors.IsNotFound(deleteErr)
+				lastErr = deleteErr
+			}
+
 			node, readErr := removal.clientset.CoreV1().
 				Nodes().
 				Get(readCtx, removal.state.target.ServerName, metav1.GetOptions{})
@@ -981,7 +993,9 @@ func (removal *controlPlaneRemoval) deleteNative(ctx context.Context) error {
 			}
 
 			if readErr != nil {
-				return false, fmt.Errorf("confirm native target absence: %w", readErr)
+				lastErr = readErr
+
+				return false, nil //nolint:nilerr // Read again; the last error is reported on timeout.
 			}
 
 			if node.UID != uid {
@@ -996,24 +1010,26 @@ func (removal *controlPlaneRemoval) deleteNative(ctx context.Context) error {
 	)
 	if err != nil {
 		return fmt.Errorf("%w: native target deletion is not confirmed: %w",
-			ErrControlPlaneScaleDownUnsafe, err)
+			ErrControlPlaneScaleDownUnsafe, errors.Join(err, lastErr))
 	}
 
 	return nil
 }
 
 func (removal *controlPlaneRemoval) finish(ctx context.Context, survivors []*hcloud.Server) error {
-	current, err := removal.provisioner.listHetznerNodesByRole(
-		ctx,
-		removal.cloud,
-		removal.clusterName,
-		RoleControlPlane,
-	)
-	if err != nil {
-		return err
-	}
+	err := removal.provisioner.settleRemoval(
+		ctx, removal.provisioner.removalTiming.settle,
+		func(ctx context.Context) error {
+			current, err := removal.provisioner.listHetznerNodesByRole(
+				ctx, removal.cloud, removal.clusterName, RoleControlPlane,
+			)
+			if err != nil {
+				return err
+			}
 
-	err = sameRemovalInventory(survivors, current)
+			return sameRemovalInventory(survivors, current)
+		},
+	)
 	if err != nil {
 		return err
 	}
@@ -1090,24 +1106,9 @@ func (removal *controlPlaneRemoval) leave(ctx context.Context, address string) e
 		)
 	}
 
-	status, err := reader.EtcdStatus(writeCtx)
+	err = removal.provisioner.readRemovalMember(writeCtx, reader, target)
 	if err != nil {
-		return fmt.Errorf("read removal member identity: %w", err)
-	}
-
-	if len(status.GetMessages()) != 1 || status.GetMessages()[0].GetMemberStatus() == nil {
-		return fmt.Errorf(
-			"%w: target did not report one local member",
-			ErrControlPlaneScaleDownUnsafe,
-		)
-	}
-
-	member := status.GetMessages()[0].GetMemberStatus()
-	if !removalMemberReady(member, target) {
-		return fmt.Errorf(
-			"%w: membership client does not prove the planned nonleader target",
-			ErrControlPlaneScaleDownUnsafe,
-		)
+		return err
 	}
 
 	// Recheck storage, the native cordon and the surviving membership after the
