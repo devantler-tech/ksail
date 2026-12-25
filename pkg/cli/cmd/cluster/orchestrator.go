@@ -1050,6 +1050,12 @@ var isKubeconfigStaleFunc = kubeconfighook.IsKubeconfigStale
 //     connection refused) — this is intentional because the credentials may still
 //     be valid and refreshing would also fail in that scenario.
 //
+//   - The exception is a Hetzner cluster with a floating IP that does not answer. The
+//     refresh goes through a node and names that node as the server, so it still works
+//     when only the floating IP is offline, for example after its Hetzner token was
+//     revoked. The update can then repair the address, and saves it as the server again
+//     afterwards (ksail#8890).
+//
 //   - If the kubeconfig is missing or stale, the provisioner's KubeconfigRefresher
 //     is called. A hard error is returned only when the refresh fails AND no file
 //     exists as a fallback. If a file already existed (even if stale), a warning is
@@ -1084,7 +1090,13 @@ func refreshAndVerifyKubeconfig(
 	// kubeconfig credentials may still be valid; refreshing would also fail
 	// in that scenario.
 	if fileExists && !isKubeconfigStaleFunc(kubeconfigPath, kubeconfigContext) {
-		return nil
+		if !floatingIPOffline(cmd.Context(), clusterCfg, kubeconfigPath) {
+			return nil
+		}
+
+		notify.Warningf(cmd.ErrOrStderr(),
+			"The Kubernetes API does not answer at the address in the kubeconfig; "+
+				"connecting through a control-plane node instead")
 	}
 
 	err := refresher.RefreshKubeconfig(cmd.Context(), clusterName)
@@ -1111,6 +1123,20 @@ func refreshAndVerifyKubeconfig(
 	}
 
 	return nil
+}
+
+// floatingIPOffline reports whether clusterCfg is a Hetzner cluster with a floating IP and
+// the Kubernetes API does not answer at the address the kubeconfig names.
+func floatingIPOffline(
+	ctx context.Context,
+	clusterCfg *v1alpha1.Cluster,
+	kubeconfigPath string,
+) bool {
+	return clusterCfg.Spec.Cluster.Provider == v1alpha1.ProviderHetzner &&
+		clusterCfg.Spec.Provider.Hetzner.FloatingIPEnabled &&
+		kubeconfighook.IsAPIServerUnreachable(
+			ctx, kubeconfigPath, clusterCfg.Spec.Cluster.Connection.Context,
+		)
 }
 
 // buildComponentDetector builds a ComponentDetector from the cluster's resolved

@@ -708,7 +708,7 @@ func (p *Provisioner) detectAutoscalerTemplateDrift(
 		return nil, nil
 	}
 
-	return autoscalerTemplateDrift(existing, pools)
+	return autoscalerTemplateDrift(existing, p.keepTemplateEndpointSANs(existing, pools))
 }
 
 // readAutoscalerConfigSecret fetches the cluster-autoscaler-config Secret. It

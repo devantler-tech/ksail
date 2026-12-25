@@ -367,6 +367,11 @@ func (p *Provisioner) finishDesiredNodeConfig(
 		return nil, err
 	}
 
+	grafted, err = graftEndpointCertSANs(grafted, running, p.endpointCertSANs(running))
+	if err != nil {
+		return nil, err
+	}
+
 	return graftNodeHostname(grafted, running)
 }
 

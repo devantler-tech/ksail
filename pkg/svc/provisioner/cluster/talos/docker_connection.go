@@ -3,7 +3,9 @@ package talosprovisioner
 import (
 	"context"
 	"fmt"
+	"net"
 	"net/netip"
+	"strconv"
 
 	"github.com/siderolabs/go-retry/retry"
 	"github.com/siderolabs/talos/pkg/cluster"
@@ -90,13 +92,14 @@ func (p *Provisioner) waitForNodeTalosAPI(ctx context.Context, nodeIP string) er
 }
 
 // newUpgradeKubernetesClient returns the Kubernetes client of the Talos upgrade SDK.
+// An empty endpoint leaves the address in the cluster's own kubeconfig in place.
 func (p *Provisioner) newUpgradeKubernetesClient(
-	ctx context.Context,
 	clientProvider cluster.ClientProvider,
+	endpoint string,
 ) *cluster.KubernetesClient {
 	return &cluster.KubernetesClient{
 		ClientProvider: clientProvider,
-		ForceEndpoint:  p.forcedKubernetesEndpoint(ctx),
+		ForceEndpoint:  endpoint,
 	}
 }
 
@@ -114,4 +117,18 @@ func (p *Provisioner) forcedKubernetesEndpoint(ctx context.Context) string {
 	}
 
 	return endpoint
+}
+
+// versionCheckEndpoint returns the Kubernetes API address the version check uses. The
+// kubeconfig of a cluster with a floating IP names that address, and the check runs
+// before an update can repair it, so the check asks the control-plane node at cpNodeIP
+// instead (ksail#8890). The upgrade itself keeps the floating IP: it restarts the API
+// server of every node in turn, and only the floating IP moves away from the one that
+// is down.
+func (p *Provisioner) versionCheckEndpoint(ctx context.Context, cpNodeIP string) string {
+	if p.floatingIPEnabled() {
+		return net.JoinHostPort(cpNodeIP, strconv.Itoa(kubernetesAPIPort))
+	}
+
+	return p.forcedKubernetesEndpoint(ctx)
 }

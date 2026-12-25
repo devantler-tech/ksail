@@ -733,6 +733,15 @@ func AutoscalerTemplateDriftForTest(
 	return autoscalerTemplateDrift(existing, pools)
 }
 
+// StoredAutoscalerTemplateDriftForTest compares pools with a stored Secret the way
+// detectAutoscalerTemplateDrift does, without a kube client.
+func (p *Provisioner) StoredAutoscalerTemplateDriftForTest(
+	existing *corev1.Secret,
+	pools []AutoscalerPoolConfig,
+) ([]clusterupdate.Change, error) {
+	return autoscalerTemplateDrift(existing, p.keepTemplateEndpointSANs(existing, pools))
+}
+
 // DetectAutoscalerTemplateDriftForTest exposes detectAutoscalerTemplateDrift for
 // unit testing.
 func (p *Provisioner) DetectAutoscalerTemplateDriftForTest(

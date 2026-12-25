@@ -354,3 +354,40 @@ func TestIsKubeconfigStale_ExplicitContext(t *testing.T) {
 	// Explicit context points to the reachable server → not stale
 	assert.False(t, kubeconfighook.IsKubeconfigStale(kubeconfigPath, "reachable"))
 }
+
+func TestIsAPIServerUnreachable(t *testing.T) {
+	t.Parallel()
+
+	rejecting := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusUnauthorized)
+	}))
+	t.Cleanup(rejecting.Close)
+
+	// Answers with a certificate the kubeconfig does not trust.
+	untrusted := httptest.NewTLSServer(http.NotFoundHandler())
+	t.Cleanup(untrusted.Close)
+
+	for name, test := range map[string]struct {
+		server string
+		want   bool
+	}{
+		"ConnectionRefused":    {server: "https://127.0.0.1:1", want: true},
+		"RejectedCredential":   {server: rejecting.URL, want: false},
+		"UntrustedCertificate": {server: untrusted.URL, want: false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			path := writeKubeconfigWithServer(t, t.TempDir(), test.server, "some-token")
+			assert.Equal(t, test.want,
+				kubeconfighook.IsAPIServerUnreachable(t.Context(), path, ""))
+		})
+	}
+
+	t.Run("MissingKubeconfig", func(t *testing.T) {
+		t.Parallel()
+
+		assert.False(t, kubeconfighook.IsAPIServerUnreachable(
+			t.Context(), "/nonexistent/kubeconfig", ""))
+	})
+}
