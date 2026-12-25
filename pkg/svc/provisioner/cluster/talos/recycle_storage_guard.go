@@ -24,23 +24,34 @@ type poolStorageState struct {
 	// needed are settled volumes with a copy on the server and too few healthy copies
 	// on other ready servers. Waiting does not change this.
 	needed []string
-	// unsettled are volumes that miss a copy or whose health is not known right now.
+	// unsettled are volumes with a copy on the server, or attached to it, that miss a
+	// copy or whose health is not known right now.
 	unsettled []string
 }
 
+// poolServerNames says which node names stand for the server about to go, and which for
+// servers this run already deleted. Kubernetes can keep showing a deleted server as Ready
+// for a while, so copies recorded on one must never count.
+type poolServerNames struct {
+	outgoing []string
+	recycled map[string]bool
+}
+
 // waitForPoolServerStorage returns nil only once deleting the server recorded under
-// any of nodeNames cannot cost a Longhorn volume a copy it needs. Deleting a server
+// names.outgoing cannot cost a Longhorn volume a copy it needs. Deleting a server
 // destroys its disks, unlike the reboot that the opt-in storageHealthTimeout gate
 // protects, so this check is always on and treats anything it cannot read as unsafe.
 //
-// Volumes that are rebuilding and failed reads are retried until timeout. A volume
+// Only volumes with a copy on the server or attached to it matter: deleting it takes
+// nothing from any other volume, and one that can never be healthy would otherwise block
+// every update. Those that are rebuilding and failed reads are retried until timeout. One
 // that needs this server's copy ends the wait at once, because only moving the copy
 // can change that. Storage other than Longhorn is not checked.
 func (p *Provisioner) waitForPoolServerStorage(
 	ctx context.Context,
 	clientset kubernetes.Interface,
 	storage dynamic.Interface,
-	nodeNames []string,
+	names poolServerNames,
 	timeout time.Duration,
 ) error {
 	var (
@@ -50,7 +61,7 @@ func (p *Provisioner) waitForPoolServerStorage(
 	)
 
 	pollErr := readiness.PollForReadiness(ctx, timeout, func(ctx context.Context) (bool, error) {
-		state, err := p.readPoolStorageState(ctx, clientset, storage, nodeNames)
+		state, err := p.readPoolStorageState(ctx, clientset, storage, names)
 
 		switch {
 		case err != nil:
@@ -96,7 +107,7 @@ func (p *Provisioner) readPoolStorageState(
 	ctx context.Context,
 	clientset kubernetes.Interface,
 	storage dynamic.Interface,
-	nodeNames []string,
+	names poolServerNames,
 ) (poolStorageState, error) {
 	volumes, err := storage.Resource(longhornVolumeGVR()).List(ctx, metav1.ListOptions{})
 	if apierrors.IsNotFound(err) {
@@ -126,12 +137,12 @@ func (p *Provisioner) readPoolStorageState(
 		return poolStorageState{}, err
 	}
 
-	held, elsewhere, err := countVolumeCopies(replicas.Items, nodeNames, readyNodes)
+	held, elsewhere, err := countVolumeCopies(replicas.Items, names, readyNodes)
 	if err != nil {
 		return poolStorageState{}, err
 	}
 
-	return classifyVolumes(volumes.Items, held, elsewhere)
+	return classifyVolumes(volumes.Items, names, held, elsewhere)
 }
 
 // readyNodeNames returns the names of the Kubernetes nodes that are Ready. Longhorn
@@ -157,15 +168,16 @@ func readyNodeNames(ctx context.Context, clientset kubernetes.Interface) (map[st
 }
 
 // countVolumeCopies reports, by "<namespace>/<volume>", which volumes have a copy in
-// any condition on nodeNames, and how many healthy copies each has on other ready
-// nodes. A failed copy here still counts as held: it can be the one to recover from.
+// any condition on the outgoing server, and on how many other ready servers each has a
+// healthy one. A failed copy here still counts as held: it can be the one to recover
+// from. Two copies on one other server count once, as they would be lost together.
 func countVolumeCopies(
 	replicas []unstructured.Unstructured,
-	nodeNames []string,
+	names poolServerNames,
 	readyNodes map[string]bool,
-) (map[string]bool, map[string]int64, error) {
+) (map[string]bool, map[string]map[string]bool, error) {
 	held := map[string]bool{}
-	elsewhere := map[string]int64{}
+	elsewhere := map[string]map[string]bool{}
 
 	for i := range replicas {
 		replica := &replicas[i]
@@ -183,10 +195,14 @@ func countVolumeCopies(
 		key := replica.GetNamespace() + "/" + volume
 
 		switch {
-		case slices.Contains(nodeNames, node):
+		case slices.Contains(names.outgoing, node):
 			held[key] = true
-		case readyNodes[node] && longhornCopyHealthy(replica):
-			elsewhere[key]++
+		case readyNodes[node] && !names.recycled[node] && longhornCopyHealthy(replica):
+			if elsewhere[key] == nil {
+				elsewhere[key] = map[string]bool{}
+			}
+
+			elsewhere[key][node] = true
 		}
 	}
 
@@ -207,8 +223,9 @@ func longhornCopyHealthy(replica *unstructured.Unstructured) bool {
 // of a volume that is not listed is unsettled: the two reads may straddle a change.
 func classifyVolumes(
 	volumes []unstructured.Unstructured,
+	names poolServerNames,
 	held map[string]bool,
-	elsewhere map[string]int64,
+	elsewhere map[string]map[string]bool,
 ) (poolStorageState, error) {
 	state := poolStorageState{}
 	known := make(map[string]bool, len(volumes))
@@ -218,15 +235,19 @@ func classifyVolumes(
 		key := volume.GetNamespace() + "/" + volume.GetName()
 		known[key] = true
 
-		wanted, found, err := unstructured.NestedInt64(volume.Object, "spec", "numberOfReplicas")
-		if err != nil || !found || wanted < 1 {
-			return poolStorageState{}, fmt.Errorf("%w: %s", errVolumeCopiesUnknown, key)
+		attachedTo, wanted, err := longhornVolumeNeeds(volume)
+		if err != nil {
+			return poolStorageState{}, err
+		}
+
+		if !held[key] && !slices.Contains(names.outgoing, attachedTo) {
+			continue
 		}
 
 		switch {
 		case !longhornVolumeSettled(volume):
 			state.unsettled = append(state.unsettled, key)
-		case held[key] && elsewhere[key] < wanted:
+		case held[key] && int64(len(elsewhere[key])) < wanted:
 			state.needed = append(state.needed, key)
 		}
 	}
@@ -241,6 +262,22 @@ func classifyVolumes(
 	slices.Sort(state.unsettled)
 
 	return state, nil
+}
+
+// longhornVolumeNeeds returns the node a volume is attached to, or "", and how many
+// copies it wants.
+func longhornVolumeNeeds(volume *unstructured.Unstructured) (string, int64, error) {
+	attachedTo, _, err := unstructured.NestedString(volume.Object, "status", "currentNodeID")
+	if err != nil {
+		return "", 0, fmt.Errorf("read longhorn volume node: %w", err)
+	}
+
+	wanted, found, err := unstructured.NestedInt64(volume.Object, "spec", "numberOfReplicas")
+	if err != nil || !found || wanted < 1 {
+		return "", 0, fmt.Errorf("%w: %s", errVolumeCopiesUnknown, volume.GetName())
+	}
+
+	return attachedTo, wanted, nil
 }
 
 // longhornVolumeSettled reports whether a volume is attached with every copy, or

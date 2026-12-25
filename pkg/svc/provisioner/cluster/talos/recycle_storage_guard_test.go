@@ -190,6 +190,14 @@ func guardCopy(node string, mutations ...func(spec map[string]any)) *unstructure
 	}}
 }
 
+// secondCopy is a further healthy copy of pvc-a on a server that already has one.
+func secondCopy(node string) *unstructured.Unstructured {
+	replica := guardCopy(node)
+	replica.SetName("pvc-a-r-second-" + node)
+
+	return replica
+}
+
 func failedCopy(spec map[string]any)   { spec["failedAt"] = "2026-12-04T12:00:00Z" }
 func rebuiltCopy(spec map[string]any)  { spec["healthyAt"] = "" }
 func inactiveCopy(spec map[string]any) { spec["active"] = false }
@@ -197,6 +205,13 @@ func inactiveCopy(spec map[string]any) { spec["active"] = false }
 // threeCopies returns copies of pvc-a on the three fixed workers.
 func threeCopies() []runtime.Object {
 	return []runtime.Object{guardCopy("worker-1"), guardCopy("worker-2"), guardCopy("worker-3")}
+}
+
+// sparesOnPoolServers is a healthy volume with a full set of copies on the workers and
+// spare ones on both pool servers, so either server may go but its state matters.
+func sparesOnPoolServers() []runtime.Object {
+	return append(threeCopies(), guardVolumeObject("attached", "healthy"),
+		guardCopy(poolServerOne), guardCopy(poolServerTwo))
 }
 
 func TestRecyclePoolServer_ProceedsWhenStorageIsSafe(t *testing.T) {
@@ -210,6 +225,12 @@ func TestRecyclePoolServer_ProceedsWhenStorageIsSafe(t *testing.T) {
 			threeCopies(), guardVolumeObject("detached", "unknown")),
 		"spare copy here beside a full set elsewhere": append(
 			threeCopies(), guardVolumeObject("attached", "healthy"), guardCopy(poolServerOne)),
+		"attached volume missing a copy, none of it here": {
+			guardVolumeObject("attached", "degraded"), guardCopy("worker-1"), guardCopy("worker-2"),
+		},
+		"faulted volume without a copy here": {
+			guardVolumeObject("detached", "faulted"), guardCopy("worker-1", failedCopy),
+		},
 		"detached volume missing a copy, none of it here": {
 			guardVolumeObject("detached", "unknown"), guardCopy("worker-1"), guardCopy("worker-2"),
 		},
@@ -256,6 +277,10 @@ func TestRecyclePoolServer_StopsWhileServerHoldsNeededCopy(t *testing.T) {
 			guardVolumeObject("detached", "unknown"), guardCopy(poolServerOne),
 			guardCopy("worker-1"), guardCopy("worker-2"), guardCopy("deleted-server"),
 		},
+		"detached volume with two copies on one other server": {
+			guardVolumeObject("detached", "unknown"), guardCopy(poolServerOne),
+			guardCopy("worker-1"), guardCopy("worker-2"), secondCopy("worker-2"),
+		},
 		"failed copy here that may be needed for recovery": {
 			guardVolumeObject("detached", "unknown"), guardCopy(poolServerOne, failedCopy),
 			guardCopy("worker-1"), guardCopy("worker-2"),
@@ -296,26 +321,35 @@ func TestRecyclePoolServer_IgnoresCopyOnUnreadyServer(t *testing.T) {
 	harness.requireLeftRunning(t, poolServerOne)
 }
 
-// The server need not hold a copy itself: an attached volume that misses one anywhere
-// has no redundancy to spare for another disruption.
-func TestRecyclePoolServer_StopsWhileAttachedVolumeMissesCopy(t *testing.T) {
+// A volume that misses a copy, and has one on this server or is attached to it, must be
+// whole again first, even with enough healthy copies recorded elsewhere.
+func TestRecyclePoolServer_StopsWhileVolumeMissesCopy(t *testing.T) {
 	t.Parallel()
 
 	for _, robustness := range []string{"degraded", "faulted", "unknown", ""} {
-		t.Run("robustness "+robustness, func(t *testing.T) {
-			t.Parallel()
+		attachedHere := guardVolumeObject("attached", robustness)
+		_ = unstructured.SetNestedField(
+			attachedHere.Object, poolServerOne, "status", "currentNodeID")
 
-			harness := newPoolServerHarness(
-				guardVolumeObject("attached", robustness),
-				guardCopy("worker-1"), guardCopy("worker-2"),
-			)
-			err := harness.recycle(t, guardShortWait, poolServerOne)
+		cases := map[string][]runtime.Object{
+			"copy here": append(threeCopies(),
+				guardVolumeObject("attached", robustness), guardCopy(poolServerOne)),
+			"attached here": append(threeCopies(), attachedHere),
+		}
 
-			require.ErrorIs(t, err, talosprovisioner.ErrPoolServerStorageUnconfirmed)
-			assert.Contains(t, err.Error(), guardVolume)
-			assert.NotContains(t, harness.log.String(), "Cordoning")
-			harness.requireLeftRunning(t, poolServerOne)
-		})
+		for name, storage := range cases {
+			t.Run(name+", robustness "+robustness, func(t *testing.T) {
+				t.Parallel()
+
+				harness := newPoolServerHarness(storage...)
+				err := harness.recycle(t, guardShortWait, poolServerOne)
+
+				require.ErrorIs(t, err, talosprovisioner.ErrPoolServerStorageUnconfirmed)
+				assert.Contains(t, err.Error(), guardVolume)
+				assert.NotContains(t, harness.log.String(), "Cordoning")
+				harness.requireLeftRunning(t, poolServerOne)
+			})
+		}
 	}
 }
 
@@ -338,10 +372,8 @@ func TestRecyclePoolServer_StopsWhenStorageCannotBeRead(t *testing.T) {
 				})
 		},
 		"server of a copy": func(h *poolServerHarness) {
-			copyHere := guardCopy(
-				poolServerOne,
-				func(spec map[string]any) { spec["nodeID"] = int64(1) },
-			)
+			copyHere := secondCopy(poolServerOne)
+			_ = unstructured.SetNestedField(copyHere.Object, int64(1), "spec", "nodeID")
 			_, _ = h.storage.Resource(longhornReplicaGVR()).Namespace("longhorn-system").
 				Create(context.Background(), copyHere, metav1.CreateOptions{})
 		},
@@ -356,8 +388,7 @@ func TestRecyclePoolServer_StopsWhenStorageCannotBeRead(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
-			harness := newPoolServerHarness(
-				append(threeCopies(), guardVolumeObject("attached", "healthy"))...)
+			harness := newPoolServerHarness(sparesOnPoolServers()...)
 			breakStorage(harness)
 
 			err := harness.recycle(t, guardShortWait, poolServerOne)
@@ -398,8 +429,7 @@ func TestRecyclePoolServers_SecondWaitsForStorageAfterFirst(t *testing.T) {
 	t.Run("rebuilt in time", func(t *testing.T) {
 		t.Parallel()
 
-		harness := newPoolServerHarness(
-			append(threeCopies(), guardVolumeObject("attached", "healthy"))...)
+		harness := newPoolServerHarness(sparesOnPoolServers()...)
 		reads := harness.degradeAfterFirstDelete(t, 2)
 
 		require.NoError(t, harness.recycle(t, guardLongWait, poolServerOne, poolServerTwo))
@@ -411,8 +441,7 @@ func TestRecyclePoolServers_SecondWaitsForStorageAfterFirst(t *testing.T) {
 	t.Run("never rebuilt", func(t *testing.T) {
 		t.Parallel()
 
-		harness := newPoolServerHarness(
-			append(threeCopies(), guardVolumeObject("attached", "healthy"))...)
+		harness := newPoolServerHarness(sparesOnPoolServers()...)
 		harness.degradeAfterFirstDelete(t, 0)
 
 		err := harness.recycle(t, guardShortWait, poolServerOne, poolServerTwo)
@@ -459,8 +488,7 @@ func (h *poolServerHarness) degradeAfterFirstDelete(t *testing.T, healAtRead int
 func TestRecyclePoolServer_ReopensServerWhenStorageDegradesDuringDrain(t *testing.T) {
 	t.Parallel()
 
-	harness := newPoolServerHarness(
-		append(threeCopies(), guardVolumeObject("attached", "healthy"))...)
+	harness := newPoolServerHarness(sparesOnPoolServers()...)
 
 	harness.clientset.PrependReactor("list", "pods",
 		func(k8stesting.Action) (bool, runtime.Object, error) {
@@ -494,4 +522,48 @@ func TestRecyclePoolServer_ChecksStorageOfUnregisteredServer(t *testing.T) {
 	require.ErrorIs(t, err, talosprovisioner.ErrPoolServerHoldsStorage)
 	assert.Empty(t, harness.deletedServers())
 	assert.Contains(t, err.Error(), poolServerOne)
+}
+
+// Kubernetes can still show a server as Ready just after it was deleted. Its copy must
+// not justify deleting the next server, or the last copy goes too.
+func TestRecyclePoolServers_NeverCountsCopyOnServerDeletedInThisRun(t *testing.T) {
+	t.Parallel()
+
+	volume := guardVolumeObject("detached", "unknown")
+	require.NoError(t, unstructured.SetNestedField(
+		volume.Object, int64(1), "spec", "numberOfReplicas"))
+
+	harness := newPoolServerHarness(volume, guardCopy(poolServerOne), guardCopy(poolServerTwo))
+	harness.clientset.PrependReactor("delete", "nodes",
+		func(k8stesting.Action) (bool, runtime.Object, error) {
+			return true, nil, errStorageUnreadable
+		})
+
+	err := harness.recycle(t, guardShortWait, poolServerOne, poolServerTwo)
+	require.ErrorIs(t, err, talosprovisioner.ErrPoolServerHoldsStorage)
+	assert.Equal(t, []string{poolServerOne}, harness.deletedServers())
+	harness.requireLeftRunning(t, poolServerTwo)
+}
+
+// A node whose name and address both differ from the server's is still found by the
+// provider ID the cloud controller sets.
+func TestRecyclePoolServer_FindsStorageByProviderID(t *testing.T) {
+	t.Parallel()
+
+	harness := newPoolServerHarness(
+		guardVolumeObject("detached", "unknown"),
+		guardCopy("renamed"), guardCopy("worker-1"), guardCopy("worker-2"),
+	)
+	require.NoError(t, harness.clientset.CoreV1().Nodes().Delete(
+		t.Context(), poolServerOne, metav1.DeleteOptions{}))
+
+	renamed := guardNode("renamed", "10.0.9.9", corev1.ConditionTrue)
+	renamed.Spec.ProviderID = "hcloud://1"
+	_, err := harness.clientset.CoreV1().Nodes().Create(
+		t.Context(), renamed, metav1.CreateOptions{})
+	require.NoError(t, err)
+
+	err = harness.recycle(t, guardShortWait, poolServerOne)
+	require.ErrorIs(t, err, talosprovisioner.ErrPoolServerHoldsStorage)
+	assert.Empty(t, harness.deletedServers())
 }

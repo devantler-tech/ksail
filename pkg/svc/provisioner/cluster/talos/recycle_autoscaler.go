@@ -2,9 +2,9 @@ package talosprovisioner
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -12,6 +12,7 @@ import (
 	"github.com/devantler-tech/ksail/v7/pkg/svc/provider/hetzner"
 	"github.com/devantler-tech/ksail/v7/pkg/svc/provisioner/cluster/clusterupdate"
 	"github.com/hetznercloud/hcloud-go/v2/hcloud"
+	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
@@ -332,11 +333,15 @@ func (p *Provisioner) recycleAutoscalerServers(
 	_, _ = fmt.Fprintf(p.logWriter,
 		"Recycling %d autoscaler node(s) so they follow the new baseline...\n", len(ordered))
 
+	recycled := map[string]bool{}
+
 	for idx, server := range ordered {
 		_, _ = fmt.Fprintf(p.logWriter,
 			"  [%d/%d] Recycling autoscaler node %s...\n", idx+1, len(ordered), server.Name)
 
-		recycleErr := p.recycleSingleAutoscalerNode(ctx, clientset, storage, hzProvider, server)
+		recycleErr := p.recycleSingleAutoscalerNode(
+			ctx, clientset, storage, hzProvider, server, recycled,
+		)
 		if recycleErr != nil {
 			return fmt.Errorf("recycling autoscaler node %s: %w", server.Name, recycleErr)
 		}
@@ -350,13 +355,14 @@ func (p *Provisioner) recycleAutoscalerServers(
 // recycleSingleAutoscalerNode performs the storage check → cordon → drain → storage
 // check → delete sequence for a single autoscaler-managed server. It does not provision
 // a replacement; the cluster-autoscaler does that from the refreshed template when
-// workloads need it.
+// workloads need it. The names of a deleted server are added to recycled.
 func (p *Provisioner) recycleSingleAutoscalerNode(
 	ctx context.Context,
 	clientset kubernetes.Interface,
 	storage dynamic.Interface,
 	hzProvider *hetzner.Provider,
 	server *hcloud.Server,
+	recycled map[string]bool,
 ) error {
 	serverIP, addrErr := p.hetznerNodeAddress(server)
 	if addrErr != nil {
@@ -364,13 +370,15 @@ func (p *Provisioner) recycleSingleAutoscalerNode(
 	}
 
 	// 1. Check storage before the drain, so a server that must stay is not disturbed.
-	storageNames, namesErr := p.poolServerStorageNames(ctx, clientset, server, serverIP)
+	outgoing, namesErr := p.poolServerStorageNames(ctx, clientset, server, serverIP)
 	if namesErr != nil {
 		return namesErr
 	}
 
+	names := poolServerNames{outgoing: outgoing, recycled: recycled}
+
 	storageErr := p.waitForPoolServerStorage(
-		ctx, clientset, storage, storageNames, p.drainTimeout(),
+		ctx, clientset, storage, names, p.drainTimeout(),
 	)
 	if storageErr != nil {
 		return storageErr
@@ -384,7 +392,7 @@ func (p *Provisioner) recycleSingleAutoscalerNode(
 
 	// 3. Check again: the drain detached volumes and took time.
 	storageErr = p.waitForPoolServerStorage(
-		ctx, clientset, storage, storageNames, p.drainTimeout(),
+		ctx, clientset, storage, names, p.drainTimeout(),
 	)
 	if storageErr != nil {
 		if nodeName != "" {
@@ -395,6 +403,10 @@ func (p *Provisioner) recycleSingleAutoscalerNode(
 	}
 
 	// 4. Delete the outgoing Hetzner server.
+	for _, name := range outgoing {
+		recycled[name] = true
+	}
+
 	deleteErr := p.deleteHetznerServer(ctx, hzProvider, server)
 	if deleteErr != nil {
 		return deleteErr
@@ -408,25 +420,34 @@ func (p *Provisioner) recycleSingleAutoscalerNode(
 	return nil
 }
 
-// poolServerStorageNames returns the names Longhorn may record copies on the server
-// under: its Kubernetes node name, and its server name, which the node name normally
-// equals and which is all that is left once the node is gone from Kubernetes.
+// poolServerStorageNames returns every name Longhorn may record copies on the server
+// under: the names of all Kubernetes nodes that match it by address, name or provider ID,
+// and the server name, which is all that is left once the node is gone from Kubernetes.
 func (p *Provisioner) poolServerStorageNames(
 	ctx context.Context,
 	clientset kubernetes.Interface,
 	server *hcloud.Server,
 	serverIP string,
 ) ([]string, error) {
-	nodeName, err := p.resolveNodeName(ctx, clientset, serverIP)
-	if errors.Is(err, ErrNodeNotFoundByIP) {
-		return []string{server.Name}, nil
-	}
-
+	nodes, err := clientset.CoreV1().Nodes().List(ctx, metav1.ListOptions{})
 	if err != nil {
-		return nil, fmt.Errorf("%w: %w", ErrPoolServerStorageUnconfirmed, err)
+		return nil, fmt.Errorf("%w: list nodes: %w", ErrPoolServerStorageUnconfirmed, err)
 	}
 
-	return []string{nodeName, server.Name}, nil
+	providerID := hetznerProviderIDPrefix + strconv.FormatInt(server.ID, 10)
+	names := []string{server.Name}
+
+	for i := range nodes.Items {
+		node := &nodes.Items[i]
+		hasAddress := slices.ContainsFunc(node.Status.Addresses,
+			func(address corev1.NodeAddress) bool { return address.Address == serverIP })
+
+		if node.Name != server.Name && (hasAddress || node.Spec.ProviderID == providerID) {
+			names = append(names, node.Name)
+		}
+	}
+
+	return names, nil
 }
 
 // waitForAutoscalerRollout blocks until every cluster-autoscaler Deployment matching

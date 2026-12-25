@@ -504,10 +504,10 @@ To keep them on the baseline, when a `ksail cluster update` changes the Talos or
 
 This mirrors the upstream Cluster Autoscaler model — the autoscaler owns node _creation_, so KSail removes the stale nodes and lets the autoscaler replace them rather than upgrading them in place. A new Talos version, a new set of Talos system extensions and a change to the kernel arguments all lead to a recycle. A no-op `cluster update` leaves autoscaler nodes untouched.
 
-**Autoscaler nodes that hold Longhorn storage.** Deleting a server also deletes its disks, so KSail checks [Longhorn](https://longhorn.io) before it empties each autoscaler node, and again before it deletes the server. This check is always on and does not depend on `storageHealthTimeout`. The server is deleted only when:
+**Autoscaler nodes that hold Longhorn storage.** Deleting a server also deletes its disks, so KSail checks [Longhorn](https://longhorn.io) before it empties each autoscaler node, and again before it deletes the server. This check is always on and does not depend on `storageHealthTimeout`. It looks at every volume that has a copy on this server, attached or detached, and at every volume attached to it. The server is deleted only when:
 
-- every attached volume has all its copies, and
-- every volume with a copy on this server, attached or detached, has its full number of healthy copies on other servers that are ready.
+- each of these volumes that is attached has all its copies, and
+- each of these volumes with a copy on this server has its full number of healthy copies on other servers, all of them ready, and no two copies on the same server.
 
 If volumes are rebuilding, or storage cannot be read, KSail waits for up to `spec.cluster.talos.drainTimeout` (10 minutes by default). If the server still holds a copy that is needed, KSail does not wait, because waiting does not move copies. In both cases the update fails with a message that names the volumes, the server keeps running, and the remaining autoscaler nodes are not touched. The next `ksail cluster update` tries again.
 
