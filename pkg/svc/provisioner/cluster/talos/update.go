@@ -76,10 +76,30 @@ func (p *Provisioner) CheckUpdate(
 ) error {
 	_, result, proceed, err := p.planUpdate(ctx, name, oldSpec, newSpec, opts)
 	if err == nil && proceed {
-		err = p.validateUpdatePlan(result)
+		err = p.checkUpdatePlan(ctx, p.resolveClusterName(name), oldSpec, newSpec, result)
 	}
 
 	return p.maskErr(err)
+}
+
+// checkUpdatePlan runs every read-only check that also starts the apply sequence.
+func (p *Provisioner) checkUpdatePlan(
+	ctx context.Context,
+	clusterName string,
+	oldSpec, newSpec *v1alpha1.ClusterSpec,
+	result *clusterupdate.UpdateResult,
+) error {
+	err := p.validateControlPlaneReduction(oldSpec, newSpec, result)
+	if err != nil {
+		return err
+	}
+
+	err = p.validateUpdatePlan(result)
+	if err != nil {
+		return err
+	}
+
+	return p.checkControlPlaneRemoval(ctx, clusterName, oldSpec, newSpec)
 }
 
 // planUpdate determines what changed and refuses what the options do not allow. It returns the
@@ -999,13 +1019,8 @@ func (p *Provisioner) updateApplySteps(
 	opts clusterupdate.UpdateOptions,
 ) []updateStep {
 	return []updateStep{
-		{"validate update plan", func(context.Context) error {
-			err := p.validateControlPlaneReduction(oldSpec, newSpec, result)
-			if err != nil {
-				return err
-			}
-
-			return p.validateUpdatePlan(result)
+		{"validate update plan", func(ctx context.Context) error {
+			return p.checkUpdatePlan(ctx, clusterName, oldSpec, newSpec, result)
 		}},
 		{"sync Hetzner firewall rules", func(ctx context.Context) error {
 			// syncHetznerFirewallRules already wraps its own errors.

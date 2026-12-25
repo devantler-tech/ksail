@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/devantler-tech/ksail/v7/pkg/apis/cluster/v1alpha1"
 	"github.com/devantler-tech/ksail/v7/pkg/k8s"
 	"github.com/devantler-tech/ksail/v7/pkg/svc/provider/hetzner"
 	"github.com/devantler-tech/ksail/v7/pkg/svc/provisioner/cluster/clusterupdate"
@@ -49,19 +50,7 @@ func (p *Provisioner) removeHetznerControlPlanes(
 		return nil
 	}
 
-	if len(existing)-count < minimumRemovalSurvivors {
-		return fmt.Errorf(
-			"%w: automated removal must retain at least three control planes",
-			ErrControlPlaneScaleDownUnsafe,
-		)
-	}
-
-	err := proveDurableRecoveryPlatform(runtime.GOOS)
-	if err != nil {
-		return err
-	}
-
-	kubePath, kubeContext, err := p.resolveKubeconfig(clusterName)
+	kubePath, kubeContext, err := p.removalKubeconfig(existing, clusterName, count)
 	if err != nil {
 		return err
 	}
@@ -74,22 +63,108 @@ func (p *Provisioner) removeHetznerControlPlanes(
 	}
 	defer lock.Close() //nolint:errcheck // The lock is also released when the process exits.
 
-	err = proveNoRemovalRecord(parent, clusterName)
+	removal, targets, err := p.selectRemovals(
+		ctx, cloud, existing, clusterName, count, kubePath, kubeContext,
+	)
 	if err != nil {
 		return err
+	}
+
+	return removal.runSelected(ctx, existing, targets, result)
+}
+
+// checkControlPlaneRemoval refuses, before an update changes anything, what the removal would
+// refuse later (#9148). It only reads, and the removal repeats every check itself.
+func (p *Provisioner) checkControlPlaneRemoval(
+	ctx context.Context, clusterName string, oldSpec, newSpec *v1alpha1.ClusterSpec,
+) error {
+	if p.hetznerOpts == nil || oldSpec == nil || newSpec == nil ||
+		newSpec.ControlPlanes >= oldSpec.ControlPlanes {
+		return nil
+	}
+
+	cloud, existing, err := p.hetznerNodesForRole(ctx, clusterName, RoleControlPlane)
+	if err != nil {
+		return err
+	}
+
+	count := min(int(oldSpec.ControlPlanes-newSpec.ControlPlanes), len(existing))
+	if count == 0 {
+		return nil
+	}
+
+	kubePath, kubeContext, err := p.removalKubeconfig(existing, clusterName, count)
+	if err != nil {
+		return err
+	}
+
+	removal, targets, err := p.selectRemovals(
+		ctx, cloud, existing, clusterName, count, kubePath, kubeContext,
+	)
+	if err != nil {
+		return err
+	}
+
+	for _, server := range targets {
+		err = p.settleRemoval(ctx, 0, func(ctx context.Context) error {
+			_, err := p.readControlPlaneRemoval(
+				ctx, cloud, removal.clientset, existing, removal.floating, clusterName, server.Name,
+			)
+
+			return err
+		})
+		// The removal hands leadership over itself.
+		if err != nil && !errors.Is(err, errRemovalTargetLeads) {
+			return err
+		}
+	}
+
+	return nil
+}
+
+// removalKubeconfig refuses a removal that leaves too few control planes or that this system
+// cannot record, and returns the kubeconfig to use.
+func (p *Provisioner) removalKubeconfig(
+	existing []*hcloud.Server, clusterName string, count int,
+) (string, string, error) {
+	if len(existing)-count < minimumRemovalSurvivors {
+		return "", "", fmt.Errorf(
+			"%w: automated removal must retain at least three control planes",
+			ErrControlPlaneScaleDownUnsafe,
+		)
+	}
+
+	err := proveDurableRecoveryPlatform(runtime.GOOS)
+	if err != nil {
+		return "", "", err
+	}
+
+	return p.resolveKubeconfig(clusterName)
+}
+
+// selectRemovals refuses while an earlier removal is unfinished, and selects the servers to remove.
+func (p *Provisioner) selectRemovals(
+	ctx context.Context, cloud *hetzner.Provider, existing []*hcloud.Server,
+	clusterName string, count int, kubePath, kubeContext string,
+) (*controlPlaneRemoval, []*hcloud.Server, error) {
+	parent := filepath.Dir(kubePath)
+
+	err := proveNoRemovalRecord(parent, clusterName)
+	if err != nil {
+		return nil, nil, err
 	}
 
 	targets, floating, err := readRemovalSelection(ctx, cloud, existing, clusterName, count)
 	if err != nil {
-		return err
+		return nil, nil, err
 	}
 
 	clientset, route, err := createRemovalClient(kubePath, kubeContext, existing, targets, floating)
 	if err != nil {
-		return err
+		return nil, nil, err
 	}
 
-	removal := &controlPlaneRemoval{
+	return &controlPlaneRemoval{
 		provisioner:    p,
 		cloud:          cloud,
 		clientset:      clientset,
@@ -97,9 +172,7 @@ func (p *Provisioner) removeHetznerControlPlanes(
 		clusterName:    clusterName,
 		floating:       floating,
 		recoveryParent: parent,
-	}
-
-	return removal.runSelected(ctx, existing, targets, result)
+	}, targets, nil
 }
 
 // The lock and every recovery record use the same canonical directory. The lock
