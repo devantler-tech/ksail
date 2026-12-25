@@ -12,6 +12,14 @@ import (
 
 const vclusterHelperImageScript = ".github/actions/ksail-cluster/pull-vcluster-helper-image.sh"
 
+// fakeDockerPull records every call and pulls only from the source named in SERVES.
+const fakeDockerPull = `#!/bin/sh
+if [ "$1" = image ]; then [ "$SERVES" = local ]; exit; fi
+echo "$*" >>"$CALLS_FILE"
+if [ "$1" = tag ]; then exit 0; fi
+case "$3" in "$SERVES"/*) exit 0 ;; *) exit 1 ;; esac
+`
+
 // vCluster starts a plain "alpine" container, which Docker pulls from Docker Hub when it is
 // missing. Docker Hub refuses shared runners, so the image must come from another source first.
 func TestVClusterHelperImage_ComesFromAnotherSourceThanDockerHub(t *testing.T) {
@@ -51,12 +59,7 @@ func TestVClusterHelperImage_ComesFromAnotherSourceThanDockerHub(t *testing.T) {
 			calls := filepath.Join(directory, "calls")
 			require.NoError(t, os.WriteFile(calls, nil, 0o600))
 			writeExecutableStub(t, filepath.Join(directory, "sleep"), "#!/bin/sh\n")
-			writeExecutableStub(t, filepath.Join(directory, "docker"), `#!/bin/sh
-if [ "$1" = image ]; then [ "$SERVES" = local ]; exit; fi
-echo "$*" >>"$CALLS_FILE"
-if [ "$1" = tag ]; then exit 0; fi
-case "$3" in "$SERVES"/*) exit 0 ;; *) exit 1 ;; esac
-`)
+			writeExecutableStub(t, filepath.Join(directory, "docker"), fakeDockerPull)
 
 			command := exec.CommandContext(t.Context(), "bash", vclusterHelperImageScript)
 			command.Dir = "../.."
