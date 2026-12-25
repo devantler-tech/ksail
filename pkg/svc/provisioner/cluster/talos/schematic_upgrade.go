@@ -17,12 +17,20 @@ import (
 	"k8s.io/client-go/kubernetes"
 )
 
-var _ clusterupdate.DistributionImagePlanner = (*Provisioner)(nil)
+var (
+	_ clusterupdate.DistributionImagePlanner = (*Provisioner)(nil)
+	_ clusterupdate.ForceDrainer             = (*Provisioner)(nil)
+)
 
 const (
 	imageUpgradeCordonAnnotation         = "ksail.devantler.tech/image-upgrade-cordon"
 	imageUpgradeStoragePendingAnnotation = "ksail.devantler.tech/image-upgrade-storage-pending"
 )
+
+// SetForceDrain makes the drains of version reconciliation follow --force-drain too.
+func (p *Provisioner) SetForceDrain(force bool) {
+	p.drainForce = force
+}
 
 // DistributionImageChanged checks every managed machine's booted schematic, including
 // when none is configured: clearing the schematic selects the default installer image,

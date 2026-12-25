@@ -317,6 +317,10 @@ func (o *updateOrchestrator) reconcileClusterVersions(
 		return false, nil
 	}
 
+	if drainer, drains := provisioner.(clusterupdate.ForceDrainer); drains {
+		drainer.SetForceDrain(o.forceDrain)
+	}
+
 	return o.reconcileVersions(
 		upgrader, versionresolver.NewPromotionAwareResolver(versionresolver.NewOCIResolver()),
 	)

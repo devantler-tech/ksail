@@ -70,15 +70,21 @@ func autoscalerImageChanged(changed, pending bool, previousImage, desiredImage s
 // that running nodes adopted it; a failed restart or recycle must survive a fresh
 // invocation whose Secret and static-node diff are already unchanged.
 //
-// A change that only new servers can adopt (needsNewServers) marks every existing server for
-// replacement. So does a new boot image while such work is unfinished: the servers the
-// earlier attempt created then have the wrong image.
+// A change that only new servers can adopt marks every existing server for replacement. The
+// caller says so when it classified the change (needsNewServers), and the saved and the new
+// template are compared as well: an update can save the template before it classifies the
+// change, or stop after the other nodes adopted it, and then nothing else tells.
+// A new boot image marks them too while such work is unfinished: the servers the earlier
+// attempt created then have the wrong image.
 func mergeAutoscalerSecretData(
 	secret *corev1.Secret,
 	desiredData map[string][]byte,
 	needsNewServers bool,
 ) bool {
 	previousImage, previousErr := snapshotImageIDFromSecret(secret)
+	previousNodes := installedAutoscalerNodeConfigs(secret)
+	unfinished := hasPendingAutoscalerRecycle(secret)
+
 	if !k8s.MergeSecretData(secret, desiredData) {
 		return false
 	}
@@ -86,7 +92,9 @@ func mergeAutoscalerSecretData(
 	desiredImage, desiredErr := snapshotImageIDFromSecret(secret)
 	imageChanged := previousErr == nil && desiredErr == nil && previousImage != desiredImage
 
-	if needsNewServers || (imageChanged && hasPendingAutoscalerRecycle(secret)) {
+	if needsNewServers || (imageChanged && unfinished) || autoscalerTemplateNeedsNewServers(
+		previousNodes, installedAutoscalerNodeConfigs(secret), unfinished,
+	) {
 		markAutoscalerRecycle(secret)
 	}
 

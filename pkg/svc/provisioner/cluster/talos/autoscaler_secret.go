@@ -110,6 +110,13 @@ func (p *Provisioner) ensureAutoscalerSecretIfNeeded(
 		changed, previous.imagePending, previous.imageID, desiredImageID,
 	)
 
+	recyclePending, err := p.continuesAutoscalerRecycle(
+		ctx, previous.recyclePending, changed && (diff != nil || imageChanged),
+	)
+	if err != nil {
+		return err
+	}
+
 	return p.convergeAutoscalerBaseline(
 		ctx,
 		clusterName,
@@ -117,15 +124,36 @@ func (p *Provisioner) ensureAutoscalerSecretIfNeeded(
 		result,
 		changed,
 		imageChanged,
-		previous.recyclePending,
+		recyclePending,
 		desiredImageID,
 	)
 }
 
+// continuesAutoscalerRecycle reports whether this pass replaces the servers the Secret
+// marks: an earlier update left them, or this pass just marked them and may act on it. A
+// pass that runs before the change is classified may do so only when a new boot image
+// replaces the servers anyway. Otherwise it leaves the mark for the classified pass, which
+// asks first.
+func (p *Provisioner) continuesAutoscalerRecycle(
+	ctx context.Context,
+	pendingBefore, mayStart bool,
+) (bool, error) {
+	if pendingBefore || !mayStart {
+		return pendingBefore, nil
+	}
+
+	saved, err := p.currentAutoscalerSnapshotBaseline(ctx)
+	if err != nil {
+		return false, fmt.Errorf("reading saved autoscaler template: %w", err)
+	}
+
+	return saved.recyclePending, nil
+}
+
 // convergeAutoscalerBaseline activates a template that needs new servers, reconciles the
 // existing autoscaler nodes, and acknowledges the boot image and the replacement only once
-// every node converged. recyclePending continues a replacement an earlier update did not
-// finish, whether or not this update changes anything.
+// every node converged. recyclePending says that the Secret already marks the servers to
+// replace, also when an earlier update left them and this one changes nothing.
 func (p *Provisioner) convergeAutoscalerBaseline(
 	ctx context.Context,
 	clusterName string,
@@ -134,10 +162,11 @@ func (p *Provisioner) convergeAutoscalerBaseline(
 	desiredImageID string,
 ) error {
 	secretChanged := p.autoscalerSecretChangedThisUpdate(changed, diff)
-	recycle := recyclePending || (secretChanged && autoscalerRecycleRequired(diff, false))
+	required := secretChanged && autoscalerRecycleRequired(diff, false)
+	recycle := recyclePending || required
 
 	if imageChanged || recycle {
-		err := p.activateAutoscalerRollout(ctx, changed, recycle && !recyclePending)
+		err := p.activateAutoscalerRollout(ctx, changed, required)
 		if err != nil {
 			return err
 		}
@@ -210,12 +239,25 @@ func (p *Provisioner) replaceMarkedAutoscalerServers(
 		return err
 	}
 
-	err = p.completeAutoscalerRecycle(ctx, template)
+	removedPools, err := p.listRemovedPoolServers(ctx, clusterName)
 	if err != nil {
 		return err
 	}
 
-	if !secretChanged || autoscalerRecycleRequired(diff, false) {
+	err = p.completeAutoscalerRecycle(ctx, template.Data, removedPools)
+	if err != nil {
+		return err
+	}
+
+	if template.Annotations[autoscalerRecyclePendingAnnotation] == autoscalerRecycleEveryServer {
+		// Every server now has the saved template, so a later pass of this update has
+		// nothing left to bring to them unless it saves another one.
+		p.autoscalerSecretRefreshedEarly = false
+
+		return nil
+	}
+
+	if !secretChanged {
 		return nil
 	}
 

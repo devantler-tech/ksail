@@ -38,6 +38,10 @@ type recycleMarkFixture struct {
 	failListing bool
 	// onDelete runs after a deletion, with the mutex held.
 	onDelete func(id int)
+	// onList runs before the servers are listed, with the mutex held.
+	onList func()
+	// removedPool holds the servers whose pool is no longer configured.
+	removedPool []int
 }
 
 func newRecycleMarkFixture(t *testing.T) *recycleMarkFixture {
@@ -118,11 +122,20 @@ func (f *recycleMarkFixture) listServers(writer http.ResponseWriter) {
 		return
 	}
 
+	if f.onList != nil {
+		f.onList()
+	}
+
 	servers := make([]string, 0, len(f.servers))
 	for _, id := range f.servers {
+		pool := "workers"
+		if slices.Contains(f.removedPool, id) {
+			pool = "removed"
+		}
+
 		servers = append(servers, fmt.Sprintf(`{"id":%d,"name":"pool-%d",`+
-			`"labels":{"hcloud/node-group":"workers"},`+
-			`"private_net":[{"network":42,"ip":"10.0.1.%d"}]}`, id, id, id))
+			`"labels":{"hcloud/node-group":%q},`+
+			`"private_net":[{"network":42,"ip":"10.0.1.%d"}]}`, id, id, pool, id))
 	}
 
 	_, _ = io.WriteString(writer, `{"servers":[`+strings.Join(servers, ",")+`]}`)
@@ -214,6 +227,46 @@ func (f *recycleMarkFixture) updateFinds(t *testing.T) bool {
 	require.NoError(t, err)
 
 	return changed
+}
+
+// stoppedAfterFirstServer has replaced server 1 by server 3, and still has to replace 2.
+func stoppedAfterFirstServer(
+	t *testing.T, configs *talosconfigmanager.Configs,
+) *recycleMarkFixture {
+	t.Helper()
+
+	fixture := startedWithServers(t, 1, 2)
+	fixture.set(func() {
+		fixture.protected = []int{2}
+		fixture.onDelete = func(int) {
+			fixture.servers = append(fixture.servers, 2+len(fixture.deleted))
+		}
+	})
+	require.ErrorContains(t, fixture.update(t, configs, newServersDiff()), "pool-2")
+	require.Equal(t, "1,2", fixture.mark(t))
+	fixture.set(func() { fixture.protected = nil })
+
+	return fixture
+}
+
+// encryptedConfigs differ from loadConfigs in the disk encryption, which only a new server
+// can adopt.
+func encryptedConfigs(t *testing.T) *talosconfigmanager.Configs {
+	t.Helper()
+
+	return patchedConfigs(t, "machine:\n  systemDiskEncryption:\n    ephemeral:\n"+
+		"      provider: luks2\n      keys:\n        - slot: 0\n          nodeID: {}\n")
+}
+
+func patchedConfigs(t *testing.T, patch string) *talosconfigmanager.Configs {
+	t.Helper()
+
+	configs, err := talosconfigmanager.NewDefaultConfigsWithPatches([]talosconfigmanager.Patch{{
+		Path: "test", Scope: talosconfigmanager.PatchScopeCluster, Content: []byte(patch),
+	}})
+	require.NoError(t, err)
+
+	return configs
 }
 
 func newServersDiff() *clusterupdate.UpdateResult {
@@ -367,5 +420,136 @@ func TestAutoscalerRecycleMarkOnlyForNewServers(t *testing.T) {
 	fixture := startedWithServers(t)
 
 	require.NoError(t, fixture.update(t, loadConfigs(t), inPlaceDiff()))
+	assert.Empty(t, fixture.mark(t))
+}
+
+// The first pass of an update runs before the change is classified. A second change that needs
+// new servers must still reach the server created after the first one, and the classified
+// pass of the same update must not replace them all again.
+func TestAutoscalerRecycleStartsOverBeforeClassification(t *testing.T) {
+	t.Setenv(autoscalerRetryEnvironmentVariable, "test-token")
+
+	fixture := stoppedAfterFirstServer(t, loadConfigs(t))
+	prov := newAutoscalerImageRetryProvisioner(t, fixture.url, encryptedConfigs(t))
+
+	require.NoError(t, prov.EnsureAutoscalerSecretIfNeededForTest(t.Context(), "test-cluster"))
+	assert.Equal(t, []int{1, 2, 3}, fixture.deletedServers())
+	assert.Empty(t, fixture.mark(t))
+
+	require.NoError(t, prov.EnsureAutoscalerSecretWithDiffForTest(
+		t.Context(), "test-cluster", newServersDiff(),
+	))
+	assert.Equal(t, []int{1, 2, 3}, fixture.deletedServers(), "servers 4 and 5 are up to date")
+}
+
+// A change that needs a reboot reaches servers of an unfinished replacement by replacing
+// them all.
+func TestAutoscalerRecycleStartsOverForRebootChange(t *testing.T) {
+	t.Setenv(autoscalerRetryEnvironmentVariable, "test-token")
+
+	fixture := stoppedAfterFirstServer(t, loadConfigs(t))
+
+	require.NoError(t, fixture.update(
+		t, patchedConfigs(t, "machine:\n  features:\n    diskQuotaSupport: false\n"), nil,
+	))
+	assert.Equal(t, []int{1, 2, 3}, fixture.deletedServers())
+	assert.Empty(t, fixture.mark(t))
+}
+
+// An update stopped after the other nodes adopted the encryption, before it saved the
+// template. The next one finds only an in-place difference.
+func TestAutoscalerRecycleComparesTemplates(t *testing.T) {
+	t.Setenv(autoscalerRetryEnvironmentVariable, "test-token")
+
+	fixture := startedWithServers(t, 1, 2)
+
+	require.NoError(t, fixture.update(t, encryptedConfigs(t), inPlaceDiff()))
+	assert.Equal(t, []int{1, 2}, fixture.deletedServers())
+	assert.Empty(t, fixture.mark(t))
+}
+
+// The pass before classification marks the servers when it saves such a change, but leaves
+// replacing them to a later pass.
+func TestAutoscalerRecycleMarksBeforeClassification(t *testing.T) {
+	t.Setenv(autoscalerRetryEnvironmentVariable, "test-token")
+
+	fixture := startedWithServers(t)
+	configs := encryptedConfigs(t)
+
+	require.NoError(t, fixture.update(t, configs, nil))
+	assert.Equal(t, "all", fixture.mark(t))
+	assert.True(t, fixture.updateFinds(t))
+
+	fixture.set(func() { fixture.servers = []int{1} })
+	require.NoError(t, fixture.update(t, configs, newServersDiff()))
+	assert.Equal(t, []int{1}, fixture.deletedServers())
+	assert.Empty(t, fixture.mark(t))
+}
+
+// A listed server whose pool was removed is left alone and stays listed, so restoring the
+// pool replaces it.
+func TestAutoscalerRecycleKeepsServersOfRemovedPoolListed(t *testing.T) {
+	t.Setenv(autoscalerRetryEnvironmentVariable, "test-token")
+
+	configs := loadConfigs(t)
+	fixture := stoppedAfterFirstServer(t, configs)
+
+	fixture.set(func() { fixture.removedPool = []int{2} })
+	require.NoError(t, fixture.update(t, configs, nil))
+	assert.Equal(t, []int{1}, fixture.deletedServers())
+	assert.Equal(t, "2", fixture.mark(t))
+
+	fixture.set(func() { fixture.removedPool = nil })
+	require.NoError(t, fixture.update(t, configs, nil))
+	assert.Equal(t, []int{1, 2}, fixture.deletedServers())
+	assert.Empty(t, fixture.mark(t))
+}
+
+// A server whose pool was already removed when the change came has the old setup too.
+func TestAutoscalerRecycleListsServersOfRemovedPool(t *testing.T) {
+	t.Setenv(autoscalerRetryEnvironmentVariable, "test-token")
+
+	for name, servers := range map[string][]int{
+		"with other servers": {1, 2}, "without other servers": {2},
+	} {
+		t.Run(name, func(t *testing.T) {
+			fixture := startedWithServers(t, servers...)
+			fixture.set(func() { fixture.removedPool = []int{2} })
+
+			require.NoError(t, fixture.update(t, loadConfigs(t), newServersDiff()))
+			assert.NotContains(t, fixture.deletedServers(), 2)
+			assert.Len(t, fixture.deletedServers(), len(servers)-1)
+			assert.Equal(t, "2", fixture.mark(t))
+		})
+	}
+}
+
+// Another update finishes the work after this one saw the mark. Its new servers must stay.
+func TestAutoscalerRecycleStopsWhenMarkIsGone(t *testing.T) {
+	t.Setenv(autoscalerRetryEnvironmentVariable, "test-token")
+
+	configs := loadConfigs(t)
+	fixture := stoppedAfterFirstServer(t, configs)
+	fixture.set(func() {
+		fixture.onList = func() {
+			secrets := fixture.client.CoreV1().Secrets("kube-system")
+
+			secret, err := secrets.Get(
+				t.Context(), "cluster-autoscaler-config", metav1.GetOptions{},
+			)
+			if err != nil {
+				t.Errorf("reading the Secret: %v", err)
+
+				return
+			}
+
+			delete(secret.Annotations, recyclePendingAnnotation)
+			_, err = secrets.Update(t.Context(), secret, metav1.UpdateOptions{})
+			assert.NoError(t, err)
+		}
+	})
+
+	require.NoError(t, fixture.update(t, configs, nil))
+	assert.Equal(t, []int{1}, fixture.deletedServers())
 	assert.Empty(t, fixture.mark(t))
 }

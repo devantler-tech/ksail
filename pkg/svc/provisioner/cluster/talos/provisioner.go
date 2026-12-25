@@ -238,9 +238,10 @@ type Provisioner struct {
 	deleteStorage bool
 	// drainForce, when true, makes node drains delete pods directly instead of via
 	// the Eviction API, bypassing PodDisruptionBudgets. It is request-scoped: set
-	// from UpdateOptions.Force at the start of an update (see applyUpdateChanges)
-	// and read by drainNode. The provisioner is created per command invocation and
-	// used sequentially, so a field is safe here.
+	// by SetForceDrain before version reconciliation and from UpdateOptions.Force
+	// when the changes are applied (see applyUpdateChanges), and read by drainNode.
+	// The provisioner is created per command invocation and used sequentially, so
+	// a field is safe here.
 	drainForce bool
 	// revertFloatingIPEndpoint, when true, makes the desired node configs
 	// authoritative over the running floating-IP endpoint and HCloud VIP, so the

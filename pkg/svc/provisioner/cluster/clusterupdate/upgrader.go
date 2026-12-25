@@ -20,6 +20,12 @@ type DistributionImagePlanner interface {
 	DistributionImageChanged(ctx context.Context, clusterName string) (bool, error)
 }
 
+// ForceDrainer is implemented by upgraders that drain nodes. Version reconciliation runs
+// before the update options reach the provisioner, so it passes --force-drain through this.
+type ForceDrainer interface {
+	SetForceDrain(force bool)
+}
+
 // UpgradeChecker is implemented by upgraders that skip some upgrades. Callers ask it first, so
 // that they do not announce an upgrade that will not happen. Both methods return an error that
 // wraps clustererr.ErrUpgradeSkipped and says why, or nil when the upgrade would run.

@@ -96,10 +96,10 @@ func (p *Provisioner) recycleAutoscalerNodesWithImageCheck(
 	if imageMatches != nil {
 		ordered, err = selectAutoscalerImageServers(ctx, ordered, imageMatches)
 	} else {
-		ordered, err = selectServersToRecycle(ctx, clientset, ordered)
+		ordered, err = p.selectMarkedServers(ctx, clientset, clusterName, ordered)
 	}
 
-	if err != nil {
+	if err != nil || len(ordered) == 0 {
 		return err
 	}
 
@@ -114,6 +114,21 @@ func (p *Provisioner) recycleAutoscalerNodesWithImageCheck(
 	}
 
 	return p.recycleAutoscalerServers(ctx, clientset, storage, hzProvider, ordered)
+}
+
+// selectMarkedServers returns the servers of configured pools that the mark lists.
+func (p *Provisioner) selectMarkedServers(
+	ctx context.Context,
+	clientset kubernetes.Interface,
+	clusterName string,
+	servers []*hcloud.Server,
+) ([]*hcloud.Server, error) {
+	removedPools, err := p.listRemovedPoolServers(ctx, clusterName)
+	if err != nil {
+		return nil, err
+	}
+
+	return selectServersToRecycle(ctx, clientset, servers, removedPools)
 }
 
 // Inspect every live image before authorizing a drain. A successful replacement
@@ -175,6 +190,30 @@ func (p *Provisioner) listAutoscalerServers(
 	}
 
 	return p.excludeUnconfiguredPoolServers(servers, result), nil
+}
+
+// listRemovedPoolServers returns the running servers of pools that are no longer
+// configured, the ones excludeUnconfiguredPoolServers reports and leaves untouched.
+func (p *Provisioner) listRemovedPoolServers(
+	ctx context.Context,
+	clusterName string,
+) ([]*hcloud.Server, error) {
+	hzProvider, err := p.hetznerProvider()
+	if err != nil {
+		return nil, err
+	}
+
+	servers, err := hzProvider.ListClusterAutoscalerNodes(ctx, clusterName)
+	if err != nil {
+		return nil, fmt.Errorf("listing autoscaler nodes of removed pools: %w", err)
+	}
+
+	return slices.DeleteFunc(sortServersByName(servers), func(server *hcloud.Server) bool {
+		pool := server.Labels[hetzner.LabelAutoscalerNodeGroup]
+		_, poolErr := p.autoscalerNodePool(pool)
+
+		return poolErr == nil || p.externallyManagedNodeGroup(pool)
+	}), nil
 }
 
 // excludeUnconfiguredPoolServers returns the servers whose pool is still in

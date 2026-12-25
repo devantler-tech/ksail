@@ -11,6 +11,9 @@ import (
 	"strings"
 
 	"github.com/hetznercloud/hcloud-go/v2/hcloud"
+	talosconfig "github.com/siderolabs/talos/pkg/machinery/config"
+	"github.com/siderolabs/talos/pkg/machinery/config/configloader"
+	"github.com/siderolabs/talos/pkg/machinery/constants"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes"
@@ -68,8 +71,9 @@ func (p *Provisioner) startAutoscalerRecycle(ctx context.Context) error {
 	})
 }
 
-// autoscalerTemplate returns the saved template the servers are about to be replaced for.
-func (p *Provisioner) autoscalerTemplate(ctx context.Context) (map[string][]byte, error) {
+// autoscalerTemplate returns the Secret with the saved template the servers are about to be
+// replaced for.
+func (p *Provisioner) autoscalerTemplate(ctx context.Context) (*corev1.Secret, error) {
 	kubeclient, err := p.newSecretKubeclient("autoscaler server replacement")
 	if err != nil {
 		return nil, err
@@ -81,21 +85,38 @@ func (p *Provisioner) autoscalerTemplate(ctx context.Context) (map[string][]byte
 		return nil, fmt.Errorf("reading autoscaler template: %w", err)
 	}
 
-	return secret.Data, nil
+	return secret, nil
 }
 
-// completeAutoscalerRecycle removes the mark once every listed server is replaced. It fails
-// and keeps the mark when another update saved a different template in the meantime.
+// completeAutoscalerRecycle removes the mark once every listed server is replaced. Servers
+// of removed pools are not replaced, so those stay listed: they still have the old setup if
+// their pool is restored. It fails and keeps the mark when another update saved a different
+// template in the meantime.
 func (p *Provisioner) completeAutoscalerRecycle(
 	ctx context.Context,
 	template map[string][]byte,
+	removedPools []*hcloud.Server,
 ) error {
 	return p.updateAutoscalerRecycleMark(ctx, func(secret *corev1.Secret) error {
 		if !maps.EqualFunc(secret.Data, template, bytes.Equal) {
 			return errAutoscalerRecycleTemplateChanged
 		}
 
-		delete(secret.Annotations, autoscalerRecyclePendingAnnotation)
+		mark := secret.Annotations[autoscalerRecyclePendingAnnotation]
+		if mark == "" {
+			return nil
+		}
+
+		left, err := markedServers(mark, removedPools)
+		if err != nil {
+			return err
+		}
+
+		if len(left) > 0 {
+			setAutoscalerRecycleMark(secret, listServerIDs(left))
+		} else {
+			delete(secret.Annotations, autoscalerRecyclePendingAnnotation)
+		}
 
 		return nil
 	})
@@ -117,45 +138,65 @@ func (p *Provisioner) updateAutoscalerRecycleMark(
 // does not list them yet, it saves the ID of every given server first. The caller must have
 // waited for the autoscaler to run with the new template, so that a server missing from the
 // list has the new setup. Hetzner never reuses an ID, so a later attempt only has to look
-// for the listed servers that still exist.
+// for the listed servers that still exist. Servers of removed pools are listed but never
+// returned. Without a mark another update has finished the work, and nothing is returned.
 func selectServersToRecycle(
 	ctx context.Context,
 	clientset kubernetes.Interface,
-	servers []*hcloud.Server,
+	servers, removedPools []*hcloud.Server,
 ) ([]*hcloud.Server, error) {
 	var selected []*hcloud.Server
 
 	err := updateAutoscalerConfigSecret(ctx, clientset, func(secret *corev1.Secret) error {
 		mark := secret.Annotations[autoscalerRecyclePendingAnnotation]
-		if mark == "" || mark == autoscalerRecycleEveryServer {
-			ids := make([]string, 0, len(servers))
-			for _, server := range servers {
-				ids = append(ids, strconv.FormatInt(server.ID, 10))
-			}
-
-			setAutoscalerRecycleMark(secret, strings.Join(ids, ","))
-
-			selected = servers
+		if mark == "" {
+			selected = nil
 
 			return nil
 		}
 
-		listed, err := parseAutoscalerRecycleMark(mark)
-		if err != nil {
-			return err
+		if mark == autoscalerRecycleEveryServer {
+			setAutoscalerRecycleMark(
+				secret, listServerIDs(slices.Concat(servers, removedPools)),
+			)
 		}
 
-		selected = slices.DeleteFunc(slices.Clone(servers), func(server *hcloud.Server) bool {
-			return !slices.Contains(listed, server.ID)
-		})
+		var err error
 
-		return nil
+		selected, err = markedServers(mark, servers)
+
+		return err
 	})
 	if err != nil {
 		return nil, err
 	}
 
 	return selected, nil
+}
+
+// markedServers returns the given servers the mark says must be replaced.
+func markedServers(mark string, servers []*hcloud.Server) ([]*hcloud.Server, error) {
+	if mark == autoscalerRecycleEveryServer {
+		return servers, nil
+	}
+
+	listed, err := parseAutoscalerRecycleMark(mark)
+	if err != nil {
+		return nil, err
+	}
+
+	return slices.DeleteFunc(slices.Clone(servers), func(server *hcloud.Server) bool {
+		return !slices.Contains(listed, server.ID)
+	}), nil
+}
+
+func listServerIDs(servers []*hcloud.Server) string {
+	ids := make([]string, 0, len(servers))
+	for _, server := range servers {
+		ids = append(ids, strconv.FormatInt(server.ID, 10))
+	}
+
+	return strings.Join(ids, ",")
 }
 
 func parseAutoscalerRecycleMark(mark string) ([]int64, error) {
@@ -205,4 +246,78 @@ func updateAutoscalerConfigSecret(
 	}
 
 	return nil
+}
+
+// autoscalerTemplateNeedsNewServers reports whether servers that booted the previous
+// template can only follow the next one by being replaced. Disk encryption takes effect on
+// an empty disk only. While a replacement is unfinished, a change that needs a reboot counts
+// too, because no later pass has to come that would reboot the servers already replaced.
+// So does a template that cannot be compared.
+func autoscalerTemplateNeedsNewServers(
+	previous, next map[string]hcloudNodeConfig,
+	unfinished bool,
+) bool {
+	for pool, before := range previous {
+		after, configured := next[pool]
+		if !configured || before.CloudInit == after.CloudInit {
+			continue
+		}
+
+		beforeConfig, beforeErr := loadAutoscalerCloudInit(before.CloudInit)
+		afterConfig, afterErr := loadAutoscalerCloudInit(after.CloudInit)
+
+		if beforeErr != nil || afterErr != nil {
+			if unfinished {
+				return true
+			}
+
+			continue
+		}
+
+		if systemEncryptionDiffers(beforeConfig, afterConfig) ||
+			(unfinished && len(classifyMachineConfigChanges(beforeConfig, afterConfig)) > 0) {
+			return true
+		}
+	}
+
+	return false
+}
+
+func loadAutoscalerCloudInit(cloudInit string) (talosconfig.Provider, error) {
+	workerYAML, err := decodeAutoscalerCloudInit(cloudInit)
+	if err != nil {
+		return nil, err
+	}
+
+	provider, err := configloader.NewFromBytes(workerYAML)
+	if err != nil {
+		return nil, fmt.Errorf("load autoscaler worker config: %w", err)
+	}
+
+	if provider.Machine() == nil {
+		return nil, ErrNilWorkerConfig
+	}
+
+	return provider, nil
+}
+
+// systemEncryptionDiffers compares the encryption provider of the partitions a server gets
+// at first boot, wherever the config declares it.
+func systemEncryptionDiffers(before, after talosconfig.Provider) bool {
+	return slices.ContainsFunc(
+		[]string{constants.StatePartitionLabel, constants.EphemeralPartitionLabel},
+		func(volume string) bool {
+			return systemVolumeEncryptionProvider(before, volume) !=
+				systemVolumeEncryptionProvider(after, volume)
+		},
+	)
+}
+
+func systemVolumeEncryptionProvider(provider talosconfig.Provider, volume string) string {
+	encryption := systemVolumeEncryption(provider, volume)
+	if encryption == nil {
+		return ""
+	}
+
+	return encryption.Provider().String()
 }

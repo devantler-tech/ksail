@@ -276,7 +276,8 @@ func mergeDistributionImageDrift(
 			OldValue: "running boot image",
 			NewValue: "configured boot image",
 			Category: clusterupdate.ChangeCategoryRebootRequired,
-			Reason:   "boot image differs at the same distribution version",
+			Reason: "boot image differs at the same distribution version, " +
+				"or an earlier update did not finish replacing servers",
 		})
 	}
 }
