@@ -177,10 +177,18 @@ in the identity marker from ADR 0002, next to the name, distribution and provide
   reach the lost operator's own record. While the cluster cannot be reached, the takeover is not
   complete, and KSail says so. Until then the CLI may only repair, start or delete the cluster, and it
   writes the marker before any other change.
+- **A takeover does not stop a call that the operator already sent to the provider.** The rule of one
+  owner covers only changes that the operator starts after the marker is written. KSail says this before
+  the takeover and asks the user to stop the operator first when they can. The CLI then reads the live
+  state again before its own first change.
 - **The operator comes back:** before every change and every deletion it reads both its record and the
   marker. When they disagree, or the marker cannot be read, it stops until the user confirms. After a
-  restore it only reports, even when its record was restored too. The marker is not needed while the
-  operator creates a cluster, or cleans up a create, that its own recorded attempt started.
+  restore it only reports, even when its record was restored too.
+- **A create is the one exception.** The marker is not needed while the operator creates a cluster, or
+  cleans up a create, that its own recorded attempt started, as long as the cluster's API has never
+  answered. Nobody can have finished a takeover before that. When the API has answered, or the operator
+  was stopped in between and cannot know, it reads the marker first. When it cannot read the marker, it
+  asks the user before it cleans anything up.
 
 The marker can be missing, and it cannot be read while the cluster is stopped. The CLI then checks the
 identifier from outside the cluster and asks the user to confirm. As ADR 0002 says, the marker never
@@ -198,8 +206,9 @@ user from taking a cluster back.
   chart. Kubernetes rejects a write based on an old version of the object. That protects the record,
   not the cluster, so the attempt is written before the provider is called.
 - **An interrupted operation:** ownership labels help the next run find what was already created. It
-  continues or cleans up only when the recorded attempt or the provider's identifier matches. If not,
-  it reports what it found and stops. Labels alone never allow a deletion.
+  continues or cleans up only when the recorded attempt or the provider's identifier matches, and the
+  rules for one owner allow it. If not, it reports what it found and stops. Labels alone never allow a
+  deletion.
 
 ## Where the state is stored
 
