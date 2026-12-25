@@ -90,12 +90,7 @@ func TestInstaller_Install(t *testing.T) {
 				t.Parallel()
 			}
 
-			installer := localpathstorageinstaller.NewInstaller(
-				"/path/to/kubeconfig",
-				"test-context",
-				5*time.Minute,
-				testCase.distribution,
-			)
+			installer, _ := newFixtureInstaller(t, testCase.distribution)
 
 			ctx := context.Background()
 

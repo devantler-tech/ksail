@@ -95,7 +95,7 @@ func handleCreateRunE(
 		return err
 	}
 
-	err = prepareCreateConfig(cmd, ctx)
+	err = prepareCreateConfig(cmd, ctx, clusterName)
 	if err != nil {
 		return err
 	}
@@ -142,7 +142,11 @@ func handleCreateRunE(
 	)
 }
 
-func prepareCreateConfig(cmd *cobra.Command, ctx *localregistry.Context) error {
+func prepareCreateConfig(
+	cmd *cobra.Command,
+	ctx *localregistry.Context,
+	clusterName string,
+) error {
 	err := validateEKSMutationConfigSource(ctx)
 	if err != nil {
 		return err
@@ -150,7 +154,12 @@ func prepareCreateConfig(cmd *cobra.Command, ctx *localregistry.Context) error {
 
 	clusterflags.ApplyClusterMutationFlags(cmd, ctx.ClusterCfg)
 
-	return validatePostMutationFlags(ctx)
+	err = validatePostMutationFlags(ctx)
+	if err != nil {
+		return err
+	}
+
+	return checkClusterIsNew(cmd.Context(), ctx, clusterName)
 }
 
 // recordCreatedCluster keeps the best-effort records of a successful create: the saved

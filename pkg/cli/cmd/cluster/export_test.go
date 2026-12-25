@@ -1350,3 +1350,12 @@ func ExportCreateProvisionerKeepingFloatingIP(
 ) (clusterprovisioner.Provisioner, func(), error) {
 	return createProvisionerKeepingFloatingIP(cmd, ctx, clusterName)
 }
+
+// ExportCheckClusterIsNew exposes checkClusterIsNew for testing.
+func ExportCheckClusterIsNew(
+	ctx context.Context,
+	regCtx *localregistry.Context,
+	clusterName string,
+) error {
+	return checkClusterIsNew(ctx, regCtx, clusterName)
+}
