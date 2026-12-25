@@ -211,9 +211,10 @@ func CreateMinimalProvisioner(
 	case v1alpha1.DistributionTalos:
 		return createMinimalTalosProvisioner(clusterName, kubeconfigPath, providerType)
 	case v1alpha1.DistributionVCluster:
-		return createMinimalVClusterProvisioner(clusterName)
+		return createMinimalVClusterProvisioner(clusterName, kubeconfigPath)
 	case v1alpha1.DistributionKWOK:
-		return kwokprovisioner.NewProvisioner(clusterName, "", nil), nil
+		return kwokprovisioner.NewProvisioner(clusterName, "", nil).
+			WithKubeconfig(kubeconfigPath), nil
 	case v1alpha1.DistributionEKS, v1alpha1.DistributionGKE, v1alpha1.DistributionAKS:
 		return nil, fmt.Errorf(
 			"%w: managed cloud distributions do not support the multi-provisioner path",
@@ -289,11 +290,11 @@ func createMinimalTalosProvisioner(
 
 // createMinimalVClusterProvisioner builds a vCluster provisioner from just a
 // cluster name, for lifecycle actions that need no full ksail config.
-func createMinimalVClusterProvisioner(clusterName string) (Provisioner, error) {
+func createMinimalVClusterProvisioner(clusterName, kubeconfigPath string) (Provisioner, error) {
 	provisioner, err := vclusterprovisioner.CreateProvisioner(clusterName, "", false)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create VCluster provisioner: %w", err)
 	}
 
-	return provisioner, nil
+	return provisioner.WithKubeconfig(kubeconfigPath), nil
 }

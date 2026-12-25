@@ -4,6 +4,7 @@ package kwokprovisioner
 import (
 	"context"
 
+	"github.com/devantler-tech/ksail/v7/pkg/runner"
 	"k8s.io/client-go/kubernetes"
 )
 
@@ -72,4 +73,9 @@ func (p *KubernetesProvisioner) ApplyKwokCertSANsForTest(address string) (func()
 // ConfigPathForTest returns the inner provisioner's configPath for assertions.
 func (p *KubernetesProvisioner) ConfigPathForTest() string {
 	return p.configPath
+}
+
+// SetRunnerForTest replaces the runner of the kwokctl commands.
+func (p *Provisioner) SetRunnerForTest(commandRunner runner.CommandRunner) {
+	p.runner = commandRunner
 }

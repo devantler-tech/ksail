@@ -28,7 +28,7 @@ func (f DefaultFactory) createKWOKProvisioner(
 		kwokConfig.Name,
 		kwokConfig.ConfigPath,
 		nil,
-	)
+	).WithKubeconfig(cluster.Spec.Cluster.Connection.Kubeconfig)
 
 	return provisioner, kwokConfig, nil
 }
