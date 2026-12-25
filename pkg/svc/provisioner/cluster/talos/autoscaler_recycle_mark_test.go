@@ -18,6 +18,7 @@ import (
 	talosprovisioner "github.com/devantler-tech/ksail/v7/pkg/svc/provisioner/cluster/talos"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/kubernetes/fake"
@@ -201,6 +202,25 @@ func (f *recycleMarkFixture) update(
 		EnsureAutoscalerSecretWithDiffForTest(t.Context(), "test-cluster", diff)
 }
 
+// changeSecret changes the Secret the way another update would.
+func (f *recycleMarkFixture) changeSecret(t *testing.T, change func(*corev1.Secret)) {
+	t.Helper()
+
+	secrets := f.client.CoreV1().Secrets("kube-system")
+
+	secret, err := secrets.Get(t.Context(), "cluster-autoscaler-config", metav1.GetOptions{})
+	if err != nil {
+		t.Errorf("reading the Secret: %v", err)
+
+		return
+	}
+
+	change(secret)
+
+	_, err = secrets.Update(t.Context(), secret, metav1.UpdateOptions{})
+	assert.NoError(t, err)
+}
+
 func (f *recycleMarkFixture) mark(t *testing.T) string {
 	t.Helper()
 
@@ -367,26 +387,36 @@ func TestAutoscalerRecycleKeepsMarkWhenSettingsChangeMeanwhile(t *testing.T) {
 	fixture := startedWithServers(t, 1)
 	fixture.set(func() {
 		fixture.onDelete = func(int) {
-			secrets := fixture.client.CoreV1().Secrets("kube-system")
-
-			secret, err := secrets.Get(
-				t.Context(), "cluster-autoscaler-config", metav1.GetOptions{},
-			)
-			if err != nil {
-				t.Errorf("reading the Secret: %v", err)
-
-				return
-			}
-
-			secret.Data["hcloud_cluster_config"] = []byte("changed")
-			_, err = secrets.Update(t.Context(), secret, metav1.UpdateOptions{})
-			assert.NoError(t, err)
+			fixture.changeSecret(t, func(secret *corev1.Secret) {
+				secret.Data["hcloud_cluster_config"] = []byte("changed")
+			})
 		}
 	})
 
 	require.ErrorContains(t, fixture.update(t, loadConfigs(t), newServersDiff()),
 		"settings changed while its servers were replaced")
 	assert.Equal(t, "1", fixture.mark(t))
+}
+
+// Another update saves different settings before this one has listed the servers. The list was
+// made for the old settings, so it must not replace the mark of the other update.
+func TestAutoscalerRecycleKeepsMarkOfAnotherUpdate(t *testing.T) {
+	t.Setenv(autoscalerRetryEnvironmentVariable, "test-token")
+
+	fixture := startedWithServers(t, 1)
+	fixture.set(func() {
+		fixture.onList = func() {
+			fixture.changeSecret(t, func(secret *corev1.Secret) {
+				secret.Data["hcloud_cluster_config"] = []byte("changed")
+				secret.Annotations[recyclePendingAnnotation] = "all"
+			})
+		}
+	})
+
+	require.ErrorContains(t, fixture.update(t, loadConfigs(t), newServersDiff()),
+		"settings changed while its servers were replaced")
+	assert.Empty(t, fixture.deletedServers())
+	assert.Equal(t, "all", fixture.mark(t))
 }
 
 // A mark that is not a list of server IDs must stop the update, not select no server and
@@ -442,18 +472,23 @@ func TestAutoscalerRecycleStartsOverBeforeClassification(t *testing.T) {
 	assert.Equal(t, []int{1, 2, 3}, fixture.deletedServers(), "servers 4 and 5 are up to date")
 }
 
-// A change that needs a reboot reaches servers of an unfinished replacement by replacing
-// them all.
-func TestAutoscalerRecycleStartsOverForRebootChange(t *testing.T) {
+// Any other change of the worker settings reaches the servers of an unfinished replacement by
+// replacing them all, also one that running servers could adopt.
+func TestAutoscalerRecycleStartsOverForAnyChange(t *testing.T) {
 	t.Setenv(autoscalerRetryEnvironmentVariable, "test-token")
 
-	fixture := stoppedAfterFirstServer(t, loadConfigs(t))
+	for name, patch := range map[string]string{
+		"reboot":   "machine:\n  features:\n    diskQuotaSupport: false\n",
+		"in place": "machine:\n  sysctls:\n    vm.max_map_count: \"262144\"\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			fixture := stoppedAfterFirstServer(t, loadConfigs(t))
 
-	require.NoError(t, fixture.update(
-		t, patchedConfigs(t, "machine:\n  features:\n    diskQuotaSupport: false\n"), nil,
-	))
-	assert.Equal(t, []int{1, 2, 3}, fixture.deletedServers())
-	assert.Empty(t, fixture.mark(t))
+			require.NoError(t, fixture.update(t, patchedConfigs(t, patch), inPlaceDiff()))
+			assert.Equal(t, []int{1, 2, 3}, fixture.deletedServers())
+			assert.Empty(t, fixture.mark(t))
+		})
+	}
 }
 
 // An update stopped after the other nodes adopted the encryption, before it saved the
@@ -537,20 +572,9 @@ func TestAutoscalerRecycleStopsWhenMarkIsGone(t *testing.T) {
 	fixture := stoppedAfterFirstServer(t, configs)
 	fixture.set(func() {
 		fixture.onList = func() {
-			secrets := fixture.client.CoreV1().Secrets("kube-system")
-
-			secret, err := secrets.Get(
-				t.Context(), "cluster-autoscaler-config", metav1.GetOptions{},
-			)
-			if err != nil {
-				t.Errorf("reading the Secret: %v", err)
-
-				return
-			}
-
-			delete(secret.Annotations, recyclePendingAnnotation)
-			_, err = secrets.Update(t.Context(), secret, metav1.UpdateOptions{})
-			assert.NoError(t, err)
+			fixture.changeSecret(t, func(secret *corev1.Secret) {
+				delete(secret.Annotations, recyclePendingAnnotation)
+			})
 		}
 	})
 

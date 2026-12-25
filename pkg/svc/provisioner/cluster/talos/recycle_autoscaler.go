@@ -57,9 +57,10 @@ const autoscalerRolloutTimeout = 5 * time.Minute
 func (p *Provisioner) recycleAutoscalerNodes(
 	ctx context.Context,
 	clusterName string,
+	template map[string][]byte,
 	result *clusterupdate.UpdateResult,
 ) error {
-	return p.recycleAutoscalerNodesWithImageCheck(ctx, clusterName, nil, result)
+	return p.recycleAutoscalerNodesWithImageCheck(ctx, clusterName, nil, template, result)
 }
 
 // recycleAutoscalerImageNodes recycles only the servers of configured pools whose
@@ -77,13 +78,14 @@ func (p *Provisioner) recycleAutoscalerImageNodes(
 			}
 
 			return p.nodeImageMatchesTarget(ctx, ip, p.talosOpts.Version)
-		}, result)
+		}, nil, result)
 }
 
 func (p *Provisioner) recycleAutoscalerNodesWithImageCheck(
 	ctx context.Context,
 	clusterName string,
 	imageMatches func(context.Context, string) (bool, error),
+	template map[string][]byte,
 	result *clusterupdate.UpdateResult,
 ) error {
 	clientset, ordered, ok, err := p.prepareAutoscalerNodeConvergence(
@@ -96,7 +98,7 @@ func (p *Provisioner) recycleAutoscalerNodesWithImageCheck(
 	if imageMatches != nil {
 		ordered, err = selectAutoscalerImageServers(ctx, ordered, imageMatches)
 	} else {
-		ordered, err = p.selectMarkedServers(ctx, clientset, clusterName, ordered)
+		ordered, err = p.selectMarkedServers(ctx, clientset, clusterName, template, ordered)
 	}
 
 	if err != nil || len(ordered) == 0 {
@@ -121,6 +123,7 @@ func (p *Provisioner) selectMarkedServers(
 	ctx context.Context,
 	clientset kubernetes.Interface,
 	clusterName string,
+	template map[string][]byte,
 	servers []*hcloud.Server,
 ) ([]*hcloud.Server, error) {
 	removedPools, err := p.listRemovedPoolServers(ctx, clusterName)
@@ -128,7 +131,7 @@ func (p *Provisioner) selectMarkedServers(
 		return nil, err
 	}
 
-	return selectServersToRecycle(ctx, clientset, servers, removedPools)
+	return selectServersToRecycle(ctx, clientset, template, servers, removedPools)
 }
 
 // Inspect every live image before authorizing a drain. A successful replacement

@@ -791,7 +791,7 @@ func (p *Provisioner) RecycleAutoscalerNodesForTest(
 	clusterName string,
 	result *clusterupdate.UpdateResult,
 ) error {
-	return p.recycleAutoscalerNodes(ctx, clusterName, result)
+	return p.recycleAutoscalerNodes(ctx, clusterName, nil, result)
 }
 
 // RecycleAutoscalerServersForTest exposes recycleAutoscalerServers for unit testing.

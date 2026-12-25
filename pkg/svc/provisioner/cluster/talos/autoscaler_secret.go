@@ -181,16 +181,22 @@ func (p *Provisioner) convergeAutoscalerBaseline(
 	required := secretChanged && autoscalerRecycleRequired(diff, false)
 	recycle := recyclePending || required
 
+	// Read before the autoscaler restarts: when another update saves other settings from here
+	// on, this one must neither list servers for them nor report them as done.
+	template, err := p.autoscalerTemplate(ctx, recycle)
+	if err != nil {
+		return err
+	}
+
 	if imageChanged || recycle {
-		err := p.activateAutoscalerRollout(ctx, changed, required)
+		err = p.activateAutoscalerRollout(ctx, changed, required)
 		if err != nil {
 			return err
 		}
 	}
 
-	var err error
 	if recycle {
-		err = p.replaceMarkedAutoscalerServers(ctx, clusterName, diff, result, secretChanged)
+		err = p.replaceMarkedAutoscalerServers(ctx, clusterName, template, result)
 	} else {
 		err = p.reconcileAutoscalerNodes(
 			ctx, clusterName, diff, secretChanged, imageChanged, result,
@@ -236,21 +242,17 @@ func (p *Provisioner) activateAutoscalerRollout(
 }
 
 // replaceMarkedAutoscalerServers replaces the servers the Secret marks and then removes the
-// mark. New servers boot the saved template, a changed boot image included, so nothing else
-// is left to do unless this update also changed configuration that running servers can
-// adopt: servers an earlier attempt already replaced still need that.
+// mark. New servers boot the saved template, a changed boot image included, and a template
+// that changed during unfinished work marked every server again. So every server has the
+// saved template afterwards, and a later pass of this update has nothing left to bring to
+// them unless it saves another one.
 func (p *Provisioner) replaceMarkedAutoscalerServers(
 	ctx context.Context,
 	clusterName string,
-	diff, result *clusterupdate.UpdateResult,
-	secretChanged bool,
+	template map[string][]byte,
+	result *clusterupdate.UpdateResult,
 ) error {
-	template, err := p.autoscalerTemplate(ctx)
-	if err != nil {
-		return err
-	}
-
-	err = p.recycleAutoscalerNodes(ctx, clusterName, result)
+	err := p.recycleAutoscalerNodes(ctx, clusterName, template, result)
 	if err != nil {
 		return err
 	}
@@ -260,24 +262,14 @@ func (p *Provisioner) replaceMarkedAutoscalerServers(
 		return err
 	}
 
-	err = p.completeAutoscalerRecycle(ctx, template.Data, removedPools)
+	err = p.completeAutoscalerRecycle(ctx, template, removedPools)
 	if err != nil {
 		return err
 	}
 
-	if template.Annotations[autoscalerRecyclePendingAnnotation] == autoscalerRecycleEveryServer {
-		// Every server now has the saved template, so a later pass of this update has
-		// nothing left to bring to them unless it saves another one.
-		p.autoscalerSecretRefreshedEarly = false
+	p.autoscalerSecretRefreshedEarly = false
 
-		return nil
-	}
-
-	if !secretChanged {
-		return nil
-	}
-
-	return p.propagateAutoscalerBaseline(ctx, clusterName, diff, false, result)
+	return nil
 }
 
 // autoscalerSecretChangedThisUpdate reports whether the autoscaler Secret changed
@@ -411,13 +403,12 @@ func (p *Provisioner) reconcileAutoscalerNodes(
 }
 
 // propagateAutoscalerBaseline brings existing autoscaler nodes to the refreshed
-// baseline, choosing the least disruptive mechanism the change allows.
-// Configuration requiring fresh servers takes priority. Otherwise, changed images
-// selectively replace stale servers before configuration reaches the survivors:
+// baseline, choosing the least disruptive mechanism the change allows. A change that needs
+// fresh servers does not come here (replaceMarkedAutoscalerServers):
 //
 //   - recycle (drain → delete → the autoscaler re-provisions a fresh node from the
-//     new template) — only when a fresh server is unavoidable: a new boot image
-//     (Talos OS bump) or a wipe/recreate/rolling-recreate change.
+//     new template) — only for servers that still have an old boot image (Talos OS bump),
+//     before configuration reaches the others.
 //   - in-place reboot of the SAME servers (rollingRebootAutoscalerNodes) — for a
 //     reboot-required change (CNI swap, disk-quota toggle) an already-booted node
 //     can adopt by rebooting, with no fresh server. This keeps a capacity-constrained
@@ -431,10 +422,6 @@ func (p *Provisioner) propagateAutoscalerBaseline(
 	imageChanged bool,
 	result *clusterupdate.UpdateResult,
 ) error {
-	if autoscalerRecycleRequired(diff, false) {
-		return p.recycleAutoscalerNodes(ctx, clusterName, result)
-	}
-
 	if imageChanged {
 		err := p.recycleAutoscalerImageNodes(ctx, clusterName, result)
 		if err != nil {

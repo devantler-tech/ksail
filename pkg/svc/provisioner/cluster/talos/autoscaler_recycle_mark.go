@@ -71,9 +71,16 @@ func (p *Provisioner) startAutoscalerRecycle(ctx context.Context) error {
 	})
 }
 
-// autoscalerTemplate returns the Secret with the saved template the servers are about to be
-// replaced for.
-func (p *Provisioner) autoscalerTemplate(ctx context.Context) (*corev1.Secret, error) {
+// autoscalerTemplate returns the saved template that servers are about to be replaced for, or
+// nothing when none are.
+func (p *Provisioner) autoscalerTemplate(
+	ctx context.Context,
+	recycle bool,
+) (map[string][]byte, error) {
+	if !recycle {
+		return nil, nil //nolint:nilnil // no template is needed
+	}
+
 	kubeclient, err := p.newSecretKubeclient("autoscaler server replacement")
 	if err != nil {
 		return nil, err
@@ -85,7 +92,7 @@ func (p *Provisioner) autoscalerTemplate(ctx context.Context) (*corev1.Secret, e
 		return nil, fmt.Errorf("reading autoscaler template: %w", err)
 	}
 
-	return secret, nil
+	return secret.Data, nil
 }
 
 // completeAutoscalerRecycle removes the mark once every listed server is replaced. Servers
@@ -139,10 +146,12 @@ func (p *Provisioner) updateAutoscalerRecycleMark(
 // waited for the autoscaler to run with the new template, so that a server missing from the
 // list has the new setup. Hetzner never reuses an ID, so a later attempt only has to look
 // for the listed servers that still exist. Servers of removed pools are listed but never
-// returned. Without a mark another update has finished the work, and nothing is returned.
+// returned. Without a mark another update has finished the work, and nothing is returned. When
+// another update saved a different template, it fails and leaves the mark to that update.
 func selectServersToRecycle(
 	ctx context.Context,
 	clientset kubernetes.Interface,
+	template map[string][]byte,
 	servers, removedPools []*hcloud.Server,
 ) ([]*hcloud.Server, error) {
 	var selected []*hcloud.Server
@@ -153,6 +162,10 @@ func selectServersToRecycle(
 			selected = nil
 
 			return nil
+		}
+
+		if !maps.EqualFunc(secret.Data, template, bytes.Equal) {
+			return errAutoscalerRecycleTemplateChanged
 		}
 
 		if mark == autoscalerRecycleEveryServer {
@@ -250,9 +263,8 @@ func updateAutoscalerConfigSecret(
 
 // autoscalerTemplateNeedsNewServers reports whether servers that booted the previous
 // template can only follow the next one by being replaced. Disk encryption takes effect on
-// an empty disk only. While a replacement is unfinished, a change that needs a reboot counts
-// too, because no later pass has to come that would reboot the servers already replaced.
-// So does a template that cannot be compared.
+// an empty disk only. While a replacement is unfinished every change counts: the servers
+// already replaced need it too, and no later update has to come that would bring it to them.
 func autoscalerTemplateNeedsNewServers(
 	previous, next map[string]hcloudNodeConfig,
 	unfinished bool,
@@ -263,19 +275,15 @@ func autoscalerTemplateNeedsNewServers(
 			continue
 		}
 
+		if unfinished {
+			return true
+		}
+
 		beforeConfig, beforeErr := loadAutoscalerCloudInit(before.CloudInit)
 		afterConfig, afterErr := loadAutoscalerCloudInit(after.CloudInit)
 
-		if beforeErr != nil || afterErr != nil {
-			if unfinished {
-				return true
-			}
-
-			continue
-		}
-
-		if systemEncryptionDiffers(beforeConfig, afterConfig) ||
-			(unfinished && len(classifyMachineConfigChanges(beforeConfig, afterConfig)) > 0) {
+		if beforeErr == nil && afterErr == nil &&
+			systemEncryptionDiffers(beforeConfig, afterConfig) {
 			return true
 		}
 	}
