@@ -307,9 +307,17 @@ func TestUpdateRefusesFloatingIPChangeWithControlPlaneRemoval(t *testing.T) {
 	for name, test := range map[string]struct {
 		before, after int32
 		floatingIP    bool
-		refused       bool
+		enabled       bool
+		refusal       string
 	}{
-		"removal and address":  {before: 5, after: 3, floatingIP: true, refused: true},
+		"removal while enabling": {
+			before: 5, after: 3, floatingIP: true, enabled: true,
+			refusal: "keep the number of control planes while you update the floating IP",
+		},
+		"removal while disabling": {
+			before: 5, after: 3, floatingIP: true,
+			refusal: "keep floatingIPEnabled on while you remove control planes",
+		},
 		"removal only":         {before: 5, after: 3},
 		"address only":         {before: 3, after: 3, floatingIP: true},
 		"addition and address": {before: 3, after: 5, floatingIP: true},
@@ -324,7 +332,10 @@ func TestUpdateRefusesFloatingIPChangeWithControlPlaneRemoval(t *testing.T) {
 				)
 			}
 
-			steps := (&Provisioner{}).updateApplySteps(
+			provisioner := &Provisioner{
+				hetznerOpts: &v1alpha1.OptionsHetzner{FloatingIPEnabled: test.enabled},
+			}
+			steps := provisioner.updateApplySteps(
 				"fixture",
 				&v1alpha1.ClusterSpec{ControlPlanes: test.before},
 				&v1alpha1.ClusterSpec{ControlPlanes: test.after},
@@ -332,13 +343,14 @@ func TestUpdateRefusesFloatingIPChangeWithControlPlaneRemoval(t *testing.T) {
 			)
 
 			err := steps[0].run(t.Context())
-			if !test.refused {
+			if test.refusal == "" {
 				require.NoError(t, err)
 
 				return
 			}
 
 			require.ErrorIs(t, err, ErrFloatingIPChangeWithControlPlaneRemoval)
+			require.ErrorContains(t, err, test.refusal)
 		})
 	}
 }

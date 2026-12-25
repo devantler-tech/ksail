@@ -274,8 +274,9 @@ application pods, even terminating or completed ones, attached Hetzner volumes,
 delete protection, a floating IP, Longhorn membership or unqualified local storage.
 Before cordoning any target, KSail verifies that the API server address in the selected
 kubeconfig context belongs to the retained floating IP or a retained control plane.
-KSail refuses to change `floatingIPEnabled` and remove control planes in one update; change
-the floating IP first.
+KSail refuses to change the floating IP and remove control planes in one update. Turn
+`floatingIPEnabled` on before you remove control planes, but turn it off only afterwards:
+the removal needs the address, and turning it off releases it for good.
 Automated control-plane removal supports clusters without PersistentVolumes. KSail checks
 again immediately before asking etcd to remove the member and before deleting the server.
 If the selected server leads etcd and passes every other check, KSail first moves

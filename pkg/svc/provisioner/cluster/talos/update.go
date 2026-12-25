@@ -915,7 +915,7 @@ func (p *Provisioner) validateUpdatePlan(result *clusterupdate.UpdateResult) err
 // validateControlPlaneReduction refuses a removal combined with a floating IP change. The
 // address is published before the servers are removed, and a removal can still be refused
 // after that, which would leave workers pointed at an address the control planes do not serve.
-func validateControlPlaneReduction(
+func (p *Provisioner) validateControlPlaneReduction(
 	oldSpec, newSpec *v1alpha1.ClusterSpec,
 	result *clusterupdate.UpdateResult,
 ) error {
@@ -924,7 +924,21 @@ func validateControlPlaneReduction(
 		return nil
 	}
 
-	return ErrFloatingIPChangeWithControlPlaneRemoval
+	// A removal needs the floating IP, and disabling it releases the address for good.
+	if p.hetznerOpts != nil && !p.hetznerOpts.FloatingIPEnabled {
+		return fmt.Errorf(
+			"%w: keep floatingIPEnabled on while you remove control planes, "+
+				"then turn it off in a separate update",
+			ErrFloatingIPChangeWithControlPlaneRemoval,
+		)
+	}
+
+	return fmt.Errorf(
+		"%w: keep the number of control planes while you update the floating IP or repair a node "+
+			"whose configuration is outdated or unreadable, "+
+			"then remove control planes in a separate update",
+		ErrFloatingIPChangeWithControlPlaneRemoval,
+	)
 }
 
 // updateStep is one named step in the post-PrepareUpdate apply sequence. The name
@@ -956,7 +970,7 @@ func (p *Provisioner) updateApplySteps(
 ) []updateStep {
 	return []updateStep{
 		{"validate update plan", func(context.Context) error {
-			err := validateControlPlaneReduction(oldSpec, newSpec, result)
+			err := p.validateControlPlaneReduction(oldSpec, newSpec, result)
 			if err != nil {
 				return err
 			}

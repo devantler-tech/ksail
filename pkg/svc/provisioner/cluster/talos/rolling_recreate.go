@@ -28,8 +28,7 @@ var ErrFloatingIPReconcileBeforeControlPlaneRoll = errors.New(
 // ErrFloatingIPChangeWithControlPlaneRemoval refuses to change the floating IP and remove
 // control planes in one update.
 var ErrFloatingIPChangeWithControlPlaneRemoval = errors.New(
-	"the floating IP and the number of control planes cannot change together; " +
-		"apply floatingIPEnabled first, then remove control planes in a separate update",
+	"the floating IP and the number of control planes cannot change together",
 )
 
 // applyRollingRecreateChanges replaces Hetzner nodes one at a time to apply a
