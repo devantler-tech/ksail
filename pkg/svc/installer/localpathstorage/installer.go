@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -31,6 +33,7 @@ const (
 	// manifestFetchTimeout bounds one attempt. Listing images sets no deadline of its
 	// own, so a server that accepts the connection and never answers would hang it.
 	manifestFetchTimeout = 30 * time.Second
+	manifestFileMode     = 0o600
 )
 
 // ErrManifestFetchFailed is returned when the manifest cannot be fetched from the remote URL.
@@ -109,6 +112,21 @@ func (l *Installer) Images(ctx context.Context) ([]string, error) {
 		return nil, nil
 	}
 
+	manifest, err := l.downloadManifest(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	images, err := image.ExtractImagesFromManifest(manifest)
+	if err != nil {
+		return nil, fmt.Errorf("extract images from local-path-storage manifest: %w", err)
+	}
+
+	return images, nil
+}
+
+// downloadManifest fetches the manifest. One temporary server error must not fail the whole command.
+func (l *Installer) downloadManifest(ctx context.Context) (string, error) {
 	// The timeout covers every try together, so retries never make a command hang for longer.
 	if l.timeout > 0 {
 		var cancel context.CancelFunc
@@ -119,7 +137,6 @@ func (l *Installer) Images(ctx context.Context) ([]string, error) {
 
 	var manifest string
 
-	// One temporary server error must not fail the whole command.
 	err := netretry.Do(ctx, manifestFetchAttempts, l.retryWait, manifestFetchMaxWait,
 		func() error {
 			var fetchErr error
@@ -133,15 +150,10 @@ func (l *Installer) Images(ctx context.Context) ([]string, error) {
 		}),
 	)
 	if err != nil {
-		return nil, err //nolint:wrapcheck // fetchManifest already describes the failure
+		return "", err //nolint:wrapcheck // fetchManifest already describes the failure
 	}
 
-	images, err := image.ExtractImagesFromManifest(manifest)
-	if err != nil {
-		return nil, fmt.Errorf("extract images from local-path-storage manifest: %w", err)
-	}
-
-	return images, nil
+	return manifest, nil
 }
 
 // fetchManifest downloads the manifest once.
@@ -195,8 +207,28 @@ func (l *Installer) installLocalPathProvisioner(ctx context.Context) error {
 	return nil
 }
 
-// applyManifest applies the local-path-provisioner manifest using the kubectl SDK.
+// applyManifest applies the local-path-provisioner manifest using the kubectl SDK. KSail downloads
+// it first, because kubectl gives up on a URL after one failed request.
 func (l *Installer) applyManifest(ctx context.Context) error {
+	manifest, err := l.downloadManifest(ctx)
+	if err != nil {
+		return err
+	}
+
+	dir, err := os.MkdirTemp("", "ksail-local-path-storage-")
+	if err != nil {
+		return fmt.Errorf("create directory for manifest: %w", err)
+	}
+
+	defer func() { _ = os.RemoveAll(dir) }()
+
+	path := filepath.Join(dir, "local-path-storage.yaml")
+
+	err = os.WriteFile(path, []byte(manifest), manifestFileMode)
+	if err != nil {
+		return fmt.Errorf("write manifest: %w", err)
+	}
+
 	var stdout, stderr strings.Builder
 
 	kubectlClient := kubectl.NewClient(genericiooptions.IOStreams{
@@ -207,14 +239,14 @@ func (l *Installer) applyManifest(ctx context.Context) error {
 
 	applyCmd := kubectlClient.CreateApplyCommand(l.kubeconfig)
 
-	args := []string{"-f", localPathProvisionerManifestURL()}
+	args := []string{"-f", path}
 	if l.context != "" {
 		args = append(args, "--context", l.context)
 	}
 
 	applyCmd.SetArgs(args)
 
-	err := kubectl.ExecuteSafely(ctx, applyCmd)
+	err = kubectl.ExecuteSafely(ctx, applyCmd)
 	if err != nil {
 		output := strings.TrimSpace(stdout.String() + stderr.String())
 		if output != "" {

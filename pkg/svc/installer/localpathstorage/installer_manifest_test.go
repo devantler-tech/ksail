@@ -174,6 +174,49 @@ func TestInstaller_Images_RetriesOnlyTemporaryErrors(t *testing.T) {
 	}
 }
 
+// Installing tries again like listing the images does. Without a cluster, it then fails at kubectl.
+func TestInstaller_Install_RetriesOnlyTemporaryErrors(t *testing.T) {
+	for _, testCase := range []struct {
+		name         string
+		status       int
+		failures     int64
+		wantRequests int64
+		wantError    string
+	}{
+		{"recovers", http.StatusServiceUnavailable, 2, 3, "kubectl apply failed"},
+		{"keeps failing", http.StatusServiceUnavailable, 100, 4, "failed to fetch manifest: status 503"},
+		{"missing file", http.StatusNotFound, 100, 1, "failed to fetch manifest: status 404"},
+	} {
+		t.Run(testCase.name, func(t *testing.T) {
+			temporary := t.TempDir()
+			t.Setenv("TMPDIR", temporary)
+
+			server, requests := newFailingManifestServer(t, testCase.status, testCase.failures)
+
+			installer := localpathstorageinstaller.NewInstaller(
+				filepath.Join(temporary, "no-kubeconfig"),
+				"test-context",
+				30*time.Second,
+				v1alpha1.DistributionVanilla,
+			)
+			localpathstorageinstaller.SetManifestServerForTest(
+				installer,
+				server.URL,
+				server.Client().Transport,
+			)
+
+			err := installer.Install(t.Context())
+
+			require.ErrorContains(t, err, testCase.wantError)
+			assert.Equal(t, testCase.wantRequests, requests.Load())
+
+			left, err := os.ReadDir(temporary)
+			require.NoError(t, err)
+			assert.Empty(t, left, "the downloaded manifest must be removed")
+		})
+	}
+}
+
 func TestInstaller_ManifestURLDefaultsToUpstream(t *testing.T) {
 	t.Parallel()
 
