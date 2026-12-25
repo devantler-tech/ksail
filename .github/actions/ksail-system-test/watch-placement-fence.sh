@@ -4,8 +4,9 @@
 #   watch  KUBECONFIG NODE LOG STOP   ask for a Pod on NODE every second until the file STOP exists
 #   verify LOG                        fail when the fence had a hole, or when the log does not prove it
 #
-# The requests are dry runs and create nothing. The log has one line per answer, the time in seconds
-# and then one of:
+# The requests are dry runs and create nothing. The log has one line per answer: the time in seconds,
+# from a clock that only counts forward so that setting the system clock cannot hide a gap, and then
+# one of:
 #   accepted  the Pod was allowed, and the Node still existed afterwards
 #   refused   KSail's placement fence refused the Pod
 #   gone      the Pod was allowed, but the Node no longer existed
@@ -15,6 +16,10 @@ set -euo pipefail
 
 min_refused=10
 max_unclear_seconds=10
+
+now_s() {
+	perl -MTime::HiRes=clock_gettime,CLOCK_MONOTONIC -e 'printf "%d\n", clock_gettime(CLOCK_MONOTONIC)'
+}
 
 ask() {
 	local kubeconfig="$1" node="$2" overrides answer
@@ -44,7 +49,7 @@ watch_fence() {
 	: >"$log"
 	while [[ ! -e "$stop" ]]; do
 		result=$(ask "$kubeconfig" "$node")
-		printf '%s %s\n' "$(date +%s)" "$result" >>"$log"
+		printf '%s %s\n' "$(now_s)" "$result" >>"$log"
 		sleep 1
 	done
 	echo end >>"$log"
@@ -59,6 +64,8 @@ verify_log() {
 		NF != 2 || $1 !~ /^[0-9]+$/ || $2 !~ /^(accepted|refused|gone|unclear)$/ {
 			bad("the placement log has an unreadable line: " $0); exit
 		}
+		NR > 1 && $1 < last { bad("the times in the placement log run backwards: " $0); exit }
+		{ last = $1 }
 		{ count[$2]++; if (!count["gone"]) known_until = $1 }
 		$2 == "refused" && !count["accepted"] && !early {
 			early = 1; bad("no Pod was allowed before the fence, so a refusal proves nothing")

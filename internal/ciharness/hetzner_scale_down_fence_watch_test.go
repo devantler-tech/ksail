@@ -77,6 +77,7 @@ func TestFenceWatchVerdict(t *testing.T) {
 		{name: "watcher died", log: fenceLog(held), reason: "not watched to the end"},
 		{name: "empty log", log: "", reason: "not watched to the end"},
 		{name: "unreadable line", log: fenceLog(held) + "1 maybe\nend\n", reason: "unreadable line"},
+		{name: "times run backwards", log: fenceLog(held) + "900 refused\nend\n", reason: "run backwards"},
 		{
 			name: "goes on after the end", log: fenceLog(held) + "end\n1 refused\n",
 			reason: "after its end",
