@@ -2,9 +2,11 @@ package aksprovisioner
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 
+	"github.com/Azure/azure-sdk-for-go/sdk/azcore"
 	armcontainerservice "github.com/Azure/azure-sdk-for-go/sdk/resourcemanager/containerservice/armcontainerservice/v7"
 	"github.com/devantler-tech/ksail/v7/pkg/client/aks"
 	"github.com/devantler-tech/ksail/v7/pkg/svc/provider"
@@ -147,10 +149,24 @@ func (p *Provisioner) Delete(ctx context.Context, name string) error {
 
 	err = p.client.DeleteCluster(ctx, resourceGroup, target)
 	if err != nil {
-		return fmt.Errorf("aks delete cluster: %w", err)
+		return fmt.Errorf("aks delete cluster: %w", translateNotFound(err))
 	}
 
 	return nil
+}
+
+// translateNotFound marks the error for a cluster that is gone, or whose
+// resource group is. Azure also answers 404 for an unknown subscription, which
+// says nothing about the cluster, so the code decides and not the status.
+func translateNotFound(err error) error {
+	var responseErr *azcore.ResponseError
+	if errors.As(err, &responseErr) &&
+		(responseErr.ErrorCode == "ResourceNotFound" ||
+			responseErr.ErrorCode == "ResourceGroupNotFound") {
+		return fmt.Errorf("%w: %w", ErrClusterNotFound, err)
+	}
+
+	return err
 }
 
 // Start resumes a stopped AKS cluster via Azure's native managed-cluster

@@ -14,6 +14,8 @@ import (
 	"github.com/googleapis/gax-go/v2"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/grpc/codes"
+	grpcstatus "google.golang.org/grpc/status"
 )
 
 // errBoom is the sentinel the fakes fail with.
@@ -489,4 +491,29 @@ func TestExists_EmptyTargetIsFalseWithoutCalls(t *testing.T) {
 
 	require.NoError(t, err)
 	assert.False(t, found)
+}
+
+// Callers recognise a missing cluster by the shared error.
+func TestDelete_ReportsAMissingCluster(t *testing.T) {
+	t.Parallel()
+
+	for code, missing := range map[codes.Code]bool{
+		codes.NotFound:         true,
+		codes.PermissionDenied: false,
+	} {
+		t.Run(code.String(), func(t *testing.T) {
+			t.Parallel()
+
+			fake := &fakeClusterManager{
+				deleteFunc: func(*containerpb.DeleteClusterRequest) (*containerpb.Operation, error) {
+					return nil, grpcstatus.Error(code, "refused")
+				},
+			}
+
+			err := newProvisioner(t, fake, "europe-north1", nil, nil).Delete(t.Context(), "")
+
+			require.Error(t, err)
+			assert.Equal(t, missing, errors.Is(err, clustererr.ErrClusterNotFound))
+		})
+	}
 }

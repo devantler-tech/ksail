@@ -4,8 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"testing"
 
+	"github.com/Azure/azure-sdk-for-go/sdk/azcore"
 	armcontainerservice "github.com/Azure/azure-sdk-for-go/sdk/resourcemanager/containerservice/armcontainerservice/v7"
 	"github.com/devantler-tech/ksail/v7/pkg/svc/provider"
 	aksprovisioner "github.com/devantler-tech/ksail/v7/pkg/svc/provisioner/cluster/aks"
@@ -458,4 +460,29 @@ func TestExists_WrapsClientError(t *testing.T) {
 	_, err := provisioner.Exists(t.Context(), testClusterName)
 
 	require.ErrorIs(t, err, errBoom)
+}
+
+// Callers recognise a missing cluster by the shared error. Azure also answers 404 for an unknown
+// subscription, which says nothing about the cluster.
+func TestDelete_ReportsAMissingCluster(t *testing.T) {
+	t.Parallel()
+
+	for code, missing := range map[string]bool{
+		"ResourceNotFound":      true,
+		"ResourceGroupNotFound": true,
+		"SubscriptionNotFound":  false,
+	} {
+		t.Run(code, func(t *testing.T) {
+			t.Parallel()
+
+			fake := &fakeClusterClient{deleteErr: &azcore.ResponseError{
+				StatusCode: http.StatusNotFound, ErrorCode: code,
+			}}
+
+			err := newProvisioner(t, fake, testGroup, nil, nil).Delete(t.Context(), "")
+
+			require.Error(t, err)
+			assert.Equal(t, missing, errors.Is(err, clustererr.ErrClusterNotFound))
+		})
+	}
 }

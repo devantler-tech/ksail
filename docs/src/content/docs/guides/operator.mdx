@@ -80,18 +80,30 @@ A `Cluster` resource restored from a backup is a new resource, so without the an
 
 ### Changing the distribution or provider
 
-The record belongs to one cluster. If you change the distribution or the provider of a resource that has a cluster, or the environment variable that names its AWS region, Azure subscription or resource group, the operator stops with the reason `OtherCluster` and changes nothing. It also waits with a delete, so that the first cluster does not keep running unnoticed: the resource, and its namespace if you delete that too, stay until you set the fields back. You can still edit a resource that is being deleted. To move to another distribution, delete the resource and create a new one.
+The record belongs to one cluster. If you change the distribution or the provider of a resource that has a cluster, or a setting that leads to another account, region or host cluster, the operator stops with the reason `OtherCluster` and changes nothing. These settings are under `spec.provider`:
+
+| Provider   | Settings                                                     |
+|------------|--------------------------------------------------------------|
+| AWS        | `regionEnvVar`, `profileEnvVar`, `accessKeyIdEnvVar`         |
+| Azure      | `subscriptionIdEnvVar`, `resourceGroupEnvVar`                |
+| Hetzner    | `tokenEnvVar`                                                |
+| Omni       | `endpoint`, `endpointEnvVar`                                 |
+| Kubernetes | `kubeconfig`, `kubeconfigEnvVar`, `context`, `contextEnvVar` |
+
+The operator compares these settings, not the values of the environment variables. If you give a variable the login of another account, the operator does not notice.
+
+The operator also waits with a delete, so that the first cluster does not keep running unnoticed: the resource, and its namespace if you delete that too, stay until you set the fields back. You can still edit a resource that is being deleted. To move to another distribution or place, delete the resource and create a new one.
 
 ### Upgrading from a version without the `Owned` condition
 
-Clusters that the earlier version managed are recognised on the first reconcile, with the reason `ManagedBefore`. Do not change the distribution or provider of a resource in the same step. Two cases cannot be told apart from the outside, so check them yourself:
+Clusters that the earlier version managed are recognised on the first reconcile, with the reason `ManagedBefore`. Do not change the distribution, provider or provider settings of a resource in the same step. Two cases cannot be told apart from the outside, so check them yourself:
 
 - **Before the upgrade:** the earlier version also took over clusters that it did not create, when the name matched. Those are recorded as managed too, and are deleted with the resource. Make sure that each `Cluster` resource stands for a cluster you want the operator to manage. If one doesn't, keep it out of the upgrade: stop the operator, remove the finalizer `ksail.io/finalizer` from the resource, and delete the resource. The cluster keeps running.
 - **After the upgrade:** a create that failed halfway, followed by a failure to reach the provider, leaves no proof. Such a resource can get the reason `NotOwned`, while what the create left behind can still cost money. Check with your provider before you delete the resource, and adopt it if you want the operator to clean up.
 
 ## Upgrading
 
-Helm installs CRDs from the chart's `crds/` directory only on the first install. `helm upgrade` never updates them. Before you upgrade an existing installation, apply the `Cluster` CRD from the chart version you are moving to. If you skip this step, the API server drops status fields that the old CRD does not define, such as `status.observedDistribution` and `status.observedProvider`, and their `kubectl get clusters -o wide` columns stay empty. It also drops `status.ownedCluster`, so the operator does not notice a changed distribution or provider.
+Helm installs CRDs from the chart's `crds/` directory only on the first install. `helm upgrade` never updates them. Before you upgrade an existing installation, apply the `Cluster` CRD from the chart version you are moving to. If you skip this step, the API server drops status fields that the old CRD does not define, such as `status.observedDistribution` and `status.observedProvider`, and their `kubectl get clusters -o wide` columns stay empty. It also drops `status.ownedCluster`, so the operator does not notice a changed distribution, provider or provider setting. Once you apply the CRD, the operator fills the field in from the spec it finds then.
 
 ```bash
 helm show crds oci://ghcr.io/devantler-tech/charts/ksail-operator --version <version> \

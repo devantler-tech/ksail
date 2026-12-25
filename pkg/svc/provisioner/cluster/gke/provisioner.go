@@ -2,6 +2,7 @@ package gkeprovisioner
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sync"
 
@@ -11,6 +12,8 @@ import (
 	"github.com/devantler-tech/ksail/v7/pkg/svc/provider/gcp"
 	"github.com/devantler-tech/ksail/v7/pkg/svc/provisioner/cluster/clustererr"
 	"golang.org/x/oauth2"
+	"google.golang.org/grpc/codes"
+	grpcstatus "google.golang.org/grpc/status"
 )
 
 // Provisioner manages Google Kubernetes Engine clusters via the native Go SDK.
@@ -133,10 +136,20 @@ func (p *Provisioner) Delete(ctx context.Context, name string) error {
 
 	err = p.client.DeleteCluster(ctx, p.project, location, target)
 	if err != nil {
-		return fmt.Errorf("gke delete cluster: %w", err)
+		return fmt.Errorf("gke delete cluster: %w", translateNotFound(err))
 	}
 
 	return nil
+}
+
+// translateNotFound marks the error for a cluster that is gone.
+func translateNotFound(err error) error {
+	var grpcErr interface{ GRPCStatus() *grpcstatus.Status }
+	if errors.As(err, &grpcErr) && grpcErr.GRPCStatus().Code() == codes.NotFound {
+		return fmt.Errorf("%w: %w", ErrClusterNotFound, err)
+	}
+
+	return err
 }
 
 // Start resumes a GKE cluster by scaling every node pool back to its
