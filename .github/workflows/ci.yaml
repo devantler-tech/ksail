@@ -448,7 +448,9 @@ jobs:
               - '.github/actions/cleanup-hetzner/**'
               - '.github/scripts/verify-hetzner-absence.sh'
               - '.github/scripts/verify-hetzner-absence.test.sh'
+              - '.github/scripts/probe-hetzner-health-check*.sh'
               - '.github/workflows/verify-hetzner-absence.yaml'
+              - '.github/workflows/probe-hetzner-health-check.yaml'
               - '.github/workflows/ci.yaml'
             gitops-assert-scripts:
               - '.github/scripts/assert-gitops-deployed.sh'
@@ -678,6 +680,8 @@ jobs:
           .github/actions/cleanup-hetzner/cleanup-hetzner.test.sh
           shellcheck .github/scripts/verify-hetzner-absence.sh .github/scripts/verify-hetzner-absence.test.sh
           bash .github/scripts/verify-hetzner-absence.test.sh
+          shellcheck .github/scripts/probe-hetzner-health-check.sh .github/scripts/probe-hetzner-health-check.test.sh
+          PROBE_TEST_SYSTEMD=1 bash .github/scripts/probe-hetzner-health-check.test.sh
 
   gitops-assert-scripts:
     name: 🔐 Validate GitOps And Workload Guards
@@ -776,7 +780,7 @@ jobs:
       || (github.event_name == 'pull_request'
       && github.event.pull_request.head.repo.full_name == github.repository
       && needs.changes.outputs.govuln-allowlist == 'true')
-    uses: devantler-tech/.github/.github/workflows/validate-go-project.yaml@ec3f8c93253b92d0211a23b2e562c63824fff71e # v27.3.3
+    uses: devantler-tech/.github/.github/workflows/validate-go-project.yaml@a597b3c8d0e532b1a154e1c9b3b6800c229c1d93 # v27.3.8
     # The canonical defaults make a default-branch run answer "did the check run" rather than
     # "did the diff touch a Go file". On main the branch's green IS the protection
     # signal, so a path filter that skips the suite or the scan leaves main green
@@ -2009,12 +2013,11 @@ jobs:
         with:
           persist-credentials: false
 
+      # No npm cache: installing takes the same 6 seconds without it, and each pull request stored 153 MB.
       - name: ⚙️ Setup Node.js
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "24"
-          cache: "npm"
-          cache-dependency-path: docs/package-lock.json
 
       - name: 📦 Install dependencies
         working-directory: docs
@@ -2538,11 +2541,12 @@ jobs:
           go-version-file: go.mod
           cache: false
 
-      # A download sometimes crawls for up to 50 minutes on one machine. The three downloads below then
-      # stop early and start again, which opens a new connection.
+      # One connection sometimes crawls at a hundredth of the normal speed while others on the same
+      # machine are fast. So the first tries stop early, and the next one opens a new connection.
+      # Restoring the program normally takes 5 seconds, and at most half a minute.
       - name: 📥 Restore KSail binary
         id: ksail-binary
-        timeout-minutes: 2
+        timeout-minutes: 1
         continue-on-error: true
         # Pin the identical published action until actionlint supports $/ references.
         uses: devantler-tech/ksail/.github/actions/restore-ksail-binary@34e2f303b767285cf3f56b67437e47757148be3c
@@ -2551,7 +2555,17 @@ jobs:
           binary-sha256: ${{ needs.build-artifact.outputs.binary-sha256 }}
 
       - name: 🔁 Restore KSail binary again
+        id: ksail-binary-again
         if: steps.ksail-binary.outcome == 'failure'
+        timeout-minutes: 1
+        continue-on-error: true
+        uses: devantler-tech/ksail/.github/actions/restore-ksail-binary@34e2f303b767285cf3f56b67437e47757148be3c
+        with:
+          artifact-id: ${{ needs.build-artifact.outputs.artifact-id }}
+          binary-sha256: ${{ needs.build-artifact.outputs.binary-sha256 }}
+
+      - name: 🔁 Restore KSail binary a last time
+        if: steps.ksail-binary-again.outcome == 'failure'
         timeout-minutes: 20
         uses: devantler-tech/ksail/.github/actions/restore-ksail-binary@34e2f303b767285cf3f56b67437e47757148be3c
         with:
@@ -2592,7 +2606,7 @@ jobs:
 
       - name: 📥 Restore Mirror Cache
         id: mirror-cache
-        timeout-minutes: 5
+        timeout-minutes: 4
         continue-on-error: true
         uses: $/.github/actions/restore-mirror-cache
         with:
@@ -2607,13 +2621,13 @@ jobs:
           require-artifact: "true"
           run-artifact-only: ${{ inputs.dockerhub_anonymous && 'true' || 'false' }}
 
-      # Single connections sometimes crawl while the same machine downloads other files at full speed.
-      # So the second try is cut short too, and only the last one may take longer. Even that one stops
-      # after 20 minutes: a normal try takes about one, and the merge queue waits for a crawling one.
+      # Files that arrived are kept, so these tries fetch only the ones that got stuck. The second is
+      # cut short too, and only the last one may take longer. Even that one stops after 20 minutes,
+      # because the merge queue waits for it.
       - name: 🔁 Restore Mirror Cache again
         id: mirror-cache-again
         if: steps.mirror-cache.outcome == 'failure'
-        timeout-minutes: 5
+        timeout-minutes: 3
         continue-on-error: true
         uses: $/.github/actions/restore-mirror-cache
         with:
@@ -3278,14 +3292,14 @@ jobs:
     name: Retired repository links
     permissions:
       contents: read
-    uses: devantler-tech/.github/.github/workflows/validate-retired-repo-links.yaml@ec3f8c93253b92d0211a23b2e562c63824fff71e # v27.3.3
+    uses: devantler-tech/.github/.github/workflows/validate-retired-repo-links.yaml@a597b3c8d0e532b1a154e1c9b3b6800c229c1d93 # v27.3.8
 
   megalinter:
     name: MegaLinter
     if: ${{ !inputs.run_local_recovery_trial }}
     permissions:
       contents: read
-    uses: devantler-tech/.github/.github/workflows/validate-megalinter.yaml@ec3f8c93253b92d0211a23b2e562c63824fff71e # v27.3.3
+    uses: devantler-tech/.github/.github/workflows/validate-megalinter.yaml@a597b3c8d0e532b1a154e1c9b3b6800c229c1d93 # v27.3.8
     with:
       flavor: go
       use-current-actionlint: true
@@ -3340,7 +3354,7 @@ jobs:
       ]
     if: ${{ always() }}
     steps:
-      - uses: devantler-tech/.github/actions/aggregate-job-checks@ec3f8c93253b92d0211a23b2e562c63824fff71e # v27.3.3
+      - uses: devantler-tech/.github/actions/aggregate-job-checks@a597b3c8d0e532b1a154e1c9b3b6800c229c1d93 # v27.3.8
         with:
           check-workflow-startup: ${{ contains(fromJSON('["pull_request","push","merge_group"]'), github.event_name) }}
           job-results: >-

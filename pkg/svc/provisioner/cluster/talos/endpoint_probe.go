@@ -19,6 +19,10 @@ const (
 	// attached but never claimed on the node — ksail#6070).
 	secretsSyncEndpointProbeTimeout = 10 * time.Second
 
+	// kubernetesEndpointProbeTimeout bounds each probe that picks the address of a version
+	// check. It leaves room in the short time a failed upgrade has to report the versions.
+	kubernetesEndpointProbeTimeout = 3 * time.Second
+
 	// floatingIPEndpointProbeTimeout bounds the reachability probe of a
 	// freshly reconciled floating IP before it is persisted as the kubeconfig
 	// endpoint. The Talos hcloud VIP controller claims the address

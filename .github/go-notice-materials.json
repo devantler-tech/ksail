@@ -180,17 +180,17 @@
     },
     {
       "module": "modernc.org/sqlite",
-      "version": "v1.61.1",
-      "sum": "h1:TBEE49wz7VlxS+qXRXMQiPUZYOXHJ4ku83daYv1fe04=",
+      "version": "v1.64.0",
+      "sum": "h1:xCoLcRc2g33gLkmaRrcsJLitr4TRMQGGb3H4HYs3mbM=",
       "path": "LICENSE-3RD-PARTY.md",
-      "sha256": "4194f8e7119be72babd499db4f6f1f7547e36e8a7bffcb2b9c8df241b8f1576a",
+      "sha256": "f4a00ade8f4057ab0ea49097d9c459df8559fcf10ca78da0c950343fb7428d37",
       "packages": ["modernc.org/sqlite/lib"],
       "detected": ["MIT", "Apache-2.0", "BSD-3-Clause", "MPL-2.0"],
       "role": "excluded",
       "evidence": [
         {
           "path": "LICENSE-3RD-PARTY.md",
-          "sha256": "4194f8e7119be72babd499db4f6f1f7547e36e8a7bffcb2b9c8df241b8f1576a"
+          "sha256": "f4a00ade8f4057ab0ea49097d9c459df8559fcf10ca78da0c950343fb7428d37"
         }
       ],
       "noEmbeddedFiles": true,
@@ -198,8 +198,8 @@
     },
     {
       "module": "modernc.org/sqlite",
-      "version": "v1.61.1",
-      "sum": "h1:TBEE49wz7VlxS+qXRXMQiPUZYOXHJ4ku83daYv1fe04=",
+      "version": "v1.64.0",
+      "sum": "h1:xCoLcRc2g33gLkmaRrcsJLitr4TRMQGGb3H4HYs3mbM=",
       "path": "LICENSE-SQLITE_VEC",
       "sha256": "6ce72bbe12d975bd5286e5ab0a064c069693300c47bccbc57bec18485f1621ea",
       "packages": ["modernc.org/sqlite/lib"],
@@ -208,7 +208,7 @@
       "evidence": [
         {
           "path": "LICENSE-3RD-PARTY.md",
-          "sha256": "4194f8e7119be72babd499db4f6f1f7547e36e8a7bffcb2b9c8df241b8f1576a"
+          "sha256": "f4a00ade8f4057ab0ea49097d9c459df8559fcf10ca78da0c950343fb7428d37"
         }
       ],
       "noEmbeddedFiles": true,
@@ -216,8 +216,8 @@
     },
     {
       "module": "modernc.org/sqlite",
-      "version": "v1.61.1",
-      "sum": "h1:TBEE49wz7VlxS+qXRXMQiPUZYOXHJ4ku83daYv1fe04=",
+      "version": "v1.64.0",
+      "sum": "h1:xCoLcRc2g33gLkmaRrcsJLitr4TRMQGGb3H4HYs3mbM=",
       "path": "LICENSE-SQLITE",
       "sha256": "8438c9c89b849131ead81d5435cb97fcf052df5b0b286dda8a2d4c29e6cb3fd0",
       "packages": ["modernc.org/sqlite/lib"],
@@ -226,7 +226,7 @@
       "evidence": [
         {
           "path": "LICENSE-3RD-PARTY.md",
-          "sha256": "4194f8e7119be72babd499db4f6f1f7547e36e8a7bffcb2b9c8df241b8f1576a"
+          "sha256": "f4a00ade8f4057ab0ea49097d9c459df8559fcf10ca78da0c950343fb7428d37"
         }
       ],
       "reason": "The exact inventory names this file as the local copy of SQLite's public-domain dedication for the amalgamation transpiled into lib. Preserve it alongside the independently admitted BSD-3-Clause module LICENSE; this is no additional package grant."

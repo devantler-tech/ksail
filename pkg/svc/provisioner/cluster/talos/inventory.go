@@ -79,6 +79,8 @@ func (p *Provisioner) getHetznerNodesByRole(
 		nodes = append(nodes, nodeWithRole{IP: nodeIP, Role: node.Role})
 	}
 
+	p.recordControlPlanes(clusterName, nodes)
+
 	return nodes, nil
 }
 

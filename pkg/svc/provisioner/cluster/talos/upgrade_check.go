@@ -2,13 +2,16 @@ package talosprovisioner
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
+	"strings"
 
 	talosconfigmanager "github.com/devantler-tech/ksail/v7/pkg/fsutil/configmanager/talos"
 	"github.com/devantler-tech/ksail/v7/pkg/svc/provisioner/cluster/clustererr"
 	"github.com/devantler-tech/ksail/v7/pkg/svc/provisioner/cluster/clusterupdate"
 	"github.com/devantler-tech/ksail/v7/pkg/svc/versionresolver"
+	"github.com/siderolabs/go-kubernetes/kubernetes/upgrade"
 	talosmachineryversion "github.com/siderolabs/talos/pkg/machinery/version"
 )
 
@@ -46,6 +49,36 @@ func (p *Provisioner) CheckKubernetesUpgrade(context.Context, string) error {
 	if p.omniOpts != nil {
 		return fmt.Errorf(
 			"kubernetes upgrades are managed externally by Omni: %w", clustererr.ErrUpgradeSkipped,
+		)
+	}
+
+	return nil
+}
+
+// ErrKubernetesPathUnsupported is returned when Talos cannot upgrade Kubernetes straight to a version.
+var ErrKubernetesPathUnsupported = errors.New("unsupported Kubernetes upgrade path")
+
+// CheckKubernetesPath refuses a Kubernetes upgrade that Talos would refuse, such as one that skips
+// a minor version.
+func (p *Provisioner) CheckKubernetesPath(fromVersion, toVersion string) error {
+	if p.omniOpts != nil {
+		return nil
+	}
+
+	path, err := upgrade.NewPath(
+		strings.TrimPrefix(fromVersion, "v"), strings.TrimPrefix(toVersion, "v"),
+	)
+	if err != nil {
+		return fmt.Errorf("read Kubernetes upgrade path: %w", err)
+	}
+
+	if !path.IsSupported() {
+		return fmt.Errorf(
+			"%w: Talos cannot upgrade Kubernetes from %s to %s; upgrade one minor version at a time "+
+				"with spec.cluster.kubernetesVersion",
+			ErrKubernetesPathUnsupported,
+			fromVersion,
+			toVersion,
 		)
 	}
 

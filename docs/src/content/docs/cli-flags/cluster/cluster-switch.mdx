@@ -24,8 +24,8 @@ Use --context to select an exact kubeconfig context without managed-name matchin
 Unmanaged shell completions use this flag so colliding names remain selectable.
 
 The kubeconfig is resolved in the following priority order:
-  1. From KUBECONFIG environment variable
-  2. From ksail.yaml config file (if present)
+  1. From the ksail.yaml config file (if it names one)
+  2. From the KUBECONFIG environment variable (its first file)
   3. Defaults to ~/.kube/config
 
 When called without arguments, an interactive picker is shown

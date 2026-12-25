@@ -10,16 +10,21 @@ import (
 )
 
 // CreateRegistry creates a registry container with the given configuration.
-// If the registry already exists, it returns ErrRegistryAlreadyExists.
+// An existing registry is reused. A local registry that holds the images of another cluster or does
+// not serve the requested host port is replaced when no cluster uses it. Otherwise it is reported as
+// ErrRegistryVolumeMismatch or ErrRegistryPortMismatch.
 func (rm *RegistryManager) CreateRegistry(ctx context.Context, config RegistryConfig) error {
 	// Check if registry already exists
-	exists, err := rm.registryExists(ctx, config.Name)
+	existing, err := rm.listRegistryContainers(ctx, config.Name)
 	if err != nil {
 		return fmt.Errorf("failed to check if registry exists: %w", err)
 	}
 
-	if exists {
-		return nil
+	if len(existing) > 0 {
+		reuse, reuseErr := rm.reuseRegistry(ctx, existing[0], config)
+		if reuseErr != nil || reuse {
+			return reuseErr
+		}
 	}
 
 	// Pull registry image if not present
@@ -255,6 +260,8 @@ type RegistryInfo struct {
 	// ClusterName is the owning cluster from RegistryClusterLabelKey, or empty for containers
 	// created without it (older KSail versions and registries KSail does not manage).
 	ClusterName string
+	// VolumeName is the volume that holds the registry's data, or empty when it is not known.
+	VolumeName string
 }
 
 // ListRegistriesOnNetwork returns all registry containers connected to a specific network.
@@ -317,6 +324,7 @@ func (rm *RegistryManager) extractRegistryInfoIfOnNetwork(
 		ID:           containerSummary.ID,
 		IsKSailOwned: isKSailOwned,
 		ClusterName:  containerSummary.Labels[RegistryClusterLabelKey],
+		VolumeName:   registryDataVolume(inspect),
 	}, true
 }
 
@@ -377,7 +385,7 @@ func (rm *RegistryManager) deleteRegistryContainer(
 
 	// Delete volume if requested
 	if deleteVolumes && volumeName != "" {
-		_ = rm.client.VolumeRemove(ctx, volumeName, false)
+		_, _ = removeRegistryVolume(ctx, rm.client, volumeName)
 	}
 
 	return true
@@ -398,13 +406,7 @@ func (rm *RegistryManager) getRegistryVolumeName(
 		return ""
 	}
 
-	for _, mount := range inspect.Mounts {
-		if mount.Destination == RegistryDataPath {
-			return mount.Name
-		}
-	}
-
-	return ""
+	return registryDataVolume(inspect)
 }
 
 // listAllRegistryImageContainers lists all containers using the registry image (any registry).

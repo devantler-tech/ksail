@@ -13,6 +13,7 @@ import (
 	kwokprovisioner "github.com/devantler-tech/ksail/v7/pkg/svc/provisioner/cluster/kwok"
 	talosprovisioner "github.com/devantler-tech/ksail/v7/pkg/svc/provisioner/cluster/talos"
 	vclusterprovisioner "github.com/devantler-tech/ksail/v7/pkg/svc/provisioner/cluster/vcluster"
+	docker "github.com/docker/docker/client"
 	k3dv1alpha5 "github.com/k3d-io/k3d/v5/pkg/config/v1alpha5"
 	"sigs.k8s.io/kind/pkg/apis/config/v1alpha4"
 )
@@ -145,6 +146,7 @@ func (m *MultiProvisioner) delegateToExisting(
 
 // forExistingCluster finds an existing cluster across all distributions and applies an operation.
 // Returns ErrClusterNotFoundInDistributions if the cluster doesn't exist in any distribution.
+// When Docker could not be reached, nothing was looked up, so it returns that error instead.
 func (m *MultiProvisioner) forExistingCluster(
 	ctx context.Context,
 	name string,
@@ -155,6 +157,8 @@ func (m *MultiProvisioner) forExistingCluster(
 		clusterName = m.clusterName
 	}
 
+	var unreachable error
+
 	for _, dist := range supportedDistributions() {
 		provisioner, err := CreateMinimalProvisioner(dist, clusterName, m.kubeconfigPath, "")
 		if err != nil {
@@ -163,12 +167,20 @@ func (m *MultiProvisioner) forExistingCluster(
 
 		exists, err := provisioner.Exists(ctx, clusterName)
 		if err != nil {
+			if docker.IsErrConnectionFailed(err) {
+				unreachable = err
+			}
+
 			continue
 		}
 
 		if exists {
 			return operation(provisioner, clusterName)
 		}
+	}
+
+	if unreachable != nil {
+		return fmt.Errorf("look up cluster %q: %w", clusterName, unreachable)
 	}
 
 	return fmt.Errorf("%w: %s", clustererr.ErrClusterNotFoundInDistributions, clusterName)
