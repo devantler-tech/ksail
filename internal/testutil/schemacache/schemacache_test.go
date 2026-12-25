@@ -17,9 +17,9 @@ import (
 
 func TestMain(m *testing.M) { os.Exit(schemacache.RunFunc(m.Run)) }
 
-// TestStoredSchemasMatchTheirSource proves that each copy is byte for byte the
-// upstream file named in sources.txt.
-func TestStoredSchemasMatchTheirSource(t *testing.T) {
+// TestStoredSchemasMatchTheirObjectID proves that no copy differs from the object ID
+// recorded in sources.txt. It does not ask upstream whether the record is right.
+func TestStoredSchemasMatchTheirObjectID(t *testing.T) {
 	t.Parallel()
 
 	sources, err := schemacache.Sources()

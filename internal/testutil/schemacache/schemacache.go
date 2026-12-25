@@ -20,8 +20,8 @@ import (
 )
 
 const (
-	// unreachableProxy refuses every connection, so a download fails at once instead
-	// of succeeding on most runs. Go never uses a proxy for loopback test servers.
+	// unreachableProxy refuses every connection, so a download fails on every
+	// run instead of on some. Go never uses a proxy for loopback test servers.
 	unreachableProxy = "http://127.0.0.1:1"
 
 	// sourceFieldCount is the number of columns in testdata/sources.txt.

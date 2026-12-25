@@ -12,10 +12,18 @@ Each `.gz` file holds one schema, byte for byte as its upstream project publishe
 
 A test compares each copy with its object ID.
 
-To add a schema, compress the upstream file with `gzip -9n` and add its line.
+The copies are snapshots, often older than what KSail downloads today. The tests
+therefore do not notice an upstream change. To update a copy, replace the file and its
+line.
+
+To add a schema, compress the upstream file with `gzip -9n` and add its line. Check that
+the object ID is the one upstream has at that commit: the test only compares the copy with
+the line. If a test uses a type that the CRDs-catalog has no schema for, add its address to
+`absent` in `schemacache.go` instead.
 
 The Kubernetes schemas come from
 [kubernetes-json-schema](https://github.com/yannh/kubernetes-json-schema) under its
 [notice](KUBERNETES-LICENSE) and the [Apache License 2.0](APACHE-2.0). The Flux
-schemas come from the [CRDs-catalog](https://github.com/datreeio/CRDs-catalog) under
-its [MIT license](CRDS-CATALOG-LICENSE).
+and Kyverno schemas come from the
+[CRDs-catalog](https://github.com/datreeio/CRDs-catalog) under its
+[MIT license](CRDS-CATALOG-LICENSE).

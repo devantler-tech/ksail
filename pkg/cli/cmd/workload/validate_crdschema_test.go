@@ -108,8 +108,20 @@ func TestValidateIncludeCRDSchemas_CatchesInvalidCR(t *testing.T) {
 
 	dir := writeCRDTree(t, invalidWidget)
 
-	_, err := runValidate(t, dir, "--include-crd-schemas")
-	require.Error(t, err, "an invalid CR should be caught against its CRD-derived schema")
+	// A refused lookup of the CustomResourceDefinition schema would fail too, and hide a miss.
+	_, err := runValidate(
+		t,
+		dir,
+		"--include-crd-schemas",
+		"--skip-kinds",
+		"CustomResourceDefinition",
+	)
+	require.ErrorContains(
+		t,
+		err,
+		"bogus",
+		"an invalid CR should be caught against its CRD-derived schema",
+	)
 }
 
 // TestValidateIncludeCRDSchemas_PassesValidCR is the flag-on happy path: a valid
@@ -153,10 +165,17 @@ func TestValidateIncludeCRDSchemas_CatchesInvalidRenderedCR(t *testing.T) {
 
 	dir := writeRenderedCRDKustomization(t, invalidWidget)
 
-	_, err := runValidate(t, dir, "--include-crd-schemas", "--skip-kinds", "OCIRepository")
-	require.Error(
+	_, err := runValidate(
+		t,
+		dir,
+		"--include-crd-schemas",
+		"--skip-kinds",
+		"OCIRepository,CustomResourceDefinition",
+	)
+	require.ErrorContains(
 		t,
 		err,
+		"bogus",
 		"an invalid CR should be caught against a schema derived from a rendered CRD",
 	)
 }

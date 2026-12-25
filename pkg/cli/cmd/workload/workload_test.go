@@ -842,9 +842,7 @@ data: "invalid structure"
 	cmd.SetErr(&output)
 
 	err = cmd.Execute()
-	if err == nil {
-		t.Fatal("expected validation to fail for invalid manifest")
-	}
+	require.ErrorContains(t, err, "'/data'")
 }
 
 func TestValidateCmdWithKustomization(t *testing.T) {
