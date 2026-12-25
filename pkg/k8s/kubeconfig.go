@@ -72,13 +72,7 @@ func mergeKubeconfigFile(
 		return fmt.Errorf("failed to load existing kubeconfig: %w", err)
 	}
 
-	selected := existing.CurrentContext
-
-	mergeKubeconfigEntries(existing, newConfig)
-
-	if _, found := existing.Contexts[selected]; keepCurrentContext && found {
-		existing.CurrentContext = selected
-	}
+	mergeKubeconfigEntries(existing, newConfig, keepCurrentContext)
 
 	result, err := clientcmd.Write(*existing)
 	if err != nil {
@@ -94,8 +88,9 @@ func mergeKubeconfigFile(
 }
 
 // mergeKubeconfigEntries copies clusters, contexts, and users from src into dst,
-// overwriting entries with the same keys. It also updates the current context.
-func mergeKubeconfigEntries(dst, src *api.Config) {
+// overwriting entries with the same keys. It also updates the current context, unless
+// keepCurrentContext is set and dst selects a context that exists.
+func mergeKubeconfigEntries(dst, src *api.Config, keepCurrentContext bool) {
 	if dst.Clusters == nil {
 		dst.Clusters = make(map[string]*api.Cluster)
 	}
@@ -113,6 +108,11 @@ func mergeKubeconfigEntries(dst, src *api.Config) {
 	}
 
 	maps.Copy(dst.AuthInfos, src.AuthInfos)
+
+	_, selected := dst.Contexts[dst.CurrentContext]
+	if keepCurrentContext && selected {
+		return
+	}
 
 	if src.CurrentContext != "" {
 		dst.CurrentContext = src.CurrentContext
