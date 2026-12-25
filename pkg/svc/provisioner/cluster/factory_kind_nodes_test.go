@@ -47,6 +47,26 @@ func TestApplyKindNodeCounts_KeepsNodeSettings(t *testing.T) {
 	assert.Equal(t, controlPlane.ExtraPortMappings, config.Nodes[0].ExtraPortMappings)
 }
 
+// TestKindNodeCountLimit checks that a mistyped number of nodes is an error, for either kind of node.
+func TestKindNodeCountLimit(t *testing.T) {
+	t.Parallel()
+
+	for _, spec := range []v1alpha1.ClusterSpec{
+		{Distribution: v1alpha1.DistributionVanilla, ControlPlanes: 1001},
+		{Distribution: v1alpha1.DistributionVanilla, Workers: 1001},
+	} {
+		factory := clusterprovisioner.DefaultFactory{
+			DistributionConfig: &clusterprovisioner.DistributionConfig{Kind: &v1alpha4.Cluster{}},
+		}
+
+		_, _, err := factory.Create(
+			t.Context(), &v1alpha1.Cluster{Spec: v1alpha1.Spec{Cluster: spec}},
+		)
+
+		require.ErrorIs(t, err, clusterprovisioner.ErrTooManyKindNodes)
+	}
+}
+
 // TestKindMounts checks that the mirror mounts "ksail project init" wrote are dropped, so that KSail
 // configures those mirrors itself, and that an added node gets the user's mounts it cannot do without.
 func TestKindMounts(t *testing.T) {

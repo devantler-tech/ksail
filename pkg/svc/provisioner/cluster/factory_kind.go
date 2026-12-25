@@ -1,6 +1,7 @@
 package clusterprovisioner
 
 import (
+	"errors"
 	"fmt"
 	"path"
 	"path/filepath"
@@ -15,6 +16,13 @@ import (
 	"sigs.k8s.io/kind/pkg/apis/config/v1alpha4"
 )
 
+// maxKindNodes is far more than one Docker host can run. The limit keeps a mistyped number, which
+// can also come from the environment, from filling the memory with nodes.
+const maxKindNodes = 1000
+
+// ErrTooManyKindNodes is returned when a Kind cluster asks for more nodes than KSail creates.
+var ErrTooManyKindNodes = errors.New("too many nodes for a Kind cluster")
+
 func (f DefaultFactory) createKindProvisioner(
 	cluster *v1alpha1.Cluster,
 ) (Provisioner, any, error) {
@@ -26,14 +34,11 @@ func (f DefaultFactory) createKindProvisioner(
 		return createKubeadmHetznerProvisioner(cluster)
 	}
 
-	if f.DistributionConfig.Kind == nil {
-		return nil, nil, fmt.Errorf(
-			"kind config is required for Vanilla distribution: %w",
-			ErrMissingDistributionConfig,
-		)
+	kindConfig, err := f.checkedKindConfig(cluster)
+	if err != nil {
+		return nil, nil, err
 	}
 
-	kindConfig := f.DistributionConfig.Kind
 	removeScaffoldedMirrorMounts(kindConfig, kindconfigmanager.ResolveMirrorsDir(cluster))
 
 	// Apply node count overrides from CLI flags / cluster-level config.
@@ -222,6 +227,29 @@ apiServer:
 	}
 }
 
+// checkedKindConfig returns the Kind config. It is an error when there is none, or when the spec asks
+// for more nodes than maxKindNodes.
+func (f DefaultFactory) checkedKindConfig(cluster *v1alpha1.Cluster) (*v1alpha4.Cluster, error) {
+	if f.DistributionConfig.Kind == nil {
+		return nil, fmt.Errorf(
+			"kind config is required for Vanilla distribution: %w",
+			ErrMissingDistributionConfig,
+		)
+	}
+
+	spec := cluster.Spec.Cluster
+	for _, count := range []int32{spec.ControlPlanes, spec.Workers} {
+		if count > maxKindNodes {
+			return nil, fmt.Errorf(
+				"%w: %d, the limit is %d control planes and %d workers",
+				ErrTooManyKindNodes, count, maxKindNodes, maxKindNodes,
+			)
+		}
+	}
+
+	return f.DistributionConfig.Kind, nil
+}
+
 // applyKindNodeCounts applies node count overrides from CLI flags / cluster-level
 // config to the Kind config. Enables --control-planes and --workers CLI flags to
 // override the number of nodes in kind.yaml at runtime. The nodes that stay keep their settings.
@@ -251,7 +279,7 @@ const containerdRegistryDir = "/etc/containerd/certs.d/"
 // takes the running version from this config, so with an older image in the file it would recreate
 // the cluster on every run.
 func nodesOfRole(configured []v1alpha4.Node, role v1alpha4.NodeRole, count int) []v1alpha4.Node {
-	nodes := make([]v1alpha4.Node, 0, count)
+	var nodes []v1alpha4.Node
 
 	for _, node := range configured {
 		// Kind reads a node without a role as a control plane.
