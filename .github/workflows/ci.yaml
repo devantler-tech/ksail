@@ -2549,9 +2549,12 @@ jobs:
           artifact-id: ${{ needs.build-artifact.outputs.artifact-id }}
           binary-sha256: ${{ needs.build-artifact.outputs.binary-sha256 }}
 
+      # A normal try takes seconds. A machine that is still not done after five more minutes is slow
+      # for every download, and the images below are over ten times as big. So the job stops here
+      # instead of holding up the merge queue for 50 minutes and failing then.
       - name: 🔁 Restore KSail binary again
         if: steps.ksail-binary.outcome == 'failure'
-        timeout-minutes: 20
+        timeout-minutes: 5
         uses: devantler-tech/ksail/.github/actions/restore-ksail-binary@34e2f303b767285cf3f56b67437e47757148be3c
         with:
           artifact-id: ${{ needs.build-artifact.outputs.artifact-id }}
@@ -2580,7 +2583,7 @@ jobs:
 
       - name: 🔁 Download Calico migration baseline again
         if: steps.calico-baseline.outcome == 'failure'
-        timeout-minutes: 20
+        timeout-minutes: 5
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           artifact-ids: ${{ needs.build-calico-baseline.outputs.calico-baseline-artifact-id }}
