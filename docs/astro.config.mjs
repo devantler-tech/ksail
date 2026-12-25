@@ -63,21 +63,6 @@ export default defineConfig({
           tag: "link",
           attrs: { rel: "icon", type: "image/png", href: "/favicon.png", sizes: "512x512" },
         },
-        {
-          tag: "link",
-          attrs: { rel: "preconnect", href: "https://fonts.googleapis.com" },
-        },
-        {
-          tag: "link",
-          attrs: { rel: "preconnect", href: "https://fonts.gstatic.com", crossorigin: true },
-        },
-        {
-          tag: "link",
-          attrs: {
-            rel: "stylesheet",
-            href: "https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500..800&family=Hanken+Grotesque:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap",
-          },
-        },
         // Link-preview image. Starlight already declares a large-image Twitter card but sets no
         // image, so shared links rendered without one. Absolute URL: some crawlers ignore relative.
         {
@@ -123,7 +108,12 @@ export default defineConfig({
       editLink: {
         baseUrl: "https://github.com/devantler-tech/ksail/edit/main/docs/",
       },
-      customCss: ["./src/styles/custom.css"],
+      // The fonts are part of the site, so a visit makes no request to a font service.
+      customCss: [
+        "@fontsource-variable/bricolage-grotesque/opsz.css",
+        "@fontsource-variable/jetbrains-mono/wght.css",
+        "./src/styles/custom.css",
+      ],
       plugins: [
         starlightLinksValidator(),
         starlightGithubAlerts(),
