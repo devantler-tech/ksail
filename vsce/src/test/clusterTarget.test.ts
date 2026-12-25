@@ -5,7 +5,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { ClusterInfo } from "../ksail/clusterList.js";
-import { chooseCluster, chooseContext, clusterTargetArgs, contextNameArgs } from "../ksail/clusterTarget.js";
+import { chooseCluster, chooseContext, clusterTargetArgs, contextNameArgs, updateAfterPreview, updatePreviewArgs } from "../ksail/clusterTarget.js";
 
 const onDocker: ClusterInfo = { name: "dev", provider: "docker", distribution: "Vanilla" };
 const onHetzner: ClusterInfo = { name: "dev", provider: "hetzner", distribution: "Talos" };
@@ -100,4 +100,106 @@ test("backup and restore refuse an unknown context and a name on two providers",
   // KSail lists every Hetzner cluster as Talos, so the distributions do not tell them apart.
   await assert.rejects(chooseContext(asking([onDocker, onHetzner], onDocker)), /Several providers/);
   await assert.rejects(chooseContext({ ...asking([onDocker, onHetzner]), listed: onHetzner }), /Several providers/);
+});
+
+test("a preview runs the update with --dry-run", () => {
+  assert.deepEqual(updatePreviewArgs(onHetzner), [
+    "cluster", "update", "--name", "dev", "--provider", "hetzner", "--dry-run",
+  ]);
+});
+
+const applied = "cluster update --name dev --provider hetzner";
+const shown = `${applied} --dry-run`;
+const asked = 'Update cluster "dev" on hetzner';
+
+/** Run an update and record its steps. */
+async function updating(answer: string | undefined, previewError?: Error, answeredAfterMinutes = 1, output = "changes") {
+  const steps: string[] = [];
+  let time = 0;
+  const run = updateAfterPreview(onHetzner, {
+    preview: async (args) => {
+      steps.push(args.join(" "));
+      if (previewError) { throw previewError; }
+      return output;
+    },
+    ask: async (question) => {
+      steps.push(question.split("?")[0]);
+      time += answeredAfterMinutes * 60_000;
+      return answer;
+    },
+    apply: async (args) => { steps.push(args.join(" ")); },
+  }, () => time);
+  return { steps, run };
+}
+
+test("an update shows the changes, asks, and then applies them", async () => {
+  const { steps, run } = await updating("Update");
+  await run;
+  assert.deepEqual(steps, [shown, asked, applied]);
+});
+
+test("the question names what an update on Hetzner can delete", async () => {
+  const questions: string[] = [];
+  for (const target of [onHetzner, onDocker]) {
+    await updateAfterPreview(target, {
+      preview: () => Promise.resolve("changes"),
+      ask: async (question) => { questions.push(question); return undefined; },
+      apply: () => Promise.resolve(),
+    });
+  }
+  assert.match(questions[0], /delete and replace the autoscaler's servers/);
+  assert.doesNotMatch(questions[1], /autoscaler/);
+  assert.match(questions[1], /refuses to recreate .* but it can upgrade versions first/);
+});
+
+test("an update that the user does not confirm changes nothing", async () => {
+  const { steps, run } = await updating(undefined);
+  await run;
+  assert.deepEqual(steps, [shown, asked]);
+});
+
+test("an update without a preview is neither offered nor applied", async () => {
+  const { steps, run } = await updating("Update", new Error("unreachable"));
+  await assert.rejects(run, /unreachable/);
+  assert.deepEqual(steps, [shown]);
+});
+
+test("an empty preview is not offered as something to confirm", async () => {
+  const { steps, run } = await updating("Update", undefined, 1, " \n");
+  await assert.rejects(run, /did not say what would change/);
+  assert.deepEqual(steps, [shown]);
+});
+
+test("a late answer to an old preview changes nothing", async () => {
+  const { steps, run } = await updating("Update", undefined, 11);
+  await assert.rejects(run, /counts for 10 minutes/);
+  assert.deepEqual(steps, [shown, asked]);
+});
+
+test("a clock that was set back does not make an old preview count", async () => {
+  const { steps, run } = await updating("Update", undefined, -60);
+  await assert.rejects(run, /counts for 10 minutes/);
+  assert.deepEqual(steps, [shown, asked]);
+});
+
+test("only the last preview can be confirmed, and two never run at once", async () => {
+  const applied: string[] = [];
+  const apply = async (args: string[]) => { applied.push(args.join(" ")); };
+  const second = () => updateAfterPreview(onDocker, {
+    preview: () => Promise.resolve("changes"), ask: () => Promise.resolve("Update"), apply,
+  });
+
+  await updateAfterPreview(onHetzner, {
+    preview: async () => { await assert.rejects(second(), /already checking/); return "changes"; },
+    ask: () => Promise.resolve(undefined),
+    apply,
+  });
+  assert.deepEqual(applied, []);
+
+  await assert.rejects(updateAfterPreview(onHetzner, {
+    preview: () => Promise.resolve("changes"),
+    ask: async () => { await second(); return "Update"; },
+    apply,
+  }), /newer check/);
+  assert.deepEqual(applied, ["cluster update --name dev --provider docker"]);
 });
