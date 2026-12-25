@@ -332,3 +332,40 @@ func TestUnusablePartOfASchemaIsNotKept(t *testing.T) {
 		})
 	}
 }
+
+// Separate clients that share one cache stand in for separate KSail runs. One can remove a broken
+// answer while another is still judging it.
+func TestUnusableSchemaFailsInRunsThatShareACache(t *testing.T) {
+	t.Parallel()
+
+	const runs = 8
+
+	catalog, first := newSchemaCatalog(t)
+	catalog.answer(http.StatusOK, "<html></html>")
+
+	var passed atomic.Int32
+
+	for range 100 {
+		directory := t.TempDir()
+
+		var group sync.WaitGroup
+		for range runs {
+			group.Go(func() {
+				client := kubeconform.NewClient()
+				client.SetRetryConfig(1, time.Millisecond, time.Millisecond)
+				client.SetCatalogBaseURL(first.CatalogBaseURL())
+
+				err := client.ValidateBytes(
+					t.Context(), "a.yaml", []byte(widget), ignoreMissing(directory),
+				)
+				if err == nil {
+					passed.Add(1)
+				}
+			})
+		}
+
+		group.Wait()
+	}
+
+	require.Zero(t, passed.Load(), "validations that passed unchecked")
+}

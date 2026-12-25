@@ -299,7 +299,7 @@ func (v *sourceValidator) lookup(source *schemaSource, sig *resource.Signature) 
 // resource when it cannot use the schema, and does not say why.
 func (s *schemaSource) load(sig *resource.Signature) error {
 	path, schema, err := s.registry.DownloadSchema(sig.Kind, sig.Version, schemaKubernetesVersion)
-	if err != nil && s.lacks(path, err) {
+	if lacks(err) {
 		return errSchemaNotFound
 	}
 
@@ -329,16 +329,14 @@ func (s *schemaSource) load(sig *resource.Signature) error {
 }
 
 // lacks reports whether the location answered that it has no schema. The downloader uses the same
-// error for an answer that is no JSON, but it saves that answer.
-func (s *schemaSource) lacks(url string, err error) bool {
+// error type for an answer that is no JSON, so only the text tells them apart. If a new version
+// words it differently, validation fails instead of skipping the resource.
+func lacks(err error) bool {
 	notFound := &loader.NotFoundError{}
-	if !errors.As(err, &notFound) {
-		return false
-	}
 
-	_, statErr := os.Stat(cachedSchemaPath(s.cacheDir, url))
-
-	return os.IsNotExist(statErr)
+	return errors.As(err, &notFound) &&
+		(strings.HasPrefix(err.Error(), "could not find schema at ") ||
+			strings.HasPrefix(err.Error(), "could not open file "))
 }
 
 // compileSchema loads the files that a schema refers to, and checks that it is a schema.
