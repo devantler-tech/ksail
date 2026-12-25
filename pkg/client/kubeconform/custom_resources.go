@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"io"
-	"path/filepath"
 	"slices"
 	"strings"
 
@@ -62,7 +61,7 @@ func (c *Client) createDefaultValidator(
 	// place is taken by a location that never has a schema.
 	combined.withoutCatalog, err = c.createValidatorWithLocations(
 		opts,
-		append(slices.Clone(schemaLocations[1:last]), filepath.Join(cacheDir, noSchemaLocation)),
+		append(slices.Clone(schemaLocations[1:last]), noSchemaLocation),
 	)
 	if err != nil {
 		return nil, fmt.Errorf("custom resources without the catalog: %w", err)
