@@ -80,9 +80,9 @@ proves that it is the right cluster is an identifier from outside the cluster:
 
 - **Cloud providers:** the provider's permanent identifier. It is checked before every change and every
   deletion, so a cluster that was deleted and created again under the same name does not match.
-- **Local clusters:** an identifier that KSail makes at create and puts on the containers, also on
-  containers that a later update adds. A cluster made before this rule has none, so the user confirms it
-  once.
+- **Local clusters:** an identifier that KSail makes at create and puts on the containers. Where it
+  cannot do that, as with Kind, it records the Docker container IDs, at create or when the user confirms
+  an older cluster. It updates the list after its own changes and asks again when none of them match.
 - **API endpoint and certificate authority:** also in the record, and checked only by operations that
   connect to the cluster. A deletion through the provider does not need them and works when the cluster
   is stopped or broken, as ADR 0002 requires. When one of them changes for a good reason, the user binds
@@ -106,7 +106,8 @@ old resource definition would otherwise drop new status fields without an error,
 not update that definition.
 
 - **Missing:** KSail looks at the live cluster, reports what it could not read back, and never claims
-  that a setting was applied. The CLI can continue. The operator only reports until the user confirms.
+  that a setting was applied. Before the first change or deletion, the CLI shows the identifier it
+  found and the user confirms it once. The operator only reports until the user confirms.
 - **Unreadable:** changes stop, with a message that names the record. The user can then bind or adopt
   the cluster again, which checks the provider and writes a new record.
 - **Written by a newer version:** changes stop, with a message that names the version needed.
@@ -173,10 +174,13 @@ in the identity marker from ADR 0002, next to the name, distribution and provide
 - **The operator or its cluster is gone:** the CLI can take the cluster over after an explicit
   confirmation and a check with the provider. The CLI cannot know whether the operator is gone or only
   unreachable, and it says so. A takeover writes the new owner to the marker, because the CLI cannot
-  reach the lost operator's own record.
+  reach the lost operator's own record. While the cluster cannot be reached, the takeover is not
+  complete, and KSail says so. Until then the CLI may only repair, start or delete the cluster, and it
+  writes the marker before any other change.
 - **The operator comes back:** before every change and every deletion it reads both its record and the
   marker. When they disagree, or the marker cannot be read, it stops until the user confirms. After a
-  restore it only reports, even when its record was restored too.
+  restore it only reports, even when its record was restored too. The marker is not needed while the
+  operator creates a cluster, or cleans up a create, that its own recorded attempt started.
 
 The marker can be missing, and it cannot be read while the cluster is stopped. The CLI then checks the
 identifier from outside the cluster and asks the user to confirm. As ADR 0002 says, the marker never
@@ -242,7 +246,7 @@ the record, because the record holds only a reference to it.
 | Kind | Update and delete work. A changed registry is not noticed. With a mirrors directory set, an update asks to recreate the cluster |
 | K3d | Update and delete work. A changed registry is not noticed |
 | Talos | Update works when the talosconfig is there. A changed registry or ISO is not noticed. On Hetzner, a changed location, network, SSH key or firewall setting is not noticed, with or without the record |
-| VCluster, KWOK, GKE and AKS, and K3s or Vanilla on Hetzner | An update compares the components, the Flux version, the workload tag and the registry credentials, but not the cluster's own settings. Any difference other than chart values recreates the cluster after the user confirms, with or without the record |
+| VCluster, KWOK, GKE and AKS, and K3s or Vanilla on Hetzner | An update compares the components, the Flux version, the workload tag, the registry credentials and the autoscaler settings, but few of the cluster's own settings. A mirrors directory on Vanilla, or a changed pod autoscaler setting, makes every update ask to recreate the cluster. Any difference other than chart values recreates the cluster after the user confirms, with or without the record |
 | EKS | Update, delete, start and stop are refused until `eks-bind` creates the ownership record again (ADR 0003). The size of a stopped node group and the ownership of the load balancer controller are lost |
 | Operator | The annotations are written again from the wanted settings, which can hide a pending change |
 
