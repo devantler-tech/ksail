@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"net"
 	"os"
 	"path/filepath"
 	"strings"
@@ -44,6 +45,11 @@ const (
 	// staleCheckTimeout is the timeout for the lightweight API health check
 	// used to detect stale kubeconfigs (e.g., after cluster recreation).
 	staleCheckTimeout = 3 * time.Second
+
+	// unreachableCheckAttempts and unreachableCheckPause keep one lost connection from
+	// reading as an offline API server.
+	unreachableCheckAttempts = 3
+	unreachableCheckPause    = time.Second
 )
 
 // MaybeRefreshOmniKubeconfig checks whether the current kubeconfig's service-account
@@ -373,6 +379,56 @@ func IsKubeconfigStale(kubeconfigPath, kubeconfigContext string) bool {
 	}
 
 	return apierrors.IsUnauthorized(err) || apierrors.IsForbidden(err)
+}
+
+// IsAPIServerUnreachable reports whether the server the kubeconfig names cannot be connected
+// to in several attempts. An answer of any kind, a rejected credential or certificate
+// included, means that it is reachable. So does a kubeconfig that cannot be loaded: that is
+// for IsKubeconfigStale to report.
+func IsAPIServerUnreachable(
+	ctx context.Context,
+	kubeconfigPath, kubeconfigContext string,
+) bool {
+	restConfig, err := k8s.BuildRESTConfig(kubeconfigPath, kubeconfigContext)
+	if err != nil {
+		return false
+	}
+
+	restConfig.Timeout = staleCheckTimeout
+
+	clientset, err := kubernetes.NewForConfig(restConfig)
+	if err != nil {
+		return false
+	}
+
+	for attempt := 1; ; attempt++ {
+		_, err = clientset.Discovery().ServerVersion()
+		if !isConnectionFailure(err) {
+			return false
+		}
+
+		if attempt == unreachableCheckAttempts {
+			return true
+		}
+
+		select {
+		case <-ctx.Done():
+			return false
+		case <-time.After(unreachableCheckPause):
+		}
+	}
+}
+
+// isConnectionFailure reports whether err means that no server answered.
+func isConnectionFailure(err error) bool {
+	var opErr *net.OpError
+	if errors.As(err, &opErr) && opErr.Op == "dial" {
+		return true
+	}
+
+	var netErr net.Error
+
+	return errors.As(err, &netErr) && netErr.Timeout()
 }
 
 // IsTokenExpired checks whether the bearer token in the kubeconfig's specified

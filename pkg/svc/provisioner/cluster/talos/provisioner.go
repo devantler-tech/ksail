@@ -264,6 +264,12 @@ type Provisioner struct {
 	// request-scoped like
 	// revertFloatingIPEndpoint.
 	keepEndpointCertSANs bool
+	// controlPlaneAddresses holds the control planes of the last node listing. The
+	// floating-IP reconcile writes them into the certificate SANs, and a config
+	// rebuild needs them to recognise those SANs (see endpointCertSANs).
+	controlPlaneAddresses []string
+	// controlPlaneCluster is the name of the cluster controlPlaneAddresses belongs to.
+	controlPlaneCluster string
 }
 
 // NewProvisioner creates a new Provisioner.

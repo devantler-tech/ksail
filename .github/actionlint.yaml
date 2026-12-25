@@ -11,6 +11,10 @@ paths:
       # GitHub supports an ordered concurrency queue, but actionlint v1.7.12
       # does not recognize the queue key yet.
       - 'unexpected key "queue" for "concurrency" section'
+  .github/workflows/probe-hetzner-health-check.yaml:
+    ignore:
+      # Same as above: actionlint v1.7.12 does not recognize the queue key yet.
+      - 'unexpected key "queue" for "concurrency" section'
 self-hosted-runner:
   labels:
     # GitHub-hosted Docker runner whose label is newer than our actionlint version.
