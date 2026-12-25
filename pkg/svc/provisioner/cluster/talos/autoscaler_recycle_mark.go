@@ -160,6 +160,9 @@ func (p *Provisioner) completeAutoscalerRecycle(
 // resumeRestoredPools marks the servers of a restored pool that still have the old setup for
 // replacement, and forgets the listed servers that no longer exist. It runs before the
 // template is saved, so that a change saved together with the pool reaches them as well.
+//
+// The servers are listed after the Secret was read, or a server that another update adds to
+// the list in between would look deleted.
 func (p *Provisioner) resumeRestoredPools(ctx context.Context, clusterName string) error {
 	kubeclient, err := p.newSecretKubeclient("autoscaler servers of restored pools")
 	if err != nil {
@@ -171,12 +174,12 @@ func (p *Provisioner) resumeRestoredPools(ctx context.Context, clusterName strin
 		return err
 	}
 
-	servers, err := hzProvider.ListClusterAutoscalerNodes(ctx, clusterName)
-	if err != nil {
-		return fmt.Errorf("listing autoscaler nodes of restored pools: %w", err)
-	}
-
 	return updateAutoscalerConfigSecret(ctx, kubeclient, func(secret *corev1.Secret) error {
+		servers, err := hzProvider.ListClusterAutoscalerNodes(ctx, clusterName)
+		if err != nil {
+			return fmt.Errorf("listing autoscaler nodes of restored pools: %w", err)
+		}
+
 		return p.markRestoredPoolServers(secret, servers)
 	})
 }
@@ -517,22 +520,37 @@ func (p *Provisioner) PendingServerReplacement(
 		return false, err
 	}
 
-	if hasPendingAutoscalerRecycle(secret) {
+	// The servers are not listed yet, and the autoscaler can create one at any moment.
+	if secret.Annotations[autoscalerRecyclePendingAnnotation] == autoscalerRecycleEveryServer {
 		return true, nil
 	}
 
-	return p.hasRestoredPoolServers(ctx, clusterName, secret)
+	return p.hasListedServers(ctx, clusterName, secret)
 }
 
-// hasRestoredPoolServers reports whether a pool with servers of the old setup is configured again.
-func (p *Provisioner) hasRestoredPoolServers(
+// hasListedServers reports whether a server that the Secret lists for replacement still exists
+// in a configured pool. That includes the servers of a removed pool that is configured again.
+func (p *Provisioner) hasListedServers(
 	ctx context.Context,
 	clusterName string,
 	secret *corev1.Secret,
 ) (bool, error) {
 	listed, err := removedPoolServerIDs(secret)
-	if err != nil || len(listed) == 0 {
+	if err != nil {
 		return false, err
+	}
+
+	if mark := secret.Annotations[autoscalerRecyclePendingAnnotation]; mark != "" {
+		marked, parseErr := parseAutoscalerRecycleMark(mark)
+		if parseErr != nil {
+			return false, parseErr
+		}
+
+		listed = append(listed, marked...)
+	}
+
+	if len(listed) == 0 {
+		return false, nil
 	}
 
 	hzProvider, err := p.hetznerProvider()
@@ -542,10 +560,10 @@ func (p *Provisioner) hasRestoredPoolServers(
 
 	servers, err := hzProvider.ListClusterAutoscalerNodes(ctx, p.resolveClusterName(clusterName))
 	if err != nil {
-		return false, fmt.Errorf("listing servers of restored pools: %w", err)
+		return false, fmt.Errorf("listing servers to replace: %w", err)
 	}
 
-	restored, _ := p.splitRestoredPoolServers(listed, servers)
+	configured, _ := p.splitRestoredPoolServers(listed, servers)
 
-	return len(restored) > 0, nil
+	return len(configured) > 0, nil
 }

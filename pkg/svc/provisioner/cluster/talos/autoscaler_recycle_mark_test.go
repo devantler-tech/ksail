@@ -21,6 +21,7 @@ import (
 	talosprovisioner "github.com/devantler-tech/ksail/v7/pkg/svc/provisioner/cluster/talos"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -56,6 +57,8 @@ type recycleMarkFixture struct {
 	onListed func()
 	// removedPool holds the servers whose pool is no longer configured.
 	removedPool []int
+	// onRestart runs after the autoscaler was restarted, with the mutex held.
+	onRestart func()
 }
 
 func newRecycleMarkFixture(t *testing.T) *recycleMarkFixture {
@@ -94,6 +97,12 @@ func (f *recycleMarkFixture) serve(
 		serveAutoscalerRetrySecret(t, f.client, writer, request)
 	case path == "/apis/apps/v1/namespaces/kube-system/deployments":
 		serveAutoscalerRetryDeploymentList(t, f.client, writer, request)
+	case path == "/apis/apps/v1/namespaces/kube-system/deployments/cluster-autoscaler":
+		serveAutoscalerRetryDeployment(t, f.client, writer, request)
+
+		if request.Method == http.MethodPatch && f.onRestart != nil {
+			f.set(f.onRestart)
+		}
 	case path == "/servers":
 		f.listServers(writer)
 	case strings.HasPrefix(path, "/servers/") && request.Method == http.MethodDelete:
@@ -894,6 +903,123 @@ func checkMarkSetMeanwhile(t *testing.T, mark string) {
 	}
 
 	assert.GreaterOrEqual(t, listings, 3, "before, while and after the servers are listed")
+}
+
+// Another update saves its settings right after this one restarted the autoscaler, and stops
+// before it restarts it as well. New servers would then boot the older settings, so no server
+// may be deleted until the autoscaler runs with the saved ones.
+func TestAutoscalerRecycleRestartsForSettingsSavedMeanwhile(t *testing.T) {
+	t.Setenv(autoscalerRetryEnvironmentVariable, "test-token")
+
+	fixture := startedWithServers(t, 1)
+
+	_, err := fixture.client.AppsV1().Deployments("kube-system").Create(
+		t.Context(), readyAutoscalerDeployment(), metav1.CreateOptions{},
+	)
+	require.NoError(t, err)
+
+	const otherSetting = "OTHER_SETTING"
+
+	restarts, running := 0, ""
+
+	fixture.onRestart = func() {
+		secret, getErr := fixture.client.CoreV1().Secrets("kube-system").Get(
+			t.Context(), "cluster-autoscaler-config", metav1.GetOptions{},
+		)
+		assert.NoError(t, getErr)
+
+		restarts++
+		running = string(secret.Data[otherSetting])
+
+		if restarts == 1 {
+			fixture.changeSecret(t, func(secret *corev1.Secret) {
+				secret.Data[otherSetting] = []byte("new")
+			})
+		}
+	}
+	fixture.set(func() {
+		fixture.onDelete = func(int) { assert.Equal(t, "new", running) }
+	})
+
+	require.NoError(t, fixture.update(t, encryptedConfigs(t), newServersDiff()))
+	assert.Equal(t, []int{1}, fixture.deletedServers())
+	assert.Equal(t, 2, restarts)
+}
+
+func readyAutoscalerDeployment() *appsv1.Deployment {
+	return &appsv1.Deployment{
+		Name: "cluster-autoscaler", Namespace: "kube-system",
+		Labels: map[string]string{"app.kubernetes.io/instance": "cluster-autoscaler"},
+		Spec:   appsv1.DeploymentSpec{Replicas: new(int32(1))},
+		Status: appsv1.DeploymentStatus{
+			Replicas: 1, UpdatedReplicas: 1, ReadyReplicas: 1, AvailableReplicas: 1,
+		},
+	}
+}
+
+// A second server is added to the list of removed pools just after the servers were listed.
+// Its pool is configured again, so it must be replaced like the first one.
+func TestAutoscalerRecycleOfRestoredPoolKeepsServerAddedMeanwhile(t *testing.T) {
+	t.Setenv(autoscalerRetryEnvironmentVariable, "test-token")
+
+	fixture := startedWithServers(t, 2)
+	configs := loadConfigs(t)
+	list := func(servers string) {
+		fixture.changeSecret(t, func(secret *corev1.Secret) {
+			secret.Annotations = map[string]string{recycleRemovedPoolsAnnotation: servers}
+		})
+	}
+
+	list("2")
+
+	added := false
+
+	fixture.set(func() {
+		fixture.onListed = func() {
+			if added {
+				return
+			}
+
+			added = true
+			fixture.servers = append(fixture.servers, 3)
+
+			list("2,3")
+		}
+	})
+
+	require.NoError(t, fixture.update(t, configs, nil))
+	require.NoError(t, fixture.update(t, configs, nil))
+	assert.Equal(t, []int{2, 3}, fixture.deletedServers())
+	assert.Empty(t, fixture.mark(t))
+	assert.Empty(t, fixture.removedPoolServers(t))
+}
+
+// Nothing is left to ask about when every listed server is gone already.
+func TestPendingServerReplacementWithoutServers(t *testing.T) {
+	t.Setenv(autoscalerRetryEnvironmentVariable, "test-token")
+
+	configs := loadConfigs(t)
+	fixture := stoppedAfterFirstServer(t, configs)
+	pending := func() bool {
+		found, err := newAutoscalerImageRetryProvisioner(t, fixture.url, configs).
+			PendingServerReplacement(t.Context(), "test-cluster")
+		require.NoError(t, err)
+
+		return found
+	}
+
+	fixture.set(func() { fixture.servers = []int{3} })
+	assert.False(t, pending(), "the listed servers are gone")
+
+	require.NoError(t, fixture.update(t, configs, nil))
+	assert.Equal(t, []int{1}, fixture.deletedServers())
+	assert.Empty(t, fixture.mark(t))
+
+	fixture.changeSecret(t, func(secret *corev1.Secret) {
+		secret.Annotations = map[string]string{recyclePendingAnnotation: "all"}
+	})
+	fixture.set(func() { fixture.servers = nil })
+	assert.True(t, pending(), "the autoscaler can create a server before they are listed")
 }
 
 // The command asks before servers are deleted that no setting mentions.

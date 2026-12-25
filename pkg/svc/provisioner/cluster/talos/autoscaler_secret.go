@@ -195,8 +195,10 @@ func (p *Provisioner) convergeAutoscalerBaseline(
 	)
 
 	if recyclePending || required {
-		// Read before the autoscaler restarts: when another update saves other settings from
-		// here on, this one must neither list servers for them nor report them as done.
+		// Read before the restart below, also when the autoscaler restarted for this change
+		// already: it then runs with these settings or with later ones. When another update
+		// saves other settings from here on, this one must neither list servers for them nor
+		// report them as done.
 		recycle, err = p.newAutoscalerRecycle(ctx)
 		if err != nil {
 			return err
@@ -204,7 +206,7 @@ func (p *Provisioner) convergeAutoscalerBaseline(
 	}
 
 	if imageChanged || recycle != nil {
-		err = p.activateAutoscalerRollout(ctx, changed, required)
+		err = p.activateAutoscalerRollout(ctx, required && !changed, !changed || recycle != nil)
 		if err != nil {
 			return err
 		}
@@ -253,20 +255,20 @@ func (p *Provisioner) acknowledgeAutoscalerImage(
 }
 
 // activateAutoscalerRollout makes the autoscaler run with the saved template before any
-// existing server is touched. A Secret that changed just now is already marked and its
-// autoscaler already restarted; otherwise a replacement that starts now is marked first.
+// existing server is touched. With mark set it marks every server first: a Secret that
+// changed just now is already marked.
 func (p *Provisioner) activateAutoscalerRollout(
 	ctx context.Context,
-	changed, recycleStarts bool,
+	mark, restart bool,
 ) error {
-	if recycleStarts && !changed {
+	if mark {
 		err := p.startAutoscalerRecycle(ctx)
 		if err != nil {
 			return err
 		}
 	}
 
-	return p.activateAutoscalerTemplate(ctx, !changed)
+	return p.activateAutoscalerTemplate(ctx, restart)
 }
 
 // replaceMarkedAutoscalerServers replaces the servers the Secret marks and then removes the
