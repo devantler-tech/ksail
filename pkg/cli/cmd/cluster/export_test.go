@@ -15,6 +15,7 @@ import (
 	"github.com/devantler-tech/ksail/v7/pkg/cli/setup"
 	"github.com/devantler-tech/ksail/v7/pkg/cli/setup/localregistry"
 	eksctlclient "github.com/devantler-tech/ksail/v7/pkg/client/eksctl"
+	"github.com/devantler-tech/ksail/v7/pkg/client/k9s"
 	ksailconfigmanager "github.com/devantler-tech/ksail/v7/pkg/fsutil/configmanager/ksail"
 	talosconfigmanager "github.com/devantler-tech/ksail/v7/pkg/fsutil/configmanager/talos"
 	"github.com/devantler-tech/ksail/v7/pkg/k8s"
@@ -1268,4 +1269,13 @@ func ExportLoadMutationConfig(cmd *cobra.Command) (*v1alpha1.Cluster, error) {
 // ExportNewDiscoverer exports newDiscoverer for testing.
 func ExportNewDiscoverer(deps ListDeps) *clusterdiscovery.Discoverer {
 	return newDiscoverer(deps)
+}
+
+// ExportSetK9sExecutor makes `cluster connect` call execute in place of k9s and returns a restore
+// function.
+func ExportSetK9sExecutor(execute func()) func() {
+	previous := newK9sClient
+	newK9sClient = func() *k9s.Client { return k9s.NewClientWithExecutor(execute) }
+
+	return func() { newK9sClient = previous }
 }
