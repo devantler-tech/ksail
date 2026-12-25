@@ -12,6 +12,8 @@
   },
   "dependencies": {
     "@astrojs/starlight": "^0.43.3",
+    "@fontsource-variable/bricolage-grotesque": "^5.3.2",
+    "@fontsource-variable/jetbrains-mono": "^5.3.1",
     "astro": "^7.5.2",
     "astro-mermaid": "^2.2.2",
     "mermaid": "^12.4.1",
