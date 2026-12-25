@@ -270,8 +270,10 @@ voters and readiness through the original API route.
 KSail chooses the servers to remove before it checks them. If a selected server
 fails a safety check, removal stops; KSail does not pick an older server instead.
 Empty the selected servers first. Removal refuses a selected server that has
-application pods, even terminating or completed ones, attached Hetzner volumes,
+pods outside a DaemonSet, even terminating or completed ones, attached Hetzner volumes,
 delete protection, a floating IP, Longhorn membership or unqualified local storage.
+DaemonSet pods do not stop a removal, also when they belong to an application: they stop
+with their server. If your application must finish its work first, stop its DaemonSet pods yourself.
 Before cordoning any target, KSail verifies that the API server address in the selected
 kubeconfig context belongs to the retained floating IP or a retained control plane.
 KSail refuses to change the floating IP and remove control planes in one update. Turn
@@ -289,10 +291,10 @@ seconds to catch up; any other failed check stops the removal. After the leave c
 repeats its read-only checks for a few minutes, so a brief API failure is less likely to
 leave a removal half finished.
 Kubernetes and etcd handle these operations separately, so a change during the leave call
-can still stop deletion and require recovery review. Only node agents and native static pods
+can still stop deletion and require recovery review. Only DaemonSet pods and native static pods
 with rebuildable system volumes are permitted. KSail cordons the exact Node UID;
 this path never evicts or deletes Pods through the API, so it does not consult
-PodDisruptionBudgets. Removing the server still stops the node agents and static
+PodDisruptionBudgets. Removing the server still stops the DaemonSet pods and static
 Pods left on it. The kube-apiserver audit log directory that Talos keeps on each
 control plane is removed with its server; other writable log mounts refuse.
 

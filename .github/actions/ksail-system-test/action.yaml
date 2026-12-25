@@ -194,9 +194,10 @@ inputs:
       cluster its ksail-owned floating API address, empties the control plane
       KSail will remove (the newest one that does not hold that address), lowers
       spec.cluster.controlPlanes by one and applies it via `ksail cluster update
-      --force`. It then asserts the server and Node are gone, the API still
-      answers through the floating address with etcd healthy, the placement
-      fence refused Pods on the server during the removal and is gone, the record
+      --force`. It asks the API about twice a second meanwhile and fails when no good
+      answer comes for more than five seconds. It then asserts the server and Node are gone, the
+      API still answers through the floating address with etcd healthy, the placement
+      fence refused Pods on the server all through the removal and is gone, the record
       is verified, and a second update finds nothing to change. Needs an explicit
       --name and at least four control planes, so three remain.
     required: false
@@ -1207,28 +1208,61 @@ runs:
         echo "=== Emptying ${TARGET_NAME} (server ${TARGET_ID}) before removal ==="
         kubectl drain "$TARGET_NAME" --ignore-daemonsets --delete-emptydir-data --force --timeout=10m
 
-        # Ask for a Pod directly on the target every second. A dry run creates nothing. While
-        # KSail removes the server, its placement fence must refuse these requests.
-        FENCE_LOG="$LOG_DIR/cluster-scale-down-fence.log"
-        FENCE_OVERRIDES=$(jq -nc --arg node "$TARGET_NAME" \
-          '{apiVersion: "v1", spec: {nodeName: $node, tolerations: [{operator: "Exists"}]}}')
-        while true; do
-          kubectl run fence-probe --image=registry.k8s.io/pause:3.10 --restart=Never \
-            --dry-run=server --request-timeout=5s --overrides="$FENCE_OVERRIDES" || true
-          sleep 1
-        done >"$FENCE_LOG" 2>&1 &
-        FENCE_PROBE=$!
-        trap 'kill "$FENCE_PROBE" 2>/dev/null || true' EXIT
-
         echo "=== Lowering the control plane from ${BEFORE} to ${AFTER} ==="
         yq -i ".spec.cluster.controlPlanes = ${AFTER}" ksail.yaml
         SCALE_ARGS=$(printf '%s\n' "$UPDATE_ARGS" | sed -E "s/(^|[[:space:]])--control-planes([[:space:]]+|=)[0-9]+([[:space:]]|$)/\1--control-planes ${AFTER}\3/")
+        # Ask the API all the way through the removal, with a copy of the kubeconfig that the
+        # update cannot change. A short outage would otherwise be over before the checks below.
+        API_WATCH="$GITHUB_WORKSPACE/.github/actions/ksail-system-test/watch-kubernetes-api.sh"
+        API_LOG="$LOG_DIR/cluster-scale-down-api.log"
+        WATCH_DIR=$(mktemp -d "${RUNNER_TEMP:-/tmp}/api-watch.XXXXXX")
+        kubectl config view --raw --minify --flatten >"$WATCH_DIR/kubeconfig"
+        bash "$API_WATCH" watch "$WATCH_DIR/kubeconfig" "$API_LOG" "$WATCH_DIR/stop" &
+        WATCH_PID=$!
+        # Ask for a Pod directly on the target all the while. KSail's placement fence must refuse it.
+        FENCE_WATCH="$GITHUB_WORKSPACE/.github/actions/ksail-system-test/watch-placement-fence.sh"
+        FENCE_LOG="$LOG_DIR/cluster-scale-down-fence.log"
+        bash "$FENCE_WATCH" watch "$WATCH_DIR/kubeconfig" "$TARGET_NAME" "$FENCE_LOG" "$WATCH_DIR/stop" &
+        FENCE_PID=$!
+        trap 'touch "$WATCH_DIR/stop"; wait "$WATCH_PID" "$FENCE_PID" || true' EXIT
+        for _ in {1..20}; do
+          if grep -q ' ok$' "$API_LOG" 2>/dev/null && grep -q ' accepted$' "$FENCE_LOG" 2>/dev/null; then
+            break
+          fi
+          sleep 1
+        done
+        if ! grep -q ' ok$' "$API_LOG"; then
+          echo "❌ ERROR: the API could not be reached before the removal started"
+          exit 1
+        fi
+        if ! grep -q ' accepted$' "$FENCE_LOG"; then
+          echo "❌ ERROR: a test Pod was not allowed on ${TARGET_NAME} before the removal started"
+          exit 1
+        fi
+        UPDATE_STATUS=0
         # shellcheck disable=SC2086
         ksail cluster update --force --distribution "$DISTRIBUTION" --provider "$PROVIDER" $SCALE_ARGS $K8S_VERSION_FLAG \
-          2>&1 | tee "$LOG_DIR/cluster-update-scale-down.log"
-
-        kill "$FENCE_PROBE"
-        trap - EXIT
+          2>&1 | tee "$LOG_DIR/cluster-update-scale-down.log" || UPDATE_STATUS=$?
+        touch "$WATCH_DIR/stop"
+        # A watcher that died leaves a log without its end, which the check below refuses.
+        wait "$WATCH_PID" || true
+        wait "$FENCE_PID" || true
+        echo "=== Did the API answer during the removal? ==="
+        API_STATUS=0
+        bash "$API_WATCH" verify "$API_LOG" || API_STATUS=$?
+        echo "=== Did the placement fence hold during the removal? ==="
+        FENCE_STATUS=0
+        bash "$FENCE_WATCH" verify "$FENCE_LOG" || FENCE_STATUS=$?
+        if (( UPDATE_STATUS != 0 )); then
+          echo "❌ ERROR: the update that removes the control plane failed"
+          exit "$UPDATE_STATUS"
+        fi
+        if (( API_STATUS != 0 )); then
+          exit "$API_STATUS"
+        fi
+        if (( FENCE_STATUS != 0 )); then
+          exit "$FENCE_STATUS"
+        fi
 
         echo "=== Verifying the removal ==="
         SERVERS=$(control_plane_servers)
@@ -1262,10 +1296,6 @@ runs:
         kubectl get --raw='/readyz?verbose' | tee "$LOG_DIR/cluster-scale-down-readyz.log"
         if ! grep -q '^\[+\]etcd ok' "$LOG_DIR/cluster-scale-down-readyz.log"; then
           echo "❌ ERROR: the API server does not report etcd healthy after the removal"
-          exit 1
-        fi
-        if ! grep -q "ValidatingAdmissionPolicy 'ksail-control-plane-removal-" "$FENCE_LOG"; then
-          echo "❌ ERROR: the placement fence never refused a Pod on ${TARGET_NAME}"
           exit 1
         fi
         FENCE_LEFT=$(kubectl get validatingadmissionpolicies,validatingadmissionpolicybindings \
