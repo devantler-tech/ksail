@@ -407,6 +407,7 @@ func TestUpdateCommandAsksFirst(t *testing.T) {
 		"fewer nodes, consented":          {fewer, "--yes", "", 1, nil},
 		"fewer nodes, declined":           {fewer, "", declined, 0, nil},
 		"fewer nodes, confirmed":          {fewer, "", confirmed, 1, nil},
+		"reboot, confirmed":               {reboot, "", confirmed, 1, nil},
 		"reboot, declined":                {reboot, "", declined, 0, nil},
 		"another cluster":                 {more, other, "", 0, cluster.ErrOtherClusterConsentRequired},
 		"another cluster, declined":       {more, other, declined, 0, nil},
@@ -416,16 +417,15 @@ func TestUpdateCommandAsksFirst(t *testing.T) {
 			t.Cleanup(confirm.SetTTYCheckerForTests(func() bool { return test.answer != "" }))
 			t.Cleanup(confirm.SetStdinReaderForTests(strings.NewReader(test.answer)))
 
-			provisioner := pinnedUpgraderFake()
-			provisioner.diff = test.diff()
+			provisioner := waitingUpgraderFake(test.diff())
 
-			_, _, err := executeUpdateCommand(t, provisioner, strings.Fields(test.args)...)
+			_, _, err := executeUpdateCommandIn(
+				t, provisioner, waitingTalosConfig(t), strings.Fields(test.args)...,
+			)
 			require.ErrorIs(t, err, test.refusal)
 			assert.Equal(t, test.updates, provisioner.updates)
 
-			if strings.HasPrefix(test.args, other) {
-				assert.Empty(t, provisioner.upgrades, "stopped before the version upgrade")
-			}
+			assert.Len(t, provisioner.upgrades, test.updates, "stopped before the version upgrade")
 		})
 	}
 }

@@ -386,8 +386,13 @@ func (o *updateOrchestrator) confirmTarget() (bool, error) {
 }
 
 // confirmChanges asks before changes that remove, reboot or replace nodes. It returns whether rolling
-// node replacement is authorized, and whether the update should proceed.
+// node replacement is authorized, and whether the update should proceed. It does not ask again
+// about changes that the user agreed to before a version upgrade.
 func (o *updateOrchestrator) confirmChanges(diff *clusterupdate.UpdateResult) (bool, bool, error) {
+	if o.agreed.covers(diff) {
+		return o.agreed.rolling, true, nil
+	}
+
 	proceed, err := confirmNodeRemoval(o.cmd, o.clusterName, diff, o.consent)
 	if err != nil || !proceed {
 		return false, false, err

@@ -24,8 +24,9 @@ const (
 	missingSchemaLifetime = 24 * time.Hour
 	// missingSchemaSuffix keeps these records apart from the schemas in the cache.
 	missingSchemaSuffix = ".missing"
-	// noSchemaLocation is a location inside the cache directory that never has a schema.
-	noSchemaLocation = "no-schema/{{.ResourceKind}}.json"
+	// noSchemaLocation never has a schema. It is a fixed relative path, because the engine
+	// reads a location as a URL and a template: a user's folder name could break either.
+	noSchemaLocation = ".ksail-no-schema/{{.ResourceKind}}.json"
 )
 
 // missingSchemas remembers in the schema cache which types the catalog does not have.
@@ -96,6 +97,10 @@ func (m *missingSchemas) schemaPath(sig *resource.Signature) string {
 // forgetMissingSchemas removes all records, so that the next run asks the catalog again.
 func forgetMissingSchemas(directory string) error {
 	entries, err := os.ReadDir(directory)
+	if os.IsNotExist(err) {
+		return nil
+	}
+
 	if err != nil {
 		return fmt.Errorf("list missing schemas: %w", err)
 	}

@@ -3,6 +3,8 @@ title: Cluster Provisioning
 description: Create and manage local Kubernetes clusters with a single command — supporting Vanilla, K3s, Talos, VCluster, and KWOK distributions.
 ---
 
+import DemoVideo from "../../../components/DemoVideo.astro";
+
 Create and manage local Kubernetes clusters with a single command. KSail:
 
 - Supports [Vanilla, K3s, Talos, VCluster, and KWOK](/concepts/#distributions) distributions, with [EKS](/distributions/eks/) scaffolding available
@@ -20,10 +22,10 @@ ksail cluster create
 
 The full lifecycle — create a real cluster, inspect it, deploy a workload, and tear it down:
 
-<video class="demo-recording" autoplay loop muted playsinline controls aria-label="KSail full cluster lifecycle demo">
-  <source src="/demos/cluster-lifecycle.mp4" type="video/mp4" />
-  <img class="demo-recording" src="/demos/cluster-lifecycle.gif" alt="KSail creates a real Kind cluster, shows cluster info, deploys an nginx workload that reaches Running, then deletes the cluster" />
-</video>
+<DemoVideo
+  src="/demos/cluster-lifecycle.mp4"
+  label="KSail creates a real Kind cluster, shows cluster info, deploys an nginx workload that reaches Running, then deletes the cluster"
+/>
 
 ## Ephemeral Clusters
 
@@ -47,7 +49,8 @@ ksail cluster update --dry-run --output json | jq .recreateRequired
 
 Without `--yes`, KSail asks before it removes nodes, and before it updates another cluster than `ksail.yaml` describes
 (another name, context, provider or distribution). It also asks when you name a cluster without a `ksail.yaml`, because
-everything else is then set to the defaults. Without a terminal, as in CI, such an update stops until you pass `--yes`.
+everything else is then set to the defaults. Without a terminal, as in CI, such an update stops until you pass `--yes`. KSail asks
+about the planned changes before it upgrades Kubernetes or the distribution, so an update that you decline upgrades nothing.
 
 ## Drift Detection
 

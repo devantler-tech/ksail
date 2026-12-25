@@ -459,7 +459,7 @@ ports:
 
 **Default:** ` + bt + `talos/` + bt + ` directory
 
-Talos uses a directory structure for [Talos machine configuration patches](https://www.talos.dev/latest/reference/configuration/). Place YAML patch files in ` + bt + `talos/cluster/` + bt + ` (all nodes), ` + bt + `talos/control-planes/` + bt + `, or ` + bt + `talos/workers/` + bt + `:
+Talos uses a directory structure for [Talos machine configuration patches](https://docs.siderolabs.com/talos/v1.14/reference/configuration/overview). Place YAML patch files in ` + bt + `talos/cluster/` + bt + ` (all nodes), ` + bt + `talos/control-planes/` + bt + `, or ` + bt + `talos/workers/` + bt + `:
 
 ` + cbt + `yaml
 # talos/cluster/kubelet.yaml  (applies to all nodes)
@@ -469,7 +469,7 @@ machine:
       max-pods: "250"
 ` + cbt + `
 
-See [Talos Configuration Reference](https://www.talos.dev/latest/reference/configuration/) for patch syntax. Use ` + bt + `spec.cluster.talos` + bt + ` to configure node counts:
+See [Talos Configuration Reference](https://docs.siderolabs.com/talos/v1.14/reference/configuration/overview) for patch syntax. Use ` + bt + `spec.cluster.talos` + bt + ` to configure node counts:
 
 ` + cbt + `yaml
 spec:

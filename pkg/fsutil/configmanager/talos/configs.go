@@ -570,6 +570,13 @@ func (c *Configs) ExtractSecrets() (*secrets.Bundle, error) {
 	return bundle, nil
 }
 
+// UsesKubernetesDocuments reports whether the config keeps the Kubernetes settings in documents
+// of their own, which only Talos 1.14 and later can read.
+func (c *Configs) UsesKubernetesDocuments() bool {
+	return c != nil && c.versionContract != nil &&
+		c.versionContract.MultidocKubernetesConfigSupported()
+}
+
 // KubernetesVersion returns the Kubernetes version used for this config.
 // Falls back to DefaultKubernetesVersion if not set.
 func (c *Configs) KubernetesVersion() string {
@@ -1005,13 +1012,59 @@ type MirrorRegistry struct {
 // It adds both the mirror endpoints and the registry config with insecureSkipVerify: true
 // to allow HTTP connections to local registry containers.
 func (c *Configs) ApplyMirrorRegistries(mirrors []MirrorRegistry) error {
-	if len(mirrors) == 0 || c.bundle == nil {
+	if len(mirrors) == 0 {
 		return nil
 	}
 
-	// Define the patcher function that adds mirrors and registry configs
-	patcher := func(cfg *v1alpha1.Config) error {
+	return c.patchRoles(func(cfg *v1alpha1.Config) error {
 		return applyMirrorsToConfig(cfg, mirrors)
+	})
+}
+
+// UpdateMirrorEndpoints lets update change the addresses of the registry mirrors in the control
+// plane config, and then in the worker config. It gets the addresses by registry host.
+func (c *Configs) UpdateMirrorEndpoints(update func(endpoints map[string][]string)) error {
+	return c.patchRoles(func(cfg *v1alpha1.Config) error {
+		if cfg.MachineConfig == nil {
+			return nil
+		}
+
+		initRegistryMaps(cfg)
+
+		//nolint:staticcheck // MachineRegistries is deprecated but still functional in Talos v1.x
+		mirrors := cfg.MachineConfig.MachineRegistries.RegistryMirrors
+		endpoints := make(map[string][]string, len(mirrors))
+
+		for host, mirror := range mirrors {
+			if mirror != nil {
+				endpoints[host] = mirror.MirrorEndpoints
+			}
+		}
+
+		update(endpoints)
+
+		for host, mirror := range mirrors {
+			if _, keep := endpoints[host]; mirror != nil && !keep {
+				delete(mirrors, host)
+			}
+		}
+
+		for host, addresses := range endpoints {
+			if mirrors[host] == nil {
+				mirrors[host] = &v1alpha1.RegistryMirrorConfig{}
+			}
+
+			mirrors[host].MirrorEndpoints = addresses
+		}
+
+		return nil
+	})
+}
+
+// patchRoles changes the control plane config and the worker config.
+func (c *Configs) patchRoles(patcher func(cfg *v1alpha1.Config) error) error {
+	if c.bundle == nil {
+		return nil
 	}
 
 	// Apply to control plane config

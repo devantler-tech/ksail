@@ -141,8 +141,9 @@ data: invalid
 		t.Fatal("expected invalid manifest to fail validation")
 	}
 
-	// Check that it's a validation error
-	if !strings.Contains(err.Error(), "validation failed") {
+	// The schema must have rejected the data: a failed download is a validation error too.
+	if !errors.Is(err, kubeconform.ErrValidationFailed) ||
+		!strings.Contains(err.Error(), "'/data'") {
 		t.Fatalf("expected validation error, got: %v", err)
 	}
 }
@@ -258,8 +259,9 @@ data: "this is not valid"
 	if err == nil {
 		t.Fatal("expected invalid YAML to fail validation")
 	}
-	// Check that it's a validation error
-	if !strings.Contains(err.Error(), "validation failed") {
+	// The schema must have rejected the data: a failed download is a validation error too.
+	if !errors.Is(err, kubeconform.ErrValidationFailed) ||
+		!strings.Contains(err.Error(), "'/data'") {
 		t.Fatalf("expected validation error, got: %v", err)
 	}
 }
@@ -576,7 +578,12 @@ func TestValidateBytes_SchemaLocation_ValidatesCatalogAbsentCRD(t *testing.T) {
 func TestValidateBytes_SchemaLocation_AbsentMeansKindIgnored(t *testing.T) {
 	t.Parallel()
 
+	catalog := httptest.NewServer(http.NotFoundHandler())
+	t.Cleanup(catalog.Close)
+
 	client := kubeconform.NewClient()
+	client.SetCatalogBaseURL(catalog.URL + "/")
+
 	ctx := context.Background()
 
 	// Without the schema location the kind has no schema; IgnoreMissingSchemas

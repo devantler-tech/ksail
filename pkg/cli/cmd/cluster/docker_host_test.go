@@ -20,17 +20,23 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// oldKernelInvoker runs Docker operations against a host that only answers what kernel it
+func oldKernelInvoker(t *testing.T) func(*cobra.Command, func(dockerpkg.Client) error) error {
+	t.Helper()
+
+	return kernelInvoker(t, "6.8.0-117-generic")
+}
+
+// kernelInvoker runs Docker operations against a host that only answers what kernel it
 // has. Any other request, such as creating a registry, fails the test.
-func oldKernelInvoker(
-	t *testing.T,
+func kernelInvoker(
+	t *testing.T, kernel string,
 ) func(*cobra.Command, func(dockerpkg.Client) error) error {
 	t.Helper()
 
 	return func(_ *cobra.Command, operation func(dockerpkg.Client) error) error {
 		client := dockerpkg.NewMockAPIClient(t)
 		client.EXPECT().Info(mock.Anything).
-			Return(system.Info{KernelVersion: "6.8.0-117-generic"}, nil)
+			Return(system.Info{KernelVersion: kernel}, nil)
 
 		return operation(client)
 	}

@@ -53,20 +53,7 @@ func (p *Provisioner) Update(
 	oldSpec, newSpec *v1alpha1.ClusterSpec,
 	opts clusterupdate.UpdateOptions,
 ) (*clusterupdate.UpdateResult, error) {
-	// Compute diff to determine what changed
-	diff, diffErr := p.DiffConfig(ctx, name, oldSpec, newSpec)
-
-	// Detect disruptive config changes (encryption, CNI, disk quota) and merge
-	// into diff before PrepareUpdate, so --dry-run includes wipe-required changes.
-	p.mergeDisruptiveChanges(ctx, name, diff, diffErr)
-
-	// Detect Hetzner server-type changes (rolling node replacement) and merge into
-	// diff before PrepareUpdate, so the --force gate and apply phase both see them.
-	p.mergeServerTypeRollingChanges(ctx, name, diff, diffErr)
-
-	result, proceed, prepErr := clusterupdate.PrepareUpdate(
-		diff, diffErr, opts, clustererr.ErrRecreationRequired,
-	)
+	diff, result, proceed, prepErr := p.planUpdate(ctx, name, oldSpec, newSpec, opts)
 	if !proceed {
 		return result, p.maskErr(prepErr)
 	}
@@ -78,6 +65,49 @@ func (p *Provisioner) Update(
 	p.maskUpdateResult(result)
 
 	return result, p.maskErr(err)
+}
+
+// CheckUpdate refuses what Update would refuse before its first change. It only reads.
+func (p *Provisioner) CheckUpdate(
+	ctx context.Context,
+	name string,
+	oldSpec, newSpec *v1alpha1.ClusterSpec,
+	opts clusterupdate.UpdateOptions,
+) error {
+	_, result, proceed, err := p.planUpdate(ctx, name, oldSpec, newSpec, opts)
+	if err == nil && proceed {
+		err = p.validateUpdatePlan(result)
+	}
+
+	return p.maskErr(err)
+}
+
+// planUpdate determines what changed and refuses what the options do not allow. It returns the
+// changes, the result to record them in, and whether the update should proceed.
+func (p *Provisioner) planUpdate(
+	ctx context.Context,
+	name string,
+	oldSpec, newSpec *v1alpha1.ClusterSpec,
+	opts clusterupdate.UpdateOptions,
+) (*clusterupdate.UpdateResult, *clusterupdate.UpdateResult, bool, error) {
+	diff, diffErr := p.DiffConfig(ctx, name, oldSpec, newSpec)
+
+	// Detect disruptive config changes (encryption, CNI, disk quota) and merge
+	// into diff before PrepareUpdate, so --dry-run includes wipe-required changes.
+	p.mergeDisruptiveChanges(ctx, name, diff, diffErr)
+
+	// Detect Hetzner server-type changes (rolling node replacement) and merge into
+	// diff before PrepareUpdate, so the --force gate and apply phase both see them.
+	p.mergeServerTypeRollingChanges(ctx, name, diff, diffErr)
+
+	result, proceed, err := clusterupdate.PrepareUpdate(
+		diff, diffErr, opts, clustererr.ErrRecreationRequired,
+	)
+	if err != nil {
+		return diff, result, false, fmt.Errorf("plan update: %w", err)
+	}
+
+	return diff, result, proceed, nil
 }
 
 // maskUpdateResult hides server addresses in the applied and failed change
@@ -1119,6 +1149,11 @@ func (p *Provisioner) diffConfig(
 		return nil, ErrMinimumControlPlanes
 	}
 
+	formatErr := p.checkConfigFormatAfterSkippedUpgrade(ctx, name)
+	if formatErr != nil {
+		return nil, formatErr
+	}
+
 	// Compare control plane count
 	if oldSpec.ControlPlanes != newSpec.ControlPlanes {
 		result.InPlaceChanges = append(result.InPlaceChanges, clusterupdate.Change{
@@ -1528,23 +1563,14 @@ func (p *Provisioner) syncSecretsFromCluster(
 		return nil
 	}
 
-	nodes, err := p.getNodesByRole(ctx, clusterName)
+	err := p.checkConfigFormat(ctx, clusterName)
 	if err != nil {
-		return fmt.Errorf("failed to discover nodes for secret sync: %w", err)
+		return err
 	}
 
-	var cpIP string
-
-	for _, node := range nodes {
-		if node.Role == RoleControlPlane {
-			cpIP = node.IP
-
-			break
-		}
-	}
-
-	if cpIP == "" {
-		return fmt.Errorf("%w: cluster %q", ErrNoControlPlaneForSecretSync, clusterName)
+	cpIP, err := p.controlPlaneForSecretSync(ctx, clusterName)
+	if err != nil {
+		return err
 	}
 
 	existingSecrets, runningConfig, endpointIP, err := p.fetchClusterSecretsAndEndpoint(ctx, cpIP)
@@ -1562,7 +1588,7 @@ func (p *Provisioner) syncSecretsFromCluster(
 		return fmt.Errorf("failed to update configs with cluster endpoint: %w", err)
 	}
 
-	err = rebuilt.ApplyMirrorRegistries(p.clusterMirrors(clusterName, runningConfig))
+	err = p.useClusterMirrors(ctx, clusterName, runningConfig, rebuilt)
 	if err != nil {
 		return fmt.Errorf("failed to use the registry mirrors of the cluster: %w", err)
 	}
@@ -1577,6 +1603,25 @@ func (p *Provisioner) syncSecretsFromCluster(
 	)
 
 	return nil
+}
+
+// controlPlaneForSecretSync returns the address of a control plane of the cluster.
+func (p *Provisioner) controlPlaneForSecretSync(
+	ctx context.Context,
+	clusterName string,
+) (string, error) {
+	nodes, err := p.getNodesByRole(ctx, clusterName)
+	if err != nil {
+		return "", fmt.Errorf("failed to discover nodes for secret sync: %w", err)
+	}
+
+	for _, node := range nodes {
+		if node.Role == RoleControlPlane {
+			return node.IP, nil
+		}
+	}
+
+	return "", fmt.Errorf("%w: cluster %q", ErrNoControlPlaneForSecretSync, clusterName)
 }
 
 // fetchClusterSecretsAndEndpoint connects to a control-plane node via the Talos

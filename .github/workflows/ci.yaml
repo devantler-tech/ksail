@@ -776,7 +776,7 @@ jobs:
       || (github.event_name == 'pull_request'
       && github.event.pull_request.head.repo.full_name == github.repository
       && needs.changes.outputs.govuln-allowlist == 'true')
-    uses: devantler-tech/.github/.github/workflows/validate-go-project.yaml@0dc304b6d3fea7076184f4487f09635708c72ae7 # v27.3.2
+    uses: devantler-tech/.github/.github/workflows/validate-go-project.yaml@ec3f8c93253b92d0211a23b2e562c63824fff71e # v27.3.3
     # The canonical defaults make a default-branch run answer "did the check run" rather than
     # "did the diff touch a Go file". On main the branch's green IS the protection
     # signal, so a path filter that skips the suite or the scan leaves main green
@@ -1838,6 +1838,8 @@ jobs:
             # A test that failed after a network error may pass on a rerun. Name
             # it, and only it: a network error in a test that passed, or in the
             # one beside it, explains nothing. Output itself stays private.
+            # internal/testutil/schemacache sends downloads to 127.0.0.1:1, which
+            # refuses them. A test that failed there fails on every rerun too.
             network_failures="$(jq -Rnr '
               limit(5; foreach (inputs | fromjson? | objects
                 | select(.Package | strings
@@ -1850,18 +1852,77 @@ jobs:
                   | ($event.Package + "/" + $test) as $name
                   | if $event.Action == "output" and ($event.Output | type) == "string"
                       and ($event.Output | test("failed downloading schema|giving up after [0-9]+ attempt|TLS handshake timeout|i/o timeout|connection reset by peer|no such host|server misbehaving|network is unreachable"))
-                    then .network[$key] = true
+                    then .network[$key] = (if .network[$key] == "refused" or ($event.Output | test("127\\.0\\.0\\.1:1([^0-9]|$)"))
+                      then "refused" else "network" end)
                     elif $event.Action == "fail" and .network[$key] and (.seen[$name] | not)
                       and ($test | test("^Test[A-Z0-9_][A-Za-z0-9_]{0,127}$"))
-                    then .seen[$name] = true | .emit = $name
+                    then .seen[$name] = true | .emit = .network[$key] + " " + $name
                     else . end;
                   .emit // empty))
             ' "$sandbox/test.log")"
-            while IFS= read -r name; do
-              if [ -n "$name" ]; then
-                printf "::error::Network error in a failed test, a rerun may pass: %s\n" "$name"
-              fi
+            while read -r kind name; do
+              case "$kind" in
+                refused)
+                  printf "::error::Refused download in a failed test, a rerun will fail too. Store the missing schema, see internal/testutil/schemacache/testdata/README.md: %s\n" "$name" ;;
+                network)
+                  printf "::error::Network error in a failed test, a rerun may pass: %s\n" "$name" ;;
+              esac
             done <<< "$network_failures"
+            # Say where and how a test failed, so one random failure is enough to
+            # find its cause. Only test file names, line numbers and these fixed
+            # words are printed. A timeout or a crash outside the test itself fails
+            # the package without failing a test, so report those with the package.
+            causes="$(jq -Rnr '
+              def kind:
+                if test("^panic: test timed out after") then "timed out"
+                elif test("^panic: ") then "panic"
+                elif test("connection refused") then "connection refused"
+                elif test("connection reset by peer") then "connection reset"
+                elif test("cannot assign requested address|address already in use") then "no free port"
+                elif test("too many open files") then "too many open files"
+                elif test("context deadline exceeded|Client\\.Timeout exceeded") then "deadline exceeded"
+                elif test("\\bEOF\\b") then "connection closed"
+                else empty end;
+              def place:
+                capture("^\\s+(\\S*/)?(?<place>[a-z0-9_]{1,80}_test\\.go:[0-9]{1,6})(:| \\+0x)") | .place;
+              def details: ((.kinds | unique) + .places[-3:]) | join(", ");
+              limit(10; foreach (inputs | fromjson? | objects
+                | select(.Package | strings
+                    | test("^github\\.com/devantler-tech/ksail/v7(/[[:alnum:]_.-]+)*$"))) as $event
+                ({tests: {}, seen: {}, emit: []};
+                  .emit = []
+                  | $event.Package as $package
+                  | if $event.Action == "output" and ($event.Test | type) == "string"
+                      and ($event.Output | type) == "string"
+                    then ([$event.Output | kind]) as $kinds
+                      | ([$event.Output | place]) as $places
+                      | if $kinds + $places == [] then .
+                        else (.tests[$package][$event.Test] // {kinds: [], places: []}) as $old
+                          | .tests[$package][$event.Test] = {
+                              kinds: ($old.kinds + $kinds | unique),
+                              places: (($old.places - $places) + $places)[-3:]}
+                        end
+                    elif ($event.Action | IN("pass", "skip", "fail")) then
+                      (.tests[$package] // {}) as $tests
+                      | (if $event.Action != "fail" then []
+                         elif ($event.Test | type) == "string" then
+                           [$tests[$event.Test] | values | {test: $event.Test, details: details}]
+                         else [$tests | to_entries[] | select(.value.kinds | any(. == "panic" or . == "timed out"))
+                           | {test: .key, details: (.value | details)}] end) as $found
+                      | (if ($event.Test | type) == "string" then del(.tests[$package][$event.Test])
+                         else del(.tests[$package]) end)
+                      | reduce ($found[] | (.test | split("/")[0]) as $test
+                          | select($test | test("^Test[A-Z0-9_][A-Za-z0-9_]{0,127}$"))
+                          | $package + "/" + $test + ": " + .details) as $line
+                          (.; if .seen[$line] then . else .seen[$line] = true | .emit += [$line] end)
+                    else . end;
+                  .emit[]))
+            ' "$sandbox/test.log")"
+            while IFS= read -r cause; do
+              if [ -n "$cause" ]; then
+                printf "::error::Cause of a failed test: %s\n" "$cause"
+              fi
+            done <<< "$causes"
             # BuildEvent output may identify a runner resource failure, but it
             # can also contain private paths and test data. Emit fixed labels
             # only; ordinary test Output must never become a build diagnosis.
@@ -2178,7 +2239,7 @@ jobs:
       # This job already waits for the producer. Reuse its exact sealed bytes
       # instead of restoring Go modules or compiling again after cache eviction.
       - name: 📥 Restore KSail binary
-        uses: devantler-tech/ksail/.github/actions/restore-ksail-binary@1f8b35c8b43c06357e4d95bff8e3af354895e893
+        uses: devantler-tech/ksail/.github/actions/restore-ksail-binary@34e2f303b767285cf3f56b67437e47757148be3c
         with:
           artifact-id: ${{ needs.build-artifact.outputs.artifact-id }}
           binary-sha256: ${{ needs.build-artifact.outputs.binary-sha256 }}
@@ -2484,7 +2545,7 @@ jobs:
         timeout-minutes: 2
         continue-on-error: true
         # Pin the identical published action until actionlint supports $/ references.
-        uses: devantler-tech/ksail/.github/actions/restore-ksail-binary@1f8b35c8b43c06357e4d95bff8e3af354895e893
+        uses: devantler-tech/ksail/.github/actions/restore-ksail-binary@34e2f303b767285cf3f56b67437e47757148be3c
         with:
           artifact-id: ${{ needs.build-artifact.outputs.artifact-id }}
           binary-sha256: ${{ needs.build-artifact.outputs.binary-sha256 }}
@@ -2492,7 +2553,7 @@ jobs:
       - name: 🔁 Restore KSail binary again
         if: steps.ksail-binary.outcome == 'failure'
         timeout-minutes: 20
-        uses: devantler-tech/ksail/.github/actions/restore-ksail-binary@1f8b35c8b43c06357e4d95bff8e3af354895e893
+        uses: devantler-tech/ksail/.github/actions/restore-ksail-binary@34e2f303b767285cf3f56b67437e47757148be3c
         with:
           artifact-id: ${{ needs.build-artifact.outputs.artifact-id }}
           binary-sha256: ${{ needs.build-artifact.outputs.binary-sha256 }}
@@ -3125,7 +3186,7 @@ jobs:
         with:
           persist-credentials: false
       - name: 🧹 Free runner disk
-        uses: devantler-tech/ksail/.github/actions/free-disk-space@1f8b35c8b43c06357e4d95bff8e3af354895e893
+        uses: devantler-tech/ksail/.github/actions/free-disk-space@34e2f303b767285cf3f56b67437e47757148be3c
       - name: ⚙️ Setup Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
@@ -3217,14 +3278,14 @@ jobs:
     name: Retired repository links
     permissions:
       contents: read
-    uses: devantler-tech/.github/.github/workflows/validate-retired-repo-links.yaml@0dc304b6d3fea7076184f4487f09635708c72ae7 # v27.3.2
+    uses: devantler-tech/.github/.github/workflows/validate-retired-repo-links.yaml@ec3f8c93253b92d0211a23b2e562c63824fff71e # v27.3.3
 
   megalinter:
     name: MegaLinter
     if: ${{ !inputs.run_local_recovery_trial }}
     permissions:
       contents: read
-    uses: devantler-tech/.github/.github/workflows/validate-megalinter.yaml@0dc304b6d3fea7076184f4487f09635708c72ae7 # v27.3.2
+    uses: devantler-tech/.github/.github/workflows/validate-megalinter.yaml@ec3f8c93253b92d0211a23b2e562c63824fff71e # v27.3.3
     with:
       flavor: go
       use-current-actionlint: true
@@ -3279,7 +3340,7 @@ jobs:
       ]
     if: ${{ always() }}
     steps:
-      - uses: devantler-tech/.github/actions/aggregate-job-checks@0dc304b6d3fea7076184f4487f09635708c72ae7 # v27.3.2
+      - uses: devantler-tech/.github/actions/aggregate-job-checks@ec3f8c93253b92d0211a23b2e562c63824fff71e # v27.3.3
         with:
           check-workflow-startup: ${{ contains(fromJSON('["pull_request","push","merge_group"]'), github.event_name) }}
           job-results: >-
