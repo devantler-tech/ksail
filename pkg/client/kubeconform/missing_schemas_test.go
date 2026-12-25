@@ -211,6 +211,23 @@ func TestRequiredSchemaStillFailsWhenRememberedAsMissing(t *testing.T) {
 	require.Equal(t, int32(2), catalog.requests.Load())
 }
 
+func TestCachedSchemaIsUsedAlthoughTheTypeWasRememberedAsMissing(t *testing.T) {
+	t.Parallel()
+
+	catalog, client := newSchemaCatalog(t)
+	opts := ignoreMissing(t.TempDir())
+	require.NoError(t, client.ValidateBytes(t.Context(), "a.yaml", []byte(widget), opts))
+
+	// A run that needs every schema downloads the one the catalog has since gained.
+	catalog.answer(http.StatusOK, `{"required": ["spec"]}`)
+
+	required := *opts
+	required.IgnoreMissingSchemas = false
+	require.Error(t, client.ValidateBytes(t.Context(), "a.yaml", []byte(widget), &required))
+
+	require.Error(t, client.ValidateBytes(t.Context(), "a.yaml", []byte(widget), opts))
+}
+
 func TestSuppliedSchemaIsUsedWhenTheCatalogHasNone(t *testing.T) {
 	t.Parallel()
 

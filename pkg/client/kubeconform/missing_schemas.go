@@ -35,9 +35,17 @@ type missingSchemas struct {
 	skipKinds []string
 }
 
-// known reports whether the catalog recently had no schema for the type.
+// known reports whether the catalog recently had no schema for the type. A schema
+// that reached the cache after the record was written is newer evidence.
 func (m *missingSchemas) known(sig *resource.Signature) bool {
-	info, err := os.Stat(m.schemaPath(sig) + missingSchemaSuffix)
+	path := m.schemaPath(sig)
+
+	_, err := os.Stat(path)
+	if !os.IsNotExist(err) {
+		return false
+	}
+
+	info, err := os.Stat(path + missingSchemaSuffix)
 	if err != nil {
 		return false
 	}
