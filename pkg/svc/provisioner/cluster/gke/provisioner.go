@@ -215,18 +215,12 @@ func (p *Provisioner) Exists(ctx context.Context, name string) (bool, error) {
 		return false, nil
 	}
 
-	clusters, err := p.client.ListClusters(ctx, p.project, p.listLocation())
+	_, found, err := p.client.FindCluster(ctx, p.project, p.listLocation(), target)
 	if err != nil {
 		return false, fmt.Errorf("gke list clusters: %w", err)
 	}
 
-	for _, cluster := range clusters {
-		if cluster.GetName() == target {
-			return true, nil
-		}
-	}
-
-	return false, nil
+	return found, nil
 }
 
 // resolveName returns the caller-supplied name when set, otherwise falls
@@ -257,18 +251,16 @@ func (p *Provisioner) resolveLocation(ctx context.Context, clusterName string) (
 		return p.location, nil
 	}
 
-	clusters, err := p.client.ListClusters(ctx, p.project, gcp.AllLocations)
+	cluster, found, err := p.client.FindCluster(ctx, p.project, gcp.AllLocations, clusterName)
 	if err != nil {
 		return "", fmt.Errorf("resolve cluster location: %w", err)
 	}
 
-	for _, cluster := range clusters {
-		if cluster.GetName() == clusterName {
-			return cluster.GetLocation(), nil
-		}
+	if !found {
+		return "", fmt.Errorf("%w: %s", ErrClusterNotFound, clusterName)
 	}
 
-	return "", fmt.Errorf("%w: %s", ErrClusterNotFound, clusterName)
+	return cluster.GetLocation(), nil
 }
 
 // confirmGone looks for the cluster itself. A failed delete can also miss its own operation, which

@@ -90,7 +90,7 @@ The record belongs to one cluster. If you change the distribution or the provide
 | Omni       | `endpoint`, `endpointEnvVar`                                 |
 | Kubernetes | `kubeconfig`, `kubeconfigEnvVar`, `context`, `contextEnvVar` |
 
-The operator compares these settings, not the values of the environment variables. If you give a variable the login of another account, the operator does not notice.
+The operator compares these settings, not the values of the environment variables. If you give a variable the login of another account, the operator does not notice. If you then delete the resource, it takes the cluster for gone, and the cluster keeps running.
 
 The operator also waits with a delete, so that the first cluster does not keep running unnoticed: the resource, and its namespace if you delete that too, stay until you set the fields back. You can still edit a resource that is being deleted. To move to another distribution or place, delete the resource and create a new one.
 

@@ -234,16 +234,24 @@ func TestReconcile_AFailedCreateWithoutAPlace(t *testing.T) {
 }
 
 // A cluster that was removed by hand must not keep its resource from being deleted. Any other
-// failure must, or the cluster would keep running unnoticed.
+// failure must, or the cluster would keep running unnoticed. That includes a delete that misses only
+// a part, such as the network, while the servers still run.
 func TestReconcile_DeletesTheResourceOfAMissingCluster(t *testing.T) {
 	t.Parallel()
 
+	notFound := fmt.Errorf("delete: %w", clustererr.ErrClusterNotFound)
+
 	for name, test := range map[string]struct {
 		deleteErr error
+		exists    bool
+		existsErr error
 		gone      bool
 	}{
-		"already gone": {fmt.Errorf("delete: %w", clustererr.ErrClusterNotFound), true},
-		"other error":  {errBoom, false},
+		"already gone":   {deleteErr: notFound, gone: true},
+		"partly gone":    {deleteErr: notFound, exists: true},
+		"lookup failed":  {deleteErr: notFound, existsErr: errBoom},
+		"another error":  {deleteErr: errBoom},
+		"plain deletion": {exists: true, gone: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -253,7 +261,7 @@ func TestReconcile_DeletesTheResourceOfAMissingCluster(t *testing.T) {
 			fakeClient, got := reconcileTwice(t, newUnrecordedCluster(), prov)
 			assertOwned(t, got, metav1.ConditionTrue, "CreatedByOperator")
 
-			prov.deleteErr = test.deleteErr
+			prov.deleteErr, prov.exists, prov.existsErr = test.deleteErr, test.exists, test.existsErr
 
 			require.NoError(t, fakeClient.Delete(context.Background(), got))
 

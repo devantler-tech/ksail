@@ -36,6 +36,9 @@ const (
 	reasonExistsCheckFailed = "ExistsCheckFailed"
 )
 
+// errPartlyGone is reported when a delete cannot find the cluster, but parts of it still exist.
+var errPartlyGone = errors.New("parts of the cluster still exist, delete them with your provider")
+
 // errNotOwned is reported when the expected name belongs to something the operator did not create.
 var errNotOwned = errors.New("this name is taken by something the operator did not create")
 
@@ -255,21 +258,32 @@ func (r *ClusterReconciler) deleteLeftovers(ctx context.Context, cluster *v1alph
 }
 
 // deleteIfPresent deletes the cluster. One that is already gone counts as deleted, or its resource
-// could never be removed.
+// could never be removed. A delete may look at one part only, such as the network, so the cluster
+// counts as gone only when its lookup finds nothing either.
 func deleteIfPresent(
 	ctx context.Context,
 	provisioner clusterprovisioner.Provisioner,
 	cluster *v1alpha1.Cluster,
 ) error {
-	err := provisioner.Delete(ctx, ProvisionedName(cluster))
-	if errors.Is(err, clustererr.ErrClusterNotFound) {
-		logf.FromContext(ctx).
-			Info("the cluster is already gone", "cluster", ProvisionedName(cluster))
+	name := ProvisionedName(cluster)
 
-		return nil
+	err := provisioner.Delete(ctx, name)
+	if !errors.Is(err, clustererr.ErrClusterNotFound) {
+		return err //nolint:wrapcheck // The callers say what was being deleted.
 	}
 
-	return err //nolint:wrapcheck // The callers say what was being deleted.
+	exists, existsErr := provisioner.Exists(ctx, name)
+	if existsErr != nil {
+		return fmt.Errorf("look for the cluster after %w: %w", err, existsErr)
+	}
+
+	if exists {
+		return fmt.Errorf("%w: %w", errPartlyGone, err)
+	}
+
+	logf.FromContext(ctx).Info("the cluster is already gone", "cluster", name)
+
+	return nil
 }
 
 // createFailed reports whether the operator's last create failed without leaving a cluster. It counts

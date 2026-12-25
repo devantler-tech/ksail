@@ -343,10 +343,23 @@ func TestListClustersRejectsAnIncompleteListing(t *testing.T) {
 		},
 	}
 
-	_, err := newTestClient(t, fake).ListClusters(t.Context(), "proj", "-")
+	client := newTestClient(t, fake)
+
+	_, err := client.ListClusters(t.Context(), "proj", "-")
 
 	require.ErrorIs(t, err, gke.ErrIncompleteListing)
-	assert.ErrorContains(t, err, "us-central1-a")
+	require.ErrorContains(t, err, "us-central1-a")
+
+	_, _, err = client.FindCluster(t.Context(), "proj", "-", "two")
+
+	require.ErrorIs(t, err, gke.ErrIncompleteListing)
+
+	// The missing zone does not matter for a cluster that another zone has.
+	cluster, found, err := client.FindCluster(t.Context(), "proj", "-", "one")
+
+	require.NoError(t, err)
+	assert.True(t, found)
+	assert.Equal(t, "one", cluster.GetName())
 }
 
 func TestListClustersWrapsError(t *testing.T) {

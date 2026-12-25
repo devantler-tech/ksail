@@ -539,8 +539,43 @@ func TestDelete_AnIncompleteListingIsNoProof(t *testing.T) {
 		},
 	}
 
-	err := newProvisioner(t, fake, "", nil, nil).Delete(t.Context(), "")
+	provisioner := newProvisioner(t, fake, "", nil, nil)
+
+	err := provisioner.Delete(t.Context(), "")
 
 	require.ErrorIs(t, err, gke.ErrIncompleteListing)
-	assert.NotErrorIs(t, err, clustererr.ErrClusterNotFound)
+	require.NotErrorIs(t, err, clustererr.ErrClusterNotFound)
+
+	_, err = provisioner.Exists(t.Context(), "")
+
+	require.ErrorIs(t, err, gke.ErrIncompleteListing)
+}
+
+// A zone that does not answer must not block a cluster in another zone.
+func TestDelete_FindsAClusterInAnIncompleteListing(t *testing.T) {
+	t.Parallel()
+
+	deleted := ""
+	fake := &fakeClusterManager{
+		listFunc: func(*containerpb.ListClustersRequest) (*containerpb.ListClustersResponse, error) {
+			return &containerpb.ListClustersResponse{
+				Clusters:     []*containerpb.Cluster{namedCluster("gke-default", "europe-north1")},
+				MissingZones: []string{"us-central1-a"},
+			}, nil
+		},
+		deleteFunc: func(req *containerpb.DeleteClusterRequest) (*containerpb.Operation, error) {
+			deleted = req.GetName()
+
+			return doneOperation("op-delete"), nil
+		},
+	}
+	provisioner := newProvisioner(t, fake, "", nil, nil)
+
+	exists, err := provisioner.Exists(t.Context(), "")
+
+	require.NoError(t, err)
+	assert.True(t, exists)
+
+	require.NoError(t, provisioner.Delete(t.Context(), ""))
+	assert.Equal(t, "projects/test-project/locations/europe-north1/clusters/gke-default", deleted)
 }
