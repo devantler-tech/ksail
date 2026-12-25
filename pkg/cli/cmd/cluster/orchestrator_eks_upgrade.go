@@ -53,13 +53,18 @@ func (o *updateOrchestrator) runEKSUpdate(
 	// Keep the version change in the final preview, but do not route it through
 	// the node-group/component Updater after the Upgrader has applied it.
 	summary := plan.summary(diff)
-	displayChangesSummary(o.cmd, &summary)
+	o.showChanges(&summary)
 
 	if o.dryRun {
 		return reportDryRun(o.cmd, &summary)
 	}
 
 	if plan.upgrader != nil {
+		proceed, err := o.settle(updater, currentSpec, diff)
+		if err != nil || !proceed {
+			return err
+		}
+
 		err = plan.upgrader.UpgradeKubernetes(
 			o.cmd.Context(),
 			o.clusterName,

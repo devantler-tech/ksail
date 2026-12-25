@@ -53,20 +53,7 @@ func (p *Provisioner) Update(
 	oldSpec, newSpec *v1alpha1.ClusterSpec,
 	opts clusterupdate.UpdateOptions,
 ) (*clusterupdate.UpdateResult, error) {
-	// Compute diff to determine what changed
-	diff, diffErr := p.DiffConfig(ctx, name, oldSpec, newSpec)
-
-	// Detect disruptive config changes (encryption, CNI, disk quota) and merge
-	// into diff before PrepareUpdate, so --dry-run includes wipe-required changes.
-	p.mergeDisruptiveChanges(ctx, name, diff, diffErr)
-
-	// Detect Hetzner server-type changes (rolling node replacement) and merge into
-	// diff before PrepareUpdate, so the --force gate and apply phase both see them.
-	p.mergeServerTypeRollingChanges(ctx, name, diff, diffErr)
-
-	result, proceed, prepErr := clusterupdate.PrepareUpdate(
-		diff, diffErr, opts, clustererr.ErrRecreationRequired,
-	)
+	diff, result, proceed, prepErr := p.planUpdate(ctx, name, oldSpec, newSpec, opts)
 	if !proceed {
 		return result, p.maskErr(prepErr)
 	}
@@ -78,6 +65,49 @@ func (p *Provisioner) Update(
 	p.maskUpdateResult(result)
 
 	return result, p.maskErr(err)
+}
+
+// CheckUpdate refuses what Update would refuse before its first change. It only reads.
+func (p *Provisioner) CheckUpdate(
+	ctx context.Context,
+	name string,
+	oldSpec, newSpec *v1alpha1.ClusterSpec,
+	opts clusterupdate.UpdateOptions,
+) error {
+	_, result, proceed, err := p.planUpdate(ctx, name, oldSpec, newSpec, opts)
+	if err == nil && proceed {
+		err = p.validateUpdatePlan(result)
+	}
+
+	return p.maskErr(err)
+}
+
+// planUpdate determines what changed and refuses what the options do not allow. It returns the
+// changes, the result to record them in, and whether the update should proceed.
+func (p *Provisioner) planUpdate(
+	ctx context.Context,
+	name string,
+	oldSpec, newSpec *v1alpha1.ClusterSpec,
+	opts clusterupdate.UpdateOptions,
+) (*clusterupdate.UpdateResult, *clusterupdate.UpdateResult, bool, error) {
+	diff, diffErr := p.DiffConfig(ctx, name, oldSpec, newSpec)
+
+	// Detect disruptive config changes (encryption, CNI, disk quota) and merge
+	// into diff before PrepareUpdate, so --dry-run includes wipe-required changes.
+	p.mergeDisruptiveChanges(ctx, name, diff, diffErr)
+
+	// Detect Hetzner server-type changes (rolling node replacement) and merge into
+	// diff before PrepareUpdate, so the --force gate and apply phase both see them.
+	p.mergeServerTypeRollingChanges(ctx, name, diff, diffErr)
+
+	result, proceed, err := clusterupdate.PrepareUpdate(
+		diff, diffErr, opts, clustererr.ErrRecreationRequired,
+	)
+	if err != nil {
+		return diff, result, false, fmt.Errorf("plan update: %w", err)
+	}
+
+	return diff, result, proceed, nil
 }
 
 // maskUpdateResult hides server addresses in the applied and failed change
