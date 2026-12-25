@@ -38,12 +38,10 @@ func changesNeedingConsent(diff *clusterupdate.UpdateResult) []clusterupdate.Cha
 
 // settleBeforeUpgrade asks and refuses before the first version upgrade, so that an update that
 // stops has changed nothing (#9132). An upgrade that recreates the cluster asks for itself. It
-// returns whether the update should proceed. planned holds disruptive changes that comparing the
-// settings does not find.
+// returns whether the update should proceed.
 func (o *updateOrchestrator) settleBeforeUpgrade(
 	upgrader clusterupdate.Upgrader,
 	recreates bool,
-	planned ...clusterupdate.Change,
 ) (bool, error) {
 	o.versionsReconciled = true
 
@@ -58,8 +56,6 @@ func (o *updateOrchestrator) settleBeforeUpgrade(
 	}
 
 	dropSkippedVersions(o.cmd.Context(), io.Discard, upgrader, diff)
-
-	diff.RebootRequired = append(diff.RebootRequired, planned...)
 
 	if !o.consent && diff.NeedsUserConfirmation() {
 		o.showChanges(diff)

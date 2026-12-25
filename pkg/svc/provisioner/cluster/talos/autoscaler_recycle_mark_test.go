@@ -838,6 +838,8 @@ func TestAutoscalerRecycleWithoutServersKeepsMarkSetMeanwhile(t *testing.T) {
 	t.Setenv(autoscalerRetryEnvironmentVariable, "test-token")
 
 	// The other update stopped before or after it saved the list of servers.
+	//
+	//nolint:paralleltest // the test sets an environment variable
 	for _, mark := range []string{"all", "2"} {
 		t.Run(mark, func(t *testing.T) { checkMarkSetMeanwhile(t, mark) })
 	}

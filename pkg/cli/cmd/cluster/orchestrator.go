@@ -1464,14 +1464,9 @@ func (o *updateOrchestrator) computeUpdateDiff(
 	// differently behind an unchanged spec)
 	checkChartValuesDrift(o.cmd, o.ctx, diffEngine, diff)
 
-	err = o.addServerReplacement(updater, diff)
-	if err != nil {
-		return nil, nil, err
-	}
-
 	promoteUnsupportedInPlaceChanges(updater, diff)
 
-	return currentSpec, diff, nil
+	return currentSpec, diff, o.addServerReplacement(updater, diff)
 }
 
 func promoteUnsupportedInPlaceChanges(

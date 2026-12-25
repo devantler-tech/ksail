@@ -56,19 +56,3 @@ func TestUnfinishedServerReplacementNeedsAnAnswer(t *testing.T) {
 		})
 	}
 }
-
-// A new boot image reboots nodes, so it is part of the question too.
-//
-//nolint:paralleltest // uses t.Chdir and replaces the process's stdout/stderr.
-func TestADeclinedBootImageInstallsNothing(t *testing.T) {
-	t.Cleanup(confirm.SetTTYCheckerForTests(func() bool { return true }))
-	t.Cleanup(confirm.SetStdinReaderForTests(strings.NewReader("no\n")))
-
-	provisioner := waitingUpgraderFake(nil)
-	provisioner.imageChanged = true
-
-	_, _, err := executeUpdateCommandIn(t, provisioner, waitingTalosConfig(t))
-	require.NoError(t, err)
-	assert.Empty(t, provisioner.upgrades)
-	assert.Zero(t, provisioner.updates)
-}

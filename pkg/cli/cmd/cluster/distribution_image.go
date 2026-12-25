@@ -40,7 +40,7 @@ func (o *updateOrchestrator) reconcileDistributionImage(
 		return false, nil
 	}
 
-	proceed, err := o.settleBeforeUpgrade(upgrader, false, distributionImageChange())
+	proceed, err := o.settleBeforeUpgrade(upgrader, false)
 	if err != nil || !proceed {
 		return !proceed && err == nil, err
 	}

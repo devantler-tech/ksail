@@ -17,7 +17,6 @@ import (
 	"github.com/siderolabs/talos/pkg/machinery/config/configloader"
 	"github.com/siderolabs/talos/pkg/machinery/constants"
 	corev1 "k8s.io/api/core/v1"
-	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/util/retry"
@@ -513,20 +512,24 @@ func (p *Provisioner) PendingServerReplacement(
 		return false, err
 	}
 
-	secret, err := clientset.CoreV1().Secrets(autoscalerConfigSecretNamespace).
-		Get(ctx, autoscalerConfigSecretName, metav1.GetOptions{})
-	if apierrors.IsNotFound(err) {
-		return false, nil
-	}
-
+	secret, err := readAutoscalerConfigSecret(ctx, clientset)
 	if err != nil {
-		return false, fmt.Errorf("checking for servers to replace: %w", err)
+		return false, err
 	}
 
 	if hasPendingAutoscalerRecycle(secret) {
 		return true, nil
 	}
 
+	return p.hasRestoredPoolServers(ctx, clusterName, secret)
+}
+
+// hasRestoredPoolServers reports whether a pool with servers of the old setup is configured again.
+func (p *Provisioner) hasRestoredPoolServers(
+	ctx context.Context,
+	clusterName string,
+	secret *corev1.Secret,
+) (bool, error) {
 	listed, err := removedPoolServerIDs(secret)
 	if err != nil || len(listed) == 0 {
 		return false, err

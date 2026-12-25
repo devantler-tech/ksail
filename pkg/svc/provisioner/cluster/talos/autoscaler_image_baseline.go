@@ -22,20 +22,34 @@ var errAutoscalerImageBaselineChanged = errors.New(
 
 var errAutoscalerSnapshotImageUnavailable = errors.New("autoscaler snapshot image is unavailable")
 
+// readAutoscalerConfigSecret returns the saved autoscaler settings, or an empty Secret when none
+// are saved yet.
+func readAutoscalerConfigSecret(
+	ctx context.Context,
+	clientset kubernetes.Interface,
+) (*corev1.Secret, error) {
+	secret, err := clientset.CoreV1().Secrets(autoscalerConfigSecretNamespace).
+		Get(ctx, autoscalerConfigSecretName, metav1.GetOptions{})
+	if apierrors.IsNotFound(err) {
+		return &corev1.Secret{}, nil
+	}
+
+	if err != nil {
+		return nil, fmt.Errorf("checking pending autoscaler rollout: %w", err)
+	}
+
+	return secret, nil
+}
+
 // hasPendingAutoscalerRollout reports whether an earlier update stopped before every
 // autoscaler server had the new boot image or was replaced.
 func hasPendingAutoscalerRollout(
 	ctx context.Context,
 	clientset kubernetes.Interface,
 ) (bool, error) {
-	secret, err := clientset.CoreV1().Secrets(autoscalerConfigSecretNamespace).
-		Get(ctx, autoscalerConfigSecretName, metav1.GetOptions{})
-	if apierrors.IsNotFound(err) {
-		return false, nil
-	}
-
+	secret, err := readAutoscalerConfigSecret(ctx, clientset)
 	if err != nil {
-		return false, fmt.Errorf("checking pending autoscaler rollout: %w", err)
+		return false, err
 	}
 
 	_, pending := secret.Annotations[autoscalerImagePendingAnnotation]
