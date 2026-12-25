@@ -47,7 +47,7 @@ func (p *Provider) lockFirewallRules(
 	ctx, cancel := context.WithTimeout(ctx, firewallLockWait)
 	defer cancel()
 
-	name := fmt.Sprintf("ksail-firewall-lock-%x", sha256.Sum256([]byte(firewallName)))
+	name := firewallRulesLockName(firewallName)
 	owner := rand.Text()
 	opts := hcloud.FirewallCreateOpts{
 		Name: name,
@@ -70,7 +70,12 @@ func (p *Provider) lockFirewallRules(
 
 		select {
 		case <-ctx.Done():
-			return nil, fmt.Errorf("wait for firewall rules lock %s: %w", name, ctx.Err())
+			return nil, fmt.Errorf(
+				"wait for firewall rules lock %s of cluster %q: %w: %w; if no other ksail process "+
+					"is changing this cluster's firewall and its actions have finished, delete the "+
+					"lock in the Hetzner project and retry",
+				name, strings.TrimSuffix(firewallName, FirewallSuffix), err, ctx.Err(),
+			)
 		case <-time.After(firewallLockRetry):
 		}
 	}
@@ -113,7 +118,7 @@ func (p *Provider) reserveFirewallRules(
 		return existing, nil
 	}
 
-	return nil, errFirewallLockBusy
+	return nil, fmt.Errorf("%w (ID %d)", errFirewallLockBusy, existing.ID)
 }
 
 // A provider can create the reservation before the response is lost. Read it
@@ -258,17 +263,61 @@ func (l *firewallRulesLock) waitForActions(ctx context.Context, actions []*hclou
 		}
 
 		err := l.provider.waitForAction(ctx, action)
+		if err != nil && !isFailedAction(err, action) {
+			err = l.finishInterruptedWait(ctx, action)
+		}
+
 		if err != nil {
-			var actionErr hcloud.ActionError
-
-			if !errors.As(err, &actionErr) || actionErr.Action() == nil ||
-				actionErr.Action().ID != action.ID || actionErr.Action().Status != hcloud.ActionStatusError {
-				l.retain = true
-			}
-
+			l.retain = l.retain || !isFailedAction(err, action)
 			failures = errors.Join(failures, err)
 		}
 	}
 
 	return failures
+}
+
+// finishInterruptedWait asks once more about an action whose wait ended without an outcome, for
+// example because the caller was canceled. A known outcome lets the caller release the lock and
+// compensate its own rule.
+func (l *firewallRulesLock) finishInterruptedWait(
+	ctx context.Context,
+	action *hcloud.Action,
+) error {
+	waitCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), firewallLockWait)
+	defer cancel()
+
+	return l.provider.waitForAction(waitCtx, action)
+}
+
+func isFailedAction(err error, action *hcloud.Action) bool {
+	var actionErr hcloud.ActionError
+
+	return errors.As(err, &actionErr) && actionErr.Action() != nil &&
+		actionErr.Action().ID == action.ID && actionErr.Action().Status == hcloud.ActionStatusError
+}
+
+// deleteRetainedFirewallLock removes the lock that an interrupted run left for a cluster that is
+// being deleted, so that a new cluster with the same name does not meet it.
+func (p *Provider) deleteRetainedFirewallLock(ctx context.Context, clusterName string) error {
+	name := firewallRulesLockName(clusterName + FirewallSuffix)
+
+	resource, _, err := p.client.Firewall.GetByName(ctx, name)
+	if err != nil {
+		return fmt.Errorf("read firewall rules lock %s: %w", name, err)
+	}
+
+	if !isFirewallRulesLock(resource, name) || resource.Labels[LabelClusterName] != clusterName {
+		return nil
+	}
+
+	_, err = p.attemptFirewallDelete(ctx, resource)
+	if err != nil {
+		return fmt.Errorf("delete firewall rules lock %s (ID %d): %w", name, resource.ID, err)
+	}
+
+	return nil
+}
+
+func firewallRulesLockName(firewallName string) string {
+	return fmt.Sprintf("ksail-firewall-lock-%x", sha256.Sum256([]byte(firewallName)))
 }

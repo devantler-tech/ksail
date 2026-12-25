@@ -574,7 +574,7 @@ func (p *Provider) deleteInfrastructure(ctx context.Context, clusterName string)
 		return err
 	}
 
-	err = p.deleteFirewallWithRetry(ctx, clusterName)
+	err = p.deleteFirewallAndLock(ctx, clusterName)
 	if err != nil {
 		return err
 	}
@@ -671,6 +671,15 @@ func (p *Provider) deletePlacementGroup(ctx context.Context, clusterName string)
 // deleteFirewallWithRetry deletes the firewall for a cluster with retry logic.
 // Retries are needed because firewall may still be attached during server deletion.
 // A same-named firewall KSail does not own is left in place.
+func (p *Provider) deleteFirewallAndLock(ctx context.Context, clusterName string) error {
+	err := p.deleteFirewallWithRetry(ctx, clusterName)
+	if err != nil {
+		return err
+	}
+
+	return p.deleteRetainedFirewallLock(ctx, clusterName)
+}
+
 func (p *Provider) deleteFirewallWithRetry(ctx context.Context, clusterName string) error {
 	firewallName := clusterName + FirewallSuffix
 
