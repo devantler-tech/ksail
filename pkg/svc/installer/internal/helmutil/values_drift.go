@@ -45,14 +45,9 @@ func (b *Base) ValuesDrifted(ctx context.Context) (bool, error) {
 		return false, nil
 	}
 
-	managed, err := b.ksailManagedReleaseExists(ctx)
+	deployed, managed, err := b.DeployedValues(ctx)
 	if err != nil || !managed {
 		return false, err
-	}
-
-	deployed, err := b.client.GetReleaseValues(ctx, b.spec.ReleaseName, b.spec.Namespace)
-	if err != nil {
-		return false, fmt.Errorf("%s: read release values: %w", b.name, err)
 	}
 
 	deployedNormalized, err := normalizeValues(deployed)
@@ -66,6 +61,22 @@ func (b *Base) ValuesDrifted(ctx context.Context) (bool, error) {
 	}
 
 	return !reflect.DeepEqual(deployedNormalized, renderedNormalized), nil
+}
+
+// DeployedValues returns the user-supplied values of the installed release. The
+// boolean is false when there is no release or a GitOps controller owns it.
+func (b *Base) DeployedValues(ctx context.Context) (map[string]any, bool, error) {
+	managed, err := b.ksailManagedReleaseExists(ctx)
+	if err != nil || !managed {
+		return nil, false, err
+	}
+
+	deployed, err := b.client.GetReleaseValues(ctx, b.spec.ReleaseName, b.spec.Namespace)
+	if err != nil {
+		return nil, false, fmt.Errorf("%s: read release values: %w", b.name, err)
+	}
+
+	return deployed, true, nil
 }
 
 // ksailManagedReleaseExists reports whether the release exists and is not owned

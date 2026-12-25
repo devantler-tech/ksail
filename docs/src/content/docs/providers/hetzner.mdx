@@ -57,8 +57,9 @@ and target name. If either prepared resource is absent or mismatched, this
 mode stops before creating a replacement network or contacting Image Factory.
 The cloud controller uses the approved network ID and leaves its routes under
 operator control. Cilium handles pod routing. A later `ksail cluster update`
-installs the cloud controller from its public chart repository with KSail's
-normal route settings, unless GitOps manages that release.
+keeps that route setting. It uses the public chart repository only when another
+cloud controller setting changed. If GitOps manages that release, KSail leaves
+it alone.
 
 `ksail cluster delete` keeps the protected snapshot.
 
