@@ -283,7 +283,7 @@ export async function previewClusterUpdate(
  * Update a cluster to what the workspace's ksail.yaml describes. KSail stops when
  * the file describes another cluster than this one, or when there is no file.
  * Without `--yes`, which this extension does not pass, it also refuses to recreate the cluster
- * and to remove nodes. It can have upgraded the cluster before it refuses. A Talos upgrade on
+ * and to remove nodes or change their server type. It can have upgraded the cluster before it refuses. A Talos upgrade on
  * Hetzner replaces the autoscaler's nodes without asking (#9151).
  */
 export async function updateCluster(
