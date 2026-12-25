@@ -2,6 +2,7 @@ package chat
 
 import (
 	"encoding/csv"
+	"maps"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -48,33 +49,53 @@ func wholeText(text string) []string {
 		return nil
 	}
 
-	return []string{localPath(text)}
+	return localPaths(text)
 }
 
-// localPath returns the path that a command opens for text: "~" is the home directory, and "file:"
-// starts the address of a local file.
-func localPath(text string) string {
+// localPaths returns every path that a command can open for text. "~" can stand for the home
+// directory, and "file:" can start the address of a local file. Both can also be part of an ordinary
+// name, so the text as written always counts as well.
+func localPaths(text string) []string {
 	const scheme = "file:"
 
-	if start := strings.LastIndex(strings.ToLower(text), scheme); start >= 0 {
-		text = text[start+len(scheme):]
+	var paths []string
 
-		decoded, err := url.PathUnescape(text)
-		if err == nil {
-			text = decoded
-		}
-
-		// The address of an absolute path starts with three slashes.
-		if strings.HasPrefix(text, "/") {
-			text = "/" + strings.TrimLeft(text, "/")
+	for start := range len(text) {
+		end := start + len(scheme)
+		if end <= len(text) && strings.EqualFold(text[start:end], scheme) {
+			paths = append(paths, addressPath(text[end:]))
 		}
 	}
 
-	if text != "~" && !strings.HasPrefix(text, "~/") {
-		return text
+	paths = append(paths, text)
+
+	for _, path := range paths {
+		if path == "~" || strings.HasPrefix(path, "~/") {
+			paths = append([]string{homePath(path)}, paths...)
+		}
 	}
 
-	expanded, err := fsutil.ExpandHomePath("~/" + strings.TrimLeft(text[1:], "/"))
+	return paths
+}
+
+// addressPath returns the path in the address of a local file, given without its "file:".
+func addressPath(address string) string {
+	decoded, err := url.PathUnescape(address)
+	if err == nil {
+		address = decoded
+	}
+
+	// The address of an absolute path starts with three slashes.
+	if strings.HasPrefix(address, "/") {
+		return "/" + strings.TrimLeft(address, "/")
+	}
+
+	return address
+}
+
+// homePath replaces the "~" that path starts with.
+func homePath(path string) string {
+	expanded, err := fsutil.ExpandHomePath("~/" + strings.TrimLeft(path[1:], "/"))
 	if err != nil {
 		// Without a known home directory, name a path that is outside every project.
 		return string(filepath.Separator)
@@ -93,17 +114,18 @@ func likelyPaths(text string) []string {
 		parts = nil
 	}
 
+	// A file name can itself hold a comma. The whole text comes last, so that a refusal names the
+	// single path where there is one.
 	parts = append(parts, strings.Split(text, ",")...)
-	candidates := make([]string, 0, len(parts)+len(parts)+1)
+	parts = append(parts, text)
+
+	candidates := make([]string, 0, len(parts)+len(parts))
 
 	for _, part := range parts {
 		_, value, _ := strings.Cut(part, "=")
-		candidates = append(candidates, localPath(part), localPath(value))
+		candidates = append(candidates, localPaths(part)...)
+		candidates = append(candidates, localPaths(value)...)
 	}
-
-	// A file name can itself hold a comma. The whole text comes last, so that a refusal names the
-	// single path where there is one.
-	candidates = append(candidates, localPath(text))
 
 	return slices.DeleteFunc(candidates, func(path string) bool { return !mayLeaveProject(path) })
 }
@@ -132,6 +154,20 @@ func mayLeaveProject(path string) bool {
 	return err == nil
 }
 
+// toolPaths returns every path in the arguments of a tool call.
+func toolPaths(toolName string, args map[string]any) []string {
+	words, isList := args[argsKey].([]any)
+
+	// Only these tools run the command that workloadCommandKey names. Other tools ignore the key, so
+	// it must not change what is read for them.
+	if isList && (toolName == "workload_read" || toolName == "workload_write") {
+		args = maps.Clone(args)
+		args[argsKey] = withoutContainerCommand(args[workloadCommandKey], words)
+	}
+
+	return collectPaths(nil, nil, args)
+}
+
 // collectPaths appends every path found in value. A path is text, also inside a list, under a name
 // that has a pathFinder at any depth (find), or the value of such a flag in a list of command-line
 // words.
@@ -144,9 +180,7 @@ func collectPaths(paths []string, find pathFinder, value any) []string {
 	case map[string]any:
 		for key, nested := range typed {
 			if words, isList := nested.([]any); isList && key == argsKey {
-				words = withoutContainerCommand(typed[workloadCommandKey], words)
 				paths = append(paths, plainPaths(words)...)
-				nested = words
 			}
 
 			paths = collectPaths(paths, pathFinderFor(key), nested)
@@ -172,7 +206,19 @@ func withoutContainerCommand(command any, words []any) []any {
 	}
 
 	for index, word := range words {
-		if word == "--" && !mayTakeNextWord(words[:index]) {
+		if word != "--" {
+			continue
+		}
+
+		if index > 0 {
+			switch words[index-1] {
+			// These take no value here.
+			case "-i", "-t", "-it", "-ti", "-q", "--stdin", "--tty", "--quiet":
+				return words[:index]
+			}
+		}
+
+		if !mayTakeNextWord(words[:index]) {
 			return words[:index]
 		}
 	}
@@ -189,12 +235,7 @@ func mayTakeNextWord(words []any) bool {
 
 	word, _ := words[len(words)-1].(string)
 
-	switch word {
-	case "-i", "-t", "-it", "-ti", "-q", "--stdin", "--tty", "--quiet":
-		return false
-	default:
-		return strings.HasPrefix(word, "-") && !strings.Contains(word, "=")
-	}
+	return strings.HasPrefix(word, "-") && !strings.Contains(word, "=")
 }
 
 // plainPaths returns the paths in the words that are not flags. A plain word after a flag can be its
@@ -218,6 +259,11 @@ func plainPaths(words []any) []string {
 // project or is no local path. That word must not itself be the value of the flag before it.
 func followsOutsideFlag(words []any) bool {
 	if len(words) == 0 {
+		return false
+	}
+
+	// After "--" every word is an argument.
+	if slices.Contains(words, any("--")) {
 		return false
 	}
 

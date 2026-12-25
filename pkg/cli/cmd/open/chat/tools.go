@@ -79,7 +79,7 @@ func validatePathAccess(
 		return nil, nil //nolint:nilnil // nil omits "output" key from JSON-RPC response
 	}
 
-	for _, pathStr := range collectPaths(nil, nil, args) {
+	for _, pathStr := range toolPaths(input.ToolName, args) {
 		if !chatsvc.IsPathWithinDirectory(pathStr, allowedRoot) {
 			return &copilot.PreToolUseHookOutput{
 				PermissionDecision: "deny",
