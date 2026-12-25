@@ -18,7 +18,7 @@ name: 🔍 CodeQL
 # source modules in one job. `none` is rejected for Go. Standalone extraction avoids
 # running a traced compiler alongside the extractor.
 #
-# The Autobuild step sets `GOMEMLIMIT=8GiB` as a soft Go heap target for the separate
+# The Autobuild step sets `GOMEMLIMIT=12GiB` as a soft Go heap target for the separate
 # extractor process. The controlled resource profile checks source and function-body
 # coverage while measuring each extractor command's peak RSS and elapsed time. Those
 # measurements are not whole-job memory peaks and do not establish why managed runners
@@ -108,8 +108,9 @@ jobs:
         if: matrix.language == 'go'
         uses: github/codeql-action/autobuild@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         env:
-          # Soft heap limit for the Go extractor (a Go program), measured in #7131.
-          GOMEMLIMIT: 8GiB
+          # Soft heap limit for the Go extractor (a Go program). At 8GiB about 6 GB of the runner stayed
+          # unused while the extractor kept collecting garbage (#9119).
+          GOMEMLIMIT: 12GiB
           # Include the native entry point in standalone Go package extraction.
           GOFLAGS: -tags=desktop
 
