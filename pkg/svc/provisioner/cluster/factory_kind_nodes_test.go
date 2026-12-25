@@ -79,3 +79,20 @@ func TestKindMounts(t *testing.T) {
 	assert.Equal(t, []v1alpha4.Mount{own}, config.Nodes[2].ExtraMounts)
 	assert.Equal(t, []v1alpha4.Mount{own}, config.Nodes[3].ExtraMounts)
 }
+
+// TestKindMirrorMounts_FolderOutsideTheProject checks the forms in which the mirrors folder can be
+// set: init writes the resolved path.
+func TestKindMirrorMounts_FolderOutsideTheProject(t *testing.T) {
+	t.Parallel()
+
+	for _, dir := range []string{
+		"../shared/.mirrors", "./shared/.mirrors/", "/home/someone/shared/.mirrors", "../../.mirrors", ".mirrors",
+	} {
+		config := &v1alpha4.Cluster{Nodes: []v1alpha4.Node{{ExtraMounts: []v1alpha4.Mount{{
+			HostPath:      "/home/someone/shared/.mirrors/docker.io",
+			ContainerPath: "/etc/containerd/certs.d/docker.io",
+		}}}}}
+		clusterprovisioner.ExportRemoveScaffoldedMirrorMounts(config, dir)
+		assert.Empty(t, config.Nodes[0].ExtraMounts, dir)
+	}
+}

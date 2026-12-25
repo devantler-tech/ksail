@@ -2,6 +2,7 @@ package clusterprovisioner
 
 import (
 	"fmt"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -313,8 +314,9 @@ func removeScaffoldedMirrorMounts(kindConfig *v1alpha4.Cluster, mirrorsDir strin
 
 		// The folder may have been moved since init wrote the default one.
 		for _, dir := range []string{mirrorsDir, kindconfigmanager.DefaultMirrorsDir} {
-			dir = strings.Trim(filepath.ToSlash(filepath.Clean(dir)), "/")
-			if strings.HasSuffix(filepath.ToSlash(mount.HostPath), "/"+dir+"/"+host) {
+			// Init resolved the folder, so its path holds no "." or "..".
+			dir = strings.ReplaceAll(filepath.ToSlash(filepath.Clean(dir)), "../", "")
+			if strings.HasSuffix(filepath.ToSlash(mount.HostPath), path.Join("/", dir, host)) {
 				return true
 			}
 		}
