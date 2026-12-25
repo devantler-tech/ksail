@@ -91,7 +91,7 @@ proves that it is the right cluster is an identifier from outside the cluster:
 The UID of the `kube-system` namespace is an extra check only. The cluster reports it about itself, and
 a restored copy has the same one.
 
-**What is written before and after a change**
+#### What is written before and after a change
 
 - **Before the call to the provider:** the owner, an identifier for this attempt, and the sizes that a
   stop is about to remove. KSail also puts the attempt's identifier on the resources it creates. Without
@@ -99,7 +99,7 @@ a restored copy has the same one.
 - **As soon as it is known:** the provider's permanent identifier.
 - **After the change succeeded:** the applied settings, and only those that were really applied.
 
-**How every reader treats the record**
+#### How every reader treats the record
 
 The operator reads the record back after it writes it, and calls the provider only when it is there. An
 old resource definition would otherwise drop new status fields without an error, and `helm upgrade` does
@@ -226,7 +226,7 @@ slow to create, and record the delay of the others.
 the `Cluster` objects, and Secrets have their own rules. A credential can be replaced without touching
 the record, because the record holds only a reference to it.
 
-**Backup and restore**
+### Backup and restore
 
 - **CLI:** back up the project in Git and the talosconfig in a safe place. The record can be lost at
   the cost listed below.
