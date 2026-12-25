@@ -3,6 +3,7 @@ package talosprovisioner_test
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"testing"
 
 	"github.com/devantler-tech/ksail/v7/pkg/apis/cluster/v1alpha1"
@@ -16,8 +17,12 @@ import (
 	"github.com/siderolabs/talos/pkg/machinery/config/types/k8s"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/client-go/kubernetes/fake"
+	k8stesting "k8s.io/client-go/testing"
 )
 
 // certSANsWorkerIP is the address of the worker in fipUpdateWorkerServerJSON.
@@ -257,28 +262,24 @@ func testStoredTemplateKeepsEndpointSANs(t *testing.T, cluster *certSANsUpdate) 
 		&v1alpha1.ClusterSpec{ControlPlanes: 2, Workers: 1})
 	require.NoError(t, err)
 
-	pool := func(worker talosconfig.Provider, label string) []talosprovisioner.AutoscalerPoolConfig {
-		container, ok := worker.(*taloscontainer.Container)
-		require.True(t, ok)
+	stored := autoscalerSecretFor(t, "123456789", labelledPool(t, cluster.worker, "a"))
 
-		return []talosprovisioner.AutoscalerPoolConfig{
-			autoscalerPoolFor(t, "pool1", container, map[string]string{"workload": label}),
-		}
-	}
-	stored := autoscalerSecretFor(t, "123456789", pool(cluster.worker, "a"))
-
-	changes, err := provisioner.StoredAutoscalerTemplateDriftForTest(stored, pool(fresh, "a"))
+	changes, err := provisioner.StoredAutoscalerTemplateDriftForTest(
+		stored, labelledPool(t, fresh, "a"),
+	)
 	require.NoError(t, err)
 	assert.Empty(t, changes, "the endpoint SANs alone must not read as a changed template")
 
-	changes, err = provisioner.StoredAutoscalerTemplateDriftForTest(stored, pool(fresh, "b"))
+	changes, err = provisioner.StoredAutoscalerTemplateDriftForTest(
+		stored, labelledPool(t, fresh, "b"),
+	)
 	require.NoError(t, err)
 	assert.Len(t, changes, 1, "another change must still be reported")
 
 	clientset := fake.NewClientset(stored)
 
 	changed, err := provisioner.StoreAutoscalerTemplatesForTest(
-		t.Context(), clientset, "123456789", pool(fresh, "b"),
+		t.Context(), clientset, "123456789", labelledPool(t, fresh, "b"),
 	)
 	require.NoError(t, err)
 	assert.True(t, changed)
@@ -289,10 +290,81 @@ func testStoredTemplateKeepsEndpointSANs(t *testing.T, cluster *certSANsUpdate) 
 	require.NoError(t, err)
 
 	changes, err = talosprovisioner.AutoscalerTemplateDriftForTest(
-		written, pool(cluster.worker, "b"),
+		written, labelledPool(t, cluster.worker, "b"),
 	)
 	require.NoError(t, err)
 	assert.Empty(t, changes, "writing another change must keep the endpoint SANs")
+}
+
+// labelledPool returns one autoscaler pool with the given worker config and label.
+func labelledPool(
+	t *testing.T, worker talosconfig.Provider, label string,
+) []talosprovisioner.AutoscalerPoolConfig {
+	t.Helper()
+
+	container, ok := worker.(*taloscontainer.Container)
+	require.True(t, ok)
+
+	return []talosprovisioner.AutoscalerPoolConfig{
+		autoscalerPoolFor(t, "pool1", container, map[string]string{"workload": label}),
+	}
+}
+
+// TestStoreAutoscalerTemplates_FollowsConcurrentWrite covers another update that takes the
+// endpoint SANs out of the stored template while this one writes it. Names taken from the
+// first read would bring them back.
+//
+//nolint:paralleltest // the fixture sets the token's environment variable
+func TestStoreAutoscalerTemplates_FollowsConcurrentWrite(t *testing.T) {
+	forEachConfigFormat(t, testStoreFollowsConcurrentWrite)
+}
+
+func testStoreFollowsConcurrentWrite(t *testing.T, cluster *certSANsUpdate) {
+	t.Helper()
+
+	provisioner := cluster.provisioner(t)
+	fresh := provisioner.TalosConfigsForTest().Worker()
+
+	clientset := fake.NewClientset(
+		autoscalerSecretFor(t, "123456789", labelledPool(t, cluster.worker, "a")),
+	)
+	secrets := corev1.SchemeGroupVersion.WithResource("secrets")
+	raced := false
+
+	clientset.PrependReactor("update", "secrets",
+		func(_ k8stesting.Action) (bool, runtime.Object, error) {
+			if raced {
+				return false, nil, nil
+			}
+
+			raced = true
+			other := autoscalerSecretFor(t, "123456789", labelledPool(t, fresh, "a"))
+
+			err := clientset.Tracker().Update(secrets, other, other.Namespace)
+			if err != nil {
+				return true, nil, fmt.Errorf("store the other write: %w", err)
+			}
+
+			return true, nil, apierrors.NewConflict(secrets.GroupResource(), other.Name, nil)
+		})
+
+	_, err := provisioner.StoreAutoscalerTemplatesForTest(
+		t.Context(), clientset, "123456789", labelledPool(t, fresh, "b"),
+	)
+	require.NoError(t, err)
+	require.True(t, raced)
+
+	want := autoscalerSecretFor(t, "123456789", labelledPool(t, fresh, "b"))
+	written, err := clientset.CoreV1().Secrets(want.Namespace).Get(
+		t.Context(), want.Name, metav1.GetOptions{},
+	)
+	require.NoError(t, err)
+
+	changes, err := talosprovisioner.AutoscalerTemplateDriftForTest(
+		written, labelledPool(t, fresh, "b"),
+	)
+	require.NoError(t, err)
+	assert.Empty(t, changes, "the names the other update removed must stay removed")
 }
 
 // forEachConfigFormat runs test for the config format before Talos 1.14, which keeps the

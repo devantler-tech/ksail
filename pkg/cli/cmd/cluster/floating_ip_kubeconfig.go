@@ -16,7 +16,8 @@ import (
 	"k8s.io/client-go/tools/clientcmd"
 )
 
-// floatingIPLookupTimeout bounds the lookup of the floating IP at the end of an update.
+// floatingIPLookupTimeout bounds the lookup of the floating IP at the end of an update, and
+// then the check that it answers.
 const floatingIPLookupTimeout = 30 * time.Second
 
 // floatingIPReader is implemented by provisioners that can look up the floating IP of a
@@ -154,7 +155,7 @@ func restoreFloatingIPServer(
 		return
 	}
 
-	reportRestoredFloatingIP(ctx, cmd, clusterCfg, clusterName, address, moved)
+	reportRestoredFloatingIP(cmd, clusterCfg, clusterName, address, moved)
 }
 
 // namesHost reports whether server is a URL with the given host. No server names an empty
@@ -168,12 +169,17 @@ func namesHost(server, host string) bool {
 // reportRestoredFloatingIP says that the kubeconfig names the floating IP again. While that
 // address does not answer, kubectl fails, so it names the node the update went through.
 func reportRestoredFloatingIP(
-	ctx context.Context,
 	cmd *cobra.Command,
 	clusterCfg *v1alpha1.Cluster,
 	clusterName, address string,
 	moved kubeconfigEntry,
 ) {
+	// A slow lookup must not use up the time of this check: it would then find no problem.
+	ctx, cancel := context.WithTimeout(
+		context.WithoutCancel(cmd.Context()), floatingIPLookupTimeout,
+	)
+	defer cancel()
+
 	if floatingIPOffline(ctx, clusterCfg, moved.path, clusterName) {
 		notify.Warningf(cmd.ErrOrStderr(),
 			"the kubeconfig names the floating IP %s again, which still does not answer. "+

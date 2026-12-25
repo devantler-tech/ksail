@@ -1277,15 +1277,10 @@ func (p *Provisioner) storeAutoscalerTemplates(
 	snapshotImageID string,
 	pools []AutoscalerPoolConfig,
 ) (bool, error) {
-	existing, err := kubeclient.CoreV1().
-		Secrets(autoscalerConfigSecretNamespace).
-		Get(ctx, autoscalerConfigSecretName, metav1.GetOptions{})
-	if err != nil && !apierrors.IsNotFound(err) {
-		return false, fmt.Errorf("get cluster-autoscaler-config secret: %w", err)
-	}
-
-	return ApplyAutoscalerConfigSecret(
-		ctx, kubeclient, snapshotImageID, p.keepTemplateEndpointSANs(existing, pools),
+	return applyAutoscalerTemplates(ctx, kubeclient, snapshotImageID,
+		func(stored *corev1.Secret) []AutoscalerPoolConfig {
+			return p.keepTemplateEndpointSANs(stored, pools)
+		},
 	)
 }
 
