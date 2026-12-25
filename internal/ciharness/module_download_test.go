@@ -329,6 +329,100 @@ func TestNarrowChecksDownloadPackageModulesThroughBoundedRetry(t *testing.T) {
 	}
 }
 
+// The desktop checks on Linux, Windows and macOS survive a dropped Go proxy stream (#8053).
+func TestDesktopChecksDownloadThroughBoundedRetry(t *testing.T) {
+	t.Parallel()
+
+	jobs := readCIWorkflow(t, ".github/workflows/desktop.yaml").Jobs
+	for job, want := range map[string]struct{ download, script, compile string }{
+		"build-desktop": {
+			download: "🧹 Verify shared module is tidy",
+			script:   "bash .github/scripts/verify-go-tidy.sh",
+			compile:  "🏗️ Build desktop app",
+		},
+		"build-macos": {
+			download: "📥 Download Go modules",
+			script:   "bash .github/scripts/download-go-modules.sh",
+			compile:  "🧪 Test desktop app (Darwin helpers included)",
+		},
+	} {
+		t.Run(job, func(t *testing.T) {
+			t.Parallel()
+
+			steps := jobs[job].Steps
+			download := findHarnessStep(t, steps, want.download)
+
+			assert.Equal(t, want.script, strings.TrimSpace(download.Run))
+			assert.Empty(t, download.If, "every run must download through the retry")
+			assert.False(t, download.ContinueOnError, "an exhausted download must fail the job")
+			assert.Less(t, harnessStepIndex(t, steps, "⚙️ Setup Go"),
+				harnessStepIndex(t, steps, want.download), "download with the configured toolchain")
+			assert.Less(t, harnessStepIndex(t, steps, want.download),
+				harnessStepIndex(t, steps, want.compile), "download before the first compilation")
+		})
+	}
+}
+
+// A tidy check without an answer is tried again; an untidy module fails on the first answer.
+func TestGoTidyCheckRetriesOnlyWithoutAnAnswer(t *testing.T) {
+	t.Parallel()
+	requireTestExecutable(t, "bash")
+
+	for name, want := range map[string]struct {
+		lost, calls, exit int
+		diff, message     string
+	}{
+		"tidy":             {calls: 1},
+		"two_lost":         {lost: 2, calls: 3},
+		"exhausted":        {lost: 3, calls: 3, exit: 1, message: "gave no result after 3 attempts"},
+		"untidy":           {calls: 1, exit: 1, diff: "+require example.invalid", message: "is not tidy"},
+		"untidy_after_one": {lost: 1, calls: 2, exit: 1, diff: "+require example.invalid", message: "is not tidy"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			directory := t.TempDir()
+			writeModuleDownloadStubs(t, directory)
+			writeExecutableStub(t, filepath.Join(directory, "go"), `#!/usr/bin/env bash
+set -euo pipefail
+[[ "$*" == "mod tidy -diff" ]] || exit 64
+printf 'tidy\n' >> "$DOWNLOAD_CALLS"
+if [[ "$(wc -l < "$DOWNLOAD_CALLS")" -le "$DOWNLOAD_FAILURES" ]]; then
+	echo 'go: the remote host closed the connection' >&2
+	exit 1
+fi
+if [[ -n "$TIDY_DIFF" ]]; then printf '%s\n' "$TIDY_DIFF"; exit 1; fi
+`)
+
+			calls := filepath.Join(directory, "calls")
+			command := exec.CommandContext(t.Context(), "bash", ".github/scripts/verify-go-tidy.sh")
+			command.Dir = filepath.Join("..", "..")
+			command.Env = append(os.Environ(),
+				"PATH="+directory+string(os.PathListSeparator)+os.Getenv("PATH"),
+				"DOWNLOAD_CALLS="+calls,
+				"DOWNLOAD_DELAYS="+filepath.Join(directory, "delays"),
+				"DOWNLOAD_FAILURES="+strconv.Itoa(want.lost),
+				"TIDY_DIFF="+want.diff)
+
+			output, runErr := command.CombinedOutput()
+			if want.exit == 0 {
+				require.NoErrorf(t, runErr, "check failed: %s", output)
+			} else {
+				var exitErr *exec.ExitError
+				require.ErrorAs(t, runErr, &exitErr)
+				assert.Equal(t, want.exit, exitErr.ExitCode())
+			}
+
+			assert.Contains(t, string(output), want.message)
+			assert.Contains(t, string(output), want.diff, "show what is not tidy")
+
+			recorded, err := os.ReadFile(calls) //nolint:gosec // The test created this path.
+			require.NoError(t, err)
+			assert.Equal(t, want.calls, strings.Count(string(recorded), "tidy\n"))
+		})
+	}
+}
+
 func assertPackageDownloadCommands(t *testing.T, run, script string, groups []string) {
 	t.Helper()
 
