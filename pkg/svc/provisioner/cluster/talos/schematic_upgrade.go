@@ -77,7 +77,7 @@ func distributionImageChanged(
 	}
 
 	if autoscalerEnabled {
-		return hasPendingAutoscalerImageRollout(ctx, clientset)
+		return hasPendingAutoscalerRollout(ctx, clientset)
 	}
 
 	return false, nil

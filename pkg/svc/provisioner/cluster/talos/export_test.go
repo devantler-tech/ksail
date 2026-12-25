@@ -655,6 +655,18 @@ func (p *Provisioner) EnsureAutoscalerSecretWithResultForTest(
 	return p.ensureAutoscalerSecretIfNeeded(ctx, clusterName, nil, result)
 }
 
+// EnsureAutoscalerSecretWithDiffForTest runs the classified pass of an update, so a change
+// that needs new servers can be tested up to the server deletions.
+func (p *Provisioner) EnsureAutoscalerSecretWithDiffForTest(
+	ctx context.Context,
+	clusterName string,
+	diff *clusterupdate.UpdateResult,
+) error {
+	return p.ensureAutoscalerSecretIfNeeded(
+		ctx, clusterName, diff, clusterupdate.NewEmptyUpdateResult(),
+	)
+}
+
 // AutoscalerRecycleRequiredForTest exposes autoscalerRecycleRequired for unit testing.
 func AutoscalerRecycleRequiredForTest(diff *clusterupdate.UpdateResult, imageChanged bool) bool {
 	return autoscalerRecycleRequired(diff, imageChanged)
@@ -1595,9 +1607,4 @@ func CreatedNodeMountTargetsForTest(provisioner *Provisioner) ([][]string, error
 // ConfigForRoleForTest exposes configForRole for unit testing.
 func (p *Provisioner) ConfigForRoleForTest(role string) talosconfig.Provider {
 	return p.configForRole(role)
-}
-
-// ExplainRecycleFailureForTest exposes explainRecycleFailure for unit testing.
-func ExplainRecycleFailureForTest(err error, imageChanged bool) error {
-	return explainRecycleFailure(err, imageChanged)
 }

@@ -442,32 +442,49 @@ func snapshotImageIDFromSecret(secret *corev1.Secret) (string, error) {
 // recorded in the cluster-autoscaler-config Secret. Only a missing Secret means
 // no prior baseline; read and decode failures must stop the update.
 func (p *Provisioner) currentAutoscalerSnapshotImageID(ctx context.Context) (string, error) {
-	imageID, _, err := p.currentAutoscalerSnapshotBaseline(ctx)
+	baseline, err := p.currentAutoscalerSnapshotBaseline(ctx)
 
-	return imageID, err
+	return baseline.imageID, err
 }
 
-func (p *Provisioner) currentAutoscalerSnapshotBaseline(ctx context.Context) (string, bool, error) {
+// savedAutoscalerBaseline is what the cluster-autoscaler-config Secret says before this
+// update refreshes it.
+type savedAutoscalerBaseline struct {
+	imageID string
+	// imagePending and recyclePending report unfinished work of an earlier update.
+	imagePending, recyclePending bool
+}
+
+func (b savedAutoscalerBaseline) unfinished() bool {
+	return b.imagePending || b.recyclePending
+}
+
+func (p *Provisioner) currentAutoscalerSnapshotBaseline(
+	ctx context.Context,
+) (savedAutoscalerBaseline, error) {
+	var baseline savedAutoscalerBaseline
+
 	kubeclient, err := p.newSecretKubeclient("autoscaler snapshot probe")
 	if err != nil {
-		return "", false, err
+		return baseline, err
 	}
 
 	secret, err := kubeclient.CoreV1().
 		Secrets(autoscalerConfigSecretNamespace).
 		Get(ctx, autoscalerConfigSecretName, metav1.GetOptions{})
 	if apierrors.IsNotFound(err) {
-		return "", false, nil
+		return baseline, nil
 	}
 
 	if err != nil {
-		return "", false, fmt.Errorf("getting autoscaler snapshot Secret: %w", err)
+		return baseline, fmt.Errorf("getting autoscaler snapshot Secret: %w", err)
 	}
 
-	imageID, err := snapshotImageIDFromSecret(secret)
-	_, pending := secret.Annotations[autoscalerImagePendingAnnotation]
+	baseline.imageID, err = snapshotImageIDFromSecret(secret)
+	_, baseline.imagePending = secret.Annotations[autoscalerImagePendingAnnotation]
+	baseline.recyclePending = hasPendingAutoscalerRecycle(secret)
 
-	return imageID, pending, err
+	return baseline, err
 }
 
 // compressWorkerConfigToUserData encodes a Talos worker machine config into the
@@ -540,6 +557,18 @@ func ApplyAutoscalerConfigSecret(
 	snapshotImageID string,
 	pools []AutoscalerPoolConfig,
 ) (bool, error) {
+	return applyAutoscalerConfigSecret(ctx, kubeclient, snapshotImageID, pools, false)
+}
+
+// applyAutoscalerConfigSecret additionally marks every existing server for replacement
+// when needsNewServers is set and the config changed (markAutoscalerRecycle).
+func applyAutoscalerConfigSecret(
+	ctx context.Context,
+	kubeclient kubernetes.Interface,
+	snapshotImageID string,
+	pools []AutoscalerPoolConfig,
+	needsNewServers bool,
+) (bool, error) {
 	clusterConfig, err := buildClusterConfigSecretValue(snapshotImageID, pools)
 	if err != nil {
 		return false, err
@@ -555,6 +584,10 @@ func ApplyAutoscalerConfigSecret(
 		Data:      desiredData,
 	}
 
+	if needsNewServers {
+		markAutoscalerRecycle(secret)
+	}
+
 	secretsClient := kubeclient.CoreV1().Secrets(autoscalerConfigSecretNamespace)
 
 	existing, err := secretsClient.Get(ctx, autoscalerConfigSecretName, metav1.GetOptions{})
@@ -563,10 +596,10 @@ func ApplyAutoscalerConfigSecret(
 			return false, fmt.Errorf("get autoscaler config secret: %w", err)
 		}
 
-		return createOrUpdateAutoscalerSecretOnConflict(ctx, kubeclient, secret)
+		return createOrUpdateAutoscalerSecretOnConflict(ctx, kubeclient, secret, needsNewServers)
 	}
 
-	return updateAutoscalerSecretIfNeeded(ctx, kubeclient, existing, desiredData)
+	return updateAutoscalerSecretIfNeeded(ctx, kubeclient, existing, desiredData, needsNewServers)
 }
 
 // createOrUpdateAutoscalerSecretOnConflict creates the Secret. If a concurrent
@@ -577,6 +610,7 @@ func createOrUpdateAutoscalerSecretOnConflict(
 	ctx context.Context,
 	client kubernetes.Interface,
 	secret *corev1.Secret,
+	needsNewServers bool,
 ) (bool, error) {
 	secretsClient := client.CoreV1().Secrets(autoscalerConfigSecretNamespace)
 
@@ -591,7 +625,7 @@ func createOrUpdateAutoscalerSecretOnConflict(
 			return false, fmt.Errorf("get autoscaler config secret after conflict: %w", getErr)
 		}
 
-		return updateAutoscalerSecretIfNeeded(ctx, client, existing, secret.Data)
+		return updateAutoscalerSecretIfNeeded(ctx, client, existing, secret.Data, needsNewServers)
 	}
 
 	return true, nil
@@ -608,8 +642,9 @@ func updateAutoscalerSecretIfNeeded(
 	client kubernetes.Interface,
 	existing *corev1.Secret,
 	desiredData map[string][]byte,
+	needsNewServers bool,
 ) (bool, error) {
-	if !mergeAutoscalerSecretData(existing, desiredData) {
+	if !mergeAutoscalerSecretData(existing, desiredData, needsNewServers) {
 		return false, nil
 	}
 
@@ -622,7 +657,7 @@ func updateAutoscalerSecretIfNeeded(
 			return fmt.Errorf("get autoscaler config secret for update: %w", getErr)
 		}
 
-		if !mergeAutoscalerSecretData(latest, desiredData) {
+		if !mergeAutoscalerSecretData(latest, desiredData, needsNewServers) {
 			return nil
 		}
 

@@ -51,6 +51,9 @@ const autoscalerRolloutTimeout = 5 * time.Minute
 // number of copies without it. A server of a pool that is no longer configured has no
 // autoscaler to replace it, so it is reported on result and never drained or deleted
 // (listAutoscalerServers).
+//
+// Only the servers with the old setup are replaced: their IDs are saved before the first
+// deletion, so a later update continues where a failed one stopped (selectServersToRecycle).
 func (p *Provisioner) recycleAutoscalerNodes(
 	ctx context.Context,
 	clusterName string,
@@ -92,9 +95,12 @@ func (p *Provisioner) recycleAutoscalerNodesWithImageCheck(
 
 	if imageMatches != nil {
 		ordered, err = selectAutoscalerImageServers(ctx, ordered, imageMatches)
-		if err != nil {
-			return err
-		}
+	} else {
+		ordered, err = selectServersToRecycle(ctx, clientset, ordered)
+	}
+
+	if err != nil {
+		return err
 	}
 
 	hzProvider, err := p.hetznerProvider()

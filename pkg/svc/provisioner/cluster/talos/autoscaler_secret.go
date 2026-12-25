@@ -86,25 +86,29 @@ func (p *Provisioner) ensureAutoscalerSecretIfNeeded(
 
 	// Read the snapshot image existing nodes booted from before the Secret is
 	// overwritten, so a Talos OS bump (new boot image) can be detected below.
-	prevImageID, pendingImage, err := p.currentAutoscalerSnapshotBaseline(ctx)
+	previous, err := p.currentAutoscalerSnapshotBaseline(ctx)
 	if err != nil {
 		return fmt.Errorf("reading autoscaler snapshot baseline: %w", err)
 	}
 
-	if pendingImage && snapshotImageID <= 0 {
+	if previous.unfinished() && snapshotImageID <= 0 {
 		return errAutoscalerSnapshotImageUnavailable
 	}
 
 	// Restart the autoscaler when the config changed so it reloads the new
 	// Kubernetes version / snapshot baked into the Secret (read as env vars,
 	// which Kubernetes does not live-reload).
-	changed, err := p.ensureAutoscalerSecret(ctx, configBundle, snapshotImageID, true)
+	changed, err := p.ensureAutoscalerSecret(
+		ctx, configBundle, snapshotImageID, true, autoscalerRecycleRequired(diff, false),
+	)
 	if err != nil {
 		return err
 	}
 
 	desiredImageID := strconv.FormatInt(snapshotImageID, 10)
-	imageChanged := autoscalerImageChanged(changed, pendingImage, prevImageID, desiredImageID)
+	imageChanged := autoscalerImageChanged(
+		changed, previous.imagePending, previous.imageID, desiredImageID,
+	)
 
 	return p.convergeAutoscalerBaseline(
 		ctx,
@@ -113,39 +117,109 @@ func (p *Provisioner) ensureAutoscalerSecretIfNeeded(
 		result,
 		changed,
 		imageChanged,
+		previous.recyclePending,
 		desiredImageID,
 	)
 }
 
-// convergeAutoscalerBaseline activates a changed boot image, reconciles the existing
-// autoscaler nodes, and acknowledges the image only once every node converged.
+// convergeAutoscalerBaseline activates a template that needs new servers, reconciles the
+// existing autoscaler nodes, and acknowledges the boot image and the replacement only once
+// every node converged. recyclePending continues a replacement an earlier update did not
+// finish, whether or not this update changes anything.
 func (p *Provisioner) convergeAutoscalerBaseline(
 	ctx context.Context,
 	clusterName string,
 	diff, result *clusterupdate.UpdateResult,
-	changed, imageChanged bool,
+	changed, imageChanged, recyclePending bool,
 	desiredImageID string,
 ) error {
-	if imageChanged {
-		err := p.activateAutoscalerImage(ctx, !changed)
+	secretChanged := p.autoscalerSecretChangedThisUpdate(changed, diff)
+	recycle := recyclePending || (secretChanged && autoscalerRecycleRequired(diff, false))
+
+	if imageChanged || recycle {
+		err := p.activateAutoscalerRollout(ctx, changed, recycle && !recyclePending)
 		if err != nil {
 			return err
 		}
 	}
 
-	secretChanged := p.autoscalerSecretChangedThisUpdate(changed, diff)
+	var err error
+	if recycle {
+		err = p.replaceMarkedAutoscalerServers(ctx, clusterName, diff, result, secretChanged)
+	} else {
+		err = p.reconcileAutoscalerNodes(
+			ctx, clusterName, diff, secretChanged, imageChanged, result,
+		)
+	}
 
-	err := p.reconcileAutoscalerNodes(ctx, clusterName, diff, secretChanged, imageChanged, result)
 	if err != nil || !imageChanged {
 		return err
 	}
 
+	return p.acknowledgeAutoscalerImage(ctx, result, desiredImageID)
+}
+
+// acknowledgeAutoscalerImage ends a boot image rollout unless a node failed to converge.
+func (p *Provisioner) acknowledgeAutoscalerImage(
+	ctx context.Context,
+	result *clusterupdate.UpdateResult,
+	desiredImageID string,
+) error {
 	if failed := autoscalerConvergenceFailures(result); failed > 0 {
 		return fmt.Errorf("autoscaler image convergence: %d changes failed: %w",
 			failed, errAutoscalerNodeConfigurationChangesFailed)
 	}
 
 	return p.completeAutoscalerImageBaseline(ctx, desiredImageID)
+}
+
+// activateAutoscalerRollout makes the autoscaler run with the saved template before any
+// existing server is touched. A Secret that changed just now is already marked and its
+// autoscaler already restarted; otherwise a replacement that starts now is marked first.
+func (p *Provisioner) activateAutoscalerRollout(
+	ctx context.Context,
+	changed, recycleStarts bool,
+) error {
+	if recycleStarts && !changed {
+		err := p.startAutoscalerRecycle(ctx)
+		if err != nil {
+			return err
+		}
+	}
+
+	return p.activateAutoscalerTemplate(ctx, !changed)
+}
+
+// replaceMarkedAutoscalerServers replaces the servers the Secret marks and then removes the
+// mark. New servers boot the saved template, a changed boot image included, so nothing else
+// is left to do unless this update also changed configuration that running servers can
+// adopt: servers an earlier attempt already replaced still need that.
+func (p *Provisioner) replaceMarkedAutoscalerServers(
+	ctx context.Context,
+	clusterName string,
+	diff, result *clusterupdate.UpdateResult,
+	secretChanged bool,
+) error {
+	template, err := p.autoscalerTemplate(ctx)
+	if err != nil {
+		return err
+	}
+
+	err = p.recycleAutoscalerNodes(ctx, clusterName, result)
+	if err != nil {
+		return err
+	}
+
+	err = p.completeAutoscalerRecycle(ctx, template)
+	if err != nil {
+		return err
+	}
+
+	if !secretChanged || autoscalerRecycleRequired(diff, false) {
+		return nil
+	}
+
+	return p.propagateAutoscalerBaseline(ctx, clusterName, diff, false, result)
 }
 
 // autoscalerSecretChangedThisUpdate reports whether the autoscaler Secret changed
@@ -300,9 +374,7 @@ func (p *Provisioner) propagateAutoscalerBaseline(
 	result *clusterupdate.UpdateResult,
 ) error {
 	if autoscalerRecycleRequired(diff, false) {
-		return explainRecycleFailure(
-			p.recycleAutoscalerNodes(ctx, clusterName, result), imageChanged,
-		)
+		return p.recycleAutoscalerNodes(ctx, clusterName, result)
 	}
 
 	if imageChanged {
@@ -317,18 +389,6 @@ func (p *Provisioner) propagateAutoscalerBaseline(
 	}
 
 	return p.applyInPlaceToAutoscalerNodes(ctx, clusterName, result)
-}
-
-// explainRecycleFailure tells the user when the next update will not finish an interrupted
-// recycle. Only a changed boot image leaves a pending mark on the Secret
-// (mergeAutoscalerSecretData). After any other change the Secret is already up to date,
-// so the next update sees nothing to do and the servers that are left keep the old setup.
-func explainRecycleFailure(err error, imageChanged bool) error {
-	if err == nil || imageChanged {
-		return err
-	}
-
-	return fmt.Errorf("%w; %w", err, errRecycleNotRepeated)
 }
 
 // autoscalerRecycleRequired reports whether the refreshed baseline can only reach

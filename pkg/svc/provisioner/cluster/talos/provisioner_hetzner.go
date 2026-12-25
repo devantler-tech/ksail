@@ -1061,7 +1061,7 @@ func (p *Provisioner) bootstrapAndFinalize(
 	// Create the cluster-autoscaler-config Secret when applicable. No restart on
 	// create: the autoscaler Deployment is installed afterwards and starts with
 	// this config, so the changed result is irrelevant here.
-	_, err = p.ensureAutoscalerSecret(ctx, configBundle, snapshotImageID, false)
+	_, err = p.ensureAutoscalerSecret(ctx, configBundle, snapshotImageID, false, false)
 	if err != nil {
 		return err
 	}
@@ -1227,11 +1227,13 @@ func (p *Provisioner) updateHcloudSecret(
 // false: the Deployment does not exist yet (the installer runs afterwards and
 // starts with the correct config). The changed result lets callers trigger
 // follow-up work (e.g. recycling existing autoscaler nodes) only on a real change.
+// needsNewServers says that only new servers can adopt the change (markAutoscalerRecycle).
 func (p *Provisioner) ensureAutoscalerSecret(
 	ctx context.Context,
 	configBundle *bundle.Bundle,
 	snapshotImageID int64,
 	restartIfChanged bool,
+	needsNewServers bool,
 ) (bool, error) {
 	if p.hetznerOpts == nil || !p.hetznerOpts.NodeAutoscalerEnabled || snapshotImageID <= 0 {
 		return false, nil
@@ -1249,11 +1251,12 @@ func (p *Provisioner) ensureAutoscalerSecret(
 		return false, err
 	}
 
-	changed, err := ApplyAutoscalerConfigSecret(
+	changed, err := applyAutoscalerConfigSecret(
 		ctx,
 		kubeclient,
 		strconv.FormatInt(snapshotImageID, 10),
 		poolConfigs,
+		needsNewServers,
 	)
 	if err != nil {
 		return false, fmt.Errorf("applying autoscaler config secret: %w", err)

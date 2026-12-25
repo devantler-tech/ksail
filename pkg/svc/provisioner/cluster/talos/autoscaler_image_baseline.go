@@ -21,7 +21,9 @@ var errAutoscalerImageBaselineChanged = errors.New(
 
 var errAutoscalerSnapshotImageUnavailable = errors.New("autoscaler snapshot image is unavailable")
 
-func hasPendingAutoscalerImageRollout(
+// hasPendingAutoscalerRollout reports whether an earlier update stopped before every
+// autoscaler server had the new boot image or was replaced.
+func hasPendingAutoscalerRollout(
 	ctx context.Context,
 	clientset kubernetes.Interface,
 ) (bool, error) {
@@ -32,19 +34,19 @@ func hasPendingAutoscalerImageRollout(
 	}
 
 	if err != nil {
-		return false, fmt.Errorf("checking pending autoscaler image rollout: %w", err)
+		return false, fmt.Errorf("checking pending autoscaler rollout: %w", err)
 	}
 
 	_, pending := secret.Annotations[autoscalerImagePendingAnnotation]
 
-	return pending, nil
+	return pending || hasPendingAutoscalerRecycle(secret), nil
 }
 
 // Activate the saved template independently of worker count. Even a zero-capacity
-// pool must not acknowledge an image while a present autoscaler still runs an old
+// pool must not acknowledge a template while a present autoscaler still runs an old
 // Deployment generation. A missing Deployment reads the current Secret on install.
-func (p *Provisioner) activateAutoscalerImage(ctx context.Context, restart bool) error {
-	clientset, err := p.newSecretKubeclient("pending autoscaler image activation")
+func (p *Provisioner) activateAutoscalerTemplate(ctx context.Context, restart bool) error {
+	clientset, err := p.newSecretKubeclient("pending autoscaler template activation")
 	if err != nil {
 		return err
 	}
@@ -67,14 +69,28 @@ func autoscalerImageChanged(changed, pending bool, previousImage, desiredImage s
 // update as the desired boot image. Saving the new template alone cannot prove
 // that running nodes adopted it; a failed restart or recycle must survive a fresh
 // invocation whose Secret and static-node diff are already unchanged.
-func mergeAutoscalerSecretData(secret *corev1.Secret, desiredData map[string][]byte) bool {
+//
+// A change that only new servers can adopt (needsNewServers) marks every existing server for
+// replacement. So does a new boot image while such work is unfinished: the servers the
+// earlier attempt created then have the wrong image.
+func mergeAutoscalerSecretData(
+	secret *corev1.Secret,
+	desiredData map[string][]byte,
+	needsNewServers bool,
+) bool {
 	previousImage, previousErr := snapshotImageIDFromSecret(secret)
 	if !k8s.MergeSecretData(secret, desiredData) {
 		return false
 	}
 
 	desiredImage, desiredErr := snapshotImageIDFromSecret(secret)
-	if previousErr == nil && desiredErr == nil && previousImage != desiredImage {
+	imageChanged := previousErr == nil && desiredErr == nil && previousImage != desiredImage
+
+	if needsNewServers || (imageChanged && hasPendingAutoscalerRecycle(secret)) {
+		markAutoscalerRecycle(secret)
+	}
+
+	if imageChanged {
 		if secret.Annotations == nil {
 			secret.Annotations = make(map[string]string)
 		}
