@@ -417,6 +417,7 @@ if [[ -n "$TIDY_DIFF" ]]; then printf '%s\n' "$TIDY_DIFF"; exit 1; fi
 
 	command := exec.CommandContext(t.Context(), "bash", ".github/scripts/verify-go-tidy.sh")
 	command.Dir = filepath.Join("..", "..")
+
 	command.Env = append(os.Environ(),
 		"PATH="+directory+string(os.PathListSeparator)+os.Getenv("PATH"),
 		"DOWNLOAD_CALLS="+calls,
