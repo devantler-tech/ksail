@@ -40,6 +40,8 @@ const (
 	// maxDetailLen caps the length of a cleaned condition/event message so a
 	// single verbose Flux message cannot blow up a row.
 	maxDetailLen = 100
+	// maxWaitingNames is how many of the resources a message waited for are named.
+	maxWaitingNames = 3
 	// maxFailureLen caps the message of a resource that failed on its own. Errors
 	// wrap their cause, which comes last, so a short cap would hide it.
 	maxFailureLen = 1000
@@ -63,6 +65,13 @@ var fractionalSecondsRe = regexp.MustCompile(`(\d+)\.\d+s`)
 // zeroSecondsRe trims a trailing "0s" left after a minutes component so
 // "25m0s" renders as "25m".
 var zeroSecondsRe = regexp.MustCompile(`(\d+m)0s\b`)
+
+// waitingListRe matches the list of resources Flux waited for, such as
+// "[HelmRelease/a/b status: 'InProgress', Deployment/c/d status: 'NotFound']".
+var waitingListRe = regexp.MustCompile(`\[(\S+ status: '[^']*'(?:, \S+ status: '[^']*')*)\]`)
+
+// waitingResourceRe matches one resource of that list.
+var waitingResourceRe = regexp.MustCompile(`(\S+) status: '([^']*)'`)
 
 // FailingResource describes a GitOps custom resource that is not ready.
 type FailingResource struct {
@@ -186,16 +195,55 @@ func dependencyKey(message string) string {
 }
 
 // cleanMessage normalizes a condition or event message for compact display:
-// it collapses whitespace, compresses bracketed resource lists to a count,
-// strips sub-second duration precision, and truncates to maxDetailLen.
+// it collapses whitespace, names the resources it waited for, compresses any other
+// bracketed list to a count, strips sub-second duration precision, and truncates the
+// text to maxDetailLen. A resource name is never cut: half a name finds nothing.
 func cleanMessage(message string) string {
-	cleaned := strings.Join(strings.Fields(message), " ")
-	cleaned = compressBracketList(cleaned)
-	cleaned = fractionalSecondsRe.ReplaceAllString(cleaned, "${1}s")
-	cleaned = zeroSecondsRe.ReplaceAllString(cleaned, "$1")
-	cleaned = strings.TrimSpace(cleaned)
+	text := strings.Join(strings.Fields(message), " ")
 
-	return truncate(cleaned, maxDetailLen)
+	list := waitingListRe.FindStringSubmatchIndex(text)
+	if list == nil {
+		return truncate(trimDurations(compressBracketList(text)), maxDetailLen)
+	}
+
+	before := trimDurations(strings.TrimRight(text[:list[0]], " :"))
+	after := trimDurations(text[list[1]:])
+	names := waitingResources(text[list[2]:list[3]])
+
+	return strings.TrimSpace(
+		truncate(before, maxDetailLen) + " " + names + truncate(after, maxDetailLen),
+	)
+}
+
+// trimDurations strips the sub-second precision and a trailing "0s" from durations.
+func trimDurations(text string) string {
+	text = fractionalSecondsRe.ReplaceAllString(text, "${1}s")
+
+	return zeroSecondsRe.ReplaceAllString(text, "$1")
+}
+
+// waitingResources names the first maxWaitingNames resources of a Flux waiting list and says how
+// many more there are. "InProgress" is what waiting means, so only another status is shown.
+func waitingResources(list string) string {
+	resources := waitingResourceRe.FindAllStringSubmatch(list, -1)
+	shown := resources[:min(len(resources), maxWaitingNames)]
+	names := make([]string, 0, len(shown))
+
+	for _, resource := range shown {
+		name, status := resource[1], resource[2]
+		if status != "InProgress" {
+			name += " (" + status + ")"
+		}
+
+		names = append(names, name)
+	}
+
+	text := strings.Join(names, ", ")
+	if more := len(resources) - len(shown); more > 0 {
+		text += fmt.Sprintf(" and %d more", more)
+	}
+
+	return text
 }
 
 // failureMessage puts the message of a failed resource on one line and keeps all of it,
@@ -212,8 +260,7 @@ func failureMessage(message string) string {
 	return string(text[:half]) + " … " + string(text[len(text)-half:])
 }
 
-// compressBracketList replaces a verbose bracketed list such as
-// "[HelmRelease/a status: 'InProgress', HelmRelease/b status: 'InProgress']"
+// compressBracketList replaces a verbose bracketed list that names no waiting resources
 // with a short "N resources" count. Messages without a bracketed list are
 // returned unchanged.
 func compressBracketList(message string) string {
@@ -230,8 +277,8 @@ func compressBracketList(message string) string {
 	closeIdx := open + closeRel
 	inner := strings.TrimSpace(message[open+1 : closeIdx])
 
-	count := strings.Count(inner, "status:")
-	if count == 0 && inner != "" {
+	count := 0
+	if inner != "" {
 		count = strings.Count(inner, ",") + 1
 	}
 
