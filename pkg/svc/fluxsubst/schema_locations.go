@@ -12,6 +12,9 @@ import (
 	"github.com/yannh/kubeconform/pkg/registry"
 )
 
+// registryLocation is the name that kubeconform gives its built-in registry.
+const registryLocation = "default"
+
 const defaultSchemaLocation = "https://raw.githubusercontent.com/" +
 	"yannh/kubernetes-json-schema/master/" +
 	"{{.NormalizedKubernetesVersion}}-standalone{{.StrictSuffix}}/" +
@@ -69,9 +72,9 @@ func schemaLocationOrder(apiVersion string, opts SchemaOptions) []string {
 	case kubeconform.IsCustomResourceVersion(apiVersion):
 		return others
 	case kubeconform.IsKubernetesExtensionVersion(apiVersion):
-		return append(others, "default")
+		return append(others, registryLocation)
 	default:
-		return append([]string{"default"}, others...)
+		return append([]string{registryLocation}, others...)
 	}
 }
 
@@ -81,7 +84,7 @@ func fetchLocationSchema(
 	opts SchemaOptions,
 	disk cache.Cache,
 ) map[string]any {
-	if location == "default" || strings.HasPrefix(location, "http") {
+	if location == registryLocation || strings.HasPrefix(location, "http") {
 		url, err := resolveSchemaLocation(location, apiVersion, kind, opts.Strict)
 		if err != nil {
 			return nil
@@ -128,7 +131,7 @@ func resolveSchemaLocation(
 	location, apiVersion, kind string,
 	strict bool,
 ) (string, error) {
-	if location == "default" {
+	if location == registryLocation {
 		location = defaultSchemaLocation
 	} else if !strings.HasSuffix(location, "json") {
 		location += "/{{.NormalizedKubernetesVersion}}-standalone{{.StrictSuffix}}/" +

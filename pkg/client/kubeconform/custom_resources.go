@@ -227,9 +227,13 @@ var kubernetesGroups = sync.OnceValue(func() []string {
 	builtin := runtime.NewScheme()
 	utilruntime.Must(scheme.AddToScheme(builtin))
 
+	versions := builtin.PrioritizedVersionsAllGroups()
+	groups := make([]string, 0, len(versions)+1)
+
 	// The registry has the aggregation API's schema, but client-go lacks its types.
-	groups := []string{"apiregistration.k8s.io"}
-	for _, version := range builtin.PrioritizedVersionsAllGroups() {
+	groups = append(groups, "apiregistration.k8s.io")
+
+	for _, version := range versions {
 		groups = append(groups, version.Group)
 	}
 
