@@ -29,8 +29,11 @@ const (
 	builtinSchemaLocationCount = 2
 
 	// defaultValidateMaxRetryAttempts bounds how many times a validation is
-	// retried when a schema download hits a transient network error.
-	defaultValidateMaxRetryAttempts = 3
+	// retried when a schema download hits a transient network error. The waits
+	// below add up to 7.5 seconds over five attempts. Over three they were 1.5 seconds,
+	// which a schema server that briefly refuses requests can outlast. kubeconform's own
+	// retries come on top, about 3 seconds for each missing schema in every attempt.
+	defaultValidateMaxRetryAttempts = 5
 	// defaultValidateRetryBaseWait is the initial backoff between retries.
 	defaultValidateRetryBaseWait = 500 * time.Millisecond
 	// defaultValidateRetryMaxWait caps the backoff between retries.
