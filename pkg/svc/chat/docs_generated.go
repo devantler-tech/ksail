@@ -1263,6 +1263,8 @@ func generatedDocumentation() string {
 		"\n",
 		"**Context and cluster name:** a blank context is derived from the cluster name. When `metadata.name` names the cluster, `ksail cluster diff` and `ksail cluster update` reach it through a custom context, such as an OIDC context; a context that follows the naming convention above follows the cluster name instead. `ksail cluster create`, a recreation during `ksail cluster update`, and the `--name` flag use the context derived from the cluster name. GKE and AKS read the cluster name from the context, so they always derive it.\n",
 		"\n",
+		"**Which cluster `ksail workload` commands use:** the `--context` flag, then this field, then the context selected in the kubeconfig. Name the context here when your kubeconfig holds more than one cluster, so that a command never reaches the wrong one. With `--kubeconfig`, this field is ignored, and the context selected in that file is used.\n",
+		"\n",
 		"**Timeout format:** Go duration string (e.g., `30s`, `5m`, `1h`)\n",
 		"\n",
 		"#### cni\n",
