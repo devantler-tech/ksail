@@ -53,16 +53,9 @@ func (p *Provisioner) Update(
 	oldSpec, newSpec *v1alpha1.ClusterSpec,
 	opts clusterupdate.UpdateOptions,
 ) (*clusterupdate.UpdateResult, error) {
-	// Compute diff to determine what changed
+	// Whatever this update does must come from DiffConfig: the command shows, and asks
+	// about, only what is found there (#9131).
 	diff, diffErr := p.DiffConfig(ctx, name, oldSpec, newSpec)
-
-	// Detect disruptive config changes (encryption, CNI, disk quota) and merge
-	// into diff before PrepareUpdate, so --dry-run includes wipe-required changes.
-	p.mergeDisruptiveChanges(ctx, name, diff, diffErr)
-
-	// Detect Hetzner server-type changes (rolling node replacement) and merge into
-	// diff before PrepareUpdate, so the --force gate and apply phase both see them.
-	p.mergeServerTypeRollingChanges(ctx, name, diff, diffErr)
 
 	result, proceed, prepErr := clusterupdate.PrepareUpdate(
 		diff, diffErr, opts, clustererr.ErrRecreationRequired,
@@ -101,7 +94,7 @@ func (p *Provisioner) maskUpdateResult(result *clusterupdate.UpdateResult) {
 }
 
 // mergeDisruptiveChanges detects disruptive config changes (encryption, CNI, disk quota)
-// and merges them into the diff before PrepareUpdate.
+// and merges them into the diff.
 func (p *Provisioner) mergeDisruptiveChanges(
 	ctx context.Context,
 	name string,
@@ -1057,6 +1050,11 @@ func (p *Provisioner) DiffConfig(
 	oldSpec, newSpec *v1alpha1.ClusterSpec,
 ) (*clusterupdate.UpdateResult, error) {
 	result, err := p.diffConfig(ctx, name, oldSpec, newSpec)
+
+	// Reboots and wipes (encryption, CNI, disk quota), and Hetzner servers that are
+	// replaced because their type changed.
+	p.mergeDisruptiveChanges(ctx, name, result, err)
+	p.mergeServerTypeRollingChanges(ctx, name, result, err)
 
 	return result, p.maskErr(err)
 }

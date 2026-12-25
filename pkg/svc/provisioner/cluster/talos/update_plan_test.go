@@ -1,0 +1,82 @@
+package talosprovisioner_test
+
+import (
+	"context"
+	"testing"
+
+	"github.com/devantler-tech/ksail/v7/pkg/apis/cluster/v1alpha1"
+	"github.com/devantler-tech/ksail/v7/pkg/fsutil/configmanager/talos"
+	"github.com/devantler-tech/ksail/v7/pkg/svc/provisioner/cluster/clusterupdate"
+	talosprovisioner "github.com/devantler-tech/ksail/v7/pkg/svc/provisioner/cluster/talos"
+	talosconfig "github.com/siderolabs/talos/pkg/machinery/config"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+// changedFields returns the fields of the changes, for a comparison that names them.
+func changedFields(changes []clusterupdate.Change) []string {
+	fields := make([]string, 0, len(changes))
+	for _, change := range changes {
+		fields = append(fields, change.Field)
+	}
+
+	return fields
+}
+
+// The command shows, and asks about, what DiffConfig reports. Whatever Update would do
+// beyond that is a reboot, wipe or replacement that nobody was told about (#9131).
+func TestDiffConfig_ReportsEverythingUpdateWouldDo(t *testing.T) {
+	t.Parallel()
+
+	running, err := talos.NewDefaultConfigsWithPatches(nil)
+	require.NoError(t, err)
+
+	desired, err := talos.NewDefaultConfigsWithPatches([]talos.Patch{{
+		Path:  "disruptive.yaml",
+		Scope: talos.PatchScopeCluster,
+		Content: []byte(`machine:
+  features:
+    diskQuotaSupport: false
+  systemDiskEncryption:
+    ephemeral:
+      provider: luks2
+      keys:
+        - slot: 0
+          nodeID: {}
+`),
+	}})
+	require.NoError(t, err)
+
+	server := fipUpdateTestServerWithServers(t, false, &fipUpdateCalls{},
+		fipUpdateControlPlaneServerJSON, fipUpdateWorkerServerJSON)
+	provisioner := newFloatingIPTestProvisioner(t, v1alpha1.OptionsHetzner{
+		ControlPlaneServerType: "cx32",
+		WorkerServerType:       "cx32",
+	}).
+		WithInfraProvider(newFipUpdateProvider(server.URL)).
+		WithTalosConfigsForTest(desired)
+	provisioner.WithNodeConfigFetcherForTest(
+		func(context.Context, string) (talosconfig.Provider, error) {
+			return running.ControlPlane(), nil
+		},
+	)
+
+	spec := &v1alpha1.ClusterSpec{ControlPlanes: 1, Workers: 1}
+
+	plan, err := provisioner.DiffConfig(t.Context(), "fip-cluster", spec, spec.DeepCopy())
+	require.NoError(t, err)
+
+	assert.Equal(t, []string{"machine.features.diskQuotaSupport"},
+		changedFields(plan.RebootRequired))
+	assert.Equal(t, []string{talosprovisioner.FieldEphemeralEncryption},
+		changedFields(plan.WipeRequired))
+	assert.Equal(t, []string{"provider.hetzner.workerServerType"},
+		changedFields(plan.RollingRecreate))
+	assert.Equal(t, []string{"provider.hetzner.controlPlaneServerType"},
+		changedFields(plan.RecreateRequired))
+
+	update, err := provisioner.Update(t.Context(), "fip-cluster", spec, spec.DeepCopy(),
+		clusterupdate.UpdateOptions{DryRun: true})
+	require.NoError(t, err)
+	assert.Equal(t, plan, update, "the update must not find anything the plan left out")
+}
