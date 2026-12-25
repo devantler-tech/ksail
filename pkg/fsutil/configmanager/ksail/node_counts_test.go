@@ -63,28 +63,60 @@ func TestLoad_NodeCountsFromDistributionConfig(t *testing.T) {
 	}
 }
 
-// TestLoad_NodeCountFlagsDecide checks that a flag wins over the file, also when it repeats the default.
-//
-//nolint:paralleltest // Uses t.Chdir for isolated filesystem state.
-func TestLoad_NodeCountFlagsDecide(t *testing.T) {
-	t.Chdir(t.TempDir())
-	writeFile(t, "k3d.yaml", "apiVersion: k3d.io/v1alpha5\nkind: Simple\nservers: 3\nagents: 2\n")
-
-	cmd := &cobra.Command{Use: "test"}
-	manager := configmanager.NewCommandConfigManager(cmd, append(
-		configmanager.DefaultClusterFieldSelectors(),
-		configmanager.ControlPlanesFieldSelector(),
-		configmanager.WorkersFieldSelector(),
-	))
-
-	for flag, value := range map[string]string{
-		"distribution": "K3s", "control-planes": "1", "workers": "0",
-	} {
-		require.NoError(t, cmd.Flags().Set(flag, value))
+// TestLoad_NodeCountsOfACommand checks a command that has the node count flags, as create has: their
+// defaults do not count as a choice, and a flag wins over the file, also when it repeats the default.
+func TestLoad_NodeCountsOfACommand(t *testing.T) {
+	tests := map[string]struct {
+		flags         map[string]string
+		env           map[string]string
+		controlPlanes int32
+		workers       int32
+	}{
+		"no flags": {controlPlanes: 3, workers: 2},
+		"flags": {
+			flags:         map[string]string{"control-planes": "1", "workers": "0"},
+			controlPlanes: 1,
+		},
+		"environment": {
+			env:           map[string]string{"KSAIL_SPEC_CLUSTER_CONTROLPLANES": "1"},
+			controlPlanes: 1,
+			workers:       2,
+		},
 	}
 
-	config, err := manager.Load(configmanagerinterface.LoadOptions{SkipValidation: true})
-	require.NoError(t, err)
-	assert.Equal(t, int32(1), config.Spec.Cluster.ControlPlanes)
-	assert.Equal(t, int32(0), config.Spec.Cluster.Workers)
+	for name, testCase := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Chdir(t.TempDir())
+			writeFile(
+				t, "k3d.yaml", "apiVersion: k3d.io/v1alpha5\nkind: Simple\nservers: 3\nagents: 2\n",
+			)
+
+			writeFile(
+				t,
+				"ksail.yaml",
+				"apiVersion: ksail.io/v1alpha1\nkind: Cluster\nspec:\n  cluster:\n"+
+					"    distribution: K3s\n    distributionConfig: k3d.yaml\n",
+			)
+
+			for key, value := range testCase.env {
+				t.Setenv(key, value)
+			}
+
+			cmd := &cobra.Command{Use: "test"}
+			manager := configmanager.NewCommandConfigManager(cmd, append(
+				configmanager.DefaultClusterFieldSelectors(),
+				configmanager.ControlPlanesFieldSelector(),
+				configmanager.WorkersFieldSelector(),
+			))
+
+			for flag, value := range testCase.flags {
+				require.NoError(t, cmd.Flags().Set(flag, value))
+			}
+
+			config, err := manager.Load(configmanagerinterface.LoadOptions{SkipValidation: true})
+			require.NoError(t, err)
+			assert.Equal(t, testCase.controlPlanes, config.Spec.Cluster.ControlPlanes)
+			assert.Equal(t, testCase.workers, config.Spec.Cluster.Workers)
+		})
+	}
 }

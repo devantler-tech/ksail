@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/devantler-tech/ksail/v7/pkg/apis/cluster/v1alpha1"
@@ -430,13 +431,12 @@ func (m *ConfigManager) unmarshalAndApplyDefaults(ignoreConfigFile bool) error {
 	m.localRegistryExplicit = m.Viper.IsSet("spec.cluster.localRegistry.registry") ||
 		m.Viper.IsSet("local-registry")
 
-	// Same for the node counts. A count above zero can also come from a migrated Talos field.
-	m.controlPlanesExplicit = m.Config.Spec.Cluster.ControlPlanes > 0 ||
-		m.Viper.IsSet("spec.cluster.controlPlanes") ||
-		m.Viper.IsSet("control-planes")
-	m.workersExplicit = m.Config.Spec.Cluster.Workers > 0 ||
-		m.Viper.IsSet("spec.cluster.workers") ||
-		m.Viper.IsSet("workers")
+	// Same for the node counts. The values themselves cannot tell: a command's flags have already
+	// written their defaults into them.
+	m.controlPlanesExplicit = m.anySet(
+		"spec.cluster.controlPlanes", "spec.cluster.talos.controlPlanes", "control-planes",
+	)
+	m.workersExplicit = m.anySet("spec.cluster.workers", "spec.cluster.talos.workers", "workers")
 
 	// Apply field selector defaults for empty fields
 	for _, fieldSelector := range m.fieldSelectors {
@@ -450,6 +450,11 @@ func (m *ConfigManager) unmarshalAndApplyDefaults(ignoreConfigFile bool) error {
 	// Skip source directory when ignoreConfigFile is true (e.g., during init command scaffolding)
 	// because the path will be joined with an explicit output directory later.
 	return m.resolvePathDefaults(ignoreConfigFile)
+}
+
+// anySet reports whether the user set one of the keys in ksail.yaml, with a flag or in the environment.
+func (m *ConfigManager) anySet(keys ...string) bool {
+	return slices.ContainsFunc(keys, m.Viper.IsSet)
 }
 
 func (m *ConfigManager) resolvePathDefaults(ignoreConfigFile bool) error {
