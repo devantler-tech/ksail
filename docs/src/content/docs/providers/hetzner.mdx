@@ -471,6 +471,11 @@ KSail applies two independent firewall layers for Hetzner Talos clusters:
 > [!NOTE]
 > **Upgrading from older KSail versions**: Clusters created before the firewall hardening change used 6 Hetzner Cloud Firewall rules. KSail now manages 3 rules (Talos API, Kubernetes API, and ICMP), with etcd, kubelet, and trustd access kept on the private Hetzner Cloud Network. Running `ksail cluster update` automatically migrates existing clusters to the current rule set.
 
+> [!NOTE]
+> **Projects that keep firewall rules as files**: `ksail cluster update` does not change `talos/control-planes/ingress-firewall-rules.yaml`. If you use `allowedCidrs` and an older KSail version created this file, workers cannot join. Add your cluster subnet to `ingress` under `apid`, and your cluster subnet and `10.244.0.0/16` to `ingress` under `kubernetes-api`. Then run `ksail cluster update`.
+>
+> The generated rules assume the default Talos pod subnet, `10.244.0.0/16`. If you set another one, list that one in this file instead.
+
 ## Operations
 
 ### Talos Snapshot Lifecycle
