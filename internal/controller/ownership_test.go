@@ -299,6 +299,63 @@ func TestReconcile_LeavesAForeignNamespaceAlone(t *testing.T) {
 	}
 }
 
+// The right to a namespace after a failed create holds only for the cluster that was being created.
+func TestReconcile_AFailedCreateGivesNoRightToAnotherNamespace(t *testing.T) {
+	t.Parallel()
+
+	for name, change := range map[string]func(*v1alpha1.Cluster){
+		"changed distribution": func(cluster *v1alpha1.Cluster) {
+			cluster.Spec.Cluster.Distribution = v1alpha1.DistributionVanilla
+		},
+		"changed without a recorded identity": func(cluster *v1alpha1.Cluster) {
+			cluster.Spec.Cluster.Distribution = v1alpha1.DistributionVanilla
+			cluster.Generation = 2
+			cluster.Status.OwnedCluster = ""
+		},
+		"restored from a backup": func(cluster *v1alpha1.Cluster) {
+			cluster.CreationTimestamp = metav1.NewTime(time.Now().Add(time.Hour))
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			cluster := newUnrecordedCluster()
+			cluster.Spec.Cluster.Distribution = v1alpha1.DistributionVCluster
+			cluster.Spec.Cluster.Provider = v1alpha1.ProviderKubernetes
+
+			prov := &fakeUpdaterProvisioner{fakeProvisioner: &fakeProvisioner{createErr: errBoom}}
+			_, got := reconcileTwice(t, cluster, prov)
+			assertOwned(t, got, metav1.ConditionFalse, "NotCreated")
+
+			creates := prov.createCalls
+
+			change(got)
+
+			got.ResourceVersion = ""
+			scheme := newScheme(t)
+			fakeClient := newFakeClient(scheme, got)
+
+			for _, namespace := range []string{"vcluster-default-c1", "ksail-default-c1"} {
+				require.NoError(t, fakeClient.Create(
+					context.Background(), &corev1.Namespace{Name: namespace},
+				))
+			}
+
+			_, err := newReconcilerWith(scheme, fakeClient, prov).
+				Reconcile(context.Background(), request())
+			require.NoError(t, err)
+			require.NoError(
+				t, fakeClient.Get(context.Background(), request().NamespacedName, got),
+			)
+			assertOwned(t, got, metav1.ConditionFalse, "NotOwned")
+
+			deleteResource(t, fakeClient, got, prov)
+			assert.Equal(t, creates, prov.createCalls)
+			assert.Zero(t, prov.deleteCalls)
+		})
+	}
+}
+
 // A lookup that fails says nothing about the name, and must not lead to a record.
 func TestReconcile_AFailedLookupGivesNoOwnership(t *testing.T) {
 	t.Parallel()

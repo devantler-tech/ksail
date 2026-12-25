@@ -166,12 +166,8 @@ func withdrawAfterFailedCreate(
 		return
 	}
 
-	setCondition(
-		cluster,
-		v1alpha1.ConditionOwned,
-		metav1.ConditionFalse,
-		reasonNotCreated,
-		"The create failed and left no cluster",
+	setOwned(
+		cluster, metav1.ConditionFalse, reasonNotCreated, "The create failed and left no cluster",
 	)
 }
 
@@ -200,11 +196,23 @@ func (r *ClusterReconciler) deleteLeftovers(ctx context.Context, cluster *v1alph
 	return nil
 }
 
-// createFailed reports whether the operator's last create failed without leaving a cluster.
+// createFailed reports whether the operator's last create failed without leaving a cluster. It counts
+// only for the cluster that the spec still stands for: another one has another namespace, which may
+// be someone else's. A record from a backup says nothing about what is there now.
 func createFailed(cluster *v1alpha1.Cluster) bool {
 	owned := apimeta.FindStatusCondition(cluster.Status.Conditions, v1alpha1.ConditionOwned)
+	if owned == nil || owned.Status != metav1.ConditionFalse || owned.Reason != reasonNotCreated ||
+		owned.LastTransitionTime.Before(&cluster.CreationTimestamp) {
+		return false
+	}
 
-	return owned != nil && owned.Status == metav1.ConditionFalse && owned.Reason == reasonNotCreated
+	// An outdated Cluster definition drops the identity. The spec is then the same if nothing in the
+	// resource was changed.
+	if cluster.Status.OwnedCluster == "" {
+		return owned.ObservedGeneration == cluster.Generation
+	}
+
+	return cluster.Status.OwnedCluster == clusterIdentity(cluster)
 }
 
 // refuse reports a cluster that is not the operator's. Any other error is only retried, because the
@@ -231,20 +239,28 @@ func (r *ClusterReconciler) refuse(
 }
 
 func recordOwned(cluster *v1alpha1.Cluster, reason, message string) {
-	// ownedByRecord compares this time with the creation time, which comes from the API server's
-	// clock. An operator whose clock is behind must not disown its own cluster.
+	cluster.Status.OwnedCluster = clusterIdentity(cluster)
+	setOwned(cluster, metav1.ConditionTrue, reason, message)
+}
+
+// setOwned writes the Owned condition as of now.
+func setOwned(
+	cluster *v1alpha1.Cluster,
+	status metav1.ConditionStatus,
+	reason, message string,
+) {
+	// Readers compare this time with the creation time, which comes from the API server's clock. An
+	// operator whose clock is behind must not disown its own cluster.
 	recordedAt := metav1.Now()
 	if recordedAt.Before(&cluster.CreationTimestamp) {
 		recordedAt = cluster.CreationTimestamp
 	}
 
-	cluster.Status.OwnedCluster = clusterIdentity(cluster)
-
-	// A condition keeps its old time while it stays True, so a restored one is replaced.
+	// A condition keeps its old time while its status stays the same, so a restored one is replaced.
 	apimeta.RemoveStatusCondition(&cluster.Status.Conditions, v1alpha1.ConditionOwned)
 	apimeta.SetStatusCondition(&cluster.Status.Conditions, metav1.Condition{
 		Type:               v1alpha1.ConditionOwned,
-		Status:             metav1.ConditionTrue,
+		Status:             status,
 		ObservedGeneration: cluster.Generation,
 		LastTransitionTime: recordedAt,
 		Reason:             reason,

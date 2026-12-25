@@ -252,6 +252,17 @@ func (p *KubernetesProvisioner) Delete(ctx context.Context, name string) error {
 
 	namespace := NamespacePrefix + clusterName
 
+	exists, err := p.Exists(ctx, clusterName)
+	if err != nil {
+		return err
+	}
+
+	// The vCluster library does nothing without a control plane, so what a failed create left would
+	// stay.
+	if !exists {
+		return p.deleteLeftoverNamespace(ctx, clusterName, namespace)
+	}
+
 	deleteOpts := &cli.DeleteOptions{
 		DeleteNamespace: true,
 		DeleteContext:   true,
@@ -269,7 +280,7 @@ func (p *KubernetesProvisioner) Delete(ctx context.Context, name string) error {
 	)
 
 	// platformClient is nil — no platform integration for local clusters.
-	err := cli.DeleteHelm(ctx, nil, deleteOpts, globalFlags, clusterName, logger)
+	err = cli.DeleteHelm(ctx, nil, deleteOpts, globalFlags, clusterName, logger)
 	if err != nil {
 		return fmt.Errorf("delete vCluster via Helm: %w", err)
 	}
@@ -395,6 +406,39 @@ func (p *KubernetesProvisioner) List(ctx context.Context) ([]string, error) {
 	}
 
 	return names, nil
+}
+
+// deleteLeftoverNamespace deletes the namespace of a vCluster without a control plane. Create puts the
+// labels only on a namespace it creates, so a namespace of someone else stays.
+func (p *KubernetesProvisioner) deleteLeftoverNamespace(
+	ctx context.Context,
+	clusterName, namespace string,
+) error {
+	namespaces := p.hostClientset.CoreV1().Namespaces()
+
+	found, err := namespaces.Get(ctx, namespace, metav1.GetOptions{})
+	if apierrors.IsNotFound(err) {
+		return nil
+	}
+
+	if err != nil {
+		return fmt.Errorf("get vCluster namespace %s: %w", namespace, err)
+	}
+
+	for label, value := range kubernetesprovider.CommonLabels(clusterName) {
+		if found.Labels[label] != value {
+			return nil
+		}
+	}
+
+	err = namespaces.Delete(ctx, namespace, metav1.DeleteOptions{
+		Preconditions: &metav1.Preconditions{UID: &found.UID},
+	})
+	if err != nil && !apierrors.IsNotFound(err) {
+		return fmt.Errorf("delete vCluster namespace %s: %w", namespace, err)
+	}
+
+	return nil
 }
 
 // dumpNestedVClusterFailureDiagnostics is an opt-in (KSAIL_NESTED_DEBUG) diagnostic that dumps

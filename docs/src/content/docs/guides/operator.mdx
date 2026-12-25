@@ -63,7 +63,7 @@ The operator names the cluster it creates `<namespace>-<name>`. It changes and d
 
 If a cluster with that name already exists and the operator did not create it, the operator leaves it alone. The resource gets the phase `Failed`, and its `Ready` condition gives the reason `NotOwned`. Deleting the resource then removes only the resource, and the cluster keeps running.
 
-A cluster that runs inside Kubernetes has a namespace of its own, such as `vcluster-<namespace>-<name>`, and is deleted together with that namespace. The operator therefore also refuses such a namespace when it is there before the first create, even if it is empty.
+A cluster that runs inside Kubernetes has a namespace of its own, such as `vcluster-<namespace>-<name>`, and is deleted together with that namespace. The operator therefore also refuses such a namespace when it is there before the first create, even if it is empty. After a create of its own that failed, the operator takes the namespace for what that create left. So do not create a namespace with this name yourself while the operator is still trying. If you change the distribution or provider after a failed create, what the failed create left stays, and you can delete it yourself.
 
 You can rename the resource, or hand the cluster over to the operator:
 

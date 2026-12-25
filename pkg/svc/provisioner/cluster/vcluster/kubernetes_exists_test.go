@@ -5,6 +5,7 @@ import (
 	"errors"
 	"testing"
 
+	kubernetesprovider "github.com/devantler-tech/ksail/v7/pkg/svc/provider/kubernetes"
 	vclusterprovisioner "github.com/devantler-tech/ksail/v7/pkg/svc/provisioner/cluster/vcluster"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -76,6 +77,42 @@ func TestKubernetesProvisionerExists(t *testing.T) {
 			}
 
 			assert.Equal(t, test.want, exists)
+		})
+	}
+}
+
+// The vCluster library leaves the namespace of a failed create behind.
+func TestKubernetesProvisionerDeletesOnlyItsOwnLeftoverNamespace(t *testing.T) {
+	t.Parallel()
+
+	for name, test := range map[string]struct {
+		labels map[string]string
+		stays  bool
+	}{
+		"created by KSail":    {labels: kubernetesprovider.CommonLabels("dev")},
+		"without labels":      {stays: true},
+		"for another cluster": {labels: kubernetesprovider.CommonLabels("prod"), stays: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			clientset := fake.NewClientset(&corev1.Namespace{
+				Name: vclusterprovisioner.NamespacePrefix + "dev", Labels: test.labels,
+			})
+			provisioner, err := vclusterprovisioner.NewKubernetesProvisioner(
+				vclusterprovisioner.KubernetesProvisionerConfig{
+					ClusterName: "dev", HostClientset: clientset,
+					KubeconfigPath: t.TempDir() + "/config",
+				},
+			)
+			require.NoError(t, err)
+
+			require.NoError(t, provisioner.Delete(context.Background(), "dev"))
+
+			namespaces, err := clientset.CoreV1().Namespaces().
+				List(context.Background(), metav1.ListOptions{})
+			require.NoError(t, err)
+			assert.Equal(t, test.stays, len(namespaces.Items) == 1)
 		})
 	}
 }
