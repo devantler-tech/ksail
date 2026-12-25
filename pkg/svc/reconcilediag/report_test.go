@@ -206,62 +206,79 @@ func TestWarningEvent_String_ShortensVerboseMessage(t *testing.T) {
 	assert.NotContains(t, got, "InProgress")
 }
 
+const waitingPrefix = "health check failed after 30m0.03s: timeout waiting for: "
+
 // TestWarningEvent_String_NamesWaitingResources uses the messages of three failed deployments that
 // were reported as "timeout waiting for 1 resources".
 func TestWarningEvent_String_NamesWaitingResources(t *testing.T) {
 	t.Parallel()
 
 	const (
-		prefix = "health check failed after 30m0.03s: timeout waiting for: "
-		agent  = "Agent/agentic-engineer/agentic-engineer-claude-subscription"
-		other  = "Agent/agentic-engineer/agent-improver-claude-subscription"
+		agent = "Agent/agentic-engineer/agentic-engineer-claude-subscription"
+		other = "Agent/agentic-engineer/agent-improver-claude-subscription"
 	)
 
 	tests := map[string]struct{ message, want string }{
 		"two long names are not cut": {
-			prefix + "[" + agent + " status: 'InProgress', " + other + " status: 'InProgress']",
+			waitingPrefix + "[" + agent + " status: 'InProgress', " + other + " status: 'InProgress']",
 			"for " + agent + ", " + other,
 		},
 		"cluster-scoped resource": {
-			prefix + "[Provider/upbound-provider-aws-sesv2 status: 'InProgress']",
+			waitingPrefix + "[Provider/upbound-provider-aws-sesv2 status: 'InProgress']",
 			"for Provider/upbound-provider-aws-sesv2",
 		},
 		"one resource": {
-			prefix + "[Deployment/observability/crossplane-sync-exporter status: 'InProgress']",
+			waitingPrefix + "[Deployment/observability/crossplane-sync-exporter status: 'InProgress']",
 			"for Deployment/observability/crossplane-sync-exporter",
 		},
 		"three are all named": {
-			prefix + "[A/n/a status: 'InProgress', B/n/b status: 'InProgress', C/n/c status: 'InProgress']",
+			waitingPrefix + "[A/n/a status: 'InProgress', B/n/b status: 'InProgress', C/n/c status: 'InProgress']",
 			"for A/n/a, B/n/b, C/n/c",
 		},
 		"more than three": {
-			prefix + "[A/n/a status: 'InProgress', B/n/b status: 'InProgress', " +
+			waitingPrefix + "[A/n/a status: 'InProgress', B/n/b status: 'InProgress', " +
 				"C/n/c status: 'InProgress', D/n/d status: 'InProgress', E/n/e status: 'InProgress']",
 			"for A/n/a, B/n/b, C/n/c and 2 more",
 		},
+	}
+
+	assertWaitingMessages(t, tests)
+}
+
+// TestWarningEvent_String_NamesWaitingStatuses covers what Flux writes besides "InProgress".
+func TestWarningEvent_String_NamesWaitingStatuses(t *testing.T) {
+	t.Parallel()
+
+	tests := map[string]struct{ message, want string }{
 		"another status comes first": {
-			prefix + "[A/n/a status: 'InProgress', B/n/b status: 'InProgress', " +
+			waitingPrefix + "[A/n/a status: 'InProgress', B/n/b status: 'InProgress', " +
 				"C/n/c status: 'InProgress', D/n/d status: 'NotFound']",
 			"for D/n/d (NotFound), A/n/a, B/n/b and 1 more",
 		},
 		"an error with commas after the status": {
-			prefix + "[Deployment/apps/web status: 'Unknown': deployments.apps \"web\" is forbidden: " +
+			waitingPrefix + "[Deployment/apps/web status: 'Unknown': deployments.apps \"web\" is forbidden: " +
 				"User \"x\" cannot get resource, namespace \"apps\"]",
 			"for Deployment/apps/web (Unknown)",
 		},
 		"an error with brackets after the status": {
-			prefix + "[Deployment/apps/api status: 'InProgress', Deployment/apps/web status: 'Unknown': " +
+			waitingPrefix + "[Deployment/apps/api status: 'InProgress', Deployment/apps/web status: 'Unknown': " +
 				"dial tcp [::1]:443: connect: connection refused]",
 			"for Deployment/apps/web (Unknown), Deployment/apps/api",
 		},
 		"a status that Flux cannot determine": {
-			prefix + "[can't determine status for Deployment/apps/web, A/n/a status: 'InProgress']",
+			waitingPrefix + "[can't determine status for Deployment/apps/web, A/n/a status: 'InProgress']",
 			"for Deployment/apps/web (Unknown), A/n/a",
 		},
 		"another status is kept": {
-			prefix + "[A/n/a status: 'NotFound']", "for A/n/a (NotFound)",
+			waitingPrefix + "[A/n/a status: 'NotFound']", "for A/n/a (NotFound)",
 		},
 	}
+
+	assertWaitingMessages(t, tests)
+}
+
+func assertWaitingMessages(t *testing.T, tests map[string]struct{ message, want string }) {
+	t.Helper()
 
 	for name, test := range tests {
 		t.Run(name, func(t *testing.T) {
