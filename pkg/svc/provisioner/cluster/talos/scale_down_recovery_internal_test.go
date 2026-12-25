@@ -10,8 +10,10 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
+	"github.com/devantler-tech/ksail/v7/pkg/apis/cluster/v1alpha1"
 	"github.com/devantler-tech/ksail/v7/pkg/svc/provisioner/cluster/clusterupdate"
 	"github.com/hetznercloud/hcloud-go/v2/hcloud"
 	"github.com/stretchr/testify/require"
@@ -265,6 +267,80 @@ func TestDefaultRemovalTimingLeavesTimeToRepeatAnUnansweredRequest(t *testing.T)
 	require.GreaterOrEqual(t, timing.settle, 2*timing.pass)
 	require.LessOrEqual(t, 3*removalRequestTimeout, time.Minute, "both polls last one minute")
 	require.Positive(t, timing.interval)
+}
+
+// A short wait must not grow to the limit of a whole pass when one read is never answered.
+func TestSettleRemovalKeepsAnUnansweredCheckWithinItsWait(t *testing.T) {
+	t.Parallel()
+
+	for name, test := range map[string]struct{ wait, want time.Duration }{
+		"one check":  {wait: 0, want: removalPassTimeout},
+		"short wait": {wait: removalCatchUpTimeout, want: removalCatchUpTimeout},
+		"long wait": {
+			wait: removalSettleTimeout, want: removalSettleTimeout + removalPassTimeout,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			synctest.Test(t, func(t *testing.T) {
+				provisioner := &Provisioner{removalTiming: defaultRemovalTiming()}
+				started := time.Now()
+
+				err := provisioner.settleRemoval(
+					t.Context(), test.wait, func(ctx context.Context) error {
+						<-ctx.Done()
+
+						return ctx.Err()
+					},
+				)
+				require.ErrorIs(t, err, context.DeadlineExceeded)
+				require.LessOrEqual(t, time.Since(started), test.want)
+			})
+		})
+	}
+}
+
+func TestUpdateRefusesFloatingIPChangeWithControlPlaneRemoval(t *testing.T) {
+	t.Parallel()
+
+	for name, test := range map[string]struct {
+		before, after int32
+		floatingIP    bool
+		refused       bool
+	}{
+		"removal and address":  {before: 5, after: 3, floatingIP: true, refused: true},
+		"removal only":         {before: 5, after: 3},
+		"address only":         {before: 3, after: 3, floatingIP: true},
+		"addition and address": {before: 3, after: 5, floatingIP: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			result := clusterupdate.NewEmptyUpdateResult()
+			if test.floatingIP {
+				result.InPlaceChanges = append(
+					result.InPlaceChanges, clusterupdate.Change{Field: floatingIPEnabledField},
+				)
+			}
+
+			steps := (&Provisioner{}).updateApplySteps(
+				"fixture",
+				&v1alpha1.ClusterSpec{ControlPlanes: test.before},
+				&v1alpha1.ClusterSpec{ControlPlanes: test.after},
+				result, result, clusterupdate.UpdateOptions{},
+			)
+
+			err := steps[0].run(t.Context())
+			if !test.refused {
+				require.NoError(t, err)
+
+				return
+			}
+
+			require.ErrorIs(t, err, ErrFloatingIPChangeWithControlPlaneRemoval)
+		})
+	}
 }
 
 func TestControlPlaneRemovalFinishesWhenTheDeletionAnswerIsLost(t *testing.T) {
