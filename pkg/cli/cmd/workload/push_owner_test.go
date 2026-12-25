@@ -235,3 +235,57 @@ func TestPushWorksWhenNoKSailRegistryServesThePort(t *testing.T) {
 		assert.Positive(t, writes.Load())
 	})
 }
+
+// A new project names no registry. The push then takes the address from the selected cluster, which
+// can be another one.
+func TestPushStopsAtTheRegistryThatTheSelectedClusterUses(t *testing.T) {
+	port, writes := countingRegistry(t)
+	dir := projectOnPort(t, port)
+	t.Chdir(dir)
+
+	cluster := httptest.NewServer(http.HandlerFunc(
+		func(writer http.ResponseWriter, _ *http.Request) {
+			writer.Header().Set("Content-Type", "application/json")
+			_, _ = io.WriteString(writer, `{
+				"apiVersion": "fluxcd.controlplane.io/v1", "kind": "FluxInstance",
+				"spec": {"sync": {"url": "oci://localhost:`+strconv.Itoa(int(port))+`/k8s", "ref": "dev"}}
+			}`)
+		},
+	))
+	t.Cleanup(cluster.Close)
+
+	kubeconfig := filepath.Join(dir, "kubeconfig")
+	t.Setenv("KUBECONFIG", kubeconfig)
+
+	configure := func(connection string) {
+		for name, content := range map[string]string{
+			"ksail.yaml": `{apiVersion: ksail.io/v1alpha1, kind: Cluster, metadata: {name: mine},
+				spec: {cluster: {connection: {` + connection + `}}, workload: {sourceDirectory: k8s}}}`,
+			"kubeconfig": `{apiVersion: v1, kind: Config, current-context: kind-other, users: [],
+				clusters: [{name: other, cluster: {server: "` + cluster.URL + `"}}],
+				contexts: [{name: kind-other, context: {cluster: other}}]}`,
+		} {
+			require.NoError(t, os.WriteFile(filepath.Join(dir, name), []byte(content), 0o600))
+		}
+	}
+
+	dockerWith(t, container.Summary{
+		ID: "other", Names: []string{"/other-local-registry"}, State: "running",
+		Labels: map[string]string{ksailRegistryLabel: "other-local-registry"},
+		Ports:  []container.Port{{PrivatePort: 5000, PublicPort: port}},
+	})
+
+	configure("")
+
+	output, err := runPush()
+	require.ErrorContains(t, err, `what cluster "other" deploys`, output)
+	assert.Zero(t, writes.Load(), "nothing may reach the registry of another cluster")
+
+	// The way out that the message gives must work.
+	require.ErrorContains(t, err, `spec.cluster.connection.context to "kind-other"`)
+	configure("context: kind-other")
+
+	output, err = runPush()
+	require.NoError(t, err, output)
+	assert.Positive(t, writes.Load())
+}
