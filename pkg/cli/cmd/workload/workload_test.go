@@ -612,7 +612,7 @@ func TestExportSchemaURLs(t *testing.T) {
 		},
 		{
 			"CRD", "gateway.networking.k8s.io/v1", "HTTPRoute",
-			"httproute-gateway-v1.json",
+			"gateway.networking.k8s.io/httproute_v1.json",
 		},
 	}
 
