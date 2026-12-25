@@ -1,9 +1,11 @@
 package errorhandler
 
 import (
+	"errors"
 	"strings"
 
 	"github.com/devantler-tech/ksail/v7/pkg/addressmask"
+	docker "github.com/docker/docker/client"
 	"github.com/spf13/cobra"
 )
 
@@ -11,6 +13,11 @@ import (
 // Cobra adds its usage hint to the error line it prints, not to the error, so the hint
 // has to be restored here now that the line is silenced.
 const unknownCommandPrefix = "unknown command "
+
+const (
+	dockerNotRunning = "Is the docker daemon running"
+	startDockerHint  = "Start Docker, then try again."
+)
 
 // Executor type.
 
@@ -74,7 +81,27 @@ func (e *Executor) ExecuteC(cmd *cobra.Command) (*cobra.Command, error) {
 		}
 	}
 
-	return executed, &CommandError{cause: err}
+	return executed, &CommandError{cause: err, summary: dockerSummary(err)}
+}
+
+// dockerSummary returns what the user needs to know when Docker could not be reached, or an empty
+// string for every other error. The steps that failed around it only repeat that they need Docker.
+func dockerSummary(err error) string {
+	if !docker.IsErrConnectionFailed(err) {
+		return ""
+	}
+
+	// Several joined errors do not unwrap to one, so their full text stays.
+	for next := errors.Unwrap(err); docker.IsErrConnectionFailed(next); next = errors.Unwrap(err) {
+		err = next
+	}
+
+	// Docker also reports a refused socket or certificate this way. Starting it does not help then.
+	if strings.Contains(err.Error(), dockerNotRunning) {
+		return err.Error() + "\n" + startDockerHint
+	}
+
+	return err.Error()
 }
 
 // CommandError type.
@@ -83,12 +110,18 @@ func (e *Executor) ExecuteC(cmd *cobra.Command) (*cobra.Command, error) {
 type CommandError struct {
 	cause error
 	hint  string
+	// summary replaces the cause in the message. Unwrap still returns the cause.
+	summary string
 }
 
 // Error implements the error interface.
 func (e *CommandError) Error() string {
 	if e == nil || e.cause == nil {
 		return ""
+	}
+
+	if e.summary != "" {
+		return e.summary
 	}
 
 	if e.hint != "" {

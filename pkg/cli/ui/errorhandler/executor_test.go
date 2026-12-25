@@ -10,6 +10,7 @@ import (
 
 	snapshottest "github.com/devantler-tech/ksail/v7/internal/testutil/snapshottest"
 	"github.com/devantler-tech/ksail/v7/pkg/cli/ui/errorhandler"
+	docker "github.com/docker/docker/client"
 	"github.com/gkampitakis/go-snaps/snaps"
 	"github.com/spf13/cobra"
 )
@@ -215,6 +216,64 @@ func TestCommandErrorErrorIsTheCause(t *testing.T) {
 
 	err := executeAndRequireCommandError(t, cmd)
 	snaps.MatchSnapshot(t, err.Error())
+}
+
+// unreachableDocker returns what the Docker client reports when nothing listens on its socket.
+func unreachableDocker(t *testing.T) error {
+	t.Helper()
+
+	client, err := docker.NewClientWithOpts(docker.WithHost("unix:///nonexistent.sock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	defer func() { _ = client.Close() }()
+
+	_, err = client.Ping(t.Context())
+	if err == nil {
+		t.Fatal("expected Docker to be unreachable")
+	}
+
+	return err
+}
+
+func TestCommandErrorNamesUnreachableDocker(t *testing.T) {
+	t.Parallel()
+
+	unreachable := unreachableDocker(t)
+	short := "Cannot connect to the Docker daemon at unix:///nonexistent.sock. " +
+		"Is the docker daemon running?"
+	wrap := func(err error) error {
+		return fmt.Errorf("failed to setup registries: %w", fmt.Errorf("failed to list: %w", err))
+	}
+	joined := errors.Join(wrap(unreachable), errTestBoom)
+
+	for name, test := range map[string]struct {
+		cause error
+		want  string
+	}{
+		"nested":          {wrap(unreachable), short + "\nStart Docker, then try again."},
+		"other error":     {wrap(errTestBoom), "failed to setup registries: failed to list: boom"},
+		"two joined ones": {joined, joined.Error() + "\nStart Docker, then try again."},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			cmd := &cobra.Command{
+				Use:  "test",
+				RunE: func(_ *cobra.Command, _ []string) error { return test.cause },
+			}
+
+			err := executeAndRequireCommandError(t, cmd)
+			if err.Error() != test.want {
+				t.Fatalf("got %q; want %q", err.Error(), test.want)
+			}
+
+			if !errors.Is(err, test.cause) {
+				t.Fatal("the full cause must stay available")
+			}
+		})
+	}
 }
 
 func TestCommandErrorUnwrap(t *testing.T) {
