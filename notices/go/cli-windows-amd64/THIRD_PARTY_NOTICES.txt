@@ -562,6 +562,7 @@ github.com/Azure/azure-sdk-for-go/sdk/azcore/internal/shared
 github.com/Azure/azure-sdk-for-go/sdk/azcore/log
 github.com/Azure/azure-sdk-for-go/sdk/azcore/policy
 github.com/Azure/azure-sdk-for-go/sdk/azcore/runtime
+github.com/Azure/azure-sdk-for-go/sdk/azcore/runtime/datetime
 github.com/Azure/azure-sdk-for-go/sdk/azcore/streaming
 github.com/Azure/azure-sdk-for-go/sdk/azcore/to
 github.com/Azure/azure-sdk-for-go/sdk/azcore/tracing
@@ -662,9 +663,9 @@ Material: m699cbd861bffdb10 (copyright-header), SHA-256 f501e2bd1b82b50e0471df27
 Material: mf0c958df2dd81cfd (license), SHA-256 8f3b85643422256a936daede0159c60fe5d140ace61a4fbb7de8b912e1274260
 Files: LICENSE.txt
 
-Component: github.com/Azure/azure-sdk-for-go/sdk/security/keyvault/azkeys@v1.5.0
-Source: https://proxy.golang.org/github.com/!azure/azure-sdk-for-go/sdk/security/keyvault/azkeys/@v/v1.5.0.zip
-Selected Go source checksum: h1:MaKvxE6D0KkjOg6Wd9M00iqP5PR0kUxCfiezes4JweM=
+Component: github.com/Azure/azure-sdk-for-go/sdk/security/keyvault/azkeys@v1.6.0
+Source: https://proxy.golang.org/github.com/!azure/azure-sdk-for-go/sdk/security/keyvault/azkeys/@v/v1.6.0.zip
+Selected Go source checksum: h1:t8gT+eZrAqqx/GIce8505NhR9sjQQzcdxqSpel26/GY=
 Raw classifier detections: MIT
 Effective package-admission terms: MIT
 Packages:
@@ -709,9 +710,9 @@ Material: m92a42f56a79cc9c5 (copyright-header), SHA-256 3d36d5defba156ba3e0c6c19
 Material: mf122e815aaeb5699 (license), SHA-256 a096a435e19bb6b631da46992c011a39be563e97ce7366879ad516c772904632
 Files: LICENSE.txt
 
-Component: github.com/Azure/go-ansiterm@v0.0.0-20261006220739-8c912ac31dd4
-Source: https://proxy.golang.org/github.com/!azure/go-ansiterm/@v/v0.0.0-20261006220739-8c912ac31dd4.zip
-Selected Go source checksum: h1:m2xcjRABtG288vnlV3U/PKh/HnPURxZp50RKNUwBxM8=
+Component: github.com/Azure/go-ansiterm@v0.0.0-20261013165250-51075c6ea6bc
+Source: https://proxy.golang.org/github.com/!azure/go-ansiterm/@v/v0.0.0-20261013165250-51075c6ea6bc.zip
+Selected Go source checksum: h1:58s5YzGPNAP7+e1uemaL0ax/NPSeJOHdRpRIowd+JDk=
 Raw classifier detections: MIT
 Effective package-admission terms: MIT
 Packages:
@@ -968,9 +969,9 @@ github.com/Masterminds/squirrel
 Material: mdb8464d6f4c1669f (license), SHA-256 11ac92da622d8d25df663d4bc5d12f464da1a98a9fbb75930e0e65cc58b80a2f
 Files: LICENSE
 
-Component: github.com/Microsoft/go-winio@v0.6.3
-Source: https://proxy.golang.org/github.com/!microsoft/go-winio/@v/v0.6.3.zip
-Selected Go source checksum: h1:M/52tsoyTfwaxajLnXZm7PqkbMGRH8iSWP+8fcg9MQ4=
+Component: github.com/Microsoft/go-winio@v0.6.4
+Source: https://proxy.golang.org/github.com/!microsoft/go-winio/@v/v0.6.4.zip
+Selected Go source checksum: h1:kJF2pamtYCWXf0xAT8sAkwKC0pMl2HYBrRPHAqyUc+g=
 Raw classifier detections: MIT
 Effective package-admission terms: MIT
 Packages:
@@ -985,9 +986,9 @@ github.com/Microsoft/go-winio/vhd
 Material: m4cee63c38d5dc9b7 (license), SHA-256 cf248820bf1178370bb4f1670a59f8748d46bc96d0f64080cd631511c6046409
 Files: LICENSE
 
-Component: github.com/Microsoft/hcsshim@v0.15.0-rc.4
-Source: https://proxy.golang.org/github.com/!microsoft/hcsshim/@v/v0.15.0-rc.4.zip
-Selected Go source checksum: h1:aZFX4LH0S20Lgjq0wG61StIClj7im4yzrxIClkaR8Z8=
+Component: github.com/Microsoft/hcsshim@v0.15.0
+Source: https://proxy.golang.org/github.com/!microsoft/hcsshim/@v/v0.15.0.zip
+Selected Go source checksum: h1:AWiHGf0+9f7cDcfhuU3zXORCAPmIOWzTYfHhcrMcx3U=
 Raw classifier detections: MIT
 Effective package-admission terms: MIT
 Packages:
@@ -2221,9 +2222,9 @@ github.com/aws/aws-sdk-go-v2/service/internal/s3shared/config
 Material: m1d7f646279c6049a (license), SHA-256 cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30
 Files: LICENSE.txt
 
-Component: github.com/aws/aws-sdk-go-v2/service/kms@v1.63.0
-Source: https://proxy.golang.org/github.com/aws/aws-sdk-go-v2/service/kms/@v/v1.63.0.zip
-Selected Go source checksum: h1:Ovjb0ZSWfm+hPYFgU9BX0Oy7C/ob3EXbCrUUHo9Is98=
+Component: github.com/aws/aws-sdk-go-v2/service/kms@v1.63.4
+Source: https://proxy.golang.org/github.com/aws/aws-sdk-go-v2/service/kms/@v/v1.63.4.zip
+Selected Go source checksum: h1:PzElaHTMvPOVw761PSC1XdUAaM5nG1orAeLZJblOp3Q=
 Raw classifier detections: Apache-2.0
 Effective package-admission terms: Apache-2.0
 Packages:
@@ -2337,7 +2338,6 @@ github.com/aws/smithy-go/io
 github.com/aws/smithy-go/logging
 github.com/aws/smithy-go/metrics
 github.com/aws/smithy-go/middleware
-github.com/aws/smithy-go/prelude
 github.com/aws/smithy-go/private/requestcompression
 github.com/aws/smithy-go/ptr
 github.com/aws/smithy-go/rand
@@ -2568,9 +2568,9 @@ Material: medfbff7f97231f06 (copyright-header), SHA-256 1901e3c540b8f751906506ee
 Material: mf2a1adbc662693f3 (license), SHA-256 cc4d4de0920b0d3912203b5d9aa76728ac4a11087f55da9ea00576db7d1e34e2
 Files: LICENSE
 
-Component: github.com/buger/jsonparser@v1.1.2
-Source: https://proxy.golang.org/github.com/buger/jsonparser/@v/v1.1.2.zip
-Selected Go source checksum: h1:frqHqw7otoVbk5M8LlE/L7HTnIq2v9RX6EJ48i9AxJk=
+Component: github.com/buger/jsonparser@v1.6.1
+Source: https://proxy.golang.org/github.com/buger/jsonparser/@v/v1.6.1.zip
+Selected Go source checksum: h1:I0phFv0PlbLHnM7TZAVjZ2MJ2/eWRTDyuO7GLR98IEs=
 Raw classifier detections: MIT
 Effective package-admission terms: MIT
 Packages:
@@ -3231,9 +3231,9 @@ Material: m8075fdfc10abb28f (license), SHA-256 c71d239df91726fc519c6eb72d318ec65
 Files: LICENSE
 Material: maaaae92d5bc916e5 (copyright-header), SHA-256 52365a56340adc4cfb38583b4a787a98c9cda3bd1e8fa3f302f01e2e89e9c021
 
-Component: github.com/containerd/go-cni@v1.1.14
-Source: https://proxy.golang.org/github.com/containerd/go-cni/@v/v1.1.14.zip
-Selected Go source checksum: h1:jcFWauA5ED2wUHgCdvPB/IyvOtBcXzmgj8LprJ8nJH0=
+Component: github.com/containerd/go-cni@v1.1.15
+Source: https://proxy.golang.org/github.com/containerd/go-cni/@v/v1.1.15.zip
+Selected Go source checksum: h1:ce9mQ012Es7DKGq4CP60k97AnTIzIwOKF9/j/7LEeLQ=
 Raw classifier detections: Apache-2.0
 Effective package-admission terms: Apache-2.0
 Packages:
@@ -3421,9 +3421,9 @@ Material: m7becac377546c848 (notice), SHA-256 572b159624f1898b40e9f09c9e4cfb65a5
 Files: NOTICE
 Material: ma3310a915369efd7 (copyright-header), SHA-256 6e8cdc4ceb79617fb33455478c87ff67dca5375ab9d42f784ad6d0bcad454faf
 
-Component: github.com/coreos/go-systemd/v22@v22.7.0
-Source: https://proxy.golang.org/github.com/coreos/go-systemd/v22/@v/v22.7.0.zip
-Selected Go source checksum: h1:LAEzFkke61DFROc7zNLX/WA2i5J8gYqe0rSj9KI28KA=
+Component: github.com/coreos/go-systemd/v22@v22.8.0
+Source: https://proxy.golang.org/github.com/coreos/go-systemd/v22/@v/v22.8.0.zip
+Selected Go source checksum: h1:EuPbtHLmGxPxfWLDAk6XTeqaOvXaHgGCGEL1WNqqRdo=
 Raw classifier detections: Apache-2.0
 Effective package-admission terms: Apache-2.0
 Packages:
@@ -3504,9 +3504,9 @@ github.com/cpuguy83/go-md2man/v2/md2man
 Material: m3b8fedbecec2eda0 (license), SHA-256 a55959c4e3e8917bfa857359bb641115336276a6cc97408fd8197e079fb18470
 Files: LICENSE.md
 
-Component: github.com/cyberphone/json-canonicalization@v0.0.0-20241213102144-19d51d7fe467
-Source: https://proxy.golang.org/github.com/cyberphone/json-canonicalization/@v/v0.0.0-20241213102144-19d51d7fe467.zip
-Selected Go source checksum: h1:uX1JmpONuD549D73r6cgnxyUu18Zb7yHAy5AYU0Pm4Q=
+Component: github.com/cyberphone/json-canonicalization@v0.0.0-20261011152517-32a48195b9b2
+Source: https://proxy.golang.org/github.com/cyberphone/json-canonicalization/@v/v0.0.0-20261011152517-32a48195b9b2.zip
+Selected Go source checksum: h1:kiKRqubtsqSxZQKODeKebT0Im5VtsHkLnmVHNSTIgrk=
 Raw classifier detections: Unknown
 Effective package-admission terms: Apache-2.0
 Packages:
@@ -3713,9 +3713,9 @@ Files: z/LICENSE
 Material: mc6b88698e604504f (copyright-header), SHA-256 2f7bc78c3c201d14c4981f70ee520a943866d62617b7d74728875f972e66962a
 Material: me8aec0e197cad284 (copyright-header), SHA-256 f81260e86d0f6061081bb74a64a49d4cc411b3fbdc63c7b06a98e6ae876f06ce
 
-Component: github.com/digitorus/pkcs7@v0.0.0-20260821105541-05f79448fa77
-Source: https://proxy.golang.org/github.com/digitorus/pkcs7/@v/v0.0.0-20260821105541-05f79448fa77.zip
-Selected Go source checksum: h1:ellGgwdFy8F+Fn/AElhKzTysK1/Js7S9ZmMnSu2gSS0=
+Component: github.com/digitorus/pkcs7@v0.0.0-20261207145846-7cfcfa4eef35
+Source: https://proxy.golang.org/github.com/digitorus/pkcs7/@v/v0.0.0-20261207145846-7cfcfa4eef35.zip
+Selected Go source checksum: h1:1/Np7czAnVW3EEHlb6KhWRZrIyJXcopxJxMX8IqoMus=
 Raw classifier detections: MIT
 Effective package-admission terms: MIT
 Packages:
@@ -3743,9 +3743,9 @@ github.com/dimchansky/utfbom
 Material: m3f806fe32e836cf0 (license), SHA-256 76d031db3924c26849d42a8c676b4faf2e2e294c2de4238e54964c9510e762a5
 Files: LICENSE
 
-Component: github.com/diskfs/go-diskfs@v1.9.4
-Source: https://proxy.golang.org/github.com/diskfs/go-diskfs/@v/v1.9.4.zip
-Selected Go source checksum: h1:0j2d7eG4IjyxL6+ChWbDPocdBCF6HQ4HBWU2WDYWVnc=
+Component: github.com/diskfs/go-diskfs@v1.9.5
+Source: https://proxy.golang.org/github.com/diskfs/go-diskfs/@v/v1.9.5.zip
+Selected Go source checksum: h1:JS2vEcWe8NnYhqVmrEF6S0Q7/lDLurd408ZGk2J96dE=
 Raw classifier detections: MIT
 Effective package-admission terms: MIT
 Packages:
@@ -3753,6 +3753,7 @@ github.com/diskfs/go-diskfs/backend
 github.com/diskfs/go-diskfs/backend/file
 github.com/diskfs/go-diskfs/filesystem
 github.com/diskfs/go-diskfs/filesystem/squashfs
+github.com/diskfs/go-diskfs/util/timestamp
 Material: m3dd523c68fcbf9bb (license), SHA-256 22fcc7885cdba5aeac7c0e983fe2d7f3323629aae1ad0b99bab5ebc52a2f3485
 Files: LICENSE
 
@@ -3821,7 +3822,7 @@ github.com/docker/buildx/version
 Material: m1d7f646279c6049a (license), SHA-256 cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30
 Files: LICENSE
 
-Component: github.com/docker/cli@v29.9.3+incompatible
+Component: github.com/docker/cli@v29.10.1+incompatible
 Source: https://proxy.golang.org/github.com/docker/cli/@v/v28.3.1+incompatible.zip
 Selected replacement: github.com/docker/cli@v28.3.1+incompatible
 Selected Go source checksum: h1:ZUdwOLDEBoE3TE5rdC9IXGY5HPHksJK3M+hJEWhh2mc=
@@ -4245,9 +4246,9 @@ github.com/felixge/httpsnoop
 Material: mb6efa60776a5c4c7 (license), SHA-256 8108e14b5cb2b6bcd51583d3849ef0c2b5c4de61758256c20308bc70d1775dbb
 Files: LICENSE.txt
 
-Component: github.com/fluxcd/cli-utils@v1.2.2
-Source: https://proxy.golang.org/github.com/fluxcd/cli-utils/@v/v1.2.2.zip
-Selected Go source checksum: h1:adDOmwE+LSwTzmYUaoEFPblruOuaQEKAg1ZNTmPJObE=
+Component: github.com/fluxcd/cli-utils@v1.5.0
+Source: https://proxy.golang.org/github.com/fluxcd/cli-utils/@v/v1.5.0.zip
+Selected Go source checksum: h1:P1q+00JMvj5h9p6NJWX7f3a+LefsBnTpfTr60F1qHqA=
 Raw classifier detections: Apache-2.0
 Effective package-admission terms: Apache-2.0
 Packages:
@@ -4396,9 +4397,9 @@ Material: m7bbc7b0d5edc65ed (copyright-header), SHA-256 4f8c82aa2d04665069744053
 Material: m8075fdfc10abb28f (license), SHA-256 c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4
 Files: LICENSE
 
-Component: github.com/fluxcd/pkg/ssa@v0.77.0
-Source: https://proxy.golang.org/github.com/fluxcd/pkg/ssa/@v/v0.77.0.zip
-Selected Go source checksum: h1:HaDg7XDQGfVTFY379GrnnhrON1CQLjrLmyGbbTw5Ohc=
+Component: github.com/fluxcd/pkg/ssa@v0.86.0
+Source: https://proxy.golang.org/github.com/fluxcd/pkg/ssa/@v/v0.86.0.zip
+Selected Go source checksum: h1:CdmH4c5osrUSE2+xbAzNn4t+YVdEL7xmZsrVqMGZluA=
 Raw classifier detections: Apache-2.0
 Effective package-admission terms: Apache-2.0
 Packages:
@@ -4462,9 +4463,9 @@ github.com/fvbommel/sortorder
 Material: m6b0a5b7bf155172e (license), SHA-256 6818272dbe7bfdc4b8ff59aa6b52c191b42a40fca26340a722e1f207bd4c8355
 Files: LICENSE
 
-Component: github.com/fxamacker/cbor/v2@v2.9.4
-Source: https://proxy.golang.org/github.com/fxamacker/cbor/v2/@v/v2.9.4.zip
-Selected Go source checksum: h1:xwjVlxEMR3S605oUlgBjKLTTeGFciYPGYCtF/35LKGo=
+Component: github.com/fxamacker/cbor/v2@v2.10.0
+Source: https://proxy.golang.org/github.com/fxamacker/cbor/v2/@v/v2.10.0.zip
+Selected Go source checksum: h1:HVF3T5vYwLqO81ebPirWEPNv2SMrUMD3HLnKgEr6uWE=
 Raw classifier detections: MIT
 Effective package-admission terms: MIT
 Packages:
@@ -4628,9 +4629,9 @@ github.com/glebarez/sqlite
 Material: m395118263282b7bc (license), SHA-256 59f62caa972078dc1664ce928b5e5d51b78633fc43b78894d2dab83bc504edee
 Files: License
 
-Component: github.com/go-asn1-ber/asn1-ber@v1.5.7
-Source: https://proxy.golang.org/github.com/go-asn1-ber/asn1-ber/@v/v1.5.7.zip
-Selected Go source checksum: h1:DTX+lbVTWaTw1hQ+PbZPlnDZPEIs0SS/GCZAl535dDk=
+Component: github.com/go-asn1-ber/asn1-ber@v1.5.8
+Source: https://proxy.golang.org/github.com/go-asn1-ber/asn1-ber/@v/v1.5.8.zip
+Selected Go source checksum: h1:H9AZkK22UOmfX8J84ubyaZxKJZ3FMHVwn8swoMML7iQ=
 Raw classifier detections: MIT
 Effective package-admission terms: MIT
 Packages:
@@ -4798,9 +4799,9 @@ Material: m9e4b7a0aaf0aa8ca (copyright-header), SHA-256 62fe87c24497fd9e5ec0e30d
 Material: mc9515ee1b5e87e5a (copyright-header), SHA-256 e9f42108d54c2ef935932f559606155a381271d6f4928f056e1a8124c65dbd05
 Material: mf4ab71dac7f1b052 (copyright-header), SHA-256 f774f6f64ec12677b0794e70d8e32492bc62e22276b4f4df8c3658eab5aed2e2
 
-Component: github.com/go-ldap/ldap/v3@v3.4.10
-Source: https://proxy.golang.org/github.com/go-ldap/ldap/v3/@v/v3.4.10.zip
-Selected Go source checksum: h1:ot/iwPOhfpNVgB1o+AVXljizWZ9JTp7YF5oeyONmcJU=
+Component: github.com/go-ldap/ldap/v3@v3.4.15
+Source: https://proxy.golang.org/github.com/go-ldap/ldap/v3/@v/v3.4.15.zip
+Selected Go source checksum: h1:eRB4f4Ecn1POL1mO86+uUDlecmyWsdiJwh60bAUS4UY=
 Raw classifier detections: MIT
 Effective package-admission terms: MIT
 Packages:
@@ -5391,11 +5392,11 @@ Material: mdf23216ce931c3e5 (copyright-header), SHA-256 794426a67a2140d21cc750ab
 Material: mec808c1927eb7b28 (copyright-header), SHA-256 e3f36071f381b4581b1a4df312611fe30d2a7f6eb56e8e76ae61c9521dc2dc06
 Material: mff2b2250e80e3e01 (copyright-header), SHA-256 5a35cda78d6f8e4594bd108af217b9c9a81bf4dee771683fd969a703b0407820
 
-Component: github.com/google/certificate-transparency-go@v1.4.0
-Source: https://proxy.golang.org/github.com/google/certificate-transparency-go/@v/v1.4.0.zip
-Selected Go source checksum: h1:78uNaR2knzCoKKXXDSAGVkz9XPkDg5xXJRP9tP6+rr0=
-Raw classifier detections: Apache-2.0
-Effective package-admission terms: Apache-2.0
+Component: github.com/google/certificate-transparency-go@v1.5.0
+Source: https://proxy.golang.org/github.com/google/certificate-transparency-go/@v/v1.5.0.zip
+Selected Go source checksum: h1:8H51vTwbhS/AasXonyvqH6P6rcw4eeU+7PNSS1N5qTA=
+Raw classifier detections: Apache-2.0, BSD-3-Clause
+Effective package-admission terms: Apache-2.0, BSD-3-Clause
 Packages:
 github.com/google/certificate-transparency-go
 github.com/google/certificate-transparency-go/asn1
@@ -5404,7 +5405,7 @@ github.com/google/certificate-transparency-go/tls
 github.com/google/certificate-transparency-go/x509
 github.com/google/certificate-transparency-go/x509/pkix
 github.com/google/certificate-transparency-go/x509util
-Material: m1d7f646279c6049a (license), SHA-256 cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30
+Material: m1ddaa47422dcac41 (license), SHA-256 216d5da1d17f7a1a7f3e56413b666ef99c62ea21267472faa6fa571f4d1dd051
 Files: LICENSE
 Material: m3def2c2553da0501 (copyright-header), SHA-256 2bf46f45991c28815e12ff06dd299a8f7f6f49097919737d973de2a12e87fc61
 Material: m709a34dcb01e757b (copyright-header), SHA-256 aad37084e91ba1ef8d8ece7ce8a3caf66453bb77f11818b01fecc699df7f2703
@@ -5761,9 +5762,9 @@ github.com/gookit/color
 Material: m259d89a7ce2757d2 (license), SHA-256 42c8d055a76a6a91e8f7102a106cd5929592d193aab7d43cdd816a93b24fa218
 Files: LICENSE
 
-Component: github.com/gopacket/gopacket@v1.8.1
-Source: https://proxy.golang.org/github.com/gopacket/gopacket/@v/v1.8.1.zip
-Selected Go source checksum: h1:QFijl78RTLywawsF+0JWcYx821Spqq0KPA99aUnW8w8=
+Component: github.com/gopacket/gopacket@v1.8.2-0.20261218015704-a7cfc88c003a
+Source: https://proxy.golang.org/github.com/gopacket/gopacket/@v/v1.8.2-0.20261218015704-a7cfc88c003a.zip
+Selected Go source checksum: h1:LtcB2AnJk6e9+jpJnV8qg55X4Z9DJdal+Dyw18BNefE=
 Raw classifier detections: BSD-3-Clause
 Effective package-admission terms: BSD-3-Clause
 Packages:
@@ -6323,9 +6324,9 @@ github.com/inconshreveable/mousetrap
 Material: m4d53f1770919099c (license), SHA-256 4819582701f150b28a563a6cd8ed0bf5a754e3c67b90ad38d78ba4131bf77795
 Files: LICENSE
 
-Component: github.com/insomniacslk/dhcp@v0.0.0-20260728151720-c308df0fdcef
-Source: https://proxy.golang.org/github.com/insomniacslk/dhcp/@v/v0.0.0-20260728151720-c308df0fdcef.zip
-Selected Go source checksum: h1:8WUReFonpi4oCJIUDt1EMepAY5YLrNPdsv9qUxaI1BA=
+Component: github.com/insomniacslk/dhcp@v0.0.0-20261014062924-c6bb46ad3f3a
+Source: https://proxy.golang.org/github.com/insomniacslk/dhcp/@v/v0.0.0-20261014062924-c6bb46ad3f3a.zip
+Selected Go source checksum: h1:07pMKu9gWaSFnDe817VcMl14qJfWCz1vm3uB+7YmyPE=
 Raw classifier detections: BSD-3-Clause
 Effective package-admission terms: BSD-3-Clause
 Packages:
@@ -6537,9 +6538,9 @@ github.com/jonboulle/clockwork
 Material: mb7008a262b415e75 (license), SHA-256 a8ad31b1c3f40dca5a84119351b8fa8ddc868edd77fad8a8ebf6d8f2d16fa4ae
 Files: LICENSE
 
-Component: github.com/jsimonetti/rtnetlink/v2@v2.2.1-0.20260802200809-43bafec815b3
-Source: https://proxy.golang.org/github.com/jsimonetti/rtnetlink/v2/@v/v2.2.1-0.20260802200809-43bafec815b3.zip
-Selected Go source checksum: h1:J6v2VXhjrJoRebtENwDSEphEuVK37akK2xS5qFnGqyc=
+Component: github.com/jsimonetti/rtnetlink/v2@v2.3.1-0.20261201114230-2a87fb8014a4
+Source: https://proxy.golang.org/github.com/jsimonetti/rtnetlink/v2/@v/v2.3.1-0.20261201114230-2a87fb8014a4.zip
+Selected Go source checksum: h1:bOElLQ/XjZGP+By6yJO+q3nDIku/u4bQ3VA4jaD2LoA=
 Raw classifier detections: MIT
 Effective package-admission terms: MIT
 Packages:
@@ -7682,9 +7683,19 @@ github.com/mattn/go-runewidth
 Material: maa4842fb06076268 (license), SHA-256 88a2379b3ca34bf5c57127aff9dcb802bbb60ece0805cdbda65b3bd115f971d9
 Files: LICENSE
 
-Component: github.com/mdlayher/ethtool@v0.6.1
-Source: https://proxy.golang.org/github.com/mdlayher/ethtool/@v/v0.6.1.zip
-Selected Go source checksum: h1:fSfcX6EN3yBqcB+vsCnq8hpbIT4vEa7T+BKb0NjT894=
+Component: github.com/mdlayher/ethernet@v0.0.0-20220221185849-529eae5b6118
+Source: https://proxy.golang.org/github.com/mdlayher/ethernet/@v/v0.0.0-20220221185849-529eae5b6118.zip
+Selected Go source checksum: h1:2oDp6OOhLxQ9JBoUuysVz9UZ9uI6oLUbvAZu0x8o+vE=
+Raw classifier detections: MIT
+Effective package-admission terms: MIT
+Packages:
+github.com/mdlayher/ethernet
+Material: m3571512982e3a39a (license), SHA-256 7e60436abca4e9ba07ae5f7ce849a1a83f10b8646f75733eb63d962b7cf5e9d1
+Files: LICENSE.md
+
+Component: github.com/mdlayher/ethtool@v0.7.0
+Source: https://proxy.golang.org/github.com/mdlayher/ethtool/@v/v0.7.0.zip
+Selected Go source checksum: h1:cZ/so6IXQe8AV1ML2St/iz77ou8tkoMj3qXcmERLhrE=
 Raw classifier detections: MIT
 Effective package-admission terms: MIT
 Packages:
@@ -7736,9 +7747,9 @@ Material: m424ca5c1a8cd8d57 (license), SHA-256 a8e8489f1168b5f3e0ebb43d7fe1c78a2
 Files: LICENSE.md
 Material: mda02b035fb93e491 (copyright-header), SHA-256 698a2ccf9fd1364c00969f1e779bcb1db90d6cd13612be65f7231c5f22e53a64
 
-Component: github.com/miekg/dns@v1.1.72
-Source: https://proxy.golang.org/github.com/miekg/dns/@v/v1.1.72.zip
-Selected Go source checksum: h1:vhmr+TF2A3tuoGNkLDFK9zi36F2LS+hKTRW0Uf8kbzI=
+Component: github.com/miekg/dns@v1.1.74
+Source: https://proxy.golang.org/github.com/miekg/dns/@v/v1.1.74.zip
+Selected Go source checksum: h1:L8cDl5Wp6b/17P0GWzWj1kikjJZ1iGhoqSwcxpM1Vok=
 Raw classifier detections: BSD-3-Clause
 Effective package-admission terms: BSD-3-Clause
 Packages:
@@ -7974,9 +7985,9 @@ github.com/moby/locker
 Material: m725dce484a5a1458 (license), SHA-256 9b44ae21e39b0ec20e89984bfb437d20617236285c051c42d95672babe2dad62
 Files: LICENSE
 
-Component: github.com/moby/moby/api@v1.56.1
-Source: https://proxy.golang.org/github.com/moby/moby/api/@v/v1.56.1.zip
-Selected Go source checksum: h1:PpWkvVPB7Fr/No8w+TfyJ/I6rWZ2YPZhT3JorIg+06c=
+Component: github.com/moby/moby/api@v1.57.0
+Source: https://proxy.golang.org/github.com/moby/moby/api/@v/v1.57.0.zip
+Selected Go source checksum: h1:K2ykv5UZjwFCtmtL486T+SUEVrQ46w3v7isf214RCcw=
 Raw classifier detections: Apache-2.0
 Effective package-admission terms: Apache-2.0
 Packages:
@@ -8000,14 +8011,15 @@ github.com/moby/moby/api/types/volume
 Material: m1d7f646279c6049a (license), SHA-256 cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30
 Files: LICENSE
 
-Component: github.com/moby/moby/client@v0.6.2
-Source: https://proxy.golang.org/github.com/moby/moby/client/@v/v0.6.2.zip
-Selected Go source checksum: h1:ekSPlMccrZGcw6Scb8T9D39qE0mB+XupU/yS0zNw9N4=
+Component: github.com/moby/moby/client@v0.6.3
+Source: https://proxy.golang.org/github.com/moby/moby/client/@v/v0.6.3.zip
+Selected Go source checksum: h1:XJn2T8YdXBdMgQl7JrOx09NEBuzIpVXcsN2KDHufAKY=
 Raw classifier detections: Apache-2.0
 Effective package-admission terms: Apache-2.0
 Packages:
 github.com/moby/moby/client
 github.com/moby/moby/client/internal
+github.com/moby/moby/client/internal/httperror
 github.com/moby/moby/client/internal/mod
 github.com/moby/moby/client/internal/timestamp
 github.com/moby/moby/client/pkg/versions
@@ -8528,9 +8540,9 @@ Files: LICENSE
 Material: mf1574a895c17b6bc (notice), SHA-256 7d4302ff15270639b7f8d25e9dbfb988b6d4075a36d0e47fdb0d4a91661b18d7
 Files: NOTICE
 
-Component: github.com/open-policy-agent/opa@v1.19.0
-Source: https://proxy.golang.org/github.com/open-policy-agent/opa/@v/v1.19.0.zip
-Selected Go source checksum: h1:+j2OCsjMezZEML2T1lI9giJdGJS/PL1XFKgkHPGIhpo=
+Component: github.com/open-policy-agent/opa@v1.20.1
+Source: https://proxy.golang.org/github.com/open-policy-agent/opa/@v/v1.20.1.zip
+Selected Go source checksum: h1:wSC3zjHbRyt7X3daV/DsjnhDywzB3l0m0gWhgX1W2vQ=
 Raw classifier detections: BSD-3-Clause
 Effective package-admission terms: BSD-3-Clause
 Packages:
@@ -8919,9 +8931,9 @@ github.com/peterbourgon/diskv
 Material: m6f72c3b1c1011b55 (license), SHA-256 6c17dd7c73f04de74ede2ff155f26d8de642e30e14e33bf9ecdb1a7f1662acd9
 Files: LICENSE
 
-Component: github.com/petermattis/goid@v0.0.0-20260713124913-97594f28f5ca
-Source: https://proxy.golang.org/github.com/petermattis/goid/@v/v0.0.0-20260713124913-97594f28f5ca.zip
-Selected Go source checksum: h1:GHSUVE4yOgX4E7kTRzpxCPbCOYkd3Kj8Dgdod30OI1E=
+Component: github.com/petermattis/goid@v0.0.0-20261202000921-637b57f4e54c
+Source: https://proxy.golang.org/github.com/petermattis/goid/@v/v0.0.0-20261202000921-637b57f4e54c.zip
+Selected Go source checksum: h1:HW1O8Wud46UasqJHWfz8Qkp6o+0fKIxrJjoSyuzXsHU=
 Raw classifier detections: Apache-2.0
 Effective package-admission terms: Apache-2.0
 Packages:
@@ -8931,9 +8943,9 @@ Material: m609de7c34f4e4c54 (license), SHA-256 cb5e8e7e5f4a3988e1063c142c60dc2df
 Files: LICENSE
 Material: m7e2a42d554342d13 (copyright-header), SHA-256 d133ed8522ccddc0e6fa92ec96381dc5fde97cc1d22c1992795507099e33011f
 
-Component: github.com/pierrec/lz4/v4@v4.1.33
-Source: https://proxy.golang.org/github.com/pierrec/lz4/v4/@v/v4.1.33.zip
-Selected Go source checksum: h1:GjG1TJ1V4IzKP8L96muuuDNpTwd7D+l2ccXrjAbe014=
+Component: github.com/pierrec/lz4/v4@v4.1.35
+Source: https://proxy.golang.org/github.com/pierrec/lz4/v4/@v/v4.1.35.zip
+Selected Go source checksum: h1:gb6cKNrUwWd1R9W3Vo5o+ahQ61JgPMQmNJQqPkmrW7I=
 Raw classifier detections: BSD-3-Clause
 Effective package-admission terms: BSD-3-Clause
 Packages:
@@ -8942,8 +8954,12 @@ github.com/pierrec/lz4/v4/internal/lz4block
 github.com/pierrec/lz4/v4/internal/lz4errors
 github.com/pierrec/lz4/v4/internal/lz4stream
 github.com/pierrec/lz4/v4/internal/xxh32
+Material: m337fd00305ecca01 (supplemental-declaration), SHA-256 8b58c446121a109ccf32edc094bba3010a3d85e4ee3702950db55e4d3e87736c; material terms: BSD-2-Clause
+Files: LICENSE-lz4
+Material: m94f9de0e9e1415ec (copyright-header), SHA-256 542d50f9f7e58f5d4d053f6a613f2655c90dcc96632ba6551e9d11a7c9435c26
 Material: mb7e1efbd83f9de6a (license), SHA-256 6a358d2540ca14048f02d366f23787c0a480157e58f058113f0e27168dd4e447
 Files: LICENSE
+Material: mbb31ae7905f1fef0 (copyright-header), SHA-256 fce6470201ef597644ba561bb435efcbbcd6113174b12b66166f00ac394b138e
 
 Component: github.com/pin/tftp/v3@v3.2.0
 Source: https://proxy.golang.org/github.com/pin/tftp/v3/@v/v3.2.0.zip
@@ -9557,9 +9573,9 @@ github.com/segmentio/encoding/json
 Material: m067cc797bb5f5101 (license), SHA-256 d6d71a1f7dc6539e371120cc7af6e3257e55ca79634d473211f217b8965b0f16
 Files: LICENSE
 
-Component: github.com/sergi/go-diff@v1.4.0
-Source: https://proxy.golang.org/github.com/sergi/go-diff/@v/v1.4.0.zip
-Selected Go source checksum: h1:n/SP9D5ad1fORl+llWyN+D6qoUETXNZARKjyY2/KVCw=
+Component: github.com/sergi/go-diff@v1.4.5
+Source: https://proxy.golang.org/github.com/sergi/go-diff/@v/v1.4.5.zip
+Selected Go source checksum: h1:3LvhZn2aCAWagLwIhga3BZiEZ82j5+oQ0vKDwkhjHCI=
 Raw classifier detections: MIT
 Effective package-admission terms: MIT
 Packages:
@@ -9621,9 +9637,9 @@ github.com/siderolabs/gen/xyaml
 Material: m5651bc505679cef6 (license), SHA-256 1f256ecad192880510e84ad60474eab7589218784b9a50bc7ceee34c2b91f1d5
 Files: LICENSE
 
-Component: github.com/siderolabs/go-api-signature@v0.3.13
-Source: https://proxy.golang.org/github.com/siderolabs/go-api-signature/@v/v0.3.13.zip
-Selected Go source checksum: h1:1u3vOWpn4PJJcQZCQXXXxeZk+HcoRdXCpvojE3q5Q9k=
+Component: github.com/siderolabs/go-api-signature@v0.4.1
+Source: https://proxy.golang.org/github.com/siderolabs/go-api-signature/@v/v0.4.1.zip
+Selected Go source checksum: h1:SOLfNj82AkfbnNVfzwmNwn0ptgf1ICQhqDCwo0f7Yg8=
 Raw classifier detections: MPL-2.0
 Effective package-admission terms: MPL-2.0
 To obtain the exact MPL covered source, retrieve the source locator above and verify its recorded checksum. Repository-source modifications are identified by the release source binding.
@@ -9631,6 +9647,7 @@ Packages:
 github.com/siderolabs/go-api-signature/api/auth
 github.com/siderolabs/go-api-signature/pkg/client/auth
 github.com/siderolabs/go-api-signature/pkg/client/interceptor
+github.com/siderolabs/go-api-signature/pkg/client/interceptor/internal/loginurl
 github.com/siderolabs/go-api-signature/pkg/fileutils
 github.com/siderolabs/go-api-signature/pkg/jwt
 github.com/siderolabs/go-api-signature/pkg/message
@@ -9641,9 +9658,10 @@ github.com/siderolabs/go-api-signature/pkg/serviceaccount
 Material: m5651bc505679cef6 (license), SHA-256 1f256ecad192880510e84ad60474eab7589218784b9a50bc7ceee34c2b91f1d5
 Files: LICENSE
 
-Component: github.com/siderolabs/go-kubernetes@v0.2.41
-Source: https://proxy.golang.org/github.com/siderolabs/go-kubernetes/@v/v0.2.41.zip
-Selected Go source checksum: h1:la1y0C7QDBHlyfVTUGRjeS7ILSA1SvF/wPHDiVzzQ9g=
+Component: github.com/siderolabs/go-kubernetes@v0.2.46
+Source: https://proxy.golang.org/github.com/siderolabs/go-kubernetes/@v/v0.2.42.zip
+Selected replacement: github.com/siderolabs/go-kubernetes@v0.2.42
+Selected Go source checksum: h1:l6jANvKNrqkGxfmTURCEF585nl+/ZaRqFe+eilIX/Rw=
 Raw classifier detections: MPL-2.0
 Effective package-admission terms: MPL-2.0
 To obtain the exact MPL covered source, retrieve the source locator above and verify its recorded checksum. Repository-source modifications are identified by the release source binding.
@@ -9655,6 +9673,19 @@ github.com/siderolabs/go-kubernetes/kubernetes/ssa/cli
 github.com/siderolabs/go-kubernetes/kubernetes/ssa/internal/inventory/configmap
 github.com/siderolabs/go-kubernetes/kubernetes/ssa/object
 github.com/siderolabs/go-kubernetes/kubernetes/upgrade
+Material: m5651bc505679cef6 (license), SHA-256 1f256ecad192880510e84ad60474eab7589218784b9a50bc7ceee34c2b91f1d5
+Files: LICENSE
+
+Component: github.com/siderolabs/go-lldp@v0.1.0
+Source: https://proxy.golang.org/github.com/siderolabs/go-lldp/@v/v0.1.0.zip
+Selected Go source checksum: h1:kupYmC/gfBTndRIRNhfjiY/WXSmOlBW2M9So9UuO7gY=
+Raw classifier detections: MPL-2.0
+Effective package-admission terms: MPL-2.0
+To obtain the exact MPL covered source, retrieve the source locator above and verify its recorded checksum. Repository-source modifications are identified by the release source binding.
+Packages:
+github.com/siderolabs/go-lldp/pkg/lldp
+Material: m118c58db649bf545 (supplemental-declaration), SHA-256 412ac05d0122a7fbe2c8a7eb4f7f742ebd929854d5b03c22052c97a0faecf24a; material terms: MIT
+Files: LICENSE.md
 Material: m5651bc505679cef6 (license), SHA-256 1f256ecad192880510e84ad60474eab7589218784b9a50bc7ceee34c2b91f1d5
 Files: LICENSE
 
@@ -9691,9 +9722,9 @@ github.com/siderolabs/go-retry/retry
 Material: m5651bc505679cef6 (license), SHA-256 1f256ecad192880510e84ad60474eab7589218784b9a50bc7ceee34c2b91f1d5
 Files: LICENSE
 
-Component: github.com/siderolabs/go-talos-support@v0.3.1
-Source: https://proxy.golang.org/github.com/siderolabs/go-talos-support/@v/v0.3.1.zip
-Selected Go source checksum: h1:2cIct5nxGby8B7NNALO5WL3WbCe9S1se/3/nT0H/x7Q=
+Component: github.com/siderolabs/go-talos-support@v0.3.2
+Source: https://proxy.golang.org/github.com/siderolabs/go-talos-support/@v/v0.3.2.zip
+Selected Go source checksum: h1:2RUeFp+MTU926UX1uSsqTWYMP7ynYNFaCo9bVnAWTI4=
 Raw classifier detections: MPL-2.0
 Effective package-admission terms: MPL-2.0
 To obtain the exact MPL covered source, retrieve the source locator above and verify its recorded checksum. Repository-source modifications are identified by the release source binding.
@@ -9701,6 +9732,7 @@ Packages:
 github.com/siderolabs/go-talos-support/support
 github.com/siderolabs/go-talos-support/support/bundle
 github.com/siderolabs/go-talos-support/support/collectors
+github.com/siderolabs/go-talos-support/support/collectors/internal/resources
 Material: m5651bc505679cef6 (license), SHA-256 1f256ecad192880510e84ad60474eab7589218784b9a50bc7ceee34c2b91f1d5
 Files: LICENSE
 
@@ -9727,19 +9759,21 @@ github.com/siderolabs/net
 Material: m5651bc505679cef6 (license), SHA-256 1f256ecad192880510e84ad60474eab7589218784b9a50bc7ceee34c2b91f1d5
 Files: LICENSE
 
-Component: github.com/siderolabs/omni/client@v1.11.0
-Source: https://proxy.golang.org/github.com/siderolabs/omni/client/@v/v1.11.0.zip
-Selected Go source checksum: h1:bwPxPjBApGK4Gji2zEvhR2nQBZX1fSwNfEnH+o6pM2U=
+Component: github.com/siderolabs/omni/client@v1.15.2
+Source: https://proxy.golang.org/github.com/siderolabs/omni/client/@v/v1.15.2.zip
+Selected Go source checksum: h1:xpP/lxP8KqJunxNWfX4e6dnlVPisPJrPv4pe86JvApk=
 Raw classifier detections: MPL-2.0
 Effective package-admission terms: MPL-2.0
 To obtain the exact MPL covered source, retrieve the source locator above and verify its recorded checksum. Repository-source modifications are identified by the release source binding.
 Packages:
 github.com/siderolabs/omni/client/api/common
+github.com/siderolabs/omni/client/api/omni/imagefactory
 github.com/siderolabs/omni/client/api/omni/management
 github.com/siderolabs/omni/client/api/omni/oidc
 github.com/siderolabs/omni/client/api/omni/specs
 github.com/siderolabs/omni/client/internal/safeout
 github.com/siderolabs/omni/client/pkg/client
+github.com/siderolabs/omni/client/pkg/client/imagefactory
 github.com/siderolabs/omni/client/pkg/client/management
 github.com/siderolabs/omni/client/pkg/client/oidc
 github.com/siderolabs/omni/client/pkg/client/omni
@@ -9789,13 +9823,14 @@ github.com/siderolabs/protoenc
 Material: m5651bc505679cef6 (license), SHA-256 1f256ecad192880510e84ad60474eab7589218784b9a50bc7ceee34c2b91f1d5
 Files: LICENSE
 
-Component: github.com/siderolabs/talos@v1.14.6
-Source: https://proxy.golang.org/github.com/siderolabs/talos/@v/v1.14.6.zip
-Selected Go source checksum: h1:69uFzRLP8/evd3NTCcVbx+OLsdyN1Gq35+DM3j/Ej3M=
+Component: github.com/siderolabs/talos@v1.15.0
+Source: https://proxy.golang.org/github.com/siderolabs/talos/@v/v1.15.0.zip
+Selected Go source checksum: h1:9Bn0n2iQyKhRn8+dm6yZzOX7rC0qUzZj+0I95LaNQMA=
 Raw classifier detections: MPL-2.0
 Effective package-admission terms: MPL-2.0
 To obtain the exact MPL covered source, retrieve the source locator above and verify its recorded checksum. Repository-source modifications are identified by the release source binding.
 Packages:
+github.com/siderolabs/talos/internal/pkg/selinux/selabel
 github.com/siderolabs/talos/pkg/cluster
 github.com/siderolabs/talos/pkg/cluster/check
 github.com/siderolabs/talos/pkg/cluster/kubernetes
@@ -9821,9 +9856,9 @@ github.com/siderolabs/talos/pkg/reporter
 Material: m5651bc505679cef6 (license), SHA-256 1f256ecad192880510e84ad60474eab7589218784b9a50bc7ceee34c2b91f1d5
 Files: LICENSE
 
-Component: github.com/siderolabs/talos/pkg/machinery@v1.14.6
-Source: https://proxy.golang.org/github.com/siderolabs/talos/pkg/machinery/@v/v1.14.6.zip
-Selected Go source checksum: h1:gLXBpRIsxS+Pz2fw5v/+8ZjyD5AyEZuGl96X58Hl9C8=
+Component: github.com/siderolabs/talos/pkg/machinery@v1.15.0
+Source: https://proxy.golang.org/github.com/siderolabs/talos/pkg/machinery/@v/v1.15.0.zip
+Selected Go source checksum: h1:G0wWIbjCZpC/LSpD2vuX+swNo9IVqcNFf0+SiifP0Fc=
 Raw classifier detections: MPL-2.0
 Effective package-admission terms: MPL-2.0
 To obtain the exact MPL covered source, retrieve the source locator above and verify its recorded checksum. Repository-source modifications are identified by the release source binding.
@@ -9835,6 +9870,7 @@ github.com/siderolabs/talos/pkg/machinery/api/machine
 github.com/siderolabs/talos/pkg/machinery/api/resource/config
 github.com/siderolabs/talos/pkg/machinery/api/resource/definitions/block
 github.com/siderolabs/talos/pkg/machinery/api/resource/definitions/enums
+github.com/siderolabs/talos/pkg/machinery/api/resource/definitions/hardware
 github.com/siderolabs/talos/pkg/machinery/api/resource/definitions/network
 github.com/siderolabs/talos/pkg/machinery/api/resource/definitions/runtime
 github.com/siderolabs/talos/pkg/machinery/api/resource/network
@@ -9842,6 +9878,7 @@ github.com/siderolabs/talos/pkg/machinery/api/storage
 github.com/siderolabs/talos/pkg/machinery/api/time
 github.com/siderolabs/talos/pkg/machinery/cel
 github.com/siderolabs/talos/pkg/machinery/cel/celenv
+github.com/siderolabs/talos/pkg/machinery/cel/internal/weakcache
 github.com/siderolabs/talos/pkg/machinery/client
 github.com/siderolabs/talos/pkg/machinery/client/config
 github.com/siderolabs/talos/pkg/machinery/client/dialer
@@ -9853,6 +9890,7 @@ github.com/siderolabs/talos/pkg/machinery/compatibility/talos111
 github.com/siderolabs/talos/pkg/machinery/compatibility/talos112
 github.com/siderolabs/talos/pkg/machinery/compatibility/talos113
 github.com/siderolabs/talos/pkg/machinery/compatibility/talos114
+github.com/siderolabs/talos/pkg/machinery/compatibility/talos115
 github.com/siderolabs/talos/pkg/machinery/compatibility/talos12
 github.com/siderolabs/talos/pkg/machinery/compatibility/talos13
 github.com/siderolabs/talos/pkg/machinery/compatibility/talos14
@@ -9884,7 +9922,9 @@ github.com/siderolabs/talos/pkg/machinery/config/types/block/blockhelpers
 github.com/siderolabs/talos/pkg/machinery/config/types/cluster
 github.com/siderolabs/talos/pkg/machinery/config/types/container
 github.com/siderolabs/talos/pkg/machinery/config/types/cri
+github.com/siderolabs/talos/pkg/machinery/config/types/etcd
 github.com/siderolabs/talos/pkg/machinery/config/types/hardware
+github.com/siderolabs/talos/pkg/machinery/config/types/hypervisor
 github.com/siderolabs/talos/pkg/machinery/config/types/k8s
 github.com/siderolabs/talos/pkg/machinery/config/types/meta
 github.com/siderolabs/talos/pkg/machinery/config/types/network
@@ -9897,20 +9937,29 @@ github.com/siderolabs/talos/pkg/machinery/config/types/v1alpha1
 github.com/siderolabs/talos/pkg/machinery/config/validation
 github.com/siderolabs/talos/pkg/machinery/constants
 github.com/siderolabs/talos/pkg/machinery/extensions
+github.com/siderolabs/talos/pkg/machinery/extensions/services
+github.com/siderolabs/talos/pkg/machinery/fileutils
 github.com/siderolabs/talos/pkg/machinery/formatters
 github.com/siderolabs/talos/pkg/machinery/gendata
+github.com/siderolabs/talos/pkg/machinery/hypervisorhelpers
 github.com/siderolabs/talos/pkg/machinery/imager/imageropts
 github.com/siderolabs/talos/pkg/machinery/imager/quirks
+github.com/siderolabs/talos/pkg/machinery/internal/cpuset
 github.com/siderolabs/talos/pkg/machinery/kernel
 github.com/siderolabs/talos/pkg/machinery/kubelet
 github.com/siderolabs/talos/pkg/machinery/labels
+github.com/siderolabs/talos/pkg/machinery/meta
 github.com/siderolabs/talos/pkg/machinery/nethelpers
+github.com/siderolabs/talos/pkg/machinery/pemutils
 github.com/siderolabs/talos/pkg/machinery/proto
-github.com/siderolabs/talos/pkg/machinery/resources
+github.com/siderolabs/talos/pkg/machinery/redactable
 github.com/siderolabs/talos/pkg/machinery/resources/block
 github.com/siderolabs/talos/pkg/machinery/resources/cluster
 github.com/siderolabs/talos/pkg/machinery/resources/config
+github.com/siderolabs/talos/pkg/machinery/resources/containers
+github.com/siderolabs/talos/pkg/machinery/resources/etcd
 github.com/siderolabs/talos/pkg/machinery/resources/hardware
+github.com/siderolabs/talos/pkg/machinery/resources/hypervisor
 github.com/siderolabs/talos/pkg/machinery/resources/k8s
 github.com/siderolabs/talos/pkg/machinery/resources/kubespan
 github.com/siderolabs/talos/pkg/machinery/resources/network
@@ -9918,11 +9967,14 @@ github.com/siderolabs/talos/pkg/machinery/resources/perf
 github.com/siderolabs/talos/pkg/machinery/resources/runtime
 github.com/siderolabs/talos/pkg/machinery/resources/secrets
 github.com/siderolabs/talos/pkg/machinery/resources/storage
+github.com/siderolabs/talos/pkg/machinery/resources/time
 github.com/siderolabs/talos/pkg/machinery/resources/v1alpha1
 github.com/siderolabs/talos/pkg/machinery/role
+github.com/siderolabs/talos/pkg/machinery/storagehelpers
 github.com/siderolabs/talos/pkg/machinery/textdiff
 github.com/siderolabs/talos/pkg/machinery/version
 github.com/siderolabs/talos/pkg/machinery/yamlutils
+Material: m198a8f1c16772903 (copyright-header), SHA-256 26fbca31721377e1eb96254b48fc0817533a3e916b9c6e07fae6ea35b729537e
 Material: m5651bc505679cef6 (license), SHA-256 1f256ecad192880510e84ad60474eab7589218784b9a50bc7ceee34c2b91f1d5
 Files: LICENSE
 
@@ -10780,9 +10832,9 @@ Material: ma350d877f36e6464 (notice), SHA-256 86ce5e2bb72f603a8849e085524022bdac
 Files: NOTICE
 Material: ma43976d0455cd45e (copyright-header), SHA-256 ac2552b18e7323f3966609cc69a8f6a522b28ad6b8c1a26c0477adc1ca1ec53c
 
-Component: github.com/tidwall/gjson@v1.19.0
-Source: https://proxy.golang.org/github.com/tidwall/gjson/@v/v1.19.0.zip
-Selected Go source checksum: h1:xwxm7n691Uf3u5OFjzngavjGTh55KX5q/9w9xHW88JU=
+Component: github.com/tidwall/gjson@v1.20.0
+Source: https://proxy.golang.org/github.com/tidwall/gjson/@v/v1.20.0.zip
+Selected Go source checksum: h1:+agJ3rEzKcCXKDKo0ml26UROcpcAlnZyjq+TjbY5Fto=
 Raw classifier detections: MIT
 Effective package-admission terms: MIT
 Packages:
@@ -10791,9 +10843,9 @@ Material: ma42a240efd29a6b5 (copyright-header), SHA-256 0cca537cb1b7b5b521faf89c
 Material: mf9d0e27a62970b35 (license), SHA-256 be83ad53208d03a9fe08c7fac231cabf79422989ef5706bff217bd35104ebf07
 Files: LICENSE
 
-Component: github.com/tidwall/match@v1.1.1
-Source: https://proxy.golang.org/github.com/tidwall/match/@v/v1.1.1.zip
-Selected Go source checksum: h1:+Ho715JplO36QYgwN9PGYNhgZvoUSc9X2c80KVTi+GA=
+Component: github.com/tidwall/match@v1.2.0
+Source: https://proxy.golang.org/github.com/tidwall/match/@v/v1.2.0.zip
+Selected Go source checksum: h1:0pt8FlkOwjN2fPt4bIl4BoNxb98gGHN2ObFEDkrfZnM=
 Raw classifier detections: MIT
 Effective package-admission terms: MIT
 Packages:
@@ -10801,9 +10853,9 @@ github.com/tidwall/match
 Material: mf9d0e27a62970b35 (license), SHA-256 be83ad53208d03a9fe08c7fac231cabf79422989ef5706bff217bd35104ebf07
 Files: LICENSE
 
-Component: github.com/tidwall/pretty@v1.2.1
-Source: https://proxy.golang.org/github.com/tidwall/pretty/@v/v1.2.1.zip
-Selected Go source checksum: h1:qjsOFOWWQl+N3RsoF5/ssm1pHmJJwhjlSbZ51I6wMl4=
+Component: github.com/tidwall/pretty@v1.2.2
+Source: https://proxy.golang.org/github.com/tidwall/pretty/@v/v1.2.2.zip
+Selected Go source checksum: h1:dz1jrRuE7or/74V490B4/GP1pZm5WKlt2bgCP5A83w8=
 Raw classifier detections: MIT
 Effective package-admission terms: MIT
 Packages:
@@ -10811,9 +10863,9 @@ github.com/tidwall/pretty
 Material: ma830ca7d79dd7f02 (license), SHA-256 0ca70311227fe097c662dece3f359e3317fa7f9d41f8d29eb45fc5135e216139
 Files: LICENSE
 
-Component: github.com/tidwall/sjson@v1.2.5
-Source: https://proxy.golang.org/github.com/tidwall/sjson/@v/v1.2.5.zip
-Selected Go source checksum: h1:kLy8mja+1c9jlljvWTlSazM7cKDRfJuR/bOJhcY5NcY=
+Component: github.com/tidwall/sjson@v1.2.7
+Source: https://proxy.golang.org/github.com/tidwall/sjson/@v/v1.2.7.zip
+Selected Go source checksum: h1:Y8ItpPgG+Ywa8Or+tgYBAHf/TxmydtarGOps+YnC7Dw=
 Raw classifier detections: MIT
 Effective package-admission terms: MIT
 Packages:
@@ -10933,9 +10985,9 @@ Material: m8eeec89fa101d3a6 (copyright-header), SHA-256 a1de63d1a1051f38d5b89346
 Material: mb8b761e7fb123106 (copyright-header), SHA-256 add18fa8d8745214404da7de7c0b2184ee6df049f95d14dde16553e923d77c87
 Material: mff7608d6df18cfe7 (copyright-header), SHA-256 825a5f9ce3803c06875e2b8a61ab6a504c969d1040f60f29179d599b1be6e3b5
 
-Component: github.com/ulikunitz/xz@v0.5.17
-Source: https://proxy.golang.org/github.com/ulikunitz/xz/@v/v0.5.17.zip
-Selected Go source checksum: h1:flR0y/x1hgM8EGV1AW3Xll6T413G0glV8UfBwR617V4=
+Component: github.com/ulikunitz/xz@v0.5.18
+Source: https://proxy.golang.org/github.com/ulikunitz/xz/@v/v0.5.18.zip
+Selected Go source checksum: h1:N5hrSL8tezzRkkJpxFtrPuyyHI18rRDtjN/lbDhuKT0=
 Raw classifier detections: BSD-3-Clause
 Effective package-admission terms: BSD-3-Clause
 Packages:
@@ -11084,14 +11136,14 @@ github.com/vifraa/gopom
 Material: m60971982c28442c6 (license), SHA-256 c9f78984b93edb883a312aebfd3d5fdcc718e346ef70b5f3f0e7b7fb8d44b30f
 Files: LICENSE
 
-Component: github.com/wI2L/jsondiff@v0.6.1
-Source: https://proxy.golang.org/github.com/w!i2!l/jsondiff/@v/v0.6.1.zip
-Selected Go source checksum: h1:ISZb9oNWbP64LHnu4AUhsMF5W0FIj5Ok3Krip9Shqpw=
+Component: github.com/wI2L/jsondiff@v0.7.1
+Source: https://proxy.golang.org/github.com/w!i2!l/jsondiff/@v/v0.7.1.zip
+Selected Go source checksum: h1:Fg9+yj+1/x3UtPBJhR91TKEzRkrEEWcAcLbg9dzEaNM=
 Raw classifier detections: MIT
 Effective package-admission terms: MIT
 Packages:
 github.com/wI2L/jsondiff
-Material: mb9586686556065f7 (license), SHA-256 30f3ded9952da2c290bc776e764076da0f937f98fc3e8cd89da32d72a59e6f96
+Material: mf5921ba5eedc532c (license), SHA-256 22be06aa9a647294b939781845583d37bb07a3edbb4ca5e96b8dc841e97586d9
 Files: LICENSE
 
 Component: github.com/wagoodman/go-partybus@v0.0.0-20230516145632-8ccac152c651
@@ -11421,9 +11473,9 @@ go.etcd.io/bbolt/internal/freelist
 Material: m2198b551346f9629 (license), SHA-256 c15d721c37e277a11584547de6d618541501f7aa10c4e32a945a4f9ff36cb0f6
 Files: LICENSE
 
-Component: go.etcd.io/etcd/api/v3@v3.7.3
-Source: https://proxy.golang.org/go.etcd.io/etcd/api/v3/@v/v3.7.3.zip
-Selected Go source checksum: h1:2tumepXe+wi7Wab64uUO71K7ISQyUWLGC1DJbbc59sY=
+Component: go.etcd.io/etcd/api/v3@v3.7.5
+Source: https://proxy.golang.org/go.etcd.io/etcd/api/v3/@v/v3.7.5.zip
+Selected Go source checksum: h1:1Q8bv1g6UHmAWcgBvd0N7UANAry0okh6nom2Ko781ps=
 Raw classifier detections: Apache-2.0
 Effective package-admission terms: Apache-2.0
 Packages:
@@ -11441,9 +11493,9 @@ Material: m4a66420a9b76de62 (copyright-header), SHA-256 93aac5b274529b27aeba9efc
 Material: m7b22edacee8d7071 (license), SHA-256 7e85b38339bf9f7f43308b103c1186f49417f2d3da37ef8b02e2ad7b5f619402
 Files: LICENSE
 
-Component: go.etcd.io/etcd/client/pkg/v3@v3.7.3
-Source: https://proxy.golang.org/go.etcd.io/etcd/client/pkg/v3/@v/v3.7.3.zip
-Selected Go source checksum: h1:5zMwNu3ycrzCeA5NwOfQbxFRhqq974chq1DrYMua4QI=
+Component: go.etcd.io/etcd/client/pkg/v3@v3.7.5
+Source: https://proxy.golang.org/go.etcd.io/etcd/client/pkg/v3/@v/v3.7.5.zip
+Selected Go source checksum: h1:7ic3cBY7yQyYoemmhXKx5IoDDCd0SvU9F3pFUrGZgco=
 Raw classifier detections: Apache-2.0
 Effective package-admission terms: Apache-2.0
 Packages:
@@ -11465,9 +11517,9 @@ Material: ma05bca4195de8c6b (copyright-header), SHA-256 c196b496431533e7c7494587
 Material: mb4664fddcd1044ab (copyright-header), SHA-256 774ec26bf63ad1659687658d48794ecba24fc93f0e2ac1cf0efeb020014478ad
 Material: mc914de0adc25dca6 (copyright-header), SHA-256 631fb83df5b47b5e2886b4abedd8f9d946ebc9caa5f9b439fde4a66f82277c27
 
-Component: go.etcd.io/etcd/client/v3@v3.7.3
-Source: https://proxy.golang.org/go.etcd.io/etcd/client/v3/@v/v3.7.3.zip
-Selected Go source checksum: h1:UrXcetgkuSEocaBlQlulQRJlXLEnUAHuBRbHh0lue1Q=
+Component: go.etcd.io/etcd/client/v3@v3.7.5
+Source: https://proxy.golang.org/go.etcd.io/etcd/client/v3/@v/v3.7.5.zip
+Selected Go source checksum: h1:ihR+iurgyFfgkOTJmpPONl2eVB8k0O8DTkyyVZbYGbQ=
 Raw classifier detections: Apache-2.0
 Effective package-admission terms: Apache-2.0
 Packages:
@@ -11490,9 +11542,9 @@ Material: ma5f8ed6631d6ea8e (copyright-header), SHA-256 f414111924aa3ad87bc650e8
 Material: mb4664fddcd1044ab (copyright-header), SHA-256 774ec26bf63ad1659687658d48794ecba24fc93f0e2ac1cf0efeb020014478ad
 Material: mc914de0adc25dca6 (copyright-header), SHA-256 631fb83df5b47b5e2886b4abedd8f9d946ebc9caa5f9b439fde4a66f82277c27
 
-Component: go.etcd.io/etcd/etcdutl/v3@v3.7.3
-Source: https://proxy.golang.org/go.etcd.io/etcd/etcdutl/v3/@v/v3.7.3.zip
-Selected Go source checksum: h1:JwG6zadsUzBYihuZLn3IIfB2Mi+UX2d+aUybvcfunyk=
+Component: go.etcd.io/etcd/etcdutl/v3@v3.7.5
+Source: https://proxy.golang.org/go.etcd.io/etcd/etcdutl/v3/@v/v3.7.5.zip
+Selected Go source checksum: h1:0XE9SnMcIkwoa0ySnPCn47X9GgjX1ufEqJgQmKy18J8=
 Raw classifier detections: Apache-2.0
 Effective package-admission terms: Apache-2.0
 Packages:
@@ -11501,9 +11553,9 @@ Material: m0e9a49e7a721bbb7 (copyright-header), SHA-256 53ebea5cb0a39fed6f10a9fd
 Material: m7b22edacee8d7071 (license), SHA-256 7e85b38339bf9f7f43308b103c1186f49417f2d3da37ef8b02e2ad7b5f619402
 Files: LICENSE
 
-Component: go.etcd.io/etcd/pkg/v3@v3.7.3
-Source: https://proxy.golang.org/go.etcd.io/etcd/pkg/v3/@v/v3.7.3.zip
-Selected Go source checksum: h1:FoxH2JLECo/PYEHilgBFqz7Zlyiv5Sd20OlOOYESUos=
+Component: go.etcd.io/etcd/pkg/v3@v3.7.5
+Source: https://proxy.golang.org/go.etcd.io/etcd/pkg/v3/@v/v3.7.5.zip
+Selected Go source checksum: h1:MV5J/VQ5iCLlbR9Sz2UzbMLnbIwARwKjowNNczj4RFk=
 Raw classifier detections: Apache-2.0
 Effective package-admission terms: Apache-2.0
 Packages:
@@ -11532,9 +11584,9 @@ Material: m9b3179646e27805f (copyright-header), SHA-256 03fbc0a953b5b5e826e2041a
 Material: mb4664fddcd1044ab (copyright-header), SHA-256 774ec26bf63ad1659687658d48794ecba24fc93f0e2ac1cf0efeb020014478ad
 Material: me1152747a9fdcb63 (copyright-header), SHA-256 a8e28d2366179440f5f81fdc70304daacd927da267a941f309279951bcbb50f6
 
-Component: go.etcd.io/etcd/server/v3@v3.7.3
-Source: https://proxy.golang.org/go.etcd.io/etcd/server/v3/@v/v3.7.3.zip
-Selected Go source checksum: h1:KcTZ/aEZrOiQe0/kdr7iYYcvyfbEoOwDOacHkz8xwZc=
+Component: go.etcd.io/etcd/server/v3@v3.7.5
+Source: https://proxy.golang.org/go.etcd.io/etcd/server/v3/@v/v3.7.5.zip
+Selected Go source checksum: h1:lmyMIiRN/hSz7PP89g1JvT+rDD77jh/LzZsSEbGDLHM=
 Raw classifier detections: Apache-2.0
 Effective package-admission terms: Apache-2.0
 Packages:
@@ -11560,6 +11612,7 @@ go.etcd.io/etcd/server/v3/etcdserver/read
 go.etcd.io/etcd/server/v3/etcdserver/txn
 go.etcd.io/etcd/server/v3/etcdserver/version
 go.etcd.io/etcd/server/v3/features
+go.etcd.io/etcd/server/v3/internal/legacyv2
 go.etcd.io/etcd/server/v3/lease
 go.etcd.io/etcd/server/v3/lease/leasehttp
 go.etcd.io/etcd/server/v3/lease/leasepb
@@ -11671,9 +11724,9 @@ Material: m6fe495275e41dd29 (copyright-header), SHA-256 51aeb5be913089c38c43a56a
 Material: m80c9516fd01653d2 (license), SHA-256 1ae07514be1d7bb33f0698f8d91fb51b8b9fe1463157ec1c72081a49b9bc6f40
 Files: LICENSE
 
-Component: go.opentelemetry.io/contrib/instrumentation/google.golang.org/grpc/otelgrpc@v0.72.0
-Source: https://proxy.golang.org/go.opentelemetry.io/contrib/instrumentation/google.golang.org/grpc/otelgrpc/@v/v0.72.0.zip
-Selected Go source checksum: h1:Tq+E65HaNbZTeqcLw6QUhsV+/EIWdkfUH2CQzcrlE5M=
+Component: go.opentelemetry.io/contrib/instrumentation/google.golang.org/grpc/otelgrpc@v0.73.0
+Source: https://proxy.golang.org/go.opentelemetry.io/contrib/instrumentation/google.golang.org/grpc/otelgrpc/@v/v0.73.0.zip
+Selected Go source checksum: h1:yOOHL7WQmT5n4xrQBB6s+yafbin3MzgcbKf3/CH1ZFY=
 Raw classifier detections: Apache-2.0, BSD-3-Clause
 Effective package-admission terms: Apache-2.0, BSD-3-Clause
 Packages:
@@ -11695,8 +11748,9 @@ Material: m6fe495275e41dd29 (copyright-header), SHA-256 51aeb5be913089c38c43a56a
 Material: m80c9516fd01653d2 (license), SHA-256 1ae07514be1d7bb33f0698f8d91fb51b8b9fe1463157ec1c72081a49b9bc6f40
 Files: LICENSE
 
-Component: go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp@v0.72.0
+Component: go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp@v0.73.0
 Source: https://proxy.golang.org/go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp/@v/v0.72.0.zip
+Selected replacement: go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp@v0.72.0
 Selected Go source checksum: h1:LxwW/9ctSCv+QkE/cLR7M91ZIkXNMqJtEMi1vCw9U8s=
 Raw classifier detections: Apache-2.0, BSD-3-Clause
 Effective package-admission terms: Apache-2.0, BSD-3-Clause
@@ -11809,9 +11863,9 @@ go.opentelemetry.io/otel/semconv/v1.43.0
 go.opentelemetry.io/otel/semconv/v1.43.0/goconv
 go.opentelemetry.io/otel/semconv/v1.43.0/httpconv
 go.opentelemetry.io/otel/semconv/v1.43.0/otelconv
-go.opentelemetry.io/otel/semconv/v1.43.0/rpcconv
 go.opentelemetry.io/otel/semconv/v1.45.0
 go.opentelemetry.io/otel/semconv/v1.45.0/otelconv
+go.opentelemetry.io/otel/semconv/v1.45.0/rpcconv
 Material: m6fe495275e41dd29 (copyright-header), SHA-256 51aeb5be913089c38c43a56aaac4619f09bd68d308a6c313db6a6891b7b52951
 Material: m80c9516fd01653d2 (license), SHA-256 1ae07514be1d7bb33f0698f8d91fb51b8b9fe1463157ec1c72081a49b9bc6f40
 Files: LICENSE
@@ -12366,9 +12420,9 @@ Material: mce121b82eadf7e8d (copyright-header), SHA-256 b4c4548bd95bb2aa789f7c04
 Material: mef3d92b644072776 (copyright-header), SHA-256 b55b3e0022f025f45791ec0116e4b8da16a73a2e868ac1bee2126f7a8baf6702
 Material: mf860c1f546f7dc81 (copyright-header), SHA-256 fe1e8bfe71bcaa25243d4342e966900862928bc312a9575564dc3b749fc13218
 
-Component: go4.org/netipx@v0.0.0-20231129151722-fdeea329fbba
-Source: https://proxy.golang.org/go4.org/netipx/@v/v0.0.0-20231129151722-fdeea329fbba.zip
-Selected Go source checksum: h1:0b9z3AuHCjxk0x/opv64kcgZLBseWJUpBw5I82+2U4M=
+Component: go4.org/netipx@v0.0.0-20260823151212-3075585bcbeb
+Source: https://proxy.golang.org/go4.org/netipx/@v/v0.0.0-20260823151212-3075585bcbeb.zip
+Selected Go source checksum: h1:XBM4hvfwGAttkkiTIFfeigdfcL1xIfdKXqFdgiHGtDs=
 Raw classifier detections: BSD-3-Clause
 Effective package-admission terms: BSD-3-Clause
 Packages:
@@ -12395,10 +12449,10 @@ golang.org/x/crypto/chacha20poly1305
 golang.org/x/crypto/cryptobyte
 golang.org/x/crypto/cryptobyte/asn1
 golang.org/x/crypto/curve25519
-golang.org/x/crypto/ed25519
 golang.org/x/crypto/hkdf
 golang.org/x/crypto/internal/alias
 golang.org/x/crypto/internal/poly1305
+golang.org/x/crypto/md4
 golang.org/x/crypto/nacl/box
 golang.org/x/crypto/nacl/secretbox
 golang.org/x/crypto/nacl/sign
@@ -12424,6 +12478,7 @@ Files: LICENSE
 Material: m4f3b003b30c5125b (copyright-header), SHA-256 d343a5b935a965e26110d30e0d73b5cc0efec8dfa7c8c6946c5a9ec295d0185c
 Material: m4f6a285b6afadf4b (copyright-header), SHA-256 59060f08c603839575f457f46ab620edfad67ccf1e54ba439dbeea3e76c645ac
 Material: m69e735fcdc92f0dd (copyright-header), SHA-256 119068dd82212dba2aedcb667d6e3d7802b04606d52240b646c71ed89122a6f6
+Material: m709a34dcb01e757b (copyright-header), SHA-256 aad37084e91ba1ef8d8ece7ce8a3caf66453bb77f11818b01fecc699df7f2703
 Material: m9e4b7a0aaf0aa8ca (copyright-header), SHA-256 62fe87c24497fd9e5ec0e30d266b0e09fa8afcc93810e86cc600667932013ab9
 Material: mb0215a920c0237de (copyright-header), SHA-256 ab0f67f9da61a754e80d8bc0a7d9821af68e17360c9236250c600241822f9a1d
 Material: md4322d96af5527c5 (copyright-header), SHA-256 6377411533e1ac08d49e4e19a2ef947598da8b7ca7eab6465d875185c942eab4
@@ -12450,9 +12505,9 @@ Files: LICENSE
 Material: m9e4b7a0aaf0aa8ca (copyright-header), SHA-256 62fe87c24497fd9e5ec0e30d266b0e09fa8afcc93810e86cc600667932013ab9
 Material: mf489d7731cb0a697 (copyright-header), SHA-256 e1771531ee4abf18410c9c0005b38eade9836b7e1261c475bf669d8ec4376061
 
-Component: golang.org/x/exp@v0.0.0-20261113113407-e3970619a1a4
-Source: https://proxy.golang.org/golang.org/x/exp/@v/v0.0.0-20261113113407-e3970619a1a4.zip
-Selected Go source checksum: h1:lfvjMWyv5q5oJgIhGfBDf7Szvu8POtgSpMy2XbXlEFs=
+Component: golang.org/x/exp@v0.0.0-20261206190424-7640f1e0f9bf
+Source: https://proxy.golang.org/golang.org/x/exp/@v/v0.0.0-20261206190424-7640f1e0f9bf.zip
+Selected Go source checksum: h1:dTySm7R4Y3xsvh1JhRB0uqNeCSfpPCUuHw6BncOPYA8=
 Raw classifier detections: BSD-3-Clause
 Effective package-admission terms: BSD-3-Clause
 Packages:
@@ -13457,7 +13512,7 @@ howett.net/plist
 Material: m065c8db878d76a58 (license), SHA-256 20d9b7d9372369484ecadae229d3e3efee8029b259e11c9a1b07d2e0a3c82e39
 Files: LICENSE
 
-Component: k8s.io/api@v0.37.3
+Component: k8s.io/api@v0.38.0
 Source: https://proxy.golang.org/k8s.io/api/@v/v0.36.6.zip
 Selected replacement: k8s.io/api@v0.36.6
 Selected Go source checksum: h1:3rpdtvtevl++F7XJ9lnSsNje6+032Lc9bUQRoMWFyDk=
@@ -13537,7 +13592,7 @@ Material: mb65e4d0566ca884c (copyright-header), SHA-256 e4414a7a62454953ce9048bb
 Material: mc93a7549b781fd12 (copyright-header), SHA-256 663e76d9545b8b2fd572c56941b9dc99e20fa9c1aa604caa0c08b8b2476b8a06
 Material: mff89ce360703bbfd (copyright-header), SHA-256 31c0f69dabebb2c43c5f51ed042037b22049cbab5278bb1210ec0b95b5d0a83d
 
-Component: k8s.io/apiextensions-apiserver@v0.37.3
+Component: k8s.io/apiextensions-apiserver@v0.38.0-beta.0
 Source: https://proxy.golang.org/k8s.io/apiextensions-apiserver/@v/v0.36.6.zip
 Selected replacement: k8s.io/apiextensions-apiserver@v0.36.6
 Selected Go source checksum: h1:Yk7MDGJBGaxJVDcLYpT6rmWCoetjwijwQ8Y2zECJipY=
@@ -13559,7 +13614,7 @@ Files: LICENSE
 Material: m969246257ce9c732 (copyright-header), SHA-256 ff345f5babf52ae9caaac55971a3f44ec6a8f8e2245cec4ece03182134748d29
 Material: mb65e4d0566ca884c (copyright-header), SHA-256 e4414a7a62454953ce9048bb4945811c9a10a97692aa2c131da2f25a14434a0c
 
-Component: k8s.io/apimachinery@v0.37.3
+Component: k8s.io/apimachinery@v0.38.0
 Source: https://proxy.golang.org/k8s.io/apimachinery/@v/v0.36.6.zip
 Selected replacement: k8s.io/apimachinery@v0.36.6
 Selected Go source checksum: h1:XYM5fEI+Vs6QZ8G+pcl95dXrLpNXVJ7Yhzfao/T+qK0=
@@ -13665,7 +13720,7 @@ Material: mb65e4d0566ca884c (copyright-header), SHA-256 e4414a7a62454953ce9048bb
 Material: mc93a7549b781fd12 (copyright-header), SHA-256 663e76d9545b8b2fd572c56941b9dc99e20fa9c1aa604caa0c08b8b2476b8a06
 Material: mff89ce360703bbfd (copyright-header), SHA-256 31c0f69dabebb2c43c5f51ed042037b22049cbab5278bb1210ec0b95b5d0a83d
 
-Component: k8s.io/apiserver@v0.37.3
+Component: k8s.io/apiserver@v0.38.0
 Source: https://proxy.golang.org/k8s.io/apiserver/@v/v0.36.6.zip
 Selected replacement: k8s.io/apiserver@v0.36.6
 Selected Go source checksum: h1:/Jg/J+2b+vQS53SULDPgM05f+GGAzgnWQo6tyXPwLz0=
@@ -13842,7 +13897,7 @@ Material: mb65e4d0566ca884c (copyright-header), SHA-256 e4414a7a62454953ce9048bb
 Material: mc93a7549b781fd12 (copyright-header), SHA-256 663e76d9545b8b2fd572c56941b9dc99e20fa9c1aa604caa0c08b8b2476b8a06
 Material: mff89ce360703bbfd (copyright-header), SHA-256 31c0f69dabebb2c43c5f51ed042037b22049cbab5278bb1210ec0b95b5d0a83d
 
-Component: k8s.io/cli-runtime@v0.37.3
+Component: k8s.io/cli-runtime@v0.38.0
 Source: https://proxy.golang.org/k8s.io/cli-runtime/@v/v0.36.6.zip
 Selected replacement: k8s.io/cli-runtime@v0.36.6
 Selected Go source checksum: h1:6prmmxvGHeSM0x6pdvD9TIwKiBt1EVrI59dytwU+wzw=
@@ -13865,7 +13920,7 @@ Material: m977d7cea62a9b236 (copyright-header), SHA-256 33ed9207ae346250eaeff05e
 Material: mb65e4d0566ca884c (copyright-header), SHA-256 e4414a7a62454953ce9048bb4945811c9a10a97692aa2c131da2f25a14434a0c
 Material: mc93a7549b781fd12 (copyright-header), SHA-256 663e76d9545b8b2fd572c56941b9dc99e20fa9c1aa604caa0c08b8b2476b8a06
 
-Component: k8s.io/client-go@v0.37.3
+Component: k8s.io/client-go@v0.38.0
 Source: https://proxy.golang.org/k8s.io/client-go/@v/v0.36.6.zip
 Selected replacement: k8s.io/client-go@v0.36.6
 Selected Go source checksum: h1:/nxcosTtar7svq4xjpzMPirzoShNK2+nSZ7AGDL6c3k=
@@ -14271,7 +14326,7 @@ Material: m1d7f646279c6049a (license), SHA-256 cfc7749b96f63bd31c3c42b5c471bf756
 Files: LICENSE
 Material: mb65e4d0566ca884c (copyright-header), SHA-256 e4414a7a62454953ce9048bb4945811c9a10a97692aa2c131da2f25a14434a0c
 
-Component: k8s.io/component-base@v0.37.3
+Component: k8s.io/component-base@v0.38.0
 Source: https://proxy.golang.org/k8s.io/component-base/@v/v0.36.6.zip
 Selected replacement: k8s.io/component-base@v0.36.6
 Selected Go source checksum: h1:GT/t2DOG5axW1ZfDfHr0A9FVCPepdUihU6rjFEPN2bY=
@@ -14334,7 +14389,7 @@ Material: m72a423085b6faa73 (copyright-header), SHA-256 0f2c0852c64cb6cda92a90ca
 Material: m943840ca44adbb47 (copyright-header), SHA-256 4f5cc6c329d6767d5d45311affb8f18bc325218331efd54da9c18101a527ab80
 Material: mff89ce360703bbfd (copyright-header), SHA-256 31c0f69dabebb2c43c5f51ed042037b22049cbab5278bb1210ec0b95b5d0a83d
 
-Component: k8s.io/cri-api@v0.37.1
+Component: k8s.io/cri-api@v0.38.0
 Source: https://proxy.golang.org/k8s.io/cri-api/@v/v0.36.3.zip
 Selected replacement: k8s.io/cri-api@v0.36.3
 Selected Go source checksum: h1:QFEMKGim6DSdlaW3JwpjVCjUQgTnkKG7i3McAaBW6Fo=
@@ -14413,7 +14468,7 @@ Material: m969246257ce9c732 (copyright-header), SHA-256 ff345f5babf52ae9caaac559
 Material: ma6f958c5e7e8f01b (copyright-header), SHA-256 da4cd8ef4b9a411df8b61678338cf5e409203b6960660d73e27e61b422b87c92
 Material: mb65e4d0566ca884c (copyright-header), SHA-256 e4414a7a62454953ce9048bb4945811c9a10a97692aa2c131da2f25a14434a0c
 
-Component: k8s.io/kube-openapi@v0.0.0-20261001230523-97fa35140926
+Component: k8s.io/kube-openapi@v0.0.0-20261124193638-7c5f465a2be7
 Source: https://proxy.golang.org/k8s.io/kube-openapi/@v/v0.0.0-20260721132016-d427ff9ee9ad.zip
 Selected replacement: k8s.io/kube-openapi@v0.0.0-20260721132016-d427ff9ee9ad
 Selected Go source checksum: h1:oXImqH8mQNk7PmvzKhmN3ddJoY6OnyM225MXwGHPm0A=
@@ -14475,7 +14530,7 @@ Material: ma7b6226f6a4229e8 (license), SHA-256 012d0f6caf604aedba723982c0d8a28f6
 Files: pkg/internal/third_party/govalidator/LICENSE
 Material: maf4433239ff44962 (copyright-header), SHA-256 069cb0283a00546dc616002c0cd96b407981cfdfcdc5c98c14d4fcfe77d5bdb5
 
-Component: k8s.io/kube-proxy@v0.37.1
+Component: k8s.io/kube-proxy@v0.38.0
 Source: https://proxy.golang.org/k8s.io/kube-proxy/@v/v0.36.2.zip
 Selected replacement: k8s.io/kube-proxy@v0.36.2
 Selected Go source checksum: h1:soYI83yb3Zg4CJU/7BzeE/sa2G4NF90eH/wmD4I6yXc=
@@ -14489,7 +14544,7 @@ Files: LICENSE
 Material: m969246257ce9c732 (copyright-header), SHA-256 ff345f5babf52ae9caaac55971a3f44ec6a8f8e2245cec4ece03182134748d29
 Material: mc93a7549b781fd12 (copyright-header), SHA-256 663e76d9545b8b2fd572c56941b9dc99e20fa9c1aa604caa0c08b8b2476b8a06
 
-Component: k8s.io/kubectl@v0.37.3
+Component: k8s.io/kubectl@v0.38.0
 Source: https://proxy.golang.org/k8s.io/kubectl/@v/v0.36.6.zip
 Selected replacement: k8s.io/kubectl@v0.36.6
 Selected Go source checksum: h1:1rk5Thi09ISl7O8heVwP3eQKhQRmLNrLvXEfY8HNqAI=
@@ -14565,7 +14620,7 @@ Material: mb65e4d0566ca884c (copyright-header), SHA-256 e4414a7a62454953ce9048bb
 Material: mc93a7549b781fd12 (copyright-header), SHA-256 663e76d9545b8b2fd572c56941b9dc99e20fa9c1aa604caa0c08b8b2476b8a06
 Material: mff89ce360703bbfd (copyright-header), SHA-256 31c0f69dabebb2c43c5f51ed042037b22049cbab5278bb1210ec0b95b5d0a83d
 
-Component: k8s.io/kubelet@v0.37.1
+Component: k8s.io/kubelet@v0.38.0
 Source: https://proxy.golang.org/k8s.io/kubelet/@v/v0.36.2.zip
 Selected replacement: k8s.io/kubelet@v0.36.2
 Selected Go source checksum: h1:9x+Tf8TEFYCcHdClzYL+IgDpfqbi+qqSdIIcXVKvr7k=
@@ -14641,7 +14696,7 @@ Material: m1c1ab208f144c229 (license), SHA-256 b40930bbcf80744c86c46a12bc9da0566
 Files: LICENSE
 Material: m969246257ce9c732 (copyright-header), SHA-256 ff345f5babf52ae9caaac55971a3f44ec6a8f8e2245cec4ece03182134748d29
 
-Component: k8s.io/pod-security-admission@v0.37.1
+Component: k8s.io/pod-security-admission@v0.38.0
 Source: https://proxy.golang.org/github.com/kyverno/pod-security-admission/@v/v0.0.0-20251031094455-46f20778634f.zip
 Selected replacement: github.com/kyverno/pod-security-admission@v0.0.0-20251031094455-46f20778634f
 Selected Go source checksum: h1:9u+4QYMLdZPC8qeUB1TnfiUYRrFGYHxjYQsPiHKgJjI=
@@ -14656,7 +14711,7 @@ Material: m4c81d48912793052 (copyright-header), SHA-256 efdae5566a2bad84de4a6c02
 Material: m72a423085b6faa73 (copyright-header), SHA-256 0f2c0852c64cb6cda92a90caef7a8134ae7d7d466f7a926620e5d710390f07aa
 Material: m943840ca44adbb47 (copyright-header), SHA-256 4f5cc6c329d6767d5d45311affb8f18bc325218331efd54da9c18101a527ab80
 
-Component: k8s.io/streaming@v0.37.3
+Component: k8s.io/streaming@v0.39.0-alpha.0
 Source: https://proxy.golang.org/k8s.io/streaming/@v/v0.36.6.zip
 Selected replacement: k8s.io/streaming@v0.36.6
 Selected Go source checksum: h1:cqaB2f/NshA0ldEoab/DLRWP0yz0mB4IvbERHjoEdxs=
@@ -14985,9 +15040,9 @@ Material: m72a423085b6faa73 (copyright-header), SHA-256 0f2c0852c64cb6cda92a90ca
 Material: m943840ca44adbb47 (copyright-header), SHA-256 4f5cc6c329d6767d5d45311affb8f18bc325218331efd54da9c18101a527ab80
 Material: m969246257ce9c732 (copyright-header), SHA-256 ff345f5babf52ae9caaac55971a3f44ec6a8f8e2245cec4ece03182134748d29
 
-Component: sigs.k8s.io/json@v0.0.0-20250730193827-2d320260d730
-Source: https://proxy.golang.org/sigs.k8s.io/json/@v/v0.0.0-20250730193827-2d320260d730.zip
-Selected Go source checksum: h1:IpInykpT6ceI+QxKBbEflcR5EXP7sU1kvOlxwZh5txg=
+Component: sigs.k8s.io/json@v0.0.0-20260909141634-11ed52e25bc5
+Source: https://proxy.golang.org/sigs.k8s.io/json/@v/v0.0.0-20260909141634-11ed52e25bc5.zip
+Selected Go source checksum: h1:k9jo7ED/fsfOcz3L1P20P5tjTNtsdQNwMOG2aKzHrl8=
 Raw classifier detections: Apache-2.0, BSD-3-Clause
 Effective package-admission terms: Apache-2.0, BSD-3-Clause
 Packages:
@@ -20631,6 +20686,242 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 
 
+--- Recipient material SHA-256 216d5da1d17f7a1a7f3e56413b666ef99c62ea21267472faa6fa571f4d1dd051 ---
+Files: asn1/* x509/*
+Copyright 2009 The Go Authors.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are
+met:
+
+   * Redistributions of source code must retain the above copyright
+notice, this list of conditions and the following disclaimer.
+   * Redistributions in binary form must reproduce the above
+copyright notice, this list of conditions and the following disclaimer
+in the documentation and/or other materials provided with the
+distribution.
+   * Neither the name of Google LLC nor the names of its
+contributors may be used to endorse or promote products derived from
+this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+"AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
+A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT
+OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT
+LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
+DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
+THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+(INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+---
+
+Files: */*
+                                 Apache License
+                           Version 2.0, January 2004
+                        http://www.apache.org/licenses/
+
+   TERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION
+
+   1. Definitions.
+
+      "License" shall mean the terms and conditions for use, reproduction,
+      and distribution as defined by Sections 1 through 9 of this document.
+
+      "Licensor" shall mean the copyright owner or entity authorized by
+      the copyright owner that is granting the License.
+
+      "Legal Entity" shall mean the union of the acting entity and all
+      other entities that control, are controlled by, or are under common
+      control with that entity. For the purposes of this definition,
+      "control" means (i) the power, direct or indirect, to cause the
+      direction or management of such entity, whether by contract or
+      otherwise, or (ii) ownership of fifty percent (50%) or more of the
+      outstanding shares, or (iii) beneficial ownership of such entity.
+
+      "You" (or "Your") shall mean an individual or Legal Entity
+      exercising permissions granted by this License.
+
+      "Source" form shall mean the preferred form for making modifications,
+      including but not limited to software source code, documentation
+      source, and configuration files.
+
+      "Object" form shall mean any form resulting from mechanical
+      transformation or translation of a Source form, including but
+      not limited to compiled object code, generated documentation,
+      and conversions to other media types.
+
+      "Work" shall mean the work of authorship, whether in Source or
+      Object form, made available under the License, as indicated by a
+      copyright notice that is included in or attached to the work
+      (an example is provided in the Appendix below).
+
+      "Derivative Works" shall mean any work, whether in Source or Object
+      form, that is based on (or derived from) the Work and for which the
+      editorial revisions, annotations, elaborations, or other modifications
+      represent, as a whole, an original work of authorship. For the purposes
+      of this License, Derivative Works shall not include works that remain
+      separable from, or merely link (or bind by name) to the interfaces of,
+      the Work and Derivative Works thereof.
+
+      "Contribution" shall mean any work of authorship, including
+      the original version of the Work and any modifications or additions
+      to that Work or Derivative Works thereof, that is intentionally
+      submitted to Licensor for inclusion in the Work by the copyright owner
+      or by an individual or Legal Entity authorized to submit on behalf of
+      the copyright owner. For the purposes of this definition, "submitted"
+      means any form of electronic, verbal, or written communication sent
+      to the Licensor or its representatives, including but not limited to
+      communication on electronic mailing lists, source code control systems,
+      and issue tracking systems that are managed by, or on behalf of, the
+      Licensor for the purpose of discussing and improving the Work, but
+      excluding communication that is conspicuously marked or otherwise
+      designated in writing by the copyright owner as "Not a Contribution."
+
+      "Contributor" shall mean Licensor and any individual or Legal Entity
+      on behalf of whom a Contribution has been received by Licensor and
+      subsequently incorporated within the Work.
+
+   2. Grant of Copyright License. Subject to the terms and conditions of
+      this License, each Contributor hereby grants to You a perpetual,
+      worldwide, non-exclusive, no-charge, royalty-free, irrevocable
+      copyright license to reproduce, prepare Derivative Works of,
+      publicly display, publicly perform, sublicense, and distribute the
+      Work and such Derivative Works in Source or Object form.
+
+   3. Grant of Patent License. Subject to the terms and conditions of
+      this License, each Contributor hereby grants to You a perpetual,
+      worldwide, non-exclusive, no-charge, royalty-free, irrevocable
+      (except as stated in this section) patent license to make, have made,
+      use, offer to sell, sell, import, and otherwise transfer the Work,
+      where such license applies only to those patent claims licensable
+      by such Contributor that are necessarily infringed by their
+      Contribution(s) alone or by combination of their Contribution(s)
+      with the Work to which such Contribution(s) was submitted. If You
+      institute patent litigation against any entity (including a
+      cross-claim or counterclaim in a lawsuit) alleging that the Work
+      or a Contribution incorporated within the Work constitutes direct
+      or contributory patent infringement, then any patent licenses
+      granted to You under this License for that Work shall terminate
+      as of the date such litigation is filed.
+
+   4. Redistribution. You may reproduce and distribute copies of the
+      Work or Derivative Works thereof in any medium, with or without
+      modifications, and in Source or Object form, provided that You
+      meet the following conditions:
+
+      (a) You must give any other recipients of the Work or
+          Derivative Works a copy of this License; and
+
+      (b) You must cause any modified files to carry prominent notices
+          stating that You changed the files; and
+
+      (c) You must retain, in the Source form of any Derivative Works
+          that You distribute, all copyright, patent, trademark, and
+          attribution notices from the Source form of the Work,
+          excluding those notices that do not pertain to any part of
+          the Derivative Works; and
+
+      (d) If the Work includes a "NOTICE" text file as part of its
+          distribution, then any Derivative Works that You distribute must
+          include a readable copy of the attribution notices contained
+          within such NOTICE file, excluding those notices that do not
+          pertain to any part of the Derivative Works, in at least one
+          of the following places: within a NOTICE text file distributed
+          as part of the Derivative Works; within the Source form or
+          documentation, if provided along with the Derivative Works; or,
+          within a display generated by the Derivative Works, if and
+          wherever such third-party notices normally appear. The contents
+          of the NOTICE file are for informational purposes only and
+          do not modify the License. You may add Your own attribution
+          notices within Derivative Works that You distribute, alongside
+          or as an addendum to the NOTICE text from the Work, provided
+          that such additional attribution notices cannot be construed
+          as modifying the License.
+
+      You may add Your own copyright statement to Your modifications and
+      may provide additional or different license terms and conditions
+      for use, reproduction, or distribution of Your modifications, or
+      for any such Derivative Works as a whole, provided Your use,
+      reproduction, and distribution of the Work otherwise complies with
+      the conditions stated in this License.
+
+   5. Submission of Contributions. Unless You explicitly state otherwise,
+      any Contribution intentionally submitted for inclusion in the Work
+      by You to the Licensor shall be under the terms and conditions of
+      this License, without any additional terms or conditions.
+      Notwithstanding the above, nothing herein shall supersede or modify
+      the terms of any separate license agreement you may have executed
+      with Licensor regarding such Contributions.
+
+   6. Trademarks. This License does not grant permission to use the trade
+      names, trademarks, service marks, or product names of the Licensor,
+      except as required for reasonable and customary use in describing the
+      origin of the Work and reproducing the content of the NOTICE file.
+
+   7. Disclaimer of Warranty. Unless required by applicable law or
+      agreed to in writing, Licensor provides the Work (and each
+      Contributor provides its Contributions) on an "AS IS" BASIS,
+      WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or
+      implied, including, without limitation, any warranties or conditions
+      of TITLE, NON-INFRINGEMENT, MERCHANTABILITY, or FITNESS FOR A
+      PARTICULAR PURPOSE. You are solely responsible for determining the
+      appropriateness of using or redistributing the Work and assume any
+      risks associated with Your exercise of permissions under this License.
+
+   8. Limitation of Liability. In no event and under no legal theory,
+      whether in tort (including negligence), contract, or otherwise,
+      unless required by applicable law (such as deliberate and grossly
+      negligent acts) or agreed to in writing, shall any Contributor be
+      liable to You for damages, including any direct, indirect, special,
+      incidental, or consequential damages of any character arising as a
+      result of this License or out of the use or inability to use the
+      Work (including but not limited to damages for loss of goodwill,
+      work stoppage, computer failure or malfunction, or any and all
+      other commercial damages or losses), even if such Contributor
+      has been advised of the possibility of such damages.
+
+   9. Accepting Warranty or Additional Liability. While redistributing
+      the Work or Derivative Works thereof, You may choose to offer,
+      and charge a fee for, acceptance of support, warranty, indemnity,
+      or other liability obligations and/or rights consistent with this
+      License. However, in accepting such obligations, You may act only
+      on Your own behalf and on Your sole responsibility, not on behalf
+      of any other Contributor, and only if You agree to indemnify,
+      defend, and hold each Contributor harmless for any liability
+      incurred by, or claims asserted against, such Contributor by reason
+      of your accepting any such warranty or additional liability.
+
+   END OF TERMS AND CONDITIONS
+
+   APPENDIX: How to apply the Apache License to your work.
+
+      To apply the Apache License to your work, attach the following
+      boilerplate notice, with the fields enclosed by brackets "[]"
+      replaced with your own identifying information. (Don't include
+      the brackets!)  The text should be enclosed in the appropriate
+      comment syntax for the file format. We also recommend that a
+      file or class name and description of purpose be included on the
+      same "printed page" as the copyright notice for easier
+      identification within third-party archives.
+
+   Copyright [yyyy] [name of copyright owner]
+
+   Licensed under the Apache License, Version 2.0 (the "License");
+   you may not use this file except in compliance with the License.
+   You may obtain a copy of the License at
+
+       http://www.apache.org/licenses/LICENSE-2.0
+
+   Unless required by applicable law or agreed to in writing, software
+   distributed under the License is distributed on an "AS IS" BASIS,
+   WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+   See the License for the specific language governing permissions and
+   limitations under the License.
+
+
 --- Recipient material SHA-256 21b47af740496ad3d0129fa604eab640d6dd290488f1f80e1baa0f710a48fe7e ---
 // Copyright 2016 The Linux Foundation
 //
@@ -21171,6 +21462,29 @@ THE SOFTWARE.
 
 
 
+
+--- Recipient material SHA-256 22be06aa9a647294b939781845583d37bb07a3edbb4ca5e96b8dc841e97586d9 ---
+MIT License
+
+Copyright (c) 2020-2025 William Poussier <william.poussier@gmail.com>
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
 
 --- Recipient material SHA-256 22fcc7885cdba5aeac7c0e983fe2d7f3323629aae1ad0b99bab5ebc52a2f3485 ---
 MIT License
@@ -23536,29 +23850,6 @@ SOFTWARE.
 
 
 
---- Recipient material SHA-256 30f3ded9952da2c290bc776e764076da0f937f98fc3e8cd89da32d72a59e6f96 ---
-MIT License
-
-Copyright (c) 2020-2024 William Poussier <william.poussier@gmail.com>
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
-
 --- Recipient material SHA-256 31078d8a5d90279b3edeff6aaa5ed858da0ea61cb805c7623fa5c2ee6577eccb ---
 // Copyright 2017 The Gorilla WebSocket Authors. All rights reserved.
 // Use of this source code is governed by a BSD-style
@@ -25416,6 +25707,20 @@ WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 // limitations under the License.
 
 
+
+
+--- Recipient material SHA-256 412ac05d0122a7fbe2c8a7eb4f7f742ebd929854d5b03c22052c97a0faecf24a ---
+MIT License
+===========
+
+Copyright (C) 2015 Matt Layher
+
+Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.
+IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 
 --- Recipient material SHA-256 412f9ee7735312284ff1ec73ce664f0e57bf5d301444c490fd01d708ac4d5ce7 ---
@@ -28695,6 +29000,14 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 See the License for the specific language governing permissions and
 limitations under the License.
 */
+
+
+
+
+--- Recipient material SHA-256 542d50f9f7e58f5d4d053f6a613f2655c90dcc96632ba6551e9d11a7c9435c26 ---
+// This file is a port of lib/lz4.c from lz4 1.10.0,
+// Copyright (C) 2011-2023, Yann Collet, under the BSD 2-Clause License in
+// LICENSE-lz4 at the root of this repository.
 
 
 
@@ -37266,6 +37579,19 @@ limitations under the License.
 
 
 
+--- Recipient material SHA-256 7e60436abca4e9ba07ae5f7ce849a1a83f10b8646f75733eb63d962b7cf5e9d1 ---
+MIT License
+===========
+
+Copyright (C) 2015 Matt Layher
+
+Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+
 --- Recipient material SHA-256 7e85b38339bf9f7f43308b103c1186f49417f2d3da37ef8b02e2ad7b5f619402 ---
 
                                  Apache License
@@ -40405,6 +40731,33 @@ limitations under the License.
 // SPDX-License-Identifier: Apache-2.0
 
 
+
+
+--- Recipient material SHA-256 8b58c446121a109ccf32edc094bba3010a3d85e4ee3702950db55e4d3e87736c ---
+LZ4 Library
+Copyright (c) 2011-2020, Yann Collet
+All rights reserved.
+
+Redistribution and use in source and binary forms, with or without modification,
+are permitted provided that the following conditions are met:
+
+* Redistributions of source code must retain the above copyright notice, this
+  list of conditions and the following disclaimer.
+
+* Redistributions in binary form must reproduce the above copyright notice, this
+  list of conditions and the following disclaimer in the documentation and/or
+  other materials provided with the distribution.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND
+ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED
+WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE FOR
+ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES
+(INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES;
+LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON
+ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+(INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
+SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 
 --- Recipient material SHA-256 8bc92ed0b63523371dc8e7811584b2f2395c905f40f3b67f88c60ef234fd63be ---
@@ -60348,6 +60701,14 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+
+--- Recipient material SHA-256 fce6470201ef597644ba561bb435efcbbcd6113174b12b66166f00ac394b138e ---
+// This file is a port of lib/lz4hc.c from lz4 1.10.0,
+// Copyright (C) 2011-2020, Yann Collet, under the BSD 2-Clause License in
+// LICENSE-lz4 at the root of this repository.
+
+
 
 
 --- Recipient material SHA-256 fcedfe106a2a53fe6b679ef35e2e3f9901287623eda8a29ca5c0bd3b643abf67 ---

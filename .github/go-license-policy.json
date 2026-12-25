@@ -37,15 +37,15 @@
         "github.com/cyberphone/json-canonicalization/go/src/webpki.org/jsoncanonicalizer"
       ],
       "module": "github.com/cyberphone/json-canonicalization",
-      "version": "v0.0.0-20241213102144-19d51d7fe467",
-      "sum": "h1:uX1JmpONuD549D73r6cgnxyUu18Zb7yHAy5AYU0Pm4Q=",
+      "version": "v0.0.0-20261011152517-32a48195b9b2",
+      "sum": "h1:kiKRqubtsqSxZQKODeKebT0Im5VtsHkLnmVHNSTIgrk=",
       "evidence": "LICENSE",
       "sha256": "6821faaddedf2d78c95bb6d98b127e9e616097afd2f6bcc34389f000d13ab12d",
       "reportedFile": "",
       "detected": ["Unknown"],
       "effective": ["Apache-2.0"],
       "rationale": "Exact selected source declares these terms; retain independently licensed nested packages.",
-      "sourceUrl": "https://github.com/cyberphone/json-canonicalization/blob/19d51d7fe467d4706a3ff08adf8a748f29fc21e0/LICENSE"
+      "sourceUrl": "https://github.com/cyberphone/json-canonicalization/blob/32a48195b9b20fe67b1795e39e4509f14d860b45/LICENSE"
     },
     {
       "packages": [
