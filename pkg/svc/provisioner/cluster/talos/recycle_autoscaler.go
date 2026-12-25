@@ -365,7 +365,7 @@ func (p *Provisioner) recycleSingleAutoscalerNode(
 
 	// 3. Remove the now-stale Kubernetes node object (best-effort).
 	if nodeName != "" {
-		p.deleteK8sNode(ctx, clientset, nodeName)
+		p.deleteK8sNode(ctx, clientset, nodeName, metav1.DeleteOptions{})
 	}
 
 	return nil
