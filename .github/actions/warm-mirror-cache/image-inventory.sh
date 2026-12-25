@@ -29,6 +29,10 @@ print_additional_mirror_images() {
 		pkg/fsutil/configmanager/talos/Dockerfile; do
 		grep '^FROM ' "$dockerfile" | sed 's/^FROM //'
 	done
+	# The nested-cluster tests run this Docker image as a pod.
+	sed -n 's|^[[:space:]]*DinDImage = "\(.*\)"$|docker.io/library/\1|p' pkg/svc/provider/kubernetes/dind.go
+	# vCluster starts this one by itself. A test in pkg/fsutil/configmanager/vcluster keeps it current.
+	printf '%s\n' docker.io/coredns/coredns:1.14.2
 	printf '%s\n' docker.io/traefik/whoami:v1.10 docker.io/library/busybox:1.36.1 docker.io/nicolaka/netshoot:v0.16
 }
 
