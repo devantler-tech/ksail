@@ -38,7 +38,15 @@ type updatableUpgraderFake struct {
 	// checkErr is why CheckUpdate refuses, and checks holds the options of its calls.
 	checkErr error
 	checks   []clusterupdate.UpdateOptions
+	// inPlace upgrades the distribution on the running nodes, and pathErr is why Kubernetes cannot
+	// be upgraded to its pinned version.
+	inPlace bool
+	pathErr error
 }
+
+func (f *updatableUpgraderFake) UpgradesDistributionInPlace() bool { return f.inPlace }
+
+func (f *updatableUpgraderFake) CheckKubernetesPath(string, string) error { return f.pathErr }
 
 func (f *updatableUpgraderFake) CheckDistributionUpgrade(context.Context, string) error {
 	return f.skipReason

@@ -336,6 +336,11 @@ func (o *updateOrchestrator) reconcileVersions(
 		return false, fmt.Errorf("failed to get current versions: %w", err)
 	}
 
+	err = o.checkPinnedKubernetes(upgrader, currentVersions)
+	if err != nil {
+		return false, err
+	}
+
 	// Distribution version first (the runtime must support the target K8s version).
 	recreated, err := o.reconcileDistributionVersion(upgrader, resolver, currentVersions)
 	if err != nil {
@@ -366,6 +371,48 @@ func (o *updateOrchestrator) reconcileVersions(
 	}
 
 	return o.reconcileKubernetesVersion(upgrader, resolver, currentVersions)
+}
+
+// pinnedKubernetesVersion returns the Kubernetes version to end on, or "" for the latest one.
+func (o *updateOrchestrator) pinnedKubernetesVersion(upgrader clusterupdate.Upgrader) string {
+	// An explicit spec.cluster.kubernetesVersion wins; otherwise the upgrader may
+	// pin the Kubernetes version implicitly (VCluster bakes it into the embedded SDK
+	// image, so it cannot be reached by a discovery-driven recreation).
+	pin := strings.TrimSpace(o.ctx.ClusterCfg.Spec.Cluster.KubernetesVersion)
+	if pin == "" {
+		pin = strings.TrimSpace(upgrader.PinnedKubernetesVersion())
+	}
+
+	return pin
+}
+
+// checkPinnedKubernetes refuses a Kubernetes version that the cluster cannot be upgraded to before
+// the distribution is upgraded in place. A recreated cluster starts at any version.
+func (o *updateOrchestrator) checkPinnedKubernetes(
+	upgrader clusterupdate.Upgrader,
+	current *clusterupdate.VersionInfo,
+) error {
+	pin := o.pinnedKubernetesVersion(upgrader)
+	if pin == "" || !upgradesDistributionInPlace(upgrader) {
+		return nil
+	}
+
+	target, reason, err := normalizePinnedVersion(pin, current.KubernetesVersion)
+	if err != nil || reason != pinnedVersionProceed {
+		return err
+	}
+
+	checker, ok := upgrader.(clusterupdate.KubernetesPathChecker)
+	if !ok {
+		return nil
+	}
+
+	err = checker.CheckKubernetesPath(current.KubernetesVersion, target)
+	if err != nil {
+		return fmt.Errorf("check pinned Kubernetes version: %w", err)
+	}
+
+	return nil
 }
 
 // reconcileDistributionVersion reconciles the distribution (OS) version: it caps
@@ -411,14 +458,7 @@ func (o *updateOrchestrator) reconcileKubernetesVersion(
 	resolver versionresolver.Resolver,
 	currentVersions *clusterupdate.VersionInfo,
 ) (bool, error) {
-	// An explicit spec.cluster.kubernetesVersion wins; otherwise the upgrader may
-	// pin the Kubernetes version implicitly (VCluster bakes it into the embedded SDK
-	// image, so it cannot be reached by a discovery-driven recreation).
-	pin := strings.TrimSpace(o.ctx.ClusterCfg.Spec.Cluster.KubernetesVersion)
-	if pin == "" {
-		pin = strings.TrimSpace(upgrader.PinnedKubernetesVersion())
-	}
-
+	pin := o.pinnedKubernetesVersion(upgrader)
 	if pin != "" {
 		if planner, ok := upgrader.(clusterupdate.KubernetesUpgradePlanner); ok {
 			var err error
@@ -567,21 +607,27 @@ func (o *updateOrchestrator) executeVersionUpgrade(params versionUpgradeParams) 
 		return o.reportVersionUpgradeDryRun(params.upgradeType, path)
 	}
 
-	proceed, err := o.settleBeforeUpgrade(
-		params.upgrader, o.recreatesCluster(params.upgrader, params.upgradeType),
-	)
+	proceed, err := o.prepareVersionUpgrade(params)
 	if err != nil || !proceed {
 		return !proceed && err == nil, err
 	}
 
-	if params.upgradeType == distributionLabel {
-		err = o.reconcileCNIBeforeDistributionUpgrade(params.upgrader)
-		if err != nil {
-			return false, err
-		}
+	return o.applyVersionUpgradePath(params, path)
+}
+
+// prepareVersionUpgrade settles the planned changes, and then the CNI that a distribution upgrade
+// needs. It returns whether the upgrade should proceed.
+func (o *updateOrchestrator) prepareVersionUpgrade(params versionUpgradeParams) (bool, error) {
+	proceed, err := o.settleBeforeUpgrade(
+		params.upgrader, o.recreatesCluster(params.upgrader, params.upgradeType),
+	)
+	if err != nil || !proceed || params.upgradeType != distributionLabel {
+		return proceed, err
 	}
 
-	return o.applyVersionUpgradePath(params, path)
+	err = o.reconcileCNIBeforeDistributionUpgrade(params.upgrader)
+
+	return err == nil, err
 }
 
 // handleUpgradePathError maps a ComputeUpgradePath failure to the right outcome:
