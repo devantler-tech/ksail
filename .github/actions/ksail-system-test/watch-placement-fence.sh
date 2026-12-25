@@ -85,11 +85,17 @@ verify_log() {
 
 case "${1:-}" in
 watch)
-	[[ $# -eq 5 ]] || { echo "usage: $0 watch KUBECONFIG NODE LOG STOP" >&2; exit 2; }
+	[[ $# -eq 5 ]] || {
+		echo "usage: $0 watch KUBECONFIG NODE LOG STOP" >&2
+		exit 2
+	}
 	watch_fence "$2" "$3" "$4" "$5"
 	;;
 verify)
-	[[ $# -eq 2 ]] || { echo "usage: $0 verify LOG" >&2; exit 2; }
+	[[ $# -eq 2 ]] || {
+		echo "usage: $0 verify LOG" >&2
+		exit 2
+	}
 	verify_log "$2"
 	;;
 *)

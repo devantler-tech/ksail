@@ -181,7 +181,8 @@ inputs:
       spec.cluster.controlPlanes by one and applies it via `ksail cluster update
       --force`. It asks the API about twice a second meanwhile and fails when no good
       answer comes for more than five seconds. It then asserts the server and Node are gone, the
-      API still answers through the floating address with etcd healthy, the removal record
+      API still answers through the floating address with etcd healthy, the placement
+      fence refused Pods on the server from its start until the Node was gone, no fence is left, the record
       is verified, and a second update finds nothing to change. Needs an explicit
       --name and at least four control planes, so three remain.
     required: false
