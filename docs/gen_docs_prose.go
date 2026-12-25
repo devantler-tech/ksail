@@ -420,6 +420,8 @@ const configDistributionConfigProse = `## Distribution Configuration
 
 KSail references distribution-specific configuration files to customize cluster behavior. The path to these files is set via ` + bt + `spec.cluster.distributionConfig` + bt + `.
 
+For Vanilla and K3s, the number of nodes comes from ` + bt + `kind.yaml` + bt + ` or ` + bt + `k3d.yaml` + bt + `. If you set ` + bt + `controlPlanes` + bt + ` or ` + bt + `workers` + bt + ` in ` + bt + `ksail.yaml` + bt + `, or with a flag, that number is used instead. The nodes in ` + bt + `kind.yaml` + bt + ` keep their other settings, such as port mappings.
+
 ### Vanilla (implemented with Kind) Configuration
 
 **Default:** ` + bt + `kind.yaml` + bt + `

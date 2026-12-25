@@ -658,6 +658,8 @@ KubernetesPersistence defines storage persistence configuration for the Kubernet
 
 KSail references distribution-specific configuration files to customize cluster behavior. The path to these files is set via `spec.cluster.distributionConfig`.
 
+For Vanilla and K3s, the number of nodes comes from `kind.yaml` or `k3d.yaml`. If you set `controlPlanes` or `workers` in `ksail.yaml`, or with a flag, that number is used instead. The nodes in `kind.yaml` keep their other settings, such as port mappings.
+
 ### Vanilla (implemented with Kind) Configuration
 
 **Default:** `kind.yaml`
