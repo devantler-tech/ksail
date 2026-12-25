@@ -272,16 +272,16 @@ func TestCommandErrorNamesUnreachableDocker(t *testing.T) {
 	}{
 		"nested": {
 			wrap(unreachable),
-			short + "\nStart Docker first.\nDetails: failed to setup registries: failed to list: " + short,
+			short + "\nStart Docker. If it already runs, set DOCKER_HOST to its address.\nDetails: failed to setup registries: failed to list: " + short,
 		},
-		"alone":           {unreachable, short + "\nStart Docker first."},
+		"alone":           {unreachable, short + "\nStart Docker. If it already runs, set DOCKER_HOST to its address."},
 		"other error":     {wrap(errTestBoom), "failed to setup registries: failed to list: boom"},
 		"two joined ones": {joined, joined.Error()},
 		"over a tunnel":   {tunnel, tunnel.Error()},
 		"stopped on Windows": {
 			windows,
 			"Cannot connect to the Docker daemon at npipe:////./pipe/docker_engine. " +
-				"Is the docker daemon running?\nStart Docker first.\nDetails: " + windows.Error(),
+				"Is the docker daemon running?\nStart Docker. If it already runs, set DOCKER_HOST to its address.\nDetails: " + windows.Error(),
 		},
 		"no access on Windows": {noAccess, noAccess.Error()},
 	} {

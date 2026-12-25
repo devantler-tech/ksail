@@ -17,7 +17,7 @@ const unknownCommandPrefix = "unknown command "
 
 const (
 	noDockerPrefix  = "Cannot connect to the Docker daemon at "
-	startDockerHint = "Start Docker first."
+	startDockerHint = "Start Docker. If it already runs, set DOCKER_HOST to its address."
 )
 
 // Executor type.
