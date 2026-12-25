@@ -38,19 +38,19 @@ func replacementOwnerCases() map[string]replacementOwnerCase {
 			file:    &fsutil.FileOwner{UID: 1000, GID: 1000, IsFile: true},
 			want:    &anna,
 		},
-		"without sudo, a file stays with the owner of its folder": {
+		"without sudo, a replaced file goes to root": {
 			folder: anna,
 			file:   &fsutil.FileOwner{UID: 1000, GID: 1000, IsFile: true},
-			want:   &anna,
 		},
 		"a file that someone else placed in a shared folder goes to root": {
 			sudoUID: "1000",
 			folder:  root,
 			file:    &fsutil.FileOwner{UID: 1001, GID: 1001, IsFile: true},
 		},
-		"without sudo, a file that someone else placed in a shared folder goes to root": {
-			folder: root,
-			file:   &fsutil.FileOwner{UID: 1001, GID: 1001, IsFile: true},
+		"a file that someone else placed in a folder of their own goes to root": {
+			sudoUID: "1000",
+			folder:  fsutil.FileOwner{UID: 1001, GID: 1001},
+			file:    &fsutil.FileOwner{UID: 1001, GID: 1001, IsFile: true},
 		},
 		"with sudo, a file of someone else in your folder becomes yours": {
 			sudoUID: "1000",
@@ -200,12 +200,18 @@ func TestFilesWrittenAsRoot(t *testing.T) {
 	assertOwner(1000, filepath.Dir(other))
 	assertOwner(1000, other)
 
-	// Placed by someone else in a shared folder.
-	placed := filepath.Join(shared, "config")
-	require.NoError(t, os.WriteFile(placed, nil, 0o600))
-	require.NoError(t, os.Chown(placed, 1001, 1001))
-	require.NoError(t, write(placed))
-	assertOwner(0, placed)
+	// Placed by someone else in a shared folder, and in a folder of their own.
+	theirs := filepath.Join(shared, "theirs")
+	require.NoError(t, os.Mkdir(theirs, 0o700))
+	require.NoError(t, os.Chown(theirs, 1001, 1001))
+
+	for _, folder := range []string{shared, theirs} {
+		placed := filepath.Join(folder, "config")
+		require.NoError(t, os.WriteFile(placed, nil, 0o600))
+		require.NoError(t, os.Chown(placed, 1001, 1001))
+		require.NoError(t, write(placed))
+		assertOwner(0, placed)
+	}
 
 	// A second name for a file elsewhere on the system.
 	system, link := filepath.Join(shared, "system"), filepath.Join(home, "link")

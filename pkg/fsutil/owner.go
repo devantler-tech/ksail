@@ -56,7 +56,7 @@ func MkdirAll(dir string, perm os.FileMode) error {
 	return nil
 }
 
-// WithOwner runs write, which lets another program or library write the file at path. As root, the
+// WithOwner runs write, which lets another program or library write the file at path. With sudo, the
 // file and its folder then get the same owner as if KSail had written them, also when write fails.
 func WithOwner(path string, write func() error) error {
 	if !isRoot() {
@@ -99,21 +99,17 @@ func isRoot() bool {
 	return os.Geteuid() == 0
 }
 
-// replacementOwner returns the owner that the file at path should have after KSail wrote it.
+// replacementOwner returns the owner that the file at path should have after KSail wrote it with sudo.
 //
-// A file keeps its owner only if that is the user who ran sudo or the owner of the folder. In a
-// shared folder such as /tmp, anyone can place a file beforehand, and would otherwise get to read the
-// credentials that KSail writes to it. Every other file is treated as a new one.
+// Only the user who ran sudo gets it. Anyone can place a file beforehand in a shared folder such as
+// /tmp, and would otherwise get to read the credentials that KSail writes to it.
 func replacementOwner(
 	path, sudoUID string,
 	ownerOf func(path string) (owner, bool),
 ) (owner, bool) {
 	current, exists := ownerOf(path)
-	if exists && current.regular {
-		folder, ok := ownerOf(filepath.Dir(path))
-		if strconv.Itoa(current.uid) == sudoUID || ok && current.uid == folder.uid {
-			return current, true
-		}
+	if exists && current.regular && strconv.Itoa(current.uid) == sudoUID {
+		return current, true
 	}
 
 	return newFileOwner(path, sudoUID, ownerOf)
