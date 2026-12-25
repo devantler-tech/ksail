@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/devantler-tech/ksail/v7/pkg/cli/cmd/cluster"
+	"github.com/devantler-tech/ksail/v7/pkg/cli/setup/mirrorregistry"
 	"github.com/devantler-tech/ksail/v7/pkg/cli/ui/confirm"
 	dockerpkg "github.com/devantler-tech/ksail/v7/pkg/client/docker"
 	"github.com/devantler-tech/ksail/v7/pkg/svc/provisioner/cluster/clustererr"
@@ -36,6 +37,7 @@ type registryState struct {
 	owner     string // the cluster KSail labelled it for, if any
 	connected bool
 	removed   bool
+	stuck     bool // Docker fails to remove it
 }
 
 // mirrorRegistryDocker is a Docker mock holding two mirror registries on the shared "kind"
@@ -46,6 +48,8 @@ type mirrorRegistryDocker struct {
 	registries map[string]*registryState
 	order      []string
 	client     *dockerpkg.MockAPIClient
+	lists      int // how often the containers were listed
+	failList   int // which of those listings fails, counted from 1
 }
 
 func newMirrorRegistryDocker(t *testing.T) *mirrorRegistryDocker {
@@ -107,6 +111,11 @@ func (d *mirrorRegistryDocker) listContainers(
 ) ([]container.Summary, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
+
+	d.lists++
+	if d.lists == d.failList {
+		return nil, errDockerBusy
+	}
 
 	nameFilters := options.Filters.Get("name")
 	summaries := make([]container.Summary, 0, len(d.order))
@@ -199,6 +208,10 @@ func (d *mirrorRegistryDocker) removeRegistry(
 ) error {
 	d.mu.Lock()
 	defer d.mu.Unlock()
+
+	if d.registries[containerID].stuck {
+		return errDockerBusy
+	}
 
 	d.registries[containerID].removed = true
 
@@ -353,6 +366,11 @@ func TestDelete_MissingCluster_RemovesOnlyItsLeftovers(t *testing.T) {
 				require.ErrorIs(t, err, clustererr.ErrClusterNotFound)
 			}
 
+			if testCase.owner != "" && !testCase.removed {
+				require.Contains(t, output, "kept the registries", "delete says what it left")
+				require.Contains(t, output, mirrorRegistryName)
+			}
+
 			_, removed := docker.state(mirrorRegistryID)
 			require.Equal(t, testCase.removed, removed, output)
 			requireOtherClusterRegistryKept(t, docker, "delete")
@@ -378,4 +396,51 @@ func TestDelete_MissingCluster_ListsLeftoversBeforeAsking(t *testing.T) {
 
 	_, removed := docker.state(mirrorRegistryID)
 	require.False(t, removed)
+}
+
+// TestDelete_MissingCluster_ReportsWhatDockerKept checks that delete does not report success while a
+// leftover registry still runs.
+//
+//nolint:paralleltest // Cannot use t.Parallel() with t.Chdir() and t.Setenv() in helper
+func TestDelete_MissingCluster_ReportsWhatDockerKept(t *testing.T) {
+	t.Cleanup(setupContextBasedTest(t, "unrelated", false, nil))
+	t.Cleanup(cluster.ExportSetListDockerClusters(
+		func(context.Context) (map[string]struct{}, bool) { return nil, true },
+	))
+
+	docker := newMirrorRegistryDocker(t)
+	docker.registries[mirrorRegistryID].owner = "my-cluster"
+	docker.registries[mirrorRegistryID].stuck = true
+
+	_, err := runDelete(t, []string{"--name", "my-cluster", "--force"}, "")
+	require.ErrorIs(t, err, mirrorregistry.ErrRegistriesNotDeleted)
+	require.ErrorContains(t, err, mirrorRegistryName)
+}
+
+// TestDiscoverDockerClusters_UnreachableDockerIsIncomplete checks that a Docker that does not answer
+// never reads as "no clusters", because delete removes registries on that answer.
+func TestDiscoverDockerClusters_UnreachableDockerIsIncomplete(t *testing.T) {
+	t.Setenv("DOCKER_HOST", "unix:///no-docker/docker.sock")
+
+	existing, complete := cluster.ExportDiscoverDockerClusters(context.Background())
+	require.Empty(t, existing)
+	require.False(t, complete)
+}
+
+// TestDelete_FailedLabelLookup_KeepsWhatTheNetworkShowed checks that the prompt still names the
+// registries on the cluster's network when the second lookup, by label, fails.
+//
+//nolint:paralleltest // Cannot use t.Parallel() with t.Chdir() and t.Setenv() in helper
+func TestDelete_FailedLabelLookup_KeepsWhatTheNetworkShowed(t *testing.T) {
+	t.Cleanup(setupContextBasedTest(t, "kind-my-cluster", true, nil))
+
+	docker := newMirrorRegistryDocker(t)
+	docker.failList = 2
+
+	t.Cleanup(confirm.SetTTYCheckerForTests(func() bool { return true }))
+
+	output, err := runDelete(t, nil, "no\n")
+	require.ErrorIs(t, err, confirm.ErrDeletionCancelled)
+	require.Contains(t, output, "failed to discover registries", "the second lookup failed")
+	require.Contains(t, output, mirrorRegistryName)
 }

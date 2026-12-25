@@ -180,9 +180,8 @@ func runResolvedDeleteAction(
 
 	// Delete the cluster
 	err = executeDelete(cmd, tmr, provisioner, resolved)
-	if errors.Is(err, clustererr.ErrClusterNotFound) &&
-		removeLeftoverRegistries(cmd, tmr, resolved, flags.storage, preDiscovered) {
-		return nil
+	if errors.Is(err, clustererr.ErrClusterNotFound) {
+		return removeLeftoverRegistries(cmd, tmr, resolved, flags.storage, preDiscovered)
 	}
 
 	if err != nil {
@@ -204,9 +203,9 @@ func runResolvedDeleteAction(
 	return nil
 }
 
-// removeLeftoverRegistries removes the registries of a cluster that does not exist, and reports
-// whether it removed any. A create that failed after its registry stage leaves them behind, and
-// without this the user could only remove them with Docker (#8360).
+// removeLeftoverRegistries removes the registries of a cluster that does not exist. A create that
+// failed after its registry stage leaves them behind, and without this the user could only remove
+// them with Docker (#8360). It returns ErrClusterNotFound when it removes nothing.
 //
 // It takes only containers KSail labelled for this exact cluster, and nothing at all when a cluster
 // with that name turns up or Docker cannot tell: then the registries may still be in use.
@@ -216,26 +215,22 @@ func removeLeftoverRegistries(
 	resolved *lifecycle.ResolvedClusterInfo,
 	deleteStorage bool,
 	preDiscovered *mirrorregistry.DiscoveredRegistries,
-) bool {
-	if resolved.Provider != v1alpha1.ProviderDocker || preDiscovered == nil {
-		return false
-	}
-
-	leftovers := make([]dockerclient.RegistryInfo, 0, len(preDiscovered.Registries))
-
-	for _, reg := range preDiscovered.Registries {
-		if reg.IsKSailOwned && reg.ClusterName == resolved.ClusterName {
-			leftovers = append(leftovers, reg)
-		}
-	}
-
+) error {
+	leftovers := registriesLabelledFor(resolved, preDiscovered)
 	if len(leftovers) == 0 {
-		return false
+		return clustererr.ErrClusterNotFound
 	}
 
 	existing, complete := listDockerClustersFunc(cmd.Context())
 	if _, exists := existing[resolved.ClusterName]; exists || !complete {
-		return false
+		notify.Warningf(
+			cmd.OutOrStdout(),
+			"kept the registries of '%s', because KSail cannot be sure that the cluster is gone: %s",
+			resolved.ClusterName,
+			strings.Join(mirrorregistry.Names(leftovers), ", "),
+		)
+
+		return clustererr.ErrClusterNotFound
 	}
 
 	notify.Infof(
@@ -248,12 +243,30 @@ func removeLeftoverRegistries(
 		cmd, tmr, leftovers, deleteStorage, getCleanupDeps(),
 	)
 	if err != nil {
-		notify.Warningf(cmd.OutOrStdout(), "failed to remove the registries: %v", err)
-
-		return false
+		return fmt.Errorf("remove the registries of '%s': %w", resolved.ClusterName, err)
 	}
 
-	return true
+	return nil
+}
+
+// registriesLabelledFor returns the discovered registries that KSail labelled for the cluster.
+func registriesLabelledFor(
+	resolved *lifecycle.ResolvedClusterInfo,
+	preDiscovered *mirrorregistry.DiscoveredRegistries,
+) []dockerclient.RegistryInfo {
+	if resolved.Provider != v1alpha1.ProviderDocker || preDiscovered == nil {
+		return nil
+	}
+
+	labelled := make([]dockerclient.RegistryInfo, 0, len(preDiscovered.Registries))
+
+	for _, reg := range preDiscovered.Registries {
+		if reg.IsKSailOwned && reg.ClusterName == resolved.ClusterName {
+			labelled = append(labelled, reg)
+		}
+	}
+
+	return labelled
 }
 
 // confirmAndReverifyDeleteTarget confirms non-AWS targets and rechecks the captured AWS identity.

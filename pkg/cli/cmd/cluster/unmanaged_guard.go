@@ -88,20 +88,31 @@ type managedClusterLister func(ctx context.Context) (managed map[string]struct{}
 // result by cluster name. complete is false when any provider failed to list, so the guard can fail
 // open rather than refuse a cluster the failed provider might actually manage.
 func discoverManagedClusters(ctx context.Context) (map[string]struct{}, bool) {
-	return discoverClusters(ctx, clusterdiscovery.DefaultProviders())
+	return discoverClusters(
+		ctx,
+		&clusterdiscovery.Discoverer{},
+		clusterdiscovery.DefaultProviders(),
+	)
 }
 
 // discoverDockerClusters is discoverManagedClusters for the Docker provider only, so a cloud
-// provider that cannot be reached does not make the answer incomplete.
+// provider that cannot be reached does not make the answer incomplete. Callers take a complete answer
+// as proof that a cluster does not exist, so one distribution that cannot be listed is enough to make
+// it incomplete.
 func discoverDockerClusters(ctx context.Context) (map[string]struct{}, bool) {
-	return discoverClusters(ctx, []v1alpha1.Provider{v1alpha1.ProviderDocker})
+	return discoverClusters(
+		ctx,
+		&clusterdiscovery.Discoverer{ReportDockerFailures: true},
+		[]v1alpha1.Provider{v1alpha1.ProviderDocker},
+	)
 }
 
 func discoverClusters(
 	ctx context.Context,
+	discoverer *clusterdiscovery.Discoverer,
 	providers []v1alpha1.Provider,
 ) (map[string]struct{}, bool) {
-	clusters, failures := (&clusterdiscovery.Discoverer{}).Discover(ctx, providers)
+	clusters, failures := discoverer.Discover(ctx, providers)
 
 	managed := make(map[string]struct{}, len(clusters))
 	for _, cluster := range clusters {

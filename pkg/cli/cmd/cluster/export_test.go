@@ -1027,6 +1027,11 @@ func ExportSetDeleteUnmanagedGuard(
 	return func() { deleteUnmanagedGuardFunc = orig }
 }
 
+// ExportDiscoverDockerClusters exposes discoverDockerClusters for testing.
+func ExportDiscoverDockerClusters(ctx context.Context) (map[string]struct{}, bool) {
+	return discoverDockerClusters(ctx)
+}
+
 // ExportSetListDockerClusters overrides how delete lists the clusters that exist in Docker. The
 // returned function restores the original.
 func ExportSetListDockerClusters(

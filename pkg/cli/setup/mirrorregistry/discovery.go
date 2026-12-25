@@ -129,6 +129,9 @@ func DiscoverRegistriesByNetwork(
 			return fmt.Errorf("list registries on network: %w", listErr)
 		}
 
+		// Kept if the next lookup fails, so that the prompt still lists what is known.
+		registries = filterRegistriesByClusterName(discovered, clusterName, otherClusters)
+
 		labelled, listErr := registryMgr.ListRegistriesOfCluster(cmd.Context(), clusterName)
 		if listErr != nil {
 			return fmt.Errorf("list registries of cluster: %w", listErr)
