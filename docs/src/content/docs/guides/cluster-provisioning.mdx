@@ -145,7 +145,7 @@ The same fields apply at creation time: `ksail cluster create` provisions at the
 | Distribution | Strategy | Details |
 |---|---|---|
 | **Talos** | Rolling upgrade | Upgrades nodes in-place via the Talos API — no downtime for multi-node clusters |
-| **Talos on Docker** | Talos: recreation. Kubernetes: rolling upgrade | A Docker node cannot change its own Talos version. KSail downloads the new Talos image, then deletes and recreates the cluster, including its data |
+| **Talos on Docker** | Talos: recreation. Kubernetes: rolling upgrade | A Docker node cannot change its own Talos version. KSail deletes and recreates the cluster, including its data |
 | **Vanilla (Kind)** | Recreation | Cluster is deleted and recreated at the target version |
 | **K3s (K3d)** | Recreation | Cluster is deleted and recreated at the target version |
 | **VCluster** | Recreation | Cluster is deleted and recreated using KSail's embedded vCluster/Kubernetes defaults; versions only advance when those defaults change (for example, after updating KSail) |

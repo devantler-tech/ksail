@@ -3,6 +3,7 @@ package k3dprovisioner_test
 import (
 	"context"
 	"errors"
+	"path/filepath"
 	"slices"
 	"testing"
 
@@ -165,6 +166,10 @@ func TestProvisioner_Create(t *testing.T) {
 			})
 
 		prov := k3dprovisioner.NewProvisioner(&v1alpha5.SimpleConfig{}, "/tmp/k3d.yaml").
+			WithKubeconfig(filepath.Join(t.TempDir(), "kubeconfig")).
+			WithFetchKubeconfigForTest(func(context.Context, string) ([]byte, error) {
+				return kubeconfigFor("k3d-my-cluster", "admin@k3d-my-cluster"), nil
+			}).
 			WithRunnerForTest(mockRunner)
 
 		err := prov.Create(context.Background(), "my-cluster")
@@ -205,6 +210,7 @@ func TestProvisioner_Delete(t *testing.T) {
 			Return(runner.CommandResult{}, nil)
 
 		prov := k3dprovisioner.NewProvisioner(namedConfig("alpha"), "").
+			WithKubeconfig(filepath.Join(t.TempDir(), "kubeconfig")).
 			WithRunnerForTest(mockRunner).
 			WithListClustersRawForTest(func(_ context.Context) (string, error) {
 				return twoClusterJSON, nil
@@ -347,21 +353,16 @@ func TestProvisioner_StartReturnsWaitForReadyError(t *testing.T) {
 	assert.ErrorContains(t, err, "wait for k3d cluster ready")
 }
 
-// TestProvisioner_DefaultKubeconfig verifies the kubeconfig defaults to the
-// standard path and that WithKubeconfig ignores an empty override.
+// TestProvisioner_DefaultKubeconfig verifies that no path is assumed when none is configured
+// and that WithKubeconfig ignores an empty override.
 func TestProvisioner_DefaultKubeconfig(t *testing.T) {
 	t.Parallel()
 
 	prov := k3dprovisioner.NewProvisioner(nil, "")
-	assert.Equal(t, "~/.kube/config", prov.KubeconfigForTest())
+	assert.Empty(t, prov.KubeconfigForTest())
 
 	prov.WithKubeconfig("")
-	assert.Equal(
-		t,
-		"~/.kube/config",
-		prov.KubeconfigForTest(),
-		"empty path must not override default",
-	)
+	assert.Empty(t, prov.KubeconfigForTest())
 
 	prov.WithKubeconfig("/explicit")
 	assert.Equal(t, "/explicit", prov.KubeconfigForTest())

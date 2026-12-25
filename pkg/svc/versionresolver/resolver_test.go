@@ -199,3 +199,27 @@ func TestComputeUpgradePath_CurrentMinorIsTooOld(t *testing.T) {
 		}
 	}
 }
+
+// The target has to be a version that every filter accepts.
+func TestComputeUpgradePath_CombinesSupportedFilters(t *testing.T) {
+	t.Parallel()
+
+	resolver := &mockResolver{
+		versions: parseTags([]string{"v1.34.1", "v1.34.2", "v1.35.0", "v1.35.1"}),
+	}
+	not := func(patches ...string) func(versionresolver.Version) bool {
+		return func(version versionresolver.Version) bool {
+			return !slices.Contains(patches, version.Original)
+		}
+	}
+
+	steps, err := versionresolver.ComputeUpgradePath(
+		context.Background(), resolver, "kubelet", "v1.34.1", "", not("v1.35.0"), not("v1.35.1"))
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	if len(steps) != 1 || steps[0].Version.Original != "v1.34.2" {
+		t.Fatalf("steps = %v, want only v1.34.2", steps)
+	}
+}

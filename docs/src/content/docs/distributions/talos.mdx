@@ -284,6 +284,25 @@ See the [Support Matrix](/support-matrix/) for a full breakdown of feature and c
 
 Check Docker status (`docker ps`, `docker network ls`), verify `HCLOUD_TOKEN` for Hetzner, or try cleaning up and retrying with `ksail cluster delete && ksail cluster create`.
 
+### Talos on an Older Linux Kernel
+
+With the Docker provider, `ksail cluster create` stops with `the Docker host's Linux kernel is too old for Talos` when the system that runs Docker has a Linux version older than 6.15. Talos 1.14 and newer cannot start there ([siderolabs/talos#14476](https://github.com/siderolabs/talos/issues/14476)). Check yours with `docker info --format '{{.KernelVersion}}'`. On macOS and Windows this is the version inside Docker's virtual machine.
+
+You can:
+
+- update the system that runs Docker to Linux 6.15 or newer,
+- pin Talos 1.13, which runs on older kernels, or
+- use another distribution, such as K3s.
+
+```yaml
+# Partial snippet — add to your existing ksail.yaml
+spec:
+  cluster:
+    distribution: Talos
+    talos:
+      version: v1.13.10
+```
+
 ### Nodes Not Ready
 
 - Check CNI pods are running: `kubectl get pods -n kube-system` and look for your CNI pods, e.g. `cilium-` or `calico-`.

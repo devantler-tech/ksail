@@ -450,7 +450,7 @@ func goreleaserCGO(t *testing.T, path string) string {
 //nolint:lll // file-path keys and 64-character SHA-256 digests do not wrap
 func auditedReleaseConfigDigests() map[string]string {
 	return map[string]string{
-		".gitattributes":                                     "6d6df31015cd1fda78e02fb51fb5f31cbf030fd289f7680a6674c23a216ae058",
+		".gitattributes":                                     "1ead9663001faa3b845df138a5477739b1a0b25dee520a457c973eb0d5d06663",
 		".goreleaser.yaml":                                   "c36fac19e7ad2174523bdca0ba2830405ed74fcea0b80f0f6e0a2f7581a8aa3c",
 		".goreleaser.desktop.yaml":                           "85a8d69957d6882817112faf5c7b9935932747c6696e49050205aa636178e6ed",
 		".github/actions/setup-desktop-build/action.yml":     "148ab46c474e23a9bef1107ef18002c9b69c3c8a2ba0a7762f2693784d1bc8e0",

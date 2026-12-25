@@ -56,7 +56,7 @@ type UpgradeStep struct {
 // patch of each minor version: patch releases can be skipped, minor versions cannot.
 // The suffix parameter filters versions by distribution-specific suffix (e.g., "k3s1").
 // Pass empty string to match only tags without a suffix.
-// With a supported filter, the path ends at the newest version it accepts.
+// With supported filters, the path ends at the newest version that all of them accept.
 func ComputeUpgradePath(
 	ctx context.Context,
 	resolver Resolver,
@@ -94,9 +94,11 @@ func ComputeUpgradePath(
 	}
 
 	newer := NewerThan(stable, current)
-	for _, isSupported := range supported {
-		newer = keepSupported(newer, current, isSupported)
-	}
+	newer = keepSupported(newer, current, func(version Version) bool {
+		return !slices.ContainsFunc(supported, func(accepts func(Version) bool) bool {
+			return !accepts(version)
+		})
+	})
 
 	if len(newer) == 0 {
 		return nil, fmt.Errorf(

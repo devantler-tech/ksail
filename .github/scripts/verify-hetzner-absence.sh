@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Read the dedicated CI project. This never deletes or classifies ownership.
+# Read the shared Hetzner Stage project. This never deletes or classifies ownership.
 # Only a complete empty project proves absence without an ownership baseline.
 set -uo pipefail
 umask 077

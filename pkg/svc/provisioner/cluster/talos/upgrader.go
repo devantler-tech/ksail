@@ -554,15 +554,11 @@ func (p *Provisioner) PinnedKubernetesVersion() string {
 }
 
 // SupportsKubernetesVersion reports whether a Talos version can run a Kubernetes version. It
-// accepts what it cannot judge, such as a Talos minor version newer than this build knows:
+// accepts what it cannot judge, such as a Talos minor version that this build does not know:
 // the upgrade itself then fails with the reason.
 func (p *Provisioner) SupportsKubernetesVersion(talosVersion, kubernetesVersion string) bool {
 	talos, err := compatibility.ParseTalosVersion(&machine.VersionInfo{Tag: talosVersion})
 	if err != nil {
-		return true
-	}
-
-	if distributionMinorExceedsMachinerySupport(talosVersion) {
 		return true
 	}
 
@@ -573,7 +569,10 @@ func (p *Provisioner) SupportsKubernetesVersion(talosVersion, kubernetesVersion 
 		return true
 	}
 
-	return kubernetes.SupportedWith(talos) == nil
+	err = kubernetes.SupportedWith(talos)
+
+	// The Talos SDK only knows a range of Talos minor versions. Its error has no type.
+	return err == nil || strings.HasPrefix(err.Error(), "compatibility with version")
 }
 
 // VersionSuffix returns an empty string since Talos uses plain semver tags.
@@ -610,21 +609,4 @@ func distributionVersionExceedsMachinerySupport(toVersion string) bool {
 	}
 
 	return machinery.Less(target)
-}
-
-// distributionMinorExceedsMachinerySupport reports whether a Talos version belongs to a
-// minor version that the vendored machinery does not know.
-func distributionMinorExceedsMachinerySupport(talosVersion string) bool {
-	target, err := versionresolver.ParseVersion(talosVersion)
-	if err != nil {
-		return false
-	}
-
-	machinery, err := versionresolver.ParseVersion(talosmachineryversion.Tag)
-	if err != nil {
-		return false
-	}
-
-	return target.Major > machinery.Major ||
-		(target.Major == machinery.Major && target.Minor > machinery.Minor)
 }
