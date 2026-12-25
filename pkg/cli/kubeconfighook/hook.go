@@ -148,7 +148,7 @@ func performOmniKubeconfigRefresh(
 	}
 
 	if !fileExists {
-		mkErr := os.MkdirAll(filepath.Dir(canonicalPath), kubeconfigDirMode)
+		mkErr := fsutil.MkdirAll(filepath.Dir(canonicalPath), kubeconfigDirMode)
 		if mkErr != nil {
 			notify.Warningf(cmd.OutOrStderr(),
 				"failed to create kubeconfig directory: %v", mkErr)
@@ -300,7 +300,8 @@ func clusterNameFromKubeconfig(kubeconfigPath string) string {
 // refreshKubeconfig creates an Omni client and fetches a fresh kubeconfig.
 // The Omni-generated context is renamed to desiredContext so the kubeconfig
 // matches spec.cluster.connection.context. The new entries are merged into
-// the existing kubeconfig to preserve other cluster configurations and the selected context.
+// the existing kubeconfig to preserve other cluster configurations.
+// It also selects the cluster, because workload commands use the selected one (ksail#9285).
 func refreshKubeconfig(
 	ctx context.Context,
 	omniOpts v1alpha1.OptionsOmni,
@@ -332,7 +333,7 @@ func refreshKubeconfig(
 		}
 	}
 
-	mergeErr := k8s.MergeRefreshedKubeconfig(kubeconfigPath, data)
+	mergeErr := k8s.MergeKubeconfig(kubeconfigPath, data)
 	if mergeErr != nil {
 		return fmt.Errorf("merge kubeconfig: %w", mergeErr)
 	}
