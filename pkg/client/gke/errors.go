@@ -12,4 +12,8 @@ var (
 	// unsuccessfully. The wrapped message carries the operation's own error
 	// detail so the caller sees what GKE reported.
 	ErrOperationFailed = errors.New("gke: cluster operation failed")
+
+	// ErrIncompleteListing is returned when GKE could not list every zone, so
+	// a cluster that is not in the list may still exist.
+	ErrIncompleteListing = errors.New("gke: could not list the clusters of every zone")
 )

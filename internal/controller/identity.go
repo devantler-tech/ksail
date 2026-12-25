@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"errors"
 	"fmt"
+	"net/url"
 	"strings"
 
 	"github.com/devantler-tech/ksail/v7/pkg/apis/cluster/v1alpha1"
@@ -48,72 +49,69 @@ func ResolveProvider(cluster *v1alpha1.Cluster) v1alpha1.Provider {
 	}
 }
 
-// clusterIdentity names what, next to its name, decides which cluster the resource stands for. It
-// must cover every field that can lead to another account or host cluster.
-func clusterIdentity(cluster *v1alpha1.Cluster) string {
-	parts := []string{earlierIdentity(cluster)}
+// clusterPlace names the settings that lead to the account or host cluster, or returns "" when the
+// resource cannot choose. The region or resource group is part of clusterIdentity.
+func clusterPlace(cluster *v1alpha1.Cluster) string {
+	var parts []string
 
 	//nolint:exhaustive // The resource cannot choose the account for any other provider.
 	switch ResolveProvider(cluster) {
 	case v1alpha1.ProviderAWS:
 		aws := cluster.Spec.Provider.AWS
-		parts = append(
-			parts,
+		parts = []string{
 			cmp.Or(aws.ProfileEnvVar, defaultAWSProfileEnvVar),
 			cmp.Or(aws.AccessKeyIDEnvVar, defaultAWSAccessKeyIDEnvVar),
-		)
+		}
 	case v1alpha1.ProviderHetzner:
-		parts = append(
-			parts,
+		parts = []string{
 			cmp.Or(cluster.Spec.Provider.Hetzner.TokenEnvVar, v1alpha1.DefaultHetznerTokenEnvVar),
-		)
+		}
 	case v1alpha1.ProviderOmni:
 		// The endpoint decides the account. The key only opens it.
 		omni := cluster.Spec.Provider.Omni
-		parts = append(parts, cmp.Or(omni.EndpointEnvVar, omniprovider.DefaultEndpointEnvVar))
-		parts = appendNamed(parts, "endpoint", omni.Endpoint)
+		parts = []string{
+			cmp.Or(omni.EndpointEnvVar, omniprovider.DefaultEndpointEnvVar),
+			omni.Endpoint,
+		}
 	case v1alpha1.ProviderKubernetes:
 		host := cluster.Spec.Provider.Kubernetes
-		parts = append(
-			parts,
+		parts = []string{
 			cmp.Or(host.KubeconfigEnvVar, k8s.HostKubeconfigEnvVar),
 			cmp.Or(host.ContextEnvVar, k8s.HostContextEnvVar),
-		)
-		parts = appendNamed(parts, "kubeconfig", host.Kubeconfig)
-		parts = appendNamed(parts, "context", host.Context)
+			host.Kubeconfig,
+			host.Context,
+		}
 	default:
+	}
+
+	// A value may hold the separator itself.
+	for i, part := range parts {
+		parts[i] = url.PathEscape(part)
 	}
 
 	return strings.Join(parts, "/")
 }
 
-// appendNamed adds a value that the resource holds itself, when it is set.
-func appendNamed(parts []string, name, value string) []string {
-	if value == "" {
-		return parts
-	}
-
-	return append(parts, name+"="+value)
-}
-
-// standsForOwned reports whether the spec still describes the recorded cluster. It accepts the
-// shorter record of an earlier version, which ensureOwned completes.
+// standsForOwned reports whether the spec still describes the recorded cluster. An earlier version
+// did not record the place, which ensureOwned then adds.
 func standsForOwned(cluster *v1alpha1.Cluster) bool {
-	owned := cluster.Status.OwnedCluster
+	place := cluster.Status.OwnedPlace
 
-	return owned == clusterIdentity(cluster) || owned == earlierIdentity(cluster)
+	return cluster.Status.OwnedCluster == clusterIdentity(cluster) &&
+		(place == "" || place == clusterPlace(cluster))
 }
 
-// earlierIdentity is what the first version with an ownership record wrote. Existing resources hold
-// it, so it must not change.
-func earlierIdentity(cluster *v1alpha1.Cluster) string {
+// clusterIdentity names what, next to its name and its place, decides which cluster the resource
+// stands for. Existing resources hold it, and an earlier version must still accept it after a
+// rollback, so it must not change.
+func clusterIdentity(cluster *v1alpha1.Cluster) string {
 	provider := ResolveProvider(cluster)
 	parts := []string{
 		string(cmp.Or(cluster.Spec.Cluster.Distribution, v1alpha1.DistributionVanilla)),
 		string(provider),
 	}
 
-	//nolint:exhaustive // The other providers were not covered.
+	//nolint:exhaustive // The resource cannot choose the region for any other provider.
 	switch provider {
 	case v1alpha1.ProviderAWS:
 		parts = append(
@@ -143,9 +141,13 @@ func checkIdentity(cluster *v1alpha1.Cluster) error {
 	}
 
 	return fmt.Errorf(
-		"%w: this resource stands for %s, and the spec asks for %s. Nothing was changed. Set the "+
-			"distribution, the provider and its settings back. To move to another one, delete this "+
-			"resource and create a new one",
-		errOtherCluster, owned, clusterIdentity(cluster),
+		"%w: this resource stands for %s (%s), and the spec asks for %s (%s). Nothing was changed. "+
+			"Set the distribution, the provider and its settings back. To move to another one, "+
+			"delete this resource and create a new one",
+		errOtherCluster,
+		owned,
+		cmp.Or(cluster.Status.OwnedPlace, "-"),
+		clusterIdentity(cluster),
+		cmp.Or(clusterPlace(cluster), "-"),
 	)
 }

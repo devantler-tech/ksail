@@ -493,27 +493,54 @@ func TestExists_EmptyTargetIsFalseWithoutCalls(t *testing.T) {
 	assert.False(t, found)
 }
 
-// Callers recognise a missing cluster by the shared error.
+// Callers recognise a missing cluster by the shared error. It must be the cluster that is missing:
+// GKE also answers NotFound for a delete operation it lost.
 func TestDelete_ReportsAMissingCluster(t *testing.T) {
 	t.Parallel()
 
-	for code, missing := range map[codes.Code]bool{
-		codes.NotFound:         true,
-		codes.PermissionDenied: false,
+	notFound := grpcstatus.Error(codes.NotFound, "not found")
+
+	for name, test := range map[string]struct {
+		deleteErr, getErr error
+		missing           bool
+	}{
+		"cluster":        {notFound, notFound, true},
+		"operation only": {notFound, nil, false},
+		"unknown":        {notFound, errBoom, false},
+		"no permission":  {grpcstatus.Error(codes.PermissionDenied, "refused"), notFound, false},
 	} {
-		t.Run(code.String(), func(t *testing.T) {
+		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
 			fake := &fakeClusterManager{
 				deleteFunc: func(*containerpb.DeleteClusterRequest) (*containerpb.Operation, error) {
-					return nil, grpcstatus.Error(code, "refused")
+					return nil, test.deleteErr
+				},
+				getFunc: func(*containerpb.GetClusterRequest) (*containerpb.Cluster, error) {
+					return namedCluster("gke-default", "europe-north1"), test.getErr
 				},
 			}
 
 			err := newProvisioner(t, fake, "europe-north1", nil, nil).Delete(t.Context(), "")
 
-			require.Error(t, err)
-			assert.Equal(t, missing, errors.Is(err, clustererr.ErrClusterNotFound))
+			require.ErrorIs(t, err, test.deleteErr)
+			assert.Equal(t, test.missing, errors.Is(err, clustererr.ErrClusterNotFound))
 		})
 	}
+}
+
+// Without a pinned location, a zone that does not answer says nothing about the cluster.
+func TestDelete_AnIncompleteListingIsNoProof(t *testing.T) {
+	t.Parallel()
+
+	fake := &fakeClusterManager{
+		listFunc: func(*containerpb.ListClustersRequest) (*containerpb.ListClustersResponse, error) {
+			return &containerpb.ListClustersResponse{MissingZones: []string{"us-central1-a"}}, nil
+		},
+	}
+
+	err := newProvisioner(t, fake, "", nil, nil).Delete(t.Context(), "")
+
+	require.ErrorIs(t, err, gke.ErrIncompleteListing)
+	assert.NotErrorIs(t, err, clustererr.ErrClusterNotFound)
 }

@@ -93,12 +93,12 @@ func (r *ClusterReconciler) ensureOwned(
 // update leaves the time of the last reconcile alone: with an outdated definition a new time would
 // be the only change, and start the next reconcile at once, without end.
 func (r *ClusterReconciler) completeRecord(ctx context.Context, cluster *v1alpha1.Cluster) error {
-	identity := clusterIdentity(cluster)
-	if cluster.Status.OwnedCluster == identity {
+	identity, place := clusterIdentity(cluster), clusterPlace(cluster)
+	if cluster.Status.OwnedCluster == identity && cluster.Status.OwnedPlace == place {
 		return nil
 	}
 
-	cluster.Status.OwnedCluster = identity
+	cluster.Status.OwnedCluster, cluster.Status.OwnedPlace = identity, place
 
 	return r.updateStatus(ctx, cluster)
 }
@@ -215,8 +215,10 @@ func (r *ClusterReconciler) storeOwned(ctx context.Context, cluster *v1alpha1.Cl
 			return err //nolint:wrapcheck // Wrapped below; the retry reads the plain error.
 		}
 
-		// The caller reports the failure next, on top of this write.
+		// The caller reports the failure next, on top of this write. The generation stays: this
+		// attempt was for the spec that was read.
 		cluster.ResourceVersion = stored.ResourceVersion
+		stored.Status.DeepCopyInto(&cluster.Status)
 
 		return nil
 	})
@@ -280,9 +282,10 @@ func createFailed(cluster *v1alpha1.Cluster) bool {
 		return false
 	}
 
-	// An outdated Cluster definition drops the identity. The spec is then the same if nothing in the
-	// resource was changed.
-	if cluster.Status.OwnedCluster == "" {
+	// An outdated Cluster definition drops the record, and an earlier version wrote no place. The spec
+	// is then the same if nothing in the resource was changed.
+	if cluster.Status.OwnedCluster == "" ||
+		(cluster.Status.OwnedPlace == "" && clusterPlace(cluster) != "") {
 		return owned.ObservedGeneration == cluster.Generation
 	}
 
@@ -314,6 +317,7 @@ func (r *ClusterReconciler) refuse(
 
 func recordOwned(cluster *v1alpha1.Cluster, reason, message string) {
 	cluster.Status.OwnedCluster = clusterIdentity(cluster)
+	cluster.Status.OwnedPlace = clusterPlace(cluster)
 	setOwned(cluster, metav1.ConditionTrue, reason, message)
 }
 

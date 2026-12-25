@@ -3,6 +3,7 @@ package gke
 import (
 	"context"
 	"fmt"
+	"strings"
 	"time"
 
 	container "cloud.google.com/go/container/apiv1"
@@ -193,6 +194,11 @@ func (c *Client) ListClusters(
 	response, err := c.manager.ListClusters(ctx, request)
 	if err != nil {
 		return nil, fmt.Errorf("listing GKE clusters: %w", err)
+	}
+
+	// A cluster in a zone that did not answer is not in the list. It must not count as absent.
+	if missing := response.GetMissingZones(); len(missing) > 0 {
+		return nil, fmt.Errorf("%w: %s", ErrIncompleteListing, strings.Join(missing, ", "))
 	}
 
 	return response.GetClusters(), nil

@@ -103,7 +103,9 @@ Clusters that the earlier version managed are recognised on the first reconcile,
 
 ## Upgrading
 
-Helm installs CRDs from the chart's `crds/` directory only on the first install. `helm upgrade` never updates them. Before you upgrade an existing installation, apply the `Cluster` CRD from the chart version you are moving to. If you skip this step, the API server drops status fields that the old CRD does not define, such as `status.observedDistribution` and `status.observedProvider`, and their `kubectl get clusters -o wide` columns stay empty. It also drops `status.ownedCluster`, so the operator does not notice a changed distribution, provider or provider setting. Once you apply the CRD, the operator fills the field in from the spec it finds then.
+Helm installs CRDs from the chart's `crds/` directory only on the first install. `helm upgrade` never updates them. Before you upgrade an existing installation, apply the `Cluster` CRD from the chart version you are moving to. If you skip this step, the API server drops status fields that the old CRD does not define, such as `status.observedDistribution` and `status.observedProvider`, and their `kubectl get clusters -o wide` columns stay empty. It also drops `status.ownedCluster` and `status.ownedPlace`, so the operator does not notice a changed distribution, provider or provider setting. Once you apply the CRD, the operator fills the fields in from the spec it finds then.
+
+Do not change the provider settings [listed above](#changing-the-distribution-or-provider) during an upgrade. An earlier version did not record all of them, so the operator records the ones it finds on the first reconcile and does not notice a change made before that. Wait until the resource is `Ready` again.
 
 ```bash
 helm show crds oci://ghcr.io/devantler-tech/charts/ksail-operator --version <version> \

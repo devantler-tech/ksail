@@ -149,24 +149,25 @@ func (p *Provisioner) Delete(ctx context.Context, name string) error {
 
 	err = p.client.DeleteCluster(ctx, resourceGroup, target)
 	if err != nil {
-		return fmt.Errorf("aks delete cluster: %w", translateNotFound(err))
+		if isNotFound(err) && p.confirmGone(ctx, resourceGroup, target) {
+			err = fmt.Errorf("%w: %w", ErrClusterNotFound, err)
+		}
+
+		return fmt.Errorf("aks delete cluster: %w", err)
 	}
 
 	return nil
 }
 
-// translateNotFound marks the error for a cluster that is gone, or whose
-// resource group is. Azure also answers 404 for an unknown subscription, which
-// says nothing about the cluster, so the code decides and not the status.
-func translateNotFound(err error) error {
+// isNotFound reports whether the cluster is gone, or its resource group is.
+// Azure also answers 404 for an unknown subscription, which says nothing about
+// the cluster, so the code decides and not the status.
+func isNotFound(err error) bool {
 	var responseErr *azcore.ResponseError
-	if errors.As(err, &responseErr) &&
-		(responseErr.ErrorCode == "ResourceNotFound" ||
-			responseErr.ErrorCode == "ResourceGroupNotFound") {
-		return fmt.Errorf("%w: %w", ErrClusterNotFound, err)
-	}
 
-	return err
+	return errors.As(err, &responseErr) &&
+		(responseErr.ErrorCode == "ResourceNotFound" ||
+			responseErr.ErrorCode == "ResourceGroupNotFound")
 }
 
 // Start resumes a stopped AKS cluster via Azure's native managed-cluster
@@ -271,4 +272,12 @@ func (p *Provisioner) resolveResourceGroup(
 	}
 
 	return group, nil
+}
+
+// confirmGone looks for the cluster itself. A failed delete can also miss its own operation, which
+// says nothing about the cluster.
+func (p *Provisioner) confirmGone(ctx context.Context, resourceGroup, name string) bool {
+	_, err := p.client.GetCluster(ctx, resourceGroup, name)
+
+	return isNotFound(err)
 }

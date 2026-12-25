@@ -462,27 +462,34 @@ func TestExists_WrapsClientError(t *testing.T) {
 	require.ErrorIs(t, err, errBoom)
 }
 
-// Callers recognise a missing cluster by the shared error. Azure also answers 404 for an unknown
-// subscription, which says nothing about the cluster.
+// Callers recognise a missing cluster by the shared error. It must be the cluster that is missing:
+// Azure also answers 404 for an unknown subscription, and for a delete operation it lost.
 func TestDelete_ReportsAMissingCluster(t *testing.T) {
 	t.Parallel()
 
-	for code, missing := range map[string]bool{
-		"ResourceNotFound":      true,
-		"ResourceGroupNotFound": true,
-		"SubscriptionNotFound":  false,
+	notFound := func(code string) error {
+		return &azcore.ResponseError{StatusCode: http.StatusNotFound, ErrorCode: code}
+	}
+
+	for name, test := range map[string]struct {
+		deleteErr, getErr error
+		missing           bool
+	}{
+		"cluster":        {notFound("ResourceNotFound"), notFound("ResourceNotFound"), true},
+		"resource group": {notFound("ResourceGroupNotFound"), notFound("ResourceGroupNotFound"), true},
+		"subscription":   {notFound("SubscriptionNotFound"), notFound("SubscriptionNotFound"), false},
+		"operation only": {notFound("ResourceNotFound"), nil, false},
+		"unknown":        {notFound("ResourceNotFound"), errBoom, false},
 	} {
-		t.Run(code, func(t *testing.T) {
+		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
-			fake := &fakeClusterClient{deleteErr: &azcore.ResponseError{
-				StatusCode: http.StatusNotFound, ErrorCode: code,
-			}}
+			fake := &fakeClusterClient{deleteErr: test.deleteErr, getErr: test.getErr}
 
 			err := newProvisioner(t, fake, testGroup, nil, nil).Delete(t.Context(), "")
 
-			require.Error(t, err)
-			assert.Equal(t, missing, errors.Is(err, clustererr.ErrClusterNotFound))
+			require.ErrorIs(t, err, test.deleteErr)
+			assert.Equal(t, test.missing, errors.Is(err, clustererr.ErrClusterNotFound))
 		})
 	}
 }

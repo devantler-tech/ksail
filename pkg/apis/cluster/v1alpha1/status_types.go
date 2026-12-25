@@ -47,10 +47,14 @@ type ClusterStatus struct {
 	// KubeconfigSecretRef points to the Secret holding the child cluster's kubeconfig.
 	KubeconfigSecretRef *SecretReference `json:"kubeconfigSecretRef,omitempty"`
 
-	// OwnedCluster names the cluster that the Owned condition was recorded for: distribution, provider
-	// and the settings that lead to its account, region or host cluster. A spec that describes another
-	// cluster is refused until it is set back.
+	// OwnedCluster names the kind of cluster that the Owned condition was recorded for: distribution,
+	// provider and, for a cloud that lets the resource choose, the variables that name its region or
+	// resource group. A spec that describes another cluster is refused until it is set back.
 	OwnedCluster string `json:"ownedCluster,omitempty"`
+
+	// OwnedPlace names the settings that lead to the account or host cluster of the owned cluster. A
+	// spec with other settings is refused until they are set back.
+	OwnedPlace string `json:"ownedPlace,omitempty"`
 
 	// Endpoint is the stable API server URL of the provisioned cluster, when known.
 	Endpoint string `json:"endpoint,omitempty"`

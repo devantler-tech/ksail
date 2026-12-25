@@ -136,20 +136,20 @@ func (p *Provisioner) Delete(ctx context.Context, name string) error {
 
 	err = p.client.DeleteCluster(ctx, p.project, location, target)
 	if err != nil {
-		return fmt.Errorf("gke delete cluster: %w", translateNotFound(err))
+		if isNotFound(err) && p.confirmGone(ctx, location, target) {
+			err = fmt.Errorf("%w: %w", ErrClusterNotFound, err)
+		}
+
+		return fmt.Errorf("gke delete cluster: %w", err)
 	}
 
 	return nil
 }
 
-// translateNotFound marks the error for a cluster that is gone.
-func translateNotFound(err error) error {
+func isNotFound(err error) bool {
 	var grpcErr interface{ GRPCStatus() *grpcstatus.Status }
-	if errors.As(err, &grpcErr) && grpcErr.GRPCStatus().Code() == codes.NotFound {
-		return fmt.Errorf("%w: %w", ErrClusterNotFound, err)
-	}
 
-	return err
+	return errors.As(err, &grpcErr) && grpcErr.GRPCStatus().Code() == codes.NotFound
 }
 
 // Start resumes a GKE cluster by scaling every node pool back to its
@@ -269,4 +269,12 @@ func (p *Provisioner) resolveLocation(ctx context.Context, clusterName string) (
 	}
 
 	return "", fmt.Errorf("%w: %s", ErrClusterNotFound, clusterName)
+}
+
+// confirmGone looks for the cluster itself. A failed delete can also miss its own operation, which
+// says nothing about the cluster.
+func (p *Provisioner) confirmGone(ctx context.Context, location, name string) bool {
+	_, err := p.client.GetCluster(ctx, p.project, location, name)
+
+	return isNotFound(err)
 }

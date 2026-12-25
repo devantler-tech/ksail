@@ -114,7 +114,34 @@ func TestReconcile_RefusesAnotherPlace(t *testing.T) {
 	}
 }
 
-// The record of an earlier version names less, or nothing with an outdated Cluster definition. It
+// A value may hold the character that separates the parts of the record.
+func TestReconcile_TellsPlacesWithASeparatorApart(t *testing.T) {
+	t.Parallel()
+
+	cluster := newClusterAt(v1alpha1.ProviderKubernetes)
+	cluster.Spec.Provider.Kubernetes.Kubeconfig = "/a"
+	cluster.Spec.Provider.Kubernetes.Context = "b/c"
+
+	prov := &fakeUpdaterProvisioner{fakeProvisioner: &fakeProvisioner{}}
+	prov.onCreate = func() { prov.exists = true }
+	fakeClient, got := reconcileTwice(t, cluster, prov)
+
+	got.Spec.Provider.Kubernetes.Kubeconfig = "/a/b"
+	got.Spec.Provider.Kubernetes.Context = "c"
+	require.NoError(t, fakeClient.Update(context.Background(), got))
+
+	_, err := newReconcilerWith(newScheme(t), fakeClient, prov).
+		Reconcile(context.Background(), request())
+	require.NoError(t, err)
+
+	ready := apimeta.FindStatusCondition(
+		storedCluster(t, fakeClient).Status.Conditions, v1alpha1.ConditionReady,
+	)
+	require.NotNil(t, ready)
+	assert.Equal(t, "OtherCluster", ready.Reason)
+}
+
+// The record of an earlier version names no place, or nothing with an outdated Cluster definition. It
 // must keep working, and is completed.
 func TestReconcile_CompletesAnEarlierRecord(t *testing.T) {
 	t.Parallel()
@@ -129,10 +156,10 @@ func TestReconcile_CompletesAnEarlierRecord(t *testing.T) {
 			prov := &fakeUpdaterProvisioner{fakeProvisioner: &fakeProvisioner{}}
 			prov.onCreate = func() { prov.exists = true }
 			fakeClient, got := reconcileTwice(t, newClusterAt(v1alpha1.ProviderHetzner), prov)
-			complete := got.Status.OwnedCluster
-			assert.Equal(t, "Talos/Hetzner/HCLOUD_TOKEN", complete)
+			assert.Equal(t, "Talos/Hetzner", got.Status.OwnedCluster, "the text must not change")
+			assert.Equal(t, "HCLOUD_TOKEN", got.Status.OwnedPlace)
 
-			got.Status.OwnedCluster = earlier
+			got.Status.OwnedCluster, got.Status.OwnedPlace = earlier, ""
 			require.NoError(t, fakeClient.Status().Update(context.Background(), got))
 
 			_, err := newReconcilerWith(newScheme(t), fakeClient, prov).
@@ -140,7 +167,8 @@ func TestReconcile_CompletesAnEarlierRecord(t *testing.T) {
 			require.NoError(t, err)
 
 			got = storedCluster(t, fakeClient)
-			assert.Equal(t, complete, got.Status.OwnedCluster)
+			assert.Equal(t, "Talos/Hetzner", got.Status.OwnedCluster)
+			assert.Equal(t, "HCLOUD_TOKEN", got.Status.OwnedPlace)
 			assert.Equal(t, v1alpha1.ClusterPhaseReady, got.Status.Phase)
 			assert.Equal(t, 1, prov.createCalls)
 		})
@@ -158,7 +186,12 @@ func TestReconcile_AFailedCreateWithdrawsAfterAChange(t *testing.T) {
 	prov.onCreate = func() {
 		changed := storedCluster(t, fakeClient)
 		changed.Labels = map[string]string{"changed": "meanwhile"}
-		assert.NoError(t, fakeClient.Update(context.Background(), changed))
+		require.NoError(t, fakeClient.Update(context.Background(), changed))
+
+		apimeta.SetStatusCondition(&changed.Status.Conditions, metav1.Condition{
+			Type: "SetByOthers", Status: metav1.ConditionTrue, Reason: "Test",
+		})
+		require.NoError(t, fakeClient.Status().Update(context.Background(), changed))
 	}
 
 	_, err := newReconcilerWith(scheme, fakeClient, prov).Reconcile(context.Background(), request())
@@ -169,6 +202,35 @@ func TestReconcile_AFailedCreateWithdrawsAfterAChange(t *testing.T) {
 	assert.Equal(t, "meanwhile", got.Labels["changed"], "the change is kept")
 	assert.Equal(t, v1alpha1.ClusterPhaseFailed, got.Status.Phase)
 	assertOwned(t, got, metav1.ConditionFalse, "NotCreated")
+	assert.True(t, apimeta.IsStatusConditionTrue(got.Status.Conditions, "SetByOthers"),
+		"the status of others is kept")
+}
+
+// After a failed create, an earlier version left no place. A changed spec then gives no right to
+// delete what is in the new place.
+func TestReconcile_AFailedCreateWithoutAPlace(t *testing.T) {
+	t.Parallel()
+
+	for name, changed := range map[string]bool{"same spec": false, "changed spec": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			prov := &fakeUpdaterProvisioner{fakeProvisioner: &fakeProvisioner{createErr: errBoom}}
+			_, got := reconcileTwice(t, newClusterAt(v1alpha1.ProviderHetzner), prov)
+			assertOwned(t, got, metav1.ConditionFalse, "NotCreated")
+
+			got.Status.OwnedPlace = ""
+			got.ResourceVersion = ""
+
+			if changed {
+				got.Spec.Provider.Hetzner.TokenEnvVar = "OTHER"
+				got.Generation++
+			}
+
+			deleteResource(t, newFakeClient(newScheme(t), got), got, prov)
+			assert.Equal(t, !changed, prov.deleteCalls == 1)
+		})
+	}
 }
 
 // A cluster that was removed by hand must not keep its resource from being deleted. Any other
