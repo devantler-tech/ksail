@@ -543,7 +543,7 @@ func (r *ClusterReconciler) deleteUnderlying(ctx context.Context, cluster *v1alp
 		return fmt.Errorf("build provisioner for deletion: %w", err)
 	}
 
-	err = provisioner.Delete(ctx, ProvisionedName(cluster))
+	err = deleteIfPresent(ctx, provisioner, cluster)
 	if err != nil {
 		// Return only the error: controller-runtime ignores Result when err != nil and applies
 		// its rate-limited backoff, so a RequeueAfter here would have no effect.
@@ -587,9 +587,9 @@ func (r *ClusterReconciler) provisionAndRecord(
 ) error {
 	createErr := provisioner.Create(ctx, ProvisionedName(cluster))
 	if createErr != nil {
-		withdrawAfterFailedCreate(ctx, cluster, provisioner)
+		withdrawErr := r.withdrawAfterFailedCreate(ctx, cluster, provisioner)
 
-		return fmt.Errorf("create cluster: %w", createErr)
+		return errors.Join(fmt.Errorf("create cluster: %w", createErr), withdrawErr)
 	}
 
 	return r.recordAppliedSpec(ctx, cluster)

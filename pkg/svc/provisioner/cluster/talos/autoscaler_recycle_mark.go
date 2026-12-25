@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/devantler-tech/ksail/v7/pkg/k8s"
 	"github.com/devantler-tech/ksail/v7/pkg/svc/provider/hetzner"
 	"github.com/hetznercloud/hcloud-go/v2/hcloud"
 	talosconfig "github.com/siderolabs/talos/pkg/machinery/config"
@@ -378,14 +379,8 @@ func updateAutoscalerConfigSecret(
 ) error {
 	secrets := clientset.CoreV1().Secrets(autoscalerConfigSecretNamespace)
 
-	var err error
-
-	// RetryOnConflict returns nil for an error that wraps a timeout or a cancellation, so the
-	// error of the last attempt counts, not its result.
-	_ = retry.RetryOnConflict(retry.DefaultRetry, func() error {
-		var secret *corev1.Secret
-
-		secret, err = secrets.Get(ctx, autoscalerConfigSecretName, metav1.GetOptions{})
+	err := k8s.RetryOnConflict(retry.DefaultRetry, func() error {
+		secret, err := secrets.Get(ctx, autoscalerConfigSecretName, metav1.GetOptions{})
 		if err != nil {
 			return err //nolint:wrapcheck // wrapped below; RetryOnConflict inspects it
 		}

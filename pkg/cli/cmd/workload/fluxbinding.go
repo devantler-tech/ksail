@@ -1,6 +1,7 @@
 package workload
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -122,6 +123,7 @@ var fluxCompositionFields = []string{ //nolint:gochecknoglobals // fixed list of
 //   - sourceRef, path and serviceAccountName choose what is built and as whom;
 //   - postBuild substitution is resolved with the same typed placeholders as
 //     every other folder, since substituteFrom values live in the cluster;
+//     checkFluxVariables checks that every variable is defined;
 //   - decryption only changes Secret values, which stay encrypted offline;
 //   - the rest schedule, order, wait for or prune the apply and leave the
 //     applied objects unchanged.
@@ -189,6 +191,8 @@ type fluxBinding struct {
 	// generates one listing its manifests.
 	generated bool
 	owners    []string
+	// raw is what Flux builds from the folder, before it substitutes variables.
+	raw []byte
 
 	// The folder's composed output, rendered once and reused by discovery and
 	// evaluation.
@@ -727,6 +731,8 @@ func (v *kustomizationValidator) composedManifests(
 	if err != nil {
 		return nil, nil, binding.wrap(err)
 	}
+
+	binding.raw = bytes.Clone(composed.Bytes())
 
 	if v.renderer == nil {
 		expanded, err := expandValidationSubstitutions(ctx, composed.Bytes(), v.opts)

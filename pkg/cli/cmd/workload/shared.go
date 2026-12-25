@@ -121,6 +121,8 @@ func initImageCommandContext(
 		return nil, fmt.Errorf("load config: %w", err)
 	}
 
+	cfgManager.WarnUnknownKeys(cmd)
+
 	return &imageCommandContext{
 		Timer:       tmr,
 		OutputTimer: outputTimer,

@@ -28,9 +28,10 @@ import (
 var dockerfile string
 
 const (
-	manifestFetchAttempts = 4
-	manifestFetchBaseWait = 2 * time.Second
-	manifestFetchMaxWait  = 10 * time.Second
+	// GitHub can answer 503 for longer than a few seconds. The waits add up to 75 seconds.
+	manifestFetchAttempts = 6
+	manifestFetchBaseWait = 3 * time.Second
+	manifestFetchMaxWait  = 30 * time.Second
 	// manifestFetchTimeout bounds one attempt. Listing images sets no deadline of its
 	// own, so a server that accepts the connection and never answers would hang it.
 	manifestFetchTimeout = 30 * time.Second

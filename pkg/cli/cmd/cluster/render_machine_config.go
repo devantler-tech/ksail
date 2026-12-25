@@ -113,6 +113,8 @@ func runRender(
 		return fmt.Errorf("failed to load cluster configuration: %w", err)
 	}
 
+	cfgManager.WarnUnknownKeys(cmd)
+
 	if cluster.Spec.Cluster.Distribution != v1alpha1.DistributionTalos {
 		return fmt.Errorf("%w: got %q", errRenderNotTalos, cluster.Spec.Cluster.Distribution)
 	}

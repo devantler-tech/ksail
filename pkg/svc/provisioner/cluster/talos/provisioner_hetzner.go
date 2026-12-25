@@ -1191,7 +1191,7 @@ func (p *Provisioner) updateHcloudSecret(
 	secretsClient corev1client.SecretInterface,
 	desiredData map[string][]byte,
 ) error {
-	retryErr := retry.RetryOnConflict(retry.DefaultRetry, func() error {
+	retryErr := k8s.RetryOnConflict(retry.DefaultRetry, func() error {
 		latest, getErr := secretsClient.Get(ctx, hcloudSecretName, metav1.GetOptions{})
 		if getErr != nil {
 			return fmt.Errorf("get hcloud secret for update: %w", getErr)

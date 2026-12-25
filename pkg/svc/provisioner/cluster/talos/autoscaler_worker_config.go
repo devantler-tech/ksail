@@ -17,6 +17,7 @@ import (
 	"strings"
 
 	clusterapi "github.com/devantler-tech/ksail/v7/pkg/apis/cluster/v1alpha1"
+	ksailk8s "github.com/devantler-tech/ksail/v7/pkg/k8s"
 	clusterautoscalerinstaller "github.com/devantler-tech/ksail/v7/pkg/svc/installer/clusterautoscaler"
 	"github.com/devantler-tech/ksail/v7/pkg/svc/provider/hetzner"
 	"github.com/devantler-tech/ksail/v7/pkg/svc/provisioner/cluster/clusterupdate"
@@ -579,25 +580,17 @@ func applyAutoscalerTemplates(
 	poolsFor func(stored *corev1.Secret) []AutoscalerPoolConfig,
 	needsNewServers bool,
 ) (bool, error) {
-	var (
-		changed bool
-		err     error
-	)
+	var changed bool
 
-	lostRace := func(err error) bool {
-		return apierrors.IsConflict(err) || apierrors.IsAlreadyExists(err)
-	}
+	err := ksailk8s.RetryOnWriteRace(retry.DefaultRetry, func() error {
+		var writeErr error
 
-	// OnError returns nil for an error that wraps a timeout or a cancellation, so the error
-	// of the last attempt counts, not the result of OnError.
-	_ = retry.OnError(retry.DefaultRetry, lostRace, func() error {
-		changed, err = writeAutoscalerTemplates(
+		changed, writeErr = writeAutoscalerTemplates(
 			ctx, kubeclient, snapshotImageID, poolsFor, needsNewServers,
 		)
 
-		return err
+		return writeErr
 	})
-
 	if err != nil {
 		return false, fmt.Errorf("write autoscaler config secret: %w", err)
 	}
