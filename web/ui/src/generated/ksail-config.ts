@@ -602,7 +602,7 @@ export interface KSailClusterConfiguration {
          * When Enabled (default), KSail generates NetworkDefaultActionConfig and NetworkRuleConfig
          * documents as Talos machine config patches, providing defense-in-depth at the node level
          * independent of the Hetzner Cloud Firewall.
-         * See: https://www.talos.dev/latest/talos-guides/network/ingress-firewall/
+         * See: https://docs.siderolabs.com/talos/v1.14/networking/ingress-firewall
          */
         ingressFirewall?: "Enabled" | "Disabled";
         /**

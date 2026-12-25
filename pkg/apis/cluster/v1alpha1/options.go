@@ -287,7 +287,7 @@ type OptionsHetzner struct {
 	// When Enabled (default), KSail generates NetworkDefaultActionConfig and NetworkRuleConfig
 	// documents as Talos machine config patches, providing defense-in-depth at the node level
 	// independent of the Hetzner Cloud Firewall.
-	// See: https://www.talos.dev/latest/talos-guides/network/ingress-firewall/
+	// See: https://docs.siderolabs.com/talos/v1.14/networking/ingress-firewall
 	IngressFirewall IngressFirewall `default:"Enabled" json:"ingressFirewall,omitzero"`
 	// ServerLimit is the maximum number of Hetzner servers (control-plane + worker + autoscaler
 	// pool capacity) permitted in this cluster. Used by ValidateAutoscalerConfig to prevent

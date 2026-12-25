@@ -873,7 +873,7 @@
                     "Enabled",
                     "Disabled"
                   ],
-                  "description": "IngressFirewall controls the Talos OS-level ingress firewall configuration.\nWhen Enabled (default), KSail generates NetworkDefaultActionConfig and NetworkRuleConfig\ndocuments as Talos machine config patches, providing defense-in-depth at the node level\nindependent of the Hetzner Cloud Firewall.\nSee: https://www.talos.dev/latest/talos-guides/network/ingress-firewall/"
+                  "description": "IngressFirewall controls the Talos OS-level ingress firewall configuration.\nWhen Enabled (default), KSail generates NetworkDefaultActionConfig and NetworkRuleConfig\ndocuments as Talos machine config patches, providing defense-in-depth at the node level\nindependent of the Hetzner Cloud Firewall.\nSee: https://docs.siderolabs.com/talos/v1.14/networking/ingress-firewall"
                 },
                 "serverLimit": {
                   "type": "integer",
