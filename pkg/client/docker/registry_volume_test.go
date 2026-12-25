@@ -5,7 +5,6 @@ import (
 
 	"github.com/devantler-tech/ksail/v7/pkg/client/docker"
 	"github.com/docker/docker/api/types/container"
-	"github.com/docker/docker/api/types/network"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
@@ -16,20 +15,19 @@ const (
 	ownVolume        = "local-local-registry-0123456789ab"
 )
 
-// registryWithVolume is a registry container that stores its data in volume.
+// registryWithVolume is a registry container on port 5050 that stores its data in volume.
 func registryWithVolume(volume string, networks ...string) container.InspectResponse {
-	settings := &container.NetworkSettings{Networks: map[string]*network.EndpointSettings{}}
-	for _, name := range networks {
-		settings.Networks[name] = &network.EndpointSettings{}
-	}
+	inspect := localRegistryInspect(true, "5050", "5050", networks...)
+	inspect.Mounts[0].Name = volume
 
-	return container.InspectResponse{
-		ContainerJSONBase: &container.ContainerJSONBase{ID: "leftover"},
-		Mounts: []container.MountPoint{
-			{Destination: docker.RegistryDataPath, Name: volume},
-		},
-		NetworkSettings: settings,
-	}
+	return inspect
+}
+
+func onPort5051(inspect container.InspectResponse) container.InspectResponse {
+	inspect.HostConfig.PortBindings = hostPorts("5051")
+	inspect.NetworkSettings.Ports = hostPorts("5051")
+
+	return inspect
 }
 
 // A registry that stayed behind must not give its images to a new cluster of another project.
@@ -45,6 +43,14 @@ func TestCreateRegistryChecksTheVolumeOfAnExistingRegistry(t *testing.T) {
 		"cluster of an earlier version": {existing: registryWithVolume("local-registry", "bridge", "kind")},
 		"old shared volume":             {existing: registryWithVolume("local-registry", "bridge"), replaced: true},
 		"volume of another one":         {existing: registryWithVolume("other"), replaced: true},
+		"old shared volume on another port of a cluster": {
+			existing: onPort5051(registryWithVolume("local-registry", "bridge", "kind")),
+			wantErr:  docker.ErrRegistryPortMismatch,
+		},
+		"another volume and port of a cluster": {
+			existing: onPort5051(registryWithVolume("other", "bridge", "kind")),
+			wantErr:  docker.ErrRegistryVolumeMismatch,
+		},
 		"used by a cluster": {
 			existing: registryWithVolume("other", "bridge", "kind"),
 			wantErr:  docker.ErrRegistryVolumeMismatch,

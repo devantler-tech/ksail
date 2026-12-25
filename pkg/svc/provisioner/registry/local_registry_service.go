@@ -233,7 +233,7 @@ func (s *service) Start(ctx context.Context, opts StartOptions) (v1alpha1.OCIReg
 	}
 
 	if !strings.EqualFold(summary.State, "running") {
-		err := s.docker.ContainerStart(ctx, summary.ID, container.StartOptions{})
+		err := dockerclient.StartRegistryContainer(ctx, s.docker, summary.ID)
 		if err != nil {
 			return v1alpha1.NewOCIRegistry(), fmt.Errorf("start registry container: %w", err)
 		}

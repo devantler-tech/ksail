@@ -2,6 +2,7 @@ package docker
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strconv"
 	"strings"
@@ -291,9 +292,9 @@ func (rm *RegistryManager) createAndStartContainer(
 	}
 
 	// Start container
-	err = rm.client.ContainerStart(ctx, resp.ID, container.StartOptions{})
+	err = StartRegistryContainer(ctx, rm.client, resp.ID)
 	if err != nil {
-		return fmt.Errorf("failed to start registry container: %w", err)
+		return errors.Join(err, rm.removeFailedRegistry(ctx, resp.ID))
 	}
 
 	return nil

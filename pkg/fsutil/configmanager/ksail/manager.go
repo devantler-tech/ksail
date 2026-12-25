@@ -10,7 +10,9 @@ import (
 
 	"github.com/devantler-tech/ksail/v7/pkg/apis/cluster/v1alpha1"
 	"github.com/devantler-tech/ksail/v7/pkg/cli/flags"
+	"github.com/devantler-tech/ksail/v7/pkg/envvar"
 	configmanagerinterface "github.com/devantler-tech/ksail/v7/pkg/fsutil/configmanager"
+	"github.com/devantler-tech/ksail/v7/pkg/k8s"
 	clusterprovisioner "github.com/devantler-tech/ksail/v7/pkg/svc/provisioner/cluster"
 	"github.com/devantler-tech/ksail/v7/pkg/svc/provisioner/cluster/clusterupdate"
 	"github.com/devantler-tech/ksail/v7/pkg/telemetry"
@@ -257,6 +259,11 @@ func (m *ConfigManager) unmarshalWithFlagOverrides(ignoreConfigFile bool) error 
 		return err
 	}
 
+	err = m.applyKubeconfigEnv(ignoreConfigFile)
+	if err != nil {
+		return err
+	}
+
 	// Re-run migration so that a --node-autoscaling CLI flag override
 	// (applied above) is propagated into the canonical autoscaler.node.enabled field.
 	err = migrateDeprecatedNodeAutoscaling(
@@ -343,7 +350,7 @@ func (m *ConfigManager) readConfig(silent bool) error {
 	err = m.Viper.ReadInConfig()
 	if err != nil {
 		if _, ok := errors.AsType[viper.ConfigFileNotFoundError](err); !ok {
-			return fmt.Errorf("failed to read config file: %w", err)
+			return fmt.Errorf("failed to read config file %s: %w", m.Viper.ConfigFileUsed(), err)
 		}
 
 		m.configFileFound = false
@@ -365,6 +372,17 @@ func (m *ConfigManager) readConfig(silent bool) error {
 	return nil
 }
 
+// unmarshalError names the config file, when there is one, in an error about its values.
+func (m *ConfigManager) unmarshalError(err error) error {
+	if m.configFileFound {
+		return fmt.Errorf(
+			"failed to unmarshal configuration (config file %s): %w", m.Viper.ConfigFileUsed(), err,
+		)
+	}
+
+	return fmt.Errorf("failed to unmarshal configuration: %w", err)
+}
+
 func (m *ConfigManager) unmarshalAndApplyDefaults(ignoreConfigFile bool) error {
 	decoderConfig := func(dc *mapstructure.DecoderConfig) {
 		dc.DecodeHook = clusterDecodeHook
@@ -380,7 +398,7 @@ func (m *ConfigManager) unmarshalAndApplyDefaults(ignoreConfigFile bool) error {
 
 	err := m.Viper.Unmarshal(m.Config, decoderConfig)
 	if err != nil {
-		return fmt.Errorf("failed to unmarshal configuration: %w", err)
+		return m.unmarshalError(err)
 	}
 
 	// Expand environment variables in the fields ExpandEnvVars lists.
@@ -493,6 +511,28 @@ func (m *ConfigManager) makeKubeconfigPathAbsolute() error {
 	}
 
 	m.Config.Spec.Cluster.Connection.Kubeconfig = absPath
+
+	return nil
+}
+
+// applyKubeconfigEnv gives every command the same kubeconfig order: the --kubeconfig flag, the config
+// file or a KSail variable for the field, KUBECONFIG, then ~/.kube/config. A path the project names
+// wins, so a KUBECONFIG left over in a terminal cannot point its commands at another cluster. Nothing
+// is applied while scaffolding, so a new project never records the path of one terminal.
+func (m *ConfigManager) applyKubeconfigEnv(ignoreConfigFile bool) error {
+	_, typed := m.typedFlags["kubeconfig"]
+	if ignoreConfigFile || typed || envvar.Expand(m.Viper.GetString(kubeconfigKey)) != "" {
+		return nil
+	}
+
+	path, err := k8s.KubeconfigPathFromEnv()
+	if err != nil {
+		return fmt.Errorf("resolve KUBECONFIG: %w", err)
+	}
+
+	if path != "" {
+		m.Config.Spec.Cluster.Connection.Kubeconfig = path
+	}
 
 	return nil
 }

@@ -25,6 +25,7 @@ import (
 	"github.com/devantler-tech/ksail/v7/pkg/svc/provider/hetzner"
 	"github.com/devantler-tech/ksail/v7/pkg/svc/provider/omni"
 	"github.com/devantler-tech/ksail/v7/pkg/svc/state"
+	docker "github.com/docker/docker/client"
 	"github.com/hetznercloud/hcloud-go/v2/hcloud"
 	"github.com/spf13/cobra"
 	"k8s.io/cli-runtime/pkg/genericiooptions"
@@ -161,7 +162,13 @@ func classifyProviderError(err error) error {
 }
 
 // buildNoInfoError creates the final error when no info is available.
+// When Docker cannot be reached, that is the whole answer: the error wraps only it, so that the
+// command can print the reason first and say what to do.
 func buildNoInfoError(clusterName string, provErr error) error {
+	if docker.IsErrConnectionFailed(provErr) {
+		return fmt.Errorf("look up cluster %q: %w", clusterName, provErr)
+	}
+
 	if provErr != nil {
 		return fmt.Errorf(
 			"%w for %q: provider: %w",

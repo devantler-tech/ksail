@@ -53,19 +53,18 @@ func confirmFlagsForInvocation(
 	return meta.ConfirmFlagsFor(args)
 }
 
-// pathArgKeys returns the argument keys that tools use for local paths. The last one is the
-// host directory that cluster creation reads archived assets from.
-func pathArgKeys() []string {
-	return []string{"path", "filePath", "file", "target", "directory", "bootstrap-assets"}
-}
-
 // BuildPreToolUseHook creates a PreToolUseHandler that enforces path sandboxing on ALL tool
-// invocations (both custom KSail tools and SDK-managed tools like git/shell/filesystem).
+// invocations (both custom KSail tools and SDK-managed tools like git/shell/filesystem). It also
+// refuses calls that choose the editor program.
 // Mode enforcement (plan mode tool blocking) is handled server-side via Session.RPC.Mode.Set().
 func BuildPreToolUseHook(
 	allowedRoot string,
 ) copilot.PreToolUseHandler {
 	return func(input copilot.PreToolUseHookInput, _ copilot.HookInvocation) (*copilot.PreToolUseHookOutput, error) {
+		if refusal := refuseEditorChoice(input); refusal != nil {
+			return refusal, nil
+		}
+
 		return validatePathAccess(input, allowedRoot)
 	}
 }
@@ -85,17 +84,7 @@ func validatePathAccess(
 		return nil, nil //nolint:nilnil // nil omits "output" key from JSON-RPC response
 	}
 
-	for _, key := range pathArgKeys() {
-		val, exists := args[key]
-		if !exists {
-			continue
-		}
-
-		pathStr, isStr := val.(string)
-		if !isStr || pathStr == "" {
-			continue
-		}
-
+	for _, pathStr := range toolPaths(input.ToolName, args) {
 		if !chatsvc.IsPathWithinDirectory(pathStr, allowedRoot) {
 			return &copilot.PreToolUseHookOutput{
 				PermissionDecision: "deny",

@@ -318,7 +318,10 @@ func runInterceptCommand(cmd *cobra.Command, deployment string, opts interceptOp
 	ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	kubeconfigPath := kubeconfig.GetKubeconfigPathSilently(cmd)
+	kubeconfigPath, err := kubeconfig.GetKubeconfigPath(cmd)
+	if err != nil {
+		return fmt.Errorf("resolve kubeconfig: %w", err)
+	}
 
 	client, restConfig, err := newMirrorClients(kubeconfigPath, opts.context)
 	if err != nil {
