@@ -554,19 +554,23 @@ func applyAutoscalerTemplates(
 	snapshotImageID string,
 	poolsFor func(stored *corev1.Secret) []AutoscalerPoolConfig,
 ) (bool, error) {
-	changed := false
+	var (
+		changed bool
+		err     error
+	)
 
 	lostRace := func(err error) bool {
 		return apierrors.IsConflict(err) || apierrors.IsAlreadyExists(err)
 	}
 
-	err := retry.OnError(retry.DefaultRetry, lostRace, func() error {
-		var err error
-
+	// OnError returns nil for an error that wraps a timeout or a cancellation, so the error
+	// of the last attempt counts, not the result of OnError.
+	_ = retry.OnError(retry.DefaultRetry, lostRace, func() error {
 		changed, err = writeAutoscalerTemplates(ctx, kubeclient, snapshotImageID, poolsFor)
 
 		return err
 	})
+
 	if err != nil {
 		return false, fmt.Errorf("write autoscaler config secret: %w", err)
 	}

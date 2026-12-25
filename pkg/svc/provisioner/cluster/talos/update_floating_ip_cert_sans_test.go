@@ -348,10 +348,11 @@ func testStoreFollowsConcurrentWrite(t *testing.T, cluster *certSANsUpdate) {
 			return true, nil, apierrors.NewConflict(secrets.GroupResource(), other.Name, nil)
 		})
 
-	_, err := provisioner.StoreAutoscalerTemplatesForTest(
+	changed, err := provisioner.StoreAutoscalerTemplatesForTest(
 		t.Context(), clientset, "123456789", labelledPool(t, fresh, "b"),
 	)
 	require.NoError(t, err)
+	assert.True(t, changed)
 	require.True(t, raced)
 
 	want := autoscalerSecretFor(t, "123456789", labelledPool(t, fresh, "b"))
