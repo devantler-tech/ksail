@@ -45,9 +45,14 @@ func (b *Base) ValuesDrifted(ctx context.Context) (bool, error) {
 		return false, nil
 	}
 
-	deployed, managed, err := b.DeployedValues(ctx)
+	managed, err := b.ksailManagedReleaseExists(ctx)
 	if err != nil || !managed {
 		return false, err
+	}
+
+	deployed, err := b.client.GetReleaseValues(ctx, b.spec.ReleaseName, b.spec.Namespace)
+	if err != nil {
+		return false, fmt.Errorf("%s: read release values: %w", b.name, err)
 	}
 
 	deployedNormalized, err := normalizeValues(deployed)
@@ -63,20 +68,29 @@ func (b *Base) ValuesDrifted(ctx context.Context) (bool, error) {
 	return !reflect.DeepEqual(deployedNormalized, renderedNormalized), nil
 }
 
-// DeployedValues returns the user-supplied values of the installed release. The
-// boolean is false when there is no release or a GitOps controller owns it.
-func (b *Base) DeployedValues(ctx context.Context) (map[string]any, bool, error) {
-	managed, err := b.ksailManagedReleaseExists(ctx)
-	if err != nil || !managed {
-		return nil, false, err
+// RecordedValues returns the user-supplied values of the newest revision Helm recorded, also when
+// that revision failed: ReleaseExists treats such a release as missing, but Helm upgrades it. The
+// boolean is false when nothing is recorded or a GitOps controller owns the release.
+func (b *Base) RecordedValues(ctx context.Context) (map[string]any, bool, error) {
+	labels, err := b.client.GetReleaseStorageLabels(ctx, b.spec.ReleaseName, b.spec.Namespace)
+	if errors.Is(err, helm.ErrNoReleaseStorage) {
+		return nil, false, nil
 	}
 
-	deployed, err := b.client.GetReleaseValues(ctx, b.spec.ReleaseName, b.spec.Namespace)
+	if err != nil {
+		return nil, false, fmt.Errorf("%s: check release ownership: %w", b.name, err)
+	}
+
+	if _, gitOpsManaged := IsGitOpsManaged(labels); gitOpsManaged {
+		return nil, false, nil
+	}
+
+	values, err := b.client.GetReleaseValues(ctx, b.spec.ReleaseName, b.spec.Namespace)
 	if err != nil {
 		return nil, false, fmt.Errorf("%s: read release values: %w", b.name, err)
 	}
 
-	return deployed, true, nil
+	return values, true, nil
 }
 
 // ksailManagedReleaseExists reports whether the release exists and is not owned

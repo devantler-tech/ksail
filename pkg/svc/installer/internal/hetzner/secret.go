@@ -303,12 +303,21 @@ func (h *Installer) Install(ctx context.Context) error {
 // ValuesDrifted compares the release with the values Install would send, so a kept route setting
 // is not drift.
 func (h *Installer) ValuesDrifted(ctx context.Context) (bool, error) {
+	drifted, err := h.Base.ValuesDrifted(ctx)
+	if err != nil {
+		return false, fmt.Errorf("compare %s values: %w", h.name, err)
+	}
+
+	if !drifted {
+		return false, nil
+	}
+
 	base, err := h.keepDisabledRoutes(ctx)
 	if err != nil {
 		return false, err
 	}
 
-	drifted, err := base.ValuesDrifted(ctx)
+	drifted, err = base.ValuesDrifted(ctx)
 	if err != nil {
 		return false, fmt.Errorf("compare %s values: %w", h.name, err)
 	}
@@ -353,12 +362,12 @@ func (h *Installer) keepDisabledRoutes(ctx context.Context) (*helmutil.Base, err
 		return h.Base, nil
 	}
 
-	deployed, managed, err := h.DeployedValues(ctx)
+	recorded, managed, err := h.RecordedValues(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("read the route setting of %s: %w", h.name, err)
 	}
 
-	value, _, err := unstructured.NestedFieldNoCopy(deployed, "env", networkRoutesEnv, "value")
+	value, _, err := unstructured.NestedFieldNoCopy(recorded, "env", networkRoutesEnv, "value")
 	if err != nil || !managed || value != networkRoutesOff {
 		// Values of another shape do not hold the setting KSail writes.
 		return h.Base, nil //nolint:nilerr // Not an unreadable release, only a different one.

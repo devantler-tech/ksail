@@ -226,6 +226,23 @@ func TestInstallKeepsTheRouteSettingOfTheCluster(t *testing.T) {
 	}
 }
 
+// Helm upgrades a release whose last upgrade failed, although ReleaseExists calls it missing.
+func TestInstallKeepsTheRouteSettingAfterAFailedUpgrade(t *testing.T) {
+	t.Setenv(hetzner.TokenEnvVar, "test-token")
+
+	client := helm.NewMockInterface(t)
+	installer, _ := newRoutesInstaller(t, client, "hcloud-ccm")
+
+	client.EXPECT().ReleaseExists(mock.Anything, routesRelease, hetzner.Namespace).
+		Return(false, nil).Maybe()
+	client.EXPECT().GetReleaseStorageLabels(mock.Anything, routesRelease, hetzner.Namespace).
+		Return(map[string]string{"status": "failed"}, nil)
+	client.EXPECT().GetReleaseValues(mock.Anything, routesRelease, hetzner.Namespace).
+		Return(deployedValues("false"), nil).Maybe()
+
+	assert.Equal(t, deployedValues("false"), installedValues(t, client, installer))
+}
+
 func TestInstallOnANewClusterUsesTheNormalRouteSetting(t *testing.T) {
 	t.Setenv(hetzner.TokenEnvVar, "test-token")
 
