@@ -15,6 +15,8 @@ import (
 //
 // A refresh forgets which schemas are missing, so this test needs its own schema cache: the
 // tests that run in parallel share one and read that record.
+//
+//nolint:paralleltest // Uses t.Setenv.
 func TestValidationCacheIsolation(t *testing.T) {
 	home := t.TempDir()
 	for _, key := range []string{"HOME", "USERPROFILE", "XDG_CACHE_HOME", "LocalAppData"} {
