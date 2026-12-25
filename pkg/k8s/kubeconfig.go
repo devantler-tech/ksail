@@ -39,7 +39,7 @@ func MergeKubeconfig(kubeconfigPath string, newKubeconfigData []byte) error {
 	// requires the parent to exist).
 	kubeconfigDir := filepath.Dir(kubeconfigPath)
 	if kubeconfigDir != "" && kubeconfigDir != "." {
-		mkdirErr := os.MkdirAll(kubeconfigDir, kubeconfigDirMode)
+		mkdirErr := fsutil.MkdirAll(kubeconfigDir, kubeconfigDirMode)
 		if mkdirErr != nil {
 			return fmt.Errorf("failed to create kubeconfig directory: %w", mkdirErr)
 		}
@@ -526,7 +526,7 @@ func GetKubeconfigCurrentContext(kubeconfigPath string) (string, error) {
 	// has not been created yet would receive an error rather than the documented empty
 	// string for "no current context".
 	if kubeconfigDir := filepath.Dir(kubeconfigPath); kubeconfigDir != "" && kubeconfigDir != "." {
-		mkdirErr := os.MkdirAll(kubeconfigDir, kubeconfigDirMode)
+		mkdirErr := fsutil.MkdirAll(kubeconfigDir, kubeconfigDirMode)
 		if mkdirErr != nil {
 			return "", fmt.Errorf("create kubeconfig directory: %w", mkdirErr)
 		}
