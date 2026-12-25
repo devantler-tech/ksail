@@ -169,12 +169,30 @@ func formatDiffTable(
 	return strings.TrimRight(block.String(), "\n")
 }
 
+// newValueWithSteps returns the new value, and for a version upgrade the number of steps to it.
+func newValueWithSteps(change clusterupdate.Change) string {
+	switch change.Steps {
+	case 0:
+		return change.NewValue
+	case 1:
+		return change.NewValue + " (1 step)"
+	default:
+		return fmt.Sprintf("%s (%d steps)", change.NewValue, change.Steps)
+	}
+}
+
 // appendChangesAsRows converts a slice of Changes into diffRows and appends
 // them to rows, returning the extended slice.
 func appendChangesAsRows(rows []diffRow, changes []clusterupdate.Change) []diffRow {
-	for _, c := range changes {
+	for _, change := range changes {
 		rows = append(rows, diffRow{
-			categoryIcon(c.Category), c.Field, c.OldValue, c.NewValue, c.Category.String(),
+			categoryIcon(
+				change.Category,
+			),
+			change.Field,
+			change.OldValue,
+			newValueWithSteps(change),
+			change.Category.String(),
 		})
 	}
 

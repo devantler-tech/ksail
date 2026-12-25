@@ -21,11 +21,12 @@ import (
 type versionUpgraderFake struct {
 	fakeProvisioner
 
-	current         clusterupdate.VersionInfo
-	distributionPin string
-	kubernetesImage string
-	upgradeErr      error
-	upgrades        []string
+	current           clusterupdate.VersionInfo
+	distributionPin   string
+	kubernetesImage   string
+	distributionImage string
+	upgradeErr        error
+	upgrades          []string
 }
 
 func (f *versionUpgraderFake) UpgradeKubernetes(_ context.Context, _, _, to string) error {
@@ -50,7 +51,7 @@ func (f *versionUpgraderFake) GetCurrentVersions(
 
 func (f *versionUpgraderFake) KubernetesImageRef() string { return f.kubernetesImage }
 
-func (*versionUpgraderFake) DistributionImageRef() string { return "" }
+func (f *versionUpgraderFake) DistributionImageRef() string { return f.distributionImage }
 
 func (f *versionUpgraderFake) PinnedDistributionVersion() string { return f.distributionPin }
 
