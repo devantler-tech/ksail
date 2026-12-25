@@ -291,6 +291,14 @@ PodDisruptionBudgets. Removing the server still stops the node agents and static
 Pods left on it. The kube-apiserver audit log directory that Talos keeps on each
 control plane is removed with its server; other writable log mounts refuse.
 
+A cordon only stops the scheduler. A Pod that names its node directly could still start on the
+selected server, so KSail also raises a placement fence: a temporary
+`ValidatingAdmissionPolicy` and binding that refuse new Pods on that one Node, also Pods that
+tolerate every taint. It evicts nothing, and other Nodes are not affected. KSail sends each
+control plane's API server a dry-run request on port 6443 and continues only when all of them
+refuse it, so that port must be reachable from where KSail runs. It checks the fence again
+before deleting the server, and removes it when the removal finishes or stops.
+
 Before each membership change, KSail verifies a private etcd snapshot beside the
 canonical kubeconfig in a `.ksail-control-plane-recovery-*` directory. These files
 contain cluster secrets: retain them in private recovery storage and never publish
@@ -317,6 +325,19 @@ evidence privately, move the active JSON record and its snapshot to private reco
 storage before retrying. Leave the record active while any outcome remains uncertain.
 While a record is active, every `ksail cluster update` from that directory shows a warning,
 also when there is nothing to change.
+
+KSail reports a placement fence that it could not remove, and keeps the record active. It also
+leaves the fence in place while it cannot confirm that the server was deleted. An interrupted
+run can leave one behind as well. Find it with:
+
+```bash
+kubectl get validatingadmissionpolicies,validatingadmissionpolicybindings \
+  --selector ksail.devantler.tech/control-plane-removal
+```
+
+The label value is the Hetzner server ID. Delete both objects once the removal is resolved.
+Until then, a new server with the same name cannot run Pods.
+
 Keep the cluster lock file in place.
 
 Automated control-plane removal runs from Linux, macOS or WSL2, which can make the

@@ -22,6 +22,7 @@ import (
 	talosconfig "github.com/siderolabs/talos/pkg/machinery/config"
 	"github.com/siderolabs/talos/pkg/provision"
 	"github.com/siderolabs/talos/pkg/provision/providers"
+	"k8s.io/client-go/kubernetes"
 )
 
 // TalosProviderName is the name used by the Talos SDK for Docker provisioner.
@@ -169,6 +170,8 @@ type Provisioner struct {
 	// etcdClientFactory optionally supplies the membership RPC client. A nil
 	// factory uses the ordinary authenticated connection and Version probe.
 	etcdClientFactory func(context.Context, string) (etcdMembershipClient, error)
+	// removalAPIFactory optionally supplies the client for one control plane's API server.
+	removalAPIFactory func(address string) (kubernetes.Interface, error)
 	// nodeReachabilityCheck reports when a node's Talos API (apid) is accepting
 	// connections at ip:talosAPIPort, retrying until it succeeds or the context is
 	// done. It gates Docker scale-up: a freshly started container returns from

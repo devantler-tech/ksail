@@ -25,6 +25,7 @@ import (
 	"k8s.io/apimachinery/pkg/util/validation"
 	"k8s.io/apimachinery/pkg/util/wait"
 	"k8s.io/client-go/kubernetes"
+	"k8s.io/client-go/rest"
 )
 
 const (
@@ -84,7 +85,13 @@ func (p *Provisioner) removeHetznerControlPlanes(
 		return err
 	}
 
-	clientset, route, err := createRemovalClient(kubePath, kubeContext, existing, targets, floating)
+	clientset, config, err := createRemovalClient(
+		kubePath,
+		kubeContext,
+		existing,
+		targets,
+		floating,
+	)
 	if err != nil {
 		return err
 	}
@@ -93,7 +100,8 @@ func (p *Provisioner) removeHetznerControlPlanes(
 		provisioner:    p,
 		cloud:          cloud,
 		clientset:      clientset,
-		apiRoute:       route,
+		apiRoute:       config.Host,
+		apiConfig:      config,
 		clusterName:    clusterName,
 		floating:       floating,
 		recoveryParent: parent,
@@ -140,23 +148,23 @@ func acquireControlPlaneRemovalLock(
 
 func createRemovalClient(
 	kubePath, kubeContext string, servers, targets []*hcloud.Server, floating *hcloud.FloatingIP,
-) (kubernetes.Interface, string, error) {
+) (kubernetes.Interface, *rest.Config, error) {
 	config, err := k8s.BuildRESTConfig(kubePath, kubeContext)
 	if err != nil {
-		return nil, "", fmt.Errorf("load removal kubeconfig: %w", err)
+		return nil, nil, fmt.Errorf("load removal kubeconfig: %w", err)
 	}
 
 	err = proveRetainedRemovalRoute(config.Host, servers, targets, floating)
 	if err != nil {
-		return nil, "", err
+		return nil, nil, err
 	}
 
 	clientset, err := kubernetes.NewForConfig(config)
 	if err != nil {
-		return nil, "", fmt.Errorf("create removal Kubernetes client: %w", err)
+		return nil, nil, fmt.Errorf("create removal Kubernetes client: %w", err)
 	}
 
-	return clientset, config.Host, nil
+	return clientset, config, nil
 }
 
 func readRemovalSelection(
@@ -459,6 +467,7 @@ type controlPlaneRemoval struct {
 	cloud           *hetzner.Provider
 	clientset       kubernetes.Interface
 	apiRoute        string
+	apiConfig       *rest.Config
 	clusterName     string
 	state           controlPlaneRemovalState
 	floating        *hcloud.FloatingIP
@@ -467,6 +476,10 @@ type controlPlaneRemoval struct {
 	cordonUncertain bool
 	recordPublished bool
 	leaveInvoked    bool
+	// fenceName is set while this attempt's placement fence may exist.
+	fenceName           string
+	fenceLeft           bool
+	deletionUnconfirmed bool
 }
 
 func (removal *controlPlaneRemoval) runSelected(
@@ -504,7 +517,13 @@ func (removal *controlPlaneRemoval) runSelected(
 
 func (removal *controlPlaneRemoval) run(ctx context.Context) (result error) {
 	defer func() {
-		if result != nil && !removal.leaveInvoked {
+		if result == nil {
+			return
+		}
+
+		result = errors.Join(result, removal.releaseFenceAfterFailure(ctx))
+
+		if !removal.leaveInvoked {
 			result = errors.Join(result, removal.abortBeforeLeave(ctx))
 		}
 	}()
@@ -537,6 +556,11 @@ func (removal *controlPlaneRemoval) run(ctx context.Context) (result error) {
 	}
 
 	err = removal.deleteNative(ctx)
+	if err != nil {
+		return err
+	}
+
+	err = removal.releaseFence(ctx)
 	if err != nil {
 		return err
 	}
@@ -575,8 +599,12 @@ func (removal *controlPlaneRemoval) prepare(ctx context.Context) error {
 
 	removal.recordPublished = true
 	removal.cordonMark, err = removal.cordon(ctx)
+	if err != nil {
+		return err
+	}
 
-	return err
+	// Raised before the last workload checks, so nothing can be placed after them.
+	return removal.raiseFence(ctx)
 }
 
 // An exact pre-leave failure can undo our own cordon. If that undo or record
@@ -594,8 +622,8 @@ func (removal *controlPlaneRemoval) abortBeforeLeave(ctx context.Context) error 
 		}
 	}
 
-	if !removal.recordPublished {
-		return nil
+	if !removal.recordPublished || removal.fenceLeft {
+		return nil // A fence that may remain keeps the record active.
 	}
 
 	parent := removal.recoveryParent
@@ -840,6 +868,7 @@ func (removal *controlPlaneRemoval) deleteProvider(
 	deleteCtx, cancel := context.WithTimeout(ctx, removalPassTimeout)
 	defer cancel()
 
+	removal.deletionUnconfirmed = true
 	err = removal.provisioner.deleteHetznerServer(deleteCtx, removal.cloud, server)
 
 	// The deletion may have been accepted although its answer failed or was lost. It is not
@@ -848,6 +877,8 @@ func (removal *controlPlaneRemoval) deleteProvider(
 	if absentErr != nil {
 		return errors.Join(err, absentErr)
 	}
+
+	removal.deletionUnconfirmed = false
 
 	return nil
 }
@@ -858,6 +889,12 @@ func (removal *controlPlaneRemoval) proveBeforeDeletion(
 	ctx context.Context,
 	survivors []*hcloud.Server,
 ) (*hcloud.Server, error) {
+	// Proven before the Pods are read, or one could be placed after the read.
+	err := removal.proveFence(ctx, survivors)
+	if err != nil {
+		return nil, err
+	}
+
 	allNodes, err := removal.provisioner.readScaleDownNodes(ctx, removal.clientset, survivors)
 	if err != nil {
 		return nil, err

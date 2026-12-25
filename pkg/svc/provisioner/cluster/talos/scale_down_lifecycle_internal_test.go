@@ -106,6 +106,7 @@ type removalFixture struct {
 	apiWrites             []string
 	snapshots             int
 	finalLookups          int
+	fence                 removalFixtureFence
 	provisioner           *Provisioner
 }
 
@@ -164,6 +165,7 @@ users:
 	// Every check runs once unless a test allows it to settle.
 	fixture.provisioner.removalTiming = removalTiming{pass: time.Minute}
 	fixture.provisioner.etcdClientFactory = fixture.openTalosClient
+	fixture.provisioner.removalAPIFactory = fixture.openAPIServer(api.URL)
 
 	return fixture
 }
@@ -243,7 +245,7 @@ func (fixture *removalFixture) serve(response http.ResponseWriter, request *http
 
 	response.Header().Set("Content-Type", "application/json")
 
-	if request.Method != http.MethodGet {
+	if request.Method != http.MethodGet && !request.URL.Query().Has("dryRun") {
 		fixture.apiWrites = append(fixture.apiWrites, request.Method+" "+request.URL.Path)
 	}
 
@@ -258,6 +260,10 @@ func (fixture *removalFixture) serve(response http.ResponseWriter, request *http
 
 func (fixture *removalFixture) route(response http.ResponseWriter, request *http.Request) {
 	switch {
+	case strings.HasPrefix(request.URL.Path, removalFixtureAPIServers):
+		fixture.serveFenceProbe(response, request)
+	case strings.HasPrefix(request.URL.Path, removalFixtureAdmission):
+		fixture.serveFence(response, request)
 	case request.URL.Path == "/readyz":
 		fixture.serveReady(response, request)
 	case request.URL.Path == "/servers":
@@ -1300,7 +1306,12 @@ func TestControlPlaneScaleDownPreservesPreexistingCordon(t *testing.T) {
 	require.ErrorIs(t, err, ErrControlPlaneScaleDownUnsafe)
 	require.ErrorContains(t, err, "the cluster has 1 persistent volumes")
 	require.True(t, node.Spec.Unschedulable)
-	require.Empty(t, fixture.apiWrites)
+	require.NotContains(
+		t,
+		strings.Join(fixture.apiWrites, " "),
+		"/api/v1/nodes/",
+		"the cordon is not ours",
+	)
 	require.Empty(t, fixture.leaves)
 }
 
