@@ -7,6 +7,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -100,13 +102,13 @@ var errNodeAnnotationOwnershipMetadataLimit = errors.New(
 // catches any patch change generally — additions, edits, AND removals (a key
 // dropped from a patch file is simply absent from the regenerated config).
 //
-// The control-plane nodes and a worker node are inspected so that role-scoped
+// The control-plane nodes and the worker nodes are inspected so that role-scoped
 // patches are detected on the role they actually target: worker-scoped patches
 // (talos/workers/) never reach the control-plane config, so a control-plane-only
 // check would silently miss them — and the apply path, which is already
 // role-correct, would never run because nothing was detected. The control-plane
 // node covers cluster-wide (talos/cluster/) and control-plane-scoped
-// (talos/control-planes/) patches; the worker node covers cluster-wide and
+// (talos/control-planes/) patches; the worker nodes cover cluster-wide and
 // worker-scoped patches.
 //
 // The desired config is realigned with the running cluster's PKI and endpoint,
@@ -156,7 +158,7 @@ func (p *Provisioner) detectInPlaceMachineConfigDrift(
 		return nil, err
 	}
 
-	// Worker node: catches worker-scoped patch drift, invisible to the
+	// Worker nodes: catch worker-scoped patch drift, invisible to the
 	// control-plane check above. The control-plane config supplies the PKI.
 	//
 	// Best-effort: a worker being unreachable must not suppress the control-plane
@@ -193,19 +195,37 @@ func (p *Provisioner) detectControlPlaneConfigDrift(
 		return changes, err
 	}
 
-	first := true
+	// The first control plane is the one just compared.
+	return p.detectConfigDriftOnNodes(
+		ctx, nodesWithRole(nodes, RoleControlPlane)[1:], cpRunning,
+	)
+}
 
+// detectWorkerMachineConfigDrift compares the desired worker config (base +
+// cluster/worker patch files) against every worker, returning the first drift found.
+// One worker cannot stand for the others: only the older ones may still hold a
+// setting that has since left the patch files (#9249). It is a no-op (no changes)
+// when the cluster has no worker nodes. secretsSource must be a control-plane
+// config: worker configs carry no cluster CA private key, so the desired-config
+// rebuild is seeded from the control-plane PKI (#4963), exactly as the apply path
+// threads it.
+func (p *Provisioner) detectWorkerMachineConfigDrift(
+	ctx context.Context,
+	nodes []nodeWithRole,
+	secretsSource talosconfig.Provider,
+) ([]clusterupdate.Change, error) {
+	return p.detectConfigDriftOnNodes(ctx, nodesWithRole(nodes, RoleWorker), secretsSource)
+}
+
+// detectConfigDriftOnNodes compares the given nodes with their desired config and
+// returns the first drift found. A node that cannot be read is logged and skipped,
+// so it does not hide drift on the others.
+func (p *Provisioner) detectConfigDriftOnNodes(
+	ctx context.Context,
+	nodes []nodeWithRole,
+	secretsSource talosconfig.Provider,
+) ([]clusterupdate.Change, error) {
 	for _, node := range nodes {
-		if node.Role != RoleControlPlane {
-			continue
-		}
-
-		if first {
-			first = false
-
-			continue
-		}
-
 		running, fetchErr := p.nodeConfigFetcher(ctx, node.IP)
 		if fetchErr != nil {
 			p.logf("  ⚠ Failed to compare the machine config of %s: %v\n", node.IP, fetchErr)
@@ -213,7 +233,7 @@ func (p *Provisioner) detectControlPlaneConfigDrift(
 			continue
 		}
 
-		changes, err = p.detectRoleMachineConfigDrift(running, cpRunning, RoleControlPlane)
+		changes, err := p.detectRoleMachineConfigDrift(running, secretsSource, node.Role)
 		if err != nil || len(changes) > 0 {
 			return changes, err
 		}
@@ -222,27 +242,17 @@ func (p *Provisioner) detectControlPlaneConfigDrift(
 	return nil, nil
 }
 
-// detectWorkerMachineConfigDrift compares the desired worker config (base +
-// cluster/worker patch files) against a running worker node, returning a change
-// when they differ. It is a no-op (no changes) when the cluster has no worker
-// nodes. secretsSource must be a control-plane config: worker configs carry no
-// cluster CA private key, so the desired-config rebuild is seeded from the
-// control-plane PKI (#4963), exactly as the apply path threads it.
-func (p *Provisioner) detectWorkerMachineConfigDrift(
-	ctx context.Context,
-	nodes []nodeWithRole,
-	secretsSource talosconfig.Provider,
-) ([]clusterupdate.Change, error) {
-	running, found, err := p.fetchNodeConfigForRole(ctx, nodes, RoleWorker)
-	if err != nil {
-		return nil, err
+// nodesWithRole returns the nodes that have the given role, in their order.
+func nodesWithRole(nodes []nodeWithRole, role string) []nodeWithRole {
+	var matching []nodeWithRole
+
+	for _, node := range nodes {
+		if node.Role == role {
+			matching = append(matching, node)
+		}
 	}
 
-	if !found {
-		return nil, nil
-	}
-
-	return p.detectRoleMachineConfigDrift(running, secretsSource, RoleWorker)
+	return matching
 }
 
 // detectRoleMachineConfigDrift reports whether the desired Talos machine config
@@ -614,32 +624,35 @@ func graftMachineSections(
 	return nil
 }
 
-// graftMachineRegistries carries over the registry mirrors and sign-ins that
-// ApplyMirrorRegistries injects at create. KSail writes a sign-in only for a host it
-// also mirrors, so an entry for a host without a running mirror came from a patch
-// file and follows the desired config. Copying it instead would keep a sign-in on
-// the nodes for good after its patch was removed, and hide it from the plan (#9249).
+// graftMachineRegistries carries over the registry mirrors, and the sign-ins of
+// mirrored hosts, that ApplyMirrorRegistries injects at create. KSail writes a sign-in
+// only for a host it also mirrors, so any other entry came from a patch file and
+// follows the desired config. Copying it instead would keep a sign-in on the nodes for
+// good after its patch was removed, and hide it from the plan (#9249). For a mirrored
+// host, a sign-in in the patch files wins over the one on the node.
 func graftMachineRegistries(desired, running *v1alpha1.RegistriesConfig) {
-	merged := make(map[string]*v1alpha1.RegistryConfig)
-
-	for host, config := range desired.RegistryConfig {
-		if _, mirrored := running.RegistryMirrors[host]; !mirrored {
-			merged[host] = config
+	for host := range running.RegistryMirrors {
+		injected := running.RegistryConfig[host]
+		if injected == nil {
+			continue
 		}
-	}
 
-	for host, config := range running.RegistryConfig {
-		if _, mirrored := running.RegistryMirrors[host]; mirrored {
-			merged[host] = config
+		entry := *injected
+		if patched := desired.RegistryConfig[host]; patched != nil {
+			entry = *patched
+			if entry.RegistryAuth == nil {
+				entry.RegistryAuth = injected.RegistryAuth
+			}
 		}
+
+		if desired.RegistryConfig == nil {
+			desired.RegistryConfig = make(map[string]*v1alpha1.RegistryConfig)
+		}
+
+		desired.RegistryConfig[host] = &entry
 	}
 
 	desired.RegistryMirrors = running.RegistryMirrors
-	desired.RegistryConfig = nil
-
-	if len(merged) > 0 {
-		desired.RegistryConfig = merged
-	}
 }
 
 // hasKubeNodeConfig reports whether a config carries a KubeNodeConfig document,
@@ -982,7 +995,8 @@ func networkDeviceByInterface(
 }
 
 // machineConfigDiff returns the Talos-native textual diff between two configs,
-// with secrets redacted. An empty string means no difference. It delegates to
+// with secrets redacted, after one line for each registry sign-in of which only a
+// secret changed. An empty string means no difference. It delegates to
 // configdiff.DiffConfigs, which encodes both sides with the canonical,
 // comments-stripped encoder before diffing.
 func machineConfigDiff(oldConfig, newConfig talosconfig.Provider) (string, error) {
@@ -994,7 +1008,31 @@ func machineConfigDiff(oldConfig, newConfig talosconfig.Provider) (string, error
 		return "", fmt.Errorf("compute machine config diff: %w", err)
 	}
 
-	return diff, nil
+	// The sign-ins come first, so the line limit of the plan cannot cut them off.
+	return changedRegistrySecrets(oldConfig, newConfig) + diff, nil
+}
+
+// changedRegistrySecrets returns one line for each registry whose sign-in differs
+// only in a secret. The redacted diff cannot show that, so without the line a new
+// password would neither appear in the plan nor be applied.
+func changedRegistrySecrets(oldConfig, newConfig talosconfig.Provider) string {
+	oldSignIns := oldConfig.RegistryAuthConfigs()
+	newSignIns := newConfig.RegistryAuthConfigs()
+
+	var lines strings.Builder
+
+	for _, host := range slices.Sorted(maps.Keys(newSignIns)) {
+		before, found := oldSignIns[host]
+		after := newSignIns[host]
+
+		if found && (before.Password() != after.Password() ||
+			before.Auth() != after.Auth() ||
+			before.IdentityToken() != after.IdentityToken()) {
+			fmt.Fprintf(&lines, "registry sign-in for %s changed (values not shown)\n", host)
+		}
+	}
+
+	return lines.String()
 }
 
 // logMachineConfigDrift prints the (already secret-redacted) diff so operators
@@ -1018,7 +1056,7 @@ func (p *Provisioner) logMachineConfigDrift(diff string) {
 
 // configFingerprint returns a short, stable hex fingerprint of a provider's
 // redacted, canonical, comments-stripped encoding — the same normalisation
-// machineConfigDiff uses, so equal fingerprints imply an empty diff.
+// machineConfigDiff uses, so equal fingerprints mean that at most a secret differs.
 func configFingerprint(provider talosconfig.Provider) string {
 	canonical, err := provider.
 		RedactSecrets(redactedSecretPlaceholder).

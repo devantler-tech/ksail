@@ -1,6 +1,7 @@
 package talosprovisioner_test
 
 import (
+	"strings"
 	"testing"
 
 	talosconfigmanager "github.com/devantler-tech/ksail/v7/pkg/fsutil/configmanager/talos"
@@ -84,7 +85,7 @@ func TestBuildDesiredNodeConfig_RemovesARegistrySignInWithItsPatch(t *testing.T)
 }
 
 // TestBuildDesiredNodeConfig_KeepsAPatchedRegistrySignIn verifies that a sign-in
-// whose patch file is still there causes no drift, and that its current value wins.
+// whose patch file is still there causes no drift.
 func TestBuildDesiredNodeConfig_KeepsAPatchedRegistrySignIn(t *testing.T) {
 	t.Parallel()
 
@@ -94,18 +95,71 @@ func TestBuildDesiredNodeConfig_KeepsAPatchedRegistrySignIn(t *testing.T) {
 	diff, err := talosprovisioner.MachineConfigDiffForTest(running, desired)
 	require.NoError(t, err)
 	assert.Empty(t, diff)
+}
 
-	rotated := desiredFor(t, running, sysctlPatch(`machine:
+// TestBuildDesiredNodeConfig_ReportsAChangedRegistrySecret verifies that a sign-in of
+// which only a secret changed is used and reported, without printing the secret. The
+// redacted diff alone would be empty.
+func TestBuildDesiredNodeConfig_ReportsAChangedRegistrySecret(t *testing.T) {
+	t.Parallel()
+
+	block := func(auth string) string {
+		return "machine:\n  registries:\n    config:\n      registry.example.com:\n" +
+			"        auth:\n          " + auth + "\n"
+	}
+
+	for name, patch := range map[string]string{
+		"password in the block":       registryAuthBlockPatch,
+		"auth in the block":           block("auth: first-password"),
+		"identity token in the block": block("identityToken: first-password"),
+		"password in the document":    registryAuthDocumentPatch,
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			running := runningFromPatches(t, sysctlPatch(patch))
+			desired := desiredFor(t, running,
+				sysctlPatch(strings.ReplaceAll(patch, "first-password", "second-password")))
+
+			signIn := desired.RegistryAuthConfigs()[patchedRegistryHost]
+			require.NotNil(t, signIn)
+			assert.Contains(t,
+				[]string{signIn.Password(), signIn.Auth(), signIn.IdentityToken()},
+				"second-password")
+
+			diff, err := talosprovisioner.MachineConfigDiffForTest(running, desired)
+			require.NoError(t, err)
+			assert.Equal(t,
+				"registry sign-in for registry.example.com changed (values not shown)\n", diff)
+		})
+	}
+}
+
+// TestBuildDesiredNodeConfig_UsesASignInDeclaredWithANewMirror verifies that a mirror
+// added to the patch files, which does not reach an existing node, does not keep the
+// sign-in for the same registry from that node.
+func TestBuildDesiredNodeConfig_UsesASignInDeclaredWithANewMirror(t *testing.T) {
+	t.Parallel()
+
+	mirror := sysctlPatch(`machine:
   registries:
-    config:
+    mirrors:
       registry.example.com:
-        auth:
-          username: robot
-          password: second-password
-`))
-	require.Contains(t, rotated.RegistryAuthConfigs(), patchedRegistryHost)
-	assert.Equal(t, "second-password",
-		rotated.RegistryAuthConfigs()[patchedRegistryHost].Password())
+        endpoints:
+          - https://mirror.example.com
+`)
+
+	for name, running := range map[string]talosconfig.Provider{
+		"node has the sign-in": runningFromPatches(t, sysctlPatch(registryAuthBlockPatch)),
+		"node has no sign-in":  runningFromPatches(t),
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			desired := desiredFor(t, running, sysctlPatch(registryAuthBlockPatch), mirror)
+			assert.Contains(t, desired.RegistryAuthConfigs(), patchedRegistryHost)
+		})
+	}
 }
 
 // TestBuildDesiredNodeConfig_KeepsTheSignInOfAMirror verifies that the sign-in KSail
@@ -139,4 +193,18 @@ func TestBuildDesiredNodeConfig_KeepsTheSignInOfAMirror(t *testing.T) {
 	assert.Equal(t, "mirror-password",
 		desired.RegistryAuthConfigs()[mirroredRegistryHost].Password())
 	assert.NotContains(t, desired.RegistryAuthConfigs(), patchedRegistryHost)
+
+	patched := desiredFor(t, running,
+		sysctlPatch(registryAuthBlockPatch), sysctlPatch(`machine:
+  registries:
+    config:
+      mirrored.example.com:
+        auth:
+          username: mirror-user
+          password: patched-password
+`))
+	diff, err := talosprovisioner.MachineConfigDiffForTest(running, patched)
+	require.NoError(t, err)
+	assert.Equal(t,
+		"registry sign-in for mirrored.example.com changed (values not shown)\n", diff)
 }
