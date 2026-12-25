@@ -67,10 +67,16 @@ var (
 	errStreamNumber = errors.New(
 		"error when reading response body: stream error: stream ID 543; INTERNAL_ERROR",
 	)
-	errStreamNumberAndStatus = errors.New("status 503: stream error: stream ID 7; INTERNAL_ERROR")
-	errUnrelated618          = errors.New("manifest too large: 618 bytes exceeds the limit")
-	errExpiredCredential     = errors.New("401 Unauthorized: jwt expired")
-	errContextDeadline       = errors.New(
+	errLastStreamNumber = errors.New(
+		"http2: server sent GOAWAY and closed the connection; LastStreamID=543, ErrCode=NO_ERROR",
+	)
+	errLastStreamNumberAndStatus = errors.New("status 503: GOAWAY; LastStreamID=7")
+	errStreamNumberAndStatus     = errors.New(
+		"status 503: stream error: stream ID 7; INTERNAL_ERROR",
+	)
+	errUnrelated618      = errors.New("manifest too large: 618 bytes exceeds the limit")
+	errExpiredCredential = errors.New("401 Unauthorized: jwt expired")
+	errContextDeadline   = errors.New(
 		"context deadline exceeded (Client.Timeout exceeded while awaiting headers)",
 	)
 	errRedirectLimit = errors.New(
@@ -253,4 +259,6 @@ func TestIsRetryable_IgnoresStreamNumbers(t *testing.T) {
 
 	assert.False(t, netretry.IsRetryable(errStreamNumber))
 	assert.True(t, netretry.IsRetryable(errStreamNumberAndStatus))
+	assert.False(t, netretry.IsRetryable(errLastStreamNumber))
+	assert.True(t, netretry.IsRetryable(errLastStreamNumberAndStatus))
 }
