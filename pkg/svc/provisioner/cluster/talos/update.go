@@ -99,9 +99,10 @@ func (p *Provisioner) maskUpdateResult(result *clusterupdate.UpdateResult) {
 }
 
 // autoscalerWipeNote tells the user that a wipe goes further than the disks of the permanent
-// nodes: autoscalerRecycleRequired replaces every autoscaler server for it.
-const autoscalerWipeNote = "; if it also applies to the workers, every autoscaler server is " +
-	"deleted and the autoscaler creates new ones"
+// nodes: autoscalerRecycleRequired replaces every autoscaler server for it when the
+// worker template changes too, whatever setting that is.
+const autoscalerWipeNote = "; if the worker settings change in the same update, every " +
+	"autoscaler server is deleted and the autoscaler creates new ones"
 
 // mergeDisruptiveChanges detects disruptive config changes (encryption, CNI, disk quota)
 // and merges them into the diff.
