@@ -94,7 +94,12 @@ func (p *Provisioner) addDockerNodes(
 	count int,
 	result *clusterupdate.UpdateResult,
 ) error {
-	err := CheckDockerHostKernel(ctx, p.dockerClient, p.options.TalosImage, p.logWriter)
+	err := p.useRunningImage(ctx, clusterName)
+	if err != nil {
+		return err
+	}
+
+	err = CheckDockerHostKernel(ctx, p.dockerClient, p.options.TalosImage, p.logWriter)
 	if err != nil {
 		return err
 	}

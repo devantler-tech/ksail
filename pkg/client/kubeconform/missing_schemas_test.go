@@ -267,16 +267,49 @@ func TestSchemaRefreshForgetsMissingSchemas(t *testing.T) {
 	require.NoError(t, client.ValidateBytes(t.Context(), "a.yaml", []byte(widget), opts))
 	require.Len(t, missingRecords(t, directory), 1)
 
+	// Starting is enough: the refresh fails for a type without a schema.
 	refresh, err := kubeconform.NewSchemaRefresh()
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = refresh.Close() })
+	require.Empty(t, missingRecords(t, directory))
 
-	// A refresh asks the catalog itself and keeps no record of its own.
-	err = client.ValidateBytes(
-		t.Context(), "a.yaml", []byte(widget), refresh.ValidationOptions(opts),
-	)
-	require.NoError(t, err)
+	refreshing := refresh.ValidationOptions(opts)
+	require.Error(t, client.PrecacheSchemas(t.Context(), []byte(widget), refreshing))
 	require.Equal(t, int32(2), catalog.requests.Load())
+
+	// Resources found while validating are not fetched beforehand. For them the refresh
+	// also asks the catalog itself, and leaves no record that would stop the commit.
+	require.NoError(t, client.ValidateBytes(t.Context(), "a.yaml", []byte(widget), refreshing))
+	require.Equal(t, int32(3), catalog.requests.Load())
+	require.Empty(t, missingRecords(t, refreshing.CacheDirectory))
 	require.NoError(t, refresh.Commit())
 	require.Empty(t, missingRecords(t, directory))
+
+	// The next ordinary run asks the catalog again.
+	require.NoError(t, client.ValidateBytes(t.Context(), "a.yaml", []byte(widget), opts))
+	require.Equal(t, int32(4), catalog.requests.Load())
+}
+
+// The engine reads a schema location as a URL and as a template. The cache folder's name
+// must therefore never become part of one.
+func TestCacheFolderNameMayHoldAnyCharacters(t *testing.T) {
+	t.Parallel()
+
+	for _, name := range []string{"100% done", "{{ draft"} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			catalog, client := newSchemaCatalog(t)
+			opts := ignoreMissing(filepath.Join(t.TempDir(), name))
+
+			for range 2 {
+				require.NoError(
+					t,
+					client.ValidateBytes(t.Context(), "a.yaml", []byte(widget), opts),
+				)
+			}
+
+			require.Equal(t, int32(1), catalog.requests.Load())
+		})
+	}
 }
