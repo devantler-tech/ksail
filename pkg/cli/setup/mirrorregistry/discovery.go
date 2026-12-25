@@ -2,6 +2,7 @@ package mirrorregistry
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/devantler-tech/ksail/v7/pkg/apis/cluster/v1alpha1"
@@ -87,8 +88,24 @@ func claimedByLongerCluster(registryName, clusterName string, otherClusters []st
 	return false
 }
 
-// DiscoverRegistriesByNetwork finds all registries connected to the cluster network.
-// This is a simplified version that doesn't require a cluster config object.
+// mergeRegistries appends the registries of extra that are not in registries yet.
+func mergeRegistries(registries, extra []dockerclient.RegistryInfo) []dockerclient.RegistryInfo {
+	for _, candidate := range extra {
+		known := slices.ContainsFunc(registries, func(reg dockerclient.RegistryInfo) bool {
+			return reg.ID == candidate.ID
+		})
+		if !known {
+			registries = append(registries, candidate)
+		}
+	}
+
+	return registries
+}
+
+// DiscoverRegistriesByNetwork finds all registries connected to the cluster network, and the ones
+// KSail labelled for the cluster that are not on that network: a delete that failed halfway has
+// already detached them (#9235), and after a failed create nothing tells which network to look at
+// (#8360). This is a simplified version that doesn't require a cluster config object.
 // Registries are filtered to only include those belonging to the specified cluster.
 func DiscoverRegistriesByNetwork(
 	cmd *cobra.Command,
@@ -112,7 +129,16 @@ func DiscoverRegistriesByNetwork(
 			return fmt.Errorf("list registries on network: %w", listErr)
 		}
 
-		registries = filterRegistriesByClusterName(discovered, clusterName, otherClusters)
+		labelled, listErr := registryMgr.ListRegistriesOfCluster(cmd.Context(), clusterName)
+		if listErr != nil {
+			return fmt.Errorf("list registries of cluster: %w", listErr)
+		}
+
+		registries = filterRegistriesByClusterName(
+			mergeRegistries(discovered, labelled),
+			clusterName,
+			otherClusters,
+		)
 
 		return nil
 	})

@@ -84,6 +84,12 @@ func registerDeleteFlags(cmd *cobra.Command, flags *deleteFlags) {
 //nolint:gochecknoglobals // dependency injection for tests
 var deleteUnmanagedGuardFunc = unmanagedClusterGuard
 
+// listDockerClustersFunc lists the clusters that exist in Docker, and says whether it could look at
+// all of them.
+//
+//nolint:gochecknoglobals // Injectable for tests, which have no Docker.
+var listDockerClustersFunc = discoverDockerClusters
+
 // runDeleteAction executes the cluster deletion with registry cleanup.
 func runDeleteAction(
 	cmd *cobra.Command,
@@ -174,6 +180,11 @@ func runResolvedDeleteAction(
 
 	// Delete the cluster
 	err = executeDelete(cmd, tmr, provisioner, resolved)
+	if errors.Is(err, clustererr.ErrClusterNotFound) &&
+		removeLeftoverRegistries(cmd, tmr, resolved, flags.storage, preDiscovered) {
+		return nil
+	}
+
 	if err != nil {
 		return err
 	}
@@ -191,6 +202,58 @@ func runResolvedDeleteAction(
 	)
 
 	return nil
+}
+
+// removeLeftoverRegistries removes the registries of a cluster that does not exist, and reports
+// whether it removed any. A create that failed after its registry stage leaves them behind, and
+// without this the user could only remove them with Docker (#8360).
+//
+// It takes only containers KSail labelled for this exact cluster, and nothing at all when a cluster
+// with that name turns up or Docker cannot tell: then the registries may still be in use.
+func removeLeftoverRegistries(
+	cmd *cobra.Command,
+	tmr timer.Timer,
+	resolved *lifecycle.ResolvedClusterInfo,
+	deleteStorage bool,
+	preDiscovered *mirrorregistry.DiscoveredRegistries,
+) bool {
+	if resolved.Provider != v1alpha1.ProviderDocker || preDiscovered == nil {
+		return false
+	}
+
+	leftovers := make([]dockerclient.RegistryInfo, 0, len(preDiscovered.Registries))
+
+	for _, reg := range preDiscovered.Registries {
+		if reg.IsKSailOwned && reg.ClusterName == resolved.ClusterName {
+			leftovers = append(leftovers, reg)
+		}
+	}
+
+	if len(leftovers) == 0 {
+		return false
+	}
+
+	existing, complete := listDockerClustersFunc(cmd.Context())
+	if _, exists := existing[resolved.ClusterName]; exists || !complete {
+		return false
+	}
+
+	notify.Infof(
+		cmd.OutOrStdout(),
+		"cluster '%s' does not exist, but its registries do",
+		resolved.ClusterName,
+	)
+
+	err := mirrorregistry.CleanupPreDiscoveredRegistries(
+		cmd, tmr, leftovers, deleteStorage, getCleanupDeps(),
+	)
+	if err != nil {
+		notify.Warningf(cmd.OutOrStdout(), "failed to remove the registries: %v", err)
+
+		return false
+	}
+
+	return true
 }
 
 // confirmAndReverifyDeleteTarget confirms non-AWS targets and rechecks the captured AWS identity.

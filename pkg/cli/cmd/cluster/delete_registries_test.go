@@ -3,6 +3,7 @@ package cluster_test
 import (
 	"bytes"
 	"context"
+	"errors"
 	"regexp"
 	"strings"
 	"sync"
@@ -11,6 +12,7 @@ import (
 	"github.com/devantler-tech/ksail/v7/pkg/cli/cmd/cluster"
 	"github.com/devantler-tech/ksail/v7/pkg/cli/ui/confirm"
 	dockerpkg "github.com/devantler-tech/ksail/v7/pkg/client/docker"
+	"github.com/devantler-tech/ksail/v7/pkg/svc/provisioner/cluster/clustererr"
 	"github.com/docker/docker/api/types/container"
 	"github.com/docker/docker/api/types/network"
 	"github.com/spf13/cobra"
@@ -26,9 +28,12 @@ const (
 	kindNetworkName         = "kind"
 )
 
+var errDockerBusy = errors.New("docker is busy")
+
 // registryState is what Docker knows about one registry container.
 type registryState struct {
 	name      string
+	owner     string // the cluster KSail labelled it for, if any
 	connected bool
 	removed   bool
 }
@@ -112,12 +117,17 @@ func (d *mirrorRegistryDocker) listContainers(
 			continue
 		}
 
+		labels := map[string]string{dockerpkg.RegistryLabelKey: registry.name}
+		if registry.owner != "" {
+			labels[dockerpkg.RegistryClusterLabelKey] = registry.owner
+		}
+
 		summaries = append(summaries, container.Summary{
 			ID:     containerID,
 			Names:  []string{"/" + registry.name},
 			Image:  dockerpkg.RegistryImageName,
 			State:  container.StateRunning,
-			Labels: map[string]string{dockerpkg.RegistryLabelKey: registry.name},
+			Labels: labels,
 		})
 	}
 
@@ -269,4 +279,103 @@ func TestDelete_DeclinedThenForced_RemovesMirrorRegistries(t *testing.T) {
 	_, removed = docker.state(mirrorRegistryID)
 	require.True(t, removed, "the forced delete must remove the mirror registry:\n%s", output)
 	requireOtherClusterRegistryKept(t, docker, "the forced delete")
+}
+
+// TestDelete_AfterFailedDelete_RemovesMirrorRegistries reproduces #9235: a delete that failed had
+// already taken the registries off the cluster's network, so the next delete did not find them.
+//
+//nolint:paralleltest // Cannot use t.Parallel() with t.Chdir() and t.Setenv() in helper
+func TestDelete_AfterFailedDelete_RemovesMirrorRegistries(t *testing.T) {
+	t.Cleanup(setupContextBasedTest(t, "kind-my-cluster", true, errDockerBusy))
+
+	docker := newMirrorRegistryDocker(t)
+	docker.registries[mirrorRegistryID].owner = "my-cluster"
+	docker.registries[otherClusterRegistryID].owner = "other-cluster"
+
+	_, err := runDelete(t, []string{"--force"}, "")
+	require.ErrorIs(t, err, errDockerBusy)
+
+	connected, removed := docker.state(mirrorRegistryID)
+	require.False(t, connected, "the failed delete detached the registry")
+	require.False(t, removed)
+
+	t.Cleanup(cluster.SetProvisionerFactoryForTests(fakeDeleteFactory{existsResult: true}))
+
+	output, err := runDelete(t, []string{"--force"}, "")
+	require.NoError(t, err)
+
+	_, removed = docker.state(mirrorRegistryID)
+	require.True(t, removed, "the next delete must remove the registry:\n%s", output)
+	requireOtherClusterRegistryKept(t, docker, "the next delete")
+}
+
+// TestDelete_MissingCluster_RemovesOnlyItsLeftovers covers a create that failed after its registry
+// stage (#8360): no cluster exists, but its registries still run.
+//
+//nolint:paralleltest // Cannot use t.Parallel() with t.Chdir() and t.Setenv() in helper
+func TestDelete_MissingCluster_RemovesOnlyItsLeftovers(t *testing.T) {
+	testCases := []struct {
+		name     string
+		owner    string
+		existing map[string]struct{}
+		complete bool
+		removed  bool
+	}{
+		{name: "labelled for the cluster", owner: "my-cluster", complete: true, removed: true},
+		{name: "without a label", complete: true},
+		{
+			name:     "a cluster with that name exists after all",
+			owner:    "my-cluster",
+			existing: map[string]struct{}{"my-cluster": {}},
+			complete: true,
+		},
+		{name: "Docker cannot list the clusters", owner: "my-cluster"},
+	}
+
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			t.Cleanup(setupContextBasedTest(t, "unrelated", false, nil))
+			t.Cleanup(cluster.ExportSetListDockerClusters(
+				func(context.Context) (map[string]struct{}, bool) {
+					return testCase.existing, testCase.complete
+				},
+			))
+
+			docker := newMirrorRegistryDocker(t)
+			docker.registries[mirrorRegistryID].owner = testCase.owner
+			docker.registries[otherClusterRegistryID].owner = "other-cluster"
+
+			output, err := runDelete(t, []string{"--name", "my-cluster", "--force"}, "")
+			if testCase.removed {
+				require.NoError(t, err)
+				require.Contains(t, output, "does not exist, but its registries do")
+			} else {
+				require.ErrorIs(t, err, clustererr.ErrClusterNotFound)
+			}
+
+			_, removed := docker.state(mirrorRegistryID)
+			require.Equal(t, testCase.removed, removed, output)
+			requireOtherClusterRegistryKept(t, docker, "delete")
+		})
+	}
+}
+
+// TestDelete_MissingCluster_ListsLeftoversBeforeAsking checks that the prompt names what a yes
+// removes, and that a no keeps it.
+//
+//nolint:paralleltest // Cannot use t.Parallel() with t.Chdir() and t.Setenv() in helper
+func TestDelete_MissingCluster_ListsLeftoversBeforeAsking(t *testing.T) {
+	t.Cleanup(setupContextBasedTest(t, "unrelated", false, nil))
+
+	docker := newMirrorRegistryDocker(t)
+	docker.registries[mirrorRegistryID].owner = "my-cluster"
+
+	t.Cleanup(confirm.SetTTYCheckerForTests(func() bool { return true }))
+
+	output, err := runDelete(t, []string{"--name", "my-cluster"}, "no\n")
+	require.ErrorIs(t, err, confirm.ErrDeletionCancelled)
+	require.Contains(t, output, mirrorRegistryName)
+
+	_, removed := docker.state(mirrorRegistryID)
+	require.False(t, removed)
 }

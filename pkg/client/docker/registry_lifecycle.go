@@ -287,6 +287,41 @@ func (rm *RegistryManager) ListRegistriesOnNetwork(
 	return registries, nil
 }
 
+// ListRegistriesOfCluster returns the registry containers KSail created for the given cluster, on any
+// network or on none. It goes only by KSail's own labels, never by the container's name.
+func (rm *RegistryManager) ListRegistriesOfCluster(
+	ctx context.Context,
+	clusterName string,
+) ([]RegistryInfo, error) {
+	if clusterName == "" {
+		return nil, nil
+	}
+
+	containers, err := rm.listAllRegistryImageContainers(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("failed to list registry containers: %w", err)
+	}
+
+	registries := make([]RegistryInfo, 0, len(containers))
+
+	for _, summary := range containers {
+		_, isKSailOwned := summary.Labels[RegistryLabelKey]
+		if !isKSailOwned || summary.Labels[RegistryClusterLabelKey] != clusterName ||
+			len(summary.Names) == 0 {
+			continue
+		}
+
+		registries = append(registries, RegistryInfo{
+			Name:         strings.TrimPrefix(summary.Names[0], "/"),
+			ID:           summary.ID,
+			IsKSailOwned: true,
+			ClusterName:  clusterName,
+		})
+	}
+
+	return registries, nil
+}
+
 // extractRegistryInfoIfOnNetwork checks if a container is on the target network and returns its info.
 func (rm *RegistryManager) extractRegistryInfoIfOnNetwork(
 	ctx context.Context,
