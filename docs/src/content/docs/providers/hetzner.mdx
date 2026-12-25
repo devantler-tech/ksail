@@ -477,7 +477,7 @@ KSail applies two independent firewall layers for Hetzner Talos clusters:
 > [!NOTE]
 > **Projects that keep firewall rules as files**: `ksail cluster update` does not change `talos/control-planes/ingress-firewall-rules.yaml`. If you use `allowedCidrs` and an older KSail version created this file, workers cannot join. Add your cluster subnet to `ingress` under `apid`, and your cluster subnet and `10.244.0.0/16` to `ingress` under `kubernetes-api`. Then run `ksail cluster update`.
 >
-> The generated rules assume the default Talos pod subnet, `10.244.0.0/16`. If you set another one, replace it under `kubernetes-api` and `kubelet` in this file, and under `kubelet` in `talos/workers/ingress-firewall-rules.yaml`.
+> The generated rules assume the default Talos pod subnet, `10.244.0.0/16`. If you set another one, replace it under `kubernetes-api` and `kubelet` in this file, and under `kubelet` in `talos/workers/ingress-firewall-rules.yaml`. KSail uses these files only if `talos/cluster/ingress-firewall-default-action.yaml` exists too. If one of the three is missing, its own rules replace yours.
 
 ## Operations
 

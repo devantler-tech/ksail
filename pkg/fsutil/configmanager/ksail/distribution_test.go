@@ -237,7 +237,7 @@ func TestIngressFirewallPatchesSuccess(t *testing.T) {
 		t.Parallel()
 
 		patches, err := configmanager.IngressFirewallPatchesForTest(
-			"10.244.0.0/16",
+			"10.0.0.0/16",
 			8472,
 			[]string{"192.168.1.0/24"},
 		)
@@ -248,14 +248,18 @@ func TestIngressFirewallPatchesSuccess(t *testing.T) {
 		assert.Contains(t, cpContent, "192.168.1.0/24")
 		assert.NotContains(t, cpContent, "0.0.0.0/0")
 
+		for _, rule := range []string{"apid", "kubernetes-api"} {
+			assert.Contains(t, networkRuleDocument(t, cpContent, rule), "10.0.0.0/16")
+		}
+
 		workerContent := string(patches[2].Content)
 		workerAPIRule := networkRuleDocument(t, workerContent, "apid")
 		assert.Contains(t, workerAPIRule, "192.168.1.0/24")
-		assert.Contains(t, workerAPIRule, "10.244.0.0/16")
+		assert.Contains(t, workerAPIRule, "10.0.0.0/16")
 		assert.NotContains(t, workerAPIRule, "0.0.0.0/0")
 
 		workerKubeletRule := networkRuleDocument(t, workerContent, "kubelet")
-		assert.Contains(t, workerKubeletRule, "10.244.0.0/16")
+		assert.Contains(t, workerKubeletRule, "10.0.0.0/16")
 		assert.NotContains(t, workerKubeletRule, "192.168.1.0/24")
 	})
 

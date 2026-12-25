@@ -1099,7 +1099,7 @@ var (
 // This generates three patches: a default action (ingress: block) for all nodes, plus
 // per-role NetworkRuleConfig documents for control-plane and worker nodes.
 // When allowedCIDRs is non-empty, the CP rules restrict apid and kubernetes-api access
-// to the specified CIDR blocks instead of 0.0.0.0/0.
+// to the specified CIDR blocks and the cluster networks that need it, instead of 0.0.0.0/0.
 // See: https://www.talos.dev/latest/talos-guides/network/ingress-firewall/
 func ingressFirewallPatches(
 	networkCIDR string,
