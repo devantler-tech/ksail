@@ -100,6 +100,7 @@ func checkNewCluster(
 	clusterCfg.Spec.Cluster.Distribution = distribution
 	clusterCfg.Spec.Cluster.Provider = provider
 
+	//nolint:wrapcheck // the tests compare the error as the command returns it.
 	return cluster.ExportCheckClusterIsNew(
 		t.Context(), &localregistry.Context{ClusterCfg: clusterCfg}, "local",
 	)
