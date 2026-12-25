@@ -488,7 +488,7 @@ export function registerCommands(deps: CommandDeps): void {
           await updateAfterPreview(cluster, {
             preview: (args) => executeWithProgress("Checking what would change...", async () => {
               outputChannel.show(true);
-              await previewClusterUpdate(args, outputChannel);
+              return previewClusterUpdate(args, outputChannel);
             }),
             // A notification, because the question opens by itself: a list or a modal message
             // takes the keyboard, so keys meant for the editor could start the update. VS Code

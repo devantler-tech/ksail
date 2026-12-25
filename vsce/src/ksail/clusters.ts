@@ -177,12 +177,13 @@ async function runClusterCommand(
   args: string[],
   failVerb: string,
   outputChannel?: vscode.OutputChannel
-): Promise<void> {
+): Promise<string> {
   const result = await runKsailCommand(args, undefined, outputChannel);
 
   if (result.exitCode !== 0) {
     throw new Error(`Failed to ${failVerb} cluster: ${result.stderr || result.stdout}`);
   }
+  return result.stdout + result.stderr;
 }
 
 /**
@@ -267,7 +268,7 @@ export async function initCluster(
 }
 
 /**
- * Print what an update would change, without changing anything.
+ * Print what an update would change, without changing anything. Returns what KSail printed.
  *
  * This is KSail's text output, not `--output json`: the JSON leaves out upgrades of
  * Kubernetes and of the distribution.
@@ -275,8 +276,8 @@ export async function initCluster(
 export async function previewClusterUpdate(
   args: string[],
   outputChannel?: vscode.OutputChannel
-): Promise<void> {
-  await runClusterCommand(args, "check what would change on the", outputChannel);
+): Promise<string> {
+  return runClusterCommand(args, "check what would change on the", outputChannel);
 }
 
 /**
