@@ -3,6 +3,7 @@ package talosprovisioner_test
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/devantler-tech/ksail/v7/pkg/apis/cluster/v1alpha1"
 	"github.com/devantler-tech/ksail/v7/pkg/client/docker"
@@ -92,6 +93,9 @@ func syncWithRunning(
 			func(context.Context, string) (talosconfig.Provider, error) {
 				return running.ControlPlane(), nil
 			},
+		).
+		WithAPIEndpointReachabilityCheckForTest(
+			func(context.Context, string, time.Duration) error { return nil },
 		)
 
 	diff := clusterupdate.NewEmptyUpdateResult()
