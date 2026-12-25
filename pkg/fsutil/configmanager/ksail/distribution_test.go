@@ -262,7 +262,6 @@ func TestIngressFirewallPatchesSuccess(t *testing.T) {
 		assert.Contains(t, workerKubeletRule, "10.0.0.0/16")
 		assert.NotContains(t, workerKubeletRule, "192.168.1.0/24")
 	})
-
 }
 
 // TestIngressFirewallPatchesNormalizesNetworkCIDR verifies that a host address in the network
