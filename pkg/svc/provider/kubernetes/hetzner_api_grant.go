@@ -80,9 +80,8 @@ func (p *Provider) priorNestedAPIGrant(ctx context.Context, namespace string) (b
 	return granted, nil
 }
 
-// A credential from another project must never authorize a firewall change.
-// Fresh exposure and an existing Gateway without a held port can still use
-// the host's ordinary Kubernetes networking.
+// A credential that cannot see every host server must never authorize a firewall change.
+// Exposure without a held port can still use the host's ordinary Kubernetes networking.
 func (p *Provider) readPriorExposureGrant(ctx context.Context, spec *APIExposureSpec) error {
 	scope := p.currentNestedAPIScope(ctx, spec.Namespace)
 	if scope != nil && scope.hostReadUncertain {
@@ -92,10 +91,16 @@ func (p *Provider) readPriorExposureGrant(ctx context.Context, spec *APIExposure
 	}
 
 	prior, err := p.priorNestedAPIGrant(ctx, spec.Namespace)
-	if errors.Is(err, errHetznerHostOutsideProject) {
+	if errors.Is(err, errHetznerHostServersUnavailable) {
 		service, readErr := p.nestedAPIService(ctx, spec.Namespace)
-		if apierrors.IsNotFound(readErr) || isUnheldGatewayService(spec, service) {
+		if apierrors.IsNotFound(readErr) || serviceShowsNoNestedAPIPortHold(service) {
 			spec.skipHetznerFirewall = true
+
+			_, _ = fmt.Fprintf(
+				os.Stderr,
+				"warning: the Hetzner host firewall is left unchanged and may block the nested API: %v\n",
+				err,
+			)
 
 			return nil
 		}
@@ -106,11 +111,6 @@ func (p *Provider) readPriorExposureGrant(ctx context.Context, spec *APIExposure
 	spec.priorGrant = prior
 
 	return err
-}
-
-func isUnheldGatewayService(spec *APIExposureSpec, service *corev1.Service) bool {
-	return spec.GatewayClassName != "" && serviceShowsNoNestedAPIPortHold(service) &&
-		service.Spec.Type == corev1.ServiceTypeClusterIP && serviceAPINodePort(service) == 0
 }
 
 // grantNestedAPI admits the NodePort of the nested cluster in namespace on its owned Hetzner
@@ -129,8 +129,21 @@ func (p *Provider) grantNestedAPI(
 		return nil
 	}
 
-	if err != nil || host == "" {
+	if err != nil {
 		return err
+	}
+
+	if host == "" {
+		scope := p.currentNestedAPIScope(ctx, service.Namespace)
+		if scope != nil && scope.leased {
+			_, _ = fmt.Fprintln(
+				os.Stderr,
+				"note: the nested API port is not opened in a Hetzner firewall, because "+
+					"KSail does not manage every host server and its firewall",
+			)
+		}
+
+		return nil
 	}
 
 	return p.grantOwnedNestedAPIPort(ctx, host, service, prior, result)
@@ -340,7 +353,9 @@ func (p *Provider) revokeNestedAPIPortWithCredential(
 	ctx context.Context, namespace string, service *corev1.Service,
 ) error {
 	host, err := p.ownedHetznerHost(ctx, false)
-	if apierrors.IsForbidden(err) && serviceShowsNoNestedAPIPortHold(service) {
+	// The port is held before the firewall changes, so a Service without a hold has no grant.
+	if (apierrors.IsForbidden(err) || errors.Is(err, errHetznerHostServersUnavailable)) &&
+		serviceShowsNoNestedAPIPortHold(service) {
 		return nil
 	}
 
@@ -472,15 +487,16 @@ func (r *ExposureResult) CleanupOnFailure(ctx context.Context, createErr error) 
 	return createErr
 }
 
-// ownedHetznerHost requires all host nodes to belong to one KSail cluster and
-// have its owned firewall applied. Names and addresses alone grant no authority.
+// ownedHetznerHost requires all servers that KSail created for the host to belong to one
+// KSail cluster and have its owned firewall applied. Names and addresses alone grant no
+// authority.
 func (p *Provider) ownedHetznerHost(ctx context.Context, requireAttached bool) (string, error) {
 	ids, err := p.hetznerHostNodeIDs(ctx, requireAttached)
 	if err != nil || len(ids) == 0 {
 		return "", err
 	}
 
-	host, servers, err := p.ownedHetznerServers(ctx, ids)
+	host, servers, err := p.ownedHetznerServers(ctx, ids, requireAttached)
 	if err != nil || host == "" {
 		return "", err
 	}
@@ -561,12 +577,15 @@ func hostFirewallApplied(servers []*hcloud.Server, firewallID int64) bool {
 	return true
 }
 
+// ownedHetznerServers returns the host's KSail-owned servers and their cluster name. At least
+// one owned server must prove the host. The Cluster Autoscaler's servers carry only their pool
+// label and no KSail firewall, so they neither prove nor prevent it. Any other server prevents
+// a grant (requireAll), while a revoke skips it so that it cannot leave an opened port behind.
 func (p *Provider) ownedHetznerServers(
 	ctx context.Context,
 	ids []int64,
+	requireAll bool,
 ) (string, []*hcloud.Server, error) {
-	var host string
-
 	servers := make([]*hcloud.Server, 0, len(ids))
 	missing := 0
 
@@ -582,31 +601,42 @@ func (p *Provider) ownedHetznerServers(
 			continue
 		}
 
-		if server.Labels[hetzner.LabelOwned] != hetzner.LabelOwnedValue {
+		if server.Labels[hetzner.LabelOwned] == hetzner.LabelOwnedValue {
+			servers = append(servers, server)
+		} else if requireAll && server.Labels[hetzner.LabelAutoscalerNodeGroup] == "" {
 			return "", nil, nil
 		}
-
-		name := server.Labels[hetzner.LabelClusterName]
-		if name == "" || (host != "" && host != name) {
-			return "", nil, ErrInvalidHetznerHost
-		}
-
-		host = name
-
-		servers = append(servers, server)
-	}
-
-	if missing == len(ids) {
-		return "", nil, fmt.Errorf("%w: %w", ErrInvalidHetznerHost, errHetznerHostOutsideProject)
 	}
 
 	if missing > 0 {
-		return "", nil, ErrInvalidHetznerHost
+		return "", nil, fmt.Errorf(
+			"%w: %w: %d of %d, check that %s belongs to the host's project",
+			ErrInvalidHetznerHost, errHetznerHostServersUnavailable,
+			missing, len(ids), v1alpha1.DefaultHetznerTokenEnvVar,
+		)
 	}
 
-	return host, servers, nil
+	host, err := hostClusterName(servers)
+
+	return host, servers, err
 }
 
-var errHetznerHostOutsideProject = errors.New(
+// hostClusterName returns the one cluster that all owned servers belong to, or "" without any.
+func hostClusterName(servers []*hcloud.Server) (string, error) {
+	host := ""
+
+	for _, server := range servers {
+		name := server.Labels[hetzner.LabelClusterName]
+		if name == "" || (host != "" && host != name) {
+			return "", ErrInvalidHetznerHost
+		}
+
+		host = name
+	}
+
+	return host, nil
+}
+
+var errHetznerHostServersUnavailable = errors.New(
 	"host servers are unavailable in the selected Hetzner project",
 )

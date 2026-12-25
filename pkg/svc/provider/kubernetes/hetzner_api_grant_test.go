@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"testing"
 
@@ -386,8 +387,8 @@ func newAPIGrantCloud(t *testing.T) *apiGrantCloud {
 			writer.Header().Set("Content-Type", "application/json")
 
 			switch {
-			case request.Method == http.MethodGet && request.URL.Path == "/servers/42":
-				cloud.writeHostServer(t, writer)
+			case request.Method == http.MethodGet && strings.HasPrefix(request.URL.Path, "/servers/"):
+				cloud.writeServer(t, writer, strings.TrimPrefix(request.URL.Path, "/servers/"))
 			case request.Method == http.MethodGet && request.URL.Path == "/firewalls":
 				cloud.writeFirewalls(t, writer)
 			case request.Method == http.MethodPost && request.URL.Path == "/firewalls/7/actions/set_rules":
@@ -466,10 +467,7 @@ func (cloud *apiGrantCloud) writeHostServer(t *testing.T, writer http.ResponseWr
 	t.Helper()
 
 	if cloud.state.foreignProject {
-		writer.WriteHeader(http.StatusNotFound)
-		assert.NoError(t, json.NewEncoder(writer).Encode(map[string]any{
-			"error": map[string]string{"code": "not_found", "message": "fixture missing server"},
-		}))
+		writeMissingServer(t, writer)
 
 		return
 	}
@@ -488,6 +486,39 @@ func (cloud *apiGrantCloud) writeHostServer(t *testing.T, writer http.ResponseWr
 		"id": 42, "name": "host-node", "labels": labels,
 		"public_net": map[string]any{"firewalls": firewalls},
 	}}))
+}
+
+func (cloud *apiGrantCloud) writeServer(t *testing.T, writer http.ResponseWriter, id string) {
+	t.Helper()
+
+	switch id {
+	case "42":
+		cloud.writeHostServer(t, writer)
+	case "43":
+		writeAutoscaledServer(t, writer)
+	default:
+		writeMissingServer(t, writer)
+	}
+}
+
+// The Cluster Autoscaler labels its servers with their pool only, and KSail attaches no
+// firewall to them.
+func writeAutoscaledServer(t *testing.T, writer http.ResponseWriter) {
+	t.Helper()
+
+	assert.NoError(t, json.NewEncoder(writer).Encode(map[string]any{"server": map[string]any{
+		"id": 43, "name": "pool-node", "labels": map[string]string{"hcloud/node-group": "pool"},
+		"public_net": map[string]any{"firewalls": nil},
+	}}))
+}
+
+func writeMissingServer(t *testing.T, writer http.ResponseWriter) {
+	t.Helper()
+
+	writer.WriteHeader(http.StatusNotFound)
+	assert.NoError(t, json.NewEncoder(writer).Encode(map[string]any{
+		"error": map[string]string{"code": "not_found", "message": "fixture missing server"},
+	}))
 }
 
 func newAPIGrantProvider(
@@ -592,8 +623,12 @@ func TestRevocationRequiresDeclaredHetznerHost(t *testing.T) {
 	t.Cleanup(server.Close)
 
 	cloud := &apiGrantCloud{client: hcloud.NewClient(hcloud.WithEndpoint(server.URL))}
-	provider := newAPIGrantProvider(t, cloud, "hcloud://42")
+	provider, client := newAPIGrantProviderWithClient(t, cloud, "hcloud://42")
+	require.NoError(t, client.CoreV1().Services("ksail-demo").Delete(
+		t.Context(), kubeprovider.APIServiceName, metav1.DeleteOptions{},
+	))
 
+	// Without the Service nothing shows whether its port was ever granted.
 	require.ErrorIs(t, provider.RevokeNestedAPIGrant(t.Context(), "ksail-demo"),
 		kubeprovider.ErrInvalidHetznerHost)
 }

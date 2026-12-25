@@ -5,12 +5,17 @@ import (
 	"crypto/rand"
 	"errors"
 	"fmt"
+	"os"
+	"os/signal"
 	"strings"
 	"sync/atomic"
+	"syscall"
+	"time"
 
 	coordinationv1 "k8s.io/api/coordination/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/util/duration"
 	utilnet "k8s.io/apimachinery/pkg/util/net"
 	coordinationclient "k8s.io/client-go/kubernetes/typed/coordination/v1"
 	"k8s.io/client-go/util/retry"
@@ -65,16 +70,29 @@ func (p *Provider) WithNestedAPILifecycle(
 	completed := false
 
 	if managed {
+		// The Lease has no expiry. Cancel on an interrupt so that it is released before the
+		// process stops. A second interrupt stops the process at once.
+		signalCtx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
+		defer stop()
+
+		context.AfterFunc(signalCtx, stop)
+
+		ctx = signalCtx
+
 		leases := p.client.CoordinationV1().Leases(metav1.NamespaceSystem)
 
 		lease, err := acquireNestedAPILifecycleLease(ctx, leases, namespace)
-		if err != nil {
+
+		switch {
+		case err == nil:
+			defer func() {
+				operationErr = finishNestedAPILifecycle(ctx, leases, lease, completed, operationErr)
+			}()
+		case apierrors.IsForbidden(err) && p.cannotChangeNestedAPIGrant(ctx, namespace):
+			scope.leased = false
+		default:
 			return err
 		}
-
-		defer func() {
-			operationErr = finishNestedAPILifecycle(ctx, leases, lease, completed, operationErr)
-		}()
 	}
 
 	err = ctx.Err()
@@ -89,6 +107,19 @@ func (p *Provider) WithNestedAPILifecycle(
 	completed = operationErr == nil
 
 	return operationErr
+}
+
+// cannotChangeNestedAPIGrant reports whether an operation on namespace needs no Lease: without a
+// Hetzner credential it cannot change the firewall, and no Service holds a granted port that it
+// could release.
+func (p *Provider) cannotChangeNestedAPIGrant(ctx context.Context, namespace string) bool {
+	if p.hetznerClient != nil {
+		return false
+	}
+
+	service, err := p.nestedAPIService(ctx, namespace)
+
+	return apierrors.IsNotFound(err) || serviceShowsNoNestedAPIPortHold(service)
 }
 
 func finishNestedAPILifecycle(
@@ -168,7 +199,7 @@ func acquireNestedAPILifecycleLease(
 	}
 
 	if err != nil {
-		return nil, nestedAPILeaseAcquireError(namespace, err)
+		return nil, nestedAPILeaseAcquireError(namespace, name, lease, err)
 	}
 
 	if !hasNestedAPILeaseIdentity(lease) || !isOwnedNestedAPILease(lease, name, owner) {
@@ -230,9 +261,21 @@ func isOwnedNestedAPILease(lease *coordinationv1.Lease, name, owner string) bool
 		*lease.Spec.HolderIdentity == owner && lease.Labels[LabelManagedBy] == LabelManagedByValue
 }
 
-func nestedAPILeaseAcquireError(namespace string, err error) error {
+func nestedAPILeaseAcquireError(
+	namespace, name string, existing *coordinationv1.Lease, err error,
+) error {
 	if apierrors.IsAlreadyExists(err) {
-		return fmt.Errorf("nested API lifecycle is busy for namespace %q: %w", namespace, err)
+		age := "an unknown time"
+		if existing != nil && !existing.CreationTimestamp.IsZero() {
+			age = duration.HumanDuration(time.Since(existing.CreationTimestamp.Time))
+		}
+
+		return fmt.Errorf(
+			"nested API lifecycle is busy for namespace %q: Lease %s/%s has existed for %s; "+
+				"if no other ksail process is working on this cluster and its Hetzner firewall "+
+				"actions have finished, delete the Lease and retry: %w",
+			namespace, metav1.NamespaceSystem, name, age, err,
+		)
 	}
 
 	return fmt.Errorf("acquire nested API lifecycle for namespace %q: %w", namespace, err)
