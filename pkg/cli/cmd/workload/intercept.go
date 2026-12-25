@@ -1,6 +1,7 @@
 package workload
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -318,12 +319,12 @@ func runInterceptCommand(cmd *cobra.Command, deployment string, opts interceptOp
 	ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	kubeconfigPath, err := kubeconfig.GetKubeconfigPath(cmd)
+	kubeconfigPath, kubeContext, err := kubeconfig.GetTarget(cmd)
 	if err != nil {
 		return fmt.Errorf("resolve kubeconfig: %w", err)
 	}
 
-	client, restConfig, err := newMirrorClients(kubeconfigPath, opts.context)
+	client, restConfig, err := newMirrorClients(kubeconfigPath, cmp.Or(opts.context, kubeContext))
 	if err != nil {
 		return cleanInterceptCancellation(ctx, err)
 	}

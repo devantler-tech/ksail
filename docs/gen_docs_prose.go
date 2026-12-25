@@ -318,6 +318,8 @@ When using Talos with Omni, Omni generates the context name; set ` + bt + `spec.
 
 **Context and cluster name:** a blank context is derived from the cluster name. When ` + bt + `metadata.name` + bt + ` names the cluster, ` + bt + `ksail cluster diff` + bt + ` and ` + bt + `ksail cluster update` + bt + ` reach it through a custom context, such as an OIDC context; a context that follows the naming convention above follows the cluster name instead. ` + bt + `ksail cluster create` + bt + `, a recreation during ` + bt + `ksail cluster update` + bt + `, and the ` + bt + `--name` + bt + ` flag use the context derived from the cluster name. GKE and AKS read the cluster name from the context, so they always derive it.
 
+**Which cluster ` + bt + `ksail workload` + bt + ` commands use:** the ` + bt + `--context` + bt + ` flag, then this field, then the context selected in the kubeconfig. Name the context here when your kubeconfig holds more than one cluster, so that a command never reaches the wrong one. With ` + bt + `--kubeconfig` + bt + `, this field is ignored, and the context selected in that file is used.
+
 **Timeout format:** Go duration string (e.g., ` + bt + `30s` + bt + `, ` + bt + `5m` + bt + `, ` + bt + `1h` + bt + `)`
 
 // cniDetails provides prose after the CNI enum list.

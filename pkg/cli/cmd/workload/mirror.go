@@ -2,6 +2,7 @@ package workload
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -220,12 +221,12 @@ func NewMirrorCmd() *cobra.Command {
 // runMirrorCommand chains the Phase-1 mirror primitives end-to-end: resolve →
 // select tap point → inject/reuse tap → wait → capture → summarize.
 func runMirrorCommand(cmd *cobra.Command, deployment string, opts mirrorOptions) error {
-	kubeconfigPath, err := kubeconfig.GetKubeconfigPath(cmd)
+	kubeconfigPath, kubeContext, err := kubeconfig.GetTarget(cmd)
 	if err != nil {
 		return fmt.Errorf("resolve kubeconfig: %w", err)
 	}
 
-	client, restConfig, err := newMirrorClients(kubeconfigPath, opts.context)
+	client, restConfig, err := newMirrorClients(kubeconfigPath, cmp.Or(opts.context, kubeContext))
 	if err != nil {
 		return err
 	}

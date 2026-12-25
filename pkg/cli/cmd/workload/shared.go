@@ -173,7 +173,7 @@ func newKubectlCommand(creator kubectlCommandCreator) *cobra.Command {
 }
 
 // wrapWithKubeconfigResolution adds a PersistentPreRunE hook that re-resolves the
-// kubeconfig path after cobra has parsed all flags, honoring the --config flag.
+// kubeconfig path and context after cobra has parsed all flags, honoring the --config flag.
 // It chains to any existing PersistentPreRunE or PersistentPreRun on the command.
 func wrapWithKubeconfigResolution(cmd *cobra.Command) {
 	origPersistentPreRunE := cmd.PersistentPreRunE
@@ -184,7 +184,7 @@ func wrapWithKubeconfigResolution(cmd *cobra.Command) {
 		// so path resolution picks up the freshly written kubeconfig.
 		kubeconfighook.MaybeRefreshOmniKubeconfig(child)
 
-		err := settleKubeconfigFlag(cmd, child)
+		err := settleTargetFlags(cmd, child)
 		if err != nil {
 			return err
 		}
@@ -208,10 +208,11 @@ func wrapWithKubeconfigResolution(cmd *cobra.Command) {
 	cmd.PersistentPreRun = nil
 }
 
-// settleKubeconfigFlag gives child its kubeconfig. The flag belongs to owner, and a sub-command such as
-// `create namespace` does not inherit it but does use its value. ksail.yaml is read only when the user
-// named no file, so --kubeconfig still works while the config is broken.
-func settleKubeconfigFlag(owner, child *cobra.Command) error {
+// settleTargetFlags gives child its kubeconfig and context. The flags belong to owner, and a sub-command
+// such as `create namespace` does not inherit them but does use their values. ksail.yaml is read only
+// when the user named no file, so --kubeconfig still works while the config is broken. Its context goes
+// with its kubeconfig: a file named on the command line may not have it. --context always wins.
+func settleTargetFlags(owner, child *cobra.Command) error {
 	kubeconfigFlag := owner.Flags().Lookup("kubeconfig")
 	if kubeconfigFlag == nil {
 		return nil
@@ -220,9 +221,17 @@ func settleKubeconfigFlag(owner, child *cobra.Command) error {
 	var resolvedPath string
 
 	if !kubeconfigFlag.Changed {
-		path, err := kubeconfig.GetKubeconfigPath(child)
+		path, kubeContext, err := kubeconfig.GetTarget(child)
 		if err != nil {
 			return fmt.Errorf("resolve kubeconfig: %w", err)
+		}
+
+		contextFlag := owner.Flags().Lookup("context")
+		if contextFlag != nil && !contextFlag.Changed {
+			err = contextFlag.Value.Set(kubeContext)
+			if err != nil {
+				return fmt.Errorf("failed to set context flag: %w", err)
+			}
 		}
 
 		resolvedPath = path

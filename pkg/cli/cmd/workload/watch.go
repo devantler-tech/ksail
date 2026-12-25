@@ -498,12 +498,12 @@ func applyAndReport(
 // (e.g., no kubeconfig, cluster unreachable). The caller should treat
 // a nil return as "Flux is unavailable; skip selective reconciliation".
 func tryCreateFluxReconciler(cmd *cobra.Command) *flux.Reconciler {
-	kubeconfigPath, err := kubeconfig.GetKubeconfigPath(cmd)
+	kubeconfigPath, kubeContext, err := kubeconfig.GetTarget(cmd)
 	if err != nil {
 		return nil
 	}
 
-	reconciler, err := flux.NewReconciler(kubeconfigPath)
+	reconciler, err := flux.NewReconciler(kubeconfigPath, kubeContext)
 	if err != nil {
 		return nil
 	}
@@ -637,7 +637,7 @@ func hasKustomizationFile(dir string) bool {
 // The provided context is forwarded to the cobra command so that Ctrl+C
 // (which cancels ctx) also terminates an in-flight apply promptly.
 func runKubectlApply(ctx context.Context, cmd *cobra.Command, dir string) error {
-	kubeconfigPath, err := kubeconfig.GetKubeconfigPath(cmd)
+	kubeconfigPath, kubeContext, err := kubeconfig.GetTarget(cmd)
 	if err != nil {
 		return fmt.Errorf("resolve kubeconfig: %w", err)
 	}
@@ -646,7 +646,7 @@ func runKubectlApply(ctx context.Context, cmd *cobra.Command, dir string) error 
 		In:     os.Stdin,
 		Out:    cmd.OutOrStdout(),
 		ErrOut: cmd.ErrOrStderr(),
-	})
+	}).WithKubeContext(kubeContext)
 
 	applyCmd := client.CreateApplyCommand(kubeconfigPath)
 

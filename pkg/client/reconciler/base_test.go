@@ -38,7 +38,7 @@ func TestNewBaseWithClient_NilClient(t *testing.T) {
 func TestNewBase_InvalidPath(t *testing.T) {
 	t.Parallel()
 
-	_, err := reconciler.NewBase("/nonexistent/path/to/kubeconfig")
+	_, err := reconciler.NewBase("/nonexistent/path/to/kubeconfig", "")
 
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "build rest config")
@@ -106,7 +106,7 @@ func TestNew_InvalidKubeconfig(t *testing.T) {
 		return &SampleReconciler{Base: base, Name: "test"}
 	}
 
-	result, err := reconciler.New("/invalid/kubeconfig", constructor)
+	result, err := reconciler.New("/invalid/kubeconfig", "", constructor)
 
 	require.Error(t, err)
 	assert.Nil(t, result)

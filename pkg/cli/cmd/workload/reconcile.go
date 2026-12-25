@@ -164,6 +164,7 @@ func runReconcileWithDiagnostics(
 		context.WithoutCancel(cmd.Context()),
 		cmd.OutOrStdout(),
 		kubeconfigPath,
+		clusterCfg.Spec.Cluster.Connection.Context,
 		gitOpsEngine,
 	)
 
@@ -270,6 +271,8 @@ func executeReconciliation(
 	timeout time.Duration,
 	outputTimer timer.Timer,
 ) error {
+	kubeContext := clusterCfg.Spec.Cluster.Connection.Context
+
 	// Check both config and detected distribution for KWOK.
 	// When no ksail.yaml exists (e.g. init=false), clusterCfg.Spec.Cluster.Distribution
 	// defaults to empty; fall back to detecting from the active kubeconfig context.
@@ -277,7 +280,7 @@ func executeReconciliation(
 	// is never overridden by kubeconfig-based detection.
 	dist := clusterCfg.Spec.Cluster.Distribution
 	if dist == "" {
-		info, detectErr := clusterdetector.DetectInfo(cmd.Context(), kubeconfigPath, "")
+		info, detectErr := clusterdetector.DetectInfo(cmd.Context(), kubeconfigPath, kubeContext)
 		if detectErr == nil {
 			dist = info.Distribution
 		}
@@ -291,9 +294,9 @@ func executeReconciliation(
 
 	switch gitOpsEngine {
 	case v1alpha1.GitOpsEngineArgoCD:
-		return reconcileArgoCD(cmd, kubeconfigPath, timeout, outputTimer)
+		return reconcileArgoCD(cmd, kubeconfigPath, kubeContext, timeout, outputTimer)
 	case v1alpha1.GitOpsEngineFlux:
-		return reconcileFlux(cmd, kubeconfigPath, timeout, outputTimer)
+		return reconcileFlux(cmd, kubeconfigPath, kubeContext, timeout, outputTimer)
 	case v1alpha1.GitOpsEngineNone:
 		return errGitOpsEngineRequired
 	default:
@@ -305,11 +308,11 @@ func executeReconciliation(
 // It uses ProgressGroup to show per-resource reconciliation status in real-time.
 func reconcileFlux(
 	cmd *cobra.Command,
-	kubeconfigPath string,
+	kubeconfigPath, kubeContext string,
 	timeout time.Duration,
 	outputTimer timer.Timer,
 ) error {
-	fluxReconciler, err := flux.NewReconciler(kubeconfigPath)
+	fluxReconciler, err := flux.NewReconciler(kubeconfigPath, kubeContext)
 	if err != nil {
 		return fmt.Errorf("create flux reconciler: %w", err)
 	}
@@ -726,11 +729,11 @@ func topologicalSortKustomizations(
 // It uses ProgressGroup to show per-application reconciliation status in real-time.
 func reconcileArgoCD(
 	cmd *cobra.Command,
-	kubeconfigPath string,
+	kubeconfigPath, kubeContext string,
 	timeout time.Duration,
 	outputTimer timer.Timer,
 ) error {
-	argoReconciler, err := argocd.NewReconciler(kubeconfigPath)
+	argoReconciler, err := argocd.NewReconciler(kubeconfigPath, kubeContext)
 	if err != nil {
 		return fmt.Errorf("create argocd reconciler: %w", err)
 	}
