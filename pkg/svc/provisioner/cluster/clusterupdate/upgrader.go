@@ -34,6 +34,12 @@ type UpgradeChecker interface {
 	CheckKubernetesUpgrade(ctx context.Context, toVersion string) error
 }
 
+// KubernetesPathChecker is implemented by upgraders that cannot reach every newer Kubernetes
+// version from the running one. It returns an error that says what to do instead.
+type KubernetesPathChecker interface {
+	CheckKubernetesPath(fromVersion, toVersion string) error
+}
+
 // UpgraderMetadata is the static-per-call descriptor an Upgrader exposes for the
 // version-reconciliation orchestrator: the OCI image references used for version
 // discovery, the version pins implied by the distribution itself, and the image

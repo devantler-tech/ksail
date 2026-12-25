@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -174,6 +175,49 @@ func TestInstaller_Images_RetriesOnlyTemporaryErrors(t *testing.T) {
 	}
 }
 
+// Installing tries again like listing the images does. Without a cluster, it then fails at kubectl.
+func TestInstaller_Install_RetriesOnlyTemporaryErrors(t *testing.T) {
+	for _, testCase := range []struct {
+		name         string
+		status       int
+		failures     int64
+		wantRequests int64
+		wantError    string
+	}{
+		{"recovers", http.StatusServiceUnavailable, 2, 3, "kubectl apply failed"},
+		{"keeps failing", http.StatusServiceUnavailable, 100, 4, "failed to fetch manifest: status 503"},
+		{"missing file", http.StatusNotFound, 100, 1, "failed to fetch manifest: status 404"},
+	} {
+		t.Run(testCase.name, func(t *testing.T) {
+			temporary := t.TempDir()
+			t.Setenv("TMPDIR", temporary)
+
+			server, requests := newFailingManifestServer(t, testCase.status, testCase.failures)
+
+			installer := localpathstorageinstaller.NewInstaller(
+				filepath.Join(temporary, "no-kubeconfig"),
+				"test-context",
+				30*time.Second,
+				v1alpha1.DistributionVanilla,
+			)
+			localpathstorageinstaller.SetManifestServerForTest(
+				installer,
+				server.URL,
+				server.Client().Transport,
+			)
+
+			err := installer.Install(t.Context())
+
+			require.ErrorContains(t, err, testCase.wantError)
+			assert.Equal(t, testCase.wantRequests, requests.Load())
+
+			left, err := os.ReadDir(temporary)
+			require.NoError(t, err)
+			assert.Empty(t, left, "the downloaded manifest must be removed")
+		})
+	}
+}
+
 func TestInstaller_ManifestURLDefaultsToUpstream(t *testing.T) {
 	t.Parallel()
 
@@ -270,4 +314,40 @@ func TestInstaller_Images_GivesUpOnASilentServer(t *testing.T) {
 		assert.Equal(t, int64(4), transport.calls.Load())
 		assert.Less(t, time.Since(start), 3*time.Minute)
 	})
+}
+
+// unreachableTransport fails the first requests the way a machine without a network does.
+type unreachableTransport struct {
+	next     http.RoundTripper
+	failures int64
+	calls    atomic.Int64
+}
+
+func (u *unreachableTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	if u.calls.Add(1) <= u.failures {
+		return nil, syscall.ENETUNREACH
+	}
+
+	return u.next.RoundTrip(req) //nolint:wrapcheck // test double passes the error through.
+}
+
+func TestInstaller_Images_RetriesWhenTheNetworkIsUnreachable(t *testing.T) {
+	t.Parallel()
+
+	server, _ := newManifestServer(t)
+	transport := &unreachableTransport{next: server.Client().Transport, failures: 2}
+
+	installer := localpathstorageinstaller.NewInstaller(
+		"/path/to/kubeconfig",
+		"test-context",
+		30*time.Second,
+		v1alpha1.DistributionVanilla,
+	)
+	localpathstorageinstaller.SetManifestServerForTest(installer, server.URL, transport)
+
+	images, err := installer.Images(t.Context())
+
+	require.NoError(t, err)
+	assert.NotEmpty(t, images)
+	assert.Equal(t, int64(3), transport.calls.Load())
 }

@@ -59,6 +59,12 @@ type updateOrchestrator struct {
 	// cluster, so a baseline read before it is stale. It is set before each step
 	// that can write, never after, so a failed or partial step also counts.
 	versionsReconciled bool
+	// baseline is the live configuration, read before version reconciliation.
+	baseline *clusterBaseline
+	// agreed is what the user agreed to before the first version upgrade, or nil before that.
+	agreed *updateConsent
+	// shown holds the changes that the user has seen.
+	shown *clusterupdate.UpdateResult
 
 	// distributionTarget is the distribution version this run upgraded to, or would upgrade
 	// to in a dry run. It is empty when the distribution version stays as it is.
@@ -163,15 +169,13 @@ func (o *updateOrchestrator) runVerifiedProvisioner(
 		return o.runEKSUpdate(provisioner, outputTimer)
 	}
 
-	var baseline *clusterBaseline
-
 	updater, supportsUpdate := provisioner.(clusterprovisioner.Updater)
 	if supportsUpdate {
 		// Version reconciliation can mutate snapshots, autoscaler configuration and
 		// nodes before the regular diff. Refuse an unknown baseline first.
 		var err error
 
-		baseline, err = o.readBaseline(updater)
+		o.baseline, err = o.readBaseline(updater)
 		if err != nil {
 			return err
 		}
@@ -199,12 +203,12 @@ func (o *updateOrchestrator) runVerifiedProvisioner(
 	// Reading the live configuration takes a minute or more on a large remote
 	// cluster, so read it again only when reconciliation may have changed it.
 	if o.versionsReconciled {
-		baseline = nil
+		o.baseline = nil
 	}
 
 	// Compute full diff; return error if current config cannot be retrieved
 	// instead of falling back to recreation, which would be destructive.
-	currentSpec, diff, diffErr := o.computeUpdateDiff(updater, baseline)
+	currentSpec, diff, diffErr := o.computeUpdateDiff(updater, o.baseline)
 	if diffErr != nil {
 		return diffErr
 	}
@@ -216,7 +220,7 @@ func (o *updateOrchestrator) runVerifiedProvisioner(
 	}
 
 	// Display changes summary
-	displayChangesSummary(o.cmd, diff)
+	o.showChanges(diff)
 
 	return o.applyOrReportChanges(updater, currentSpec, diff, outputTimer)
 }
@@ -336,6 +340,11 @@ func (o *updateOrchestrator) reconcileVersions(
 		return false, fmt.Errorf("failed to get current versions: %w", err)
 	}
 
+	err = o.checkPinnedKubernetes(upgrader, currentVersions)
+	if err != nil {
+		return false, err
+	}
+
 	// Distribution version first (the runtime must support the target K8s version).
 	recreated, err := o.reconcileDistributionVersion(upgrader, resolver, currentVersions)
 	if err != nil {
@@ -366,6 +375,48 @@ func (o *updateOrchestrator) reconcileVersions(
 	}
 
 	return o.reconcileKubernetesVersion(upgrader, resolver, currentVersions)
+}
+
+// pinnedKubernetesVersion returns the Kubernetes version to end on, or "" for the latest one.
+func (o *updateOrchestrator) pinnedKubernetesVersion(upgrader clusterupdate.Upgrader) string {
+	// An explicit spec.cluster.kubernetesVersion wins; otherwise the upgrader may
+	// pin the Kubernetes version implicitly (VCluster bakes it into the embedded SDK
+	// image, so it cannot be reached by a discovery-driven recreation).
+	pin := strings.TrimSpace(o.ctx.ClusterCfg.Spec.Cluster.KubernetesVersion)
+	if pin == "" {
+		pin = strings.TrimSpace(upgrader.PinnedKubernetesVersion())
+	}
+
+	return pin
+}
+
+// checkPinnedKubernetes refuses a Kubernetes version that the cluster cannot be upgraded to before
+// the distribution is upgraded in place. A recreated cluster starts at any version.
+func (o *updateOrchestrator) checkPinnedKubernetes(
+	upgrader clusterupdate.Upgrader,
+	current *clusterupdate.VersionInfo,
+) error {
+	pin := o.pinnedKubernetesVersion(upgrader)
+	if pin == "" || !upgradesDistributionInPlace(upgrader) {
+		return nil
+	}
+
+	target, reason, err := normalizePinnedVersion(pin, current.KubernetesVersion)
+	if err != nil || reason != pinnedVersionProceed {
+		return err
+	}
+
+	checker, ok := upgrader.(clusterupdate.KubernetesPathChecker)
+	if !ok {
+		return nil
+	}
+
+	err = checker.CheckKubernetesPath(current.KubernetesVersion, target)
+	if err != nil {
+		return fmt.Errorf("check pinned Kubernetes version: %w", err)
+	}
+
+	return nil
 }
 
 // reconcileDistributionVersion reconciles the distribution (OS) version: it caps
@@ -411,14 +462,7 @@ func (o *updateOrchestrator) reconcileKubernetesVersion(
 	resolver versionresolver.Resolver,
 	currentVersions *clusterupdate.VersionInfo,
 ) (bool, error) {
-	// An explicit spec.cluster.kubernetesVersion wins; otherwise the upgrader may
-	// pin the Kubernetes version implicitly (VCluster bakes it into the embedded SDK
-	// image, so it cannot be reached by a discovery-driven recreation).
-	pin := strings.TrimSpace(o.ctx.ClusterCfg.Spec.Cluster.KubernetesVersion)
-	if pin == "" {
-		pin = strings.TrimSpace(upgrader.PinnedKubernetesVersion())
-	}
-
+	pin := o.pinnedKubernetesVersion(upgrader)
 	if pin != "" {
 		if planner, ok := upgrader.(clusterupdate.KubernetesUpgradePlanner); ok {
 			var err error
@@ -567,16 +611,27 @@ func (o *updateOrchestrator) executeVersionUpgrade(params versionUpgradeParams) 
 		return o.reportVersionUpgradeDryRun(params.upgradeType, path)
 	}
 
-	o.versionsReconciled = true
-
-	if params.upgradeType == distributionLabel {
-		err = o.reconcileCNIBeforeDistributionUpgrade(params.upgrader)
-		if err != nil {
-			return false, err
-		}
+	proceed, err := o.prepareVersionUpgrade(params)
+	if err != nil || !proceed {
+		return !proceed && err == nil, err
 	}
 
 	return o.applyVersionUpgradePath(params, path)
+}
+
+// prepareVersionUpgrade settles the planned changes, and then the CNI that a distribution upgrade
+// needs. It returns whether the upgrade should proceed.
+func (o *updateOrchestrator) prepareVersionUpgrade(params versionUpgradeParams) (bool, error) {
+	proceed, err := o.settleBeforeUpgrade(
+		params.upgrader, o.recreatesCluster(params.upgrader, params.upgradeType),
+	)
+	if err != nil || !proceed || params.upgradeType != distributionLabel {
+		return proceed, err
+	}
+
+	err = o.reconcileCNIBeforeDistributionUpgrade(params.upgrader)
+
+	return err == nil, err
 }
 
 // handleUpgradePathError maps a ComputeUpgradePath failure to the right outcome:
@@ -727,7 +782,7 @@ func (o *updateOrchestrator) handleRecreationUpgrade(
 
 	// Under --output json the recreation is the run's result: record it as the
 	// one document, in the shape `cluster diff --include-version-drift` reports.
-	if getOutputFormat(o.cmd) == outputFormatJSON {
+	if getOutputFormat(o.cmd) == outputFormatJSON && o.shown == nil {
 		emitDiffJSON(o.cmd, &clusterupdate.UpdateResult{
 			RecreateRequired: []clusterupdate.Change{{
 				Field:    strings.ToLower(upgradeType) + ".version",
@@ -753,11 +808,7 @@ const (
 
 // reportRecreation says so when upgrading a version deletes the cluster.
 func (o *updateOrchestrator) reportRecreation(upgrader clusterupdate.Upgrader, label string) {
-	if versionUpgradeCategory(
-		o.ctx,
-		upgrader,
-		label,
-	) == clusterupdate.ChangeCategoryRecreateRequired {
+	if o.recreatesCluster(upgrader, label) {
 		notify.Infof(progressWriter(o.cmd),
 			"This %s upgrade deletes and recreates the cluster.", label)
 	}
@@ -837,7 +888,10 @@ func (o *updateOrchestrator) executePinnedUpgrade(
 		return false, err
 	}
 
-	o.versionsReconciled = true
+	proceed, err = o.settleBeforeUpgrade(upgrader, o.recreatesCluster(upgrader, label))
+	if err != nil || !proceed {
+		return !proceed && err == nil, err
+	}
 
 	if dimension == distributionLabel {
 		err = o.reconcileCNIBeforeDistributionUpgrade(upgrader)
@@ -1814,6 +1868,15 @@ func (o *updateOrchestrator) repairEKSComponentState() error {
 // handleRecreateRequired warns about recreate-required changes and proceeds
 // with recreation, prompting for confirmation unless --force is set.
 func (o *updateOrchestrator) handleRecreateRequired(diff *clusterupdate.UpdateResult) error {
+	if o.agreed == nil || !o.agreed.recreate {
+		reportRecreateRequired(o.cmd, diff)
+	}
+
+	return o.executeRecreateFlow()
+}
+
+// reportRecreateRequired says which changes need a new cluster.
+func reportRecreateRequired(cmd *cobra.Command, diff *clusterupdate.UpdateResult) {
 	var block strings.Builder
 
 	fmt.Fprintf(&block, "%d changes require cluster recreation:\n", len(diff.RecreateRequired))
@@ -1825,9 +1888,7 @@ func (o *updateOrchestrator) handleRecreateRequired(diff *clusterupdate.UpdateRe
 		)
 	}
 
-	notify.Warningf(o.cmd.OutOrStderr(), "%s", strings.TrimRight(block.String(), "\n"))
-
-	return o.executeRecreateFlow()
+	notify.Warningf(cmd.OutOrStderr(), "%s", strings.TrimRight(block.String(), "\n"))
 }
 
 // errUpdateChangesFailed signals that one or more changes failed to apply during
@@ -1969,20 +2030,9 @@ func finalizeInPlaceApply(
 func (o *updateOrchestrator) executeRecreateFlow() error {
 	outputTimer := flags.MaybeTimer(o.cmd, o.deps.Timer)
 
-	err := checkDockerHost(o.cmd, o.ctx.ClusterCfg, getLocalRegistryDeps())
-	if err != nil {
+	proceed, err := o.agreeToRecreate()
+	if err != nil || !proceed {
 		return err
-	}
-
-	proceed, err := confirmRecreate(o.cmd, o.clusterName, o.consent)
-	if err != nil {
-		return err
-	}
-
-	if !proceed {
-		o.cancelled = true
-
-		return nil
 	}
 
 	err = lifecycle.VerifyAWSOwnershipBeforeMutation(

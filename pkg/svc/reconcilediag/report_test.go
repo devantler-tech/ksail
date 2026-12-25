@@ -184,7 +184,7 @@ func TestWarningEvent_String_ShortensVerboseMessage(t *testing.T) {
 	t.Parallel()
 
 	// A real Flux health-check timeout message: sub-second precision is trimmed
-	// and the bracketed resource list collapses to a count.
+	// and the resources it waited for are named without their status.
 	evt := reconcilediag.WarningEvent{
 		Age:  0,
 		Kind: "Kustomization",
@@ -197,9 +197,131 @@ func TestWarningEvent_String_ShortensVerboseMessage(t *testing.T) {
 	got := evt.String()
 	assert.Contains(t, got, "0s ago  Kustomization/infrastructure-controllers")
 	assert.Contains(t, got, "health check failed after 25m")
-	assert.Contains(t, got, "2 resources")
+	assert.Contains(
+		t,
+		got,
+		"for HelmRelease/opencost/opencost, HelmRelease/monitoring/loki (Health",
+	)
 	assert.NotContains(t, got, "0.04814184")
 	assert.NotContains(t, got, "InProgress")
+}
+
+const waitingPrefix = "health check failed after 30m0.03s: timeout waiting for: "
+
+// TestWarningEvent_String_NamesWaitingResources uses the messages of three failed deployments that
+// were reported as "timeout waiting for 1 resources".
+func TestWarningEvent_String_NamesWaitingResources(t *testing.T) {
+	t.Parallel()
+
+	const (
+		agent = "Agent/agentic-engineer/agentic-engineer-claude-subscription"
+		other = "Agent/agentic-engineer/agent-improver-claude-subscription"
+	)
+
+	tests := map[string]struct{ message, want string }{
+		"two long names are not cut": {
+			waitingPrefix + "[" + agent + " status: 'InProgress', " + other + " status: 'InProgress']",
+			"for " + agent + ", " + other,
+		},
+		"cluster-scoped resource": {
+			waitingPrefix + "[Provider/upbound-provider-aws-sesv2 status: 'InProgress']",
+			"for Provider/upbound-provider-aws-sesv2",
+		},
+		"one resource": {
+			waitingPrefix + "[Deployment/observability/crossplane-sync-exporter status: 'InProgress']",
+			"for Deployment/observability/crossplane-sync-exporter",
+		},
+		"three are all named": {
+			waitingPrefix + "[A/n/a status: 'InProgress', B/n/b status: 'InProgress', C/n/c status: 'InProgress']",
+			"for A/n/a, B/n/b, C/n/c",
+		},
+		"more than three": {
+			waitingPrefix + "[A/n/a status: 'InProgress', B/n/b status: 'InProgress', " +
+				"C/n/c status: 'InProgress', D/n/d status: 'InProgress', E/n/e status: 'InProgress']",
+			"for A/n/a, B/n/b, C/n/c and 2 more",
+		},
+	}
+
+	assertWaitingMessages(t, tests)
+}
+
+// TestWarningEvent_String_NamesWaitingStatuses covers what Flux writes besides "InProgress".
+func TestWarningEvent_String_NamesWaitingStatuses(t *testing.T) {
+	t.Parallel()
+
+	tests := map[string]struct{ message, want string }{
+		"another status comes first": {
+			waitingPrefix + "[A/n/a status: 'InProgress', B/n/b status: 'InProgress', " +
+				"C/n/c status: 'InProgress', D/n/d status: 'NotFound']",
+			"for D/n/d (NotFound), A/n/a, B/n/b and 1 more",
+		},
+		"an error with commas after the status": {
+			waitingPrefix + "[Deployment/apps/web status: 'Unknown': deployments.apps \"web\" is forbidden: " +
+				"User \"x\" cannot get resource, namespace \"apps\"]",
+			"for Deployment/apps/web (Unknown)",
+		},
+		"an error with brackets after the status": {
+			waitingPrefix + "[Deployment/apps/api status: 'InProgress', Deployment/apps/web status: 'Unknown': " +
+				"dial tcp [::1]:443: connect: connection refused]",
+			"for Deployment/apps/web (Unknown), Deployment/apps/api",
+		},
+		"a status that Flux cannot determine": {
+			waitingPrefix + "[can't determine status for Deployment/apps/web, A/n/a status: 'InProgress']",
+			"for Deployment/apps/web (Unknown), A/n/a",
+		},
+		"another status is kept": {
+			waitingPrefix + "[A/n/a status: 'NotFound']", "for A/n/a (NotFound)",
+		},
+	}
+
+	assertWaitingMessages(t, tests)
+}
+
+func assertWaitingMessages(t *testing.T, tests map[string]struct{ message, want string }) {
+	t.Helper()
+
+	for name, test := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			event := reconcilediag.WarningEvent{
+				Kind:    "Kustomization",
+				Name:    "apps",
+				Message: test.message,
+			}
+
+			assert.Equal(
+				t,
+				"0s ago  Kustomization/apps  health check failed after 30m: timeout waiting "+test.want,
+				event.String(),
+			)
+		})
+	}
+}
+
+// TestWarningEvent_String_NamesStalledResources covers the other message with such a list.
+func TestWarningEvent_String_NamesStalledResources(t *testing.T) {
+	t.Parallel()
+
+	event := reconcilediag.WarningEvent{
+		Kind: "Kustomization", Name: "apps",
+		Message: "failed early due to stalled resources: [Deployment/apps/web status: 'Failed']",
+	}
+
+	assert.Equal(
+		t,
+		"0s ago  Kustomization/apps  failed early due to stalled resources Deployment/apps/web (Failed)",
+		event.String(),
+	)
+}
+
+// TestWarningEvent_String_CountsOtherLists keeps lists without waiting resources short.
+func TestWarningEvent_String_CountsOtherLists(t *testing.T) {
+	t.Parallel()
+
+	event := reconcilediag.WarningEvent{Kind: "Pod", Name: "app", Message: "no match for: [a, b]"}
+
+	assert.Equal(t, "0s ago  Pod/app  no match for 2 resources", event.String())
 }
 
 func TestReport_IsEmpty_WhenTrue(t *testing.T) {

@@ -1,6 +1,7 @@
 package workload
 
 import (
+	"fmt"
 	"os"
 
 	"github.com/devantler-tech/ksail/v7/pkg/cli/annotations"
@@ -35,8 +36,10 @@ Example:
 			cleanup := editor.SetupEditorEnv(cmd, editorFlag, "workload")
 			defer cleanup()
 
-			// Try to load config silently to get kubeconfig path
-			kubeconfigPath := kubeconfig.GetKubeconfigPathSilently(cmd)
+			kubeconfigPath, err := kubeconfig.GetKubeconfigPath(cmd)
+			if err != nil {
+				return fmt.Errorf("resolve kubeconfig: %w", err)
+			}
 
 			// Create IO streams for kubectl
 			ioStreams := genericiooptions.IOStreams{
