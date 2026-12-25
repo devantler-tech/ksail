@@ -1,8 +1,8 @@
 package cluster_test
 
 import (
-	"bytes"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -36,17 +36,15 @@ const (
 		"    provider: Azure\n    connection:\n      context: old\n"
 )
 
-func quietCommand(t *testing.T) (*cobra.Command, *bytes.Buffer) {
+func quietCommand(t *testing.T) *cobra.Command {
 	t.Helper()
-
-	var out bytes.Buffer
 
 	cmd := &cobra.Command{}
 	cmd.SetContext(t.Context())
-	cmd.SetOut(&out)
-	cmd.SetErr(&out)
+	cmd.SetOut(io.Discard)
+	cmd.SetErr(io.Discard)
 
-	return cmd, &out
+	return cmd
 }
 
 //nolint:paralleltest // overrides the process-global TTY checker.
@@ -341,7 +339,7 @@ func TestRemovingNodesNeedsConsent(t *testing.T) {
 	for _, field := range []string{
 		"cluster.workers", "workers", "k3d.agents", "cluster.controlPlanes", "controlPlanes",
 	} {
-		cmd, _ := quietCommand(t)
+		cmd := quietCommand(t)
 		fewer, more := countChange(field, "10", "9"), countChange(field, "9", "10")
 
 		assert.True(t, fewer.NeedsUserConfirmation(), "the JSON plan says so")
@@ -378,7 +376,7 @@ func TestEveryKindOfRemovedNodeIsReportedOnce(t *testing.T) {
 	assert.Equal(t, "cluster.workers", removals[0].Field)
 	assert.Equal(t, "controlPlanes", removals[1].Field)
 
-	cmd, _ := quietCommand(t)
+	cmd := quietCommand(t)
 	_, err := cluster.ExportConfirmNodeRemoval(cmd, diff, false)
 	require.ErrorContains(t, err, "(cluster.workers: 3 → 1; controlPlanes: 3 → 1)")
 }
