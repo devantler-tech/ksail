@@ -46,6 +46,11 @@ func NewClient(ioStreams genericiooptions.IOStreams, kubeconfigPath string) *Cli
 	}
 }
 
+// SetKubeconfigPath changes the kubeconfig that the commands of this client use when they run.
+func (c *Client) SetKubeconfigPath(kubeconfigPath string) {
+	c.kubeconfigPath = kubeconfigPath
+}
+
 // CreateCreateCommand returns the flux create command tree.
 func (c *Client) CreateCreateCommand(kubeconfigPath string) *cobra.Command {
 	c.kubeconfigPath = kubeconfigPath

@@ -220,7 +220,10 @@ func NewMirrorCmd() *cobra.Command {
 // runMirrorCommand chains the Phase-1 mirror primitives end-to-end: resolve →
 // select tap point → inject/reuse tap → wait → capture → summarize.
 func runMirrorCommand(cmd *cobra.Command, deployment string, opts mirrorOptions) error {
-	kubeconfigPath := kubeconfig.GetKubeconfigPathSilently(cmd)
+	kubeconfigPath, err := kubeconfig.GetKubeconfigPath(cmd)
+	if err != nil {
+		return fmt.Errorf("resolve kubeconfig: %w", err)
+	}
 
 	client, restConfig, err := newMirrorClients(kubeconfigPath, opts.context)
 	if err != nil {

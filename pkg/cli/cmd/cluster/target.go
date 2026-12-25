@@ -20,7 +20,7 @@ var errEmptyName = errors.New("--name is empty; leave it out to use the active c
 // resolveTarget resolves the kubeconfig path AND context for backup/restore.
 //
 //   - When nameFlag is empty (the existing behavior), it returns the config-derived
-//     kubeconfig path via GetKubeconfigPathSilently and an empty context, so
+//     kubeconfig path via GetKubeconfigPath and an empty context, so
 //     backup/restore operate on the kubeconfig's current-context.
 //   - When nameFlag is set, it resolves the targeted cluster's kubeconfig path AND
 //     its actual kubeconfig context (via the same prefix-matching resolver `cluster
@@ -39,15 +39,15 @@ func resolveTarget(cmd *cobra.Command, nameFlag string) (string, string, error) 
 	}
 
 	if nameFlag == "" {
-		path := kubeconfig.GetKubeconfigPathSilently(cmd)
-		if path == "" {
-			return "", "", ErrKubeconfigNotFound
+		path, err := kubeconfig.GetKubeconfigPath(cmd)
+		if err != nil {
+			return "", "", fmt.Errorf("resolve kubeconfig: %w", err)
 		}
 
 		return path, "", nil
 	}
 
-	resolved, err := lifecycle.ResolveClusterInfo(cmd, nameFlag, "", "")
+	resolved, err := lifecycle.ResolveClusterInfoStrict(cmd, nameFlag, "", "")
 	if err != nil {
 		return "", "", fmt.Errorf("resolve cluster info: %w", err)
 	}
