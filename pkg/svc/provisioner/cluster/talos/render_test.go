@@ -9,6 +9,7 @@ import (
 	ksailconfigmanager "github.com/devantler-tech/ksail/v7/pkg/fsutil/configmanager/ksail"
 	talosconfigmanager "github.com/devantler-tech/ksail/v7/pkg/fsutil/configmanager/talos"
 	talosprovisioner "github.com/devantler-tech/ksail/v7/pkg/svc/provisioner/cluster/talos"
+	"github.com/siderolabs/talos/pkg/machinery/config/configloader"
 	"github.com/siderolabs/talos/pkg/machinery/config/generate/secrets"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -80,7 +81,15 @@ func TestRenderMachineConfigs_EqualsHetznerCreateApply(t *testing.T) {
 	// the factory schematic, not in machine.install.extraKernelArgs.
 	assert.NotContains(t, controlPlane, "extraKernelArgs")
 	assert.Contains(t, controlPlane, "grubUseUKICmdline: true")
-	assert.Contains(t, controlPlane, "factory.talos.dev/metal-installer/"+configs.SchematicID())
+
+	config, err := configloader.NewFromBytes(rendered.ControlPlane)
+	require.NoError(t, err)
+
+	installer := talosconfigmanager.SchematicInstallerImage(
+		configs.SchematicID(),
+		cluster.Spec.Cluster.Talos.Version,
+	)
+	assert.Equal(t, installer, config.Machine().Install().Image())
 	assert.Contains(t, controlPlane, "https://"+renderEndpointIP+":6443")
 	assert.Contains(t, controlPlane, "hostname: prod-control-plane-1")
 	assert.Contains(t, controlPlane, talosprovisioner.RenderPlaceholderHcloudToken)

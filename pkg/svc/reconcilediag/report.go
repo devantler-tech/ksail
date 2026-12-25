@@ -40,6 +40,9 @@ const (
 	// maxDetailLen caps the length of a cleaned condition/event message so a
 	// single verbose Flux message cannot blow up a row.
 	maxDetailLen = 100
+	// maxFailureLen caps the message of a resource that failed on its own. Errors
+	// wrap their cause, which comes last, so a short cap would hide it.
+	maxFailureLen = 1000
 	// blockedReason is the Flux condition reason for a resource waiting on a
 	// dependency. Such resources are cascade fallout, not root causes.
 	blockedReason = "DependencyNotReady"
@@ -105,7 +108,11 @@ func (f FailingResource) detail() string {
 	}
 
 	reason := f.Reason
+
 	message := cleanMessage(f.Message)
+	if f.state() == stateFailed {
+		message = failureMessage(f.Message)
+	}
 
 	switch {
 	case reason != "" && message != "":
@@ -189,6 +196,20 @@ func cleanMessage(message string) string {
 	cleaned = strings.TrimSpace(cleaned)
 
 	return truncate(cleaned, maxDetailLen)
+}
+
+// failureMessage puts the message of a failed resource on one line and keeps all of it,
+// bracketed lists included: they often hold the reason. Beyond maxFailureLen it keeps the
+// start, which says what failed, and the end, which says why.
+func failureMessage(message string) string {
+	text := []rune(strings.Join(strings.Fields(message), " "))
+	if len(text) <= maxFailureLen {
+		return string(text)
+	}
+
+	half := maxFailureLen / 2 //nolint:mnd // the start and the end get the same share
+
+	return string(text[:half]) + " … " + string(text[len(text)-half:])
 }
 
 // compressBracketList replaces a verbose bracketed list such as

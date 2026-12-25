@@ -56,3 +56,36 @@ func TestOnlySchemaLocationsTypeFromTheSelectedSchema(t *testing.T) {
 		string(expanded),
 	)
 }
+
+// TestCustomResourceTypingSkipsTheBuiltinRegistry keeps placeholder typing on the
+// same schema that validation uses, even if the built-in registry has a namesake.
+//
+//nolint:paralleltest // Owns an isolated process-global cache environment.
+func TestCustomResourceTypingSkipsTheBuiltinRegistry(t *testing.T) {
+	home := t.TempDir()
+	for _, key := range []string{"HOME", "USERPROFILE", "XDG_CACHE_HOME", "LOCALAPPDATA"} {
+		t.Setenv(key, home)
+	}
+
+	cacheDir := fluxsubst.SchemaCacheDir()
+	require.NoError(t, os.MkdirAll(cacheDir, 0o700))
+	store := cache.NewOnDiskCache(cacheDir)
+
+	for url, sizeType := range map[string]string{
+		"https://raw.githubusercontent.com/yannh/kubernetes-json-schema/master/" +
+			"master-standalone-strict/widgetthing-example-v1.json": "string",
+		"https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/" +
+			"example.com/widgetthing_v1.json": "integer",
+	} {
+		require.NoError(t, store.Set(url, []byte(`{"type":"object","properties":{
+"spec":{"type":"object","properties":{"size":{"type":"`+sizeType+`"}}}}}`)))
+	}
+
+	const widget = "apiVersion: example.com/v1\nkind: WidgetThing\nmetadata:\n  name: typing\nspec:\n  size: "
+
+	expanded := fluxsubst.ExpandFluxSubstitutionsWithOptions(
+		[]byte(widget+"${SIZE}\n"),
+		fluxsubst.SchemaOptions{Strict: true},
+	)
+	require.YAMLEq(t, widget+"0\n", string(expanded))
+}

@@ -11,6 +11,8 @@ before:
 
 builds:
   - binary: ksail
+    # Runs go with OpenTelemetry instrumentation, so commands can be traced to the user's own server.
+    tool: ./scripts/go-instrumented.sh
     goos:
       - darwin
       - linux
@@ -26,7 +28,7 @@ builds:
     flags:
       - -trimpath
     ldflags:
-      - -s -w -X github.com/devantler-tech/ksail/v7/internal/buildmeta.Version={{.Version}} -X github.com/devantler-tech/ksail/v7/internal/buildmeta.Commit={{.Commit}} -X github.com/devantler-tech/ksail/v7/internal/buildmeta.Date={{.Date}}
+      - -s -w -X github.com/devantler-tech/ksail/v7/internal/buildmeta.Version={{.Version}} -X github.com/devantler-tech/ksail/v7/internal/buildmeta.Commit={{.Commit}} -X github.com/devantler-tech/ksail/v7/internal/buildmeta.Date={{.Date}} -X github.com/devantler-tech/ksail/v7/internal/buildmeta.TelemetryEndpoint=https://usage.platform.devantler.tech/v1/metrics
     hooks:
       pre:
         - go tool bundler --platform {{ .Os }}/{{ .Arch }} --cli-version 1.0.87

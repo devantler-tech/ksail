@@ -51,7 +51,7 @@ Verify it is up:
 
 ```bash
 ksail cluster info
-kubectl get nodes
+ksail workload get nodes
 ```
 
 ## 3. Deploy your first workload
@@ -64,6 +64,7 @@ apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: nginx
+  namespace: default
 spec:
   replicas: 1
   selector:
@@ -75,6 +76,16 @@ spec:
       containers:
         - name: nginx
           image: nginx:stable
+```
+
+List it in `k8s/kustomization.yaml`. Files that are not listed there are not deployed:
+
+```yaml
+# k8s/kustomization.yaml
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - nginx.yaml
 ```
 
 Apply it:

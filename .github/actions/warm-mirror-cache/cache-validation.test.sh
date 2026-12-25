@@ -3,7 +3,13 @@
 set -euo pipefail
 
 action_dir=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd -P)
-restore_step=$(sed -n '/^    - name: 📥 Restore mirror cache$/,/^    - name: 📥 Restore KWOK control plane cache$/p' "$action_dir/action.yaml")
+restore_step=$(sed -n '/^    - name: 📥 Restore mirror cache$/,/^    - name: 📥 Pre-pull registry image$/p' "$action_dir/action.yaml")
+# Without its end marker the range runs to the end of the file, and the checks below could match
+# another step.
+if [ "$(grep -c '^    - name: ' <<<"$restore_step")" -ne 2 ]; then
+	echo 'FAIL: the cache restore step must be directly followed by the registry pre-pull' >&2
+	exit 1
+fi
 if ! grep -Fq "key: \${{ steps.generate-key.outputs.cache-key }}-repair-" <<<"$restore_step" ||
 	! grep -Fxq "          \${{ steps.generate-key.outputs.cache-key }}" <<<"$restore_step" ||
 	grep -Fq "mirror-cache-\${{ inputs.cache-version }}-m7-" <<<"$restore_step"; then

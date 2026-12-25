@@ -1,6 +1,9 @@
 package localpathstorageinstaller
 
-import "net/http"
+import (
+	"net/http"
+	"time"
+)
 
 // ManifestURLForTest exposes the configured manifest location so a test can assert
 // the production default still points at the pinned upstream manifest.
@@ -21,4 +24,5 @@ func LocalPathProvisionerVersionForTest() string {
 func SetManifestServerForTest(installer *Installer, url string, transport http.RoundTripper) {
 	installer.manifestURL = url
 	installer.transport = transport
+	installer.retryWait = time.Millisecond
 }

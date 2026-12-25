@@ -54,6 +54,20 @@ type updateOrchestrator struct {
 	// cniReconciledBeforeUpgrade records that the CNI was already brought up to
 	// date ahead of an in-place distribution upgrade in this run (ksail#8281).
 	cniReconciledBeforeUpgrade bool
+	// versionsReconciled records that version reconciliation may have changed the
+	// cluster, so a baseline read before it is stale. It is set before each step
+	// that can write, never after, so a failed or partial step also counts.
+	versionsReconciled bool
+
+	// distributionTarget is the distribution version this run upgraded to, or would upgrade
+	// to in a dry run. It is empty when the distribution version stays as it is.
+	distributionTarget string
+}
+
+// clusterBaseline is the live configuration read before version reconciliation.
+type clusterBaseline struct {
+	cluster  *v1alpha1.ClusterSpec
+	provider *v1alpha1.ProviderSpec
 }
 
 // newUpdateOrchestrator builds the orchestrator from the resolved run state.
@@ -109,7 +123,12 @@ func (o *updateOrchestrator) run(outputTimer timer.Timer) error {
 // declined update changes nothing, so it writes nothing either.
 func (o *updateOrchestrator) runAndRecordIdentity(outputTimer timer.Timer) error {
 	return recordIdentityAfterUpdate(o.cmd, o.clusterName, o.ctx.ClusterCfg, func() (bool, error) {
-		err := o.run(outputTimer)
+		proceed, err := o.confirmTarget()
+		if err != nil || !proceed {
+			return false, err
+		}
+
+		err = o.run(outputTimer)
 
 		return !o.dryRun && !o.cancelled, err
 	})
@@ -143,14 +162,17 @@ func (o *updateOrchestrator) runVerifiedProvisioner(
 		return o.runEKSUpdate(provisioner, outputTimer)
 	}
 
+	var baseline *clusterBaseline
+
 	updater, supportsUpdate := provisioner.(clusterprovisioner.Updater)
 	if supportsUpdate {
 		// Version reconciliation can mutate snapshots, autoscaler configuration and
-		// nodes before the regular diff. Refuse an unknown baseline first, then
-		// read it again after reconciliation because versions may have changed.
-		_, _, err := updater.GetCurrentConfig(o.cmd.Context(), o.clusterName)
+		// nodes before the regular diff. Refuse an unknown baseline first.
+		var err error
+
+		baseline, err = o.readBaseline(updater)
 		if err != nil {
-			return fmt.Errorf("could not retrieve current cluster configuration: %w", err)
+			return err
 		}
 	}
 
@@ -173,9 +195,15 @@ func (o *updateOrchestrator) runVerifiedProvisioner(
 		return o.runWithoutUpdater()
 	}
 
+	// Reading the live configuration takes a minute or more on a large remote
+	// cluster, so read it again only when reconciliation may have changed it.
+	if o.versionsReconciled {
+		baseline = nil
+	}
+
 	// Compute full diff; return error if current config cannot be retrieved
 	// instead of falling back to recreation, which would be destructive.
-	currentSpec, diff, diffErr := o.computeUpdateDiff(updater)
+	currentSpec, diff, diffErr := o.computeUpdateDiff(updater, baseline)
 	if diffErr != nil {
 		return diffErr
 	}
@@ -282,12 +310,20 @@ func (o *updateOrchestrator) reconcileClusterVersions(
 		return false, nil
 	}
 
+	return o.reconcileVersions(
+		upgrader, versionresolver.NewPromotionAwareResolver(versionresolver.NewOCIResolver()),
+	)
+}
+
+// reconcileVersions reconciles both versions against the ones the resolver finds.
+func (o *updateOrchestrator) reconcileVersions(
+	upgrader clusterupdate.Upgrader,
+	resolver versionresolver.Resolver,
+) (bool, error) {
 	currentVersions, err := upgrader.GetCurrentVersions(o.cmd.Context(), o.clusterName)
 	if err != nil {
 		return false, fmt.Errorf("failed to get current versions: %w", err)
 	}
-
-	resolver := versionresolver.NewPromotionAwareResolver(versionresolver.NewOCIResolver())
 
 	// Distribution version first (the runtime must support the target K8s version).
 	recreated, err := o.reconcileDistributionVersion(upgrader, resolver, currentVersions)
@@ -299,9 +335,14 @@ func (o *updateOrchestrator) reconcileClusterVersions(
 		return true, nil
 	}
 
-	// Then Kubernetes version. A non-recreating distribution upgrade does not move
-	// the running Kubernetes version (Talos upgrades the OS only; Kind/K3d recreate,
-	// which returns above), so the versions fetched above are still current.
+	// Then Kubernetes version. A distribution upgrade in place does not move the running
+	// Kubernetes version, but it can raise the newest one the cluster can run.
+	if o.distributionTarget != "" && upgradesDistributionInPlace(upgrader) {
+		planned := *currentVersions
+		planned.DistributionVersion = o.distributionTarget
+		currentVersions = &planned
+	}
+
 	return o.reconcileKubernetesVersion(upgrader, resolver, currentVersions)
 }
 
@@ -380,7 +421,39 @@ func (o *updateOrchestrator) reconcileKubernetesVersion(
 		currentVersion: currentVersions.KubernetesVersion,
 		suffix:         upgrader.VersionSuffix(),
 		applyFn:        upgrader.UpgradeKubernetes,
+		supported:      supportedKubernetesVersions(upgrader, currentVersions),
 	})
+}
+
+// upgradesDistributionInPlace reports whether a distribution upgrade keeps the cluster and
+// its Kubernetes version.
+func upgradesDistributionInPlace(upgrader clusterupdate.Upgrader) bool {
+	inPlace, ok := upgrader.(clusterupdate.InPlaceDistributionUpgrader)
+
+	return ok && inPlace.UpgradesDistributionInPlace()
+}
+
+// recordDistributionTarget remembers the distribution version the run ends on.
+func (o *updateOrchestrator) recordDistributionTarget(dimension, version string) {
+	if dimension == distributionLabel {
+		o.distributionTarget = version
+	}
+}
+
+// supportedKubernetesVersions returns the filter that leaves out Kubernetes versions the
+// cluster's distribution version cannot run. It is empty when there is no such limit.
+func supportedKubernetesVersions(
+	upgrader clusterupdate.Upgrader,
+	current *clusterupdate.VersionInfo,
+) []func(versionresolver.Version) bool {
+	limiter, ok := upgrader.(clusterupdate.KubernetesVersionLimiter)
+	if !ok {
+		return nil
+	}
+
+	return []func(versionresolver.Version) bool{func(version versionresolver.Version) bool {
+		return limiter.SupportsKubernetesVersion(current.DistributionVersion, version.Original)
+	}}
 }
 
 // distributionLabel names the distribution (OS) version dimension in user output
@@ -401,6 +474,8 @@ type versionUpgradeParams struct {
 	currentVersion string
 	suffix         string
 	applyFn        upgradeFunc
+	// supported leaves out versions the cluster cannot run.
+	supported []func(versionresolver.Version) bool
 }
 
 // executeVersionUpgrade discovers available versions, computes an upgrade path,
@@ -424,6 +499,7 @@ func (o *updateOrchestrator) executeVersionUpgrade(params versionUpgradeParams) 
 
 	path, err := versionresolver.ComputeUpgradePath(
 		o.cmd.Context(), params.resolver, params.imageRef, params.currentVersion, params.suffix,
+		params.supported...,
 	)
 	if err != nil {
 		if params.upgradeType == distributionLabel &&
@@ -448,8 +524,12 @@ func (o *updateOrchestrator) executeVersionUpgrade(params versionUpgradeParams) 
 	})
 
 	if o.dryRun {
+		o.recordDistributionTarget(params.upgradeType, path[len(path)-1].Version.Original)
+
 		return o.reportVersionUpgradeDryRun(params.upgradeType, path)
 	}
+
+	o.versionsReconciled = true
 
 	if params.upgradeType == distributionLabel {
 		err = o.reconcileCNIBeforeDistributionUpgrade(params.upgrader)
@@ -469,7 +549,7 @@ func (o *updateOrchestrator) handleUpgradePathError(
 ) (bool, error) {
 	if errors.Is(err, versionresolver.ErrNoUpgradesAvailable) {
 		notify.Infof(progressWriter(o.cmd),
-			"%s is already at the latest stable version (%s)", upgradeType, currentVersion)
+			"%s is already at the latest supported version (%s)", upgradeType, currentVersion)
 
 		return false, nil
 	}
@@ -577,6 +657,8 @@ func (o *updateOrchestrator) applyRemainingUpgradeSteps(
 		})
 	}
 
+	o.recordDistributionTarget(params.upgradeType, targetVersion)
+
 	notify.WriteMessage(notify.Message{
 		Type: notify.SuccessType,
 		Content: fmt.Sprintf(
@@ -666,6 +748,7 @@ func (o *updateOrchestrator) reportPinnedUpgradePreamble(
 	})
 
 	if o.dryRun {
+		o.recordDistributionTarget(label, pinnedVersion)
 		notify.Infof(progressWriter(o.cmd),
 			"Dry run complete. Would upgrade %s to pinned version %s.", label, pinnedVersion)
 
@@ -697,6 +780,8 @@ func (o *updateOrchestrator) executePinnedUpgrade(
 		return false, err
 	}
 
+	o.versionsReconciled = true
+
 	if dimension == distributionLabel {
 		err = o.reconcileCNIBeforeDistributionUpgrade(upgrader)
 		if err != nil {
@@ -710,6 +795,8 @@ func (o *updateOrchestrator) executePinnedUpgrade(
 			upgrader, label, dimension, pinnedVersion, currentVersion, upgradeErr,
 		)
 	}
+
+	o.recordDistributionTarget(dimension, pinnedVersion)
 
 	notify.WriteMessage(notify.Message{
 		Type:    notify.SuccessType,
@@ -1070,21 +1157,41 @@ func kubeContextFor(clusterCfg *v1alpha1.Cluster, clusterName string) string {
 	return k8sContext
 }
 
-// computeUpdateDiff retrieves current config and computes the full diff.
+// readBaseline retrieves the live configuration of the cluster.
+func (o *updateOrchestrator) readBaseline(
+	updater clusterprovisioner.Updater,
+) (*clusterBaseline, error) {
+	currentSpec, currentProvider, err := updater.GetCurrentConfig(o.cmd.Context(), o.clusterName)
+	if err != nil {
+		return nil, fmt.Errorf(
+			"could not retrieve current cluster configuration: %w", err,
+		)
+	}
+
+	return &clusterBaseline{cluster: currentSpec, provider: currentProvider}, nil
+}
+
+// computeUpdateDiff computes the full diff against baseline, or against the
+// live configuration it reads itself when baseline is nil.
 // Returns an error if current config or the provisioner diff could not be
 // retrieved; the caller should surface the error rather than silently
 // recreating the cluster or reporting no changes.
 func (o *updateOrchestrator) computeUpdateDiff(
 	updater clusterprovisioner.Updater,
+	baseline *clusterBaseline,
 ) (*v1alpha1.ClusterSpec, *clusterupdate.UpdateResult, error) {
-	currentSpec, currentProvider, err := updater.GetCurrentConfig(o.cmd.Context(), o.clusterName)
-	if err != nil {
-		return nil, nil, fmt.Errorf(
-			"could not retrieve current cluster configuration: %w", err,
-		)
+	if baseline == nil {
+		var err error
+
+		baseline, err = o.readBaseline(updater)
+		if err != nil {
+			return nil, nil, err
+		}
 	}
 
-	err = overlayOwnedEKSControllerCleanupBaseline(
+	currentSpec, currentProvider := baseline.cluster, baseline.provider
+
+	err := overlayOwnedEKSControllerCleanupBaseline(
 		currentSpec,
 		&o.ctx.ClusterCfg.Spec.Cluster,
 		o.clusterName,
@@ -1571,7 +1678,11 @@ func (o *updateOrchestrator) applyOrReportChanges(
 		return nil
 	}
 
-	allowRolling, proceed := confirmDisruptiveChanges(o.cmd, diff, o.consent)
+	allowRolling, proceed, err := o.confirmChanges(diff)
+	if err != nil {
+		return err
+	}
+
 	if !proceed {
 		o.cancelled = true
 
@@ -1801,13 +1912,23 @@ func finalizeInPlaceApply(
 func (o *updateOrchestrator) executeRecreateFlow() error {
 	outputTimer := flags.MaybeTimer(o.cmd, o.deps.Timer)
 
-	if !confirmRecreate(o.cmd, o.clusterName, o.consent) {
+	err := checkDockerHost(o.cmd, o.ctx.ClusterCfg, getLocalRegistryDeps())
+	if err != nil {
+		return err
+	}
+
+	proceed, err := confirmRecreate(o.cmd, o.clusterName, o.consent)
+	if err != nil {
+		return err
+	}
+
+	if !proceed {
 		o.cancelled = true
 
 		return nil
 	}
 
-	err := lifecycle.VerifyAWSOwnershipBeforeMutation(
+	err = lifecycle.VerifyAWSOwnershipBeforeMutation(
 		o.cmd.Context(),
 		o.ctx.AWSOwnershipVerifier,
 	)

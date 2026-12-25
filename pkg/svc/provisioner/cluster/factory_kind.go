@@ -165,7 +165,7 @@ func (f DefaultFactory) createKindKubernetesProvisioner(
 				cluster, opts, hostClient, restConfig, dynClient, k8sProvider, clusterName,
 			),
 			KindConfig:    kindConfig,
-			HostContext:   resolveKubernetesOption(opts.Context, opts.ContextEnvVar),
+			HostContext:   HostOptions(opts).ConfiguredContext(),
 			APIServerPort: kubernetesprovider.DinDAPIServerPort,
 		},
 	)

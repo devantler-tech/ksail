@@ -49,6 +49,12 @@ var expiredRedirectPattern = regexp.MustCompile(
 // (e.g., "stopped after 10 redirects").
 var redirectLimitPattern = regexp.MustCompile(`stopped after \d+ redirects`)
 
+// gaveUpPattern matches the error go-retryablehttp returns when a server answered every
+// attempt with 429 or 5xx. It names neither the status nor a cause. When a cause follows
+// ("attempt(s): ..."), that cause decides, because it can be permanent, such as an
+// untrusted certificate. See #9060.
+var gaveUpPattern = regexp.MustCompile(`giving up after \d+ attempt\(s\)(?:[^:]|$)`)
+
 // bareEOFPattern matches a plain io.EOF surfacing as an error detail. A
 // truncated schema-registry fetch can end as io.EOF ("EOF") rather than
 // io.ErrUnexpectedEOF ("unexpected EOF"), and the "unexpected EOF" substring
@@ -98,6 +104,11 @@ func IsRetryable(err error) bool {
 
 	// Match a bare io.EOF surfacing as an error detail (truncated fetch).
 	if bareEOFPattern.MatchString(errMsg) {
+		return true
+	}
+
+	// Match a download that kept getting 429 or 5xx answers.
+	if gaveUpPattern.MatchString(errMsg) {
 		return true
 	}
 

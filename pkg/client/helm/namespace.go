@@ -14,11 +14,7 @@ func (c *Client) switchNamespace(namespace string) (func(), error) {
 
 	c.settings.SetNamespace(namespace)
 
-	reinitErr := c.actionConfig.Init(
-		c.settings.RESTClientGetter(),
-		namespace,
-		configuredReleaseStorageDriver(),
-	)
+	reinitErr := initActionConfig(c.actionConfig, c.settings.RESTClientGetter(), namespace)
 	if reinitErr != nil {
 		_ = c.restoreNamespace(previousNamespace)
 
@@ -36,11 +32,7 @@ func (c *Client) switchNamespace(namespace string) (func(), error) {
 func (c *Client) restoreNamespace(namespace string) error {
 	c.settings.SetNamespace(namespace)
 
-	err := c.actionConfig.Init(
-		c.settings.RESTClientGetter(),
-		namespace,
-		configuredReleaseStorageDriver(),
-	)
+	err := initActionConfig(c.actionConfig, c.settings.RESTClientGetter(), namespace)
 	if err != nil {
 		return fmt.Errorf("init action config for namespace %q: %w", namespace, err)
 	}

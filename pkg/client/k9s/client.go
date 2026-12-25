@@ -22,11 +22,20 @@ func silenceKlog() {
 }
 
 // Client wraps k9s command functionality.
-type Client struct{}
+type Client struct {
+	// execute runs k9s, which reads its arguments from os.Args.
+	execute func()
+}
 
 // NewClient creates a new k9s client instance with the default executor.
 func NewClient() *Client {
-	return &Client{}
+	return NewClientWithExecutor(k9scmd.Execute)
+}
+
+// NewClientWithExecutor creates a client that calls execute in place of k9s. Tests use it to read
+// the arguments k9s would receive.
+func NewClientWithExecutor(execute func()) *Client {
+	return &Client{execute: execute}
 }
 
 // CreateConnectCommand creates a k9s command with all its flags and behavior.
@@ -39,6 +48,8 @@ func (c *Client) CreateConnectCommand(kubeConfigPath, context string) *cobra.Com
 			return c.runK9s(kubeConfigPath, context, args)
 		},
 		SilenceUsage: true,
+		// The arguments belong to k9s, so this command must not parse them.
+		DisableFlagParsing: true,
 	}
 
 	return cmd
@@ -65,6 +76,12 @@ func (c *Client) runK9s(kubeConfigPath, context string, args []string) error {
 		k9sArgs = append(k9sArgs, "--context", context)
 	}
 
+	// A second "--" was once needed to get flags this far. Drop it, or k9s would ignore every
+	// flag after it, such as --readonly.
+	if len(args) > 0 && args[0] == "--" {
+		args = args[1:]
+	}
+
 	// Append all additional arguments passed by user
 	k9sArgs = append(k9sArgs, args...)
 
@@ -75,7 +92,7 @@ func (c *Client) runK9s(kubeConfigPath, context string, args []string) error {
 	silenceKlog()
 
 	// Execute k9s.
-	k9scmd.Execute()
+	c.execute()
 
 	return nil
 }

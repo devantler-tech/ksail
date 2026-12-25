@@ -4,4 +4,4 @@
 # Image mappings:
 # - docker.io/openpolicyagent/gatekeeper → chart version (strip v prefix from tag)
 
-FROM docker.io/openpolicyagent/gatekeeper:v3.23.1@sha256:dfc6fc78753f5564303429c1c1fdfe611df17be224ab22c09ce9d2a73c468a8d
+FROM docker.io/openpolicyagent/gatekeeper:v3.24.0@sha256:84facd953c4c6a26a479a0dcb834203503894d6f095ddb7ba333f9b9ba7584e8

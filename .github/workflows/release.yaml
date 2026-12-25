@@ -5,7 +5,8 @@ on:
   # Auto-release: every push to main runs semantic-release (create-release.yaml).
   # Its commit-analyzer cuts a new vX.Y.Z tag only when the merged commits warrant
   # one (fix: → patch, feat: → minor, BREAKING CHANGE/! → major) and no-ops otherwise
-  # (chore:/docs:/ci:). The tag push then triggers cd.yaml's GoReleaser publish.
+  # (chore:/docs:/ci:, and any type with the scope ci, such as perf(ci): — users get the
+  # same program). The tag push then triggers cd.yaml's GoReleaser publish.
   push:
     branches:
       - main
@@ -31,4 +32,4 @@ jobs:
     permissions:
       contents: read
       id-token: write
-    uses: devantler-tech/.github/.github/workflows/create-release.yaml@c397bbc3bee9ec3fc5c87570ec957664f2a39df9 # v26.10.3
+    uses: devantler-tech/.github/.github/workflows/create-release.yaml@1a96787df384d294af6cfc8fb669d831882abc0e # v27.3.0

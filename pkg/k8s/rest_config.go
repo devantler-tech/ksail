@@ -112,17 +112,7 @@ func firstKubeconfigEnvPath() string {
 // It is the single owner of the host-kubeconfig resolution previously
 // duplicated across clusterdiscovery.
 func HostKubeconfigPath() (string, error) {
-	kubeconfigPath := os.Getenv("KSAIL_HOST_KUBECONFIG")
-	if kubeconfigPath == "" {
-		kubeconfigPath = DefaultKubeconfigPath()
-	}
-
-	expanded, err := fsutil.ExpandHomePath(kubeconfigPath)
-	if err != nil {
-		return "", fmt.Errorf("expand host kubeconfig path: %w", err)
-	}
-
-	return expanded, nil
+	return HostOptions{}.KubeconfigPath()
 }
 
 // GetRESTConfig loads the kubeconfig using default loading rules and returns a REST config.

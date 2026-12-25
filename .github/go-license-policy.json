@@ -54,8 +54,8 @@
         "github.com/deitch/magic/pkg/magic/parser"
       ],
       "module": "github.com/deitch/magic",
-      "version": "v0.0.0-20240306090643-c67ab88f10cb",
-      "sum": "h1:4W/2rQ3wzEimF5s+J6OY3ODiQtJZ5W1sForSgogVXkY=",
+      "version": "v1.0.0",
+      "sum": "h1:Nma1YAj7EB8Mlv4pVhbPpUp0CV1luYj2NOnE2+2xPNE=",
       "evidence": "LICENSE",
       "sha256": "2423c6eb9948e617a61f7a2d1cb463c69d60e599fbae5931551631d2a8730838",
       "reportedFile": "",

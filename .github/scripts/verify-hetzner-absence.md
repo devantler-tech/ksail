@@ -3,7 +3,9 @@
 After a failed provider trial, a successful fallback cleanup proves only its own
 labelled resource families. To obtain a broader observation, run **Verify Hetzner
 Resource Absence** on `main`, entering `VERIFY_HETZNER_ABSENCE` as confirmation.
-It uses the existing dedicated CI test project, creates nothing and deletes nothing.
+It reads the Hetzner Stage project, creates nothing and deletes nothing. Platform's
+Stage rehearsals use the same project. The Hetzner system tests run this check before
+their first cluster and stop unless the verdict is `EMPTY`.
 
 The workflow lists servers, primary IPs, floating IPs, volumes, load balancers,
 networks, firewalls, placement groups, SSH keys, and snapshot/backup images. It

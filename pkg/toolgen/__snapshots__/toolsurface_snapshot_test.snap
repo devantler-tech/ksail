@@ -362,6 +362,17 @@ workload_write
         },
         "type": "array"
       },
+      "bootstrap-asset-sha256": {
+        "description": "Trusted filename=SHA256 pin for a local bootstrap asset (repeat for every asset) (applies to: create)",
+        "items": {
+          "type": "string"
+        },
+        "type": "array"
+      },
+      "bootstrap-assets": {
+        "description": "Create Talos on Hetzner using local charts, Gateway API and the IDs in hetzner-bootstrap.json (applies to: create)",
+        "type": "string"
+      },
       "cdi": {
         "description": "Container Device Interface (Default: use distribution, Enabled: enable CDI, Disabled: disable CDI) (applies to: create, update)",
         "type": "string"
@@ -1818,7 +1829,7 @@ workload_write
         "type": "string"
       },
       "kyverno-policies": {
-        "description": "Evaluate the source's own Kyverno ClusterPolicy and Policy validate rules, and its CEL-based ValidatingPolicy and NamespacedValidatingPolicy validations, against the rendered manifests... (applies to: validate)",
+        "description": "Evaluate the source's own Kyverno ClusterPolicy and Policy admission mutate and validate rules, and its CEL-based ValidatingPolicy and NamespacedValidatingPolicy validations... (applies to: validate)",
         "type": "boolean"
       },
       "label-columns": {
@@ -1979,6 +1990,10 @@ workload_write
         "default": 1,
         "description": "Number of replicas to create. Default is 1. (applies to: gen_deployment)",
         "type": "integer"
+      },
+      "require-flux-workloads": {
+        "description": "Require a workload image reachable from the configured Flux overlay. (applies to: validate)",
+        "type": "boolean"
       },
       "resource": {
         "description": "Behavior depends on the selected subcommand; see the matching CLI subcommand's --help for details (applies to: gen_clusterrole, gen_receiver, gen_role)",

@@ -3,6 +3,10 @@ name: "System Test - Hetzner"
 on:
   workflow_dispatch:
     inputs:
+      dockerhub_anonymous:
+        description: Run the selected trial without a Docker Hub login on the runner
+        type: boolean
+        default: false
       nested_provider_trial:
         description: Repeat nested-provider checks on one initialized Talos host with default components
         type: boolean
@@ -105,7 +109,7 @@ on:
         options: [Default, cx23, cx33, cpx22]
         default: Default
       floating_ip_toggle:
-        description: "Talos only: enable the floating IP via cluster update, then disable it and assert the address is released."
+        description: "Talos only: enable the floating IP via cluster update, check that an update replaces a stale VIP token, then disable it and assert the address is released."
         required: false
         type: boolean
         default: false
@@ -124,8 +128,8 @@ on:
     # created at most once a day. The scheduled run starts with the two direct-provider smoke
     # tests, then covers the four Talos configurations below; workflow_dispatch runs one selected
     # distribution on demand. K3s and Vanilla use the same direct-provider smoke path as the
-    # schedule. Credentials come from the org-wide HCLOUD_TOKEN, scoped to a dedicated Hetzner
-    # test project.
+    # schedule. Credentials come from the org-wide HCLOUD_TOKEN for the
+    # Hetzner Stage project, which Platform's Stage rehearsals also use.
     - cron: "0 3 * * 0"
 
 env:
@@ -204,11 +208,49 @@ jobs:
       - name: 🔥 Warm Helm chart cache
         uses: $/.github/actions/warm-helm-cache
 
+  # Platform's Stage rehearsals use the same Hetzner project and need it empty. Neither side
+  # deletes the other's resources, but overlapping runs fail each other. This runs right
+  # before the first cluster, so a rehearsal that started during the build is seen too.
+  verify-project-free:
+    name: 🔎 Verify the Hetzner project is free
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    needs: [build-artifact, warm-helm-cache]
+    environment: ci
+    permissions:
+      contents: read
+    outputs:
+      attempt: ${{ steps.verify.outputs.attempt }}
+    steps:
+      - name: 📄 Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: 🔎 Verify the project is empty
+        id: verify
+        shell: bash
+        timeout-minutes: 7
+        env:
+          HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN }}
+        run: |
+          set -euo pipefail
+          status=0
+          timeout --signal=TERM --kill-after=5s 360s \
+            bash .github/scripts/verify-hetzner-absence.sh || status=$?
+          if [[ "$status" -eq 1 ]]; then
+            echo '::error::The shared Hetzner project is in use or has leftovers. Run the tests again when it is empty.'
+          elif [[ "$status" -ne 0 ]]; then
+            echo '::error::The shared Hetzner project could not be read, so no test cluster was created.'
+          fi
+          printf 'attempt=%s\n' "$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
+          exit "$status"
+
   system-test:
     name: "🧪 System Test (Hetzner / ${{ matrix.distribution }} / ${{ matrix.suffix }})"
     runs-on: ubuntu-latest
     timeout-minutes: 120
-    needs: [build-artifact, warm-helm-cache]
+    needs: [build-artifact, warm-helm-cache, verify-project-free]
     environment: ci
     permissions:
       contents: read
@@ -222,6 +264,17 @@ jobs:
         # selected distribution; direct providers take the smoke path and Talos takes the full path.
         include: ${{ github.event_name == 'schedule' && fromJSON('[{"init":false,"distribution":"K3s","suffix":"k3s-smoke","args":"","smoke":true},{"init":false,"distribution":"Vanilla","suffix":"vanilla-smoke","args":"","smoke":true},{"init":true,"distribution":"Talos","suffix":"default-init","args":"","smoke":false},{"init":false,"distribution":"Talos","suffix":"default-noinit","args":"","smoke":false},{"init":true,"distribution":"Talos","suffix":"fullstack","args":"--cni Cilium --csi Enabled --load-balancer Enabled --metrics-server Enabled --policy-engine Kyverno --cert-manager Enabled --gitops-engine Flux --local-registry ghcr.io/devantler-tech/ksail/system-test-manifests","smoke":false},{"init":true,"distribution":"Talos","suffix":"altstack","args":"--cni Calico --csi Disabled --load-balancer Disabled --metrics-server Disabled --policy-engine Gatekeeper --gitops-engine ArgoCD --local-registry ghcr.io/devantler-tech/ksail/system-test-manifests","smoke":false}]') || fromJSON(format('[{{"init":{0},"distribution":"{1}","suffix":"dispatch","args":"","smoke":{2}}}]', inputs.init, inputs.distribution, inputs.distribution != 'Talos')) }}
     steps:
+      # Retrying only this job reuses the earlier check, and the project may be in use by now.
+      - name: 🔎 Require a check from this attempt
+        shell: bash
+        env:
+          CHECKED_ATTEMPT: ${{ needs.verify-project-free.outputs.attempt }}
+        run: |
+          if [[ "$CHECKED_ATTEMPT" != "$GITHUB_RUN_ATTEMPT" ]]; then
+            echo '::error::The Hetzner project was not checked in this attempt. Re-run all jobs instead of only the failed ones.'
+            exit 1
+          fi
+
       - name: 📄 Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -341,11 +394,16 @@ jobs:
           echo 'PASS: all five run-owned resource inventories are empty before provisioning'
 
       - name: 🔐 Login to Docker Hub
-        if: vars.DOCKERHUB_USERNAME != ''
+        if: ${{ !inputs.dockerhub_anonymous && vars.DOCKERHUB_USERNAME != '' }}
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           username: ${{ vars.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }} # zizmor: ignore[secrets-outside-env] - third-party action input, no environment scoping available
+
+      - name: Use anonymous registry configuration
+        if: inputs.dockerhub_anonymous
+        shell: bash
+        run: bash .github/scripts/use-anonymous-registry-config.sh
 
       - name: ⚙️ Setup Go
         id: setup-go

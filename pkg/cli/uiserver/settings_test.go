@@ -34,3 +34,37 @@ func TestUpdateAppSettingsMapsChatValidationErrorsToInvalid(t *testing.T) {
 		})
 	}
 }
+
+// A change that a restart would undo must not be reported as saved. The manager writes a settings file and
+// sets environment variables, so the test uses its own home folder and does not run in parallel.
+func TestUpdateRefusesChangesThatWouldNotLastWithoutTheCredentialStore(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("TEST_HCLOUD", "")
+
+	key := credentials.HetznerToken
+	t.Setenv(credentials.DefaultEnvVar(key), "")
+
+	manager, err := credentials.NewManager(credentials.NewMemoryStore())
+	require.NoError(t, err)
+
+	update := func(envVar, value *string) error {
+		_, err := uiserver.UpdateCredentialsForTest(
+			t.Context(), manager, api.SettingsUpdateRequest{
+				Updates: []api.CredentialUpdate{{Key: string(key), EnvVar: envVar, Value: value}},
+			},
+		)
+
+		return err //nolint:wrapcheck // the test checks the error itself
+	}
+
+	require.ErrorIs(t, update(nil, new("")), api.ErrInvalid, "nothing here to clear")
+	refused := update(new("TEST_HCLOUD"), new("new"))
+	require.ErrorIs(t, refused, api.ErrInvalid, "a new name and value")
+	require.ErrorContains(t, refused, "this session only", "the value will not last")
+	require.Equal(t, credentials.DefaultEnvVar(key), manager.EnvVar(key), "the name is not saved")
+
+	require.NoError(t, update(new(credentials.DefaultEnvVar(key)), new("new")), "the same name")
+	require.Equal(t, "new", manager.ExplicitValue(key))
+	require.NoError(t, update(nil, new("")), "a value of this session can be cleared")
+	require.NoError(t, update(new("TEST_HCLOUD"), nil), "a name alone lasts")
+}

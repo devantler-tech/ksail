@@ -391,7 +391,7 @@ func kubernetesProviderFromConfig() (*kubernetesprovider.Provider, error) {
 		return nil, fmt.Errorf("canonicalize kubeconfig path: %w", err)
 	}
 
-	restConfig, err := k8s.BuildRESTConfig(canonicalPath, os.Getenv("KSAIL_HOST_CONTEXT"))
+	restConfig, err := k8s.BuildRESTConfig(canonicalPath, k8s.HostOptions{}.ConfiguredContext())
 	if err != nil {
 		// Present but invalid/unreachable host cluster: skip silently.
 		return nil, nil //nolint:nilnil,nilerr // intentionally swallow: host cluster unavailable.

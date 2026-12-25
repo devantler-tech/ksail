@@ -35,7 +35,7 @@ func (o *updateOrchestrator) runEKSUpdate(
 		return o.runWithoutUpdater()
 	}
 
-	currentSpec, diff, err := o.computeUpdateDiff(updater)
+	currentSpec, diff, err := o.computeUpdateDiff(updater, nil)
 	if err != nil {
 		return err
 	}

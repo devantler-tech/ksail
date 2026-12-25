@@ -19,11 +19,7 @@ func TestAnalysisSourceIntegrityRunsForEveryCopiedByte(t *testing.T) {
 	workflow := readCIWorkflow(t, ".github/workflows/ci.yaml")
 	job, found := workflow.Jobs["verify-todos-workflow-contract"]
 	require.True(t, found)
-	assert.Equal(
-		t,
-		"github.event_name != 'merge_group' && needs.changes.outputs.todos-contract == 'true'",
-		job.If,
-	)
+	assert.Equal(t, "needs.changes.outputs.todos-contract == 'true'", job.If)
 	assert.False(t, job.ContinueOnError)
 	assert.Contains(
 		t,
@@ -50,6 +46,8 @@ func TestAnalysisSourceIntegrityRunsForEveryCopiedByte(t *testing.T) {
 	for _, source := range authenticatedAnalysisSources() {
 		assertAnalysisSourceFilter(t, patterns, source.directory)
 	}
+
+	assertAnalysisSourceFilter(t, patterns, "glob")
 }
 
 // Foreign source classification must not hide KSail's maintained code or its
@@ -74,6 +72,8 @@ func TestAnalysisSourceClassificationKeepsOwnedCodeChecked(t *testing.T) {
 		"third_party/rediscmd/rediscmd.go":           true,
 		"third_party/dynamiclistener/cert/cert.go":   true,
 		"third_party/dynamiclistener-owned/main.go":  false,
+		"third_party/glob/glob.go":                   true,
+		"third_party/glob-owned/main.go":             false,
 		"third_party/redisotel-owned/main.go":        false,
 		"third_party/rediscmd-owned/main.go":         false,
 		"third_party/ansi-owned/main.go":             false,

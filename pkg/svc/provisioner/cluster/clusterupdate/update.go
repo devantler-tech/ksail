@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 
 	"github.com/devantler-tech/ksail/v7/pkg/apis/cluster/v1alpha1"
@@ -324,12 +325,47 @@ func (r *UpdateResult) HasFailedChanges() bool {
 	return len(r.FailedChanges) > 0
 }
 
+// NodeRemovals returns the changes that lower a node count, once for each kind of node. The diff engine
+// and the provisioners can both report the same count.
+func (r *UpdateResult) NodeRemovals() []Change {
+	const controlPlanes, workers = "control planes", "workers"
+
+	kinds := map[string]string{
+		"cluster.controlPlanes": controlPlanes,
+		"controlPlanes":         controlPlanes,
+		"cluster.workers":       workers,
+		workers:                 workers,
+		"k3d.agents":            workers,
+	}
+	seen := map[string]bool{}
+
+	var removals []Change
+
+	for _, change := range r.InPlaceChanges {
+		kind, counted := kinds[change.Field]
+		if !counted || seen[kind] {
+			continue
+		}
+
+		before, beforeErr := strconv.Atoi(change.OldValue)
+		after, afterErr := strconv.Atoi(change.NewValue)
+
+		if beforeErr == nil && afterErr == nil && after < before {
+			seen[kind] = true
+
+			removals = append(removals, change)
+		}
+	}
+
+	return removals
+}
+
 // NeedsUserConfirmation returns true if any changes require user confirmation.
-// In-place changes can be applied silently; reboot, recreate, wipe, or rolling
-// node replacement require confirmation.
+// Other in-place changes can be applied silently; removing nodes, reboot, recreate,
+// wipe, or rolling node replacement require confirmation.
 func (r *UpdateResult) NeedsUserConfirmation() bool {
 	return r.HasRebootRequired() || r.HasRecreateRequired() ||
-		r.HasWipeRequired() || r.HasRollingRecreate()
+		r.HasWipeRequired() || r.HasRollingRecreate() || len(r.NodeRemovals()) > 0
 }
 
 // TotalChanges returns the total number of detected changes.
@@ -556,6 +592,15 @@ type InPlaceDistributionUpgrader interface {
 	// existing nodes in place, rather than recreating the cluster or leaving the
 	// upgrade to an external manager.
 	UpgradesDistributionInPlace() bool
+}
+
+// KubernetesVersionLimiter is implemented by upgraders whose distribution version limits
+// which Kubernetes versions it can run. An unpinned update then targets the newest one it
+// can run instead of the newest release.
+type KubernetesVersionLimiter interface {
+	// SupportsKubernetesVersion reports whether the distribution version can run the
+	// Kubernetes version.
+	SupportsKubernetesVersion(distributionVersion, kubernetesVersion string) bool
 }
 
 // ExtractTag returns the tag portion of an OCI image reference, stripping any

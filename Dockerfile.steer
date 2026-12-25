@@ -8,7 +8,8 @@
 # rule in the pod's own network namespace (see pkg/svc/mirror/steering.go) — and
 # a `sleep` holder, since InjectSteer runs `sleep infinity` as the container
 # command while the real agent is exec'd over the exec channel.
-FROM alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf
+# The release workflow gets this from public copies of Docker Hub first, so it needs no stored login.
+FROM docker.io/library/alpine:3.25@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e
 
 # iptables userspace, including the `comment` match the steering rule tags itself
 # with (SteeringRuleComment). It is the only extra package the agent needs —

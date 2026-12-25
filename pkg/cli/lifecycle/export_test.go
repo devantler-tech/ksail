@@ -1,6 +1,9 @@
 package lifecycle
 
 import (
+	"path/filepath"
+	"testing"
+
 	"github.com/devantler-tech/ksail/v7/pkg/apis/cluster/v1alpha1"
 	clusterprovisioner "github.com/devantler-tech/ksail/v7/pkg/svc/provisioner/cluster"
 	"k8s.io/client-go/kubernetes"
@@ -15,6 +18,24 @@ func NewKubernetesCleanupProvisionerForTest(
 		clientset:      client,
 		kubeconfigPath: kubeconfigPath,
 	}
+}
+
+// DeleteNestedNamespacesForTest deletes a nested cluster on a fake host. The kubeconfig path is a
+// file that does not exist, so the test cannot change the kubeconfig of the person who runs it.
+func DeleteNestedNamespacesForTest(
+	t *testing.T,
+	clientset kubernetes.Interface,
+	clusterName string,
+) error {
+	t.Helper()
+
+	provisioner := &kubernetesCleanupProvisioner{
+		clusterName:    clusterName,
+		clientset:      clientset,
+		kubeconfigPath: filepath.Join(t.TempDir(), "kubeconfig"),
+	}
+
+	return provisioner.Delete(t.Context(), clusterName)
 }
 
 // ResolveAWSRegionWithSourceForTest exposes resolveAWSRegion, which also reports whether the

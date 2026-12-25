@@ -21,6 +21,9 @@ ui: ## Build the web UI and stage it for embedding into the Go binary (pkg/webui
 build: ui ## Build the ksail binary with the web UI embedded.
 	go build -o ksail .
 
+build-instrumented: ui ## Build the ksail binary as released, with every HTTP and gRPC call traced.
+	scripts/go-instrumented.sh build -o ksail .
+
 desktop: ui ## Build the KSail desktop app (CGO + a system webview required); output: ./ksail-desktop.
 	cd $(DESKTOP_DIR) && go build -tags desktop -o ../ksail-desktop .
 
@@ -38,7 +41,7 @@ generate: ## Regenerate ALL generated artifacts (JSON schema, CRD/deepcopy, refe
 	mockery
 	[ -d web/ui/node_modules ] || npm --prefix web/ui ci && npm --prefix web/ui run gen:types
 
-generate-go-notices: ## Regenerate source-audited Go recipient notices for every release target (local only).
+generate-go-notices: ## Regenerate source-audited Go recipient notices for every release target (local, or the regenerate-go-notices workflow).
 	KSAIL_UPDATE_GO_NOTICES=1 go test ./pkg/client/kubescape -run '^TestReleasedGoDependencyLicenses$$' -count=1
 
 codeql-autobuild-prepare:

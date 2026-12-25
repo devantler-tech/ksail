@@ -1,0 +1,179 @@
+name: Regenerate Go Notices
+
+# Regenerates the source-audited Go recipient notices on one Dependabot Go module
+# pull request (ksail#8334). A Go module bump changes the shipped dependency graph,
+# so notices/go/** and .github/go-notice-receipts.json go stale and the compare-only
+# audit in ci.yaml fails until they are regenerated. Dependabot cannot run the
+# generator, and pull request validation must never repair notices, so a maintainer
+# or agent starts this workflow on the pull request's own branch:
+#
+#   gh workflow run regenerate-go-notices.yaml --ref dependabot/go_modules/<branch>
+#
+# It runs on that branch, never on main, so the bumped dependency code it compiles
+# and runs gets the branch's cache scope and no default-branch context. The
+# generator runs in a job that holds no write credential. A second job, defined in
+# commit-go-notices.yaml, executes nothing from the checkout and commits only
+# the regenerated notice files as signed commits. The pull request's own CI then compares them like any other head.
+on:
+  workflow_dispatch:
+
+concurrency:
+  group: "${{ github.workflow }}-${{ github.ref }}"
+  cancel-in-progress: false
+
+permissions: {}
+
+env:
+  # Same proxy policy as ci.yaml: fall back to direct only on 404/410.
+  GOPROXY: "https://proxy.golang.org,direct"
+
+jobs:
+  regenerate:
+    name: 🧾 Regenerate notices
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    # This job compiles and runs code from the bumped dependency graph, exactly as
+    # pull request validation does, so it gets no write scope and no token broker.
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      changed: ${{ steps.patch.outputs.changed }}
+    steps:
+      - name: 🔎 Admit the branch
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          OWNER: ${{ github.repository_owner }}
+          REF: ${{ github.ref }}
+          HEAD_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+
+          refuse() {
+            echo "::error::$1"
+            exit 1
+          }
+
+          # The token broker and the generator's hosted-run guard admit this
+          # workflow on Dependabot Go module branches only; refuse anything else
+          # before doing any work.
+          [[ "$REF" =~ ^refs/heads/dependabot/go_modules/[A-Za-z0-9._/-]+$ ]] ||
+            refuse "Start this workflow on a Dependabot Go module branch, not ${REF}."
+          branch="${REF#refs/heads/}"
+
+          pulls="$(gh api --method GET "repos/${REPO}/pulls" \
+            -f state=open -f base=main -f "head=${OWNER}:${branch}")"
+
+          # Exactly one open pull request, at the commit this run checked out, by
+          # exactly Dependabot: login and account id, so a look-alike cannot match.
+          jq -e --arg repo "$REPO" --arg branch "$branch" --arg sha "$HEAD_SHA" '
+            length == 1 and (.[0] |
+              .user.login == "dependabot[bot]" and .user.id == 49699333 and
+              .user.type == "Bot" and
+              .head.repo.full_name == $repo and .head.ref == $branch and
+              .head.sha == $sha and
+              .base.repo.full_name == $repo and .base.ref == "main")
+          ' <<<"$pulls" >/dev/null ||
+            refuse "No single open Dependabot pull request against main has ${branch} at ${HEAD_SHA}."
+          number="$(jq -r '.[0].number' <<<"$pulls")"
+          [[ "$number" =~ ^[1-9][0-9]*$ ]] || refuse "Unexpected pull request number."
+
+          # The branch may differ from main only in the module files Dependabot
+          # edits and the notice files this workflow writes. Anything else, such as
+          # a test, a script, the Makefile or this workflow, would be unreviewed
+          # code that this run executes.
+          allowed='^(go\.mod|go\.sum|\.github/go-notice-receipts\.json|notices/go/[a-z0-9-]+/(THIRD_PARTY_NOTICES\.txt|manifest\.json))$'
+          gh api --paginate "repos/${REPO}/pulls/${number}/files?per_page=100" \
+            --jq '.[] | [.filename, (.previous_filename // "")] | @tsv' >"${RUNNER_TEMP}/listed-files"
+          tr '\t' '\n' <"${RUNNER_TEMP}/listed-files" | sed '/^$/d' >"${RUNNER_TEMP}/changed-files"
+          [[ -s "${RUNNER_TEMP}/changed-files" ]] || refuse "The pull request changes no files."
+          # GitHub lists at most 3,000 files, so make sure none is missing from the list.
+          total="$(gh api "repos/${REPO}/pulls/${number}" --jq '.changed_files')"
+          listed="$(wc -l <"${RUNNER_TEMP}/listed-files" | tr -d ' ')"
+          [[ "$listed" == "$total" ]] || refuse "GitHub listed ${listed} of ${total} changed files."
+          if grep -Evq "$allowed" "${RUNNER_TEMP}/changed-files"; then
+            grep -Ev "$allowed" "${RUNNER_TEMP}/changed-files" | head -n 20
+            refuse "Pull request ${number} changes files other than go.mod, go.sum and the generated notices."
+          fi
+          grep -Eq '^go\.(mod|sum)$' "${RUNNER_TEMP}/changed-files" ||
+            refuse "Pull request ${number} changes neither go.mod nor go.sum."
+
+          echo "Admitted pull request ${number} at ${HEAD_SHA}."
+
+      - name: 📄 Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: 🧹 Free disk space
+        env:
+          DOCKER_PRUNE: "false"
+        run: bash .github/actions/free-disk-space/free-disk-space.sh
+
+      - name: ⚙️ Setup Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - name: ♻️ Restore Go modules
+        uses: devantler-tech/ksail/.github/actions/restore-go-modules@93412f612d35018a21eafd7cf28b523b92f5038a
+
+      - name: 🧾 Regenerate Go notices
+        # The audited owner is the only writer. Its hosted-run guard admits update
+        # mode for this workflow on a Dependabot Go module branch alone; every other
+        # hosted run stays compare-only (pkg/client/kubescape/license_policy_test.go).
+        run: make generate-go-notices
+
+      - name: 📦 Collect the regenerated notices
+        id: patch
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          git add --all -- notices/go .github/go-notice-receipts.json
+
+          # The generator owns those paths and no others. A change anywhere else is
+          # not notice data, so stop instead of carrying it to the commit job.
+          stray="$(
+            git diff --name-only
+            git ls-files --others --exclude-standard
+          )"
+          if [[ -n "$stray" ]]; then
+            printf '%s\n' "$stray" | head -n 20
+            echo "::error::The generator changed files outside the notice paths."
+            exit 1
+          fi
+
+          if git diff --cached --quiet; then
+            echo "The notices already match this head; nothing to commit."
+            echo "changed=false" >>"$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          git diff --cached --binary --no-renames >"${RUNNER_TEMP}/go-notices.patch"
+          git diff --cached --stat | tail -n 1
+          echo "changed=true" >>"$GITHUB_OUTPUT"
+
+      - name: 📤 Upload the regenerated notices
+        if: steps.patch.outputs.changed == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: go-notices-patch
+          path: ${{ runner.temp }}/go-notices.patch
+          if-no-files-found: error
+          retention-days: 1
+
+  # The commit runs one reviewed commit of its workflow, and the trust policy gives a token to
+  # that commit alone. A changed workflow on this branch can therefore only hand over another
+  # patch, which the reviewed copy refuses unless it holds nothing but notice files.
+  commit:
+    name: 📤 Commit regenerated notices
+    needs: [regenerate]
+    if: needs.regenerate.outputs.changed == 'true'
+    permissions:
+      contents: read
+      id-token: write # proves the called job to the GitHub token broker (devantler-tech/monorepo ADR 0020)
+    uses: devantler-tech/ksail/.github/workflows/commit-go-notices.yaml@13e0e745767cae4356ba7090694679536b1cbfdd

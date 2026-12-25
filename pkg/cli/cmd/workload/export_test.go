@@ -3,6 +3,7 @@ package workload
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"time"
@@ -18,6 +19,7 @@ import (
 	"github.com/devantler-tech/ksail/v7/pkg/svc/crdschema"
 	"github.com/devantler-tech/ksail/v7/pkg/svc/ephemeral"
 	"github.com/devantler-tech/ksail/v7/pkg/svc/fluxsubst"
+	"github.com/devantler-tech/ksail/v7/pkg/svc/gitops/kyvernopolicy"
 	"github.com/devantler-tech/ksail/v7/pkg/svc/gitops/render"
 	"github.com/devantler-tech/ksail/v7/pkg/svc/hostdebug"
 	"github.com/devantler-tech/ksail/v7/pkg/svc/mirror"
@@ -27,6 +29,7 @@ import (
 	"github.com/fsnotify/fsnotify"
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/cli-runtime/pkg/genericiooptions"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
@@ -68,13 +71,38 @@ func (r *ExportValidationRenderer) Validate(
 		Strict: true, IgnoreMissingSchemas: true,
 		SkipKinds:       []string{"CustomResourceDefinition", "OCIRepository", "HelmRelease"},
 		SchemaLocations: []string{crdschema.SchemaLocation(schemas)},
-	}, r.renderer, nil, kyverno, kyvernoAPICallFixture{}, "")
+	}, r.renderer, nil, kyverno, kyvernoAPICallFixture{}, "", nil)
 }
 
 // Test exports for unexported workload helpers used by external-package tests.
 // These seams cover validation/expansion helpers, debounce/watch behavior, and
 // source/Flux path resolution and formatting. They are only compiled during
 // testing and should be changed together with the tests that depend on them.
+
+// ExportEvaluateObservedKyverno runs the production policy check on collected children
+// and returns the warnings it reports.
+func ExportEvaluateObservedKyverno(
+	ctx context.Context,
+	plan *ephemeral.Plan,
+	namespaces []*unstructured.Unstructured,
+	observed []byte,
+	apiCallResponses kyvernopolicy.APICallResponses,
+) (string, error) {
+	var warnings bytes.Buffer
+
+	cmd := &cobra.Command{}
+	cmd.SetOut(&warnings)
+	cmd.SetErr(&warnings)
+
+	sink := &celViolationSink{}
+	observe := func(context.Context) ([]*unstructured.Unstructured, error) {
+		return namespaces, nil
+	}
+	err := evaluateObservedKyverno(ctx, plan, observe, observed, nil, apiCallResponses, sink)
+	sink.report(cmd)
+
+	return warnings.String(), err
+}
 
 // ExportLoadWorkloadConfig exercises the shared reconcile, push, and watch configuration path.
 func ExportLoadWorkloadConfig(cmd *cobra.Command) (*v1alpha1.Cluster, error) {
@@ -775,4 +803,20 @@ func WithCommonMetadata(data []byte, object map[string]any) ([]byte, error) {
 // DecodeDocuments exposes decodeDocuments for black-box tests.
 func DecodeDocuments(data []byte) []map[string]any {
 	return decodeDocuments(data)
+}
+
+// errNamespacesRead is what ExportEvaluateObservedWithoutNamespaces returns when the
+// check reads the Namespaces.
+var errNamespacesRead = errors.New("namespaces were read")
+
+// ExportEvaluateObservedWithoutNamespaces checks children of a plan without policies in a
+// cluster whose Namespaces cannot be read.
+func ExportEvaluateObservedWithoutNamespaces(ctx context.Context) error {
+	return evaluateObservedKyverno(
+		ctx, &ephemeral.Plan{},
+		func(context.Context) ([]*unstructured.Unstructured, error) {
+			return nil, errNamespacesRead
+		},
+		nil, nil, nil, &celViolationSink{},
+	)
 }

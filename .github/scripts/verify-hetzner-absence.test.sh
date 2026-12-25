@@ -74,7 +74,9 @@ if [[ "$kind" == "${TEST_FAMILY:-}" ]]; then
   null-list) printf '{"%s":null,"meta":{"pagination":{"page":1,"per_page":50,"next_page":null,"last_page":1,"total_entries":0}}}\n' "$key" >"$output"; exit ;;
   missing-list) printf '{"meta":{"pagination":{"page":1,"per_page":50,"next_page":null,"last_page":1,"total_entries":0}}}\n' >"$output"; exit ;;
   residual) items='[{"id":928374,"name":"private-resource-name"}]'; total=1 ;;
-  failure) echo 'private-provider-error' >&2; exit 22 ;;
+  failure) echo 'private-provider-error' >&2; code=000; exit 6 ;;
+  refused-key) echo 'private-provider-error' >&2; code=401; exit 22 ;;
+  interrupted) printf '{"%s":[' "$key" >"$output"; exit 18 ;;
   object) items='{}' ;;
   multiple) printf '{}\n{}\n' >"$output"; exit ;;
   empty) : >"$output"; exit ;;
@@ -104,7 +106,7 @@ chmod +x "${test_dir}/bin/hcloud" "${test_dir}/bin/curl"
 cases=0
 run_case() {
 	local name="$1" family="$2" mode="$3" want_status="$4" want_verdict="$5"
-	local output status=0 calls="${test_dir}/${name}.calls" want_calls="${6:-10}"
+	local output status=0 calls="${test_dir}/${name}.calls" want_calls="${6:-10}" want_reason="${7:-}"
 	: >"${calls}"
 	output="$(PATH="${test_dir}/bin:${PATH}" HCLOUD_TOKEN=fixture-token \
 		TEST_CALLS="${calls}" TEST_FAMILY="${family}" TEST_MODE="${mode}" \
@@ -123,12 +125,21 @@ run_case() {
 		echo "FAIL ${name}: provider data reached the log" >&2
 		exit 1
 	fi
+	if [[ -n "${want_reason}" && "${output}" != *"FAMILY ${family} UNVERIFIED reason=${want_reason}"* ]]; then
+		printf 'FAIL %s: expected reason=%s; got\n%s\n' "${name}" "${want_reason}" "${output}" >&2
+		exit 1
+	fi
 	cases=$((cases + 1))
 }
 
 run_case null-provider-list server null-list 2 UNVERIFIED
 run_case missing-provider-list server missing-list 2 UNVERIFIED
-run_case redirect-with-valid-body server redirect-with-json 2 UNVERIFIED
+run_case redirect-with-valid-body server redirect-with-json 2 UNVERIFIED 10 http-302
+# A refused key, no answer and a malformed answer need different repairs.
+run_case refused-key server refused-key 2 UNVERIFIED 10 http-401
+run_case no-answer server failure 2 UNVERIFIED 10 no-response
+run_case interrupted-answer server interrupted 2 UNVERIFIED 10 incomplete-response
+run_case malformed-answer server object 2 UNVERIFIED 10 invalid-response
 # Omitting any family would turn its residual case into a false empty verdict.
 for family in server primary-ip floating-ip volume load-balancer network firewall placement-group ssh-key image; do
 	run_case "residual-${family}" "${family}" residual 1 NONEMPTY

@@ -94,6 +94,11 @@ func (p *Provisioner) addDockerNodes(
 	count int,
 	result *clusterupdate.UpdateResult,
 ) error {
+	err := CheckDockerHostKernel(ctx, p.dockerClient, p.options.TalosImage, p.logWriter)
+	if err != nil {
+		return err
+	}
+
 	existing, err := p.listDockerNodesByRole(ctx, clusterName, role)
 	if err != nil {
 		return fmt.Errorf("failed to list %s nodes: %w", role, err)
@@ -294,9 +299,16 @@ func (p *Provisioner) removeDockerNodes(
 
 	for idx, ctr := range toRemove {
 		nodeName := containerName(ctr)
+		nodeIP := containerIP(ctr, clusterName)
 
 		group.Go(func() error {
+			deleteK8sNode := p.k8sNodeDeletion(ctx, clusterName, nodeName, nodeIP)
+
 			removeErr := p.removeDockerContainer(ctx, ctr.ID)
+			if removeErr == nil {
+				deleteK8sNode()
+			}
+
 			results[idx] = nodeRemovalResult{name: nodeName, err: removeErr}
 
 			return nil // errors collected in results; don't cancel sibling goroutines
@@ -327,6 +339,7 @@ func (p *Provisioner) removeControlPlaneNodesSequentially(
 		ctr := existing[idx]
 		nodeName := containerName(ctr)
 		nodeIP := containerIP(ctr, clusterName)
+		deleteK8sNode := p.k8sNodeDeletion(ctx, clusterName, nodeName, nodeIP)
 
 		cleanupErr := p.etcdCleanupBeforeRemoval(ctx, nodeIP)
 		if cleanupErr != nil {
@@ -349,6 +362,7 @@ func (p *Provisioner) removeControlPlaneNodesSequentially(
 			)
 		}
 
+		deleteK8sNode()
 		recordAppliedChange(result, RoleControlPlane, nodeName, "removed")
 
 		_, _ = fmt.Fprintf(
@@ -419,7 +433,7 @@ func (p *Provisioner) createTalosContainer(
 		},
 	}
 
-	hostConfig := buildTalosHostConfig()
+	hostConfig := buildTalosHostConfig(p.options.TalosImage)
 
 	networkConfig := &network.NetworkingConfig{
 		EndpointsConfig: map[string]*network.EndpointSettings{
@@ -466,7 +480,7 @@ func (p *Provisioner) removeDockerContainer(ctx context.Context, containerID str
 // buildTalosHostConfig creates the HostConfig matching the Talos SDK's spec:
 // privileged, seccomp:unconfined, readonly rootfs, tmpfs for /run /system /tmp,
 // anonymous volumes for data paths, and resource limits.
-func buildTalosHostConfig() *container.HostConfig {
+func buildTalosHostConfig(image string) *container.HostConfig {
 	mounts := make([]mount.Mount, 0, len(constants.Overlays)+5) //nolint:mnd
 
 	// Tmpfs mounts for /run, /system, /tmp
@@ -484,6 +498,8 @@ func buildTalosHostConfig() *container.HostConfig {
 	for _, overlay := range constants.Overlays {
 		volumePaths = append(volumePaths, overlay.Path)
 	}
+
+	volumePaths = append(volumePaths, legacyVolumePaths(image)...)
 
 	for _, path := range volumePaths {
 		mounts = append(mounts, mount.Mount{
