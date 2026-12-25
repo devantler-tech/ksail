@@ -9,6 +9,7 @@ import (
 	"github.com/devantler-tech/ksail/v7/pkg/apis/cluster/v1alpha1"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	apimeta "k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -150,12 +151,19 @@ func TestReconcile_AdoptsOnRequest(t *testing.T) {
 	t.Parallel()
 
 	cluster := newUnrecordedCluster()
-	cluster.Annotations = map[string]string{v1alpha1.AdoptAnnotation: "true"}
+	cluster.Annotations = map[string]string{
+		v1alpha1.AdoptAnnotation: "true",
+		// Restored with the resource, and written for another cluster.
+		controller.LastAppliedSpecAnnotation:     `{"provider":"Hetzner"}`,
+		v1alpha1.LastAppliedComponentsAnnotation: `{"cluster":{"policyEngine":"Kyverno"}}`,
+	}
 	prov := existingCluster()
 	fakeClient, got := reconcileTwice(t, cluster, prov)
 
 	assert.Equal(t, v1alpha1.ClusterPhaseReady, got.Status.Phase)
 	assertOwned(t, got, metav1.ConditionTrue, "Adopted")
+	assert.NotContains(t, got.Annotations, v1alpha1.LastAppliedComponentsAnnotation)
+	assert.NotContains(t, got.Annotations[controller.LastAppliedSpecAnnotation], "Hetzner")
 
 	deleteResource(t, fakeClient, got, prov)
 	assert.Equal(t, 1, prov.deleteCalls)
@@ -165,12 +173,229 @@ func TestReconcile_AdoptsOnRequest(t *testing.T) {
 func TestReconcile_RecordsOwnershipBeforeTheCreate(t *testing.T) {
 	t.Parallel()
 
+	scheme := newScheme(t)
+	fakeClient := newFakeClient(scheme, newUnrecordedCluster())
+
+	stored := func() *v1alpha1.Cluster {
+		got := &v1alpha1.Cluster{}
+		require.NoError(t, fakeClient.Get(context.Background(), request().NamespacedName, got))
+
+		return got
+	}
+
+	// The create fails, but its cluster is there: a partly created cluster is still the operator's.
 	prov := &fakeUpdaterProvisioner{fakeProvisioner: &fakeProvisioner{createErr: errBoom}}
-	fakeClient, got := reconcileTwice(t, newUnrecordedCluster(), prov)
+	prov.onCreate = func() {
+		assertOwned(t, stored(), metav1.ConditionTrue, "CreatedByOperator")
 
+		prov.exists = true
+	}
+	reconciler := newReconcilerWith(scheme, fakeClient, prov)
+
+	for _, phase := range []v1alpha1.ClusterPhase{
+		v1alpha1.ClusterPhaseFailed, v1alpha1.ClusterPhaseReady,
+	} {
+		_, err := reconciler.Reconcile(context.Background(), request())
+		require.NoError(t, err)
+		assert.Equal(t, phase, stored().Status.Phase)
+		assertOwned(t, stored(), metav1.ConditionTrue, "CreatedByOperator")
+	}
+
+	assert.Equal(t, 1, prov.createCalls)
+	deleteResource(t, fakeClient, stored(), prov)
+	assert.Equal(t, 1, prov.deleteCalls)
+}
+
+// A create that left nothing gives no right to a cluster that someone else creates later.
+func TestReconcile_AFailedCreateGivesNoOwnership(t *testing.T) {
+	t.Parallel()
+
+	for name, foreignCluster := range map[string]bool{
+		"nothing exists":                 false,
+		"someone else created a cluster": true,
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			prov := &fakeUpdaterProvisioner{
+				fakeProvisioner: &fakeProvisioner{createErr: errBoom}, changes: 1,
+			}
+			fakeClient, got := reconcileTwice(t, newUnrecordedCluster(), prov)
+
+			assertOwned(t, got, metav1.ConditionFalse, "NotCreated")
+			assert.Equal(t, 2, prov.createCalls, "it keeps trying")
+
+			prov.exists = foreignCluster
+
+			_, err := newReconcilerWith(newScheme(t), fakeClient, prov).
+				Reconcile(context.Background(), request())
+			require.NoError(t, err)
+
+			deleteResource(t, fakeClient, got, prov)
+			assert.Zero(t, prov.updateCalls)
+
+			if foreignCluster {
+				assert.Zero(t, prov.deleteCalls, "the foreign cluster stays")
+			} else {
+				assert.Equal(t, 1, prov.deleteCalls, "leftovers of the create are removed")
+			}
+		})
+	}
+}
+
+// A nested cluster is deleted with its namespace, so a namespace of someone else is refused.
+func TestReconcile_LeavesAForeignNamespaceAlone(t *testing.T) {
+	t.Parallel()
+
+	for distribution, name := range map[v1alpha1.Distribution]string{
+		v1alpha1.DistributionVCluster: "vcluster-default-c1",
+		v1alpha1.DistributionVanilla:  "ksail-default-c1",
+	} {
+		t.Run(string(distribution), func(t *testing.T) {
+			t.Parallel()
+
+			cluster := newUnrecordedCluster()
+			cluster.Spec.Cluster.Distribution = distribution
+			cluster.Spec.Cluster.Provider = v1alpha1.ProviderKubernetes
+
+			scheme := newScheme(t)
+			fakeClient := newFakeClient(scheme, cluster)
+			prov := &fakeUpdaterProvisioner{fakeProvisioner: &fakeProvisioner{createErr: errBoom}}
+			reconciler := newReconcilerWith(scheme, fakeClient, prov)
+			namespace := &corev1.Namespace{Name: name}
+			got := &v1alpha1.Cluster{}
+
+			reconcile := func() {
+				_, err := reconciler.Reconcile(context.Background(), request())
+				require.NoError(t, err)
+				require.NoError(
+					t, fakeClient.Get(context.Background(), request().NamespacedName, got),
+				)
+			}
+
+			require.NoError(t, fakeClient.Create(context.Background(), namespace))
+			reconcile()
+			assertOwned(t, got, metav1.ConditionFalse, "NotOwned")
+			assert.Zero(t, prov.createCalls)
+
+			// Once the name is free, the namespace that a failed create leaves is the operator's own.
+			require.NoError(t, fakeClient.Delete(context.Background(), namespace))
+
+			prov.onCreate = func() {
+				_ = fakeClient.Create(
+					context.Background(),
+					&corev1.Namespace{Name: name},
+				)
+			}
+
+			reconcile()
+			reconcile()
+			assertOwned(t, got, metav1.ConditionFalse, "NotCreated")
+			assert.Equal(t, 2, prov.createCalls)
+
+			deleteResource(t, fakeClient, got, prov)
+			assert.Equal(t, 1, prov.deleteCalls)
+		})
+	}
+}
+
+// A lookup that fails says nothing about the name, and must not lead to a record.
+func TestReconcile_AFailedLookupGivesNoOwnership(t *testing.T) {
+	t.Parallel()
+
+	prov := existingCluster()
+	prov.existsErr = errBoom
+	fakeClient, _ := reconcileTwice(t, newUnrecordedCluster(), prov)
+	prov.existsErr = nil
+
+	_, err := newReconcilerWith(newScheme(t), fakeClient, prov).
+		Reconcile(context.Background(), request())
+	require.NoError(t, err)
+
+	var got v1alpha1.Cluster
+
+	require.NoError(t, fakeClient.Get(context.Background(), request().NamespacedName, &got))
+	assertOwned(t, &got, metav1.ConditionFalse, "NotOwned")
+
+	deleteResource(t, fakeClient, &got, prov)
+	assert.Zero(t, prov.createCalls+prov.updateCalls+prov.deleteCalls)
+}
+
+// Without an answer from the provider, a failed create may have left a cluster.
+func TestReconcile_KeepsTheRecordWhenTheProviderDoesNotAnswer(t *testing.T) {
+	t.Parallel()
+
+	prov := &fakeUpdaterProvisioner{fakeProvisioner: &fakeProvisioner{createErr: errBoom}}
+	prov.onCreate = func() { prov.existsErr = errBoom }
+	_, got := reconcileTwice(t, newUnrecordedCluster(), prov)
+
+	assert.Equal(t, 1, prov.createCalls)
 	assertOwned(t, got, metav1.ConditionTrue, "CreatedByOperator")
+}
 
-	prov.exists = true
+// The record counts only for the cluster it was written for.
+func TestReconcile_RefusesASpecForAnotherCluster(t *testing.T) {
+	t.Parallel()
+
+	for name, change := range map[string]func(*v1alpha1.Spec){
+		"distribution": func(spec *v1alpha1.Spec) {
+			spec.Cluster.Distribution = v1alpha1.DistributionTalos
+		},
+		"provider": func(spec *v1alpha1.Spec) {
+			spec.Cluster.Provider = v1alpha1.ProviderHetzner
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			prov := &fakeUpdaterProvisioner{fakeProvisioner: &fakeProvisioner{}, changes: 1}
+			prov.onCreate = func() { prov.exists = true }
+			fakeClient, got := reconcileTwice(t, newUnrecordedCluster(), prov)
+			reconciler := newReconcilerWith(newScheme(t), fakeClient, prov)
+			before, updates := got.Spec, prov.updateCalls
+
+			change(&got.Spec)
+			require.NoError(t, fakeClient.Update(context.Background(), got))
+			require.NoError(t, fakeClient.Delete(context.Background(), got))
+
+			_, err := reconciler.Reconcile(context.Background(), request())
+			require.NoError(t, err)
+			require.NoError(t, fakeClient.Get(context.Background(), request().NamespacedName, got))
+
+			ready := apimeta.FindStatusCondition(got.Status.Conditions, v1alpha1.ConditionReady)
+			require.NotNil(t, ready)
+			assert.Equal(t, "OtherCluster", ready.Reason)
+			assert.Equal(t, updates, prov.updateCalls)
+			assert.Zero(t, prov.deleteCalls)
+
+			got.Spec = before
+			require.NoError(t, fakeClient.Update(context.Background(), got))
+
+			_, err = reconciler.Reconcile(context.Background(), request())
+			require.NoError(t, err)
+			assert.Equal(
+				t,
+				1,
+				prov.deleteCalls,
+				"the owned cluster is deleted once it is named again",
+			)
+		})
+	}
+}
+
+// An explicit default is the same cluster.
+func TestReconcile_AcceptsSpelledOutDefaults(t *testing.T) {
+	t.Parallel()
+
+	cluster := newUnrecordedCluster()
+	cluster.Spec.Cluster.Distribution, cluster.Spec.Cluster.Provider = "", ""
+	prov := &fakeUpdaterProvisioner{fakeProvisioner: &fakeProvisioner{}}
+	prov.onCreate = func() { prov.exists = true }
+	fakeClient, got := reconcileTwice(t, cluster, prov)
+
+	got.Spec.Cluster.Distribution = v1alpha1.DistributionVanilla
+	got.Spec.Cluster.Provider = v1alpha1.ProviderDocker
+	require.NoError(t, fakeClient.Update(context.Background(), got))
 
 	_, err := newReconcilerWith(newScheme(t), fakeClient, prov).
 		Reconcile(context.Background(), request())
@@ -198,6 +423,10 @@ func TestReconcile_KeepsClustersOfAnEarlierVersion(t *testing.T) {
 	}{
 		"ready":         {status: v1alpha1.ClusterStatus{Phase: v1alpha1.ClusterPhaseReady}},
 		"being created": {status: v1alpha1.ClusterStatus{Phase: v1alpha1.ClusterPhaseProvisioning}},
+		"being created after the provider was away": {status: v1alpha1.ClusterStatus{
+			Phase:      v1alpha1.ClusterPhaseProvisioning,
+			Conditions: failed("ExistsCheckFailed").Conditions,
+		}},
 		"create failed": {status: failed("CreateFailed")},
 		"provider was away": {
 			status:      failed("ExistsCheckFailed"),

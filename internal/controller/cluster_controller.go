@@ -205,6 +205,11 @@ func (r *ClusterReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ct
 		return ctrl.Result{}, nil
 	}
 
+	identityErr := checkIdentity(&cluster)
+	if identityErr != nil {
+		return r.fail(ctx, &cluster, reasonOtherCluster, identityErr)
+	}
+
 	log.Info("reconciling cluster", "distribution", cluster.Spec.Cluster.Distribution)
 
 	return r.reconcileNormal(ctx, &cluster)
@@ -487,21 +492,19 @@ func (r *ClusterReconciler) reconcileDelete(
 		return ctrl.Result{}, nil
 	}
 
-	if isOwned(cluster) {
-		err := r.deleteUnderlying(ctx, cluster)
-		if err != nil {
-			return ctrl.Result{}, err
-		}
-	} else {
-		logf.FromContext(ctx).Info(
-			"removing the resource only: the operator did not create a cluster for it",
-			"cluster", ProvisionedName(cluster),
-		)
+	err := checkIdentity(cluster)
+	if err != nil {
+		return r.fail(ctx, cluster, reasonOtherCluster, err)
+	}
+
+	err = r.deleteOwned(ctx, cluster)
+	if err != nil {
+		return ctrl.Result{}, err
 	}
 
 	controllerutil.RemoveFinalizer(cluster, FinalizerName)
 
-	err := r.Update(ctx, cluster)
+	err = r.Update(ctx, cluster)
 	if err != nil {
 		return ctrl.Result{}, fmt.Errorf("remove finalizer: %w", err)
 	}
@@ -510,6 +513,23 @@ func (r *ClusterReconciler) reconcileDelete(
 	r.cleanupNamespace(ctx, cluster)
 
 	return ctrl.Result{}, nil
+}
+
+// deleteOwned deletes what the operator created or adopted for the resource, and nothing else.
+func (r *ClusterReconciler) deleteOwned(ctx context.Context, cluster *v1alpha1.Cluster) error {
+	switch {
+	case isOwned(cluster):
+		return r.deleteUnderlying(ctx, cluster)
+	case createFailed(cluster):
+		return r.deleteLeftovers(ctx, cluster)
+	default:
+		logf.FromContext(ctx).Info(
+			"removing the resource only: the operator did not create a cluster for it",
+			"cluster", ProvisionedName(cluster),
+		)
+
+		return nil
+	}
 }
 
 // deleteUnderlying deletes the cluster that the resource stands for.
@@ -567,6 +587,8 @@ func (r *ClusterReconciler) provisionAndRecord(
 ) error {
 	createErr := provisioner.Create(ctx, ProvisionedName(cluster))
 	if createErr != nil {
+		withdrawAfterFailedCreate(ctx, cluster, provisioner)
+
 		return fmt.Errorf("create cluster: %w", createErr)
 	}
 

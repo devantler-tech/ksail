@@ -36,10 +36,16 @@ type fakeProvisioner struct {
 	deleteErr   error
 	createCalls int
 	deleteCalls int
+	// onCreate runs when a create starts.
+	onCreate func()
 }
 
 func (f *fakeProvisioner) Create(_ context.Context, _ string) error {
 	f.createCalls++
+
+	if f.onCreate != nil {
+		f.onCreate()
+	}
 
 	return f.createErr
 }

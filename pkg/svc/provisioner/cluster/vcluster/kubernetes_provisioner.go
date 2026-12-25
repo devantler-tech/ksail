@@ -283,7 +283,9 @@ func (p *KubernetesProvisioner) Delete(ctx context.Context, name string) error {
 	return nil
 }
 
-// Exists checks whether the vCluster namespace exists on the host cluster.
+// Exists checks whether the vCluster runs on the host cluster. A host cluster that does not answer is
+// an error: taken for "does not exist", it would let a caller treat the vCluster of someone else as
+// its own.
 func (p *KubernetesProvisioner) Exists(ctx context.Context, name string) (bool, error) {
 	clusterName := p.clusterName
 	if clusterName == "" {
@@ -301,18 +303,25 @@ func (p *KubernetesProvisioner) Exists(ctx context.Context, name string) (bool, 
 		return false, nil
 	}
 
-	// Also check that the vCluster release exists in the namespace
-	globalFlags := p.newHostGlobalFlags(namespace)
-	logger := p.newLogger()
+	// The chart runs the control plane as a StatefulSet or a Deployment. These are read here because
+	// the vCluster library only logs a failed read.
+	release := metav1.ListOptions{LabelSelector: "app=vcluster,release=" + clusterName}
 
-	_, findErr := find.GetVCluster(ctx, globalFlags.Context, clusterName, namespace, logger)
-	if findErr != nil {
-		// GetVCluster returns an error when the vCluster is not found — this is
-		// expected and means the cluster does not exist.
-		return false, nil //nolint:nilerr // error means "not found"
+	statefulSets, err := p.hostClientset.AppsV1().StatefulSets(namespace).List(ctx, release)
+	if err != nil {
+		return false, fmt.Errorf("list vCluster stateful sets: %w", err)
 	}
 
-	return true, nil
+	if len(statefulSets.Items) > 0 {
+		return true, nil
+	}
+
+	deployments, err := p.hostClientset.AppsV1().Deployments(namespace).List(ctx, release)
+	if err != nil {
+		return false, fmt.Errorf("list vCluster deployments: %w", err)
+	}
+
+	return len(deployments.Items) > 0, nil
 }
 
 // Kubeconfig returns a kubeconfig for the named vCluster reachable from inside the host cluster
