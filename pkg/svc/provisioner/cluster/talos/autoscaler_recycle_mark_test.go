@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -21,12 +22,15 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/kubernetes/fake"
 	k8stesting "k8s.io/client-go/testing"
 )
+
+var errStaleSecret = errors.New("the Secret changed since it was read")
 
 const (
 	recyclePendingAnnotation      = "ksail.io/autoscaler-recycle-pending"
@@ -48,6 +52,8 @@ type recycleMarkFixture struct {
 	onDelete func(id int)
 	// onList runs before the servers are listed, with the mutex held.
 	onList func()
+	// onListed runs after the servers are listed, with the mutex held and before the answer.
+	onListed func()
 	// removedPool holds the servers whose pool is no longer configured.
 	removedPool []int
 }
@@ -56,6 +62,8 @@ func newRecycleMarkFixture(t *testing.T) *recycleMarkFixture {
 	t.Helper()
 
 	fixture := &recycleMarkFixture{client: autoscalerImageRetryClient(t)}
+	refuseStaleSecrets(fixture.client)
+
 	_, err := fixture.client.CoreV1().Nodes().Create(
 		t.Context(), nodeWithIP("static-worker", "10.0.0.2"), metav1.CreateOptions{},
 	)
@@ -146,7 +154,40 @@ func (f *recycleMarkFixture) listServers(writer http.ResponseWriter) {
 			`"private_net":[{"network":42,"ip":"10.0.1.%d"}]}`, serverID, serverID, pool, serverID))
 	}
 
+	if f.onListed != nil {
+		f.onListed()
+	}
+
 	_, _ = io.WriteString(writer, `{"servers":[`+strings.Join(servers, ",")+`]}`)
+}
+
+// refuseStaleSecrets makes the fake client refuse a save that is based on an older Secret, the
+// way a cluster does.
+func refuseStaleSecrets(client *fake.Clientset) {
+	secrets := corev1.SchemeGroupVersion.WithResource("secrets")
+
+	client.PrependReactor("update", "secrets",
+		func(action k8stesting.Action) (bool, runtime.Object, error) {
+			update, _ := action.(k8stesting.UpdateAction)
+			secret, _ := update.GetObject().(*corev1.Secret)
+
+			current, err := client.Tracker().Get(secrets, secret.Namespace, secret.Name)
+			if err != nil {
+				return true, nil, fmt.Errorf("reading the saved Secret: %w", err)
+			}
+
+			saved, _ := current.(*corev1.Secret)
+			if saved.ResourceVersion != secret.ResourceVersion {
+				return true, nil, apierrors.NewConflict(
+					secrets.GroupResource(), secret.Name, errStaleSecret,
+				)
+			}
+
+			revision, _ := strconv.Atoi(saved.ResourceVersion)
+			secret.ResourceVersion = strconv.Itoa(revision + 1)
+
+			return true, secret, client.Tracker().Update(secrets, secret, secret.Namespace)
+		})
 }
 
 func (f *recycleMarkFixture) deleteServer(
@@ -788,4 +829,91 @@ func TestAutoscalerRecycleOfRestoredPool(t *testing.T) {
 			assert.Empty(t, fixture.annotation(t, imagePending))
 		})
 	}
+}
+
+// This update finds no server. Two others change the settings and change them back, and a server
+// starts with the settings in between. Whenever that happens, the server must be replaced, by
+// this update or the next one, and never be forgotten.
+func TestAutoscalerRecycleWithoutServersKeepsMarkSetMeanwhile(t *testing.T) {
+	t.Setenv(autoscalerRetryEnvironmentVariable, "test-token")
+
+	// The other update stopped before or after it saved the list of servers.
+	for _, mark := range []string{"all", "2"} {
+		t.Run(mark, func(t *testing.T) { checkMarkSetMeanwhile(t, mark) })
+	}
+}
+
+func checkMarkSetMeanwhile(t *testing.T, mark string) {
+	t.Helper()
+
+	listings := 0
+
+	for moment := 1; ; moment++ {
+		fixture := startedWithServers(t)
+		configs := loadConfigs(t)
+		listing := 0
+
+		fixture.set(func() {
+			fixture.onListed = func() {
+				listing++
+				if listing != moment {
+					return
+				}
+
+				fixture.servers = []int{2}
+				fixture.changeSecret(t, func(secret *corev1.Secret) {
+					if secret.Annotations == nil {
+						secret.Annotations = map[string]string{}
+					}
+
+					secret.Annotations[recyclePendingAnnotation] = mark
+				})
+			}
+		})
+
+		err := fixture.update(t, configs, newServersDiff())
+		if listing < moment {
+			require.NoError(t, err)
+
+			break
+		}
+
+		listings = moment
+
+		if fixture.mark(t) != "" {
+			require.NoError(t, fixture.update(t, configs, nil))
+		}
+
+		assert.Equal(t, []int{2}, fixture.deletedServers(), "other updates at listing %d", moment)
+		assert.Empty(t, fixture.mark(t))
+	}
+
+	assert.GreaterOrEqual(t, listings, 3, "before, while and after the servers are listed")
+}
+
+// The command asks before servers are deleted that no setting mentions.
+func TestPendingServerReplacement(t *testing.T) {
+	t.Setenv(autoscalerRetryEnvironmentVariable, "test-token")
+
+	configs := loadConfigs(t)
+	fixture := stoppedAfterFirstServer(t, configs)
+	pending := func() bool {
+		found, err := newAutoscalerImageRetryProvisioner(t, fixture.url, configs).
+			PendingServerReplacement(t.Context(), "test-cluster")
+		require.NoError(t, err)
+
+		return found
+	}
+
+	assert.True(t, pending(), "an earlier update left a server")
+
+	fixture.set(func() { fixture.removedPool = []int{2} })
+	require.NoError(t, fixture.update(t, configs, nil))
+	assert.False(t, pending(), "servers of a removed pool are left alone")
+
+	fixture.set(func() { fixture.removedPool = nil })
+	assert.True(t, pending(), "the pool is configured again")
+
+	require.NoError(t, fixture.update(t, configs, nil))
+	assert.False(t, pending(), "every server is replaced")
 }

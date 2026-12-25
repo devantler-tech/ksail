@@ -17,6 +17,7 @@ import (
 	"github.com/siderolabs/talos/pkg/machinery/config/configloader"
 	"github.com/siderolabs/talos/pkg/machinery/constants"
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/util/retry"
@@ -55,10 +56,10 @@ var (
 type autoscalerRecycle struct {
 	// template is the saved template the servers are replaced for.
 	template map[string][]byte
-	// mark is the mark selectServersToRecycle worked from, and selected says that it ran:
-	// without servers there is nothing to select.
-	mark     string
-	selected bool
+	// mark is the mark selectServersToRecycle worked from. It lists server IDs, or is empty
+	// when there is nothing to replace, and is never autoscalerRecycleEveryServer: another
+	// update can write that again, and it would look the same.
+	mark string
 }
 
 func hasPendingAutoscalerRecycle(secret *corev1.Secret) bool {
@@ -73,6 +74,12 @@ func markAutoscalerRecycle(secret *corev1.Secret) {
 }
 
 func setAutoscalerRecycleMark(secret *corev1.Secret, mark string) {
+	if mark == "" {
+		delete(secret.Annotations, autoscalerRecyclePendingAnnotation)
+
+		return
+	}
+
 	if secret.Annotations == nil {
 		secret.Annotations = make(map[string]string)
 	}
@@ -126,7 +133,7 @@ func (p *Provisioner) completeAutoscalerRecycle(
 		}
 
 		// The settings can match again after two other updates, but then the mark is new.
-		if recycle.selected && mark != recycle.mark {
+		if mark != recycle.mark {
 			return errAutoscalerRecycleTemplateChanged
 		}
 
@@ -284,18 +291,22 @@ func (p *Provisioner) updateAutoscalerRecycleMark(
 // for the listed servers that still exist. Servers of removed pools are listed but never
 // returned. Without a mark another update has finished the work, and nothing is returned. When
 // another update saved a different template, it fails and leaves the mark to that update.
+//
+// The servers are listed after the mark was read, or a server that a newer mark names would
+// look deleted. A mark for every server becomes the list of their IDs. Saving it fails, and the
+// servers are listed again, when anything else wrote the Secret since.
 // The mark it worked from is kept on recycle for completeAutoscalerRecycle.
 func selectServersToRecycle(
 	ctx context.Context,
 	clientset kubernetes.Interface,
 	recycle *autoscalerRecycle,
-	servers, removedPools []*hcloud.Server,
+	list func() (configured, removedPools []*hcloud.Server, err error),
 ) ([]*hcloud.Server, error) {
 	var selected []*hcloud.Server
 
 	err := updateAutoscalerConfigSecret(ctx, clientset, func(secret *corev1.Secret) error {
 		mark := secret.Annotations[autoscalerRecyclePendingAnnotation]
-		recycle.mark, recycle.selected = mark, true
+		recycle.mark = mark
 
 		if mark == "" {
 			selected = nil
@@ -307,17 +318,20 @@ func selectServersToRecycle(
 			return errAutoscalerRecycleTemplateChanged
 		}
 
-		if mark == autoscalerRecycleEveryServer {
-			setAutoscalerRecycleMark(
-				secret, listServerIDs(slices.Concat(servers, removedPools)),
-			)
-
-			recycle.mark = secret.Annotations[autoscalerRecyclePendingAnnotation]
+		configured, removedPools, err := list()
+		if err != nil {
+			return err
 		}
 
-		var err error
+		if mark == autoscalerRecycleEveryServer {
+			selected = configured
+			recycle.mark = listServerIDs(slices.Concat(configured, removedPools))
+			setAutoscalerRecycleMark(secret, recycle.mark)
 
-		selected, err = markedServers(mark, servers)
+			return nil
+		}
+
+		selected, err = markedServers(mark, configured)
 
 		return err
 	})
@@ -481,4 +495,54 @@ func systemVolumeEncryptionProvider(provider talosconfig.Provider, volume string
 	}
 
 	return encryption.Provider().String()
+}
+
+// PendingServerReplacement reports whether the next update deletes autoscaler servers although
+// the configuration does not say so: an earlier update left them, or a removed pool whose
+// servers have the old setup is configured again.
+func (p *Provisioner) PendingServerReplacement(
+	ctx context.Context,
+	clusterName string,
+) (bool, error) {
+	if p.hetznerOpts == nil || p.omniOpts != nil || !p.hetznerOpts.NodeAutoscalerEnabled {
+		return false, nil
+	}
+
+	clientset, err := p.newSecretKubeclient("unfinished autoscaler server replacement")
+	if err != nil {
+		return false, err
+	}
+
+	secret, err := clientset.CoreV1().Secrets(autoscalerConfigSecretNamespace).
+		Get(ctx, autoscalerConfigSecretName, metav1.GetOptions{})
+	if apierrors.IsNotFound(err) {
+		return false, nil
+	}
+
+	if err != nil {
+		return false, fmt.Errorf("checking for servers to replace: %w", err)
+	}
+
+	if hasPendingAutoscalerRecycle(secret) {
+		return true, nil
+	}
+
+	listed, err := removedPoolServerIDs(secret)
+	if err != nil || len(listed) == 0 {
+		return false, err
+	}
+
+	hzProvider, err := p.hetznerProvider()
+	if err != nil {
+		return false, err
+	}
+
+	servers, err := hzProvider.ListClusterAutoscalerNodes(ctx, p.resolveClusterName(clusterName))
+	if err != nil {
+		return false, fmt.Errorf("listing servers of restored pools: %w", err)
+	}
+
+	restored, _ := p.splitRestoredPoolServers(listed, servers)
+
+	return len(restored) > 0, nil
 }

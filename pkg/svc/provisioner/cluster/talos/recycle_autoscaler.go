@@ -88,19 +88,9 @@ func (p *Provisioner) recycleAutoscalerNodesWithImageCheck(
 	recycle *autoscalerRecycle,
 	result *clusterupdate.UpdateResult,
 ) error {
-	clientset, ordered, ok, err := p.prepareAutoscalerNodeConvergence(
-		ctx, clusterName, "  ⓘ No autoscaler nodes to recycle\n", result,
+	clientset, ordered, err := p.autoscalerServersToReplace(
+		ctx, clusterName, imageMatches, recycle, result,
 	)
-	if err != nil || !ok {
-		return err
-	}
-
-	if imageMatches != nil {
-		ordered, err = selectAutoscalerImageServers(ctx, ordered, imageMatches)
-	} else {
-		ordered, err = p.selectMarkedServers(ctx, clientset, clusterName, recycle, ordered)
-	}
-
 	if err != nil || len(ordered) == 0 {
 		return err
 	}
@@ -118,20 +108,54 @@ func (p *Provisioner) recycleAutoscalerNodesWithImageCheck(
 	return p.recycleAutoscalerServers(ctx, clientset, storage, hzProvider, ordered)
 }
 
-// selectMarkedServers returns the servers of configured pools that the mark lists.
-func (p *Provisioner) selectMarkedServers(
+// autoscalerServersToReplace returns the servers of configured pools that the mark lists or,
+// without a recycle, those whose image differs.
+func (p *Provisioner) autoscalerServersToReplace(
 	ctx context.Context,
-	clientset kubernetes.Interface,
 	clusterName string,
+	imageMatches func(context.Context, string) (bool, error),
 	recycle *autoscalerRecycle,
-	servers []*hcloud.Server,
-) ([]*hcloud.Server, error) {
-	removedPools, err := p.listRemovedPoolServers(ctx, clusterName)
+	result *clusterupdate.UpdateResult,
+) (kubernetes.Interface, []*hcloud.Server, error) {
+	clientset, servers, found, err := p.prepareAutoscalerNodeConvergence(
+		ctx, clusterName, "  ⓘ No autoscaler nodes to recycle\n", result,
+	)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 
-	return selectServersToRecycle(ctx, clientset, recycle, servers, removedPools)
+	if recycle == nil {
+		if !found {
+			return nil, nil, nil
+		}
+
+		servers, err = selectAutoscalerImageServers(ctx, servers, imageMatches)
+
+		return clientset, servers, err
+	}
+
+	// Without servers the mark still has to become a list, or a mark that another update sets
+	// from here on would look like the one this update worked through.
+	if !found {
+		clientset, err = p.newSecretKubeclient("autoscaler server replacement")
+		if err != nil {
+			return nil, nil, err
+		}
+	}
+
+	servers, err = selectServersToRecycle(ctx, clientset, recycle,
+		func() ([]*hcloud.Server, []*hcloud.Server, error) {
+			configured, listErr := p.listAutoscalerServers(ctx, clusterName, result)
+			if listErr != nil {
+				return nil, nil, listErr
+			}
+
+			removedPools, listErr := p.listRemovedPoolServers(ctx, clusterName)
+
+			return configured, removedPools, listErr
+		})
+
+	return clientset, servers, err
 }
 
 // Inspect every live image before authorizing a drain. A successful replacement

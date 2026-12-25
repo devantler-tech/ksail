@@ -42,6 +42,12 @@ type updatableUpgraderFake struct {
 	// be upgraded to its pinned version.
 	inPlace bool
 	pathErr error
+	// pendingServers holds servers that an earlier update left, until this one changes something.
+	pendingServers bool
+}
+
+func (f *updatableUpgraderFake) PendingServerReplacement(context.Context, string) (bool, error) {
+	return f.pendingServers && len(f.upgrades) == 0 && f.updates == 0, nil
 }
 
 func (f *updatableUpgraderFake) UpgradesDistributionInPlace() bool { return f.inPlace }
