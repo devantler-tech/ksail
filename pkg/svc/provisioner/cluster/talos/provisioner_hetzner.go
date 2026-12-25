@@ -12,7 +12,6 @@ import (
 	"strings"
 
 	"github.com/devantler-tech/ksail/v7/pkg/apis/cluster/v1alpha1"
-	"github.com/devantler-tech/ksail/v7/pkg/fsutil"
 	talosconfigmanager "github.com/devantler-tech/ksail/v7/pkg/fsutil/configmanager/talos"
 	"github.com/devantler-tech/ksail/v7/pkg/k8s"
 	"github.com/devantler-tech/ksail/v7/pkg/svc/provider/hetzner"
@@ -1075,7 +1074,9 @@ const (
 )
 
 // newSecretKubeclient builds a Kubernetes clientset from the provisioner's
-// configured kubeconfig for managing Hetzner-related secrets. purpose is woven
+// configured kubeconfig for managing Hetzner-related secrets. It names the cluster's
+// context, never the one that is selected in the file: that can be another cluster, which
+// would then get this cluster's secrets. purpose is woven
 // into the error messages to identify the calling context.
 func (p *Provisioner) newSecretKubeclient(purpose string) (kubernetes.Interface, error) {
 	if p.options.KubeconfigPath == "" {
@@ -1086,17 +1087,12 @@ func (p *Provisioner) newSecretKubeclient(purpose string) (kubernetes.Interface,
 		)
 	}
 
-	expandedPath, err := fsutil.ExpandHomePath(p.options.KubeconfigPath)
+	kubeconfigPath, kubeconfigContext, err := p.resolveKubeconfig(p.resolveClusterName(""))
 	if err != nil {
-		return nil, fmt.Errorf("expanding kubeconfig path for %s: %w", purpose, err)
+		return nil, fmt.Errorf("resolving kubeconfig for %s: %w", purpose, err)
 	}
 
-	kubeconfigPath, err := fsutil.EvalCanonicalPath(expandedPath)
-	if err != nil {
-		return nil, fmt.Errorf("canonicalizing kubeconfig path for %s: %w", purpose, err)
-	}
-
-	kubeclient, err := k8s.NewClientset(kubeconfigPath, p.options.KubeconfigContext)
+	kubeclient, err := k8s.NewClientset(kubeconfigPath, kubeconfigContext)
 	if err != nil {
 		return nil, fmt.Errorf("creating kubeclient for %s: %w", purpose, err)
 	}

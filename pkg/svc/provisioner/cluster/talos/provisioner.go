@@ -14,6 +14,7 @@ import (
 	"github.com/devantler-tech/ksail/v7/pkg/apis/cluster/v1alpha1"
 	dockerclient "github.com/devantler-tech/ksail/v7/pkg/client/docker"
 	talosconfigmanager "github.com/devantler-tech/ksail/v7/pkg/fsutil/configmanager/talos"
+	"github.com/devantler-tech/ksail/v7/pkg/k8s"
 	"github.com/devantler-tech/ksail/v7/pkg/svc/detector"
 	"github.com/devantler-tech/ksail/v7/pkg/svc/provider"
 	dockerprovider "github.com/devantler-tech/ksail/v7/pkg/svc/provider/docker"
@@ -467,7 +468,7 @@ func (p *Provisioner) RefreshKubeconfig(ctx context.Context, name string) error 
 			return fmt.Errorf("omni provider for kubeconfig refresh: %w", err)
 		}
 
-		return p.saveOmniKubeconfig(ctx, omniProv, clusterName)
+		return p.saveOmniKubeconfig(ctx, omniProv, clusterName, k8s.MergeRefreshedKubeconfig)
 	}
 
 	return p.refreshKubeconfigFromTalosAPI(ctx, clusterName)
@@ -764,7 +765,8 @@ func (p *Provisioner) refreshKubeconfigFromTalosAPI(ctx context.Context, cluster
 }
 
 // fetchAndWriteKubeconfigForCP fetches the kubeconfig from the Talos API at talosEndpoint,
-// rewrites the server endpoint to k8sEndpoint, and writes the result to disk.
+// rewrites the server endpoint to k8sEndpoint, and writes the result to disk. It refreshes an
+// existing cluster, so the context the user selected stays selected.
 // Docker clusters pass mapped host ports for both endpoints; other providers pass the
 // raw control-plane IP (with k8sEndpoint as https://cpIP:6443).
 func (p *Provisioner) fetchAndWriteKubeconfigForCP(
@@ -807,7 +809,7 @@ func (p *Provisioner) fetchAndWriteKubeconfigForCP(
 		return fmt.Errorf("failed to rewrite kubeconfig endpoint: %w", err)
 	}
 
-	return p.writeKubeconfig(kubeconfig)
+	return p.saveKubeconfig(kubeconfig, k8s.MergeRefreshedKubeconfig)
 }
 
 // resolveClusterName returns the provided name if non-empty, otherwise the cluster name from configs.

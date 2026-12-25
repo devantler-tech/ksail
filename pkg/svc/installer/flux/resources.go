@@ -174,7 +174,9 @@ func SetupInstance(
 		ctx = context.Background()
 	}
 
-	restConfig, err := loadRESTConfig(kubeconfig, "")
+	// The selected context can be another cluster, which would then get the resources and
+	// keys of this one.
+	restConfig, err := loadRESTConfig(kubeconfig, clusterCfg.Spec.Cluster.Connection.Context)
 	if err != nil {
 		return err
 	}

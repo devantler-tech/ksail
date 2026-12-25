@@ -301,6 +301,7 @@ func clusterNameFromKubeconfig(kubeconfigPath string) string {
 // The Omni-generated context is renamed to desiredContext so the kubeconfig
 // matches spec.cluster.connection.context. The new entries are merged into
 // the existing kubeconfig to preserve other cluster configurations.
+// It also selects the cluster, because workload commands use the selected one (ksail#9285).
 func refreshKubeconfig(
 	ctx context.Context,
 	omniOpts v1alpha1.OptionsOmni,
