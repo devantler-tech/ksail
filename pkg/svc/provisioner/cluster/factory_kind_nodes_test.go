@@ -42,8 +42,8 @@ func TestApplyKindNodeCounts_KeepsNodeSettings(t *testing.T) {
 		assert.Equal(t, image, node.Image)
 	}
 
-	clusterprovisioner.ExportApplyKindNodeCounts(config, 1, 0)
-	require.Len(t, config.Nodes, 1)
+	clusterprovisioner.ExportApplyKindNodeCounts(config, 1, -1)
+	require.Len(t, config.Nodes, 1, "a negative number of workers means none")
 	assert.Equal(t, controlPlane.ExtraPortMappings, config.Nodes[0].ExtraPortMappings)
 }
 

@@ -263,7 +263,7 @@ func applyKindNodeCounts(kindConfig *v1alpha4.Cluster, controlPlanes, workers in
 		targetCP = 1 // default to 1 control-plane
 	}
 
-	targetWorkers := int(workers)
+	targetWorkers := max(int(workers), 0)
 
 	kindConfig.Nodes = append(
 		nodesOfRole(kindConfig.Nodes, v1alpha4.ControlPlaneRole, targetCP),
