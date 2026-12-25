@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -317,7 +318,7 @@ func TestUnusableSchemaFailsUntilItIsRepaired(t *testing.T) {
 func TestUnusablePartOfASchemaIsNotKept(t *testing.T) {
 	t.Parallel()
 
-	for name, body := range map[string]string{"web page": "<html></html>", "invalid": `{"type": 5}`} {
+	for name, body := range map[string]string{"web page": "<html></html>", "invalid": `{"type": 5}`, "bad pattern": `{"pattern": "("}`} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
@@ -454,4 +455,92 @@ func TestBrokenSchemaKeepsTheFilesItRefersTo(t *testing.T) {
 
 	require.Equal(t, int32(2), schemas.Load(), "the broken schema")
 	require.Equal(t, int32(1), references.Load(), "the file it refers to")
+}
+
+// A schema can name a part that the other file lacks. Either file can be the wrong one, so the
+// repair of either has to be seen.
+func TestReferenceToAMissingPartIsLoadedAgain(t *testing.T) {
+	t.Parallel()
+
+	const (
+		whole    = `{"type": "object"}`
+		withPart = `{"definitions": {"part": {"id": "#part", "type": "object"}}}`
+	)
+
+	for name, reference := range map[string]string{
+		"pointer": "common.json#/definitions/part",
+		"anchor":  "common.json#part",
+	} {
+		for repaired, body := range map[string]string{"widget": whole, "common": withPart} {
+			t.Run(name+" "+repaired, func(t *testing.T) {
+				t.Parallel()
+
+				var files sync.Map
+
+				files.Store("widget", `{"allOf": [{"$ref": "`+reference+`"}]}`)
+				files.Store("common", whole)
+
+				server := httptest.NewServer(http.HandlerFunc(
+					func(writer http.ResponseWriter, request *http.Request) {
+						file := strings.TrimSuffix(
+							strings.TrimPrefix(request.URL.Path, "/"),
+							".json",
+						)
+						content, _ := files.Load(file)
+						answer, _ := content.(string)
+						_, _ = writer.Write([]byte(answer))
+					},
+				))
+				t.Cleanup(server.Close)
+
+				_, client, opts := newSuppliedAndCatalog(t, http.StatusNotFound)
+				opts.SchemaLocations = []string{server.URL + "/{{.ResourceKind}}.json"}
+
+				err := client.ValidateBytes(t.Context(), "a.yaml", []byte(widget), opts)
+				require.ErrorContains(t, err, "schema could not be loaded")
+
+				files.Store(repaired, body)
+				require.NoError(
+					t,
+					client.ValidateBytes(t.Context(), "a.yaml", []byte(widget), opts),
+				)
+			})
+		}
+	}
+}
+
+// A cancelled validation must not start downloads that go on after it returned.
+func TestCancelledValidationAsksNoFurtherLocation(t *testing.T) {
+	t.Parallel()
+
+	ctx, cancel := context.WithCancel(t.Context())
+	release := make(chan struct{})
+
+	first := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		cancel()
+		<-release
+	}))
+	t.Cleanup(first.Close)
+	t.Cleanup(func() { close(release) })
+
+	var asked atomic.Int32
+
+	second := httptest.NewServer(http.HandlerFunc(
+		func(writer http.ResponseWriter, _ *http.Request) {
+			asked.Add(1)
+
+			_, _ = writer.Write([]byte(`{"type": "object"}`))
+		},
+	))
+	t.Cleanup(second.Close)
+
+	client := kubeconform.NewClient()
+	client.SetCatalogBaseURL(second.URL + "/")
+
+	opts := ignoreMissing(t.TempDir())
+	opts.SchemaLocations = []string{first.URL + "/{{.ResourceKind}}.json"}
+
+	err := client.ValidateBytes(ctx, "a.yaml", []byte(widget), opts)
+	require.ErrorIs(t, err, context.Canceled)
+	require.Never(t, func() bool { return asked.Load() > 0 }, time.Second, 10*time.Millisecond)
 }

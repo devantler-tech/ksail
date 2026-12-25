@@ -220,7 +220,7 @@ func (v *sourceValidator) validateFrom(
 		if err != nil {
 			refused = errors.Join(refused, err)
 
-			if v.refreshing {
+			if v.refreshing || ctx.Err() != nil {
 				break
 			}
 
@@ -291,6 +291,11 @@ func (v *sourceValidator) lookup(
 		return answer
 	}
 
+	// A cancelled validation must not start a download that outlives it.
+	if ctx.Err() != nil {
+		return fmt.Errorf("look for schema: %w", ctx.Err())
+	}
+
 	download := v.downloads.DoChan(
 		v.downloadKey+"\n"+source.location+"\n"+name,
 		func() (any, error) {
@@ -334,33 +339,43 @@ func (s *schemaSource) load(sig *resource.Signature) error {
 
 	if err != nil {
 		// The downloader saves every answer. A broken one must not fail later runs too.
-		_ = os.Remove(cachedSchemaPath(s.cacheDir, brokenFile(path, err)))
+		for _, file := range brokenFiles(path, err) {
+			_ = os.Remove(cachedSchemaPath(s.cacheDir, file))
+		}
 	}
 
 	return err
 }
 
-// brokenFile returns the address of the file that makes a schema unusable. That can be one the
-// schema refers to. The other files stay in the cache, because other schemas can need them.
-func brokenFile(path string, err error) string {
+// brokenFiles returns the addresses of the files that can make a schema unusable. That can be one
+// the schema refers to. When a part of that file is missing, either of the two can be wrong. The
+// other files stay in the cache, because other schemas can need them.
+func brokenFiles(path string, err error) []string {
 	var (
 		failed  *jsonschema.LoadURLError
 		invalid *jsonschema.SchemaValidationError
 		missing *jsonschema.JSONPointerNotFoundError
+		anchor  *jsonschema.AnchorNotFoundError
 	)
 
 	switch {
 	case errors.As(err, &failed):
-		path = failed.URL
+		return []string{withoutFragment(failed.URL)}
 	case errors.As(err, &invalid):
-		path = invalid.URL
+		return []string{withoutFragment(invalid.URL)}
 	case errors.As(err, &missing):
-		path = missing.URL
+		return []string{withoutFragment(path), withoutFragment(missing.URL)}
+	case errors.As(err, &anchor):
+		return []string{withoutFragment(path), withoutFragment(anchor.URL)}
+	default:
+		return []string{withoutFragment(path)}
 	}
+}
 
-	path, _, _ = strings.Cut(path, "#")
+func withoutFragment(address string) string {
+	file, _, _ := strings.Cut(address, "#")
 
-	return path
+	return file
 }
 
 // lacks reports whether the location answered that it has no schema. The downloader uses the same
