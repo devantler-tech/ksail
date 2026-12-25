@@ -52,7 +52,11 @@ func TestUnfinishedServerReplacementNeedsAnAnswer(t *testing.T) {
 
 			assert.NotEmpty(t, provisioner.upgrades)
 			assert.Equal(t, 1, provisioner.updates)
-			assert.Equal(t, strings.Count(test.answer, "yes"), strings.Count(stdout, "Type \"yes\""))
+			assert.Equal(
+				t,
+				strings.Count(test.answer, "yes"),
+				strings.Count(stdout, "Type \"yes\""),
+			)
 		})
 	}
 }

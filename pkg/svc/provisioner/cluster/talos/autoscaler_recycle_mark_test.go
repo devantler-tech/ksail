@@ -777,9 +777,9 @@ func TestAutoscalerRecycleKeepsMarkSetMeanwhileForTheSameSettings(t *testing.T) 
 func TestAutoscalerRecycleReportsTimeoutWhileSaving(t *testing.T) {
 	t.Parallel()
 
-	client := fake.NewClientset(&corev1.Secret{ObjectMeta: metav1.ObjectMeta{
+	client := fake.NewClientset(&corev1.Secret{
 		Name: "cluster-autoscaler-config", Namespace: "kube-system",
-	}})
+	})
 	client.PrependReactor("update", "secrets",
 		func(k8stesting.Action) (bool, runtime.Object, error) {
 			return true, nil, context.DeadlineExceeded
@@ -821,7 +821,10 @@ func TestAutoscalerRecycleOfRestoredPool(t *testing.T) {
 			configs := loadConfigs(t)
 			require.NoError(t, fixture.update(t, configs, nil))
 			fixture.set(func() { fixture.servers = []int{1, 2} })
-			fixture.changeSecret(t, func(secret *corev1.Secret) { secret.Annotations = test.annotations })
+			fixture.changeSecret(
+				t,
+				func(secret *corev1.Secret) { secret.Annotations = test.annotations },
+			)
 
 			require.NoError(t, fixture.update(t, configs, nil))
 			assert.ElementsMatch(t, test.deleted, fixture.deletedServers())
