@@ -66,12 +66,16 @@ var fractionalSecondsRe = regexp.MustCompile(`(\d+)\.\d+s`)
 // "25m0s" renders as "25m".
 var zeroSecondsRe = regexp.MustCompile(`(\d+m)0s\b`)
 
-// waitingListRe matches the list of resources Flux waited for, such as
-// "[HelmRelease/a/b status: 'InProgress', Deployment/c/d status: 'NotFound']".
-var waitingListRe = regexp.MustCompile(`\[(\S+ status: '[^']*'(?:, \S+ status: '[^']*')*)\]`)
+// waitingListRe matches the list of resources that Flux waited for. It runs to the last bracket,
+// because an entry can end with an error that has brackets of its own.
+var waitingListRe = regexp.MustCompile(
+	`(?:timeout waiting for|failed early due to stalled resources): \[(.*)\]`,
+)
 
-// waitingResourceRe matches one resource of that list.
-var waitingResourceRe = regexp.MustCompile(`(\S+) status: '([^']*)'`)
+// waitingResourceRe matches one resource of that list, in the two ways Flux writes it.
+var waitingResourceRe = regexp.MustCompile(
+	`(\S+) status: '([^']*)'|can't determine status for ([^\s,\]]+)`,
+)
 
 // FailingResource describes a GitOps custom resource that is not ready.
 type FailingResource struct {
@@ -201,14 +205,19 @@ func dependencyKey(message string) string {
 func cleanMessage(message string) string {
 	text := strings.Join(strings.Fields(message), " ")
 
+	var names string
+
 	list := waitingListRe.FindStringSubmatchIndex(text)
-	if list == nil {
+	if list != nil {
+		names = waitingResources(text[list[2]:list[3]])
+	}
+
+	if names == "" {
 		return truncate(trimDurations(compressBracketList(text)), maxDetailLen)
 	}
 
-	before := trimDurations(strings.TrimRight(text[:list[0]], " :"))
+	before := trimDurations(strings.TrimRight(text[:list[2]-1], " :"))
 	after := trimDurations(text[list[1]:])
-	names := waitingResources(text[list[2]:list[3]])
 
 	return strings.TrimSpace(
 		truncate(before, maxDetailLen) + " " + names + truncate(after, maxDetailLen),
@@ -223,27 +232,35 @@ func trimDurations(text string) string {
 }
 
 // waitingResources names the first maxWaitingNames resources of a Flux waiting list and says how
-// many more there are. "InProgress" is what waiting means, so only another status is shown.
+// many more there are. "InProgress" is what waiting means, so only another status is shown, and
+// first: Flux writes the list in random order, and such a status says why. Returns "" when the
+// list names no resource.
 func waitingResources(list string) string {
-	resources := waitingResourceRe.FindAllStringSubmatch(list, -1)
-	shown := resources[:min(len(resources), maxWaitingNames)]
-	names := make([]string, 0, len(shown))
+	var telling, waiting []string
 
-	for _, resource := range shown {
-		name, status := resource[1], resource[2]
-		if status != "InProgress" {
-			name += " (" + status + ")"
+	for _, resource := range waitingResourceRe.FindAllStringSubmatch(list, -1) {
+		name, status, undetermined := resource[1], resource[2], resource[3]
+
+		switch {
+		case undetermined != "":
+			telling = append(telling, undetermined+" (Unknown)")
+		case status == "InProgress":
+			waiting = append(waiting, name)
+		default:
+			telling = append(telling, name+" ("+status+")")
 		}
-
-		names = append(names, name)
 	}
 
-	text := strings.Join(names, ", ")
-	if more := len(resources) - len(shown); more > 0 {
-		text += fmt.Sprintf(" and %d more", more)
+	names := slices.Concat(telling, waiting)
+	if len(names) <= maxWaitingNames {
+		return strings.Join(names, ", ")
 	}
 
-	return text
+	return fmt.Sprintf(
+		"%s and %d more",
+		strings.Join(names[:maxWaitingNames], ", "),
+		len(names)-maxWaitingNames,
+	)
 }
 
 // failureMessage puts the message of a failed resource on one line and keeps all of it,

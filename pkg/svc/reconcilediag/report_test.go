@@ -239,6 +239,25 @@ func TestWarningEvent_String_NamesWaitingResources(t *testing.T) {
 				"C/n/c status: 'InProgress', D/n/d status: 'InProgress', E/n/e status: 'InProgress']",
 			"for A/n/a, B/n/b, C/n/c and 2 more",
 		},
+		"another status comes first": {
+			prefix + "[A/n/a status: 'InProgress', B/n/b status: 'InProgress', " +
+				"C/n/c status: 'InProgress', D/n/d status: 'NotFound']",
+			"for D/n/d (NotFound), A/n/a, B/n/b and 1 more",
+		},
+		"an error with commas after the status": {
+			prefix + "[Deployment/apps/web status: 'Unknown': deployments.apps \"web\" is forbidden: " +
+				"User \"x\" cannot get resource, namespace \"apps\"]",
+			"for Deployment/apps/web (Unknown)",
+		},
+		"an error with brackets after the status": {
+			prefix + "[Deployment/apps/api status: 'InProgress', Deployment/apps/web status: 'Unknown': " +
+				"dial tcp [::1]:443: connect: connection refused]",
+			"for Deployment/apps/web (Unknown), Deployment/apps/api",
+		},
+		"a status that Flux cannot determine": {
+			prefix + "[can't determine status for Deployment/apps/web, A/n/a status: 'InProgress']",
+			"for Deployment/apps/web (Unknown), A/n/a",
+		},
 		"another status is kept": {
 			prefix + "[A/n/a status: 'NotFound']", "for A/n/a (NotFound)",
 		},
@@ -261,6 +280,22 @@ func TestWarningEvent_String_NamesWaitingResources(t *testing.T) {
 			)
 		})
 	}
+}
+
+// TestWarningEvent_String_NamesStalledResources covers the other message with such a list.
+func TestWarningEvent_String_NamesStalledResources(t *testing.T) {
+	t.Parallel()
+
+	event := reconcilediag.WarningEvent{
+		Kind: "Kustomization", Name: "apps",
+		Message: "failed early due to stalled resources: [Deployment/apps/web status: 'Failed']",
+	}
+
+	assert.Equal(
+		t,
+		"0s ago  Kustomization/apps  failed early due to stalled resources Deployment/apps/web (Failed)",
+		event.String(),
+	)
 }
 
 // TestWarningEvent_String_CountsOtherLists keeps lists without waiting resources short.
