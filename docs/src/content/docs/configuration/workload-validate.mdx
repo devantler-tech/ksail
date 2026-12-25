@@ -104,7 +104,7 @@ If a valid new field is rejected because an older schema is cached, fetch curren
 ksail workload validate ./k8s --refresh-schemas
 ```
 
-Refresh uses a temporary cache for the selected resources, fetches their schemas before typing Flux placeholders, and still performs full validation afterward. The persistent cache receives the downloaded entries only after all validation stages succeed. Unrelated cached schemas remain; normal validation reuses the refreshed entries without automatic expiry. If downloading or validation fails, the existing cache is preserved. The temporary cache is removed on both success and failure.
+Refresh uses a temporary cache for the selected resources, fetches their schemas before typing Flux placeholders, and still performs full validation afterward. The persistent cache receives the downloaded entries only after all validation stages succeed. Unrelated cached schemas remain; normal validation reuses the refreshed entries without automatic expiry. If downloading or validation fails, the existing cached schemas are preserved. The temporary cache is removed on both success and failure.
 
 Registry locations are tried in order. An unreachable earlier location can stop ordinary validation before a later cached schema is considered. The built-in Kubernetes registry cannot do this to a custom resource outside `.k8s.io`, because it is not asked for one. Use explicit location selection when the default registries are not part of the intended schema set, as described below.
 
