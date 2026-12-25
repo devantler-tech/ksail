@@ -15,15 +15,15 @@ Omni needs the Omni service, and a nested cluster needs its host cluster.
 KSail still keeps some state, and the CLI and the operator keep it differently. This was read at
 commit `b56e1b9e6`:
 
-| | CLI | Operator |
-|---|---|---|
-| What the user wants | `ksail.yaml` and the native configuration files | `Cluster.spec` |
-| What was last applied | `~/.ksail/clusters/<name>/spec.json` | The annotations `ksail.io/last-applied-spec` and `ksail.io/last-applied-components` |
-| What an update compares with | The live cluster where KSail can read it, plus a few saved fields | Mostly the annotations. K3d node counts and the Talos machine configuration are read live |
-| Format version | EKS records have one, except the expiry time. `spec.json` has none | None |
-| Two writers at once | A lock on one machine for EKS delete, start and stop. Nothing for create, update or other distributions | One active operator, chosen by leader election in the Helm chart |
-| Record missing | Compare with the live cluster. EKS refuses instead | Record the wanted settings as already applied |
-| Record unreadable | Stop with an error | Treat it as missing |
+|                              | CLI                                                                                                     | Operator                                                                                  |
+|------------------------------|---------------------------------------------------------------------------------------------------------|-------------------------------------------------------------------------------------------|
+| What the user wants          | `ksail.yaml` and the native configuration files                                                         | `Cluster.spec`                                                                            |
+| What was last applied        | `~/.ksail/clusters/<name>/spec.json`                                                                    | The annotations `ksail.io/last-applied-spec` and `ksail.io/last-applied-components`       |
+| What an update compares with | The live cluster where KSail can read it, plus a few saved fields                                       | Mostly the annotations. K3d node counts and the Talos machine configuration are read live |
+| Format version               | EKS records have one, except the expiry time. `spec.json` has none                                      | None                                                                                      |
+| Two writers at once          | A lock on one machine for EKS delete, start and stop. Nothing for create, update or other distributions | One active operator, chosen by leader election in the Helm chart                          |
+| Record missing               | Compare with the live cluster. EKS refuses instead                                                      | Record the wanted settings as already applied                                             |
+| Record unreadable            | Stop with an error                                                                                      | Treat it as missing                                                                       |
 
 The local API behind the desktop app and `ksail open web` saves and removes `spec.json` for EKS only.
 A cluster of another kind created there has no record. One that the CLI created and the app deleted
@@ -45,18 +45,18 @@ This has three consequences:
 A value is stored only when it cannot be read from the configuration, the provider or the cluster. The
 last applied settings are the one exception, because only they show who made a change.
 
-| Kind of state | Why it is needed | Where it has authority | If it is lost |
-|---|---|---|---|
-| Wanted configuration | It is the user's intent | `ksail.yaml` with native files, or `Cluster.spec` | Restore it from Git |
-| Identity | A name can be reused | The provider's own permanent identifiers, checked against the record | Bind or adopt the cluster again |
-| Inputs that cannot be read back | An update must know the old value | The state record | The change is reported as unknown |
-| Last applied settings | They show whether the user or somebody else made a change | The state record | Every difference is only reported until the user confirms |
-| Component ownership | Only a component KSail installed may be removed | The state record | KSail leaves the component in place |
-| Upgrade baseline | ADR 0011 compares an upgrade with the exact versions and values applied before | The state record | An upgrade stops until the user accepts a new baseline |
-| Sizes needed to start again | A stopped node group reports zero nodes | The state record | The user gives the size |
-| Expiry time | It belongs to KSail, not to the provider | The state record | The user sets it again |
-| Progress of an operation | A retry must know what was started | The state record, checked against the live resources | KSail reports what it finds and stops |
-| Credentials and private keys | Access | The user's environment, kubeconfig, talosconfig, a Kubernetes Secret or a secret store | Restore them from the user's backup |
+| Kind of state                   | Why it is needed                                                               | Where it has authority                                                                 | If it is lost                                             |
+|---------------------------------|--------------------------------------------------------------------------------|----------------------------------------------------------------------------------------|-----------------------------------------------------------|
+| Wanted configuration            | It is the user's intent                                                        | `ksail.yaml` with native files, or `Cluster.spec`                                      | Restore it from Git                                       |
+| Identity                        | A name can be reused                                                           | The provider's own permanent identifiers, checked against the record                   | Bind or adopt the cluster again                           |
+| Inputs that cannot be read back | An update must know the old value                                              | The state record                                                                       | The change is reported as unknown                         |
+| Last applied settings           | They show whether the user or somebody else made a change                      | The state record                                                                       | Every difference is only reported until the user confirms |
+| Component ownership             | Only a component KSail installed may be removed                                | The state record                                                                       | KSail leaves the component in place                       |
+| Upgrade baseline                | ADR 0011 compares an upgrade with the exact versions and values applied before | The state record                                                                       | An upgrade stops until the user accepts a new baseline    |
+| Sizes needed to start again     | A stopped node group reports zero nodes                                        | The state record                                                                       | The user gives the size                                   |
+| Expiry time                     | It belongs to KSail, not to the provider                                       | The state record                                                                       | The user sets it again                                    |
+| Progress of an operation        | A retry must know what was started                                             | The state record, checked against the live resources                                   | KSail reports what it finds and stops                     |
+| Credentials and private keys    | Access                                                                         | The user's environment, kubeconfig, talosconfig, a Kubernetes Secret or a secret store | Restore them from the user's backup                       |
 
 The inputs that cannot be read back today are the Talos ISO, the local registry, the Kind mirrors
 directory, and the service account of the EKS load balancer controller. On Hetzner, KSail also does
@@ -129,11 +129,11 @@ empty one, unless the `Cluster` is new.
 An update compares three things: the wanted configuration, the live cluster and the last applied
 settings.
 
-| Wanted differs from last applied | Live differs from last applied | Meaning |
-|---|---|---|
-| Yes | No | The user changed the configuration. Apply it |
-| No | Yes | Somebody changed the cluster. Report it |
-| Yes | Yes, and live is not what the user wants | Both changed. Report it and ask |
+| Wanted differs from last applied | Live differs from last applied           | Meaning                                      |
+|----------------------------------|------------------------------------------|----------------------------------------------|
+| Yes                              | No                                       | The user changed the configuration. Apply it |
+| No                               | Yes                                      | Somebody changed the cluster. Report it      |
+| Yes                              | Yes, and live is not what the user wants | Both changed. Report it and ask              |
 
 For a field that cannot be read, the last applied value stands in for the live one. When it is in neither
 place, KSail reports the field as unknown. It does not guess a default and propose to recreate the
@@ -203,11 +203,11 @@ user from taking a cluster back.
 
 ## Where the state is stored
 
-| Option | Decision |
-|---|---|
-| `Cluster` objects | Used by the operator for wanted configuration, status and the record |
-| Files | Used by the CLI on its own, in one versioned folder for each cluster |
-| Shared remote store | Not now. It would add a dependency to the direct path, which is the advantage to protect |
+| Option                               | Decision                                                                                     |
+|--------------------------------------|----------------------------------------------------------------------------------------------|
+| `Cluster` objects                    | Used by the operator for wanted configuration, status and the record                         |
+| Files                                | Used by the CLI on its own, in one versioned folder for each cluster                         |
+| Shared remote store                  | Not now. It would add a dependency to the direct path, which is the advantage to protect     |
 | Secret stores and Kubernetes Secrets | Used for credentials and keys only. The record may hold a reference to them, never the value |
 
 **The cluster that hosts the operator** cannot be created by that operator. The CLI creates and owns
@@ -241,14 +241,14 @@ the record, because the record holds only a reference to it.
 
 ## What still works without the record
 
-| Path | Without the record today |
-|---|---|
-| Kind | Update and delete work. A changed registry is not noticed. With a mirrors directory set, an update asks to recreate the cluster |
-| K3d | Update and delete work. A changed registry is not noticed |
-| Talos | Update works when the talosconfig is there. A changed registry or ISO is not noticed. On Hetzner, a changed location, network, SSH key or firewall setting is not noticed, with or without the record |
+| Path                                                       | Without the record today                                                                                                                                                                                                                                                                                                                                                                                  |
+|------------------------------------------------------------|-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| Kind                                                       | Update and delete work. A changed registry is not noticed. With a mirrors directory set, an update asks to recreate the cluster                                                                                                                                                                                                                                                                           |
+| K3d                                                        | Update and delete work. A changed registry is not noticed                                                                                                                                                                                                                                                                                                                                                 |
+| Talos                                                      | Update works when the talosconfig is there. A changed registry or ISO is not noticed. On Hetzner, a changed location, network, SSH key or firewall setting is not noticed, with or without the record                                                                                                                                                                                                     |
 | VCluster, KWOK, GKE and AKS, and K3s or Vanilla on Hetzner | An update compares the components, the Flux version, the workload tag, the registry credentials and the autoscaler settings, but few of the cluster's own settings. A mirrors directory on Vanilla, or a changed pod autoscaler setting, makes every update ask to recreate the cluster. Any difference other than chart values recreates the cluster after the user confirms, with or without the record |
-| EKS | Update, delete, start and stop are refused until `eks-bind` creates the ownership record again (ADR 0003). The size of a stopped node group and the ownership of the load balancer controller are lost |
-| Operator | The annotations are written again from the wanted settings, which can hide a pending change |
+| EKS                                                        | Update, delete, start and stop are refused until `eks-bind` creates the ownership record again (ADR 0003). The size of a stopped node group and the ownership of the load balancer controller are lost                                                                                                                                                                                                    |
+| Operator                                                   | The annotations are written again from the wanted settings, which can hide a pending change                                                                                                                                                                                                                                                                                                               |
 
 Expiry times are lost on every path that has them. GKE has a separate gap: a stop does not save the
 size, and a start uses the size the node pool was first created with.
@@ -266,14 +266,14 @@ size, and a start uses the size the node pool was first created with.
 
 ## Delivery
 
-| Work | Issue |
-|---|---|
-| Versioned, atomic CLI record that is removed with the cluster, also from the desktop app | #8501 |
-| Honest status for a change that was not applied | #8500 |
-| Comparison with the live cluster in the operator, reporting first | #8502 |
-| Identity read from the marker, and explicit adoption | #7192, #7195 |
-| Operator refuses a cluster it did not create | #9186 |
-| Handoff between the CLI and the operator, and a lasting talosconfig for the operator | #6882 |
+| Work                                                                                     | Issue        |
+|------------------------------------------------------------------------------------------|--------------|
+| Versioned, atomic CLI record that is removed with the cluster, also from the desktop app | #8501        |
+| Honest status for a change that was not applied                                          | #8500        |
+| Comparison with the live cluster in the operator, reporting first                        | #8502        |
+| Identity read from the marker, and explicit adoption                                     | #7192, #7195 |
+| Operator refuses a cluster it did not create                                             | #9186        |
+| Handoff between the CLI and the operator, and a lasting talosconfig for the operator     | #6882        |
 
 Tests on real clusters are still open in #6359. They cover a change made from outside, an interrupted
 create, a missing node, a fresh machine, and a handoff in both directions. The GKE size and the
