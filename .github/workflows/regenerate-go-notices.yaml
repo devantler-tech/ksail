@@ -176,4 +176,4 @@ jobs:
     permissions:
       contents: read
       id-token: write # proves the called job to the GitHub token broker (devantler-tech/monorepo ADR 0020)
-    uses: devantler-tech/ksail/.github/workflows/commit-go-notices.yaml@13e0e745767cae4356ba7090694679536b1cbfdd
+    uses: devantler-tech/ksail/.github/workflows/commit-go-notices.yaml@b675161f939b0644d66f994bb04c49637ddbe08d
