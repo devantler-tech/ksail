@@ -32,11 +32,11 @@ type fluxWorkloadCoverage struct {
 }
 
 func resolveFluxWorkloadCoverage(
-	cfg *v1alpha1.Cluster, found bool, loadErr error, validationRoot string,
+	cfg *v1alpha1.Cluster, found bool, validationRoot string,
 ) (*fluxWorkloadCoverage, error) {
-	if !found || cfg == nil || loadErr != nil ||
+	if !found || cfg == nil ||
 		cfg.Spec.Cluster.GitOpsEngine != v1alpha1.GitOpsEngineFlux {
-		return nil, errors.Join(errFluxCoverageConfig, loadErr)
+		return nil, errFluxCoverageConfig
 	}
 
 	path := filepath.Clean(filepath.FromSlash(cfg.Spec.Workload.KustomizationFile))
