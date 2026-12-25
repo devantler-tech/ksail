@@ -1580,3 +1580,8 @@ func CreatedNodeMountTargetsForTest(provisioner *Provisioner) ([][]string, error
 
 	return targets, nil
 }
+
+// ConfigForRoleForTest exposes configForRole for unit testing.
+func (p *Provisioner) ConfigForRoleForTest(role string) talosconfig.Provider {
+	return p.configForRole(role)
+}

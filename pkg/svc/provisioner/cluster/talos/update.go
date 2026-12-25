@@ -1511,7 +1511,7 @@ func (p *Provisioner) syncSecretsFromCluster(
 		return fmt.Errorf("%w: cluster %q", ErrNoControlPlaneForSecretSync, clusterName)
 	}
 
-	existingSecrets, endpointIP, err := p.fetchClusterSecretsAndEndpoint(ctx, cpIP)
+	existingSecrets, runningConfig, endpointIP, err := p.fetchClusterSecretsAndEndpoint(ctx, cpIP)
 	if err != nil {
 		return err
 	}
@@ -1524,6 +1524,11 @@ func (p *Provisioner) syncSecretsFromCluster(
 	rebuilt, err = rebuilt.WithEndpoint(endpointIP)
 	if err != nil {
 		return fmt.Errorf("failed to update configs with cluster endpoint: %w", err)
+	}
+
+	err = rebuilt.ApplyMirrorRegistries(p.clusterMirrors(clusterName, runningConfig))
+	if err != nil {
+		return fmt.Errorf("failed to use the registry mirrors of the cluster: %w", err)
 	}
 
 	p.talosConfigs = rebuilt
@@ -1546,13 +1551,13 @@ func (p *Provisioner) syncSecretsFromCluster(
 func (p *Provisioner) fetchClusterSecretsAndEndpoint(
 	ctx context.Context,
 	cpIP string,
-) (*secrets.Bundle, string, error) {
+) (*secrets.Bundle, talosconfig.Provider, string, error) {
 	// The default nodeConfigFetcher retries transient gRPC failures (flaky TLS
 	// handshakes to apid on public IPs). Keeping this path on the shared fetcher
 	// also lets tests pin endpoint propagation without opening a real Talos API.
 	runningConfig, err := p.nodeConfigFetcher(ctx, cpIP)
 	if err != nil {
-		return nil, "", err
+		return nil, nil, "", err
 	}
 
 	existingSecrets, err := secrets.NewBundleFromConfig(
@@ -1560,7 +1565,7 @@ func (p *Provisioner) fetchClusterSecretsAndEndpoint(
 		runningConfig,
 	)
 	if err != nil {
-		return nil, "", fmt.Errorf("extracting secrets bundle from running config: %w", err)
+		return nil, nil, "", fmt.Errorf("extracting secrets bundle from running config: %w", err)
 	}
 
 	// Read the endpoint from the running cluster's config rather than deriving
@@ -1579,5 +1584,5 @@ func (p *Provisioner) fetchClusterSecretsAndEndpoint(
 	// reachable.
 	endpointIP = p.verifiedEndpointIP(ctx, endpointIP, cpIP, secretsSyncEndpointProbeTimeout)
 
-	return existingSecrets, endpointIP, nil
+	return existingSecrets, runningConfig, endpointIP, nil
 }

@@ -142,11 +142,15 @@ func TestDockerNodeIsReachedThroughThePublishedPort(t *testing.T) {
 			ctx = talosclient.WithNode(ctx, node)
 		}
 
-		stream, err := client.Dmesg(ctx, false, false)
+		streamCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+		defer cancel()
+
+		stream, err := client.Dmesg(streamCtx, false, false)
 		require.NoError(t, err)
 
 		_, err = stream.Recv()
-		t.Logf("the test server ends the stream with: %v", err)
+		require.Error(t, err)
+		require.NoError(t, streamCtx.Err(), "the stream did not end")
 
 		select {
 		case nodes := <-recorder.nodes:

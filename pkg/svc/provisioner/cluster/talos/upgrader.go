@@ -74,6 +74,45 @@ func kubernetesUpgradeOptions(logWriter io.Writer) k8s.UpgradeOptions {
 	}
 }
 
+// requestDockerRecreation returns the ErrRecreationRequired that makes update recreate a
+// Docker cluster on toVersion.
+//
+// Talos masks out the Upgrade capability for container mode, so both the legacy
+// MachineService.Upgrade and the newer LifecycleService.Upgrade (Talos >= 1.13) reject with
+// "FailedPrecondition: method is not supported in container mode". The OS version of a
+// Docker cluster is fixed by its node image, so the cluster is recreated, like
+// Kind/K3d/VCluster. KSail generates machine configs with the vendored pkg/machinery and
+// cannot provision a newer Talos release than that; it then skips the upgrade and says so.
+func (p *Provisioner) requestDockerRecreation(
+	ctx context.Context,
+	fromVersion, toVersion string,
+) error {
+	if distributionVersionExceedsMachinerySupport(toVersion) {
+		return fmt.Errorf(
+			"this KSail build cannot provision Talos %s yet (it vendors Talos machinery %s); "+
+				"update KSail or pin spec.cluster.talos.version to a supported version: %w",
+			toVersion, talosmachineryversion.Tag, clustererr.ErrUpgradeSkipped,
+		)
+	}
+
+	// Recreation deletes the cluster first, so the image it needs must be here by then: a
+	// mistyped pin or an unreachable registry must not cost the user the cluster.
+	err := p.checkDockerAvailable(ctx)
+	if err == nil {
+		err = p.ensureTalosImage(ctx)
+	}
+
+	if err != nil {
+		return fmt.Errorf("the cluster was not changed: %w", err)
+	}
+
+	return fmt.Errorf(
+		"in-place Talos OS upgrade is not supported for the Docker provider; "+
+			"recreating the cluster to reach %s (from %s): %w",
+		toVersion, fromVersion, clustererr.ErrRecreationRequired,
+	)
+}
+
 // UpgradeDistribution performs a rolling Talos OS upgrade from fromVersion to
 // toVersion using the LifecycleService API.
 // Omni-managed clusters are skipped since Omni handles upgrades externally.
@@ -96,34 +135,9 @@ func (p *Provisioner) UpgradeDistribution(
 		)
 	}
 
-	// Container-mode (Docker provider) Talos nodes cannot perform an in-place OS
-	// upgrade. Talos masks out the Upgrade capability for container mode in its
-	// capability matrix, so BOTH the legacy MachineService.Upgrade and the newer
-	// LifecycleService.Upgrade (Talos >= 1.13) reject with
-	// "FailedPrecondition: method is not supported in container mode". The OS
-	// version of a Docker cluster is fixed by its node image at create time, so
-	// the version is changed by recreating the cluster (like Kind/K3d/VCluster) —
-	// signalled with ErrRecreationRequired. Recreation is gated on KSail being
-	// able to provision the target: KSail generates machine configs with the
-	// vendored pkg/machinery, so it cannot provision a Talos release newer than
-	// that machinery; in that case skip with an actionable "update KSail" message
-	// rather than recreating into a config KSail cannot generate.
-	// (Routing mirrors Create/Delete/Exists: hetznerOpts==nil && omniOpts==nil =>
-	// Docker; omniOpts is already excluded above.)
+	// Routing mirrors Create/Delete/Exists: without Hetzner and Omni options it is Docker.
 	if p.hetznerOpts == nil {
-		if distributionVersionExceedsMachinerySupport(toVersion) {
-			return fmt.Errorf(
-				"this KSail build cannot provision Talos %s yet (it vendors Talos machinery %s); "+
-					"update KSail or pin spec.cluster.talos.version to a supported version: %w",
-				toVersion, talosmachineryversion.Tag, clustererr.ErrUpgradeSkipped,
-			)
-		}
-
-		return fmt.Errorf(
-			"in-place Talos OS upgrade is not supported for the Docker provider; "+
-				"recreating the cluster to reach %s (from %s): %w",
-			toVersion, fromVersion, clustererr.ErrRecreationRequired,
-		)
+		return p.requestDockerRecreation(ctx, fromVersion, toVersion)
 	}
 
 	clusterName = p.resolveClusterName(clusterName)
