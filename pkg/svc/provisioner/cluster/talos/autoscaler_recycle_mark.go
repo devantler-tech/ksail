@@ -16,7 +16,6 @@ import (
 	"github.com/siderolabs/talos/pkg/machinery/config/configloader"
 	"github.com/siderolabs/talos/pkg/machinery/constants"
 	corev1 "k8s.io/api/core/v1"
-	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/util/retry"
@@ -150,20 +149,6 @@ func (p *Provisioner) resumeRestoredPools(ctx context.Context, clusterName strin
 	kubeclient, err := p.newSecretKubeclient("autoscaler servers of restored pools")
 	if err != nil {
 		return err
-	}
-
-	secret, err := kubeclient.CoreV1().Secrets(autoscalerConfigSecretNamespace).
-		Get(ctx, autoscalerConfigSecretName, metav1.GetOptions{})
-	if apierrors.IsNotFound(err) {
-		return nil
-	}
-
-	if err != nil {
-		return fmt.Errorf("reading autoscaler snapshot Secret for removed pools: %w", err)
-	}
-
-	if secret.Annotations[autoscalerRecycleRemovedPoolsAnnotation] == "" {
-		return nil
 	}
 
 	hzProvider, err := p.hetznerProvider()

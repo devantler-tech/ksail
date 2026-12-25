@@ -597,12 +597,13 @@ func TestAutoscalerRecycleKeepsServersOfRemovedPoolListed(t *testing.T) {
 func TestAutoscalerRecycleOfRemovedPoolDoesNotStartOver(t *testing.T) {
 	t.Setenv(autoscalerRetryEnvironmentVariable, "test-token")
 
-	fixture := stoppedAfterFirstServer(t, loadConfigs(t))
+	configs := loadConfigs(t)
+	fixture := stoppedAfterFirstServer(t, configs)
 	fixture.set(func() { fixture.removedPool = []int{2} })
-	require.NoError(t, fixture.update(t, loadConfigs(t), nil))
+	require.NoError(t, fixture.update(t, configs, nil))
 	require.Equal(t, "2", fixture.removedPoolServers(t))
 
-	configs := patchedConfigs(t, "machine:\n  sysctls:\n    vm.max_map_count: \"262144\"\n")
+	configs = patchedConfigs(t, "machine:\n  sysctls:\n    vm.max_map_count: \"262144\"\n")
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 

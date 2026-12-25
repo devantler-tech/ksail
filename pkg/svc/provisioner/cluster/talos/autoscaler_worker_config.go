@@ -453,6 +453,8 @@ type savedAutoscalerBaseline struct {
 	imageID string
 	// imagePending and recyclePending report unfinished work of an earlier update.
 	imagePending, recyclePending bool
+	// removedPools reports servers with the old setup whose pool was removed.
+	removedPools bool
 }
 
 func (b savedAutoscalerBaseline) unfinished() bool {
@@ -483,6 +485,7 @@ func (p *Provisioner) currentAutoscalerSnapshotBaseline(
 	baseline.imageID, err = snapshotImageIDFromSecret(secret)
 	_, baseline.imagePending = secret.Annotations[autoscalerImagePendingAnnotation]
 	baseline.recyclePending = hasPendingAutoscalerRecycle(secret)
+	baseline.removedPools = secret.Annotations[autoscalerRecycleRemovedPoolsAnnotation] != ""
 
 	return baseline, err
 }
