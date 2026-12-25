@@ -712,8 +712,7 @@ runs:
           echo "✅ No recreation needed for the cluster the earlier release created (dry run)"
           exit 0
         fi
-        # A planned version upgrade is printed apart from the change summary, which can
-        # still say "No changes detected" (#8542), so check for it on its own.
+        # Name a planned version upgrade, instead of only reporting unexpected changes.
         if grep -qE "upgrade path: |Dry run complete\. No [a-z]+ upgrades applied" "$DRY_RUN_LOG"; then
           echo "❌ ERROR: the dry run plans a version upgrade on the cluster it just created"
           echo "The no-op update must not upgrade Kubernetes or the distribution (#8543)."
@@ -876,7 +875,9 @@ runs:
           echo "❌ Live Talos image change was not detected" >&2
           exit 1
         fi
-        if ! grep -Fq "No changes detected" "$PRE_LOG"; then
+        # The new boot image must be the only planned change.
+        if ! grep -Fq "Detected 1 configuration changes:" "$PRE_LOG" ||
+          ! grep -Fq "distribution.image" "$PRE_LOG"; then
           echo "❌ Unexpected configuration changes were detected" >&2
           exit 1
         fi
@@ -903,8 +904,7 @@ runs:
         ksail cluster info 2>&1 | tee -a "$LOG_FILE"
 
         # The second plan reads the running schematic through the Talos API.
-        # The configuration summary can be clean while the image still drifts.
-        # Require both a clean plan and no further image reconciliation.
+        # Require a clean plan and no further image reconciliation.
         # shellcheck disable=SC2086
         ksail cluster update --dry-run --distribution Talos --provider Hetzner $UPDATE_ARGS $K8S_VERSION_FLAG 2>&1 | tee "$POST_LOG" | tee -a "$LOG_FILE"
         if grep -Fq "Would reconcile distribution image" "$POST_LOG" ||
@@ -1288,8 +1288,6 @@ runs:
         # shellcheck disable=SC2086
         ksail cluster update --dry-run --distribution "$DISTRIBUTION" --provider "$PROVIDER" $UPDATE_ARGS $K8S_VERSION_FLAG \
           2>&1 | tee "$LOG_DIR/cluster-update-floating-ip-token-settled.log"
-        # Only the floating IP change is judged: after an endpoint reconcile the next
-        # update also plans an unrelated certSANs change, which is its own defect.
         if grep -q "provider.hetzner.floatingIPEnabled" "$LOG_DIR/cluster-update-floating-ip-token-settled.log"; then
           echo "❌ ERROR: the update still plans a floating IP change after the token was replaced"
           exit 1
@@ -1308,6 +1306,12 @@ runs:
           exit 1
         fi
         echo "✅ The unchanged update ran the stray floating IP check"
+        # ksail#8889: the certificate names the floating IP step writes must not read as drift.
+        if ! grep -q "No changes detected" "$LOG_DIR/cluster-update-floating-ip-unchanged.log"; then
+          echo "❌ ERROR: the unchanged update with a floating IP planned a change"
+          exit 1
+        fi
+        echo "✅ The unchanged update planned nothing"
 
         echo "=== Disabling the floating IP ==="
         yq -i '.spec.provider.hetzner.floatingIPEnabled = false' ksail.yaml

@@ -90,6 +90,7 @@ func (b *Base) publishConnectorKubeconfig(
 		Factor:   connectorPublishFactor,
 	}
 
+	// retry.OnError can lose an error that is not retried. Here every error is.
 	err := retry.OnError(backoff, func(error) bool { return true }, func() error {
 		return nested.UpsertSecret(ctx, b.Hub, secret)
 	})

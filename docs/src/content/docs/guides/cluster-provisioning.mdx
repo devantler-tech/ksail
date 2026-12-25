@@ -37,7 +37,7 @@ ksail cluster create --ttl 1h
 
 ## Updating Clusters
 
-`ksail cluster update` applies changes from `ksail.yaml` to a running cluster. Changes are classified as in-place (no disruption), reboot-required, recreate-required, or wipe-required. Use `--dry-run` to preview changes without applying them. Use `--output json` for a machine-readable diff in CI pipelines or [MCP tools](/integrations/mcp/):
+`ksail cluster update` applies changes from `ksail.yaml` to a running cluster. Changes are classified as in-place (no disruption), reboot-required, recreate-required, or wipe-required. Use `--dry-run` to preview changes without applying them. The preview also lists the version upgrades that the update would do, with the number of steps. Use `--output json` for a machine-readable diff in CI pipelines or [MCP tools](/integrations/mcp/):
 
 ```bash
 # Preview changes without applying
@@ -49,7 +49,10 @@ ksail cluster update --dry-run --output json | jq .recreateRequired
 
 Without `--yes`, KSail asks before it removes nodes, and before it updates another cluster than `ksail.yaml` describes
 (another name, context, provider or distribution). It also asks when you name a cluster without a `ksail.yaml`, because
-everything else is then set to the defaults. Without a terminal, as in CI, such an update stops until you pass `--yes`.
+everything else is then set to the defaults. Without a terminal, as in CI, such an update stops until you pass `--yes`. KSail asks
+about the planned changes before it upgrades Kubernetes or the distribution, so an update that you decline upgrades nothing.
+An update that only upgrades versions starts without a question. If the pinned Talos version cannot run the pinned Kubernetes
+version, KSail stops before it upgrades anything on Hetzner.
 
 ## Drift Detection
 

@@ -71,7 +71,7 @@ func (r *ExportValidationRenderer) Validate(
 		Strict: true, IgnoreMissingSchemas: true,
 		SkipKinds:       []string{"CustomResourceDefinition", "OCIRepository", "HelmRelease"},
 		SchemaLocations: []string{crdschema.SchemaLocation(schemas)},
-	}, r.renderer, nil, kyverno, kyvernoAPICallFixture{}, "", nil)
+	}, r.renderer, nil, kyverno, kyvernoAPICallFixture{}, fluxProject{}, nil)
 }
 
 // Test exports for unexported workload helpers used by external-package tests.
@@ -761,11 +761,11 @@ func ExportFinishRenderedValidationSubstitutions(
 
 // ExportResolveKubeconfigFlag exposes resolveKubeconfigFlag for testing.
 func ExportResolveKubeconfigFlag(
-	child *cobra.Command,
+	_ *cobra.Command,
 	kubeconfigFlag *pflag.Flag,
 	resolvedPath string,
 ) error {
-	return resolveKubeconfigFlag(child, kubeconfigFlag, resolvedPath)
+	return resolveKubeconfigFlag(kubeconfigFlag, resolvedPath)
 }
 
 // NewCreateCmdWithStreams exposes newCreateCmd so tests can capture what the merged

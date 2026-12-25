@@ -294,6 +294,11 @@ runs:
       # checkout, no pinned ref, and one shared copy of the pull logic.
       run: bash "$GITHUB_ACTION_PATH/../pull-registry-image/pull-registry-image.sh"
 
+    - name: 📥 Pre-pull vCluster helper image
+      if: inputs.provider == 'Docker' && inputs.distribution == 'VCluster'
+      shell: bash
+      run: bash "$GITHUB_ACTION_PATH/pull-vcluster-helper-image.sh"
+
     - name: 📥 Pre-pull distribution images
       if: inputs.provider == 'Docker'
       shell: bash

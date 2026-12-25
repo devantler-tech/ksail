@@ -31,6 +31,12 @@ var errDroppedResponse = errors.New("query: failed to query with labels: unexpec
 	"reading response body. Please retry. Original error: stream error: stream ID 11; " +
 	"INTERNAL_ERROR; received from peer")
 
+// errBrokenStream has the text from a dry run right after a cluster creation.
+var errBrokenStream = errors.New(
+	`query: failed to query with labels: an error on the server ("stream error: stream ID 12171; ` +
+		`PROTOCOL_ERROR; received from peer") has prevented the request from succeeding (get secrets)`,
+)
+
 var errAccessDenied = errors.New("secrets is forbidden")
 
 // failingDriver fails the first failures calls with err, then answers from memory.
@@ -130,6 +136,7 @@ func TestReleaseReads_RetryOnlyDroppedResponses(t *testing.T) {
 		wantCalls int
 		wantErr   error
 	}{
+		"broken once":      {errBrokenStream, 1, 2, nil},
 		"dropped once":     {errDroppedResponse, 1, 2, nil},
 		"dropped for good": {errDroppedResponse, 100, 3, errDroppedResponse},
 		"another failure":  {errAccessDenied, 1, 1, errAccessDenied},

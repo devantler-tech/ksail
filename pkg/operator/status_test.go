@@ -6,9 +6,11 @@ import (
 
 	"github.com/devantler-tech/ksail/v7/pkg/apis/cluster/v1alpha1"
 	"github.com/devantler-tech/ksail/v7/pkg/operator"
+	"github.com/devantler-tech/ksail/v7/pkg/webui/api"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	kubefake "k8s.io/client-go/kubernetes/fake"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
@@ -119,6 +121,29 @@ func TestObserveVClusterStatus_SkipsNonVCluster(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, observed.Endpoint)
 	assert.Nil(t, observed.KubeconfigSecret)
+}
+
+// The kubeconfig is found by name only, so a refused resource must not lead to a foreign vcluster.
+func TestChildClusterRESTConfig_RefusesAClusterThatIsNotOwned(t *testing.T) {
+	t.Parallel()
+
+	secret := &corev1.Secret{
+		Name:      "vc-team-foreign",
+		Namespace: "vcluster-team-foreign",
+		Data:      map[string][]byte{"config": []byte(minimalKubeconfig)},
+	}
+	reader := statusReader(t, secret).Build()
+	cluster := clusterNamed("foreign", "team")
+
+	_, err := operator.ChildClusterRESTConfig(context.Background(), reader, cluster)
+	require.NoError(t, err)
+
+	cluster.Status.Conditions = []metav1.Condition{
+		{Type: v1alpha1.ConditionOwned, Status: metav1.ConditionFalse, Reason: "NotOwned"},
+	}
+
+	_, err = operator.ChildClusterRESTConfig(context.Background(), reader, cluster)
+	require.ErrorIs(t, err, api.ErrNotSupported)
 }
 
 func TestIsNodeReady(t *testing.T) {

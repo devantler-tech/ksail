@@ -458,6 +458,29 @@ func TestSwitchCmd_ProjectKubeconfigWinsOverEnv(t *testing.T) {
 	assert.Contains(t, string(switched), "current-context: kind-staging")
 }
 
+// TestSwitchCmd_StopsWhenProjectCannotBeLoaded keeps switch from changing the file of KUBECONFIG when
+// the project's own choice cannot be read.
+func TestSwitchCmd_StopsWhenProjectCannotBeLoaded(t *testing.T) {
+	dir := t.TempDir()
+	t.Chdir(dir)
+
+	other := filepath.Join(dir, "other-kubeconfig")
+	require.NoError(t, os.WriteFile(other, []byte(testKubeconfigTwoContexts), 0o600))
+	require.NoError(t, os.WriteFile(
+		filepath.Join(dir, "ksail.yaml"), []byte("spec: [not: a: cluster\n"), 0o600,
+	))
+	t.Setenv("KUBECONFIG", other)
+
+	cmd, _ := newSwitchTestCmd()
+	require.ErrorContains(
+		t, cluster.HandleSwitchRunE(cmd, "staging", cluster.SwitchDeps{}), "resolve kubeconfig",
+	)
+
+	unchanged, err := os.ReadFile(other) //nolint:gosec // The path is in the test's own folder.
+	require.NoError(t, err)
+	assert.Equal(t, testKubeconfigTwoContexts, string(unchanged))
+}
+
 func TestSwitchCmd_FallbackKubeconfigInvalid(t *testing.T) {
 	t.Setenv("KUBECONFIG", "/nonexistent/invalid/kubeconfig")
 
@@ -615,4 +638,24 @@ func TestResolveContextName_K3kNestedK3sResolvesDeterministically(t *testing.T) 
 
 	require.NoError(t, err)
 	assert.Equal(t, "k3k-nested", got)
+}
+
+// TestSwitchCmd_WarnsAboutIgnoredKeys covers a project whose kubeconfig key is misspelled, so that the
+// switch happens in the kubeconfig of KUBECONFIG instead.
+func TestSwitchCmd_WarnsAboutIgnoredKeys(t *testing.T) {
+	dir := t.TempDir()
+	t.Chdir(dir)
+
+	active := filepath.Join(dir, "active")
+	t.Setenv("KUBECONFIG", active)
+	require.NoError(t, os.WriteFile(active, []byte(testKubeconfigTwoContexts), 0o600))
+	require.NoError(t, os.WriteFile(
+		"ksail.yaml", []byte("spec:\n  cluster:\n    connection:\n      kubeconfg: mine\n"), 0o600,
+	))
+
+	cmd, buf := newSwitchTestCmd()
+
+	require.NoError(t, cluster.HandleSwitchRunE(cmd, "staging", cluster.SwitchDeps{}))
+	assert.Contains(t, buf.String(), "field: spec.cluster.connection.kubeconfg")
+	assert.Contains(t, buf.String(), "Switched to cluster 'staging'")
 }

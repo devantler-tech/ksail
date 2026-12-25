@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
-	"os"
 	"path/filepath"
 	"slices"
 	"sort"
@@ -659,7 +658,7 @@ func captureCreatedEKSIdentity(
 // prepareEKSOutputKubeconfigPath creates and canonicalizes the user-selected
 // output location before passing it to the external eksctl process.
 func prepareEKSOutputKubeconfigPath(kubeconfigPath string) (string, error) {
-	err := os.MkdirAll(filepath.Dir(kubeconfigPath), eksKubeconfigDirMode)
+	err := fsutil.MkdirAll(filepath.Dir(kubeconfigPath), eksKubeconfigDirMode)
 	if err != nil {
 		return "", fmt.Errorf("create EKS kubeconfig directory: %w", err)
 	}
