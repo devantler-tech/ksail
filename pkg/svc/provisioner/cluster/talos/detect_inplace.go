@@ -619,8 +619,6 @@ func graftMachineSections(
 // also mirrors, so an entry for a host without a running mirror came from a patch
 // file and follows the desired config. Copying it instead would keep a sign-in on
 // the nodes for good after its patch was removed, and hide it from the plan (#9249).
-//
-//nolint:staticcheck // MachineRegistries is deprecated but still functional in Talos v1.x
 func graftMachineRegistries(desired, running *v1alpha1.RegistriesConfig) {
 	merged := make(map[string]*v1alpha1.RegistryConfig)
 
