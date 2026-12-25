@@ -943,8 +943,12 @@ func (p *kubernetesCleanupProvisioner) Delete(ctx context.Context, _ string) err
 		)
 	}
 
+	if guardErr != nil {
+		guardErr = fmt.Errorf("clean up host cluster: %w", guardErr)
+	}
+
 	if cleanupErr != nil {
-		return cleanupErr
+		return errors.Join(cleanupErr, guardErr)
 	}
 
 	// Clean up nested cluster kubeconfig entries using the nested cluster's kubeconfig
@@ -960,11 +964,7 @@ func (p *kubernetesCleanupProvisioner) Delete(ctx context.Context, _ string) err
 	}
 
 	// The cluster is gone by now, so the kubeconfig entries go too before this is reported.
-	if guardErr != nil {
-		return fmt.Errorf("clean up host cluster: %w", guardErr)
-	}
-
-	return nil
+	return guardErr
 }
 
 func (p *kubernetesCleanupProvisioner) Start(_ context.Context, _ string) error {

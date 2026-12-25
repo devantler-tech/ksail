@@ -19,7 +19,10 @@ const (
 	otherGuardName  = "ksail-k3k-other-pod-security"
 )
 
-var errGuardDeletionRefused = errors.New("policies are forbidden")
+var (
+	errGuardDeletionRefused     = errors.New("policies are forbidden")
+	errNamespaceDeletionRefused = errors.New("namespaces are forbidden")
+)
 
 // podGuard is the policy and binding KSail puts on the host for one nested K3s cluster.
 func podGuard(name string) []runtime.Object {
@@ -101,5 +104,34 @@ func TestNestedCleanupReportsAGuardItCannotRemove(t *testing.T) {
 		})
 
 	err := lifecycle.DeleteNestedNamespacesForTest(t, clientset, "nested")
+	require.ErrorIs(t, err, errGuardDeletionRefused)
+}
+
+// A retry no longer finds the deleted namespace, so the guard error must not hide behind the other
+// namespace's error.
+func TestNestedCleanupReportsTheGuardNextToAnotherFailure(t *testing.T) {
+	t.Parallel()
+
+	clientset := fake.NewClientset(append(
+		podGuard(nestedGuardName),
+		ownedNamespace("k3k-nested"),
+		ownedNamespace("vcluster-nested"),
+	)...)
+	clientset.PrependReactor("delete", "validatingadmissionpolicies",
+		func(k8stesting.Action) (bool, runtime.Object, error) {
+			return true, nil, errGuardDeletionRefused
+		})
+	clientset.PrependReactor("delete", "namespaces",
+		func(action k8stesting.Action) (bool, runtime.Object, error) {
+			deletion, ok := action.(k8stesting.DeleteAction)
+			if ok && deletion.GetName() == "vcluster-nested" {
+				return true, nil, errNamespaceDeletionRefused
+			}
+
+			return false, nil, nil
+		})
+
+	err := lifecycle.DeleteNestedNamespacesForTest(t, clientset, "nested")
+	require.ErrorIs(t, err, errNamespaceDeletionRefused)
 	require.ErrorIs(t, err, errGuardDeletionRefused)
 }
