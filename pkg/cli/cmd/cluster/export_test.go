@@ -57,6 +57,50 @@ func ExportReconcileClusterVersions(
 	return orchestrator.reconcileClusterVersions(provisioner)
 }
 
+// contextFor uses an empty cluster configuration when the test does not give one.
+func contextFor(cfg []*v1alpha1.Cluster) *localregistry.Context {
+	if len(cfg) == 0 {
+		return &localregistry.Context{ClusterCfg: &v1alpha1.Cluster{}}
+	}
+
+	return &localregistry.Context{ClusterCfg: cfg[0]}
+}
+
+// ExportReconcileVersions reconciles both versions with an injected registry.
+func ExportReconcileVersions(
+	cmd *cobra.Command,
+	upgrader clusterupdate.Upgrader,
+	resolver versionresolver.Resolver,
+	dryRun bool,
+	cfg ...*v1alpha1.Cluster,
+) error {
+	orchestrator := &updateOrchestrator{
+		cmd: cmd, ctx: contextFor(cfg),
+		clusterName: "demo", dryRun: dryRun,
+	}
+
+	_, err := orchestrator.reconcileVersions(upgrader, resolver)
+
+	return err
+}
+
+// ExportVersionDrift returns the version changes that diff reports.
+func ExportVersionDrift(
+	cmd *cobra.Command,
+	upgrader clusterupdate.Upgrader,
+	resolver versionresolver.Resolver,
+	current *clusterupdate.VersionInfo,
+	cfg ...*v1alpha1.Cluster,
+) *clusterupdate.UpdateResult {
+	diff := &clusterupdate.UpdateResult{}
+	ctx := contextFor(cfg)
+
+	mergeDimensionsDrift(cmd, diff, resolver, upgrader, current,
+		versionDimensions(ctx, upgrader, current))
+
+	return diff
+}
+
 // ExportExecuteVersionUpgrade exercises discovery and rolling steps with an injected registry.
 func ExportExecuteVersionUpgrade(
 	cmd *cobra.Command,
@@ -65,7 +109,15 @@ func ExportExecuteVersionUpgrade(
 	upgradeType, currentVersion string,
 	dryRun bool,
 ) (bool, error) {
-	orchestrator := &updateOrchestrator{cmd: cmd, clusterName: "demo", dryRun: dryRun}
+	cfg := &v1alpha1.Cluster{}
+	cfg.Spec.Cluster.Distribution = v1alpha1.DistributionTalos
+
+	orchestrator := &updateOrchestrator{
+		cmd:         cmd,
+		ctx:         &localregistry.Context{ClusterCfg: cfg},
+		clusterName: "demo",
+		dryRun:      dryRun,
+	}
 
 	apply := upgrader.UpgradeKubernetes
 	if upgradeType == distributionLabel {
@@ -1278,4 +1330,14 @@ func ExportSetK9sExecutor(execute func()) func() {
 	newK9sClient = func() *k9s.Client { return k9s.NewClientWithExecutor(execute) }
 
 	return func() { newK9sClient = previous }
+}
+
+// ExportDropSkippedVersions exports dropSkippedVersions for testing.
+func ExportDropSkippedVersions(
+	ctx context.Context,
+	writer io.Writer,
+	upgrader clusterupdate.Upgrader,
+	diff *clusterupdate.UpdateResult,
+) {
+	dropSkippedVersions(ctx, writer, upgrader, diff)
 }

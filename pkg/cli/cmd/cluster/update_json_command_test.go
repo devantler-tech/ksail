@@ -31,7 +31,15 @@ type updatableUpgraderFake struct {
 	imageChanged bool
 	// onTargetCheck runs after the command loaded the configuration, and before it asks anything.
 	onTargetCheck func()
+	// skipReason is why distribution upgrades are skipped.
+	skipReason error
 }
+
+func (f *updatableUpgraderFake) CheckDistributionUpgrade(context.Context, string) error {
+	return f.skipReason
+}
+
+func (*updatableUpgraderFake) CheckKubernetesUpgrade(context.Context, string) error { return nil }
 
 func (f *updatableUpgraderFake) DistributionImageChanged(context.Context, string) (bool, error) {
 	return f.imageChanged, nil

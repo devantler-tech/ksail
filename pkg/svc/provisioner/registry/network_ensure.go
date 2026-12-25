@@ -4,9 +4,11 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"strings"
 
 	dockerclient "github.com/devantler-tech/ksail/v7/pkg/client/docker"
 	"github.com/devantler-tech/ksail/v7/pkg/notify"
+	"github.com/docker/docker/api/types/container"
 	"github.com/docker/docker/api/types/filters"
 	"github.com/docker/docker/api/types/network"
 )
@@ -25,6 +27,13 @@ const NestedNetworkMTU = "1400"
 
 // networkOptionTrue is the value Docker and Talos read as an enabled network label or option.
 const networkOptionTrue = "true"
+
+// Labels on every network EnsureNetwork creates. The Talos SDK reads them, and RemoveOwnedNetwork
+// uses them to tell its own networks from others.
+const (
+	networkOwnedLabel       = "talos.owned"
+	networkClusterNameLabel = "talos.cluster.name"
+)
 
 // EnsureNetwork creates a Docker network if it doesn't already exist.
 // This is used to pre-create the cluster network before registry setup, allowing
@@ -120,8 +129,8 @@ func buildNetworkCreateOptions(networkName, networkCIDR, mtu string) network.Cre
 		Driver: "bridge",
 		// Use Talos labels so the SDK recognizes this as a Talos network.
 		Labels: map[string]string{
-			"talos.owned":        networkOptionTrue,
-			"talos.cluster.name": networkName,
+			networkOwnedLabel:       networkOptionTrue,
+			networkClusterNameLabel: networkName,
 		},
 		// Enable container name DNS resolution and set MTU. The MTU option is required
 		// by the Talos SDK's Reflect() function which reads com.docker.network.driver.mtu
@@ -144,4 +153,101 @@ func buildNetworkCreateOptions(networkName, networkCIDR, mtu string) network.Cre
 	}
 
 	return createOptions
+}
+
+// RemoveOwnedNetwork removes the Docker network that EnsureNetwork created under this name, and
+// leaves every other network alone. It tells its own networks by the labels EnsureNetwork sets, so
+// a network the user or another tool made is never removed, whatever its name.
+//
+// A network that a container is still attached to is kept, and the user is told which containers
+// hold it. Stopped containers count: Docker itself would remove the network under them, and they
+// could not start again.
+func RemoveOwnedNetwork(
+	ctx context.Context,
+	dockerClient dockerclient.Client,
+	networkName string,
+	writer io.Writer,
+) error {
+	// Docker's name filter also matches parts of a name, so the exact name is checked below.
+	networks, err := dockerClient.NetworkList(ctx, network.ListOptions{
+		Filters: filters.NewArgs(filters.Arg("name", networkName)),
+	})
+	if err != nil {
+		return fmt.Errorf("failed to list networks: %w", err)
+	}
+
+	for _, candidate := range networks {
+		if candidate.Name != networkName || !isOwnedNetwork(candidate.Labels, networkName) {
+			continue
+		}
+
+		err = removeUnusedNetwork(ctx, dockerClient, candidate.ID, networkName, writer)
+		if err != nil {
+			return err
+		}
+	}
+
+	return nil
+}
+
+// isOwnedNetwork reports whether the labels are the ones buildNetworkCreateOptions sets.
+func isOwnedNetwork(labels map[string]string, networkName string) bool {
+	return labels[networkOwnedLabel] == networkOptionTrue &&
+		labels[networkClusterNameLabel] == networkName
+}
+
+// removeUnusedNetwork removes the network unless a container, running or stopped, is attached.
+func removeUnusedNetwork(
+	ctx context.Context,
+	dockerClient dockerclient.Client,
+	networkID string,
+	networkName string,
+	writer io.Writer,
+) error {
+	attached, err := dockerClient.ContainerList(ctx, container.ListOptions{
+		All:     true,
+		Filters: filters.NewArgs(filters.Arg("network", networkID)),
+	})
+	if err != nil {
+		return fmt.Errorf("failed to list containers on network %q: %w", networkName, err)
+	}
+
+	if len(attached) > 0 {
+		names := make([]string, 0, len(attached))
+		for _, summary := range attached {
+			names = append(names, containerDisplayName(summary))
+		}
+
+		notify.WriteMessage(notify.Message{
+			Type:    notify.WarningType,
+			Content: "kept network '%s': still used by %s",
+			Writer:  writer,
+			Args:    []any{networkName, strings.Join(names, ", ")},
+		})
+
+		return nil
+	}
+
+	notify.WriteMessage(notify.Message{
+		Type:    notify.ActivityType,
+		Content: "deleting network '%s'",
+		Writer:  writer,
+		Args:    []any{networkName},
+	})
+
+	err = dockerClient.NetworkRemove(ctx, networkID)
+	if err != nil {
+		return fmt.Errorf("failed to remove network %q: %w", networkName, err)
+	}
+
+	return nil
+}
+
+// containerDisplayName is the container's name as `docker ps` shows it, or its ID without one.
+func containerDisplayName(summary container.Summary) string {
+	if len(summary.Names) == 0 {
+		return summary.ID
+	}
+
+	return strings.TrimPrefix(summary.Names[0], "/")
 }

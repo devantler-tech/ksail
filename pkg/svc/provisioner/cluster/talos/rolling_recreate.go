@@ -276,7 +276,7 @@ func (p *Provisioner) rollingReplaceSingleNode(
 
 	// 4. Remove the now-stale Kubernetes node object (best-effort).
 	if oldNodeName != "" {
-		p.deleteK8sNode(ctx, clientset, oldNodeName)
+		p.deleteK8sNode(ctx, clientset, oldNodeName, metav1.DeleteOptions{})
 	}
 
 	// 5. Provision the replacement server with the new type and let it rejoin.
@@ -623,17 +623,17 @@ func (p *Provisioner) deleteK8sNode(
 	ctx context.Context,
 	clientset kubernetes.Interface,
 	nodeName string,
+	options metav1.DeleteOptions,
 ) {
-	err := clientset.CoreV1().Nodes().Delete(ctx, nodeName, metav1.DeleteOptions{})
+	err := clientset.CoreV1().Nodes().Delete(ctx, nodeName, options)
 
 	switch {
 	case err == nil:
-		_, _ = fmt.Fprintf(p.logWriter, "    ✓ Removed stale node object %s\n", nodeName)
+		p.logf("    ✓ Removed stale node object %s\n", nodeName)
 	case apierrors.IsNotFound(err):
-		_, _ = fmt.Fprintf(p.logWriter, "    ✓ Node object %s already removed\n", nodeName)
+		p.logf("    ✓ Node object %s already removed\n", nodeName)
 	default:
-		_, _ = fmt.Fprintf(p.logWriter,
-			"    ⚠ Failed to remove stale node object %s (best-effort): %v\n", nodeName, err)
+		p.logf("    ⚠ Failed to remove stale node object %s (best-effort): %v\n", nodeName, err)
 	}
 }
 

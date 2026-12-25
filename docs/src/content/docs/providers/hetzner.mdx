@@ -128,7 +128,7 @@ spec:
       # Talos OS-level ingress firewall (default: Enabled — provides defense-in-depth)
       # ingressFirewall: "Enabled"  # or "Disabled"
       # Restrict public Kubernetes API (6443) access on control planes and public Talos API (50000) access on every node to these CIDRs.
-      # Private worker Talos API access from the cluster network remains enabled.
+      # Nodes keep access to both APIs over the private cluster network, so do not list them.
       # When empty, both APIs are open to 0.0.0.0/0 and ::/0 (all IPv4 and IPv6).
       # Applied to both the Hetzner Cloud Firewall and the Talos OS-level ingress firewall.
       # allowedCidrs: ["203.0.113.0/24", "198.51.100.0/24"]
@@ -532,10 +532,18 @@ Nodes talk to each other over the private Hetzner Cloud Network, so KSail select
 KSail applies two independent firewall layers for Hetzner Talos clusters:
 
 1. **Hetzner Cloud Firewall** — Restricts external traffic at the network perimeter. KSail manages three rules: Talos API (50000/tcp), Kubernetes API (6443/tcp), and ICMP. Ports for cluster-internal communication (etcd, kubelet, trustd) are not exposed because nodes communicate over the private Hetzner Cloud Network. When `allowedCidrs` is set, the Kubernetes and Talos API rules restrict source IPs to those CIDR blocks instead of `0.0.0.0/0` and `::/0`.
-2. **Talos OS-level ingress firewall** — Defense-in-depth at the node level, enabled by default (`spec.provider.hetzner.ingressFirewall: Enabled`). Blocks all ingress by default; opens only the ports required for each node role (control plane vs worker), restricted to the cluster subnet where appropriate. The kubelet port also accepts the Talos pod subnet (`10.244.0.0/16`), so in-cluster clients such as metrics-server can reach it. When `allowedCidrs` is set, the public Kubernetes API and Talos API `NetworkRuleConfig` rules restrict public source IPs to those CIDRs while retaining worker Talos API access from the private cluster subnet. Disable with `ingressFirewall: Disabled` if you manage node-level firewall rules yourself.
+2. **Talos OS-level ingress firewall** — Defense-in-depth at the node level, enabled by default (`spec.provider.hetzner.ingressFirewall: Enabled`). Blocks all ingress by default; opens only the ports required for each node role (control plane vs worker), restricted to the cluster subnet where appropriate. The kubelet port also accepts the Talos pod subnet (`10.244.0.0/16`), so in-cluster clients such as metrics-server can reach it. When `allowedCidrs` is set, the public Kubernetes API and Talos API `NetworkRuleConfig` rules restrict public source IPs to those CIDRs. Nodes keep access to both APIs from the private cluster subnet, and pods keep access to the Kubernetes API. Disable with `ingressFirewall: Disabled` if you manage node-level firewall rules yourself.
 
 > [!NOTE]
 > **Upgrading from older KSail versions**: Clusters created before the firewall hardening change used 6 Hetzner Cloud Firewall rules. KSail now manages 3 rules (Talos API, Kubernetes API, and ICMP), with etcd, kubelet, and trustd access kept on the private Hetzner Cloud Network. Running `ksail cluster update` automatically migrates existing clusters to the current rule set.
+
+> [!CAUTION]
+> **Trust everything on the cluster subnet**: `allowedCidrs` does not restrict access from the private network, so every machine there can reach the Talos API and the Kubernetes API. Both still require a login. A load balancer that connects over the private network arrives from the cluster subnet, so `allowedCidrs` does not filter its visitors. If it is public, restrict access on the load balancer itself.
+
+> [!NOTE]
+> **Projects that keep firewall rules as files**: `ksail cluster update` does not change `talos/control-planes/ingress-firewall-rules.yaml`. If you use `allowedCidrs` and an older KSail version created this file, workers cannot join. Add your cluster subnet to `ingress` under `apid`, and your cluster subnet and `10.244.0.0/16` to `ingress` under `kubernetes-api`. Then run `ksail cluster update`.
+>
+> The generated rules assume the default Talos pod subnet, `10.244.0.0/16`. If you set another one, replace it under `kubernetes-api` and `kubelet` in this file, and under `kubelet` in `talos/workers/ingress-firewall-rules.yaml`. This works only if `talos/cluster/ingress-firewall-default-action.yaml` exists too. If one of the three files is missing, KSail also adds its own rules, and those replace yours where the rule has the same name.
 
 ## Operations
 

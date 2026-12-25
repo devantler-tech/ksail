@@ -79,6 +79,8 @@ func TestNestedCleanupStopsPodsOnceTheirNamespaceTerminates(t *testing.T) {
 
 	assert.Equal(t, []string{
 		"list pods", "delete namespaces k3k-nested", "delete pods agent", "delete pods server",
+		"delete validatingadmissionpolicybindings ksail-k3k-nested-pod-security",
+		"delete validatingadmissionpolicies ksail-k3k-nested-pod-security",
 	}, requestsForPodsAndDeletions(clientset))
 
 	for _, action := range clientset.Actions() {

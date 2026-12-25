@@ -299,9 +299,16 @@ func (p *Provisioner) removeDockerNodes(
 
 	for idx, ctr := range toRemove {
 		nodeName := containerName(ctr)
+		nodeIP := containerIP(ctr, clusterName)
 
 		group.Go(func() error {
+			deleteK8sNode := p.k8sNodeDeletion(ctx, clusterName, nodeName, nodeIP)
+
 			removeErr := p.removeDockerContainer(ctx, ctr.ID)
+			if removeErr == nil {
+				deleteK8sNode()
+			}
+
 			results[idx] = nodeRemovalResult{name: nodeName, err: removeErr}
 
 			return nil // errors collected in results; don't cancel sibling goroutines
@@ -332,6 +339,7 @@ func (p *Provisioner) removeControlPlaneNodesSequentially(
 		ctr := existing[idx]
 		nodeName := containerName(ctr)
 		nodeIP := containerIP(ctr, clusterName)
+		deleteK8sNode := p.k8sNodeDeletion(ctx, clusterName, nodeName, nodeIP)
 
 		cleanupErr := p.etcdCleanupBeforeRemoval(ctx, nodeIP)
 		if cleanupErr != nil {
@@ -354,6 +362,7 @@ func (p *Provisioner) removeControlPlaneNodesSequentially(
 			)
 		}
 
+		deleteK8sNode()
 		recordAppliedChange(result, RoleControlPlane, nodeName, "removed")
 
 		_, _ = fmt.Fprintf(
