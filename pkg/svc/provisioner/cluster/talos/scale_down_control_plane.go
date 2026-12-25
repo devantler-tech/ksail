@@ -239,7 +239,7 @@ func readRemovalSelection(
 	clusterName string,
 	count int,
 ) ([]*hcloud.Server, *hcloud.FloatingIP, error) {
-	// The removal lock is already held, so an unanswered request must not wait forever.
+	// The removal may hold its lock here, so an unanswered request must not wait forever.
 	ctx, cancel := context.WithTimeout(ctx, removalPassTimeout)
 	defer cancel()
 
