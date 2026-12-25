@@ -126,7 +126,7 @@ func runPushCommand(
 
 	// Resolve all parameters: host, port, repository, ref, source directory
 	params, err := resolvePushParams(
-		cmd, clusterCfg, ociRef, pathFlag, viperInstance, tmr, outputTimer,
+		cmd, cmdCtx, ociRef, pathFlag, viperInstance,
 	)
 	if err != nil {
 		return err
@@ -280,19 +280,19 @@ type pushParams struct {
 // 5. Error (no registry found).
 func resolvePushParams(
 	cmd *cobra.Command,
-	cfg *v1alpha1.Cluster,
+	cmdCtx *commandContext,
 	ociRef *oci.Reference,
 	pathFlag string,
 	viperInstance *viper.Viper,
-	tmr timer.Timer,
-	outputTimer timer.Timer,
 ) (*pushParams, error) {
+	cfg := cmdCtx.ClusterCfg
+
 	// If OCI reference is fully specified, use it directly without detection
 	if ociRef != nil && ociRef.Host != "" && ociRef.Port > 0 {
 		return newPushParamsFromOCIRef(cfg, ociRef, pathFlag)
 	}
 
-	registryInfo, err := detectRegistry(cmd, cfg, viperInstance, tmr)
+	registryInfo, err := detectRegistry(cmd, cmdCtx, viperInstance)
 	if err != nil {
 		return nil, err
 	}
@@ -339,7 +339,7 @@ func resolvePushParams(
 		Type:    notify.SuccessType,
 		Content: "%s (from %s)",
 		Args:    []any{displayURL, registryInfo.Source},
-		Timer:   outputTimer,
+		Timer:   cmdCtx.OutputTimer,
 		Writer:  cmd.OutOrStdout(),
 	})
 
@@ -349,9 +349,8 @@ func resolvePushParams(
 // detectRegistry shows the detection UI and resolves registry information.
 func detectRegistry(
 	cmd *cobra.Command,
-	cfg *v1alpha1.Cluster,
+	cmdCtx *commandContext,
 	viperInstance *viper.Viper,
-	tmr timer.Timer,
 ) (*registryhelpers.Info, error) {
 	cmd.Println()
 	notify.WriteMessage(notify.Message{
@@ -361,7 +360,7 @@ func detectRegistry(
 		Writer:  cmd.OutOrStdout(),
 	})
 
-	tmr.NewStage()
+	cmdCtx.Timer.NewStage()
 
 	notify.WriteMessage(notify.Message{
 		Type:    notify.ActivityType,
@@ -373,8 +372,9 @@ func detectRegistry(
 		cmd.Context(),
 		registryhelpers.ResolveRegistryOptions{
 			Viper:         viperInstance,
-			ClusterConfig: cfg,
-			ClusterName:   cfg.Spec.Cluster.Connection.Context,
+			ClusterConfig: cmdCtx.ClusterCfg,
+			Project:       cmdCtx.Project,
+			ClusterName:   cmdCtx.ClusterCfg.Spec.Cluster.Connection.Context,
 		},
 	)
 	if err != nil {
