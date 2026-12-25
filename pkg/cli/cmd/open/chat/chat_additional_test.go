@@ -438,6 +438,52 @@ func TestValidatePathAccess(t *testing.T) {
 	})
 }
 
+// TestValidatePathAccessChecksEveryShape covers the ways a tool call can carry a path besides
+// plain text at the top level.
+func TestValidatePathAccessChecksEveryShape(t *testing.T) {
+	t.Parallel()
+
+	root := t.TempDir()
+	inside := filepath.Join(root, "assets")
+
+	for name, test := range map[string]struct {
+		args map[string]any
+		deny bool
+	}{
+		"list":                   {map[string]any{"bootstrap-assets": []any{inside, "/etc"}}, true},
+		"nested object":          {map[string]any{"input": map[string]any{"path": "/etc"}}, true},
+		"object in a list":       {map[string]any{"edits": []any{map[string]any{"file": "/etc"}}}, true},
+		"flag with equals sign":  {map[string]any{"args": []any{"x", "--bootstrap-assets=/etc"}}, true},
+		"flag and next word":     {map[string]any{"args": []any{"--bootstrap-assets", "/etc"}}, true},
+		"flag after two dashes":  {map[string]any{"args": []any{"--name", "--", "--path=/etc"}}, true},
+		"inside: list":           {map[string]any{"bootstrap-assets": []any{inside}}, false},
+		"inside: nested object":  {map[string]any{"input": map[string]any{"path": inside}}, false},
+		"inside: flag":           {map[string]any{"args": []any{"--path=" + inside, "--path"}}, false},
+		"other flag":             {map[string]any{"args": []any{"--message=/etc", "/etc"}}, false},
+		"object under path name": {map[string]any{"target": map[string]any{"name": "/etc"}}, false},
+		"numbers and nothing":    {map[string]any{"args": []any{1, nil}, "path": []any{nil, 2, ""}}, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			output, err := chat.GetValidatePathAccess()(
+				copilot.PreToolUseHookInput{ToolArgs: test.args}, root,
+			)
+			require.NoError(t, err)
+
+			if !test.deny {
+				assert.Nil(t, output)
+
+				return
+			}
+
+			require.NotNil(t, output)
+			assert.Equal(t, "deny", output.PermissionDecision)
+			assert.Contains(t, output.PermissionDecisionReason, `"/etc"`)
+		})
+	}
+}
+
 // TestBuildPreToolUseHook verifies that the hook builder creates a working hook.
 func TestBuildPreToolUseHook(t *testing.T) {
 	t.Parallel()

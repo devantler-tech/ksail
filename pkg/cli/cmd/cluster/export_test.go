@@ -1341,3 +1341,12 @@ func ExportDropSkippedVersions(
 ) {
 	dropSkippedVersions(ctx, writer, upgrader, diff)
 }
+
+// ExportCheckClusterIsNew exposes checkClusterIsNew for testing.
+func ExportCheckClusterIsNew(
+	ctx context.Context,
+	regCtx *localregistry.Context,
+	clusterName string,
+) error {
+	return checkClusterIsNew(ctx, regCtx, clusterName)
+}

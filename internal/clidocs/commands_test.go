@@ -76,6 +76,7 @@ func TestExtensionCommandsExist(t *testing.T) {
 	const (
 		server   = "vsce/src/mcp/serverProvider.ts"
 		clusters = "vsce/src/ksail/clusters.ts"
+		target   = "vsce/src/ksail/clusterTarget.ts"
 	)
 
 	root := newRootCommand()
@@ -83,7 +84,7 @@ func TestExtensionCommandsExist(t *testing.T) {
 	require.Len(t, serverCommands, 1, "the command that starts the AI server")
 	requireCommand(t, root, server, literals(serverCommands[0][1]))
 
-	functions := strings.Split(read(t, clusters), "\n}\n")
+	functions := strings.Split(read(t, clusters)+read(t, target), "\n}\n")
 	common := functions[slices.IndexFunc(functions, func(function string) bool {
 		return strings.Contains(function, "function addCommonClusterArgs(")
 	})]
@@ -96,7 +97,8 @@ func TestExtensionCommandsExist(t *testing.T) {
 
 		for _, match := range stringArray.FindAllStringSubmatch(function, -1) {
 			args := literals(match[1])
-			if args[0] != "cluster" || len(args) < 2 {
+			// An option in second place means that the command is a variable: namedVerb finds its values.
+			if args[0] != "cluster" || len(args) < 2 || strings.HasPrefix(args[1], "-") {
 				continue
 			}
 
@@ -125,7 +127,7 @@ func TestExtensionCommandsExist(t *testing.T) {
 		}
 	}
 
-	require.GreaterOrEqual(t, checked, 11, "the search no longer finds the extension's commands")
+	require.GreaterOrEqual(t, checked, 12, "the search no longer finds the extension's commands")
 }
 
 // newRootCommand builds every command of KSail. That is slow, so each test does it once.
