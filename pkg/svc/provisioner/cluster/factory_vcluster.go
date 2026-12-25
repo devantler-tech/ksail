@@ -32,6 +32,8 @@ func (f DefaultFactory) createVClusterProvisioner(
 		return nil, nil, fmt.Errorf("failed to create VCluster provisioner: %w", err)
 	}
 
+	provisioner.WithKubeconfig(cluster.Spec.Cluster.Connection.Kubeconfig)
+
 	return provisioner, vclusterConfig, nil
 }
 

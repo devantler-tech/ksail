@@ -341,8 +341,6 @@ See [Distribution Configuration](#distribution-configuration) below for details 
 
 **Which kubeconfig KSail uses:** the `--kubeconfig` flag, then this field, then the `KUBECONFIG` environment variable, then `~/.kube/config`. When `KUBECONFIG` lists several files, KSail uses the first.
 
-VCluster and KWOK clusters on Docker are the exception: `ksail cluster create` writes them where `KUBECONFIG` points and ignores this field. Name exactly one file in `KUBECONFIG` for them.
-
 **Context defaults by distribution:**
 
 - `Vanilla` → `kind-kind`

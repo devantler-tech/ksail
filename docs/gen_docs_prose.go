@@ -303,8 +303,6 @@ const configConnectionProse = `#### connection (Connection)
 
 **Which kubeconfig KSail uses:** the ` + bt + `--kubeconfig` + bt + ` flag, then this field, then the ` + bt + `KUBECONFIG` + bt + ` environment variable, then ` + bt + `~/.kube/config` + bt + `. When ` + bt + `KUBECONFIG` + bt + ` lists several files, KSail uses the first.
 
-VCluster and KWOK clusters on Docker are the exception: ` + bt + `ksail cluster create` + bt + ` writes them where ` + bt + `KUBECONFIG` + bt + ` points and ignores this field. Name exactly one file in ` + bt + `KUBECONFIG` + bt + ` for them.
-
 **Context defaults by distribution:**
 
 - ` + bt + `Vanilla` + bt + ` → ` + bt + `kind-kind` + bt + `

@@ -1250,8 +1250,6 @@ func generatedDocumentation() string {
 		"\n",
 		"**Which kubeconfig KSail uses:** the `--kubeconfig` flag, then this field, then the `KUBECONFIG` environment variable, then `~/.kube/config`. When `KUBECONFIG` lists several files, KSail uses the first.\n",
 		"\n",
-		"VCluster and KWOK clusters on Docker are the exception: `ksail cluster create` writes them where `KUBECONFIG` points and ignores this field. Name exactly one file in `KUBECONFIG` for them.\n",
-		"\n",
 		"**Context defaults by distribution:**\n",
 		"\n",
 		"- `Vanilla` → `kind-kind`\n",
