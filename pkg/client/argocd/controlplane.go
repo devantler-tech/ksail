@@ -38,12 +38,7 @@ var errUnknownControlPlaneComponentKind = errors.New("unknown argocd control-pla
 var newControlPlaneClientset = func(
 	kubeconfigPath, kubeContext string,
 ) (kubernetes.Interface, error) {
-	restConfig, err := k8s.BuildRESTConfig(kubeconfigPath, kubeContext)
-	if err != nil {
-		return nil, fmt.Errorf("build rest config: %w", err)
-	}
-
-	clientset, err := kubernetes.NewForConfig(restConfig)
+	clientset, err := k8s.NewClientset(kubeconfigPath, kubeContext)
 	if err != nil {
 		return nil, fmt.Errorf("create kubernetes client: %w", err)
 	}

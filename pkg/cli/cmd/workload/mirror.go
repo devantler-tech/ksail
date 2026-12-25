@@ -218,15 +218,24 @@ func NewMirrorCmd() *cobra.Command {
 	return cmd
 }
 
+// newTargetClients connects to the cluster in contextFlag, or to the one that ksail.yaml names when
+// the flag is empty.
+func newTargetClients(
+	cmd *cobra.Command,
+	contextFlag string,
+) (kubernetes.Interface, *rest.Config, error) {
+	kubeconfigPath, kubeContext, err := kubeconfig.GetTarget(cmd)
+	if err != nil {
+		return nil, nil, fmt.Errorf("resolve kubeconfig: %w", err)
+	}
+
+	return newMirrorClients(kubeconfigPath, cmp.Or(contextFlag, kubeContext))
+}
+
 // runMirrorCommand chains the Phase-1 mirror primitives end-to-end: resolve →
 // select tap point → inject/reuse tap → wait → capture → summarize.
 func runMirrorCommand(cmd *cobra.Command, deployment string, opts mirrorOptions) error {
-	kubeconfigPath, kubeContext, err := kubeconfig.GetTarget(cmd)
-	if err != nil {
-		return fmt.Errorf("resolve kubeconfig: %w", err)
-	}
-
-	client, restConfig, err := newMirrorClients(kubeconfigPath, cmp.Or(opts.context, kubeContext))
+	client, restConfig, err := newTargetClients(cmd, opts.context)
 	if err != nil {
 		return err
 	}
