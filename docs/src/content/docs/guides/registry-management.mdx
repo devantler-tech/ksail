@@ -52,6 +52,9 @@ produces — no external registry required to iterate locally.
 
 - **Each project keeps its own images.** A new cluster never deploys what another project pushed, even
   if both use the same names.
+- **A push never lands in another cluster by accident.** If two projects configure the same port, only one
+  of their clusters can run. `ksail workload push` from the other project then stops and names the cluster
+  that uses the port. Give each project its own port in `spec.cluster.localRegistry` to run both.
 - **Deleting a cluster keeps the images.** If you create it again from the same folder, it starts with
   what you pushed last. To remove the images too, use `ksail cluster delete --delete-storage`. If you
   move the project folder, or open it with different capital letters in its path, the next new cluster starts with an empty registry, and the images of the old
@@ -62,8 +65,9 @@ Earlier KSail versions stored the images of all projects in one Docker volume na
 KSail never deletes that volume. `ksail cluster delete --delete-storage` keeps it too, and tells you so.
 A cluster created with such a version keeps using it. When the cluster is created again, also by
 `ksail cluster update`, its registry starts empty: build and push your images again, and run
-`ksail workload push`. If no cluster uses the old volume and you need none of its images, remove it
-with `docker volume rm local-registry`.
+`ksail workload push`. If an old registry is still connected to a cluster network, `ksail cluster create`
+stops and tells you how to remove that registry. If no cluster uses the old volume and you need none of
+its images, remove it with `docker volume rm local-registry`.
 
 ### Use an external registry
 

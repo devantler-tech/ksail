@@ -16,20 +16,14 @@ const SharedRegistryVolumeName = "local-registry"
 var ErrRegistryVolumeMismatch = errors.New("existing registry holds images of another cluster")
 
 // holdsVolume reports whether a registry container stores its data in the volume of the config, so
-// that a new cluster does not start with images of another project. A running cluster of an earlier
-// version keeps its registry until it is created again.
+// that a new cluster does not start with images of another project. A registry on the volume that
+// earlier versions shared does not, even on a cluster network: that network outlives its cluster.
 func (rm *RegistryManager) holdsVolume(
 	inspect container.InspectResponse,
 	config RegistryConfig,
 ) bool {
-	if config.VolumeName == "" {
-		return true
-	}
-
-	volume := registryDataVolume(inspect)
-
-	return volume == rm.resolveVolumeName(config) ||
-		(volume == SharedRegistryVolumeName && attachedToUserNetwork(inspect))
+	return config.VolumeName == "" ||
+		registryDataVolume(inspect) == rm.resolveVolumeName(config)
 }
 
 // registryVolumeMismatchError says what to do about a registry with the images of another cluster.

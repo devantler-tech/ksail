@@ -130,6 +130,14 @@ func configureViperEnvironment(viperInstance *viper.Viper) {
 		"KSAIL_SPEC_CLUSTER_KUBERNETES_VERSION",
 	)
 	_ = viperInstance.BindEnv("spec.cluster.talos.version", "KSAIL_SPEC_CLUSTER_TALOS_VERSION")
+	_ = viperInstance.BindEnv(
+		"spec.cluster.controlplanes",
+		"KSAIL_SPEC_CLUSTER_CONTROLPLANES", "KSAIL_CONTROL_PLANES",
+	)
+	_ = viperInstance.BindEnv(
+		"spec.cluster.workers",
+		"KSAIL_SPEC_CLUSTER_WORKERS", "KSAIL_WORKERS",
+	)
 }
 
 // addParentDirectoriesToViperPaths adds parent directories containing ksail.yaml to Viper's search paths.

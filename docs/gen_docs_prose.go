@@ -303,8 +303,6 @@ const configConnectionProse = `#### connection (Connection)
 
 **Which kubeconfig KSail uses:** the ` + bt + `--kubeconfig` + bt + ` flag, then this field, then the ` + bt + `KUBECONFIG` + bt + ` environment variable, then ` + bt + `~/.kube/config` + bt + `. When ` + bt + `KUBECONFIG` + bt + ` lists several files, KSail uses the first.
 
-VCluster and KWOK clusters on Docker are the exception: ` + bt + `ksail cluster create` + bt + ` writes them where ` + bt + `KUBECONFIG` + bt + ` points and ignores this field. Name exactly one file in ` + bt + `KUBECONFIG` + bt + ` for them.
-
 **Context defaults by distribution:**
 
 - ` + bt + `Vanilla` + bt + ` → ` + bt + `kind-kind` + bt + `
@@ -419,6 +417,8 @@ The Kubernetes version is set at the top level (` + bt + `spec.cluster.kubernete
 const configDistributionConfigProse = `## Distribution Configuration
 
 KSail references distribution-specific configuration files to customize cluster behavior. The path to these files is set via ` + bt + `spec.cluster.distributionConfig` + bt + `.
+
+For Vanilla and K3s, the number of nodes comes from ` + bt + `kind.yaml` + bt + ` or ` + bt + `k3d.yaml` + bt + `. If you set ` + bt + `controlPlanes` + bt + ` or ` + bt + `workers` + bt + ` in ` + bt + `ksail.yaml` + bt + `, or with a flag, that number is used instead. The nodes in ` + bt + `kind.yaml` + bt + ` keep their other settings, such as port mappings.
 
 ### Vanilla (implemented with Kind) Configuration
 

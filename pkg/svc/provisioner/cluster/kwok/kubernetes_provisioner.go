@@ -66,7 +66,7 @@ func NewKubernetesProvisioner(cfg KubernetesProvisionerConfig) (*KubernetesProvi
 		cfg.Name,
 		cfg.ConfigPath,
 		cfg.K8sProvider,
-	)
+	).WithKubeconfig(kubeconfigPath)
 
 	return &KubernetesProvisioner{
 		Provisioner:      innerProvisioner,

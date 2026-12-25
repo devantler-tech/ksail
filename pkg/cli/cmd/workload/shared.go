@@ -14,6 +14,7 @@ import (
 	"github.com/devantler-tech/ksail/v7/pkg/cli/flags"
 	"github.com/devantler-tech/ksail/v7/pkg/cli/kubeconfig"
 	"github.com/devantler-tech/ksail/v7/pkg/cli/kubeconfighook"
+	"github.com/devantler-tech/ksail/v7/pkg/cli/setup/localregistry"
 	"github.com/devantler-tech/ksail/v7/pkg/client/argocd"
 	"github.com/devantler-tech/ksail/v7/pkg/client/kubectl"
 	"github.com/devantler-tech/ksail/v7/pkg/client/netretry"
@@ -22,6 +23,7 @@ import (
 	configmanager "github.com/devantler-tech/ksail/v7/pkg/fsutil/configmanager/ksail"
 	"github.com/devantler-tech/ksail/v7/pkg/notify"
 	clusterdetector "github.com/devantler-tech/ksail/v7/pkg/svc/detector/cluster"
+	registryhelpers "github.com/devantler-tech/ksail/v7/pkg/svc/registryresolver"
 	"github.com/devantler-tech/ksail/v7/pkg/timer"
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
@@ -33,6 +35,8 @@ type commandContext struct {
 	Timer       timer.Timer
 	OutputTimer timer.Timer
 	ClusterCfg  *v1alpha1.Cluster
+	// Project says whose local registry a push may use. It is nil without a config file.
+	Project *registryhelpers.Project
 }
 
 // initCommandContext initializes common command context (timer, config manager, config loading).
@@ -55,7 +59,38 @@ func initCommandContext(cmd *cobra.Command) (*commandContext, error) {
 		Timer:       tmr,
 		OutputTimer: outputTimer,
 		ClusterCfg:  clusterCfg,
+		Project:     pushingProject(cfgManager, clusterCfg),
 	}, nil
+}
+
+// pushingProject names the cluster of the loaded project the way `ksail cluster create` does: the name in
+// metadata.name replaces the one in the distribution config. A configured context also names the cluster.
+func pushingProject(
+	cfgManager *configmanager.ConfigManager,
+	clusterCfg *v1alpha1.Cluster,
+) *registryhelpers.Project {
+	if !cfgManager.IsConfigFileFound() {
+		return nil
+	}
+
+	name := clusterCfg.Name
+	if name == "" {
+		name = localregistry.OwnClusterName(clusterCfg, cfgManager.DistributionConfig)
+	}
+
+	names := []string{name}
+
+	_, contextCluster, found := clusterdetector.StripContextPrefix(
+		clusterCfg.Spec.Cluster.Connection.Context,
+	)
+	if found {
+		names = append(names, contextCluster)
+	}
+
+	// Without a project folder only the cluster names are compared.
+	projectDir, _ := cfgManager.ProjectDir()
+
+	return &registryhelpers.Project{ClusterNames: names, Dir: projectDir}
 }
 
 // resolveSourceDir determines the source directory from flag, config, or default.
