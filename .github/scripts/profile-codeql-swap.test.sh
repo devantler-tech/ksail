@@ -47,6 +47,10 @@ run_case() {
 			[[ ! -s "$state/sudo.log" ]]
 			jq -e '.preparedSwapBytes == .originalSwapBytes and .activatedSwapBytes == 0' "$state/swap.json" >/dev/null
 		else
+			! grep -q zswap "$state/sudo.log" || {
+				printf "FAIL: %s turned on compression\n" "$name"
+				exit 1
+			}
 			jq -e '.activatedSwapBytes == 8589930496 and .allocatedFileBytes == 8589934592 and
         (.preparedSwapBytes - .originalSwapBytes) == .activatedSwapBytes' "$state/swap.json" >/dev/null
 		fi
