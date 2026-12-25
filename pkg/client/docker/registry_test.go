@@ -519,7 +519,7 @@ func TestDeleteRegistry(t *testing.T) {
 		mockRegistryNotExists(ctx, mockClient)
 
 		mockClient.EXPECT().
-			VolumeRemove(ctx, "local-registry", false).
+			VolumeRemove(ctx, "kind-local-registry-0123456789ab", false).
 			Return(nil).
 			Once()
 
@@ -529,7 +529,7 @@ func TestDeleteRegistry(t *testing.T) {
 			"test-cluster",
 			true,
 			"",
-			"local-registry",
+			"kind-local-registry-0123456789ab",
 		)
 
 		require.ErrorIs(t, err, docker.ErrRegistryNotFound)

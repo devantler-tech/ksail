@@ -100,16 +100,6 @@ func (rm *RegistryManager) GetContainerPort(
 
 // Container management helpers.
 
-// registryExists checks if a registry container with the given name exists.
-func (rm *RegistryManager) registryExists(ctx context.Context, name string) (bool, error) {
-	containers, err := rm.listRegistryContainers(ctx, name)
-	if err != nil {
-		return false, err
-	}
-
-	return len(containers) > 0, nil
-}
-
 // listRegistryContainersByFilter lists all containers (running and stopped) matching
 // the given filters. It centralizes the ContainerList call and error wrapping shared
 // by the registry container-listing helpers.
