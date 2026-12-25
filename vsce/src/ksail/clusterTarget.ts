@@ -141,3 +141,20 @@ export async function chooseContext(choice: ContextChoice): Promise<ContextTarge
 export function contextNameArgs(context: string): string[] {
   return ["--name", `${context} (unmanaged)`];
 }
+
+/** The steps of an update that the user agrees to first. */
+export interface UpdateSteps {
+  /** Show what would change. Rejects when KSail cannot tell. */
+  preview: () => Promise<void>;
+  /** Ask whether to apply the shown changes. */
+  ask: () => Promise<boolean>;
+  apply: () => Promise<void>;
+}
+
+/** Update a cluster only after the user saw the changes and agreed. */
+export async function updateAfterPreview(steps: UpdateSteps): Promise<void> {
+  await steps.preview();
+  if (await steps.ask()) {
+    await steps.apply();
+  }
+}

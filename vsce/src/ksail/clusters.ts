@@ -267,8 +267,23 @@ export async function initCluster(
 }
 
 /**
+ * Print what an update would change, without changing anything.
+ *
+ * This is KSail's text output, not `--output json`: the JSON leaves out upgrades of
+ * Kubernetes and of the distribution.
+ */
+export async function previewClusterUpdate(
+  target: ClusterTarget,
+  outputChannel?: vscode.OutputChannel
+): Promise<void> {
+  await runClusterCommand([...clusterTargetArgs("update", target), "--dry-run"], "preview the update of", outputChannel);
+}
+
+/**
  * Update a cluster to what the workspace's ksail.yaml describes. KSail stops when
  * the file describes another cluster than this one, or when there is no file.
+ * It also stops when the update would remove nodes or recreate the cluster: that needs
+ * `--yes`, which this extension does not pass.
  */
 export async function updateCluster(
   target: ClusterTarget,

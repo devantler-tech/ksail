@@ -5,7 +5,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { ClusterInfo } from "../ksail/clusterList.js";
-import { chooseCluster, chooseContext, clusterTargetArgs, contextNameArgs } from "../ksail/clusterTarget.js";
+import { chooseCluster, chooseContext, clusterTargetArgs, contextNameArgs, updateAfterPreview } from "../ksail/clusterTarget.js";
 
 const onDocker: ClusterInfo = { name: "dev", provider: "docker", distribution: "Vanilla" };
 const onHetzner: ClusterInfo = { name: "dev", provider: "hetzner", distribution: "Talos" };
@@ -100,4 +100,39 @@ test("backup and restore refuse an unknown context and a name on two providers",
   // KSail lists every Hetzner cluster as Talos, so the distributions do not tell them apart.
   await assert.rejects(chooseContext(asking([onDocker, onHetzner], onDocker)), /Several providers/);
   await assert.rejects(chooseContext({ ...asking([onDocker, onHetzner]), listed: onHetzner }), /Several providers/);
+});
+
+/** Run an update and record its steps. */
+async function updating(answer: boolean, previewError?: Error) {
+  const steps: string[] = [];
+  const run = updateAfterPreview({
+    preview: async () => {
+      steps.push("preview");
+      if (previewError) { throw previewError; }
+    },
+    ask: async () => {
+      steps.push("ask");
+      return answer;
+    },
+    apply: async () => { steps.push("apply"); },
+  });
+  return { steps, run };
+}
+
+test("an update shows the changes, asks, and then applies them", async () => {
+  const { steps, run } = await updating(true);
+  await run;
+  assert.deepEqual(steps, ["preview", "ask", "apply"]);
+});
+
+test("an update that the user does not confirm changes nothing", async () => {
+  const { steps, run } = await updating(false);
+  await run;
+  assert.deepEqual(steps, ["preview", "ask"]);
+});
+
+test("an update without a preview is neither offered nor applied", async () => {
+  const { steps, run } = await updating(true, new Error("unreachable"));
+  await assert.rejects(run, /unreachable/);
+  assert.deepEqual(steps, ["preview"]);
 });

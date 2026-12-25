@@ -20,11 +20,13 @@ import {
   initCluster,
   listClusters,
   parseClusterName,
+  previewClusterUpdate,
   resolveContext,
   restoreCluster,
   startCluster,
   stopCluster,
   switchCluster,
+  updateAfterPreview,
   updateCluster,
   type ClusterTarget,
   type ContextTarget,
@@ -483,12 +485,26 @@ export function registerCommands(deps: CommandDeps): void {
           if (!cluster) {return;}
           const clusterName = cluster.name;
 
-          await executeWithProgress("Updating cluster...", async () => {
-            await updateCluster(cluster, outputChannel);
-            vscode.window.showInformationMessage(
-              `Cluster "${clusterName}" updated successfully`
-            );
-            refreshAllViews();
+          await updateAfterPreview({
+            preview: () => executeWithProgress("Checking what would change...", async () => {
+              outputChannel.show(true);
+              await previewClusterUpdate(cluster, outputChannel);
+            }),
+            // Not a modal dialog: the user reads the changes in the output while deciding.
+            ask: async () => {
+              const answer = await vscode.window.showWarningMessage(
+                `Update cluster "${clusterName}" on ${cluster.provider}? The planned changes are in the KSail output.`,
+                "Update"
+              );
+              return answer === "Update";
+            },
+            apply: () => executeWithProgress("Updating cluster...", async () => {
+              await updateCluster(cluster, outputChannel);
+              vscode.window.showInformationMessage(
+                `Cluster "${clusterName}" updated successfully`
+              );
+              refreshAllViews();
+            }),
           });
         } catch (error) {
           showError("update cluster", error, outputChannel);
