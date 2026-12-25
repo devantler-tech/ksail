@@ -83,6 +83,7 @@ type removalFixture struct {
 	laggingAfterLeave     map[int64]int
 	failReadsAfterLeave   int
 	failReadsAfterDelete  int
+	hangingReads          map[string]int
 	noFloatingIP          bool
 	taintsOnCordon        bool
 	conflictsBeforeCordon int
@@ -157,7 +158,7 @@ users:
 	).WithInfraProvider(cloud).
 		WithLogWriter(io.Discard)
 	// Every check runs once unless a test allows it to settle.
-	fixture.provisioner.removalTiming = removalTiming{}
+	fixture.provisioner.removalTiming = removalTiming{pass: time.Minute}
 	fixture.provisioner.etcdClientFactory = fixture.openTalosClient
 
 	return fixture
@@ -224,6 +225,12 @@ func (fixture *removalFixture) respond(response http.ResponseWriter, value any) 
 }
 
 func (fixture *removalFixture) serve(response http.ResponseWriter, request *http.Request) {
+	if fixture.hangsRead(request) {
+		<-request.Context().Done()
+
+		return
+	}
+
 	fixture.mu.Lock()
 	defer fixture.mu.Unlock()
 

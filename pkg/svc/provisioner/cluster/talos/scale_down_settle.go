@@ -12,6 +12,7 @@ import (
 
 const (
 	removalSettleTimeout  = time.Minute
+	removalPassTimeout    = time.Minute
 	removalCatchUpTimeout = 10 * time.Second
 	removalSettleInterval = 500 * time.Millisecond
 )
@@ -27,6 +28,9 @@ type removalTiming struct {
 	// settle covers a whole proof: after the leave, stopping on a momentary failure would
 	// strand a server that etcd has already dropped.
 	settle time.Duration
+	// pass limits one attempt. Not every client sets a limit of its own, and a read that is
+	// never answered must not hold the removal lock forever.
+	pass time.Duration
 	// catchUp covers a member that has committed an entry but not applied it yet, which a
 	// healthy member taking writes shows for a moment.
 	catchUp  time.Duration
@@ -36,6 +40,7 @@ type removalTiming struct {
 func defaultRemovalTiming() removalTiming {
 	return removalTiming{
 		settle:   removalSettleTimeout,
+		pass:     removalPassTimeout,
 		catchUp:  removalCatchUpTimeout,
 		interval: removalSettleInterval,
 	}
@@ -51,7 +56,11 @@ func (p *Provisioner) settleRemoval(
 	deadline := time.Now().Add(timeout)
 
 	for {
-		err := check(ctx)
+		passCtx, cancel := context.WithTimeout(ctx, p.removalTiming.pass)
+		err := check(passCtx)
+
+		cancel()
+
 		if err == nil {
 			return nil
 		}

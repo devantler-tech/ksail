@@ -1,6 +1,7 @@
 package talosprovisioner
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -39,6 +40,21 @@ func (fixture *removalFixture) failsRead(request *http.Request) bool {
 	}
 
 	return false
+}
+
+// hangsRead accepts a read after the leave and never answers it.
+func (fixture *removalFixture) hangsRead(request *http.Request) bool {
+	fixture.mu.Lock()
+	defer fixture.mu.Unlock()
+
+	if len(fixture.leaves) == 0 || request.Method != http.MethodGet ||
+		fixture.hangingReads[request.URL.Path] == 0 {
+		return false
+	}
+
+	fixture.hangingReads[request.URL.Path]--
+
+	return true
 }
 
 func (fixture *removalFixture) changeNodeBeforeCordon(node *corev1.Node) {
@@ -119,6 +135,7 @@ func applyRemovalPatch(operations []removalPatchOperation, node *corev1.Node) er
 func settlingRemovalTiming() removalTiming {
 	return removalTiming{
 		settle:   10 * time.Second,
+		pass:     time.Minute,
 		catchUp:  5 * time.Second,
 		interval: time.Millisecond,
 	}
@@ -238,6 +255,35 @@ func TestControlPlaneRemovalRidesOutMomentaryFailures(t *testing.T) {
 	}
 }
 
+func TestControlPlaneRemovalSurvivesAReadThatIsNeverAnswered(t *testing.T) {
+	t.Parallel()
+
+	for name, path := range map[string]string{
+		"floating IP": "/floating_ips",
+		"servers":     "/servers",
+		"server":      "/servers/1",
+		"target Node": "/api/v1/nodes/" + removalFixtureTarget,
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			fixture := newRemovalFixture(t)
+			fixture.provisioner.removalTiming = settlingRemovalTiming()
+			fixture.provisioner.removalTiming.pass = 2 * time.Second
+			fixture.hangingReads = map[string]int{path: 1}
+
+			ctx, cancel := context.WithTimeout(t.Context(), 40*time.Second)
+			defer cancel()
+
+			require.NoError(t, fixture.provisioner.removeHetznerNodes(
+				ctx, "fixture", RoleControlPlane, 2, clusterupdate.NewEmptyUpdateResult(),
+			))
+			require.Zero(t, fixture.hangingReads[path], "the read must have been left unanswered")
+			require.Equal(t, []int64{1, 3}, fixture.leaves)
+			require.Equal(t, []int64{1, 3}, fixture.deleted)
+		})
+	}
+}
+
 func TestControlPlaneRemovalRefusesAMemberThatStaysBehind(t *testing.T) {
 	t.Parallel()
 
@@ -253,6 +299,7 @@ func TestControlPlaneRemovalRefusesAMemberThatStaysBehind(t *testing.T) {
 			fixture := newRemovalFixture(t)
 			fixture.provisioner.removalTiming = removalTiming{
 				settle:   20 * time.Millisecond,
+				pass:     time.Minute,
 				catchUp:  20 * time.Millisecond,
 				interval: time.Millisecond,
 			}

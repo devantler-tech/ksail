@@ -836,7 +836,11 @@ func (removal *controlPlaneRemoval) deleteProvider(
 		return err
 	}
 
-	err = removal.provisioner.deleteHetznerServer(ctx, removal.cloud, server)
+	// Sent once, but never waited for without a limit.
+	deleteCtx, cancel := context.WithTimeout(ctx, removalPassTimeout)
+	defer cancel()
+
+	err = removal.provisioner.deleteHetznerServer(deleteCtx, removal.cloud, server)
 	if err != nil {
 		return err
 	}
