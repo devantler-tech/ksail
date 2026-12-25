@@ -46,7 +46,7 @@ func TestApplyOrReportChanges_RefusesWipeWithoutForceDrain(t *testing.T) {
 	)
 
 	require.ErrorIs(t, err, clusterupdate.ErrWipeRequired)
-	assert.ErrorContains(t, err, "--force-drain")
+	require.ErrorContains(t, err, "--force-drain")
 	assert.Zero(t, updater.calls)
 	assert.NotContains(t, out.String(), "No changes detected")
 }
