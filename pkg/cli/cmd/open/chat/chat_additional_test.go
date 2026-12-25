@@ -438,64 +438,132 @@ func TestValidatePathAccess(t *testing.T) {
 	})
 }
 
-// TestValidatePathAccessChecksEveryShape covers the ways a tool call can carry a path besides
-// plain text at the top level.
-func TestValidatePathAccessChecksEveryShape(t *testing.T) {
+// TestValidatePathAccessRefusesEveryShape covers the ways a tool call can carry a path besides plain
+// text at the top level.
+func TestValidatePathAccessRefusesEveryShape(t *testing.T) {
 	t.Parallel()
 
 	root := t.TempDir()
 	inside := filepath.Join(root, "assets")
 
-	for name, test := range map[string]struct {
-		args map[string]any
-		deny bool
-	}{
-		"list":                   {map[string]any{"bootstrap-assets": []any{inside, "/etc"}}, true},
-		"nested object":          {map[string]any{"input": map[string]any{"path": "/etc"}}, true},
-		"object in a list":       {map[string]any{"edits": []any{map[string]any{"file": "/etc"}}}, true},
-		"flag with equals sign":  {map[string]any{"args": []any{"x", "--bootstrap-assets=/etc"}}, true},
-		"flag and next word":     {map[string]any{"args": []any{"--bootstrap-assets", "/etc"}}, true},
-		"kubectl file":           {map[string]any{"filename": "/etc"}, true},
-		"several files":          {map[string]any{"filename": inside + ",/etc"}, true},
-		"name and file":          {map[string]any{"args": []any{"--from-file=name=/etc"}}, true},
-		"short flag and word":    {map[string]any{"args": []any{"-f", "/etc"}}, true},
-		"short flag with value":  {map[string]any{"args": []any{"-f/etc"}}, true},
-		"short flag with equals": {map[string]any{"args": []any{"-f=/etc"}}, true},
-		"short flags together":   {map[string]any{"args": []any{"-Rf", "/etc"}}, true},
-		"short kustomize flag":   {map[string]any{"args": []any{"-k", "/etc"}}, true},
-		"output to a file":       {map[string]any{"args": []any{"-o", "/etc"}}, true},
-		"inside: short flag":     {map[string]any{"args": []any{"-f", inside, "-f" + inside}}, false},
-		"standard input":         {map[string]any{"filename": "-", "args": []any{"-f", "-"}}, false},
-		"address":                {map[string]any{"args": []any{"-f", "https://example.com/a.yaml"}}, false},
-		"output format":          {map[string]any{"args": []any{"-o", "jsonpath={..image}", "-ojson"}}, false},
-		"other short flags":      {map[string]any{"args": []any{"logs", "-f", "pod/web", "-nflux"}}, false},
-		"kubeconfig":             {map[string]any{"kubeconfig": "/etc", "args": []any{"--kubeconfig=/etc"}}, false},
-		"flag after two dashes":  {map[string]any{"args": []any{"--name", "--", "--path=/etc"}}, true},
-		"inside: list":           {map[string]any{"bootstrap-assets": []any{inside}}, false},
-		"inside: nested object":  {map[string]any{"input": map[string]any{"path": inside}}, false},
-		"inside: flag":           {map[string]any{"args": []any{"--path=" + inside, "--path"}}, false},
-		"other flag":             {map[string]any{"args": []any{"--message=/etc", "/etc"}}, false},
-		"object under path name": {map[string]any{"target": map[string]any{"name": "/etc"}}, false},
-		"numbers and nothing":    {map[string]any{"args": []any{1, nil}, "path": []any{nil, 2, ""}}, false},
+	for name, args := range map[string]map[string]any{
+		"list":                         {"bootstrap-assets": []any{inside, "/etc"}},
+		"nested object":                {"input": map[string]any{"path": "/etc"}},
+		"object in a list":             {"edits": []any{map[string]any{"file": "/etc"}}},
+		"flag with equals sign":        {"args": []any{"x", "--bootstrap-assets=/etc"}},
+		"flag and next word":           {"args": []any{"--bootstrap-assets", "/etc"}},
+		"kubectl file":                 {"filename": "/etc"},
+		"several files":                {"filename": inside + ",/etc"},
+		"name and file":                {"args": []any{"--from-file=name=/etc"}},
+		"short flag and word":          {"args": []any{"-f", "/etc"}},
+		"short flag with value":        {"args": []any{"-f/etc"}},
+		"short flag with equals":       {"args": []any{"-f=/etc"}},
+		"short flags together":         {"args": []any{"-Rf", "/etc"}},
+		"short kustomize flag":         {"args": []any{"-k", "/etc"}},
+		"output to a file":             {"args": []any{"-o", "/etc"}},
+		"flag after two dashes":        {"args": []any{"--name", "--", "--path=/etc"}},
+		"plain argument":               {"args": []any{"/etc"}},
+		"plain after a flag":           {"args": []any{"--force", "/etc"}},
+		"plain after two dashes":       {"args": []any{"--", "/etc"}},
+		"quoted value":                 {"filename": `"/etc"`},
+		"quoted name and file":         {"args": []any{`--from-file="name=/etc"`}},
+		"file address":                 {"kustomize": "file:///etc"},
+		"file address in args":         {"args": []any{"FILE:///etc"}},
+		"certificate file":             {"oidc-ca-file": "/etc"},
+		"old input flag":               {"args": []any{"--input=/etc"}},
+		"old short input flag":         {"args": []any{"-i/etc"}},
+		"after a kubeconfig":           {"args": []any{"--kubeconfig", "/tmp", "/etc"}},
+		"kubeconfig as a value":        {"args": []any{"--name", "--kubeconfig", "/etc"}},
+		"file for a container command": {"workload_command": "exec", "args": []any{"-f", "/etc", "--", "ls"}},
+		"two dashes as a value":        {"workload_command": "exec", "args": []any{"-n", "--", "-f", "/etc"}},
+		"container command elsewhere":  {"command": "exec", "args": []any{"web", "--", "/etc"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
 			output, err := chat.GetValidatePathAccess()(
-				copilot.PreToolUseHookInput{ToolArgs: test.args}, root,
+				copilot.PreToolUseHookInput{ToolArgs: args}, root,
 			)
 			require.NoError(t, err)
-
-			if !test.deny {
-				assert.Nil(t, output)
-
-				return
-			}
-
 			require.NotNil(t, output)
 			assert.Equal(t, "deny", output.PermissionDecision)
 			assert.Contains(t, output.PermissionDecisionReason, `"/etc"`)
 		})
+	}
+}
+
+// TestValidatePathAccessAllowsEveryShape covers paths inside the project, and values that look like
+// paths but are not files of this computer.
+func TestValidatePathAccessAllowsEveryShape(t *testing.T) {
+	t.Parallel()
+
+	root := t.TempDir()
+	inside := filepath.Join(root, "assets")
+
+	for name, args := range map[string]map[string]any{
+		"inside: short flag":     {"args": []any{"-f", inside, "-f" + inside}},
+		"standard input":         {"filename": "-", "args": []any{"-f", "-"}},
+		"address":                {"args": []any{"-f", "https://example.com/a.yaml"}},
+		"output format":          {"args": []any{"-o", "jsonpath={..image}", "-ojson"}},
+		"other short flags":      {"args": []any{"logs", "-f", "pod/web", "-nflux"}},
+		"kubeconfig":             {"kubeconfig": "/etc", "args": []any{"--kubeconfig=/etc"}},
+		"inside: list":           {"bootstrap-assets": []any{inside}},
+		"inside: nested object":  {"input": map[string]any{"path": inside}},
+		"inside: flag":           {"args": []any{"--path=" + inside, "--path"}},
+		"other flag":             {"args": []any{"--message=/etc", inside}},
+		"inside: plain":          {"args": []any{inside, "k8s", "pod/web", "oci://example.com/a"}},
+		"inside: kubeconfig":     {"args": []any{"web", "--kubeconfig", "/etc"}},
+		"input text":             {"input": "/etc"},
+		"path in a container":    {"workload_command": "exec", "args": []any{"web", "-it", "--", "tail", "-f", "/etc"}},
+		"object under path name": {"target": map[string]any{"name": "/etc"}},
+		"numbers and nothing":    {"args": []any{1, nil}, "path": []any{nil, 2, ""}},
+		"inside: file address":   {"kustomize": "file://" + inside},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			output, err := chat.GetValidatePathAccess()(
+				copilot.PreToolUseHookInput{ToolArgs: args}, root,
+			)
+			require.NoError(t, err)
+			assert.Nil(t, output)
+		})
+	}
+}
+
+// Percent signs in the address of a file must not hide the way out of the project.
+func TestValidatePathAccessDecodesAFileAddress(t *testing.T) {
+	t.Parallel()
+
+	root := t.TempDir()
+
+	output, err := chat.GetValidatePathAccess()(copilot.PreToolUseHookInput{
+		ToolArgs: map[string]any{"kustomize": "file://" + root + "/%2e%2e/other"},
+	}, root)
+	require.NoError(t, err)
+	require.NotNil(t, output)
+	assert.Equal(t, "deny", output.PermissionDecision)
+}
+
+// A tilde stands for the home directory, in a file argument and in a plain one.
+func TestValidatePathAccessReadsTheHomeDirectory(t *testing.T) {
+	t.Parallel()
+
+	home, err := os.UserHomeDir()
+	require.NoError(t, err)
+
+	for _, args := range []map[string]any{
+		{"schema-location": "~/schemas"},
+		{"schema-location": []any{"default", "~/schemas"}},
+		{"args": []any{"~/schemas"}},
+		{"path": "~/schemas"},
+	} {
+		output, err := chat.GetValidatePathAccess()(
+			copilot.PreToolUseHookInput{ToolArgs: args}, t.TempDir(),
+		)
+		require.NoError(t, err)
+		require.NotNil(t, output)
+		assert.Contains(t, output.PermissionDecisionReason, filepath.Join(home, "schemas"))
 	}
 }
 

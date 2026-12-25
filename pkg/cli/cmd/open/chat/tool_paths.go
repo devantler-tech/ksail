@@ -1,15 +1,25 @@
 package chat
 
 import (
+	"encoding/csv"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+
+	"github.com/devantler-tech/ksail/v7/pkg/fsutil"
 )
 
-// pathShortFlags are the one-letter forms of --filename, --kustomize and --output. Some commands use
-// a letter for something else; likelyPaths passes over such values.
-const pathShortFlags = "fko"
+const (
+	// argsKey holds the words of a command line: plain arguments and flags.
+	argsKey = "args"
+	// workloadCommandKey holds the command that a workload tool runs.
+	workloadCommandKey = "workload_command"
+	// pathShortFlags are the one-letter forms of --filename, --kustomize, --output and --input. Some
+	// commands use a letter for something else; likelyPaths passes over such values.
+	pathShortFlags = "fkoi"
+)
 
 // pathFinder returns the paths that a text argument holds.
 type pathFinder func(text string) []string
@@ -26,7 +36,7 @@ func pathFinderFor(name string) pathFinder {
 	case "filename", "kustomize", "output", "template", "from-file", "from-env-file",
 		"patch-file", "set-file", "values", "values-from-file", "cert", "key", "custom", "rules",
 		"exceptions", "import-images", "kustomization-path", "source-directory",
-		"distribution-config", "schema-location", "kyverno-api-call-responses":
+		"distribution-config", "schema-location", "kyverno-api-call-responses", "oidc-ca-file":
 		return likelyPaths
 	default:
 		return nil
@@ -38,23 +48,62 @@ func wholeText(text string) []string {
 		return nil
 	}
 
-	return []string{text}
+	return []string{localPath(text)}
+}
+
+// localPath returns the path that a command opens for text: "~" is the home directory, and "file:"
+// starts the address of a local file.
+func localPath(text string) string {
+	const scheme = "file:"
+
+	if start := strings.LastIndex(strings.ToLower(text), scheme); start >= 0 {
+		text = text[start+len(scheme):]
+
+		decoded, err := url.PathUnescape(text)
+		if err == nil {
+			text = decoded
+		}
+
+		// The address of an absolute path starts with three slashes.
+		if strings.HasPrefix(text, "/") {
+			text = "/" + strings.TrimLeft(text, "/")
+		}
+	}
+
+	if text != "~" && !strings.HasPrefix(text, "~/") {
+		return text
+	}
+
+	expanded, err := fsutil.ExpandHomePath("~/" + strings.TrimLeft(text[1:], "/"))
+	if err != nil {
+		// Without a known home directory, name a path that is outside every project.
+		return string(filepath.Separator)
+	}
+
+	return expanded
 }
 
 // likelyPaths returns what can lead out of the project in a value that need not be a path, such as
 // an address or an output format. The value can hold several paths separated by commas, and a path
 // can follow a name, as in name=path.
 func likelyPaths(text string) []string {
-	var candidates []string
+	// Flags for lists read their value as CSV, where a part can stand in quotes.
+	parts, err := csv.NewReader(strings.NewReader(text)).Read()
+	if err != nil {
+		parts = nil
+	}
 
-	for part := range strings.SplitSeq(text, ",") {
+	parts = append(parts, strings.Split(text, ",")...)
+	candidates := make([]string, 0, len(parts)+len(parts)+1)
+
+	for _, part := range parts {
 		_, value, _ := strings.Cut(part, "=")
-		candidates = append(candidates, part, value)
+		candidates = append(candidates, localPath(part), localPath(value))
 	}
 
 	// A file name can itself hold a comma. The whole text comes last, so that a refusal names the
 	// single path where there is one.
-	candidates = append(candidates, text)
+	candidates = append(candidates, localPath(text))
 
 	return slices.DeleteFunc(candidates, func(path string) bool { return !mayLeaveProject(path) })
 }
@@ -94,6 +143,12 @@ func collectPaths(paths []string, find pathFinder, value any) []string {
 		}
 	case map[string]any:
 		for key, nested := range typed {
+			if words, isList := nested.([]any); isList && key == argsKey {
+				words = withoutContainerCommand(typed[workloadCommandKey], words)
+				paths = append(paths, plainPaths(words)...)
+				nested = words
+			}
+
 			paths = collectPaths(paths, pathFinderFor(key), nested)
 		}
 	case []any:
@@ -106,6 +161,74 @@ func collectPaths(paths []string, find pathFinder, value any) []string {
 	return paths
 }
 
+// withoutContainerCommand leaves out the words after "--" for a command that runs them in a container,
+// because their paths are in that container.
+func withoutContainerCommand(command any, words []any) []any {
+	switch command {
+	case "exec", "debug", "create_job", "create_cronjob", "create_deployment",
+		"gen_job", "gen_cronjob", "gen_deployment":
+	default:
+		return words
+	}
+
+	for index, word := range words {
+		if word == "--" && !mayTakeNextWord(words[:index]) {
+			return words[:index]
+		}
+	}
+
+	return words
+}
+
+// mayTakeNextWord reports whether the last of these words can be a flag that takes the word after it
+// as its value.
+func mayTakeNextWord(words []any) bool {
+	if len(words) == 0 {
+		return false
+	}
+
+	word, _ := words[len(words)-1].(string)
+
+	switch word {
+	case "-i", "-t", "-it", "-ti", "-q", "--stdin", "--tty", "--quiet":
+		return false
+	default:
+		return strings.HasPrefix(word, "-") && !strings.Contains(word, "=")
+	}
+}
+
+// plainPaths returns the paths in the words that are not flags. A plain word after a flag can be its
+// value or an argument of the command, so it is read in both cases.
+func plainPaths(words []any) []string {
+	var paths []string
+
+	for index, item := range words {
+		word, _ := item.(string)
+		if strings.HasPrefix(word, "-") || followsOutsideFlag(words[:index]) {
+			continue
+		}
+
+		paths = append(paths, likelyPaths(word)...)
+	}
+
+	return paths
+}
+
+// followsOutsideFlag reports whether the last of these words is a flag whose value may lie outside the
+// project or is no local path. That word must not itself be the value of the flag before it.
+func followsOutsideFlag(words []any) bool {
+	if len(words) == 0 {
+		return false
+	}
+
+	switch words[len(words)-1] {
+	case "--kubeconfig", "--talosconfig", "--raw":
+		return !mayTakeNextWord(words[:len(words)-1])
+	default:
+		return false
+	}
+}
+
 // collectFlagPaths appends the paths in the value of the first word when that is a flag. The word
 // "--" does not end the search in collectPaths, because it can also be the value of the flag before
 // it.
@@ -114,8 +237,14 @@ func collectFlagPaths(paths []string, words []any) []string {
 
 	if flag, isLong := strings.CutPrefix(word, "--"); isLong {
 		name, inline, hasInline := strings.Cut(flag, "=")
+		find := pathFinderFor(name)
 
-		return collectPaths(paths, pathFinderFor(name), flagValue(inline, hasInline, words))
+		// Only a flag has this meaning: other tools use the name for any text.
+		if name == "input" {
+			find = likelyPaths
+		}
+
+		return collectPaths(paths, find, flagValue(inline, hasInline, words))
 	}
 
 	letters, isShort := strings.CutPrefix(word, "-")
