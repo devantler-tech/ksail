@@ -85,10 +85,18 @@ func TestFailingResource_String_KeepsTheCauseOfAFailure(t *testing.T) {
 	}
 	assert.NotContains(t, progressing.String(), cause)
 
+	const invalid = `error validating data: [ValidationError(Deployment.spec): unknown field "foo", missing "bar"]`
+
+	listed := reconcilediag.FailingResource{Name: "ksail", Reason: "SyncError", Message: invalid}
+	assert.Equal(t, "ksail: SyncError · "+invalid, listed.String())
+
 	endless := reconcilediag.FailingResource{
-		Name: "ksail", Reason: "ComparisonError", Message: strings.Repeat("x", 5000),
+		Name: "ksail", Reason: "ComparisonError",
+		Message: wrapping + strings.Repeat("x", 5000) + cause,
 	}
 	assert.Less(t, len(endless.String()), 1100)
+	assert.Contains(t, endless.String(), wrapping)
+	assert.Contains(t, endless.String(), cause)
 }
 
 func TestFailingResource_String_Fallbacks(t *testing.T) {

@@ -107,13 +107,12 @@ func (f FailingResource) detail() string {
 		return "blocked (dependency not ready)"
 	}
 
-	maxLen := maxDetailLen
-	if f.state() == stateFailed {
-		maxLen = maxFailureLen
-	}
-
 	reason := f.Reason
-	message := cleanMessage(f.Message, maxLen)
+
+	message := cleanMessage(f.Message)
+	if f.state() == stateFailed {
+		message = failureMessage(f.Message)
+	}
 
 	switch {
 	case reason != "" && message != "":
@@ -188,15 +187,29 @@ func dependencyKey(message string) string {
 
 // cleanMessage normalizes a condition or event message for compact display:
 // it collapses whitespace, compresses bracketed resource lists to a count,
-// strips sub-second duration precision, and truncates to maxLen.
-func cleanMessage(message string, maxLen int) string {
+// strips sub-second duration precision, and truncates to maxDetailLen.
+func cleanMessage(message string) string {
 	cleaned := strings.Join(strings.Fields(message), " ")
 	cleaned = compressBracketList(cleaned)
 	cleaned = fractionalSecondsRe.ReplaceAllString(cleaned, "${1}s")
 	cleaned = zeroSecondsRe.ReplaceAllString(cleaned, "$1")
 	cleaned = strings.TrimSpace(cleaned)
 
-	return truncate(cleaned, maxLen)
+	return truncate(cleaned, maxDetailLen)
+}
+
+// failureMessage puts the message of a failed resource on one line and keeps all of it,
+// bracketed lists included: they often hold the reason. Beyond maxFailureLen it keeps the
+// start, which says what failed, and the end, which says why.
+func failureMessage(message string) string {
+	text := []rune(strings.Join(strings.Fields(message), " "))
+	if len(text) <= maxFailureLen {
+		return string(text)
+	}
+
+	half := maxFailureLen / 2 //nolint:mnd // the start and the end get the same share
+
+	return string(text[:half]) + " … " + string(text[len(text)-half:])
 }
 
 // compressBracketList replaces a verbose bracketed list such as
@@ -265,7 +278,7 @@ func (e WarningEvent) String() string {
 		formatDuration(e.Age),
 		e.Kind,
 		e.Name,
-		cleanMessage(e.Message, maxDetailLen),
+		cleanMessage(e.Message),
 	)
 }
 
