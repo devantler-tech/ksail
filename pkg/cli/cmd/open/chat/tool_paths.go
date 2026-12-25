@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"unicode"
 
 	"github.com/devantler-tech/ksail/v7/pkg/fsutil"
 )
@@ -299,8 +300,13 @@ func collectFlagPaths(paths []string, words []any) []string {
 	}
 
 	// Letters can be joined, as in "-Rf value", and the value can follow at once: "-fvalue" or
-	// "-f=value".
+	// "-f=value". Which letters take a value depends on the command, so each one is read as if it did.
+	// The first other character belongs to a value.
 	for index, letter := range letters {
+		if !unicode.IsLetter(letter) {
+			break
+		}
+
 		if strings.ContainsRune(pathShortFlags, letter) {
 			inline := strings.TrimPrefix(letters[index+1:], "=")
 			paths = collectPaths(paths, likelyPaths, flagValue(inline, inline != "", words))

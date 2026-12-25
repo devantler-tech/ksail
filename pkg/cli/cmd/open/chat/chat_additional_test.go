@@ -459,6 +459,7 @@ func TestValidatePathAccessRefusesEveryShape(t *testing.T) {
 		"short flag with value":  {"args": []any{"-f/etc"}},
 		"short flag with equals": {"args": []any{"-f=/etc"}},
 		"short flags together":   {"args": []any{"-Rf", "/etc"}},
+		"short flags and value":  {"args": []any{"-if/etc"}},
 		"short kustomize flag":   {"args": []any{"-k", "/etc"}},
 		"output to a file":       {"args": []any{"-o", "/etc"}},
 		"flag after two dashes":  {"args": []any{"--name", "--", "--path=/etc"}},
@@ -495,10 +496,12 @@ func TestValidatePathAccessAllowsEveryShape(t *testing.T) {
 	t.Parallel()
 
 	root := t.TempDir()
-	inside := filepath.Join(root, "assets")
+	// The letter before the last slash is also a short flag.
+	inside := filepath.Join(root, "work", "assets")
+	require.NoError(t, os.Mkdir(filepath.Dir(inside), 0o750))
 
 	for name, args := range map[string]map[string]any{
-		"inside: short flag":     {"args": []any{"-f", inside, "-f" + inside}},
+		"inside: short flag":     {"args": []any{"-f", inside, "-f" + inside, "-f=" + inside}},
 		"standard input":         {"filename": "-", "args": []any{"-f", "-"}},
 		"address":                {"args": []any{"-f", "https://example.com/a.yaml"}},
 		"output format":          {"args": []any{"-o", "jsonpath={..image}", "-ojson"}},
