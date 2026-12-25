@@ -239,6 +239,10 @@ func readRemovalSelection(
 	clusterName string,
 	count int,
 ) ([]*hcloud.Server, *hcloud.FloatingIP, error) {
+	// The removal lock is already held, so an unanswered request must not wait forever.
+	ctx, cancel := context.WithTimeout(ctx, removalPassTimeout)
+	defer cancel()
+
 	floating, err := cloud.GetOwnedFloatingIP(ctx, clusterName)
 	if err != nil {
 		return nil, nil, fmt.Errorf("read assigned removal endpoint: %w", err)

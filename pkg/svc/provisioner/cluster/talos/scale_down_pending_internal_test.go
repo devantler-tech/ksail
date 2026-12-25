@@ -2,6 +2,7 @@ package talosprovisioner
 
 import (
 	"bytes"
+	"context"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -10,6 +11,8 @@ import (
 	"time"
 
 	"github.com/devantler-tech/ksail/v7/pkg/apis/cluster/v1alpha1"
+	"github.com/devantler-tech/ksail/v7/pkg/svc/provider/hetzner"
+	"github.com/hetznercloud/hcloud-go/v2/hcloud"
 	"github.com/stretchr/testify/require"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
@@ -48,6 +51,35 @@ func TestControlPlaneRemovalBoundsUnansweredNodeDeletion(t *testing.T) {
 
 		err = removal.deleteNative(t.Context())
 		require.ErrorIs(t, err, ErrControlPlaneScaleDownUnsafe)
+		require.LessOrEqual(t, time.Since(started), 2*time.Minute)
+	})
+}
+
+// The first provider read holds the removal lock, so it must end when Hetzner never answers.
+func TestControlPlaneRemovalBoundsUnansweredSelection(t *testing.T) {
+	t.Parallel()
+
+	synctest.Test(t, func(t *testing.T) {
+		client := hcloud.NewClient(hcloud.WithToken("token"), hcloud.WithHTTPClient(&http.Client{
+			Transport: roundTripperFunc(func(request *http.Request) (*http.Response, error) {
+				select {
+				case <-request.Context().Done():
+					return nil, request.Context().Err()
+				case <-time.After(time.Hour):
+					return nil, http.ErrHandlerTimeout
+				}
+			}),
+		}))
+		started := time.Now()
+
+		_, _, err := readRemovalSelection(
+			t.Context(),
+			hetzner.NewProvider(client),
+			nil,
+			"fixture",
+			1,
+		)
+		require.ErrorIs(t, err, context.DeadlineExceeded)
 		require.LessOrEqual(t, time.Since(started), 2*time.Minute)
 	})
 }

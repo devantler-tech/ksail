@@ -1150,7 +1150,7 @@ runs:
         hcloud_get() {
           local resource=$1
           shift
-          curl -fsS --get -H "Authorization: Bearer ${HCLOUD_TOKEN}" \
+          curl -fsS --max-time 30 --get -H "Authorization: Bearer ${HCLOUD_TOKEN}" \
             "https://api.hetzner.cloud/v1/${resource}" "$@"
         }
         # Provisioning uses control-plane; existing nodes may use controlplane.

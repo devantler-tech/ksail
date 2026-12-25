@@ -323,7 +323,9 @@ partial removal first. After confirming a consistent cluster state and recording
 evidence privately, move the active JSON record and its snapshot to private recovery
 storage before retrying. Leave the record active while any outcome remains uncertain.
 While a record is active, every `ksail cluster update` from that directory shows a warning,
-also when there is nothing to change.
+also when there is nothing to change. The record blocks only removals. If you raise the
+number of control planes again while it is active, the update continues, although one server
+may already have left etcd. Resolve the record first.
 Keep the cluster lock file in place.
 
 Automated control-plane removal runs from Linux, macOS or WSL2, which can make the
