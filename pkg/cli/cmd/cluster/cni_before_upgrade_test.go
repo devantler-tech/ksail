@@ -381,6 +381,8 @@ func TestVersionDriftSaysHowKubernetesIsUpgraded(t *testing.T) {
 			cfg.Spec.Cluster.KubernetesVersion = "v1.36.8"
 
 			upgrader := &talosVersionFake{}
+			upgrader.distributionPin = "v1.13.10"
+			upgrader.current.DistributionVersion = "v1.13.10"
 			upgrader.current.KubernetesVersion = "v1.36.0"
 			recreated := distribution != v1alpha1.DistributionTalos
 

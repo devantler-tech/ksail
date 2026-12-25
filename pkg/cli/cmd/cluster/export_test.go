@@ -64,7 +64,15 @@ func ExportExecuteVersionUpgrade(
 	upgradeType, currentVersion string,
 	dryRun bool,
 ) (bool, error) {
-	orchestrator := &updateOrchestrator{cmd: cmd, clusterName: "demo", dryRun: dryRun}
+	cfg := &v1alpha1.Cluster{}
+	cfg.Spec.Cluster.Distribution = v1alpha1.DistributionTalos
+
+	orchestrator := &updateOrchestrator{
+		cmd:         cmd,
+		ctx:         &localregistry.Context{ClusterCfg: cfg},
+		clusterName: "demo",
+		dryRun:      dryRun,
+	}
 
 	apply := upgrader.UpgradeKubernetes
 	if upgradeType == distributionLabel {
