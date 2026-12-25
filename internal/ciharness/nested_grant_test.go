@@ -30,10 +30,13 @@ case "$name" in
 esac
 sources='["192.0.2.0/24"]'
 [[ "$FIXTURE_MODE" != grant-wide ]] || sources='["0.0.0.0/0"]'
-grant="{\"direction\":\"in\",\"protocol\":\"tcp\",\"port\":\"31234\",\"source_ips\":$sources,\"description\":\"KSail nested API: $namespace\"}"
+inbound='"direction":"in","protocol":"tcp"'
+grant="{$inbound,\"port\":\"31234\",\"source_ips\":$sources"
+grant+=",\"description\":\"KSail nested API: $namespace\"}"
 if [[ "$last" == *' delete '* && "$FIXTURE_MODE" != grant-kept ]]; then grant=''; fi
-printf '{"firewalls":[{"rules":[{"direction":"in","protocol":"tcp","port":"6443","source_ips":["192.0.2.0/24"],"description":"API"}%s]}],"meta":{"pagination":{"next_page":null}}}' \
-  "${grant:+,$grant}" > "$output"
+host="{$inbound,\"port\":\"6443\",\"source_ips\":[\"192.0.2.0/24\"],\"description\":\"API\"}"
+printf '{"firewalls":[{"rules":[%s%s]}],"meta":{"pagination":{"next_page":null}}}' \
+  "$host" "${grant:+,$grant}" > "$output"
 `
 
 func runNestedGrantTrial(t *testing.T, mode string) (string, error) {
@@ -60,6 +63,7 @@ func runNestedGrantTrial(t *testing.T, mode string) (string, error) {
 	writeNestedCleanupStubs(t, dir)
 	writeExecutableStub(t, filepath.Join(dir, "curl"), nestedGrantCurlStub)
 
+	//nolint:gosec // runs the reviewed action step under test
 	command := exec.CommandContext(t.Context(), nestedFixtureTimeoutPath(t), "30s", "bash")
 	command.Stdin = strings.NewReader(script)
 	command.Dir = filepath.Join("..", "..")

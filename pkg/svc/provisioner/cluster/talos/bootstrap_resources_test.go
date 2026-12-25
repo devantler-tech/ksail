@@ -10,6 +10,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/devantler-tech/ksail/v7/internal/testutil/firewalllocktest"
 	"github.com/devantler-tech/ksail/v7/pkg/apis/cluster/v1alpha1"
 	"github.com/devantler-tech/ksail/v7/pkg/svc/provider/hetzner"
 	talosprovisioner "github.com/devantler-tech/ksail/v7/pkg/svc/provisioner/cluster/talos"
@@ -124,8 +125,11 @@ func newBootstrapEndpoint(t *testing.T, invalid string, writes *atomic.Int32) st
 			`{"error":{"code":"invalid_input","message":"fixture stops before a real server"}}`,
 		)
 	})
+	// Creating a cluster first reserves the firewall's name. The store answers that part.
+	var locks firewalllocktest.Store
+
 	server := httptest.NewServer(
-		http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		locks.Wrap(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 			if request.Method != http.MethodGet {
 				writes.Add(1)
 			}
@@ -137,7 +141,7 @@ func newBootstrapEndpoint(t *testing.T, invalid string, writes *atomic.Int32) st
 
 			writer.Header().Set("Content-Type", "application/json")
 			handler.ServeHTTP(writer, request)
-		}),
+		})),
 	)
 	t.Cleanup(server.Close)
 
