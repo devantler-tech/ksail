@@ -320,7 +320,7 @@ func (c *Configs) WithCertSANs(sans []string) (*Configs, error) {
 	return c.regenerate(func(params *regenParams) error {
 		patches := make([]Patch, 0, len(c.patches)+1)
 		patches = append(patches, c.patches...)
-		patches = append(patches, buildCertSANsPatch(sans, c.versionContract))
+		patches = append(patches, buildCertSANsPatches(sans, c.versionContract)...)
 		params.patches = patches
 
 		return c.preserveSecrets(params)
@@ -374,14 +374,16 @@ func (c *Configs) WithKubernetesNetwork(podCIDR, serviceCIDR string) (*Configs, 
 	})
 }
 
-// buildCertSANsPatch builds a cluster-scope patch that sets the API server and
-// machine certificate SANs. Talos 1.14 uses KubeAPIServerConfig for the API
-// server values; older contracts use cluster.apiServer. The machine SANs remain
-// in MachineConfig for both forms.
-func buildCertSANsPatch(
+// buildCertSANsPatches builds the patches that set the API server and machine
+// certificate SANs. Talos 1.14 keeps the API server values in KubeAPIServerConfig, which
+// it refuses on a worker, so only control planes get that document. Older contracts use
+// cluster.apiServer on every node. The machine SANs stay in MachineConfig for both forms.
+func buildCertSANsPatches(
 	sans []string,
 	versionContract *talosconfig.VersionContract,
-) Patch {
+) []Patch {
+	const path = "ksail-exposure-cert-sans"
+
 	var sansList strings.Builder
 	for _, san := range sans {
 		_, _ = fmt.Fprintf(&sansList, "    - %q\n", san)
@@ -392,17 +394,21 @@ func buildCertSANsPatch(
 		_, _ = fmt.Fprintf(&machineSANs, "  - %q\n", san)
 	}
 
-	content := "cluster:\n  apiServer:\n    certSANs:\n" + sansList.String() +
-		"machine:\n  certSANs:\n" + machineSANs.String()
-	if versionContract != nil && versionContract.MultidocKubernetesConfigSupported() {
-		content = "apiVersion: v1alpha1\nkind: KubeAPIServerConfig\ncertExtraSANs:\n" +
-			sansList.String() + "---\nmachine:\n  certSANs:\n" + machineSANs.String()
+	machine := "machine:\n  certSANs:\n" + machineSANs.String()
+	legacy := "cluster:\n  apiServer:\n    certSANs:\n" + sansList.String() + machine
+
+	if versionContract == nil || !versionContract.MultidocKubernetesConfigSupported() {
+		return []Patch{{Path: path, Scope: PatchScopeCluster, Content: []byte(legacy)}}
 	}
 
-	return Patch{
-		Path:    "ksail-exposure-cert-sans",
-		Scope:   PatchScopeCluster,
-		Content: []byte(content),
+	return []Patch{
+		{
+			Path:  path,
+			Scope: PatchScopeControlPlane,
+			Content: []byte("apiVersion: v1alpha1\nkind: KubeAPIServerConfig\ncertExtraSANs:\n" +
+				sansList.String()),
+		},
+		{Path: path, Scope: PatchScopeCluster, Content: []byte(machine)},
 	}
 }
 

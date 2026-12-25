@@ -28,6 +28,10 @@ const (
 	testPollInterval    = 5 * time.Millisecond
 	errExitNotFound     = 1
 	errExitUnknownProbe = 2
+
+	// refusedPort is never handed out, so every connection is refused. The port of a closed
+	// listener is not safe: another package's test may get it, and then receives the attempts.
+	refusedPort = "1"
 )
 
 var errUnknownTestClientKey = errors.New("unknown client key")
@@ -290,16 +294,7 @@ func TestBringUpNodeDialFailureCleansUp(t *testing.T) {
 	pair, err := sshbootstrap.GenerateKeyPair()
 	require.NoError(t, err)
 
-	// A listener that is closed immediately: the dial gets connection-refused
-	// until the short ctx budget ends.
-	listener, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
-	require.NoError(t, err)
-
-	host, port, err := net.SplitHostPort(listener.Addr().String())
-	require.NoError(t, err)
-	require.NoError(t, listener.Close())
-
-	infra := &fakeInfra{createdServer: serverWithPublicIPv4(host)}
+	infra := &fakeInfra{createdServer: serverWithPublicIPv4("127.0.0.1")}
 	base := newBase(infra, v1alpha1.OptionsHetzner{})
 
 	// The dial never completes, so host-key verification is never reached; any
@@ -308,7 +303,7 @@ func TestBringUpNodeDialFailureCleansUp(t *testing.T) {
 		Signer:          pair.Signer,
 		HostKeyCallback: gossh.FixedHostKey(pair.Signer.PublicKey()),
 		KubeconfigPath:  testKubeconfigPath,
-		Port:            port,
+		Port:            refusedPort,
 	}
 
 	ctx, cancel := context.WithTimeout(t.Context(), testFailFastBudget)

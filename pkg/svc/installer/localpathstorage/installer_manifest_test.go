@@ -138,7 +138,7 @@ func TestInstaller_Images_RetriesOnlyTemporaryErrors(t *testing.T) {
 		wantError    bool
 	}{
 		{"recovers", http.StatusServiceUnavailable, 2, 3, false},
-		{"keeps failing", http.StatusServiceUnavailable, 100, 4, true},
+		{"keeps failing", http.StatusServiceUnavailable, 100, 6, true},
 		{"missing file", http.StatusNotFound, 100, 1, true},
 	} {
 		t.Run(testCase.name, func(t *testing.T) {
@@ -185,7 +185,7 @@ func TestInstaller_Install_RetriesOnlyTemporaryErrors(t *testing.T) {
 		wantError    string
 	}{
 		{"recovers", http.StatusServiceUnavailable, 2, 3, "kubectl apply failed"},
-		{"keeps failing", http.StatusServiceUnavailable, 100, 4, "failed to fetch manifest: status 503"},
+		{"keeps failing", http.StatusServiceUnavailable, 100, 6, "failed to fetch manifest: status 503"},
 		{"missing file", http.StatusNotFound, 100, 1, "failed to fetch manifest: status 404"},
 	} {
 		t.Run(testCase.name, func(t *testing.T) {
@@ -311,8 +311,8 @@ func TestInstaller_Images_GivesUpOnASilentServer(t *testing.T) {
 		_, err := installer.Images(t.Context())
 
 		require.ErrorIs(t, err, context.DeadlineExceeded)
-		assert.Equal(t, int64(4), transport.calls.Load())
-		assert.Less(t, time.Since(start), 3*time.Minute)
+		assert.Equal(t, int64(6), transport.calls.Load())
+		assert.Less(t, time.Since(start), 4*time.Minute)
 	})
 }
 
@@ -350,4 +350,44 @@ func TestInstaller_Images_RetriesWhenTheNetworkIsUnreachable(t *testing.T) {
 	require.NoError(t, err)
 	assert.NotEmpty(t, images)
 	assert.Equal(t, int64(3), transport.calls.Load())
+}
+
+// outageTransport answers 503 until the outage is over.
+type outageTransport struct {
+	end time.Time
+}
+
+func (o *outageTransport) RoundTrip(*http.Request) (*http.Response, error) {
+	recorder := httptest.NewRecorder()
+
+	if time.Now().Before(o.end) {
+		recorder.WriteHeader(http.StatusServiceUnavailable)
+	} else {
+		_, _ = recorder.WriteString("apiVersion: v1\nkind: Pod\nmetadata:\n  name: p\nspec:\n" +
+			"  containers:\n    - name: c\n      image: example.com/c:1\n")
+	}
+
+	return recorder.Result(), nil
+}
+
+// GitHub sometimes answers 503 for most of a minute. That must not end a cluster creation.
+func TestInstaller_Images_OutlastsAShortOutage(t *testing.T) {
+	t.Parallel()
+
+	synctest.Test(t, func(t *testing.T) {
+		installer := localpathstorageinstaller.NewInstaller(
+			"/path/to/kubeconfig",
+			"test-context",
+			0,
+			v1alpha1.DistributionVanilla,
+		)
+		localpathstorageinstaller.SetManifestTransportForTest(
+			installer, &outageTransport{end: time.Now().Add(time.Minute)},
+		)
+
+		images, err := installer.Images(t.Context())
+
+		require.NoError(t, err)
+		assert.NotEmpty(t, images)
+	})
 }

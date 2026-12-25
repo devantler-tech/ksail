@@ -284,12 +284,17 @@ type SwitchDeps struct {
 // resolveSwitchKubeconfig returns the kubeconfig path for switch operations.
 // It uses the injected path from deps when provided, otherwise the kubeconfig every other
 // cluster command uses, so a switch changes the file the next command reads.
-func resolveSwitchKubeconfig(cmd *cobra.Command, deps SwitchDeps) string {
+func resolveSwitchKubeconfig(cmd *cobra.Command, deps SwitchDeps) (string, error) {
 	if deps.KubeconfigPath != "" {
-		return deps.KubeconfigPath
+		return deps.KubeconfigPath, nil
 	}
 
-	return kubeconfig.GetKubeconfigPathSilently(cmd)
+	path, err := kubeconfig.GetKubeconfigPath(cmd)
+	if err != nil {
+		return "", fmt.Errorf("resolve kubeconfig: %w", err)
+	}
+
+	return path, nil
 }
 
 // HandleSwitchRunE handles the switch command.
@@ -314,7 +319,10 @@ func HandleSwitchRunE(
 
 // handleSwitchTarget applies a resolved selection without interpreting its display label.
 func handleSwitchTarget(cmd *cobra.Command, target switchTarget, deps SwitchDeps) error {
-	kubeconfigPath := resolveSwitchKubeconfig(cmd, deps)
+	kubeconfigPath, err := resolveSwitchKubeconfig(cmd, deps)
+	if err != nil {
+		return err
+	}
 
 	contextName, managed, err := switchContext(kubeconfigPath, target)
 	if err != nil {
@@ -390,7 +398,10 @@ func buildOrderedClusterNames(recent, allNames []string) []string {
 // prefix follow those clusters by their raw names, and the ones KSail does not
 // manage are labelled with unmanagedMarker.
 func pickCluster(cmd *cobra.Command, deps SwitchDeps) (switchTarget, error) {
-	kubeconfigPath := resolveSwitchKubeconfig(cmd, deps)
+	kubeconfigPath, err := resolveSwitchKubeconfig(cmd, deps)
+	if err != nil {
+		return switchTarget{}, err
+	}
 
 	clusterNames, otherContexts := kubeconfigClusterNames(kubeconfigPath)
 	if len(clusterNames) == 0 && len(otherContexts) == 0 {

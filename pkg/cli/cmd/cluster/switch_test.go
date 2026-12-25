@@ -458,6 +458,29 @@ func TestSwitchCmd_ProjectKubeconfigWinsOverEnv(t *testing.T) {
 	assert.Contains(t, string(switched), "current-context: kind-staging")
 }
 
+// TestSwitchCmd_StopsWhenProjectCannotBeLoaded keeps switch from changing the file of KUBECONFIG when
+// the project's own choice cannot be read.
+func TestSwitchCmd_StopsWhenProjectCannotBeLoaded(t *testing.T) {
+	dir := t.TempDir()
+	t.Chdir(dir)
+
+	other := filepath.Join(dir, "other-kubeconfig")
+	require.NoError(t, os.WriteFile(other, []byte(testKubeconfigTwoContexts), 0o600))
+	require.NoError(t, os.WriteFile(
+		filepath.Join(dir, "ksail.yaml"), []byte("spec: [not: a: cluster\n"), 0o600,
+	))
+	t.Setenv("KUBECONFIG", other)
+
+	cmd, _ := newSwitchTestCmd()
+	require.ErrorContains(
+		t, cluster.HandleSwitchRunE(cmd, "staging", cluster.SwitchDeps{}), "resolve kubeconfig",
+	)
+
+	unchanged, err := os.ReadFile(other) //nolint:gosec // The path is in the test's own folder.
+	require.NoError(t, err)
+	assert.Equal(t, testKubeconfigTwoContexts, string(unchanged))
+}
+
 func TestSwitchCmd_FallbackKubeconfigInvalid(t *testing.T) {
 	t.Setenv("KUBECONFIG", "/nonexistent/invalid/kubeconfig")
 

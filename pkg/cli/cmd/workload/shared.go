@@ -182,17 +182,12 @@ func wrapWithKubeconfigResolution(cmd *cobra.Command) {
 		// so path resolution picks up the freshly written kubeconfig.
 		kubeconfighook.MaybeRefreshOmniKubeconfig(child)
 
-		resolvedPath := kubeconfig.GetKubeconfigPathSilently(child)
-
-		kubeconfigFlag := child.Flags().Lookup("kubeconfig")
-		if kubeconfigFlag != nil {
-			err := resolveKubeconfigFlag(child, kubeconfigFlag, resolvedPath)
-			if err != nil {
-				return err
-			}
+		err := settleKubeconfigFlag(cmd, child)
+		if err != nil {
+			return err
 		}
 
-		err := maybeRenewAWSSSO(child)
+		err = maybeRenewAWSSSO(child)
 		if err != nil {
 			return err
 		}
@@ -211,6 +206,29 @@ func wrapWithKubeconfigResolution(cmd *cobra.Command) {
 	cmd.PersistentPreRun = nil
 }
 
+// settleKubeconfigFlag gives child its kubeconfig. The flag belongs to owner, and a sub-command such as
+// `create namespace` does not inherit it but does use its value. ksail.yaml is read only when the user
+// named no file, so --kubeconfig still works while the config is broken.
+func settleKubeconfigFlag(owner, child *cobra.Command) error {
+	kubeconfigFlag := owner.Flags().Lookup("kubeconfig")
+	if kubeconfigFlag == nil {
+		return nil
+	}
+
+	var resolvedPath string
+
+	if !kubeconfigFlag.Changed {
+		path, err := kubeconfig.GetKubeconfigPath(child)
+		if err != nil {
+			return fmt.Errorf("resolve kubeconfig: %w", err)
+		}
+
+		resolvedPath = path
+	}
+
+	return resolveKubeconfigFlag(kubeconfigFlag, resolvedPath)
+}
+
 // resolveKubeconfigFlag settles the kubeconfig flag's value before the command
 // runs. An unset flag takes the path KSail resolved from the config; a value the
 // user supplied is home-expanded and canonicalized, because client-go opens it directly and a
@@ -219,12 +237,8 @@ func wrapWithKubeconfigResolution(cmd *cobra.Command) {
 // fsutil.EvalCanonicalPath). Canonicalization tolerates a path that does not
 // exist yet — it resolves the parent — so an unreadable kubeconfig still fails
 // downstream with client-go's own message rather than here.
-func resolveKubeconfigFlag(
-	child *cobra.Command,
-	kubeconfigFlag *pflag.Flag,
-	resolvedPath string,
-) error {
-	if child.Flags().Changed("kubeconfig") {
+func resolveKubeconfigFlag(kubeconfigFlag *pflag.Flag, resolvedPath string) error {
+	if kubeconfigFlag.Changed {
 		supplied := kubeconfigFlag.Value.String()
 
 		// An explicitly empty value is not a path: canonicalizing it would yield

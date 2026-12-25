@@ -26,3 +26,8 @@ func SetManifestServerForTest(installer *Installer, url string, transport http.R
 	installer.transport = transport
 	installer.retryWait = time.Millisecond
 }
+
+// SetManifestTransportForTest replaces only the transport and keeps the production waits.
+func SetManifestTransportForTest(installer *Installer, transport http.RoundTripper) {
+	installer.transport = transport
+}

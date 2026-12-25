@@ -1446,6 +1446,12 @@ spec:
                   ObservedProvider is the infrastructure provider the cluster's own nodes prove it runs on,
                   reported alongside ObservedDistribution. Empty when the nodes prove no single provider.
                 type: string
+              ownedCluster:
+                description: |-
+                  OwnedCluster names the kind of cluster that the Owned condition was recorded for: distribution,
+                  provider and, for a cloud that lets the resource choose, the variables that name the place. A
+                  spec that describes another cluster is refused until it is set back.
+                type: string
               phase:
                 description: Phase is a high-level summary of the cluster lifecycle.
                 enum:
