@@ -116,8 +116,7 @@ func lenientFlux(documents []map[string]any, pinned string) bool {
 			continue
 		}
 
-		data, err := yaml.Marshal(document)
-		if err == nil && bytes.Contains(data, []byte(lenientSubstitutionGate)) {
+		if disablesStrictSubstitution(document) {
 			return true
 		}
 
@@ -128,6 +127,45 @@ func lenientFlux(documents []map[string]any, pinned string) bool {
 	}
 
 	return lenientFluxVersion.MatchString(version)
+}
+
+// disablesStrictSubstitution reports whether a patch in instance, a FluxInstance,
+// switches strict substitution off in kustomize-controller.
+func disablesStrictSubstitution(instance map[string]any) bool {
+	value, _, _ := unstructured.NestedFieldNoCopy(instance, "spec", "kustomize", "patches")
+	patches, _ := value.([]any)
+
+	return slices.ContainsFunc(patches, func(patch any) bool {
+		entry, _ := patch.(map[string]any)
+		text, _ := entry["patch"].(string)
+
+		var content any
+
+		err := yaml.Unmarshal([]byte(text), &content)
+		if err != nil {
+			return false
+		}
+
+		// Kustomize matches a target's name as a regular expression; a patch without
+		// a target names its object itself.
+		name, _, _ := unstructured.NestedString(entry, "target", "name")
+		if name == "" {
+			object, _ := content.(map[string]any)
+			name, _, _ = unstructured.NestedString(object, "metadata", "name")
+		}
+
+		if name != "" {
+			matches, err := regexp.MatchString("^(?:"+name+")$", "kustomize-controller")
+			if err != nil || !matches {
+				return false
+			}
+		}
+
+		// Encoding the parsed patch leaves its comments out.
+		data, err := yaml.Marshal(content)
+
+		return err == nil && bytes.Contains(data, []byte(lenientSubstitutionGate))
+	})
 }
 
 // checkFluxVariables fails for every variable Flux would refuse to substitute.
@@ -409,8 +447,9 @@ func fluxVariables(
 }
 
 // sourceVariables returns the variable names source defines in documents, and
-// whether they are all of them: the source is there, and Flux does not leave some of
-// its keys to the cluster. SOPS leaves a Secret's keys readable.
+// whether they are all of them. A copy Flux merges into the cluster's adds its keys
+// but may not be all; one Flux may never apply says nothing. SOPS leaves a Secret's
+// keys readable.
 func sourceVariables(
 	source kustomizev1.SubstituteReference,
 	namespace string,
@@ -418,7 +457,7 @@ func sourceVariables(
 ) ([]string, bool) {
 	var names []string
 
-	found := false
+	found, partial := false, false
 
 	for _, document := range documents {
 		object := unstructured.Unstructured{Object: document}
@@ -427,21 +466,49 @@ func sourceVariables(
 			continue
 		}
 
-		found = object.GetAnnotations()[fluxReconcileAnnotation] != "disabled" && !slices.Contains(
-			[]string{"merge", "ifnotpresent", "ignore"},
-			strings.ToLower(object.GetAnnotations()[fluxSSAAnnotation]),
-		)
+		applied, merged := howFluxApplies(object.GetAnnotations())
+		partial = partial || merged || !applied
 
-		data, _ := document["data"].(map[string]any)
-		names = slices.AppendSeq(names, maps.Keys(data))
-
-		if source.Kind == workloadDiffSecretKind {
-			stringData, _ := document["stringData"].(map[string]any)
-			names = slices.AppendSeq(names, maps.Keys(stringData))
+		if !applied {
+			continue
 		}
+
+		found = true
+
+		names = append(names, dataKeys(document, source.Kind)...)
 	}
 
-	return names, found
+	return names, found && !partial
+}
+
+// howFluxApplies reports whether Flux certainly applies an object with annotations,
+// and whether it merges the object into the cluster's copy.
+func howFluxApplies(annotations map[string]string) (bool, bool) {
+	if annotations[fluxReconcileAnnotation] == "disabled" {
+		return false, false
+	}
+
+	switch strings.ToLower(annotations[fluxSSAAnnotation]) {
+	case "ignore", "ifnotpresent":
+		return false, false
+	case "merge":
+		return true, true
+	default:
+		return true, false
+	}
+}
+
+// dataKeys returns the keys a ConfigMap or Secret holds.
+func dataKeys(document map[string]any, kind string) []string {
+	data, _ := document["data"].(map[string]any)
+	keys := slices.Collect(maps.Keys(data))
+
+	if kind == workloadDiffSecretKind {
+		stringData, _ := document["stringData"].(map[string]any)
+		keys = slices.AppendSeq(keys, maps.Keys(stringData))
+	}
+
+	return keys
 }
 
 // undefinedVariables returns the variables Flux would refuse in object, sorted. It

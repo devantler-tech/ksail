@@ -2,6 +2,7 @@ package workload_test
 
 import (
 	"maps"
+	"strings"
 	"testing"
 
 	"github.com/devantler-tech/ksail/v7/pkg/cli/cmd/workload"
@@ -338,25 +339,61 @@ func TestValidateReportsUnparsableFluxSubstitutionWithMissingSource(t *testing.T
 	assert.Contains(t, output, "Secret flux-system/variables")
 }
 
-// The cluster may hold more keys of a source that Flux only merges into.
+// The cluster may hold other keys than a source that Flux merges or never applies,
+// also when another folder delivers a plain copy of it.
 func TestValidateNotesFluxVariablesOfPartialSource(t *testing.T) {
 	t.Parallel()
 
-	files := variableTree(seedScript, variablesFrom("ConfigMap"))
-	files["clusters/prod/variables.yaml"] = `apiVersion: v1
-kind: ConfigMap
-metadata:
-  name: variables
-  namespace: flux-system
-  annotations:
-    kustomize.toolkit.fluxcd.io/ssa: Merge
-data:
-  region: eu
-`
+	annotated := func(annotation string) string {
+		return "apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: variables\n" +
+			"  namespace: flux-system\n  annotations:\n" +
+			"    kustomize.toolkit.fluxcd.io/" + annotation + "\ndata:\n  region: eu\n"
+	}
 
-	output, err := runVariablesValidate(t, files)
-	require.NoError(t, err)
-	assert.Contains(t, output, "could not check")
+	tests := map[string]struct {
+		annotation string
+		script     string
+		unchecked  string
+	}{
+		"merged":         {"ssa: Merge", seedScript, "defines seed:"},
+		"ignored":        {"ssa: Ignore", `echo ${region}`, "defines region:"},
+		"created once":   {"ssa: IfNotPresent", `echo ${region}`, "defines region:"},
+		"not reconciled": {"reconcile: disabled", `echo ${region}`, "defines region:"},
+	}
+
+	for name, test := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			files := variableTree(test.script, variablesFrom("ConfigMap"))
+			files["clusters/prod/variables.yaml"] = annotated(test.annotation)
+
+			output, err := runVariablesValidate(t, files)
+			require.NoError(t, err)
+			assert.Contains(t, output, test.unchecked)
+		})
+	}
+
+	for name, merged := range map[string]string{"first": "clusters/prod", "last": "bootstrap"} {
+		t.Run("merged copy "+name, func(t *testing.T) {
+			t.Parallel()
+
+			files := variableTree(seedScript, variablesFrom("ConfigMap"))
+			files["clusters/prod/kustomization.yaml"] = kustomizationOf(
+				"variables.yaml", "bootstrap.yaml", "apps.yaml",
+			)
+			files["clusters/prod/bootstrap.yaml"] = fluxKustomization(
+				"bootstrap", "flux-system", "./bootstrap", "",
+			)
+			files["bootstrap/kustomization.yaml"] = kustomizationOf("variables.yaml")
+			files["bootstrap/variables.yaml"] = files["clusters/prod/variables.yaml"]
+			files[merged+"/variables.yaml"] = annotated("ssa: Merge")
+
+			output, err := runVariablesValidate(t, files)
+			require.NoError(t, err)
+			assert.Contains(t, output, "defines seed:")
+		})
+	}
 }
 
 // Two clusters that compose one folder differently leave it unbound, which must
@@ -414,6 +451,12 @@ func TestValidateWarnsAboutUndefinedVariablesFluxApplies(t *testing.T) {
 		"first strict":        {instance: fluxInstance("2.9.x", "")},
 		"two-digit minor":     {instance: fluxInstance("2.10.x", "")},
 		"latest":              {instance: fluxInstance("2.x", "")},
+		"switched off in a comment": {instance: fluxInstance("2.x", strings.Replace(
+			lenientPatch, "value: ", "value: --log-level=info # ", 1,
+		))},
+		"switched off elsewhere": {instance: fluxInstance("2.x", strings.Replace(
+			lenientPatch, "kustomize-controller", "helm-controller", 1,
+		))},
 	}
 
 	for name, test := range tests {
