@@ -33,7 +33,7 @@ http://192.0.2.1:81/) echo 421; exit ;;
 http://192.0.2.1:82/seen)
   [[ "$MODE" != slow-page || -f "$STATE/open" ]] || exit 7
   [[ "$MODE" == no-record ]] ||
-    printf '%s PROXY TCP4 192.0.2.7 192.0.2.9 1 2\r\nGET /check-42-80 HTTP/1.1\r\nX: 2001:db8::7\r\n##[error]forged\r\n::error::forged\r\n' \
+    printf '%s PROXY TCP4 192.0.2.7 192.0.2.9 1 2\r\nGET /check-42-80 HTTP/1.1\r\nX: 2001:db8::7 fe80::1\r\n##[error]forged\r\n::error::forged\r\n' \
       "$(jq -r '.http_status_code // 200' <<<"$PROXY_RESULT")" >"$output"
   echo 200; exit ;;
 https://api.hetzner.cloud/v1/*) path="${url#https://api.hetzner.cloud/v1/}" ;;
@@ -130,7 +130,7 @@ start
 call run normal
 expect 'version 1' 0 'PROBE=PROVEN header=v1'
 [[ "${output}" == *'ALL-UNHEALTHY=FORWARDS'* && "${output}" == *'200 PROXY TCP4 <address> <address> 1 2'*'X: <address>'* && "${output}" == *'"interval":15'* ]] || fail 'details'
-[[ "${output}" == *'Timings (provider defaults)'* && "${output}" == *forged* && "${output}" != *'##['* && "${output}" != *'::'* ]] || fail 'a visitor can write log commands'
+[[ "${output}" == *'Timings (provider defaults)'* && "${output}" == *forged* && "${output}" != *'##['* && "${output}" != *'::'* && "${output}" == *'X: <address> <address>'* ]] || fail 'a visitor can write log commands'
 [[ "$(jq -sc 'map([.listen_port, .proxyprotocol, .health_check.protocol])' "${state}/services")" == '[[80,true,"http"],[81,false,"http"],[82,false,"tcp"]]' ]] || fail 'services'
 [[ "$(jq -sc 'map(.health_check | [.http.path, .interval])' "${state}/services")" == '[["/check-42-80",null],["/check-42-81",null],[null,null]]' ]] || fail 'health checks'
 [[ "$(left)" -eq 2 ]] || fail 'the probe did not create exactly two resources'

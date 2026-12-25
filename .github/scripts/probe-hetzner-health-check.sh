@@ -236,7 +236,7 @@ run() {
 		if [[ "$(visit "http://${address}:82/seen" "${work_dir}/seen")" == 200 ]]; then
 			# Anyone can send a request, so nothing in it may act as a log command.
 			check="$(tr -dc '[:print:]\n' <"${work_dir}/seen" |
-				sed -E 's/##\[/#_[/g; s/::/:_:/g; s/([0-9]{1,3}\.){3}[0-9]{1,3}/<address>/g; s/[0-9a-fA-F]*:[0-9a-fA-F]*:[0-9a-fA-F:]*/<address>/g')"
+				sed -E 's/##\[/#_[/g; s/([0-9]{1,3}\.){3}[0-9]{1,3}/<address>/g; s/[0-9a-fA-F]*:[0-9a-fA-F]*:[0-9a-fA-F:]*/<address>/g; s/::/:_:/g')"
 			printf 'The check that arrived, after its status and without addresses:\n%s\n' "${check:-none}"
 			# Every target of the second service is unhealthy. Does the load balancer
 			# still forward? A 421 can only come from the server.
