@@ -393,7 +393,8 @@ func (o *updateOrchestrator) confirmChanges(diff *clusterupdate.UpdateResult) (b
 		return false, false, fmt.Errorf(
 			"%w: %d change(s) wipe a disk partition on the nodes; pass --force-drain to allow it, or see "+
 				"https://ksail.devantler.tech/guides/talos-disk-encryption/ for the manual steps",
-			clusterupdate.ErrWipeRequired, len(diff.WipeRequired),
+			clusterupdate.ErrWipeRequired,
+			len(diff.WipeRequired),
 		)
 	}
 
