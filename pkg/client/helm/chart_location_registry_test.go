@@ -19,6 +19,19 @@ import (
 func TestTemplateChartFollowsRepositoryIndexToRegistry(t *testing.T) {
 	t.Parallel()
 
+	for requested, expected := range map[string]string{
+		"": "2.0.0", "1.0.0": "1.0.0", "v1.0.0": "1.0.0", "1.x": "1.2.0", "~1.0.0": "1.0.0",
+	} {
+		t.Run("version "+requested, func(t *testing.T) {
+			t.Parallel()
+			requireChartRequested(t, requested, expected)
+		})
+	}
+}
+
+func requireChartRequested(t *testing.T, requested, expected string) {
+	t.Helper()
+
 	var connections atomic.Int32
 
 	registry := httptest.NewUnstartedServer(http.NotFoundHandler())
@@ -30,19 +43,24 @@ func TestTemplateChartFollowsRepositoryIndexToRegistry(t *testing.T) {
 	registry.StartTLS()
 	t.Cleanup(registry.Close)
 
-	index := fmt.Sprintf(`apiVersion: v1
-entries:
-  demo:
-    - apiVersion: v2
+	host := strings.TrimPrefix(registry.URL, "https://")
+
+	var index strings.Builder
+
+	index.WriteString("apiVersion: v1\nentries:\n  demo:\n")
+
+	for _, version := range []string{"2.0.0", "1.2.0", "1.0.0"} {
+		fmt.Fprintf(&index, `    - apiVersion: v2
       name: demo
-      version: 1.0.0
+      version: %[1]s
       urls:
-        - oci://%s/charts/demo:1.0.0
-`, strings.TrimPrefix(registry.URL, "https://"))
+        - oci://%[2]s/charts/demo:%[1]s
+`, version, host)
+	}
 
 	repository := httptest.NewServer(
 		http.HandlerFunc(func(writer http.ResponseWriter, _ *http.Request) {
-			_, _ = writer.Write([]byte(index))
+			_, _ = writer.Write([]byte(index.String()))
 		}),
 	)
 	t.Cleanup(repository.Close)
@@ -54,10 +72,11 @@ entries:
 		ReleaseName: "demo",
 		ChartName:   "demo",
 		RepoURL:     repository.URL,
-		Version:     "1.0.0",
+		Version:     requested,
 	})
 
 	require.Error(t, err)
 	require.NotContains(t, err.Error(), "missing registry client")
 	require.Positive(t, connections.Load(), "the registry was never contacted: %v", err)
+	require.Contains(t, err.Error(), "/manifests/"+expected)
 }
