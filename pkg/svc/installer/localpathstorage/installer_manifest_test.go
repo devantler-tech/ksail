@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/devantler-tech/ksail/v7/pkg/apis/cluster/v1alpha1"
@@ -230,4 +231,43 @@ func TestInstaller_Images_UsesInjectedTransport(t *testing.T) {
 		transport.calls.Load(),
 		"the manifest request must use the injected transport, not http.DefaultTransport",
 	)
+}
+
+// silentTransport accepts a request and never answers it.
+type silentTransport struct {
+	calls atomic.Int64
+}
+
+func (s *silentTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	s.calls.Add(1)
+	<-req.Context().Done()
+
+	return nil, req.Context().Err() //nolint:wrapcheck // test double passes the error through.
+}
+
+// Listing images sets no deadline, so each try needs its own.
+func TestInstaller_Images_GivesUpOnASilentServer(t *testing.T) {
+	t.Parallel()
+
+	synctest.Test(t, func(t *testing.T) {
+		transport := &silentTransport{}
+		installer := localpathstorageinstaller.NewInstaller(
+			"/path/to/kubeconfig",
+			"test-context",
+			0,
+			v1alpha1.DistributionVanilla,
+		)
+		localpathstorageinstaller.SetManifestServerForTest(
+			installer,
+			"http://manifest.invalid",
+			transport,
+		)
+
+		start := time.Now()
+		_, err := installer.Images(t.Context())
+
+		require.ErrorIs(t, err, context.DeadlineExceeded)
+		assert.Equal(t, int64(4), transport.calls.Load())
+		assert.Less(t, time.Since(start), 3*time.Minute)
+	})
 }
