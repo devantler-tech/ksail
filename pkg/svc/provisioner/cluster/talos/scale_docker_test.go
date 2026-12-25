@@ -142,7 +142,7 @@ func TestAddDockerNodes_ControlPlane_CreatesAllNodes(t *testing.T) {
 
 	// listDockerNodesByRole: no existing CP nodes
 	mockClient.On("ContainerList", mock.Anything, mock.Anything).
-		Return([]container.Summary{}, nil).Once()
+		Return([]container.Summary{}, nil).Times(2)
 
 	// Three parallel ContainerCreate calls (order not guaranteed)
 	mockClient.On(
@@ -187,7 +187,7 @@ func TestAddDockerNodes_Workers_CreatesAllNodes(t *testing.T) {
 
 	// 1 call for listDockerNodesByRole (existing workers) + 1 call for countDockerRole (CP count)
 	mockClient.On("ContainerList", mock.Anything, mock.Anything).
-		Return([]container.Summary{}, nil).Times(2)
+		Return([]container.Summary{}, nil).Times(3)
 
 	mockClient.On(
 		"ContainerCreate",
@@ -228,7 +228,7 @@ func TestAddDockerNodes_ContainerCreateFails_ReturnsError(t *testing.T) {
 
 	// listDockerNodesByRole: no existing nodes
 	mockClient.On("ContainerList", mock.Anything, mock.Anything).
-		Return([]container.Summary{}, nil).Once()
+		Return([]container.Summary{}, nil).Times(2)
 
 	// All container creations fail
 	mockClient.On(
@@ -268,7 +268,7 @@ func TestAddDockerNodes_ZeroCount_NoOp(t *testing.T) {
 
 	// listDockerNodesByRole: no existing nodes
 	mockClient.On("ContainerList", mock.Anything, mock.Anything).
-		Return([]container.Summary{}, nil).Once()
+		Return([]container.Summary{}, nil).Times(2)
 
 	provisioner := newScaleProvisioner(t, mockClient)
 	result := clusterupdate.NewEmptyUpdateResult()
