@@ -64,9 +64,13 @@ var (
 		"GET https://example.com/a.json giving up after 1 attempt(s): " +
 			"tls: failed to verify certificate",
 	)
-	errUnrelated618      = errors.New("manifest too large: 618 bytes exceeds the limit")
-	errExpiredCredential = errors.New("401 Unauthorized: jwt expired")
-	errContextDeadline   = errors.New(
+	errStreamNumber = errors.New(
+		"error when reading response body: stream error: stream ID 543; INTERNAL_ERROR",
+	)
+	errStreamNumberAndStatus = errors.New("status 503: stream error: stream ID 7; INTERNAL_ERROR")
+	errUnrelated618          = errors.New("manifest too large: 618 bytes exceeds the limit")
+	errExpiredCredential     = errors.New("401 Unauthorized: jwt expired")
+	errContextDeadline       = errors.New(
 		"context deadline exceeded (Client.Timeout exceeded while awaiting headers)",
 	)
 	errRedirectLimit = errors.New(
@@ -241,4 +245,12 @@ func TestExponentialDelay(t *testing.T) {
 			assert.Equal(t, tt.expected, got)
 		})
 	}
+}
+
+// The number of an HTTP/2 stream is no HTTP status, although it can look like one.
+func TestIsRetryable_IgnoresStreamNumbers(t *testing.T) {
+	t.Parallel()
+
+	assert.False(t, netretry.IsRetryable(errStreamNumber))
+	assert.True(t, netretry.IsRetryable(errStreamNumberAndStatus))
 }
