@@ -21,7 +21,8 @@ export LC_ALL=C
 
 readonly prefix='ksail-codeql-memory:'
 proc_root="${KSAIL_CODEQL_PROC_ROOT:-/proc}"
-swap_gib="${KSAIL_CODEQL_SWAP_GIB:-8}"
+swap_gib="${KSAIL_CODEQL_SWAP_GIB:-16}"
+compress="${KSAIL_CODEQL_COMPRESS_SWAP:-true}"
 interval="${KSAIL_CODEQL_SAMPLE_SECONDS:-5}"
 max_seconds="${KSAIL_CODEQL_SAMPLE_MAX_SECONDS:-7200}"
 
@@ -46,10 +47,11 @@ memory_line() {
 # compress_swap keeps swapped memory compressed in RAM and uses the disk only for the rest.
 compress_swap() {
 	local parameters=/sys/module/zswap/parameters
+	[[ "$compress" == true ]] || return 0
 	if sudo -n sh -c "echo 40 >$parameters/max_pool_percent && echo Y >$parameters/enabled"; then
 		printf '%s swapped memory is compressed in RAM first\n' "$prefix"
 	else
-		printf '%s could not compress swapped memory; it goes to disk\n' "$prefix"
+		printf '%s could not turn on compression of swapped memory\n' "$prefix"
 	fi
 }
 
