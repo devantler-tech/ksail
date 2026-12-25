@@ -458,6 +458,8 @@ func (o *updateOrchestrator) executeVersionUpgrade(params versionUpgradeParams) 
 		return o.handleUpgradePathError(params.upgradeType, params.currentVersion, err)
 	}
 
+	o.reportRecreation(params.upgrader, params.upgradeType)
+
 	// Display upgrade path
 	notify.WriteMessage(notify.Message{
 		Type: notify.InfoType,
@@ -472,7 +474,7 @@ func (o *updateOrchestrator) executeVersionUpgrade(params versionUpgradeParams) 
 	})
 
 	if o.dryRun {
-		return o.reportVersionUpgradeDryRun(params.upgrader, params.upgradeType, path)
+		return o.reportVersionUpgradeDryRun(params.upgradeType, path)
 	}
 
 	o.versionsReconciled = true
@@ -505,17 +507,11 @@ func (o *updateOrchestrator) handleUpgradePathError(
 
 // reportVersionUpgradeDryRun prints the computed upgrade path without applying it.
 func (o *updateOrchestrator) reportVersionUpgradeDryRun(
-	upgrader clusterupdate.Upgrader,
 	upgradeType string,
 	path []versionresolver.UpgradeStep,
 ) (bool, error) {
 	for i, step := range path {
 		_, _ = fmt.Fprintf(progressWriter(o.cmd), "  %d. %s\n", i+1, step.Version.Original)
-	}
-
-	if o.upgradeRecreatesCluster(upgrader, upgradeType) {
-		notify.Infof(progressWriter(o.cmd),
-			"This %s upgrade would delete and recreate the cluster.", upgradeType)
 	}
 
 	notify.Infof(progressWriter(o.cmd), "Dry run complete. No %s upgrades applied.", upgradeType)
@@ -663,16 +659,16 @@ const (
 	pinnedVersionNewer                                      // Cluster is newer than the pinned version.
 )
 
-// upgradeRecreatesCluster reports whether upgrading a version deletes the cluster.
-func (o *updateOrchestrator) upgradeRecreatesCluster(
-	upgrader clusterupdate.Upgrader,
-	label string,
-) bool {
-	return versionUpgradeCategory(
+// reportRecreation says so when upgrading a version deletes the cluster.
+func (o *updateOrchestrator) reportRecreation(upgrader clusterupdate.Upgrader, label string) {
+	if versionUpgradeCategory(
 		o.ctx,
 		upgrader,
 		label,
-	) == clusterupdate.ChangeCategoryRecreateRequired
+	) == clusterupdate.ChangeCategoryRecreateRequired {
+		notify.Infof(progressWriter(o.cmd),
+			"This %s upgrade deletes and recreates the cluster.", label)
+	}
 }
 
 // reportPinnedUpgradePreamble normalizes a pinned version for the given dimension
@@ -703,6 +699,8 @@ func (o *updateOrchestrator) reportPinnedUpgradePreamble(
 	case pinnedVersionProceed:
 	}
 
+	o.reportRecreation(upgrader, label)
+
 	notify.WriteMessage(notify.Message{
 		Type: notify.InfoType,
 		Content: fmt.Sprintf("%s upgrade capped at pinned version %s (current: %s)",
@@ -711,18 +709,8 @@ func (o *updateOrchestrator) reportPinnedUpgradePreamble(
 	})
 
 	if o.dryRun {
-		effect := ""
-		if o.upgradeRecreatesCluster(upgrader, label) {
-			effect = " by deleting and recreating the cluster"
-		}
-
-		notify.Infof(
-			progressWriter(o.cmd),
-			"Dry run complete. Would upgrade %s to pinned version %s%s.",
-			label,
-			pinnedVersion,
-			effect,
-		)
+		notify.Infof(progressWriter(o.cmd),
+			"Dry run complete. Would upgrade %s to pinned version %s.", label, pinnedVersion)
 
 		return pinnedVersion, false, nil
 	}

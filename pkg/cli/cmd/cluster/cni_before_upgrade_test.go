@@ -325,7 +325,12 @@ func TestVersionDriftSaysHowTheDistributionIsUpgraded(t *testing.T) {
 			assert.Equal(t, !recreated, result.HasRebootRequired())
 			assert.Equal(t, recreated, result.HasRecreateRequired())
 			assert.Equal(t, recreated, strings.Contains(
-				dryRunOutput(t, cfg, upgrader), "v1.13.10 by deleting and recreating the cluster",
+				dryRunOutput(
+					t,
+					cfg,
+					upgrader,
+				),
+				"This distribution upgrade deletes and recreates the cluster",
 			))
 		})
 	}
