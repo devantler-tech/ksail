@@ -21,20 +21,31 @@ docker system prune -f
 
 ### Port Already in Use
 
-If you see `Error: Port 5000 is already allocated`, specify a different port (e.g., `--local-registry localhost:5050`) or kill the conflicting process:
+If `ksail cluster create` says `registry port is already in use`, another container or program has the
+port of the local registry. A second KSail project on the same computer is a common cause.
 
-**macOS/Linux:**
+The simplest way on is another port in `ksail.yaml`. Then run the command again:
+
+```yaml
+spec:
+  cluster:
+    localRegistry:
+      registry: localhost:5051
+```
+
+To keep the port, find out what uses it and stop that first:
 
 ```bash
-lsof -ti:5000 | xargs kill -9
+docker ps --filter publish=5050 # containers
+lsof -nP -iTCP:5050 -sTCP:LISTEN # programs, on macOS and Linux
 ```
-
-**Windows (PowerShell):**
 
 ```powershell
-netstat -ano | findstr :5000
-taskkill /PID <id> /F
+netstat -ano | findstr :5050
 ```
+
+If it says `registry of an existing cluster uses another port`, set the old port back, or delete that
+cluster first with `ksail cluster delete`.
 
 ## Incomplete Nested Cluster Deletion
 
