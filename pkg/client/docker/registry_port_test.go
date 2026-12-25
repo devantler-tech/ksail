@@ -189,6 +189,16 @@ func TestCreateRegistry_ExistingLocalRegistry(t *testing.T) {
 			replace: true,
 		},
 		{
+			name:    "another port on Docker's host network is replaced",
+			inspect: localRegistryInspect(true, "5051", "", "host"),
+			replace: true,
+		},
+		{
+			name:    "another port on Docker's none network is replaced",
+			inspect: localRegistryInspect(true, "5051", "", "none"),
+			replace: true,
+		},
+		{
 			name:     "another port on a cluster network is kept and reported",
 			inspect:  localRegistryInspect(true, "5051", "5051", "bridge", "kind"),
 			wantErr:  docker.ErrRegistryPortMismatch,
@@ -244,6 +254,61 @@ func TestCreateRegistry_ExistingLocalRegistry(t *testing.T) {
 				mock.Anything,
 				mock.Anything,
 			)
+		})
+	}
+}
+
+// A mirror has no host port of its own, so an existing one is reused without a look at its port.
+func TestCreateRegistry_ExistingMirrorIsReused(t *testing.T) {
+	t.Parallel()
+
+	mockClient, manager, ctx := setupTestRegistryManager(t)
+	config := newTestRegistryConfig()
+
+	mockContainerListOnce(ctx, mockClient, []container.Summary{
+		mockRegistryContainer(leftoverID, config.Name, "", "running"),
+	})
+
+	// The mock fails on any other call, such as an inspect or a removal.
+	require.NoError(t, manager.CreateRegistry(ctx, config))
+}
+
+func TestCreateRegistry_RemovalOfLeftover(t *testing.T) {
+	t.Parallel()
+
+	tests := map[string]struct {
+		removeErr error
+		wantErr   error
+	}{
+		"a failed removal stops the create": {
+			removeErr: errRemoveFailed,
+			wantErr:   errRemoveFailed,
+		},
+		"a container that is gone is no error": {removeErr: testNotFoundError{}},
+	}
+
+	for name, testCase := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			mockClient, manager, ctx := setupTestRegistryManager(t)
+			mockContainerListOnce(ctx, mockClient, []container.Summary{
+				mockRegistryContainer(leftoverID, localRegistryName, "", "created"),
+			})
+			mockClient.EXPECT().
+				ContainerInspect(mock.Anything, leftoverID).
+				Return(localRegistryInspect(false, "5051", ""), nil).
+				Once()
+			expectForceRemove(mockClient, leftoverID, testCase.removeErr)
+
+			if testCase.wantErr == nil {
+				mockImageExists(ctx, mockClient)
+				expectLocalRegistryStart(mockClient, replacementID, "5052", nil)
+			}
+
+			err := manager.CreateRegistry(ctx, localRegistryConfig(5052))
+
+			require.ErrorIs(t, err, testCase.wantErr)
 		})
 	}
 }
