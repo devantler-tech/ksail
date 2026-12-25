@@ -196,7 +196,8 @@ type ResolveRegistryOptions struct {
 	// ClusterConfig's Connection settings (falling back to default loading rules).
 	Clients *Clients
 	// Project is the project that pushes. When set, a configured local address must not be served by the
-	// registry of another cluster. An address from the --registry flag or KSAIL_REGISTRY is not checked.
+	// registry of another cluster, and an address read from the selected cluster must not be another
+	// cluster's. An address from the --registry flag or KSAIL_REGISTRY is not checked.
 	Project *Project
 }
 
@@ -247,6 +248,11 @@ func ResolveRegistry(ctx context.Context, opts ResolveRegistryOptions) (*Info, e
 	// Priority 3: Cluster GitOps resources (FluxInstance or ArgoCD Application)
 	info, err = resolveFromGitOps(ctx, clients, opts.ClusterConfig)
 	if err == nil {
+		err = checkGitOpsOwner(ctx, opts, clients, info)
+		if err != nil {
+			return nil, err
+		}
+
 		return info, nil
 	}
 
