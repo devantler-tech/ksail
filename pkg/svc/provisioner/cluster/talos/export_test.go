@@ -1620,3 +1620,35 @@ func (p *Provisioner) ConfigForRoleForTest(role string) talosconfig.Provider {
 func ExplainRecycleFailureForTest(err error, imageChanged bool) error {
 	return explainRecycleFailure(err, imageChanged)
 }
+
+// AcknowledgeAutoscalerImageForTest exposes acknowledgeAutoscalerImage for unit testing.
+func AcknowledgeAutoscalerImageForTest(
+	ctx context.Context,
+	clientset kubernetes.Interface,
+	imageID string,
+) error {
+	return acknowledgeAutoscalerImage(
+		ctx, clientset.CoreV1().Secrets(autoscalerConfigSecretNamespace), imageID,
+	)
+}
+
+// UpdateHcloudSecretForTest exposes updateHcloudSecret for unit testing.
+func UpdateHcloudSecretForTest(
+	ctx context.Context,
+	clientset kubernetes.Interface,
+	desiredData map[string][]byte,
+) error {
+	return (&Provisioner{}).updateHcloudSecret(
+		ctx, clientset.CoreV1().Secrets(hcloudSecretNamespace), desiredData,
+	)
+}
+
+// UpdateLatestNodeForTest exposes updateLatestNode for unit testing.
+func UpdateLatestNodeForTest(
+	ctx context.Context,
+	clientset kubernetes.Interface,
+	nodeName string,
+	mutate func(node *corev1.Node) bool,
+) error {
+	return updateLatestNode(ctx, clientset, nodeName, mutate)
+}
