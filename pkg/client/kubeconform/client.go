@@ -50,6 +50,8 @@ type Client struct {
 	retryMaxWait time.Duration
 	// catalogBaseURL is where schemas for custom resources are looked up.
 	catalogBaseURL string
+	// registryBaseURL is where the schemas of Kubernetes' own types are looked up.
+	registryBaseURL string
 }
 
 // NewClient creates a new kubeconform client.
@@ -59,6 +61,7 @@ func NewClient() *Client {
 		retryBaseWait:    defaultValidateRetryBaseWait,
 		retryMaxWait:     defaultValidateRetryMaxWait,
 		catalogBaseURL:   catalogBaseURL,
+		registryBaseURL:  registryBaseURL,
 	}
 }
 
@@ -346,7 +349,7 @@ func (c *Client) validationSchemaLocations(opts *ValidationOptions) ([]string, e
 
 	schemaLocations := make([]string, 0, builtinSchemaLocationCount+len(opts.SchemaLocations))
 	if !opts.SchemaLocationsOnly {
-		schemaLocations = append(schemaLocations, builtinSchemaLocation)
+		schemaLocations = append(schemaLocations, c.registryBaseURL+registryPathTemplate)
 	}
 
 	schemaLocations = append(schemaLocations, opts.SchemaLocations...)
@@ -380,7 +383,7 @@ func (c *Client) createValidatorWithLocations(
 	validatorOpts := validator.Opts{
 		SkipKinds:            skipKinds,
 		RejectKinds:          make(map[string]struct{}),
-		KubernetesVersion:    "master",
+		KubernetesVersion:    schemaKubernetesVersion,
 		Strict:               opts.Strict,
 		IgnoreMissingSchemas: opts.IgnoreMissingSchemas,
 		SkipTLS:              false,
