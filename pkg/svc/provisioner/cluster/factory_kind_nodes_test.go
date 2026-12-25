@@ -74,7 +74,7 @@ func TestKindMounts(t *testing.T) {
 	clusterprovisioner.ExportApplyKindNodeCounts(config, 2, 2)
 
 	require.Len(t, config.Nodes, 4)
-	assert.Equal(t, []v1alpha4.Mount{issuer, data}, config.Nodes[0].ExtraMounts)
+	assert.Equal(t, []v1alpha4.Mount{issuer, data, own}, config.Nodes[0].ExtraMounts)
 	assert.Equal(t, []v1alpha4.Mount{issuer, own}, config.Nodes[1].ExtraMounts)
 	assert.Equal(t, []v1alpha4.Mount{own}, config.Nodes[2].ExtraMounts)
 	assert.Equal(t, []v1alpha4.Mount{own}, config.Nodes[3].ExtraMounts)

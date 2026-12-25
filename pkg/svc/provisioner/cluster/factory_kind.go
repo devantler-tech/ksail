@@ -264,6 +264,7 @@ func nodesOfRole(configured []v1alpha4.Node, role v1alpha4.NodeRole, count int) 
 		}
 
 		node.Image = kindconfigmanager.DefaultKindNodeImage
+		node.ExtraMounts = withNeededMounts(node.ExtraMounts, configured, role)
 		nodes = append(nodes, node)
 	}
 
@@ -271,34 +272,38 @@ func nodesOfRole(configured []v1alpha4.Node, role v1alpha4.NodeRole, count int) 
 		nodes = append(nodes, v1alpha4.Node{
 			Role:        role,
 			Image:       kindconfigmanager.DefaultKindNodeImage,
-			ExtraMounts: neededMounts(configured, role),
+			ExtraMounts: withNeededMounts(nil, configured, role),
 		})
 	}
 
 	return nodes
 }
 
-// neededMounts returns the mounts from kind.yaml that a node added to the cluster cannot do without:
+// withNeededMounts adds the mounts from the other nodes in kind.yaml that a node cannot do without:
 // how to reach a registry, because KSail does not configure one that is mounted on any node, and for a
 // control plane the certificate of the OIDC issuer, because kubeadm gives every API server its path.
-func neededMounts(configured []v1alpha4.Node, role v1alpha4.NodeRole) []v1alpha4.Mount {
-	var mounts []v1alpha4.Mount
+func withNeededMounts(
+	mounts []v1alpha4.Mount,
+	configured []v1alpha4.Node,
+	role v1alpha4.NodeRole,
+) []v1alpha4.Mount {
+	result := slices.Clone(mounts)
 
 	for _, node := range configured {
 		for _, mount := range node.ExtraMounts {
-			needed := strings.HasPrefix(mount.ContainerPath, containerdRegistryDir) ||
+			needed := strings.HasPrefix(mount.ContainerPath+"/", containerdRegistryDir) ||
 				(role == v1alpha4.ControlPlaneRole &&
 					mount.ContainerPath == v1alpha1.OIDCCAContainerPath)
 
-			if needed && !slices.ContainsFunc(mounts, func(known v1alpha4.Mount) bool {
+			if needed && !slices.ContainsFunc(result, func(known v1alpha4.Mount) bool {
 				return known.ContainerPath == mount.ContainerPath
 			}) {
-				mounts = append(mounts, mount)
+				result = append(result, mount)
 			}
 		}
 	}
 
-	return mounts
+	return result
 }
 
 // removeScaffoldedMirrorMounts drops the registry mounts that "ksail project init" writes into
