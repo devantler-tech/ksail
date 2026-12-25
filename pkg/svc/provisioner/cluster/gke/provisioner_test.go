@@ -14,6 +14,8 @@ import (
 	"github.com/googleapis/gax-go/v2"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/grpc/codes"
+	grpcstatus "google.golang.org/grpc/status"
 )
 
 // errBoom is the sentinel the fakes fail with.
@@ -489,4 +491,91 @@ func TestExists_EmptyTargetIsFalseWithoutCalls(t *testing.T) {
 
 	require.NoError(t, err)
 	assert.False(t, found)
+}
+
+// Callers recognise a missing cluster by the shared error. It must be the cluster that is missing:
+// GKE also answers NotFound for a delete operation it lost.
+func TestDelete_ReportsAMissingCluster(t *testing.T) {
+	t.Parallel()
+
+	notFound := grpcstatus.Error(codes.NotFound, "not found")
+
+	for name, test := range map[string]struct {
+		deleteErr, getErr error
+		missing           bool
+	}{
+		"cluster":        {notFound, notFound, true},
+		"operation only": {notFound, nil, false},
+		"unknown":        {notFound, errBoom, false},
+		"no permission":  {grpcstatus.Error(codes.PermissionDenied, "refused"), notFound, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			fake := &fakeClusterManager{
+				deleteFunc: func(*containerpb.DeleteClusterRequest) (*containerpb.Operation, error) {
+					return nil, test.deleteErr
+				},
+				getFunc: func(*containerpb.GetClusterRequest) (*containerpb.Cluster, error) {
+					return namedCluster("gke-default", "europe-north1"), test.getErr
+				},
+			}
+
+			err := newProvisioner(t, fake, "europe-north1", nil, nil).Delete(t.Context(), "")
+
+			require.ErrorIs(t, err, test.deleteErr)
+			assert.Equal(t, test.missing, errors.Is(err, clustererr.ErrClusterNotFound))
+		})
+	}
+}
+
+// Without a pinned location, a zone that does not answer says nothing about the cluster.
+func TestDelete_AnIncompleteListingIsNoProof(t *testing.T) {
+	t.Parallel()
+
+	fake := &fakeClusterManager{
+		listFunc: func(*containerpb.ListClustersRequest) (*containerpb.ListClustersResponse, error) {
+			return &containerpb.ListClustersResponse{MissingZones: []string{"us-central1-a"}}, nil
+		},
+	}
+
+	provisioner := newProvisioner(t, fake, "", nil, nil)
+
+	err := provisioner.Delete(t.Context(), "")
+
+	require.ErrorIs(t, err, gke.ErrIncompleteListing)
+	require.NotErrorIs(t, err, clustererr.ErrClusterNotFound)
+
+	_, err = provisioner.Exists(t.Context(), "")
+
+	require.ErrorIs(t, err, gke.ErrIncompleteListing)
+}
+
+// A zone that does not answer must not block a cluster in another zone.
+func TestDelete_FindsAClusterInAnIncompleteListing(t *testing.T) {
+	t.Parallel()
+
+	deleted := ""
+	fake := &fakeClusterManager{
+		listFunc: func(*containerpb.ListClustersRequest) (*containerpb.ListClustersResponse, error) {
+			return &containerpb.ListClustersResponse{
+				Clusters:     []*containerpb.Cluster{namedCluster("gke-default", "europe-north1")},
+				MissingZones: []string{"us-central1-a"},
+			}, nil
+		},
+		deleteFunc: func(req *containerpb.DeleteClusterRequest) (*containerpb.Operation, error) {
+			deleted = req.GetName()
+
+			return doneOperation("op-delete"), nil
+		},
+	}
+	provisioner := newProvisioner(t, fake, "", nil, nil)
+
+	exists, err := provisioner.Exists(t.Context(), "")
+
+	require.NoError(t, err)
+	assert.True(t, exists)
+
+	require.NoError(t, provisioner.Delete(t.Context(), ""))
+	assert.Equal(t, "projects/test-project/locations/europe-north1/clusters/gke-default", deleted)
 }

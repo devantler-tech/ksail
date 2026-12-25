@@ -16,6 +16,9 @@ import (
 // configuration names explicitly, rather than the latest stable release.
 const pinnedViaConfigurationReason = "pinned via configuration"
 
+// latestVersionReason explains a version change that follows the newest supported release.
+const latestVersionReason = "latest supported version"
+
 // versionDimension describes one read-only version-reconciliation dimension
 // (distribution or Kubernetes) for drift computation.
 type versionDimension struct {
@@ -32,6 +35,8 @@ type versionDimension struct {
 	pinnedVersion string
 	// category says what reaching the target does to the cluster.
 	category clusterupdate.ChangeCategory
+	// steps is how many upgrades it takes to reach the target. Zero when it is not known.
+	steps int
 	// planner validates pinned Kubernetes targets.
 	planner clusterupdate.KubernetesUpgradePlanner
 	// imagePlanner checks boot-image drift when the OS version already matches.
@@ -271,13 +276,19 @@ func mergeDistributionImageDrift(
 	}
 
 	if changed {
-		mainDiff.RebootRequired = append(mainDiff.RebootRequired, clusterupdate.Change{
-			Field:    "distribution.image",
-			OldValue: "running boot image",
-			NewValue: "configured boot image",
-			Category: clusterupdate.ChangeCategoryRebootRequired,
-			Reason:   "boot image differs at the same distribution version",
-		})
+		mainDiff.RebootRequired = append(mainDiff.RebootRequired, distributionImageChange())
+	}
+}
+
+// distributionImageChange describes a new boot image at an unchanged distribution version.
+func distributionImageChange() clusterupdate.Change {
+	return clusterupdate.Change{
+		Field:    "distribution.image",
+		OldValue: "running boot image",
+		NewValue: "configured boot image",
+		Category: clusterupdate.ChangeCategoryRebootRequired,
+		Reason: "boot image differs at the same distribution version, or an earlier rollout of " +
+			"it is not finished",
 	}
 }
 
@@ -377,7 +388,7 @@ func latestDimensionTarget(
 		return "", "", false
 	}
 
-	return path[len(path)-1].Version.Original, "latest supported version", true
+	return path[len(path)-1].Version.Original, latestVersionReason, true
 }
 
 // appendVersionChange records a version drift as a Change in the appropriate
@@ -394,6 +405,7 @@ func appendVersionChange(
 		NewValue: target,
 		Category: dimension.category,
 		Reason:   "version reconciliation (" + reason + ")",
+		Steps:    dimension.steps,
 	}
 
 	switch change.Category {

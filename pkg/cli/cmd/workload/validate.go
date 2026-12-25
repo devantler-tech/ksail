@@ -358,7 +358,7 @@ func runValidateCmdInner(
 
 	return validatePath(
 		ctx, cmd, path, kubeconformClient, validationOpts, renderer, engine, kyvernoPolicies,
-		apiCallFixture, fluxArtifactRoot(cfg, configFound, loadErr), coverage,
+		apiCallFixture, resolveFluxProject(cfg, configFound, loadErr), coverage,
 	)
 }
 
@@ -386,15 +386,26 @@ func resolveValidationTarget(
 	return canonical, coverage, err
 }
 
-// fluxArtifactRoot is the folder Flux Kustomization paths from a pushed artifact
-// resolve against: the configured source directory, which workload push
-// publishes. It is empty without a loaded ksail.yaml.
-func fluxArtifactRoot(cfg *v1alpha1.Cluster, configFound bool, loadErr error) string {
+// fluxProject is what ksail.yaml says about Flux; it is empty without a loaded one.
+type fluxProject struct {
+	// artifactRoot is the folder Flux Kustomization paths from a pushed artifact
+	// resolve against: the configured source directory, which workload push
+	// publishes.
+	artifactRoot string
+	// version is the Flux version a new cluster gets unless the repository's own
+	// FluxInstance names another.
+	version string
+}
+
+func resolveFluxProject(cfg *v1alpha1.Cluster, configFound bool, loadErr error) fluxProject {
 	if !configFound || loadErr != nil || cfg == nil {
-		return ""
+		return fluxProject{}
 	}
 
-	return resolveSourceDir(cfg, "")
+	return fluxProject{
+		artifactRoot: resolveSourceDir(cfg, ""),
+		version:      cfg.Spec.Workload.Flux.DistributionVersion,
+	}
 }
 
 // resolveKyvernoPolicies returns whether to evaluate the source's own Kyverno
@@ -923,7 +934,7 @@ func validatePath(
 	engine *celrules.Engine,
 	kyvernoPolicies bool,
 	apiCallFixture kyvernoAPICallFixture,
-	artifactRoot string,
+	project fluxProject,
 	coverage *fluxWorkloadCoverage,
 ) error {
 	// Check if path exists
@@ -942,7 +953,7 @@ func validatePath(
 	// If it's a directory, walk it to find YAML files and kustomizations
 	return validateDirectory(
 		ctx, cmd, path, kubeconformClient, opts, renderer, engine, kyvernoPolicies,
-		apiCallFixture, artifactRoot, coverage,
+		apiCallFixture, project, coverage,
 	)
 }
 
@@ -995,7 +1006,7 @@ func validateDirectory(
 	engine *celrules.Engine,
 	kyvernoPolicies bool,
 	apiCallFixture kyvernoAPICallFixture,
-	artifactRoot string,
+	project fluxProject,
 	coverage *fluxWorkloadCoverage,
 ) error {
 	targets, err := discoverValidationTargets(dirPath)
@@ -1003,7 +1014,6 @@ func validateDirectory(
 		return err
 	}
 
-	kustomizations := targets.kustomizations
 	yamlFiles := excludeFixtureFile(targets.yamlFiles, apiCallFixture.path)
 
 	progressOpts := []notify.ProgressOption{
@@ -1022,7 +1032,7 @@ func validateDirectory(
 	kyvernoSink := &celViolationSink{content: "Kyverno policy warning: %s"}
 	defer kyvernoSink.report(cmd)
 
-	if len(kustomizations) > 0 || coverage != nil {
+	if len(targets.kustomizations) > 0 || coverage != nil {
 		validator := &kustomizationValidator{
 			dirPath:          dirPath,
 			kubeconform:      kubeconformClient,
@@ -1035,11 +1045,12 @@ func validateDirectory(
 			kyverno:          kyvernoPolicies,
 			kyvernoSink:      kyvernoSink,
 			apiCallResponses: apiCallFixture.responses,
-			sourceRoots:      resolveFluxSourceRoots(dirPath, artifactRoot),
+			sourceRoots:      resolveFluxSourceRoots(dirPath, project.artifactRoot),
+			fluxVersion:      project.version,
 			coverage:         coverage,
 		}
 
-		err := validator.run(ctx, cmd, kustomizations, progressOpts)
+		err := validator.run(ctx, cmd, targets.kustomizations, progressOpts)
 		if err != nil {
 			return err
 		}
@@ -1148,6 +1159,7 @@ type kustomizationValidator struct {
 	kustomizations   []string                       // every kustomization folder in the tree
 	sourceRoots      fluxSourceRoots                // where Flux Kustomization paths resolve
 	coverage         *fluxWorkloadCoverage          // selected overlay when coverage is required
+	fluxVersion      string                         // Flux version ksail.yaml pins, if any
 
 	// mu guards built, buildFailures and passed, which the concurrent passes fill.
 	mu sync.Mutex

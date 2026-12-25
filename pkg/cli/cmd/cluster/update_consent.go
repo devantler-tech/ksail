@@ -385,10 +385,20 @@ func (o *updateOrchestrator) confirmTarget() (bool, error) {
 	return false, nil
 }
 
-// confirmChanges asks before changes that remove, reboot or replace nodes. It returns whether rolling
-// node replacement is authorized, and whether the update should proceed. It does not ask again
+// confirmChanges asks before changes that remove, reboot, wipe or replace nodes. It returns whether
+// rolling node replacement is authorized, and whether the update should proceed. A wipe needs
+// --force-drain; without it the update is refused before it asks anything. It does not ask again
 // about changes that the user agreed to before a version upgrade.
 func (o *updateOrchestrator) confirmChanges(diff *clusterupdate.UpdateResult) (bool, bool, error) {
+	if diff.HasWipeRequired() && !o.forceDrain {
+		return false, false, fmt.Errorf(
+			"%w: %d change(s) wipe a disk partition on the nodes; pass --force-drain to allow it, or see "+
+				"https://ksail.devantler.tech/guides/talos-disk-encryption/ for the manual steps",
+			clusterupdate.ErrWipeRequired,
+			len(diff.WipeRequired),
+		)
+	}
+
 	if o.agreed.covers(diff) {
 		return o.agreed.rolling, true, nil
 	}

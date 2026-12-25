@@ -379,6 +379,8 @@ func loadKSailConfig(cmd *cobra.Command) (*v1alpha1.Cluster, bool, error) {
 		return nil, false, fmt.Errorf("loading config: %w", err)
 	}
 
+	cfgManager.WarnUnknownKeys(cmd)
+
 	return cfg, cfgManager.IsConfigFileFound(), nil
 }
 

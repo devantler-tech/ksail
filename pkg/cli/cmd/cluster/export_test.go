@@ -554,6 +554,13 @@ func ExportComputeUpdateDiff(
 	return orchestrator.computeUpdateDiff(updater, nil)
 }
 
+// ExportAgreementCovers reports whether an answer to the changes in agreed also covers those in diff.
+func ExportAgreementCovers(agreed, diff *clusterupdate.UpdateResult) bool {
+	consent := &updateConsent{changes: changesNeedingConsent(agreed)}
+
+	return consent.covers(diff)
+}
+
 // ExportApplyOrReportChanges exposes the no-change state-repair boundary for tests.
 func ExportApplyOrReportChanges(
 	cmd *cobra.Command,
@@ -1025,6 +1032,22 @@ func ExportSetDeleteUnmanagedGuard(
 	deleteUnmanagedGuardFunc = fn
 
 	return func() { deleteUnmanagedGuardFunc = orig }
+}
+
+// ExportDiscoverDockerClusters exposes discoverDockerClusters for testing.
+func ExportDiscoverDockerClusters(ctx context.Context) (map[string]struct{}, bool) {
+	return discoverDockerClusters(ctx)
+}
+
+// ExportSetListDockerClusters overrides how delete lists the clusters that exist in Docker. The
+// returned function restores the original.
+func ExportSetListDockerClusters(
+	fn func(context.Context) (map[string]struct{}, bool),
+) func() {
+	orig := listDockerClustersFunc
+	listDockerClustersFunc = fn
+
+	return func() { listDockerClustersFunc = orig }
 }
 
 // ExportRunDiagnoseTextReport exposes runDiagnoseTextReport for testing.

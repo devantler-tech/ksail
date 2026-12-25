@@ -639,3 +639,23 @@ func TestResolveContextName_K3kNestedK3sResolvesDeterministically(t *testing.T) 
 	require.NoError(t, err)
 	assert.Equal(t, "k3k-nested", got)
 }
+
+// TestSwitchCmd_WarnsAboutIgnoredKeys covers a project whose kubeconfig key is misspelled, so that the
+// switch happens in the kubeconfig of KUBECONFIG instead.
+func TestSwitchCmd_WarnsAboutIgnoredKeys(t *testing.T) {
+	dir := t.TempDir()
+	t.Chdir(dir)
+
+	active := filepath.Join(dir, "active")
+	t.Setenv("KUBECONFIG", active)
+	require.NoError(t, os.WriteFile(active, []byte(testKubeconfigTwoContexts), 0o600))
+	require.NoError(t, os.WriteFile(
+		"ksail.yaml", []byte("spec:\n  cluster:\n    connection:\n      kubeconfg: mine\n"), 0o600,
+	))
+
+	cmd, buf := newSwitchTestCmd()
+
+	require.NoError(t, cluster.HandleSwitchRunE(cmd, "staging", cluster.SwitchDeps{}))
+	assert.Contains(t, buf.String(), "field: spec.cluster.connection.kubeconfg")
+	assert.Contains(t, buf.String(), "Switched to cluster 'staging'")
+}

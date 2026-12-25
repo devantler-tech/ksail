@@ -1,6 +1,11 @@
 package gkeprovisioner
 
-import "errors"
+import (
+	"errors"
+	"fmt"
+
+	"github.com/devantler-tech/ksail/v7/pkg/svc/provisioner/cluster/clustererr"
+)
 
 // ErrClientRequired is returned when a GKE client is not supplied.
 var ErrClientRequired = errors.New("gke client is required")
@@ -21,5 +26,6 @@ var ErrClusterSpecRequired = errors.New("gke cluster spec is required")
 var ErrLocationRequired = errors.New("gke location is required")
 
 // ErrClusterNotFound is returned when a cluster's location cannot be resolved
-// because no cluster with that name exists in the project.
-var ErrClusterNotFound = errors.New("gke cluster not found")
+// because no cluster with that name exists in the project. It is a
+// clustererr.ErrClusterNotFound, like that of every other provisioner.
+var ErrClusterNotFound = fmt.Errorf("gke %w", clustererr.ErrClusterNotFound)
