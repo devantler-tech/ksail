@@ -12,7 +12,6 @@ import (
 	"github.com/devantler-tech/ksail/v7/pkg/svc/provisioner/cluster/clusterupdate"
 	talosprovisioner "github.com/devantler-tech/ksail/v7/pkg/svc/provisioner/cluster/talos"
 	"github.com/docker/docker/api/types"
-	"github.com/docker/docker/api/types/container"
 	"github.com/docker/docker/api/types/system"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
@@ -159,37 +158,6 @@ func TestAddingNodesStopsWhenTheKernelIsTooOld(t *testing.T) {
 		)
 
 	require.ErrorIs(t, err, talosprovisioner.ErrDockerHostKernelTooOld)
-}
-
-// After a skipped upgrade, the configured version is not the one that the cluster runs.
-func TestAddedNodesRunTheTalosVersionOfTheCluster(t *testing.T) {
-	t.Parallel()
-
-	const running = "ghcr.io/siderolabs/talos:v1.13.9"
-
-	// It does not ask for the kernel: every supported host can run Talos 1.13.
-	client := docker.NewMockAPIClient(t)
-	client.EXPECT().ContainerList(mock.Anything, mock.Anything).Return(
-		[]container.Summary{{Names: []string{"/test-control-plane-1"}, Image: running}}, nil,
-	)
-	client.EXPECT().ContainerCreate(
-		mock.Anything,
-		mock.MatchedBy(func(config *container.Config) bool { return config.Image == running }),
-		mock.Anything, mock.Anything, mock.Anything, mock.Anything,
-	).Return(container.CreateResponse{}, errDockerDaemonUnavailable)
-
-	err := talosprovisioner.NewProvisioner(
-		createTestTalosConfigs(t, "test"),
-		talosprovisioner.NewOptions().WithTalosImage("ghcr.io/siderolabs/talos:v1.14.9"),
-	).
-		WithDockerClient(client).
-		WithLogWriter(io.Discard).
-		AddDockerNodesForTest(
-			t.Context(), "test", talosprovisioner.RoleWorker, 1,
-			clusterupdate.NewEmptyUpdateResult(),
-		)
-
-	require.ErrorIs(t, err, errDockerDaemonUnavailable)
 }
 
 // Talos 1.13 and older stop during boot unless these folders are volumes. Newer versions

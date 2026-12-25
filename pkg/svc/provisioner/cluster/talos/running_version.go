@@ -1,0 +1,95 @@
+package talosprovisioner
+
+import (
+	"context"
+	"errors"
+	"fmt"
+
+	talosconfigmanager "github.com/devantler-tech/ksail/v7/pkg/fsutil/configmanager/talos"
+	"github.com/devantler-tech/ksail/v7/pkg/svc/provisioner/cluster/clusterupdate"
+	"github.com/devantler-tech/ksail/v7/pkg/svc/versionresolver"
+)
+
+var errConfigTooNew = errors.New(
+	"the configuration is for Talos 1.14 or later, which the cluster cannot read",
+)
+
+// useRunningImage makes new nodes run the Talos version of the cluster. The configured version can
+// be another one, when update skipped the upgrade to it.
+func (p *Provisioner) useRunningImage(ctx context.Context, clusterName string) error {
+	image, err := p.runningDockerImage(ctx, clusterName)
+	if err != nil {
+		return err
+	}
+
+	if image != "" {
+		p.options.TalosImage = image
+	}
+
+	return nil
+}
+
+// runningDockerImage returns the image of the control plane with the lowest Talos version, or ""
+// when the cluster has none with a readable version. An interrupted upgrade can leave control
+// planes on different versions, and a new node must not be newer than any of them.
+func (p *Provisioner) runningDockerImage(ctx context.Context, clusterName string) (string, error) {
+	controlPlanes, err := p.listDockerNodesByRole(ctx, clusterName, RoleControlPlane)
+	if err != nil {
+		return "", fmt.Errorf("find the Talos version of the cluster: %w", err)
+	}
+
+	lowest := ""
+
+	for _, node := range controlPlanes {
+		version := clusterupdate.ExtractTag(node.Image)
+
+		// Docker reports an ID instead of the name when the image lost its tag.
+		_, err := versionresolver.ParseVersion(version)
+		if err != nil {
+			_, _ = fmt.Fprintf(
+				p.logWriter,
+				"  ⚠ Cannot read the Talos version of %s from its image %q\n",
+				containerName(node), node.Image,
+			)
+
+			continue
+		}
+
+		if lowest == "" || isOlderVersion(version, clusterupdate.ExtractTag(lowest)) {
+			lowest = node.Image
+		}
+	}
+
+	return lowest, nil
+}
+
+// checkConfigFormat stops an update that would send nodes a machine configuration they cannot
+// read. Talos 1.14 moved the Kubernetes settings to documents that older versions reject. A
+// Docker cluster stays on its version when update skips the upgrade to the pinned one.
+func (p *Provisioner) checkConfigFormat(ctx context.Context, clusterName string) error {
+	if p.hetznerOpts != nil || p.omniOpts != nil || p.dockerClient == nil ||
+		!p.talosConfigs.UsesKubernetesDocuments() {
+		return nil
+	}
+
+	image, err := p.runningDockerImage(ctx, clusterName)
+	if err != nil || image == "" {
+		return err
+	}
+
+	version := clusterupdate.ExtractTag(image)
+
+	contract, err := talosconfigmanager.ParseVersionContract(version)
+	if err != nil {
+		return fmt.Errorf("read the Talos version of the cluster: %w", err)
+	}
+
+	if contract.MultidocKubernetesConfigSupported() {
+		return nil
+	}
+
+	return fmt.Errorf(
+		"%w: it runs %s. Set spec.cluster.talos.version to %s, then try again",
+		errConfigTooNew, version, version,
+	)
+}
