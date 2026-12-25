@@ -168,8 +168,12 @@ export async function updateAfterPreview(
   await steps.preview(updatePreviewArgs(target));
   const shownAt = now();
   const button = "Update";
+  // A Talos update on Hetzner deletes the autoscaler's servers and lets it create new ones (#9151).
+  const risk = target.provider.toLowerCase() === "hetzner"
+    ? "It can restart nodes, and delete and replace the autoscaler's servers with the data on them"
+    : "It can restart nodes";
   const question =
-    `Update cluster "${target.name}" on ${target.provider}? This applies the changes in the KSail output, with any version upgrades. It can restart nodes, even for changes shown as in-place.`;
+    `Update cluster "${target.name}" on ${target.provider}? This applies the changes in the KSail output, with any version upgrades. ${risk}, even for changes shown as in-place. KSail stops if it would have to recreate the cluster or remove nodes: use a terminal for that.`;
   if ((await steps.ask(question, button)) !== button) {
     return;
   }

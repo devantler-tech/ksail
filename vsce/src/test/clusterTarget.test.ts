@@ -102,7 +102,7 @@ test("backup and restore refuse an unknown context and a name on two providers",
   await assert.rejects(chooseContext({ ...asking([onDocker, onHetzner]), listed: onHetzner }), /Several providers/);
 });
 
-test("a preview never changes the cluster", () => {
+test("a preview runs the update with --dry-run", () => {
   assert.deepEqual(updatePreviewArgs(onHetzner), [
     "cluster", "update", "--name", "dev", "--provider", "hetzner", "--dry-run",
   ]);
@@ -135,6 +135,19 @@ test("an update shows the changes, asks, and then applies them", async () => {
   const { steps, run } = await updating("Update");
   await run;
   assert.deepEqual(steps, [shown, asked, applied]);
+});
+
+test("the question names what an update on Hetzner can delete", async () => {
+  const questions: string[] = [];
+  for (const target of [onHetzner, onDocker]) {
+    await updateAfterPreview(target, {
+      preview: () => Promise.resolve(),
+      ask: async (question) => { questions.push(question); return undefined; },
+      apply: () => Promise.resolve(),
+    });
+  }
+  assert.match(questions[0], /delete and replace the autoscaler's servers/);
+  assert.doesNotMatch(questions[1], /autoscaler/);
 });
 
 test("an update that the user does not confirm changes nothing", async () => {
