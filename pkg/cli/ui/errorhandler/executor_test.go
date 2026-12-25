@@ -253,7 +253,11 @@ func TestCommandErrorNamesUnreachableDocker(t *testing.T) {
 		cause error
 		want  string
 	}{
-		"nested":          {wrap(unreachable), short + "\nStart Docker, then try again."},
+		"nested": {
+			wrap(unreachable),
+			short + "\nStart Docker first.\nDetails: failed to setup registries: failed to list: " + short,
+		},
+		"alone":           {unreachable, short + "\nStart Docker first."},
 		"other error":     {wrap(errTestBoom), "failed to setup registries: failed to list: boom"},
 		"two joined ones": {joined, joined.Error()},
 		"over a tunnel":   {tunnel, tunnel.Error()},

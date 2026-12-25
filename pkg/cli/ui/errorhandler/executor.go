@@ -16,7 +16,7 @@ const unknownCommandPrefix = "unknown command "
 
 const (
 	noDockerPrefix  = "Cannot connect to the Docker daemon at "
-	startDockerHint = "Start Docker, then try again."
+	startDockerHint = "Start Docker first."
 )
 
 // Executor type.
@@ -84,16 +84,18 @@ func (e *Executor) ExecuteC(cmd *cobra.Command) (*cobra.Command, error) {
 	return executed, &CommandError{cause: err, summary: dockerSummary(err)}
 }
 
-// dockerSummary returns what the user needs to know when Docker does not run on their computer, or
-// an empty string for every other error. The steps that failed around it only repeat that they need
-// Docker. A Docker reached over the network keeps its full error: it can be one that KSail runs
-// inside a cluster, and then the failed step matters and starting Docker here does not help.
+// dockerSummary puts the reason first when Docker does not run on the user's computer, and keeps the
+// full error below it, because a command can fail after it already changed something. It returns an
+// empty string for every other error. That includes a Docker reached over the network: it can be one
+// that KSail runs inside a cluster, and then starting Docker here does not help.
 func dockerSummary(err error) string {
+	details := err.Error()
+
 	if !docker.IsErrConnectionFailed(err) {
 		return ""
 	}
 
-	// Several joined errors do not unwrap to one, so their full text stays.
+	// Several joined errors do not unwrap to one, so they are printed as they are.
 	for next := errors.Unwrap(err); docker.IsErrConnectionFailed(next); next = errors.Unwrap(err) {
 		err = next
 	}
@@ -106,7 +108,11 @@ func dockerSummary(err error) string {
 		return ""
 	}
 
-	return message + "\n" + startDockerHint
+	if message == details {
+		return message + "\n" + startDockerHint
+	}
+
+	return message + "\n" + startDockerHint + "\nDetails: " + details
 }
 
 // CommandError type.
@@ -115,7 +121,7 @@ func dockerSummary(err error) string {
 type CommandError struct {
 	cause error
 	hint  string
-	// summary replaces the cause in the message. Unwrap still returns the cause.
+	// summary is the whole message when it is set. Unwrap still returns the cause.
 	summary string
 }
 
