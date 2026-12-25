@@ -499,6 +499,27 @@ func TestRecyclePoolServer_StopsWhileVolumeMissesCopy(t *testing.T) {
 	}
 }
 
+// Longhorn normally stops judging a volume once it is detached. One that is still reported
+// as missing a copy is not settled, even with enough healthy copies recorded elsewhere.
+func TestRecyclePoolServer_StopsWhileDetachedVolumeMissesCopy(t *testing.T) {
+	t.Parallel()
+
+	for _, robustness := range []string{"degraded", "faulted"} {
+		t.Run(robustness, func(t *testing.T) {
+			t.Parallel()
+
+			harness := newPoolServerHarness(append(threeCopies(),
+				guardVolumeObject("detached", robustness), guardCopy(poolServerOne))...)
+			err := harness.recycle(t, guardShortWait, poolServerOne)
+
+			require.ErrorIs(t, err, talosprovisioner.ErrPoolServerStorageUnconfirmed)
+			assert.Contains(t, err.Error(), guardVolume)
+			assert.NotContains(t, harness.log.String(), "Cordoning")
+			harness.requireLeftRunning(t, poolServerOne)
+		})
+	}
+}
+
 func TestRecyclePoolServer_StopsWhenStorageCannotBeRead(t *testing.T) {
 	t.Parallel()
 
