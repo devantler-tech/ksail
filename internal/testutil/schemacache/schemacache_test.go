@@ -1,0 +1,70 @@
+package schemacache_test
+
+import (
+	"crypto/sha1" //nolint:gosec // Git names its objects by SHA-1.
+	"encoding/hex"
+	"fmt"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/devantler-tech/ksail/v7/internal/testutil/schemacache"
+	"github.com/devantler-tech/ksail/v7/pkg/client/kubeconform"
+	"github.com/stretchr/testify/require"
+)
+
+func TestMain(m *testing.M) { os.Exit(schemacache.RunFunc(m.Run)) }
+
+// TestStoredSchemasMatchTheirSource proves that each copy is byte for byte the
+// upstream file named in sources.txt.
+func TestStoredSchemasMatchTheirSource(t *testing.T) {
+	t.Parallel()
+
+	sources, err := schemacache.Sources()
+	require.NoError(t, err)
+	require.NotEmpty(t, sources)
+
+	for _, source := range sources {
+		schema, err := source.Read()
+		require.NoError(t, err)
+
+		object := append(fmt.Appendf(nil, "blob %d\x00", len(schema)), schema...)
+		sum := sha1.Sum(object) //nolint:gosec // Git names its objects by SHA-1.
+		require.Equal(t, source.Blob, hex.EncodeToString(sum[:]), source.File)
+	}
+}
+
+func TestRunFuncUsesAThrowawayCache(t *testing.T) {
+	t.Parallel()
+
+	home, err := os.UserHomeDir()
+	require.NoError(t, err)
+
+	cache := kubeconform.DefaultSchemaCacheDir()
+	require.True(t, strings.HasPrefix(cache, home+string(filepath.Separator)), cache)
+
+	sources, err := schemacache.Sources()
+	require.NoError(t, err)
+
+	entries, err := os.ReadDir(cache)
+	require.NoError(t, err)
+	require.GreaterOrEqual(t, len(entries), len(sources))
+}
+
+func TestRunFuncRefusesDownloads(t *testing.T) {
+	t.Parallel()
+
+	request, err := http.NewRequestWithContext(
+		t.Context(), http.MethodGet, "https://raw.githubusercontent.com/", nil,
+	)
+	require.NoError(t, err)
+
+	response, err := http.DefaultClient.Do(request)
+	if err == nil {
+		_ = response.Body.Close()
+	}
+
+	require.ErrorContains(t, err, "127.0.0.1:1")
+}

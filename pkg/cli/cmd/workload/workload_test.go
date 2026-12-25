@@ -13,7 +13,7 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/devantler-tech/ksail/v7/internal/testutil/homeenv"
+	"github.com/devantler-tech/ksail/v7/internal/testutil/schemacache"
 	snapshottest "github.com/devantler-tech/ksail/v7/internal/testutil/snapshottest"
 	v1alpha1 "github.com/devantler-tech/ksail/v7/pkg/apis/cluster/v1alpha1"
 	"github.com/devantler-tech/ksail/v7/pkg/cli/annotations"
@@ -3029,7 +3029,7 @@ func normalizeHomePaths(content string) string {
 }
 
 func TestMain(m *testing.M) {
-	os.Exit(homeenv.RunFunc(func() int {
+	os.Exit(schemacache.RunFunc(func() int {
 		return snapshottest.Run(m, snaps.CleanOpts{Sort: true})
 	}))
 }
