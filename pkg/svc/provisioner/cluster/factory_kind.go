@@ -11,7 +11,6 @@ import (
 	kubernetesprovider "github.com/devantler-tech/ksail/v7/pkg/svc/provider/kubernetes"
 	kindprovisioner "github.com/devantler-tech/ksail/v7/pkg/svc/provisioner/cluster/kind"
 	kubeadmhetznerprovisioner "github.com/devantler-tech/ksail/v7/pkg/svc/provisioner/cluster/kubeadmhetzner"
-	"sigs.k8s.io/kind/pkg/apis/config/defaults"
 	"sigs.k8s.io/kind/pkg/apis/config/v1alpha4"
 )
 
@@ -246,9 +245,10 @@ func applyKindNodeCounts(kindConfig *v1alpha4.Cluster, controlPlanes, workers in
 // containerdRegistryDir is where containerd reads how to reach each registry.
 const containerdRegistryDir = "/etc/containerd/certs.d/"
 
-// nodesOfRole returns count nodes of the role: first the ones from kind.yaml with all their settings
-// (#9277), then plain ones. The plain ones run the same image as the first node of the file, so that
-// a pinned Kubernetes version holds for the whole cluster.
+// nodesOfRole returns count nodes of the role: first the ones from kind.yaml with their settings
+// (#9277), then plain ones. All run the image KSail is tested with, not one from the file: update
+// takes the running version from this config, so with an older image in the file it would recreate
+// the cluster on every run.
 func nodesOfRole(configured []v1alpha4.Node, role v1alpha4.NodeRole, count int) []v1alpha4.Node {
 	nodes := make([]v1alpha4.Node, 0, count)
 
@@ -262,13 +262,12 @@ func nodesOfRole(configured []v1alpha4.Node, role v1alpha4.NodeRole, count int) 
 			continue
 		}
 
-		node.Image = nodeImage(node)
+		node.Image = kindconfigmanager.DefaultKindNodeImage
 		nodes = append(nodes, node)
 	}
 
 	plain := v1alpha4.Node{Role: role, Image: kindconfigmanager.DefaultKindNodeImage}
 	if len(configured) > 0 {
-		plain.Image = nodeImage(configured[0])
 		plain.ExtraMounts = registryMounts(configured[0])
 	}
 
@@ -298,27 +297,26 @@ func registryMounts(node v1alpha4.Node) []v1alpha4.Mount {
 // name. KSail configures those registries itself once the nodes run, which it skips for a mounted
 // one. Registry mounts from anywhere else are the user's own and stay.
 func removeScaffoldedMirrorMounts(kindConfig *v1alpha4.Cluster, mirrorsDir string) {
-	scaffoldedDir := "/" + strings.Trim(filepath.ToSlash(filepath.Clean(mirrorsDir)), "/") + "/"
+	isScaffolded := func(mount v1alpha4.Mount) bool {
+		host, isRegistry := strings.CutPrefix(mount.ContainerPath, containerdRegistryDir)
+		if !isRegistry {
+			return false
+		}
+
+		// The folder may have been moved since init wrote the default one.
+		for _, dir := range []string{mirrorsDir, kindconfigmanager.DefaultMirrorsDir} {
+			dir = strings.Trim(filepath.ToSlash(filepath.Clean(dir)), "/")
+			if strings.HasSuffix(filepath.ToSlash(mount.HostPath), "/"+dir+"/"+host) {
+				return true
+			}
+		}
+
+		return false
+	}
 
 	for i := range kindConfig.Nodes {
 		kindConfig.Nodes[i].ExtraMounts = slices.DeleteFunc(
-			kindConfig.Nodes[i].ExtraMounts,
-			func(mount v1alpha4.Mount) bool {
-				host, isRegistry := strings.CutPrefix(mount.ContainerPath, containerdRegistryDir)
-
-				return isRegistry &&
-					strings.HasSuffix(filepath.ToSlash(mount.HostPath), scaffoldedDir+host)
-			},
+			kindConfig.Nodes[i].ExtraMounts, isScaffolded,
 		)
 	}
-}
-
-// nodeImage returns the image set in kind.yaml, or the one KSail is tested with. Loading a file
-// without an image fills in Kind's own default, which is not a choice the user made.
-func nodeImage(node v1alpha4.Node) string {
-	if node.Image == "" || node.Image == defaults.Image {
-		return kindconfigmanager.DefaultKindNodeImage
-	}
-
-	return node.Image
 }
