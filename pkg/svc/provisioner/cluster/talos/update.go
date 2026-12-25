@@ -53,9 +53,14 @@ func (p *Provisioner) Update(
 	oldSpec, newSpec *v1alpha1.ClusterSpec,
 	opts clusterupdate.UpdateOptions,
 ) (*clusterupdate.UpdateResult, error) {
-	// Whatever this update does must come from DiffConfig: the command shows, and asks
-	// about, only what is found there (#9131).
+	// Reboots and wipes must come from DiffConfig: the command shows, and asks about, what is
+	// found there (#9131).
 	diff, diffErr := p.DiffConfig(ctx, name, oldSpec, newSpec)
+
+	// Server types are compared here and not in DiffConfig. The command already shows them,
+	// because it reads the live types. The operator calls Update for any change that DiffConfig
+	// reports, so a different server type alone would make it replace servers without asking.
+	p.mergeServerTypeRollingChanges(ctx, name, diff, diffErr)
 
 	result, proceed, prepErr := clusterupdate.PrepareUpdate(
 		diff, diffErr, opts, clustererr.ErrRecreationRequired,
@@ -1051,10 +1056,8 @@ func (p *Provisioner) DiffConfig(
 ) (*clusterupdate.UpdateResult, error) {
 	result, err := p.diffConfig(ctx, name, oldSpec, newSpec)
 
-	// Reboots and wipes (encryption, CNI, disk quota), and Hetzner servers that are
-	// replaced because their type changed.
+	// Reboots and wipes: encryption, CNI and disk quota.
 	p.mergeDisruptiveChanges(ctx, name, result, err)
-	p.mergeServerTypeRollingChanges(ctx, name, result, err)
 
 	return result, p.maskErr(err)
 }

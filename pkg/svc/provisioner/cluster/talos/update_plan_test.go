@@ -23,9 +23,9 @@ func changedFields(changes []clusterupdate.Change) []string {
 	return fields
 }
 
-// The command shows, and asks about, what DiffConfig reports. Whatever Update would do
-// beyond that is a reboot, wipe or replacement that nobody was told about (#9131).
-func TestDiffConfig_ReportsEverythingUpdateWouldDo(t *testing.T) {
+// The command shows, and asks about, what DiffConfig reports. A reboot or wipe that only Update
+// finds is one that nobody was told about (#9131).
+func TestDiffConfig_ReportsRebootsAndWipes(t *testing.T) {
 	t.Parallel()
 
 	running, err := talos.NewDefaultConfigsWithPatches(nil)
@@ -50,8 +50,8 @@ func TestDiffConfig_ReportsEverythingUpdateWouldDo(t *testing.T) {
 	server := fipUpdateTestServerWithServers(t, false, &fipUpdateCalls{},
 		fipUpdateControlPlaneServerJSON, fipUpdateWorkerServerJSON)
 	provisioner := newFloatingIPTestProvisioner(t, v1alpha1.OptionsHetzner{
-		ControlPlaneServerType: "cx32",
-		WorkerServerType:       "cx32",
+		ControlPlaneServerType: "cx22",
+		WorkerServerType:       "cx22",
 	}).
 		WithInfraProvider(newFipUpdateProvider(server.URL)).
 		WithTalosConfigsForTest(desired)
@@ -70,13 +70,36 @@ func TestDiffConfig_ReportsEverythingUpdateWouldDo(t *testing.T) {
 		changedFields(plan.RebootRequired))
 	assert.Equal(t, []string{talosprovisioner.FieldEphemeralEncryption},
 		changedFields(plan.WipeRequired))
-	assert.Equal(t, []string{"provider.hetzner.workerServerType"},
-		changedFields(plan.RollingRecreate))
-	assert.Equal(t, []string{"provider.hetzner.controlPlaneServerType"},
-		changedFields(plan.RecreateRequired))
 
 	update, err := provisioner.Update(t.Context(), "fip-cluster", spec, spec.DeepCopy(),
 		clusterupdate.UpdateOptions{DryRun: true})
 	require.NoError(t, err)
 	assert.Equal(t, plan, update, "the update must not find anything the plan left out")
+}
+
+// The operator calls Update, with every permission, for any change that DiffConfig reports. A
+// server type that differs from the spec must not start that by itself. Update still finds it.
+func TestDiffConfig_LeavesServerTypesToUpdate(t *testing.T) {
+	t.Parallel()
+
+	server := fipUpdateTestServerWithServers(t, false, &fipUpdateCalls{},
+		fipUpdateControlPlaneServerJSON, fipUpdateWorkerServerJSON)
+	provisioner := newFloatingIPTestProvisioner(t, v1alpha1.OptionsHetzner{
+		ControlPlaneServerType: "cx32",
+		WorkerServerType:       "cx32",
+	}).WithInfraProvider(newFipUpdateProvider(server.URL))
+
+	spec := &v1alpha1.ClusterSpec{ControlPlanes: 1, Workers: 1}
+
+	plan, err := provisioner.DiffConfig(t.Context(), "fip-cluster", spec, spec.DeepCopy())
+	require.NoError(t, err)
+	assert.Zero(t, plan.TotalChanges(), "%v", changedFields(plan.AllChanges()))
+
+	update, err := provisioner.Update(t.Context(), "fip-cluster", spec, spec.DeepCopy(),
+		clusterupdate.UpdateOptions{DryRun: true})
+	require.NoError(t, err)
+	assert.Equal(t, []string{"provider.hetzner.workerServerType"},
+		changedFields(update.RollingRecreate))
+	assert.Equal(t, []string{"provider.hetzner.controlPlaneServerType"},
+		changedFields(update.RecreateRequired))
 }

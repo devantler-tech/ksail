@@ -406,8 +406,9 @@ type UpdateOptions struct {
 	// server-type change). It is gated separately from Force so that confirming a
 	// rolling replacement never implicitly authorizes a partition wipe.
 	AllowRollingRecreate bool
-	// Planned is the plan the user saw. When it is set, an update that finds a disruptive change
-	// outside it is refused before anything changes (#9131).
+	// Planned is the plan the user saw. When it is set, an update that finds a reboot, wipe or
+	// node replacement outside it is refused before these changes start (#9131). It does not
+	// cover autoscaler servers that are replaced while the update is applied (#9175).
 	Planned *UpdateResult
 }
 
