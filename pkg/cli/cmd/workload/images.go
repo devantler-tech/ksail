@@ -90,21 +90,35 @@ func createImagesConfigManager(cmd *cobra.Command) *configmanager.ConfigManager 
 	return configmanager.NewCommandConfigManager(cmd, fieldSelectors)
 }
 
-func runImagesCommand(
+// loadConfigSilently loads the config for a command whose output can be read by a script. The load prints
+// nothing, and keys that KSail does not know are reported on the error output.
+func loadConfigSilently(
 	cmd *cobra.Command,
 	cfgManager *configmanager.ConfigManager,
-	outputFormat string,
-) error {
+) (*v1alpha1.Cluster, error) {
 	clusterCfg, err := cfgManager.Load(configmanagerinterface.LoadOptions{
 		Silent:                 true,
 		SkipValidation:         true,
 		SkipTalosMachineConfig: true,
 	})
 	if err != nil {
-		return fmt.Errorf("load config: %w", err)
+		return nil, fmt.Errorf("load config: %w", err)
 	}
 
 	cfgManager.WarnUnknownKeys(cmd)
+
+	return clusterCfg, nil
+}
+
+func runImagesCommand(
+	cmd *cobra.Command,
+	cfgManager *configmanager.ConfigManager,
+	outputFormat string,
+) error {
+	clusterCfg, err := loadConfigSilently(cmd, cfgManager)
+	if err != nil {
+		return err
+	}
 
 	// Create Helm client for dynamic image extraction from Helm charts
 	// Uses template-only client that doesn't require kubeconfig
