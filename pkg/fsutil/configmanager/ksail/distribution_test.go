@@ -237,7 +237,7 @@ func TestIngressFirewallPatchesSuccess(t *testing.T) {
 		t.Parallel()
 
 		patches, err := configmanager.IngressFirewallPatchesForTest(
-			"10.244.0.0/16",
+			"10.0.0.0/16",
 			8472,
 			[]string{"192.168.1.0/24"},
 		)
@@ -248,28 +248,34 @@ func TestIngressFirewallPatchesSuccess(t *testing.T) {
 		assert.Contains(t, cpContent, "192.168.1.0/24")
 		assert.NotContains(t, cpContent, "0.0.0.0/0")
 
+		for _, rule := range []string{"apid", "kubernetes-api"} {
+			assert.Contains(t, networkRuleDocument(t, cpContent, rule), "10.0.0.0/16")
+		}
+
 		workerContent := string(patches[2].Content)
 		workerAPIRule := networkRuleDocument(t, workerContent, "apid")
 		assert.Contains(t, workerAPIRule, "192.168.1.0/24")
-		assert.Contains(t, workerAPIRule, "10.244.0.0/16")
+		assert.Contains(t, workerAPIRule, "10.0.0.0/16")
 		assert.NotContains(t, workerAPIRule, "0.0.0.0/0")
 
 		workerKubeletRule := networkRuleDocument(t, workerContent, "kubelet")
-		assert.Contains(t, workerKubeletRule, "10.244.0.0/16")
+		assert.Contains(t, workerKubeletRule, "10.0.0.0/16")
 		assert.NotContains(t, workerKubeletRule, "192.168.1.0/24")
 	})
+}
 
-	t.Run("non-canonical network CIDR is normalized", func(t *testing.T) {
-		t.Parallel()
+// TestIngressFirewallPatchesNormalizesNetworkCIDR verifies that a host address in the network
+// CIDR is reduced to the network itself.
+func TestIngressFirewallPatchesNormalizesNetworkCIDR(t *testing.T) {
+	t.Parallel()
 
-		patches, err := configmanager.IngressFirewallPatchesForTest("192.168.1.5/24", 8472, nil)
-		require.NoError(t, err)
-		require.Len(t, patches, 3)
+	patches, err := configmanager.IngressFirewallPatchesForTest("192.168.1.5/24", 8472, nil)
+	require.NoError(t, err)
+	require.Len(t, patches, 3)
 
-		cpContent := string(patches[1].Content)
-		assert.Contains(t, cpContent, "192.168.1.0/24")
-		assert.NotContains(t, cpContent, "192.168.1.5/24")
-	})
+	cpContent := string(patches[1].Content)
+	assert.Contains(t, cpContent, "192.168.1.0/24")
+	assert.NotContains(t, cpContent, "192.168.1.5/24")
 }
 
 // TestReadEKSConfigMetadata verifies the supported absent and valid eksctl config shapes.

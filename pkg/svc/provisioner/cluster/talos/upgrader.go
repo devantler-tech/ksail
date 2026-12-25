@@ -16,15 +16,18 @@ import (
 	"github.com/siderolabs/go-kubernetes/kubernetes/upgrade"
 	"github.com/siderolabs/talos/pkg/cluster"
 	k8s "github.com/siderolabs/talos/pkg/cluster/kubernetes"
+	"github.com/siderolabs/talos/pkg/machinery/api/machine"
+	"github.com/siderolabs/talos/pkg/machinery/compatibility"
 	"github.com/siderolabs/talos/pkg/machinery/config/encoder"
 	"github.com/siderolabs/talos/pkg/machinery/constants"
-	talosmachineryversion "github.com/siderolabs/talos/pkg/machinery/version"
 )
 
 // Compile-time interface compliance checks.
 var (
 	_ clusterupdate.Upgrader                    = (*Provisioner)(nil)
 	_ clusterupdate.InPlaceDistributionUpgrader = (*Provisioner)(nil)
+	_ clusterupdate.KubernetesVersionLimiter    = (*Provisioner)(nil)
+	_ clusterupdate.UpgradeChecker              = (*Provisioner)(nil)
 )
 
 // UpgradesDistributionInPlace reports whether UpgradeDistribution reboots the
@@ -71,6 +74,37 @@ func kubernetesUpgradeOptions(logWriter io.Writer) k8s.UpgradeOptions {
 	}
 }
 
+// requestDockerRecreation returns the ErrRecreationRequired that makes update recreate a
+// Docker cluster on toVersion.
+//
+// Talos masks out the Upgrade capability for container mode, so both the legacy
+// MachineService.Upgrade and the newer LifecycleService.Upgrade (Talos >= 1.13) reject with
+// "FailedPrecondition: method is not supported in container mode". The OS version of a
+// Docker cluster is fixed by its node image, so the cluster is recreated, like
+// Kind/K3d/VCluster. KSail generates machine configs with the vendored pkg/machinery and
+// ships a Talos image; CheckDistributionUpgrade skips versions newer than both.
+func (p *Provisioner) requestDockerRecreation(
+	ctx context.Context,
+	fromVersion, toVersion string,
+) error {
+	// Recreation deletes the cluster first, so the image it needs must be here by then: a
+	// mistyped pin or an unreachable registry must not cost the user the cluster.
+	err := p.checkDockerAvailable(ctx)
+	if err == nil {
+		err = p.ensureTalosImage(ctx)
+	}
+
+	if err != nil {
+		return fmt.Errorf("the cluster was not changed: %w", err)
+	}
+
+	return fmt.Errorf(
+		"in-place Talos OS upgrade is not supported for the Docker provider; "+
+			"recreating the cluster to reach %s (from %s): %w",
+		toVersion, fromVersion, clustererr.ErrRecreationRequired,
+	)
+}
+
 // UpgradeDistribution performs a rolling Talos OS upgrade from fromVersion to
 // toVersion using the LifecycleService API.
 // Omni-managed clusters are skipped since Omni handles upgrades externally.
@@ -86,41 +120,14 @@ func (p *Provisioner) UpgradeDistribution(
 		return validationErr
 	}
 
-	if p.omniOpts != nil {
-		return fmt.Errorf(
-			"talos upgrades are managed externally by Omni: %w",
-			clustererr.ErrUpgradeSkipped,
-		)
+	skipErr := p.CheckDistributionUpgrade(ctx, toVersion)
+	if skipErr != nil {
+		return skipErr
 	}
 
-	// Container-mode (Docker provider) Talos nodes cannot perform an in-place OS
-	// upgrade. Talos masks out the Upgrade capability for container mode in its
-	// capability matrix, so BOTH the legacy MachineService.Upgrade and the newer
-	// LifecycleService.Upgrade (Talos >= 1.13) reject with
-	// "FailedPrecondition: method is not supported in container mode". The OS
-	// version of a Docker cluster is fixed by its node image at create time, so
-	// the version is changed by recreating the cluster (like Kind/K3d/VCluster) —
-	// signalled with ErrRecreationRequired. Recreation is gated on KSail being
-	// able to provision the target: KSail generates machine configs with the
-	// vendored pkg/machinery, so it cannot provision a Talos release newer than
-	// that machinery; in that case skip with an actionable "update KSail" message
-	// rather than recreating into a config KSail cannot generate.
-	// (Routing mirrors Create/Delete/Exists: hetznerOpts==nil && omniOpts==nil =>
-	// Docker; omniOpts is already excluded above.)
+	// Routing mirrors Create/Delete/Exists: without Hetzner and Omni options it is Docker.
 	if p.hetznerOpts == nil {
-		if distributionVersionExceedsMachinerySupport(toVersion) {
-			return fmt.Errorf(
-				"this KSail build cannot provision Talos %s yet (it vendors Talos machinery %s); "+
-					"update KSail or pin spec.cluster.talos.version to a supported version: %w",
-				toVersion, talosmachineryversion.Tag, clustererr.ErrUpgradeSkipped,
-			)
-		}
-
-		return fmt.Errorf(
-			"in-place Talos OS upgrade is not supported for the Docker provider; "+
-				"recreating the cluster to reach %s (from %s): %w",
-			toVersion, fromVersion, clustererr.ErrRecreationRequired,
-		)
+		return p.requestDockerRecreation(ctx, fromVersion, toVersion)
 	}
 
 	clusterName = p.resolveClusterName(clusterName)
@@ -209,11 +216,9 @@ func (p *Provisioner) UpgradeKubernetes(
 	clusterName string,
 	_, toVersion string,
 ) error {
-	if p.omniOpts != nil {
-		return fmt.Errorf(
-			"kubernetes upgrades are managed externally by Omni: %w",
-			clustererr.ErrUpgradeSkipped,
-		)
+	skipErr := p.CheckKubernetesUpgrade(ctx, toVersion)
+	if skipErr != nil {
+		return skipErr
 	}
 
 	clusterName = p.resolveClusterName(clusterName)
@@ -315,9 +320,9 @@ func (p *Provisioner) withKubernetesUpgradeProvider(
 		cluster.K8sProvider
 	}{
 		ClientProvider: clientProvider,
-		K8sProvider: kubernetesUpgradeProvider(&cluster.KubernetesClient{
-			ClientProvider: clientProvider,
-		}),
+		K8sProvider: kubernetesUpgradeProvider(
+			p.newUpgradeKubernetesClient(ctx, clientProvider),
+		),
 	}
 	defer state.K8sClose() //nolint:errcheck
 
@@ -523,7 +528,7 @@ func (p *Provisioner) DistributionImageRef() string {
 //     (DefaultTalosImage) and recreates to reach it — keeping create and update
 //     consistent and never provisioning a version KSail does not ship/test. To
 //     move beyond the shipped version, pin spec.cluster.talos.version (honored up
-//     to the vendored machinery version) or update KSail.
+//     to the newest version this build supports) or update KSail.
 //   - Hetzner/Omni: real machines that upgrade in place, so they return "" here
 //     and follow the latest discovered version (see DistributionImageRef).
 //
@@ -550,6 +555,28 @@ func (p *Provisioner) PinnedKubernetesVersion() string {
 	return ""
 }
 
+// SupportsKubernetesVersion reports whether a Talos version can run a Kubernetes version. It
+// accepts what it cannot judge, such as a Talos minor version that this build does not know:
+// the upgrade itself then fails with the reason.
+func (p *Provisioner) SupportsKubernetesVersion(talosVersion, kubernetesVersion string) bool {
+	talos, err := compatibility.ParseTalosVersion(&machine.VersionInfo{Tag: talosVersion})
+	if err != nil {
+		return true
+	}
+
+	kubernetes, err := compatibility.ParseKubernetesVersion(
+		strings.TrimPrefix(kubernetesVersion, "v"),
+	)
+	if err != nil {
+		return true
+	}
+
+	err = kubernetes.SupportedWith(talos)
+
+	// The Talos SDK only knows a range of Talos minor versions. Its error has no type.
+	return err == nil || strings.HasPrefix(err.Error(), "compatibility with version")
+}
+
 // VersionSuffix returns an empty string since Talos uses plain semver tags.
 func (p *Provisioner) VersionSuffix() string {
 	return ""
@@ -563,25 +590,4 @@ func (p *Provisioner) VersionSuffix() string {
 // separate config mutation here.
 func (p *Provisioner) PrepareConfigForVersion(_ string, _ string) error {
 	return nil
-}
-
-// distributionVersionExceedsMachinerySupport reports whether the requested Talos
-// version is newer than the Talos machinery this KSail build vendors. KSail
-// generates machine configs with the vendored pkg/machinery, so it cannot
-// provision a Talos release newer than that machinery. talosmachineryversion.Tag
-// is embedded from the machinery module at compile time. Unparseable versions are
-// treated as within support so the create/validation path surfaces a real error
-// rather than silently skipping.
-func distributionVersionExceedsMachinerySupport(toVersion string) bool {
-	target, err := versionresolver.ParseVersion(toVersion)
-	if err != nil {
-		return false
-	}
-
-	machinery, err := versionresolver.ParseVersion(talosmachineryversion.Tag)
-	if err != nil {
-		return false
-	}
-
-	return machinery.Less(target)
 }

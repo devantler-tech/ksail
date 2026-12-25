@@ -384,6 +384,10 @@ For cloud volumes, use the `hcloud-volumes` storage class installed automaticall
 
 `ksail cluster update` reconciles the Talos OS version automatically: it follows the latest supported version when `spec.cluster.talos.version` is unset, or reconciles toward the pinned version when it is set (also overridable per run with `--distribution-version`). The same field governs `ksail cluster create`.
 
+:::caution[Docker]
+On Docker, a new Talos version deletes and recreates the cluster, including its data. KSail asks first, unless you pass `--yes`. Back up anything you need. The rolling upgrade below is for Hetzner.
+:::
+
 ```bash
 # Follow the latest supported Talos version
 ksail cluster update

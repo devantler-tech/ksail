@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"slices"
 	"strings"
@@ -58,6 +59,10 @@ type updateOrchestrator struct {
 	// cluster, so a baseline read before it is stale. It is set before each step
 	// that can write, never after, so a failed or partial step also counts.
 	versionsReconciled bool
+
+	// distributionTarget is the distribution version this run upgraded to, or would upgrade
+	// to in a dry run. It is empty when the distribution version stays as it is.
+	distributionTarget string
 }
 
 // clusterBaseline is the live configuration read before version reconciliation.
@@ -204,6 +209,12 @@ func (o *updateOrchestrator) runVerifiedProvisioner(
 		return diffErr
 	}
 
+	upgrader, ok := provisioner.(clusterupdate.Upgrader)
+	if ok {
+		// Version reconciliation has already said why.
+		dropSkippedVersions(o.cmd.Context(), io.Discard, upgrader, diff)
+	}
+
 	// Display changes summary
 	displayChangesSummary(o.cmd, diff)
 
@@ -306,12 +317,20 @@ func (o *updateOrchestrator) reconcileClusterVersions(
 		return false, nil
 	}
 
+	return o.reconcileVersions(
+		upgrader, versionresolver.NewPromotionAwareResolver(versionresolver.NewOCIResolver()),
+	)
+}
+
+// reconcileVersions reconciles both versions against the ones the resolver finds.
+func (o *updateOrchestrator) reconcileVersions(
+	upgrader clusterupdate.Upgrader,
+	resolver versionresolver.Resolver,
+) (bool, error) {
 	currentVersions, err := upgrader.GetCurrentVersions(o.cmd.Context(), o.clusterName)
 	if err != nil {
 		return false, fmt.Errorf("failed to get current versions: %w", err)
 	}
-
-	resolver := versionresolver.NewPromotionAwareResolver(versionresolver.NewOCIResolver())
 
 	// Distribution version first (the runtime must support the target K8s version).
 	recreated, err := o.reconcileDistributionVersion(upgrader, resolver, currentVersions)
@@ -323,9 +342,25 @@ func (o *updateOrchestrator) reconcileClusterVersions(
 		return true, nil
 	}
 
-	// Then Kubernetes version. A non-recreating distribution upgrade does not move
-	// the running Kubernetes version (Talos upgrades the OS only; Kind/K3d recreate,
-	// which returns above), so the versions fetched above are still current.
+	// Only a dry run gets here with a target that recreates the cluster.
+	if o.distributionTarget != "" {
+		version := recreatedKubernetesVersion(o.ctx, upgrader)
+		if version != "" {
+			notify.Infof(progressWriter(o.cmd),
+				"The recreated cluster gets Kubernetes %s.", version)
+
+			return false, nil
+		}
+	}
+
+	// Then Kubernetes version. A distribution upgrade in place does not move the running
+	// Kubernetes version, but it can raise the newest one the cluster can run.
+	if o.distributionTarget != "" && upgradesDistributionInPlace(upgrader) {
+		planned := *currentVersions
+		planned.DistributionVersion = o.distributionTarget
+		currentVersions = &planned
+	}
+
 	return o.reconcileKubernetesVersion(upgrader, resolver, currentVersions)
 }
 
@@ -391,7 +426,7 @@ func (o *updateOrchestrator) reconcileKubernetesVersion(
 		}
 
 		return o.executePinnedUpgrade(
-			upgrader, "Kubernetes", "Kubernetes", upgrader.UpgradeKubernetes, pin,
+			upgrader, kubernetesLabel, kubernetesLabel, upgrader.UpgradeKubernetes, pin,
 			currentVersions.KubernetesVersion,
 		)
 	}
@@ -399,17 +434,52 @@ func (o *updateOrchestrator) reconcileKubernetesVersion(
 	return o.executeVersionUpgrade(versionUpgradeParams{
 		upgrader:       upgrader,
 		resolver:       resolver,
-		upgradeType:    "Kubernetes",
+		upgradeType:    kubernetesLabel,
 		imageRef:       upgrader.KubernetesImageRef(),
 		currentVersion: currentVersions.KubernetesVersion,
 		suffix:         upgrader.VersionSuffix(),
 		applyFn:        upgrader.UpgradeKubernetes,
+		supported:      supportedKubernetesVersions(upgrader, currentVersions),
 	})
+}
+
+// upgradesDistributionInPlace reports whether a distribution upgrade keeps the cluster and
+// its Kubernetes version.
+func upgradesDistributionInPlace(upgrader clusterupdate.Upgrader) bool {
+	inPlace, ok := upgrader.(clusterupdate.InPlaceDistributionUpgrader)
+
+	return ok && inPlace.UpgradesDistributionInPlace()
+}
+
+// recordDistributionTarget remembers the distribution version the run ends on.
+func (o *updateOrchestrator) recordDistributionTarget(dimension, version string) {
+	if dimension == distributionLabel {
+		o.distributionTarget = version
+	}
+}
+
+// supportedKubernetesVersions returns the filter that leaves out Kubernetes versions the
+// cluster's distribution version cannot run. It is empty when there is no such limit.
+func supportedKubernetesVersions(
+	upgrader clusterupdate.Upgrader,
+	current *clusterupdate.VersionInfo,
+) []func(versionresolver.Version) bool {
+	limiter, ok := upgrader.(clusterupdate.KubernetesVersionLimiter)
+	if !ok {
+		return nil
+	}
+
+	return []func(versionresolver.Version) bool{func(version versionresolver.Version) bool {
+		return limiter.SupportsKubernetesVersion(current.DistributionVersion, version.Original)
+	}}
 }
 
 // distributionLabel names the distribution (OS) version dimension in user output
 // and as the PrepareConfigForVersion key.
 const distributionLabel = "distribution"
+
+// kubernetesLabel names the Kubernetes version dimension in the same places.
+const kubernetesLabel = "Kubernetes"
 
 // upgradeFunc is the signature for UpgradeKubernetes / UpgradeDistribution.
 type upgradeFunc func(ctx context.Context, clusterName, fromVersion, toVersion string) error
@@ -425,16 +495,29 @@ type versionUpgradeParams struct {
 	currentVersion string
 	suffix         string
 	applyFn        upgradeFunc
+	// supported leaves out versions the cluster cannot run.
+	supported []func(versionresolver.Version) bool
+}
+
+// skipsUpgrade reports whether the upgrader would skip an upgrade to a version, and says why.
+func (o *updateOrchestrator) skipsUpgrade(
+	upgrader clusterupdate.Upgrader,
+	label, version string,
+) bool {
+	return reportSkippedUpgrade(
+		o.cmd.Context(), progressWriter(o.cmd), upgrader, label, version,
+	)
 }
 
 // executeVersionUpgrade discovers available versions, computes an upgrade path,
 // and applies each step. For distributions requiring recreation, it jumps to the
 // latest version and triggers a single recreate.
 func (o *updateOrchestrator) executeVersionUpgrade(params versionUpgradeParams) (bool, error) {
-	if params.imageRef == "" {
+	if params.imageRef == "" ||
+		o.skipsUpgrade(params.upgrader, params.upgradeType, params.currentVersion) {
 		// This distribution has no separate image to discover versions from for
 		// this dimension (e.g. it bundles its version with Kubernetes); nothing to
-		// reconcile here.
+		// reconcile here. Nor is there for an upgrade that would be skipped.
 		return false, nil
 	}
 
@@ -448,6 +531,7 @@ func (o *updateOrchestrator) executeVersionUpgrade(params versionUpgradeParams) 
 
 	path, err := versionresolver.ComputeUpgradePath(
 		o.cmd.Context(), params.resolver, params.imageRef, params.currentVersion, params.suffix,
+		params.supported...,
 	)
 	if err != nil {
 		if params.upgradeType == distributionLabel &&
@@ -457,6 +541,8 @@ func (o *updateOrchestrator) executeVersionUpgrade(params versionUpgradeParams) 
 
 		return o.handleUpgradePathError(params.upgradeType, params.currentVersion, err)
 	}
+
+	o.reportRecreation(params.upgrader, params.upgradeType)
 
 	// Display upgrade path
 	notify.WriteMessage(notify.Message{
@@ -472,6 +558,8 @@ func (o *updateOrchestrator) executeVersionUpgrade(params versionUpgradeParams) 
 	})
 
 	if o.dryRun {
+		o.recordDistributionTarget(params.upgradeType, path[len(path)-1].Version.Original)
+
 		return o.reportVersionUpgradeDryRun(params.upgradeType, path)
 	}
 
@@ -495,7 +583,7 @@ func (o *updateOrchestrator) handleUpgradePathError(
 ) (bool, error) {
 	if errors.Is(err, versionresolver.ErrNoUpgradesAvailable) {
 		notify.Infof(progressWriter(o.cmd),
-			"%s is already at the latest stable version (%s)", upgradeType, currentVersion)
+			"%s is already at the latest supported version (%s)", upgradeType, currentVersion)
 
 		return false, nil
 	}
@@ -603,6 +691,8 @@ func (o *updateOrchestrator) applyRemainingUpgradeSteps(
 		})
 	}
 
+	o.recordDistributionTarget(params.upgradeType, targetVersion)
+
 	notify.WriteMessage(notify.Message{
 		Type: notify.SuccessType,
 		Content: fmt.Sprintf(
@@ -657,11 +747,24 @@ const (
 	pinnedVersionNewer                                      // Cluster is newer than the pinned version.
 )
 
+// reportRecreation says so when upgrading a version deletes the cluster.
+func (o *updateOrchestrator) reportRecreation(upgrader clusterupdate.Upgrader, label string) {
+	if versionUpgradeCategory(
+		o.ctx,
+		upgrader,
+		label,
+	) == clusterupdate.ChangeCategoryRecreateRequired {
+		notify.Infof(progressWriter(o.cmd),
+			"This %s upgrade deletes and recreates the cluster.", label)
+	}
+}
+
 // reportPinnedUpgradePreamble normalizes a pinned version for the given dimension
 // (label, e.g. "distribution" or "Kubernetes") and reports the no-op cases:
 // already at the pin, newer than the pin (downgrade guard), or dry-run. It returns
 // the normalized version and whether the caller should proceed with the upgrade.
 func (o *updateOrchestrator) reportPinnedUpgradePreamble(
+	upgrader clusterupdate.Upgrader,
 	label, rawPinnedVersion, currentVersion string,
 ) (string, bool, error) {
 	pinnedVersion, skipReason, err := normalizePinnedVersion(rawPinnedVersion, currentVersion)
@@ -684,6 +787,12 @@ func (o *updateOrchestrator) reportPinnedUpgradePreamble(
 	case pinnedVersionProceed:
 	}
 
+	if o.skipsUpgrade(upgrader, label, pinnedVersion) {
+		return pinnedVersion, false, nil
+	}
+
+	o.reportRecreation(upgrader, label)
+
 	notify.WriteMessage(notify.Message{
 		Type: notify.InfoType,
 		Content: fmt.Sprintf("%s upgrade capped at pinned version %s (current: %s)",
@@ -692,6 +801,7 @@ func (o *updateOrchestrator) reportPinnedUpgradePreamble(
 	})
 
 	if o.dryRun {
+		o.recordDistributionTarget(label, pinnedVersion)
 		notify.Infof(progressWriter(o.cmd),
 			"Dry run complete. Would upgrade %s to pinned version %s.", label, pinnedVersion)
 
@@ -717,7 +827,7 @@ func (o *updateOrchestrator) executePinnedUpgrade(
 	currentVersion string,
 ) (bool, error) {
 	pinnedVersion, proceed, err := o.reportPinnedUpgradePreamble(
-		label, rawPinnedVersion, currentVersion,
+		upgrader, label, rawPinnedVersion, currentVersion,
 	)
 	if err != nil || !proceed {
 		return false, err
@@ -738,6 +848,8 @@ func (o *updateOrchestrator) executePinnedUpgrade(
 			upgrader, label, dimension, pinnedVersion, currentVersion, upgradeErr,
 		)
 	}
+
+	o.recordDistributionTarget(dimension, pinnedVersion)
 
 	notify.WriteMessage(notify.Message{
 		Type:    notify.SuccessType,

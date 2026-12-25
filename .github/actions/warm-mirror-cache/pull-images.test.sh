@@ -8,12 +8,11 @@ fixture=$(mktemp -d)
 trap 'rm -rf "$fixture"' EXIT
 mkdir -p "$fixture/bin"
 
-# A pull marks itself as running, waits until a second one runs too, and refuses the references in
-# $REFUSED.
-cat >"$fixture/bin/docker" <<'SH'
+# A download marks itself as running, waits until a second one runs too, and refuses the references
+# in "refused".
+cat >"$fixture/bin/download" <<'SH'
 #!/usr/bin/env bash
-[[ "$1 $3" == "pull --quiet" ]] || exit 99
-printf '%s\n' "$2" >>"$FIXTURE/pulls"
+printf '%s\n' "$1" >>"$FIXTURE/pulls"
 : >"$FIXTURE/running.$$"
 for _ in $(seq 1 50); do
 	running=("$FIXTURE"/running.*)
@@ -24,9 +23,22 @@ for _ in $(seq 1 50); do
 	sleep 0.1
 done
 rm "$FIXTURE/running.$$"
-! grep -qxF -- "$2" "$FIXTURE/refused"
+! grep -qxF -- "$1" "$FIXTURE/refused"
 SH
-chmod +x "$fixture/bin/docker"
+cat >"$fixture/bin/docker" <<'SH'
+#!/usr/bin/env bash
+[[ "$1 $3" == "pull --quiet" && "$2" != localhost:* ]] || exit 99
+exec download "$2"
+SH
+# Only a mirror is filled with skopeo, and what it downloads is thrown away.
+cat >"$fixture/bin/skopeo" <<'SH'
+#!/usr/bin/env bash
+source=${*: -2:1} target=${*: -1}
+[[ "$1" == copy && "$source" == docker://localhost:* && "$target" == dir:* ]] || exit 99
+printf '%s\n' "${target#dir:}" >>"$FIXTURE/targets"
+exec download "${source#docker://}"
+SH
+chmod +x "$fixture/bin/"*
 
 fail() {
 	echo "FAIL: $1" >&2
@@ -46,6 +58,7 @@ library/nginx:1
 nginx:latest
 ghcr.io/refused/everywhere:v1
 quay.io/refused/mirror:v1
+quay.io/cilium/cilium:v1@sha256:abc
 TXT
 printf '%s\n' localhost:5001/refused/everywhere:v1 ghcr.io/refused/everywhere:v1 \
 	localhost:5002/refused/mirror:v1 >"$fixture/refused"
@@ -69,12 +82,17 @@ localhost:5001/refused/everywhere:v1
 ghcr.io/refused/everywhere:v1
 localhost:5002/refused/mirror:v1
 quay.io/refused/mirror:v1
+localhost:5002/cilium/cilium@sha256:abc
 TXT
 )
 [[ "$(sort "$fixture/pulls")" == "$want" ]] || fail "unexpected pulls: $(sort "$fixture/pulls")"
 [[ -e "$fixture/together" ]] || fail "the images were pulled one at a time"
 grep -qxF "FAILED ghcr.io/refused/everywhere:v1" <<<"$output" || fail "the failed image is not named"
-grep -qF "Pulled 10/11 images successfully" <<<"$output" || fail "wrong count"
+grep -qF "Pulled 11/12 images successfully" <<<"$output" || fail "wrong count"
+
+while IFS= read -r target; do
+	[[ ! -e "$target" ]] || fail "a downloaded image was left behind: $target"
+done <"$fixture/targets"
 
 [[ ! -s "$GITHUB_OUTPUT" ]] || fail "mirrors without every image must not be reused"
 

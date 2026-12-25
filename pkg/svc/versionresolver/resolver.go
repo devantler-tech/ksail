@@ -3,6 +3,7 @@ package versionresolver
 import (
 	"context"
 	"fmt"
+	"slices"
 
 	"github.com/google/go-containerregistry/pkg/name"
 	"github.com/google/go-containerregistry/pkg/v1/remote"
@@ -51,15 +52,18 @@ type UpgradeStep struct {
 }
 
 // ComputeUpgradePath discovers available versions from the registry, filters to
-// stable versions newer than currentTag, and returns an ordered upgrade path.
+// stable versions newer than currentTag, and returns an ordered upgrade path with the newest
+// patch of each minor version: patch releases can be skipped, minor versions cannot.
 // The suffix parameter filters versions by distribution-specific suffix (e.g., "k3s1").
 // Pass empty string to match only tags without a suffix.
+// With supported filters, the path ends at the newest version that all of them accept.
 func ComputeUpgradePath(
 	ctx context.Context,
 	resolver Resolver,
 	imageRef string,
 	currentTag string,
 	suffix string,
+	supported ...func(Version) bool,
 ) ([]UpgradeStep, error) {
 	current, err := ParseVersion(currentTag)
 	if err != nil {
@@ -90,19 +94,64 @@ func ComputeUpgradePath(
 	}
 
 	newer := NewerThan(stable, current)
+	newer = keepSupported(newer, current, func(version Version) bool {
+		return !slices.ContainsFunc(supported, func(accepts func(Version) bool) bool {
+			return !accepts(version)
+		})
+	})
+
 	if len(newer) == 0 {
 		return nil, fmt.Errorf(
-			"%w: already at latest stable version %s", ErrNoUpgradesAvailable, currentTag,
+			"%w: already at latest supported version %s", ErrNoUpgradesAvailable, currentTag,
 		)
 	}
 
-	steps := make([]UpgradeStep, 0, len(newer))
-	for _, v := range newer {
-		steps = append(steps, UpgradeStep{
-			Version:  v,
-			ImageRef: imageRef + ":" + v.Original,
-		})
+	return newestPatches(imageRef, newer), nil
+}
+
+// keepSupported drops the versions above the newest supported one. When the next minor version
+// is supported and the running one no longer is, it also drops the running one's patches.
+// Other unsupported versions stay: an upgrade cannot skip a minor version.
+func keepSupported(versions []Version, current Version, isSupported func(Version) bool) []Version {
+	versions = versions[:lastIndexFunc(versions, isSupported)+1]
+
+	next := slices.IndexFunc(versions, func(version Version) bool {
+		return version.Major != current.Major || version.Minor != current.Minor
+	})
+	if next > 0 && versions[next].Minor == current.Minor+1 &&
+		!isSupported(versions[next-1]) && isSupported(versions[next]) {
+		return versions[next:]
 	}
 
-	return steps, nil
+	return versions
+}
+
+// lastIndexFunc returns the index of the last version accept allows, or -1.
+func lastIndexFunc(versions []Version, accept func(Version) bool) int {
+	for i, version := range slices.Backward(versions) {
+		if accept(version) {
+			return i
+		}
+	}
+
+	return -1
+}
+
+// newestPatches turns ascending versions into upgrade steps, one per minor version.
+func newestPatches(imageRef string, versions []Version) []UpgradeStep {
+	steps := make([]UpgradeStep, 0, len(versions))
+
+	for _, version := range versions {
+		step := UpgradeStep{Version: version, ImageRef: imageRef + ":" + version.Original}
+
+		if last := len(steps) - 1; last >= 0 &&
+			steps[last].Version.Major == version.Major &&
+			steps[last].Version.Minor == version.Minor {
+			steps[last] = step
+		} else {
+			steps = append(steps, step)
+		}
+	}
+
+	return steps
 }

@@ -286,7 +286,7 @@ func TestInstall_CreateWithImagePull(t *testing.T) {
 		Once()
 
 	// Mock: pull image
-	pullReader := io.NopCloser(strings.NewReader("pulling..."))
+	pullReader := io.NopCloser(strings.NewReader(`{"status":"Pull complete"}`))
 	mockClient.EXPECT().
 		ImagePull(ctx, imageName, mock.Anything).
 		Return(pullReader, nil).
