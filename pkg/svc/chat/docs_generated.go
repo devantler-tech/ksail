@@ -803,6 +803,8 @@ func generatedDocumentation() string {
 		"\n",
 		"- 🟢 **In-place** — applied without disruption\n",
 		"- 🟡 **Reboot-required** — applied but requires node reboots\n",
+		"- 🟠 **Rolling recreate** — replaces nodes one at a time\n",
+		"- ⚠️ **Wipe-required** — wipes a disk partition on the nodes; refused without `--force-drain`\n",
 		"- 🔴 **Recreate-required** — requires full cluster recreation\n",
 		"\n",
 		"Outputs `No changes detected` when configuration is already in sync.\n",

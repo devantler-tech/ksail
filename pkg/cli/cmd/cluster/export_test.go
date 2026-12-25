@@ -554,6 +554,13 @@ func ExportComputeUpdateDiff(
 	return orchestrator.computeUpdateDiff(updater, nil)
 }
 
+// ExportAgreementCovers reports whether an answer to the changes in agreed also covers those in diff.
+func ExportAgreementCovers(agreed, diff *clusterupdate.UpdateResult) bool {
+	consent := &updateConsent{changes: changesNeedingConsent(agreed)}
+
+	return consent.covers(diff)
+}
+
 // ExportApplyOrReportChanges exposes the no-change state-repair boundary for tests.
 func ExportApplyOrReportChanges(
 	cmd *cobra.Command,

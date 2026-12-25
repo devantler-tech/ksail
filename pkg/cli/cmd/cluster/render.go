@@ -288,21 +288,20 @@ func writeDataRows(
 }
 
 // confirmDisruptiveChanges prompts for confirmation when the diff contains
-// disruptive changes (node reboots or rolling node replacement) and consent
+// disruptive changes (node reboots, partition wipes or rolling node replacement) and consent
 // (--yes, or the deprecated --force) was not given. It returns whether rolling
 // node replacement is authorized and whether the update should proceed.
 //
 // Rolling replacement is authorized by consent OR an interactive confirmation.
 // It is reported separately from the destructive --force-drain (which governs
 // partition wipes and PDB-bypassing drains) so that confirming a rolling
-// replacement never implicitly authorizes a wipe that may be discovered during
-// apply and was not shown in the prompt.
+// replacement never implicitly authorizes a wipe.
 func confirmDisruptiveChanges(
 	cmd *cobra.Command,
 	diff *clusterupdate.UpdateResult,
 	consent bool,
 ) (bool, bool) {
-	if !diff.HasRebootRequired() && !diff.HasRollingRecreate() {
+	if !diff.HasRebootRequired() && !diff.HasWipeRequired() && !diff.HasRollingRecreate() {
 		return consent, true
 	}
 
@@ -317,37 +316,20 @@ func confirmDisruptiveChanges(
 	return consent || diff.HasRollingRecreate(), true
 }
 
-// promptForDisruptiveChanges warns about reboot-required and rolling-recreate
-// changes and prompts the user to confirm. It returns true when the user
+// promptForDisruptiveChanges warns about reboot-required, wipe-required and
+// rolling-recreate changes and prompts the user to confirm. It returns true when the user
 // consents to proceed.
 func promptForDisruptiveChanges(cmd *cobra.Command, diff *clusterupdate.UpdateResult) bool {
 	var block strings.Builder
 
-	if diff.HasRollingRecreate() {
-		fmt.Fprintf(
-			&block,
-			"%d change(s) require rolling node replacement (one node at a time):\n",
-			len(diff.RollingRecreate),
-		)
-
-		for _, change := range diff.RollingRecreate {
-			fmt.Fprintf(
-				&block, "  ⚠ %s: %s → %s. %s\n",
-				change.Field, change.OldValue, change.NewValue, change.Reason,
-			)
-		}
-	}
-
-	if diff.HasRebootRequired() {
-		fmt.Fprintf(&block, "%d change(s) require node reboots:\n", len(diff.RebootRequired))
-
-		for _, change := range diff.RebootRequired {
-			fmt.Fprintf(
-				&block, "  ⚠ %s: %s → %s. %s\n",
-				change.Field, change.OldValue, change.NewValue, change.Reason,
-			)
-		}
-	}
+	writePromptChanges(
+		&block, "%d change(s) require rolling node replacement (one node at a time):\n",
+		diff.RollingRecreate,
+	)
+	writePromptChanges(
+		&block, "%d change(s) wipe a disk partition on the nodes:\n", diff.WipeRequired,
+	)
+	writePromptChanges(&block, "%d change(s) require node reboots:\n", diff.RebootRequired)
 
 	notify.Warningf(cmd.OutOrStderr(), "%s", strings.TrimRight(block.String(), "\n"))
 
@@ -357,6 +339,26 @@ func promptForDisruptiveChanges(cmd *cobra.Command, diff *clusterupdate.UpdateRe
 	)
 
 	return confirm.PromptForConfirmation(cmd.OutOrStdout())
+}
+
+// writePromptChanges lists the changes of one kind under a heading that counts them.
+func writePromptChanges(
+	block *strings.Builder,
+	headingFormat string,
+	changes []clusterupdate.Change,
+) {
+	if len(changes) == 0 {
+		return
+	}
+
+	fmt.Fprintf(block, headingFormat, len(changes))
+
+	for _, change := range changes {
+		fmt.Fprintf(
+			block, "  ⚠ %s: %s → %s. %s\n",
+			change.Field, change.OldValue, change.NewValue, change.Reason,
+		)
+	}
 }
 
 // ErrRecreateConsentRequired is returned when an update would delete and
