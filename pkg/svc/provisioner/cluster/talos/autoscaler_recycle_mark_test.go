@@ -474,6 +474,8 @@ func TestAutoscalerRecycleStartsOverBeforeClassification(t *testing.T) {
 
 // Any other change of the worker settings reaches the servers of an unfinished replacement by
 // replacing them all, also one that running servers could adopt.
+//
+//nolint:paralleltest // t.Setenv forbids parallel tests.
 func TestAutoscalerRecycleStartsOverForAnyChange(t *testing.T) {
 	t.Setenv(autoscalerRetryEnvironmentVariable, "test-token")
 
@@ -486,6 +488,34 @@ func TestAutoscalerRecycleStartsOverForAnyChange(t *testing.T) {
 
 			require.NoError(t, fixture.update(t, patchedConfigs(t, patch), inPlaceDiff()))
 			assert.Equal(t, []int{1, 2, 3}, fixture.deletedServers())
+			assert.Empty(t, fixture.mark(t))
+		})
+	}
+}
+
+// Every kind of change that running servers cannot adopt replaces them, whatever the
+// templates say.
+//
+//nolint:paralleltest // t.Setenv forbids parallel tests.
+func TestAutoscalerRecycleForEveryChangeThatNeedsNewServers(t *testing.T) {
+	t.Setenv(autoscalerRetryEnvironmentVariable, "test-token")
+
+	change := []clusterupdate.Change{{}}
+
+	for _, testCase := range []struct {
+		name string
+		diff *clusterupdate.UpdateResult
+	}{
+		{"wipe", &clusterupdate.UpdateResult{WipeRequired: change}},
+		{"recreate", &clusterupdate.UpdateResult{RecreateRequired: change}},
+		{"rolling recreate", &clusterupdate.UpdateResult{RollingRecreate: change}},
+	} {
+		t.Run(testCase.name, func(t *testing.T) {
+			fixture := startedWithServers(t, 1)
+			configs := patchedConfigs(t, "machine:\n  sysctls:\n    vm.max_map_count: \"262144\"\n")
+
+			require.NoError(t, fixture.update(t, configs, testCase.diff))
+			assert.Equal(t, []int{1}, fixture.deletedServers())
 			assert.Empty(t, fixture.mark(t))
 		})
 	}
