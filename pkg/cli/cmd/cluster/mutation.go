@@ -415,12 +415,12 @@ func validateEKSNameOverride(ctx *localregistry.Context, explicitName string) er
 	)
 }
 
-// runClusterCreationWorkflow performs the full cluster creation workflow.
+// createClusterAndComponents creates the registries, the cluster and its components.
 // This is the shared implementation used by both the create handler and
 // the update command's recreate flow.
 //
 //nolint:funlen // Sequential workflow steps are clearer kept together
-func runClusterCreationWorkflow(
+func createClusterAndComponents(
 	cmd *cobra.Command,
 	cfgManager *ksailconfigmanager.ConfigManager,
 	ctx *localregistry.Context,

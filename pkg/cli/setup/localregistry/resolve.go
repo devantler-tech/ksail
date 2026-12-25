@@ -39,6 +39,13 @@ func buildVerifyOptions(clusterCfg *v1alpha1.Cluster) oci.VerifyOptions {
 	}
 }
 
+// ClusterName returns the cluster name that the registries of this cluster are labelled with.
+func ClusterName(ctx *Context) string {
+	return resolveClusterName(
+		ctx.ClusterCfg, ctx.KindConfig, ctx.K3dConfig, ctx.TalosConfig, ctx.VClusterConfig,
+	)
+}
+
 func newRegistryContext(
 	clusterCfg *v1alpha1.Cluster,
 	kindConfig *kindv1alpha4.Cluster,
