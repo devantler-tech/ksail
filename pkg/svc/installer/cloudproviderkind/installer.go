@@ -3,13 +3,11 @@ package cloudproviderkindinstaller
 import (
 	"context"
 	"fmt"
-	"io"
 	"strings"
 
 	dockerclient "github.com/devantler-tech/ksail/v7/pkg/client/docker"
 	"github.com/docker/docker/api/types/container"
 	"github.com/docker/docker/api/types/filters"
-	"github.com/docker/docker/api/types/image"
 	"github.com/docker/docker/api/types/mount"
 	"github.com/docker/docker/api/types/network"
 )
@@ -222,18 +220,9 @@ func (c *Installer) ensureImage(ctx context.Context, imageName string) error {
 		return nil // Image exists
 	}
 
-	// Pull image
-	reader, err := c.dockerClient.ImagePull(ctx, imageName, image.PullOptions{})
+	err = dockerclient.PullImage(ctx, c.dockerClient, imageName)
 	if err != nil {
 		return fmt.Errorf("pull image: %w", err)
-	}
-
-	defer func() { _ = reader.Close() }()
-
-	// Consume pull output to complete the operation
-	_, err = io.Copy(io.Discard, reader)
-	if err != nil {
-		return fmt.Errorf("read pull output: %w", err)
 	}
 
 	return nil
