@@ -48,6 +48,21 @@ and the OCI artifact `ksail workload push` publishes for [GitOps reconciliation]
 The result: a registry that backs both your dev image builds and the GitOps artifact `workload push`
 produces — no external registry required to iterate locally.
 
+### What happens to your images
+
+- **Each project keeps its own images.** A new cluster never deploys what another project pushed, even
+  if both use the same names.
+- **Deleting a cluster keeps the images.** If you create it again from the same folder, it starts with
+  what you pushed last. To remove the images too, use `ksail cluster delete --delete-storage`. If you
+  move the project folder, the next new cluster starts with an empty registry.
+- **K3s is different.** Its registry is always empty in a new cluster.
+
+Earlier KSail versions stored the images of all projects in one Docker volume named `local-registry`.
+KSail never deletes or changes that volume, and a cluster created with such a version keeps using it.
+When you create the cluster again, its registry starts empty: build and push your images again, and run
+`ksail workload push`. If no cluster uses the old volume and you need none of its images, remove it
+with `docker volume rm local-registry`.
+
 ### Use an external registry
 
 `localRegistry.registry` is declarative in `ksail.yaml`, and the host can be an external registry such as

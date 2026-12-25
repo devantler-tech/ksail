@@ -228,8 +228,7 @@ func newCreateOptions(
 		Host:        registry.DefaultEndpointHost,
 		Port:        resolvePort(clusterCfg),
 		ClusterName: ctx.clusterName,
-		// Use base name for volume to share across clusters
-		VolumeName: registry.LocalRegistryBaseName,
+		VolumeName:  registry.BuildLocalRegistryVolumeName(ctx.clusterName, ctx.projectDir),
 	}
 }
 
