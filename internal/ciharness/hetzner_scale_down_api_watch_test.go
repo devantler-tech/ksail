@@ -42,7 +42,6 @@ func apiLog(answers string) string {
 func TestAPIWatchVerdict(t *testing.T) {
 	t.Parallel()
 
-
 	for _, scenario := range []struct {
 		name, log, reason string
 	}{
