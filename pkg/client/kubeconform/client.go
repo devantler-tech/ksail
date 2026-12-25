@@ -48,6 +48,8 @@ type Client struct {
 	retryBaseWait time.Duration
 	// retryMaxWait caps the exponential-backoff delay between retries.
 	retryMaxWait time.Duration
+	// catalogBaseURL is where schemas for custom resources are looked up.
+	catalogBaseURL string
 }
 
 // NewClient creates a new kubeconform client.
@@ -56,6 +58,7 @@ func NewClient() *Client {
 		maxRetryAttempts: defaultValidateMaxRetryAttempts,
 		retryBaseWait:    defaultValidateRetryBaseWait,
 		retryMaxWait:     defaultValidateRetryMaxWait,
+		catalogBaseURL:   catalogBaseURL,
 	}
 }
 
@@ -295,9 +298,18 @@ func (opts *ValidationOptions) Refreshing() bool {
 	return opts != nil && opts.schemaRefresh != nil
 }
 
+// cacheDirectory returns the selected schema cache or the shared default.
+func (opts *ValidationOptions) cacheDirectory() string {
+	if opts.CacheDirectory == "" {
+		return DefaultSchemaCacheDir()
+	}
+
+	return opts.CacheDirectory
+}
+
 // createValidator creates a kubeconform validator with the given options.
 func (c *Client) createValidator(opts *ValidationOptions) (validator.Validator, error) {
-	schemaLocations, err := validationSchemaLocations(opts)
+	schemaLocations, err := c.validationSchemaLocations(opts)
 	if err != nil {
 		return nil, err
 	}
@@ -311,7 +323,7 @@ func (c *Client) createValidator(opts *ValidationOptions) (validator.Validator, 
 
 // validationSchemaLocations preserves native order without letting an empty
 // exclusive selection silently restore the engine's implicit registries.
-func validationSchemaLocations(opts *ValidationOptions) ([]string, error) {
+func (c *Client) validationSchemaLocations(opts *ValidationOptions) ([]string, error) {
 	// The native engine restores defaults for an empty list. An exclusive choice
 	// must instead be explicit, including when missing schemas are normally ignored.
 	if opts.SchemaLocationsOnly {
@@ -339,10 +351,7 @@ func validationSchemaLocations(opts *ValidationOptions) ([]string, error) {
 
 	schemaLocations = append(schemaLocations, opts.SchemaLocations...)
 	if !opts.SchemaLocationsOnly {
-		schemaLocations = append(schemaLocations,
-			"https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/"+
-				"{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json",
-		)
+		schemaLocations = append(schemaLocations, c.catalogBaseURL+catalogPathTemplate)
 	}
 
 	return schemaLocations, nil
@@ -360,10 +369,7 @@ func (c *Client) createValidatorWithLocations(
 		skipKinds[kind] = struct{}{}
 	}
 
-	cacheDir := opts.CacheDirectory
-	if cacheDir == "" {
-		cacheDir = DefaultSchemaCacheDir()
-	}
+	cacheDir := opts.cacheDirectory()
 
 	err := os.MkdirAll(cacheDir, schemaCacheDirPerm)
 	if err != nil {
