@@ -20,7 +20,7 @@ The Omni provider is ideal when you:
 ## Prerequisites
 
 1. **Sidero Omni account** — Sign up at [siderolabs.com](https://www.siderolabs.com/omni/)
-2. **Registered machines** — At least one machine must be registered in your Omni instance and available for allocation (see [Omni docs: Register a Machine](https://omni.siderolabs.com/docs/how-to-guides/how-to-register-a-machine/)). Machines can be allocated dynamically via a machine class, statically by UUID list, or auto-discovered from the available pool when neither is configured.
+2. **Registered machines** — At least one machine must be registered in your Omni instance and available for allocation (see [Omni docs: Register a Machine](https://docs.siderolabs.com/omni/omni-cluster-setup/registering-machines/register-machines-with-omni)). Machines can be allocated dynamically via a machine class, statically by UUID list, or auto-discovered from the available pool when neither is configured.
 3. **Service account key** — Create one in the Omni web UI under **Settings → Service Accounts**; the key is a base64-encoded string
 4. **Omni API endpoint** — Your account-specific URL, typically `https://<account>.omni.siderolabs.io:443`
 5. **Docker** — Required locally for `ksail` CLI operations
@@ -260,7 +260,7 @@ spec:
       endpoint: "https://<account>.omni.siderolabs.io:443"
 ```
 
-**Cluster creation hangs or reports no nodes** — No machines are registered and available in your Omni instance. Log in to the [Omni web UI](https://omni.siderolabs.com/), navigate to **Machines**, and verify machines are registered and not already allocated. See [Omni docs: Register a Machine](https://omni.siderolabs.com/docs/how-to-guides/how-to-register-a-machine/).
+**Cluster creation hangs or reports no nodes** — No machines are registered and available in your Omni instance. Log in to the [Omni web UI](https://omni.siderolabs.com/), navigate to **Machines**, and verify machines are registered and not already allocated. See [Omni docs: Register a Machine](https://docs.siderolabs.com/omni/omni-cluster-setup/registering-machines/register-machines-with-omni).
 
 **`cloud provider requires an external registry`** — Omni-managed nodes cannot reach Docker-based local registries running on your machine. When `spec.cluster.localRegistry` is enabled, it must point to an internet-accessible registry (e.g., `ghcr.io/myorg`). KSail returns this error early if a non-external registry is configured.
 

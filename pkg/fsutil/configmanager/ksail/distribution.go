@@ -1076,7 +1076,7 @@ func (m *ConfigManager) resolveAKSNameFromContext() string {
 //  1. Initialize nodes with a providerID (spec.providerID)
 //  2. Write node labels that CSI DaemonSets require for scheduling
 //
-// See: https://www.talos.dev/latest/kubernetes-guides/configuration/cloud-provider/
+// See: https://kubernetes.io/docs/tasks/administer-cluster/running-cloud-controller/
 func externalCloudProviderPatches() []talosconfigmanager.Patch {
 	return []talosconfigmanager.Patch{
 		{
@@ -1100,7 +1100,7 @@ var (
 // per-role NetworkRuleConfig documents for control-plane and worker nodes.
 // When allowedCIDRs is non-empty, the CP rules restrict apid and kubernetes-api access
 // to the specified CIDR blocks and the cluster networks that need it, instead of 0.0.0.0/0.
-// See: https://www.talos.dev/latest/talos-guides/network/ingress-firewall/
+// See: https://docs.siderolabs.com/talos/v1.14/networking/ingress-firewall
 func ingressFirewallPatches(
 	networkCIDR string,
 	cniPort int,

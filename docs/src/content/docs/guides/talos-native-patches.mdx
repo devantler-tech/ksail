@@ -54,8 +54,9 @@ To enable CDI (Talos 1.13+ default), simply delete this patch file.
 Remove `spec.cluster.oidc.*` from `ksail.yaml`. Manage OIDC configuration directly in
 `talos/cluster/oidc.yaml` (created by `ksail project init --oidc-issuer-url=...`).
 
-See [Talos OIDC docs](https://docs.siderolabs.com/talos/v1.13/kubernetes-guides/configuration/oidc/) for the full
-patch format.
+On Talos 1.14 and later, this file is a `KubeAuthenticationConfig` document. See
+[the Talos reference](https://docs.siderolabs.com/talos/v1.14/reference/configuration/kubernetes/kubeauthenticationconfig)
+for its format.
 
 ### Ingress Firewall
 
@@ -75,7 +76,7 @@ See [Talos Ingress Firewall docs](https://docs.siderolabs.com/talos/v1.13/networ
 Remove `spec.cluster.talos.imageVerification` from `ksail.yaml`. Add an `ImageVerificationConfig`
 document directly to `talos/cluster/image-verification.yaml`.
 
-See [Talos Image Verification docs](https://docs.siderolabs.com/talos/v1.13/talos-guides/configuration/image-verification/).
+See [Talos Image Verification docs](https://docs.siderolabs.com/talos/v1.14/security/verifying-image-signatures).
 
 ## Patch Directory Structure
 
