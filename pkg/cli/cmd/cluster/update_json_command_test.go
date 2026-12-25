@@ -33,6 +33,8 @@ type updatableUpgraderFake struct {
 	onTargetCheck func()
 	// skipReason is why distribution upgrades are skipped.
 	skipReason error
+	// running is the cluster GetCurrentConfig reports; nil matches writeTestConfigFiles.
+	running *v1alpha1.ClusterSpec
 }
 
 func (f *updatableUpgraderFake) CheckDistributionUpgrade(context.Context, string) error {
@@ -74,6 +76,10 @@ func (f *updatableUpgraderFake) GetCurrentConfig(
 	context.Context, string,
 ) (*v1alpha1.ClusterSpec, *v1alpha1.ProviderSpec, error) {
 	f.reads++
+
+	if f.running != nil {
+		return f.running, nil, nil
+	}
 
 	// Match the distribution and provider writeTestConfigFiles declares, so the
 	// spec diff reports no recreation and only the fake's own diff remains.

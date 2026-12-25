@@ -117,7 +117,9 @@ Previews all detected configuration changes without applying them. Each change i
 - 🟡 **Reboot-required** — applied but requires node reboots
 - 🔴 **Recreate-required** — requires full cluster recreation
 
-Outputs `No changes detected` when configuration is already in sync.
+A version upgrade that the update would do is listed too, with the old version, the new version and the number of upgrade steps. That includes clusters without a pinned version, which follow the newest supported release.
+
+Outputs `No changes detected` when configuration and versions are already in sync.
 
 ### What happens when I run `ksail cluster update` with no changes?
 

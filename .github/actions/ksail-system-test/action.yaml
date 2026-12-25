@@ -712,8 +712,7 @@ runs:
           echo "✅ No recreation needed for the cluster the earlier release created (dry run)"
           exit 0
         fi
-        # A planned version upgrade is printed apart from the change summary, which can
-        # still say "No changes detected" (#8542), so check for it on its own.
+        # Name a planned version upgrade, instead of only reporting unexpected changes.
         if grep -qE "upgrade path: |Dry run complete\. No [a-z]+ upgrades applied" "$DRY_RUN_LOG"; then
           echo "❌ ERROR: the dry run plans a version upgrade on the cluster it just created"
           echo "The no-op update must not upgrade Kubernetes or the distribution (#8543)."

@@ -217,6 +217,9 @@ type Change struct {
 	Category ChangeCategory
 	// Reason explains why this change has its category.
 	Reason string
+	// Steps is how many version upgrades one after another reach the new version. Zero for
+	// other changes.
+	Steps int
 }
 
 // UpdateResult describes the outcome of a cluster update operation.

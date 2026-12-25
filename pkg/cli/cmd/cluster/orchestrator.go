@@ -63,6 +63,9 @@ type updateOrchestrator struct {
 	// distributionTarget is the distribution version this run upgraded to, or would upgrade
 	// to in a dry run. It is empty when the distribution version stays as it is.
 	distributionTarget string
+
+	// plannedUpgrades lists the upgrades that a dry run would do.
+	plannedUpgrades clusterupdate.UpdateResult
 }
 
 // clusterBaseline is the live configuration read before version reconciliation.
@@ -215,6 +218,8 @@ func (o *updateOrchestrator) runVerifiedProvisioner(
 		dropSkippedVersions(o.cmd.Context(), io.Discard, upgrader, diff)
 	}
 
+	o.mergePlannedUpgrades(diff)
+
 	// Display changes summary
 	displayChangesSummary(o.cmd, diff)
 
@@ -228,6 +233,7 @@ func (o *updateOrchestrator) runVerifiedProvisioner(
 // require recreation.
 func (o *updateOrchestrator) runWithoutUpdater() error {
 	specDiff := computeSpecOnlyDiff(o.cmd, o.ctx)
+	o.mergePlannedUpgrades(specDiff)
 
 	return o.applySpecOnlyDiff(specDiff)
 }
@@ -348,6 +354,11 @@ func (o *updateOrchestrator) reconcileVersions(
 		if version != "" {
 			notify.Infof(progressWriter(o.cmd),
 				"The recreated cluster gets Kubernetes %s.", version)
+			mergeRecreatedVersion(&o.plannedUpgrades, versionDimension{
+				label:            kubernetesLabel,
+				currentVersion:   currentVersions.KubernetesVersion,
+				recreatedVersion: version,
+			})
 
 			return false, nil
 		}
@@ -559,6 +570,10 @@ func (o *updateOrchestrator) executeVersionUpgrade(params versionUpgradeParams) 
 
 	if o.dryRun {
 		o.recordDistributionTarget(params.upgradeType, path[len(path)-1].Version.Original)
+		o.planUpgrade(
+			params.upgrader, params.upgradeType, params.currentVersion,
+			path[len(path)-1].Version.Original, latestVersionReason, len(path),
+		)
 
 		return o.reportVersionUpgradeDryRun(params.upgradeType, path)
 	}
@@ -802,6 +817,9 @@ func (o *updateOrchestrator) reportPinnedUpgradePreamble(
 
 	if o.dryRun {
 		o.recordDistributionTarget(label, pinnedVersion)
+		o.planUpgrade(
+			upgrader, label, currentVersion, pinnedVersion, pinnedViaConfigurationReason, 1,
+		)
 		notify.Infof(progressWriter(o.cmd),
 			"Dry run complete. Would upgrade %s to pinned version %s.", label, pinnedVersion)
 

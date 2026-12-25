@@ -29,6 +29,10 @@ func (o *updateOrchestrator) reconcileDistributionImage(
 	if o.dryRun {
 		notify.Infof(progressWriter(o.cmd), "Would reconcile distribution image at %s.", version)
 
+		o.plannedUpgrades.RebootRequired = append(
+			o.plannedUpgrades.RebootRequired, distributionImageChange(),
+		)
+
 		return false, nil
 	}
 
