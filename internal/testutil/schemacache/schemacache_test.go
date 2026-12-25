@@ -15,7 +15,16 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestMain(m *testing.M) { os.Exit(schemacache.RunFunc(m.Run)) }
+// homeBefore is the home directory from before RunFunc replaced it.
+//
+//nolint:gochecknoglobals // Only TestMain runs before RunFunc.
+var homeBefore string
+
+func TestMain(m *testing.M) {
+	homeBefore, _ = os.UserHomeDir()
+
+	os.Exit(schemacache.RunFunc(m.Run))
+}
 
 // TestStoredSchemasMatchTheirObjectID proves that no copy differs from the object ID
 // recorded in sources.txt. It does not ask upstream whether the record is right.
@@ -41,6 +50,7 @@ func TestRunFuncUsesAThrowawayCache(t *testing.T) {
 
 	home, err := os.UserHomeDir()
 	require.NoError(t, err)
+	require.NotEqual(t, homeBefore, home)
 
 	cache := kubeconform.DefaultSchemaCacheDir()
 	require.True(t, strings.HasPrefix(cache, home+string(filepath.Separator)), cache)
