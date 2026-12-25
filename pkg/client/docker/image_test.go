@@ -26,7 +26,7 @@ func TestPullImage(t *testing.T) {
 
 		mockClient.EXPECT().
 			ImagePull(ctx, "nginx:latest", mock.Anything).
-			Return(io.NopCloser(strings.NewReader("pulling...")), nil).
+			Return(io.NopCloser(strings.NewReader(`{"status":"Pulling from library/nginx"}`)), nil).
 			Once()
 
 		err := docker.PullImage(ctx, mockClient, "nginx:latest")
@@ -70,6 +70,25 @@ func TestPullImage(t *testing.T) {
 		assert.Contains(t, err.Error(), "reading image pull output")
 	})
 
+	t.Run("returns the error that Docker reports during the download", func(t *testing.T) {
+		t.Parallel()
+
+		mockClient := docker.NewMockAPIClient(t)
+		ctx := context.Background()
+		output := `{"status":"Pulling fs layer","id":"a1"}
+{"errorDetail":{"message":"unexpected EOF"},"error":"unexpected EOF"}
+`
+
+		mockClient.EXPECT().
+			ImagePull(ctx, "registry:3", mock.Anything).
+			Return(io.NopCloser(strings.NewReader(output)), nil).
+			Once()
+
+		err := docker.PullImage(ctx, mockClient, "registry:3")
+
+		require.ErrorContains(t, err, "unexpected EOF")
+	})
+
 	t.Run("returns error when closing reader fails", func(t *testing.T) {
 		t.Parallel()
 
@@ -78,7 +97,7 @@ func TestPullImage(t *testing.T) {
 
 		// Use a reader that reads OK but fails on Close
 		failCloser := &failingCloser{
-			Reader: strings.NewReader("output"),
+			Reader: strings.NewReader(`{"status":"Pull complete"}`),
 			err:    errors.New("close error"),
 		}
 
