@@ -78,8 +78,15 @@ func TestLoad_NodeCountsOfACommand(t *testing.T) {
 			controlPlanes: 1,
 		},
 		"environment": {
-			env:           map[string]string{"KSAIL_SPEC_CLUSTER_CONTROLPLANES": "1"},
-			controlPlanes: 1,
+			env: map[string]string{
+				"KSAIL_SPEC_CLUSTER_CONTROLPLANES": "5", "KSAIL_SPEC_CLUSTER_WORKERS": "4",
+			},
+			controlPlanes: 5,
+			workers:       4,
+		},
+		"environment, named like the flag": {
+			env:           map[string]string{"KSAIL_CONTROL_PLANES": "5"},
+			controlPlanes: 5,
 			workers:       2,
 		},
 	}

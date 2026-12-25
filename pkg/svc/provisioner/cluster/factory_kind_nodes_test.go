@@ -3,6 +3,7 @@ package clusterprovisioner_test
 import (
 	"testing"
 
+	"github.com/devantler-tech/ksail/v7/pkg/apis/cluster/v1alpha1"
 	kindconfigmanager "github.com/devantler-tech/ksail/v7/pkg/fsutil/configmanager/kind"
 	clusterprovisioner "github.com/devantler-tech/ksail/v7/pkg/svc/provisioner/cluster"
 	"github.com/stretchr/testify/assert"
@@ -46,9 +47,9 @@ func TestApplyKindNodeCounts_KeepsNodeSettings(t *testing.T) {
 	assert.Equal(t, controlPlane.ExtraPortMappings, config.Nodes[0].ExtraPortMappings)
 }
 
-// TestKindRegistryMounts checks that the mirror mounts "ksail project init" wrote are dropped, so that
-// KSail configures those mirrors itself, and that the user's own registry mount reaches every node.
-func TestKindRegistryMounts(t *testing.T) {
+// TestKindMounts checks that the mirror mounts "ksail project init" wrote are dropped, so that KSail
+// configures those mirrors itself, and that an added node gets the user's mounts it cannot do without.
+func TestKindMounts(t *testing.T) {
 	t.Parallel()
 
 	scaffolded := v1alpha4.Mount{
@@ -60,16 +61,21 @@ func TestKindRegistryMounts(t *testing.T) {
 		HostPath:      "/home/someone/registry",
 		ContainerPath: "/etc/containerd/certs.d/registry.example.com",
 	}
+	issuer := v1alpha4.Mount{
+		HostPath: "/home/someone/ca.crt", ContainerPath: v1alpha1.OIDCCAContainerPath,
+	}
 	data := v1alpha4.Mount{HostPath: "/data", ContainerPath: "/data"}
 
-	config := &v1alpha4.Cluster{Nodes: []v1alpha4.Node{{
-		Role:        v1alpha4.ControlPlaneRole,
-		ExtraMounts: []v1alpha4.Mount{scaffolded, own, data},
-	}}}
+	config := &v1alpha4.Cluster{Nodes: []v1alpha4.Node{
+		{Role: v1alpha4.ControlPlaneRole, ExtraMounts: []v1alpha4.Mount{scaffolded, issuer, data}},
+		{Role: v1alpha4.WorkerRole, ExtraMounts: []v1alpha4.Mount{scaffolded, own}},
+	}}
 	clusterprovisioner.ExportRemoveScaffoldedMirrorMounts(config, "registries/moved-later")
-	clusterprovisioner.ExportApplyKindNodeCounts(config, 1, 1)
+	clusterprovisioner.ExportApplyKindNodeCounts(config, 2, 2)
 
-	require.Len(t, config.Nodes, 2)
-	assert.Equal(t, []v1alpha4.Mount{own, data}, config.Nodes[0].ExtraMounts)
-	assert.Equal(t, []v1alpha4.Mount{own}, config.Nodes[1].ExtraMounts)
+	require.Len(t, config.Nodes, 4)
+	assert.Equal(t, []v1alpha4.Mount{issuer, data}, config.Nodes[0].ExtraMounts)
+	assert.Equal(t, []v1alpha4.Mount{issuer, own}, config.Nodes[1].ExtraMounts)
+	assert.Equal(t, []v1alpha4.Mount{own}, config.Nodes[2].ExtraMounts)
+	assert.Equal(t, []v1alpha4.Mount{own}, config.Nodes[3].ExtraMounts)
 }

@@ -266,26 +266,34 @@ func nodesOfRole(configured []v1alpha4.Node, role v1alpha4.NodeRole, count int) 
 		nodes = append(nodes, node)
 	}
 
-	plain := v1alpha4.Node{Role: role, Image: kindconfigmanager.DefaultKindNodeImage}
-	if len(configured) > 0 {
-		plain.ExtraMounts = registryMounts(configured[0])
-	}
-
 	for len(nodes) < count {
-		nodes = append(nodes, plain)
+		nodes = append(nodes, v1alpha4.Node{
+			Role:        role,
+			Image:       kindconfigmanager.DefaultKindNodeImage,
+			ExtraMounts: neededMounts(configured, role),
+		})
 	}
 
 	return nodes
 }
 
-// registryMounts returns the node's mounts that tell containerd how to reach a registry. KSail does
-// not configure a registry that is mounted on any node, so an added node needs the mount as well.
-func registryMounts(node v1alpha4.Node) []v1alpha4.Mount {
+// neededMounts returns the mounts from kind.yaml that a node added to the cluster cannot do without:
+// how to reach a registry, because KSail does not configure one that is mounted on any node, and for a
+// control plane the certificate of the OIDC issuer, because kubeadm gives every API server its path.
+func neededMounts(configured []v1alpha4.Node, role v1alpha4.NodeRole) []v1alpha4.Mount {
 	var mounts []v1alpha4.Mount
 
-	for _, mount := range node.ExtraMounts {
-		if strings.HasPrefix(mount.ContainerPath, containerdRegistryDir) {
-			mounts = append(mounts, mount)
+	for _, node := range configured {
+		for _, mount := range node.ExtraMounts {
+			needed := strings.HasPrefix(mount.ContainerPath, containerdRegistryDir) ||
+				(role == v1alpha4.ControlPlaneRole &&
+					mount.ContainerPath == v1alpha1.OIDCCAContainerPath)
+
+			if needed && !slices.ContainsFunc(mounts, func(known v1alpha4.Mount) bool {
+				return known.ContainerPath == mount.ContainerPath
+			}) {
+				mounts = append(mounts, mount)
+			}
 		}
 	}
 
