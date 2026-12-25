@@ -3,6 +3,7 @@ package mirrorregistry
 import (
 	"errors"
 	"fmt"
+	"slices"
 
 	"github.com/devantler-tech/ksail/v7/pkg/apis/cluster/v1alpha1"
 	dockerhelpers "github.com/devantler-tech/ksail/v7/pkg/cli/dockerutil"
@@ -152,6 +153,8 @@ func deleteRegistriesByInfoCore(
 			return fmt.Errorf("failed to create registry manager: %w", mgrErr)
 		}
 
+		reportKeptVolume(cmd, registries, deleteVolumes)
+
 		names, deleteErr := registryMgr.DeleteRegistriesByInfo(
 			cmd.Context(),
 			registries,
@@ -210,6 +213,8 @@ func deleteRegistriesOnNetworkCore(
 			registryNames = append(registryNames, reg.Name)
 		}
 
+		reportKeptVolume(cmd, registries, deleteVolumes)
+
 		// Delete filtered registries by their info
 		_, deleteErr := registryMgr.DeleteRegistriesByInfo(
 			cmd.Context(),
@@ -224,6 +229,29 @@ func deleteRegistriesOnNetworkCore(
 	})
 
 	return registryNames, found, err
+}
+
+// reportKeptVolume tells the user when the storage of a registry stays, although they asked to delete
+// storage: a cluster of an earlier version keeps its images in a volume that all projects shared.
+func reportKeptVolume(
+	cmd *cobra.Command,
+	registries []dockerclient.RegistryInfo,
+	deleteVolumes bool,
+) {
+	if !deleteVolumes || !slices.ContainsFunc(registries, func(reg dockerclient.RegistryInfo) bool {
+		return reg.VolumeName == dockerclient.SharedRegistryVolumeName
+	}) {
+		return
+	}
+
+	notify.WriteMessage(notify.Message{
+		Type: notify.InfoType,
+		Content: "keeping the Docker volume '%s': an earlier KSail version stored the images of all " +
+			"your projects in it. When no cluster uses it and you need none of them, remove it " +
+			"with 'docker volume rm %s'",
+		Args:   []any{dockerclient.SharedRegistryVolumeName, dockerclient.SharedRegistryVolumeName},
+		Writer: cmd.OutOrStdout(),
+	})
 }
 
 // displayRegistryCleanupOutputWithTimer shows the cleanup stage output for deleted registries.

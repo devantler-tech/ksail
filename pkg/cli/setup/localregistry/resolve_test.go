@@ -459,7 +459,7 @@ func TestNewCreateOptions(t *testing.T) {
 	assert.Equal(t, registry.BuildLocalRegistryName("my-cluster"), opts.Name)
 	assert.Equal(t, registry.DefaultEndpointHost, opts.Host)
 	assert.Equal(t, "my-cluster", opts.ClusterName)
-	assert.Equal(t, registry.LocalRegistryBaseName, opts.VolumeName)
+	assert.Equal(t, registry.BuildLocalRegistryName("my-cluster"), opts.VolumeName)
 }
 
 // TestBuildVerifyOptions verifies verify options are built correctly.

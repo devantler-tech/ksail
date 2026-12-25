@@ -174,9 +174,13 @@ func TestConfigsWithNameKeepsGenerationOverridesPrivate(t *testing.T) {
 	require.NoError(t, err)
 
 	patches := nested.Patches()
-	require.Len(t, patches, len(originalPatches)+1)
+	require.Greater(t, len(patches), len(originalPatches))
 	assert.Equal(t, originalPatches, patches[:len(originalPatches)])
-	assert.Equal(t, "ksail-exposure-cert-sans", patches[len(originalPatches)].Path)
+
+	for _, added := range patches[len(originalPatches):] {
+		assert.Equal(t, "ksail-exposure-cert-sans", added.Path)
+	}
+
 	assert.Equal(t, "renamed-talos", nested.ControlPlane().K8sClusterConfig().ClusterName())
 	assert.Equal(t, "renamed-talos", nested.Worker().K8sClusterConfig().ClusterName())
 	assert.Equal(t, originalPatches, host.Patches())

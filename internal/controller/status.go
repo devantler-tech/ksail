@@ -38,6 +38,8 @@ func (r *ClusterReconciler) fail(
 ) (ctrl.Result, error) {
 	before := cluster.Status.DeepCopy()
 
+	settleOwnership(cluster)
+
 	cluster.Status.Phase = v1alpha1.ClusterPhaseFailed
 	cluster.Status.ObservedGeneration = cluster.Generation
 
