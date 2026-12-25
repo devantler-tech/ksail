@@ -148,6 +148,39 @@ func TestOnlyAMissingSchemaIsRemembered(t *testing.T) {
 	}
 }
 
+// TestUnansweredRequestIsNotRememberedAsMissing covers a catalog that drops the
+// connection or stops in the middle of its answer.
+func TestUnansweredRequestIsNotRememberedAsMissing(t *testing.T) {
+	t.Parallel()
+
+	for name, answer := range map[string]http.HandlerFunc{
+		"dropped": func(http.ResponseWriter, *http.Request) {
+			panic(http.ErrAbortHandler)
+		},
+		"cut off": func(writer http.ResponseWriter, _ *http.Request) {
+			writer.Header().Set("Content-Length", "100")
+			_, _ = writer.Write([]byte("{"))
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			server := httptest.NewServer(answer)
+			t.Cleanup(server.Close)
+
+			client := newFastRetryClient()
+			client.SetCatalogBaseURL(server.URL + "/")
+
+			directory := t.TempDir()
+
+			require.Error(t, client.ValidateBytes(
+				t.Context(), "a.yaml", []byte(widget), ignoreMissing(directory),
+			))
+			require.Empty(t, missingRecords(t, directory))
+		})
+	}
+}
+
 func TestExcludedKindIsNotRememberedAsMissing(t *testing.T) {
 	t.Parallel()
 
