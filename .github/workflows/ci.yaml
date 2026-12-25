@@ -1868,6 +1868,61 @@ jobs:
                   printf "::error::Network error in a failed test, a rerun may pass: %s\n" "$name" ;;
               esac
             done <<< "$network_failures"
+            # Say where and how a test failed, so one random failure is enough to
+            # find its cause. Only test file names, line numbers and these fixed
+            # words are printed. A timeout or a crash outside the test itself fails
+            # the package without failing a test, so report those with the package.
+            causes="$(jq -Rnr '
+              def kind:
+                if test("^panic: test timed out after") then "timed out"
+                elif test("^panic: ") then "panic"
+                elif test("connection refused") then "connection refused"
+                elif test("connection reset by peer") then "connection reset"
+                elif test("cannot assign requested address|address already in use") then "no free port"
+                elif test("too many open files") then "too many open files"
+                elif test("context deadline exceeded|Client\\.Timeout exceeded") then "deadline exceeded"
+                elif test("\\bEOF\\b") then "connection closed"
+                else empty end;
+              def place:
+                capture("^\\s+(\\S*/)?(?<place>[a-z0-9_]{1,80}_test\\.go:[0-9]{1,6})(:| \\+0x)") | .place;
+              def details: ((.kinds | unique) + .places[-3:]) | join(", ");
+              limit(10; foreach (inputs | fromjson? | objects
+                | select(.Package | strings
+                    | test("^github\\.com/devantler-tech/ksail/v7(/[[:alnum:]_.-]+)*$"))) as $event
+                ({tests: {}, seen: {}, emit: []};
+                  .emit = []
+                  | $event.Package as $package
+                  | if $event.Action == "output" and ($event.Test | type) == "string"
+                      and ($event.Output | type) == "string"
+                    then ([$event.Output | kind]) as $kinds
+                      | ([$event.Output | place]) as $places
+                      | if $kinds + $places == [] then .
+                        else (.tests[$package][$event.Test] // {kinds: [], places: []}) as $old
+                          | .tests[$package][$event.Test] = {
+                              kinds: ($old.kinds + $kinds | unique),
+                              places: (($old.places - $places) + $places)[-3:]}
+                        end
+                    elif ($event.Action | IN("pass", "skip", "fail")) then
+                      (.tests[$package] // {}) as $tests
+                      | (if $event.Action != "fail" then []
+                         elif ($event.Test | type) == "string" then
+                           [$tests[$event.Test] | values | {test: $event.Test, details: details}]
+                         else [$tests | to_entries[] | select(.value.kinds | any(. == "panic" or . == "timed out"))
+                           | {test: .key, details: (.value | details)}] end) as $found
+                      | (if ($event.Test | type) == "string" then del(.tests[$package][$event.Test])
+                         else del(.tests[$package]) end)
+                      | reduce ($found[] | (.test | split("/")[0]) as $test
+                          | select($test | test("^Test[A-Z0-9_][A-Za-z0-9_]{0,127}$"))
+                          | $package + "/" + $test + ": " + .details) as $line
+                          (.; if .seen[$line] then . else .seen[$line] = true | .emit += [$line] end)
+                    else . end;
+                  .emit[]))
+            ' "$sandbox/test.log")"
+            while IFS= read -r cause; do
+              if [ -n "$cause" ]; then
+                printf "::error::Cause of a failed test: %s\n" "$cause"
+              fi
+            done <<< "$causes"
             # BuildEvent output may identify a runner resource failure, but it
             # can also contain private paths and test data. Emit fixed labels
             # only; ordinary test Output must never become a build diagnosis.
