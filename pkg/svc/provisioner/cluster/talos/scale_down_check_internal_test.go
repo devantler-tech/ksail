@@ -1,13 +1,16 @@
 package talosprovisioner
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"testing"
 
 	"github.com/devantler-tech/ksail/v7/pkg/apis/cluster/v1alpha1"
+	talosconfigmanager "github.com/devantler-tech/ksail/v7/pkg/fsutil/configmanager/talos"
 	"github.com/devantler-tech/ksail/v7/pkg/svc/provisioner/cluster/clusterupdate"
 	"github.com/hetznercloud/hcloud-go/v2/hcloud"
+	talosconfig "github.com/siderolabs/talos/pkg/machinery/config"
 	"github.com/stretchr/testify/require"
 	corev1 "k8s.io/api/core/v1"
 )
@@ -106,6 +109,30 @@ func TestARefusedRemovalStopsTheUpdateBeforeItsFirstChange(t *testing.T) {
 	}
 }
 
+// useRunningFloatingIPConfig lets every node run the configuration of its floating address, so
+// the removal is the only planned change.
+func useRunningFloatingIPConfig(t *testing.T, fixture *removalFixture) {
+	t.Helper()
+
+	configs, err := talosconfigmanager.NewDefaultConfigsWithPatches(nil)
+	require.NoError(t, err)
+	configs, err = configs.WithEndpoint(fixture.floatingAddress)
+	require.NoError(t, err)
+	configs, err = configs.WithCertSANs([]string{fixture.floatingAddress})
+	require.NoError(t, err)
+	configs, err = configs.WithHetznerVIP(fixture.floatingAddress, "fixture-token")
+	require.NoError(t, err)
+
+	fixture.provisioner.hetznerOpts = &v1alpha1.OptionsHetzner{
+		FloatingIPEnabled: true, TokenEnvVar: "KSAIL_TEST_UNSET_HCLOUD_TOKEN",
+	}
+	fixture.provisioner.nodeConfigFetcher = func(
+		context.Context, string,
+	) (talosconfig.Provider, error) {
+		return configs.ControlPlane(), nil
+	}
+}
+
 // The update command calls CheckUpdate before it upgrades any version.
 func TestCheckUpdateRefusesAControlPlaneRemoval(t *testing.T) {
 	t.Parallel()
@@ -130,7 +157,7 @@ func TestCheckUpdateRefusesAControlPlaneRemoval(t *testing.T) {
 			t.Parallel()
 
 			fixture := newRemovalFixture(t)
-			fixture.provisioner.hetznerOpts = &v1alpha1.OptionsHetzner{FloatingIPEnabled: true}
+			useRunningFloatingIPConfig(t, fixture)
 
 			test.configure(fixture)
 
