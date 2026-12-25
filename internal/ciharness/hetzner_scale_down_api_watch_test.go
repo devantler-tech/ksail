@@ -48,12 +48,19 @@ func TestAPIWatchVerdict(t *testing.T) {
 		{name: "every request answered", log: apiLog(steady) + "end\n"},
 		{name: "single failures apart", log: apiLog("...x....x...") + "end\n"},
 		{
-			name: "two failures in a row", log: apiLog("....xx......") + "end\n",
-			reason: "the API was away: 2 failures in a row",
+			name: "away for the whole limit", log: apiLog("....xxxx....") + "end\n",
 		},
 		{
-			name: "away at the end", log: apiLog("..........xx") + "end\n",
-			reason: "the API was away",
+			name: "away for longer than the limit", log: apiLog("....xxxxx...") + "end\n",
+			reason: "the API was away too long",
+		},
+		{
+			name: "away at the end", log: apiLog(".........."+"xxxxxx") + "end\n",
+			reason: "the API was away too long",
+		},
+		{
+			name: "away at the start", log: apiLog("xxxxxx"+"..........") + "end\n",
+			reason: "the API was away too long",
 		},
 		{
 			name: "never answered", log: apiLog("xxxxxxxxxxxx") + "end\n",
@@ -68,12 +75,12 @@ func TestAPIWatchVerdict(t *testing.T) {
 		{
 			name:   "long silence",
 			log:    apiLog(steady) + "60000 60500 ok\nend\n",
-			reason: "nobody asked the API for",
+			reason: "the API was away too long",
 		},
 		{
 			name:   "one request that hung",
 			log:    apiLog(steady) + "13000 60000 fail\nend\n",
-			reason: "one request to the API took",
+			reason: "the API was away too long",
 		},
 	} {
 		t.Run(scenario.name, func(t *testing.T) {
@@ -85,6 +92,8 @@ func TestAPIWatchVerdict(t *testing.T) {
 			//nolint:gosec // The script is this repository's, the path is this test's own.
 			command := exec.CommandContext(t.Context(), "bash", watchAPIScript, "verify", path)
 			output, err := command.CombinedOutput()
+
+			assert.Contains(t, string(output), "Longest time without an answer: ")
 
 			if scenario.reason == "" {
 				require.NoError(t, err, "%s", output)

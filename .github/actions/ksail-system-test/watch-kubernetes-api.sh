@@ -8,11 +8,12 @@
 # "end", so a watcher that died early is never read as an API that never failed.
 set -euo pipefail
 
-# Two failures in a row are an outage. A single one can be the runner's own network, so it is only
-# reported.
-max_failures_in_a_row=1
+# The longest time without a good answer that still counts as reachable. The API address stays on
+# its server during the removal, so nothing planned takes the API away. But one lost request takes
+# up to 2 seconds to time out, and etcd may need a moment to choose a new leader. Five seconds
+# leaves room for one of those, and two timed-out requests in a row already come close to it.
+max_gap_ms=5000
 min_answers=10
-max_gap_ms=10000
 
 now_ms() {
 	perl -MTime::HiRes=time -e 'printf "%d\n", time * 1000'
@@ -37,8 +38,10 @@ watch_api() {
 }
 
 verify_log() {
-	awk -v max_row="$max_failures_in_a_row" -v min="$min_answers" -v max_gap="$max_gap_ms" '
+	local status=0 report line at
+	report=$(awk -v min="$min_answers" -v max_gap="$max_gap_ms" '
 		function bad(message) { print "❌ ERROR: " message; failed = 1 }
+		function gap(until) { if (until - good > longest) { longest = until - good; longest_from = good } }
 		ended { bad("the API log goes on after its end"); exit }
 		$0 == "end" { ended = 1; next }
 		NF != 3 || $1 !~ /^[0-9]+$/ || $2 !~ /^[0-9]+$/ || ($3 != "ok" && $3 != "fail") {
@@ -46,25 +49,28 @@ verify_log() {
 		}
 		{
 			answers++
-			if (answers == 1) first = $1
-			else if ($1 - previous > max_gap) bad("nobody asked the API for " ($1 - previous) " ms")
-			if ($2 - $1 > max_gap) bad("one request to the API took " ($2 - $1) " ms")
-			previous = $2
-			if ($3 == "fail") {
-				failures++; row++
-				if (row == 1) row_start = $1
-				if (row > longest) { longest = row; longest_ms = $2 - row_start }
-				print "  no answer after " ($1 - first) " ms"
-			} else row = 0
+			if (answers == 1) first = good = $1
+			last = $2
+			if ($3 == "ok") { gap($2); good = $2 } else { failures++; print "failed-at " $1 }
 		}
 		END {
+			gap(last)
 			if (!ended) bad("the API was not watched to the end")
 			if (answers < min) bad("only " answers + 0 " requests were sent; at least " min " are needed")
 			if (answers > 0 && failures == answers) bad("the API never answered")
-			if (longest > max_row) bad("the API was away: " longest " failures in a row over " longest_ms " ms")
-			printf "API during the change: %d requests in %d ms, %d failed, at most %d in a row\n", answers, previous - first, failures, longest
+			if (longest > max_gap) bad("the API was away too long")
+			printf "API during the change: %d requests in %d ms, %d failed. ", answers, last - first, failures
+			printf "Longest time without an answer: %d ms (limit %d ms), %d ms after the start\n", longest, max_gap, longest_from - first
 			exit failed
-		}' "$1"
+		}' "$1") || status=$?
+	while IFS= read -r line; do
+		if [[ "$line" == failed-at\ * ]]; then
+			at=${line#failed-at }
+			line="  no answer at $(jq -rn --argjson ms "$at" '$ms / 1000 | floor | todate')"
+		fi
+		printf '%s\n' "$line"
+	done <<<"$report"
+	return "$status"
 }
 
 case "${1:-}" in
