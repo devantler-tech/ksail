@@ -144,6 +144,16 @@ Some layouts require an explicit conversion:
   is preserved. Deletions of the CA, the whole file list, or the machine remain
   unsupported, as do selectors without a path or with additional selector fields.
 
+## Talos 1.15 etcd Patch Migration
+
+Talos 1.15 keeps etcd settings in their own documents instead of `cluster.etcd`. When
+generating a Talos 1.15 or newer configuration, KSail moves `image`, `extraArgs`,
+`advertisedSubnets` and `listenSubnets` from your `cluster.etcd` patches into an
+`EtcdMemberConfig` document on the control planes. Your files stay as they are.
+
+Any other `cluster.etcd` field, such as `ca`, stops the command with a message that names
+the file and the field. Move that setting into its own Talos document.
+
 ## Backward Compatibility
 
 Deprecated fields continue to work. When a deprecated field is set:

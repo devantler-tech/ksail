@@ -631,7 +631,12 @@ func migrateScopedPatches(
 		return scopedPatches{}, fmt.Errorf("failed to migrate node and kubelet patches: %w", err)
 	}
 
-	cluster, controlPlane, worker, err := categorizePatchesByScope(migration.patches)
+	patches, err = migrateEtcdPatchesForContract(migration.patches, versionContract)
+	if err != nil {
+		return scopedPatches{}, fmt.Errorf("failed to migrate etcd patches: %w", err)
+	}
+
+	cluster, controlPlane, worker, err := categorizePatchesByScope(patches)
 	if err != nil {
 		return scopedPatches{}, err
 	}
