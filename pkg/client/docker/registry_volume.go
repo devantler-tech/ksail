@@ -15,8 +15,8 @@ import (
 const SharedRegistryVolumeName = "local-registry"
 
 // ErrRegistryVolumeMismatch is returned when a registry that a cluster may use holds the images of
-// another project or of an earlier version.
-var ErrRegistryVolumeMismatch = errors.New("existing registry holds images of another project")
+// another project, of this project in another folder, or of an earlier version.
+var ErrRegistryVolumeMismatch = errors.New("existing registry holds images of another cluster")
 
 // keepsVolume reports whether an existing registry container stores its data in the volume of the
 // config. If not, it removes the container and keeps its volume, so that a new cluster does not start
@@ -48,8 +48,9 @@ func (rm *RegistryManager) keepsVolume(
 		return false, fmt.Errorf(
 			"%w: %s\n"+
 				"- delete the cluster it belongs to with 'ksail cluster delete', or give this "+
-				"cluster another name",
-			ErrRegistryVolumeMismatch, config.Name,
+				"cluster another name\n"+
+				"- if that cluster is gone, run 'docker rm -f %s'; this keeps the images",
+			ErrRegistryVolumeMismatch, config.Name, config.Name,
 		)
 	}
 
