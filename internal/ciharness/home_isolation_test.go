@@ -510,7 +510,8 @@ case "$1" in
             'github.com/devantler-tech/ksail/v7/internal/ciharness'
           for output in "    probe_test.go:12: PRIVATE_FIXTURE_DETAIL\\n" "$message\\n"; do
             printf '{"Action":"output","Package":"%s","Test":"%s","Output":"%s"}\n' \
-              'github.com/devantler-tech/ksail/v7/internal/ciharness' TestIsolationProbe/PRIVATE_FIXTURE_DETAIL "$output"
+              'github.com/devantler-tech/ksail/v7/internal/ciharness' \
+              TestIsolationProbe/PRIVATE_FIXTURE_DETAIL "$output"
           done
           if [[ "$HOME_GUARD_FAILURE_CLASS" == cause-timeout ]]; then
             printf '{"Action":"fail","Package":"%s"}\n' \
