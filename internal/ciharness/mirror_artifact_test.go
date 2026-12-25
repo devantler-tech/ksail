@@ -750,7 +750,7 @@ func TestMirrorProducerPublishesEveryArchiveOnce(t *testing.T) {
 
 	job := readCIWorkflow(t, ".github/workflows/ci.yaml").Jobs["warm-mirror-cache"]
 
-	var published, wantIDs []string
+	var published, groups, wantIDs []string
 
 	for _, step := range job.Steps {
 		if !strings.HasPrefix(step.Name, "📤 Publish validated mirror archives") {
@@ -759,11 +759,11 @@ func TestMirrorProducerPublishesEveryArchiveOnce(t *testing.T) {
 
 		wantIDs = append(wantIDs, "steps."+step.ID+".outputs.artifact-id")
 
-		for path := range strings.FieldsSeq(strings.ReplaceAll(
+		files := strings.Fields(strings.ReplaceAll(
 			stringValue(step.With["path"]), "${{ steps.warm.outputs.archive-path }}/", "",
-		)) {
-			published = append(published, path)
-		}
+		))
+		published = append(published, files...)
+		groups = append(groups, "\t\""+strings.Join(files, " ")+"\"\n")
 	}
 
 	assert.ElementsMatch(t, append(mirrorArchiveNames(), "cache-key", "SHA256SUMS"), published)
@@ -771,6 +771,10 @@ func TestMirrorProducerPublishesEveryArchiveOnce(t *testing.T) {
 		"${{ format('{0},{1},{2},{3}', "+strings.Join(wantIDs, ", ")+") }}",
 		job.Outputs["artifact-ids"],
 	)
+
+	// A retry finds the files of each ID by its place in the list.
+	retry := readRepoFile(t, ".github/actions/restore-mirror-cache/remaining-artifacts.sh")
+	assert.Contains(t, string(retry), "artifacts=(\n"+strings.Join(groups, "")+")\n")
 }
 
 // Each host loads only the node images that it can use. A failed download must not hide behind the
@@ -795,64 +799,119 @@ func TestDockerTestsDownloadOnlyTheirOwnNodeImages(t *testing.T) {
 	}
 }
 
-// A later try in the same job may skip the mirror download only when the full check accepts the
-// files that are already there.
-func TestMirrorRetryKeepsOnlyCompleteFiles(t *testing.T) {
+// A later try in the same job downloads only the files that did not arrive whole.
+func TestMirrorRetryDownloadsOnlyWhatIsMissing(t *testing.T) {
 	t.Parallel()
 
 	action := readCompositeAction(t, ".github/actions/restore-mirror-cache/action.yaml")
 	step := findHarnessStep(t, action.Runs.Steps, "♻️ Keep mirror files from an earlier try")
 	download := findHarnessStep(t, action.Runs.Steps, "📥 Download validated mirror artifact")
-	assert.Equal(
-		t,
-		"inputs.artifact-ids != '' && steps."+step.ID+".outputs.complete != 'true'",
-		download.If,
-	)
+	assert.Equal(t, "steps."+step.ID+".outputs.remaining != ''", download.If)
+	assert.Equal(t, "${{ steps."+step.ID+".outputs.remaining }}", download.With["artifact-ids"])
 
 	// Kept files still pass the ordinary check before they are used.
 	verify := findHarnessStep(t, action.Runs.Steps, "🔍 Verify producer mirror artifact")
 	assert.Equal(t, "inputs.artifact-ids != ''", verify.If)
 
+	for _, testCase := range []struct {
+		name, key, remaining string
+		change               func(*testing.T, *os.Root)
+	}{
+		{name: "everything arrived", change: withoutMirrorFiles()},
+		{name: "one file stuck", remaining: "56", change: withoutMirrorFiles("quay.io.tar")},
+		{name: "one file cut off", remaining: "34", change: withCutOffMirrorFile("ghcr.io.tar")},
+		{name: "a file of the shared artifact", remaining: "78", change: withoutMirrorFiles("registry.k8s.io.tar")},
+		{
+			name: "checksums stuck", remaining: "78",
+			change: withoutMirrorFiles("SHA256SUMS", "cache-key"),
+		},
+		{
+			name: "checksums stuck and a file cut off", remaining: "12,78",
+			change: func(t *testing.T, directory *os.Root) {
+				t.Helper()
+				withoutMirrorFiles("SHA256SUMS", "cache-key")(t, directory)
+				withCutOffMirrorFile("docker.io.tar")(t, directory)
+			},
+		},
+		{name: "another producer", key: "another-producer", remaining: "12,34,56,78", change: withoutMirrorFiles()},
+	} {
+		t.Run(testCase.name, func(t *testing.T) {
+			t.Parallel()
+
+			directory := sealedMirrorFixture(t)
+			testCase.change(t, directory)
+
+			key := testCase.key
+			if key == "" {
+				key = "mirror-fixture"
+			}
+
+			assert.Equal(t, "remaining="+testCase.remaining+"\n",
+				runMirrorRetryPlan(t, step.Run, directory.Name(), key))
+		})
+	}
+
+	t.Run("first try", func(t *testing.T) {
+		t.Parallel()
+		assert.Equal(t, "remaining=12,34,56,78\n",
+			runMirrorRetryPlan(t, step.Run, filepath.Join(t.TempDir(), "absent"), "mirror-fixture"))
+	})
+}
+
+// withoutMirrorFiles removes files that never arrived.
+func withoutMirrorFiles(names ...string) func(*testing.T, *os.Root) {
+	return func(t *testing.T, directory *os.Root) {
+		t.Helper()
+
+		for _, name := range names {
+			require.NoError(t, directory.Remove(name))
+		}
+	}
+}
+
+// withCutOffMirrorFile keeps only the start of a file whose download was stopped.
+func withCutOffMirrorFile(name string) func(*testing.T, *os.Root) {
+	return func(t *testing.T, directory *os.Root) {
+		t.Helper()
+
+		contents, err := directory.ReadFile(name)
+		require.NoError(t, err)
+		require.NoError(t, directory.WriteFile(name, contents[:100], 0o600))
+	}
+}
+
+// runMirrorRetryPlan runs the step that decides what to download and returns its outputs.
+func runMirrorRetryPlan(t *testing.T, script, directory, key string) string {
+	t.Helper()
+
 	actionPath, err := filepath.Abs("../../.github/actions/restore-mirror-cache")
 	require.NoError(t, err)
 
-	run := func(directory, key string) string {
-		t.Helper()
+	results, err := os.OpenRoot(t.TempDir())
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, results.Close()) })
+	require.NoError(t, results.WriteFile("outputs", nil, 0o600))
 
-		results, err := os.OpenRoot(t.TempDir())
-		require.NoError(t, err)
-		t.Cleanup(func() { require.NoError(t, results.Close()) })
-		require.NoError(t, results.WriteFile("outputs", nil, 0o600))
+	command := exec.CommandContext(t.Context(), "bash", "-e", "-o", "pipefail")
+	command.Stdin = strings.NewReader(
+		strings.ReplaceAll(script, "/tmp/mirror-cache", `"$FIXTURE_MIRROR_DIR"`),
+	)
 
-		command := exec.CommandContext(t.Context(), "bash", "-e", "-o", "pipefail")
-		command.Stdin = strings.NewReader(
-			strings.ReplaceAll(step.Run, "/tmp/mirror-cache", `"$FIXTURE_MIRROR_DIR"`),
-		)
+	command.Env = append(
+		os.Environ(),
+		"GITHUB_ACTION_PATH="+actionPath,
+		"ARTIFACT_IDS=12,34,56,78",
+		"CACHE_KEY="+key,
+		"FIXTURE_MIRROR_DIR="+directory,
+		"GITHUB_OUTPUT="+filepath.Join(results.Name(), "outputs"),
+	)
+	output, err := command.CombinedOutput()
+	require.NoError(t, err, "%s", output)
 
-		command.Env = append(
-			os.Environ(),
-			"GITHUB_ACTION_PATH="+actionPath,
-			"CACHE_KEY="+key,
-			"FIXTURE_MIRROR_DIR="+directory,
-			"GITHUB_OUTPUT="+filepath.Join(results.Name(), "outputs"),
-		)
-		output, err := command.CombinedOutput()
-		require.NoError(t, err, "%s", output)
+	written, err := results.ReadFile("outputs")
+	require.NoError(t, err)
 
-		written, err := results.ReadFile("outputs")
-		require.NoError(t, err)
-
-		return string(written)
-	}
-
-	complete := sealedMirrorFixture(t)
-	assert.Equal(t, "complete=true\n", run(complete.Name(), "mirror-fixture"))
-	assert.Empty(t, run(complete.Name(), "another-producer"), "another run's files")
-	assert.Empty(t, run(filepath.Join(t.TempDir(), "absent"), "mirror-fixture"), "first try")
-
-	partial := sealedMirrorFixture(t)
-	require.NoError(t, partial.Remove("quay.io.tar"))
-	assert.Empty(t, run(partial.Name(), "mirror-fixture"), "missing file")
+	return string(written)
 }
 
 func TestMirrorArtifactIdentityGuardsDownload(t *testing.T) {
