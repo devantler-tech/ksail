@@ -179,8 +179,9 @@ inputs:
       cluster its ksail-owned floating API address, empties the control plane
       KSail will remove (the newest one that does not hold that address), lowers
       spec.cluster.controlPlanes by one and applies it via `ksail cluster update
-      --force`. It then asserts the server and Node are gone, the API still
-      answers through the floating address with etcd healthy, the removal record
+      --force`. It asks the API about twice a second meanwhile and fails when no good
+      answer comes for more than five seconds. It then asserts the server and Node are gone, the
+      API still answers through the floating address with etcd healthy, the removal record
       is verified, and a second update finds nothing to change. Needs an explicit
       --name and at least four control planes, so three remain.
     required: false

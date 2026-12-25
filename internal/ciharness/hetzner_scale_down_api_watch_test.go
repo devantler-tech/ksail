@@ -16,6 +16,8 @@ import (
 const (
 	watchAPIScript    = "../../.github/actions/ksail-system-test/watch-kubernetes-api.sh"
 	scaleDownStepName = "🧪 ksail cluster update — control-plane scale-down"
+	// steadyAPI is a watch in which every request was answered.
+	steadyAPI = "............"
 )
 
 // apiLog builds a watch log with one answer per character ('.' ok, 'x' fail), one second apart.
@@ -40,12 +42,10 @@ func apiLog(answers string) string {
 func TestAPIWatchVerdict(t *testing.T) {
 	t.Parallel()
 
-	const steady = "............"
-
 	for _, scenario := range []struct {
 		name, log, reason string
 	}{
-		{name: "every request answered", log: apiLog(steady) + "end\n"},
+		{name: "every request answered", log: apiLog(steadyAPI) + "end\n"},
 		{name: "single failures apart", log: apiLog("...x....x...") + "end\n"},
 		{
 			name: "away for less than the limit", log: apiLog("....xxx.....") + "end\n",
@@ -55,15 +55,15 @@ func TestAPIWatchVerdict(t *testing.T) {
 			reason: "the API was away too long",
 		},
 		{
-			name: "one slow answer", log: apiLog(steady) + "12600 19700 ok\nend\n",
+			name: "one slow answer", log: apiLog(steadyAPI) + "12600 19700 ok\nend\n",
 			reason: "the API was away too long",
 		},
 		{
-			name: "a failure and then a slow answer", log: apiLog(steady+"x") + "13600 17100 ok\nend\n",
+			name: "a failure and then a slow answer", log: apiLog(steadyAPI+"x") + "13600 17100 ok\nend\n",
 			reason: "the API was away too long",
 		},
 		{
-			name: "exactly the limit", log: apiLog(steady) + "12600 17000 ok\nend\n",
+			name: "exactly the limit", log: apiLog(steadyAPI) + "12600 17000 ok\nend\n",
 		},
 		{
 			name: "away at the end", log: apiLog(".........."+"xxxxxx") + "end\n",
@@ -77,45 +77,51 @@ func TestAPIWatchVerdict(t *testing.T) {
 			name: "never answered", log: apiLog("xxxxxxxxxxxx") + "end\n",
 			reason: "the API never answered",
 		},
-		{name: "watcher died", log: apiLog(steady), reason: "not watched to the end"},
+		{name: "watcher died", log: apiLog(steadyAPI), reason: "not watched to the end"},
 		{name: "empty log", log: "", reason: "not watched to the end"},
 		{name: "only an end", log: "end\n", reason: "only 0 requests"},
 		{name: "too few requests", log: apiLog("...") + "end\n", reason: "only 3 requests"},
-		{name: "unreadable line", log: apiLog(steady) + "1 2 maybe\nend\n", reason: "unreadable line"},
-		{name: "goes on after the end", log: apiLog(steady) + "end\n1 2 ok\n", reason: "after its end"},
+		{name: "unreadable line", log: apiLog(steadyAPI) + "1 2 maybe\nend\n", reason: "unreadable line"},
+		{name: "goes on after the end", log: apiLog(steadyAPI) + "end\n1 2 ok\n", reason: "after its end"},
 		{
 			name:   "long silence",
-			log:    apiLog(steady) + "60000 60500 ok\nend\n",
+			log:    apiLog(steadyAPI) + "60000 60500 ok\nend\n",
 			reason: "the API was away too long",
 		},
 		{
 			name:   "one request that hung",
-			log:    apiLog(steady) + "13000 60000 fail\nend\n",
+			log:    apiLog(steadyAPI) + "13000 60000 fail\nend\n",
 			reason: "the API was away too long",
 		},
 	} {
 		t.Run(scenario.name, func(t *testing.T) {
 			t.Parallel()
-
-			path := filepath.Join(t.TempDir(), "api.log")
-			require.NoError(t, os.WriteFile(path, []byte(scenario.log), 0o600))
-
-			//nolint:gosec // The script is this repository's, the path is this test's own.
-			command := exec.CommandContext(t.Context(), "bash", watchAPIScript, "verify", path)
-			output, err := command.CombinedOutput()
-
-			assert.Contains(t, string(output), "Longest time without an answer: ")
-
-			if scenario.reason == "" {
-				require.NoError(t, err, "%s", output)
-
-				return
-			}
-
-			require.Error(t, err, "%s", output)
-			assert.Contains(t, string(output), scenario.reason)
+			assertAPIWatchVerdict(t, scenario.log, scenario.reason)
 		})
 	}
+}
+
+// assertAPIWatchVerdict expects the log to pass, or to fail with the reason when one is given.
+func assertAPIWatchVerdict(t *testing.T, log, reason string) {
+	t.Helper()
+
+	path := filepath.Join(t.TempDir(), "api.log")
+	require.NoError(t, os.WriteFile(path, []byte(log), 0o600))
+
+	//nolint:gosec // The script is this repository's, the path is this test's own.
+	command := exec.CommandContext(t.Context(), "bash", watchAPIScript, "verify", path)
+	output, err := command.CombinedOutput()
+
+	assert.Contains(t, string(output), "Longest time without an answer: ")
+
+	if reason == "" {
+		require.NoError(t, err, "%s", output)
+
+		return
+	}
+
+	require.Error(t, err, "%s", output)
+	assert.Contains(t, string(output), reason)
 }
 
 // The watcher must record a failing API as failing, and finish its log when told to stop.

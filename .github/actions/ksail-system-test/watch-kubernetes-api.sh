@@ -78,11 +78,17 @@ verify_log() {
 
 case "${1:-}" in
 watch)
-	[[ $# -eq 4 ]] || { echo "usage: $0 watch KUBECONFIG LOG STOP" >&2; exit 2; }
+	[[ $# -eq 4 ]] || {
+		echo "usage: $0 watch KUBECONFIG LOG STOP" >&2
+		exit 2
+	}
 	watch_api "$2" "$3" "$4"
 	;;
 verify)
-	[[ $# -eq 2 ]] || { echo "usage: $0 verify LOG" >&2; exit 2; }
+	[[ $# -eq 2 ]] || {
+		echo "usage: $0 verify LOG" >&2
+		exit 2
+	}
 	verify_log "$2"
 	;;
 *)
