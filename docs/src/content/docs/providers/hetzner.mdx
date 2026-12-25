@@ -507,9 +507,11 @@ This mirrors the upstream Cluster Autoscaler model — the autoscaler owns node 
 **Autoscaler nodes that hold Longhorn storage.** Deleting a server also deletes its disks, so KSail checks [Longhorn](https://longhorn.io) before it empties each autoscaler node, and again before it deletes the server. This check is always on and does not depend on `storageHealthTimeout`. It looks at every volume that has a copy on this server, attached or detached, and at every volume attached to it. The server is deleted only when:
 
 - each of these volumes that is attached has all its copies, and
-- each of these volumes with a copy on this server has its full number of healthy copies on other servers, all of them ready, and no two copies on the same server.
+- each of these volumes with a copy on this server has its full number of healthy copies on other servers. Each copy must be on a different server that is ready, and on a disk that Longhorn still finds there.
 
-If volumes are rebuilding, or storage cannot be read, KSail waits for up to `spec.cluster.talos.drainTimeout` (10 minutes by default). If the server still holds a copy that is needed, KSail does not wait, because waiting does not move copies. In both cases the update fails with a message that names the volumes, the server keeps running, and the remaining autoscaler nodes are not touched. The next `ksail cluster update` tries again.
+If volumes are rebuilding, Longhorn is already moving the copies away, or storage cannot be read, KSail waits for up to `spec.cluster.talos.drainTimeout` (10 minutes by default). If the server holds a copy that is needed and nothing is moving it, KSail does not wait. In both cases the update fails with a message that says why, the server keeps running, and the remaining autoscaler nodes are not touched. The later steps of the update, such as scaling nodes, do not run either.
+
+After a change to the boot image, which is what the Talos version, the extensions and the kernel arguments are part of, the next `ksail cluster update` tries again. After any other change that needs new servers, such as disk encryption, it does **not**: the servers that are left keep their old setup. Once their storage is safe, drain and delete them yourself, and the autoscaler creates new ones when they are needed.
 
 To let the update continue, have Longhorn [evict the copies](https://longhorn.io/docs/latest/nodes-and-volumes/nodes/disks-or-nodes-eviction/) from the server first. This needs enough free space on other servers. KSail does not check other kinds of storage that live on a server, such as local-path volumes.
 

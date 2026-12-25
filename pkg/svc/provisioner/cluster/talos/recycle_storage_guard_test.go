@@ -58,6 +58,10 @@ func longhornReplicaGVR() runtimeschema.GroupVersionResource {
 	return talosprovisioner.LonghornVolumeGVRForTest().GroupVersion().WithResource("replicas")
 }
 
+func longhornNodeGVR() runtimeschema.GroupVersionResource {
+	return talosprovisioner.LonghornVolumeGVRForTest().GroupVersion().WithResource("nodes")
+}
+
 func newPoolServerHarness(storage ...runtime.Object) *poolServerHarness {
 	addresses := map[string]string{
 		poolServerOne: "10.0.1.1", poolServerTwo: "10.0.1.2",
@@ -69,6 +73,7 @@ func newPoolServerHarness(storage ...runtime.Object) *poolServerHarness {
 
 	for name, address := range addresses {
 		nodes = append(nodes, guardNode(name, address, corev1.ConditionTrue))
+		storage = append(storage, guardLonghornNode(name, "disk-of-"+name, "True", "True"))
 	}
 
 	return &poolServerHarness{
@@ -78,6 +83,7 @@ func newPoolServerHarness(storage ...runtime.Object) *poolServerHarness {
 			map[runtimeschema.GroupVersionResource]string{
 				talosprovisioner.LonghornVolumeGVRForTest(): "VolumeList",
 				longhornReplicaGVR():                        "ReplicaList",
+				longhornNodeGVR():                           "NodeList",
 			},
 			storage...,
 		),
@@ -173,10 +179,28 @@ func guardVolumeObject(state, robustness string) *unstructured.Unstructured {
 	return volume
 }
 
+// guardLonghornNode is Longhorn's record of a server with one disk.
+func guardLonghornNode(name, disk, nodeReady, diskReady string) *unstructured.Unstructured {
+	ready := func(status string) []any {
+		return []any{map[string]any{"type": "Ready", "status": status}}
+	}
+
+	return &unstructured.Unstructured{Object: map[string]any{
+		"apiVersion": "longhorn.io/v1beta2", "kind": "Node",
+		"metadata": map[string]any{"name": name, "namespace": "longhorn-system"},
+		"status": map[string]any{
+			"conditions": ready(nodeReady),
+			"diskStatus": map[string]any{
+				"default": map[string]any{"diskUUID": disk, "conditions": ready(diskReady)},
+			},
+		},
+	}}
+}
+
 // guardCopy is a healthy Longhorn copy of pvc-a on node, changed by any mutations.
 func guardCopy(node string, mutations ...func(spec map[string]any)) *unstructured.Unstructured {
 	spec := map[string]any{
-		"volumeName": "pvc-a", "nodeID": node, "active": true,
+		"volumeName": "pvc-a", "nodeID": node, "diskID": "disk-of-" + node, "active": true,
 		"healthyAt": "2026-12-03T12:45:39Z", "failedAt": "",
 	}
 	for _, mutate := range mutations {
@@ -201,6 +225,7 @@ func secondCopy(node string) *unstructured.Unstructured {
 func failedCopy(spec map[string]any)   { spec["failedAt"] = "2026-12-04T12:00:00Z" }
 func rebuiltCopy(spec map[string]any)  { spec["healthyAt"] = "" }
 func inactiveCopy(spec map[string]any) { spec["active"] = false }
+func leavingCopy(spec map[string]any)  { spec["evictionRequested"] = true }
 
 // threeCopies returns copies of pvc-a on the three fixed workers.
 func threeCopies() []runtime.Object {
@@ -321,6 +346,127 @@ func TestRecyclePoolServer_IgnoresCopyOnUnreadyServer(t *testing.T) {
 	harness.requireLeftRunning(t, poolServerOne)
 }
 
+// KSail gives a replacement server the old name and an empty disk. Longhorn can keep
+// listing the copies of a detached volume there as healthy, so a copy counts only while
+// its own disk is still in that server and works.
+func TestRecyclePoolServer_IgnoresCopyWhoseDiskIsGone(t *testing.T) {
+	t.Parallel()
+
+	tests := map[string]*unstructured.Unstructured{
+		"replaced server with a new disk": guardLonghornNode(
+			"worker-3",
+			"new-disk",
+			"True",
+			"True",
+		),
+		"disk not ready": guardLonghornNode(
+			"worker-3",
+			"disk-of-worker-3",
+			"True",
+			"False",
+		),
+		"Longhorn not running there": guardLonghornNode(
+			"worker-3",
+			"disk-of-worker-3",
+			"False",
+			"True",
+		),
+		"server unknown to Longhorn": nil,
+	}
+
+	for name, longhornNode := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			harness := newPoolServerHarness(append(threeCopies(),
+				guardVolumeObject("detached", "unknown"), guardCopy(poolServerOne))...)
+			nodes := harness.storage.Resource(longhornNodeGVR()).Namespace("longhorn-system")
+
+			var err error
+			if longhornNode == nil {
+				err = nodes.Delete(t.Context(), "worker-3", metav1.DeleteOptions{})
+			} else {
+				_, err = nodes.Update(t.Context(), longhornNode, metav1.UpdateOptions{})
+			}
+
+			require.NoError(t, err)
+
+			err = harness.recycle(t, guardShortWait, poolServerOne)
+			require.ErrorIs(t, err, talosprovisioner.ErrPoolServerHoldsStorage)
+			harness.requireLeftRunning(t, poolServerOne)
+		})
+	}
+}
+
+// A copy being deleted is as good as gone.
+func TestRecyclePoolServer_IgnoresCopyBeingDeleted(t *testing.T) {
+	t.Parallel()
+
+	now := metav1.Now()
+	going := guardCopy("worker-3")
+	going.SetDeletionTimestamp(&now)
+	going.SetFinalizers([]string{"longhorn.io"})
+
+	harness := newPoolServerHarness(guardVolumeObject("detached", "unknown"), going,
+		guardCopy(poolServerOne), guardCopy("worker-1"), guardCopy("worker-2"))
+
+	err := harness.recycle(t, guardShortWait, poolServerOne)
+	require.ErrorIs(t, err, talosprovisioner.ErrPoolServerHoldsStorage)
+	harness.requireLeftRunning(t, poolServerOne)
+}
+
+// The volume of a copy may be missing from the list because the two reads straddle a change.
+func TestRecyclePoolServer_StopsForCopyOfUnlistedVolume(t *testing.T) {
+	t.Parallel()
+
+	harness := newPoolServerHarness(guardCopy(poolServerOne))
+	err := harness.recycle(t, guardShortWait, poolServerOne)
+
+	require.ErrorIs(t, err, talosprovisioner.ErrPoolServerStorageUnconfirmed)
+	assert.Contains(t, err.Error(), guardVolume)
+	harness.requireLeftRunning(t, poolServerOne)
+}
+
+// Longhorn is already moving the copy away, so waiting does help.
+func TestRecyclePoolServer_WaitsWhileCopyIsBeingMoved(t *testing.T) {
+	t.Parallel()
+
+	storage := []runtime.Object{
+		guardVolumeObject("attached", "healthy"), guardCopy(poolServerOne, leavingCopy),
+		guardCopy("worker-1"), guardCopy("worker-2"),
+	}
+
+	t.Run("moved in time", func(t *testing.T) {
+		t.Parallel()
+
+		harness := newPoolServerHarness(storage...)
+		reads := &atomic.Int32{}
+
+		harness.storage.PrependReactor("list", "replicas",
+			func(k8stesting.Action) (bool, runtime.Object, error) {
+				if reads.Add(1) == 2 {
+					assert.NoError(t, harness.storage.Tracker().Create(
+						longhornReplicaGVR(), guardCopy("worker-3"), "longhorn-system"))
+				}
+
+				return false, nil, nil
+			})
+
+		require.NoError(t, harness.recycle(t, guardLongWait, poolServerOne))
+		assert.Equal(t, []string{poolServerOne}, harness.deletedServers())
+	})
+
+	t.Run("never moved", func(t *testing.T) {
+		t.Parallel()
+
+		harness := newPoolServerHarness(storage...)
+		err := harness.recycle(t, guardShortWait, poolServerOne)
+
+		require.ErrorIs(t, err, talosprovisioner.ErrPoolServerStorageUnconfirmed)
+		harness.requireLeftRunning(t, poolServerOne)
+	})
+}
+
 // A volume that misses a copy, and has one on this server or is attached to it, must be
 // whole again first, even with enough healthy copies recorded elsewhere.
 func TestRecyclePoolServer_StopsWhileVolumeMissesCopy(t *testing.T) {
@@ -362,6 +508,7 @@ func TestRecyclePoolServer_StopsWhenStorageCannotBeRead(t *testing.T) {
 	tests := map[string]func(*poolServerHarness){
 		"volumes": func(h *poolServerHarness) { h.failStorageList("volumes", errStorageUnreadable) },
 		"copies":  func(h *poolServerHarness) { h.failStorageList("replicas", errStorageUnreadable) },
+		"disks":   func(h *poolServerHarness) { h.failStorageList("nodes", errStorageUnreadable) },
 		"Longhorn installed without its volume type": func(h *poolServerHarness) {
 			h.failStorageList("volumes", missingCRD)
 		},
@@ -566,4 +713,40 @@ func TestRecyclePoolServer_FindsStorageByProviderID(t *testing.T) {
 	err = harness.recycle(t, guardShortWait, poolServerOne)
 	require.ErrorIs(t, err, talosprovisioner.ErrPoolServerHoldsStorage)
 	assert.Empty(t, harness.deletedServers())
+}
+
+// A node with another name and no provider ID is still found by its address.
+func TestRecyclePoolServer_FindsStorageByAddress(t *testing.T) {
+	t.Parallel()
+
+	harness := newPoolServerHarness(
+		guardVolumeObject("detached", "unknown"),
+		guardCopy("renamed"), guardCopy("worker-1"), guardCopy("worker-2"),
+	)
+	require.NoError(t, harness.clientset.CoreV1().Nodes().Delete(
+		t.Context(), poolServerOne, metav1.DeleteOptions{}))
+
+	_, err := harness.clientset.CoreV1().Nodes().Create(t.Context(),
+		guardNode("renamed", "10.0.1.1", corev1.ConditionTrue), metav1.CreateOptions{})
+	require.NoError(t, err)
+
+	err = harness.recycle(t, guardShortWait, poolServerOne)
+	require.ErrorIs(t, err, talosprovisioner.ErrPoolServerHoldsStorage)
+	assert.Empty(t, harness.deletedServers())
+}
+
+// Only a changed boot image leaves a mark that makes the next update try again. After any
+// other change that needs new servers, the user must be told.
+func TestRecycleFailureSaysWhenNextUpdateDoesNotRepeatIt(t *testing.T) {
+	t.Parallel()
+
+	failure := talosprovisioner.ErrPoolServerHoldsStorage
+
+	err := talosprovisioner.ExplainRecycleFailureForTest(failure, false)
+	require.ErrorIs(t, err, failure)
+	assert.Contains(t, err.Error(), "the next update does not repeat")
+
+	err = talosprovisioner.ExplainRecycleFailureForTest(failure, true)
+	assert.Equal(t, failure, err)
+	assert.NoError(t, talosprovisioner.ExplainRecycleFailureForTest(nil, false))
 }

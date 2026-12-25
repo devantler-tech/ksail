@@ -1596,3 +1596,8 @@ func CreatedNodeMountTargetsForTest(provisioner *Provisioner) ([][]string, error
 func (p *Provisioner) ConfigForRoleForTest(role string) talosconfig.Provider {
 	return p.configForRole(role)
 }
+
+// ExplainRecycleFailureForTest exposes explainRecycleFailure for unit testing.
+func ExplainRecycleFailureForTest(err error, imageChanged bool) error {
+	return explainRecycleFailure(err, imageChanged)
+}

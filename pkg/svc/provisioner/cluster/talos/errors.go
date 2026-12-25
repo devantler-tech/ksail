@@ -42,15 +42,23 @@ var (
 	// because a Longhorn volume still needs the copy on it.
 	ErrPoolServerHoldsStorage = errors.New(
 		"server left running: it holds volume copies that do not exist in full on other ready " +
-			"servers; have Longhorn evict the copies from it, then run the update again",
+			"servers; have Longhorn evict the copies from it first",
 	)
 	// ErrPoolServerStorageUnconfirmed is returned when an autoscaler server is not deleted
 	// because the health of the storage volumes could not be confirmed in time.
 	ErrPoolServerStorageUnconfirmed = errors.New(
 		"server left running: storage could not be confirmed healthy",
 	)
+	errRecycleNotRepeated = errors.New(
+		"the next update does not repeat this for the autoscaler servers that are left: once their " +
+			"storage is safe, drain and delete them, and the autoscaler creates new ones when needed",
+	)
 	errVolumesMissCopies = errors.New(
-		"volumes miss a copy or do not report their health",
+		"volumes miss a copy, are being moved or do not report their health",
+	)
+	errLonghornTypesMissing = errors.New(
+		"the longhorn-system namespace exists but Longhorn's volumes cannot be listed; if Longhorn " +
+			"was uninstalled, delete that namespace",
 	)
 	errVolumeCopiesUnknown = errors.New(
 		"volume does not say how many copies it wants",
