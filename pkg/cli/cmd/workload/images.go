@@ -104,6 +104,8 @@ func runImagesCommand(
 		return fmt.Errorf("load config: %w", err)
 	}
 
+	cfgManager.WarnUnknownKeys(cmd)
+
 	// Create Helm client for dynamic image extraction from Helm charts
 	// Uses template-only client that doesn't require kubeconfig
 	helmClient, err := helm.NewTemplateOnlyClient()
