@@ -9,6 +9,7 @@ import (
 	kubernetesprovider "github.com/devantler-tech/ksail/v7/pkg/svc/provider/kubernetes"
 	kindprovisioner "github.com/devantler-tech/ksail/v7/pkg/svc/provisioner/cluster/kind"
 	kubeadmhetznerprovisioner "github.com/devantler-tech/ksail/v7/pkg/svc/provisioner/cluster/kubeadmhetzner"
+	"sigs.k8s.io/kind/pkg/apis/config/defaults"
 	"sigs.k8s.io/kind/pkg/apis/config/v1alpha4"
 )
 
@@ -32,11 +33,14 @@ func (f DefaultFactory) createKindProvisioner(
 
 	kindConfig := f.DistributionConfig.Kind
 
-	// Apply node count overrides from CLI flags / cluster-level config.
+	// Apply node count overrides from CLI flags / cluster-level config. Update can only read the
+	// version of nested nodes from this config, so they always get the default image: with an image
+	// from kind.yaml, update would recreate the cluster on every run.
 	applyKindNodeCounts(
 		kindConfig,
 		cluster.Spec.Cluster.ControlPlanes,
 		cluster.Spec.Cluster.Workers,
+		cluster.Spec.Cluster.Provider != v1alpha1.ProviderKubernetes,
 	)
 
 	// Enable the MutatingAdmissionPolicy feature gate / v1beta1 admissionregistration
@@ -220,8 +224,13 @@ apiServer:
 
 // applyKindNodeCounts applies node count overrides from CLI flags / cluster-level
 // config to the Kind config. Enables --control-planes and --workers CLI flags to
-// override kind.yaml at runtime.
-func applyKindNodeCounts(kindConfig *v1alpha4.Cluster, controlPlanes, workers int32) {
+// override kind.yaml at runtime. With keepImage, the nodes keep the image of the first node in the
+// config: update sets it there before it recreates a cluster (#9283).
+func applyKindNodeCounts(
+	kindConfig *v1alpha4.Cluster,
+	controlPlanes, workers int32,
+	keepImage bool,
+) {
 	if controlPlanes <= 0 && workers <= 0 {
 		return
 	}
@@ -233,21 +242,36 @@ func applyKindNodeCounts(kindConfig *v1alpha4.Cluster, controlPlanes, workers in
 
 	targetWorkers := int(workers)
 
+	image := kindconfigmanager.DefaultKindNodeImage
+	if keepImage && len(kindConfig.Nodes) > 0 {
+		image = nodeImage(kindConfig.Nodes[0])
+	}
+
 	newNodes := make([]v1alpha4.Node, 0, targetCP+targetWorkers)
 
 	for range targetCP {
 		newNodes = append(newNodes, v1alpha4.Node{
 			Role:  v1alpha4.ControlPlaneRole,
-			Image: kindconfigmanager.DefaultKindNodeImage,
+			Image: image,
 		})
 	}
 
 	for range targetWorkers {
 		newNodes = append(newNodes, v1alpha4.Node{
 			Role:  v1alpha4.WorkerRole,
-			Image: kindconfigmanager.DefaultKindNodeImage,
+			Image: image,
 		})
 	}
 
 	kindConfig.Nodes = newNodes
+}
+
+// nodeImage returns the image set for the node, or the one KSail is tested with. Loading a file
+// without an image fills in Kind's own default, which is not a choice the user made.
+func nodeImage(node v1alpha4.Node) string {
+	if node.Image == "" || node.Image == defaults.Image {
+		return kindconfigmanager.DefaultKindNodeImage
+	}
+
+	return node.Image
 }

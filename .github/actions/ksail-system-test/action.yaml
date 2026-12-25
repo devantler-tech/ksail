@@ -605,17 +605,12 @@ runs:
         PROVIDER: ${{ inputs.provider }}
       run: |
         set -euo pipefail
-        # `cluster create` provisions from the node image KSail pins in
-        # pkg/fsutil/configmanager/<dist>/Dockerfile, but an *unpinned*
-        # `cluster update` resolves the newest version live from the registry.
-        # Those are two different sources for one version, so the moment upstream
-        # publishes a newer patch they disagree and a no-op update correctly
-        # reports "recreation required" — reddening every build for a reason that
-        # has nothing to do with the change under test.
-        #
-        # Pin the update to the tag create used, read from the very Dockerfile
-        # KSail parses, so a Renovate/Dependabot bump moves both sides together
-        # and the two sources cannot silently diverge again.
+        # An *unpinned* `cluster update` resolves the newest version live from the
+        # registry, so it stops being a no-op the moment upstream publishes a newer
+        # patch than the one the cluster was created with. Pin the update to the
+        # version that runs. It is read from the cluster and not from the Dockerfile
+        # that holds KSail's default image, because the Calico migration creates its
+        # cluster with an older KSail, which has another default (#9283).
         #
         # Talos has a separate OS image: pin its no-op checks to the Kubernetes
         # version actually created. Its upgrade trial runs as a distinct step.
@@ -656,33 +651,24 @@ runs:
             echo "flag=--kubernetes-version $version --distribution-version $talos_version" >> "$GITHUB_OUTPUT"
             exit 0
             ;;
-          K3s)     dockerfile="pkg/fsutil/configmanager/k3d/Dockerfile";  repo="rancher/k3s" ;;
-          Vanilla) dockerfile="pkg/fsutil/configmanager/kind/Dockerfile"; repo="kindest/node" ;;
+          K3s|Vanilla)
+            # The image tag of K3s has a dash where its version has a plus. Pass the whole tag:
+            # KSail compares versions including that suffix.
+            version=$(kubectl version --request-timeout=30s -o json | jq -er '.serverVersion.gitVersion | sub("\\+"; "-")')
+            if [[ ! "$version" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+              echo "❌ ERROR: could not determine the created $DISTRIBUTION Kubernetes version"
+              exit 1
+            fi
+            echo "🔖 Pinning cluster update to Kubernetes $version (as created)"
+            echo "flag=--kubernetes-version $version" >> "$GITHUB_OUTPUT"
+            exit 0
+            ;;
           *)
             echo "ℹ️ $DISTRIBUTION has no pinned Kubernetes node image — leaving the update unpinned"
             echo "flag=" >> "$GITHUB_OUTPUT"
             exit 0
             ;;
         esac
-
-        if [[ ! -f "$dockerfile" ]]; then
-          echo "❌ ERROR: expected $dockerfile to exist for $DISTRIBUTION"
-          exit 1
-        fi
-
-        # Mirror KSail's own parse (image/parser.ParseImageFromDockerfile):
-        # FROM <repo>:<tag>[@sha256:<digest>] — take the tag, drop the digest.
-        # The tag must be passed WHOLE: KSail compares pinned vs running version
-        # by semver including the suffix, so "v1.36.2" would NOT match a running
-        # "v1.36.2-k3s1" — it would be read as a downgrade instead of a no-op.
-        version=$(sed -nE "s|^FROM[[:space:]]+${repo}:([^[:space:]@]+).*|\1|p" "$dockerfile" | head -1)
-        if [[ -z "$version" ]]; then
-          echo "❌ ERROR: could not read a $repo tag from $dockerfile"
-          exit 1
-        fi
-
-        echo "🔖 Pinning cluster update to $DISTRIBUTION Kubernetes version $version (from $dockerfile)"
-        echo "flag=--kubernetes-version $version" >> "$GITHUB_OUTPUT"
 
     - name: 🧪 ksail cluster update --dry-run
       id: cluster-update-dry-run
