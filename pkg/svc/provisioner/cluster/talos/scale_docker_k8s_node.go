@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
@@ -18,6 +19,7 @@ const removedK8sNodeTimeout = 30 * time.Second
 
 var (
 	errDifferentK8sNode   = errors.New("the Kubernetes context has a different node with this name")
+	errDifferentCluster   = errors.New("the Kubernetes context has no node of this cluster")
 	errNoContainerAddress = errors.New(
 		"its container is stopped, so KSail cannot tell if it is the same node",
 	)
@@ -26,8 +28,8 @@ var (
 // k8sNodeDeletion looks up the Kubernetes entry of a Docker node that is about to be removed
 // and returns the function that deletes it afterwards. Without that, the node stays listed as
 // NotReady. It only deletes the entry it looked up, and only if that has the container's
-// address. A node that never joined has no entry. The node itself is already removed by then, so a
-// failure is only reported.
+// address. A node that never joined has no entry, but then the cluster has others. The node itself
+// is already removed by then, so a failure is only reported.
 func (p *Provisioner) k8sNodeDeletion(
 	ctx context.Context,
 	clusterName, nodeName, nodeIP string,
@@ -69,6 +71,10 @@ func (p *Provisioner) findDockerK8sNode(
 	defer cancel()
 
 	node, err := clientset.CoreV1().Nodes().Get(getCtx, nodeName, metav1.GetOptions{})
+	if apierrors.IsNotFound(err) && !hasNodeOf(getCtx, clientset, clusterName) {
+		return nil, "", errDifferentCluster
+	}
+
 	if err != nil {
 		return nil, "", fmt.Errorf("get node: %w", err)
 	}
@@ -79,4 +85,16 @@ func (p *Provisioner) findDockerK8sNode(
 	}
 
 	return clientset, string(node.UID), nil
+}
+
+// hasNodeOf reports whether Kubernetes lists a node of the cluster.
+func hasNodeOf(ctx context.Context, clientset kubernetes.Interface, clusterName string) bool {
+	nodes, err := clientset.CoreV1().Nodes().List(ctx, metav1.ListOptions{})
+	if err != nil {
+		return false
+	}
+
+	return slices.ContainsFunc(nodes.Items, func(node corev1.Node) bool {
+		return strings.HasPrefix(node.Name, clusterName+"-")
+	})
 }

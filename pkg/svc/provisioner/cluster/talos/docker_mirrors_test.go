@@ -1,7 +1,9 @@
 package talosprovisioner_test
 
 import (
+	"bytes"
 	"context"
+	"strings"
 	"testing"
 	"time"
 
@@ -46,7 +48,9 @@ func TestAddedDockerNodeUsesTheMirrorsOfTheCluster(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	provisioner := syncWithRunning(t, clusterName, project, running)
+	provisioner, output := syncWithRunning(t, clusterName, project, running)
+
+	assert.NotContains(t, output, "has no container")
 
 	worker := registriesOf(t, provisioner, talosprovisioner.RoleWorker)
 	controlPlane := registriesOf(t, provisioner, talosprovisioner.RoleControlPlane)
@@ -65,11 +69,38 @@ func TestAddedDockerNodeUsesTheMirrorsOfTheCluster(t *testing.T) {
 	assert.NotContains(t, controlPlane.RegistryConfig, "registry.example.com")
 }
 
+// An older KSail gave the nodes it added an address without the name of the cluster, and that node
+// can be the first control plane.
+func TestAddedDockerNodeDoesNotGetABrokenMirrorFromTheCluster(t *testing.T) {
+	t.Parallel()
+
+	const clusterName = "mirrored"
+
+	project, err := talosconfigmanager.NewDefaultConfigsWithPatches([]talosconfigmanager.Patch{
+		{Path: "mirrors", Scope: talosconfigmanager.PatchScopeCluster, Content: []byte(
+			"machine: {registries: {mirrors: {" +
+				"ghcr.io: {endpoints: [\"http://ghcr.io:5000\"]}, " +
+				"quay.io: {endpoints: [\"http://quay.io:5000\"]}, " +
+				"docker.io: {endpoints: [\"https://mirror.example.com\"]}}}}",
+		)},
+	})
+	require.NoError(t, err)
+
+	provisioner, output := syncWithRunning(t, clusterName, project, project)
+	mirrors := registriesOf(t, provisioner, talosprovisioner.RoleWorker).RegistryMirrors
+
+	assert.Equal(t, []string{"http://mirrored-ghcr.io:5000"}, mirrors["ghcr.io"].MirrorEndpoints)
+	assert.Equal(t, []string{"https://mirror.example.com"}, mirrors["docker.io"].MirrorEndpoints)
+	assert.Contains(t, output, "The registry mirror for quay.io has no container")
+	assert.Equal(t, 1, strings.Count(output, "has no container"))
+}
+
 // syncWithRunning reads the running cluster the way update does before it adds a worker, and
-// returns the provisioner with the configs that new nodes get.
+// returns the provisioner with the configs that new nodes get, and the output. The cluster has
+// registry containers for docker.io and ghcr.io.
 func syncWithRunning(
 	t *testing.T, clusterName string, project, running *talosconfigmanager.Configs,
-) *talosprovisioner.Provisioner {
+) (*talosprovisioner.Provisioner, string) {
 	t.Helper()
 
 	client := docker.NewMockAPIClient(t)
@@ -85,10 +116,19 @@ func syncWithRunning(
 				},
 			},
 		}, nil,
-	)
+	).Once()
+	client.EXPECT().ContainerList(mock.Anything, mock.Anything).Return(
+		[]container.Summary{
+			{Names: []string{"/mirrored-docker.io"}},
+			{Names: []string{"/mirrored-ghcr.io"}},
+		}, nil,
+	).Once()
+
+	var output bytes.Buffer
 
 	provisioner := talosprovisioner.NewProvisioner(project, nil).
 		WithDockerClient(client).
+		WithLogWriter(&output).
 		WithNodeConfigFetcherForTest(
 			func(context.Context, string) (talosconfig.Provider, error) {
 				return running.ControlPlane(), nil
@@ -113,7 +153,7 @@ func syncWithRunning(
 		diff,
 	))
 
-	return provisioner
+	return provisioner, output.String()
 }
 
 func registriesOf(

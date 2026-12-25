@@ -12,6 +12,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/devantler-tech/ksail/v7/pkg/apis/cluster/v1alpha1"
 	"github.com/devantler-tech/ksail/v7/pkg/client/docker"
 	"github.com/devantler-tech/ksail/v7/pkg/svc/provisioner/cluster/clusterupdate"
 	talosprovisioner "github.com/devantler-tech/ksail/v7/pkg/svc/provisioner/cluster/talos"
@@ -22,8 +23,15 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// nodeAPI is a Kubernetes API with one node, or none if nodeAddress is empty. It records requests
-// and answers a deletion with status.
+// neverJoined and otherCluster are node addresses for an API that does not know the removed node.
+// It lists another node of the cluster, or only a node of another cluster.
+const (
+	neverJoined  = ""
+	otherCluster = "other cluster"
+)
+
+// nodeAPI is a Kubernetes API with the removed node at nodeAddress. It records requests and
+// answers a deletion with status.
 func nodeAPI(requests *[]string, nodeAddress string, status int) http.HandlerFunc {
 	return func(writer http.ResponseWriter, request *http.Request) {
 		body, _ := io.ReadAll(request.Body)
@@ -31,8 +39,23 @@ func nodeAPI(requests *[]string, nodeAddress string, status int) http.HandlerFun
 
 		writer.Header().Set("Content-Type", "application/json")
 
+		if request.URL.Path == "/api/v1/nodes" {
+			name := "scale-cluster-control-plane-1"
+			if nodeAddress == otherCluster {
+				name = "unrelated-control-plane-1"
+			}
+
+			_, _ = fmt.Fprintf(
+				writer,
+				`{"kind":"NodeList","apiVersion":"v1","items":[{"metadata":{"name":%q}}]}`,
+				name,
+			)
+
+			return
+		}
+
 		if request.Method == http.MethodGet {
-			if nodeAddress == "" {
+			if nodeAddress == neverJoined || nodeAddress == otherCluster {
 				writer.WriteHeader(http.StatusNotFound)
 				_, _ = writer.Write(
 					[]byte(`{"kind":"Status","apiVersion":"v1","reason":"NotFound","code":404}`),
@@ -169,9 +192,19 @@ func TestRemovedDockerNodeThatNeverJoinedGivesNoWarning(t *testing.T) {
 	t.Parallel()
 
 	_, output, result := removeNode(
-		t, talosprovisioner.RoleWorker, "192.0.2.2", "", http.StatusOK)
+		t, talosprovisioner.RoleWorker, "192.0.2.2", neverJoined, http.StatusOK)
 
 	assert.NotContains(t, output, "may still be listed")
+	assert.Len(t, result.AppliedChanges, 1)
+}
+
+func TestRemovedDockerNodeIsReportedWhenTheContextIsForAnotherCluster(t *testing.T) {
+	t.Parallel()
+
+	_, output, result := removeNode(
+		t, talosprovisioner.RoleWorker, "192.0.2.2", otherCluster, http.StatusOK)
+
+	assert.Contains(t, output, "the Kubernetes context has no node of this cluster")
 	assert.Len(t, result.AppliedChanges, 1)
 }
 
@@ -186,4 +219,25 @@ func TestRemovedDockerNodeThatWasStoppedSaysWhyItStaysListed(t *testing.T) {
 	assert.Empty(t, requests)
 	assert.Contains(t, output, "its container is stopped")
 	assert.Len(t, result.AppliedChanges, 1)
+}
+
+func TestUpdateSaysWhichStoppedContainerToStart(t *testing.T) {
+	t.Parallel()
+
+	client := docker.NewMockAPIClient(t)
+	client.EXPECT().ContainerList(mock.Anything, mock.Anything).Return(
+		[]container.Summary{nodeContainer("node-1", talosprovisioner.RoleWorker, "")}, nil,
+	)
+
+	configs := createTestTalosConfigs(t, "scale-cluster")
+	diff := clusterupdate.NewEmptyUpdateResult()
+	err := talosprovisioner.NewProvisioner(configs, nil).WithDockerClient(client).
+		SyncSecretsFromClusterForTest(
+			t.Context(), "scale-cluster",
+			&v1alpha1.ClusterSpec{ControlPlanes: 1},
+			&v1alpha1.ClusterSpec{ControlPlanes: 1, Workers: 1},
+			diff,
+		)
+
+	require.ErrorContains(t, err, "start scale-cluster-worker-1, then try again")
 }
