@@ -177,14 +177,13 @@ func dockerProvisioner(client docker.Client) *talosprovisioner.Provisioner {
 // place — Talos masks out the Upgrade capability for container mode, so both the
 // legacy MachineService.Upgrade and the LifecycleService.Upgrade RPCs reject with
 // "method is not supported in container mode". So:
-//   - Docker, target within KSail's machinery support → ErrRecreationRequired
+//   - Docker, target this build can provision → ErrRecreationRequired
 //     (the cluster is recreated to reach the new version, like Kind/K3d). This is
 //     the regression guard for the Talos×Docker system-test failure when a newer
 //     Talos patch is released and update would otherwise attempt an impossible
 //     in-place upgrade.
-//   - Docker, target newer than the vendored machinery → ErrUpgradeSkipped
-//     (KSail cannot generate a config for a Talos release it does not vendor;
-//     the user must update KSail). Uses a far-future version as the target.
+//   - Docker, target newer than the shipped image and the vendored machinery →
+//     ErrUpgradeSkipped (the user must update KSail). Uses a far-future version as the target.
 //   - Omni → ErrUpgradeSkipped (managed externally by Omni).
 //   - Hetzner → neither (real machines upgrade in place; it proceeds to the
 //     rolling upgrade, a no-op here because no infrastructure provider is wired).

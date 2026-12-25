@@ -113,3 +113,22 @@ func TestValidateWithRetryTreatsZeroAttemptsAsOne(t *testing.T) {
 	require.Error(t, err, "expected an error")
 	require.Equal(t, 1, calls, "expected exactly 1 attempt")
 }
+
+// A schema host that is gone for a few seconds must not fail the validation: with fewer than five
+// attempts it did (ksail#9107).
+func TestValidateSurvivesAShortOutage(t *testing.T) {
+	t.Parallel()
+
+	calls := 0
+
+	err := kubeconform.ValidateWithRetry(newFastRetryClient(), context.Background(), func() error {
+		calls++
+		if calls < 5 {
+			return errTransientReset
+		}
+
+		return nil
+	})
+
+	require.NoError(t, err)
+}
