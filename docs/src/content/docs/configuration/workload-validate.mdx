@@ -83,7 +83,7 @@ Placeholder inference reads remote schemas only from kubeconform's disk cache; s
 
 Schema files are looked up from the OS user cache directory (for example `~/.cache/ksail/kubeconform/`), or from `${TMPDIR}/ksail/kubeconform` when the user cache directory is unavailable (such as in some CI environments).
 
-With `--ignore-missing-schemas` (the default), KSail also remembers there for 24 hours that the CRDs-catalog has no schema for a custom resource, and does not ask again until then. Types in a `*.k8s.io` group are always looked up. Only a clear "not found" answer is remembered, never a failed request. A successful validation with `--refresh-schemas` clears this memory.
+With `--ignore-missing-schemas` (the default), KSail also remembers there for 24 hours that a custom resource has no schema in the CRDs-catalog, and does not ask again until then. The same goes for extensions of Kubernetes in a `*.k8s.io` group, such as `gateway.networking.k8s.io`, once neither the CRDs-catalog nor the Kubernetes registry has a schema. The CRDs-catalog is asked first for them. Types in the groups of Kubernetes itself, such as `networking.k8s.io`, are always looked up. Only a clear "not found" answer is remembered, never a failed request. Starting a validation with `--refresh-schemas` clears this memory, even if that validation then fails.
 
 - **Core Kubernetes resources** (Deployment, Service, ConfigMap, …): typed via [kubernetes-json-schema](https://github.com/yannh/kubernetes-json-schema) **when the relevant schema is present in the kubeconform disk cache**
 - **CRDs** (FluxCD, cert-manager, …): typed via the [CRDs-catalog](https://github.com/datreeio/CRDs-catalog) **when their schemas are present in the kubeconform disk cache**
@@ -104,7 +104,7 @@ If a valid new field is rejected because an older schema is cached, fetch curren
 ksail workload validate ./k8s --refresh-schemas
 ```
 
-Refresh uses a temporary cache for the selected resources, fetches their schemas before typing Flux placeholders, and still performs full validation afterward. The persistent cache receives the downloaded entries only after all validation stages succeed. Unrelated cached schemas remain; normal validation reuses the refreshed entries without automatic expiry. If downloading or validation fails, the existing cache is preserved. The temporary cache is removed on both success and failure.
+Refresh uses a temporary cache for the selected resources, fetches their schemas before typing Flux placeholders, and still performs full validation afterward. The persistent cache receives the downloaded entries only after all validation stages succeed. Unrelated cached schemas remain; normal validation reuses the refreshed entries without automatic expiry. If downloading or validation fails, the existing cached schemas are preserved. The temporary cache is removed on both success and failure.
 
 Registry locations are tried in order. An unreachable earlier location can stop ordinary validation before a later cached schema is considered. The built-in Kubernetes registry cannot do this to a custom resource outside `.k8s.io`, because it is not asked for one. Use explicit location selection when the default registries are not part of the intended schema set, as described below.
 

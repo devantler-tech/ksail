@@ -14,6 +14,7 @@ export const legacyPages = {
   "configuration/declarative-configuration": "/configuration/declarative-configuration/",
   "configuration/index": "/configuration/",
   "core-concepts": "/concepts/",
+  "declarative-configuration": "/configuration/declarative-configuration/",
   faq: "/faq/",
   features: "/guides/",
   overview: "/concepts/",

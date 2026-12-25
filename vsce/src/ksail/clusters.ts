@@ -177,12 +177,13 @@ async function runClusterCommand(
   args: string[],
   failVerb: string,
   outputChannel?: vscode.OutputChannel
-): Promise<void> {
+): Promise<string> {
   const result = await runKsailCommand(args, undefined, outputChannel);
 
   if (result.exitCode !== 0) {
     throw new Error(`Failed to ${failVerb} cluster: ${result.stderr || result.stdout}`);
   }
+  return result.stdout + result.stderr;
 }
 
 /**
@@ -267,14 +268,30 @@ export async function initCluster(
 }
 
 /**
+ * Print what an update would change, without changing anything. Returns what KSail printed.
+ *
+ * This is KSail's text output, not `--output json`: the JSON leaves out upgrades of
+ * Kubernetes and of the distribution.
+ */
+export async function previewClusterUpdate(
+  args: string[],
+  outputChannel?: vscode.OutputChannel
+): Promise<string> {
+  return runClusterCommand(args, "check what would change on the", outputChannel);
+}
+
+/**
  * Update a cluster to what the workspace's ksail.yaml describes. KSail stops when
  * the file describes another cluster than this one, or when there is no file.
+ * Without `--yes`, which this extension does not pass, it also refuses to recreate the cluster and
+ * to remove nodes or change their server type. It can have upgraded the cluster before it refuses.
+ * A Talos update on Hetzner replaces the autoscaler's servers without asking (#9151).
  */
 export async function updateCluster(
-  target: ClusterTarget,
+  args: string[],
   outputChannel?: vscode.OutputChannel
 ): Promise<void> {
-  await runClusterCommand(clusterTargetArgs("update", target), "update", outputChannel);
+  await runClusterCommand(args, "update", outputChannel);
 }
 
 /**

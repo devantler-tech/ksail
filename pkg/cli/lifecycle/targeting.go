@@ -24,8 +24,8 @@ const (
 
 	kubeconfigResolutionHelp = `The kubeconfig is resolved in the following priority order:
   1. From the --kubeconfig flag
-  2. From the KUBECONFIG environment variable
-  3. From the ksail.yaml config file (if present)
+  2. From the ksail.yaml config file (if it names one)
+  3. From the KUBECONFIG environment variable (its first file)
   4. Defaults to ~/.kube/config`
 )
 

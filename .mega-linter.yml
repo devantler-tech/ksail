@@ -16,12 +16,6 @@ DISABLE_LINTERS:
   - ACTION_ZIZMOR
   - GO_GOLANGCI_LINT # Disabled: MegaLinter container has Go 1.24.7, but project requires Go 1.26.0. CI runs golangci-lint separately with correct Go version.
   - GO_REVIVE
-  - REPOSITORY_BETTERLEAKS
-  # Disabled: a gitleaks fork newly default-activated by MegaLinter v9.6.0.
-  # Consistent with SECRETLINT below — this repo does not gate on an
-  # in-MegaLinter secret scanner; its only findings are deterministic test
-  # fixtures/snapshots (e.g. cipher_test.go age key, cloudinit_test.go SSH/PGP
-  # keys, gen testdata/snapshots), not real credentials.
   - REPOSITORY_CHECKOV
   - REPOSITORY_GRYPE
   # Disabled: consistent with the other dependency vulnerability scanners above
@@ -30,6 +24,7 @@ DISABLE_LINTERS:
   # v9.5.0 and otherwise fails on pre-existing transitive advisories and on
   # building the desktop webview cgo module (gtk/webkit2gtk not in the image).
   - REPOSITORY_OSV_SCANNER
+  # Betterleaks is the secret scanner here. Its few test exceptions are in .betterleaks.toml.
   - REPOSITORY_SECRETLINT
   - REPOSITORY_TRIVY
   - SPELL_CSPELL
@@ -41,6 +36,8 @@ EXCLUDED_DIRECTORIES:
   - .jscpd
   - schemas
   - .agents
+# These folders are left out of style checks, never out of the secret scan.
+REPOSITORY_BETTERLEAKS_FORWARD_EXCLUDED_DIRECTORIES: false
 # jscpd excludes the parity-verified upstream module through .jscpd.json while
 # re-including KSail's compat_legacy files. Keep third_party out of this global
 # list so the local compatibility surface remains visible to applicable linters.

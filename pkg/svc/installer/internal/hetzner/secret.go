@@ -16,6 +16,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/util/retry"
 )
@@ -31,6 +32,12 @@ const (
 	repoName = "hcloud"
 	// repoURL is the shared Helm repository URL for all Hetzner charts.
 	repoURL = "https://charts.hetzner.cloud"
+	// cloudControllerName identifies the cloud controller among the Hetzner components.
+	cloudControllerName = "hcloud-ccm"
+	// networkRoutesEnv makes the cloud controller manage the routes of the private network.
+	networkRoutesEnv = "HCLOUD_NETWORK_ROUTES_ENABLED"
+	// networkRoutesOff is the value KSail installs when the operator owns the routes.
+	networkRoutesOff = "false"
 )
 
 // ErrTokenNotSet is returned when the HCLOUD_TOKEN environment variable is not set.
@@ -280,29 +287,97 @@ func NewInstaller(
 // Install creates the required Hetzner Cloud API token secret and then
 // installs or upgrades the component via its Helm chart.
 func (h *Installer) Install(ctx context.Context) error {
-	base := h.Base
-
-	path := bootstrapassets.Path(ctx, bootstrapassets.HetznerChart)
-	if h.name == "hcloud-ccm" && path != "" {
-		if _, prepared := hetznerprovider.BootstrapResourcesFromContext(ctx); !prepared {
-			return fmt.Errorf(
-				"%w: cloud controller needs the approved network",
-				hetznerprovider.ErrBootstrapResourceMismatch,
-			)
-		}
-
-		// The archived Cilium chart uses overlay networking. Keep the approved provider route intact.
-		base = base.WithLocalChart(path, map[string]string{
-			"env.HCLOUD_NETWORK_ROUTES_ENABLED.value": `"false"`,
-		})
+	base, err := h.installBase(ctx)
+	if err != nil {
+		return err
 	}
 
-	err := InstallWithSecret(ctx, base, h.kubeconfig, h.context, h.networkSecretData(ctx))
+	err = InstallWithSecret(ctx, base, h.kubeconfig, h.context, h.networkSecretData(ctx))
 	if err != nil {
 		return fmt.Errorf("install %s: %w", h.name, err)
 	}
 
 	return nil
+}
+
+// ValuesDrifted compares the release with the values Install would send, so a kept route setting
+// is not drift.
+func (h *Installer) ValuesDrifted(ctx context.Context) (bool, error) {
+	drifted, err := h.Base.ValuesDrifted(ctx)
+	if err != nil {
+		return false, fmt.Errorf("compare %s values: %w", h.name, err)
+	}
+
+	if !drifted {
+		return false, nil
+	}
+
+	base, err := h.keepDisabledRoutes(ctx)
+	if err != nil {
+		return false, err
+	}
+
+	drifted, err = base.ValuesDrifted(ctx)
+	if err != nil {
+		return false, fmt.Errorf("compare %s values: %w", h.name, err)
+	}
+
+	return drifted, nil
+}
+
+// installBase returns the chart Install uses: the archived one during a recovery, otherwise the
+// published one with the route setting the cluster already has.
+func (h *Installer) installBase(ctx context.Context) (*helmutil.Base, error) {
+	path := bootstrapassets.Path(ctx, bootstrapassets.HetznerChart)
+	if h.name != cloudControllerName || path == "" {
+		return h.keepDisabledRoutes(ctx)
+	}
+
+	if _, prepared := hetznerprovider.BootstrapResourcesFromContext(ctx); !prepared {
+		return nil, fmt.Errorf(
+			"%w: cloud controller needs the approved network",
+			hetznerprovider.ErrBootstrapResourceMismatch,
+		)
+	}
+
+	// The archived Cilium chart uses overlay networking. Keep the approved provider route intact.
+	return h.WithLocalChart(path, disabledRoutes()), nil
+}
+
+// keepDisabledRoutes leaves the network routes to the operator when the installed cloud controller
+// already does. Only the installed release records that the cluster was created from archived
+// assets: neither ksail.yaml nor a later update names them.
+func (h *Installer) keepDisabledRoutes(ctx context.Context) (*helmutil.Base, error) {
+	if h.name != cloudControllerName {
+		return h.Base, nil
+	}
+
+	rendered, err := h.RenderedValues()
+	if err != nil {
+		return nil, fmt.Errorf("render %s values: %w", h.name, err)
+	}
+
+	// Helm keeps every deployed value on an upgrade that sends none.
+	if len(rendered) == 0 {
+		return h.Base, nil
+	}
+
+	recorded, managed, err := h.RecordedValues(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("read the route setting of %s: %w", h.name, err)
+	}
+
+	value, _, err := unstructured.NestedFieldNoCopy(recorded, "env", networkRoutesEnv, "value")
+	if err != nil || !managed || value != networkRoutesOff {
+		// Values of another shape do not hold the setting KSail writes.
+		return h.Base, nil //nolint:nilerr // Not an unreadable release, only a different one.
+	}
+
+	return h.WithValueOverrides(disabledRoutes()), nil
+}
+
+func disabledRoutes() map[string]string {
+	return map[string]string{"env." + networkRoutesEnv + ".value": strconv.Quote(networkRoutesOff)}
 }
 
 // networkSecretData returns the data this component adds to the shared secret. Every component

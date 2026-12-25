@@ -428,6 +428,59 @@ func TestSwitchCmd_FallbackKubeconfigFromEnv_PickCluster(t *testing.T) {
 	assert.Equal(t, "staging", clusterName)
 }
 
+// TestSwitchCmd_ProjectKubeconfigWinsOverEnv keeps switch on the file the project names, which is
+// the file the other commands read, when a terminal still has another KUBECONFIG.
+func TestSwitchCmd_ProjectKubeconfigWinsOverEnv(t *testing.T) {
+	dir := t.TempDir()
+	t.Chdir(dir)
+
+	project := filepath.Join(dir, "project-kubeconfig")
+	leftover := filepath.Join(dir, "leftover-kubeconfig")
+
+	for _, path := range []string{project, leftover} {
+		require.NoError(t, os.WriteFile(path, []byte(testKubeconfigTwoContexts), 0o600))
+	}
+
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "ksail.yaml"), []byte(
+		"apiVersion: ksail.io/v1alpha1\nkind: Cluster\nspec:\n  cluster:\n    connection:\n"+
+			"      kubeconfig: project-kubeconfig\n"), 0o600))
+	t.Setenv("KUBECONFIG", leftover)
+
+	cmd, _ := newSwitchTestCmd()
+	require.NoError(t, cluster.HandleSwitchRunE(cmd, "staging", cluster.SwitchDeps{}))
+
+	unchanged, err := os.ReadFile(leftover) //nolint:gosec // The path is in the test's own folder.
+	require.NoError(t, err)
+	assert.Equal(t, testKubeconfigTwoContexts, string(unchanged))
+
+	switched, err := os.ReadFile(project) //nolint:gosec // The path is in the test's own folder.
+	require.NoError(t, err)
+	assert.Contains(t, string(switched), "current-context: kind-staging")
+}
+
+// TestSwitchCmd_StopsWhenProjectCannotBeLoaded keeps switch from changing the file of KUBECONFIG when
+// the project's own choice cannot be read.
+func TestSwitchCmd_StopsWhenProjectCannotBeLoaded(t *testing.T) {
+	dir := t.TempDir()
+	t.Chdir(dir)
+
+	other := filepath.Join(dir, "other-kubeconfig")
+	require.NoError(t, os.WriteFile(other, []byte(testKubeconfigTwoContexts), 0o600))
+	require.NoError(t, os.WriteFile(
+		filepath.Join(dir, "ksail.yaml"), []byte("spec: [not: a: cluster\n"), 0o600,
+	))
+	t.Setenv("KUBECONFIG", other)
+
+	cmd, _ := newSwitchTestCmd()
+	require.ErrorContains(
+		t, cluster.HandleSwitchRunE(cmd, "staging", cluster.SwitchDeps{}), "resolve kubeconfig",
+	)
+
+	unchanged, err := os.ReadFile(other) //nolint:gosec // The path is in the test's own folder.
+	require.NoError(t, err)
+	assert.Equal(t, testKubeconfigTwoContexts, string(unchanged))
+}
+
 func TestSwitchCmd_FallbackKubeconfigInvalid(t *testing.T) {
 	t.Setenv("KUBECONFIG", "/nonexistent/invalid/kubeconfig")
 
