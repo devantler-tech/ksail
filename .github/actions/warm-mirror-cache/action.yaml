@@ -670,7 +670,7 @@ runs:
         # test time.
         KWOK_IMAGES=$(grep '^FROM ' pkg/svc/provisioner/cluster/kwok/Dockerfile.controlplane | awk '{print $2}' | tr '\n' ' ')
         # shellcheck disable=SC2086
-        if docker save $KWOK_IMAGES -o /tmp/kwok-cache/kwok-control-plane.tar 2>/dev/null; then
+        if bash "$GITHUB_ACTION_PATH/save-images.sh" /tmp/kwok-cache/kwok-control-plane.tar $KWOK_IMAGES; then
           SIZE=$(du -h /tmp/kwok-cache/kwok-control-plane.tar | cut -f1)
           echo "saved=true" >> "$GITHUB_OUTPUT"
           echo "✅ KWOK control plane images saved: $SIZE"
@@ -816,7 +816,9 @@ runs:
             return 1
           fi
 
-          if docker save "$TAG_TARGET" -o "/tmp/dist-node-cache/${tar_name}.tar" 2>/dev/null; then
+          # Saving may pull the tag again, and the tag may have moved since: check the digest once more.
+          if bash "$GITHUB_ACTION_PATH/save-images.sh" "/tmp/dist-node-cache/${tar_name}.tar" "$TAG_TARGET" &&
+            { [ -z "$PINNED_DIGEST" ] || image_has_digest "$TAG_TARGET" "$PINNED_DIGEST"; }; then
             SIZE=$(du -h "/tmp/dist-node-cache/${tar_name}.tar" | cut -f1)
             echo "  ✅ $description image saved: $TAG_TARGET ($SIZE)"
           else
