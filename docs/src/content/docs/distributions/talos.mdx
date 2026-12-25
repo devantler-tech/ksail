@@ -408,7 +408,7 @@ If an automatic upgrade step fails, its warning and error show the attempted ste
 > [!NOTE]
 > Omni-managed clusters are excluded from KSail-driven upgrades — Omni handles OS upgrades externally through its own cluster lifecycle management.
 
-For manual upgrades outside of KSail, see the [Talos upgrade docs](https://www.talos.dev/latest/talos-guides/upgrading-talos/).
+For manual upgrades outside of KSail, see the [Talos upgrade docs](https://docs.siderolabs.com/talos/v1.14/configure-your-talos-cluster/lifecycle-management/upgrading-talos).
 
 ### Image Verification (Talos 1.13+)
 
@@ -457,11 +457,11 @@ Edit the file to enforce your signature policy, then run `ksail cluster create`.
 > [!NOTE]
 > The `Vanilla` (Kind) distribution also supports `--image-verification Enabled` via containerd config patches — see [Vanilla Image Verification](/distributions/vanilla/#image-verification).
 
-See the [Talos image verification docs](https://www.talos.dev/v1.13/talos-guides/configuration/image-verification/) for the full rule schema.
+See the [Talos image verification docs](https://docs.siderolabs.com/talos/v1.14/security/verifying-image-signatures) for the full rule schema.
 
 ### Environment Variables (EnvironmentConfig)
 
-Talos 1.9 introduced the [`EnvironmentConfig`](https://www.talos.dev/v1.9/talos-guides/configuration/environment-variables/) resource as the preferred way to set environment variables for system services (kubelet, containerd, etc.). The legacy `.machine.env` field in `MachineConfig` is deprecated and will be removed in Talos 1.13.
+Talos 1.9 introduced the [`EnvironmentConfig`](https://docs.siderolabs.com/talos/v1.14/reference/configuration/runtime/environmentconfig) resource as the preferred way to set environment variables for system services (kubelet, containerd, etc.). The legacy `.machine.env` field in `MachineConfig` is deprecated and will be removed in Talos 1.13.
 
 KSail does not generate `.machine.env` in any scaffolded patches. If you need to set environment variables (e.g. HTTP proxy settings, custom kubelet flags via env), add an `EnvironmentConfig` document as a new patch in your machine-config directory (see [Configuration](#configuration)):
 

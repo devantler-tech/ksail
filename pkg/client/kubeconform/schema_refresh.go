@@ -94,7 +94,7 @@ func (refresh *SchemaRefresh) Commit() error {
 		}
 	}
 
-	return nil
+	return forgetMissingSchemas(refresh.target)
 }
 
 // Close removes only this refresh's owned temporary directory. It is idempotent.

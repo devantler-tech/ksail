@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/yannh/kubeconform/pkg/resource"
@@ -21,6 +23,10 @@ type customResourceValidator struct {
 	validator.Validator
 
 	custom validator.Validator
+	// withoutCatalog checks types that the catalog is known not to have.
+	withoutCatalog validator.Validator
+	// missing is nil when a missing schema must be looked up every time.
+	missing *missingSchemas
 }
 
 // createDefaultValidator combines the ordinary locations with a second engine
@@ -41,7 +47,34 @@ func (c *Client) createDefaultValidator(
 		return nil, fmt.Errorf("custom resources: %w", err)
 	}
 
-	return &customResourceValidator{Validator: builtin, custom: custom}, nil
+	combined := &customResourceValidator{Validator: builtin, custom: custom}
+
+	// Without IgnoreMissingSchemas a missing schema is a failure, and a refresh
+	// exists to ask again. Both need the catalog's current answer.
+	if !opts.IgnoreMissingSchemas || opts.schemaRefresh != nil {
+		return combined, nil
+	}
+
+	cacheDir := opts.cacheDirectory()
+	last := len(schemaLocations) - 1
+
+	// The engine restores its own registries for an empty list, so the catalog's
+	// place is taken by a location that never has a schema.
+	combined.withoutCatalog, err = c.createValidatorWithLocations(
+		opts,
+		append(slices.Clone(schemaLocations[1:last]), filepath.Join(cacheDir, noSchemaLocation)),
+	)
+	if err != nil {
+		return nil, fmt.Errorf("custom resources without the catalog: %w", err)
+	}
+
+	combined.missing = &missingSchemas{
+		directory: cacheDir,
+		baseURL:   c.catalogBaseURL,
+		skipKinds: opts.SkipKinds,
+	}
+
+	return combined, nil
 }
 
 // ValidateResource picks the engine from the resource's API group. Resources
@@ -53,7 +86,7 @@ func (v *customResourceValidator) ValidateResource(res resource.Resource) valida
 
 	sig, err := probe.Signature()
 	if err == nil && sig != nil && IsCustomResourceVersion(sig.Version) {
-		return v.custom.ValidateResource(res)
+		return v.validateCustomResource(res, sig)
 	}
 
 	return v.Validator.ValidateResource(res)
@@ -84,6 +117,28 @@ func (v *customResourceValidator) Validate(
 	reader io.ReadCloser,
 ) []validator.Result {
 	return v.ValidateWithContext(context.Background(), filename, reader)
+}
+
+// validateCustomResource asks the catalog for a schema unless it recently had none.
+// A failed request is an error and not a skipped resource, so it is never remembered.
+func (v *customResourceValidator) validateCustomResource(
+	res resource.Resource,
+	sig *resource.Signature,
+) validator.Result {
+	if v.missing == nil {
+		return v.custom.ValidateResource(res)
+	}
+
+	if v.missing.known(sig) {
+		return v.withoutCatalog.ValidateResource(res)
+	}
+
+	result := v.custom.ValidateResource(res)
+	if result.Status == validator.Skipped {
+		v.missing.remember(sig)
+	}
+
+	return result
 }
 
 // IsCustomResourceVersion reports whether an apiVersion cannot belong to
