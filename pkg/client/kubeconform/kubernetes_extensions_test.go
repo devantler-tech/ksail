@@ -163,9 +163,9 @@ func TestFailedRequestForAnExtensionIsNotRemembered(t *testing.T) {
 	}
 }
 
-// TestUnreadableExtensionSchemaIsNotRememberedAsMissing covers an answer that is no schema,
-// from either place. It is saved, but does not prove that there is no schema.
-func TestUnreadableExtensionSchemaIsNotRememberedAsMissing(t *testing.T) {
+// TestUnreadableExtensionSchemaFailsAndIsNotRemembered covers an answer that is no schema,
+// from either place. It does not prove that there is no schema.
+func TestUnreadableExtensionSchemaFailsAndIsNotRemembered(t *testing.T) {
 	t.Parallel()
 
 	for _, name := range []string{"catalog", "registry"} {
@@ -178,9 +178,9 @@ func TestUnreadableExtensionSchemaIsNotRememberedAsMissing(t *testing.T) {
 
 			directory := t.TempDir()
 
-			require.NoError(t, client.ValidateBytes(
+			require.ErrorContains(t, client.ValidateBytes(
 				t.Context(), "a.yaml", []byte(referenceGrant), ignoreMissing(directory),
-			))
+			), "schema could not be loaded")
 			require.Empty(t, missingRecords(t, directory))
 		})
 	}

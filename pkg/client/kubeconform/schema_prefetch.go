@@ -42,6 +42,8 @@ func (c *Client) PrecacheSchemas(ctx context.Context, data []byte, opts *Validat
 	}
 
 	return c.validateWithRetry(ctx, func() error {
+		engine.forgetRefusals()
+
 		return c.precacheDocuments(ctx, engine, documents, strictOpts.Attribution)
 	})
 }
@@ -71,6 +73,11 @@ func (c *Client) precacheDocuments(
 				failures = append(failures, result)
 			}
 		}
+	}
+
+	// A cancelled run stops in the middle of a document, so its results are incomplete.
+	if ctx.Err() != nil {
+		return fmt.Errorf("precache schemas: %w", ctx.Err())
 	}
 
 	return c.processResults(failures, attribution)

@@ -12,7 +12,9 @@ import (
 	"time"
 
 	"github.com/devantler-tech/ksail/v7/pkg/client/netretry"
+	"github.com/yannh/kubeconform/pkg/resource"
 	"github.com/yannh/kubeconform/pkg/validator"
+	"golang.org/x/sync/singleflight"
 	k8syaml "k8s.io/apimachinery/pkg/util/yaml"
 )
 
@@ -52,6 +54,8 @@ type Client struct {
 	catalogBaseURL string
 	// registryBaseURL is where the schemas of Kubernetes' own types are looked up.
 	registryBaseURL string
+	// downloads lets validations that run at the same time share one download.
+	downloads singleflight.Group
 }
 
 // NewClient creates a new kubeconform client.
@@ -139,16 +143,22 @@ func (c *Client) validateData(
 	}
 
 	return c.validateWithRetry(ctx, func() error {
+		kubeValidator.forgetRefusals()
+
 		results := make([]validator.Result, 0, len(documents))
 		for _, document := range documents {
 			if ctx.Err() != nil {
 				return fmt.Errorf("%w", ctx.Err())
 			}
 
-			results = append(
-				results,
-				kubeValidator.Validate(sourceName, io.NopCloser(bytes.NewReader(document)))...,
-			)
+			results = append(results, kubeValidator.ValidateWithContext(
+				ctx, sourceName, io.NopCloser(bytes.NewReader(document)),
+			)...)
+		}
+
+		// A cancelled run stops in the middle of a document, so its results are incomplete.
+		if ctx.Err() != nil {
+			return fmt.Errorf("%w", ctx.Err())
 		}
 
 		return c.processResults(results, opts.Attribution)
@@ -311,7 +321,7 @@ func (opts *ValidationOptions) cacheDirectory() string {
 }
 
 // createValidator creates a kubeconform validator with the given options.
-func (c *Client) createValidator(opts *ValidationOptions) (validator.Validator, error) {
+func (c *Client) createValidator(opts *ValidationOptions) (*sourceValidator, error) {
 	schemaLocations, err := c.validationSchemaLocations(opts)
 	if err != nil {
 		return nil, err
@@ -321,7 +331,20 @@ func (c *Client) createValidator(opts *ValidationOptions) (validator.Validator, 
 		return c.createDefaultValidator(opts, schemaLocations)
 	}
 
-	return c.createValidatorWithLocations(opts, schemaLocations)
+	only, err := c.newSourceValidator(opts)
+	if err != nil {
+		return nil, err
+	}
+
+	sources, err := c.newSources(opts, schemaLocations)
+	if err != nil {
+		return nil, err
+	}
+
+	only.all = sources
+	only.sources = func(*resource.Signature) []*schemaSource { return sources }
+
+	return only, nil
 }
 
 // validationSchemaLocations preserves native order without letting an empty
@@ -358,43 +381,4 @@ func (c *Client) validationSchemaLocations(opts *ValidationOptions) ([]string, e
 	}
 
 	return schemaLocations, nil
-}
-
-// createValidatorWithLocations keeps schema choice independent of the native
-// validator's cache, TLS and validation settings.
-func (c *Client) createValidatorWithLocations(
-	opts *ValidationOptions,
-	schemaLocations []string,
-) (validator.Validator, error) {
-	// Convert skip kinds to map
-	skipKinds := make(map[string]struct{})
-	for _, kind := range opts.SkipKinds {
-		skipKinds[kind] = struct{}{}
-	}
-
-	cacheDir := opts.cacheDirectory()
-
-	err := os.MkdirAll(cacheDir, schemaCacheDirPerm)
-	if err != nil {
-		return nil, fmt.Errorf("create schema cache directory: %w", err)
-	}
-
-	// Create validator options
-	validatorOpts := validator.Opts{
-		SkipKinds:            skipKinds,
-		RejectKinds:          make(map[string]struct{}),
-		KubernetesVersion:    schemaKubernetesVersion,
-		Strict:               opts.Strict,
-		IgnoreMissingSchemas: opts.IgnoreMissingSchemas,
-		SkipTLS:              false,
-		Cache:                cacheDir,
-		Debug:                false,
-	}
-
-	v, err := validator.New(schemaLocations, validatorOpts)
-	if err != nil {
-		return nil, fmt.Errorf("failed to create validator: %w", err)
-	}
-
-	return v, nil
 }
