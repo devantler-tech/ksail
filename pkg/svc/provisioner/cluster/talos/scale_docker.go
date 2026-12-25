@@ -481,7 +481,7 @@ func (p *Provisioner) removeDockerContainer(ctx context.Context, containerID str
 // privileged, seccomp:unconfined, readonly rootfs, tmpfs for /run /system /tmp,
 // anonymous volumes for data paths, and resource limits.
 func buildTalosHostConfig(image string) *container.HostConfig {
-	mounts := make([]mount.Mount, 0, len(constants.Overlays)+5) //nolint:mnd
+	mounts := make([]mount.Mount, 0, 9) //nolint:mnd
 
 	// Tmpfs mounts for /run, /system, /tmp
 	for _, path := range []string{"/run", "/system", "/tmp"} {
@@ -492,14 +492,10 @@ func buildTalosHostConfig(image string) *container.HostConfig {
 	}
 
 	// Anonymous volumes for persistent data
-	volumePaths := make([]string, 0, len(constants.Overlays)+2) //nolint:mnd
-	volumePaths = append(volumePaths, constants.EphemeralMountPoint, constants.StateMountPoint)
-
-	for _, overlay := range constants.Overlays {
-		volumePaths = append(volumePaths, overlay.Path)
-	}
-
-	volumePaths = append(volumePaths, legacyVolumePaths(image)...)
+	volumePaths := append(
+		[]string{constants.EphemeralMountPoint, constants.StateMountPoint, overlayVolumePath},
+		legacyVolumePaths(image)...,
+	)
 
 	for _, path := range volumePaths {
 		mounts = append(mounts, mount.Mount{

@@ -14,6 +14,7 @@ import (
 	talosconfig "github.com/siderolabs/talos/pkg/machinery/config"
 	talosconfigtypes "github.com/siderolabs/talos/pkg/machinery/config/config"
 	"github.com/siderolabs/talos/pkg/machinery/config/configpatcher"
+	"github.com/siderolabs/talos/pkg/machinery/config/validation"
 	"github.com/siderolabs/talos/pkg/machinery/constants"
 )
 
@@ -279,13 +280,27 @@ func (p *Provisioner) validateAutoscalerPoolPatches() error {
 	return nil
 }
 
+// poolValidationOptions turns off the Kubernetes image check for pools that keep the worker's
+// kubelet image. That check compares with the Talos version KSail embeds, while the cluster can run
+// an older Talos that supports an older Kubernetes. An image set by a pool patch is still checked.
+func poolValidationOptions(worker, pool talosconfig.Provider) []validation.Option {
+	before, after := worker.K8sKubeletConfig(), pool.K8sKubeletConfig()
+	if before == nil || after == nil || before.Image() != after.Image() {
+		return nil
+	}
+
+	return []validation.Option{validation.WithLocal()}
+}
+
 func validateAutoscalerPoolPatch(worker talosconfig.Provider, pool v1alpha1.NodePool) error {
 	config, err := applyAutoscalerPoolPatches(worker, pool.TalosPatches)
 	if err != nil {
 		return err
 	}
 
-	_, err = config.ValidateAsClient(hetznerPoolValidationMode{})
+	_, err = config.ValidateAsClient(
+		hetznerPoolValidationMode{}, poolValidationOptions(worker, config)...,
+	)
 	if err != nil {
 		return fmt.Errorf(
 			"validating patched pool machine config: %w",

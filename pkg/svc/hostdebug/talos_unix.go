@@ -74,7 +74,7 @@ func runTalosHostDebug(
 	nodeCtx, cancel := context.WithCancel(nodeCtx)
 	defer cancel()
 
-	runStream, err := talosClient.DebugClient.ContainerRun(nodeCtx)
+	runStream, err := talosClient.DebugService().ContainerRun(nodeCtx)
 	if err != nil {
 		return fmt.Errorf("create debug container stream: %w", err)
 	}

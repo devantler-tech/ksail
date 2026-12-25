@@ -109,7 +109,7 @@ var resolveKubernetesVersionCases = []struct {
 		want: talos.DefaultKubernetesVersion,
 	},
 	{
-		// Talos 1.12 supports Kubernetes <= 1.35, so the 1.36 default is capped.
+		// Talos 1.12 supports Kubernetes <= 1.35, so the default is capped.
 		name:        "default capped for older pinned talos",
 		pinnedTalos: pinnedTalos112,
 		want:        "1.35.0",
@@ -120,14 +120,20 @@ var resolveKubernetesVersionCases = []struct {
 		want:        "1.35.0",
 	},
 	{
-		// Talos 1.13 supports Kubernetes <= 1.36, so the 1.37 default is capped.
-		name:        "default capped for the previous talos minor",
+		// Talos 1.13 supports Kubernetes <= 1.36, so the default is capped.
+		name:        "default capped for Talos 1.13",
 		pinnedTalos: "v1.13.2",
 		want:        "1.36.0",
 	},
 	{
+		// Talos 1.14 supports Kubernetes <= 1.37, so the default is capped.
+		name:        "default capped for Talos 1.14",
+		pinnedTalos: "v1.14.9",
+		want:        "1.37.0",
+	},
+	{
 		name:        "default kept when pinned talos supports it",
-		pinnedTalos: "v1.14.6",
+		pinnedTalos: "v1.15.0",
 		want:        talos.DefaultKubernetesVersion,
 	},
 	{

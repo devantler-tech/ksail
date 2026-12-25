@@ -96,6 +96,10 @@ func CheckDockerHostKernel(
 	)
 }
 
+// overlayVolumePath is the folder Talos mounts an overlay on. The Talos SDK keeps that list in an
+// internal package since 1.15, so nodes that KSail adds repeat it here.
+const overlayVolumePath = "/opt"
+
 // legacyVolumePaths returns the folders that Talos 1.13 and older expect as volumes, and
 // that the Talos SDK no longer adds. Without them the node stops during boot.
 func legacyVolumePaths(image string) []string {
