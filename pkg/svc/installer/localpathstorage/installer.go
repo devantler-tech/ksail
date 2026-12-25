@@ -28,6 +28,9 @@ const (
 	manifestFetchAttempts = 4
 	manifestFetchBaseWait = 2 * time.Second
 	manifestFetchMaxWait  = 10 * time.Second
+	// manifestFetchTimeout bounds one attempt. Listing images sets no deadline of its
+	// own, so a server that accepts the connection and never answers would hang it.
+	manifestFetchTimeout = 30 * time.Second
 )
 
 // ErrManifestFetchFailed is returned when the manifest cannot be fetched from the remote URL.
@@ -148,7 +151,7 @@ func (l *Installer) fetchManifest(ctx context.Context) (string, error) {
 		return "", fmt.Errorf("failed to create request: %w", err)
 	}
 
-	client := &http.Client{Transport: l.transport}
+	client := &http.Client{Transport: l.transport, Timeout: manifestFetchTimeout}
 
 	resp, err := client.Do(req)
 	if err != nil {

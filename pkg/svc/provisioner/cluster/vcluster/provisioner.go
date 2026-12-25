@@ -83,6 +83,11 @@ const dockerDriver = "docker"
 // only handling it gets.
 // "unexpected status 618" is GitHub redirecting the install script's download to an
 // address that has already expired; a new request gets a fresh one (#8685).
+// "\": EOF" is a registry closing the connection during an image pull; it follows the
+// quoted address in Go's HTTP error, so prose that mentions EOF does not match.
+// "failed to start vCluster standalone: exit status 6:" is the start step ending without
+// any output in a container that had just come up. Its cause is unknown, so only this
+// exact step and code are retried, not every failed start.
 func transientCreateErrors() []string {
 	return []string{
 		"Failed to connect to bus",
@@ -96,6 +101,8 @@ func transientCreateErrors() []string {
 		"temporary failure in name resolution",
 		"Node couldn't join",
 		"unexpected status 618",
+		"\": EOF",
+		"failed to start vCluster standalone: exit status 6:",
 	}
 }
 

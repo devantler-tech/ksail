@@ -29,8 +29,10 @@ const (
 	builtinSchemaLocationCount = 2
 
 	// defaultValidateMaxRetryAttempts bounds how many times a validation is
-	// retried when a schema download hits a transient network error.
-	defaultValidateMaxRetryAttempts = 3
+	// retried when a schema download hits a transient network error. With the waits
+	// below, five attempts keep trying for 7.5 seconds; three stopped after 1.5 seconds,
+	// which a schema server that briefly refuses requests can outlast.
+	defaultValidateMaxRetryAttempts = 5
 	// defaultValidateRetryBaseWait is the initial backoff between retries.
 	defaultValidateRetryBaseWait = 500 * time.Millisecond
 	// defaultValidateRetryMaxWait caps the backoff between retries.

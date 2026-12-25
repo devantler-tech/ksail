@@ -288,8 +288,9 @@ arrive in one `go-modules` pull request. Bring its branch up to date with `main`
 admits only an open `dependabot[bot]` pull request that changes nothing but `go.mod`, `go.sum` and
 notice files, runs the generator without a write credential, and commits only the notice files as
 signed commits; the pull request's own audit then compares them. If the update needs
-`go mod tidy`, push that to the branch first. If it needs a code change, do that and
-`make generate-go-notices` on the branch by hand instead.
+`go mod tidy`, push that to the branch first. If it needs a code change too, start the
+workflow first and push the code change after its commit; the workflow refuses a branch that already
+has one, and then you run `make generate-go-notices` on the branch by hand.
 Merge it in the same sitting: Dependabot may replace the pull request when its contents change, and then
 you start again. If several Go pull requests are open, do not repair them one by one: each merge makes the
 others stale again. Combine them in one PR from current `main` (`go get <module>@<version>` for each, then

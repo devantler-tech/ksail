@@ -39,6 +39,16 @@ var (
 		"failed to get install-standalone script: download https://github.com/loft-sh/vcluster: " +
 			"unexpected status 618 ",
 	)
+	errPullEOF = errors.New(
+		"failed to start docker container: exit status 125: docker: failed to copy: " +
+			"httpReadSeeker: failed open: failed to do request: Get " +
+			"\"https://ghcr.io/v2/loft-sh/vm-container/blobs/sha256:0f7d\": EOF\n\n" +
+			"Run 'docker run --help' for more information",
+	)
+	errProseEOF       = errors.New("invalid values: EOF is not allowed")
+	errSilentStart    = errors.New("failed to start vCluster standalone: exit status 6: ")
+	errStartStatus60  = errors.New("failed to start vCluster standalone: exit status 60: ")
+	errOtherStatus6   = errors.New("something else: exit status 6: ")
 	errNodeJoinFailed = errors.New(
 		"failed to start vCluster standalone. Node couldn't join: signal: killed",
 	)
@@ -72,6 +82,11 @@ func TestIsTransientCreateError(t *testing.T) {
 		{"dns_temporary_failure_is_transient", errDNSTransient, true},
 		{"node_join_failed_is_transient", errNodeJoinFailed, true},
 		{"expired_redirect_is_transient", errExpired618, true},
+		{"registry_closing_an_image_pull_is_transient", errPullEOF, true},
+		{"prose_about_eof_is_not_transient", errProseEOF, false},
+		{"start_ending_without_output_is_transient", errSilentStart, true},
+		{"start_with_another_status_is_not_transient", errStartStatus60, false},
+		{"status_6_of_another_step_is_not_transient", errOtherStatus6, false},
 		{"empty_error_is_not_transient", errEmpty, false},
 	} {
 		t.Run(testCase.name, func(t *testing.T) {
