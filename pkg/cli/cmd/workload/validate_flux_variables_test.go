@@ -473,3 +473,37 @@ spec:
 	_, err = validate(`echo ${list[0]}`)
 	require.ErrorIs(t, err, workload.ErrInvalidFluxSubstitution)
 }
+
+// A folder two clusters patch differently is applied by both, never as it is on
+// disk, so what the patches define there is not reported as undefined.
+func TestValidateIgnoresFluxVariablesInUnboundFolderOnDisk(t *testing.T) {
+	t.Parallel()
+
+	files := variableTree(`echo ${cluster}`, "")
+	delete(files, "clusters/prod/variables.yaml")
+	files["layer/kustomization.yaml"] = kustomizationOf("apps.yaml")
+	files["layer/apps.yaml"] = fluxKustomization(
+		"apps", "flux-system", "./apps", "  postBuild:\n    substitute:\n      region: eu\n",
+	)
+
+	for _, cluster := range []string{"local", "prod"} {
+		files["clusters/"+cluster+"/kustomization.yaml"] = kustomizationOf("apps.yaml")
+		files["clusters/"+cluster+"/apps.yaml"] = fluxKustomization(
+			"layer", "flux-system", "./layer", `  patches:
+    - patch: |
+        apiVersion: kustomize.toolkit.fluxcd.io/v1
+        kind: Kustomization
+        metadata:
+          name: apps
+          namespace: flux-system
+        spec:
+          postBuild:
+            substitute:
+              cluster: `+cluster+"\n",
+		)
+	}
+
+	output, err := runVariablesValidate(t, files)
+	require.NoError(t, err)
+	assert.Contains(t, output, "could not check every Flux variable")
+}

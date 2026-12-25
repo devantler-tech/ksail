@@ -181,12 +181,13 @@ func (v *kustomizationValidator) checkFluxVariables(cmd *cobra.Command, bindingE
 
 // fluxDeliveries reads the output of every folder that reaches the cluster, in the
 // form the cluster receives it. A base that only other folders include is not one:
-// what an overlay adds to it is missing there.
+// what an overlay adds to it is missing there. Nor is one whose binding failed: every
+// cluster applies it in a form of its own.
 func (v *kustomizationValidator) fluxDeliveries() map[string]fluxDelivery {
 	deliveries := map[string]fluxDelivery{}
 
 	for _, dir := range v.checkTargets() {
-		if !v.plan.admits(dir) {
+		if !v.plan.target(dir) {
 			continue
 		}
 
