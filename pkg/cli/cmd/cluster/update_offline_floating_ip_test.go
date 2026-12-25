@@ -2,6 +2,8 @@ package cluster_test
 
 import (
 	"net"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"testing"
@@ -46,7 +48,7 @@ func offlineEndpointClusterCfg(t *testing.T, floatingIP bool) *v1alpha1.Cluster 
 // must reach the Kubernetes API through a node. It otherwise fails on its first read and
 // never gets to send the new token that would bring the address back.
 //
-//nolint:paralleltest // replaces the shared staleness check
+//nolint:paralleltest // the kubeconfig staleness check is shared with tests that replace it
 func TestRefreshAndVerifyKubeconfig_OfflineFloatingIPRefreshes(t *testing.T) {
 	refresher := &mockKubeconfigRefresher{}
 
@@ -60,7 +62,7 @@ func TestRefreshAndVerifyKubeconfig_OfflineFloatingIPRefreshes(t *testing.T) {
 // TestRefreshAndVerifyKubeconfig_OfflineFloatingIPKeepsKubeconfigWhenRefreshFails checks
 // that a failed refresh stays a warning: the saved kubeconfig may work again later.
 //
-//nolint:paralleltest // replaces the shared staleness check
+//nolint:paralleltest // the kubeconfig staleness check is shared with tests that replace it
 func TestRefreshAndVerifyKubeconfig_OfflineFloatingIPKeepsKubeconfigWhenRefreshFails(
 	t *testing.T,
 ) {
@@ -83,7 +85,7 @@ func TestRefreshAndVerifyKubeconfig_OfflineFloatingIPKeepsKubeconfigWhenRefreshF
 // TestRefreshAndVerifyKubeconfig_OfflineWithoutFloatingIPSkipsRefresh keeps the
 // behaviour of every other cluster: its endpoint has no other address to fall back to.
 //
-//nolint:paralleltest // replaces the shared staleness check
+//nolint:paralleltest // the kubeconfig staleness check is shared with tests that replace it
 func TestRefreshAndVerifyKubeconfig_OfflineWithoutFloatingIPSkipsRefresh(t *testing.T) {
 	refresher := &mockKubeconfigRefresher{}
 
@@ -91,4 +93,34 @@ func TestRefreshAndVerifyKubeconfig_OfflineWithoutFloatingIPSkipsRefresh(t *test
 		newTestCmd(t), refresher, offlineEndpointClusterCfg(t, false), "test-cluster",
 	))
 	assert.False(t, refresher.called)
+}
+
+// TestRefreshAndVerifyKubeconfig_OfflineFloatingIPWithoutContext covers a ksail.yaml that
+// names no context. The check must then look at this cluster, not at whichever cluster the
+// kubeconfig has selected.
+//
+//nolint:paralleltest // the kubeconfig staleness check is shared with tests that replace it
+func TestRefreshAndVerifyKubeconfig_OfflineFloatingIPWithoutContext(t *testing.T) {
+	answering := httptest.NewServer(http.NotFoundHandler())
+	t.Cleanup(answering.Close)
+
+	cfg := offlineEndpointClusterCfg(t, true)
+	cfg.Spec.Cluster.Connection.Context = ""
+
+	path := cfg.Spec.Cluster.Connection.Kubeconfig
+	kubeconfig, err := clientcmd.LoadFromFile(path)
+	require.NoError(t, err)
+
+	kubeconfig.Contexts["admin@test-cluster"] = kubeconfig.Contexts["test-context"]
+	kubeconfig.Clusters["other"] = &clientcmdapi.Cluster{Server: answering.URL}
+	kubeconfig.Contexts["other"] = &clientcmdapi.Context{Cluster: "other", AuthInfo: "test"}
+	kubeconfig.CurrentContext = "other"
+	require.NoError(t, clientcmd.WriteToFile(*kubeconfig, path))
+
+	refresher := &mockKubeconfigRefresher{}
+
+	require.NoError(t, cluster.ExportRefreshAndVerifyKubeconfig(
+		newTestCmd(t), refresher, cfg, "test-cluster",
+	))
+	assert.True(t, refresher.called, "another cluster that answers must not hide the offline one")
 }

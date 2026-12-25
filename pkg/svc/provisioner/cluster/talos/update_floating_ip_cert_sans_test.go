@@ -11,7 +11,9 @@ import (
 	talosprovisioner "github.com/devantler-tech/ksail/v7/pkg/svc/provisioner/cluster/talos"
 	"github.com/hetznercloud/hcloud-go/v2/hcloud"
 	talosconfig "github.com/siderolabs/talos/pkg/machinery/config"
+	talosdocument "github.com/siderolabs/talos/pkg/machinery/config/config"
 	taloscontainer "github.com/siderolabs/talos/pkg/machinery/config/container"
+	"github.com/siderolabs/talos/pkg/machinery/config/types/k8s"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -285,4 +287,103 @@ func forEachConfigFormat(t *testing.T, test func(t *testing.T, cluster *certSANs
 			test(t, newCertSANsUpdate(t, contract))
 		})
 	}
+}
+
+// TestReconciledFloatingIPConfigs_AreValid proves that nodes accept what the reconcile
+// renders. Talos 1.14 refuses the API server's document on a worker.
+//
+//nolint:paralleltest // the fixture sets the token's environment variable
+func TestReconciledFloatingIPConfigs_AreValid(t *testing.T) {
+	forEachConfigFormat(t, testReconciledConfigsAreValid)
+}
+
+func testReconciledConfigsAreValid(t *testing.T, cluster *certSANsUpdate) {
+	t.Helper()
+
+	for role, config := range map[string]talosconfig.Provider{
+		"control plane": cluster.controlPlane,
+		"worker":        cluster.worker,
+	} {
+		_, err := config.ValidateAsClient(nodeRuntimeMode{})
+		assert.NoError(t, err, role)
+	}
+}
+
+// TestStoredAutoscalerTemplate_ReplacesInvalidDocument covers a template an earlier
+// KSail stored for Talos 1.14 with the API server's document. No worker can boot from
+// it, so the next update has to replace it.
+//
+//nolint:paralleltest // the fixture sets the token's environment variable
+func TestStoredAutoscalerTemplate_ReplacesInvalidDocument(t *testing.T) {
+	cluster := newCertSANsUpdate(t, talosconfig.TalosVersion1_14)
+	provisioner := cluster.provisioner(t)
+
+	spec := &v1alpha1.ClusterSpec{ControlPlanes: 2, Workers: 1}
+	_, err := provisioner.DiffConfig(t.Context(), "fip-cluster", spec, spec.DeepCopy())
+	require.NoError(t, err)
+
+	documents := make([]talosdocument.Document, 0)
+
+	for _, document := range cluster.worker.Documents() {
+		if _, isServer := document.(*k8s.KubeAPIServerConfigV1Alpha1); !isServer {
+			documents = append(documents, document)
+		}
+	}
+
+	server := k8s.NewKubeAPIServerConfigV1Alpha1()
+	server.PodCertExtraSANs = []string{"192.0.2.10", "203.0.113.5", "203.0.113.6"}
+
+	invalid, err := taloscontainer.New(append(documents, server)...)
+	require.NoError(t, err)
+
+	pool := func(worker talosconfig.Provider) []talosprovisioner.AutoscalerPoolConfig {
+		container, isContainer := worker.(*taloscontainer.Container)
+		require.True(t, isContainer)
+
+		return []talosprovisioner.AutoscalerPoolConfig{
+			autoscalerPoolFor(t, "pool1", container, nil),
+		}
+	}
+
+	changes, err := provisioner.StoredAutoscalerTemplateDriftForTest(
+		autoscalerSecretFor(t, "123456789", pool(invalid)),
+		pool(provisioner.TalosConfigsForTest().Worker()),
+	)
+	require.NoError(t, err)
+	assert.Len(t, changes, 1, "a template no worker can boot from must be replaced")
+}
+
+// TestBuildDesiredNodeConfig_MovesEndpointSANsToNewFormat covers a cluster that still
+// runs the format before Talos 1.14 while the update renders the new one. The names
+// must end up where the new format keeps them: Talos refuses a config with both.
+//
+//nolint:paralleltest // the fixture sets the token's environment variable
+func TestBuildDesiredNodeConfig_MovesEndpointSANsToNewFormat(t *testing.T) {
+	cluster := newCertSANsUpdate(t, talosconfig.TalosVersion1_13)
+	cluster.contract = talosconfig.TalosVersion1_14
+
+	provisioner := cluster.provisioner(t)
+
+	spec := &v1alpha1.ClusterSpec{ControlPlanes: 2, Workers: 1}
+	_, err := provisioner.DiffConfig(t.Context(), "fip-cluster", spec, spec.DeepCopy())
+	require.NoError(t, err)
+
+	controlPlane, err := provisioner.BuildDesiredNodeConfigForTest(
+		cluster.controlPlane, cluster.controlPlane, talosprovisioner.RoleControlPlane,
+	)
+	require.NoError(t, err)
+
+	worker, err := provisioner.BuildDesiredNodeConfigForTest(
+		cluster.worker, cluster.controlPlane, talosprovisioner.RoleWorker,
+	)
+	require.NoError(t, err)
+
+	_, err = controlPlane.ValidateAsClient(nodeRuntimeMode{})
+	require.NoError(t, err)
+
+	_, err = worker.ValidateAsClient(nodeRuntimeMode{})
+	require.NoError(t, err)
+
+	assert.Subset(t, controlPlane.K8sAPIServerConfig().CertSANs(),
+		[]string{"192.0.2.10", "203.0.113.5", "203.0.113.6"})
 }

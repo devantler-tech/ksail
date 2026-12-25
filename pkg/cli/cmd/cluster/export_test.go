@@ -1341,3 +1341,12 @@ func ExportDropSkippedVersions(
 ) {
 	dropSkippedVersions(ctx, writer, upgrader, diff)
 }
+
+// ExportCreateProvisionerKeepingFloatingIP exports createProvisionerKeepingFloatingIP.
+func ExportCreateProvisionerKeepingFloatingIP(
+	cmd *cobra.Command,
+	ctx *localregistry.Context,
+	clusterName string,
+) (clusterprovisioner.Provisioner, func(), error) {
+	return createProvisionerKeepingFloatingIP(cmd, ctx, clusterName)
+}

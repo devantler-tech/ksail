@@ -56,6 +56,11 @@ func graftEndpointCertSANs(
 		return desired, nil
 	}
 
+	// Talos refuses cluster.apiServer next to the 1.14 document, so the names go where the
+	// desired config keeps them. A worker of that format has no place for them.
+	multiDocument := hasKubeNodeConfig(desired) || kubeAPIServerConfigDocument(desired) != nil
+	runningSANs := runningAPIServerCertSANs(running)
+
 	grafted, err := desired.PatchV1Alpha1(func(cfg *v1alpha1.Config) error {
 		if cfg.MachineConfig != nil && runningRaw.MachineConfig != nil {
 			cfg.MachineConfig.MachineCertSANs = keepEndpointSANs(
@@ -65,7 +70,9 @@ func graftEndpointCertSANs(
 			)
 		}
 
-		graftClusterAPIServerCertSANs(cfg.ClusterConfig, runningRaw.ClusterConfig, endpointSANs)
+		if !multiDocument {
+			graftClusterAPIServerCertSANs(cfg.ClusterConfig, runningSANs, endpointSANs)
+		}
 
 		return nil
 	})
@@ -73,20 +80,15 @@ func graftEndpointCertSANs(
 		return nil, fmt.Errorf("graft endpoint certificate SANs: %w", err)
 	}
 
-	runningServer := kubeAPIServerConfigDocument(running)
-	if runningServer == nil {
-		return grafted, nil
-	}
-
 	if kubeAPIServerConfigDocument(grafted) == nil {
-		return addEndpointSANsDocument(grafted, runningServer, endpointSANs)
+		return grafted, nil
 	}
 
 	grafted, err = taloscontainer.PatchDocument(
 		grafted,
 		func(server *k8s.KubeAPIServerConfigV1Alpha1) error {
 			server.PodCertExtraSANs = keepEndpointSANs(
-				server.PodCertExtraSANs, runningServer.PodCertExtraSANs, endpointSANs,
+				server.PodCertExtraSANs, runningSANs, endpointSANs,
 			)
 
 			return nil
@@ -104,10 +106,10 @@ func graftEndpointCertSANs(
 //
 //nolint:staticcheck // the legacy v1alpha1 section is where those contracts keep the SANs
 func graftClusterAPIServerCertSANs(
-	desired, running *v1alpha1.ClusterConfig,
-	endpointSANs []string,
+	desired *v1alpha1.ClusterConfig,
+	runningSANs, endpointSANs []string,
 ) {
-	if desired == nil || running == nil || running.APIServerConfig == nil {
+	if desired == nil {
 		return
 	}
 
@@ -116,7 +118,7 @@ func graftClusterAPIServerCertSANs(
 		current = desired.APIServerConfig.ExtraCertSANs
 	}
 
-	kept := keepEndpointSANs(current, running.APIServerConfig.ExtraCertSANs, endpointSANs)
+	kept := keepEndpointSANs(current, runningSANs, endpointSANs)
 	if len(kept) == len(current) {
 		return
 	}
@@ -128,28 +130,20 @@ func graftClusterAPIServerCertSANs(
 	desired.APIServerConfig.ExtraCertSANs = kept
 }
 
-// addEndpointSANsDocument adds the KubeAPIServerConfig document that holds the endpoint
-// SANs of a Talos 1.14 worker. Workers have no such document of their own: the reconcile
-// writes the SANs to every node. Whatever else the running one holds is not kept.
-func addEndpointSANsDocument(
-	desired talosconfig.Provider,
-	running *k8s.KubeAPIServerConfigV1Alpha1,
-	endpointSANs []string,
-) (talosconfig.Provider, error) {
-	kept := keepEndpointSANs(nil, running.PodCertExtraSANs, endpointSANs)
-	if len(kept) == 0 {
-		return desired, nil
+// runningAPIServerCertSANs returns the extra API server SANs a node runs, in either format.
+//
+//nolint:staticcheck // the legacy v1alpha1 section is where contracts before 1.14 keep them
+func runningAPIServerCertSANs(running talosconfig.Provider) []string {
+	if server := kubeAPIServerConfigDocument(running); server != nil {
+		return server.PodCertExtraSANs
 	}
 
-	server := k8s.NewKubeAPIServerConfigV1Alpha1()
-	server.PodCertExtraSANs = kept
-
-	grafted, err := taloscontainer.New(append(slices.Clone(desired.Documents()), server)...)
-	if err != nil {
-		return nil, fmt.Errorf("add KubeAPIServerConfig endpoint SANs: %w", err)
+	raw := running.RawV1Alpha1()
+	if raw == nil || raw.ClusterConfig == nil || raw.ClusterConfig.APIServerConfig == nil {
+		return nil
 	}
 
-	return grafted, nil
+	return raw.ClusterConfig.APIServerConfig.ExtraCertSANs
 }
 
 func kubeAPIServerConfigDocument(provider talosconfig.Provider) *k8s.KubeAPIServerConfigV1Alpha1 {

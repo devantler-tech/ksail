@@ -97,10 +97,12 @@ func newUpdateOrchestrator(
 // desired configuration, then applies changes in-place where possible, falling
 // back to cluster recreation when necessary.
 func (o *updateOrchestrator) run(outputTimer timer.Timer) error {
-	provisioner, err := createAndVerifyProvisioner(o.cmd, o.ctx, o.clusterName)
+	provisioner, restore, err := createProvisionerKeepingFloatingIP(o.cmd, o.ctx, o.clusterName)
 	if err != nil {
 		return err
 	}
+
+	defer restore()
 
 	// An implicit EKS context must be the one eksctl wrote, or every drift probe
 	// reads nothing and update cannot inspect the cluster it would change.
@@ -1053,8 +1055,8 @@ var isKubeconfigStaleFunc = kubeconfighook.IsKubeconfigStale
 //   - The exception is a Hetzner cluster with a floating IP that does not answer. The
 //     refresh goes through a node and names that node as the server, so it still works
 //     when only the floating IP is offline, for example after its Hetzner token was
-//     revoked. The update can then repair the address, and saves it as the server again
-//     afterwards (ksail#8890).
+//     revoked. The update can then repair the address (ksail#8890). It puts the floating IP
+//     back as the server when it ends.
 //
 //   - If the kubeconfig is missing or stale, the provisioner's KubeconfigRefresher
 //     is called. A hard error is returned only when the refresh fails AND no file
@@ -1090,7 +1092,7 @@ func refreshAndVerifyKubeconfig(
 	// kubeconfig credentials may still be valid; refreshing would also fail
 	// in that scenario.
 	if fileExists && !isKubeconfigStaleFunc(kubeconfigPath, kubeconfigContext) {
-		if !floatingIPOffline(cmd.Context(), clusterCfg, kubeconfigPath) {
+		if !floatingIPOffline(cmd.Context(), clusterCfg, kubeconfigPath, clusterName) {
 			return nil
 		}
 
@@ -1123,20 +1125,6 @@ func refreshAndVerifyKubeconfig(
 	}
 
 	return nil
-}
-
-// floatingIPOffline reports whether clusterCfg is a Hetzner cluster with a floating IP and
-// the Kubernetes API does not answer at the address the kubeconfig names.
-func floatingIPOffline(
-	ctx context.Context,
-	clusterCfg *v1alpha1.Cluster,
-	kubeconfigPath string,
-) bool {
-	return clusterCfg.Spec.Cluster.Provider == v1alpha1.ProviderHetzner &&
-		clusterCfg.Spec.Provider.Hetzner.FloatingIPEnabled &&
-		kubeconfighook.IsAPIServerUnreachable(
-			ctx, kubeconfigPath, clusterCfg.Spec.Cluster.Connection.Context,
-		)
 }
 
 // buildComponentDetector builds a ComponentDetector from the cluster's resolved

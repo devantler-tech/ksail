@@ -16,12 +16,7 @@ func (p *Provisioner) NodeConnectionOptionsForTest(
 
 // UpgradeKubernetesEndpointForTest returns the endpoint given to the Talos upgrade SDK.
 func (p *Provisioner) UpgradeKubernetesEndpointForTest(ctx context.Context) string {
-	return p.newUpgradeKubernetesClient(nil, p.forcedKubernetesEndpoint(ctx)).ForceEndpoint
-}
-
-// VersionCheckEndpointForTest returns the endpoint of the running-version check.
-func (p *Provisioner) VersionCheckEndpointForTest(ctx context.Context, cpNodeIP string) string {
-	return p.versionCheckEndpoint(ctx, cpNodeIP)
+	return p.newUpgradeKubernetesClient(nil, p.kubernetesEndpoint(ctx)).ForceEndpoint
 }
 
 // CreateTalosClientForTest exposes createTalosClient for unit testing.

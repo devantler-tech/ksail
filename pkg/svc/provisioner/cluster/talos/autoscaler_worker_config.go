@@ -708,6 +708,15 @@ func (p *Provisioner) detectAutoscalerTemplateDrift(
 		return nil, nil
 	}
 
+	return p.storedAutoscalerTemplateDrift(existing, pools)
+}
+
+// storedAutoscalerTemplateDrift compares pools with the stored templates, leaving out the
+// endpoint SANs only the floating-IP reconcile adds to them.
+func (p *Provisioner) storedAutoscalerTemplateDrift(
+	existing *corev1.Secret,
+	pools []AutoscalerPoolConfig,
+) ([]clusterupdate.Change, error) {
 	return autoscalerTemplateDrift(existing, p.keepTemplateEndpointSANs(existing, pools))
 }
 

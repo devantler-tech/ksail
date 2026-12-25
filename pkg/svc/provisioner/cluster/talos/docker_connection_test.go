@@ -9,7 +9,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/devantler-tech/ksail/v7/pkg/apis/cluster/v1alpha1"
 	"github.com/devantler-tech/ksail/v7/pkg/client/docker"
 	talosprovisioner "github.com/devantler-tech/ksail/v7/pkg/svc/provisioner/cluster/talos"
 	"github.com/docker/docker/api/types/container"
@@ -251,30 +250,4 @@ func TestDockerNodeIsReachedDirectlyWhenThePublishedPortDoesNotAnswer(t *testing
 	_, err = client.Version(t.Context())
 	require.NoError(t, err)
 	assert.Equal(t, []string{unroutableNodeIP}, <-recorder.nodes)
-}
-
-// TestVersionCheckEndpoint_FloatingIPUsesNode covers an update whose floating IP is
-// offline: the version check runs before the repair and must not need that address,
-// while the upgrade keeps it.
-func TestVersionCheckEndpoint_FloatingIPUsesNode(t *testing.T) {
-	t.Parallel()
-
-	for name, test := range map[string]struct {
-		floatingIP bool
-		want       string
-	}{
-		"floating IP":    {floatingIP: true, want: "203.0.113.5:6443"},
-		"no floating IP": {floatingIP: false, want: ""},
-	} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-
-			provisioner := talosprovisioner.NewProvisioner(nil, nil).
-				WithHetznerOptions(v1alpha1.OptionsHetzner{FloatingIPEnabled: test.floatingIP})
-
-			assert.Equal(t, test.want,
-				provisioner.VersionCheckEndpointForTest(t.Context(), "203.0.113.5"))
-			assert.Empty(t, provisioner.UpgradeKubernetesEndpointForTest(t.Context()))
-		})
-	}
 }

@@ -119,16 +119,39 @@ func (p *Provisioner) forcedKubernetesEndpoint(ctx context.Context) string {
 	return endpoint
 }
 
-// versionCheckEndpoint returns the Kubernetes API address the version check uses. The
-// kubeconfig of a cluster with a floating IP names that address, and the check runs
-// before an update can repair it, so the check asks the control-plane node at cpNodeIP
-// instead (ksail#8890). The upgrade itself keeps the floating IP: it restarts the API
-// server of every node in turn, and only the floating IP moves away from the one that
-// is down.
-func (p *Provisioner) versionCheckEndpoint(ctx context.Context, cpNodeIP string) string {
-	if p.floatingIPEnabled() {
-		return net.JoinHostPort(cpNodeIP, strconv.Itoa(kubernetesAPIPort))
+// kubernetesEndpoint returns the Kubernetes API address the version check and the
+// Kubernetes upgrade use. An empty one leaves the address in the cluster's own kubeconfig in
+// place, which is the floating IP when the cluster has one. That is the better address while
+// it answers: an upgrade restarts the API server of every control plane in turn, and the
+// floating IP moves away from the one that is down. Both run before an update can repair an
+// offline floating IP, so they go through a control plane that answers until then
+// (ksail#8890). The caller has listed the nodes, which records their addresses.
+func (p *Provisioner) kubernetesEndpoint(ctx context.Context) string {
+	if !p.floatingIPEnabled() {
+		return p.forcedKubernetesEndpoint(ctx)
 	}
 
-	return p.forcedKubernetesEndpoint(ctx)
+	// A failed lookup changes nothing here: the update reports it when it reads the state
+	// of the floating IP.
+	endpoint, err := p.FloatingIPAddress(ctx, "")
+	if err != nil || endpoint == "" {
+		return ""
+	}
+
+	if p.apiEndpointReachabilityCheck(ctx, endpoint, secretsSyncEndpointProbeTimeout) == nil {
+		return ""
+	}
+
+	for _, address := range p.controlPlaneAddresses {
+		if p.apiEndpointReachabilityCheck(ctx, address, secretsSyncEndpointProbeTimeout) != nil {
+			continue
+		}
+
+		p.logf("  ⚠️ Floating IP %s does not answer on port %d; using control plane %s instead\n",
+			endpoint, kubernetesAPIPort, address)
+
+		return net.JoinHostPort(address, strconv.Itoa(kubernetesAPIPort))
+	}
+
+	return ""
 }

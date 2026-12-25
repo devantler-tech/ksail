@@ -739,7 +739,7 @@ func (p *Provisioner) StoredAutoscalerTemplateDriftForTest(
 	existing *corev1.Secret,
 	pools []AutoscalerPoolConfig,
 ) ([]clusterupdate.Change, error) {
-	return autoscalerTemplateDrift(existing, p.keepTemplateEndpointSANs(existing, pools))
+	return p.storedAutoscalerTemplateDrift(existing, pools)
 }
 
 // DetectAutoscalerTemplateDriftForTest exposes detectAutoscalerTemplateDrift for

@@ -1,0 +1,142 @@
+package cluster
+
+import (
+	"context"
+	"net/url"
+
+	"github.com/devantler-tech/ksail/v7/pkg/apis/cluster/v1alpha1"
+	"github.com/devantler-tech/ksail/v7/pkg/cli/kubeconfig"
+	"github.com/devantler-tech/ksail/v7/pkg/cli/kubeconfighook"
+	"github.com/devantler-tech/ksail/v7/pkg/cli/setup/localregistry"
+	"github.com/devantler-tech/ksail/v7/pkg/k8s"
+	"github.com/devantler-tech/ksail/v7/pkg/notify"
+	clusterprovisioner "github.com/devantler-tech/ksail/v7/pkg/svc/provisioner/cluster"
+	"github.com/spf13/cobra"
+	"k8s.io/client-go/tools/clientcmd"
+)
+
+// floatingIPReader is implemented by provisioners that can look up the floating IP of a
+// cluster. The address is empty when the cluster has none.
+type floatingIPReader interface {
+	FloatingIPAddress(ctx context.Context, clusterName string) (string, error)
+}
+
+func usesFloatingIP(clusterCfg *v1alpha1.Cluster) bool {
+	return clusterCfg.Spec.Cluster.Provider == v1alpha1.ProviderHetzner &&
+		clusterCfg.Spec.Provider.Hetzner.FloatingIPEnabled
+}
+
+// floatingIPOffline reports whether clusterCfg is a Hetzner cluster with a floating IP and
+// the Kubernetes API does not answer at the address the kubeconfig names.
+func floatingIPOffline(
+	ctx context.Context,
+	clusterCfg *v1alpha1.Cluster,
+	kubeconfigPath, clusterName string,
+) bool {
+	return usesFloatingIP(clusterCfg) && kubeconfighook.IsAPIServerUnreachable(
+		ctx, kubeconfigPath, kubeContextFor(clusterCfg, clusterName),
+	)
+}
+
+// kubeconfigEntry is the cluster entry of the saved kubeconfig that an update uses.
+type kubeconfigEntry struct {
+	path   string
+	key    string
+	server string
+}
+
+// savedKubeconfigEntry returns the entry of a cluster with a floating IP. It is empty for
+// every other cluster and when the kubeconfig has no such entry.
+func savedKubeconfigEntry(clusterCfg *v1alpha1.Cluster, clusterName string) kubeconfigEntry {
+	if !usesFloatingIP(clusterCfg) {
+		return kubeconfigEntry{}
+	}
+
+	path, err := kubeconfig.GetKubeconfigPathFromConfig(clusterCfg)
+	if err != nil {
+		return kubeconfigEntry{}
+	}
+
+	config, err := clientcmd.LoadFromFile(path)
+	if err != nil {
+		return kubeconfigEntry{}
+	}
+
+	kubeContext, found := config.Contexts[kubeContextFor(clusterCfg, clusterName)]
+	if !found {
+		return kubeconfigEntry{}
+	}
+
+	cluster, found := config.Clusters[kubeContext.Cluster]
+	if !found {
+		return kubeconfigEntry{}
+	}
+
+	return kubeconfigEntry{path: path, key: kubeContext.Cluster, server: cluster.Server}
+}
+
+// createProvisionerKeepingFloatingIP is createAndVerifyProvisioner for an update. The
+// caller runs restore when the update ends, whatever its outcome.
+func createProvisionerKeepingFloatingIP(
+	cmd *cobra.Command,
+	ctx *localregistry.Context,
+	clusterName string,
+) (clusterprovisioner.Provisioner, func(), error) {
+	before := savedKubeconfigEntry(ctx.ClusterCfg, clusterName)
+
+	provisioner, err := createAndVerifyProvisioner(cmd, ctx, clusterName)
+	if err != nil {
+		return nil, nil, err
+	}
+
+	moved := savedKubeconfigEntry(ctx.ClusterCfg, clusterName)
+
+	return provisioner, func() {
+		restoreFloatingIPServer(cmd, provisioner, ctx.ClusterCfg, clusterName, before, moved)
+	}, nil
+}
+
+// restoreFloatingIPServer puts the floating IP back as the server of the saved kubeconfig
+// after an update that went through a node because that address was offline. The node may be
+// replaced one day, and the kubeconfig would then name an address that is gone. before is
+// the entry as it was before the update, moved the one the update worked with.
+//
+// It leaves the file alone when the update saved another server itself, and when the address
+// it had before is not the cluster's floating IP: that one is no better than the node.
+func restoreFloatingIPServer(
+	cmd *cobra.Command,
+	provisioner clusterprovisioner.Provisioner,
+	clusterCfg *v1alpha1.Cluster,
+	clusterName string,
+	before, moved kubeconfigEntry,
+) {
+	if before.server == "" || moved.server == before.server ||
+		savedKubeconfigEntry(clusterCfg, clusterName) != moved {
+		return
+	}
+
+	reader, ok := provisioner.(floatingIPReader)
+	if !ok {
+		return
+	}
+
+	// A cancelled update has to clean up after itself too.
+	address, err := reader.FloatingIPAddress(context.WithoutCancel(cmd.Context()), clusterName)
+	if err != nil {
+		notify.Warningf(cmd.ErrOrStderr(),
+			"the kubeconfig still names a control-plane node: %v", err)
+
+		return
+	}
+
+	server, err := url.Parse(before.server)
+	if err != nil || address == "" || server.Hostname() != address {
+		return
+	}
+
+	err = k8s.ModifyKubeconfigCluster(moved.path, moved.key, before.server)
+	if err != nil {
+		notify.Warningf(cmd.ErrOrStderr(),
+			"the kubeconfig still names a control-plane node: %v", err)
+	}
+}
