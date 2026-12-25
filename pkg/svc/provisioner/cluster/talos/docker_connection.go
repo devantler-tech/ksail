@@ -14,10 +14,9 @@ import (
 
 // nodeConnectionOptions returns the client options that reach the Talos API of a node.
 //
-// Docker nodes are reached through the port that Docker publishes for the first control
-// plane, which forwards each request to the named node. Their own addresses only answer on
-// Linux: on macOS and Windows they exist inside Docker's virtual machine. Every other node
-// is reached at its own address.
+// The own address of a Docker node only answers on Linux: on macOS and Windows it exists inside
+// Docker's virtual machine. So the client also gets the port that Docker publishes for the first
+// control plane, which forwards each request to the named node. It uses the addresses that answer.
 func (p *Provisioner) nodeConnectionOptions(
 	ctx context.Context,
 	nodeIP string,
@@ -36,7 +35,7 @@ func (p *Provisioner) nodeConnectionOptions(
 	}
 
 	return []talosclient.OptionFunc{
-		talosclient.WithEndpoints(endpoint),
+		talosclient.WithEndpoints(endpoint, nodeIP),
 		talosclient.WithGRPCDialOptions(
 			grpc.WithChainUnaryInterceptor(func(
 				ctx context.Context, method string, req, reply any,

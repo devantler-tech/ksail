@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/devantler-tech/ksail/v7/pkg/client/docker"
 	talosprovisioner "github.com/devantler-tech/ksail/v7/pkg/svc/provisioner/cluster/talos"
@@ -135,14 +136,25 @@ func TestDockerNodeIsReachedThroughThePublishedPort(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, []string{"10.5.0.4"}, <-recorder.nodes)
 
-	_, _ = client.Dmesg(talosclient.WithNode(t.Context(), "10.5.0.4"), false, false)
-	stream, err := client.Dmesg(t.Context(), false, false)
-	require.NoError(t, err)
+	for _, node := range []string{"10.5.0.4", unroutableNodeIP} {
+		ctx := t.Context()
+		if node != unroutableNodeIP {
+			ctx = talosclient.WithNode(ctx, node)
+		}
 
-	_, _ = stream.Recv()
+		stream, err := client.Dmesg(ctx, false, false)
+		require.NoError(t, err)
 
-	assert.ElementsMatch(t, [][]string{{"10.5.0.4"}, {unroutableNodeIP}},
-		[][]string{<-recorder.nodes, <-recorder.nodes})
+		_, err = stream.Recv()
+		t.Logf("the test server ends the stream with: %v", err)
+
+		select {
+		case nodes := <-recorder.nodes:
+			assert.Equal(t, []string{node}, nodes)
+		case <-time.After(10 * time.Second):
+			t.Fatalf("no stream reached the test server for %s", node)
+		}
+	}
 }
 
 func TestNodeIsReachedDirectlyWhenNoPortIsPublished(t *testing.T) {
@@ -200,7 +212,38 @@ func TestTalosClientsUseThePublishedPort(t *testing.T) {
 
 			defer client.Close() //nolint:errcheck
 
-			assert.Equal(t, []string{"127.0.0.1:55555"}, client.GetEndpoints())
+			assert.Equal(t, []string{"127.0.0.1:55555", unroutableNodeIP}, client.GetEndpoints())
 		})
 	}
+}
+
+// The published port belongs to the first control plane. On Linux the other nodes stay
+// reachable while it is down.
+func TestDockerNodeIsReachedDirectlyWhenThePublishedPortDoesNotAnswer(t *testing.T) {
+	t.Parallel()
+
+	recorder, port := startNodeRecorder(t)
+	provisioner := dockerProvisionerWithPorts(t, publishedOn("50000/tcp", "1"), "")
+
+	client, err := talosclient.New(t.Context(), append(
+		provisioner.NodeConnectionOptionsForTest(t.Context(), unroutableNodeIP),
+		//nolint:gosec // the test server has a self-signed certificate
+		talosclient.WithTLSConfig(&tls.Config{InsecureSkipVerify: true}),
+		talosclient.WithGRPCDialOptions(grpc.WithContextDialer(
+			func(ctx context.Context, address string) (net.Conn, error) {
+				if address == net.JoinHostPort(unroutableNodeIP, "50000") {
+					address = net.JoinHostPort("127.0.0.1", port)
+				}
+
+				return (&net.Dialer{}).DialContext(ctx, "tcp", address)
+			},
+		)),
+	)...)
+	require.NoError(t, err)
+
+	defer client.Close() //nolint:errcheck
+
+	_, err = client.Version(t.Context())
+	require.NoError(t, err)
+	assert.Equal(t, []string{unroutableNodeIP}, <-recorder.nodes)
 }

@@ -294,11 +294,14 @@ func (p *Provisioner) removeDockerNodes(
 
 	for idx, ctr := range toRemove {
 		nodeName := containerName(ctr)
+		nodeIP := containerIP(ctr, clusterName)
 
 		group.Go(func() error {
+			deleteK8sNode := p.k8sNodeDeletion(ctx, clusterName, nodeName, nodeIP)
+
 			removeErr := p.removeDockerContainer(ctx, ctr.ID)
 			if removeErr == nil {
-				p.deleteRemovedK8sNode(ctx, clusterName, nodeName)
+				deleteK8sNode()
 			}
 
 			results[idx] = nodeRemovalResult{name: nodeName, err: removeErr}
@@ -331,6 +334,7 @@ func (p *Provisioner) removeControlPlaneNodesSequentially(
 		ctr := existing[idx]
 		nodeName := containerName(ctr)
 		nodeIP := containerIP(ctr, clusterName)
+		deleteK8sNode := p.k8sNodeDeletion(ctx, clusterName, nodeName, nodeIP)
 
 		cleanupErr := p.etcdCleanupBeforeRemoval(ctx, nodeIP)
 		if cleanupErr != nil {
@@ -353,7 +357,7 @@ func (p *Provisioner) removeControlPlaneNodesSequentially(
 			)
 		}
 
-		p.deleteRemovedK8sNode(ctx, clusterName, nodeName)
+		deleteK8sNode()
 		recordAppliedChange(result, RoleControlPlane, nodeName, "removed")
 
 		_, _ = fmt.Fprintf(
@@ -363,21 +367,6 @@ func (p *Provisioner) removeControlPlaneNodesSequentially(
 	}
 
 	return nil
-}
-
-// deleteRemovedK8sNode deletes the Kubernetes entry of a node whose container is gone.
-// Without it the node stays listed as NotReady. The node itself is already removed, so a
-// failure is only reported.
-func (p *Provisioner) deleteRemovedK8sNode(ctx context.Context, clusterName, nodeName string) {
-	clientset, err := p.createK8sClient(clusterName)
-	if err != nil {
-		_, _ = fmt.Fprintf(p.logWriter,
-			"    ⚠ Node %s is still listed in Kubernetes: %v\n", nodeName, err)
-
-		return
-	}
-
-	p.deleteK8sNode(ctx, clientset, nodeName)
 }
 
 // collectResults records operation outcomes and returns the first error encountered.

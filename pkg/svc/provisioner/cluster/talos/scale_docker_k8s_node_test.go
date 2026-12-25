@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -21,26 +22,43 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+// nodeAPI is a Kubernetes API with one node. It records requests and answers a deletion with status.
+func nodeAPI(requests *[]string, nodeAddress string, status int) http.HandlerFunc {
+	return func(writer http.ResponseWriter, request *http.Request) {
+		body, _ := io.ReadAll(request.Body)
+		*requests = append(*requests, request.Method+" "+request.URL.Path+" "+string(body))
+
+		writer.Header().Set("Content-Type", "application/json")
+
+		if request.Method == http.MethodGet {
+			_, _ = fmt.Fprintf(
+				writer,
+				`{"kind":"Node","apiVersion":"v1","metadata":{"uid":"node-uid"},
+"status":{"addresses":[{"type":"InternalIP","address":%q}]}}`,
+				nodeAddress,
+			)
+
+			return
+		}
+
+		writer.WriteHeader(status)
+		_, _ = writer.Write([]byte(`{"kind":"Status","apiVersion":"v1"}`))
+	}
+}
+
 // removeNode removes the last node of a role from a cluster whose Kubernetes API answers with
-// status, and returns the requests it received, the output and the update result.
+// status and says the node has nodeAddress. It returns the requests it received,
+// the output and the update result.
 func removeNode(
 	t *testing.T,
-	role string,
+	role, nodeAddress string,
 	status int,
 ) ([]string, string, *clusterupdate.UpdateResult) {
 	t.Helper()
 
 	var requests []string
 
-	server := httptest.NewServer(http.HandlerFunc(
-		func(writer http.ResponseWriter, request *http.Request) {
-			requests = append(requests, request.Method+" "+request.URL.Path)
-
-			writer.Header().Set("Content-Type", "application/json")
-			writer.WriteHeader(status)
-			_, _ = writer.Write([]byte(`{"kind":"Status","apiVersion":"v1"}`))
-		},
-	))
+	server := httptest.NewServer(nodeAPI(&requests, nodeAddress, status))
 	t.Cleanup(server.Close)
 
 	kubeconfig := filepath.Join(t.TempDir(), "kubeconfig")
@@ -97,9 +115,11 @@ func TestRemovedDockerNodeIsDeletedFromKubernetes(t *testing.T) {
 		t.Run(role, func(t *testing.T) {
 			t.Parallel()
 
-			requests, _, result := removeNode(t, role, http.StatusOK)
+			requests, _, result := removeNode(t, role, "192.0.2.2", http.StatusOK)
 
-			assert.Equal(t, []string{"DELETE /api/v1/nodes/scale-cluster-" + role + "-2"}, requests)
+			require.Len(t, requests, 2)
+			assert.Contains(t, requests[1], "DELETE /api/v1/nodes/scale-cluster-"+role+"-2 ")
+			assert.Contains(t, requests[1], "node-uid")
 			assert.Len(t, result.AppliedChanges, 1)
 		})
 	}
@@ -108,9 +128,24 @@ func TestRemovedDockerNodeIsDeletedFromKubernetes(t *testing.T) {
 func TestRemovedDockerNodeThatStaysListedIsOnlyReported(t *testing.T) {
 	t.Parallel()
 
-	_, output, result := removeNode(t, talosprovisioner.RoleWorker, http.StatusForbidden)
+	_, output, result := removeNode(
+		t, talosprovisioner.RoleWorker, "192.0.2.2", http.StatusForbidden,
+	)
 
 	assert.Contains(t, output, "Failed to remove stale node object scale-cluster-worker-2")
 	assert.Len(t, result.AppliedChanges, 1)
 	assert.Empty(t, result.FailedChanges)
+}
+
+// The context can point to another cluster that has a node with the same name.
+func TestNodeOfAnotherClusterIsNotDeleted(t *testing.T) {
+	t.Parallel()
+
+	requests, output, result := removeNode(
+		t, talosprovisioner.RoleWorker, "192.0.2.99", http.StatusOK,
+	)
+
+	assert.Equal(t, []string{"GET /api/v1/nodes/scale-cluster-worker-2 "}, requests)
+	assert.Contains(t, output, "may still be listed in Kubernetes")
+	assert.Len(t, result.AppliedChanges, 1)
 }
