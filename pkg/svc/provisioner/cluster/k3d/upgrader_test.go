@@ -52,7 +52,7 @@ func TestGetCurrentVersions_WithConfig(t *testing.T) {
 	cfg := &v1alpha5.SimpleConfig{}
 	cfg.Image = "rancher/k3s:v1.35.3-k3s1"
 
-	provisioner := k3dprovisioner.NewProvisioner(cfg, "")
+	provisioner := k3dprovisioner.NewProvisioner(cfg, "").WithRunningImageForTest("", nil)
 
 	info, err := provisioner.GetCurrentVersions(context.Background(), "test")
 	if err != nil {
@@ -76,7 +76,7 @@ func TestGetCurrentVersions_DigestPinned(t *testing.T) {
 	cfg := &v1alpha5.SimpleConfig{}
 	cfg.Image = "rancher/k3s:v1.35.3-k3s1@sha256:abc123def456"
 
-	provisioner := k3dprovisioner.NewProvisioner(cfg, "")
+	provisioner := k3dprovisioner.NewProvisioner(cfg, "").WithRunningImageForTest("", nil)
 
 	info, err := provisioner.GetCurrentVersions(context.Background(), "test")
 	if err != nil {
@@ -92,7 +92,7 @@ func TestGetCurrentVersions_DefaultImage(t *testing.T) {
 	t.Parallel()
 
 	cfg := &v1alpha5.SimpleConfig{}
-	provisioner := k3dprovisioner.NewProvisioner(cfg, "")
+	provisioner := k3dprovisioner.NewProvisioner(cfg, "").WithRunningImageForTest("", nil)
 
 	info, err := provisioner.GetCurrentVersions(context.Background(), "test")
 	if err != nil {
@@ -169,5 +169,33 @@ func TestVersionSuffix_K3s(t *testing.T) {
 
 	if got := provisioner.VersionSuffix(); got != "k3s" {
 		t.Errorf("VersionSuffix() = %q, want %q", got, "k3s")
+	}
+}
+
+// TestGetCurrentVersions_RunningNodesDecide reproduces #9283: with an older version in k3d.yaml than
+// the nodes run, every update recreated the cluster.
+func TestGetCurrentVersions_RunningNodesDecide(t *testing.T) {
+	t.Parallel()
+
+	cfg := &v1alpha5.SimpleConfig{}
+	cfg.Image = "rancher/k3s:v1.36.1-k3s1"
+
+	info, err := k3dprovisioner.NewProvisioner(cfg, "").
+		WithRunningImageForTest("rancher/k3s:v1.37.4-k3s1", nil).
+		GetCurrentVersions(context.Background(), "test")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	if info.KubernetesVersion != "v1.37.4-k3s1" {
+		t.Errorf("KubernetesVersion = %q, want the one that runs", info.KubernetesVersion)
+	}
+
+	// An unknown version must stop the update, not count as the one in the file.
+	_, err = k3dprovisioner.NewProvisioner(cfg, "").
+		WithRunningImageForTest("", context.DeadlineExceeded).
+		GetCurrentVersions(context.Background(), "test")
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("error = %v, want the reason the nodes could not be read", err)
 	}
 }

@@ -5,9 +5,11 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/devantler-tech/ksail/v7/pkg/svc/provider"
 	"github.com/devantler-tech/ksail/v7/pkg/svc/provisioner/cluster/clustererr"
 	"github.com/devantler-tech/ksail/v7/pkg/svc/provisioner/cluster/clusterupdate"
 	kindprovisioner "github.com/devantler-tech/ksail/v7/pkg/svc/provisioner/cluster/kind"
+	"github.com/stretchr/testify/mock"
 	"sigs.k8s.io/kind/pkg/apis/config/v1alpha4"
 )
 
@@ -178,5 +180,38 @@ func TestVersionSuffix_Empty(t *testing.T) {
 
 	if got := provisioner.VersionSuffix(); got != "" {
 		t.Errorf("VersionSuffix() = %q, want %q", got, "")
+	}
+}
+
+// TestGetCurrentVersions_RunningNodesDecide reproduces #9283 for Kind: the version comes from the
+// running control plane, not from kind.yaml.
+func TestGetCurrentVersions_RunningNodesDecide(t *testing.T) {
+	t.Parallel()
+
+	cfg := &v1alpha4.Cluster{Nodes: []v1alpha4.Node{{Image: "kindest/node:v1.36.1"}}}
+
+	infra := provider.NewMockProvider()
+	infra.On("ListNodes", mock.Anything, "test").Return([]provider.NodeInfo{
+		{Name: "test-worker", Role: "worker", Image: "kindest/node:v1.35.0"},
+		{Name: "test-control-plane", Role: "control-plane", Image: "kindest/node:v1.37.0"},
+	}, nil).Once()
+
+	provisioner := kindprovisioner.NewProvisioner(cfg, "", nil, infra)
+
+	info, err := provisioner.GetCurrentVersions(context.Background(), "test")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	if info.KubernetesVersion != "v1.37.0" {
+		t.Errorf("KubernetesVersion = %q, want the one that runs", info.KubernetesVersion)
+	}
+
+	// An unknown version must stop the update, not count as the one in the file.
+	infra.On("ListNodes", mock.Anything, "test").Return(nil, context.DeadlineExceeded).Once()
+
+	_, err = provisioner.GetCurrentVersions(context.Background(), "test")
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("error = %v, want the reason the nodes could not be read", err)
 	}
 }

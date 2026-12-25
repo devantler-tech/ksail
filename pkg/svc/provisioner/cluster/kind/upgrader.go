@@ -2,8 +2,10 @@ package kindprovisioner
 
 import (
 	"context"
+	"fmt"
 
 	kindconfigmanager "github.com/devantler-tech/ksail/v7/pkg/fsutil/configmanager/kind"
+	"github.com/devantler-tech/ksail/v7/pkg/svc/provider"
 	"github.com/devantler-tech/ksail/v7/pkg/svc/provisioner/cluster/clusterupdate"
 )
 
@@ -23,11 +25,27 @@ func newRecreationUpgrader() clusterupdate.RecreationRequiredUpgrader {
 }
 
 // GetCurrentVersions returns the Kubernetes and distribution versions for the cluster.
-// It extracts the version tag from the configured Kind node image.
+// It extracts the version tag from the image the nodes run. The configured image is only used when
+// that one is not known: it may name another version, and update would then recreate the cluster on
+// every run (#9283).
 func (k *Provisioner) GetCurrentVersions(
-	_ context.Context, _ string,
+	ctx context.Context, clusterName string,
 ) (*clusterupdate.VersionInfo, error) {
-	image := nodeImage(k)
+	image := ""
+
+	if k.infraProvider != nil {
+		nodes, err := k.infraProvider.ListNodes(ctx, clusterName)
+		if err != nil {
+			return nil, fmt.Errorf("list Kind nodes: %w", err)
+		}
+
+		image = provider.ControlPlaneImage(nodes)
+	}
+
+	if image == "" {
+		image = nodeImage(k)
+	}
+
 	tag := clusterupdate.ExtractTag(image)
 
 	return &clusterupdate.VersionInfo{
