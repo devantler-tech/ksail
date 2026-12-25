@@ -262,10 +262,7 @@ func (fixture *removalFixture) serve(response http.ResponseWriter, request *http
 
 func (fixture *removalFixture) route(response http.ResponseWriter, request *http.Request) {
 	switch {
-	case strings.HasPrefix(request.URL.Path, removalFixtureAPIServers):
-		fixture.serveFenceProbe(response, request)
-	case strings.HasPrefix(request.URL.Path, removalFixtureAdmission):
-		fixture.serveFence(response, request)
+	case fixture.routeFence(response, request):
 	case request.URL.Path == "/readyz":
 		fixture.serveReady(response, request)
 	case request.URL.Path == "/servers":
@@ -283,6 +280,21 @@ func (fixture *removalFixture) route(response http.ResponseWriter, request *http
 	default:
 		fixture.serveDiscovery(response, request)
 	}
+}
+
+func (fixture *removalFixture) routeFence(
+	response http.ResponseWriter, request *http.Request,
+) bool {
+	switch {
+	case strings.HasPrefix(request.URL.Path, removalFixtureAPIServers):
+		fixture.serveFenceProbe(response, request)
+	case strings.HasPrefix(request.URL.Path, removalFixtureAdmission):
+		fixture.serveFence(response, request)
+	default:
+		return false
+	}
+
+	return true
 }
 
 func (fixture *removalFixture) serveReady(response http.ResponseWriter, _ *http.Request) {

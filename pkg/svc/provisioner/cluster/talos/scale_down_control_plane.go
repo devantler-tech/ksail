@@ -85,13 +85,7 @@ func (p *Provisioner) removeHetznerControlPlanes(
 		return err
 	}
 
-	clientset, config, err := createRemovalClient(
-		kubePath,
-		kubeContext,
-		existing,
-		targets,
-		floating,
-	)
+	clientset, conn, err := createRemovalClient(kubePath, kubeContext, existing, targets, floating)
 	if err != nil {
 		return err
 	}
@@ -100,8 +94,8 @@ func (p *Provisioner) removeHetznerControlPlanes(
 		provisioner:    p,
 		cloud:          cloud,
 		clientset:      clientset,
-		apiRoute:       config.Host,
-		apiConfig:      config,
+		apiRoute:       conn.Host,
+		apiConfig:      conn,
 		clusterName:    clusterName,
 		floating:       floating,
 		recoveryParent: parent,
@@ -598,6 +592,7 @@ func (removal *controlPlaneRemoval) prepare(ctx context.Context) error {
 	}
 
 	removal.recordPublished = true
+
 	removal.cordonMark, err = removal.cordon(ctx)
 	if err != nil {
 		return err
