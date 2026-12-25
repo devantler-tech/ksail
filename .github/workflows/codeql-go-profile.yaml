@@ -25,8 +25,8 @@ on:
       heap_limit:
         description: Go extractor heap limit (off measures the untuned baseline)
         type: choice
-        options: [8GiB, "off"]
-        default: 8GiB
+        options: [12GiB, "off"]
+        default: 12GiB
       swap_comparison:
         description: Compare unchanged swap with 8 GiB added swap in a fixed six-job cohort (heap off)
         type: boolean
@@ -107,7 +107,7 @@ jobs:
         timeout-minutes: ${{ inputs.swap_comparison && 100 || 40 }}
         env:
           CODEQL_CLI: ${{ steps.tools.outputs.codeql-path }}
-          GOMEMLIMIT: ${{ inputs.swap_comparison && 'off' || inputs.heap_limit || '8GiB' }}
+          GOMEMLIMIT: ${{ inputs.swap_comparison && 'off' || inputs.heap_limit || '12GiB' }}
           SWAP_COMPARISON: ${{ inputs.swap_comparison && 'true' || 'false' }}
           ADDED_SWAP_GIB: ${{ matrix.swap_gib }}
           SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}

@@ -59,7 +59,7 @@ chmod +x "$work/bin/uname" "$work/bin/sudo" "$work/bin/df" "$work/bin/ps"
 sleep 60 &
 watched=$!
 mkdir -p "$work/proc/$watched/fd"
-printf 'MemTotal:       16384000 kB\nMemAvailable:    1024000 kB\nSwapTotal:       4096000 kB\nSwapFree:        2048000 kB\n' \
+printf 'MemTotal:       16384000 kB\nMemAvailable:    1024000 kB\nSwapTotal:       4096000 kB\nSwapFree:        2048000 kB\nZswap:            512000 kB\nZswapped:        1536000 kB\n' \
 	>"$work/proc/meminfo"
 
 # prepare runs the script as a hosted runner would, with a fresh job directory per case.
@@ -102,14 +102,16 @@ expect_contains "$output" 'nothing to do' 'outside GitHub Actions'
 
 # On a hosted runner it reports memory, adds swap on the spare disk and starts sampling.
 output=$(prepare spare-disk)
-expect_contains "$output" 'before mem_total=16000MiB mem_available=1000MiB swap_total=4000MiB swap_used=2000MiB largest=go-extractor=12695MiB' 'spare disk'
-expect_contains "$output" 'added 8 GiB of swap at /mnt/ksail-codeql.swap (60 GiB were free there)' 'spare disk'
+expect_contains "$output" 'before mem_total=16000MiB mem_available=1000MiB swap_total=4000MiB swap_used=2000MiB swap_in_ram=1500MiB compressed_to=500MiB largest=go-extractor=12695MiB' 'spare disk'
+expect_contains "$output" 'added 16 GiB of swap at /mnt/ksail-codeql.swap (60 GiB were free there)' 'spare disk'
+expect_contains "$output" 'swapped memory is compressed in RAM first' 'spare disk'
 expect_contains "$output" 'ksail-codeql-memory: after mem_total=' 'spare disk'
 expect_contains "$output" "sampling every 1s until process $watched exits" 'spare disk'
-expect_equal "$(cat "$work/spare-disk/sudo.log")" "-n fallocate -l 8G /mnt/ksail-codeql.swap
+expect_equal "$(cat "$work/spare-disk/sudo.log")" "-n fallocate -l 16G /mnt/ksail-codeql.swap
 -n chmod 600 /mnt/ksail-codeql.swap
 -n mkswap /mnt/ksail-codeql.swap
--n swapon /mnt/ksail-codeql.swap" 'spare disk commands'
+-n swapon /mnt/ksail-codeql.swap
+-n sh -c echo 40 >/sys/module/zswap/parameters/max_pool_percent && echo Y >/sys/module/zswap/parameters/enabled" 'spare disk commands'
 wait_for_sample 'spare disk'
 expect_contains "$(cat "$work/proc/$watched/fd/2")" 't=+0s mem_total=16000MiB mem_available=1000MiB' 'first sample'
 
@@ -128,9 +130,9 @@ expect_equal "$(cat "$work/unwritable/sudo.log")" '' 'missing job directory comm
 
 # Without room on the spare disk the root disk is used only when it has more to spare.
 output=$(prepare root-disk STUB_MNT_GIB=12 STUB_ROOT_GIB=40)
-expect_contains "$output" 'added 8 GiB of swap at /ksail-codeql.swap (40 GiB were free there)' 'root disk'
+expect_contains "$output" 'added 16 GiB of swap at /ksail-codeql.swap (40 GiB were free there)' 'root disk'
 output=$(prepare no-disk STUB_MNT_GIB=12 STUB_ROOT_GIB=27)
-expect_contains "$output" 'no disk has room for 8 GiB of swap; none added' 'no disk'
+expect_contains "$output" 'no disk has room for 16 GiB of swap; none added' 'no disk'
 expect_contains "$output" 'sampling every 1s' 'no disk still samples'
 expect_equal "$(cat "$work/no-disk/sudo.log")" '' 'no disk commands'
 
@@ -140,10 +142,21 @@ expect_contains "$output" 'no additional swap requested' 'baseline'
 expect_contains "$output" 'after mem_total=' 'baseline memory'
 expect_equal "$(cat "$work/baseline/sudo.log")" '' 'baseline commands'
 
+# The other side of that comparison adds swap and changes nothing else.
+output=$(prepare swap-only KSAIL_CODEQL_SWAP_GIB=8 KSAIL_CODEQL_COMPRESS_SWAP=false)
+expect_contains "$output" 'added 8 GiB of swap at /mnt/ksail-codeql.swap' 'swap only'
+[[ "$(cat "$work/swap-only/sudo.log")" != *zswap* ]] || fail 'swap only: compression was turned on'
+checks=$((checks + 1))
+
 # A refused swap is reported and cleaned up, and the build still goes on.
 output=$(prepare refused STUB_SUDO_FAIL=swapon)
 expect_contains "$output" 'could not enable swap at /mnt/ksail-codeql.swap' 'refused swap'
 expect_contains "$(tail -n 1 "$work/refused/sudo.log")" '-n rm -f /mnt/ksail-codeql.swap' 'refused swap cleanup'
+
+# A kernel that cannot compress swap still gets the swap.
+output=$(prepare uncompressed STUB_SUDO_FAIL=zswap)
+expect_contains "$output" 'added 16 GiB of swap at /mnt/ksail-codeql.swap' 'uncompressed swap'
+expect_contains "$output" 'could not turn on compression of swapped memory' 'uncompressed swap'
 
 # Without a process to write to it says so instead of sampling.
 output=$(prepare no-caller STUB_WATCHED=1)

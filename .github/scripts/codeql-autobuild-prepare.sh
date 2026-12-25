@@ -9,7 +9,8 @@
 # The root extraction needs more than 13 GiB while the Go heap is untuned, on a runner with
 # 16 GB, and the managed job keeps ending with a runner shutdown part-way through it. So this
 # script:
-#   1. adds swap, so a peak above physical memory is paged out instead of starving the runner;
+#   1. adds swap, so a peak above physical memory is paged out instead of starving the runner, and
+#      keeps that swap compressed in memory first, because the runner's disk is too slow for it;
 #   2. writes memory, swap and the largest process to the job log every few seconds until the
 #      autobuilder exits, so a run that ends early shows what the runner had left.
 # It changes nothing about what is extracted or analysed, and it never fails the build.
@@ -20,7 +21,8 @@ export LC_ALL=C
 
 readonly prefix='ksail-codeql-memory:'
 proc_root="${KSAIL_CODEQL_PROC_ROOT:-/proc}"
-swap_gib="${KSAIL_CODEQL_SWAP_GIB:-8}"
+swap_gib="${KSAIL_CODEQL_SWAP_GIB:-16}"
+compress="${KSAIL_CODEQL_COMPRESS_SWAP:-true}"
 interval="${KSAIL_CODEQL_SAMPLE_SECONDS:-5}"
 max_seconds="${KSAIL_CODEQL_SAMPLE_MAX_SECONDS:-7200}"
 
@@ -36,9 +38,21 @@ memory_line() {
 	swap_total="$(meminfo_mib SwapTotal)"
 	swap_free="$(meminfo_mib SwapFree)"
 	top="$(ps -eo rss=,comm= --sort=-rss 2>/dev/null | awk 'NR == 1 { printf "%s=%dMiB", $2, $1 / 1024 }')"
-	printf '%s %s mem_total=%sMiB mem_available=%sMiB swap_total=%sMiB swap_used=%sMiB largest=%s\n' \
+	printf '%s %s mem_total=%sMiB mem_available=%sMiB swap_total=%sMiB swap_used=%sMiB swap_in_ram=%sMiB compressed_to=%sMiB largest=%s\n' \
 		"$prefix" "$1" "$(meminfo_mib MemTotal)" "$(meminfo_mib MemAvailable)" \
-		"$swap_total" "$((swap_total - swap_free))" "${top:-unknown}"
+		"$swap_total" "$((swap_total - swap_free))" "$(meminfo_mib Zswapped)" "$(meminfo_mib Zswap)" \
+		"${top:-unknown}"
+}
+
+# compress_swap keeps swapped memory compressed in RAM and uses the disk only for the rest.
+compress_swap() {
+	local parameters=/sys/module/zswap/parameters
+	[[ "$compress" == true ]] || return 0
+	if sudo -n sh -c "echo 40 >$parameters/max_pool_percent && echo Y >$parameters/enabled"; then
+		printf '%s swapped memory is compressed in RAM first\n' "$prefix"
+	else
+		printf '%s could not turn on compression of swapped memory\n' "$prefix"
+	fi
 }
 
 # free_gib prints the whole GiB available on the filesystem holding a directory.
@@ -64,6 +78,7 @@ add_swap() {
 			sudo -n mkswap "$file" >/dev/null && sudo -n swapon "$file"; then
 			printf '%s added %s GiB of swap at %s (%s GiB were free there)\n' \
 				"$prefix" "$swap_gib" "$file" "$available"
+			compress_swap
 			return 0
 		fi
 		printf '%s could not enable swap at %s\n' "$prefix" "$file"
