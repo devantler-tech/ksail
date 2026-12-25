@@ -1009,35 +1009,11 @@ func (c *Configs) ApplyMirrorRegistries(mirrors []MirrorRegistry) error {
 		return nil
 	}
 
-	return c.patchRoles(func(cfg *v1alpha1.Config) error {
+	// Define the patcher function that adds mirrors and registry configs
+	patcher := func(cfg *v1alpha1.Config) error {
 		return applyMirrorsToConfig(cfg, mirrors)
-	})
-}
-
-// CopyRegistries replaces the registry mirrors and credentials of both roles with those of a
-// running node. A new node then pulls images the same way as the nodes the cluster has.
-func (c *Configs) CopyRegistries(running talosconfig.Provider) error {
-	if c.bundle == nil || running == nil {
-		return nil
 	}
 
-	raw := running.RawV1Alpha1()
-	if raw == nil || raw.MachineConfig == nil {
-		return nil
-	}
-
-	return c.patchRoles(func(cfg *v1alpha1.Config) error {
-		if cfg.MachineConfig != nil {
-			//nolint:staticcheck // MachineRegistries is deprecated but still functional in Talos v1.x
-			cfg.MachineConfig.MachineRegistries = raw.MachineConfig.MachineRegistries
-		}
-
-		return nil
-	})
-}
-
-// patchRoles applies patcher to the control plane config and the worker config.
-func (c *Configs) patchRoles(patcher func(cfg *v1alpha1.Config) error) error {
 	// Apply to control plane config
 	if c.bundle.ControlPlaneCfg != nil {
 		patched, err := c.bundle.ControlPlaneCfg.PatchV1Alpha1(patcher)

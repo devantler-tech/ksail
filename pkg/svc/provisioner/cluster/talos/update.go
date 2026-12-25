@@ -1526,12 +1526,9 @@ func (p *Provisioner) syncSecretsFromCluster(
 		return fmt.Errorf("failed to update configs with cluster endpoint: %w", err)
 	}
 
-	if p.isDockerProvider() {
-		// Create named the mirror containers in the config; the project files do not have those names.
-		err = rebuilt.CopyRegistries(runningConfig)
-		if err != nil {
-			return fmt.Errorf("failed to copy the registry mirrors of the cluster: %w", err)
-		}
+	err = rebuilt.ApplyMirrorRegistries(p.clusterMirrors(clusterName, runningConfig))
+	if err != nil {
+		return fmt.Errorf("failed to use the registry mirrors of the cluster: %w", err)
 	}
 
 	p.talosConfigs = rebuilt
