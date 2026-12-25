@@ -21,12 +21,12 @@ test("every legacy command page redirects to a page the reference has", () => {
 
   assert.equal(
     Object.keys(redirects).length,
-    legacyPages.length - removedPages.length + 1,
-    "one redirect per legacy page whose command still exists, plus the section address",
+    2 * (legacyPages.length - removedPages.length) + 1,
+    "two addresses per legacy page whose command still exists, plus the section address",
   );
 
   for (const [from, to] of Object.entries(redirects)) {
-    assert.match(from, /^\/configuration\/cli-flags\/(.+\/)?$/);
+    assert.match(from, /^\/configuration\/cli-flags\/(.+(\/|\.html))?$/);
     assert.match(to, /^\/cli-flags\/(.+\/)?$/);
   }
 });

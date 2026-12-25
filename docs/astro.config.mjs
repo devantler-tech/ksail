@@ -4,6 +4,7 @@ import { defineConfig } from "astro/config";
 import starlightGithubAlerts from "starlight-github-alerts";
 import starlightLinksValidator from "starlight-links-validator";
 import { legacyRedirects } from "./src/redirects/legacy-cli-flags.mjs";
+import { legacyPageRedirects } from "./src/redirects/legacy-pages.mjs";
 
 export default defineConfig({
   site: "https://ksail.devantler.tech",
@@ -48,6 +49,8 @@ export default defineConfig({
     "/guides/mirrord/": "/integrations/mirrord/",
     // The command reference's addresses on the earlier documentation site
     ...legacyRedirects(),
+    // The other pages of the earlier documentation site
+    ...legacyPageRedirects(),
   },
   integrations: [
     mermaid(),

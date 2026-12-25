@@ -183,6 +183,12 @@ updates:
         update-types:
           - minor
           - patch
+    ignore:
+      # The notice workflow, its trust policy and a contract test must all name the same
+      # reviewed commit. Dependabot moves only one of the three, and offers every new commit
+      # on main although the file did not change, so each of its PRs fails (ksail#9129).
+      # When commit-go-notices.yaml changes, move all three by hand.
+      - dependency-name: "devantler-tech/ksail/.github/workflows/commit-go-notices.yaml"
 
   # The workflow that the CI/CD guide shows. It is only an example, so once a month is enough.
   - package-ecosystem: github-actions
