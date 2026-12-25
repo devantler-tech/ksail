@@ -123,6 +123,13 @@ func newCluster(withFinalizer bool) *v1alpha1.Cluster {
 	}
 	if withFinalizer {
 		cluster.Finalizers = []string{controller.FinalizerName}
+		cluster.Status.Conditions = []metav1.Condition{
+			{
+				Type:   v1alpha1.ConditionOwned,
+				Status: metav1.ConditionTrue,
+				Reason: "CreatedByOperator",
+			},
+		}
 	}
 
 	return cluster

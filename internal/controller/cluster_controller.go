@@ -232,23 +232,21 @@ func (r *ClusterReconciler) reconcileNormal(
 
 	provisioner, err := r.NewProvisioner(ctx, cluster)
 	if err != nil {
-		return r.fail(ctx, cluster, "ProvisionerError", err)
+		return r.fail(ctx, cluster, reasonProvisionerError, err)
 	}
 
 	exists, err := provisioner.Exists(ctx, ProvisionedName(cluster))
 	if err != nil {
-		return r.fail(ctx, cluster, "ExistsCheckFailed", err)
+		return r.fail(ctx, cluster, reasonExistsCheckFailed, err)
+	}
+
+	ownErr := r.ensureOwned(ctx, cluster, exists)
+	if ownErr != nil {
+		return r.refuse(ctx, cluster, ownErr)
 	}
 
 	if !exists {
-		r.markProgressing(
-			cluster,
-			v1alpha1.ClusterPhaseProvisioning,
-			"Creating",
-			"Creating cluster",
-		)
-
-		statusErr := r.updateStatusIfChanged(ctx, cluster, before)
+		statusErr := r.announceCreate(ctx, cluster, before)
 		if statusErr != nil {
 			return ctrl.Result{}, statusErr
 		}
@@ -489,25 +487,21 @@ func (r *ClusterReconciler) reconcileDelete(
 		return ctrl.Result{}, nil
 	}
 
-	r.markProgressing(cluster, v1alpha1.ClusterPhaseDeleting, "Deleting", "Deleting cluster")
-	// Status update is best-effort during deletion; ignore conflicts on a terminating object.
-	_ = r.updateStatus(ctx, cluster)
-
-	provisioner, err := r.NewProvisioner(ctx, cluster)
-	if err != nil {
-		return ctrl.Result{}, fmt.Errorf("build provisioner for deletion: %w", err)
-	}
-
-	delErr := provisioner.Delete(ctx, ProvisionedName(cluster))
-	if delErr != nil {
-		// Return only the error: controller-runtime ignores Result when err != nil and applies
-		// its rate-limited backoff, so a RequeueAfter here would have no effect.
-		return ctrl.Result{}, fmt.Errorf("delete cluster: %w", delErr)
+	if isOwned(cluster) {
+		err := r.deleteUnderlying(ctx, cluster)
+		if err != nil {
+			return ctrl.Result{}, err
+		}
+	} else {
+		logf.FromContext(ctx).Info(
+			"removing the resource only: the operator did not create a cluster for it",
+			"cluster", ProvisionedName(cluster),
+		)
 	}
 
 	controllerutil.RemoveFinalizer(cluster, FinalizerName)
 
-	err = r.Update(ctx, cluster)
+	err := r.Update(ctx, cluster)
 	if err != nil {
 		return ctrl.Result{}, fmt.Errorf("remove finalizer: %w", err)
 	}
@@ -518,6 +512,27 @@ func (r *ClusterReconciler) reconcileDelete(
 	return ctrl.Result{}, nil
 }
 
+// deleteUnderlying deletes the cluster that the resource stands for.
+func (r *ClusterReconciler) deleteUnderlying(ctx context.Context, cluster *v1alpha1.Cluster) error {
+	r.markProgressing(cluster, v1alpha1.ClusterPhaseDeleting, "Deleting", "Deleting cluster")
+	// Status update is best-effort during deletion; ignore conflicts on a terminating object.
+	_ = r.updateStatus(ctx, cluster)
+
+	provisioner, err := r.NewProvisioner(ctx, cluster)
+	if err != nil {
+		return fmt.Errorf("build provisioner for deletion: %w", err)
+	}
+
+	err = provisioner.Delete(ctx, ProvisionedName(cluster))
+	if err != nil {
+		// Return only the error: controller-runtime ignores Result when err != nil and applies
+		// its rate-limited backoff, so a RequeueAfter here would have no effect.
+		return fmt.Errorf("delete cluster: %w", err)
+	}
+
+	return nil
+}
+
 // reader returns the uncached API reader when available (avoids caching every namespace/workload),
 // falling back to the cached client.
 func (r *ClusterReconciler) reader() client.Reader {
@@ -526,6 +541,22 @@ func (r *ClusterReconciler) reader() client.Reader {
 	}
 
 	return r.Client
+}
+
+// announceCreate shows in the status that the create starts.
+func (r *ClusterReconciler) announceCreate(
+	ctx context.Context,
+	cluster *v1alpha1.Cluster,
+	before *v1alpha1.ClusterStatus,
+) error {
+	r.markProgressing(
+		cluster,
+		v1alpha1.ClusterPhaseProvisioning,
+		"Creating",
+		"Creating cluster",
+	)
+
+	return r.updateStatusIfChanged(ctx, cluster, before)
 }
 
 // provisionAndRecord creates the underlying cluster and records the applied spec baseline.

@@ -14,6 +14,10 @@ const (
 	// cert-manager, load-balancer, policy-engine, GitOps) are installed and reconciled. It is
 	// independent of ConditionReady (which reports that the cluster itself is provisioned).
 	ConditionComponentsReady = "ComponentsReady"
+	// ConditionOwned is True when the operator created the underlying cluster or was told to adopt it.
+	// Without it the operator neither changes nor deletes a cluster that has the expected name. It is
+	// the operator's own record: a name alone does not show who a cluster belongs to.
+	ConditionOwned = "Owned"
 	// ConditionIgnoredFields is True when the Cluster resource sets CLI-only spec fields the operator
 	// does not reconcile (e.g. spec.editor, spec.chat, spec.cluster.connection,
 	// spec.cluster.distributionConfig, spec.workload.watch.hooks). The Cluster type is shared between

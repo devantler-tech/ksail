@@ -57,6 +57,23 @@ Requires Kubernetes 1.27+ and Helm 3.8+.
 
 Distributions that run nested inside the host cluster (VCluster, K3s) work out of the box. Docker-based distributions (Vanilla/Kind, K3d) need the host Docker socket mounted via `operator.dockerSocket.enabled=true` — this is privileged and single-node, so prefer nested distributions in-cluster. See the [Kubernetes (Nested) provider](/providers/kubernetes/) for how nested clusters run as pods.
 
+## Existing clusters with the same name
+
+The operator names the cluster it creates `<namespace>-<name>`. It changes and deletes only clusters that it created itself, and records this in the **`Owned`** status condition before it starts to create one.
+
+If a cluster with that name already exists and the operator did not create it, the operator leaves it alone. The resource gets the phase `Failed`, and its `Ready` condition gives the reason `NotOwned`. Deleting the resource then removes only the resource, and the cluster keeps running.
+
+You can rename the resource, or hand the cluster over to the operator:
+
+```bash
+kubectl annotate cluster.ksail.io my-cluster -n ksail-system ksail.io/adopt=true
+```
+
+> [!CAUTION]
+> The operator treats an adopted cluster as its own. It takes the current spec as the starting point, installs the components in it, applies later spec changes, and deletes the cluster when you delete the resource.
+
+A `Cluster` resource restored from a backup is a new resource, so its cluster has to be adopted again. Clusters that an earlier operator version already managed are recognised on the first reconcile after the upgrade and need nothing from you.
+
 ## Upgrading
 
 Helm installs CRDs from the chart's `crds/` directory only on the first install. `helm upgrade` never updates them. Before you upgrade an existing installation, apply the `Cluster` CRD from the chart version you are moving to. If you skip this step, the API server drops status fields that the old CRD does not define, such as `status.observedDistribution` and `status.observedProvider`, and their `kubectl get clusters -o wide` columns stay empty.
