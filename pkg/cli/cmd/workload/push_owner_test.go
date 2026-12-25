@@ -127,14 +127,7 @@ func runPush(args ...string) (string, error) {
 func TestPushStopsAtTheRegistryOfAnotherCluster(t *testing.T) {
 	k3dRegistry := map[string]string{"app": "k3d", "k3d.role": "registry"}
 
-	for _, testCase := range []struct {
-		name    string
-		cluster string
-		labels  map[string]string
-		volume  func(projectDir string) string
-		args    []string
-		stops   bool
-	}{
+	for _, testCase := range []pushOwnerCase{
 		{name: "another cluster", cluster: "other", stops: true},
 		{name: "another K3s cluster", cluster: "other", labels: k3dRegistry, stops: true},
 		{name: "only named in the distribution config", cluster: "copied", stops: true},
@@ -154,52 +147,64 @@ func TestPushStopsAtTheRegistryOfAnotherCluster(t *testing.T) {
 		},
 		{name: "not created by KSail", cluster: "other", labels: map[string]string{"app": "own"}},
 	} {
-		t.Run(testCase.name, func(t *testing.T) {
-			port, writes := countingRegistry(t)
-			dir := projectOnPort(t, port)
-			t.Chdir(dir)
-
-			name := testCase.cluster + "-local-registry"
-			labels := testCase.labels
-
-			if labels == nil {
-				labels = map[string]string{ksailRegistryLabel: name}
-			}
-
-			volume := ""
-			if testCase.volume != nil {
-				volume = testCase.volume(dir)
-			}
-
-			dockerWith(t, container.Summary{
-				ID: name, Names: []string{"/" + name}, State: "running", Labels: labels,
-				Ports:  []container.Port{{PrivatePort: 5000, PublicPort: port}},
-				Mounts: []container.MountPoint{{Name: volume, Destination: registryDataPath}},
-			})
-
-			output, err := runPush()
-
-			if !testCase.stops {
-				require.NoError(t, err, output)
-				assert.Positive(t, writes.Load())
-
-				return
-			}
-
-			require.Error(t, err)
-			require.ErrorContains(t, err, strconv.Quote(testCase.cluster))
-			require.ErrorContains(t, err, `"mine"`)
-			assert.Zero(t, writes.Load(), "nothing may reach the registry of another cluster")
-
-			// The way out that the message gives must work.
-			address := "localhost:" + strconv.Itoa(int(port))
-			require.ErrorContains(t, err, "--registry "+address)
-
-			output, err = runPush("--registry", address)
-			require.NoError(t, err, output)
-			assert.Positive(t, writes.Load())
-		})
+		t.Run(testCase.name, func(t *testing.T) { checkPushOwner(t, testCase) })
 	}
+}
+
+type pushOwnerCase struct {
+	name    string
+	cluster string
+	labels  map[string]string
+	volume  func(projectDir string) string
+	stops   bool
+}
+
+func checkPushOwner(t *testing.T, testCase pushOwnerCase) {
+	t.Helper()
+
+	port, writes := countingRegistry(t)
+	dir := projectOnPort(t, port)
+	t.Chdir(dir)
+
+	name := testCase.cluster + "-local-registry"
+	labels := testCase.labels
+
+	if labels == nil {
+		labels = map[string]string{ksailRegistryLabel: name}
+	}
+
+	volume := ""
+	if testCase.volume != nil {
+		volume = testCase.volume(dir)
+	}
+
+	dockerWith(t, container.Summary{
+		ID: name, Names: []string{"/" + name}, State: "running", Labels: labels,
+		Ports:  []container.Port{{PrivatePort: 5000, PublicPort: port}},
+		Mounts: []container.MountPoint{{Name: volume, Destination: registryDataPath}},
+	})
+
+	output, err := runPush()
+
+	if !testCase.stops {
+		require.NoError(t, err, output)
+		assert.Positive(t, writes.Load())
+
+		return
+	}
+
+	require.Error(t, err)
+	require.ErrorContains(t, err, strconv.Quote(testCase.cluster))
+	require.ErrorContains(t, err, `"mine"`)
+	assert.Zero(t, writes.Load(), "nothing may reach the registry of another cluster")
+
+	// The way out that the message gives must work.
+	address := "localhost:" + strconv.Itoa(int(port))
+	require.ErrorContains(t, err, "--registry "+address)
+
+	output, err = runPush("--registry", address)
+	require.NoError(t, err, output)
+	assert.Positive(t, writes.Load())
 }
 
 // Something else can serve the port, and Docker may not run at all.
