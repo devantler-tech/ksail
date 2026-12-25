@@ -44,10 +44,12 @@ func TestCreateStopsBeforeItTouchesAnExistingCluster(t *testing.T) {
 func TestCheckClusterIsNewRefusesAnExistingCluster(t *testing.T) {
 	for _, distribution := range []v1alpha1.Distribution{
 		v1alpha1.DistributionVanilla, v1alpha1.DistributionK3s,
-		v1alpha1.DistributionTalos, v1alpha1.DistributionVCluster,
+		v1alpha1.DistributionTalos,
 	} {
 		t.Run(string(distribution), func(t *testing.T) {
-			err := checkNewCluster(t, distribution, v1alpha1.ProviderDocker, fakeFactory{exists: true})
+			err := checkNewCluster(
+				t, distribution, v1alpha1.ProviderDocker, fakeFactory{exists: true},
+			)
 
 			require.ErrorIs(t, err, clustererr.ErrClusterExists)
 			require.ErrorContains(t, err, `"local"`)
@@ -65,6 +67,9 @@ func TestCheckClusterIsNewLetsTheCreationGoOn(t *testing.T) {
 		"new cluster": {v1alpha1.DistributionVanilla, v1alpha1.ProviderDocker, fakeFactory{}},
 		"KWOK accepts an existing cluster": {
 			v1alpha1.DistributionKWOK, v1alpha1.ProviderDocker, fakeFactory{exists: true},
+		},
+		"vCluster checks for itself": {
+			v1alpha1.DistributionVCluster, v1alpha1.ProviderDocker, fakeFactory{exists: true},
 		},
 		"nested cluster": {
 			v1alpha1.DistributionVanilla, v1alpha1.ProviderKubernetes, fakeFactory{exists: true},

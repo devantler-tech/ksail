@@ -12,10 +12,15 @@ import (
 // checkClusterIsNew refuses to create a local cluster that already exists. The creation would
 // fail later anyway, after it has touched the registries and the network of that cluster.
 //
-// Only distributions whose own tool refuses an existing cluster are checked: KWOK accepts one.
+// Only distributions whose own tool refuses the same clusters are checked. KWOK accepts an
+// existing cluster, and vCluster accepts what an interrupted deletion left behind.
 // When the check itself fails, for example because Docker is not running, the creation goes on
 // and reports the problem with its own advice.
-func checkClusterIsNew(ctx context.Context, regCtx *localregistry.Context, clusterName string) error {
+func checkClusterIsNew(
+	ctx context.Context,
+	regCtx *localregistry.Context,
+	clusterName string,
+) error {
 	spec := regCtx.ClusterCfg.Spec.Cluster
 	if !spec.Provider.NeedsLocalDocker() || !refusesExistingCluster(spec.Distribution) {
 		return nil
@@ -37,10 +42,10 @@ func checkClusterIsNew(ctx context.Context, regCtx *localregistry.Context, clust
 func refusesExistingCluster(distribution v1alpha1.Distribution) bool {
 	switch distribution {
 	case v1alpha1.DistributionVanilla, v1alpha1.DistributionK3s,
-		v1alpha1.DistributionTalos, v1alpha1.DistributionVCluster:
+		v1alpha1.DistributionTalos:
 		return true
-	case v1alpha1.DistributionKWOK, v1alpha1.DistributionEKS,
-		v1alpha1.DistributionGKE, v1alpha1.DistributionAKS:
+	case v1alpha1.DistributionKWOK, v1alpha1.DistributionVCluster,
+		v1alpha1.DistributionEKS, v1alpha1.DistributionGKE, v1alpha1.DistributionAKS:
 		return false
 	default:
 		return false
