@@ -29,7 +29,9 @@ before="$(swap_total_kib)"
 before_entry="$(active_owned_swap)"
 [[ -z "$before_entry" ]]
 mkdir -p "$(dirname "$output")"
-KSAIL_CODEQL_SWAP_GIB="$requested" bash "$script_dir/codeql-autobuild-prepare.sh" >"$output.prepare.log" 2>&1
+# The comparison measures added swap alone, so it leaves compression as the runner has it.
+KSAIL_CODEQL_SWAP_GIB="$requested" KSAIL_CODEQL_COMPRESS_SWAP=false \
+	bash "$script_dir/codeql-autobuild-prepare.sh" >"$output.prepare.log" 2>&1
 after="$(swap_total_kib)"
 entry="$(active_owned_swap)"
 activated=0

@@ -510,6 +510,8 @@ func (o *updateOrchestrator) executeVersionUpgrade(params versionUpgradeParams) 
 		return o.handleUpgradePathError(params.upgradeType, params.currentVersion, err)
 	}
 
+	o.reportRecreation(params.upgrader, params.upgradeType)
+
 	// Display upgrade path
 	notify.WriteMessage(notify.Message{
 		Type: notify.InfoType,
@@ -713,11 +715,24 @@ const (
 	pinnedVersionNewer                                      // Cluster is newer than the pinned version.
 )
 
+// reportRecreation says so when upgrading a version deletes the cluster.
+func (o *updateOrchestrator) reportRecreation(upgrader clusterupdate.Upgrader, label string) {
+	if versionUpgradeCategory(
+		o.ctx,
+		upgrader,
+		label,
+	) == clusterupdate.ChangeCategoryRecreateRequired {
+		notify.Infof(progressWriter(o.cmd),
+			"This %s upgrade deletes and recreates the cluster.", label)
+	}
+}
+
 // reportPinnedUpgradePreamble normalizes a pinned version for the given dimension
 // (label, e.g. "distribution" or "Kubernetes") and reports the no-op cases:
 // already at the pin, newer than the pin (downgrade guard), or dry-run. It returns
 // the normalized version and whether the caller should proceed with the upgrade.
 func (o *updateOrchestrator) reportPinnedUpgradePreamble(
+	upgrader clusterupdate.Upgrader,
 	label, rawPinnedVersion, currentVersion string,
 ) (string, bool, error) {
 	pinnedVersion, skipReason, err := normalizePinnedVersion(rawPinnedVersion, currentVersion)
@@ -739,6 +754,8 @@ func (o *updateOrchestrator) reportPinnedUpgradePreamble(
 		return pinnedVersion, false, nil
 	case pinnedVersionProceed:
 	}
+
+	o.reportRecreation(upgrader, label)
 
 	notify.WriteMessage(notify.Message{
 		Type: notify.InfoType,
@@ -774,7 +791,7 @@ func (o *updateOrchestrator) executePinnedUpgrade(
 	currentVersion string,
 ) (bool, error) {
 	pinnedVersion, proceed, err := o.reportPinnedUpgradePreamble(
-		label, rawPinnedVersion, currentVersion,
+		upgrader, label, rawPinnedVersion, currentVersion,
 	)
 	if err != nil || !proceed {
 		return false, err
