@@ -145,7 +145,7 @@ func TestWorkloadCommandsUseTheProjectsCluster(t *testing.T) {
 		"install":   {NewInstallCmd, []string{"thing", "./chart"}},
 		"reconcile": {NewReconcileCmd, []string{"--timeout=5s"}},
 		"mirror":    {NewMirrorCmd, []string{"thing", "--port=80"}},
-		"intercept": {NewInterceptCmd, []string{"thing", "--port=80"}},
+		"intercept": {NewInterceptCmd, []string{"thing", "--local-port=80", "--service-port=80"}},
 		"watch, apply": {watchStep(func(cmd *cobra.Command) error {
 			return runKubectlApply(cmd.Context(), cmd, "manifests")
 		}), nil},
@@ -196,6 +196,6 @@ func TestWorkloadCommandWithUnknownContext(t *testing.T) {
 	project, selected := projectWithTwoClusters(t, projectConfig+"      context: kind-gone\n")
 
 	err := runQuietly(t, NewGetCmd(), "pods")
-	require.ErrorContains(t, err, `context "kind-gone" does not exist`)
+	require.ErrorContains(t, err, "context was not found for specified context: kind-gone")
 	assert.Zero(t, project.Load()+selected.Load())
 }
