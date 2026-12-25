@@ -82,6 +82,7 @@ func TestAPIWatchVerdict(t *testing.T) {
 		{name: "only an end", log: "end\n", reason: "only 0 requests"},
 		{name: "too few requests", log: apiLog("...") + "end\n", reason: "only 3 requests"},
 		{name: "unreadable line", log: apiLog(steadyAPI) + "1 2 maybe\nend\n", reason: "unreadable line"},
+		{name: "times run backwards", log: apiLog(steadyAPI) + "9000 9500 ok\nend\n", reason: "run backwards"},
 		{name: "goes on after the end", log: apiLog(steadyAPI) + "end\n1 2 ok\n", reason: "after its end"},
 		{
 			name:   "long silence",

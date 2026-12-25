@@ -4,8 +4,9 @@
 #   watch  KUBECONFIG LOG STOP   ask /readyz about twice a second until the file STOP exists
 #   verify LOG                   fail when the API was away, or when the log does not prove it was not
 #
-# The log has one line per answer: start and end in milliseconds, then ok or fail. The last line is
-# "end", so a watcher that died early is never read as an API that never failed.
+# The log has one line per answer: start and end in milliseconds, then ok or fail. The times come from
+# a clock that only counts forward, so setting the system clock cannot shorten an outage. The last line
+# is "end", so a watcher that died early is never read as an API that never failed.
 set -euo pipefail
 
 # The longest time without a good answer that still counts as reachable. The API address stays on
@@ -16,7 +17,7 @@ max_gap_ms=5000
 min_answers=10
 
 now_ms() {
-	perl -MTime::HiRes=time -e 'printf "%d\n", time * 1000'
+	perl -MTime::HiRes=clock_gettime,CLOCK_MONOTONIC -e 'printf "%d\n", clock_gettime(CLOCK_MONOTONIC) * 1000'
 }
 
 watch_api() {
@@ -40,8 +41,7 @@ watch_api() {
 }
 
 verify_log() {
-	local status=0 report line at
-	report=$(awk -v min="$min_answers" -v max_gap="$max_gap_ms" '
+	awk -v min="$min_answers" -v max_gap="$max_gap_ms" '
 		function bad(message) { print "❌ ERROR: " message; failed = 1 }
 		function gap(until) { if (until - good > longest) { longest = until - good; longest_from = good } }
 		ended { bad("the API log goes on after its end"); exit }
@@ -51,10 +51,11 @@ verify_log() {
 		}
 		{
 			answers++
-			if (answers == 1) first = good = $1
+			if (answers == 1) first = good = last = $1
+			if ($1 < last || $2 < $1) { bad("the times in the API log run backwards: " $0); exit }
 			last = $2
 			# From the start of one good request to the end of the next: never less than the real gap.
-			if ($3 == "ok") { gap($2); good = $1 } else { failures++; print "failed-at " $1 }
+			if ($3 == "ok") { gap($2); good = $1 } else { failures++; print "  no answer " ($1 - first) " ms after the start" }
 		}
 		END {
 			gap(last)
@@ -65,15 +66,7 @@ verify_log() {
 			printf "API during the change: %d requests in %d ms, %d failed. ", answers, last - first, failures
 			printf "Longest time without an answer: %d ms (limit %d ms), %d ms after the start\n", longest, max_gap, longest_from - first
 			exit failed
-		}' "$1") || status=$?
-	while IFS= read -r line; do
-		if [[ "$line" == failed-at\ * ]]; then
-			at=${line#failed-at }
-			line="  no answer at $(jq -rn --argjson ms "$at" '$ms / 1000 | floor | todate')"
-		fi
-		printf '%s\n' "$line"
-	done <<<"$report"
-	return "$status"
+		}' "$1"
 }
 
 case "${1:-}" in
