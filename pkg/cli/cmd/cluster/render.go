@@ -184,15 +184,15 @@ func newValueWithSteps(change clusterupdate.Change) string {
 // appendChangesAsRows converts a slice of Changes into diffRows and appends
 // them to rows, returning the extended slice.
 func appendChangesAsRows(rows []diffRow, changes []clusterupdate.Change) []diffRow {
-	for _, c := range changes {
+	for _, change := range changes {
 		rows = append(rows, diffRow{
 			categoryIcon(
-				c.Category,
+				change.Category,
 			),
-			c.Field,
-			c.OldValue,
-			newValueWithSteps(c),
-			c.Category.String(),
+			change.Field,
+			change.OldValue,
+			newValueWithSteps(change),
+			change.Category.String(),
 		})
 	}
 

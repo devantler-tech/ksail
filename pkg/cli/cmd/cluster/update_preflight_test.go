@@ -109,6 +109,9 @@ func TestARefusedUpdateUpgradesNothing(t *testing.T) {
 func TestAnUnreachableKubernetesVersionUpgradesNoNode(t *testing.T) {
 	for name, pathErr := range map[string]error{"unreachable": errFixtureUpdateRefused, "reachable": nil} {
 		t.Run(name, func(t *testing.T) {
+			// An update that wrongly wants to recreate the cluster fails on this Docker host.
+			t.Cleanup(cluster.SetDockerClientInvokerForTests(kernelInvoker(t, "6.8.0")))
+
 			provisioner := waitingUpgraderFake(nil)
 			provisioner.distributionPin = "v1.13.0"
 			provisioner.inPlace = true

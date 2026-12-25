@@ -365,12 +365,16 @@ func (o *updateOrchestrator) reconcileVersions(
 		if version != "" {
 			notify.Infof(progressWriter(o.cmd),
 				"The recreated cluster gets Kubernetes %s.", version)
-			mergeRecreatedVersion(&o.plannedUpgrades, versionDimension{
-				label:            kubernetesLabel,
-				currentVersion:   currentVersions.KubernetesVersion,
-				recreatedVersion: version,
-				steps:            1,
-			})
+
+			// Without the check, a real run would recreate the cluster because of a plan.
+			if o.dryRun {
+				mergeRecreatedVersion(&o.plannedUpgrades, versionDimension{
+					label:            kubernetesLabel,
+					currentVersion:   currentVersions.KubernetesVersion,
+					recreatedVersion: version,
+					steps:            1,
+				})
+			}
 
 			return false, nil
 		}
