@@ -103,6 +103,13 @@ func mirrorCases() map[string]mirrorCase {
 			project: []string{"https://ghcr.io", "http://ghcr.io:5000"},
 			want:    []string{"https://ghcr.io", "http://mirrored-ghcr.io:5000"},
 		},
+		"both forms of the address": {
+			host: "ghcr.io",
+			project: []string{
+				"http://ghcr.io:5000", "https://ghcr.io", "http://mirrored-ghcr.io:5000",
+			},
+			want: []string{"http://mirrored-ghcr.io:5000", "https://ghcr.io"},
+		},
 		"container of an older KSail": {
 			host: "registry.k8s.io", want: []string{"http://mirrored-registry.k8s.io:5000"},
 		},
@@ -204,6 +211,29 @@ func TestAddedDockerNodeOnlyGetsMirrorsThatExist(t *testing.T) {
 				assert.Contains(t, output, fmt.Sprintf(test.warning, test.host))
 			}
 		})
+	}
+}
+
+// An own address on one role does not take the mirror of KSail away from the other.
+func TestAddedDockerNodeKeepsTheMirrorThatTheOtherRoleReplaces(t *testing.T) {
+	t.Parallel()
+
+	configs, err := talosconfigmanager.NewDefaultConfigsWithPatches([]talosconfigmanager.Patch{
+		{Path: "own", Scope: talosconfigmanager.PatchScopeControlPlane, Content: []byte(
+			`machine: {registries: {mirrors: {ghcr.io: {endpoints: ["https://own.example.com"]}}}}`,
+		)},
+	})
+	require.NoError(t, err)
+
+	provisioner, _ := syncWithRunning(t, "mirrored", configs, configs)
+
+	for role, want := range map[string]string{
+		talosprovisioner.RoleControlPlane: "https://own.example.com",
+		talosprovisioner.RoleWorker:       "http://mirrored-ghcr.io:5000",
+	} {
+		mirror := registriesOf(t, provisioner, role).RegistryMirrors["ghcr.io"]
+		require.NotNil(t, mirror)
+		assert.Equal(t, []string{want}, mirror.MirrorEndpoints)
 	}
 }
 

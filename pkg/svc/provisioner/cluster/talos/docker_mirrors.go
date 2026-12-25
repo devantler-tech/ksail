@@ -35,6 +35,24 @@ func (m clusterMirror) in(endpoints []string) bool {
 	return slices.Contains(endpoints, m.address) || slices.Contains(endpoints, m.unnamed)
 }
 
+// replaceIn puts the address of the container where the addresses have either form of it. It keeps it
+// only once, because containerd rejects a mirror with the same address twice.
+func (m clusterMirror) replaceIn(endpoints []string) []string {
+	replaced := make([]string, 0, len(endpoints))
+
+	for _, address := range endpoints {
+		if address == m.unnamed {
+			address = m.address
+		}
+
+		if !slices.Contains(replaced, address) {
+			replaced = append(replaced, address)
+		}
+	}
+
+	return replaced
+}
+
 // useClusterMirrors gives the configs for new nodes the addresses of the registry containers that
 // KSail created for the cluster. The project files do not have the container names, and a running
 // node can have wrong ones, when an older KSail added it. So the containers decide. Every other
@@ -97,7 +115,7 @@ func (p *Provisioner) clusterMirrors(
 			return len(endpoints[host]) > 0
 		})
 
-		if !isUsed && (!exists || isConfigured) {
+		if !exists && !isUsed {
 			continue
 		}
 
@@ -107,7 +125,7 @@ func (p *Provisioner) clusterMirrors(
 		case !exists:
 			p.logf("  ⚠ The registry mirror for %s has no container in this cluster, so new nodes "+
 				"do not use it. Recreate the cluster to add the mirror\n", host)
-		case ctr.State != container.StateRunning:
+		case ctr.State != container.StateRunning && (isUsed || !isConfigured):
 			p.logf(
 				"  ⚠ The registry mirror for %s is stopped. Start the container %s\n",
 				host,
@@ -183,12 +201,7 @@ func setClusterMirror(endpoints map[string][]string, host string, mirror cluster
 	case !configured:
 		addresses = []string{mirror.address}
 	case mirror.in(addresses):
-		addresses = slices.Clone(addresses)
-		for i, address := range addresses {
-			if address == mirror.unnamed {
-				addresses[i] = mirror.address
-			}
-		}
+		addresses = mirror.replaceIn(addresses)
 	}
 
 	endpoints[host] = addresses
