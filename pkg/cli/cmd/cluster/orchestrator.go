@@ -16,6 +16,7 @@ import (
 	"github.com/devantler-tech/ksail/v7/pkg/cli/lifecycle"
 	"github.com/devantler-tech/ksail/v7/pkg/cli/setup"
 	"github.com/devantler-tech/ksail/v7/pkg/cli/setup/localregistry"
+	"github.com/devantler-tech/ksail/v7/pkg/cli/setup/mirrorregistry"
 	argocdclient "github.com/devantler-tech/ksail/v7/pkg/client/argocd"
 	docker "github.com/devantler-tech/ksail/v7/pkg/client/docker"
 	ksailconfigmanager "github.com/devantler-tech/ksail/v7/pkg/fsutil/configmanager/ksail"
@@ -2181,7 +2182,10 @@ func (o *updateOrchestrator) deleteForRecreation(outputTimer timer.Timer) error 
 		return fmt.Errorf("failed to create provisioner: %w", err)
 	}
 
-	o.disconnectRegistriesBeforeRecreate()
+	err = o.disconnectRegistriesBeforeRecreate()
+	if err != nil {
+		return err
+	}
 
 	// Execute delete
 	notify.WriteMessage(notify.Message{
@@ -2236,9 +2240,23 @@ func (o *updateOrchestrator) createRecreatedCluster(createdContext string) error
 // disconnectRegistriesBeforeRecreate releases Docker network attachments that
 // would otherwise prevent the provisioner from deleting the network. The
 // registries remain available for reuse by the create half of the workflow.
-func (o *updateOrchestrator) disconnectRegistriesBeforeRecreate() {
+// The create half refuses a connected local registry that holds other images. So a failure to
+// disconnect it stops the recreation while the cluster still exists.
+func (o *updateOrchestrator) disconnectRegistriesBeforeRecreate() error {
 	if o.ctx.ClusterCfg.Spec.Cluster.Provider != v1alpha1.ProviderDocker {
-		return
+		return nil
+	}
+
+	err := mirrorregistry.DisconnectLocalRegistry(
+		o.cmd,
+		mirrorregistry.GetNetworkNameForDistribution(
+			o.ctx.ClusterCfg.Spec.Cluster.Distribution, o.clusterName,
+		),
+		o.clusterName,
+		getCleanupDeps(),
+	)
+	if err != nil {
+		return fmt.Errorf("prepare the registries before the cluster is deleted: %w", err)
 	}
 
 	clusterInfo := &clusterdetector.Info{
@@ -2252,6 +2270,8 @@ func (o *updateOrchestrator) disconnectRegistriesBeforeRecreate() {
 		clusterInfo,
 		discoverRegistriesBeforeDelete(o.cmd, clusterInfo),
 	)
+
+	return nil
 }
 
 // finishRecreateFlow keeps successful recreation finalization separate from the

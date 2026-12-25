@@ -39,12 +39,15 @@ func TestCreateRegistryChecksTheVolumeOfAnExistingRegistry(t *testing.T) {
 		replaced bool
 		wantErr  error
 	}{
-		"own volume":                    {existing: registryWithVolume(ownVolume, "kind")},
-		"cluster of an earlier version": {existing: registryWithVolume("local-registry", "bridge", "kind")},
-		"old shared volume":             {existing: registryWithVolume("local-registry", "bridge"), replaced: true},
-		"volume of another one":         {existing: registryWithVolume("other"), replaced: true},
-		"old shared volume on another port of a cluster": {
-			existing: onPort5051(registryWithVolume("local-registry", "bridge", "kind")),
+		"own volume":            {existing: registryWithVolume(ownVolume, "kind")},
+		"old shared volume":     {existing: registryWithVolume("local-registry", "bridge"), replaced: true},
+		"volume of another one": {existing: registryWithVolume("other"), replaced: true},
+		"old shared volume on a cluster network": {
+			existing: registryWithVolume("local-registry", "bridge", "kind"),
+			wantErr:  docker.ErrRegistryVolumeMismatch,
+		},
+		"own volume on another port of a cluster": {
+			existing: onPort5051(registryWithVolume(ownVolume, "bridge", "kind")),
 			wantErr:  docker.ErrRegistryPortMismatch,
 		},
 		"another volume and port of a cluster": {
