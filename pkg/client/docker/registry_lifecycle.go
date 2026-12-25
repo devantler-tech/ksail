@@ -10,16 +10,20 @@ import (
 )
 
 // CreateRegistry creates a registry container with the given configuration.
-// If the registry already exists, it returns ErrRegistryAlreadyExists.
+// An existing registry is reused. A local registry that does not serve the requested host port is
+// replaced when no cluster uses it, and otherwise reported as ErrRegistryPortMismatch.
 func (rm *RegistryManager) CreateRegistry(ctx context.Context, config RegistryConfig) error {
 	// Check if registry already exists
-	exists, err := rm.registryExists(ctx, config.Name)
+	existing, err := rm.listRegistryContainers(ctx, config.Name)
 	if err != nil {
 		return fmt.Errorf("failed to check if registry exists: %w", err)
 	}
 
-	if exists {
-		return nil
+	if len(existing) > 0 {
+		reuse, reuseErr := rm.reuseRegistry(ctx, existing[0], config)
+		if reuseErr != nil || reuse {
+			return reuseErr
+		}
 	}
 
 	// Pull registry image if not present
