@@ -1,9 +1,11 @@
 #!/usr/bin/env bash
 # Usage: save-images.sh <archive> <image>...
-# Saves images to one archive for docker load. docker save reports success even when it leaves out a
-# part of an image that Docker no longer holds, and the test jobs then cannot start that image. So
-# every part is checked, and an incomplete image is pulled from its own registry once more.
-# Fails, and leaves no archive, when the images are still incomplete.
+# Copies images from their registries into one archive for docker load, under their tags. An image
+# pinned by digest is copied by that digest. Leaves no archive when an image cannot be copied.
+#
+# docker save must not be used here. Docker skips downloading a layer when another image already
+# unpacked to the same content, even if that layer was compressed differently. docker save then
+# leaves the whole image out and still reports success. skopeo always copies every layer.
 set -euo pipefail
 
 archive=${1:?archive path is required}
@@ -13,37 +15,19 @@ shift
 	exit 2
 }
 
-# complete: every image is listed in the archive, with its configuration and all of its layers.
-complete() {
-	local manifest files missing
-	manifest=$(tar -xOf "$archive" manifest.json) || return 1
-	files=$(tar -tf "$archive") || return 1
-
-	missing=$(jq -rn --argjson images "$manifest" --arg files "$files" '
-		($files | split("\n") | map({(.): true}) | add) as $present |
-		($images | map(.RepoTags // []) | add // [] | map({(.): true}) | add // {}) as $tags |
-		($ARGS.positional[] | sub("^docker\\.io/(library/)?"; "") as $short |
-			select(($tags[.] or $tags[$short]) | not) | "image \(.)"),
-		($images[] | (.RepoTags[0] // "untagged") as $name | (.Config, .Layers[]) |
-			select($present[.] | not) | "\($name): \(.)")
-	' --args "$@") || return 1
-	[[ -z "$missing" ]] && return
-	echo "⚠️ The archive lacks:" >&2
-	printf '  %s\n' "$missing" >&2
-	return 1
-}
-
-if docker save "$@" -o "$archive" && complete "$@"; then
-	exit
-fi
-
-echo "Pulling the images again: $*" >&2
-for image in "$@"; do
-	docker pull --quiet "$image" || true
-done
-if docker save "$@" -o "$archive" && complete "$@"; then
-	exit
-fi
-
+layout=$(mktemp -d)
+trap 'rm -rf "$layout"' EXIT
 rm -f -- "$archive"
-exit 1
+
+for image in "$@"; do
+	name=${image%%@*} source=$image
+	# skopeo takes a tag or a digest, never both.
+	[[ "$image" != *@* ]] || source="${name%:*}@${image#*@}"
+	skopeo copy --quiet --retry-times 3 "docker://$source" "oci:$layout:$name"
+done
+
+# docker load reads the full image name from this annotation.
+jq '.manifests[].annotations |= (.["io.containerd.image.name"] = .["org.opencontainers.image.ref.name"])' \
+	"$layout/index.json" >"$layout/index.new"
+mv "$layout/index.new" "$layout/index.json"
+tar -cf "$archive" -C "$layout" .

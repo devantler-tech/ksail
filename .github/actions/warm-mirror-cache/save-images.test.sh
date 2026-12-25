@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Checks that save-images.sh never leaves an archive that lacks a part of an image.
+# Checks what save-images.sh copies, how it names the images, and that a failed copy leaves no
+# archive.
 set -euo pipefail
 
 script="$(cd "$(dirname "$0")" && pwd)/save-images.sh"
@@ -11,57 +12,31 @@ fail() {
 	exit 1
 }
 
-# archive <name> <image listed> <blob present>...: an archive as docker save writes it.
-archive() {
-	local name=$1 image=$2 dir="$work/$1"
-	shift 2
-	mkdir -p "$dir/blobs/sha256"
-	printf '[{"Config":"blobs/sha256/config","RepoTags":["%s"],"Layers":["blobs/sha256/one","blobs/sha256/two"]}]' \
-		"$image" >"$dir/manifest.json"
-	local blob
-	for blob in "$@"; do : >"$dir/blobs/sha256/$blob"; done
-	(cd "$dir" && tar -cf "$work/$name.tar" manifest.json blobs)
-}
-archive whole registry.example/app:1 config one two
-archive hub app:1 config one two
-archive no-config registry.example/app:1 one two
-archive no-layer registry.example/app:1 config one
-archive other registry.example/other:1 config one two
-
-# The docker stub saves $FIRST, and $SECOND once an image has been pulled.
+# The skopeo stub adds the image to the layout's index, as skopeo does, and refuses "missing".
 mkdir "$work/bin"
-cat >"$work/bin/docker" <<'STUB'
+cat >"$work/bin/skopeo" <<'STUB'
 #!/usr/bin/env bash
-case "$1" in
-pull) echo "$3" >>"$PULLED" ;;
-save)
-	source=$FIRST
-	[[ -s "$PULLED" ]] && source=$SECOND
-	for target; do :; done
-	cp "$source" "$target"
-	;;
-esac
+source=${*: -2:1} target=${*: -1}
+echo "$source" >>"$COPIED"
+[[ "$source" != *missing* ]] || exit 1
+target=${target#oci:}
+layout=${target%%:*} name=${target#*:}
+[[ -f "$layout/index.json" ]] || echo '{"manifests":[]}' >"$layout/index.json"
+index=$(jq --arg name "$name" \
+	'.manifests += [{annotations: {"org.opencontainers.image.ref.name": $name}}]' "$layout/index.json")
+echo "$index" >"$layout/index.json"
 STUB
-chmod +x "$work/bin/docker"
+chmod +x "$work/bin/skopeo"
+export COPIED="$work/copied" PATH="$work/bin:$PATH"
 
-# run <first> <second> <image>: sets status, and records the pulls.
-run() {
-	export PULLED="$work/pulled" FIRST="$work/$1.tar" SECOND="$work/$2.tar"
-	: >"$PULLED"
-	rm -f "$work/out.tar"
-	status=0
-	PATH="$work/bin:$PATH" bash "$script" "$work/out.tar" "$3" >/dev/null 2>&1 || status=$?
-}
+bash "$script" "$work/out.tar" registry.example/app:1 registry.example:5000/team/node:v2@sha256:abc
+[[ "$(cat "$COPIED")" == $'docker://registry.example/app:1\ndocker://registry.example:5000/team/node@sha256:abc' ]] ||
+	fail "unexpected copies: $(cat "$COPIED")"
+names=$(tar -xOf "$work/out.tar" ./index.json | jq -r '.manifests[].annotations["io.containerd.image.name"]')
+[[ "$names" == $'registry.example/app:1\nregistry.example:5000/team/node:v2' ]] || fail "unexpected names: $names"
 
-run whole whole registry.example/app:1
-[[ $status == 0 && -f "$work/out.tar" && ! -s "$PULLED" ]] || fail 'a complete image is saved without a pull'
-run hub hub docker.io/library/app:1
-[[ $status == 0 && ! -s "$PULLED" ]] || fail 'a Docker Hub image is found under its short name'
-for broken in no-config no-layer other; do
-	run "$broken" whole registry.example/app:1
-	[[ $status == 0 && "$(cat "$PULLED")" == registry.example/app:1 ]] || fail "$broken is repaired by a pull"
-	cmp -s "$work/out.tar" "$work/whole.tar" || fail "$broken is replaced by the complete archive"
-	run "$broken" "$broken" registry.example/app:1
-	[[ $status == 1 && ! -e "$work/out.tar" ]] || fail "$broken must not be published"
-done
-echo "PASS: only complete image archives are published"
+if bash "$script" "$work/out.tar" registry.example/app:1 registry.example/missing:1; then
+	fail 'a failed copy must fail the script'
+fi
+[[ ! -e "$work/out.tar" ]] || fail 'a failed copy must leave no archive'
+echo "PASS: images are archived whole and under their tags"

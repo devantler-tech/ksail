@@ -643,41 +643,17 @@ runs:
         echo "🐳 Preparing KWOK control plane images for Docker pre-loading on test runners..."
         mkdir -p /tmp/kwok-cache
 
-        # Ensure each control plane image is present locally under its canonical
-        # registry.k8s.io reference so kwokctl's EnsureImage() ("docker inspect
-        # <image>" first; skip the pull if found) hits. During a full mirror warm the
-        # images were already pulled as localhost:5003/... and only need retagging;
-        # when the mirror cache was already complete the
-        # mirror is not running, so fall back to a direct pull of just these few
-        # images. Either path avoids the parallel KWOK matrix hammering
-        # registry.k8s.io. See issue #4058.
-        while IFS= read -r image; do
-          [ -z "$image" ] && continue
-          if docker image inspect "$image" >/dev/null 2>&1; then
-            continue
-          fi
-          mirror_ref="localhost:5003/${image#registry.k8s.io/}"
-          if docker image inspect "$mirror_ref" >/dev/null 2>&1; then
-            docker tag "$mirror_ref" "$image" && echo "  ✅ Tagged from mirror: $image" && continue
-          fi
-          echo "  ⬇️ Pulling directly: $image"
-          docker pull "$image" --quiet || echo "  ⚠️ Failed to obtain: $image"
-        done < <(grep '^FROM ' pkg/svc/provisioner/cluster/kwok/Dockerfile.controlplane | sed 's/^FROM //')
-
-        # Save all KWOK control plane images as a single tar for docker load on test
-        # runners. Non-fatal: if any image is missing, skip the save rather
-        # than publishing a partial tar — kwokctl pulls the missing images directly at
-        # test time.
-        KWOK_IMAGES=$(grep '^FROM ' pkg/svc/provisioner/cluster/kwok/Dockerfile.controlplane | awk '{print $2}' | tr '\n' ' ')
-        # shellcheck disable=SC2086
-        if bash "$GITHUB_ACTION_PATH/save-images.sh" /tmp/kwok-cache/kwok-control-plane.tar $KWOK_IMAGES; then
+        # kwokctl looks for each image locally first and only pulls a missing one, so the parallel
+        # KWOK tests do not all ask registry.k8s.io. See issue #4058. Non-fatal: without a complete
+        # archive, kwokctl pulls the images at test time.
+        mapfile -t KWOK_IMAGES < <(awk '/^FROM / {print $2}' pkg/svc/provisioner/cluster/kwok/Dockerfile.controlplane)
+        if bash "$GITHUB_ACTION_PATH/save-images.sh" /tmp/kwok-cache/kwok-control-plane.tar "${KWOK_IMAGES[@]}"; then
           SIZE=$(du -h /tmp/kwok-cache/kwok-control-plane.tar | cut -f1)
           echo "saved=true" >> "$GITHUB_OUTPUT"
           echo "✅ KWOK control plane images saved: $SIZE"
         else
           echo "saved=false" >> "$GITHUB_OUTPUT"
           echo "⚠️ Failed to save KWOK control plane images — they will be pulled by kwokctl at test time"
-          rm -f /tmp/kwok-cache/kwok-control-plane.tar
         fi
 
     - name: 🐳 Save distribution node images
@@ -691,31 +667,14 @@ runs:
         # Distribution node images are pulled by the host Docker daemon during
         # cluster creation (K3d, Kind, Talos). They are NOT pulled through
         # containerd mirrors, so the mirror volumes alone do not prevent upstream
-        # registry pulls. By docker-saving them here and docker-loading them on
-        # test runners, Docker finds them locally and skips the pull entirely.
+        # registry pulls. By saving them here and docker-loading them on the test
+        # runners, Docker finds them locally and skips the pull entirely.
         # See issue #4301 for context.
-        #
-        # Two source paths feed the save: during a full mirror warm the images were
-        # already pulled as localhost:500x/... and only need retagging; when the
-        # mirror cache was already complete the mirror is
-        # not running, so fall back to a direct pull of just these few images. Either
-        # path avoids the parallel test matrix hammering Docker Hub / GHCR.
-
-        # True when the local image referenced by $1 is recorded under the manifest
-        # digest $2 (checked against its RepoDigests). docker save exports by tag, so
-        # without this a stale tag-only image pointing at a different digest could be
-        # published as the pinned one. See issue #4301.
-        image_has_digest() {
-          local digests
-          digests=$(docker image inspect "$1" --format '{{range .RepoDigests}}{{println .}}{{end}}' 2>/dev/null) || return 1
-          [[ "$digests" == *"@${2}"* ]]
-        }
-
         save_image() {
           local dockerfile="$1"
           local tar_name="$2"
           local description="$3"
-          local IMAGE NORMALIZED TAG_TARGET MIRROR_TAG SIZE from_line PINNED_DIGEST
+          local IMAGE NORMALIZED SIZE from_line
 
           # Robust FROM parsing: skip optional --platform=... flags and
           # ignore trailing AS <stage>. Handles both simple and multi-stage
@@ -753,94 +712,12 @@ runs:
             NORMALIZED="docker.io/$IMAGE"
           fi
 
-          # Strip digest generically (handles any algorithm, not just sha256)
-          TAG_TARGET="${NORMALIZED%%@*}"
-          # The pinned manifest digest, if any (empty for tag-only refs)
-          case "$NORMALIZED" in *@*) PINNED_DIGEST="${NORMALIZED##*@}" ;; *) PINNED_DIGEST="" ;; esac
-
-          # The image was pulled in the "Pull images through mirrors" step.
-          # Try to find it either under the mirror ref or the canonical name.
-          if ! docker image inspect "$TAG_TARGET" >/dev/null 2>&1; then
-            # Retag from mirror ref
-            if [[ "$NORMALIZED" == docker.io/* ]]; then
-              MIRROR_TAG="${NORMALIZED/docker.io\//localhost:5000/}"
-            elif [[ "$NORMALIZED" == ghcr.io/* ]]; then
-              MIRROR_TAG="${NORMALIZED/ghcr.io\//localhost:5001/}"
-            elif [[ "$NORMALIZED" == quay.io/* ]]; then
-              MIRROR_TAG="${NORMALIZED/quay.io\//localhost:5002/}"
-            elif [[ "$NORMALIZED" == registry.k8s.io/* ]]; then
-              MIRROR_TAG="${NORMALIZED/registry.k8s.io\//localhost:5003/}"
-            else
-              MIRROR_TAG=""
-            fi
-            MIRROR_TAG="${MIRROR_TAG%%@*}"
-            if [ -n "$MIRROR_TAG" ]; then
-              docker tag "$MIRROR_TAG" "$TAG_TARGET" 2>/dev/null || true
-            fi
-          fi
-
-          # Direct-pull fallback: when the
-          # five mirror volumes are already cached the mirror registries were never
-          # created this run, so neither the canonical tag nor the localhost mirror
-          # ref exists locally. Pull the exact digest-pinned reference from upstream.
-          #
-          # For a digest-pinned ref, base the presence check on whether a LOCAL image
-          # actually carries the pinned digest — not merely whether the tag-only
-          # $TAG_TARGET exists. A stale tag-only image could point at a different
-          # digest, and saving that would publish the wrong image as the pinned
-          # one. After pulling, (re)tag the exact digest
-          # ref to $TAG_TARGET: docker pull of a tag+digest ref fetches by digest
-          # without creating the tag-only ref, and this also overwrites a stale tag.
-          if [ -n "$PINNED_DIGEST" ]; then
-            if ! image_has_digest "$TAG_TARGET" "$PINNED_DIGEST"; then
-              echo "  ⬇️ Pulling directly: $NORMALIZED"
-              docker pull "$NORMALIZED" --quiet 2>/dev/null || true
-              docker tag "$NORMALIZED" "$TAG_TARGET" 2>/dev/null || true
-            fi
-          elif ! docker image inspect "$TAG_TARGET" >/dev/null 2>&1; then
-            echo "  ⬇️ Pulling directly: $NORMALIZED"
-            docker pull "$NORMALIZED" --quiet 2>/dev/null || true
-          fi
-
-          # Final correctness gate: for a digest-pinned ref, only proceed if
-          # $TAG_TARGET now resolves to the pinned digest (a failed pull may leave a
-          # stale image behind — never save that). Returning 1 leaves the
-          # node images unpublished.
-          if [ -n "$PINNED_DIGEST" ]; then
-            if ! image_has_digest "$TAG_TARGET" "$PINNED_DIGEST"; then
-              echo "  ⚠️ $description image not available at pinned digest: $NORMALIZED"
-              return 1
-            fi
-          elif ! docker image inspect "$TAG_TARGET" >/dev/null 2>&1; then
-            echo "  ⚠️ $description image not available locally: $TAG_TARGET"
-            return 1
-          fi
-
-          # Saving may pull the tag again, and the tag may have moved since: check the digest once more.
-          if bash "$GITHUB_ACTION_PATH/save-images.sh" "/tmp/dist-node-cache/${tar_name}.tar" "$TAG_TARGET" &&
-            { [ -z "$PINNED_DIGEST" ] || image_has_digest "$TAG_TARGET" "$PINNED_DIGEST"; }; then
-            SIZE=$(du -h "/tmp/dist-node-cache/${tar_name}.tar" | cut -f1)
-            echo "  ✅ $description image saved: $TAG_TARGET ($SIZE)"
-          else
+          if ! bash "$GITHUB_ACTION_PATH/save-images.sh" "/tmp/dist-node-cache/${tar_name}.tar" "$NORMALIZED"; then
             echo "  ⚠️ Failed to save $description image — provisioner will pull at test time"
-            rm -f "/tmp/dist-node-cache/${tar_name}.tar"
             return 1
           fi
-
-          # Verify the full digest-pinned reference resolves locally.
-          # docker save only exports by tag; on the restore side, docker load
-          # restores tags but NOT repo digest mappings. The restore step will
-          # need to re-pull exact digest refs to register them with Docker.
-          if [[ "$NORMALIZED" == *"@"* ]]; then
-            if docker image inspect "$NORMALIZED" >/dev/null 2>&1; then
-              echo "  ✅ Full digest reference verified: $NORMALIZED"
-            else
-              echo "  ℹ️ Digest ref not resolvable by tag-only tar (expected)."
-              echo "     Restore step will re-pull to register the digest mapping."
-            fi
-          fi
-
-          return 0
+          SIZE=$(du -h "/tmp/dist-node-cache/${tar_name}.tar" | cut -f1)
+          echo "  ✅ $description image saved: $NORMALIZED ($SIZE)"
         }
 
         # Save all three tars, counting successes. They are only published when all
