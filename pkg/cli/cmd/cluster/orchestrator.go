@@ -358,6 +358,7 @@ func (o *updateOrchestrator) reconcileVersions(
 				label:            kubernetesLabel,
 				currentVersion:   currentVersions.KubernetesVersion,
 				recreatedVersion: version,
+				steps:            1,
 			})
 
 			return false, nil

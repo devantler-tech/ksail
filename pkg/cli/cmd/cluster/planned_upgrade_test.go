@@ -137,7 +137,10 @@ func TestDryRunReportsPlannedRecreation(t *testing.T) {
 	require.NotEmpty(t, diff.RecreateRequired)
 	assert.Equal(t, "distribution.version", diff.RecreateRequired[0].Field)
 	assert.Equal(t, "v1.14.6", diff.RecreateRequired[0].NewValue)
-	assert.Contains(t, stdout, `"steps": 1`)
+
+	for _, change := range diff.RecreateRequired {
+		assert.Equal(t, 1, change.Steps, change.Field)
+	}
 }
 
 //nolint:paralleltest // uses t.Chdir and replaces the process's stdout/stderr.

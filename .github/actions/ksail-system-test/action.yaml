@@ -875,7 +875,9 @@ runs:
           echo "❌ Live Talos image change was not detected" >&2
           exit 1
         fi
-        if ! grep -Fq "No changes detected" "$PRE_LOG"; then
+        # The new boot image must be the only planned change.
+        if ! grep -Fq "Detected 1 configuration changes:" "$PRE_LOG" ||
+          ! grep -Fq "distribution.image" "$PRE_LOG"; then
           echo "❌ Unexpected configuration changes were detected" >&2
           exit 1
         fi
@@ -902,8 +904,7 @@ runs:
         ksail cluster info 2>&1 | tee -a "$LOG_FILE"
 
         # The second plan reads the running schematic through the Talos API.
-        # The configuration summary can be clean while the image still drifts.
-        # Require both a clean plan and no further image reconciliation.
+        # Require a clean plan and no further image reconciliation.
         # shellcheck disable=SC2086
         ksail cluster update --dry-run --distribution Talos --provider Hetzner $UPDATE_ARGS $K8S_VERSION_FLAG 2>&1 | tee "$POST_LOG" | tee -a "$LOG_FILE"
         if grep -Fq "Would reconcile distribution image" "$POST_LOG" ||

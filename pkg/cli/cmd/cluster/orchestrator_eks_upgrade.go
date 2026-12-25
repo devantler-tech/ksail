@@ -114,6 +114,7 @@ func (o *updateOrchestrator) planEKSVersionUpgrade(
 		change: clusterupdate.Change{
 			Field: "kubernetes.version", OldValue: current.KubernetesVersion, NewValue: target,
 			Category: planner.KubernetesUpgradeCategory(), Reason: pinnedViaConfigurationReason,
+			Steps: 1,
 		},
 	}, nil
 }
