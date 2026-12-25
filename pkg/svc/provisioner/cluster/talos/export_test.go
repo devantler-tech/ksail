@@ -782,6 +782,17 @@ func (p *Provisioner) RecycleAutoscalerNodesForTest(
 	return p.recycleAutoscalerNodes(ctx, clusterName, result)
 }
 
+// RecycleAutoscalerServersForTest exposes recycleAutoscalerServers for unit testing.
+func (p *Provisioner) RecycleAutoscalerServersForTest(
+	ctx context.Context,
+	clientset kubernetes.Interface,
+	storage dynamic.Interface,
+	hzProvider *hetzner.Provider,
+	servers []*hcloud.Server,
+) error {
+	return p.recycleAutoscalerServers(ctx, clientset, storage, hzProvider, servers)
+}
+
 // ListAutoscalerServersForTest exposes listAutoscalerServers for unit testing.
 func (p *Provisioner) ListAutoscalerServersForTest(
 	ctx context.Context,
@@ -1584,4 +1595,9 @@ func CreatedNodeMountTargetsForTest(provisioner *Provisioner) ([][]string, error
 // ConfigForRoleForTest exposes configForRole for unit testing.
 func (p *Provisioner) ConfigForRoleForTest(role string) talosconfig.Provider {
 	return p.configForRole(role)
+}
+
+// ExplainRecycleFailureForTest exposes explainRecycleFailure for unit testing.
+func ExplainRecycleFailureForTest(err error, imageChanged bool) error {
+	return explainRecycleFailure(err, imageChanged)
 }

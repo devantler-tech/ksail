@@ -181,8 +181,7 @@ func (v *kustomizationValidator) checkKustomizationVariables(
 	failures map[string]error,
 	warnings map[string]struct{},
 ) {
-	postBuild := kustomization.Spec.PostBuild
-	if postBuild == nil || kustomization.Spec.Suspend {
+	if !substitutes(kustomization) {
 		return
 	}
 
@@ -217,6 +216,11 @@ func (v *kustomizationValidator) checkKustomizationVariables(
 	if len(unchecked) > 0 {
 		warnings[describeUnchecked(owner, unchecked, missing)] = struct{}{}
 	}
+}
+
+// substitutes reports whether Flux runs substitution for kustomization at all.
+func substitutes(kustomization *kustomizev1.Kustomization) bool {
+	return kustomization.Spec.PostBuild != nil && !kustomization.Spec.Suspend
 }
 
 // describeUnchecked names the variables that only a missing source can define.
