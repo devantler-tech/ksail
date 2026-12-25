@@ -67,6 +67,7 @@ func runNestedGrantTrial(t *testing.T, mode string) (string, error) {
 	command := exec.CommandContext(t.Context(), nestedFixtureTimeoutPath(t), "30s", "bash")
 	command.Stdin = strings.NewReader(script)
 	command.Dir = filepath.Join("..", "..")
+
 	command.Env = append(nestedCleanupEnvironment(t, dir, mode),
 		"DISTRIBUTIONS=Vanilla,K3s,VCluster,Talos", "HCLOUD_TOKEN=fixture-token")
 
