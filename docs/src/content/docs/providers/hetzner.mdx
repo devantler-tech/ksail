@@ -301,7 +301,8 @@ control plane is removed with its server; other writable log mounts refuse.
 A cordon only stops the scheduler. A Pod that names its node directly could still start on the
 selected server, so KSail also raises a placement fence: a temporary
 `ValidatingAdmissionPolicy` and binding that refuse new Pods on that one Node, also Pods that
-tolerate every taint. It evicts nothing, and other Nodes are not affected. KSail sends each
+tolerate every taint. It evicts nothing, and other Nodes are not affected. The node's own static
+Pods are exempt. KSail sends each
 control plane's API server a dry-run request on port 6443 and continues only when all of them
 refuse it, so that port must be reachable from where KSail runs. It then waits 35 seconds, because
 a placement accepted just before the fence can take that long to appear. KSail checks the fence
@@ -345,7 +346,7 @@ kubectl get validatingadmissionpolicies,validatingadmissionpolicybindings \
 ```
 
 The label value is the Hetzner server ID. Delete both objects once the removal is resolved.
-Until then, a new server with the same name cannot run Pods.
+Until then, a new server with the same name can only run its static Pods.
 
 Keep the cluster lock file in place.
 

@@ -53,29 +53,32 @@ watch_fence() {
 verify_log() {
 	awk -v min="$min_refused" -v max="$max_unclear_seconds" '
 		function bad(message) { print "❌ ERROR: " message; failed = 1 }
+		function gap(until) { if (until - refused_at > longest) longest = until - refused_at }
 		ended { bad("the placement log goes on after its end"); exit }
 		$0 == "end" { ended = 1; next }
 		NF != 2 || $1 !~ /^[0-9]+$/ || $2 !~ /^(accepted|refused|gone|unclear)$/ {
 			bad("the placement log has an unreadable line: " $0); exit
 		}
-		{ count[$2]++ }
+		{ count[$2]++; if (!count["gone"]) known_until = $1 }
 		$2 == "refused" && !count["accepted"] && !early {
 			early = 1; bad("no Pod was allowed before the fence, so a refusal proves nothing")
 		}
 		$2 == "accepted" && count["refused"] { holes++ }
-		# Only the time between two refusals matters here: the fence must hold all the way.
+		# The fence must hold until the Node is gone, so the time after the last refusal counts too.
 		$2 == "refused" {
-			if (count["refused"] > 1 && $1 - refused_at > longest) longest = $1 - refused_at
+			if (count["refused"] > 1) gap($1)
 			refused_at = $1
 		}
+		$2 == "gone" && count["gone"] == 1 { known_until = $1 }
 		END {
+			if (count["refused"]) gap(known_until)
 			if (!ended) bad("the placement fence was not watched to the end")
 			if (!count["refused"]) bad("the placement fence never refused a Pod")
 			else if (count["refused"] < min) bad("the fence refused only " count["refused"] " Pods; at least " min " are needed")
 			if (holes) bad("a Pod was allowed on the server " holes " times after the fence was up")
 			if (longest > max) bad("nobody knows whether the fence held for " longest " seconds")
 			printf "Placement fence: %d allowed before it, %d refused, %d allowed after the Node was gone, %d unclear. ", count["accepted"] - holes, count["refused"], count["gone"], count["unclear"]
-			printf "Longest time between two refusals: %d s (limit %d s)\n", longest, max
+			printf "Longest time without a refusal: %d s (limit %d s)\n", longest, max
 			exit failed
 		}' "$1"
 }

@@ -77,13 +77,11 @@ func (fixture *removalFixture) traceFence(request *http.Request) {
 		name = "proof"
 	case path == "/api/v1/pods":
 		name = "pods"
-	case request.Method != http.MethodDelete:
-		return
-	case strings.HasPrefix(path, "/servers/"):
-		name = "delete server"
-	case strings.HasPrefix(path, removalFixtureAdmission):
-		name = "release"
-	default:
+	case request.Method == http.MethodDelete:
+		name = fenceDeletion(path)
+	}
+
+	if name == "" {
 		return
 	}
 
@@ -93,6 +91,20 @@ func (fixture *removalFixture) traceFence(request *http.Request) {
 
 	if len(fence.trace) == 0 || fence.trace[len(fence.trace)-1].name != name {
 		fence.trace = append(fence.trace, fenceStep{name, time.Now()})
+	}
+}
+
+// fenceDeletion names a deletion whose order matters, or returns nothing.
+func fenceDeletion(path string) string {
+	switch {
+	case strings.HasPrefix(path, "/servers/"):
+		return "delete server"
+	case strings.HasPrefix(path, "/api/v1/nodes/"):
+		return "delete node"
+	case strings.HasPrefix(path, removalFixtureAdmission):
+		return "release"
+	default:
+		return ""
 	}
 }
 
@@ -374,8 +386,9 @@ func TestControlPlaneRemovalRefusesPlacementsAfterFinalPodRead(t *testing.T) {
 	first := slices.Index(names, "proof after leave")
 	require.Positive(t, first)
 	require.Equal(t, []string{
-		"proof after leave", "pods after leave", "delete server after leave", "release after leave",
-	}, names[first:first+4], "the fence is proven before the final Pod read and outlives the server")
+		"proof after leave", "pods after leave", "delete server after leave",
+		"delete node after leave", "release after leave",
+	}, names[first:first+5], "the fence is proven before the final Pod read and outlives the Node")
 }
 
 // A placement that was admitted just before the fence may be stored a little later.

@@ -62,6 +62,18 @@ func TestFenceWatchVerdict(t *testing.T) {
 			name: "long time without an answer", log: fenceLog(held+"???????????r") + "end\n",
 			reason: "nobody knows whether the fence held for 12 seconds",
 		},
+		{
+			name: "unclear to the end", log: fenceLog(held+strings.Repeat("?", 11)) + "end\n",
+			reason: "nobody knows whether the fence held for 11 seconds",
+		},
+		{
+			name: "unclear until the Node was gone", log: fenceLog(held+strings.Repeat("?", 11)+"gg") + "end\n",
+			reason: "nobody knows whether the fence held for 12 seconds",
+		},
+		{
+			name: "long wait after the Node was gone",
+			log:  fenceLog(held+strings.Repeat("g", 30)) + "end\n",
+		},
 		{name: "watcher died", log: fenceLog(held), reason: "not watched to the end"},
 		{name: "empty log", log: "", reason: "not watched to the end"},
 		{name: "unreadable line", log: fenceLog(held) + "1 maybe\nend\n", reason: "unreadable line"},
