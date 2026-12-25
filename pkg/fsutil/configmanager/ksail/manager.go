@@ -431,7 +431,9 @@ func (m *ConfigManager) unmarshalAndApplyDefaults(ignoreConfigFile bool) error {
 		m.Viper.IsSet("local-registry")
 
 	// Same for the node counts. A count above zero can also come from a migrated Talos field.
-	m.controlPlanesExplicit = m.Config.Spec.Cluster.ControlPlanes > 0
+	m.controlPlanesExplicit = m.Config.Spec.Cluster.ControlPlanes > 0 ||
+		m.Viper.IsSet("spec.cluster.controlPlanes") ||
+		m.Viper.IsSet("control-planes")
 	m.workersExplicit = m.Config.Spec.Cluster.Workers > 0 ||
 		m.Viper.IsSet("spec.cluster.workers") ||
 		m.Viper.IsSet("workers")

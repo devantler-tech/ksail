@@ -2,6 +2,8 @@ package clusterprovisioner
 
 import (
 	"fmt"
+	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/devantler-tech/ksail/v7/pkg/apis/cluster/v1alpha1"
@@ -32,6 +34,7 @@ func (f DefaultFactory) createKindProvisioner(
 	}
 
 	kindConfig := f.DistributionConfig.Kind
+	removeScaffoldedMirrorMounts(kindConfig, kindconfigmanager.ResolveMirrorsDir(cluster))
 
 	// Apply node count overrides from CLI flags / cluster-level config.
 	applyKindNodeCounts(
@@ -240,6 +243,9 @@ func applyKindNodeCounts(kindConfig *v1alpha4.Cluster, controlPlanes, workers in
 	)
 }
 
+// containerdRegistryDir is where containerd reads how to reach each registry.
+const containerdRegistryDir = "/etc/containerd/certs.d/"
+
 // nodesOfRole returns count nodes of the role: first the ones from kind.yaml with all their settings
 // (#9277), then plain ones. The plain ones run the same image as the first node of the file, so that
 // a pinned Kubernetes version holds for the whole cluster.
@@ -260,16 +266,51 @@ func nodesOfRole(configured []v1alpha4.Node, role v1alpha4.NodeRole, count int) 
 		nodes = append(nodes, node)
 	}
 
-	image := kindconfigmanager.DefaultKindNodeImage
+	plain := v1alpha4.Node{Role: role, Image: kindconfigmanager.DefaultKindNodeImage}
 	if len(configured) > 0 {
-		image = nodeImage(configured[0])
+		plain.Image = nodeImage(configured[0])
+		plain.ExtraMounts = registryMounts(configured[0])
 	}
 
 	for len(nodes) < count {
-		nodes = append(nodes, v1alpha4.Node{Role: role, Image: image})
+		nodes = append(nodes, plain)
 	}
 
 	return nodes
+}
+
+// registryMounts returns the node's mounts that tell containerd how to reach a registry. KSail does
+// not configure a registry that is mounted on any node, so an added node needs the mount as well.
+func registryMounts(node v1alpha4.Node) []v1alpha4.Mount {
+	var mounts []v1alpha4.Mount
+
+	for _, mount := range node.ExtraMounts {
+		if strings.HasPrefix(mount.ContainerPath, containerdRegistryDir) {
+			mounts = append(mounts, mount)
+		}
+	}
+
+	return mounts
+}
+
+// removeScaffoldedMirrorMounts drops the registry mounts that "ksail project init" writes into
+// kind.yaml. They hold a path on the machine where init ran, and an address without the cluster's
+// name. KSail configures those registries itself once the nodes run, which it skips for a mounted
+// one. Registry mounts from anywhere else are the user's own and stay.
+func removeScaffoldedMirrorMounts(kindConfig *v1alpha4.Cluster, mirrorsDir string) {
+	scaffoldedDir := "/" + strings.Trim(filepath.ToSlash(filepath.Clean(mirrorsDir)), "/") + "/"
+
+	for i := range kindConfig.Nodes {
+		kindConfig.Nodes[i].ExtraMounts = slices.DeleteFunc(
+			kindConfig.Nodes[i].ExtraMounts,
+			func(mount v1alpha4.Mount) bool {
+				host, isRegistry := strings.CutPrefix(mount.ContainerPath, containerdRegistryDir)
+
+				return isRegistry &&
+					strings.HasSuffix(filepath.ToSlash(mount.HostPath), scaffoldedDir+host)
+			},
+		)
+	}
 }
 
 // nodeImage returns the image set in kind.yaml, or the one KSail is tested with. Loading a file

@@ -42,6 +42,11 @@ func ExportApplyKindNodeCounts(config *v1alpha4.Cluster, controlPlanes, workers 
 	applyKindNodeCounts(config, controlPlanes, workers)
 }
 
+// ExportRemoveScaffoldedMirrorMounts exposes removeScaffoldedMirrorMounts for testing.
+func ExportRemoveScaffoldedMirrorMounts(config *v1alpha4.Cluster, mirrorsDir string) {
+	removeScaffoldedMirrorMounts(config, mirrorsDir)
+}
+
 // ExportWriteK3dConfigToTempFile exposes writeK3dConfigToTempFile for testing.
 func ExportWriteK3dConfigToTempFile(config *k3dv1alpha5.SimpleConfig) (string, error) {
 	return writeK3dConfigToTempFile(config)

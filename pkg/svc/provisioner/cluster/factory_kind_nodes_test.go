@@ -65,3 +65,31 @@ func TestApplyKindNodeCounts_DefaultImage(t *testing.T) {
 		}
 	}
 }
+
+// TestKindRegistryMounts checks that the mirror mounts "ksail project init" wrote are dropped, so that
+// KSail configures those mirrors itself, and that the user's own registry mount reaches every node.
+func TestKindRegistryMounts(t *testing.T) {
+	t.Parallel()
+
+	scaffolded := v1alpha4.Mount{
+		HostPath:      "/home/someone/project/kind/mirrors/docker.io",
+		ContainerPath: "/etc/containerd/certs.d/docker.io",
+		Readonly:      true,
+	}
+	own := v1alpha4.Mount{
+		HostPath:      "/home/someone/registry",
+		ContainerPath: "/etc/containerd/certs.d/registry.example.com",
+	}
+	data := v1alpha4.Mount{HostPath: "/data", ContainerPath: "/data"}
+
+	config := &v1alpha4.Cluster{Nodes: []v1alpha4.Node{{
+		Role:        v1alpha4.ControlPlaneRole,
+		ExtraMounts: []v1alpha4.Mount{scaffolded, own, data},
+	}}}
+	clusterprovisioner.ExportRemoveScaffoldedMirrorMounts(config, "kind/mirrors")
+	clusterprovisioner.ExportApplyKindNodeCounts(config, 1, 1)
+
+	require.Len(t, config.Nodes, 2)
+	assert.Equal(t, []v1alpha4.Mount{own, data}, config.Nodes[0].ExtraMounts)
+	assert.Equal(t, []v1alpha4.Mount{own}, config.Nodes[1].ExtraMounts)
+}

@@ -6,6 +6,7 @@ import (
 
 	configmanagerinterface "github.com/devantler-tech/ksail/v7/pkg/fsutil/configmanager"
 	configmanager "github.com/devantler-tech/ksail/v7/pkg/fsutil/configmanager/ksail"
+	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -60,4 +61,30 @@ func TestLoad_NodeCountsFromDistributionConfig(t *testing.T) {
 			assert.Equal(t, testCase.workers, config.Spec.Cluster.Workers)
 		})
 	}
+}
+
+// TestLoad_NodeCountFlagsDecide checks that a flag wins over the file, also when it repeats the default.
+//
+//nolint:paralleltest // Uses t.Chdir for isolated filesystem state.
+func TestLoad_NodeCountFlagsDecide(t *testing.T) {
+	t.Chdir(t.TempDir())
+	writeFile(t, "k3d.yaml", "apiVersion: k3d.io/v1alpha5\nkind: Simple\nservers: 3\nagents: 2\n")
+
+	cmd := &cobra.Command{Use: "test"}
+	manager := configmanager.NewCommandConfigManager(cmd, append(
+		configmanager.DefaultClusterFieldSelectors(),
+		configmanager.ControlPlanesFieldSelector(),
+		configmanager.WorkersFieldSelector(),
+	))
+
+	for flag, value := range map[string]string{
+		"distribution": "K3s", "control-planes": "1", "workers": "0",
+	} {
+		require.NoError(t, cmd.Flags().Set(flag, value))
+	}
+
+	config, err := manager.Load(configmanagerinterface.LoadOptions{SkipValidation: true})
+	require.NoError(t, err)
+	assert.Equal(t, int32(1), config.Spec.Cluster.ControlPlanes)
+	assert.Equal(t, int32(0), config.Spec.Cluster.Workers)
 }
