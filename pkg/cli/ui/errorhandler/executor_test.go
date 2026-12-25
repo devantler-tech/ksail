@@ -234,7 +234,7 @@ func unreachableDocker(t *testing.T, host string) error {
 		t.Fatal("expected Docker to be unreachable")
 	}
 
-	return err
+	return err //nolint:wrapcheck // The tests need exactly what the Docker client returns.
 }
 
 func TestCommandErrorNamesUnreachableDocker(t *testing.T) {
