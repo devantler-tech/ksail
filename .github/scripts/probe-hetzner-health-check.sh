@@ -25,6 +25,7 @@ readonly check_path="/check-${PROBE_RUN_ID}"
 work_dir="$(mktemp -d)" || exit 2
 trap 'rm -rf -- "${work_dir}"' EXIT
 readonly response="${work_dir}/response.json"
+timings_source='provider defaults'
 
 # Prints the HTTP status, 000 when there was no answer. The response can hold a
 # generated root password, so it is never printed.
@@ -162,6 +163,7 @@ add_service() {
         if $protocol == "http" then {http: {path: $path, status_codes: ["200"]}} else {} end)}')"
 		! send_when_free POST "load_balancers/${id}/actions/add_service" "${body}" || return 0
 		[[ "$(error_code)" == invalid_input ]] || return 1
+		timings_source='sent by us'
 	done
 	return 1
 }
@@ -178,7 +180,7 @@ visit() {
 }
 
 run() {
-	local server balancer body checks='' previous='' same=0 with='' without='' address answer check=''
+	local server balancer body checks='' previous='' same=0 with='' without='' page='' address answer check=''
 	server="$(create_server)" || {
 		echo 'PROBE=UNVERIFIED reason=no-server'
 		return 2
@@ -203,17 +205,17 @@ run() {
 
 	# The second service has no PROXY protocol. It must report 421: that proves
 	# the listener is up and can tell the two apart. Without it, a server that is
-	# still starting would look like a missing header. The answer must also stay
-	# the same three times in a row.
+	# still starting would look like a missing header. The third must be healthy,
+	# or it can't show the check yet. All must stay the same three times in a row.
 	for _ in {1..48}; do
-		[[ "${SECONDS}" -lt 560 && "${same}" -lt 3 ]] || break
+		[[ "${SECONDS}" -lt 520 && "${same}" -lt 3 ]] || break
 		sleep "${pause}"
 		[[ "$(api GET "load_balancers/${balancer}")" == 200 ]] || continue
 		checks="$(jq -r '[.load_balancer.targets[0].health_status[]? |
       {(.listen_port | tostring): (if .status == "healthy" then "200" else (.http_status_code // .detail // .status | tostring) end)}] |
-      add // {} | "\(.["80"] // "none") \(.["81"] // "none")"' "${response}" 2>/dev/null)" || continue
-		read -r with without <<<"${checks}"
-		if [[ "${without}" == 421 && "${with}" =~ ^(200|242|243|421|422)$ ]]; then
+      add // {} | "\(.["80"] // "none") \(.["81"] // "none") \(.["82"] // "none")"' "${response}" 2>/dev/null)" || continue
+		read -r with without page <<<"${checks}"
+		if [[ "${without}" == 421 && "${page}" == 200 && "${with}" =~ ^(200|242|243|421|422)$ ]]; then
 			[[ "${checks}" == "${previous}" ]] || same=0
 			same=$((same + 1))
 		else
@@ -221,8 +223,8 @@ run() {
 		fi
 		previous="${checks}"
 	done
-	echo "With PROXY protocol: ${with:-none}. Without: ${without:-none}."
-	echo "Timings: $(jq -c '[.load_balancer.services[]?.health_check | {interval, timeout, retries}] | unique' "${response}" 2>/dev/null)"
+	echo "With PROXY protocol: ${with:-none}. Without: ${without:-none}. Port only: ${page:-none}."
+	echo "Timings (${timings_source}): $(jq -c '[.load_balancer.services[]?.health_check | {interval, timeout, retries}] | unique' "${response}" 2>/dev/null)"
 	if [[ "${same}" -lt 3 ]]; then
 		echo 'PROBE=UNVERIFIED reason=counter-check-failed'
 		return 2
@@ -232,8 +234,9 @@ run() {
 		# The third service only checks the port, so it stays healthy and can show
 		# the check that arrived for the first one.
 		if [[ "$(visit "http://${address}:82/seen" "${work_dir}/seen")" == 200 ]]; then
+			# Anyone can send a request, so nothing in it may act as a log command.
 			check="$(tr -dc '[:print:]\n' <"${work_dir}/seen" |
-				sed -E 's/([0-9]{1,3}\.){3}[0-9]{1,3}/<address>/g; s/[0-9a-fA-F]*:[0-9a-fA-F]*:[0-9a-fA-F:]*/<address>/g')"
+				sed -E 's/##\[/#_[/g; s/::/:_:/g; s/([0-9]{1,3}\.){3}[0-9]{1,3}/<address>/g; s/[0-9a-fA-F]*:[0-9a-fA-F]*:[0-9a-fA-F:]*/<address>/g')"
 			printf 'The check that arrived, after its status and without addresses:\n%s\n' "${check:-none}"
 			# Every target of the second service is unhealthy. Does the load balancer
 			# still forward? A 421 can only come from the server.

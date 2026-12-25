@@ -31,8 +31,9 @@ case "$url" in
 http://192.0.2.1:8*) [[ "$MODE" != unreachable ]] || exit 28 ;;&
 http://192.0.2.1:81/) echo 421; exit ;;
 http://192.0.2.1:82/seen)
+  [[ "$MODE" != slow-page || -f "$STATE/open" ]] || exit 7
   [[ "$MODE" == no-record ]] ||
-    printf '%s PROXY TCP4 192.0.2.7 192.0.2.9 1 2\r\nGET /check-42-80 HTTP/1.1\r\nX: 2001:db8::7\r\n' \
+    printf '%s PROXY TCP4 192.0.2.7 192.0.2.9 1 2\r\nGET /check-42-80 HTTP/1.1\r\nX: 2001:db8::7\r\n##[error]forged\r\n::error::forged\r\n' \
       "$(jq -r '.http_status_code // 200' <<<"$PROXY_RESULT")" >"$output"
   echo 200; exit ;;
 https://api.hetzner.cloud/v1/*) path="${url#https://api.hetzner.cloud/v1/}" ;;
@@ -73,11 +74,17 @@ case "$method $path" in
   else echo "$body" >>"$STATE/services"; code=201; reply '{}'; fi ;;
 'GET load_balancers/22')
   proxy="$PROXY_RESULT" plain="$PLAIN_RESULT"
+  page='{"status":"healthy"}'
+  echo poll >>"$STATE/polls"
+  # The page becomes healthy later than the other two settle.
+  if [[ "$MODE" == slow-page ]]; then
+    if [[ "$(wc -l <"$STATE/polls")" -lt 6 ]]; then page='{"status":"unhealthy","detail":"layer4_timeout"}'; else : >"$STATE/open"; fi
+  fi
   # The first read comes before the server is up.
   ! once boot || { proxy='{"status":"unhealthy","detail":"layer4_no_connection"}'; plain="$proxy"; }
   # One early reading that differs from the settled answer.
   [[ "$MODE" != settling || "$plain" != "$PLAIN_RESULT" ]] || ! once early || proxy='{"status":"unhealthy","detail":"unexpected_http_status","http_status_code":421}'
-  reply "{\"load_balancer\":{\"public_net\":{\"ipv4\":{\"ip\":\"192.0.2.1\"}},\"services\":[{\"health_check\":{\"interval\":15,\"timeout\":10,\"retries\":3}}],\"targets\":[{\"health_status\":[$(jq -c '. + {listen_port: 80}' <<<"$proxy"),$(jq -c '. + {listen_port: 81}' <<<"$plain")]}]}}" ;;
+  reply "{\"load_balancer\":{\"public_net\":{\"ipv4\":{\"ip\":\"192.0.2.1\"}},\"services\":[{\"health_check\":{\"interval\":15,\"timeout\":10,\"retries\":3}}],\"targets\":[{\"health_status\":[$(jq -c '. + {listen_port: 80}' <<<"$proxy"),$(jq -c '. + {listen_port: 81}' <<<"$plain"),$(jq -c '. + {listen_port: 82}' <<<"$page")]}]}}" ;;
 'GET servers?label_selector=purpose=lb-health-check-probe,run=42&per_page=50') list servers ;;
 'GET load_balancers?label_selector=purpose=lb-health-check-probe,run=42&per_page=50')
   if [[ "$MODE" == unreadable ]] || { [[ "$MODE" == unreadable-once ]] && once list; }; then fail 503 unavailable; else list load_balancers; fi ;;
@@ -123,6 +130,7 @@ start
 call run normal
 expect 'version 1' 0 'PROBE=PROVEN header=v1'
 [[ "${output}" == *'ALL-UNHEALTHY=FORWARDS'* && "${output}" == *'200 PROXY TCP4 <address> <address> 1 2'*'X: <address>'* && "${output}" == *'"interval":15'* ]] || fail 'details'
+[[ "${output}" == *'Timings (provider defaults)'* && "${output}" == *forged* && "${output}" != *'##['* && "${output}" != *'::'* ]] || fail 'a visitor can write log commands'
 [[ "$(jq -sc 'map([.listen_port, .proxyprotocol, .health_check.protocol])' "${state}/services")" == '[[80,true,"http"],[81,false,"http"],[82,false,"tcp"]]' ]] || fail 'services'
 [[ "$(jq -sc 'map(.health_check | [.http.path, .interval])' "${state}/services")" == '[["/check-42-80",null],["/check-42-81",null],[null,null]]' ]] || fail 'health checks'
 [[ "$(left)" -eq 2 ]] || fail 'the probe did not create exactly two resources'
@@ -135,10 +143,16 @@ expect 'version 1 without addresses' 0 'PROBE=PROVEN header=v1-unknown'
 start
 call run settling
 expect 'one early reading' 0 'PROBE=PROVEN header=v1'
+for code in 421 242; do
+	start
+	call run slow-page "$(status_code "${code}")"
+	[[ "${output}" == *'ALL-UNHEALTHY=FORWARDS'* && "${output}" == *"${code} PROXY"* && "${output}" != *UNVERIFIED* ]] || fail "slow page: ${code}"
+done
 start
 call run insists
 expect 'the provider wants timings' 0 'PROBE=PROVEN header=v1'
 [[ "$(jq -sc 'map(.health_check.interval)' "${state}/services")" == '[15,15,15]' ]] || fail 'timings'
+[[ "${output}" == *'Timings (sent by us)'* ]] || fail 'our own timings look like the defaults'
 # Healthy without the check that explains it proves nothing.
 start
 call run no-record
