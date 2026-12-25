@@ -11,6 +11,7 @@ import (
 
 	v1alpha1 "github.com/devantler-tech/ksail/v7/pkg/apis/cluster/v1alpha1"
 	"github.com/devantler-tech/ksail/v7/pkg/cli/lifecycle"
+	dockerclient "github.com/devantler-tech/ksail/v7/pkg/client/docker"
 	eksclient "github.com/devantler-tech/ksail/v7/pkg/client/eks"
 	eksctlclient "github.com/devantler-tech/ksail/v7/pkg/client/eksctl"
 	"github.com/devantler-tech/ksail/v7/pkg/fsutil"
@@ -18,6 +19,7 @@ import (
 	"github.com/devantler-tech/ksail/v7/pkg/svc/credentials"
 	clusterdetector "github.com/devantler-tech/ksail/v7/pkg/svc/detector/cluster"
 	"github.com/devantler-tech/ksail/v7/pkg/svc/eksidentity"
+	dockerprovider "github.com/devantler-tech/ksail/v7/pkg/svc/provider/docker"
 	clusterprovisioner "github.com/devantler-tech/ksail/v7/pkg/svc/provisioner/cluster"
 	"github.com/devantler-tech/ksail/v7/pkg/svc/state"
 )
@@ -100,11 +102,37 @@ func discoverManagedClusters(ctx context.Context) (map[string]struct{}, bool) {
 // as proof that a cluster does not exist, so one distribution that cannot be listed is enough to make
 // it incomplete.
 func discoverDockerClusters(ctx context.Context) (map[string]struct{}, bool) {
-	return discoverClusters(
+	existing, complete := discoverClusters(
 		ctx,
 		&clusterdiscovery.Discoverer{ReportDockerFailures: true},
 		[]v1alpha1.Provider{v1alpha1.ProviderDocker},
 	)
+
+	names, err := kwokClustersInDocker(ctx)
+	for _, name := range names {
+		existing[name] = struct{}{}
+	}
+
+	return existing, complete && err == nil
+}
+
+// kwokClustersInDocker lists the KWOK clusters that have containers. KWOK itself lists only the ones
+// in a folder of the current user, so with sudo it does not see the clusters of the user (#9298).
+func kwokClustersInDocker(ctx context.Context) ([]string, error) {
+	client, err := dockerclient.GetDockerClient()
+	if err != nil {
+		return nil, fmt.Errorf("get Docker client: %w", err)
+	}
+
+	defer func() { _ = client.Close() }()
+
+	names, err := dockerprovider.NewProvider(client, dockerprovider.LabelSchemeKWOK).
+		ListAllClusters(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("list KWOK containers: %w", err)
+	}
+
+	return names, nil
 }
 
 func discoverClusters(
