@@ -11,10 +11,13 @@ import (
 )
 
 const (
-	removalSettleTimeout  = time.Minute
+	removalSettleTimeout  = 3 * time.Minute
 	removalPassTimeout    = time.Minute
 	removalCatchUpTimeout = 10 * time.Second
 	removalSettleInterval = 500 * time.Millisecond
+	// removalRequestTimeout limits one request while waiting for the server or the Node to
+	// disappear, so an unanswered one can be repeated within that wait.
+	removalRequestTimeout = 15 * time.Second
 )
 
 var (
@@ -22,14 +25,15 @@ var (
 	errRemovalMemberBehind = errors.New("etcd member is not caught up")
 )
 
-// removalTiming bounds how long read-only removal checks may be repeated. A zero timeout
-// runs a check exactly once.
+// removalTiming bounds how long read-only removal checks may be repeated. A zero settle or
+// catchUp runs a check exactly once; a zero pass refuses every check.
 type removalTiming struct {
 	// settle covers a whole proof: after the leave, stopping on a momentary failure would
 	// strand a server that etcd has already dropped.
 	settle time.Duration
 	// pass limits one attempt. Not every client sets a limit of its own, and a read that is
-	// never answered must not hold the removal lock forever.
+	// never answered must not hold the removal lock forever. It must be clearly shorter than
+	// settle, or one unanswered read leaves no time to repeat it.
 	pass time.Duration
 	// catchUp covers a member that has committed an entry but not applied it yet, which a
 	// healthy member taking writes shows for a moment.
@@ -39,8 +43,9 @@ type removalTiming struct {
 
 func defaultRemovalTiming() removalTiming {
 	return removalTiming{
-		settle:   removalSettleTimeout,
-		pass:     removalPassTimeout,
+		settle: removalSettleTimeout,
+		pass:   removalPassTimeout,
+
 		catchUp:  removalCatchUpTimeout,
 		interval: removalSettleInterval,
 	}
@@ -139,7 +144,8 @@ func (removal *controlPlaneRemoval) readTarget(
 		return err
 	}
 
-	err := read(ctx)
+	// Read once, but within the limit of a pass: an earlier target may already be gone.
+	err := removal.provisioner.settleRemoval(ctx, 0, read)
 	if !errors.Is(err, errRemovalTargetLeads) {
 		return state, err
 	}

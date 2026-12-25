@@ -841,11 +841,15 @@ func (removal *controlPlaneRemoval) deleteProvider(
 	defer cancel()
 
 	err = removal.provisioner.deleteHetznerServer(deleteCtx, removal.cloud, server)
-	if err != nil {
-		return err
+
+	// The deletion may have been accepted although its answer failed or was lost. It is not
+	// sent again; whether the server is gone decides the outcome.
+	absentErr := removal.confirmProviderAbsent(ctx)
+	if absentErr != nil {
+		return errors.Join(err, absentErr)
 	}
 
-	return removal.confirmProviderAbsent(ctx)
+	return nil
 }
 
 // proveBeforeDeletion is one complete read-only pass over everything that must hold at the
@@ -947,7 +951,12 @@ func (removal *controlPlaneRemoval) confirmProviderAbsent(ctx context.Context) e
 
 	err := wait.PollUntilContextTimeout(
 		ctx, time.Second, time.Minute, true,
-		func(readCtx context.Context) (bool, error) {
+		func(pollCtx context.Context) (bool, error) {
+			readCtx, cancel := context.WithTimeout(
+				pollCtx, removalRequestTimeout,
+			)
+			defer cancel()
+
 			remaining, readErr := removal.cloud.GetServerByID(
 				readCtx,
 				removal.state.target.ServerID,
@@ -979,15 +988,16 @@ func (removal *controlPlaneRemoval) deleteNative(ctx context.Context) error {
 	// it to finish. A Node with another UID is a replacement: stop without touching it.
 	err := wait.PollUntilContextTimeout(
 		ctx, time.Second, time.Minute, true,
-		func(readCtx context.Context) (bool, error) {
+		func(pollCtx context.Context) (bool, error) {
 			if !accepted {
-				deleteErr := removal.clientset.CoreV1().
-					Nodes().
-					Delete(readCtx, removal.state.target.ServerName,
-						metav1.DeleteOptions{Preconditions: &metav1.Preconditions{UID: &uid}})
-				accepted = deleteErr == nil || apierrors.IsNotFound(deleteErr)
-				lastErr = deleteErr
+				lastErr = removal.sendNodeDeletion(pollCtx)
+				accepted = lastErr == nil
 			}
+
+			readCtx, cancelRead := context.WithTimeout(
+				pollCtx, removalRequestTimeout,
+			)
+			defer cancelRead()
 
 			node, readErr := removal.clientset.CoreV1().
 				Nodes().
@@ -1001,7 +1011,7 @@ func (removal *controlPlaneRemoval) deleteNative(ctx context.Context) error {
 			}
 
 			if readErr != nil {
-				return false, nil //nolint:nilerr // Read again; the last error is reported on timeout.
+				return false, nil // Read again; the last error is reported on timeout.
 			}
 
 			if node.UID != uid {
@@ -1017,6 +1027,22 @@ func (removal *controlPlaneRemoval) deleteNative(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("%w: native target deletion is not confirmed: %w",
 			ErrControlPlaneScaleDownUnsafe, errors.Join(err, lastErr))
+	}
+
+	return nil
+}
+
+// sendNodeDeletion deletes exactly the planned Node. A Node that is already gone is deleted.
+func (removal *controlPlaneRemoval) sendNodeDeletion(ctx context.Context) error {
+	ctx, cancel := context.WithTimeout(ctx, removalRequestTimeout)
+	defer cancel()
+
+	uid := removal.state.target.NodeUID
+
+	err := removal.clientset.CoreV1().Nodes().Delete(ctx, removal.state.target.ServerName,
+		metav1.DeleteOptions{Preconditions: &metav1.Preconditions{UID: &uid}})
+	if err != nil && !apierrors.IsNotFound(err) {
+		return fmt.Errorf("delete removed native target: %w", err)
 	}
 
 	return nil

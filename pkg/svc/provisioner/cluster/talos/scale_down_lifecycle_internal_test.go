@@ -83,7 +83,9 @@ type removalFixture struct {
 	laggingAfterLeave     map[int64]int
 	failReadsAfterLeave   int
 	failReadsAfterDelete  int
-	hangingReads          map[string]int
+	hangingRequests       map[string]int
+	hangsAfterDeletion    bool
+	deletionAnswerLost    bool
 	noFloatingIP          bool
 	taintsOnCordon        bool
 	conflictsBeforeCordon int
@@ -225,7 +227,10 @@ func (fixture *removalFixture) respond(response http.ResponseWriter, value any) 
 }
 
 func (fixture *removalFixture) serve(response http.ResponseWriter, request *http.Request) {
-	if fixture.hangsRead(request) {
+	if fixture.hangs(request) {
+		// The server notices that the client gave up only once the body has been read.
+		_, _ = io.Copy(io.Discard, request.Body)
+
 		<-request.Context().Done()
 
 		return
@@ -365,6 +370,13 @@ func (fixture *removalFixture) serveServer(response http.ResponseWriter, request
 		delete(fixture.servers, serverID)
 		fixture.deleted = append(fixture.deleted, serverID)
 		fixture.events = append(fixture.events, fmt.Sprintf("delete-%d", serverID))
+
+		if fixture.deletionAnswerLost {
+			response.WriteHeader(http.StatusBadRequest)
+
+			return
+		}
+
 		fixture.respond(
 			response,
 			map[string]any{"action": map[string]any{"id": serverID, "status": "success"}},

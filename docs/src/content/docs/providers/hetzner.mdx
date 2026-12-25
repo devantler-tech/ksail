@@ -280,7 +280,7 @@ If the selected server leads etcd and passes every other check, KSail first move
 leadership to another control plane. It stops if the server still leads afterwards.
 Before the leave call, KSail gives an etcd member that is momentarily behind about ten
 seconds to catch up; any other failed check stops the removal. After the leave call, KSail
-repeats its read-only checks for about a minute, so a brief API failure is less likely to
+repeats its read-only checks for a few minutes, so a brief API failure is less likely to
 leave a removal half finished.
 Kubernetes and etcd handle these operations separately, so a change during the leave call
 can still stop deletion and require recovery review. Only node agents and native static pods
