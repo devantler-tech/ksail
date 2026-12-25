@@ -1,6 +1,7 @@
 package talosprovisioner_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -12,6 +13,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	talosconfigmanager "github.com/devantler-tech/ksail/v7/pkg/fsutil/configmanager/talos"
 	"github.com/devantler-tech/ksail/v7/pkg/svc/provisioner/cluster/clusterupdate"
@@ -24,7 +26,10 @@ import (
 	"k8s.io/client-go/kubernetes/fake"
 )
 
-const recyclePendingAnnotation = "ksail.io/autoscaler-recycle-pending"
+const (
+	recyclePendingAnnotation      = "ksail.io/autoscaler-recycle-pending"
+	recycleRemovedPoolsAnnotation = "ksail.io/autoscaler-recycle-removed-pools"
+)
 
 // recycleMarkFixture is a cluster whose autoscaler servers can be replaced through the
 // real update step: a Hetzner project with servers, and a cluster that keeps the Secret.
@@ -224,12 +229,25 @@ func (f *recycleMarkFixture) changeSecret(t *testing.T, change func(*corev1.Secr
 func (f *recycleMarkFixture) mark(t *testing.T) string {
 	t.Helper()
 
+	return f.annotation(t, recyclePendingAnnotation)
+}
+
+// removedPoolServers returns the listed servers whose pool is no longer configured.
+func (f *recycleMarkFixture) removedPoolServers(t *testing.T) string {
+	t.Helper()
+
+	return f.annotation(t, recycleRemovedPoolsAnnotation)
+}
+
+func (f *recycleMarkFixture) annotation(t *testing.T, name string) string {
+	t.Helper()
+
 	secret, err := f.client.CoreV1().Secrets("kube-system").Get(
 		t.Context(), "cluster-autoscaler-config", metav1.GetOptions{},
 	)
 	require.NoError(t, err)
 
-	return secret.Annotations[recyclePendingAnnotation]
+	return secret.Annotations[name]
 }
 
 // updateFinds reports whether the next update sees unfinished work although no node and no
@@ -551,8 +569,8 @@ func TestAutoscalerRecycleMarksBeforeClassification(t *testing.T) {
 	assert.Empty(t, fixture.mark(t))
 }
 
-// A listed server whose pool was removed is left alone and stays listed, so restoring the
-// pool replaces it.
+// A listed server whose pool was removed is left alone and is no unfinished work, but
+// restoring the pool replaces it, and only it.
 func TestAutoscalerRecycleKeepsServersOfRemovedPoolListed(t *testing.T) {
 	t.Setenv(autoscalerRetryEnvironmentVariable, "test-token")
 
@@ -562,11 +580,76 @@ func TestAutoscalerRecycleKeepsServersOfRemovedPoolListed(t *testing.T) {
 	fixture.set(func() { fixture.removedPool = []int{2} })
 	require.NoError(t, fixture.update(t, configs, nil))
 	assert.Equal(t, []int{1}, fixture.deletedServers())
-	assert.Equal(t, "2", fixture.mark(t))
+	assert.Empty(t, fixture.mark(t))
+	assert.Equal(t, "2", fixture.removedPoolServers(t))
+	assert.False(t, fixture.updateFinds(t))
 
 	fixture.set(func() { fixture.removedPool = nil })
 	require.NoError(t, fixture.update(t, configs, nil))
 	assert.Equal(t, []int{1, 2}, fixture.deletedServers())
+	assert.Empty(t, fixture.mark(t))
+	assert.Empty(t, fixture.removedPoolServers(t))
+}
+
+// A server of a removed pool must not make a later small change replace the servers that are
+// up to date. They get the change in place. This fixture has no Talos node to take it, so the
+// log shows the attempt.
+func TestAutoscalerRecycleOfRemovedPoolDoesNotStartOver(t *testing.T) {
+	t.Setenv(autoscalerRetryEnvironmentVariable, "test-token")
+
+	fixture := stoppedAfterFirstServer(t, loadConfigs(t))
+	fixture.set(func() { fixture.removedPool = []int{2} })
+	require.NoError(t, fixture.update(t, loadConfigs(t), nil))
+	require.Equal(t, "2", fixture.removedPoolServers(t))
+
+	configs := patchedConfigs(t, "machine:\n  sysctls:\n    vm.max_map_count: \"262144\"\n")
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+
+	var log bytes.Buffer
+
+	require.NoError(t, newAutoscalerImageRetryProvisioner(t, fixture.url, configs).
+		WithLogWriter(&log).
+		EnsureAutoscalerSecretWithDiffForTest(ctx, "test-cluster", inPlaceDiff()))
+	assert.Contains(t, log.String(), "to 1 autoscaler node(s) in place")
+	assert.Equal(t, []int{1}, fixture.deletedServers())
+	assert.Empty(t, fixture.mark(t))
+	assert.Equal(t, "2", fixture.removedPoolServers(t))
+}
+
+// A listed server that is gone is forgotten.
+func TestAutoscalerRecycleForgetsDeletedServersOfRemovedPool(t *testing.T) {
+	t.Setenv(autoscalerRetryEnvironmentVariable, "test-token")
+
+	configs := loadConfigs(t)
+	fixture := stoppedAfterFirstServer(t, configs)
+	fixture.set(func() { fixture.removedPool = []int{2} })
+	require.NoError(t, fixture.update(t, configs, nil))
+
+	fixture.set(func() { fixture.servers = []int{3} })
+	require.NoError(t, fixture.update(t, configs, nil))
+	assert.Equal(t, []int{1}, fixture.deletedServers())
+	assert.Empty(t, fixture.mark(t))
+	assert.Empty(t, fixture.removedPoolServers(t))
+}
+
+// The first pass saves a template that running servers could adopt. Only the classified pass
+// of the same update knows that the change needs new servers, and must mark them itself.
+func TestAutoscalerRecycleStartsAfterEarlierPassSavedTemplate(t *testing.T) {
+	t.Setenv(autoscalerRetryEnvironmentVariable, "test-token")
+
+	fixture := startedWithServers(t)
+	configs := patchedConfigs(t, "machine:\n  sysctls:\n    vm.max_map_count: \"262144\"\n")
+	prov := newAutoscalerImageRetryProvisioner(t, fixture.url, configs)
+
+	require.NoError(t, prov.EnsureAutoscalerSecretIfNeededForTest(t.Context(), "test-cluster"))
+	require.Empty(t, fixture.mark(t))
+	fixture.set(func() { fixture.servers = []int{1} })
+
+	require.NoError(t, prov.EnsureAutoscalerSecretWithDiffForTest(
+		t.Context(), "test-cluster", newServersDiff(),
+	))
+	assert.Equal(t, []int{1}, fixture.deletedServers())
 	assert.Empty(t, fixture.mark(t))
 }
 
@@ -579,7 +662,8 @@ func TestAutoscalerRecycleListsServersOfRemovedPool(t *testing.T) {
 
 	require.NoError(t, fixture.update(t, loadConfigs(t), newServersDiff()))
 	assert.Equal(t, []int{1}, fixture.deletedServers())
-	assert.Equal(t, "2", fixture.mark(t))
+	assert.Empty(t, fixture.mark(t))
+	assert.Equal(t, "2", fixture.removedPoolServers(t))
 }
 
 // The same when it is the only server left.
@@ -591,7 +675,8 @@ func TestAutoscalerRecycleListsOnlyServersOfRemovedPool(t *testing.T) {
 
 	require.NoError(t, fixture.update(t, loadConfigs(t), newServersDiff()))
 	assert.Empty(t, fixture.deletedServers())
-	assert.Equal(t, "2", fixture.mark(t))
+	assert.Empty(t, fixture.mark(t))
+	assert.Equal(t, "2", fixture.removedPoolServers(t))
 }
 
 // Another update finishes the work after this one saw the mark. Its new servers must stay.

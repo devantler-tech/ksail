@@ -10,11 +10,13 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/devantler-tech/ksail/v7/pkg/svc/provider/hetzner"
 	"github.com/hetznercloud/hcloud-go/v2/hcloud"
 	talosconfig "github.com/siderolabs/talos/pkg/machinery/config"
 	"github.com/siderolabs/talos/pkg/machinery/config/configloader"
 	"github.com/siderolabs/talos/pkg/machinery/constants"
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/util/retry"
@@ -29,6 +31,11 @@ const (
 	// can adopt. It stands until the IDs of the old servers are known, and no server is
 	// deleted before that.
 	autoscalerRecycleEveryServer = "all"
+	// autoscalerRecycleRemovedPoolsAnnotation lists servers with the old setup whose pool is
+	// no longer configured. KSail leaves them alone, so they are no unfinished work, and a
+	// later change does not replace the other servers because of them. They return to the
+	// pending annotation when their pool is configured again.
+	autoscalerRecycleRemovedPoolsAnnotation = "ksail.io/autoscaler-recycle-removed-pools"
 )
 
 var (
@@ -36,7 +43,8 @@ var (
 		"the autoscaler settings changed while its servers were replaced; run the update again",
 	)
 	errAutoscalerRecycleMarkInvalid = errors.New(
-		"the " + autoscalerRecyclePendingAnnotation + " annotation on the " +
+		"the " + autoscalerRecyclePendingAnnotation + " or " +
+			autoscalerRecycleRemovedPoolsAnnotation + " annotation on the " +
 			autoscalerConfigSecretName + " Secret is neither \"" + autoscalerRecycleEveryServer +
 			"\" nor a list of server IDs",
 	)
@@ -96,9 +104,9 @@ func (p *Provisioner) autoscalerTemplate(
 }
 
 // completeAutoscalerRecycle removes the mark once every listed server is replaced. Servers
-// of removed pools are not replaced, so those stay listed: they still have the old setup if
-// their pool is restored. It fails and keeps the mark when another update saved a different
-// template in the meantime.
+// of removed pools are not replaced, so those move to a list of their own: they still have
+// the old setup if their pool is restored. It fails and keeps the mark when another update
+// saved a different template in the meantime.
 func (p *Provisioner) completeAutoscalerRecycle(
 	ctx context.Context,
 	template map[string][]byte,
@@ -119,14 +127,129 @@ func (p *Provisioner) completeAutoscalerRecycle(
 			return err
 		}
 
-		if len(left) > 0 {
-			setAutoscalerRecycleMark(secret, listServerIDs(left))
-		} else {
-			delete(secret.Annotations, autoscalerRecyclePendingAnnotation)
+		listed, err := removedPoolServerIDs(secret)
+		if err != nil {
+			return err
 		}
+
+		for _, server := range left {
+			listed = append(listed, server.ID)
+		}
+
+		delete(secret.Annotations, autoscalerRecyclePendingAnnotation)
+		setRemovedPoolServerIDs(secret, listed)
 
 		return nil
 	})
+}
+
+// resumeRestoredPools marks the servers of a restored pool that still have the old setup for
+// replacement, and forgets the listed servers that no longer exist. It runs before the
+// template is saved, so that a change saved together with the pool reaches them as well.
+func (p *Provisioner) resumeRestoredPools(ctx context.Context, clusterName string) error {
+	kubeclient, err := p.newSecretKubeclient("autoscaler servers of restored pools")
+	if err != nil {
+		return err
+	}
+
+	secret, err := kubeclient.CoreV1().Secrets(autoscalerConfigSecretNamespace).
+		Get(ctx, autoscalerConfigSecretName, metav1.GetOptions{})
+	if apierrors.IsNotFound(err) {
+		return nil
+	}
+
+	if err != nil {
+		return fmt.Errorf("reading autoscaler snapshot Secret for removed pools: %w", err)
+	}
+
+	if secret.Annotations[autoscalerRecycleRemovedPoolsAnnotation] == "" {
+		return nil
+	}
+
+	hzProvider, err := p.hetznerProvider()
+	if err != nil {
+		return err
+	}
+
+	servers, err := hzProvider.ListClusterAutoscalerNodes(ctx, clusterName)
+	if err != nil {
+		return fmt.Errorf("listing autoscaler nodes of restored pools: %w", err)
+	}
+
+	return updateAutoscalerConfigSecret(ctx, kubeclient, func(secret *corev1.Secret) error {
+		return p.markRestoredPoolServers(secret, servers)
+	})
+}
+
+// markRestoredPoolServers moves the listed servers whose pool is configured again to the mark.
+func (p *Provisioner) markRestoredPoolServers(
+	secret *corev1.Secret,
+	servers []*hcloud.Server,
+) error {
+	listed, err := removedPoolServerIDs(secret)
+	if err != nil {
+		return err
+	}
+
+	var restored, removed []int64
+
+	for _, server := range servers {
+		if !slices.Contains(listed, server.ID) {
+			continue
+		}
+
+		pool := server.Labels[hetzner.LabelAutoscalerNodeGroup]
+
+		_, poolErr := p.autoscalerNodePool(pool)
+		if poolErr == nil && !p.externallyManagedNodeGroup(pool) {
+			restored = append(restored, server.ID)
+		} else {
+			removed = append(removed, server.ID)
+		}
+	}
+
+	setRemovedPoolServerIDs(secret, removed)
+
+	mark := secret.Annotations[autoscalerRecyclePendingAnnotation]
+	if len(restored) == 0 || mark == autoscalerRecycleEveryServer {
+		return nil
+	}
+
+	if mark != "" {
+		pending, parseErr := parseAutoscalerRecycleMark(mark)
+		if parseErr != nil {
+			return parseErr
+		}
+
+		restored = append(restored, pending...)
+	}
+
+	setAutoscalerRecycleMark(secret, joinServerIDs(restored))
+
+	return nil
+}
+
+func removedPoolServerIDs(secret *corev1.Secret) ([]int64, error) {
+	listed := secret.Annotations[autoscalerRecycleRemovedPoolsAnnotation]
+	if listed == "" {
+		return nil, nil
+	}
+
+	return parseAutoscalerRecycleMark(listed)
+}
+
+func setRemovedPoolServerIDs(secret *corev1.Secret, serverIDs []int64) {
+	if len(serverIDs) == 0 {
+		delete(secret.Annotations, autoscalerRecycleRemovedPoolsAnnotation)
+
+		return
+	}
+
+	if secret.Annotations == nil {
+		secret.Annotations = make(map[string]string)
+	}
+
+	secret.Annotations[autoscalerRecycleRemovedPoolsAnnotation] = joinServerIDs(serverIDs)
 }
 
 func (p *Provisioner) updateAutoscalerRecycleMark(
@@ -204,12 +327,24 @@ func markedServers(mark string, servers []*hcloud.Server) ([]*hcloud.Server, err
 }
 
 func listServerIDs(servers []*hcloud.Server) string {
-	ids := make([]string, 0, len(servers))
+	serverIDs := make([]int64, 0, len(servers))
 	for _, server := range servers {
-		ids = append(ids, strconv.FormatInt(server.ID, 10))
+		serverIDs = append(serverIDs, server.ID)
 	}
 
-	return strings.Join(ids, ",")
+	return joinServerIDs(serverIDs)
+}
+
+// joinServerIDs lists every ID once, in ascending order.
+func joinServerIDs(serverIDs []int64) string {
+	sorted := slices.Compact(slices.Sorted(slices.Values(serverIDs)))
+	fields := make([]string, 0, len(sorted))
+
+	for _, serverID := range sorted {
+		fields = append(fields, strconv.FormatInt(serverID, 10))
+	}
+
+	return strings.Join(fields, ",")
 }
 
 func parseAutoscalerRecycleMark(mark string) ([]int64, error) {
@@ -229,7 +364,7 @@ func parseAutoscalerRecycleMark(mark string) ([]int64, error) {
 }
 
 // updateAutoscalerConfigSecret applies change to the latest cluster-autoscaler-config
-// Secret, and saves it when that changed its mark.
+// Secret, and saves it when that changed its annotations.
 func updateAutoscalerConfigSecret(
 	ctx context.Context,
 	clientset kubernetes.Interface,
@@ -243,10 +378,10 @@ func updateAutoscalerConfigSecret(
 			return err //nolint:wrapcheck // wrapped below; RetryOnConflict inspects it
 		}
 
-		before := secret.Annotations[autoscalerRecyclePendingAnnotation]
+		before := maps.Clone(secret.Annotations)
 
 		err = change(secret)
-		if err != nil || secret.Annotations[autoscalerRecyclePendingAnnotation] == before {
+		if err != nil || maps.Equal(secret.Annotations, before) {
 			return err
 		}
 

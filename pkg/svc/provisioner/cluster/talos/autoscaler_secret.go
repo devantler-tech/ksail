@@ -132,6 +132,11 @@ func (p *Provisioner) prepareAutoscalerSnapshot(
 			fmt.Errorf("looking up snapshot image for autoscaler secret: %w", err)
 	}
 
+	err = p.resumeRestoredPools(ctx, clusterName)
+	if err != nil {
+		return 0, savedAutoscalerBaseline{}, err
+	}
+
 	previous, err := p.currentAutoscalerSnapshotBaseline(ctx)
 	if err != nil {
 		return 0, savedAutoscalerBaseline{},
