@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/devantler-tech/ksail/v7/pkg/svc/provisioner/cluster/clusterupdate"
+	"github.com/devantler-tech/ksail/v7/pkg/svc/versionresolver"
 	"github.com/docker/docker/api/types/container"
 	"github.com/docker/docker/api/types/filters"
 	"github.com/docker/docker/api/types/mount"
@@ -94,7 +95,12 @@ func (p *Provisioner) addDockerNodes(
 	count int,
 	result *clusterupdate.UpdateResult,
 ) error {
-	err := CheckDockerHostKernel(ctx, p.dockerClient, p.options.TalosImage, p.logWriter)
+	err := p.useRunningImage(ctx, clusterName)
+	if err != nil {
+		return err
+	}
+
+	err = CheckDockerHostKernel(ctx, p.dockerClient, p.options.TalosImage, p.logWriter)
 	if err != nil {
 		return err
 	}
@@ -143,6 +149,27 @@ func (p *Provisioner) addDockerNodes(
 	}
 
 	return p.recordAndWaitForNewDockerNodes(ctx, results, specs, role, result)
+}
+
+// useRunningImage makes new nodes run the Talos version of the cluster. The configured version can
+// be another one, when update skipped the upgrade to it.
+func (p *Provisioner) useRunningImage(ctx context.Context, clusterName string) error {
+	controlPlanes, err := p.listDockerNodesByRole(ctx, clusterName, RoleControlPlane)
+	if err != nil {
+		return fmt.Errorf("find the Talos version of the cluster: %w", err)
+	}
+
+	for _, node := range controlPlanes {
+		// Docker reports an ID instead of the name when the image lost its tag.
+		_, err := versionresolver.ParseVersion(clusterupdate.ExtractTag(node.Image))
+		if err == nil {
+			p.options.TalosImage = node.Image
+
+			break
+		}
+	}
+
+	return nil
 }
 
 // recordAndWaitForNewDockerNodes records each container-creation outcome, then —
