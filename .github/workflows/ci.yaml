@@ -780,7 +780,7 @@ jobs:
       || (github.event_name == 'pull_request'
       && github.event.pull_request.head.repo.full_name == github.repository
       && needs.changes.outputs.govuln-allowlist == 'true')
-    uses: devantler-tech/.github/.github/workflows/validate-go-project.yaml@48aa13607b8e543312569ddace43968cf0dd2715 # v26.24.0
+    uses: devantler-tech/.github/.github/workflows/validate-go-project.yaml@0dc304b6d3fea7076184f4487f09635708c72ae7 # v27.3.2
     # The canonical defaults make a default-branch run answer "did the check run" rather than
     # "did the diff touch a Go file". On main the branch's green IS the protection
     # signal, so a path filter that skips the suite or the scan leaves main green
@@ -1839,6 +1839,33 @@ jobs:
             else
               echo "::error::No failed-package summary was emitted; reproduce the guard locally."
             fi
+            # A test that failed after a network error may pass on a rerun. Name
+            # it, and only it: a network error in a test that passed, or in the
+            # one beside it, explains nothing. Output itself stays private.
+            network_failures="$(jq -Rnr '
+              limit(5; foreach (inputs | fromjson? | objects
+                | select(.Package | strings
+                    | test("^github\\.com/devantler-tech/ksail/v7(/[[:alnum:]_.-]+)*$"))
+                | select((.Test | type) == "string")) as $event
+                ({network: {}, seen: {}, emit: null};
+                  .emit = null
+                  | ($event.Package + "/" + $event.Test) as $key
+                  | ($event.Test | split("/")[0]) as $test
+                  | ($event.Package + "/" + $test) as $name
+                  | if $event.Action == "output" and ($event.Output | type) == "string"
+                      and ($event.Output | test("failed downloading schema|giving up after [0-9]+ attempt|TLS handshake timeout|i/o timeout|connection reset by peer|no such host|server misbehaving|network is unreachable"))
+                    then .network[$key] = true
+                    elif $event.Action == "fail" and .network[$key] and (.seen[$name] | not)
+                      and ($test | test("^Test[A-Z0-9_][A-Za-z0-9_]{0,127}$"))
+                    then .seen[$name] = true | .emit = $name
+                    else . end;
+                  .emit // empty))
+            ' "$sandbox/test.log")"
+            while IFS= read -r name; do
+              if [ -n "$name" ]; then
+                printf "::error::Network error in a failed test, a rerun may pass: %s\n" "$name"
+              fi
+            done <<< "$network_failures"
             # BuildEvent output may identify a runner resource failure, but it
             # can also contain private paths and test data. Emit fixed labels
             # only; ordinary test Output must never become a build diagnosis.
@@ -2155,7 +2182,7 @@ jobs:
       # This job already waits for the producer. Reuse its exact sealed bytes
       # instead of restoring Go modules or compiling again after cache eviction.
       - name: 📥 Restore KSail binary
-        uses: devantler-tech/ksail/.github/actions/restore-ksail-binary@69b4d9de3461b0384f125075cb5807de3219ae0f
+        uses: devantler-tech/ksail/.github/actions/restore-ksail-binary@1f8b35c8b43c06357e4d95bff8e3af354895e893
         with:
           artifact-id: ${{ needs.build-artifact.outputs.artifact-id }}
           binary-sha256: ${{ needs.build-artifact.outputs.binary-sha256 }}
@@ -2461,7 +2488,7 @@ jobs:
         timeout-minutes: 2
         continue-on-error: true
         # Pin the identical published action until actionlint supports $/ references.
-        uses: devantler-tech/ksail/.github/actions/restore-ksail-binary@69b4d9de3461b0384f125075cb5807de3219ae0f
+        uses: devantler-tech/ksail/.github/actions/restore-ksail-binary@1f8b35c8b43c06357e4d95bff8e3af354895e893
         with:
           artifact-id: ${{ needs.build-artifact.outputs.artifact-id }}
           binary-sha256: ${{ needs.build-artifact.outputs.binary-sha256 }}
@@ -2469,7 +2496,7 @@ jobs:
       - name: 🔁 Restore KSail binary again
         if: steps.ksail-binary.outcome == 'failure'
         timeout-minutes: 20
-        uses: devantler-tech/ksail/.github/actions/restore-ksail-binary@69b4d9de3461b0384f125075cb5807de3219ae0f
+        uses: devantler-tech/ksail/.github/actions/restore-ksail-binary@1f8b35c8b43c06357e4d95bff8e3af354895e893
         with:
           artifact-id: ${{ needs.build-artifact.outputs.artifact-id }}
           binary-sha256: ${{ needs.build-artifact.outputs.binary-sha256 }}
@@ -3102,7 +3129,7 @@ jobs:
         with:
           persist-credentials: false
       - name: 🧹 Free runner disk
-        uses: devantler-tech/ksail/.github/actions/free-disk-space@69b4d9de3461b0384f125075cb5807de3219ae0f
+        uses: devantler-tech/ksail/.github/actions/free-disk-space@1f8b35c8b43c06357e4d95bff8e3af354895e893
       - name: ⚙️ Setup Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
@@ -3194,14 +3221,14 @@ jobs:
     name: Retired repository links
     permissions:
       contents: read
-    uses: devantler-tech/.github/.github/workflows/validate-retired-repo-links.yaml@1a96787df384d294af6cfc8fb669d831882abc0e # v27.3.0
+    uses: devantler-tech/.github/.github/workflows/validate-retired-repo-links.yaml@0dc304b6d3fea7076184f4487f09635708c72ae7 # v27.3.2
 
   megalinter:
     name: MegaLinter
     if: ${{ !inputs.run_local_recovery_trial }}
     permissions:
       contents: read
-    uses: devantler-tech/.github/.github/workflows/validate-megalinter.yaml@1a96787df384d294af6cfc8fb669d831882abc0e # v27.3.0
+    uses: devantler-tech/.github/.github/workflows/validate-megalinter.yaml@0dc304b6d3fea7076184f4487f09635708c72ae7 # v27.3.2
     with:
       flavor: go
       use-current-actionlint: true
@@ -3256,7 +3283,7 @@ jobs:
       ]
     if: ${{ always() }}
     steps:
-      - uses: devantler-tech/.github/actions/aggregate-job-checks@1a96787df384d294af6cfc8fb669d831882abc0e # v27.3.0
+      - uses: devantler-tech/.github/actions/aggregate-job-checks@0dc304b6d3fea7076184f4487f09635708c72ae7 # v27.3.2
         with:
           check-workflow-startup: ${{ contains(fromJSON('["pull_request","push","merge_group"]'), github.event_name) }}
           job-results: >-

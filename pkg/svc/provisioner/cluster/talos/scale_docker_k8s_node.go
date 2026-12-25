@@ -8,6 +8,7 @@ import (
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes"
 )
@@ -15,17 +16,27 @@ import (
 // removedK8sNodeTimeout bounds each wait for an API server that does not answer.
 const removedK8sNodeTimeout = 30 * time.Second
 
-var errDifferentK8sNode = errors.New("the Kubernetes context has a different node with this name")
+var (
+	errDifferentK8sNode   = errors.New("the Kubernetes context has a different node with this name")
+	errNoContainerAddress = errors.New(
+		"its container is stopped, so KSail cannot tell if it is the same node",
+	)
+)
 
 // k8sNodeDeletion looks up the Kubernetes entry of a Docker node that is about to be removed
 // and returns the function that deletes it afterwards. Without that, the node stays listed as
 // NotReady. It only deletes the entry it looked up, and only if that has the container's
-// address. The node itself is already removed by then, so a failure is only reported.
+// address. A node that never joined has no entry. The node itself is already removed by then, so a
+// failure is only reported.
 func (p *Provisioner) k8sNodeDeletion(
 	ctx context.Context,
 	clusterName, nodeName, nodeIP string,
 ) func() {
 	clientset, uid, err := p.findDockerK8sNode(ctx, clusterName, nodeName, nodeIP)
+	if apierrors.IsNotFound(err) {
+		return func() {}
+	}
+
 	if err != nil {
 		return func() {
 			p.logf("    ⚠ Node %s may still be listed in Kubernetes: %v\n", nodeName, err)
@@ -45,6 +56,10 @@ func (p *Provisioner) findDockerK8sNode(
 	ctx context.Context,
 	clusterName, nodeName, nodeIP string,
 ) (kubernetes.Interface, string, error) {
+	if nodeIP == "" {
+		return nil, "", errNoContainerAddress
+	}
+
 	clientset, err := p.createK8sClient(clusterName)
 	if err != nil {
 		return nil, "", err

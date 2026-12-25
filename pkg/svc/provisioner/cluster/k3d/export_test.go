@@ -100,17 +100,9 @@ func (p *K3kProvisioner) EnsureNamespaceForTest(
 	return p.ensureNamespace(ctx, p.effectiveClusterName(name), namespace)
 }
 
-// DeletePrivilegedPodGuardForTest exposes deletePrivilegedPodGuard for unit testing.
-func (p *K3kProvisioner) DeletePrivilegedPodGuardForTest(
-	ctx context.Context,
-	clusterName string,
-) error {
-	return p.deletePrivilegedPodGuard(ctx, clusterName)
-}
-
 // PrivilegedPodGuardNameForTest exposes privilegedPodGuardName for unit testing.
-func (p *K3kProvisioner) PrivilegedPodGuardNameForTest(clusterName string) string {
-	return p.privilegedPodGuardName(clusterName)
+func PrivilegedPodGuardNameForTest(clusterName string) string {
+	return privilegedPodGuardName(clusterName)
 }
 
 // WithRunnerForTest injects a command runner so lifecycle operations can be

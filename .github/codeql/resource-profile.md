@@ -2,7 +2,7 @@
 
 The CodeQL Go resource profile workflow measures each tracked Go module and a
 separate desktop extraction on a standard Linux runner. It runs when the
-collector changes and can also be dispatched with `8GiB` or `off` as the Go heap
+collector changes and can also be dispatched with `12GiB` or `off` as the Go heap
 limit. Existing security analysis and managed code-quality checks remain
 independent delivery gates.
 
@@ -26,12 +26,13 @@ report incomplete. Databases and raw logs remain temporary and are not uploaded.
 ## Controlled swap comparison
 
 Dispatch the workflow with `swap_comparison=true` to collect one fixed cohort.
-The default remains false; ordinary PR and main profiles retain their 8 GiB heap
+The default remains false; ordinary PR and main profiles retain their 12 GiB heap
 limit and 40-minute measurement deadline. The comparison uses six fresh standard
 Linux runners at the same source commit, with the heap limit explicitly off:
 three replicas of each arm. One arm preserves the runner's existing swap.
 The other adds and verifies 8 GiB before downloading extraction dependencies.
-It never turns off existing swap.
+It never turns off existing swap, and neither arm turns on compression of swapped
+memory, which the operational scans do.
 Comparison measurements have a 100-minute deadline and 120-minute job limit.
 
 The collector binds the source SHA, run and attempt, image version, architecture,
@@ -84,6 +85,6 @@ For a local observation, use a clean isolated checkout and an installed CodeQL
 bundle:
 
 ```bash
-CODEQL_CLI="$(command -v codeql)" GOMEMLIMIT=8GiB \
+CODEQL_CLI="$(command -v codeql)" GOMEMLIMIT=12GiB \
   bash .github/scripts/profile-codeql-go.sh /tmp/ksail-codeql-profile-report
 ```

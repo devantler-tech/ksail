@@ -22,7 +22,8 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// nodeAPI is a Kubernetes API with one node. It records requests and answers a deletion with status.
+// nodeAPI is a Kubernetes API with one node, or none if nodeAddress is empty. It records requests
+// and answers a deletion with status.
 func nodeAPI(requests *[]string, nodeAddress string, status int) http.HandlerFunc {
 	return func(writer http.ResponseWriter, request *http.Request) {
 		body, _ := io.ReadAll(request.Body)
@@ -31,6 +32,15 @@ func nodeAPI(requests *[]string, nodeAddress string, status int) http.HandlerFun
 		writer.Header().Set("Content-Type", "application/json")
 
 		if request.Method == http.MethodGet {
+			if nodeAddress == "" {
+				writer.WriteHeader(http.StatusNotFound)
+				_, _ = writer.Write(
+					[]byte(`{"kind":"Status","apiVersion":"v1","reason":"NotFound","code":404}`),
+				)
+
+				return
+			}
+
 			_, _ = fmt.Fprintf(
 				writer,
 				`{"kind":"Node","apiVersion":"v1","metadata":{"uid":"node-uid"},
@@ -51,7 +61,7 @@ func nodeAPI(requests *[]string, nodeAddress string, status int) http.HandlerFun
 // the output and the update result.
 func removeNode(
 	t *testing.T,
-	role, nodeAddress string,
+	role, containerAddress, nodeAddress string,
 	status int,
 ) ([]string, string, *clusterupdate.UpdateResult) {
 	t.Helper()
@@ -73,7 +83,12 @@ users: [{name: admin, user: {}}]
 	client := docker.NewMockAPIClient(t)
 	client.EXPECT().ContainerList(mock.Anything, mock.Anything).Return(
 		[]container.Summary{
-			nodeContainer("node-1", role, "192.0.2.1"), nodeContainer("node-2", role, "192.0.2.2"),
+			nodeContainer(
+				"node-1",
+				role,
+				"192.0.2.1",
+			),
+			nodeContainer("node-2", role, containerAddress),
 		}, nil,
 	)
 	client.EXPECT().ContainerStop(mock.Anything, "node-2", mock.Anything).Return(nil)
@@ -115,7 +130,7 @@ func TestRemovedDockerNodeIsDeletedFromKubernetes(t *testing.T) {
 		t.Run(role, func(t *testing.T) {
 			t.Parallel()
 
-			requests, _, result := removeNode(t, role, "192.0.2.2", http.StatusOK)
+			requests, _, result := removeNode(t, role, "192.0.2.2", "192.0.2.2", http.StatusOK)
 
 			require.Len(t, requests, 2)
 			assert.Contains(t, requests[1], "DELETE /api/v1/nodes/scale-cluster-"+role+"-2 ")
@@ -129,7 +144,7 @@ func TestRemovedDockerNodeThatStaysListedIsOnlyReported(t *testing.T) {
 	t.Parallel()
 
 	_, output, result := removeNode(
-		t, talosprovisioner.RoleWorker, "192.0.2.2", http.StatusForbidden,
+		t, talosprovisioner.RoleWorker, "192.0.2.2", "192.0.2.2", http.StatusForbidden,
 	)
 
 	assert.Contains(t, output, "Failed to remove stale node object scale-cluster-worker-2")
@@ -142,10 +157,33 @@ func TestNodeOfAnotherClusterIsNotDeleted(t *testing.T) {
 	t.Parallel()
 
 	requests, output, result := removeNode(
-		t, talosprovisioner.RoleWorker, "192.0.2.99", http.StatusOK,
+		t, talosprovisioner.RoleWorker, "192.0.2.2", "192.0.2.99", http.StatusOK,
 	)
 
 	assert.Equal(t, []string{"GET /api/v1/nodes/scale-cluster-worker-2 "}, requests)
 	assert.Contains(t, output, "may still be listed in Kubernetes")
+	assert.Len(t, result.AppliedChanges, 1)
+}
+
+func TestRemovedDockerNodeThatNeverJoinedGivesNoWarning(t *testing.T) {
+	t.Parallel()
+
+	_, output, result := removeNode(
+		t, talosprovisioner.RoleWorker, "192.0.2.2", "", http.StatusOK)
+
+	assert.NotContains(t, output, "may still be listed")
+	assert.Len(t, result.AppliedChanges, 1)
+}
+
+// Docker reports no address for a stopped container.
+func TestRemovedDockerNodeThatWasStoppedSaysWhyItStaysListed(t *testing.T) {
+	t.Parallel()
+
+	requests, output, result := removeNode(
+		t, talosprovisioner.RoleWorker, "", "192.0.2.2", http.StatusOK,
+	)
+
+	assert.Empty(t, requests)
+	assert.Contains(t, output, "its container is stopped")
 	assert.Len(t, result.AppliedChanges, 1)
 }

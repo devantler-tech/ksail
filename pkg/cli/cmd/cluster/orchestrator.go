@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"slices"
 	"strings"
@@ -208,6 +209,12 @@ func (o *updateOrchestrator) runVerifiedProvisioner(
 		return diffErr
 	}
 
+	upgrader, ok := provisioner.(clusterupdate.Upgrader)
+	if ok {
+		// Version reconciliation has already said why.
+		dropSkippedVersions(o.cmd.Context(), io.Discard, upgrader, diff)
+	}
+
 	// Display changes summary
 	displayChangesSummary(o.cmd, diff)
 
@@ -335,6 +342,17 @@ func (o *updateOrchestrator) reconcileVersions(
 		return true, nil
 	}
 
+	// Only a dry run gets here with a target that recreates the cluster.
+	if o.distributionTarget != "" {
+		version := recreatedKubernetesVersion(o.ctx, upgrader)
+		if version != "" {
+			notify.Infof(progressWriter(o.cmd),
+				"The recreated cluster gets Kubernetes %s.", version)
+
+			return false, nil
+		}
+	}
+
 	// Then Kubernetes version. A distribution upgrade in place does not move the running
 	// Kubernetes version, but it can raise the newest one the cluster can run.
 	if o.distributionTarget != "" && upgradesDistributionInPlace(upgrader) {
@@ -408,7 +426,7 @@ func (o *updateOrchestrator) reconcileKubernetesVersion(
 		}
 
 		return o.executePinnedUpgrade(
-			upgrader, "Kubernetes", "Kubernetes", upgrader.UpgradeKubernetes, pin,
+			upgrader, kubernetesLabel, kubernetesLabel, upgrader.UpgradeKubernetes, pin,
 			currentVersions.KubernetesVersion,
 		)
 	}
@@ -416,7 +434,7 @@ func (o *updateOrchestrator) reconcileKubernetesVersion(
 	return o.executeVersionUpgrade(versionUpgradeParams{
 		upgrader:       upgrader,
 		resolver:       resolver,
-		upgradeType:    "Kubernetes",
+		upgradeType:    kubernetesLabel,
 		imageRef:       upgrader.KubernetesImageRef(),
 		currentVersion: currentVersions.KubernetesVersion,
 		suffix:         upgrader.VersionSuffix(),
@@ -460,6 +478,9 @@ func supportedKubernetesVersions(
 // and as the PrepareConfigForVersion key.
 const distributionLabel = "distribution"
 
+// kubernetesLabel names the Kubernetes version dimension in the same places.
+const kubernetesLabel = "Kubernetes"
+
 // upgradeFunc is the signature for UpgradeKubernetes / UpgradeDistribution.
 type upgradeFunc func(ctx context.Context, clusterName, fromVersion, toVersion string) error
 
@@ -478,14 +499,25 @@ type versionUpgradeParams struct {
 	supported []func(versionresolver.Version) bool
 }
 
+// skipsUpgrade reports whether the upgrader would skip an upgrade to a version, and says why.
+func (o *updateOrchestrator) skipsUpgrade(
+	upgrader clusterupdate.Upgrader,
+	label, version string,
+) bool {
+	return reportSkippedUpgrade(
+		o.cmd.Context(), progressWriter(o.cmd), upgrader, label, version,
+	)
+}
+
 // executeVersionUpgrade discovers available versions, computes an upgrade path,
 // and applies each step. For distributions requiring recreation, it jumps to the
 // latest version and triggers a single recreate.
 func (o *updateOrchestrator) executeVersionUpgrade(params versionUpgradeParams) (bool, error) {
-	if params.imageRef == "" {
+	if params.imageRef == "" ||
+		o.skipsUpgrade(params.upgrader, params.upgradeType, params.currentVersion) {
 		// This distribution has no separate image to discover versions from for
 		// this dimension (e.g. it bundles its version with Kubernetes); nothing to
-		// reconcile here.
+		// reconcile here. Nor is there for an upgrade that would be skipped.
 		return false, nil
 	}
 
@@ -753,6 +785,10 @@ func (o *updateOrchestrator) reportPinnedUpgradePreamble(
 
 		return pinnedVersion, false, nil
 	case pinnedVersionProceed:
+	}
+
+	if o.skipsUpgrade(upgrader, label, pinnedVersion) {
+		return pinnedVersion, false, nil
 	}
 
 	o.reportRecreation(upgrader, label)

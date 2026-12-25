@@ -24,6 +24,7 @@ import (
 	kubernetesprovider "github.com/devantler-tech/ksail/v7/pkg/svc/provider/kubernetes"
 	clusterprovisioner "github.com/devantler-tech/ksail/v7/pkg/svc/provisioner/cluster"
 	"github.com/devantler-tech/ksail/v7/pkg/svc/provisioner/cluster/clustererr"
+	k3dprovisioner "github.com/devantler-tech/ksail/v7/pkg/svc/provisioner/cluster/k3d"
 	talosprovisioner "github.com/devantler-tech/ksail/v7/pkg/svc/provisioner/cluster/talos"
 	"github.com/devantler-tech/ksail/v7/pkg/svc/state"
 	"github.com/spf13/cobra"
@@ -924,11 +925,21 @@ func (p *kubernetesCleanupProvisioner) Delete(ctx context.Context, _ string) err
 		return err
 	}
 
-	var cleanupErr error
+	var cleanupErr, guardErr error
+
 	for _, namespaceName := range targets {
 		cleanupErr = errors.Join(
 			cleanupErr,
-			p.verifyAndDeleteNamespace(ctx, provider, namespaceName),
+			p.verifyAndDeleteNamespace(ctx, provider, namespaceName, func(ctx context.Context) {
+				if namespaceName == namespaceK3kPrefix+p.clusterName {
+					// The namespace delete does not reach the guard, which belongs to the whole host.
+					guardErr = k3dprovisioner.DeletePrivilegedPodGuard(
+						ctx,
+						p.clientset,
+						p.clusterName,
+					)
+				}
+			}),
 		)
 	}
 
@@ -946,6 +957,11 @@ func (p *kubernetesCleanupProvisioner) Delete(ctx context.Context, _ string) err
 	for _, prefix := range []string{"kind-", namespaceK3kPrefix, namespaceVClusterPrefix, "admin@", "kwok-"} {
 		contextName := prefix + p.clusterName
 		_ = k8s.CleanupKubeconfig(cleanupPath, contextName, contextName, contextName, io.Discard)
+	}
+
+	// The cluster is gone by now, so the kubeconfig entries go too before this is reported.
+	if guardErr != nil {
+		return fmt.Errorf("clean up host cluster: %w", guardErr)
 	}
 
 	return nil
@@ -1064,16 +1080,23 @@ func (p *kubernetesCleanupProvisioner) cleanupTargets(ctx context.Context) ([]st
 }
 
 // verifyAndDeleteNamespace acquires the lifecycle scope and rechecks ownership
-// before revoking a grant or deleting a namespace.
+// before revoking a grant or deleting a namespace. It calls onDeleted inside the same scope once a
+// namespace of this cluster is gone or terminating.
 func (p *kubernetesCleanupProvisioner) verifyAndDeleteNamespace(
 	ctx context.Context,
 	provider *kubernetesprovider.Provider,
 	namespaceName string,
+	onDeleted func(ctx context.Context),
 ) error {
 	// A namespace can change while the provider determines whether to acquire
 	// a lease. Recheck ownership inside the scope before revoking or deleting.
 	err := provider.WithNestedAPILifecycle(ctx, namespaceName, func(ctx context.Context) error {
-		return p.deleteOwnedNamespace(ctx, provider, namespaceName)
+		deleted, err := p.deleteOwnedNamespace(ctx, provider, namespaceName)
+		if deleted {
+			onDeleted(ctx)
+		}
+
+		return err
 	})
 	if err != nil {
 		return fmt.Errorf("clean up nested namespace: %w", err)
@@ -1115,14 +1138,16 @@ func (p *kubernetesCleanupProvisioner) stopPods(ctx context.Context, pods []core
 	}
 }
 
+// deleteOwnedNamespace reports whether a namespace of this cluster was there and is now gone or
+// terminating.
 func (p *kubernetesCleanupProvisioner) deleteOwnedNamespace(
 	ctx context.Context,
 	provider *kubernetesprovider.Provider,
 	namespaceName string,
-) error {
+) (bool, error) {
 	owned, identity, err := p.namespaceOwnership(ctx, namespaceName)
 	if err != nil {
-		return err
+		return false, err
 	}
 
 	gone := !owned && identity == nil
@@ -1134,12 +1159,12 @@ func (p *kubernetesCleanupProvisioner) deleteOwnedNamespace(
 
 		err = provider.RevokeNestedAPIGrantForNamespaceDeletion(ctx, namespaceName, clusterName)
 		if err != nil {
-			return fmt.Errorf("revoke nested API before deleting %s: %w", namespaceName, err)
+			return false, fmt.Errorf("revoke nested API before deleting %s: %w", namespaceName, err)
 		}
 	}
 
 	if !owned {
-		return nil
+		return false, nil
 	}
 
 	// List the pods while the namespace is known to be ours. Once it is gone, someone else may create
@@ -1150,14 +1175,14 @@ func (p *kubernetesCleanupProvisioner) deleteOwnedNamespace(
 		Preconditions: identity,
 	})
 	if apierrors.IsNotFound(err) {
-		return nil
+		return true, nil
 	}
 
 	if err != nil {
-		return fmt.Errorf("delete namespace %s: %w", namespaceName, err)
+		return false, fmt.Errorf("delete namespace %s: %w", namespaceName, err)
 	}
 
 	p.stopPods(ctx, pods)
 
-	return nil
+	return true, nil
 }

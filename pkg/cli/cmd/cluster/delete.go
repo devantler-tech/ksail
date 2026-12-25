@@ -393,6 +393,7 @@ func performPostDeletionCleanup(
 	// Cleanup registries after cluster deletion (only for Docker provider)
 	if resolved.Provider == v1alpha1.ProviderDocker {
 		cleanupRegistriesAfterDelete(cmd, tmr, resolved, flags.storage, preDiscovered, distribution)
+		cleanupNetworkAfterDelete(cmd, resolved, distribution)
 	}
 
 	// Cleanup OIDC kubeconfig entries (user + context) if they exist.
@@ -787,6 +788,27 @@ func cleanupRegistriesAfterDelete(
 		notify.WriteMessage(notify.Message{
 			Type:    notify.ErrorType,
 			Content: fmt.Sprintf("failed to cleanup registries: %v", err),
+			Writer:  cmd.OutOrStdout(),
+		})
+	}
+}
+
+// cleanupNetworkAfterDelete removes the Docker network KSail created for a K3s cluster. The cluster
+// itself is gone by now, so a failure here is shown and does not fail the delete.
+func cleanupNetworkAfterDelete(
+	cmd *cobra.Command,
+	resolved *lifecycle.ResolvedClusterInfo,
+	distribution v1alpha1.Distribution,
+) {
+	if distribution != v1alpha1.DistributionK3s {
+		return
+	}
+
+	err := mirrorregistry.CleanupK3dNetwork(cmd, resolved.ClusterName, getCleanupDeps())
+	if err != nil {
+		notify.WriteMessage(notify.Message{
+			Type:    notify.ErrorType,
+			Content: fmt.Sprintf("failed to clean up the cluster network: %v", err),
 			Writer:  cmd.OutOrStdout(),
 		})
 	}
