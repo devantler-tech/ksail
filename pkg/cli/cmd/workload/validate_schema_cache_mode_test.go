@@ -12,13 +12,17 @@ import (
 
 // TestValidationCacheIsolation keeps cache selection independent of explicit refresh.
 // Cancellation makes any refresh preparation fail before it can contact a registry.
+//
+// A refresh forgets which schemas are missing, so this test needs its own schema cache: the
+// tests that run in parallel share one and read that record.
 func TestValidationCacheIsolation(t *testing.T) {
-	t.Parallel()
+	home := t.TempDir()
+	for _, key := range []string{"HOME", "USERPROFILE", "XDG_CACHE_HOME", "LocalAppData"} {
+		t.Setenv(key, home)
+	}
 
 	for _, mode := range []string{"default", "isolated", "refresh"} {
 		t.Run(mode, func(t *testing.T) {
-			t.Parallel()
-
 			var opts *kubeconform.ValidationOptions
 
 			switch mode {
@@ -40,8 +44,6 @@ func TestValidationCacheIsolation(t *testing.T) {
 			)
 
 			t.Run("substitutions", func(t *testing.T) {
-				t.Parallel()
-
 				expanded, err := workload.ExportExpandValidationSubstitutions(ctx, data, opts)
 				if mode == "refresh" {
 					require.ErrorIs(t, err, context.Canceled)
@@ -52,8 +54,6 @@ func TestValidationCacheIsolation(t *testing.T) {
 			})
 
 			t.Run("rendered", func(t *testing.T) {
-				t.Parallel()
-
 				result := render.Result{Documents: []render.Document{{
 					Bytes:      data,
 					Provenance: render.Provenance{Origin: render.OriginRendered},
