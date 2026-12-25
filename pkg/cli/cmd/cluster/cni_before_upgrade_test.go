@@ -314,6 +314,7 @@ func TestVersionDriftSaysHowTheDistributionIsUpgraded(t *testing.T) {
 			cmd.SetContext(t.Context())
 
 			cfg := &v1alpha1.Cluster{}
+			cfg.Spec.Cluster.Distribution = v1alpha1.DistributionTalos
 			cfg.Spec.Cluster.Provider = provider
 
 			upgrader := &talosVersionFake{}
@@ -355,19 +356,43 @@ func dryRunOutput(t *testing.T, cfg *v1alpha1.Cluster, upgrader *talosVersionFak
 	return output.String()
 }
 
-func TestVersionDriftSaysThatTalosUpgradesKubernetesInPlace(t *testing.T) {
+// The other distributions with version upgrades recreate the cluster. The fake has a separate
+// distribution image, as VCluster also has.
+func TestVersionDriftSaysHowKubernetesIsUpgraded(t *testing.T) {
 	t.Parallel()
 
-	cmd := &cobra.Command{}
-	cmd.SetContext(t.Context())
+	for _, distribution := range []v1alpha1.Distribution{
+		v1alpha1.DistributionTalos, v1alpha1.DistributionVanilla,
+		v1alpha1.DistributionK3s, v1alpha1.DistributionVCluster,
+	} {
+		t.Run(string(distribution), func(t *testing.T) {
+			t.Parallel()
 
-	cfg := &v1alpha1.Cluster{}
-	cfg.Spec.Cluster.Provider = v1alpha1.ProviderDocker
-	cfg.Spec.Cluster.KubernetesVersion = "v1.36.8"
+			var output bytes.Buffer
 
-	result := cluster.ExportPlannedVersionDrift(cmd, cfg, &talosVersionFake{},
-		&clusterupdate.VersionInfo{KubernetesVersion: "v1.36.0"})
+			cmd := &cobra.Command{}
+			cmd.SetContext(t.Context())
+			cmd.SetOut(&output)
+			cmd.SetErr(&output)
 
-	assert.True(t, result.HasInPlaceChanges())
-	assert.False(t, result.HasRecreateRequired())
+			cfg := &v1alpha1.Cluster{}
+			cfg.Spec.Cluster.Distribution = distribution
+			cfg.Spec.Cluster.Provider = v1alpha1.ProviderDocker
+			cfg.Spec.Cluster.KubernetesVersion = "v1.36.8"
+
+			upgrader := &talosVersionFake{}
+			upgrader.current.KubernetesVersion = "v1.36.0"
+			recreated := distribution != v1alpha1.DistributionTalos
+
+			result := cluster.ExportPlannedVersionDrift(cmd, cfg, upgrader, &upgrader.current)
+			assert.Equal(t, !recreated, result.HasInPlaceChanges())
+			assert.Equal(t, recreated, result.HasRecreateRequired())
+
+			_, err := cluster.ExportReconcileClusterVersions(cmd, cfg, upgrader, true)
+			require.NoError(t, err)
+			assert.Equal(t, recreated, strings.Contains(
+				output.String(), "This Kubernetes upgrade deletes and recreates the cluster",
+			))
+		})
+	}
 }

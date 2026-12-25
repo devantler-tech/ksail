@@ -205,7 +205,7 @@ func mergeDistributionImageDrift(
 }
 
 // versionUpgradeCategory says what an upgrade of the distribution or Kubernetes version does
-// to the cluster.
+// to the cluster. Only Talos upgrades running nodes. EKS plans its own Kubernetes upgrades.
 func versionUpgradeCategory(
 	ctx *localregistry.Context,
 	upgrader clusterupdate.Upgrader,
@@ -216,8 +216,7 @@ func versionUpgradeCategory(
 	switch {
 	case ok && label != distributionLabel:
 		return planner.KubernetesUpgradeCategory()
-	case upgrader.DistributionImageRef() == "":
-		// The distribution has no version of its own (Kind, K3d, VCluster).
+	case ctx.ClusterCfg.Spec.Cluster.Distribution != v1alpha1.DistributionTalos:
 		return clusterupdate.ChangeCategoryRecreateRequired
 	case label != distributionLabel:
 		// Talos upgrades Kubernetes on the running nodes.
