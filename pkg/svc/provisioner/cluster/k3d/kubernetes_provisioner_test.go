@@ -236,17 +236,14 @@ func TestEnsureNamespace_IsIdempotent(t *testing.T) {
 func TestPrivilegedPodGuardName_TruncatesToObjectNameLimit(t *testing.T) {
 	t.Parallel()
 
-	provisioner, err := k3dprovisioner.NewK3kProvisioner(k3dprovisioner.K3kProvisionerConfig{})
-	require.NoError(t, err)
-
-	short := provisioner.PrivilegedPodGuardNameForTest("nested-k3s")
+	short := k3dprovisioner.PrivilegedPodGuardNameForTest("nested-k3s")
 	assert.Equal(t, "ksail-k3k-nested-k3s-pod-security", short)
 
-	long := provisioner.PrivilegedPodGuardNameForTest(strings.Repeat("a", 80))
+	long := k3dprovisioner.PrivilegedPodGuardNameForTest(strings.Repeat("a", 80))
 	assert.Len(t, long, 63)
 	assert.NotEqual(
 		t,
-		provisioner.PrivilegedPodGuardNameForTest(strings.Repeat("b", 80)),
+		k3dprovisioner.PrivilegedPodGuardNameForTest(strings.Repeat("b", 80)),
 		long,
 		"truncated names must stay distinct across clusters",
 	)
@@ -267,7 +264,7 @@ func TestDeletePrivilegedPodGuard_RemovesClusterScopedResources(t *testing.T) {
 	err = provisioner.EnsureNamespaceForTest(context.Background(), "", "k3k-nested-k3s")
 	require.NoError(t, err)
 
-	err = provisioner.DeletePrivilegedPodGuardForTest(context.Background(), "nested-k3s")
+	err = k3dprovisioner.DeletePrivilegedPodGuard(context.Background(), clientset, "nested-k3s")
 	require.NoError(t, err)
 
 	policies, err := clientset.AdmissionregistrationV1().ValidatingAdmissionPolicies().List(
@@ -284,7 +281,7 @@ func TestDeletePrivilegedPodGuard_RemovesClusterScopedResources(t *testing.T) {
 
 	// Deleting an already-absent guard is not an error — Delete runs on clusters that never
 	// finished provisioning.
-	err = provisioner.DeletePrivilegedPodGuardForTest(context.Background(), "nested-k3s")
+	err = k3dprovisioner.DeletePrivilegedPodGuard(context.Background(), clientset, "nested-k3s")
 	assert.NoError(t, err)
 }
 
