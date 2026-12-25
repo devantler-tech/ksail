@@ -109,8 +109,7 @@ start
 call run normal
 expect 'version 1' 0 'PROBE=PROVEN header=v1'
 [[ "${output}" == *'ALL-UNHEALTHY=FORWARDS'* && "${output}" == *'Host: <address>'* && "${output}" == *'"interval":15'* ]] || fail 'details'
-[[ "$(jq -sc 'map([.listen_port, .proxyprotocol, .health_check.protocol])' "${state}/services")" == \
-	'[[80,true,"http"],[81,false,"http"],[82,false,"tcp"]]' ]] || fail 'services'
+[[ "$(jq -sc 'map([.listen_port, .proxyprotocol, .health_check.protocol])' "${state}/services")" == '[[80,true,"http"],[81,false,"http"],[82,false,"tcp"]]' ]] || fail 'services'
 [[ "$(left)" -eq 2 ]] || fail 'the probe did not create exactly two resources'
 start
 call run normal "$(status_code 242)"
