@@ -79,3 +79,13 @@ func (p *KubernetesProvisioner) ConfigPathForTest() string {
 func (p *Provisioner) SetRunnerForTest(commandRunner runner.CommandRunner) {
 	p.runner = commandRunner
 }
+
+// RunDeleteCommandForTest exposes runDeleteCommand for unit testing.
+func (p *Provisioner) RunDeleteCommandForTest(ctx context.Context) error {
+	return p.runDeleteCommand(ctx)
+}
+
+// KubeconfigForTest returns the path kwokctl gets.
+func (p *Provisioner) KubeconfigForTest() string {
+	return p.kubeconfig
+}

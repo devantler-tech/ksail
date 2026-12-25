@@ -12,11 +12,11 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// TestCreateUsesChosenKubeconfig covers a file from the project and several files in KUBECONFIG,
+// TestCreateAndDeleteUseChosenKubeconfig covers a file from the project and several files in KUBECONFIG,
 // which kwokctl would read as one file name.
 //
 //nolint:paralleltest // t.Setenv does not work in parallel tests.
-func TestCreateUsesChosenKubeconfig(t *testing.T) {
+func TestCreateAndDeleteUseChosenKubeconfig(t *testing.T) {
 	dir := t.TempDir()
 	first := filepath.Join(dir, "first")
 
@@ -35,13 +35,24 @@ func TestCreateUsesChosenKubeconfig(t *testing.T) {
 					return flag >= 0 && flag+1 < len(args) && args[flag+1] == testCase.want
 				})).
 				Return(runner.CommandResult{}, nil).
-				Once()
+				Twice()
 
 			provisioner := kwokprovisioner.NewProvisioner("demo", "", nil).
 				WithKubeconfig(testCase.chosen)
 			provisioner.SetRunnerForTest(mockRunner)
 
 			require.NoError(t, provisioner.CreateCluster(t.Context(), "demo"))
+			require.NoError(t, provisioner.RunDeleteCommandForTest(t.Context()))
 		})
 	}
+}
+
+// TestKubernetesProvisionerPassesKubeconfigOn covers KWOK in a pod, where kwokctl must write the file
+// that KSail reads afterwards.
+func TestKubernetesProvisionerPassesKubeconfigOn(t *testing.T) {
+	t.Parallel()
+
+	provisioner := newKubernetesProvisionerForTest(t, "demo", "/project/kubeconfig")
+
+	require.Equal(t, "/project/kubeconfig", provisioner.KubeconfigForTest())
 }
