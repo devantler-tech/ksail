@@ -1,6 +1,8 @@
 package kubernetes_test
 
 import (
+	"os"
+	"path/filepath"
 	"testing"
 
 	kubeprovider "github.com/devantler-tech/ksail/v7/pkg/svc/provider/kubernetes"
@@ -113,6 +115,58 @@ func TestMissingHostServerDoesNotPreventRevoke(t *testing.T) {
 			require.Len(t, cloud.snapshot().rules, 2)
 		})
 	}
+}
+
+// The note tells the user what to change, so it must name the actual reason.
+//
+//nolint:paralleltest // The note goes to the process-global stderr.
+func TestUnopenedPortNoteNamesItsReason(t *testing.T) {
+	const unmanaged = "KSail does not manage every host server"
+
+	for name, testCase := range map[string]struct {
+		withoutToken    bool
+		reason, another string
+	}{
+		"token is not set": {
+			withoutToken: true, reason: "HCLOUD_TOKEN is not set", another: unmanaged,
+		},
+		"foreign server": {reason: unmanaged, another: "HCLOUD_TOKEN is not set"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			provider := newAPIGrantProvider(t, newAPIGrantCloud(t), ownedNode, foreignNode)
+			if testCase.withoutToken {
+				provider.WithHetznerAPIFirewall(nil)
+			}
+
+			output := captureStderr(t, func() {
+				_, err := provider.ResolveExposure(t.Context(), nil, apiGrantSpec())
+				require.NoError(t, err)
+			})
+			assert.Contains(t, output, testCase.reason)
+			assert.NotContains(t, output, testCase.another)
+		})
+	}
+}
+
+func captureStderr(t *testing.T, run func()) string {
+	t.Helper()
+
+	file, err := os.Create(filepath.Join(t.TempDir(), "stderr"))
+	require.NoError(t, err)
+
+	original := os.Stderr
+	os.Stderr = file
+
+	defer func() { os.Stderr = original }()
+
+	run()
+
+	require.NoError(t, file.Close())
+
+	output, err := os.ReadFile(file.Name())
+	require.NoError(t, err)
+
+	return string(output)
 }
 
 // The Service reserves its port before the firewall changes, so a Service without that
