@@ -221,15 +221,7 @@ func removeLeftoverRegistries(
 		return clustererr.ErrClusterNotFound
 	}
 
-	existing, complete := listDockerClustersFunc(cmd.Context())
-	if _, exists := existing[resolved.ClusterName]; exists || !complete {
-		notify.Warningf(
-			cmd.OutOrStdout(),
-			"kept the registries of '%s', because KSail cannot be sure that the cluster is gone: %s",
-			resolved.ClusterName,
-			strings.Join(mirrorregistry.Names(leftovers), ", "),
-		)
-
+	if keepIfClusterMayExist(cmd, resolved.ClusterName, leftovers) {
 		return clustererr.ErrClusterNotFound
 	}
 
@@ -247,6 +239,56 @@ func removeLeftoverRegistries(
 	}
 
 	return nil
+}
+
+// keepIfClusterMayExist reports whether the registries must stay, and tells the user so. They must
+// when a cluster with that name exists, or when KSail cannot list every kind of cluster in Docker.
+func keepIfClusterMayExist(
+	cmd *cobra.Command,
+	clusterName string,
+	registries []dockerclient.RegistryInfo,
+) bool {
+	existing, complete := listDockerClustersFunc(cmd.Context())
+	if _, exists := existing[clusterName]; !exists && complete {
+		return false
+	}
+
+	notify.Warningf(
+		cmd.OutOrStdout(),
+		"kept registries that a cluster named '%s' may still use: %s",
+		clusterName,
+		strings.Join(mirrorregistry.Names(registries), ", "),
+	)
+
+	return true
+}
+
+// withoutRegistriesInUse drops the registries that were found only by their label when a cluster with
+// the same name is left after the delete: a Kind and a K3s cluster can share a name.
+func withoutRegistriesInUse(
+	cmd *cobra.Command,
+	clusterName string,
+	preDiscovered *mirrorregistry.DiscoveredRegistries,
+) *mirrorregistry.DiscoveredRegistries {
+	if preDiscovered == nil {
+		return nil
+	}
+
+	var onNetwork, byLabel []dockerclient.RegistryInfo
+
+	for _, reg := range preDiscovered.Registries {
+		if reg.FoundByLabel {
+			byLabel = append(byLabel, reg)
+		} else {
+			onNetwork = append(onNetwork, reg)
+		}
+	}
+
+	if len(byLabel) == 0 || !keepIfClusterMayExist(cmd, clusterName, byLabel) {
+		return preDiscovered
+	}
+
+	return &mirrorregistry.DiscoveredRegistries{Registries: onNetwork}
 }
 
 // registriesLabelledFor returns the discovered registries that KSail labelled for the cluster.
@@ -772,6 +814,7 @@ func cleanupRegistriesAfterDelete(
 	distribution v1alpha1.Distribution,
 ) {
 	cleanupDeps := getCleanupDeps()
+	preDiscovered = withoutRegistriesInUse(cmd, resolved.ClusterName, preDiscovered)
 
 	var err error
 	if preDiscovered != nil && len(preDiscovered.Registries) > 0 {

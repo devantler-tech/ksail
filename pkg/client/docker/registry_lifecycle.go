@@ -255,6 +255,9 @@ type RegistryInfo struct {
 	// ClusterName is the owning cluster from RegistryClusterLabelKey, or empty for containers
 	// created without it (older KSail versions and registries KSail does not manage).
 	ClusterName string
+	// FoundByLabel is true when the registry was found by that label and not on the cluster's
+	// network. It may then serve a cluster of another distribution with the same name.
+	FoundByLabel bool
 }
 
 // ListRegistriesOnNetwork returns all registry containers connected to a specific network.
@@ -316,6 +319,7 @@ func (rm *RegistryManager) ListRegistriesOfCluster(
 			ID:           summary.ID,
 			IsKSailOwned: true,
 			ClusterName:  clusterName,
+			FoundByLabel: true,
 		})
 	}
 

@@ -314,7 +314,26 @@ func TestDelete_AfterFailedDelete_RemovesMirrorRegistries(t *testing.T) {
 
 	t.Cleanup(cluster.SetProvisionerFactoryForTests(fakeDeleteFactory{existsResult: true}))
 
+	// A cluster of another distribution with the same name is left: the registry may be its own.
+	restoreList := cluster.ExportSetListDockerClusters(
+		func(context.Context) (map[string]struct{}, bool) {
+			return map[string]struct{}{"my-cluster": {}}, true
+		},
+	)
 	output, err := runDelete(t, []string{"--force"}, "")
+
+	restoreList()
+	require.NoError(t, err)
+	require.Contains(t, output, "kept registries")
+
+	_, removed = docker.state(mirrorRegistryID)
+	require.False(t, removed, "a cluster with the same name may use the registry:\n%s", output)
+
+	t.Cleanup(cluster.ExportSetListDockerClusters(
+		func(context.Context) (map[string]struct{}, bool) { return nil, true },
+	))
+
+	output, err = runDelete(t, []string{"--force"}, "")
 	require.NoError(t, err)
 
 	_, removed = docker.state(mirrorRegistryID)
@@ -367,7 +386,7 @@ func TestDelete_MissingCluster_RemovesOnlyItsLeftovers(t *testing.T) {
 			}
 
 			if testCase.owner != "" && !testCase.removed {
-				require.Contains(t, output, "kept the registries", "delete says what it left")
+				require.Contains(t, output, "kept registries", "delete says what it left")
 				require.Contains(t, output, mirrorRegistryName)
 			}
 
