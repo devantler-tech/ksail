@@ -63,6 +63,22 @@ func (p *Provisioner) runningDockerImage(ctx context.Context, clusterName string
 	return lowest, nil
 }
 
+// checkConfigFormatAfterSkippedUpgrade shows the problem of checkConfigFormat in a dry run and
+// before update asks for consent. An upgrade that update can make solves it.
+func (p *Provisioner) checkConfigFormatAfterSkippedUpgrade(ctx context.Context, name string) error {
+	formatErr := p.checkConfigFormat(ctx, p.resolveClusterName(name))
+	if formatErr == nil {
+		return nil
+	}
+
+	upgradeErr := p.CheckDistributionUpgrade(ctx, p.PinnedDistributionVersion())
+	if upgradeErr == nil {
+		return nil
+	}
+
+	return formatErr
+}
+
 // checkConfigFormat stops an update that would send nodes a machine configuration they cannot
 // read. Talos 1.14 moved the Kubernetes settings to documents that older versions reject. A
 // Docker cluster stays on its version when update skips the upgrade to the pinned one.

@@ -1083,6 +1083,11 @@ func (p *Provisioner) diffConfig(
 		return nil, ErrMinimumControlPlanes
 	}
 
+	formatErr := p.checkConfigFormatAfterSkippedUpgrade(ctx, name)
+	if formatErr != nil {
+		return nil, formatErr
+	}
+
 	// Compare control plane count
 	if oldSpec.ControlPlanes != newSpec.ControlPlanes {
 		result.InPlaceChanges = append(result.InPlaceChanges, clusterupdate.Change{

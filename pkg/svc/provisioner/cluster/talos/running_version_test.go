@@ -174,3 +174,54 @@ func TestUpdateStopsWhenTheClusterCannotReadTheConfig(t *testing.T) {
 		})
 	}
 }
+
+// The dry run lists what DiffConfig returns, so it must stop there too, but only when the
+// upgrade that would solve the problem is skipped.
+func TestDiffStopsWhenTheUpgradeToTheConfigIsSkipped(t *testing.T) {
+	t.Parallel()
+
+	contract, err := talosconfigmanager.ParseVersionContract("v1.14.0")
+	require.NoError(t, err)
+
+	for name, test := range map[string]struct {
+		kernel string
+		stops  bool
+	}{
+		"old kernel": {kernel: "6.8.0", stops: true},
+		"new kernel": {kernel: "6.15.0"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			configs, err := talosconfigmanager.NewDefaultConfigsWithVersionContractAndName(
+				"", "test", contract,
+			)
+			require.NoError(t, err)
+
+			client := clusterRunning(t, talosImage+"v1.13.9")
+			client.EXPECT().Info(mock.Anything).Return(
+				system.Info{KernelVersion: test.kernel}, nil,
+			)
+
+			spec := &v1alpha1.ClusterSpec{ControlPlanes: 1}
+
+			_, err = talosprovisioner.NewProvisioner(
+				configs, talosprovisioner.NewOptions().WithTalosImage(talosImage+"v1.14.0"),
+			).
+				WithDockerClient(client).
+				WithLogWriter(io.Discard).
+				WithNodeConfigFetcherForTest(
+					func(context.Context, string) (talosconfig.Provider, error) {
+						return nil, errDockerDaemonUnavailable
+					},
+				).
+				DiffConfig(t.Context(), "test", spec, spec)
+
+			if test.stops {
+				require.ErrorContains(t, err, "it runs v1.13.9")
+			} else {
+				require.NoError(t, err)
+			}
+		})
+	}
+}
