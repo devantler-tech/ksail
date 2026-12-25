@@ -1507,7 +1507,6 @@ runs:
       if: inputs.test-kubernetes-provider == 'true'
       uses: $/.github/actions/ksail-test-kubernetes-provider
       with:
-        host-provider: ${{ inputs.provider }}
         distributions: ${{ inputs.kubernetes-provider-distributions }}
         cni: ${{ inputs.kubernetes-provider-cni }}
         assert-k3k-server-creator: ${{ inputs.assert-k3k-server-creator }}
