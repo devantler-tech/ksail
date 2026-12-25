@@ -165,8 +165,8 @@ Use --context to select an exact kubeconfig context without managed-name matchin
 Unmanaged shell completions use this flag so colliding names remain selectable.
 
 The kubeconfig is resolved in the following priority order:
-  1. From KUBECONFIG environment variable
-  2. From ksail.yaml config file (if present)
+  1. From the ksail.yaml config file (if it names one)
+  2. From the KUBECONFIG environment variable (its first file)
   3. Defaults to ~/.kube/config
 
 When called without arguments, an interactive picker is shown
@@ -260,7 +260,7 @@ const (
 // SwitchDeps captures injectable dependencies for the switch command.
 type SwitchDeps struct {
 	// KubeconfigPath overrides the kubeconfig path resolution.
-	// If empty, the path is resolved from KUBECONFIG env, ksail.yaml, or the default.
+	// If empty, the path is resolved from ksail.yaml, KUBECONFIG, or the default.
 	KubeconfigPath string
 
 	// PickCluster overrides the interactive picker for testing.
@@ -282,19 +282,14 @@ type SwitchDeps struct {
 }
 
 // resolveSwitchKubeconfig returns the kubeconfig path for switch operations.
-// It uses the injected path from deps when provided, otherwise delegates to
-// resolveKubeconfigForSwitch (which checks KUBECONFIG env, ksail.yaml, and the default).
-func resolveSwitchKubeconfig(cmd *cobra.Command, deps SwitchDeps) (string, error) {
+// It uses the injected path from deps when provided, otherwise the kubeconfig every other
+// cluster command uses, so a switch changes the file the next command reads.
+func resolveSwitchKubeconfig(cmd *cobra.Command, deps SwitchDeps) string {
 	if deps.KubeconfigPath != "" {
-		return deps.KubeconfigPath, nil
+		return deps.KubeconfigPath
 	}
 
-	path, err := resolveKubeconfigForSwitch(cmd)
-	if err != nil {
-		return "", fmt.Errorf("resolve kubeconfig path: %w", err)
-	}
-
-	return path, nil
+	return kubeconfig.GetKubeconfigPathSilently(cmd)
 }
 
 // HandleSwitchRunE handles the switch command.
@@ -319,10 +314,7 @@ func HandleSwitchRunE(
 
 // handleSwitchTarget applies a resolved selection without interpreting its display label.
 func handleSwitchTarget(cmd *cobra.Command, target switchTarget, deps SwitchDeps) error {
-	kubeconfigPath, err := resolveSwitchKubeconfig(cmd, deps)
-	if err != nil {
-		return err
-	}
+	kubeconfigPath := resolveSwitchKubeconfig(cmd, deps)
 
 	contextName, managed, err := switchContext(kubeconfigPath, target)
 	if err != nil {
@@ -398,10 +390,7 @@ func buildOrderedClusterNames(recent, allNames []string) []string {
 // prefix follow those clusters by their raw names, and the ones KSail does not
 // manage are labelled with unmanagedMarker.
 func pickCluster(cmd *cobra.Command, deps SwitchDeps) (switchTarget, error) {
-	kubeconfigPath, err := resolveSwitchKubeconfig(cmd, deps)
-	if err != nil {
-		return switchTarget{}, err
-	}
+	kubeconfigPath := resolveSwitchKubeconfig(cmd, deps)
 
 	clusterNames, otherContexts := kubeconfigClusterNames(kubeconfigPath)
 	if len(clusterNames) == 0 && len(otherContexts) == 0 {
@@ -645,10 +634,7 @@ func (target switchTarget) resolve(config *clientcmdapi.Config) (string, error) 
 // raw name equal to one of those cluster names is left out, because it is already offered.
 // When cmd is non-nil, the --config persistent flag is honored for config loading.
 func listClusterNames(cmd *cobra.Command) []string {
-	kubeconfigPath, err := resolveKubeconfigForSwitch(cmd)
-	if err != nil {
-		return nil
-	}
+	kubeconfigPath := kubeconfig.GetKubeconfigPathSilently(cmd)
 
 	clusterNames, otherContexts := kubeconfigClusterNames(kubeconfigPath)
 
@@ -760,33 +746,4 @@ func stripDistributionPrefix(contextName string) string {
 	_, clusterName, _ := clusterdetector.StripContextPrefix(contextName)
 
 	return clusterName
-}
-
-// resolveKubeconfigForSwitch resolves the kubeconfig path using the same priority
-// order as other cluster commands: KUBECONFIG env > ksail.yaml > default (~/.kube/config).
-// When KUBECONFIG contains multiple paths separated by the OS path list separator,
-// only the first path is used.
-// When cmd is non-nil, the --config persistent flag is honored for config loading.
-func resolveKubeconfigForSwitch(cmd *cobra.Command) (string, error) {
-	// 1. Check KUBECONFIG environment variable
-	if os.Getenv("KUBECONFIG") != "" {
-		// ResolveKubeconfigPath("") checks KUBECONFIG env, splits on path separator,
-		// expands ~, and returns the first path.
-		resolved, err := clusterdetector.ResolveKubeconfigPath("")
-		if err != nil {
-			return "", fmt.Errorf("resolve kubeconfig from KUBECONFIG env: %w", err)
-		}
-
-		return resolved, nil
-	}
-
-	// 2. Try ksail.yaml config file, falls back to default (~/.kube/config)
-	path := kubeconfig.GetKubeconfigPathSilently(cmd)
-
-	resolved, err := clusterdetector.ResolveKubeconfigPath(path)
-	if err != nil {
-		return "", fmt.Errorf("resolve kubeconfig path: %w", err)
-	}
-
-	return resolved, nil
 }
