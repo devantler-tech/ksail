@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -159,6 +160,44 @@ func TestControlPlaneRemovalCordonsANodeThatKeepsChanging(t *testing.T) {
 	require.Equal(t, []int64{1, 3}, fixture.deleted)
 }
 
+// The client can resend a write by itself, so one that landed can still be answered with a
+// refusal. Both the cordon and its undo must recognise their own work.
+func TestControlPlaneRemovalRecognisesAWriteThatLandedButWasRefused(t *testing.T) {
+	t.Parallel()
+	fixture := newRemovalFixture(t)
+	fixture.landedWritesRefused = 2
+	fixture.volumesAfterRecord = true
+
+	err := runRemovalScaleDown(fixture)
+	require.ErrorContains(t, err, "the cluster has 1 persistent volumes")
+	require.NotContains(t, err.Error(), "restore scheduling")
+	require.Zero(t, fixture.landedWritesRefused, "both the cordon and its undo must be written")
+	require.False(t, fixture.nodes[removalFixtureTarget].Spec.Unschedulable)
+	require.NoFileExists(t, removalFixtureRecord(fixture))
+}
+
+func TestControlPlaneRemovalGivesTheLeaveItsOwnTimeLimit(t *testing.T) {
+	t.Parallel()
+	fixture := newRemovalFixture(t)
+	fixture.afterTargetStatus = func(*removalFixture) { time.Sleep(2 * time.Second) }
+
+	require.NoError(t, runRemovalScaleDown(fixture))
+	require.Len(t, fixture.leaveTimesLeft, 2)
+	require.Greater(
+		t, slices.Min(fixture.leaveTimesLeft), removalReadTimeout-time.Second,
+		"time spent on the proofs must not shorten the leave",
+	)
+}
+
+func TestControlPlaneRemovalRepeatsAFailedNodeDeletion(t *testing.T) {
+	t.Parallel()
+	fixture := newRemovalFixture(t)
+	fixture.failNodeDeletes = 1
+
+	require.NoError(t, runRemovalScaleDown(fixture))
+	require.NotContains(t, fixture.nodes, removalFixtureTarget)
+}
+
 // A cordon that lands between the read and the write belongs to whoever placed it.
 func TestControlPlaneRemovalNeverClaimsAForeignCordon(t *testing.T) {
 	t.Parallel()
@@ -289,16 +328,25 @@ func TestControlPlaneRemovalKeepsThreeControlPlanes(t *testing.T) {
 func TestControlPlaneRemovalNeedsAnAssignedFloatingEndpoint(t *testing.T) {
 	t.Parallel()
 
-	for name, configure := range map[string]func(*removalFixture){
-		"absent":     func(f *removalFixture) { f.noFloatingIP = true },
-		"unassigned": func(f *removalFixture) { f.floatingHolder = 0 },
+	for name, scenario := range map[string]struct {
+		configure func(*removalFixture)
+		refusal   string
+	}{
+		"absent": {
+			func(f *removalFixture) { f.noFloatingIP = true }, "floating endpoint is required",
+		},
+		"unassigned": {
+			func(f *removalFixture) { f.floatingHolder = 0 }, "floating endpoint is unassigned",
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			fixture := newRemovalFixture(t)
-			configure(fixture)
+			scenario.configure(fixture)
 
-			require.ErrorIs(t, runRemovalScaleDown(fixture), ErrControlPlaneScaleDownUnsafe)
+			err := runRemovalScaleDown(fixture)
+			require.ErrorIs(t, err, ErrControlPlaneScaleDownUnsafe)
+			require.ErrorContains(t, err, scenario.refusal)
 			require.Empty(t, fixture.apiWrites)
 			require.Empty(t, fixture.leaves)
 		})

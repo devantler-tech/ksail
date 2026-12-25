@@ -41,9 +41,8 @@ func (removal *controlPlaneRemoval) cordon(ctx context.Context) (string, error) 
 		return cordonPatch(node, mark), nil
 	})
 	if err != nil {
-		// Only a refused write proves the cordon was not applied.
-		removal.cordonUncertain = owned && !errors.Is(err, errRemovalCordonConflict) &&
-			!errors.Is(err, ErrControlPlaneScaleDownUnsafe)
+		// A write was sent and its outcome never read back, so it may have landed.
+		removal.cordonUncertain = owned && !errors.Is(err, ErrControlPlaneScaleDownUnsafe)
 
 		return "", fmt.Errorf("cordon native identity: %w", err)
 	}
@@ -58,8 +57,12 @@ func (removal *controlPlaneRemoval) cordon(ctx context.Context) (string, error) 
 // uncordon releases the cordon only while the same Node still carries this attempt's mark.
 func (removal *controlPlaneRemoval) uncordon(ctx context.Context) error {
 	return removal.writeScheduling(ctx, func(node *corev1.Node) ([]removalPatch, error) {
-		if !node.Spec.Unschedulable ||
-			node.Annotations[removalCordonAnnotation] != removal.cordonMark {
+		mark, marked := node.Annotations[removalCordonAnnotation]
+		if !node.Spec.Unschedulable && !marked {
+			return nil, nil // Already undone, for example by a write whose answer was refused.
+		}
+
+		if !node.Spec.Unschedulable || mark != removal.cordonMark {
 			return nil, fmt.Errorf(
 				"%w: the cordon no longer belongs to this removal",
 				ErrControlPlaneScaleDownUnsafe,
@@ -178,7 +181,8 @@ func patchRemovalNode(
 		Patch(ctx, node.Name, types.JSONPatchType, patch, metav1.PatchOptions{})
 
 	// The API server reports a failed "test" operation as an invalid request (422) and a
-	// version that moved while it was writing as a conflict (409). Neither applied anything.
+	// version that moved while it was writing as a conflict (409). The client may resend a
+	// request by itself, so an earlier copy can have landed: the caller reads the Node again.
 	if apierrors.IsConflict(err) || apierrors.IsInvalid(err) {
 		return fmt.Errorf("%w: %w", errRemovalCordonConflict, err)
 	}

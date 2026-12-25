@@ -278,8 +278,10 @@ Automated control-plane removal supports clusters without PersistentVolumes. KSa
 again immediately before asking etcd to remove the member and before deleting the server.
 If the selected server leads etcd and passes every other check, KSail first moves
 leadership to another control plane. It stops if the server still leads afterwards.
-KSail repeats its read-only checks for up to about a minute, so a brief API failure or an
-etcd member that is momentarily behind does not leave a removal half finished.
+Before the leave call, KSail gives an etcd member that is momentarily behind about ten
+seconds to catch up; any other failed check stops the removal. After the leave call, KSail
+repeats its read-only checks for about a minute, so a brief API failure is less likely to
+leave a removal half finished.
 Kubernetes and etcd handle these operations separately, so a change during the leave call
 can still stop deletion and require recovery review. Only node agents and native static pods
 with rebuildable system volumes are permitted. KSail cordons the exact Node UID;

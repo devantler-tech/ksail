@@ -992,9 +992,11 @@ func (removal *controlPlaneRemoval) deleteNative(ctx context.Context) error {
 				return true, nil
 			}
 
-			if readErr != nil {
-				lastErr = readErr
+			if accepted {
+				lastErr = readErr // An answered read clears an earlier failure.
+			}
 
+			if readErr != nil {
 				return false, nil //nolint:nilerr // Read again; the last error is reported on timeout.
 			}
 
@@ -1125,10 +1127,15 @@ func (removal *controlPlaneRemoval) leave(ctx context.Context, address string) e
 		return err
 	}
 
+	// The proofs above may have used up most of their limit. The leave cannot be undone or
+	// repeated, so it gets a full limit of its own.
+	leaveCtx, cancelLeave := context.WithTimeout(ctx, removalReadTimeout)
+	defer cancelLeave()
+
 	// Exactly once. Once the call is invoked, retain the record and cordon on error.
 	removal.leaveInvoked = true
 
-	err = client.EtcdLeaveCluster(writeCtx, &machineapi.EtcdLeaveClusterRequest{})
+	err = client.EtcdLeaveCluster(leaveCtx, &machineapi.EtcdLeaveClusterRequest{})
 	if err != nil {
 		return fmt.Errorf("leave planned control-plane member: %w", err)
 	}

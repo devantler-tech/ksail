@@ -88,6 +88,9 @@ type removalFixture struct {
 	conflictsBeforeCordon int
 	foreignCordonOnWrite  bool
 	stealsCordon          bool
+	landedWritesRefused   int
+	leaveTimesLeft        []time.Duration
+	failNodeDeletes       int
 	afterTargetStatus     func(*removalFixture)
 	afterLeave            func(*removalFixture)
 	rejoined              map[int64]uint64
@@ -430,6 +433,15 @@ func (fixture *removalFixture) serverResponse(server *hcloud.Server) map[string]
 	}
 }
 
+// floatingServer is the server a floating IP names. An unassigned one names none at all.
+func (fixture *removalFixture) floatingServer() any {
+	if fixture.floatingHolder == 0 {
+		return nil
+	}
+
+	return fixture.floatingHolder
+}
+
 func (fixture *removalFixture) serveFloatingIP(response http.ResponseWriter, _ *http.Request) {
 	if fixture.noFloatingIP {
 		fixture.respond(response, map[string]any{"floating_ips": []any{}})
@@ -445,7 +457,7 @@ func (fixture *removalFixture) serveFloatingIP(response http.ResponseWriter, _ *
 					"name":   "fixture-floating-ip",
 					"ip":     fixture.floatingAddress,
 					"type":   "ipv4",
-					"server": fixture.floatingHolder,
+					"server": fixture.floatingServer(),
 					"labels": map[string]string{
 						hetzner.LabelOwned:       "true",
 						hetzner.LabelClusterName: "fixture",
@@ -509,6 +521,14 @@ func (fixture *removalFixture) deleteNode(
 	request *http.Request,
 	node *corev1.Node,
 ) {
+	if fixture.failNodeDeletes > 0 {
+		fixture.failNodeDeletes--
+
+		response.WriteHeader(http.StatusBadRequest)
+
+		return
+	}
+
 	var options metav1.DeleteOptions
 
 	body, err := io.ReadAll(io.LimitReader(request.Body, 128<<10))
@@ -592,11 +612,7 @@ func (fixture *removalFixture) patchNode(
 	fixture.changeNodeBeforeCordon(node)
 
 	if !removalPatchMatches(operations, node) {
-		response.WriteHeader(http.StatusConflict)
-		fixture.respond(
-			response,
-			metav1.Status{Status: "Failure", Reason: metav1.StatusReasonConflict, Code: 409},
-		)
+		fixture.refuseNodePatch(response)
 
 		return
 	}
@@ -609,8 +625,25 @@ func (fixture *removalFixture) patchNode(
 	}
 
 	bumpNodeVersion(node)
-	fixture.respondToNodePatch(response, node)
+
+	if fixture.landedWritesRefused > 0 {
+		// The client resent a write that had already landed, and got the second answer.
+		fixture.landedWritesRefused--
+		fixture.refuseNodePatch(response)
+	} else {
+		fixture.respondToNodePatch(response, node)
+	}
+
 	fixture.changeNodeAfterCordon(node)
+}
+
+// refuseNodePatch answers as the API server does when a JSON patch "test" operation fails.
+func (fixture *removalFixture) refuseNodePatch(response http.ResponseWriter) {
+	response.WriteHeader(http.StatusUnprocessableEntity)
+	fixture.respond(
+		response,
+		metav1.Status{Status: "Failure", Reason: metav1.StatusReasonInvalid, Code: 422},
+	)
 }
 
 func (fixture *removalFixture) respondToNodePatch(response http.ResponseWriter, node *corev1.Node) {
@@ -794,14 +827,17 @@ func (c *removalTalosClient) EtcdForfeitLeadership(
 }
 
 func (c *removalTalosClient) EtcdLeaveCluster(
-	context.Context,
-	*machineapi.EtcdLeaveClusterRequest,
-	...grpc.CallOption,
+	ctx context.Context,
+	_ *machineapi.EtcdLeaveClusterRequest,
+	_ ...grpc.CallOption,
 ) error {
 	c.fixture.mu.Lock()
 	defer c.fixture.mu.Unlock()
 
 	c.fixture.leaves = append(c.fixture.leaves, c.serverID)
+	if deadline, ok := ctx.Deadline(); ok {
+		c.fixture.leaveTimesLeft = append(c.fixture.leaveTimesLeft, time.Until(deadline))
+	}
 
 	c.fixture.events = append(c.fixture.events, fmt.Sprintf("leave-%d", c.serverID))
 	if c.fixture.leaveBad {
