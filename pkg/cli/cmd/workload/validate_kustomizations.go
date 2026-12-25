@@ -76,7 +76,7 @@ func (v *kustomizationValidator) run(
 
 	v.sink.report(cmd)
 
-	err = errors.Join(err, kyvernoErr)
+	err = errors.Join(err, v.checkFluxVariables(cmd), kyvernoErr)
 	if err != nil {
 		return err
 	}
@@ -164,9 +164,14 @@ func (v *kustomizationValidator) checkForms(ctx context.Context, dir string) err
 	if !binding.composed() {
 		// Flux applies the folder as it is on disk, but builds it confined to the
 		// source: a reference outside the source fails there, so it fails here.
-		_, err := v.kustomize.BuildFlux(ctx, binding.root, dir, binding.object)
+		output, err := v.kustomize.BuildFlux(ctx, binding.root, dir, binding.object)
+		if err != nil {
+			return binding.wrap(err)
+		}
 
-		return binding.wrap(err)
+		binding.raw = output.Bytes()
+
+		return nil
 	}
 
 	data, attribution, err := binding.render(dir, v.composer(ctx))

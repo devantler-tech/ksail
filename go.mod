@@ -46,6 +46,7 @@ require (
 	github.com/fluxcd/kustomize-controller/api v1.10.3
 	github.com/fluxcd/pkg/apis/kustomize v1.24.0
 	github.com/fluxcd/pkg/apis/meta v1.40.0
+	github.com/fluxcd/pkg/envsubst v1.10.0
 	github.com/fluxcd/pkg/kustomize v1.46.0
 	github.com/fluxcd/source-controller/api v1.10.3
 	github.com/fsnotify/fsnotify v1.10.1
@@ -399,7 +400,6 @@ require (
 	github.com/florianl/go-tc v0.4.8 // indirect
 	github.com/fluxcd/cli-utils v1.2.2 // indirect
 	github.com/fluxcd/pkg/apis/acl v0.12.0 // indirect
-	github.com/fluxcd/pkg/envsubst v1.10.0 // indirect
 	github.com/fluxcd/pkg/oci v0.45.0 // indirect
 	github.com/fluxcd/pkg/sourceignore v0.24.0 // indirect
 	github.com/fluxcd/pkg/ssa v0.77.0 // indirect

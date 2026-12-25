@@ -1,0 +1,262 @@
+package workload_test
+
+import (
+	"maps"
+	"testing"
+
+	"github.com/devantler-tech/ksail/v7/pkg/cli/cmd/workload"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+// variablesFrom is a postBuild that reads the variables source of kind.
+func variablesFrom(kind string) string {
+	return "  postBuild:\n    substituteFrom:\n      - kind: " + kind + "\n        name: variables\n"
+}
+
+// variablesSource is a ConfigMap or Secret named variables in flux-system that
+// defines keys, a YAML block such as "data:\n  region: eu\n".
+func variablesSource(kind, keys string) string {
+	return "apiVersion: v1\nkind: " + kind +
+		"\nmetadata:\n  name: variables\n  namespace: flux-system\n" + keys
+}
+
+// scriptDeployment is a Deployment whose container runs script; metadata is
+// appended to its metadata.
+func scriptDeployment(script, metadata string) string {
+	return `apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: sign-in
+  namespace: web
+` + metadata + `spec:
+  selector:
+    matchLabels: {app: sign-in}
+  template:
+    metadata:
+      labels: {app: sign-in}
+    spec:
+      containers:
+        - name: main
+          image: ghcr.io/example/sign-in:1.0.0
+          args:
+            - sh
+            - -c
+            - '` + script + `'
+`
+}
+
+// variableTree is a cluster folder that delivers a ConfigMap defining region and
+// applies the apps folder's Deployment, which runs script, with postBuild.
+func variableTree(script, postBuild string) map[string]string {
+	return map[string]string{
+		"clusters/prod/kustomization.yaml": kustomizationOf("variables.yaml", "apps.yaml"),
+		"clusters/prod/variables.yaml":     variablesSource("ConfigMap", "data:\n  region: eu\n"),
+		"clusters/prod/apps.yaml": fluxKustomization(
+			"apps", "flux-system", "./apps", postBuild,
+		),
+		"apps/kustomization.yaml": kustomizationOf("deployment.yaml"),
+		"apps/deployment.yaml":    scriptDeployment(script, ""),
+	}
+}
+
+// runVariablesValidate validates files offline, without the Kyverno pass.
+func runVariablesValidate(t *testing.T, files map[string]string) (string, error) {
+	t.Helper()
+
+	return runValidate(t, writeTree(t, files), "--skip-helm-render",
+		"--schema-location-mode", "only", "--schema-location", t.TempDir())
+}
+
+const seedScript = `seed=1; echo ${seed}`
+
+func TestValidateReportsUndefinedFluxVariable(t *testing.T) {
+	t.Parallel()
+
+	tests := map[string]struct {
+		postBuild string
+		overrides map[string]string
+	}{
+		"folder applied as it is on disk": {postBuild: variablesFrom("ConfigMap")},
+		"folder composed by Flux": {
+			postBuild: "  targetNamespace: web\n" + variablesFrom("ConfigMap"),
+		},
+		"inline variables only": {postBuild: "  postBuild:\n    substitute:\n      region: eu\n"},
+		"substitution always runs": {
+			postBuild: "  postBuild:\n    substituteStrategy: Always\n",
+		},
+		"encrypted Secret in the tree": {
+			postBuild: variablesFrom("Secret"),
+			overrides: map[string]string{
+				"clusters/prod/variables.yaml": variablesSource(
+					"Secret",
+					"stringData:\n  region: ENC[AES256_GCM,data:x,iv:x,tag:x,type:str]\nsops:\n  version: 3.9.0\n",
+				),
+			},
+		},
+		"defined only for another cluster": {
+			postBuild: variablesFrom("ConfigMap"),
+			overrides: map[string]string{
+				"clusters/local/kustomization.yaml": kustomizationOf("variables.yaml", "apps.yaml"),
+				"clusters/local/variables.yaml": variablesSource(
+					"ConfigMap", "data:\n  seed: x\n",
+				),
+				"clusters/local/apps.yaml": fluxKustomization(
+					"apps", "flux-system", "./apps", variablesFrom("ConfigMap"),
+				),
+			},
+		},
+	}
+
+	for name, test := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			files := variableTree(seedScript, test.postBuild)
+			maps.Copy(files, test.overrides)
+
+			_, err := runVariablesValidate(t, files)
+			require.ErrorIs(t, err, workload.ErrUndefinedFluxVariable)
+			require.ErrorContains(t, err, "${seed}")
+			require.ErrorContains(t, err, "Deployment web/sign-in")
+			require.ErrorContains(t, err, "spec.template.spec.containers[0].args[2]")
+			require.ErrorContains(t, err, "flux-system/apps")
+			assert.NotContains(t, err.Error(), "clusters/local")
+		})
+	}
+}
+
+// Every undefined variable is named in one run, and one that Flux evaluates
+// inside another's default counts.
+func TestValidateReportsEveryUndefinedFluxVariable(t *testing.T) {
+	t.Parallel()
+
+	_, err := runVariablesValidate(t, variableTree(
+		`echo ${seed} ${region} ${other} ${region:-${nested}}`, variablesFrom("ConfigMap"),
+	))
+	require.ErrorIs(t, err, workload.ErrUndefinedFluxVariable)
+	require.ErrorContains(t, err, "${seed}")
+	require.ErrorContains(t, err, "${other}")
+	require.ErrorContains(t, err, "${nested}")
+	assert.NotContains(t, err.Error(), "${region}")
+}
+
+// Flux fails the build on shell syntax it cannot parse as a substitution.
+func TestValidateReportsUnparsableFluxSubstitution(t *testing.T) {
+	t.Parallel()
+
+	_, err := runVariablesValidate(t, variableTree(
+		`echo ${list[0]}`, variablesFrom("ConfigMap"),
+	))
+	require.ErrorIs(t, err, workload.ErrInvalidFluxSubstitution)
+	require.ErrorContains(t, err, "Deployment web/sign-in")
+}
+
+func TestValidateAcceptsFluxVariables(t *testing.T) {
+	t.Parallel()
+
+	optOut := "  annotations:\n    kustomize.toolkit.fluxcd.io/substitute: disabled\n"
+
+	tests := map[string]struct {
+		script    string
+		postBuild string
+		overrides map[string]string
+	}{
+		"defined":           {script: `echo ${region}`, postBuild: variablesFrom("ConfigMap")},
+		"escaped":           {script: `echo $${seed}`, postBuild: variablesFrom("ConfigMap")},
+		"default":           {script: `echo ${seed:-x}`, postBuild: variablesFrom("ConfigMap")},
+		"assigned default":  {script: `echo ${seed:=x}`, postBuild: variablesFrom("ConfigMap")},
+		"empty default":     {script: `echo ${seed:=}`, postBuild: variablesFrom("ConfigMap")},
+		"without postBuild": {script: seedScript},
+		"substitution without variables": {
+			script: seedScript, postBuild: "  postBuild:\n    substitute: {}\n",
+		},
+		"suspended": {
+			script: seedScript, postBuild: "  suspend: true\n" + variablesFrom("ConfigMap"),
+		},
+		"opted out": {
+			script:    seedScript,
+			postBuild: variablesFrom("ConfigMap"),
+			overrides: map[string]string{
+				"apps/deployment.yaml": scriptDeployment(seedScript, optOut),
+			},
+		},
+		"defined by an encrypted Secret": {
+			script:    seedScript,
+			postBuild: variablesFrom("Secret"),
+			overrides: map[string]string{
+				"clusters/prod/variables.yaml": variablesSource(
+					"Secret",
+					"data:\n  seed: ENC[AES256_GCM,data:x,iv:x,tag:x,type:str]\nsops:\n  version: 3.9.0\n",
+				),
+			},
+		},
+	}
+
+	for name, test := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			files := variableTree(test.script, test.postBuild)
+			maps.Copy(files, test.overrides)
+
+			output, err := runVariablesValidate(t, files)
+			require.NoError(t, err)
+			assert.NotContains(t, output, "could not check")
+		})
+	}
+}
+
+// A source counts when another Flux Kustomization of the same cluster applies it.
+func TestValidateFindsFluxVariablesAnotherKustomizationApplies(t *testing.T) {
+	t.Parallel()
+
+	files := variableTree(seedScript, variablesFrom("ConfigMap"))
+	files["clusters/prod/kustomization.yaml"] = kustomizationOf("bootstrap.yaml", "apps.yaml")
+	files["clusters/prod/bootstrap.yaml"] = fluxKustomization(
+		"bootstrap", "flux-system", "./bootstrap", "",
+	)
+	files["bootstrap/kustomization.yaml"] = kustomizationOf("variables.yaml")
+	files["bootstrap/variables.yaml"] = variablesSource("ConfigMap", "data:\n  seed: x\n")
+
+	output, err := runVariablesValidate(t, files)
+	require.NoError(t, err)
+	assert.NotContains(t, output, "could not check")
+
+	files["bootstrap/variables.yaml"] = variablesSource("ConfigMap", "data:\n  region: eu\n")
+
+	_, err = runVariablesValidate(t, files)
+	require.ErrorIs(t, err, workload.ErrUndefinedFluxVariable)
+}
+
+// A source that is not in the tree may define anything, so nothing fails; the
+// variables left unchecked are named instead.
+func TestValidateNotesFluxVariablesItCannotCheck(t *testing.T) {
+	t.Parallel()
+
+	onlyLocalSecret := variableTree(seedScript, variablesFrom("Secret"))
+	onlyLocalSecret["clusters/local/kustomization.yaml"] = kustomizationOf("variables.yaml")
+	onlyLocalSecret["clusters/local/variables.yaml"] = variablesSource(
+		"Secret", "stringData:\n  region: eu\n",
+	)
+
+	tests := map[string]map[string]string{
+		"missing Secret": variableTree(seedScript, variablesFrom("Secret")),
+		"missing optional Secret": variableTree(
+			seedScript, variablesFrom("Secret")+"        optional: true\n",
+		),
+		"Secret only in another cluster's folder": onlyLocalSecret,
+	}
+
+	for name, files := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			output, err := runVariablesValidate(t, files)
+			require.NoError(t, err)
+			assert.Contains(t, output, "could not check")
+			assert.Contains(t, output, "seed")
+			assert.Contains(t, output, "Secret flux-system/variables")
+		})
+	}
+}
