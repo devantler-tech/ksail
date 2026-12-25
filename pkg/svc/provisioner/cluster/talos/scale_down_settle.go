@@ -52,7 +52,8 @@ func defaultRemovalTiming() removalTiming {
 }
 
 // settleRemoval repeats a read-only check until it passes or the timeout is spent, and then
-// returns its last refusal. The check must never change anything.
+// returns its last refusal. The check must never change anything. No attempt lasts longer
+// than the whole timeout, but one that starts in time may still finish.
 func (p *Provisioner) settleRemoval(
 	ctx context.Context,
 	timeout time.Duration,
@@ -60,8 +61,13 @@ func (p *Provisioner) settleRemoval(
 ) error {
 	deadline := time.Now().Add(timeout)
 
+	pass := p.removalTiming.pass
+	if timeout > 0 {
+		pass = min(pass, timeout)
+	}
+
 	for {
-		passCtx, cancel := context.WithTimeout(ctx, p.removalTiming.pass)
+		passCtx, cancel := context.WithTimeout(ctx, pass)
 		err := check(passCtx)
 
 		cancel()
