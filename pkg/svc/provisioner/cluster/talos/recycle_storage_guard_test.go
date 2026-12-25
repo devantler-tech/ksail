@@ -49,6 +49,8 @@ type poolServerHarness struct {
 	storage   *dynamicfake.FakeDynamicClient
 	log       *bytes.Buffer
 	onDelete  func(server string)
+	// refuseDelete makes Hetzner answer every deletion with an error.
+	refuseDelete bool
 
 	mutex   sync.Mutex
 	deleted []string
@@ -121,6 +123,13 @@ func (h *poolServerHarness) recycle(
 	mux := http.NewServeMux()
 	mux.HandleFunc("DELETE /servers/{id}",
 		func(writer http.ResponseWriter, request *http.Request) {
+			if h.refuseDelete {
+				http.Error(writer, `{"error":{"code":"protected","message":"protected"}}`,
+					http.StatusLocked)
+
+				return
+			}
+
 			name := names[int(request.PathValue("id")[0]-'1')]
 
 			h.mutex.Lock()
@@ -520,6 +529,42 @@ func TestRecyclePoolServer_StopsWhileDetachedVolumeMissesCopy(t *testing.T) {
 	}
 }
 
+// volumeAttachedTo is a volume Longhorn reports as whole, in use on the given server.
+func volumeAttachedTo(node string) *unstructured.Unstructured {
+	volume := guardVolumeObject("attached", "healthy")
+	_ = unstructured.SetNestedField(volume.Object, node, "status", "currentNodeID")
+
+	return volume
+}
+
+// Longhorn can call a volume healthy for a while after the server of a copy failed. Before
+// the server that uses the volume is emptied, its copies are therefore counted too.
+func TestRecyclePoolServer_StopsWhileAttachedVolumeHasTooFewCopies(t *testing.T) {
+	t.Parallel()
+
+	harness := newPoolServerHarness(append(threeCopies(), volumeAttachedTo(poolServerOne))...)
+	_, err := harness.clientset.CoreV1().Nodes().UpdateStatus(t.Context(),
+		guardNode("worker-3", "10.0.2.3", corev1.ConditionUnknown), metav1.UpdateOptions{})
+	require.NoError(t, err)
+
+	err = harness.recycle(t, guardShortWait, poolServerOne)
+	require.ErrorIs(t, err, talosprovisioner.ErrPoolServerStorageUnconfirmed)
+	assert.Contains(t, err.Error(), guardVolume)
+	assert.NotContains(t, harness.log.String(), "Cordoning")
+	harness.requireLeftRunning(t, poolServerOne)
+}
+
+// Longhorn may be allowed to keep two copies on one server. That is no reason to keep a
+// server that has none of them.
+func TestRecyclePoolServer_ProceedsWhenAttachedVolumeSharesAnotherServer(t *testing.T) {
+	t.Parallel()
+
+	harness := newPoolServerHarness(volumeAttachedTo(poolServerOne),
+		guardCopy("worker-1"), guardCopy("worker-2"), secondCopy("worker-2"))
+	require.NoError(t, harness.recycle(t, guardShortWait, poolServerOne))
+	assert.Equal(t, []string{poolServerOne}, harness.deletedServers())
+}
+
 func TestRecyclePoolServer_StopsWhenStorageCannotBeRead(t *testing.T) {
 	t.Parallel()
 
@@ -658,20 +703,105 @@ func TestRecyclePoolServer_ReopensServerWhenStorageDegradesDuringDrain(t *testin
 
 	harness := newPoolServerHarness(sparesOnPoolServers()...)
 
-	harness.clientset.PrependReactor("list", "pods",
-		func(k8stesting.Action) (bool, runtime.Object, error) {
-			_, err := harness.volumes().Update(context.Background(),
-				guardVolumeObject("attached", "degraded"), metav1.UpdateOptions{})
-			assert.NoError(t, err)
-
-			return false, nil, nil
-		})
+	harness.degradeDuringDrain(t)
 
 	err := harness.recycle(t, guardShortWait, poolServerOne)
 	require.ErrorIs(t, err, talosprovisioner.ErrPoolServerStorageUnconfirmed)
 	assert.Contains(t, harness.log.String(), "Draining "+poolServerOne)
 	assert.Empty(t, harness.deletedServers())
 	harness.requireLeftRunning(t, poolServerOne)
+}
+
+// degradeDuringDrain makes the volume miss a copy while the server is being emptied.
+func (h *poolServerHarness) degradeDuringDrain(t *testing.T) {
+	t.Helper()
+
+	h.clientset.PrependReactor("list", "pods",
+		func(k8stesting.Action) (bool, runtime.Object, error) {
+			_, err := h.volumes().Update(context.Background(),
+				guardVolumeObject("attached", "degraded"), metav1.UpdateOptions{})
+			assert.NoError(t, err)
+
+			return false, nil, nil
+		})
+}
+
+// closeServer closes the server for new workloads before the recycle starts.
+func (h *poolServerHarness) closeServer(t *testing.T, name string, annotations map[string]string) {
+	t.Helper()
+
+	node, err := h.clientset.CoreV1().Nodes().Get(t.Context(), name, metav1.GetOptions{})
+	require.NoError(t, err)
+
+	node.Spec.Unschedulable = true
+	node.Annotations = annotations
+
+	_, err = h.clientset.CoreV1().Nodes().Update(t.Context(), node, metav1.UpdateOptions{})
+	require.NoError(t, err)
+}
+
+// A server someone closed for new workloads must stay closed when it is not deleted.
+func TestRecyclePoolServer_KeepsServerClosedThatWasClosedBefore(t *testing.T) {
+	t.Parallel()
+
+	harness := newPoolServerHarness(sparesOnPoolServers()...)
+	harness.degradeDuringDrain(t)
+	harness.closeServer(t, poolServerOne, nil)
+
+	err := harness.recycle(t, guardShortWait, poolServerOne)
+	require.ErrorIs(t, err, talosprovisioner.ErrPoolServerStorageUnconfirmed)
+	assert.Empty(t, harness.deletedServers())
+
+	node, err := harness.clientset.CoreV1().Nodes().Get(
+		t.Context(), poolServerOne, metav1.GetOptions{})
+	require.NoError(t, err)
+	assert.True(t, node.Spec.Unschedulable, "KSail must not undo someone else's decision")
+}
+
+// A server that an interrupted KSail upgrade left closed is KSail's own to reopen.
+func TestRecyclePoolServer_ReopensServerThatKSailClosed(t *testing.T) {
+	t.Parallel()
+
+	harness := newPoolServerHarness(sparesOnPoolServers()...)
+	harness.degradeDuringDrain(t)
+	harness.closeServer(t, poolServerOne,
+		map[string]string{testImageUpgradeCordonAnnotation: "true"})
+
+	err := harness.recycle(t, guardShortWait, poolServerOne)
+	require.ErrorIs(t, err, talosprovisioner.ErrPoolServerStorageUnconfirmed)
+	harness.requireLeftRunning(t, poolServerOne)
+}
+
+func TestRecyclePoolServer_ReopensServerWhenHetznerRefusesToDeleteIt(t *testing.T) {
+	t.Parallel()
+
+	harness := newPoolServerHarness(sparesOnPoolServers()...)
+	harness.refuseDelete = true
+
+	require.Error(t, harness.recycle(t, guardShortWait, poolServerOne, poolServerTwo))
+	assert.Contains(t, harness.log.String(), "Draining "+poolServerOne)
+	harness.requireLeftRunning(t, poolServerOne)
+	harness.requireLeftRunning(t, poolServerTwo)
+}
+
+// One failed read of the servers must not end the update.
+func TestRecyclePoolServer_RetriesReadingServers(t *testing.T) {
+	t.Parallel()
+
+	harness := newPoolServerHarness(sparesOnPoolServers()...)
+	reads := &atomic.Int32{}
+
+	harness.clientset.PrependReactor("list", "nodes",
+		func(k8stesting.Action) (bool, runtime.Object, error) {
+			if reads.Add(1) == 1 {
+				return true, nil, errStorageUnreadable
+			}
+
+			return false, nil, nil
+		})
+
+	require.NoError(t, harness.recycle(t, guardLongWait, poolServerOne))
+	assert.Equal(t, []string{poolServerOne}, harness.deletedServers())
 }
 
 // A server missing from Kubernetes can still hold copies: Longhorn records them under

@@ -370,7 +370,7 @@ func (p *Provisioner) recycleSingleAutoscalerNode(
 	}
 
 	// 1. Check storage before the drain, so a server that must stay is not disturbed.
-	outgoing, namesErr := p.poolServerStorageNames(ctx, clientset, server, serverIP)
+	outgoing, closedBefore, namesErr := p.resolvePoolServer(ctx, clientset, server, serverIP)
 	if namesErr != nil {
 		return namesErr
 	}
@@ -395,9 +395,7 @@ func (p *Provisioner) recycleSingleAutoscalerNode(
 		ctx, clientset, storage, names, p.drainTimeout(),
 	)
 	if storageErr != nil {
-		if nodeName != "" {
-			p.uncordonAfterFailure(ctx, clientset, nodeName, "storage check")
-		}
+		p.reopenPoolServer(ctx, clientset, nodeName, closedBefore, "storage check")
 
 		return storageErr
 	}
@@ -409,6 +407,8 @@ func (p *Provisioner) recycleSingleAutoscalerNode(
 
 	deleteErr := p.deleteHetznerServer(ctx, hzProvider, server)
 	if deleteErr != nil {
+		p.reopenPoolServer(ctx, clientset, nodeName, closedBefore, "server deletion")
+
 		return deleteErr
 	}
 
@@ -420,34 +420,76 @@ func (p *Provisioner) recycleSingleAutoscalerNode(
 	return nil
 }
 
-// poolServerStorageNames returns every name Longhorn may record copies on the server
-// under: the names of all Kubernetes nodes that match it by address, name or provider ID,
-// and the server name, which is all that is left once the node is gone from Kubernetes.
-func (p *Provisioner) poolServerStorageNames(
+// reopenPoolServer lets a drained server that stays take workloads again after the named
+// step failed, unless someone else had closed it before this run.
+func (p *Provisioner) reopenPoolServer(
+	ctx context.Context,
+	clientset kubernetes.Interface,
+	nodeName string,
+	closedBefore bool,
+	step string,
+) {
+	if nodeName != "" && !closedBefore {
+		p.uncordonAfterFailure(ctx, clientset, nodeName, step)
+	}
+}
+
+// resolvePoolServer returns every name Longhorn may record copies on the server under:
+// the names of all Kubernetes nodes that match it by address, name or provider ID, and the
+// server name, which is all that is left once the node is gone from Kubernetes. It also
+// reports whether someone else already closed the server for new workloads, which a failed
+// recycle must not undo. Failed reads are retried until the drain timeout.
+func (p *Provisioner) resolvePoolServer(
 	ctx context.Context,
 	clientset kubernetes.Interface,
 	server *hcloud.Server,
 	serverIP string,
-) ([]string, error) {
-	nodes, err := clientset.CoreV1().Nodes().List(ctx, metav1.ListOptions{})
-	if err != nil {
-		return nil, fmt.Errorf("%w: list nodes: %w", ErrPoolServerStorageUnconfirmed, err)
+) ([]string, bool, error) {
+	var (
+		nodes   *corev1.NodeList
+		lastErr error
+	)
+
+	pollErr := readiness.PollForReadiness(ctx, p.drainTimeout(),
+		func(ctx context.Context) (bool, error) {
+			nodes, lastErr = clientset.CoreV1().Nodes().List(ctx, metav1.ListOptions{})
+
+			return lastErr == nil, nil
+		})
+	if pollErr != nil {
+		if lastErr == nil {
+			lastErr = pollErr
+		}
+
+		return nil, false, fmt.Errorf(
+			"%w: list nodes: %w", ErrPoolServerStorageUnconfirmed, lastErr)
 	}
 
 	providerID := hetznerProviderIDPrefix + strconv.FormatInt(server.ID, 10)
 	names := []string{server.Name}
+	closedBefore := false
 
 	for i := range nodes.Items {
 		node := &nodes.Items[i]
 		hasAddress := slices.ContainsFunc(node.Status.Addresses,
 			func(address corev1.NodeAddress) bool { return address.Address == serverIP })
 
-		if node.Name != server.Name && (hasAddress || node.Spec.ProviderID == providerID) {
+		if node.Name != server.Name && !hasAddress && node.Spec.ProviderID != providerID {
+			continue
+		}
+
+		if node.Name != server.Name {
 			names = append(names, node.Name)
+		}
+
+		// A cordon with this mark is KSail's own, left by an interrupted upgrade.
+		if node.Spec.Unschedulable &&
+			node.Annotations[imageUpgradeCordonAnnotation] != labelValueTrue {
+			closedBefore = true
 		}
 	}
 
-	return names, nil
+	return names, closedBefore, nil
 }
 
 // waitForAutoscalerRollout blocks until every cluster-autoscaler Deployment matching

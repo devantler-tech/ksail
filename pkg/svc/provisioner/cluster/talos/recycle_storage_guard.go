@@ -47,6 +47,8 @@ type volumeCopies struct {
 	// elsewhere are the other servers with a healthy copy. Two copies on one server count
 	// once, as they would be lost together.
 	elsewhere map[string]map[string]bool
+	// healthy counts the healthy copies behind elsewhere, two on one server as two.
+	healthy map[string]int64
 }
 
 // waitForPoolServerStorage returns nil only once deleting the server recorded under
@@ -248,6 +250,7 @@ func countVolumeCopies(
 		held:      map[string]bool{},
 		leaving:   map[string]bool{},
 		elsewhere: map[string]map[string]bool{},
+		healthy:   map[string]int64{},
 	}
 
 	for i := range replicas {
@@ -280,6 +283,7 @@ func countVolumeCopies(
 			}
 
 			copies.elsewhere[key][node] = true
+			copies.healthy[key]++
 		}
 	}
 
@@ -321,9 +325,12 @@ func classifyVolumes(
 		}
 
 		short := copies.held[key] && int64(len(copies.elsewhere[key])) < wanted
+		// The deletion takes no copy of a volume that is only attached here. It still has to
+		// be whole, and Longhorn can say healthy for a while after a copy's server failed.
+		missing := !copies.held[key] && copies.healthy[key] < wanted
 
 		switch {
-		case !longhornVolumeSettled(volume), short && copies.leaving[key]:
+		case !longhornVolumeSettled(volume), missing, short && copies.leaving[key]:
 			state.unsettled = append(state.unsettled, key)
 		case short:
 			state.needed = append(state.needed, key)
