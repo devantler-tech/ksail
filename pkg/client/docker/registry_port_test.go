@@ -52,6 +52,9 @@ func localRegistryInspect(
 	inspect := newInspectResponse(networks...)
 	inspect.State = &container.State{Running: running}
 	inspect.HostConfig = &container.HostConfig{PortBindings: hostPorts(configured)}
+	inspect.Mounts = []container.MountPoint{
+		{Destination: docker.RegistryDataPath, Name: "local-registry"},
+	}
 
 	if published != "" {
 		inspect.NetworkSettings.Ports = hostPorts(published)
