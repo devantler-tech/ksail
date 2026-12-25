@@ -188,24 +188,30 @@ func (p *Provisioner) convergeAutoscalerBaseline(
 ) error {
 	secretChanged := p.autoscalerSecretChangedThisUpdate(changed, diff)
 	required := secretChanged && autoscalerRecycleRequired(diff, false)
-	recycle := recyclePending || required
 
-	// Read before the autoscaler restarts: when another update saves other settings from here
-	// on, this one must neither list servers for them nor report them as done.
-	template, err := p.autoscalerTemplate(ctx, recycle)
-	if err != nil {
-		return err
+	var (
+		recycle *autoscalerRecycle
+		err     error
+	)
+
+	if recyclePending || required {
+		// Read before the autoscaler restarts: when another update saves other settings from
+		// here on, this one must neither list servers for them nor report them as done.
+		recycle, err = p.newAutoscalerRecycle(ctx)
+		if err != nil {
+			return err
+		}
 	}
 
-	if imageChanged || recycle {
+	if imageChanged || recycle != nil {
 		err = p.activateAutoscalerRollout(ctx, changed, required)
 		if err != nil {
 			return err
 		}
 	}
 
-	if recycle {
-		err = p.replaceMarkedAutoscalerServers(ctx, clusterName, template, result)
+	if recycle != nil {
+		err = p.replaceMarkedAutoscalerServers(ctx, clusterName, recycle, result)
 	} else {
 		err = p.reconcileAutoscalerNodes(
 			ctx, clusterName, diff, secretChanged, imageChanged, result,
@@ -258,10 +264,10 @@ func (p *Provisioner) activateAutoscalerRollout(
 func (p *Provisioner) replaceMarkedAutoscalerServers(
 	ctx context.Context,
 	clusterName string,
-	template map[string][]byte,
+	recycle *autoscalerRecycle,
 	result *clusterupdate.UpdateResult,
 ) error {
-	err := p.recycleAutoscalerNodes(ctx, clusterName, template, result)
+	err := p.recycleAutoscalerNodes(ctx, clusterName, recycle, result)
 	if err != nil {
 		return err
 	}
@@ -271,7 +277,7 @@ func (p *Provisioner) replaceMarkedAutoscalerServers(
 		return err
 	}
 
-	err = p.completeAutoscalerRecycle(ctx, template, removedPools)
+	err = p.completeAutoscalerRecycle(ctx, recycle, removedPools)
 	if err != nil {
 		return err
 	}

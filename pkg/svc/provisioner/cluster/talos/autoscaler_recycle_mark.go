@@ -49,6 +49,17 @@ var (
 	)
 )
 
+// autoscalerRecycle is the replacement one update works on. It may only clear the mark for
+// the settings and the list of servers it worked through itself.
+type autoscalerRecycle struct {
+	// template is the saved template the servers are replaced for.
+	template map[string][]byte
+	// mark is the mark selectServersToRecycle worked from, and selected says that it ran:
+	// without servers there is nothing to select.
+	mark     string
+	selected bool
+}
+
 func hasPendingAutoscalerRecycle(secret *corev1.Secret) bool {
 	return secret.Annotations[autoscalerRecyclePendingAnnotation] != ""
 }
@@ -78,16 +89,8 @@ func (p *Provisioner) startAutoscalerRecycle(ctx context.Context) error {
 	})
 }
 
-// autoscalerTemplate returns the saved template that servers are about to be replaced for, or
-// nothing when none are.
-func (p *Provisioner) autoscalerTemplate(
-	ctx context.Context,
-	recycle bool,
-) (map[string][]byte, error) {
-	if !recycle {
-		return nil, nil //nolint:nilnil // no template is needed
-	}
-
+// newAutoscalerRecycle starts from the saved template that servers are about to be replaced for.
+func (p *Provisioner) newAutoscalerRecycle(ctx context.Context) (*autoscalerRecycle, error) {
 	kubeclient, err := p.newSecretKubeclient("autoscaler server replacement")
 	if err != nil {
 		return nil, err
@@ -99,26 +102,31 @@ func (p *Provisioner) autoscalerTemplate(
 		return nil, fmt.Errorf("reading autoscaler template: %w", err)
 	}
 
-	return secret.Data, nil
+	return &autoscalerRecycle{template: secret.Data}, nil
 }
 
 // completeAutoscalerRecycle removes the mark once every listed server is replaced. Servers
 // of removed pools are not replaced, so those move to a list of their own: they still have
 // the old setup if their pool is restored. It fails and keeps the mark when another update
-// saved a different template in the meantime.
+// saved a different template or marked other servers in the meantime.
 func (p *Provisioner) completeAutoscalerRecycle(
 	ctx context.Context,
-	template map[string][]byte,
+	recycle *autoscalerRecycle,
 	removedPools []*hcloud.Server,
 ) error {
 	return p.updateAutoscalerRecycleMark(ctx, func(secret *corev1.Secret) error {
-		if !maps.EqualFunc(secret.Data, template, bytes.Equal) {
+		if !maps.EqualFunc(secret.Data, recycle.template, bytes.Equal) {
 			return errAutoscalerRecycleTemplateChanged
 		}
 
 		mark := secret.Annotations[autoscalerRecyclePendingAnnotation]
 		if mark == "" {
 			return nil
+		}
+
+		// The settings can match again after two other updates, but then the mark is new.
+		if recycle.selected && mark != recycle.mark {
+			return errAutoscalerRecycleTemplateChanged
 		}
 
 		left, err := markedServers(mark, removedPools)
@@ -200,6 +208,14 @@ func (p *Provisioner) markRestoredPoolServers(
 		return nil
 	}
 
+	// The replacement also ends a boot image change that is still unfinished, so it has to
+	// reach every server that may have the old image.
+	if _, imagePending := secret.Annotations[autoscalerImagePendingAnnotation]; imagePending {
+		markAutoscalerRecycle(secret)
+
+		return nil
+	}
+
 	if mark != "" {
 		pending, parseErr := parseAutoscalerRecycleMark(mark)
 		if parseErr != nil {
@@ -256,23 +272,26 @@ func (p *Provisioner) updateAutoscalerRecycleMark(
 // for the listed servers that still exist. Servers of removed pools are listed but never
 // returned. Without a mark another update has finished the work, and nothing is returned. When
 // another update saved a different template, it fails and leaves the mark to that update.
+// The mark it worked from is kept on recycle for completeAutoscalerRecycle.
 func selectServersToRecycle(
 	ctx context.Context,
 	clientset kubernetes.Interface,
-	template map[string][]byte,
+	recycle *autoscalerRecycle,
 	servers, removedPools []*hcloud.Server,
 ) ([]*hcloud.Server, error) {
 	var selected []*hcloud.Server
 
 	err := updateAutoscalerConfigSecret(ctx, clientset, func(secret *corev1.Secret) error {
 		mark := secret.Annotations[autoscalerRecyclePendingAnnotation]
+		recycle.mark, recycle.selected = mark, true
+
 		if mark == "" {
 			selected = nil
 
 			return nil
 		}
 
-		if !maps.EqualFunc(secret.Data, template, bytes.Equal) {
+		if !maps.EqualFunc(secret.Data, recycle.template, bytes.Equal) {
 			return errAutoscalerRecycleTemplateChanged
 		}
 
@@ -280,6 +299,8 @@ func selectServersToRecycle(
 			setAutoscalerRecycleMark(
 				secret, listServerIDs(slices.Concat(servers, removedPools)),
 			)
+
+			recycle.mark = secret.Annotations[autoscalerRecyclePendingAnnotation]
 		}
 
 		var err error
@@ -357,8 +378,14 @@ func updateAutoscalerConfigSecret(
 ) error {
 	secrets := clientset.CoreV1().Secrets(autoscalerConfigSecretNamespace)
 
-	err := retry.RetryOnConflict(retry.DefaultRetry, func() error {
-		secret, err := secrets.Get(ctx, autoscalerConfigSecretName, metav1.GetOptions{})
+	var err error
+
+	// RetryOnConflict returns nil for an error that wraps a timeout or a cancellation, so the
+	// error of the last attempt counts, not its result.
+	_ = retry.RetryOnConflict(retry.DefaultRetry, func() error {
+		var secret *corev1.Secret
+
+		secret, err = secrets.Get(ctx, autoscalerConfigSecretName, metav1.GetOptions{})
 		if err != nil {
 			return err //nolint:wrapcheck // wrapped below; RetryOnConflict inspects it
 		}

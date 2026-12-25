@@ -1627,3 +1627,12 @@ func CreatedNodeMountTargetsForTest(provisioner *Provisioner) ([][]string, error
 func (p *Provisioner) ConfigForRoleForTest(role string) talosconfig.Provider {
 	return p.configForRole(role)
 }
+
+// UpdateAutoscalerConfigSecretForTest exposes updateAutoscalerConfigSecret for unit testing.
+func UpdateAutoscalerConfigSecretForTest(
+	ctx context.Context,
+	clientset kubernetes.Interface,
+	change func(*corev1.Secret) error,
+) error {
+	return updateAutoscalerConfigSecret(ctx, clientset, change)
+}

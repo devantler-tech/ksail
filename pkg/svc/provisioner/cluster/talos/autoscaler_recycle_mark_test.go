@@ -22,8 +22,10 @@ import (
 	"github.com/stretchr/testify/require"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/kubernetes/fake"
+	k8stesting "k8s.io/client-go/testing"
 )
 
 const (
@@ -698,4 +700,90 @@ func TestAutoscalerRecycleStopsWhenMarkIsGone(t *testing.T) {
 	require.NoError(t, fixture.update(t, configs, nil))
 	assert.Equal(t, []int{1}, fixture.deletedServers())
 	assert.Empty(t, fixture.mark(t))
+}
+
+// Two other updates change the settings and change them back while servers are being replaced.
+// The settings match again, but the new mark is about servers this update never replaced.
+func TestAutoscalerRecycleKeepsMarkSetMeanwhileForTheSameSettings(t *testing.T) {
+	t.Setenv(autoscalerRetryEnvironmentVariable, "test-token")
+
+	fixture := startedWithServers(t, 1)
+	fixture.set(func() {
+		fixture.onDelete = func(id int) {
+			if id != 1 {
+				return
+			}
+
+			fixture.servers = append(fixture.servers, 2)
+			fixture.changeSecret(t, func(secret *corev1.Secret) {
+				secret.Annotations[recyclePendingAnnotation] = "all"
+			})
+		}
+	})
+
+	configs := loadConfigs(t)
+	require.ErrorContains(t, fixture.update(t, configs, newServersDiff()),
+		"settings changed while its servers were replaced")
+	assert.Equal(t, "all", fixture.mark(t))
+
+	require.NoError(t, fixture.update(t, configs, nil))
+	assert.Equal(t, []int{1, 2}, fixture.deletedServers())
+	assert.Empty(t, fixture.mark(t))
+}
+
+// The retry helper reports a timeout as success. Servers must not be deleted while their
+// list was never saved.
+func TestAutoscalerRecycleReportsTimeoutWhileSaving(t *testing.T) {
+	t.Parallel()
+
+	client := fake.NewClientset(&corev1.Secret{ObjectMeta: metav1.ObjectMeta{
+		Name: "cluster-autoscaler-config", Namespace: "kube-system",
+	}})
+	client.PrependReactor("update", "secrets",
+		func(k8stesting.Action) (bool, runtime.Object, error) {
+			return true, nil, context.DeadlineExceeded
+		})
+
+	err := talosprovisioner.UpdateAutoscalerConfigSecretForTest(t.Context(), client,
+		func(secret *corev1.Secret) error {
+			secret.Annotations = map[string]string{recyclePendingAnnotation: "1"}
+
+			return nil
+		})
+	require.ErrorIs(t, err, context.DeadlineExceeded)
+}
+
+// A pool is restored, and its server is replaced. While a new boot image has not reached every
+// server yet, the other one is replaced as well: it must not keep the old image unnoticed.
+func TestAutoscalerRecycleOfRestoredPool(t *testing.T) {
+	t.Setenv(autoscalerRetryEnvironmentVariable, "test-token")
+
+	const imagePending = "ksail.io/autoscaler-image-rollout-pending"
+
+	for name, test := range map[string]struct {
+		annotations map[string]string
+		deleted     []int
+	}{
+		"no pending image": {
+			annotations: map[string]string{recycleRemovedPoolsAnnotation: "2"},
+			deleted:     []int{2},
+		},
+		"pending image": {
+			annotations: map[string]string{recycleRemovedPoolsAnnotation: "2", imagePending: "2"},
+			deleted:     []int{1, 2},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			fixture := newRecycleMarkFixture(t)
+			configs := loadConfigs(t)
+			require.NoError(t, fixture.update(t, configs, nil))
+			fixture.set(func() { fixture.servers = []int{1, 2} })
+			fixture.changeSecret(t, func(secret *corev1.Secret) { secret.Annotations = test.annotations })
+
+			require.NoError(t, fixture.update(t, configs, nil))
+			assert.ElementsMatch(t, test.deleted, fixture.deletedServers())
+			assert.Empty(t, fixture.mark(t))
+			assert.Empty(t, fixture.annotation(t, imagePending))
+		})
+	}
 }
