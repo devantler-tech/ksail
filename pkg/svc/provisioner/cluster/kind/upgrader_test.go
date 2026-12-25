@@ -219,3 +219,26 @@ func TestGetCurrentVersions_RunningNodesDecide(t *testing.T) {
 		t.Errorf("error = %v, want the reason the nodes could not be read", err)
 	}
 }
+
+// TestGetCurrentVersions_NestedCluster checks that a nested cluster takes its version from the
+// config, without a look at the host cluster, which cannot tell it.
+func TestGetCurrentVersions_NestedCluster(t *testing.T) {
+	t.Parallel()
+
+	cfg := &v1alpha4.Cluster{Nodes: []v1alpha4.Node{{Image: "kindest/node:v1.36.1"}}}
+	infra := provider.NewMockProvider()
+	provisioner := &kindprovisioner.KubernetesProvisioner{
+		Provisioner: kindprovisioner.NewProvisioner(cfg, "", nil, infra),
+	}
+
+	info, err := provisioner.GetCurrentVersions(context.Background(), "test")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	if info.KubernetesVersion != "v1.36.1" {
+		t.Errorf("KubernetesVersion = %q, want the one in the config", info.KubernetesVersion)
+	}
+
+	infra.AssertNotCalled(t, "ListNodes", mock.Anything, mock.Anything)
+}

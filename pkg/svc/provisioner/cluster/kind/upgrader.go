@@ -46,6 +46,27 @@ func (k *Provisioner) GetCurrentVersions(
 		image = nodeImage(k)
 	}
 
+	return k.useVersionOf(image), nil
+}
+
+// GetCurrentVersions returns the versions of a nested cluster. They come from the config: the pods
+// on the host cluster do not tell which image the nodes inside them run.
+func (p *KubernetesProvisioner) GetCurrentVersions(
+	_ context.Context, _ string,
+) (*clusterupdate.VersionInfo, error) {
+	return p.useVersionOf(nodeImage(p.Provisioner)), nil
+}
+
+// PrepareConfigForVersion updates the Kind configuration to use the specified
+// version so that a subsequent cluster recreation uses the new image.
+func (k *Provisioner) PrepareConfigForVersion(_ string, version string) error {
+	k.setNodeImage("kindest/node:" + version)
+
+	return nil
+}
+
+// useVersionOf returns the versions of the image the cluster runs, and sets that image in the config.
+func (k *Provisioner) useVersionOf(image string) *clusterupdate.VersionInfo {
 	// The rest of the update works from this config. A cluster that is recreated for another reason
 	// must keep the version it runs.
 	k.setNodeImage(image)
@@ -55,15 +76,7 @@ func (k *Provisioner) GetCurrentVersions(
 	return &clusterupdate.VersionInfo{
 		KubernetesVersion:   tag,
 		DistributionVersion: tag,
-	}, nil
-}
-
-// PrepareConfigForVersion updates the Kind configuration to use the specified
-// version so that a subsequent cluster recreation uses the new image.
-func (k *Provisioner) PrepareConfigForVersion(_ string, version string) error {
-	k.setNodeImage("kindest/node:" + version)
-
-	return nil
+	}
 }
 
 // setNodeImage sets the image of every node in the config.

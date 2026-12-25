@@ -603,6 +603,7 @@ runs:
       env:
         DISTRIBUTION: ${{ inputs.distribution }}
         PROVIDER: ${{ inputs.provider }}
+        CREATED_KUBECONFIG: ${{ steps.cluster-create.outputs.kubeconfig }}
       run: |
         set -euo pipefail
         # An *unpinned* `cluster update` resolves the newest version live from the
@@ -654,7 +655,7 @@ runs:
           K3s|Vanilla)
             # The image tag of K3s has a dash where its version has a plus. Pass the whole tag:
             # KSail compares versions including that suffix.
-            version=$(kubectl version --request-timeout=30s -o json | jq -er '.serverVersion.gitVersion | sub("\\+"; "-")')
+            version=$(kubectl --kubeconfig "$CREATED_KUBECONFIG" version --request-timeout=30s -o json | jq -er '.serverVersion.gitVersion | sub("\\+"; "-")')
             if [[ ! "$version" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
               echo "❌ ERROR: could not determine the created $DISTRIBUTION Kubernetes version"
               exit 1
