@@ -53,30 +53,45 @@ func (p *Provisioner) Update(
 	oldSpec, newSpec *v1alpha1.ClusterSpec,
 	opts clusterupdate.UpdateOptions,
 ) (*clusterupdate.UpdateResult, error) {
-	diff, result, proceed, prepErr := p.planUpdate(ctx, name, oldSpec, newSpec, opts)
-	if !proceed {
-		return result, p.maskErr(prepErr)
+	plan, prepErr := p.planUpdate(ctx, name, oldSpec, newSpec, opts)
+	if !plan.proceed {
+		return plan.result, p.maskErr(prepErr)
 	}
 
 	clusterName := p.resolveClusterName(name)
 
-	result, err := p.applyUpdateChanges(ctx, clusterName, oldSpec, newSpec, diff, result, opts)
+	result, err := p.applyUpdateChanges(
+		ctx,
+		clusterName,
+		oldSpec,
+		newSpec,
+		plan.diff,
+		plan.result,
+		opts,
+	)
 
 	p.maskUpdateResult(result)
 
 	return result, p.maskErr(err)
 }
 
-// CheckUpdate refuses what Update would refuse before its first change. It only reads.
+// CheckUpdate refuses what Update would refuse before its first change, and what it cannot check,
+// because Update could refuse that later. It only reads.
 func (p *Provisioner) CheckUpdate(
 	ctx context.Context,
 	name string,
 	oldSpec, newSpec *v1alpha1.ClusterSpec,
 	opts clusterupdate.UpdateOptions,
 ) error {
-	_, result, proceed, err := p.planUpdate(ctx, name, oldSpec, newSpec, opts)
-	if err == nil && proceed {
-		err = p.checkUpdatePlan(ctx, p.resolveClusterName(name), oldSpec, newSpec, result)
+	plan, err := p.planUpdate(ctx, name, oldSpec, newSpec, opts)
+	if err == nil {
+		err = plan.unread
+	}
+
+	if err == nil && plan.proceed {
+		err = p.checkUpdatePlan(
+			ctx, p.resolveClusterName(name), oldSpec, newSpec, plan.result,
+		)
 	}
 
 	return p.maskErr(err)
@@ -102,32 +117,43 @@ func (p *Provisioner) checkUpdatePlan(
 	return p.checkControlPlaneRemoval(ctx, clusterName, oldSpec, newSpec)
 }
 
-// planUpdate determines what changed and refuses what the options do not allow. It returns the
-// changes, the result to record them in, and whether the update should proceed.
+// updatePlan is what an update will do, and whether it should proceed.
+type updatePlan struct {
+	diff *clusterupdate.UpdateResult
+	// result holds the planned changes and records what became of them.
+	result  *clusterupdate.UpdateResult
+	proceed bool
+	// unread is why some changes may be missing.
+	unread error
+}
+
+// planUpdate determines what changed and refuses what the options do not allow.
 func (p *Provisioner) planUpdate(
 	ctx context.Context,
 	name string,
 	oldSpec, newSpec *v1alpha1.ClusterSpec,
 	opts clusterupdate.UpdateOptions,
-) (*clusterupdate.UpdateResult, *clusterupdate.UpdateResult, bool, error) {
-	diff, diffErr := p.DiffConfig(ctx, name, oldSpec, newSpec)
+) (updatePlan, error) {
+	diff, diffErr := p.diffConfig(ctx, name, oldSpec, newSpec)
 
 	// Detect disruptive config changes (encryption, CNI, disk quota) and merge
 	// into diff before PrepareUpdate, so --dry-run includes wipe-required changes.
-	p.mergeDisruptiveChanges(ctx, name, diff, diffErr)
+	unread := p.mergeDisruptiveChanges(ctx, name, diff, diffErr)
 
 	// Detect Hetzner server-type changes (rolling node replacement) and merge into
 	// diff before PrepareUpdate, so the --force gate and apply phase both see them.
-	p.mergeServerTypeRollingChanges(ctx, name, diff, diffErr)
+	unread = errors.Join(unread, p.mergeServerTypeRollingChanges(ctx, name, diff, diffErr))
 
 	result, proceed, err := clusterupdate.PrepareUpdate(
 		diff, diffErr, opts, clustererr.ErrRecreationRequired,
 	)
+	plan := updatePlan{diff: diff, result: result, proceed: proceed && err == nil, unread: unread}
+
 	if err != nil {
-		return diff, result, false, fmt.Errorf("plan update: %w", err)
+		return plan, fmt.Errorf("plan update: %w", err)
 	}
 
-	return diff, result, proceed, nil
+	return plan, nil
 }
 
 // maskUpdateResult hides server addresses in the applied and failed change
@@ -157,9 +183,13 @@ func (p *Provisioner) mergeDisruptiveChanges(
 	name string,
 	diff *clusterupdate.UpdateResult,
 	diffErr error,
-) {
-	if diffErr != nil || diff == nil {
-		return
+) error {
+	if diffErr != nil {
+		return diffErr
+	}
+
+	if diff == nil {
+		return nil
 	}
 
 	clusterName := p.resolveClusterName(name)
@@ -172,7 +202,7 @@ func (p *Provisioner) mergeDisruptiveChanges(
 			detectErr,
 		)
 
-		return
+		return detectErr
 	}
 
 	for _, change := range wipeChanges {
@@ -187,6 +217,8 @@ func (p *Provisioner) mergeDisruptiveChanges(
 			diff.InPlaceChanges = append(diff.InPlaceChanges, change)
 		}
 	}
+
+	return nil
 }
 
 // mergeServerTypeRollingChanges detects Hetzner control-plane / worker
@@ -204,13 +236,17 @@ func (p *Provisioner) mergeServerTypeRollingChanges(
 	name string,
 	diff *clusterupdate.UpdateResult,
 	diffErr error,
-) {
-	if diffErr != nil || diff == nil {
-		return
+) error {
+	if diffErr != nil {
+		return diffErr
+	}
+
+	if diff == nil {
+		return nil
 	}
 
 	if p.hetznerOpts == nil || p.infraProvider == nil {
-		return
+		return nil
 	}
 
 	clusterName := p.resolveClusterName(name)
@@ -223,7 +259,7 @@ func (p *Provisioner) mergeServerTypeRollingChanges(
 			listErr,
 		)
 
-		return
+		return fmt.Errorf("list servers: %w", listErr)
 	}
 
 	cpDesired := p.hetznerServerType(RoleControlPlane)
@@ -236,6 +272,8 @@ func (p *Provisioner) mergeServerTypeRollingChanges(
 	appendServerTypeChange(diff, RoleWorker,
 		representativeServerType(nodes, RoleWorker, workerDesired), workerDesired,
 		clusterupdate.WorkerServerTypeChangeCategory(workerCount))
+
+	return nil
 }
 
 // appendServerTypeChange appends a server-type change to the appropriate diff

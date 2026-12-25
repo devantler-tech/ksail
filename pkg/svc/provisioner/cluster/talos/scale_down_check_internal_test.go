@@ -123,8 +123,9 @@ func useRunningFloatingIPConfig(t *testing.T, fixture *removalFixture) {
 	configs, err = configs.WithHetznerVIP(fixture.floatingAddress, "fixture-token")
 	require.NoError(t, err)
 
-	fixture.provisioner.hetznerOpts = &v1alpha1.OptionsHetzner{
-		FloatingIPEnabled: true, TokenEnvVar: "KSAIL_TEST_UNSET_HCLOUD_TOKEN",
+	fixture.provisioner.hetznerOpts = &v1alpha1.OptionsHetzner{ //nolint:gosec // env var name, not a credential
+		FloatingIPEnabled: true,
+		TokenEnvVar:       "KSAIL_TEST_UNSET_HCLOUD_TOKEN",
 	}
 	fixture.provisioner.nodeConfigFetcher = func(
 		context.Context, string,

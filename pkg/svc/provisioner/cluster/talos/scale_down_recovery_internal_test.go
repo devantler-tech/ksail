@@ -335,6 +335,7 @@ func TestUpdateRefusesFloatingIPChangeWithControlPlaneRemoval(t *testing.T) {
 			provisioner := &Provisioner{
 				hetznerOpts: &v1alpha1.OptionsHetzner{FloatingIPEnabled: test.enabled},
 			}
+
 			err := provisioner.validateControlPlaneReduction(
 				&v1alpha1.ClusterSpec{ControlPlanes: test.before},
 				&v1alpha1.ClusterSpec{ControlPlanes: test.after},

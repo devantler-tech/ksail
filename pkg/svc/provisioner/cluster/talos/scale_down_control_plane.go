@@ -105,10 +105,23 @@ func (p *Provisioner) checkControlPlaneRemoval(
 		return err
 	}
 
+	return removal.checkTargets(ctx, existing, targets)
+}
+
+// checkTargets refuses when the cluster cannot lose one of the servers now. It only reads.
+func (removal *controlPlaneRemoval) checkTargets(
+	ctx context.Context, existing, targets []*hcloud.Server,
+) error {
 	for _, server := range targets {
-		err = p.settleRemoval(ctx, 0, func(ctx context.Context) error {
-			_, err := p.readControlPlaneRemoval(
-				ctx, cloud, removal.clientset, existing, removal.floating, clusterName, server.Name,
+		err := removal.provisioner.settleRemoval(ctx, 0, func(ctx context.Context) error {
+			_, err := removal.provisioner.readControlPlaneRemoval(
+				ctx,
+				removal.cloud,
+				removal.clientset,
+				existing,
+				removal.floating,
+				removal.clusterName,
+				server.Name,
 			)
 
 			return err

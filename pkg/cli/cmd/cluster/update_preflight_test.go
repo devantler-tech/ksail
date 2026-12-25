@@ -103,6 +103,29 @@ func TestARefusedUpdateUpgradesNothing(t *testing.T) {
 	}
 }
 
+// A Kubernetes version that cannot be reached is refused before the distribution is upgraded.
+//
+//nolint:paralleltest // uses t.Chdir and replaces the process's stdout/stderr.
+func TestAnUnreachableKubernetesVersionUpgradesNoNode(t *testing.T) {
+	for name, pathErr := range map[string]error{"unreachable": errFixtureUpdateRefused, "reachable": nil} {
+		t.Run(name, func(t *testing.T) {
+			provisioner := waitingUpgraderFake(nil)
+			provisioner.distributionPin = "v1.13.0"
+			provisioner.inPlace = true
+			provisioner.pathErr = pathErr
+
+			_, _, err := executeUpdateCommandIn(t, provisioner, waitingTalosConfig(t))
+			require.ErrorIs(t, err, pathErr)
+
+			if pathErr != nil {
+				assert.Empty(t, provisioner.upgrades)
+			} else {
+				assert.Equal(t, []string{"distribution v1.13.0"}, provisioner.upgrades)
+			}
+		})
+	}
+}
+
 // One answer covers the upgrade and the changes after it. The reader holds only one.
 //
 //nolint:paralleltest // uses t.Chdir and replaces the process's stdout/stderr.
