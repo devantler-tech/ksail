@@ -10,6 +10,7 @@ import (
 	"github.com/devantler-tech/ksail/v7/pkg/cli/setup/localregistry"
 	dockerclient "github.com/devantler-tech/ksail/v7/pkg/client/docker"
 	"github.com/devantler-tech/ksail/v7/pkg/notify"
+	"github.com/devantler-tech/ksail/v7/pkg/svc/provisioner/registry"
 	"github.com/devantler-tech/ksail/v7/pkg/timer"
 	"github.com/spf13/cobra"
 )
@@ -87,6 +88,31 @@ func CleanupRegistriesByNetwork(
 	displayRegistryCleanupOutputWithTimer(cmd, tmr, registryNames)
 
 	return nil
+}
+
+// CleanupK3dNetwork removes the Docker network KSail created for a deleted K3s cluster.
+//
+// KSail creates that network before k3d runs, so that the mirror registries can join it. k3d then
+// treats it as an external network and leaves it behind on delete (#9083). Call this after the
+// registry cleanup, because a network that containers still use is kept. The other distributions
+// need no such step: Kind clusters share one network, and Talos and vCluster remove their own.
+func CleanupK3dNetwork(
+	cmd *cobra.Command,
+	clusterName string,
+	cleanupDeps CleanupDependencies,
+) error {
+	networkName := GetNetworkNameForDistribution(v1alpha1.DistributionK3s, clusterName)
+
+	return cleanupDeps.DockerInvoker(cmd, func(dockerClient dockerclient.Client) error {
+		err := registry.RemoveOwnedNetwork(
+			cmd.Context(), dockerClient, networkName, cmd.OutOrStdout(),
+		)
+		if err != nil {
+			return fmt.Errorf("clean up k3d network: %w", err)
+		}
+
+		return nil
+	})
 }
 
 // GetNetworkNameForDistribution returns the Docker network name for a given distribution.
