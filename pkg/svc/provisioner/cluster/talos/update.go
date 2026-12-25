@@ -904,6 +904,17 @@ func (p *Provisioner) detectOwnedFloatingIP(
 	return floatingIP, true, nil
 }
 
+// FloatingIPAddress returns the address of the cluster's floating IP. It is empty when the
+// cluster has none.
+func (p *Provisioner) FloatingIPAddress(ctx context.Context, name string) (string, error) {
+	floatingIP, _, err := p.detectOwnedFloatingIP(ctx, name)
+	if err != nil || floatingIP == nil {
+		return "", err
+	}
+
+	return floatingIP.IP.String(), nil
+}
+
 // classifyFloatingIPDetectionErr fails closed on every detection error while
 // floating-IP management is enabled. When management is disabled, ownership
 // collisions and context termination remain definitive, while transient

@@ -1,6 +1,10 @@
 package registry
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
+	"path/filepath"
+
 	"github.com/devantler-tech/ksail/v7/pkg/k8s"
 	"k8s.io/apimachinery/pkg/util/validation"
 )
@@ -19,6 +23,8 @@ const (
 	DefaultLocalArtifactTag = "dev"
 	// DefaultRepoName is used when no repository name can be derived.
 	DefaultRepoName = "ksail-workloads"
+	// volumeProjectHashBytes is how much of the project folder's hash a volume name holds.
+	volumeProjectHashBytes = 6
 )
 
 // SanitizeRepoName converts a source directory path into a DNS-compliant repository name.
@@ -72,4 +78,24 @@ func trimHyphens(value string) string {
 // For example: kind-default-local-registry, talos-default-local-registry.
 func BuildLocalRegistryName(clusterName string) string {
 	return BuildRegistryName(clusterName, LocalRegistryBaseName)
+}
+
+// BuildLocalRegistryVolumeName names the volume that holds what one project pushed for one cluster.
+// Projects often share the default image name and even the cluster name, so the project folder is
+// part of the name: a new cluster would otherwise deploy another project's workloads.
+func BuildLocalRegistryVolumeName(clusterName, projectDir string) string {
+	name := BuildLocalRegistryName(clusterName)
+	if projectDir == "" {
+		return name
+	}
+
+	// The same folder can be reached through a link, such as /tmp on macOS.
+	resolved, err := filepath.EvalSymlinks(projectDir)
+	if err == nil {
+		projectDir = resolved
+	}
+
+	sum := sha256.Sum256([]byte(projectDir))
+
+	return name + "-" + hex.EncodeToString(sum[:volumeProjectHashBytes])
 }
