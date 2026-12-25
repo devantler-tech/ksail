@@ -173,6 +173,15 @@ inputs:
       and the API is reachable on the node address. Needs an explicit --name.
     required: false
     default: "false"
+  control-plane-loss:
+    description: |
+      Hetzner + Talos only. When 'true', loses one of three control planes for good (the one
+      that holds the floating API address), and asserts that `ksail cluster update` plans to
+      add exactly that one, that etcd then has three voters that follow one leader, and that
+      a second update finds nothing to change. Needs an explicit --name and exactly three
+      control planes. See replace-lost-control-plane.sh.
+    required: false
+    default: "false"
   upload-artifacts:
     description: |
       Upload diagnostics and logs from inside this composite action. Callers
