@@ -604,6 +604,7 @@ func TestAutoscalerRecycleOfRemovedPoolDoesNotStartOver(t *testing.T) {
 	require.Equal(t, "2", fixture.removedPoolServers(t))
 
 	configs = patchedConfigs(t, "machine:\n  sysctls:\n    vm.max_map_count: \"262144\"\n")
+
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 
