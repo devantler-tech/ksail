@@ -2,6 +2,7 @@ package gkeprovisioner
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sync"
 
@@ -11,6 +12,8 @@ import (
 	"github.com/devantler-tech/ksail/v7/pkg/svc/provider/gcp"
 	"github.com/devantler-tech/ksail/v7/pkg/svc/provisioner/cluster/clustererr"
 	"golang.org/x/oauth2"
+	"google.golang.org/grpc/codes"
+	grpcstatus "google.golang.org/grpc/status"
 )
 
 // Provisioner manages Google Kubernetes Engine clusters via the native Go SDK.
@@ -133,10 +136,20 @@ func (p *Provisioner) Delete(ctx context.Context, name string) error {
 
 	err = p.client.DeleteCluster(ctx, p.project, location, target)
 	if err != nil {
+		if isNotFound(err) && p.confirmGone(ctx, location, target) {
+			err = fmt.Errorf("%w: %w", ErrClusterNotFound, err)
+		}
+
 		return fmt.Errorf("gke delete cluster: %w", err)
 	}
 
 	return nil
+}
+
+func isNotFound(err error) bool {
+	var grpcErr interface{ GRPCStatus() *grpcstatus.Status }
+
+	return errors.As(err, &grpcErr) && grpcErr.GRPCStatus().Code() == codes.NotFound
 }
 
 // Start resumes a GKE cluster by scaling every node pool back to its
@@ -202,18 +215,12 @@ func (p *Provisioner) Exists(ctx context.Context, name string) (bool, error) {
 		return false, nil
 	}
 
-	clusters, err := p.client.ListClusters(ctx, p.project, p.listLocation())
+	_, found, err := p.client.FindCluster(ctx, p.project, p.listLocation(), target)
 	if err != nil {
 		return false, fmt.Errorf("gke list clusters: %w", err)
 	}
 
-	for _, cluster := range clusters {
-		if cluster.GetName() == target {
-			return true, nil
-		}
-	}
-
-	return false, nil
+	return found, nil
 }
 
 // resolveName returns the caller-supplied name when set, otherwise falls
@@ -244,16 +251,22 @@ func (p *Provisioner) resolveLocation(ctx context.Context, clusterName string) (
 		return p.location, nil
 	}
 
-	clusters, err := p.client.ListClusters(ctx, p.project, gcp.AllLocations)
+	cluster, found, err := p.client.FindCluster(ctx, p.project, gcp.AllLocations, clusterName)
 	if err != nil {
 		return "", fmt.Errorf("resolve cluster location: %w", err)
 	}
 
-	for _, cluster := range clusters {
-		if cluster.GetName() == clusterName {
-			return cluster.GetLocation(), nil
-		}
+	if !found {
+		return "", fmt.Errorf("%w: %s", ErrClusterNotFound, clusterName)
 	}
 
-	return "", fmt.Errorf("%w: %s", ErrClusterNotFound, clusterName)
+	return cluster.GetLocation(), nil
+}
+
+// confirmGone looks for the cluster itself. A failed delete can also miss its own operation, which
+// says nothing about the cluster.
+func (p *Provisioner) confirmGone(ctx context.Context, location, name string) bool {
+	_, err := p.client.GetCluster(ctx, p.project, location, name)
+
+	return isNotFound(err)
 }

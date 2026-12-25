@@ -207,6 +207,22 @@ ksail --config ksail.prod.yaml workload validate
 
 See [Multi-Environment Workflows](/guides/multi-environment/) for how to structure per-environment config files.
 
+## Undefined Variables
+
+Placeholders keep schema checks working, but they also hide a variable that nothing defines. Flux 2.9 and later refuse to build such a manifest, so `workload validate` checks for it separately: for each Flux Kustomization with a `postBuild` in the validated folder that applies this repository, it runs Flux's own substitution on the objects the Kustomization applies and fails on every variable that would be refused.
+
+```text
+undefined Flux variable: Deployment web/sign-in spec.template.spec.containers[0].args[2] refers to ${seed}, which Flux Kustomization flux-system/apps (from clusters/prod) does not define
+```
+
+The usual cause is a shell script in a manifest whose own `${seed}` was meant for the shell. Write `$${seed}`, or set the label or annotation `kustomize.toolkit.fluxcd.io/substitute: disabled` on the object. If the variable is meant for Flux, define it or give it a default (`${seed:-value}`, or `${seed:-}` if empty is fine).
+
+- Names come from `postBuild.substitute` and from the keys of each `substituteFrom` ConfigMap or Secret. SOPS leaves a Secret's keys readable, so an encrypted Secret counts.
+- Sources are looked up only among the manifests that the same cluster folder delivers, so a variable that only another cluster defines is reported.
+- If a source is not among those manifests, optional or not, or Flux only merges into it, it may define anything. An undefined variable then gives a warning instead of a failure.
+- What a suspended Kustomization applies is not checked. If KSail cannot tell how Flux applies a folder, for example because two clusters patch it differently, that is reported too.
+- Flux 2.8 and earlier replace an undefined variable with nothing. If the `FluxInstance` in the same cluster folder or `spec.workload.flux.distributionVersion` pins such a version, or the `FluxInstance` turns off `StrictPostBuildSubstitutions`, you get a warning instead of a failure. A `FluxInstance` that no kustomization includes is not seen, so set `distributionVersion` then. Syntax that Flux cannot parse fails on every version, once at least one variable is defined.
+
 ## Supported Substitution Syntax
 
 KSail supports the standard Flux postBuild variable syntax:

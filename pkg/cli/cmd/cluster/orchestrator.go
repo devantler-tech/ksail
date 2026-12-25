@@ -1862,7 +1862,7 @@ func (o *updateOrchestrator) applyOrReportChanges(
 		return o.handleRecreateRequired(diff)
 	}
 
-	if !diff.HasInPlaceChanges() && !diff.HasRebootRequired() && !diff.HasRollingRecreate() {
+	if diff.TotalChanges() == 0 {
 		err := o.auditUnchangedUpdate(updater)
 		if err != nil {
 			return err
@@ -2016,6 +2016,7 @@ func applyInPlaceChanges(
 		RollingReboot:        true,
 		Force:                forceDrain,
 		AllowRollingRecreate: allowRolling,
+		Planned:              diff,
 	}
 
 	notify.Titlef(cmd.OutOrStdout(), "🔄", "Applying changes...")

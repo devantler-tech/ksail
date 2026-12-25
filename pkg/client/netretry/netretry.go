@@ -36,6 +36,10 @@ var transientTextPatterns = []string{
 // to avoid false positives on port numbers like ":5000".
 var httpStatusCodePattern = regexp.MustCompile(`\b(429|5\d{2})\b`)
 
+// streamIDPattern matches the number of an HTTP/2 stream, such as "stream ID 543", which is no
+// status code. Without this, a broken answer to a write could be repeated by chance.
+var streamIDPattern = regexp.MustCompile(`stream ID \d+`)
+
 // expiredRedirectPattern matches HTTP 618, the non-standard status GitHub answers when
 // it redirects a release download to a signed address that has already expired. A new
 // request gets a fresh address. HTTP/2 drops the "jwt:expired" reason text, so only the
@@ -98,7 +102,7 @@ func IsRetryable(err error) bool {
 
 	// Match HTTP 429/5xx numeric codes at word boundaries to avoid false positives
 	// on port numbers like ":5000". Uses regexp for precise matching.
-	if httpStatusCodePattern.MatchString(errMsg) {
+	if httpStatusCodePattern.MatchString(streamIDPattern.ReplaceAllString(errMsg, "")) {
 		return true
 	}
 

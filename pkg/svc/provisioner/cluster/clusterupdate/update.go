@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -18,6 +19,10 @@ var ErrWipeRequired = errors.New("partition wipe required")
 // rolling node replacement (e.g., a Hetzner server-type change) and --force was
 // not provided.
 var ErrRollingRecreateRequired = errors.New("rolling node replacement required")
+
+// ErrUnplannedDisruption is returned when an update finds a reboot, wipe or node replacement
+// that was not in the plan the user saw.
+var ErrUnplannedDisruption = errors.New("the update would do more than the plan showed")
 
 // MinControlPlanesForRollingReplace is the minimum number of control-plane nodes
 // required to replace control planes one at a time while preserving etcd quorum.
@@ -401,6 +406,10 @@ type UpdateOptions struct {
 	// server-type change). It is gated separately from Force so that confirming a
 	// rolling replacement never implicitly authorizes a partition wipe.
 	AllowRollingRecreate bool
+	// Planned is the plan the user saw. When it is set, an update that finds a reboot, wipe or
+	// node replacement outside it is refused before these changes start (#9131). It does not
+	// cover autoscaler servers that are replaced while the update is applied (#9175).
+	Planned *UpdateResult
 }
 
 // BeginUpdate runs the shared Update entry sequence: nil-guard the specs,
@@ -464,7 +473,7 @@ func RunUpdate(
 //   - If diffErr is non-nil, return it immediately.
 //   - If dry-run, return the diff immediately.
 //   - Create a mutable result from the diff.
-//   - If recreate-required changes exist, return an error.
+//   - If recreate-required changes, or disruptive changes outside opts.Planned, exist, return an error.
 //
 // Returns (result, true, nil) when the caller should continue applying changes.
 // Returns (result, false, nil/err) when the caller should return result as-is.
@@ -487,6 +496,14 @@ func PrepareUpdate(
 	if diff.HasRecreateRequired() {
 		return result, false, fmt.Errorf("%w: %d changes require recreation",
 			recreateErr, len(diff.RecreateRequired))
+	}
+
+	unplanned := unplannedDisruption(opts.Planned, diff)
+	if len(unplanned) > 0 {
+		return result, false, fmt.Errorf(
+			"%w: %s; these changes were not started, run the update again to see the full plan",
+			ErrUnplannedDisruption, strings.Join(unplanned, ", "),
+		)
 	}
 
 	// Wipe-required changes need explicit --force confirmation
@@ -616,4 +633,31 @@ func ExtractTag(image string) string {
 	}
 
 	return ""
+}
+
+// unplannedDisruption returns the fields whose change reboots, wipes or replaces nodes in found
+// but not in planned. Without a plan there is nothing to compare with.
+func unplannedDisruption(planned, found *UpdateResult) []string {
+	if planned == nil {
+		return nil
+	}
+
+	expected := make(map[string]bool)
+	for _, change := range disruptiveChanges(planned) {
+		expected[change.Field] = true
+	}
+
+	var unplanned []string
+
+	for _, change := range disruptiveChanges(found) {
+		if !expected[change.Field] {
+			unplanned = append(unplanned, change.Field)
+		}
+	}
+
+	return unplanned
+}
+
+func disruptiveChanges(diff *UpdateResult) []Change {
+	return slices.Concat(diff.RebootRequired, diff.WipeRequired, diff.RollingRecreate)
 }

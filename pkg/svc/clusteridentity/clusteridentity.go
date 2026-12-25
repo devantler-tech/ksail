@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/devantler-tech/ksail/v7/pkg/k8s"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -84,7 +85,7 @@ func Write(ctx context.Context, client kubernetes.Interface, marker Marker) erro
 	// Another writer may change the marker between the read and the write: retry from a fresh
 	// read on a conflict, or when it was created after our read found none.
 	//nolint:wrapcheck // writeOnce already wraps every error it returns with its own context.
-	return retry.OnError(retry.DefaultBackoff, isWriteRace, func() error {
+	return k8s.RetryOnWriteRace(retry.DefaultBackoff, func() error {
 		return writeOnce(ctx, configMaps, data)
 	})
 }
@@ -149,10 +150,6 @@ func createKubeSystem(ctx context.Context, client kubernetes.Interface) error {
 func isNotYetReachable(err error) bool {
 	return utilnet.IsConnectionRefused(err) || utilnet.IsConnectionReset(err) ||
 		utilnet.IsProbableEOF(err) || apierrors.IsServiceUnavailable(err)
-}
-
-func isWriteRace(err error) bool {
-	return apierrors.IsConflict(err) || apierrors.IsAlreadyExists(err)
 }
 
 // writeOnce creates the marker or replaces the data of the one it just read.

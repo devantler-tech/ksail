@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -332,6 +333,53 @@ func TestReleaseLabelsFailClosedWhenTheReleaseRecordIsUnreadable(t *testing.T) {
 	assert.Nil(t, labels)
 }
 
+// The check makes several requests. A connection that breaks during any one of them must not fail it.
+func TestReleaseLabelsSurviveOneBrokenAnswer(t *testing.T) {
+	deployment := `{"group":"apps","kind":"Deployment","namespace":"cert-manager","name":"cert-manager"}`
+	fixture := argoOwnershipFixture{
+		items: []string{argoApplication("certs", inClusterDestination, deployment)},
+	}
+
+	t.Setenv("HELM_DRIVER", "secret")
+
+	records := releaseSecretList(t)
+
+	for broken := int64(1); ; broken++ {
+		var requests atomic.Int64
+
+		server := httptest.NewServer(http.HandlerFunc(
+			func(response http.ResponseWriter, request *http.Request) {
+				response.Header().Set("Content-Type", "application/json")
+
+				if requests.Add(1) == broken {
+					// Less arrives than announced, so the client sees the connection break.
+					response.Header().Set("Content-Length", "1000")
+					_, _ = response.Write([]byte("{"))
+
+					return
+				}
+
+				serveArgoOwnership(response, request, fixture, records)
+			},
+		))
+		client := helm.NewClientFromParts(nil, argoTestSettings(t, server.URL))
+
+		labels, err := client.GetReleaseStorageLabels(
+			t.Context(), argoReleaseName, argoReleaseNamespace,
+		)
+
+		server.Close()
+		require.NoError(t, err, "request %d", broken)
+		assert.Equal(t, "argocd/certs", labels[helm.ArgoCDManagedByLabel], "request %d", broken)
+
+		if requests.Load() < broken {
+			require.Greater(t, broken, int64(3), "the check makes at least three requests")
+
+			return
+		}
+	}
+}
+
 func TestReleaseLabelsArgoCDLookupHonoursTheCallerDeadline(t *testing.T) {
 	t.Setenv("HELM_DRIVER", "secret")
 
@@ -459,21 +507,28 @@ func newArgoOwnershipClient(
 
 	server := httptest.NewServer(http.HandlerFunc(
 		func(response http.ResponseWriter, request *http.Request) {
-			response.Header().Set("Content-Type", "application/json")
-
-			switch request.URL.Path {
-			case "/apis/argoproj.io/v1alpha1/applications":
-				writeArgoApplications(response, request, fixture)
-			case "/api/v1/secrets":
-				writeArgoClusterSecrets(response, fixture)
-			default:
-				writeArgoReleaseSecrets(response, request, records)
-			}
+			serveArgoOwnership(response, request, fixture, records)
 		},
 	))
 	t.Cleanup(server.Close)
 
 	return helm.NewClientFromParts(nil, argoTestSettings(t, server.URL))
+}
+
+func serveArgoOwnership(
+	response http.ResponseWriter, request *http.Request, fixture argoOwnershipFixture,
+	records storedRecords,
+) {
+	response.Header().Set("Content-Type", "application/json")
+
+	switch request.URL.Path {
+	case "/apis/argoproj.io/v1alpha1/applications":
+		writeArgoApplications(response, request, fixture)
+	case "/api/v1/secrets":
+		writeArgoClusterSecrets(response, fixture)
+	default:
+		writeArgoReleaseSecrets(response, request, records)
+	}
 }
 
 func writeArgoApplications(

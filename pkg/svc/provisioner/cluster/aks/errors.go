@@ -1,6 +1,11 @@
 package aksprovisioner
 
-import "errors"
+import (
+	"errors"
+	"fmt"
+
+	"github.com/devantler-tech/ksail/v7/pkg/svc/provisioner/cluster/clustererr"
+)
 
 // ErrClientRequired is returned when an AKS client is not supplied.
 var ErrClientRequired = errors.New("aks client is required")
@@ -22,5 +27,6 @@ var ErrClusterSpecRequired = errors.New("aks cluster spec is required")
 var ErrResourceGroupRequired = errors.New("azure resource group is required")
 
 // ErrClusterNotFound is returned when a cluster's resource group cannot be
-// resolved because no cluster with that name exists in the subscription.
-var ErrClusterNotFound = errors.New("aks cluster not found")
+// resolved because no cluster with that name exists in the subscription. It is
+// a clustererr.ErrClusterNotFound, like that of every other provisioner.
+var ErrClusterNotFound = fmt.Errorf("aks %w", clustererr.ErrClusterNotFound)

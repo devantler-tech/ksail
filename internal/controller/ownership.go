@@ -14,8 +14,10 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	apimeta "k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/client-go/util/retry"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	logf "sigs.k8s.io/controller-runtime/pkg/log"
 )
 
 // Reasons of the Owned condition.
@@ -34,6 +36,9 @@ const (
 	reasonExistsCheckFailed = "ExistsCheckFailed"
 )
 
+// errPartlyGone is reported when a delete cannot find the cluster, but parts of it still exist.
+var errPartlyGone = errors.New("parts of the cluster still exist, delete them with your provider")
+
 // errNotOwned is reported when the expected name belongs to something the operator did not create.
 var errNotOwned = errors.New("this name is taken by something the operator did not create")
 
@@ -48,7 +53,7 @@ func (r *ClusterReconciler) ensureOwned(
 	before := cluster.Status.DeepCopy()
 
 	if ownedByRecord(cluster) {
-		return nil
+		return r.completeRecord(ctx, cluster)
 	}
 
 	if managedBefore(cluster) {
@@ -84,6 +89,21 @@ func (r *ClusterReconciler) ensureOwned(
 	}
 
 	return r.updateStatusIfChanged(ctx, cluster, before)
+}
+
+// completeRecord writes down which cluster the operator owns when an earlier version recorded less,
+// or an outdated Cluster definition dropped it. The spec was checked against what is there. A plain
+// update leaves the time of the last reconcile alone: with an outdated definition a new time would
+// be the only change, and start the next reconcile at once, without end.
+func (r *ClusterReconciler) completeRecord(ctx context.Context, cluster *v1alpha1.Cluster) error {
+	identity, place := clusterIdentity(cluster), clusterPlace(cluster)
+	if cluster.Status.OwnedCluster == identity && cluster.Status.OwnedPlace == place {
+		return nil
+	}
+
+	cluster.Status.OwnedCluster, cluster.Status.OwnedPlace = identity, place
+
+	return r.updateStatus(ctx, cluster)
 }
 
 // takenBy names what already exists under the name of the cluster, or returns "" when the name is
@@ -156,19 +176,60 @@ func (r *ClusterReconciler) dropBaselines(ctx context.Context, cluster *v1alpha1
 // withdrawAfterFailedCreate takes the ownership record back when a failed create left no cluster.
 // Otherwise a cluster that someone else creates later under the same name would count as the
 // operator's. The record stays when the provider does not answer: the cluster may be there.
-func withdrawAfterFailedCreate(
+func (r *ClusterReconciler) withdrawAfterFailedCreate(
 	ctx context.Context,
 	cluster *v1alpha1.Cluster,
 	provisioner clusterprovisioner.Provisioner,
-) {
+) error {
 	exists, err := provisioner.Exists(ctx, ProvisionedName(cluster))
 	if err != nil || exists {
-		return
+		return nil //nolint:nilerr // The failed create is reported; the record must stay.
 	}
 
 	setOwned(
 		cluster, metav1.ConditionFalse, reasonNotCreated, "The create failed and left no cluster",
 	)
+
+	return r.storeOwned(ctx, cluster)
+}
+
+// storeOwned writes the Owned condition to the stored resource, also when that was changed since it
+// was read. A create takes minutes, and a plain status update would then be refused.
+func (r *ClusterReconciler) storeOwned(ctx context.Context, cluster *v1alpha1.Cluster) error {
+	owned := apimeta.FindStatusCondition(cluster.Status.Conditions, v1alpha1.ConditionOwned)
+
+	err := retry.RetryOnConflict(retry.DefaultRetry, func() error {
+		stored := &v1alpha1.Cluster{}
+
+		err := r.reader().Get(ctx, client.ObjectKeyFromObject(cluster), stored)
+		if err != nil {
+			return err //nolint:wrapcheck // Wrapped below; the retry reads the plain error.
+		}
+
+		if stored.UID != cluster.UID {
+			return nil
+		}
+
+		apimeta.RemoveStatusCondition(&stored.Status.Conditions, v1alpha1.ConditionOwned)
+		apimeta.SetStatusCondition(&stored.Status.Conditions, *owned)
+
+		err = r.Status().Update(ctx, stored)
+		if err != nil {
+			return err //nolint:wrapcheck // Wrapped below; the retry reads the plain error.
+		}
+
+		// The caller reports the failure next, on top of this write. The generation stays: this
+		// attempt was for the spec that was read.
+		cluster.ResourceVersion = stored.ResourceVersion
+		stored.Status.DeepCopyInto(&cluster.Status)
+
+		return nil
+	})
+	if client.IgnoreNotFound(err) != nil {
+		return fmt.Errorf("withdraw the ownership record: %w", err)
+	}
+
+	return nil
 }
 
 // deleteLeftovers removes what a failed create may have left behind, such as a network. It does
@@ -188,10 +249,39 @@ func (r *ClusterReconciler) deleteLeftovers(ctx context.Context, cluster *v1alph
 		return nil
 	}
 
-	err = provisioner.Delete(ctx, ProvisionedName(cluster))
-	if err != nil && !errors.Is(err, clustererr.ErrClusterNotFound) {
+	err = deleteIfPresent(ctx, provisioner, cluster)
+	if err != nil {
 		return fmt.Errorf("delete what the failed create left: %w", err)
 	}
+
+	return nil
+}
+
+// deleteIfPresent deletes the cluster. One that is already gone counts as deleted, or its resource
+// could never be removed. A delete may look at one part only, such as the network, so the cluster
+// counts as gone only when its lookup finds nothing either.
+func deleteIfPresent(
+	ctx context.Context,
+	provisioner clusterprovisioner.Provisioner,
+	cluster *v1alpha1.Cluster,
+) error {
+	name := ProvisionedName(cluster)
+
+	err := provisioner.Delete(ctx, name)
+	if !errors.Is(err, clustererr.ErrClusterNotFound) {
+		return err //nolint:wrapcheck // The callers say what was being deleted.
+	}
+
+	exists, existsErr := provisioner.Exists(ctx, name)
+	if existsErr != nil {
+		return fmt.Errorf("look for the cluster after %w: %w", err, existsErr)
+	}
+
+	if exists {
+		return fmt.Errorf("%w: %w", errPartlyGone, err)
+	}
+
+	logf.FromContext(ctx).Info("the cluster is already gone", "cluster", name)
 
 	return nil
 }
@@ -206,13 +296,14 @@ func createFailed(cluster *v1alpha1.Cluster) bool {
 		return false
 	}
 
-	// An outdated Cluster definition drops the identity. The spec is then the same if nothing in the
-	// resource was changed.
-	if cluster.Status.OwnedCluster == "" {
+	// An outdated Cluster definition drops the record, and an earlier version wrote no place. The spec
+	// is then the same if nothing in the resource was changed.
+	if cluster.Status.OwnedCluster == "" ||
+		(cluster.Status.OwnedPlace == "" && clusterPlace(cluster) != "") {
 		return owned.ObservedGeneration == cluster.Generation
 	}
 
-	return cluster.Status.OwnedCluster == clusterIdentity(cluster)
+	return standsForOwned(cluster)
 }
 
 // refuse reports a cluster that is not the operator's. Any other error is only retried, because the
@@ -240,6 +331,7 @@ func (r *ClusterReconciler) refuse(
 
 func recordOwned(cluster *v1alpha1.Cluster, reason, message string) {
 	cluster.Status.OwnedCluster = clusterIdentity(cluster)
+	cluster.Status.OwnedPlace = clusterPlace(cluster)
 	setOwned(cluster, metav1.ConditionTrue, reason, message)
 }
 

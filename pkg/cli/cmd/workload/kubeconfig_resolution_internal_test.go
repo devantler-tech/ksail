@@ -1,6 +1,7 @@
 package workload
 
 import (
+	"bytes"
 	"os"
 	"path/filepath"
 	"testing"
@@ -58,4 +59,40 @@ func TestWrapWithKubeconfigResolution(t *testing.T) {
 			assert.Equal(t, filepath.Join(canonicalDir, test.want), used)
 		})
 	}
+}
+
+// TestWorkloadCommandWarnsAboutIgnoredKeys keeps a misspelled key from passing without a word, in a
+// real workload command.
+func TestWorkloadCommandWarnsAboutIgnoredKeys(t *testing.T) {
+	t.Chdir(t.TempDir())
+	t.Setenv("KUBECONFIG", "/other/cluster")
+	require.NoError(t, os.WriteFile(
+		"ksail.yaml", []byte("spec:\n  cluster:\n    connection:\n      kubeconfg: mine\n"), 0o600,
+	))
+
+	var output, errorOutput bytes.Buffer
+
+	cmd := NewGetCmd()
+	cmd.SetOut(&output)
+	cmd.SetErr(&errorOutput)
+
+	require.NoError(t, cmd.PersistentPreRunE(cmd, nil))
+	assert.Empty(t, output.String())
+	assert.Contains(t, errorOutput.String(), "field: spec.cluster.connection.kubeconfg")
+
+	errorOutput.Reset()
+
+	imageCmd := &cobra.Command{Use: "import"}
+	imageCmd.SetOut(&output)
+	imageCmd.SetErr(&errorOutput)
+
+	_, err := ExportLoadImageConfig(imageCmd)
+	require.NoError(t, err)
+	assert.Empty(t, output.String())
+	assert.Contains(
+		t,
+		errorOutput.String(),
+		"field: spec.cluster.connection.kubeconfg",
+		"import and export",
+	)
 }

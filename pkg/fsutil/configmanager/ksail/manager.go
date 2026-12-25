@@ -155,6 +155,20 @@ func (m *ConfigManager) TypedFlag(name string) string {
 	return m.typedFlags[name]
 }
 
+// ProjectDir is the folder of the config file, or the working directory without one.
+func (m *ConfigManager) ProjectDir() (string, error) {
+	if m.configFileFound && m.Viper.ConfigFileUsed() != "" {
+		return filepath.Dir(m.Viper.ConfigFileUsed()), nil
+	}
+
+	workingDir, err := os.Getwd()
+	if err != nil {
+		return "", fmt.Errorf("failed to get working directory: %w", err)
+	}
+
+	return workingDir, nil
+}
+
 // shouldSkipValidation determines if validation should be skipped.
 // Validation is skipped when:
 //   - Explicitly requested via skipValidation parameter.
@@ -338,6 +352,13 @@ func (m *ConfigManager) readConfig(silent bool) error {
 		return err
 	}
 
+	if m.ConfigFile == "" {
+		err = checkNearestConfigLink()
+		if err != nil {
+			return err
+		}
+	}
+
 	err = m.Viper.ReadInConfig()
 	if err != nil {
 		if _, ok := errors.AsType[viper.ConfigFileNotFoundError](err); !ok {
@@ -357,7 +378,11 @@ func (m *ConfigManager) readConfig(silent bool) error {
 		m.notifyConfigFound()
 		// Surface keys the decoder is about to drop, so a misspelled or
 		// misplaced setting is not mistaken for an applied one.
-		m.warnUnknownConfigKeys()
+		m.warnUnknownConfigKeys(m.Writer)
+
+		if m.command != nil {
+			markUnknownKeysWarned(m.command)
+		}
 	}
 
 	return nil
@@ -495,21 +520,9 @@ func (m *ConfigManager) makePathAbsolute(relativePath string) (string, error) {
 		return relativePath, nil
 	}
 
-	// Path is relative - make it absolute
-	var basePath string
-
-	if m.configFileFound && m.Viper.ConfigFileUsed() != "" {
-		// Make it relative to the config file's directory
-		configDir := filepath.Dir(m.Viper.ConfigFileUsed())
-		basePath = configDir
-	} else {
-		// No config file - use current working directory
-		var err error
-
-		basePath, err = os.Getwd()
-		if err != nil {
-			return "", fmt.Errorf("failed to get working directory: %w", err)
-		}
+	basePath, err := m.ProjectDir()
+	if err != nil {
+		return "", err
 	}
 
 	return filepath.Join(basePath, relativePath), nil
