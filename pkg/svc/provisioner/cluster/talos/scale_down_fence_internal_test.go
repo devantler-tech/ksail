@@ -69,6 +69,7 @@ type fenceStep struct {
 func (fixture *removalFixture) traceFence(request *http.Request) {
 	fence := &fixture.fence
 	path := request.URL.Path
+
 	var name string
 
 	switch {
