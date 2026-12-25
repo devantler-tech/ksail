@@ -42,7 +42,7 @@ func nodeAPI(requests *[]string, nodeAddress string, status int) http.HandlerFun
 		if request.URL.Path == "/api/v1/nodes" {
 			name := "scale-cluster-control-plane-1"
 			if nodeAddress == otherCluster {
-				name = "unrelated-control-plane-1"
+				name = "scale-cluster-2-control-plane-1"
 			}
 
 			_, _ = fmt.Fprintf(

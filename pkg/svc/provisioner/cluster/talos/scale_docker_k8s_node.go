@@ -71,8 +71,8 @@ func (p *Provisioner) findDockerK8sNode(
 	defer cancel()
 
 	node, err := clientset.CoreV1().Nodes().Get(getCtx, nodeName, metav1.GetOptions{})
-	if apierrors.IsNotFound(err) && !hasNodeOf(getCtx, clientset, clusterName) {
-		return nil, "", errDifferentCluster
+	if apierrors.IsNotFound(err) {
+		return nil, "", missingNodeError(ctx, clientset, clusterName, err)
 	}
 
 	if err != nil {
@@ -87,14 +87,28 @@ func (p *Provisioner) findDockerK8sNode(
 	return clientset, string(node.UID), nil
 }
 
-// hasNodeOf reports whether Kubernetes lists a node of the cluster.
-func hasNodeOf(ctx context.Context, clientset kubernetes.Interface, clusterName string) bool {
-	nodes, err := clientset.CoreV1().Nodes().List(ctx, metav1.ListOptions{})
+// missingNodeError tells a node that never joined from a context for another cluster: only the
+// first returns notFound.
+func missingNodeError(
+	ctx context.Context,
+	clientset kubernetes.Interface,
+	clusterName string,
+	notFound error,
+) error {
+	listCtx, cancel := context.WithTimeout(ctx, removedK8sNodeTimeout)
+	defer cancel()
+
+	nodes, err := clientset.CoreV1().Nodes().List(listCtx, metav1.ListOptions{})
 	if err != nil {
-		return false
+		return fmt.Errorf("list nodes: %w", err)
 	}
 
-	return slices.ContainsFunc(nodes.Items, func(node corev1.Node) bool {
-		return strings.HasPrefix(node.Name, clusterName+"-")
-	})
+	for _, node := range nodes.Items {
+		suffix, found := strings.CutPrefix(node.Name, clusterName+"-")
+		if found && (strings.HasPrefix(suffix, "control") || strings.HasPrefix(suffix, "worker")) {
+			return fmt.Errorf("get node: %w", notFound)
+		}
+	}
+
+	return errDifferentCluster
 }

@@ -119,12 +119,16 @@ func (p *Provisioner) getDockerNodesByRole(
 		}
 
 		address := dockerInventoryAddress(ctr)
-		if address == "" {
+		if address == "" && len(ctr.Names) > 0 {
 			return nil, fmt.Errorf(
 				"%w: start %s, then try again",
 				errDockerInventoryMissingAddress,
-				strings.TrimPrefix(strings.Join(ctr.Names, ", "), "/"),
+				strings.TrimPrefix(ctr.Names[0], "/"),
 			)
+		}
+
+		if address == "" {
+			return nil, errDockerInventoryMissingAddress
 		}
 
 		nodes = append(nodes, nodeWithRole{IP: address, Role: role})

@@ -5,7 +5,9 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strings"
 
+	"github.com/devantler-tech/ksail/v7/pkg/client/docker"
 	talosconfigmanager "github.com/devantler-tech/ksail/v7/pkg/fsutil/configmanager/talos"
 	"github.com/devantler-tech/ksail/v7/pkg/svc/provisioner/registry"
 	"github.com/docker/docker/api/types/container"
@@ -13,94 +15,170 @@ import (
 	talosconfig "github.com/siderolabs/talos/pkg/machinery/config"
 )
 
-// useClusterMirrors gives the configs for new nodes the registry mirrors of the cluster.
+// clusterMirror is the registry container that a cluster has for a registry host.
+type clusterMirror struct {
+	// address is where nodes reach the container.
+	address string
+	// unnamed is the address in the project files, without the name of the cluster. Nothing
+	// answers there.
+	unnamed string
+	// exists reports whether the cluster has the container.
+	exists bool
+}
+
+// in reports whether the addresses of a mirror have the one of the container.
+func (m clusterMirror) in(endpoints []string) bool {
+	return slices.Contains(endpoints, m.address) || slices.Contains(endpoints, m.unnamed)
+}
+
+// useClusterMirrors gives the configs for new nodes the addresses of the registry containers that
+// KSail created for the cluster. The project files do not have the container names, and a running
+// node can have wrong ones, when an older KSail added it. So the containers decide. Every other
+// address and setting stays the way the project files have it. Only Docker clusters have them.
 func (p *Provisioner) useClusterMirrors(
 	ctx context.Context,
 	clusterName string,
 	running talosconfig.Provider,
 	configs *talosconfigmanager.Configs,
 ) error {
-	mirrors, err := p.clusterMirrors(ctx, clusterName, running)
+	if !p.isDockerProvider() {
+		return nil
+	}
+
+	containers, err := p.registryContainers(ctx, clusterName)
 	if err != nil {
 		return err
 	}
 
-	err = configs.ApplyMirrorRegistries(mirrors)
+	configured := []map[string][]string{
+		mirrorEndpoints(running),
+		mirrorEndpoints(configs.ControlPlane()),
+		mirrorEndpoints(configs.Worker()),
+	}
+	mirrors := p.clusterMirrors(clusterName, configured, containers)
+
+	err = configs.UpdateMirrorEndpoints(func(endpoints map[string][]string) {
+		for host, mirror := range mirrors {
+			setClusterMirror(endpoints, host, mirror)
+		}
+	})
 	if err != nil {
-		return fmt.Errorf("apply the registry mirrors: %w", err)
+		return fmt.Errorf("set the registry mirrors: %w", err)
 	}
 
 	return nil
 }
 
-// clusterMirrors returns the mirrors that new nodes reach through the registry containers KSail
-// created for the cluster. The project files do not have those container names. A running node can
-// have the wrong ones, when an older KSail added it, so the containers decide. Every other
-// registry setting comes from the project files, because it can differ between control planes and
-// workers. The containers have the logins themselves. Only Docker clusters have them.
+// clusterMirrors returns the mirrors of KSail by registry host, and warns about those that do not
+// work.
 func (p *Provisioner) clusterMirrors(
-	ctx context.Context,
 	clusterName string,
-	running talosconfig.Provider,
-) ([]talosconfigmanager.MirrorRegistry, error) {
-	if !p.isDockerProvider() {
-		return nil, nil
-	}
+	configured []map[string][]string,
+	containers map[string]container.Summary,
+) map[string]clusterMirror {
+	mirrors := map[string]clusterMirror{}
 
-	runningEndpoints := mirrorEndpoints(running)
-	projectEndpoints := mirrorEndpoints(p.talosConfigs.ControlPlane())
-	maps.Copy(projectEndpoints, mirrorEndpoints(p.talosConfigs.Worker()))
+	for _, host := range mirrorHosts(clusterName, configured, containers) {
+		name := registry.BuildRegistryName(clusterName, host)
+		ctr, exists := containers[name]
+		mirror := clusterMirror{
+			address: mirrorAddress(clusterName, host),
+			unnamed: mirrorAddress("", host),
+			exists:  exists,
+		}
+		isUsed := slices.ContainsFunc(configured, func(endpoints map[string][]string) bool {
+			return mirror.in(endpoints[host])
+		})
 
-	// The project files win: they can replace a mirror of KSail with another address.
-	configured := maps.Clone(runningEndpoints)
-	maps.Copy(configured, projectEndpoints)
-
-	if len(configured) == 0 {
-		return nil, nil
-	}
-
-	containers, err := p.containerNames(ctx, clusterName)
-	if err != nil {
-		return nil, err
-	}
-
-	mirrors := make([]talosconfigmanager.MirrorRegistry, 0, len(configured))
-
-	for _, host := range slices.Sorted(maps.Keys(configured)) {
-		spec := []registry.MirrorSpec{{Host: host}}
-		mirror := registry.BuildTalosMirrorRegistries(spec, clusterName)[0]
-		unnamed := registry.BuildTalosMirrorRegistries(spec, "")[0]
-
-		if !slices.Equal(configured[host], mirror.Endpoints) &&
-			!slices.Equal(configured[host], unnamed.Endpoints) {
+		if !exists && !isUsed {
 			continue
 		}
 
-		_, inProject := projectEndpoints[host]
+		mirrors[host] = mirror
 
 		switch {
-		case slices.Contains(containers, "/"+registry.BuildRegistryName(clusterName, host)):
-			mirrors = append(mirrors, mirror)
-		case inProject:
+		case !exists:
+			p.logf("  ⚠ The registry mirror for %s has no container in this cluster, so new nodes "+
+				"do not use it. Recreate the cluster to add the mirror\n", host)
+		case ctr.State != container.StateRunning:
 			p.logf(
-				"  ⚠ The registry mirror for %s has no container in this cluster, so new nodes "+
-					"cannot use it. Recreate the cluster to add the mirror\n",
+				"  ⚠ The registry mirror for %s is stopped. Start the container %s\n",
 				host,
+				name,
 			)
 		}
 	}
 
-	return mirrors, nil
+	return mirrors
+}
+
+// mirrorHosts returns the registry hosts of the configs and of the containers.
+func mirrorHosts(
+	clusterName string,
+	configured []map[string][]string,
+	containers map[string]container.Summary,
+) []string {
+	hosts := map[string]struct{}{}
+
+	for _, endpoints := range configured {
+		for host := range endpoints {
+			hosts[host] = struct{}{}
+		}
+	}
+
+	// A registry can be missing in every config that KSail reads here.
+	for name, ctr := range containers {
+		host := strings.TrimPrefix(name, clusterName+"-")
+		if ctr.Labels[docker.RegistryClusterLabelKey] == clusterName &&
+			strings.Contains(host, ".") {
+			hosts[host] = struct{}{}
+		}
+	}
+
+	return slices.Sorted(maps.Keys(hosts))
+}
+
+// setClusterMirror sets the address of a registry container, and keeps the other addresses.
+func setClusterMirror(endpoints map[string][]string, host string, mirror clusterMirror) {
+	addresses, configured := endpoints[host]
+
+	switch {
+	case !mirror.exists:
+		addresses = slices.DeleteFunc(slices.Clone(addresses), func(address string) bool {
+			return address == mirror.address || address == mirror.unnamed
+		})
+		if len(addresses) == 0 {
+			delete(endpoints, host)
+
+			return
+		}
+	case !configured:
+		addresses = []string{mirror.address}
+	case mirror.in(addresses):
+		others := slices.DeleteFunc(slices.Clone(addresses), func(address string) bool {
+			return address == mirror.address || address == mirror.unnamed
+		})
+		addresses = append([]string{mirror.address}, others...)
+	}
+
+	endpoints[host] = addresses
+}
+
+// mirrorAddress returns the address of the registry container for a host.
+func mirrorAddress(clusterName, host string) string {
+	return registry.BuildTalosMirrorRegistries(
+		[]registry.MirrorSpec{{Host: host}}, clusterName,
+	)[0].Endpoints[0]
 }
 
 // mirrorEndpoints returns the addresses of each registry mirror in a node's config.
 func mirrorEndpoints(config talosconfig.Provider) map[string][]string {
-	endpoints := map[string][]string{}
-
 	if config == nil || config.RawV1Alpha1() == nil ||
 		config.RawV1Alpha1().MachineConfig == nil {
-		return endpoints
+		return nil
 	}
+
+	endpoints := map[string][]string{}
 
 	//nolint:staticcheck // MachineRegistries is deprecated but still functional in Talos v1.x
 	for host, mirror := range config.RawV1Alpha1().MachineConfig.MachineRegistries.RegistryMirrors {
@@ -112,21 +190,32 @@ func mirrorEndpoints(config talosconfig.Provider) map[string][]string {
 	return endpoints
 }
 
-// containerNames returns the names of the containers that start with the name of the cluster, the
-// way Docker writes them, with a leading slash.
-func (p *Provisioner) containerNames(ctx context.Context, clusterName string) ([]string, error) {
-	containers, err := p.dockerClient.ContainerList(ctx, container.ListOptions{
+// registryContainers returns the registry containers of a cluster by name. Containers from an
+// older KSail do not say which cluster they belong to.
+func (p *Provisioner) registryContainers(
+	ctx context.Context,
+	clusterName string,
+) (map[string]container.Summary, error) {
+	found, err := p.dockerClient.ContainerList(ctx, container.ListOptions{
 		All:     true,
-		Filters: filters.NewArgs(filters.Arg("name", "^/"+clusterName+"-")),
+		Filters: filters.NewArgs(filters.Arg("label", docker.RegistryLabelKey)),
 	})
 	if err != nil {
 		return nil, fmt.Errorf("list the registry containers: %w", err)
 	}
 
-	names := make([]string, 0, len(containers))
-	for _, ctr := range containers {
-		names = append(names, ctr.Names...)
+	containers := map[string]container.Summary{}
+
+	for _, ctr := range found {
+		owner := ctr.Labels[docker.RegistryClusterLabelKey]
+		if owner != "" && owner != clusterName {
+			continue
+		}
+
+		for _, name := range ctr.Names {
+			containers[strings.TrimPrefix(name, "/")] = ctr
+		}
 	}
 
-	return names, nil
+	return containers, nil
 }

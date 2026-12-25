@@ -3,6 +3,7 @@ package talosprovisioner_test
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -13,6 +14,7 @@ import (
 	"github.com/devantler-tech/ksail/v7/pkg/svc/provisioner/cluster/clusterupdate"
 	talosprovisioner "github.com/devantler-tech/ksail/v7/pkg/svc/provisioner/cluster/talos"
 	"github.com/docker/docker/api/types/container"
+	"github.com/docker/docker/api/types/filters"
 	"github.com/docker/docker/api/types/network"
 	talosconfig "github.com/siderolabs/talos/pkg/machinery/config"
 	v1alpha1talos "github.com/siderolabs/talos/pkg/machinery/config/types/v1alpha1"
@@ -48,9 +50,7 @@ func TestAddedDockerNodeUsesTheMirrorsOfTheCluster(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	provisioner, output := syncWithRunning(t, clusterName, project, running)
-
-	assert.NotContains(t, output, "has no container")
+	provisioner, _ := syncWithRunning(t, clusterName, project, running)
 
 	worker := registriesOf(t, provisioner, talosprovisioner.RoleWorker)
 	controlPlane := registriesOf(t, provisioner, talosprovisioner.RoleControlPlane)
@@ -69,35 +69,112 @@ func TestAddedDockerNodeUsesTheMirrorsOfTheCluster(t *testing.T) {
 	assert.NotContains(t, controlPlane.RegistryConfig, "registry.example.com")
 }
 
-// An older KSail gave the nodes it added an address without the name of the cluster, and that node
-// can be the first control plane.
-func TestAddedDockerNodeDoesNotGetABrokenMirrorFromTheCluster(t *testing.T) {
+// mirrorCase is a registry mirror in the project files, and what a new node gets.
+type mirrorCase struct {
+	host    string
+	project []string
+	want    []string
+	warning string
+}
+
+func mirrorCases() map[string]mirrorCase {
+	const (
+		noContainer = "The registry mirror for %s has no container"
+		stopped     = "The registry mirror for %s is stopped. Start the container mirrored-%[1]s"
+	)
+
+	return map[string]mirrorCase{
+		"address without the name of the cluster": {
+			host:    "ghcr.io",
+			project: []string{"http://ghcr.io:5000"},
+			want:    []string{"http://mirrored-ghcr.io:5000"},
+		},
+		"with a second address": {
+			host:    "ghcr.io",
+			project: []string{"http://ghcr.io:5000", "https://ghcr.io"},
+			want:    []string{"http://mirrored-ghcr.io:5000", "https://ghcr.io"},
+		},
+		"not in the project files": {
+			host: "ghcr.io",
+			want: []string{"http://mirrored-ghcr.io:5000"},
+		},
+		"own address of the user": {
+			host:    "ghcr.io",
+			project: []string{"https://mirror.example.com"},
+			want:    []string{"https://mirror.example.com"},
+		},
+		"no container": {
+			host:    "quay.io",
+			project: []string{"http://quay.io:5000"},
+			warning: noContainer,
+		},
+		"no container but a second address": {
+			host:    "quay.io",
+			project: []string{"http://quay.io:5000", "https://quay.io"},
+			want:    []string{"https://quay.io"},
+			warning: noContainer,
+		},
+		"stopped container": {
+			host:    "docker.io",
+			project: []string{"http://docker.io:5000"},
+			want:    []string{"http://mirrored-docker.io:5000"},
+			warning: stopped,
+		},
+		"container of another cluster": {
+			host:    "gcr.io",
+			project: []string{"http://gcr.io:5000"},
+			warning: noContainer,
+		},
+	}
+}
+
+// The registry containers decide which mirrors of KSail a new node gets. The running node comes
+// from an older KSail, so it has addresses without the name of the cluster, or no mirrors.
+func TestAddedDockerNodeOnlyGetsMirrorsThatExist(t *testing.T) {
 	t.Parallel()
 
-	const clusterName = "mirrored"
+	for name, test := range mirrorCases() {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 
-	project, err := talosconfigmanager.NewDefaultConfigsWithPatches([]talosconfigmanager.Patch{
-		{Path: "mirrors", Scope: talosconfigmanager.PatchScopeCluster, Content: []byte(
-			"machine: {registries: {mirrors: {" +
-				"ghcr.io: {endpoints: [\"http://ghcr.io:5000\"]}, " +
-				"quay.io: {endpoints: [\"http://quay.io:5000\"]}, " +
-				"docker.io: {endpoints: [\"https://mirror.example.com\"]}}}}",
-		)},
-	})
-	require.NoError(t, err)
+			var patches []talosconfigmanager.Patch
+			if test.project != nil {
+				patches = append(patches, talosconfigmanager.Patch{
+					Path: "mirrors", Scope: talosconfigmanager.PatchScopeCluster,
+					Content: fmt.Appendf(nil,
+						"machine: {registries: {mirrors: {%s: {endpoints: [%s]}}}}",
+						test.host, strings.Join(test.project, ", ")),
+				})
+			}
 
-	provisioner, output := syncWithRunning(t, clusterName, project, project)
-	mirrors := registriesOf(t, provisioner, talosprovisioner.RoleWorker).RegistryMirrors
+			configs, err := talosconfigmanager.NewDefaultConfigsWithPatches(patches)
+			require.NoError(t, err)
 
-	assert.Equal(t, []string{"http://mirrored-ghcr.io:5000"}, mirrors["ghcr.io"].MirrorEndpoints)
-	assert.Equal(t, []string{"https://mirror.example.com"}, mirrors["docker.io"].MirrorEndpoints)
-	assert.Contains(t, output, "The registry mirror for quay.io has no container")
-	assert.Equal(t, 1, strings.Count(output, "has no container"))
+			provisioner, output := syncWithRunning(t, "mirrored", configs, configs)
+
+			for _, role := range []string{
+				talosprovisioner.RoleWorker, talosprovisioner.RoleControlPlane,
+			} {
+				var got []string
+				if mirror := registriesOf(t, provisioner, role).RegistryMirrors[test.host]; mirror != nil {
+					got = mirror.MirrorEndpoints
+				}
+
+				assert.Equal(t, test.want, got)
+			}
+
+			if test.warning == "" {
+				assert.NotContains(t, output, "The registry mirror for "+test.host)
+			} else {
+				assert.Contains(t, output, fmt.Sprintf(test.warning, test.host))
+			}
+		})
+	}
 }
 
 // syncWithRunning reads the running cluster the way update does before it adds a worker, and
 // returns the provisioner with the configs that new nodes get, and the output. The cluster has
-// registry containers for docker.io and ghcr.io.
+// registry containers for ghcr.io and docker.io, and the last one is stopped.
 func syncWithRunning(
 	t *testing.T, clusterName string, project, running *talosconfigmanager.Configs,
 ) (*talosprovisioner.Provisioner, string) {
@@ -117,10 +194,13 @@ func syncWithRunning(
 			},
 		}, nil,
 	).Once()
-	client.EXPECT().ContainerList(mock.Anything, mock.Anything).Return(
+	client.EXPECT().ContainerList(mock.Anything, container.ListOptions{
+		All: true, Filters: filters.NewArgs(filters.Arg("label", docker.RegistryLabelKey)),
+	}).Return(
 		[]container.Summary{
-			{Names: []string{"/mirrored-docker.io"}},
-			{Names: []string{"/mirrored-ghcr.io"}},
+			registryContainer(clusterName, "ghcr.io", container.StateRunning),
+			registryContainer(clusterName, "docker.io", container.StateExited),
+			registryContainer("other", "gcr.io", container.StateRunning),
 		}, nil,
 	).Once()
 
@@ -154,6 +234,18 @@ func syncWithRunning(
 	))
 
 	return provisioner, output.String()
+}
+
+func registryContainer(clusterName, host, state string) container.Summary {
+	name := clusterName + "-" + host
+
+	return container.Summary{
+		Names: []string{"/" + name}, State: state,
+		Labels: map[string]string{
+			docker.RegistryLabelKey:        name,
+			docker.RegistryClusterLabelKey: clusterName,
+		},
+	}
 }
 
 func registriesOf(
