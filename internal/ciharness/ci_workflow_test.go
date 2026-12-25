@@ -537,7 +537,7 @@ func TestDesktopChecksSharedManifestWithoutPRExemption(t *testing.T) {
 	job, found := workflow.Jobs["build-desktop"]
 	require.True(t, found)
 	tidy := step(t, job.Steps, "🧹 Verify shared module is tidy")
-	assert.Equal(t, "go mod tidy -diff", tidy["run"])
+	assert.Equal(t, "bash .github/scripts/verify-go-tidy.sh", tidy["run"])
 	assert.NotContains(t, tidy, "if", "every dependency branch needs a real tidy gate")
 	assert.NotContains(t, tidy, "working-directory", "verify the shared root manifest")
 }
