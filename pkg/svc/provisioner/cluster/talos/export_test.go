@@ -733,6 +733,25 @@ func AutoscalerTemplateDriftForTest(
 	return autoscalerTemplateDrift(existing, pools)
 }
 
+// StoredAutoscalerTemplateDriftForTest compares pools with a stored Secret the way
+// detectAutoscalerTemplateDrift does, without a kube client.
+func (p *Provisioner) StoredAutoscalerTemplateDriftForTest(
+	existing *corev1.Secret,
+	pools []AutoscalerPoolConfig,
+) ([]clusterupdate.Change, error) {
+	return p.storedAutoscalerTemplateDrift(existing, pools)
+}
+
+// StoreAutoscalerTemplatesForTest exposes storeAutoscalerTemplates for unit testing.
+func (p *Provisioner) StoreAutoscalerTemplatesForTest(
+	ctx context.Context,
+	kubeclient kubernetes.Interface,
+	snapshotImageID string,
+	pools []AutoscalerPoolConfig,
+) (bool, error) {
+	return p.storeAutoscalerTemplates(ctx, kubeclient, snapshotImageID, pools)
+}
+
 // DetectAutoscalerTemplateDriftForTest exposes detectAutoscalerTemplateDrift for
 // unit testing.
 func (p *Provisioner) DetectAutoscalerTemplateDriftForTest(
@@ -780,6 +799,17 @@ func (p *Provisioner) RecycleAutoscalerNodesForTest(
 	result *clusterupdate.UpdateResult,
 ) error {
 	return p.recycleAutoscalerNodes(ctx, clusterName, result)
+}
+
+// RecycleAutoscalerServersForTest exposes recycleAutoscalerServers for unit testing.
+func (p *Provisioner) RecycleAutoscalerServersForTest(
+	ctx context.Context,
+	clientset kubernetes.Interface,
+	storage dynamic.Interface,
+	hzProvider *hetzner.Provider,
+	servers []*hcloud.Server,
+) error {
+	return p.recycleAutoscalerServers(ctx, clientset, storage, hzProvider, servers)
 }
 
 // ListAutoscalerServersForTest exposes listAutoscalerServers for unit testing.
@@ -1584,4 +1614,41 @@ func CreatedNodeMountTargetsForTest(provisioner *Provisioner) ([][]string, error
 // ConfigForRoleForTest exposes configForRole for unit testing.
 func (p *Provisioner) ConfigForRoleForTest(role string) talosconfig.Provider {
 	return p.configForRole(role)
+}
+
+// ExplainRecycleFailureForTest exposes explainRecycleFailure for unit testing.
+func ExplainRecycleFailureForTest(err error, imageChanged bool) error {
+	return explainRecycleFailure(err, imageChanged)
+}
+
+// AcknowledgeAutoscalerImageForTest exposes acknowledgeAutoscalerImage for unit testing.
+func AcknowledgeAutoscalerImageForTest(
+	ctx context.Context,
+	clientset kubernetes.Interface,
+	imageID string,
+) error {
+	return acknowledgeAutoscalerImage(
+		ctx, clientset.CoreV1().Secrets(autoscalerConfigSecretNamespace), imageID,
+	)
+}
+
+// UpdateHcloudSecretForTest exposes updateHcloudSecret for unit testing.
+func UpdateHcloudSecretForTest(
+	ctx context.Context,
+	clientset kubernetes.Interface,
+	desiredData map[string][]byte,
+) error {
+	return (&Provisioner{}).updateHcloudSecret(
+		ctx, clientset.CoreV1().Secrets(hcloudSecretNamespace), desiredData,
+	)
+}
+
+// UpdateLatestNodeForTest exposes updateLatestNode for unit testing.
+func UpdateLatestNodeForTest(
+	ctx context.Context,
+	clientset kubernetes.Interface,
+	nodeName string,
+	mutate func(node *corev1.Node) bool,
+) error {
+	return updateLatestNode(ctx, clientset, nodeName, mutate)
 }

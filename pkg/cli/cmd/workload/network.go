@@ -139,6 +139,8 @@ func runNetworkCommand(
 		return fmt.Errorf("load config: %w", err)
 	}
 
+	cfgManager.WarnUnknownKeys(cmd)
+
 	if clusterCfg.Spec.Cluster.CNI != v1alpha1.CNICilium {
 		return ErrCNINotCilium
 	}

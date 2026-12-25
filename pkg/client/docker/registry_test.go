@@ -468,7 +468,7 @@ func testCreateRegistryAlreadyExists(t *testing.T) {
 		ClusterName: "test-cluster",
 	}
 
-	// Mock registry exists (called once in registryExists)
+	// Mock registry exists (listed once)
 	mockClient.EXPECT().
 		ContainerList(ctx, mock.Anything).
 		Return([]container.Summary{
@@ -519,7 +519,7 @@ func TestDeleteRegistry(t *testing.T) {
 		mockRegistryNotExists(ctx, mockClient)
 
 		mockClient.EXPECT().
-			VolumeRemove(ctx, "local-registry", false).
+			VolumeRemove(ctx, "kind-local-registry-0123456789ab", false).
 			Return(nil).
 			Once()
 
@@ -529,7 +529,7 @@ func TestDeleteRegistry(t *testing.T) {
 			"test-cluster",
 			true,
 			"",
-			"local-registry",
+			"kind-local-registry-0123456789ab",
 		)
 
 		require.ErrorIs(t, err, docker.ErrRegistryNotFound)
@@ -747,6 +747,9 @@ func TestCreateRegistry_ContainerStartError(t *testing.T) {
 		ContainerStart(ctx, "test-id", mock.Anything).
 		Return(errContainerStartFailed).
 		Once()
+
+	// The container of this run must not stay behind
+	expectForceRemove(mockClient, "test-id", nil)
 
 	err := manager.CreateRegistry(ctx, config)
 

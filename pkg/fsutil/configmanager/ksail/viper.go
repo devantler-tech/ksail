@@ -16,6 +16,8 @@ const (
 	DefaultConfigFileName = "ksail"
 	// EnvPrefix is the prefix for environment variables.
 	EnvPrefix = "KSAIL"
+	// kubeconfigKey is the config file's kubeconfig path.
+	kubeconfigKey = "spec.cluster.connection.kubeconfig"
 	// SuggestionsMinimumDistance represents the minimum levenshtein distance for command suggestions.
 	SuggestionsMinimumDistance = 2
 )
@@ -115,7 +117,7 @@ func configureViperEnvironment(viperInstance *viper.Viper) {
 	_ = viperInstance.BindEnv("spec.workload.sourcedirectory", "KSAIL_SPEC_SOURCEDIRECTORY")
 	_ = viperInstance.BindEnv("spec.cluster.connection.context", "KSAIL_SPEC_CONNECTION_CONTEXT")
 	_ = viperInstance.BindEnv(
-		"spec.cluster.connection.kubeconfig",
+		kubeconfigKey,
 		"KSAIL_SPEC_CONNECTION_KUBECONFIG",
 	)
 	_ = viperInstance.BindEnv("spec.cluster.connection.timeout", "KSAIL_SPEC_CONNECTION_TIMEOUT")
@@ -150,6 +152,34 @@ func addParentDirectoriesToViperPaths(viperInstance *viper.Viper) {
 		parent := filepath.Dir(dir)
 		if parent == dir {
 			break
+		}
+	}
+}
+
+// checkNearestConfigLink fails when the nearest ksail.yaml, in the working directory or above it, is a
+// link that leads nowhere. Discovery would skip it like a missing file, although it may name
+// another cluster than the active kubeconfig does (#9261).
+func checkNearestConfigLink() error {
+	dir, err := filepath.Abs(".")
+	if err != nil {
+		return nil //nolint:nilerr // Discovery finds no project either then.
+	}
+
+	for ; ; dir = filepath.Dir(dir) {
+		configFile := filepath.Join(dir, "ksail.yaml")
+
+		_, linkErr := os.Lstat(configFile)
+		if linkErr == nil {
+			_, err = os.Stat(configFile)
+			if err != nil {
+				return fmt.Errorf("failed to read config file %s: %w", configFile, err)
+			}
+
+			return nil
+		}
+
+		if filepath.Dir(dir) == dir {
+			return nil
 		}
 	}
 }

@@ -10,7 +10,9 @@ import (
 
 	"github.com/devantler-tech/ksail/v7/pkg/apis/cluster/v1alpha1"
 	"github.com/devantler-tech/ksail/v7/pkg/cli/flags"
+	"github.com/devantler-tech/ksail/v7/pkg/envvar"
 	configmanagerinterface "github.com/devantler-tech/ksail/v7/pkg/fsutil/configmanager"
+	"github.com/devantler-tech/ksail/v7/pkg/k8s"
 	clusterprovisioner "github.com/devantler-tech/ksail/v7/pkg/svc/provisioner/cluster"
 	"github.com/devantler-tech/ksail/v7/pkg/svc/provisioner/cluster/clusterupdate"
 	"github.com/devantler-tech/ksail/v7/pkg/telemetry"
@@ -148,6 +150,20 @@ func (m *ConfigManager) TypedFlag(name string) string {
 	return m.typedFlags[name]
 }
 
+// ProjectDir is the folder of the config file, or the working directory without one.
+func (m *ConfigManager) ProjectDir() (string, error) {
+	if m.configFileFound && m.Viper.ConfigFileUsed() != "" {
+		return filepath.Dir(m.Viper.ConfigFileUsed()), nil
+	}
+
+	workingDir, err := os.Getwd()
+	if err != nil {
+		return "", fmt.Errorf("failed to get working directory: %w", err)
+	}
+
+	return workingDir, nil
+}
+
 // shouldSkipValidation determines if validation should be skipped.
 // Validation is skipped when:
 //   - Explicitly requested via skipValidation parameter.
@@ -243,6 +259,11 @@ func (m *ConfigManager) unmarshalWithFlagOverrides(ignoreConfigFile bool) error 
 		return err
 	}
 
+	err = m.applyKubeconfigEnv(ignoreConfigFile)
+	if err != nil {
+		return err
+	}
+
 	// Re-run migration so that a --node-autoscaling CLI flag override
 	// (applied above) is propagated into the canonical autoscaler.node.enabled field.
 	err = migrateDeprecatedNodeAutoscaling(
@@ -326,10 +347,17 @@ func (m *ConfigManager) readConfig(silent bool) error {
 		return err
 	}
 
+	if m.ConfigFile == "" {
+		err = checkNearestConfigLink()
+		if err != nil {
+			return err
+		}
+	}
+
 	err = m.Viper.ReadInConfig()
 	if err != nil {
 		if _, ok := errors.AsType[viper.ConfigFileNotFoundError](err); !ok {
-			return fmt.Errorf("failed to read config file: %w", err)
+			return fmt.Errorf("failed to read config file %s: %w", m.Viper.ConfigFileUsed(), err)
 		}
 
 		m.configFileFound = false
@@ -345,10 +373,25 @@ func (m *ConfigManager) readConfig(silent bool) error {
 		m.notifyConfigFound()
 		// Surface keys the decoder is about to drop, so a misspelled or
 		// misplaced setting is not mistaken for an applied one.
-		m.warnUnknownConfigKeys()
+		m.warnUnknownConfigKeys(m.Writer)
+
+		if m.command != nil {
+			markUnknownKeysWarned(m.command)
+		}
 	}
 
 	return nil
+}
+
+// unmarshalError names the config file, when there is one, in an error about its values.
+func (m *ConfigManager) unmarshalError(err error) error {
+	if m.configFileFound {
+		return fmt.Errorf(
+			"failed to unmarshal configuration (config file %s): %w", m.Viper.ConfigFileUsed(), err,
+		)
+	}
+
+	return fmt.Errorf("failed to unmarshal configuration: %w", err)
 }
 
 func (m *ConfigManager) unmarshalAndApplyDefaults(ignoreConfigFile bool) error {
@@ -366,7 +409,7 @@ func (m *ConfigManager) unmarshalAndApplyDefaults(ignoreConfigFile bool) error {
 
 	err := m.Viper.Unmarshal(m.Config, decoderConfig)
 	if err != nil {
-		return fmt.Errorf("failed to unmarshal configuration: %w", err)
+		return m.unmarshalError(err)
 	}
 
 	// Expand environment variables in the fields ExpandEnvVars lists.
@@ -460,21 +503,9 @@ func (m *ConfigManager) makePathAbsolute(relativePath string) (string, error) {
 		return relativePath, nil
 	}
 
-	// Path is relative - make it absolute
-	var basePath string
-
-	if m.configFileFound && m.Viper.ConfigFileUsed() != "" {
-		// Make it relative to the config file's directory
-		configDir := filepath.Dir(m.Viper.ConfigFileUsed())
-		basePath = configDir
-	} else {
-		// No config file - use current working directory
-		var err error
-
-		basePath, err = os.Getwd()
-		if err != nil {
-			return "", fmt.Errorf("failed to get working directory: %w", err)
-		}
+	basePath, err := m.ProjectDir()
+	if err != nil {
+		return "", err
 	}
 
 	return filepath.Join(basePath, relativePath), nil
@@ -491,6 +522,28 @@ func (m *ConfigManager) makeKubeconfigPathAbsolute() error {
 	}
 
 	m.Config.Spec.Cluster.Connection.Kubeconfig = absPath
+
+	return nil
+}
+
+// applyKubeconfigEnv gives every command the same kubeconfig order: the --kubeconfig flag, the config
+// file or a KSail variable for the field, KUBECONFIG, then ~/.kube/config. A path the project names
+// wins, so a KUBECONFIG left over in a terminal cannot point its commands at another cluster. Nothing
+// is applied while scaffolding, so a new project never records the path of one terminal.
+func (m *ConfigManager) applyKubeconfigEnv(ignoreConfigFile bool) error {
+	_, typed := m.typedFlags["kubeconfig"]
+	if ignoreConfigFile || typed || envvar.Expand(m.Viper.GetString(kubeconfigKey)) != "" {
+		return nil
+	}
+
+	path, err := k8s.KubeconfigPathFromEnv()
+	if err != nil {
+		return fmt.Errorf("resolve KUBECONFIG: %w", err)
+	}
+
+	if path != "" {
+		m.Config.Spec.Cluster.Connection.Kubeconfig = path
+	}
 
 	return nil
 }

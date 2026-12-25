@@ -31,7 +31,9 @@ func (c *updateConsent) covers(diff *clusterupdate.UpdateResult) bool {
 }
 
 func changesNeedingConsent(diff *clusterupdate.UpdateResult) []clusterupdate.Change {
-	return slices.Concat(diff.NodeRemovals(), diff.RebootRequired, diff.RollingRecreate)
+	return slices.Concat(
+		diff.NodeRemovals(), diff.RebootRequired, diff.WipeRequired, diff.RollingRecreate,
+	)
 }
 
 // settleBeforeUpgrade asks and refuses before the first version upgrade, so that an update that
@@ -106,7 +108,9 @@ func (o *updateOrchestrator) settle(
 	if ok {
 		err = checker.CheckUpdate(
 			o.cmd.Context(), o.clusterName, currentSpec, &o.ctx.ClusterCfg.Spec.Cluster,
-			clusterupdate.UpdateOptions{Force: o.forceDrain, AllowRollingRecreate: rolling},
+			clusterupdate.UpdateOptions{
+				Force: o.forceDrain, AllowRollingRecreate: rolling, Planned: diff,
+			},
 		)
 		if err != nil {
 			return false, fmt.Errorf("check update before upgrading: %w", err)

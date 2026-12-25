@@ -115,6 +115,8 @@ Previews all detected configuration changes without applying them. Each change i
 
 - 🟢 **In-place** — applied without disruption
 - 🟡 **Reboot-required** — applied but requires node reboots
+- 🟠 **Rolling recreate** — replaces nodes one at a time
+- ⚠️ **Wipe-required** — wipes a disk partition on the nodes; refused without `--force-drain`
 - 🔴 **Recreate-required** — requires full cluster recreation
 
 Outputs `No changes detected` when configuration is already in sync.

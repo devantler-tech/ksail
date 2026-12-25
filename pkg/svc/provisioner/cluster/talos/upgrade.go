@@ -739,10 +739,10 @@ func (p *Provisioner) markImageUpgradeCordon(
 		return true
 	})
 	if err != nil {
-		return imageUpgradeReservation{}, fmt.Errorf(
-			"marking image-upgrade cordon on %s: %w",
-			nodeName,
-			err,
+		// The API server may have stored the cordon although its answer got lost.
+		return imageUpgradeReservation{}, errors.Join(
+			fmt.Errorf("marking image-upgrade cordon on %s: %w", nodeName, err),
+			releaseUnstartedImageUpgradeCordon(ctx, clientset, reservation),
 		)
 	}
 

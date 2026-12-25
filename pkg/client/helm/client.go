@@ -340,36 +340,10 @@ func (c *Client) GetReleaseStorageLabels(
 		return nil, err
 	}
 
-	labels, err := c.fluxReleaseOwnershipLabels(ctx, releaseName, namespace)
-	if !errors.Is(err, errFluxReleaseNotOwned) {
-		return labels, err
-	}
-
-	stored, err := c.GetReleaseStorageMetadata(ctx, releaseName, namespace)
-	if err != nil {
-		return nil, err
-	}
-
-	if _, labelled := stored.Labels[ArgoCDManagedByLabel]; labelled {
-		return stored.Labels, nil
-	}
-
-	// Argo CD writes no Helm records, so an Application that adopted this release leaves its
-	// record unlabelled: ask Argo CD whether it tracks the release's objects.
-	argoLabels, err := c.argoCDReleaseOwnershipLabels(ctx, releaseName, namespace)
-	if errors.Is(err, errArgoCDReleaseNotOwned) {
-		return stored.Labels, nil
-	}
-
-	if err != nil {
-		return nil, err
-	}
-
-	owned := make(map[string]string, len(stored.Labels)+len(argoLabels))
-	maps.Copy(owned, stored.Labels)
-	maps.Copy(owned, argoLabels)
-
-	return owned, nil
+	// Every request below only reads, so a dropped answer is worth another try.
+	return retryDroppedRead(ctx, func() (map[string]string, error) {
+		return c.readReleaseStorageLabels(ctx, releaseName, namespace)
+	})
 }
 
 // GetReleaseStorageMetadata returns labels and the Kubernetes UID from the
@@ -449,6 +423,42 @@ func (c *Client) GetReleaseValues(
 	}
 
 	return values, nil
+}
+
+func (c *Client) readReleaseStorageLabels(
+	ctx context.Context,
+	releaseName, namespace string,
+) (map[string]string, error) {
+	labels, err := c.fluxReleaseOwnershipLabels(ctx, releaseName, namespace)
+	if !errors.Is(err, errFluxReleaseNotOwned) {
+		return labels, err
+	}
+
+	stored, err := c.GetReleaseStorageMetadata(ctx, releaseName, namespace)
+	if err != nil {
+		return nil, err
+	}
+
+	if _, labelled := stored.Labels[ArgoCDManagedByLabel]; labelled {
+		return stored.Labels, nil
+	}
+
+	// Argo CD writes no Helm records, so an Application that adopted this release leaves its
+	// record unlabelled: ask Argo CD whether it tracks the release's objects.
+	argoLabels, err := c.argoCDReleaseOwnershipLabels(ctx, releaseName, namespace)
+	if errors.Is(err, errArgoCDReleaseNotOwned) {
+		return stored.Labels, nil
+	}
+
+	if err != nil {
+		return nil, err
+	}
+
+	owned := make(map[string]string, len(stored.Labels)+len(argoLabels))
+	maps.Copy(owned, stored.Labels)
+	maps.Copy(owned, argoLabels)
+
+	return owned, nil
 }
 
 // latestStoredReleaseDeployed reads the latest revision's status from the

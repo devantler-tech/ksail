@@ -301,6 +301,10 @@ const configConnectionProse = `#### connection (Connection)
 | ` + bt + `context` + bt + ` | string | (derived) | Kubeconfig context name |
 | ` + bt + `timeout` + bt + ` | duration | – | Timeout for cluster operations |
 
+**Which kubeconfig KSail uses:** the ` + bt + `--kubeconfig` + bt + ` flag, then this field, then the ` + bt + `KUBECONFIG` + bt + ` environment variable, then ` + bt + `~/.kube/config` + bt + `. When ` + bt + `KUBECONFIG` + bt + ` lists several files, KSail uses the first.
+
+VCluster and KWOK clusters on Docker are the exception: ` + bt + `ksail cluster create` + bt + ` writes them where ` + bt + `KUBECONFIG` + bt + ` points and ignores this field. Name exactly one file in ` + bt + `KUBECONFIG` + bt + ` for them.
+
 **Context defaults by distribution:**
 
 - ` + bt + `Vanilla` + bt + ` → ` + bt + `kind-kind` + bt + `
@@ -516,4 +520,4 @@ spec:
 
 IDEs with YAML language support (e.g., VS Code + [Red Hat YAML extension](https://marketplace.visualstudio.com/items?itemName=redhat.vscode-yaml)) provide field autocompletion, inline docs, validation, and enum suggestions.
 
-KSail also checks the file when a command loads it and reports its progress: a key it does not recognise — a misspelling, or a setting nested at the wrong level — is reported as a warning that names the key's path and, when one is close, the key you probably meant. KSail ignores that key, so rename or remove it. KSail reads only the first YAML document in the file, so it also warns when another document with content follows it. Commands that load the configuration quietly, without printing load progress, skip these checks.`
+KSail also checks the file when a command loads it: a key it does not recognise — a misspelling, or a setting nested at the wrong level — is reported as a warning that names the key's path and, when one is close, the key you probably meant. KSail ignores that key, so rename or remove it. KSail reads only the first YAML document in the file, so it also warns when another document with content follows it, or when the file holds no settings at all. Commands whose output you may want to use in a script, such as ` + bt + `ksail workload get` + bt + `, print these warnings to standard error. Shell completion prints none, and ` + bt + `ksail workload get` + bt + ` does not read the file when you pass ` + bt + `--kubeconfig` + bt + `.`

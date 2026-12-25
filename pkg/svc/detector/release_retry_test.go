@@ -32,6 +32,11 @@ var (
 			"Please retry. Original error: stream error: stream ID 89; INTERNAL_ERROR; " +
 			"received from peer",
 	)
+	// What client-go returns when a proxy answers that its connection to the API server broke.
+	errBrokenStream = errors.New(
+		`query: failed to query with labels: an error on the server ("stream error: stream ID 12171; ` +
+			`PROTOCOL_ERROR; received from peer") has prevented the request from succeeding (get secrets)`,
+	)
 	// A refusal whose text looks like an HTTP 500 to a check that only reads the message.
 	errRefusedRead = fmt.Errorf("query: %w", apierrors.NewForbidden(
 		schema.GroupResource{Resource: "secrets"},
@@ -70,6 +75,7 @@ func TestDetectComponentsRetriesDroppedReleaseLookup(t *testing.T) {
 	}{
 		"one dropped read":      {lookupErr: errDroppedRead, calls: 1},
 		"one dropped stream":    {lookupErr: errDroppedStream, calls: 1},
+		"one broken stream":     {lookupErr: errBrokenStream, calls: 1},
 		"refused at once":       {lookupErr: errRefusedRead, calls: 1, wantErr: true},
 		"every read dropped":    {lookupErr: errDroppedRead, calls: 3, wantErr: true},
 		"lasting error at once": {lookupErr: errHelm, calls: 1, wantErr: true},

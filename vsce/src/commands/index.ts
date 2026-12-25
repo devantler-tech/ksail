@@ -20,11 +20,13 @@ import {
   initCluster,
   listClusters,
   parseClusterName,
+  previewClusterUpdate,
   resolveContext,
   restoreCluster,
   startCluster,
   stopCluster,
   switchCluster,
+  updateAfterPreview,
   updateCluster,
   type ClusterTarget,
   type ContextTarget,
@@ -483,12 +485,29 @@ export function registerCommands(deps: CommandDeps): void {
           if (!cluster) {return;}
           const clusterName = cluster.name;
 
-          await executeWithProgress("Updating cluster...", async () => {
-            await updateCluster(cluster, outputChannel);
-            vscode.window.showInformationMessage(
-              `Cluster "${clusterName}" updated successfully`
-            );
-            refreshAllViews();
+          await updateAfterPreview(cluster, {
+            preview: (args) => executeWithProgress("Checking what would change...", async () => {
+              outputChannel.show(true);
+              return previewClusterUpdate(args, outputChannel);
+            }),
+            // A notification, because the question opens by itself: a list or a modal message
+            // takes the keyboard, so keys meant for the editor could start the update. VS Code
+            // hides it after a while, and it stays available under the bell.
+            ask: async (question, button) => {
+              outputChannel.appendLine("Nothing has changed yet. Choose Update in the notification to apply the changes. If it is hidden, open it with the bell in the status bar.");
+              return vscode.window.showWarningMessage(question, button);
+            },
+            apply: (args) => executeWithProgress("Updating cluster...", async () => {
+              try {
+                await updateCluster(args, outputChannel);
+              } finally {
+                // A failed update can still have changed the cluster.
+                refreshAllViews();
+              }
+              vscode.window.showInformationMessage(
+                `Cluster "${clusterName}" updated successfully`
+              );
+            }),
           });
         } catch (error) {
           showError("update cluster", error, outputChannel);

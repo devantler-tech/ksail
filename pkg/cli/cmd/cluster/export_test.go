@@ -554,6 +554,13 @@ func ExportComputeUpdateDiff(
 	return orchestrator.computeUpdateDiff(updater, nil)
 }
 
+// ExportAgreementCovers reports whether an answer to the changes in agreed also covers those in diff.
+func ExportAgreementCovers(agreed, diff *clusterupdate.UpdateResult) bool {
+	consent := &updateConsent{changes: changesNeedingConsent(agreed)}
+
+	return consent.covers(diff)
+}
+
 // ExportApplyOrReportChanges exposes the no-change state-repair boundary for tests.
 func ExportApplyOrReportChanges(
 	cmd *cobra.Command,
@@ -1340,4 +1347,22 @@ func ExportDropSkippedVersions(
 	diff *clusterupdate.UpdateResult,
 ) {
 	dropSkippedVersions(ctx, writer, upgrader, diff)
+}
+
+// ExportCreateProvisionerKeepingFloatingIP exports createProvisionerKeepingFloatingIP.
+func ExportCreateProvisionerKeepingFloatingIP(
+	cmd *cobra.Command,
+	ctx *localregistry.Context,
+	clusterName string,
+) (clusterprovisioner.Provisioner, func(), error) {
+	return createProvisionerKeepingFloatingIP(cmd, ctx, clusterName)
+}
+
+// ExportCheckClusterIsNew exposes checkClusterIsNew for testing.
+func ExportCheckClusterIsNew(
+	ctx context.Context,
+	regCtx *localregistry.Context,
+	clusterName string,
+) error {
+	return checkClusterIsNew(ctx, regCtx, clusterName)
 }
