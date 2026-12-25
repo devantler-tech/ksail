@@ -127,15 +127,15 @@ func (f *recycleMarkFixture) listServers(writer http.ResponseWriter) {
 	}
 
 	servers := make([]string, 0, len(f.servers))
-	for _, id := range f.servers {
+	for _, serverID := range f.servers {
 		pool := "workers"
-		if slices.Contains(f.removedPool, id) {
+		if slices.Contains(f.removedPool, serverID) {
 			pool = "removed"
 		}
 
 		servers = append(servers, fmt.Sprintf(`{"id":%d,"name":"pool-%d",`+
 			`"labels":{"hcloud/node-group":%q},`+
-			`"private_net":[{"network":42,"ip":"10.0.1.%d"}]}`, id, id, pool, id))
+			`"private_net":[{"network":42,"ip":"10.0.1.%d"}]}`, serverID, serverID, pool, serverID))
 	}
 
 	_, _ = io.WriteString(writer, `{"servers":[`+strings.Join(servers, ",")+`]}`)
@@ -509,19 +509,24 @@ func TestAutoscalerRecycleKeepsServersOfRemovedPoolListed(t *testing.T) {
 func TestAutoscalerRecycleListsServersOfRemovedPool(t *testing.T) {
 	t.Setenv(autoscalerRetryEnvironmentVariable, "test-token")
 
-	for name, servers := range map[string][]int{
-		"with other servers": {1, 2}, "without other servers": {2},
-	} {
-		t.Run(name, func(t *testing.T) {
-			fixture := startedWithServers(t, servers...)
-			fixture.set(func() { fixture.removedPool = []int{2} })
+	fixture := startedWithServers(t, 1, 2)
+	fixture.set(func() { fixture.removedPool = []int{2} })
 
-			require.NoError(t, fixture.update(t, loadConfigs(t), newServersDiff()))
-			assert.NotContains(t, fixture.deletedServers(), 2)
-			assert.Len(t, fixture.deletedServers(), len(servers)-1)
-			assert.Equal(t, "2", fixture.mark(t))
-		})
-	}
+	require.NoError(t, fixture.update(t, loadConfigs(t), newServersDiff()))
+	assert.Equal(t, []int{1}, fixture.deletedServers())
+	assert.Equal(t, "2", fixture.mark(t))
+}
+
+// The same when it is the only server left.
+func TestAutoscalerRecycleListsOnlyServersOfRemovedPool(t *testing.T) {
+	t.Setenv(autoscalerRetryEnvironmentVariable, "test-token")
+
+	fixture := startedWithServers(t, 2)
+	fixture.set(func() { fixture.removedPool = []int{2} })
+
+	require.NoError(t, fixture.update(t, loadConfigs(t), newServersDiff()))
+	assert.Empty(t, fixture.deletedServers())
+	assert.Equal(t, "2", fixture.mark(t))
 }
 
 // Another update finishes the work after this one saw the mark. Its new servers must stay.

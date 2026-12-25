@@ -65,34 +65,9 @@ func (p *Provisioner) ensureAutoscalerSecretIfNeeded(
 		return p.auditAutoscalerServersWithoutBundle(ctx, clusterName, result)
 	}
 
-	// Fail fast: check that a schematic is available before performing
-	// side effects (creating secrets, uploading snapshots). The autoscaler
-	// requires a snapshot image to provision new nodes.
-	if !p.hasSchematicConfigured() {
-		return ErrAutoscalerRequiresSchematic
-	}
-
-	// Ensure the hcloud secret (token + network) exists. The autoscaler Helm
-	// chart references this secret for HCLOUD_TOKEN and HCLOUD_NETWORK.
-	err := p.ensureHcloudSecret(ctx, clusterName)
+	snapshotImageID, previous, err := p.prepareAutoscalerSnapshot(ctx, clusterName)
 	if err != nil {
-		return fmt.Errorf("ensuring hcloud secret for autoscaler: %w", err)
-	}
-
-	snapshotImageID, err := p.ensureSnapshotImage(ctx, clusterName)
-	if err != nil {
-		return fmt.Errorf("looking up snapshot image for autoscaler secret: %w", err)
-	}
-
-	// Read the snapshot image existing nodes booted from before the Secret is
-	// overwritten, so a Talos OS bump (new boot image) can be detected below.
-	previous, err := p.currentAutoscalerSnapshotBaseline(ctx)
-	if err != nil {
-		return fmt.Errorf("reading autoscaler snapshot baseline: %w", err)
-	}
-
-	if previous.unfinished() && snapshotImageID <= 0 {
-		return errAutoscalerSnapshotImageUnavailable
+		return err
 	}
 
 	// Restart the autoscaler when the config changed so it reloads the new
@@ -127,6 +102,47 @@ func (p *Provisioner) ensureAutoscalerSecretIfNeeded(
 		recyclePending,
 		desiredImageID,
 	)
+}
+
+// prepareAutoscalerSnapshot returns the snapshot image that new autoscaler servers boot from,
+// and what the saved Secret says about the existing ones. It must run before the Secret is
+// overwritten, so that a Talos OS bump (new boot image) can be detected afterwards.
+func (p *Provisioner) prepareAutoscalerSnapshot(
+	ctx context.Context,
+	clusterName string,
+) (int64, savedAutoscalerBaseline, error) {
+	// Fail fast: check that a schematic is available before performing
+	// side effects (creating secrets, uploading snapshots). The autoscaler
+	// requires a snapshot image to provision new nodes.
+	if !p.hasSchematicConfigured() {
+		return 0, savedAutoscalerBaseline{}, ErrAutoscalerRequiresSchematic
+	}
+
+	// Ensure the hcloud secret (token + network) exists. The autoscaler Helm
+	// chart references this secret for HCLOUD_TOKEN and HCLOUD_NETWORK.
+	err := p.ensureHcloudSecret(ctx, clusterName)
+	if err != nil {
+		return 0, savedAutoscalerBaseline{},
+			fmt.Errorf("ensuring hcloud secret for autoscaler: %w", err)
+	}
+
+	snapshotImageID, err := p.ensureSnapshotImage(ctx, clusterName)
+	if err != nil {
+		return 0, savedAutoscalerBaseline{},
+			fmt.Errorf("looking up snapshot image for autoscaler secret: %w", err)
+	}
+
+	previous, err := p.currentAutoscalerSnapshotBaseline(ctx)
+	if err != nil {
+		return 0, savedAutoscalerBaseline{},
+			fmt.Errorf("reading autoscaler snapshot baseline: %w", err)
+	}
+
+	if previous.unfinished() && snapshotImageID <= 0 {
+		return 0, savedAutoscalerBaseline{}, errAutoscalerSnapshotImageUnavailable
+	}
+
+	return snapshotImageID, previous, nil
 }
 
 // continuesAutoscalerRecycle reports whether this pass replaces the servers the Secret
