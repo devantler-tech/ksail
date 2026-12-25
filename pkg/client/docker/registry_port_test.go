@@ -124,7 +124,7 @@ func TestCreateRegistry_PortTakenThenAnotherPort(t *testing.T) {
 	require.ErrorIs(t, err, docker.ErrRegistryPortInUse)
 	require.ErrorIs(t, err, errPortAllocated)
 	require.ErrorContains(t, err, "uses port 5051")
-	require.ErrorContains(t, err, "spec.cluster.localRegistry.registry")
+	require.ErrorContains(t, err, "spec.cluster.localRegistry.registry (as localhost:<port>)")
 
 	mockRegistryNotExists(ctx, mockClient)
 	mockImageExists(ctx, mockClient)
@@ -153,17 +153,18 @@ func TestCreateRegistry_FailedStartIsCleanedUpAfterCancel(t *testing.T) {
 	require.NotErrorIs(t, err, docker.ErrRegistryPortInUse)
 }
 
-func TestCreateRegistry_ExistingLocalRegistry(t *testing.T) {
-	t.Parallel()
+type existingRegistryCase struct {
+	name    string
+	inspect container.InspectResponse
+	replace bool
+	wantErr error
+	// wantText is the part of the message that tells the cases apart.
+	wantText string
+}
 
-	tests := []struct {
-		name    string
-		inspect container.InspectResponse
-		replace bool
-		wantErr error
-		// wantText is the part of the message that tells the cases apart.
-		wantText string
-	}{
+// usableRegistryCases are registries that are reused or replaced.
+func usableRegistryCases() []existingRegistryCase {
+	return []existingRegistryCase{
 		{
 			name:    "running on the requested port is reused",
 			inspect: localRegistryInspect(true, "5052", "5052", "bridge", "kind"),
@@ -198,6 +199,12 @@ func TestCreateRegistry_ExistingLocalRegistry(t *testing.T) {
 			inspect: localRegistryInspect(true, "5051", "", "none"),
 			replace: true,
 		},
+	}
+}
+
+// clusterRegistryCases are registries that a cluster still uses.
+func clusterRegistryCases() []existingRegistryCase {
+	return []existingRegistryCase{
 		{
 			name:     "another port on a cluster network is kept and reported",
 			inspect:  localRegistryInspect(true, "5051", "5051", "bridge", "kind"),
@@ -217,8 +224,12 @@ func TestCreateRegistry_ExistingLocalRegistry(t *testing.T) {
 			wantText: "Docker does not publish its port 5052",
 		},
 	}
+}
 
-	for _, testCase := range tests {
+func TestCreateRegistry_ExistingLocalRegistry(t *testing.T) {
+	t.Parallel()
+
+	for _, testCase := range append(usableRegistryCases(), clusterRegistryCases()...) {
 		t.Run(testCase.name, func(t *testing.T) {
 			t.Parallel()
 

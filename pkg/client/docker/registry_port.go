@@ -51,7 +51,7 @@ func StartRegistryContainer(ctx context.Context, dockerClient Client, containerI
 	return fmt.Errorf(
 		"%w: another program or container uses %s\n"+
 			"- stop what uses it, or set another port in spec.cluster.localRegistry.registry "+
-			"(for example localhost:5051)\n"+
+			"(as localhost:<port>)\n"+
 			"- details: %w",
 		ErrRegistryPortInUse, port, err,
 	)
