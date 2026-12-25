@@ -1,6 +1,7 @@
 package kubeconform_test
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"sync"
@@ -168,6 +169,7 @@ func TestRefreshFailsWhenAnEarlierLocationRefuses(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv("XDG_CACHE_HOME", home)
+	t.Setenv("LOCALAPPDATA", home)
 
 	catalog, client, opts := newSuppliedAndCatalog(t, http.StatusTooManyRequests)
 	catalog.answer(http.StatusOK, `{"type": "object"}`)
@@ -368,4 +370,88 @@ func TestUnusableSchemaFailsInRunsThatShareACache(t *testing.T) {
 	}
 
 	require.Zero(t, passed.Load(), "validations that passed unchecked")
+}
+
+// A download can hang. A cancelled validation must not wait for it.
+func TestCancelledValidationStopsWaitingForASchema(t *testing.T) {
+	t.Parallel()
+
+	for name, validate := range map[string]func(
+		context.Context, *kubeconform.Client, *kubeconform.ValidationOptions,
+	) error{
+		"validate": func(
+			ctx context.Context, client *kubeconform.Client, opts *kubeconform.ValidationOptions,
+		) error {
+			return client.ValidateBytes(ctx, "a.yaml", []byte(widget), opts)
+		},
+		"precache": func(
+			ctx context.Context, client *kubeconform.Client, opts *kubeconform.ValidationOptions,
+		) error {
+			return client.PrecacheSchemas(ctx, []byte(widget), opts)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			ctx, cancel := context.WithCancel(t.Context())
+			release := make(chan struct{})
+
+			server := httptest.NewServer(http.HandlerFunc(
+				func(http.ResponseWriter, *http.Request) {
+					cancel()
+					<-release
+				},
+			))
+			t.Cleanup(server.Close)
+			t.Cleanup(func() { close(release) })
+
+			client := kubeconform.NewClient()
+			client.SetCatalogBaseURL(server.URL + "/")
+
+			done := make(chan error, 1)
+			go func() { done <- validate(ctx, client, ignoreMissing(t.TempDir())) }()
+
+			select {
+			case err := <-done:
+				require.ErrorIs(t, err, context.Canceled)
+			case <-time.After(10 * time.Second):
+				t.Fatal("still waiting for the schema")
+			}
+		})
+	}
+}
+
+// Other schemas can need the files that a broken schema refers to, so those stay in the cache.
+func TestBrokenSchemaKeepsTheFilesItRefersTo(t *testing.T) {
+	t.Parallel()
+
+	var schemas, references atomic.Int32
+
+	mux := http.NewServeMux()
+	mux.HandleFunc("/widget.json", func(writer http.ResponseWriter, _ *http.Request) {
+		schemas.Add(1)
+
+		_, _ = writer.Write([]byte(
+			`{"allOf": [{"$ref": "common.json"}, {"$ref": "#/definitions/none"}]}`,
+		))
+	})
+	mux.HandleFunc("/common.json", func(writer http.ResponseWriter, _ *http.Request) {
+		references.Add(1)
+
+		_, _ = writer.Write([]byte(`{"type": "object"}`))
+	})
+
+	server := httptest.NewServer(mux)
+	t.Cleanup(server.Close)
+
+	_, client, opts := newSuppliedAndCatalog(t, http.StatusNotFound)
+	opts.SchemaLocations = []string{server.URL + "/{{.ResourceKind}}.json"}
+
+	for range 2 {
+		err := client.ValidateBytes(t.Context(), "a.yaml", []byte(widget), opts)
+		require.ErrorContains(t, err, "schema could not be loaded")
+	}
+
+	require.Equal(t, int32(2), schemas.Load(), "the broken schema")
+	require.Equal(t, int32(1), references.Load(), "the file it refers to")
 }

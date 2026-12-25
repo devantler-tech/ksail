@@ -75,5 +75,10 @@ func (c *Client) precacheDocuments(
 		}
 	}
 
+	// A cancelled run stops in the middle of a document, so its results are incomplete.
+	if ctx.Err() != nil {
+		return fmt.Errorf("precache schemas: %w", ctx.Err())
+	}
+
 	return c.processResults(failures, attribution)
 }

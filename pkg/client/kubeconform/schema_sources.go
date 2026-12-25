@@ -143,22 +143,7 @@ func (c *Client) newSourceValidator(opts *ValidationOptions) (*sourceValidator, 
 
 // ValidateResource validates against the first location that has a usable schema.
 func (v *sourceValidator) ValidateResource(res resource.Resource) validator.Result {
-	sig, err := signature(res)
-	if err != nil || isSkippedKind(v.skipKinds, sig) {
-		return v.withoutSchema.ValidateResource(res)
-	}
-
-	missing := v.missing(sig)
-	if missing != nil && missing.known(sig) {
-		return v.validateFrom(v.known, res, sig)
-	}
-
-	result := v.validateFrom(v.sources(sig), res, sig)
-	if missing != nil && result.Status == validator.Skipped {
-		missing.remember(sig)
-	}
-
-	return result
+	return v.validateResource(context.Background(), res)
 }
 
 // ValidateWithContext validates every resource in the stream, expanding lists
@@ -174,7 +159,7 @@ func (v *sourceValidator) ValidateWithContext(
 
 	resources, _ := resource.FromStream(ctx, filename, reader)
 	for res := range resources {
-		results = append(results, v.ValidateResource(res))
+		results = append(results, v.validateResource(ctx, res))
 	}
 
 	return results
@@ -183,6 +168,28 @@ func (v *sourceValidator) ValidateWithContext(
 // Validate validates every resource in the stream.
 func (v *sourceValidator) Validate(filename string, reader io.ReadCloser) []validator.Result {
 	return v.ValidateWithContext(context.Background(), filename, reader)
+}
+
+func (v *sourceValidator) validateResource(
+	ctx context.Context,
+	res resource.Resource,
+) validator.Result {
+	sig, err := signature(res)
+	if err != nil || isSkippedKind(v.skipKinds, sig) {
+		return v.withoutSchema.ValidateResource(res)
+	}
+
+	missing := v.missing(sig)
+	if missing != nil && missing.known(sig) {
+		return v.validateFrom(ctx, v.known, res, sig)
+	}
+
+	result := v.validateFrom(ctx, v.sources(sig), res, sig)
+	if missing != nil && result.Status == validator.Skipped {
+		missing.remember(sig)
+	}
+
+	return result
 }
 
 // forgetRefusals makes the next attempt ask again where a location refused.
@@ -197,6 +204,7 @@ func (v *sourceValidator) forgetRefusals() {
 // validateFrom asks the sources in order. When one refuses, a later one may still have the
 // schema. Without any, a refusal is an error: the type may have a schema after all.
 func (v *sourceValidator) validateFrom(
+	ctx context.Context,
 	sources []*schemaSource,
 	res resource.Resource,
 	sig *resource.Signature,
@@ -204,7 +212,7 @@ func (v *sourceValidator) validateFrom(
 	var refused error
 
 	for _, source := range sources {
-		err := v.lookup(source, sig)
+		err := v.lookup(ctx, source, sig)
 		if errors.Is(err, errSchemaNotFound) {
 			continue
 		}
@@ -270,8 +278,12 @@ func (v *sourceValidator) validateWithoutSchema(
 }
 
 // lookup makes sure that the location's schema for a type is in the cache. Validations that run
-// at the same time share one download.
-func (v *sourceValidator) lookup(source *schemaSource, sig *resource.Signature) error {
+// at the same time share one download. A cancelled one stops waiting for it.
+func (v *sourceValidator) lookup(
+	ctx context.Context,
+	source *schemaSource,
+	sig *resource.Signature,
+) error {
 	name := sig.Version + "\n" + sig.Kind
 
 	answer, asked := source.answers[name]
@@ -279,12 +291,21 @@ func (v *sourceValidator) lookup(source *schemaSource, sig *resource.Signature) 
 		return answer
 	}
 
-	_, err, _ := v.downloads.Do(
+	download := v.downloads.DoChan(
 		v.downloadKey+"\n"+source.location+"\n"+name,
 		func() (any, error) {
 			return nil, source.load(sig)
 		},
 	)
+
+	var err error
+
+	select {
+	case <-ctx.Done():
+		return fmt.Errorf("wait for schema: %w", ctx.Err())
+	case result := <-download:
+		err = result.Err
+	}
 
 	if err != nil && !errors.Is(err, errSchemaNotFound) {
 		err = refusal(err)
@@ -307,25 +328,39 @@ func (s *schemaSource) load(sig *resource.Signature) error {
 		err = fmt.Errorf("%w: %s: %w", errSchemaUnusable, path, err)
 	}
 
-	files := &recordingLoader{URLLoader: s.references, urls: []string{path}}
 	if err == nil {
-		err = compileSchema(path, schema, files)
-	}
-
-	failed := &jsonschema.LoadURLError{}
-	if errors.As(err, &failed) {
-		// Only this file is at fault.
-		files.urls = []string{failed.URL}
+		err = compileSchema(path, schema, s.references)
 	}
 
 	if err != nil {
 		// The downloader saves every answer. A broken one must not fail later runs too.
-		for _, url := range files.urls {
-			_ = os.Remove(cachedSchemaPath(s.cacheDir, url))
-		}
+		_ = os.Remove(cachedSchemaPath(s.cacheDir, brokenFile(path, err)))
 	}
 
 	return err
+}
+
+// brokenFile returns the address of the file that makes a schema unusable. That can be one the
+// schema refers to. The other files stay in the cache, because other schemas can need them.
+func brokenFile(path string, err error) string {
+	var (
+		failed  *jsonschema.LoadURLError
+		invalid *jsonschema.SchemaValidationError
+		missing *jsonschema.JSONPointerNotFoundError
+	)
+
+	switch {
+	case errors.As(err, &failed):
+		path = failed.URL
+	case errors.As(err, &invalid):
+		path = invalid.URL
+	case errors.As(err, &missing):
+		path = missing.URL
+	}
+
+	path, _, _ = strings.Cut(path, "#")
+
+	return path
 }
 
 // lacks reports whether the location answered that it has no schema. The downloader uses the same
@@ -359,19 +394,6 @@ func compileSchema(path string, schema any, files jsonschema.URLLoader) error {
 	}
 
 	return nil
-}
-
-// recordingLoader remembers which files it loaded.
-type recordingLoader struct {
-	jsonschema.URLLoader
-
-	urls []string
-}
-
-func (l *recordingLoader) Load(url string) (any, error) {
-	l.urls = append(l.urls, url)
-
-	return l.URLLoader.Load(url) //nolint:wrapcheck // The compiler adds the address.
 }
 
 // refusal explains a failed download. The downloader leaves out the reason when the server kept
