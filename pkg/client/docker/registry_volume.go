@@ -45,7 +45,12 @@ func registryVolumeMismatchError(config RegistryConfig) error {
 
 // registryDataVolume returns the name of the volume that holds the data of a registry container.
 func registryDataVolume(inspect container.InspectResponse) string {
-	for _, mount := range inspect.Mounts {
+	return dataVolume(inspect.Mounts)
+}
+
+// dataVolume returns the name of the volume that is mounted where a registry keeps its data.
+func dataVolume(mounts []container.MountPoint) string {
+	for _, mount := range mounts {
 		if mount.Destination == RegistryDataPath {
 			return mount.Name
 		}

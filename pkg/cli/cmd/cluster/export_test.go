@@ -1034,6 +1034,22 @@ func ExportSetDeleteUnmanagedGuard(
 	return func() { deleteUnmanagedGuardFunc = orig }
 }
 
+// ExportDiscoverDockerClusters exposes discoverDockerClusters for testing.
+func ExportDiscoverDockerClusters(ctx context.Context) (map[string]struct{}, bool) {
+	return discoverDockerClusters(ctx)
+}
+
+// ExportSetListDockerClusters overrides how delete lists the clusters that exist in Docker. The
+// returned function restores the original.
+func ExportSetListDockerClusters(
+	fn func(context.Context) (map[string]struct{}, bool),
+) func() {
+	orig := listDockerClustersFunc
+	listDockerClustersFunc = fn
+
+	return func() { listDockerClustersFunc = orig }
+}
+
 // ExportRunDiagnoseTextReport exposes runDiagnoseTextReport for testing.
 func ExportRunDiagnoseTextReport(report k8s.DiagnoseReport, w io.Writer) error {
 	return runDiagnoseTextReport(report, w)
