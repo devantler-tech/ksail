@@ -218,11 +218,11 @@ func TestCommandErrorErrorIsTheCause(t *testing.T) {
 	snaps.MatchSnapshot(t, err.Error())
 }
 
-// unreachableDocker returns what the Docker client reports when nothing listens on its socket.
-func unreachableDocker(t *testing.T) error {
+// unreachableDocker returns what the Docker client reports when nothing listens at host.
+func unreachableDocker(t *testing.T, host string) error {
 	t.Helper()
 
-	client, err := docker.NewClientWithOpts(docker.WithHost("unix:///nonexistent.sock"))
+	client, err := docker.NewClientWithOpts(docker.WithHost(host))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -240,12 +240,13 @@ func unreachableDocker(t *testing.T) error {
 func TestCommandErrorNamesUnreachableDocker(t *testing.T) {
 	t.Parallel()
 
-	unreachable := unreachableDocker(t)
-	short := "Cannot connect to the Docker daemon at unix:///nonexistent.sock. " +
-		"Is the docker daemon running?"
 	wrap := func(err error) error {
 		return fmt.Errorf("failed to setup registries: %w", fmt.Errorf("failed to list: %w", err))
 	}
+	unreachable := unreachableDocker(t, "unix:///nonexistent.sock")
+	tunnel := wrap(unreachableDocker(t, "tcp://127.0.0.1:1"))
+	short := "Cannot connect to the Docker daemon at unix:///nonexistent.sock. " +
+		"Is the docker daemon running?"
 	joined := errors.Join(wrap(unreachable), errTestBoom)
 
 	for name, test := range map[string]struct {
@@ -254,7 +255,8 @@ func TestCommandErrorNamesUnreachableDocker(t *testing.T) {
 	}{
 		"nested":          {wrap(unreachable), short + "\nStart Docker, then try again."},
 		"other error":     {wrap(errTestBoom), "failed to setup registries: failed to list: boom"},
-		"two joined ones": {joined, joined.Error() + "\nStart Docker, then try again."},
+		"two joined ones": {joined, joined.Error()},
+		"over a tunnel":   {tunnel, tunnel.Error()},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

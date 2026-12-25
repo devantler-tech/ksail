@@ -15,8 +15,8 @@ import (
 const unknownCommandPrefix = "unknown command "
 
 const (
-	dockerNotRunning = "Is the docker daemon running"
-	startDockerHint  = "Start Docker, then try again."
+	noDockerPrefix  = "Cannot connect to the Docker daemon at "
+	startDockerHint = "Start Docker, then try again."
 )
 
 // Executor type.
@@ -84,8 +84,10 @@ func (e *Executor) ExecuteC(cmd *cobra.Command) (*cobra.Command, error) {
 	return executed, &CommandError{cause: err, summary: dockerSummary(err)}
 }
 
-// dockerSummary returns what the user needs to know when Docker could not be reached, or an empty
-// string for every other error. The steps that failed around it only repeat that they need Docker.
+// dockerSummary returns what the user needs to know when Docker does not run on their computer, or
+// an empty string for every other error. The steps that failed around it only repeat that they need
+// Docker. A Docker reached over the network keeps its full error: it can be one that KSail runs
+// inside a cluster, and then the failed step matters and starting Docker here does not help.
 func dockerSummary(err error) string {
 	if !docker.IsErrConnectionFailed(err) {
 		return ""
@@ -96,12 +98,15 @@ func dockerSummary(err error) string {
 		err = next
 	}
 
-	// Docker also reports a refused socket or certificate this way. Starting it does not help then.
-	if strings.Contains(err.Error(), dockerNotRunning) {
-		return err.Error() + "\n" + startDockerHint
+	message := err.Error()
+	local := strings.HasPrefix(message, noDockerPrefix+"unix://") ||
+		strings.HasPrefix(message, noDockerPrefix+"npipe://")
+
+	if !local {
+		return ""
 	}
 
-	return err.Error()
+	return message + "\n" + startDockerHint
 }
 
 // CommandError type.
