@@ -26,7 +26,7 @@ const diagnosticTimeout = 15 * time.Second
 func Diagnose(
 	ctx context.Context,
 	writer io.Writer,
-	kubeconfigPath string,
+	kubeconfigPath, kubeContext string,
 	engine v1alpha1.GitOpsEngine,
 ) *Report {
 	// Guard against unsupported engines before doing any filesystem or client
@@ -39,7 +39,7 @@ func Diagnose(
 	diagCtx, cancel := context.WithTimeout(ctx, diagnosticTimeout)
 	defer cancel()
 
-	dynClient, clientset, err := buildDiagClients(kubeconfigPath)
+	dynClient, clientset, err := buildDiagClients(kubeconfigPath, kubeContext)
 	if err != nil {
 		return nil
 	}
@@ -66,13 +66,15 @@ func Diagnose(
 
 // buildDiagClients creates the Kubernetes clients needed for diagnostics.
 // Errors are returned to the caller, which treats them as best-effort skips.
-func buildDiagClients(kubeconfigPath string) (dynamic.Interface, kubernetes.Interface, error) {
+func buildDiagClients(
+	kubeconfigPath, kubeContext string,
+) (dynamic.Interface, kubernetes.Interface, error) {
 	canonPath, err := fsutil.EvalCanonicalPath(kubeconfigPath)
 	if err != nil {
 		return nil, nil, fmt.Errorf("canonicalize kubeconfig path: %w", err)
 	}
 
-	restCfg, err := k8sutil.BuildRESTConfig(canonPath, "")
+	restCfg, err := k8sutil.BuildRESTConfig(canonPath, kubeContext)
 	if err != nil {
 		return nil, nil, fmt.Errorf("build REST config: %w", err)
 	}

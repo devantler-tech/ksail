@@ -36,7 +36,7 @@ Example:
 			cleanup := editor.SetupEditorEnv(cmd, editorFlag, "workload")
 			defer cleanup()
 
-			kubeconfigPath, err := kubeconfig.GetKubeconfigPath(cmd)
+			kubeconfigPath, kubeContext, err := kubeconfig.GetTarget(cmd)
 			if err != nil {
 				return fmt.Errorf("resolve kubeconfig: %w", err)
 			}
@@ -49,7 +49,7 @@ Example:
 			}
 
 			// Create kubectl client and get the edit command directly
-			client := kubectl.NewClient(ioStreams)
+			client := kubectl.NewClient(ioStreams).WithKubeContext(kubeContext)
 			editCmd := client.CreateEditCommand(kubeconfigPath)
 
 			// Transfer the context from parent command

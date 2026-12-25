@@ -153,7 +153,7 @@ func TestReconcilerWaitForControlPlaneReady(t *testing.T) {
 		)
 
 		restore := argocd.SetNewControlPlaneClientset(
-			func(string) (kubernetes.Interface, error) { return client, nil },
+			func(string, string) (kubernetes.Interface, error) { return client, nil },
 		)
 		defer restore()
 
@@ -170,7 +170,7 @@ func TestReconcilerWaitForControlPlaneReady(t *testing.T) {
 
 	t.Run("PropagatesClientsetError", func(t *testing.T) {
 		restore := argocd.SetNewControlPlaneClientset(
-			func(string) (kubernetes.Interface, error) { return nil, errStubClientset },
+			func(string, string) (kubernetes.Interface, error) { return nil, errStubClientset },
 		)
 		defer restore()
 
