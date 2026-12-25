@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -313,4 +314,40 @@ func TestInstaller_Images_GivesUpOnASilentServer(t *testing.T) {
 		assert.Equal(t, int64(4), transport.calls.Load())
 		assert.Less(t, time.Since(start), 3*time.Minute)
 	})
+}
+
+// unreachableTransport fails the first requests the way a machine without a network does.
+type unreachableTransport struct {
+	next     http.RoundTripper
+	failures int64
+	calls    atomic.Int64
+}
+
+func (u *unreachableTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	if u.calls.Add(1) <= u.failures {
+		return nil, syscall.ENETUNREACH
+	}
+
+	return u.next.RoundTrip(req) //nolint:wrapcheck // test double passes the error through.
+}
+
+func TestInstaller_Images_RetriesWhenTheNetworkIsUnreachable(t *testing.T) {
+	t.Parallel()
+
+	server, _ := newManifestServer(t)
+	transport := &unreachableTransport{next: server.Client().Transport, failures: 2}
+
+	installer := localpathstorageinstaller.NewInstaller(
+		"/path/to/kubeconfig",
+		"test-context",
+		30*time.Second,
+		v1alpha1.DistributionVanilla,
+	)
+	localpathstorageinstaller.SetManifestServerForTest(installer, server.URL, transport)
+
+	images, err := installer.Images(t.Context())
+
+	require.NoError(t, err)
+	assert.NotEmpty(t, images)
+	assert.Equal(t, int64(3), transport.calls.Load())
 }

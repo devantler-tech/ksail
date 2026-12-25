@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -145,6 +146,7 @@ func (l *Installer) downloadManifest(ctx context.Context) (string, error) {
 
 			return fetchErr
 		},
+		netretry.WithRetryable(isTemporaryFetchError),
 		netretry.WithCancelError(func(ctxErr error) error {
 			return fmt.Errorf("%w: %w", ErrManifestFetchFailed, ctxErr)
 		}),
@@ -154,6 +156,13 @@ func (l *Installer) downloadManifest(ctx context.Context) (string, error) {
 	}
 
 	return manifest, nil
+}
+
+// isTemporaryFetchError also covers every request that got no answer, such as "network is unreachable".
+func isTemporaryFetchError(err error) bool {
+	var requestError *url.Error
+
+	return errors.As(err, &requestError) || netretry.IsRetryable(err)
 }
 
 // fetchManifest downloads the manifest once.
@@ -208,7 +217,7 @@ func (l *Installer) installLocalPathProvisioner(ctx context.Context) error {
 }
 
 // applyManifest applies the local-path-provisioner manifest using the kubectl SDK. KSail downloads
-// it first, because kubectl gives up on a URL after one failed request.
+// it first, because kubectl tries a URL only three times within about two seconds, without a time limit.
 func (l *Installer) applyManifest(ctx context.Context) error {
 	manifest, err := l.downloadManifest(ctx)
 	if err != nil {
