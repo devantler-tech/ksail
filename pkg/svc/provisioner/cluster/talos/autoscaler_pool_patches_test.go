@@ -282,3 +282,15 @@ func TestAutoscalerPoolPatchKeepsAnOlderPinnedKubernetes(t *testing.T) {
 	_, err = prov.DiffConfig(t.Context(), "", nil, nil)
 	require.NoError(t, err)
 }
+
+// A server would refuse such an image only after it has been ordered.
+func TestAutoscalerPoolPatchWithAnUnusableKubeletImageStopsBeforeProvisioning(t *testing.T) {
+	t.Parallel()
+
+	for _, image := range []string{"ghcr.io/siderolabs/kubelet:v1.20.0", "ghcr.io/siderolabs/kubelet:latest"} {
+		prov := provisionerWithPoolPatch(t, "machine:\n  kubelet:\n    image: "+image+"\n")
+
+		_, err := prov.DiffConfig(t.Context(), "", nil, nil)
+		require.ErrorContains(t, err, "validating patched pool machine config")
+	}
+}
