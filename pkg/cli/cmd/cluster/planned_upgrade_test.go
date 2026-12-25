@@ -134,7 +134,7 @@ func TestDryRunReportsPlannedRecreation(t *testing.T) {
 	)
 	diff := decodeDiff(t, stdout)
 	assert.True(t, diff.RequiresConfirmation)
-	require.NotEmpty(t, diff.RecreateRequired)
+	require.Len(t, diff.RecreateRequired, 2, "Talos, and the Kubernetes version it brings")
 	assert.Equal(t, "distribution.version", diff.RecreateRequired[0].Field)
 	assert.Equal(t, "v1.14.6", diff.RecreateRequired[0].NewValue)
 
