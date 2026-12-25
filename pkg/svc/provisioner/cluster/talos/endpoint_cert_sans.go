@@ -188,8 +188,8 @@ func keepEndpointSANs(desired, running, endpointSANs []string) []string {
 
 // keepTemplateEndpointSANs returns pools with the endpoint SANs their stored worker
 // templates carry. The update that reconciles the floating IP stores the template with
-// them, so without this the next one would report the template as changed. A stored
-// template that cannot be read is left to the comparison, which reports it.
+// them, so without this the next one would report the template as changed, or write it
+// without them. A stored template that cannot be read is replaced.
 func (p *Provisioner) keepTemplateEndpointSANs(
 	existing *corev1.Secret,
 	pools []AutoscalerPoolConfig,
@@ -235,7 +235,12 @@ func (p *Provisioner) graftTemplateEndpointSANs(
 		return nil, fmt.Errorf("load desired worker template: %w", err)
 	}
 
-	grafted, err := graftEndpointCertSANs(desired, stored, p.endpointCertSANs(stored))
+	endpointSANs := p.endpointCertSANs(stored)
+	if len(endpointSANs) == 0 {
+		return desiredYAML, nil
+	}
+
+	grafted, err := graftEndpointCertSANs(desired, stored, endpointSANs)
 	if err != nil {
 		return nil, err
 	}

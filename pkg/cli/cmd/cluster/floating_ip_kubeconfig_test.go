@@ -1,6 +1,7 @@
 package cluster_test
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"testing"
@@ -27,6 +28,9 @@ type floatingIPProvisioner struct {
 	kubeconfig string
 	address    string
 	err        error
+
+	// editDuringLookup is the server another process saves while the address is looked up.
+	editDuringLookup string
 }
 
 func (p *floatingIPProvisioner) RefreshKubeconfig(context.Context, string) error {
@@ -36,6 +40,10 @@ func (p *floatingIPProvisioner) RefreshKubeconfig(context.Context, string) error
 }
 
 func (p *floatingIPProvisioner) FloatingIPAddress(context.Context, string) (string, error) {
+	if p.editDuringLookup != "" {
+		setKubeconfigServer(p.t, p.kubeconfig, p.editDuringLookup)
+	}
+
 	return p.address, p.err
 }
 
@@ -81,11 +89,13 @@ func TestUpdate_PutsFloatingIPBackInKubeconfig(t *testing.T) {
 		address  string
 		err      error
 		saved    string
+		edited   string
 		wantNode bool
 		want     string
 	}{
 		"the update left the node in place": {address: offlineHost},
 		"the update saved another server":   {address: offlineHost, saved: savedServer, want: savedServer},
+		"another process edits the file":    {address: offlineHost, edited: savedServer, want: savedServer},
 		"it was not the floating IP":        {address: "192.0.2.10", wantNode: true},
 		"the cluster has no floating IP":    {wantNode: true},
 		"the lookup fails":                  {err: errFloatingIPLookup, wantNode: true},
@@ -97,6 +107,7 @@ func TestUpdate_PutsFloatingIPBackInKubeconfig(t *testing.T) {
 
 			provisioner := &floatingIPProvisioner{
 				t: t, kubeconfig: path, address: test.address, err: test.err,
+				editDuringLookup: test.edited,
 			}
 			t.Cleanup(cluster.SetProvisionerFactoryForTests(floatingIPFactory{provisioner}))
 
@@ -123,4 +134,33 @@ func TestUpdate_PutsFloatingIPBackInKubeconfig(t *testing.T) {
 			assert.Equal(t, want, kubeconfigServer(t, path))
 		})
 	}
+}
+
+// TestUpdate_WarnsWhenRestoredFloatingIPIsOffline covers an update that ends while the
+// floating IP still does not answer. kubectl then fails, so the user needs the address of
+// the node that works.
+//
+//nolint:paralleltest // replaces the shared provisioner factory
+func TestUpdate_WarnsWhenRestoredFloatingIPIsOffline(t *testing.T) {
+	cfg := offlineEndpointClusterCfg(t, true)
+	provisioner := &floatingIPProvisioner{
+		t: t, kubeconfig: cfg.Spec.Cluster.Connection.Kubeconfig, address: "127.0.0.1",
+	}
+	t.Cleanup(cluster.SetProvisionerFactoryForTests(floatingIPFactory{provisioner}))
+
+	var output bytes.Buffer
+
+	cmd := newTestCmd(t)
+	cmd.SetErr(&output)
+
+	_, restore, err := cluster.ExportCreateProvisionerKeepingFloatingIP(
+		cmd, &localregistry.Context{ClusterCfg: cfg}, "test-cluster",
+	)
+	require.NoError(t, err)
+
+	output.Reset()
+	restore()
+
+	assert.Contains(t, output.String(), "still does not answer")
+	assert.Contains(t, output.String(), "--server "+nodeServer)
 }

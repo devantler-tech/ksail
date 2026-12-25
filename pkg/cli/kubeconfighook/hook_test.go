@@ -60,8 +60,20 @@ func writeKubeconfig(t *testing.T, dir, token string) string {
 	return kubeconfigPath
 }
 
-// writeKubeconfigWithServer writes a kubeconfig pointing at the given server URL.
+// writeKubeconfigWithServer writes a kubeconfig pointing at the given server URL. It does
+// not check the server's certificate.
 func writeKubeconfigWithServer(t *testing.T, dir, serverURL, token string) string {
+	t.Helper()
+
+	return writeKubeconfigForServer(t, dir, token, &clientcmdapi.Cluster{
+		Server:                serverURL,
+		InsecureSkipTLSVerify: true,
+	})
+}
+
+func writeKubeconfigForServer(
+	t *testing.T, dir, token string, server *clientcmdapi.Cluster,
+) string {
 	t.Helper()
 
 	const contextName = "test"
@@ -70,10 +82,7 @@ func writeKubeconfigWithServer(t *testing.T, dir, serverURL, token string) strin
 
 	cfg := clientcmdapi.NewConfig()
 	cfg.CurrentContext = contextName
-	cfg.Clusters[contextName] = &clientcmdapi.Cluster{
-		Server:                serverURL,
-		InsecureSkipTLSVerify: true,
-	}
+	cfg.Clusters[contextName] = server
 	cfg.AuthInfos[contextName] = &clientcmdapi.AuthInfo{
 		Token: token,
 	}
@@ -378,7 +387,8 @@ func TestIsAPIServerUnreachable(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
-			path := writeKubeconfigWithServer(t, t.TempDir(), test.server, "some-token")
+			path := writeKubeconfigForServer(t, t.TempDir(), "some-token",
+				&clientcmdapi.Cluster{Server: test.server})
 			assert.Equal(t, test.want,
 				kubeconfighook.IsAPIServerUnreachable(t.Context(), path, ""))
 		})

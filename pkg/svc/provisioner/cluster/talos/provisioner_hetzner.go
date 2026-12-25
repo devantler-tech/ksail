@@ -1249,11 +1249,8 @@ func (p *Provisioner) ensureAutoscalerSecret(
 		return false, err
 	}
 
-	changed, err := ApplyAutoscalerConfigSecret(
-		ctx,
-		kubeclient,
-		strconv.FormatInt(snapshotImageID, 10),
-		poolConfigs,
+	changed, err := p.storeAutoscalerTemplates(
+		ctx, kubeclient, strconv.FormatInt(snapshotImageID, 10), poolConfigs,
 	)
 	if err != nil {
 		return false, fmt.Errorf("applying autoscaler config secret: %w", err)
@@ -1270,6 +1267,26 @@ func (p *Provisioner) ensureAutoscalerSecret(
 	}
 
 	return changed, p.restartAutoscalerAfterConfigChange(ctx, kubeclient)
+}
+
+// storeAutoscalerTemplates writes pools to the cluster-autoscaler-config Secret with the
+// endpoint SANs their stored templates carry. It reports whether the Secret changed.
+func (p *Provisioner) storeAutoscalerTemplates(
+	ctx context.Context,
+	kubeclient kubernetes.Interface,
+	snapshotImageID string,
+	pools []AutoscalerPoolConfig,
+) (bool, error) {
+	existing, err := kubeclient.CoreV1().
+		Secrets(autoscalerConfigSecretNamespace).
+		Get(ctx, autoscalerConfigSecretName, metav1.GetOptions{})
+	if err != nil && !apierrors.IsNotFound(err) {
+		return false, fmt.Errorf("get cluster-autoscaler-config secret: %w", err)
+	}
+
+	return ApplyAutoscalerConfigSecret(
+		ctx, kubeclient, snapshotImageID, p.keepTemplateEndpointSANs(existing, pools),
+	)
 }
 
 // buildAutoscalerPoolConfigs builds the per-pool autoscaler configs from the

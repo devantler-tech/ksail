@@ -742,6 +742,16 @@ func (p *Provisioner) StoredAutoscalerTemplateDriftForTest(
 	return p.storedAutoscalerTemplateDrift(existing, pools)
 }
 
+// StoreAutoscalerTemplatesForTest exposes storeAutoscalerTemplates for unit testing.
+func (p *Provisioner) StoreAutoscalerTemplatesForTest(
+	ctx context.Context,
+	kubeclient kubernetes.Interface,
+	snapshotImageID string,
+	pools []AutoscalerPoolConfig,
+) (bool, error) {
+	return p.storeAutoscalerTemplates(ctx, kubeclient, snapshotImageID, pools)
+}
+
 // DetectAutoscalerTemplateDriftForTest exposes detectAutoscalerTemplateDrift for
 // unit testing.
 func (p *Provisioner) DetectAutoscalerTemplateDriftForTest(

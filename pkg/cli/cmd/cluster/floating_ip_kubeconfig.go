@@ -140,8 +140,9 @@ func restoreFloatingIPServer(
 		return
 	}
 
-	server, err := url.Parse(before.server)
-	if err != nil || address == "" || server.Hostname() != address {
+	// The lookup takes a while, and another program may have saved a server since.
+	if !namesHost(before.server, address) ||
+		savedKubeconfigEntry(clusterCfg, clusterName) != moved {
 		return
 	}
 
@@ -149,6 +150,34 @@ func restoreFloatingIPServer(
 	if err != nil {
 		notify.Warningf(cmd.ErrOrStderr(),
 			"the kubeconfig still names a control-plane node: %v", err)
+
+		return
+	}
+
+	reportRestoredFloatingIP(ctx, cmd, clusterCfg, clusterName, address, moved)
+}
+
+// namesHost reports whether server is a URL with the given host. No server names an empty
+// host.
+func namesHost(server, host string) bool {
+	parsed, err := url.Parse(server)
+
+	return err == nil && host != "" && parsed.Hostname() == host
+}
+
+// reportRestoredFloatingIP says that the kubeconfig names the floating IP again. While that
+// address does not answer, kubectl fails, so it names the node the update went through.
+func reportRestoredFloatingIP(
+	ctx context.Context,
+	cmd *cobra.Command,
+	clusterCfg *v1alpha1.Cluster,
+	clusterName, address string,
+	moved kubeconfigEntry,
+) {
+	if floatingIPOffline(ctx, clusterCfg, moved.path, clusterName) {
+		notify.Warningf(cmd.ErrOrStderr(),
+			"the kubeconfig names the floating IP %s again, which still does not answer. "+
+				"Until it does, run kubectl with --server %s", address, moved.server)
 
 		return
 	}

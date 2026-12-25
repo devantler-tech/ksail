@@ -16,6 +16,8 @@ import (
 	"github.com/siderolabs/talos/pkg/machinery/config/types/k8s"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/client-go/kubernetes/fake"
 )
 
 // certSANsWorkerIP is the address of the worker in fipUpdateWorkerServerJSON.
@@ -272,6 +274,25 @@ func testStoredTemplateKeepsEndpointSANs(t *testing.T, cluster *certSANsUpdate) 
 	changes, err = provisioner.StoredAutoscalerTemplateDriftForTest(stored, pool(fresh, "b"))
 	require.NoError(t, err)
 	assert.Len(t, changes, 1, "another change must still be reported")
+
+	clientset := fake.NewClientset(stored)
+
+	changed, err := provisioner.StoreAutoscalerTemplatesForTest(
+		t.Context(), clientset, "123456789", pool(fresh, "b"),
+	)
+	require.NoError(t, err)
+	assert.True(t, changed)
+
+	written, err := clientset.CoreV1().Secrets(stored.Namespace).Get(
+		t.Context(), stored.Name, metav1.GetOptions{},
+	)
+	require.NoError(t, err)
+
+	changes, err = talosprovisioner.AutoscalerTemplateDriftForTest(
+		written, pool(cluster.worker, "b"),
+	)
+	require.NoError(t, err)
+	assert.Empty(t, changes, "writing another change must keep the endpoint SANs")
 }
 
 // forEachConfigFormat runs test for the config format before Talos 1.14, which keeps the
