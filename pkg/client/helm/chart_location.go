@@ -21,6 +21,10 @@ import (
 
 const chartRefParts = 2
 
+// registryVersionMismatch is part of Helm's error when the requested version is not, as
+// text, the tag of the oci:// URL. Helm exports no error value for it.
+const registryVersionMismatch = "chart reference and version mismatch"
+
 const (
 	// Retry configuration for chart acquisition on the render/template path.
 	//
@@ -301,12 +305,11 @@ func (c *Client) locateChartFromRepo(
 	opts := buildChartPathOptions(spec, spec.RepoURL)
 
 	chartPath, err := c.locateRepoChart(ctx, client, opts, chartName)
-	if err != nil {
-		// Helm compares the requested version with the tag of an oci:// URL as text, so
-		// a range such as "25.x" fails. Try once more with the version the index names.
-		version := c.registryVersionFromIndex(opts, chartName)
-		if version != "" && version != opts.Version {
-			opts.Version = version
+	if err != nil && strings.Contains(err.Error(), registryVersionMismatch) {
+		// The index was read, but Helm refuses a range such as "25.x" for an oci:// URL.
+		// Ask for the version the index names instead.
+		opts.Version, err = c.registryVersionFromIndex(ctx, opts, chartName)
+		if err == nil {
 			chartPath, err = c.locateRepoChart(ctx, client, opts, chartName)
 		}
 	}
@@ -347,28 +350,41 @@ func (c *Client) locateRepoChart(
 }
 
 // registryVersionFromIndex returns the tag of the oci:// URL that the repository index
-// gives for the requested version. It returns "" when the index names no such tag.
+// gives for the requested version, retrying transient network failures.
 func (c *Client) registryVersionFromIndex(
+	ctx context.Context,
 	opts helmv4action.ChartPathOptions,
 	chartName string,
-) string {
-	chartURL, err := repov1.FindChartInRepoURL(
-		opts.RepoURL,
-		chartName,
-		helmv4getter.All(c.settings),
-		repov1.WithChartVersion(opts.Version),
-		repov1.WithClientTLS(opts.CertFile, opts.KeyFile, opts.CaFile),
-		repov1.WithUsernamePassword(opts.Username, opts.Password),
-		repov1.WithInsecureSkipTLSVerify(opts.InsecureSkipTLSVerify),
+) (string, error) {
+	chartURL, err := locateChartWithRetry(
+		ctx,
+		chartLocateMaxRetries,
+		chartLocateRetryBaseWait,
+		chartLocateRetryMaxWait,
+		func() (string, error) {
+			return repov1.FindChartInRepoURL(
+				opts.RepoURL,
+				chartName,
+				helmv4getter.All(c.settings),
+				repov1.WithChartVersion(opts.Version),
+				repov1.WithClientTLS(opts.CertFile, opts.KeyFile, opts.CaFile),
+				repov1.WithUsernamePassword(opts.Username, opts.Password),
+				repov1.WithInsecureSkipTLSVerify(opts.InsecureSkipTLSVerify),
+			)
+		},
 	)
-	if err != nil || !helmv4registry.IsOCI(chartURL) {
-		return ""
+	if err != nil {
+		return "", err
 	}
 
 	reference, _, _ := strings.Cut(path.Base(chartURL), "@")
-	_, tag, _ := strings.Cut(reference, ":")
 
-	return tag
+	_, tag, _ := strings.Cut(reference, ":")
+	if tag == "" {
+		return "", fmt.Errorf("%w: %s", errNoRegistryVersion, chartURL)
+	}
+
+	return tag, nil
 }
 
 func parseChartRef(chartRef string) (string, string) {
