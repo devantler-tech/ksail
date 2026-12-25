@@ -314,6 +314,17 @@ func TestControlPlaneRemovalRefusesFloatingEndpointOnTargetBeforeMembership(t *t
 	}
 }
 
+// The server holding the API address stays also when it is the newest, and would go first by age.
+func TestControlPlaneRemovalSkipsNewestServerHoldingTheEndpoint(t *testing.T) {
+	t.Parallel()
+	fixture := newRemovalFixture(t)
+	fixture.servers[fixture.floatingHolder].Created = fixture.servers[1].Created.Add(time.Hour)
+
+	err := runRemovalScaleDown(fixture)
+	require.NoError(t, err)
+	require.Equal(t, []int64{1, 3}, fixture.deleted)
+}
+
 func TestControlPlaneRemovalAllowsFloatingEndpointOnRetainedServer(t *testing.T) {
 	t.Parallel()
 	fixture := newRemovalFixture(t)
