@@ -28,8 +28,13 @@ while [[ "$#" -gt 0 ]]; do
   esac
 done
 case "$url" in
+http://192.0.2.1:8*) [[ "$MODE" != unreachable ]] || exit 28 ;;&
 http://192.0.2.1:81/) echo 421; exit ;;
-http://192.0.2.1:82/seen) printf 'GET /check-42 HTTP/1.1\r\nHost: 192.0.2.7\r\n'; exit ;;
+http://192.0.2.1:82/seen)
+  [[ "$MODE" == no-record ]] ||
+    printf '%s PROXY TCP4 192.0.2.7 192.0.2.9 1 2\r\nGET /check-42-80 HTTP/1.1\r\nX: 2001:db8::7\r\n' \
+      "$(jq -r '.http_status_code // 200' <<<"$PROXY_RESULT")" >"$output"
+  echo 200; exit ;;
 https://api.hetzner.cloud/v1/*) path="${url#https://api.hetzner.cloud/v1/}" ;;
 *) exit 98 ;;
 esac
@@ -47,22 +52,31 @@ case "$method $path" in
 'POST servers')
   type="$(jq -r .server_type <<<"$body")"
   if [[ "$MODE" == sold-out && "$type" == cx23 ]]; then fail 412 resource_unavailable
+  elif [[ "$MODE" == no-place && "$type" == cx23 ]]; then fail 422 placement_error
   elif [[ "$MODE" == refused ]]; then fail 403 forbidden
   else
     jq -c '{id: 11, labels}' <<<"$body" >"$STATE/servers.11"
     code=201; reply '{"server":{"id":11},"root_password":"private-password"}'
     [[ "$MODE" != lost-answer ]] || { : >"$output"; code=000; }
   fi ;;
+'GET servers/11')
+  if once start; then reply '{"server":{"status":"initializing"}}'; else : >"$STATE/running"; reply '{"server":{"status":"running"}}'; fi ;;
 'POST load_balancers')
+  if [[ ! -f "$STATE/running" ]]; then fail 422 server_not_ready; printf '%s' "$code"; exit; fi
+  if once balancer; then fail 409 conflict; printf '%s' "$code"; exit; fi
   jq -e '.targets[0].server.id == 11' <<<"$body" >/dev/null || exit 96
   jq -c '{id: 22, labels}' <<<"$body" >"$STATE/load_balancers.22"
   code=201; reply '{"load_balancer":{"id":22}}' ;;
 'POST load_balancers/22/actions/add_service')
-  if once lock; then fail 423 locked; else echo "$body" >>"$STATE/services"; code=201; reply '{}'; fi ;;
+  if once lock; then fail 423 locked
+  elif [[ "$MODE" == insists ]] && jq -e '.health_check.interval == null' <<<"$body" >/dev/null; then fail 422 invalid_input
+  else echo "$body" >>"$STATE/services"; code=201; reply '{}'; fi ;;
 'GET load_balancers/22')
   proxy="$PROXY_RESULT" plain="$PLAIN_RESULT"
   # The first read comes before the server is up.
   ! once boot || { proxy='{"status":"unhealthy","detail":"layer4_no_connection"}'; plain="$proxy"; }
+  # One early reading that differs from the settled answer.
+  [[ "$MODE" != settling || "$plain" != "$PLAIN_RESULT" ]] || ! once early || proxy='{"status":"unhealthy","detail":"unexpected_http_status","http_status_code":421}'
   reply "{\"load_balancer\":{\"public_net\":{\"ipv4\":{\"ip\":\"192.0.2.1\"}},\"services\":[{\"health_check\":{\"interval\":15,\"timeout\":10,\"retries\":3}}],\"targets\":[{\"health_status\":[$(jq -c '. + {listen_port: 80}' <<<"$proxy"),$(jq -c '. + {listen_port: 81}' <<<"$plain")]}]}}" ;;
 'GET servers?label_selector=purpose=lb-health-check-probe,run=42&per_page=50') list servers ;;
 'GET load_balancers?label_selector=purpose=lb-health-check-probe,run=42&per_page=50')
@@ -94,7 +108,7 @@ call() {
 	output="$(PATH="${test_dir}/bin:${PATH}" HCLOUD_TOKEN=fixture-token PROBE_RUN_ID=42 PROBE_PAUSE_SECONDS=0 \
 		STATE="${state}" MODE="${mode}" PROXY_RESULT="${3:-${ok}}" PLAIN_RESULT="${4:-$(status_code 421)}" \
 		bash "${probe}" "${command}" 2>&1)" || status=$?
-	[[ "${output}" != *private-password* && "${output}" != *fixture-token* && "${output}" != *192.0.2.* ]] ||
+	[[ "${output}" != *private-password* && "${output}" != *fixture-token* && "${output}" != *192.0.2.* && "${output}" != *2001:db8* ]] ||
 		fail "${mode}: private data in the log"
 }
 expect() { [[ "${status}" -eq "$2" && "${output}" == *"$3"* ]] || fail "$1: status ${status}, expected $2 and $3"; }
@@ -108,13 +122,33 @@ emptied() {
 start
 call run normal
 expect 'version 1' 0 'PROBE=PROVEN header=v1'
-[[ "${output}" == *'ALL-UNHEALTHY=FORWARDS'* && "${output}" == *'Host: <address>'* && "${output}" == *'"interval":15'* ]] || fail 'details'
+[[ "${output}" == *'ALL-UNHEALTHY=FORWARDS'* && "${output}" == *'200 PROXY TCP4 <address> <address> 1 2'*'X: <address>'* && "${output}" == *'"interval":15'* ]] || fail 'details'
 [[ "$(jq -sc 'map([.listen_port, .proxyprotocol, .health_check.protocol])' "${state}/services")" == \
 	'[[80,true,"http"],[81,false,"http"],[82,false,"tcp"]]' ]] || fail 'services'
+[[ "$(jq -sc 'map(.health_check | [.http.path, .interval])' "${state}/services")" == \
+	'[["/check-42-80",null],["/check-42-81",null],[null,null]]' ]] || fail 'health checks'
 [[ "$(left)" -eq 2 ]] || fail 'the probe did not create exactly two resources'
 start
 call run normal "$(status_code 242)"
 expect 'version 2' 0 'PROBE=PROVEN header=v2'
+start
+call run normal "$(status_code 243)"
+expect 'version 1 without addresses' 0 'PROBE=PROVEN header=v1-unknown'
+start
+call run settling
+expect 'one early reading' 0 'PROBE=PROVEN header=v1'
+start
+call run insists
+expect 'the provider wants timings' 0 'PROBE=PROVEN header=v1'
+[[ "$(jq -sc 'map(.health_check.interval)' "${state}/services")" == '[15,15,15]' ]] || fail 'timings'
+# Healthy without the check that explains it proves nothing.
+start
+call run no-record
+expect 'no record' 2 'reason=no-matching-check'
+start
+call run unreachable
+expect 'unreachable' 2 'reason=no-matching-check'
+[[ "${output}" == *'ALL-UNHEALTHY=UNKNOWN'* && "${output}" != *REFUSES* ]] || fail 'a failed visit was read as a refusal'
 start
 call run normal "$(status_code 421)"
 expect 'no header' 1 'PROBE=DISPROVEN header=none'
@@ -128,9 +162,11 @@ expect 'blind listener' 2 'reason=counter-check-failed'
 start
 call run normal '{"status":"unknown"}' '{"status":"unknown"}'
 expect 'no listener' 2 'reason=counter-check-failed'
-start
-call run sold-out
-expect 'second server type' 0 'PROBE=PROVEN'
+for mode in sold-out no-place; do
+	start
+	call run "${mode}"
+	expect "${mode}" 0 'PROBE=PROVEN'
+done
 start
 call run refused
 expect 'refused' 2 'reason=no-server'
@@ -166,6 +202,7 @@ for mode in stuck unreadable; do
 	call run normal
 	call cleanup "${mode}"
 	expect "${mode}" 1 'CLEANUP=INCOMPLETE'
+	grep -q '^DELETE servers/11$' "${state}/calls" || fail "${mode}: the load balancer kept the server alive"
 done
 # Resources of another run or another owner survive, even if the filter fails.
 for labels in '{}' '{"purpose":"lb-health-check-probe","run":"41"}' '{"purpose":"other","run":"42"}'; do
@@ -179,22 +216,33 @@ done
 # The listener itself, as it is written to the server.
 output=''
 listener="${test_dir}/answer"
+seen="${test_dir}/seen"
 sed -n '/^      #!\/bin\/bash$/,/^  - path:/p' "${probe}" | sed '$d; s/^      //' |
-	sed "s|CHECK_PATH|/check-42|; s|/run/answer/seen|${test_dir}/seen|" >"${listener}"
+	sed "s|CHECK_PATH|/check-42|; s|/run/answer/seen|${seen}|" >"${listener}"
 answers() {
 	local want="$1" got
 	got="$(printf '%b' "$2" | bash "${listener}" 2>/dev/null | head -n 1 | tr -d '\r')"
 	[[ "${got}" == "HTTP/1.1 ${want} Probe" ]] || fail "listener: expected ${want}, got ${got}"
 }
-request='GET /check-42 HTTP/1.1\r\nHost: a\r\n\r\n'
+kept() { [[ -s "${seen}" && "$(<"${seen}")" == "$1 "*'GET /check-42-80 HTTP/1.'* ]] || fail "listener: did not keep a check with $1"; }
+request='GET /check-42-80 HTTP/1.1\r\nHost: a\r\n\r\n'
+answers 421 'GET /check-42-81 HTTP/1.1\r\n\r\n'
+[[ ! -e "${seen}" ]] || fail 'the listener kept a check of the second service'
 answers 421 "${request}"
-[[ ! -e "${test_dir}/seen" ]] || fail 'the listener kept a check without a header'
-answers 200 "PROXY TCP4 192.0.2.7 192.0.2.9 4242 80\r\n${request}"
+kept 421
+answers 243 "PROXY UNKNOWN\r\n${request}"
+kept 243
 answers 242 "\r\n\r\n\0\r\nQUIT\n!\0021\0000\0014AAAABBBBCCDD${request}"
-answers 422 'PROXY UNKNOWN\r\n'
+kept 242
+answers 422 "PROXY WRONG\r\n${request}"
+kept 422
+answers 200 'PROXY TCP4 192.0.2.7 192.0.2.9 4242 80\r\nGET /check-42-80 HTTP/1.0\r\n\r\n'
+kept 200
+answers 422 '\r\nstray\r\n\r\n'
 answers 200 'PROXY TCP4 192.0.2.7 192.0.2.9 4242 80\r\nGET /stray HTTP/1.1\r\n\r\n'
-seen="$(printf 'GET /seen HTTP/1.1\r\n\r\n' | bash "${listener}" | tr -d '\r')"
-[[ "${seen}" == *'GET /check-42 HTTP/1.1'*'Host: a' ]] || fail "the listener lost the check: ${seen}"
+kept 200
+[[ "$(printf 'GET /seen HTTP/1.1\r\n\r\n' | bash "${listener}")" == *'200 PROXY TCP4 '* ]] || fail 'the listener does not show the check'
+
 
 # On a disposable Linux machine, start the listener exactly as the server does.
 if [[ "${PROBE_TEST_SYSTEMD:-}" == 1 ]]; then
@@ -206,9 +254,9 @@ if [[ "${PROBE_TEST_SYSTEMD:-}" == 1 ]]; then
 	done
 	yq ".runcmd[]" "${setup}" | sudo bash -e
 	served() { curl --silent --max-time 10 "$@"; }
-	[[ "$(served -o /dev/null -w "%{http_code}" http://127.0.0.1:8080/check-42)" == 421 ]] || fail "service: a check without the header"
-	[[ "$(served --haproxy-protocol -o /dev/null -w "%{http_code}" http://127.0.0.1:8080/check-42)" == 200 ]] || fail "service: a check with the header"
-	[[ "$(served http://127.0.0.1:8080/seen)" == *"GET /check-42 HTTP/1.1"*"Host: 127.0.0.1:8080"* ]] || fail "service: the check was not kept"
+	[[ "$(served -o /dev/null -w "%{http_code}" http://127.0.0.1:8080/check-42-80)" == 421 ]] || fail "service: a check without the header"
+	[[ "$(served --haproxy-protocol -o /dev/null -w "%{http_code}" http://127.0.0.1:8080/check-42-80)" == 200 ]] || fail "service: a check with the header"
+	[[ "$(served http://127.0.0.1:8080/seen)" == *"200 PROXY TCP4 "*"GET /check-42-80 HTTP/1.1"*"Host: 127.0.0.1:8080"* ]] || fail "service: the check was not kept"
 fi
 
 # The workflow must always clean up, in a job that creates nothing.

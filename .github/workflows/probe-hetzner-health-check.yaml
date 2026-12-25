@@ -14,7 +14,8 @@ on:
 
 permissions: {}
 
-# Shared with every other user of the project, so nothing runs next to it.
+# Shared with this repository's other Hetzner runs. Platform's rebuild rehearsals
+# use the same project but another lock, so check that none is running first.
 concurrency:
   group: system-test-hetzner
   cancel-in-progress: false
@@ -60,7 +61,8 @@ jobs:
         run: bash .github/scripts/probe-hetzner-health-check.sh run
 
   # A job of its own, so it also runs when the probe fails, times out or is
-  # cancelled, and can be run again without creating anything.
+  # cancelled. Never force-cancel: that skips it. If it did not run or failed,
+  # run this job again; it creates nothing.
   cleanup:
     name: 🧹 Delete both resources
     needs: [probe]
