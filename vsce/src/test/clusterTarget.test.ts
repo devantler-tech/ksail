@@ -109,8 +109,9 @@ test("a preview never changes the cluster", () => {
 });
 
 /** Run an update and record its steps. */
-async function updating(answer: boolean, previewError?: Error) {
+async function updating(answer: boolean, previewError?: Error, answeredAfterMinutes = 1) {
   const steps: string[] = [];
+  let time = 0;
   const run = updateAfterPreview({
     preview: async () => {
       steps.push("preview");
@@ -118,10 +119,11 @@ async function updating(answer: boolean, previewError?: Error) {
     },
     ask: async () => {
       steps.push("ask");
+      time += answeredAfterMinutes * 60_000;
       return answer;
     },
     apply: async () => { steps.push("apply"); },
-  });
+  }, () => time);
   return { steps, run };
 }
 
@@ -141,4 +143,10 @@ test("an update without a preview is neither offered nor applied", async () => {
   const { steps, run } = await updating(true, new Error("unreachable"));
   await assert.rejects(run, /unreachable/);
   assert.deepEqual(steps, ["preview"]);
+});
+
+test("a late answer to an old preview changes nothing", async () => {
+  const { steps, run } = await updating(true, undefined, 11);
+  await assert.rejects(run, /10 minutes ago/);
+  assert.deepEqual(steps, ["preview", "ask"]);
 });

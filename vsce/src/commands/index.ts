@@ -490,16 +490,15 @@ export function registerCommands(deps: CommandDeps): void {
               outputChannel.show(true);
               await previewClusterUpdate(cluster, outputChannel);
             }),
-            // This question closes when the user turns to something else, so an answer rarely
-            // belongs to an old preview. "Cancel" comes first: the question opens by itself
-            // and takes the keyboard, so a stray Enter must not start the update.
+            // A notification, because the question opens by itself: a list or a modal message
+            // takes the keyboard, so keys meant for the editor could start the update. It also
+            // stays open while the user reads the output.
             ask: async () => {
-              const answer = await vscode.window.showQuickPick(["Cancel", "Update"], {
-                placeHolder: `Apply the changes in the KSail output, with any version upgrades, to cluster "${clusterName}" on ${cluster.provider}?`,
-              });
-              if (answer !== "Update") {
-                outputChannel.appendLine("Not updated. Run Update Cluster again to apply the changes.");
-              }
+              outputChannel.appendLine("Nothing has changed yet. Choose Update in the notification to apply the changes.");
+              const answer = await vscode.window.showWarningMessage(
+                `Update cluster "${clusterName}" on ${cluster.provider}? This applies the changes in the KSail output, with any version upgrades.`,
+                "Update"
+              );
               return answer === "Update";
             },
             apply: () => executeWithProgress("Updating cluster...", async () => {

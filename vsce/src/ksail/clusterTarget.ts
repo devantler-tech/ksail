@@ -156,10 +156,20 @@ export interface UpdateSteps {
   apply: () => Promise<void>;
 }
 
-/** Update a cluster only after the user saw the changes and agreed. */
-export async function updateAfterPreview(steps: UpdateSteps): Promise<void> {
+/** The question can stay open for hours, and by then other changes could be applied than shown. */
+const previewLifetimeMinutes = 10;
+
+/** Update a cluster only after the user saw the changes and agreed soon after. */
+export async function updateAfterPreview(steps: UpdateSteps, now: () => number = Date.now): Promise<void> {
   await steps.preview();
-  if (await steps.ask()) {
-    await steps.apply();
+  const shownAt = now();
+  if (!(await steps.ask())) {
+    return;
   }
+  if (now() - shownAt > previewLifetimeMinutes * 60_000) {
+    throw new Error(
+      `These changes were shown more than ${previewLifetimeMinutes} minutes ago. Run Update Cluster again to see what would change now`
+    );
+  }
+  await steps.apply();
 }
