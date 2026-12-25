@@ -192,6 +192,8 @@ func (h stalledPodsHost) RoundTrip(request *http.Request) (*http.Response, error
 			*nestedPod("ksail-nested", "two"),
 			*nestedPod("ksail-nested", "three"),
 		}}
+	case strings.HasSuffix(request.URL.Path, "/nodes"):
+		answer = corev1.NodeList{}
 	case strings.HasSuffix(request.URL.Path, "/ksail-nested"):
 		answer = ownedNamespace("ksail-nested")
 	default:
