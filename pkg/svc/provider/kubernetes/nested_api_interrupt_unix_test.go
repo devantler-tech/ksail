@@ -42,6 +42,25 @@ func TestNestedAPILifecycleReleasesLeaseWhenInterrupted(t *testing.T) {
 	assert.Empty(t, leases.Items)
 }
 
+// An operation can finish although an interrupt arrived. The caller must still learn about it,
+// so that a recreate does not go on from delete to create.
+//
+//nolint:paralleltest // The signal reaches every operation of this process that holds a Lease.
+func TestNestedAPILifecycleReportsInterruptAfterFinishedOperation(t *testing.T) {
+	cloud := newAPIGrantCloud(t)
+	provider := newAPIGrantProvider(t, cloud, ownedNode)
+
+	err := provider.WithNestedAPILifecycle(
+		t.Context(), "ksail-demo", func(ctx context.Context) error {
+			require.NoError(t, syscall.Kill(os.Getpid(), syscall.SIGTERM))
+			<-ctx.Done()
+
+			return nil
+		},
+	)
+	require.ErrorContains(t, err, "interrupted")
+}
+
 func TestBusyLifecycleNamesItsLease(t *testing.T) {
 	t.Parallel()
 

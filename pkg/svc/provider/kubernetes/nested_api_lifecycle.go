@@ -26,6 +26,9 @@ var (
 	ErrNestedAPILeaseRetained = errors.New(
 		"nested API operation completed, but its lifecycle lease may remain",
 	)
+	// ErrNestedAPIInterrupted reports that an interrupt arrived during the operation, also when
+	// the operation itself still finished. Callers must not start their next step.
+	ErrNestedAPIInterrupted    = errors.New("interrupted")
 	errNestedAPILifecycleScope = errors.New(
 		"nested API firewall changes require the active lifecycle lease",
 	)
@@ -70,12 +73,8 @@ func (p *Provider) WithNestedAPILifecycle(
 	completed := false
 
 	if managed {
-		// The Lease has no expiry. Cancel on an interrupt so that it is released before the
-		// process stops. A second interrupt stops the process at once.
-		signalCtx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
-		defer stop()
-
-		context.AfterFunc(signalCtx, stop)
+		signalCtx, finish := cancelOnInterrupt(ctx)
+		defer func() { operationErr = finish(operationErr) }()
 
 		ctx = signalCtx
 
@@ -107,6 +106,26 @@ func (p *Provider) WithNestedAPILifecycle(
 	completed = operationErr == nil
 
 	return operationErr
+}
+
+// cancelOnInterrupt cancels the returned context on an interrupt, so that a Lease, which has no
+// expiry, is released before the process stops. A second interrupt stops the process at once.
+// The caller's own context is not canceled then, so finish adds the error that stops the caller.
+func cancelOnInterrupt(ctx context.Context) (context.Context, func(error) error) {
+	signalCtx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
+	context.AfterFunc(signalCtx, stop)
+
+	return signalCtx, func(err error) error {
+		interrupted := signalCtx.Err() != nil && ctx.Err() == nil
+
+		stop()
+
+		if interrupted {
+			return errors.Join(ErrNestedAPIInterrupted, err)
+		}
+
+		return err
+	}
 }
 
 // cannotChangeNestedAPIGrant reports whether an operation on namespace needs no Lease: without a

@@ -63,7 +63,7 @@ func (p *Provider) priorNestedAPIGrant(ctx context.Context, namespace string) (b
 		return false, nil
 	}
 
-	host, err := p.ownedHetznerHost(ctx, false)
+	host, err := p.ownedHetznerHost(ctx, readGrant)
 	if apierrors.IsForbidden(err) {
 		return false, nil
 	}
@@ -124,7 +124,7 @@ func (p *Provider) grantNestedAPI(
 	service *corev1.Service,
 	result *ExposureResult,
 ) error {
-	host, err := p.ownedHetznerHost(ctx, true)
+	host, err := p.ownedHetznerHost(ctx, addGrant)
 	if apierrors.IsForbidden(err) {
 		return nil
 	}
@@ -136,10 +136,15 @@ func (p *Provider) grantNestedAPI(
 	if host == "" {
 		scope := p.currentNestedAPIScope(ctx, service.Namespace)
 		if scope != nil && scope.leased {
-			_, _ = fmt.Fprintln(
+			reason := "KSail does not manage every host server and its firewall"
+			if p.hetznerClient == nil {
+				reason = v1alpha1.DefaultHetznerTokenEnvVar + " is not set"
+			}
+
+			_, _ = fmt.Fprintf(
 				os.Stderr,
-				"note: the nested API port is not opened in a Hetzner firewall, because "+
-					"KSail does not manage every host server and its firewall",
+				"note: the nested API port is not opened in a Hetzner firewall, because %s\n",
+				reason,
 			)
 		}
 
@@ -257,7 +262,7 @@ func (p *Provider) revokeVerifiedOrphanedNestedAPIGrant(
 	ctx context.Context,
 	namespace string,
 ) error {
-	host, err := p.ownedHetznerHost(ctx, false)
+	host, err := p.ownedHetznerHost(ctx, removeGrant)
 	if err != nil {
 		return err
 	}
@@ -352,7 +357,7 @@ func (p *Provider) checkNestedAPIPortWithoutCredential(
 func (p *Provider) revokeNestedAPIPortWithCredential(
 	ctx context.Context, namespace string, service *corev1.Service,
 ) error {
-	host, err := p.ownedHetznerHost(ctx, false)
+	host, err := p.ownedHetznerHost(ctx, removeGrant)
 	// The port is held before the firewall changes, so a Service without a hold has no grant.
 	if (apierrors.IsForbidden(err) || errors.Is(err, errHetznerHostServersUnavailable)) &&
 		serviceShowsNoNestedAPIPortHold(service) {
@@ -487,16 +492,25 @@ func (r *ExposureResult) CleanupOnFailure(ctx context.Context, createErr error) 
 	return createErr
 }
 
+// hetznerHostUse says what the caller does with the host, which decides how much proof it needs.
+type hetznerHostUse int
+
+const (
+	readGrant hetznerHostUse = iota
+	addGrant
+	removeGrant
+)
+
 // ownedHetznerHost requires all servers that KSail created for the host to belong to one
-// KSail cluster and have its owned firewall applied. Names and addresses alone grant no
-// authority.
-func (p *Provider) ownedHetznerHost(ctx context.Context, requireAttached bool) (string, error) {
-	ids, err := p.hetznerHostNodeIDs(ctx, requireAttached)
+// KSail cluster and, to add a grant, to have its owned firewall applied. Names and addresses
+// alone grant no authority.
+func (p *Provider) ownedHetznerHost(ctx context.Context, use hetznerHostUse) (string, error) {
+	ids, err := p.hetznerHostNodeIDs(ctx, use == addGrant)
 	if err != nil || len(ids) == 0 {
 		return "", err
 	}
 
-	host, servers, err := p.ownedHetznerServers(ctx, ids, requireAttached)
+	host, servers, err := p.ownedHetznerServers(ctx, ids, use)
 	if err != nil || host == "" {
 		return "", err
 	}
@@ -507,7 +521,7 @@ func (p *Provider) ownedHetznerHost(ctx context.Context, requireAttached bool) (
 	}
 
 	if !ownedHostFirewall(firewall, host) ||
-		(requireAttached && !hostFirewallApplied(servers, firewall.ID)) {
+		(use == addGrant && !hostFirewallApplied(servers, firewall.ID)) {
 		return "", nil
 	}
 
@@ -580,11 +594,12 @@ func hostFirewallApplied(servers []*hcloud.Server, firewallID int64) bool {
 // ownedHetznerServers returns the host's KSail-owned servers and their cluster name. At least
 // one owned server must prove the host. The Cluster Autoscaler's servers carry only their pool
 // label and no KSail firewall, so they neither prove nor prevent it. Any other server prevents
-// a grant (requireAll), while a revoke skips it so that it cannot leave an opened port behind.
+// a new grant, while other uses skip it. A Node whose server is gone does not keep a grant from
+// being removed while an owned server still proves the host.
 func (p *Provider) ownedHetznerServers(
 	ctx context.Context,
 	ids []int64,
-	requireAll bool,
+	use hetznerHostUse,
 ) (string, []*hcloud.Server, error) {
 	servers := make([]*hcloud.Server, 0, len(ids))
 	missing := 0
@@ -603,14 +618,15 @@ func (p *Provider) ownedHetznerServers(
 
 		if server.Labels[hetzner.LabelOwned] == hetzner.LabelOwnedValue {
 			servers = append(servers, server)
-		} else if requireAll && server.Labels[hetzner.LabelAutoscalerNodeGroup] == "" {
+		} else if use == addGrant && server.Labels[hetzner.LabelAutoscalerNodeGroup] == "" {
 			return "", nil, nil
 		}
 	}
 
-	if missing > 0 {
+	if missing > 0 && (use != removeGrant || len(servers) == 0) {
 		return "", nil, fmt.Errorf(
-			"%w: %w: %d of %d, check that %s belongs to the host's project",
+			"%w: %w: %d of %d, check that %s belongs to the host's project and "+
+				"that no Node remains of a deleted server",
 			ErrInvalidHetznerHost, errHetznerHostServersUnavailable,
 			missing, len(ids), v1alpha1.DefaultHetznerTokenEnvVar,
 		)

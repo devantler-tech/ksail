@@ -496,6 +496,8 @@ func (cloud *apiGrantCloud) writeServer(t *testing.T, writer http.ResponseWriter
 		cloud.writeHostServer(t, writer)
 	case "43":
 		writeAutoscaledServer(t, writer)
+	case "45":
+		writeForeignServer(t, writer)
 	default:
 		writeMissingServer(t, writer)
 	}
@@ -508,6 +510,15 @@ func writeAutoscaledServer(t *testing.T, writer http.ResponseWriter) {
 
 	assert.NoError(t, json.NewEncoder(writer).Encode(map[string]any{"server": map[string]any{
 		"id": 43, "name": "pool-node", "labels": map[string]string{"hcloud/node-group": "pool"},
+		"public_net": map[string]any{"firewalls": nil},
+	}}))
+}
+
+func writeForeignServer(t *testing.T, writer http.ResponseWriter) {
+	t.Helper()
+
+	assert.NoError(t, json.NewEncoder(writer).Encode(map[string]any{"server": map[string]any{
+		"id": 45, "name": "foreign-node", "labels": map[string]string{},
 		"public_net": map[string]any{"firewalls": nil},
 	}}))
 }

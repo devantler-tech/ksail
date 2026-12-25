@@ -928,19 +928,21 @@ func (p *kubernetesCleanupProvisioner) Delete(ctx context.Context, _ string) err
 	var cleanupErr, guardErr error
 
 	for _, namespaceName := range targets {
-		cleanupErr = errors.Join(
-			cleanupErr,
-			p.verifyAndDeleteNamespace(ctx, provider, namespaceName, func(ctx context.Context) {
-				if namespaceName == namespaceK3kPrefix+p.clusterName {
-					// The namespace delete does not reach the guard, which belongs to the whole host.
-					guardErr = k3dprovisioner.DeletePrivilegedPodGuard(
-						ctx,
-						p.clientset,
-						p.clusterName,
-					)
-				}
-			}),
-		)
+		err = p.verifyAndDeleteNamespace(ctx, provider, namespaceName, func(ctx context.Context) {
+			if namespaceName == namespaceK3kPrefix+p.clusterName {
+				// The namespace delete does not reach the guard, which belongs to the whole host.
+				guardErr = k3dprovisioner.DeletePrivilegedPodGuard(
+					ctx,
+					p.clientset,
+					p.clusterName,
+				)
+			}
+		})
+		cleanupErr = errors.Join(cleanupErr, err)
+
+		if errors.Is(err, kubernetesprovider.ErrNestedAPIInterrupted) {
+			break
+		}
 	}
 
 	if guardErr != nil {

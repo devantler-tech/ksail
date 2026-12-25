@@ -26,6 +26,9 @@ var (
 	errFirewallLockRetained  = errors.New("rule update outcome is unknown, firewall lock retained")
 )
 
+const firewallLockNextStep = "if no other ksail process is changing this cluster's firewall and " +
+	"its actions have finished, delete the lock in the Hetzner project and retry"
+
 type firewallRulesLock struct {
 	provider *Provider
 	firewall *hcloud.Firewall
@@ -71,10 +74,8 @@ func (p *Provider) lockFirewallRules(
 		select {
 		case <-ctx.Done():
 			return nil, fmt.Errorf(
-				"wait for firewall rules lock %s of cluster %q: %w: %w; if no other ksail process "+
-					"is changing this cluster's firewall and its actions have finished, delete the "+
-					"lock in the Hetzner project and retry",
-				name, strings.TrimSuffix(firewallName, FirewallSuffix), err, ctx.Err(),
+				"wait for firewall rules lock %s of cluster %q: %w: %w; %s",
+				name, opts.Labels[LabelClusterName], err, ctx.Err(), firewallLockNextStep,
 			)
 		case <-time.After(firewallLockRetry):
 		}
@@ -195,7 +196,11 @@ func ownsFirewallRulesLock(resource *hcloud.Firewall, name, owner string) bool {
 
 func (l *firewallRulesLock) release(ctx context.Context) error {
 	if l.retain {
-		return fmt.Errorf("%w: %s (ID %d)", errFirewallLockRetained, l.firewall.Name, l.firewall.ID)
+		return fmt.Errorf(
+			"%w: %s of cluster %q (ID %d); %s",
+			errFirewallLockRetained, l.firewall.Name, l.firewall.Labels[LabelClusterName],
+			l.firewall.ID, firewallLockNextStep,
+		)
 	}
 
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), firewallLockWait)
@@ -252,7 +257,10 @@ func (l *firewallRulesLock) recordWriteError(response *hcloud.Response, err erro
 }
 
 func (l *firewallRulesLock) waitForActions(ctx context.Context, actions []*hcloud.Action) error {
-	var failures error
+	var (
+		failures error
+		deadline time.Time
+	)
 
 	for _, action := range actions {
 		if action == nil || action.ID <= 0 {
@@ -264,7 +272,11 @@ func (l *firewallRulesLock) waitForActions(ctx context.Context, actions []*hclou
 
 		err := l.provider.waitForAction(ctx, action)
 		if err != nil && !isFailedAction(err, action) {
-			err = l.finishInterruptedWait(ctx, action)
+			if deadline.IsZero() {
+				deadline = time.Now().Add(firewallLockWait)
+			}
+
+			err = l.finishInterruptedWait(ctx, action, deadline)
 		}
 
 		if err != nil {
@@ -278,12 +290,13 @@ func (l *firewallRulesLock) waitForActions(ctx context.Context, actions []*hclou
 
 // finishInterruptedWait asks once more about an action whose wait ended without an outcome, for
 // example because the caller was canceled. A known outcome lets the caller release the lock and
-// compensate its own rule.
+// compensate its own rule. All actions of one change share the deadline.
 func (l *firewallRulesLock) finishInterruptedWait(
 	ctx context.Context,
 	action *hcloud.Action,
+	deadline time.Time,
 ) error {
-	waitCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), firewallLockWait)
+	waitCtx, cancel := context.WithDeadline(context.WithoutCancel(ctx), deadline)
 	defer cancel()
 
 	return l.provider.waitForAction(waitCtx, action)

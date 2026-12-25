@@ -7,6 +7,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	coordinationv1 "k8s.io/api/coordination/v1"
+	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -18,6 +19,7 @@ const (
 	ownedNode      = "hcloud://42"
 	autoscaledNode = "hcloud://43"
 	missingNode    = "hcloud://44"
+	foreignNode    = "hcloud://45"
 )
 
 func TestAutoscaledHostNodeKeepsGrantLifecycle(t *testing.T) {
@@ -61,6 +63,56 @@ func TestAutoscaledHostNodesAloneAuthorizeNothing(t *testing.T) {
 		ResolveExposure(t.Context(), nil, apiGrantSpec())
 	require.NoError(t, err)
 	assert.Zero(t, cloud.snapshot().writes)
+}
+
+// A server that neither KSail nor the Cluster Autoscaler created is outside KSail's control.
+func TestForeignHostServerPreventsGrantButNotRevoke(t *testing.T) {
+	t.Parallel()
+
+	cloud := newAPIGrantCloud(t)
+	foreign := newAPIGrantProvider(t, cloud, ownedNode, foreignNode)
+
+	_, err := foreign.ResolveExposure(t.Context(), nil, apiGrantSpec())
+	require.NoError(t, err)
+	assert.Zero(t, cloud.snapshot().writes)
+
+	_, err = newAPIGrantProvider(t, cloud, ownedNode).
+		ResolveExposure(t.Context(), nil, apiGrantSpec())
+	require.NoError(t, err)
+	require.Len(t, cloud.snapshot().rules, 3)
+
+	require.NoError(t, foreign.RevokeNestedAPIGrant(t.Context(), "ksail-demo"))
+	require.Len(t, cloud.snapshot().rules, 2)
+}
+
+// A dead Node can stay behind after its server is gone. The remaining owned servers still prove
+// the host, so the opened port can be closed, whether or not the Service still exists.
+func TestMissingHostServerDoesNotPreventRevoke(t *testing.T) {
+	t.Parallel()
+
+	for name, serviceGone := range map[string]bool{"held Service": false, "Service is gone": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			cloud := newAPIGrantCloud(t)
+			provider, client := newAPIGrantProviderWithClient(t, cloud, ownedNode)
+			_, err := provider.ResolveExposure(t.Context(), nil, apiGrantSpec())
+			require.NoError(t, err)
+			require.Len(t, cloud.snapshot().rules, 3)
+
+			node := &corev1.Node{Spec: corev1.NodeSpec{ProviderID: missingNode}}
+			node.Name = "dead-node"
+			_, err = client.CoreV1().Nodes().Create(t.Context(), node, metav1.CreateOptions{})
+			require.NoError(t, err)
+
+			if serviceGone {
+				deleteAPIService(t, client)
+			}
+
+			require.NoError(t, provider.RevokeNestedAPIGrant(t.Context(), "ksail-demo"))
+			require.Len(t, cloud.snapshot().rules, 2)
+		})
+	}
 }
 
 // The Service reserves its port before the firewall changes, so a Service without that
