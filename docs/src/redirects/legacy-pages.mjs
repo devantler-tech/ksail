@@ -3,14 +3,22 @@ import { existsSync } from "node:fs";
 // The documentation site before this one published its pages as .html files, below /docs/ and
 // later at the top of the site. Older posts, bookmarks and search results still link there
 // (ksail#9141). These are its pages, and the page that covers the subject today. A page named
-// "index" is the start of its section. The command reference has its own list.
+// "index" is the start of its section. The command reference has its own list. The old roadmap has
+// no successor, so its address stays "page not found" on purpose.
 export const legacyPages = {
   index: "/",
+  concepts: "/concepts/",
+  configuration: "/configuration/",
   "configuration/cli-options": "/cli-flags/",
   "configuration/declarative-config": "/configuration/declarative-configuration/",
   "configuration/declarative-configuration": "/configuration/declarative-configuration/",
   "configuration/index": "/configuration/",
+  "core-concepts": "/concepts/",
+  faq: "/faq/",
+  features: "/guides/",
+  overview: "/concepts/",
   "overview/architecture": "/concepts/architecture/",
+  "overview/core-concepts": "/concepts/",
   "overview/core-concepts/cert-manager": "/concepts/#cert-manager",
   "overview/core-concepts/cnis": "/concepts/#container-network-interface-cni",
   "overview/core-concepts/container-engines": "/providers/docker/",
@@ -31,6 +39,8 @@ export const legacyPages = {
   "overview/index": "/concepts/",
   "overview/project-structure": "/concepts/project-structure/",
   "overview/support-matrix": "/support-matrix/",
+  "support-matrix": "/support-matrix/",
+  "use-cases": "/guides/",
   "use-cases/e2e-testing-in-cicd": "/guides/cicd-integration/",
   "use-cases/index": "/guides/",
   "use-cases/learning-kubernetes": "/start/quickstart/",
@@ -63,7 +73,12 @@ export function legacyPageRedirects(directory = contentDirectory) {
     }
 
     if (page === "index" || page.endsWith("/index")) {
-      redirects[`/docs/${page.slice(0, -"index".length)}`] = target;
+      const section = `/${page.slice(0, -"index".length)}`;
+      redirects[`/docs${section}`] = target;
+
+      if (!pageExists(section)) {
+        redirects[section] = target;
+      }
     } else {
       redirects[`/docs/${page}.html`] = target;
       redirects[`/${page}.html`] = target;

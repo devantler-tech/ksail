@@ -39,7 +39,9 @@ test("the old addresses people open lead to the current pages", () => {
     redirects["/overview/core-concepts/secret-manager.html"],
     "/guides/secret-management/",
   );
+  assert.equal(redirects["/docs/faq.html"], "/faq/");
   assert.equal(redirects["/docs/"], "/");
+  assert.equal(redirects["/overview/core-concepts/"], "/concepts/");
   assert.equal(redirects["/docs/overview/core-concepts/"], "/concepts/");
 });
 
