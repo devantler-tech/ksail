@@ -22,7 +22,8 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// nodeAPI is a Kubernetes API with one node. It records requests and answers a deletion with status.
+// nodeAPI is a Kubernetes API with one node, or none if nodeAddress is empty. It records requests
+// and answers a deletion with status.
 func nodeAPI(requests *[]string, nodeAddress string, status int) http.HandlerFunc {
 	return func(writer http.ResponseWriter, request *http.Request) {
 		body, _ := io.ReadAll(request.Body)
@@ -31,6 +32,15 @@ func nodeAPI(requests *[]string, nodeAddress string, status int) http.HandlerFun
 		writer.Header().Set("Content-Type", "application/json")
 
 		if request.Method == http.MethodGet {
+			if nodeAddress == "" {
+				writer.WriteHeader(http.StatusNotFound)
+				_, _ = writer.Write(
+					[]byte(`{"kind":"Status","apiVersion":"v1","reason":"NotFound","code":404}`),
+				)
+
+				return
+			}
+
 			_, _ = fmt.Fprintf(
 				writer,
 				`{"kind":"Node","apiVersion":"v1","metadata":{"uid":"node-uid"},
@@ -147,5 +157,14 @@ func TestNodeOfAnotherClusterIsNotDeleted(t *testing.T) {
 
 	assert.Equal(t, []string{"GET /api/v1/nodes/scale-cluster-worker-2 "}, requests)
 	assert.Contains(t, output, "may still be listed in Kubernetes")
+	assert.Len(t, result.AppliedChanges, 1)
+}
+
+func TestRemovedDockerNodeThatNeverJoinedGivesNoWarning(t *testing.T) {
+	t.Parallel()
+
+	_, output, result := removeNode(t, talosprovisioner.RoleWorker, "", http.StatusOK)
+
+	assert.NotContains(t, output, "may still be listed")
 	assert.Len(t, result.AppliedChanges, 1)
 }

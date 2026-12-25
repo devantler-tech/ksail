@@ -51,6 +51,7 @@ func (r tagRegistry) ListVersions(
 
 type supportedVersionCase struct {
 	name       string
+	pin        string
 	osVersions []string
 	upgrades   []string
 	kubernetes string
@@ -67,6 +68,15 @@ func supportedVersionCases() []supportedVersionCase {
 		{
 			name:       "operating system is upgraded first",
 			osVersions: []string{"v1.13.10", "v1.14.6"},
+			upgrades: []string{
+				"distribution v1.14.6", "Kubernetes v1.36.8", "Kubernetes v1.37.1",
+			},
+			kubernetes: "v1.37.1",
+		},
+		{
+			name:       "operating system is pinned to a newer version",
+			pin:        "v1.14.6",
+			osVersions: []string{"v1.13.10"},
 			upgrades: []string{
 				"distribution v1.14.6", "Kubernetes v1.36.8", "Kubernetes v1.37.1",
 			},
@@ -106,16 +116,19 @@ func TestKubernetesTargetIsSupportedByTheDistribution(t *testing.T) {
 			cmd.SetOut(&out)
 
 			dryRun := newLimitedUpgrader(true)
+			dryRun.distributionPin = testCase.pin
 			require.NoError(t, cluster.ExportReconcileVersions(cmd, dryRun, registry, true))
 			assert.Empty(t, dryRun.upgrades)
 			assert.Contains(t, out.String(),
 				"Kubernetes upgrade path: v1.36.0 → "+testCase.kubernetes)
 
 			update := newLimitedUpgrader(true)
+			update.distributionPin = testCase.pin
 			require.NoError(t, cluster.ExportReconcileVersions(cmd, update, registry, false))
 			assert.Equal(t, testCase.upgrades, update.upgrades)
 
 			diff := newLimitedUpgrader(true)
+			diff.distributionPin = testCase.pin
 			assert.Equal(t, testCase.kubernetes, kubernetesDrift(
 				cluster.ExportVersionDrift(cmd, diff, registry, &diff.current),
 			))
