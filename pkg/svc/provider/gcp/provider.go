@@ -236,24 +236,22 @@ func (p *Provider) nodePoolsForScale(
 // clusterLocation resolves the location a cluster-scoped call should target.
 // With a configured location it is used directly; with the all-locations
 // wildcard (or empty) the cluster's own location is looked up via
-// ListClusters, since cluster-scoped GKE calls reject the wildcard.
+// FindCluster, since cluster-scoped GKE calls reject the wildcard.
 func (p *Provider) clusterLocation(ctx context.Context, clusterName string) (string, error) {
 	if p.location != "" && p.location != AllLocations {
 		return p.location, nil
 	}
 
-	clusters, err := p.client.ListClusters(ctx, p.project, AllLocations)
+	cluster, found, err := p.client.FindCluster(ctx, p.project, AllLocations, clusterName)
 	if err != nil {
 		return "", translateClientErr(err)
 	}
 
-	for _, cluster := range clusters {
-		if cluster.GetName() == clusterName {
-			return cluster.GetLocation(), nil
-		}
+	if !found {
+		return "", fmt.Errorf("%w: %s", provider.ErrClusterNotFound, clusterName)
 	}
 
-	return "", fmt.Errorf("%w: %s", provider.ErrClusterNotFound, clusterName)
+	return cluster.GetLocation(), nil
 }
 
 // listLocation resolves the location for project-scoped listing, defaulting
