@@ -485,25 +485,21 @@ export function registerCommands(deps: CommandDeps): void {
           if (!cluster) {return;}
           const clusterName = cluster.name;
 
-          await updateAfterPreview({
-            preview: () => executeWithProgress("Checking what would change...", async () => {
+          await updateAfterPreview(cluster, {
+            preview: (args) => executeWithProgress("Checking what would change...", async () => {
               outputChannel.show(true);
-              await previewClusterUpdate(cluster, outputChannel);
+              await previewClusterUpdate(args, outputChannel);
             }),
             // A notification, because the question opens by itself: a list or a modal message
-            // takes the keyboard, so keys meant for the editor could start the update. It also
-            // stays open while the user reads the output.
-            ask: async () => {
-              outputChannel.appendLine("Nothing has changed yet. Choose Update in the notification to apply the changes.");
-              const answer = await vscode.window.showWarningMessage(
-                `Update cluster "${clusterName}" on ${cluster.provider}? This applies the changes in the KSail output, with any version upgrades.`,
-                "Update"
-              );
-              return answer === "Update";
+            // takes the keyboard, so keys meant for the editor could start the update. VS Code
+            // hides it after a while, and it stays available under the bell.
+            ask: async (question, button) => {
+              outputChannel.appendLine("Nothing has changed yet. Choose Update in the notification to apply the changes. If it is hidden, open it with the bell in the status bar.");
+              return vscode.window.showWarningMessage(question, button);
             },
-            apply: () => executeWithProgress("Updating cluster...", async () => {
+            apply: (args) => executeWithProgress("Updating cluster...", async () => {
               try {
-                await updateCluster(cluster, outputChannel);
+                await updateCluster(args, outputChannel);
               } finally {
                 // A failed update can still have changed the cluster.
                 refreshAllViews();

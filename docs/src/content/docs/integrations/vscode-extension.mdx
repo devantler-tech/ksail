@@ -54,7 +54,7 @@ Access all commands via the Command Palette (`Cmd+Shift+P` / `Ctrl+Shift+P`):
 |---------|-------------|---------|
 | `KSail: Init Cluster` | Initialize a new `ksail.yaml` configuration | `Cmd+Shift+K I` |
 | `KSail: Create Cluster` | Create and start a cluster | `Cmd+Shift+K C` |
-| `KSail: Update Cluster` | Show what would change, then update a running cluster after you confirm. To remove or replace nodes or recreate the cluster, run `ksail cluster update` in a terminal | — |
+| `KSail: Update Cluster` | Show what would change, then update a running cluster after you confirm. An update can restart nodes, and a Talos upgrade on Hetzner replaces the autoscaler's nodes. To remove nodes or recreate the cluster, run `ksail cluster update` in a terminal | — |
 | `KSail: Start Cluster` | Start an existing cluster | — |
 | `KSail: Stop Cluster` | Stop a running cluster | — |
 | `KSail: Switch Cluster` | Switch the active kubeconfig context | — |

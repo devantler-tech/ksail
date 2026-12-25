@@ -7,7 +7,7 @@
 import * as vscode from "vscode";
 import { runKsailCommand } from "./binary.js";
 import { parseClusterListJson, type ClusterInfo, type ClusterStatus } from "./clusterList.js";
-import { clusterTargetArgs, type ClusterTarget, contextNameArgs, updatePreviewArgs } from "./clusterTarget.js";
+import { clusterTargetArgs, type ClusterTarget, contextNameArgs } from "./clusterTarget.js";
 
 export type { ClusterInfo, ClusterStatus } from "./clusterList.js";
 
@@ -273,23 +273,24 @@ export async function initCluster(
  * Kubernetes and of the distribution.
  */
 export async function previewClusterUpdate(
-  target: ClusterTarget,
+  args: string[],
   outputChannel?: vscode.OutputChannel
 ): Promise<void> {
-  await runClusterCommand(updatePreviewArgs(target), "check what would change on the", outputChannel);
+  await runClusterCommand(args, "check what would change on the", outputChannel);
 }
 
 /**
  * Update a cluster to what the workspace's ksail.yaml describes. KSail stops when
  * the file describes another cluster than this one, or when there is no file.
- * It also refuses to remove or replace nodes and to recreate the cluster: that needs `--yes`,
- * which this extension does not pass. It can have upgraded the cluster before it refuses.
+ * Without `--yes`, which this extension does not pass, it also refuses to recreate the cluster
+ * and to remove nodes. It can have upgraded the cluster before it refuses. A Talos upgrade on
+ * Hetzner replaces the autoscaler's nodes without asking (#9151).
  */
 export async function updateCluster(
-  target: ClusterTarget,
+  args: string[],
   outputChannel?: vscode.OutputChannel
 ): Promise<void> {
-  await runClusterCommand(clusterTargetArgs("update", target), "update", outputChannel);
+  await runClusterCommand(args, "update", outputChannel);
 }
 
 /**

@@ -147,23 +147,30 @@ export function updatePreviewArgs(target: ClusterTarget): string[] {
   return [...clusterTargetArgs("update", target), "--dry-run"];
 }
 
-/** The steps of an update that the user agrees to first. */
+/** What an update needs from the editor. Both commands get their KSail arguments from here. */
 export interface UpdateSteps {
   /** Show what would change. Rejects when KSail cannot tell. */
-  preview: () => Promise<void>;
-  /** Ask whether to apply the shown changes. */
-  ask: () => Promise<boolean>;
-  apply: () => Promise<void>;
+  preview: (args: string[]) => Promise<void>;
+  /** Show the question with one button. Resolves to the button that was chosen, if any. */
+  ask: (question: string, button: string) => Promise<string | undefined>;
+  apply: (args: string[]) => Promise<void>;
 }
 
 /** The question can stay open for hours, and by then other changes could be applied than shown. */
 const previewLifetimeMinutes = 10;
 
 /** Update a cluster only after the user saw the changes and agreed soon after. */
-export async function updateAfterPreview(steps: UpdateSteps, now: () => number = Date.now): Promise<void> {
-  await steps.preview();
+export async function updateAfterPreview(
+  target: ClusterTarget,
+  steps: UpdateSteps,
+  now: () => number = Date.now
+): Promise<void> {
+  await steps.preview(updatePreviewArgs(target));
   const shownAt = now();
-  if (!(await steps.ask())) {
+  const button = "Update";
+  const question =
+    `Update cluster "${target.name}" on ${target.provider}? This applies the changes in the KSail output, with any version upgrades. It can restart nodes, even for changes shown as in-place.`;
+  if ((await steps.ask(question, button)) !== button) {
     return;
   }
   if (now() - shownAt > previewLifetimeMinutes * 60_000) {
@@ -171,5 +178,5 @@ export async function updateAfterPreview(steps: UpdateSteps, now: () => number =
       `These changes were shown more than ${previewLifetimeMinutes} minutes ago. Run Update Cluster again to see what would change now`
     );
   }
-  await steps.apply();
+  await steps.apply(clusterTargetArgs("update", target));
 }

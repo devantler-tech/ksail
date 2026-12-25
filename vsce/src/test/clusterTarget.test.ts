@@ -108,45 +108,49 @@ test("a preview never changes the cluster", () => {
   ]);
 });
 
+const applied = "cluster update --name dev --provider hetzner";
+const shown = `${applied} --dry-run`;
+const asked = 'Update cluster "dev" on hetzner';
+
 /** Run an update and record its steps. */
-async function updating(answer: boolean, previewError?: Error, answeredAfterMinutes = 1) {
+async function updating(answer: string | undefined, previewError?: Error, answeredAfterMinutes = 1) {
   const steps: string[] = [];
   let time = 0;
-  const run = updateAfterPreview({
-    preview: async () => {
-      steps.push("preview");
+  const run = updateAfterPreview(onHetzner, {
+    preview: async (args) => {
+      steps.push(args.join(" "));
       if (previewError) { throw previewError; }
     },
-    ask: async () => {
-      steps.push("ask");
+    ask: async (question) => {
+      steps.push(question.split("?")[0]);
       time += answeredAfterMinutes * 60_000;
       return answer;
     },
-    apply: async () => { steps.push("apply"); },
+    apply: async (args) => { steps.push(args.join(" ")); },
   }, () => time);
   return { steps, run };
 }
 
 test("an update shows the changes, asks, and then applies them", async () => {
-  const { steps, run } = await updating(true);
+  const { steps, run } = await updating("Update");
   await run;
-  assert.deepEqual(steps, ["preview", "ask", "apply"]);
+  assert.deepEqual(steps, [shown, asked, applied]);
 });
 
 test("an update that the user does not confirm changes nothing", async () => {
-  const { steps, run } = await updating(false);
+  const { steps, run } = await updating(undefined);
   await run;
-  assert.deepEqual(steps, ["preview", "ask"]);
+  assert.deepEqual(steps, [shown, asked]);
 });
 
 test("an update without a preview is neither offered nor applied", async () => {
-  const { steps, run } = await updating(true, new Error("unreachable"));
+  const { steps, run } = await updating("Update", new Error("unreachable"));
   await assert.rejects(run, /unreachable/);
-  assert.deepEqual(steps, ["preview"]);
+  assert.deepEqual(steps, [shown]);
 });
 
 test("a late answer to an old preview changes nothing", async () => {
-  const { steps, run } = await updating(true, undefined, 11);
+  const { steps, run } = await updating("Update", undefined, 11);
   await assert.rejects(run, /10 minutes ago/);
-  assert.deepEqual(steps, ["preview", "ask"]);
+  assert.deepEqual(steps, [shown, asked]);
 });
