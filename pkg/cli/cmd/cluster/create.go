@@ -21,6 +21,7 @@ import (
 	kindconfigmanager "github.com/devantler-tech/ksail/v7/pkg/fsutil/configmanager/kind"
 	ksailconfigmanager "github.com/devantler-tech/ksail/v7/pkg/fsutil/configmanager/ksail"
 	talosconfigmanager "github.com/devantler-tech/ksail/v7/pkg/fsutil/configmanager/talos"
+	"github.com/devantler-tech/ksail/v7/pkg/k8s"
 	"github.com/devantler-tech/ksail/v7/pkg/notify"
 	imagesvc "github.com/devantler-tech/ksail/v7/pkg/svc/image"
 	clusterprovisioner "github.com/devantler-tech/ksail/v7/pkg/svc/provisioner/cluster"
@@ -125,6 +126,7 @@ func handleCreateRunE(
 	}
 
 	recordCreatedCluster(cmd, clusterName, ctx.ClusterCfg)
+	announceKubeconfigFromEnv(cmd, ctx.ClusterCfg)
 
 	return finishCreateWithTTL(
 		requiredStateErr,
@@ -160,6 +162,17 @@ func prepareCreateConfig(
 	}
 
 	return checkClusterIsNew(cmd.Context(), ctx, clusterName)
+}
+
+// announceKubeconfigFromEnv names the kubeconfig KSail uses for a new cluster when KUBECONFIG chose
+// it, so a variable left over in a terminal does not hide where the cluster went.
+func announceKubeconfigFromEnv(cmd *cobra.Command, clusterCfg *v1alpha1.Cluster) {
+	fromEnv, err := k8s.KubeconfigPathFromEnv()
+	if err != nil || fromEnv == "" || clusterCfg.Spec.Cluster.Connection.Kubeconfig != fromEnv {
+		return
+	}
+
+	notify.Infof(cmd.OutOrStdout(), "using kubeconfig %s (from KUBECONFIG)", fromEnv)
 }
 
 // recordCreatedCluster keeps the best-effort records of a successful create: the saved

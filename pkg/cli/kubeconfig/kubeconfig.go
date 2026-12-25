@@ -6,7 +6,6 @@ import (
 
 	"github.com/devantler-tech/ksail/v7/pkg/apis/cluster/v1alpha1"
 	"github.com/devantler-tech/ksail/v7/pkg/cli/flags"
-	"github.com/devantler-tech/ksail/v7/pkg/fsutil"
 	configmanager "github.com/devantler-tech/ksail/v7/pkg/fsutil/configmanager"
 	ksailconfigmanager "github.com/devantler-tech/ksail/v7/pkg/fsutil/configmanager/ksail"
 	"github.com/devantler-tech/ksail/v7/pkg/k8s"
@@ -15,30 +14,20 @@ import (
 )
 
 // GetKubeconfigPathFromConfig extracts and expands the kubeconfig path from a loaded cluster config.
-// If the config doesn't specify a kubeconfig path, it returns the default path.
+// A config loaded by the config manager already follows the documented order: --kubeconfig, the
+// config file, KUBECONFIG, then the default. A config without a path gets KUBECONFIG, then the default.
 //
 // The function always expands tilde (~) characters in the path to the user's home directory,
 // regardless of whether the path came from the config or is the default.
 //
-// Unlike k8s.ResolveKubeconfigPath, this helper intentionally does NOT consult
-// the KUBECONFIG environment variable: it resolves a config-declared path (or
-// the default), which the Omni kubeconfig hook relies on to manage a specific
-// kubeconfig file independently of the active KUBECONFIG.
-//
 // Returns an error if path expansion fails.
 func GetKubeconfigPathFromConfig(cfg *v1alpha1.Cluster) (string, error) {
-	kubeconfigPath := cfg.Spec.Cluster.Connection.Kubeconfig
-	if kubeconfigPath == "" {
-		kubeconfigPath = k8s.DefaultKubeconfigPath()
-	}
-
-	// Always expand tilde in kubeconfig path, regardless of source
-	expandedPath, err := fsutil.ExpandHomePath(kubeconfigPath)
+	kubeconfigPath, err := k8s.ResolveKubeconfigPath(cfg.Spec.Cluster.Connection.Kubeconfig)
 	if err != nil {
-		return "", fmt.Errorf("failed to expand home path: %w", err)
+		return "", fmt.Errorf("failed to resolve kubeconfig path: %w", err)
 	}
 
-	return expandedPath, nil
+	return kubeconfigPath, nil
 }
 
 // GetKubeconfigPathSilently attempts to load the KSail config and extract the kubeconfig path
@@ -51,7 +40,8 @@ func GetKubeconfigPathFromConfig(cfg *v1alpha1.Cluster) (string, error) {
 // to prevent "flag redefined" panics on commands that already define flags like --kubeconfig.
 // Instead, it resolves the --config flag value directly and passes it to NewConfigManager.
 //
-// If config loading fails for any reason, this function returns the default kubeconfig path
+// If config loading fails for any reason, this function returns the active kubeconfig path
+// (KUBECONFIG, else ~/.kube/config)
 // rather than propagating the error. This makes it suitable for scenarios where a best-effort
 // path is acceptable.
 func GetKubeconfigPathSilently(cmd *cobra.Command) string {
@@ -59,8 +49,8 @@ func GetKubeconfigPathSilently(cmd *cobra.Command) string {
 
 	kubeconfigPath, err := getKubeconfigPath(cfgManager)
 	if err != nil {
-		// If we can't load config, use default kubeconfig
-		return k8s.DefaultKubeconfigPath()
+		// If we can't load config, use the active kubeconfig
+		return k8s.ActiveKubeconfigPath()
 	}
 
 	return kubeconfigPath

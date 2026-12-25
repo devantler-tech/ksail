@@ -92,3 +92,48 @@ func TestGetKubeconfigPathSilently(t *testing.T) {
 	assert.True(t, filepath.IsAbs(path), "path should be absolute")
 	assert.Contains(t, path, ".kube")
 }
+
+// TestGetKubeconfigPathSilently_FollowsKubeconfigEnv covers the workload commands, which must read
+// the file cluster create writes, also when the project cannot be loaded.
+func TestGetKubeconfigPathSilently_FollowsKubeconfigEnv(t *testing.T) {
+	for name, content := range map[string]string{
+		"readable project":   "apiVersion: ksail.io/v1alpha1\nkind: Cluster\n",
+		"unreadable project": "spec: [",
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			t.Chdir(dir)
+
+			want := filepath.Join(dir, "own-kubeconfig")
+			t.Setenv("KUBECONFIG", want)
+			require.NoError(
+				t,
+				os.WriteFile(filepath.Join(dir, "ksail.yaml"), []byte(content), 0o600),
+			)
+
+			assert.Equal(t, want, kubeconfig.GetKubeconfigPathSilently(nil))
+		})
+	}
+}
+
+// TestGetKubeconfigPathSilently_ExpandsKubeconfigEnv checks that a relative path follows the current
+// folder, as in kubectl, and that ~ is the home folder.
+//
+//nolint:paralleltest // t.Chdir and t.Setenv do not work in parallel tests.
+func TestGetKubeconfigPathSilently_ExpandsKubeconfigEnv(t *testing.T) {
+	t.Chdir(t.TempDir())
+
+	workingDir, err := os.Getwd()
+	require.NoError(t, err)
+
+	homeDir, err := os.UserHomeDir()
+	require.NoError(t, err)
+
+	for value, want := range map[string]string{
+		"own":        filepath.Join(workingDir, "own"),
+		"~/own/file": filepath.Join(homeDir, "own", "file"),
+	} {
+		t.Setenv("KUBECONFIG", value)
+		assert.Equal(t, want, kubeconfig.GetKubeconfigPathSilently(nil))
+	}
+}
