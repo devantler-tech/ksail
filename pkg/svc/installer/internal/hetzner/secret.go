@@ -138,7 +138,7 @@ func createOrUpdateOnConflict(
 
 // updateSecretIfNeeded merges the desired keys into the existing secret data.
 // It skips the update when all desired keys already match. Otherwise it uses
-// retry.RetryOnConflict to handle 409 Conflict errors from concurrent updaters.
+// k8s.RetryOnConflict to handle 409 Conflict errors from concurrent updaters.
 // Merging (rather than replacing) ensures that concurrent installers (e.g. CCM
 // writing "network" and CSI writing only "token") don't overwrite each other's keys.
 func updateSecretIfNeeded(
@@ -153,7 +153,7 @@ func updateSecretIfNeeded(
 
 	secretsClient := client.CoreV1().Secrets(Namespace)
 
-	retryErr := retry.RetryOnConflict(retry.DefaultRetry, func() error {
+	retryErr := k8s.RetryOnConflict(retry.DefaultRetry, func() error {
 		latest, err := secretsClient.Get(ctx, SecretName, metav1.GetOptions{})
 		if err != nil {
 			return fmt.Errorf("failed to get secret for update: %w", err)

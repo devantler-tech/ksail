@@ -864,7 +864,7 @@ func applyGuardResource[T metav1.Object](
 	// The closure names the failing operation; the wrap below adds the resource, so the two
 	// compose without repeating each other. RetryOnConflict matches Conflict through the
 	// wrapper, so wrapping inside the closure does not defeat the retry.
-	err = retry.RetryOnConflict(retry.DefaultRetry, func() error {
+	err = k8s.RetryOnConflict(retry.DefaultRetry, func() error {
 		existing, getErr := client.Get(ctx, name, metav1.GetOptions{})
 		if getErr != nil {
 			return fmt.Errorf("get existing: %w", getErr)
