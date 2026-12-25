@@ -111,17 +111,28 @@ run_case() {
 
 	local state="${tmp_dir}/${name}"
 	mkdir -p "${state}"
-	local resource kind ids id
+	local resource kind ids id labels
 	for resource in "$@"; do
 		kind="${resource%%=*}"
 		ids="${resource#*=}"
 		tr ',' '\n' <<<"${ids}" >"${state}/${kind}"
+		labels="ksail.cluster.name=test,ksail.owned=true"
+		[[ "${kind}" != image && "${kind}" != ssh-key ]] || labels="ksail.io/cluster=test"
 		while IFS= read -r id; do
-			printf '%s|ksail.cluster.name=test,ksail.owned=true\n' "${id}"
+			printf "%s|%s\n" "${id}" "${labels}"
 		done <"${state}/${kind}" >"${state}/${kind}.labels"
 	done
 	if [[ -n "${CASE_FLOATING_IP_LABELS:-}" ]]; then
 		printf '%s\n' "${CASE_FLOATING_IP_LABELS}" >"${state}/floating-ip.labels"
+	fi
+	if [[ -n "${CASE_SERVER_LABELS:-}" ]]; then
+		printf "%s\n" "${CASE_SERVER_LABELS}" >"${state}/server.labels"
+	fi
+	if [[ -n "${CASE_IMAGE_LABELS:-}" ]]; then
+		printf "%s\n" "${CASE_IMAGE_LABELS}" >"${state}/image.labels"
+	fi
+	if [[ -n "${CASE_SSH_KEY_LABELS:-}" ]]; then
+		printf "%s\n" "${CASE_SSH_KEY_LABELS}" >"${state}/ssh-key.labels"
 	fi
 
 	local output status=0
@@ -130,7 +141,7 @@ run_case() {
 		LABEL_SELECTOR="ksail.cluster.name=test" bash "${cleanup}" 2>&1)" || status=$?
 
 	local remaining
-	remaining="$(cd "${state}" && for kind in server floating-ip placement-group firewall network; do
+	remaining="$(cd "${state}" && for kind in server floating-ip placement-group firewall network image ssh-key; do
 		if [[ -s "${kind}" ]]; then sed "s/^/${kind}=/" "${kind}"; fi
 	done | tr '\n' ' ')"
 
@@ -147,9 +158,9 @@ run_case() {
 run_case nothing-to-delete 0 "✅ Hetzner Cloud cleanup complete!" ""
 
 run_case deletes-every-kind 0 "✅ Hetzner Cloud cleanup complete!" "" \
-	server=11,12 floating-ip=21 placement-group=31 firewall=41 network=51
+	server=11,12 floating-ip=21 placement-group=31 firewall=41 network=51 image=61 ssh-key=71
 
-for retained_kind in server floating-ip placement-group network; do
+for retained_kind in server floating-ip placement-group network image ssh-key; do
 	CASE_KEEP_KIND="${retained_kind}" CASE_REMAINING="${retained_kind}=11 " \
 		run_case "acknowledged-${retained_kind}-still-present" 1 \
 		"❌ ${retained_kind} resources still present after cleanup: 11" "" "${retained_kind}=11"
@@ -215,5 +226,19 @@ if ! grep -q '^floating-ip unassign 21$' "${tmp_dir}/preserves-unowned-floating-
 	exit 1
 fi
 pass_count=$((pass_count + 1))
+
+# A snapshot left in the shared project blocks the next run, but only this cluster's may go.
+CASE_SERVER_LABELS='11|ksail.io/cluster=test
+12|ksail.io/cluster=other' \
+	CASE_IMAGE_LABELS='61|ksail.io/cluster=test
+62|ksail.io/cluster=other' \
+	CASE_SSH_KEY_LABELS='71|ksail.io/cluster=test
+72|ksail.io/cluster=other' \
+	CASE_REMAINING='server=12 image=62 ssh-key=72 ' \
+	run_case removes-only-own-snapshot-build 0 "✅ Hetzner Cloud cleanup complete!" "" \
+	server=11,12 image=61,62 ssh-key=71,72
+
+CASE_REMAINING="image=61 " run_case snapshot-delete-fails 1 "❌ Failed to delete image 61" \
+	"image delete 61" image=61 ssh-key=71
 
 echo "PASS: ${pass_count} cleanup-hetzner cases"

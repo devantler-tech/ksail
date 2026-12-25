@@ -22,6 +22,9 @@ The Docker provider is ideal when you:
 1. **Docker Desktop** (macOS / Windows WSL2) or **Docker Engine** (Linux) — installed and running
 2. Verify with `docker ps` — the command must succeed without errors
 
+> [!IMPORTANT]
+> Talos 1.14 and newer only start in Docker when the system that runs Docker has Linux 6.15 or newer. Ubuntu 24.04 and Debian 13 ship older versions. KSail checks this before it creates anything. See [Talos on an older Linux kernel](/distributions/talos/#talos-on-an-older-linux-kernel).
+
 ## Configuration
 
 No additional configuration is needed — Docker is the default provider. If you want to be explicit, set `provider: Docker` in `ksail.yaml`:

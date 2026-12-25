@@ -19,6 +19,7 @@ import (
 	"github.com/docker/docker/api/types/container"
 	"github.com/docker/docker/api/types/image"
 	"github.com/docker/docker/api/types/network"
+	"github.com/docker/docker/api/types/system"
 	"github.com/docker/go-connections/nat"
 	"github.com/siderolabs/talos/pkg/provision"
 	"github.com/stretchr/testify/assert"
@@ -171,6 +172,9 @@ func TestProvisioner_Create_Success(t *testing.T) {
 		Ping(mock.Anything).
 		Return(types.Ping{}, nil)
 	mockClient.EXPECT().
+		Info(mock.Anything).
+		Return(system.Info{KernelVersion: "6.15.0"}, nil)
+	mockClient.EXPECT().
 		ContainerList(mock.Anything, mock.Anything).
 		Return([]container.Summary{}, nil)
 	// Image already exists locally - skip pull
@@ -216,6 +220,9 @@ func TestProvisioner_Create_WithPatches(t *testing.T) {
 	mockClient.EXPECT().
 		Ping(mock.Anything).
 		Return(types.Ping{}, nil)
+	mockClient.EXPECT().
+		Info(mock.Anything).
+		Return(system.Info{KernelVersion: "6.15.0"}, nil)
 	mockClient.EXPECT().
 		ContainerList(mock.Anything, mock.Anything).
 		Return([]container.Summary{}, nil)
@@ -263,6 +270,9 @@ func TestProvisioner_Create_ImagePullRetryOnTransientError(t *testing.T) {
 	mockClient.EXPECT().
 		Ping(mock.Anything).
 		Return(types.Ping{}, nil)
+	mockClient.EXPECT().
+		Info(mock.Anything).
+		Return(system.Info{KernelVersion: "6.15.0"}, nil)
 	mockClient.EXPECT().
 		ContainerList(mock.Anything, mock.Anything).
 		Return([]container.Summary{}, nil)
@@ -319,6 +329,9 @@ func TestProvisioner_Create_ImagePullNonRetryableError(t *testing.T) {
 	mockClient.EXPECT().
 		Ping(mock.Anything).
 		Return(types.Ping{}, nil)
+	mockClient.EXPECT().
+		Info(mock.Anything).
+		Return(system.Info{KernelVersion: "6.15.0"}, nil)
 	mockClient.EXPECT().
 		ContainerList(mock.Anything, mock.Anything).
 		Return([]container.Summary{}, nil)

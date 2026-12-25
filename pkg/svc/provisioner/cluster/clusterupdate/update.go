@@ -594,6 +594,15 @@ type InPlaceDistributionUpgrader interface {
 	UpgradesDistributionInPlace() bool
 }
 
+// KubernetesVersionLimiter is implemented by upgraders whose distribution version limits
+// which Kubernetes versions it can run. An unpinned update then targets the newest one it
+// can run instead of the newest release.
+type KubernetesVersionLimiter interface {
+	// SupportsKubernetesVersion reports whether the distribution version can run the
+	// Kubernetes version.
+	SupportsKubernetesVersion(distributionVersion, kubernetesVersion string) bool
+}
+
 // ExtractTag returns the tag portion of an OCI image reference, stripping any
 // digest suffix (e.g., "v1.35.1" from "kindest/node:v1.35.1@sha256:abc...").
 func ExtractTag(image string) string {
