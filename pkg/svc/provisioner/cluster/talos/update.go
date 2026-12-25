@@ -1526,7 +1526,7 @@ func (p *Provisioner) syncSecretsFromCluster(
 		return fmt.Errorf("failed to update configs with cluster endpoint: %w", err)
 	}
 
-	err = rebuilt.ApplyMirrorRegistries(p.clusterMirrors(clusterName, runningConfig))
+	err = p.useClusterMirrors(ctx, clusterName, runningConfig, rebuilt)
 	if err != nil {
 		return fmt.Errorf("failed to use the registry mirrors of the cluster: %w", err)
 	}
