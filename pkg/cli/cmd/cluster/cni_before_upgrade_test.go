@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"strings"
 	"testing"
 
 	v1alpha1 "github.com/devantler-tech/ksail/v7/pkg/apis/cluster/v1alpha1"
@@ -290,4 +291,110 @@ func TestUnreadableCiliumStopsInPlaceDistributionUpgrade(t *testing.T) {
 	require.ErrorContains(t, err, "could not be compared with this KSail version")
 	assert.Empty(t, log.events, "no node may be upgraded")
 	assert.Zero(t, cilium.installs)
+}
+
+// talosVersionFake has its own distribution image, like Talos.
+type talosVersionFake struct{ versionUpgraderFake }
+
+func (*talosVersionFake) DistributionImageRef() string { return "ghcr.io/siderolabs/talos" }
+
+// The diff must announce a recreation, because that deletes the cluster.
+func TestVersionDriftSaysHowTheDistributionIsUpgraded(t *testing.T) {
+	t.Parallel()
+
+	for provider, recreated := range map[v1alpha1.Provider]bool{
+		v1alpha1.ProviderDocker:  true,
+		v1alpha1.ProviderHetzner: false,
+		v1alpha1.ProviderOmni:    false,
+	} {
+		t.Run(string(provider), func(t *testing.T) {
+			t.Parallel()
+
+			cmd := &cobra.Command{}
+			cmd.SetContext(t.Context())
+
+			cfg := &v1alpha1.Cluster{}
+			cfg.Spec.Cluster.Distribution = v1alpha1.DistributionTalos
+			cfg.Spec.Cluster.Provider = provider
+
+			upgrader := &talosVersionFake{}
+			upgrader.distributionPin = "v1.13.10"
+
+			result := cluster.ExportPlannedVersionDrift(cmd, cfg, upgrader,
+				&clusterupdate.VersionInfo{DistributionVersion: "v1.13.9"})
+
+			assert.Equal(t, !recreated, result.HasRebootRequired())
+			assert.Equal(t, recreated, result.HasRecreateRequired())
+			assert.Equal(t, recreated, strings.Contains(
+				dryRunOutput(
+					t,
+					cfg,
+					upgrader,
+				),
+				"This distribution upgrade deletes and recreates the cluster",
+			))
+		})
+	}
+}
+
+// dryRunOutput returns what an update dry run says about a cluster on Talos v1.13.9.
+func dryRunOutput(t *testing.T, cfg *v1alpha1.Cluster, upgrader *talosVersionFake) string {
+	t.Helper()
+
+	var output bytes.Buffer
+
+	cmd := &cobra.Command{}
+	cmd.SetContext(t.Context())
+	cmd.SetOut(&output)
+	cmd.SetErr(&output)
+
+	upgrader.current.DistributionVersion = "v1.13.9"
+	_, err := cluster.ExportReconcileClusterVersions(cmd, cfg, upgrader, true)
+	require.NoError(t, err)
+	assert.Contains(t, output.String(), "Would upgrade distribution to pinned version v1.13.10")
+
+	return output.String()
+}
+
+// The other distributions with version upgrades recreate the cluster. The fake has a separate
+// distribution image, as VCluster also has.
+func TestVersionDriftSaysHowKubernetesIsUpgraded(t *testing.T) {
+	t.Parallel()
+
+	for _, distribution := range []v1alpha1.Distribution{
+		v1alpha1.DistributionTalos, v1alpha1.DistributionVanilla,
+		v1alpha1.DistributionK3s, v1alpha1.DistributionVCluster,
+	} {
+		t.Run(string(distribution), func(t *testing.T) {
+			t.Parallel()
+
+			var output bytes.Buffer
+
+			cmd := &cobra.Command{}
+			cmd.SetContext(t.Context())
+			cmd.SetOut(&output)
+			cmd.SetErr(&output)
+
+			cfg := &v1alpha1.Cluster{}
+			cfg.Spec.Cluster.Distribution = distribution
+			cfg.Spec.Cluster.Provider = v1alpha1.ProviderDocker
+			cfg.Spec.Cluster.KubernetesVersion = "v1.36.8"
+
+			upgrader := &talosVersionFake{}
+			upgrader.distributionPin = "v1.13.10"
+			upgrader.current.DistributionVersion = "v1.13.10"
+			upgrader.current.KubernetesVersion = "v1.36.0"
+			recreated := distribution != v1alpha1.DistributionTalos
+
+			result := cluster.ExportPlannedVersionDrift(cmd, cfg, upgrader, &upgrader.current)
+			assert.Equal(t, !recreated, result.HasInPlaceChanges())
+			assert.Equal(t, recreated, result.HasRecreateRequired())
+
+			_, err := cluster.ExportReconcileClusterVersions(cmd, cfg, upgrader, true)
+			require.NoError(t, err)
+			assert.Equal(t, recreated, strings.Contains(
+				output.String(), "This Kubernetes upgrade deletes and recreates the cluster",
+			))
+		})
+	}
 }

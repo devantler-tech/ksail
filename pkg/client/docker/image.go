@@ -6,6 +6,7 @@ import (
 	"io"
 
 	"github.com/docker/docker/api/types/image"
+	"github.com/docker/docker/pkg/jsonmessage"
 )
 
 // PullImage performs a single Docker image pull and consumes the output stream.
@@ -16,8 +17,9 @@ func PullImage(ctx context.Context, dockerClient Client, imageName string) error
 		return fmt.Errorf("image pull request: %w", err)
 	}
 
-	// Consume pull output to complete the download
-	_, err = io.Copy(io.Discard, reader)
+	// Reading the output to the end completes the download. Docker reports a pull that fails
+	// after it started as a record in this output, not as an error from ImagePull.
+	err = jsonmessage.DisplayJSONMessagesStream(reader, io.Discard, 0, false, nil)
 	closeErr := reader.Close()
 
 	if err != nil {
