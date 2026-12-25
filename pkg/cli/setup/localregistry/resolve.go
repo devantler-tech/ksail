@@ -54,6 +54,24 @@ func newRegistryContext(
 	return registryContext{clusterName: clusterName, networkName: networkName}
 }
 
+// OwnClusterName is the name that the local registry of the configured cluster is created with.
+func OwnClusterName(
+	clusterCfg *v1alpha1.Cluster,
+	distributionConfig *clusterprovisioner.DistributionConfig,
+) string {
+	if distributionConfig == nil {
+		distributionConfig = &clusterprovisioner.DistributionConfig{}
+	}
+
+	return resolveClusterName(
+		clusterCfg,
+		distributionConfig.Kind,
+		distributionConfig.K3d,
+		distributionConfig.Talos,
+		distributionConfig.VCluster,
+	)
+}
+
 func resolveClusterName(
 	clusterCfg *v1alpha1.Cluster,
 	kindConfig *kindv1alpha4.Cluster,
