@@ -28,3 +28,22 @@ func TestFactoryKeepsThePinnedTalosVersionForDocker(t *testing.T) {
 
 	assert.Equal(t, "v1.13.10", provisioner.PinnedDistributionVersion())
 }
+
+// The pin must also reach a cluster that Omni manages: the provisioner reports it as the wanted
+// version, and does not take the running version for it.
+func TestFactoryKeepsThePinnedTalosVersionForOmni(t *testing.T) {
+	t.Setenv("OMNI_SERVICE_ACCOUNT_KEY", "test")
+
+	provisioner, err := talosprovisioner.CreateProvisioner(
+		&talosconfigmanager.Configs{Name: "pinned"},
+		"", "",
+		v1alpha1.ProviderOmni,
+		v1alpha1.OptionsTalos{Version: "v1.13.10"},
+		v1alpha1.OptionsHetzner{},
+		v1alpha1.OptionsOmni{Endpoint: "https://omni.example.invalid"},
+		true,
+	)
+	require.NoError(t, err)
+
+	assert.Equal(t, "v1.13.10", provisioner.PinnedDistributionVersion())
+}
