@@ -30,10 +30,9 @@ type versionDimension struct {
 	suffix string
 	// pinnedVersion is the explicitly pinned target, or "" to follow latest.
 	pinnedVersion string
-	// rolling reports whether reaching the target rolls nodes (Talos OS upgrade)
-	// rather than recreating; it selects the change impact category.
-	rolling bool
-	// planner validates pinned targets and reports a distribution-specific impact.
+	// category says what reaching the target does to the cluster.
+	category clusterupdate.ChangeCategory
+	// planner validates pinned Kubernetes targets.
 	planner clusterupdate.KubernetesUpgradePlanner
 	// imagePlanner checks boot-image drift when the OS version already matches.
 	imagePlanner clusterupdate.DistributionImagePlanner
@@ -127,13 +126,9 @@ func versionDimensions(
 			currentVersion: current.DistributionVersion,
 			suffix:         upgrader.VersionSuffix(),
 			pinnedVersion:  upgrader.PinnedDistributionVersion(),
-			// A distinct distribution image ref means a separately-versioned OS
-			// (Talos) that upgrades by rolling reboot, except on Docker. Otherwise
-			// only recreation moves the version.
-			rolling: upgrader.DistributionImageRef() != "" &&
-				ctx.ClusterCfg.Spec.Cluster.Provider != v1alpha1.ProviderDocker,
-			imagePlanner: imagePlanner,
-			clusterName:  resolveClusterNameFromContext(ctx),
+			category:       versionUpgradeCategory(ctx, upgrader, distributionLabel),
+			imagePlanner:   imagePlanner,
+			clusterName:    resolveClusterNameFromContext(ctx),
 		},
 		{
 			label:          "Kubernetes",
@@ -141,7 +136,7 @@ func versionDimensions(
 			currentVersion: current.KubernetesVersion,
 			suffix:         upgrader.VersionSuffix(),
 			pinnedVersion:  kubePin,
-			rolling:        false,
+			category:       versionUpgradeCategory(ctx, upgrader, "Kubernetes"),
 			planner:        planner,
 		},
 	}
@@ -206,6 +201,31 @@ func mergeDistributionImageDrift(
 			Category: clusterupdate.ChangeCategoryRebootRequired,
 			Reason:   "boot image differs at the same distribution version",
 		})
+	}
+}
+
+// versionUpgradeCategory says what an upgrade of the distribution or Kubernetes version does
+// to the cluster.
+func versionUpgradeCategory(
+	ctx *localregistry.Context,
+	upgrader clusterupdate.Upgrader,
+	label string,
+) clusterupdate.ChangeCategory {
+	planner, ok := upgrader.(clusterupdate.KubernetesUpgradePlanner)
+
+	switch {
+	case ok && label != distributionLabel:
+		return planner.KubernetesUpgradeCategory()
+	case upgrader.DistributionImageRef() == "":
+		// The distribution has no version of its own (Kind, K3d, VCluster).
+		return clusterupdate.ChangeCategoryRecreateRequired
+	case label != distributionLabel:
+		// Talos upgrades Kubernetes on the running nodes.
+		return clusterupdate.ChangeCategoryInPlace
+	case ctx.ClusterCfg.Spec.Cluster.Provider == v1alpha1.ProviderDocker:
+		return clusterupdate.ChangeCategoryRecreateRequired
+	default:
+		return clusterupdate.ChangeCategoryRebootRequired
 	}
 }
 
@@ -275,16 +295,8 @@ func appendVersionChange(
 		Field:    strings.ToLower(dimension.label) + ".version",
 		OldValue: dimension.currentVersion,
 		NewValue: target,
-		Category: clusterupdate.ChangeCategoryRecreateRequired,
+		Category: dimension.category,
 		Reason:   "version reconciliation (" + reason + ")",
-	}
-
-	if dimension.rolling {
-		change.Category = clusterupdate.ChangeCategoryRebootRequired
-	}
-
-	if dimension.planner != nil {
-		change.Category = dimension.planner.KubernetesUpgradeCategory()
 	}
 
 	switch change.Category {

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"strings"
 	"testing"
 
 	v1alpha1 "github.com/devantler-tech/ksail/v7/pkg/apis/cluster/v1alpha1"
@@ -323,6 +324,45 @@ func TestVersionDriftSaysHowTheDistributionIsUpgraded(t *testing.T) {
 
 			assert.Equal(t, !recreated, result.HasRebootRequired())
 			assert.Equal(t, recreated, result.HasRecreateRequired())
+			assert.Equal(t, recreated, strings.Contains(
+				dryRunOutput(t, cfg, upgrader), "v1.13.10 by deleting and recreating the cluster",
+			))
 		})
 	}
+}
+
+// dryRunOutput returns what an update dry run says about a cluster on Talos v1.13.9.
+func dryRunOutput(t *testing.T, cfg *v1alpha1.Cluster, upgrader *talosVersionFake) string {
+	t.Helper()
+
+	var output bytes.Buffer
+
+	cmd := &cobra.Command{}
+	cmd.SetContext(t.Context())
+	cmd.SetOut(&output)
+	cmd.SetErr(&output)
+
+	upgrader.current.DistributionVersion = "v1.13.9"
+	_, err := cluster.ExportReconcileClusterVersions(cmd, cfg, upgrader, true)
+	require.NoError(t, err)
+	assert.Contains(t, output.String(), "Would upgrade distribution to pinned version v1.13.10")
+
+	return output.String()
+}
+
+func TestVersionDriftSaysThatTalosUpgradesKubernetesInPlace(t *testing.T) {
+	t.Parallel()
+
+	cmd := &cobra.Command{}
+	cmd.SetContext(t.Context())
+
+	cfg := &v1alpha1.Cluster{}
+	cfg.Spec.Cluster.Provider = v1alpha1.ProviderDocker
+	cfg.Spec.Cluster.KubernetesVersion = "v1.36.8"
+
+	result := cluster.ExportPlannedVersionDrift(cmd, cfg, &talosVersionFake{},
+		&clusterupdate.VersionInfo{KubernetesVersion: "v1.36.0"})
+
+	assert.True(t, result.HasInPlaceChanges())
+	assert.False(t, result.HasRecreateRequired())
 }
