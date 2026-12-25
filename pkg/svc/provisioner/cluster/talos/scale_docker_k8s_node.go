@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -20,10 +21,14 @@ const removedK8sNodeTimeout = 30 * time.Second
 var (
 	errDifferentK8sNode   = errors.New("the Kubernetes context has a different node with this name")
 	errDifferentCluster   = errors.New("the Kubernetes context has no node of this cluster")
+	errListNodes          = errors.New("list the Kubernetes nodes")
 	errNoContainerAddress = errors.New(
 		"its container is stopped, so KSail cannot tell if it is the same node",
 	)
 )
+
+// dockerNodeSuffix is what follows the name of the cluster in the name of a node.
+var dockerNodeSuffix = regexp.MustCompile(`^(control-?plane|worker)-[0-9]+$`)
 
 // k8sNodeDeletion looks up the Kubernetes entry of a Docker node that is about to be removed
 // and returns the function that deletes it afterwards. Without that, the node stays listed as
@@ -100,12 +105,13 @@ func missingNodeError(
 
 	nodes, err := clientset.CoreV1().Nodes().List(listCtx, metav1.ListOptions{})
 	if err != nil {
-		return fmt.Errorf("list nodes: %w", err)
+		// Not wrapped: a server that does not know the list does not say that the node never joined.
+		return fmt.Errorf("%w: %s", errListNodes, err.Error())
 	}
 
 	for _, node := range nodes.Items {
 		suffix, found := strings.CutPrefix(node.Name, clusterName+"-")
-		if found && (strings.HasPrefix(suffix, "control") || strings.HasPrefix(suffix, "worker")) {
+		if found && dockerNodeSuffix.MatchString(suffix) {
 			return fmt.Errorf("get node: %w", notFound)
 		}
 	}

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"maps"
 	"strings"
 	"testing"
 	"time"
@@ -69,6 +70,11 @@ func TestAddedDockerNodeUsesTheMirrorsOfTheCluster(t *testing.T) {
 	assert.NotContains(t, controlPlane.RegistryConfig, "registry.example.com")
 }
 
+const (
+	noContainer = "The registry mirror for %s has no container"
+	stopped     = "The registry mirror for %s is stopped. Start the container mirrored-%[1]s"
+)
+
 // mirrorCase is a registry mirror in the project files, and what a new node gets.
 type mirrorCase struct {
 	host    string
@@ -78,11 +84,6 @@ type mirrorCase struct {
 }
 
 func mirrorCases() map[string]mirrorCase {
-	const (
-		noContainer = "The registry mirror for %s has no container"
-		stopped     = "The registry mirror for %s is stopped. Start the container mirrored-%[1]s"
-	)
-
 	return map[string]mirrorCase{
 		"address without the name of the cluster": {
 			host:    "ghcr.io",
@@ -95,14 +96,42 @@ func mirrorCases() map[string]mirrorCase {
 			want:    []string{"http://mirrored-ghcr.io:5000", "https://ghcr.io"},
 		},
 		"not in the project files": {
-			host: "ghcr.io",
-			want: []string{"http://mirrored-ghcr.io:5000"},
+			host: "ghcr.io", want: []string{"http://mirrored-ghcr.io:5000"},
+		},
+		"with the second address first": {
+			host:    "ghcr.io",
+			project: []string{"https://ghcr.io", "http://ghcr.io:5000"},
+			want:    []string{"https://ghcr.io", "http://mirrored-ghcr.io:5000"},
+		},
+		"container of an older KSail": {
+			host: "registry.k8s.io", want: []string{"http://mirrored-registry.k8s.io:5000"},
+		},
+		"container that can be of another cluster": {host: "2-registry.k8s.io"},
+		"registry with a port": {
+			host: "registry.example.com:5000",
+			want: []string{"http://mirrored-registry.example.com-5000:5000"},
+		},
+		"stopped container that is not used": {
+			host:    "docker.io",
+			project: []string{"https://mirror.example.com"},
+			want:    []string{"https://mirror.example.com"},
+		},
+		"registry with a port in the project files": {
+			host:    "registry.example.com:5000",
+			project: []string{"http://registry.example.com-5000:5000"},
+			want:    []string{"http://mirrored-registry.example.com-5000:5000"},
 		},
 		"own address of the user": {
 			host:    "ghcr.io",
 			project: []string{"https://mirror.example.com"},
 			want:    []string{"https://mirror.example.com"},
 		},
+	}
+}
+
+// brokenMirrorCases are the mirrors that do not work.
+func brokenMirrorCases() map[string]mirrorCase {
+	return map[string]mirrorCase{
 		"no container": {
 			host:    "quay.io",
 			project: []string{"http://quay.io:5000"},
@@ -133,7 +162,10 @@ func mirrorCases() map[string]mirrorCase {
 func TestAddedDockerNodeOnlyGetsMirrorsThatExist(t *testing.T) {
 	t.Parallel()
 
-	for name, test := range mirrorCases() {
+	cases := mirrorCases()
+	maps.Copy(cases, brokenMirrorCases())
+
+	for name, test := range cases {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
@@ -142,7 +174,7 @@ func TestAddedDockerNodeOnlyGetsMirrorsThatExist(t *testing.T) {
 				patches = append(patches, talosconfigmanager.Patch{
 					Path: "mirrors", Scope: talosconfigmanager.PatchScopeCluster,
 					Content: fmt.Appendf(nil,
-						"machine: {registries: {mirrors: {%s: {endpoints: [%s]}}}}",
+						`machine: {registries: {mirrors: {"%s": {endpoints: [%s]}}}}`,
 						test.host, strings.Join(test.project, ", ")),
 				})
 			}
@@ -155,6 +187,9 @@ func TestAddedDockerNodeOnlyGetsMirrorsThatExist(t *testing.T) {
 			for _, role := range []string{
 				talosprovisioner.RoleWorker, talosprovisioner.RoleControlPlane,
 			} {
+				assert.NotContains(t, registriesOf(t, provisioner, role).RegistryMirrors,
+					"registry.example.com-5000")
+
 				var got []string
 				if mirror := registriesOf(t, provisioner, role).RegistryMirrors[test.host]; mirror != nil {
 					got = mirror.MirrorEndpoints
@@ -173,8 +208,8 @@ func TestAddedDockerNodeOnlyGetsMirrorsThatExist(t *testing.T) {
 }
 
 // syncWithRunning reads the running cluster the way update does before it adds a worker, and
-// returns the provisioner with the configs that new nodes get, and the output. The cluster has
-// registry containers for ghcr.io and docker.io, and the last one is stopped.
+// returns the provisioner with the configs that new nodes get, and the output. The
+// registry container for docker.io is stopped.
 func syncWithRunning(
 	t *testing.T, clusterName string, project, running *talosconfigmanager.Configs,
 ) (*talosprovisioner.Provisioner, string) {
@@ -197,11 +232,7 @@ func syncWithRunning(
 	client.EXPECT().ContainerList(mock.Anything, container.ListOptions{
 		All: true, Filters: filters.NewArgs(filters.Arg("label", docker.RegistryLabelKey)),
 	}).Return(
-		[]container.Summary{
-			registryContainer(clusterName, "ghcr.io", container.StateRunning),
-			registryContainer(clusterName, "docker.io", container.StateExited),
-			registryContainer("other", "gcr.io", container.StateRunning),
-		}, nil,
+		registryContainers(clusterName), nil,
 	).Once()
 
 	var output bytes.Buffer
@@ -234,6 +265,23 @@ func syncWithRunning(
 	))
 
 	return provisioner, output.String()
+}
+
+func registryContainers(clusterName string) []container.Summary {
+	return []container.Summary{
+		registryContainer(clusterName, "ghcr.io", container.StateRunning),
+		registryContainer(clusterName, "docker.io", container.StateExited),
+		registryContainer("other", "gcr.io", container.StateRunning),
+		registryContainer(clusterName, "registry.example.com-5000", container.StateRunning),
+		{
+			Names: []string{"/" + clusterName + "-registry.k8s.io"},
+			State: container.StateRunning,
+		},
+		{
+			Names: []string{"/" + clusterName + "-2-registry.k8s.io"},
+			State: container.StateRunning,
+		},
+	}
 }
 
 func registryContainer(clusterName, host, state string) container.Summary {

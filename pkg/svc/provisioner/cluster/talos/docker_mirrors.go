@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"maps"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -14,6 +15,9 @@ import (
 	"github.com/docker/docker/api/types/filters"
 	talosconfig "github.com/siderolabs/talos/pkg/machinery/config"
 )
+
+// containerPort is a port at the end of a container name, which cannot have a colon.
+var containerPort = regexp.MustCompile(`(\.[a-z0-9]+)-([0-9]+)$`)
 
 // clusterMirror is the registry container that a cluster has for a registry host.
 type clusterMirror struct {
@@ -89,8 +93,11 @@ func (p *Provisioner) clusterMirrors(
 		isUsed := slices.ContainsFunc(configured, func(endpoints map[string][]string) bool {
 			return mirror.in(endpoints[host])
 		})
+		isConfigured := slices.ContainsFunc(configured, func(endpoints map[string][]string) bool {
+			return len(endpoints[host]) > 0
+		})
 
-		if !exists && !isUsed {
+		if !isUsed && (!exists || isConfigured) {
 			continue
 		}
 
@@ -126,16 +133,37 @@ func mirrorHosts(
 		}
 	}
 
+	names := map[string]struct{}{}
+	for host := range hosts {
+		names[registry.BuildRegistryName(clusterName, host)] = struct{}{}
+	}
+
 	// A registry can be missing in every config that KSail reads here.
 	for name, ctr := range containers {
-		host := strings.TrimPrefix(name, clusterName+"-")
-		if ctr.Labels[docker.RegistryClusterLabelKey] == clusterName &&
-			strings.Contains(host, ".") {
+		if _, known := names[name]; known {
+			continue
+		}
+
+		labelled := ctr.Labels[docker.RegistryClusterLabelKey] == clusterName
+		if host := registryHost(clusterName, name, labelled); host != "" {
 			hosts[host] = struct{}{}
 		}
 	}
 
 	return slices.Sorted(maps.Keys(hosts))
+}
+
+// registryHost returns the registry host of a container, or "" when its name does not tell. Without
+// the label for the cluster, "dev-2-ghcr.io" can also belong to a cluster named "dev-2".
+func registryHost(clusterName, containerName string, labelled bool) string {
+	host, found := strings.CutPrefix(containerName, clusterName+"-")
+	domain, _, isDomain := strings.Cut(host, ".")
+
+	if !found || !isDomain || (!labelled && strings.Contains(domain, "-")) {
+		return ""
+	}
+
+	return containerPort.ReplaceAllString(host, "$1:$2")
 }
 
 // setClusterMirror sets the address of a registry container, and keeps the other addresses.
@@ -155,10 +183,12 @@ func setClusterMirror(endpoints map[string][]string, host string, mirror cluster
 	case !configured:
 		addresses = []string{mirror.address}
 	case mirror.in(addresses):
-		others := slices.DeleteFunc(slices.Clone(addresses), func(address string) bool {
-			return address == mirror.address || address == mirror.unnamed
-		})
-		addresses = append([]string{mirror.address}, others...)
+		addresses = slices.Clone(addresses)
+		for i, address := range addresses {
+			if address == mirror.unnamed {
+				addresses[i] = mirror.address
+			}
+		}
 	}
 
 	endpoints[host] = addresses
