@@ -194,8 +194,9 @@ inputs:
       cluster its ksail-owned floating API address, empties the control plane
       KSail will remove (the newest one that does not hold that address), lowers
       spec.cluster.controlPlanes by one and applies it via `ksail cluster update
-      --force`. It then asserts the server and Node are gone, the API still
-      answers through the floating address with etcd healthy, the removal record
+      --force`. It asks the API about twice a second meanwhile and fails when two
+      requests in a row get no answer. It then asserts the server and Node are gone, the
+      API still answers through the floating address with etcd healthy, the removal record
       is verified, and a second update finds nothing to change. Needs an explicit
       --name and at least four control planes, so three remain.
     required: false
@@ -1209,9 +1210,40 @@ runs:
         echo "=== Lowering the control plane from ${BEFORE} to ${AFTER} ==="
         yq -i ".spec.cluster.controlPlanes = ${AFTER}" ksail.yaml
         SCALE_ARGS=$(printf '%s\n' "$UPDATE_ARGS" | sed -E "s/(^|[[:space:]])--control-planes([[:space:]]+|=)[0-9]+([[:space:]]|$)/\1--control-planes ${AFTER}\3/")
+        # Ask the API all the way through the removal, with a copy of the kubeconfig that the
+        # update cannot change. A short outage would otherwise be over before the checks below.
+        API_WATCH="$GITHUB_WORKSPACE/.github/actions/ksail-system-test/watch-kubernetes-api.sh"
+        API_LOG="$LOG_DIR/cluster-scale-down-api.log"
+        WATCH_DIR=$(mktemp -d "${RUNNER_TEMP:-/tmp}/api-watch.XXXXXX")
+        kubectl config view --raw --minify --flatten >"$WATCH_DIR/kubeconfig"
+        bash "$API_WATCH" watch "$WATCH_DIR/kubeconfig" "$API_LOG" "$WATCH_DIR/stop" &
+        WATCH_PID=$!
+        trap 'touch "$WATCH_DIR/stop"; wait "$WATCH_PID" || true' EXIT
+        for _ in {1..20}; do
+          ! grep -q ' ok$' "$API_LOG" 2>/dev/null || break
+          sleep 1
+        done
+        if ! grep -q ' ok$' "$API_LOG"; then
+          echo "❌ ERROR: the API could not be reached before the removal started"
+          exit 1
+        fi
+        UPDATE_STATUS=0
         # shellcheck disable=SC2086
         ksail cluster update --force --distribution "$DISTRIBUTION" --provider "$PROVIDER" $SCALE_ARGS $K8S_VERSION_FLAG \
-          2>&1 | tee "$LOG_DIR/cluster-update-scale-down.log"
+          2>&1 | tee "$LOG_DIR/cluster-update-scale-down.log" || UPDATE_STATUS=$?
+        touch "$WATCH_DIR/stop"
+        # A watcher that died leaves a log without its end, which the check below refuses.
+        wait "$WATCH_PID" || true
+        echo "=== Did the API answer during the removal? ==="
+        API_STATUS=0
+        bash "$API_WATCH" verify "$API_LOG" || API_STATUS=$?
+        if (( UPDATE_STATUS != 0 )); then
+          echo "❌ ERROR: the update that removes the control plane failed"
+          exit "$UPDATE_STATUS"
+        fi
+        if (( API_STATUS != 0 )); then
+          exit "$API_STATUS"
+        fi
 
         echo "=== Verifying the removal ==="
         SERVERS=$(control_plane_servers)
