@@ -63,6 +63,7 @@ func TestVClusterHelperImage_ComesFromAnotherSourceThanDockerHub(t *testing.T) {
 
 			command := exec.CommandContext(t.Context(), "bash", vclusterHelperImageScript)
 			command.Dir = "../.."
+
 			command.Env = append(os.Environ(),
 				"PATH="+directory+string(os.PathListSeparator)+os.Getenv("PATH"),
 				"CALLS_FILE="+calls, "SERVES="+test.serves)
@@ -75,7 +76,9 @@ func TestVClusterHelperImage_ComesFromAnotherSourceThanDockerHub(t *testing.T) {
 				require.NoError(t, err, "%s", output)
 			}
 
-			got, err := os.ReadFile(calls) //nolint:gosec // The path is inside this test's directory.
+			got, err := os.ReadFile(
+				calls,
+			) //nolint:gosec // The path is inside this test's directory.
 			require.NoError(t, err)
 			assert.Equal(t, test.want, string(got))
 		})
