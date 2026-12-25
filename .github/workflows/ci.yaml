@@ -2151,7 +2151,7 @@ jobs:
       # This job already waits for the producer. Reuse its exact sealed bytes
       # instead of restoring Go modules or compiling again after cache eviction.
       - name: 📥 Restore KSail binary
-        uses: devantler-tech/ksail/.github/actions/restore-ksail-binary@69b4d9de3461b0384f125075cb5807de3219ae0f
+        uses: devantler-tech/ksail/.github/actions/restore-ksail-binary@1f8b35c8b43c06357e4d95bff8e3af354895e893
         with:
           artifact-id: ${{ needs.build-artifact.outputs.artifact-id }}
           binary-sha256: ${{ needs.build-artifact.outputs.binary-sha256 }}
@@ -2457,7 +2457,7 @@ jobs:
         timeout-minutes: 2
         continue-on-error: true
         # Pin the identical published action until actionlint supports $/ references.
-        uses: devantler-tech/ksail/.github/actions/restore-ksail-binary@69b4d9de3461b0384f125075cb5807de3219ae0f
+        uses: devantler-tech/ksail/.github/actions/restore-ksail-binary@1f8b35c8b43c06357e4d95bff8e3af354895e893
         with:
           artifact-id: ${{ needs.build-artifact.outputs.artifact-id }}
           binary-sha256: ${{ needs.build-artifact.outputs.binary-sha256 }}
@@ -2465,7 +2465,7 @@ jobs:
       - name: 🔁 Restore KSail binary again
         if: steps.ksail-binary.outcome == 'failure'
         timeout-minutes: 20
-        uses: devantler-tech/ksail/.github/actions/restore-ksail-binary@69b4d9de3461b0384f125075cb5807de3219ae0f
+        uses: devantler-tech/ksail/.github/actions/restore-ksail-binary@1f8b35c8b43c06357e4d95bff8e3af354895e893
         with:
           artifact-id: ${{ needs.build-artifact.outputs.artifact-id }}
           binary-sha256: ${{ needs.build-artifact.outputs.binary-sha256 }}
@@ -3098,7 +3098,7 @@ jobs:
         with:
           persist-credentials: false
       - name: 🧹 Free runner disk
-        uses: devantler-tech/ksail/.github/actions/free-disk-space@69b4d9de3461b0384f125075cb5807de3219ae0f
+        uses: devantler-tech/ksail/.github/actions/free-disk-space@1f8b35c8b43c06357e4d95bff8e3af354895e893
       - name: ⚙️ Setup Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
