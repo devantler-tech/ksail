@@ -1,9 +1,12 @@
 package errorhandler
 
 import (
+	"errors"
+	"io/fs"
 	"strings"
 
 	"github.com/devantler-tech/ksail/v7/pkg/addressmask"
+	docker "github.com/docker/docker/client"
 	"github.com/spf13/cobra"
 )
 
@@ -11,6 +14,11 @@ import (
 // Cobra adds its usage hint to the error line it prints, not to the error, so the hint
 // has to be restored here now that the line is silenced.
 const unknownCommandPrefix = "unknown command "
+
+const (
+	noDockerPrefix  = "Cannot connect to the Docker daemon at "
+	startDockerHint = "Start Docker. If it already runs, set DOCKER_HOST to its address."
+)
 
 // Executor type.
 
@@ -74,7 +82,55 @@ func (e *Executor) ExecuteC(cmd *cobra.Command) (*cobra.Command, error) {
 		}
 	}
 
-	return executed, &CommandError{cause: err}
+	return executed, &CommandError{cause: err, summary: dockerSummary(err)}
+}
+
+// dockerSummary puts the reason first when Docker does not run on the user's computer, and keeps the
+// full error below it, because a command can fail after it already changed something. It returns an
+// empty string for every other error. That includes a Docker reached over the network: it can be one
+// that KSail runs inside a cluster, and then starting Docker here does not help.
+func dockerSummary(err error) string {
+	details := err.Error()
+
+	if !docker.IsErrConnectionFailed(err) {
+		return ""
+	}
+
+	// Several joined errors do not unwrap to one, so they are printed as they are.
+	for next := errors.Unwrap(err); docker.IsErrConnectionFailed(next); next = errors.Unwrap(err) {
+		err = next
+	}
+
+	message := err.Error()
+	if pipe := missingPipe(err); pipe != "" {
+		message = noDockerPrefix + "npipe://" + pipe + ". Is the docker daemon running?"
+	}
+
+	local := strings.HasPrefix(message, noDockerPrefix+"unix://") ||
+		strings.HasPrefix(message, noDockerPrefix+"npipe://")
+
+	if !local {
+		return ""
+	}
+
+	if message == details {
+		return message + "\n" + startDockerHint
+	}
+
+	return message + "\n" + startDockerHint + "\nDetails: " + details
+}
+
+// missingPipe returns the path of the Windows pipe that does not exist because Docker is stopped, or
+// an empty string. The Docker client reports this case as a failed open and never says that it cannot
+// connect. The system's own text is translated, so the check uses the kind of error instead.
+func missingPipe(err error) string {
+	var open *fs.PathError
+	if !errors.As(err, &open) || !errors.Is(open, fs.ErrNotExist) ||
+		!strings.HasPrefix(open.Path, "//./pipe/") {
+		return ""
+	}
+
+	return open.Path
 }
 
 // CommandError type.
@@ -83,12 +139,18 @@ func (e *Executor) ExecuteC(cmd *cobra.Command) (*cobra.Command, error) {
 type CommandError struct {
 	cause error
 	hint  string
+	// summary is the whole message when it is set. Unwrap still returns the cause.
+	summary string
 }
 
 // Error implements the error interface.
 func (e *CommandError) Error() string {
 	if e == nil || e.cause == nil {
 		return ""
+	}
+
+	if e.summary != "" {
+		return e.summary
 	}
 
 	if e.hint != "" {
