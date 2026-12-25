@@ -19,6 +19,17 @@ import (
 func TestTemplateChartFollowsRepositoryIndexToRegistry(t *testing.T) {
 	t.Parallel()
 
+	for _, version := range []string{"", "1.0.0", "v1.0.0", "1.x", "^1.0.0"} {
+		t.Run("version "+version, func(t *testing.T) {
+			t.Parallel()
+			requireRegistryContacted(t, version)
+		})
+	}
+}
+
+func requireRegistryContacted(t *testing.T, version string) {
+	t.Helper()
+
 	var connections atomic.Int32
 
 	registry := httptest.NewUnstartedServer(http.NotFoundHandler())
@@ -54,7 +65,7 @@ entries:
 		ReleaseName: "demo",
 		ChartName:   "demo",
 		RepoURL:     repository.URL,
-		Version:     "1.0.0",
+		Version:     version,
 	})
 
 	require.Error(t, err)
