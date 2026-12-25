@@ -225,7 +225,8 @@ func TestCommandErrorErrorIsTheCause(t *testing.T) {
 func unreachableDocker(t *testing.T, host string, options ...docker.Opt) error {
 	t.Helper()
 
-	client, err := docker.NewClientWithOpts(append([]docker.Opt{docker.WithHost(host)}, options...)...)
+	client, err := docker.NewClientWithOpts(
+		append([]docker.Opt{docker.WithHost(host)}, options...)...)
 	if err != nil {
 		t.Fatal(err)
 	}
