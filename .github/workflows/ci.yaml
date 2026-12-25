@@ -1838,6 +1838,8 @@ jobs:
             # A test that failed after a network error may pass on a rerun. Name
             # it, and only it: a network error in a test that passed, or in the
             # one beside it, explains nothing. Output itself stays private.
+            # internal/testutil/schemacache sends downloads to 127.0.0.1:1, which
+            # refuses them. A test that failed there fails on every rerun too.
             network_failures="$(jq -Rnr '
               limit(5; foreach (inputs | fromjson? | objects
                 | select(.Package | strings
@@ -1850,17 +1852,21 @@ jobs:
                   | ($event.Package + "/" + $test) as $name
                   | if $event.Action == "output" and ($event.Output | type) == "string"
                       and ($event.Output | test("failed downloading schema|giving up after [0-9]+ attempt|TLS handshake timeout|i/o timeout|connection reset by peer|no such host|server misbehaving|network is unreachable"))
-                    then .network[$key] = true
+                    then .network[$key] = (if .network[$key] == "refused" or ($event.Output | test("127\\.0\\.0\\.1:1([^0-9]|$)"))
+                      then "refused" else "network" end)
                     elif $event.Action == "fail" and .network[$key] and (.seen[$name] | not)
                       and ($test | test("^Test[A-Z0-9_][A-Za-z0-9_]{0,127}$"))
-                    then .seen[$name] = true | .emit = $name
+                    then .seen[$name] = true | .emit = .network[$key] + " " + $name
                     else . end;
                   .emit // empty))
             ' "$sandbox/test.log")"
-            while IFS= read -r name; do
-              if [ -n "$name" ]; then
-                printf "::error::Network error in a failed test, a rerun may pass: %s\n" "$name"
-              fi
+            while read -r kind name; do
+              case "$kind" in
+                refused)
+                  printf "::error::Refused download in a failed test, a rerun will fail too. Store the missing schema, see internal/testutil/schemacache/testdata/README.md: %s\n" "$name" ;;
+                network)
+                  printf "::error::Network error in a failed test, a rerun may pass: %s\n" "$name" ;;
+              esac
             done <<< "$network_failures"
             # BuildEvent output may identify a runner resource failure, but it
             # can also contain private paths and test data. Emit fixed labels
