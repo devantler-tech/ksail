@@ -339,6 +339,8 @@ See [Distribution Configuration](#distribution-configuration) below for details 
 | `context` | string | (derived) | Kubeconfig context name |
 | `timeout` | duration | – | Timeout for cluster operations |
 
+**Which kubeconfig KSail uses:** the `--kubeconfig` flag, then the `KUBECONFIG` environment variable, then this field, then `~/.kube/config`. When `KUBECONFIG` lists several files, KSail uses the first. `ksail cluster create` writes the new cluster to that same file.
+
 **Context defaults by distribution:**
 
 - `Vanilla` → `kind-kind`

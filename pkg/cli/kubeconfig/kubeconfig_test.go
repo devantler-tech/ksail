@@ -92,3 +92,26 @@ func TestGetKubeconfigPathSilently(t *testing.T) {
 	assert.True(t, filepath.IsAbs(path), "path should be absolute")
 	assert.Contains(t, path, ".kube")
 }
+
+// TestGetKubeconfigPathSilently_FollowsKubeconfigEnv covers the workload commands, which must read
+// the file cluster create writes, also when the project cannot be loaded.
+func TestGetKubeconfigPathSilently_FollowsKubeconfigEnv(t *testing.T) {
+	for name, content := range map[string]string{
+		"readable project":   "apiVersion: ksail.io/v1alpha1\nkind: Cluster\n",
+		"unreadable project": "spec: [",
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			t.Chdir(dir)
+
+			want := filepath.Join(dir, "own-kubeconfig")
+			t.Setenv("KUBECONFIG", want)
+			require.NoError(
+				t,
+				os.WriteFile(filepath.Join(dir, "ksail.yaml"), []byte(content), 0o600),
+			)
+
+			assert.Equal(t, want, kubeconfig.GetKubeconfigPathSilently(nil))
+		})
+	}
+}

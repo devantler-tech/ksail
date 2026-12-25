@@ -592,8 +592,10 @@ runs:
           exit 1
         fi
 
-        # Determine kubeconfig path: parse --kubeconfig from args, fall back to default
-        KUBECONFIG_PATH="${HOME}/.kube/config"
+        # Determine kubeconfig path the way ksail does: --kubeconfig from args, then the first
+        # file KUBECONFIG names, then the default
+        KUBECONFIG_PATH="$(printf '%s\n' "${KUBECONFIG:-}" | tr ':' '\n' | sed -n '/./{p;q;}')"
+        KUBECONFIG_PATH="${KUBECONFIG_PATH:-${HOME}/.kube/config}"
         # shellcheck disable=SC2086
         set -- $ARGS
         while [ $# -gt 0 ]; do

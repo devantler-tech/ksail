@@ -11,6 +11,7 @@ import (
 	"github.com/devantler-tech/ksail/v7/pkg/apis/cluster/v1alpha1"
 	"github.com/devantler-tech/ksail/v7/pkg/cli/flags"
 	configmanagerinterface "github.com/devantler-tech/ksail/v7/pkg/fsutil/configmanager"
+	"github.com/devantler-tech/ksail/v7/pkg/k8s"
 	clusterprovisioner "github.com/devantler-tech/ksail/v7/pkg/svc/provisioner/cluster"
 	"github.com/devantler-tech/ksail/v7/pkg/svc/provisioner/cluster/clusterupdate"
 	"github.com/devantler-tech/ksail/v7/pkg/telemetry"
@@ -239,6 +240,11 @@ func (m *ConfigManager) unmarshalWithFlagOverrides(ignoreConfigFile bool) error 
 	}
 
 	err = m.applyFlagOverrides(flagOverrides)
+	if err != nil {
+		return err
+	}
+
+	err = m.applyKubeconfigEnv(ignoreConfigFile)
 	if err != nil {
 		return err
 	}
@@ -491,6 +497,28 @@ func (m *ConfigManager) makeKubeconfigPathAbsolute() error {
 	}
 
 	m.Config.Spec.Cluster.Connection.Kubeconfig = absPath
+
+	return nil
+}
+
+// applyKubeconfigEnv gives every command the documented kubeconfig order: the --kubeconfig flag, the
+// KUBECONFIG environment variable, the config file, then ~/.kube/config. KSail's own variable for
+// this field is the more specific choice, so it keeps its precedence over KUBECONFIG. Nothing is
+// applied while scaffolding, so a new project never records the path of one terminal.
+func (m *ConfigManager) applyKubeconfigEnv(ignoreConfigFile bool) error {
+	_, typed := m.typedFlags["kubeconfig"]
+	if ignoreConfigFile || typed || os.Getenv(kubeconfigEnvVar) != "" {
+		return nil
+	}
+
+	path, err := k8s.KubeconfigPathFromEnv()
+	if err != nil {
+		return fmt.Errorf("resolve KUBECONFIG: %w", err)
+	}
+
+	if path != "" {
+		m.Config.Spec.Cluster.Connection.Kubeconfig = path
+	}
 
 	return nil
 }
