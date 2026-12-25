@@ -76,9 +76,8 @@ func TestVClusterHelperImage_ComesFromAnotherSourceThanDockerHub(t *testing.T) {
 				require.NoError(t, err, "%s", output)
 			}
 
-			got, err := os.ReadFile(
-				calls,
-			) //nolint:gosec // The path is inside this test's directory.
+			//nolint:gosec // The path is inside this test's directory.
+			got, err := os.ReadFile(calls)
 			require.NoError(t, err)
 			assert.Equal(t, test.want, string(got))
 		})
