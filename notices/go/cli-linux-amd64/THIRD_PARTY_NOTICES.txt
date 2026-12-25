@@ -8016,9 +8016,9 @@ github.com/moby/locker
 Material: m725dce484a5a1458 (license), SHA-256 9b44ae21e39b0ec20e89984bfb437d20617236285c051c42d95672babe2dad62
 Files: LICENSE
 
-Component: github.com/moby/moby/api@v1.56.1
-Source: https://proxy.golang.org/github.com/moby/moby/api/@v/v1.56.1.zip
-Selected Go source checksum: h1:PpWkvVPB7Fr/No8w+TfyJ/I6rWZ2YPZhT3JorIg+06c=
+Component: github.com/moby/moby/api@v1.57.1
+Source: https://proxy.golang.org/github.com/moby/moby/api/@v/v1.57.1.zip
+Selected Go source checksum: h1:50nISqB0nEvxlxwnfqRR6yc+fB5z95SzwAl0/xHSrqA=
 Raw classifier detections: Apache-2.0
 Effective package-admission terms: Apache-2.0
 Packages:

@@ -442,19 +442,21 @@ func singleSubnetIngress(cidr string) string {
 
 // IngressFirewallCPRulesYAML returns the Talos NetworkRuleConfig documents for control-plane
 // nodes. The networkCIDR and cniPort parameters are injected at generation time.
-// When allowedCIDRs is non-empty, the apid and kubernetes-api rules use those CIDRs
-// instead of 0.0.0.0/0 and ::/0.
+// When allowedCIDRs is non-empty, the apid and kubernetes-api rules use those CIDRs and the
+// cluster's own networks instead of 0.0.0.0/0 and ::/0. Nodes and pods reach the Kubernetes API
+// through the control plane's private address, so without them no worker can join.
 //
 // This is the single source of truth for the CP rules content, shared between the
 // generator (file-based scaffolding) and the runtime config manager (in-memory injection).
 func IngressFirewallCPRulesYAML(networkCIDR string, cniPort int, allowedCIDRs []string) string {
-	apiIngress := formatIngressSubnets(allowedCIDRs)
 	networkIngress := singleSubnetIngress(networkCIDR)
 
 	docs := []string{
 		networkRuleConfigDoc("kubelet", "10250", "tcp", kubeletIngress(networkCIDR)),
-		networkRuleConfigDoc("apid", "50000", "tcp", apiIngress),
-		networkRuleConfigDoc("kubernetes-api", "6443", "tcp", apiIngress),
+		networkRuleConfigDoc("apid", "50000", "tcp", apiIngress(allowedCIDRs, networkCIDR)),
+		networkRuleConfigDoc(
+			"kubernetes-api", "6443", "tcp", apiIngress(allowedCIDRs, networkCIDR, DefaultPodCIDR),
+		),
 		networkRuleConfigDoc("trustd", "50001", "tcp", networkIngress),
 		networkRuleConfigDoc("etcd", "2379-2380", "tcp", networkIngress),
 		networkRuleConfigDoc("cni-vxlan", strconv.Itoa(cniPort), "udp", networkIngress),
@@ -475,20 +477,34 @@ func IngressFirewallWorkerRulesYAML(
 ) string {
 	networkIngress := singleSubnetIngress(networkCIDR)
 
-	apiCIDRs := allowedCIDRs
-	if len(allowedCIDRs) > 0 {
-		apiCIDRs = append(slices.Clone(allowedCIDRs), networkCIDR)
-	}
-
-	apiIngress := formatIngressSubnets(apiCIDRs)
-
 	docs := []string{
 		networkRuleConfigDoc("kubelet", "10250", "tcp", kubeletIngress(networkCIDR)),
-		networkRuleConfigDoc("apid", "50000", "tcp", apiIngress),
+		networkRuleConfigDoc("apid", "50000", "tcp", apiIngress(allowedCIDRs, networkCIDR)),
 		networkRuleConfigDoc("cni-vxlan", strconv.Itoa(cniPort), "udp", networkIngress),
 	}
 
 	return strings.Join(docs, "---\n")
+}
+
+// apiIngress formats the `ingress:` body of an API rule. An empty allowedCIDRs opens the API to
+// all; otherwise clusterCIDRs stay allowed next to it, each listed once.
+func apiIngress(allowedCIDRs []string, clusterCIDRs ...string) string {
+	if len(allowedCIDRs) == 0 {
+		return formatIngressSubnets(nil)
+	}
+
+	lines := strings.SplitAfter(
+		formatIngressSubnets(append(slices.Clone(allowedCIDRs), clusterCIDRs...)),
+		"\n",
+	)
+	seen := make(map[string]struct{}, len(lines))
+
+	return strings.Join(slices.DeleteFunc(lines, func(line string) bool {
+		_, duplicate := seen[line]
+		seen[line] = struct{}{}
+
+		return duplicate
+	}), "")
 }
 
 // formatIngressSubnets formats allowed CIDRs (or default 0.0.0.0/0 + ::/0) as
