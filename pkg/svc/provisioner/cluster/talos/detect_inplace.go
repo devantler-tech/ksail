@@ -593,8 +593,7 @@ func graftMachineSections(
 	desired, running *v1alpha1.MachineConfig,
 	preserveHCloudVIP, legacyAnnotations bool,
 ) error {
-	// Registry mirrors + auth: injected by ApplyMirrorRegistries at create.
-	desired.MachineRegistries = running.MachineRegistries
+	graftMachineRegistries(&desired.MachineRegistries, &running.MachineRegistries)
 	// Cert SANs: preserve create-time SANs only when the desired config has no
 	// authoritative refreshed set (for example after a topology change).
 	if len(desired.MachineCertSANs) == 0 {
@@ -613,6 +612,36 @@ func graftMachineSections(
 	}
 
 	return nil
+}
+
+// graftMachineRegistries carries over the registry mirrors and sign-ins that
+// ApplyMirrorRegistries injects at create. KSail writes a sign-in only for a host it
+// also mirrors, so an entry for a host without a running mirror came from a patch
+// file and follows the desired config. Copying it instead would keep a sign-in on
+// the nodes for good after its patch was removed, and hide it from the plan (#9249).
+//
+//nolint:staticcheck // MachineRegistries is deprecated but still functional in Talos v1.x
+func graftMachineRegistries(desired, running *v1alpha1.RegistriesConfig) {
+	merged := make(map[string]*v1alpha1.RegistryConfig)
+
+	for host, config := range desired.RegistryConfig {
+		if _, mirrored := running.RegistryMirrors[host]; !mirrored {
+			merged[host] = config
+		}
+	}
+
+	for host, config := range running.RegistryConfig {
+		if _, mirrored := running.RegistryMirrors[host]; mirrored {
+			merged[host] = config
+		}
+	}
+
+	desired.RegistryMirrors = running.RegistryMirrors
+	desired.RegistryConfig = nil
+
+	if len(merged) > 0 {
+		desired.RegistryConfig = merged
+	}
 }
 
 // hasKubeNodeConfig reports whether a config carries a KubeNodeConfig document,
