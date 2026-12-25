@@ -103,10 +103,12 @@ func newUpdateOrchestrator(
 // desired configuration, then applies changes in-place where possible, falling
 // back to cluster recreation when necessary.
 func (o *updateOrchestrator) run(outputTimer timer.Timer) error {
-	provisioner, err := createAndVerifyProvisioner(o.cmd, o.ctx, o.clusterName)
+	provisioner, restore, err := createProvisionerKeepingFloatingIP(o.cmd, o.ctx, o.clusterName)
 	if err != nil {
 		return err
 	}
+
+	defer restore()
 
 	// An implicit EKS context must be the one eksctl wrote, or every drift probe
 	// reads nothing and update cannot inspect the cluster it would change.
@@ -1183,6 +1185,12 @@ var isKubeconfigStaleFunc = kubeconfighook.IsKubeconfigStale
 //     connection refused) — this is intentional because the credentials may still
 //     be valid and refreshing would also fail in that scenario.
 //
+//   - The exception is a Hetzner cluster with a floating IP that does not answer. The
+//     refresh goes through a node and names that node as the server, so it still works
+//     when only the floating IP is offline, for example after its Hetzner token was
+//     revoked. The update can then repair the address (ksail#8890). It puts the floating IP
+//     back as the server when it ends.
+//
 //   - If the kubeconfig is missing or stale, the provisioner's KubeconfigRefresher
 //     is called. A hard error is returned only when the refresh fails AND no file
 //     exists as a fallback. If a file already existed (even if stale), a warning is
@@ -1217,7 +1225,13 @@ func refreshAndVerifyKubeconfig(
 	// kubeconfig credentials may still be valid; refreshing would also fail
 	// in that scenario.
 	if fileExists && !isKubeconfigStaleFunc(kubeconfigPath, kubeconfigContext) {
-		return nil
+		if !floatingIPOffline(cmd.Context(), clusterCfg, kubeconfigPath, clusterName) {
+			return nil
+		}
+
+		notify.Warningf(cmd.ErrOrStderr(),
+			"The Kubernetes API does not answer at the address in the kubeconfig; "+
+				"connecting through a control-plane node instead")
 	}
 
 	err := refresher.RefreshKubeconfig(cmd.Context(), clusterName)
