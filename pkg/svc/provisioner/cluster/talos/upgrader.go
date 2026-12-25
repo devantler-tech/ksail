@@ -248,7 +248,8 @@ func (p *Provisioner) UpgradeKubernetes(
 	// upgrades, kubelet rollout), which cannot be safely re-run wholesale, so the
 	// transient apid handshake race is absorbed by the Version probe inside
 	// dialTalosClientWithRetry rather than retrying the flow.
-	err = p.withKubernetesUpgradeProvider(ctx, cpNodeIP, "kubernetes upgrade connect",
+	err = p.withKubernetesUpgradeProvider(
+		ctx, cpNodeIP, "kubernetes upgrade connect",
 		func(state k8s.UpgradeProvider) error {
 			_, _ = fmt.Fprintf(p.logWriter,
 				"  Upgrading Kubernetes to %s...\n", toVersion,
@@ -322,7 +323,7 @@ func (p *Provisioner) withKubernetesUpgradeProvider(
 	}{
 		ClientProvider: clientProvider,
 		K8sProvider: kubernetesUpgradeProvider(
-			p.newUpgradeKubernetesClient(ctx, clientProvider),
+			p.newUpgradeKubernetesClient(clientProvider, p.kubernetesEndpoint(ctx)),
 		),
 	}
 	defer state.K8sClose() //nolint:errcheck
@@ -344,7 +345,8 @@ func (p *Provisioner) detectRunningKubernetesVersion(
 
 	var version string
 
-	err := p.withKubernetesUpgradeProvider(ctx, cpNodeIP, "kubernetes version check",
+	err := p.withKubernetesUpgradeProvider(
+		ctx, cpNodeIP, "kubernetes version check",
 		func(state k8s.UpgradeProvider) error {
 			detected, err := k8s.DetectLowestVersion(
 				ctx,
