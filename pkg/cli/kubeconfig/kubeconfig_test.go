@@ -140,8 +140,6 @@ func TestGetKubeconfigPathSilently_ExpandsKubeconfigEnv(t *testing.T) {
 
 // TestGetKubeconfigPath_StopsWhenProjectCannotBeLoaded keeps a command from working on the cluster
 // of KUBECONFIG when the project's own choice cannot be read.
-//
-
 func TestGetKubeconfigPath_StopsWhenProjectCannotBeLoaded(t *testing.T) {
 	dir := t.TempDir()
 	t.Chdir(dir)

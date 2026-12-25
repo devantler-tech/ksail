@@ -358,6 +358,17 @@ func (m *ConfigManager) readConfig(silent bool) error {
 	return nil
 }
 
+// unmarshalError names the config file, when there is one, in an error about its values.
+func (m *ConfigManager) unmarshalError(err error) error {
+	if m.configFileFound {
+		return fmt.Errorf(
+			"failed to unmarshal configuration (config file %s): %w", m.Viper.ConfigFileUsed(), err,
+		)
+	}
+
+	return fmt.Errorf("failed to unmarshal configuration: %w", err)
+}
+
 func (m *ConfigManager) unmarshalAndApplyDefaults(ignoreConfigFile bool) error {
 	decoderConfig := func(dc *mapstructure.DecoderConfig) {
 		dc.DecodeHook = clusterDecodeHook
@@ -373,14 +384,7 @@ func (m *ConfigManager) unmarshalAndApplyDefaults(ignoreConfigFile bool) error {
 
 	err := m.Viper.Unmarshal(m.Config, decoderConfig)
 	if err != nil {
-		if m.configFileFound {
-			return fmt.Errorf(
-				"failed to unmarshal configuration (config file %s): %w",
-				m.Viper.ConfigFileUsed(), err,
-			)
-		}
-
-		return fmt.Errorf("failed to unmarshal configuration: %w", err)
+		return m.unmarshalError(err)
 	}
 
 	// Expand environment variables in the fields ExpandEnvVars lists.

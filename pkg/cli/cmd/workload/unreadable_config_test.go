@@ -45,8 +45,6 @@ func TestWorkloadCommandsStopWhenProjectCannotBeLoaded(t *testing.T) {
 
 // TestHostDebugUsesTheNamedKubeconfig checks that a shell on a node opens on the cluster of
 // --kubeconfig, also when the project cannot be loaded.
-//
-//nolint:paralleltest // t.Chdir and t.Setenv do not work in parallel tests.
 func TestHostDebugUsesTheNamedKubeconfig(t *testing.T) {
 	dir := t.TempDir()
 	t.Chdir(dir)
