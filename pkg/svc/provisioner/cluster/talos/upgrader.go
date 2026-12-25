@@ -28,6 +28,7 @@ var (
 	_ clusterupdate.Upgrader                    = (*Provisioner)(nil)
 	_ clusterupdate.InPlaceDistributionUpgrader = (*Provisioner)(nil)
 	_ clusterupdate.KubernetesVersionLimiter    = (*Provisioner)(nil)
+	_ clusterupdate.UpgradeChecker              = (*Provisioner)(nil)
 )
 
 // UpgradesDistributionInPlace reports whether UpgradeDistribution reboots the
@@ -82,19 +83,11 @@ func kubernetesUpgradeOptions(logWriter io.Writer) k8s.UpgradeOptions {
 // "FailedPrecondition: method is not supported in container mode". The OS version of a
 // Docker cluster is fixed by its node image, so the cluster is recreated, like
 // Kind/K3d/VCluster. KSail generates machine configs with the vendored pkg/machinery and
-// cannot provision a newer Talos release than that; it then skips the upgrade and says so.
+// cannot provision a newer Talos release than that, so CheckDistributionUpgrade skips those.
 func (p *Provisioner) requestDockerRecreation(
 	ctx context.Context,
 	fromVersion, toVersion string,
 ) error {
-	if distributionVersionExceedsMachinerySupport(toVersion) {
-		return fmt.Errorf(
-			"this KSail build cannot provision Talos %s yet (it vendors Talos machinery %s); "+
-				"update KSail or pin spec.cluster.talos.version to a supported version: %w",
-			toVersion, talosmachineryversion.Tag, clustererr.ErrUpgradeSkipped,
-		)
-	}
-
 	// Recreation deletes the cluster first, so the image it needs must be here by then: a
 	// mistyped pin or an unreachable registry must not cost the user the cluster.
 	err := p.checkDockerAvailable(ctx)
@@ -128,11 +121,9 @@ func (p *Provisioner) UpgradeDistribution(
 		return validationErr
 	}
 
-	if p.omniOpts != nil {
-		return fmt.Errorf(
-			"talos upgrades are managed externally by Omni: %w",
-			clustererr.ErrUpgradeSkipped,
-		)
+	skipErr := p.CheckDistributionUpgrade(toVersion)
+	if skipErr != nil {
+		return skipErr
 	}
 
 	// Routing mirrors Create/Delete/Exists: without Hetzner and Omni options it is Docker.
@@ -226,11 +217,9 @@ func (p *Provisioner) UpgradeKubernetes(
 	clusterName string,
 	_, toVersion string,
 ) error {
-	if p.omniOpts != nil {
-		return fmt.Errorf(
-			"kubernetes upgrades are managed externally by Omni: %w",
-			clustererr.ErrUpgradeSkipped,
-		)
+	skipErr := p.CheckKubernetesUpgrade(toVersion)
+	if skipErr != nil {
+		return skipErr
 	}
 
 	clusterName = p.resolveClusterName(clusterName)

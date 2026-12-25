@@ -378,6 +378,7 @@ func (o *updateOrchestrator) reconcileDistributionVersion(
 		currentVersion: currentVersions.DistributionVersion,
 		suffix:         upgrader.VersionSuffix(),
 		applyFn:        upgrader.UpgradeDistribution,
+		supported:      supportedDistributionVersions(upgrader),
 	})
 }
 
@@ -486,6 +487,11 @@ func (o *updateOrchestrator) executeVersionUpgrade(params versionUpgradeParams) 
 		// This distribution has no separate image to discover versions from for
 		// this dimension (e.g. it bundles its version with Kubernetes); nothing to
 		// reconcile here.
+		return false, nil
+	}
+
+	writer := progressWriter(o.cmd)
+	if reportSkippedUpgrade(writer, params.upgrader, params.upgradeType, params.currentVersion) {
 		return false, nil
 	}
 
@@ -753,6 +759,10 @@ func (o *updateOrchestrator) reportPinnedUpgradePreamble(
 
 		return pinnedVersion, false, nil
 	case pinnedVersionProceed:
+	}
+
+	if reportSkippedUpgrade(progressWriter(o.cmd), upgrader, label, pinnedVersion) {
+		return pinnedVersion, false, nil
 	}
 
 	o.reportRecreation(upgrader, label)

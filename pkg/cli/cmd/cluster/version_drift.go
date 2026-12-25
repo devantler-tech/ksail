@@ -37,6 +37,8 @@ type versionDimension struct {
 	// imagePlanner checks boot-image drift when the OS version already matches.
 	imagePlanner clusterupdate.DistributionImagePlanner
 	clusterName  string
+	// upgrader says which upgrades it would skip.
+	upgrader clusterupdate.Upgrader
 	// supported leaves out versions the cluster cannot run.
 	supported []func(versionresolver.Version) bool
 }
@@ -79,7 +81,7 @@ func mergeDimensionsDrift(
 	dimensions []versionDimension,
 ) {
 	for _, dimension := range dimensions {
-		if dimension.supported != nil {
+		if dimension.label != distributionLabel {
 			dimension.supported = supportedKubernetesVersions(upgrader, current)
 		}
 
@@ -154,6 +156,8 @@ func versionDimensions(
 			pinnedVersion:  upgrader.PinnedDistributionVersion(),
 			category:       versionUpgradeCategory(ctx, upgrader, distributionLabel),
 			imagePlanner:   imagePlanner,
+			upgrader:       upgrader,
+			supported:      supportedDistributionVersions(upgrader),
 			clusterName:    resolveClusterNameFromContext(ctx),
 		},
 		{
@@ -164,6 +168,7 @@ func versionDimensions(
 			pinnedVersion:  kubePin,
 			category:       versionUpgradeCategory(ctx, upgrader, "Kubernetes"),
 			planner:        planner,
+			upgrader:       upgrader,
 			supported:      supportedKubernetesVersions(upgrader, current),
 		},
 	}
@@ -189,6 +194,10 @@ func mergeDimensionDrift(
 	if versionsEqual(dimension.currentVersion, target) {
 		mergeDistributionImageDrift(cmd, mainDiff, dimension)
 
+		return ""
+	}
+
+	if reportSkippedUpgrade(cmd.ErrOrStderr(), dimension.upgrader, dimension.label, target) {
 		return ""
 	}
 
@@ -287,7 +296,23 @@ func resolveDimensionTarget(
 		return normalizeVersionTag(dimension.pinnedVersion), pinnedViaConfigurationReason, true
 	}
 
+	return latestDimensionTarget(cmd, resolver, dimension)
+}
+
+// latestDimensionTarget returns the newest version from the OCI registry that the cluster can
+// be upgraded to.
+func latestDimensionTarget(
+	cmd *cobra.Command,
+	resolver versionresolver.Resolver,
+	dimension versionDimension,
+) (string, string, bool) {
 	if dimension.imageRef == "" {
+		return "", "", false
+	}
+
+	if reportSkippedUpgrade(
+		cmd.ErrOrStderr(), dimension.upgrader, dimension.label, dimension.currentVersion,
+	) {
 		return "", "", false
 	}
 
