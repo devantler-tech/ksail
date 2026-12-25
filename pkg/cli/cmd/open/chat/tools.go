@@ -62,12 +62,17 @@ func pathArgKeys() []string {
 }
 
 // BuildPreToolUseHook creates a PreToolUseHandler that enforces path sandboxing on ALL tool
-// invocations (both custom KSail tools and SDK-managed tools like git/shell/filesystem).
+// invocations (both custom KSail tools and SDK-managed tools like git/shell/filesystem). It also
+// refuses calls that choose the editor program.
 // Mode enforcement (plan mode tool blocking) is handled server-side via Session.RPC.Mode.Set().
 func BuildPreToolUseHook(
 	allowedRoot string,
 ) copilot.PreToolUseHandler {
 	return func(input copilot.PreToolUseHookInput, _ copilot.HookInvocation) (*copilot.PreToolUseHookOutput, error) {
+		if refusal := refuseEditorChoice(input); refusal != nil {
+			return refusal, nil
+		}
+
 		return validatePathAccess(input, allowedRoot)
 	}
 }
