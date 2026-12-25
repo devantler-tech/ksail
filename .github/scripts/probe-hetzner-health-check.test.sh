@@ -255,7 +255,6 @@ answers 200 'PROXY TCP4 192.0.2.7 192.0.2.9 4242 80\r\nGET /stray HTTP/1.1\r\n\r
 kept 200
 [[ "$(printf 'GET /seen HTTP/1.1\r\n\r\n' | bash "${listener}")" == *'200 PROXY TCP4 '* ]] || fail 'the listener does not show the check'
 
-
 # On a disposable Linux machine, start the listener exactly as the server does.
 if [[ "${PROBE_TEST_SYSTEMD:-}" == 1 ]]; then
 	setup="${test_dir}/setup.yaml"
