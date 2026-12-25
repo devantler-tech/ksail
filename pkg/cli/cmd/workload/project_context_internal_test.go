@@ -114,7 +114,7 @@ func runQuietly(t *testing.T, cmd *cobra.Command, args ...string) error {
 
 	t.Log(output.String())
 
-	return err //nolint:wrapcheck // The test looks at the command's own error.
+	return err
 }
 
 // TestWorkloadCommandsUseTheProjectsCluster keeps a command from changing the cluster that happens to
