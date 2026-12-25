@@ -20,7 +20,10 @@ func TestMirrorInventory_HoldsTheImagesAVClusterPulls(t *testing.T) {
 	t.Parallel()
 
 	command := exec.CommandContext(
-		t.Context(), "bash", ".github/actions/warm-mirror-cache/image-inventory.sh", "additional-images",
+		t.Context(),
+		"bash",
+		".github/actions/warm-mirror-cache/image-inventory.sh",
+		"additional-images",
 	)
 	command.Dir = filepath.Join("..", "..", "..", "..")
 
