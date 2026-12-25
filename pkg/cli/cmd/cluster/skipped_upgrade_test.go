@@ -6,7 +6,9 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/devantler-tech/ksail/v7/pkg/apis/cluster/v1alpha1"
 	"github.com/devantler-tech/ksail/v7/pkg/cli/cmd/cluster"
+	talosconfigmanager "github.com/devantler-tech/ksail/v7/pkg/fsutil/configmanager/talos"
 	"github.com/devantler-tech/ksail/v7/pkg/svc/provisioner/cluster/clustererr"
 	"github.com/devantler-tech/ksail/v7/pkg/svc/provisioner/cluster/clusterupdate"
 	"github.com/spf13/cobra"
@@ -61,15 +63,9 @@ func skippedUpgradeCases() []skippedUpgradeCase {
 			drift:    []string{"v1.36.8"},
 		},
 		{
-			name:     "latest version is too new",
-			fake:     skippingUpgraderFake{skipDistribution: []string{"v1.14.6"}},
-			upgrades: []string{"distribution v1.13.11", "Kubernetes v1.36.8"},
-			drift:    []string{"v1.13.11", "v1.36.8"},
-		},
-		{
 			name: "someone else manages the versions",
 			fake: skippingUpgraderFake{
-				skipDistribution: []string{"v1.13.10", "v1.13.11", "v1.14.6"},
+				skipDistribution: []string{"v1.13.10", "v1.14.6"},
 				skipKubernetes:   true,
 			},
 			messages: []string{
@@ -86,7 +82,7 @@ func TestSkippedUpgradeIsNotAnnounced(t *testing.T) {
 	t.Parallel()
 
 	registry := tagRegistry{
-		"os": {"v1.13.10", "v1.13.11", "v1.14.6"}, "kubelet": {"v1.36.0", "v1.36.8"},
+		"os": {"v1.13.10", "v1.14.6"}, "kubelet": {"v1.36.0", "v1.36.8"},
 	}
 
 	for _, testCase := range skippedUpgradeCases() {
@@ -146,4 +142,44 @@ func newVersions(diff *clusterupdate.UpdateResult) []string {
 	}
 
 	return versions
+}
+
+// On Docker a new Talos version recreates the cluster. Create then picks the Kubernetes version,
+// so the dry run and the diff must show that one and not what the old Talos version supports.
+func TestPreviewShowsTheKubernetesVersionOfARecreatedCluster(t *testing.T) {
+	t.Parallel()
+
+	registry := tagRegistry{"kubelet": {"v1.30.0", "v1.30.9"}}
+	want := "v" + talosconfigmanager.DefaultKubernetesVersion
+
+	cfg := &v1alpha1.Cluster{}
+	cfg.Spec.Cluster.Distribution = v1alpha1.DistributionTalos
+	cfg.Spec.Cluster.Provider = v1alpha1.ProviderDocker
+
+	fake := &skippingUpgraderFake{
+		kubernetesImage: "kubelet",
+		distributionPin: "v1.14.6",
+		current: clusterupdate.VersionInfo{
+			DistributionVersion: "v1.13.10", KubernetesVersion: "v1.30.0",
+		},
+	}
+
+	var out bytes.Buffer
+
+	cmd := &cobra.Command{Use: "update"}
+	cmd.SetContext(t.Context())
+	cmd.SetOut(&out)
+
+	require.NoError(t, cluster.ExportReconcileVersions(cmd, fake, registry, true, cfg))
+	assert.Contains(t, out.String(), "The recreated cluster gets Kubernetes "+want)
+	assert.NotContains(t, out.String(), "v1.30.9")
+
+	diff := cluster.ExportVersionDrift(cmd, fake, registry, &fake.current, cfg)
+	assert.ElementsMatch(t, []string{"v1.14.6", want}, newVersions(diff))
+	assert.Len(t, diff.RecreateRequired, 2)
+
+	// Without a new Talos version the cluster stays, and Kubernetes is upgraded on it.
+	fake.distributionPin = "v1.13.10"
+	diff = cluster.ExportVersionDrift(cmd, fake, registry, &fake.current, cfg)
+	assert.Equal(t, []string{"v1.30.9"}, newVersions(diff))
 }

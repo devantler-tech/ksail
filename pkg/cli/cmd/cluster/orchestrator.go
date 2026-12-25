@@ -335,6 +335,17 @@ func (o *updateOrchestrator) reconcileVersions(
 		return true, nil
 	}
 
+	// Only a dry run gets here with a target that recreates the cluster.
+	if o.distributionTarget != "" {
+		version := recreatedKubernetesVersion(o.ctx, upgrader)
+		if version != "" {
+			notify.Infof(progressWriter(o.cmd),
+				"The recreated cluster gets Kubernetes %s.", version)
+
+			return false, nil
+		}
+	}
+
 	// Then Kubernetes version. A distribution upgrade in place does not move the running
 	// Kubernetes version, but it can raise the newest one the cluster can run.
 	if o.distributionTarget != "" && upgradesDistributionInPlace(upgrader) {
@@ -378,7 +389,6 @@ func (o *updateOrchestrator) reconcileDistributionVersion(
 		currentVersion: currentVersions.DistributionVersion,
 		suffix:         upgrader.VersionSuffix(),
 		applyFn:        upgrader.UpgradeDistribution,
-		supported:      supportedDistributionVersions(upgrader),
 	})
 }
 

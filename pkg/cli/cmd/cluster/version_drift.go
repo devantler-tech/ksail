@@ -39,6 +39,9 @@ type versionDimension struct {
 	clusterName  string
 	// upgrader says which upgrades it would skip.
 	upgrader clusterupdate.Upgrader
+	// recreatedVersion is the Kubernetes version the cluster gets when a new distribution version
+	// recreates it. Empty when that does not decide the version.
+	recreatedVersion string
 	// supported leaves out versions the cluster cannot run.
 	supported []func(versionresolver.Version) bool
 }
@@ -80,19 +83,45 @@ func mergeDimensionsDrift(
 	current *clusterupdate.VersionInfo,
 	dimensions []versionDimension,
 ) {
+	recreated := false
+
 	for _, dimension := range dimensions {
-		if dimension.label != distributionLabel {
+		if recreated && dimension.recreatedVersion != "" {
+			mergeRecreatedVersion(mainDiff, dimension)
+
+			continue
+		}
+
+		if dimension.supported != nil {
 			dimension.supported = supportedKubernetesVersions(upgrader, current)
 		}
 
 		target := mergeDimensionDrift(cmd, mainDiff, resolver, dimension)
-		if target != "" && dimension.label == distributionLabel &&
-			upgradesDistributionInPlace(upgrader) {
+		if target == "" || dimension.label != distributionLabel {
+			continue
+		}
+
+		recreated = dimension.category == clusterupdate.ChangeCategoryRecreateRequired
+
+		if upgradesDistributionInPlace(upgrader) {
 			planned := *current
 			planned.DistributionVersion = target
 			current = &planned
 		}
 	}
+}
+
+// mergeRecreatedVersion reports the version that recreating the cluster gives it, which can also be
+// an older one.
+func mergeRecreatedVersion(mainDiff *clusterupdate.UpdateResult, dimension versionDimension) {
+	if versionsEqual(dimension.currentVersion, dimension.recreatedVersion) {
+		return
+	}
+
+	dimension.category = clusterupdate.ChangeCategoryRecreateRequired
+	appendVersionChange(
+		mainDiff, dimension, dimension.recreatedVersion, "default of a recreated cluster",
+	)
 }
 
 // loadVersionUpgrader creates a provisioner for the configured cluster and, when
@@ -157,19 +186,19 @@ func versionDimensions(
 			category:       versionUpgradeCategory(ctx, upgrader, distributionLabel),
 			imagePlanner:   imagePlanner,
 			upgrader:       upgrader,
-			supported:      supportedDistributionVersions(upgrader),
 			clusterName:    resolveClusterNameFromContext(ctx),
 		},
 		{
-			label:          "Kubernetes",
-			imageRef:       upgrader.KubernetesImageRef(),
-			currentVersion: current.KubernetesVersion,
-			suffix:         upgrader.VersionSuffix(),
-			pinnedVersion:  kubePin,
-			category:       versionUpgradeCategory(ctx, upgrader, "Kubernetes"),
-			planner:        planner,
-			upgrader:       upgrader,
-			supported:      supportedKubernetesVersions(upgrader, current),
+			label:            "Kubernetes",
+			imageRef:         upgrader.KubernetesImageRef(),
+			currentVersion:   current.KubernetesVersion,
+			suffix:           upgrader.VersionSuffix(),
+			pinnedVersion:    kubePin,
+			category:         versionUpgradeCategory(ctx, upgrader, "Kubernetes"),
+			planner:          planner,
+			recreatedVersion: recreatedKubernetesVersion(ctx, upgrader),
+			upgrader:         upgrader,
+			supported:        supportedKubernetesVersions(upgrader, current),
 		},
 	}
 }

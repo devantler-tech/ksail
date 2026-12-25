@@ -19,6 +19,8 @@ func TestUpgradeCheckSaysWhatWouldBeSkipped(t *testing.T) {
 	docker := talosprovisioner.NewProvisioner(nil, nil)
 	require.NoError(t, docker.CheckDistributionUpgrade(supported))
 	require.ErrorIs(t, docker.CheckDistributionUpgrade(tooNew), clustererr.ErrUpgradeSkipped)
+	// The version that create uses must never be skipped.
+	require.NoError(t, docker.CheckDistributionUpgrade(docker.PinnedDistributionVersion()))
 	require.NoError(t, docker.CheckKubernetesUpgrade("v1.36.8"))
 
 	hetzner := talosprovisioner.NewProvisioner(nil, nil).

@@ -2,10 +2,13 @@ package cluster
 
 import (
 	"io"
+	"strings"
 
+	"github.com/devantler-tech/ksail/v7/pkg/apis/cluster/v1alpha1"
+	"github.com/devantler-tech/ksail/v7/pkg/cli/setup/localregistry"
+	talosconfigmanager "github.com/devantler-tech/ksail/v7/pkg/fsutil/configmanager/talos"
 	"github.com/devantler-tech/ksail/v7/pkg/notify"
 	"github.com/devantler-tech/ksail/v7/pkg/svc/provisioner/cluster/clusterupdate"
-	"github.com/devantler-tech/ksail/v7/pkg/svc/versionresolver"
 )
 
 // upgradeSkipReason says why the upgrader would skip an upgrade to a version, or returns nil when
@@ -40,12 +43,20 @@ func reportSkippedUpgrade(
 	return true
 }
 
-// supportedDistributionVersions returns the filter that leaves out distribution versions the
-// upgrader would skip, so that an unpinned update ends on the newest one it can reach.
-func supportedDistributionVersions(
+// recreatedKubernetesVersion returns the Kubernetes version a Talos cluster gets when a new Talos
+// version recreates it, or "" when the upgrade keeps the cluster or the configuration sets the
+// Kubernetes version. Create picks that version, not the running cluster.
+func recreatedKubernetesVersion(
+	ctx *localregistry.Context,
 	upgrader clusterupdate.Upgrader,
-) []func(versionresolver.Version) bool {
-	return []func(versionresolver.Version) bool{func(version versionresolver.Version) bool {
-		return upgradeSkipReason(upgrader, distributionLabel, version.Original) == nil
-	}}
+) string {
+	spec := ctx.ClusterCfg.Spec.Cluster
+	if spec.Distribution != v1alpha1.DistributionTalos ||
+		strings.TrimSpace(spec.KubernetesVersion) != "" ||
+		versionUpgradeCategory(ctx, upgrader, distributionLabel) !=
+			clusterupdate.ChangeCategoryRecreateRequired {
+		return ""
+	}
+
+	return normalizeVersionTag(talosconfigmanager.ResolveClusterKubernetesVersion(ctx.ClusterCfg))
 }
