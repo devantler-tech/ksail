@@ -115,3 +115,25 @@ func TestGetKubeconfigPathSilently_FollowsKubeconfigEnv(t *testing.T) {
 		})
 	}
 }
+
+// TestGetKubeconfigPathSilently_ExpandsKubeconfigEnv checks that a relative path follows the current
+// folder, as in kubectl, and that ~ is the home folder.
+//
+//nolint:paralleltest // t.Chdir and t.Setenv do not work in parallel tests.
+func TestGetKubeconfigPathSilently_ExpandsKubeconfigEnv(t *testing.T) {
+	t.Chdir(t.TempDir())
+
+	workingDir, err := os.Getwd()
+	require.NoError(t, err)
+
+	homeDir, err := os.UserHomeDir()
+	require.NoError(t, err)
+
+	for value, want := range map[string]string{
+		"own":        filepath.Join(workingDir, "own"),
+		"~/own/file": filepath.Join(homeDir, "own", "file"),
+	} {
+		t.Setenv("KUBECONFIG", value)
+		assert.Equal(t, want, kubeconfig.GetKubeconfigPathSilently(nil))
+	}
+}

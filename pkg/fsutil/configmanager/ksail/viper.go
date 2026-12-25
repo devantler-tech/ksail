@@ -16,8 +16,8 @@ const (
 	DefaultConfigFileName = "ksail"
 	// EnvPrefix is the prefix for environment variables.
 	EnvPrefix = "KSAIL"
-	// kubeconfigEnvVar sets spec.cluster.connection.kubeconfig.
-	kubeconfigEnvVar = "KSAIL_SPEC_CONNECTION_KUBECONFIG"
+	// kubeconfigKey is the config file's kubeconfig path.
+	kubeconfigKey = "spec.cluster.connection.kubeconfig"
 	// SuggestionsMinimumDistance represents the minimum levenshtein distance for command suggestions.
 	SuggestionsMinimumDistance = 2
 )
@@ -117,8 +117,8 @@ func configureViperEnvironment(viperInstance *viper.Viper) {
 	_ = viperInstance.BindEnv("spec.workload.sourcedirectory", "KSAIL_SPEC_SOURCEDIRECTORY")
 	_ = viperInstance.BindEnv("spec.cluster.connection.context", "KSAIL_SPEC_CONNECTION_CONTEXT")
 	_ = viperInstance.BindEnv(
-		"spec.cluster.connection.kubeconfig",
-		kubeconfigEnvVar,
+		kubeconfigKey,
+		"KSAIL_SPEC_CONNECTION_KUBECONFIG",
 	)
 	_ = viperInstance.BindEnv("spec.cluster.connection.timeout", "KSAIL_SPEC_CONNECTION_TIMEOUT")
 	_ = viperInstance.BindEnv(

@@ -155,7 +155,7 @@ func prepareCreateConfig(cmd *cobra.Command, ctx *localregistry.Context) error {
 	return validatePostMutationFlags(ctx)
 }
 
-// announceKubeconfigFromEnv names the kubeconfig a new cluster was written to when KUBECONFIG chose
+// announceKubeconfigFromEnv names the kubeconfig KSail uses for a new cluster when KUBECONFIG chose
 // it, so a variable left over in a terminal does not hide where the cluster went.
 func announceKubeconfigFromEnv(cmd *cobra.Command, clusterCfg *v1alpha1.Cluster) {
 	fromEnv, err := k8s.KubeconfigPathFromEnv()
@@ -163,7 +163,7 @@ func announceKubeconfigFromEnv(cmd *cobra.Command, clusterCfg *v1alpha1.Cluster)
 		return
 	}
 
-	notify.Infof(cmd.OutOrStdout(), "kubeconfig written to %s (from KUBECONFIG)", fromEnv)
+	notify.Infof(cmd.OutOrStdout(), "using kubeconfig %s (from KUBECONFIG)", fromEnv)
 }
 
 // recordCreatedCluster keeps the best-effort records of a successful create: the saved

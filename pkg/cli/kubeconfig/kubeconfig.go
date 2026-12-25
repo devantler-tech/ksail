@@ -14,8 +14,8 @@ import (
 )
 
 // GetKubeconfigPathFromConfig extracts and expands the kubeconfig path from a loaded cluster config.
-// A config loaded by the config manager already follows the documented order: --kubeconfig, KUBECONFIG,
-// the config file, then the default. A config without a path gets KUBECONFIG, then the default.
+// A config loaded by the config manager already follows the documented order: --kubeconfig, the
+// config file, KUBECONFIG, then the default. A config without a path gets KUBECONFIG, then the default.
 //
 // The function always expands tilde (~) characters in the path to the user's home directory,
 // regardless of whether the path came from the config or is the default.

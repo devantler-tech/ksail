@@ -301,7 +301,9 @@ const configConnectionProse = `#### connection (Connection)
 | ` + bt + `context` + bt + ` | string | (derived) | Kubeconfig context name |
 | ` + bt + `timeout` + bt + ` | duration | – | Timeout for cluster operations |
 
-**Which kubeconfig KSail uses:** the ` + bt + `--kubeconfig` + bt + ` flag, then the ` + bt + `KUBECONFIG` + bt + ` environment variable, then this field, then ` + bt + `~/.kube/config` + bt + `. When ` + bt + `KUBECONFIG` + bt + ` lists several files, KSail uses the first. ` + bt + `ksail cluster create` + bt + ` writes the new cluster to that same file.
+**Which kubeconfig KSail uses:** the ` + bt + `--kubeconfig` + bt + ` flag, then this field, then the ` + bt + `KUBECONFIG` + bt + ` environment variable, then ` + bt + `~/.kube/config` + bt + `. When ` + bt + `KUBECONFIG` + bt + ` lists several files, KSail uses the first.
+
+VCluster and KWOK clusters on Docker are the exception: ` + bt + `ksail cluster create` + bt + ` writes them where ` + bt + `KUBECONFIG` + bt + ` points and ignores this field. Name exactly one file in ` + bt + `KUBECONFIG` + bt + ` for them.
 
 **Context defaults by distribution:**
 

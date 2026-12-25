@@ -14,10 +14,8 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// TestLoad_KubeconfigOrder pins the order every command documents: the --kubeconfig flag, KUBECONFIG,
-// ksail.yaml, then ~/.kube/config.
-//
-
+// TestLoad_KubeconfigOrder pins the order every command documents: the --kubeconfig flag, ksail.yaml,
+// KUBECONFIG, then ~/.kube/config.
 func TestLoad_KubeconfigOrder(t *testing.T) {
 	const sep = string(os.PathListSeparator)
 
@@ -25,22 +23,30 @@ func TestLoad_KubeconfigOrder(t *testing.T) {
 		args       []string
 		configured string
 		env        string
-		ksailEnv   string
+		ksailVar   string
 		ignoreFile bool
 		want       string
 	}{
 		"nothing set uses the default":  {want: v1alpha1.DefaultKubeconfigPath},
 		"the config file sets it":       {configured: "/file", want: "/file"},
 		"KUBECONFIG replaces default":   {env: "/env", want: "/env"},
-		"KUBECONFIG wins over the file": {configured: "/file", env: "/env", want: "/env"},
-		"the first named file is used":  {env: sep + "/one" + sep + "/two", want: "/one"},
-		"only separators name no file":  {configured: "/file", env: sep, want: "/file"},
+		"the file wins over KUBECONFIG": {configured: "/file", env: "/env", want: "/file"},
+		"an unset variable names no file": {
+			configured: "${KSAIL_TEST_UNSET_KUBECONFIG}", env: "/env", want: "/env",
+		},
+		"the first named file is used": {env: sep + "/one" + sep + "/two", want: "/one"},
+		"only separators name no file": {env: sep, want: v1alpha1.DefaultKubeconfigPath},
 		"the flag wins over KUBECONFIG": {
 			args: []string{"--kubeconfig=/flag"},
 			env:  "/env",
 			want: "/flag",
 		},
-		"KSail's own variable wins": {env: "/env", ksailEnv: "/ksail", want: "/ksail"},
+		"the short KSail variable wins": {
+			env: "/env", ksailVar: "KSAIL_SPEC_CONNECTION_KUBECONFIG", want: "/ksail",
+		},
+		"the long KSail variable wins": {
+			env: "/env", ksailVar: "KSAIL_SPEC_CLUSTER_CONNECTION_KUBECONFIG", want: "/ksail",
+		},
 		"scaffolding ignores KUBECONFIG": {
 			env: "/env", ignoreFile: true, want: v1alpha1.DefaultKubeconfigPath,
 		},
@@ -51,33 +57,53 @@ func TestLoad_KubeconfigOrder(t *testing.T) {
 			dir := t.TempDir()
 			t.Chdir(dir)
 			t.Setenv("KUBECONFIG", test.env)
-			t.Setenv("KSAIL_SPEC_CONNECTION_KUBECONFIG", test.ksailEnv)
 
-			content := ksailClusterBaseYAML
-			if test.configured != "" {
-				content += "    connection:\n      kubeconfig: " + test.configured + "\n"
+			if test.ksailVar != "" {
+				t.Setenv(test.ksailVar, "/ksail")
 			}
 
-			writeFile(t, filepath.Join(dir, "ksail.yaml"), content)
-
-			cmd := &cobra.Command{Use: "test"}
-			cmd.SetOut(io.Discard)
-
-			manager := configmanager.NewCommandConfigManager(
-				cmd,
-				[]configmanager.FieldSelector[v1alpha1.Cluster]{
-					configmanager.DefaultKubeconfigFieldSelector(),
-				},
+			assert.Equal(
+				t,
+				test.want,
+				loadKubeconfigPath(t, dir, test.configured, test.ignoreFile, test.args),
 			)
-			require.NoError(t, cmd.ParseFlags(test.args))
-
-			cluster, err := manager.Load(configmanagerinterface.LoadOptions{
-				Silent:                 true,
-				IgnoreConfigFile:       test.ignoreFile,
-				SkipDistributionConfig: true,
-			})
-			require.NoError(t, err)
-			assert.Equal(t, test.want, cluster.Spec.Cluster.Connection.Kubeconfig)
 		})
 	}
+}
+
+// loadKubeconfigPath loads a project in dir as a command does and returns its kubeconfig path.
+func loadKubeconfigPath(
+	t *testing.T,
+	dir, configured string,
+	ignoreFile bool,
+	args []string,
+) string {
+	t.Helper()
+
+	content := ksailClusterBaseYAML
+	if configured != "" {
+		content += "    connection:\n      kubeconfig: " + configured + "\n"
+	}
+
+	writeFile(t, filepath.Join(dir, "ksail.yaml"), content)
+
+	cmd := &cobra.Command{Use: "test"}
+	cmd.SetOut(io.Discard)
+
+	manager := configmanager.NewCommandConfigManager(
+		cmd,
+		[]configmanager.FieldSelector[v1alpha1.Cluster]{
+			configmanager.DefaultKubeconfigFieldSelector(),
+		},
+	)
+	require.NoError(t, cmd.ParseFlags(args))
+
+	cluster, err := manager.Load(configmanagerinterface.LoadOptions{
+		Silent:                 true,
+		IgnoreConfigFile:       ignoreFile,
+		SkipDistributionConfig: true,
+	})
+	require.NoError(t, err)
+
+	return cluster.Spec.Cluster.Connection.Kubeconfig
 }
