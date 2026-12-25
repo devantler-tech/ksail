@@ -137,3 +137,23 @@ func TestGetKubeconfigPathSilently_ExpandsKubeconfigEnv(t *testing.T) {
 		assert.Equal(t, want, kubeconfig.GetKubeconfigPathSilently(nil))
 	}
 }
+
+// TestGetKubeconfigPath_StopsWhenProjectCannotBeLoaded keeps a command from working on the cluster
+// of KUBECONFIG when the project's own choice cannot be read.
+//
+
+func TestGetKubeconfigPath_StopsWhenProjectCannotBeLoaded(t *testing.T) {
+	dir := t.TempDir()
+	t.Chdir(dir)
+	t.Setenv("KUBECONFIG", "/other/cluster")
+
+	path, err := kubeconfig.GetKubeconfigPath(nil)
+	require.NoError(t, err, "no ksail.yaml")
+	assert.Equal(t, "/other/cluster", path)
+
+	project := filepath.Join(dir, "ksail.yaml")
+	require.NoError(t, os.WriteFile(project, []byte("spec: [not: a: cluster\n"), 0o600))
+
+	_, err = kubeconfig.GetKubeconfigPath(nil)
+	require.ErrorContains(t, err, "ksail.yaml")
+}

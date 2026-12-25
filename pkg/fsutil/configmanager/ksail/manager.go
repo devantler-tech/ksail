@@ -336,7 +336,7 @@ func (m *ConfigManager) readConfig(silent bool) error {
 	err = m.Viper.ReadInConfig()
 	if err != nil {
 		if _, ok := errors.AsType[viper.ConfigFileNotFoundError](err); !ok {
-			return fmt.Errorf("failed to read config file: %w", err)
+			return fmt.Errorf("failed to read config file %s: %w", m.Viper.ConfigFileUsed(), err)
 		}
 
 		m.configFileFound = false

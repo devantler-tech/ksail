@@ -86,7 +86,10 @@ func NewDebugCmd() *cobra.Command {
 // runHostDebug resolves the cluster and flag inputs from the cobra command and
 // delegates to the hostdebug service for distribution/provider routing.
 func runHostDebug(cmd *cobra.Command, nodeName string, args []string) error {
-	kubeconfigPath := kubeconfig.GetKubeconfigPathSilently(cmd)
+	kubeconfigPath, err := kubeconfig.GetKubeconfigPath(cmd)
+	if err != nil {
+		return fmt.Errorf("resolve kubeconfig: %w", err)
+	}
 
 	contextName := ""
 	if cmd.Flags().Lookup("context") != nil {
