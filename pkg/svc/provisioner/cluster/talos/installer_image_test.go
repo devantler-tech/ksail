@@ -9,6 +9,8 @@ import (
 	configmanager "github.com/devantler-tech/ksail/v7/pkg/fsutil/configmanager"
 	talosconfigmanager "github.com/devantler-tech/ksail/v7/pkg/fsutil/configmanager/talos"
 	talosprovisioner "github.com/devantler-tech/ksail/v7/pkg/svc/provisioner/cluster/talos"
+	talosconfig "github.com/siderolabs/talos/pkg/machinery/config"
+	"github.com/siderolabs/talos/pkg/machinery/config/configloader"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -120,6 +122,42 @@ func TestResolveInstallerImageFromExtensions(t *testing.T) {
 	)
 	assert.True(t, strings.HasPrefix(got, "factory.talos.dev/installer/"))
 	assert.Equal(t, schematicID, provisioner.ResolveSchematicIDForTest())
+}
+
+func TestTalos14FactoryInstallerMatchesUpgradeAndAutoscaler(t *testing.T) {
+	t.Parallel()
+
+	const version = "v1.14.4"
+
+	configs, err := talosconfigmanager.
+		NewConfigManager(t.TempDir(), "install-paths", "1.36.4", "").
+		WithVersionContract(talosconfig.TalosVersion1_14).
+		WithInstallerVersion(version).
+		WithExtensions([]string{"siderolabs/iscsi-tools"}).
+		Load(configmanager.LoadOptions{})
+	require.NoError(t, err)
+
+	wantImage := talosconfigmanager.SchematicInstallerImage(configs.SchematicID(), version)
+	controlPlane := configs.ControlPlane().UnattendedInstallConfig()
+	require.NotNil(t, controlPlane)
+	assert.Equal(t, wantImage, controlPlane.InstallerImage())
+
+	provisioner := talosprovisioner.NewProvisioner(configs, nil).WithLogWriter(io.Discard)
+	assert.Equal(t, wantImage, provisioner.ResolveInstallerImageForTest(version))
+
+	cfgBytes, err := talosprovisioner.GenerateAutoscalerWorkerConfig(configs.Worker(), nil, nil)
+	require.NoError(t, err)
+
+	worker, err := configloader.NewFromBytes(cfgBytes)
+	require.NoError(t, err)
+
+	install := worker.UnattendedInstallConfig()
+	require.NotNil(t, install)
+	assert.Equal(t, wantImage, install.InstallerImage())
+	assert.True(t, install.VolumeWipe())
+
+	_, err = worker.ValidateAsClient(metalClientMode{})
+	require.NoError(t, err)
 }
 
 // TestResolveInstallerImageExplicitSchematicWinsOverExtensions verifies the

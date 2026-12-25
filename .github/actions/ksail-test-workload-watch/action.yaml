@@ -152,14 +152,14 @@ runs:
 
         # Wait for watcher to pick up the change
         WATCH_SUCCESS=false
-        for i in $(seq 1 24); do
-          sleep 5
+        for i in $(seq 1 120); do
+          sleep 1
           REPLICAS=$(ksail workload get deployment/ksail-watch-modify-test -o jsonpath='{.spec.replicas}' 2>/dev/null || echo "unknown")
           if [ "$REPLICAS" = "2" ]; then
             WATCH_SUCCESS=true
             break
           fi
-          echo "  Waiting for watch to apply change (attempt $i/24, replicas=$REPLICAS)..."
+          echo "  Waiting for watch to apply change (attempt $i/120, replicas=$REPLICAS)..."
         done
 
         kill $WATCH_PID 2>/dev/null || true
@@ -266,14 +266,14 @@ runs:
 
         # Wait for change to be applied
         BOUNDARY_SUCCESS=false
-        for i in $(seq 1 24); do
-          sleep 5
+        for i in $(seq 1 120); do
+          sleep 1
           VALUE_A=$(ksail workload get configmap/ksail-watch-boundary-a -o jsonpath='{.data.value}' 2>/dev/null || echo "unknown")
           if [ "$VALUE_A" = "modified-a" ]; then
             BOUNDARY_SUCCESS=true
             break
           fi
-          echo "  Waiting for overlay-a change (attempt $i/24, value=$VALUE_A)..."
+          echo "  Waiting for overlay-a change (attempt $i/120, value=$VALUE_A)..."
         done
 
         # Verify the watcher log shows subtree reconcile (not full root)
@@ -495,8 +495,12 @@ runs:
           --debug > "$WATCH_LOG" 2>&1 &
         WATCH_PID=$!
 
-        # Give time for the initial apply cycle to attempt (and be skipped)
-        sleep 15
+        # Give the initial apply up to 30 seconds to be skipped, and a wrong apply time to show after that
+        for _ in $(seq 1 30); do
+          grep -q "hook failed, apply skipped" "$WATCH_LOG" 2>/dev/null && break
+          sleep 1
+        done
+        sleep 3
 
         # The ConfigMap should NOT exist because the failing hook skips apply
         SKIP_OK=true
@@ -508,6 +512,8 @@ runs:
         HOOK_FAIL_LOGGED=false
         if grep -q "hook failed, apply skipped" "$WATCH_LOG" 2>/dev/null; then
           HOOK_FAIL_LOGGED=true
+        else
+          cat "$WATCH_LOG" || true
         fi
 
         kill $WATCH_PID 2>/dev/null || true
@@ -527,12 +533,11 @@ runs:
           echo "❌ Failing hook did not prevent apply (ConfigMap was created)"
           exit 1
         fi
-        if [ "$HOOK_FAIL_LOGGED" = "true" ]; then
-          echo "✅ Failing hook correctly skipped apply"
-        else
-          echo "⚠️  Apply was skipped but hook failure message not found in log"
-          echo "✅ Test passed (ConfigMap was not created)"
+        if [ "$HOOK_FAIL_LOGGED" != "true" ]; then
+          echo "❌ Watcher never reported the failing hook, so the skipped apply was not tested"
+          exit 1
         fi
+        echo "✅ Failing hook correctly skipped apply"
 
     - name: 🐞 Debug Kubernetes failure
       if: failure() && (steps.watch-initial-apply.outcome == 'failure' || steps.watch-file-modify.outcome == 'failure' || steps.watch-boundary.outcome == 'failure' || steps.watch-sigterm.outcome == 'failure' || steps.watch-hook.outcome == 'failure' || steps.watch-hook-fail.outcome == 'failure')

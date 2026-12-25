@@ -96,6 +96,28 @@ func TestFilterKeysByPublicKeys_Matching(t *testing.T) {
 	assert.Equal(t, privKey, result[0])
 }
 
+// A post-quantum key in the file must neither stop the filter nor be left out of it.
+func TestFilterKeysByPublicKeys_PostQuantumKeys(t *testing.T) {
+	t.Parallel()
+
+	classic, err := age.GenerateX25519Identity()
+	require.NoError(t, err)
+
+	postQuantum, err := age.GenerateHybridIdentity()
+	require.NoError(t, err)
+
+	keys := []string{classic.String(), postQuantum.String()}
+
+	for index, publicKey := range []string{
+		classic.Recipient().String(),
+		postQuantum.Recipient().String(),
+	} {
+		result, filterErr := sopsutil.FilterKeysByPublicKeys(keys, []string{publicKey})
+		require.NoError(t, filterErr)
+		assert.Equal(t, []string{keys[index]}, result)
+	}
+}
+
 func TestFilterKeysByPublicKeys_NonMatching(t *testing.T) {
 	t.Parallel()
 

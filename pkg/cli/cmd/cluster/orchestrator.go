@@ -54,6 +54,16 @@ type updateOrchestrator struct {
 	// cniReconciledBeforeUpgrade records that the CNI was already brought up to
 	// date ahead of an in-place distribution upgrade in this run (ksail#8281).
 	cniReconciledBeforeUpgrade bool
+	// versionsReconciled records that version reconciliation may have changed the
+	// cluster, so a baseline read before it is stale. It is set before each step
+	// that can write, never after, so a failed or partial step also counts.
+	versionsReconciled bool
+}
+
+// clusterBaseline is the live configuration read before version reconciliation.
+type clusterBaseline struct {
+	cluster  *v1alpha1.ClusterSpec
+	provider *v1alpha1.ProviderSpec
 }
 
 // newUpdateOrchestrator builds the orchestrator from the resolved run state.
@@ -148,14 +158,17 @@ func (o *updateOrchestrator) runVerifiedProvisioner(
 		return o.runEKSUpdate(provisioner, outputTimer)
 	}
 
+	var baseline *clusterBaseline
+
 	updater, supportsUpdate := provisioner.(clusterprovisioner.Updater)
 	if supportsUpdate {
 		// Version reconciliation can mutate snapshots, autoscaler configuration and
-		// nodes before the regular diff. Refuse an unknown baseline first, then
-		// read it again after reconciliation because versions may have changed.
-		_, _, err := updater.GetCurrentConfig(o.cmd.Context(), o.clusterName)
+		// nodes before the regular diff. Refuse an unknown baseline first.
+		var err error
+
+		baseline, err = o.readBaseline(updater)
 		if err != nil {
-			return fmt.Errorf("could not retrieve current cluster configuration: %w", err)
+			return err
 		}
 	}
 
@@ -178,9 +191,15 @@ func (o *updateOrchestrator) runVerifiedProvisioner(
 		return o.runWithoutUpdater()
 	}
 
+	// Reading the live configuration takes a minute or more on a large remote
+	// cluster, so read it again only when reconciliation may have changed it.
+	if o.versionsReconciled {
+		baseline = nil
+	}
+
 	// Compute full diff; return error if current config cannot be retrieved
 	// instead of falling back to recreation, which would be destructive.
-	currentSpec, diff, diffErr := o.computeUpdateDiff(updater)
+	currentSpec, diff, diffErr := o.computeUpdateDiff(updater, baseline)
 	if diffErr != nil {
 		return diffErr
 	}
@@ -456,6 +475,8 @@ func (o *updateOrchestrator) executeVersionUpgrade(params versionUpgradeParams) 
 		return o.reportVersionUpgradeDryRun(params.upgradeType, path)
 	}
 
+	o.versionsReconciled = true
+
 	if params.upgradeType == distributionLabel {
 		err = o.reconcileCNIBeforeDistributionUpgrade(params.upgrader)
 		if err != nil {
@@ -701,6 +722,8 @@ func (o *updateOrchestrator) executePinnedUpgrade(
 	if err != nil || !proceed {
 		return false, err
 	}
+
+	o.versionsReconciled = true
 
 	if dimension == distributionLabel {
 		err = o.reconcileCNIBeforeDistributionUpgrade(upgrader)
@@ -1075,21 +1098,41 @@ func kubeContextFor(clusterCfg *v1alpha1.Cluster, clusterName string) string {
 	return k8sContext
 }
 
-// computeUpdateDiff retrieves current config and computes the full diff.
+// readBaseline retrieves the live configuration of the cluster.
+func (o *updateOrchestrator) readBaseline(
+	updater clusterprovisioner.Updater,
+) (*clusterBaseline, error) {
+	currentSpec, currentProvider, err := updater.GetCurrentConfig(o.cmd.Context(), o.clusterName)
+	if err != nil {
+		return nil, fmt.Errorf(
+			"could not retrieve current cluster configuration: %w", err,
+		)
+	}
+
+	return &clusterBaseline{cluster: currentSpec, provider: currentProvider}, nil
+}
+
+// computeUpdateDiff computes the full diff against baseline, or against the
+// live configuration it reads itself when baseline is nil.
 // Returns an error if current config or the provisioner diff could not be
 // retrieved; the caller should surface the error rather than silently
 // recreating the cluster or reporting no changes.
 func (o *updateOrchestrator) computeUpdateDiff(
 	updater clusterprovisioner.Updater,
+	baseline *clusterBaseline,
 ) (*v1alpha1.ClusterSpec, *clusterupdate.UpdateResult, error) {
-	currentSpec, currentProvider, err := updater.GetCurrentConfig(o.cmd.Context(), o.clusterName)
-	if err != nil {
-		return nil, nil, fmt.Errorf(
-			"could not retrieve current cluster configuration: %w", err,
-		)
+	if baseline == nil {
+		var err error
+
+		baseline, err = o.readBaseline(updater)
+		if err != nil {
+			return nil, nil, err
+		}
 	}
 
-	err = overlayOwnedEKSControllerCleanupBaseline(
+	currentSpec, currentProvider := baseline.cluster, baseline.provider
+
+	err := overlayOwnedEKSControllerCleanupBaseline(
 		currentSpec,
 		&o.ctx.ClusterCfg.Spec.Cluster,
 		o.clusterName,
@@ -1809,6 +1852,11 @@ func finalizeInPlaceApply(
 // executeRecreateFlow performs the delete + create flow with confirmation.
 func (o *updateOrchestrator) executeRecreateFlow() error {
 	outputTimer := flags.MaybeTimer(o.cmd, o.deps.Timer)
+
+	err := checkDockerHost(o.cmd, o.ctx.ClusterCfg, getLocalRegistryDeps())
+	if err != nil {
+		return err
+	}
 
 	proceed, err := confirmRecreate(o.cmd, o.clusterName, o.consent)
 	if err != nil {

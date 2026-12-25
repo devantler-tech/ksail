@@ -56,6 +56,14 @@ var (
 		"fetch Gateway API CRDs: unexpected HTTP status: 618  downloading CRDs from " +
 			"https://github.com/example/releases/download/v1/install.yaml",
 	)
+	errGaveUp = errors.New(
+		"failed downloading schema at https://example.com/a.json: " +
+			"GET https://example.com/a.json giving up after 3 attempt(s)",
+	)
+	errGaveUpPermanent = errors.New(
+		"GET https://example.com/a.json giving up after 1 attempt(s): " +
+			"tls: failed to verify certificate",
+	)
 	errUnrelated618      = errors.New("manifest too large: 618 bytes exceeds the limit")
 	errExpiredCredential = errors.New("401 Unauthorized: jwt expired")
 	errContextDeadline   = errors.New(
@@ -149,6 +157,8 @@ func isRetryableCases() []isRetryableCase {
 		// Expired GitHub download redirect (#8685), and the credential it must not match.
 		{name: "expired download redirect", err: errExpiredRedirect, expected: true},
 		{name: "expired redirect, no reason", err: errExpiredRedirectNoReason, expected: true},
+		{name: "gave up on 429 or 5xx answers", err: errGaveUp, expected: true},
+		{name: "gave up for a permanent cause", err: errGaveUpPermanent, expected: false},
 		{name: "unrelated 618 not retried", err: errUnrelated618, expected: false},
 		{name: "expired credential not retried", err: errExpiredCredential, expected: false},
 		// HTTP redirect limit errors.

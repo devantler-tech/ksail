@@ -110,13 +110,13 @@ without a cluster, so they run anywhere:
 
 ```bash
 ksail workload validate                                  # schema (kubeconform) + Flux ${var} substitution
-ksail workload scan --framework nsa --compliance-threshold 80   # Kubescape security posture
+ksail workload scan --framework nsa                      # Kubescape security posture
 ```
 
 - **`validate`** runs schema validation and resolves Flux post-build (`${var}`) substitutions, catching
   bad manifests before they reach a cluster.
 - **`scan`** runs Kubescape against a framework (e.g. `--framework nsa`) and can fail the gate below a
-  `--compliance-threshold`.
+  `--compliance-threshold`. Set it to the score you see first, and raise it over time.
 
 See [Workload Management](/guides/workload-management/) and [CI/CD Integration](/guides/cicd-integration/)
 for the full gate.

@@ -105,9 +105,11 @@ func (d *ComponentDetector) DetectComponents(
 	distribution v1alpha1.Distribution,
 	provider v1alpha1.Provider,
 ) (*v1alpha1.ClusterSpec, error) {
+	helmClient := &retryingHelmClient{Interface: d.helmClient, delay: d.retryDelay}
+
 	// Fetch all releases in a single API call, then use an in-memory cache for
 	// the individual detect functions to avoid N separate Helm roundtrips.
-	releases, err := d.helmClient.ListReleases(ctx)
+	releases, err := helmClient.ListReleases(ctx)
 	if err != nil {
 		// If the context was cancelled or timed out, propagate the context
 		// error so callers see context.Canceled/DeadlineExceeded rather than
@@ -118,7 +120,10 @@ func (d *ComponentDetector) DetectComponents(
 
 		// Otherwise (e.g., restricted RBAC), fall back to per-release checks so
 		// that detection still works with namespaced Helm access.
-		return d.detectAllComponents(ctx, distribution, provider)
+		fallback := *d
+		fallback.helmClient = helmClient
+
+		return fallback.detectAllComponents(ctx, distribution, provider)
 	}
 
 	releaseIndex := make(releaseSet, len(releases))
@@ -132,7 +137,7 @@ func (d *ComponentDetector) DetectComponents(
 	}
 
 	cached := &ComponentDetector{
-		helmClient:   &cachedHelmClient{Interface: d.helmClient, set: releaseIndex},
+		helmClient:   &cachedHelmClient{Interface: helmClient, set: releaseIndex},
 		k8sClientset: d.k8sClientset,
 		dockerClient: d.dockerClient,
 	}

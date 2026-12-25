@@ -239,7 +239,7 @@ func newMemoryHelmClient(
 func newTestHelmKubeconfig(t *testing.T) string {
 	t.Helper()
 
-	srv := httptest.NewServer(http.HandlerFunc(func(resp http.ResponseWriter, req *http.Request) {
+	return newTestHelmKubeconfigWithHandler(t, func(resp http.ResponseWriter, req *http.Request) {
 		if req.URL.Path == "/version" {
 			resp.Header().Set("Content-Type", "application/json")
 			_, _ = fmt.Fprint(resp, `{"major":"1","minor":"29","gitVersion":"v1.29.0"}`)
@@ -248,7 +248,13 @@ func newTestHelmKubeconfig(t *testing.T) string {
 		}
 
 		http.NotFound(resp, req)
-	}))
+	})
+}
+
+func newTestHelmKubeconfigWithHandler(t *testing.T, handler http.HandlerFunc) string {
+	t.Helper()
+
+	srv := httptest.NewServer(handler)
 	t.Cleanup(srv.Close)
 
 	kubeconfig := fmt.Sprintf(`apiVersion: v1

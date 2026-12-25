@@ -12,8 +12,9 @@ import (
 	helmpostrenderer "helm.sh/helm/v4/pkg/postrenderer"
 	releasecommon "helm.sh/helm/v4/pkg/release/common"
 	v1 "helm.sh/helm/v4/pkg/release/v1"
+	helmv4driver "helm.sh/helm/v4/pkg/storage/driver"
 	"k8s.io/client-go/discovery"
-	"k8s.io/client-go/kubernetes"
+	"k8s.io/client-go/metadata"
 )
 
 // Expose unexported functions for testing.
@@ -131,10 +132,10 @@ func NewClientFromParts(cfg *helmv4action.Configuration, settings *helmv4cli.Env
 // FetchReleaseStorageMetadata exposes the storage-selection helper for tests.
 func FetchReleaseStorageMetadata(
 	ctx context.Context,
-	clientset kubernetes.Interface,
+	client metadata.Interface,
 	driver, namespace, selector string,
 ) (*ReleaseStorageMetadata, error) {
-	return (&Client{}).fetchReleaseStorageMetadata(ctx, clientset, driver, namespace, selector)
+	return fetchReleaseStorageMetadata(ctx, client, driver, namespace, selector)
 }
 
 // ResolveAPIVersionMigrationsForTest exposes migration resolution for tests.
@@ -191,4 +192,9 @@ func OptionalAPIVersionPostRendererForTest(enabled bool) helmpostrenderer.PostRe
 // LastReleaseApplyMethod exposes the apply-method lookup the upgrade path uses.
 func (c *Client) LastReleaseApplyMethod(releaseName string) (string, error) {
 	return c.lastReleaseApplyMethod(releaseName)
+}
+
+// NewRetryingReleaseReads wraps a storage driver the way a cluster client does.
+func NewRetryingReleaseReads(driver helmv4driver.Driver) helmv4driver.Driver {
+	return retryingReleaseReads{Driver: driver}
 }

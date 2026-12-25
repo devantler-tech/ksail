@@ -113,6 +113,8 @@ const (
 	AgeKeyDirPermissions = os.FileMode(0o700)
 	// AgeKeyPrefix is the expected prefix for age private keys.
 	AgeKeyPrefix = "AGE-SECRET-KEY-"
+	// PostQuantumAgeKeyPrefix is the prefix of age's post-quantum private keys.
+	PostQuantumAgeKeyPrefix = AgeKeyPrefix + "PQ-"
 	// MinAgeKeyLength is the minimum required length for age private keys.
 	MinAgeKeyLength = 60
 )

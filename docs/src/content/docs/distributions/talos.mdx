@@ -219,6 +219,22 @@ Patches live in three role-scoped subdirectories:
 
 One concern per file keeps configuration isolated and reviewable. The filenames above are illustrative — add, rename, or remove patches to suit your cluster. For the full patch-authoring workflow and the `ksail.yaml` fields it replaces, see [Talos Native Patches](/guides/talos-native-patches/); for a worked partition-encryption example, see [Talos Disk Encryption](/guides/talos-disk-encryption/). The directory also fits the broader [Project Structure](/concepts/project-structure/) conventions.
 
+#### Retain kubelet mounts on Talos 1.14
+
+Talos 1.14 supports `machine.kubelet.extraMounts` through the legacy kubelet configuration. If only workers need an existing mount, keep the mount patch in `talos/workers/` and add a second patch in that directory:
+
+```yaml
+apiVersion: v1alpha1
+kind: KubeletConfig
+$patch: delete
+---
+machine:
+  kubelet:
+    image: ghcr.io/siderolabs/kubelet:v1.36.4
+```
+
+Set the image tag to the configured Kubernetes version. KSail retains the legacy kubelet settings for the selected role and checks the explicit image pin. Use `talos/cluster/` when both roles require this layout. Autoscaler pools inherit the worker layout and image pin.
+
 ### Version Pinning
 
 Production clusters commonly pin versions for reproducibility. Set them in `ksail.yaml` (or override per run with `--kubernetes-version` / `--distribution-version`):
@@ -267,6 +283,25 @@ See the [Support Matrix](/support-matrix/) for a full breakdown of feature and c
 ### Cluster Creation Fails
 
 Check Docker status (`docker ps`, `docker network ls`), verify `HCLOUD_TOKEN` for Hetzner, or try cleaning up and retrying with `ksail cluster delete && ksail cluster create`.
+
+### Talos on an Older Linux Kernel
+
+With the Docker provider, `ksail cluster create` stops with `the Docker host's Linux kernel is too old for Talos` when the system that runs Docker has a Linux version older than 6.15. Talos 1.14 and newer cannot start there ([siderolabs/talos#14476](https://github.com/siderolabs/talos/issues/14476)). Check yours with `docker info --format '{{.KernelVersion}}'`. On macOS and Windows this is the version inside Docker's virtual machine.
+
+You can:
+
+- update the system that runs Docker to Linux 6.15 or newer,
+- pin Talos 1.13, which runs on older kernels, or
+- use another distribution, such as K3s.
+
+```yaml
+# Partial snippet — add to your existing ksail.yaml
+spec:
+  cluster:
+    distribution: Talos
+    talos:
+      version: v1.13.10
+```
 
 ### Nodes Not Ready
 

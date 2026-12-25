@@ -299,6 +299,10 @@ func (c *Client) createValidator(opts *ValidationOptions) (validator.Validator, 
 		return nil, err
 	}
 
+	if !opts.SchemaLocationsOnly {
+		return c.createDefaultValidator(opts, schemaLocations)
+	}
+
 	return c.createValidatorWithLocations(opts, schemaLocations)
 }
 
@@ -327,7 +331,7 @@ func validationSchemaLocations(opts *ValidationOptions) ([]string, error) {
 
 	schemaLocations := make([]string, 0, builtinSchemaLocationCount+len(opts.SchemaLocations))
 	if !opts.SchemaLocationsOnly {
-		schemaLocations = append(schemaLocations, "default")
+		schemaLocations = append(schemaLocations, builtinSchemaLocation)
 	}
 
 	schemaLocations = append(schemaLocations, opts.SchemaLocations...)
