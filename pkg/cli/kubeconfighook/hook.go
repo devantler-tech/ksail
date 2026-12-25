@@ -148,7 +148,7 @@ func performOmniKubeconfigRefresh(
 	}
 
 	if !fileExists {
-		mkErr := fsutil.MkdirAll(filepath.Dir(canonicalPath), kubeconfigDirMode)
+		mkErr := os.MkdirAll(filepath.Dir(canonicalPath), kubeconfigDirMode)
 		if mkErr != nil {
 			notify.Warningf(cmd.OutOrStderr(),
 				"failed to create kubeconfig directory: %v", mkErr)
