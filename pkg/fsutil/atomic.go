@@ -17,8 +17,8 @@ var errShortWrite = errors.New("short write")
 // rename is returned unchanged and never retried: the previous destination is
 // left intact and only the staging temp file is removed.
 //
-// The file keeps its owner when root replaces it, and with sudo a new file in a folder of the user who
-// ran it belongs to that user.
+// As root, it keeps the owner of a file that already belongs to the user who ran sudo or to the owner of
+// the folder. With sudo, other files in a folder of the user who ran it go to that user.
 func AtomicWriteFile(path string, data []byte, perm os.FileMode) error {
 	return atomicWriteFile(path, data, perm, os.Rename)
 }
