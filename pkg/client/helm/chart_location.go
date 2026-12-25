@@ -219,20 +219,30 @@ func applyChartPathOptions(client any, opts helmv4action.ChartPathOptions) {
 	}
 }
 
-func (c *Client) locateOCIChart(ctx context.Context, spec *ChartSpec, client any) (string, error) {
-	registryClient, err := helmv4registry.NewClient()
-	if err != nil {
-		return "", fmt.Errorf("failed to create registry client: %w", err)
-	}
-
-	applyChartPathOptions(client, buildChartPathOptions(spec, ""))
-
+// newChartLocator prepares an Install or Upgrade client to locate a chart. It always
+// sets a registry client: the index of an HTTP repository can point to an oci:// URL.
+func newChartLocator(client any, opts helmv4action.ChartPathOptions) (chartLocator, error) {
 	locator, ok := client.(chartLocator)
 	if !ok {
-		return "", fmt.Errorf("%w: %T", errUnsupportedClientType, client)
+		return nil, fmt.Errorf("%w: %T", errUnsupportedClientType, client)
 	}
 
+	registryClient, err := helmv4registry.NewClient()
+	if err != nil {
+		return nil, fmt.Errorf("failed to create registry client: %w", err)
+	}
+
+	applyChartPathOptions(client, opts)
 	locator.SetRegistryClient(registryClient)
+
+	return locator, nil
+}
+
+func (c *Client) locateOCIChart(ctx context.Context, spec *ChartSpec, client any) (string, error) {
+	locator, err := newChartLocator(client, buildChartPathOptions(spec, ""))
+	if err != nil {
+		return "", err
+	}
 
 	chartPath, err := locateChartWithRetry(
 		ctx,
@@ -285,8 +295,10 @@ func (c *Client) locateChartFromRepo(
 		}
 	}()
 
-	opts := buildChartPathOptions(spec, spec.RepoURL)
-	applyChartPathOptions(client, opts)
+	locator, err := newChartLocator(client, buildChartPathOptions(spec, spec.RepoURL))
+	if err != nil {
+		return "", err
+	}
 
 	// Use LocateChart to download the chart to cache and return the local path,
 	// retrying transient network failures so a cold-cache blip does not silently
@@ -296,7 +308,7 @@ func (c *Client) locateChartFromRepo(
 		chartLocateMaxRetries,
 		chartLocateRetryBaseWait,
 		chartLocateRetryMaxWait,
-		func() (string, error) { return opts.LocateChart(chartName, c.settings) },
+		func() (string, error) { return locator.LocateChart(chartName, c.settings) },
 	)
 	if err != nil {
 		return "", fmt.Errorf(
