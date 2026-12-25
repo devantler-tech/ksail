@@ -155,20 +155,16 @@ func handleDiffRunE(
 	diff := computeSpecOnlyDiff(cmd, ctx)
 	recordUnselectableKubeContext(diff, contextErr)
 
-	// The version drift says on its own why a version is skipped.
+	// Opt-in: also report version-reconciliation drift (matches update --dry-run). It says on its
+	// own why a version is skipped, unless it cannot read the running versions.
 	skipWriter := cmd.ErrOrStderr()
-	if opts.includeVersionDrift {
+	if opts.includeVersionDrift && mergeVersionDrift(cmd, ctx, diff) {
 		skipWriter = io.Discard
 	}
 
 	// Also try provisioner-level diff for Updater-capable provisioners.
 	// This adds distribution-specific changes (e.g., node counts, Talos config).
 	mergeProvisionerDiff(cmd, ctx, diff, skipWriter)
-
-	// Opt-in: also report version-reconciliation drift (matches update --dry-run).
-	if opts.includeVersionDrift {
-		mergeVersionDrift(cmd, ctx, diff)
-	}
 
 	if diff.TotalChanges() == 0 && !diff.HasUnknownBaseline() {
 		if opts.format == outputFormatJSON {

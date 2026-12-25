@@ -517,7 +517,7 @@ func (o *updateOrchestrator) executeVersionUpgrade(params versionUpgradeParams) 
 		o.skipsUpgrade(params.upgrader, params.upgradeType, params.currentVersion) {
 		// This distribution has no separate image to discover versions from for
 		// this dimension (e.g. it bundles its version with Kubernetes); nothing to
-		// reconcile here.
+		// reconcile here. Nor is there for an upgrade that would be skipped.
 		return false, nil
 	}
 

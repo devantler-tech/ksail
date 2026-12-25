@@ -57,20 +57,24 @@ type versionDimension struct {
 // because resolving "latest" performs OCI registry lookups, which would otherwise
 // make `cluster diff` network-dependent and fire its --exit-code CI gate whenever
 // upstream cuts a release.
+//
+// It returns false when it could not read the running versions.
 func mergeVersionDrift(
 	cmd *cobra.Command,
 	ctx *localregistry.Context,
 	mainDiff *clusterupdate.UpdateResult,
-) {
+) bool {
 	upgrader, current, ok := loadVersionUpgrader(cmd, ctx)
 	if !ok {
-		return
+		return false
 	}
 
 	resolver := versionresolver.NewPromotionAwareResolver(versionresolver.NewOCIResolver())
 
 	mergeDimensionsDrift(cmd, mainDiff, resolver, upgrader, current,
 		versionDimensions(ctx, upgrader, current))
+
+	return true
 }
 
 // mergeDimensionsDrift merges the drift of each dimension. Like update, it checks which

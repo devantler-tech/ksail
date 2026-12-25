@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/devantler-tech/ksail/v7/pkg/apis/cluster/v1alpha1"
@@ -214,4 +215,55 @@ func TestSkippedVersionIsNotListedAsAChange(t *testing.T) {
 	cluster.ExportDropSkippedVersions(t.Context(), &out, fake, diff)
 	assert.Contains(t, out.String(), "distribution upgrade skipped: cannot provision v1.14.6")
 	assert.Equal(t, []string{"1.36.8", "v1.14.6"}, newVersions(diff))
+}
+
+// tooNewUpgraderFake is a cluster whose configured version is skipped, with one other change.
+func tooNewUpgraderFake() *updatableUpgraderFake {
+	fake := pinnedUpgraderFake()
+	fake.skipReason = fmt.Errorf("version is too new: %w", clustererr.ErrUpgradeSkipped)
+	fake.diff = clusterupdate.NewEmptyUpdateResult()
+	fake.diff.InPlaceChanges = []clusterupdate.Change{
+		{Field: "cluster.talos.version", OldValue: "v1.12.0", NewValue: "v1.13.0"},
+		{Field: "cluster.workers", OldValue: "0", NewValue: "1"},
+	}
+
+	return fake
+}
+
+// The whole command says that the version is skipped, and does not list it as a change.
+//
+//nolint:paralleltest // uses t.Chdir and replaces the process's stdout/stderr.
+func TestUpdateCommandDoesNotListASkippedVersion(t *testing.T) {
+	stdout, _ := runUpdateCommandWith(t, tooNewUpgraderFake(), "--dry-run")
+
+	assert.Contains(t, stdout, "distribution upgrade skipped: version is too new")
+	assert.Contains(t, stdout, "cluster.workers")
+	assert.NotContains(t, stdout, "cluster.talos.version")
+}
+
+// Diff says once why the version is skipped, with and without the version drift.
+//
+//nolint:paralleltest // uses t.Chdir and replaces the process's stdout/stderr.
+func TestDiffCommandDoesNotListASkippedVersion(t *testing.T) {
+	for _, args := range [][]string{nil, {"--include-version-drift"}} {
+		t.Run(strings.Join(args, " "), func(t *testing.T) {
+			setUpDiffProject(t)
+			t.Cleanup(cluster.SetProvisionerFactoryForTests(
+				updatableUpgraderFactory{tooNewUpgraderFake()},
+			))
+
+			var stdout, stderr bytes.Buffer
+
+			cmd := cluster.NewDiffCmd()
+			cmd.SetContext(t.Context())
+			cmd.SetArgs(append([]string{}, args...))
+			cmd.SetOut(&stdout)
+			cmd.SetErr(&stderr)
+			require.NoError(t, cmd.Execute())
+
+			assert.Equal(t, 1, strings.Count(stderr.String(), "distribution upgrade skipped"))
+			assert.Contains(t, stdout.String(), "cluster.workers")
+			assert.NotContains(t, stdout.String(), "cluster.talos.version")
+		})
+	}
 }
