@@ -1654,6 +1654,8 @@ func UpdateLatestNodeForTest(
 }
 
 // ReadAutoscalerConfigSecretForTest exposes readAutoscalerConfigSecret for unit testing.
-func (p *Provisioner) ReadAutoscalerConfigSecretForTest(ctx context.Context) (*corev1.Secret, error) {
+func (p *Provisioner) ReadAutoscalerConfigSecretForTest(
+	ctx context.Context,
+) (*corev1.Secret, error) {
 	return p.readAutoscalerConfigSecret(ctx)
 }
