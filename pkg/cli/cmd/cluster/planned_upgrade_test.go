@@ -68,12 +68,12 @@ spec:
 }
 
 func talosUpgrader(image string) *updatableUpgraderFake {
-	return &updatableUpgraderFake{versionUpgraderFake: versionUpgraderFake{
+	return &updatableUpgraderFake{
 		current: clusterupdate.VersionInfo{
 			DistributionVersion: "v1.13.10", KubernetesVersion: "v1.36.0",
 		},
 		distributionImage: image,
-	}}
+	}
 }
 
 // decodeDiff reads the one JSON document a run leaves on stdout.
