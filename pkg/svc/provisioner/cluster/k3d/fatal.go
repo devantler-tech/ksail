@@ -135,3 +135,28 @@ func (k *Provisioner) fatalError(message string) error {
 
 	return fmt.Errorf("%w: %s", ErrK3dCommandFailed, message)
 }
+
+// k3dUsageMessage is the last line k3d logs after it created a cluster. It then prints how
+// to export a kubeconfig with a k3d command that KSail does not have.
+const k3dUsageMessage = "You can now use it like this:"
+
+// k3dUsage is the panic value k3dUsageHook raises when k3d has created a cluster.
+type k3dUsage struct{}
+
+// k3dUsageHook ends a k3d command before it prints k3dUsageMessage, once its work is done.
+// If k3d rewords the message, the hint is shown again and nothing else changes.
+type k3dUsageHook struct{}
+
+// Levels limits the hook to the level k3d logs the message at.
+func (k3dUsageHook) Levels() []logrus.Level {
+	return []logrus.Level{logrus.InfoLevel}
+}
+
+// Fire stops the command when the entry is k3dUsageMessage.
+func (k3dUsageHook) Fire(entry *logrus.Entry) error {
+	if strings.TrimSpace(entry.Message) == k3dUsageMessage {
+		panic(k3dUsage{})
+	}
+
+	return nil
+}

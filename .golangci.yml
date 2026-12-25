@@ -33,6 +33,11 @@ linters:
       - linters:
           - goconst
         path: _test\.go$
+      # age 1.4.0 deprecates its X25519 functions in favour of post-quantum keys. KSail must keep
+      # reading the X25519 keys people already have. Other deprecations stay reported.
+      - linters:
+          - staticcheck
+        text: "SA1019: filippo\\.io/age\\.\\w*X25519\\w* is deprecated"
       # Tests that mutate shared global state (SetClusterStabilityCheckForTests) cannot run in parallel
       - linters:
           - paralleltest
@@ -150,6 +155,10 @@ linters:
         - k8s.io/kubelet
         # containerd v2.4.1 asks for cri-client v0.37.0, which needs the held cri-api (#7259).
         - k8s.io/cri-client
+        # k9s v0.60.0 raises mpb past the one-value ProxyReader loft-sh/image calls.
+        - github.com/vbauerster/mpb/v8
+        # rekor-tiles raises the exporter past the option Kyverno v1.19.2 still calls.
+        - go.opentelemetry.io/otel/exporters/prometheus
     wsl_v5:
       allow-first-in-block: true
       allow-whole-block: false
@@ -192,6 +201,8 @@ linters:
             - github.com/coreos/go-oidc
             - github.com/cosi-project
             - github.com/docker
+            # The Talos SDK describes extra node mounts with the Moby API types.
+            - github.com/moby/moby/api
             - github.com/opencontainers/image-spec
             - github.com/fatih/color
             - github.com/fsnotify/fsnotify

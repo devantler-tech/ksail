@@ -1853,6 +1853,11 @@ func finalizeInPlaceApply(
 func (o *updateOrchestrator) executeRecreateFlow() error {
 	outputTimer := flags.MaybeTimer(o.cmd, o.deps.Timer)
 
+	err := checkDockerHost(o.cmd, o.ctx.ClusterCfg, getLocalRegistryDeps())
+	if err != nil {
+		return err
+	}
+
 	proceed, err := confirmRecreate(o.cmd, o.clusterName, o.consent)
 	if err != nil {
 		return err

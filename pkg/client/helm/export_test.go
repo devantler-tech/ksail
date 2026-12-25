@@ -12,6 +12,7 @@ import (
 	helmpostrenderer "helm.sh/helm/v4/pkg/postrenderer"
 	releasecommon "helm.sh/helm/v4/pkg/release/common"
 	v1 "helm.sh/helm/v4/pkg/release/v1"
+	helmv4driver "helm.sh/helm/v4/pkg/storage/driver"
 	"k8s.io/client-go/discovery"
 	"k8s.io/client-go/metadata"
 )
@@ -191,4 +192,9 @@ func OptionalAPIVersionPostRendererForTest(enabled bool) helmpostrenderer.PostRe
 // LastReleaseApplyMethod exposes the apply-method lookup the upgrade path uses.
 func (c *Client) LastReleaseApplyMethod(releaseName string) (string, error) {
 	return c.lastReleaseApplyMethod(releaseName)
+}
+
+// NewRetryingReleaseReads wraps a storage driver the way a cluster client does.
+func NewRetryingReleaseReads(driver helmv4driver.Driver) helmv4driver.Driver {
+	return retryingReleaseReads{Driver: driver}
 }

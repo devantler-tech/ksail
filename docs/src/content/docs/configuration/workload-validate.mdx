@@ -77,7 +77,7 @@ spec:
 
 ## Schema Inference
 
-KSail configures the same ordered schema locations and strictness for typed substitution and validation. In the default `additional` mode, built-in Kubernetes schemas take precedence, followed by supplied locations and then the CRD catalogue. In `only` mode, both passes receive the supplied locations without implicit registries.
+KSail configures the same ordered schema locations and strictness for typed substitution and validation. In the default `additional` mode, built-in Kubernetes schemas take precedence, followed by supplied locations and then the CRD catalogue. Custom resources skip the built-in Kubernetes schemas, which never contain them. That covers every API group with a dot in its name that does not end in `.k8s.io`. In `only` mode, both passes receive the supplied locations without implicit registries.
 
 Placeholder inference reads remote schemas only from kubeconform's disk cache; supplied local directories and path templates are read directly. If an earlier remote schema is uncached, inference can fall through to a later local schema while validation downloads and uses the earlier remote schema. This can cause misleading type errors. Use `--refresh-schemas` to fetch the selected schemas before inference when both passes must use the same schema precedence.
 
@@ -104,7 +104,7 @@ ksail workload validate ./k8s --refresh-schemas
 
 Refresh uses a temporary cache for the selected resources, fetches their schemas before typing Flux placeholders, and still performs full validation afterward. The persistent cache receives the downloaded entries only after all validation stages succeed. Unrelated cached schemas remain; normal validation reuses the refreshed entries without automatic expiry. If downloading or validation fails, the existing cache is preserved. The temporary cache is removed on both success and failure.
 
-Registry locations are tried in order. An unreachable earlier location can stop ordinary validation before a later cached CRD schema is considered. Use explicit location selection when the default registries are not part of the intended schema set, as described below.
+Registry locations are tried in order. An unreachable earlier location can stop ordinary validation before a later cached schema is considered. The built-in Kubernetes registry cannot do this to a custom resource outside `.k8s.io`, because it is not asked for one. Use explicit location selection when the default registries are not part of the intended schema set, as described below.
 
 Remote locations must be reachable during refresh. An unavailable selected schema fails refresh even when `--ignore-missing-schemas` would normally permit it; explicit kind exclusions still apply. Invalid enum values and incorrectly typed defaults continue to fail. A private schema absent from the catalogue can be supplied at the same time:
 

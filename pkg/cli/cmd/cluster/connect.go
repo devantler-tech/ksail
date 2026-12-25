@@ -35,6 +35,12 @@ k9s unchanged, allowing you to use any k9s functionality. Examples:
   ksail cluster connect -- --context my-context
   ksail cluster connect -- --readonly`
 
+// newK9sClient creates the client that runs k9s. Tests replace it to read the arguments k9s
+// would receive.
+//
+//nolint:gochecknoglobals // test seam
+var newK9sClient = k9s.NewClient
+
 // NewConnectCmd creates the connect command for clusters.
 func NewConnectCmd() *cobra.Command {
 	var (
@@ -138,7 +144,7 @@ func handleConnectRunE(
 	}
 
 	// Create k9s client and command
-	k9sClient := k9s.NewClient()
+	k9sClient := newK9sClient()
 	k9sCmd := k9sClient.CreateConnectCommand(kubeConfigPath, context)
 
 	// Transfer the context from parent command

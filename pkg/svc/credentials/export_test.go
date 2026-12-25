@@ -16,3 +16,8 @@ func FreezeAWSResolutionForTest(
 ) (AWSResolution, error) {
 	return freezeAWSResolution(ctx, region, selection, awsConfigLoader(loader))
 }
+
+// DetectStoreForTest is DetectStore with the answer to whether the system has a store.
+func DetectStoreForTest(hasStore bool) (Store, bool) {
+	return detectStore(func() bool { return hasStore })
+}

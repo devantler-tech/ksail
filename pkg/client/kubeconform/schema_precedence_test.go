@@ -48,10 +48,10 @@ func TestValidateBytesSchemaPrecedence(t *testing.T) {
 	for _, scenario := range schemaPrecedenceCases() {
 		t.Run(scenario.name, func(t *testing.T) {
 			seedSchemaCache(t, map[string]string{
-				// A null cached response exercises kubeconform's absent-schema
-				// fallback without reaching either public registry over the network.
+				// Custom resources must never consult the built-in registry, so a
+				// schema that rejects everything there must not change any result.
 				"https://raw.githubusercontent.com/yannh/kubernetes-json-schema/master/" +
-					"master-standalone-strict/widgetthing-example-v1.json": "null",
+					"master-standalone-strict/widgetthing-example-v1.json": `{"not": {}}`,
 				"https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/" +
 					"example.com/widgetthing_v1.json": scenario.catalog,
 			})
@@ -201,5 +201,37 @@ func writeSchemaFixture(t *testing.T, path, schema string) {
 	err := os.WriteFile(path, []byte(schema), 0o600)
 	if err != nil {
 		t.Fatal(err)
+	}
+}
+
+// TestValidateBytesKeepsSuppliedDefaultLocation covers a caller that names the
+// built-in registry itself. Placeholder typing then reads that registry first, so
+// validation must too, or a typed value would be checked against another schema.
+//
+//nolint:paralleltest // seedSchemaCache mutates cache environment variables with t.Setenv.
+func TestValidateBytesKeepsSuppliedDefaultLocation(t *testing.T) {
+	seedSchemaCache(t, map[string]string{
+		"https://raw.githubusercontent.com/yannh/kubernetes-json-schema/master/" +
+			"master-standalone-strict/widgetthing-example-v1.json": currentWidgetSchema,
+		"https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/" +
+			"example.com/widgetthing_v1.json": widgetCRDSchema,
+	})
+
+	for name, scenario := range map[string]struct {
+		locations []string
+		wantErr   bool
+	}{
+		"supplied default is used":      {locations: []string{"default"}},
+		"implicit default stays unused": {wantErr: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			err := kubeconform.NewClient().ValidateBytes(
+				context.Background(), "widget.yaml", []byte(widgetWithListener),
+				&kubeconform.ValidationOptions{Strict: true, SchemaLocations: scenario.locations},
+			)
+			if (err != nil) != scenario.wantErr {
+				t.Fatalf("validation error = %v; want error = %v", err, scenario.wantErr)
+			}
+		})
 	}
 }

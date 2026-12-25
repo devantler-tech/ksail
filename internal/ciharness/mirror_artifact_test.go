@@ -795,6 +795,66 @@ func TestDockerTestsDownloadOnlyTheirOwnNodeImages(t *testing.T) {
 	}
 }
 
+// A later try in the same job may skip the mirror download only when the full check accepts the
+// files that are already there.
+func TestMirrorRetryKeepsOnlyCompleteFiles(t *testing.T) {
+	t.Parallel()
+
+	action := readCompositeAction(t, ".github/actions/restore-mirror-cache/action.yaml")
+	step := findHarnessStep(t, action.Runs.Steps, "♻️ Keep mirror files from an earlier try")
+	download := findHarnessStep(t, action.Runs.Steps, "📥 Download validated mirror artifact")
+	assert.Equal(
+		t,
+		"inputs.artifact-ids != '' && steps."+step.ID+".outputs.complete != 'true'",
+		download.If,
+	)
+
+	// Kept files still pass the ordinary check before they are used.
+	verify := findHarnessStep(t, action.Runs.Steps, "🔍 Verify producer mirror artifact")
+	assert.Equal(t, "inputs.artifact-ids != ''", verify.If)
+
+	actionPath, err := filepath.Abs("../../.github/actions/restore-mirror-cache")
+	require.NoError(t, err)
+
+	run := func(directory, key string) string {
+		t.Helper()
+
+		results, err := os.OpenRoot(t.TempDir())
+		require.NoError(t, err)
+		t.Cleanup(func() { require.NoError(t, results.Close()) })
+		require.NoError(t, results.WriteFile("outputs", nil, 0o600))
+
+		command := exec.CommandContext(t.Context(), "bash", "-e", "-o", "pipefail")
+		command.Stdin = strings.NewReader(
+			strings.ReplaceAll(step.Run, "/tmp/mirror-cache", `"$FIXTURE_MIRROR_DIR"`),
+		)
+
+		command.Env = append(
+			os.Environ(),
+			"GITHUB_ACTION_PATH="+actionPath,
+			"CACHE_KEY="+key,
+			"FIXTURE_MIRROR_DIR="+directory,
+			"GITHUB_OUTPUT="+filepath.Join(results.Name(), "outputs"),
+		)
+		output, err := command.CombinedOutput()
+		require.NoError(t, err, "%s", output)
+
+		written, err := results.ReadFile("outputs")
+		require.NoError(t, err)
+
+		return string(written)
+	}
+
+	complete := sealedMirrorFixture(t)
+	assert.Equal(t, "complete=true\n", run(complete.Name(), "mirror-fixture"))
+	assert.Empty(t, run(complete.Name(), "another-producer"), "another run's files")
+	assert.Empty(t, run(filepath.Join(t.TempDir(), "absent"), "mirror-fixture"), "first try")
+
+	partial := sealedMirrorFixture(t)
+	require.NoError(t, partial.Remove("quay.io.tar"))
+	assert.Empty(t, run(partial.Name(), "mirror-fixture"), "missing file")
+}
+
 func TestMirrorArtifactIdentityGuardsDownload(t *testing.T) {
 	t.Parallel()
 	action := readCompositeAction(t, ".github/actions/restore-mirror-cache/action.yaml")
@@ -957,4 +1017,49 @@ func TestColdMirrorRunRequiresEveryNodeImage(t *testing.T) {
 		step.If,
 	)
 	assert.Contains(t, step.Run, "exit 1")
+}
+
+// A first attempt that may fail must have a second one that may not, with the same action and input.
+// Otherwise a test would start without its files.
+func TestSystemTestRetriesEachDownloadThatMayFail(t *testing.T) {
+	t.Parallel()
+
+	steps := readCIWorkflow(t, ".github/workflows/ci.yaml").Jobs["system-test-docker"].Steps
+
+	var retried []string
+
+	for number, first := range steps {
+		if !strings.HasPrefix(first.Name, "📥 ") || !first.ContinueOnError {
+			continue
+		}
+
+		require.Less(t, number+1, len(steps), first.Name)
+		again := steps[number+1]
+
+		assert.Equal(t, "🔁 "+strings.TrimPrefix(first.Name, "📥 ")+" again", again.Name)
+		assert.Equal(t, "steps."+first.ID+".outcome == 'failure'", again.If)
+		assert.Equal(t, first.Uses, again.Uses)
+		assert.Equal(t, first.With, again.With)
+		assert.Positive(t, first.TimeoutMinutes, first.Name)
+
+		// A second try that may fail as well needs a last one that may not.
+		last := again
+		if again.ContinueOnError {
+			assert.Positive(t, again.TimeoutMinutes, again.Name)
+			require.Less(t, number+2, len(steps), again.Name)
+
+			last = steps[number+2]
+			assert.Equal(t, "steps."+again.ID+".outcome == 'failure'", last.If)
+			assert.Equal(t, first.Uses, last.Uses)
+			assert.Equal(t, first.With, last.With)
+		}
+
+		assert.False(t, last.ContinueOnError, last.Name)
+
+		retried = append(retried, first.Name)
+	}
+
+	assert.Equal(t, []string{
+		"📥 Restore KSail binary", "📥 Download Calico migration baseline", "📥 Restore Mirror Cache",
+	}, retried)
 }

@@ -59,6 +59,21 @@ func TestImportKeyCreatesNewFile(t *testing.T) {
 	assert.Contains(t, text, "# public key: "+publicKey)
 }
 
+func TestImportKeyAcceptsPostQuantumKey(t *testing.T) {
+	identity, err := age.GenerateHybridIdentity()
+	require.NoError(t, err)
+
+	keyPath := filepath.Join(t.TempDir(), "keys.txt")
+	t.Setenv("SOPS_AGE_KEY_FILE", keyPath)
+
+	require.NoError(t, sopsclient.ImportKey(identity.String()))
+
+	content, readErr := os.ReadFile(keyPath) //nolint:gosec // test temp path
+	require.NoError(t, readErr)
+	assert.Contains(t, string(content), identity.String())
+	assert.Contains(t, string(content), "# public key: "+identity.Recipient().String())
+}
+
 func TestImportKeyAppendsToExistingFile(t *testing.T) {
 	firstKey := newValidAgeKey(t)
 	secondKey := newValidAgeKey(t)

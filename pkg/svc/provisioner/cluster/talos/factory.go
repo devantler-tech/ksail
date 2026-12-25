@@ -93,12 +93,8 @@ func newProvisionerFromOptions(
 	options.RequireStorageHealth = opts.RequireStorageHealth
 
 	// Override the default Talos container image when a version pin is set.
-	if version := strings.TrimSpace(opts.Version); version != "" {
-		if !strings.HasPrefix(version, "v") {
-			version = "v" + version
-		}
-
-		options.WithTalosImage(talosImageRepository + ":" + version)
+	if strings.TrimSpace(opts.Version) != "" {
+		options.WithTalosImage(NodeImage(opts.Version))
 	}
 
 	//nolint:staticcheck // bridging deprecated field; consumed via overlay in factory.go

@@ -160,7 +160,11 @@ func newLicenseNoticeAudit(t *testing.T, root, goRoot, goVersion string) *licens
 		update: os.Getenv("KSAIL_UPDATE_GO_NOTICES") == "1",
 	}
 
-	if audit.update && os.Getenv("GITHUB_ACTIONS") == "true" {
+	if audit.update && os.Getenv("GITHUB_ACTIONS") == "true" &&
+		!hostedNoticeRegenerationAdmitted(
+			os.Getenv("GITHUB_EVENT_NAME"),
+			os.Getenv("GITHUB_WORKFLOW_REF"),
+		) {
 		t.Fatal("hosted CI must compare committed recipient material, not regenerate it")
 	}
 
@@ -172,6 +176,21 @@ func newLicenseNoticeAudit(t *testing.T, root, goRoot, goVersion string) *licens
 	audit.toolchain = audit.selectedToolchain(t, goRoot, goVersion)
 
 	return audit
+}
+
+// hostedNoticeRegenerationWorkflow is the one hosted workflow admitted to update
+// mode, on the branch prefix it may run on. It runs only when someone starts it
+// on a Dependabot Go module branch, and the job that regenerates holds no write
+// credential (ksail#8334).
+const hostedNoticeRegenerationWorkflow = "devantler-tech/ksail/" +
+	".github/workflows/regenerate-go-notices.yaml@refs/heads/dependabot/go_modules/"
+
+// hostedNoticeRegenerationAdmitted reports whether a hosted run may regenerate
+// recipient material. Pull request, merge queue and push validation never match,
+// so they keep comparing the committed files and fail on stale ones.
+func hostedNoticeRegenerationAdmitted(event, workflowRef string) bool {
+	return event == "workflow_dispatch" &&
+		strings.HasPrefix(workflowRef, hostedNoticeRegenerationWorkflow)
 }
 
 func (audit *licenseNoticeAudit) selectedToolchain(

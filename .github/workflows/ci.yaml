@@ -172,6 +172,8 @@ jobs:
               - '.github/workflows/**'
               - '.github/actions/**'
               - '.github/scripts/**'
+              # Token-broker trust policies: the harness pins each reviewed grant exactly.
+              - '.github/chainguard/**'
               - '.github/fixtures/workflow-run-cleanup/**'
               - '.github/fixtures/talos-schematic-trial.yaml'
               - 'internal/ciharness/**'
@@ -192,6 +194,7 @@ jobs:
               - 'third_party/redisotel/**'
               - 'third_party/rediscmd/**'
               - 'third_party/dynamiclistener/**'
+              - 'third_party/glob/**'
               - '.gitattributes'
               - '.mega-linter.yml'
               - '.jscpd.json'
@@ -336,6 +339,7 @@ jobs:
               - '.github/fixtures/**'
               - '.github/scripts/assert-gitops-deployed.sh'
               - '.github/scripts/build-calico-migration-baseline.sh'
+              - '.github/scripts/download-main-artifact.sh'
               - '.github/scripts/prepare-nested-kind-host.sh'
               - '.github/workflows/ci.yaml'
             schema:
@@ -396,6 +400,7 @@ jobs:
               # operator chart release, leaving the derived version unpublished,
               # so guard a bump to this file with validate-calico-chart.
               - 'pkg/svc/installer/cni/calico/Dockerfile'
+              - '.github/scripts/verify-calico-chart*.sh'
               - '.github/workflows/ci.yaml'
             release-publication-scripts:
               - 'server.json'
@@ -437,6 +442,7 @@ jobs:
               - '.github/actions/free-disk-space/**'
               - '.github/scripts/free-disk-space-early*.sh'
               - '.github/scripts/restore-main-go-build-cache*.sh'
+              - '.github/scripts/download-main-artifact.sh'
               - '.github/workflows/ci.yaml'
             hetzner-cleanup-script:
               - '.github/actions/cleanup-hetzner/**'
@@ -647,7 +653,7 @@ jobs:
 
       - name: ♻️ Verify that only main's Go build cache is restored
         run: |
-          shellcheck .github/scripts/restore-main-go-build-cache.sh .github/scripts/restore-main-go-build-cache.test.sh
+          shellcheck .github/scripts/download-main-artifact.sh .github/scripts/restore-main-go-build-cache.sh .github/scripts/restore-main-go-build-cache.test.sh
           .github/scripts/restore-main-go-build-cache.test.sh
 
   hetzner-cleanup-script:
@@ -770,7 +776,7 @@ jobs:
       || (github.event_name == 'pull_request'
       && github.event.pull_request.head.repo.full_name == github.repository
       && needs.changes.outputs.govuln-allowlist == 'true')
-    uses: devantler-tech/.github/.github/workflows/validate-go-project.yaml@1bae941c20a0ac15bd0ac87ef55be742e3101c56 # v25.0.0
+    uses: devantler-tech/.github/.github/workflows/validate-go-project.yaml@48aa13607b8e543312569ddace43968cf0dd2715 # v26.24.0
     # The canonical defaults make a default-branch run answer "did the check run" rather than
     # "did the diff touch a Go file". On main the branch's green IS the protection
     # signal, so a path filter that skips the suite or the scan leaves main green
@@ -1142,7 +1148,8 @@ jobs:
           compression-level: 0
           retention-days: 7
 
-  # Reuse the immutable migration CLI from a main-populated, exact-key cache.
+  # Reuse the immutable migration CLI that main published under this exact key. GitHub's cache cannot
+  # hold it: the managed code scans fill the 10 GB limit and evict it, and a rebuild takes ten minutes.
   # Every selected run still validates and publishes its own immutable artifact.
   build-calico-baseline:
     name: 🏗️ Build Calico Migration Baseline
@@ -1154,6 +1161,7 @@ jobs:
       || (github.event_name == 'workflow_dispatch' && inputs.run_system_tests == true && !inputs.run_local_recovery_trial)
       || (github.event_name == 'push' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch))
     permissions:
+      actions: read # downloads the baseline that main published
       contents: read
     outputs:
       calico-baseline-artifact-id: ${{ steps.calico-baseline-artifact.outputs.artifact-id }}
@@ -1202,15 +1210,24 @@ jobs:
           printf 'key=calico-baseline-bin-v1-%s-%s-%s-cgo%s-%s-%s-%s-%s-%s\n' \
             "$go_version" "$goos" "$goarch" "$cgo_enabled" "${ImageOS:?}" "${ImageVersion:?}" \
             "$build_env" "$BASELINE_REF" "$RECIPE_HASH" >> "$GITHUB_OUTPUT"
-          printf 'go-version=%s\ngoos=%s\ngoarch=%s\ncgo-enabled=%s\n' \
-            "$go_version" "$goos" "$goarch" "$cgo_enabled" >> "$GITHUB_OUTPUT"
+          # The key is too long for an artifact name, so that gets a hash of the line above.
+          artifact_hash=$(sha256sum "$GITHUB_OUTPUT" | cut -d ' ' -f 1)
+          printf 'go-version=%s\ngoos=%s\ngoarch=%s\ncgo-enabled=%s\nartifact=calico-baseline-main-%s\n' \
+            "$go_version" "$goos" "$goarch" "$cgo_enabled" "$artifact_hash" >> "$GITHUB_OUTPUT"
 
       - name: ♻️ Restore Calico baseline binary
         id: calico-cache
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ${{ runner.temp }}/calico-legacy-bin/ksail
-          key: ${{ steps.calico-cache-key.outputs.key }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ARTIFACT: ${{ steps.calico-cache-key.outputs.artifact }}
+        run: |
+          set -euo pipefail
+          if bash .github/scripts/download-main-artifact.sh "$ARTIFACT" "$RUNNER_TEMP/calico-legacy-bin"; then
+            chmod +x "$RUNNER_TEMP/calico-legacy-bin/ksail"
+            echo "cache-hit=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::Main has no Calico baseline for this key. Building it."
+          fi
 
       - name: 🧹 Free disk space
         if: steps.calico-cache.outputs.cache-hit != 'true'
@@ -1261,12 +1278,18 @@ jobs:
           checksum=$(sha256sum "$BASELINE_BINARY" | cut -d ' ' -f 1)
           echo "binary-sha256=$checksum" >> "$GITHUB_OUTPUT"
 
+      # Every push renews it, so that it does not expire while main is active. It only saves time, so
+      # failing to share it does not fail main.
       - name: ♻️ Save main Calico baseline binary
-        if: github.event_name == 'push' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && steps.calico-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        continue-on-error: true
+        if: github.event_name == 'push' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
+          name: ${{ steps.calico-cache-key.outputs.artifact }}
           path: ${{ runner.temp }}/calico-legacy-bin/ksail
-          key: ${{ steps.calico-cache-key.outputs.key }}
+          if-no-files-found: error
+          compression-level: 1
+          retention-days: 7
 
       - name: 📤 Publish Calico migration baseline
         id: calico-baseline-artifact
@@ -2080,6 +2103,7 @@ jobs:
         || (github.event_name == 'workflow_dispatch' && inputs.run_system_tests == true && !inputs.run_local_recovery_trial)
       )
     permissions:
+      actions: read # downloads the images that main published
       contents: read
     outputs:
       cache-key: ${{ steps.warm.outputs.cache-key }}
@@ -2104,6 +2128,10 @@ jobs:
           shellcheck .github/actions/warm-mirror-cache/pull-helper-image.sh \
             .github/actions/warm-mirror-cache/pull-helper-image.test.sh
           bash .github/actions/warm-mirror-cache/pull-helper-image.test.sh
+          shellcheck .github/actions/warm-mirror-cache/pull-images.sh \
+            .github/actions/warm-mirror-cache/pull-images.test.sh
+          bash .github/actions/warm-mirror-cache/pull-images.test.sh
+          shellcheck .github/actions/warm-mirror-cache/reuse-main-images.sh
           shellcheck .github/actions/ksail-system-test/offline-ecr-upstream.sh \
             .github/actions/ksail-system-test/offline-ecr-upstream.test.sh \
             .github/actions/ksail-system-test/verify-offline-ecr-pull.sh \
@@ -2120,7 +2148,7 @@ jobs:
       # This job already waits for the producer. Reuse its exact sealed bytes
       # instead of restoring Go modules or compiling again after cache eviction.
       - name: 📥 Restore KSail binary
-        uses: devantler-tech/ksail/.github/actions/restore-ksail-binary@cf50e5a41b39c94dd3aac666d3d6717e3ed3c5d6
+        uses: devantler-tech/ksail/.github/actions/restore-ksail-binary@e715705346644b9511c06f13a7f12064adfa3489
         with:
           artifact-id: ${{ needs.build-artifact.outputs.artifact-id }}
           binary-sha256: ${{ needs.build-artifact.outputs.binary-sha256 }}
@@ -2155,40 +2183,44 @@ jobs:
         id: mirror-artifact-docker
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: mirror-cache-docker-${{ github.run_id }}-${{ github.run_attempt }}
+          name: mirror-cache-docker-${{ steps.warm.outputs.artifact-suffix }}
+          overwrite: true # for another attempt of the same run
           path: |
             ${{ steps.warm.outputs.archive-path }}/docker.io.tar
           if-no-files-found: error
           compression-level: 0
-          retention-days: 1
+          retention-days: ${{ steps.warm.outputs.artifact-retention-days }}
 
       - name: 📤 Publish validated mirror archives (GHCR)
         id: mirror-artifact-ghcr
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: mirror-cache-ghcr-${{ github.run_id }}-${{ github.run_attempt }}
+          name: mirror-cache-ghcr-${{ steps.warm.outputs.artifact-suffix }}
+          overwrite: true # for another attempt of the same run
           path: |
             ${{ steps.warm.outputs.archive-path }}/ghcr.io.tar
           if-no-files-found: error
           compression-level: 0
-          retention-days: 1
+          retention-days: ${{ steps.warm.outputs.artifact-retention-days }}
 
       - name: 📤 Publish validated mirror archives (Quay)
         id: mirror-artifact-quay
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: mirror-cache-quay-${{ github.run_id }}-${{ github.run_attempt }}
+          name: mirror-cache-quay-${{ steps.warm.outputs.artifact-suffix }}
+          overwrite: true # for another attempt of the same run
           path: |
             ${{ steps.warm.outputs.archive-path }}/quay.io.tar
           if-no-files-found: error
           compression-level: 0
-          retention-days: 1
+          retention-days: ${{ steps.warm.outputs.artifact-retention-days }}
 
       - name: 📤 Publish validated mirror archives (other registries and checksums)
         id: mirror-artifact-other
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: mirror-cache-other-${{ github.run_id }}-${{ github.run_attempt }}
+          name: mirror-cache-other-${{ steps.warm.outputs.artifact-suffix }}
+          overwrite: true # for another attempt of the same run
           path: |
             ${{ steps.warm.outputs.archive-path }}/registry.k8s.io.tar
             ${{ steps.warm.outputs.archive-path }}/ecr-public.aws.com.tar
@@ -2196,29 +2228,31 @@ jobs:
             ${{ steps.warm.outputs.archive-path }}/SHA256SUMS
           if-no-files-found: error
           compression-level: 0
-          retention-days: 1
+          retention-days: ${{ steps.warm.outputs.artifact-retention-days }}
 
       - name: 📤 Publish KWOK images
         id: kwok-images
         if: steps.warm.outputs.kwok-images-saved == 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: kwok-images-${{ github.run_id }}-${{ github.run_attempt }}
+          name: kwok-images-${{ steps.warm.outputs.artifact-suffix }}
+          overwrite: true # for another attempt of the same run
           path: /tmp/kwok-cache/*.tar
           if-no-files-found: error
           compression-level: 0
-          retention-days: 1
+          retention-days: ${{ steps.warm.outputs.artifact-retention-days }}
 
       - name: 📤 Publish distribution node images
         id: distribution-images
         if: steps.warm.outputs.distribution-images-saved == 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: distribution-images-${{ github.run_id }}-${{ github.run_attempt }}
+          name: distribution-images-${{ steps.warm.outputs.artifact-suffix }}
+          overwrite: true # for another attempt of the same run
           path: /tmp/dist-node-cache/*.tar
           if-no-files-found: error
           compression-level: 0
-          retention-days: 1
+          retention-days: ${{ steps.warm.outputs.artifact-retention-days }}
 
   # Docker-based system tests run in full parallelism with no concurrency
   # constraints — each job gets its own runner with local Docker containers.
@@ -2389,7 +2423,7 @@ jobs:
 
       - name: 🧹 Free disk space
         # Reclaim ~30 GB before pulling system-test images and spinning up
-        # clusters in Docker; docker-prune also clears the Docker daemon.
+        # clusters in Docker. When space is short, Docker's own images go too.
         env:
           DOCKER_PRUNE: "true"
         run: bash .github/scripts/free-disk-space-early.sh
@@ -2413,9 +2447,22 @@ jobs:
           go-version-file: go.mod
           cache: false
 
+      # A download sometimes crawls for up to 50 minutes on one machine. The three downloads below then
+      # stop early and start again, which opens a new connection.
       - name: 📥 Restore KSail binary
+        id: ksail-binary
+        timeout-minutes: 2
+        continue-on-error: true
         # Pin the identical published action until actionlint supports $/ references.
-        uses: devantler-tech/ksail/.github/actions/restore-ksail-binary@cf50e5a41b39c94dd3aac666d3d6717e3ed3c5d6
+        uses: devantler-tech/ksail/.github/actions/restore-ksail-binary@e715705346644b9511c06f13a7f12064adfa3489
+        with:
+          artifact-id: ${{ needs.build-artifact.outputs.artifact-id }}
+          binary-sha256: ${{ needs.build-artifact.outputs.binary-sha256 }}
+
+      - name: 🔁 Restore KSail binary again
+        if: steps.ksail-binary.outcome == 'failure'
+        timeout-minutes: 20
+        uses: devantler-tech/ksail/.github/actions/restore-ksail-binary@e715705346644b9511c06f13a7f12064adfa3489
         with:
           artifact-id: ${{ needs.build-artifact.outputs.artifact-id }}
           binary-sha256: ${{ needs.build-artifact.outputs.binary-sha256 }}
@@ -2432,7 +2479,18 @@ jobs:
           }
 
       - name: 📥 Download Calico migration baseline
+        id: calico-baseline
+        timeout-minutes: 2
+        continue-on-error: true
         if: ${{ matrix.calico-migration == 'true' }}
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.build-calico-baseline.outputs.calico-baseline-artifact-id }}
+          path: ${{ runner.temp }}/calico-legacy-download
+
+      - name: 🔁 Download Calico migration baseline again
+        if: steps.calico-baseline.outcome == 'failure'
+        timeout-minutes: 20
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           artifact-ids: ${{ needs.build-calico-baseline.outputs.calico-baseline-artifact-id }}
@@ -2442,7 +2500,47 @@ jobs:
         uses: ./.github/actions/restore-helm-cache
 
       - name: 📥 Restore Mirror Cache
-        uses: ./.github/actions/restore-mirror-cache
+        id: mirror-cache
+        timeout-minutes: 5
+        continue-on-error: true
+        uses: $/.github/actions/restore-mirror-cache
+        with:
+          cache-key: ${{ needs.warm-mirror-cache.outputs.cache-key }}
+          artifact-ids: ${{ needs.warm-mirror-cache.outputs.artifact-ids }}
+          # Only KWOK hosts use the KWOK images, and only the others use the node images.
+          node-images-artifact-id: >-
+            ${{ matrix.distribution == 'KWOK'
+            && needs.warm-mirror-cache.outputs.kwok-images-artifact-id
+            || matrix.distribution != 'KWOK' && needs.warm-mirror-cache.outputs.distribution-images-artifact-id
+            || '' }}
+          require-artifact: "true"
+          run-artifact-only: ${{ inputs.dockerhub_anonymous && 'true' || 'false' }}
+
+      # Single connections sometimes crawl while the same machine downloads other files at full speed.
+      # So the second try is cut short too, and only the last one may take longer. Even that one stops
+      # after 20 minutes: a normal try takes about one, and the merge queue waits for a crawling one.
+      - name: 🔁 Restore Mirror Cache again
+        id: mirror-cache-again
+        if: steps.mirror-cache.outcome == 'failure'
+        timeout-minutes: 5
+        continue-on-error: true
+        uses: $/.github/actions/restore-mirror-cache
+        with:
+          cache-key: ${{ needs.warm-mirror-cache.outputs.cache-key }}
+          artifact-ids: ${{ needs.warm-mirror-cache.outputs.artifact-ids }}
+          # Only KWOK hosts use the KWOK images, and only the others use the node images.
+          node-images-artifact-id: >-
+            ${{ matrix.distribution == 'KWOK'
+            && needs.warm-mirror-cache.outputs.kwok-images-artifact-id
+            || matrix.distribution != 'KWOK' && needs.warm-mirror-cache.outputs.distribution-images-artifact-id
+            || '' }}
+          require-artifact: "true"
+          run-artifact-only: ${{ inputs.dockerhub_anonymous && 'true' || 'false' }}
+
+      - name: 🔁 Restore Mirror Cache a last time
+        if: steps.mirror-cache-again.outcome == 'failure'
+        timeout-minutes: 20
+        uses: $/.github/actions/restore-mirror-cache
         with:
           cache-key: ${{ needs.warm-mirror-cache.outputs.cache-key }}
           artifact-ids: ${{ needs.warm-mirror-cache.outputs.artifact-ids }}
@@ -2542,7 +2640,8 @@ jobs:
   validate-calico-chart:
     name: 🔍 Validate Calico Chart Version
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    # Helm waits up to two minutes per download, and the check tries nine at most.
+    timeout-minutes: 20
     needs: [changes]
     # Cheap pre-flight: a calico/node image bump (Dependabot updates the
     # Dockerfile) can outpace the tigera-operator chart release, so the chart
@@ -2559,36 +2658,11 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: 🧪 Test the chart check
+        run: bash .github/scripts/verify-calico-chart.test.sh
+
       - name: 🔍 Verify the derived tigera-operator chart version is published
-        run: |
-          set -euo pipefail
-          dockerfile="pkg/svc/installer/cni/calico/Dockerfile"
-          # Mirror version.go's chartVersion(): the chart version is the
-          # calico/node image tag (FROM docker.io/calico/node:<tag>@sha256:…).
-          version="$(sed -nE 's|.*docker\.io/calico/node:([^@[:space:]]+).*|\1|p' "$dockerfile" | head -1)"
-          if [ -z "$version" ]; then
-            echo "::error file=$dockerfile::Could not derive the calico/node tag from $dockerfile — has the FROM line format changed? Update this guard and version.go together."
-            exit 1
-          fi
-          echo "Derived Calico chart version: $version"
-
-          repo_url="https://docs.tigera.io/calico/charts"
-          helm repo add projectcalico "$repo_url" >/dev/null
-          helm repo update projectcalico >/dev/null
-
-          # The installer installs BOTH the operator chart and the CRD chart at
-          # this version (installer.go chartSpec/crdChartSpec); a bump that
-          # outpaces either chart leaves the install unresolvable.
-          status=0
-          for chart in tigera-operator projectcalico.org.v3; do
-            if helm show chart "projectcalico/$chart" --version "$version" >/dev/null 2>&1; then
-              echo "✅ projectcalico/$chart $version is published"
-            else
-              echo "::error file=$dockerfile::projectcalico/$chart has no published $version chart. The calico/node image tag was bumped ahead of the tigera-operator chart release — pin $dockerfile to a calico/node tag whose matching chart is published at $repo_url (the calico/node tag must equal the chart version)."
-              status=1
-            fi
-          done
-          exit "$status"
+        run: bash .github/scripts/verify-calico-chart.sh
 
   verify-dependency-test-graph:
     name: 🔗 Verify Dependency Test Graph
@@ -3021,7 +3095,7 @@ jobs:
         with:
           persist-credentials: false
       - name: 🧹 Free runner disk
-        uses: devantler-tech/ksail/.github/actions/free-disk-space@cf50e5a41b39c94dd3aac666d3d6717e3ed3c5d6
+        uses: devantler-tech/ksail/.github/actions/free-disk-space@e715705346644b9511c06f13a7f12064adfa3489
       - name: ⚙️ Setup Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
@@ -3113,14 +3187,14 @@ jobs:
     name: Retired repository links
     permissions:
       contents: read
-    uses: devantler-tech/.github/.github/workflows/validate-retired-repo-links.yaml@178822b8e7b9ee7ab73eaa78e7a033695077a526 # v26.22.2
+    uses: devantler-tech/.github/.github/workflows/validate-retired-repo-links.yaml@48aa13607b8e543312569ddace43968cf0dd2715 # v26.24.0
 
   megalinter:
     name: MegaLinter
     if: ${{ !inputs.run_local_recovery_trial }}
     permissions:
       contents: read
-    uses: devantler-tech/.github/.github/workflows/validate-megalinter.yaml@178822b8e7b9ee7ab73eaa78e7a033695077a526 # v26.22.2
+    uses: devantler-tech/.github/.github/workflows/validate-megalinter.yaml@b9e8c0da7fe9b223b07fa1ec1a5d6263f5d9cc9e # v27.2.3
     with:
       flavor: go
       use-current-actionlint: true
@@ -3175,7 +3249,7 @@ jobs:
       ]
     if: ${{ always() }}
     steps:
-      - uses: devantler-tech/.github/actions/aggregate-job-checks@178822b8e7b9ee7ab73eaa78e7a033695077a526 # v26.22.2
+      - uses: devantler-tech/.github/actions/aggregate-job-checks@48aa13607b8e543312569ddace43968cf0dd2715 # v26.24.0
         with:
           check-workflow-startup: ${{ contains(fromJSON('["pull_request","push","merge_group"]'), github.event_name) }}
           job-results: >-

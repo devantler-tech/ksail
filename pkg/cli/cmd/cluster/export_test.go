@@ -1,8 +1,13 @@
 package cluster
 
 import (
+	"bytes"
+	"cmp"
 	"context"
+	"fmt"
 	"io"
+	"os"
+	"strings"
 	"time"
 
 	"github.com/devantler-tech/ksail/v7/pkg/apis/cluster/v1alpha1"
@@ -10,7 +15,9 @@ import (
 	"github.com/devantler-tech/ksail/v7/pkg/cli/setup"
 	"github.com/devantler-tech/ksail/v7/pkg/cli/setup/localregistry"
 	eksctlclient "github.com/devantler-tech/ksail/v7/pkg/client/eksctl"
+	"github.com/devantler-tech/ksail/v7/pkg/client/k9s"
 	ksailconfigmanager "github.com/devantler-tech/ksail/v7/pkg/fsutil/configmanager/ksail"
+	talosconfigmanager "github.com/devantler-tech/ksail/v7/pkg/fsutil/configmanager/talos"
 	"github.com/devantler-tech/ksail/v7/pkg/k8s"
 	"github.com/devantler-tech/ksail/v7/pkg/svc/clusterdiscovery"
 	"github.com/devantler-tech/ksail/v7/pkg/svc/credentials"
@@ -27,8 +34,10 @@ import (
 	v1alpha5 "github.com/k3d-io/k3d/v5/pkg/config/v1alpha5"
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
+	"github.com/spf13/viper"
 	"k8s.io/client-go/kubernetes"
 	clientcmdapi "k8s.io/client-go/tools/clientcmd/api"
+	kindv1alpha4 "sigs.k8s.io/kind/pkg/apis/config/v1alpha4"
 )
 
 // ExportReconcileClusterVersions exercises the real version-update orchestration.
@@ -1140,13 +1149,85 @@ func ExportSetEKSCreationIDGenerator(generate func() string) func() {
 	return func() { newEKSCreationID = previous }
 }
 
-// ExportConfirmOtherCluster exports confirmOtherCluster for testing.
+// ExportConfirmOtherCluster exports confirmOtherCluster for testing. It resolves the target the way the update
+// command does, without the distribution configs that loading the whole configuration needs.
 func ExportConfirmOtherCluster(
 	cmd *cobra.Command,
 	configFile string,
 	consent bool,
 ) (bool, error) {
-	return confirmOtherCluster(cmd, configFile, "prod", consent)
+	target := &v1alpha1.Cluster{}
+
+	config, content, err := loadConfigFile(configFile)
+	if err != nil {
+		return false, err
+	}
+
+	if configFile != "" {
+		setting := func(key string) string {
+			option := key[strings.LastIndex(key, ".")+1:]
+			if key != "metadata.name" && cmd.Flags().Changed(option) {
+				return optionValue(cmd, option)
+			}
+
+			return loadedSetting(config, key)
+		}
+		effective := identityFrom(setting)
+		target.Name = effective.name
+		target.Spec.Cluster.Distribution = effective.distribution
+		// KSail loads a provider as it is written.
+		target.Spec.Cluster.Provider = cmp.Or(
+			v1alpha1.Provider(setting("spec.cluster.provider")), effective.provider,
+		)
+		// KSail expands variables only in the config file.
+		target.Spec.Cluster.Connection.Context = cmp.Or(
+			optionValue(cmd, "context"), effective.context,
+		)
+
+		name := optionValue(cmd, "name")
+		override := clusterNameOverride{name: cmp.Or(name, target.Name), fromFlag: name != ""}
+
+		ctx := &localregistry.Context{
+			ClusterCfg:  target,
+			KindConfig:  &kindv1alpha4.Cluster{Name: override.name},
+			K3dConfig:   &v1alpha5.SimpleConfig{},
+			TalosConfig: &talosconfigmanager.Configs{Name: override.name},
+		}
+		ctx.K3dConfig.Name = override.name
+
+		// applyResolvedNameOverride would also generate new certificates for each Talos case.
+		if override.name != "" && !keepsConfiguredContext(ctx, override, existingClusterTarget) {
+			retargetConnectionContext(ctx, override.name)
+		}
+	}
+
+	return confirmOtherCluster(cmd, loadedConfig{
+		settings: config, content: content, contextOption: optionValue(cmd, "context"),
+	}, "prod", target, consent)
+}
+
+// loadConfigFile loads a config file the way the update command does. Without a file, it returns nothing.
+func loadConfigFile(configFile string) (*viper.Viper, []byte, error) {
+	if configFile == "" {
+		return nil, nil, nil
+	}
+
+	config, err := ksailconfigmanager.InitializeViper(configFile)
+	if err != nil {
+		return nil, nil, fmt.Errorf("find config file: %w", err)
+	}
+
+	content, err := os.ReadFile(configFile) //nolint:gosec // the test chooses the path
+	if err != nil {
+		return nil, nil, fmt.Errorf("read config file: %w", err)
+	}
+
+	err = config.ReadConfig(bytes.NewReader(content))
+	if err != nil {
+		return nil, nil, fmt.Errorf("parse config file: %w", err)
+	}
+
+	return config, content, nil
 }
 
 // ExportConfirmNodeRemoval exports confirmNodeRemoval for testing.
@@ -1168,7 +1249,33 @@ func ExportResolveNamedContext(contextNames []string, clusterName string) (strin
 	return resolveNamedContext(config, clusterName)
 }
 
+// ExportAnnounceHostCluster exposes announceHostCluster for testing.
+func ExportAnnounceHostCluster(cmd *cobra.Command, clusterCfg *v1alpha1.Cluster) {
+	announceHostCluster(cmd, clusterCfg)
+}
+
+// ExportLoadMutationConfig loads the configuration the way create and update do.
+func ExportLoadMutationConfig(cmd *cobra.Command) (*v1alpha1.Cluster, error) {
+	manager := setupMutationCmdFlags(cmd)
+
+	ctx, err := loadClusterConfiguration(manager, timer.New())
+	if err != nil {
+		return nil, err
+	}
+
+	return ctx.ClusterCfg, nil
+}
+
 // ExportNewDiscoverer exports newDiscoverer for testing.
 func ExportNewDiscoverer(deps ListDeps) *clusterdiscovery.Discoverer {
 	return newDiscoverer(deps)
+}
+
+// ExportSetK9sExecutor makes `cluster connect` call execute in place of k9s and returns a restore
+// function.
+func ExportSetK9sExecutor(execute func()) func() {
+	previous := newK9sClient
+	newK9sClient = func() *k9s.Client { return k9s.NewClientWithExecutor(execute) }
+
+	return func() { newK9sClient = previous }
 }

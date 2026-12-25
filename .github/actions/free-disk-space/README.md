@@ -58,4 +58,5 @@ k3k + Calico sentinel workflow use this action. The desktop build runs its scrip
 
 The other disk-heavy jobs in `ci.yaml` run
 [`free-disk-space-early.sh`](../../scripts/free-disk-space-early.sh). With at least 64 GB free it
-runs the same cleanup in the background, so the job starts at once. Below that it waits.
+runs the same cleanup in the background, without the Docker prune, so the job starts at once. Below
+that it waits for everything.

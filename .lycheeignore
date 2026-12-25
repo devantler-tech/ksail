@@ -96,3 +96,7 @@ https://token.actions.githubusercontent.com/
 # Hetzner Cloud API (authenticated REST endpoint called by the system test with a
 # bearer token; an unauthenticated link check gets 401 by design)
 https://api.hetzner.cloud/
+
+# KSail usage counts (accepts only POST; a link check sends GET and gets 404 by
+# design)
+https://usage.platform.devantler.tech/v1/metrics

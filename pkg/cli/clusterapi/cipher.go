@@ -22,6 +22,8 @@ var _ api.CipherService = (*Service)(nil)
 const (
 	cipherFormatJSON    = "json"
 	agePrivateKeyPrefix = "AGE-SECRET-KEY-"
+	// agePostQuantumRecipientPrefix starts age's post-quantum public keys.
+	agePostQuantumRecipientPrefix = "age1pq1"
 )
 
 // secretFileExtension maps a requested format to a temp-file extension so SOPS selects the matching
@@ -146,7 +148,7 @@ func (s *Service) DecryptSecret(_ context.Context, encrypted, format string) (st
 				return nil, err
 			}
 
-			identities, err := localX25519Identities(recipients)
+			identities, err := localAgeIdentities(recipients)
 			if err != nil {
 				return nil, err
 			}
@@ -163,8 +165,9 @@ func (s *Service) DecryptSecret(_ context.Context, encrypted, format string) (st
 
 // validateAgeOnlySOPSMetadata enforces the local UI secret boundary before invoking SOPS'
 // local keyservice. NewLocalClient supports every SOPS master-key backend described in the
-// document metadata (KMS, Vault, PGP, etc.); the UI intentionally supports local X25519 age keys
-// only. It returns the validated recipients so identity loading can be restricted to matching keys.
+// document metadata (KMS, Vault, PGP, etc.); the UI intentionally supports local age keys
+// (X25519 and post-quantum) only. It returns the validated recipients so identity loading can be
+// restricted to matching keys.
 func validateAgeOnlySOPSMetadata(path string, inputStore sops.Store) (map[string]struct{}, error) {
 	content, err := os.ReadFile(path) //nolint:gosec // G304: path is our 0600 temp file.
 	if err != nil {
@@ -188,16 +191,16 @@ func validateAgeOnlySOPSMetadata(path string, inputStore sops.Store) (map[string
 				)
 			}
 
-			recipient, parseErr := age.ParseX25519Recipient(ageKey.Recipient)
+			recipient, parseErr := normalizeAgeRecipient(ageKey.Recipient)
 			if parseErr != nil {
 				return nil, fmt.Errorf(
-					"%w: SOPS decrypt supports only X25519 age recipients: %w",
+					"%w: SOPS decrypt supports only X25519 and post-quantum age recipients: %w",
 					api.ErrInvalid,
 					parseErr,
 				)
 			}
 
-			recipients[recipient.String()] = struct{}{}
+			recipients[recipient] = struct{}{}
 		}
 	}
 
@@ -211,10 +214,30 @@ func validateAgeOnlySOPSMetadata(path string, inputStore sops.Store) (map[string
 	return recipients, nil
 }
 
-// localX25519Identities parses only local X25519 private keys whose recipients were validated in
+// normalizeAgeRecipient parses a post-quantum or X25519 age public key and returns its canonical
+// form. SSH and plugin recipients are refused.
+func normalizeAgeRecipient(value string) (string, error) {
+	if strings.HasPrefix(value, agePostQuantumRecipientPrefix) {
+		recipient, err := age.ParseHybridRecipient(value)
+		if err != nil {
+			return "", fmt.Errorf("parse post-quantum recipient: %w", err)
+		}
+
+		return recipient.String(), nil
+	}
+
+	recipient, err := age.ParseX25519Recipient(value)
+	if err != nil {
+		return "", fmt.Errorf("parse X25519 recipient: %w", err)
+	}
+
+	return recipient.String(), nil
+}
+
+// localAgeIdentities parses only local age private keys whose recipients were validated in
 // the document metadata. Supplying a non-empty parsed identity set prevents SOPS from consulting
 // command-, SSH-, environment-, or user-config identity sources during decryption.
-func localX25519Identities(recipients map[string]struct{}) (sopsage.ParsedIdentities, error) {
+func localAgeIdentities(recipients map[string]struct{}) (sopsage.ParsedIdentities, error) {
 	keyPath, err := sopsclient.GetAgeKeyPath()
 	if err != nil {
 		return nil, fmt.Errorf("resolve age key path: %w", err)
@@ -236,12 +259,12 @@ func localX25519Identities(recipients map[string]struct{}) (sopsage.ParsedIdenti
 			continue
 		}
 
-		identity, parseErr := age.ParseX25519Identity(line)
+		identity, recipient, parseErr := sopsclient.ParseAgeIdentity(line)
 		if parseErr != nil {
 			continue
 		}
 
-		if _, ok := recipients[identity.Recipient().String()]; ok {
+		if _, ok := recipients[recipient]; ok {
 			identities = append(identities, identity)
 		}
 	}
@@ -253,7 +276,7 @@ func localX25519Identities(recipients map[string]struct{}) (sopsage.ParsedIdenti
 
 	if len(identities) == 0 {
 		return nil, fmt.Errorf(
-			"%w: no local X25519 identity matches the SOPS recipients",
+			"%w: no local age key matches the SOPS recipients",
 			api.ErrInvalid,
 		)
 	}

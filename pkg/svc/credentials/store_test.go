@@ -259,7 +259,7 @@ func TestKeyringStore_WrapsBackendErrors(t *testing.T) {
 func TestDetectStore_ReturnsKeyringWhenAvailable(t *testing.T) {
 	keyring.MockInit()
 
-	store, available := credentials.DetectStore()
+	store, available := credentials.DetectStoreForTest(true)
 
 	assert.True(t, available)
 	assert.IsType(t, credentials.KeyringStore{}, store)
@@ -268,7 +268,7 @@ func TestDetectStore_ReturnsKeyringWhenAvailable(t *testing.T) {
 func TestDetectStore_FallsBackToMemoryWhenProbeFails(t *testing.T) {
 	keyring.MockInitWithError(errKeyring)
 
-	store, available := credentials.DetectStore()
+	store, available := credentials.DetectStoreForTest(true)
 
 	assert.False(t, available)
 	assert.IsType(t, &credentials.MemoryStore{}, store)
@@ -280,4 +280,29 @@ func TestDetectStore_FallsBackToMemoryWhenProbeFails(t *testing.T) {
 	require.NoError(t, err)
 	assert.True(t, present)
 	assert.Equal(t, "eu-central-1", value)
+}
+
+func TestDetectStore_NeverWritesWithoutASystemStore(t *testing.T) {
+	seedProbe(t)
+
+	store, available := credentials.DetectStoreForTest(false)
+
+	assert.False(t, available)
+	assert.IsType(t, &credentials.MemoryStore{}, store)
+	assertProbeUntouched(t)
+}
+
+// seedProbe mocks the keyring and fills the entry that detection would write and then delete.
+func seedProbe(t *testing.T) {
+	t.Helper()
+	keyring.MockInit()
+	require.NoError(t, keyring.Set("ksail", "ksail.store.probe", "untouched"))
+}
+
+func assertProbeUntouched(t *testing.T) {
+	t.Helper()
+
+	value, err := keyring.Get("ksail", "ksail.store.probe")
+	require.NoError(t, err)
+	assert.Equal(t, "untouched", value)
 }
