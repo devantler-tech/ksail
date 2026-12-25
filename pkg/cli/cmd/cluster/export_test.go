@@ -57,6 +57,39 @@ func ExportReconcileClusterVersions(
 	return orchestrator.reconcileClusterVersions(provisioner)
 }
 
+// ExportReconcileVersions reconciles both versions with an injected registry.
+func ExportReconcileVersions(
+	cmd *cobra.Command,
+	upgrader clusterupdate.Upgrader,
+	resolver versionresolver.Resolver,
+	dryRun bool,
+) error {
+	orchestrator := &updateOrchestrator{
+		cmd: cmd, ctx: &localregistry.Context{ClusterCfg: &v1alpha1.Cluster{}},
+		clusterName: "demo", dryRun: dryRun,
+	}
+
+	_, err := orchestrator.reconcileVersions(upgrader, resolver)
+
+	return err
+}
+
+// ExportVersionDrift returns the version changes that diff reports.
+func ExportVersionDrift(
+	cmd *cobra.Command,
+	upgrader clusterupdate.Upgrader,
+	resolver versionresolver.Resolver,
+	current *clusterupdate.VersionInfo,
+) *clusterupdate.UpdateResult {
+	diff := &clusterupdate.UpdateResult{}
+	ctx := &localregistry.Context{ClusterCfg: &v1alpha1.Cluster{}}
+
+	mergeDimensionsDrift(cmd, diff, resolver, upgrader, current,
+		versionDimensions(ctx, upgrader, current))
+
+	return diff
+}
+
 // ExportExecuteVersionUpgrade exercises discovery and rolling steps with an injected registry.
 func ExportExecuteVersionUpgrade(
 	cmd *cobra.Command,
