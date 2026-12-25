@@ -45,15 +45,14 @@ With Docker running, on Linux or an Apple Silicon Mac:
 
 ```bash
 brew install --cask devantler-tech/tap/ksail
-
-mkdir ksail-demo && cd ksail-demo
-ksail project init --name ksail-demo
-ksail cluster create
+ksail cluster create --name ksail-demo
 ```
 
-Now you have a cluster. `ksail cluster delete` removes it again. No Homebrew?
-<span data-umami-event="home-try-install">[See the other ways to install](/installation/)</span>, or
-<span data-umami-event="home-try-quickstart">[deploy your first workload](/start/quickstart/)</span>.
+Now you have a cluster. `ksail cluster delete --name ksail-demo` removes it again. No Homebrew?
+<span data-umami-event="home-try-install">[See the other ways to install](/installation/)</span>.
+
+For a project that keeps its settings in files and has something deployed to it,
+<span data-umami-event="home-try-quickstart">[follow the quickstart](/start/quickstart/)</span>.
 
 <DemoVideo
   src="/demos/cluster-lifecycle.mp4"

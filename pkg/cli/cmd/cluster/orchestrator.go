@@ -415,6 +415,43 @@ func (o *updateOrchestrator) checkPinnedKubernetes(
 	return nil
 }
 
+// ErrKubernetesNotSupported is returned when the pinned Kubernetes version does not fit the
+// distribution version that the update ends on.
+var ErrKubernetesNotSupported = errors.New("pinned versions do not fit together")
+
+// checkKubernetesRunsOn refuses a pinned Kubernetes version that the distribution version cannot
+// run. The distribution is upgraded first, so the refusal would otherwise come when all nodes are
+// upgraded. A recreated cluster starts at any version.
+func (o *updateOrchestrator) checkKubernetesRunsOn(
+	upgrader clusterupdate.Upgrader,
+	current *clusterupdate.VersionInfo,
+	distributionVersion string,
+) error {
+	pin := o.pinnedKubernetesVersion(upgrader)
+
+	limiter, ok := upgrader.(clusterupdate.KubernetesVersionLimiter)
+	if !ok || pin == "" || !upgradesDistributionInPlace(upgrader) {
+		return nil
+	}
+
+	target, reason, err := normalizePinnedVersion(pin, current.KubernetesVersion)
+	if err != nil || reason != pinnedVersionProceed {
+		return err
+	}
+
+	if limiter.SupportsKubernetesVersion(distributionVersion, target) {
+		return nil
+	}
+
+	return fmt.Errorf(
+		"%w: %s %s cannot run Kubernetes %s; nothing was upgraded, so change one of the two versions",
+		ErrKubernetesNotSupported,
+		o.ctx.ClusterCfg.Spec.Cluster.Distribution,
+		distributionVersion,
+		target,
+	)
+}
+
 // reconcileDistributionVersion reconciles the distribution (OS) version: it caps
 // at spec.cluster.talos.version when that pin is set (Talos), otherwise it follows
 // the latest stable version discovered from the OCI registry.
@@ -423,8 +460,22 @@ func (o *updateOrchestrator) reconcileDistributionVersion(
 	resolver versionresolver.Resolver,
 	currentVersions *clusterupdate.VersionInfo,
 ) (bool, error) {
+	accepts := func(distributionVersion string) error {
+		return o.checkKubernetesRunsOn(upgrader, currentVersions, distributionVersion)
+	}
+
 	if pin := upgrader.PinnedDistributionVersion(); pin != "" {
 		target, reason, err := normalizePinnedVersion(pin, currentVersions.DistributionVersion)
+		if err != nil {
+			return false, err
+		}
+
+		final := target
+		if reason == pinnedVersionNewer {
+			final = currentVersions.DistributionVersion
+		}
+
+		err = accepts(final)
 		if err != nil {
 			return false, err
 		}
@@ -447,6 +498,7 @@ func (o *updateOrchestrator) reconcileDistributionVersion(
 		currentVersion: currentVersions.DistributionVersion,
 		suffix:         upgrader.VersionSuffix(),
 		applyFn:        upgrader.UpgradeDistribution,
+		accepts:        accepts,
 	})
 }
 
@@ -541,6 +593,8 @@ type versionUpgradeParams struct {
 	applyFn        upgradeFunc
 	// supported leaves out versions the cluster cannot run.
 	supported []func(versionresolver.Version) bool
+	// accepts refuses the version the upgrade ends on, before anything changes.
+	accepts func(version string) error
 }
 
 // skipsUpgrade reports whether the upgrader would skip an upgrade to a version, and says why.
@@ -573,10 +627,7 @@ func (o *updateOrchestrator) executeVersionUpgrade(params versionUpgradeParams) 
 		Writer: progressWriter(o.cmd),
 	})
 
-	path, err := versionresolver.ComputeUpgradePath(
-		o.cmd.Context(), params.resolver, params.imageRef, params.currentVersion, params.suffix,
-		params.supported...,
-	)
+	path, err := o.acceptedUpgradePath(params)
 	if err != nil {
 		if params.upgradeType == distributionLabel &&
 			errors.Is(err, versionresolver.ErrNoUpgradesAvailable) {
@@ -615,6 +666,34 @@ func (o *updateOrchestrator) executeVersionUpgrade(params versionUpgradeParams) 
 	return o.applyVersionUpgradePath(params, path)
 }
 
+// acceptedUpgradePath computes the upgrade path, and refuses it when the version it ends on, or the
+// running one when there is nothing newer, is not accepted.
+func (o *updateOrchestrator) acceptedUpgradePath(
+	params versionUpgradeParams,
+) ([]versionresolver.UpgradeStep, error) {
+	path, err := versionresolver.ComputeUpgradePath(
+		o.cmd.Context(), params.resolver, params.imageRef, params.currentVersion, params.suffix,
+		params.supported...,
+	)
+	if err != nil && !errors.Is(err, versionresolver.ErrNoUpgradesAvailable) {
+		return nil, fmt.Errorf("failed to compute %s upgrade path: %w", params.upgradeType, err)
+	}
+
+	if params.accepts != nil {
+		final := params.currentVersion
+		if err == nil {
+			final = path[len(path)-1].Version.Original
+		}
+
+		acceptErr := params.accepts(final)
+		if acceptErr != nil {
+			return nil, acceptErr
+		}
+	}
+
+	return path, err //nolint:wrapcheck // ErrNoUpgradesAvailable, which the caller handles.
+}
+
 // prepareVersionUpgrade settles the planned changes, and then the CNI that a distribution upgrade
 // needs. It returns whether the upgrade should proceed.
 func (o *updateOrchestrator) prepareVersionUpgrade(params versionUpgradeParams) (bool, error) {
@@ -643,7 +722,7 @@ func (o *updateOrchestrator) handleUpgradePathError(
 		return false, nil
 	}
 
-	return false, fmt.Errorf("failed to compute %s upgrade path: %w", upgradeType, err)
+	return false, err
 }
 
 // reportVersionUpgradeDryRun prints the computed upgrade path without applying it.
