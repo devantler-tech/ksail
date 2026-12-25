@@ -38,6 +38,23 @@ var (
 	ErrStorageHealthTimeout = errors.New(
 		"timed out waiting for storage volumes to become healthy between nodes",
 	)
+	// ErrPoolServerHoldsStorage is returned when an autoscaler server is not deleted
+	// because a Longhorn volume still needs the copy on it.
+	ErrPoolServerHoldsStorage = errors.New(
+		"server left running: it holds volume copies that do not exist in full on other ready " +
+			"servers; have Longhorn evict the copies from it, then run the update again",
+	)
+	// ErrPoolServerStorageUnconfirmed is returned when an autoscaler server is not deleted
+	// because the health of the storage volumes could not be confirmed in time.
+	ErrPoolServerStorageUnconfirmed = errors.New(
+		"server left running: storage could not be confirmed healthy",
+	)
+	errVolumesMissCopies = errors.New(
+		"volumes miss a copy or do not report their health",
+	)
+	errVolumeCopiesUnknown = errors.New(
+		"volume does not say how many copies it wants",
+	)
 	// ErrNotImplemented is returned when a method is not yet implemented.
 	ErrNotImplemented = errors.New("not implemented")
 	// ErrIPv6NotSupported is returned when IPv6 addresses are used but not supported.

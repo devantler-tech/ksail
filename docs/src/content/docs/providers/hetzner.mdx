@@ -502,7 +502,16 @@ To keep them on the baseline, when a `ksail cluster update` changes the Talos or
 1. Rebuilds the Talos snapshot at the new version and refreshes the `cluster-autoscaler-config` Secret (so **new** autoscaler nodes boot the new version), then restarts the cluster-autoscaler to load it.
 2. **Recycles the existing autoscaler nodes** so they follow the new baseline instead of drifting: after the restarted autoscaler is ready, each autoscaler node is cordoned and drained one at a time (through the Kubernetes eviction API, honoring PodDisruptionBudgets) and its Hetzner server is deleted. The cluster-autoscaler then provisions any still-needed capacity from the refreshed snapshot on demand.
 
-This mirrors the upstream Cluster Autoscaler model — the autoscaler owns node _creation_, so KSail removes the stale nodes and lets the autoscaler replace them rather than upgrading ephemeral, compute-only nodes in place. Recycling runs only when the version actually changes; a no-op `cluster update` leaves autoscaler nodes untouched.
+This mirrors the upstream Cluster Autoscaler model — the autoscaler owns node _creation_, so KSail removes the stale nodes and lets the autoscaler replace them rather than upgrading them in place. A new Talos version, a new set of Talos system extensions and a change to the kernel arguments all lead to a recycle. A no-op `cluster update` leaves autoscaler nodes untouched.
+
+**Autoscaler nodes that hold Longhorn storage.** Deleting a server also deletes its disks, so KSail checks [Longhorn](https://longhorn.io) before it empties each autoscaler node, and again before it deletes the server. This check is always on and does not depend on `storageHealthTimeout`. The server is deleted only when:
+
+- every attached volume has all its copies, and
+- every volume with a copy on this server, attached or detached, has its full number of healthy copies on other servers that are ready.
+
+If volumes are rebuilding, or storage cannot be read, KSail waits for up to `spec.cluster.talos.drainTimeout` (10 minutes by default). If the server still holds a copy that is needed, KSail does not wait, because waiting does not move copies. In both cases the update fails with a message that names the volumes, the server keeps running, and the remaining autoscaler nodes are not touched. The next `ksail cluster update` tries again.
+
+To let the update continue, have Longhorn [evict the copies](https://longhorn.io/docs/latest/nodes-and-volumes/nodes/disks-or-nodes-eviction/) from the server first. This needs enough free space on other servers. KSail does not check other kinds of storage that live on a server, such as local-path volumes.
 
 > [!NOTE]
 > Recycling drains nodes one at a time, so a strict PodDisruptionBudget can slow or block it. Pods that cannot be evicted within the drain timeout fail the update so the condition surfaces rather than abruptly evicting workloads.
