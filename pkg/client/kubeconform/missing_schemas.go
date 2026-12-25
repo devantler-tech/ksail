@@ -41,7 +41,6 @@ type missingSchemas struct {
 	// schemaURLs lists every address at which the engine asks for a type's schema, in
 	// order. The record is named after the last one, so it stands for all of them.
 	schemaURLs func(sig *resource.Signature) []string
-	skipKinds  []string
 }
 
 // known reports whether every source recently had no schema for the type. A schema
@@ -64,15 +63,10 @@ func (m *missingSchemas) known(sig *resource.Signature) bool {
 }
 
 // remember records that no source has a schema for a type the engine skipped.
-// The engine also skips excluded kinds, and types whose schema it downloaded but
-// could not read. Neither says that the schema is missing. An unwritten record only
-// means that the next run asks again.
+// The engine also skips types whose schema it downloaded but could not read. That does
+// not say that the schema is missing. An unwritten record only means that the next run
+// asks again.
 func (m *missingSchemas) remember(sig *resource.Signature) {
-	if slices.Contains(m.skipKinds, sig.Kind) ||
-		slices.Contains(m.skipKinds, sig.GroupVersionKind()) {
-		return
-	}
-
 	if m.cached(sig) {
 		return
 	}

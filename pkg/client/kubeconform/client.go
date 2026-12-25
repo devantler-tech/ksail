@@ -12,7 +12,9 @@ import (
 	"time"
 
 	"github.com/devantler-tech/ksail/v7/pkg/client/netretry"
+	"github.com/yannh/kubeconform/pkg/resource"
 	"github.com/yannh/kubeconform/pkg/validator"
+	"golang.org/x/sync/singleflight"
 	k8syaml "k8s.io/apimachinery/pkg/util/yaml"
 )
 
@@ -52,6 +54,8 @@ type Client struct {
 	catalogBaseURL string
 	// registryBaseURL is where the schemas of Kubernetes' own types are looked up.
 	registryBaseURL string
+	// downloads lets validations that run at the same time share one download.
+	downloads singleflight.Group
 }
 
 // NewClient creates a new kubeconform client.
@@ -321,7 +325,19 @@ func (c *Client) createValidator(opts *ValidationOptions) (validator.Validator, 
 		return c.createDefaultValidator(opts, schemaLocations)
 	}
 
-	return c.createValidatorWithLocations(opts, schemaLocations)
+	only, err := c.newSourceValidator(opts)
+	if err != nil {
+		return nil, err
+	}
+
+	sources, err := c.newSources(opts, schemaLocations)
+	if err != nil {
+		return nil, err
+	}
+
+	only.sources = func(*resource.Signature) []*schemaSource { return sources }
+
+	return only, nil
 }
 
 // validationSchemaLocations preserves native order without letting an empty
@@ -358,43 +374,4 @@ func (c *Client) validationSchemaLocations(opts *ValidationOptions) ([]string, e
 	}
 
 	return schemaLocations, nil
-}
-
-// createValidatorWithLocations keeps schema choice independent of the native
-// validator's cache, TLS and validation settings.
-func (c *Client) createValidatorWithLocations(
-	opts *ValidationOptions,
-	schemaLocations []string,
-) (validator.Validator, error) {
-	// Convert skip kinds to map
-	skipKinds := make(map[string]struct{})
-	for _, kind := range opts.SkipKinds {
-		skipKinds[kind] = struct{}{}
-	}
-
-	cacheDir := opts.cacheDirectory()
-
-	err := os.MkdirAll(cacheDir, schemaCacheDirPerm)
-	if err != nil {
-		return nil, fmt.Errorf("create schema cache directory: %w", err)
-	}
-
-	// Create validator options
-	validatorOpts := validator.Opts{
-		SkipKinds:            skipKinds,
-		RejectKinds:          make(map[string]struct{}),
-		KubernetesVersion:    schemaKubernetesVersion,
-		Strict:               opts.Strict,
-		IgnoreMissingSchemas: opts.IgnoreMissingSchemas,
-		SkipTLS:              false,
-		Cache:                cacheDir,
-		Debug:                false,
-	}
-
-	v, err := validator.New(schemaLocations, validatorOpts)
-	if err != nil {
-		return nil, fmt.Errorf("failed to create validator: %w", err)
-	}
-
-	return v, nil
 }
