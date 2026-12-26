@@ -65,6 +65,30 @@ func TestRolloutRestartDeploymentsByLabel_StampsAnnotation(t *testing.T) {
 		"existing pod-template annotations must be preserved")
 }
 
+// The same timestamp twice leaves the pod template unchanged, and then nothing restarts.
+func TestRolloutRestartDeploymentsByLabel_TwiceInOneSecond(t *testing.T) {
+	t.Parallel()
+
+	clientset := k8sfake.NewClientset(newLabeledDeployment("cluster-autoscaler", nil))
+	stamps := map[string]bool{}
+
+	for range 2 {
+		_, err := k8s.RolloutRestartDeploymentsByLabel(
+			t.Context(), clientset, "kube-system", autoscalerSelector,
+		)
+		require.NoError(t, err)
+
+		deployment, err := clientset.AppsV1().Deployments("kube-system").Get(
+			t.Context(), "cluster-autoscaler", metav1.GetOptions{},
+		)
+		require.NoError(t, err)
+
+		stamps[deployment.Spec.Template.Annotations[k8s.RolloutRestartAnnotation]] = true
+	}
+
+	assert.Len(t, stamps, 2)
+}
+
 func TestRolloutRestartDeploymentsByLabel_NoMatchIsNotError(t *testing.T) {
 	t.Parallel()
 
