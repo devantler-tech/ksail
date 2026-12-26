@@ -165,6 +165,7 @@ func TestSetupInstance_LoadRESTConfigError(t *testing.T) {
 //nolint:paralleltest // Mutates shared test seams exposed by export_test.go.
 func TestWaitForFluxReady_LoadRESTConfigError(t *testing.T) {
 	usedContext := ""
+
 	restoreREST := fluxinstaller.SetLoadRESTConfig(
 		func(_, kubeContext string) (*rest.Config, error) {
 			usedContext = kubeContext
