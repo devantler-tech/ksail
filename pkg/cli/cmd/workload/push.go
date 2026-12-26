@@ -1,6 +1,8 @@
 package workload
 
 import (
+	"cmp"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -16,6 +18,12 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
 )
+
+// httpsPort is the port of a registry address that has none.
+const httpsPort = 443
+
+// ErrRegistryPortRequired is returned when a registry has a name without a dot and no port.
+var ErrRegistryPortRequired = errors.New("a registry name without a dot needs a port")
 
 // NewPushCmd creates the workload push command.
 func NewPushCmd() *cobra.Command {
@@ -321,7 +329,10 @@ func resolvePushParams(
 	}
 
 	// Override with OCI reference values if provided
-	applyOCIRefOverrides(params, ociRef)
+	err = applyOCIRefOverrides(params, ociRef)
+	if err != nil {
+		return nil, err
+	}
 
 	// Fallback repository from source directory if not set.
 	// Use the original (pre-canonicalized) sourceDir so the repo name
@@ -385,23 +396,15 @@ func detectRegistry(
 	return registryInfo, nil
 }
 
-// applyOCIRefOverrides applies OCI reference values to params if provided. The port and login of the
-// detected registry belong to that registry, so they are not used for another one.
-func applyOCIRefOverrides(params *pushParams, ociRef *oci.Reference) {
+// applyOCIRefOverrides applies OCI reference values to params if provided.
+func applyOCIRefOverrides(params *pushParams, ociRef *oci.Reference) error {
 	if ociRef == nil {
-		return
+		return nil
 	}
 
-	otherHost := ociRef.Host != "" && !strings.EqualFold(ociRef.Host, params.Host)
-	otherPort := ociRef.Port > 0 && ociRef.Port != params.Port
-
-	if otherHost {
-		params.Host = ociRef.Host
-	}
-
-	if otherHost || otherPort {
-		params.Port = ociRef.Port
-		params.Username, params.Password = "", ""
+	err := applyRegistryAddress(params, ociRef)
+	if err != nil {
+		return err
 	}
 
 	if ociRef.FullRepository() != "" {
@@ -411,6 +414,42 @@ func applyOCIRefOverrides(params *pushParams, ociRef *oci.Reference) {
 	if ociRef.Ref != "" {
 		params.Ref = ociRef.Ref
 	}
+
+	return nil
+}
+
+// applyRegistryAddress applies the host and port of the OCI reference. The port and login of the
+// detected registry belong to that registry, so they are not used for another one.
+func applyRegistryAddress(params *pushParams, ociRef *oci.Reference) error {
+	otherHost := ociRef.Host != "" && !strings.EqualFold(ociRef.Host, params.Host)
+	otherPort := ociRef.Port > 0 && ociRef.Port != cmp.Or(params.Port, httpsPort)
+
+	if otherHost && ociRef.Port == 0 && isRepositoryName(ociRef.Host) {
+		return fmt.Errorf(
+			"%w: use oci://%[2]s:<port>/%[3]s, or oci://docker.io/%[2]s/%[3]s for Docker Hub",
+			ErrRegistryPortRequired, ociRef.Host, ociRef.FullRepository(),
+		)
+	}
+
+	if otherHost {
+		params.Host, params.Port = ociRef.Host, 0
+	}
+
+	if ociRef.Port > 0 {
+		params.Port = ociRef.Port
+	}
+
+	if otherHost || otherPort {
+		params.Username, params.Password = "", ""
+	}
+
+	return nil
+}
+
+// isRepositoryName reports whether a host without a port would be read as the first part of a
+// repository on Docker Hub.
+func isRepositoryName(host string) bool {
+	return host != "localhost" && !strings.Contains(host, ".")
 }
 
 // newPushParamsFromOCIRef creates push params when a complete OCI reference is provided.

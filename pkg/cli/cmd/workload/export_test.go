@@ -830,7 +830,12 @@ func ExportPushAddress(
 	}
 
 	params := &pushParams{Host: host, Port: port, Username: username, Password: password}
-	applyOCIRefOverrides(params, ref)
+
+	err = applyOCIRefOverrides(params, ref)
+	if err != nil {
+		return "", "", err
+	}
+
 	display, _ := formatRegistryEndpoints(params)
 
 	return display, params.Username, nil

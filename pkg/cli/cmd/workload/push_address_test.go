@@ -43,6 +43,40 @@ func TestPushAddressKeepsPortAndLoginForTheSameRegistryOnly(t *testing.T) {
 	}
 }
 
+func TestPushAddressKeepsLoginForTheDefaultPort(t *testing.T) {
+	t.Parallel()
+
+	address, user, err := workload.ExportPushAddress(
+		"project.test", 0, "user", "test-value", "oci://:443/app:v1",
+	)
+
+	require.NoError(t, err)
+	assert.Equal(t, "project.test:443/app:v1", address)
+	assert.Equal(t, "user", user)
+}
+
+func TestPushAddressNeedsAPortForANameWithoutADot(t *testing.T) {
+	t.Parallel()
+
+	_, _, err := workload.ExportPushAddress(
+		"project.test", 5050, "user", "test-value", "oci://my-registry/app:v1",
+	)
+
+	require.ErrorIs(t, err, workload.ErrRegistryPortRequired)
+	require.ErrorContains(
+		t,
+		err,
+		"oci://my-registry:<port>/app, or oci://docker.io/my-registry/app",
+	)
+
+	address, _, err := workload.ExportPushAddress(
+		"project.test", 5050, "user", "test-value", "oci://localhost/app:v1",
+	)
+
+	require.NoError(t, err)
+	assert.Equal(t, "localhost/app:v1", address)
+}
+
 // signInRegistry asks for a login on every request. It returns its port and how many logins it got.
 func signInRegistry(t *testing.T) (uint16, *atomic.Int32) {
 	t.Helper()
