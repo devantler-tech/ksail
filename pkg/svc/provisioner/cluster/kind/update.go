@@ -65,12 +65,7 @@ func (k *Provisioner) DiffConfig(
 		})
 	}
 
-	notices, err := k.nodeCountNotices(ctx, name)
-	if err != nil {
-		return nil, err
-	}
-
-	result.Notices = notices
+	result.Notices = k.nodeCountNotices(ctx, name)
 
 	return result, nil
 }
@@ -78,27 +73,30 @@ func (k *Provisioner) DiffConfig(
 // nodeCountNotices says when the cluster has other nodes than the config. It never asks for a new
 // cluster: the nodes may come from "cluster create --workers", which no file records, and a
 // recreation would delete the cluster's data. Stopped nodes count, they are still part of it.
-func (k *Provisioner) nodeCountNotices(ctx context.Context, name string) ([]string, error) {
+// Nodes that cannot be listed are a notice too, so they neither stop an update nor read as no drift.
+func (k *Provisioner) nodeCountNotices(ctx context.Context, name string) []string {
 	if k.nested || k.infraProvider == nil || k.kindConfig == nil {
-		return nil, nil
+		return nil
 	}
 
 	nodes, err := k.infraProvider.ListNodes(ctx, setName(name, k.kindConfig.Name))
 	if err != nil {
-		return nil, fmt.Errorf("list Kind nodes: %w", err)
+		return []string{fmt.Sprintf(
+			"cannot tell whether the cluster has the nodes that the project asks for: %v", err,
+		)}
 	}
 
 	runningControlPlanes, runningWorkers := runningNodeCounts(nodes)
 
 	// Every Kind cluster has a control plane. Without one, there is no cluster to compare with.
 	if runningControlPlanes == 0 {
-		return nil, nil
+		return nil
 	}
 
 	controlPlanes, workers := configuredNodeCounts(k.kindConfig)
 
 	if runningControlPlanes == controlPlanes && runningWorkers == workers {
-		return nil, nil
+		return nil
 	}
 
 	return []string{fmt.Sprintf(
@@ -108,7 +106,7 @@ func (k *Provisioner) nodeCountNotices(ctx context.Context, name string) ([]stri
 			"the cluster's data",
 		describeNodes(runningControlPlanes, runningWorkers),
 		describeNodes(controlPlanes, workers),
-	)}, nil
+	)}
 }
 
 // runningNodeCounts returns how many of the nodes are control planes and how many are workers.

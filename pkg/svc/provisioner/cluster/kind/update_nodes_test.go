@@ -109,17 +109,20 @@ func TestProvisioner_DiffConfig_NodeCounts(t *testing.T) {
 	}
 }
 
-// Without the list of nodes, update must not say that nothing changed.
+// Without the list of nodes, update goes on, but neither update nor diff may say that nothing differs.
 func TestProvisioner_DiffConfig_NodeListFails(t *testing.T) {
 	t.Parallel()
 
 	infra := provider.NewMockProvider()
 	infra.On("ListNodes", mock.Anything, "dev").Return(nil, provider.ErrProviderUnavailable)
 
-	_, err := kindprovisioner.NewProvisioner(configuredNodes(), "", nil, infra).DiffConfig(
+	result, err := kindprovisioner.NewProvisioner(configuredNodes(), "", nil, infra).DiffConfig(
 		t.Context(), "dev", &v1alpha1.ClusterSpec{}, &v1alpha1.ClusterSpec{},
 	)
-	require.ErrorIs(t, err, provider.ErrProviderUnavailable)
+	require.NoError(t, err)
+	assert.Empty(t, result.AllChanges())
+	require.Len(t, result.Notices, 1)
+	assert.Contains(t, result.Notices[0], provider.ErrProviderUnavailable.Error())
 }
 
 // A nested cluster runs in one pod that is labelled as a control plane, so its nodes are not known.
