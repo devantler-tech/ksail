@@ -35,9 +35,10 @@ For the warm trial, enable `dockerhub_anonymous_warm` and `run_system_tests` and
 nested clusters. The warm trial requires validated mirror and node archives from main for the
 current recipe. A recipe change first needs a merge queue run that prepared those images and
 reached main. The producer serves the Docker Hub inventory from an isolated registry with no
-upstream. Each consumer verifies the loaded tags against the image configs in its archive,
-including all six KWOK images on KWOK runners. A digest pull may register a missing mapping
-only if it resolves to the same platform image config. Ordinary runs keep their fallback.
+upstream. Each consumer checks that Docker and the runner agree on the platform and that
+each archived config matches it. It verifies the loaded tags against those configs, including
+all six KWOK images on KWOK runners. A digest pull may register a missing mapping only if
+it resolves to the same platform image config. Ordinary runs keep their fallback.
 
 The standalone k3k sentinel and Hetzner dispatches accept only the cold option,
 `dockerhub_anonymous`. The sentinel skips mirror-cache restore. A Hetzner dispatch with

@@ -9,6 +9,8 @@ trap 'rm -rf "$work"' EXIT
 cd "$work"
 mkdir bin nodes
 export PATH="$work/bin:$PATH"
+export RUNNER_OS=Linux RUNNER_ARCH=X64 SERVER_PLATFORM=linux/amd64 DOCKER_DEFAULT_PLATFORM=
+export IMAGE_ARCH=amd64
 
 # Keep the fixture independent of which tags Dependabot last updated.
 for manager in k3d kind talos; do
@@ -26,6 +28,10 @@ cat >bin/docker <<'SH'
 #!/usr/bin/env bash
 set -euo pipefail
 case $1 in
+version)
+	[[ $2 == --format && $3 == '{{.Server.Os}}/{{.Server.Arch}}' ]] || exit 94
+	echo "$SERVER_PLATFORM"
+	;;
 load)
 	[[ $MODE != load-failed ]] || exit 1
 	while read -r tag id manifest; do
@@ -37,8 +43,10 @@ load)
 	;;
 image)
 	if [[ $2 == save ]]; then
-		[[ $3 == --platform && $4 == linux/amd64 && $5 == sha256:* ]] || exit 98
+		[[ $3 == --platform && ( $4 == linux/amd64 || $4 == linux/arm64 ) && $5 == sha256:* ]] || exit 98
 		config=$(awk -v id="$5" '$3==id {print $2; found=1} END {exit !found}' exports)
+		# The other platform exists too, with its own image config.
+		[[ $4 == "linux/$IMAGE_ARCH" ]] || config=other
 		[[ $MODE != containerd-wrong ]] || config=wrong
 		printf '[{"Config":"blobs/sha256/%s"}]' "${config#sha256:}" >manifest.json
 		tar -cf - manifest.json
@@ -48,7 +56,7 @@ image)
 	key=${5%@*}
 	if [[ $key != */* ]]; then key=docker.io/library/$key; elif [[ $key != *.*/* ]]; then key=docker.io/$key; fi
 	if [[ $5 == *@* ]]; then
-		if [[ $MODE != present && $MODE != wrong-existing ]]; then
+		if [[ $MODE != present && $MODE != containerd-present && $MODE != wrong-existing ]]; then
 			grep -Fxq -- "$5" pulled || exit 1
 			[[ $MODE != unresolved ]] || exit 1
 		fi
@@ -88,7 +96,7 @@ archive() {
 	: >"$out.tags"
 	: >descriptors
 	for tag in "$@"; do
-		printf '{"fixture":"%s","os":"linux","architecture":"amd64"}' "$tag" >config
+		printf '{"fixture":"%s","os":"linux","architecture":"%s"}' "$tag" "$IMAGE_ARCH" >config
 		config=$(blob config)
 		printf '{"config":{"digest":"%s"}}' "$config" >manifest
 		manifest=$(blob manifest)
@@ -124,14 +132,40 @@ trial() {
 	}
 }
 
-for node in k3s kind talos; do
-	manager=$node
-	[[ $node != k3s ]] || manager=k3d
-	tag=$(awk '/^FROM / {print $2;exit}' "pkg/fsutil/configmanager/$manager/Dockerfile")
-	tag=${tag%@*}
-	[[ $tag == *.*/* ]] || tag="docker.io/$tag"
-	archive "nodes/$node-node.tar" "$tag"
-done
+distribution() {
+	local node manager tag
+	for node in "$@"; do
+		manager=$node
+		[[ $node != k3s ]] || manager=k3d
+		tag=$(awk '/^FROM / {print $2;exit}' "pkg/fsutil/configmanager/$manager/Dockerfile")
+		tag=${tag%@*}
+		[[ $tag == *.*/* ]] || tag="docker.io/$tag"
+		archive "nodes/$node-node.tar" "$tag"
+	done
+}
+
+# A local multi-platform index can already contain the archived child.
+# That child must belong to this daemon before any digest pull is allowed.
+IMAGE_ARCH=arm64
+distribution k3s kind talos
+trial fail distribution containerd-present 0
+grep -Fq 'Archive platform mismatch' log
+trial fail distribution present 0
+grep -Fq 'Archive platform mismatch' log
+trial fail distribution registered 0
+SERVER_PLATFORM=linux/arm64 RUNNER_ARCH=ARM64 trial pass distribution containerd-present 0
+SERVER_PLATFORM=linux/arm64 RUNNER_ARCH=ARM64 trial pass distribution present 0
+
+IMAGE_ARCH=amd64
+distribution k3s kind talos
+# Even a mismatch in the last archive must fail before the first pull.
+IMAGE_ARCH=arm64 distribution talos
+trial fail distribution containerd 0
+grep -Fq 'Archive platform mismatch' log
+distribution talos
+RUNNER_ARCH=ARM64 trial fail distribution present 0
+DOCKER_DEFAULT_PLATFORM=linux/arm64 trial fail distribution containerd-present 0
+SERVER_PLATFORM=unknown trial fail distribution present 0
 trial pass distribution present 0
 trial pass distribution registered 3
 trial pass distribution containerd 3
@@ -153,6 +187,13 @@ echo 'FROM example:latest' >pkg/fsutil/configmanager/k3d/Dockerfile
 trial fail distribution no-digest 0
 
 mapfile -t tags < <(awk '/^FROM / {print $2}' "$kwok")
+IMAGE_ARCH=arm64
+archive nodes/kwok-control-plane.tar "${tags[@]}"
+trial fail kwok present 0
+grep -Fq 'Archive platform mismatch' log
+trial fail kwok containerd 0
+SERVER_PLATFORM=linux/arm64 RUNNER_ARCH=ARM64 trial pass kwok present 0
+IMAGE_ARCH=amd64
 archive nodes/kwok-control-plane.tar "${tags[@]}"
 trial pass kwok present 0
 trial pass kwok containerd 0
