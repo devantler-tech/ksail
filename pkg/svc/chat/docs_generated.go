@@ -8703,6 +8703,8 @@ func generatedDocumentation() string {
 		"- Sources are looked up only among the manifests that the same cluster folder delivers, so a variable that only another cluster defines is reported.\n",
 		"- If a source is not among those manifests, optional or not, or Flux only merges into it, it may define anything. An undefined variable then gives a warning instead of a failure.\n",
 		"- What a suspended Kustomization applies is not checked. If KSail cannot tell how Flux applies a folder, for example because two clusters patch it differently, that is reported too.\n",
+		"- A Flux Kustomization in a plain file is not checked if no `kustomization.yaml` includes that file. You get a warning that names the file: add a `kustomization.yaml` that lists it.\n",
+		"- Only a source named `flux-system` in the `flux-system` namespace is known to be this repository. If a Flux Kustomization reads another source but names a folder that exists here, you get a warning. Ignore it if that source is another repository.\n",
 		"- Flux 2.8 and earlier replace an undefined variable with nothing. If the `FluxInstance` in the same cluster folder or `spec.workload.flux.distributionVersion` pins such a version, or the `FluxInstance` turns off `StrictPostBuildSubstitutions`, you get a warning instead of a failure. A `FluxInstance` that no kustomization includes is not seen, so set `distributionVersion` then. Syntax that Flux cannot parse fails on every version, once at least one variable is defined.\n",
 		"\n",
 		"## Supported Substitution Syntax\n",
