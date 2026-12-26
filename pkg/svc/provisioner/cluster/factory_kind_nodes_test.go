@@ -1,11 +1,14 @@
 package clusterprovisioner_test
 
 import (
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/devantler-tech/ksail/v7/pkg/apis/cluster/v1alpha1"
 	kindconfigmanager "github.com/devantler-tech/ksail/v7/pkg/fsutil/configmanager/kind"
 	clusterprovisioner "github.com/devantler-tech/ksail/v7/pkg/svc/provisioner/cluster"
+	"github.com/devantler-tech/ksail/v7/pkg/svc/provisioner/registry"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"sigs.k8s.io/kind/pkg/apis/config/v1alpha4"
@@ -115,4 +118,68 @@ func TestKindMirrorMounts_FolderOutsideTheProject(t *testing.T) {
 		clusterprovisioner.ExportRemoveScaffoldedMirrorMounts(config, dir)
 		assert.Empty(t, config.Nodes[0].ExtraMounts, dir)
 	}
+}
+
+// TestKindMirrorMounts_UserFolderWithTheSameEnding checks that a registry mount from outside the project
+// stays when its path only ends like the mirrors folder (#9313).
+func TestKindMirrorMounts_UserFolderWithTheSameEnding(t *testing.T) {
+	t.Parallel()
+
+	const host = "registry.corp"
+
+	written := registry.GenerateScaffoldedHostsToml(registry.MirrorSpec{
+		Host: host, Remote: "https://upstream.example.com",
+	})
+
+	for name, testCase := range map[string]struct {
+		files map[string]string
+		stays bool
+	}{
+		"own configuration":  {files: map[string]string{"hosts.toml": "server = \"https://a\"\n"}, stays: true},
+		"certificate only":   {files: map[string]string{"ca.crt": "a certificate"}, stays: true},
+		"extra certificate":  {files: map[string]string{"hosts.toml": written, "ca.crt": "a"}, stays: true},
+		"written by init":    {files: map[string]string{"hosts.toml": written}},
+		"empty, from Docker": {},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			folder := filepath.Join(t.TempDir(), "mirrors", host)
+			require.NoError(t, os.MkdirAll(folder, 0o700))
+
+			for file, content := range testCase.files {
+				require.NoError(
+					t,
+					os.WriteFile(filepath.Join(folder, file), []byte(content), 0o600),
+				)
+			}
+
+			config := &v1alpha4.Cluster{Nodes: []v1alpha4.Node{{ExtraMounts: []v1alpha4.Mount{{
+				HostPath: folder, ContainerPath: "/etc/containerd/certs.d/" + host,
+			}}}}}
+			clusterprovisioner.ExportRemoveScaffoldedMirrorMounts(config, "mirrors")
+			assert.Equal(t, testCase.stays, len(config.Nodes[0].ExtraMounts) == 1)
+		})
+	}
+}
+
+// TestKindMirrorMounts_ChangedFileInTheProject checks that a changed file in the project's own mirrors
+// folder does not keep the mount: KSail reads the file and configures the mirror itself.
+//
+//nolint:paralleltest // Changes the working directory.
+func TestKindMirrorMounts_ChangedFileInTheProject(t *testing.T) {
+	t.Chdir(t.TempDir())
+
+	folder, err := filepath.Abs(filepath.Join("mirrors", "registry.corp"))
+	require.NoError(t, err)
+	require.NoError(t, os.MkdirAll(folder, 0o700))
+	require.NoError(t, os.WriteFile(
+		filepath.Join(folder, "hosts.toml"), []byte("server = \"https://a\"\n"), 0o600,
+	))
+
+	config := &v1alpha4.Cluster{Nodes: []v1alpha4.Node{{ExtraMounts: []v1alpha4.Mount{{
+		HostPath: folder, ContainerPath: "/etc/containerd/certs.d/registry.corp",
+	}}}}}
+	clusterprovisioner.ExportRemoveScaffoldedMirrorMounts(config, "mirrors")
+	assert.Empty(t, config.Nodes[0].ExtraMounts)
 }
