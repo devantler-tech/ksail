@@ -1,6 +1,7 @@
 package registryresolver
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -105,30 +106,67 @@ func checkGitOpsOwner(
 	)
 }
 
-// CheckSelectedCluster stops when no context is configured, the kubeconfig has the project's own cluster
-// and another one is selected. A push from the project reaches its own cluster through the registry in
-// ksail.yaml, so the command would work on a cluster that did not get the change.
-func CheckSelectedCluster(project *Project, clients *Clients) error {
-	if project == nil || len(project.ClusterNames) == 0 || clients.Context != "" {
-		return nil
+// SelectContext is the context that a command of the project works on: the configured one, or else the
+// one selected in the kubeconfig. It stops when the selected one leads to another cluster and the
+// kubeconfig has the project's own too. A push from the project reaches its own cluster through the
+// registry in ksail.yaml, so the command would work on a cluster that did not get the change.
+func SelectContext(project *Project, clients *Clients) (string, error) {
+	if clients.Context != "" {
+		return clients.Context, nil
 	}
 
 	kubeconfig := clients.loadedKubeconfig()
+	selected := kubeconfig.CurrentContext
 
-	other := otherSelectedCluster(kubeconfig, project.ClusterNames)
-	if other == "" {
-		return nil
+	if project == nil || !selectsAnotherCluster(kubeconfig, project.ClusterNames) {
+		return selected, nil
 	}
 
-	return fmt.Errorf(
+	return "", fmt.Errorf(
 		"%w: ksail.yaml names no context, and the selected context %q is cluster %q, "+
 			"not this project's cluster %q\n"+
 			"- nothing was changed\n"+
 			"- to use your own cluster, select it with 'ksail cluster switch'\n"+
 			"- to use the selected one on purpose, set spec.cluster.connection.context to %q",
-		ErrAnotherClusterSelected, kubeconfig.CurrentContext, other, project.ClusterNames[0],
-		kubeconfig.CurrentContext,
+		ErrAnotherClusterSelected, selected, cmp.Or(contextClusterName(selected), selected),
+		project.ClusterNames[0], selected,
 	)
+}
+
+// selectsAnotherCluster reports whether the kubeconfig has the project's own cluster, but the selected
+// context leads to another server. That also covers a context with a name of the user's choice.
+func selectsAnotherCluster(kubeconfig *clientcmdapi.Config, own []string) bool {
+	selected := kubeconfig.CurrentContext
+	if selected == "" || slices.Contains(own, contextClusterName(selected)) {
+		return false
+	}
+
+	hasOwn := false
+	server := contextServer(kubeconfig, selected)
+
+	for name := range kubeconfig.Contexts {
+		if !slices.Contains(own, contextClusterName(name)) {
+			continue
+		}
+
+		if server != "" && server == contextServer(kubeconfig, name) {
+			return false
+		}
+
+		hasOwn = true
+	}
+
+	return hasOwn
+}
+
+// contextServer is the address of the server that a context leads to, or empty.
+func contextServer(kubeconfig *clientcmdapi.Config, contextName string) string {
+	target := kubeconfig.Contexts[contextName]
+	if target == nil || kubeconfig.Clusters[target.Cluster] == nil {
+		return ""
+	}
+
+	return kubeconfig.Clusters[target.Cluster].Server
 }
 
 // otherSelectedCluster is the name of the selected cluster when the kubeconfig also has the project's

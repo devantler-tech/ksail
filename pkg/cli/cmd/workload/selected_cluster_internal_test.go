@@ -2,7 +2,10 @@ package workload
 
 import (
 	"bytes"
+	"net/http"
+	"net/http/httptest"
 	"os"
+	"sync"
 	"testing"
 
 	"github.com/devantler-tech/ksail/v7/pkg/client/kubectl"
@@ -18,6 +21,7 @@ const (
 	configNoEngine  = "apiVersion: ksail.io/v1alpha1\nkind: Cluster\nspec:\n  cluster:\n" +
 		"    connection:\n      kubeconfig: ./kubeconfig\n"
 	renamedContext   = "kind-renamed"
+	customContext    = "prod"
 	projectOwnNamed  = "kind-mine"
 	reconcileTimeout = "--timeout=5s"
 )
@@ -42,6 +46,9 @@ func TestReconcileStopsWhenAnotherClusterIsSelected(t *testing.T) {
 		"before the engine is detected": {
 			configNoEngine, []string{projectContext, selectedContext}, selectedContext, true,
 		},
+		"another cluster behind a name of the user's choice": {
+			projectConfig, []string{projectContext, customContext}, customContext, true,
+		},
 		"own cluster selected": {
 			projectConfig, []string{projectContext, selectedContext}, projectContext, false,
 		},
@@ -62,7 +69,7 @@ func TestReconcileStopsWhenAnotherClusterIsSelected(t *testing.T) {
 			url, requests := countingCluster(t)
 
 			for _, contextName := range test.contexts {
-				servers[contextName] = url
+				servers[contextName] = url + "/" + contextName
 			}
 
 			require.NoError(t, os.Remove("kubeconfig"))
@@ -75,7 +82,7 @@ func TestReconcileStopsWhenAnotherClusterIsSelected(t *testing.T) {
 
 			if test.stops {
 				require.ErrorIs(t, err, registryhelpers.ErrAnotherClusterSelected)
-				require.ErrorContains(t, err, `connection.context to "`+selectedContext+`"`)
+				require.ErrorContains(t, err, `connection.context to "`+test.selected+`"`)
 				assert.Zero(t, requests.Load(), "requests to a cluster")
 
 				return
@@ -92,6 +99,48 @@ func TestReconcileStopsWhenAnotherClusterIsSelected(t *testing.T) {
 			assert.Contains(t, output, "using cluster "+target)
 		})
 	}
+}
+
+// The clients of the detection, the reconcile and its diagnostics are built one after the other. All of
+// them must use the cluster that was checked and named, also when another one is selected meanwhile.
+//
+//nolint:paralleltest // t.Chdir and t.Setenv do not work in parallel tests.
+func TestReconcileStaysOnTheClusterItNamed(t *testing.T) {
+	projectWithTwoClusters(t, projectConfig)
+
+	otherURL, otherRequests := countingCluster(t)
+
+	var selectOther sync.Once
+
+	own := httptest.NewServer(
+		http.HandlerFunc(func(writer http.ResponseWriter, _ *http.Request) {
+			selectOther.Do(func() { assert.NoError(t, os.Rename("other-selected", "kubeconfig")) })
+			writer.WriteHeader(http.StatusForbidden)
+		}),
+	)
+	t.Cleanup(own.Close)
+
+	servers := map[string]string{projectContext: own.URL, selectedContext: otherURL}
+	writeKubeconfig(t, "kubeconfig", projectContext, servers)
+	writeKubeconfig(t, "other-selected", selectedContext, servers)
+
+	output, err := runCapturing(t, NewReconcileCmd(), reconcileTimeout)
+	require.Error(t, err, "the cluster refuses everything")
+
+	assert.Contains(t, output, "using cluster "+projectContext)
+	assert.NoFileExists(t, "other-selected", "the selection did not change")
+	assert.Zero(t, otherRequests.Load(), "requests to the other cluster")
+}
+
+// A failed detection must also say which cluster it asked.
+//
+//nolint:paralleltest // t.Chdir and t.Setenv do not work in parallel tests.
+func TestReconcileNamesTheClusterBeforeTheDetection(t *testing.T) {
+	projectWithTwoClusters(t, configNoEngine+"      context: "+projectContext+"\n")
+
+	output, err := runCapturing(t, NewReconcileCmd(), reconcileTimeout)
+	require.ErrorContains(t, err, "detect gitops engine")
+	assert.Contains(t, output, "using cluster "+projectContext)
 }
 
 // apply and delete go to the selected cluster on purpose, so they only say which one that is.
