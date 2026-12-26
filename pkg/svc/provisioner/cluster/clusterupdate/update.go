@@ -243,6 +243,9 @@ type UpdateResult struct {
 	// UnknownBaseline lists fields whose current value could not be read from the
 	// cluster. These are informational only and never drive an apply or recreate.
 	UnknownBaseline []Change
+	// Notices tell the user about differences that an update cannot apply. They never
+	// drive an apply or recreate.
+	Notices []string
 	// AppliedChanges lists changes that were successfully applied.
 	AppliedChanges []Change
 	// FailedChanges lists changes that failed to apply.
@@ -288,6 +291,7 @@ func NewUpdateResultFromDiff(diff *UpdateResult) *UpdateResult {
 		WipeRequired:     diff.WipeRequired,
 		RollingRecreate:  diff.RollingRecreate,
 		UnknownBaseline:  diff.UnknownBaseline,
+		Notices:          diff.Notices,
 		AppliedChanges:   make([]Change, 0),
 		FailedChanges:    make([]Change, 0),
 	}

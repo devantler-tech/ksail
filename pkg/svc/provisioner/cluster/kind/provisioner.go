@@ -138,6 +138,8 @@ type Provisioner struct {
 	// Nested diagnostics keep failed nodes inside their existing owned DinD pod
 	// until the caller captures bounded evidence and performs the normal delete.
 	retainOnFailure bool
+	// nested is set for a cluster inside a pod. Its provider lists that pod, not the nodes in it.
+	nested bool
 	// waitForReady blocks until the cluster is genuinely ready (API reachable
 	// and a basic authorized read succeeds). It is a seam so tests can run
 	// Start() without a live cluster. Defaults to k8s.WaitForClusterReady.
