@@ -145,6 +145,13 @@ func validateEnvironmentNames(srcName, dstName string) error {
 		return fmt.Errorf("%w: %q", ErrSameEnvironment, dstName)
 	}
 
+	if dstName == environment.BaseEnvName {
+		return fmt.Errorf(
+			"%w: %q names the shared base overlay (clusters/%s/)",
+			environment.ErrReservedEnvironmentName, dstName, environment.BaseEnvName,
+		)
+	}
+
 	return nil
 }
 
