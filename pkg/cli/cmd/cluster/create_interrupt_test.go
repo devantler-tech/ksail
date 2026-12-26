@@ -1,4 +1,4 @@
-package cluster
+package cluster_test
 
 import (
 	"bytes"
@@ -6,6 +6,7 @@ import (
 	"syscall"
 	"testing"
 
+	"github.com/devantler-tech/ksail/v7/pkg/cli/cmd/cluster"
 	"github.com/stretchr/testify/assert"
 )
 
@@ -30,7 +31,13 @@ func TestReportStoppedCreate(t *testing.T) {
 				code int
 			)
 
-			reportStoppedCreate(&out, "demo", signals, nil, func(exitCode int) { code = exitCode })
+			cluster.ExportReportStoppedCreate(
+				&out,
+				"demo",
+				signals,
+				nil,
+				func(exitCode int) { code = exitCode },
+			)
 
 			assert.Equal(t, test.code, code)
 			assert.Contains(t, out.String(), `stopped before cluster "demo" was finished`)
@@ -47,7 +54,13 @@ func TestReportStoppedCreateStaysQuietWhenTheCreationEnds(t *testing.T) {
 
 	var out bytes.Buffer
 
-	reportStoppedCreate(&out, "demo", nil, done, func(int) { t.Error("KSail must not exit") })
+	cluster.ExportReportStoppedCreate(
+		&out,
+		"demo",
+		nil,
+		done,
+		func(int) { t.Error("KSail must not exit") },
+	)
 
 	assert.Empty(t, out.String())
 }
