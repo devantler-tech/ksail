@@ -109,19 +109,13 @@ func handleCreateRunE(
 	}
 	defer releaseAssets()
 
-	endWatch := explainStoppedCreate(
-		cmd.ErrOrStderr(),
-		ctx.ClusterCfg.Spec.Cluster.Provider,
-		clusterName,
-	)
-	controllerReconciliationStarted, creationErr := runClusterCreationWorkflow(
+	controllerReconciliationStarted, creationErr := runWatchedClusterCreation(
 		cmd,
 		cfgManager,
 		ctx,
 		deps,
+		clusterName,
 	)
-
-	endWatch()
 
 	requiredStateErr := persistCreatedEKSComponentStateAfterWorkflow(
 		cmd.Context(),
@@ -151,6 +145,24 @@ func handleCreateRunE(
 			return maybeWaitForTTL(cmd, clusterName, ctx.ClusterCfg, ctx.EKSConfig)
 		},
 	)
+}
+
+// runWatchedClusterCreation creates the cluster, and explains what is left when it is stopped.
+func runWatchedClusterCreation(
+	cmd *cobra.Command,
+	cfgManager *ksailconfigmanager.ConfigManager,
+	ctx *localregistry.Context,
+	deps lifecycle.Deps,
+	clusterName string,
+) (bool, error) {
+	endWatch := explainStoppedCreate(
+		cmd.ErrOrStderr(),
+		ctx.ClusterCfg.Spec.Cluster.Provider,
+		clusterName,
+	)
+	defer endWatch()
+
+	return runClusterCreationWorkflow(cmd, cfgManager, ctx, deps)
 }
 
 func prepareCreateConfig(
