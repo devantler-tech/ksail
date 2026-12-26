@@ -71,6 +71,32 @@ func TestPushAddressKeepsLoginForTheDefaultPort(t *testing.T) {
 	}
 }
 
+func TestPushAddressKeepsLoginForEveryNameOfDockerHub(t *testing.T) {
+	t.Parallel()
+
+	for _, test := range []struct {
+		host, address, want, wantUser string
+	}{
+		{"docker.io", "oci://index.docker.io/team/app:v1", "index.docker.io/team/app:v1", "user"},
+		{"index.docker.io", "oci://docker.io/team/app:v1", "docker.io/team/app:v1", "user"},
+		{"team", "oci://docker.io/team/app:v1", "docker.io/team/app:v1", "user"},
+		{"docker.io", "oci://ghcr.io/team/app:v1", "ghcr.io/team/app:v1", ""},
+		{"ghcr.io", "oci://index.docker.io/team/app:v1", "index.docker.io/team/app:v1", ""},
+	} {
+		t.Run(test.host+" to "+test.address, func(t *testing.T) {
+			t.Parallel()
+
+			address, user, err := workload.ExportPushAddress(
+				test.host, 0, "user", "test-value", test.address,
+			)
+
+			require.NoError(t, err)
+			assert.Equal(t, test.want, address)
+			assert.Equal(t, test.wantUser, user)
+		})
+	}
+}
+
 func TestPushAddressNeedsAPortForANameWithoutADot(t *testing.T) {
 	t.Parallel()
 

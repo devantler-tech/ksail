@@ -415,10 +415,9 @@ func applyOCIRefOverrides(params *pushParams, ociRef *oci.Reference) error {
 // applyRegistryAddress applies the host and port of the OCI reference. The port and login of the
 // detected registry belong to that registry, so they are not used for another one.
 func applyRegistryAddress(params *pushParams, ociRef *oci.Reference) error {
-	otherHost := ociRef.Host != "" && !strings.EqualFold(ociRef.Host, params.Host)
-	otherPort := ociRef.Port > 0 && !isRegistryPort(params, ociRef.Port)
+	otherName := ociRef.Host != "" && !strings.EqualFold(ociRef.Host, params.Host)
 
-	if otherHost && ociRef.Port == 0 && isRepositoryName(ociRef.Host) {
+	if otherName && ociRef.Port == 0 && isRepositoryName(ociRef.Host) {
 		return fmt.Errorf(
 			"%w: use oci://%[2]s:<port>/%[3]s:%[4]s, or oci://docker.io/%[2]s/%[3]s:%[4]s for Docker Hub",
 			ErrRegistryPortRequired,
@@ -428,19 +427,39 @@ func applyRegistryAddress(params *pushParams, ociRef *oci.Reference) error {
 		)
 	}
 
-	if otherHost {
-		params.Host, params.Port = ociRef.Host, 0
+	if !isSameRegistry(params, ociRef) {
+		params.Port, params.Username, params.Password = 0, "", ""
+	}
+
+	if otherName {
+		params.Host = ociRef.Host
 	}
 
 	if ociRef.Port > 0 {
 		params.Port = ociRef.Port
 	}
 
-	if otherHost || otherPort {
-		params.Username, params.Password = "", ""
+	return nil
+}
+
+// isSameRegistry reports whether the OCI reference stays on the detected registry.
+func isSameRegistry(params *pushParams, ociRef *oci.Reference) bool {
+	if ociRef.Host != "" &&
+		registryName(ociRef.Host, ociRef.Port) != registryName(params.Host, params.Port) {
+		return false
 	}
 
-	return nil
+	return ociRef.Port == 0 || isRegistryPort(params, ociRef.Port)
+}
+
+// registryName returns one name for all the ways to write Docker Hub, and otherwise the host.
+func registryName(host string, port int32) string {
+	host = strings.ToLower(host)
+	if port == 0 && (host == "index.docker.io" || isRepositoryName(host)) {
+		return "docker.io"
+	}
+
+	return host
 }
 
 // isRepositoryName reports whether a host without a port would be read as the first part of a
@@ -449,7 +468,8 @@ func isRepositoryName(host string) bool {
 	return host != "localhost" && !strings.ContainsAny(host, ".:")
 }
 
-// isRegistryPort reports whether a push to the detected registry can use the given port.
+// isRegistryPort reports whether a push to the detected registry can use the given port. Without a
+// port, a push tries HTTPS first, and a local registry may fall back to plain HTTP.
 func isRegistryPort(params *pushParams, port int32) bool {
 	if params.Port > 0 {
 		return port == params.Port
