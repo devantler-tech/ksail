@@ -33,7 +33,7 @@ const (
 )
 
 var (
-	errSchemaDownloadSlow = errors.New("the download took too long")
+	errSchemaDownloadSlow = errors.New("the server did not deliver it in time")
 	errSchemaServerSlow   = errors.New(
 		"an earlier download from this server took too long, so KSail does not ask it again in this run",
 	)

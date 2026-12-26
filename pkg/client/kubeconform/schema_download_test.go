@@ -19,7 +19,7 @@ import (
 const (
 	gadget        = "apiVersion: example.com/v1\nkind: Gadget\nmetadata: {name: demo}\n"
 	objectSchema  = `{"type": "object"}`
-	downloadLimit = 300 * time.Millisecond
+	downloadLimit = 2 * time.Second
 )
 
 // newStuckServer starts a server that sends the first part and then never finishes its answer.
@@ -97,7 +97,7 @@ func TestSchemaDownloadThatNeverEndsWithoutAnotherLocation(t *testing.T) {
 
 	err := client.ValidateBytes(t.Context(), "a.yaml", []byte(widget+"---\n"+gadget), opts)
 	require.ErrorIs(t, err, kubeconform.ErrValidationFailed)
-	require.ErrorContains(t, err, address+": the download took too long (limit: 300ms)")
+	require.ErrorContains(t, err, address+": the server did not deliver it in time (limit: 2s)")
 	require.ErrorContains(t, err, "Gadget/demo")
 	require.ErrorContains(t, err, "does not ask it again in this run")
 	require.Equal(t, int32(1), requests.Load())
