@@ -1331,7 +1331,7 @@ func refreshAndVerifyKubeconfig(
 
 	// Check the credentials of the cluster KSail manages: without a configured context an
 	// empty name would check the selected one, which can be another cluster. Only the Talos
-	// provisioner refreshes, and its context name follows from the cluster name.
+	// and Kind provisioners refresh, and their context names follow from the cluster name.
 	kubeconfigContext := kubeContextFor(clusterCfg, clusterName)
 
 	_, statErr := os.Stat(kubeconfigPath)
