@@ -1044,6 +1044,7 @@ func TestAutoscalerRecycleOfRestoredPoolKeepsServerAddedMeanwhile(t *testing.T) 
 			}
 
 			added = true
+
 			fixture.servers = append(fixture.servers, 3)
 
 			list("2,3")

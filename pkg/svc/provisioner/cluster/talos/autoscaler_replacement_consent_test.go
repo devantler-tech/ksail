@@ -102,7 +102,10 @@ func TestUnfinishedReplacementNobodyAgreedTo(t *testing.T) {
 			fixture := newRecycleMarkFixture(t)
 			require.NoError(t, fixture.update(t, configs, nil))
 			fixture.set(func() { fixture.servers = []int{1, 2} })
-			fixture.changeSecret(t, func(secret *corev1.Secret) { secret.Annotations = annotations })
+			fixture.changeSecret(
+				t,
+				func(secret *corev1.Secret) { secret.Annotations = annotations },
+			)
 
 			err := fixture.updateAgreedTo(t, configs, nil, "pool-1")
 			require.ErrorIs(t, err, talosprovisioner.ErrServerReplacementNotAgreed)
