@@ -198,7 +198,7 @@ func setupFluxMocks(t *testing.T, fake **fakeInstaller, ensureCalled *bool) {
 		},
 	))
 	t.Cleanup(cluster.SetWaitForFluxReadyForTests(
-		func(_ context.Context, _ string) error {
+		func(_ context.Context, _, _ string) error {
 			return nil
 		},
 	))

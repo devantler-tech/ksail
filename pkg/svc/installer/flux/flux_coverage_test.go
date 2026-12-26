@@ -164,14 +164,20 @@ func TestSetupInstance_LoadRESTConfigError(t *testing.T) {
 
 //nolint:paralleltest // Mutates shared test seams exposed by export_test.go.
 func TestWaitForFluxReady_LoadRESTConfigError(t *testing.T) {
-	restoreREST := fluxinstaller.SetLoadRESTConfig(func(_, _ string) (*rest.Config, error) {
-		return nil, errors.New("no config")
-	})
+	usedContext := ""
+	restoreREST := fluxinstaller.SetLoadRESTConfig(
+		func(_, kubeContext string) (*rest.Config, error) {
+			usedContext = kubeContext
+
+			return nil, errors.New("no config")
+		},
+	)
 	defer restoreREST()
 
-	err := fluxinstaller.WaitForFluxReady(context.Background(), "")
+	err := fluxinstaller.WaitForFluxReady(context.Background(), "", "admin@managed")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "no config")
+	assert.Equal(t, "admin@managed", usedContext)
 }
 
 //nolint:paralleltest // Mutates shared test seams exposed by export_test.go.
@@ -182,7 +188,7 @@ func TestWaitForFluxReady_NilContext(t *testing.T) {
 	defer restoreREST()
 
 	//nolint:staticcheck // intentionally passing nil context to test nil-guard
-	err := fluxinstaller.WaitForFluxReady(nil, "")
+	err := fluxinstaller.WaitForFluxReady(nil, "", "")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "no config")
 }
