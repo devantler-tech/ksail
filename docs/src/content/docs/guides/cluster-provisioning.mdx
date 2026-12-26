@@ -51,8 +51,9 @@ Without `--yes`, KSail asks before it removes nodes, and before it updates anoth
 (another name, context, provider or distribution). It also asks when you name a cluster without a `ksail.yaml`, because
 everything else is then set to the defaults. Without a terminal, as in CI, such an update stops until you pass `--yes`. KSail asks
 about the planned changes before it upgrades Kubernetes or the distribution, so an update that you decline upgrades nothing.
-An update that only upgrades versions starts without a question. If the pinned Talos version cannot run the pinned Kubernetes
-version, KSail stops before it upgrades anything on Hetzner.
+An update that only upgrades versions starts without a question. If the new Talos version cannot run the pinned Kubernetes
+version, or the one that the cluster runs now, KSail stops before it upgrades anything on Hetzner. When Kubernetes is too old, the
+error names the oldest version that fits. Pin Talos to the version you have, upgrade Kubernetes, and then upgrade Talos.
 
 ## Drift Detection
 

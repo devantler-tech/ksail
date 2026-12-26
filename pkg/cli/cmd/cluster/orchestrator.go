@@ -434,22 +434,30 @@ func (o *updateOrchestrator) checkPinnedKubernetes(
 	return nil
 }
 
-// ErrKubernetesNotSupported is returned when the pinned Kubernetes version does not fit the
+// ErrKubernetesNotSupported is returned when a Kubernetes version of the update does not fit the
 // distribution version that the update ends on.
-var ErrKubernetesNotSupported = errors.New("pinned versions do not fit together")
+var ErrKubernetesNotSupported = errors.New("the versions do not fit together")
 
-// checkKubernetesRunsOn refuses a pinned Kubernetes version that the distribution version cannot
-// run. The distribution is upgraded first, so the refusal would otherwise come when all nodes are
-// upgraded. A recreated cluster starts at any version.
+// checkKubernetesRunsOn refuses a distribution version that cannot run the cluster's Kubernetes: the
+// version it has now, because the distribution is upgraded first, and the pinned one it ends on. The
+// refusal would otherwise come when all nodes are upgraded. A recreated cluster starts at any version.
 func (o *updateOrchestrator) checkKubernetesRunsOn(
 	upgrader clusterupdate.Upgrader,
 	current *clusterupdate.VersionInfo,
 	distributionVersion string,
 ) error {
-	pin := o.pinnedKubernetesVersion(upgrader)
-
 	limiter, ok := upgrader.(clusterupdate.KubernetesVersionLimiter)
-	if !ok || pin == "" || !upgradesDistributionInPlace(upgrader) {
+	if !ok || !upgradesDistributionInPlace(upgrader) {
+		return nil
+	}
+
+	err := o.checkRunningKubernetes(limiter, current, distributionVersion)
+	if err != nil {
+		return err
+	}
+
+	pin := o.pinnedKubernetesVersion(upgrader)
+	if pin == "" {
 		return nil
 	}
 
@@ -469,6 +477,65 @@ func (o *updateOrchestrator) checkKubernetesRunsOn(
 		distributionVersion,
 		target,
 	)
+}
+
+// checkRunningKubernetes refuses a new distribution version that is too new for the Kubernetes version
+// the cluster runs (#9294). A cluster that keeps its distribution version is left alone.
+func (o *updateOrchestrator) checkRunningKubernetes(
+	limiter clusterupdate.KubernetesVersionLimiter,
+	current *clusterupdate.VersionInfo,
+	distributionVersion string,
+) error {
+	if strings.TrimPrefix(distributionVersion, "v") ==
+		strings.TrimPrefix(current.DistributionVersion, "v") ||
+		limiter.SupportsKubernetesVersion(distributionVersion, current.KubernetesVersion) {
+		return nil
+	}
+
+	distribution := o.ctx.ClusterCfg.Spec.Cluster.Distribution
+
+	needed := oldestSupportedKubernetes(limiter, distributionVersion, current.KubernetesVersion)
+	if needed == "" {
+		return fmt.Errorf(
+			"%w: %s %s cannot run the cluster's Kubernetes %s; nothing was upgraded, so pin another %s version",
+			ErrKubernetesNotSupported,
+			distribution,
+			distributionVersion,
+			current.KubernetesVersion,
+			distribution,
+		)
+	}
+
+	return fmt.Errorf(
+		"%w: %s %s needs Kubernetes %s or newer, and the cluster runs %s; nothing was upgraded, "+
+			"so pin %s %s, upgrade Kubernetes, and then upgrade %s",
+		ErrKubernetesNotSupported, distribution, distributionVersion, needed,
+		current.KubernetesVersion, distribution, current.DistributionVersion, distribution,
+	)
+}
+
+// oldestSupportedKubernetes returns the first minor version after the running one that the distribution
+// version can run, or "" when there is none, as for a running version that is too new.
+func oldestSupportedKubernetes(
+	limiter clusterupdate.KubernetesVersionLimiter,
+	distributionVersion, running string,
+) string {
+	// More minor versions than any distribution version is behind.
+	const searched = 20
+
+	version, err := versionresolver.ParseVersion(running)
+	if err != nil {
+		return ""
+	}
+
+	for minor := version.Minor + 1; minor <= version.Minor+searched; minor++ {
+		candidate := fmt.Sprintf("v%d.%d.0", version.Major, minor)
+		if limiter.SupportsKubernetesVersion(distributionVersion, candidate) {
+			return candidate
+		}
+	}
+
+	return ""
 }
 
 // reconcileDistributionVersion reconciles the distribution (OS) version: it caps
