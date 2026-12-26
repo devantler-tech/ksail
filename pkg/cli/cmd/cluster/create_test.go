@@ -257,6 +257,37 @@ func TestCreate_GitOps_PrintsInstallStage(t *testing.T) {
 	}
 }
 
+// TestCreate_WaitsForFluxOfTheCreatedCluster checks that create waits in the cluster it made when
+// ksail.yaml names no context, and not in the selected one (#9311).
+//
+//nolint:paralleltest // uses t.Chdir and mutates shared test hooks
+func TestCreate_WaitsForFluxOfTheCreatedCluster(t *testing.T) {
+	workingDir := t.TempDir()
+	t.Chdir(workingDir)
+	writeTestConfigFiles(t, workingDir)
+	setupMockRegistryBackend(t)
+	setupGitOpsTestMocks(t, v1alpha1.GitOpsEngineFlux)
+
+	waitedFor := ""
+
+	t.Cleanup(cluster.SetWaitForFluxReadyForTests(
+		func(_ context.Context, _, kubeContext string) error {
+			waitedFor = kubeContext
+
+			return nil
+		},
+	))
+
+	cmd := cluster.NewCreateCmd()
+	cmd.SetOut(io.Discard)
+	cmd.SetErr(io.Discard)
+	cmd.SetContext(context.Background())
+	cmd.SetArgs([]string{"--gitops-engine", "Flux"})
+
+	require.NoError(t, cmd.Execute())
+	assert.Equal(t, "kind-test", waitedFor)
+}
+
 //nolint:paralleltest,funlen // end-to-end GitOps table mutates shared test hooks
 func TestCreate_EKS_GitOps_UsesEksctlContext(t *testing.T) {
 	testCases := []struct {
