@@ -21,6 +21,10 @@ on:
         description: "Run the Docker system matrix with no Docker Hub login and image caches built in this run"
         type: boolean
         default: false
+      dockerhub_anonymous_warm:
+        description: "Run without Docker Hub login using validated images from main. Leave the cold trial off."
+        type: boolean
+        default: false
 
 env:
   # Comma, not pipe: Go falls back to direct only when the proxy answers 404/410. A pipe also
@@ -45,7 +49,7 @@ concurrency:
   # runs there still cancel exactly as before.
   # An opted-in local recovery or anonymous trial cannot cancel ordinary CI on the same ref.
   # A Git ref cannot contain a colon, so a trial never shares a group with another branch.
-  group: "ci-ksail-${{ github.workflow }}-${{ github.ref == 'refs/heads/main' && github.run_id || github.ref }}${{ inputs.run_local_recovery_trial && ':local-recovery-trial' || '' }}${{ inputs.dockerhub_anonymous && ':anonymous' || '' }}"
+  group: "ci-ksail-${{ github.workflow }}-${{ github.ref == 'refs/heads/main' && github.run_id || github.ref }}${{ inputs.run_local_recovery_trial && ':local-recovery-trial' || '' }}${{ inputs.dockerhub_anonymous && ':anonymous' || '' }}${{ inputs.dockerhub_anonymous_warm && ':anonymous-warm' || '' }}"
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 permissions: {}
@@ -2207,6 +2211,12 @@ jobs:
       kwok-images-artifact-id: ${{ steps.kwok-images.outputs.artifact-id }}
       distribution-images-artifact-id: ${{ steps.distribution-images.outputs.artifact-id }}
     steps:
+      - name: Reject conflicting anonymous trials
+        if: inputs.dockerhub_anonymous && inputs.dockerhub_anonymous_warm
+        run: |
+          echo "::error::Select either the cold or the warm Docker Hub trial."
+          exit 1
+
       - name: 📄 Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -2254,14 +2264,14 @@ jobs:
       # The ECR Public copy falls back to Docker Hub for Docker Official
       # Images when ECR Public rate-limits the runner; skopeo reads this login.
       - name: 🔐 Login to Docker Hub
-        if: ${{ !inputs.dockerhub_anonymous && vars.DOCKERHUB_USERNAME != '' }}
+        if: ${{ !inputs.dockerhub_anonymous && !inputs.dockerhub_anonymous_warm && vars.DOCKERHUB_USERNAME != '' }}
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           username: ${{ vars.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }} # zizmor: ignore[secrets-outside-env] - third-party action input, no environment scoping available
 
       - name: Use anonymous registry configuration
-        if: inputs.dockerhub_anonymous
+        if: inputs.dockerhub_anonymous || inputs.dockerhub_anonymous_warm
         shell: bash
         run: bash .github/scripts/use-anonymous-registry-config.sh
 
@@ -2270,6 +2280,7 @@ jobs:
         uses: ./.github/actions/warm-mirror-cache
         with:
           cold-run: ${{ inputs.dockerhub_anonymous && 'true' || 'false' }}
+          require-main-images: ${{ inputs.dockerhub_anonymous_warm && 'true' || 'false' }}
 
       # Every cluster test downloads all of these. Separate artifacts download at the same time,
       # which one 2.6 GB artifact cannot. SHA256SUMS covers every archive, so a missing part fails.
@@ -2523,14 +2534,14 @@ jobs:
         run: bash .github/scripts/free-disk-space-early.sh
 
       - name: 🔐 Login to Docker Hub
-        if: ${{ !inputs.dockerhub_anonymous && vars.DOCKERHUB_USERNAME != '' }}
+        if: ${{ !inputs.dockerhub_anonymous && !inputs.dockerhub_anonymous_warm && vars.DOCKERHUB_USERNAME != '' }}
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           username: ${{ vars.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }} # zizmor: ignore[secrets-outside-env] - third-party action input, no environment scoping available
 
       - name: Use anonymous registry configuration
-        if: inputs.dockerhub_anonymous
+        if: inputs.dockerhub_anonymous || inputs.dockerhub_anonymous_warm
         shell: bash
         run: bash .github/scripts/use-anonymous-registry-config.sh
 
@@ -2620,6 +2631,7 @@ jobs:
             || '' }}
           require-artifact: "true"
           run-artifact-only: ${{ inputs.dockerhub_anonymous && 'true' || 'false' }}
+          required-node-bundle: ${{ inputs.dockerhub_anonymous_warm && (matrix.distribution == 'KWOK' && 'kwok' || 'distribution') || '' }}
 
       # Files that arrived are kept, so these tries fetch only the ones that got stuck. The second is
       # cut short too, and only the last one may take longer. Even that one stops after 20 minutes,
@@ -2641,6 +2653,7 @@ jobs:
             || '' }}
           require-artifact: "true"
           run-artifact-only: ${{ inputs.dockerhub_anonymous && 'true' || 'false' }}
+          required-node-bundle: ${{ inputs.dockerhub_anonymous_warm && (matrix.distribution == 'KWOK' && 'kwok' || 'distribution') || '' }}
 
       - name: 🔁 Restore Mirror Cache a last time
         if: steps.mirror-cache-again.outcome == 'failure'
@@ -2657,6 +2670,7 @@ jobs:
             || '' }}
           require-artifact: "true"
           run-artifact-only: ${{ inputs.dockerhub_anonymous && 'true' || 'false' }}
+          required-node-bundle: ${{ inputs.dockerhub_anonymous_warm && (matrix.distribution == 'KWOK' && 'kwok' || 'distribution') || '' }}
 
       - name: 📥 Pre-pull registry image for offline ECR check
         if: ${{ matrix.ecr-public-offline == 'true' }}
@@ -2689,8 +2703,8 @@ jobs:
 
           ghcr-user: ${{ github.actor }}
           ghcr-token: ${{ secrets.GITHUB_TOKEN }}
-          dockerhub-user: ${{ !inputs.dockerhub_anonymous && vars.DOCKERHUB_USERNAME || '' }}
-          dockerhub-token: ${{ !inputs.dockerhub_anonymous && secrets.DOCKERHUB_TOKEN || '' }}
+          dockerhub-user: ${{ !inputs.dockerhub_anonymous && !inputs.dockerhub_anonymous_warm && vars.DOCKERHUB_USERNAME || '' }}
+          dockerhub-token: ${{ !inputs.dockerhub_anonymous && !inputs.dockerhub_anonymous_warm && secrets.DOCKERHUB_TOKEN || '' }}
           # Composite-action steps cannot set timeout-minutes. Upload from the
           # workflow instead so a stalled artifact service is hard-bounded.
           # Defer cleanup until the failure diagnostics have been uploaded.
@@ -3399,7 +3413,7 @@ jobs:
             ${{ needs.local-recovery-trial.result }}
 
       - name: Require the anonymous Docker Hub trial
-        if: inputs.dockerhub_anonymous
+        if: inputs.dockerhub_anonymous || inputs.dockerhub_anonymous_warm
         env:
           MIRROR_RESULT: ${{ needs.warm-mirror-cache.result }}
           MATRIX_RESULT: ${{ needs.system-test-docker.result }}

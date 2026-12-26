@@ -18,6 +18,10 @@ description: |
   that affect image extraction, not just go.mod changes).
 
 inputs:
+  require-main-images:
+    description: Require every image archive from main to pass validation before continuing.
+    required: false
+    default: "false"
   cold-run:
     description: Build the run artifact from fresh pulls without reading or writing shared images.
     required: false
@@ -358,6 +362,19 @@ runs:
         echo "complete=$complete" >> "$GITHUB_OUTPUT"
         if [ "$complete" != true ]; then
           echo "repair-key=$CACHE_KEY-repair-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
+        fi
+
+    # A shared cache hit alone cannot prove that the node bundles came from main.
+    - name: Require validated images from main
+      if: inputs.require-main-images == 'true'
+      shell: bash
+      env:
+        REUSED: ${{ steps.reuse.outputs.reused }}
+        COMPLETE: ${{ steps.check-cache.outputs.complete }}
+      run: |
+        if [[ "$REUSED" != true || "$COMPLETE" != true ]]; then
+          echo "::error::The warm trial requires validated images from main for the current recipe."
+          exit 1
         fi
 
     - name: 🐳 Create mirror registries

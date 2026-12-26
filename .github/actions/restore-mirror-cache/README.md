@@ -30,6 +30,13 @@ image caches and fails when it cannot prepare a node image. The Docker matrix im
 prepared node images, and gives nested clusters empty Docker Hub credentials. The aggregate check requires
 the producer and full matrix to succeed.
 
+For the warm trial, enable `dockerhub_anonymous_warm` and `run_system_tests` and leave
+`dockerhub_anonymous` off. Both trials skip Docker Hub login on the producer, consumers and
+nested clusters. The warm trial requires validated mirror and node archives from main for the
+current recipe. A recipe change first needs a merge queue run that prepared those images and
+reached main. The trial fails if a bundle is missing, a node image fails to load or an exact
+digest still cannot be resolved after the manifest pull. Ordinary runs keep their fallback.
+
 The standalone k3k sentinel accepts the same input and skips mirror-cache restore. A Hetzner dispatch
 with that input skips the runner's Docker Hub login while exercising its selected system test.
 
