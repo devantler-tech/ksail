@@ -2,6 +2,7 @@ package talosprovisioner_test
 
 import (
 	"context"
+	"fmt"
 	"slices"
 	"testing"
 	"time"
@@ -15,7 +16,8 @@ import (
 // TestKubernetesEndpoint_FloatingIP covers the address the version check and the
 // Kubernetes upgrade use. An empty one leaves the floating IP from the cluster's own
 // kubeconfig in place. Both run before an update can repair an offline floating IP, so
-// they must not need that address (ksail#8890).
+// they must not need that address (ksail#8890). That is also true for an update that
+// turns the floating IP off (ksail#9236).
 //
 //nolint:paralleltest // the fixture sets the token's environment variable
 func TestKubernetesEndpoint_FloatingIP(t *testing.T) {
@@ -34,27 +36,30 @@ func TestKubernetesEndpoint_FloatingIP(t *testing.T) {
 		"only the second one is left": {answering: []string{second}, want: second + ":6443"},
 		"nothing answers at all":      {answering: nil, want: ""},
 	} {
-		t.Run(name, func(t *testing.T) {
-			provisioner := cluster.provisioner(t)
+		for _, enabled := range []bool{true, false} {
+			t.Run(fmt.Sprintf("%s, enabled %t", name, enabled), func(t *testing.T) {
+				cluster.opts.FloatingIPEnabled = enabled
+				provisioner := cluster.provisioner(t)
 
-			// Lists the nodes, as the version check and the upgrade do first.
-			_, err := provisioner.DiffConfig(
-				t.Context(), "fip-cluster", spec, spec.DeepCopy(),
-			)
-			require.NoError(t, err)
+				// Lists the nodes, as the version check and the upgrade do first.
+				_, err := provisioner.DiffConfig(
+					t.Context(), "fip-cluster", spec, spec.DeepCopy(),
+				)
+				require.NoError(t, err)
 
-			provisioner.WithAPIEndpointReachabilityCheckForTest(
-				func(_ context.Context, ip string, _ time.Duration) error {
-					if slices.Contains(test.answering, ip) {
-						return nil
-					}
+				provisioner.WithAPIEndpointReachabilityCheckForTest(
+					func(_ context.Context, ip string, _ time.Duration) error {
+						if slices.Contains(test.answering, ip) {
+							return nil
+						}
 
-					return errEndpointProbeFailed
-				},
-			)
+						return errEndpointProbeFailed
+					},
+				)
 
-			assert.Equal(t, test.want,
-				provisioner.UpgradeKubernetesEndpointForTest(t.Context()))
-		})
+				assert.Equal(t, test.want,
+					provisioner.UpgradeKubernetesEndpointForTest(t.Context()))
+			})
+		}
 	}
 }

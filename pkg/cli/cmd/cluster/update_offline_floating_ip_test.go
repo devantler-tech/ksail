@@ -10,6 +10,7 @@ import (
 
 	"github.com/devantler-tech/ksail/v7/pkg/apis/cluster/v1alpha1"
 	"github.com/devantler-tech/ksail/v7/pkg/cli/cmd/cluster"
+	"github.com/devantler-tech/ksail/v7/pkg/cli/setup/localregistry"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"k8s.io/client-go/tools/clientcmd"
@@ -123,4 +124,54 @@ func TestRefreshAndVerifyKubeconfig_OfflineFloatingIPWithoutContext(t *testing.T
 		newTestCmd(t), refresher, cfg, "test-cluster",
 	))
 	assert.True(t, refresher.called, "another cluster that answers must not hide the offline one")
+}
+
+// TestUpdate_TurnsOffOfflineFloatingIP covers an update that turns off a floating IP which is
+// already offline (ksail#9236). It must go through a node, and keep that node in the kubeconfig.
+// Any other address that does not answer stays as it is.
+//
+//nolint:paralleltest // replaces the shared provisioner factory
+func TestUpdate_TurnsOffOfflineFloatingIP(t *testing.T) {
+	for name, test := range map[string]struct {
+		provider  v1alpha1.Provider
+		address   string
+		err       error
+		wantMoved bool
+	}{
+		"the address is the floating IP": {address: "127.0.0.1", wantMoved: true},
+		"the address is another one":     {address: "192.0.2.10"},
+		"the cluster has no floating IP": {},
+		"the lookup fails":               {address: "127.0.0.1", err: errFloatingIPLookup},
+		"another provider": {
+			provider: v1alpha1.ProviderOmni, address: "127.0.0.1",
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			cfg := offlineEndpointClusterCfg(t, false)
+			if test.provider != "" {
+				cfg.Spec.Cluster.Provider = test.provider
+			}
+
+			path := cfg.Spec.Cluster.Connection.Kubeconfig
+
+			want := kubeconfigServer(t, path)
+			if test.wantMoved {
+				want = nodeServer
+			}
+
+			provisioner := &floatingIPProvisioner{
+				t: t, kubeconfig: path, address: test.address, err: test.err,
+			}
+			t.Cleanup(cluster.SetProvisionerFactoryForTests(floatingIPFactory{provisioner}))
+
+			_, restore, err := cluster.ExportCreateProvisionerKeepingFloatingIP(
+				newTestCmd(t), &localregistry.Context{ClusterCfg: cfg}, "test-cluster",
+			)
+			require.NoError(t, err)
+			assert.Equal(t, want, kubeconfigServer(t, path), "during the update")
+
+			restore()
+			assert.Equal(t, want, kubeconfigServer(t, path), "after the update")
+		})
+	}
 }

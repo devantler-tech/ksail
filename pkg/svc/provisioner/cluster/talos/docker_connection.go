@@ -125,9 +125,11 @@ func (p *Provisioner) forcedKubernetesEndpoint(ctx context.Context) string {
 // it answers: an upgrade restarts the API server of every control plane in turn, and the
 // floating IP moves away from the one that is down. Both run before an update can repair an
 // offline floating IP, so they go through a control plane that answers until then
-// (ksail#8890). The caller has listed the nodes, which records their addresses.
+// (ksail#8890). The setting does not matter: an update that turns the floating IP off still
+// finds a cluster that uses it (ksail#9236). The caller has listed the nodes, which records
+// their addresses.
 func (p *Provisioner) kubernetesEndpoint(ctx context.Context) string {
-	if !p.floatingIPEnabled() {
+	if p.hetznerOpts == nil {
 		return p.forcedKubernetesEndpoint(ctx)
 	}
 

@@ -31,11 +31,11 @@ RUN set -eu; \
              node_arch=arm64; node_sha=a44aeb94849a299b22df10b9e622ec2f605c2183501bc40590705131de7c740f ;; \
       *) echo "Unsupported architecture: ${TARGETARCH}" >&2; exit 1 ;; \
     esac; \
-    curl --fail --silent --show-error --location --max-time 120 \
+    curl --fail --silent --show-error --location --retry 5 --retry-all-errors --max-time 120 \
       "https://go.dev/dl/go1.27.5.linux-${go_arch}.tar.gz" --output /tmp/go.tar.gz; \
     printf '%s  /tmp/go.tar.gz\n' "${go_sha}" | sha256sum --check --strict; \
     tar -xzf /tmp/go.tar.gz -C /usr/local; \
-    curl --fail --silent --show-error --location --max-time 120 \
+    curl --fail --silent --show-error --location --retry 5 --retry-all-errors --max-time 120 \
       "https://nodejs.org/dist/v22.23.3/node-v22.23.3-linux-${node_arch}.tar.xz" --output /tmp/node.tar.xz; \
     printf '%s  /tmp/node.tar.xz\n' "${node_sha}" | sha256sum --check --strict; \
     mkdir -p /opt/node; \
