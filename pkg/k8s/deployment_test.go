@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/devantler-tech/ksail/v7/pkg/k8s"
 	"github.com/stretchr/testify/assert"
@@ -69,24 +71,29 @@ func TestRolloutRestartDeploymentsByLabel_StampsAnnotation(t *testing.T) {
 func TestRolloutRestartDeploymentsByLabel_TwiceInOneSecond(t *testing.T) {
 	t.Parallel()
 
-	clientset := k8sfake.NewClientset(newLabeledDeployment("cluster-autoscaler", nil))
-	stamps := map[string]bool{}
+	// The clock in here starts at a full second and moves only with Sleep.
+	synctest.Test(t, func(t *testing.T) {
+		clientset := k8sfake.NewClientset(newLabeledDeployment("cluster-autoscaler", nil))
+		stamps := map[string]bool{}
 
-	for range 2 {
-		_, err := k8s.RolloutRestartDeploymentsByLabel(
-			t.Context(), clientset, "kube-system", autoscalerSelector,
-		)
-		require.NoError(t, err)
+		for range 2 {
+			_, err := k8s.RolloutRestartDeploymentsByLabel(
+				t.Context(), clientset, "kube-system", autoscalerSelector,
+			)
+			require.NoError(t, err)
 
-		deployment, err := clientset.AppsV1().Deployments("kube-system").Get(
-			t.Context(), "cluster-autoscaler", metav1.GetOptions{},
-		)
-		require.NoError(t, err)
+			deployment, err := clientset.AppsV1().Deployments("kube-system").Get(
+				t.Context(), "cluster-autoscaler", metav1.GetOptions{},
+			)
+			require.NoError(t, err)
 
-		stamps[deployment.Spec.Template.Annotations[k8s.RolloutRestartAnnotation]] = true
-	}
+			stamps[deployment.Spec.Template.Annotations[k8s.RolloutRestartAnnotation]] = true
 
-	assert.Len(t, stamps, 2)
+			time.Sleep(time.Millisecond)
+		}
+
+		assert.Len(t, stamps, 2)
+	})
 }
 
 func TestRolloutRestartDeploymentsByLabel_NoMatchIsNotError(t *testing.T) {
