@@ -195,13 +195,13 @@ func SetupInstance(
 //nolint:contextcheck // context passed from caller
 func WaitForFluxReady(
 	ctx context.Context,
-	kubeconfig string,
+	kubeconfig, kubeContext string,
 ) error {
 	if ctx == nil {
 		ctx = context.Background()
 	}
 
-	restConfig, err := loadRESTConfig(kubeconfig, "")
+	restConfig, err := loadRESTConfig(kubeconfig, kubeContext)
 	if err != nil {
 		return err
 	}

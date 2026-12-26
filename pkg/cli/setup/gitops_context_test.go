@@ -1,7 +1,9 @@
 package setup_test
 
 import (
+	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -12,6 +14,7 @@ import (
 	"github.com/devantler-tech/ksail/v7/pkg/apis/cluster/v1alpha1"
 	"github.com/devantler-tech/ksail/v7/pkg/cli/setup"
 	fluxinstaller "github.com/devantler-tech/ksail/v7/pkg/svc/installer/flux"
+	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	appsv1 "k8s.io/api/apps/v1"
@@ -118,4 +121,35 @@ func TestGitOpsResourcesGoToTheManagedCluster(t *testing.T) {
 			assert.Zero(t, otherRequests.Load(), "requests to the selected cluster")
 		})
 	}
+}
+
+// TestConfigureFluxWaitsForTheManagedCluster keeps create from waiting for the Flux of another
+// cluster that happens to be selected in the kubeconfig (#9311).
+func TestConfigureFluxWaitsForTheManagedCluster(t *testing.T) {
+	t.Parallel()
+
+	waitedFor := ""
+	factories := &setup.InstallerFactories{
+		SetupFluxInstance: func(context.Context, string, *v1alpha1.Cluster, string, string) error {
+			return nil
+		},
+		EnsureOCIArtifact: func(
+			context.Context, *cobra.Command, *v1alpha1.Cluster, string, io.Writer,
+		) (bool, error) {
+			return true, nil
+		},
+		WaitForFluxReady: func(_ context.Context, _, kubeContext string) error {
+			waitedFor = kubeContext
+
+			return nil
+		},
+	}
+
+	cfg := &v1alpha1.Cluster{}
+	cfg.Spec.Cluster.Connection.Context = "admin@managed"
+
+	require.NoError(t, setup.ConfigureFlux(
+		t.Context(), &cobra.Command{}, factories, "kubeconfig", cfg, "managed", io.Discard,
+	))
+	assert.Equal(t, "admin@managed", waitedFor)
 }
