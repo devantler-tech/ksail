@@ -2,6 +2,7 @@ package workload
 
 import (
 	"fmt"
+	"strings"
 
 	v1alpha1 "github.com/devantler-tech/ksail/v7/pkg/apis/cluster/v1alpha1"
 	"github.com/devantler-tech/ksail/v7/pkg/cli/annotations"
@@ -384,18 +385,23 @@ func detectRegistry(
 	return registryInfo, nil
 }
 
-// applyOCIRefOverrides applies OCI reference values to params if provided.
+// applyOCIRefOverrides applies OCI reference values to params if provided. The port and login of the
+// detected registry belong to that registry, so they are not used for another one.
 func applyOCIRefOverrides(params *pushParams, ociRef *oci.Reference) {
 	if ociRef == nil {
 		return
 	}
 
-	if ociRef.Host != "" {
+	otherHost := ociRef.Host != "" && !strings.EqualFold(ociRef.Host, params.Host)
+	otherPort := ociRef.Port > 0 && ociRef.Port != params.Port
+
+	if otherHost {
 		params.Host = ociRef.Host
 	}
 
-	if ociRef.Port > 0 {
+	if otherHost || otherPort {
 		params.Port = ociRef.Port
+		params.Username, params.Password = "", ""
 	}
 
 	if ociRef.FullRepository() != "" {
