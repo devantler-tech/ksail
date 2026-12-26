@@ -1421,3 +1421,8 @@ func ExportReportDrift(
 ) error {
 	return reportDrift(cmd, diff, diffOptions{exitCode: exitCode, format: getOutputFormat(cmd)})
 }
+
+// ExportReportDryRun exports reportDryRun for testing.
+func ExportReportDryRun(cmd *cobra.Command, diff *clusterupdate.UpdateResult) error {
+	return reportDryRun(cmd, diff)
+}

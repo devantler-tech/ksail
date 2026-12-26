@@ -6,6 +6,7 @@ import (
 	"strconv"
 
 	"github.com/devantler-tech/ksail/v7/pkg/apis/cluster/v1alpha1"
+	"github.com/devantler-tech/ksail/v7/pkg/svc/provider"
 	"github.com/devantler-tech/ksail/v7/pkg/svc/provisioner/cluster/clusterupdate"
 	"sigs.k8s.io/kind/pkg/apis/config/v1alpha4"
 )
@@ -87,16 +88,7 @@ func (k *Provisioner) nodeCountNotices(ctx context.Context, name string) ([]stri
 		return nil, fmt.Errorf("list Kind nodes: %w", err)
 	}
 
-	runningControlPlanes, runningWorkers := 0, 0
-
-	for _, node := range nodes {
-		switch v1alpha4.NodeRole(node.Role) {
-		case v1alpha4.ControlPlaneRole:
-			runningControlPlanes++
-		case v1alpha4.WorkerRole:
-			runningWorkers++
-		}
-	}
+	runningControlPlanes, runningWorkers := runningNodeCounts(nodes)
 
 	// Every Kind cluster has a control plane. Without one, there is no cluster to compare with.
 	if runningControlPlanes == 0 {
@@ -117,6 +109,22 @@ func (k *Provisioner) nodeCountNotices(ctx context.Context, name string) ([]stri
 		describeNodes(runningControlPlanes, runningWorkers),
 		describeNodes(controlPlanes, workers),
 	)}, nil
+}
+
+// runningNodeCounts returns how many of the nodes are control planes and how many are workers.
+func runningNodeCounts(nodes []provider.NodeInfo) (int, int) {
+	controlPlanes, workers := 0, 0
+
+	for _, node := range nodes {
+		switch v1alpha4.NodeRole(node.Role) {
+		case v1alpha4.ControlPlaneRole:
+			controlPlanes++
+		case v1alpha4.WorkerRole:
+			workers++
+		}
+	}
+
+	return controlPlanes, workers
 }
 
 // configuredNodeCounts returns how many control planes and workers Kind creates from config.
