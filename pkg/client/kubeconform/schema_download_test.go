@@ -1,0 +1,147 @@
+package kubeconform_test
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/devantler-tech/ksail/v7/pkg/client/kubeconform"
+	"github.com/stretchr/testify/require"
+)
+
+const (
+	gadget        = "apiVersion: example.com/v1\nkind: Gadget\nmetadata: {name: demo}\n"
+	objectSchema  = `{"type": "object"}`
+	downloadLimit = 300 * time.Millisecond
+)
+
+// newStuckServer starts a server that sends the first part and then never finishes its answer.
+func newStuckServer(t *testing.T, firstPart string) (string, *atomic.Int32) {
+	t.Helper()
+
+	requests, done := &atomic.Int32{}, make(chan struct{})
+	server := httptest.NewServer(http.HandlerFunc(
+		func(writer http.ResponseWriter, request *http.Request) {
+			requests.Add(1)
+
+			if firstPart != "" {
+				_, _ = writer.Write([]byte(firstPart))
+				_ = http.NewResponseController(writer).Flush()
+			}
+
+			select {
+			case <-request.Context().Done():
+			case <-done:
+			}
+		},
+	))
+	t.Cleanup(server.Close)
+	t.Cleanup(func() { close(done) })
+
+	return server.URL + "/{{.ResourceKind}}.json", requests
+}
+
+func saveSchema(t *testing.T, directory, address, schema string) {
+	t.Helper()
+
+	name := sha256.Sum256([]byte(address))
+	require.NoError(t, os.WriteFile(
+		filepath.Join(directory, hex.EncodeToString(name[:])), []byte(schema), 0o600,
+	))
+}
+
+func TestSchemaDownloadThatNeverEnds(t *testing.T) {
+	t.Parallel()
+
+	for name, firstPart := range map[string]string{"no answer": "", "half an answer": `{"type":`} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			catalog, client := newSchemaCatalog(t)
+			catalog.answer(http.StatusOK, objectSchema)
+			client.SetSchemaDownloadLimit(downloadLimit)
+
+			stuck, requests := newStuckServer(t, firstPart)
+			opts := ignoreMissing(t.TempDir())
+			opts.SchemaLocations = []string{stuck}
+
+			require.NoError(t, client.ValidateBytes(t.Context(), "a.yaml", []byte(widget), opts))
+			requireRequests(t, catalog, 1, "the next location is asked")
+
+			// Other types and files do not wait for the same server again.
+			require.NoError(t, client.ValidateBytes(t.Context(), "b.yaml", []byte(gadget), opts))
+			requireRequests(t, catalog, 2, "the next location is asked")
+			require.Equal(t, int32(1), requests.Load())
+		})
+	}
+}
+
+func TestSchemaDownloadThatNeverEndsWithoutAnotherLocation(t *testing.T) {
+	t.Parallel()
+
+	stuck, requests := newStuckServer(t, "")
+	client := newFastRetryClient()
+	client.SetSchemaDownloadLimit(downloadLimit)
+
+	opts := &kubeconform.ValidationOptions{
+		SchemaLocations: []string{stuck}, SchemaLocationsOnly: true, CacheDirectory: t.TempDir(),
+	}
+	address := strings.Replace(stuck, "{{.ResourceKind}}", "widget", 1)
+
+	err := client.ValidateBytes(t.Context(), "a.yaml", []byte(widget+"---\n"+gadget), opts)
+	require.ErrorIs(t, err, kubeconform.ErrValidationFailed)
+	require.ErrorContains(t, err, address+": the download took too long (limit: 300ms)")
+	require.ErrorContains(t, err, "Gadget/demo")
+	require.ErrorContains(t, err, "does not ask it again in this run")
+	require.Equal(t, int32(1), requests.Load())
+
+	// A saved schema needs no server.
+	saveSchema(t, opts.CacheDirectory, address, objectSchema)
+	require.NoError(t, client.ValidateBytes(t.Context(), "a.yaml", []byte(widget), opts))
+}
+
+// The engine reads saved schemas by address, so KSail must save them under the same address.
+func TestDefaultLocationHasTheAddressOfTheEngine(t *testing.T) {
+	t.Parallel()
+
+	client := newFastRetryClient()
+	client.SetSchemaDownloadLimit(time.Nanosecond)
+
+	opts := &kubeconform.ValidationOptions{
+		SchemaLocations: []string{"default"}, SchemaLocationsOnly: true, Strict: true,
+		CacheDirectory: t.TempDir(),
+	}
+	saveSchema(t, opts.CacheDirectory, "https://raw.githubusercontent.com/yannh/"+
+		"kubernetes-json-schema/master/master-standalone-strict/configmap-v1.json", objectSchema)
+
+	manifest := []byte("apiVersion: v1\nkind: ConfigMap\nmetadata: {name: demo}\n")
+	require.NoError(t, client.ValidateBytes(t.Context(), "a.yaml", manifest, opts))
+}
+
+func TestClientsOfOneRefreshWaitForAServerOnlyOnce(t *testing.T) {
+	t.Parallel()
+
+	refresh, err := kubeconform.NewSchemaRefresh()
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = refresh.Close() })
+
+	stuck, requests := newStuckServer(t, "")
+	opts := refresh.ValidationOptions(&kubeconform.ValidationOptions{
+		SchemaLocations: []string{stuck}, SchemaLocationsOnly: true,
+	})
+
+	for _, manifest := range []string{widget, gadget} {
+		client := newFastRetryClient()
+		client.SetSchemaDownloadLimit(downloadLimit)
+		require.Error(t, client.PrecacheSchemas(t.Context(), []byte(manifest), opts))
+	}
+
+	require.Equal(t, int32(1), requests.Load())
+}
