@@ -82,15 +82,40 @@ func MaybeRefreshOmniKubeconfig(cmd *cobra.Command) {
 		return
 	}
 
-	fileExists, shouldRefresh := evaluateKubeconfigRefresh(
-		canonicalPath,
-		cfg.Spec.Cluster.Connection.Context,
-	)
+	clusterName := resolveClusterName(distCfg, canonicalPath)
+
+	desiredContext := cfg.Spec.Cluster.Connection.Context
+	checkedContext := desiredContext
+
+	if desiredContext == "" && clusterName != "" {
+		desiredContext = cfg.Spec.Cluster.Distribution.ContextName(clusterName)
+
+		// The selected context may belong to another cluster, whose credentials say nothing about this
+		// one. Without an entry for this cluster it is still the best guess.
+		if kubeconfigHasContext(canonicalPath, desiredContext) {
+			checkedContext = desiredContext
+		}
+	}
+
+	fileExists, shouldRefresh := evaluateKubeconfigRefresh(canonicalPath, checkedContext)
 	if !shouldRefresh {
 		return
 	}
 
-	performOmniKubeconfigRefresh(cmd, cfg, distCfg, canonicalPath, fileExists)
+	performOmniKubeconfigRefresh(
+		cmd, cfg.Spec.Provider.Omni, clusterName, desiredContext, canonicalPath, fileExists,
+	)
+}
+
+func kubeconfigHasContext(kubeconfigPath, contextName string) bool {
+	cfg, err := clientcmd.LoadFromFile(kubeconfigPath)
+	if err != nil {
+		return false
+	}
+
+	_, exists := cfg.Contexts[contextName]
+
+	return exists
 }
 
 // evaluateKubeconfigRefresh determines whether the Omni kubeconfig at
@@ -125,12 +150,10 @@ func evaluateKubeconfigRefresh(canonicalPath, kubeconfigContext string) (bool, b
 // has decided a refresh is warranted.
 func performOmniKubeconfigRefresh(
 	cmd *cobra.Command,
-	cfg *v1alpha1.Cluster,
-	distCfg *clusterprovisioner.DistributionConfig,
-	canonicalPath string,
+	omniOpts v1alpha1.OptionsOmni,
+	clusterName, desiredContext, canonicalPath string,
 	fileExists bool,
 ) {
-	clusterName := resolveClusterName(distCfg, canonicalPath)
 	if clusterName == "" {
 		if !fileExists {
 			notify.Warningf(cmd.OutOrStderr(),
@@ -138,13 +161,6 @@ func performOmniKubeconfigRefresh(
 		}
 
 		return
-	}
-
-	// Determine the desired kubeconfig context name.
-	// If explicitly configured, use that; otherwise derive from the distribution convention.
-	desiredContext := cfg.Spec.Cluster.Connection.Context
-	if desiredContext == "" {
-		desiredContext = cfg.Spec.Cluster.Distribution.ContextName(clusterName)
 	}
 
 	if !fileExists {
@@ -159,7 +175,7 @@ func performOmniKubeconfigRefresh(
 
 	refreshErr := refreshKubeconfig(
 		cmd.Context(),
-		cfg.Spec.Provider.Omni,
+		omniOpts,
 		clusterName,
 		desiredContext,
 		canonicalPath,
@@ -297,11 +313,7 @@ func clusterNameFromKubeconfig(kubeconfigPath string) string {
 	return ""
 }
 
-// refreshKubeconfig creates an Omni client and fetches a fresh kubeconfig.
-// The Omni-generated context is renamed to desiredContext so the kubeconfig
-// matches spec.cluster.connection.context. The new entries are merged into
-// the existing kubeconfig to preserve other cluster configurations.
-// It also selects the cluster, because workload commands use the selected one (ksail#9285).
+// refreshKubeconfig creates an Omni client, fetches a fresh kubeconfig and saves it.
 func refreshKubeconfig(
 	ctx context.Context,
 	omniOpts v1alpha1.OptionsOmni,
@@ -325,17 +337,25 @@ func refreshKubeconfig(
 		return fmt.Errorf("fetch kubeconfig: %w", err)
 	}
 
-	// Rename the Omni-generated context to match the configured context name
+	return saveRefreshedKubeconfig(data, desiredContext, kubeconfigPath)
+}
+
+// saveRefreshedKubeconfig renames the context that Omni generated to desiredContext, so that it matches
+// spec.cluster.connection.context, and merges it into the kubeconfig. The other clusters in the file
+// stay, and so does the cluster the user selected.
+func saveRefreshedKubeconfig(data []byte, desiredContext, kubeconfigPath string) error {
 	if desiredContext != "" {
-		data, err = k8s.RenameKubeconfigContext(data, desiredContext)
+		renamed, err := k8s.RenameKubeconfigContext(data, desiredContext)
 		if err != nil {
 			return fmt.Errorf("rename kubeconfig context: %w", err)
 		}
+
+		data = renamed
 	}
 
-	mergeErr := k8s.MergeKubeconfig(kubeconfigPath, data)
-	if mergeErr != nil {
-		return fmt.Errorf("merge kubeconfig: %w", mergeErr)
+	err := k8s.MergeRefreshedKubeconfig(kubeconfigPath, data)
+	if err != nil {
+		return fmt.Errorf("merge kubeconfig: %w", err)
 	}
 
 	return nil
