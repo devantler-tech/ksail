@@ -22,6 +22,10 @@ var ErrRegistryOfAnotherCluster = errors.New("the registry belongs to another cl
 // own one, only because that one is selected in the kubeconfig.
 var ErrAnotherClusterSelected = errors.New("another cluster is selected")
 
+// ErrSelectedClusterUnconfirmed is returned when nothing shows whether the selected cluster is the
+// project's, and nobody confirmed it.
+var ErrSelectedClusterUnconfirmed = errors.New("the selected cluster may not be this project's")
+
 // Project is the project that wants to push. Two projects can configure the same local registry
 // address, and then only the running containers show whose registry answers there.
 type Project struct {
@@ -89,12 +93,13 @@ func checkGitOpsOwner(
 	// A default name says nothing about which cluster is the project's.
 	named := opts.ClusterConfig != nil && opts.ClusterConfig.Name != ""
 
-	if other == "" && info.IsExternal && named {
-		other = otherSelectedCluster(kubeconfig, opts.Project.ClusterNames)
+	// Docker knows nothing about an external registry, so only the kubeconfig can tell.
+	if other == "" && info.IsExternal && named && selectsAnotherCluster(kubeconfig, opts.Project) {
+		other = kubeconfig.CurrentContext
 	}
 
 	if other == "" {
-		return nil
+		return confirmUnknownCluster(opts, kubeconfig, info)
 	}
 
 	return fmt.Errorf(
@@ -146,19 +151,20 @@ func selectsAnotherCluster(kubeconfig *clientcmdapi.Config, project *Project) bo
 		return false
 	}
 
-	server := contextServer(kubeconfig, selected)
+	own := projectServers(kubeconfig, project)
 
+	return len(own) > 0 && !slices.Contains(own, contextServer(kubeconfig, selected))
+}
+
+// projectServers are the servers of the project's own cluster, or none when the kubeconfig does not have
+// it. Without the entry that the distribution writes, only the names of the contexts are left.
+func projectServers(kubeconfig *clientcmdapi.Config, project *Project) []string {
 	own := ownServers(kubeconfig, project)
-	if len(own) == 0 {
-		// Without the entry that the distribution writes, only the names are left.
-		if slices.Contains(project.ClusterNames, contextClusterName(selected)) {
-			return false
-		}
-
-		own = serversByName(kubeconfig, project.ClusterNames)
+	if len(own) > 0 {
+		return own
 	}
 
-	return len(own) > 0 && !slices.Contains(own, server)
+	return serversByName(kubeconfig, project.ClusterNames)
 }
 
 // ownServers are the servers of the entries that the project's distribution writes for its cluster, such
@@ -212,22 +218,39 @@ func contextServer(kubeconfig *clientcmdapi.Config, contextName string) string {
 	return kubeconfig.Clusters[target.Cluster].Server
 }
 
-// otherSelectedCluster is the name of the selected cluster when the kubeconfig also has the project's
-// own one. Docker knows nothing about an external registry, so only the names can tell. Without the
-// project's own cluster they do not: the selected one can be it under another name.
-func otherSelectedCluster(kubeconfig *clientcmdapi.Config, own []string) string {
-	selected := contextClusterName(kubeconfig.CurrentContext)
-	if selected == "" || slices.Contains(own, selected) {
-		return ""
+// confirmUnknownCluster asks before an external registry of the selected cluster is used, when the
+// kubeconfig has several contexts and none of them is the project's own cluster. The selected one can
+// be the project's under another name, or a cluster of somebody else. With one context there is no
+// choice to get wrong.
+func confirmUnknownCluster(
+	opts ResolveRegistryOptions,
+	kubeconfig *clientcmdapi.Config,
+	info *Info,
+) error {
+	if !info.IsExternal || len(kubeconfig.Contexts) < 2 ||
+		len(projectServers(kubeconfig, opts.Project)) > 0 {
+		return nil
 	}
 
-	for name := range kubeconfig.Contexts {
-		if slices.Contains(own, contextClusterName(name)) {
-			return selected
-		}
+	selected := kubeconfig.CurrentContext
+	if opts.ConfirmSelectedCluster != nil && opts.ConfirmSelectedCluster(selected, address(info)) {
+		return nil
 	}
 
-	return ""
+	return fmt.Errorf(
+		"%w: the address %s came from the selected context %q, and the kubeconfig has no context for "+
+			"this project's cluster %q\n"+
+			"- nothing was pushed, because the selected cluster would deploy it\n"+
+			"- to push to the selected cluster, add this line to ksail.yaml under "+
+			"spec.cluster.connection:\n    context: %s\n"+
+			"- to push to a registry of your choice, add '--registry %s'",
+		ErrSelectedClusterUnconfirmed,
+		address(info),
+		selected,
+		opts.Project.ClusterNames[0],
+		selected,
+		address(info),
+	)
 }
 
 // contextClusterName is the cluster name in a context that follows a naming convention, or empty.
