@@ -1096,6 +1096,24 @@ func normalizePinnedVersion(
 	return pinnedVersion, pinnedVersionProceed, nil
 }
 
+// requireCluster returns an error when the cluster does not exist or cannot be looked up.
+func requireCluster(
+	ctx context.Context,
+	provisioner clusterprovisioner.Provisioner,
+	clusterName string,
+) error {
+	exists, err := provisioner.Exists(ctx, clusterName)
+	if err != nil {
+		return fmt.Errorf("failed to check cluster existence: %w", err)
+	}
+
+	if !exists {
+		return fmt.Errorf("%w: %q", clustererr.ErrClusterDoesNotExist, clusterName)
+	}
+
+	return nil
+}
+
 // createAndVerifyProvisioner creates a provisioner and verifies the cluster exists.
 // It constructs a ComponentDetector from the cluster's kubeconfig and injects it
 // into the provisioner so that GetCurrentConfig probes the live cluster.
@@ -1122,13 +1140,9 @@ func createAndVerifyProvisioner(
 		return nil, fmt.Errorf("failed to create provisioner: %w", err)
 	}
 
-	exists, err := provisioner.Exists(cmd.Context(), clusterName)
+	err = requireCluster(cmd.Context(), provisioner, clusterName)
 	if err != nil {
-		return nil, fmt.Errorf("failed to check cluster existence: %w", err)
-	}
-
-	if !exists {
-		return nil, fmt.Errorf("%w: %q", clustererr.ErrClusterDoesNotExist, clusterName)
+		return nil, dockerOffOr(cmd, ctx.ClusterCfg, getLocalRegistryDeps(), err)
 	}
 
 	// Refresh kubeconfig from the remote provider if supported.

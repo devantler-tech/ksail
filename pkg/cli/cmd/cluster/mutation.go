@@ -459,7 +459,7 @@ func createClusterAndComponents(
 
 	err = executeClusterCreationAndCapture(cmd, ctx, deps)
 	if err != nil {
-		return false, err
+		return false, dockerOffOr(cmd, ctx.ClusterCfg, localDeps, err)
 	}
 
 	// Post-creation Docker steps are only needed for local Docker clusters.
