@@ -200,14 +200,7 @@ func (v *kustomizationValidator) checkFluxVariables(cmd *cobra.Command, bindingE
 		}
 	}
 
-	for _, warning := range slices.Sorted(maps.Keys(findings.warnings)) {
-		notify.WriteMessage(notify.Message{
-			Type:    notify.WarningType,
-			Content: "%s",
-			Args:    []any{warning},
-			Writer:  cmd.ErrOrStderr(),
-		})
-	}
+	writeFluxWarnings(cmd, findings.warnings)
 
 	errs := make([]error, 0, len(findings.failures))
 	for _, message := range slices.Sorted(maps.Keys(findings.failures)) {
@@ -215,6 +208,18 @@ func (v *kustomizationValidator) checkFluxVariables(cmd *cobra.Command, bindingE
 	}
 
 	return errors.Join(errs...)
+}
+
+// writeFluxWarnings prints warnings in a fixed order.
+func writeFluxWarnings(cmd *cobra.Command, warnings map[string]struct{}) {
+	for _, warning := range slices.Sorted(maps.Keys(warnings)) {
+		notify.WriteMessage(notify.Message{
+			Type:    notify.WarningType,
+			Content: "%s",
+			Args:    []any{warning},
+			Writer:  cmd.ErrOrStderr(),
+		})
+	}
 }
 
 // fluxDeliveries reads the output of every folder that reaches the cluster, in the
