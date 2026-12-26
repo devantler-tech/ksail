@@ -11,6 +11,10 @@ on:
         description: Repeat nested-provider checks on one initialized Talos host with default components
         type: boolean
         default: false
+      server_replacement_trial:
+        description: Replace autoscaler servers after an unfinished update, with Longhorn storage (runs alone, on its own cluster)
+        type: boolean
+        default: false
       autoscaler_inventory_trial:
         description: Audit an orphaned autoscaler server and retry (Talos only; one extra powered-off server)
         type: boolean
@@ -251,6 +255,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 120
     needs: [build-artifact, warm-helm-cache, verify-project-free]
+    if: ${{ github.event_name != 'workflow_dispatch' || !inputs.server_replacement_trial }}
     environment: ci
     permissions:
       contents: read
@@ -665,11 +670,82 @@ jobs:
           ghcr-user: ${{ github.actor }}
           ghcr-token: ${{ secrets.GITHUB_TOKEN }}
 
+  # One-time trial for #9323 and #9204. Its cluster carries the name that the clean-up below deletes.
+  server-replacement-trial:
+    name: 🧪 Server replacement trial
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    needs: [build-artifact, warm-helm-cache, verify-project-free]
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.server_replacement_trial }}
+    environment: ci
+    permissions:
+      contents: read
+    env:
+      CLUSTER_NAME: st-hetzner-dispatch-${{ github.run_id }}
+      LOG_DIR: /tmp/server-replacement-trial
+    steps:
+      # Retrying only this job reuses the earlier check, and the project may be in use by now.
+      - name: 🔎 Require a check from this attempt
+        shell: bash
+        env:
+          CHECKED_ATTEMPT: ${{ needs.verify-project-free.outputs.attempt }}
+        run: |
+          if [[ "$CHECKED_ATTEMPT" != "$GITHUB_RUN_ATTEMPT" ]]; then
+            echo '::error::The Hetzner project was not checked in this attempt. Re-run all jobs instead of only the failed ones.'
+            exit 1
+          fi
+
+      - name: 📄 Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: ⚙️ Setup Go
+        id: setup-go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - name: 📦 Cache KSail Binary
+        uses: $/.github/actions/cache-ksail-binary
+        with:
+          go-version: ${{ steps.setup-go.outputs.go-version }}
+          output-path: /usr/local/bin/ksail
+          save: "false"
+
+      - name: 🧪 Replace autoscaler servers after an unfinished update
+        shell: bash
+        env:
+          HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$LOG_DIR" "$RUNNER_TEMP/trial"
+          cd "$RUNNER_TEMP/trial"
+          bash "$GITHUB_WORKSPACE/.github/scripts/server-replacement-trial.sh"
+
+      - name: 📋 Show the cluster after a failure
+        if: ${{ failure() }}
+        shell: bash
+        run: |
+          kubectl get nodes -o wide || true
+          kubectl get pods -A || true
+          kubectl get volumes.longhorn.io,replicas.longhorn.io,nodes.longhorn.io -n longhorn-system || true
+
+      - name: 🧹 Delete the cluster
+        if: ${{ always() }}
+        shell: bash
+        env:
+          HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN }}
+        run: |
+          cd "$RUNNER_TEMP/trial" 2>/dev/null && [[ -f ksail.yaml ]] || exit 0
+          ksail cluster delete --force --delete-storage
+
   cleanup:
     name: 🧹 Cleanup Hetzner Resources
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    needs: [system-test]
+    needs: [system-test, server-replacement-trial]
     if: always()
     environment: ci
     permissions:
