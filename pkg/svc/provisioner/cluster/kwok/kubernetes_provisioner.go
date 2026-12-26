@@ -474,7 +474,6 @@ func (p *KubernetesProvisioner) publishConnectorKubeconfig(
 	return nil
 }
 
-//nolint:cyclop,funlen // Sequential multi-step provisioning flow — extracting steps would obscure the overall sequence.
 func (p *KubernetesProvisioner) createNestedCluster(
 	ctx context.Context,
 	name, target string,
@@ -549,13 +548,26 @@ func (p *KubernetesProvisioner) createNestedCluster(
 		return fmt.Errorf("kwok create via SDK: %w", exposure.CleanupOnFailure(ctx, err))
 	}
 
+	return p.connectNestedCluster(ctx, name, target, exposure.ServerURL())
+}
+
+// connectNestedCluster gives the created containers their real files and connects to the API server.
+// The containers restart by themselves, so from the first file on, the cluster can become healthy
+// after an error here, and nothing opens its API port again. These steps therefore do not get the
+// exposure, and cannot close it. Deletion does.
+//
+//nolint:funlen // Sequential multi-step provisioning flow — extracting steps would obscure the overall sequence.
+func (p *KubernetesProvisioner) connectNestedCluster(
+	ctx context.Context,
+	name, target, serverURL string,
+) error {
 	// Step 5: Copy real PKI, kubeconfig, and kwok.yaml from the local host
 	// (where kwokctl wrote them) into DinD, overwriting the placeholders.
 	_, _ = fmt.Fprintln(os.Stdout, "► syncing PKI and config into DinD")
 
-	err = p.copyStateToDinD(ctx, target)
+	err := p.copyStateToDinD(ctx, target)
 	if err != nil {
-		return fmt.Errorf("copy state to DinD: %w", exposure.CleanupOnFailure(ctx, err))
+		return fmt.Errorf("copy state to DinD: %w", err)
 	}
 
 	// Step 6: Restart crash-looping containers so they pick up the real files.
@@ -564,13 +576,13 @@ func (p *KubernetesProvisioner) createNestedCluster(
 
 	err = p.restartContainersInDinD(ctx, target)
 	if err != nil {
-		return fmt.Errorf("restart containers: %w", exposure.CleanupOnFailure(ctx, err))
+		return fmt.Errorf("restart containers: %w", err)
 	}
 
 	// Step 7: Discover the API server port from the kubeconfig that kwokctl wrote.
 	apiServerPort, err := p.discoverAPIServerPort(name)
 	if err != nil {
-		return fmt.Errorf("discover API server port: %w", exposure.CleanupOnFailure(ctx, err))
+		return fmt.Errorf("discover API server port: %w", err)
 	}
 
 	// Step 8: Port-forward the nested API server from DinD to localhost. This forward is
@@ -583,7 +595,7 @@ func (p *KubernetesProvisioner) createNestedCluster(
 		kubernetesprovider.DinDPodName, apiServerPort,
 	)
 	if err != nil {
-		return fmt.Errorf("port-forward API server: %w", exposure.CleanupOnFailure(ctx, err))
+		return fmt.Errorf("port-forward API server: %w", err)
 	}
 
 	defer portForward.Close()
@@ -592,7 +604,7 @@ func (p *KubernetesProvisioner) createNestedCluster(
 	// check and node scaling can reach the API during creation (the cert includes 127.0.0.1).
 	err = p.rewriteKubeconfig(name, fmt.Sprintf("https://127.0.0.1:%d", portForward.LocalPort))
 	if err != nil {
-		return fmt.Errorf("rewrite kubeconfig: %w", exposure.CleanupOnFailure(ctx, err))
+		return fmt.Errorf("rewrite kubeconfig: %w", err)
 	}
 
 	// Step 10: Wait for the nested API server to be reachable through port-forward.
@@ -600,7 +612,7 @@ func (p *KubernetesProvisioner) createNestedCluster(
 
 	err = k8s.WaitForAPIServer(ctx, p.kubeconfigPath, "kwok-"+target)
 	if err != nil {
-		return fmt.Errorf("wait for API server: %w", exposure.CleanupOnFailure(ctx, err))
+		return fmt.Errorf("wait for API server: %w", err)
 	}
 
 	// Step 11: Scale simulated nodes — now the API server is accessible via port-forward
@@ -608,13 +620,13 @@ func (p *KubernetesProvisioner) createNestedCluster(
 
 	err = p.ScaleNodes(ctx, name)
 	if err != nil {
-		return fmt.Errorf("kwok scale via SDK: %w", exposure.CleanupOnFailure(ctx, err))
+		return fmt.Errorf("kwok scale via SDK: %w", err)
 	}
 
 	// Step 12: Point the kubeconfig at the stable exposure address (survives the CLI process exit).
-	err = p.rewriteKubeconfig(name, exposure.ServerURL())
+	err = p.rewriteKubeconfig(name, serverURL)
 	if err != nil {
-		return fmt.Errorf("rewrite kubeconfig: %w", exposure.CleanupOnFailure(ctx, err))
+		return fmt.Errorf("rewrite kubeconfig: %w", err)
 	}
 
 	// Step 13: Publish the nested cluster's kubeconfig as a host-cluster Secret so the operator's

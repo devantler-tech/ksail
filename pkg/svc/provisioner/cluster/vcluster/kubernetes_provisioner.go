@@ -425,6 +425,10 @@ func (p *KubernetesProvisioner) cleanupFailedInstall(
 	clusterName string,
 	installErr error,
 ) error {
+	if !exposure.OpenedPort() {
+		return installErr
+	}
+
 	checkCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), installCheckTimeout)
 	defer cancel()
 

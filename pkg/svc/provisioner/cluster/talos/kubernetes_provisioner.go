@@ -612,7 +612,7 @@ func parsePort(endpoint string) (int, error) {
 	return port, nil
 }
 
-//nolint:cyclop,funlen // Sequential multi-phase provisioning flow — extracting phases
+//nolint:funlen // Sequential multi-phase provisioning flow — extracting phases
 func (p *KubernetesProvisioner) createNestedCluster(ctx context.Context, clusterName string) error {
 	// Preserve the host kubeconfig's current-context (which MergeKubeconfig would otherwise
 	// overwrite with the nested cluster) when the host is resolved from current-context. With an
@@ -714,29 +714,34 @@ func (p *KubernetesProvisioner) createNestedCluster(ctx context.Context, cluster
 		return fmt.Errorf("save kubeconfig: %w", exposure.CleanupOnFailure(ctx, err))
 	}
 
+	return p.connectNestedCluster(ctx, clusterName, exposure.ServerURL(), connection)
+}
+
+// connectNestedCluster routes the exposure to the running API server and saves the kubeconfig.
+// The API port leads nowhere before this. From here on the cluster can be reached through it after
+// an error, and nothing opens it again. These steps therefore do not get the exposure, and cannot
+// close it. Deletion does.
+func (p *KubernetesProvisioner) connectNestedCluster(
+	ctx context.Context,
+	clusterName, serverURL string,
+	connection *nestedConnection,
+) error {
 	// Point the exposure Service at the DinD-mapped K8s API port (only known now).
 	//nolint:gosec // port value is bounded within TCP port range (1-65535)
-	err = p.k8sProvider.UpdateAPIServiceTargetPort(ctx, clusterName, int32(connection.servicePort))
+	err := p.k8sProvider.UpdateAPIServiceTargetPort(ctx, clusterName, int32(connection.servicePort))
 	if err != nil {
-		return fmt.Errorf(
-			"update API exposure target port: %w",
-			exposure.CleanupOnFailure(ctx, err),
-		)
+		return fmt.Errorf("update API exposure target port: %w", err)
 	}
 
 	// Repoint the persisted kubeconfig at the stable exposure address (survives the CLI exit).
-	err = k8s.ModifyKubeconfigCluster(p.kubeconfigPath, clusterName, exposure.ServerURL())
+	err = k8s.ModifyKubeconfigCluster(p.kubeconfigPath, clusterName, serverURL)
 	if err != nil {
-		return fmt.Errorf(
-			"repoint kubeconfig at exposure address: %w",
-			exposure.CleanupOnFailure(ctx, err),
-		)
+		return fmt.Errorf("repoint kubeconfig at exposure address: %w", err)
 	}
 
 	// Publish the kubeconfig as an in-cluster Secret so the operator (Connector contract) can
 	// reach the nested cluster without a DinD-internal or host-only address.
-	// Keep the exposure available for the stable kubeconfig saved above.
-	raw, err := clusterAccess.Kubeconfig(ctx)
+	raw, err := connection.access.Kubeconfig(ctx)
 	if err != nil {
 		return fmt.Errorf("fetch kubeconfig for connector publish: %w", err)
 	}

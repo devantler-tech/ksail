@@ -472,12 +472,17 @@ func (p *Provider) hostNodes(ctx context.Context) ([]corev1.Node, error) {
 
 const nestedGrantCleanupTimeout = 30 * time.Second
 
+// OpenedPort reports whether this exposure opened a port in the host firewall.
+func (r *ExposureResult) OpenedPort() bool {
+	return r != nil && r.cleanupGrant != nil
+}
+
 // CleanupOnFailure compensates only an exposure that actually granted access.
 // It preserves the create error and bounds cleanup independently of cancelled readiness.
 // Callers that can fail after ResolveExposure must perform both operations in the
 // same WithNestedAPILifecycle callback and pass that callback's context here.
 func (r *ExposureResult) CleanupOnFailure(ctx context.Context, createErr error) error {
-	if r == nil || r.cleanupGrant == nil || createErr == nil {
+	if !r.OpenedPort() || createErr == nil {
 		return createErr
 	}
 

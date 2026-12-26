@@ -134,6 +134,25 @@ func TestFailedInstallKeepsGrantOnlyOfCreatedControlPlane(t *testing.T) {
 	}
 }
 
+// Without a grant there is no port to close, so a failed install has nothing to ask the host.
+func TestFailedInstallWithoutGrantDoesNotAskTheHost(t *testing.T) {
+	// Create writes its values files to the temporary directory.
+	t.Setenv("TMPDIR", t.TempDir())
+
+	host := newCreateHost(t)
+	provisioner := newCreateProvisioner(t, host, nil)
+
+	host.PrependReactor("list", "statefulsets",
+		func(k8stesting.Action) (bool, runtime.Object, error) {
+			return true, nil, errHostUnavailable
+		})
+	provisioner.InstallChartForTest(func(context.Context) error { return errFixtureChartRejected })
+
+	err := provisioner.Create(t.Context(), "fixture")
+	require.ErrorIs(t, err, errFixtureChartRejected)
+	require.NotErrorIs(t, err, errHostUnavailable)
+}
+
 func newCreateHost(t *testing.T) *fake.Clientset {
 	t.Helper()
 
