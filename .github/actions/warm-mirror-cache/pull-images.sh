@@ -17,8 +17,8 @@ fill_mirror() {
 	return "$status"
 }
 
-# pull_image <image>: prints what it did, and "FAILED <image>" when nothing worked.
-pull_image() {
+# Check the same Hub images and paths that the producer fills.
+mirror_reference() {
 	local image=$1 ref first="${1%%/*}"
 
 	case "$image" in
@@ -26,12 +26,6 @@ pull_image() {
 	quay.io/*) ref="localhost:5002/${image#quay.io/}" ;;
 	registry.k8s.io/*) ref="localhost:5003/${image#registry.k8s.io/}" ;;
 	docker.io/*) ref="localhost:5000/${image#docker.io/}" ;;
-	ecr-public.aws.com/*)
-		# Copied into the plain ECR mirror by the next step; a proxy pull cannot fill it (see the
-		# mirror creation step).
-		echo "Deferred to the ECR Public copy step: $image"
-		return
-		;;
 	*/*)
 		# Like Docker, treat a first part with a dot or colon, or "localhost", as a registry host.
 		# There is no mirror for those. Everything else is on Docker Hub. See issue #4301.
@@ -42,7 +36,17 @@ pull_image() {
 		;;
 	*) ref="localhost:5000/library/$image" ;;
 	esac
+	printf '%s\n' "$ref"
+}
 
+# pull_image <image>: prints what it did, and "FAILED <image>" when nothing worked.
+pull_image() {
+	local image=$1 ref
+	if [[ $image == ecr-public.aws.com/* ]]; then
+		echo "Deferred to the ECR Public copy step: $image"
+		return
+	fi
+	ref=$(mirror_reference "$image")
 	if [[ "$ref" != "$image" ]]; then
 		if fill_mirror "$ref"; then
 			echo "$ref"
@@ -57,6 +61,44 @@ pull_image() {
 
 	echo "FAILED $image"
 }
+
+# Restore an isolated registry without a proxy or a direct fallback. Copying
+# to a new directory forces a read of every layer, even on a primed runner.
+verify_hub() {
+	local images=$1 directory=$2 image ref count=0
+	local name="hub-check-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+	# The subshell keeps the cleanup trap and its locals together.
+	(
+		trap 'docker rm -f "$name" >/dev/null 2>&1 || true; docker volume rm -f "$name" >/dev/null 2>&1 || true' EXIT
+		docker volume create "$name" >/dev/null
+		docker run --pull=never --rm --network none -v "$name:/volume" -v "$directory:/backup:ro" \
+			mirror.gcr.io/library/busybox:1.37 sh -c 'cd /volume && tar -xf /backup/docker.io.tar'
+		docker run --pull=never -d --name "$name" -p 127.0.0.1:5506:5000 \
+			-v "$name:/var/lib/registry" registry:3 >/dev/null
+		curl -fsS --retry 10 --retry-connrefused --retry-delay 1 --max-time 5 http://127.0.0.1:5506/v2/ >/dev/null
+
+		while IFS= read -r image || [[ -n $image ]]; do
+			[[ -n $image ]] || continue
+			ref=$(mirror_reference "$image")
+			[[ $ref == localhost:5000/* ]] || continue
+			fill_mirror "127.0.0.1:5506/${ref#localhost:5000/}" || {
+				echo "::error::Restored Docker Hub mirror cannot serve $image offline" >&2
+				exit 1
+			}
+			count=$((count + 1))
+		done <"$images"
+		[[ $count -gt 0 ]] || {
+			echo "::error::No Docker Hub images verified" >&2
+			exit 1
+		}
+		echo "Verified $count Docker Hub images offline"
+	)
+}
+
+if [[ ${1:-} == --verify-hub ]]; then
+	verify_hub "$2" "$3"
+	exit
+fi
 
 if [[ ${1:-} == --one ]]; then
 	pull_image "$2"

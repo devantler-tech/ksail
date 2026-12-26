@@ -30,8 +30,19 @@ image caches and fails when it cannot prepare a node image. The Docker matrix im
 prepared node images, and gives nested clusters empty Docker Hub credentials. The aggregate check requires
 the producer and full matrix to succeed.
 
-The standalone k3k sentinel accepts the same input and skips mirror-cache restore. A Hetzner dispatch
-with that input skips the runner's Docker Hub login while exercising its selected system test.
+For the warm trial, enable `dockerhub_anonymous_warm` and `run_system_tests` and leave
+`dockerhub_anonymous` off. Both trials skip Docker Hub login on the producer, consumers and
+nested clusters. The warm trial requires validated mirror and node archives from main for the
+current recipe. A recipe change first needs a merge queue run that prepared those images and
+reached main. The producer serves the Docker Hub inventory from an isolated registry with no
+upstream. Each consumer checks that Docker and the runner agree on the platform and that
+each archived config matches it. It verifies the loaded tags against those configs, including
+all six KWOK images on KWOK runners. A digest pull may register a missing mapping only if
+it resolves to the same platform image config. Ordinary runs keep their fallback.
+
+The standalone k3k sentinel and Hetzner dispatches accept only the cold option,
+`dockerhub_anonymous`. The sentinel skips mirror-cache restore. A Hetzner dispatch with
+that input skips the runner's Docker Hub login while exercising its selected system test.
 
 Importing and exporting a mirror volume runs a small helper container. Both
 actions pull that helper image first through `pull-helper-image.sh`, with three
