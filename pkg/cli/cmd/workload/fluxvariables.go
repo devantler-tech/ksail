@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/Masterminds/semver/v3"
 	"github.com/devantler-tech/ksail/v7/pkg/notify"
 	"github.com/devantler-tech/ksail/v7/pkg/svc/fluxsubst"
 	kustomizev1 "github.com/fluxcd/kustomize-controller/api/v1"
@@ -36,12 +37,13 @@ const (
 	fluxReconcileAnnotation = "kustomize.toolkit.fluxcd.io/reconcile"
 	// lenientSubstitutionGate turns off strict substitution in kustomize-controller.
 	lenientSubstitutionGate = "StrictPostBuildSubstitutions=false"
+	fluxMajor               = 2
+	// firstStrictFluxMinor is the first minor of Flux 2 with kustomize-controller 1.9, which
+	// refuses an undefined variable. Older ones replace it with nothing.
+	firstStrictFluxMinor = 9
+	// lastProbedFluxNumber is a minor and patch number that Flux 2 is far from.
+	lastProbedFluxNumber = 99
 )
-
-// lenientFluxVersion matches a pin to Flux 2.0 to 2.8. Those ship a
-// kustomize-controller older than 1.9, which replaces an undefined variable with
-// nothing instead of refusing it.
-var lenientFluxVersion = regexp.MustCompile(`^\s*[=~v]*2\.[0-8](\.[0-9xX*]+)?\s*$`)
 
 // fluxCluster is everything one cluster folder delivers.
 type fluxCluster struct {
@@ -126,7 +128,33 @@ func lenientFlux(documents []map[string]any, pinned string) bool {
 		}
 	}
 
-	return lenientFluxVersion.MatchString(version)
+	return allowsOnlyLenientFlux(version)
+}
+
+// allowsOnlyLenientFlux reports whether version, a pin or a range, allows Flux 2.0 to 2.8 and nothing
+// newer. Flux Operator installs the newest version that a range allows. The library cannot compare
+// two ranges, so this tries the versions.
+func allowsOnlyLenientFlux(version string) bool {
+	allowed, err := semver.NewConstraint(version)
+	if err != nil {
+		return false
+	}
+
+	allowsAny := func(major, firstMinor, lastMinor uint64) bool {
+		for minor := firstMinor; minor <= lastMinor; minor++ {
+			for patch := range uint64(lastProbedFluxNumber + 1) {
+				if allowed.Check(semver.New(major, minor, patch, "", "")) {
+					return true
+				}
+			}
+		}
+
+		return false
+	}
+
+	return allowsAny(fluxMajor, 0, firstStrictFluxMinor-1) &&
+		!allowsAny(fluxMajor, firstStrictFluxMinor, lastProbedFluxNumber) &&
+		!allowsAny(fluxMajor+1, 0, 0)
 }
 
 // disablesStrictSubstitution reports whether a patch in instance, a FluxInstance,
