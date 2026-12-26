@@ -66,7 +66,7 @@ func TestPushAddressNeedsAPortForANameWithoutADot(t *testing.T) {
 	require.ErrorContains(
 		t,
 		err,
-		"oci://my-registry:<port>/app, or oci://docker.io/my-registry/app",
+		"oci://my-registry:<port>/app:v1, or oci://docker.io/my-registry/app:v1",
 	)
 
 	address, _, err := workload.ExportPushAddress(

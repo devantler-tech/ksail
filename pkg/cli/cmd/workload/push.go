@@ -402,11 +402,6 @@ func applyOCIRefOverrides(params *pushParams, ociRef *oci.Reference) error {
 		return nil
 	}
 
-	err := applyRegistryAddress(params, ociRef)
-	if err != nil {
-		return err
-	}
-
 	if ociRef.FullRepository() != "" {
 		params.Repository = ociRef.FullRepository()
 	}
@@ -415,7 +410,7 @@ func applyOCIRefOverrides(params *pushParams, ociRef *oci.Reference) error {
 		params.Ref = ociRef.Ref
 	}
 
-	return nil
+	return applyRegistryAddress(params, ociRef)
 }
 
 // applyRegistryAddress applies the host and port of the OCI reference. The port and login of the
@@ -426,8 +421,8 @@ func applyRegistryAddress(params *pushParams, ociRef *oci.Reference) error {
 
 	if otherHost && ociRef.Port == 0 && isRepositoryName(ociRef.Host) {
 		return fmt.Errorf(
-			"%w: use oci://%[2]s:<port>/%[3]s, or oci://docker.io/%[2]s/%[3]s for Docker Hub",
-			ErrRegistryPortRequired, ociRef.Host, ociRef.FullRepository(),
+			"%w: use oci://%[2]s:<port>/%[3]s:%[4]s, or oci://docker.io/%[2]s/%[3]s:%[4]s for Docker Hub",
+			ErrRegistryPortRequired, ociRef.Host, params.Repository, params.Ref,
 		)
 	}
 
