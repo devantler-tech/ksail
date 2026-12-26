@@ -169,6 +169,24 @@ func TestOperatingSystemTooNewForKubernetesUpgradesNothing(t *testing.T) {
 	}
 }
 
+// The operating system of a cluster that is far behind cannot run the Kubernetes version that the new one
+// needs, so the way there goes through a version in between.
+func TestOperatingSystemFarBehindIsUpgradedInSteps(t *testing.T) {
+	t.Parallel()
+
+	upgrader := newLimitedUpgrader(true)
+	upgrader.current = clusterupdate.VersionInfo{
+		DistributionVersion: "v1.11.0", KubernetesVersion: "v1.31.4",
+	}
+	upgrader.distributionPin = "v1.14.6"
+
+	err := reconcileTalos(t, upgrader, "", false)
+
+	require.ErrorIs(t, err, cluster.ErrKubernetesNotSupported)
+	require.ErrorContains(t, err, "pin a Talos version between v1.11.0 and v1.14.6 first")
+	assert.Empty(t, upgrader.upgrades)
+}
+
 // An operating system that is not upgraded cannot break the cluster, so Kubernetes can still be upgraded.
 func TestOperatingSystemThatStaysAllowsAKubernetesUpgrade(t *testing.T) {
 	t.Parallel()

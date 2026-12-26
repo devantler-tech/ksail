@@ -53,7 +53,8 @@ everything else is then set to the defaults. Without a terminal, as in CI, such 
 about the planned changes before it upgrades Kubernetes or the distribution, so an update that you decline upgrades nothing.
 An update that only upgrades versions starts without a question. If the new Talos version cannot run the pinned Kubernetes
 version, or the one that the cluster runs now, KSail stops before it upgrades anything on Hetzner. When Kubernetes is too old, the
-error names the oldest version that fits. Pin Talos to the version you have, upgrade Kubernetes, and then upgrade Talos.
+error names the oldest version that fits. Pin Talos to the version you have, upgrade Kubernetes, and then upgrade Talos. For a
+cluster that is far behind, KSail tells you to pin a Talos version in between first.
 
 ## Drift Detection
 

@@ -506,11 +506,25 @@ func (o *updateOrchestrator) checkRunningKubernetes(
 		)
 	}
 
+	advice := fmt.Sprintf(
+		"pin %s %s, upgrade Kubernetes, and then upgrade %s",
+		distribution, current.DistributionVersion, distribution,
+	)
+	if !limiter.SupportsKubernetesVersion(current.DistributionVersion, needed) {
+		advice = fmt.Sprintf(
+			"upgrade in steps: pin a %s version between %s and %s first",
+			distribution, current.DistributionVersion, distributionVersion,
+		)
+	}
+
 	return fmt.Errorf(
-		"%w: %s %s needs Kubernetes %s or newer, and the cluster runs %s; nothing was upgraded, "+
-			"so pin %s %s, upgrade Kubernetes, and then upgrade %s",
-		ErrKubernetesNotSupported, distribution, distributionVersion, needed,
-		current.KubernetesVersion, distribution, current.DistributionVersion, distribution,
+		"%w: %s %s needs Kubernetes %s or newer, and the cluster runs %s; nothing was upgraded, so %s",
+		ErrKubernetesNotSupported,
+		distribution,
+		distributionVersion,
+		needed,
+		current.KubernetesVersion,
+		advice,
 	)
 }
 
