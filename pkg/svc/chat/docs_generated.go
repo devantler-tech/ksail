@@ -7094,7 +7094,7 @@ func generatedDocumentation() string {
 		"  ksail workload push oci://localhost:5050/my-app/base:v1.0.0 --path=./k8s\n",
 		"\n",
 		"All parts of the OCI reference are optional and will be inferred:\n",
-		"  - host:port: Auto-detected from running local-registry container\n",
+		"  - host:port: The project's registry. For another host, the default port\n",
 		"  - repository: Derived from source directory name\n",
 		"  - ref: Defaults to \"dev\"\n",
 		"\n",

@@ -30,7 +30,7 @@ Examples:
   ksail workload push oci://localhost:5050/my-app/base:v1.0.0 --path=./k8s
 
 All parts of the OCI reference are optional and will be inferred:
-  - host:port: Auto-detected from running local-registry container
+  - host:port: The project's registry. For another host, the default port
   - repository: Derived from source directory name
   - ref: Defaults to "dev"
 
