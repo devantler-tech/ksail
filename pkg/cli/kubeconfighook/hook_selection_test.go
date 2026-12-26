@@ -76,9 +76,11 @@ func TestMaybeRefreshOmniKubeconfig_ChecksItsOwnCluster(t *testing.T) {
 	expired := makeJWT(t, time.Now().Add(-time.Hour).Unix())
 
 	// Accepts every token, so only the expiry time and the selection decide.
-	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, _ *http.Request) {
-		_, _ = writer.Write([]byte(`{"major":"1","minor":"35"}`))
-	}))
+	server := httptest.NewServer(
+		http.HandlerFunc(func(writer http.ResponseWriter, _ *http.Request) {
+			_, _ = writer.Write([]byte(`{"major":"1","minor":"35"}`))
+		}),
+	)
 	t.Cleanup(server.Close)
 
 	for name, test := range map[string]struct {
@@ -103,17 +105,10 @@ func TestMaybeRefreshOmniKubeconfig_ChecksItsOwnCluster(t *testing.T) {
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
-			dir := t.TempDir()
-
-			hookConfigDiscoveryMu.Lock()
-			t.Cleanup(hookConfigDiscoveryMu.Unlock)
-
-			t.Chdir(dir)
 			// Without credentials an attempted refresh fails, and the warning shows that it was tried.
 			t.Setenv("OMNI_ENDPOINT", "")
 			t.Setenv("OMNI_SERVICE_ACCOUNT_KEY", "")
 
-			path := filepath.Join(dir, "kubeconfig")
 			existing := clientcmdapi.NewConfig()
 			existing.CurrentContext = test.selected
 			addContext(existing, otherContext, server.URL, test.otherToken)
@@ -122,25 +117,42 @@ func TestMaybeRefreshOmniKubeconfig_ChecksItsOwnCluster(t *testing.T) {
 				addContext(existing, omniContext, server.URL, test.omniToken)
 			}
 
-			require.NoError(t, clientcmd.WriteToFile(*existing, path))
-
-			writeOmniProject(t, dir, path)
-
-			var out bytes.Buffer
-
-			cmd := &cobra.Command{}
-			cmd.SetOut(&out)
-			cmd.SetErr(&out)
-
-			kubeconfighook.MaybeRefreshOmniKubeconfig(cmd)
+			out := runHook(t, existing)
 
 			if test.wantRefresh {
-				assert.Contains(t, out.String(), "failed to refresh Omni kubeconfig")
+				assert.Contains(t, out, "failed to refresh Omni kubeconfig")
 			} else {
-				assert.Empty(t, out.String())
+				assert.Empty(t, out)
 			}
 		})
 	}
+}
+
+// runHook runs the hook in a new Omni project with the given kubeconfig and returns its output.
+func runHook(t *testing.T, existing *clientcmdapi.Config) string {
+	t.Helper()
+
+	dir := t.TempDir()
+
+	hookConfigDiscoveryMu.Lock()
+	t.Cleanup(hookConfigDiscoveryMu.Unlock)
+
+	t.Chdir(dir)
+
+	path := filepath.Join(dir, "kubeconfig")
+	require.NoError(t, clientcmd.WriteToFile(*existing, path))
+
+	writeOmniProject(t, dir, path)
+
+	var out bytes.Buffer
+
+	cmd := &cobra.Command{}
+	cmd.SetOut(&out)
+	cmd.SetErr(&out)
+
+	kubeconfighook.MaybeRefreshOmniKubeconfig(cmd)
+
+	return out.String()
 }
 
 // writeOmniProject writes a project for an Omni cluster that names no context, so its cluster has the
