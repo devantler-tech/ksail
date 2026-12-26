@@ -64,22 +64,20 @@ func (k *Provisioner) DiffConfig(
 		})
 	}
 
-	nodeChanges, err := k.nodeCountChanges(ctx, name)
+	notices, err := k.nodeCountNotices(ctx, name)
 	if err != nil {
 		return nil, err
 	}
 
-	result.RecreateRequired = append(result.RecreateRequired, nodeChanges...)
+	result.Notices = notices
 
 	return result, nil
 }
 
-// nodeCountChanges compares the number of nodes in the config with the nodes of the cluster.
-// Stopped nodes count: they are still part of it.
-func (k *Provisioner) nodeCountChanges(
-	ctx context.Context,
-	name string,
-) ([]clusterupdate.Change, error) {
+// nodeCountNotices says when the cluster has other nodes than the config. It never asks for a new
+// cluster: the nodes may come from "cluster create --workers", which no file records, and a
+// recreation would delete the cluster's data. Stopped nodes count, they are still part of it.
+func (k *Provisioner) nodeCountNotices(ctx context.Context, name string) ([]string, error) {
 	if k.nested || k.infraProvider == nil || k.kindConfig == nil {
 		return nil, nil
 	}
@@ -107,10 +105,18 @@ func (k *Provisioner) nodeCountChanges(
 
 	controlPlanes, workers := configuredNodeCounts(k.kindConfig)
 
-	return append(
-		nodeCountChange("vanilla.controlPlanes", runningControlPlanes, controlPlanes),
-		nodeCountChange("vanilla.workers", runningWorkers, workers)...,
-	), nil
+	if runningControlPlanes == controlPlanes && runningWorkers == workers {
+		return nil, nil
+	}
+
+	return []string{fmt.Sprintf(
+		"the cluster has %s, but the project asks for %s. Kind cannot add or remove nodes, so "+
+			"KSail does not change them. To keep them, set the same nodes in kind.yaml. To "+
+			"change them, run 'ksail cluster delete' and 'ksail cluster create', which deletes "+
+			"the cluster's data",
+		describeNodes(runningControlPlanes, runningWorkers),
+		describeNodes(controlPlanes, workers),
+	)}, nil
 }
 
 // configuredNodeCounts returns how many control planes and workers Kind creates from config.
@@ -131,19 +137,17 @@ func configuredNodeCounts(config *v1alpha4.Cluster) (int, int) {
 	return len(config.Nodes) - workers, workers
 }
 
-// nodeCountChange returns the change of field, or none when the counts are equal.
-func nodeCountChange(field string, running, configured int) []clusterupdate.Change {
-	if running == configured {
-		return nil
+// describeNodes writes node counts as in "1 control plane and 2 workers".
+func describeNodes(controlPlanes, workers int) string {
+	plural := func(count int, noun string) string {
+		if count == 1 {
+			return "1 " + noun
+		}
+
+		return strconv.Itoa(count) + " " + noun + "s"
 	}
 
-	return []clusterupdate.Change{{
-		Field:    field,
-		OldValue: strconv.Itoa(running),
-		NewValue: strconv.Itoa(configured),
-		Category: clusterupdate.ChangeCategoryRecreateRequired,
-		Reason:   "Kind cannot add or remove nodes after creation",
-	}}
+	return plural(controlPlanes, "control plane") + " and " + plural(workers, "worker")
 }
 
 // GetCurrentConfig retrieves the current cluster configuration by probing the

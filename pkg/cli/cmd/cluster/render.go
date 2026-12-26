@@ -28,7 +28,21 @@ func reportNoApplicableChanges(cmd *cobra.Command, diff *clusterupdate.UpdateRes
 		return
 	}
 
+	if diff != nil && len(diff.Notices) > 0 {
+		notify.Infof(cmd.OutOrStdout(), "No changes applied")
+
+		return
+	}
+
 	notify.Infof(cmd.OutOrStdout(), "No changes detected")
+}
+
+// warnNotices shows the differences that an update cannot apply. They go to stderr, so they never
+// mix with JSON output.
+func warnNotices(cmd *cobra.Command, diff *clusterupdate.UpdateResult) {
+	for _, notice := range diff.Notices {
+		notify.Warningf(cmd.ErrOrStderr(), "%s", notice)
+	}
 }
 
 // reportDryRun prints a summary for dry-run mode and confirms no changes were applied.
@@ -81,6 +95,8 @@ func reportFailedChanges(cmd *cobra.Command, result *clusterupdate.UpdateResult)
 // Fields with no change are omitted.
 // When --output json is set, emits machine-readable JSON instead of the table.
 func displayChangesSummary(cmd *cobra.Command, diff *clusterupdate.UpdateResult) {
+	warnNotices(cmd, diff)
+
 	if diff.TotalChanges() == 0 && !diff.HasUnknownBaseline() {
 		return
 	}

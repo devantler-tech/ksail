@@ -7,7 +7,6 @@ import (
 	"github.com/devantler-tech/ksail/v7/pkg/apis/cluster/v1alpha1"
 	"github.com/devantler-tech/ksail/v7/pkg/svc/provider"
 	kubernetesprovider "github.com/devantler-tech/ksail/v7/pkg/svc/provider/kubernetes"
-	"github.com/devantler-tech/ksail/v7/pkg/svc/provisioner/cluster/clusterupdate"
 	kindprovisioner "github.com/devantler-tech/ksail/v7/pkg/svc/provisioner/cluster/kind"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
@@ -45,23 +44,16 @@ func runningNodes(roles ...string) *provider.MockProvider {
 	return infra
 }
 
-// nodeChange returns the change that an update reports for a number of nodes.
-func nodeChange(field, running, configured string) clusterupdate.Change {
-	return clusterupdate.Change{
-		Field: field, OldValue: running, NewValue: configured,
-		Category: clusterupdate.ChangeCategoryRecreateRequired,
-		Reason:   "Kind cannot add or remove nodes after creation",
-	}
-}
-
-// TestProvisioner_DiffConfig_NodeCounts reproduces #9326: a node added to kind.yaml was ignored.
+// TestProvisioner_DiffConfig_NodeCounts reproduces #9326: a node added to kind.yaml was ignored. A
+// difference must never ask for a new cluster: "cluster create --workers" is saved in no file, so a plain
+// "cluster update --yes" would delete that cluster's data.
 func TestProvisioner_DiffConfig_NodeCounts(t *testing.T) {
 	t.Parallel()
 
 	tests := map[string]struct {
 		configured []string
 		running    []string
-		want       []clusterupdate.Change
+		want       string // the start of the notice, empty for none
 	}{
 		"same nodes": {
 			configured: []string{controlPlane, worker},
@@ -74,19 +66,19 @@ func TestProvisioner_DiffConfig_NodeCounts(t *testing.T) {
 		"worker added": {
 			configured: []string{controlPlane, worker},
 			running:    []string{controlPlane},
-			want:       []clusterupdate.Change{nodeChange("vanilla.workers", "0", "1")},
+			want: "the cluster has 1 control plane and 0 workers, " +
+				"but the project asks for 1 control plane and 1 worker.",
 		},
-		"all workers removed": {
+		"workers from create --workers": {
 			running: []string{controlPlane, worker, worker},
-			want:    []clusterupdate.Change{nodeChange("vanilla.workers", "2", "0")},
+			want: "the cluster has 1 control plane and 2 workers, " +
+				"but the project asks for 1 control plane and 0 workers.",
 		},
 		"both changed": {
 			configured: []string{controlPlane, controlPlane, controlPlane, worker},
 			running:    []string{controlPlane},
-			want: []clusterupdate.Change{
-				nodeChange("vanilla.controlPlanes", "1", "3"),
-				nodeChange("vanilla.workers", "0", "1"),
-			},
+			want: "the cluster has 1 control plane and 0 workers, " +
+				"but the project asks for 3 control planes and 1 worker.",
 		},
 		"no cluster to compare with": {configured: []string{controlPlane, worker}},
 	}
@@ -103,11 +95,16 @@ func TestProvisioner_DiffConfig_NodeCounts(t *testing.T) {
 				t.Context(), "", &v1alpha1.ClusterSpec{}, &v1alpha1.ClusterSpec{},
 			)
 			require.NoError(t, err)
-			assert.Equal(
-				t,
-				test.want,
-				append([]clusterupdate.Change(nil), result.RecreateRequired...),
-			)
+			assert.Empty(t, result.AllChanges())
+
+			if test.want == "" {
+				assert.Empty(t, result.Notices)
+
+				return
+			}
+
+			require.Len(t, result.Notices, 1)
+			assert.Contains(t, result.Notices[0], test.want)
 		})
 	}
 }
@@ -156,5 +153,5 @@ func TestKubernetesProvisioner_DiffConfig_DoesNotCountThePodAsNodes(t *testing.T
 		t.Context(), "dev", &v1alpha1.ClusterSpec{}, &v1alpha1.ClusterSpec{},
 	)
 	require.NoError(t, err)
-	assert.Empty(t, result.RecreateRequired)
+	assert.Empty(t, result.Notices)
 }
