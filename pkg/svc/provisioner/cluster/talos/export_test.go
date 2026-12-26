@@ -667,6 +667,18 @@ func (p *Provisioner) EnsureAutoscalerSecretWithDiffForTest(
 	)
 }
 
+// UpdateDiffForTest returns the comparison that Update passes on to its steps.
+func (p *Provisioner) UpdateDiffForTest(
+	ctx context.Context,
+	name string,
+	oldSpec, newSpec *v1alpha1.ClusterSpec,
+	opts clusterupdate.UpdateOptions,
+) (*clusterupdate.UpdateResult, error) {
+	plan, err := p.planUpdate(ctx, name, oldSpec, newSpec, opts)
+
+	return plan.diff, err
+}
+
 // AutoscalerRecycleRequiredForTest exposes autoscalerRecycleRequired for unit testing.
 func AutoscalerRecycleRequiredForTest(diff *clusterupdate.UpdateResult, imageChanged bool) bool {
 	return autoscalerRecycleRequired(diff, imageChanged)
