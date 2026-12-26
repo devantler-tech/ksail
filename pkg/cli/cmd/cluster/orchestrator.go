@@ -1124,11 +1124,13 @@ func createAndVerifyProvisioner(
 
 	exists, err := provisioner.Exists(cmd.Context(), clusterName)
 	if err != nil {
-		return nil, fmt.Errorf("failed to check cluster existence: %w", err)
+		err = fmt.Errorf("failed to check cluster existence: %w", err)
+	} else if !exists {
+		err = fmt.Errorf("%w: %q", clustererr.ErrClusterDoesNotExist, clusterName)
 	}
 
-	if !exists {
-		return nil, fmt.Errorf("%w: %q", clustererr.ErrClusterDoesNotExist, clusterName)
+	if err != nil {
+		return nil, dockerOffOr(cmd, ctx.ClusterCfg, getLocalRegistryDeps(), err)
 	}
 
 	// Refresh kubeconfig from the remote provider if supported.

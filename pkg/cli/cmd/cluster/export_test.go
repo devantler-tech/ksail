@@ -250,6 +250,11 @@ func ExportDefaultProvisionerFactory(
 	return defaultProvisionerFactory(ctx)
 }
 
+// ExportDockerOffOr exports dockerOffOr with the Docker that the environment names.
+func ExportDockerOffOr(cmd *cobra.Command, clusterCfg *v1alpha1.Cluster, err error) error {
+	return dockerOffOr(cmd, clusterCfg, localregistry.NewDependencies(), err)
+}
+
 // ExportCreateAndVerifyProvisioner exports createAndVerifyProvisioner for testing.
 func ExportCreateAndVerifyProvisioner(
 	cmd *cobra.Command,
