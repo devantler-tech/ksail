@@ -49,6 +49,9 @@ var ErrInvalidCompressionLevel = errors.New(
 	"compression level out of range",
 )
 
+// ErrUnreadResources is returned when the cluster does not give a resource type to back up.
+var ErrUnreadResources = errors.New("the backup would be incomplete, could not read")
+
 // ErrInvalidResourcePolicy is returned when an unsupported
 // existing-resource-policy value is provided.
 var ErrInvalidResourcePolicy = errors.New(
