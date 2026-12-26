@@ -91,8 +91,9 @@ func MaybeRefreshOmniKubeconfig(cmd *cobra.Command) {
 		desiredContext = cfg.Spec.Cluster.Distribution.ContextName(clusterName)
 
 		// The selected context may belong to another cluster, whose credentials say nothing about this
-		// one. Without an entry for this cluster it is still the best guess.
-		if kubeconfigHasContext(canonicalPath, desiredContext) {
+		// one. Without an entry for this cluster it is still the best guess. Without a usable selection
+		// the empty name counts as stale, and the refresh then selects this cluster.
+		if selectsAnyAndHasContext(canonicalPath, desiredContext) {
 			checkedContext = desiredContext
 		}
 	}
@@ -107,15 +108,18 @@ func MaybeRefreshOmniKubeconfig(cmd *cobra.Command) {
 	)
 }
 
-func kubeconfigHasContext(kubeconfigPath, contextName string) bool {
+// selectsAnyAndHasContext reports whether the kubeconfig selects a context that exists and also has
+// an entry for contextName.
+func selectsAnyAndHasContext(kubeconfigPath, contextName string) bool {
 	cfg, err := clientcmd.LoadFromFile(kubeconfigPath)
 	if err != nil {
 		return false
 	}
 
+	_, selected := cfg.Contexts[cfg.CurrentContext]
 	_, exists := cfg.Contexts[contextName]
 
-	return exists
+	return selected && exists
 }
 
 // evaluateKubeconfigRefresh determines whether the Omni kubeconfig at

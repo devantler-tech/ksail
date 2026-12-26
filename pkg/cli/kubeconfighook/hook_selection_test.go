@@ -2,6 +2,8 @@ package kubeconfighook_test
 
 import (
 	"bytes"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"testing"
@@ -73,16 +75,32 @@ func TestMaybeRefreshOmniKubeconfig_ChecksItsOwnCluster(t *testing.T) {
 	valid := makeJWT(t, time.Now().Add(time.Hour).Unix())
 	expired := makeJWT(t, time.Now().Add(-time.Hour).Unix())
 
+	// Accepts every token, so only the expiry time and the selection decide.
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, _ *http.Request) {
+		_, _ = writer.Write([]byte(`{"major":"1","minor":"35"}`))
+	}))
+	t.Cleanup(server.Close)
+
 	for name, test := range map[string]struct {
 		omniToken, otherToken string
+		selected              string
 		withoutOmni           bool
 		wantRefresh           bool
 	}{
-		"only the selected cluster's token expired": {omniToken: valid, otherToken: expired},
-		"only its own token expired": {
-			omniToken: expired, otherToken: valid, wantRefresh: true,
+		"only the selected cluster's token expired": {
+			selected: otherContext, omniToken: valid, otherToken: expired,
 		},
-		"no entry of its own, selected token valid": {otherToken: valid, withoutOmni: true},
+		"only its own token expired": {
+			selected: otherContext, omniToken: expired, otherToken: valid, wantRefresh: true,
+		},
+		"no entry of its own, selected token valid": {
+			selected: otherContext, otherToken: valid, withoutOmni: true,
+		},
+		// The refresh is what selects the project's cluster again.
+		"nothing is selected": {omniToken: valid, otherToken: valid, wantRefresh: true},
+		"the selected context is gone": {
+			selected: "deleted", omniToken: valid, otherToken: valid, wantRefresh: true,
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			dir := t.TempDir()
@@ -97,12 +115,11 @@ func TestMaybeRefreshOmniKubeconfig_ChecksItsOwnCluster(t *testing.T) {
 
 			path := filepath.Join(dir, "kubeconfig")
 			existing := clientcmdapi.NewConfig()
-			existing.CurrentContext = otherContext
-			// Port 1 refuses the connection, which does not count as rejected credentials.
-			addContext(existing, otherContext, "https://127.0.0.1:1", test.otherToken)
+			existing.CurrentContext = test.selected
+			addContext(existing, otherContext, server.URL, test.otherToken)
 
 			if !test.withoutOmni {
-				addContext(existing, omniContext, "https://127.0.0.1:1", test.omniToken)
+				addContext(existing, omniContext, server.URL, test.omniToken)
 			}
 
 			require.NoError(t, clientcmd.WriteToFile(*existing, path))
