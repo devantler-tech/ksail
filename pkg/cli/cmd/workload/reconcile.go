@@ -116,8 +116,8 @@ func runReconcile(cmd *cobra.Command) error {
 	return nil
 }
 
-// reconcileTarget is the cluster that reconcile works on, and names it to the user. It stops when that is
-// another one than the project's own only because of the selection in the kubeconfig. The context goes
+// reconcileTarget is the cluster that reconcile works on, and names it to the user. It stops when that
+// is another one than the project's own only because of the selection in the kubeconfig. The context goes
 // into the configuration, so every later step uses this cluster even if the selection changes meanwhile.
 func reconcileTarget(
 	cmd *cobra.Command,
