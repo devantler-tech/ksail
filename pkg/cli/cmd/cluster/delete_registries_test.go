@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"regexp"
 	"strings"
 	"sync"
@@ -462,4 +464,36 @@ func TestDelete_FailedLabelLookup_KeepsWhatTheNetworkShowed(t *testing.T) {
 	require.ErrorIs(t, err, confirm.ErrDeletionCancelled)
 	require.Contains(t, output, "failed to discover registries", "the second lookup failed")
 	require.Contains(t, output, mirrorRegistryName)
+}
+
+// TestDiscoverDockerClusters_FindsKWOKClustersOfAnotherUser checks a KWOK cluster that runs in Docker
+// but is not in the current user's KWOK folder, as with sudo (#9298).
+func TestDiscoverDockerClusters_FindsKWOKClustersOfAnotherUser(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(
+		func(writer http.ResponseWriter, request *http.Request) {
+			writer.Header().Set("Content-Type", "application/json")
+
+			if !strings.HasSuffix(request.URL.Path, "/containers/json") {
+				_, _ = writer.Write([]byte("{}"))
+
+				return
+			}
+
+			// The other distributions ask for containers with their own labels, and there are none.
+			if strings.Contains(request.URL.Query().Get("filters"), "label") {
+				_, _ = writer.Write([]byte("[]"))
+
+				return
+			}
+
+			_, _ = writer.Write(
+				[]byte(`[{"Id": "1", "Names": ["/kwok-of-another-user-kwok-controller"]}]`),
+			)
+		},
+	))
+	t.Cleanup(server.Close)
+	t.Setenv("DOCKER_HOST", "tcp://"+server.Listener.Addr().String())
+
+	existing, _ := cluster.ExportDiscoverDockerClusters(t.Context())
+	require.Contains(t, existing, "of-another-user")
 }
