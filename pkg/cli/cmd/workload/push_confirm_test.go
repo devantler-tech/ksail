@@ -17,7 +17,7 @@ import (
 )
 
 // projectWithUnknownClusters enters a project whose own cluster is not in the kubeconfig. The selected
-// cluster deploys from an external registry that cannot be reached.
+// cluster deploys from an external registry. The source folder is empty, so a push fails before it sends.
 func projectWithUnknownClusters(t *testing.T) {
 	t.Helper()
 
@@ -40,8 +40,7 @@ func projectWithUnknownClusters(t *testing.T) {
 	require.NoError(t, os.Mkdir("k8s", 0o750))
 
 	for name, content := range map[string]string{
-		"ksail.yaml":             "apiVersion: ksail.io/v1alpha1\nkind: Cluster\nmetadata:\n  name: mine\n",
-		"k8s/kustomization.yaml": "resources: []\n",
+		"ksail.yaml": "apiVersion: ksail.io/v1alpha1\nkind: Cluster\nmetadata:\n  name: mine\n",
 		"kubeconfig": `{apiVersion: v1, kind: Config, current-context: kind-other, users: [],
 			clusters: [{name: other, cluster: {server: "` + cluster.URL + `"}}],
 			contexts: [{name: kind-other, context: {cluster: other}},
@@ -76,7 +75,7 @@ func TestPushAsksBeforeItUsesAnUnknownCluster(t *testing.T) {
 
 			output, err := runPush(test.args...)
 
-			// The registry does not exist, so no push can succeed.
+			// There is nothing to push, so every run fails.
 			require.Error(t, err)
 
 			if test.pushes {
