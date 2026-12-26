@@ -48,7 +48,8 @@ var ErrClusterDoesNotExist = errors.New(
 // ErrClusterExists is returned when attempting to create a cluster that already exists.
 var ErrClusterExists = errors.New(
 	"cluster already exists; use 'ksail cluster update' to change it, " +
-		"or 'ksail cluster delete' to remove it first",
+		"or 'ksail cluster delete' to remove it first " +
+		"(do that if creating it was stopped or failed)",
 )
 
 // ErrTalosConfigRequired is returned when TalosConfig credentials are required but not available.

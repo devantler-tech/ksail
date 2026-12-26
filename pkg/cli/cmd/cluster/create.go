@@ -109,12 +109,19 @@ func handleCreateRunE(
 	}
 	defer releaseAssets()
 
+	endWatch := explainStoppedCreate(
+		cmd.ErrOrStderr(),
+		ctx.ClusterCfg.Spec.Cluster.Provider,
+		clusterName,
+	)
 	controllerReconciliationStarted, creationErr := runClusterCreationWorkflow(
 		cmd,
 		cfgManager,
 		ctx,
 		deps,
 	)
+
+	endWatch()
 
 	requiredStateErr := persistCreatedEKSComponentStateAfterWorkflow(
 		cmd.Context(),
