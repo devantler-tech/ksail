@@ -77,5 +77,7 @@ func TestUpdateGuardAcceptsAMissingKubeconfigDirectory(t *testing.T) {
 	clusterCfg := localContext(v1alpha1.DistributionVanilla).ClusterCfg
 	clusterCfg.Spec.Cluster.Connection.Kubeconfig = filepath.Join(t.TempDir(), "none", "config")
 
-	require.NoError(t, cluster.ExportGuardUpdateTargetManaged(t.Context(), clusterCfg, "local", nil))
+	err := cluster.ExportGuardUpdateTargetManaged(t.Context(), clusterCfg, "local", nil)
+
+	require.NoError(t, err)
 }
