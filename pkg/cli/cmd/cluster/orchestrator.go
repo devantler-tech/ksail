@@ -1212,8 +1212,9 @@ var isKubeconfigStaleFunc = kubeconfighook.IsKubeconfigStale
 //   - The exception is a Hetzner cluster with a floating IP that does not answer. The
 //     refresh goes through a node and names that node as the server, so it still works
 //     when only the floating IP is offline, for example after its Hetzner token was
-//     revoked. The update can then repair the address (ksail#8890). It puts the floating IP
-//     back as the server when it ends.
+//     revoked. The update can then repair the address (ksail#8890) or turn it off
+//     (ksail#9236). Unless it turns it off, it puts the floating IP back as the server when it
+//     ends.
 //
 //   - If the kubeconfig is missing or stale, the provisioner's KubeconfigRefresher
 //     is called. A hard error is returned only when the refresh fails AND no file
@@ -1252,7 +1253,9 @@ func refreshAndVerifyKubeconfig(
 	// kubeconfig credentials may still be valid; refreshing would also fail
 	// in that scenario.
 	if fileExists && !isKubeconfigStaleFunc(kubeconfigPath, kubeconfigContext) {
-		if !floatingIPOffline(cmd.Context(), clusterCfg, kubeconfigPath, clusterName) {
+		if !floatingIPOffline(
+			cmd.Context(), refresher, clusterCfg, kubeconfigPath, clusterName,
+		) {
 			return nil
 		}
 
