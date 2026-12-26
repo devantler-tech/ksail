@@ -310,6 +310,14 @@ reference.
 `ksail workload reconcile` does more than trigger a sync — it self-heals common failures and surfaces
 diagnostics so you rarely need to reach for `kubectl`.
 
+### Which cluster it works on
+
+`reconcile` works on the context in `spec.cluster.connection.context`, or else on the cluster that is selected in
+your kubeconfig, and names it in its output. If `ksail.yaml` names no context, your kubeconfig has your
+project's cluster and another one is selected, `reconcile` stops before it changes anything. Select your own
+with `ksail cluster switch`, or set the context in `ksail.yaml`. Commands such as `apply` and `delete` don't
+stop: they use the selected cluster, and name it when your kubeconfig has more than one.
+
 ### Fresh Kustomization results
 
 For Flux, each monitored Kustomization receives its own reconcile request on each attempt. KSail waits

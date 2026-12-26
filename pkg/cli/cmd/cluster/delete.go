@@ -151,7 +151,7 @@ func runResolvedDeleteAction(
 	// deletes a cluster it does not own. Read-only operations still work. (ksail#5885, epic #5654.)
 	err := deleteUnmanagedGuardFunc(cmd.Context(), resolved)
 	if err != nil {
-		return err
+		return deleteWithoutNodes(cmd, flags, tmr, resolved, err)
 	}
 
 	// Detect cluster distribution and info before deletion
@@ -879,7 +879,7 @@ func cleanupNetworkAfterDelete(
 // discoverDockerNodes discovers cluster node containers for Docker provider.
 // Kind uses: {cluster}-control-plane, {cluster}-worker, etc.
 // K3d uses: k3d-{cluster}-server-0, k3d-{cluster}-agent-0, etc.
-// Talos uses: {cluster}-controlplane-*, {cluster}-worker-*.
+// Talos uses: {cluster}-control-plane-*, {cluster}-controlplane-*, {cluster}-worker-*.
 func discoverDockerNodes(cmd *cobra.Command, clusterName string) []string {
 	var nodes []string
 
@@ -909,8 +909,10 @@ func IsClusterContainer(containerName, clusterName string) bool {
 		return true
 	}
 
-	// Talos pattern: {cluster}-controlplane-*, {cluster}-worker-*
-	if strings.HasPrefix(containerName, clusterName+"-controlplane-") ||
+	// Talos pattern: {cluster}-control-plane-* from create, {cluster}-controlplane-* from scaling,
+	// {cluster}-worker-*
+	if strings.HasPrefix(containerName, clusterName+"-control-plane-") ||
+		strings.HasPrefix(containerName, clusterName+"-controlplane-") ||
 		strings.HasPrefix(containerName, clusterName+"-worker-") {
 		return true
 	}

@@ -15,6 +15,8 @@ ksail cluster restore ./backup.tar.gz
 > [!NOTE]
 > This feature backs up resource manifests (YAML) only. Persistent volume **data** is not included.
 
+Both commands use the cluster that `spec.cluster.connection.context` in `ksail.yaml` names. Without one, they use the cluster that is selected in your kubeconfig. To choose another cluster, pass `--name`. Each command shows the context it uses.
+
 ## What's in the Archive
 
 A backup is a compressed tarball (`.tar.gz`) with resources organized by type, server-side metadata stripped so the manifests apply cleanly elsewhere, and a manifest inventory that restore operations use to apply everything in dependency order.
@@ -33,6 +35,8 @@ ksail cluster backup ./backup.tar.gz --exclude-types events,pods
 # Trade speed for size with the gzip level (-1 = default, 9 = smallest)
 ksail cluster backup ./backup.tar.gz --compression 9
 ```
+
+If KSail can't read one of the resource types, the backup fails and says which. It writes no archive and leaves an older one as it is. For example, your account may not be allowed to list Secrets. To back up the rest, leave that type out with `--exclude-types secrets`.
 
 ## Restoring
 
