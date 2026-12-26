@@ -315,6 +315,18 @@ func (p *Provisioner) buildDesiredNodeConfig(
 	role string,
 	poolPatches ...string,
 ) (talosconfig.Provider, error) {
+	return p.buildDesiredConfigAtAddress(
+		running,
+		secretsSource,
+		nodeWithRole{Role: role},
+		poolPatches...)
+}
+
+func (p *Provisioner) buildDesiredConfigAtAddress(
+	running, secretsSource talosconfig.Provider,
+	node nodeWithRole,
+	poolPatches ...string,
+) (talosconfig.Provider, error) {
 	aligned, err := p.alignSecretsFromSource(running, secretsSource)
 	if err != nil {
 		return nil, err
@@ -349,16 +361,34 @@ func (p *Provisioner) buildDesiredNodeConfig(
 		return nil, err
 	}
 
-	desired := aligned.ControlPlane()
-	if role == RoleWorker {
-		desired = aligned.Worker()
-	}
-
-	if desired == nil {
-		return nil, fmt.Errorf("%w: %s", errNoRoleConfig, role)
+	desired, err := desiredRoleConfig(aligned, node)
+	if err != nil {
+		return nil, err
 	}
 
 	return p.finishDesiredNodeConfig(desired, running, poolPatches)
+}
+
+func desiredRoleConfig(
+	aligned *talosconfigmanager.Configs, node nodeWithRole,
+) (talosconfig.Provider, error) {
+	desired := aligned.ControlPlane()
+	if node.Role == RoleWorker {
+		desired = aligned.Worker()
+	} else if node.IP != "" {
+		var err error
+
+		desired, err = aligned.HetznerControlPlane(node.IP)
+		if err != nil {
+			return nil, fmt.Errorf("render control-plane endpoint names: %w", err)
+		}
+	}
+
+	if desired == nil {
+		return nil, fmt.Errorf("%w: %s", errNoRoleConfig, node.Role)
+	}
+
+	return desired, nil
 }
 
 // finishDesiredNodeConfig applies pool patches before restoring the values

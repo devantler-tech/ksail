@@ -26,10 +26,7 @@ func (p *Provisioner) addReplacementCertSAN(newServer *hcloud.Server, role strin
 		return ErrNoConfigForRole
 	}
 
-	sans := append([]string{}, config.K8sAPIServerConfig().CertSANs()...)
-	sans = append(sans, address)
-
-	updated, err := p.talosConfigs.WithCertSANs(sans)
+	updated, err := p.talosConfigs.WithHetznerReplacement(address)
 	if err != nil {
 		return fmt.Errorf("add replacement address to prepared config: %w", err)
 	}

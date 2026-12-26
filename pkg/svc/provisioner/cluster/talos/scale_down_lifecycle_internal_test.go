@@ -107,6 +107,8 @@ type removalFixture struct {
 	snapshots             int
 	finalLookups          int
 	provisioner           *Provisioner
+	template              *corev1.Secret
+	templateReads         int
 }
 
 var (
@@ -249,6 +251,14 @@ func (fixture *removalFixture) serve(response http.ResponseWriter, request *http
 
 	if fixture.failsRead(request) {
 		response.WriteHeader(http.StatusBadRequest)
+
+		return
+	}
+
+	if fixture.template != nil &&
+		request.URL.Path == "/api/v1/namespaces/kube-system/secrets/cluster-autoscaler-config" {
+		fixture.templateReads++
+		fixture.respond(response, fixture.template)
 
 		return
 	}
@@ -755,6 +765,8 @@ func (fixture *removalFixture) listRemovalVolumes(response http.ResponseWriter) 
 
 func (fixture *removalFixture) serveDiscovery(response http.ResponseWriter, request *http.Request) {
 	switch request.URL.Path {
+	case "/networks":
+		fixture.respond(response, map[string]any{"networks": []any{}})
 	case "/api/v1/persistentvolumes":
 		fixture.listRemovalVolumes(response)
 	case "/apis/policy/v1/poddisruptionbudgets":

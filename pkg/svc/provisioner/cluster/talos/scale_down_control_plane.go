@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -19,6 +20,7 @@ import (
 	"github.com/gofrs/flock"
 	"github.com/hetznercloud/hcloud-go/v2/hcloud"
 	machineapi "github.com/siderolabs/talos/pkg/machinery/api/machine"
+	talosconfig "github.com/siderolabs/talos/pkg/machinery/config"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -241,7 +243,7 @@ func (p *Provisioner) readControlPlaneRemoval(
 		quorum:  quorum,
 	}
 
-	err = p.proveRemovalState(ctx, clientset, state)
+	err = p.proveRemovalState(ctx, clientset, state, floating.IP.String())
 	if err != nil {
 		return controlPlaneRemovalState{}, err
 	}
@@ -249,12 +251,93 @@ func (p *Provisioner) readControlPlaneRemoval(
 	return state, nil
 }
 
+// A legacy control plane may still name every peer. Removing one of those names
+// can restart the API on the floating IP owner. Refuse before cordon and recheck
+// before leave. Never keep a withdrawn address to make the comparison pass.
+func (p *Provisioner) proveRemovalEndpointNames(
+	ctx context.Context, servers []*hcloud.Server, targetID int64, endpoint string,
+) error {
+	if !p.floatingIPEnabled() {
+		return nil
+	}
+
+	index := slices.IndexFunc(servers, func(s *hcloud.Server) bool { return s.ID == targetID })
+	if index < 0 || p.talosConfigs == nil || p.nodeConfigFetcher == nil {
+		return fmt.Errorf(
+			"%w: cannot establish survivor certificate names",
+			ErrControlPlaneScaleDownUnsafe,
+		)
+	}
+
+	for _, server := range servers {
+		if server.ID == targetID {
+			continue
+		}
+
+		ip, err := hetznerNodeTalosAddress(server)
+		if err != nil {
+			return fmt.Errorf("%w: unresolved survivor address", ErrControlPlaneScaleDownUnsafe)
+		}
+
+		err = p.proveSurvivorNames(ctx, ip, endpoint, servers[index])
+		if err != nil {
+			return err
+		}
+	}
+
+	return nil
+}
+
+func hasSurvivorEndpoint(cfg talosconfig.Provider, endpoint string) bool {
+	return hasHetznerFloatingIPConfig(cfg, endpoint) && cfg.RawV1Alpha1() != nil &&
+		cfg.RawV1Alpha1().MachineConfig != nil
+}
+
+func (p *Provisioner) proveSurvivorNames(
+	ctx context.Context, nodeIP, endpoint string, target *hcloud.Server,
+) error {
+	running, err := p.nodeConfigFetcher(ctx, nodeIP)
+	if err != nil || !hasSurvivorEndpoint(running, endpoint) {
+		return fmt.Errorf("%w: cannot verify survivor endpoint", ErrControlPlaneScaleDownUnsafe)
+	}
+
+	desired, err := p.talosConfigs.HetznerControlPlane(nodeIP)
+	if err != nil || !hasSurvivorEndpoint(desired, endpoint) {
+		return fmt.Errorf("%w: cannot render survivor endpoint", ErrControlPlaneScaleDownUnsafe)
+	}
+
+	namesTarget := func(name string) bool {
+		address := net.ParseIP(name)
+
+		return address != nil && hasRemovalRouteAddress(target, address)
+	}
+	api := runningAPIServerCertSANs(running)
+	machine := running.RawV1Alpha1().MachineConfig.MachineCertSANs
+
+	if slices.ContainsFunc(api, namesTarget) || slices.ContainsFunc(machine, namesTarget) ||
+		!slices.Equal(api, runningAPIServerCertSANs(desired)) ||
+		!slices.Equal(machine, desired.RawV1Alpha1().MachineConfig.MachineCertSANs) {
+		return fmt.Errorf(
+			"%w: reconcile survivor certificate names separately before removing a control plane",
+			ErrControlPlaneScaleDownUnsafe,
+		)
+	}
+
+	return nil
+}
+
 func (p *Provisioner) proveRemovalState(
 	ctx context.Context,
 	clientset kubernetes.Interface,
 	state controlPlaneRemovalState,
+	endpoint string,
 ) error {
-	err := proveInitialRemovalMembership(state.servers, state.target, state.quorum)
+	err := p.proveRemovalEndpointNames(ctx, state.servers, state.target.ServerID, endpoint)
+	if err != nil {
+		return err
+	}
+
+	err = proveInitialRemovalMembership(state.servers, state.target, state.quorum)
 	if err != nil {
 		return err
 	}
