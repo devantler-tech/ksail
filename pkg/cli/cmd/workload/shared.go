@@ -91,7 +91,11 @@ func pushingProject(
 	// Without a project folder only the cluster names are compared.
 	projectDir, _ := cfgManager.ProjectDir()
 
-	return &registryhelpers.Project{ClusterNames: names, Dir: projectDir}
+	return &registryhelpers.Project{
+		ClusterNames: names,
+		Distribution: clusterCfg.Spec.Cluster.Distribution,
+		Dir:          projectDir,
+	}
 }
 
 // resolveSourceDir determines the source directory from flag, config, or default.
@@ -225,7 +229,10 @@ func wrapWithKubeconfigResolution(cmd *cobra.Command) {
 			return err
 		}
 
-		nameSelectedCluster(cmd, child)
+		err = settleSelectedCluster(cmd, child)
+		if err != nil {
+			return err
+		}
 
 		err = maybeRenewAWSSSO(child)
 		if err != nil {
@@ -246,24 +253,34 @@ func wrapWithKubeconfigResolution(cmd *cobra.Command) {
 	cmd.PersistentPreRun = nil
 }
 
-// nameSelectedCluster says which cluster a command is about to change when only the selection in the
+// settleSelectedCluster says which cluster a command is about to change when only the selection in the
 // kubeconfig decides it, and the kubeconfig has more than one. It writes to stderr, because the output
-// of the command can be piped.
-func nameSelectedCluster(owner, child *cobra.Command) {
+// of the command can be piped. The command then keeps that cluster, even if another one is selected
+// before it runs.
+func settleSelectedCluster(owner, child *cobra.Command) error {
 	kubeconfigFlag := owner.Flags().Lookup("kubeconfig")
 	contextFlag := owner.Flags().Lookup("context")
 
 	if owner.Annotations[annotations.AnnotationPermission] != permissionWrite ||
 		kubeconfigFlag == nil || contextFlag == nil || contextFlag.Value.String() != "" {
-		return
+		return nil
 	}
 
 	target := &registryhelpers.Clients{Kubeconfig: kubeconfigFlag.Value.String()}
 
 	name, hasOthers := target.TargetContext()
-	if name != "" && hasOthers {
-		writeActivityNotification("using the selected cluster "+name, child.ErrOrStderr())
+	if name == "" || !hasOthers {
+		return nil
 	}
+
+	err := contextFlag.Value.Set(name)
+	if err != nil {
+		return fmt.Errorf("failed to set context flag: %w", err)
+	}
+
+	writeActivityNotification("using the selected cluster "+name, child.ErrOrStderr())
+
+	return nil
 }
 
 // settleTargetFlags gives child its kubeconfig and context. The flags belong to owner, and a sub-command

@@ -4,6 +4,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	v1alpha1 "github.com/devantler-tech/ksail/v7/pkg/apis/cluster/v1alpha1"
 	"github.com/devantler-tech/ksail/v7/pkg/svc/registryresolver"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -32,14 +33,20 @@ func TestSelectContextComparesTheServers(t *testing.T) {
 		"another cluster, custom name": {
 			"prod", map[string]string{"kind-mine": ownServer, "prod": otherServer}, true,
 		},
+		"another cluster, same name, other distribution": {
+			"admin@mine", map[string]string{"kind-mine": ownServer, "admin@mine": otherServer}, true,
+		},
+		"own cluster of another distribution than ksail.yaml says": {
+			"k3k-mine", map[string]string{"k3k-mine": ownServer, "prod": otherServer}, false,
+		},
+		"another cluster, own one only known by its name": {
+			"prod", map[string]string{"k3k-mine": ownServer, "prod": otherServer}, true,
+		},
 		"own cluster": {
 			"kind-mine", map[string]string{"kind-mine": ownServer, "prod": otherServer}, false,
 		},
 		"own cluster, custom name": {
 			"dev", map[string]string{"kind-mine": ownServer, "dev": ownServer}, false,
-		},
-		"own cluster, name of another one": {
-			"kind-alias", map[string]string{"kind-mine": ownServer, "kind-alias": ownServer}, false,
 		},
 		"own cluster not in the kubeconfig": {
 			"prod", map[string]string{"prod": ownServer, "kind-third": otherServer}, false,
@@ -48,12 +55,13 @@ func TestSelectContextComparesTheServers(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
-			clients := &registryresolver.Clients{
-				Kubeconfig: kubeconfigWithServers(t, test.selected, test.contexts),
-			}
+			path := kubeconfigWithServers(t, test.selected, test.contexts)
 
 			got, err := registryresolver.SelectContext(
-				&registryresolver.Project{ClusterNames: []string{"mine"}}, clients,
+				projectMine(
+					v1alpha1.DistributionVanilla,
+				),
+				&registryresolver.Clients{Kubeconfig: path},
 			)
 
 			if !test.stops {
@@ -67,6 +75,53 @@ func TestSelectContextComparesTheServers(t *testing.T) {
 			require.ErrorContains(t, err, `connection.context to "`+test.selected+`"`)
 		})
 	}
+}
+
+// A renamed context still leads to the cluster entry that the distribution wrote.
+func TestSelectContextFindsTheClusterBehindARenamedContext(t *testing.T) {
+	t.Parallel()
+
+	for name, test := range map[string]struct {
+		distribution v1alpha1.Distribution
+		clusterEntry string
+	}{
+		"Vanilla": {v1alpha1.DistributionVanilla, "kind-mine"},
+		"K3s":     {v1alpha1.DistributionK3s, "k3d-mine"},
+		"Talos":   {v1alpha1.DistributionTalos, "mine"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			path := kubeconfigWithServers(t, "prod", map[string]string{
+				test.clusterEntry: "https://127.0.0.1:6443", "prod": "https://127.0.0.1:7443",
+			})
+
+			config, err := clientcmd.LoadFromFile(path)
+			require.NoError(t, err)
+
+			config.Contexts["dev"] = config.Contexts[test.clusterEntry]
+			delete(config.Contexts, test.clusterEntry)
+
+			project := projectMine(test.distribution)
+			clients := &registryresolver.Clients{Kubeconfig: path}
+
+			require.NoError(t, clientcmd.WriteToFile(*config, path))
+
+			_, err = registryresolver.SelectContext(project, clients)
+			require.ErrorIs(t, err, registryresolver.ErrAnotherClusterSelected)
+
+			config.CurrentContext = "dev"
+			require.NoError(t, clientcmd.WriteToFile(*config, path))
+
+			got, err := registryresolver.SelectContext(project, clients)
+			require.NoError(t, err)
+			assert.Equal(t, "dev", got)
+		})
+	}
+}
+
+func projectMine(distribution v1alpha1.Distribution) *registryresolver.Project {
+	return &registryresolver.Project{ClusterNames: []string{"mine"}, Distribution: distribution}
 }
 
 // kubeconfigWithServers writes a kubeconfig whose contexts lead to the given servers.

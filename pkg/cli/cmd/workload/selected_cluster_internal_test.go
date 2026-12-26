@@ -13,6 +13,7 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"k8s.io/client-go/tools/clientcmd"
 )
 
 const (
@@ -186,6 +187,34 @@ func TestCommandsNameTheSelectedCluster(t *testing.T) {
 			}
 		})
 	}
+}
+
+// The command must run on the cluster that the notice names, also when another one is selected between
+// the notice and the first request.
+//
+//nolint:paralleltest // t.Chdir and t.Setenv do not work in parallel tests.
+func TestCommandsStayOnTheClusterTheyNamed(t *testing.T) {
+	project, selected := projectWithTwoClusters(t, projectConfig)
+
+	cmd := NewDeleteCmd()
+	settle := cmd.PersistentPreRunE
+	cmd.PersistentPreRunE = func(child *cobra.Command, args []string) error {
+		err := settle(child, args)
+
+		config, loadErr := clientcmd.LoadFromFile("kubeconfig")
+		require.NoError(t, loadErr)
+
+		config.CurrentContext = projectContext
+		require.NoError(t, clientcmd.WriteToFile(*config, "kubeconfig"))
+
+		return err
+	}
+
+	output, err := runCapturing(t, cmd, "configmap", "thing")
+	require.Error(t, err, "the cluster refuses everything")
+	assert.Contains(t, output, "using the selected cluster "+selectedContext)
+	assert.Positive(t, selected.Load(), "requests to the named cluster")
+	assert.Zero(t, project.Load(), "requests to the one that was selected later")
 }
 
 func runCapturing(t *testing.T, cmd *cobra.Command, args ...string) (string, error) {
