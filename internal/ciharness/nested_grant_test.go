@@ -69,7 +69,7 @@ func runNestedGrantTrial(t *testing.T, mode string) (string, error) {
 	command.Dir = filepath.Join("..", "..")
 
 	command.Env = append(nestedCleanupEnvironment(t, dir, mode),
-		"DISTRIBUTIONS=Vanilla,K3s,VCluster,Talos", "HCLOUD_TOKEN=fixture-token")
+		"DISTRIBUTIONS=Vanilla,K3s,VCluster,Talos", "HCLOUD_TOKEN=fixture-token", "TMPDIR="+dir)
 
 	output, err := command.CombinedOutput()
 

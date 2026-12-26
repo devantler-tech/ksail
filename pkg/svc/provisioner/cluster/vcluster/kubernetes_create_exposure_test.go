@@ -16,6 +16,7 @@ import (
 	"github.com/hetznercloud/hcloud-go/v2/hcloud"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	appsv1 "k8s.io/api/apps/v1"
 	coordinationv1 "k8s.io/api/coordination/v1"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -37,31 +38,25 @@ current-context: fixture
 // Once the chart is installed, the cluster can still become healthy after KSail gave up
 // waiting. Its API port must stay open then, because nothing opens it again.
 func TestFailedCreateKeepsGrantOfInstalledChart(t *testing.T) {
-	t.Parallel()
-
 	for name, testCase := range map[string]struct {
-		installErr  error
 		cancelAfter string // "install" or "secret"
 		kubeconfig  string
 		wantError   string
-		wantGrant   bool
 	}{
-		"chart rejected": {
-			installErr: errFixtureChartRejected, wantError: "create vCluster via Helm",
-		},
 		"canceled while waiting for the kubeconfig": {
-			cancelAfter: "install", wantError: "get kubeconfig secret", wantGrant: true,
+			cancelAfter: "install", wantError: "get kubeconfig secret",
 		},
 		"unreadable kubeconfig": {
-			kubeconfig: "{", wantError: "rewrite vCluster kubeconfig", wantGrant: true,
+			kubeconfig: "{", wantError: "rewrite vCluster kubeconfig",
 		},
 		"canceled while waiting for the API server": {
 			cancelAfter: "secret", kubeconfig: readyKubeconfig,
-			wantError: "publish vCluster kubeconfig", wantGrant: true,
+			wantError: "publish vCluster kubeconfig",
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
-			t.Parallel()
+			// Create writes its values files to the temporary directory.
+			t.Setenv("TMPDIR", t.TempDir())
 
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
@@ -81,17 +76,60 @@ func TestFailedCreateKeepsGrantOfInstalledChart(t *testing.T) {
 					}}, nil
 				})
 			provisioner.InstallChartForTest(func(context.Context) error {
-				assert.True(t, firewall.admits("31234"), "the port is open before the chart")
+				assert.True(t, firewall.admits(), "the port is open before the chart")
 
 				if testCase.cancelAfter == "install" {
 					cancel()
 				}
 
-				return testCase.installErr
+				return nil
 			})
 
 			require.ErrorContains(t, provisioner.Create(ctx, "fixture"), testCase.wantError)
-			assert.Equal(t, testCase.wantGrant, firewall.admits("31234"))
+			assert.True(t, firewall.admits(), "the port stays open")
+		})
+	}
+}
+
+// An install can report an error after the chart created the control plane. That cluster can still
+// become healthy, so its port closes only when the host cluster shows that there is none.
+func TestFailedInstallKeepsGrantOnlyOfCreatedControlPlane(t *testing.T) {
+	controlPlane := appsv1.StatefulSet{
+		Labels: map[string]string{"app": "vcluster", "release": "fixture"},
+	}
+
+	for name, testCase := range map[string]struct {
+		controlPlanes []appsv1.StatefulSet
+		listErr       error
+		wantGrant     bool
+	}{
+		"no control plane":                  {},
+		"control plane created":             {controlPlanes: []appsv1.StatefulSet{controlPlane}, wantGrant: true},
+		"host cluster that does not answer": {listErr: errHostUnavailable, wantGrant: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			// Create writes its values files to the temporary directory.
+			t.Setenv("TMPDIR", t.TempDir())
+
+			host := newCreateHost(t)
+			firewall := newHostFirewall(t)
+			provisioner := newCreateProvisioner(t, host, firewall.client)
+
+			host.PrependReactor("list", "statefulsets",
+				func(k8stesting.Action) (bool, runtime.Object, error) {
+					return true, &appsv1.StatefulSetList{
+						Items: testCase.controlPlanes,
+					}, testCase.listErr
+				})
+			provisioner.InstallChartForTest(func(context.Context) error {
+				assert.True(t, firewall.admits(), "the port is open before the chart")
+
+				return errFixtureChartRejected
+			})
+
+			err := provisioner.Create(t.Context(), "fixture")
+			require.ErrorIs(t, err, errFixtureChartRejected)
+			assert.Equal(t, testCase.wantGrant, firewall.admits())
 		})
 	}
 }
@@ -210,12 +248,13 @@ func newHostFirewall(t *testing.T) *hostFirewall {
 	return firewall
 }
 
-func (f *hostFirewall) admits(port string) bool {
+// admits reports whether the port of the nested API is open.
+func (f *hostFirewall) admits() bool {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 
 	for _, rule := range f.rules {
-		if rule["port"] == port {
+		if rule["port"] == "31234" {
 			return true
 		}
 	}

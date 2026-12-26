@@ -2,6 +2,7 @@ package vclusterprovisioner
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"time"
@@ -37,6 +38,8 @@ const (
 	vclusterWaitTimeout = 10 * time.Minute
 	// vclusterWaitInterval is the polling interval when waiting for the cluster.
 	vclusterWaitInterval = 5 * time.Second
+	// installCheckTimeout limits the look at the host cluster after a failed install.
+	installCheckTimeout = 30 * time.Second
 )
 
 // KubernetesProvisioner provisions vCluster instances on a host Kubernetes cluster
@@ -413,6 +416,30 @@ func KubernetesContextName(clusterName string) string {
 	return "vcluster-" + clusterName
 }
 
+// cleanupFailedInstall closes the API port that a failed create opened. The port stays open when the
+// chart created the control plane before the error, or when the host cluster does not say: the
+// cluster can then still become healthy, and nothing opens its port again. Deletion closes it.
+func (p *KubernetesProvisioner) cleanupFailedInstall(
+	ctx context.Context,
+	exposure *kubernetesprovider.ExposureResult,
+	clusterName string,
+	installErr error,
+) error {
+	checkCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), installCheckTimeout)
+	defer cancel()
+
+	installed, err := p.Exists(checkCtx, clusterName)
+	if err != nil {
+		return errors.Join(installErr, err)
+	}
+
+	if installed {
+		return installErr
+	}
+
+	return fmt.Errorf("install chart: %w", exposure.CleanupOnFailure(ctx, installErr))
+}
+
 //nolint:funlen,cyclop // sequential setup with many error-checks and branches
 func (p *KubernetesProvisioner) createNestedCluster(
 	ctx context.Context, clusterName, namespace string,
@@ -499,7 +526,9 @@ func (p *KubernetesProvisioner) createNestedCluster(
 
 	err = p.installChart(ctx, opts, globalFlags, clusterName, logger)
 	if err != nil {
-		return fmt.Errorf("create vCluster via Helm: %w", exposure.CleanupOnFailure(ctx, err))
+		return fmt.Errorf(
+			"create vCluster via Helm: %w", p.cleanupFailedInstall(ctx, exposure, clusterName, err),
+		)
 	}
 
 	// From here the cluster can still become healthy after an error, and nothing opens its
