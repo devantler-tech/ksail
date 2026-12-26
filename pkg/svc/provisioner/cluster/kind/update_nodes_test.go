@@ -45,17 +45,18 @@ func runningNodes(roles ...string) *provider.MockProvider {
 	return infra
 }
 
+// nodeChange returns the change that an update reports for a number of nodes.
+func nodeChange(field, running, configured string) clusterupdate.Change {
+	return clusterupdate.Change{
+		Field: field, OldValue: running, NewValue: configured,
+		Category: clusterupdate.ChangeCategoryRecreateRequired,
+		Reason:   "Kind cannot add or remove nodes after creation",
+	}
+}
+
 // TestProvisioner_DiffConfig_NodeCounts reproduces #9326: a node added to kind.yaml was ignored.
 func TestProvisioner_DiffConfig_NodeCounts(t *testing.T) {
 	t.Parallel()
-
-	change := func(field, running, configured string) clusterupdate.Change {
-		return clusterupdate.Change{
-			Field: field, OldValue: running, NewValue: configured,
-			Category: clusterupdate.ChangeCategoryRecreateRequired,
-			Reason:   "Kind cannot add or remove nodes after creation",
-		}
-	}
 
 	tests := map[string]struct {
 		configured []string
@@ -73,18 +74,18 @@ func TestProvisioner_DiffConfig_NodeCounts(t *testing.T) {
 		"worker added": {
 			configured: []string{controlPlane, worker},
 			running:    []string{controlPlane},
-			want:       []clusterupdate.Change{change("vanilla.workers", "0", "1")},
+			want:       []clusterupdate.Change{nodeChange("vanilla.workers", "0", "1")},
 		},
 		"all workers removed": {
 			running: []string{controlPlane, worker, worker},
-			want:    []clusterupdate.Change{change("vanilla.workers", "2", "0")},
+			want:    []clusterupdate.Change{nodeChange("vanilla.workers", "2", "0")},
 		},
 		"both changed": {
 			configured: []string{controlPlane, controlPlane, controlPlane, worker},
 			running:    []string{controlPlane},
 			want: []clusterupdate.Change{
-				change("vanilla.controlPlanes", "1", "3"),
-				change("vanilla.workers", "0", "1"),
+				nodeChange("vanilla.controlPlanes", "1", "3"),
+				nodeChange("vanilla.workers", "0", "1"),
 			},
 		},
 		"no cluster to compare with": {configured: []string{controlPlane, worker}},
