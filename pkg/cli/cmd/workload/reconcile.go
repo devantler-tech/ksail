@@ -64,13 +64,9 @@ func runReconcile(cmd *cobra.Command) error {
 	outputTimer := ctx.OutputTimer
 	tmr := ctx.Timer
 
-	target, err := reconcileTarget(ctx)
+	target, err := reconcileTarget(cmd, ctx)
 	if err != nil {
 		return err
-	}
-
-	if target.Context != "" {
-		writeActivityNotification("using cluster "+target.Context, cmd.OutOrStdout())
 	}
 
 	// Determine GitOps engine - use config if set, otherwise auto-detect
@@ -120,10 +116,13 @@ func runReconcile(cmd *cobra.Command) error {
 	return nil
 }
 
-// reconcileTarget is the cluster that reconcile works on. It stops when that is another one than the
+// reconcileTarget is the cluster that reconcile works on, and names it to the user. It stops when that is another one than the
 // project's own only because of the selection in the kubeconfig. The context goes into the
 // configuration, so every later step uses this cluster even if the selection changes meanwhile.
-func reconcileTarget(ctx *commandContext) (*registryhelpers.Clients, error) {
+func reconcileTarget(
+	cmd *cobra.Command,
+	ctx *commandContext,
+) (*registryhelpers.Clients, error) {
 	kubeconfigPath, err := getCanonicalKubeconfigPath(ctx.ClusterCfg)
 	if err != nil {
 		return nil, err
@@ -138,6 +137,10 @@ func reconcileTarget(ctx *commandContext) (*registryhelpers.Clients, error) {
 	}
 
 	connection.Context = target.Context
+
+	if target.Context != "" {
+		writeActivityNotification("using cluster "+target.Context, cmd.OutOrStdout())
+	}
 
 	return target, nil
 }

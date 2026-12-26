@@ -48,21 +48,9 @@ func TestSelectContextComparesTheServers(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
-			config := clientcmdapi.NewConfig()
-			config.CurrentContext = test.selected
-			config.AuthInfos["user"] = &clientcmdapi.AuthInfo{}
-
-			for contextName, server := range test.contexts {
-				config.Clusters[contextName] = &clientcmdapi.Cluster{Server: server}
-				config.Contexts[contextName] = &clientcmdapi.Context{
-					Cluster: contextName, AuthInfo: "user",
-				}
-			}
-
 			clients := &registryresolver.Clients{
-				Kubeconfig: filepath.Join(t.TempDir(), "kubeconfig"),
+				Kubeconfig: kubeconfigWithServers(t, test.selected, test.contexts),
 			}
-			require.NoError(t, clientcmd.WriteToFile(*config, clients.Kubeconfig))
 
 			got, err := registryresolver.SelectContext(
 				&registryresolver.Project{ClusterNames: []string{"mine"}}, clients,
@@ -79,4 +67,23 @@ func TestSelectContextComparesTheServers(t *testing.T) {
 			require.ErrorContains(t, err, `connection.context to "`+test.selected+`"`)
 		})
 	}
+}
+
+// kubeconfigWithServers writes a kubeconfig whose contexts lead to the given servers.
+func kubeconfigWithServers(t *testing.T, selected string, servers map[string]string) string {
+	t.Helper()
+
+	config := clientcmdapi.NewConfig()
+	config.CurrentContext = selected
+	config.AuthInfos["user"] = &clientcmdapi.AuthInfo{}
+
+	for name, server := range servers {
+		config.Clusters[name] = &clientcmdapi.Cluster{Server: server}
+		config.Contexts[name] = &clientcmdapi.Context{Cluster: name, AuthInfo: "user"}
+	}
+
+	path := filepath.Join(t.TempDir(), "kubeconfig")
+	require.NoError(t, clientcmd.WriteToFile(*config, path))
+
+	return path
 }
