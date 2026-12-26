@@ -159,6 +159,10 @@ func TestAnonymousDockerHubTrialUsesFreshImagesThroughTheMatrix(t *testing.T) {
 		"${{ !inputs.dockerhub_anonymous && !inputs.dockerhub_anonymous_warm && secrets.DOCKERHUB_TOKEN || '' }}",
 		nested.With["dockerhub-token"],
 	)
+}
+
+func TestAnonymousColdTrialSkipsSharedImages(t *testing.T) {
+	t.Parallel()
 
 	producerAction := readCompositeAction(t, ".github/actions/warm-mirror-cache/action.yaml")
 	for _, step := range producerAction.Runs.Steps {
@@ -171,12 +175,17 @@ func TestAnonymousDockerHubTrialUsesFreshImagesThroughTheMatrix(t *testing.T) {
 	artifactGuard := findHarnessStep(t, consumerAction.Runs.Steps, "🔍 Require producer artifact")
 	assert.Contains(t, artifactGuard.Env["REQUIRE_ARTIFACT"], "inputs.run-artifact-only == 'true'")
 
-	for _, name := range []string{
-		"📥 Download node images", "🐳 Load KWOK control plane images", "🐳 Load distribution node images",
-	} {
+	const download = "inputs.run-artifact-only != 'true' && inputs.node-images-artifact-id != ''"
+	assert.Equal(
+		t,
+		download,
+		findHarnessStep(t, consumerAction.Runs.Steps, "📥 Download node images").If,
+	)
+
+	for _, name := range []string{"🐳 Load KWOK control plane images", "🐳 Load distribution node images"} {
 		assert.Equal(
 			t,
-			"inputs.run-artifact-only != 'true' && inputs.node-images-artifact-id != ''",
+			download+" && inputs.required-node-bundle == ''",
 			findHarnessStep(t, consumerAction.Runs.Steps, name).If,
 		)
 	}
@@ -234,6 +243,17 @@ func TestAnonymousWarmProducerRejectsCacheFallback(t *testing.T) {
 	assert.Less(t, harnessStepIndex(t, steps, check.Name),
 		harnessStepIndex(t, steps, "🐳 Create mirror registries"))
 
+	offline := findHarnessStep(t, steps, "Verify the restored Docker Hub inventory offline")
+	assert.Equal(t, check.If, offline.If)
+	assert.Contains(t, offline.Run, "--verify-hub /tmp/all-images.txt /tmp/mirror-cache")
+	assert.Contains(t, offline.Run, "-s /tmp/extraction-failed-configs.txt")
+	assert.Less(t, harnessStepIndex(t, steps, check.Name), harnessStepIndex(t, steps, offline.Name))
+	assert.Less(
+		t,
+		harnessStepIndex(t, steps, offline.Name),
+		harnessStepIndex(t, steps, "🐳 Create mirror registries"),
+	)
+
 	for _, trial := range []struct{ reused, complete string }{
 		{"true", "true"}, {"", "true"}, {"true", "false"}, {"true", ""}, {"", ""},
 	} {
@@ -251,142 +271,51 @@ func TestAnonymousWarmProducerRejectsCacheFallback(t *testing.T) {
 	}
 }
 
-func anonymousWarmNodeSteps(t *testing.T) []harnessStep {
-	t.Helper()
+func TestAnonymousWarmNodeBundle(t *testing.T) {
+	t.Parallel()
 
 	restore := readCompositeAction(t, ".github/actions/restore-mirror-cache/action.yaml")
 	assert.Empty(t, restore.Inputs["required-node-bundle"].Default)
 	guard := findHarnessStep(t, restore.Runs.Steps, "🔍 Require producer artifact")
-	kwok := findHarnessStep(t, restore.Runs.Steps, "🐳 Load KWOK control plane images")
-	nodes := findHarnessStep(t, restore.Runs.Steps, "🐳 Load distribution node images")
+	strict := findHarnessStep(t, restore.Runs.Steps, "Verify the warm node bundle")
 	assert.Equal(t, "${{ inputs.node-images-artifact-id }}", guard.Env["NODE_ID"])
 	assert.Equal(t, "${{ inputs.run-artifact-only }}", guard.Env["ARTIFACT_ONLY"])
+	assert.Equal(t, "${{ inputs.required-node-bundle }}", guard.Env["REQUIRED_BUNDLE"])
+	assert.Equal(t, guard.Env["REQUIRED_BUNDLE"], strict.Env["REQUIRED_BUNDLE"])
+	assert.Equal(t, "inputs.required-node-bundle != ''", strict.If)
+	assert.Equal(
+		t,
+		`bash "$GITHUB_ACTION_PATH/verify-warm-images.sh" "$REQUIRED_BUNDLE" /tmp/node-images`,
+		strict.Run,
+	)
 
-	for _, step := range []harnessStep{guard, kwok, nodes} {
-		assert.Equal(t, "${{ inputs.required-node-bundle }}", step.Env["REQUIRED_BUNDLE"])
-	}
-
-	return []harnessStep{guard, kwok, nodes}
-}
-
-const warmNodeDockerStub = `#!/bin/bash
-set -eu
-case "$1" in
-load) [[ -s "$3" && "$MODE" != load-error ]] ;;
-image)
-	[[ "$2" == inspect && "$3" == *@sha256:* ]]
-	case "$MODE" in
-	registered) grep -Fxq -- "$3" "$NODE_DIR/registered" ;;
-	refused|unresolved) exit 1 ;;
-	esac ;;
-pull)
-	[[ "$2" == *@sha256:* && "$3" == --quiet ]]
-	case "$MODE" in
-	registered) printf '%s\n' "$2" >>"$NODE_DIR/registered" ;;
-	unresolved) exit 0 ;;
-	*) exit 1 ;;
-	esac ;;
-*) exit 99 ;;
-esac
-`
-
-type warmNodeTrial struct {
-	name, bundle, id, only, mode string
-	wantError                    bool
-}
-
-func TestAnonymousWarmNodeBundle(t *testing.T) {
-	t.Parallel()
-
-	steps := anonymousWarmNodeSteps(t)
-
-	for _, trial := range []warmNodeTrial{
-		{"unknown bundle", "other", "42", "false", "present", true},
-		{"missing id", "distribution", "", "false", "present", true},
-		{"malformed id", "distribution", "12,34", "false", "present", true},
-		{"node download disabled", "distribution", "42", "true", "present", true},
-		{"KWOK", "kwok", "42", "false", "kwok", false},
-		{"wrong distribution bundle", "distribution", "42", "false", "kwok", true},
-		{"wrong KWOK bundle", "kwok", "42", "false", "present", true},
-		{"missing archive", "distribution", "42", "false", "incomplete", true},
-		{"load error", "distribution", "42", "false", "load-error", true},
-		{"tag without digest", "distribution", "42", "false", "tag-only", true},
-		{"refused", "distribution", "42", "false", "refused", true},
-		{"unresolved after pull", "distribution", "42", "false", "unresolved", true},
-		{"all digests present", "distribution", "42", "false", "present", false},
-		{"registered after pull", "distribution", "42", "false", "registered", false},
-		{"ordinary fallback", "", "42", "false", "refused", false},
+	for _, trial := range []struct {
+		bundle, id, only string
+		wantError        bool
+	}{
+		{"other", "42", "false", true},
+		{"distribution", "", "false", true},
+		{"distribution", "12,34", "false", true},
+		{"distribution", "42", "true", true},
+		{"distribution", "42", "false", false},
+		{"kwok", "42", "false", false},
+		{"", "", "false", false},
 	} {
-		t.Run(trial.name, func(t *testing.T) {
-			t.Parallel()
-
-			runWarmNodeTrial(t, trial, steps)
-		})
-	}
-}
-
-func warmNodeFixture(t *testing.T, mode string) string {
-	t.Helper()
-
-	dir, err := os.OpenRoot(t.TempDir())
-	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, dir.Close()) })
-	writeExecutableStub(t, filepath.Join(dir.Name(), "docker"), warmNodeDockerStub)
-
-	archives := []string{"k3s-node", "kind-node", "talos-node"}
-
-	switch mode {
-	case "kwok":
-		archives = []string{"kwok-control-plane"}
-	case "incomplete":
-		archives = archives[:2]
-	case "tag-only":
-		require.NoError(t, dir.WriteFile("Dockerfile", []byte("FROM example:latest\n"), 0o600))
-	}
-
-	for _, name := range archives {
-		require.NoError(t, dir.WriteFile(name+".tar", []byte("image"), 0o600))
-	}
-
-	return dir.Name()
-}
-
-func runWarmNodeTrial(t *testing.T, trial warmNodeTrial, steps []harnessStep) {
-	t.Helper()
-
-	dir := warmNodeFixture(t, trial.mode)
-
-	replace := strings.NewReplacer("/tmp/node-images", "${NODE_DIR}")
-	if trial.mode == "tag-only" {
-		replace = strings.NewReplacer("/tmp/node-images", "${NODE_DIR}",
-			"pkg/fsutil/configmanager/k3d/Dockerfile", "${NODE_DIR}/Dockerfile")
-	}
-
-	for _, step := range steps {
-		cmd := exec.CommandContext(t.Context(), "bash", "-e", "-o", "pipefail")
-		cmd.Dir = "../.."
+		cmd := exec.CommandContext(t.Context(), "bash", "-eu")
 		cmd.Env = []string{
-			"PATH=" + dir + ":/usr/bin:/bin", "NODE_DIR=" + dir, "MODE=" + trial.mode,
 			"REQUIRED_BUNDLE=" + trial.bundle, "NODE_ID=" + trial.id, "ARTIFACT_ONLY=" + trial.only,
 			"REQUIRE_ARTIFACT=true", "CACHE_KEY=mirror-fixture", "ARTIFACT_IDS=12,34,56,78",
 		}
-		cmd.Stdin = strings.NewReader(replace.Replace(step.Run))
+		cmd.Stdin = strings.NewReader(guard.Run)
 
 		out, err := cmd.CombinedOutput()
-		if err != nil {
-			require.True(t, trial.wantError, "%s: %s", step.Name, out)
-			require.Contains(t, string(out), "::error::")
-			require.NotContains(t, string(out), "Provisioner will attempt")
-
-			return
-		}
-
-		if trial.mode == "registered" && step.Name == "🐳 Load distribution node images" {
-			require.Equal(t, 3, strings.Count(string(out), "Digest reference registered:"))
+		if trial.wantError {
+			require.Error(t, err)
+			require.Contains(t, string(out), "needs a node artifact ID")
+		} else {
+			require.NoError(t, err, "%s", out)
 		}
 	}
-
-	require.False(t, trial.wantError, "accepted an unqualified warm restore")
 }
 
 func TestAnonymousDockerRegistryConfigurationDoesNotReuseAmbientAuth(t *testing.T) {

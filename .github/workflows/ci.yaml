@@ -2236,6 +2236,9 @@ jobs:
           shellcheck .github/actions/warm-mirror-cache/save-images.sh \
             .github/actions/warm-mirror-cache/save-images.test.sh
           bash .github/actions/warm-mirror-cache/save-images.test.sh
+          shellcheck .github/actions/restore-mirror-cache/verify-warm-images.sh \
+            .github/actions/restore-mirror-cache/verify-warm-images.test.sh
+          bash .github/actions/restore-mirror-cache/verify-warm-images.test.sh
           shellcheck .github/actions/ksail-system-test/offline-ecr-upstream.sh \
             .github/actions/ksail-system-test/offline-ecr-upstream.test.sh \
             .github/actions/ksail-system-test/verify-offline-ecr-pull.sh \

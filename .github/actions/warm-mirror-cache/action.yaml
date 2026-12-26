@@ -377,6 +377,16 @@ runs:
           exit 1
         fi
 
+    - name: Verify the restored Docker Hub inventory offline
+      if: inputs.require-main-images == 'true'
+      shell: bash
+      run: |
+        if [[ ! -f /tmp/extraction-failed-configs.txt || -s /tmp/extraction-failed-configs.txt ]]; then
+          echo "::error::The warm trial requires a complete image inventory."
+          exit 1
+        fi
+        bash "$GITHUB_ACTION_PATH/pull-images.sh" --verify-hub /tmp/all-images.txt /tmp/mirror-cache
+
     - name: 🐳 Create mirror registries
       id: create-mirrors
       if: steps.check-cache.outputs.complete != 'true'

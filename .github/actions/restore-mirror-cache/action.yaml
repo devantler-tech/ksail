@@ -221,11 +221,16 @@ runs:
           echo "✅ Restored ecr-public.aws.com mirror cache"
         fi
 
-    - name: 🐳 Load KWOK control plane images
-      if: inputs.run-artifact-only != 'true' && inputs.node-images-artifact-id != ''
+    - name: Verify the warm node bundle
+      if: inputs.required-node-bundle != ''
       shell: bash
       env:
         REQUIRED_BUNDLE: ${{ inputs.required-node-bundle }}
+      run: bash "$GITHUB_ACTION_PATH/verify-warm-images.sh" "$REQUIRED_BUNDLE" /tmp/node-images
+
+    - name: 🐳 Load KWOK control plane images
+      if: inputs.run-artifact-only != 'true' && inputs.node-images-artifact-id != '' && inputs.required-node-bundle == ''
+      shell: bash
       run: |
         # Pre-load KWOK control plane images into Docker's local cache.
         # kwokctl's EnsureImage() calls "docker inspect <image>" before pulling;
@@ -234,22 +239,13 @@ runs:
         # jobs run in parallel. See issue #4058 for context. Only KWOK jobs receive
         # this archive; the others receive the distribution node images instead.
         if [ -f "/tmp/node-images/kwok-control-plane.tar" ]; then
-          if [[ "$REQUIRED_BUNDLE" == distribution ]]; then
-            echo "::error::Expected distribution images, got the KWOK bundle."
-            exit 1
-          fi
           docker load -i /tmp/node-images/kwok-control-plane.tar
           echo "✅ KWOK control plane images pre-loaded (kwokctl will skip registry.k8s.io pulls)"
-        elif [[ "$REQUIRED_BUNDLE" == kwok ]]; then
-          echo "::error::The KWOK bundle is missing."
-          exit 1
         fi
 
     - name: 🐳 Load distribution node images
-      if: inputs.run-artifact-only != 'true' && inputs.node-images-artifact-id != ''
+      if: inputs.run-artifact-only != 'true' && inputs.node-images-artifact-id != '' && inputs.required-node-bundle == ''
       shell: bash
-      env:
-        REQUIRED_BUNDLE: ${{ inputs.required-node-bundle }}
       run: |
         # Pre-load distribution node images (K3s, Kind, Talos) into Docker's
         # local cache. These images are pulled by the host Docker daemon during
@@ -269,24 +265,15 @@ runs:
           exit 0
         fi
 
-        # A provisioner pull cannot prove that the warm handoff worked.
-        node_problem() {
-          if [[ "$REQUIRED_BUNDLE" == distribution ]]; then
-            echo "::error::$1" >&2
-            exit 1
-          fi
-          echo "⚠️ $1${2:-}"
-        }
-
         for name in k3s-node kind-node talos-node; do
           if [ -f "/tmp/node-images/${name}.tar" ]; then
             if docker load -i "/tmp/node-images/${name}.tar"; then
               echo "✅ ${name} image pre-loaded"
             else
-              node_problem "Failed to load ${name}.tar" " — provisioner will pull from upstream registry"
+              echo "⚠️ Failed to load ${name}.tar — provisioner will pull from upstream registry"
             fi
           else
-            node_problem "${name}.tar not found" " — provisioner will pull from upstream registry"
+            echo "⚠️ ${name}.tar not found — provisioner will pull from upstream registry"
           fi
         done
 
@@ -302,7 +289,7 @@ runs:
 
         for dockerfile in "${DOCKERFILES[@]}"; do
           if [ ! -f "$dockerfile" ]; then
-            node_problem "Expected Dockerfile not found: $dockerfile"
+            echo "⚠️ Expected Dockerfile not found: $dockerfile"
             continue
           fi
 
@@ -315,15 +302,11 @@ runs:
           image_ref="$1"
 
           if [ -z "$image_ref" ]; then
-            node_problem "No image reference found in $dockerfile"
+            echo "⚠️ No image reference found in $dockerfile"
             continue
           fi
 
           # Only verify digest-pinned references (tag-only refs work fine after load)
-          if [[ "$REQUIRED_BUNDLE" == distribution && ! "$image_ref" =~ @sha256:[0-9a-f]{64}$ ]]; then
-            echo "::error::The warm trial needs a pinned digest in $dockerfile."
-            exit 1
-          fi
           if [[ "$image_ref" != *"@"* ]]; then
             echo "✅ Tag-only reference, no digest verification needed: $image_ref"
             continue
@@ -340,11 +323,11 @@ runs:
             if docker image inspect "$image_ref" >/dev/null 2>&1; then
               echo "✅ Digest reference registered: $image_ref"
             else
-              node_problem "Pull succeeded but digest still not resolvable: $image_ref"
+              echo "⚠️ Pull succeeded but digest still not resolvable: $image_ref"
               echo "   Provisioner will attempt its own pull at cluster creation time."
             fi
           else
-            node_problem "Failed to re-pull digest reference: $image_ref"
+            echo "⚠️ Failed to re-pull digest reference: $image_ref"
             echo "   Provisioner will attempt its own pull at cluster creation time."
           fi
         done

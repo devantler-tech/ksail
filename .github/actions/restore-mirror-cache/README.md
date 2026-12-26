@@ -34,11 +34,14 @@ For the warm trial, enable `dockerhub_anonymous_warm` and `run_system_tests` and
 `dockerhub_anonymous` off. Both trials skip Docker Hub login on the producer, consumers and
 nested clusters. The warm trial requires validated mirror and node archives from main for the
 current recipe. A recipe change first needs a merge queue run that prepared those images and
-reached main. The trial fails if a bundle is missing, a node image fails to load or an exact
-digest still cannot be resolved after the manifest pull. Ordinary runs keep their fallback.
+reached main. The producer serves the Docker Hub inventory from an isolated registry with no
+upstream. Each consumer verifies the loaded tags against the image configs in its archive,
+including all six KWOK images on KWOK runners. A digest pull may register a missing mapping
+only if it resolves to the same image ID. Ordinary runs keep their fallback.
 
-The standalone k3k sentinel accepts the same input and skips mirror-cache restore. A Hetzner dispatch
-with that input skips the runner's Docker Hub login while exercising its selected system test.
+The standalone k3k sentinel and Hetzner dispatches accept only the cold option,
+`dockerhub_anonymous`. The sentinel skips mirror-cache restore. A Hetzner dispatch with
+that input skips the runner's Docker Hub login while exercising its selected system test.
 
 Importing and exporting a mirror volume runs a small helper container. Both
 actions pull that helper image first through `pull-helper-image.sh`, with three
