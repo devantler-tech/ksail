@@ -65,14 +65,26 @@ cat >"$root/bin/kubectl" <<'STUB'
 #!/usr/bin/env bash
 set -euo pipefail
 case "$1 $2" in
-"get --raw=/readyz") echo ok ;;
+"get --raw=/readyz")
+	# After the replacement the API answers once, is away once, and then stays.
+	if [[ -e lost && "$(jq length servers)" == 3 && "$WORLD" == api-gap ]]; then
+		echo asked >>readyz
+		[[ "$(grep -c . readyz)" != 2 ]] || exit 1
+	fi
+	echo ok
+	;;
 "get nodes")
 	jq -c --arg world "$WORLD" '{items: [.[] | {
 		metadata: {name}, spec: {providerID: "hcloud://\(if .id == 14 and $world == "old-server-id" then 11 else .id end)"},
 		status: {conditions: [{type: "Ready", status: (if .status == "off" then "Unknown" else "True" end)}]}}]}' servers
 	;;
-"create configmap") echo before-the-loss >marker ;;
-"get configmap") [[ "$WORLD" == data-gone ]] || cat marker ;;
+"create configmap")
+	[[ ! -e marker ]] || { echo "already exists" >&2; exit 1; }
+	echo before-the-loss >marker
+	# Stored, but the answer is lost.
+	[[ "$WORLD" != api-gap ]] || exit 1
+	;;
+"get configmap") [[ -e lost && "$WORLD" == data-gone ]] || cat marker ;;
 "delete configmap") rm marker ;;
 *) echo "unexpected: kubectl $*" >&2; exit 1 ;;
 esac
@@ -111,7 +123,7 @@ trial() {
 		public_net: {ipv4: {ip: "192.0.2.\(.)"}}}]' >"$dir/servers"
 	echo 11 >"$dir/address"
 	(cd "$dir" && WORLD="$1" PATH="$root/bin:$PATH" HOME="$dir" LOG_DIR="$dir" HCLOUD_TOKEN=test-token \
-		CLUSTER_NAME=st UPDATE_ARGS='--distribution Talos --provider Hetzner --name st' SETTLE_TRIES=2 SETTLE_PAUSE=0 \
+		CLUSTER_NAME=st UPDATE_ARGS='--distribution Talos --provider Hetzner --name st' SETTLE_TRIES=2 SETTLE_PAUSE=0 STEADY_CHECKS=3 STEADY_PAUSE=0 \
 		bash "$action_dir/replace-lost-control-plane.sh" >output 2>&1)
 }
 
@@ -136,6 +148,16 @@ trial works || {
 grep -Fxq 'DELETE servers/11' "$root/works/calls"
 [[ "$(grep -c '^DELETE' "$root/works/calls")" == 1 ]]
 
+trial api-gap || {
+	cat "$root/api-gap/output" >&2
+	echo "FAIL: a short API gap failed the trial" >&2
+	exit 1
+}
+[[ "$(grep -c . "$root/api-gap/readyz")" == 5 ]] || {
+	echo "FAIL: the check did not start over after the gap" >&2
+	exit 1
+}
+
 refused address-stays 'not reached in time: the floating address moved to another server'
 if grep -q '^DELETE' "$root/address-stays/calls"; then
 	echo 'FAIL: a server was deleted although the address had not moved' >&2
@@ -148,6 +170,6 @@ refused two-members 'not reached in time: etcd has three voters and one leader'
 refused still-learning 'not reached in time: etcd has three voters and one leader'
 refused two-leaders 'not reached in time: etcd has three voters and one leader'
 refused old-server-id 'not reached in time: each Node names its own server'
-refused data-gone 'data from before the loss is missing'
+refused data-gone 'not reached in time: data from before the loss is still there'
 refused never-settles 'the update after the replacement still found changes'
 echo 'PASS: the lost control plane trial accepts a full replacement and refuses each partial one'

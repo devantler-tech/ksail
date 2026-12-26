@@ -13,6 +13,9 @@ set -euo pipefail
 # How often, and how long apart, to look again while something settles.
 tries="${SETTLE_TRIES:-60}"
 pause="${SETTLE_PAUSE:-10}"
+# How many answers in a row, and how long apart, count as steady: a little over three minutes.
+steady="${STEADY_CHECKS:-40}"
+steady_pause="${STEADY_PAUSE:-5}"
 marker=(configmap ksail-system-test-marker --namespace kube-system)
 
 fail() {
@@ -68,6 +71,28 @@ settle() {
 }
 
 api_answers() { [[ "$(kubectl get --raw=/readyz --request-timeout=5s 2>/dev/null)" == ok ]]; }
+
+# A change to the control planes can restart the API servers one after the other, minutes apart, and
+# the address is silent for about a minute when its holder's turn comes. One good answer is not enough.
+api_is_steady() {
+	local check
+	for ((check = 1; check <= steady; check++)); do
+		api_answers || return 1
+		((check == steady)) || sleep "$steady_pause"
+	done
+}
+
+marker_reads() {
+	[[ "$(kubectl get "${marker[@]}" --request-timeout=10s -o jsonpath='{.data.written}' 2>/dev/null)" == before-the-loss ]]
+}
+
+# The create may have been stored although its answer was lost, so what counts is what can be read back.
+write_marker() {
+	kubectl create "${marker[@]}" --request-timeout=10s --from-literal=written=before-the-loss || true
+	marker_reads
+}
+
+delete_marker() { kubectl delete "${marker[@]}" --request-timeout=10s --ignore-not-found; }
 
 address_moved() {
 	local holder
@@ -125,7 +150,7 @@ yq -i '.spec.provider.hetzner.floatingIPEnabled = true' ksail.yaml
 update --force 2>&1 | tee "$LOG_DIR/lost-control-plane-floating-ip.log"
 settle "the API answers" api_answers
 settle "etcd has three voters and one leader" etcd_is_whole
-kubectl create "${marker[@]}" --from-literal=written=before-the-loss
+settle "the marker is written" write_marker
 
 lost_id=$(floating_ip server)
 [[ -n "$lost_id" ]] || fail "no server holds the floating address"
@@ -157,10 +182,10 @@ echo "=== Checking the result ==="
 settle "etcd has three voters and one leader" etcd_is_whole
 settle "three control planes are Ready" ready_control_planes 3
 settle "each Node names its own server" nodes_name_their_servers
-settle "the API answers" api_answers
-[[ "$(kubectl get "${marker[@]}" -o jsonpath='{.data.written}')" == before-the-loss ]] ||
-	fail "data from before the loss is missing"
-kubectl delete "${marker[@]}"
+settle "the API answers without a break" api_is_steady
+settle "data from before the loss is still there" marker_reads
+settle "the marker is deleted" delete_marker
+# Tried once on purpose: a second try could hide that the first one still found changes.
 update --force 2>&1 | tee "$LOG_DIR/lost-control-plane-converged.log"
 grep -q "No changes detected" "$LOG_DIR/lost-control-plane-converged.log" ||
 	fail "the update after the replacement still found changes"
