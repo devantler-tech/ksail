@@ -472,17 +472,12 @@ func (p *Provider) hostNodes(ctx context.Context) ([]corev1.Node, error) {
 
 const nestedGrantCleanupTimeout = 30 * time.Second
 
-// OpenedPort reports whether this exposure opened a port in the host firewall.
-func (r *ExposureResult) OpenedPort() bool {
-	return r != nil && r.cleanupGrant != nil
-}
-
 // CleanupOnFailure compensates only an exposure that actually granted access.
 // It preserves the create error and bounds cleanup independently of cancelled readiness.
 // Callers that can fail after ResolveExposure must perform both operations in the
 // same WithNestedAPILifecycle callback and pass that callback's context here.
 func (r *ExposureResult) CleanupOnFailure(ctx context.Context, createErr error) error {
-	if !r.OpenedPort() || createErr == nil {
+	if !r.openedPort() || createErr == nil {
 		return createErr
 	}
 
@@ -495,6 +490,37 @@ func (r *ExposureResult) CleanupOnFailure(ctx context.Context, createErr error) 
 	}
 
 	return createErr
+}
+
+const createdClusterCheckTimeout = 30 * time.Second
+
+// CleanupUnlessCreated is CleanupOnFailure for a create that can report an error after it made the
+// cluster. The port stays open when exists finds the cluster or cannot tell: the cluster can then
+// still become healthy, and nothing opens its port again. Deletion closes it.
+func (r *ExposureResult) CleanupUnlessCreated(
+	ctx context.Context, createErr error, exists func(context.Context) (bool, error),
+) error {
+	if !r.openedPort() || createErr == nil {
+		return createErr
+	}
+
+	checkCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), createdClusterCheckTimeout)
+	defer cancel()
+
+	created, err := exists(checkCtx)
+	if err != nil {
+		return errors.Join(createErr, fmt.Errorf("check for the nested cluster: %w", err))
+	}
+
+	if created {
+		return createErr
+	}
+
+	return r.CleanupOnFailure(ctx, createErr)
+}
+
+func (r *ExposureResult) openedPort() bool {
+	return r != nil && r.cleanupGrant != nil
 }
 
 // hetznerHostUse says what the caller does with the host, which decides how much proof it needs.

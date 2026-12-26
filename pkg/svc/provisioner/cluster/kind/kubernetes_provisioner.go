@@ -161,6 +161,29 @@ func (p *KubernetesProvisioner) createInDinD(
 	return nil
 }
 
+// existsInDinD reports whether Kind has nodes for the cluster inside DinD. Kind can report an error
+// after the cluster runs, for example when it cannot write the kubeconfig.
+func (p *KubernetesProvisioner) existsInDinD(
+	ctx context.Context,
+	dockerPF *kubernetesprovider.PortForwardSession,
+	target string,
+) (bool, error) {
+	var exists bool
+
+	err := kubernetesprovider.WithRemoteDockerHost(dockerPF, func() error {
+		var err error
+
+		exists, err = p.Provisioner.Exists(ctx, target)
+
+		return err
+	})
+	if err != nil {
+		return false, fmt.Errorf("look for Kind nodes in DinD: %w", err)
+	}
+
+	return exists, nil
+}
+
 // setupDinD creates the namespace and DinD pod, then waits for readiness.
 func (p *KubernetesProvisioner) setupDinD(ctx context.Context, clusterName string) error {
 	//nolint:wrapcheck // DinDLifecycle.SetupDinD already wraps with "setup DinD" context
@@ -338,7 +361,13 @@ func (p *KubernetesProvisioner) createNestedCluster(ctx context.Context, target 
 	// Step 5: Set DOCKER_HOST so the Kind SDK talks to DinD
 	err = p.createInDinD(ctx, dockerPF, target)
 	if err != nil {
-		return fmt.Errorf("create nested cluster: %w", exposure.CleanupOnFailure(ctx, err))
+		created := func(ctx context.Context) (bool, error) {
+			return p.existsInDinD(ctx, dockerPF, target)
+		}
+
+		return fmt.Errorf(
+			"create nested cluster: %w", exposure.CleanupUnlessCreated(ctx, err, created),
+		)
 	}
 
 	// Step 6: Point the kubeconfig at the stable exposure address and publish it as a host-cluster

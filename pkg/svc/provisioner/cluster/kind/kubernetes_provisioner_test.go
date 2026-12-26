@@ -7,8 +7,10 @@ import (
 	"testing"
 	"time"
 
+	cmdrunner "github.com/devantler-tech/ksail/v7/pkg/runner"
 	kindprovisioner "github.com/devantler-tech/ksail/v7/pkg/svc/provisioner/cluster/kind"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -17,6 +19,41 @@ import (
 	k8stesting "k8s.io/client-go/testing"
 	"k8s.io/client-go/tools/clientcmd"
 )
+
+// A failed create keeps the API port only when Kind still has nodes, so Kind inside DinD must
+// answer. The DinD pod outside it always exists by then.
+func TestExistsInDinDAsksTheInnerDocker(t *testing.T) {
+	const inner = "tcp://127.0.0.1:4321"
+
+	for name, testCase := range map[string]struct {
+		clusters string
+		err      error
+		want     bool
+	}{
+		"nodes left":    {clusters: "demo\n", want: true},
+		"no nodes":      {clusters: "other\n"},
+		"Docker silent": {err: errListClustersFailed},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Setenv("DOCKER_HOST", "tcp://outer:2375")
+
+			provisioner, _, runner := newProvisionerForTest(t)
+			runner.On("Run").
+				Run(func(mock.Arguments) { assert.Equal(t, inner, os.Getenv("DOCKER_HOST")) }).
+				Return(cmdrunner.CommandResult{Stdout: testCase.clusters}, testCase.err)
+
+			exists, err := kindprovisioner.ExistsInDinDForTest(
+				t.Context(),
+				provisioner,
+				4321,
+				"demo",
+			)
+			require.ErrorIs(t, err, testCase.err)
+			assert.Equal(t, testCase.want, exists)
+			runner.AssertExpectations(t)
+		})
+	}
+}
 
 const exposedKindTestURL = "https://advertised.example:31234"
 

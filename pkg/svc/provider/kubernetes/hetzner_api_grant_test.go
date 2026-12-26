@@ -311,6 +311,54 @@ func TestHetznerNodePortFailedCreateRevokesWithCancelledContext(t *testing.T) {
 	require.Len(t, cloud.snapshot().rules, 2, "cancelled readiness must not strand the port grant")
 }
 
+var errClusterCheckFailed = errors.New("no answer")
+
+// A create can report an error after it made the cluster, and nothing opens that port again.
+func TestHetznerNodePortFailedCreateKeepsGrantOfCreatedCluster(t *testing.T) {
+	t.Parallel()
+
+	for name, testCase := range map[string]struct {
+		created   bool
+		checkErr  error
+		wantRules int
+	}{
+		"no cluster":      {wantRules: 2},
+		"cluster created": {created: true, wantRules: 3},
+		"no answer":       {checkErr: errClusterCheckFailed, wantRules: 3},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			cloud := newAPIGrantCloud(t)
+			prov := newAPIGrantProvider(t, cloud, "hcloud://42")
+
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+
+			err := prov.WithNestedAPILifecycle(ctx, "ksail-demo", func(ctx context.Context) error {
+				result, err := prov.ResolveExposure(ctx, nil, apiGrantSpec())
+				require.NoError(t, err)
+				cancel()
+
+				return result.CleanupUnlessCreated(
+					ctx, context.DeadlineExceeded, func(ctx context.Context) (bool, error) {
+						require.NoError(t, ctx.Err(), "the check must outlive the create")
+
+						return testCase.created, testCase.checkErr
+					},
+				)
+			})
+			require.ErrorIs(t, err, context.DeadlineExceeded)
+
+			if testCase.checkErr != nil {
+				require.ErrorIs(t, err, testCase.checkErr)
+			}
+
+			assert.Len(t, cloud.snapshot().rules, testCase.wantRules)
+		})
+	}
+}
+
 func TestHetznerNodePortOwnershipBoundary(t *testing.T) {
 	t.Parallel()
 
