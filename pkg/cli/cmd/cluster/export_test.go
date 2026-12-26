@@ -1412,3 +1412,17 @@ func ExportBuildComponentDetector(
 //
 //nolint:gochecknoglobals // export_test.go pattern requires global variables to expose internal functions
 var ExportReportStoppedCreate = reportStoppedCreate
+
+// ExportReportDrift exports reportDrift for testing.
+func ExportReportDrift(
+	cmd *cobra.Command,
+	diff *clusterupdate.UpdateResult,
+	exitCode bool,
+) error {
+	return reportDrift(cmd, diff, diffOptions{exitCode: exitCode, format: getOutputFormat(cmd)})
+}
+
+// ExportReportDryRun exports reportDryRun for testing.
+func ExportReportDryRun(cmd *cobra.Command, diff *clusterupdate.UpdateResult) error {
+	return reportDryRun(cmd, diff)
+}

@@ -214,6 +214,50 @@ func TestProvider_ListNodes_KindIgnoresMirrorHelpers(t *testing.T) {
 	assert.Equal(t, "worker", nodes[1].Role)
 }
 
+// The names of other clusters and of the cluster itself can hold "worker" or "control-plane". The
+// labels that Kind sets decide, so an update does not see a node too many or too few.
+func TestProvider_ListNodes_KindReadsLabels(t *testing.T) {
+	t.Parallel()
+
+	kindContainer := func(cluster, name, role string) container.Summary {
+		return container.Summary{
+			Names: []string{"/" + cluster + "-" + name},
+			Labels: map[string]string{
+				docker.LabelKindCluster: cluster, docker.LabelKindRole: role,
+			},
+		}
+	}
+
+	client := dockerclient.NewMockAPIClient(t)
+	client.EXPECT().
+		ContainerList(mock.Anything, container.ListOptions{All: true}).
+		Return([]container.Summary{
+			kindContainer("my", "control-plane", "control-plane"),
+			kindContainer("my-worker-lab", "worker", "worker"),
+			kindContainer("control-plane-lab", "control-plane", "control-plane"),
+			kindContainer("control-plane-lab", "worker", "worker"),
+			kindContainer("control-plane-lab", "external-load-balancer", "external-load-balancer"),
+		}, nil)
+
+	prov := docker.NewProvider(client, docker.LabelSchemeKind)
+
+	for cluster, want := range map[string][]string{
+		"my":                {"control-plane"},
+		"my-worker-lab":     {"worker"},
+		"control-plane-lab": {"control-plane", "worker"},
+	} {
+		nodes, err := prov.ListNodes(context.Background(), cluster)
+		require.NoError(t, err)
+
+		roles := make([]string, 0, len(nodes))
+		for _, node := range nodes {
+			roles = append(roles, node.Role)
+		}
+
+		assert.Equal(t, want, roles, cluster)
+	}
+}
+
 func TestProvider_ListNodes_K3d(t *testing.T) {
 	t.Parallel()
 

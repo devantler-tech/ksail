@@ -71,6 +71,15 @@ func talosOwnedClusterName(ctr container.Summary) string {
 // Kind uses container names of the form <cluster>-control-plane or
 // <cluster>-worker[N] (Kind doesn't use labels).
 func extractKindClusterName(ctr container.Summary) string {
+	if cluster := ctr.Labels[LabelKindCluster]; cluster != "" {
+		// The load balancer in front of several control planes is not a node.
+		if role := ctr.Labels[LabelKindRole]; role != roleControlPlane && role != roleWorker {
+			return ""
+		}
+
+		return cluster
+	}
+
 	if len(ctr.Names) == 0 {
 		return ""
 	}
@@ -86,8 +95,13 @@ func extractKindClusterName(ctr container.Summary) string {
 	return ""
 }
 
-// extractKindRole determines the role of a Kind container from its name.
+// extractKindRole determines the role of a Kind container from its label, or from its name when it
+// has none. A cluster's own name can hold "worker" or "control-plane" too.
 func extractKindRole(ctr container.Summary) string {
+	if role := ctr.Labels[LabelKindRole]; role != "" {
+		return role
+	}
+
 	if len(ctr.Names) == 0 {
 		return ""
 	}
@@ -98,7 +112,7 @@ func extractKindRole(ctr container.Summary) string {
 	}
 
 	if strings.Contains(name, "worker") {
-		return "worker"
+		return roleWorker
 	}
 
 	return ""
