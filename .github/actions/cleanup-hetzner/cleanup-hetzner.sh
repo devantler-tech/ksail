@@ -91,20 +91,20 @@ delete_kind server servers
 # Small delay to let server deletions propagate
 sleep 5
 
-# The control plane is gone by now, so the autoscaler cannot create them again.
-pool_servers_left=1
+# With the control plane gone, the autoscaler cannot create them again.
 echo "🗑️  Deleting autoscaler servers..."
-if POOL_IDS=$(list_pool_servers); then
-	[[ -n "${POOL_IDS}" ]] || pool_servers_left=0
+if ! POOL_IDS=$(list_pool_servers); then
+	failed=1
+elif [[ -z "${POOL_IDS}" ]]; then
+	echo "  No autoscaler servers found"
+else
 	for POOL_ID in ${POOL_IDS}; do
 		echo "  Deleting autoscaler server ID: ${POOL_ID}"
-		hcloud server delete "${POOL_ID}" || echo "❌ Failed to delete autoscaler server ${POOL_ID}"
+		if ! hcloud server delete "${POOL_ID}"; then
+			echo "❌ Failed to delete autoscaler server ${POOL_ID}"
+			failed=1
+		fi
 	done
-	# Deleting takes effect a moment later.
-	[[ ${pool_servers_left} -eq 0 ]] || sleep 5
-	if [[ ${pool_servers_left} -ne 0 ]] && POOL_IDS=$(list_pool_servers) && [[ -z "${POOL_IDS}" ]]; then
-		pool_servers_left=0
-	fi
 fi
 
 # A floating IP still assigned to a server cannot be deleted, so unassign it and retry once.
@@ -160,11 +160,25 @@ for ATTEMPT in {1..5}; do
 	sleep 2
 done
 
-# Without the network, nobody could tell anymore that a server left behind is ours.
-if [[ ${pool_servers_left} -eq 0 ]]; then
+# no_servers_left — true when both kinds of servers could be listed and none is left. Deleting takes
+# effect a moment later, so look again a few times.
+no_servers_left() {
+	local attempt own pool
+	for attempt in {1..4}; do
+		own=$(list_ids server) && pool=$(list_pool_servers) || return 1
+		[[ -n "${own}${pool}" ]] || return 0
+		[[ ${attempt} -eq 4 ]] || sleep 5
+	done
+	echo "❌ Servers are left: ${own//$'\n'/ } ${pool//$'\n'/ }" >&2
+	return 1
+}
+
+# Without the network, nobody could tell anymore that an autoscaler server is ours. One can still
+# appear while a control plane is left.
+if no_servers_left; then
 	delete_kind network networks
 else
-	echo "❌ Keeping the network, so that the next cleanup still finds the autoscaler servers" >&2
+	echo "❌ Keeping the network, so that the next cleanup still finds autoscaler servers" >&2
 	failed=1
 fi
 

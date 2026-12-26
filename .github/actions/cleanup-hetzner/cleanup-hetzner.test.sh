@@ -188,7 +188,9 @@ run_case unreachable-api 1 "❌ Failed to access Hetzner Cloud: hcloud: location
 CASE_REMAINING="network=51 " run_case server-list-fails 1 "❌ Failed to list server resources: hcloud: server list failed" \
 	"server list" floating-ip=21 network=51
 
-CASE_REMAINING="server=11 " run_case server-delete-fails 1 "❌ Failed to delete server 11" \
+# While a control plane is left, its autoscaler can still create a server, and only the network links
+# that server to the cluster.
+CASE_REMAINING="server=11 network=51 " run_case server-delete-fails 1 "❌ Failed to delete server 11" \
 	"server delete 11" server=11,12 network=51
 
 run_case assigned-floating-ip 0 "Unassigning floating-ip 21 before retrying" \
@@ -261,7 +263,7 @@ CASE_SERVER_LABELS="${pool_labels}" CASE_SERVER_NETWORKS="${pool_networks}" \
 	run_case removes-own-autoscaler-servers 0 "✅ Hetzner Cloud cleanup complete!" "" \
 	server=11,12,13,14 network=51
 
-# With its network gone, the next cleanup could not tell that this server is ours.
+# With its network gone, the next cleanup could not tell that this autoscaler server is ours.
 CASE_SERVER_LABELS="${pool_labels}" CASE_SERVER_NETWORKS="${pool_networks}" \
 	CASE_REMAINING='server=12 server=13 server=14 network=51 ' \
 	run_case autoscaler-server-delete-fails 1 "❌ Keeping the network" \
