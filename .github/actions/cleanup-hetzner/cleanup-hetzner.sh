@@ -37,6 +37,23 @@ list_ids() {
 	printf '%s' "${ids}"
 }
 
+# list_pool_servers — print the IDs of the servers that the cluster autoscaler created for this
+# cluster. They carry only the autoscaler's own label, so the cluster's network tells whose they are.
+list_pool_servers() {
+	local networks servers err_file
+	networks=$(list_ids network) || return 1
+	[[ -n "${networks}" ]] || return 0
+	err_file=$(mktemp)
+	if ! servers=$(hcloud server list -o json -l hcloud/node-group 2>"${err_file}"); then
+		echo "❌ Failed to list autoscaler servers: $(<"${err_file}")" >&2
+		rm -f "${err_file}"
+		return 1
+	fi
+	rm -f "${err_file}"
+	jq -r --arg networks "${networks}" '($networks | split("\n") | map(tonumber)) as $own
+		| .[] | select(any(.private_net[]?; .network as $id | any($own[]; . == $id))) | .id' <<<"${servers}"
+}
+
 # delete_kind KIND LABEL — delete every KIND resource matching LABEL_SELECTOR once.
 delete_kind() {
 	local kind="$1" label="$2" ids id
@@ -73,6 +90,22 @@ delete_kind server servers
 
 # Small delay to let server deletions propagate
 sleep 5
+
+# The control plane is gone by now, so the autoscaler cannot create them again.
+pool_servers_left=1
+echo "🗑️  Deleting autoscaler servers..."
+if POOL_IDS=$(list_pool_servers); then
+	[[ -n "${POOL_IDS}" ]] || pool_servers_left=0
+	for POOL_ID in ${POOL_IDS}; do
+		echo "  Deleting autoscaler server ID: ${POOL_ID}"
+		hcloud server delete "${POOL_ID}" || echo "❌ Failed to delete autoscaler server ${POOL_ID}"
+	done
+	# Deleting takes effect a moment later.
+	[[ ${pool_servers_left} -eq 0 ]] || sleep 5
+	if [[ ${pool_servers_left} -ne 0 ]] && POOL_IDS=$(list_pool_servers) && [[ -z "${POOL_IDS}" ]]; then
+		pool_servers_left=0
+	fi
+fi
 
 # A floating IP still assigned to a server cannot be deleted, so unassign it and retry once.
 echo "🗑️  Deleting floating IPs..."
@@ -127,7 +160,13 @@ for ATTEMPT in {1..5}; do
 	sleep 2
 done
 
-delete_kind network networks
+# Without the network, nobody could tell anymore that a server left behind is ours.
+if [[ ${pool_servers_left} -eq 0 ]]; then
+	delete_kind network networks
+else
+	echo "❌ Keeping the network, so that the next cleanup still finds the autoscaler servers" >&2
+	failed=1
+fi
 
 # A protected snapshot cannot be deleted; it stays and fails the cleanup, so that somebody looks.
 LABEL_SELECTOR="${snapshot_selector}" delete_kind server "snapshot build servers"
