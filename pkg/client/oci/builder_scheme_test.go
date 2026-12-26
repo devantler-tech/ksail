@@ -30,6 +30,7 @@ func TestPushUsesPlainHTTPForLocalRegistriesOnly(t *testing.T) {
 		"host.docker.internal:5000": "http",
 		"ghcr.io":                   "https",
 		"docker.io":                 "https",
+		"myorg":                     "https", // a repository on Docker Hub
 		"registry.example.com:5000": "https",
 		"203.0.113.10:5000":         "https",
 		"[2001:db8::1]:5000":        "https",

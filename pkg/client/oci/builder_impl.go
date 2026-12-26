@@ -94,16 +94,21 @@ func isLocalEndpoint(endpoint string) bool {
 // parseOCIReference creates an OCI reference from endpoint, repository, and version. Only a local
 // registry may use plain HTTP.
 func parseOCIReference(endpoint, repository, version string) (name.Reference, error) {
-	opts := []name.Option{name.WeakValidation}
-	if isLocalEndpoint(endpoint) {
-		opts = append(opts, name.Insecure)
-	}
+	address := fmt.Sprintf("%s/%s:%s", endpoint, repository, version)
 
-	ref, err := name.ParseReference(
-		fmt.Sprintf("%s/%s:%s", endpoint, repository, version), opts...,
-	)
+	ref, err := name.ParseReference(address, name.WeakValidation)
 	if err != nil {
 		return nil, fmt.Errorf("parse reference: %w", err)
+	}
+
+	// The registry is not always the endpoint: "myorg/app" is a repository on Docker Hub.
+	if !isLocalEndpoint(ref.Context().RegistryStr()) {
+		return ref, nil
+	}
+
+	ref, err = name.ParseReference(address, name.WeakValidation, name.Insecure)
+	if err != nil {
+		return nil, fmt.Errorf("parse local reference: %w", err)
 	}
 
 	return ref, nil
