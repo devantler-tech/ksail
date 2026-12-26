@@ -5,6 +5,7 @@ import (
 
 	v1alpha1 "github.com/devantler-tech/ksail/v7/pkg/apis/cluster/v1alpha1"
 	"github.com/devantler-tech/ksail/v7/pkg/cli/annotations"
+	"github.com/devantler-tech/ksail/v7/pkg/cli/ui/confirm"
 	"github.com/devantler-tech/ksail/v7/pkg/client/oci"
 	"github.com/devantler-tech/ksail/v7/pkg/fsutil"
 	configmanager "github.com/devantler-tech/ksail/v7/pkg/fsutil/configmanager/ksail"
@@ -375,6 +376,8 @@ func detectRegistry(
 			ClusterConfig: cmdCtx.ClusterCfg,
 			Project:       cmdCtx.Project,
 			ClusterName:   cmdCtx.ClusterCfg.Spec.Cluster.Connection.Context,
+
+			ConfirmSelectedCluster: selectedClusterPrompt(cmd),
 		},
 	)
 	if err != nil {
@@ -382,6 +385,28 @@ func detectRegistry(
 	}
 
 	return registryInfo, nil
+}
+
+// selectedClusterPrompt asks before a push to the selected cluster when nothing shows that it is the
+// project's. It returns nil without a terminal, because then nobody can answer.
+func selectedClusterPrompt(cmd *cobra.Command) func(contextName, address string) bool {
+	if !confirm.IsTTY() {
+		return nil
+	}
+
+	return func(contextName, address string) bool {
+		notify.Warningf(
+			cmd.OutOrStderr(),
+			"Your kubeconfig has no cluster with this project's name. The push goes to %s, and the "+
+				"selected cluster %q deploys it.",
+			address,
+			contextName,
+		)
+
+		_, _ = fmt.Fprint(cmd.OutOrStdout(), "Type \"yes\" to proceed: ")
+
+		return confirm.PromptForConfirmation(cmd.OutOrStdout())
+	}
 }
 
 // applyOCIRefOverrides applies OCI reference values to params if provided.

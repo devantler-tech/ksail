@@ -118,9 +118,6 @@ func selectedClusterCases() map[string]selectedClusterCase {
 		// In CI there is often one context and no Docker. It can also be the project's own cluster
 		// that was created with --name.
 		"the only cluster, named otherwise": {selected: "admin@other", address: externalRegistry},
-		"no context for the own cluster": {
-			selected: "admin@other", address: externalRegistry, others: []string{"kind-third"},
-		},
 		"another cluster, configured": {
 			selected: "admin@other", configured: "admin@other", address: externalRegistry,
 			others: []string{"kind-mine"},
@@ -135,6 +132,66 @@ func selectedClusterCases() map[string]selectedClusterCase {
 			selected: "admin@other", address: externalRegistry,
 			others: []string{"kind-mine"}, unnamed: true,
 		},
+	}
+}
+
+// Without a context for the project's own cluster, nothing shows whether the selected one is it. It can
+// be the project's under another name (--name), or a cluster of somebody else.
+//
+//nolint:paralleltest // Uses t.Setenv.
+func TestResolveRegistryAsksWhenTheSelectedClusterIsUnknown(t *testing.T) {
+	answer := func(yes bool) func(string, string) bool {
+		return func(contextName, address string) bool {
+			assert.Equal(t, "admin@other", contextName)
+			assert.Equal(t, "ghcr.io/acme/workloads", address)
+
+			return yes
+		}
+	}
+
+	for name, test := range map[string]struct {
+		confirm    func(string, string) bool
+		others     []string
+		configured string
+		stops      bool
+	}{
+		"nobody to ask":    {others: []string{"kind-third"}, stops: true},
+		"answered no":      {confirm: answer(false), others: []string{"kind-third"}, stops: true},
+		"answered yes":     {confirm: answer(true), others: []string{"kind-third"}},
+		"the only context": {},
+		"configured":       {others: []string{"kind-third"}, configured: "admin@other"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			dockerWithRegistry(t, "third-local-registry")
+
+			cfg := &v1alpha1.Cluster{}
+			cfg.Spec.Cluster.Connection.Context = test.configured
+			cfg.Spec.Cluster.Connection.Kubeconfig = clusterWithFlux(
+				t, externalRegistry, "admin@other", test.others...,
+			)
+
+			info, err := registryresolver.ResolveRegistry(
+				t.Context(),
+				registryresolver.ResolveRegistryOptions{
+					ClusterConfig: cfg,
+					Project: &registryresolver.Project{
+						ClusterNames: []string{"mine"},
+					},
+					ConfirmSelectedCluster: test.confirm,
+				},
+			)
+
+			if !test.stops {
+				require.NoError(t, err)
+				assert.Equal(t, "cluster:FluxInstance", info.Source)
+
+				return
+			}
+
+			require.ErrorIs(t, err, registryresolver.ErrSelectedClusterUnconfirmed)
+			require.ErrorContains(t, err, "context: admin@other")
+			require.ErrorContains(t, err, "--registry ghcr.io/acme/workloads")
+		})
 	}
 }
 

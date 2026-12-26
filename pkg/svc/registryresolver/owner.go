@@ -17,6 +17,10 @@ import (
 // would replace what that cluster deploys.
 var ErrRegistryOfAnotherCluster = errors.New("the registry belongs to another cluster")
 
+// ErrSelectedClusterUnconfirmed is returned when nothing shows whether the selected cluster is the
+// project's, and nobody confirmed it.
+var ErrSelectedClusterUnconfirmed = errors.New("the selected cluster may not be this project's")
+
 // Project is the project that wants to push. Two projects can configure the same local registry
 // address, and then only the running containers show whose registry answers there.
 type Project struct {
@@ -87,7 +91,7 @@ func checkGitOpsOwner(
 	}
 
 	if other == "" {
-		return nil
+		return confirmUnknownCluster(opts, kubeconfig, info)
 	}
 
 	return fmt.Errorf(
@@ -101,6 +105,52 @@ func checkGitOpsOwner(
 	)
 }
 
+// confirmUnknownCluster asks before an external registry of the selected cluster is used, when the
+// kubeconfig has several contexts and none of them is the project's own cluster. The selected one can
+// be the project's under another name, or a cluster of somebody else. With one context there is no
+// choice to get wrong.
+func confirmUnknownCluster(
+	opts ResolveRegistryOptions,
+	kubeconfig *clientcmdapi.Config,
+	info *Info,
+) error {
+	if !info.IsExternal || len(kubeconfig.Contexts) < 2 ||
+		hasClusterContext(kubeconfig, opts.Project.ClusterNames) {
+		return nil
+	}
+
+	selected := kubeconfig.CurrentContext
+	if opts.ConfirmSelectedCluster != nil && opts.ConfirmSelectedCluster(selected, address(info)) {
+		return nil
+	}
+
+	return fmt.Errorf(
+		"%w: the address %s came from the selected context %q, and the kubeconfig has no context for "+
+			"this project's cluster %q\n"+
+			"- nothing was pushed, because the selected cluster would deploy it\n"+
+			"- to push to the selected cluster, add this line to ksail.yaml under "+
+			"spec.cluster.connection:\n    context: %s\n"+
+			"- to push to a registry of your choice, add '--registry %s'",
+		ErrSelectedClusterUnconfirmed,
+		address(info),
+		selected,
+		opts.Project.ClusterNames[0],
+		selected,
+		address(info),
+	)
+}
+
+// hasClusterContext reports whether a context belongs to a cluster with one of the names.
+func hasClusterContext(kubeconfig *clientcmdapi.Config, names []string) bool {
+	for name := range kubeconfig.Contexts {
+		if slices.Contains(names, contextClusterName(name)) {
+			return true
+		}
+	}
+
+	return false
+}
+
 // otherSelectedCluster is the name of the selected cluster when the kubeconfig also has the project's
 // own one. Docker knows nothing about an external registry, so only the names can tell. Without the
 // project's own cluster they do not: the selected one can be it under another name.
@@ -110,13 +160,11 @@ func otherSelectedCluster(kubeconfig *clientcmdapi.Config, own []string) string 
 		return ""
 	}
 
-	for name := range kubeconfig.Contexts {
-		if slices.Contains(own, contextClusterName(name)) {
-			return selected
-		}
+	if !hasClusterContext(kubeconfig, own) {
+		return ""
 	}
 
-	return ""
+	return selected
 }
 
 // contextClusterName is the cluster name in a context that follows a naming convention, or empty.

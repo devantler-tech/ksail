@@ -58,6 +58,11 @@ produces — no external registry required to iterate locally.
     port in `spec.cluster.localRegistry` to run both.
   - `ksail.yaml` names no registry and no context, so KSail reads the address from the cluster that is
     selected in your kubeconfig, and that is another one. Select your own with `ksail cluster switch`.
+- **A push asks when KSail cannot tell.** This happens when `ksail.yaml` names no registry and no context,
+  your kubeconfig has several contexts but none for your project's cluster, and the selected cluster deploys
+  from an external registry. KSail names that cluster and waits for a "yes". Without a terminal, as in CI,
+  the push stops. Set `spec.cluster.connection.context` in `ksail.yaml`, or add `--registry`. A cluster
+  created with `--name` can need this too.
 - **KSail cannot always see it.** For example, a push still goes through when both clusters have the same
   name, or when Docker cannot say whose local registry it is. With an external registry, KSail only stops
   when `ksail.yaml` names your cluster, your kubeconfig has it too, and both contexts have the names that

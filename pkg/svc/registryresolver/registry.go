@@ -199,6 +199,10 @@ type ResolveRegistryOptions struct {
 	// registry of another cluster, and an address read from the selected cluster must not be another
 	// cluster's. An address from the --registry flag or KSAIL_REGISTRY is not checked.
 	Project *Project
+	// ConfirmSelectedCluster asks whether the address of the selected cluster may be used, when nothing
+	// shows whether that cluster is the project's. When it is nil, nobody can be asked and the
+	// resolution stops.
+	ConfirmSelectedCluster func(contextName, address string) bool
 }
 
 // clientsForOptions returns the explicit Clients bundle when provided, otherwise
