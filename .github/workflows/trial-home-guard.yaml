@@ -1,0 +1,47 @@
+name: Trial of stored packages for the home guard (issue 9147)
+on:
+  push:
+    branches: [claude/trial-home-guard-cache]
+permissions: {}
+jobs:
+  guard:
+    name: ${{ matrix.runner }} stored=${{ matrix.stored }} shard=${{ matrix.shard }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 40
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-latest]
+        stored: [true, false]
+        shard: [0, 1]
+        include:
+          - runner: ubuntu-24.04-arm
+            stored: false
+            shard: 0
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - uses: devantler-tech/ksail/.github/actions/restore-go-modules@93412f612d35018a21eafd7cf28b523b92f5038a
+      - name: Restore the packages that main stored
+        if: matrix.stored
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/go-build
+          key: go-build-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.go.outputs.go-version }}-.-test-${{ hashFiles('go.mod', 'go.sum') }}
+          restore-keys: |
+            go-build-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.go.outputs.go-version }}-.-test-
+            go-build-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.go.outputs.go-version }}-.-coverage-
+      - name: Guard
+        env:
+          HOME_ISOLATION_SHARD: ${{ matrix.shard }}
+        run: |
+          du -sm ~/.cache/go-build || true
+          bash .github/trial-home-guard.sh
