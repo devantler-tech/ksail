@@ -1407,3 +1407,8 @@ func ExportBuildComponentDetector(
 ) *detector.ComponentDetector {
 	return buildComponentDetector(cmd, ctx)
 }
+
+// ExportReportStoppedCreate exports reportStoppedCreate for testing.
+//
+//nolint:gochecknoglobals // export_test.go pattern requires global variables to expose internal functions
+var ExportReportStoppedCreate = reportStoppedCreate
