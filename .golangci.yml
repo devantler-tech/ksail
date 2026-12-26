@@ -197,6 +197,12 @@ linters:
             - github.com/mitchellh
             - github.com/wk8/go-ordered-map
             - github.com/samber/do/v2
+            # jsonschema is the engine inside kubeconform. pkg/client/kubeconform uses it to tell a
+            # schema with a refused reference from a broken one (#9265). Already linked through it.
+            - github.com/santhosh-tekuri/jsonschema/v6
+            # retryablehttp downloads schemas in pkg/client/kubeconform, with a time limit that kubeconform
+            # does not have (#9303). Already linked through it.
+            - github.com/hashicorp/go-retryablehttp
             - github.com/containerd
             - github.com/coreos/go-oidc
             - github.com/cosi-project

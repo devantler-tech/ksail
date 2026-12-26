@@ -146,6 +146,27 @@ func TestNestedAPILifecycleRetriesTransientLeaseRelease(t *testing.T) {
 	assert.Empty(t, leases.Items)
 }
 
+// The retry of client-go returns no error when an attempt times out.
+func TestNestedAPILifecycleReportsLeaseReleaseThatTimedOut(t *testing.T) {
+	t.Parallel()
+
+	provider, client := newAPIGrantProviderWithClient(t, newAPIGrantCloud(t), "hcloud://42")
+
+	client.PrependReactor(
+		"delete",
+		"leases",
+		func(k8stesting.Action) (bool, runtime.Object, error) {
+			return true, nil, context.DeadlineExceeded
+		},
+	)
+
+	err := provider.WithNestedAPILifecycle(t.Context(), "ksail-demo", func(context.Context) error {
+		return nil
+	})
+	require.ErrorIs(t, err, kubeprovider.ErrNestedAPILeaseRetained)
+	require.ErrorIs(t, err, context.DeadlineExceeded)
+}
+
 func TestNestedAPILifecycleRecoversCompletedLeaseAfterDeletePermissionReturns(t *testing.T) {
 	t.Parallel()
 

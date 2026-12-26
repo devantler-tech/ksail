@@ -161,6 +161,7 @@ func (r *actionRunner) prepareContext(checkLocalRegistry bool) *registryContext 
 	regCtx := newRegistryContext(
 		clusterCfg, r.ctx.KindConfig, r.ctx.K3dConfig, r.ctx.TalosConfig, r.ctx.VClusterConfig,
 	)
+	regCtx.projectDir = r.ctx.ProjectDir
 
 	return &regCtx
 }

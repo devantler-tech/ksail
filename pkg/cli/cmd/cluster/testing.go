@@ -236,7 +236,9 @@ func SetSetupFluxInstanceForTests(
 }
 
 // SetWaitForFluxReadyForTests overrides the Flux readiness wait function.
-func SetWaitForFluxReadyForTests(fn func(context.Context, string) error) func() {
+func SetWaitForFluxReadyForTests(
+	fn func(ctx context.Context, kubeconfig, kubeContext string) error,
+) func() {
 	return overrideInstallerFactory(func(f *setup.InstallerFactories) {
 		f.WaitForFluxReady = fn
 	})

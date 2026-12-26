@@ -226,6 +226,9 @@ func NewEditCmd() *cobra.Command {
 
 	cmd.Annotations = map[string]string{
 		annotations.AnnotationPermission: permissionWrite,
+		// edit opens the file in $EDITOR, which an AI tool client cannot
+		// drive — keep it out of the generated MCP/chat tool surface.
+		annotations.AnnotationInteractive: annotations.AnnotationValueTrue,
 	}
 
 	return cmd

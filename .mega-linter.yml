@@ -36,6 +36,8 @@ EXCLUDED_DIRECTORIES:
   - .jscpd
   - schemas
   - .agents
+# These folders are left out of style checks, never out of the secret scan.
+REPOSITORY_BETTERLEAKS_FORWARD_EXCLUDED_DIRECTORIES: false
 # jscpd excludes the parity-verified upstream module through .jscpd.json while
 # re-including KSail's compat_legacy files. Keep third_party out of this global
 # list so the local compatibility surface remains visible to applicable linters.

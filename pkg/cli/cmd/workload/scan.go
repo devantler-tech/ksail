@@ -189,17 +189,17 @@ func runScanCmdInner(
 	// Load ksail.yaml once so the source path, the Helm-render setting, and the
 	// spec.workload.scan gate settings are derived from a single read (mirrors
 	// the validate command).
-	cfg, configFound, loadErr := loadValidateConfigSilently(cmd)
+	cfg, configFound, err := loadValidateConfig(cmd)
+	if err != nil {
+		return err
+	}
 
 	settings, err := resolveScanSettings(cmd, flags, cfg, configFound)
 	if err != nil {
 		return err
 	}
 
-	path, err := resolveValidatePath(args, cfg, configFound, loadErr)
-	if err != nil {
-		return err
-	}
+	path := resolveValidatePath(args, cfg, configFound)
 
 	canonPath, err := fsutil.EvalCanonicalPath(path)
 	if err != nil {

@@ -1,7 +1,6 @@
 package workload_test
 
 import (
-	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -12,9 +11,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// errKyvernoConfigLoad is a static sentinel for the config-load-failure case.
-var errKyvernoConfigLoad = errors.New("read ksail.yaml")
-
 func clusterWithPolicyEngine(engine v1alpha1.PolicyEngine) *v1alpha1.Cluster {
 	cfg := &v1alpha1.Cluster{}
 	cfg.Spec.Cluster.PolicyEngine = engine
@@ -22,7 +18,6 @@ func clusterWithPolicyEngine(engine v1alpha1.PolicyEngine) *v1alpha1.Cluster {
 	return cfg
 }
 
-//nolint:funlen // Table-driven test with every precedence case.
 func TestResolveKyvernoPolicies(t *testing.T) {
 	t.Parallel()
 
@@ -32,7 +27,6 @@ func TestResolveKyvernoPolicies(t *testing.T) {
 		name        string
 		cfg         *v1alpha1.Cluster
 		configFound bool
-		loadErr     error
 		flag        bool
 		fromConfig  bool
 		want        bool
@@ -64,11 +58,6 @@ func TestResolveKyvernoPolicies(t *testing.T) {
 			cfg:  kyverno, configFound: false, fromConfig: true, want: false,
 		},
 		{
-			name: "unset flag and a config that failed to load leaves it off",
-			cfg:  nil, configFound: true, loadErr: errKyvernoConfigLoad, fromConfig: true,
-			want: false,
-		},
-		{
 			// Push-time validation passes its flags without the config derivation.
 			name: "a caller that does not derive from config keeps its value",
 			cfg:  kyverno, configFound: true, flag: false, fromConfig: false, want: false,
@@ -80,7 +69,7 @@ func TestResolveKyvernoPolicies(t *testing.T) {
 			t.Parallel()
 
 			got := workload.ExportResolveKyvernoPolicies(
-				testCase.cfg, testCase.configFound, testCase.loadErr,
+				testCase.cfg, testCase.configFound,
 				testCase.flag, testCase.fromConfig,
 			)
 			assert.Equal(t, testCase.want, got)

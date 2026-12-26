@@ -129,6 +129,7 @@ func TestReconcile_ForgedHostLabelUsesNormalDelete(t *testing.T) {
 	scheme := newScheme(t)
 	cluster := newHostCluster(true)
 	cluster.Name = "evil-alias"
+	cluster.Status.Phase = v1alpha1.ClusterPhaseReady
 	fakeClient := newFakeClient(scheme, cluster)
 	prov := &fakeProvisioner{exists: true}
 	reconciler := newReconciler(scheme, fakeClient, prov)

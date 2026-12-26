@@ -44,6 +44,8 @@ Called without arguments, an interactive picker opens with your **five most rece
 
 If two distributions both have a cluster with the same name, the command errors with the matching contexts rather than guessing.
 
+In a project whose `ksail.yaml` names a [context](/configuration/declarative-configuration/#connection-connection), `ksail workload` commands use that one, whichever cluster you switched to. Pass `--context` to use another.
+
 ## Repairing Local State
 
 `ksail cluster repair` detects and fixes known corruption patterns in local state files. Every repair is idempotent and writes a timestamped backup of any file it modifies before touching it.

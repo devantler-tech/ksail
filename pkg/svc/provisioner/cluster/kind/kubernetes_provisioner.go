@@ -71,6 +71,7 @@ func NewKubernetesProvisioner(cfg KubernetesProvisionerConfig) (*KubernetesProvi
 	}
 
 	innerProvisioner.retainOnFailure = nested.DebugEnabled()
+	innerProvisioner.nested = true
 
 	return &KubernetesProvisioner{
 		Provisioner:      innerProvisioner,

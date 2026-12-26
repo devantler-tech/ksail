@@ -33,11 +33,21 @@ const disableTraefikArg = "--disable=traefik"
 // disableGatewayAPICRDArg is the K3s argument to disable the bundled Gateway API CRD chart.
 const disableGatewayAPICRDArg = "--disable=gateway-api-crd"
 
-type fakeProvisioner struct{ createName *string }
+// fakeProvisioner reports that every cluster exists, unless missing is set.
+type fakeProvisioner struct {
+	onCreate   func() error
+	createName *string
+	missing    bool
+	existsErr  error
+}
 
 func (p *fakeProvisioner) Create(_ context.Context, name string) error {
 	if p.createName != nil {
 		*p.createName = name
+	}
+
+	if p.onCreate != nil {
+		return p.onCreate()
 	}
 
 	return nil
@@ -53,9 +63,17 @@ func (*fakeProvisioner) List(context.Context) ([]string, error) {
 	return nil, nil
 }
 
-func (*fakeProvisioner) Exists(context.Context, string) (bool, error) { return true, nil }
+func (p *fakeProvisioner) Exists(context.Context, string) (bool, error) {
+	return !p.missing, p.existsErr
+}
 
-type fakeFactory struct{ createName *string }
+// fakeFactory starts without a cluster, as most creations do. Set exists for the other case.
+type fakeFactory struct {
+	onCreate   func() error
+	createName *string
+	exists     bool
+	existsErr  error
+}
 
 func (f fakeFactory) Create(
 	_ context.Context,
@@ -63,7 +81,9 @@ func (f fakeFactory) Create(
 ) (clusterprovisioner.Provisioner, any, error) {
 	cfg := &v1alpha4.Cluster{Name: "test"}
 
-	return &fakeProvisioner{createName: f.createName}, cfg, nil
+	return &fakeProvisioner{
+		onCreate: f.onCreate, createName: f.createName, missing: !f.exists, existsErr: f.existsErr,
+	}, cfg, nil
 }
 
 type fakeInstaller struct{ called bool }

@@ -100,7 +100,10 @@ const (
 
 // Context holds cluster configuration for local registry operations.
 type Context struct {
-	ClusterCfg     *v1alpha1.Cluster
+	ClusterCfg *v1alpha1.Cluster
+	// ProjectDir is the folder of the project. The local registry keeps the images of each
+	// project apart by it.
+	ProjectDir     string
 	KindConfig     *kindv1alpha4.Cluster
 	K3dConfig      *k3dv1alpha5.SimpleConfig
 	TalosConfig    *talosconfigmanager.Configs
@@ -135,8 +138,12 @@ type Context struct {
 func NewContextFromConfigManager(cfgManager *ksailconfigmanager.ConfigManager) *Context {
 	distConfig := cfgManager.DistributionConfig
 
+	// Without a project folder the registry's volume is still separate for each cluster name.
+	projectDir, _ := cfgManager.ProjectDir()
+
 	return &Context{
 		ClusterCfg:     cfgManager.Config,
+		ProjectDir:     projectDir,
 		KindConfig:     distConfig.Kind,
 		K3dConfig:      distConfig.K3d,
 		TalosConfig:    distConfig.Talos,
@@ -152,6 +159,7 @@ func NewContextFromConfigManager(cfgManager *ksailconfigmanager.ConfigManager) *
 type registryContext struct {
 	clusterName string
 	networkName string
+	projectDir  string
 }
 
 // ProvisionStageInfo returns the stage info for provisioning.

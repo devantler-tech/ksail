@@ -36,10 +36,16 @@ type fakeProvisioner struct {
 	deleteErr   error
 	createCalls int
 	deleteCalls int
+	// onCreate runs when a create starts.
+	onCreate func()
 }
 
 func (f *fakeProvisioner) Create(_ context.Context, _ string) error {
 	f.createCalls++
+
+	if f.onCreate != nil {
+		f.onCreate()
+	}
 
 	return f.createErr
 }
@@ -123,6 +129,13 @@ func newCluster(withFinalizer bool) *v1alpha1.Cluster {
 	}
 	if withFinalizer {
 		cluster.Finalizers = []string{controller.FinalizerName}
+		cluster.Status.Conditions = []metav1.Condition{
+			{
+				Type:   v1alpha1.ConditionOwned,
+				Status: metav1.ConditionTrue,
+				Reason: "CreatedByOperator",
+			},
+		}
 	}
 
 	return cluster

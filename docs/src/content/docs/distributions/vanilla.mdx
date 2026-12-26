@@ -52,6 +52,10 @@ nodes:
   - role: worker
 ````
 
+Kind reads `kind.yaml` only when it creates a cluster. If the number of control planes or workers differs from the running cluster, `ksail cluster update` and `ksail cluster diff` print a warning with both numbers. They don't change the nodes. Update doesn't notice other changes in `kind.yaml`, such as port mappings, mounts or networking.
+
+To apply a change, run `ksail cluster delete` and `ksail cluster create`. This deletes the cluster's data. If you created the cluster with `--control-planes` or `--workers`, add the same nodes to `kind.yaml`, because KSail doesn't save those flags.
+
 ### LoadBalancer Support
 
 Enable LoadBalancer services with Cloud Provider KIND:

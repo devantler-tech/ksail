@@ -1,6 +1,7 @@
 package configmanager
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"os/user"
@@ -16,9 +17,13 @@ const (
 	DefaultConfigFileName = "ksail"
 	// EnvPrefix is the prefix for environment variables.
 	EnvPrefix = "KSAIL"
+	// kubeconfigKey is the config file's kubeconfig path.
+	kubeconfigKey = "spec.cluster.connection.kubeconfig"
 	// SuggestionsMinimumDistance represents the minimum levenshtein distance for command suggestions.
 	SuggestionsMinimumDistance = 2
 )
+
+var errConfigIsFolder = errors.New("it is a folder, not a file")
 
 // InitializeViper creates a new Viper instance with basic KSail configuration settings.
 // This function handles only the essential Viper setup and delegates specific concerns
@@ -115,7 +120,7 @@ func configureViperEnvironment(viperInstance *viper.Viper) {
 	_ = viperInstance.BindEnv("spec.workload.sourcedirectory", "KSAIL_SPEC_SOURCEDIRECTORY")
 	_ = viperInstance.BindEnv("spec.cluster.connection.context", "KSAIL_SPEC_CONNECTION_CONTEXT")
 	_ = viperInstance.BindEnv(
-		"spec.cluster.connection.kubeconfig",
+		kubeconfigKey,
 		"KSAIL_SPEC_CONNECTION_KUBECONFIG",
 	)
 	_ = viperInstance.BindEnv("spec.cluster.connection.timeout", "KSAIL_SPEC_CONNECTION_TIMEOUT")
@@ -128,6 +133,14 @@ func configureViperEnvironment(viperInstance *viper.Viper) {
 		"KSAIL_SPEC_CLUSTER_KUBERNETES_VERSION",
 	)
 	_ = viperInstance.BindEnv("spec.cluster.talos.version", "KSAIL_SPEC_CLUSTER_TALOS_VERSION")
+	_ = viperInstance.BindEnv(
+		"spec.cluster.controlplanes",
+		"KSAIL_SPEC_CLUSTER_CONTROLPLANES", "KSAIL_CONTROL_PLANES",
+	)
+	_ = viperInstance.BindEnv(
+		"spec.cluster.workers",
+		"KSAIL_SPEC_CLUSTER_WORKERS", "KSAIL_WORKERS",
+	)
 }
 
 // addParentDirectoriesToViperPaths adds parent directories containing ksail.yaml to Viper's search paths.
@@ -150,6 +163,43 @@ func addParentDirectoriesToViperPaths(viperInstance *viper.Viper) {
 		parent := filepath.Dir(dir)
 		if parent == dir {
 			break
+		}
+	}
+}
+
+// checkNearestConfig fails when the nearest ksail.yaml, in the working directory or above it, is a link
+// that leads nowhere, or a folder: Docker creates one when it mounts a file that does not exist.
+// Discovery would skip both like a missing file, although the project may name another cluster than the
+// active kubeconfig does (#9261).
+func checkNearestConfig() error {
+	dir, err := filepath.Abs(".")
+	if err != nil {
+		return nil //nolint:nilerr // Discovery finds no project either then.
+	}
+
+	for ; ; dir = filepath.Dir(dir) {
+		configFile := filepath.Join(dir, "ksail.yaml")
+
+		_, linkErr := os.Lstat(configFile)
+		if linkErr == nil {
+			info, err := os.Stat(configFile)
+			if err != nil {
+				return fmt.Errorf("failed to read config file %s: %w", configFile, err)
+			}
+
+			if info.IsDir() {
+				return fmt.Errorf(
+					"failed to read config file %s: %w",
+					configFile,
+					errConfigIsFolder,
+				)
+			}
+
+			return nil
+		}
+
+		if filepath.Dir(dir) == dir {
+			return nil
 		}
 	}
 }

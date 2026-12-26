@@ -55,6 +55,21 @@ func TestMergeProvisionerDiff(t *testing.T) {
 		}
 	})
 
+	t.Run("adds wipe-required provisioner changes", func(t *testing.T) {
+		t.Parallel()
+
+		main := &clusterupdate.UpdateResult{}
+		provisioner := &clusterupdate.UpdateResult{
+			WipeRequired: []clusterupdate.Change{{Field: "machine.systemDiskEncryption.state"}},
+		}
+
+		diff.MergeProvisionerDiff(main, provisioner)
+
+		if len(main.WipeRequired) != 1 {
+			t.Errorf("expected 1 wipe-required change, got %d", len(main.WipeRequired))
+		}
+	})
+
 	t.Run("deduplicates existing fields", func(t *testing.T) {
 		t.Parallel()
 

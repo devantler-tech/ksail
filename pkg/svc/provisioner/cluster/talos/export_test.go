@@ -279,7 +279,7 @@ func (p *Provisioner) SaveOmniKubeconfigForTest(
 	omniProv *omniprovider.Provider,
 	clusterName string,
 ) error {
-	return p.saveOmniKubeconfig(ctx, omniProv, clusterName)
+	return p.saveOmniKubeconfig(ctx, omniProv, clusterName, k8s.MergeRefreshedKubeconfig)
 }
 
 // SaveOmniTalosconfigForTest exposes saveOmniTalosconfig for unit testing.
@@ -731,6 +731,25 @@ func AutoscalerTemplateDriftForTest(
 	pools []AutoscalerPoolConfig,
 ) ([]clusterupdate.Change, error) {
 	return autoscalerTemplateDrift(existing, pools)
+}
+
+// StoredAutoscalerTemplateDriftForTest compares pools with a stored Secret the way
+// detectAutoscalerTemplateDrift does, without a kube client.
+func (p *Provisioner) StoredAutoscalerTemplateDriftForTest(
+	existing *corev1.Secret,
+	pools []AutoscalerPoolConfig,
+) ([]clusterupdate.Change, error) {
+	return p.storedAutoscalerTemplateDrift(existing, pools)
+}
+
+// StoreAutoscalerTemplatesForTest exposes storeAutoscalerTemplates for unit testing.
+func (p *Provisioner) StoreAutoscalerTemplatesForTest(
+	ctx context.Context,
+	kubeclient kubernetes.Interface,
+	snapshotImageID string,
+	pools []AutoscalerPoolConfig,
+) (bool, error) {
+	return p.storeAutoscalerTemplates(ctx, kubeclient, snapshotImageID, pools)
 }
 
 // DetectAutoscalerTemplateDriftForTest exposes detectAutoscalerTemplateDrift for
@@ -1600,4 +1619,43 @@ func (p *Provisioner) ConfigForRoleForTest(role string) talosconfig.Provider {
 // ExplainRecycleFailureForTest exposes explainRecycleFailure for unit testing.
 func ExplainRecycleFailureForTest(err error, imageChanged bool) error {
 	return explainRecycleFailure(err, imageChanged)
+}
+
+// AcknowledgeAutoscalerImageForTest exposes acknowledgeAutoscalerImage for unit testing.
+func AcknowledgeAutoscalerImageForTest(
+	ctx context.Context,
+	clientset kubernetes.Interface,
+	imageID string,
+) error {
+	return acknowledgeAutoscalerImage(
+		ctx, clientset.CoreV1().Secrets(autoscalerConfigSecretNamespace), imageID,
+	)
+}
+
+// UpdateHcloudSecretForTest exposes updateHcloudSecret for unit testing.
+func UpdateHcloudSecretForTest(
+	ctx context.Context,
+	clientset kubernetes.Interface,
+	desiredData map[string][]byte,
+) error {
+	return (&Provisioner{}).updateHcloudSecret(
+		ctx, clientset.CoreV1().Secrets(hcloudSecretNamespace), desiredData,
+	)
+}
+
+// UpdateLatestNodeForTest exposes updateLatestNode for unit testing.
+func UpdateLatestNodeForTest(
+	ctx context.Context,
+	clientset kubernetes.Interface,
+	nodeName string,
+	mutate func(node *corev1.Node) bool,
+) error {
+	return updateLatestNode(ctx, clientset, nodeName, mutate)
+}
+
+// ReadAutoscalerConfigSecretForTest exposes readAutoscalerConfigSecret for unit testing.
+func (p *Provisioner) ReadAutoscalerConfigSecretForTest(
+	ctx context.Context,
+) (*corev1.Secret, error) {
+	return p.readAutoscalerConfigSecret(ctx)
 }

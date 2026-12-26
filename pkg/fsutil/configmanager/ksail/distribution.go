@@ -400,6 +400,24 @@ func (m *ConfigManager) loadAndCacheDistributionConfig() error {
 	}
 }
 
+// adoptNodeCounts takes the node counts from the distribution's own config file, unless the user set
+// them in ksail.yaml, with a flag or in the environment (#9277). A cloud provider does not read that
+// file, so there it must not decide how many servers are created.
+func (m *ConfigManager) adoptNodeCounts(controlPlanes, workers int) {
+	cluster := &m.Config.Spec.Cluster
+	if cluster.Provider.IsCloud() {
+		return
+	}
+
+	if !m.controlPlanesExplicit && controlPlanes > 0 {
+		cluster.ControlPlanes = int32(controlPlanes) //nolint:gosec // a node count fits in an int32
+	}
+
+	if !m.workersExplicit && workers > 0 {
+		cluster.Workers = int32(workers) //nolint:gosec // a node count fits in an int32
+	}
+}
+
 func (m *ConfigManager) cacheKindConfig() error {
 	kindConfig, err := m.loadKindConfig()
 	if err != nil && !errors.Is(err, ErrDistributionConfigNotFound) {
@@ -416,6 +434,18 @@ func (m *ConfigManager) cacheKindConfig() error {
 
 	m.DistributionConfig.Kind = kindConfig
 
+	controlPlanes, workers := 0, 0
+
+	for _, node := range kindConfig.Nodes {
+		if node.Role == kindv1alpha4.WorkerRole {
+			workers++
+		} else {
+			controlPlanes++
+		}
+	}
+
+	m.adoptNodeCounts(controlPlanes, workers)
+
 	return nil
 }
 
@@ -431,6 +461,7 @@ func (m *ConfigManager) cacheK3dConfig() error {
 	}
 
 	m.DistributionConfig.K3d = k3dConfig
+	m.adoptNodeCounts(k3dConfig.Servers, k3dConfig.Agents)
 
 	return nil
 }

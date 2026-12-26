@@ -17,6 +17,7 @@ import (
 	"strings"
 
 	clusterapi "github.com/devantler-tech/ksail/v7/pkg/apis/cluster/v1alpha1"
+	ksailk8s "github.com/devantler-tech/ksail/v7/pkg/k8s"
 	clusterautoscalerinstaller "github.com/devantler-tech/ksail/v7/pkg/svc/installer/clusterautoscaler"
 	"github.com/devantler-tech/ksail/v7/pkg/svc/provider/hetzner"
 	"github.com/devantler-tech/ksail/v7/pkg/svc/provisioner/cluster/clusterupdate"
@@ -540,7 +541,55 @@ func ApplyAutoscalerConfigSecret(
 	snapshotImageID string,
 	pools []AutoscalerPoolConfig,
 ) (bool, error) {
-	clusterConfig, err := buildClusterConfigSecretValue(snapshotImageID, pools)
+	return applyAutoscalerTemplates(ctx, kubeclient, snapshotImageID,
+		func(*corev1.Secret) []AutoscalerPoolConfig { return pools },
+	)
+}
+
+// applyAutoscalerTemplates is ApplyAutoscalerConfigSecret for pools that depend on the stored
+// Secret, which poolsFor receives. When another writer comes in between, it starts again from
+// what that one stored.
+func applyAutoscalerTemplates(
+	ctx context.Context,
+	kubeclient kubernetes.Interface,
+	snapshotImageID string,
+	poolsFor func(stored *corev1.Secret) []AutoscalerPoolConfig,
+) (bool, error) {
+	var changed bool
+
+	err := ksailk8s.RetryOnWriteRace(retry.DefaultRetry, func() error {
+		var writeErr error
+
+		changed, writeErr = writeAutoscalerTemplates(ctx, kubeclient, snapshotImageID, poolsFor)
+
+		return writeErr
+	})
+	if err != nil {
+		return false, fmt.Errorf("write autoscaler config secret: %w", err)
+	}
+
+	return changed, nil
+}
+
+// writeAutoscalerTemplates creates the Secret, or updates it when a desired key differs. It
+// reports whether it wrote anything, so that the caller does not roll the autoscaler for a
+// Secret it did not change.
+func writeAutoscalerTemplates(
+	ctx context.Context,
+	kubeclient kubernetes.Interface,
+	snapshotImageID string,
+	poolsFor func(stored *corev1.Secret) []AutoscalerPoolConfig,
+) (bool, error) {
+	secretsClient := kubeclient.CoreV1().Secrets(autoscalerConfigSecretNamespace)
+
+	stored, err := secretsClient.Get(ctx, autoscalerConfigSecretName, metav1.GetOptions{})
+
+	missing := apierrors.IsNotFound(err)
+	if err != nil && !missing {
+		return false, fmt.Errorf("get autoscaler config secret: %w", err)
+	}
+
+	clusterConfig, err := buildClusterConfigSecretValue(snapshotImageID, poolsFor(stored))
 	if err != nil {
 		return false, err
 	}
@@ -549,97 +598,29 @@ func ApplyAutoscalerConfigSecret(
 		clusterautoscalerinstaller.AutoscalerConfigHcloudClusterConfigKey: []byte(clusterConfig),
 	}
 
-	secret := &corev1.Secret{
-		Name:      autoscalerConfigSecretName,
-		Namespace: autoscalerConfigSecretNamespace,
-		Data:      desiredData,
-	}
-
-	secretsClient := kubeclient.CoreV1().Secrets(autoscalerConfigSecretNamespace)
-
-	existing, err := secretsClient.Get(ctx, autoscalerConfigSecretName, metav1.GetOptions{})
-	if err != nil {
-		if !apierrors.IsNotFound(err) {
-			return false, fmt.Errorf("get autoscaler config secret: %w", err)
-		}
-
-		return createOrUpdateAutoscalerSecretOnConflict(ctx, kubeclient, secret)
-	}
-
-	return updateAutoscalerSecretIfNeeded(ctx, kubeclient, existing, desiredData)
-}
-
-// createOrUpdateAutoscalerSecretOnConflict creates the Secret. If a concurrent
-// caller already created it between the outer Get and this Create, it falls
-// back to a merge-update to stay idempotent. It returns whether the Secret's data
-// was created or changed.
-func createOrUpdateAutoscalerSecretOnConflict(
-	ctx context.Context,
-	client kubernetes.Interface,
-	secret *corev1.Secret,
-) (bool, error) {
-	secretsClient := client.CoreV1().Secrets(autoscalerConfigSecretNamespace)
-
-	_, err := secretsClient.Create(ctx, secret, metav1.CreateOptions{})
-	if err != nil {
-		if !apierrors.IsAlreadyExists(err) {
+	if missing {
+		_, err = secretsClient.Create(ctx, &corev1.Secret{
+			Name:      autoscalerConfigSecretName,
+			Namespace: autoscalerConfigSecretNamespace,
+			Data:      desiredData,
+		}, metav1.CreateOptions{})
+		if err != nil {
 			return false, fmt.Errorf("create autoscaler config secret: %w", err)
 		}
 
-		existing, getErr := secretsClient.Get(ctx, autoscalerConfigSecretName, metav1.GetOptions{})
-		if getErr != nil {
-			return false, fmt.Errorf("get autoscaler config secret after conflict: %w", getErr)
-		}
-
-		return updateAutoscalerSecretIfNeeded(ctx, client, existing, secret.Data)
+		return true, nil
 	}
 
-	return true, nil
-}
-
-// updateAutoscalerSecretIfNeeded merges the desired keys into the existing
-// Secret. It skips the update when all desired keys already match to avoid
-// unnecessary API calls. RetryOnConflict handles 409 responses from concurrent
-// updaters. It returns true only when it actually performed an update — if a
-// concurrent writer already applied the desired data, it reports false so the
-// caller does not roll the autoscaler for a Secret it did not change.
-func updateAutoscalerSecretIfNeeded(
-	ctx context.Context,
-	client kubernetes.Interface,
-	existing *corev1.Secret,
-	desiredData map[string][]byte,
-) (bool, error) {
-	if !mergeAutoscalerSecretData(existing, desiredData) {
+	if !mergeAutoscalerSecretData(stored, desiredData) {
 		return false, nil
 	}
 
-	secretsClient := client.CoreV1().Secrets(autoscalerConfigSecretNamespace)
-	updated := false
-
-	retryErr := retry.RetryOnConflict(retry.DefaultRetry, func() error {
-		latest, getErr := secretsClient.Get(ctx, autoscalerConfigSecretName, metav1.GetOptions{})
-		if getErr != nil {
-			return fmt.Errorf("get autoscaler config secret for update: %w", getErr)
-		}
-
-		if !mergeAutoscalerSecretData(latest, desiredData) {
-			return nil
-		}
-
-		_, updateErr := secretsClient.Update(ctx, latest, metav1.UpdateOptions{})
-		if updateErr != nil {
-			return fmt.Errorf("update autoscaler config secret: %w", updateErr)
-		}
-
-		updated = true
-
-		return nil
-	})
-	if retryErr != nil {
-		return false, fmt.Errorf("failed to update autoscaler config secret: %w", retryErr)
+	_, err = secretsClient.Update(ctx, stored, metav1.UpdateOptions{})
+	if err != nil {
+		return false, fmt.Errorf("update autoscaler config secret: %w", err)
 	}
 
-	return updated, nil
+	return true, nil
 }
 
 // AutoscalerWorkerTemplateField is the change field `cluster update` reports when
@@ -708,7 +689,16 @@ func (p *Provisioner) detectAutoscalerTemplateDrift(
 		return nil, nil
 	}
 
-	return autoscalerTemplateDrift(existing, pools)
+	return p.storedAutoscalerTemplateDrift(existing, pools)
+}
+
+// storedAutoscalerTemplateDrift compares pools with the stored templates, leaving out the
+// endpoint SANs only the floating-IP reconcile adds to them.
+func (p *Provisioner) storedAutoscalerTemplateDrift(
+	existing *corev1.Secret,
+	pools []AutoscalerPoolConfig,
+) ([]clusterupdate.Change, error) {
+	return autoscalerTemplateDrift(existing, p.keepTemplateEndpointSANs(existing, pools))
 }
 
 // readAutoscalerConfigSecret fetches the cluster-autoscaler-config Secret. It

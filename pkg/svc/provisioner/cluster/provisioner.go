@@ -74,6 +74,18 @@ type UpdateAuditor interface {
 	AuditUpdate(ctx context.Context, name string, result *clusterupdate.UpdateResult) error
 }
 
+// UpdateChecker is an optional capability for updaters that can refuse an update. CheckUpdate
+// refuses what Update would refuse before its first change, and changes nothing itself. The update
+// command calls it before a version upgrade, which comes before Update.
+type UpdateChecker interface {
+	CheckUpdate(
+		ctx context.Context,
+		name string,
+		oldSpec, newSpec *v1alpha1.ClusterSpec,
+		opts clusterupdate.UpdateOptions,
+	) error
+}
+
 // InPlaceFieldSupport is an optional capability for updaters that implement a
 // deliberately narrow subset of the spec-level in-place diff vocabulary. The
 // orchestrator promotes any unhandled field to recreate-required rather than
@@ -103,9 +115,9 @@ type Connector interface {
 }
 
 // KubeconfigRefresher is an optional interface for provisioners that can
-// refresh the kubeconfig for a running cluster from a remote source.
-// This is needed for remote providers (e.g., Omni) where the kubeconfig
-// is not persisted locally and must be fetched from the provider API.
+// fetch the kubeconfig of a running cluster again, from the provider's API
+// or from the cluster's own nodes. Update uses it when the local kubeconfig
+// is missing or no longer accepted.
 type KubeconfigRefresher interface {
 	// RefreshKubeconfig fetches and saves the kubeconfig for the named cluster.
 	RefreshKubeconfig(ctx context.Context, name string) error

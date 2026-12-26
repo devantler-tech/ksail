@@ -11,9 +11,11 @@ import (
 
 	"github.com/devantler-tech/ksail/v7/pkg/addressmask"
 	v1alpha1 "github.com/devantler-tech/ksail/v7/pkg/apis/cluster/v1alpha1"
+	"github.com/devantler-tech/ksail/v7/pkg/cli/annotations"
 	"github.com/devantler-tech/ksail/v7/pkg/cli/flags"
 	"github.com/devantler-tech/ksail/v7/pkg/cli/kubeconfig"
 	"github.com/devantler-tech/ksail/v7/pkg/cli/kubeconfighook"
+	"github.com/devantler-tech/ksail/v7/pkg/cli/setup/localregistry"
 	"github.com/devantler-tech/ksail/v7/pkg/client/argocd"
 	"github.com/devantler-tech/ksail/v7/pkg/client/kubectl"
 	"github.com/devantler-tech/ksail/v7/pkg/client/netretry"
@@ -22,6 +24,7 @@ import (
 	configmanager "github.com/devantler-tech/ksail/v7/pkg/fsutil/configmanager/ksail"
 	"github.com/devantler-tech/ksail/v7/pkg/notify"
 	clusterdetector "github.com/devantler-tech/ksail/v7/pkg/svc/detector/cluster"
+	registryhelpers "github.com/devantler-tech/ksail/v7/pkg/svc/registryresolver"
 	"github.com/devantler-tech/ksail/v7/pkg/timer"
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
@@ -33,6 +36,8 @@ type commandContext struct {
 	Timer       timer.Timer
 	OutputTimer timer.Timer
 	ClusterCfg  *v1alpha1.Cluster
+	// Project says whose local registry a push may use. It is nil without a config file.
+	Project *registryhelpers.Project
 }
 
 // initCommandContext initializes common command context (timer, config manager, config loading).
@@ -55,7 +60,42 @@ func initCommandContext(cmd *cobra.Command) (*commandContext, error) {
 		Timer:       tmr,
 		OutputTimer: outputTimer,
 		ClusterCfg:  clusterCfg,
+		Project:     pushingProject(cfgManager, clusterCfg),
 	}, nil
+}
+
+// pushingProject names the cluster of the loaded project the way `ksail cluster create` does: the name in
+// metadata.name replaces the one in the distribution config. A configured context also names the cluster.
+func pushingProject(
+	cfgManager *configmanager.ConfigManager,
+	clusterCfg *v1alpha1.Cluster,
+) *registryhelpers.Project {
+	if !cfgManager.IsConfigFileFound() {
+		return nil
+	}
+
+	name := clusterCfg.Name
+	if name == "" {
+		name = localregistry.OwnClusterName(clusterCfg, cfgManager.DistributionConfig)
+	}
+
+	names := []string{name}
+
+	_, contextCluster, found := clusterdetector.StripContextPrefix(
+		clusterCfg.Spec.Cluster.Connection.Context,
+	)
+	if found {
+		names = append(names, contextCluster)
+	}
+
+	// Without a project folder only the cluster names are compared.
+	projectDir, _ := cfgManager.ProjectDir()
+
+	return &registryhelpers.Project{
+		ClusterNames: names,
+		Distribution: clusterCfg.Spec.Cluster.Distribution,
+		Dir:          projectDir,
+	}
 }
 
 // resolveSourceDir determines the source directory from flag, config, or default.
@@ -121,6 +161,8 @@ func initImageCommandContext(
 		return nil, fmt.Errorf("load config: %w", err)
 	}
 
+	cfgManager.WarnUnknownKeys(cmd)
+
 	return &imageCommandContext{
 		Timer:       tmr,
 		OutputTimer: outputTimer,
@@ -171,7 +213,7 @@ func newKubectlCommand(creator kubectlCommandCreator) *cobra.Command {
 }
 
 // wrapWithKubeconfigResolution adds a PersistentPreRunE hook that re-resolves the
-// kubeconfig path after cobra has parsed all flags, honoring the --config flag.
+// kubeconfig path and context after cobra has parsed all flags, honoring the --config flag.
 // It chains to any existing PersistentPreRunE or PersistentPreRun on the command.
 func wrapWithKubeconfigResolution(cmd *cobra.Command) {
 	origPersistentPreRunE := cmd.PersistentPreRunE
@@ -182,17 +224,17 @@ func wrapWithKubeconfigResolution(cmd *cobra.Command) {
 		// so path resolution picks up the freshly written kubeconfig.
 		kubeconfighook.MaybeRefreshOmniKubeconfig(child)
 
-		resolvedPath := kubeconfig.GetKubeconfigPathSilently(child)
-
-		kubeconfigFlag := child.Flags().Lookup("kubeconfig")
-		if kubeconfigFlag != nil {
-			err := resolveKubeconfigFlag(child, kubeconfigFlag, resolvedPath)
-			if err != nil {
-				return err
-			}
+		err := settleTargetFlags(cmd, child)
+		if err != nil {
+			return err
 		}
 
-		err := maybeRenewAWSSSO(child)
+		err = settleSelectedCluster(cmd, child)
+		if err != nil {
+			return err
+		}
+
+		err = maybeRenewAWSSSO(child)
 		if err != nil {
 			return err
 		}
@@ -211,6 +253,68 @@ func wrapWithKubeconfigResolution(cmd *cobra.Command) {
 	cmd.PersistentPreRun = nil
 }
 
+// settleSelectedCluster says which cluster a command is about to change when only the selection in the
+// kubeconfig decides it, and the kubeconfig has more than one. It writes to stderr, because the output
+// of the command can be piped. The command then keeps that cluster, even if another one is selected
+// before it runs.
+func settleSelectedCluster(owner, child *cobra.Command) error {
+	kubeconfigFlag := owner.Flags().Lookup("kubeconfig")
+	contextFlag := owner.Flags().Lookup("context")
+
+	if owner.Annotations[annotations.AnnotationPermission] != permissionWrite ||
+		kubeconfigFlag == nil || contextFlag == nil || contextFlag.Value.String() != "" {
+		return nil
+	}
+
+	target := &registryhelpers.Clients{Kubeconfig: kubeconfigFlag.Value.String()}
+
+	name, hasOthers := target.TargetContext()
+	if name == "" || !hasOthers {
+		return nil
+	}
+
+	err := contextFlag.Value.Set(name)
+	if err != nil {
+		return fmt.Errorf("failed to set context flag: %w", err)
+	}
+
+	writeActivityNotification("using the selected cluster "+name, child.ErrOrStderr())
+
+	return nil
+}
+
+// settleTargetFlags gives child its kubeconfig and context. The flags belong to owner, and a sub-command
+// such as `create namespace` does not inherit them but does use their values. ksail.yaml is read only
+// when the user named no file, so --kubeconfig still works while the config is broken. Its context goes
+// with its kubeconfig: a file named on the command line may not have it. --context always wins.
+func settleTargetFlags(owner, child *cobra.Command) error {
+	kubeconfigFlag := owner.Flags().Lookup("kubeconfig")
+	if kubeconfigFlag == nil {
+		return nil
+	}
+
+	var resolvedPath string
+
+	if !kubeconfigFlag.Changed {
+		path, kubeContext, err := kubeconfig.GetTarget(child)
+		if err != nil {
+			return fmt.Errorf("resolve kubeconfig: %w", err)
+		}
+
+		contextFlag := owner.Flags().Lookup("context")
+		if contextFlag != nil && !contextFlag.Changed {
+			err = contextFlag.Value.Set(kubeContext)
+			if err != nil {
+				return fmt.Errorf("failed to set context flag: %w", err)
+			}
+		}
+
+		resolvedPath = path
+	}
+
+	return resolveKubeconfigFlag(kubeconfigFlag, resolvedPath)
+}
+
 // resolveKubeconfigFlag settles the kubeconfig flag's value before the command
 // runs. An unset flag takes the path KSail resolved from the config; a value the
 // user supplied is home-expanded and canonicalized, because client-go opens it directly and a
@@ -219,12 +323,8 @@ func wrapWithKubeconfigResolution(cmd *cobra.Command) {
 // fsutil.EvalCanonicalPath). Canonicalization tolerates a path that does not
 // exist yet — it resolves the parent — so an unreadable kubeconfig still fails
 // downstream with client-go's own message rather than here.
-func resolveKubeconfigFlag(
-	child *cobra.Command,
-	kubeconfigFlag *pflag.Flag,
-	resolvedPath string,
-) error {
-	if child.Flags().Changed("kubeconfig") {
+func resolveKubeconfigFlag(kubeconfigFlag *pflag.Flag, resolvedPath string) error {
+	if kubeconfigFlag.Changed {
 		supplied := kubeconfigFlag.Value.String()
 
 		// An explicitly empty value is not a path: canonicalizing it would yield

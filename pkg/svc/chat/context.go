@@ -66,10 +66,10 @@ func rootCommandHelp(rootCmd *cobra.Command) string {
 	return description + "\n\n" + usage
 }
 
-// loadDocumentation returns the generated documentation constant.
+// loadDocumentation returns the generated documentation.
 // The documentation is pre-processed at go:generate time from docs/src/content/docs/.
 func loadDocumentation() string {
-	return generatedDocumentation
+	return generatedDocumentation()
 }
 
 // ksailInstructions contains instructions for the AI assistant.

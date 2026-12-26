@@ -1,7 +1,11 @@
 package clusterprovisioner
 
 import (
+	"errors"
 	"fmt"
+	"path"
+	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/devantler-tech/ksail/v7/pkg/apis/cluster/v1alpha1"
@@ -9,8 +13,17 @@ import (
 	kubernetesprovider "github.com/devantler-tech/ksail/v7/pkg/svc/provider/kubernetes"
 	kindprovisioner "github.com/devantler-tech/ksail/v7/pkg/svc/provisioner/cluster/kind"
 	kubeadmhetznerprovisioner "github.com/devantler-tech/ksail/v7/pkg/svc/provisioner/cluster/kubeadmhetzner"
+	"github.com/devantler-tech/ksail/v7/pkg/svc/provisioner/registry"
+	"sigs.k8s.io/kind/pkg/apis/config/defaults"
 	"sigs.k8s.io/kind/pkg/apis/config/v1alpha4"
 )
+
+// maxKindNodes is far more than one Docker host can run. The limit keeps a mistyped number, which
+// can also come from the environment, from filling the memory with nodes.
+const maxKindNodes = 1000
+
+// ErrTooManyKindNodes is returned when a Kind cluster asks for more nodes than KSail creates.
+var ErrTooManyKindNodes = errors.New("too many nodes for a Kind cluster")
 
 func (f DefaultFactory) createKindProvisioner(
 	cluster *v1alpha1.Cluster,
@@ -23,20 +36,21 @@ func (f DefaultFactory) createKindProvisioner(
 		return createKubeadmHetznerProvisioner(cluster)
 	}
 
-	if f.DistributionConfig.Kind == nil {
-		return nil, nil, fmt.Errorf(
-			"kind config is required for Vanilla distribution: %w",
-			ErrMissingDistributionConfig,
-		)
+	kindConfig, err := f.checkedKindConfig(cluster)
+	if err != nil {
+		return nil, nil, err
 	}
 
-	kindConfig := f.DistributionConfig.Kind
+	removeScaffoldedMirrorMounts(kindConfig, kindconfigmanager.ResolveMirrorsDir(cluster))
 
-	// Apply node count overrides from CLI flags / cluster-level config.
+	// Apply node count overrides from CLI flags / cluster-level config. Update can only read the
+	// version of nested nodes from this config, so they always get the default image: with an image
+	// from kind.yaml, update would recreate the cluster on every run.
 	applyKindNodeCounts(
 		kindConfig,
 		cluster.Spec.Cluster.ControlPlanes,
 		cluster.Spec.Cluster.Workers,
+		cluster.Spec.Cluster.Provider != v1alpha1.ProviderKubernetes,
 	)
 
 	// Enable the MutatingAdmissionPolicy feature gate / v1beta1 admissionregistration
@@ -218,10 +232,39 @@ apiServer:
 	}
 }
 
+// checkedKindConfig returns the Kind config. It is an error when there is none, or when the spec asks
+// for more nodes than maxKindNodes.
+func (f DefaultFactory) checkedKindConfig(cluster *v1alpha1.Cluster) (*v1alpha4.Cluster, error) {
+	if f.DistributionConfig.Kind == nil {
+		return nil, fmt.Errorf(
+			"kind config is required for Vanilla distribution: %w",
+			ErrMissingDistributionConfig,
+		)
+	}
+
+	spec := cluster.Spec.Cluster
+	for _, count := range []int32{spec.ControlPlanes, spec.Workers} {
+		if count > maxKindNodes {
+			return nil, fmt.Errorf(
+				"%w: %d, the limit is %d control planes and %d workers",
+				ErrTooManyKindNodes, count, maxKindNodes, maxKindNodes,
+			)
+		}
+	}
+
+	return f.DistributionConfig.Kind, nil
+}
+
 // applyKindNodeCounts applies node count overrides from CLI flags / cluster-level
 // config to the Kind config. Enables --control-planes and --workers CLI flags to
-// override kind.yaml at runtime.
-func applyKindNodeCounts(kindConfig *v1alpha4.Cluster, controlPlanes, workers int32) {
+// override the number of nodes in kind.yaml at runtime. The nodes that stay keep their settings.
+// With keepImage, all nodes get the image of the first node in the config: update sets it there
+// before it recreates a cluster (#9283).
+func applyKindNodeCounts(
+	kindConfig *v1alpha4.Cluster,
+	controlPlanes, workers int32,
+	keepImage bool,
+) {
 	if controlPlanes <= 0 && workers <= 0 {
 		return
 	}
@@ -231,23 +274,137 @@ func applyKindNodeCounts(kindConfig *v1alpha4.Cluster, controlPlanes, workers in
 		targetCP = 1 // default to 1 control-plane
 	}
 
-	targetWorkers := int(workers)
+	targetWorkers := max(int(workers), 0)
 
-	newNodes := make([]v1alpha4.Node, 0, targetCP+targetWorkers)
+	image := kindconfigmanager.DefaultKindNodeImage
+	if keepImage && len(kindConfig.Nodes) > 0 {
+		image = nodeImage(kindConfig.Nodes[0])
+	}
 
-	for range targetCP {
-		newNodes = append(newNodes, v1alpha4.Node{
-			Role:  v1alpha4.ControlPlaneRole,
-			Image: kindconfigmanager.DefaultKindNodeImage,
+	kindConfig.Nodes = append(
+		nodesOfRole(kindConfig.Nodes, v1alpha4.ControlPlaneRole, targetCP, image),
+		nodesOfRole(kindConfig.Nodes, v1alpha4.WorkerRole, targetWorkers, image)...,
+	)
+}
+
+// containerdRegistryDir is where containerd reads how to reach each registry.
+const containerdRegistryDir = "/etc/containerd/certs.d/"
+
+// nodeImage returns the image set for the node, or the one KSail is tested with. Loading a file
+// without an image fills in Kind's own default, which is not a choice the user made.
+func nodeImage(node v1alpha4.Node) string {
+	if node.Image == "" || node.Image == defaults.Image {
+		return kindconfigmanager.DefaultKindNodeImage
+	}
+
+	return node.Image
+}
+
+// nodesOfRole returns count nodes of the role: first the ones from kind.yaml with their settings
+// (#9277), then plain ones. All run the given image.
+func nodesOfRole(
+	configured []v1alpha4.Node,
+	role v1alpha4.NodeRole,
+	count int,
+	image string,
+) []v1alpha4.Node {
+	var nodes []v1alpha4.Node
+
+	for _, node := range configured {
+		// Kind reads a node without a role as a control plane.
+		if node.Role == "" {
+			node.Role = v1alpha4.ControlPlaneRole
+		}
+
+		if node.Role != role || len(nodes) == count {
+			continue
+		}
+
+		node.Image = image
+		node.ExtraMounts = withNeededMounts(node.ExtraMounts, configured, role)
+		nodes = append(nodes, node)
+	}
+
+	for len(nodes) < count {
+		nodes = append(nodes, v1alpha4.Node{
+			Role:        role,
+			Image:       image,
+			ExtraMounts: withNeededMounts(nil, configured, role),
 		})
 	}
 
-	for range targetWorkers {
-		newNodes = append(newNodes, v1alpha4.Node{
-			Role:  v1alpha4.WorkerRole,
-			Image: kindconfigmanager.DefaultKindNodeImage,
+	return nodes
+}
+
+// withNeededMounts adds the mounts from the other nodes in kind.yaml that a node cannot do without:
+// how to reach a registry, because KSail does not configure one that is mounted on any node, and for a
+// control plane the certificate of the OIDC issuer, because kubeadm gives every API server its path.
+func withNeededMounts(
+	mounts []v1alpha4.Mount,
+	configured []v1alpha4.Node,
+	role v1alpha4.NodeRole,
+) []v1alpha4.Mount {
+	result := slices.Clone(mounts)
+
+	for _, node := range configured {
+		for _, mount := range node.ExtraMounts {
+			needed := strings.HasPrefix(mount.ContainerPath+"/", containerdRegistryDir) ||
+				(role == v1alpha4.ControlPlaneRole &&
+					mount.ContainerPath == v1alpha1.OIDCCAContainerPath)
+
+			if needed && !slices.ContainsFunc(result, func(known v1alpha4.Mount) bool {
+				return known.ContainerPath == mount.ContainerPath
+			}) {
+				result = append(result, mount)
+			}
+		}
+	}
+
+	return result
+}
+
+// removeScaffoldedMirrorMounts drops the registry mounts that "ksail project init" writes into
+// kind.yaml. They hold a path on the machine where init ran, and an address without the cluster's
+// name. KSail configures those registries itself once the nodes run, which it skips for a mounted
+// one. Every other registry mount is the user's own and stays.
+func removeScaffoldedMirrorMounts(kindConfig *v1alpha4.Cluster, mirrorsDir string) {
+	// The folder may have been moved since init wrote the default one.
+	dirs := []string{mirrorsDir, kindconfigmanager.DefaultMirrorsDir}
+
+	isScaffolded := func(mount v1alpha4.Mount) bool {
+		host, isRegistry := strings.CutPrefix(mount.ContainerPath, containerdRegistryDir)
+
+		return isRegistry && slices.ContainsFunc(dirs, func(dir string) bool {
+			return isScaffoldedMirrorFolder(mount.HostPath, dir, host)
 		})
 	}
 
-	kindConfig.Nodes = newNodes
+	for i := range kindConfig.Nodes {
+		kindConfig.Nodes[i].ExtraMounts = slices.DeleteFunc(
+			kindConfig.Nodes[i].ExtraMounts, isScaffolded,
+		)
+	}
+}
+
+// isScaffoldedMirrorFolder reports whether init wrote the folder of a registry. Its path must end like
+// the mirrors folder. The beginning can differ, because init may have run on another machine or before
+// the project was moved. A folder of the user can end the same way (#9313), but then it exists here and
+// holds something else than init writes.
+func isScaffoldedMirrorFolder(folder, mirrorsDir, host string) bool {
+	// Init resolved the folder, so its path holds no "." or "..".
+	end := strings.ReplaceAll(filepath.ToSlash(filepath.Clean(mirrorsDir)), "../", "")
+	if !strings.HasSuffix(filepath.ToSlash(folder), path.Join("/", end, host)) {
+		return false
+	}
+
+	// In the project's own folder, KSail also reads a file that the user changed.
+	// Kind reads a relative path from the working directory too.
+	own, ownErr := filepath.Abs(filepath.Join(".", mirrorsDir, host))
+
+	absolute, err := filepath.Abs(folder)
+	if ownErr == nil && err == nil && own == absolute {
+		return true
+	}
+
+	return !registry.HasOtherHostsConfig(folder, host)
 }

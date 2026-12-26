@@ -3,9 +3,12 @@ package kindprovisioner
 import (
 	"context"
 	"fmt"
+	"strconv"
 
 	"github.com/devantler-tech/ksail/v7/pkg/apis/cluster/v1alpha1"
+	"github.com/devantler-tech/ksail/v7/pkg/svc/provider"
 	"github.com/devantler-tech/ksail/v7/pkg/svc/provisioner/cluster/clusterupdate"
+	"sigs.k8s.io/kind/pkg/apis/config/v1alpha4"
 )
 
 // Update attempts to apply configuration changes to a running Kind cluster.
@@ -38,10 +41,11 @@ func (k *Provisioner) Update(
 
 // DiffConfig computes configuration differences for Kind clusters.
 // Since Kind doesn't support node-level changes, most changes are classified
-// as RecreateRequired.
+// as RecreateRequired. Of kind.yaml, only the number of nodes is compared with the
+// running cluster.
 func (k *Provisioner) DiffConfig(
-	_ context.Context,
-	_ string,
+	ctx context.Context,
+	name string,
 	oldSpec, newSpec *v1alpha1.ClusterSpec,
 ) (*clusterupdate.UpdateResult, error) {
 	// Kind clusters require recreation for most structural changes.
@@ -61,11 +65,95 @@ func (k *Provisioner) DiffConfig(
 		})
 	}
 
-	// Node count changes require recreate
-	// Kind node configuration comes from kind.yaml, not ClusterSpec
-	// Changes to the Kind config (nodes, networking, etc.) require cluster recreation
+	result.Notices = k.nodeCountNotices(ctx, name)
 
 	return result, nil
+}
+
+// nodeCountNotices says when the cluster has other nodes than the config. It never asks for a new
+// cluster: the nodes may come from "cluster create --workers", which no file records, and a
+// recreation would delete the cluster's data. Stopped nodes count, they are still part of it.
+// Nodes that cannot be listed are a notice too, so they neither stop an update nor read as no drift.
+func (k *Provisioner) nodeCountNotices(ctx context.Context, name string) []string {
+	if k.nested || k.infraProvider == nil || k.kindConfig == nil {
+		return nil
+	}
+
+	nodes, err := k.infraProvider.ListNodes(ctx, setName(name, k.kindConfig.Name))
+	if err != nil {
+		return []string{fmt.Sprintf(
+			"cannot tell whether the cluster has the nodes that the project asks for: %v", err,
+		)}
+	}
+
+	runningControlPlanes, runningWorkers := runningNodeCounts(nodes)
+
+	// Every Kind cluster has a control plane. Without one, there is no cluster to compare with.
+	if runningControlPlanes == 0 {
+		return nil
+	}
+
+	controlPlanes, workers := configuredNodeCounts(k.kindConfig)
+
+	if runningControlPlanes == controlPlanes && runningWorkers == workers {
+		return nil
+	}
+
+	return []string{fmt.Sprintf(
+		"the cluster has %s, but the project asks for %s. Kind cannot add or remove nodes, so "+
+			"KSail does not change them. To keep them, set the same nodes in kind.yaml. To "+
+			"change them, run 'ksail cluster delete' and 'ksail cluster create', which deletes "+
+			"the cluster's data",
+		describeNodes(runningControlPlanes, runningWorkers),
+		describeNodes(controlPlanes, workers),
+	)}
+}
+
+// runningNodeCounts returns how many of the nodes are control planes and how many are workers.
+func runningNodeCounts(nodes []provider.NodeInfo) (int, int) {
+	controlPlanes, workers := 0, 0
+
+	for _, node := range nodes {
+		switch v1alpha4.NodeRole(node.Role) {
+		case v1alpha4.ControlPlaneRole:
+			controlPlanes++
+		case v1alpha4.WorkerRole:
+			workers++
+		}
+	}
+
+	return controlPlanes, workers
+}
+
+// configuredNodeCounts returns how many control planes and workers Kind creates from config.
+func configuredNodeCounts(config *v1alpha4.Cluster) (int, int) {
+	// Kind creates one control plane when the config names no nodes.
+	if len(config.Nodes) == 0 {
+		return 1, 0
+	}
+
+	workers := 0
+
+	for _, node := range config.Nodes {
+		if node.Role == v1alpha4.WorkerRole {
+			workers++
+		}
+	}
+
+	return len(config.Nodes) - workers, workers
+}
+
+// describeNodes writes node counts as in "1 control plane and 2 workers".
+func describeNodes(controlPlanes, workers int) string {
+	plural := func(count int, noun string) string {
+		if count == 1 {
+			return "1 " + noun
+		}
+
+		return strconv.Itoa(count) + " " + noun + "s"
+	}
+
+	return plural(controlPlanes, "control plane") + " and " + plural(workers, "worker")
 }
 
 // GetCurrentConfig retrieves the current cluster configuration by probing the

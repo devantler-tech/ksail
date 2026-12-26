@@ -35,6 +35,12 @@ const (
 	LabelTalosType        = "talos.type"
 )
 
+// Kind label constants. Kind sets them on every container of a cluster.
+const (
+	LabelKindCluster = "io.x-k8s.kind.cluster"
+	LabelKindRole    = "io.x-k8s.kind.role"
+)
+
 // K3d label constants.
 const (
 	LabelK3dCluster = "k3d.cluster"
@@ -50,6 +56,7 @@ const (
 // Node role constants used across label schemes.
 const (
 	roleControlPlane = "control-plane"
+	roleWorker       = "worker"
 	roleAddon        = "addon"
 )
 
@@ -316,11 +323,18 @@ func (p *Provider) containerToNodeInfo(
 
 	role := p.extractRole(ctr)
 
+	// Docker gives the ID of an image whose name has moved on to a newer one.
+	image := ctr.Image
+	if strings.HasPrefix(image, "sha256:") {
+		image = ""
+	}
+
 	return provider.NodeInfo{
 		Name:        name,
 		ClusterName: clusterName,
 		Role:        role,
 		State:       ctr.State,
+		Image:       image,
 	}
 }
 

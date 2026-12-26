@@ -128,10 +128,14 @@ func TestAnonymousDockerHubTrialUsesFreshImagesThroughTheMatrix(t *testing.T) {
 
 	for _, steps := range [][]harnessStep{producer.Steps, matrix.Steps} {
 		login := findHarnessStep(t, steps, "🔐 Login to Docker Hub")
-		assert.Contains(t, login.If, "!inputs.dockerhub_anonymous")
+		assert.Equal(
+			t,
+			"${{ !inputs.dockerhub_anonymous && !inputs.dockerhub_anonymous_warm && vars.DOCKERHUB_USERNAME != '' }}",
+			login.If,
+		)
 
 		config := findHarnessStep(t, steps, "Use anonymous registry configuration")
-		assert.Equal(t, "inputs.dockerhub_anonymous", config.If)
+		assert.Equal(t, "inputs.dockerhub_anonymous || inputs.dockerhub_anonymous_warm", config.If)
 		assert.Equal(t, "bash .github/scripts/use-anonymous-registry-config.sh", config.Run)
 	}
 
@@ -147,14 +151,18 @@ func TestAnonymousDockerHubTrialUsesFreshImagesThroughTheMatrix(t *testing.T) {
 	nested := findHarnessStep(t, matrix.Steps, "🧪 Run KSail System Test")
 	assert.Equal(
 		t,
-		"${{ !inputs.dockerhub_anonymous && vars.DOCKERHUB_USERNAME || '' }}",
+		"${{ !inputs.dockerhub_anonymous && !inputs.dockerhub_anonymous_warm && vars.DOCKERHUB_USERNAME || '' }}",
 		nested.With["dockerhub-user"],
 	)
 	assert.Equal(
 		t,
-		"${{ !inputs.dockerhub_anonymous && secrets.DOCKERHUB_TOKEN || '' }}",
+		"${{ !inputs.dockerhub_anonymous && !inputs.dockerhub_anonymous_warm && secrets.DOCKERHUB_TOKEN || '' }}",
 		nested.With["dockerhub-token"],
 	)
+}
+
+func TestAnonymousColdTrialSkipsSharedImages(t *testing.T) {
+	t.Parallel()
 
 	producerAction := readCompositeAction(t, ".github/actions/warm-mirror-cache/action.yaml")
 	for _, step := range producerAction.Runs.Steps {
@@ -167,14 +175,146 @@ func TestAnonymousDockerHubTrialUsesFreshImagesThroughTheMatrix(t *testing.T) {
 	artifactGuard := findHarnessStep(t, consumerAction.Runs.Steps, "🔍 Require producer artifact")
 	assert.Contains(t, artifactGuard.Env["REQUIRE_ARTIFACT"], "inputs.run-artifact-only == 'true'")
 
-	for _, name := range []string{
-		"📥 Download node images", "🐳 Load KWOK control plane images", "🐳 Load distribution node images",
-	} {
+	const download = "inputs.run-artifact-only != 'true' && inputs.node-images-artifact-id != ''"
+	assert.Equal(
+		t,
+		download,
+		findHarnessStep(t, consumerAction.Runs.Steps, "📥 Download node images").If,
+	)
+
+	for _, name := range []string{"🐳 Load KWOK control plane images", "🐳 Load distribution node images"} {
 		assert.Equal(
 			t,
-			"inputs.run-artifact-only != 'true' && inputs.node-images-artifact-id != ''",
+			download+" && inputs.required-node-bundle == ''",
 			findHarnessStep(t, consumerAction.Runs.Steps, name).If,
 		)
+	}
+}
+
+func TestAnonymousWarmTrialRequiresMainImages(t *testing.T) {
+	t.Parallel()
+
+	jobs := readCIWorkflow(t, ".github/workflows/ci.yaml").Jobs
+	conflict := findHarnessStep(
+		t,
+		jobs["warm-mirror-cache"].Steps,
+		"Reject conflicting anonymous trials",
+	)
+	assert.Equal(t, "inputs.dockerhub_anonymous && inputs.dockerhub_anonymous_warm", conflict.If)
+	assert.Contains(t, conflict.Run, "exit 1")
+	warm := findHarnessStep(t, jobs["warm-mirror-cache"].Steps, "🔥 Warm mirror cache")
+	assert.Equal(
+		t,
+		"${{ inputs.dockerhub_anonymous_warm && 'true' || 'false' }}",
+		warm.With["require-main-images"],
+	)
+
+	for _, name := range []string{
+		"📥 Restore Mirror Cache", "🔁 Restore Mirror Cache again", "🔁 Restore Mirror Cache a last time",
+	} {
+		step := findHarnessStep(t, jobs["system-test-docker"].Steps, name)
+		assert.Equal(
+			t,
+			"${{ inputs.dockerhub_anonymous_warm && (matrix.distribution == 'KWOK' && 'kwok' || 'distribution') || '' }}",
+			step.With["required-node-bundle"],
+		)
+	}
+
+	gate := findHarnessStep(
+		t,
+		jobs["require-checks-in-pr"].Steps,
+		"Require the anonymous Docker Hub trial",
+	)
+	assert.Equal(t, "inputs.dockerhub_anonymous || inputs.dockerhub_anonymous_warm", gate.If)
+}
+
+func TestAnonymousWarmProducerRejectsCacheFallback(t *testing.T) {
+	t.Parallel()
+
+	action := readCompositeAction(t, ".github/actions/warm-mirror-cache/action.yaml")
+	assert.Equal(t, "false", action.Inputs["require-main-images"].Default)
+	steps := action.Runs.Steps
+	check := findHarnessStep(t, steps, "Require validated images from main")
+	assert.Equal(t, "inputs.require-main-images == 'true'", check.If)
+	assert.Equal(t, "${{ steps.reuse.outputs.reused }}", check.Env["REUSED"])
+	assert.Equal(t, "${{ steps.check-cache.outputs.complete }}", check.Env["COMPLETE"])
+	assert.Less(t, harnessStepIndex(t, steps, "🔍 Check if cache is complete"),
+		harnessStepIndex(t, steps, check.Name))
+	assert.Less(t, harnessStepIndex(t, steps, check.Name),
+		harnessStepIndex(t, steps, "🐳 Create mirror registries"))
+
+	offline := findHarnessStep(t, steps, "Verify the restored Docker Hub inventory offline")
+	assert.Equal(t, check.If, offline.If)
+	assert.Contains(t, offline.Run, "--verify-hub /tmp/all-images.txt /tmp/mirror-cache")
+	assert.Contains(t, offline.Run, "-s /tmp/extraction-failed-configs.txt")
+	assert.Less(t, harnessStepIndex(t, steps, check.Name), harnessStepIndex(t, steps, offline.Name))
+	assert.Less(
+		t,
+		harnessStepIndex(t, steps, offline.Name),
+		harnessStepIndex(t, steps, "🐳 Create mirror registries"),
+	)
+
+	for _, trial := range []struct{ reused, complete string }{
+		{"true", "true"}, {"", "true"}, {"true", "false"}, {"true", ""}, {"", ""},
+	} {
+		cmd := exec.CommandContext(t.Context(), "bash", "-eu")
+		cmd.Env = []string{"REUSED=" + trial.reused, "COMPLETE=" + trial.complete}
+		cmd.Stdin = strings.NewReader(check.Run)
+		out, err := cmd.CombinedOutput()
+
+		if trial.reused == "true" && trial.complete == "true" {
+			require.NoError(t, err, "%s", out)
+		} else {
+			require.Error(t, err)
+			require.Contains(t, string(out), "requires validated images from main")
+		}
+	}
+}
+
+func TestAnonymousWarmNodeBundle(t *testing.T) {
+	t.Parallel()
+
+	restore := readCompositeAction(t, ".github/actions/restore-mirror-cache/action.yaml")
+	assert.Empty(t, restore.Inputs["required-node-bundle"].Default)
+	guard := findHarnessStep(t, restore.Runs.Steps, "🔍 Require producer artifact")
+	strict := findHarnessStep(t, restore.Runs.Steps, "Verify the warm node bundle")
+	assert.Equal(t, "${{ inputs.node-images-artifact-id }}", guard.Env["NODE_ID"])
+	assert.Equal(t, "${{ inputs.run-artifact-only }}", guard.Env["ARTIFACT_ONLY"])
+	assert.Equal(t, "${{ inputs.required-node-bundle }}", guard.Env["REQUIRED_BUNDLE"])
+	assert.Equal(t, guard.Env["REQUIRED_BUNDLE"], strict.Env["REQUIRED_BUNDLE"])
+	assert.Equal(t, "inputs.required-node-bundle != ''", strict.If)
+	assert.Equal(
+		t,
+		`bash "$GITHUB_ACTION_PATH/verify-warm-images.sh" "$REQUIRED_BUNDLE" /tmp/node-images`,
+		strict.Run,
+	)
+
+	for _, trial := range []struct {
+		bundle, id, only string
+		wantError        bool
+	}{
+		{"other", "42", "false", true},
+		{"distribution", "", "false", true},
+		{"distribution", "12,34", "false", true},
+		{"distribution", "42", "true", true},
+		{"distribution", "42", "false", false},
+		{"kwok", "42", "false", false},
+		{"", "", "false", false},
+	} {
+		cmd := exec.CommandContext(t.Context(), "bash", "-eu")
+		cmd.Env = []string{
+			"REQUIRED_BUNDLE=" + trial.bundle, "NODE_ID=" + trial.id, "ARTIFACT_ONLY=" + trial.only,
+			"REQUIRE_ARTIFACT=true", "CACHE_KEY=mirror-fixture", "ARTIFACT_IDS=12,34,56,78",
+		}
+		cmd.Stdin = strings.NewReader(guard.Run)
+
+		out, err := cmd.CombinedOutput()
+		if trial.wantError {
+			require.Error(t, err)
+			require.Contains(t, string(out), "needs a node artifact ID")
+		} else {
+			require.NoError(t, err, "%s", out)
+		}
 	}
 }
 
@@ -750,7 +890,7 @@ func TestMirrorProducerPublishesEveryArchiveOnce(t *testing.T) {
 
 	job := readCIWorkflow(t, ".github/workflows/ci.yaml").Jobs["warm-mirror-cache"]
 
-	var published, wantIDs []string
+	var published, groups, wantIDs []string
 
 	for _, step := range job.Steps {
 		if !strings.HasPrefix(step.Name, "📤 Publish validated mirror archives") {
@@ -759,11 +899,11 @@ func TestMirrorProducerPublishesEveryArchiveOnce(t *testing.T) {
 
 		wantIDs = append(wantIDs, "steps."+step.ID+".outputs.artifact-id")
 
-		for path := range strings.FieldsSeq(strings.ReplaceAll(
+		files := strings.Fields(strings.ReplaceAll(
 			stringValue(step.With["path"]), "${{ steps.warm.outputs.archive-path }}/", "",
-		)) {
-			published = append(published, path)
-		}
+		))
+		published = append(published, files...)
+		groups = append(groups, "\t\""+strings.Join(files, " ")+"\"\n")
 	}
 
 	assert.ElementsMatch(t, append(mirrorArchiveNames(), "cache-key", "SHA256SUMS"), published)
@@ -771,6 +911,10 @@ func TestMirrorProducerPublishesEveryArchiveOnce(t *testing.T) {
 		"${{ format('{0},{1},{2},{3}', "+strings.Join(wantIDs, ", ")+") }}",
 		job.Outputs["artifact-ids"],
 	)
+
+	// A retry finds the files of each ID by its place in the list.
+	retry := readRepoFile(t, ".github/actions/restore-mirror-cache/remaining-artifacts.sh")
+	assert.Contains(t, string(retry), "artifacts=(\n"+strings.Join(groups, "")+")\n")
 }
 
 // Each host loads only the node images that it can use. A failed download must not hide behind the
@@ -795,64 +939,119 @@ func TestDockerTestsDownloadOnlyTheirOwnNodeImages(t *testing.T) {
 	}
 }
 
-// A later try in the same job may skip the mirror download only when the full check accepts the
-// files that are already there.
-func TestMirrorRetryKeepsOnlyCompleteFiles(t *testing.T) {
+// A later try in the same job downloads only the files that did not arrive whole.
+func TestMirrorRetryDownloadsOnlyWhatIsMissing(t *testing.T) {
 	t.Parallel()
 
 	action := readCompositeAction(t, ".github/actions/restore-mirror-cache/action.yaml")
 	step := findHarnessStep(t, action.Runs.Steps, "♻️ Keep mirror files from an earlier try")
 	download := findHarnessStep(t, action.Runs.Steps, "📥 Download validated mirror artifact")
-	assert.Equal(
-		t,
-		"inputs.artifact-ids != '' && steps."+step.ID+".outputs.complete != 'true'",
-		download.If,
-	)
+	assert.Equal(t, "steps."+step.ID+".outputs.remaining != ''", download.If)
+	assert.Equal(t, "${{ steps."+step.ID+".outputs.remaining }}", download.With["artifact-ids"])
 
 	// Kept files still pass the ordinary check before they are used.
 	verify := findHarnessStep(t, action.Runs.Steps, "🔍 Verify producer mirror artifact")
 	assert.Equal(t, "inputs.artifact-ids != ''", verify.If)
 
+	for _, testCase := range []struct {
+		name, key, remaining string
+		change               func(*testing.T, *os.Root)
+	}{
+		{name: "everything arrived", change: withoutMirrorFiles()},
+		{name: "one file stuck", remaining: "56", change: withoutMirrorFiles("quay.io.tar")},
+		{name: "one file cut off", remaining: "34", change: withCutOffMirrorFile("ghcr.io.tar")},
+		{name: "a file of the shared artifact", remaining: "78", change: withoutMirrorFiles("registry.k8s.io.tar")},
+		{
+			name: "checksums stuck", remaining: "78",
+			change: withoutMirrorFiles("SHA256SUMS", "cache-key"),
+		},
+		{
+			name: "checksums stuck and a file cut off", remaining: "12,78",
+			change: func(t *testing.T, directory *os.Root) {
+				t.Helper()
+				withoutMirrorFiles("SHA256SUMS", "cache-key")(t, directory)
+				withCutOffMirrorFile("docker.io.tar")(t, directory)
+			},
+		},
+		{name: "another producer", key: "another-producer", remaining: "12,34,56,78", change: withoutMirrorFiles()},
+	} {
+		t.Run(testCase.name, func(t *testing.T) {
+			t.Parallel()
+
+			directory := sealedMirrorFixture(t)
+			testCase.change(t, directory)
+
+			key := testCase.key
+			if key == "" {
+				key = "mirror-fixture"
+			}
+
+			assert.Equal(t, "remaining="+testCase.remaining+"\n",
+				runMirrorRetryPlan(t, step.Run, directory.Name(), key))
+		})
+	}
+
+	t.Run("first try", func(t *testing.T) {
+		t.Parallel()
+		assert.Equal(t, "remaining=12,34,56,78\n",
+			runMirrorRetryPlan(t, step.Run, filepath.Join(t.TempDir(), "absent"), "mirror-fixture"))
+	})
+}
+
+// withoutMirrorFiles removes files that never arrived.
+func withoutMirrorFiles(names ...string) func(*testing.T, *os.Root) {
+	return func(t *testing.T, directory *os.Root) {
+		t.Helper()
+
+		for _, name := range names {
+			require.NoError(t, directory.Remove(name))
+		}
+	}
+}
+
+// withCutOffMirrorFile keeps only the start of a file whose download was stopped.
+func withCutOffMirrorFile(name string) func(*testing.T, *os.Root) {
+	return func(t *testing.T, directory *os.Root) {
+		t.Helper()
+
+		contents, err := directory.ReadFile(name)
+		require.NoError(t, err)
+		require.NoError(t, directory.WriteFile(name, contents[:100], 0o600))
+	}
+}
+
+// runMirrorRetryPlan runs the step that decides what to download and returns its outputs.
+func runMirrorRetryPlan(t *testing.T, script, directory, key string) string {
+	t.Helper()
+
 	actionPath, err := filepath.Abs("../../.github/actions/restore-mirror-cache")
 	require.NoError(t, err)
 
-	run := func(directory, key string) string {
-		t.Helper()
+	results, err := os.OpenRoot(t.TempDir())
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, results.Close()) })
+	require.NoError(t, results.WriteFile("outputs", nil, 0o600))
 
-		results, err := os.OpenRoot(t.TempDir())
-		require.NoError(t, err)
-		t.Cleanup(func() { require.NoError(t, results.Close()) })
-		require.NoError(t, results.WriteFile("outputs", nil, 0o600))
+	command := exec.CommandContext(t.Context(), "bash", "-e", "-o", "pipefail")
+	command.Stdin = strings.NewReader(
+		strings.ReplaceAll(script, "/tmp/mirror-cache", `"$FIXTURE_MIRROR_DIR"`),
+	)
 
-		command := exec.CommandContext(t.Context(), "bash", "-e", "-o", "pipefail")
-		command.Stdin = strings.NewReader(
-			strings.ReplaceAll(step.Run, "/tmp/mirror-cache", `"$FIXTURE_MIRROR_DIR"`),
-		)
+	command.Env = append(
+		os.Environ(),
+		"GITHUB_ACTION_PATH="+actionPath,
+		"ARTIFACT_IDS=12,34,56,78",
+		"CACHE_KEY="+key,
+		"FIXTURE_MIRROR_DIR="+directory,
+		"GITHUB_OUTPUT="+filepath.Join(results.Name(), "outputs"),
+	)
+	output, err := command.CombinedOutput()
+	require.NoError(t, err, "%s", output)
 
-		command.Env = append(
-			os.Environ(),
-			"GITHUB_ACTION_PATH="+actionPath,
-			"CACHE_KEY="+key,
-			"FIXTURE_MIRROR_DIR="+directory,
-			"GITHUB_OUTPUT="+filepath.Join(results.Name(), "outputs"),
-		)
-		output, err := command.CombinedOutput()
-		require.NoError(t, err, "%s", output)
+	written, err := results.ReadFile("outputs")
+	require.NoError(t, err)
 
-		written, err := results.ReadFile("outputs")
-		require.NoError(t, err)
-
-		return string(written)
-	}
-
-	complete := sealedMirrorFixture(t)
-	assert.Equal(t, "complete=true\n", run(complete.Name(), "mirror-fixture"))
-	assert.Empty(t, run(complete.Name(), "another-producer"), "another run's files")
-	assert.Empty(t, run(filepath.Join(t.TempDir(), "absent"), "mirror-fixture"), "first try")
-
-	partial := sealedMirrorFixture(t)
-	require.NoError(t, partial.Remove("quay.io.tar"))
-	assert.Empty(t, run(partial.Name(), "mirror-fixture"), "missing file")
+	return string(written)
 }
 
 func TestMirrorArtifactIdentityGuardsDownload(t *testing.T) {

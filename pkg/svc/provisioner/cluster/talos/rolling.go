@@ -554,7 +554,7 @@ func updateLatestNode(
 	nodeName string,
 	mutate func(node *corev1.Node) bool,
 ) error {
-	retryErr := retry.RetryOnConflict(retry.DefaultRetry, func() error {
+	retryErr := k8s.RetryOnConflict(retry.DefaultRetry, func() error {
 		node, getErr := clientset.CoreV1().Nodes().Get(ctx, nodeName, metav1.GetOptions{})
 		if getErr != nil {
 			return fmt.Errorf("get node %s: %w", nodeName, getErr)

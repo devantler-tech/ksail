@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/devantler-tech/ksail/v7/pkg/k8s"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -67,7 +68,7 @@ func injectEphemeralContainer(
 
 	pods := client.CoreV1().Pods(point.Namespace)
 
-	err := retry.RetryOnConflict(retry.DefaultRetry, func() error {
+	err := k8s.RetryOnConflict(retry.DefaultRetry, func() error {
 		pod, err := pods.Get(ctx, point.Pod, metav1.GetOptions{})
 		if err != nil {
 			return fmt.Errorf("getting pod: %w", err)

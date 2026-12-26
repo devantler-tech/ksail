@@ -1,6 +1,7 @@
 package workload
 
 import (
+	"fmt"
 	"os"
 
 	"github.com/devantler-tech/ksail/v7/pkg/cli/annotations"
@@ -35,8 +36,10 @@ Example:
 			cleanup := editor.SetupEditorEnv(cmd, editorFlag, "workload")
 			defer cleanup()
 
-			// Try to load config silently to get kubeconfig path
-			kubeconfigPath := kubeconfig.GetKubeconfigPathSilently(cmd)
+			kubeconfigPath, kubeContext, err := kubeconfig.GetTarget(cmd)
+			if err != nil {
+				return fmt.Errorf("resolve kubeconfig: %w", err)
+			}
 
 			// Create IO streams for kubectl
 			ioStreams := genericiooptions.IOStreams{
@@ -46,7 +49,7 @@ Example:
 			}
 
 			// Create kubectl client and get the edit command directly
-			client := kubectl.NewClient(ioStreams)
+			client := kubectl.NewClient(ioStreams).WithKubeContext(kubeContext)
 			editCmd := client.CreateEditCommand(kubeconfigPath)
 
 			// Transfer the context from parent command

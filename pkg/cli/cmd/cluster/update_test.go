@@ -178,6 +178,7 @@ type fakeUpdater struct {
 	err     error
 	diffErr error
 	calls   int
+	opts    clusterupdate.UpdateOptions
 }
 
 type fieldSupportUpdater struct {
@@ -205,9 +206,10 @@ func (f *fakeUpdater) Update(
 	_ context.Context,
 	_ string,
 	_, _ *v1alpha1.ClusterSpec,
-	_ clusterupdate.UpdateOptions,
+	opts clusterupdate.UpdateOptions,
 ) (*clusterupdate.UpdateResult, error) {
 	f.calls++
+	f.opts = opts
 
 	return f.result, f.err
 }

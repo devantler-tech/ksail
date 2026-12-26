@@ -128,7 +128,7 @@ func TestOnlyAMissingSchemaIsRemembered(t *testing.T) {
 		"refused":        {http.StatusTooManyRequests, "", true},
 		"server error":   {http.StatusServiceUnavailable, "", true},
 		"forbidden":      {http.StatusForbidden, "", true},
-		"not a schema":   {http.StatusOK, "<html></html>", false},
+		"not a schema":   {http.StatusOK, "<html></html>", true},
 		"found a schema": {http.StatusOK, `{"type": "object"}`, false},
 	} {
 		t.Run(name, func(t *testing.T) {

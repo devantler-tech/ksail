@@ -79,3 +79,17 @@ func TestUpgradeCheckSkipsATalosVersionTheDockerHostCannotRun(t *testing.T) {
 		})
 	}
 }
+
+func TestCheckKubernetesPath(t *testing.T) {
+	t.Parallel()
+
+	provisioner := talosprovisioner.NewProvisioner(nil, nil)
+
+	require.NoError(t, provisioner.CheckKubernetesPath("v1.34.2", "v1.34.3"))
+	require.NoError(t, provisioner.CheckKubernetesPath("v1.34.2", "1.35.0"))
+	require.ErrorIs(
+		t,
+		provisioner.CheckKubernetesPath("v1.33.0", "v1.35.0"),
+		talosprovisioner.ErrKubernetesPathUnsupported,
+	)
+}

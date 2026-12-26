@@ -138,30 +138,33 @@ type observedValidator struct {
 func prepareObservedValidator(
 	ctx context.Context, cmd *cobra.Command, args []string, flags validateFlags,
 ) (*observedValidator, func(), error) {
-	cfg, found, loadErr := loadValidateConfigSilently(cmd)
+	cfg, found, err := loadValidateConfig(cmd)
+	if err != nil {
+		return nil, nil, err
+	}
 
 	path, err := resolveEphemeralSourcePath(cmd, args)
 	if err != nil {
 		return nil, nil, err
 	}
 
-	opts, cleanup, err := buildValidationOptions(ctx, cmd, cfg, found, loadErr, flags, path,
+	opts, cleanup, err := buildValidationOptions(ctx, cmd, cfg, found, flags, path,
 		buildValidateRenderer(cfg, found, flags.skipHelmRender))
 	if err != nil {
 		return nil, nil, err
 	}
 
-	engine, err := buildCELEngine(resolveCELRulesPath(cmd, cfg, found, loadErr, flags.rules))
+	engine, err := buildCELEngine(resolveCELRulesPath(cfg, found, flags.rules))
 	if err != nil {
 		cleanup()
 
 		return nil, nil, err
 	}
 
-	kyvernoPolicies := resolveKyvernoPolicies(cfg, found, loadErr, flags)
+	kyvernoPolicies := resolveKyvernoPolicies(cfg, found, flags)
 
 	fixture, err := loadAPICallFixture(
-		cmd, cfg, found, loadErr, flags.kyvernoAPICallResponses, kyvernoPolicies, path,
+		cfg, found, flags.kyvernoAPICallResponses, kyvernoPolicies, path,
 	)
 	if err != nil {
 		cleanup()

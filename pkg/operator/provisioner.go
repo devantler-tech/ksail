@@ -17,24 +17,12 @@ import (
 // does not recognize.
 var ErrUnsupportedDistribution = errors.New("unsupported distribution for operator")
 
-// defaultAWSRegionEnvVar is the environment variable the operator reads the EKS region from when the
-// cluster does not override it.
-const defaultAWSRegionEnvVar = "AWS_REGION"
-
 // defaultGCPProjectEnvVar / defaultGCPLocationEnvVar are the environment variables the operator
 // reads the GKE project and location from when the cluster does not name its own
 // (mirrors OptionsGCP's struct-tag defaults).
 const (
 	defaultGCPProjectEnvVar  = "GOOGLE_CLOUD_PROJECT"
 	defaultGCPLocationEnvVar = "GOOGLE_CLOUD_LOCATION"
-)
-
-// defaultAzureSubscriptionIDEnvVar / defaultAzureResourceGroupEnvVar are the environment variables
-// the operator reads the AKS subscription and resource group from when the cluster does not name
-// its own (mirrors OptionsAzure's struct-tag defaults).
-const (
-	defaultAzureSubscriptionIDEnvVar = "AZURE_SUBSCRIPTION_ID"
-	defaultAzureResourceGroupEnvVar  = "AZURE_RESOURCE_GROUP"
 )
 
 // BuildProvisioner returns a provisioner for the cluster's distribution and provider. Distribution
@@ -58,7 +46,7 @@ func BuildProvisioner(
 		desired.Spec.Cluster.Distribution = v1alpha1.DistributionVanilla
 	}
 
-	desired.Spec.Cluster.Provider = resolveProvider(desired)
+	desired.Spec.Cluster.Provider = controller.ResolveProvider(desired)
 
 	validateErr := desired.Spec.Cluster.Provider.ValidateForDistribution(
 		desired.Spec.Cluster.Distribution,
@@ -80,29 +68,6 @@ func BuildProvisioner(
 	}
 
 	return provisioner, nil
-}
-
-// resolveProvider returns the provider declared on the cluster, or the API default when unset:
-// AWS for EKS (its only provider), Docker for everything else (Provider's zero value). The UI sends
-// an explicit provider, so an unset provider only occurs for hand-written Cluster resources.
-func resolveProvider(cluster *v1alpha1.Cluster) v1alpha1.Provider {
-	if cluster.Spec.Cluster.Provider != "" {
-		return cluster.Spec.Cluster.Provider
-	}
-
-	if cluster.Spec.Cluster.Distribution == v1alpha1.DistributionEKS {
-		return v1alpha1.ProviderAWS
-	}
-
-	if cluster.Spec.Cluster.Distribution == v1alpha1.DistributionGKE {
-		return v1alpha1.ProviderGCP
-	}
-
-	if cluster.Spec.Cluster.Distribution == v1alpha1.DistributionAKS {
-		return v1alpha1.ProviderAzure
-	}
-
-	return v1alpha1.ProviderDocker
 }
 
 // buildDistributionConfig builds the in-memory distribution config the factory needs. Each config
@@ -213,7 +178,7 @@ func resolveEnvVar(envVar, defaultEnvVar string) string {
 // awsRegion resolves the EKS region from the environment variable named by the cluster's AWS
 // options (default AWS_REGION). An empty result lets the eksctl client surface a clear error.
 func awsRegion(cluster *v1alpha1.Cluster) string {
-	return resolveEnvVar(cluster.Spec.Provider.AWS.RegionEnvVar, defaultAWSRegionEnvVar)
+	return resolveEnvVar(cluster.Spec.Provider.AWS.RegionEnvVar, controller.DefaultAWSRegionEnvVar)
 }
 
 // gcpProject resolves the GKE project from the operator's fixed GOOGLE_CLOUD_PROJECT environment
@@ -235,7 +200,8 @@ func gcpLocation(_ *v1alpha1.Cluster) string {
 // surface a clear ErrSubscriptionRequired.
 func azureSubscriptionID(cluster *v1alpha1.Cluster) string {
 	return resolveEnvVar(
-		cluster.Spec.Provider.Azure.SubscriptionIDEnvVar, defaultAzureSubscriptionIDEnvVar,
+		cluster.Spec.Provider.Azure.SubscriptionIDEnvVar,
+		controller.DefaultAzureSubscriptionIDEnvVar,
 	)
 }
 
@@ -244,6 +210,6 @@ func azureSubscriptionID(cluster *v1alpha1.Cluster) string {
 // group unpinned: reads resolve the cluster's own group, while create fails clearly without one.
 func azureResourceGroup(cluster *v1alpha1.Cluster) string {
 	return resolveEnvVar(
-		cluster.Spec.Provider.Azure.ResourceGroupEnvVar, defaultAzureResourceGroupEnvVar,
+		cluster.Spec.Provider.Azure.ResourceGroupEnvVar, controller.DefaultAzureResourceGroupEnvVar,
 	)
 }

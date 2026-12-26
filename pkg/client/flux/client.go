@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/devantler-tech/ksail/v7/pkg/k8s"
 	helmv2 "github.com/fluxcd/helm-controller/api/v2"
 	kustomizev1 "github.com/fluxcd/kustomize-controller/api/v1"
 	sourcev1 "github.com/fluxcd/source-controller/api/v1"
@@ -35,6 +36,7 @@ const (
 type Client struct {
 	ioStreams      genericiooptions.IOStreams
 	kubeconfigPath string
+	kubeContext    string
 	client         client.Client
 }
 
@@ -44,6 +46,13 @@ func NewClient(ioStreams genericiooptions.IOStreams, kubeconfigPath string) *Cli
 		ioStreams:      ioStreams,
 		kubeconfigPath: kubeconfigPath,
 	}
+}
+
+// SetTarget changes the kubeconfig and context that the commands of this client use when they run.
+// An empty context means the one selected in the kubeconfig.
+func (c *Client) SetTarget(kubeconfigPath, kubeContext string) {
+	c.kubeconfigPath = kubeconfigPath
+	c.kubeContext = kubeContext
 }
 
 // CreateCreateCommand returns the flux create command tree.
@@ -153,7 +162,7 @@ func newFluxScheme() (*runtime.Scheme, error) {
 // getRestConfig returns a REST config for the Kubernetes cluster.
 func (c *Client) getRestConfig() (*rest.Config, error) {
 	if c.kubeconfigPath != "" {
-		cfg, err := clientcmd.BuildConfigFromFlags("", c.kubeconfigPath)
+		cfg, err := k8s.BuildRESTConfig(c.kubeconfigPath, c.kubeContext)
 		if err != nil {
 			return nil, fmt.Errorf("failed to build config from kubeconfig path: %w", err)
 		}
@@ -162,7 +171,7 @@ func (c *Client) getRestConfig() (*rest.Config, error) {
 	}
 
 	loadingRules := clientcmd.NewDefaultClientConfigLoadingRules()
-	configOverrides := &clientcmd.ConfigOverrides{}
+	configOverrides := &clientcmd.ConfigOverrides{CurrentContext: c.kubeContext}
 	kubeConfig := clientcmd.NewNonInteractiveDeferredLoadingClientConfig(
 		loadingRules,
 		configOverrides,

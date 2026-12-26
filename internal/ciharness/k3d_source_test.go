@@ -91,7 +91,7 @@ func authenticatedSourceGoOutput(t *testing.T, args ...string) []byte {
 	command.Dir = filepath.Join("..", "..")
 
 	command.Env = append(os.Environ(), "GOFLAGS=", "GOENV=off", "GOWORK=off", "GOEXPERIMENT=",
-		"GOPROXY=https://proxy.golang.org,direct", "GOSUMDB=sum.golang.org")
+		"GOPROXY=off", "GOSUMDB=sum.golang.org")
 
 	var stderr bytes.Buffer
 

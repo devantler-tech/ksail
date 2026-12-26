@@ -6,6 +6,7 @@ import (
 
 	v1alpha1 "github.com/devantler-tech/ksail/v7/pkg/apis/cluster/v1alpha1"
 	dockerclient "github.com/devantler-tech/ksail/v7/pkg/client/docker"
+	clusterdetector "github.com/devantler-tech/ksail/v7/pkg/svc/detector/cluster"
 	registrypkg "github.com/devantler-tech/ksail/v7/pkg/svc/provisioner/registry"
 	"github.com/spf13/viper"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -164,7 +165,9 @@ func DetectRegistryFromArgoCD(ctx context.Context, clients *Clients) (*Info, err
 	})
 }
 
-// DetectRegistryFromDocker tries to find a local registry Docker container.
+// DetectRegistryFromDocker finds the running local registry of one cluster, named by its cluster
+// name or its kubeconfig context. It never answers with the registry of another cluster: a push
+// would then change what that cluster deploys.
 func DetectRegistryFromDocker(ctx context.Context, clusterName string) (*Info, error) {
 	resources, err := dockerclient.NewResources()
 	if err != nil {
@@ -175,42 +178,23 @@ func DetectRegistryFromDocker(ctx context.Context, clusterName string) (*Info, e
 
 	registryManager := resources.RegistryManager
 
-	// Try cluster-specific registry first (e.g., "mycluster-local-registry")
-	registryName := clusterName + "-" + registrypkg.LocalRegistryBaseName
+	// The container is named after the cluster ("foo"), not after its context ("kind-foo").
+	if _, name, ok := clusterdetector.StripContextPrefix(clusterName); ok {
+		clusterName = name
+	}
+
+	registryName := registrypkg.BuildLocalRegistryName(clusterName)
 
 	running, err := registryManager.IsContainerRunning(ctx, registryName)
-	if err == nil && running {
-		port, portErr := registryManager.GetContainerPort(
-			ctx,
-			registryName,
-			dockerclient.DefaultRegistryPort,
-		)
-		if portErr == nil {
-			return &Info{
-				Host:       localhostHost,
-				Port:       int32(port), //nolint:gosec // port validated by Docker API
-				Repository: "",          // Will be derived from source directory
-				IsExternal: false,
-				Source:     "docker:" + registryName,
-			}, nil
-		}
-	}
-
-	// Fallback: search for any container ending with "-local-registry"
-	registrySuffix := "-" + registrypkg.LocalRegistryBaseName
-
-	foundName, err := registryManager.FindContainerBySuffix(ctx, registrySuffix)
-	if err != nil || foundName == "" {
-		return nil, ErrNoLocalRegistry
-	}
-
-	// Check if it's running
-	running, err = registryManager.IsContainerRunning(ctx, foundName)
 	if err != nil || !running {
 		return nil, ErrNoLocalRegistry
 	}
 
-	port, err := registryManager.GetContainerPort(ctx, foundName, dockerclient.DefaultRegistryPort)
+	port, err := registryManager.GetContainerPort(
+		ctx,
+		registryName,
+		dockerclient.DefaultRegistryPort,
+	)
 	if err != nil {
 		return nil, fmt.Errorf("get registry port: %w", err)
 	}
@@ -220,6 +204,6 @@ func DetectRegistryFromDocker(ctx context.Context, clusterName string) (*Info, e
 		Port:       int32(port), //nolint:gosec // port validated by Docker API
 		Repository: "",          // Will be derived from source directory
 		IsExternal: false,
-		Source:     "docker:" + foundName,
+		Source:     "docker:" + registryName,
 	}, nil
 }

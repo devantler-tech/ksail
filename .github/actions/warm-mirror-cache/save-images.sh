@@ -21,9 +21,14 @@ rm -f -- "$archive"
 
 for image in "$@"; do
 	name=${image%%@*} source=$image
-	# skopeo takes a tag or a digest, never both.
-	[[ "$image" != *@* ]] || source="${name%:*}@${image#*@}"
-	skopeo copy --quiet --retry-times 3 "docker://$source" "oci:$layout:$name"
+	# Use only the digest for pinned sources. Keep its platform manifest and
+	# config byte-for-byte so docker load and digest registration agree.
+	options=()
+	if [[ $image == *@* ]]; then
+		source="${name%:*}@${image#*@}"
+		options+=(--preserve-digests)
+	fi
+	skopeo copy --quiet --retry-times 3 "${options[@]}" "docker://$source" "oci:$layout:$name"
 done
 
 # docker load reads the full image name from this annotation.

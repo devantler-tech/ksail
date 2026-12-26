@@ -15,7 +15,8 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// limitedUpgraderFake is an operating system whose version 1.13 cannot run Kubernetes 1.37.
+// limitedUpgraderFake is an operating system whose version 1.13 cannot run Kubernetes 1.37, and whose
+// version 1.14 needs Kubernetes 1.32 or newer. Version 1.11 cannot run Kubernetes 1.32.
 type limitedUpgraderFake struct {
 	versionUpgraderFake
 
@@ -27,6 +28,14 @@ func (*limitedUpgraderFake) DistributionImageRef() string { return "os" }
 func (f *limitedUpgraderFake) UpgradesDistributionInPlace() bool { return f.inPlace }
 
 func (*limitedUpgraderFake) SupportsKubernetesVersion(distribution, kubernetes string) bool {
+	if strings.HasPrefix(distribution, "v1.14.") {
+		return !strings.HasPrefix(kubernetes, "v1.31.")
+	}
+
+	if strings.HasPrefix(distribution, "v1.11.") {
+		return !strings.HasPrefix(kubernetes, "v1.32.")
+	}
+
 	return !strings.HasPrefix(distribution, "v1.13.") || !strings.HasPrefix(kubernetes, "v1.37.")
 }
 

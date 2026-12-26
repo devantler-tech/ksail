@@ -82,7 +82,7 @@ func (p *KubernetesProvisioner) deleteNestedHelmRelease(
 
 	stored, err := storedNestedVClusterRelease(helmConfig, name, namespace)
 	if !found && errors.Is(err, helmdriver.ErrReleaseNotFound) {
-		return p.revokeVClusterGrant(ctx, namespace)
+		return p.deleteUninstalledVCluster(ctx, name, namespace, len(releases) != 0)
 	}
 
 	if err != nil {
@@ -100,6 +100,19 @@ func (p *KubernetesProvisioner) deleteNestedHelmRelease(
 	}
 
 	return p.uninstallNestedVCluster(ctx, host, helmConfig, stored, namespaceUID)
+}
+
+// deleteUninstalledVCluster removes what a create that failed before the chart was installed left.
+// The namespace stays while another vCluster runs in it.
+func (p *KubernetesProvisioner) deleteUninstalledVCluster(
+	ctx context.Context, name, namespace string, shared bool,
+) error {
+	err := p.revokeVClusterGrant(ctx, namespace)
+	if err != nil || shared {
+		return err
+	}
+
+	return p.deleteLeftoverNamespace(ctx, name, namespace)
 }
 
 func nestedVClusterNamespaceUID(

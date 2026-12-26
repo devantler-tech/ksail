@@ -24,8 +24,12 @@ func (r *ClusterReconciler) reconcileDrift(
 		return nil
 	}
 
-	oldSpec, hasBaseline := lastAppliedSpec(cluster)
-	if !hasBaseline {
+	oldSpec, err := lastAppliedSpec(cluster)
+	if err != nil {
+		return err
+	}
+
+	if oldSpec == nil {
 		// No baseline yet (e.g. a cluster adopted by the operator): record the current spec.
 		return r.recordAppliedSpec(ctx, cluster)
 	}
@@ -66,21 +70,27 @@ func (r *ClusterReconciler) reconcileDrift(
 }
 
 // lastAppliedSpec returns the cluster spec the operator last provisioned, parsed from the
-// last-applied annotation. The second return is false when no valid baseline is recorded.
-func lastAppliedSpec(cluster *v1alpha1.Cluster) (*v1alpha1.ClusterSpec, bool) {
-	raw, ok := cluster.Annotations[LastAppliedSpecAnnotation]
-	if !ok || raw == "" {
-		return nil, false
+// last-applied annotation, or nil without one. An unreadable annotation is an error: recording the
+// current spec over it would hide a change that was never applied.
+func lastAppliedSpec(cluster *v1alpha1.Cluster) (*v1alpha1.ClusterSpec, error) {
+	raw := cluster.Annotations[LastAppliedSpecAnnotation]
+	if raw == "" {
+		return nil, nil //nolint:nilnil // No baseline is not an error.
 	}
 
 	var spec v1alpha1.ClusterSpec
 
 	err := json.Unmarshal([]byte(raw), &spec)
 	if err != nil {
-		return nil, false
+		return nil, fmt.Errorf(
+			"the annotation %s cannot be read, so changes to the cluster are unknown. Remove it to "+
+				"record the current spec as applied: %w",
+			LastAppliedSpecAnnotation,
+			err,
+		)
 	}
 
-	return &spec, true
+	return &spec, nil
 }
 
 // recordAppliedSpec stores the current cluster spec as the drift-detection baseline.

@@ -309,14 +309,18 @@ func releaseNestedAPILifecycleLease(
 		UID: &lease.UID, ResourceVersion: &lease.ResourceVersion,
 	}}
 
-	err := retry.OnError(retry.DefaultRetry, transientNestedAPIRequestError, func() error {
-		err := leases.Delete(ctx, lease.Name, options)
-		if err != nil && !apierrors.IsNotFound(err) {
-			return fmt.Errorf("delete lease %q: %w", lease.Name, err)
+	var err error
+
+	// retry.OnError returns nil when an attempt times out, so the last error is kept here.
+	_ = retry.OnError(retry.DefaultRetry, transientNestedAPIRequestError, func() error {
+		err = leases.Delete(ctx, lease.Name, options)
+		if apierrors.IsNotFound(err) {
+			err = nil
 		}
 
-		return nil
+		return err
 	})
+
 	if err != nil {
 		return fmt.Errorf("release lease %q: %w", lease.Name, err)
 	}

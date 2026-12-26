@@ -45,8 +45,9 @@ state="${FAKE_HCLOUD_STATE}/${kind}"
 case "${verb}" in
 list)
 	echo "warning: simulated deprecation notice" >&2
-	[[ -f "${state}" ]] || exit 0
-	selector=""
+	selector="" json=""
+	[[ " $* " != *" -o json "* ]] || json=1
+	[[ -f "${state}" ]] || { [[ -z "${json}" ]] || echo '[]'; exit 0; }
 	while [[ "$#" -gt 0 ]]; do
 		case "$1" in
 		-l)
@@ -71,13 +72,17 @@ list)
 			term="${terms%%,*}"
 			terms="${terms#*,}"
 			[[ -n "${term}" ]] || continue
-			if [[ ",${labels}," != *",${term},"* ]]; then
+			# A key without a value selects every value.
+			if [[ ",${labels}," != *",${term},"* && ",${labels}," != *",${term}="* ]]; then
 				matches=0
 				break
 			fi
 		done
 		[[ "${matches}" -eq 0 ]] || printf '%s\n' "${resource_id}"
-	done <"${state}"
+	done <"${state}" | if [[ -z "${json}" ]]; then cat; else
+		jq -Rnc --rawfile networks "${state}.networks" '($networks | split("\n") | map(select(. != "") | split("|"))) as $in
+			| [inputs | . as $id | {id: tonumber, private_net: [$in[] | select(.[0] == $id) | {network: (.[1] | tonumber)}]}]'
+	fi
 	;;
 delete)
 	# A provider can acknowledge a deletion before the resource disappears.
@@ -128,6 +133,7 @@ run_case() {
 	if [[ -n "${CASE_SERVER_LABELS:-}" ]]; then
 		printf "%s\n" "${CASE_SERVER_LABELS}" >"${state}/server.labels"
 	fi
+	printf '%s\n' "${CASE_SERVER_NETWORKS:-}" >"${state}/server.networks"
 	if [[ -n "${CASE_IMAGE_LABELS:-}" ]]; then
 		printf "%s\n" "${CASE_IMAGE_LABELS}" >"${state}/image.labels"
 	fi
@@ -166,7 +172,7 @@ for retained_kind in server floating-ip placement-group network image ssh-key; d
 		"❌ ${retained_kind} resources still present after cleanup: 11" "" "${retained_kind}=11"
 done
 
-run_case verification-list-fails 1 "❌ Failed to list server resources" \
+CASE_REMAINING="network=51 " run_case verification-list-fails 1 "❌ Failed to list server resources" \
 	"after:server list" server=11 network=51
 
 if [[ "$(grep -c '^network list ' "${tmp_dir}/verification-list-fails/calls")" -ne 2 ]]; then
@@ -179,10 +185,12 @@ run_case unreachable-api 1 "❌ Failed to access Hetzner Cloud: hcloud: location
 	"location list"
 
 # The core of #7435: a failed list is a failure, and the later kinds are still cleaned.
-run_case server-list-fails 1 "❌ Failed to list server resources: hcloud: server list failed" \
+CASE_REMAINING="network=51 " run_case server-list-fails 1 "❌ Failed to list server resources: hcloud: server list failed" \
 	"server list" floating-ip=21 network=51
 
-CASE_REMAINING="server=11 " run_case server-delete-fails 1 "❌ Failed to delete server 11" \
+# While a control plane is left, its autoscaler can still create a server, and only the network links
+# that server to the cluster.
+CASE_REMAINING="server=11 network=51 " run_case server-delete-fails 1 "❌ Failed to delete server 11" \
 	"server delete 11" server=11,12 network=51
 
 run_case assigned-floating-ip 0 "Unassigning floating-ip 21 before retrying" \
@@ -240,5 +248,25 @@ CASE_SERVER_LABELS='11|ksail.io/cluster=test
 
 CASE_REMAINING="image=61 " run_case snapshot-delete-fails 1 "❌ Failed to delete image 61" \
 	"image delete 61" image=61 ssh-key=71
+
+# The autoscaler does not label its servers with a cluster. Only the network tells whose they are.
+pool_labels='11|ksail.cluster.name=test,ksail.owned=true
+12|hcloud/node-group=pool
+13|hcloud/node-group=pool
+14|unrelated=yes'
+pool_networks='11|51
+12|51
+13|52
+14|51'
+CASE_SERVER_LABELS="${pool_labels}" CASE_SERVER_NETWORKS="${pool_networks}" \
+	CASE_REMAINING='server=13 server=14 ' \
+	run_case removes-own-autoscaler-servers 0 "✅ Hetzner Cloud cleanup complete!" "" \
+	server=11,12,13,14 network=51
+
+# With its network gone, the next cleanup could not tell that this autoscaler server is ours.
+CASE_SERVER_LABELS="${pool_labels}" CASE_SERVER_NETWORKS="${pool_networks}" \
+	CASE_REMAINING='server=12 server=13 server=14 network=51 ' \
+	run_case autoscaler-server-delete-fails 1 "❌ Keeping the network" \
+	"server delete 12" server=11,12,13,14 network=51
 
 echo "PASS: ${pass_count} cleanup-hetzner cases"

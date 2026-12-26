@@ -5,7 +5,6 @@ import (
 	"fmt"
 
 	"github.com/devantler-tech/ksail/v7/pkg/cli/annotations"
-	"github.com/devantler-tech/ksail/v7/pkg/cli/kubeconfig"
 	"github.com/devantler-tech/ksail/v7/pkg/client/kubectl"
 	clusterdetector "github.com/devantler-tech/ksail/v7/pkg/svc/detector/cluster"
 	"github.com/devantler-tech/ksail/v7/pkg/svc/hostdebug"
@@ -86,7 +85,11 @@ func NewDebugCmd() *cobra.Command {
 // runHostDebug resolves the cluster and flag inputs from the cobra command and
 // delegates to the hostdebug service for distribution/provider routing.
 func runHostDebug(cmd *cobra.Command, nodeName string, args []string) error {
-	kubeconfigPath := kubeconfig.GetKubeconfigPathSilently(cmd)
+	// The flag holds the settled path: the file the user named, or the project's.
+	kubeconfigPath, err := cmd.Flags().GetString("kubeconfig")
+	if err != nil {
+		return fmt.Errorf("resolve kubeconfig: %w", err)
+	}
 
 	contextName := ""
 	if cmd.Flags().Lookup("context") != nil {

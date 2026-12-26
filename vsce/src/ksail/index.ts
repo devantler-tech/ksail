@@ -6,14 +6,14 @@ export { getBinaryPath, isBinaryAvailable, runKsailCommand, type KSailResult } f
 
 export {
   backupCluster, clusterInfo, createCluster, deleteCluster, detectClusterStatus,
-  initCluster, listClusters, restoreCluster, startCluster, stopCluster, switchCluster,
+  initCluster, listClusters, previewClusterUpdate, restoreCluster, startCluster, stopCluster, switchCluster,
   updateCluster, type CommonClusterOptions,
   type CreateClusterOptions, type DeleteClusterOptions, type InitClusterOptions
 } from "./clusters.js";
 
 export { type ClusterInfo, type ClusterStatus } from "./clusterList.js";
 
-export { chooseCluster, chooseContext, type ClusterTarget, type ContextTarget } from "./clusterTarget.js";
+export { chooseCluster, chooseContext, updateAfterPreview, type ClusterTarget, type ContextTarget } from "./clusterTarget.js";
 
 export {
   isKSailContext, parseClusterName, resolveContext, type DistributionKey

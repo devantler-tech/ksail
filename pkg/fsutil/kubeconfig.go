@@ -100,7 +100,7 @@ func resolveKubeconfigPath(path string, opts KubeconfigUpdateOptions) (string, e
 	if opts.MkdirParent {
 		dir := filepath.Dir(path)
 		if dir != "" && dir != "." {
-			mkdirErr := os.MkdirAll(dir, kubeconfigDirMode)
+			mkdirErr := MkdirAll(dir, kubeconfigDirMode)
 			if mkdirErr != nil {
 				return "", fmt.Errorf("create kubeconfig directory: %w", mkdirErr)
 			}

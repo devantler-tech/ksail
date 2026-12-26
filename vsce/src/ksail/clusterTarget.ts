@@ -141,3 +141,66 @@ export async function chooseContext(choice: ContextChoice): Promise<ContextTarge
 export function contextNameArgs(context: string): string[] {
   return ["--name", `${context} (unmanaged)`];
 }
+
+/** Build the arguments that only show what an update of this cluster would change. */
+export function updatePreviewArgs(target: ClusterTarget): string[] {
+  return [...clusterTargetArgs("update", target), "--dry-run"];
+}
+
+/** What an update needs from the editor. Both commands get their KSail arguments from here. */
+export interface UpdateSteps {
+  /** Show what would change and return that text. Rejects when KSail cannot tell. */
+  preview: (args: string[]) => Promise<string>;
+  /** Show the question with one button. Resolves to the button that was chosen, if any. */
+  ask: (question: string, button: string) => Promise<string | undefined>;
+  apply: (args: string[]) => Promise<void>;
+}
+
+/** The question can stay open for hours, and by then other changes could be applied than shown. */
+const previewLifetimeMinutes = 10;
+
+// All previews write to one KSail output, so only the last one stands for what the user sees there.
+let previewRunning = false;
+let lastPreview = 0;
+
+/** Update a cluster only after the user saw the changes and agreed soon after. */
+export async function updateAfterPreview(
+  target: ClusterTarget,
+  steps: UpdateSteps,
+  now: () => number = Date.now
+): Promise<void> {
+  if (previewRunning) {
+    throw new Error("KSail is already checking what an update would change. Try again when that is done");
+  }
+  previewRunning = true;
+  const thisPreview = ++lastPreview;
+  try {
+    if ((await steps.preview(updatePreviewArgs(target))).trim() === "") {
+      throw new Error("KSail did not say what would change, so nothing was updated. Check the ksail.binaryPath setting");
+    }
+  } finally {
+    previewRunning = false;
+  }
+  const shownAt = now();
+  const button = "Update";
+  // A Talos update on Hetzner deletes the autoscaler's servers and lets it create new ones (#9151).
+  const risk = target.provider.toLowerCase() === "hetzner"
+    ? "It can restart nodes, and delete and replace the autoscaler's servers with the data on them"
+    : "It can restart nodes";
+  const question =
+    `Update cluster "${target.name}" on ${target.provider}? This applies the changes in the KSail output, with any version upgrades. ${risk}, even for changes shown as in-place. KSail refuses to recreate the cluster, wipe its disks or lower its number of nodes, but it can upgrade versions first. Use a terminal for those changes.`;
+  if ((await steps.ask(question, button)) !== button) {
+    return;
+  }
+  if (thisPreview !== lastPreview) {
+    throw new Error("The KSail output now shows a newer check. Run Update Cluster again to see what would change");
+  }
+  // Below zero when the clock was set back. A steady clock would not count the time a laptop sleeps.
+  const age = now() - shownAt;
+  if (age < 0 || age > previewLifetimeMinutes * 60_000) {
+    throw new Error(
+      `An answer counts for ${previewLifetimeMinutes} minutes after the changes are shown. Run Update Cluster again to see what would change now`
+    );
+  }
+  await steps.apply(clusterTargetArgs("update", target));
+}

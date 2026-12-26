@@ -3,14 +3,18 @@ package vclusterprovisioner
 import (
 	"context"
 	"fmt"
+	"io"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
 
 	semver "github.com/Masterminds/semver/v3"
+	"github.com/devantler-tech/ksail/v7/pkg/apis/cluster/v1alpha1"
 	dockerengine "github.com/devantler-tech/ksail/v7/pkg/client/docker"
 	vclusterconfigmanager "github.com/devantler-tech/ksail/v7/pkg/fsutil/configmanager/vcluster"
+	"github.com/devantler-tech/ksail/v7/pkg/k8s"
 	"github.com/devantler-tech/ksail/v7/pkg/svc/provider"
 	"github.com/devantler-tech/ksail/v7/pkg/svc/provisioner/cluster/clustererr"
 	"github.com/devantler-tech/ksail/v7/pkg/svc/provisioner/cluster/clusterupdate"
@@ -118,6 +122,23 @@ type createDockerFn func(
 	logger loftlog.Logger,
 ) error
 
+// connectDockerFn matches the signature of cli.ConnectDocker for dependency injection.
+type connectDockerFn func(
+	ctx context.Context,
+	options *cli.ConnectOptions,
+	globalFlags *flags.GlobalFlags,
+	vClusterName string,
+	command []string,
+	log loftlog.Logger,
+) error
+
+// connectLogger drops the SDK's closing lines, which tell the user to use the temporary file.
+type connectLogger struct{ loftlog.Logger }
+
+func (connectLogger) Donef(string, ...any) {}
+
+func (connectLogger) WriteString(logrus.Level, string) {}
+
 // retryCleanupFn is the signature for the cleanup function called between
 // retry attempts to remove partially-created cluster state.
 type retryCleanupFn func(
@@ -149,6 +170,9 @@ type Provisioner struct {
 	valuesPath     string
 	disableFlannel bool
 	infraProvider  provider.Provider
+	// kubeconfig is the file the cluster is added to and removed from. Empty means the first
+	// KUBECONFIG entry, else ~/.kube/config; set it via WithKubeconfig.
+	kubeconfig string
 }
 
 // NewProvisioner constructs a new vCluster provisioner.
@@ -177,6 +201,14 @@ func NewProvisioner(
 	}
 }
 
+// WithKubeconfig sets the kubeconfig the cluster is added to on create and removed from on delete.
+// Returns the provisioner for chaining.
+func (p *Provisioner) WithKubeconfig(path string) *Provisioner {
+	p.kubeconfig = path
+
+	return p
+}
+
 // SetProvider sets the infrastructure provider for node operations.
 // This implements the ProviderAware interface.
 func (p *Provisioner) SetProvider(prov provider.Provider) {
@@ -195,8 +227,13 @@ func (p *Provisioner) SetProvider(prov provider.Provider) {
 func (p *Provisioner) Create(ctx context.Context, name string) error {
 	target := p.resolveName(name)
 
+	kubeconfigPath, err := k8s.ResolveKubeconfigPath(p.kubeconfig)
+	if err != nil {
+		return fmt.Errorf("resolve kubeconfig path: %w", err)
+	}
+
 	// Ensure required kernel modules are loaded (Linux only)
-	err := kernelmod.EnsureBrNetfilter(ctx, os.Stdout)
+	err = kernelmod.EnsureBrNetfilter(ctx, os.Stdout)
 	if err != nil {
 		return fmt.Errorf("failed to ensure kernel modules: %w", err)
 	}
@@ -229,7 +266,7 @@ func (p *Provisioner) Create(ctx context.Context, name string) error {
 		return err
 	}
 
-	return connectWithRetry(ctx, globalFlags, target, logger)
+	return connectWithRetry(ctx, globalFlags, target, kubeconfigPath, logger, cli.ConnectDocker)
 }
 
 // createWithRetry calls CreateDocker and retries on transient errors, deleting
@@ -292,7 +329,6 @@ func cleanupFailedCreate(
 ) {
 	deleteOpts := &cli.DeleteOptions{
 		Driver:         dockerDriver,
-		DeleteContext:  true,
 		IgnoreNotFound: true,
 	}
 
@@ -401,20 +437,63 @@ func removeDockerNetwork(
 	}
 }
 
-// connectWithRetry calls ConnectDocker in a retry loop to work around the SDK's
-// hardcoded 3-minute readiness timeout. Each attempt gets a fresh 3-minute
-// window; on retry the kubeconfig is already available so only the readiness
+// connectWithRetry adds the cluster to the kubeconfig. It calls ConnectDocker in a retry loop to
+// work around the SDK's hardcoded 3-minute readiness timeout. Each attempt gets a fresh 3-minute
+// window; on retry the cluster's own kubeconfig is already available so only the readiness
 // poll is retried.
+//
+// The SDK can only add to the file it picks itself, or overwrite a file. So it writes to a
+// temporary file here, which KSail merges into kubeconfigPath.
 func connectWithRetry(
 	ctx context.Context,
 	globalFlags *flags.GlobalFlags,
 	clusterName string,
+	kubeconfigPath string,
 	logger loftlog.Logger,
+	connect connectDockerFn,
 ) error {
-	connectOpts := &cli.ConnectOptions{
-		UpdateCurrent: true,
+	tempDir, err := os.MkdirTemp("", "ksail-vcluster-*")
+	if err != nil {
+		return fmt.Errorf("create a folder for the vCluster kubeconfig: %w", err)
 	}
 
+	defer func() { _ = os.RemoveAll(tempDir) }()
+
+	contextName := dockerContextName(clusterName)
+	connectOpts := &cli.ConnectOptions{
+		KubeConfig:            filepath.Join(tempDir, "kubeconfig"),
+		KubeConfigContextName: contextName,
+	}
+
+	err = connectAttempts(ctx, connectOpts, globalFlags, clusterName, logger, connect)
+	if err != nil {
+		return err
+	}
+
+	data, err := os.ReadFile(connectOpts.KubeConfig)
+	if err != nil {
+		return fmt.Errorf("read the vCluster kubeconfig: %w", err)
+	}
+
+	err = k8s.MergeKubeconfig(kubeconfigPath, data)
+	if err != nil {
+		return fmt.Errorf("merge vCluster kubeconfig: %w", err)
+	}
+
+	logger.Donef("Switched active kube context to %s in %s", contextName, kubeconfigPath)
+
+	return nil
+}
+
+// connectAttempts calls connect until it succeeds, at most connectMaxAttempts times.
+func connectAttempts(
+	ctx context.Context,
+	connectOpts *cli.ConnectOptions,
+	globalFlags *flags.GlobalFlags,
+	clusterName string,
+	logger loftlog.Logger,
+	connect connectDockerFn,
+) error {
 	var lastErr error
 
 	for attempt := range connectMaxAttempts {
@@ -425,8 +504,8 @@ func connectWithRetry(
 			)
 		}
 
-		lastErr = cli.ConnectDocker(
-			ctx, connectOpts, globalFlags, clusterName, nil, logger,
+		lastErr = connect(
+			ctx, connectOpts, globalFlags, clusterName, nil, connectLogger{logger},
 		)
 		if lastErr == nil {
 			return nil
@@ -460,7 +539,6 @@ func (p *Provisioner) Delete(ctx context.Context, name string) error {
 
 	opts := &cli.DeleteOptions{
 		Driver:         dockerDriver,
-		DeleteContext:  true,
 		IgnoreNotFound: true,
 	}
 
@@ -471,6 +549,11 @@ func (p *Provisioner) Delete(ctx context.Context, name string) error {
 	err = cli.DeleteDocker(ctx, nil, opts, globalFlags, target, logger)
 	if err != nil {
 		return fmt.Errorf("failed to delete vCluster: %w", err)
+	}
+
+	err = p.removeContext(target)
+	if err != nil {
+		logger.Warnf("vCluster %q is deleted, but its kubeconfig entry is not: %v", target, err)
 	}
 
 	return nil
@@ -516,6 +599,31 @@ func (p *Provisioner) Exists(ctx context.Context, name string) (bool, error) {
 	}
 
 	return slices.Contains(clusters, target), nil
+}
+
+// removeContext removes what Create added to the kubeconfig. The SDK would look in every file of
+// KUBECONFIG, but never in the one KSail was given.
+func (p *Provisioner) removeContext(clusterName string) error {
+	path, err := k8s.ResolveKubeconfigPath(p.kubeconfig)
+	if err != nil {
+		return fmt.Errorf("resolve kubeconfig path: %w", err)
+	}
+
+	entry := dockerContextName(clusterName)
+
+	err = k8s.CleanupKubeconfig(path, entry, entry, entry, io.Discard)
+	if err != nil {
+		return fmt.Errorf("clean up kubeconfig: %w", err)
+	}
+
+	return nil
+}
+
+// dockerContextName is the name of the context, cluster and user entries of a vCluster on Docker.
+func dockerContextName(clusterName string) string {
+	distribution := v1alpha1.DistributionVCluster
+
+	return distribution.ContextName(clusterName)
 }
 
 // --- internals ---

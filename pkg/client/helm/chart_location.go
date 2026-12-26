@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"path"
 	"strings"
 	"time"
 
@@ -13,10 +14,16 @@ import (
 	helmv4loader "helm.sh/helm/v4/pkg/chart/loader"
 	chartv2 "helm.sh/helm/v4/pkg/chart/v2"
 	helmv4cli "helm.sh/helm/v4/pkg/cli"
+	helmv4getter "helm.sh/helm/v4/pkg/getter"
 	helmv4registry "helm.sh/helm/v4/pkg/registry"
+	repov1 "helm.sh/helm/v4/pkg/repo/v1"
 )
 
 const chartRefParts = 2
+
+// registryVersionMismatch is part of Helm's error when the requested version is not, as
+// text, the tag of the oci:// URL. Helm exports no error value for it.
+const registryVersionMismatch = "chart reference and version mismatch"
 
 const (
 	// Retry configuration for chart acquisition on the render/template path.
@@ -219,20 +226,30 @@ func applyChartPathOptions(client any, opts helmv4action.ChartPathOptions) {
 	}
 }
 
-func (c *Client) locateOCIChart(ctx context.Context, spec *ChartSpec, client any) (string, error) {
-	registryClient, err := helmv4registry.NewClient()
-	if err != nil {
-		return "", fmt.Errorf("failed to create registry client: %w", err)
-	}
-
-	applyChartPathOptions(client, buildChartPathOptions(spec, ""))
-
+// newChartLocator prepares an Install or Upgrade client to locate a chart. It always
+// sets a registry client: the index of an HTTP repository can point to an oci:// URL.
+func newChartLocator(client any, opts helmv4action.ChartPathOptions) (chartLocator, error) {
 	locator, ok := client.(chartLocator)
 	if !ok {
-		return "", fmt.Errorf("%w: %T", errUnsupportedClientType, client)
+		return nil, fmt.Errorf("%w: %T", errUnsupportedClientType, client)
 	}
 
+	registryClient, err := helmv4registry.NewClient()
+	if err != nil {
+		return nil, fmt.Errorf("failed to create registry client: %w", err)
+	}
+
+	applyChartPathOptions(client, opts)
 	locator.SetRegistryClient(registryClient)
+
+	return locator, nil
+}
+
+func (c *Client) locateOCIChart(ctx context.Context, spec *ChartSpec, client any) (string, error) {
+	locator, err := newChartLocator(client, buildChartPathOptions(spec, ""))
+	if err != nil {
+		return "", err
+	}
 
 	chartPath, err := locateChartWithRetry(
 		ctx,
@@ -286,18 +303,17 @@ func (c *Client) locateChartFromRepo(
 	}()
 
 	opts := buildChartPathOptions(spec, spec.RepoURL)
-	applyChartPathOptions(client, opts)
 
-	// Use LocateChart to download the chart to cache and return the local path,
-	// retrying transient network failures so a cold-cache blip does not silently
-	// degrade the render (ksail#5371).
-	chartPath, err := locateChartWithRetry(
-		ctx,
-		chartLocateMaxRetries,
-		chartLocateRetryBaseWait,
-		chartLocateRetryMaxWait,
-		func() (string, error) { return opts.LocateChart(chartName, c.settings) },
-	)
+	chartPath, err := c.locateRepoChart(ctx, client, opts, chartName)
+	if err != nil && strings.Contains(err.Error(), registryVersionMismatch) {
+		// The index was read, but Helm refuses a range such as "25.x" for an oci:// URL.
+		// Ask for the version the index names instead.
+		opts.Version, err = c.registryVersionFromIndex(ctx, opts, chartName)
+		if err == nil {
+			chartPath, err = c.locateRepoChart(ctx, client, opts, chartName)
+		}
+	}
+
 	if err != nil {
 		return "", fmt.Errorf(
 			"failed to locate chart %q in repository %s: %w",
@@ -308,6 +324,67 @@ func (c *Client) locateChartFromRepo(
 	}
 
 	return chartPath, nil
+}
+
+// locateRepoChart downloads the chart to the cache and returns the local path, retrying
+// transient network failures so a cold-cache blip does not silently degrade the render
+// (ksail#5371).
+func (c *Client) locateRepoChart(
+	ctx context.Context,
+	client any,
+	opts helmv4action.ChartPathOptions,
+	chartName string,
+) (string, error) {
+	locator, err := newChartLocator(client, opts)
+	if err != nil {
+		return "", err
+	}
+
+	return locateChartWithRetry(
+		ctx,
+		chartLocateMaxRetries,
+		chartLocateRetryBaseWait,
+		chartLocateRetryMaxWait,
+		func() (string, error) { return locator.LocateChart(chartName, c.settings) },
+	)
+}
+
+// registryVersionFromIndex returns the tag of the oci:// URL that the repository index
+// gives for the requested version, retrying transient network failures.
+func (c *Client) registryVersionFromIndex(
+	ctx context.Context,
+	opts helmv4action.ChartPathOptions,
+	chartName string,
+) (string, error) {
+	chartURL, err := locateChartWithRetry(
+		ctx,
+		chartLocateMaxRetries,
+		chartLocateRetryBaseWait,
+		chartLocateRetryMaxWait,
+		func() (string, error) {
+			return repov1.FindChartInRepoURL(
+				opts.RepoURL,
+				chartName,
+				helmv4getter.All(c.settings),
+				repov1.WithChartVersion(opts.Version),
+				repov1.WithClientTLS(opts.CertFile, opts.KeyFile, opts.CaFile),
+				repov1.WithUsernamePassword(opts.Username, opts.Password),
+				repov1.WithInsecureSkipTLSVerify(opts.InsecureSkipTLSVerify),
+			)
+		},
+	)
+	if err != nil {
+		return "", err
+	}
+
+	reference, _, _ := strings.Cut(path.Base(chartURL), "@")
+
+	_, tag, _ := strings.Cut(reference, ":")
+	if tag == "" {
+		return "", fmt.Errorf("%w: %s", errNoRegistryVersion, chartURL)
+	}
+
+	return tag, nil
 }
 
 func parseChartRef(chartRef string) (string, string) {

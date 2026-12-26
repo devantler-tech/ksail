@@ -27,12 +27,16 @@ func MergeProvisionerDiff(main, provisioner *clusterupdate.UpdateResult) {
 	main.RebootRequired = appendUniqueChanges(
 		main.RebootRequired, provisioner.RebootRequired, existingFields,
 	)
+	main.WipeRequired = appendUniqueChanges(
+		main.WipeRequired, provisioner.WipeRequired, existingFields,
+	)
 	main.RecreateRequired = appendUniqueChanges(
 		main.RecreateRequired, provisioner.RecreateRequired, existingFields,
 	)
 	main.RollingRecreate = appendUniqueChanges(
 		main.RollingRecreate, provisioner.RollingRecreate, existingFields,
 	)
+	main.Notices = append(main.Notices, provisioner.Notices...)
 }
 
 // normalizeFieldName strips the "cluster." prefix for deduplication purposes,

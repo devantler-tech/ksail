@@ -19,6 +19,8 @@ type SchemaRefresh struct {
 	directory string
 	target    string
 	prepareMu sync.Mutex
+	// slowServers lets all clients of this refresh leave a server alone that takes too long.
+	slowServers slowServers
 }
 
 // DefaultSchemaCacheDir returns the stable cache shared by normal validation

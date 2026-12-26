@@ -54,7 +54,7 @@ func TestEnsureDefaultResources_ValidKubeconfig_NoCluster(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
 
-	err := argocdinstaller.EnsureDefaultResources(ctx, kubeconfig, 1*time.Second)
+	err := argocdinstaller.EnsureDefaultResources(ctx, kubeconfig, "", 1*time.Second)
 
 	require.Error(t, err)
 	// The error should be from waiting for resources since there's no actual cluster running.

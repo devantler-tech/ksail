@@ -16,6 +16,9 @@ var errShortWrite = errors.New("short write")
 // (on Windows it uses MoveFileEx with MOVEFILE_REPLACE_EXISTING), so a failed
 // rename is returned unchanged and never retried: the previous destination is
 // left intact and only the staging temp file is removed.
+//
+// With sudo, a file that belongs to the user who ran it keeps its owner, and any other file in a
+// folder of that user goes to them.
 func AtomicWriteFile(path string, data []byte, perm os.FileMode) error {
 	return atomicWriteFile(path, data, perm, os.Rename)
 }
@@ -41,12 +44,14 @@ func atomicWriteFile(
 		_ = os.Remove(tmpPath)
 	}()
 
-	chmodErr := os.Chmod(tmpPath, perm)
+	chmodErr := tmp.Chmod(perm)
 	if chmodErr != nil {
 		_ = tmp.Close()
 
 		return fmt.Errorf("set permissions: %w", chmodErr)
 	}
+
+	keepOwner(tmp, path)
 
 	bytesWritten, writeErr := tmp.Write(data)
 	if writeErr != nil {

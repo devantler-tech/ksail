@@ -12,7 +12,6 @@ import (
 	"strings"
 
 	"github.com/devantler-tech/ksail/v7/pkg/apis/cluster/v1alpha1"
-	"github.com/devantler-tech/ksail/v7/pkg/fsutil"
 	talosconfigmanager "github.com/devantler-tech/ksail/v7/pkg/fsutil/configmanager/talos"
 	"github.com/devantler-tech/ksail/v7/pkg/k8s"
 	"github.com/devantler-tech/ksail/v7/pkg/svc/provider/hetzner"
@@ -1075,7 +1074,9 @@ const (
 )
 
 // newSecretKubeclient builds a Kubernetes clientset from the provisioner's
-// configured kubeconfig for managing Hetzner-related secrets. purpose is woven
+// configured kubeconfig for managing Hetzner-related secrets. It names the cluster's
+// context, never the one that is selected in the file: that can be another cluster, which
+// would then get this cluster's secrets. purpose is woven
 // into the error messages to identify the calling context.
 func (p *Provisioner) newSecretKubeclient(purpose string) (kubernetes.Interface, error) {
 	if p.options.KubeconfigPath == "" {
@@ -1086,17 +1087,12 @@ func (p *Provisioner) newSecretKubeclient(purpose string) (kubernetes.Interface,
 		)
 	}
 
-	expandedPath, err := fsutil.ExpandHomePath(p.options.KubeconfigPath)
+	kubeconfigPath, kubeconfigContext, err := p.resolveKubeconfig(p.resolveClusterName(""))
 	if err != nil {
-		return nil, fmt.Errorf("expanding kubeconfig path for %s: %w", purpose, err)
+		return nil, fmt.Errorf("resolving kubeconfig for %s: %w", purpose, err)
 	}
 
-	kubeconfigPath, err := fsutil.EvalCanonicalPath(expandedPath)
-	if err != nil {
-		return nil, fmt.Errorf("canonicalizing kubeconfig path for %s: %w", purpose, err)
-	}
-
-	kubeclient, err := k8s.NewClientset(kubeconfigPath, p.options.KubeconfigContext)
+	kubeclient, err := k8s.NewClientset(kubeconfigPath, kubeconfigContext)
 	if err != nil {
 		return nil, fmt.Errorf("creating kubeclient for %s: %w", purpose, err)
 	}
@@ -1191,7 +1187,7 @@ func (p *Provisioner) updateHcloudSecret(
 	secretsClient corev1client.SecretInterface,
 	desiredData map[string][]byte,
 ) error {
-	retryErr := retry.RetryOnConflict(retry.DefaultRetry, func() error {
+	retryErr := k8s.RetryOnConflict(retry.DefaultRetry, func() error {
 		latest, getErr := secretsClient.Get(ctx, hcloudSecretName, metav1.GetOptions{})
 		if getErr != nil {
 			return fmt.Errorf("get hcloud secret for update: %w", getErr)
@@ -1249,11 +1245,8 @@ func (p *Provisioner) ensureAutoscalerSecret(
 		return false, err
 	}
 
-	changed, err := ApplyAutoscalerConfigSecret(
-		ctx,
-		kubeclient,
-		strconv.FormatInt(snapshotImageID, 10),
-		poolConfigs,
+	changed, err := p.storeAutoscalerTemplates(
+		ctx, kubeclient, strconv.FormatInt(snapshotImageID, 10), poolConfigs,
 	)
 	if err != nil {
 		return false, fmt.Errorf("applying autoscaler config secret: %w", err)
@@ -1270,6 +1263,21 @@ func (p *Provisioner) ensureAutoscalerSecret(
 	}
 
 	return changed, p.restartAutoscalerAfterConfigChange(ctx, kubeclient)
+}
+
+// storeAutoscalerTemplates writes pools to the cluster-autoscaler-config Secret with the
+// endpoint SANs their stored templates carry. It reports whether the Secret changed.
+func (p *Provisioner) storeAutoscalerTemplates(
+	ctx context.Context,
+	kubeclient kubernetes.Interface,
+	snapshotImageID string,
+	pools []AutoscalerPoolConfig,
+) (bool, error) {
+	return applyAutoscalerTemplates(ctx, kubeclient, snapshotImageID,
+		func(stored *corev1.Secret) []AutoscalerPoolConfig {
+			return p.keepTemplateEndpointSANs(stored, pools)
+		},
+	)
 }
 
 // buildAutoscalerPoolConfigs builds the per-pool autoscaler configs from the

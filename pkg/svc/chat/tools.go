@@ -23,6 +23,8 @@ func GetKSailToolMetadata(
 	opts := toolgen.DefaultOptions()
 	opts.OutputChan = outputChan
 	opts.SessionLog = sessionLog
+	// The chat refuses calls that choose the editor program, so the assistant is not offered the flag.
+	opts.ExcludeFlags = append(opts.ExcludeFlags, "editor")
 	// Run tools via the running binary instead of a PATH lookup of "ksail",
 	// so chat tool calls work regardless of how ksail was launched.
 	opts.ExecutablePath = toolgen.DefaultExecutablePath()

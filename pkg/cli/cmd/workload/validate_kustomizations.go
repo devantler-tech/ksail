@@ -13,6 +13,26 @@ import (
 	"github.com/spf13/cobra"
 )
 
+// runTree checks the kustomizations of a directory, if it has any, and warns about
+// the Flux variables in yamlFiles and elsewhere that this does not check.
+func (v *kustomizationValidator) runTree(
+	ctx context.Context,
+	cmd *cobra.Command,
+	kustomizations []string,
+	yamlFiles []string,
+	progressOpts []notify.ProgressOption,
+) error {
+	var err error
+
+	if len(kustomizations) > 0 || v.coverage != nil {
+		err = v.run(ctx, cmd, kustomizations, progressOpts)
+	}
+
+	v.warnUncheckedFluxVariables(cmd, yamlFiles)
+
+	return err
+}
+
 // run builds every kustomization directory in parallel, decides from those
 // outputs how Flux applies each folder, checks every folder in the form it is
 // applied, and runs the Kyverno pass. Render degradations are reported last so
@@ -76,7 +96,7 @@ func (v *kustomizationValidator) run(
 
 	v.sink.report(cmd)
 
-	err = errors.Join(err, kyvernoErr)
+	err = errors.Join(err, v.checkFluxVariables(cmd, bindingErr), kyvernoErr)
 	if err != nil {
 		return err
 	}
@@ -164,9 +184,14 @@ func (v *kustomizationValidator) checkForms(ctx context.Context, dir string) err
 	if !binding.composed() {
 		// Flux applies the folder as it is on disk, but builds it confined to the
 		// source: a reference outside the source fails there, so it fails here.
-		_, err := v.kustomize.BuildFlux(ctx, binding.root, dir, binding.object)
+		output, err := v.kustomize.BuildFlux(ctx, binding.root, dir, binding.object)
+		if err != nil {
+			return binding.wrap(err)
+		}
 
-		return binding.wrap(err)
+		binding.raw = output.Bytes()
+
+		return nil
 	}
 
 	data, attribution, err := binding.render(dir, v.composer(ctx))

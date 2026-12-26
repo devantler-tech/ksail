@@ -12,13 +12,11 @@ if [[ "$1 $2" == "cluster update" ]]; then
 			echo 'No changes detected'
 		else
 			printf 'Would reconcile distribution image at %s.\n' "$LIVE_TALOS_VERSION"
-			if [[ "$SCENARIO" == pre-config-drift && "$count" == 1 ]]; then
-				echo 'Would apply 1 in-place, 0 reboot-required, 0 recreate-required'
-			else
-				# Image reconciliation and the configuration summary are separate.
-				# A still-drifted image can accompany a clean configuration plan.
-				echo 'No changes detected'
-			fi
+			changes=1
+			[[ "$SCENARIO" != pre-config-drift || "$count" != 1 ]] || changes=2
+			printf 'Detected %s configuration changes:\n' "$changes"
+			echo '  🟡 distribution.image  running boot image  configured boot image  reboot-required'
+			[[ "$changes" == 1 ]] || echo '  🟢 cluster.workers  1  2  in-place'
 		fi
 	else
 		printf 'Distribution image reconciled at %s.\n' "$LIVE_TALOS_VERSION"

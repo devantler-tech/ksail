@@ -615,19 +615,13 @@ func TestDialWithRetryHonoursContextDeadline(t *testing.T) {
 
 	pair := mustGenerateKeyPair(t)
 
-	// Reserve a port, then close it so every attempt is refused.
-	listener, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatalf("listen: %v", err)
-	}
-
-	addr := listener.Addr().String()
-	_ = listener.Close()
+	// Port 1 is never handed out, so no other test can get these attempts.
+	const addr = "127.0.0.1:1"
 
 	ctx, cancel := context.WithTimeout(t.Context(), testCancelBudget)
 	defer cancel()
 
-	_, err = sshbootstrap.DialWithRetry(
+	_, err := sshbootstrap.DialWithRetry(
 		ctx,
 		dialOptions(addr, pair, pair.Signer.PublicKey()),
 		testRetryInterval,

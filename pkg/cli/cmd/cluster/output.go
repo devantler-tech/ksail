@@ -32,6 +32,8 @@ type ChangeJSON struct {
 	NewValue string `json:"newValue"`
 	Category string `json:"category"`
 	Reason   string `json:"reason"`
+	// Steps is how many version upgrades one after another reach the new version.
+	Steps int `json:"steps,omitempty"`
 }
 
 // DiffJSONOutput is the JSON representation of the diff result, emitted when
@@ -44,6 +46,7 @@ type DiffJSONOutput struct {
 	RollingRecreate      []ChangeJSON `json:"rollingRecreate"`
 	WipeRequired         []ChangeJSON `json:"wipeRequired"`
 	UnknownBaseline      []ChangeJSON `json:"unknownBaseline"`
+	Notices              []string     `json:"notices,omitempty"`
 	RequiresConfirmation bool         `json:"requiresConfirmation"`
 }
 
@@ -173,6 +176,7 @@ func diffToJSON(diff *clusterupdate.UpdateResult) DiffJSONOutput {
 				NewValue: change.NewValue,
 				Category: change.Category.String(),
 				Reason:   change.Reason,
+				Steps:    change.Steps,
 			}
 		}
 
@@ -187,6 +191,7 @@ func diffToJSON(diff *clusterupdate.UpdateResult) DiffJSONOutput {
 		RollingRecreate:      convertChanges(diff.RollingRecreate),
 		WipeRequired:         convertChanges(diff.WipeRequired),
 		UnknownBaseline:      convertChanges(diff.UnknownBaseline),
+		Notices:              diff.Notices,
 		RequiresConfirmation: diff.NeedsUserConfirmation(),
 	}
 }

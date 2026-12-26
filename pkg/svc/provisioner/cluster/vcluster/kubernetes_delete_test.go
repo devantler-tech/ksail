@@ -22,6 +22,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/labels"
+	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/kubernetes/fake"
 	kubescheme "k8s.io/client-go/kubernetes/scheme"
 	"k8s.io/client-go/rest"
@@ -57,6 +58,41 @@ func TestDeleteRejectsMissingConfiguredHostBeforeAnyMutation(t *testing.T) {
 	assert.Zero(t, ambientCalls.Load())
 }
 
+// A create that fails before the chart is installed leaves only the namespace behind.
+func TestDeleteRemovesOnlyItsOwnLeftoverNamespace(t *testing.T) {
+	const other = `{"metadata":{"name":"other","labels":{"app":"vcluster","release":"other"}}}`
+
+	for name, test := range map[string]struct {
+		labels map[string]string
+		others string
+		stays  bool
+	}{
+		"created by KSail":    {labels: kubernetesprovider.CommonLabels("fixture")},
+		"without labels":      {stays: true},
+		"for another cluster": {labels: kubernetesprovider.CommonLabels("prod"), stays: true},
+		"with another vCluster in it": {
+			labels: kubernetesprovider.CommonLabels("fixture"), others: other, stays: true,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			path, _ := unusedAmbientDeletionHost(t)
+			t.Setenv("KUBECONFIG", path)
+
+			selectedHost, _ := nestedVClusterHostWith(t, test.others)
+			host := fake.NewClientset(&corev1.Namespace{
+				Name: deletionFixtureNamespace, Labels: test.labels,
+			})
+			provisioner := newDeletionProvisionerOn(t, host, path, selectedHost.URL)
+
+			require.NoError(t, provisioner.Delete(t.Context(), "fixture"))
+
+			namespaces, err := host.CoreV1().Namespaces().List(t.Context(), metav1.ListOptions{})
+			require.NoError(t, err)
+			assert.Equal(t, test.stays, len(namespaces.Items) == 1)
+		})
+	}
+}
+
 func unusedAmbientDeletionHost(t *testing.T) (string, *atomic.Int32) {
 	t.Helper()
 
@@ -82,7 +118,16 @@ func newDeletionProvisioner(
 ) *vclusterprovisioner.KubernetesProvisioner {
 	t.Helper()
 
-	host := fake.NewClientset()
+	return newDeletionProvisionerOn(t, fake.NewClientset(), path, hostURL)
+}
+
+func newDeletionProvisionerOn(
+	t *testing.T,
+	host kubernetes.Interface,
+	path, hostURL string,
+) *vclusterprovisioner.KubernetesProvisioner {
+	t.Helper()
+
 	provider, err := kubernetesprovider.NewProvider(host, v1alpha1.OptionsKubernetes{})
 	require.NoError(t, err)
 
@@ -114,17 +159,25 @@ func setNestedTestHost(t *testing.T, path string, contents []byte, host string) 
 func emptyNestedVClusterHost(t *testing.T) (*httptest.Server, *atomic.Int32) {
 	t.Helper()
 
+	return nestedVClusterHostWith(t, "")
+}
+
+// nestedVClusterHostWith serves a host without the vCluster. Its namespace holds the given stateful
+// sets of others, as JSON.
+func nestedVClusterHostWith(t *testing.T, others string) (*httptest.Server, *atomic.Int32) {
+	t.Helper()
+
 	var hostLists atomic.Int32
 
 	selectedHost := httptest.NewServer(
 		http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 			writer.Header().Set("Content-Type", "application/json")
 
-			var kind string
+			var kind, items string
 
 			switch request.URL.Path {
 			case "/apis/apps/v1/namespaces/vcluster-fixture/statefulsets":
-				kind = "StatefulSetList"
+				kind, items = "StatefulSetList", others
 			case "/apis/apps/v1/namespaces/vcluster-fixture/deployments":
 				kind = "DeploymentList"
 			case "/api/v1/namespaces/vcluster-fixture/secrets":
@@ -144,7 +197,12 @@ func emptyNestedVClusterHost(t *testing.T) (*httptest.Server, *atomic.Int32) {
 
 			hostLists.Add(1)
 
-			_, _ = fmt.Fprintf(writer, `{"apiVersion":"apps/v1","kind":%q,"items":[]}`, kind)
+			_, _ = fmt.Fprintf(
+				writer,
+				`{"apiVersion":"apps/v1","kind":%q,"items":[%s]}`,
+				kind,
+				items,
+			)
 		}),
 	)
 	t.Cleanup(selectedHost.Close)

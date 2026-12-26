@@ -47,8 +47,10 @@ Use --refresh-schemas to fetch selected schemas into a temporary cache before ty
 placeholders. The persistent cache is updated only after the complete validation succeeds.
 This requires access to remote schema locations; unavailable selected schemas fail even
 when --ignore-missing-schemas is enabled. Kind exclusions still apply. Normal runs reuse
-the persistent cache without automatic expiry. Registry locations are tried in order: an
-unreachable earlier location can stop validation before a later cached schema is used.
+the persistent cache without automatic expiry. Registry locations are tried in order.
+When one refuses a request, a later location or a cached schema is used. Validation fails
+when no location delivers the schema and at least one of them could not be reached. With
+--refresh-schemas any refusal fails, because a later schema could be older.
 
 Use --schema-location-mode only to select exactly the supplied/configured locations,
 including derived CRD schemas, without implicit built-in or catalogue registries.

@@ -26,7 +26,7 @@ func WaitForControlPlaneReady(
 // SetNewControlPlaneClientset replaces newControlPlaneClientset with a stub and
 // returns a restore func.
 func SetNewControlPlaneClientset(
-	fn func(string) (kubernetes.Interface, error),
+	fn func(string, string) (kubernetes.Interface, error),
 ) func() {
 	original := newControlPlaneClientset
 	newControlPlaneClientset = fn

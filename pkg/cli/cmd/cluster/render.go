@@ -28,7 +28,26 @@ func reportNoApplicableChanges(cmd *cobra.Command, diff *clusterupdate.UpdateRes
 		return
 	}
 
+	if diff != nil && len(diff.Notices) > 0 {
+		notify.Infof(cmd.OutOrStdout(), "No changes applied")
+
+		return
+	}
+
 	notify.Infof(cmd.OutOrStdout(), "No changes detected")
+}
+
+// hasDifferences reports whether there is anything to show: a change, an unknown baseline or a notice.
+func hasDifferences(diff *clusterupdate.UpdateResult) bool {
+	return diff.TotalChanges() > 0 || diff.HasUnknownBaseline() || len(diff.Notices) > 0
+}
+
+// warnNotices shows the differences that an update cannot apply. They go to stderr, so they never
+// mix with JSON output.
+func warnNotices(cmd *cobra.Command, diff *clusterupdate.UpdateResult) {
+	for _, notice := range diff.Notices {
+		notify.Warningf(cmd.ErrOrStderr(), "%s", notice)
+	}
 }
 
 // reportDryRun prints a summary for dry-run mode and confirms no changes were applied.
@@ -36,10 +55,10 @@ func reportNoApplicableChanges(cmd *cobra.Command, diff *clusterupdate.UpdateRes
 // (displayChangesSummary already emits JSON when there is anything to report).
 func reportDryRun(cmd *cobra.Command, diff *clusterupdate.UpdateResult) error {
 	if getOutputFormat(cmd) == outputFormatJSON {
-		// displayChangesSummary already emitted JSON when there were changes or an
-		// unknown baseline. Only emit JSON here for the genuinely empty case so
+		// displayChangesSummary already emitted JSON when there were changes, an
+		// unknown baseline or a notice. Only emit JSON here for the genuinely empty case so
 		// CI/MCP still get a result.
-		if diff != nil && diff.TotalChanges() == 0 && !diff.HasUnknownBaseline() {
+		if diff != nil && !hasDifferences(diff) {
 			emitDiffJSON(cmd, diff)
 		}
 
@@ -81,13 +100,20 @@ func reportFailedChanges(cmd *cobra.Command, result *clusterupdate.UpdateResult)
 // Fields with no change are omitted.
 // When --output json is set, emits machine-readable JSON instead of the table.
 func displayChangesSummary(cmd *cobra.Command, diff *clusterupdate.UpdateResult) {
-	if diff.TotalChanges() == 0 && !diff.HasUnknownBaseline() {
+	warnNotices(cmd, diff)
+
+	if !hasDifferences(diff) {
 		return
 	}
 
 	if getOutputFormat(cmd) == outputFormatJSON {
 		emitDiffJSON(cmd, diff)
 
+		return
+	}
+
+	// The warnings above already say everything.
+	if diff.TotalChanges() == 0 && !diff.HasUnknownBaseline() {
 		return
 	}
 
@@ -169,12 +195,30 @@ func formatDiffTable(
 	return strings.TrimRight(block.String(), "\n")
 }
 
+// newValueWithSteps returns the new value, and for a version upgrade the number of steps to it.
+func newValueWithSteps(change clusterupdate.Change) string {
+	switch change.Steps {
+	case 0:
+		return change.NewValue
+	case 1:
+		return change.NewValue + " (1 step)"
+	default:
+		return fmt.Sprintf("%s (%d steps)", change.NewValue, change.Steps)
+	}
+}
+
 // appendChangesAsRows converts a slice of Changes into diffRows and appends
 // them to rows, returning the extended slice.
 func appendChangesAsRows(rows []diffRow, changes []clusterupdate.Change) []diffRow {
-	for _, c := range changes {
+	for _, change := range changes {
 		rows = append(rows, diffRow{
-			categoryIcon(c.Category), c.Field, c.OldValue, c.NewValue, c.Category.String(),
+			categoryIcon(
+				change.Category,
+			),
+			change.Field,
+			change.OldValue,
+			newValueWithSteps(change),
+			change.Category.String(),
 		})
 	}
 
@@ -288,21 +332,20 @@ func writeDataRows(
 }
 
 // confirmDisruptiveChanges prompts for confirmation when the diff contains
-// disruptive changes (node reboots or rolling node replacement) and consent
+// disruptive changes (node reboots, partition wipes or rolling node replacement) and consent
 // (--yes, or the deprecated --force) was not given. It returns whether rolling
 // node replacement is authorized and whether the update should proceed.
 //
 // Rolling replacement is authorized by consent OR an interactive confirmation.
 // It is reported separately from the destructive --force-drain (which governs
 // partition wipes and PDB-bypassing drains) so that confirming a rolling
-// replacement never implicitly authorizes a wipe that may be discovered during
-// apply and was not shown in the prompt.
+// replacement never implicitly authorizes a wipe.
 func confirmDisruptiveChanges(
 	cmd *cobra.Command,
 	diff *clusterupdate.UpdateResult,
 	consent bool,
 ) (bool, bool) {
-	if !diff.HasRebootRequired() && !diff.HasRollingRecreate() {
+	if !diff.HasRebootRequired() && !diff.HasWipeRequired() && !diff.HasRollingRecreate() {
 		return consent, true
 	}
 
@@ -317,37 +360,20 @@ func confirmDisruptiveChanges(
 	return consent || diff.HasRollingRecreate(), true
 }
 
-// promptForDisruptiveChanges warns about reboot-required and rolling-recreate
-// changes and prompts the user to confirm. It returns true when the user
+// promptForDisruptiveChanges warns about reboot-required, wipe-required and
+// rolling-recreate changes and prompts the user to confirm. It returns true when the user
 // consents to proceed.
 func promptForDisruptiveChanges(cmd *cobra.Command, diff *clusterupdate.UpdateResult) bool {
 	var block strings.Builder
 
-	if diff.HasRollingRecreate() {
-		fmt.Fprintf(
-			&block,
-			"%d change(s) require rolling node replacement (one node at a time):\n",
-			len(diff.RollingRecreate),
-		)
-
-		for _, change := range diff.RollingRecreate {
-			fmt.Fprintf(
-				&block, "  ⚠ %s: %s → %s. %s\n",
-				change.Field, change.OldValue, change.NewValue, change.Reason,
-			)
-		}
-	}
-
-	if diff.HasRebootRequired() {
-		fmt.Fprintf(&block, "%d change(s) require node reboots:\n", len(diff.RebootRequired))
-
-		for _, change := range diff.RebootRequired {
-			fmt.Fprintf(
-				&block, "  ⚠ %s: %s → %s. %s\n",
-				change.Field, change.OldValue, change.NewValue, change.Reason,
-			)
-		}
-	}
+	writePromptChanges(
+		&block, "%d change(s) require rolling node replacement (one node at a time):\n",
+		diff.RollingRecreate,
+	)
+	writePromptChanges(
+		&block, "%d change(s) wipe a disk partition on the nodes:\n", diff.WipeRequired,
+	)
+	writePromptChanges(&block, "%d change(s) require node reboots:\n", diff.RebootRequired)
 
 	notify.Warningf(cmd.OutOrStderr(), "%s", strings.TrimRight(block.String(), "\n"))
 
@@ -357,6 +383,26 @@ func promptForDisruptiveChanges(cmd *cobra.Command, diff *clusterupdate.UpdateRe
 	)
 
 	return confirm.PromptForConfirmation(cmd.OutOrStdout())
+}
+
+// writePromptChanges lists the changes of one kind under a heading that counts them.
+func writePromptChanges(
+	block *strings.Builder,
+	headingFormat string,
+	changes []clusterupdate.Change,
+) {
+	if len(changes) == 0 {
+		return
+	}
+
+	fmt.Fprintf(block, headingFormat, len(changes))
+
+	for _, change := range changes {
+		fmt.Fprintf(
+			block, "  ⚠ %s: %s → %s. %s\n",
+			change.Field, change.OldValue, change.NewValue, change.Reason,
+		)
+	}
 }
 
 // ErrRecreateConsentRequired is returned when an update would delete and

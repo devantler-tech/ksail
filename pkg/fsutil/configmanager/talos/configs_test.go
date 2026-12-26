@@ -600,6 +600,11 @@ func TestConfigs_WithCertSANs(t *testing.T) {
 		require.NoError(t, err)
 
 		assert.Contains(t, updated.ControlPlane().K8sAPIServerConfig().CertSANs(), "203.0.113.10")
+
+		// Talos refuses the API server's document on a worker.
+		for _, document := range updated.Worker().Documents() {
+			assert.NotEqual(t, "KubeAPIServerConfig", document.Kind())
+		}
 	})
 }
 

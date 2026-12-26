@@ -330,6 +330,38 @@ func TestListClustersReturnsClusters(t *testing.T) {
 	assert.Equal(t, "one", clusters[0].GetName())
 }
 
+// A cluster in a zone that did not answer must not look deleted.
+func TestListClustersRejectsAnIncompleteListing(t *testing.T) {
+	t.Parallel()
+
+	fake := &fakeClusterManager{
+		listFunc: func(*containerpb.ListClustersRequest) (*containerpb.ListClustersResponse, error) {
+			return &containerpb.ListClustersResponse{
+				Clusters:     []*containerpb.Cluster{{Name: "one"}},
+				MissingZones: []string{"us-central1-a"},
+			}, nil
+		},
+	}
+
+	client := newTestClient(t, fake)
+
+	_, err := client.ListClusters(t.Context(), "proj", "-")
+
+	require.ErrorIs(t, err, gke.ErrIncompleteListing)
+	require.ErrorContains(t, err, "us-central1-a")
+
+	_, _, err = client.FindCluster(t.Context(), "proj", "-", "two")
+
+	require.ErrorIs(t, err, gke.ErrIncompleteListing)
+
+	// The missing zone does not matter for a cluster that another zone has.
+	cluster, found, err := client.FindCluster(t.Context(), "proj", "-", "one")
+
+	require.NoError(t, err)
+	assert.True(t, found)
+	assert.Equal(t, "one", cluster.GetName())
+}
+
 func TestListClustersWrapsError(t *testing.T) {
 	t.Parallel()
 

@@ -6,11 +6,11 @@
 
 /* Typography */
 :root {
-  --sl-font: "Hanken Grotesque", -apple-system, blinkmacsystemfont, "Segoe UI", roboto, helvetica, arial, sans-serif;
-  --sl-font-mono: "JetBrains Mono", ui-monospace, sfmono-regular, menlo, consolas, monospace;
+  --sl-font: -apple-system, blinkmacsystemfont, "Segoe UI", roboto, helvetica, arial, sans-serif;
+  --sl-font-mono: "JetBrains Mono Variable", ui-monospace, sfmono-regular, menlo, consolas, monospace;
 
   /* Distinctive display face for headings and the hero. */
-  --ksail-font-display: "Bricolage Grotesque", var(--sl-font);
+  --ksail-font-display: "Bricolage Grotesque Variable", var(--sl-font);
 
   /* Brand accents, theme-independent. */
   --ksail-cyan: #2ec4e6;
