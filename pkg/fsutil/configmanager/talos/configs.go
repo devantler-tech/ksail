@@ -11,8 +11,10 @@ import (
 
 	talosconfig "github.com/siderolabs/talos/pkg/machinery/config"
 	"github.com/siderolabs/talos/pkg/machinery/config/bundle"
+	taloscontainer "github.com/siderolabs/talos/pkg/machinery/config/container"
 	"github.com/siderolabs/talos/pkg/machinery/config/generate"
 	"github.com/siderolabs/talos/pkg/machinery/config/generate/secrets"
+	"github.com/siderolabs/talos/pkg/machinery/config/types/k8s"
 	talosruntime "github.com/siderolabs/talos/pkg/machinery/config/types/runtime"
 	"github.com/siderolabs/talos/pkg/machinery/config/types/v1alpha1"
 )
@@ -49,6 +51,9 @@ type Configs struct {
 	endpoint string
 	// patches is stored for regeneration with a new name.
 	patches []Patch
+	// Keep the live Hetzner inventory separate from user patches. Talos appends
+	// SAN lists, so replaying a previous inventory retains removed addresses.
+	hetznerSANs []string
 	// nameOverride reapplies the selected name after configured patches during
 	// regeneration, without exporting those internal overrides to providers.
 	nameOverride bool
@@ -306,8 +311,7 @@ func (c *Configs) WithEndpoint(endpointIP string) (*Configs, error) {
 // WithCertSANs creates a new Configs whose Kubernetes API server and machine certificates include
 // the given Subject Alternative Names, preserving the existing PKI. This is needed when the
 // Kubernetes API is reached via a stable exposure address (NodePort/LoadBalancer/Gateway) that
-// differs from the in-cluster addresses. Pass the full SAN set (e.g. loopback + exposure address),
-// since the patch replaces the certSANs list rather than appending to it.
+// differs from the in-cluster addresses. Talos appends these to configured names.
 //
 // Returns a new Configs instance; the original is not modified. Returns the original unchanged
 // when sans is empty.
@@ -325,6 +329,107 @@ func (c *Configs) WithCertSANs(sans []string) (*Configs, error) {
 
 		return c.preserveSecrets(params)
 	})
+}
+
+// WithHetznerEndpointSANs replaces only the inventory generated for the floating endpoint.
+func (c *Configs) WithHetznerEndpointSANs(sans []string) (*Configs, error) {
+	return c.regenerate(func(params *regenParams) error {
+		params.hetznerSANs = slices.Clone(sans)
+
+		return c.preserveSecrets(params)
+	})
+}
+
+// Workers connect to the endpoint but never serve it. Keep the generated
+// addresses out of both static workers and the pre-scaling autoscaler template.
+// Each certificate can already have a different subset in the user's patches.
+func addHetznerEndpointSANs(configs *Configs, names []string) error {
+	if len(names) == 0 {
+		return nil
+	}
+
+	modern := configs.versionContract != nil &&
+		configs.versionContract.MultidocKubernetesConfigSupported()
+
+	controlPlane, err := configs.ControlPlane().PatchV1Alpha1(func(cfg *v1alpha1.Config) error {
+		machine := cfg.MachineConfig
+
+		machine.MachineCertSANs = appendMissingNames(machine.MachineCertSANs, names)
+		if !modern {
+			addLegacyEndpointNames(cfg.ClusterConfig, names)
+		}
+
+		return nil
+	})
+	if err != nil {
+		return fmt.Errorf("add control-plane endpoint names: %w", err)
+	}
+
+	if modern {
+		controlPlane, err = taloscontainer.PatchDocument(
+			controlPlane,
+			func(server *k8s.KubeAPIServerConfigV1Alpha1) error {
+				server.PodCertExtraSANs = appendMissingNames(server.PodCertExtraSANs, names)
+
+				return nil
+			},
+		)
+		if err != nil {
+			return fmt.Errorf("add API server endpoint names: %w", err)
+		}
+	}
+
+	configs.bundle.ControlPlaneCfg = controlPlane
+
+	return nil
+}
+
+//nolint:staticcheck // Talos before 1.14 stores these names in the v1alpha1 API server section.
+func addLegacyEndpointNames(cluster *v1alpha1.ClusterConfig, names []string) {
+	if cluster.APIServerConfig == nil {
+		cluster.APIServerConfig = &v1alpha1.APIServerConfig{}
+	}
+
+	api := cluster.APIServerConfig
+	api.ExtraCertSANs = appendMissingNames(api.ExtraCertSANs, names)
+}
+
+func appendMissingNames(configured, generated []string) []string {
+	for _, name := range generated {
+		if !slices.Contains(configured, name) {
+			configured = append(configured, name)
+		}
+	}
+
+	return configured
+}
+
+// WithHetznerReplacement adds the newly allocated address to the prepared inventory.
+func (c *Configs) WithHetznerReplacement(address string) (*Configs, error) {
+	return c.WithHetznerEndpointSANs(append(slices.Clone(c.hetznerSANs), address))
+}
+
+// HetznerControlPlane renders the stable endpoint and this server's direct
+// address. A peer joining or leaving must not change this server's certificate.
+func (c *Configs) HetznerControlPlane(address string) (talosconfig.Provider, error) {
+	if len(c.hetznerSANs) == 0 {
+		return c.ControlPlane(), nil
+	}
+
+	if address == "" || address == c.endpoint || !slices.Contains(c.hetznerSANs, address) ||
+		c.endpoint == "" || !slices.Contains(c.hetznerSANs, c.endpoint) {
+		return nil, fmt.Errorf(
+			"%w: control plane missing from floating endpoint inventory",
+			ErrInvalidPatch,
+		)
+	}
+
+	local, err := c.WithHetznerEndpointSANs([]string{c.endpoint, address})
+	if err != nil {
+		return nil, err
+	}
+
+	return local.ControlPlane(), nil
 }
 
 // WithKubernetesNetwork sets the pod and service networks for both node roles,
@@ -1107,6 +1212,7 @@ type regenParams struct {
 	networkCIDR       string
 	endpoint          string
 	patches           []Patch
+	hetznerSANs       []string
 	secrets           *secrets.Bundle
 	versionContract   *talosconfig.VersionContract
 	factory           factoryConfig
@@ -1134,6 +1240,7 @@ func (c *Configs) snapshot() regenParams {
 		networkCIDR:       networkCIDR,
 		endpoint:          c.endpoint,
 		patches:           c.patches,
+		hetznerSANs:       c.hetznerSANs,
 		secrets:           nil,
 		versionContract:   c.versionContract,
 		factory:           c.factory,
@@ -1183,7 +1290,13 @@ func (c *Configs) regenerate(mutate func(*regenParams) error) (*Configs, error) 
 		return nil, err
 	}
 
+	err = addHetznerEndpointSANs(updated, params.hetznerSANs)
+	if err != nil {
+		return nil, err
+	}
+
 	updated.patches = params.patches
+	updated.hetznerSANs = params.hetznerSANs
 	updated.nameOverride = params.nameOverride
 
 	return updated, nil

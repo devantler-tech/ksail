@@ -535,7 +535,7 @@ func (p *Provisioner) applyConfigToNode(
 
 	p.logf("  Applying config to %s (%s)...\n", server.Name, serverIP)
 
-	cfgBytes, err := marshalConfigWithHostname(config, server.Name)
+	cfgBytes, err := p.marshalHetznerNode(config, server.Name, serverIP)
 	if err != nil {
 		return err
 	}
@@ -551,6 +551,21 @@ func (p *Provisioner) applyConfigToNode(
 	p.logf("  ✓ Config applied to %s\n", server.Name)
 
 	return nil
+}
+
+func (p *Provisioner) marshalHetznerNode(
+	config talosconfig.Provider, serverName, serverIP string,
+) ([]byte, error) {
+	if config != nil && p.floatingIPEnabled() && config == p.configForRole(RoleControlPlane) {
+		local, err := p.talosConfigs.HetznerControlPlane(serverIP)
+		if err != nil {
+			return nil, fmt.Errorf("render first-boot endpoint names: %w", err)
+		}
+
+		config = local
+	}
+
+	return marshalConfigWithHostname(config, serverName)
 }
 
 // marshalConfigWithHostname marshals the role config to bytes and overlays the

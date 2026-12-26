@@ -1484,7 +1484,7 @@ func HasControlPlanePKIForTest(provider talosconfig.Provider) bool {
 // calls it once the endpoint is known) and then the per-node marshalling
 // applyConfigToNode sends to the first node of each role.
 func (p *Provisioner) HetznerCreateNodeConfigsForTest(
-	clusterName, endpointIP string,
+	clusterName, endpointIP, direct string,
 	certSANs []string,
 ) ([]byte, []byte, error) {
 	err := p.regenerateHetznerEndpointConfigs(endpointIP, certSANs)
@@ -1504,7 +1504,7 @@ func (p *Provisioner) HetznerCreateNodeConfigsForTest(
 		return nil, nil, err
 	}
 
-	controlPlane, err := marshalConfigWithHostname(configBundle.ControlPlane(), cpName)
+	controlPlane, err := p.marshalHetznerNode(configBundle.ControlPlane(), cpName, direct)
 	if err != nil {
 		return nil, nil, err
 	}

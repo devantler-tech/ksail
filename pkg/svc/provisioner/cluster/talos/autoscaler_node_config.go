@@ -90,8 +90,12 @@ func (p *Provisioner) buildDesiredConfigForNode(
 	running, secretsSource talosconfig.Provider,
 	node nodeWithRole,
 ) (talosconfig.Provider, error) {
+	if p.floatingIPEnabled() && node.Role == RoleControlPlane && node.IP == "" {
+		return nil, ErrNodeNoReachableAddress
+	}
+
 	if node.AutoscalerPool == "" {
-		return p.buildDesiredNodeConfig(running, secretsSource, node.Role)
+		return p.buildDesiredConfigAtAddress(running, secretsSource, node)
 	}
 
 	pool, err := p.autoscalerNodePool(node.AutoscalerPool)
