@@ -39,6 +39,8 @@ type restoreFlags struct {
 	existingResourcePolicy string
 	dryRun                 bool
 	name                   string
+	// kubeContext is the resolved context of the cluster to restore into.
+	kubeContext string
 }
 
 // NewRestoreCmd creates the cluster restore command.
@@ -90,7 +92,7 @@ Example:
 	cmd.Flags().StringVar(
 		&flags.name, "name", "",
 		"Name of the cluster to restore into (resolves the kubeconfig like the other "+
-			"cluster commands; defaults to the current kubeconfig context when unset)",
+			"cluster commands; defaults to the context in ksail.yaml, else the selected one)",
 	)
 
 	return cmd
@@ -166,6 +168,8 @@ func buildRestorer(
 		return nil, err
 	}
 
+	flags.kubeContext = kubeContext
+
 	return backupsvc.NewRestorer(backupsvc.RestoreOptions{
 		KubeconfigPath:         kubeconfigPath,
 		Context:                kubeContext,
@@ -179,6 +183,7 @@ func buildRestorer(
 func printRestoreHeader(writer io.Writer, flags *restoreFlags) {
 	_, _ = fmt.Fprintf(writer, "Starting cluster restore...\n")
 	_, _ = fmt.Fprintf(writer, "   Input: %s\n", flags.inputPath)
+	printTargetContext(writer, flags.kubeContext)
 	_, _ = fmt.Fprintf(
 		writer, "   Policy: %s\n", flags.existingResourcePolicy,
 	)

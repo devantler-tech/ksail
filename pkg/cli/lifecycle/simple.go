@@ -208,7 +208,7 @@ func resolveAWSRegion(
 // ResolveClusterInfo resolves the cluster name, provider, and kubeconfig from flags, config, or kubeconfig.
 // Priority for cluster name: flag > config > kubeconfig context.
 // Priority for provider: flag > config > default (Docker).
-// Priority for kubeconfig: flag > env (KUBECONFIG) > config > default (~/.kube/config).
+// Priority for kubeconfig: flag > config > env (KUBECONFIG) > default (~/.kube/config).
 //
 // When cmd is non-nil, the --config persistent flag is honored for config loading.
 //
@@ -314,6 +314,10 @@ func loadConfig(
 	})
 	if err != nil {
 		return nil, nil, fmt.Errorf("load cluster config: %w", err)
+	}
+
+	if cmd != nil {
+		cfgManager.WarnUnknownKeys(cmd)
 	}
 
 	if cfg == nil || !cfgManager.IsConfigFileFound() {

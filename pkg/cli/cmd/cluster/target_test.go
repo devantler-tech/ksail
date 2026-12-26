@@ -1,7 +1,10 @@
 package cluster_test
 
 import (
+	"bytes"
 	"io"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/devantler-tech/ksail/v7/pkg/cli/cmd/cluster"
@@ -9,6 +12,8 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"k8s.io/client-go/tools/clientcmd"
+	clientcmdapi "k8s.io/client-go/tools/clientcmd/api"
 )
 
 func TestBackupAndRestoreFindTheNamedCluster(t *testing.T) {
@@ -95,5 +100,61 @@ func TestAnEmptyNameIsRefused(t *testing.T) {
 		command.SetOut(io.Discard)
 		command.SetErr(io.Discard)
 		require.ErrorContains(t, command.Execute(), "--name is empty")
+	}
+}
+
+// TestBackupAndRestoreFollowTheProject reproduces #9346: a restore went into the selected cluster,
+// although ksail.yaml named another one.
+//
+
+func TestBackupAndRestoreFollowTheProject(t *testing.T) {
+	for name, test := range map[string]struct {
+		connection string
+		args       []string
+		want       string
+	}{
+		"context in ksail.yaml":    {connection: "\n      context: kind-mine", want: "kind-mine"},
+		"no context in ksail.yaml": {want: "kind-other"},
+		"--name wins": {
+			connection: "\n      context: kind-mine", args: []string{"--name", "third"},
+			want: "kind-third",
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			t.Chdir(dir)
+			t.Setenv("KUBECONFIG", "")
+
+			config := clientcmdapi.NewConfig()
+			config.CurrentContext = "kind-other"
+
+			for _, contextName := range []string{"kind-mine", "kind-other", "kind-third"} {
+				config.Clusters[contextName] = &clientcmdapi.Cluster{Server: "https://127.0.0.1:1"}
+				config.Contexts[contextName] = &clientcmdapi.Context{Cluster: contextName}
+			}
+
+			require.NoError(t, clientcmd.WriteToFile(*config, "kubeconfig"))
+			require.NoError(t, os.WriteFile("ksail.yaml", []byte(`apiVersion: ksail.io/v1alpha1
+kind: Cluster
+metadata:
+  name: mine
+spec:
+  cluster:
+    connection:
+      kubeconfig: `+filepath.Join(dir, "kubeconfig")+test.connection+"\n"), 0o600))
+
+			for _, command := range []*cobra.Command{cluster.NewBackupCmd(), cluster.NewRestoreCmd()} {
+				var output bytes.Buffer
+
+				command.SetArgs(append([]string{"archive.tar.gz"}, test.args...))
+				command.SetOut(&output)
+				command.SetErr(&output)
+
+				// No cluster answers here, so only the context that they show matters.
+				_ = command.Execute()
+
+				assert.Contains(t, output.String(), "Context: "+test.want+"\n", command.Name())
+			}
+		})
 	}
 }

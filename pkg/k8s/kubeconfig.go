@@ -30,6 +30,22 @@ const kubeconfigDirMode = 0o700
 //
 // This prevents data loss when multiple clusters share the same kubeconfig file.
 func MergeKubeconfig(kubeconfigPath string, newKubeconfigData []byte) error {
+	return mergeKubeconfigFile(kubeconfigPath, newKubeconfigData, false)
+}
+
+// MergeRefreshedKubeconfig is MergeKubeconfig for new credentials of a cluster the file may
+// already hold. It keeps the current context the user selected, so refreshing one cluster does
+// not send kubectl to it. A file that selects no context, or one that does not exist, gets the
+// new config's current context.
+func MergeRefreshedKubeconfig(kubeconfigPath string, newKubeconfigData []byte) error {
+	return mergeKubeconfigFile(kubeconfigPath, newKubeconfigData, true)
+}
+
+func mergeKubeconfigFile(
+	kubeconfigPath string,
+	newKubeconfigData []byte,
+	keepCurrentContext bool,
+) error {
 	newConfig, err := clientcmd.Load(newKubeconfigData)
 	if err != nil {
 		return fmt.Errorf("failed to parse new kubeconfig: %w", err)
@@ -39,7 +55,7 @@ func MergeKubeconfig(kubeconfigPath string, newKubeconfigData []byte) error {
 	// requires the parent to exist).
 	kubeconfigDir := filepath.Dir(kubeconfigPath)
 	if kubeconfigDir != "" && kubeconfigDir != "." {
-		mkdirErr := os.MkdirAll(kubeconfigDir, kubeconfigDirMode)
+		mkdirErr := fsutil.MkdirAll(kubeconfigDir, kubeconfigDirMode)
 		if mkdirErr != nil {
 			return fmt.Errorf("failed to create kubeconfig directory: %w", mkdirErr)
 		}
@@ -56,7 +72,7 @@ func MergeKubeconfig(kubeconfigPath string, newKubeconfigData []byte) error {
 		return fmt.Errorf("failed to load existing kubeconfig: %w", err)
 	}
 
-	mergeKubeconfigEntries(existing, newConfig)
+	mergeKubeconfigEntries(existing, newConfig, keepCurrentContext)
 
 	result, err := clientcmd.Write(*existing)
 	if err != nil {
@@ -72,8 +88,9 @@ func MergeKubeconfig(kubeconfigPath string, newKubeconfigData []byte) error {
 }
 
 // mergeKubeconfigEntries copies clusters, contexts, and users from src into dst,
-// overwriting entries with the same keys. It also updates the current context.
-func mergeKubeconfigEntries(dst, src *api.Config) {
+// overwriting entries with the same keys. It also updates the current context, unless
+// keepCurrentContext is set and dst selects a context that exists.
+func mergeKubeconfigEntries(dst, src *api.Config, keepCurrentContext bool) {
 	if dst.Clusters == nil {
 		dst.Clusters = make(map[string]*api.Cluster)
 	}
@@ -91,6 +108,11 @@ func mergeKubeconfigEntries(dst, src *api.Config) {
 	}
 
 	maps.Copy(dst.AuthInfos, src.AuthInfos)
+
+	_, selected := dst.Contexts[dst.CurrentContext]
+	if keepCurrentContext && selected {
+		return
+	}
 
 	if src.CurrentContext != "" {
 		dst.CurrentContext = src.CurrentContext
@@ -526,7 +548,7 @@ func GetKubeconfigCurrentContext(kubeconfigPath string) (string, error) {
 	// has not been created yet would receive an error rather than the documented empty
 	// string for "no current context".
 	if kubeconfigDir := filepath.Dir(kubeconfigPath); kubeconfigDir != "" && kubeconfigDir != "." {
-		mkdirErr := os.MkdirAll(kubeconfigDir, kubeconfigDirMode)
+		mkdirErr := fsutil.MkdirAll(kubeconfigDir, kubeconfigDirMode)
 		if mkdirErr != nil {
 			return "", fmt.Errorf("create kubeconfig directory: %w", mkdirErr)
 		}

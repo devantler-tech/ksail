@@ -16,7 +16,7 @@ func TestEnsureDefaultResources_NilContext(t *testing.T) {
 	t.Parallel()
 
 	//nolint:staticcheck // Intentionally passing nil context to test the nil-context guard.
-	err := argocdinstaller.EnsureDefaultResources(nil, "/fake/kubeconfig", 5*time.Second)
+	err := argocdinstaller.EnsureDefaultResources(nil, "/fake/kubeconfig", "", 5*time.Second)
 
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "context is nil")

@@ -195,6 +195,10 @@ type ResolveRegistryOptions struct {
 	// lookups and credential merging. When nil, a default bundle is derived from
 	// ClusterConfig's Connection settings (falling back to default loading rules).
 	Clients *Clients
+	// Project is the project that pushes. When set, a configured local address must not be served by the
+	// registry of another cluster, and an address read from the selected cluster must not be another
+	// cluster's. An address from the --registry flag or KSAIL_REGISTRY is not checked.
+	Project *Project
 }
 
 // clientsForOptions returns the explicit Clients bundle when provided, otherwise
@@ -233,12 +237,22 @@ func ResolveRegistry(ctx context.Context, opts ResolveRegistryOptions) (*Info, e
 	// Priority 2: Config file (ksail.yaml localRegistry)
 	info, err = resolveFromConfig(opts.ClusterConfig)
 	if err == nil {
+		err = checkRegistryOwner(ctx, opts.Project, info)
+		if err != nil {
+			return nil, err
+		}
+
 		return info, nil
 	}
 
 	// Priority 3: Cluster GitOps resources (FluxInstance or ArgoCD Application)
 	info, err = resolveFromGitOps(ctx, clients, opts.ClusterConfig)
 	if err == nil {
+		err = checkGitOpsOwner(ctx, opts, clients, info)
+		if err != nil {
+			return nil, err
+		}
+
 		return info, nil
 	}
 

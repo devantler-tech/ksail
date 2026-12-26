@@ -115,9 +115,13 @@ Previews all detected configuration changes without applying them. Each change i
 
 - 🟢 **In-place** — applied without disruption
 - 🟡 **Reboot-required** — applied but requires node reboots
+- 🟠 **Rolling recreate** — replaces nodes one at a time
+- ⚠️ **Wipe-required** — wipes a disk partition on the nodes; refused without `--force-drain`
 - 🔴 **Recreate-required** — requires full cluster recreation
 
-Outputs `No changes detected` when configuration is already in sync.
+A version upgrade that the update would do is listed too, with the old version, the new version and the number of upgrade steps. That includes clusters without a pinned version, which follow the newest supported release.
+
+Outputs `No changes detected` when configuration and versions are already in sync.
 
 ### What happens when I run `ksail cluster update` with no changes?
 
@@ -209,6 +213,10 @@ KSail is **source-available**, not open source by the [OSI definition](https://o
 ### What counts as "competing"?
 
 The [PolyForm Shield license](https://polyformproject.org/licenses/shield/1.0.0) defines competition broadly: goods and services compete even across different interfaces, platforms, or programming languages, and even when provided free of charge. If you market a product as a practical substitute for KSail, it competes.
+
+### May I use the KSail name?
+
+The license covers the code, not the name. You may say that your work uses KSail or is compatible with it. Please don't name your own product after KSail, or suggest that Devantler Tech made or approved it.
 
 ### How does the license affect contributors?
 

@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -11,7 +12,9 @@ import (
 	"github.com/devantler-tech/ksail/v7/pkg/svc/provider/hetzner"
 	"github.com/devantler-tech/ksail/v7/pkg/svc/provisioner/cluster/clusterupdate"
 	"github.com/hetznercloud/hcloud-go/v2/hcloud"
+	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
 )
 
@@ -42,10 +45,12 @@ const autoscalerRolloutTimeout = 5 * time.Minute
 // *creation*, so KSail does not provision replacements here — it removes the stale
 // nodes gracefully (cordon + drain via the eviction API, honoring PodDisruption
 // Budgets) and lets the autoscaler bring up fresh nodes from the new template on
-// demand. Compute-only autoscaler nodes hold no persistent storage and no etcd
-// membership, so replace-by-recreation is the idiomatic, lossless path. A server of a
-// pool that is no longer configured has no autoscaler to replace it, so it is reported
-// on result and never drained or deleted (listAutoscalerServers).
+// demand. Autoscaler nodes hold no etcd membership, but they can hold Longhorn volume
+// copies, and deleting the server destroys those. waitForPoolServerStorage therefore
+// stops the recycle, with the server left running, unless every volume keeps its full
+// number of copies without it. A server of a pool that is no longer configured has no
+// autoscaler to replace it, so it is reported on result and never drained or deleted
+// (listAutoscalerServers).
 func (p *Provisioner) recycleAutoscalerNodes(
 	ctx context.Context,
 	clusterName string,
@@ -97,7 +102,12 @@ func (p *Provisioner) recycleAutoscalerNodesWithImageCheck(
 		return err
 	}
 
-	return p.recycleAutoscalerServers(ctx, clientset, hzProvider, ordered)
+	storage, err := p.newDynamicClient(clusterName)
+	if err != nil {
+		return err
+	}
+
+	return p.recycleAutoscalerServers(ctx, clientset, storage, hzProvider, ordered)
 }
 
 // Inspect every live image before authorizing a drain. A successful replacement
@@ -316,17 +326,22 @@ func (p *Provisioner) applyInPlaceToAutoscalerNodes(
 func (p *Provisioner) recycleAutoscalerServers(
 	ctx context.Context,
 	clientset kubernetes.Interface,
+	storage dynamic.Interface,
 	hzProvider *hetzner.Provider,
 	ordered []*hcloud.Server,
 ) error {
 	_, _ = fmt.Fprintf(p.logWriter,
 		"Recycling %d autoscaler node(s) so they follow the new baseline...\n", len(ordered))
 
+	recycled := map[string]bool{}
+
 	for idx, server := range ordered {
 		_, _ = fmt.Fprintf(p.logWriter,
 			"  [%d/%d] Recycling autoscaler node %s...\n", idx+1, len(ordered), server.Name)
 
-		recycleErr := p.recycleSingleAutoscalerNode(ctx, clientset, hzProvider, server)
+		recycleErr := p.recycleSingleAutoscalerNode(
+			ctx, clientset, storage, hzProvider, server, recycled,
+		)
 		if recycleErr != nil {
 			return fmt.Errorf("recycling autoscaler node %s: %w", server.Name, recycleErr)
 		}
@@ -337,38 +352,144 @@ func (p *Provisioner) recycleAutoscalerServers(
 	return nil
 }
 
-// recycleSingleAutoscalerNode performs the cordon → drain → delete sequence for a
-// single autoscaler-managed server. It does not provision a replacement; the
-// cluster-autoscaler does that from the refreshed template when workloads need it.
+// recycleSingleAutoscalerNode performs the storage check → cordon → drain → storage
+// check → delete sequence for a single autoscaler-managed server. It does not provision
+// a replacement; the cluster-autoscaler does that from the refreshed template when
+// workloads need it. The names of a deleted server are added to recycled.
 func (p *Provisioner) recycleSingleAutoscalerNode(
 	ctx context.Context,
 	clientset kubernetes.Interface,
+	storage dynamic.Interface,
 	hzProvider *hetzner.Provider,
 	server *hcloud.Server,
+	recycled map[string]bool,
 ) error {
 	serverIP, addrErr := p.hetznerNodeAddress(server)
 	if addrErr != nil {
 		return fmt.Errorf("resolving address for %s: %w", server.Name, addrErr)
 	}
 
-	// 1. Cordon and drain the outgoing node before removing it.
+	// 1. Check storage before the drain, so a server that must stay is not disturbed.
+	outgoing, closedBefore, namesErr := p.resolvePoolServer(ctx, clientset, server, serverIP)
+	if namesErr != nil {
+		return namesErr
+	}
+
+	names := poolServerNames{outgoing: outgoing, recycled: recycled}
+
+	storageErr := p.waitForPoolServerStorage(
+		ctx, clientset, storage, names, p.drainTimeout(),
+	)
+	if storageErr != nil {
+		return storageErr
+	}
+
+	// 2. Cordon and drain the outgoing node before removing it.
 	nodeName, drainErr := p.drainResolvedNode(ctx, clientset, serverIP)
 	if drainErr != nil {
 		return drainErr
 	}
 
-	// 2. Delete the outgoing Hetzner server.
+	// 3. Check again: the drain detached volumes and took time.
+	storageErr = p.waitForPoolServerStorage(
+		ctx, clientset, storage, names, p.drainTimeout(),
+	)
+	if storageErr != nil {
+		p.reopenPoolServer(ctx, clientset, nodeName, closedBefore, "storage check")
+
+		return storageErr
+	}
+
+	// 4. Delete the outgoing Hetzner server.
+	for _, name := range outgoing {
+		recycled[name] = true
+	}
+
 	deleteErr := p.deleteHetznerServer(ctx, hzProvider, server)
 	if deleteErr != nil {
+		p.reopenPoolServer(ctx, clientset, nodeName, closedBefore, "server deletion")
+
 		return deleteErr
 	}
 
-	// 3. Remove the now-stale Kubernetes node object (best-effort).
+	// 5. Remove the now-stale Kubernetes node object (best-effort).
 	if nodeName != "" {
 		p.deleteK8sNode(ctx, clientset, nodeName, metav1.DeleteOptions{})
 	}
 
 	return nil
+}
+
+// reopenPoolServer lets a drained server that stays take workloads again after the named
+// step failed, unless someone else had closed it before this run.
+func (p *Provisioner) reopenPoolServer(
+	ctx context.Context,
+	clientset kubernetes.Interface,
+	nodeName string,
+	closedBefore bool,
+	step string,
+) {
+	if nodeName != "" && !closedBefore {
+		p.uncordonAfterFailure(ctx, clientset, nodeName, step)
+	}
+}
+
+// resolvePoolServer returns every name Longhorn may record copies on the server under:
+// the names of all Kubernetes nodes that match it by address, name or provider ID, and the
+// server name, which is all that is left once the node is gone from Kubernetes. It also
+// reports whether someone else already closed the server for new workloads, which a failed
+// recycle must not undo. Failed reads are retried until the drain timeout.
+func (p *Provisioner) resolvePoolServer(
+	ctx context.Context,
+	clientset kubernetes.Interface,
+	server *hcloud.Server,
+	serverIP string,
+) ([]string, bool, error) {
+	var (
+		nodes   *corev1.NodeList
+		lastErr error
+	)
+
+	pollErr := readiness.PollForReadiness(ctx, p.drainTimeout(),
+		func(ctx context.Context) (bool, error) {
+			nodes, lastErr = clientset.CoreV1().Nodes().List(ctx, metav1.ListOptions{})
+
+			return lastErr == nil, nil
+		})
+	if pollErr != nil {
+		if lastErr == nil {
+			lastErr = pollErr
+		}
+
+		return nil, false, fmt.Errorf(
+			"%w: list nodes: %w", ErrPoolServerStorageUnconfirmed, lastErr)
+	}
+
+	providerID := hetznerProviderIDPrefix + strconv.FormatInt(server.ID, 10)
+	names := []string{server.Name}
+	closedBefore := false
+
+	for i := range nodes.Items {
+		node := &nodes.Items[i]
+		hasAddress := slices.ContainsFunc(node.Status.Addresses,
+			func(address corev1.NodeAddress) bool { return address.Address == serverIP })
+
+		if node.Name != server.Name && !hasAddress && node.Spec.ProviderID != providerID {
+			continue
+		}
+
+		if node.Name != server.Name {
+			names = append(names, node.Name)
+		}
+
+		// A cordon with this mark is KSail's own, left by an interrupted upgrade.
+		if node.Spec.Unschedulable &&
+			node.Annotations[imageUpgradeCordonAnnotation] != labelValueTrue {
+			closedBefore = true
+		}
+	}
+
+	return names, closedBefore, nil
 }
 
 // waitForAutoscalerRollout blocks until every cluster-autoscaler Deployment matching

@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
-	"os"
 	"path/filepath"
 	"slices"
 	"sort"
@@ -415,12 +414,12 @@ func validateEKSNameOverride(ctx *localregistry.Context, explicitName string) er
 	)
 }
 
-// runClusterCreationWorkflow performs the full cluster creation workflow.
+// createClusterAndComponents creates the registries, the cluster and its components.
 // This is the shared implementation used by both the create handler and
 // the update command's recreate flow.
 //
 //nolint:funlen // Sequential workflow steps are clearer kept together
-func runClusterCreationWorkflow(
+func createClusterAndComponents(
 	cmd *cobra.Command,
 	cfgManager *ksailconfigmanager.ConfigManager,
 	ctx *localregistry.Context,
@@ -460,7 +459,7 @@ func runClusterCreationWorkflow(
 
 	err = executeClusterCreationAndCapture(cmd, ctx, deps)
 	if err != nil {
-		return false, err
+		return false, dockerOffOr(cmd, ctx.ClusterCfg, localDeps, err)
 	}
 
 	// Post-creation Docker steps are only needed for local Docker clusters.
@@ -659,7 +658,7 @@ func captureCreatedEKSIdentity(
 // prepareEKSOutputKubeconfigPath creates and canonicalizes the user-selected
 // output location before passing it to the external eksctl process.
 func prepareEKSOutputKubeconfigPath(kubeconfigPath string) (string, error) {
-	err := os.MkdirAll(filepath.Dir(kubeconfigPath), eksKubeconfigDirMode)
+	err := fsutil.MkdirAll(filepath.Dir(kubeconfigPath), eksKubeconfigDirMode)
 	if err != nil {
 		return "", fmt.Errorf("create EKS kubeconfig directory: %w", err)
 	}

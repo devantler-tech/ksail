@@ -134,9 +134,9 @@ func TestMergeReadyVClusterKubeconfigRejectsInvalidResponse(t *testing.T) {
 func TestMergeReadyVClusterKubeconfigRejectsRefusedConnection(t *testing.T) {
 	t.Parallel()
 
-	server := httptest.NewServer(http.NotFoundHandler())
-	endpoint := server.URL
-	server.Close()
+	// Port 1 is never handed out. The port of a closed server is: another package's test may get
+	// it, and then receives these requests.
+	const endpoint = "http://127.0.0.1:1"
 
 	path, original := readinessHostKubeconfig(t)
 	err := mergeReadyVClusterKubeconfig(

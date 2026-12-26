@@ -21,6 +21,7 @@ import (
 	"github.com/devantler-tech/ksail/v7/pkg/k8s"
 	"github.com/devantler-tech/ksail/v7/pkg/svc/clusterdiscovery"
 	"github.com/devantler-tech/ksail/v7/pkg/svc/credentials"
+	"github.com/devantler-tech/ksail/v7/pkg/svc/detector"
 	clusterdetector "github.com/devantler-tech/ksail/v7/pkg/svc/detector/cluster"
 	specdiff "github.com/devantler-tech/ksail/v7/pkg/svc/diff"
 	"github.com/devantler-tech/ksail/v7/pkg/svc/eksidentity"
@@ -247,6 +248,11 @@ func ExportDefaultProvisionerFactory(
 	ctx *localregistry.Context,
 ) clusterprovisioner.DefaultFactory {
 	return defaultProvisionerFactory(ctx)
+}
+
+// ExportDockerOffOr exports dockerOffOr with the Docker that the environment names.
+func ExportDockerOffOr(cmd *cobra.Command, clusterCfg *v1alpha1.Cluster, err error) error {
+	return dockerOffOr(cmd, clusterCfg, localregistry.NewDependencies(), err)
 }
 
 // ExportCreateAndVerifyProvisioner exports createAndVerifyProvisioner for testing.
@@ -499,6 +505,17 @@ func ExportExecuteRecreateFlow(
 	return orchestrator.executeRecreateFlow()
 }
 
+// ExportDeleteForRecreation exposes the delete half of a recreation.
+func ExportDeleteForRecreation(
+	cmd *cobra.Command,
+	ctx *localregistry.Context,
+	clusterName string,
+) error {
+	orchestrator := &updateOrchestrator{cmd: cmd, ctx: ctx, clusterName: clusterName}
+
+	return orchestrator.deleteForRecreation(nil)
+}
+
 // ExportExecuteRecreateFlowWithConsent exposes the recreate flow with an explicit consent
 // value, so tests can prove what happens before --yes was given.
 func ExportExecuteRecreateFlowWithConsent(
@@ -552,6 +569,13 @@ func ExportComputeUpdateDiff(
 	}
 
 	return orchestrator.computeUpdateDiff(updater, nil)
+}
+
+// ExportAgreementCovers reports whether an answer to the changes in agreed also covers those in diff.
+func ExportAgreementCovers(agreed, diff *clusterupdate.UpdateResult) bool {
+	consent := &updateConsent{changes: changesNeedingConsent(agreed)}
+
+	return consent.covers(diff)
 }
 
 // ExportApplyOrReportChanges exposes the no-change state-repair boundary for tests.
@@ -1027,6 +1051,22 @@ func ExportSetDeleteUnmanagedGuard(
 	return func() { deleteUnmanagedGuardFunc = orig }
 }
 
+// ExportDiscoverDockerClusters exposes discoverDockerClusters for testing.
+func ExportDiscoverDockerClusters(ctx context.Context) (map[string]struct{}, bool) {
+	return discoverDockerClusters(ctx)
+}
+
+// ExportSetListDockerClusters overrides how delete lists the clusters that exist in Docker. The
+// returned function restores the original.
+func ExportSetListDockerClusters(
+	fn func(context.Context) (map[string]struct{}, bool),
+) func() {
+	orig := listDockerClustersFunc
+	listDockerClustersFunc = fn
+
+	return func() { listDockerClustersFunc = orig }
+}
+
 // ExportRunDiagnoseTextReport exposes runDiagnoseTextReport for testing.
 func ExportRunDiagnoseTextReport(report k8s.DiagnoseReport, w io.Writer) error {
 	return runDiagnoseTextReport(report, w)
@@ -1340,4 +1380,30 @@ func ExportDropSkippedVersions(
 	diff *clusterupdate.UpdateResult,
 ) {
 	dropSkippedVersions(ctx, writer, upgrader, diff)
+}
+
+// ExportCreateProvisionerKeepingFloatingIP exports createProvisionerKeepingFloatingIP.
+func ExportCreateProvisionerKeepingFloatingIP(
+	cmd *cobra.Command,
+	ctx *localregistry.Context,
+	clusterName string,
+) (clusterprovisioner.Provisioner, func(), error) {
+	return createProvisionerKeepingFloatingIP(cmd, ctx, clusterName)
+}
+
+// ExportCheckClusterIsNew exposes checkClusterIsNew for testing.
+func ExportCheckClusterIsNew(
+	ctx context.Context,
+	regCtx *localregistry.Context,
+	clusterName string,
+) error {
+	return checkClusterIsNew(ctx, regCtx, clusterName)
+}
+
+// ExportBuildComponentDetector exports buildComponentDetector for testing.
+func ExportBuildComponentDetector(
+	cmd *cobra.Command,
+	ctx *localregistry.Context,
+) *detector.ComponentDetector {
+	return buildComponentDetector(cmd, ctx)
 }

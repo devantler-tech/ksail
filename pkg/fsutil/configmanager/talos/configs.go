@@ -320,7 +320,7 @@ func (c *Configs) WithCertSANs(sans []string) (*Configs, error) {
 	return c.regenerate(func(params *regenParams) error {
 		patches := make([]Patch, 0, len(c.patches)+1)
 		patches = append(patches, c.patches...)
-		patches = append(patches, buildCertSANsPatch(sans, c.versionContract))
+		patches = append(patches, buildCertSANsPatches(sans, c.versionContract)...)
 		params.patches = patches
 
 		return c.preserveSecrets(params)
@@ -374,14 +374,16 @@ func (c *Configs) WithKubernetesNetwork(podCIDR, serviceCIDR string) (*Configs, 
 	})
 }
 
-// buildCertSANsPatch builds a cluster-scope patch that sets the API server and
-// machine certificate SANs. Talos 1.14 uses KubeAPIServerConfig for the API
-// server values; older contracts use cluster.apiServer. The machine SANs remain
-// in MachineConfig for both forms.
-func buildCertSANsPatch(
+// buildCertSANsPatches builds the patches that set the API server and machine
+// certificate SANs. Talos 1.14 keeps the API server values in KubeAPIServerConfig, which
+// it refuses on a worker, so only control planes get that document. Older contracts use
+// cluster.apiServer on every node. The machine SANs stay in MachineConfig for both forms.
+func buildCertSANsPatches(
 	sans []string,
 	versionContract *talosconfig.VersionContract,
-) Patch {
+) []Patch {
+	const path = "ksail-exposure-cert-sans"
+
 	var sansList strings.Builder
 	for _, san := range sans {
 		_, _ = fmt.Fprintf(&sansList, "    - %q\n", san)
@@ -392,17 +394,21 @@ func buildCertSANsPatch(
 		_, _ = fmt.Fprintf(&machineSANs, "  - %q\n", san)
 	}
 
-	content := "cluster:\n  apiServer:\n    certSANs:\n" + sansList.String() +
-		"machine:\n  certSANs:\n" + machineSANs.String()
-	if versionContract != nil && versionContract.MultidocKubernetesConfigSupported() {
-		content = "apiVersion: v1alpha1\nkind: KubeAPIServerConfig\ncertExtraSANs:\n" +
-			sansList.String() + "---\nmachine:\n  certSANs:\n" + machineSANs.String()
+	machine := "machine:\n  certSANs:\n" + machineSANs.String()
+	legacy := "cluster:\n  apiServer:\n    certSANs:\n" + sansList.String() + machine
+
+	if versionContract == nil || !versionContract.MultidocKubernetesConfigSupported() {
+		return []Patch{{Path: path, Scope: PatchScopeCluster, Content: []byte(legacy)}}
 	}
 
-	return Patch{
-		Path:    "ksail-exposure-cert-sans",
-		Scope:   PatchScopeCluster,
-		Content: []byte(content),
+	return []Patch{
+		{
+			Path:  path,
+			Scope: PatchScopeControlPlane,
+			Content: []byte("apiVersion: v1alpha1\nkind: KubeAPIServerConfig\ncertExtraSANs:\n" +
+				sansList.String()),
+		},
+		{Path: path, Scope: PatchScopeCluster, Content: []byte(machine)},
 	}
 }
 
@@ -568,6 +574,13 @@ func (c *Configs) ExtractSecrets() (*secrets.Bundle, error) {
 	}
 
 	return bundle, nil
+}
+
+// UsesKubernetesDocuments reports whether the config keeps the Kubernetes settings in documents
+// of their own, which only Talos 1.14 and later can read.
+func (c *Configs) UsesKubernetesDocuments() bool {
+	return c != nil && c.versionContract != nil &&
+		c.versionContract.MultidocKubernetesConfigSupported()
 }
 
 // KubernetesVersion returns the Kubernetes version used for this config.
@@ -1005,13 +1018,59 @@ type MirrorRegistry struct {
 // It adds both the mirror endpoints and the registry config with insecureSkipVerify: true
 // to allow HTTP connections to local registry containers.
 func (c *Configs) ApplyMirrorRegistries(mirrors []MirrorRegistry) error {
-	if len(mirrors) == 0 || c.bundle == nil {
+	if len(mirrors) == 0 {
 		return nil
 	}
 
-	// Define the patcher function that adds mirrors and registry configs
-	patcher := func(cfg *v1alpha1.Config) error {
+	return c.patchRoles(func(cfg *v1alpha1.Config) error {
 		return applyMirrorsToConfig(cfg, mirrors)
+	})
+}
+
+// UpdateMirrorEndpoints lets update change the addresses of the registry mirrors in the control
+// plane config, and then in the worker config. It gets the addresses by registry host.
+func (c *Configs) UpdateMirrorEndpoints(update func(endpoints map[string][]string)) error {
+	return c.patchRoles(func(cfg *v1alpha1.Config) error {
+		if cfg.MachineConfig == nil {
+			return nil
+		}
+
+		initRegistryMaps(cfg)
+
+		//nolint:staticcheck // MachineRegistries is deprecated but still functional in Talos v1.x
+		mirrors := cfg.MachineConfig.MachineRegistries.RegistryMirrors
+		endpoints := make(map[string][]string, len(mirrors))
+
+		for host, mirror := range mirrors {
+			if mirror != nil {
+				endpoints[host] = mirror.MirrorEndpoints
+			}
+		}
+
+		update(endpoints)
+
+		for host, mirror := range mirrors {
+			if _, keep := endpoints[host]; mirror != nil && !keep {
+				delete(mirrors, host)
+			}
+		}
+
+		for host, addresses := range endpoints {
+			if mirrors[host] == nil {
+				mirrors[host] = &v1alpha1.RegistryMirrorConfig{}
+			}
+
+			mirrors[host].MirrorEndpoints = addresses
+		}
+
+		return nil
+	})
+}
+
+// patchRoles changes the control plane config and the worker config.
+func (c *Configs) patchRoles(patcher func(cfg *v1alpha1.Config) error) error {
+	if c.bundle == nil {
+		return nil
 	}
 
 	// Apply to control plane config

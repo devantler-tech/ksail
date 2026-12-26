@@ -3,6 +3,7 @@ package cluster
 import (
 	"errors"
 	"fmt"
+	"io"
 	"slices"
 	"strings"
 
@@ -19,9 +20,8 @@ var errEmptyName = errors.New("--name is empty; leave it out to use the active c
 
 // resolveTarget resolves the kubeconfig path AND context for backup/restore.
 //
-//   - When nameFlag is empty (the existing behavior), it returns the config-derived
-//     kubeconfig path via GetKubeconfigPathSilently and an empty context, so
-//     backup/restore operate on the kubeconfig's current-context.
+//   - When nameFlag is empty, it returns the kubeconfig and the context that ksail.yaml
+//     names, else the context that is selected in the kubeconfig.
 //   - When nameFlag is set, it resolves the targeted cluster's kubeconfig path AND
 //     its actual kubeconfig context (via the same prefix-matching resolver `cluster
 //     switch` uses), so the operation targets that specific cluster rather than
@@ -39,15 +39,19 @@ func resolveTarget(cmd *cobra.Command, nameFlag string) (string, string, error) 
 	}
 
 	if nameFlag == "" {
-		path := kubeconfig.GetKubeconfigPathSilently(cmd)
-		if path == "" {
-			return "", "", ErrKubeconfigNotFound
+		path, kubeContext, err := kubeconfig.GetTarget(cmd)
+		if err != nil {
+			return "", "", fmt.Errorf("resolve kubeconfig: %w", err)
 		}
 
-		return path, "", nil
+		if kubeContext == "" {
+			kubeContext = selectedContext(path)
+		}
+
+		return path, kubeContext, nil
 	}
 
-	resolved, err := lifecycle.ResolveClusterInfo(cmd, nameFlag, "", "")
+	resolved, err := lifecycle.ResolveClusterInfoStrict(cmd, nameFlag, "", "")
 	if err != nil {
 		return "", "", fmt.Errorf("resolve cluster info: %w", err)
 	}
@@ -67,6 +71,25 @@ func resolveTarget(cmd *cobra.Command, nameFlag string) (string, string, error) 
 	}
 
 	return resolved.KubeconfigPath, kubeContext, nil
+}
+
+// selectedContext returns the context that is selected in the kubeconfig. Backup and restore keep it
+// and show it, even if another one is selected while they run. It is empty for a file that cannot be
+// read: the first request then reports why.
+func selectedContext(kubeconfigPath string) string {
+	config, err := clientcmd.LoadFromFile(kubeconfigPath)
+	if err != nil {
+		return ""
+	}
+
+	return config.CurrentContext
+}
+
+// printTargetContext shows which cluster a backup or restore works on.
+func printTargetContext(writer io.Writer, kubeContext string) {
+	if kubeContext != "" {
+		_, _ = fmt.Fprintf(writer, "   Context: %s\n", kubeContext)
+	}
 }
 
 // resolveNamedContext finds the context of exactly this cluster. resolveContextName also accepts a context

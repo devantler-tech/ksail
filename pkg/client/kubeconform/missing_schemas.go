@@ -19,33 +19,40 @@ const (
 	// catalogPathTemplate is where a catalog keeps the schema of one type.
 	catalogPathTemplate = "{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json"
 
-	// missingSchemaLifetime is how long KSail trusts that the catalog has no schema
-	// for a type. A schema added to the catalog is found at the latest after this time.
+	// registryBaseURL is the registry of Kubernetes' own schemas, the engine's "default".
+	registryBaseURL = "https://raw.githubusercontent.com/yannh/kubernetes-json-schema/master/"
+	// registryPathTemplate is where that registry keeps the schema of one type.
+	registryPathTemplate = "{{.NormalizedKubernetesVersion}}-standalone{{.StrictSuffix}}/" +
+		"{{.ResourceKind}}{{.KindSuffix}}.json"
+
+	// missingSchemaLifetime is how long KSail trusts that no source has a schema
+	// for a type. A schema added to a source is found at the latest after this time.
 	missingSchemaLifetime = 24 * time.Hour
 	// missingSchemaSuffix keeps these records apart from the schemas in the cache.
 	missingSchemaSuffix = ".missing"
-	// noSchemaLocation is a location inside the cache directory that never has a schema.
-	noSchemaLocation = "no-schema/{{.ResourceKind}}.json"
+	// noSchemaLocation never has a schema. It is a fixed relative path, because the engine
+	// reads a location as a URL and a template: a user's folder name could break either.
+	noSchemaLocation = ".ksail-no-schema/{{.ResourceKind}}.json"
 )
 
-// missingSchemas remembers in the schema cache which types the catalog does not have.
+// missingSchemas remembers in the schema cache which types have no schema anywhere.
 type missingSchemas struct {
 	directory string
-	baseURL   string
-	skipKinds []string
+	// schemaURLs lists every address at which the engine asks for a type's schema, in
+	// order. The record is named after the last one, so it stands for all of them.
+	schemaURLs func(sig *resource.Signature) []string
 }
 
-// known reports whether the catalog recently had no schema for the type. A schema
+// known reports whether every source recently had no schema for the type. A schema
 // that reached the cache after the record was written is newer evidence.
 func (m *missingSchemas) known(sig *resource.Signature) bool {
-	path := m.schemaPath(sig)
-
-	_, err := os.Stat(path)
-	if !os.IsNotExist(err) {
+	if m.cached(sig) {
 		return false
 	}
 
-	info, err := os.Stat(path + missingSchemaSuffix)
+	path, _ := m.record(sig)
+
+	info, err := os.Stat(path)
 	if err != nil {
 		return false
 	}
@@ -55,47 +62,68 @@ func (m *missingSchemas) known(sig *resource.Signature) bool {
 	return age >= 0 && age < missingSchemaLifetime
 }
 
-// remember records that the catalog has no schema for a type the engine skipped.
-// The engine also skips excluded kinds, and types whose schema it downloaded but
-// could not read. Neither says that the schema is missing. An unwritten record only
-// means that the next run asks the catalog again.
+// remember records that no source has a schema for a type the engine skipped.
+// An unwritten record only means that the next run asks again.
 func (m *missingSchemas) remember(sig *resource.Signature) {
-	if slices.Contains(m.skipKinds, sig.Kind) ||
-		slices.Contains(m.skipKinds, sig.GroupVersionKind()) {
+	if m.cached(sig) {
 		return
 	}
 
-	path := m.schemaPath(sig)
-
-	_, err := os.Stat(path)
-	if !os.IsNotExist(err) {
-		return
-	}
-
-	_ = replaceCachedSchema(
-		m.directory,
-		filepath.Base(path)+missingSchemaSuffix,
-		[]byte(m.schemaURL(sig)+"\n"),
-	)
+	path, url := m.record(sig)
+	_ = replaceCachedSchema(m.directory, filepath.Base(path), []byte(url+"\n"))
 }
 
-// schemaURL is the address the engine asks for the type's schema.
-func (m *missingSchemas) schemaURL(sig *resource.Signature) string {
+// cached reports whether the cache has, or may have, a schema from one of the sources.
+func (m *missingSchemas) cached(sig *resource.Signature) bool {
+	return slices.ContainsFunc(m.schemaURLs(sig), func(url string) bool {
+		_, err := os.Stat(cachedSchemaPath(m.directory, url))
+
+		return !os.IsNotExist(err)
+	})
+}
+
+// record is the file that says the type has no schema, and the address it names.
+func (m *missingSchemas) record(sig *resource.Signature) (string, string) {
+	urls := m.schemaURLs(sig)
+	last := urls[len(urls)-1]
+
+	return cachedSchemaPath(m.directory, last) + missingSchemaSuffix, last
+}
+
+// cachedSchemaPath is the file in which the engine caches the schema from an address.
+func cachedSchemaPath(directory, url string) string {
+	sum := sha256.Sum256([]byte(url))
+
+	return filepath.Join(directory, hex.EncodeToString(sum[:]))
+}
+
+// catalogSchemaURL is the address that catalogPathTemplate gives for the type.
+func catalogSchemaURL(baseURL string, sig *resource.Signature) string {
 	group, version, _ := strings.Cut(sig.Version, "/")
 
-	return m.baseURL + group + "/" + strings.ToLower(sig.Kind) + "_" + version + ".json"
+	return baseURL + group + "/" + strings.ToLower(sig.Kind) + "_" + version + ".json"
 }
 
-// schemaPath is the file in which the engine caches the type's schema.
-func (m *missingSchemas) schemaPath(sig *resource.Signature) string {
-	sum := sha256.Sum256([]byte(m.schemaURL(sig)))
+// registrySchemaURL is the address that registryPathTemplate gives for a grouped type.
+func registrySchemaURL(baseURL string, strict bool, sig *resource.Signature) string {
+	folder := schemaKubernetesVersion + "-standalone"
+	if strict {
+		folder += "-strict"
+	}
 
-	return filepath.Join(m.directory, hex.EncodeToString(sum[:]))
+	group, version, _ := strings.Cut(sig.Version, "/")
+	name, _, _ := strings.Cut(group, ".")
+
+	return baseURL + folder + "/" + strings.ToLower(sig.Kind+"-"+name+"-"+version) + ".json"
 }
 
-// forgetMissingSchemas removes all records, so that the next run asks the catalog again.
+// forgetMissingSchemas removes all records, so that the next run asks again.
 func forgetMissingSchemas(directory string) error {
 	entries, err := os.ReadDir(directory)
+	if os.IsNotExist(err) {
+		return nil
+	}
+
 	if err != nil {
 		return fmt.Errorf("list missing schemas: %w", err)
 	}

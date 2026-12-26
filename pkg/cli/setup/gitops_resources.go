@@ -209,7 +209,9 @@ func configureFlux(
 			},
 		)
 
-		err = factories.WaitForFluxReady(ctx, kubeconfig)
+		err = factories.WaitForFluxReady(
+			ctx, kubeconfig, clusterCfg.Spec.Cluster.Connection.Context,
+		)
 		if err != nil {
 			return fmt.Errorf("failed waiting for Flux to be ready: %w", err)
 		}

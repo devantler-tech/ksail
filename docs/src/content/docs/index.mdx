@@ -6,7 +6,7 @@ hero:
   title: KSail
   tagline: One CLI to create Kubernetes clusters and deliver to them with GitOps — the same workflow from your laptop to production.
   image:
-    alt: KSail CLI showing ASCII art banner and help output
+    alt: Illustration of a sailing boat named KSail beside a whale
     dark: ../../assets/header-dark.png
     light: ../../assets/header-light.png
   actions:
@@ -25,6 +25,7 @@ hero:
 ---
 
 import { Card, CardGrid } from "@astrojs/starlight/components";
+import DemoVideo from "../../components/DemoVideo.astro";
 import Features from "../../components/Features.astro";
 
 ## What is KSail?
@@ -38,10 +39,25 @@ whether it runs in Docker on your laptop or on cloud infrastructure. It writes n
 KSail is maintained by
 <a href="https://devantler.tech/about/" data-umami-event="home-maintainer-link">Devantler Tech</a>.
 
-<video class="demo-recording" autoplay loop muted playsinline controls aria-label="KSail full cluster lifecycle demo">
-  <source src="/demos/cluster-lifecycle.mp4" type="video/mp4" />
-  <img class="demo-recording" src="/demos/cluster-lifecycle.gif" alt="KSail creates a real Kind cluster, shows cluster info, deploys an nginx workload that reaches Running, then deletes the cluster" />
-</video>
+## Try it
+
+With Docker running, on Linux or an Apple Silicon Mac:
+
+```bash
+brew install --cask devantler-tech/tap/ksail
+ksail cluster create --name ksail-demo
+```
+
+Now you have a cluster. `ksail cluster delete --name ksail-demo` removes it again. No Homebrew?
+<span data-umami-event="home-try-install">[See the other ways to install](/installation/)</span>.
+
+For a project that keeps its settings in files and has something deployed to it,
+<span data-umami-event="home-try-quickstart">[follow the quickstart](/start/quickstart/)</span>.
+
+<DemoVideo
+  src="/demos/cluster-lifecycle.mp4"
+  label="KSail creates a real Kind cluster, shows cluster info, deploys an nginx workload that reaches Running, then deletes the cluster"
+/>
 
 ## What you can do
 

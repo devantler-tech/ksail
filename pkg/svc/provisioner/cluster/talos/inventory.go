@@ -79,6 +79,8 @@ func (p *Provisioner) getHetznerNodesByRole(
 		nodes = append(nodes, nodeWithRole{IP: nodeIP, Role: node.Role})
 	}
 
+	p.recordControlPlanes(clusterName, nodes)
+
 	return nodes, nil
 }
 
@@ -119,6 +121,14 @@ func (p *Provisioner) getDockerNodesByRole(
 		}
 
 		address := dockerInventoryAddress(ctr)
+		if address == "" && len(ctr.Names) > 0 {
+			return nil, fmt.Errorf(
+				"%w: start %s, then try again",
+				errDockerInventoryMissingAddress,
+				strings.TrimPrefix(ctr.Names[0], "/"),
+			)
+		}
+
 		if address == "" {
 			return nil, errDockerInventoryMissingAddress
 		}

@@ -13,7 +13,7 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/devantler-tech/ksail/v7/internal/testutil/homeenv"
+	"github.com/devantler-tech/ksail/v7/internal/testutil/schemacache"
 	snapshottest "github.com/devantler-tech/ksail/v7/internal/testutil/snapshottest"
 	v1alpha1 "github.com/devantler-tech/ksail/v7/pkg/apis/cluster/v1alpha1"
 	"github.com/devantler-tech/ksail/v7/pkg/cli/annotations"
@@ -612,7 +612,7 @@ func TestExportSchemaURLs(t *testing.T) {
 		},
 		{
 			"CRD", "gateway.networking.k8s.io/v1", "HTTPRoute",
-			"httproute-gateway-v1.json",
+			"gateway.networking.k8s.io/httproute_v1.json",
 		},
 	}
 
@@ -842,9 +842,7 @@ data: "invalid structure"
 	cmd.SetErr(&output)
 
 	err = cmd.Execute()
-	if err == nil {
-		t.Fatal("expected validation to fail for invalid manifest")
-	}
+	require.ErrorContains(t, err, "'/data'")
 }
 
 func TestValidateCmdWithKustomization(t *testing.T) {
@@ -1051,52 +1049,6 @@ spec:
 			"expected validation with spec.workload.validation.skipKinds to succeed, got: %v",
 			err,
 		)
-	}
-}
-
-//nolint:paralleltest // Cannot use t.Parallel() with t.Chdir() - they are incompatible
-func TestValidateCmdWarnsOnUnreadableConfig(t *testing.T) {
-	tmpDir := t.TempDir()
-
-	manifestDir := filepath.Join(tmpDir, "k8s")
-
-	err := os.MkdirAll(manifestDir, 0o750)
-	if err != nil {
-		t.Fatalf("failed to create manifest dir: %v", err)
-	}
-
-	err = os.WriteFile(
-		filepath.Join(manifestDir, "namespace.yaml"),
-		[]byte(validNamespaceManifest),
-		0o600,
-	)
-	if err != nil {
-		t.Fatalf("failed to write manifest: %v", err)
-	}
-
-	// A ksail.yaml that exists but does not parse.
-	err = os.WriteFile(filepath.Join(tmpDir, "ksail.yaml"), []byte("foo: [bar"), 0o600)
-	if err != nil {
-		t.Fatalf("failed to write ksail.yaml: %v", err)
-	}
-
-	t.Chdir(tmpDir)
-
-	cmd := workload.NewValidateCmd()
-	cmd.SetArgs([]string{"k8s"})
-
-	var output bytes.Buffer
-
-	cmd.SetOut(&output)
-	cmd.SetErr(&output)
-
-	err = cmd.Execute()
-	if err != nil {
-		t.Fatalf("expected validation to succeed despite unreadable config, got: %v", err)
-	}
-
-	if !strings.Contains(output.String(), "skipKinds") {
-		t.Errorf("expected a warning mentioning skipKinds, got: %q", output.String())
 	}
 }
 
@@ -3029,7 +2981,7 @@ func normalizeHomePaths(content string) string {
 }
 
 func TestMain(m *testing.M) {
-	os.Exit(homeenv.RunFunc(func() int {
+	os.Exit(schemacache.RunFunc(func() int {
 		return snapshottest.Run(m, snaps.CleanOpts{Sort: true})
 	}))
 }

@@ -35,13 +35,10 @@ var errUnknownControlPlaneComponentKind = errors.New("unknown argocd control-pla
 // newControlPlaneClientset builds a typed clientset for the readiness gate.
 //
 //nolint:gochecknoglobals // Allows mocking for tests.
-var newControlPlaneClientset = func(kubeconfigPath string) (kubernetes.Interface, error) {
-	restConfig, err := k8s.BuildRESTConfig(kubeconfigPath, "")
-	if err != nil {
-		return nil, fmt.Errorf("build rest config: %w", err)
-	}
-
-	clientset, err := kubernetes.NewForConfig(restConfig)
+var newControlPlaneClientset = func(
+	kubeconfigPath, kubeContext string,
+) (kubernetes.Interface, error) {
+	clientset, err := k8s.NewClientset(kubeconfigPath, kubeContext)
 	if err != nil {
 		return nil, fmt.Errorf("create kubernetes client: %w", err)
 	}
@@ -109,7 +106,7 @@ func ControlPlaneGateBudget(reconcileTimeout time.Duration) time.Duration {
 // race, never add a failure mode. Genuine source errors are still surfaced by the
 // unchanged app-sync poll once the control-plane is ready.
 func (r *Reconciler) WaitForControlPlaneReady(ctx context.Context, timeout time.Duration) error {
-	clientset, err := newControlPlaneClientset(r.KubeconfigPath)
+	clientset, err := newControlPlaneClientset(r.KubeconfigPath, r.KubeContext)
 	if err != nil {
 		return err
 	}

@@ -8,6 +8,8 @@ import (
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
+	"k8s.io/client-go/tools/clientcmd"
+	clientcmdapi "k8s.io/client-go/tools/clientcmd/api"
 )
 
 // Clients carries the cluster-targeting coordinates (kubeconfig path + context)
@@ -36,6 +38,19 @@ type Clients struct {
 	HelmClient helm.Interface
 }
 
+// TargetContext is the context that the bundle works on: the configured one, or else the one selected in
+// the kubeconfig. It also reports whether the kubeconfig has other contexts.
+func (c *Clients) TargetContext() (string, bool) {
+	kubeconfig := c.loadedKubeconfig()
+
+	name := c.Context
+	if name == "" {
+		name = kubeconfig.CurrentContext
+	}
+
+	return name, len(kubeconfig.Contexts) > 1
+}
+
 // restConfig returns the REST config for the bundle's kubeconfig/context. When
 // both are empty it uses the default loading rules (preserving the package's
 // historical behavior); otherwise it loads the explicit kubeconfig/context.
@@ -55,6 +70,19 @@ func (c *Clients) restConfig() (*rest.Config, error) {
 	}
 
 	return cfg, nil
+}
+
+// loadedKubeconfig is the kubeconfig that the bundle uses. It is empty when it cannot be read.
+func (c *Clients) loadedKubeconfig() *clientcmdapi.Config {
+	rules := clientcmd.NewDefaultClientConfigLoadingRules()
+	rules.ExplicitPath = c.Kubeconfig
+
+	config, err := rules.Load()
+	if err != nil {
+		return clientcmdapi.NewConfig()
+	}
+
+	return config
 }
 
 // kubernetesClient returns the bundle's injected Kubernetes client or builds one

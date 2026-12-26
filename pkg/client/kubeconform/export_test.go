@@ -1,7 +1,10 @@
 //nolint:gochecknoglobals // export_test.go pattern requires a global to expose the internal seam.
 package kubeconform
 
-import "time"
+import (
+	"slices"
+	"time"
+)
 
 // ValidateWithRetry exposes validateWithRetry for black-box tests.
 var ValidateWithRetry = (*Client).validateWithRetry
@@ -26,7 +29,27 @@ func (c *Client) SetCatalogBaseURL(url string) {
 	c.catalogBaseURL = url
 }
 
+// CatalogBaseURL exposes where custom resource schemas are looked up.
+func (c *Client) CatalogBaseURL() string {
+	return c.catalogBaseURL
+}
+
+// KubernetesGroups returns a copy of the API groups that ship with Kubernetes.
+func KubernetesGroups() []string {
+	return slices.Clone(kubernetesGroups())
+}
+
+// SetRegistryBaseURL points the lookup of Kubernetes' own schemas at a test server.
+func (c *Client) SetRegistryBaseURL(url string) {
+	c.registryBaseURL = url
+}
+
 // MaxRetryAttempts exposes maxRetryAttempts for black-box test assertions.
 func (c *Client) MaxRetryAttempts() int {
 	return c.maxRetryAttempts
+}
+
+// SetSchemaDownloadLimit sets how long one schema download may take.
+func (c *Client) SetSchemaDownloadLimit(limit time.Duration) {
+	c.schemaDownloadLimit = limit
 }

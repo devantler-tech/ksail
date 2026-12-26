@@ -4,6 +4,10 @@ description: |
   cached mirror volumes for independent callers without a warm producer.
 
 inputs:
+  required-node-bundle:
+    description: Require the kwok or distribution bundle to load. Empty allows the normal provisioner fallback.
+    required: false
+    default: ""
   run-artifact-only:
     description: Use the producer artifact without loading its node images.
     required: false
@@ -42,9 +46,17 @@ runs:
       shell: bash
       env:
         ARTIFACT_IDS: ${{ inputs.artifact-ids }}
-        REQUIRE_ARTIFACT: ${{ inputs.require-artifact == 'true' || inputs.run-artifact-only == 'true' }}
+        REQUIRE_ARTIFACT: ${{ inputs.require-artifact == 'true' || inputs.run-artifact-only == 'true' || inputs.required-node-bundle != '' }}
+        NODE_ID: ${{ inputs.node-images-artifact-id }}
+        ARTIFACT_ONLY: ${{ inputs.run-artifact-only }}
+        REQUIRED_BUNDLE: ${{ inputs.required-node-bundle }}
         CACHE_KEY: ${{ inputs.cache-key }}
       run: |
+        if [[ -n "$REQUIRED_BUNDLE" ]] &&
+          [[ ! "$REQUIRED_BUNDLE" =~ ^(kwok|distribution)$ || "$ARTIFACT_ONLY" == true || ! "$NODE_ID" =~ ^[1-9][0-9]*$ ]]; then
+          echo "::error::The warm trial needs a node artifact ID for the selected bundle."
+          exit 1
+        fi
         if [[ "$REQUIRE_ARTIFACT" == true || -n "$ARTIFACT_IDS" ]]; then
           if [[ ! "$ARTIFACT_IDS" =~ ^[1-9][0-9]*(,[1-9][0-9]*){3}$ || -z "$CACHE_KEY" ]]; then
             echo "Expected the four exact producer artifact IDs and validated mirror key" >&2
@@ -111,25 +123,24 @@ runs:
         echo "Expected the exact validated mirror cache from the warm job" >&2
         exit 1
 
-    # An earlier try in this job may have fetched every mirror file and then stopped at the node
-    # images. Files that pass the full check are kept, so the next try fetches only the rest.
+    # An earlier try in this job may have fetched some files before one connection got stuck. Those
+    # files are kept, so the next try fetches only the rest.
     - name: ♻️ Keep mirror files from an earlier try
       id: earlier-try
       if: inputs.artifact-ids != ''
       shell: bash
       env:
+        ARTIFACT_IDS: ${{ inputs.artifact-ids }}
         CACHE_KEY: ${{ inputs.cache-key }}
       run: |
-        if [[ -d /tmp/mirror-cache ]] &&
-          bash "$GITHUB_ACTION_PATH/../warm-mirror-cache/mirror-artifact.sh" verify /tmp/mirror-cache "$CACHE_KEY" 2>/dev/null; then
-          echo "complete=true" >> "$GITHUB_OUTPUT"
-        fi
+        remaining=$(bash "$GITHUB_ACTION_PATH/remaining-artifacts.sh" /tmp/mirror-cache "$CACHE_KEY" "$ARTIFACT_IDS")
+        echo "remaining=$remaining" >> "$GITHUB_OUTPUT"
 
     - name: 📥 Download validated mirror artifact
-      if: inputs.artifact-ids != '' && steps.earlier-try.outputs.complete != 'true'
+      if: steps.earlier-try.outputs.remaining != ''
       uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
       with:
-        artifact-ids: ${{ inputs.artifact-ids }}
+        artifact-ids: ${{ steps.earlier-try.outputs.remaining }}
         path: /tmp/mirror-cache
         merge-multiple: true
 
@@ -210,8 +221,15 @@ runs:
           echo "✅ Restored ecr-public.aws.com mirror cache"
         fi
 
+    - name: Verify the warm node bundle
+      if: inputs.required-node-bundle != ''
+      shell: bash
+      env:
+        REQUIRED_BUNDLE: ${{ inputs.required-node-bundle }}
+      run: bash "$GITHUB_ACTION_PATH/verify-warm-images.sh" "$REQUIRED_BUNDLE" /tmp/node-images
+
     - name: 🐳 Load KWOK control plane images
-      if: inputs.run-artifact-only != 'true' && inputs.node-images-artifact-id != ''
+      if: inputs.run-artifact-only != 'true' && inputs.node-images-artifact-id != '' && inputs.required-node-bundle == ''
       shell: bash
       run: |
         # Pre-load KWOK control plane images into Docker's local cache.
@@ -226,7 +244,7 @@ runs:
         fi
 
     - name: 🐳 Load distribution node images
-      if: inputs.run-artifact-only != 'true' && inputs.node-images-artifact-id != ''
+      if: inputs.run-artifact-only != 'true' && inputs.node-images-artifact-id != '' && inputs.required-node-bundle == ''
       shell: bash
       run: |
         # Pre-load distribution node images (K3s, Kind, Talos) into Docker's

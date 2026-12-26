@@ -316,11 +316,18 @@ func (p *Provider) containerToNodeInfo(
 
 	role := p.extractRole(ctr)
 
+	// Docker gives the ID of an image whose name has moved on to a newer one.
+	image := ctr.Image
+	if strings.HasPrefix(image, "sha256:") {
+		image = ""
+	}
+
 	return provider.NodeInfo{
 		Name:        name,
 		ClusterName: clusterName,
 		Role:        role,
 		State:       ctr.State,
+		Image:       image,
 	}
 }
 

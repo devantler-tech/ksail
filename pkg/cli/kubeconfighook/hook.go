@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"net"
 	"os"
 	"path/filepath"
 	"strings"
@@ -44,6 +45,11 @@ const (
 	// staleCheckTimeout is the timeout for the lightweight API health check
 	// used to detect stale kubeconfigs (e.g., after cluster recreation).
 	staleCheckTimeout = 3 * time.Second
+
+	// unreachableCheckAttempts and unreachableCheckPause keep one lost connection from
+	// reading as an offline API server.
+	unreachableCheckAttempts = 3
+	unreachableCheckPause    = time.Second
 )
 
 // MaybeRefreshOmniKubeconfig checks whether the current kubeconfig's service-account
@@ -76,15 +82,44 @@ func MaybeRefreshOmniKubeconfig(cmd *cobra.Command) {
 		return
 	}
 
-	fileExists, shouldRefresh := evaluateKubeconfigRefresh(
-		canonicalPath,
-		cfg.Spec.Cluster.Connection.Context,
-	)
+	clusterName := resolveClusterName(distCfg, canonicalPath)
+
+	desiredContext := cfg.Spec.Cluster.Connection.Context
+	checkedContext := desiredContext
+
+	if desiredContext == "" && clusterName != "" {
+		desiredContext = cfg.Spec.Cluster.Distribution.ContextName(clusterName)
+
+		// The selected context may belong to another cluster, whose credentials say nothing about this
+		// one. Without an entry for this cluster it is still the best guess. Without a usable selection
+		// the empty name counts as stale, and the refresh then selects this cluster.
+		if selectsAnyAndHasContext(canonicalPath, desiredContext) {
+			checkedContext = desiredContext
+		}
+	}
+
+	fileExists, shouldRefresh := evaluateKubeconfigRefresh(canonicalPath, checkedContext)
 	if !shouldRefresh {
 		return
 	}
 
-	performOmniKubeconfigRefresh(cmd, cfg, distCfg, canonicalPath, fileExists)
+	performOmniKubeconfigRefresh(
+		cmd, cfg.Spec.Provider.Omni, clusterName, desiredContext, canonicalPath, fileExists,
+	)
+}
+
+// selectsAnyAndHasContext reports whether the kubeconfig selects a context that exists and also has
+// an entry for contextName.
+func selectsAnyAndHasContext(kubeconfigPath, contextName string) bool {
+	cfg, err := clientcmd.LoadFromFile(kubeconfigPath)
+	if err != nil {
+		return false
+	}
+
+	_, selected := cfg.Contexts[cfg.CurrentContext]
+	_, exists := cfg.Contexts[contextName]
+
+	return selected && exists
 }
 
 // evaluateKubeconfigRefresh determines whether the Omni kubeconfig at
@@ -119,12 +154,10 @@ func evaluateKubeconfigRefresh(canonicalPath, kubeconfigContext string) (bool, b
 // has decided a refresh is warranted.
 func performOmniKubeconfigRefresh(
 	cmd *cobra.Command,
-	cfg *v1alpha1.Cluster,
-	distCfg *clusterprovisioner.DistributionConfig,
-	canonicalPath string,
+	omniOpts v1alpha1.OptionsOmni,
+	clusterName, desiredContext, canonicalPath string,
 	fileExists bool,
 ) {
-	clusterName := resolveClusterName(distCfg, canonicalPath)
 	if clusterName == "" {
 		if !fileExists {
 			notify.Warningf(cmd.OutOrStderr(),
@@ -134,15 +167,8 @@ func performOmniKubeconfigRefresh(
 		return
 	}
 
-	// Determine the desired kubeconfig context name.
-	// If explicitly configured, use that; otherwise derive from the distribution convention.
-	desiredContext := cfg.Spec.Cluster.Connection.Context
-	if desiredContext == "" {
-		desiredContext = cfg.Spec.Cluster.Distribution.ContextName(clusterName)
-	}
-
 	if !fileExists {
-		mkErr := os.MkdirAll(filepath.Dir(canonicalPath), kubeconfigDirMode)
+		mkErr := fsutil.MkdirAll(filepath.Dir(canonicalPath), kubeconfigDirMode)
 		if mkErr != nil {
 			notify.Warningf(cmd.OutOrStderr(),
 				"failed to create kubeconfig directory: %v", mkErr)
@@ -153,7 +179,7 @@ func performOmniKubeconfigRefresh(
 
 	refreshErr := refreshKubeconfig(
 		cmd.Context(),
-		cfg.Spec.Provider.Omni,
+		omniOpts,
 		clusterName,
 		desiredContext,
 		canonicalPath,
@@ -291,10 +317,7 @@ func clusterNameFromKubeconfig(kubeconfigPath string) string {
 	return ""
 }
 
-// refreshKubeconfig creates an Omni client and fetches a fresh kubeconfig.
-// The Omni-generated context is renamed to desiredContext so the kubeconfig
-// matches spec.cluster.connection.context. The new entries are merged into
-// the existing kubeconfig to preserve other cluster configurations.
+// refreshKubeconfig creates an Omni client, fetches a fresh kubeconfig and saves it.
 func refreshKubeconfig(
 	ctx context.Context,
 	omniOpts v1alpha1.OptionsOmni,
@@ -318,17 +341,25 @@ func refreshKubeconfig(
 		return fmt.Errorf("fetch kubeconfig: %w", err)
 	}
 
-	// Rename the Omni-generated context to match the configured context name
+	return saveRefreshedKubeconfig(data, desiredContext, kubeconfigPath)
+}
+
+// saveRefreshedKubeconfig renames the context that Omni generated to desiredContext, so that it matches
+// spec.cluster.connection.context, and merges it into the kubeconfig. The other clusters in the file
+// stay, and so does the cluster the user selected.
+func saveRefreshedKubeconfig(data []byte, desiredContext, kubeconfigPath string) error {
 	if desiredContext != "" {
-		data, err = k8s.RenameKubeconfigContext(data, desiredContext)
+		renamed, err := k8s.RenameKubeconfigContext(data, desiredContext)
 		if err != nil {
 			return fmt.Errorf("rename kubeconfig context: %w", err)
 		}
+
+		data = renamed
 	}
 
-	mergeErr := k8s.MergeKubeconfig(kubeconfigPath, data)
-	if mergeErr != nil {
-		return fmt.Errorf("merge kubeconfig: %w", mergeErr)
+	err := k8s.MergeRefreshedKubeconfig(kubeconfigPath, data)
+	if err != nil {
+		return fmt.Errorf("merge kubeconfig: %w", err)
 	}
 
 	return nil
@@ -373,6 +404,56 @@ func IsKubeconfigStale(kubeconfigPath, kubeconfigContext string) bool {
 	}
 
 	return apierrors.IsUnauthorized(err) || apierrors.IsForbidden(err)
+}
+
+// IsAPIServerUnreachable reports whether the server the kubeconfig names cannot be connected
+// to in several attempts. An answer of any kind, a rejected credential or certificate
+// included, means that it is reachable. So does a kubeconfig that cannot be loaded: that is
+// for IsKubeconfigStale to report.
+func IsAPIServerUnreachable(
+	ctx context.Context,
+	kubeconfigPath, kubeconfigContext string,
+) bool {
+	restConfig, err := k8s.BuildRESTConfig(kubeconfigPath, kubeconfigContext)
+	if err != nil {
+		return false
+	}
+
+	restConfig.Timeout = staleCheckTimeout
+
+	clientset, err := kubernetes.NewForConfig(restConfig)
+	if err != nil {
+		return false
+	}
+
+	for attempt := 1; ; attempt++ {
+		_, err = clientset.Discovery().ServerVersion()
+		if !isConnectionFailure(err) {
+			return false
+		}
+
+		if attempt == unreachableCheckAttempts {
+			return true
+		}
+
+		select {
+		case <-ctx.Done():
+			return false
+		case <-time.After(unreachableCheckPause):
+		}
+	}
+}
+
+// isConnectionFailure reports whether err means that no server answered.
+func isConnectionFailure(err error) bool {
+	var opErr *net.OpError
+	if errors.As(err, &opErr) && opErr.Op == "dial" {
+		return true
+	}
+
+	var netErr net.Error
+
+	return errors.As(err, &netErr) && netErr.Timeout()
 }
 
 // IsTokenExpired checks whether the bearer token in the kubeconfig's specified

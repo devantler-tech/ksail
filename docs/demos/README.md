@@ -31,19 +31,16 @@ render aborts. Don't run it on a machine where that name is in use.
 
 ## Embedding in docs
 
-Pick the format per page — GIF for short clips (autoplays in plain markdown and on GitHub), MP4
-`<video>` for longer ones (smaller, scrubbable). Both share the `.demo-recording` class from
-`src/styles/custom.css`:
+Pick the format per page — GIF for short clips (autoplays in plain markdown and on GitHub), MP4 with
+the `DemoVideo` component for longer ones. It downloads the recording only when it comes into view.
+Both share the `.demo-recording` class from `src/styles/custom.css`:
 
 ```mdx
 <!-- short clip -->
 <img class="demo-recording" src="/demos/cluster-init.gif" alt="…" />
 
-<!-- longer clip, with the GIF as a fallback -->
-<video class="demo-recording" autoplay loop muted playsinline controls aria-label="…">
-  <source src="/demos/cluster-lifecycle.mp4" type="video/mp4" />
-  <img class="demo-recording" src="/demos/cluster-lifecycle.gif" alt="…" />
-</video>
+<!-- longer clip -->
+<DemoVideo src="/demos/cluster-lifecycle.mp4" label="…" />
 ```
 
 ## Authoring tapes — gotchas

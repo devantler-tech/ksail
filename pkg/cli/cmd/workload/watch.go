@@ -184,7 +184,7 @@ func runWatch(
 	// Try to create a Flux reconciler for selective Kustomization reconciliation.
 	// If Flux is not available (CRDs not installed, kubeconfig error, etc.),
 	// the reconciler is nil and selective reconciliation is silently skipped.
-	fluxReconciler := tryCreateFluxReconciler()
+	fluxReconciler := tryCreateFluxReconciler(cmd)
 
 	cmd.Println()
 	notify.WriteMessage(notify.Message{
@@ -497,13 +497,13 @@ func applyAndReport(
 // current kubeconfig. Returns nil if the reconciler cannot be created
 // (e.g., no kubeconfig, cluster unreachable). The caller should treat
 // a nil return as "Flux is unavailable; skip selective reconciliation".
-func tryCreateFluxReconciler() *flux.Reconciler {
-	kubeconfigPath := kubeconfig.GetKubeconfigPathSilently(nil)
-	if kubeconfigPath == "" {
+func tryCreateFluxReconciler(cmd *cobra.Command) *flux.Reconciler {
+	kubeconfigPath, kubeContext, err := kubeconfig.GetTarget(cmd)
+	if err != nil {
 		return nil
 	}
 
-	reconciler, err := flux.NewReconciler(kubeconfigPath)
+	reconciler, err := flux.NewReconciler(kubeconfigPath, kubeContext)
 	if err != nil {
 		return nil
 	}
@@ -637,12 +637,16 @@ func hasKustomizationFile(dir string) bool {
 // The provided context is forwarded to the cobra command so that Ctrl+C
 // (which cancels ctx) also terminates an in-flight apply promptly.
 func runKubectlApply(ctx context.Context, cmd *cobra.Command, dir string) error {
-	kubeconfigPath := kubeconfig.GetKubeconfigPathSilently(cmd)
+	kubeconfigPath, kubeContext, err := kubeconfig.GetTarget(cmd)
+	if err != nil {
+		return fmt.Errorf("resolve kubeconfig: %w", err)
+	}
+
 	client := kubectl.NewClient(genericiooptions.IOStreams{
 		In:     os.Stdin,
 		Out:    cmd.OutOrStdout(),
 		ErrOut: cmd.ErrOrStderr(),
-	})
+	}).WithKubeContext(kubeContext)
 
 	applyCmd := client.CreateApplyCommand(kubeconfigPath)
 
@@ -661,7 +665,7 @@ func runKubectlApply(ctx context.Context, cmd *cobra.Command, dir string) error 
 	applyCmd.SetOut(cmd.OutOrStdout())
 	applyCmd.SetErr(cmd.ErrOrStderr())
 
-	err := kubectl.ExecuteSafely(ctx, applyCmd)
+	err = kubectl.ExecuteSafely(ctx, applyCmd)
 	if err != nil {
 		return fmt.Errorf("kubectl apply (%s): %w", mode, err)
 	}

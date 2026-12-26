@@ -21,6 +21,10 @@ on:
         description: "Run the Docker system matrix with no Docker Hub login and image caches built in this run"
         type: boolean
         default: false
+      dockerhub_anonymous_warm:
+        description: "Run without Docker Hub login using validated images from main. Leave the cold trial off."
+        type: boolean
+        default: false
 
 env:
   # Comma, not pipe: Go falls back to direct only when the proxy answers 404/410. A pipe also
@@ -45,7 +49,7 @@ concurrency:
   # runs there still cancel exactly as before.
   # An opted-in local recovery or anonymous trial cannot cancel ordinary CI on the same ref.
   # A Git ref cannot contain a colon, so a trial never shares a group with another branch.
-  group: "ci-ksail-${{ github.workflow }}-${{ github.ref == 'refs/heads/main' && github.run_id || github.ref }}${{ inputs.run_local_recovery_trial && ':local-recovery-trial' || '' }}${{ inputs.dockerhub_anonymous && ':anonymous' || '' }}"
+  group: "ci-ksail-${{ github.workflow }}-${{ github.ref == 'refs/heads/main' && github.run_id || github.ref }}${{ inputs.run_local_recovery_trial && ':local-recovery-trial' || '' }}${{ inputs.dockerhub_anonymous && ':anonymous' || '' }}${{ inputs.dockerhub_anonymous_warm && ':anonymous-warm' || '' }}"
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 permissions: {}
@@ -448,7 +452,9 @@ jobs:
               - '.github/actions/cleanup-hetzner/**'
               - '.github/scripts/verify-hetzner-absence.sh'
               - '.github/scripts/verify-hetzner-absence.test.sh'
+              - '.github/scripts/probe-hetzner-health-check*.sh'
               - '.github/workflows/verify-hetzner-absence.yaml'
+              - '.github/workflows/probe-hetzner-health-check.yaml'
               - '.github/workflows/ci.yaml'
             gitops-assert-scripts:
               - '.github/scripts/assert-gitops-deployed.sh'
@@ -678,6 +684,8 @@ jobs:
           .github/actions/cleanup-hetzner/cleanup-hetzner.test.sh
           shellcheck .github/scripts/verify-hetzner-absence.sh .github/scripts/verify-hetzner-absence.test.sh
           bash .github/scripts/verify-hetzner-absence.test.sh
+          shellcheck .github/scripts/probe-hetzner-health-check.sh .github/scripts/probe-hetzner-health-check.test.sh
+          PROBE_TEST_SYSTEMD=1 bash .github/scripts/probe-hetzner-health-check.test.sh
 
   gitops-assert-scripts:
     name: 🔐 Validate GitOps And Workload Guards
@@ -776,7 +784,7 @@ jobs:
       || (github.event_name == 'pull_request'
       && github.event.pull_request.head.repo.full_name == github.repository
       && needs.changes.outputs.govuln-allowlist == 'true')
-    uses: devantler-tech/.github/.github/workflows/validate-go-project.yaml@0dc304b6d3fea7076184f4487f09635708c72ae7 # v27.3.2
+    uses: devantler-tech/.github/.github/workflows/validate-go-project.yaml@a597b3c8d0e532b1a154e1c9b3b6800c229c1d93 # v27.3.8
     # The canonical defaults make a default-branch run answer "did the check run" rather than
     # "did the diff touch a Go file". On main the branch's green IS the protection
     # signal, so a path filter that skips the suite or the scan leaves main green
@@ -1838,6 +1846,8 @@ jobs:
             # A test that failed after a network error may pass on a rerun. Name
             # it, and only it: a network error in a test that passed, or in the
             # one beside it, explains nothing. Output itself stays private.
+            # internal/testutil/schemacache sends downloads to 127.0.0.1:1, which
+            # refuses them. A test that failed there fails on every rerun too.
             network_failures="$(jq -Rnr '
               limit(5; foreach (inputs | fromjson? | objects
                 | select(.Package | strings
@@ -1850,18 +1860,77 @@ jobs:
                   | ($event.Package + "/" + $test) as $name
                   | if $event.Action == "output" and ($event.Output | type) == "string"
                       and ($event.Output | test("failed downloading schema|giving up after [0-9]+ attempt|TLS handshake timeout|i/o timeout|connection reset by peer|no such host|server misbehaving|network is unreachable"))
-                    then .network[$key] = true
+                    then .network[$key] = (if .network[$key] == "refused" or ($event.Output | test("127\\.0\\.0\\.1:1([^0-9]|$)"))
+                      then "refused" else "network" end)
                     elif $event.Action == "fail" and .network[$key] and (.seen[$name] | not)
                       and ($test | test("^Test[A-Z0-9_][A-Za-z0-9_]{0,127}$"))
-                    then .seen[$name] = true | .emit = $name
+                    then .seen[$name] = true | .emit = .network[$key] + " " + $name
                     else . end;
                   .emit // empty))
             ' "$sandbox/test.log")"
-            while IFS= read -r name; do
-              if [ -n "$name" ]; then
-                printf "::error::Network error in a failed test, a rerun may pass: %s\n" "$name"
-              fi
+            while read -r kind name; do
+              case "$kind" in
+                refused)
+                  printf "::error::Refused download in a failed test, a rerun will fail too. Store the missing schema, see internal/testutil/schemacache/testdata/README.md: %s\n" "$name" ;;
+                network)
+                  printf "::error::Network error in a failed test, a rerun may pass: %s\n" "$name" ;;
+              esac
             done <<< "$network_failures"
+            # Say where and how a test failed, so one random failure is enough to
+            # find its cause. Only test file names, line numbers and these fixed
+            # words are printed. A timeout or a crash outside the test itself fails
+            # the package without failing a test, so report those with the package.
+            causes="$(jq -Rnr '
+              def kind:
+                if test("^panic: test timed out after") then "timed out"
+                elif test("^panic: ") then "panic"
+                elif test("connection refused") then "connection refused"
+                elif test("connection reset by peer") then "connection reset"
+                elif test("cannot assign requested address|address already in use") then "no free port"
+                elif test("too many open files") then "too many open files"
+                elif test("context deadline exceeded|Client\\.Timeout exceeded") then "deadline exceeded"
+                elif test("\\bEOF\\b") then "connection closed"
+                else empty end;
+              def place:
+                capture("^\\s+(\\S*/)?(?<place>[a-z0-9_]{1,80}_test\\.go:[0-9]{1,6})(:| \\+0x)") | .place;
+              def details: ((.kinds | unique) + .places[-3:]) | join(", ");
+              limit(10; foreach (inputs | fromjson? | objects
+                | select(.Package | strings
+                    | test("^github\\.com/devantler-tech/ksail/v7(/[[:alnum:]_.-]+)*$"))) as $event
+                ({tests: {}, seen: {}, emit: []};
+                  .emit = []
+                  | $event.Package as $package
+                  | if $event.Action == "output" and ($event.Test | type) == "string"
+                      and ($event.Output | type) == "string"
+                    then ([$event.Output | kind]) as $kinds
+                      | ([$event.Output | place]) as $places
+                      | if $kinds + $places == [] then .
+                        else (.tests[$package][$event.Test] // {kinds: [], places: []}) as $old
+                          | .tests[$package][$event.Test] = {
+                              kinds: ($old.kinds + $kinds | unique),
+                              places: (($old.places - $places) + $places)[-3:]}
+                        end
+                    elif ($event.Action | IN("pass", "skip", "fail")) then
+                      (.tests[$package] // {}) as $tests
+                      | (if $event.Action != "fail" then []
+                         elif ($event.Test | type) == "string" then
+                           [$tests[$event.Test] | values | {test: $event.Test, details: details}]
+                         else [$tests | to_entries[] | select(.value.kinds | any(. == "panic" or . == "timed out"))
+                           | {test: .key, details: (.value | details)}] end) as $found
+                      | (if ($event.Test | type) == "string" then del(.tests[$package][$event.Test])
+                         else del(.tests[$package]) end)
+                      | reduce ($found[] | (.test | split("/")[0]) as $test
+                          | select($test | test("^Test[A-Z0-9_][A-Za-z0-9_]{0,127}$"))
+                          | $package + "/" + $test + ": " + .details) as $line
+                          (.; if .seen[$line] then . else .seen[$line] = true | .emit += [$line] end)
+                    else . end;
+                  .emit[]))
+            ' "$sandbox/test.log")"
+            while IFS= read -r cause; do
+              if [ -n "$cause" ]; then
+                printf "::error::Cause of a failed test: %s\n" "$cause"
+              fi
+            done <<< "$causes"
             # BuildEvent output may identify a runner resource failure, but it
             # can also contain private paths and test data. Emit fixed labels
             # only; ordinary test Output must never become a build diagnosis.
@@ -1948,12 +2017,11 @@ jobs:
         with:
           persist-credentials: false
 
+      # No npm cache: installing takes the same 6 seconds without it, and each pull request stored 153 MB.
       - name: ⚙️ Setup Node.js
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "24"
-          cache: "npm"
-          cache-dependency-path: docs/package-lock.json
 
       - name: 📦 Install dependencies
         working-directory: docs
@@ -2143,6 +2211,12 @@ jobs:
       kwok-images-artifact-id: ${{ steps.kwok-images.outputs.artifact-id }}
       distribution-images-artifact-id: ${{ steps.distribution-images.outputs.artifact-id }}
     steps:
+      - name: Reject conflicting anonymous trials
+        if: inputs.dockerhub_anonymous && inputs.dockerhub_anonymous_warm
+        run: |
+          echo "::error::Select either the cold or the warm Docker Hub trial."
+          exit 1
+
       - name: 📄 Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -2162,6 +2236,9 @@ jobs:
           shellcheck .github/actions/warm-mirror-cache/save-images.sh \
             .github/actions/warm-mirror-cache/save-images.test.sh
           bash .github/actions/warm-mirror-cache/save-images.test.sh
+          shellcheck .github/actions/restore-mirror-cache/verify-warm-images.sh \
+            .github/actions/restore-mirror-cache/verify-warm-images.test.sh
+          bash .github/actions/restore-mirror-cache/verify-warm-images.test.sh
           shellcheck .github/actions/ksail-system-test/offline-ecr-upstream.sh \
             .github/actions/ksail-system-test/offline-ecr-upstream.test.sh \
             .github/actions/ksail-system-test/verify-offline-ecr-pull.sh \
@@ -2178,7 +2255,7 @@ jobs:
       # This job already waits for the producer. Reuse its exact sealed bytes
       # instead of restoring Go modules or compiling again after cache eviction.
       - name: 📥 Restore KSail binary
-        uses: devantler-tech/ksail/.github/actions/restore-ksail-binary@1f8b35c8b43c06357e4d95bff8e3af354895e893
+        uses: devantler-tech/ksail/.github/actions/restore-ksail-binary@34e2f303b767285cf3f56b67437e47757148be3c
         with:
           artifact-id: ${{ needs.build-artifact.outputs.artifact-id }}
           binary-sha256: ${{ needs.build-artifact.outputs.binary-sha256 }}
@@ -2190,14 +2267,14 @@ jobs:
       # The ECR Public copy falls back to Docker Hub for Docker Official
       # Images when ECR Public rate-limits the runner; skopeo reads this login.
       - name: 🔐 Login to Docker Hub
-        if: ${{ !inputs.dockerhub_anonymous && vars.DOCKERHUB_USERNAME != '' }}
+        if: ${{ !inputs.dockerhub_anonymous && !inputs.dockerhub_anonymous_warm && vars.DOCKERHUB_USERNAME != '' }}
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           username: ${{ vars.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }} # zizmor: ignore[secrets-outside-env] - third-party action input, no environment scoping available
 
       - name: Use anonymous registry configuration
-        if: inputs.dockerhub_anonymous
+        if: inputs.dockerhub_anonymous || inputs.dockerhub_anonymous_warm
         shell: bash
         run: bash .github/scripts/use-anonymous-registry-config.sh
 
@@ -2206,6 +2283,7 @@ jobs:
         uses: ./.github/actions/warm-mirror-cache
         with:
           cold-run: ${{ inputs.dockerhub_anonymous && 'true' || 'false' }}
+          require-main-images: ${{ inputs.dockerhub_anonymous_warm && 'true' || 'false' }}
 
       # Every cluster test downloads all of these. Separate artifacts download at the same time,
       # which one 2.6 GB artifact cannot. SHA256SUMS covers every archive, so a missing part fails.
@@ -2459,14 +2537,14 @@ jobs:
         run: bash .github/scripts/free-disk-space-early.sh
 
       - name: 🔐 Login to Docker Hub
-        if: ${{ !inputs.dockerhub_anonymous && vars.DOCKERHUB_USERNAME != '' }}
+        if: ${{ !inputs.dockerhub_anonymous && !inputs.dockerhub_anonymous_warm && vars.DOCKERHUB_USERNAME != '' }}
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           username: ${{ vars.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }} # zizmor: ignore[secrets-outside-env] - third-party action input, no environment scoping available
 
       - name: Use anonymous registry configuration
-        if: inputs.dockerhub_anonymous
+        if: inputs.dockerhub_anonymous || inputs.dockerhub_anonymous_warm
         shell: bash
         run: bash .github/scripts/use-anonymous-registry-config.sh
 
@@ -2477,22 +2555,33 @@ jobs:
           go-version-file: go.mod
           cache: false
 
-      # A download sometimes crawls for up to 50 minutes on one machine. The three downloads below then
-      # stop early and start again, which opens a new connection.
+      # One connection sometimes crawls at a hundredth of the normal speed while others on the same
+      # machine are fast. So the first tries stop early, and the next one opens a new connection.
+      # Restoring the program normally takes 5 seconds, and at most half a minute.
       - name: 📥 Restore KSail binary
         id: ksail-binary
-        timeout-minutes: 2
+        timeout-minutes: 1
         continue-on-error: true
         # Pin the identical published action until actionlint supports $/ references.
-        uses: devantler-tech/ksail/.github/actions/restore-ksail-binary@1f8b35c8b43c06357e4d95bff8e3af354895e893
+        uses: devantler-tech/ksail/.github/actions/restore-ksail-binary@34e2f303b767285cf3f56b67437e47757148be3c
         with:
           artifact-id: ${{ needs.build-artifact.outputs.artifact-id }}
           binary-sha256: ${{ needs.build-artifact.outputs.binary-sha256 }}
 
       - name: 🔁 Restore KSail binary again
+        id: ksail-binary-again
         if: steps.ksail-binary.outcome == 'failure'
+        timeout-minutes: 1
+        continue-on-error: true
+        uses: devantler-tech/ksail/.github/actions/restore-ksail-binary@34e2f303b767285cf3f56b67437e47757148be3c
+        with:
+          artifact-id: ${{ needs.build-artifact.outputs.artifact-id }}
+          binary-sha256: ${{ needs.build-artifact.outputs.binary-sha256 }}
+
+      - name: 🔁 Restore KSail binary a last time
+        if: steps.ksail-binary-again.outcome == 'failure'
         timeout-minutes: 20
-        uses: devantler-tech/ksail/.github/actions/restore-ksail-binary@1f8b35c8b43c06357e4d95bff8e3af354895e893
+        uses: devantler-tech/ksail/.github/actions/restore-ksail-binary@34e2f303b767285cf3f56b67437e47757148be3c
         with:
           artifact-id: ${{ needs.build-artifact.outputs.artifact-id }}
           binary-sha256: ${{ needs.build-artifact.outputs.binary-sha256 }}
@@ -2531,7 +2620,7 @@ jobs:
 
       - name: 📥 Restore Mirror Cache
         id: mirror-cache
-        timeout-minutes: 5
+        timeout-minutes: 4
         continue-on-error: true
         uses: $/.github/actions/restore-mirror-cache
         with:
@@ -2545,14 +2634,15 @@ jobs:
             || '' }}
           require-artifact: "true"
           run-artifact-only: ${{ inputs.dockerhub_anonymous && 'true' || 'false' }}
+          required-node-bundle: ${{ inputs.dockerhub_anonymous_warm && (matrix.distribution == 'KWOK' && 'kwok' || 'distribution') || '' }}
 
-      # Single connections sometimes crawl while the same machine downloads other files at full speed.
-      # So the second try is cut short too, and only the last one may take longer. Even that one stops
-      # after 20 minutes: a normal try takes about one, and the merge queue waits for a crawling one.
+      # Files that arrived are kept, so these tries fetch only the ones that got stuck. The second is
+      # cut short too, and only the last one may take longer. Even that one stops after 20 minutes,
+      # because the merge queue waits for it.
       - name: 🔁 Restore Mirror Cache again
         id: mirror-cache-again
         if: steps.mirror-cache.outcome == 'failure'
-        timeout-minutes: 5
+        timeout-minutes: 3
         continue-on-error: true
         uses: $/.github/actions/restore-mirror-cache
         with:
@@ -2566,6 +2656,7 @@ jobs:
             || '' }}
           require-artifact: "true"
           run-artifact-only: ${{ inputs.dockerhub_anonymous && 'true' || 'false' }}
+          required-node-bundle: ${{ inputs.dockerhub_anonymous_warm && (matrix.distribution == 'KWOK' && 'kwok' || 'distribution') || '' }}
 
       - name: 🔁 Restore Mirror Cache a last time
         if: steps.mirror-cache-again.outcome == 'failure'
@@ -2582,6 +2673,7 @@ jobs:
             || '' }}
           require-artifact: "true"
           run-artifact-only: ${{ inputs.dockerhub_anonymous && 'true' || 'false' }}
+          required-node-bundle: ${{ inputs.dockerhub_anonymous_warm && (matrix.distribution == 'KWOK' && 'kwok' || 'distribution') || '' }}
 
       - name: 📥 Pre-pull registry image for offline ECR check
         if: ${{ matrix.ecr-public-offline == 'true' }}
@@ -2614,8 +2706,8 @@ jobs:
 
           ghcr-user: ${{ github.actor }}
           ghcr-token: ${{ secrets.GITHUB_TOKEN }}
-          dockerhub-user: ${{ !inputs.dockerhub_anonymous && vars.DOCKERHUB_USERNAME || '' }}
-          dockerhub-token: ${{ !inputs.dockerhub_anonymous && secrets.DOCKERHUB_TOKEN || '' }}
+          dockerhub-user: ${{ !inputs.dockerhub_anonymous && !inputs.dockerhub_anonymous_warm && vars.DOCKERHUB_USERNAME || '' }}
+          dockerhub-token: ${{ !inputs.dockerhub_anonymous && !inputs.dockerhub_anonymous_warm && secrets.DOCKERHUB_TOKEN || '' }}
           # Composite-action steps cannot set timeout-minutes. Upload from the
           # workflow instead so a stalled artifact service is hard-bounded.
           # Defer cleanup until the failure diagnostics have been uploaded.
@@ -3125,7 +3217,7 @@ jobs:
         with:
           persist-credentials: false
       - name: 🧹 Free runner disk
-        uses: devantler-tech/ksail/.github/actions/free-disk-space@1f8b35c8b43c06357e4d95bff8e3af354895e893
+        uses: devantler-tech/ksail/.github/actions/free-disk-space@34e2f303b767285cf3f56b67437e47757148be3c
       - name: ⚙️ Setup Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
@@ -3217,14 +3309,14 @@ jobs:
     name: Retired repository links
     permissions:
       contents: read
-    uses: devantler-tech/.github/.github/workflows/validate-retired-repo-links.yaml@0dc304b6d3fea7076184f4487f09635708c72ae7 # v27.3.2
+    uses: devantler-tech/.github/.github/workflows/validate-retired-repo-links.yaml@a597b3c8d0e532b1a154e1c9b3b6800c229c1d93 # v27.3.8
 
   megalinter:
     name: MegaLinter
     if: ${{ !inputs.run_local_recovery_trial }}
     permissions:
       contents: read
-    uses: devantler-tech/.github/.github/workflows/validate-megalinter.yaml@0dc304b6d3fea7076184f4487f09635708c72ae7 # v27.3.2
+    uses: devantler-tech/.github/.github/workflows/validate-megalinter.yaml@a597b3c8d0e532b1a154e1c9b3b6800c229c1d93 # v27.3.8
     with:
       flavor: go
       use-current-actionlint: true
@@ -3279,7 +3371,7 @@ jobs:
       ]
     if: ${{ always() }}
     steps:
-      - uses: devantler-tech/.github/actions/aggregate-job-checks@0dc304b6d3fea7076184f4487f09635708c72ae7 # v27.3.2
+      - uses: devantler-tech/.github/actions/aggregate-job-checks@a597b3c8d0e532b1a154e1c9b3b6800c229c1d93 # v27.3.8
         with:
           check-workflow-startup: ${{ contains(fromJSON('["pull_request","push","merge_group"]'), github.event_name) }}
           job-results: >-
@@ -3324,7 +3416,7 @@ jobs:
             ${{ needs.local-recovery-trial.result }}
 
       - name: Require the anonymous Docker Hub trial
-        if: inputs.dockerhub_anonymous
+        if: inputs.dockerhub_anonymous || inputs.dockerhub_anonymous_warm
         env:
           MIRROR_RESULT: ${{ needs.warm-mirror-cache.result }}
           MATRIX_RESULT: ${{ needs.system-test-docker.result }}

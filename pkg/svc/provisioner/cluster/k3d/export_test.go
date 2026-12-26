@@ -8,6 +8,7 @@ import (
 	"github.com/devantler-tech/ksail/v7/pkg/svc/provisioner/cluster/clusterupdate"
 	k3kv1beta1 "github.com/rancher/k3k/pkg/apis/k3k.io/v1beta1"
 	corev1 "k8s.io/api/core/v1"
+	"k8s.io/client-go/kubernetes"
 )
 
 // ListAgentNodesForTest exposes listAgentNodes (the pipe+goroutine node-list path)
@@ -161,6 +162,24 @@ func (k *Provisioner) WithFetchKubeconfigForTest(
 	fetch func(ctx context.Context, clusterName string) ([]byte, error),
 ) *Provisioner {
 	k.fetchKubeconfig = fetch
+
+	return k
+}
+
+// ApplyPrivilegedPodGuardPolicyForTest exposes applyPrivilegedPodGuardPolicy for unit testing.
+func ApplyPrivilegedPodGuardPolicyForTest(
+	ctx context.Context,
+	clientset kubernetes.Interface,
+	name, clusterName string,
+) error {
+	provisioner := &K3kProvisioner{hostClientset: clientset}
+
+	return provisioner.applyPrivilegedPodGuardPolicy(ctx, name, clusterName)
+}
+
+// WithRunningImageForTest sets the image that the cluster's servers run.
+func (k *Provisioner) WithRunningImageForTest(image string, err error) *Provisioner {
+	k.runningImage = func(context.Context, string) (string, error) { return image, err }
 
 	return k
 }

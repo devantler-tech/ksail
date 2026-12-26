@@ -106,6 +106,8 @@ func handleConnectRunE(
 		return fmt.Errorf("load configuration: %w", err)
 	}
 
+	cfgManager.WarnUnknownKeys(cmd)
+
 	// Set up editor environment variables before connecting
 	cleanup := setupEditorEnv(editorFlag, cfg)
 	defer cleanup()

@@ -1,0 +1,201 @@
+package fsutil
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"syscall"
+)
+
+// sudoUIDEnv names the variable in which sudo passes on the ID of the user who ran it.
+const sudoUIDEnv = "SUDO_UID"
+
+// ownerFolderMode lets only the owner into a folder that is created for a file with an owner.
+const ownerFolderMode = 0o700
+
+// owner is the user and group that a file or folder belongs to.
+type owner struct {
+	uid int
+	gid int
+	// regular is false for folders, links and everything else that is not a plain file.
+	regular bool
+	// shared is true for a file that also has another name, perhaps elsewhere on the system.
+	shared bool
+}
+
+// MkdirAll creates a directory and its missing parents. With sudo, those in a folder of the user
+// who ran it belong to that user instead of root.
+func MkdirAll(dir string, perm os.FileMode) error {
+	var created []string
+
+	for current := filepath.Clean(dir); ; current = filepath.Dir(current) {
+		_, err := os.Lstat(current)
+		if err == nil || filepath.Dir(current) == current {
+			break
+		}
+
+		created = append(created, current)
+	}
+
+	err := os.MkdirAll(dir, perm)
+	if err != nil {
+		return fmt.Errorf("create directory: %w", err)
+	}
+
+	if !isRoot() {
+		return nil
+	}
+
+	// The outermost folder comes first, because each one takes its owner from the folder it is in.
+	for _, folder := range slices.Backward(created) {
+		giveToUser(folder)
+	}
+
+	return nil
+}
+
+// WithOwner runs write, which lets another program or library write the file at path. With sudo, the
+// file and its folder then get the same owner as if KSail had written them, also when write fails.
+func WithOwner(path string, write func() error) error {
+	if !isRoot() {
+		return write()
+	}
+
+	// If this fails, write runs into the same problem and reports it.
+	_ = MkdirAll(filepath.Dir(path), ownerFolderMode)
+
+	defer func() {
+		canonical, err := EvalCanonicalPath(path)
+		if err == nil {
+			giveToUser(canonical)
+		}
+	}()
+
+	return write()
+}
+
+// keepOwner gives a file that is about to replace path the owner that path should have.
+func keepOwner(replacement *os.File, path string) {
+	if !isRoot() {
+		return
+	}
+
+	folder, err := os.OpenRoot(filepath.Dir(path))
+	if err != nil {
+		return
+	}
+
+	defer func() { _ = folder.Close() }()
+
+	target, ok := replacementOwner(path, os.Getenv(sudoUIDEnv), ownersIn(folder, path))
+	if ok && isOnlyEntry(folder, replacement) {
+		// The write itself works either way, so a filesystem without owners is no error.
+		_ = replacement.Chown(target.uid, target.gid)
+	}
+}
+
+// giveToUser gives the folder or plain file at path to the user who ran sudo, if it should be theirs.
+// Links and files with another name stay as they are, because they can lead elsewhere on the system.
+// Files work either way, so there is no error to report.
+//
+// The folder that path is in is opened once, and everything else happens in it. So the owner always
+// comes from the folder that is really used, also behind a link.
+func giveToUser(path string) {
+	folder, err := os.OpenRoot(filepath.Dir(path))
+	if err != nil {
+		return
+	}
+
+	defer func() { _ = folder.Close() }()
+
+	target, chosen := replacementOwner(path, os.Getenv(sudoUIDEnv), ownersIn(folder, path))
+	if !chosen {
+		return
+	}
+
+	// Without O_NONBLOCK, opening a named pipe would wait for a writer.
+	file, err := folder.OpenFile(filepath.Base(path), os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return
+	}
+
+	defer func() { _ = file.Close() }()
+
+	if isOnlyEntry(folder, file) {
+		_ = file.Chown(target.uid, target.gid)
+	}
+}
+
+// ownersIn returns a function that gives the owner of path, or of the opened folder it is in.
+func ownersIn(folder *os.Root, path string) func(string) (owner, bool) {
+	return func(asked string) (owner, bool) {
+		read, name := folder.Lstat, filepath.Base(path)
+		if asked != path {
+			read, name = folder.Stat, "."
+		}
+
+		info, err := read(name)
+		if err != nil {
+			return owner{}, false
+		}
+
+		return ownerFrom(info)
+	}
+}
+
+// isOnlyEntry reports whether file is a folder or plain file in folder itself, and has no other name.
+//
+// The name and the number of names come from one lookup in the folder. Read one after the other, they
+// could describe different moments.
+func isOnlyEntry(folder *os.Root, file *os.File) bool {
+	opened, err := file.Stat()
+	if err != nil {
+		return false
+	}
+
+	entry, err := folder.Lstat(filepath.Base(file.Name()))
+	if err != nil || !os.SameFile(opened, entry) {
+		return false
+	}
+
+	found, ok := ownerFrom(entry)
+
+	return ok && (entry.IsDir() || found.regular && !found.shared)
+}
+
+// isRoot reports whether KSail may give files to another user. It is always false on Windows.
+func isRoot() bool {
+	return os.Geteuid() == 0
+}
+
+// replacementOwner returns the owner that the file at path should have after KSail wrote it with sudo.
+//
+// Only the user who ran sudo gets it. Anyone can place a file beforehand in a shared folder such as
+// /tmp, and would otherwise get to read the credentials that KSail writes to it.
+func replacementOwner(
+	path, sudoUID string,
+	ownerOf func(path string) (owner, bool),
+) (owner, bool) {
+	current, exists := ownerOf(path)
+	if exists && current.regular && strconv.Itoa(current.uid) == sudoUID {
+		return current, true
+	}
+
+	return newFileOwner(path, sudoUID, ownerOf)
+}
+
+// newFileOwner returns the owner of the folder that path is in, if that is the user who ran sudo.
+// Elsewhere a new file belongs to root, as without KSail.
+func newFileOwner(
+	path, sudoUID string,
+	ownerOf func(path string) (owner, bool),
+) (owner, bool) {
+	folder, ok := ownerOf(filepath.Dir(path))
+	if !ok || strconv.Itoa(folder.uid) != sudoUID {
+		return owner{}, false
+	}
+
+	return folder, true
+}

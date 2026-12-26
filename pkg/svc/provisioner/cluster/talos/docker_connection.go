@@ -3,7 +3,9 @@ package talosprovisioner
 import (
 	"context"
 	"fmt"
+	"net"
 	"net/netip"
+	"strconv"
 
 	"github.com/siderolabs/go-retry/retry"
 	"github.com/siderolabs/talos/pkg/cluster"
@@ -90,13 +92,14 @@ func (p *Provisioner) waitForNodeTalosAPI(ctx context.Context, nodeIP string) er
 }
 
 // newUpgradeKubernetesClient returns the Kubernetes client of the Talos upgrade SDK.
+// An empty endpoint leaves the address in the cluster's own kubeconfig in place.
 func (p *Provisioner) newUpgradeKubernetesClient(
-	ctx context.Context,
 	clientProvider cluster.ClientProvider,
+	endpoint string,
 ) *cluster.KubernetesClient {
 	return &cluster.KubernetesClient{
 		ClientProvider: clientProvider,
-		ForceEndpoint:  p.forcedKubernetesEndpoint(ctx),
+		ForceEndpoint:  endpoint,
 	}
 }
 
@@ -114,4 +117,47 @@ func (p *Provisioner) forcedKubernetesEndpoint(ctx context.Context) string {
 	}
 
 	return endpoint
+}
+
+// kubernetesEndpoint returns the Kubernetes API address the version check and the
+// Kubernetes upgrade use. An empty one leaves the address in the cluster's own kubeconfig in
+// place, which is the floating IP when the cluster has one. That is the better address while
+// it answers: an upgrade restarts the API server of every control plane in turn, and the
+// floating IP moves away from the one that is down. Both run before an update can repair an
+// offline floating IP, so they go through a control plane that answers until then
+// (ksail#8890). The setting does not matter: an update that turns the floating IP off still
+// finds a cluster that uses it (ksail#9236). The caller has listed the nodes, which records
+// their addresses.
+func (p *Provisioner) kubernetesEndpoint(ctx context.Context) string {
+	if p.hetznerOpts == nil {
+		return p.forcedKubernetesEndpoint(ctx)
+	}
+
+	endpoint, err := p.FloatingIPAddress(ctx, p.controlPlaneCluster)
+	if err != nil {
+		p.logf("  ⚠️ Cannot tell whether the floating IP answers: %v\n", err)
+
+		return ""
+	}
+
+	if endpoint == "" {
+		return ""
+	}
+
+	if p.apiEndpointReachabilityCheck(ctx, endpoint, kubernetesEndpointProbeTimeout) == nil {
+		return ""
+	}
+
+	for _, address := range p.controlPlaneAddresses {
+		if p.apiEndpointReachabilityCheck(ctx, address, kubernetesEndpointProbeTimeout) != nil {
+			continue
+		}
+
+		p.logf("  ⚠️ Floating IP %s does not answer on port %d; using control plane %s instead\n",
+			endpoint, kubernetesAPIPort, address)
+
+		return net.JoinHostPort(address, strconv.Itoa(kubernetesAPIPort))
+	}
+
+	return ""
 }

@@ -6,7 +6,6 @@ import (
 
 	v1alpha1 "github.com/devantler-tech/ksail/v7/pkg/apis/cluster/v1alpha1"
 	"github.com/devantler-tech/ksail/v7/pkg/client/hubble"
-	configmanagerinterface "github.com/devantler-tech/ksail/v7/pkg/fsutil/configmanager"
 	configmanager "github.com/devantler-tech/ksail/v7/pkg/fsutil/configmanager/ksail"
 	"github.com/spf13/cobra"
 )
@@ -130,13 +129,9 @@ func runNetworkCommand(
 	opts hubble.Options,
 	server string,
 ) error {
-	clusterCfg, err := cfgManager.Load(configmanagerinterface.LoadOptions{
-		Silent:                 true,
-		SkipValidation:         true,
-		SkipTalosMachineConfig: true,
-	})
+	clusterCfg, err := loadConfigSilently(cmd, cfgManager)
 	if err != nil {
-		return fmt.Errorf("load config: %w", err)
+		return err
 	}
 
 	if clusterCfg.Spec.Cluster.CNI != v1alpha1.CNICilium {

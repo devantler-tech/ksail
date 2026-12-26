@@ -633,7 +633,7 @@ jobs:
 
       - name: 🛠️ Setup desktop build (Go, Node.js, webview deps, staged web UI)
         if: needs.validate-release-ref.outputs.release-mode == 'build'
-        uses: devantler-tech/ksail/.github/actions/setup-desktop-build@1f8b35c8b43c06357e4d95bff8e3af354895e893
+        uses: devantler-tech/ksail/.github/actions/setup-desktop-build@34e2f303b767285cf3f56b67437e47757148be3c
 
       - name: 🏷️ Extract version from tag
         if: needs.validate-release-ref.outputs.release-mode == 'build'
@@ -809,8 +809,8 @@ jobs:
       - name: 📥 Install mcp-publisher
         run: |
           set -euo pipefail
-          curl -fsSLO "https://github.com/modelcontextprotocol/registry/releases/download/v1.7.8/mcp-publisher_linux_amd64.tar.gz"
-          curl -fsSLO "https://github.com/modelcontextprotocol/registry/releases/download/v1.7.8/registry_1.7.8_checksums.txt"
+          curl -fsSLO --retry 5 --retry-all-errors --max-time 60 "https://github.com/modelcontextprotocol/registry/releases/download/v1.7.8/mcp-publisher_linux_amd64.tar.gz"
+          curl -fsSLO --retry 5 --retry-all-errors --max-time 60 "https://github.com/modelcontextprotocol/registry/releases/download/v1.7.8/registry_1.7.8_checksums.txt"
           grep "mcp-publisher_linux_amd64.tar.gz$" registry_1.7.8_checksums.txt | sha256sum --check
           tar -xzf mcp-publisher_linux_amd64.tar.gz mcp-publisher
           rm mcp-publisher_linux_amd64.tar.gz registry_1.7.8_checksums.txt
@@ -848,8 +848,6 @@ jobs:
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v6.4.0 # zizmor: ignore[cache-poisoning]
         with:
           node-version: "24"
-          cache: "npm"
-          cache-dependency-path: docs/package-lock.json
 
       - name: ⚙️ Setup Pages
         id: pages

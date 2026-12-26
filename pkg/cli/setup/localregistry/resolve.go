@@ -39,6 +39,13 @@ func buildVerifyOptions(clusterCfg *v1alpha1.Cluster) oci.VerifyOptions {
 	}
 }
 
+// ClusterName returns the cluster name that the registries of this cluster are labelled with.
+func ClusterName(ctx *Context) string {
+	return resolveClusterName(
+		ctx.ClusterCfg, ctx.KindConfig, ctx.K3dConfig, ctx.TalosConfig, ctx.VClusterConfig,
+	)
+}
+
 func newRegistryContext(
 	clusterCfg *v1alpha1.Cluster,
 	kindConfig *kindv1alpha4.Cluster,
@@ -52,6 +59,24 @@ func newRegistryContext(
 	networkName := resolveNetworkName(clusterCfg, clusterName)
 
 	return registryContext{clusterName: clusterName, networkName: networkName}
+}
+
+// OwnClusterName is the name that the local registry of the configured cluster is created with.
+func OwnClusterName(
+	clusterCfg *v1alpha1.Cluster,
+	distributionConfig *clusterprovisioner.DistributionConfig,
+) string {
+	if distributionConfig == nil {
+		distributionConfig = &clusterprovisioner.DistributionConfig{}
+	}
+
+	return resolveClusterName(
+		clusterCfg,
+		distributionConfig.Kind,
+		distributionConfig.K3d,
+		distributionConfig.Talos,
+		distributionConfig.VCluster,
+	)
 }
 
 func resolveClusterName(
@@ -228,8 +253,7 @@ func newCreateOptions(
 		Host:        registry.DefaultEndpointHost,
 		Port:        resolvePort(clusterCfg),
 		ClusterName: ctx.clusterName,
-		// Use base name for volume to share across clusters
-		VolumeName: registry.LocalRegistryBaseName,
+		VolumeName:  registry.BuildLocalRegistryVolumeName(ctx.clusterName, ctx.projectDir),
 	}
 }
 

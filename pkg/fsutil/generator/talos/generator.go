@@ -57,7 +57,7 @@ const (
 // flag, which are required for cloud controller managers (e.g., Hetzner CCM) to initialize
 // nodes with a providerID and write node labels.
 //
-// See: https://www.talos.dev/latest/kubernetes-guides/configuration/cloud-provider/
+// See: https://kubernetes.io/docs/tasks/administer-cluster/running-cloud-controller/
 const ExternalCloudProviderPatchYAML = `cluster:
   externalCloudProvider:
     enabled: true
@@ -76,7 +76,7 @@ machine:
 const imageVerificationTemplate = `# Talos ImageVerificationConfig (Talos 1.13+)
 # This document enables machine-wide container image signature verification.
 # Rules are evaluated in order; the first matching rule applies.
-# See: https://www.talos.dev/v1.13/talos-guides/configuration/image-verification/
+# See: https://docs.siderolabs.com/talos/v1.14/security/verifying-image-signatures
 apiVersion: v1alpha1
 kind: ImageVerificationConfig
 rules:
@@ -140,13 +140,13 @@ type Config struct {
 	// cluster.externalCloudProvider.enabled to true and machine.kubelet.extraArgs.cloud-provider
 	// to "external". This is required for Hetzner Cloud so that the Cloud Controller Manager
 	// can initialize nodes with a providerID and the CSI driver can schedule.
-	// See: https://www.talos.dev/latest/kubernetes-guides/configuration/cloud-provider/
+	// See: https://kubernetes.io/docs/tasks/administer-cluster/running-cloud-controller/
 	EnableExternalCloudProvider bool
 	// EnableIngressFirewall indicates whether to generate Talos ingress firewall documents.
 	// When true, generates NetworkDefaultActionConfig (ingress: block) and per-role
 	// NetworkRuleConfig documents for defense-in-depth at the OS level.
 	// Requires the NetworkCIDR and CNIPort fields to be set.
-	// See: https://www.talos.dev/latest/talos-guides/network/ingress-firewall/
+	// See: https://docs.siderolabs.com/talos/v1.14/networking/ingress-firewall
 	EnableIngressFirewall bool
 	// NetworkCIDR is the cluster's private network CIDR, used to restrict
 	// ingress firewall rules to cluster-internal traffic (e.g., "10.0.0.0/16").

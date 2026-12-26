@@ -1,0 +1,69 @@
+# Betterleaks is the secret scanner in the shared lint. It reads this file on top of its own rules.
+#
+# Each allowlist names one made-up test value by rule, exact file and content. Never allow a folder
+# or a whole kind of file. The lists sit on a rule, because MegaLinter's generated settings drop
+# global `targetRules` lists.
+
+[extend]
+useDefault = true
+
+# The standard rule reads from a short placeholder up to the next key header, so it can miss a real
+# key that follows a placeholder. This rule needs only a header and the first line of a real key.
+[[rules]]
+id = "private-key-body"
+description = "A private key header followed by a real key."
+regex = '''-----BEGIN[A-Z ]{0,40}PRIVATE KEY-----(?:\\n|\\r|[\s"'`+])*[A-Za-z0-9+/]{40,}'''
+keywords = ["private key-----"]
+
+[[rules.allowlists]]
+description = "The self-made example.com key for the secret generator, and the snapshot of its output."
+condition = "AND"
+paths = [
+  '''^pkg/cli/cmd/workload/gen/testdata/tls\.key$''',
+  '''^pkg/cli/cmd/workload/gen/__snapshots__/gen_test\.snap$''',
+]
+regexes = ['''Cpjl2azNMKcnzT''']
+
+[[rules]]
+id = "private-key"
+
+[[rules.allowlists]]
+description = "Placeholder keys: a header followed by AAAA, a named test marker or 16 characters of a key."
+condition = "AND"
+paths = [
+  '''^pkg/svc/bootstrap/cloudinit/cloudinit_test\.go$''',
+  '''^pkg/svc/bootstrap/ssh/write_test\.go$''',
+  '''^pkg/svc/provisioner/cluster/internal/hetznerbase/serverspecs_test\.go$''',
+  '''^pkg/svc/provisioner/cluster/internal/hetznerbase/verify_test\.go$''',
+]
+regexes = [
+  '''^-----BEGIN [A-Z ]*PRIVATE KEY-----(\\n|\s)+(AAAA|" \+ payloadMarker|MIIEowIBAAKCAQEA)[^A-Za-z0-9+/]''',
+]
+
+[[rules.allowlists]]
+description = "The self-made example.com key for the secret generator, and the snapshot of its output."
+condition = "AND"
+paths = [
+  '''^pkg/cli/cmd/workload/gen/testdata/tls\.key$''',
+  '''^pkg/cli/cmd/workload/gen/__snapshots__/gen_test\.snap$''',
+]
+regexes = ['''Cpjl2azNMKcnzT''']
+
+[[rules]]
+id = "generic-api-key"
+
+[[rules.allowlists]]
+description = "The made-up registry login in the snapshot, as written and as the scanner decodes it."
+condition = "AND"
+paths = ['''^pkg/cli/cmd/workload/gen/__snapshots__/gen_test\.snap$''']
+regexTarget = "line"
+regexes = ['''^\s*\.dockerconfigjson: (eyJhdXRocyI6eyJodHRwczovL3JlZ2lzdHJ5LmV4YW1wbGUuY29tI|\{"auths":\{"https://registry\.example\.com")''']
+
+[[rules]]
+id = "age-secret-key"
+
+[[rules.allowlists]]
+description = "The encryption key that only the cipher tests use."
+condition = "AND"
+paths = ['''^pkg/cli/cmd/workload/cipher/cipher_test\.go$''']
+regexes = ['''7C8JHQSP4L99$''']
