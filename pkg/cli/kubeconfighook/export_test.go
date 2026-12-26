@@ -40,3 +40,8 @@ var JwtExpiryForTest = jwtExpiry
 
 // DistributionConfig is a type alias for convenience in test files.
 type DistributionConfig = clusterprovisioner.DistributionConfig
+
+// SaveRefreshedKubeconfigForTest exports saveRefreshedKubeconfig for testing.
+//
+//nolint:gochecknoglobals // export_test.go pattern requires global variables to expose internal functions.
+var SaveRefreshedKubeconfigForTest = saveRefreshedKubeconfig
