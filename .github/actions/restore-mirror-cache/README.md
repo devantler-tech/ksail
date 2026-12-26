@@ -37,7 +37,7 @@ current recipe. A recipe change first needs a merge queue run that prepared thos
 reached main. The producer serves the Docker Hub inventory from an isolated registry with no
 upstream. Each consumer verifies the loaded tags against the image configs in its archive,
 including all six KWOK images on KWOK runners. A digest pull may register a missing mapping
-only if it resolves to the same image ID. Ordinary runs keep their fallback.
+only if it resolves to the same platform image config. Ordinary runs keep their fallback.
 
 The standalone k3k sentinel and Hetzner dispatches accept only the cold option,
 `dockerhub_anonymous`. The sentinel skips mirror-cache restore. A Hetzner dispatch with

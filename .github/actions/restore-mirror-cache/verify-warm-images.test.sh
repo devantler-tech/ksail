@@ -28,14 +28,22 @@ set -euo pipefail
 case $1 in
 load)
 	[[ $MODE != load-failed ]] || exit 1
-	while read -r tag id; do
+	while read -r tag id manifest; do
 		[[ $MODE != pull-only ]] || continue
 		[[ $MODE != missing-kwok || $tag != */kubectl:* ]] || continue
 		[[ $MODE != wrong-local ]] || id=wrong
-		echo "$tag $id" >>loaded
+		echo "$tag $id $manifest" >>loaded
 	done <"$3.tags"
 	;;
 image)
+	if [[ $2 == save ]]; then
+		[[ $3 == --platform && $4 == linux/amd64 && $5 == sha256:* ]] || exit 98
+		config=$(awk -v id="$5" '$3==id {print $2; found=1} END {exit !found}' exports)
+		[[ $MODE != containerd-wrong ]] || config=wrong
+		printf '[{"Config":"blobs/sha256/%s"}]' "${config#sha256:}" >manifest.json
+		tar -cf - manifest.json
+		exit
+	fi
 	[[ $2 == inspect && $3 == --format && $4 == '{{.Id}}' ]] || exit 97
 	key=${5%@*}
 	if [[ $key != */* ]]; then key=docker.io/library/$key; elif [[ $key != *.*/* ]]; then key=docker.io/$key; fi
@@ -46,7 +54,15 @@ image)
 		fi
 		if [[ $MODE == wrong-pull || $MODE == wrong-existing ]]; then echo wrong; exit 0; fi
 	fi
-	awk -v key="$key" '$1==key {print $2; found=1} END {exit !found}' loaded
+	read -r _ config manifest < <(awk -v key="$key" '$1==key' loaded)
+	if [[ $MODE == containerd* && $5 == *@* ]]; then
+		echo "$key $config ${5##*@}" >>exports
+		echo "${5##*@}"
+	elif [[ $MODE == containerd* ]]; then
+		echo "$manifest"
+	else
+		echo "$config"
+	fi
 	;;
 pull)
 	[[ $2 == *@sha256:* && $3 == --quiet ]] || exit 96
@@ -72,12 +88,12 @@ archive() {
 	: >"$out.tags"
 	: >descriptors
 	for tag in "$@"; do
-		printf '{"fixture":"%s"}' "$tag" >config
+		printf '{"fixture":"%s","os":"linux","architecture":"amd64"}' "$tag" >config
 		config=$(blob config)
 		printf '{"config":{"digest":"%s"}}' "$config" >manifest
 		manifest=$(blob manifest)
 		printf '{"digest":"%s","annotations":{"io.containerd.image.name":"%s"}}\n' "$manifest" "$tag" >>descriptors
-		echo "$tag $config" >>"$out.tags"
+		echo "$tag $config $manifest" >>"$out.tags"
 	done
 	jq -s '{manifests:.}' descriptors >layout/index.json
 	tar -cf "$out" -C layout .
@@ -88,6 +104,7 @@ trial() {
 	local result=$1 bundle=$2 mode=$3 pulls=$4
 	: >loaded
 	: >pulled
+	: >exports
 	if MODE="$mode" bash "$action_dir/verify-warm-images.sh" "$bundle" nodes >log 2>&1; then
 		[[ $result == pass ]] || {
 			cat log >&2
@@ -117,6 +134,8 @@ for node in k3s kind talos; do
 done
 trial pass distribution present 0
 trial pass distribution registered 3
+trial pass distribution containerd 3
+trial fail distribution containerd-wrong 1
 trial fail distribution refused 1
 trial fail distribution unresolved 1
 trial fail distribution wrong-existing 0
@@ -136,6 +155,7 @@ trial fail distribution no-digest 0
 mapfile -t tags < <(awk '/^FROM / {print $2}' "$kwok")
 archive nodes/kwok-control-plane.tar "${tags[@]}"
 trial pass kwok present 0
+trial pass kwok containerd 0
 [[ $(wc -l <loaded) -eq 6 ]]
 trial fail kwok missing-kwok 0
 grep -Fq 'Missing loaded tag:' log

@@ -13,10 +13,24 @@ fail() {
 	exit 1
 }
 
+# The classic image store returns the config ID. The containerd store
+# returns the descriptor ID, which can be a multi-platform index after
+# digest registration. Resolve that local ID without contacting a registry.
+matches_config() {
+	local id=$1 config=$2 manifest=$3 platform=$4
+	[[ $id =~ ^sha256:[0-9a-f]{64}$ ]] || return 1
+	[[ $id == "$config" || $id == "$manifest" ]] && return 0
+	docker image save --platform "$platform" "$id" |
+		tar -xOf - manifest.json |
+		jq -es --arg path "blobs/sha256/${config#sha256:}" '
+			length == 1 and (.[0] | type == "array" and length == 1 and .[0].Config == $path)
+		' >/dev/null
+}
+
 # save-images.sh stores one OCI manifest per tag. Read only the named
 # metadata blobs, never unpack paths from the tar into the workspace.
 load_bundle() {
-	local archive=$1 tag digest config id
+	local archive=$1 tag digest config id platform
 	shift
 	[[ -s $archive && ! -L $archive ]] || fail "Missing image archive: $archive"
 	tar -xOf "$archive" ./index.json >"$work/index.json"
@@ -37,14 +51,20 @@ load_bundle() {
 		tar -xOf "$archive" "./blobs/sha256/${config#sha256:}" >"$work/config"
 		[[ $(shasum -a 256 <"$work/config" | cut -d' ' -f1) == "${config#sha256:}" ]] ||
 			fail "Image config mismatch for $tag"
+		platform=$(jq -er '.os + "/" + .architecture' "$work/config")
+		[[ $platform =~ ^linux/[a-z0-9_]+$ ]] || fail "Invalid image platform for $tag"
 		id=$(docker image inspect --format '{{.Id}}' "$tag") || fail "Missing loaded tag: $tag"
-		[[ $id == "$config" ]] || fail "Loaded tag differs from archive: $tag"
-		ids+=("$id")
+		matches_config "$id" "$config" "$digest" "$platform" || fail "Loaded tag differs from archive: $tag"
+		configs+=("$config")
+		manifests+=("$digest")
+		platforms+=("$platform")
 		echo "Verified loaded image: $tag"
 	done
 }
 
-ids=()
+configs=()
+manifests=()
+platforms=()
 case "$bundle" in
 kwok)
 	mapfile -t tags < <(awk '/^FROM / {print $2}' pkg/svc/provisioner/cluster/kwok/Dockerfile.controlplane)
@@ -84,6 +104,7 @@ for i in "${!refs[@]}"; do
 		docker pull "$ref" --quiet || fail "Digest registration failed for $ref"
 		id=$(docker image inspect --format '{{.Id}}' "$ref") || fail "Digest still missing: $ref"
 	fi
-	[[ $id == "${ids[i]}" ]] || fail "Digest does not resolve to the loaded image: $ref"
+	matches_config "$id" "${configs[i]}" "${manifests[i]}" "${platforms[i]}" ||
+		fail "Digest does not resolve to the loaded image: $ref"
 	echo "Verified loaded digest: $ref"
 done
