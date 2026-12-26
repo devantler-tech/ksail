@@ -447,10 +447,19 @@ func TestValidateWarnsAboutUndefinedVariablesFluxApplies(t *testing.T) {
 	}{
 		"minor before strict": {instance: fluxInstance("2.8.x", ""), lenient: true},
 		"exact before strict": {instance: fluxInstance("v2.8.1", ""), lenient: true},
-		"switched off":        {instance: fluxInstance("2.x", lenientPatch), lenient: true},
-		"first strict":        {instance: fluxInstance("2.9.x", "")},
-		"two-digit minor":     {instance: fluxInstance("2.10.x", "")},
-		"latest":              {instance: fluxInstance("2.x", "")},
+		"range before strict": {
+			instance: fluxInstance(">=2.7.0 <2.9.0", ""),
+			lenient:  true,
+		},
+		"one patch":                   {instance: fluxInstance("~v2.8.3", ""), lenient: true},
+		"no version at all":           {instance: fluxInstance("newest", "")},
+		"range into strict":           {instance: fluxInstance(">=2.7.0 <2.9.1", "")},
+		"range without an end":        {instance: fluxInstance(">=2.7.0", "")},
+		"one of two ranges is strict": {instance: fluxInstance("2.8.x || 2.12.x", "")},
+		"switched off":                {instance: fluxInstance("2.x", lenientPatch), lenient: true},
+		"first strict":                {instance: fluxInstance("2.9.x", "")},
+		"two-digit minor":             {instance: fluxInstance("2.10.x", "")},
+		"latest":                      {instance: fluxInstance("2.x", "")},
 		"switched off in a comment": {instance: fluxInstance("2.x", strings.Replace(
 			lenientPatch, "value: ", "value: --log-level=info # ", 1,
 		))},
