@@ -513,6 +513,10 @@ func newProvisionerWithKubeconfigForTest(
 	t.Helper()
 	kindProvider := kindprovisioner.NewMockProvider(t)
 	infraProvider := provider.NewMockProvider()
+	infraProvider.On("ListNodes", mock.Anything, mock.Anything).
+		Return([]provider.NodeInfo{}, nil).
+		Maybe()
+
 	runner := &mockCommandRunner{}
 
 	cfg := &v1alpha4.Cluster{

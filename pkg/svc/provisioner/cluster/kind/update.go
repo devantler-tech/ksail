@@ -3,9 +3,11 @@ package kindprovisioner
 import (
 	"context"
 	"fmt"
+	"strconv"
 
 	"github.com/devantler-tech/ksail/v7/pkg/apis/cluster/v1alpha1"
 	"github.com/devantler-tech/ksail/v7/pkg/svc/provisioner/cluster/clusterupdate"
+	"sigs.k8s.io/kind/pkg/apis/config/v1alpha4"
 )
 
 // Update attempts to apply configuration changes to a running Kind cluster.
@@ -38,10 +40,11 @@ func (k *Provisioner) Update(
 
 // DiffConfig computes configuration differences for Kind clusters.
 // Since Kind doesn't support node-level changes, most changes are classified
-// as RecreateRequired.
+// as RecreateRequired. Of kind.yaml, only the number of nodes is compared with the
+// running cluster.
 func (k *Provisioner) DiffConfig(
-	_ context.Context,
-	_ string,
+	ctx context.Context,
+	name string,
 	oldSpec, newSpec *v1alpha1.ClusterSpec,
 ) (*clusterupdate.UpdateResult, error) {
 	// Kind clusters require recreation for most structural changes.
@@ -61,11 +64,86 @@ func (k *Provisioner) DiffConfig(
 		})
 	}
 
-	// Node count changes require recreate
-	// Kind node configuration comes from kind.yaml, not ClusterSpec
-	// Changes to the Kind config (nodes, networking, etc.) require cluster recreation
+	nodeChanges, err := k.nodeCountChanges(ctx, name)
+	if err != nil {
+		return nil, err
+	}
+
+	result.RecreateRequired = append(result.RecreateRequired, nodeChanges...)
 
 	return result, nil
+}
+
+// nodeCountChanges compares the number of nodes in the config with the nodes of the cluster.
+// Stopped nodes count: they are still part of it.
+func (k *Provisioner) nodeCountChanges(
+	ctx context.Context,
+	name string,
+) ([]clusterupdate.Change, error) {
+	if k.nested || k.infraProvider == nil || k.kindConfig == nil {
+		return nil, nil
+	}
+
+	nodes, err := k.infraProvider.ListNodes(ctx, setName(name, k.kindConfig.Name))
+	if err != nil {
+		return nil, fmt.Errorf("list Kind nodes: %w", err)
+	}
+
+	runningControlPlanes, runningWorkers := 0, 0
+
+	for _, node := range nodes {
+		switch v1alpha4.NodeRole(node.Role) {
+		case v1alpha4.ControlPlaneRole:
+			runningControlPlanes++
+		case v1alpha4.WorkerRole:
+			runningWorkers++
+		}
+	}
+
+	// Every Kind cluster has a control plane. Without one, there is no cluster to compare with.
+	if runningControlPlanes == 0 {
+		return nil, nil
+	}
+
+	controlPlanes, workers := configuredNodeCounts(k.kindConfig)
+
+	return append(
+		nodeCountChange("vanilla.controlPlanes", runningControlPlanes, controlPlanes),
+		nodeCountChange("vanilla.workers", runningWorkers, workers)...,
+	), nil
+}
+
+// configuredNodeCounts returns how many control planes and workers Kind creates from config.
+func configuredNodeCounts(config *v1alpha4.Cluster) (int, int) {
+	// Kind creates one control plane when the config names no nodes.
+	if len(config.Nodes) == 0 {
+		return 1, 0
+	}
+
+	workers := 0
+
+	for _, node := range config.Nodes {
+		if node.Role == v1alpha4.WorkerRole {
+			workers++
+		}
+	}
+
+	return len(config.Nodes) - workers, workers
+}
+
+// nodeCountChange returns the change of field, or none when the counts are equal.
+func nodeCountChange(field string, running, configured int) []clusterupdate.Change {
+	if running == configured {
+		return nil
+	}
+
+	return []clusterupdate.Change{{
+		Field:    field,
+		OldValue: strconv.Itoa(running),
+		NewValue: strconv.Itoa(configured),
+		Category: clusterupdate.ChangeCategoryRecreateRequired,
+		Reason:   "Kind cannot add or remove nodes after creation",
+	}}
 }
 
 // GetCurrentConfig retrieves the current cluster configuration by probing the
