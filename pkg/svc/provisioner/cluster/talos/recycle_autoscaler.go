@@ -51,12 +51,16 @@ const autoscalerRolloutTimeout = 5 * time.Minute
 // number of copies without it. A server of a pool that is no longer configured has no
 // autoscaler to replace it, so it is reported on result and never drained or deleted
 // (listAutoscalerServers).
+//
+// Only the servers with the old setup are replaced: their IDs are saved before the first
+// deletion, so a later update continues where a failed one stopped (selectServersToRecycle).
 func (p *Provisioner) recycleAutoscalerNodes(
 	ctx context.Context,
 	clusterName string,
+	recycle *autoscalerRecycle,
 	result *clusterupdate.UpdateResult,
 ) error {
-	return p.recycleAutoscalerNodesWithImageCheck(ctx, clusterName, nil, result)
+	return p.recycleAutoscalerNodesWithImageCheck(ctx, clusterName, nil, recycle, result)
 }
 
 // recycleAutoscalerImageNodes recycles only the servers of configured pools whose
@@ -74,27 +78,21 @@ func (p *Provisioner) recycleAutoscalerImageNodes(
 			}
 
 			return p.nodeImageMatchesTarget(ctx, ip, p.talosOpts.Version)
-		}, result)
+		}, nil, result)
 }
 
 func (p *Provisioner) recycleAutoscalerNodesWithImageCheck(
 	ctx context.Context,
 	clusterName string,
 	imageMatches func(context.Context, string) (bool, error),
+	recycle *autoscalerRecycle,
 	result *clusterupdate.UpdateResult,
 ) error {
-	clientset, ordered, ok, err := p.prepareAutoscalerNodeConvergence(
-		ctx, clusterName, "  ⓘ No autoscaler nodes to recycle\n", result,
+	clientset, ordered, err := p.autoscalerServersToReplace(
+		ctx, clusterName, imageMatches, recycle, result,
 	)
-	if err != nil || !ok {
+	if err != nil || len(ordered) == 0 {
 		return err
-	}
-
-	if imageMatches != nil {
-		ordered, err = selectAutoscalerImageServers(ctx, ordered, imageMatches)
-		if err != nil {
-			return err
-		}
 	}
 
 	hzProvider, err := p.hetznerProvider()
@@ -107,7 +105,57 @@ func (p *Provisioner) recycleAutoscalerNodesWithImageCheck(
 		return err
 	}
 
-	return p.recycleAutoscalerServers(ctx, clientset, storage, hzProvider, ordered)
+	return p.recycleAutoscalerServers(ctx, clientset, storage, hzProvider, recycle, ordered)
+}
+
+// autoscalerServersToReplace returns the servers of configured pools that the mark lists or,
+// without a recycle, those whose image differs.
+func (p *Provisioner) autoscalerServersToReplace(
+	ctx context.Context,
+	clusterName string,
+	imageMatches func(context.Context, string) (bool, error),
+	recycle *autoscalerRecycle,
+	result *clusterupdate.UpdateResult,
+) (kubernetes.Interface, []*hcloud.Server, error) {
+	clientset, servers, found, err := p.prepareAutoscalerNodeConvergence(
+		ctx, clusterName, "  ⓘ No autoscaler nodes to recycle\n", result,
+	)
+	if err != nil {
+		return nil, nil, err
+	}
+
+	if recycle == nil {
+		if !found {
+			return nil, nil, nil
+		}
+
+		servers, err = selectAutoscalerImageServers(ctx, servers, imageMatches)
+
+		return clientset, servers, err
+	}
+
+	// Without servers the mark still has to become a list, or a mark that another update sets
+	// from here on would look like the one this update worked through.
+	if !found {
+		clientset, err = p.newSecretKubeclient("autoscaler server replacement")
+		if err != nil {
+			return nil, nil, err
+		}
+	}
+
+	servers, err = selectServersToRecycle(ctx, clientset, recycle,
+		func() ([]*hcloud.Server, []*hcloud.Server, error) {
+			configured, listErr := p.listAutoscalerServers(ctx, clusterName, result)
+			if listErr != nil {
+				return nil, nil, listErr
+			}
+
+			removedPools, listErr := p.listRemovedPoolServers(ctx, clusterName)
+
+			return configured, removedPools, listErr
+		})
+
+	return clientset, servers, err
 }
 
 // Inspect every live image before authorizing a drain. A successful replacement
@@ -169,6 +217,30 @@ func (p *Provisioner) listAutoscalerServers(
 	}
 
 	return p.excludeUnconfiguredPoolServers(servers, result), nil
+}
+
+// listRemovedPoolServers returns the running servers of pools that are no longer
+// configured, the ones excludeUnconfiguredPoolServers reports and leaves untouched.
+func (p *Provisioner) listRemovedPoolServers(
+	ctx context.Context,
+	clusterName string,
+) ([]*hcloud.Server, error) {
+	hzProvider, err := p.hetznerProvider()
+	if err != nil {
+		return nil, err
+	}
+
+	servers, err := hzProvider.ListClusterAutoscalerNodes(ctx, clusterName)
+	if err != nil {
+		return nil, fmt.Errorf("listing autoscaler nodes of removed pools: %w", err)
+	}
+
+	return slices.DeleteFunc(sortServersByName(servers), func(server *hcloud.Server) bool {
+		pool := server.Labels[hetzner.LabelAutoscalerNodeGroup]
+		_, poolErr := p.autoscalerNodePool(pool)
+
+		return poolErr == nil || p.externallyManagedNodeGroup(pool)
+	}), nil
 }
 
 // excludeUnconfiguredPoolServers returns the servers whose pool is still in
@@ -328,8 +400,14 @@ func (p *Provisioner) recycleAutoscalerServers(
 	clientset kubernetes.Interface,
 	storage dynamic.Interface,
 	hzProvider *hetzner.Provider,
+	recycle *autoscalerRecycle,
 	ordered []*hcloud.Server,
 ) error {
+	authorizeErr := p.authorizeServerReplacement(ctx, recycle, ordered...)
+	if authorizeErr != nil {
+		return authorizeErr
+	}
+
 	_, _ = fmt.Fprintf(p.logWriter,
 		"Recycling %d autoscaler node(s) so they follow the new baseline...\n", len(ordered))
 
@@ -340,7 +418,7 @@ func (p *Provisioner) recycleAutoscalerServers(
 			"  [%d/%d] Recycling autoscaler node %s...\n", idx+1, len(ordered), server.Name)
 
 		recycleErr := p.recycleSingleAutoscalerNode(
-			ctx, clientset, storage, hzProvider, server, recycled,
+			ctx, clientset, storage, hzProvider, recycle, server, recycled,
 		)
 		if recycleErr != nil {
 			return fmt.Errorf("recycling autoscaler node %s: %w", server.Name, recycleErr)
@@ -361,6 +439,7 @@ func (p *Provisioner) recycleSingleAutoscalerNode(
 	clientset kubernetes.Interface,
 	storage dynamic.Interface,
 	hzProvider *hetzner.Provider,
+	recycle *autoscalerRecycle,
 	server *hcloud.Server,
 	recycled map[string]bool,
 ) error {
@@ -369,7 +448,7 @@ func (p *Provisioner) recycleSingleAutoscalerNode(
 		return fmt.Errorf("resolving address for %s: %w", server.Name, addrErr)
 	}
 
-	// 1. Check storage before the drain, so a server that must stay is not disturbed.
+	// 1. Check storage and consent before the drain, so a server that must stay is not disturbed.
 	outgoing, closedBefore, namesErr := p.resolvePoolServer(ctx, clientset, server, serverIP)
 	if namesErr != nil {
 		return namesErr
@@ -377,11 +456,9 @@ func (p *Provisioner) recycleSingleAutoscalerNode(
 
 	names := poolServerNames{outgoing: outgoing, recycled: recycled}
 
-	storageErr := p.waitForPoolServerStorage(
-		ctx, clientset, storage, names, p.drainTimeout(),
-	)
-	if storageErr != nil {
-		return storageErr
+	checkErr := p.checkServerDeletable(ctx, clientset, storage, names, recycle, server)
+	if checkErr != nil {
+		return checkErr
 	}
 
 	// 2. Cordon and drain the outgoing node before removing it.
@@ -391,13 +468,11 @@ func (p *Provisioner) recycleSingleAutoscalerNode(
 	}
 
 	// 3. Check again: the drain detached volumes and took time.
-	storageErr = p.waitForPoolServerStorage(
-		ctx, clientset, storage, names, p.drainTimeout(),
-	)
-	if storageErr != nil {
-		p.reopenPoolServer(ctx, clientset, nodeName, closedBefore, "storage check")
+	checkErr = p.checkServerDeletable(ctx, clientset, storage, names, recycle, server)
+	if checkErr != nil {
+		p.reopenPoolServer(ctx, clientset, nodeName, closedBefore, "last check")
 
-		return storageErr
+		return checkErr
 	}
 
 	// 4. Delete the outgoing Hetzner server.
@@ -418,6 +493,24 @@ func (p *Provisioner) recycleSingleAutoscalerNode(
 	}
 
 	return nil
+}
+
+// checkServerDeletable waits until the server's storage is safe without it, and then refuses when the
+// user did not agree to replace the server or another update changed what is replaced.
+func (p *Provisioner) checkServerDeletable(
+	ctx context.Context,
+	clientset kubernetes.Interface,
+	storage dynamic.Interface,
+	names poolServerNames,
+	recycle *autoscalerRecycle,
+	server *hcloud.Server,
+) error {
+	err := p.waitForPoolServerStorage(ctx, clientset, storage, names, p.drainTimeout())
+	if err != nil {
+		return err
+	}
+
+	return p.authorizeServerReplacement(ctx, recycle, server)
 }
 
 // reopenPoolServer lets a drained server that stays take workloads again after the named
