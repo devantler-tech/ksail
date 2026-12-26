@@ -8,6 +8,7 @@ import (
 	v1alpha1 "github.com/devantler-tech/ksail/v7/pkg/apis/cluster/v1alpha1"
 	"github.com/devantler-tech/ksail/v7/pkg/cli/lifecycle"
 	"github.com/devantler-tech/ksail/v7/pkg/cli/setup/mirrorregistry"
+	"github.com/devantler-tech/ksail/v7/pkg/fsutil"
 	"github.com/devantler-tech/ksail/v7/pkg/k8s"
 	"github.com/devantler-tech/ksail/v7/pkg/notify"
 	"github.com/devantler-tech/ksail/v7/pkg/svc/clusterdiscovery"
@@ -27,9 +28,12 @@ func deleteWithoutNodes(
 	resolved *lifecycle.ResolvedClusterInfo,
 	refusal error,
 ) error {
-	if !errors.Is(refusal, ErrUnmanagedCluster) ||
-		resolved.Provider != v1alpha1.ProviderDocker ||
-		len(localContextsOf(resolved)) == 0 {
+	if !errors.Is(refusal, ErrUnmanagedCluster) || resolved.Provider != v1alpha1.ProviderDocker {
+		return refusal
+	}
+
+	kubeconfigPath, err := fsutil.EvalCanonicalPath(resolved.KubeconfigPath)
+	if err != nil || len(localContextsOf(kubeconfigPath, resolved.ClusterName)) == 0 {
 		return refusal
 	}
 
@@ -44,7 +48,7 @@ func deleteWithoutNodes(
 
 	discovered := &mirrorregistry.DiscoveredRegistries{Registries: leftovers}
 
-	err := confirmAndReverifyDeleteTarget(cmd, flags, resolved, discovered, false)
+	err = confirmAndReverifyDeleteTarget(cmd, flags, resolved, discovered, false)
 	if err != nil {
 		return err
 	}
@@ -54,15 +58,15 @@ func deleteWithoutNodes(
 		return err
 	}
 
-	removeLeftoverContexts(cmd, resolved)
+	removeLeftoverContexts(cmd, kubeconfigPath, resolved.ClusterName)
 
 	return nil
 }
 
 // localContextsOf returns the contexts that KSail names after the cluster and that lead to this
 // computer. A cluster elsewhere can have the same context name, and its entry must stay.
-func localContextsOf(resolved *lifecycle.ResolvedClusterInfo) []string {
-	config := clusterdiscovery.LoadKubeconfig(resolved.KubeconfigPath)
+func localContextsOf(kubeconfigPath, clusterName string) []string {
+	config := clusterdiscovery.LoadKubeconfig(kubeconfigPath)
 	if config == nil {
 		return nil
 	}
@@ -70,8 +74,8 @@ func localContextsOf(resolved *lifecycle.ResolvedClusterInfo) []string {
 	var names []string
 
 	for contextName, entry := range config.Contexts {
-		_, clusterName, known := clusterdetector.StripContextPrefix(contextName)
-		if !known || clusterName != resolved.ClusterName {
+		_, name, known := clusterdetector.StripContextPrefix(contextName)
+		if !known || name != clusterName {
 			continue
 		}
 
@@ -97,25 +101,21 @@ func leadsToThisComputer(server string) bool {
 	return host == "localhost" || (ip != nil && (ip.IsLoopback() || ip.IsUnspecified()))
 }
 
-// removeLeftoverContexts removes the kubeconfig entries of a cluster that no longer exists. A failure
-// is a warning: the registries are gone by then, and the entry can be removed by hand.
-func removeLeftoverContexts(cmd *cobra.Command, resolved *lifecycle.ResolvedClusterInfo) {
-	config := clusterdiscovery.LoadKubeconfig(resolved.KubeconfigPath)
-	if config == nil {
-		return
-	}
-
-	for _, contextName := range localContextsOf(resolved) {
-		entry := config.Contexts[contextName]
-
-		err := k8s.CleanupKubeconfig(
-			resolved.KubeconfigPath, entry.Cluster, contextName, entry.AuthInfo, cmd.OutOrStdout(),
-		)
+// removeLeftoverContexts removes the contexts of a cluster that no longer exists. Cluster and user
+// entries that another context still uses stay. A failure is a warning: the registries are gone by then,
+// and the context can be removed by hand.
+func removeLeftoverContexts(cmd *cobra.Command, kubeconfigPath, clusterName string) {
+	for _, contextName := range localContextsOf(kubeconfigPath, clusterName) {
+		_, err := k8s.ForgetContext(cmd.Context(), kubeconfigPath, contextName)
 		if err != nil {
 			notify.Warningf(
 				cmd.OutOrStderr(), "failed to remove context '%s' from the kubeconfig: %v",
 				contextName, err,
 			)
+
+			continue
 		}
+
+		notify.Infof(cmd.OutOrStdout(), "removed context '%s' from the kubeconfig", contextName)
 	}
 }

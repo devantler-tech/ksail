@@ -120,6 +120,40 @@ func TestDelete_ClusterWithoutNodes(t *testing.T) {
 	}
 }
 
+// TestDelete_ClusterWithoutNodes_KeepsSharedEntries checks that a context of another cluster still works
+// when it uses the same cluster or user entry.
+//
+//nolint:paralleltest // Cannot use t.Parallel() with t.Chdir() and t.Setenv() in helper
+func TestDelete_ClusterWithoutNodes_KeepsSharedEntries(t *testing.T) {
+	const own = "kind-my-cluster"
+
+	t.Cleanup(setupContextBasedTest(t, "unrelated", false, nil))
+	refuseAsUnmanaged(t)
+
+	docker := newMirrorRegistryDocker(t)
+	docker.registries[mirrorRegistryID].owner = "my-cluster"
+
+	kubeconfig := kubeconfigWith(t, own, localServer)
+	config, err := clientcmd.LoadFromFile(kubeconfig)
+	require.NoError(t, err)
+
+	config.Contexts["shares-user"] = &clientcmdapi.Context{
+		Cluster: "kind-other-cluster", AuthInfo: own,
+	}
+	require.NoError(t, clientcmd.WriteToFile(*config, kubeconfig))
+
+	output, err := runDelete(
+		t, []string{"--name", "my-cluster", "--kubeconfig", kubeconfig, "--force"}, "",
+	)
+	require.NoError(t, err, output)
+
+	config, err = clientcmd.LoadFromFile(kubeconfig)
+	require.NoError(t, err)
+	require.NotContains(t, config.Contexts, own)
+	require.NotContains(t, config.Clusters, own, "nothing else uses the cluster entry")
+	require.Contains(t, config.AuthInfos, own, "another context still uses the user entry")
+}
+
 // TestDelete_ClusterWithoutNodes_Declined checks that a no keeps the registries and the context.
 //
 //nolint:paralleltest // Cannot use t.Parallel() with t.Chdir() and t.Setenv() in helper
