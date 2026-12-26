@@ -117,6 +117,7 @@ type Provider interface {
 	Delete(name, kubeconfigPath string) error
 	List() ([]string, error)
 	ListNodes(name string) ([]string, error)
+	KubeConfig(name string, internal bool) (string, error)
 }
 
 // Provisioner is an implementation of the ClusterProvisioner interface for provisioning kind clusters.
@@ -293,6 +294,25 @@ func (k *Provisioner) Delete(ctx context.Context, name string) error {
 	_, err = k.runner.Run(ctx, cmd, args)
 	if err != nil {
 		return fmt.Errorf("failed to delete kind cluster: %w", err)
+	}
+
+	return nil
+}
+
+// RefreshKubeconfig reads the kubeconfig from a running kind cluster and saves it. The other
+// entries and the selected context of an existing file stay as they are.
+// This implements the KubeconfigRefresher interface.
+func (k *Provisioner) RefreshKubeconfig(_ context.Context, name string) error {
+	target := setName(name, k.kindConfig.Name)
+
+	data, err := k.kindSDKProvider.KubeConfig(target, false)
+	if err != nil {
+		return fmt.Errorf("read kubeconfig from kind cluster %q: %w", target, err)
+	}
+
+	err = k8s.MergeRefreshedKubeconfig(k.kubeConfig, []byte(data))
+	if err != nil {
+		return fmt.Errorf("save kubeconfig of kind cluster %q: %w", target, err)
 	}
 
 	return nil

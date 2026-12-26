@@ -52,6 +52,16 @@ func (a *DefaultProviderAdapter) List() ([]string, error) {
 	return clusters, nil
 }
 
+// KubeConfig returns the kubeconfig of a running kind cluster.
+func (a *DefaultProviderAdapter) KubeConfig(name string, internal bool) (string, error) {
+	config, err := a.provider.KubeConfig(name, internal)
+	if err != nil {
+		return "", fmt.Errorf("kind kubeconfig: %w", err)
+	}
+
+	return config, nil
+}
+
 // ListNodes lists all nodes in a kind cluster.
 func (a *DefaultProviderAdapter) ListNodes(name string) ([]string, error) {
 	nodes, err := a.provider.ListNodes(name)
