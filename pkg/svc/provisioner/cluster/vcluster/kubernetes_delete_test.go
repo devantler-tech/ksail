@@ -20,12 +20,16 @@ import (
 	release "helm.sh/helm/v4/pkg/release/v1"
 	"helm.sh/helm/v4/pkg/storage/driver"
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/labels"
+	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/kubernetes/fake"
 	kubescheme "k8s.io/client-go/kubernetes/scheme"
 	"k8s.io/client-go/rest"
+	k8stesting "k8s.io/client-go/testing"
 	"k8s.io/client-go/tools/clientcmd"
 )
 
@@ -91,6 +95,34 @@ func TestDeleteRemovesOnlyItsOwnLeftoverNamespace(t *testing.T) {
 			assert.Equal(t, test.stays, len(namespaces.Items) == 1)
 		})
 	}
+}
+
+// Without the right to read nodes or leases, a leftover namespace of KSail can still be deleted.
+func TestDeleteRemovesLeftoverNamespaceWithoutHostAccess(t *testing.T) {
+	path, _ := unusedAmbientDeletionHost(t)
+	t.Setenv("KUBECONFIG", path)
+
+	selectedHost, _ := nestedVClusterHostWith(t, "")
+	host := fake.NewClientset(&corev1.Namespace{
+		Name: deletionFixtureNamespace, UID: "leftover",
+		Labels: kubernetesprovider.CommonLabels("fixture"),
+	})
+
+	for _, resource := range []string{"nodes", "leases"} {
+		host.PrependReactor("*", resource,
+			func(k8stesting.Action) (bool, runtime.Object, error) {
+				return true, nil, apierrors.NewForbidden(
+					schema.GroupResource{Resource: resource}, "", nil,
+				)
+			})
+	}
+
+	provisioner := newDeletionProvisionerOn(t, host, path, selectedHost.URL)
+	require.NoError(t, provisioner.Delete(t.Context(), "fixture"))
+
+	namespaces, err := host.CoreV1().Namespaces().List(t.Context(), metav1.ListOptions{})
+	require.NoError(t, err)
+	assert.Empty(t, namespaces.Items)
 }
 
 func unusedAmbientDeletionHost(t *testing.T) (string, *atomic.Int32) {

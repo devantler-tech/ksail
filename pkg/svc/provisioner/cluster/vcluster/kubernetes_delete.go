@@ -107,9 +107,13 @@ func (p *KubernetesProvisioner) deleteNestedHelmRelease(
 func (p *KubernetesProvisioner) deleteUninstalledVCluster(
 	ctx context.Context, name, namespace string, shared bool,
 ) error {
-	err := p.revokeVClusterGrant(ctx, namespace)
-	if err != nil || shared {
-		return err
+	if shared {
+		return p.revokeVClusterGrant(ctx, namespace)
+	}
+
+	err := p.k8sProvider.RevokeNestedAPIGrantForNamespaceDeletion(ctx, namespace, name)
+	if err != nil {
+		return fmt.Errorf("revoke nested API before namespace deletion: %w", err)
 	}
 
 	return p.deleteLeftoverNamespace(ctx, name, namespace)
