@@ -444,7 +444,7 @@ func applyRegistryAddress(params *pushParams, ociRef *oci.Reference) error {
 
 // isSameRegistry reports whether the OCI reference stays on the detected registry.
 func isSameRegistry(params *pushParams, ociRef *oci.Reference) bool {
-	if ociRef.Host != "" &&
+	if ociRef.Host != "" && !strings.EqualFold(ociRef.Host, params.Host) &&
 		registryName(ociRef.Host, ociRef.Port) != registryName(params.Host, params.Port) {
 		return false
 	}
@@ -455,7 +455,7 @@ func isSameRegistry(params *pushParams, ociRef *oci.Reference) bool {
 // registryName returns one name for all the ways to write Docker Hub, and otherwise the host.
 func registryName(host string, port int32) string {
 	host = strings.ToLower(host)
-	if port == 0 && (host == "index.docker.io" || isRepositoryName(host)) {
+	if host == "index.docker.io" || (port == 0 && isRepositoryName(host)) {
 		return "docker.io"
 	}
 

@@ -1,10 +1,12 @@
 package workload_test
 
 import (
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"strconv"
+	"strings"
 	"sync/atomic"
 	"testing"
 
@@ -68,6 +70,35 @@ func TestPushAddressKeepsLoginForTheDefaultPort(t *testing.T) {
 			assert.Equal(t, test.host+":"+test.port+"/app:v1", address)
 			assert.Equal(t, test.wantUser, user)
 		})
+	}
+}
+
+func TestPushAddressWithTheProjectsOwnHost(t *testing.T) {
+	t.Parallel()
+
+	for _, host := range []string{
+		"localhost", "registry", "project.test", "registry.example.com", "docker.io", "index.docker.io",
+	} {
+		for _, port := range []int32{0, 5000} {
+			for _, typed := range []string{"", host, strings.ToUpper(host)} {
+				t.Run(fmt.Sprintf("%s:%d as %q", host, port, typed), func(t *testing.T) {
+					t.Parallel()
+
+					address, user, err := workload.ExportPushAddress(
+						host, port, "user", "test-value", "oci://"+typed+"/app:v1",
+					)
+
+					want := host + "/app:v1"
+					if port > 0 {
+						want = fmt.Sprintf("%s:%d/app:v1", host, port)
+					}
+
+					require.NoError(t, err)
+					assert.Equal(t, want, address)
+					assert.Equal(t, "user", user)
+				})
+			}
+		}
 	}
 }
 
