@@ -946,31 +946,29 @@ func validateDirectory(
 	kyvernoSink := &celViolationSink{content: "Kyverno policy warning: %s"}
 	defer kyvernoSink.report(cmd)
 
-	if len(targets.kustomizations) > 0 || coverage != nil {
-		validator := &kustomizationValidator{
-			dirPath:          dirPath,
-			kubeconform:      kubeconformClient,
-			kustomize:        kustomize.NewClient(),
-			renderer:         renderer,
-			sink:             &degradationSink{},
-			opts:             opts,
-			engine:           engine,
-			celSink:          celSink,
-			kyverno:          kyvernoPolicies,
-			kyvernoSink:      kyvernoSink,
-			apiCallResponses: apiCallFixture.responses,
-			sourceRoots:      resolveFluxSourceRoots(dirPath, project.artifactRoot),
-			fluxVersion:      project.version,
-			coverage:         coverage,
-		}
-
-		err := validator.run(ctx, cmd, targets.kustomizations, progressOpts)
-		if err != nil {
-			return err
-		}
-
-		yamlFiles = validator.excludeComposedFiles(yamlFiles)
+	validator := &kustomizationValidator{
+		dirPath:          dirPath,
+		kubeconform:      kubeconformClient,
+		kustomize:        kustomize.NewClient(),
+		renderer:         renderer,
+		sink:             &degradationSink{},
+		opts:             opts,
+		engine:           engine,
+		celSink:          celSink,
+		kyverno:          kyvernoPolicies,
+		kyvernoSink:      kyvernoSink,
+		apiCallResponses: apiCallFixture.responses,
+		sourceRoots:      resolveFluxSourceRoots(dirPath, project.artifactRoot),
+		fluxVersion:      project.version,
+		coverage:         coverage,
 	}
+
+	err = validator.runTree(ctx, cmd, targets.kustomizations, yamlFiles, progressOpts)
+	if err != nil {
+		return err
+	}
+
+	yamlFiles = validator.excludeComposedFiles(yamlFiles)
 
 	// Validate individual YAML files in parallel with progress display
 	return validateYAMLFiles(
