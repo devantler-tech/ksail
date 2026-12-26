@@ -1061,7 +1061,7 @@ func (p *Provisioner) bootstrapAndFinalize(
 	// Create the cluster-autoscaler-config Secret when applicable. No restart on
 	// create: the autoscaler Deployment is installed afterwards and starts with
 	// this config, so the changed result is irrelevant here.
-	_, err = p.ensureAutoscalerSecret(ctx, configBundle, snapshotImageID, false, false)
+	_, err = p.ensureAutoscalerSecret(ctx, configBundle, snapshotImageID, false, newServersNeed{})
 	if err != nil {
 		return err
 	}
@@ -1227,13 +1227,13 @@ func (p *Provisioner) updateHcloudSecret(
 // false: the Deployment does not exist yet (the installer runs afterwards and
 // starts with the correct config). The changed result lets callers trigger
 // follow-up work (e.g. recycling existing autoscaler nodes) only on a real change.
-// needsNewServers says that only new servers can adopt the change (markAutoscalerRecycle).
+// need says whether only new servers can adopt the change (markAutoscalerRecycle).
 func (p *Provisioner) ensureAutoscalerSecret(
 	ctx context.Context,
 	configBundle *bundle.Bundle,
 	snapshotImageID int64,
 	restartIfChanged bool,
-	needsNewServers bool,
+	need newServersNeed,
 ) (bool, error) {
 	if p.hetznerOpts == nil || !p.hetznerOpts.NodeAutoscalerEnabled || snapshotImageID <= 0 {
 		return false, nil
@@ -1252,7 +1252,7 @@ func (p *Provisioner) ensureAutoscalerSecret(
 	}
 
 	changed, err := p.storeAutoscalerTemplates(
-		ctx, kubeclient, strconv.FormatInt(snapshotImageID, 10), poolConfigs, needsNewServers,
+		ctx, kubeclient, strconv.FormatInt(snapshotImageID, 10), poolConfigs, need,
 	)
 	if err != nil {
 		return false, fmt.Errorf("applying autoscaler config secret: %w", err)
@@ -1273,19 +1273,19 @@ func (p *Provisioner) ensureAutoscalerSecret(
 
 // storeAutoscalerTemplates writes pools to the cluster-autoscaler-config Secret with the
 // endpoint SANs their stored templates carry. It reports whether the Secret changed.
-// needsNewServers is passed on to applyAutoscalerTemplates.
+// need is passed on to applyAutoscalerTemplates.
 func (p *Provisioner) storeAutoscalerTemplates(
 	ctx context.Context,
 	kubeclient kubernetes.Interface,
 	snapshotImageID string,
 	pools []AutoscalerPoolConfig,
-	needsNewServers bool,
+	need newServersNeed,
 ) (bool, error) {
 	return applyAutoscalerTemplates(ctx, kubeclient, snapshotImageID,
 		func(stored *corev1.Secret) []AutoscalerPoolConfig {
 			return p.keepTemplateEndpointSANs(stored, pools)
 		},
-		needsNewServers,
+		need,
 	)
 }
 

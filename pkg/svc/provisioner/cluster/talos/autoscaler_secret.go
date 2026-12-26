@@ -74,7 +74,10 @@ func (p *Provisioner) ensureAutoscalerSecretIfNeeded(
 	// Kubernetes version / snapshot baked into the Secret (read as env vars,
 	// which Kubernetes does not live-reload).
 	changed, err := p.ensureAutoscalerSecret(
-		ctx, configBundle, snapshotImageID, true, autoscalerRecycleRequired(diff, false),
+		ctx, configBundle, snapshotImageID, true, newServersNeed{
+			classified: autoscalerRecycleRequired(diff, false),
+			agreed:     func() error { return p.checkEveryServerAgreed(ctx, clusterName) },
+		},
 	)
 	if err != nil {
 		return err
@@ -133,7 +136,7 @@ func (p *Provisioner) prepareAutoscalerSnapshot(
 	}
 
 	previous, err := p.currentAutoscalerSnapshotBaseline(ctx)
-	if err == nil && previous.removedPools {
+	if err == nil && previous.listsServers() {
 		err = p.resumeRestoredPools(ctx, clusterName)
 		if err != nil {
 			return 0, savedAutoscalerBaseline{}, err
@@ -189,20 +192,13 @@ func (p *Provisioner) convergeAutoscalerBaseline(
 	secretChanged := p.autoscalerSecretChangedThisUpdate(changed, diff)
 	required := secretChanged && autoscalerRecycleRequired(diff, false)
 
-	var (
-		recycle *autoscalerRecycle
-		err     error
-	)
-
-	if recyclePending || required {
-		// Read before the restart below, also when the autoscaler restarted for this change
-		// already: it then runs with these settings or with later ones. When another update
-		// saves other settings from here on, this one must neither list servers for them nor
-		// report them as done.
-		recycle, err = p.newAutoscalerRecycle(ctx)
-		if err != nil {
-			return err
-		}
+	// Read before the restart below, also when the autoscaler restarted for this change
+	// already: it then runs with these settings or with later ones. When another update
+	// saves other settings from here on, this one must neither list servers for them nor
+	// report them as done.
+	recycle, err := p.neededAutoscalerRecycle(ctx, recyclePending, required)
+	if err != nil {
+		return err
 	}
 
 	if imageChanged || recycle != nil {
@@ -220,6 +216,19 @@ func (p *Provisioner) convergeAutoscalerBaseline(
 	}
 
 	return p.acknowledgeAutoscalerImage(ctx, result, desiredImageID)
+}
+
+// neededAutoscalerRecycle returns the replacement this update works on, or nil when no server is
+// marked and the change needs no new ones.
+func (p *Provisioner) neededAutoscalerRecycle(
+	ctx context.Context,
+	pending, planned bool,
+) (*autoscalerRecycle, error) {
+	if !pending && !planned {
+		return nil, nil //nolint:nilnil // nil means that no server is replaced
+	}
+
+	return p.newAutoscalerRecycle(ctx, planned)
 }
 
 // convergeAutoscalerServers replaces the marked servers, or brings the change to the running

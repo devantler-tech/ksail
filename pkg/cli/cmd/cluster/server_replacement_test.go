@@ -22,6 +22,10 @@ func TestUnfinishedServerReplacementNeedsAnAnswer(t *testing.T) {
 		refusal      error
 		proceeds     bool
 	}{
+		"--force-drain without a wipe": {
+			imageChanged: true, args: []string{"--force-drain"},
+			refusal: clusterupdate.ErrRollingRecreateRequired,
+		},
 		"no terminal":                      {imageChanged: true, refusal: clusterupdate.ErrRollingRecreateRequired},
 		"declined":                         {imageChanged: true, answer: "no\n"},
 		"agreed":                           {imageChanged: true, answer: "yes\n", proceeds: true},
@@ -46,10 +50,13 @@ func TestUnfinishedServerReplacementNeedsAnAnswer(t *testing.T) {
 			if !test.proceeds {
 				assert.Empty(t, provisioner.upgrades)
 				assert.Zero(t, provisioner.updates)
+				assert.Empty(t, provisioner.allowed)
 
 				return
 			}
 
+			require.NotEmpty(t, provisioner.allowed)
+			assert.Equal(t, []string{"pool-1", "pool-2"}, provisioner.allowed[0])
 			assert.NotEmpty(t, provisioner.upgrades)
 			assert.Equal(t, 1, provisioner.updates)
 			assert.Equal(

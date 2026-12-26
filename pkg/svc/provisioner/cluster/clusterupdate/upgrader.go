@@ -20,10 +20,12 @@ type DistributionImagePlanner interface {
 	DistributionImageChanged(ctx context.Context, clusterName string) (bool, error)
 }
 
-// ServerReplacementPlanner reports whether the next update deletes servers although no setting
-// says so, because an earlier update did not finish. The command asks before it goes on.
+// ServerReplacementPlanner names the servers that the next update may delete although no setting
+// says so, for example because an earlier update did not finish. The command shows them, asks, and
+// passes on what the user agreed to. The provisioner refuses to replace any other server.
 type ServerReplacementPlanner interface {
-	PendingServerReplacement(ctx context.Context, clusterName string) (bool, error)
+	PlannedServerReplacement(ctx context.Context, clusterName string) ([]string, error)
+	AllowServerReplacement(servers []string)
 }
 
 // ForceDrainer is implemented by upgraders that drain nodes. Version reconciliation runs

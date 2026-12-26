@@ -761,7 +761,7 @@ func (p *Provisioner) StoreAutoscalerTemplatesForTest(
 	snapshotImageID string,
 	pools []AutoscalerPoolConfig,
 ) (bool, error) {
-	return p.storeAutoscalerTemplates(ctx, kubeclient, snapshotImageID, pools, false)
+	return p.storeAutoscalerTemplates(ctx, kubeclient, snapshotImageID, pools, newServersNeed{})
 }
 
 // DetectAutoscalerTemplateDriftForTest exposes detectAutoscalerTemplateDrift for
@@ -821,7 +821,7 @@ func (p *Provisioner) RecycleAutoscalerServersForTest(
 	hzProvider *hetzner.Provider,
 	servers []*hcloud.Server,
 ) error {
-	return p.recycleAutoscalerServers(ctx, clientset, storage, hzProvider, servers)
+	return p.recycleAutoscalerServers(ctx, clientset, storage, hzProvider, nil, servers)
 }
 
 // ListAutoscalerServersForTest exposes listAutoscalerServers for unit testing.

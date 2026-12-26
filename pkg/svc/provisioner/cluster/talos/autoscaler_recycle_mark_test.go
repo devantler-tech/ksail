@@ -92,17 +92,11 @@ func (f *recycleMarkFixture) serve(
 
 	path := request.URL.Path
 
-	switch {
-	case strings.HasPrefix(path, "/api/v1/namespaces/kube-system/secrets/"):
-		serveAutoscalerRetrySecret(t, f.client, writer, request)
-	case path == "/apis/apps/v1/namespaces/kube-system/deployments":
-		serveAutoscalerRetryDeploymentList(t, f.client, writer, request)
-	case path == "/apis/apps/v1/namespaces/kube-system/deployments/cluster-autoscaler":
-		serveAutoscalerRetryDeployment(t, f.client, writer, request)
+	if f.serveAutoscaler(t, writer, request) {
+		return
+	}
 
-		if request.Method == http.MethodPatch && f.onRestart != nil {
-			f.set(f.onRestart)
-		}
+	switch {
 	case path == "/servers":
 		f.listServers(writer)
 	case strings.HasPrefix(path, "/servers/") && request.Method == http.MethodDelete:
@@ -118,6 +112,33 @@ func (f *recycleMarkFixture) serve(
 		t.Errorf("unexpected fixture request: %s %s", request.Method, path)
 		http.NotFound(writer, request)
 	}
+}
+
+// serveAutoscaler answers requests about the autoscaler in the cluster. It reports whether this was
+// one.
+func (f *recycleMarkFixture) serveAutoscaler(
+	t *testing.T, writer http.ResponseWriter, request *http.Request,
+) bool {
+	t.Helper()
+
+	path := request.URL.Path
+
+	switch {
+	case strings.HasPrefix(path, "/api/v1/namespaces/kube-system/secrets/"):
+		serveAutoscalerRetrySecret(t, f.client, writer, request)
+	case path == "/apis/apps/v1/namespaces/kube-system/deployments":
+		serveAutoscalerRetryDeploymentList(t, f.client, writer, request)
+	case path == "/apis/apps/v1/namespaces/kube-system/deployments/cluster-autoscaler":
+		serveAutoscalerRetryDeployment(t, f.client, writer, request)
+
+		if request.Method == http.MethodPatch && f.onRestart != nil {
+			f.set(f.onRestart)
+		}
+	default:
+		return false
+	}
+
+	return true
 }
 
 // recycleMarkResponse returns the answer to a request whose answer never changes.
@@ -249,14 +270,47 @@ func (f *recycleMarkFixture) deletedServers() []int {
 
 // update runs the autoscaler step the way a fresh `ksail cluster update` would. Unchanged
 // configs leave the Secret unchanged, and a nil diff is an update that finds no change.
+// The user agreed to replace every server.
 func (f *recycleMarkFixture) update(
 	t *testing.T, configs *talosconfigmanager.Configs, diff *clusterupdate.UpdateResult,
 ) error {
 	t.Helper()
 
+	agreed := make([]string, 0, 9)
+	for serverID := range 9 {
+		agreed = append(agreed, fmt.Sprintf("pool-%d", serverID+1))
+	}
+
+	return f.updateAgreedTo(t, configs, diff, agreed...)
+}
+
+// updateAgreedTo is update for a user who agreed to replace only the given servers.
+func (f *recycleMarkFixture) updateAgreedTo(
+	t *testing.T,
+	configs *talosconfigmanager.Configs,
+	diff *clusterupdate.UpdateResult,
+	agreed ...string,
+) error {
+	t.Helper()
+
+	provisioner := newAutoscalerImageRetryProvisioner(t, f.url, configs)
+	provisioner.AllowServerReplacement(agreed)
+
 	//nolint:wrapcheck // the tests assert the exact error
-	return newAutoscalerImageRetryProvisioner(t, f.url, configs).
-		EnsureAutoscalerSecretWithDiffForTest(t.Context(), "test-cluster", diff)
+	return provisioner.EnsureAutoscalerSecretWithDiffForTest(t.Context(), "test-cluster", diff)
+}
+
+// planned returns the servers the next update asks about.
+func (f *recycleMarkFixture) planned(
+	t *testing.T, configs *talosconfigmanager.Configs,
+) []string {
+	t.Helper()
+
+	servers, err := newAutoscalerImageRetryProvisioner(t, f.url, configs).
+		PlannedServerReplacement(t.Context(), "test-cluster")
+	require.NoError(t, err)
+
+	return servers
 }
 
 // changeSecret changes the Secret the way another update would.
@@ -531,6 +585,7 @@ func TestAutoscalerRecycleStartsOverBeforeClassification(t *testing.T) {
 
 	fixture := stoppedAfterFirstServer(t, loadConfigs(t))
 	prov := newAutoscalerImageRetryProvisioner(t, fixture.url, encryptedConfigs(t))
+	prov.AllowServerReplacement([]string{"pool-2", "pool-3"})
 
 	require.NoError(t, prov.EnsureAutoscalerSecretIfNeededForTest(t.Context(), "test-cluster"))
 	assert.Equal(t, []int{1, 2, 3}, fixture.deletedServers())
@@ -926,7 +981,11 @@ func TestAutoscalerRecycleRestartsForSettingsSavedMeanwhile(t *testing.T) {
 		secret, getErr := fixture.client.CoreV1().Secrets("kube-system").Get(
 			t.Context(), "cluster-autoscaler-config", metav1.GetOptions{},
 		)
-		assert.NoError(t, getErr)
+		if getErr != nil {
+			t.Errorf("reading the Secret: %v", getErr)
+
+			return
+		}
 
 		restarts++
 		running = string(secret.Data[otherSetting])
@@ -962,8 +1021,12 @@ func readyAutoscalerDeployment() *appsv1.Deployment {
 func TestAutoscalerRecycleOfRestoredPoolKeepsServerAddedMeanwhile(t *testing.T) {
 	t.Setenv(autoscalerRetryEnvironmentVariable, "test-token")
 
-	fixture := startedWithServers(t, 2)
+	// The same settings throughout: others would replace every server, listed or not.
 	configs := loadConfigs(t)
+	fixture := newRecycleMarkFixture(t)
+	require.NoError(t, fixture.update(t, configs, nil))
+	fixture.set(func() { fixture.servers = []int{2} })
+
 	list := func(servers string) {
 		fixture.changeSecret(t, func(secret *corev1.Secret) {
 			secret.Annotations = map[string]string{recycleRemovedPoolsAnnotation: servers}
@@ -992,59 +1055,4 @@ func TestAutoscalerRecycleOfRestoredPoolKeepsServerAddedMeanwhile(t *testing.T) 
 	assert.Equal(t, []int{2, 3}, fixture.deletedServers())
 	assert.Empty(t, fixture.mark(t))
 	assert.Empty(t, fixture.removedPoolServers(t))
-}
-
-// Nothing is left to ask about when every listed server is gone already.
-func TestPendingServerReplacementWithoutServers(t *testing.T) {
-	t.Setenv(autoscalerRetryEnvironmentVariable, "test-token")
-
-	configs := loadConfigs(t)
-	fixture := stoppedAfterFirstServer(t, configs)
-	pending := func() bool {
-		found, err := newAutoscalerImageRetryProvisioner(t, fixture.url, configs).
-			PendingServerReplacement(t.Context(), "test-cluster")
-		require.NoError(t, err)
-
-		return found
-	}
-
-	fixture.set(func() { fixture.servers = []int{3} })
-	assert.False(t, pending(), "the listed servers are gone")
-
-	require.NoError(t, fixture.update(t, configs, nil))
-	assert.Equal(t, []int{1}, fixture.deletedServers())
-	assert.Empty(t, fixture.mark(t))
-
-	fixture.changeSecret(t, func(secret *corev1.Secret) {
-		secret.Annotations = map[string]string{recyclePendingAnnotation: "all"}
-	})
-	fixture.set(func() { fixture.servers = nil })
-	assert.True(t, pending(), "the autoscaler can create a server before they are listed")
-}
-
-// The command asks before servers are deleted that no setting mentions.
-func TestPendingServerReplacement(t *testing.T) {
-	t.Setenv(autoscalerRetryEnvironmentVariable, "test-token")
-
-	configs := loadConfigs(t)
-	fixture := stoppedAfterFirstServer(t, configs)
-	pending := func() bool {
-		found, err := newAutoscalerImageRetryProvisioner(t, fixture.url, configs).
-			PendingServerReplacement(t.Context(), "test-cluster")
-		require.NoError(t, err)
-
-		return found
-	}
-
-	assert.True(t, pending(), "an earlier update left a server")
-
-	fixture.set(func() { fixture.removedPool = []int{2} })
-	require.NoError(t, fixture.update(t, configs, nil))
-	assert.False(t, pending(), "servers of a removed pool are left alone")
-
-	fixture.set(func() { fixture.removedPool = nil })
-	assert.True(t, pending(), "the pool is configured again")
-
-	require.NoError(t, fixture.update(t, configs, nil))
-	assert.False(t, pending(), "every server is replaced")
 }

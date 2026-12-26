@@ -413,5 +413,5 @@ func (o *updateOrchestrator) confirmChanges(diff *clusterupdate.UpdateResult) (b
 		return false, false, nil
 	}
 
-	return allowRolling, true, checkServerReplacementAllowed(diff, allowRolling)
+	return allowRolling, true, o.checkServerReplacementAllowed(diff, allowRolling)
 }

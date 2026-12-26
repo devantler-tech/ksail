@@ -59,6 +59,27 @@ type autoscalerRecycle struct {
 	// when there is nothing to replace, and is never autoscalerRecycleEveryServer: another
 	// update can write that again, and it would look the same.
 	mark string
+	// planned says that the change itself, which the user agreed to, replaces every server.
+	planned bool
+}
+
+// newServersNeed says whether a change to the saved template needs new servers.
+type newServersNeed struct {
+	// classified says that the update classified the change as one that does.
+	classified bool
+	// agreed refuses, before anything is saved, when comparing the templates shows that they are
+	// needed although the change was not classified so. Nil never refuses.
+	agreed func() error
+}
+
+// check refuses to save a changed template that marks servers without consent. A changed template
+// keeps no list of servers, so a mark means every server.
+func (n newServersNeed) check(changed *corev1.Secret) error {
+	if n.classified || n.agreed == nil || !hasPendingAutoscalerRecycle(changed) {
+		return nil
+	}
+
+	return n.agreed()
 }
 
 func hasPendingAutoscalerRecycle(secret *corev1.Secret) bool {
@@ -97,7 +118,11 @@ func (p *Provisioner) startAutoscalerRecycle(ctx context.Context) error {
 }
 
 // newAutoscalerRecycle starts from the saved template that servers are about to be replaced for.
-func (p *Provisioner) newAutoscalerRecycle(ctx context.Context) (*autoscalerRecycle, error) {
+// planned says that the user agreed to a change that replaces every server.
+func (p *Provisioner) newAutoscalerRecycle(
+	ctx context.Context,
+	planned bool,
+) (*autoscalerRecycle, error) {
 	kubeclient, err := p.newSecretKubeclient("autoscaler server replacement")
 	if err != nil {
 		return nil, err
@@ -109,7 +134,7 @@ func (p *Provisioner) newAutoscalerRecycle(ctx context.Context) (*autoscalerRecy
 		return nil, fmt.Errorf("reading autoscaler template: %w", err)
 	}
 
-	return &autoscalerRecycle{template: secret.Data}, nil
+	return &autoscalerRecycle{template: secret.Data, planned: planned}, nil
 }
 
 // completeAutoscalerRecycle removes the mark once every listed server is replaced. Servers
@@ -184,7 +209,8 @@ func (p *Provisioner) resumeRestoredPools(ctx context.Context, clusterName strin
 	})
 }
 
-// markRestoredPoolServers moves the listed servers whose pool is configured again to the mark.
+// markRestoredPoolServers moves the listed servers whose pool is configured again to the mark,
+// and takes the servers that no longer exist off it: those are replaced already.
 func (p *Provisioner) markRestoredPoolServers(
 	secret *corev1.Secret,
 	servers []*hcloud.Server,
@@ -199,25 +225,28 @@ func (p *Provisioner) markRestoredPoolServers(
 	setRemovedPoolServerIDs(secret, removed)
 
 	mark := secret.Annotations[autoscalerRecyclePendingAnnotation]
-	if len(restored) == 0 || mark == autoscalerRecycleEveryServer {
+	if mark == autoscalerRecycleEveryServer {
 		return nil
 	}
 
 	// The replacement also ends a boot image change that is still unfinished, so it has to
 	// reach every server that may have the old image.
-	if _, imagePending := secret.Annotations[autoscalerImagePendingAnnotation]; imagePending {
+	_, imagePending := secret.Annotations[autoscalerImagePendingAnnotation]
+	if imagePending && len(restored) > 0 {
 		markAutoscalerRecycle(secret)
 
 		return nil
 	}
 
 	if mark != "" {
-		pending, parseErr := parseAutoscalerRecycleMark(mark)
+		pending, parseErr := markedServers(mark, servers)
 		if parseErr != nil {
 			return parseErr
 		}
 
-		restored = append(restored, pending...)
+		for _, server := range pending {
+			restored = append(restored, server.ID)
+		}
 	}
 
 	setAutoscalerRecycleMark(secret, joinServerIDs(restored))
@@ -497,73 +526,4 @@ func systemVolumeEncryptionProvider(provider talosconfig.Provider, volume string
 	}
 
 	return encryption.Provider().String()
-}
-
-// PendingServerReplacement reports whether the next update deletes autoscaler servers although
-// the configuration does not say so: an earlier update left them, or a removed pool whose
-// servers have the old setup is configured again.
-func (p *Provisioner) PendingServerReplacement(
-	ctx context.Context,
-	clusterName string,
-) (bool, error) {
-	if p.hetznerOpts == nil || p.omniOpts != nil || !p.hetznerOpts.NodeAutoscalerEnabled {
-		return false, nil
-	}
-
-	clientset, err := p.newSecretKubeclient("unfinished autoscaler server replacement")
-	if err != nil {
-		return false, err
-	}
-
-	secret, err := readAutoscalerConfigSecret(ctx, clientset)
-	if err != nil {
-		return false, err
-	}
-
-	// The servers are not listed yet, and the autoscaler can create one at any moment.
-	if secret.Annotations[autoscalerRecyclePendingAnnotation] == autoscalerRecycleEveryServer {
-		return true, nil
-	}
-
-	return p.hasListedServers(ctx, clusterName, secret)
-}
-
-// hasListedServers reports whether a server that the Secret lists for replacement still exists
-// in a configured pool. That includes the servers of a removed pool that is configured again.
-func (p *Provisioner) hasListedServers(
-	ctx context.Context,
-	clusterName string,
-	secret *corev1.Secret,
-) (bool, error) {
-	listed, err := removedPoolServerIDs(secret)
-	if err != nil {
-		return false, err
-	}
-
-	if mark := secret.Annotations[autoscalerRecyclePendingAnnotation]; mark != "" {
-		marked, parseErr := parseAutoscalerRecycleMark(mark)
-		if parseErr != nil {
-			return false, parseErr
-		}
-
-		listed = append(listed, marked...)
-	}
-
-	if len(listed) == 0 {
-		return false, nil
-	}
-
-	hzProvider, err := p.hetznerProvider()
-	if err != nil {
-		return false, err
-	}
-
-	servers, err := hzProvider.ListClusterAutoscalerNodes(ctx, p.resolveClusterName(clusterName))
-	if err != nil {
-		return false, fmt.Errorf("listing servers to replace: %w", err)
-	}
-
-	configured, _ := p.splitRestoredPoolServers(listed, servers)
-
-	return len(configured) > 0, nil
 }

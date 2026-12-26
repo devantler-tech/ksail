@@ -462,6 +462,12 @@ func (b savedAutoscalerBaseline) unfinished() bool {
 	return b.imagePending || b.recyclePending
 }
 
+// listsServers reports whether the Secret may name servers that no longer exist, or whose pool is
+// configured again.
+func (b savedAutoscalerBaseline) listsServers() bool {
+	return b.removedPools || b.recyclePending
+}
+
 func (p *Provisioner) currentAutoscalerSnapshotBaseline(
 	ctx context.Context,
 ) (savedAutoscalerBaseline, error) {
@@ -563,7 +569,7 @@ func ApplyAutoscalerConfigSecret(
 ) (bool, error) {
 	return applyAutoscalerTemplates(ctx, kubeclient, snapshotImageID,
 		func(*corev1.Secret) []AutoscalerPoolConfig { return pools },
-		false,
+		newServersNeed{},
 	)
 }
 
@@ -571,14 +577,14 @@ func ApplyAutoscalerConfigSecret(
 // Secret, which poolsFor receives. When another writer comes in between, it starts again from
 // what that one stored.
 //
-// When needsNewServers is set and the config changed, every existing server is marked for
-// replacement (markAutoscalerRecycle).
+// When the change needs new servers, every existing server is marked for replacement
+// (markAutoscalerRecycle).
 func applyAutoscalerTemplates(
 	ctx context.Context,
 	kubeclient kubernetes.Interface,
 	snapshotImageID string,
 	poolsFor func(stored *corev1.Secret) []AutoscalerPoolConfig,
-	needsNewServers bool,
+	need newServersNeed,
 ) (bool, error) {
 	var changed bool
 
@@ -586,7 +592,7 @@ func applyAutoscalerTemplates(
 		var writeErr error
 
 		changed, writeErr = writeAutoscalerTemplates(
-			ctx, kubeclient, snapshotImageID, poolsFor, needsNewServers,
+			ctx, kubeclient, snapshotImageID, poolsFor, need,
 		)
 
 		return writeErr
@@ -606,7 +612,7 @@ func writeAutoscalerTemplates(
 	kubeclient kubernetes.Interface,
 	snapshotImageID string,
 	poolsFor func(stored *corev1.Secret) []AutoscalerPoolConfig,
-	needsNewServers bool,
+	need newServersNeed,
 ) (bool, error) {
 	secretsClient := kubeclient.CoreV1().Secrets(autoscalerConfigSecretNamespace)
 
@@ -633,7 +639,7 @@ func writeAutoscalerTemplates(
 			Data:      desiredData,
 		}
 
-		if needsNewServers {
+		if need.classified {
 			markAutoscalerRecycle(secret)
 		}
 
@@ -645,8 +651,13 @@ func writeAutoscalerTemplates(
 		return true, nil
 	}
 
-	if !mergeAutoscalerSecretData(stored, desiredData, needsNewServers) {
+	if !mergeAutoscalerSecretData(stored, desiredData, need.classified) {
 		return false, nil
+	}
+
+	err = need.check(stored)
+	if err != nil {
+		return false, err
 	}
 
 	_, err = secretsClient.Update(ctx, stored, metav1.UpdateOptions{})
