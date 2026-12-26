@@ -422,7 +422,10 @@ func applyRegistryAddress(params *pushParams, ociRef *oci.Reference) error {
 	if otherHost && ociRef.Port == 0 && isRepositoryName(ociRef.Host) {
 		return fmt.Errorf(
 			"%w: use oci://%[2]s:<port>/%[3]s:%[4]s, or oci://docker.io/%[2]s/%[3]s:%[4]s for Docker Hub",
-			ErrRegistryPortRequired, ociRef.Host, params.Repository, params.Ref,
+			ErrRegistryPortRequired,
+			ociRef.Host,
+			params.Repository,
+			params.Ref,
 		)
 	}
 
