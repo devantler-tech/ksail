@@ -2192,6 +2192,8 @@ func (o *updateOrchestrator) deleteForRecreation(outputTimer timer.Timer) error 
 		return fmt.Errorf("failed to create provisioner: %w", err)
 	}
 
+	o.showRecreatedImage()
+
 	err = o.disconnectRegistriesBeforeRecreate()
 	if err != nil {
 		return err

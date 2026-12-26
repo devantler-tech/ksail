@@ -500,6 +500,17 @@ func ExportExecuteRecreateFlow(
 	return orchestrator.executeRecreateFlow()
 }
 
+// ExportDeleteForRecreation exposes the delete half of a recreation.
+func ExportDeleteForRecreation(
+	cmd *cobra.Command,
+	ctx *localregistry.Context,
+	clusterName string,
+) error {
+	orchestrator := &updateOrchestrator{cmd: cmd, ctx: ctx, clusterName: clusterName}
+
+	return orchestrator.deleteForRecreation(nil)
+}
+
 // ExportExecuteRecreateFlowWithConsent exposes the recreate flow with an explicit consent
 // value, so tests can prove what happens before --yes was given.
 func ExportExecuteRecreateFlowWithConsent(
