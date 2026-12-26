@@ -38,8 +38,12 @@ func ExportApplyK3dNodeCounts(config *k3dv1alpha5.SimpleConfig, controlPlanes, w
 }
 
 // ExportApplyKindNodeCounts exposes applyKindNodeCounts for testing.
-func ExportApplyKindNodeCounts(config *v1alpha4.Cluster, controlPlanes, workers int32) {
-	applyKindNodeCounts(config, controlPlanes, workers)
+func ExportApplyKindNodeCounts(
+	config *v1alpha4.Cluster,
+	controlPlanes, workers int32,
+	keepImage bool,
+) {
+	applyKindNodeCounts(config, controlPlanes, workers, keepImage)
 }
 
 // ExportRemoveScaffoldedMirrorMounts exposes removeScaffoldedMirrorMounts for testing.

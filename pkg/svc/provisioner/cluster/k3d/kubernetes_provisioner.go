@@ -158,6 +158,11 @@ func NewK3kProvisioner(cfg K3kProvisionerConfig) (*K3kProvisioner, error) {
 
 	workers := max(0, cfg.Workers)
 
+	// The nodes of a nested cluster are pods, so the local Docker knows nothing about them.
+	if cfg.K3dProvisioner != nil {
+		cfg.K3dProvisioner.runningImage = nil
+	}
+
 	return &K3kProvisioner{
 		Provisioner:      cfg.K3dProvisioner,
 		hostClientset:    cfg.HostClientset,

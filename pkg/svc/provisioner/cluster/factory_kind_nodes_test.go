@@ -12,8 +12,8 @@ import (
 )
 
 // TestApplyKindNodeCounts_KeepsNodeSettings reproduces #9277: the port mappings, mounts and labels
-// of the nodes in kind.yaml were replaced by plain nodes. The image stays the one KSail is tested
-// with, because update reads the running version from it.
+// of the nodes in kind.yaml were replaced by plain nodes. Without keepImage, as for a nested cluster,
+// all nodes run the image KSail is tested with.
 func TestApplyKindNodeCounts_KeepsNodeSettings(t *testing.T) {
 	t.Parallel()
 
@@ -28,7 +28,7 @@ func TestApplyKindNodeCounts_KeepsNodeSettings(t *testing.T) {
 	}
 
 	config := &v1alpha4.Cluster{Nodes: []v1alpha4.Node{worker, controlPlane}}
-	clusterprovisioner.ExportApplyKindNodeCounts(config, 1, 2)
+	clusterprovisioner.ExportApplyKindNodeCounts(config, 1, 2, false)
 
 	require.Len(t, config.Nodes, 3)
 	assert.Equal(t, v1alpha4.ControlPlaneRole, config.Nodes[0].Role, "no role means control plane")
@@ -42,7 +42,7 @@ func TestApplyKindNodeCounts_KeepsNodeSettings(t *testing.T) {
 		assert.Equal(t, image, node.Image)
 	}
 
-	clusterprovisioner.ExportApplyKindNodeCounts(config, 1, -1)
+	clusterprovisioner.ExportApplyKindNodeCounts(config, 1, -1, false)
 	require.Len(t, config.Nodes, 1, "a negative number of workers means none")
 	assert.Equal(t, controlPlane.ExtraPortMappings, config.Nodes[0].ExtraPortMappings)
 }
@@ -91,7 +91,7 @@ func TestKindMounts(t *testing.T) {
 		{Role: v1alpha4.WorkerRole, ExtraMounts: []v1alpha4.Mount{scaffolded, own}},
 	}}
 	clusterprovisioner.ExportRemoveScaffoldedMirrorMounts(config, "registries/moved-later")
-	clusterprovisioner.ExportApplyKindNodeCounts(config, 2, 2)
+	clusterprovisioner.ExportApplyKindNodeCounts(config, 2, 2, false)
 
 	require.Len(t, config.Nodes, 4)
 	assert.Equal(t, []v1alpha4.Mount{issuer, data, own}, config.Nodes[0].ExtraMounts)

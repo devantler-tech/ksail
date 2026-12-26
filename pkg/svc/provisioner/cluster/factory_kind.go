@@ -13,6 +13,7 @@ import (
 	kubernetesprovider "github.com/devantler-tech/ksail/v7/pkg/svc/provider/kubernetes"
 	kindprovisioner "github.com/devantler-tech/ksail/v7/pkg/svc/provisioner/cluster/kind"
 	kubeadmhetznerprovisioner "github.com/devantler-tech/ksail/v7/pkg/svc/provisioner/cluster/kubeadmhetzner"
+	"sigs.k8s.io/kind/pkg/apis/config/defaults"
 	"sigs.k8s.io/kind/pkg/apis/config/v1alpha4"
 )
 
@@ -41,11 +42,14 @@ func (f DefaultFactory) createKindProvisioner(
 
 	removeScaffoldedMirrorMounts(kindConfig, kindconfigmanager.ResolveMirrorsDir(cluster))
 
-	// Apply node count overrides from CLI flags / cluster-level config.
+	// Apply node count overrides from CLI flags / cluster-level config. Update can only read the
+	// version of nested nodes from this config, so they always get the default image: with an image
+	// from kind.yaml, update would recreate the cluster on every run.
 	applyKindNodeCounts(
 		kindConfig,
 		cluster.Spec.Cluster.ControlPlanes,
 		cluster.Spec.Cluster.Workers,
+		cluster.Spec.Cluster.Provider != v1alpha1.ProviderKubernetes,
 	)
 
 	// Enable the MutatingAdmissionPolicy feature gate / v1beta1 admissionregistration
@@ -253,7 +257,13 @@ func (f DefaultFactory) checkedKindConfig(cluster *v1alpha1.Cluster) (*v1alpha4.
 // applyKindNodeCounts applies node count overrides from CLI flags / cluster-level
 // config to the Kind config. Enables --control-planes and --workers CLI flags to
 // override the number of nodes in kind.yaml at runtime. The nodes that stay keep their settings.
-func applyKindNodeCounts(kindConfig *v1alpha4.Cluster, controlPlanes, workers int32) {
+// With keepImage, all nodes get the image of the first node in the config: update sets it there
+// before it recreates a cluster (#9283).
+func applyKindNodeCounts(
+	kindConfig *v1alpha4.Cluster,
+	controlPlanes, workers int32,
+	keepImage bool,
+) {
 	if controlPlanes <= 0 && workers <= 0 {
 		return
 	}
@@ -265,20 +275,38 @@ func applyKindNodeCounts(kindConfig *v1alpha4.Cluster, controlPlanes, workers in
 
 	targetWorkers := max(int(workers), 0)
 
+	image := kindconfigmanager.DefaultKindNodeImage
+	if keepImage && len(kindConfig.Nodes) > 0 {
+		image = nodeImage(kindConfig.Nodes[0])
+	}
+
 	kindConfig.Nodes = append(
-		nodesOfRole(kindConfig.Nodes, v1alpha4.ControlPlaneRole, targetCP),
-		nodesOfRole(kindConfig.Nodes, v1alpha4.WorkerRole, targetWorkers)...,
+		nodesOfRole(kindConfig.Nodes, v1alpha4.ControlPlaneRole, targetCP, image),
+		nodesOfRole(kindConfig.Nodes, v1alpha4.WorkerRole, targetWorkers, image)...,
 	)
 }
 
 // containerdRegistryDir is where containerd reads how to reach each registry.
 const containerdRegistryDir = "/etc/containerd/certs.d/"
 
+// nodeImage returns the image set for the node, or the one KSail is tested with. Loading a file
+// without an image fills in Kind's own default, which is not a choice the user made.
+func nodeImage(node v1alpha4.Node) string {
+	if node.Image == "" || node.Image == defaults.Image {
+		return kindconfigmanager.DefaultKindNodeImage
+	}
+
+	return node.Image
+}
+
 // nodesOfRole returns count nodes of the role: first the ones from kind.yaml with their settings
-// (#9277), then plain ones. All run the image KSail is tested with, not one from the file: update
-// takes the running version from this config, so with an older image in the file it would recreate
-// the cluster on every run.
-func nodesOfRole(configured []v1alpha4.Node, role v1alpha4.NodeRole, count int) []v1alpha4.Node {
+// (#9277), then plain ones. All run the given image.
+func nodesOfRole(
+	configured []v1alpha4.Node,
+	role v1alpha4.NodeRole,
+	count int,
+	image string,
+) []v1alpha4.Node {
 	var nodes []v1alpha4.Node
 
 	for _, node := range configured {
@@ -291,7 +319,7 @@ func nodesOfRole(configured []v1alpha4.Node, role v1alpha4.NodeRole, count int) 
 			continue
 		}
 
-		node.Image = kindconfigmanager.DefaultKindNodeImage
+		node.Image = image
 		node.ExtraMounts = withNeededMounts(node.ExtraMounts, configured, role)
 		nodes = append(nodes, node)
 	}
@@ -299,7 +327,7 @@ func nodesOfRole(configured []v1alpha4.Node, role v1alpha4.NodeRole, count int) 
 	for len(nodes) < count {
 		nodes = append(nodes, v1alpha4.Node{
 			Role:        role,
-			Image:       kindconfigmanager.DefaultKindNodeImage,
+			Image:       image,
 			ExtraMounts: withNeededMounts(nil, configured, role),
 		})
 	}

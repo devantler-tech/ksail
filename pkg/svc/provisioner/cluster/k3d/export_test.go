@@ -176,3 +176,10 @@ func ApplyPrivilegedPodGuardPolicyForTest(
 
 	return provisioner.applyPrivilegedPodGuardPolicy(ctx, name, clusterName)
 }
+
+// WithRunningImageForTest sets the image that the cluster's servers run.
+func (k *Provisioner) WithRunningImageForTest(image string, err error) *Provisioner {
+	k.runningImage = func(context.Context, string) (string, error) { return image, err }
+
+	return k
+}
