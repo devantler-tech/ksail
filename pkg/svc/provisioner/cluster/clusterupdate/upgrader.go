@@ -20,6 +20,20 @@ type DistributionImagePlanner interface {
 	DistributionImageChanged(ctx context.Context, clusterName string) (bool, error)
 }
 
+// ServerReplacementPlanner names the servers that the next update may delete although no setting
+// says so, for example because an earlier update did not finish. The command shows them, asks, and
+// passes on what the user agreed to. The provisioner refuses to replace any other server.
+type ServerReplacementPlanner interface {
+	PlannedServerReplacement(ctx context.Context, clusterName string) ([]string, error)
+	AllowServerReplacement(servers []string)
+}
+
+// ForceDrainer is implemented by upgraders that drain nodes. Version reconciliation runs
+// before the update options reach the provisioner, so it passes --force-drain through this.
+type ForceDrainer interface {
+	SetForceDrain(force bool)
+}
+
 // UpgradeChecker is implemented by upgraders that skip some upgrades. Callers ask it first, so
 // that they do not announce an upgrade that will not happen. Both methods return an error that
 // wraps clustererr.ErrUpgradeSkipped and says why, or nil when the upgrade would run.

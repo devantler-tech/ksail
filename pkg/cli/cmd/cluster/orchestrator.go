@@ -50,7 +50,9 @@ type updateOrchestrator struct {
 	clusterName string
 	consent     bool
 	forceDrain  bool
-	dryRun      bool
+	// plannedServers names the autoscaler servers that the latest plan replaces.
+	plannedServers []string
+	dryRun         bool
 	// cancelled records that the user declined the update at a confirmation prompt.
 	cancelled bool
 	// cniReconciledBeforeUpgrade records that the CNI was already brought up to
@@ -328,6 +330,10 @@ func (o *updateOrchestrator) reconcileClusterVersions(
 	upgrader, ok := provisioner.(clusterupdate.Upgrader)
 	if !ok {
 		return false, nil
+	}
+
+	if drainer, drains := provisioner.(clusterupdate.ForceDrainer); drains {
+		drainer.SetForceDrain(o.forceDrain)
 	}
 
 	return o.reconcileVersions(
@@ -1571,7 +1577,7 @@ func (o *updateOrchestrator) computeUpdateDiff(
 
 	promoteUnsupportedInPlaceChanges(updater, diff)
 
-	return currentSpec, diff, nil
+	return currentSpec, diff, o.addServerReplacement(updater, diff)
 }
 
 func promoteUnsupportedInPlaceChanges(
@@ -2022,6 +2028,8 @@ func (o *updateOrchestrator) applyOrReportChanges(
 
 		return nil
 	}
+
+	o.allowServerReplacement(updater)
 
 	reconciler := newComponentReconciler(
 		o.cmd, o.ctx.ClusterCfg, o.clusterName, o.eksRegion(),

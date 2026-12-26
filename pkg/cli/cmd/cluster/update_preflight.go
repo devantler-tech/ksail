@@ -104,6 +104,8 @@ func (o *updateOrchestrator) settle(
 		return false, nil
 	}
 
+	o.allowServerReplacement(updater)
+
 	checker, ok := updater.(clusterprovisioner.UpdateChecker)
 	if ok {
 		err = checker.CheckUpdate(

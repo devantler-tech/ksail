@@ -22,30 +22,46 @@ var errAutoscalerImageBaselineChanged = errors.New(
 
 var errAutoscalerSnapshotImageUnavailable = errors.New("autoscaler snapshot image is unavailable")
 
-func hasPendingAutoscalerImageRollout(
+// readAutoscalerConfigSecret returns the saved autoscaler settings, or an empty Secret when none
+// are saved yet.
+func readAutoscalerConfigSecret(
 	ctx context.Context,
 	clientset kubernetes.Interface,
-) (bool, error) {
+) (*corev1.Secret, error) {
 	secret, err := clientset.CoreV1().Secrets(autoscalerConfigSecretNamespace).
 		Get(ctx, autoscalerConfigSecretName, metav1.GetOptions{})
 	if apierrors.IsNotFound(err) {
-		return false, nil
+		return &corev1.Secret{}, nil
 	}
 
 	if err != nil {
-		return false, fmt.Errorf("checking pending autoscaler image rollout: %w", err)
+		return nil, fmt.Errorf("checking pending autoscaler rollout: %w", err)
+	}
+
+	return secret, nil
+}
+
+// hasPendingAutoscalerRollout reports whether an earlier update stopped before every
+// autoscaler server had the new boot image or was replaced.
+func hasPendingAutoscalerRollout(
+	ctx context.Context,
+	clientset kubernetes.Interface,
+) (bool, error) {
+	secret, err := readAutoscalerConfigSecret(ctx, clientset)
+	if err != nil {
+		return false, err
 	}
 
 	_, pending := secret.Annotations[autoscalerImagePendingAnnotation]
 
-	return pending, nil
+	return pending || hasPendingAutoscalerRecycle(secret), nil
 }
 
 // Activate the saved template independently of worker count. Even a zero-capacity
-// pool must not acknowledge an image while a present autoscaler still runs an old
+// pool must not acknowledge a template while a present autoscaler still runs an old
 // Deployment generation. A missing Deployment reads the current Secret on install.
-func (p *Provisioner) activateAutoscalerImage(ctx context.Context, restart bool) error {
-	clientset, err := p.newSecretKubeclient("pending autoscaler image activation")
+func (p *Provisioner) activateAutoscalerTemplate(ctx context.Context, restart bool) error {
+	clientset, err := p.newSecretKubeclient("pending autoscaler template activation")
 	if err != nil {
 		return err
 	}
@@ -68,14 +84,36 @@ func autoscalerImageChanged(changed, pending bool, previousImage, desiredImage s
 // update as the desired boot image. Saving the new template alone cannot prove
 // that running nodes adopted it; a failed restart or recycle must survive a fresh
 // invocation whose Secret and static-node diff are already unchanged.
-func mergeAutoscalerSecretData(secret *corev1.Secret, desiredData map[string][]byte) bool {
+//
+// A change that only new servers can adopt marks every existing server for replacement. The
+// caller says so when it classified the change (needsNewServers), and the saved and the new
+// template are compared as well: an update can save the template before it classifies the
+// change, or stop after the other nodes adopted it, and then nothing else tells.
+// A new boot image marks them too while such work is unfinished: the servers the earlier
+// attempt created then have the wrong image.
+func mergeAutoscalerSecretData(
+	secret *corev1.Secret,
+	desiredData map[string][]byte,
+	needsNewServers bool,
+) bool {
 	previousImage, previousErr := snapshotImageIDFromSecret(secret)
+	previousNodes := installedAutoscalerNodeConfigs(secret)
+	unfinished := hasPendingAutoscalerRecycle(secret)
+
 	if !k8s.MergeSecretData(secret, desiredData) {
 		return false
 	}
 
 	desiredImage, desiredErr := snapshotImageIDFromSecret(secret)
-	if previousErr == nil && desiredErr == nil && previousImage != desiredImage {
+	imageChanged := previousErr == nil && desiredErr == nil && previousImage != desiredImage
+
+	if needsNewServers || (imageChanged && unfinished) || autoscalerTemplateNeedsNewServers(
+		previousNodes, installedAutoscalerNodeConfigs(secret), unfinished,
+	) {
+		markAutoscalerRecycle(secret)
+	}
+
+	if imageChanged {
 		if secret.Annotations == nil {
 			secret.Annotations = make(map[string]string)
 		}

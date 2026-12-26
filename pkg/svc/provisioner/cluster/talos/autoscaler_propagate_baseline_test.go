@@ -27,10 +27,11 @@ type propagateRoutingCase struct {
 }
 
 // propagateRoutingCases enumerates the diff shapes and the convergence path each must
-// route to. Recycle (a fresh server) is reserved for an image bump or a
-// wipe/recreate/rolling-recreate diff; a reboot-required diff converges in place on
-// the SAME server (the capacity-constrained #5219 recurrence the in-place reboot path
-// was added for); everything else takes the NO_REBOOT in-place apply.
+// route to. Recycle (a fresh server) is reserved for an image bump here: a diff that needs
+// fresh servers is handled before this dispatcher
+// (TestAutoscalerRecycleForEveryChangeThatNeedsNewServers). A reboot-required diff converges
+// in place on the SAME server (the capacity-constrained #5219 recurrence the in-place reboot
+// path was added for); everything else takes the NO_REBOOT in-place apply.
 func propagateRoutingCases() []propagateRoutingCase {
 	diffWith := func(set func(*clusterupdate.UpdateResult)) *clusterupdate.UpdateResult {
 		diff := clusterupdate.NewEmptyUpdateResult()
@@ -41,15 +42,6 @@ func propagateRoutingCases() []propagateRoutingCase {
 
 	return []propagateRoutingCase{
 		{"image bump recycles", inPlaceDiff(), true, recycleNoopMsg},
-		{"wipe-required recycles", diffWith(func(d *clusterupdate.UpdateResult) {
-			d.WipeRequired = append(d.WipeRequired, clusterupdate.Change{})
-		}), false, recycleNoopMsg},
-		{"recreate-required recycles", diffWith(func(d *clusterupdate.UpdateResult) {
-			d.RecreateRequired = append(d.RecreateRequired, clusterupdate.Change{})
-		}), false, recycleNoopMsg},
-		{"rolling-recreate recycles", diffWith(func(d *clusterupdate.UpdateResult) {
-			d.RollingRecreate = append(d.RollingRecreate, clusterupdate.Change{})
-		}), false, recycleNoopMsg},
 		{"reboot-required reboots in place", diffWith(func(d *clusterupdate.UpdateResult) {
 			d.RebootRequired = append(d.RebootRequired, clusterupdate.Change{})
 		}), false, rebootNoopMsg},

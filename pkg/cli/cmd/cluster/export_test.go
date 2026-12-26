@@ -58,6 +58,25 @@ func ExportReconcileClusterVersions(
 	return orchestrator.reconcileClusterVersions(provisioner)
 }
 
+// ExportReconcileClusterVersionsWithForceDrain does the same for an update with or without
+// --force-drain.
+func ExportReconcileClusterVersionsWithForceDrain(
+	cmd *cobra.Command,
+	provisioner clusterprovisioner.Provisioner,
+	forceDrain bool,
+) error {
+	orchestrator := &updateOrchestrator{
+		cmd:         cmd,
+		ctx:         &localregistry.Context{ClusterCfg: &v1alpha1.Cluster{}},
+		clusterName: "demo",
+		forceDrain:  forceDrain,
+	}
+
+	_, err := orchestrator.reconcileClusterVersions(provisioner)
+
+	return err
+}
+
 // contextFor uses an empty cluster configuration when the test does not give one.
 func contextFor(cfg []*v1alpha1.Cluster) *localregistry.Context {
 	if len(cfg) == 0 {

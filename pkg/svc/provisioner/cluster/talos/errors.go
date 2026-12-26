@@ -49,10 +49,6 @@ var (
 	ErrPoolServerStorageUnconfirmed = errors.New(
 		"server left running: storage could not be confirmed healthy",
 	)
-	errRecycleNotRepeated = errors.New(
-		"the next update does not repeat this for the autoscaler servers that are left: once their " +
-			"storage is safe, drain and delete them, and the autoscaler creates new ones when needed",
-	)
 	errVolumesMissCopies = errors.New(
 		"volumes miss a copy, are being moved or do not report their health",
 	)
