@@ -2,6 +2,8 @@ package cluster_test
 
 import (
 	"context"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"testing"
@@ -14,7 +16,19 @@ import (
 	clientcmdapi "k8s.io/client-go/tools/clientcmd/api"
 )
 
-const localServer = "https://127.0.0.1:6443"
+// localServer is an address on this computer where nothing listens.
+const localServer = "https://127.0.0.1:1"
+
+// listeningServer is an address on this computer that answers, like the forwarded port of a cluster
+// that runs inside another one.
+func listeningServer(t *testing.T) string {
+	t.Helper()
+
+	server := httptest.NewTLSServer(http.NotFoundHandler())
+	t.Cleanup(server.Close)
+
+	return server.URL
+}
 
 // kubeconfigWith writes a kubeconfig with the given context next to one of another cluster.
 func kubeconfigWith(t *testing.T, contextName, server string) string {
@@ -37,6 +51,15 @@ func kubeconfigWith(t *testing.T, contextName, server string) string {
 	return path
 }
 
+func contentOf(t *testing.T, path string) string {
+	t.Helper()
+
+	content, err := os.ReadFile(path) //nolint:gosec // The test wrote it.
+	require.NoError(t, err)
+
+	return string(content)
+}
+
 // refuseAsUnmanaged makes the guard refuse, as it does when Docker lists no cluster with the name.
 func refuseAsUnmanaged(t *testing.T) {
 	t.Helper()
@@ -51,20 +74,20 @@ func refuseAsUnmanaged(t *testing.T) {
 	))
 }
 
-// TestDelete_ClusterWithoutNodes covers a KSail cluster whose nodes were removed with Docker: its
-// context and its registries are left (#9333). Every other unmanaged cluster stays refused.
-//
-//nolint:paralleltest // Cannot use t.Parallel() with t.Chdir() and t.Setenv() in helper
-func TestDelete_ClusterWithoutNodes(t *testing.T) {
-	for name, test := range map[string]struct {
-		contextName, server, owner string
-		removed                    bool
-	}{
+type leftoverCase struct {
+	contextName, server, owner string
+	removed                    bool
+}
+
+func leftoverCases(t *testing.T) map[string]leftoverCase {
+	t.Helper()
+
+	return map[string]leftoverCase{
 		"kind": {
 			contextName: "kind-my-cluster", server: localServer, owner: "my-cluster", removed: true,
 		},
 		"k3d": {
-			contextName: "k3d-my-cluster", server: "https://0.0.0.0:6443", owner: "my-cluster",
+			contextName: "k3d-my-cluster", server: "https://0.0.0.0:1", owner: "my-cluster",
 			removed: true,
 		},
 		"registries that KSail did not label": {
@@ -76,10 +99,24 @@ func TestDelete_ClusterWithoutNodes(t *testing.T) {
 		"cluster on another computer": {
 			contextName: "kind-my-cluster", server: "https://192.0.2.10:6443", owner: "my-cluster",
 		},
+		"cluster inside another Kubernetes cluster": {
+			contextName: "k3k-my-cluster", server: localServer, owner: "my-cluster",
+		},
+		"cluster that still answers": {
+			contextName: "kwok-my-cluster", server: listeningServer(t), owner: "my-cluster",
+		},
 		"context that KSail does not name": {
 			contextName: "my-cluster", server: localServer, owner: "my-cluster",
 		},
-	} {
+	}
+}
+
+// TestDelete_ClusterWithoutNodes covers a KSail cluster whose nodes were removed with Docker: its
+// context and its registries are left (#9333). Every other unmanaged cluster stays refused.
+//
+//nolint:paralleltest // Cannot use t.Parallel() with t.Chdir() and t.Setenv() in helper
+func TestDelete_ClusterWithoutNodes(t *testing.T) {
+	for name, test := range leftoverCases(t) {
 		t.Run(name, func(t *testing.T) {
 			t.Cleanup(setupContextBasedTest(t, "unrelated", false, nil))
 			refuseAsUnmanaged(t)
@@ -89,8 +126,7 @@ func TestDelete_ClusterWithoutNodes(t *testing.T) {
 			docker.registries[otherClusterRegistryID].owner = "other-cluster"
 
 			kubeconfig := kubeconfigWith(t, test.contextName, test.server)
-			before, err := os.ReadFile(kubeconfig) //nolint:gosec // The test wrote it.
-			require.NoError(t, err)
+			before := contentOf(t, kubeconfig)
 
 			output, err := runDelete(
 				t, []string{"--name", "my-cluster", "--kubeconfig", kubeconfig, "--force"}, "",
@@ -103,19 +139,16 @@ func TestDelete_ClusterWithoutNodes(t *testing.T) {
 			if !test.removed {
 				require.ErrorIs(t, err, cluster.ErrUnmanagedCluster)
 
-				after, readErr := os.ReadFile(kubeconfig) //nolint:gosec // The test wrote it.
-				require.NoError(t, readErr)
-				require.Equal(t, string(before), string(after))
+				require.Equal(t, before, contentOf(t, kubeconfig))
 
 				return
 			}
 
 			require.NoError(t, err)
 
-			config, err := clientcmd.LoadFromFile(kubeconfig)
-			require.NoError(t, err)
-			require.NotContains(t, config.Contexts, test.contextName)
-			require.Contains(t, config.Contexts, "kind-other-cluster")
+			after := contentOf(t, kubeconfig)
+			require.NotContains(t, after, test.contextName)
+			require.Contains(t, after, "kind-other-cluster")
 		})
 	}
 }

@@ -1,9 +1,11 @@
 package cluster
 
 import (
+	"context"
 	"errors"
 	"net"
 	"net/url"
+	"time"
 
 	v1alpha1 "github.com/devantler-tech/ksail/v7/pkg/apis/cluster/v1alpha1"
 	"github.com/devantler-tech/ksail/v7/pkg/cli/lifecycle"
@@ -33,7 +35,8 @@ func deleteWithoutNodes(
 	}
 
 	kubeconfigPath, err := fsutil.EvalCanonicalPath(resolved.KubeconfigPath)
-	if err != nil || len(localContextsOf(kubeconfigPath, resolved.ClusterName)) == 0 {
+	if err != nil ||
+		len(localContextsOf(cmd.Context(), kubeconfigPath, resolved.ClusterName)) == 0 {
 		return refusal
 	}
 
@@ -63,9 +66,10 @@ func deleteWithoutNodes(
 	return nil
 }
 
-// localContextsOf returns the contexts that KSail names after the cluster and that lead to this
-// computer. A cluster elsewhere can have the same context name, and its entry must stay.
-func localContextsOf(kubeconfigPath, clusterName string) []string {
+// localContextsOf returns the contexts that KSail writes for a Docker cluster with this name, that lead
+// to this computer and that nothing answers for. A cluster elsewhere, or one that runs inside another
+// Kubernetes cluster behind a forwarded port, can have the same name, and its entry must stay.
+func localContextsOf(ctx context.Context, kubeconfigPath, clusterName string) []string {
 	config := clusterdiscovery.LoadKubeconfig(kubeconfigPath)
 	if config == nil {
 		return nil
@@ -74,13 +78,13 @@ func localContextsOf(kubeconfigPath, clusterName string) []string {
 	var names []string
 
 	for contextName, entry := range config.Contexts {
-		_, name, known := clusterdetector.StripContextPrefix(contextName)
-		if !known || name != clusterName {
+		distribution, _, known := clusterdetector.StripContextPrefix(contextName)
+		if !known || contextName != distribution.ContextName(clusterName) {
 			continue
 		}
 
 		server := config.Clusters[entry.Cluster]
-		if server != nil && leadsToThisComputer(server.Server) {
+		if server != nil && leadsToThisComputer(server.Server) && !answers(ctx, server.Server) {
 			names = append(names, contextName)
 		}
 	}
@@ -101,11 +105,31 @@ func leadsToThisComputer(server string) bool {
 	return host == "localhost" || (ip != nil && (ip.IsLoopback() || ip.IsUnspecified()))
 }
 
+// answers reports whether something listens at the address of an API server. The nodes of a cluster that
+// is gone no longer do.
+func answers(ctx context.Context, server string) bool {
+	address, err := url.Parse(server)
+	if err != nil {
+		return false
+	}
+
+	dialer := net.Dialer{Timeout: time.Second}
+
+	connection, err := dialer.DialContext(ctx, "tcp", address.Host)
+	if err != nil {
+		return false
+	}
+
+	_ = connection.Close()
+
+	return true
+}
+
 // removeLeftoverContexts removes the contexts of a cluster that no longer exists. Cluster and user
 // entries that another context still uses stay. A failure is a warning: the registries are gone by then,
 // and the context can be removed by hand.
 func removeLeftoverContexts(cmd *cobra.Command, kubeconfigPath, clusterName string) {
-	for _, contextName := range localContextsOf(kubeconfigPath, clusterName) {
+	for _, contextName := range localContextsOf(cmd.Context(), kubeconfigPath, clusterName) {
 		_, err := k8s.ForgetContext(cmd.Context(), kubeconfigPath, contextName)
 		if err != nil {
 			notify.Warningf(
