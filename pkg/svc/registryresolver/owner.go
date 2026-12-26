@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 
+	v1alpha1 "github.com/devantler-tech/ksail/v7/pkg/apis/cluster/v1alpha1"
 	dockerclient "github.com/devantler-tech/ksail/v7/pkg/client/docker"
 	clusterdetector "github.com/devantler-tech/ksail/v7/pkg/svc/detector/cluster"
 	registrypkg "github.com/devantler-tech/ksail/v7/pkg/svc/provisioner/registry"
@@ -17,6 +18,10 @@ import (
 // would replace what that cluster deploys.
 var ErrRegistryOfAnotherCluster = errors.New("the registry belongs to another cluster")
 
+// ErrAnotherClusterSelected is returned when a command would work on another cluster than the project's
+// own one, only because that one is selected in the kubeconfig.
+var ErrAnotherClusterSelected = errors.New("another cluster is selected")
+
 // ErrSelectedClusterUnconfirmed is returned when nothing shows whether the selected cluster is the
 // project's, and nobody confirmed it.
 var ErrSelectedClusterUnconfirmed = errors.New("the selected cluster may not be this project's")
@@ -26,6 +31,8 @@ var ErrSelectedClusterUnconfirmed = errors.New("the selected cluster may not be 
 type Project struct {
 	// ClusterNames are the names that the project's cluster can have. The first one is shown to the user.
 	ClusterNames []string
+	// Distribution decides how the project's cluster is called in a kubeconfig.
+	Distribution v1alpha1.Distribution
 	// Dir is the project folder.
 	Dir string
 }
@@ -103,6 +110,110 @@ func checkGitOpsOwner(
 		ErrRegistryOfAnotherCluster, address(info), other, opts.Project.ClusterNames[0], other,
 		kubeconfig.CurrentContext, kubeconfig.CurrentContext,
 	)
+}
+
+// SelectContext is the context that a command of the project works on: the configured one, or else the
+// one selected in the kubeconfig. It stops when the selected one leads to another cluster and the
+// kubeconfig has the project's own too. A push from the project reaches its own cluster through the
+// registry in ksail.yaml, so the command would work on a cluster that did not get the change.
+func SelectContext(project *Project, clients *Clients) (string, error) {
+	if clients.Context != "" {
+		return clients.Context, nil
+	}
+
+	kubeconfig := clients.loadedKubeconfig()
+	selected := kubeconfig.CurrentContext
+
+	if project == nil || !selectsAnotherCluster(kubeconfig, project) {
+		return selected, nil
+	}
+
+	return "", fmt.Errorf(
+		"%w: ksail.yaml names no context, and the selected context %q leads to another cluster than "+
+			"this project's %q\n"+
+			"- nothing was changed\n"+
+			"- to use your own cluster, select it with 'ksail cluster switch'\n"+
+			"- to use the selected one on purpose, set spec.cluster.connection.context to %q",
+		ErrAnotherClusterSelected,
+		selected,
+		project.ClusterNames[0],
+		selected,
+	)
+}
+
+// selectsAnotherCluster reports whether the kubeconfig has the project's own cluster, but the selected
+// context leads to another server. The names of the contexts do not matter: clusters of two distributions
+// can share a name, and a context can have a name of the user's choice.
+func selectsAnotherCluster(kubeconfig *clientcmdapi.Config, project *Project) bool {
+	selected := kubeconfig.CurrentContext
+	if selected == "" {
+		return false
+	}
+
+	server := contextServer(kubeconfig, selected)
+
+	own := ownServers(kubeconfig, project)
+	if len(own) == 0 {
+		// Without the entry that the distribution writes, only the names are left.
+		if slices.Contains(project.ClusterNames, contextClusterName(selected)) {
+			return false
+		}
+
+		own = serversByName(kubeconfig, project.ClusterNames)
+	}
+
+	return len(own) > 0 && !slices.Contains(own, server)
+}
+
+// ownServers are the servers of the entries that the project's distribution writes for its cluster, such
+// as kind-mine. The cluster entry counts too, because the user can have renamed the context.
+func ownServers(kubeconfig *clientcmdapi.Config, project *Project) []string {
+	var servers []string
+
+	for _, name := range project.ClusterNames {
+		contextName := project.Distribution.ContextName(name)
+
+		// Talos calls the cluster entry "mine" and the context "admin@mine". The others use one name.
+		clusterEntry := contextName
+		if project.Distribution == v1alpha1.DistributionTalos {
+			clusterEntry = name
+		}
+
+		servers = append(servers, contextServer(kubeconfig, contextName))
+
+		if cluster := kubeconfig.Clusters[clusterEntry]; cluster != nil {
+			servers = append(servers, cluster.Server)
+		}
+	}
+
+	return withoutEmpty(servers)
+}
+
+// serversByName are the servers of the contexts whose name stands for one of the clusters.
+func serversByName(kubeconfig *clientcmdapi.Config, names []string) []string {
+	var servers []string
+
+	for contextName := range kubeconfig.Contexts {
+		if slices.Contains(names, contextClusterName(contextName)) {
+			servers = append(servers, contextServer(kubeconfig, contextName))
+		}
+	}
+
+	return withoutEmpty(servers)
+}
+
+func withoutEmpty(servers []string) []string {
+	return slices.DeleteFunc(servers, func(server string) bool { return server == "" })
+}
+
+// contextServer is the address of the server that a context leads to, or empty.
+func contextServer(kubeconfig *clientcmdapi.Config, contextName string) string {
+	target := kubeconfig.Contexts[contextName]
+	if target == nil || kubeconfig.Clusters[target.Cluster] == nil {
+		return ""
+	}
+
+	return kubeconfig.Clusters[target.Cluster].Server
 }
 
 // confirmUnknownCluster asks before an external registry of the selected cluster is used, when the

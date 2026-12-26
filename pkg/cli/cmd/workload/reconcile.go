@@ -64,10 +64,15 @@ func runReconcile(cmd *cobra.Command) error {
 	outputTimer := ctx.OutputTimer
 	tmr := ctx.Timer
 
+	target, err := reconcileTarget(cmd, ctx)
+	if err != nil {
+		return err
+	}
+
 	// Determine GitOps engine - use config if set, otherwise auto-detect
 	gitOpsEngine := clusterCfg.Spec.Cluster.GitOpsEngine
 	if gitOpsEngine.IsNone() {
-		detected, detectErr := autoDetectGitOpsEngine(cmd, clusterCfg, tmr, outputTimer)
+		detected, detectErr := autoDetectGitOpsEngine(cmd, target, tmr, outputTimer)
 		if detectErr != nil {
 			return detectErr
 		}
@@ -87,18 +92,12 @@ func runReconcile(cmd *cobra.Command) error {
 		Content: "Trigger Reconciliation...",
 		Writer:  cmd.OutOrStdout(),
 	})
-
 	tmr.NewStage()
-
-	kubeconfigPath, err := getCanonicalKubeconfigPath(clusterCfg)
-	if err != nil {
-		return err
-	}
 
 	err = runReconcileWithDiagnostics(
 		cmd,
 		clusterCfg,
-		kubeconfigPath,
+		target.Kubeconfig,
 		gitOpsEngine,
 		timeout,
 		outputTimer,
@@ -115,6 +114,35 @@ func runReconcile(cmd *cobra.Command) error {
 	})
 
 	return nil
+}
+
+// reconcileTarget is the cluster that reconcile works on, and names it to the user. It stops when that
+// is another one than the project's own only because of the selection in the kubeconfig. The context goes
+// into the configuration, so every later step uses this cluster even if the selection changes meanwhile.
+func reconcileTarget(
+	cmd *cobra.Command,
+	ctx *commandContext,
+) (*registryhelpers.Clients, error) {
+	kubeconfigPath, err := getCanonicalKubeconfigPath(ctx.ClusterCfg)
+	if err != nil {
+		return nil, err
+	}
+
+	connection := &ctx.ClusterCfg.Spec.Cluster.Connection
+	target := &registryhelpers.Clients{Kubeconfig: kubeconfigPath, Context: connection.Context}
+
+	target.Context, err = registryhelpers.SelectContext(ctx.Project, target)
+	if err != nil {
+		return nil, fmt.Errorf("check the selected cluster: %w", err)
+	}
+
+	connection.Context = target.Context
+
+	if target.Context != "" {
+		writeActivityNotification("using cluster "+target.Context, cmd.OutOrStdout())
+	}
+
+	return target, nil
 }
 
 // runReconcileWithDiagnostics retries reconciliation and on failure runs
@@ -205,7 +233,7 @@ func (e *reconcileSummaryError) Unwrap() error { return e.cause }
 // the kubeconfig/context resolved from the cluster config.
 func autoDetectGitOpsEngine(
 	cmd *cobra.Command,
-	clusterCfg *v1alpha1.Cluster,
+	target *registryhelpers.Clients,
 	tmr timer.Timer,
 	outputTimer timer.Timer,
 ) (v1alpha1.GitOpsEngine, error) {
@@ -225,10 +253,7 @@ func autoDetectGitOpsEngine(
 		Writer:  cmd.OutOrStdout(),
 	})
 
-	engine, err := registryhelpers.DetectGitOpsEngine(cmd.Context(), &registryhelpers.Clients{
-		Kubeconfig: clusterCfg.Spec.Cluster.Connection.Kubeconfig,
-		Context:    clusterCfg.Spec.Cluster.Connection.Context,
-	})
+	engine, err := registryhelpers.DetectGitOpsEngine(cmd.Context(), target)
 	if err != nil {
 		return v1alpha1.GitOpsEngineNone, fmt.Errorf("detect gitops engine: %w", err)
 	}

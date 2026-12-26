@@ -38,6 +38,19 @@ type Clients struct {
 	HelmClient helm.Interface
 }
 
+// TargetContext is the context that the bundle works on: the configured one, or else the one selected in
+// the kubeconfig. It also reports whether the kubeconfig has other contexts.
+func (c *Clients) TargetContext() (string, bool) {
+	kubeconfig := c.loadedKubeconfig()
+
+	name := c.Context
+	if name == "" {
+		name = kubeconfig.CurrentContext
+	}
+
+	return name, len(kubeconfig.Contexts) > 1
+}
+
 // restConfig returns the REST config for the bundle's kubeconfig/context. When
 // both are empty it uses the default loading rules (preserving the package's
 // historical behavior); otherwise it loads the explicit kubeconfig/context.
