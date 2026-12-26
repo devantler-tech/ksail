@@ -188,6 +188,15 @@ inputs:
       and the API is reachable on the node address. Needs an explicit --name.
     required: false
     default: "false"
+  control-plane-loss:
+    description: |
+      Hetzner + Talos only. When 'true', loses one of three control planes for good (the one
+      that holds the floating API address), and asserts that `ksail cluster update` plans to
+      add exactly that one, that etcd then has three voters that follow one leader, and that
+      a second update finds nothing to change. Needs an explicit --name and exactly three
+      control planes. See replace-lost-control-plane.sh.
+    required: false
+    default: "false"
   upload-artifacts:
     description: |
       Upload diagnostics and logs from inside this composite action. Callers
@@ -1101,6 +1110,38 @@ runs:
         fi
         echo "✅ Rolling server-type resize completed"
 
+    - name: 🧪 ksail cluster update — replace a lost control plane
+      id: cluster-update-control-plane-loss
+      if: inputs.provider == 'Hetzner' && inputs.distribution == 'Talos' && inputs.control-plane-loss == 'true'
+      shell: bash
+      env:
+        DISTRIBUTION: ${{ inputs.distribution }}
+        PROVIDER: ${{ inputs.provider }}
+        ARGS: ${{ steps.resolve-args.outputs.args }}
+        K8S_VERSION_FLAG: ${{ steps.k8s-version-pin.outputs.flag }}
+        LOG_DIR: /tmp/ksail-system-test-logs
+      run: |
+        set -euo pipefail
+        CLUSTER_NAME=$(echo "$ARGS" | grep -oP '(?<=--name\s)\S+' || true)
+        if [ -z "$CLUSTER_NAME" ]; then
+          echo "❌ ERROR: the lost control plane trial needs an explicit --name in the args"
+          exit 1
+        fi
+        TALOS_VERSION=$(awk '$1 == "github.com/siderolabs/talos" { print $2 }' "$GITHUB_WORKSPACE/go.mod")
+        [[ "$TALOS_VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] ||
+          { echo "❌ ERROR: cannot read the Talos version from go.mod"; exit 1; }
+        TALOSCTL_DIR=$(mktemp -d "$RUNNER_TEMP/talosctl.XXXXXX")
+        TALOS_RELEASE="https://github.com/siderolabs/talos/releases/download/${TALOS_VERSION}"
+        curl -fsSL --retry 3 -o "$TALOSCTL_DIR/talosctl-linux-amd64" "$TALOS_RELEASE/talosctl-linux-amd64"
+        curl -fsSL --retry 3 -o "$TALOSCTL_DIR/sha256sum.txt" "$TALOS_RELEASE/sha256sum.txt"
+        (cd "$TALOSCTL_DIR" && grep -E '  talosctl-linux-amd64$' sha256sum.txt | sha256sum --check --strict)
+        chmod 0755 "$TALOSCTL_DIR/talosctl-linux-amd64"
+        ln -s talosctl-linux-amd64 "$TALOSCTL_DIR/talosctl"
+        # Strip init-only flags that cluster update does not accept.
+        UPDATE_ARGS="--distribution $DISTRIBUTION --provider $PROVIDER $(echo "$ARGS" | sed 's/--image-verification [^ ]*//') $K8S_VERSION_FLAG"
+        export CLUSTER_NAME UPDATE_ARGS PATH="$TALOSCTL_DIR:$PATH"
+        bash "$GITHUB_WORKSPACE/.github/actions/ksail-system-test/replace-lost-control-plane.sh"
+
     - name: 🧪 ksail cluster update — floating IP enable then disable
       id: cluster-update-floating-ip-toggle
       if: inputs.provider == 'Hetzner' && inputs.distribution == 'Talos' && inputs.floating-ip-toggle == 'true'
@@ -1522,6 +1563,7 @@ runs:
         || steps.cluster-update-schematic.outcome == 'failure'
         || steps.cluster-update-rolling-resize.outcome == 'failure'
         || steps.cluster-update-floating-ip-toggle.outcome == 'failure'
+        || steps.cluster-update-control-plane-loss.outcome == 'failure'
         || steps.cluster-update-load-balancer-toggle.outcome == 'failure'
         || steps.kubernetes-provider-tests.outcome == 'failure')
       uses: $/.github/actions/debug-kubernetes-failure
