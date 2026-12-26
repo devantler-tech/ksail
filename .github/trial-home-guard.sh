@@ -1,6 +1,3 @@
-
-echo "RESULT go test $SECONDS s, packages=$(jq -Rr 'fromjson?|select(.Test==null and (.Action=="pass" or .Action=="fail"))|.Package' "$sandbox/test.log" | sort -u | wc -l)"
-jq -Rr 'fromjson?|select(.Test==null and .Elapsed!=null and (.Action=="pass" or .Action=="fail"))|"RESULT \(.Elapsed)s \(.Action) \(.Package)"' "$sandbox/test.log" | sort -t" " -k2 -rn | head -12
 set -euo pipefail
 
 # Preserve Go caches so redirecting $HOME does not trigger a cold
@@ -67,6 +64,8 @@ printf 'Home isolation shard %s checks %s of %s packages\n' \
 # result so even a failing suite reaches every canary check below.
 test_status=0
 HOME="$sandbox" go test -count=1 -json "${shard_packages[@]}" >"$sandbox/test.log" 2>&1 || test_status=$?
+echo "RESULT go test $SECONDS s, packages=$(jq -Rr 'fromjson?|select(.Test==null and (.Action=="pass" or .Action=="fail"))|.Package' "$sandbox/test.log" | sort -u | wc -l)"
+jq -Rr 'fromjson?|select(.Test==null and .Elapsed!=null and (.Action=="pass" or .Action=="fail"))|"RESULT \(.Elapsed)s \(.Action) \(.Package)"' "$sandbox/test.log" | sort -t" " -k2 -rn | head -12
 
 # Capture the post-run state with errexit disabled: a test that
 # deletes the canary files/dirs is itself a violation, and the empty
