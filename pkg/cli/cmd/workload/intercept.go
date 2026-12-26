@@ -12,7 +12,6 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/devantler-tech/ksail/v7/pkg/cli/kubeconfig"
 	"github.com/devantler-tech/ksail/v7/pkg/notify"
 	"github.com/devantler-tech/ksail/v7/pkg/svc/mirror"
 	"github.com/spf13/cobra"
@@ -318,12 +317,7 @@ func runInterceptCommand(cmd *cobra.Command, deployment string, opts interceptOp
 	ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	kubeconfigPath, err := kubeconfig.GetKubeconfigPath(cmd)
-	if err != nil {
-		return fmt.Errorf("resolve kubeconfig: %w", err)
-	}
-
-	client, restConfig, err := newMirrorClients(kubeconfigPath, opts.context)
+	client, restConfig, err := newTargetClients(cmd, opts.context)
 	if err != nil {
 		return cleanInterceptCancellation(ctx, err)
 	}

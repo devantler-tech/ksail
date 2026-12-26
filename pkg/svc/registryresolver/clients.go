@@ -8,6 +8,8 @@ import (
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
+	"k8s.io/client-go/tools/clientcmd"
+	clientcmdapi "k8s.io/client-go/tools/clientcmd/api"
 )
 
 // Clients carries the cluster-targeting coordinates (kubeconfig path + context)
@@ -55,6 +57,19 @@ func (c *Clients) restConfig() (*rest.Config, error) {
 	}
 
 	return cfg, nil
+}
+
+// loadedKubeconfig is the kubeconfig that the bundle uses. It is empty when it cannot be read.
+func (c *Clients) loadedKubeconfig() *clientcmdapi.Config {
+	rules := clientcmd.NewDefaultClientConfigLoadingRules()
+	rules.ExplicitPath = c.Kubeconfig
+
+	config, err := rules.Load()
+	if err != nil {
+		return clientcmdapi.NewConfig()
+	}
+
+	return config
 }
 
 // kubernetesClient returns the bundle's injected Kubernetes client or builds one

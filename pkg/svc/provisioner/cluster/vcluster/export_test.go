@@ -41,3 +41,11 @@ type RemoveNetworkFnForTest = removeNetworkFn
 
 // TestPollInterval is a short poll interval for unit tests to avoid slow test suites.
 const TestPollInterval = time.Millisecond
+
+// ConnectWithRetryForTest exposes connectWithRetry for unit testing.
+var ConnectWithRetryForTest = connectWithRetry
+
+// RemoveContextForTest exposes removeContext for unit testing.
+func (p *Provisioner) RemoveContextForTest(clusterName string) error {
+	return p.removeContext(clusterName)
+}

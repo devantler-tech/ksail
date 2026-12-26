@@ -862,7 +862,9 @@ func TestEnsureAutoscalerSecretIfNeeded_RejectsUnreadableImageBaseline(t *testin
 		hzProvider, _ := newAutoscalerHcloudAPI(t)
 
 		provisioner := talosprovisioner.NewProvisioner(
-			nil, talosprovisioner.NewOptions().WithKubeconfigPath(kubeconfigPath),
+			nil, talosprovisioner.NewOptions().
+				WithKubeconfigPath(kubeconfigPath).
+				WithKubeconfigContext("test"),
 		).
 			WithHetznerOptions(v1alpha1.OptionsHetzner{
 				NodeAutoscalerEnabled: true,

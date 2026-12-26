@@ -82,8 +82,10 @@ Use --refresh-schemas to fetch selected schemas into a temporary cache before ty
 placeholders. The persistent cache is updated only after the complete validation succeeds.
 This requires access to remote schema locations; unavailable selected schemas fail even
 when --ignore-missing-schemas is enabled. Kind exclusions still apply. Normal runs reuse
-the persistent cache without automatic expiry. Registry locations are tried in order: an
-unreachable earlier location can stop validation before a later cached schema is used.
+the persistent cache without automatic expiry. Registry locations are tried in order.
+When one refuses a request, a later location or a cached schema is used. Validation fails
+when no location delivers the schema and at least one of them could not be reached. With
+--refresh-schemas any refusal fails, because a later schema could be older.
 
 Use --schema-location-mode only to select exactly the supplied/configured locations,
 including derived CRD schemas, without implicit built-in or catalogue registries.
@@ -291,15 +293,14 @@ func runValidateCmdInner(
 	args []string,
 	flags validateFlags,
 ) error {
-	// Load ksail.yaml exactly once. Both the source-directory and the
-	// configured skip-kinds are derived from this single load, with
-	// SkipDistributionConfig set so a Talos PKI bundle is not generated on
-	// every validate run (the workload fields read here are distribution-
-	// independent).
-	cfg, configFound, loadErr := loadValidateConfigSilently(cmd)
+	// Load ksail.yaml exactly once. The source directory and all validation settings come from here.
+	cfg, configFound, err := loadValidateConfig(cmd)
+	if err != nil {
+		return err
+	}
 
 	path, coverage, err := resolveValidationTarget(
-		args, cfg, configFound, loadErr, flags.requireFluxWorkloads,
+		args, cfg, configFound, flags.requireFluxWorkloads,
 	)
 	if err != nil {
 		return err
@@ -324,7 +325,6 @@ func runValidateCmdInner(
 		cmd,
 		cfg,
 		configFound,
-		loadErr,
 		flags,
 		path,
 		renderer,
@@ -340,17 +340,17 @@ func runValidateCmdInner(
 	// The path comes from --rules or, when the flag is empty, from
 	// spec.workload.validation.rules in ksail.yaml. A nil engine means neither was
 	// set (CEL validation disabled).
-	rulesPath := resolveCELRulesPath(cmd, cfg, configFound, loadErr, flags.rules)
+	rulesPath := resolveCELRulesPath(cfg, configFound, flags.rules)
 
 	engine, err := buildCELEngine(rulesPath)
 	if err != nil {
 		return err
 	}
 
-	kyvernoPolicies := resolveKyvernoPolicies(cfg, configFound, loadErr, flags)
+	kyvernoPolicies := resolveKyvernoPolicies(cfg, configFound, flags)
 
 	apiCallFixture, err := loadAPICallFixture(
-		cmd, cfg, configFound, loadErr, flags.kyvernoAPICallResponses, kyvernoPolicies, path,
+		cfg, configFound, flags.kyvernoAPICallResponses, kyvernoPolicies, path,
 	)
 	if err != nil {
 		return err
@@ -358,19 +358,16 @@ func runValidateCmdInner(
 
 	return validatePath(
 		ctx, cmd, path, kubeconformClient, validationOpts, renderer, engine, kyvernoPolicies,
-		apiCallFixture, resolveFluxProject(cfg, configFound, loadErr), coverage,
+		apiCallFixture, resolveFluxProject(cfg, configFound), coverage,
 	)
 }
 
 // resolveValidationTarget canonicalizes the input before comparing it with any
 // required Flux overlay. Both paths must point inside the actual validation scope.
 func resolveValidationTarget(
-	args []string, cfg *v1alpha1.Cluster, found bool, loadErr error, requireCoverage bool,
+	args []string, cfg *v1alpha1.Cluster, found bool, requireCoverage bool,
 ) (string, *fluxWorkloadCoverage, error) {
-	path, err := resolveValidatePath(args, cfg, found, loadErr)
-	if err != nil {
-		return "", nil, err
-	}
+	path := resolveValidatePath(args, cfg, found)
 
 	canonical, err := fsutil.EvalCanonicalPath(path)
 	if err != nil {
@@ -381,7 +378,7 @@ func resolveValidationTarget(
 		return canonical, nil, nil
 	}
 
-	coverage, err := resolveFluxWorkloadCoverage(cfg, found, loadErr, canonical)
+	coverage, err := resolveFluxWorkloadCoverage(cfg, found, canonical)
 
 	return canonical, coverage, err
 }
@@ -397,8 +394,8 @@ type fluxProject struct {
 	version string
 }
 
-func resolveFluxProject(cfg *v1alpha1.Cluster, configFound bool, loadErr error) fluxProject {
-	if !configFound || loadErr != nil || cfg == nil {
+func resolveFluxProject(cfg *v1alpha1.Cluster, configFound bool) fluxProject {
+	if !configFound || cfg == nil {
 		return fluxProject{}
 	}
 
@@ -412,44 +409,28 @@ func resolveFluxProject(cfg *v1alpha1.Cluster, configFound bool, loadErr error) 
 // policies. An explicit --kyverno-policies (true or false) always wins. Without
 // it the check is on exactly when ksail.yaml declares Kyverno as the cluster's
 // policy engine: those are the policies the cluster will enforce at admission, so
-// validation checks the same rules before deploy. No config, or a config that did
-// not load, leaves it off.
+// validation checks the same rules before deploy. No config leaves it off.
 func resolveKyvernoPolicies(
 	cfg *v1alpha1.Cluster,
 	configFound bool,
-	loadErr error,
 	flags validateFlags,
 ) bool {
 	if !flags.kyvernoPoliciesFromConfig {
 		return flags.kyvernoPolicies
 	}
 
-	if loadErr != nil || !configFound || cfg == nil {
+	if !configFound || cfg == nil {
 		return false
 	}
 
 	return cfg.Spec.Cluster.PolicyEngine == v1alpha1.PolicyEngineKyverno
 }
 
-// configuredKyvernoAPICallResponses reads the repository setting and warns on configuration errors.
+// configuredKyvernoAPICallResponses reads the repository setting.
 func configuredKyvernoAPICallResponses(
-	cmd *cobra.Command,
 	cfg *v1alpha1.Cluster,
 	configFound bool,
-	loadErr error,
 ) string {
-	if loadErr != nil {
-		notify.WriteMessage(notify.Message{
-			Type: notify.WarningType,
-			Content: "could not read spec.workload.validation.kyvernoApiCallResponses " +
-				"from ksail.yaml: %v",
-			Args:   []any{loadErr},
-			Writer: cmd.ErrOrStderr(),
-		})
-
-		return ""
-	}
-
 	if !configFound {
 		return ""
 	}
@@ -459,17 +440,15 @@ func configuredKyvernoAPICallResponses(
 
 // resolveKyvernoAPICallResponsesPath prefers the explicit override to the repository fixture path.
 func resolveKyvernoAPICallResponsesPath(
-	cmd *cobra.Command,
 	cfg *v1alpha1.Cluster,
 	configFound bool,
-	loadErr error,
 	flag string,
 ) string {
 	if flag != "" {
 		return flag
 	}
 
-	return configuredKyvernoAPICallResponses(cmd, cfg, configFound, loadErr)
+	return configuredKyvernoAPICallResponses(cfg, configFound)
 }
 
 // loadAPICallFixture loads the offline Kyverno API-call fixture
@@ -478,15 +457,13 @@ func resolveKyvernoAPICallResponsesPath(
 // names the same file whichever directory is validated, and the fixture must stay
 // inside that directory.
 func loadAPICallFixture(
-	cmd *cobra.Command,
 	cfg *v1alpha1.Cluster,
 	configFound bool,
-	loadErr error,
 	flagPath string,
 	kyvernoPolicies bool,
 	target string,
 ) (kyvernoAPICallFixture, error) {
-	fixturePath := resolveKyvernoAPICallResponsesPath(cmd, cfg, configFound, loadErr, flagPath)
+	fixturePath := resolveKyvernoAPICallResponsesPath(cfg, configFound, flagPath)
 	if fixturePath == "" {
 		return kyvernoAPICallFixture{}, nil
 	}
@@ -518,7 +495,6 @@ func buildValidationOptions(
 	cmd *cobra.Command,
 	cfg *v1alpha1.Cluster,
 	configFound bool,
-	loadErr error,
 	flags validateFlags,
 	path string,
 	renderer *gitopsRenderer,
@@ -540,7 +516,7 @@ func buildValidationOptions(
 	validationOpts.SkipKinds = append(validationOpts.SkipKinds, flags.skipKinds...)
 	validationOpts.SkipKinds = append(
 		validationOpts.SkipKinds,
-		configuredSkipKinds(cmd, cfg, configFound, loadErr)...,
+		configuredSkipKinds(cfg, configFound)...,
 	)
 
 	// Local filesystem locations are canonicalized (see canonicalizeSchemaLocations)
@@ -548,7 +524,7 @@ func buildValidationOptions(
 	// templates pass through.
 	suppliedSchemaLocations := slices.Concat(
 		flags.schemaLocations,
-		configuredSchemaLocations(cmd, cfg, configFound, loadErr),
+		configuredSchemaLocations(cfg, configFound),
 	)
 	validationOpts.SchemaLocations = append(
 		validationOpts.SchemaLocations,
@@ -711,18 +687,19 @@ func helmRenderEnabled(cfg *v1alpha1.Cluster, configFound, skipHelmRender bool) 
 	return true
 }
 
-// loadValidateConfigSilently loads ksail.yaml once (honoring --config) for the
-// validate command. The returned cfg is nil when the load fails or no config
-// file is found; configFound reports whether a config file was found and
-// loadErr carries any load failure so callers can apply their own (path: fail,
-// skip-kinds: warn) error policy.
+// loadValidateConfig loads ksail.yaml once (honoring --config) for the validate and scan commands, and
+// reports whether there is one. It fails when the file is there but cannot be loaded: the checks would
+// otherwise pass without the settings that the file asks for.
+//
+// The output of these commands can be read by a script, so the load itself prints nothing, and keys
+// that KSail does not know are reported on the error output.
 //
 // SkipDistributionConfig avoids loading distribution-specific config (e.g.
 // Talos PKI generation) on every validate run; only the distribution-
 // independent workload fields are consumed by the callers. The --config flag is
 // resolved without registering additional flags on cmd to avoid the "flag
 // redefined" panic that NewCommandConfigManager would cause.
-func loadValidateConfigSilently(cmd *cobra.Command) (*v1alpha1.Cluster, bool, error) {
+func loadValidateConfig(cmd *cobra.Command) (*v1alpha1.Cluster, bool, error) {
 	var configFile string
 
 	cfgPath, pathErr := flags.GetConfigPath(cmd)
@@ -732,73 +709,42 @@ func loadValidateConfigSilently(cmd *cobra.Command) (*v1alpha1.Cluster, bool, er
 
 	cfgManager := configmanager.NewConfigManager(io.Discard, configFile)
 
-	cfg, loadErr := cfgManager.Load(
+	cfg, err := cfgManager.Load(
 		configmanagerinterface.LoadOptions{
 			Silent:                 true,
 			SkipValidation:         true,
 			SkipDistributionConfig: true,
 		},
 	)
-
-	found := cfgManager.IsConfigFileFound()
-	if loadErr != nil {
-		//nolint:wrapcheck // callers apply their own (fail vs warn) policy and wrap as needed
-		return nil, found, loadErr
+	if err != nil {
+		return nil, false, fmt.Errorf("load config: %w", err)
 	}
 
-	return cfg, found, nil
+	cfgManager.WarnUnknownKeys(cmd)
+
+	return cfg, cfgManager.IsConfigFileFound(), nil
 }
 
-// resolveValidatePath determines which path to validate from the single config
-// load. If an explicit argument is given, it is returned directly. Otherwise
-// the configured sourceDirectory is used; a config file that exists but failed
-// to load is an error (fail policy), and the absence of a config file falls
-// back to ".".
-func resolveValidatePath(
-	args []string,
-	cfg *v1alpha1.Cluster,
-	configFound bool,
-	loadErr error,
-) (string, error) {
-	if len(args) > 0 {
-		return args[0], nil
-	}
-
+// resolveValidatePath determines which path to validate: an explicit argument, else the configured
+// sourceDirectory, else the current folder when there is no config file.
+func resolveValidatePath(args []string, cfg *v1alpha1.Cluster, configFound bool) string {
 	switch {
-	case loadErr != nil && configFound:
-		return "", fmt.Errorf("load config: %w", loadErr)
+	case len(args) > 0:
+		return args[0]
 	case configFound:
-		return resolveSourceDir(cfg, ""), nil
+		return resolveSourceDir(cfg, "")
 	default:
-		return ".", nil
+		return "."
 	}
 }
 
 // configuredSkipKinds returns the configured spec.workload.validation.skipKinds
 // from the single config load. It returns nil when no config file is found or
-// the field is unset. A config file that exists but failed to load does not
-// fail validation (the built-in skips still apply) but emits a warning so the
-// omission is not silent.
+// the field is unset.
 func configuredSkipKinds(
-	cmd *cobra.Command,
 	cfg *v1alpha1.Cluster,
 	configFound bool,
-	loadErr error,
 ) []string {
-	if loadErr != nil {
-		// A config file exists but couldn't be read/parsed. Don't fail
-		// validation, but warn so a typo or unreadable ksail.yaml doesn't
-		// silently validate kinds that were meant to be skipped.
-		notify.WriteMessage(notify.Message{
-			Type:    notify.WarningType,
-			Content: "could not read spec.workload.validation.skipKinds from ksail.yaml: %v",
-			Args:    []any{loadErr},
-			Writer:  cmd.ErrOrStderr(),
-		})
-
-		return nil
-	}
-
 	if !configFound {
 		return nil
 	}
@@ -808,26 +754,11 @@ func configuredSkipKinds(
 
 // configuredSchemaLocations returns the configured
 // spec.workload.validation.schemaLocations from the single config load. It
-// returns nil when no config file is found or the field is unset. A config file
-// that exists but failed to load does not fail validation but emits a warning so
-// the omission is not silent.
+// returns nil when no config file is found or the field is unset.
 func configuredSchemaLocations(
-	cmd *cobra.Command,
 	cfg *v1alpha1.Cluster,
 	configFound bool,
-	loadErr error,
 ) []string {
-	if loadErr != nil {
-		notify.WriteMessage(notify.Message{
-			Type:    notify.WarningType,
-			Content: "could not read spec.workload.validation.schemaLocations from ksail.yaml: %v",
-			Args:    []any{loadErr},
-			Writer:  cmd.ErrOrStderr(),
-		})
-
-		return nil
-	}
-
 	if !configFound {
 		return nil
 	}
@@ -836,26 +767,11 @@ func configuredSchemaLocations(
 }
 
 // configuredRules returns the configured spec.workload.validation.rules from the
-// single config load, or "" when no config file is found or the field is unset. A
-// config file that exists but failed to load does not fail validation but emits a
-// warning so the omission is not silent (mirrors configuredSkipKinds).
+// single config load, or "" when no config file is found or the field is unset.
 func configuredRules(
-	cmd *cobra.Command,
 	cfg *v1alpha1.Cluster,
 	configFound bool,
-	loadErr error,
 ) string {
-	if loadErr != nil {
-		notify.WriteMessage(notify.Message{
-			Type:    notify.WarningType,
-			Content: "could not read spec.workload.validation.rules from ksail.yaml: %v",
-			Args:    []any{loadErr},
-			Writer:  cmd.ErrOrStderr(),
-		})
-
-		return ""
-	}
-
 	if !configFound {
 		return ""
 	}
@@ -868,17 +784,15 @@ func configuredRules(
 // schemaLocations), falling back to spec.workload.validation.rules from ksail.yaml
 // when the flag is empty.
 func resolveCELRulesPath(
-	cmd *cobra.Command,
 	cfg *v1alpha1.Cluster,
 	configFound bool,
-	loadErr error,
 	rulesFlag string,
 ) string {
 	if rulesFlag != "" {
 		return rulesFlag
 	}
 
-	return configuredRules(cmd, cfg, configFound, loadErr)
+	return configuredRules(cfg, configFound)
 }
 
 // canonicalizeSchemaLocations resolves local filesystem schema locations to real,

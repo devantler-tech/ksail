@@ -84,7 +84,7 @@ func (p *Provisioner) createOmniCluster(ctx context.Context, clusterName string)
 	}
 
 	// Save kubeconfig and talosconfig
-	err = p.saveOmniConfigs(ctx, omniProv, clusterName)
+	err = p.saveOmniConfigs(ctx, omniProv, clusterName, k8s.MergeKubeconfig)
 	if err != nil {
 		return err
 	}
@@ -155,11 +155,12 @@ func (p *Provisioner) saveOmniConfigs(
 	ctx context.Context,
 	omniProv *omniprovider.Provider,
 	clusterName string,
+	merge kubeconfigMerge,
 ) error {
 	if p.options.KubeconfigPath != "" {
 		_, _ = fmt.Fprintf(p.logWriter, "  Fetching kubeconfig from Omni...\n")
 
-		err := p.saveOmniKubeconfig(ctx, omniProv, clusterName)
+		err := p.saveOmniKubeconfig(ctx, omniProv, clusterName, merge)
 		if err != nil {
 			return fmt.Errorf("failed to save kubeconfig: %w", err)
 		}
@@ -186,7 +187,7 @@ func (p *Provisioner) refreshOmniConfigsIfNeeded(ctx context.Context, clusterNam
 		return nil
 	}
 
-	return p.saveOmniConfigs(ctx, omniProv, clusterName)
+	return p.saveOmniConfigs(ctx, omniProv, clusterName, k8s.MergeRefreshedKubeconfig)
 }
 
 // shouldApplyInPlaceChanges reports whether in-place machine config changes
@@ -378,6 +379,7 @@ func (p *Provisioner) saveOmniKubeconfig(
 	ctx context.Context,
 	omniProv *omniprovider.Provider,
 	clusterName string,
+	merge kubeconfigMerge,
 ) error {
 	kubeconfigData, err := omniProv.GetKubeconfig(
 		ctx,
@@ -408,13 +410,13 @@ func (p *Provisioner) saveOmniKubeconfig(
 	}
 
 	// Merge into existing kubeconfig to preserve other cluster entries.
-	// MergeKubeconfig handles directory creation and path canonicalization.
-	mergeErr := k8s.MergeKubeconfig(kubeconfigPath, kubeconfigData)
+	// The merge handles directory creation and path canonicalization.
+	mergeErr := merge(kubeconfigPath, kubeconfigData)
 	if mergeErr != nil {
 		return fmt.Errorf("failed to merge kubeconfig: %w", mergeErr)
 	}
 
-	// Log the canonical path for accuracy (MergeKubeconfig resolves symlinks internally).
+	// Log the canonical path for accuracy (the merge resolves symlinks internally).
 	canonicalPath, _ := fsutil.EvalCanonicalPath(kubeconfigPath)
 	if canonicalPath == "" {
 		canonicalPath = kubeconfigPath

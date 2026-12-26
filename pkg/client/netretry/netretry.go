@@ -36,9 +36,10 @@ var transientTextPatterns = []string{
 // to avoid false positives on port numbers like ":5000".
 var httpStatusCodePattern = regexp.MustCompile(`\b(429|5\d{2})\b`)
 
-// streamIDPattern matches the number of an HTTP/2 stream, such as "stream ID 543", which is no
-// status code. Without this, a broken answer to a write could be repeated by chance.
-var streamIDPattern = regexp.MustCompile(`stream ID \d+`)
+// streamIDPattern matches the number of an HTTP/2 stream, such as "stream ID 543" or
+// "LastStreamID=543", which is no status code. Without this, a broken answer to a write could be
+// repeated by chance.
+var streamIDPattern = regexp.MustCompile(`(?:stream ID |LastStreamID=)\d+`)
 
 // expiredRedirectPattern matches HTTP 618, the non-standard status GitHub answers when
 // it redirects a release download to a signed address that has already expired. A new

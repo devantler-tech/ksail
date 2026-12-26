@@ -70,3 +70,8 @@ const DefaultTalosNetworkNameForTest = defaultTalosNetworkName
 //
 //nolint:gochecknoglobals // Standard Go export_test.go pattern.
 var ResolveClusterNameFromContextForTest = resolveClusterNameFromContext
+
+// ConfigureFlux exports configureFlux for testing.
+//
+//nolint:gochecknoglobals // Standard Go export_test.go pattern.
+var ConfigureFlux = configureFlux

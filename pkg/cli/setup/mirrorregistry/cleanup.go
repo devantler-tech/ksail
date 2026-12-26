@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 
 	"github.com/devantler-tech/ksail/v7/pkg/apis/cluster/v1alpha1"
 	dockerhelpers "github.com/devantler-tech/ksail/v7/pkg/cli/dockerutil"
@@ -18,6 +19,9 @@ import (
 
 // ErrNoRegistriesFound is returned when no registries are found on the network.
 var ErrNoRegistriesFound = errors.New("no registries found on network")
+
+// ErrRegistriesNotDeleted is returned when Docker did not remove every registry it was asked to.
+var ErrRegistriesNotDeleted = errors.New("docker did not remove")
 
 // CleanupDependencies holds dependencies for mirror registry cleanup operations.
 type CleanupDependencies struct {
@@ -34,7 +38,8 @@ func DefaultCleanupDependencies() CleanupDependencies {
 }
 
 // CleanupPreDiscoveredRegistries deletes registries that were discovered before cluster deletion.
-// This is the exported version for use by the simplified delete command.
+// This is the exported version for use by the simplified delete command. It returns
+// ErrRegistriesNotDeleted, with their names, when some of them are still there.
 func CleanupPreDiscoveredRegistries(
 	cmd *cobra.Command,
 	tmr timer.Timer,
@@ -53,7 +58,24 @@ func CleanupPreDiscoveredRegistries(
 
 	displayRegistryCleanupOutputWithTimer(cmd, tmr, deletedNames)
 
+	remaining := slices.DeleteFunc(Names(registries), func(name string) bool {
+		return slices.Contains(deletedNames, name)
+	})
+	if len(remaining) > 0 {
+		return fmt.Errorf("%w: %s", ErrRegistriesNotDeleted, strings.Join(remaining, ", "))
+	}
+
 	return nil
+}
+
+// Names returns the container names of the registries.
+func Names(registries []dockerclient.RegistryInfo) []string {
+	names := make([]string, 0, len(registries))
+	for _, reg := range registries {
+		names = append(names, reg.Name)
+	}
+
+	return names
 }
 
 // CleanupRegistriesByNetwork discovers and cleans up all registry containers by network.
@@ -104,12 +126,21 @@ func CleanupK3dNetwork(
 ) error {
 	networkName := GetNetworkNameForDistribution(v1alpha1.DistributionK3s, clusterName)
 
+	return CleanupNetwork(cmd, networkName, cleanupDeps)
+}
+
+// CleanupNetwork removes the Docker network if KSail created it and no container uses it.
+func CleanupNetwork(
+	cmd *cobra.Command,
+	networkName string,
+	cleanupDeps CleanupDependencies,
+) error {
 	return cleanupDeps.DockerInvoker(cmd, func(dockerClient dockerclient.Client) error {
 		err := registry.RemoveOwnedNetwork(
 			cmd.Context(), dockerClient, networkName, cmd.OutOrStdout(),
 		)
 		if err != nil {
-			return fmt.Errorf("clean up k3d network: %w", err)
+			return fmt.Errorf("clean up network: %w", err)
 		}
 
 		return nil

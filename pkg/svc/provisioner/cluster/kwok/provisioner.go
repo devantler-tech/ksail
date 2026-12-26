@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/devantler-tech/ksail/v7/pkg/fsutil/scaffolder"
+	"github.com/devantler-tech/ksail/v7/pkg/k8s"
 	runner "github.com/devantler-tech/ksail/v7/pkg/runner"
 	"github.com/devantler-tech/ksail/v7/pkg/svc/provider"
 	"github.com/devantler-tech/ksail/v7/pkg/svc/provisioner/cluster/clustererr"
@@ -186,6 +187,9 @@ type Provisioner struct {
 	configPath    string
 	infraProvider provider.Provider
 	runner        runner.CommandRunner
+	// kubeconfig is the file the cluster is added to and removed from. Empty means the first
+	// KUBECONFIG entry, else ~/.kube/config; set it via WithKubeconfig.
+	kubeconfig string
 }
 
 // NewProvisioner creates a new KWOK provisioner.
@@ -201,6 +205,14 @@ func NewProvisioner(
 		infraProvider: infraProvider,
 		runner:        runner.NewCobraCommandRunner(os.Stdout, os.Stderr),
 	}
+}
+
+// WithKubeconfig sets the kubeconfig the cluster is added to on create and removed from on delete.
+// Returns the provisioner for chaining.
+func (p *Provisioner) WithKubeconfig(path string) *Provisioner {
+	p.kubeconfig = path
+
+	return p
 }
 
 // SetProvider sets the infrastructure provider for node operations.
@@ -316,14 +328,7 @@ func (p *Provisioner) Delete(ctx context.Context, name string) error {
 
 	defer setDefaultCluster(target)()
 
-	cmd := deletecluster.NewCommand(kwokCtx)
-
-	_, err = p.runner.Run(kwokCtx, cmd, []string{})
-	if err != nil {
-		return fmt.Errorf("failed to delete KWOK cluster: %w", err)
-	}
-
-	return nil
+	return p.runDeleteCommand(kwokCtx)
 }
 
 // Start starts a stopped KWOK cluster.
@@ -381,14 +386,20 @@ func (p *Provisioner) Exists(ctx context.Context, name string) (bool, error) {
 // runCreateCommand executes the kwokctl create-cluster command.
 // Must be called with globalMu held (via withCluster).
 func (p *Provisioner) runCreateCommand(kwokCtx context.Context) error {
+	kubeconfigPath, err := k8s.ResolveKubeconfigPath(p.kubeconfig)
+	if err != nil {
+		return fmt.Errorf("resolve kubeconfig path: %w", err)
+	}
+
 	cmd := createcluster.NewCommand(kwokCtx)
 
 	args := []string{
 		"--runtime", "docker",
 		"--kwok-controller-image", kwokControllerImage,
+		"--kubeconfig", kubeconfigPath,
 	}
 
-	_, err := p.runner.Run(kwokCtx, cmd, args)
+	_, err = p.runner.Run(kwokCtx, cmd, args)
 	if err != nil {
 		return fmt.Errorf("failed to create KWOK cluster: %w", err)
 	}
@@ -399,9 +410,14 @@ func (p *Provisioner) runCreateCommand(kwokCtx context.Context) error {
 // runDeleteCommand executes the kwokctl delete-cluster command.
 // Must be called with globalMu held (via withCluster).
 func (p *Provisioner) runDeleteCommand(kwokCtx context.Context) error {
+	kubeconfigPath, err := k8s.ResolveKubeconfigPath(p.kubeconfig)
+	if err != nil {
+		return fmt.Errorf("resolve kubeconfig path: %w", err)
+	}
+
 	cmd := deletecluster.NewCommand(kwokCtx)
 
-	_, err := p.runner.Run(kwokCtx, cmd, []string{})
+	_, err = p.runner.Run(kwokCtx, cmd, []string{"--kubeconfig", kubeconfigPath})
 	if err != nil {
 		return fmt.Errorf("failed to delete KWOK cluster: %w", err)
 	}

@@ -52,6 +52,18 @@ produces — no external registry required to iterate locally.
 
 - **Each project keeps its own images.** A new cluster never deploys what another project pushed, even
   if both use the same names.
+- **A push stops when KSail sees that it would reach another cluster.** It then names that cluster. This
+  happens in two cases:
+  - Two projects configure the same port, so only one of their clusters can run. Give each project its own
+    port in `spec.cluster.localRegistry` to run both.
+  - `ksail.yaml` names no registry and no context, so KSail reads the address from the cluster that is
+    selected in your kubeconfig, and that is another one. Select your own with `ksail cluster switch`.
+- **KSail cannot always see it.** For example, a push still goes through when both clusters have the same
+  name, or when Docker cannot say whose local registry it is. With an external registry, KSail only stops
+  when `ksail.yaml` names your cluster, your kubeconfig has it too, and both contexts have the names that
+  KSail gives them. To decide yourself where a push goes, set `spec.cluster.localRegistry` or
+  `spec.cluster.connection.context` in `ksail.yaml`. An address that you give with `--registry` or
+  `KSAIL_REGISTRY` is never checked.
 - **Deleting a cluster keeps the images.** If you create it again from the same folder, it starts with
   what you pushed last. To remove the images too, use `ksail cluster delete --delete-storage`. If you
   move the project folder, or open it with different capital letters in its path, the next new cluster starts with an empty registry, and the images of the old
@@ -62,8 +74,9 @@ Earlier KSail versions stored the images of all projects in one Docker volume na
 KSail never deletes that volume. `ksail cluster delete --delete-storage` keeps it too, and tells you so.
 A cluster created with such a version keeps using it. When the cluster is created again, also by
 `ksail cluster update`, its registry starts empty: build and push your images again, and run
-`ksail workload push`. If no cluster uses the old volume and you need none of its images, remove it
-with `docker volume rm local-registry`.
+`ksail workload push`. If an old registry is still connected to a cluster network, `ksail cluster create`
+stops and tells you how to remove that registry. If no cluster uses the old volume and you need none of
+its images, remove it with `docker volume rm local-registry`.
 
 ### Use an external registry
 

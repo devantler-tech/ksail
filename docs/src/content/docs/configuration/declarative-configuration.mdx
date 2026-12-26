@@ -341,8 +341,6 @@ See [Distribution Configuration](#distribution-configuration) below for details 
 
 **Which kubeconfig KSail uses:** the `--kubeconfig` flag, then this field, then the `KUBECONFIG` environment variable, then `~/.kube/config`. When `KUBECONFIG` lists several files, KSail uses the first.
 
-VCluster and KWOK clusters on Docker are the exception: `ksail cluster create` writes them where `KUBECONFIG` points and ignores this field. Name exactly one file in `KUBECONFIG` for them.
-
 **Context defaults by distribution:**
 
 - `Vanilla` → `kind-kind`
@@ -355,6 +353,8 @@ VCluster and KWOK clusters on Docker are the exception: `ksail cluster create` w
 When using Talos with Omni, Omni generates the context name; set `spec.cluster.connection.context` to that generated name.
 
 **Context and cluster name:** a blank context is derived from the cluster name. When `metadata.name` names the cluster, `ksail cluster diff` and `ksail cluster update` reach it through a custom context, such as an OIDC context; a context that follows the naming convention above follows the cluster name instead. `ksail cluster create`, a recreation during `ksail cluster update`, and the `--name` flag use the context derived from the cluster name. GKE and AKS read the cluster name from the context, so they always derive it.
+
+**Which cluster `ksail workload` commands use:** the `--context` flag, then this field, then the context selected in the kubeconfig. Name the context here when your kubeconfig holds more than one cluster, so that a command never reaches the wrong one. With `--kubeconfig`, this field is ignored, and the context selected in that file is used.
 
 **Timeout format:** Go duration string (e.g., `30s`, `5m`, `1h`)
 
@@ -657,6 +657,8 @@ KubernetesPersistence defines storage persistence configuration for the Kubernet
 ## Distribution Configuration
 
 KSail references distribution-specific configuration files to customize cluster behavior. The path to these files is set via `spec.cluster.distributionConfig`.
+
+For Vanilla and K3s, the number of nodes comes from `kind.yaml` or `k3d.yaml`. If you set `controlPlanes` or `workers` in `ksail.yaml`, or with a flag, that number is used instead. The nodes in `kind.yaml` keep their other settings, such as port mappings.
 
 ### Vanilla (implemented with Kind) Configuration
 

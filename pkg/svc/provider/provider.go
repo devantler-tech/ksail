@@ -22,6 +22,22 @@ type NodeInfo struct {
 	// ServerType is the infrastructure server type (e.g., "cx22", "cx33").
 	// Only populated by cloud providers (Hetzner); empty for Docker/Omni.
 	ServerType string
+
+	// Image is the container image the node runs (e.g., "kindest/node:v1.37.0"). Only populated by
+	// the Docker provider, and empty when Docker no longer knows the image by a name.
+	Image string
+}
+
+// ControlPlaneImage returns the image that the first control plane with a known one runs, or "".
+func ControlPlaneImage(nodes []NodeInfo) string {
+	for _, node := range nodes {
+		// K3s calls its control planes servers.
+		if node.Image != "" && (node.Role == "control-plane" || node.Role == "server") {
+			return node.Image
+		}
+	}
+
+	return ""
 }
 
 // ClusterStatus contains the status of a cluster as reported by its infrastructure provider.

@@ -61,8 +61,11 @@ func EnsureArgoCDResources(
 	}
 
 	installTimeout := installer.GetInstallTimeout(clusterCfg)
+	// The selected context can be another cluster, which would then get the resources and
+	// keys of this one.
+	kubeContext := clusterCfg.Spec.Cluster.Connection.Context
 
-	err := argocdinstaller.EnsureDefaultResources(ctx, kubeconfigPath, installTimeout)
+	err := argocdinstaller.EnsureDefaultResources(ctx, kubeconfigPath, kubeContext, installTimeout)
 	if err != nil {
 		return fmt.Errorf("ensure argocd default resources: %w", err)
 	}
@@ -72,7 +75,7 @@ func EnsureArgoCDResources(
 		return fmt.Errorf("ensure argocd sops-age secret: %w", err)
 	}
 
-	mgr, err := argocdgitops.NewManagerFromKubeconfig(kubeconfigPath, "")
+	mgr, err := argocdgitops.NewManagerFromKubeconfig(kubeconfigPath, kubeContext)
 	if err != nil {
 		return fmt.Errorf("create argocd manager: %w", err)
 	}

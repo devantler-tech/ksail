@@ -62,8 +62,8 @@ func newFromBase(base *reconciler.Base) *Reconciler {
 }
 
 // NewReconciler creates a new Flux reconciler from kubeconfig path.
-func NewReconciler(kubeconfigPath string) (*Reconciler, error) {
-	r, err := reconciler.New(kubeconfigPath, newFromBase)
+func NewReconciler(kubeconfigPath, kubeContext string) (*Reconciler, error) {
+	r, err := reconciler.New(kubeconfigPath, kubeContext, newFromBase)
 	if err != nil {
 		return nil, fmt.Errorf("create flux reconciler: %w", err)
 	}

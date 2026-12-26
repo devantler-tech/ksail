@@ -303,8 +303,6 @@ const configConnectionProse = `#### connection (Connection)
 
 **Which kubeconfig KSail uses:** the ` + bt + `--kubeconfig` + bt + ` flag, then this field, then the ` + bt + `KUBECONFIG` + bt + ` environment variable, then ` + bt + `~/.kube/config` + bt + `. When ` + bt + `KUBECONFIG` + bt + ` lists several files, KSail uses the first.
 
-VCluster and KWOK clusters on Docker are the exception: ` + bt + `ksail cluster create` + bt + ` writes them where ` + bt + `KUBECONFIG` + bt + ` points and ignores this field. Name exactly one file in ` + bt + `KUBECONFIG` + bt + ` for them.
-
 **Context defaults by distribution:**
 
 - ` + bt + `Vanilla` + bt + ` → ` + bt + `kind-kind` + bt + `
@@ -317,6 +315,8 @@ VCluster and KWOK clusters on Docker are the exception: ` + bt + `ksail cluster 
 When using Talos with Omni, Omni generates the context name; set ` + bt + `spec.cluster.connection.context` + bt + ` to that generated name.
 
 **Context and cluster name:** a blank context is derived from the cluster name. When ` + bt + `metadata.name` + bt + ` names the cluster, ` + bt + `ksail cluster diff` + bt + ` and ` + bt + `ksail cluster update` + bt + ` reach it through a custom context, such as an OIDC context; a context that follows the naming convention above follows the cluster name instead. ` + bt + `ksail cluster create` + bt + `, a recreation during ` + bt + `ksail cluster update` + bt + `, and the ` + bt + `--name` + bt + ` flag use the context derived from the cluster name. GKE and AKS read the cluster name from the context, so they always derive it.
+
+**Which cluster ` + bt + `ksail workload` + bt + ` commands use:** the ` + bt + `--context` + bt + ` flag, then this field, then the context selected in the kubeconfig. Name the context here when your kubeconfig holds more than one cluster, so that a command never reaches the wrong one. With ` + bt + `--kubeconfig` + bt + `, this field is ignored, and the context selected in that file is used.
 
 **Timeout format:** Go duration string (e.g., ` + bt + `30s` + bt + `, ` + bt + `5m` + bt + `, ` + bt + `1h` + bt + `)`
 
@@ -419,6 +419,8 @@ The Kubernetes version is set at the top level (` + bt + `spec.cluster.kubernete
 const configDistributionConfigProse = `## Distribution Configuration
 
 KSail references distribution-specific configuration files to customize cluster behavior. The path to these files is set via ` + bt + `spec.cluster.distributionConfig` + bt + `.
+
+For Vanilla and K3s, the number of nodes comes from ` + bt + `kind.yaml` + bt + ` or ` + bt + `k3d.yaml` + bt + `. If you set ` + bt + `controlPlanes` + bt + ` or ` + bt + `workers` + bt + ` in ` + bt + `ksail.yaml` + bt + `, or with a flag, that number is used instead. The nodes in ` + bt + `kind.yaml` + bt + ` keep their other settings, such as port mappings.
 
 ### Vanilla (implemented with Kind) Configuration
 
