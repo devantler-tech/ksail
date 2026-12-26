@@ -69,11 +69,11 @@ func NewWorkloadArtifactBuilder() *Builder {
 	return &Builder{}
 }
 
-// isLocalEndpoint reports whether the endpoint is on this machine or in a private network, judged by
+// IsLocalEndpoint reports whether the endpoint is on this machine or in a private network, judged by
 // its address or name alone. Such registries usually have no HTTPS. A name without a dot is a
 // container, and the listed endings are reserved, so no public registry has them. The name is not
 // looked up, because the network could answer anything.
-func isLocalEndpoint(endpoint string) bool {
+func IsLocalEndpoint(endpoint string) bool {
 	host, _, err := net.SplitHostPort(endpoint)
 	if err != nil {
 		host = strings.Trim(endpoint, "[]")
@@ -102,7 +102,7 @@ func parseOCIReference(endpoint, repository, version string) (name.Reference, er
 	}
 
 	// The registry is not always the endpoint: "myorg/app" is a repository on Docker Hub.
-	if !isLocalEndpoint(ref.Context().RegistryStr()) {
+	if !IsLocalEndpoint(ref.Context().RegistryStr()) {
 		return ref, nil
 	}
 

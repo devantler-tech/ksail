@@ -19,8 +19,12 @@ import (
 	"github.com/spf13/viper"
 )
 
-// httpsPort is the port of a registry address that has none.
-const httpsPort = 443
+// httpsPort and httpPort are the ports of a registry address that has none. Only a local registry
+// may use plain HTTP.
+const (
+	httpsPort = 443
+	httpPort  = 80
+)
 
 // ErrRegistryPortRequired is returned when a registry has a name without a dot and no port.
 var ErrRegistryPortRequired = errors.New("a registry name without a dot needs a port")
@@ -318,9 +322,11 @@ func resolvePushParams(
 	}
 
 	params := &pushParams{
-		Host:       registryInfo.Host,
-		Port:       registryInfo.Port,
-		Repository: registryInfo.Repository,
+		Host: registryInfo.Host,
+		Port: registryInfo.Port,
+		// The repository name reflects the user-supplied relative path, not the absolute
+		// filesystem path.
+		Repository: cmp.Or(registryInfo.Repository, registry.SanitizeRepoName(sourceDir)),
 		Username:   registryInfo.Username,
 		Password:   registryInfo.Password,
 		IsExternal: registryInfo.IsExternal,
@@ -332,13 +338,6 @@ func resolvePushParams(
 	err = applyOCIRefOverrides(params, ociRef)
 	if err != nil {
 		return nil, err
-	}
-
-	// Fallback repository from source directory if not set.
-	// Use the original (pre-canonicalized) sourceDir so the repo name
-	// reflects the user-supplied relative path, not the absolute filesystem path.
-	if params.Repository == "" {
-		params.Repository = registry.SanitizeRepoName(sourceDir)
 	}
 
 	// Resolve GitOps engine
@@ -417,7 +416,7 @@ func applyOCIRefOverrides(params *pushParams, ociRef *oci.Reference) error {
 // detected registry belong to that registry, so they are not used for another one.
 func applyRegistryAddress(params *pushParams, ociRef *oci.Reference) error {
 	otherHost := ociRef.Host != "" && !strings.EqualFold(ociRef.Host, params.Host)
-	otherPort := ociRef.Port > 0 && ociRef.Port != cmp.Or(params.Port, httpsPort)
+	otherPort := ociRef.Port > 0 && !isRegistryPort(params, ociRef.Port)
 
 	if otherHost && ociRef.Port == 0 && isRepositoryName(ociRef.Host) {
 		return fmt.Errorf(
@@ -447,7 +446,20 @@ func applyRegistryAddress(params *pushParams, ociRef *oci.Reference) error {
 // isRepositoryName reports whether a host without a port would be read as the first part of a
 // repository on Docker Hub.
 func isRepositoryName(host string) bool {
-	return host != "localhost" && !strings.Contains(host, ".")
+	return host != "localhost" && !strings.ContainsAny(host, ".:")
+}
+
+// isRegistryPort reports whether a push to the detected registry can use the given port.
+func isRegistryPort(params *pushParams, port int32) bool {
+	if params.Port > 0 {
+		return port == params.Port
+	}
+
+	if isRepositoryName(params.Host) {
+		return false
+	}
+
+	return port == httpsPort || (port == httpPort && oci.IsLocalEndpoint(params.Host))
 }
 
 // newPushParamsFromOCIRef creates push params when a complete OCI reference is provided.

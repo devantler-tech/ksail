@@ -46,13 +46,29 @@ func TestPushAddressKeepsPortAndLoginForTheSameRegistryOnly(t *testing.T) {
 func TestPushAddressKeepsLoginForTheDefaultPort(t *testing.T) {
 	t.Parallel()
 
-	address, user, err := workload.ExportPushAddress(
-		"project.test", 0, "user", "test-value", "oci://:443/app:v1",
-	)
+	for _, test := range []struct {
+		host, port, wantUser string
+	}{
+		{"project.test", "443", "user"},
+		{"project.test", "80", "user"}, // a local registry may use plain HTTP
+		{"project.test", "5000", ""},
+		{"registry.example.com", "443", "user"},
+		{"registry.example.com", "80", ""},
+		{"myorg", "443", ""}, // without a port this is a repository on Docker Hub
+		{"myorg", "80", ""},
+	} {
+		t.Run(test.host+":"+test.port, func(t *testing.T) {
+			t.Parallel()
 
-	require.NoError(t, err)
-	assert.Equal(t, "project.test:443/app:v1", address)
-	assert.Equal(t, "user", user)
+			address, user, err := workload.ExportPushAddress(
+				test.host, 0, "user", "test-value", "oci://:"+test.port+"/app:v1",
+			)
+
+			require.NoError(t, err)
+			assert.Equal(t, test.host+":"+test.port+"/app:v1", address)
+			assert.Equal(t, test.wantUser, user)
+		})
+	}
 }
 
 func TestPushAddressNeedsAPortForANameWithoutADot(t *testing.T) {
@@ -77,15 +93,22 @@ func TestPushAddressNeedsAPortForANameWithoutADot(t *testing.T) {
 	assert.Equal(t, "localhost/app:v1", address)
 }
 
-// signInRegistry asks for a login on every request. It returns its port and how many logins it got.
-func signInRegistry(t *testing.T) (uint16, *atomic.Int32) {
+// registryCalls counts what a registry received.
+type registryCalls struct {
+	requests, logins atomic.Int32
+}
+
+// signInRegistry asks for a login on every request. It returns its port and what it received.
+func signInRegistry(t *testing.T) (uint16, *registryCalls) {
 	t.Helper()
 
-	logins := &atomic.Int32{}
+	calls := &registryCalls{}
 	server := httptest.NewServer(http.HandlerFunc(
 		func(writer http.ResponseWriter, request *http.Request) {
+			calls.requests.Add(1)
+
 			if request.Header.Get("Authorization") != "" {
-				logins.Add(1)
+				calls.logins.Add(1)
 			}
 
 			writer.Header().Set("WWW-Authenticate", `Basic realm="test"`)
@@ -100,22 +123,23 @@ func signInRegistry(t *testing.T) (uint16, *atomic.Int32) {
 	port, err := strconv.ParseUint(address.Port(), 10, 16)
 	require.NoError(t, err)
 
-	return uint16(port), logins
+	return uint16(port), calls
 }
 
 //nolint:paralleltest // changes the working directory.
 func TestPushUsesTheLoginForTheConfiguredRegistryOnly(t *testing.T) {
-	project, projectLogins := signInRegistry(t)
-	other, otherLogins := signInRegistry(t)
+	project, projectCalls := signInRegistry(t)
+	other, otherCalls := signInRegistry(t)
 	t.Chdir(projectOnPort(t, project))
 
 	registryFlag := "--registry=user:test-value@localhost:" + strconv.Itoa(int(project))
 
 	_, err := runPush(registryFlag, "oci://localhost/app:v1")
 	require.Error(t, err)
-	assert.Positive(t, projectLogins.Load(), "the project's registry gets the login")
+	assert.Positive(t, projectCalls.logins.Load(), "the project's registry gets the login")
 
 	_, err = runPush(registryFlag, "oci://:"+strconv.Itoa(int(other))+"/app:v1")
 	require.Error(t, err)
-	assert.Zero(t, otherLogins.Load(), "another registry does not")
+	assert.Positive(t, otherCalls.requests.Load(), "the push reaches the other registry")
+	assert.Zero(t, otherCalls.logins.Load(), "another registry does not get the login")
 }
