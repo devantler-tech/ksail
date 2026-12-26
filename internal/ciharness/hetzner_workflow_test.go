@@ -791,8 +791,17 @@ func TestHetznerSystemTestStartsOnlyInAnEmptyProject(t *testing.T) {
 		readRepoFile(t, ".github/workflows/system-test-hetzner.yaml"), &workflow,
 	))
 
-	assert.Contains(t, workflow.Jobs["system-test"].Needs, guard)
-	assert.Empty(t, workflow.Jobs["system-test"].If, "a condition could run it after a refusal")
+	// GitHub skips a job after a refusal, unless its condition asks for the result of another job,
+	// as always() does. So only these exact conditions are allowed.
+	for job, condition := range map[string]string{
+		"system-test": "${{ github.event_name != 'workflow_dispatch' || !inputs.server_replacement_trial }}",
+		"server-replacement-trial": "${{ github.event_name == 'workflow_dispatch' && " +
+			"inputs.server_replacement_trial }}",
+	} {
+		assert.Contains(t, workflow.Jobs[job].Needs, guard)
+		assert.Equal(t, condition, workflow.Jobs[job].If)
+	}
+
 	assert.ElementsMatch(t,
 		[]string{"build-artifact", "warm-helm-cache"}, workflow.Jobs[guard].Needs,
 		"the project must be read right before the first cluster",
