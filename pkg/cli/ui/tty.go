@@ -3,6 +3,8 @@ package ui
 import (
 	"os"
 	"sync"
+
+	"golang.org/x/term"
 )
 
 // Test override state for the stdin TTY check.
@@ -42,11 +44,9 @@ func StdinIsTTY() bool {
 		return ttyCheckerOverride()
 	}
 
-	fileInfo, err := os.Stdin.Stat()
-	if err != nil {
+	if os.Stdin == nil {
 		return false
 	}
 
-	// If stdin is a character device (terminal), ModeCharDevice will be set
-	return (fileInfo.Mode() & os.ModeCharDevice) != 0
+	return term.IsTerminal(int(os.Stdin.Fd()))
 }

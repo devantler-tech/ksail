@@ -3,10 +3,12 @@ package cluster_test
 import (
 	"bytes"
 	"encoding/json"
+	"strings"
 	"testing"
 
 	"github.com/devantler-tech/ksail/v7/pkg/cli/cmd/cluster"
 	"github.com/devantler-tech/ksail/v7/pkg/cli/setup/localregistry"
+	"github.com/devantler-tech/ksail/v7/pkg/cli/ui/confirm"
 	"github.com/devantler-tech/ksail/v7/pkg/svc/provisioner/cluster/clustererr"
 	"github.com/devantler-tech/ksail/v7/pkg/svc/provisioner/cluster/clusterupdate"
 	"github.com/stretchr/testify/assert"
@@ -106,10 +108,13 @@ func TestUpdateCommandInPlaceApplyTextReportsOnStdout(t *testing.T) {
 
 // A pinned upgrade that needs recreation emits the recreation as the one
 // document before it asks for confirmation; the recreation notice, the prompt
-// and the (declined, stdin is not a terminal) cancellation stay off stdout.
+// and the declined cancellation stay off stdout.
 //
-//nolint:paralleltest // uses t.Chdir and replaces the process's stdout/stderr.
+//nolint:paralleltest // uses t.Chdir and replaces the process's stdout/stderr and TTY checker.
 func TestUpdateCommandRecreationJSONLeavesOneDocumentOnStdout(t *testing.T) {
+	t.Cleanup(confirm.SetTTYCheckerForTests(func() bool { return true }))
+	t.Cleanup(confirm.SetStdinReaderForTests(strings.NewReader("no\n")))
+
 	stdout, stderr := runUpdateCommandWith(t, recreationUpgraderFake(), "--output", "json")
 
 	decoded := decodeOneDocument(t, stdout)
@@ -132,8 +137,11 @@ func TestUpdateCommandRecreationJSONLeavesOneDocumentOnStdout(t *testing.T) {
 // The counterpart: in text mode the recreation notice and prompt stay on
 // stdout and no JSON is written.
 //
-//nolint:paralleltest // uses t.Chdir and replaces the process's stdout/stderr.
+//nolint:paralleltest // uses t.Chdir and replaces the process's stdout/stderr and TTY checker.
 func TestUpdateCommandRecreationTextReportsOnStdout(t *testing.T) {
+	t.Cleanup(confirm.SetTTYCheckerForTests(func() bool { return true }))
+	t.Cleanup(confirm.SetStdinReaderForTests(strings.NewReader("no\n")))
+
 	stdout, _ := runUpdateCommandWith(t, recreationUpgraderFake())
 
 	assert.Contains(t, stdout, "requires cluster recreation")
