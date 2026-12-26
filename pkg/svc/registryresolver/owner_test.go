@@ -22,7 +22,8 @@ import (
 const externalRegistry = "oci://ghcr.io/acme/workloads"
 
 // clusterWithFlux serves a cluster whose Flux deploys from the address. It returns a kubeconfig in
-// which the context of that cluster is selected. The other contexts lead nowhere.
+// which the context of that cluster is selected. The other contexts lead to a cluster that never answers,
+// or to the same one with "same:" in front of the name.
 func clusterWithFlux(t *testing.T, address, contextName string, others ...string) string {
 	t.Helper()
 
@@ -50,12 +51,18 @@ func clusterWithFlux(t *testing.T, address, contextName string, others ...string
 
 	config := clientcmdapi.NewConfig()
 	config.Clusters["cluster"] = &clientcmdapi.Cluster{Server: server.URL}
+	config.Clusters["none"] = &clientcmdapi.Cluster{Server: "https://127.0.0.1:1"}
 	config.AuthInfos["user"] = &clientcmdapi.AuthInfo{}
 	config.Contexts[contextName] = &clientcmdapi.Context{Cluster: "cluster", AuthInfo: "user"}
 	config.CurrentContext = contextName
 
 	for _, other := range others {
-		config.Contexts[other] = &clientcmdapi.Context{Cluster: "none", AuthInfo: "user"}
+		target := "none"
+		if name, same := strings.CutPrefix(other, "same:"); same {
+			other, target = name, "cluster"
+		}
+
+		config.Contexts[other] = &clientcmdapi.Context{Cluster: target, AuthInfo: "user"}
 	}
 
 	path := filepath.Join(t.TempDir(), "kubeconfig")
@@ -125,8 +132,17 @@ func selectedClusterCases() map[string]selectedClusterCase {
 		"another cluster, local, configured": {
 			selected: "dev", configured: "dev", address: localRegistry,
 		},
-		"custom context": {
-			selected: "dev", address: externalRegistry, others: []string{"kind-mine"},
+		"another cluster, custom context": {
+			selected: "dev", address: externalRegistry,
+			others: []string{"kind-mine"}, stops: true,
+		},
+		"another cluster, same name": {
+			selected: "admin@mine", address: externalRegistry,
+			others: []string{"kind-mine"}, stops: true,
+		},
+		"own cluster, custom context": {
+			selected: "dev", address: externalRegistry,
+			others: []string{"same:kind-mine", "admin@other"},
 		},
 		"project without a name": {
 			selected: "admin@other", address: externalRegistry,
@@ -218,7 +234,7 @@ func TestResolveRegistryStopsWhenTheSelectedClusterIsAnotherOne(t *testing.T) {
 				t.Context(),
 				registryresolver.ResolveRegistryOptions{
 					ClusterConfig: cfg,
-					Project:       &registryresolver.Project{ClusterNames: []string{"mine"}},
+					Project:       projectMine(v1alpha1.DistributionVanilla),
 				},
 			)
 
@@ -230,7 +246,6 @@ func TestResolveRegistryStopsWhenTheSelectedClusterIsAnotherOne(t *testing.T) {
 			}
 
 			require.ErrorIs(t, err, registryresolver.ErrRegistryOfAnotherCluster)
-			require.ErrorContains(t, err, `"other"`)
 			require.ErrorContains(t, err, `"mine"`)
 			require.ErrorContains(t, err, test.selected)
 			require.ErrorContains(t, err, strings.TrimPrefix(test.address, "oci://"))

@@ -64,9 +64,8 @@ produces — no external registry required to iterate locally.
   the push stops. Set `spec.cluster.connection.context` in `ksail.yaml`, or add `--registry`. A cluster
   created with `--name` can need this too.
 - **KSail cannot always see it.** For example, a push still goes through when both clusters have the same
-  name, or when Docker cannot say whose local registry it is. With an external registry, KSail only stops
-  when `ksail.yaml` names your cluster, your kubeconfig has it too, and both contexts have the names that
-  KSail gives them. To decide yourself where a push goes, set `spec.cluster.localRegistry` or
+  name and a local registry, or when Docker cannot say whose local registry it is. With an external
+  registry, KSail only stops when `ksail.yaml` names your cluster and your kubeconfig has it too. To decide yourself where a push goes, set `spec.cluster.localRegistry` or
   `spec.cluster.connection.context` in `ksail.yaml`. An address that you give with `--registry` or
   `KSAIL_REGISTRY` is never checked.
 - **Deleting a cluster keeps the images.** If you create it again from the same folder, it starts with

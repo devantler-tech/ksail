@@ -93,8 +93,9 @@ func checkGitOpsOwner(
 	// A default name says nothing about which cluster is the project's.
 	named := opts.ClusterConfig != nil && opts.ClusterConfig.Name != ""
 
-	if other == "" && info.IsExternal && named {
-		other = otherSelectedCluster(kubeconfig, opts.Project.ClusterNames)
+	// Docker knows nothing about an external registry, so only the kubeconfig can tell.
+	if other == "" && info.IsExternal && named && selectsAnotherCluster(kubeconfig, opts.Project) {
+		other = kubeconfig.CurrentContext
 	}
 
 	if other == "" {
@@ -150,19 +151,20 @@ func selectsAnotherCluster(kubeconfig *clientcmdapi.Config, project *Project) bo
 		return false
 	}
 
-	server := contextServer(kubeconfig, selected)
+	own := projectServers(kubeconfig, project)
 
+	return len(own) > 0 && !slices.Contains(own, contextServer(kubeconfig, selected))
+}
+
+// projectServers are the servers of the project's own cluster, or none when the kubeconfig does not have
+// it. Without the entry that the distribution writes, only the names of the contexts are left.
+func projectServers(kubeconfig *clientcmdapi.Config, project *Project) []string {
 	own := ownServers(kubeconfig, project)
-	if len(own) == 0 {
-		// Without the entry that the distribution writes, only the names are left.
-		if slices.Contains(project.ClusterNames, contextClusterName(selected)) {
-			return false
-		}
-
-		own = serversByName(kubeconfig, project.ClusterNames)
+	if len(own) > 0 {
+		return own
 	}
 
-	return len(own) > 0 && !slices.Contains(own, server)
+	return serversByName(kubeconfig, project.ClusterNames)
 }
 
 // ownServers are the servers of the entries that the project's distribution writes for its cluster, such
@@ -226,7 +228,7 @@ func confirmUnknownCluster(
 	info *Info,
 ) error {
 	if !info.IsExternal || len(kubeconfig.Contexts) < 2 ||
-		hasClusterContext(kubeconfig, opts.Project.ClusterNames) {
+		len(projectServers(kubeconfig, opts.Project)) > 0 {
 		return nil
 	}
 
@@ -249,33 +251,6 @@ func confirmUnknownCluster(
 		selected,
 		address(info),
 	)
-}
-
-// hasClusterContext reports whether a context belongs to a cluster with one of the names.
-func hasClusterContext(kubeconfig *clientcmdapi.Config, names []string) bool {
-	for name := range kubeconfig.Contexts {
-		if slices.Contains(names, contextClusterName(name)) {
-			return true
-		}
-	}
-
-	return false
-}
-
-// otherSelectedCluster is the name of the selected cluster when the kubeconfig also has the project's
-// own one. Docker knows nothing about an external registry, so only the names can tell. Without the
-// project's own cluster they do not: the selected one can be it under another name.
-func otherSelectedCluster(kubeconfig *clientcmdapi.Config, own []string) string {
-	selected := contextClusterName(kubeconfig.CurrentContext)
-	if selected == "" || slices.Contains(own, selected) {
-		return ""
-	}
-
-	if !hasClusterContext(kubeconfig, own) {
-		return ""
-	}
-
-	return selected
 }
 
 // contextClusterName is the cluster name in a context that follows a naming convention, or empty.
