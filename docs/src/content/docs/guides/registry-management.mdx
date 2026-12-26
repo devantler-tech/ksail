@@ -67,7 +67,8 @@ produces — no external registry required to iterate locally.
   name and a local registry, or when Docker cannot say whose local registry it is. With an external
   registry, KSail only stops when `ksail.yaml` names your cluster and your kubeconfig has it too. To decide yourself where a push goes, set `spec.cluster.localRegistry` or
   `spec.cluster.connection.context` in `ksail.yaml`. An address that you give with `--registry` or
-  `KSAIL_REGISTRY` is never checked.
+  `KSAIL_REGISTRY` is never checked. With a target such as `oci://ghcr.io/acme/workloads:dev`, the selected
+  cluster isn't checked either.
 - **Deleting a cluster keeps the images.** If you create it again from the same folder, it starts with
   what you pushed last. To remove the images too, use `ksail cluster delete --delete-storage`. If you
   move the project folder, or open it with different capital letters in its path, the next new cluster starts with an empty registry, and the images of the old

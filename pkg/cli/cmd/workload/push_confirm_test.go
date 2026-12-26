@@ -1,6 +1,7 @@
 package workload_test
 
 import (
+	"cmp"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -56,17 +57,22 @@ func projectWithUnknownClusters(t *testing.T) {
 //
 //nolint:paralleltest // Uses t.Setenv and t.Chdir.
 func TestPushAsksBeforeItUsesAnUnknownCluster(t *testing.T) {
-	const pushing = "pushing to registry.invalid/acme/k8s"
-
 	for name, test := range map[string]struct {
 		terminal, pushes bool
 		answer           string
 		args             []string
+		// target is where the push goes, when it is not the selected cluster's registry.
+		target string
 	}{
 		"no terminal":  {},
 		"answered no":  {terminal: true, answer: "no\n"},
 		"answered yes": {terminal: true, answer: "yes\n", pushes: true},
 		"--registry":   {args: []string{"--registry=registry.invalid/acme/k8s"}, pushes: true},
+		"named target": {
+			args:   []string{"oci://named.invalid/acme/workloads:v1"},
+			target: "named.invalid/acme/workloads:v1",
+			pushes: true,
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			projectWithUnknownClusters(t)
@@ -80,7 +86,11 @@ func TestPushAsksBeforeItUsesAnUnknownCluster(t *testing.T) {
 
 			if test.pushes {
 				require.NotErrorIs(t, err, registryresolver.ErrSelectedClusterUnconfirmed)
-				assert.Contains(t, output, pushing)
+				assert.Contains(
+					t,
+					output,
+					"pushing to "+cmp.Or(test.target, "registry.invalid/acme/k8s"),
+				)
 			} else {
 				require.ErrorIs(t, err, registryresolver.ErrSelectedClusterUnconfirmed)
 				assert.NotContains(t, output, "pushing to")

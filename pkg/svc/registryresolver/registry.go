@@ -203,6 +203,16 @@ type ResolveRegistryOptions struct {
 	// shows whether that cluster is the project's. When it is nil, nobody can be asked and the
 	// resolution stops.
 	ConfirmSelectedCluster func(contextName, address string) bool
+	// TargetHost is the registry host that the user named for this push, such as ghcr.io in
+	// oci://ghcr.io/acme/workloads. The push then does not go to the selected cluster's address, so
+	// that cluster is not checked, and its credentials are only used for the same host.
+	TargetHost string
+}
+
+// namesExternalTarget reports whether the user named an external registry for this push. A local
+// address without a port still takes the port of the resolved registry, so it does not count.
+func (opts ResolveRegistryOptions) namesExternalTarget() bool {
+	return opts.TargetHost != "" && isExternalHost(opts.TargetHost)
 }
 
 // clientsForOptions returns the explicit Clients bundle when provided, otherwise
@@ -252,6 +262,10 @@ func ResolveRegistry(ctx context.Context, opts ResolveRegistryOptions) (*Info, e
 	// Priority 3: Cluster GitOps resources (FluxInstance or ArgoCD Application)
 	info, err = resolveFromGitOps(ctx, clients, opts.ClusterConfig)
 	if err == nil {
+		if opts.namesExternalTarget() {
+			return withoutForeignCredentials(info, opts.TargetHost), nil
+		}
+
 		err = checkGitOpsOwner(ctx, opts, clients, info)
 		if err != nil {
 			return nil, err
@@ -268,6 +282,16 @@ func ResolveRegistry(ctx context.Context, opts ResolveRegistryOptions) (*Info, e
 
 	// Priority 5: Error (no registry found)
 	return nil, ErrNoRegistryFound
+}
+
+// withoutForeignCredentials drops credentials that belong to another registry than the host.
+func withoutForeignCredentials(info *Info, host string) *Info {
+	if info.Host != host {
+		info.Username = ""
+		info.Password = ""
+	}
+
+	return info
 }
 
 func resolveFromViper(v *viper.Viper) (*Info, error) {

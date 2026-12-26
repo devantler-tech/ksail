@@ -293,7 +293,7 @@ func resolvePushParams(
 		return newPushParamsFromOCIRef(cfg, ociRef, pathFlag)
 	}
 
-	registryInfo, err := detectRegistry(cmd, cmdCtx, viperInstance)
+	registryInfo, err := detectRegistry(cmd, cmdCtx, ociRef, viperInstance)
 	if err != nil {
 		return nil, err
 	}
@@ -351,6 +351,7 @@ func resolvePushParams(
 func detectRegistry(
 	cmd *cobra.Command,
 	cmdCtx *commandContext,
+	ociRef *oci.Reference,
 	viperInstance *viper.Viper,
 ) (*registryhelpers.Info, error) {
 	cmd.Println()
@@ -369,6 +370,11 @@ func detectRegistry(
 		Writer:  cmd.OutOrStdout(),
 	})
 
+	var targetHost string
+	if ociRef != nil {
+		targetHost = ociRef.Host
+	}
+
 	registryInfo, err := registryhelpers.ResolveRegistry(
 		cmd.Context(),
 		registryhelpers.ResolveRegistryOptions{
@@ -378,6 +384,7 @@ func detectRegistry(
 			ClusterName:   cmdCtx.ClusterCfg.Spec.Cluster.Connection.Context,
 
 			ConfirmSelectedCluster: selectedClusterPrompt(cmd),
+			TargetHost:             targetHost,
 		},
 	)
 	if err != nil {
