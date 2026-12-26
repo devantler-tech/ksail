@@ -13,13 +13,18 @@ import (
 
 var errNilContext = errors.New("context is nil")
 
-// EnsureDefaultResources waits for the core Argo CD components to become ready.
-func EnsureDefaultResources(ctx context.Context, kubeconfig string, timeout time.Duration) error {
+// EnsureDefaultResources waits for the core Argo CD components to become ready. An empty
+// kubeContext means the context selected in the kubeconfig.
+func EnsureDefaultResources(
+	ctx context.Context,
+	kubeconfig, kubeContext string,
+	timeout time.Duration,
+) error {
 	if ctx == nil {
 		return errNilContext
 	}
 
-	restConfig, err := k8s.BuildRESTConfig(kubeconfig, "")
+	restConfig, err := k8s.BuildRESTConfig(kubeconfig, kubeContext)
 	if err != nil {
 		return fmt.Errorf("build rest config: %w", err)
 	}

@@ -311,13 +311,11 @@ func ExportCanonicalizeSchemaLocations(locations []string) []string {
 // assert the --rules flag > spec.workload.validation.rules > "" precedence
 // without running a full validate.
 func ExportResolveCELRulesPath(
-	cmd *cobra.Command,
 	cfg *v1alpha1.Cluster,
 	configFound bool,
-	loadErr error,
 	rulesFlag string,
 ) string {
-	return resolveCELRulesPath(cmd, cfg, configFound, loadErr, rulesFlag)
+	return resolveCELRulesPath(cfg, configFound, rulesFlag)
 }
 
 // ExportResolveKyvernoPolicies exposes resolveKyvernoPolicies so external tests
@@ -326,11 +324,10 @@ func ExportResolveCELRulesPath(
 func ExportResolveKyvernoPolicies(
 	cfg *v1alpha1.Cluster,
 	configFound bool,
-	loadErr error,
 	kyvernoPolicies bool,
 	fromConfig bool,
 ) bool {
-	return resolveKyvernoPolicies(cfg, configFound, loadErr, validateFlags{
+	return resolveKyvernoPolicies(cfg, configFound, validateFlags{
 		kyvernoPolicies:           kyvernoPolicies,
 		kyvernoPoliciesFromConfig: fromConfig,
 	})

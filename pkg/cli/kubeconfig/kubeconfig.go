@@ -3,6 +3,7 @@ package kubeconfig
 import (
 	"fmt"
 	"io"
+	"strings"
 
 	"github.com/devantler-tech/ksail/v7/pkg/apis/cluster/v1alpha1"
 	"github.com/devantler-tech/ksail/v7/pkg/cli/flags"
@@ -39,18 +40,27 @@ func GetKubeconfigPathFromConfig(cfg *v1alpha1.Cluster) (string, error) {
 // is not valid is fine here: only the path matters. Without a ksail.yaml it returns the active
 // kubeconfig.
 func GetKubeconfigPath(cmd *cobra.Command) (string, error) {
+	kubeconfigPath, _, err := GetTarget(cmd)
+
+	return kubeconfigPath, err
+}
+
+// GetTarget is GetKubeconfigPath for a command that works on one cluster. It also returns the context
+// that ksail.yaml names, which the command must use: the context selected in the kubeconfig may be
+// another cluster. The context is empty when ksail.yaml names none, and the selected one applies.
+func GetTarget(cmd *cobra.Command) (string, string, error) {
 	cfgManager := NewSilentConfigManager(cmd)
 
-	kubeconfigPath, err := getKubeconfigPath(cfgManager)
+	kubeconfigPath, kubeContext, err := getTarget(cfgManager)
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 
 	if cmd != nil {
 		cfgManager.WarnUnknownKeys(cmd)
 	}
 
-	return kubeconfigPath, nil
+	return kubeconfigPath, kubeContext, nil
 }
 
 // GetKubeconfigPathSilently is GetKubeconfigPath for help texts and shell completion, which run no
@@ -60,7 +70,7 @@ func GetKubeconfigPath(cmd *cobra.Command) (string, error) {
 // Like GetKubeconfigPath, it avoids NewCommandConfigManager, whose AddFlagsFromFields panics with
 // "flag redefined" on commands that already define --kubeconfig.
 func GetKubeconfigPathSilently(cmd *cobra.Command) string {
-	kubeconfigPath, err := getKubeconfigPath(NewSilentConfigManager(cmd))
+	kubeconfigPath, _, err := getTarget(NewSilentConfigManager(cmd))
 	if err != nil {
 		// If we can't load config, use the active kubeconfig
 		return k8s.ActiveKubeconfigPath()
@@ -87,13 +97,9 @@ func NewSilentConfigManager(cmd *cobra.Command) *ksailconfigmanager.ConfigManage
 	return ksailconfigmanager.NewConfigManager(io.Discard, configFile)
 }
 
-// getKubeconfigPath loads the KSail configuration using the provided manager
-// and extracts the kubeconfig path from the loaded cluster configuration.
-//
-// This is an internal helper function used by GetKubeconfigPath.
-// It creates a minimal timer for config loading and delegates to GetKubeconfigPathFromConfig
-// for path extraction and expansion.
-func getKubeconfigPath(cfgManager *ksailconfigmanager.ConfigManager) (string, error) {
+// getTarget loads the KSail configuration using the provided manager and returns the kubeconfig
+// path, expanded, and the context that the configuration names.
+func getTarget(cfgManager *ksailconfigmanager.ConfigManager) (string, string, error) {
 	// Create a minimal timer for config loading
 	tmr := timer.New()
 	tmr.Start()
@@ -105,8 +111,13 @@ func getKubeconfigPath(cfgManager *ksailconfigmanager.ConfigManager) (string, er
 		SkipDistributionConfig: true,
 	})
 	if err != nil {
-		return "", fmt.Errorf("failed to load cluster configuration: %w", err)
+		return "", "", fmt.Errorf("failed to load cluster configuration: %w", err)
 	}
 
-	return GetKubeconfigPathFromConfig(clusterCfg)
+	kubeconfigPath, err := GetKubeconfigPathFromConfig(clusterCfg)
+	if err != nil {
+		return "", "", err
+	}
+
+	return kubeconfigPath, strings.TrimSpace(clusterCfg.Spec.Cluster.Connection.Context), nil
 }

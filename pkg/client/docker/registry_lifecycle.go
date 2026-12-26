@@ -260,6 +260,9 @@ type RegistryInfo struct {
 	// ClusterName is the owning cluster from RegistryClusterLabelKey, or empty for containers
 	// created without it (older KSail versions and registries KSail does not manage).
 	ClusterName string
+	// FoundByLabel is true when the registry was found by that label and not on the cluster's
+	// network. It may then serve a cluster of another distribution with the same name.
+	FoundByLabel bool
 	// VolumeName is the volume that holds the registry's data, or empty when it is not known.
 	VolumeName string
 }
@@ -289,6 +292,43 @@ func (rm *RegistryManager) ListRegistriesOnNetwork(
 		if ok {
 			registries = append(registries, regInfo)
 		}
+	}
+
+	return registries, nil
+}
+
+// ListRegistriesOfCluster returns the registry containers KSail created for the given cluster, on any
+// network or on none. It goes only by KSail's own labels, never by the container's name.
+func (rm *RegistryManager) ListRegistriesOfCluster(
+	ctx context.Context,
+	clusterName string,
+) ([]RegistryInfo, error) {
+	if clusterName == "" {
+		return nil, nil
+	}
+
+	containers, err := rm.listAllRegistryImageContainers(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("failed to list registry containers: %w", err)
+	}
+
+	registries := make([]RegistryInfo, 0, len(containers))
+
+	for _, summary := range containers {
+		_, isKSailOwned := summary.Labels[RegistryLabelKey]
+		if !isKSailOwned || summary.Labels[RegistryClusterLabelKey] != clusterName ||
+			len(summary.Names) == 0 {
+			continue
+		}
+
+		registries = append(registries, RegistryInfo{
+			Name:         strings.TrimPrefix(summary.Names[0], "/"),
+			ID:           summary.ID,
+			IsKSailOwned: true,
+			ClusterName:  clusterName,
+			FoundByLabel: true,
+			VolumeName:   dataVolume(summary.Mounts),
+		})
 	}
 
 	return registries, nil

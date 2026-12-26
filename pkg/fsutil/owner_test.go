@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"testing"
 
 	"github.com/devantler-tech/ksail/v7/pkg/fsutil"
@@ -132,6 +133,72 @@ func TestOwnerOf(t *testing.T) {
 	assert.False(t, found)
 }
 
+// TestNewFileOwnerLooksBehindLinks checks that the owner comes from the folder behind a link.
+func TestNewFileOwnerLooksBehindLinks(t *testing.T) {
+	t.Parallel()
+
+	if runtime.GOOS == "windows" || os.Getuid() == 0 {
+		t.Skip("needs a user who does not own the root folder")
+	}
+
+	user, dir := strconv.Itoa(os.Getuid()), t.TempDir()
+	system, own := filepath.Join(dir, "system"), filepath.Join(dir, "own")
+	require.NoError(t, os.Symlink("/", system))
+	require.NoError(t, os.Symlink(t.TempDir(), own))
+
+	_, chosen := fsutil.NewFileOwner(filepath.Join(system, "new"), user)
+	assert.False(t, chosen, "a link to a system folder")
+
+	for _, folder := range []string{dir, own} {
+		owner, chosen := fsutil.NewFileOwner(filepath.Join(folder, "new"), user)
+		require.True(t, chosen, folder)
+		assert.Equal(t, os.Getuid(), owner.UID)
+	}
+}
+
+// TestIsOnlyEntry checks which files and folders can get another owner.
+func TestIsOnlyEntry(t *testing.T) {
+	t.Parallel()
+
+	if runtime.GOOS == "windows" {
+		t.Skip("files have no owner there")
+	}
+
+	dir, elsewhere := t.TempDir(), filepath.Join(t.TempDir(), "file")
+	inDir := func(name string) string { return filepath.Join(dir, name) }
+
+	require.NoError(t, os.Mkdir(inDir("folder"), 0o700))
+	require.NoError(t, os.WriteFile(inDir("file"), nil, 0o600))
+	require.NoError(t, os.Symlink("file", inDir("link")))
+	require.NoError(t, os.WriteFile(elsewhere, nil, 0o600))
+	require.NoError(t, os.Link(elsewhere, inDir("shared")))
+	require.NoError(t, os.WriteFile(inDir("replaced"), nil, 0o600))
+
+	replace := func() {
+		assert.NoError(t, os.Remove(inDir("replaced")))
+		assert.NoError(t, os.Link(elsewhere, inDir("replaced")))
+	}
+
+	for name, testCase := range map[string]struct {
+		change func()
+		want   bool
+	}{
+		"folder":   {want: true},
+		"file":     {want: true},
+		"link":     {},
+		"shared":   {},
+		"replaced": {change: replace},
+	} {
+		if testCase.change == nil {
+			testCase.change = func() {}
+		}
+
+		got, err := fsutil.IsOnlyEntry(dir, name, testCase.change)
+		require.NoError(t, err, name)
+		assert.Equal(t, testCase.want, got, name)
+	}
+}
+
 func TestMkdirAll(t *testing.T) {
 	t.Parallel()
 
@@ -219,4 +286,41 @@ func TestFilesWrittenAsRoot(t *testing.T) {
 	require.NoError(t, os.Link(system, link))
 	require.NoError(t, fsutil.WithOwner(link, func() error { return nil }))
 	assertOwner(0, system)
+}
+
+// TestLinkedFoldersAsRoot checks files and folders behind a link. It needs root, like
+// TestFilesWrittenAsRoot.
+func TestLinkedFoldersAsRoot(t *testing.T) {
+	if os.Geteuid() != 0 {
+		t.Skip("needs root")
+	}
+
+	t.Setenv("SUDO_UID", "1000")
+
+	home, system, data := t.TempDir(), t.TempDir(), t.TempDir()
+	require.NoError(t, os.Chown(home, 1000, 1000))
+	require.NoError(t, os.Chown(data, 1000, 1000))
+
+	for target, want := range map[string]int{system: 0, data: 1000} {
+		link := filepath.Join(home, "to-"+strconv.Itoa(want))
+		require.NoError(t, os.Symlink(target, link))
+		require.NoError(t, os.Lchown(link, 1000, 1000))
+
+		created := filepath.Join(link, "new", "nested")
+		require.NoError(t, fsutil.MkdirAll(created, 0o700))
+
+		written := filepath.Join(link, "written")
+		require.NoError(t, fsutil.AtomicWriteFile(written, nil, 0o600))
+
+		byLibrary := filepath.Join(link, "library")
+		require.NoError(t, fsutil.WithOwner(byLibrary, func() error {
+			return os.WriteFile(byLibrary, nil, 0o600)
+		}))
+
+		for _, path := range []string{filepath.Dir(created), created, written, byLibrary} {
+			owner, found := fsutil.OwnerOf(path)
+			require.True(t, found, path)
+			assert.Equal(t, want, owner.UID, path)
+		}
+	}
 }

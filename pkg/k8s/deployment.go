@@ -43,12 +43,13 @@ func RolloutRestartDeploymentsByLabel(
 	}
 
 	// Build the strategic-merge patch once; every matched Deployment gets the same
-	// restart timestamp. %q on the constant annotation key and the RFC3339 timestamp
-	// yields valid JSON, the same mutation `kubectl rollout restart` applies.
+	// restart timestamp. %q on the constant annotation key and the timestamp yields valid
+	// JSON, the same mutation `kubectl rollout restart` applies. Nanoseconds, because a
+	// second restart with the same timestamp would change nothing and restart nothing.
 	patch := fmt.Appendf(nil,
 		`{"spec":{"template":{"metadata":{"annotations":{%q:%q}}}}}`,
 		RolloutRestartAnnotation,
-		time.Now().Format(time.RFC3339),
+		time.Now().Format(time.RFC3339Nano),
 	)
 
 	restarted := 0

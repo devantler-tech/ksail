@@ -21,6 +21,7 @@ import (
 	"github.com/devantler-tech/ksail/v7/pkg/k8s"
 	"github.com/devantler-tech/ksail/v7/pkg/svc/clusterdiscovery"
 	"github.com/devantler-tech/ksail/v7/pkg/svc/credentials"
+	"github.com/devantler-tech/ksail/v7/pkg/svc/detector"
 	clusterdetector "github.com/devantler-tech/ksail/v7/pkg/svc/detector/cluster"
 	specdiff "github.com/devantler-tech/ksail/v7/pkg/svc/diff"
 	"github.com/devantler-tech/ksail/v7/pkg/svc/eksidentity"
@@ -1053,6 +1054,22 @@ func ExportSetDeleteUnmanagedGuard(
 	return func() { deleteUnmanagedGuardFunc = orig }
 }
 
+// ExportDiscoverDockerClusters exposes discoverDockerClusters for testing.
+func ExportDiscoverDockerClusters(ctx context.Context) (map[string]struct{}, bool) {
+	return discoverDockerClusters(ctx)
+}
+
+// ExportSetListDockerClusters overrides how delete lists the clusters that exist in Docker. The
+// returned function restores the original.
+func ExportSetListDockerClusters(
+	fn func(context.Context) (map[string]struct{}, bool),
+) func() {
+	orig := listDockerClustersFunc
+	listDockerClustersFunc = fn
+
+	return func() { listDockerClustersFunc = orig }
+}
+
 // ExportRunDiagnoseTextReport exposes runDiagnoseTextReport for testing.
 func ExportRunDiagnoseTextReport(report k8s.DiagnoseReport, w io.Writer) error {
 	return runDiagnoseTextReport(report, w)
@@ -1384,4 +1401,12 @@ func ExportCheckClusterIsNew(
 	clusterName string,
 ) error {
 	return checkClusterIsNew(ctx, regCtx, clusterName)
+}
+
+// ExportBuildComponentDetector exports buildComponentDetector for testing.
+func ExportBuildComponentDetector(
+	cmd *cobra.Command,
+	ctx *localregistry.Context,
+) *detector.ComponentDetector {
+	return buildComponentDetector(cmd, ctx)
 }

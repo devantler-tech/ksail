@@ -16,6 +16,7 @@ import (
 	"github.com/devantler-tech/ksail/v7/pkg/cli/lifecycle"
 	"github.com/devantler-tech/ksail/v7/pkg/cli/setup"
 	"github.com/devantler-tech/ksail/v7/pkg/cli/setup/localregistry"
+	"github.com/devantler-tech/ksail/v7/pkg/cli/setup/mirrorregistry"
 	argocdclient "github.com/devantler-tech/ksail/v7/pkg/client/argocd"
 	docker "github.com/devantler-tech/ksail/v7/pkg/client/docker"
 	ksailconfigmanager "github.com/devantler-tech/ksail/v7/pkg/fsutil/configmanager/ksail"
@@ -1238,7 +1239,10 @@ func refreshAndVerifyKubeconfig(
 		return fmt.Errorf("failed to resolve kubeconfig path: %w", pathErr)
 	}
 
-	kubeconfigContext := clusterCfg.Spec.Cluster.Connection.Context
+	// Check the credentials of the cluster KSail manages: without a configured context an
+	// empty name would check the selected one, which can be another cluster. Only the Talos
+	// provisioner refreshes, and its context name follows from the cluster name.
+	kubeconfigContext := kubeContextFor(clusterCfg, clusterName)
 
 	_, statErr := os.Stat(kubeconfigPath)
 	if statErr != nil && !os.IsNotExist(statErr) {
@@ -1296,7 +1300,14 @@ func buildComponentDetector(
 	cmd *cobra.Command,
 	ctx *localregistry.Context,
 ) *detector.ComponentDetector {
-	helmClient, kubeconfig, err := setup.HelmClientForCluster(ctx.ClusterCfg)
+	kubeContext := resolveKubeContext(ctx)
+
+	// Both clients must read the managed cluster. An empty context would make the Helm client
+	// read the selected one, which can be another cluster.
+	targetCfg := ctx.ClusterCfg.DeepCopy()
+	targetCfg.Spec.Cluster.Connection.Context = kubeContext
+
+	helmClient, kubeconfig, err := setup.HelmClientForCluster(targetCfg)
 	if err != nil {
 		notify.Warningf(cmd.ErrOrStderr(),
 			"Cannot create Helm client for component detection, using defaults: %v", err)
@@ -1304,7 +1315,7 @@ func buildComponentDetector(
 		return nil
 	}
 
-	k8sClientset, err := k8s.NewClientset(kubeconfig, resolveKubeContext(ctx))
+	k8sClientset, err := k8s.NewClientset(kubeconfig, kubeContext)
 	if err != nil {
 		notify.Warningf(cmd.ErrOrStderr(),
 			"Cannot create K8s clientset for component detection, using defaults: %v", err)
@@ -2189,7 +2200,10 @@ func (o *updateOrchestrator) deleteForRecreation(outputTimer timer.Timer) error 
 		return fmt.Errorf("failed to create provisioner: %w", err)
 	}
 
-	o.disconnectRegistriesBeforeRecreate()
+	err = o.disconnectRegistriesBeforeRecreate()
+	if err != nil {
+		return err
+	}
 
 	// Execute delete
 	notify.WriteMessage(notify.Message{
@@ -2244,9 +2258,23 @@ func (o *updateOrchestrator) createRecreatedCluster(createdContext string) error
 // disconnectRegistriesBeforeRecreate releases Docker network attachments that
 // would otherwise prevent the provisioner from deleting the network. The
 // registries remain available for reuse by the create half of the workflow.
-func (o *updateOrchestrator) disconnectRegistriesBeforeRecreate() {
+// The create half refuses a connected local registry that holds other images. So a failure to
+// disconnect it stops the recreation while the cluster still exists.
+func (o *updateOrchestrator) disconnectRegistriesBeforeRecreate() error {
 	if o.ctx.ClusterCfg.Spec.Cluster.Provider != v1alpha1.ProviderDocker {
-		return
+		return nil
+	}
+
+	err := mirrorregistry.DisconnectLocalRegistry(
+		o.cmd,
+		mirrorregistry.GetNetworkNameForDistribution(
+			o.ctx.ClusterCfg.Spec.Cluster.Distribution, o.clusterName,
+		),
+		o.clusterName,
+		getCleanupDeps(),
+	)
+	if err != nil {
+		return fmt.Errorf("prepare the registries before the cluster is deleted: %w", err)
 	}
 
 	clusterInfo := &clusterdetector.Info{
@@ -2260,6 +2288,8 @@ func (o *updateOrchestrator) disconnectRegistriesBeforeRecreate() {
 		clusterInfo,
 		discoverRegistriesBeforeDelete(o.cmd, clusterInfo),
 	)
+
+	return nil
 }
 
 // finishRecreateFlow keeps successful recreation finalization separate from the

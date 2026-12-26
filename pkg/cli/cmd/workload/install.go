@@ -44,12 +44,12 @@ func runInstall(cmd *cobra.Command, args []string) error {
 	releaseName := args[0]
 	chartName := args[1]
 
-	kubeconfigPath, err := kubeconfig.GetKubeconfigPath(cmd)
+	kubeconfigPath, kubeContext, err := kubeconfig.GetTarget(cmd)
 	if err != nil {
 		return fmt.Errorf("resolve kubeconfig: %w", err)
 	}
 
-	client, err := helm.NewClient(kubeconfigPath, "")
+	client, err := helm.NewClient(kubeconfigPath, kubeContext)
 	if err != nil {
 		return fmt.Errorf("create helm client: %w", err)
 	}

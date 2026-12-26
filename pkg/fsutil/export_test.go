@@ -1,6 +1,10 @@
 package fsutil
 
-import "os"
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+)
 
 // AtomicWriteFileWithRename exposes AtomicWriteFile with an injected rename so
 // black-box tests can simulate a rename failure on any platform.
@@ -34,7 +38,48 @@ func ReplacementOwner(path, sudoUID string, owners map[string]FileOwner) (FileOw
 
 // OwnerOf exposes the owner read from the filesystem.
 func OwnerOf(path string) (FileOwner, bool) {
-	found, exists := ownerOf(path)
+	info, err := os.Lstat(path)
+	if err != nil {
+		return FileOwner{}, false
+	}
+
+	found, exists := ownerFrom(info)
 
 	return FileOwner{UID: found.uid, GID: found.gid, IsFile: found.regular}, exists
+}
+
+// NewFileOwner exposes the owner that a new file at path gets, read from the filesystem.
+func NewFileOwner(path, sudoUID string) (FileOwner, bool) {
+	folder, err := os.OpenRoot(filepath.Dir(path))
+	if err != nil {
+		return FileOwner{}, false
+	}
+
+	defer func() { _ = folder.Close() }()
+
+	chosen, found := newFileOwner(path, sudoUID, ownersIn(folder, path))
+
+	return FileOwner{UID: chosen.uid, GID: chosen.gid}, found
+}
+
+// IsOnlyEntry opens the file or folder called name in dir, runs change, and exposes the check that
+// comes before its owner is set.
+func IsOnlyEntry(dir, name string, change func()) (bool, error) {
+	folder, err := os.OpenRoot(dir)
+	if err != nil {
+		return false, fmt.Errorf("open folder: %w", err)
+	}
+
+	defer func() { _ = folder.Close() }()
+
+	file, err := folder.Open(name)
+	if err != nil {
+		return false, fmt.Errorf("open entry: %w", err)
+	}
+
+	defer func() { _ = file.Close() }()
+
+	change()
+
+	return isOnlyEntry(folder, file), nil
 }

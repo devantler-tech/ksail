@@ -174,7 +174,9 @@ func SetupInstance(
 		ctx = context.Background()
 	}
 
-	restConfig, err := loadRESTConfig(kubeconfig, "")
+	// The selected context can be another cluster, which would then get the resources and
+	// keys of this one.
+	restConfig, err := loadRESTConfig(kubeconfig, clusterCfg.Spec.Cluster.Connection.Context)
 	if err != nil {
 		return err
 	}
@@ -193,13 +195,13 @@ func SetupInstance(
 //nolint:contextcheck // context passed from caller
 func WaitForFluxReady(
 	ctx context.Context,
-	kubeconfig string,
+	kubeconfig, kubeContext string,
 ) error {
 	if ctx == nil {
 		ctx = context.Background()
 	}
 
-	restConfig, err := loadRESTConfig(kubeconfig, "")
+	restConfig, err := loadRESTConfig(kubeconfig, kubeContext)
 	if err != nil {
 		return err
 	}

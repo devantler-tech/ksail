@@ -4,8 +4,39 @@ import (
 	"fmt"
 
 	dockerclient "github.com/devantler-tech/ksail/v7/pkg/client/docker"
+	"github.com/devantler-tech/ksail/v7/pkg/svc/provisioner/registry"
 	"github.com/spf13/cobra"
 )
+
+// DisconnectLocalRegistry detaches the local registry of a cluster from a network. It looks the
+// registry up by its exact name, so it also finds one that DiscoverRegistriesByNetwork misses, such
+// as one made from an earlier version of the registry image. A missing registry is no error.
+func DisconnectLocalRegistry(
+	cmd *cobra.Command,
+	networkName string,
+	clusterName string,
+	cleanupDeps CleanupDependencies,
+) error {
+	if networkName == "" {
+		return nil
+	}
+
+	return cleanupDeps.DockerInvoker(cmd, func(dockerClient dockerclient.Client) error {
+		registryMgr, err := dockerclient.NewRegistryManager(dockerClient)
+		if err != nil {
+			return fmt.Errorf("failed to create registry manager: %w", err)
+		}
+
+		err = registryMgr.DisconnectFromNetwork(
+			cmd.Context(), registry.BuildLocalRegistryName(clusterName), networkName,
+		)
+		if err != nil {
+			return fmt.Errorf("failed to disconnect the local registry: %w", err)
+		}
+
+		return nil
+	})
+}
 
 // DisconnectRegistriesByInfo detaches the given registries from a network.
 //

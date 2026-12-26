@@ -3,6 +3,7 @@ package kindprovisioner
 import (
 	"context"
 
+	"github.com/devantler-tech/ksail/v7/pkg/svc/provisioner/registry"
 	"k8s.io/client-go/kubernetes"
 	"sigs.k8s.io/kind/pkg/apis/config/v1alpha4"
 	"sigs.k8s.io/kind/pkg/log"
@@ -72,4 +73,19 @@ func (k *Provisioner) WithRetainOnFailureForTest(retain bool) {
 // ReconcileNestedKindNetworkForTest exposes reconcileNestedKindNetwork for unit testing.
 func ReconcileNestedKindNetworkForTest(ctx context.Context, client nestedNetworkClient) error {
 	return reconcileNestedKindNetwork(ctx, client)
+}
+
+// HostsToConfigureForTest returns the registry hosts that KSail configures on the running nodes.
+func HostsToConfigureForTest(
+	kindConfig *v1alpha4.Cluster,
+	mirrorSpecs []registry.MirrorSpec,
+) []string {
+	entries := getEntriesToInject(kindConfig, mirrorSpecs)
+
+	hosts := make([]string, 0, len(entries))
+	for _, entry := range entries {
+		hosts = append(hosts, entry.Host)
+	}
+
+	return hosts
 }

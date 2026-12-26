@@ -66,6 +66,10 @@ func getEntriesToInject(
 	}
 
 	mountedHosts := buildMountedHostsSet(kindConfig)
+	if mountedHosts[allRegistryHosts] {
+		return nil
+	}
+
 	entries := registry.BuildMirrorEntries(mirrorSpecs, clusterName, nil, nil, nil)
 
 	var entriesToInject []registry.MirrorEntry
@@ -102,6 +106,9 @@ func getKindNodesForCluster(
 	return nodes, nil
 }
 
+// allRegistryHosts stands for every host in the set of mounted ones: the user mounted the whole folder.
+const allRegistryHosts = "*"
+
 // buildMountedHostsSet returns a set of registry hosts that have extraMounts configured
 // in the Kind config. These hosts have scaffolded hosts.toml files that will be mounted
 // directly into the containers.
@@ -117,15 +124,18 @@ func buildMountedHostsSet(kindConfig *v1alpha4.Cluster) map[string]bool {
 	for _, node := range kindConfig.Nodes {
 		for _, mount := range node.ExtraMounts {
 			// Check if this mount is for containerd certs.d
-			if after, ok := strings.CutPrefix(mount.ContainerPath, certsPrefix); ok {
+			if after, ok := strings.CutPrefix(mount.ContainerPath+"/", certsPrefix); ok {
 				// Extract the registry host from the path
 				// e.g., /etc/containerd/certs.d/docker.io -> docker.io
 				host := after
 
-				host = strings.TrimSuffix(host, "/")
-				if host != "" {
-					mountedHosts[host] = true
+				// A single file of the host may be mounted: docker.io/hosts.toml
+				host, _, _ = strings.Cut(host, "/")
+				if host == "" {
+					host = allRegistryHosts
 				}
+
+				mountedHosts[host] = true
 			}
 		}
 	}

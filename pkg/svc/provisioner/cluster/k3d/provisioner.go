@@ -78,6 +78,9 @@ type Provisioner struct {
 	// is blamed on Docker only when Docker really cannot be reached. It is a seam
 	// so tests can choose the answer. Defaults to defaultRuntimeReachable.
 	runtimeReachable func() error
+	// runningImage returns the image the cluster's servers run, or "" when it is not known. It is
+	// a seam so tests need no Docker. Nil means that the nodes are not in the local Docker.
+	runningImage func(ctx context.Context, clusterName string) (string, error)
 }
 
 // NewProvisioner constructs a new command-backed provisioner.
@@ -126,6 +129,7 @@ func NewProvisioner(
 		waitForReady:               k8s.WaitForClusterReady,
 		fetchKubeconfig:            fetchKubeconfig,
 		runtimeReachable:           defaultRuntimeReachable,
+		runningImage:               runningK3sImage,
 	}
 	prov.listClustersRaw = prov.defaultListClustersRaw
 
