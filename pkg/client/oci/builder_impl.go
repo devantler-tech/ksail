@@ -8,6 +8,8 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"net"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -67,15 +69,46 @@ func NewWorkloadArtifactBuilder() *Builder {
 	return &Builder{}
 }
 
-// parseOCIReference creates an OCI reference from endpoint, repository, and version.
+// isLocalEndpoint reports whether the endpoint is on this machine or in a private network, judged by
+// its address or name alone. Such registries usually have no HTTPS. A name without a dot is a
+// container, and the listed endings are reserved, so no public registry has them. The name is not
+// looked up, because the network could answer anything.
+func isLocalEndpoint(endpoint string) bool {
+	host, _, err := net.SplitHostPort(endpoint)
+	if err != nil {
+		host = strings.Trim(endpoint, "[]")
+	}
+
+	addr, err := netip.ParseAddr(host)
+	if err == nil {
+		return addr.IsLoopback() || addr.IsPrivate() || addr.IsUnspecified()
+	}
+
+	host = strings.ToLower(strings.TrimSuffix(host, "."))
+	_, ending, hasDot := strings.CutLast(host, ".")
+
+	return !hasDot ||
+		slices.Contains([]string{"internal", "local", "localhost", "svc", "test"}, ending)
+}
+
+// parseOCIReference creates an OCI reference from endpoint, repository, and version. Only a local
+// registry may use plain HTTP.
 func parseOCIReference(endpoint, repository, version string) (name.Reference, error) {
-	ref, err := name.ParseReference(
-		fmt.Sprintf("%s/%s:%s", endpoint, repository, version),
-		name.WeakValidation,
-		name.Insecure,
-	)
+	address := fmt.Sprintf("%s/%s:%s", endpoint, repository, version)
+
+	ref, err := name.ParseReference(address, name.WeakValidation)
 	if err != nil {
 		return nil, fmt.Errorf("parse reference: %w", err)
+	}
+
+	// The registry is not always the endpoint: "myorg/app" is a repository on Docker Hub.
+	if !isLocalEndpoint(ref.Context().RegistryStr()) {
+		return ref, nil
+	}
+
+	ref, err = name.ParseReference(address, name.WeakValidation, name.Insecure)
+	if err != nil {
+		return nil, fmt.Errorf("parse local reference: %w", err)
 	}
 
 	return ref, nil
