@@ -34,6 +34,8 @@ ksail cluster backup ./backup.tar.gz --exclude-types events,pods
 ksail cluster backup ./backup.tar.gz --compression 9
 ```
 
+If KSail can't read one of the resource types, the backup fails and says which. It writes no archive and leaves an older one as it is. For example, your account may not be allowed to list Secrets. To back up the rest, leave that type out with `--exclude-types secrets`.
+
 ## Restoring
 
 Resources are restored in dependency order — CRDs first, then namespaces, storage, and finally workloads — so nothing lands before what it depends on. When a resource already exists in the target cluster, `--existing-resource-policy` decides what happens:
