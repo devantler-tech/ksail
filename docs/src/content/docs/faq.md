@@ -214,6 +214,10 @@ KSail is **source-available**, not open source by the [OSI definition](https://o
 
 The [PolyForm Shield license](https://polyformproject.org/licenses/shield/1.0.0) defines competition broadly: goods and services compete even across different interfaces, platforms, or programming languages, and even when provided free of charge. If you market a product as a practical substitute for KSail, it competes.
 
+### May I use the KSail name?
+
+The license covers the code, not the name. You may say that your work uses KSail or is compatible with it. Please don't name your own product after KSail, or suggest that Devantler Tech made or approved it.
+
 ### How does the license affect contributors?
 
 By submitting a pull request, you agree that your contribution is licensed under PolyForm Shield 1.0.0. Any third-party code included in contributions must be compatible with this license. See [CONTRIBUTING.md](https://github.com/devantler-tech/ksail/blob/main/CONTRIBUTING.md) for details.
