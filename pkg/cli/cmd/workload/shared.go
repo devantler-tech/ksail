@@ -11,6 +11,7 @@ import (
 
 	"github.com/devantler-tech/ksail/v7/pkg/addressmask"
 	v1alpha1 "github.com/devantler-tech/ksail/v7/pkg/apis/cluster/v1alpha1"
+	"github.com/devantler-tech/ksail/v7/pkg/cli/annotations"
 	"github.com/devantler-tech/ksail/v7/pkg/cli/flags"
 	"github.com/devantler-tech/ksail/v7/pkg/cli/kubeconfig"
 	"github.com/devantler-tech/ksail/v7/pkg/cli/kubeconfighook"
@@ -224,6 +225,8 @@ func wrapWithKubeconfigResolution(cmd *cobra.Command) {
 			return err
 		}
 
+		nameSelectedCluster(cmd, child)
+
 		err = maybeRenewAWSSSO(child)
 		if err != nil {
 			return err
@@ -241,6 +244,26 @@ func wrapWithKubeconfigResolution(cmd *cobra.Command) {
 	}
 
 	cmd.PersistentPreRun = nil
+}
+
+// nameSelectedCluster says which cluster a command is about to change when only the selection in the
+// kubeconfig decides it, and the kubeconfig has more than one. It writes to stderr, because the output
+// of the command can be piped.
+func nameSelectedCluster(owner, child *cobra.Command) {
+	kubeconfigFlag := owner.Flags().Lookup("kubeconfig")
+	contextFlag := owner.Flags().Lookup("context")
+
+	if owner.Annotations[annotations.AnnotationPermission] != permissionWrite ||
+		kubeconfigFlag == nil || contextFlag == nil || contextFlag.Value.String() != "" {
+		return
+	}
+
+	target := &registryhelpers.Clients{Kubeconfig: kubeconfigFlag.Value.String()}
+
+	name, hasOthers := target.TargetContext()
+	if name != "" && hasOthers {
+		writeActivityNotification("using the selected cluster "+name, child.ErrOrStderr())
+	}
 }
 
 // settleTargetFlags gives child its kubeconfig and context. The flags belong to owner, and a sub-command

@@ -17,6 +17,10 @@ import (
 // would replace what that cluster deploys.
 var ErrRegistryOfAnotherCluster = errors.New("the registry belongs to another cluster")
 
+// ErrAnotherClusterSelected is returned when a command would work on another cluster than the project's
+// own one, only because that one is selected in the kubeconfig.
+var ErrAnotherClusterSelected = errors.New("another cluster is selected")
+
 // Project is the project that wants to push. Two projects can configure the same local registry
 // address, and then only the running containers show whose registry answers there.
 type Project struct {
@@ -98,6 +102,32 @@ func checkGitOpsOwner(
 			"- to push there on purpose, set spec.cluster.connection.context to %q",
 		ErrRegistryOfAnotherCluster, address(info), other, opts.Project.ClusterNames[0], other,
 		kubeconfig.CurrentContext, kubeconfig.CurrentContext,
+	)
+}
+
+// CheckSelectedCluster stops when no context is configured, the kubeconfig has the project's own cluster
+// and another one is selected. A push from the project reaches its own cluster through the registry in
+// ksail.yaml, so the command would work on a cluster that did not get the change.
+func CheckSelectedCluster(project *Project, clients *Clients) error {
+	if project == nil || len(project.ClusterNames) == 0 || clients.Context != "" {
+		return nil
+	}
+
+	kubeconfig := clients.loadedKubeconfig()
+
+	other := otherSelectedCluster(kubeconfig, project.ClusterNames)
+	if other == "" {
+		return nil
+	}
+
+	return fmt.Errorf(
+		"%w: ksail.yaml names no context, and the selected context %q is cluster %q, "+
+			"not this project's cluster %q\n"+
+			"- nothing was changed\n"+
+			"- to use your own cluster, select it with 'ksail cluster switch'\n"+
+			"- to use the selected one on purpose, set spec.cluster.connection.context to %q",
+		ErrAnotherClusterSelected, kubeconfig.CurrentContext, other, project.ClusterNames[0],
+		kubeconfig.CurrentContext,
 	)
 }
 

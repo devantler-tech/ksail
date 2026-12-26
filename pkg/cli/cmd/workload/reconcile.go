@@ -64,6 +64,11 @@ func runReconcile(cmd *cobra.Command) error {
 	outputTimer := ctx.OutputTimer
 	tmr := ctx.Timer
 
+	target, err := reconcileTarget(ctx)
+	if err != nil {
+		return err
+	}
+
 	// Determine GitOps engine - use config if set, otherwise auto-detect
 	gitOpsEngine := clusterCfg.Spec.Cluster.GitOpsEngine
 	if gitOpsEngine.IsNone() {
@@ -80,25 +85,13 @@ func runReconcile(cmd *cobra.Command) error {
 		return err
 	}
 
-	cmd.Println()
-	notify.WriteMessage(notify.Message{
-		Type:    notify.TitleType,
-		Emoji:   "🔄",
-		Content: "Trigger Reconciliation...",
-		Writer:  cmd.OutOrStdout(),
-	})
-
+	announceReconcile(cmd, target)
 	tmr.NewStage()
-
-	kubeconfigPath, err := getCanonicalKubeconfigPath(clusterCfg)
-	if err != nil {
-		return err
-	}
 
 	err = runReconcileWithDiagnostics(
 		cmd,
 		clusterCfg,
-		kubeconfigPath,
+		target.Kubeconfig,
 		gitOpsEngine,
 		timeout,
 		outputTimer,
@@ -115,6 +108,42 @@ func runReconcile(cmd *cobra.Command) error {
 	})
 
 	return nil
+}
+
+// announceReconcile says that the reconciliation starts, and on which cluster.
+func announceReconcile(cmd *cobra.Command, target *registryhelpers.Clients) {
+	cmd.Println()
+	notify.WriteMessage(notify.Message{
+		Type:    notify.TitleType,
+		Emoji:   "🔄",
+		Content: "Trigger Reconciliation...",
+		Writer:  cmd.OutOrStdout(),
+	})
+
+	if name, _ := target.TargetContext(); name != "" {
+		writeActivityNotification("using cluster "+name, cmd.OutOrStdout())
+	}
+}
+
+// reconcileTarget is the cluster that reconcile works on. It stops when that is another one than the
+// project's own only because of the selection in the kubeconfig.
+func reconcileTarget(ctx *commandContext) (*registryhelpers.Clients, error) {
+	kubeconfigPath, err := getCanonicalKubeconfigPath(ctx.ClusterCfg)
+	if err != nil {
+		return nil, err
+	}
+
+	target := &registryhelpers.Clients{
+		Kubeconfig: kubeconfigPath,
+		Context:    ctx.ClusterCfg.Spec.Cluster.Connection.Context,
+	}
+
+	err = registryhelpers.CheckSelectedCluster(ctx.Project, target)
+	if err != nil {
+		return nil, fmt.Errorf("check the selected cluster: %w", err)
+	}
+
+	return target, nil
 }
 
 // runReconcileWithDiagnostics retries reconciliation and on failure runs
