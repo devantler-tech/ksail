@@ -151,7 +151,7 @@ func runResolvedDeleteAction(
 	// deletes a cluster it does not own. Read-only operations still work. (ksail#5885, epic #5654.)
 	err := deleteUnmanagedGuardFunc(cmd.Context(), resolved)
 	if err != nil {
-		return err
+		return deleteWithoutNodes(cmd, flags, tmr, resolved, err)
 	}
 
 	// Detect cluster distribution and info before deletion
