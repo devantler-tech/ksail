@@ -398,8 +398,11 @@ func isScaffoldedMirrorFolder(folder, mirrorsDir, host string) bool {
 	}
 
 	// In the project's own folder, KSail also reads a file that the user changed.
-	own, err := filepath.Abs(filepath.Join(".", mirrorsDir, host))
-	if err == nil && own == filepath.Clean(folder) {
+	// Kind reads a relative path from the working directory too.
+	own, ownErr := filepath.Abs(filepath.Join(".", mirrorsDir, host))
+
+	absolute, err := filepath.Abs(folder)
+	if ownErr == nil && err == nil && own == absolute {
 		return true
 	}
 

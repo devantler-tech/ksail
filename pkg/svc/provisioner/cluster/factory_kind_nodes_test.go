@@ -177,9 +177,11 @@ func TestKindMirrorMounts_ChangedFileInTheProject(t *testing.T) {
 		filepath.Join(folder, "hosts.toml"), []byte("server = \"https://a\"\n"), 0o600,
 	))
 
-	config := &v1alpha4.Cluster{Nodes: []v1alpha4.Node{{ExtraMounts: []v1alpha4.Mount{{
-		HostPath: folder, ContainerPath: "/etc/containerd/certs.d/registry.corp",
-	}}}}}
-	clusterprovisioner.ExportRemoveScaffoldedMirrorMounts(config, "mirrors")
-	assert.Empty(t, config.Nodes[0].ExtraMounts)
+	for _, path := range []string{folder, "./mirrors/registry.corp"} {
+		config := &v1alpha4.Cluster{Nodes: []v1alpha4.Node{{ExtraMounts: []v1alpha4.Mount{{
+			HostPath: path, ContainerPath: "/etc/containerd/certs.d/registry.corp",
+		}}}}}
+		clusterprovisioner.ExportRemoveScaffoldedMirrorMounts(config, "mirrors")
+		assert.Empty(t, config.Nodes[0].ExtraMounts, path)
+	}
 }
