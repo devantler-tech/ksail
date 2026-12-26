@@ -452,9 +452,7 @@ jobs:
               - '.github/actions/cleanup-hetzner/**'
               - '.github/scripts/verify-hetzner-absence.sh'
               - '.github/scripts/verify-hetzner-absence.test.sh'
-              - '.github/scripts/probe-hetzner-health-check*.sh'
               - '.github/workflows/verify-hetzner-absence.yaml'
-              - '.github/workflows/probe-hetzner-health-check.yaml'
               - '.github/workflows/ci.yaml'
             gitops-assert-scripts:
               - '.github/scripts/assert-gitops-deployed.sh'
@@ -684,8 +682,6 @@ jobs:
           .github/actions/cleanup-hetzner/cleanup-hetzner.test.sh
           shellcheck .github/scripts/verify-hetzner-absence.sh .github/scripts/verify-hetzner-absence.test.sh
           bash .github/scripts/verify-hetzner-absence.test.sh
-          shellcheck .github/scripts/probe-hetzner-health-check.sh .github/scripts/probe-hetzner-health-check.test.sh
-          PROBE_TEST_SYSTEMD=1 bash .github/scripts/probe-hetzner-health-check.test.sh
 
   gitops-assert-scripts:
     name: 🔐 Validate GitOps And Workload Guards
