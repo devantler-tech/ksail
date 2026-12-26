@@ -44,13 +44,13 @@ func TestUpdateSaysThatDockerIsOff(t *testing.T) {
 }
 
 // KWOK creates no registries through KSail first, so nothing else says that Docker is off.
-//
-//nolint:paralleltest // sets DOCKER_HOST.
 func TestAFailureSaysThatDockerIsOff(t *testing.T) {
 	t.Setenv("DOCKER_HOST", "unix:///no-docker/docker.sock")
 
 	err := cluster.ExportDockerOffOr(
-		dockerHostTestCommand(t), localContext(v1alpha1.DistributionKWOK).ClusterCfg, errCreateFailed,
+		dockerHostTestCommand(t),
+		localContext(v1alpha1.DistributionKWOK).ClusterCfg,
+		errCreateFailed,
 	)
 
 	assert.True(t, docker.IsErrConnectionFailed(err), "got: %v", err)
@@ -58,8 +58,6 @@ func TestAFailureSaysThatDockerIsOff(t *testing.T) {
 }
 
 // A cloud cluster does not use the local Docker, so its error stays as it is.
-//
-//nolint:paralleltest // sets DOCKER_HOST.
 func TestAFailureInTheCloudKeepsItsReason(t *testing.T) {
 	t.Setenv("DOCKER_HOST", "unix:///no-docker/docker.sock")
 

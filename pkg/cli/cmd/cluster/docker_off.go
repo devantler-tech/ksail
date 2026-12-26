@@ -1,7 +1,9 @@
 package cluster
 
 import (
+	"context"
 	"fmt"
+	"time"
 
 	v1alpha1 "github.com/devantler-tech/ksail/v7/pkg/apis/cluster/v1alpha1"
 	"github.com/devantler-tech/ksail/v7/pkg/cli/setup/localregistry"
@@ -9,6 +11,10 @@ import (
 	docker "github.com/docker/docker/client"
 	"github.com/spf13/cobra"
 )
+
+// dockerPingTimeout keeps a Docker that accepts the connection but never answers from holding back
+// the error the user waits for.
+const dockerPingTimeout = 5 * time.Second
 
 // dockerOffOr returns err, or why the local Docker cannot be reached when that is the reason. Some
 // distributions' own tools do not say so, and KWOK's then even reports that no cluster exists.
@@ -26,7 +32,10 @@ func dockerOffOr(
 	}
 
 	dockerErr := localDeps.DockerInvoker(cmd, func(dockerClient dockerclient.Client) error {
-		_, pingErr := dockerClient.Ping(cmd.Context())
+		ctx, cancel := context.WithTimeout(cmd.Context(), dockerPingTimeout)
+		defer cancel()
+
+		_, pingErr := dockerClient.Ping(ctx)
 
 		return pingErr //nolint:wrapcheck // wrapped below, with every other error of the invoker.
 	})
