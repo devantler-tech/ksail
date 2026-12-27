@@ -125,6 +125,23 @@ func ExportLoadImageConfig(cmd *cobra.Command) (*v1alpha1.Cluster, error) {
 	return ctx.ClusterCfg, nil
 }
 
+// ExportLoadImageTarget returns the cluster that image export and import reach with these flags.
+func ExportLoadImageTarget(cmd *cobra.Command, args []string) (*v1alpha1.Connection, error) {
+	cfgManager := createImageConfigManager(cmd)
+
+	err := cmd.ParseFlags(args)
+	if err != nil {
+		return nil, err //nolint:wrapcheck // test export
+	}
+
+	ctx, err := initImageCommandContext(cmd, cfgManager)
+	if err != nil {
+		return nil, err
+	}
+
+	return &ctx.ClusterCfg.Spec.Cluster.Connection, nil
+}
+
 // ExportPollUntilApplicationReady exposes the production ArgoCD polling path.
 func ExportPollUntilApplicationReady(
 	ctx context.Context,
