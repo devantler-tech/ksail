@@ -283,6 +283,13 @@ func TestAgentNodeNames(t *testing.T) {
 			want:     []string{"k3d-mycluster-agent-0"},
 		},
 		{
+			// What k3d makes of the name "k3d-mycluster-agent-1".
+			name:     "counts a node that an update added",
+			existing: []string{"k3d-mycluster-agent-0", "k3d-k3d-mycluster-agent-1-0"},
+			count:    1,
+			want:     []string{"k3d-mycluster-agent-2"},
+		},
+		{
 			name:     "zero count yields no names",
 			existing: []string{"k3d-mycluster-agent-0"},
 			count:    0,
@@ -299,5 +306,32 @@ func TestAgentNodeNames(t *testing.T) {
 			)
 			assert.Equal(t, testCase.want, got)
 		})
+	}
+}
+
+// An update removes agents from the end of this list, so another cluster's nodes must never be in it.
+func TestAgentNames(t *testing.T) {
+	t.Parallel()
+
+	const nodeList = `[
+		{"name": "k3d-dev-lab-agent-0", "role": "agent", "runtimeLabels": {"k3d.cluster": "dev-lab"}},
+		{"name": "k3d-dev-agent-10", "role": "agent", "runtimeLabels": {"k3d.cluster": "dev"}},
+		{"name": "k3d-k3d-dev-agent-11-0", "role": "agent", "runtimeLabels": {"k3d.cluster": "dev"}},
+		{"name": "/k3d-dev-agent-2", "role": "agent", "runtimeLabels": {"k3d.cluster": "dev"}},
+		{"name": "k3d-own-name-0", "role": "agent", "runtimeLabels": {"k3d.cluster": "dev"}},
+		{"name": "k3d-dev-server-0", "role": "server", "runtimeLabels": {"k3d.cluster": "dev"}},
+		{"name": "k3d-dev-registry", "role": "registry"}
+	]`
+
+	for cluster, want := range map[string][]string{
+		"dev": {
+			"k3d-own-name-0", "k3d-dev-agent-2", "k3d-dev-agent-10", "k3d-k3d-dev-agent-11-0",
+		},
+		"dev-lab": {"k3d-dev-lab-agent-0"},
+		"de":      nil,
+	} {
+		agents, err := k3dprovisioner.AgentNamesForTest(nodeList, cluster)
+		require.NoError(t, err)
+		assert.Equal(t, want, agents, cluster)
 	}
 }
