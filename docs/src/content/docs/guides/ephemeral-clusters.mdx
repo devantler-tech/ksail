@@ -23,6 +23,8 @@ ksail cluster create --ttl 2h
 
 Pressing `Ctrl+C` (or sending `SIGINT`/`SIGTERM`) cancels the TTL wait and leaves the cluster running. This lets you extend a session — just delete the cluster manually when you're done.
 
+Only the cluster that this command created is deleted. If you delete it earlier and create another with the same name, the first command says so when its time is up and leaves the new cluster alone.
+
 > [!IMPORTANT]
 > TTL deletion only runs while the `ksail cluster create` process is alive. If you close the terminal or kill the process, the cluster is **not** auto-deleted. Use `ksail cluster delete` to clean up manually.
 

@@ -1,0 +1,269 @@
+package cluster_test
+
+import (
+	"bytes"
+	"context"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/devantler-tech/ksail/v7/pkg/apis/cluster/v1alpha1"
+	"github.com/devantler-tech/ksail/v7/pkg/cli/cmd/cluster"
+	clusterprovisioner "github.com/devantler-tech/ksail/v7/pkg/svc/provisioner/cluster"
+	"github.com/devantler-tech/ksail/v7/pkg/svc/state"
+	"github.com/spf13/cobra"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+const (
+	replacedClusterName = "dev"
+	replacedClusterTTL  = 2 * time.Second
+	saysReplaced        = "was deleted or replaced after this command created it"
+)
+
+// deleteRecorder is a provisioner, and the factory that returns it, that notes what is deleted.
+type deleteRecorder struct {
+	fakeProvisioner
+
+	deleted []string
+}
+
+func (r *deleteRecorder) Delete(_ context.Context, name string) error {
+	r.deleted = append(r.deleted, name)
+
+	return nil
+}
+
+func (r *deleteRecorder) Create(
+	context.Context,
+	*v1alpha1.Cluster,
+) (clusterprovisioner.Provisioner, any, error) {
+	return deleteRecorderProvisioner{r}, nil, nil
+}
+
+// deleteRecorderProvisioner is the provisioner half: a factory and a provisioner both have Create.
+type deleteRecorderProvisioner struct{ *deleteRecorder }
+
+func (deleteRecorderProvisioner) Create(context.Context, string) error { return nil }
+
+// ttlCommand returns a create command that waits for replacedClusterTTL, and its output.
+func ttlCommand(t *testing.T) (*cobra.Command, *bytes.Buffer) {
+	t.Helper()
+
+	cmd := &cobra.Command{Use: "create"}
+	cmd.Flags().String("ttl", "", "")
+	require.NoError(t, cmd.Flags().Set("ttl", replacedClusterTTL.String()))
+
+	output := &bytes.Buffer{}
+	cmd.SetOut(output)
+	cmd.SetErr(output)
+	cmd.SetContext(t.Context())
+
+	return cmd, output
+}
+
+// TestTTLDeletesOnlyTheClusterItCreated covers #9358: the timer of a deleted cluster also deleted a
+// newer cluster of the same name.
+//
+//nolint:paralleltest // mutates HOME and shared test hooks.
+func TestTTLDeletesOnlyTheClusterItCreated(t *testing.T) {
+	distributions := map[v1alpha1.Distribution]v1alpha1.Provider{
+		v1alpha1.DistributionVanilla:  v1alpha1.ProviderDocker,
+		v1alpha1.DistributionK3s:      v1alpha1.ProviderDocker,
+		v1alpha1.DistributionTalos:    v1alpha1.ProviderHetzner,
+		v1alpha1.DistributionVCluster: v1alpha1.ProviderDocker,
+		v1alpha1.DistributionKWOK:     v1alpha1.ProviderDocker,
+	}
+
+	for distribution, provider := range distributions {
+		t.Run(string(distribution)+" replaced", func(t *testing.T) {
+			deleted, output, err := waitWhile(t, distribution, provider, func() {
+				require.NoError(t, state.DeleteClusterState(replacedClusterName))
+				require.NoError(t, state.SaveClusterTTL(replacedClusterName, 3*time.Hour))
+			})
+			require.NoError(t, err)
+			assert.Empty(t, deleted, "the newer cluster must be left alone")
+			assert.Contains(t, output, saysReplaced)
+
+			ttl, err := state.LoadClusterTTL(replacedClusterName)
+			require.NoError(t, err)
+			assert.Equal(t, "3h0m0s", ttl.Duration, "the newer cluster keeps its own TTL")
+		})
+	}
+}
+
+// TestTTLChecksTheRecordedCluster covers what else the timer can find when its time is up (#9358).
+//
+//nolint:paralleltest // mutates HOME and shared test hooks.
+func TestTTLChecksTheRecordedCluster(t *testing.T) {
+	vanilla, docker := v1alpha1.DistributionVanilla, v1alpha1.ProviderDocker
+
+	t.Run("deleted, or replaced by one without a TTL", func(t *testing.T) {
+		deleted, output, err := waitWhile(t, vanilla, docker, func() {
+			require.NoError(t, state.DeleteClusterState(replacedClusterName))
+		})
+		require.NoError(t, err)
+		assert.Empty(t, deleted)
+		assert.Contains(t, output, saysReplaced)
+	})
+
+	t.Run("unreadable TTL", func(t *testing.T) {
+		deleted, _, err := waitWhile(t, vanilla, docker, func() {
+			home, homeErr := os.UserHomeDir()
+			require.NoError(t, homeErr)
+			require.NoError(t, os.WriteFile(
+				filepath.Join(home, ".ksail", "clusters", replacedClusterName, "ttl.json"),
+				[]byte("{"), 0o600,
+			))
+		})
+		require.ErrorContains(t, err, "still the cluster this command created")
+		assert.Empty(t, deleted)
+	})
+
+	t.Run("still the same cluster", func(t *testing.T) {
+		deleted, output, err := waitWhile(t, vanilla, docker, func() {})
+		require.NoError(t, err)
+		assert.Equal(t, []string{replacedClusterName}, deleted)
+		assert.Contains(t, output, "auto-destroyed after TTL expiry")
+	})
+}
+
+// waitWhile runs the wait of `create --ttl` and calls during once the TTL is recorded. It returns
+// the names of the clusters deleted when the time was up, the output and the command's error.
+func waitWhile(
+	t *testing.T,
+	distribution v1alpha1.Distribution,
+	provider v1alpha1.Provider,
+	during func(),
+) ([]string, string, error) {
+	t.Helper()
+	t.Setenv("HOME", t.TempDir())
+
+	recorder := &deleteRecorder{}
+	t.Cleanup(cluster.SetProvisionerFactoryForTests(recorder))
+
+	clusterCfg := &v1alpha1.Cluster{}
+	clusterCfg.Spec.Cluster.Distribution = distribution
+	clusterCfg.Spec.Cluster.Provider = provider
+
+	cmd, output := ttlCommand(t)
+	done := make(chan error, 1)
+
+	go func() { done <- cluster.ExportMaybeWaitForTTL(cmd, replacedClusterName, clusterCfg) }()
+
+	require.Eventually(t, func() bool {
+		_, err := state.LoadClusterTTL(replacedClusterName)
+
+		return err == nil
+	}, replacedClusterTTL, time.Millisecond)
+
+	during()
+
+	err := <-done
+
+	return recorder.deleted, output.String(), err
+}
+
+// TestTTLNotRecordedLeavesTheClusterRunning proves that a TTL which cannot be recorded never ends in
+// a deletion by name alone (#9358).
+//
+//nolint:paralleltest // mutates HOME and shared test hooks.
+func TestTTLNotRecordedLeavesTheClusterRunning(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	require.NoError(t, os.WriteFile(filepath.Join(home, ".ksail"), nil, 0o600))
+
+	recorder := &deleteRecorder{}
+	t.Cleanup(cluster.SetProvisionerFactoryForTests(recorder))
+
+	cmd, output := ttlCommand(t)
+
+	require.NoError(
+		t, cluster.ExportMaybeWaitForTTL(cmd, replacedClusterName, &v1alpha1.Cluster{}),
+	)
+	assert.Empty(t, recorder.deleted)
+	assert.Contains(t, output.String(), "will not be auto-destroyed")
+}
+
+// TestCreateSetsAsideTheTTLOfAnEarlierCluster proves that the TTL of a cluster removed without KSail
+// is not taken for the new cluster's (#9358), and that a failed create gives it back.
+//
+//nolint:paralleltest // mutates HOME.
+func TestCreateSetsAsideTheTTLOfAnEarlierCluster(t *testing.T) {
+	tests := map[string]struct {
+		created bool
+		wantErr error
+	}{
+		"created":         {created: true, wantErr: state.ErrTTLNotSet},
+		"creation failed": {created: false, wantErr: nil},
+	}
+
+	for name, testCase := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Setenv("HOME", t.TempDir())
+
+			clusterCfg := &v1alpha1.Cluster{}
+			clusterCfg.Spec.Cluster.Distribution = v1alpha1.DistributionKWOK
+
+			require.NoError(t, state.SaveClusterTTL(replacedClusterName, time.Hour))
+
+			before, err := state.LoadClusterTTL(replacedClusterName)
+			require.NoError(t, err)
+
+			cmd, _ := ttlCommand(t)
+			settle := cluster.ExportSetAsideEarlierTTL(cmd, replacedClusterName, clusterCfg)
+
+			_, err = state.LoadClusterTTL(replacedClusterName)
+			require.ErrorIs(t, err, state.ErrTTLNotSet, "it must not count during the creation")
+
+			settle(testCase.created, nil)
+
+			after, err := state.LoadClusterTTL(replacedClusterName)
+			require.ErrorIs(t, err, testCase.wantErr)
+
+			if testCase.wantErr == nil {
+				assert.Equal(t, before, after)
+			}
+		})
+	}
+}
+
+// TestEKSTTLFollowsTheCluster covers the two ways an EKS cluster is replaced: a new create drops the
+// earlier TTL of its own region only, and a recreating update keeps it (#9358).
+//
+//nolint:paralleltest // mutates HOME.
+func TestEKSTTLFollowsTheCluster(t *testing.T) {
+	ctx := managedEKSComponentContext(replacedClusterName)
+
+	t.Run("new create", func(t *testing.T) {
+		t.Setenv("HOME", t.TempDir())
+		seedSameNamedEKSTTLs(t, replacedClusterName)
+
+		cmd, _ := ttlCommand(t)
+		cluster.ExportSetAsideEarlierTTL(cmd, replacedClusterName, ctx.ClusterCfg)(
+			true, ctx.EKSConfig,
+		)
+
+		_, err := state.LoadEKSClusterTTL(replacedClusterName, eksTTLRegionNorth)
+		require.ErrorIs(t, err, state.ErrTTLNotSet)
+
+		_, err = state.LoadEKSClusterTTL(replacedClusterName, eksTTLRegionEast)
+		require.NoError(t, err, "another region's TTL must be left alone")
+	})
+
+	t.Run("recreating update", func(t *testing.T) {
+		t.Setenv("HOME", t.TempDir())
+		require.NoError(t, state.SaveEKSClusterTTL(replacedClusterName, eksTTLRegionNorth, time.Hour))
+
+		before, err := state.LoadEKSClusterTTL(replacedClusterName, eksTTLRegionNorth)
+		require.NoError(t, err)
+
+		require.NoError(t, cluster.ExportClearDeletedEKSState(ctx, replacedClusterName))
+
+		after, err := state.LoadEKSClusterTTL(replacedClusterName, eksTTLRegionNorth)
+		require.NoError(t, err)
+		assert.Equal(t, before, after)
+	})
+}
