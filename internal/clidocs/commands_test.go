@@ -19,7 +19,11 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-const repositoryRoot = "../.."
+const (
+	repositoryRoot = "../.."
+	// skill teaches AI assistants how to use KSail.
+	skill = "copilot-plugin/skills/ksail/SKILL.md"
+)
 
 var (
 	documentedCommand = regexp.MustCompile("(?m)(?:^[ \t]*|[`$|&;(] *)ksail (-{0,2}[a-z][^\n`]*)")
@@ -34,12 +38,15 @@ var (
 	quoted         = regexp.MustCompile(`"([^"]*)"`)
 	namedVerb      = regexp.MustCompile(`clusterTargetArgs\("([^"]+)"`)
 	appended       = regexp.MustCompile(`"(--[a-z][a-z-]*)"`)
+	// skillGroup is one entry of the skill's command list, with the lines that belong to it.
+	skillGroup = regexp.MustCompile("(?m)^- `ksail ([a-z]+)`:(.*(?:\n  .*)*)")
+	skillName  = regexp.MustCompile("`([a-z]+)`")
 )
 
 func TestDocumentedCommandsExist(t *testing.T) {
 	t.Parallel()
 
-	files := []string{"README.md", "vsce/README.md", "CONTRIBUTING.md"}
+	files := []string{"README.md", "vsce/README.md", "CONTRIBUTING.md", skill}
 	repository := os.DirFS(repositoryRoot)
 
 	err := fs.WalkDir(
@@ -68,6 +75,39 @@ func TestDocumentedCommandsExist(t *testing.T) {
 	}
 
 	require.Greater(t, checked, 400, "the search no longer finds the documented commands")
+}
+
+// TestSkillListsEveryCommand compares the skill's command list with the commands that KSail shows.
+func TestSkillListsEveryCommand(t *testing.T) {
+	t.Parallel()
+
+	_, list, found := strings.Cut(read(t, skill), "\n## Commands\n")
+	require.True(t, found, "the skill has no command list")
+
+	list, _, _ = strings.Cut(list, "\n## ")
+	listed := map[string][]string{}
+
+	for _, group := range skillGroup.FindAllStringSubmatch(list, -1) {
+		for _, name := range skillName.FindAllStringSubmatch(group[2], -1) {
+			listed[group[1]] = append(listed[group[1]], name[1])
+		}
+
+		slices.Sort(listed[group[1]])
+	}
+
+	shown := map[string][]string{}
+
+	for _, group := range newRootCommand().Commands() {
+		for _, command := range group.Commands() {
+			if group.IsAvailableCommand() && command.IsAvailableCommand() {
+				shown[group.Name()] = append(shown[group.Name()], command.Name())
+			}
+		}
+
+		slices.Sort(shown[group.Name()])
+	}
+
+	require.Equal(t, shown, listed)
 }
 
 func TestExtensionCommandsExist(t *testing.T) {

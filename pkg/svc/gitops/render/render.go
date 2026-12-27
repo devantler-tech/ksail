@@ -218,7 +218,7 @@ func expandHelmRelease(
 	for _, child := range fsutil.SplitYAMLDocuments([]byte(manifest)) {
 		result.Documents = append(
 			result.Documents,
-			newDocument(child, parseObjectMeta(child), provenance),
+			newChartDocument(child, helmRelease.GetReleaseNamespace(), provenance),
 		)
 	}
 

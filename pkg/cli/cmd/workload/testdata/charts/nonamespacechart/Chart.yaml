@@ -1,0 +1,6 @@
+apiVersion: v2
+name: nonamespacechart
+description: A minimal chart that leaves the namespace to Helm, as many charts do (offline test fixture).
+type: application
+version: 0.1.0
+appVersion: "1.0.0"

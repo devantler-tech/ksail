@@ -60,7 +60,7 @@ Yes. Use `ksail project init --name <name>` then `ksail cluster create` for each
 
 ### How do I create an ephemeral cluster that auto-destroys?
 
-Use `--ttl` with `ksail cluster create`. The process blocks until the TTL elapses, then auto-deletes the cluster and its state. Press Ctrl+C to cancel the wait and keep the cluster running.
+Use `--ttl` with `ksail cluster create`. The process blocks until the TTL elapses, then auto-deletes the cluster and its state. If you delete the cluster earlier and create another with the same name, the new one is left alone. Press Ctrl+C to cancel the wait and keep the cluster running.
 
 ```bash
 # Cluster auto-destroys after 1 hour

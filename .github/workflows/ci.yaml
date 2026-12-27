@@ -366,9 +366,10 @@ jobs:
               # which only the docs build runs, but not Go generators.
               # Avoid negative patterns — see system-test comment above.
               - 'docs/src/**'
-              # The command check in internal/clidocs reads these two.
+              # The command check in internal/clidocs reads these three.
               - 'README.md'
               - 'CONTRIBUTING.md'
+              - 'copilot-plugin/skills/ksail/SKILL.md'
               - 'docs/public/**'
               - 'docs/tests/**'
               - 'docs/astro.config.*'
@@ -2739,6 +2740,12 @@ jobs:
           distribution: ${{ matrix.distribution }}
           provider: ${{ matrix.provider }}
           args: ${{ matrix.effective-args || matrix.args }}
+
+      # After the cleanup, because it creates clusters of its own and moves the current context.
+      - name: ⏳ Verify that --ttl deletes only its own cluster
+        if: ${{ matrix.distribution == 'KWOK' && matrix.args == '' && steps.system-test.outcome == 'success' }}
+        timeout-minutes: 15
+        uses: $/.github/actions/ksail-test-ttl
 
       - name: 🧹 Stop empty ECR Public fallback
         if: ${{ always() && steps.offline-ecr.outcome == 'success' }}
