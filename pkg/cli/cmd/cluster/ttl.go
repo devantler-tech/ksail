@@ -211,9 +211,7 @@ func dropEarlierTTL(
 
 	if distribution == v1alpha1.DistributionEKS {
 		return func(created bool, eksConfig *clusterprovisioner.EKSConfig) {
-			if created && eksConfig != nil && strings.TrimSpace(eksConfig.Region) != "" {
-				warn(state.DeleteEKSClusterTTL(strings.TrimSpace(eksConfig.Name), eksConfig.Region))
-			}
+			dropEarlierEKSTTL(created, eksConfig, warn)
 		}
 	}
 
@@ -237,6 +235,16 @@ func dropEarlierTTL(
 		if created {
 			warn(state.DeleteClusterTTL(clusterName))
 		}
+	}
+}
+
+func dropEarlierEKSTTL(
+	created bool,
+	eksConfig *clusterprovisioner.EKSConfig,
+	warn func(error),
+) {
+	if created && eksConfig != nil && strings.TrimSpace(eksConfig.Region) != "" {
+		warn(state.DeleteEKSClusterTTL(strings.TrimSpace(eksConfig.Name), eksConfig.Region))
 	}
 }
 

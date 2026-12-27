@@ -237,24 +237,26 @@ func TestCreateDropsTheTTLOfAnEarlierCluster(t *testing.T) {
 			before, err := state.LoadClusterTTL(replacedClusterName)
 			require.NoError(t, err)
 
-			requireTTL := func(want error) {
-				ttl, loadErr := state.LoadClusterTTL(replacedClusterName)
-				require.ErrorIs(t, loadErr, want)
-
-				if want == nil {
-					assert.Equal(t, before, ttl)
-				}
-			}
-
 			cmd, _ := ttlCommand(t)
 			finish := cluster.ExportDropEarlierTTL(
 				cmd, replacedClusterName, &localregistry.Context{ClusterCfg: clusterCfg},
 			)
 
-			requireTTL(testCase.wantDuring)
+			requireEarlierTTL(t, before, testCase.wantDuring)
 			finish(testCase.created, nil)
-			requireTTL(testCase.wantAfter)
+			requireEarlierTTL(t, before, testCase.wantAfter)
 		})
+	}
+}
+
+func requireEarlierTTL(t *testing.T, before *state.TTLInfo, want error) {
+	t.Helper()
+
+	ttl, err := state.LoadClusterTTL(replacedClusterName)
+	require.ErrorIs(t, err, want)
+
+	if want == nil {
+		assert.Equal(t, before, ttl)
 	}
 }
 
