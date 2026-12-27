@@ -276,7 +276,9 @@ func (p *Provisioner) proveRemovalEndpointNames(
 
 		ip, err := hetznerNodeTalosAddress(server)
 		if err != nil {
-			return fmt.Errorf("%w: unresolved survivor address", ErrControlPlaneScaleDownUnsafe)
+			return fmt.Errorf(
+				"%w: unresolved survivor address: %w", ErrControlPlaneScaleDownUnsafe, err,
+			)
 		}
 
 		err = p.proveSurvivorNames(ctx, ip, endpoint, servers[index])
@@ -297,12 +299,24 @@ func (p *Provisioner) proveSurvivorNames(
 	ctx context.Context, nodeIP, endpoint string, target *hcloud.Server,
 ) error {
 	running, err := p.nodeConfigFetcher(ctx, nodeIP)
-	if err != nil || !hasSurvivorEndpoint(running, endpoint) {
+	if err != nil {
+		return fmt.Errorf(
+			"%w: cannot read survivor configuration: %w", ErrControlPlaneScaleDownUnsafe, err,
+		)
+	}
+
+	if !hasSurvivorEndpoint(running, endpoint) {
 		return fmt.Errorf("%w: cannot verify survivor endpoint", ErrControlPlaneScaleDownUnsafe)
 	}
 
 	desired, err := p.talosConfigs.HetznerControlPlane(nodeIP)
-	if err != nil || !hasSurvivorEndpoint(desired, endpoint) {
+	if err != nil {
+		return fmt.Errorf(
+			"%w: cannot render survivor configuration: %w", ErrControlPlaneScaleDownUnsafe, err,
+		)
+	}
+
+	if !hasSurvivorEndpoint(desired, endpoint) {
 		return fmt.Errorf("%w: cannot render survivor endpoint", ErrControlPlaneScaleDownUnsafe)
 	}
 

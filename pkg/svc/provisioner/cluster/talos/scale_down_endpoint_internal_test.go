@@ -630,11 +630,48 @@ func TestScaleDownRenderAddresses(t *testing.T) {
 	}
 }
 
+// Without an endpoint, the names are checked against the one the configuration already has.
+func TestScaleDownRenderUsesTheConfiguredEndpoint(t *testing.T) {
+	t.Parallel()
+
+	const direct = "192.0.2.1"
+
+	derived := removalBundle(t, "v1.14.6")
+	configured, err := derived.WithEndpoint(removalVIP)
+	require.NoError(t, err)
+
+	derivedEndpoint, err := derived.EndpointIP()
+	require.NoError(t, err)
+
+	for endpoint, base := range map[string]*settings.Configs{
+		removalVIP: configured, derivedEndpoint: derived,
+	} {
+		render := func(names ...string) (*RenderedMachineConfigs, error) {
+			return RenderMachineConfigs(
+				base,
+				v1alpha1.ProviderHetzner,
+				v1alpha1.OptionsHetzner{FloatingIPEnabled: true},
+				RenderOptions{CertSANs: names},
+			)
+		}
+
+		rendered, err := render(direct, endpoint)
+		require.NoError(t, err)
+		cp, err := configloader.NewFromBytes(rendered.ControlPlane)
+		require.NoError(t, err)
+		require.Subset(t, runningAPIServerCertSANs(cp), []string{endpoint, direct})
+
+		_, err = render(direct, "192.0.2.2")
+		require.ErrorIs(t, err, errAmbiguousRenderNames)
+	}
+}
+
 func TestScaleDownRenderInput(t *testing.T) {
 	t.Parallel()
 
-	opts := RenderOptions{EndpointIP: removalVIP}
-	names, err := opts.firstControlPlaneNames(true)
+	var opts RenderOptions
+
+	names, err := opts.firstControlPlaneNames(true, removalVIP)
 	require.NoError(t, err)
 	require.Empty(t, names)
 
@@ -647,13 +684,13 @@ func TestScaleDownRenderInput(t *testing.T) {
 		{"192.0.2.1", "192.0.2.2", removalVIP},
 	} {
 		opts.CertSANs = invalid
-		_, err = opts.firstControlPlaneNames(true)
+		_, err = opts.firstControlPlaneNames(true, removalVIP)
 		require.ErrorIs(t, err, errAmbiguousRenderNames)
 	}
 
 	// Generic non-floating renders still accept explicitly configured DNS names.
 	opts.CertSANs = []string{removalDNS}
-	names, err = opts.firstControlPlaneNames(false)
+	names, err = opts.firstControlPlaneNames(false, removalVIP)
 	require.NoError(t, err)
 	require.Equal(t, opts.CertSANs, names)
 }

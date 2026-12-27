@@ -34,7 +34,7 @@ type RenderOptions struct {
 	// Empty keeps the endpoint KSail derives from the network CIDR.
 	EndpointIP string
 	// CertSANs is an unordered set for the first control plane only.
-	// Supply the floating IP and that server's direct IP. Empty adds none.
+	// Supply the endpoint (the floating IP) and that server's direct IP. Empty adds none.
 	CertSANs []string
 	// Secrets is the PKI bundle to render with. Nil keeps the freshly generated
 	// bundle, exactly as a first create does.
@@ -84,7 +84,12 @@ func RenderMachineConfigs(
 		token = RenderPlaceholderHcloudToken
 	}
 
-	names, err := opts.firstControlPlaneNames(hetznerOpts.FloatingIPEnabled)
+	endpoint, err := opts.effectiveEndpoint(rendered)
+	if err != nil {
+		return nil, err
+	}
+
+	names, err := opts.firstControlPlaneNames(hetznerOpts.FloatingIPEnabled, endpoint)
 	if err != nil {
 		return nil, err
 	}
@@ -122,17 +127,34 @@ var errAmbiguousRenderNames = errors.New(
 	"for a floating IP, supply only the endpoint and the first control plane's direct IP as certificate SANs",
 )
 
+// effectiveEndpoint is the endpoint the render uses: the given one, or the one the
+// configuration already has.
+func (opts RenderOptions) effectiveEndpoint(configs *talosconfigmanager.Configs) (string, error) {
+	if opts.EndpointIP != "" {
+		return opts.EndpointIP, nil
+	}
+
+	endpoint, err := configs.EndpointIP()
+	if err != nil {
+		return "", fmt.Errorf("resolve the configured endpoint: %w", err)
+	}
+
+	return endpoint, nil
+}
+
 // An inventory of peer addresses cannot identify which one owns the first hostname.
-func (opts RenderOptions) firstControlPlaneNames(floating bool) ([]string, error) {
+func (opts RenderOptions) firstControlPlaneNames(
+	floating bool, endpointIP string,
+) ([]string, error) {
 	if !floating || len(opts.CertSANs) == 0 {
 		return opts.CertSANs, nil
 	}
 
-	if !slices.Contains(opts.CertSANs, opts.EndpointIP) {
+	if !slices.Contains(opts.CertSANs, endpointIP) {
 		return nil, errAmbiguousRenderNames
 	}
 
-	endpoint := net.ParseIP(opts.EndpointIP)
+	endpoint := net.ParseIP(endpointIP)
 
 	var direct net.IP
 
@@ -154,7 +176,7 @@ func (opts RenderOptions) firstControlPlaneNames(floating bool) ([]string, error
 		return nil, errAmbiguousRenderNames
 	}
 
-	return []string{opts.EndpointIP, direct.String()}, nil
+	return []string{endpointIP, direct.String()}, nil
 }
 
 // renderHetznerNode marshals a role config for that role's first Hetzner node,
