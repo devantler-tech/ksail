@@ -198,11 +198,15 @@ func TestCreateDropsTheTTLOfAnEarlierCluster(t *testing.T) {
 		wantAfter    error
 	}{
 		"no cluster exists": {
-			v1alpha1.DistributionTalos, fakeFactory{}, true,
+			v1alpha1.DistributionTalos,
+			fakeFactory{},
+			true,
 			state.ErrTTLNotSet, state.ErrTTLNotSet,
 		},
 		"no cluster exists and the creation fails": {
-			v1alpha1.DistributionTalos, fakeFactory{}, false,
+			v1alpha1.DistributionTalos,
+			fakeFactory{},
+			false,
 			state.ErrTTLNotSet, state.ErrTTLNotSet,
 		},
 		"the creation fails because the cluster exists": {
@@ -212,11 +216,15 @@ func TestCreateDropsTheTTLOfAnEarlierCluster(t *testing.T) {
 			v1alpha1.DistributionKWOK, fakeFactory{exists: true}, true, nil, nil,
 		},
 		"vCluster replaces what is left of one": {
-			v1alpha1.DistributionVCluster, fakeFactory{exists: true}, true,
+			v1alpha1.DistributionVCluster,
+			fakeFactory{exists: true},
+			true,
 			nil, state.ErrTTLNotSet,
 		},
 		"the check fails and the creation succeeds": {
-			v1alpha1.DistributionKWOK, fakeFactory{existsErr: assert.AnError}, true,
+			v1alpha1.DistributionKWOK,
+			fakeFactory{existsErr: assert.AnError},
+			true,
 			nil, state.ErrTTLNotSet,
 		},
 		"the check and the creation fail": {
