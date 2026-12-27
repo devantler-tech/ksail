@@ -195,6 +195,19 @@ func writeUninstallHookWatch(response http.ResponseWriter, request *http.Request
 	}
 }
 
+// serveHookWatch answers a watch on the hook and then reports that Helm is waiting for it.
+func (fixture *uninstallFixture) serveHookWatch(
+	response http.ResponseWriter, request *http.Request, job batchv1.Job,
+) {
+	fixture.hookCompleted = fixture.hookMode == "complete"
+
+	writeUninstallHookWatch(response, request, job)
+
+	if fixture.hookCreated && fixture.onHookWait != nil {
+		fixture.onHookWait()
+	}
+}
+
 func (fixture *uninstallFixture) serveHook(response http.ResponseWriter, request *http.Request) {
 	if request.Method == http.MethodDelete {
 		response.WriteHeader(http.StatusNotFound)
@@ -223,13 +236,7 @@ func (fixture *uninstallFixture) serveHook(response http.ResponseWriter, request
 
 	switch {
 	case request.URL.Query().Get("watch") == "true":
-		fixture.hookCompleted = fixture.hookMode == "complete"
-
-		writeUninstallHookWatch(response, request, job)
-
-		if fixture.hookCreated && fixture.onHookWait != nil {
-			fixture.onHookWait()
-		}
+		fixture.serveHookWatch(response, request, job)
 	case request.URL.Path == "/apis/batch/v1/namespaces/fixture/jobs" && request.Method == http.MethodGet:
 		fixture.hookCompleted = fixture.hookMode == "complete"
 
