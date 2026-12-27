@@ -2744,7 +2744,7 @@ jobs:
       - name: ⏳ Verify that --ttl deletes only its own cluster
         if: ${{ matrix.distribution == 'KWOK' && matrix.args == '' && steps.system-test.outcome == 'success' }}
         timeout-minutes: 15
-        uses: ./.github/actions/ksail-test-ttl
+        uses: $/.github/actions/ksail-test-ttl
 
       - name: 🧹 Stop empty ECR Public fallback
         if: ${{ always() && steps.offline-ecr.outcome == 'success' }}
