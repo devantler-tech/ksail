@@ -32,7 +32,8 @@ const (
 //   - Adding/removing worker (agent) nodes via k3d node commands
 //   - Registry configuration updates via registries.yaml
 //
-// It does NOT support adding/removing server (control-plane) nodes after creation.
+// It does NOT support adding/removing server (control-plane) nodes after creation. DiffConfig
+// reports a different number of them as a notice.
 func (k *Provisioner) Update(
 	ctx context.Context,
 	name string,
@@ -59,7 +60,9 @@ func (k *Provisioner) Update(
 
 // DiffConfig computes the differences between current and desired configurations.
 // For K3d, agent count is compared between the current running state and the
-// desired SimpleConfig, while server count changes are classified as recreate-required.
+// desired SimpleConfig. K3d cannot change the server count, so a different one is a notice. It never
+// asks for a new cluster: the servers may come from "cluster create --control-planes", which no file
+// records, and a recreation would delete the cluster's data (#9362).
 func (k *Provisioner) DiffConfig(
 	ctx context.Context,
 	name string,
@@ -79,6 +82,11 @@ func (k *Provisioner) DiffConfig(
 		return result, fmt.Errorf("failed to count running nodes: %w", err)
 	}
 
+	// Every K3d cluster has a server. Without one, there is no cluster to compare with.
+	if runningServers == 0 {
+		return result, nil
+	}
+
 	desiredAgents := k.simpleCfg.Agents
 	desiredServers := k.simpleCfg.Servers
 
@@ -87,15 +95,16 @@ func (k *Provisioner) DiffConfig(
 		desiredServers = 1
 	}
 
-	// Server (control-plane) changes require recreate — K3d does not support scaling servers
 	if runningServers != desiredServers {
-		result.RecreateRequired = append(result.RecreateRequired, clusterupdate.Change{
-			Field:    "k3d.servers",
-			OldValue: strconv.Itoa(runningServers),
-			NewValue: strconv.Itoa(desiredServers),
-			Category: clusterupdate.ChangeCategoryRecreateRequired,
-			Reason:   "K3d does not support adding/removing server (control-plane) nodes after creation",
-		})
+		result.Notices = append(result.Notices, fmt.Sprintf(
+			"the cluster has a different number of control planes: %d are running, but the project "+
+				"asks for %d. K3d cannot add or remove control planes, so KSail does not change "+
+				"them. To keep them, set 'servers: %d' in k3d.yaml. To change them, run 'ksail "+
+				"cluster delete' and 'ksail cluster create', which deletes the cluster's data",
+			runningServers,
+			desiredServers,
+			runningServers,
+		))
 	}
 
 	// Agent (worker) changes are in-place — K3d supports scaling agents
@@ -252,7 +261,7 @@ func (k *Provisioner) countRunningNodes(
 	ctx context.Context,
 	clusterName string,
 ) (int, int, error) {
-	nodes, err := k.listClusterNodes(ctx, clusterName)
+	nodes, err := k.listNodes(ctx, clusterName)
 	if err != nil {
 		return 0, 0, err
 	}
@@ -383,7 +392,7 @@ func (k *Provisioner) listAgentNodes(
 	ctx context.Context,
 	clusterName string,
 ) ([]string, error) {
-	nodes, err := k.listClusterNodes(ctx, clusterName)
+	nodes, err := k.listNodes(ctx, clusterName)
 	if err != nil {
 		return nil, err
 	}

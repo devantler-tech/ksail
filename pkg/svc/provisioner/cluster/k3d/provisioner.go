@@ -81,6 +81,9 @@ type Provisioner struct {
 	// runningImage returns the image the cluster's servers run, or "" when it is not known. It is
 	// a seam so tests need no Docker. Nil means that the nodes are not in the local Docker.
 	runningImage func(ctx context.Context, clusterName string) (string, error)
+	// listNodes returns the nodes of the cluster. It is a seam so tests need no Docker. Defaults to
+	// listClusterNodes.
+	listNodes func(ctx context.Context, clusterName string) ([]nodeInfo, error)
 }
 
 // NewProvisioner constructs a new command-backed provisioner.
@@ -132,6 +135,7 @@ func NewProvisioner(
 		runningImage:               runningK3sImage,
 	}
 	prov.listClustersRaw = prov.defaultListClustersRaw
+	prov.listNodes = prov.listClusterNodes
 
 	return prov
 }

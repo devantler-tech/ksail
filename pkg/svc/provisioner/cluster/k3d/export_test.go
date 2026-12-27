@@ -2,6 +2,7 @@ package k3dprovisioner
 
 import (
 	"context"
+	"slices"
 	"time"
 
 	"github.com/devantler-tech/ksail/v7/pkg/runner"
@@ -187,6 +188,17 @@ func ApplyPrivilegedPodGuardPolicyForTest(
 // WithRunningImageForTest sets the image that the cluster's servers run.
 func (k *Provisioner) WithRunningImageForTest(image string, err error) *Provisioner {
 	k.runningImage = func(context.Context, string) (string, error) { return image, err }
+
+	return k
+}
+
+// WithNodesForTest sets how many server and agent nodes the cluster runs.
+func (k *Provisioner) WithNodesForTest(servers, agents int) *Provisioner {
+	nodes := slices.Concat(
+		slices.Repeat([]nodeInfo{{Role: "server"}}, servers),
+		slices.Repeat([]nodeInfo{{Role: roleAgent}}, agents),
+	)
+	k.listNodes = func(context.Context, string) ([]nodeInfo, error) { return nodes, nil }
 
 	return k
 }
