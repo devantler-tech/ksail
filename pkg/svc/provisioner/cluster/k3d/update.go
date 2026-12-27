@@ -2,6 +2,7 @@ package k3dprovisioner
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -16,6 +17,7 @@ import (
 	"github.com/devantler-tech/ksail/v7/pkg/svc/provisioner/cluster/clustererr"
 	"github.com/devantler-tech/ksail/v7/pkg/svc/provisioner/cluster/clusterupdate"
 	nodecommand "github.com/k3d-io/k3d/v5/cmd/node"
+	k3dtypes "github.com/k3d-io/k3d/v5/pkg/types"
 )
 
 const (
@@ -343,7 +345,9 @@ func (k *Provisioner) listClusterNodes(
 	return parseClusterNodes(strings.TrimSpace(buf.String()), clusterName)
 }
 
-// parseClusterNodes parses JSON node list output and filters to cluster-specific nodes.
+// parseClusterNodes parses JSON node list output and filters to the cluster's nodes. The label that k3d
+// sets on every node decides. A name can't: "k3d-dev-" also starts the nodes of a cluster "dev-lab", and
+// k3d names a node that KSail adds "k3d-k3d-dev-agent-1-0".
 func parseClusterNodes(output, clusterName string) ([]nodeInfo, error) {
 	if output == "" {
 		return nil, nil
@@ -352,7 +356,7 @@ func parseClusterNodes(output, clusterName string) ([]nodeInfo, error) {
 	var allNodes []struct {
 		Name   string            `json:"name"`
 		Role   string            `json:"role"`
-		Labels map[string]string `json:"labels"`
+		Labels map[string]string `json:"runtimeLabels"`
 	}
 
 	err := json.Unmarshal([]byte(output), &allNodes)
@@ -360,13 +364,10 @@ func parseClusterNodes(output, clusterName string) ([]nodeInfo, error) {
 		return nil, fmt.Errorf("failed to parse node list: %w", err)
 	}
 
-	// Filter to nodes belonging to this cluster based on name prefix
-	prefix := "k3d-" + clusterName + "-"
-
 	var nodes []nodeInfo
 
 	for _, n := range allNodes {
-		if strings.HasPrefix(strings.TrimPrefix(n.Name, "/"), prefix) {
+		if n.Labels[k3dtypes.LabelClusterName] == clusterName {
 			nodes = append(nodes, nodeInfo{
 				Name: strings.TrimPrefix(n.Name, "/"),
 				Role: n.Role,
@@ -377,7 +378,7 @@ func parseClusterNodes(output, clusterName string) ([]nodeInfo, error) {
 	return nodes, nil
 }
 
-// listAgentNodes returns the names of all agent nodes for the cluster, sorted by name.
+// listAgentNodes returns the names of all agent nodes for the cluster, in the order of their numbers.
 func (k *Provisioner) listAgentNodes(
 	ctx context.Context,
 	clusterName string,
@@ -387,6 +388,12 @@ func (k *Provisioner) listAgentNodes(
 		return nil, err
 	}
 
+	return agentNames(nodes, clusterName), nil
+}
+
+// agentNames returns the names of the agent nodes in the order of their numbers, so the end of the list
+// is what was added last. Nodes that KSail did not number come first, so an update removes them last.
+func agentNames(nodes []nodeInfo, clusterName string) []string {
 	var agents []string
 
 	for _, n := range nodes {
@@ -395,9 +402,38 @@ func (k *Provisioner) listAgentNodes(
 		}
 	}
 
-	slices.Sort(agents)
+	index := func(name string) int {
+		number, err := strconv.Atoi(
+			strings.TrimPrefix(numberedAgentName(name, clusterName), agentNamePrefix(clusterName)),
+		)
+		if err != nil {
+			return -1
+		}
 
-	return agents, nil
+		return number
+	}
+
+	slices.SortFunc(agents, func(a, b string) int {
+		return cmp.Or(cmp.Compare(index(a), index(b)), strings.Compare(a, b))
+	})
+
+	return agents
+}
+
+// agentNamePrefix is what comes before the number in the names of a cluster's agent nodes.
+func agentNamePrefix(clusterName string) string {
+	return fmt.Sprintf("k3d-%s-agent-", clusterName)
+}
+
+// numberedAgentName returns the name that KSail gave an agent node. k3d adds a prefix and a number of its
+// own to a node that is added to a running cluster: "k3d-dev-agent-1" becomes "k3d-k3d-dev-agent-1-0".
+func numberedAgentName(nodeName, clusterName string) string {
+	added, isAdded := strings.CutPrefix(nodeName, "k3d-"+agentNamePrefix(clusterName))
+	if !isAdded {
+		return nodeName
+	}
+
+	return agentNamePrefix(clusterName) + strings.TrimSuffix(added, "-0")
 }
 
 // agentNodeNames returns the names for `count` new agent nodes, reclaiming the
@@ -408,12 +444,17 @@ func (k *Provisioner) listAgentNodes(
 // batch-offset scheme, which double-counted (and so skipped indices) once a
 // freshly created node became visible to the next list call.
 func agentNodeNames(existing []string, clusterName string, count int) []string {
-	prefix := fmt.Sprintf("k3d-%s-agent-", clusterName)
-	indices := clusterupdate.AvailableNodeIndices(existing, prefix, 0, count)
+	numbered := make([]string, len(existing))
+	for i, name := range existing {
+		numbered[i] = numberedAgentName(name, clusterName)
+	}
+
+	prefix := agentNamePrefix(clusterName)
+	indices := clusterupdate.AvailableNodeIndices(numbered, prefix, 0, count)
 
 	names := make([]string, len(indices))
 	for i, index := range indices {
-		names[i] = fmt.Sprintf("k3d-%s-agent-%d", clusterName, index)
+		names[i] = prefix + strconv.Itoa(index)
 	}
 
 	return names

@@ -141,6 +141,13 @@ func AgentNodeNamesForTest(existing []string, clusterName string, count int) []s
 	return agentNodeNames(existing, clusterName, count)
 }
 
+// AgentNamesForTest exposes which agent nodes of a "k3d node list" belong to a cluster.
+func AgentNamesForTest(nodeList, clusterName string) ([]string, error) {
+	nodes, err := parseClusterNodes(nodeList, clusterName)
+
+	return agentNames(nodes, clusterName), err
+}
+
 // ResolveNameForTest exposes resolveName for unit testing.
 func (k *Provisioner) ResolveNameForTest(name string) string {
 	return k.resolveName(name)
