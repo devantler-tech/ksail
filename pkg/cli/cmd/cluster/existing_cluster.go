@@ -26,17 +26,41 @@ func checkClusterIsNew(
 		return nil
 	}
 
-	provisioner, _, err := newProvisionerFactory(regCtx).Create(ctx, regCtx.ClusterCfg)
-	if err != nil {
-		return nil //nolint:nilerr // the creation builds the same provisioner and reports this.
-	}
-
-	exists, err := provisioner.Exists(ctx, clusterName)
-	if err != nil || !exists {
-		return nil //nolint:nilerr // the creation reports what is wrong with Docker.
+	if !clusterExists(ctx, regCtx, clusterName) {
+		return nil
 	}
 
 	return fmt.Errorf("%w: %q", clustererr.ErrClusterExists, clusterName)
+}
+
+// clusterExists answers false when the check itself fails: the creation builds the same provisioner
+// and reports what is wrong.
+func clusterExists(
+	ctx context.Context,
+	regCtx *localregistry.Context,
+	clusterName string,
+) bool {
+	exists, err := lookUpCluster(ctx, regCtx, clusterName)
+
+	return err == nil && exists
+}
+
+func lookUpCluster(
+	ctx context.Context,
+	regCtx *localregistry.Context,
+	clusterName string,
+) (bool, error) {
+	provisioner, _, err := newProvisionerFactory(regCtx).Create(ctx, regCtx.ClusterCfg)
+	if err != nil {
+		return false, fmt.Errorf("prepare the check for an existing cluster: %w", err)
+	}
+
+	exists, err := provisioner.Exists(ctx, clusterName)
+	if err != nil {
+		return false, fmt.Errorf("check for an existing cluster: %w", err)
+	}
+
+	return exists, nil
 }
 
 func refusesExistingCluster(distribution v1alpha1.Distribution) bool {
