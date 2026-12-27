@@ -280,6 +280,8 @@ jobs:
               - '.github/actions/free-disk-space/**'
               - '.github/scripts/free-disk-space-early.sh'
               - 'scripts/stage-webui.sh'
+              # The audit records the reviewed tree of web/ui, so any change below it needs a new witness.
+              - 'web/ui/**'
               - 'scripts/go-instrumented.sh'
               - 'otel.instrumentation.go'
               - 'pkg/client/kubescape/**'
