@@ -74,7 +74,7 @@ together; the required harness verifies the three references match.
 
 ### Phase 8 — Time limit (KWOK only)
 
-- **`cluster create --ttl`** (`ttl-own-cluster.sh`) — Runs in the default KWOK job of `ci.yaml`, after the cleanup. One cluster must be deleted when its time is up. Another is deleted and created again under the same name during the wait, and must be kept
+- **`cluster create --ttl`** (`ksail-test-ttl`) — Runs in the default KWOK job of `ci.yaml`, after the cleanup. One cluster must be deleted when its time is up. Another is deleted and created again under the same name during the wait, and must be kept
 
 ## Sub-Action Architecture
 
