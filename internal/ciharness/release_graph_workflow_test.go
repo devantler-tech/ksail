@@ -16,31 +16,9 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-// A release-only edit must run the dependency audit before merge, even though the shared Go
-// validator skips tests when no Go source or module file changed.
-func TestReleaseGraphAuditRunsForReleaseOnlyChanges(t *testing.T) {
-	t.Parallel()
-
-	workflow := readCIWorkflow(t, ".github/workflows/ci.yaml")
-	job, found := workflow.Jobs["release-graph-audit"]
-	require.True(t, found, "release-only changes need a dependency-audit job")
-	assert.Contains(t, job.Needs, "changes")
-	assert.Equal(t, "needs.changes.outputs.release-graph-audit == 'true'", job.If)
-	assert.False(t, job.ContinueOnError)
-	assert.Equal(t, "${{ steps.filter.outputs.release-graph-audit }}",
-		workflow.Jobs["changes"].Outputs["release-graph-audit"])
-
-	filter := findHarnessStep(t, workflow.Jobs["changes"].Steps, "🔍 Filter paths")
-
-	var filters map[string][]string
-	require.NoError(t, yaml.Unmarshal([]byte(stringValue(filter.With["filters"])), &filters))
-	patterns := filters["release-graph-audit"]
-	require.NotEmpty(t, patterns)
-
-	inputs := auditedReleaseInputPaths(t)
-
-	inputs = append(
-		inputs,
+// otherReleaseAuditInputs lists files the release audit reads besides those it keeps a digest of.
+func otherReleaseAuditInputs() []string {
+	return []string{
 		".github/workflows/ci.yaml",
 		"go.mod",
 		"go.sum",
@@ -65,7 +43,31 @@ func TestReleaseGraphAuditRunsForReleaseOnlyChanges(t *testing.T) {
 		"web/ui/package-lock.json",
 		"web/ui/tests/cluster-identity.spec.ts",
 		"internal/ciharness/release_graph_workflow_test.go",
-	)
+	}
+}
+
+// A release-only edit must run the dependency audit before merge, even though the shared Go
+// validator skips tests when no Go source or module file changed.
+func TestReleaseGraphAuditRunsForReleaseOnlyChanges(t *testing.T) {
+	t.Parallel()
+
+	workflow := readCIWorkflow(t, ".github/workflows/ci.yaml")
+	job, found := workflow.Jobs["release-graph-audit"]
+	require.True(t, found, "release-only changes need a dependency-audit job")
+	assert.Contains(t, job.Needs, "changes")
+	assert.Equal(t, "needs.changes.outputs.release-graph-audit == 'true'", job.If)
+	assert.False(t, job.ContinueOnError)
+	assert.Equal(t, "${{ steps.filter.outputs.release-graph-audit }}",
+		workflow.Jobs["changes"].Outputs["release-graph-audit"])
+
+	filter := findHarnessStep(t, workflow.Jobs["changes"].Steps, "🔍 Filter paths")
+
+	var filters map[string][]string
+	require.NoError(t, yaml.Unmarshal([]byte(stringValue(filter.With["filters"])), &filters))
+	patterns := filters["release-graph-audit"]
+	require.NotEmpty(t, patterns)
+
+	inputs := append(auditedReleaseInputPaths(t), otherReleaseAuditInputs()...)
 	for _, input := range inputs {
 		assert.Truef(t, contractFilterMatches(t, patterns, input),
 			"changing only %s must run the shipped dependency audit", input)
