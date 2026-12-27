@@ -16,6 +16,36 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
+// otherReleaseAuditInputs lists files the release audit reads besides those it keeps a digest of.
+func otherReleaseAuditInputs() []string {
+	return []string{
+		".github/workflows/ci.yaml",
+		"go.mod",
+		"go.sum",
+		".github/go-license-policy.json",
+		"LICENSE",
+		"internal/licensepolicy/policy.go",
+		"internal/moduleintegrity/verify.go",
+		"internal/gonotices/bundle.go",
+		".github/go-notice-materials.json",
+		".github/go-notice-receipts.json",
+		"notices/go/cli-linux-amd64/manifest.json",
+		"notices/go/desktop-windows-amd64/THIRD_PARTY_NOTICES.txt",
+		".github/scripts/go-notices.go",
+		".github/scripts/go-notices-release.test.sh",
+		"third_party/otelzap/KSail-PATCH.md",
+		"third_party/go-archive/KSail-PATCH.md",
+		"third_party/cel-go/LICENSE",
+		".govulncheck-allow.txt",
+		"pkg/client/kubescape/cilium_linkage_test.go",
+		"desktop/main.go",
+		"web/ui/package.json",
+		"web/ui/package-lock.json",
+		"web/ui/tests/cluster-identity.spec.ts",
+		"internal/ciharness/release_graph_workflow_test.go",
+	}
+}
+
 // A release-only edit must run the dependency audit before merge, even though the shared Go
 // validator skips tests when no Go source or module file changed.
 func TestReleaseGraphAuditRunsForReleaseOnlyChanges(t *testing.T) {
@@ -37,32 +67,7 @@ func TestReleaseGraphAuditRunsForReleaseOnlyChanges(t *testing.T) {
 	patterns := filters["release-graph-audit"]
 	require.NotEmpty(t, patterns)
 
-	inputs := auditedReleaseInputPaths(t)
-
-	inputs = append(
-		inputs,
-		".github/workflows/ci.yaml",
-		"go.mod",
-		"go.sum",
-		".github/go-license-policy.json",
-		"LICENSE",
-		"internal/licensepolicy/policy.go",
-		"internal/moduleintegrity/verify.go",
-		"internal/gonotices/bundle.go",
-		".github/go-notice-materials.json",
-		".github/go-notice-receipts.json",
-		"notices/go/cli-linux-amd64/manifest.json",
-		"notices/go/desktop-windows-amd64/THIRD_PARTY_NOTICES.txt",
-		".github/scripts/go-notices.go",
-		".github/scripts/go-notices-release.test.sh",
-		"third_party/otelzap/KSail-PATCH.md",
-		"third_party/go-archive/KSail-PATCH.md",
-		"third_party/cel-go/LICENSE",
-		".govulncheck-allow.txt",
-		"pkg/client/kubescape/cilium_linkage_test.go",
-		"desktop/main.go",
-		"internal/ciharness/release_graph_workflow_test.go",
-	)
+	inputs := append(auditedReleaseInputPaths(t), otherReleaseAuditInputs()...)
 	for _, input := range inputs {
 		assert.Truef(t, contractFilterMatches(t, patterns, input),
 			"changing only %s must run the shipped dependency audit", input)
