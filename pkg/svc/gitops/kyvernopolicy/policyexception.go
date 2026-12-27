@@ -83,6 +83,13 @@ func (c celPolicyCompiler) exceptionsFrom(
 			entry.reads = append(entry.reads, reads)
 		}
 
+		// A condition that cannot be evaluated offline is left out later on, so this is
+		// where one that a cluster would not accept is noticed.
+		_, err := c.engine(policy, exception)
+		if err != nil {
+			return nil, err
+		}
+
 		bound = append(bound, entry)
 	}
 
@@ -110,7 +117,7 @@ func (x celException) decide(missing conditionInputs) (*policiesv1beta1.PolicyEx
 	}
 
 	if reason != "" {
-		// Whether it exempts at all is the question, not what it still allows.
+		// Whether it applies is the question here. What it allows then is in scope.
 		known.Spec.Images, known.Spec.AllowedValues = nil, nil
 	}
 
@@ -136,18 +143,29 @@ func (i *conditionInputs) unknownForException(missing conditionInputs) string {
 	}
 }
 
+// scope returns the exception without its conditions: what it allows if it applies.
+func (x celException) scope() *policiesv1beta1.PolicyException {
+	scope := x.DeepCopy()
+	scope.Spec.MatchConditions = nil
+
+	return scope
+}
+
 // celEvaluator evaluates one policy with the exceptions that can be decided, and
 // holds the ones that cannot.
 type celEvaluator struct {
 	engine    vpolengine.Engine
+	decided   []*policiesv1beta1.PolicyException
 	undecided []undecidedException
 }
 
 // undecidedException is an exception that cannot be decided offline. Its engine
-// exempts the documents that the exception may exempt.
+// exempts the documents that the exception may apply to, also when it allows only
+// some images or values for them, as scope says.
 type undecidedException struct {
 	name, reason string
 	engine       vpolengine.Engine
+	scope        *policiesv1beta1.PolicyException
 }
 
 // evaluator returns what evaluates entry's policy when missing is unknown. Most
@@ -161,15 +179,12 @@ func (c celPolicyCompiler) evaluator(
 		return cached, nil
 	}
 
-	var (
-		evaluator celEvaluator
-		decided   []*policiesv1beta1.PolicyException
-	)
+	var evaluator celEvaluator
 
 	for _, exception := range entry.exceptions {
 		known, reason := exception.decide(missing)
 		if reason == "" {
-			decided = append(decided, known)
+			evaluator.decided = append(evaluator.decided, known)
 
 			continue
 		}
@@ -180,11 +195,11 @@ func (c celPolicyCompiler) evaluator(
 		}
 
 		evaluator.undecided = append(evaluator.undecided, undecidedException{
-			name: exceptionName(known), reason: reason, engine: engine,
+			name: exceptionName(known), reason: reason, engine: engine, scope: exception.scope(),
 		})
 	}
 
-	engine, err := c.engine(entry.policy, decided...)
+	engine, err := c.engine(entry.policy, evaluator.decided...)
 	if err != nil {
 		return celEvaluator{}, err
 	}
@@ -232,13 +247,57 @@ func (e *CELEngine) evaluatePolicy(
 		return nil, err
 	}
 
-	violations, err := handleCEL(ctx, evaluator.engine, entry.policy, resource, identity)
+	evaluate := func(engine vpolengine.Engine) ([]Violation, error) {
+		return handleCEL(ctx, engine, entry.policy, resource, identity)
+	}
+
+	violations, err := evaluate(evaluator.engine)
 	if err != nil || len(violations) == 0 || isExempt(violations) {
 		return violations, err
 	}
 
+	open, err := e.compiler.openExceptions(entry.policy, evaluator, violations, evaluate)
+	if err != nil || len(open) == 0 {
+		return violations, err
+	}
+
+	reasons := make([]string, 0, len(open))
+	for _, exception := range open {
+		reasons = append(reasons, fmt.Sprintf(
+			"PolicyException %s may exempt it, but one of its conditions %s",
+			exception.name, exception.reason,
+		))
+	}
+
+	for index, violation := range violations {
+		violations[index] = Violation{
+			Policy: violation.Policy,
+			Rule:   violation.Rule,
+			Message: fmt.Sprintf(
+				"%s; without the exception: %s", strings.Join(reasons, "; "), violation.Message,
+			),
+			Unsupported: true,
+		}
+	}
+
+	return violations, nil
+}
+
+// openExceptions returns the undecided exceptions that may let the document pass
+// that evaluator reports violations for. There are none when it fails even with
+// everything they allow. evaluate evaluates the document in an engine.
+func (c celPolicyCompiler) openExceptions(
+	policy policiesv1beta1.ValidatingPolicyLike,
+	evaluator celEvaluator,
+	violations []Violation,
+	evaluate func(vpolengine.Engine) ([]Violation, error),
+) ([]undecidedException, error) {
+	var open []undecidedException
+
+	allowed := slices.Clone(evaluator.decided)
+
 	for _, exception := range evaluator.undecided {
-		found, err := handleCEL(ctx, exception.engine, entry.policy, resource, identity)
+		found, err := evaluate(exception.engine)
 		if err != nil {
 			return nil, err
 		}
@@ -247,23 +306,44 @@ func (e *CELEngine) evaluatePolicy(
 			continue
 		}
 
-		for index := range violations {
-			violations[index] = Violation{
-				Policy: violations[index].Policy,
-				Rule:   violations[index].Rule,
-				Message: fmt.Sprintf(
-					"PolicyException %s may exempt it, but a condition of it %s; "+
-						"without the exception: %s",
-					exception.name, exception.reason, violations[index].Message,
-				),
-				Unsupported: true,
-			}
+		if len(exception.scope.Spec.Images)+len(exception.scope.Spec.AllowedValues) == 0 {
+			return []undecidedException{exception}, nil
 		}
 
-		break
+		open = append(open, exception)
+		allowed = append(allowed, exception.scope)
 	}
 
-	return violations, nil
+	if len(open) == 0 {
+		return nil, nil
+	}
+
+	// What one of them allows adds to what the others allow.
+	engine, err := c.engine(policy, allowed...)
+	if err != nil {
+		return nil, err
+	}
+
+	found, err := evaluate(engine)
+	if err != nil || failsAnyway(violations, found) {
+		return nil, err
+	}
+
+	return open, nil
+}
+
+// failsAnyway reports whether found, the result with everything that undecided
+// exceptions allow, is as bad as violations, the result without them. An error that
+// the policy ignores is not as bad as a failure that a cluster denies.
+func failsAnyway(violations, found []Violation) bool {
+	blocking := slices.ContainsFunc(violations, func(violation Violation) bool {
+		return violation.Blocking
+	})
+
+	return slices.ContainsFunc(found, func(violation Violation) bool {
+		return violation.ExemptedBy == "" && !violation.Unsupported &&
+			(violation.Blocking || !blocking)
+	})
 }
 
 // handleCEL evaluates policy, compiled in engine, for the creation of resource.

@@ -176,6 +176,8 @@ do. `validate` then lists what is exempt instead of warning about it:
 - Some conditions cannot be decided offline, such as one that looks something up in the cluster or reads
   a requester that is unknown. Such an exception exempts nothing. If the policy fails and only that
   condition is open, `validate` warns that the policy is not evaluable offline and names the exception.
+- An exception with `images` or `allowedValues` allows only those. Anything else still fails, also when
+  one of its conditions cannot be decided.
 
 When the tree renders Flux `Kustomization` objects that read its own `flux-system` source, those
 objects determine which inputs and identities to use:

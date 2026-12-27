@@ -304,7 +304,8 @@ spec:
 	assert.Equal(t, "apps/settings", violations[0].ExemptedBy)
 }
 
-// allowedValuesPolicy denies ConfigMaps whose mode is not one an exception allows.
+// allowedValuesPolicy denies ConfigMaps with a mode, or several joined with a plus
+// sign, that no exception allows.
 const allowedValuesPolicy = `
 apiVersion: policies.kyverno.io/v1
 kind: ValidatingPolicy
@@ -319,7 +320,7 @@ spec:
       operations: ["CREATE"]
       resources: ["configmaps"]
   validations:
-  - expression: "object.data.mode == 'strict' || object.data.mode in exceptions.allowedValues"
+  - expression: "object.data.mode.split('+').all(mode, mode == 'strict' || mode in exceptions.allowedValues)"
     message: "mode is not allowed"
 `
 
@@ -345,13 +346,105 @@ func TestCELEvaluate_ExceptionAllowsOnlyItsValues(t *testing.T) {
 	}
 }
 
+// partialCase is a ConfigMap with mode, and exceptions from policy that allow only
+// some values. wantUnsupported names the ones that may let it pass.
+type partialCase struct {
+	mode, policy    string
+	exceptions      []string
+	wantUnsupported []string
+}
+
+// undecidablePartialExceptions are exceptions that allow only some values and have
+// a condition that cannot be decided offline.
+func undecidablePartialExceptions() map[string]partialCase {
+	const undecidable = "request.userInfo.username == 'flux'"
+
+	allowing := func(name, value string, expressions ...string) string {
+		return strings.Replace(whenAll(expressions...), "name: settings", "name: "+name, 1) +
+			"  allowedValues: ['" + value + "']\n"
+	}
+	relaxed := allowing("settings", "relaxed", undecidable)
+	off := allowing("second", "off", undecidable)
+
+	return map[string]partialCase{
+		"allowed value": {
+			mode: "relaxed", policy: allowedValuesPolicy, exceptions: []string{relaxed},
+			wantUnsupported: []string{"kyverno/settings"},
+		},
+		"another value": {
+			mode: "off", policy: allowedValuesPolicy, exceptions: []string{relaxed},
+		},
+		"allowed value, for another object": {
+			mode: "relaxed", policy: allowedValuesPolicy,
+			exceptions: []string{
+				allowing("settings", "relaxed", undecidable, "object.metadata.name == 'other'"),
+			},
+		},
+		"values that only two exceptions together allow": {
+			mode: "relaxed+off", policy: allowedValuesPolicy, exceptions: []string{relaxed, off},
+			wantUnsupported: []string{"kyverno/settings", "kyverno/second"},
+		},
+		"values that a decided and an undecided exception together allow": {
+			mode: "relaxed+off", policy: allowedValuesPolicy,
+			exceptions: []string{
+				allowing("settings", "relaxed", "object.metadata.name == 'settings'"), off,
+			},
+			wantUnsupported: []string{"kyverno/second"},
+		},
+		"allowed value, and then an error that the policy ignores": {
+			mode: "relaxed", exceptions: []string{relaxed},
+			policy: strings.Replace(
+				allowedValuesPolicy, "spec:\n", "spec:\n  failurePolicy: Ignore\n", 1,
+			) + "  - expression: \"object.data.missing == 'x'\"\n",
+			wantUnsupported: []string{"kyverno/settings"},
+		},
+	}
+}
+
+// What an exception allows still counts when one of its conditions cannot be
+// decided offline: a value that it does not allow fails with or without it.
+func TestCELEvaluate_UndecidableExceptionAllowsOnlyItsValues(t *testing.T) {
+	t.Parallel()
+
+	for name, testCase := range undecidablePartialExceptions() {
+		exceptions := make([]*policiesv1beta1.PolicyException, 0, len(testCase.exceptions))
+		for _, content := range testCase.exceptions {
+			exceptions = append(exceptions, policyException(t, content))
+		}
+
+		engine, err := kyvernopolicy.NewCELEngine(
+			[]policiesv1beta1.ValidatingPolicyLike{validatingPolicy(t, testCase.policy)},
+			nil, exceptions...,
+		)
+		require.NoError(t, err, name)
+
+		violations, err := engine.Evaluate(
+			t.Context(), configMapWithData("default", map[string]any{"mode": testCase.mode}),
+		)
+		require.NoError(t, err, name)
+		require.Len(t, violations, 1, name)
+		assert.Empty(t, violations[0].ExemptedBy, name)
+		assert.Equal(t, len(testCase.wantUnsupported) > 0, violations[0].Unsupported, name)
+		assert.Equal(t, len(testCase.wantUnsupported) == 0, violations[0].Blocking, name)
+
+		for _, exception := range testCase.wantUnsupported {
+			assert.Contains(t, violations[0].Message, "PolicyException "+exception, name)
+		}
+	}
+}
+
 // A cluster does not enforce a policy when the conditions of its exception do
 // not compile, so that is an error, as it is for the policy itself.
 func TestNewCELEngine_UncompilableExceptionIsAnError(t *testing.T) {
 	t.Parallel()
 
-	for _, expression := range []string{"object.metadata.name ==", "object.metadata.name + 1"} {
-		exception := policyException(t, whenAll(expression, "1 + 'a' == 2"))
+	for _, expression := range []string{
+		"object.metadata.name ==",
+		"1 + 'a' == 2",
+		// Unknown offline, but it does not compile whatever the value is.
+		"request.uid == 1",
+	} {
+		exception := policyException(t, whenAll(expression))
 
 		_, err := kyvernopolicy.NewCELEngine(
 			[]policiesv1beta1.ValidatingPolicyLike{requireTeamCEL(t, "v1", "Deny")}, nil, exception,
