@@ -236,13 +236,15 @@ func TestCreateDropsTheTTLOfAnEarlierCluster(t *testing.T) {
 	}
 
 	for name, testCase := range tests {
-		t.Run(name, testCase.check)
+		t.Run(name, func(t *testing.T) {
+			t.Setenv("HOME", t.TempDir())
+			testCase.check(t)
+		})
 	}
 }
 
 func (testCase earlierTTLCase) check(t *testing.T) {
 	t.Helper()
-	t.Setenv("HOME", t.TempDir())
 	t.Cleanup(cluster.SetProvisionerFactoryForTests(testCase.lookUp))
 
 	clusterCfg := &v1alpha1.Cluster{}
