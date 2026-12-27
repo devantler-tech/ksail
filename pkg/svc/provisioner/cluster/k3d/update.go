@@ -99,7 +99,9 @@ func (k *Provisioner) DiffConfig(
 				"asks for %d. K3d cannot add or remove control planes, so KSail does not change "+
 				"them. To keep them, set 'servers: %d' in k3d.yaml. To change them, run 'ksail "+
 				"cluster delete' and 'ksail cluster create', which deletes the cluster's data",
-			runningServers, desiredServers, runningServers,
+			runningServers,
+			desiredServers,
+			runningServers,
 		))
 	}
 
