@@ -186,17 +186,20 @@ func TestTTLNotRecordedLeavesTheClusterRunning(t *testing.T) {
 	assert.Contains(t, output.String(), "will not be auto-destroyed")
 }
 
+// earlierTTLCase is a creation while an earlier cluster of the same name has a recorded TTL.
+type earlierTTLCase struct {
+	distribution v1alpha1.Distribution
+	lookUp       fakeFactory
+	created      bool
+	wantDuring   error
+	wantAfter    error
+}
+
 // TestCreateDropsTheTTLOfAnEarlierCluster proves that the TTL of a cluster removed without KSail is
 // not taken for the new cluster's (#9358), and that an existing cluster keeps its TTL while the
 // creation runs, when it fails, and when KWOK only starts the cluster again.
 func TestCreateDropsTheTTLOfAnEarlierCluster(t *testing.T) {
-	tests := map[string]struct {
-		distribution v1alpha1.Distribution
-		lookUp       fakeFactory
-		created      bool
-		wantDuring   error
-		wantAfter    error
-	}{
+	tests := map[string]earlierTTLCase{
 		"no cluster exists": {
 			v1alpha1.DistributionTalos,
 			fakeFactory{},
@@ -233,28 +236,31 @@ func TestCreateDropsTheTTLOfAnEarlierCluster(t *testing.T) {
 	}
 
 	for name, testCase := range tests {
-		t.Run(name, func(t *testing.T) {
-			t.Setenv("HOME", t.TempDir())
-			t.Cleanup(cluster.SetProvisionerFactoryForTests(testCase.lookUp))
-
-			clusterCfg := &v1alpha1.Cluster{}
-			clusterCfg.Spec.Cluster.Distribution = testCase.distribution
-
-			require.NoError(t, state.SaveClusterTTL(replacedClusterName, time.Hour))
-
-			before, err := state.LoadClusterTTL(replacedClusterName)
-			require.NoError(t, err)
-
-			cmd, _ := ttlCommand(t)
-			finish := cluster.ExportDropEarlierTTL(
-				cmd, replacedClusterName, &localregistry.Context{ClusterCfg: clusterCfg},
-			)
-
-			requireEarlierTTL(t, before, testCase.wantDuring)
-			finish(testCase.created, nil)
-			requireEarlierTTL(t, before, testCase.wantAfter)
-		})
+		t.Run(name, testCase.check)
 	}
+}
+
+func (testCase earlierTTLCase) check(t *testing.T) {
+	t.Helper()
+	t.Setenv("HOME", t.TempDir())
+	t.Cleanup(cluster.SetProvisionerFactoryForTests(testCase.lookUp))
+
+	clusterCfg := &v1alpha1.Cluster{}
+	clusterCfg.Spec.Cluster.Distribution = testCase.distribution
+
+	require.NoError(t, state.SaveClusterTTL(replacedClusterName, time.Hour))
+
+	before, err := state.LoadClusterTTL(replacedClusterName)
+	require.NoError(t, err)
+
+	cmd, _ := ttlCommand(t)
+	finish := cluster.ExportDropEarlierTTL(
+		cmd, replacedClusterName, &localregistry.Context{ClusterCfg: clusterCfg},
+	)
+
+	requireEarlierTTL(t, before, testCase.wantDuring)
+	finish(testCase.created, nil)
+	requireEarlierTTL(t, before, testCase.wantAfter)
 }
 
 func requireEarlierTTL(t *testing.T, before *state.TTLInfo, want error) {
