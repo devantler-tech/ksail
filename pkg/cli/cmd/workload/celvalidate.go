@@ -205,6 +205,8 @@ type celViolationSink struct {
 	content string
 	// namespaceWarnings groups only Kyverno's unknown namespace context.
 	namespaceWarnings map[namespaceWarningKey]*namespaceWarningGroup
+	// exemptions holds the resources that Kyverno exceptions exempt.
+	exemptions map[exemptionKey]map[string]struct{}
 }
 
 // add records one warning-severity violation description for later reporting.
@@ -215,7 +217,8 @@ func (s *celViolationSink) add(description string) {
 	s.list = append(s.list, description)
 }
 
-// report emits a warning for each collected warning-severity violation.
+// report emits a warning for each collected warning-severity violation, and then
+// names what is exempt from a Kyverno policy.
 func (s *celViolationSink) report(cmd *cobra.Command) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -229,6 +232,15 @@ func (s *celViolationSink) report(cmd *cobra.Command) {
 		notify.WriteMessage(notify.Message{
 			Type:    notify.WarningType,
 			Content: content,
+			Args:    []any{description},
+			Writer:  cmd.ErrOrStderr(),
+		})
+	}
+
+	for _, description := range s.exemptionDescriptions() {
+		notify.WriteMessage(notify.Message{
+			Type:    notify.InfoType,
+			Content: "%s",
 			Args:    []any{description},
 			Writer:  cmd.ErrOrStderr(),
 		})

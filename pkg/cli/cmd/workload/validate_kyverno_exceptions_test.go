@@ -1,0 +1,132 @@
+package workload_test
+
+import (
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+// floatingTagsException is a PolicyException from the no-floating-tags policy
+// for the documents that expression selects.
+func floatingTagsException(expression string) string {
+	return `apiVersion: policies.kyverno.io/v1
+kind: PolicyException
+metadata:
+  name: allow-floating-tags
+  namespace: kyverno
+spec:
+  policyRefs:
+    - name: no-floating-tags
+      kind: ValidatingPolicy
+  matchConditions:
+    - name: selected
+      expression: "` + expression + `"
+`
+}
+
+// An exception that the infrastructure layer renders next to its policy exempts
+// the Deployment of the apps layer, and the output says so
+// (devantler-tech/ksail#9378).
+func TestValidateKyvernoExceptionFromAnotherKustomizationExempts(t *testing.T) {
+	t.Parallel()
+
+	for _, action := range []string{"Deny", "Audit"} {
+		root := writeTwoLayerTree(t,
+			map[string]string{
+				"policy.yaml":    noFloatingTagsPolicy(action),
+				"exception.yaml": floatingTagsException("object.metadata.name == 'web'"),
+			},
+			map[string]string{"deployment.yaml": floatingDeployment("nginx:latest")},
+		)
+
+		out, err := validateKyvernoPolicies(t, root)
+		require.NoError(t, err, action)
+		assert.NotContains(t, out, "Kyverno policy warning", action)
+		assert.Contains(t, out, `Kyverno policy "no-floating-tags" not applied, exempt by `+
+			`PolicyException kyverno/allow-floating-tags: Deployment/apps/web`, action)
+	}
+}
+
+// An exception that selects another object leaves the violation blocking.
+func TestValidateKyvernoExceptionForAnotherObjectFails(t *testing.T) {
+	t.Parallel()
+
+	root := writeTwoLayerTree(t,
+		map[string]string{
+			"policy.yaml":    noFloatingTagsPolicy("Deny"),
+			"exception.yaml": floatingTagsException("object.metadata.name == 'other'"),
+		},
+		map[string]string{"deployment.yaml": floatingDeployment("nginx:latest")},
+	)
+
+	out, err := validateKyvernoPolicies(t, root)
+	require.ErrorContains(t, err, `policy "no-floating-tags" failed for Deployment/apps/web`)
+	assert.NotContains(t, out, "exempt by")
+}
+
+// An exception that depends on the requester, which nothing in this tree names,
+// neither exempts nor is ignored: the failure is a warning that names it.
+func TestValidateKyvernoUndecidableExceptionWarns(t *testing.T) {
+	t.Parallel()
+
+	root := writeTwoLayerTree(t,
+		map[string]string{
+			"policy.yaml":    noFloatingTagsPolicy("Deny"),
+			"exception.yaml": floatingTagsException("request.userInfo.username == 'admin'"),
+		},
+		map[string]string{"deployment.yaml": floatingDeployment("nginx:latest")},
+	)
+
+	out, err := validateKyvernoPolicies(t, root)
+	require.NoError(t, err)
+	assert.Contains(
+		t,
+		out,
+		`policy "no-floating-tags" not evaluable offline for Deployment/apps/web`,
+	)
+	assert.Contains(t, out, "PolicyException kyverno/allow-floating-tags may exempt it")
+	assert.NotContains(t, out, "exempt by")
+}
+
+// A kustomization's own copy of an exception is the one that applies to it.
+func TestValidateKyvernoOwnExceptionWinsOverASharedOne(t *testing.T) {
+	t.Parallel()
+
+	root := writeTwoLayerTree(t,
+		map[string]string{
+			"policy.yaml":    noFloatingTagsPolicy("Deny"),
+			"exception.yaml": floatingTagsException("object.metadata.name == 'web'"),
+		},
+		map[string]string{
+			"deployment.yaml": floatingDeployment("nginx:latest"),
+			"exception.yaml":  floatingTagsException("object.metadata.name == 'other'"),
+		},
+	)
+
+	_, err := validateKyvernoPolicies(t, root)
+	require.ErrorContains(t, err, `policy "no-floating-tags" failed for Deployment/apps/web`)
+}
+
+// An exception that does not decode is an error, as a policy is: leaving it out
+// would report failures that a cluster accepts.
+func TestValidateKyvernoMalformedExceptionFails(t *testing.T) {
+	t.Parallel()
+
+	root := writeTwoLayerTree(t,
+		map[string]string{
+			"policy.yaml": noFloatingTagsPolicy("Deny"),
+			"exception.yaml": `apiVersion: policies.kyverno.io/v1
+kind: PolicyException
+metadata:
+  name: allow-floating-tags
+spec:
+  policyRefs: no-floating-tags
+`,
+		},
+		map[string]string{"deployment.yaml": floatingDeployment("nginx:1.27.0")},
+	)
+
+	_, err := validateKyvernoPolicies(t, root)
+	require.ErrorContains(t, err, "load Kyverno PolicyException")
+}

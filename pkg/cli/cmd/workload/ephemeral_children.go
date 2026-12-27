@@ -295,7 +295,7 @@ func evaluateObservedKyverno(
 		policies.policies, namespaces, kyvernopolicy.WithObservedResources(),
 	)
 
-	celEngine, err := kyvernopolicy.NewCELEngine(policies.celPolicies, namespaces)
+	celEngine, err := policies.celEngine(namespaces)
 	if err != nil {
 		return fmt.Errorf("load observed-child Kyverno policies: %w", err)
 	}
