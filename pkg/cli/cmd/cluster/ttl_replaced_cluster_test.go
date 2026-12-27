@@ -169,8 +169,6 @@ func waitWhile(
 
 // TestTTLNotRecordedLeavesTheClusterRunning proves that a TTL which cannot be recorded never ends in
 // a deletion by name alone (#9358).
-//
-
 func TestTTLNotRecordedLeavesTheClusterRunning(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
@@ -188,37 +186,48 @@ func TestTTLNotRecordedLeavesTheClusterRunning(t *testing.T) {
 	assert.Contains(t, output.String(), "will not be auto-destroyed")
 }
 
-// TestCreateSetsAsideTheTTLOfAnEarlierCluster proves that the TTL of a cluster removed without KSail
-// is not taken for the new cluster's (#9358), that a failed create gives it back, and that a KWOK
-// cluster the create only starts again keeps it.
-//
-
-func TestCreateSetsAsideTheTTLOfAnEarlierCluster(t *testing.T) {
+// TestCreateDropsTheTTLOfAnEarlierCluster proves that the TTL of a cluster removed without KSail is
+// not taken for the new cluster's (#9358), and that an existing cluster keeps its TTL while the
+// creation runs, when it fails, and when KWOK only starts the cluster again.
+func TestCreateDropsTheTTLOfAnEarlierCluster(t *testing.T) {
 	tests := map[string]struct {
 		distribution v1alpha1.Distribution
-		exists       bool
+		lookUp       fakeFactory
 		created      bool
 		wantDuring   error
 		wantAfter    error
 	}{
-		"created": {
-			v1alpha1.DistributionKWOK, false, true, state.ErrTTLNotSet, state.ErrTTLNotSet,
+		"no cluster exists": {
+			v1alpha1.DistributionTalos, fakeFactory{}, true,
+			state.ErrTTLNotSet, state.ErrTTLNotSet,
 		},
-		"creation failed": {
-			v1alpha1.DistributionKWOK, false, false, state.ErrTTLNotSet, nil,
+		"no cluster exists and the creation fails": {
+			v1alpha1.DistributionTalos, fakeFactory{}, false,
+			state.ErrTTLNotSet, state.ErrTTLNotSet,
+		},
+		"the creation fails because the cluster exists": {
+			v1alpha1.DistributionTalos, fakeFactory{exists: true}, false, nil, nil,
 		},
 		"KWOK starts the existing cluster again": {
-			v1alpha1.DistributionKWOK, true, true, nil, nil,
+			v1alpha1.DistributionKWOK, fakeFactory{exists: true}, true, nil, nil,
 		},
 		"vCluster replaces what is left of one": {
-			v1alpha1.DistributionVCluster, true, true, state.ErrTTLNotSet, state.ErrTTLNotSet,
+			v1alpha1.DistributionVCluster, fakeFactory{exists: true}, true,
+			nil, state.ErrTTLNotSet,
+		},
+		"the check fails and the creation succeeds": {
+			v1alpha1.DistributionKWOK, fakeFactory{existsErr: assert.AnError}, true,
+			nil, state.ErrTTLNotSet,
+		},
+		"the check and the creation fail": {
+			v1alpha1.DistributionKWOK, fakeFactory{existsErr: assert.AnError}, false, nil, nil,
 		},
 	}
 
 	for name, testCase := range tests {
 		t.Run(name, func(t *testing.T) {
 			t.Setenv("HOME", t.TempDir())
-			t.Cleanup(cluster.SetProvisionerFactoryForTests(fakeFactory{exists: testCase.exists}))
+			t.Cleanup(cluster.SetProvisionerFactoryForTests(testCase.lookUp))
 
 			clusterCfg := &v1alpha1.Cluster{}
 			clusterCfg.Spec.Cluster.Distribution = testCase.distribution
@@ -228,30 +237,29 @@ func TestCreateSetsAsideTheTTLOfAnEarlierCluster(t *testing.T) {
 			before, err := state.LoadClusterTTL(replacedClusterName)
 			require.NoError(t, err)
 
+			requireTTL := func(want error) {
+				ttl, loadErr := state.LoadClusterTTL(replacedClusterName)
+				require.ErrorIs(t, loadErr, want)
+
+				if want == nil {
+					assert.Equal(t, before, ttl)
+				}
+			}
+
 			cmd, _ := ttlCommand(t)
-			settle := cluster.ExportSetAsideEarlierTTL(
+			finish := cluster.ExportDropEarlierTTL(
 				cmd, replacedClusterName, &localregistry.Context{ClusterCfg: clusterCfg},
 			)
 
-			_, err = state.LoadClusterTTL(replacedClusterName)
-			require.ErrorIs(t, err, testCase.wantDuring)
-
-			settle(testCase.created, nil)
-
-			after, err := state.LoadClusterTTL(replacedClusterName)
-			require.ErrorIs(t, err, testCase.wantAfter)
-
-			if testCase.wantAfter == nil {
-				assert.Equal(t, before, after)
-			}
+			requireTTL(testCase.wantDuring)
+			finish(testCase.created, nil)
+			requireTTL(testCase.wantAfter)
 		})
 	}
 }
 
 // TestEKSTTLFollowsTheCluster covers the two ways an EKS cluster is replaced: a new create drops the
 // earlier TTL of its own region only, and a recreating update keeps it (#9358).
-//
-
 func TestEKSTTLFollowsTheCluster(t *testing.T) {
 	ctx := managedEKSComponentContext(replacedClusterName)
 
@@ -260,7 +268,7 @@ func TestEKSTTLFollowsTheCluster(t *testing.T) {
 		seedSameNamedEKSTTLs(t, replacedClusterName)
 
 		cmd, _ := ttlCommand(t)
-		cluster.ExportSetAsideEarlierTTL(cmd, replacedClusterName, ctx)(
+		cluster.ExportDropEarlierTTL(cmd, replacedClusterName, ctx)(
 			true, ctx.EKSConfig,
 		)
 

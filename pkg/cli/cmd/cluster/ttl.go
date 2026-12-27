@@ -184,16 +184,18 @@ func isStillCreatedCluster(
 	return false, nil
 }
 
-// setAsideEarlierTTL makes sure that a TTL left behind by an earlier cluster of the same name, one
+// dropEarlierTTL makes sure that a TTL left behind by an earlier cluster of the same name, one
 // removed without `ksail cluster delete`, never counts as the TTL of the cluster about to be
-// created. The returned function finishes the job once the creation is over: a failed creation gets
-// the TTL back, because the earlier cluster may be what made it fail. A cluster that the creation only
-// starts again keeps its TTL.
+// created. The returned function finishes the job once the creation is over.
+//
+// The TTL is dropped before the creation only when no such cluster exists. While one does, or when
+// that is not known, the TTL may still be the one another command waits for, so it stays until the
+// creation succeeds. KWOK then has only started the existing cluster again, which keeps its TTL.
 //
 // An EKS TTL belongs to a region that may be known only after the creation, so it is removed then.
 // Until the new cluster's identity is recorded, the ownership record of the earlier one keeps its
 // timer from deleting anything else.
-func setAsideEarlierTTL(
+func dropEarlierTTL(
 	cmd *cobra.Command,
 	clusterName string,
 	regCtx *localregistry.Context,
@@ -201,11 +203,13 @@ func setAsideEarlierTTL(
 	warn := func(err error) {
 		if err != nil {
 			notify.Warningf(cmd.OutOrStderr(),
-				"failed to update the TTL of an earlier cluster %q: %v", clusterName, err)
+				"failed to remove the TTL of an earlier cluster %q: %v", clusterName, err)
 		}
 	}
+	nothingLeft := func(bool, *clusterprovisioner.EKSConfig) {}
+	distribution := regCtx.ClusterCfg.Spec.Cluster.Distribution
 
-	if regCtx.ClusterCfg.Spec.Cluster.Distribution == v1alpha1.DistributionEKS {
+	if distribution == v1alpha1.DistributionEKS {
 		return func(created bool, eksConfig *clusterprovisioner.EKSConfig) {
 			if created && eksConfig != nil && strings.TrimSpace(eksConfig.Region) != "" {
 				warn(state.DeleteEKSClusterTTL(strings.TrimSpace(eksConfig.Name), eksConfig.Region))
@@ -213,17 +217,25 @@ func setAsideEarlierTTL(
 		}
 	}
 
-	earlier, loadErr := state.LoadClusterTTL(clusterName)
-	if errors.Is(loadErr, state.ErrTTLNotSet) ||
-		reusesExistingCluster(cmd.Context(), regCtx, clusterName) {
-		return func(bool, *clusterprovisioner.EKSConfig) {}
+	_, loadErr := state.LoadClusterTTL(clusterName)
+	if errors.Is(loadErr, state.ErrTTLNotSet) {
+		return nothingLeft
 	}
 
-	warn(state.DeleteClusterTTL(clusterName))
+	exists, lookUpErr := lookUpCluster(cmd.Context(), regCtx, clusterName)
+	if lookUpErr == nil && !exists {
+		warn(state.DeleteClusterTTL(clusterName))
+
+		return nothingLeft
+	}
+
+	if exists && distribution == v1alpha1.DistributionKWOK {
+		return nothingLeft
+	}
 
 	return func(created bool, _ *clusterprovisioner.EKSConfig) {
-		if !created && loadErr == nil {
-			warn(state.WriteClusterTTL(clusterName, *earlier))
+		if created {
+			warn(state.DeleteClusterTTL(clusterName))
 		}
 	}
 }

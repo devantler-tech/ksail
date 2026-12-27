@@ -708,13 +708,13 @@ func ExportAutoDeleteCluster(
 	return autoDeleteCluster(cmd, clusterName, clusterCfg, eksConfig, nil)
 }
 
-// ExportSetAsideEarlierTTL exports setAsideEarlierTTL for testing.
-func ExportSetAsideEarlierTTL(
+// ExportDropEarlierTTL exports dropEarlierTTL for testing.
+func ExportDropEarlierTTL(
 	cmd *cobra.Command,
 	clusterName string,
 	regCtx *localregistry.Context,
 ) func(created bool, eksConfig *clusterprovisioner.EKSConfig) {
-	return setAsideEarlierTTL(cmd, clusterName, regCtx)
+	return dropEarlierTTL(cmd, clusterName, regCtx)
 }
 
 // ExportDeleteResolvedClusterState exposes exact-target state cleanup for safety tests.

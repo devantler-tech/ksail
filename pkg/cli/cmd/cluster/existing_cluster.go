@@ -33,17 +33,6 @@ func checkClusterIsNew(
 	return fmt.Errorf("%w: %q", clustererr.ErrClusterExists, clusterName)
 }
 
-// reusesExistingCluster reports whether creating the cluster would only start the one that is
-// already there. KWOK does that; the other distributions refuse it or make a new cluster.
-func reusesExistingCluster(
-	ctx context.Context,
-	regCtx *localregistry.Context,
-	clusterName string,
-) bool {
-	return regCtx.ClusterCfg.Spec.Cluster.Distribution == v1alpha1.DistributionKWOK &&
-		clusterExists(ctx, regCtx, clusterName)
-}
-
 // clusterExists answers false when the check itself fails: the creation builds the same provisioner
 // and reports what is wrong.
 func clusterExists(
@@ -51,14 +40,27 @@ func clusterExists(
 	regCtx *localregistry.Context,
 	clusterName string,
 ) bool {
+	exists, err := lookUpCluster(ctx, regCtx, clusterName)
+
+	return err == nil && exists
+}
+
+func lookUpCluster(
+	ctx context.Context,
+	regCtx *localregistry.Context,
+	clusterName string,
+) (bool, error) {
 	provisioner, _, err := newProvisionerFactory(regCtx).Create(ctx, regCtx.ClusterCfg)
 	if err != nil {
-		return false
+		return false, fmt.Errorf("prepare the check for an existing cluster: %w", err)
 	}
 
 	exists, err := provisioner.Exists(ctx, clusterName)
+	if err != nil {
+		return false, fmt.Errorf("check for an existing cluster: %w", err)
+	}
 
-	return err == nil && exists
+	return exists, nil
 }
 
 func refusesExistingCluster(distribution v1alpha1.Distribution) bool {

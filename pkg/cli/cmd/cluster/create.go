@@ -162,11 +162,11 @@ func runWatchedClusterCreation(
 	)
 	defer endWatch()
 
-	settleEarlierTTL := setAsideEarlierTTL(cmd, clusterName, ctx)
+	finishDroppingTTL := dropEarlierTTL(cmd, clusterName, ctx)
 
 	controllerReconciliationStarted, err := runClusterCreationWorkflow(cmd, cfgManager, ctx, deps)
 
-	settleEarlierTTL(err == nil, ctx.EKSConfig)
+	finishDroppingTTL(err == nil, ctx.EKSConfig)
 
 	return controllerReconciliationStarted, err
 }
