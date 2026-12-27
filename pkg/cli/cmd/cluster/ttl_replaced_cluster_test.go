@@ -169,7 +169,7 @@ func waitWhile(
 // TestTTLNotRecordedLeavesTheClusterRunning proves that a TTL which cannot be recorded never ends in
 // a deletion by name alone (#9358).
 //
-//nolint:paralleltest // mutates HOME and shared test hooks.
+
 func TestTTLNotRecordedLeavesTheClusterRunning(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
@@ -190,7 +190,7 @@ func TestTTLNotRecordedLeavesTheClusterRunning(t *testing.T) {
 // TestCreateSetsAsideTheTTLOfAnEarlierCluster proves that the TTL of a cluster removed without KSail
 // is not taken for the new cluster's (#9358), and that a failed create gives it back.
 //
-//nolint:paralleltest // mutates HOME.
+
 func TestCreateSetsAsideTheTTLOfAnEarlierCluster(t *testing.T) {
 	tests := map[string]struct {
 		created bool
@@ -233,7 +233,7 @@ func TestCreateSetsAsideTheTTLOfAnEarlierCluster(t *testing.T) {
 // TestEKSTTLFollowsTheCluster covers the two ways an EKS cluster is replaced: a new create drops the
 // earlier TTL of its own region only, and a recreating update keeps it (#9358).
 //
-//nolint:paralleltest // mutates HOME.
+
 func TestEKSTTLFollowsTheCluster(t *testing.T) {
 	ctx := managedEKSComponentContext(replacedClusterName)
 
@@ -255,7 +255,10 @@ func TestEKSTTLFollowsTheCluster(t *testing.T) {
 
 	t.Run("recreating update", func(t *testing.T) {
 		t.Setenv("HOME", t.TempDir())
-		require.NoError(t, state.SaveEKSClusterTTL(replacedClusterName, eksTTLRegionNorth, time.Hour))
+		require.NoError(
+			t,
+			state.SaveEKSClusterTTL(replacedClusterName, eksTTLRegionNorth, time.Hour),
+		)
 
 		before, err := state.LoadEKSClusterTTL(replacedClusterName, eksTTLRegionNorth)
 		require.NoError(t, err)
