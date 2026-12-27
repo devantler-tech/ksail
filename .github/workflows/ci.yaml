@@ -2240,7 +2240,8 @@ jobs:
           shellcheck .github/actions/ksail-system-test/offline-ecr-upstream.sh \
             .github/actions/ksail-system-test/offline-ecr-upstream.test.sh \
             .github/actions/ksail-system-test/verify-offline-ecr-pull.sh \
-            .github/actions/ksail-system-test/verify-offline-ecr-pull.test.sh
+            .github/actions/ksail-system-test/verify-offline-ecr-pull.test.sh \
+            .github/actions/ksail-system-test/ttl-own-cluster.sh
           bash .github/actions/ksail-system-test/offline-ecr-upstream.test.sh
           bash .github/actions/ksail-system-test/verify-offline-ecr-pull.test.sh
 
@@ -2739,6 +2740,12 @@ jobs:
           distribution: ${{ matrix.distribution }}
           provider: ${{ matrix.provider }}
           args: ${{ matrix.effective-args || matrix.args }}
+
+      # After the cleanup, because it creates clusters of its own and moves the current context.
+      - name: ⏳ Verify that --ttl deletes only its own cluster
+        if: ${{ matrix.distribution == 'KWOK' && matrix.args == '' && steps.system-test.outcome == 'success' }}
+        timeout-minutes: 15
+        run: bash .github/actions/ksail-system-test/ttl-own-cluster.sh
 
       - name: 🧹 Stop empty ECR Public fallback
         if: ${{ always() && steps.offline-ecr.outcome == 'success' }}
