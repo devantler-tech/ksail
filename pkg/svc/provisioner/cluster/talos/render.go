@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"net"
-	"slices"
 
 	"github.com/devantler-tech/ksail/v7/pkg/apis/cluster/v1alpha1"
 	talosconfigmanager "github.com/devantler-tech/ksail/v7/pkg/fsutil/configmanager/talos"
@@ -84,18 +83,16 @@ func RenderMachineConfigs(
 		token = RenderPlaceholderHcloudToken
 	}
 
-	endpoint, err := opts.effectiveEndpoint(rendered)
-	if err != nil {
-		return nil, err
-	}
-
-	names, err := opts.firstControlPlaneNames(hetznerOpts.FloatingIPEnabled, endpoint)
-	if err != nil {
-		return nil, err
+	endpoint, names := opts.EndpointIP, opts.CertSANs
+	if hetznerOpts.FloatingIPEnabled {
+		endpoint, names, err = opts.floatingEndpoint(rendered.ControlPlane())
+		if err != nil {
+			return nil, err
+		}
 	}
 
 	rendered, err = hetznerEndpointConfigs(
-		rendered, opts.EndpointIP, names, hetznerOpts.FloatingIPEnabled,
+		rendered, endpoint, names, hetznerOpts.FloatingIPEnabled,
 		func() (string, error) { return token, nil },
 	)
 	if err != nil {
@@ -123,40 +120,51 @@ func RenderMachineConfigs(
 	return out, nil
 }
 
-var errAmbiguousRenderNames = errors.New(
-	"for a floating IP, supply only the endpoint and the first control plane's direct IP as certificate SANs",
+var (
+	errAmbiguousRenderNames = errors.New(
+		"for a floating IP, supply only the endpoint and the first control plane's direct IP as certificate SANs",
+	)
+	errRenderFloatingEndpoint = errors.New(
+		"for a floating IP, the control-plane endpoint must be an IP address",
+	)
 )
 
-// effectiveEndpoint is the endpoint the render uses: the given one, or the one the
-// configuration already has.
-func (opts RenderOptions) effectiveEndpoint(configs *talosconfigmanager.Configs) (string, error) {
-	if opts.EndpointIP != "" {
-		return opts.EndpointIP, nil
+// floatingEndpoint resolves the one address that the endpoint, the certificate names and the VIP
+// block of a floating-IP render share, and the names of the first control plane. The address is the
+// given endpoint or, without one, the endpoint of the rendered configuration, patches included.
+func (opts RenderOptions) floatingEndpoint(
+	controlPlane talosconfig.Provider,
+) (string, []string, error) {
+	name := opts.EndpointIP
+	if name == "" && controlPlane != nil && controlPlane.K8sClusterConfig() != nil &&
+		controlPlane.K8sClusterConfig().ClusterEndpoint() != nil {
+		name = controlPlane.K8sClusterConfig().ClusterEndpoint().Hostname()
 	}
 
-	endpoint, err := configs.EndpointIP()
+	endpoint := net.ParseIP(name)
+	if endpoint == nil {
+		return "", nil, fmt.Errorf("%w: got %q", errRenderFloatingEndpoint, name)
+	}
+
+	names, err := opts.firstControlPlaneNames(endpoint)
 	if err != nil {
-		return "", fmt.Errorf("resolve the configured endpoint: %w", err)
+		return "", nil, err
 	}
 
-	return endpoint, nil
+	return endpoint.String(), names, nil
 }
 
+// firstControlPlaneNames takes the first control plane's direct address from the certificate SANs.
 // An inventory of peer addresses cannot identify which one owns the first hostname.
-func (opts RenderOptions) firstControlPlaneNames(
-	floating bool, endpointIP string,
-) ([]string, error) {
-	if !floating || len(opts.CertSANs) == 0 {
-		return opts.CertSANs, nil
+func (opts RenderOptions) firstControlPlaneNames(endpoint net.IP) ([]string, error) {
+	if len(opts.CertSANs) == 0 {
+		return nil, nil
 	}
 
-	if !slices.Contains(opts.CertSANs, endpointIP) {
-		return nil, errAmbiguousRenderNames
-	}
-
-	endpoint := net.ParseIP(endpointIP)
-
-	var direct net.IP
+	var (
+		direct        net.IP
+		namesEndpoint bool
+	)
 
 	for _, name := range opts.CertSANs {
 		address := net.ParseIP(name)
@@ -164,6 +172,8 @@ func (opts RenderOptions) firstControlPlaneNames(
 		case address == nil:
 			return nil, errAmbiguousRenderNames
 		case address.Equal(endpoint):
+			namesEndpoint = true
+
 			continue
 		case direct != nil && !address.Equal(direct):
 			return nil, errAmbiguousRenderNames
@@ -172,11 +182,11 @@ func (opts RenderOptions) firstControlPlaneNames(
 		direct = address
 	}
 
-	if direct == nil {
+	if direct == nil || !namesEndpoint {
 		return nil, errAmbiguousRenderNames
 	}
 
-	return []string{endpointIP, direct.String()}, nil
+	return []string{endpoint.String(), direct.String()}, nil
 }
 
 // renderHetznerNode marshals a role config for that role's first Hetzner node,

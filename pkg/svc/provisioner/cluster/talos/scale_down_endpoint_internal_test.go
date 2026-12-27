@@ -9,6 +9,7 @@ import (
 	"net"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/devantler-tech/ksail/v7/pkg/apis/cluster/v1alpha1"
@@ -630,40 +631,68 @@ func TestScaleDownRenderAddresses(t *testing.T) {
 	}
 }
 
-// Without an endpoint, the names are checked against the one the configuration already has.
+// Without an endpoint, the names and the VIP block use the one the rendered configuration has,
+// wherever it was set.
 func TestScaleDownRenderUsesTheConfiguredEndpoint(t *testing.T) {
 	t.Parallel()
 
-	const direct = "192.0.2.1"
+	const (
+		direct  = "192.0.2.1"
+		patched = "2001:db8::90"
+	)
 
 	derived := removalBundle(t, "v1.14.6")
 	configured, err := derived.WithEndpoint(removalVIP)
 	require.NoError(t, err)
 
-	derivedEndpoint, err := derived.EndpointIP()
-	require.NoError(t, err)
-
 	for endpoint, base := range map[string]*settings.Configs{
-		removalVIP: configured, derivedEndpoint: derived,
+		derived.ControlPlane().K8sClusterConfig().ClusterEndpoint().Hostname(): derived,
+		removalVIP: configured,
+		patched:    endpointPatchedBundle(t, "https://["+patched+"]:6443"),
 	} {
-		render := func(names ...string) (*RenderedMachineConfigs, error) {
-			return RenderMachineConfigs(
-				base,
-				v1alpha1.ProviderHetzner,
-				v1alpha1.OptionsHetzner{FloatingIPEnabled: true},
-				RenderOptions{CertSANs: names},
-			)
-		}
-
-		rendered, err := render(direct, endpoint)
+		rendered, err := renderFloating(base, direct, strings.ToUpper(endpoint))
 		require.NoError(t, err)
 		cp, err := configloader.NewFromBytes(rendered.ControlPlane)
 		require.NoError(t, err)
+		require.Equal(t, endpoint, cp.K8sClusterConfig().ClusterEndpoint().Hostname())
 		require.Subset(t, runningAPIServerCertSANs(cp), []string{endpoint, direct})
+		require.True(t, hasHetznerFloatingIPConfig(cp, endpoint))
 
-		_, err = render(direct, "192.0.2.2")
+		_, err = renderFloating(base, direct, "192.0.2.2")
 		require.ErrorIs(t, err, errAmbiguousRenderNames)
 	}
+
+	// The VIP block needs an address, so a DNS endpoint is refused instead of rendered without one.
+	_, err = renderFloating(endpointPatchedBundle(t, "https://"+removalDNS+":6443"))
+	require.ErrorIs(t, err, errRenderFloatingEndpoint)
+}
+
+func renderFloating(base *settings.Configs, names ...string) (*RenderedMachineConfigs, error) {
+	return RenderMachineConfigs(
+		base,
+		v1alpha1.ProviderHetzner,
+		v1alpha1.OptionsHetzner{FloatingIPEnabled: true},
+		RenderOptions{CertSANs: names},
+	)
+}
+
+func endpointPatchedBundle(t *testing.T, endpoint string) *settings.Configs {
+	t.Helper()
+
+	contract, err := talosconfig.ParseContractFromVersion("v1.12.4")
+	require.NoError(t, err)
+	patched, err := settings.NewDefaultConfigsWithVersionContractAndPatches(
+		"",
+		contract,
+		[]settings.Patch{{
+			Scope:   settings.PatchScopeCluster,
+			Path:    "endpoint",
+			Content: []byte("cluster:\n  controlPlane:\n    endpoint: " + endpoint + "\n"),
+		}},
+	)
+	require.NoError(t, err)
+
+	return patched
 }
 
 func TestScaleDownRenderInput(t *testing.T) {
@@ -671,7 +700,8 @@ func TestScaleDownRenderInput(t *testing.T) {
 
 	var opts RenderOptions
 
-	names, err := opts.firstControlPlaneNames(true, removalVIP)
+	endpoint := net.ParseIP(removalVIP)
+	names, err := opts.firstControlPlaneNames(endpoint)
 	require.NoError(t, err)
 	require.Empty(t, names)
 
@@ -684,13 +714,19 @@ func TestScaleDownRenderInput(t *testing.T) {
 		{"192.0.2.1", "192.0.2.2", removalVIP},
 	} {
 		opts.CertSANs = invalid
-		_, err = opts.firstControlPlaneNames(true, removalVIP)
+		_, err = opts.firstControlPlaneNames(endpoint)
 		require.ErrorIs(t, err, errAmbiguousRenderNames)
 	}
 
 	// Generic non-floating renders still accept explicitly configured DNS names.
-	opts.CertSANs = []string{removalDNS}
-	names, err = opts.firstControlPlaneNames(false, removalVIP)
+	rendered, err := RenderMachineConfigs(
+		removalBundle(t, "v1.14.6"),
+		v1alpha1.ProviderHetzner,
+		v1alpha1.OptionsHetzner{},
+		RenderOptions{EndpointIP: removalVIP, CertSANs: []string{"other.example.invalid"}},
+	)
 	require.NoError(t, err)
-	require.Equal(t, opts.CertSANs, names)
+	cp, err := configloader.NewFromBytes(rendered.ControlPlane)
+	require.NoError(t, err)
+	require.Contains(t, runningAPIServerCertSANs(cp), "other.example.invalid")
 }

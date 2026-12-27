@@ -283,12 +283,6 @@ func (c *Configs) WithName(name string) (*Configs, error) {
 	})
 }
 
-// EndpointIP returns the endpoint IP these configs are rendered with: the one WithEndpoint set,
-// or the one derived from the network CIDR.
-func (c *Configs) EndpointIP() (string, error) {
-	return resolveControlPlaneIP(c.endpoint, c.networkCIDR)
-}
-
 // WithEndpoint creates a new Configs with a specific endpoint IP for the Talos API and Kubernetes API.
 // This is used for cloud deployments (e.g., Hetzner) where the public IP is different from
 // the internal network IP. The endpoint is embedded in certificates and must match the IP
