@@ -35,11 +35,16 @@ name: 🔍 CodeQL
 # writes memory samples to the job log until the autobuilder exits. In the managed job that is
 # the only place the repository can act, so it is where the runner's memory can be observed.
 #
-# Same languages and suite as the default setup it replaces: actions, Go and
-# JavaScript/TypeScript with the security-extended queries. This satisfies the "Require
-# code scanning results" ruleset. Code-quality results cannot come from a custom workflow
-# (the CodeQL Action rejects `analysis-kinds: code-quality` here), so the "Require code
-# quality results" ruleset needs its own source once default setup is off.
+# Languages: actions, Go and JavaScript/TypeScript. It runs two sets of queries:
+#
+# - `security-extended`, the suite of the default setup that this workflow replaces.
+# - `code-quality`, the rules that GitHub's managed Code Quality check runs. GitHub never starts
+#   that check for a pull request from a fork, and it accepts no result from a workflow (the CodeQL
+#   Action rejects `analysis-kinds: code-quality` here). This workflow does run for forks, so the
+#   same rules apply to a contributor's pull request (devantler-tech/monorepo#5686).
+#
+# The "Require code scanning results" ruleset requires this scan and blocks on every new alert, of
+# either set. The "Require code quality results" ruleset still waits for the managed check.
 
 on:
   push:
@@ -98,7 +103,7 @@ jobs:
           db-location: ${{ runner.temp }}/codeql-databases
           languages: ${{ matrix.language }}
           build-mode: ${{ matrix.language == 'go' && 'autobuild' || 'none' }}
-          queries: security-extended
+          queries: security-extended,code-quality
           # GitHub's own code scan of a pull request looks for these Go modules on main. When it finds
           # none, each pull request stores 2.7 GB of its own, which fills the 10 GB limit and evicts
           # the caches of every other job. That scan may only read on main, so this one stores them.
