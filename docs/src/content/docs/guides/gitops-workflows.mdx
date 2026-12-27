@@ -130,6 +130,10 @@ applies to a standalone Pod. A Deployment template changes only when a mutation 
 the Deployment, such as a rule Kyverno generates for that controller. A mutation
 that labels a Namespace also counts when a rule selects on Namespace labels.
 
+Many Helm charts leave out the namespace, because Helm fills it in. An object that a `HelmRelease`
+renders without a namespace is therefore checked in the namespace of its release. KSail cannot tell
+whether a custom resource has a namespace, so it leaves those as the chart renders them.
+
 Some mutations need a running cluster or a registry. They are not applied, and `validate` warns about
 each one by policy name, with the rule name when there is one:
 
