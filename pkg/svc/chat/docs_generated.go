@@ -748,7 +748,7 @@ func generatedDocumentation() string {
 		"\n",
 		"### How do I create an ephemeral cluster that auto-destroys?\n",
 		"\n",
-		"Use `--ttl` with `ksail cluster create`. The process blocks until the TTL elapses, then auto-deletes the cluster and its state. Press Ctrl+C to cancel the wait and keep the cluster running.\n",
+		"Use `--ttl` with `ksail cluster create`. The process blocks until the TTL elapses, then auto-deletes the cluster and its state. If you delete the cluster earlier and create another with the same name, the new one is left alone. Press Ctrl+C to cancel the wait and keep the cluster running.\n",
 		"\n",
 		"```bash\n",
 		"# Cluster auto-destroys after 1 hour\n",
