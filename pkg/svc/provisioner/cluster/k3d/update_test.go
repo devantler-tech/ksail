@@ -102,11 +102,11 @@ func TestProvisioner_DiffConfig_ServerCount(t *testing.T) {
 		configured, running int
 		want                string // part of the notice, empty for none
 	}{
-		"same servers":                         {configured: 3, running: 3},
-		"no servers in the config is one":      {running: 1},
-		"no cluster to compare with":           {configured: 3},
-		"servers from create --control-planes": {running: 3, want: "3 are running, but the project asks for 1."},
-		"servers added to the config":          {configured: 3, running: 1, want: "1 are running, but the project asks for 3."},
+		"same servers":                     {configured: 3, running: 3},
+		"no servers in the config is one":  {running: 1},
+		"no cluster to compare with":       {configured: 3},
+		"more servers than in the config":  {running: 3, want: "3 are running, but the project asks for 1."},
+		"fewer servers than in the config": {configured: 3, running: 1, want: "1 are running, but the project asks for 3."},
 	}
 
 	for name, test := range tests {
