@@ -50,3 +50,26 @@ func StdinIsTTY() bool {
 
 	return term.IsTerminal(int(os.Stdin.Fd()))
 }
+
+// StdinIsCharDevice returns true if stdin is a character device (such as a terminal or /dev/null).
+// Commands that skip confirmation prompts when non-interactive use this check so input from
+// /dev/null still prompts and cancels rather than proceeding unattended.
+func StdinIsCharDevice() bool {
+	ttyCheckerMu.RLock()
+	defer ttyCheckerMu.RUnlock()
+
+	if ttyCheckerOverride != nil {
+		return ttyCheckerOverride()
+	}
+
+	if os.Stdin == nil {
+		return false
+	}
+
+	fileInfo, err := os.Stdin.Stat()
+	if err != nil {
+		return false
+	}
+
+	return (fileInfo.Mode() & os.ModeCharDevice) != 0
+}
