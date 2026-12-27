@@ -11,6 +11,7 @@ import (
 
 	v1alpha1 "github.com/devantler-tech/ksail/v7/pkg/apis/cluster/v1alpha1"
 	"github.com/devantler-tech/ksail/v7/pkg/cli/lifecycle"
+	"github.com/devantler-tech/ksail/v7/pkg/cli/setup/localregistry"
 	"github.com/devantler-tech/ksail/v7/pkg/notify"
 	clusterdetector "github.com/devantler-tech/ksail/v7/pkg/svc/detector/cluster"
 	clusterprovisioner "github.com/devantler-tech/ksail/v7/pkg/svc/provisioner/cluster"
@@ -186,7 +187,8 @@ func isStillCreatedCluster(
 // setAsideEarlierTTL makes sure that a TTL left behind by an earlier cluster of the same name, one
 // removed without `ksail cluster delete`, never counts as the TTL of the cluster about to be
 // created. The returned function finishes the job once the creation is over: a failed creation gets
-// the TTL back, because the earlier cluster may be what made it fail.
+// the TTL back, because the earlier cluster may be what made it fail. A cluster that the creation only
+// starts again keeps its TTL.
 //
 // An EKS TTL belongs to a region that may be known only after the creation, so it is removed then.
 // Until the new cluster's identity is recorded, the ownership record of the earlier one keeps its
@@ -194,7 +196,7 @@ func isStillCreatedCluster(
 func setAsideEarlierTTL(
 	cmd *cobra.Command,
 	clusterName string,
-	clusterCfg *v1alpha1.Cluster,
+	regCtx *localregistry.Context,
 ) func(created bool, eksConfig *clusterprovisioner.EKSConfig) {
 	warn := func(err error) {
 		if err != nil {
@@ -203,7 +205,7 @@ func setAsideEarlierTTL(
 		}
 	}
 
-	if clusterCfg.Spec.Cluster.Distribution == v1alpha1.DistributionEKS {
+	if regCtx.ClusterCfg.Spec.Cluster.Distribution == v1alpha1.DistributionEKS {
 		return func(created bool, eksConfig *clusterprovisioner.EKSConfig) {
 			if created && eksConfig != nil && strings.TrimSpace(eksConfig.Region) != "" {
 				warn(state.DeleteEKSClusterTTL(strings.TrimSpace(eksConfig.Name), eksConfig.Region))
@@ -212,7 +214,8 @@ func setAsideEarlierTTL(
 	}
 
 	earlier, loadErr := state.LoadClusterTTL(clusterName)
-	if errors.Is(loadErr, state.ErrTTLNotSet) {
+	if errors.Is(loadErr, state.ErrTTLNotSet) ||
+		reusesExistingCluster(cmd.Context(), regCtx, clusterName) {
 		return func(bool, *clusterprovisioner.EKSConfig) {}
 	}
 

@@ -26,17 +26,39 @@ func checkClusterIsNew(
 		return nil
 	}
 
-	provisioner, _, err := newProvisionerFactory(regCtx).Create(ctx, regCtx.ClusterCfg)
-	if err != nil {
-		return nil //nolint:nilerr // the creation builds the same provisioner and reports this.
-	}
-
-	exists, err := provisioner.Exists(ctx, clusterName)
-	if err != nil || !exists {
-		return nil //nolint:nilerr // the creation reports what is wrong with Docker.
+	if !clusterExists(ctx, regCtx, clusterName) {
+		return nil
 	}
 
 	return fmt.Errorf("%w: %q", clustererr.ErrClusterExists, clusterName)
+}
+
+// reusesExistingCluster reports whether creating the cluster would only start the one that is
+// already there. KWOK does that; the other distributions refuse it or make a new cluster.
+func reusesExistingCluster(
+	ctx context.Context,
+	regCtx *localregistry.Context,
+	clusterName string,
+) bool {
+	return regCtx.ClusterCfg.Spec.Cluster.Distribution == v1alpha1.DistributionKWOK &&
+		clusterExists(ctx, regCtx, clusterName)
+}
+
+// clusterExists answers false when the check itself fails: the creation builds the same provisioner
+// and reports what is wrong.
+func clusterExists(
+	ctx context.Context,
+	regCtx *localregistry.Context,
+	clusterName string,
+) bool {
+	provisioner, _, err := newProvisionerFactory(regCtx).Create(ctx, regCtx.ClusterCfg)
+	if err != nil {
+		return false
+	}
+
+	exists, err := provisioner.Exists(ctx, clusterName)
+
+	return err == nil && exists
 }
 
 func refusesExistingCluster(distribution v1alpha1.Distribution) bool {

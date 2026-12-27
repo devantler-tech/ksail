@@ -10,6 +10,7 @@ import (
 
 	"github.com/devantler-tech/ksail/v7/pkg/apis/cluster/v1alpha1"
 	"github.com/devantler-tech/ksail/v7/pkg/cli/cmd/cluster"
+	"github.com/devantler-tech/ksail/v7/pkg/cli/setup/localregistry"
 	clusterprovisioner "github.com/devantler-tech/ksail/v7/pkg/svc/provisioner/cluster"
 	"github.com/devantler-tech/ksail/v7/pkg/svc/state"
 	"github.com/spf13/cobra"
@@ -188,24 +189,39 @@ func TestTTLNotRecordedLeavesTheClusterRunning(t *testing.T) {
 }
 
 // TestCreateSetsAsideTheTTLOfAnEarlierCluster proves that the TTL of a cluster removed without KSail
-// is not taken for the new cluster's (#9358), and that a failed create gives it back.
+// is not taken for the new cluster's (#9358), that a failed create gives it back, and that a KWOK
+// cluster the create only starts again keeps it.
 //
 
 func TestCreateSetsAsideTheTTLOfAnEarlierCluster(t *testing.T) {
 	tests := map[string]struct {
-		created bool
-		wantErr error
+		distribution v1alpha1.Distribution
+		exists       bool
+		created      bool
+		wantDuring   error
+		wantAfter    error
 	}{
-		"created":         {created: true, wantErr: state.ErrTTLNotSet},
-		"creation failed": {created: false, wantErr: nil},
+		"created": {
+			v1alpha1.DistributionKWOK, false, true, state.ErrTTLNotSet, state.ErrTTLNotSet,
+		},
+		"creation failed": {
+			v1alpha1.DistributionKWOK, false, false, state.ErrTTLNotSet, nil,
+		},
+		"KWOK starts the existing cluster again": {
+			v1alpha1.DistributionKWOK, true, true, nil, nil,
+		},
+		"vCluster replaces what is left of one": {
+			v1alpha1.DistributionVCluster, true, true, state.ErrTTLNotSet, state.ErrTTLNotSet,
+		},
 	}
 
 	for name, testCase := range tests {
 		t.Run(name, func(t *testing.T) {
 			t.Setenv("HOME", t.TempDir())
+			t.Cleanup(cluster.SetProvisionerFactoryForTests(fakeFactory{exists: testCase.exists}))
 
 			clusterCfg := &v1alpha1.Cluster{}
-			clusterCfg.Spec.Cluster.Distribution = v1alpha1.DistributionKWOK
+			clusterCfg.Spec.Cluster.Distribution = testCase.distribution
 
 			require.NoError(t, state.SaveClusterTTL(replacedClusterName, time.Hour))
 
@@ -213,17 +229,19 @@ func TestCreateSetsAsideTheTTLOfAnEarlierCluster(t *testing.T) {
 			require.NoError(t, err)
 
 			cmd, _ := ttlCommand(t)
-			settle := cluster.ExportSetAsideEarlierTTL(cmd, replacedClusterName, clusterCfg)
+			settle := cluster.ExportSetAsideEarlierTTL(
+				cmd, replacedClusterName, &localregistry.Context{ClusterCfg: clusterCfg},
+			)
 
 			_, err = state.LoadClusterTTL(replacedClusterName)
-			require.ErrorIs(t, err, state.ErrTTLNotSet, "it must not count during the creation")
+			require.ErrorIs(t, err, testCase.wantDuring)
 
 			settle(testCase.created, nil)
 
 			after, err := state.LoadClusterTTL(replacedClusterName)
-			require.ErrorIs(t, err, testCase.wantErr)
+			require.ErrorIs(t, err, testCase.wantAfter)
 
-			if testCase.wantErr == nil {
+			if testCase.wantAfter == nil {
 				assert.Equal(t, before, after)
 			}
 		})
@@ -242,7 +260,7 @@ func TestEKSTTLFollowsTheCluster(t *testing.T) {
 		seedSameNamedEKSTTLs(t, replacedClusterName)
 
 		cmd, _ := ttlCommand(t)
-		cluster.ExportSetAsideEarlierTTL(cmd, replacedClusterName, ctx.ClusterCfg)(
+		cluster.ExportSetAsideEarlierTTL(cmd, replacedClusterName, ctx)(
 			true, ctx.EKSConfig,
 		)
 

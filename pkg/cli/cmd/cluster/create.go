@@ -162,7 +162,7 @@ func runWatchedClusterCreation(
 	)
 	defer endWatch()
 
-	settleEarlierTTL := setAsideEarlierTTL(cmd, clusterName, ctx.ClusterCfg)
+	settleEarlierTTL := setAsideEarlierTTL(cmd, clusterName, ctx)
 
 	controllerReconciliationStarted, err := runClusterCreationWorkflow(cmd, cfgManager, ctx, deps)
 
