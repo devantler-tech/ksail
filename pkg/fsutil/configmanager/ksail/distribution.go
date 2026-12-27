@@ -189,6 +189,7 @@ func (m *ConfigManager) addCalicoFeatureGatePatch(
 
 // addHetznerPatches injects Hetzner-specific runtime patches into talosManager:
 //   - external cloud provider patch (always, for CCM node initialization)
+//   - kube-proxy NodePort addresses (when kube-proxy runs and every server has a firewall)
 //   - ingress firewall patches (when IngressFirewall is not Disabled AND patch files
 //     are not already present on disk, to avoid duplicates with init-generated files)
 func (m *ConfigManager) addHetznerPatches(
@@ -200,6 +201,14 @@ func (m *ConfigManager) addHetznerPatches(
 	}
 
 	talosManager.WithAdditionalPatches(externalCloudProviderPatches())
+
+	// Servers from the Cluster Autoscaler have no Hetzner firewall, so there this would open every
+	// NodePort to the internet. Cilium replaces kube-proxy and does not need it.
+	autoscaled := m.Config.Spec.Cluster.Autoscaler.Node.Enabled.IsEnabled() ||
+		m.Config.Spec.Cluster.NodeAutoscaling == v1alpha1.NodeAutoscalingEnabled
+	if !autoscaled && m.Config.Spec.Cluster.CNI != v1alpha1.CNICilium {
+		talosManager.WithNodePortsOnEveryAddress()
+	}
 
 	if m.Config.Spec.Provider.Hetzner.IngressFirewall != v1alpha1.IngressFirewallDisabled &&
 		!ingressFirewallPatchFilesExist(patchesDir) {

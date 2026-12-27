@@ -60,6 +60,64 @@ extraArgs:
 `
 )
 
+const (
+	legacyNodePortAddressesPatchYAML = `cluster:
+  proxy:
+    extraArgs:
+      nodeport-addresses: "0.0.0.0/0,::/0"
+`
+	multiDocumentNodePortAddressesPatchYAML = `apiVersion: v1alpha1
+kind: KubeProxyConfig
+config:
+  nodePortAddresses:
+    - 0.0.0.0/0
+    - ::/0
+`
+)
+
+// withNodePortsOnEveryAddress lets kube-proxy serve NodePorts on every address of a node. Talos runs
+// kube-proxy in nftables mode, which serves them on the node's main address only. On Hetzner that
+// is the private one, while a nested cluster publishes its API on the public one. Such traffic is
+// forwarded to a pod, so the Talos ingress firewall does not see it: the Hetzner firewall decides
+// which ports can be reached from outside. Talos adds lists from several patches together, so a
+// project that chooses the addresses itself keeps its patches unchanged.
+// See: https://kubernetes.io/docs/reference/networking/virtual-ips/#migrating-from-iptables-mode-to-nftables
+func withNodePortsOnEveryAddress(
+	patches []Patch,
+	versionContract *talosconfig.VersionContract,
+) []Patch {
+	if setsNodePortAddresses(patches) {
+		return patches
+	}
+
+	content := legacyNodePortAddressesPatchYAML
+	if versionContract != nil && versionContract.MultidocKubernetesConfigSupported() {
+		content = multiDocumentNodePortAddressesPatchYAML
+	}
+
+	return append(patches, Patch{
+		Path:    "node-port-addresses",
+		Scope:   PatchScopeControlPlane,
+		Content: []byte(content),
+	})
+}
+
+// setsNodePortAddresses reports whether a patch chooses kube-proxy's NodePort addresses, as an
+// argument or in its configuration file. Comments do not count.
+func setsNodePortAddresses(patches []Patch) bool {
+	for _, patch := range patches {
+		for line := range strings.SplitSeq(string(patch.Content), "\n") {
+			setting, _, _ := strings.Cut(line, "#")
+			if strings.Contains(setting, "nodeport-addresses") ||
+				strings.Contains(setting, "nodePortAddresses") {
+				return true
+			}
+		}
+	}
+
+	return false
+}
+
 // OIDCPatchConfig contains the legacy OIDC flag values that map to a
 // KubeAuthenticationConfig document in Talos 1.14.
 type OIDCPatchConfig struct {
@@ -161,6 +219,7 @@ func migrateKubernetesPatchesForContract(
 			migrated[idx].Content = []byte(multiDocumentDisableDefaultCNIPatchYAML)
 		case strings.TrimSpace(legacyAPIServerFeatureGatesPatchYAML):
 			migrated[idx].Content = []byte(multiDocumentAPIServerFeatureGatesPatchYAML)
+
 		default:
 			content, found, migrationErr := migrateLegacyKubernetesPatch(
 				migrated[idx],
