@@ -274,14 +274,14 @@ func (p *Provisioner) proveRemovalEndpointNames(
 			continue
 		}
 
-		ip, err := hetznerNodeTalosAddress(server)
+		survivorIP, err := hetznerNodeTalosAddress(server)
 		if err != nil {
 			return fmt.Errorf(
 				"%w: unresolved survivor address: %w", ErrControlPlaneScaleDownUnsafe, err,
 			)
 		}
 
-		err = p.proveSurvivorNames(ctx, ip, endpoint, servers[index])
+		err = p.proveSurvivorNames(ctx, survivorIP, endpoint, servers[index])
 		if err != nil {
 			return err
 		}
