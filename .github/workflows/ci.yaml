@@ -366,9 +366,10 @@ jobs:
               # which only the docs build runs, but not Go generators.
               # Avoid negative patterns — see system-test comment above.
               - 'docs/src/**'
-              # The command check in internal/clidocs reads these two.
+              # The command check in internal/clidocs reads these three.
               - 'README.md'
               - 'CONTRIBUTING.md'
+              - 'copilot-plugin/skills/ksail/SKILL.md'
               - 'docs/public/**'
               - 'docs/tests/**'
               - 'docs/astro.config.*'
