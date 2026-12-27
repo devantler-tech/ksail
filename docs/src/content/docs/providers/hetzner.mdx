@@ -264,6 +264,86 @@ You can also provide the version per invocation, for example
 KSail's tracked default ISO ID, keeps the default version contract. A schematic
 snapshot also requires a version pin and takes precedence over the ISO.
 
+### Reducing the static control plane
+
+Automatic control-plane removal retains the server holding the cluster's assigned,
+owned floating API endpoint and selects the newest eligible servers rather than
+assuming reused node numbers indicate age. It requires at least three remaining
+control planes, matching provider/Kubernetes/etcd identities, healthy surviving
+voters and readiness through the original API route.
+
+KSail chooses the servers to remove before it checks them. If a selected server
+fails a safety check, removal stops; KSail does not pick an older server instead.
+Empty the selected servers first. Removal refuses a selected server that has
+pods outside a DaemonSet, even terminating or completed ones, attached Hetzner volumes,
+delete protection, a floating IP, Longhorn membership or unqualified local storage.
+DaemonSet pods do not stop a removal, also when they belong to an application: they stop
+with their server. If your application must finish its work first, stop its DaemonSet pods yourself.
+Before cordoning any target, KSail verifies that the API server address in the selected
+kubeconfig context belongs to the retained floating IP or a retained control plane.
+KSail refuses to change the floating IP and remove control planes in one update. Turn
+`floatingIPEnabled` on before you remove control planes, but turn it off only afterwards:
+the removal needs the address, and turning it off releases it for good.
+KSail checks whether the control planes can be removed before the update changes anything.
+It checks again right before each removal and can still refuse then, after other changes. So remove
+control planes in an update of their own, without changing `allowedCidrs` or versions. Two things
+must be in place first, or the early check refuses the removal:
+
+- The computer that runs KSail can reach the nodes. If that needs a change to `allowedCidrs`, make it
+  in an earlier update.
+- If the cluster uses a floating IP, it is attached to a control plane. If it is attached to no server,
+  attach it at Hetzner first.
+
+Automated control-plane removal supports clusters without PersistentVolumes. KSail checks
+again immediately before asking etcd to remove the member and before deleting the server.
+If the selected server leads etcd and passes every other check, KSail first moves
+leadership to another control plane and repeats its checks for a few minutes. It stops if
+the server still leads afterwards.
+Otherwise, before the leave call, KSail gives an etcd member that is momentarily behind about ten
+seconds to catch up; any other failed check stops the removal. After the leave call, KSail
+repeats its read-only checks for a few minutes, so a brief API failure is less likely to
+leave a removal half finished.
+Kubernetes and etcd handle these operations separately, so a change during the leave call
+can still stop deletion and require recovery review. Only DaemonSet pods and native static pods
+with rebuildable system volumes are permitted. KSail cordons the exact Node UID;
+this path never evicts or deletes Pods through the API, so it does not consult
+PodDisruptionBudgets. Removing the server still stops the DaemonSet pods and static
+Pods left on it. The kube-apiserver audit log directory that Talos keeps on each
+control plane is removed with its server; other writable log mounts refuse.
+
+Before each membership change, KSail verifies a private etcd snapshot beside the
+canonical kubeconfig in a `.ksail-control-plane-recovery-*` directory. These files
+contain cluster secrets: retain them in private recovery storage and never publish
+them as plaintext artifacts. A `.ksail-cp-removal-<cluster>@<server-id>.json` attempt record
+blocks new removal attempts that use the same canonical kubeconfig directory.
+Run all automated removals for the cluster from that directory. The local cluster lock
+serializes those attempts, and the active record persists across process exits.
+
+A verified removal archives its record as `.ksail-cp-removed-<cluster>@<server-id>.json`.
+KSail marks its own cordon with the Node annotation
+`ksail.devantler.tech/control-plane-removal-attempt`. If KSail proves it stopped before
+invoking leave, it removes the cordon only while that mark is still its own, and archives
+the record under `.ksail-cp-aborted-*`. Retain both kinds of archive and their snapshots
+in private recovery storage.
+
+`ksail cluster update --dry-run` shows the planned reduction but does not run these safety
+checks. KSail also does not drain a cloud load balancer that sends traffic to the selected
+server; remove the server from its targets first.
+
+If an active record remains, use the saved identities to verify etcd membership and
+quorum, the Hetzner server, the Kubernetes Node UID and the API endpoint. Resolve any
+partial removal first. After confirming a consistent cluster state and recording that
+evidence privately, move the active JSON record and its snapshot to private recovery
+storage before retrying. Leave the record active while any outcome remains uncertain.
+While a record is active, every `ksail cluster update` from that directory shows a warning,
+also when there is nothing to change. The record blocks only removals. If you raise the
+number of control planes again while it is active, the update continues, although one server
+may already have left etcd. Resolve the record first.
+Keep the cluster lock file in place.
+
+Automated control-plane removal runs from Linux, macOS or WSL2, which can make the
+recovery record durable before membership changes.
+
 ### Autoscaler Configuration
 
 KSail supports node and pod autoscaling for Hetzner clusters via `spec.cluster.autoscaler`. Node pools are Hetzner-specific and map directly to the [Kubernetes Cluster Autoscaler](https://github.com/kubernetes/autoscaler) node group format.
