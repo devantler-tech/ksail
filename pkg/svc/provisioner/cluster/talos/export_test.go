@@ -1659,3 +1659,12 @@ func (p *Provisioner) ReadAutoscalerConfigSecretForTest(
 ) (*corev1.Secret, error) {
 	return p.readAutoscalerConfigSecret(ctx)
 }
+
+// LowestJoinedTalosVersionForTest exposes lowestJoinedTalosVersion for unit testing.
+func LowestJoinedTalosVersionForTest(
+	ctx context.Context,
+	clientset kubernetes.Interface,
+	servers []*hcloud.Server,
+) (string, error) {
+	return lowestJoinedTalosVersion(ctx, clientset, servers)
+}

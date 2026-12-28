@@ -550,6 +550,10 @@ type VersionInfo struct {
 	// For distributions where Kubernetes and distribution versions are the same
 	// (Kind, K3s), this matches KubernetesVersion.
 	DistributionVersion string
+	// AutoscalerDistributionVersion is the lowest distribution version on the cluster's
+	// autoscaler nodes, or "" when it has none. An upgrade in place leaves those nodes on their
+	// version, so they limit the Kubernetes version until they are replaced.
+	AutoscalerDistributionVersion string
 }
 
 // Upgrader is an optional interface for provisioners that support version upgrades.

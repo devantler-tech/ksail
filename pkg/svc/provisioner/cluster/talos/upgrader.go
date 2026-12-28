@@ -401,9 +401,15 @@ func (p *Provisioner) GetCurrentVersions(
 		return nil, err
 	}
 
+	autoscalerVersion, err := p.autoscalerTalosVersion(ctx, clusterName)
+	if err != nil {
+		return nil, fmt.Errorf("getting Talos version of the autoscaler nodes: %w", err)
+	}
+
 	return &clusterupdate.VersionInfo{
-		KubernetesVersion:   k8sVersion,
-		DistributionVersion: talosVersion,
+		KubernetesVersion:             k8sVersion,
+		DistributionVersion:           talosVersion,
+		AutoscalerDistributionVersion: autoscalerVersion,
 	}, nil
 }
 

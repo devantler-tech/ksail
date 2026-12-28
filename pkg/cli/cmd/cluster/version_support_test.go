@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/devantler-tech/ksail/v7/pkg/apis/cluster/v1alpha1"
 	"github.com/devantler-tech/ksail/v7/pkg/cli/cmd/cluster"
 	"github.com/devantler-tech/ksail/v7/pkg/svc/provisioner/cluster/clusterupdate"
 	"github.com/devantler-tech/ksail/v7/pkg/svc/versionresolver"
@@ -167,6 +168,73 @@ func TestKubernetesTargetIgnoresAnUpgradeItCannotDo(t *testing.T) {
 
 	require.NoError(t, cluster.ExportReconcileVersions(cmd, upgrader, registry, true))
 	assert.Contains(t, out.String(), "Kubernetes upgrade path: v1.36.0 → v1.36.8")
+}
+
+// An upgrade in place leaves the autoscaler nodes on their version, and the Kubernetes upgrade checks
+// them too. Update, its dry run and the diff must all stop at a version those nodes can run.
+func TestKubernetesTargetIsSupportedByTheAutoscalerNodes(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name     string
+		pin      string
+		upgrades []string
+		want     string
+	}{
+		{
+			name:     "newest version they can run",
+			upgrades: []string{"distribution v1.14.6", "Kubernetes v1.36.8"},
+			want:     "v1.36.8",
+		},
+		{
+			name:     "pinned version they cannot run waits",
+			pin:      "v1.37.1",
+			upgrades: []string{"distribution v1.14.6"},
+		},
+		{
+			name:     "pinned version they can run",
+			pin:      "v1.36.7",
+			upgrades: []string{"distribution v1.14.6", "Kubernetes v1.36.7"},
+			want:     "v1.36.7",
+		},
+	}
+
+	for _, testCase := range tests {
+		t.Run(testCase.name, func(t *testing.T) {
+			t.Parallel()
+
+			registry := tagRegistry{
+				"os":      {"v1.13.10", "v1.14.6"},
+				"kubelet": {"v1.36.0", "v1.36.7", "v1.36.8", "v1.37.0", "v1.37.1"},
+			}
+			cfg := &v1alpha1.Cluster{}
+			cfg.Spec.Cluster.KubernetesVersion = testCase.pin
+
+			var out bytes.Buffer
+
+			cmd := &cobra.Command{Use: "update"}
+			cmd.SetContext(t.Context())
+			cmd.SetOut(&out)
+			cmd.SetErr(&out)
+
+			upgrader := newLimitedUpgrader(true)
+			upgrader.current.AutoscalerDistributionVersion = "v1.13.10"
+
+			require.NoError(t, cluster.ExportReconcileVersions(cmd, upgrader, registry, true, cfg))
+			assert.Empty(t, upgrader.upgrades)
+			assert.Equal(t, testCase.want != "", strings.Contains(out.String(), testCase.want+"\n"))
+
+			assert.Equal(t, testCase.want, kubernetesDrift(
+				cluster.ExportVersionDrift(cmd, upgrader, registry, &upgrader.current, cfg),
+			))
+
+			out.Reset()
+			require.NoError(t, cluster.ExportReconcileVersions(cmd, upgrader, registry, false, cfg))
+			assert.Equal(t, testCase.upgrades, upgrader.upgrades)
+			assert.Equal(t, testCase.pin != "v1.36.7", strings.Contains(out.String(),
+				"Autoscaler nodes still run distribution version v1.13.10"))
+		})
+	}
 }
 
 func kubernetesDrift(diff *clusterupdate.UpdateResult) string {

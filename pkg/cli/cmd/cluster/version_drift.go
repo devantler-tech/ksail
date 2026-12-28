@@ -101,8 +101,15 @@ func mergeDimensionsDrift(
 			continue
 		}
 
-		if dimension.supported != nil {
-			dimension.supported = supportedKubernetesVersions(upgrader, current)
+		if dimension.label == kubernetesLabel {
+			if dimension.pinnedVersion != "" &&
+				waitsForAutoscalerNodes(cmd.ErrOrStderr(), upgrader, current, dimension.pinnedVersion) {
+				continue
+			}
+
+			dimension.supported = supportedKubernetesVersions(
+				cmd.ErrOrStderr(), upgrader, current,
+			)
 		}
 
 		target := mergeDimensionDrift(cmd, mainDiff, resolver, dimension)
@@ -207,7 +214,6 @@ func versionDimensions(
 			planner:          planner,
 			recreatedVersion: recreatedKubernetesVersion(ctx, upgrader),
 			upgrader:         upgrader,
-			supported:        supportedKubernetesVersions(upgrader, current),
 		},
 	}
 }
