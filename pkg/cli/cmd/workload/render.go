@@ -34,6 +34,12 @@ type gitopsRenderer struct {
 	validationOptions *kubeconform.ValidationOptions
 	discoveringCRDs   bool
 
+	// tree is the validated directory, whose kustomizations lend each other their chart
+	// sources. Empty leaves every kustomization on its own.
+	tree              string
+	sharedSourcesOnce sync.Once
+	sharedSources     *render.SharedSources
+
 	// CRD discovery retains each complete result for the following validation pass.
 	// Parallel consumers remove their entries as validation takes ownership of them.
 	preparedMu sync.Mutex
@@ -138,17 +144,53 @@ func (g *gitopsRenderer) renderExpanded(ctx context.Context, data []byte) (rende
 		return render.Result{}, fmt.Errorf("create helm template client: %w", err)
 	}
 
-	result, err := render.Expand(ctx, data, render.Options{
+	opts := render.Options{
 		Resolver: render.NewHelmChartResolver(
 			helmClient,
 			render.WithChartCache(g.chartCache),
 		),
-	})
+	}
+	if g.tree != "" {
+		opts.SharedSources = func() *render.SharedSources { return g.treeSources(ctx) }
+	}
+
+	result, err := render.Expand(ctx, data, opts)
 	if err != nil {
 		return render.Result{}, fmt.Errorf("expand HelmReleases: %w", err)
 	}
 
 	return result, nil
+}
+
+// treeSources collects the chart sources that the tree's kustomizations declare, once per
+// run. A kustomization that does not build lends nothing: its own check reports why.
+func (g *gitopsRenderer) treeSources(ctx context.Context) *render.SharedSources {
+	g.sharedSourcesOnce.Do(func() {
+		g.sharedSources = render.NewSharedSources()
+
+		kustomizations, err := findKustomizations(g.tree)
+		if err != nil {
+			return
+		}
+
+		for _, dir := range kustomizations {
+			output, err := g.build(ctx, dir)
+			if err != nil {
+				continue
+			}
+
+			sources, err := expandValidationSubstitutionsForStage(
+				ctx, render.ChartSourceDocuments(output.Bytes()), g.validationOptions, g.discoveringCRDs,
+			)
+			if err != nil {
+				continue
+			}
+
+			g.sharedSources.Add(sources)
+		}
+	})
+
+	return g.sharedSources
 }
 
 // renderToTempDir renders one kustomization directory to a fresh temp directory
@@ -255,10 +297,11 @@ func warnDegradations(cmd *cobra.Command, degradations []render.Degradation) {
 	if len(missingSources) > 0 {
 		names := slices.Sorted(maps.Keys(missingSources))
 		notify.WriteMessage(notify.Message{
-			Type:    notify.WarningType,
-			Content: "HelmRelease charts not rendered offline because their sources were missing (%d): %s",
-			Args:    []any{len(names), strings.Join(names, ", ")},
-			Writer:  cmd.ErrOrStderr(),
+			Type: notify.WarningType,
+			Content: "HelmRelease charts not rendered offline because their sources were missing " +
+				"or differ between kustomizations (%d): %s",
+			Args:   []any{len(names), strings.Join(names, ", ")},
+			Writer: cmd.ErrOrStderr(),
 		})
 	}
 }

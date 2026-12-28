@@ -432,6 +432,73 @@ spec:
 
 	output, err := runValidateWithRenderSchemas(t, writeTree(t, files))
 	require.NoError(t, err, "validation still checks the HelmRelease resources")
-	assert.Contains(t, output, "sources were missing (2): flux-system/app, flux-system/other")
+	assert.Contains(t, output, "sources were missing or differ between kustomizations (2): "+
+		"flux-system/app, flux-system/other")
 	assert.Equal(t, 1, strings.Count(output, "HelmRelease charts not rendered offline"))
+}
+
+// sharedSourceFiles splits the OCIRepository and the HelmRelease of
+// writeKustomizationFiles over two kustomizations, as Flux needs when the source has
+// to be there first.
+func sharedSourceFiles(t *testing.T, chartURL string) map[string]string {
+	t.Helper()
+
+	joined := writeHelmReleaseKustomization(t, chartURL)
+	files := map[string]string{
+		"apps/kustomization.yaml":    kustomizationOf("helmrelease.yaml"),
+		"sources/kustomization.yaml": kustomizationOf("ocirepository.yaml"),
+	}
+
+	for target, name := range map[string]string{
+		"apps/helmrelease.yaml":      "helmrelease.yaml",
+		"sources/ocirepository.yaml": "ocirepository.yaml",
+	} {
+		content, err := os.ReadFile(filepath.Join(joined, name)) //nolint:gosec // The test's own temp dir.
+		require.NoError(t, err)
+
+		files[target] = string(content)
+	}
+
+	return files
+}
+
+// A chart whose source is in another kustomization is rendered and checked: both by the
+// schemas and by --rules (devantler-tech/ksail#9276).
+func TestValidateRendersChartWithSourceInAnotherKustomization(t *testing.T) {
+	t.Parallel()
+
+	args := []string{"--skip-kinds", "OCIRepository"}
+
+	dir := writeTree(t, sharedSourceFiles(t, localChartURL(t, "validchart")))
+	output, err := runValidateWithRenderSchemas(t, append(args, dir)...)
+	require.NoError(t, err)
+	assert.NotContains(t, output, "not rendered offline")
+
+	_, err = runValidateWithRenderSchemas(
+		t, append(args, dir, "--rules", writeRulesFile(t, requireProdNamespaceRule))...,
+	)
+	require.ErrorContains(t, err, "resources must be in the prod namespace")
+	require.ErrorContains(t, err, "ConfigMap")
+
+	dir = writeTree(t, sharedSourceFiles(t, localChartURL(t, "invalidchart")))
+	_, err = runValidateWithRenderSchemas(t, append(args, dir)...)
+	require.ErrorContains(t, err, "(from HelmRelease flux-system/app)")
+}
+
+// Two kustomizations that give the source different charts leave the release named and
+// not rendered, instead of checking a chart that the cluster may never get.
+func TestValidateNamesChartWhoseSharedSourceDiffers(t *testing.T) {
+	t.Parallel()
+
+	files := sharedSourceFiles(t, localChartURL(t, "invalidchart"))
+	files["other/kustomization.yaml"] = kustomizationOf("ocirepository.yaml")
+	files["other/ocirepository.yaml"] = strings.Replace(
+		files["sources/ocirepository.yaml"], "invalidchart", "validchart", 1,
+	)
+
+	output, err := runValidateWithRenderSchemas(
+		t, "--skip-kinds", "OCIRepository", writeTree(t, files),
+	)
+	require.NoError(t, err)
+	assert.Contains(t, output, "differ between kustomizations (1): flux-system/app")
 }

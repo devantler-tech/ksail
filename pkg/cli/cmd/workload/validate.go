@@ -535,6 +535,7 @@ func buildValidationOptions(
 
 	if renderer != nil {
 		renderer.validationOptions = validationOpts
+		renderer.tree = path
 	}
 
 	if flags.includeCRDSchemas {
