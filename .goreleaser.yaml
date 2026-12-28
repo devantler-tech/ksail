@@ -63,7 +63,7 @@ dockers_v2:
       - "{{ .Tag }}"
       - "latest"
     labels:
-      "org.opencontainers.image.description": "One CLI to create Kubernetes clusters on your laptop or in the cloud and deploy to them with GitOps."
+      "org.opencontainers.image.description": "KSail is a CLI tool to manage clusters and workloads."
       "org.opencontainers.image.created": "{{.Date}}"
       "org.opencontainers.image.name": "{{.ProjectName}}"
       "org.opencontainers.image.revision": "{{.FullCommit}}"
