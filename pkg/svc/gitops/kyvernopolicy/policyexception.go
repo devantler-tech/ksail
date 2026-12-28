@@ -14,6 +14,26 @@ import (
 
 const kindPolicyException = "PolicyException"
 
+// UnsupportedClassicPolicyException reports a legacy exception whose effects
+// offline evaluation does not apply.
+func UnsupportedClassicPolicyException(doc map[string]any) (Violation, bool) {
+	if doc["apiVersion"] != "kyverno.io/v2" || doc["kind"] != kindPolicyException {
+		return Violation{}, false
+	}
+
+	object := unstructured.Unstructured{Object: doc}
+	name := object.GetName()
+	if namespace := object.GetNamespace(); namespace != "" {
+		name = namespace + "/" + name
+	}
+
+	return Violation{
+		Policy:      name,
+		Message:     "classic Kyverno PolicyException is not applied offline",
+		Unsupported: true,
+	}, true
+}
+
 // IsPolicyException reports whether doc is a PolicyException of the CEL-based
 // policies. The kyverno.io PolicyException of the classic policies is another
 // type, which this package does not apply.

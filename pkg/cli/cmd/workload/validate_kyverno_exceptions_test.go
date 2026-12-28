@@ -25,6 +25,56 @@ spec:
 `
 }
 
+func TestValidateKyvernoClassicExceptionWarns(t *testing.T) {
+	t.Parallel()
+
+	const exception = `apiVersion: kyverno.io/v2
+kind: PolicyException
+metadata:
+  name: allow-unlabelled-config
+  namespace: kyverno
+spec:
+  exceptions:
+    - policyName: require-team-label
+      ruleNames: [check-team]
+  match:
+    any:
+      - resources:
+          kinds: [ConfigMap]
+          namespaces: [apps]
+          names: [app-config]
+`
+	const warning = `policy "kyverno/allow-unlabelled-config" not evaluable offline`
+
+	t.Run("exception only", func(t *testing.T) {
+		t.Parallel()
+
+		root := writeTwoLayerTree(t,
+			map[string]string{"exception.yaml": exception},
+			map[string]string{"configmap.yaml": unlabelledConfigMap},
+		)
+
+		out, err := validateKyvernoPolicies(t, root)
+		require.NoError(t, err)
+		assert.Contains(t, out, warning)
+	})
+
+	t.Run("enforcing policy", func(t *testing.T) {
+		t.Parallel()
+
+		root := writeTwoLayerTree(t,
+			map[string]string{
+				"exception.yaml": exception,
+				"policy.yaml":    requireTeamLabelPolicy("Enforce"),
+			},
+			map[string]string{"configmap.yaml": unlabelledConfigMap},
+		)
+
+		_, err := validateKyvernoPolicies(t, root)
+		require.ErrorContains(t, err, `policy "require-team-label" rule "check-team" failed`)
+	})
+}
+
 // An exception that the infrastructure layer renders next to its policy exempts
 // the Deployment of the apps layer, and the output says so
 // (devantler-tech/ksail#9378).
