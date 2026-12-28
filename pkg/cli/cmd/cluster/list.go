@@ -163,9 +163,7 @@ func HandleListRunE(
 		)
 	}
 
-	if len(clusters) == 0 {
-		warnWhenDockerIsUnreachable(cmd, discoverer, providers)
-	}
+	warnWhenDockerIsUnreachable(cmd, discoverer, providers, len(clusters))
 
 	// When listing all providers (no --provider filter), also surface kubeconfig contexts ksail did
 	// not provision — flagged Unmanaged — so an unmanaged cluster visible in the web UI is visible on
@@ -217,8 +215,9 @@ func warnWhenDockerIsUnreachable(
 	cmd *cobra.Command,
 	discoverer *clusterdiscovery.Discoverer,
 	providers []v1alpha1.Provider,
+	found int,
 ) {
-	if !slices.Contains(providers, v1alpha1.ProviderDocker) {
+	if found > 0 || !slices.Contains(providers, v1alpha1.ProviderDocker) {
 		return
 	}
 
