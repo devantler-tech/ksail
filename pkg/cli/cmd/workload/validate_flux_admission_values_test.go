@@ -302,7 +302,7 @@ spec:
 	}
 
 	_, err := runValidate(t, writeTree(t, files), "--kyverno-policies", "--skip-helm-render",
-		"--schema-location-mode", "only", "--schema-location", location)
+		"--strict", "--schema-location-mode", "only", "--schema-location", location)
 	require.NoError(t, err, "the selected schema types the placeholder used during admission")
 }
 

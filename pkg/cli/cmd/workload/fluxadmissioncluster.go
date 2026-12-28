@@ -100,9 +100,14 @@ func (v *kustomizationValidator) clusterFluxApplications(
 		documents = append(documents, deliveries[dir].documents...)
 	}
 
-	engine, err := v.fluxSourceMutationEngine(documents)
+	split, err := fluxSourceMutationPolicies(documents)
 	if err != nil {
 		return nil, err
+	}
+
+	var engine *kyvernopolicy.Engine
+	if len(split.policies) != 0 {
+		engine = newKyvernoEngine(split, v.apiCallResponses)
 	}
 
 	cluster := relativeTo(v.dirPath, root)
@@ -165,9 +170,7 @@ func (v *kustomizationValidator) substitutedFluxDelivery(
 	return fluxDelivery{documents: documents, applies: applies}, nil
 }
 
-func (v *kustomizationValidator) fluxSourceMutationEngine(
-	documents []map[string]any,
-) (*kyvernopolicy.Engine, error) {
+func fluxSourceMutationPolicies(documents []map[string]any) (kyvernoSplit, error) {
 	var split kyvernoSplit
 
 	for _, document := range documents {
@@ -177,7 +180,7 @@ func (v *kustomizationValidator) fluxSourceMutationEngine(
 
 		policy, err := kyvernopolicy.DecodePolicy(document)
 		if err != nil {
-			return nil, fmt.Errorf("load Kyverno policy for Flux sources: %w", err)
+			return kyvernoSplit{}, fmt.Errorf("load Kyverno policy for Flux sources: %w", err)
 		}
 
 		if policy.GetSpec().HasMutateStandard() {
@@ -185,11 +188,7 @@ func (v *kustomizationValidator) fluxSourceMutationEngine(
 		}
 	}
 
-	if len(split.policies) == 0 {
-		return nil, nil
-	}
-
-	return newKyvernoEngine(split, v.apiCallResponses), nil
+	return split, nil
 }
 
 func (v *kustomizationValidator) renderFluxSourceDelivery(
