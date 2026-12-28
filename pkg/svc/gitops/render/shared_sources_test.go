@@ -28,17 +28,17 @@ func tagResolver(calls *int) fakeResolver {
 	}
 }
 
-func TestExpandUsesSharedSources(t *testing.T) {
-	t.Parallel()
+type sharedSourcesCase struct {
+	stream   []byte
+	shared   []string
+	rendered string
+	lookups  int
+}
 
+func sharedSourcesCases() map[string]sharedSourcesCase {
 	otherTag := strings.Replace(ociRepoYAML, "6.5.0", "7.0.0", 1)
 
-	tests := map[string]struct {
-		stream   []byte
-		shared   []string
-		rendered string
-		lookups  int
-	}{
+	return map[string]sharedSourcesCase{
 		"from another kustomization": {
 			stream: joinDocs(helmReleaseYAML), shared: []string{ociRepoYAML}, rendered: "v6-5-0", lookups: 1,
 		},
@@ -56,8 +56,12 @@ func TestExpandUsesSharedSources(t *testing.T) {
 			stream: joinDocs(helmReleaseYAML, ociRepoYAML), shared: []string{otherTag}, rendered: "v6-5-0",
 		},
 	}
+}
 
-	for name, test := range tests {
+func TestExpandUsesSharedSources(t *testing.T) {
+	t.Parallel()
+
+	for name, test := range sharedSourcesCases() {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
