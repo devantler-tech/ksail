@@ -8616,7 +8616,7 @@ func generatedDocumentation() string {
 		"\n",
 		"### Validate Rendered Charts\n",
 		"\n",
-		"KSail renders each Flux HelmRelease and validates the result, unless you pass `--skip-helm-render`. The chart source, such as a HelmRepository or an OCIRepository, may be in the same kustomization as the HelmRelease or in another one under the validated path. When two kustomizations declare the same source differently, KSail does not guess. It leaves the charts that need it out and names them in a warning.\n",
+		"KSail renders each Flux HelmRelease and validates the result, unless you pass `--skip-helm-render`. The chart source, such as a HelmRepository or an OCIRepository, may be in the same kustomization as the HelmRelease or in another one under the validated path. Changes that a Flux Kustomization makes to the source count. When two kustomizations apply the same source differently, KSail does not guess. It leaves the charts that need it out and names them in a warning.\n",
 		"\n",
 		"### Avoid False Validation Failures\n",
 		"\n",
