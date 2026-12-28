@@ -77,6 +77,54 @@ spec:
 	})
 }
 
+func TestValidateKyvernoMalformedClassicExceptionFails(t *testing.T) {
+	t.Parallel()
+
+	const exception = `apiVersion: kyverno.io/v2
+kind: PolicyException
+metadata:
+  name: allow-unlabelled-config
+  namespace: kyverno
+spec:
+  match:
+    any:
+      - resources:
+          kinds: [ConfigMap]
+`
+
+	for _, testCase := range []struct {
+		name        string
+		rule        string
+		errorDetail string
+	}{
+		{
+			name:        "misspelled field",
+			rule:        "    - policyNmae: require-team-label\n      ruleNames: [check-team]\n",
+			errorDetail: "policyNmae",
+		},
+		{
+			name:        "missing policy name",
+			rule:        "    - ruleNames: [check-team]\n",
+			errorDetail: "spec.exceptions[0].policyName",
+		},
+	} {
+		t.Run(testCase.name, func(t *testing.T) {
+			t.Parallel()
+
+			root := writeTwoLayerTree(t,
+				map[string]string{"exception.yaml": exception + "  exceptions:\n" + testCase.rule},
+				map[string]string{"configmap.yaml": unlabelledConfigMap},
+			)
+
+			out, err := validateKyvernoPolicies(t, root)
+			require.ErrorContains(t, err, "load classic Kyverno PolicyException")
+			require.ErrorContains(t, err, "allow-unlabelled-config")
+			require.ErrorContains(t, err, testCase.errorDetail)
+			assert.NotContains(t, out, "exempt by")
+		})
+	}
+}
+
 // An exception that the infrastructure layer renders next to its policy exempts
 // the Deployment of the apps layer, and the output says so
 // (devantler-tech/ksail#9378).
