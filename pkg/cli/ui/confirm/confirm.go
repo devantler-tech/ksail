@@ -89,9 +89,11 @@ func IsTTY() bool {
 }
 
 // ShouldSkipPrompt returns true if the confirmation prompt should be skipped.
-// This happens when force flag is set OR stdin is not a TTY (non-interactive environment).
+// This happens when force flag is set OR stdin is not a character device.
+// Unlike IsTTY, this keeps the character-device check so input from /dev/null
+// still prompts and cancels rather than proceeding without confirmation.
 func ShouldSkipPrompt(force bool) bool {
-	return force || !IsTTY()
+	return force || !ui.StdinIsCharDevice()
 }
 
 // ShowDeletionPreview displays information about what will be deleted and the confirmation prompt.
