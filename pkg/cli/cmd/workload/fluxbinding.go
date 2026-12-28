@@ -786,14 +786,20 @@ func (v *kustomizationValidator) admittedOutputs(ctx context.Context) []admitted
 		if bound && binding.composed() {
 			composed, _, err := binding.render(dir, v.composer(ctx))
 			if err == nil {
-				outputs = append(outputs, admittedOutput{directory: dir, data: composed, identity: identity})
+				outputs = append(
+					outputs,
+					admittedOutput{directory: dir, data: composed, identity: identity},
+				)
 
 				continue
 			}
 		}
 
 		if manifests, built := v.built[dir]; built {
-			outputs = append(outputs, admittedOutput{directory: dir, data: manifests.data, identity: identity})
+			outputs = append(
+				outputs,
+				admittedOutput{directory: dir, data: manifests.data, identity: identity},
+			)
 		}
 	}
 

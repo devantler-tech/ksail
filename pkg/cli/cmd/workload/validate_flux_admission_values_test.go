@@ -10,8 +10,12 @@ import (
 
 func admissionValueTree(defaultValue string) map[string]string {
 	return map[string]string{
-		"clusters/prod/kustomization.yaml": kustomizationOf("policy.yaml", "apps.yaml", "variables.yaml"),
-		"clusters/prod/policy.yaml":        requireReplicasPolicy,
+		"clusters/prod/kustomization.yaml": kustomizationOf(
+			"policy.yaml",
+			"apps.yaml",
+			"variables.yaml",
+		),
+		"clusters/prod/policy.yaml": requireReplicasPolicy,
 		"clusters/prod/apps.yaml": fluxKustomization(
 			"apps", "flux-system", "./apps", variablesFrom("ConfigMap"),
 		),
@@ -31,7 +35,12 @@ func TestValidateFluxAdmissionUsesConfigMapValue(t *testing.T) {
 	files = admissionValueTree("2")
 	files["clusters/prod/variables.yaml"] = variablesSource("ConfigMap", "data:\n  replicas: '1'\n")
 	_, err = runBindingValidate(t, writeTree(t, files))
-	require.ErrorIs(t, err, workload.ErrKyvernoPolicyViolation, "the unsafe cluster value must be reported")
+	require.ErrorIs(
+		t,
+		err,
+		workload.ErrKyvernoPolicyViolation,
+		"the unsafe cluster value must be reported",
+	)
 	require.ErrorContains(t, err, "clusters/prod")
 }
 
@@ -40,9 +49,15 @@ func TestValidateFluxAdmissionShowsClusterAndDeduplicates(t *testing.T) {
 
 	files := admissionValueTree("2")
 	for _, cluster := range []string{"east", "west"} {
-		files["clusters/"+cluster+"/kustomization.yaml"] = kustomizationOf("variables.yaml", "apps.yaml")
+		files["clusters/"+cluster+"/kustomization.yaml"] = kustomizationOf(
+			"variables.yaml",
+			"apps.yaml",
+		)
 		files["clusters/"+cluster+"/apps.yaml"] = files["clusters/prod/apps.yaml"]
-		files["clusters/"+cluster+"/variables.yaml"] = variablesSource("ConfigMap", "data:\n  replicas: '1'\n")
+		files["clusters/"+cluster+"/variables.yaml"] = variablesSource(
+			"ConfigMap",
+			"data:\n  replicas: '1'\n",
+		)
 	}
 
 	_, err := runBindingValidate(t, writeTree(t, files))
@@ -67,8 +82,16 @@ func TestValidateFluxAdmissionUnreadableSecretKeepsFallback(t *testing.T) {
 	t.Parallel()
 
 	files := admissionValueTree("2")
-	files["clusters/prod/apps.yaml"] = fluxKustomization("apps", "flux-system", "./apps", variablesFrom("Secret"))
-	files["clusters/prod/variables.yaml"] = variablesSource("Secret", "stringData:\n  replicas: ENC[fixture]\n")
+	files["clusters/prod/apps.yaml"] = fluxKustomization(
+		"apps",
+		"flux-system",
+		"./apps",
+		variablesFrom("Secret"),
+	)
+	files["clusters/prod/variables.yaml"] = variablesSource(
+		"Secret",
+		"stringData:\n  replicas: ENC[fixture]\n",
+	)
 	_, err := runBindingValidate(t, writeTree(t, files))
 	require.NoError(t, err)
 }

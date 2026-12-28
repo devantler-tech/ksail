@@ -29,7 +29,10 @@ var (
 // fluxAdmissionValues holds only values that are known before contacting a cluster.
 // A later source can override an earlier one. When the source is unreadable, its
 // keys cannot be used to claim a specific value, even if an earlier source had it.
-func fluxAdmissionValues(kustomization *kustomizev1.Kustomization, documents []map[string]any) map[string]string {
+func fluxAdmissionValues(
+	kustomization *kustomizev1.Kustomization,
+	documents []map[string]any,
+) map[string]string {
 	values := map[string]string{}
 	if kustomization.Spec.PostBuild == nil {
 		return values
@@ -101,6 +104,7 @@ func fluxConfigMapValues(name, namespace string, documents []map[string]any) map
 // substituted YAML after interpolating preserves Flux's scalar typing.
 func substituteFluxAdmission(raw []byte, values map[string]string) ([]byte, error) {
 	reader := yamlio.NewYAMLReader(bufio.NewReader(bytes.NewReader(raw)))
+
 	var documents [][]byte
 
 	for {
@@ -108,15 +112,18 @@ func substituteFluxAdmission(raw []byte, values map[string]string) ([]byte, erro
 		if errors.Is(err, io.EOF) {
 			break
 		}
+
 		if err != nil {
 			return nil, fmt.Errorf("read Flux document: %w", err)
 		}
 
 		var object map[string]any
+
 		err = yaml.Unmarshal(document, &object)
 		if err != nil {
 			return nil, errFluxAdmissionInput
 		}
+
 		if len(object) == 0 {
 			continue
 		}
@@ -154,23 +161,29 @@ type fluxAdmissionVariant struct {
 
 // fluxAdmissionVariants prepares the known cluster versions separately from the
 // schema pass. There is no new rendering work for folders without known values.
-func (v *kustomizationValidator) fluxAdmissionVariants(ctx context.Context) map[string][]fluxAdmissionVariant {
+func (v *kustomizationValidator) fluxAdmissionVariants(
+	ctx context.Context,
+) map[string][]fluxAdmissionVariant {
 	type application struct {
 		cluster string
 		values  map[string]string
 	}
 
 	applications := map[string][]application{}
-	v.visitFluxApplications(func(cluster fluxCluster, target string, kustomization *kustomizev1.Kustomization) {
-		if isActive(kustomization) {
-			applications[target] = append(applications[target], application{
-				cluster: relativeTo(v.dirPath, cluster.root),
-				values:  fluxAdmissionValues(kustomization, cluster.documents),
-			})
-		}
-	})
+
+	v.visitFluxApplications(
+		func(cluster fluxCluster, target string, kustomization *kustomizev1.Kustomization) {
+			if isActive(kustomization) {
+				applications[target] = append(applications[target], application{
+					cluster: relativeTo(v.dirPath, cluster.root),
+					values:  fluxAdmissionValues(kustomization, cluster.documents),
+				})
+			}
+		},
+	)
 
 	variants := map[string][]fluxAdmissionVariant{}
+
 	for dir, list := range applications {
 		if !slices.ContainsFunc(list, func(app application) bool { return len(app.values) > 0 }) {
 			continue
@@ -212,6 +225,7 @@ func (v *kustomizationValidator) fluxAdmissionData(
 	if err != nil {
 		return nil, nil, binding.wrap(err)
 	}
+
 	if v.renderer == nil {
 		data, err = withCommonMetadata(data, binding.object)
 
@@ -249,7 +263,10 @@ func finishFluxAdmissionRender(result render.Result, binding *fluxBinding) ([]by
 	return result.Bytes(), nil
 }
 
-func (v *kustomizationValidator) kyvernoContext(ctx context.Context, outputs []admittedOutput) kyvernoShared {
+func (v *kustomizationValidator) kyvernoContext(
+	ctx context.Context,
+	outputs []admittedOutput,
+) kyvernoShared {
 	policies := sharedClusterPolicies(outputs)
 
 	return kyvernoShared{
@@ -266,6 +283,7 @@ func (v *kustomizationValidator) kyvernoClusterContexts(
 	variants map[string][]fluxAdmissionVariant,
 ) map[string]kyvernoShared {
 	byCluster := map[string]map[string][]fluxAdmissionVariant{}
+
 	for dir, list := range variants {
 		for _, version := range list {
 			if byCluster[version.cluster] == nil {
@@ -334,21 +352,35 @@ func (v *kustomizationValidator) evaluateFluxAdmissionVariants(
 
 	binding := v.plan.bindings[dir]
 	failures, warnings, notices := clusterDiagnostics{}, clusterDiagnostics{}, clusterDiagnostics{}
+
 	var evaluationErrors []error
 
 	for _, version := range variants {
 		sink := &celViolationSink{}
+
 		err := version.err
 		if err == nil {
-			err = evaluateKyvernoDocuments(ctx, true, version.data, binding.source(dir), skipKinds, sink,
-				version.attribution, shared[version.cluster], v.apiCallResponses, &binding.identity)
+			err = evaluateKyvernoDocuments(
+				ctx,
+				true,
+				version.data,
+				binding.source(dir),
+				skipKinds,
+				sink,
+				version.attribution,
+				shared[version.cluster],
+				v.apiCallResponses,
+				&binding.identity,
+			)
 		}
 
-		var violations kyvernoAdmissionErrors
-		if errors.As(err, &violations) {
+		if violations, ok := errors.AsType[kyvernoAdmissionErrors](err); ok {
 			failures.add(version.cluster, violations...)
 		} else if err != nil {
-			evaluationErrors = append(evaluationErrors, fmt.Errorf("flux cluster %s: %w", version.cluster, err))
+			evaluationErrors = append(
+				evaluationErrors,
+				fmt.Errorf("flux cluster %s: %w", version.cluster, err),
+			)
 		}
 
 		warnings.add(version.cluster, sink.list...)

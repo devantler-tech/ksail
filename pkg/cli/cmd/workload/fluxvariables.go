@@ -210,9 +210,11 @@ func (v *kustomizationValidator) checkFluxVariables(cmd *cobra.Command, bindingE
 		findings.warn(fmt.Sprintf("could not check every Flux variable: %v", bindingErr))
 	}
 
-	v.visitFluxApplications(func(cluster fluxCluster, target string, kustomization *kustomizev1.Kustomization) {
-		v.checkKustomizationVariables(cluster, target, kustomization, &findings)
-	})
+	v.visitFluxApplications(
+		func(cluster fluxCluster, target string, kustomization *kustomizev1.Kustomization) {
+			v.checkKustomizationVariables(cluster, target, kustomization, &findings)
+		},
+	)
 
 	writeFluxWarnings(cmd, findings.warnings)
 
@@ -230,15 +232,18 @@ func (v *kustomizationValidator) visitFluxApplications(
 	visit func(fluxCluster, string, *kustomizev1.Kustomization),
 ) {
 	deliveries := v.fluxDeliveries()
+
 	roots := fluxRoots(deliveries)
 	for _, root := range slices.Sorted(maps.Keys(roots)) {
 		reached := roots[root]
+
 		cluster := fluxCluster{root: root}
 		for _, dir := range reached {
 			cluster.documents = append(cluster.documents, deliveries[dir].documents...)
 		}
 
 		cluster.lenient = lenientFlux(cluster.documents, v.fluxVersion)
+
 		for _, dir := range reached {
 			for target, kustomizations := range deliveries[dir].applies {
 				for _, kustomization := range kustomizations {
@@ -524,7 +529,10 @@ func sourceVariables(
 	return names, found && !partial
 }
 
-func matchesSubstitutionSource(object *unstructured.Unstructured, kind, namespace, name string) bool {
+func matchesSubstitutionSource(
+	object *unstructured.Unstructured,
+	kind, namespace, name string,
+) bool {
 	return object.GetAPIVersion() == "v1" && object.GetKind() == kind &&
 		object.GetName() == name && object.GetNamespace() == namespace
 }
