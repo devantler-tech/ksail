@@ -801,9 +801,14 @@ runs:
         K8S_VERSION_FLAG: ${{ steps.k8s-version-pin.outputs.flag }}
       run: |
         set -euo pipefail
-        cluster_name=$(yq -er '.metadata.name' ksail.yaml)
+        # This test runs before nested clusters are created on the dedicated K3s runner.
+        cluster_name=$(timeout 30s docker ps --filter label=k3d.role=server \
+          --format '{{.Label "k3d.cluster"}}' | sort -u)
+        if [[ -z "$cluster_name" || "$cluster_name" == *$'\n'* ]]; then
+          echo "Expected exactly one running K3s cluster for the worker scaling test" >&2
+          exit 1
+        fi
         cluster_filter="label=k3d.cluster=$cluster_name"
-        test -n "$(timeout 30s docker ps -q --filter "$cluster_filter" --filter label=k3d.role=server)"
 
         worker_ids() {
           timeout 30s docker ps -aq --filter "$cluster_filter" --filter label=k3d.role=agent | sort
