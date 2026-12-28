@@ -64,6 +64,14 @@ func fluxAdmissionValues(
 	}
 
 	for key, value := range kustomization.Spec.PostBuild.Substitute {
+		// Source discovery leaves unresolved parent references in child values.
+		// They override earlier sources without establishing a usable value.
+		if strings.Contains(value, "${") {
+			delete(values, key)
+
+			continue
+		}
+
 		values[key] = strings.ReplaceAll(value, "\n", "")
 	}
 
@@ -264,8 +272,8 @@ type fluxAdmissionVariant struct {
 	err         error
 }
 
-// fluxAdmissionVariants prepares the known cluster versions separately from the
-// schema pass. There is no new rendering work for folders without known values.
+// fluxAdmissionVariants selects cluster contexts before choosing how to render
+// a target. A workload with unchanged bytes still uses its cluster's policies.
 func (v *kustomizationValidator) fluxAdmissionVariants(
 	ctx context.Context,
 ) (map[string][]fluxAdmissionVariant, error) {
@@ -274,23 +282,41 @@ func (v *kustomizationValidator) fluxAdmissionVariants(
 		return nil, err
 	}
 
-	variants := map[string][]fluxAdmissionVariant{}
+	templates := map[string]bool{}
+	affectedClusters := map[string]bool{}
 
-	for dir, list := range applications {
-		if !slices.ContainsFunc(
-			list,
-			func(app fluxAdmissionApplication) bool { return len(app.values) > 0 },
-		) {
-			continue
-		}
-
-		binding := v.plan.bindings[dir]
+	for dir, binding := range v.plan.bindings {
+		list := applications[dir]
 		if !bytes.Contains(binding.raw, []byte("${")) {
 			continue
 		}
 
+		templates[dir] = true
+
 		for _, app := range list {
-			data, attribution, err := v.fluxAdmissionData(ctx, dir, binding, app.values)
+			if len(app.values) > 0 {
+				affectedClusters[app.cluster] = true
+			}
+		}
+	}
+
+	variants := map[string][]fluxAdmissionVariant{}
+
+	for dir, binding := range v.plan.bindings {
+		list := applications[dir]
+		if !slices.ContainsFunc(list, func(app fluxAdmissionApplication) bool {
+			return affectedClusters[app.cluster]
+		}) {
+			continue
+		}
+
+		for _, app := range list {
+			values := app.values
+			if !templates[dir] {
+				values = nil
+			}
+
+			data, attribution, err := v.fluxAdmissionData(ctx, dir, binding, values)
 			variants[dir] = append(variants[dir], fluxAdmissionVariant{
 				cluster: app.cluster, data: data, attribution: attribution, err: err,
 			})

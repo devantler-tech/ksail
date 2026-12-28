@@ -366,3 +366,44 @@ spec:
 		"--schema-location-mode", "only", "--schema-location", t.TempDir())
 	require.NoError(t, err, "substitution in the HelmRelease preserves the rendered Flux child")
 }
+
+func TestValidateFluxAdmissionUsesClusterPoliciesForUnchangedWorkload(t *testing.T) {
+	t.Parallel()
+
+	files := map[string]string{
+		"clusters/prod/kustomization.yaml": kustomizationOf("apps.yaml", "policies.yaml"),
+		"clusters/prod/apps.yaml": fluxKustomization(
+			"apps", "flux-system", "./apps", "",
+		),
+		"clusters/prod/policies.yaml": fluxKustomization(
+			"policies", "flux-system", "./policies", "  postBuild:\n    substitute:\n      MIN: '2'\n",
+		),
+		"policies/kustomization.yaml": kustomizationOf("policy.yaml"),
+		"policies/policy.yaml":        strings.Replace(requireReplicasPolicy, ">=2", ">=${MIN:=1}", 1),
+		"apps/kustomization.yaml":     kustomizationOf("helmrelease.yaml"),
+		"apps/helmrelease.yaml":       podinfoRelease + "    replicaCount: 1\n",
+	}
+
+	_, err := runBindingValidate(t, writeTree(t, files))
+	require.ErrorIs(t, err, workload.ErrKyvernoPolicyViolation)
+	require.ErrorContains(t, err, "clusters/prod")
+}
+
+func TestValidateFluxAdmissionKeepsFallbackForUnknownChildValue(t *testing.T) {
+	t.Parallel()
+
+	files := admissionValueTree("2")
+	files["clusters/prod/apps.yaml"] = fluxKustomization(
+		"parent", "flux-system", "./settings", variablesFrom("Secret"),
+	) + "    substitute:\n      STAGE: production\n"
+	files["clusters/prod/variables.yaml"] = variablesSource(
+		"Secret", "stringData:\n  COUNT: ENC[fixture]\n",
+	)
+	files["settings/kustomization.yaml"] = kustomizationOf("apps.yaml")
+	files["settings/apps.yaml"] = fluxKustomization(
+		"apps", "flux-system", "./apps", "  postBuild:\n    substitute:\n      replicas: '${COUNT}'\n",
+	)
+
+	_, err := runBindingValidate(t, writeTree(t, files))
+	require.NoError(t, err, "an unresolved parent value must not suppress the workload's fallback")
+}
