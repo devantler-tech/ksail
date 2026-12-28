@@ -19,6 +19,13 @@ func nodeWithOSImage(name, osImage string) *corev1.Node {
 	}
 }
 
+func renamedNodeOfPoolA2(osImage string) *corev1.Node {
+	node := nodeWithOSImage("renamed", osImage)
+	node.Spec.ProviderID = "hcloud://2"
+
+	return node
+}
+
 // The Kubernetes upgrade checks every node that has joined, so the lowest Talos version among the
 // autoscaler nodes counts. Nodes KSail upgrades itself are read elsewhere.
 func TestLowestJoinedTalosVersion(t *testing.T) {
@@ -39,6 +46,14 @@ func TestLowestJoinedTalosVersion(t *testing.T) {
 			want: "v1.13.10",
 		},
 		{
+			name: "node has another name than its server",
+			nodes: []runtime.Object{
+				nodeWithOSImage("pool-a-1", "Talos (v1.14.6)"),
+				renamedNodeOfPoolA2("Talos (v1.13.10)"),
+			},
+			want: "v1.13.10",
+		},
+		{
 			name:  "server has not joined",
 			nodes: []runtime.Object{nodeWithOSImage("static-1", "Talos (v1.13.10)")},
 		},
@@ -55,7 +70,7 @@ func TestLowestJoinedTalosVersion(t *testing.T) {
 			got, err := talosprovisioner.LowestJoinedTalosVersionForTest(
 				t.Context(),
 				fake.NewClientset(testCase.nodes...),
-				[]*hcloud.Server{{Name: "pool-a-1"}, {Name: "pool-a-2"}},
+				[]*hcloud.Server{{ID: 1, Name: "pool-a-1"}, {ID: 2, Name: "pool-a-2"}},
 			)
 			require.NoError(t, err)
 			assert.Equal(t, testCase.want, got)

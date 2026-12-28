@@ -3,6 +3,7 @@ package talosprovisioner
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/devantler-tech/ksail/v7/pkg/svc/provider/hetzner"
@@ -56,18 +57,15 @@ func lowestJoinedTalosVersion(
 		return "", fmt.Errorf("listing Kubernetes nodes: %w", err)
 	}
 
-	names := make(map[string]bool, len(servers))
-	for _, server := range servers {
-		names[server.Name] = true
-	}
-
 	tags := make([]string, 0, len(servers))
 
 	for i := range nodes.Items {
 		node := &nodes.Items[i]
 
 		tag := talosVersionFromOSImage(node.Status.NodeInfo.OSImage)
-		if names[node.Name] && tag != "" {
+		if tag != "" && slices.ContainsFunc(servers, func(server *hcloud.Server) bool {
+			return isNodeOfServer(node, server)
+		}) {
 			tags = append(tags, tag)
 		}
 	}

@@ -237,6 +237,11 @@ func TestKubernetesTargetIsSupportedByTheAutoscalerNodes(t *testing.T) {
 			require.NoError(t, cluster.ExportReconcileVersions(cmd, upgrader, registry, true, cfg))
 			assert.Empty(t, upgrader.upgrades)
 			assert.Equal(t, testCase.held, upgrader.held)
+
+			compared := newLimitedUpgrader(true)
+			compared.current = upgrader.current
+			cluster.ExportHoldWaitingPin(cmd, compared, cfg)
+			assert.Equal(t, testCase.held, compared.held, "diff compares the nodes with another version")
 			assert.Equal(
 				t,
 				testCase.want != "",

@@ -85,6 +85,15 @@ func ExportReconcileVersions(
 	return err
 }
 
+// ExportHoldWaitingPin runs the check that diff does before it compares the nodes.
+func ExportHoldWaitingPin(
+	cmd *cobra.Command,
+	upgrader clusterupdate.Upgrader,
+	cfg *v1alpha1.Cluster,
+) {
+	holdWaitingPin(cmd, contextFor([]*v1alpha1.Cluster{cfg}), upgrader, cmd.ErrOrStderr())
+}
+
 // ExportVersionDrift returns the version changes that diff reports.
 func ExportVersionDrift(
 	cmd *cobra.Command,

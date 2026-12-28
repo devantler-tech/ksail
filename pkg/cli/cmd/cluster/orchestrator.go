@@ -394,10 +394,17 @@ func (o *updateOrchestrator) reconcileVersions(
 
 // pinnedKubernetesVersion returns the Kubernetes version to end on, or "" for the latest one.
 func (o *updateOrchestrator) pinnedKubernetesVersion(upgrader clusterupdate.Upgrader) string {
-	// An explicit spec.cluster.kubernetesVersion wins; otherwise the upgrader may
-	// pin the Kubernetes version implicitly (VCluster bakes it into the embedded SDK
-	// image, so it cannot be reached by a discovery-driven recreation).
-	pin := strings.TrimSpace(o.ctx.ClusterCfg.Spec.Cluster.KubernetesVersion)
+	return pinnedKubernetesVersion(o.ctx, upgrader)
+}
+
+// pinnedKubernetesVersion returns spec.cluster.kubernetesVersion when it is set. Otherwise the
+// upgrader may pin the Kubernetes version implicitly (VCluster bakes it into the embedded SDK image,
+// so it cannot be reached by a discovery-driven recreation).
+func pinnedKubernetesVersion(
+	ctx *localregistry.Context,
+	upgrader clusterupdate.Upgrader,
+) string {
+	pin := strings.TrimSpace(ctx.ClusterCfg.Spec.Cluster.KubernetesVersion)
 	if pin == "" {
 		pin = strings.TrimSpace(upgrader.PinnedKubernetesVersion())
 	}
