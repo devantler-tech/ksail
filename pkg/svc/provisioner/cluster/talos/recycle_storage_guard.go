@@ -2,6 +2,7 @@ package talosprovisioner
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"maps"
 	"slices"
@@ -131,7 +132,10 @@ func (p *Provisioner) readPoolStorageState(
 	names poolServerNames,
 ) (poolStorageState, error) {
 	volumes, err := p.listLonghornVolumes(ctx, clientset, storage)
-	if err != nil || volumes == nil {
+	switch {
+	case errors.Is(err, errLonghornAbsent):
+		return poolStorageState{}, nil
+	case err != nil:
 		return poolStorageState{}, err
 	}
 
@@ -174,7 +178,7 @@ func (p *Provisioner) readPoolStorageState(
 	return state, nil
 }
 
-// listLonghornVolumes returns a nil list only when Longhorn is absent.
+// listLonghornVolumes reports errLonghornAbsent when Longhorn is not installed.
 func (p *Provisioner) listLonghornVolumes(
 	ctx context.Context,
 	clientset kubernetes.Interface,
@@ -190,7 +194,7 @@ func (p *Provisioner) listLonghornVolumes(
 		}
 
 		if !detected {
-			return nil, nil
+			return nil, errLonghornAbsent
 		}
 
 		return nil, fmt.Errorf("%w: %w", errLonghornTypesMissing, err)
