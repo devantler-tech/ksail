@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"testing/synctest"
 
@@ -403,4 +404,34 @@ func TestValidateWithoutSchemaLocationIgnoresCatalogAbsentCRD(t *testing.T) {
 
 	_, err := runValidate(t, dir)
 	require.NoError(t, err, "a catalog-absent CRD is ignored without a supplied schema")
+}
+
+func TestValidateReportsHelmReleasesWithMissingSources(t *testing.T) {
+	t.Parallel()
+
+	const release = `apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: app
+  namespace: flux-system
+spec:
+  interval: 5m
+  chartRef:
+    kind: OCIRepository
+    name: absent
+`
+
+	files := map[string]string{
+		"one/kustomization.yaml":   kustomizationOf("helmrelease.yaml"),
+		"one/helmrelease.yaml":     release,
+		"two/kustomization.yaml":   kustomizationOf("helmrelease.yaml"),
+		"two/helmrelease.yaml":     release,
+		"three/kustomization.yaml": kustomizationOf("helmrelease.yaml"),
+		"three/helmrelease.yaml":   strings.Replace(release, "name: app", "name: other", 1),
+	}
+
+	output, err := runValidateWithRenderSchemas(t, writeTree(t, files))
+	require.NoError(t, err, "validation still checks the HelmRelease resources")
+	assert.Contains(t, output, "sources were missing (2): flux-system/app, flux-system/other")
+	assert.Equal(t, 1, strings.Count(output, "HelmRelease charts not rendered offline"))
 }
