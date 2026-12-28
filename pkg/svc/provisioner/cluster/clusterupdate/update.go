@@ -222,6 +222,8 @@ type Change struct {
 	Category ChangeCategory
 	// Reason explains why this change has its category.
 	Reason string
+	// ChangedSettings contains paths for a group of machine config changes.
+	ChangedSettings *[]string
 	// Steps is how many version upgrades one after another reach the new version. Zero for
 	// other changes.
 	Steps int
@@ -548,6 +550,10 @@ type VersionInfo struct {
 	// For distributions where Kubernetes and distribution versions are the same
 	// (Kind, K3s), this matches KubernetesVersion.
 	DistributionVersion string
+	// AutoscalerDistributionVersion is the lowest distribution version on the cluster's
+	// autoscaler nodes, or "" when it has none. An upgrade in place leaves those nodes on their
+	// version, so they limit the Kubernetes version until they are replaced.
+	AutoscalerDistributionVersion string
 }
 
 // Upgrader is an optional interface for provisioners that support version upgrades.
@@ -625,6 +631,13 @@ type KubernetesVersionLimiter interface {
 	// SupportsKubernetesVersion reports whether the distribution version can run the
 	// Kubernetes version.
 	SupportsKubernetesVersion(distributionVersion, kubernetesVersion string) bool
+}
+
+// KubernetesVersionHolder is implemented by upgraders whose regular update also writes the pinned
+// Kubernetes version to the nodes. When the pin has to wait, update tells it to keep the running one.
+type KubernetesVersionHolder interface {
+	// HoldKubernetesVersion makes the rest of this update keep the running Kubernetes version.
+	HoldKubernetesVersion(runningVersion string) error
 }
 
 // ExtractTag returns the tag portion of an OCI image reference, stripping any

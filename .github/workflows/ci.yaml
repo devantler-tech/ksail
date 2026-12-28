@@ -280,6 +280,8 @@ jobs:
               - '.github/actions/free-disk-space/**'
               - '.github/scripts/free-disk-space-early.sh'
               - 'scripts/stage-webui.sh'
+              # The audit records the reviewed tree of web/ui, so any change below it needs a new witness.
+              - 'web/ui/**'
               - 'scripts/go-instrumented.sh'
               - 'otel.instrumentation.go'
               - 'pkg/client/kubescape/**'
@@ -364,9 +366,10 @@ jobs:
               # which only the docs build runs, but not Go generators.
               # Avoid negative patterns — see system-test comment above.
               - 'docs/src/**'
-              # The command check in internal/clidocs reads these two.
+              # The command check in internal/clidocs reads these three.
               - 'README.md'
               - 'CONTRIBUTING.md'
+              - 'copilot-plugin/skills/ksail/SKILL.md'
               - 'docs/public/**'
               - 'docs/tests/**'
               - 'docs/astro.config.*'
@@ -784,7 +787,7 @@ jobs:
       || (github.event_name == 'pull_request'
       && github.event.pull_request.head.repo.full_name == github.repository
       && needs.changes.outputs.govuln-allowlist == 'true')
-    uses: devantler-tech/.github/.github/workflows/validate-go-project.yaml@a597b3c8d0e532b1a154e1c9b3b6800c229c1d93 # v27.3.8
+    uses: devantler-tech/.github/.github/workflows/validate-go-project.yaml@2b9c0ed7b7cf71bed1090b3902d317caed8524c0 # v28.3.2
     # The canonical defaults make a default-branch run answer "did the check run" rather than
     # "did the diff touch a Go file". On main the branch's green IS the protection
     # signal, so a path filter that skips the suite or the scan leaves main green
@@ -2255,7 +2258,7 @@ jobs:
       # This job already waits for the producer. Reuse its exact sealed bytes
       # instead of restoring Go modules or compiling again after cache eviction.
       - name: 📥 Restore KSail binary
-        uses: devantler-tech/ksail/.github/actions/restore-ksail-binary@34e2f303b767285cf3f56b67437e47757148be3c
+        uses: devantler-tech/ksail/.github/actions/restore-ksail-binary@c7d7665075a4ebdf9fb5881002426fa7bcc5da9f
         with:
           artifact-id: ${{ needs.build-artifact.outputs.artifact-id }}
           binary-sha256: ${{ needs.build-artifact.outputs.binary-sha256 }}
@@ -2563,7 +2566,7 @@ jobs:
         timeout-minutes: 1
         continue-on-error: true
         # Pin the identical published action until actionlint supports $/ references.
-        uses: devantler-tech/ksail/.github/actions/restore-ksail-binary@34e2f303b767285cf3f56b67437e47757148be3c
+        uses: devantler-tech/ksail/.github/actions/restore-ksail-binary@c7d7665075a4ebdf9fb5881002426fa7bcc5da9f
         with:
           artifact-id: ${{ needs.build-artifact.outputs.artifact-id }}
           binary-sha256: ${{ needs.build-artifact.outputs.binary-sha256 }}
@@ -2573,7 +2576,7 @@ jobs:
         if: steps.ksail-binary.outcome == 'failure'
         timeout-minutes: 1
         continue-on-error: true
-        uses: devantler-tech/ksail/.github/actions/restore-ksail-binary@34e2f303b767285cf3f56b67437e47757148be3c
+        uses: devantler-tech/ksail/.github/actions/restore-ksail-binary@c7d7665075a4ebdf9fb5881002426fa7bcc5da9f
         with:
           artifact-id: ${{ needs.build-artifact.outputs.artifact-id }}
           binary-sha256: ${{ needs.build-artifact.outputs.binary-sha256 }}
@@ -2581,7 +2584,7 @@ jobs:
       - name: 🔁 Restore KSail binary a last time
         if: steps.ksail-binary-again.outcome == 'failure'
         timeout-minutes: 20
-        uses: devantler-tech/ksail/.github/actions/restore-ksail-binary@34e2f303b767285cf3f56b67437e47757148be3c
+        uses: devantler-tech/ksail/.github/actions/restore-ksail-binary@c7d7665075a4ebdf9fb5881002426fa7bcc5da9f
         with:
           artifact-id: ${{ needs.build-artifact.outputs.artifact-id }}
           binary-sha256: ${{ needs.build-artifact.outputs.binary-sha256 }}
@@ -2741,6 +2744,12 @@ jobs:
           distribution: ${{ matrix.distribution }}
           provider: ${{ matrix.provider }}
           args: ${{ matrix.effective-args || matrix.args }}
+
+      # After the cleanup, because it creates clusters of its own and moves the current context.
+      - name: ⏳ Verify that --ttl deletes only its own cluster
+        if: ${{ matrix.distribution == 'KWOK' && matrix.args == '' && steps.system-test.outcome == 'success' }}
+        timeout-minutes: 15
+        uses: $/.github/actions/ksail-test-ttl
 
       - name: 🧹 Stop empty ECR Public fallback
         if: ${{ always() && steps.offline-ecr.outcome == 'success' }}
@@ -3217,7 +3226,7 @@ jobs:
         with:
           persist-credentials: false
       - name: 🧹 Free runner disk
-        uses: devantler-tech/ksail/.github/actions/free-disk-space@34e2f303b767285cf3f56b67437e47757148be3c
+        uses: devantler-tech/ksail/.github/actions/free-disk-space@c7d7665075a4ebdf9fb5881002426fa7bcc5da9f
       - name: ⚙️ Setup Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
@@ -3309,14 +3318,14 @@ jobs:
     name: Retired repository links
     permissions:
       contents: read
-    uses: devantler-tech/.github/.github/workflows/validate-retired-repo-links.yaml@a597b3c8d0e532b1a154e1c9b3b6800c229c1d93 # v27.3.8
+    uses: devantler-tech/.github/.github/workflows/validate-retired-repo-links.yaml@2b9c0ed7b7cf71bed1090b3902d317caed8524c0 # v28.3.2
 
   megalinter:
     name: MegaLinter
     if: ${{ !inputs.run_local_recovery_trial }}
     permissions:
       contents: read
-    uses: devantler-tech/.github/.github/workflows/validate-megalinter.yaml@a597b3c8d0e532b1a154e1c9b3b6800c229c1d93 # v27.3.8
+    uses: devantler-tech/.github/.github/workflows/validate-megalinter.yaml@2b9c0ed7b7cf71bed1090b3902d317caed8524c0 # v28.3.2
     with:
       flavor: go
       use-current-actionlint: true

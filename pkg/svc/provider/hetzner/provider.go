@@ -30,6 +30,9 @@ const (
 	DefaultPreDeleteDelay = 5 * time.Second
 	// MaxDeleteRetries is the maximum number of retries for resource deletion.
 	MaxDeleteRetries = 5
+	// DefaultFirewallReleaseTimeout is how long deletion waits for Hetzner to release the
+	// firewall of deleted servers. More than two minutes has been seen.
+	DefaultFirewallReleaseTimeout = 10 * time.Minute
 	// IPv4CIDRBits is the number of bits in an IPv4 CIDR mask for 0.0.0.0/0.
 	IPv4CIDRBits = 32
 	// IPv6CIDRBits is the number of bits in an IPv6 CIDR mask for ::/0.

@@ -7,7 +7,7 @@
 ██║  ██╗███████║██║  ██║██║███████╗
 ╚═╝  ╚═╝╚══════╝╚═╝  ╚═╝╚═╝╚══════╝
 
-CLI tool for operating Kubernetes
+One CLI to create Kubernetes clusters on your laptop or in the cloud and deploy to them with GitOps.
 
 Usage:
   ksail [flags]
@@ -35,7 +35,7 @@ Use "ksail [command] --help" for more information about a command.
 ---
 
 [TestExecuteShowsHelpFlag - 1]
-CLI tool for operating Kubernetes
+One CLI to create Kubernetes clusters on your laptop or in the cloud and deploy to them with GitOps.
 
 Usage:
   ksail [flags]

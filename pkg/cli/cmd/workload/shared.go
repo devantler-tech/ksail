@@ -163,6 +163,12 @@ func initImageCommandContext(
 
 	cfgManager.WarnUnknownKeys(cmd)
 
+	// A kubeconfig named on the command line may not have the context in ksail.yaml, or may have another
+	// cluster under its name. The other workload commands do the same (settleTargetFlags).
+	if cmd.Flags().Changed("kubeconfig") && !cmd.Flags().Changed("context") {
+		clusterCfg.Spec.Cluster.Connection.Context = ""
+	}
+
 	return &imageCommandContext{
 		Timer:       tmr,
 		OutputTimer: outputTimer,

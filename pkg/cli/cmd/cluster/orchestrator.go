@@ -394,10 +394,17 @@ func (o *updateOrchestrator) reconcileVersions(
 
 // pinnedKubernetesVersion returns the Kubernetes version to end on, or "" for the latest one.
 func (o *updateOrchestrator) pinnedKubernetesVersion(upgrader clusterupdate.Upgrader) string {
-	// An explicit spec.cluster.kubernetesVersion wins; otherwise the upgrader may
-	// pin the Kubernetes version implicitly (VCluster bakes it into the embedded SDK
-	// image, so it cannot be reached by a discovery-driven recreation).
-	pin := strings.TrimSpace(o.ctx.ClusterCfg.Spec.Cluster.KubernetesVersion)
+	return pinnedKubernetesVersion(o.ctx, upgrader)
+}
+
+// pinnedKubernetesVersion returns spec.cluster.kubernetesVersion when it is set. Otherwise the
+// upgrader may pin the Kubernetes version implicitly (VCluster bakes it into the embedded SDK image,
+// so it cannot be reached by a discovery-driven recreation).
+func pinnedKubernetesVersion(
+	ctx *localregistry.Context,
+	upgrader clusterupdate.Upgrader,
+) string {
+	pin := strings.TrimSpace(ctx.ClusterCfg.Spec.Cluster.KubernetesVersion)
 	if pin == "" {
 		pin = strings.TrimSpace(upgrader.PinnedKubernetesVersion())
 	}
@@ -621,6 +628,10 @@ func (o *updateOrchestrator) reconcileKubernetesVersion(
 			}
 		}
 
+		if waitsForAutoscalerNodes(progressWriter(o.cmd), upgrader, currentVersions, pin) {
+			return false, holdKubernetesVersion(upgrader, currentVersions.KubernetesVersion)
+		}
+
 		return o.executePinnedUpgrade(
 			upgrader, kubernetesLabel, kubernetesLabel, upgrader.UpgradeKubernetes, pin,
 			currentVersions.KubernetesVersion,
@@ -635,7 +646,9 @@ func (o *updateOrchestrator) reconcileKubernetesVersion(
 		currentVersion: currentVersions.KubernetesVersion,
 		suffix:         upgrader.VersionSuffix(),
 		applyFn:        upgrader.UpgradeKubernetes,
-		supported:      supportedKubernetesVersions(upgrader, currentVersions),
+		supported: supportedKubernetesVersions(
+			progressWriter(o.cmd), upgrader, currentVersions,
+		),
 	})
 }
 
@@ -654,9 +667,11 @@ func (o *updateOrchestrator) recordDistributionTarget(dimension, version string)
 	}
 }
 
-// supportedKubernetesVersions returns the filter that leaves out Kubernetes versions the
-// cluster's distribution version cannot run. It is empty when there is no such limit.
+// supportedKubernetesVersions returns the filter that leaves out Kubernetes versions that a node of
+// the cluster cannot run. It is empty when there is no such limit. When only the autoscaler nodes
+// hold a version back, it says so once.
 func supportedKubernetesVersions(
+	out io.Writer,
 	upgrader clusterupdate.Upgrader,
 	current *clusterupdate.VersionInfo,
 ) []func(versionresolver.Version) bool {
@@ -665,9 +680,86 @@ func supportedKubernetesVersions(
 		return nil
 	}
 
+	reported := false
+
 	return []func(versionresolver.Version) bool{func(version versionresolver.Version) bool {
-		return limiter.SupportsKubernetesVersion(current.DistributionVersion, version.Original)
+		if !limiter.SupportsKubernetesVersion(current.DistributionVersion, version.Original) {
+			return false
+		}
+
+		if autoscalerNodesSupport(limiter, current, version.Original) {
+			return true
+		}
+
+		if !reported {
+			reportAutoscalerLimit(out, current, version.Original)
+
+			reported = true
+		}
+
+		return false
 	}}
+}
+
+// autoscalerNodesSupport reports whether the autoscaler nodes can run a Kubernetes version.
+func autoscalerNodesSupport(
+	limiter clusterupdate.KubernetesVersionLimiter,
+	current *clusterupdate.VersionInfo,
+	kubernetesVersion string,
+) bool {
+	return current.AutoscalerDistributionVersion == "" ||
+		limiter.SupportsKubernetesVersion(current.AutoscalerDistributionVersion, kubernetesVersion)
+}
+
+// waitsForAutoscalerNodes reports whether a pinned Kubernetes version has to wait until the
+// autoscaler nodes are replaced, and says so. Refusing the update instead would never end: the same
+// update is what replaces those nodes, after the version steps.
+func waitsForAutoscalerNodes(
+	out io.Writer,
+	upgrader clusterupdate.Upgrader,
+	current *clusterupdate.VersionInfo,
+	pin string,
+) bool {
+	limiter, ok := upgrader.(clusterupdate.KubernetesVersionLimiter)
+	if !ok || autoscalerNodesSupport(limiter, current, pin) {
+		return false
+	}
+
+	target, reason, err := normalizePinnedVersion(pin, current.KubernetesVersion)
+	if err != nil || reason != pinnedVersionProceed {
+		return false
+	}
+
+	reportAutoscalerLimit(out, current, target)
+
+	return true
+}
+
+// holdKubernetesVersion keeps a pin that has to wait out of the configuration that the rest of the
+// update writes to the nodes. Otherwise that step would install the version without an upgrade.
+func holdKubernetesVersion(upgrader clusterupdate.Upgrader, runningVersion string) error {
+	holder, ok := upgrader.(clusterupdate.KubernetesVersionHolder)
+	if !ok {
+		return nil
+	}
+
+	err := holder.HoldKubernetesVersion(runningVersion)
+	if err != nil {
+		return fmt.Errorf("keep Kubernetes %s: %w", runningVersion, err)
+	}
+
+	return nil
+}
+
+func reportAutoscalerLimit(
+	out io.Writer,
+	current *clusterupdate.VersionInfo,
+	kubernetesVersion string,
+) {
+	notify.Warningf(out,
+		"Autoscaler nodes still run distribution version %s, which cannot run Kubernetes %s. "+
+			"Run the update again when they are replaced.",
+		current.AutoscalerDistributionVersion, kubernetesVersion)
 }
 
 // distributionLabel names the distribution (OS) version dimension in user output

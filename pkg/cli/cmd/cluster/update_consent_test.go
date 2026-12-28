@@ -610,6 +610,30 @@ func TestAnUnusedVariableInTheNameStillNeedsConsent(t *testing.T) {
 	require.ErrorIs(t, err, cluster.ErrOtherClusterConsentRequired)
 }
 
+//nolint:paralleltest // uses t.Chdir and replaces process-wide stdin/stdout/stderr.
+func TestUpdateCommandRefusesWithDevNullStdin(t *testing.T) {
+	devNull, err := os.Open(os.DevNull)
+	require.NoError(t, err)
+
+	t.Cleanup(func() {
+		_ = devNull.Close()
+	})
+
+	originalStdin := os.Stdin
+	os.Stdin = devNull
+
+	t.Cleanup(func() {
+		os.Stdin = originalStdin
+	})
+
+	provisioner := waitingUpgraderFake(countChange("workers", "2", "1"))
+
+	_, _, err = executeUpdateCommandIn(t, provisioner, waitingTalosConfig(t))
+	require.ErrorIs(t, err, cluster.ErrNodeRemovalConsentRequired)
+	require.ErrorContains(t, err, "--yes")
+	assert.Zero(t, provisioner.updates)
+}
+
 // clearTargetSettings keeps the developer's own environment out of a test. KSail ignores empty values.
 func clearTargetSettings(t *testing.T) {
 	t.Helper()

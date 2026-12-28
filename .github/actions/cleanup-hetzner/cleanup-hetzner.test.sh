@@ -203,7 +203,7 @@ floating-ip unassign 21" floating-ip=21 network=51
 run_case firewall-detaches-late 0 "✅ Hetzner Cloud cleanup complete!" \
 	"once:firewall delete 41" firewall=41
 
-CASE_REMAINING="firewall=41 " run_case firewall-never-detaches 1 "❌ Firewalls still present after 4 attempts: 41" \
+CASE_REMAINING="firewall=41 " run_case firewall-never-detaches 1 "❌ Firewalls still present after 60 attempts: 41" \
 	"firewall delete 41" firewall=41 network=51
 
 run_case firewall-recheck-fails 1 "❌ Failed to list firewall resources" \

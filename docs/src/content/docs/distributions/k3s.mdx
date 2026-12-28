@@ -121,7 +121,11 @@ Reduce node count in `ksail.yaml` (`workers: 0` for a single-node cluster) and r
 
 ### Worker Node Scaling
 
-Unlike Vanilla (Kind), K3s supports in-place worker node scaling. Update `agents` in `k3d.yaml` and run `ksail cluster update` to add or remove worker containers without recreation.
+Unlike Vanilla (Kind), K3s supports in-place worker node scaling. Update `agents` in `k3d.yaml` and run `ksail cluster update` to add or remove worker containers without recreation. KSail moves the pods off a worker before it removes it. If they can't be moved, the worker stays.
+
+KSail doesn't save `--control-planes` and `--workers` in a file. If you created the cluster with them, set the same numbers as `servers` and `agents` in `k3d.yaml`. Otherwise the next `ksail cluster update` offers to remove the extra workers. It asks first, unless you pass `--yes`.
+
+K3d can't add or remove control planes. If their number differs from `k3d.yaml`, `ksail cluster update` and `ksail cluster diff` print a warning with both numbers and don't change them. To change the number, run `ksail cluster delete` and `ksail cluster create`. This deletes the cluster's data.
 
 ### Disabling Built-in Components
 

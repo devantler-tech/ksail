@@ -130,6 +130,10 @@ applies to a standalone Pod. A Deployment template changes only when a mutation 
 the Deployment, such as a rule Kyverno generates for that controller. A mutation
 that labels a Namespace also counts when a rule selects on Namespace labels.
 
+Many Helm charts leave out the namespace, because Helm fills it in. An object that a `HelmRelease`
+renders without a namespace is therefore checked in the namespace of its release. KSail cannot tell
+whether a custom resource has a namespace, so it leaves those as the chart renders them.
+
 Some mutations need a running cluster or a registry. They are not applied, and `validate` warns about
 each one by policy name, with the rule name when there is one:
 
@@ -152,6 +156,28 @@ starts is named too, but rules then use the labels in the rendered Namespace.
 The reverse can also happen: a mutation that was not applied may change a resource that passed, or a
 Namespace label that a rule selects on. A pass with such a warning is therefore not proof that the
 cluster admits the resource, so check the rules that read what the named mutation writes.
+
+A [`PolicyException`](https://kyverno.io/docs/guides/exceptions/) in your source counts, like the policies
+do. `validate` then lists what is exempt instead of warning about it:
+
+```text
+ℹ Kyverno policy "require-probes" not applied, exempt by PolicyException kyverno/legacy: Deployment/apps/legacy
+```
+
+- It must be a `policies.kyverno.io` exception. It works for `ValidatingPolicy` and
+  `NamespacedValidatingPolicy`. The older `kyverno.io` exceptions, for `ClusterPolicy` and `Policy`, are
+  not applied.
+- It must name the policy and its kind, all its `matchConditions` must be true, and it must not have
+  expired.
+- It may be in any folder of the tree. When a folder renders its own copy, that copy applies there.
+- It may be in any namespace. A cluster is stricter: Kyverno ignores exceptions unless they are turned
+  on, and may accept them from one namespace only (`features.policyExceptions` in its Helm chart).
+  KSail does not read those settings, so check them yourself.
+- Some conditions cannot be decided offline, such as one that looks something up in the cluster or reads
+  a requester that is unknown. Such an exception exempts nothing. If the policy fails and only that
+  condition is open, `validate` warns that the policy is not evaluable offline and names the exception.
+- An exception with `images` or `allowedValues` allows only those. Anything else still fails, also when
+  one of its conditions cannot be decided.
 
 When the tree renders Flux `Kustomization` objects that read its own `flux-system` source, those
 objects determine which inputs and identities to use:

@@ -2,6 +2,7 @@ package confirm_test
 
 import (
 	"bytes"
+	"os"
 	"strings"
 	"testing"
 
@@ -54,6 +55,46 @@ func TestShouldSkipPrompt(t *testing.T) {
 			require.Equal(t, testCase.expected, result)
 		})
 	}
+}
+
+//nolint:paralleltest // Replaces process-wide os.Stdin.
+func TestShouldSkipPrompt_DevNull(t *testing.T) {
+	devNull, err := os.Open(os.DevNull)
+	require.NoError(t, err)
+
+	t.Cleanup(func() {
+		_ = devNull.Close()
+	})
+
+	originalStdin := os.Stdin
+	os.Stdin = devNull
+
+	t.Cleanup(func() {
+		os.Stdin = originalStdin
+	})
+
+	require.False(t, confirm.ShouldSkipPrompt(false))
+	require.True(t, confirm.ShouldSkipPrompt(true))
+}
+
+//nolint:paralleltest // Replaces process-wide os.Stdin.
+func TestShouldSkipPrompt_Pipe(t *testing.T) {
+	pipeReader, pipeWriter, err := os.Pipe()
+	require.NoError(t, err)
+
+	t.Cleanup(func() {
+		_ = pipeReader.Close()
+		_ = pipeWriter.Close()
+	})
+
+	originalStdin := os.Stdin
+	os.Stdin = pipeReader
+
+	t.Cleanup(func() {
+		os.Stdin = originalStdin
+	})
+
+	require.True(t, confirm.ShouldSkipPrompt(false))
 }
 
 // promptTestCase is a test case for PromptForConfirmation.

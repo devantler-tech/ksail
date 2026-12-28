@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"strings"
 
+	"github.com/devantler-tech/ksail/v7/pkg/apis/cluster/v1alpha1"
 	"github.com/devantler-tech/ksail/v7/pkg/registryauth"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -54,7 +55,12 @@ func tryFluxSecret(ctx context.Context, clientset kubernetes.Interface, info *In
 		return false
 	}
 
-	username, password := parseDockerConfigCredentials(dockerConfigData, info.Host)
+	host := info.Host
+	if info.IsExternal {
+		host = v1alpha1.RegistryHTTPSHost(host, info.Port)
+	}
+
+	username, password := parseDockerConfigCredentials(dockerConfigData, host)
 
 	return applyClusterSecretCredentials(secret, info, username, password)
 }

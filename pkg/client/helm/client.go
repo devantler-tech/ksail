@@ -267,6 +267,12 @@ func (c *Client) UninstallRelease(ctx context.Context, releaseName, namespace st
 
 	_, uninstallErr := client.Run(releaseName)
 	if uninstallErr != nil {
+		// Helm drops the cancellation from its error when it comes before its watcher has started.
+		ctxErr = ctx.Err()
+		if ctxErr != nil && !errors.Is(uninstallErr, ctxErr) {
+			uninstallErr = fmt.Errorf("%w: %w", ctxErr, uninstallErr)
+		}
+
 		return fmt.Errorf("uninstall release %q: %w", releaseName, uninstallErr)
 	}
 

@@ -57,7 +57,8 @@ func NewServer(cfg ServerConfig) (*mcpsdk.Server, error) {
 		Name:    cfg.Name,
 		Version: cfg.Version,
 	}, &mcpsdk.ServerOptions{
-		Instructions: "KSail — SDK for managing local Kubernetes clusters. Only Docker is required.\n\n" +
+		Instructions: "KSail: one CLI to create Kubernetes clusters on your laptop or in the cloud " +
+			"and deploy to them with GitOps. Local clusters only need Docker.\n\n" +
 			"Workflow: init → create → [update|info|diagnose] → delete.\n" +
 			"Tools: cluster_read (inspect), cluster_write (lifecycle), " +
 			"workload_read (get/describe/logs), " +

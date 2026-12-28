@@ -29,10 +29,17 @@ metadata: {name: owned, namespace: fixture}
 data: {purpose: uninstall-regression}
 `
 
+// uninstallTimeLimit only stops a test that hangs. It is long, so that a busy machine never decides
+// the result.
+const uninstallTimeLimit = time.Minute
+
 type uninstallFixture struct {
 	mu                                                     sync.Mutex
 	deleted, hookCreated, hookCompleted, deletedBeforeHook bool
 	hookMode                                               string
+	// onHookWait, when set, is called once Helm has created the hook and waits for it.
+	// onHookCreate, when set, is called while Helm creates the hook.
+	onHookWait, onHookCreate func()
 }
 
 func writeUninstallJSON(response http.ResponseWriter, body any) {
@@ -189,6 +196,19 @@ func writeUninstallHookWatch(response http.ResponseWriter, request *http.Request
 	}
 }
 
+// serveHookWatch answers a watch on the hook and then reports that Helm is waiting for it.
+func (fixture *uninstallFixture) serveHookWatch(
+	response http.ResponseWriter, request *http.Request, job batchv1.Job,
+) {
+	fixture.hookCompleted = fixture.hookMode == "complete"
+
+	writeUninstallHookWatch(response, request, job)
+
+	if fixture.hookCreated && fixture.onHookWait != nil {
+		fixture.onHookWait()
+	}
+}
+
 func (fixture *uninstallFixture) serveHook(response http.ResponseWriter, request *http.Request) {
 	if request.Method == http.MethodDelete {
 		response.WriteHeader(http.StatusNotFound)
@@ -211,15 +231,17 @@ func (fixture *uninstallFixture) serveHook(response http.ResponseWriter, request
 
 			return
 		}
+
+		if fixture.onHookCreate != nil {
+			fixture.onHookCreate()
+		}
 	}
 
 	job := uninstallHookJob(fixture.hookMode)
 
 	switch {
 	case request.URL.Query().Get("watch") == "true":
-		fixture.hookCompleted = fixture.hookMode == "complete"
-
-		writeUninstallHookWatch(response, request, job)
+		fixture.serveHookWatch(response, request, job)
 	case request.URL.Path == "/apis/batch/v1/namespaces/fixture/jobs" && request.Method == http.MethodGet:
 		fixture.hookCompleted = fixture.hookMode == "complete"
 
@@ -291,7 +313,7 @@ func TestRealHelmUninstallRunsPreDeleteHookBeforeDeletion(t *testing.T) {
 	t.Parallel()
 	client, fixture := newUninstallRuntimeClient(t, "complete")
 
-	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), uninstallTimeLimit)
 	defer cancel()
 
 	require.NoError(t, client.UninstallRelease(ctx, "fixture", "fixture"))
@@ -307,13 +329,24 @@ func TestRealHelmUninstallRunsPreDeleteHookBeforeDeletion(t *testing.T) {
 func TestRealHelmUninstallPreservesResourcesWhenHookFailsOrNeverCompletes(t *testing.T) {
 	t.Parallel()
 
-	for _, mode := range []string{"create-fails", "failed", "never-completes"} {
+	for _, mode := range []string{"create-fails", "failed", "never-completes", "cancelled-early"} {
 		t.Run(mode, func(t *testing.T) {
 			t.Parallel()
 			client, fixture := newUninstallRuntimeClient(t, mode)
 
-			ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+			ctx, cancel := context.WithTimeout(t.Context(), uninstallTimeLimit)
 			defer cancel()
+
+			fixture.mu.Lock()
+
+			switch mode {
+			case "never-completes":
+				fixture.onHookWait = cancel
+			case "cancelled-early":
+				fixture.onHookCreate = cancel
+			}
+
+			fixture.mu.Unlock()
 
 			started := time.Now()
 			err := client.UninstallRelease(ctx, "fixture", "fixture")
@@ -321,15 +354,15 @@ func TestRealHelmUninstallPreservesResourcesWhenHookFailsOrNeverCompletes(t *tes
 			require.Less(
 				t,
 				time.Since(started),
-				5*time.Second,
+				uninstallTimeLimit,
 				"caller cancellation must bound the hook wait",
 			)
 			require.Error(t, err)
 			require.NotContains(t, err.Error(), "wait strategy not set")
 
 			switch mode {
-			case "never-completes":
-				require.ErrorIs(t, err, context.DeadlineExceeded)
+			case "never-completes", "cancelled-early":
+				require.ErrorIs(t, err, context.Canceled)
 			case "failed":
 				require.Contains(t, err.Error(), "Job Failed")
 			}

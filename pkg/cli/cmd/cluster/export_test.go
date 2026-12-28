@@ -85,6 +85,15 @@ func ExportReconcileVersions(
 	return err
 }
 
+// ExportHoldWaitingPin runs the check that diff does before it compares the nodes.
+func ExportHoldWaitingPin(
+	cmd *cobra.Command,
+	upgrader clusterupdate.Upgrader,
+	cfg *v1alpha1.Cluster,
+) {
+	holdWaitingPin(cmd, contextFor([]*v1alpha1.Cluster{cfg}), upgrader, cmd.ErrOrStderr())
+}
+
 // ExportVersionDrift returns the version changes that diff reports.
 func ExportVersionDrift(
 	cmd *cobra.Command,
@@ -705,7 +714,16 @@ func ExportAutoDeleteCluster(
 	clusterCfg *v1alpha1.Cluster,
 	eksConfig *clusterprovisioner.EKSConfig,
 ) error {
-	return autoDeleteCluster(cmd, clusterName, clusterCfg, eksConfig)
+	return autoDeleteCluster(cmd, clusterName, clusterCfg, eksConfig, nil)
+}
+
+// ExportDropEarlierTTL exports dropEarlierTTL for testing.
+func ExportDropEarlierTTL(
+	cmd *cobra.Command,
+	clusterName string,
+	regCtx *localregistry.Context,
+) func(created bool, eksConfig *clusterprovisioner.EKSConfig) {
+	return dropEarlierTTL(cmd, clusterName, regCtx)
 }
 
 // ExportDeleteResolvedClusterState exposes exact-target state cleanup for safety tests.
@@ -933,7 +951,7 @@ func ExportSaveClusterTTL(
 	eksConfig *clusterprovisioner.EKSConfig,
 	ttl time.Duration,
 ) error {
-	return saveClusterTTL(clusterName, clusterCfg, eksConfig, ttl)
+	return saveClusterTTL(clusterName, clusterCfg, eksConfig, state.NewTTLInfo(ttl))
 }
 
 // ExportDisplayComponents exports displayComponents for testing.

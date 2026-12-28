@@ -139,7 +139,11 @@ func applyExternalRegistryOptions(
 	localRegistry v1alpha1.LocalRegistry,
 ) {
 	parsed := localRegistry.Parse()
-	opts.RepositoryURL = fmt.Sprintf("oci://%s/%s", parsed.Host, parsed.Path)
+	opts.RepositoryURL = fmt.Sprintf(
+		"oci://%s/%s",
+		v1alpha1.RegistryHTTPSHost(parsed.Host, parsed.Port),
+		parsed.Path,
+	)
 	username, password := localRegistry.ResolvePullCredentials()
 	opts.Username = username
 	opts.Password = password

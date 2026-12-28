@@ -535,6 +535,10 @@ func buildValidationOptions(
 
 	if renderer != nil {
 		renderer.validationOptions = validationOpts
+		renderer.tree = path
+		renderer.sourceRoots = resolveFluxSourceRoots(
+			path, resolveFluxProject(cfg, configFound).artifactRoot,
+		)
 	}
 
 	if flags.includeCRDSchemas {
@@ -1256,6 +1260,15 @@ func expandValidationSubstitutions(
 	return expandValidationSubstitutionsForStage(ctx, data, opts, false)
 }
 
+func fluxValidationSchemaOptions(opts *kubeconform.ValidationOptions) fluxsubst.SchemaOptions {
+	return fluxsubst.SchemaOptions{
+		SchemaLocations:     opts.SchemaLocations,
+		SchemaLocationsOnly: opts.SchemaLocationsOnly,
+		Strict:              opts.Strict,
+		CacheDirectory:      opts.CacheDirectory,
+	}
+}
+
 func expandValidationSubstitutionsForStage(
 	ctx context.Context,
 	data []byte,
@@ -1266,12 +1279,7 @@ func expandValidationSubstitutionsForStage(
 		return fluxsubst.ExpandFluxSubstitutions(data), nil
 	}
 
-	schemaOpts := fluxsubst.SchemaOptions{
-		SchemaLocations:     opts.SchemaLocations,
-		SchemaLocationsOnly: opts.SchemaLocationsOnly,
-		Strict:              opts.Strict,
-		CacheDirectory:      opts.CacheDirectory,
-	}
+	schemaOpts := fluxValidationSchemaOptions(opts)
 	if discoveringCRDs {
 		_, schemaOpts.DeferredKinds = discoverySchemaInput(data)
 	}

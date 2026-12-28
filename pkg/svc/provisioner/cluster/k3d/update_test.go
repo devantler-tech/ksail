@@ -79,83 +79,84 @@ func TestProvisioner_DiffConfig_NilSimpleConfig(t *testing.T) {
 	assert.Empty(t, result.RecreateRequired)
 }
 
-func TestProvisioner_DiffConfig_ServerCountChange(t *testing.T) {
+// diffNodes returns what an update finds on a cluster that runs these nodes.
+func diffNodes(
+	t *testing.T, config k3dv1alpha5.SimpleConfig, servers, agents int,
+) *clusterupdate.UpdateResult {
+	t.Helper()
+
+	result, err := k3dprovisioner.NewProvisioner(&config, "").
+		WithNodesForTest(servers, agents).
+		DiffConfig(t.Context(), "dev", &v1alpha1.ClusterSpec{}, &v1alpha1.ClusterSpec{})
+	require.NoError(t, err)
+
+	return result
+}
+
+// TestProvisioner_DiffConfig_ServerCount reproduces #9362: "cluster create --control-planes 3" is
+// saved in no file, so a plain "cluster update --yes" deleted and recreated that cluster.
+func TestProvisioner_DiffConfig_ServerCount(t *testing.T) {
 	t.Parallel()
 
-	// Note: This test can't easily run DiffConfig without a real cluster
-	// because it calls countRunningNodes which requires k3d node list
-	// So we test the logic indirectly through the structure
-
-	tests := []struct {
-		name           string
-		desiredServers int
-		expectedReason string
+	tests := map[string]struct {
+		configured, running int
+		want                string // part of the notice, empty for none
 	}{
-		{
-			name:           "servers increase",
-			desiredServers: 3,
-			expectedReason: "K3d does not support adding/removing server (control-plane) nodes after creation",
+		"same servers":                    {configured: 3, running: 3},
+		"no servers in the config is one": {running: 1},
+		"no cluster to compare with":      {configured: 3},
+		"more servers than in the config": {
+			running: 3,
+			want:    "3 are running, but the project asks for 1.",
 		},
-		{
-			name:           "servers decrease",
-			desiredServers: 0, // Will default to 1
-			expectedReason: "K3d does not support adding/removing server (control-plane) nodes after creation",
+		"fewer servers than in the config": {
+			configured: 3,
+			running:    1,
+			want:       "1 are running, but the project asks for 3.",
 		},
 	}
 
-	for _, testCase := range tests {
-		t.Run(testCase.name, func(t *testing.T) {
+	for name, test := range tests {
+		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
-			// We can't easily test this without a running cluster
-			// but we verify the function signature and structure
-			simpleCfg := &k3dv1alpha5.SimpleConfig{
-				Servers: testCase.desiredServers,
-				Agents:  2,
+			result := diffNodes(
+				t,
+				k3dv1alpha5.SimpleConfig{Servers: test.configured},
+				test.running,
+				0,
+			)
+
+			assert.Empty(t, result.AllChanges())
+			assert.False(t, result.NeedsUserConfirmation())
+
+			if test.want == "" {
+				assert.Empty(t, result.Notices)
+
+				return
 			}
-			provisioner := k3dprovisioner.NewProvisioner(simpleCfg, "")
-			assert.NotNil(t, provisioner)
+
+			require.Len(t, result.Notices, 1)
+			assert.Contains(t, result.Notices[0], test.want)
 		})
 	}
 }
 
-func TestProvisioner_DiffConfig_AgentCountChange(t *testing.T) {
+// Workers can be changed in place, also on a cluster with other control planes than the config. Removing
+// them needs the user's consent, because they may come from "cluster create --workers".
+func TestProvisioner_DiffConfig_AgentCount(t *testing.T) {
 	t.Parallel()
 
-	tests := []struct {
-		name          string
-		desiredAgents int
-		description   string
-	}{
-		{
-			name:          "agents increase",
-			desiredAgents: 5,
-			description:   "Should detect agent increase",
-		},
-		{
-			name:          "agents decrease",
-			desiredAgents: 1,
-			description:   "Should detect agent decrease",
-		},
-		{
-			name:          "zero agents",
-			desiredAgents: 0,
-			description:   "Should handle zero agents",
-		},
-	}
+	more := diffNodes(t, k3dv1alpha5.SimpleConfig{Agents: 2}, 3, 1)
+	require.Len(t, more.InPlaceChanges, 1)
+	assert.Equal(t, "1", more.InPlaceChanges[0].OldValue)
+	assert.Equal(t, "2", more.InPlaceChanges[0].NewValue)
+	assert.False(t, more.NeedsUserConfirmation())
 
-	for _, testCase := range tests {
-		t.Run(testCase.name, func(t *testing.T) {
-			t.Parallel()
-
-			simpleCfg := &k3dv1alpha5.SimpleConfig{
-				Servers: 1,
-				Agents:  testCase.desiredAgents,
-			}
-			provisioner := k3dprovisioner.NewProvisioner(simpleCfg, "")
-			assert.NotNil(t, provisioner)
-		})
-	}
+	fewer := diffNodes(t, k3dv1alpha5.SimpleConfig{}, 1, 2)
+	assert.Len(t, fewer.NodeRemovals(), 1)
+	assert.True(t, fewer.NeedsUserConfirmation())
+	assert.Empty(t, fewer.RecreateRequired)
 }
 
 func TestProvisioner_GetCurrentConfig_NoDetector(t *testing.T) {
@@ -283,6 +284,13 @@ func TestAgentNodeNames(t *testing.T) {
 			want:     []string{"k3d-mycluster-agent-0"},
 		},
 		{
+			// What k3d makes of the name "k3d-mycluster-agent-1".
+			name:     "counts a node that an update added",
+			existing: []string{"k3d-mycluster-agent-0", "k3d-k3d-mycluster-agent-1-0"},
+			count:    1,
+			want:     []string{"k3d-mycluster-agent-2"},
+		},
+		{
 			name:     "zero count yields no names",
 			existing: []string{"k3d-mycluster-agent-0"},
 			count:    0,
@@ -299,5 +307,32 @@ func TestAgentNodeNames(t *testing.T) {
 			)
 			assert.Equal(t, testCase.want, got)
 		})
+	}
+}
+
+// An update removes agents from the end of this list, so another cluster's nodes must never be in it.
+func TestAgentNames(t *testing.T) {
+	t.Parallel()
+
+	const nodeList = `[
+		{"name": "k3d-dev-lab-agent-0", "role": "agent", "runtimeLabels": {"k3d.cluster": "dev-lab"}},
+		{"name": "k3d-dev-agent-10", "role": "agent", "runtimeLabels": {"k3d.cluster": "dev"}},
+		{"name": "k3d-k3d-dev-agent-11-0", "role": "agent", "runtimeLabels": {"k3d.cluster": "dev"}},
+		{"name": "/k3d-dev-agent-2", "role": "agent", "runtimeLabels": {"k3d.cluster": "dev"}},
+		{"name": "k3d-own-name-0", "role": "agent", "runtimeLabels": {"k3d.cluster": "dev"}},
+		{"name": "k3d-dev-server-0", "role": "server", "runtimeLabels": {"k3d.cluster": "dev"}},
+		{"name": "k3d-dev-registry", "role": "registry"}
+	]`
+
+	for cluster, want := range map[string][]string{
+		"dev": {
+			"k3d-own-name-0", "k3d-dev-agent-2", "k3d-dev-agent-10", "k3d-k3d-dev-agent-11-0",
+		},
+		"dev-lab": {"k3d-dev-lab-agent-0"},
+		"de":      nil,
+	} {
+		agents, err := k3dprovisioner.AgentNamesForTest(nodeList, cluster)
+		require.NoError(t, err)
+		assert.Equal(t, want, agents, cluster)
 	}
 }

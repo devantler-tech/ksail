@@ -1,54 +1,95 @@
 ---
 name: ksail
-description: Use the ksail CLI to spin up and manage Kubernetes clusters (Kind/K3d/Talos/vCluster/KWOK — local via Docker; EKS — cloud via AWS) and GitOps workloads declaratively. Triggers on requests involving Kubernetes clusters, Flux/ArgoCD GitOps bootstrapping, Kind/K3d/Talos/vCluster/KWOK/EKS, multi-tenancy onboarding, OIDC authentication, or the ksail CLI/MCP server.
+description: Use the ksail CLI to spin up and manage Kubernetes clusters (Kind/K3d/Talos/vCluster/KWOK — local via Docker; Talos/K3s/kubeadm on Hetzner; EKS, GKE and AKS) and GitOps workloads declaratively. Triggers on requests involving Kubernetes clusters, Flux/ArgoCD GitOps bootstrapping, Kind/K3d/Talos/vCluster/KWOK/EKS/GKE/AKS, multi-tenancy onboarding, OIDC authentication, or the ksail CLI/MCP server.
 ---
 
 # ksail
 
-KSail bundles common Kubernetes tooling (kubectl, helm, kind, k3d, vcluster, flux, argocd, …) into a single Go binary. Local clusters need only Docker; cloud providers also need that provider's credentials, and EKS additionally needs the `eksctl` CLI.
+KSail bundles common Kubernetes tooling (kubectl, helm, kind, k3d, vcluster, flux, argocd, …) into a single Go binary. Clusters on this machine need only Docker. The others need that provider's credentials, and EKS also needs the `eksctl` CLI.
 
 Full docs: <https://ksail.devantler.tech>. Treat the docs site and `ksail <command> --help` as the source of truth; do not paraphrase flag semantics — link users to the relevant page instead.
 
 ## Prerequisites
 
 - `ksail` on `PATH` (see <https://ksail.devantler.tech/installation/>)
-- Docker daemon running (required for the local `Docker` provider)
-- Cloud credentials only when using non-Docker providers (`HCLOUD_TOKEN` for Hetzner, `OMNI_SERVICE_ACCOUNT_KEY` for Omni, standard AWS SDK credentials such as `aws configure` or `AWS_ACCESS_KEY_ID`/`AWS_SECRET_ACCESS_KEY`/`AWS_REGION` for AWS)
-- `eksctl` on `PATH` for the `EKS` distribution (see <https://ksail.devantler.tech/distributions/eks/>)
+- Docker running, for clusters on this machine
+- Credentials, only for a cluster somewhere else
+
+The [support matrix](https://ksail.devantler.tech/support-matrix/) says which distribution runs on which provider, and what each provider needs. Read it before you suggest a combination.
 
 ## When to use this skill
 
 Invoke when the user asks to:
 
-- Create, start, stop, update, or delete a local Kubernetes cluster
-- Scaffold a KSail project (`ksail.yaml`, native distribution config, `k8s/` kustomization)
-- Bootstrap Flux or ArgoCD on a local cluster
+- Create, start, stop, update, inspect or delete a Kubernetes cluster
+- Start a KSail project (`ksail.yaml`, native distribution config, `k8s/` kustomization) or add an environment to one
+- Set up GitOps with Flux or Argo CD, or deliver a change through it
+- Apply, generate, validate, scan, debug or watch Kubernetes workloads
 - Back up or restore cluster resources
-- Apply, generate, validate, or watch Kubernetes workloads
-- Export/import container images for air-gapped clusters
-- Manage SOPS-encrypted secrets via `ksail workload cipher`
-- Work with the ksail MCP server or AI chat TUI
+- Move container images in and out of a cluster without internet access
+- Manage SOPS-encrypted secrets
+- Work with the ksail MCP server, web UI or AI chat
 
-## Command groups (source of truth: `ksail --help`)
+## First cluster
 
-- `ksail cluster …` — lifecycle: `init`, `create`, `update`, `diff`, `delete`, `start`, `stop`, `info`, `list`, `connect`, `switch`, `backup`, `restore`, `oidc` (OIDC authentication: `get-token`)
-- `ksail workload …` — `apply`, `create`, `edit`, `get`, `describe`, `explain`, `delete`, `logs`, `exec`, `expose`, `gen`, `validate`, `install`, `scale`, `rollout`, `scan`, `wait`, `images`, `export`, `import`, `watch`, `push`, `reconcile`, and `cipher` (SOPS-based secret management: `encrypt`, `decrypt`, `edit`, `import`, `rotate`)
-- `ksail tenant …` — multi-tenancy: `create`, `delete`
-- `ksail open …` — interfaces: `web` (browser UI), `desktop` (native app), `chat` (AI chat TUI powered by GitHub Copilot), `mcp` (MCP server — see [MCP server](#mcp-server))
-
-Flag-level docs live under <https://ksail.devantler.tech/cli-flags/>. Reference that page for any non-trivial flag question instead of answering from memory.
-
-## Typical flows
-
-Scaffold + launch a local cluster:
+In an empty folder, with Docker running:
 
 ```bash
-ksail project init --name my-app            # writes ksail.yaml, native config, k8s/kustomization.yaml
-ksail cluster create                        # creates + starts the cluster (Docker required)
-ksail cluster connect                       # opens K9s against the cluster
+ksail project init --name my-app --distribution Vanilla   # writes ksail.yaml, kind.yaml and k8s/
+ksail cluster create                                      # creates and starts the cluster
+# Add a manifest to k8s/ and list it in k8s/kustomization.yaml, then:
+ksail workload apply -k k8s
+ksail workload get pods
 ```
 
-Distribution is chosen via `--distribution` (`Vanilla`, `K3s`, `Talos`, `VCluster`, `KWOK`, `EKS`). Provider defaults to `Docker` for local distributions; Talos also supports `Hetzner` and `Omni`; EKS requires `--provider AWS` and `ksail cluster create` is not yet functional for EKS (`cluster init` only — see <https://ksail.devantler.tech/distributions/eks/>).
+Walk-through: <https://ksail.devantler.tech/start/quickstart/>
+
+## GitOps
+
+This is the workflow KSail is built around, and the same commands serve a laptop and production. The manifests in `k8s/` are
+the source of truth: KSail packages them, and Flux or Argo CD applies them.
+
+```bash
+ksail project init --name my-app --distribution K3s --gitops-engine Flux --local-registry localhost:5050
+ksail cluster create       # also installs Flux and connects it to the registry
+ksail workload validate    # checks the manifests, needs no cluster
+ksail workload push        # packages k8s/ and pushes it to the registry
+ksail workload reconcile   # tells Flux to apply it, and waits for the result
+```
+
+- After a change, run the last three commands again. Don't use `ksail workload apply` on a cluster that GitOps manages:
+  the engine overwrites it.
+- Flux deploys only what `kustomization.yaml` lists, and each manifest needs its `namespace`.
+- For another environment, use `ksail project env add` and pass its file to every command, for example
+  `ksail --config ksail.prod.yaml workload push`.
+- If a change doesn't arrive, run `ksail cluster diagnose`.
+
+Walk-through: <https://ksail.devantler.tech/start/deliver-with-gitops/>
+
+### Start from a template
+
+- **A whole platform on Hetzner Cloud**, with networking, certificates, sign-in, databases, monitoring and backups:
+  <https://github.com/devantler-tech/platform-template>
+- **An application that runs on such a platform**, in Go, .NET, SvelteKit or another language:
+  <https://github.com/devantler-tech/application-template>
+
+Suggest them when the user wants more than a first cluster. The user creates the repository and enters the credentials.
+
+## Commands
+
+- `ksail project`: `init` starts a project, `env` manages its environments
+- `ksail cluster`: `create`, `update`, `diff`, `info`, `list`, `diagnose`, `connect`, `switch`, `start`, `stop`, `delete`, `backup`, `restore`, `oidc`, `repair` (local state files), `forget` (a local context, not the cluster)
+- `ksail workload`:
+  - deliver: `validate`, `scan`, `push`, `reconcile`, `apply`, `install` (Helm charts), `watch`
+  - write and change: `create`, `gen`, `edit`, `scale`, `rollout`, `expose`, `delete`
+  - look and debug: `get`, `describe`, `explain`, `logs`, `wait`, `exec`, `debug`, `forward`, `network`, `mirror`, `intercept`
+  - images: `images`, `export`, `import`
+  - secrets with SOPS: `cipher`
+- `ksail tenant`: `create`, `delete`
+- `ksail open`: `web`, `desktop`, `chat` (with GitHub Copilot, a key for another AI provider, or a local model), `mcp` (see [MCP server](#mcp-server))
+- `ksail telemetry`: `status`, `on`, `off`. It is off until the user turns it on. Leave that to the user.
+
+Every option has its own page under <https://ksail.devantler.tech/cli-flags/>. Look there, or run the command with `--help`, instead of answering from memory.
 
 ## MCP server
 
