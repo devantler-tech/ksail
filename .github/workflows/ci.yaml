@@ -3314,7 +3314,7 @@ jobs:
     name: Retired repository links
     permissions:
       contents: read
-    uses: devantler-tech/.github/.github/workflows/validate-retired-repo-links.yaml@a597b3c8d0e532b1a154e1c9b3b6800c229c1d93 # v27.3.8
+    uses: devantler-tech/.github/.github/workflows/validate-retired-repo-links.yaml@2b9c0ed7b7cf71bed1090b3902d317caed8524c0 # v28.3.2
 
   megalinter:
     name: MegaLinter
