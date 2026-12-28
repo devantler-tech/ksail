@@ -22,13 +22,17 @@ const removedAgent = "k3d-dev-agent-1"
 var errAgentRemoval = errors.New("boom")
 
 func agentWithPod() *fake.Clientset {
-	return fake.NewClientset(
+	clientset := fake.NewClientset(
 		&corev1.Node{Name: removedAgent},
 		&corev1.Pod{
 			Name: "app", Namespace: "default",
 			Spec: corev1.PodSpec{NodeName: removedAgent},
 		},
 	)
+	// A drain asks the API server first whether it can evict pods. This one can only delete them.
+	clientset.Resources = []*metav1.APIResourceList{{GroupVersion: "v1"}}
+
+	return clientset
 }
 
 func requireNoNode(t *testing.T, clientset *fake.Clientset) {
