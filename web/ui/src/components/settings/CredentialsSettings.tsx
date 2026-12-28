@@ -128,7 +128,7 @@ export function CredentialsSettings({ onSaved }: { onSaved?: () => void }) {
   const [appSettings, setAppSettings] = useState<AppSettings | null>(null);
   const [savingSSO, setSavingSSO] = useState(false);
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (): Promise<boolean> => {
     // The two reads are independent: a failed preference read must not hide the credential editor.
     const [settings, app] = await Promise.allSettled([getSettings(), getAppSettings()]);
     if (settings.status === "fulfilled") {
@@ -146,11 +146,19 @@ export function CredentialsSettings({ onSaved }: { onSaved?: () => void }) {
     setAppSettings(app.status === "fulfilled" ? app.value : null);
     const failed = settings.status === "rejected" ? settings : app.status === "rejected" ? app : null;
     setError(failed ? errorMessage(failed.reason) : null);
+    return settings.status === "fulfilled" && !settings.value.secureStoragePending;
   }, []);
 
   useEffect(() => {
     void load();
   }, [load]);
+
+  // The providers that KSail offers depend on the stored credentials, so the answer refreshes them too.
+  async function checkAgain() {
+    if (await load()) {
+      onSaved?.();
+    }
+  }
 
   function setDraft(key: string, patch: Partial<Draft>) {
     setDrafts((current) => ({ ...current, [key]: { ...current[key], ...patch } }));
@@ -258,7 +266,7 @@ export function CredentialsSettings({ onSaved }: { onSaved?: () => void }) {
             Your system has not given KSail access to its secure store yet. If it shows a question or is
             locked, answer it or unlock it. Until then, KSail uses the environment variables only.
           </p>
-          <Button variant="secondary" size="sm" onClick={() => void load()}>
+          <Button variant="secondary" size="sm" onClick={() => void checkAgain()}>
             Check again
           </Button>
         </div>

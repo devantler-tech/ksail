@@ -22,9 +22,13 @@ test("credentials wait for the system's secure store, and appear once it answers
     } });
     return true;
   });
-  await page.route("**/api/v1/config", (route) => route.fulfill({
-    json: { mode: "local", readOnly: false, authEnabled: false, settingsEnabled: true, capabilities: {} },
-  }));
+  let configReads = 0;
+  await page.route("**/api/v1/config", (route) => {
+    configReads++;
+    return route.fulfill({
+      json: { mode: "local", readOnly: false, authEnabled: false, settingsEnabled: true, capabilities: {} },
+    });
+  });
   await page.goto("/");
   await page.getByRole("button", { name: "Settings", exact: true }).first().click();
   await page.getByRole("button", { name: "Credentials", exact: true }).click();
@@ -34,9 +38,12 @@ test("credentials wait for the system's secure store, and appear once it answers
   await expect(page.getByRole("button", { name: "Save settings" })).toHaveCount(0);
 
   pending = false;
+  const readsBefore = configReads;
   await page.getByRole("button", { name: "Check again" }).click();
 
   await expect(page.getByText("Stored securely")).toBeVisible();
+  // The providers that KSail offers depend on the credentials, so they are read again.
+  await expect.poll(() => configReads).toBeGreaterThan(readsBefore);
   await expect(page.getByLabel("API token — variable")).toHaveValue("HCLOUD_TOKEN");
   await expect(page.getByRole("button", { name: "Save settings" })).toBeEnabled();
 });
