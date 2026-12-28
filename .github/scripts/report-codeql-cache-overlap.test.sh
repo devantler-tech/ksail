@@ -21,18 +21,18 @@ fixture="$(jq -cn '
   ]
 ')"
 
-report="$(bash "$script_dir/report-codeql-cache-overlap.sh" "$run_started" <<< "$fixture")"
-grep -Fx -- '- Newest cache size: 500 bytes' <<< "$report"
-grep -Fx -- '- Older caches: 2, 300 bytes' <<< "$report"
+report="$(bash "$script_dir/report-codeql-cache-overlap.sh" "$run_started" <<<"$fixture")"
+grep -Fx -- '- Newest cache size: 500 bytes' <<<"$report"
+grep -Fx -- '- Older caches: 2, 300 bytes' <<<"$report"
 
-report="$(bash "$script_dir/report-codeql-cache-overlap.sh" 2026-12-28T10:10:00Z <<< "$fixture")"
-grep -Fx 'No new main-branch Go CodeQL dependency cache appeared during this run.' <<< "$report"
+report="$(bash "$script_dir/report-codeql-cache-overlap.sh" 2026-12-28T10:10:00Z <<<"$fixture")"
+grep -Fx 'No new main-branch Go CodeQL dependency cache appeared during this run.' <<<"$report"
 
 for filter in '.[0:1]' '.[1].actions_caches[0].id = 1' \
-  '.[0].actions_caches[1].created_at = "2026-12-28T10:08:00.999Z"'; do
-  invalid="$(jq -c "$filter" <<< "$fixture")"
-  if bash "$script_dir/report-codeql-cache-overlap.sh" "$run_started" <<< "$invalid" 2>/dev/null; then
-    echo "expected rejection of cache fixture: $filter" >&2
-    exit 1
-  fi
+	'.[0].actions_caches[1].created_at = "2026-12-28T10:08:00.999Z"'; do
+	invalid="$(jq -c "$filter" <<<"$fixture")"
+	if bash "$script_dir/report-codeql-cache-overlap.sh" "$run_started" <<<"$invalid" 2>/dev/null; then
+		echo "expected rejection of cache fixture: $filter" >&2
+		exit 1
+	fi
 done

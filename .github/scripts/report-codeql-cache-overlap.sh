@@ -4,8 +4,8 @@
 set -euo pipefail
 
 if [[ $# != 1 ]]; then
-  echo "usage: report-codeql-cache-overlap.sh RUN_STARTED_AT < cache-pages.json" >&2
-  exit 2
+	echo "usage: report-codeql-cache-overlap.sh RUN_STARTED_AT < cache-pages.json" >&2
+	exit 2
 fi
 
 jq -ers --arg started "$1" '
