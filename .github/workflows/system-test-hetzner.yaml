@@ -668,7 +668,7 @@ jobs:
   cleanup:
     name: 🧹 Cleanup Hetzner Resources
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 30
     needs: [system-test]
     if: always()
     environment: ci
