@@ -40,20 +40,34 @@ func sharedSourcesCases() map[string]sharedSourcesCase {
 
 	return map[string]sharedSourcesCase{
 		"from another kustomization": {
-			stream: joinDocs(helmReleaseYAML), shared: []string{ociRepoYAML}, rendered: "v6-5-0", lookups: 1,
+			stream: joinDocs(
+				helmReleaseYAML,
+			),
+			shared:   []string{ociRepoYAML},
+			rendered: "v6-5-0",
+			lookups:  1,
 		},
 		"the same source twice": {
 			stream: joinDocs(helmReleaseYAML), shared: []string{ociRepoYAML, ociRepoYAML},
 			rendered: "v6-5-0", lookups: 1,
 		},
 		"different specs, also when one repeats": {
-			stream: joinDocs(helmReleaseYAML), shared: []string{ociRepoYAML, otherTag, ociRepoYAML}, lookups: 1,
+			stream: joinDocs(
+				helmReleaseYAML,
+			),
+			shared:  []string{ociRepoYAML, otherTag, ociRepoYAML},
+			lookups: 1,
 		},
 		"no such source": {
 			stream: joinDocs(helmReleaseYAML), shared: []string{configMapYAML}, lookups: 1,
 		},
 		"its own source wins": {
-			stream: joinDocs(helmReleaseYAML, ociRepoYAML), shared: []string{otherTag}, rendered: "v6-5-0",
+			stream: joinDocs(
+				helmReleaseYAML,
+				ociRepoYAML,
+			),
+			shared:   []string{otherTag},
+			rendered: "v6-5-0",
 		},
 	}
 }

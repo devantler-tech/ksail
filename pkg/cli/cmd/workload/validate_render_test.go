@@ -453,7 +453,9 @@ func sharedSourceFiles(t *testing.T, chartURL string) map[string]string {
 		"apps/helmrelease.yaml":      "helmrelease.yaml",
 		"sources/ocirepository.yaml": "ocirepository.yaml",
 	} {
-		content, err := os.ReadFile(filepath.Join(joined, name)) //nolint:gosec // The test's own temp dir.
+		content, err := os.ReadFile(
+			filepath.Join(joined, name),
+		) //nolint:gosec // The test's own temp dir.
 		require.NoError(t, err)
 
 		files[target] = string(content)
