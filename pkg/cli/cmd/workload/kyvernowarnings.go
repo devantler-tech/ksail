@@ -2,7 +2,9 @@ package workload
 
 import (
 	"fmt"
+	"maps"
 	"slices"
+	"strings"
 
 	"github.com/devantler-tech/ksail/v7/pkg/svc/gitops/kyvernopolicy"
 )
@@ -75,6 +77,45 @@ func (s *celViolationSink) namespaceDescriptions() []string {
 		}
 
 		descriptions = append(descriptions, description)
+	}
+
+	slices.Sort(descriptions)
+
+	return descriptions
+}
+
+// exemptionKey is a Kyverno policy and the PolicyException that exempts from it.
+type exemptionKey struct {
+	policy, exception string
+}
+
+// addExemption records that an exception exempts doc from a policy, so that an
+// exempt resource can be told from one that meets the policy.
+func (s *celViolationSink) addExemption(violation kyvernopolicy.Violation, doc map[string]any) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	if s.exemptions == nil {
+		s.exemptions = map[exemptionKey]map[string]struct{}{}
+	}
+
+	key := exemptionKey{policy: violation.Policy, exception: violation.ExemptedBy}
+	if s.exemptions[key] == nil {
+		s.exemptions[key] = map[string]struct{}{}
+	}
+
+	s.exemptions[key][documentIdentityFromObject(doc)] = struct{}{}
+}
+
+// exemptionDescriptions is called under the sink's mutex, after validation.
+func (s *celViolationSink) exemptionDescriptions() []string {
+	descriptions := make([]string, 0, len(s.exemptions))
+	for key, resources := range s.exemptions {
+		descriptions = append(descriptions, fmt.Sprintf(
+			"Kyverno policy %q not applied, exempt by PolicyException %s: %s",
+			key.policy, key.exception,
+			strings.Join(slices.Sorted(maps.Keys(resources)), ", "),
+		))
 	}
 
 	slices.Sort(descriptions)

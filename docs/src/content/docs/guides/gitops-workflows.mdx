@@ -157,6 +157,28 @@ The reverse can also happen: a mutation that was not applied may change a resour
 Namespace label that a rule selects on. A pass with such a warning is therefore not proof that the
 cluster admits the resource, so check the rules that read what the named mutation writes.
 
+A [`PolicyException`](https://kyverno.io/docs/guides/exceptions/) in your source counts, like the policies
+do. `validate` then lists what is exempt instead of warning about it:
+
+```text
+ℹ Kyverno policy "require-probes" not applied, exempt by PolicyException kyverno/legacy: Deployment/apps/legacy
+```
+
+- It must be a `policies.kyverno.io` exception. It works for `ValidatingPolicy` and
+  `NamespacedValidatingPolicy`. The older `kyverno.io` exceptions, for `ClusterPolicy` and `Policy`, are
+  not applied.
+- It must name the policy and its kind, all its `matchConditions` must be true, and it must not have
+  expired.
+- It may be in any folder of the tree. When a folder renders its own copy, that copy applies there.
+- It may be in any namespace. A cluster is stricter: Kyverno ignores exceptions unless they are turned
+  on, and may accept them from one namespace only (`features.policyExceptions` in its Helm chart).
+  KSail does not read those settings, so check them yourself.
+- Some conditions cannot be decided offline, such as one that looks something up in the cluster or reads
+  a requester that is unknown. Such an exception exempts nothing. If the policy fails and only that
+  condition is open, `validate` warns that the policy is not evaluable offline and names the exception.
+- An exception with `images` or `allowedValues` allows only those. Anything else still fails, also when
+  one of its conditions cannot be decided.
+
 When the tree renders Flux `Kustomization` objects that read its own `flux-system` source, those
 objects determine which inputs and identities to use:
 
