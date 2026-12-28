@@ -56,7 +56,7 @@ export default defineConfig({
     mermaid(),
     starlight({
       title: "KSail",
-      description: "Documentation for KSail - CLI tool for creating, maintaining and operating Kubernetes clusters. ☸️",
+      description: "One CLI to create Kubernetes clusters on your laptop or in the cloud and deploy to them with GitOps.",
       head: [
         // PNG favicon fallback for browsers that don't support SVG favicons.
         {

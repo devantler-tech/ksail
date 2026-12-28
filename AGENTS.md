@@ -1,6 +1,8 @@
-# KSail - Kubernetes SDK for Local GitOps Development
+# KSail
 
-KSail is a Go-based CLI application that provides a unified SDK for spinning up local Kubernetes clusters and managing workloads declaratively. It embeds common Kubernetes tools as Go libraries, requiring only Docker as an external dependency.
+One CLI to create Kubernetes clusters on your laptop or in the cloud and deploy to them with GitOps. kubectl, Helm, Flux, ArgoCD and SOPS are built in. Use it from the terminal, a desktop app, a web UI, VS Code or an AI assistant. Local clusters only need Docker.
+
+KSail is written in Go and embeds these tools as libraries.
 
 **ALWAYS reference these instructions first and fallback to search or bash commands only when you encounter unexpected information that does not match the info here.**
 
