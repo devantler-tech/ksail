@@ -425,8 +425,8 @@ github.com/aws/aws-sdk-go-v2/internal/endpoints/v2 v2.8.19 h1:FUzXHjsc4tzvrPRCoY
 github.com/aws/aws-sdk-go-v2/internal/endpoints/v2 v2.8.19/go.mod h1:S94UR9WHx1p0gigea7Xh02I/0VLnCSNOnMqSJXtCOtM=
 github.com/aws/aws-sdk-go-v2/internal/v4a v1.5.19 h1:zcdMrup6257dWZ7NJJ3/a6e0M1uB4nAO/5dxLE18/zY=
 github.com/aws/aws-sdk-go-v2/internal/v4a v1.5.19/go.mod h1:K6c7OLSfgNbxGUsFdBXNFuzpWHiFeLSfJXLcxkDxXlA=
-github.com/aws/aws-sdk-go-v2/service/cloudformation v1.89.2 h1:GCVStbs1TcndSh6JtzkaG3WRfi/fB1eTx/c9mEseE28=
-github.com/aws/aws-sdk-go-v2/service/cloudformation v1.89.2/go.mod h1:/4JlFkj7R5MKilp05qK53ZvRQWUB3uoC7xM/soNYa6A=
+github.com/aws/aws-sdk-go-v2/service/cloudformation v1.90.0 h1:uN96W1drmIDPmMMxDqIAmQ1SU2jGKVQy8fq7uVPIHu0=
+github.com/aws/aws-sdk-go-v2/service/cloudformation v1.90.0/go.mod h1:/4JlFkj7R5MKilp05qK53ZvRQWUB3uoC7xM/soNYa6A=
 github.com/aws/aws-sdk-go-v2/service/ecr v1.67.6 h1:BHIggVj5wNU993bDiyv0AsVgCPXhgm79AR+2eeIMG+4=
 github.com/aws/aws-sdk-go-v2/service/ecr v1.67.6/go.mod h1:dzXWWHKZNbZlbuRu5AFyGbs9JDJ85wVvnn/Ahgu+4eU=
 github.com/aws/aws-sdk-go-v2/service/ecrpublic v1.47.12 h1:N1b7mcT4zRZED+Ly6k9naZxB8MYFqrn8sbMr2lCSrsI=
