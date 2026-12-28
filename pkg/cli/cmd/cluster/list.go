@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 	"time"
 
@@ -123,6 +124,10 @@ type ListDeps struct {
 		name string,
 	) clusterdiscovery.RunState
 
+	// DockerPing optionally reports whether Docker answers. If nil, the real Docker daemon is asked.
+	// Primarily for testing.
+	DockerPing func(ctx context.Context) error
+
 	// KubeconfigPathFunc optionally resolves the kubeconfig path scanned for unmanaged
 	// (kubeconfig-only) clusters. If nil, the active kubeconfig is used (KUBECONFIG, else
 	// ~/.kube/config). Primarily for testing, so unmanaged discovery reads a temp kubeconfig
@@ -156,6 +161,10 @@ func HandleListRunE(
 			failure.Provider,
 			failure.Err,
 		)
+	}
+
+	if len(clusters) == 0 {
+		warnWhenDockerIsUnreachable(cmd, discoverer, providers)
 	}
 
 	// When listing all providers (no --provider filter), also surface kubeconfig contexts ksail did
@@ -202,6 +211,28 @@ func HandleListRunE(
 	return nil
 }
 
+// warnWhenDockerIsUnreachable says that Docker did not answer, so that an empty list is not read as
+// "my clusters are gone". It goes to stderr: scripts that read the list see no difference.
+func warnWhenDockerIsUnreachable(
+	cmd *cobra.Command,
+	discoverer *clusterdiscovery.Discoverer,
+	providers []v1alpha1.Provider,
+) {
+	if !slices.Contains(providers, v1alpha1.ProviderDocker) {
+		return
+	}
+
+	docker := []v1alpha1.Provider{v1alpha1.ProviderDocker}
+	if discoverer.Availability(cmd.Context(), docker)[0].Available {
+		return
+	}
+
+	notify.Warningf(
+		cmd.ErrOrStderr(),
+		"Docker cannot be reached, so clusters in Docker are not listed",
+	)
+}
+
 // newDiscoverer builds the shared clusterdiscovery.Discoverer for the list command, routing the
 // optional test seams (Docker factory + run-state probe) from deps. With no seams it queries real
 // providers and probes the real Docker daemon for run-state.
@@ -217,6 +248,10 @@ func newDiscoverer(deps ListDeps) *clusterdiscovery.Discoverer {
 
 	if deps.DockerStatusFunc != nil {
 		discoverer.DockerStatus = deps.DockerStatusFunc
+	}
+
+	if deps.DockerPing != nil {
+		discoverer.DockerPing = deps.DockerPing
 	}
 
 	if deps.AWSLister != nil {
