@@ -23,8 +23,8 @@ func NewRootCmd(version, commit, date string) *cobra.Command {
 	// Create the command using the helper (no field selectors needed for root command)
 	cmd := &cobra.Command{
 		Use:          "ksail",
-		Short:        "CLI tool for operating Kubernetes",
-		Long:         "CLI tool for operating Kubernetes",
+		Short:        "One CLI to create Kubernetes clusters on your laptop or in the cloud and deploy to them with GitOps.",
+		Long:         "One CLI to create Kubernetes clusters on your laptop or in the cloud and deploy to them with GitOps.",
 		RunE:         handleRootRunE,
 		SilenceUsage: true,
 	}

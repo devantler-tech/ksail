@@ -1,7 +1,7 @@
 {
   "name": "ksail",
   "displayName": "KSail",
-  "description": "KSail - Kubernetes SDK for Local GitOps Development",
+  "description": "One CLI to create Kubernetes clusters on your laptop or in the cloud and deploy to them with GitOps.",
   "version": "0.1.0",
   "publisher": "devantler",
   "icon": "resources/icon.png",
