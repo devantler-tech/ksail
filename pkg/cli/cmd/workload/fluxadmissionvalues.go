@@ -287,6 +287,7 @@ func (v *kustomizationValidator) fluxAdmissionVariants(
 
 	for dir, binding := range v.plan.bindings {
 		list := applications[dir]
+
 		if !bytes.Contains(binding.raw, []byte("${")) {
 			continue
 		}

@@ -376,12 +376,20 @@ func TestValidateFluxAdmissionUsesClusterPoliciesForUnchangedWorkload(t *testing
 			"apps", "flux-system", "./apps", "",
 		),
 		"clusters/prod/policies.yaml": fluxKustomization(
-			"policies", "flux-system", "./policies", "  postBuild:\n    substitute:\n      MIN: '2'\n",
+			"policies",
+			"flux-system",
+			"./policies",
+			"  postBuild:\n    substitute:\n      MIN: '2'\n",
 		),
 		"policies/kustomization.yaml": kustomizationOf("policy.yaml"),
-		"policies/policy.yaml":        strings.Replace(requireReplicasPolicy, ">=2", ">=${MIN:=1}", 1),
-		"apps/kustomization.yaml":     kustomizationOf("helmrelease.yaml"),
-		"apps/helmrelease.yaml":       podinfoRelease + "    replicaCount: 1\n",
+		"policies/policy.yaml": strings.Replace(
+			requireReplicasPolicy,
+			">=2",
+			">=${MIN:=1}",
+			1,
+		),
+		"apps/kustomization.yaml": kustomizationOf("helmrelease.yaml"),
+		"apps/helmrelease.yaml":   podinfoRelease + "    replicaCount: 1\n",
 	}
 
 	_, err := runBindingValidate(t, writeTree(t, files))
@@ -401,7 +409,10 @@ func TestValidateFluxAdmissionKeepsFallbackForUnknownChildValue(t *testing.T) {
 	)
 	files["settings/kustomization.yaml"] = kustomizationOf("apps.yaml")
 	files["settings/apps.yaml"] = fluxKustomization(
-		"apps", "flux-system", "./apps", "  postBuild:\n    substitute:\n      replicas: '${COUNT}'\n",
+		"apps",
+		"flux-system",
+		"./apps",
+		"  postBuild:\n    substitute:\n      replicas: '${COUNT}'\n",
 	)
 
 	_, err := runBindingValidate(t, writeTree(t, files))
