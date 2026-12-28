@@ -48,8 +48,9 @@ const (
 
 // schemaRegistry provides thread-safe caching of parsed JSON schemas keyed by "apiVersion/kind".
 type schemaRegistry struct {
-	cache   sync.Map
-	options *SchemaOptions
+	cache     sync.Map
+	options   *SchemaOptions
+	variables *regexp.Regexp
 }
 
 // ExpandFluxSubstitutions expands Flux postBuild variable references in YAML
@@ -65,18 +66,26 @@ type schemaRegistry struct {
 //
 // Falls back to regex-based string placeholder expansion when YAML parsing fails.
 func ExpandFluxSubstitutions(data []byte) []byte {
-	return expandFluxSubstitutions(data, nil)
+	return expandFluxSubstitutions(data, nil, fluxVarPattern)
 }
 
 // ExpandFluxSubstitutionsWithOptions uses validation's effective schema locations
 // and strictness while retaining offline, cache-only remote schema lookup.
 func ExpandFluxSubstitutionsWithOptions(data []byte, opts SchemaOptions) []byte {
-	return expandFluxSubstitutions(data, &opts)
+	return expandFluxSubstitutions(data, &opts, fluxVarPattern)
+}
+
+// ExpandFluxPlaceholder expands only the named validation placeholder.
+// Other sequences, including escaped Flux expressions, remain literal.
+func ExpandFluxPlaceholder(data []byte, name string, opts *SchemaOptions) []byte {
+	variable := regexp.MustCompile(`\$\{(` + regexp.QuoteMeta(name) + `)()()\}`)
+
+	return expandFluxSubstitutions(data, opts, variable)
 }
 
 // expandFluxSubstitutions shares one parsed-schema registry only within this input stream.
-func expandFluxSubstitutions(data []byte, opts *SchemaOptions) []byte {
-	if !fluxVarPattern.Match(data) {
+func expandFluxSubstitutions(data []byte, opts *SchemaOptions, variables *regexp.Regexp) []byte {
+	if !variables.Match(data) {
 		return data
 	}
 
@@ -87,7 +96,7 @@ func expandFluxSubstitutions(data []byte, opts *SchemaOptions) []byte {
 
 	// Cache parsed schemas only within this invocation. Later validation runs must
 	// observe refreshed files and schemas that were absent on an earlier run.
-	schemas := &schemaRegistry{options: opts}
+	schemas := &schemaRegistry{options: opts, variables: variables}
 
 	expanded := make([][]byte, 0, len(docs))
 	for _, doc := range docs {
@@ -141,7 +150,7 @@ func splitYAMLDocuments(data []byte) [][]byte {
 
 // expandDocument expands variable references in a single YAML document.
 func (reg *schemaRegistry) expandDocument(doc []byte) []byte {
-	if !fluxVarPattern.Match(doc) {
+	if !reg.variables.Match(doc) {
 		return doc
 	}
 
@@ -149,16 +158,16 @@ func (reg *schemaRegistry) expandDocument(doc []byte) []byte {
 
 	err := yaml.Unmarshal(doc, &obj)
 	if err != nil {
-		return expandFallback(doc)
+		return reg.expandFallback(doc)
 	}
 
 	switch typedObj := obj.(type) {
 	case map[string]any:
 		return reg.expandMapDocument(typedObj, doc)
 	case []any:
-		return expandListDocument(typedObj, doc)
+		return reg.expandListDocument(typedObj, doc)
 	default:
-		return expandFallback(doc)
+		return reg.expandFallback(doc)
 	}
 }
 
@@ -178,11 +187,11 @@ func (reg *schemaRegistry) expandMapDocument(obj map[string]any, doc []byte) []b
 		}
 	}
 
-	expandObject(obj, schema)
+	reg.expandObject(obj, schema)
 
 	out, err := yaml.Marshal(obj)
 	if err != nil {
-		return expandFallback(doc)
+		return reg.expandFallback(doc)
 	}
 
 	return out
@@ -191,10 +200,10 @@ func (reg *schemaRegistry) expandMapDocument(obj map[string]any, doc []byte) []b
 // expandObject expands obj in place. In a list, an item that opts out keeps its
 // references: kustomize splits a list into its items before Flux reads each
 // one's own metadata, so an opt-out on the list itself reaches none of them.
-func expandObject(obj map[string]any, schema map[string]any) {
+func (reg *schemaRegistry) expandObject(obj map[string]any, schema map[string]any) {
 	items, isList := listItems(obj)
 	if !isList {
-		walkAndExpand(obj, "", schema)
+		reg.walkAndExpand(obj, "", schema)
 
 		return
 	}
@@ -207,7 +216,7 @@ func expandObject(obj map[string]any, schema map[string]any) {
 		}
 	}
 
-	walkAndExpand(obj, "", schema)
+	reg.walkAndExpand(obj, "", schema)
 
 	for idx := range items {
 		if items[idx] == nil {
@@ -242,17 +251,17 @@ func substitutionDisabled(obj map[string]any) bool {
 // expandListDocument expands variable references in a YAML document with a list root
 // (e.g., JSON6902 patch list). There is no single apiVersion/kind,
 // so map elements are walked with a nil schema.
-func expandListDocument(list []any, doc []byte) []byte {
+func (reg *schemaRegistry) expandListDocument(list []any, doc []byte) []byte {
 	for idx, elem := range list {
 		if mapElem, isMap := elem.(map[string]any); isMap {
-			walkAndExpand(mapElem, "", nil)
+			reg.walkAndExpand(mapElem, "", nil)
 			list[idx] = mapElem
 		}
 	}
 
 	out, err := yaml.Marshal(list)
 	if err != nil {
-		return expandFallback(doc)
+		return reg.expandFallback(doc)
 	}
 
 	return out
@@ -260,9 +269,9 @@ func expandListDocument(list []any, doc []byte) []byte {
 
 // expandFallback performs simple regex-based expansion when YAML parsing fails.
 // Variable references are expanded using defaults with fallback to placeholder values.
-func expandFallback(data []byte) []byte {
-	return fluxVarPattern.ReplaceAllFunc(data, func(match []byte) []byte {
-		groups := fluxVarPattern.FindSubmatch(match)
+func (reg *schemaRegistry) expandFallback(data []byte) []byte {
+	return reg.variables.ReplaceAllFunc(data, func(match []byte) []byte {
+		groups := reg.variables.FindSubmatch(match)
 		if len(groups) < 4 { //nolint:mnd // regex groups: full, name, op, default
 			return match
 		}
@@ -272,41 +281,41 @@ func expandFallback(data []byte) []byte {
 }
 
 // walkAndExpand recursively walks the parsed YAML structure and expands variable references.
-func walkAndExpand(obj any, path string, schema map[string]any) any {
+func (reg *schemaRegistry) walkAndExpand(obj any, path string, schema map[string]any) any {
 	switch val := obj.(type) {
 	case map[string]any:
 		for key, child := range val {
-			val[key] = walkAndExpand(child, path+"/"+key, schema)
+			val[key] = reg.walkAndExpand(child, path+"/"+key, schema)
 		}
 
 		return val
 	case []any:
 		for idx, item := range val {
-			val[idx] = walkAndExpand(item, fmt.Sprintf("%s/%d", path, idx), schema)
+			val[idx] = reg.walkAndExpand(item, fmt.Sprintf("%s/%d", path, idx), schema)
 		}
 
 		return val
 	case string:
-		return expandStringValue(val, path, schema)
+		return reg.expandStringValue(val, path, schema)
 	default:
 		return obj
 	}
 }
 
 // expandStringValue expands Flux variable references in a string value.
-func expandStringValue(val, path string, schema map[string]any) any {
-	if !fluxVarPattern.MatchString(val) {
+func (reg *schemaRegistry) expandStringValue(val, path string, schema map[string]any) any {
+	if !reg.variables.MatchString(val) {
 		return val
 	}
 
 	// Check if the entire value is a single substitution (bare or with default)
-	match := fluxVarPattern.FindStringSubmatch(val)
+	match := reg.variables.FindStringSubmatch(val)
 	if match != nil && match[0] == val {
 		return expandSingleVar(match, path, schema)
 	}
 
 	// Mixed text — expand inline (always string context)
-	return expandMixedText(val)
+	return reg.expandMixedText(val)
 }
 
 // expandSingleVar expands a value that consists entirely of a single variable reference.
@@ -323,9 +332,9 @@ func expandSingleVar(match []string, path string, schema map[string]any) any {
 }
 
 // expandMixedText expands variable references embedded within other text (always string context).
-func expandMixedText(val string) string {
-	return fluxVarPattern.ReplaceAllStringFunc(val, func(match string) string {
-		groups := fluxVarPattern.FindStringSubmatch(match)
+func (reg *schemaRegistry) expandMixedText(val string) string {
+	return reg.variables.ReplaceAllStringFunc(val, func(match string) string {
+		groups := reg.variables.FindStringSubmatch(match)
 		if len(groups) < 4 { //nolint:mnd // regex groups: full, name, op, default
 			return match
 		}

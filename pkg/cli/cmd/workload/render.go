@@ -121,11 +121,6 @@ func (g *gitopsRenderer) expand(ctx context.Context, kustDir string) (render.Res
 // expandBuilt substitutes and Helm-renders already-built kustomize output. It never
 // consults the prepared results, which belong to the directory as built on disk.
 func (g *gitopsRenderer) expandBuilt(ctx context.Context, output []byte) (render.Result, error) {
-	helmClient, err := helm.NewTemplateOnlyClient()
-	if err != nil {
-		return render.Result{}, fmt.Errorf("create helm template client: %w", err)
-	}
-
 	expanded, err := expandValidationSubstitutionsForStage(
 		ctx, output, g.validationOptions, g.discoveringCRDs,
 	)
@@ -133,7 +128,17 @@ func (g *gitopsRenderer) expandBuilt(ctx context.Context, output []byte) (render
 		return render.Result{}, fmt.Errorf("prepare validation schemas: %w", err)
 	}
 
-	result, err := render.Expand(ctx, expanded, render.Options{
+	return g.renderExpanded(ctx, expanded)
+}
+
+// renderExpanded renders HelmReleases after the caller has substituted Flux values.
+func (g *gitopsRenderer) renderExpanded(ctx context.Context, data []byte) (render.Result, error) {
+	helmClient, err := helm.NewTemplateOnlyClient()
+	if err != nil {
+		return render.Result{}, fmt.Errorf("create helm template client: %w", err)
+	}
+
+	result, err := render.Expand(ctx, data, render.Options{
 		Resolver: render.NewHelmChartResolver(
 			helmClient,
 			render.WithChartCache(g.chartCache),

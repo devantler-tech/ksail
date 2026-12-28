@@ -156,7 +156,7 @@ func evaluateKyvernoDocuments(
 	}
 
 	if len(blocking) > 0 {
-		return fmt.Errorf("%w:\n  %s", ErrKyvernoPolicyViolation, strings.Join(blocking, "\n  "))
+		return kyvernoAdmissionErrors(blocking)
 	}
 
 	return nil
@@ -293,11 +293,23 @@ func decodeDocuments(data []byte) []map[string]any {
 	return docs
 }
 
+// kyvernoAdmissionErrors retains individual findings for deduplication.
+type kyvernoAdmissionErrors []string
+
+func (v kyvernoAdmissionErrors) Error() string {
+	return fmt.Sprintf("%s:\n  %s", ErrKyvernoPolicyViolation, strings.Join(v, "\n  "))
+}
+
+func (v kyvernoAdmissionErrors) Unwrap() error {
+	return ErrKyvernoPolicyViolation
+}
+
 // admittedOutput is what the cluster is asked to admit from one folder, and the
 // requester that applies it, which is nil when it is unknown.
 type admittedOutput struct {
-	data     []byte
-	identity *kyvernopolicy.Identity
+	directory string
+	data      []byte
+	identity  *kyvernopolicy.Identity
 }
 
 // admitNamespaces returns the Namespaces of output as the cluster stores them, after

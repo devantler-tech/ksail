@@ -204,14 +204,39 @@ func disablesStrictSubstitution(instance map[string]any) bool {
 // warning, and nothing fails. Folders bindingErr keeps from being bound are not
 // checked, which is a warning unless the Kyverno pass already reports it.
 func (v *kustomizationValidator) checkFluxVariables(cmd *cobra.Command, bindingErr error) error {
-	deliveries := v.fluxDeliveries()
 	findings := variableFindings{failures: map[string]error{}, warnings: map[string]struct{}{}}
 
 	if bindingErr != nil && !v.kyverno {
 		findings.warn(fmt.Sprintf("could not check every Flux variable: %v", bindingErr))
 	}
 
-	for root, reached := range fluxRoots(deliveries) {
+	v.visitFluxApplications(
+		func(cluster fluxCluster, target string, kustomization *kustomizev1.Kustomization) {
+			v.checkKustomizationVariables(cluster, target, kustomization, &findings)
+		},
+	)
+
+	writeFluxWarnings(cmd, findings.warnings)
+
+	errs := make([]error, 0, len(findings.failures))
+	for _, message := range slices.Sorted(maps.Keys(findings.failures)) {
+		errs = append(errs, findings.failures[message])
+	}
+
+	return errors.Join(errs...)
+}
+
+// visitFluxApplications visits the applying Kustomizations with the documents
+// delivered by their own cluster, which supply its substitution sources.
+func (v *kustomizationValidator) visitFluxApplications(
+	visit func(fluxCluster, string, *kustomizev1.Kustomization),
+) {
+	deliveries := v.fluxDeliveries()
+
+	roots := fluxRoots(deliveries)
+	for _, root := range slices.Sorted(maps.Keys(roots)) {
+		reached := roots[root]
+
 		cluster := fluxCluster{root: root}
 		for _, dir := range reached {
 			cluster.documents = append(cluster.documents, deliveries[dir].documents...)
@@ -222,20 +247,11 @@ func (v *kustomizationValidator) checkFluxVariables(cmd *cobra.Command, bindingE
 		for _, dir := range reached {
 			for target, kustomizations := range deliveries[dir].applies {
 				for _, kustomization := range kustomizations {
-					v.checkKustomizationVariables(cluster, target, kustomization, &findings)
+					visit(cluster, target, kustomization)
 				}
 			}
 		}
 	}
-
-	writeFluxWarnings(cmd, findings.warnings)
-
-	errs := make([]error, 0, len(findings.failures))
-	for _, message := range slices.Sorted(maps.Keys(findings.failures)) {
-		errs = append(errs, findings.failures[message])
-	}
-
-	return errors.Join(errs...)
 }
 
 // writeFluxWarnings prints warnings in a fixed order.
@@ -345,7 +361,10 @@ func reachedFolders(deliveries map[string]fluxDelivery, dir string, suspended bo
 	folders := []string{dir}
 
 	for index := 0; index < len(folders); index++ {
-		for target, kustomizations := range deliveries[folders[index]].applies {
+		applies := deliveries[folders[index]].applies
+		for _, target := range slices.Sorted(maps.Keys(applies)) {
+			kustomizations := applies[target]
+
 			applied := suspended || slices.ContainsFunc(kustomizations, isActive)
 			if applied && !slices.Contains(folders, target) {
 				folders = append(folders, target)
@@ -494,8 +513,7 @@ func sourceVariables(
 
 	for _, document := range documents {
 		object := unstructured.Unstructured{Object: document}
-		if object.GetAPIVersion() != "v1" || object.GetKind() != source.Kind ||
-			object.GetName() != source.Name || object.GetNamespace() != namespace {
+		if !matchesSubstitutionSource(&object, source.Kind, namespace, source.Name) {
 			continue
 		}
 
@@ -512,6 +530,14 @@ func sourceVariables(
 	}
 
 	return names, found && !partial
+}
+
+func matchesSubstitutionSource(
+	object *unstructured.Unstructured,
+	kind, namespace, name string,
+) bool {
+	return object.GetAPIVersion() == "v1" && object.GetKind() == kind &&
+		object.GetName() == name && object.GetNamespace() == namespace
 }
 
 // howFluxApplies reports whether Flux certainly applies an object with annotations,
