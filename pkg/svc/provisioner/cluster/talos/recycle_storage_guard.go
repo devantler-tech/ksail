@@ -130,22 +130,9 @@ func (p *Provisioner) readPoolStorageState(
 	storage dynamic.Interface,
 	names poolServerNames,
 ) (poolStorageState, error) {
-	volumes, err := storage.Resource(longhornVolumeGVR()).List(ctx, metav1.ListOptions{})
-	if apierrors.IsNotFound(err) {
-		detected, detectErr := p.longhornDetected(ctx, clientset)
-		if detectErr != nil {
-			return poolStorageState{}, detectErr
-		}
-
-		if !detected {
-			return poolStorageState{}, nil
-		}
-
-		return poolStorageState{}, fmt.Errorf("%w: %w", errLonghornTypesMissing, err)
-	}
-
-	if err != nil {
-		return poolStorageState{}, fmt.Errorf("list longhorn volumes: %w", err)
+	volumes, err := p.listLonghornVolumes(ctx, clientset, storage)
+	if err != nil || volumes == nil {
+		return poolStorageState{}, err
 	}
 
 	replicas, err := storage.Resource(
@@ -185,6 +172,33 @@ func (p *Provisioner) readPoolStorageState(
 	}
 
 	return state, nil
+}
+
+// listLonghornVolumes returns a nil list only when Longhorn is absent.
+func (p *Provisioner) listLonghornVolumes(
+	ctx context.Context,
+	clientset kubernetes.Interface,
+	storage dynamic.Interface,
+) (*unstructured.UnstructuredList, error) {
+	volumes, err := storage.Resource(longhornVolumeGVR()).List(ctx, metav1.ListOptions{})
+
+	switch {
+	case apierrors.IsNotFound(err):
+		detected, detectErr := p.longhornDetected(ctx, clientset)
+		if detectErr != nil {
+			return nil, detectErr
+		}
+
+		if !detected {
+			return nil, nil
+		}
+
+		return nil, fmt.Errorf("%w: %w", errLonghornTypesMissing, err)
+	case err != nil:
+		return nil, fmt.Errorf("list longhorn volumes: %w", err)
+	default:
+		return volumes, nil
+	}
 }
 
 // outgoingDiskIDs records disks even when their node or disk is not Ready.
@@ -313,15 +327,7 @@ func countVolumeCopies(
 
 		switch {
 		case slices.Contains(names.outgoing, node):
-			copies.held[key] = true
-			if diskID != "" {
-				copies.diskIDs[diskID] = true
-			}
-
-			moving, _, _ := unstructured.NestedBool(replica.Object, "spec", "evictionRequested")
-			if moving {
-				copies.leaving[key] = true
-			}
+			copies.recordOutgoingReplica(key, diskID, replica)
 		case disks[node][diskID] && !names.recycled[node] &&
 			!names.retiredDisks[diskID] && longhornCopyHealthy(replica):
 			if copies.elsewhere[key] == nil {
@@ -334,6 +340,18 @@ func countVolumeCopies(
 	}
 
 	return copies, nil
+}
+
+func (copies volumeCopies) recordOutgoingReplica(key, diskID string, replica *unstructured.Unstructured) {
+	copies.held[key] = true
+	if diskID != "" {
+		copies.diskIDs[diskID] = true
+	}
+
+	moving, _, _ := unstructured.NestedBool(replica.Object, "spec", "evictionRequested")
+	if moving {
+		copies.leaving[key] = true
+	}
 }
 
 // longhornCopyHealthy mirrors Longhorn's own IsAvailableHealthyReplica, and also
