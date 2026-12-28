@@ -23,10 +23,10 @@ var errAgentRemoval = errors.New("boom")
 
 func agentWithPod() *fake.Clientset {
 	return fake.NewClientset(
-		&corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: removedAgent}},
+		&corev1.Node{Name: removedAgent},
 		&corev1.Pod{
-			ObjectMeta: metav1.ObjectMeta{Name: "app", Namespace: "default"},
-			Spec:       corev1.PodSpec{NodeName: removedAgent},
+			Name: "app", Namespace: "default",
+			Spec: corev1.PodSpec{NodeName: removedAgent},
 		},
 	)
 }
