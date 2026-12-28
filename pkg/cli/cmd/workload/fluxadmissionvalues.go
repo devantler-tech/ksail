@@ -93,6 +93,7 @@ func fluxConfigMapValues(name, namespace string, documents []map[string]any) map
 
 func fluxConfigMapSourceData(name, namespace string, document map[string]any) map[string]string {
 	object := unstructured.Unstructured{Object: document}
+
 	applies, _ := howFluxApplies(object.GetAnnotations())
 	if !applies || !matchesSubstitutionSource(&object, "ConfigMap", namespace, name) {
 		return nil
@@ -137,7 +138,12 @@ func substituteFluxAdmission(
 			return nil, fmt.Errorf("read Flux document: %w", err)
 		}
 
-		expanded, err := substituteFluxAdmissionDocument(document, values, placeholder, schemaOptions)
+		expanded, err := substituteFluxAdmissionDocument(
+			document,
+			values,
+			placeholder,
+			schemaOptions,
+		)
 		if err != nil {
 			return nil, err
 		}
@@ -152,6 +158,7 @@ func substituteFluxAdmission(
 
 func offlineFluxPlaceholder(raw []byte, values map[string]string) string {
 	inputs := append(slices.Collect(maps.Values(values)), string(raw))
+
 	placeholder := "KSailOfflineFluxPlaceholder"
 	for slices.ContainsFunc(inputs, func(input string) bool { return strings.Contains(input, placeholder) }) {
 		placeholder += "_"
@@ -181,7 +188,8 @@ func substituteFluxAdmissionDocument(
 		return bytes.TrimSpace(document), nil
 	}
 
-	expanded, err := envsubst.Eval(escapeUnknownFluxReferences(string(document), values, placeholder),
+	expanded, err := envsubst.Eval(
+		escapeUnknownFluxReferences(string(document), values, placeholder),
 		func(name string) (string, bool) { return values[name], true },
 	)
 	if err != nil {
@@ -201,7 +209,11 @@ func substituteFluxAdmissionDocument(
 	return parsed, nil
 }
 
-func escapeUnknownFluxReferences(document string, values map[string]string, placeholder string) string {
+func escapeUnknownFluxReferences(
+	document string,
+	values map[string]string,
+	placeholder string,
+) string {
 	return bareFluxAdmissionReference.ReplaceAllStringFunc(document, func(reference string) string {
 		if reference == "$"+"$" {
 			return reference
@@ -240,7 +252,10 @@ func (v *kustomizationValidator) fluxAdmissionVariants(
 	variants := map[string][]fluxAdmissionVariant{}
 
 	for dir, list := range applications {
-		if !slices.ContainsFunc(list, func(app fluxAdmissionApplication) bool { return len(app.values) > 0 }) {
+		if !slices.ContainsFunc(
+			list,
+			func(app fluxAdmissionApplication) bool { return len(app.values) > 0 },
+		) {
 			continue
 		}
 
@@ -277,6 +292,7 @@ func (v *kustomizationValidator) fluxAdmissionData(
 	}
 
 	var schemaOptions *fluxsubst.SchemaOptions
+
 	if v.renderer != nil && v.renderer.validationOptions != nil {
 		opts := v.renderer.validationOptions
 		schemaOptions = &fluxsubst.SchemaOptions{

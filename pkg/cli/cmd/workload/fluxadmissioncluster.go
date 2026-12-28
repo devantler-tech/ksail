@@ -25,7 +25,11 @@ func (v *kustomizationValidator) fluxAdmissionApplications() (
 	for _, root := range slices.Sorted(maps.Keys(roots)) {
 		cluster, err := v.resolveFluxAdmissionCluster(root, deliveries)
 		if err != nil {
-			return nil, fmt.Errorf("resolve values for Flux cluster %s: %w", relativeTo(v.dirPath, root), err)
+			return nil, fmt.Errorf(
+				"resolve values for Flux cluster %s: %w",
+				relativeTo(v.dirPath, root),
+				err,
+			)
 		}
 
 		for dir, entries := range cluster {
@@ -51,7 +55,10 @@ func (v *kustomizationValidator) resolveFluxAdmissionCluster(
 		for dir, entries := range applications {
 			binding := v.plan.bindings[dir]
 			if !bytes.Contains(binding.raw, []byte("${")) ||
-				!slices.ContainsFunc(entries, func(entry fluxAdmissionApplication) bool { return len(entry.values) != 0 }) {
+				!slices.ContainsFunc(
+					entries,
+					func(entry fluxAdmissionApplication) bool { return len(entry.values) != 0 },
+				) {
 				continue
 			}
 
@@ -78,6 +85,7 @@ func (v *kustomizationValidator) clusterFluxApplications(
 	deliveries map[string]fluxDelivery,
 ) map[string][]fluxAdmissionApplication {
 	reached := reachedFolders(deliveries, root, false)
+
 	var documents []map[string]any
 
 	for _, dir := range reached {
@@ -133,7 +141,10 @@ func (v *kustomizationValidator) substitutedFluxDelivery(
 	applies := v.fluxApplies(documents)
 	if !sameFluxApplicationTargets(applies, initial.applies) {
 		return fluxDelivery{}, binding.wrap(
-			fmt.Errorf("%w: post-build substitution changes child Kustomization targets", ErrFluxFieldNotModelled),
+			fmt.Errorf(
+				"%w: post-build substitution changes child Kustomization targets",
+				ErrFluxFieldNotModelled,
+			),
 		)
 	}
 
@@ -152,7 +163,8 @@ func sameFluxApplicationTargets(
 				spec := kustomization.Spec
 				spec.PostBuild = original.Spec.PostBuild
 
-				return kustomization.Name == original.Name && kustomization.Namespace == original.Namespace &&
+				return kustomization.Name == original.Name &&
+					kustomization.Namespace == original.Namespace &&
 					reflect.DeepEqual(spec, original.Spec)
 			}) {
 				return false

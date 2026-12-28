@@ -99,7 +99,8 @@ func TestValidateFluxAdmissionUnreadableSecretKeepsFallback(t *testing.T) {
 func TestValidateFluxAdmissionKeepsBareSecretPlaceholderWithInlineValue(t *testing.T) {
 	t.Parallel()
 
-	const policy = `apiVersion: kyverno.io/v1
+	const (
+		policy = `apiVersion: kyverno.io/v1
 kind: ClusterPolicy
 metadata:
   name: require-token
@@ -120,7 +121,7 @@ spec:
             region: "eu"
             fallback: "offline"
 `
-	const config = `apiVersion: v1
+		config = `apiVersion: v1
 kind: ConfigMap
 metadata:
   name: settings
@@ -129,8 +130,14 @@ data:
   region: '${region:=us}'
   fallback: '${token:=offline}'
 `
+	)
+
 	files := map[string]string{
-		"clusters/prod/kustomization.yaml": kustomizationOf("apps.yaml", "policy.yaml", "variables.yaml"),
+		"clusters/prod/kustomization.yaml": kustomizationOf(
+			"apps.yaml",
+			"policy.yaml",
+			"variables.yaml",
+		),
 		"clusters/prod/apps.yaml": fluxKustomization(
 			"apps", "flux-system", "./apps", variablesFrom("Secret"),
 		) + "    substitute:\n      region: eu\n",
@@ -167,6 +174,7 @@ spec:
           data:
             environment: production
 `
+
 const environmentSettingsConfig = `apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -186,7 +194,10 @@ func TestValidateFluxAdmissionUsesParentOutput(t *testing.T) {
 				"clusters/prod/kustomization.yaml": kustomizationOf("policy.yaml", "parent.yaml"),
 				"clusters/prod/policy.yaml":        requireProductionSettingsPolicy,
 				"clusters/prod/parent.yaml": fluxKustomization(
-					"parent", "flux-system", "./settings", "  postBuild:\n    substitute:\n      STAGE: staging\n",
+					"parent",
+					"flux-system",
+					"./settings",
+					"  postBuild:\n    substitute:\n      STAGE: staging\n",
 				),
 				"settings/apps.yaml": fluxKustomization(
 					"apps", "flux-system", "./apps", variablesFrom("ConfigMap"),

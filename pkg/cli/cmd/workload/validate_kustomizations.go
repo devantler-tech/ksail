@@ -268,10 +268,12 @@ func (v *kustomizationValidator) runKyverno(
 	}
 
 	outputs := v.admittedOutputs(ctx)
+
 	variants, err := v.fluxAdmissionVariants(ctx)
 	if err != nil {
 		return errors.Join(bindingErr, err)
 	}
+
 	shared := v.kyvernoContext(ctx, outputs)
 	clusterContexts := v.kyvernoClusterContexts(ctx, outputs, variants)
 

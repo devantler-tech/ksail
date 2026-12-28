@@ -79,6 +79,7 @@ func ExpandFluxSubstitutionsWithOptions(data []byte, opts SchemaOptions) []byte 
 // Other sequences, including escaped Flux expressions, remain literal.
 func ExpandFluxPlaceholder(data []byte, name string, opts *SchemaOptions) []byte {
 	variable := regexp.MustCompile(`\$\{(` + regexp.QuoteMeta(name) + `)()()\}`)
+
 	return expandFluxSubstitutions(data, opts, variable)
 }
 
