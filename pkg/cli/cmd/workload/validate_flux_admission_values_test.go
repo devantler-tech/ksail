@@ -145,3 +145,36 @@ data:
 	_, err := runBindingValidate(t, writeTree(t, files))
 	require.NoError(t, err, "known region and fallback coexist with the offline token placeholder")
 }
+
+func TestValidateFluxAdmissionUsesParentOutput(t *testing.T) {
+	t.Parallel()
+
+	for _, source := range []string{"ConfigMap", "child Kustomization"} {
+		t.Run(source, func(t *testing.T) {
+			t.Parallel()
+
+			files := admissionValueTree("1")
+			files["settings/apps.yaml"] = files["clusters/prod/apps.yaml"]
+			files["settings/kustomization.yaml"] = kustomizationOf("apps.yaml", "variables.yaml")
+			files["settings/variables.yaml"] = variablesSource(
+				"ConfigMap", "data:\n  replicas: '${COUNT:=2}'\n",
+			)
+			delete(files, "clusters/prod/variables.yaml")
+			files["clusters/prod/kustomization.yaml"] = kustomizationOf("policy.yaml", "apps.yaml")
+			files["clusters/prod/apps.yaml"] = fluxKustomization(
+				"settings", "flux-system", "./settings", "  postBuild:\n    substitute:\n      COUNT: '1'\n",
+			)
+
+			if source == "child Kustomization" {
+				files["settings/apps.yaml"] = fluxKustomization(
+					"apps", "flux-system", "./apps",
+					"  postBuild:\n    substitute:\n      replicas: '${COUNT:=2}'\n",
+				)
+			}
+
+			_, err := runBindingValidate(t, writeTree(t, files))
+			require.ErrorIs(t, err, workload.ErrKyvernoPolicyViolation)
+			require.ErrorContains(t, err, "clusters/prod")
+		})
+	}
+}

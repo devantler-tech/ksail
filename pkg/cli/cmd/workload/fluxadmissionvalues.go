@@ -84,6 +84,12 @@ func fluxConfigMapValues(name, namespace string, documents []map[string]any) map
 		}
 
 		for key, contents := range data {
+			if strings.Contains(contents, "${") && !fluxsubst.SubstitutionDisabled(document) {
+				ambiguous[key] = true
+
+				continue
+			}
+
 			contents = strings.ReplaceAll(contents, "\n", "")
 			if previous, exists := values[key]; exists && previous != contents {
 				ambiguous[key] = true
@@ -110,6 +116,7 @@ func substituteFluxAdmission(
 	raw []byte,
 	values map[string]string,
 	schemaOptions *fluxsubst.SchemaOptions,
+	forSources bool,
 ) ([]byte, error) {
 	inputs := append(slices.Collect(maps.Values(values)), string(raw))
 	placeholder := "KSailOfflineFluxPlaceholder"
@@ -149,7 +156,7 @@ func substituteFluxAdmission(
 		}
 
 		input := bareFluxAdmissionReference.ReplaceAllStringFunc(string(document), func(reference string) string {
-			if reference == "$" {
+			if reference == "$"+"$" {
 				return reference
 			}
 
@@ -158,7 +165,11 @@ func substituteFluxAdmission(
 				return reference
 			}
 
-			return "${" + placeholder + "}"
+			if forSources {
+				return "$" + reference
+			}
+
+			return "$" + "${" + placeholder + "}"
 		})
 		expanded, err := envsubst.Eval(input, func(name string) (string, bool) {
 			return values[name], true
@@ -167,9 +178,12 @@ func substituteFluxAdmission(
 			return nil, errFluxAdmissionTemplate
 		}
 
-		parsed, err := yaml.YAMLToJSON(
-			fluxsubst.ExpandFluxPlaceholder([]byte(expanded), placeholder, schemaOptions),
-		)
+		output := []byte(expanded)
+		if !forSources {
+			output = fluxsubst.ExpandFluxPlaceholder(output, placeholder, schemaOptions)
+		}
+
+		parsed, err := yaml.YAMLToJSON(output)
 		if err != nil {
 			return nil, errFluxAdmissionOutput
 		}
@@ -191,29 +205,16 @@ type fluxAdmissionVariant struct {
 // schema pass. There is no new rendering work for folders without known values.
 func (v *kustomizationValidator) fluxAdmissionVariants(
 	ctx context.Context,
-) map[string][]fluxAdmissionVariant {
-	type application struct {
-		cluster string
-		values  map[string]string
+) (map[string][]fluxAdmissionVariant, error) {
+	applications, err := v.fluxAdmissionApplications()
+	if err != nil {
+		return nil, err
 	}
-
-	applications := map[string][]application{}
-
-	v.visitFluxApplications(
-		func(cluster fluxCluster, target string, kustomization *kustomizev1.Kustomization) {
-			if isActive(kustomization) {
-				applications[target] = append(applications[target], application{
-					cluster: relativeTo(v.dirPath, cluster.root),
-					values:  fluxAdmissionValues(kustomization, cluster.documents),
-				})
-			}
-		},
-	)
 
 	variants := map[string][]fluxAdmissionVariant{}
 
 	for dir, list := range applications {
-		if !slices.ContainsFunc(list, func(app application) bool { return len(app.values) > 0 }) {
+		if !slices.ContainsFunc(list, func(app fluxAdmissionApplication) bool { return len(app.values) > 0 }) {
 			continue
 		}
 
@@ -230,7 +231,7 @@ func (v *kustomizationValidator) fluxAdmissionVariants(
 		}
 	}
 
-	return variants
+	return variants, nil
 }
 
 func (v *kustomizationValidator) fluxAdmissionData(
@@ -258,7 +259,7 @@ func (v *kustomizationValidator) fluxAdmissionData(
 		}
 	}
 
-	data, err := substituteFluxAdmission(binding.raw, values, schemaOptions)
+	data, err := substituteFluxAdmission(binding.raw, values, schemaOptions, false)
 	if err != nil {
 		return nil, nil, binding.wrap(err)
 	}

@@ -268,7 +268,10 @@ func (v *kustomizationValidator) runKyverno(
 	}
 
 	outputs := v.admittedOutputs(ctx)
-	variants := v.fluxAdmissionVariants(ctx)
+	variants, err := v.fluxAdmissionVariants(ctx)
+	if err != nil {
+		return errors.Join(bindingErr, err)
+	}
 	shared := v.kyvernoContext(ctx, outputs)
 	clusterContexts := v.kyvernoClusterContexts(ctx, outputs, variants)
 
@@ -276,7 +279,7 @@ func (v *kustomizationValidator) runKyverno(
 		return !v.plan.target(dir)
 	})
 
-	err := runParallelValidation(
+	err = runParallelValidation(
 		ctx, cmd, dirs, v.dirPath, "Evaluating Kyverno policies", "🛡️",
 		func(taskCtx context.Context, dir string) error {
 			if versions := variants[dir]; len(versions) > 0 {

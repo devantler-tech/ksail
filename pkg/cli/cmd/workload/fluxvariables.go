@@ -361,7 +361,9 @@ func reachedFolders(deliveries map[string]fluxDelivery, dir string, suspended bo
 	folders := []string{dir}
 
 	for index := 0; index < len(folders); index++ {
-		for target, kustomizations := range deliveries[folders[index]].applies {
+		applies := deliveries[folders[index]].applies
+		for _, target := range slices.Sorted(maps.Keys(applies)) {
+			kustomizations := applies[target]
 			applied := suspended || slices.ContainsFunc(kustomizations, isActive)
 			if applied && !slices.Contains(folders, target) {
 				folders = append(folders, target)
