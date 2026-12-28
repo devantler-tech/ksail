@@ -95,3 +95,53 @@ func TestValidateFluxAdmissionUnreadableSecretKeepsFallback(t *testing.T) {
 	_, err := runBindingValidate(t, writeTree(t, files))
 	require.NoError(t, err)
 }
+
+func TestValidateFluxAdmissionKeepsBareSecretPlaceholderWithInlineValue(t *testing.T) {
+	t.Parallel()
+
+	const policy = `apiVersion: kyverno.io/v1
+kind: ClusterPolicy
+metadata:
+  name: require-token
+spec:
+  validationFailureAction: Enforce
+  rules:
+    - name: config-needs-token
+      match:
+        any:
+          - resources:
+              kinds:
+                - ConfigMap
+      validate:
+        message: "Configuration must have a nonempty token"
+        pattern:
+          data:
+            token: "?*"
+            region: "eu"
+            fallback: "offline"
+`
+	const config = `apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: settings
+data:
+  token: '${token}'
+  region: '${region:=us}'
+  fallback: '${token:=offline}'
+`
+	files := map[string]string{
+		"clusters/prod/kustomization.yaml": kustomizationOf("apps.yaml", "policy.yaml", "variables.yaml"),
+		"clusters/prod/apps.yaml": fluxKustomization(
+			"apps", "flux-system", "./apps", variablesFrom("Secret"),
+		) + "    substitute:\n      region: eu\n",
+		"clusters/prod/policy.yaml": policy,
+		"clusters/prod/variables.yaml": variablesSource(
+			"Secret", "stringData:\n  token: ENC[fixture]\n",
+		),
+		"apps/kustomization.yaml": kustomizationOf("settings.yaml"),
+		"apps/settings.yaml":      config,
+	}
+
+	_, err := runBindingValidate(t, writeTree(t, files))
+	require.NoError(t, err, "known region and fallback coexist with the offline token placeholder")
+}

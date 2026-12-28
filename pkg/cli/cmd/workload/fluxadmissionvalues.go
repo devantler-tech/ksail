@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -99,10 +100,23 @@ func fluxConfigMapValues(name, namespace string, documents []map[string]any) map
 	return values
 }
 
+// A pair of escaped dollars takes precedence over a bare reference.
+var bareFluxAdmissionReference = regexp.MustCompile(`\$\$|\$\{[a-zA-Z_][a-zA-Z0-9_]*\}`)
+
 // substituteFluxAdmission runs Flux's template evaluator over each raw YAML
-// document. Unavailable values use the expression's default. Parsing the
-// substituted YAML after interpolating preserves Flux's scalar typing.
-func substituteFluxAdmission(raw []byte, values map[string]string) ([]byte, error) {
+// document. Bare unknowns keep the offline schema placeholder, while
+// expressions with defaults still pass through Flux's evaluator.
+func substituteFluxAdmission(
+	raw []byte,
+	values map[string]string,
+	schemaOptions *fluxsubst.SchemaOptions,
+) ([]byte, error) {
+	inputs := append(slices.Collect(maps.Values(values)), string(raw))
+	placeholder := "KSailOfflineFluxPlaceholder"
+	for slices.ContainsFunc(inputs, func(input string) bool { return strings.Contains(input, placeholder) }) {
+		placeholder += "_"
+	}
+
 	reader := yamlio.NewYAMLReader(bufio.NewReader(bytes.NewReader(raw)))
 
 	var documents [][]byte
@@ -134,14 +148,28 @@ func substituteFluxAdmission(raw []byte, values map[string]string) ([]byte, erro
 			continue
 		}
 
-		expanded, err := envsubst.Eval(string(document), func(name string) (string, bool) {
+		input := bareFluxAdmissionReference.ReplaceAllStringFunc(string(document), func(reference string) string {
+			if reference == "$" {
+				return reference
+			}
+
+			name := strings.TrimSuffix(strings.TrimPrefix(reference, "${"), "}")
+			if _, known := values[name]; known {
+				return reference
+			}
+
+			return "${" + placeholder + "}"
+		})
+		expanded, err := envsubst.Eval(input, func(name string) (string, bool) {
 			return values[name], true
 		})
 		if err != nil {
 			return nil, errFluxAdmissionTemplate
 		}
 
-		parsed, err := yaml.YAMLToJSON([]byte(expanded))
+		parsed, err := yaml.YAMLToJSON(
+			fluxsubst.ExpandFluxPlaceholder([]byte(expanded), placeholder, schemaOptions),
+		)
 		if err != nil {
 			return nil, errFluxAdmissionOutput
 		}
@@ -221,7 +249,16 @@ func (v *kustomizationValidator) fluxAdmissionData(
 		return manifests.data, manifests.attribution, nil
 	}
 
-	data, err := substituteFluxAdmission(binding.raw, values)
+	var schemaOptions *fluxsubst.SchemaOptions
+	if v.renderer != nil && v.renderer.validationOptions != nil {
+		opts := v.renderer.validationOptions
+		schemaOptions = &fluxsubst.SchemaOptions{
+			SchemaLocations: opts.SchemaLocations, SchemaLocationsOnly: opts.SchemaLocationsOnly,
+			Strict: opts.Strict, CacheDirectory: opts.CacheDirectory,
+		}
+	}
+
+	data, err := substituteFluxAdmission(binding.raw, values, schemaOptions)
 	if err != nil {
 		return nil, nil, binding.wrap(err)
 	}
