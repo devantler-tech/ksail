@@ -442,8 +442,11 @@ func repoFluxDistribution(clusterCfg *v1alpha1.Cluster) (gitops.FluxDistribution
 // Returns the URL, pull secret name, and optional tag override.
 func buildExternalRegistryURL(localRegistry v1alpha1.LocalRegistry) (string, string, string) {
 	parsed := localRegistry.Parse()
-	// For external registries, build URL without port (HTTPS 443 is implicit)
-	repoURL := fmt.Sprintf("oci://%s/%s", parsed.Host, parsed.Path)
+	repoURL := fmt.Sprintf(
+		"oci://%s/%s",
+		v1alpha1.RegistryHTTPSHost(parsed.Host, parsed.Port),
+		parsed.Path,
+	)
 
 	var pullSecret string
 	if localRegistry.HasCredentials() {
