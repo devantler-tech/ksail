@@ -97,7 +97,11 @@ func (p *Provisioner) RollingReplaceSingleNodeForTest(
 ) error {
 	return p.rollingReplaceSingleNode(
 		ctx,
-		rollingReplacementClients{nodes: clientset, storage: storage, retiredDisks: map[string]bool{}},
+		rollingReplacementClients{
+			nodes:        clientset,
+			storage:      storage,
+			retiredDisks: map[string]bool{},
+		},
 		hzProvider,
 		clusterName,
 		role,

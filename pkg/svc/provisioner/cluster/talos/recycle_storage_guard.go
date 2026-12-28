@@ -117,7 +117,12 @@ func (p *Provisioner) waitForPoolServerStorage(
 	case stopErr != nil:
 		return nil, stopErr
 	case lastErr != nil:
-		return nil, fmt.Errorf("%w within %s: %w", ErrPoolServerStorageUnconfirmed, timeout, lastErr)
+		return nil, fmt.Errorf(
+			"%w within %s: %w",
+			ErrPoolServerStorageUnconfirmed,
+			timeout,
+			lastErr,
+		)
 	default:
 		return nil, fmt.Errorf("%w: %w", ErrPoolServerStorageUnconfirmed, pollErr)
 	}
@@ -346,7 +351,10 @@ func countVolumeCopies(
 	return copies, nil
 }
 
-func (copies volumeCopies) recordOutgoingReplica(key, diskID string, replica *unstructured.Unstructured) {
+func (copies volumeCopies) recordOutgoingReplica(
+	key, diskID string,
+	replica *unstructured.Unstructured,
+) {
 	copies.held[key] = true
 	if diskID != "" {
 		copies.diskIDs[diskID] = true

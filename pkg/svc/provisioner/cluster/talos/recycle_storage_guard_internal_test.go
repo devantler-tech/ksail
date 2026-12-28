@@ -40,7 +40,11 @@ func TestCountVolumeCopiesOnReplacementDisks(t *testing.T) {
 	copies, err = countVolumeCopies(replicas, names, disks)
 
 	require.NoError(t, err)
-	assert.Zero(t, copies.healthy[key], "a stale replica cannot count after the old disk is removed")
+	assert.Zero(
+		t,
+		copies.healthy[key],
+		"a stale replica cannot count after the old disk is removed",
+	)
 }
 
 func testDiskReplica(node, disk string) unstructured.Unstructured {
