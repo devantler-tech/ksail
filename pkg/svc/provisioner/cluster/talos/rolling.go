@@ -3,7 +3,6 @@ package talosprovisioner
 import (
 	"context"
 	"fmt"
-	"io"
 	"slices"
 	"strings"
 	"time"
