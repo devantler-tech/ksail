@@ -5,7 +5,6 @@ import (
 	"context"
 	"fmt"
 	"maps"
-	"reflect"
 	"slices"
 
 	"github.com/devantler-tech/ksail/v7/pkg/svc/gitops/kyvernopolicy"
@@ -25,7 +24,7 @@ func (v *kustomizationValidator) fluxAdmissionApplications(ctx context.Context) 
 	applications := map[string][]fluxAdmissionApplication{}
 
 	for _, root := range slices.Sorted(maps.Keys(roots)) {
-		cluster, err := v.resolveFluxAdmissionCluster(ctx, root, deliveries)
+		cluster, err := v.clusterFluxApplications(ctx, root, deliveries)
 		if err != nil {
 			return nil, fmt.Errorf(
 				"resolve values for Flux cluster %s: %w",
@@ -42,64 +41,31 @@ func (v *kustomizationValidator) fluxAdmissionApplications(ctx context.Context) 
 	return applications, nil
 }
 
-// resolveFluxAdmissionCluster follows Kustomizations as they are delivered, so
-// a substituted child or ConfigMap supplies its actual values to the next round.
-// Start with the schema-pass graph and resolve a separate graph for each cluster.
-func (v *kustomizationValidator) resolveFluxAdmissionCluster(
-	ctx context.Context,
-	root string,
-	initial map[string]fluxDelivery,
-) (map[string][]fluxAdmissionApplication, error) {
-	deliveries := initial
-	for range maxFluxBindingRounds {
-		applications, err := v.clusterFluxApplications(root, deliveries)
-		if err != nil {
-			return nil, err
-		}
-
-		next := maps.Clone(initial)
-
-		for dir, entries := range applications {
-			binding := v.plan.bindings[dir]
-			if !bytes.Contains(binding.raw, []byte("${")) ||
-				!slices.ContainsFunc(
-					entries,
-					func(entry fluxAdmissionApplication) bool { return len(entry.values) != 0 },
-				) {
-				continue
-			}
-
-			delivery, err := v.substitutedFluxDelivery(ctx, binding, initial[dir], entries)
-			if err != nil {
-				return nil, err
-			}
-
-			next[dir] = delivery
-		}
-
-		if reflect.DeepEqual(next, deliveries) {
-			return applications, nil
-		}
-
-		deliveries = next
-	}
-
-	return nil, fmt.Errorf("%w: post-build sources did not converge", ErrFluxFieldNotModelled)
-}
-
+// clusterFluxApplications returns the values that each folder of one cluster gets. Only
+// what is written in the cluster's files counts as a value: one that a parent
+// Kustomization or a mutation policy fills in stays unknown.
 func (v *kustomizationValidator) clusterFluxApplications(
+	ctx context.Context,
 	root string,
 	deliveries map[string]fluxDelivery,
 ) (map[string][]fluxAdmissionApplication, error) {
 	reached := reachedFolders(deliveries, root, false)
+	written := make(map[string][]map[string]any, len(reached))
 
-	var documents []map[string]any
+	var delivered, sources []map[string]any
 
 	for _, dir := range reached {
-		documents = append(documents, deliveries[dir].documents...)
+		documents, err := v.writtenFluxDocuments(ctx, dir, deliveries[dir].documents)
+		if err != nil {
+			return nil, err
+		}
+
+		written[dir] = documents
+		sources = append(sources, documents...)
+		delivered = append(delivered, deliveries[dir].documents...)
 	}
 
-	split, err := fluxSourceMutationPolicies(documents)
+	split, err := fluxSourceMutationPolicies(delivered)
 	if err != nil {
 		return nil, err
 	}
@@ -115,12 +81,15 @@ func (v *kustomizationValidator) clusterFluxApplications(
 	for _, dir := range reached {
 		for target, kustomizations := range deliveries[dir].applies {
 			for _, kustomization := range kustomizations {
-				if isActive(kustomization) {
-					applications[target] = append(applications[target], fluxAdmissionApplication{
-						cluster: cluster,
-						values:  fluxAdmissionValues(kustomization, documents, engine),
-					})
+				if !isActive(kustomization) {
+					continue
 				}
+
+				source := writtenFluxKustomization(kustomization, written[dir], engine)
+				applications[target] = append(applications[target], fluxAdmissionApplication{
+					cluster: cluster,
+					values:  fluxAdmissionValues(source, sources, engine),
+				})
 			}
 		}
 	}
@@ -128,45 +97,66 @@ func (v *kustomizationValidator) clusterFluxApplications(
 	return applications, nil
 }
 
-func (v *kustomizationValidator) substitutedFluxDelivery(
+// writtenFluxDocuments returns the documents of dir before Flux substitutes anything in
+// them. A folder without references keeps the documents it delivers, which include the
+// ones its HelmReleases render.
+func (v *kustomizationValidator) writtenFluxDocuments(
 	ctx context.Context,
-	binding *fluxBinding,
-	initial fluxDelivery,
-	entries []fluxAdmissionApplication,
-) (fluxDelivery, error) {
-	var documents []map[string]any
+	dir string,
+	delivered []map[string]any,
+) ([]map[string]any, error) {
+	binding, bound := v.plan.bindings[dir]
+	if !bound {
+		output, err := v.kustomize.Build(ctx, dir)
+		if err != nil {
+			return nil, fmt.Errorf("build %s: %w", relativeTo(v.dirPath, dir), err)
+		}
 
-	for _, entry := range entries {
-		if len(entry.values) == 0 {
-			documents = append(documents, initial.documents...)
+		return writtenOrDelivered(output.Bytes(), delivered), nil
+	}
 
+	// Without the metadata Flux adds, nothing says how it applies these documents.
+	data, err := withCommonMetadata(binding.raw, binding.object)
+	if err != nil {
+		return nil, nil //nolint:nilerr // Nothing is known, and the schema pass reports the build.
+	}
+
+	return writtenOrDelivered(data, delivered), nil
+}
+
+func writtenOrDelivered(written []byte, delivered []map[string]any) []map[string]any {
+	if bytes.Contains(written, []byte("$")) {
+		return decodeDocuments(written)
+	}
+
+	return delivered
+}
+
+// writtenFluxKustomization finds how the folder writes a Kustomization that it delivers.
+// It returns nil when the folder doesn't write exactly one with that name, or when a
+// policy may change it, because then none of its values are known.
+func writtenFluxKustomization(
+	delivered *kustomizev1.Kustomization,
+	documents []map[string]any,
+	engine *kyvernopolicy.Engine,
+) *kustomizev1.Kustomization {
+	var found *kustomizev1.Kustomization
+
+	for _, document := range documents {
+		kustomization, isFlux, err := decodeFluxKustomization(document)
+		if err != nil || !isFlux || kustomization.Name != delivered.Name ||
+			kustomization.Namespace != delivered.Namespace {
 			continue
 		}
 
-		data, err := substituteFluxAdmission(binding.raw, entry.values, nil, true)
-		if err != nil {
-			return fluxDelivery{}, binding.wrap(err)
+		if found != nil || (engine != nil && engine.MayMutateAdmission(document)) {
+			return nil
 		}
 
-		data, err = v.renderFluxSourceDelivery(ctx, data, binding)
-		if err != nil {
-			return fluxDelivery{}, binding.wrap(err)
-		}
-
-		documents = append(documents, decodeDocuments(data)...)
+		found = kustomization
 	}
 
-	applies := v.fluxApplies(documents)
-	if !sameFluxApplicationTargets(applies, initial.applies) {
-		return fluxDelivery{}, binding.wrap(
-			fmt.Errorf(
-				"%w: post-build substitution changes child Kustomization targets",
-				ErrFluxFieldNotModelled,
-			),
-		)
-	}
-
-	return fluxDelivery{documents: documents, applies: applies}, nil
+	return found
 }
 
 func fluxSourceMutationPolicies(documents []map[string]any) (kyvernoSplit, error) {
@@ -188,43 +178,4 @@ func fluxSourceMutationPolicies(documents []map[string]any) (kyvernoSplit, error
 	}
 
 	return split, nil
-}
-
-func (v *kustomizationValidator) renderFluxSourceDelivery(
-	ctx context.Context, data []byte, binding *fluxBinding,
-) ([]byte, error) {
-	if v.renderer == nil {
-		return withCommonMetadata(data, binding.object)
-	}
-
-	result, err := v.renderer.renderExpanded(ctx, data)
-	if err != nil {
-		return nil, err
-	}
-
-	return finishFluxAdmissionRender(result, binding)
-}
-
-// The bindings model composition and identity from the schema-pass graph.
-// Keep post-build source evaluation on that graph's binding targets.
-func sameFluxApplicationTargets(
-	given map[string][]*kustomizev1.Kustomization,
-	initial map[string][]*kustomizev1.Kustomization,
-) bool {
-	return maps.EqualFunc(given, initial, func(current, base []*kustomizev1.Kustomization) bool {
-		for _, kustomization := range current {
-			if !slices.ContainsFunc(base, func(original *kustomizev1.Kustomization) bool {
-				spec := kustomization.Spec
-				spec.PostBuild = original.Spec.PostBuild
-
-				return kustomization.Name == original.Name &&
-					kustomization.Namespace == original.Namespace &&
-					reflect.DeepEqual(spec, original.Spec)
-			}) {
-				return false
-			}
-		}
-
-		return true
-	})
 }

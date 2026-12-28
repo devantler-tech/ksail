@@ -31,13 +31,14 @@ var (
 // fluxAdmissionValues holds only values that are known before contacting a cluster.
 // A later source can override an earlier one. When the source is unreadable, its
 // keys cannot be used to claim a specific value, even if an earlier source had it.
+// Without a Kustomization that is written in the cluster's files, no value is known.
 func fluxAdmissionValues(
 	kustomization *kustomizev1.Kustomization,
 	documents []map[string]any,
 	engine *kyvernopolicy.Engine,
 ) map[string]string {
 	values := map[string]string{}
-	if kustomization.Spec.PostBuild == nil {
+	if kustomization == nil || kustomization.Spec.PostBuild == nil {
 		return values
 	}
 
@@ -64,8 +65,7 @@ func fluxAdmissionValues(
 	}
 
 	for key, value := range kustomization.Spec.PostBuild.Substitute {
-		// Source discovery leaves unresolved parent references in child values.
-		// They override earlier sources without establishing a usable value.
+		// An inline value overrides the earlier sources, also when it is unknown itself.
 		if isUnresolvedFluxValue(value) {
 			delete(values, key)
 
@@ -112,7 +112,9 @@ func fluxConfigMapValues(name, namespace string, documents []map[string]any) map
 
 // An inline value is unknown while it still refers to a parent or is encrypted.
 func isUnresolvedFluxValue(value string) bool {
-	return strings.Contains(value, "${") || isSOPSCiphertext(value)
+	return strings.Contains(value, "${") ||
+		strings.Contains(value, "$$") ||
+		isSOPSCiphertext(value)
 }
 
 // Flux decrypts a SOPS-encrypted value before it substitutes it, so the committed
@@ -158,19 +160,13 @@ func isFluxConfigMapSource(name, namespace string, document map[string]any) bool
 var bareFluxAdmissionReference = regexp.MustCompile(`\$\$|\$\{[a-zA-Z_][a-zA-Z0-9_]*\}`)
 
 // substituteFluxAdmission runs Flux's template evaluator over each raw YAML
-// document. For admission an unavailable bare value becomes the schema
-// placeholder; source discovery instead keeps the unresolved reference.
+// document. An unavailable bare value becomes the schema placeholder.
 func substituteFluxAdmission(
 	raw []byte,
 	values map[string]string,
 	schemaOptions *fluxsubst.SchemaOptions,
-	forSources bool,
 ) ([]byte, error) {
-	placeholder := ""
-	if !forSources {
-		placeholder = offlineFluxPlaceholder(raw, values)
-	}
-
+	placeholder := offlineFluxPlaceholder(raw, values)
 	reader := yamlio.NewYAMLReader(bufio.NewReader(bytes.NewReader(raw)))
 
 	var documents [][]byte
@@ -243,10 +239,7 @@ func substituteFluxAdmissionDocument(
 		return nil, errFluxAdmissionTemplate
 	}
 
-	output := []byte(expanded)
-	if placeholder != "" {
-		output = fluxsubst.ExpandFluxPlaceholder(output, placeholder, schemaOptions)
-	}
+	output := fluxsubst.ExpandFluxPlaceholder([]byte(expanded), placeholder, schemaOptions)
 
 	parsed, err := yaml.YAMLToJSON(output)
 	if err != nil {
@@ -269,10 +262,6 @@ func escapeUnknownFluxReferences(
 		name := strings.TrimSuffix(strings.TrimPrefix(reference, "${"), "}")
 		if _, known := values[name]; known {
 			return reference
-		}
-
-		if placeholder == "" {
-			return "$" + reference
 		}
 
 		return "$" + "${" + placeholder + "}"
@@ -369,7 +358,7 @@ func (v *kustomizationValidator) fluxAdmissionData(
 		schemaOptions = &resolved
 	}
 
-	data, err := substituteFluxAdmission(binding.raw, values, schemaOptions, false)
+	data, err := substituteFluxAdmission(binding.raw, values, schemaOptions)
 	if err != nil {
 		return nil, nil, binding.wrap(err)
 	}

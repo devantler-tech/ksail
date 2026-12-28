@@ -206,7 +206,9 @@ data:
   environment: '${environment:=production}'
 `
 
-func TestValidateFluxAdmissionUsesParentOutput(t *testing.T) {
+// The value that a parent fills in is not written in the cluster's files, so the
+// workload keeps its own fallback.
+func TestValidateFluxAdmissionKeepsFallbackForForwardedValue(t *testing.T) {
 	t.Parallel()
 
 	for _, source := range []string{"ConfigMap", "child Kustomization"} {
@@ -240,8 +242,7 @@ func TestValidateFluxAdmissionUsesParentOutput(t *testing.T) {
 			}
 
 			_, err := runBindingValidate(t, writeTree(t, files))
-			require.ErrorIs(t, err, workload.ErrKyvernoPolicyViolation)
-			require.ErrorContains(t, err, "clusters/prod")
+			require.NoError(t, err)
 		})
 	}
 }
@@ -423,21 +424,71 @@ func TestValidateFluxAdmissionUsesClusterPoliciesForUnchangedWorkload(t *testing
 func TestValidateFluxAdmissionKeepsFallbackForUnknownChildValue(t *testing.T) {
 	t.Parallel()
 
+	for name, inline := range map[string]string{
+		"with a known value":    "    substitute:\n      STAGE: production\n",
+		"without a known value": "",
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			files := admissionValueTree("2")
+			files["clusters/prod/apps.yaml"] = fluxKustomization(
+				"parent", "flux-system", "./settings", variablesFrom("Secret"),
+			) + inline
+			files["clusters/prod/variables.yaml"] = variablesSource(
+				"Secret", "stringData:\n  COUNT: ENC[fixture]\n",
+			)
+			files["settings/kustomization.yaml"] = kustomizationOf("apps.yaml")
+			files["settings/apps.yaml"] = fluxKustomization(
+				"apps",
+				"flux-system",
+				"./apps",
+				"  postBuild:\n    substitute:\n      replicas: '${COUNT}'\n",
+			)
+
+			_, err := runBindingValidate(t, writeTree(t, files))
+			require.NoError(t, err, "an unresolved parent value must not suppress the fallback")
+		})
+	}
+}
+
+// A policy may change the values a Kustomization holds before Flux reads them.
+func TestValidateFluxAdmissionIgnoresPossiblyMutatedInlineValues(t *testing.T) {
+	t.Parallel()
+
+	const mutation = `apiVersion: kyverno.io/v1
+kind: ClusterPolicy
+metadata:
+  name: set-production-replicas
+spec:
+  rules:
+    - name: set-replicas
+      match:
+        any:
+          - resources:
+              kinds:
+                - Kustomization
+              names:
+                - apps
+      mutate:
+        patchStrategicMerge:
+          spec:
+            postBuild:
+              substitute:
+                replicas: "2"
+`
+
 	files := admissionValueTree("2")
-	files["clusters/prod/apps.yaml"] = fluxKustomization(
-		"parent", "flux-system", "./settings", variablesFrom("Secret"),
-	) + "    substitute:\n      STAGE: production\n"
-	files["clusters/prod/variables.yaml"] = variablesSource(
-		"Secret", "stringData:\n  COUNT: ENC[fixture]\n",
+	files["clusters/prod/kustomization.yaml"] = kustomizationOf(
+		"policy.yaml", "apps.yaml", "variables.yaml", "mutation.yaml",
 	)
-	files["settings/kustomization.yaml"] = kustomizationOf("apps.yaml")
-	files["settings/apps.yaml"] = fluxKustomization(
-		"apps",
-		"flux-system",
-		"./apps",
-		"  postBuild:\n    substitute:\n      replicas: '${COUNT}'\n",
-	)
+	files["clusters/prod/apps.yaml"] += "    substitute:\n      replicas: '1'\n"
+	files["clusters/prod/mutation.yaml"] = mutation
 
 	_, err := runBindingValidate(t, writeTree(t, files))
-	require.NoError(t, err, "an unresolved parent value must not suppress the workload's fallback")
+	require.NoError(t, err, "a value a policy may change cannot override the offline fallback")
+
+	files["clusters/prod/mutation.yaml"] = strings.ReplaceAll(mutation, "- apps", "- other")
+	_, err = runBindingValidate(t, writeTree(t, files))
+	require.ErrorIs(t, err, workload.ErrKyvernoPolicyViolation)
 }
