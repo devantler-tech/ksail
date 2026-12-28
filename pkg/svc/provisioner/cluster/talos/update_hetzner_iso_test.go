@@ -1,10 +1,11 @@
-package talosprovisioner
+package talosprovisioner_test
 
 import (
 	"testing"
 
 	"github.com/devantler-tech/ksail/v7/pkg/apis/cluster/v1alpha1"
 	"github.com/devantler-tech/ksail/v7/pkg/svc/provisioner/cluster/clusterupdate"
+	talosprovisioner "github.com/devantler-tech/ksail/v7/pkg/svc/provisioner/cluster/talos"
 	"github.com/stretchr/testify/require"
 )
 
@@ -13,12 +14,12 @@ func TestCheckHetznerUpdateISORejectsOlderDefaultWithoutSnapshot(t *testing.T) {
 
 	const target = "v99.0.0"
 
-	p := NewProvisioner(nil, nil).
+	p := talosprovisioner.NewProvisioner(nil, nil).
 		WithTalosOptions(v1alpha1.OptionsTalos{ISO: v1alpha1.DefaultTalosISO, Version: target}).
 		WithHetznerOptions(v1alpha1.OptionsHetzner{WorkerServerType: "cx43"})
 
-	err := p.checkHetznerUpdateISO(t.Context(), "test-cluster")
-	require.ErrorIs(t, err, errHetznerDefaultISOTooOld)
+	err := p.CheckHetznerUpdateISOForTest(t.Context(), "test-cluster")
+	require.ErrorIs(t, err, talosprovisioner.ErrHetznerDefaultISOTooOldForTest)
 	require.ErrorContains(t, err, v1alpha1.DefaultHetznerTalosVersion)
 	require.ErrorContains(t, err, target)
 }
@@ -49,10 +50,11 @@ func TestUpdateAddsTalosNodes(t *testing.T) {
 			newSpec.ControlPlanes, newSpec.Workers = 1, test.workers
 			result := &clusterupdate.UpdateResult{}
 			if test.rolling {
-				result.RollingRecreate = []clusterupdate.Change{{Field: workerServerTypeField}}
+				result.RollingRecreate = []clusterupdate.Change{{Field: "provider.hetzner.workerServerType"}}
 			}
 
-			require.Equal(t, test.want, updateAddsTalosNodes(oldSpec, newSpec, result))
+			require.Equal(t, test.want,
+				talosprovisioner.UpdateAddsTalosNodesForTest(oldSpec, newSpec, result))
 		})
 	}
 }

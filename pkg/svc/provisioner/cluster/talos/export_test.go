@@ -1659,3 +1659,19 @@ func (p *Provisioner) ReadAutoscalerConfigSecretForTest(
 ) (*corev1.Secret, error) {
 	return p.readAutoscalerConfigSecret(ctx)
 }
+
+// ErrHetznerDefaultISOTooOldForTest exposes the refusal of an outdated default ISO.
+var ErrHetznerDefaultISOTooOldForTest = errHetznerDefaultISOTooOld
+
+// CheckHetznerUpdateISOForTest exposes checkHetznerUpdateISO for unit testing.
+func (p *Provisioner) CheckHetznerUpdateISOForTest(ctx context.Context, clusterName string) error {
+	return p.checkHetznerUpdateISO(ctx, clusterName)
+}
+
+// UpdateAddsTalosNodesForTest exposes updateAddsTalosNodes for unit testing.
+func UpdateAddsTalosNodesForTest(
+	oldSpec, newSpec *v1alpha1.ClusterSpec,
+	result *clusterupdate.UpdateResult,
+) bool {
+	return updateAddsTalosNodes(oldSpec, newSpec, result)
+}

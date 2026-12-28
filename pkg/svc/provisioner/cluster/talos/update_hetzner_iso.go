@@ -28,11 +28,7 @@ func updateAddsTalosNodes(
 // any update steps can change servers. Custom ISOs use the operator's version
 // declaration. Prepared and managed snapshots are validated by their own paths.
 func (p *Provisioner) checkHetznerUpdateISO(ctx context.Context, clusterName string) error {
-	if p.hetznerOpts == nil || p.talosOpts == nil || p.talosOpts.ISO != v1alpha1.DefaultTalosISO {
-		return nil
-	}
-
-	if _, prepared := hetzner.BootstrapResourcesFromContext(ctx); prepared || p.hetznerSnapshotSchematic() != "" {
+	if !p.newNodesBootDefaultHetznerISO(ctx) {
 		return nil
 	}
 
@@ -42,6 +38,26 @@ func (p *Provisioner) checkHetznerUpdateISO(ctx context.Context, clusterName str
 		}
 	}
 
+	return p.checkRunningTalosAgainstDefaultISO(ctx, clusterName)
+}
+
+// newNodesBootDefaultHetznerISO reports whether new servers start from the tracked default ISO
+// rather than from a snapshot or an ISO the operator chose.
+func (p *Provisioner) newNodesBootDefaultHetznerISO(ctx context.Context) bool {
+	if p.hetznerOpts == nil || p.talosOpts == nil || p.talosOpts.ISO != v1alpha1.DefaultTalosISO {
+		return false
+	}
+
+	_, prepared := hetzner.BootstrapResourcesFromContext(ctx)
+
+	return !prepared && p.hetznerSnapshotSchematic() == ""
+}
+
+// checkRunningTalosAgainstDefaultISO refuses the default ISO when a running node is newer than it.
+func (p *Provisioner) checkRunningTalosAgainstDefaultISO(
+	ctx context.Context,
+	clusterName string,
+) error {
 	nodes, err := p.getNodesByRole(ctx, clusterName)
 	if err != nil {
 		return fmt.Errorf("list running nodes to verify the default Hetzner ISO: %w", err)
