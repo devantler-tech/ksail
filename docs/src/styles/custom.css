@@ -359,3 +359,20 @@ footer {
   border-radius: 10px;
   box-shadow: 0 8px 24px rgb(0 0 0 / 30%);
 }
+
+/* A touch screen always shows the copy button. Keep it in the title bar, off the commands. */
+@media (hover: none) {
+  .expressive-code .frame.is-terminal .copy {
+    inset-block-start: 1px;
+    inset-inline-end: 0.25rem;
+  }
+
+  .expressive-code .frame.is-terminal .copy button {
+    width: 2rem;
+    height: 2rem;
+  }
+
+  .expressive-code .frame.is-terminal .copy button::before {
+    border: none;
+  }
+}
