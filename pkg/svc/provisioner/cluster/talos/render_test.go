@@ -21,10 +21,6 @@ const (
 	renderEndpointIP     = "203.0.113.10"
 )
 
-func renderCertSANs() []string {
-	return []string{renderEndpointIP, "198.51.100.1", "198.51.100.2"}
-}
-
 // loadRenderFixture loads the Talos/Hetzner fixture through KSail's own config
 // manager — the same loader cluster create uses — so the Hetzner runtime
 // patches, extensions and kernel-argument fold are all in play.
@@ -57,7 +53,10 @@ func TestRenderMachineConfigs_EqualsHetznerCreateApply(t *testing.T) {
 		configs,
 		cluster.Spec.Cluster.Provider,
 		cluster.Spec.Provider.Hetzner,
-		talosprovisioner.RenderOptions{EndpointIP: renderEndpointIP, CertSANs: renderCertSANs()},
+		talosprovisioner.RenderOptions{
+			EndpointIP: renderEndpointIP,
+			CertSANs:   []string{"198.51.100.1", renderEndpointIP},
+		},
 	)
 	require.NoError(t, err)
 
@@ -66,7 +65,8 @@ func TestRenderMachineConfigs_EqualsHetznerCreateApply(t *testing.T) {
 		WithLogWriter(io.Discard)
 
 	createCP, createWorker, err := prov.HetznerCreateNodeConfigsForTest(
-		renderFixtureCluster, renderEndpointIP, renderCertSANs(),
+		renderFixtureCluster, renderEndpointIP, "198.51.100.1",
+		[]string{"198.51.100.2", renderEndpointIP, "198.51.100.1"},
 	)
 	require.NoError(t, err)
 
@@ -84,6 +84,15 @@ func TestRenderMachineConfigs_EqualsHetznerCreateApply(t *testing.T) {
 
 	config, err := configloader.NewFromBytes(rendered.ControlPlane)
 	require.NoError(t, err)
+
+	for _, names := range [][]string{
+		config.K8sAPIServerConfig().CertSANs(),
+		config.RawV1Alpha1().MachineConfig.MachineCertSANs,
+	} {
+		assert.Contains(t, names, renderEndpointIP)
+		assert.Contains(t, names, "198.51.100.1")
+		assert.NotContains(t, names, "198.51.100.2")
+	}
 
 	installer := talosconfigmanager.SchematicInstallerImage(
 		configs.SchematicID(),

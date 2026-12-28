@@ -14,7 +14,8 @@ import (
 
 // scaleHetznerByRole adjusts the number of Hetzner servers for the given role.
 // Scale-up: creates new servers, waits for Talos API, applies config.
-// Scale-down: removes etcd members (for control-plane) then deletes servers (highest-index first).
+// Scale-down: deletes workers highest-index first, and control planes newest first after
+// removing their etcd members (see removeHetznerControlPlanes).
 func (p *Provisioner) scaleHetznerByRole(
 	ctx context.Context,
 	clusterName, role string,
@@ -318,8 +319,8 @@ func (p *Provisioner) waitForNewHetznerNodesReachable(
 	return nil
 }
 
-// removeHetznerNodes removes Hetzner servers for a given role (highest-index first).
-// For control-plane nodes, etcd membership is cleaned up before each removal.
+// removeHetznerNodes removes Hetzner servers for a given role: workers highest-index first,
+// control planes newest first with etcd membership cleaned up before each removal.
 func (p *Provisioner) removeHetznerNodes(
 	ctx context.Context,
 	clusterName, role string,
@@ -335,26 +336,19 @@ func (p *Provisioner) removeHetznerNodes(
 		count = len(existing)
 	}
 
+	if role == RoleControlPlane {
+		err = p.removeHetznerControlPlanes(ctx, hzProvider, existing, clusterName, count, result)
+		if err != nil {
+			recordFailedChange(result, role, clusterName, err)
+
+			return err
+		}
+
+		return nil
+	}
+
 	for i := len(existing) - 1; i >= len(existing)-count; i-- {
 		server := existing[i]
-
-		// Address resolution and etcd cleanup must succeed before destruction.
-		if role == RoleControlPlane {
-			serverIP, cleanupErr := p.hetznerNodeAddress(server)
-			if cleanupErr == nil {
-				cleanupErr = p.etcdCleanupBeforeRemoval(ctx, serverIP)
-			}
-
-			if cleanupErr != nil {
-				recordFailedChange(result, role, server.Name, cleanupErr)
-
-				return fmt.Errorf(
-					"retaining control-plane server %s after etcd cleanup failure: %w",
-					server.Name,
-					cleanupErr,
-				)
-			}
-		}
 
 		err = p.deleteHetznerServer(ctx, hzProvider, server)
 		if err != nil {

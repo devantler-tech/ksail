@@ -73,6 +73,14 @@ func newCertSANsUpdate(t *testing.T, contract *talosconfig.VersionContract) *cer
 
 	cluster.run(t, reconciled.TalosConfigsForTest())
 
+	// Older clusters also stored the full inventory on workers. Exercise the
+	// preservation path even though new workers no longer receive peer names.
+	legacy, err := reconciled.TalosConfigsForTest().WithCertSANs(
+		[]string{"192.0.2.10", "203.0.113.5", "203.0.113.6"},
+	)
+	require.NoError(t, err)
+	cluster.worker = parseConfig(t, legacy.Worker())
+
 	for _, address := range []string{"192.0.2.10", "203.0.113.5", "203.0.113.6"} {
 		require.Contains(t, cluster.controlPlane.K8sAPIServerConfig().CertSANs(), address,
 			"fixture precondition: the reconcile writes the endpoint SANs")
@@ -242,7 +250,7 @@ func testStillDropsForeignCertSAN(t *testing.T, cluster *certSANsUpdate) {
 }
 
 // TestStoredAutoscalerTemplate_KeepsEndpointSANs covers the same leftover in the worker
-// template new autoscaler servers boot from: the reconcile stores it with the endpoint
+// template new autoscaler servers boot from: earlier versions stored it with endpoint
 // SANs. A label change must still be reported.
 //
 //nolint:paralleltest // the fixture sets the token's environment variable

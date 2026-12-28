@@ -32,6 +32,10 @@ func TestCheckUpdateRefusesBeforeAnyChange(t *testing.T) {
 		opts    clusterupdate.UpdateOptions
 		readErr error
 		refusal error
+		// releasesAddress disables a floating IP the cluster still has.
+		releasesAddress bool
+		// before is the old number of control planes; the new one is three.
+		before int32
 	}{
 		"nothing to refuse": {worker: "cx22"},
 		"a configuration that cannot be read": {
@@ -53,15 +57,30 @@ func TestCheckUpdateRefusesBeforeAnyChange(t *testing.T) {
 		"other workers, allowed": {
 			worker: "cx32", opts: clusterupdate.UpdateOptions{AllowRollingRecreate: true},
 		},
+		"fewer control planes while the floating IP goes": {
+			worker: "cx22", before: 5, releasesAddress: true,
+			refusal: talosprovisioner.ErrFloatingIPChangeWithControlPlaneRemoval,
+		},
+		"the floating IP goes": {worker: "cx22", before: 3, releasesAddress: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Setenv(v1alpha1.DefaultHetznerTokenEnvVar, "")
 
-			provisioner, calls := checkUpdateFixture(t, test.patches, test.worker, test.readErr)
+			provisioner, calls := checkUpdateFixture(
+				t, test.patches, test.worker, test.readErr, test.releasesAddress,
+			)
 
-			spec := &v1alpha1.ClusterSpec{ControlPlanes: 1, Workers: 1}
+			oldSpec := &v1alpha1.ClusterSpec{ControlPlanes: 1, Workers: 1}
+			newSpec := oldSpec
 
-			err := provisioner.CheckUpdate(t.Context(), "fip-cluster", spec, spec, test.opts)
+			if test.before > 0 {
+				oldSpec = &v1alpha1.ClusterSpec{ControlPlanes: test.before, Workers: 1}
+				newSpec = &v1alpha1.ClusterSpec{ControlPlanes: 3, Workers: 1}
+			}
+
+			err := provisioner.CheckUpdate(
+				t.Context(), "fip-cluster", oldSpec, newSpec, test.opts,
+			)
 			require.ErrorIs(t, err, test.refusal)
 			assert.Zero(t, calls.create.Load()+calls.assign.Load()+calls.del.Load())
 		})
@@ -71,6 +90,7 @@ func TestCheckUpdateRefusesBeforeAnyChange(t *testing.T) {
 // checkUpdateFixture returns a cluster of one control plane and one cx22 worker.
 func checkUpdateFixture(
 	t *testing.T, patches []talosconfigmanager.Patch, worker string, readErr error,
+	floatingIPPresent bool,
 ) (*talosprovisioner.Provisioner, *fipUpdateCalls) {
 	t.Helper()
 
@@ -79,7 +99,7 @@ func checkUpdateFixture(
 
 	calls := &fipUpdateCalls{}
 	server := fipUpdateTestServerWithServers(
-		t, false, calls, fipUpdateControlPlaneServerJSON, fipUpdateWorkerServerJSON,
+		t, floatingIPPresent, calls, fipUpdateControlPlaneServerJSON, fipUpdateWorkerServerJSON,
 	)
 	running := runningWithHostname(t, talosprovisioner.RoleControlPlane, "fip-cluster-cp-0")
 	provisioner := talosprovisioner.NewProvisioner(configs, nil).

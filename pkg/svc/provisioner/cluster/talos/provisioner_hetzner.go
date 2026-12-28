@@ -341,7 +341,12 @@ func hetznerEndpointConfigs(
 	}
 
 	if len(certSANs) > 0 {
-		updated, err = updated.WithCertSANs(certSANs)
+		addNames := updated.WithCertSANs
+		if floatingIPEnabled {
+			addNames = updated.WithHetznerEndpointSANs
+		}
+
+		updated, err = addNames(certSANs)
 		if err != nil {
 			return nil, fmt.Errorf("failed to regenerate configs with cert SANs: %w", err)
 		}

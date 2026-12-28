@@ -48,8 +48,9 @@ pinned Talos machinery, so the output can be checked with
 
 It starts no cluster, calls no cloud API and needs no credentials. The values
 create learns from the cloud are flags instead: --endpoint (the first
-control-plane address, or the floating IP), --cert-sans (the floating-IP SAN
-set) and --secrets (a Talos secrets bundle; omitted, fresh PKI is generated as a
+control-plane address, or the floating IP), --cert-sans (the floating IP and
+the first control plane's direct IP in either order, without peer addresses)
+and --secrets (a Talos secrets bundle; omitted, fresh PKI is generated as a
 first create does). The Hetzner token in the floating-IP VIP block is always a
 placeholder, so no credential is ever written to disk.
 
@@ -91,7 +92,7 @@ func NewRenderCmd() *cobra.Command {
 	cmd.Flags().StringVar(&flags.endpoint, renderEndpointFlag, "",
 		"control-plane endpoint IP create would render (default: derived from the network CIDR)")
 	cmd.Flags().StringSliceVar(&flags.certSANs, renderCertSANsFlag, nil,
-		"certificate SANs create would render with the floating IP")
+		"floating IP and first control plane's direct IP, in either order")
 	cmd.Flags().StringVar(&flags.secrets, renderSecretsFlag, "",
 		"Talos secrets bundle to render with (default: freshly generated PKI)")
 

@@ -194,7 +194,9 @@ func (p *Provisioner) keepTemplateEndpointSANs(
 	existing *corev1.Secret,
 	pools []AutoscalerPoolConfig,
 ) []AutoscalerPoolConfig {
-	if !p.floatingIPEnabled() {
+	// A prepared endpoint is authoritative. Importing the previous worker
+	// template's peer addresses here would persist members about to leave.
+	if !p.floatingIPEnabled() || p.hasDesiredHetznerFloatingIPEndpoint() {
 		return pools
 	}
 

@@ -25,6 +25,12 @@ var ErrFloatingIPReconcileBeforeControlPlaneRoll = errors.New(
 		"apply floatingIPEnabled without server-type changes, then retry",
 )
 
+// ErrFloatingIPChangeWithControlPlaneRemoval refuses to change the floating IP and remove
+// control planes in one update.
+var ErrFloatingIPChangeWithControlPlaneRemoval = errors.New(
+	"the floating IP and the number of control planes cannot change together",
+)
+
 // applyRollingRecreateChanges replaces Hetzner nodes one at a time to apply a
 // server-type change recorded in result.RollingRecreate. Workers are replaced
 // before control planes to minimise control-plane disruption. Each replacement

@@ -89,7 +89,7 @@ func (p *Provisioner) CheckUpdate(
 	}
 
 	if err == nil && plan.proceed {
-		err = p.validateUpdatePlan(plan.result)
+		err = p.validateBeforeChanges(oldSpec, newSpec, plan.result)
 	}
 
 	return p.maskErr(err)
@@ -1000,6 +1000,49 @@ func (p *Provisioner) validateUpdatePlan(result *clusterupdate.UpdateResult) err
 	return nil
 }
 
+// validateBeforeChanges is every refusal the planned changes alone decide. Update runs it as its
+// first step and CheckUpdate runs it too, so both refuse the same plans.
+func (p *Provisioner) validateBeforeChanges(
+	oldSpec, newSpec *v1alpha1.ClusterSpec,
+	result *clusterupdate.UpdateResult,
+) error {
+	err := p.validateControlPlaneReduction(oldSpec, newSpec, result)
+	if err != nil {
+		return err
+	}
+
+	return p.validateUpdatePlan(result)
+}
+
+// validateControlPlaneReduction refuses a removal combined with a floating IP change. The
+// address is published before the servers are removed, and a removal can still be refused
+// after that, which would leave workers pointed at an address the control planes do not serve.
+func (p *Provisioner) validateControlPlaneReduction(
+	oldSpec, newSpec *v1alpha1.ClusterSpec,
+	result *clusterupdate.UpdateResult,
+) error {
+	if oldSpec == nil || newSpec == nil || newSpec.ControlPlanes >= oldSpec.ControlPlanes ||
+		!hasFloatingIPChange(result) {
+		return nil
+	}
+
+	// A removal needs the floating IP, and disabling it releases the address for good.
+	if p.hetznerOpts != nil && !p.hetznerOpts.FloatingIPEnabled {
+		return fmt.Errorf(
+			"%w: keep floatingIPEnabled on while you remove control planes, "+
+				"then turn it off in a separate update",
+			ErrFloatingIPChangeWithControlPlaneRemoval,
+		)
+	}
+
+	return fmt.Errorf(
+		"%w: keep the number of control planes while you update the floating IP or repair a node "+
+			"whose configuration is outdated or unreadable, "+
+			"then remove control planes in a separate update",
+		ErrFloatingIPChangeWithControlPlaneRemoval,
+	)
+}
+
 // updateStep is one named step in the post-PrepareUpdate apply sequence. The name
 // carries error context and lets tests assert the step ordering.
 type updateStep struct {
@@ -1029,7 +1072,7 @@ func (p *Provisioner) updateApplySteps(
 ) []updateStep {
 	return []updateStep{
 		{"validate update plan", func(context.Context) error {
-			return p.validateUpdatePlan(result)
+			return p.validateBeforeChanges(oldSpec, newSpec, result)
 		}},
 		{"sync Hetzner firewall rules", func(ctx context.Context) error {
 			// syncHetznerFirewallRules already wraps its own errors.
@@ -1163,6 +1206,8 @@ func (p *Provisioner) diffConfig(
 	if validationErr != nil {
 		return nil, validationErr
 	}
+
+	p.warnUnfinishedRemoval(p.resolveClusterName(name))
 
 	// Talos clusters support in-place changes for most config paths.
 	result, ok := clusterupdate.NewDiffResult(oldSpec, newSpec)
