@@ -33,6 +33,11 @@ const (
 // skipped, not surfaced as this error).
 var ErrDiscoverEnvironments = errors.New("failed to discover environments")
 
+// ErrBaseConfigIsFolder is returned by DeriveEnvironments when the workspace's
+// ksail.yaml is a folder: Docker creates one when it mounts a file that does not
+// exist.
+var ErrBaseConfigIsFolder = errors.New("ksail.yaml is a folder, not a file")
+
 // Environment is the read-side model of a cluster environment declared in a ksail
 // workspace — by a ksail.<name>.yaml root config, or by the base ksail.yaml
 // syncing its clusters/<name> overlay. It is the enumeration foundation for the
@@ -83,7 +88,8 @@ type ConfigLoader func(configFile string) (*v1alpha1.Cluster, error)
 // clusters/ (the shared clusters/base overlay included). A config that fails to
 // load is skipped — a single malformed file must not hide the environments that
 // do load — so the result lists every usable declared environment, sorted by
-// name. Only an unreadable repoRoot yields an error (ErrDiscoverEnvironments).
+// name. Only an unreadable repoRoot (ErrDiscoverEnvironments) or a ksail.yaml that
+// is a folder (ErrBaseConfigIsFolder) yields an error.
 func DeriveEnvironments(repoRoot string, load ConfigLoader) ([]Environment, error) {
 	entries, err := os.ReadDir(repoRoot)
 	if err != nil {
@@ -95,6 +101,12 @@ func DeriveEnvironments(repoRoot string, load ConfigLoader) ([]Environment, erro
 
 	for _, entry := range entries {
 		if entry.IsDir() {
+			if entry.Name() == BaseConfigFile {
+				return nil, fmt.Errorf(
+					"%w: %s", ErrBaseConfigIsFolder, filepath.Join(repoRoot, BaseConfigFile),
+				)
+			}
+
 			continue
 		}
 

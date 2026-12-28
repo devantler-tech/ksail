@@ -11,6 +11,7 @@ import (
 
 	"github.com/devantler-tech/ksail/v7/pkg/cli/cmd/project"
 	ksailconfigmanager "github.com/devantler-tech/ksail/v7/pkg/fsutil/configmanager/ksail"
+	"github.com/devantler-tech/ksail/v7/pkg/fsutil/scaffolder"
 	"github.com/devantler-tech/ksail/v7/pkg/timer"
 	"github.com/gkampitakis/go-snaps/snaps"
 	"github.com/spf13/cobra"
@@ -436,4 +437,33 @@ func TestHandleInitRunE_MultiClusterFlagRejectsReservedName(t *testing.T) {
 	// Fail-fast: nothing was scaffolded.
 	_, statErr := os.Stat(filepath.Join(outDir, "ksail.yaml"))
 	require.True(t, os.IsNotExist(statErr))
+}
+
+// Docker creates a folder named ksail.yaml when it mounts a file that does not exist (#9331).
+func TestHandleInitRunE_ConfigIsFolder(t *testing.T) {
+	t.Parallel()
+
+	for _, force := range []bool{false, true} {
+		t.Run("force="+strconv.FormatBool(force), func(t *testing.T) {
+			t.Parallel()
+
+			outDir := t.TempDir()
+			configFolder := filepath.Join(outDir, "ksail.yaml")
+			require.NoError(t, os.Mkdir(configFolder, 0o750))
+
+			var buffer bytes.Buffer
+
+			cmd, cfgManager := setupInitTest(t, outDir, force, &buffer)
+
+			err := project.HandleInitRunE(cmd, cfgManager, project.InitDeps{})
+
+			require.ErrorIs(t, err, scaffolder.ErrKSailConfigIsFolder)
+			require.ErrorContains(t, err, configFolder)
+
+			entries, err := os.ReadDir(outDir)
+			require.NoError(t, err)
+			require.Len(t, entries, 1, "init must write nothing")
+			require.NotContains(t, buffer.String(), "initialized project")
+		})
+	}
 }

@@ -10,6 +10,7 @@ import (
 
 	"github.com/devantler-tech/ksail/v7/pkg/cli/annotations"
 	"github.com/devantler-tech/ksail/v7/pkg/cli/cmd/project/env"
+	"github.com/devantler-tech/ksail/v7/pkg/svc/environment"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -199,5 +200,20 @@ func TestHandleListEnvironmentsRunE_RunsFromSubdirectory(t *testing.T) {
 	// the list is identical to running at the root rather than empty.
 	assert.Contains(t, out, "prod")
 	assert.Contains(t, out, "staging")
+	assert.NotContains(t, out, "no environments declared")
+}
+
+// Docker creates a folder named ksail.yaml when it mounts a file that does not exist (#9331).
+//
+//nolint:paralleltest // uses t.Chdir to set the working directory
+func TestHandleListEnvironmentsRunE_ConfigIsFolder(t *testing.T) {
+	configFolder := filepath.Join(t.TempDir(), "ksail.yaml")
+	require.NoError(t, os.Mkdir(configFolder, 0o750))
+	t.Chdir(filepath.Dir(configFolder))
+
+	out, err := runListEnvironments(t)
+
+	require.ErrorIs(t, err, environment.ErrBaseConfigIsFolder)
+	require.ErrorContains(t, err, configFolder)
 	assert.NotContains(t, out, "no environments declared")
 }
