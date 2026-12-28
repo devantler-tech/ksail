@@ -141,11 +141,6 @@ func (s *Scaffolder) WithClusterName(name string) *Scaffolder {
 func (s *Scaffolder) Scaffold(output string, force bool) error {
 	previousDistributionConfig := strings.TrimSpace(s.KSailConfig.Spec.Cluster.DistributionConfig)
 
-	err := checkKSailConfigIsNotFolder(output)
-	if err != nil {
-		return err
-	}
-
 	// Derive the multi-cluster layout up front so an invalid or reserved environment
 	// name aborts before any file is written.
 	multiClusterFiles, err := s.deriveMultiClusterFiles()
@@ -496,8 +491,14 @@ func (g *schemaHeaderGenerator) Generate(
 	return result, nil
 }
 
-// generateKSailConfig generates the ksail.yaml configuration file.
+// generateKSailConfig generates the ksail.yaml configuration file. Scaffold writes this file first, so a
+// ksail.yaml that is a folder stops it before anything is written.
 func (s *Scaffolder) generateKSailConfig(output string, force bool) error {
+	err := checkKSailConfigIsNotFolder(output)
+	if err != nil {
+		return err
+	}
+
 	// Apply distribution-specific defaults to ensure consistency with generated files
 	config := s.applyKSailConfigDefaults()
 
