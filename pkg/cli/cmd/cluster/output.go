@@ -27,11 +27,12 @@ const outputFormatJSON = "json"
 // ChangeJSON is the JSON representation of a single configuration change.
 // It is used by DiffJSONOutput for --output json mode.
 type ChangeJSON struct {
-	Field    string `json:"field"`
-	OldValue string `json:"oldValue"`
-	NewValue string `json:"newValue"`
-	Category string `json:"category"`
-	Reason   string `json:"reason"`
+	Field           string    `json:"field"`
+	OldValue        string    `json:"oldValue"`
+	NewValue        string    `json:"newValue"`
+	Category        string    `json:"category"`
+	Reason          string    `json:"reason"`
+	ChangedSettings *[]string `json:"changedSettings,omitempty"`
 	// Steps is how many version upgrades one after another reach the new version.
 	Steps int `json:"steps,omitempty"`
 }
@@ -171,12 +172,13 @@ func diffToJSON(diff *clusterupdate.UpdateResult) DiffJSONOutput {
 
 		for i, change := range changes {
 			result[i] = ChangeJSON{
-				Field:    change.Field,
-				OldValue: change.OldValue,
-				NewValue: change.NewValue,
-				Category: change.Category.String(),
-				Reason:   change.Reason,
-				Steps:    change.Steps,
+				Field:           change.Field,
+				OldValue:        change.OldValue,
+				NewValue:        change.NewValue,
+				Category:        change.Category.String(),
+				Reason:          change.Reason,
+				ChangedSettings: change.ChangedSettings,
+				Steps:           change.Steps,
 			}
 		}
 

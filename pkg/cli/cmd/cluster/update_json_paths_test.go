@@ -84,9 +84,18 @@ func TestUpdateCommandNoChangeJSONLeavesOneDocumentOnStdout(t *testing.T) {
 func TestUpdateCommandInPlaceApplyJSONLeavesOneDocumentOnStdout(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 
-	stdout, stderr := runUpdateCommandWith(t, inPlaceUpgraderFake(), "--output", "json", "--yes")
+	provisioner := inPlaceUpgraderFake()
+	settings := []string{"cluster.network.cni.name", "machine.features.diskQuotaSupport"}
+	provisioner.diff.InPlaceChanges[0].ChangedSettings = &settings
+	stdout, stderr := runUpdateCommandWith(t, provisioner, "--output", "json", "--yes")
 
 	decoded := decodeOneDocument(t, stdout)
+	changes, ok := decoded["inPlaceChanges"].([]any)
+	require.True(t, ok)
+	require.Len(t, changes, 1)
+	change, ok := changes[0].(map[string]any)
+	require.True(t, ok)
+	assert.Equal(t, []any{settings[0], settings[1]}, change["changedSettings"])
 	assert.InDelta(t, 1, decoded["totalChanges"], 0)
 	assert.Contains(t, stderr, "Applying changes...")
 	assert.Contains(t, stderr, "applied 1 changes successfully")
