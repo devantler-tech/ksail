@@ -86,6 +86,10 @@ jobs:
         if: matrix.language == 'go'
         run: bash .github/scripts/verify-desktop-codeql.test.sh
 
+      - name: 🧪 Verify Go CodeQL cache report
+        if: matrix.language == 'go'
+        run: bash .github/scripts/report-codeql-cache-overlap.test.sh
+
       - name: 🧪 Verify autobuild runner preparation
         if: matrix.language == 'go'
         run: bash .github/scripts/codeql-autobuild-prepare.test.sh
@@ -135,3 +139,30 @@ jobs:
         env:
           CODEQL_CLI: ${{ steps.init.outputs.codeql-path }}
         run: bash .github/scripts/verify-desktop-codeql.sh "$RUNNER_TEMP/codeql-databases/go"
+
+  go-cache-overlap:
+    name: Report Go CodeQL cache overlap
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: analyze
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - name: Checkout the analyzed revision
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Report dependency cache sizes
+        env:
+          GH_REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          started=$(gh api "repos/$GH_REPO/actions/runs/$GITHUB_RUN_ID" --jq .run_started_at)
+          pages=$(gh api --paginate --slurp --method GET "repos/$GH_REPO/actions/caches" \
+            -f ref=refs/heads/main -f per_page=100)
+          bash .github/scripts/report-codeql-cache-overlap.sh "$started" <<< "$pages" |
+            tee -a "$GITHUB_STEP_SUMMARY"
