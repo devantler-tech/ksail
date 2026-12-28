@@ -129,9 +129,10 @@ fi
 
 delete_kind placement-group "placement groups"
 
-# Delete all KSail-owned firewalls (with retry for detachment delays)
+# Hetzner can report a firewall in use for minutes after its servers are gone, so wait up to ten
+# minutes for it.
 echo "🗑️  Deleting firewalls..."
-for ATTEMPT in {1..5}; do
+for ATTEMPT in {1..61}; do
 	FW_IDS=$(list_ids firewall) || {
 		failed=1
 		break
@@ -141,14 +142,14 @@ for ATTEMPT in {1..5}; do
 		break
 	fi
 
-	if [[ ${ATTEMPT} -eq 5 ]]; then
-		echo "❌ Firewalls still present after 4 attempts: ${FW_IDS//$'\n'/ }"
+	if [[ ${ATTEMPT} -eq 61 ]]; then
+		echo "❌ Firewalls still present after 60 attempts: ${FW_IDS//$'\n'/ }"
 		failed=1
 		break
 	fi
 
 	for FW_ID in ${FW_IDS}; do
-		echo "  Deleting firewall ID: ${FW_ID} (attempt ${ATTEMPT}/4)"
+		echo "  Deleting firewall ID: ${FW_ID} (attempt ${ATTEMPT}/60)"
 		if hcloud firewall delete "${FW_ID}"; then
 			echo "  ✓ Deleted firewall ${FW_ID}"
 		else
@@ -156,8 +157,8 @@ for ATTEMPT in {1..5}; do
 		fi
 	done
 
-	echo "  Waiting 2s before re-checking..."
-	sleep 2
+	echo "  Waiting 10s before re-checking..."
+	sleep 10
 done
 
 # no_servers_left — true when both kinds of servers could be listed and none is left. Deleting takes

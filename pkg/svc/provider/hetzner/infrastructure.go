@@ -6,6 +6,7 @@ import (
 	"net"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/devantler-tech/ksail/v7/pkg/apis/cluster/v1alpha1"
 	"github.com/devantler-tech/ksail/v7/pkg/svc/provider"
@@ -639,7 +640,7 @@ func (p *Provider) deletePlacementGroup(ctx context.Context, clusterName string)
 }
 
 // deleteFirewallWithRetry deletes the firewall for a cluster with retry logic.
-// Retries are needed because firewall may still be attached during server deletion.
+// It waits while Hetzner still reports the firewall as attached to a deleted server.
 // A same-named firewall KSail does not own is left in place.
 func (p *Provider) deleteFirewallWithRetry(ctx context.Context, clusterName string) error {
 	firewallName := clusterName + FirewallSuffix
@@ -671,23 +672,38 @@ func (p *Provider) deleteFirewallWithRetry(ctx context.Context, clusterName stri
 		return nil
 	}
 
-	return retryDelete(
-		ctx,
-		MaxDeleteRetries,
-		DefaultDeleteRetryDelay,
-		"context cancelled while retrying firewall deletion",
-		func() (bool, error) {
-			return p.attemptFirewallDelete(ctx, firewall)
-		},
-		func(lastErr error) error {
-			return fmt.Errorf(
-				"failed to delete firewall %s after %d attempts: %w",
-				firewallName,
-				MaxDeleteRetries,
-				lastErr,
-			)
-		},
-	)
+	return p.waitForFirewallDelete(ctx, firewall)
+}
+
+// waitForFirewallDelete deletes the firewall as soon as Hetzner releases it. Hetzner can
+// report it in use for minutes after the servers are gone, so that answer is waited out.
+// Any other failure ends the wait after [MaxDeleteRetries] attempts.
+func (p *Provider) waitForFirewallDelete(ctx context.Context, firewall *hcloud.Firewall) error {
+	deadline := time.Now().Add(DefaultFirewallReleaseTimeout)
+
+	for failures := 0; ; {
+		done, err := p.attemptFirewallDelete(ctx, firewall)
+		if done {
+			return nil
+		}
+
+		if !hcloud.IsError(err, hcloud.ErrorCodeResourceInUse) {
+			failures++
+		}
+
+		if failures == MaxDeleteRetries || !time.Now().Before(deadline) {
+			return fmt.Errorf("failed to delete firewall %s: %w", firewall.Name, err)
+		}
+
+		waitErr := waitForBackoff(
+			ctx,
+			"context cancelled while retrying firewall deletion",
+			DefaultDeleteRetryDelay,
+		)
+		if waitErr != nil {
+			return waitErr
+		}
+	}
 }
 
 // attemptFirewallDelete performs one firewall delete attempt. It returns
