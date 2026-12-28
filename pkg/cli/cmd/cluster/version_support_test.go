@@ -22,6 +22,14 @@ type limitedUpgraderFake struct {
 	versionUpgraderFake
 
 	inPlace bool
+	// held is the running Kubernetes version that the rest of the update has to keep.
+	held string
+}
+
+func (f *limitedUpgraderFake) HoldKubernetesVersion(runningVersion string) error {
+	f.held = runningVersion
+
+	return nil
 }
 
 func (*limitedUpgraderFake) DistributionImageRef() string { return "os" }
@@ -175,6 +183,7 @@ type autoscalerNodeCase struct {
 	pin      string
 	upgrades []string
 	want     string
+	held     string
 }
 
 func autoscalerNodeCases() []autoscalerNodeCase {
@@ -188,6 +197,7 @@ func autoscalerNodeCases() []autoscalerNodeCase {
 			name:     "pinned version they cannot run waits",
 			pin:      "v1.37.1",
 			upgrades: []string{"distribution v1.14.6"},
+			held:     "v1.36.0",
 		},
 		{
 			name:     "pinned version they can run",
@@ -226,6 +236,7 @@ func TestKubernetesTargetIsSupportedByTheAutoscalerNodes(t *testing.T) {
 
 			require.NoError(t, cluster.ExportReconcileVersions(cmd, upgrader, registry, true, cfg))
 			assert.Empty(t, upgrader.upgrades)
+			assert.Equal(t, testCase.held, upgrader.held)
 			assert.Equal(
 				t,
 				testCase.want != "",

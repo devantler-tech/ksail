@@ -622,7 +622,7 @@ func (o *updateOrchestrator) reconcileKubernetesVersion(
 		}
 
 		if waitsForAutoscalerNodes(progressWriter(o.cmd), upgrader, currentVersions, pin) {
-			return false, nil
+			return false, holdKubernetesVersion(upgrader, currentVersions.KubernetesVersion)
 		}
 
 		return o.executePinnedUpgrade(
@@ -726,6 +726,22 @@ func waitsForAutoscalerNodes(
 	reportAutoscalerLimit(out, current, target)
 
 	return true
+}
+
+// holdKubernetesVersion keeps a pin that has to wait out of the configuration that the rest of the
+// update writes to the nodes. Otherwise that step would install the version without an upgrade.
+func holdKubernetesVersion(upgrader clusterupdate.Upgrader, runningVersion string) error {
+	holder, ok := upgrader.(clusterupdate.KubernetesVersionHolder)
+	if !ok {
+		return nil
+	}
+
+	err := holder.HoldKubernetesVersion(runningVersion)
+	if err != nil {
+		return fmt.Errorf("keep Kubernetes %s: %w", runningVersion, err)
+	}
+
+	return nil
 }
 
 func reportAutoscalerLimit(

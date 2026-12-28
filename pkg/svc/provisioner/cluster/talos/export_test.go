@@ -1668,3 +1668,8 @@ func LowestJoinedTalosVersionForTest(
 ) (string, error) {
 	return lowestJoinedTalosVersion(ctx, clientset, servers)
 }
+
+// KubernetesVersionForTest returns the Kubernetes version that new nodes start with.
+func (p *Provisioner) KubernetesVersionForTest() string {
+	return p.talosConfigs.KubernetesVersion()
+}

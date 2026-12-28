@@ -633,6 +633,13 @@ type KubernetesVersionLimiter interface {
 	SupportsKubernetesVersion(distributionVersion, kubernetesVersion string) bool
 }
 
+// KubernetesVersionHolder is implemented by upgraders whose regular update also writes the pinned
+// Kubernetes version to the nodes. When the pin has to wait, update tells it to keep the running one.
+type KubernetesVersionHolder interface {
+	// HoldKubernetesVersion makes the rest of this update keep the running Kubernetes version.
+	HoldKubernetesVersion(runningVersion string) error
+}
+
 // ExtractTag returns the tag portion of an OCI image reference, stripping any
 // digest suffix (e.g., "v1.35.1" from "kindest/node:v1.35.1@sha256:abc...").
 func ExtractTag(image string) string {
