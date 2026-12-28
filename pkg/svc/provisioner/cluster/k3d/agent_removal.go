@@ -140,7 +140,8 @@ func deleteKubernetesNode(
 	if err != nil {
 		return fmt.Errorf(
 			"the worker is removed, but its Kubernetes node is not: %w; run 'kubectl delete node %s'",
-			errors.Join(lastErr, err), nodeName,
+			errors.Join(lastErr, err),
+			nodeName,
 		)
 	}
 
