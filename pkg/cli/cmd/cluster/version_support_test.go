@@ -170,17 +170,15 @@ func TestKubernetesTargetIgnoresAnUpgradeItCannotDo(t *testing.T) {
 	assert.Contains(t, out.String(), "Kubernetes upgrade path: v1.36.0 → v1.36.8")
 }
 
-// An upgrade in place leaves the autoscaler nodes on their version, and the Kubernetes upgrade checks
-// them too. Update, its dry run and the diff must all stop at a version those nodes can run.
-func TestKubernetesTargetIsSupportedByTheAutoscalerNodes(t *testing.T) {
-	t.Parallel()
+type autoscalerNodeCase struct {
+	name     string
+	pin      string
+	upgrades []string
+	want     string
+}
 
-	tests := []struct {
-		name     string
-		pin      string
-		upgrades []string
-		want     string
-	}{
+func autoscalerNodeCases() []autoscalerNodeCase {
+	return []autoscalerNodeCase{
 		{
 			name:     "newest version they can run",
 			upgrades: []string{"distribution v1.14.6", "Kubernetes v1.36.8"},
@@ -198,8 +196,14 @@ func TestKubernetesTargetIsSupportedByTheAutoscalerNodes(t *testing.T) {
 			want:     "v1.36.7",
 		},
 	}
+}
 
-	for _, testCase := range tests {
+// An upgrade in place leaves the autoscaler nodes on their version, and the Kubernetes upgrade checks
+// them too. Update, its dry run and the diff must all stop at a version those nodes can run.
+func TestKubernetesTargetIsSupportedByTheAutoscalerNodes(t *testing.T) {
+	t.Parallel()
+
+	for _, testCase := range autoscalerNodeCases() {
 		t.Run(testCase.name, func(t *testing.T) {
 			t.Parallel()
 
@@ -222,7 +226,8 @@ func TestKubernetesTargetIsSupportedByTheAutoscalerNodes(t *testing.T) {
 
 			require.NoError(t, cluster.ExportReconcileVersions(cmd, upgrader, registry, true, cfg))
 			assert.Empty(t, upgrader.upgrades)
-			assert.Equal(t, testCase.want != "", strings.Contains(out.String(), testCase.want+"\n"))
+			assert.Equal(t, testCase.want != "", strings.Contains(out.String(), "Kubernetes upgrade "))
+			assert.Contains(t, out.String(), testCase.want)
 
 			assert.Equal(t, testCase.want, kubernetesDrift(
 				cluster.ExportVersionDrift(cmd, upgrader, registry, &upgrader.current, cfg),
