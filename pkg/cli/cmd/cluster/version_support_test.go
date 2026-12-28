@@ -241,7 +241,12 @@ func TestKubernetesTargetIsSupportedByTheAutoscalerNodes(t *testing.T) {
 			compared := newLimitedUpgrader(true)
 			compared.current = upgrader.current
 			cluster.ExportHoldWaitingPin(cmd, compared, cfg)
-			assert.Equal(t, testCase.held, compared.held, "diff compares the nodes with another version")
+			assert.Equal(
+				t,
+				testCase.held,
+				compared.held,
+				"diff compares the nodes with another version",
+			)
 			assert.Equal(
 				t,
 				testCase.want != "",
