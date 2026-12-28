@@ -117,7 +117,7 @@ func evaluateKyvernoDocuments(
 	}
 
 	docs := decodeDocuments(data)
-	warnUnsupportedMutatingPolicies(docs, source, sink, attribution)
+	warnUnsupportedKyvernoDocuments(docs, source, sink, attribution)
 
 	split, err := splitKyvernoPolicies(docs, skipKinds)
 	if err != nil {
@@ -162,16 +162,21 @@ func evaluateKyvernoDocuments(
 	return nil
 }
 
-// warnUnsupportedMutatingPolicies names the policies whose mutations are never
-// applied offline, whether or not their kustomization has anything to validate.
-func warnUnsupportedMutatingPolicies(
+// warnUnsupportedKyvernoDocuments names policies and exceptions whose effects
+// are not applied offline, even if their kustomization has no targets.
+func warnUnsupportedKyvernoDocuments(
 	docs []map[string]any,
 	source string,
 	sink *celViolationSink,
 	attribution map[string]string,
 ) {
 	for _, doc := range docs {
-		if violation, found := kyvernopolicy.UnsupportedMutatingPolicy(doc); found {
+		violation, found := kyvernopolicy.UnsupportedMutatingPolicy(doc)
+		if !found {
+			violation, found = kyvernopolicy.UnsupportedClassicPolicyException(doc)
+		}
+
+		if found {
 			described := describeKyvernoViolation(violation, doc, source, attribution)
 			sink.addKyverno(violation, doc, source, described)
 		}
