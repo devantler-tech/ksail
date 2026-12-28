@@ -189,3 +189,29 @@ func TestBuildArgoCDEnsureOptions_IgnoresAmbientPullTokenForPublicRegistry(t *te
 	assert.Empty(t, opts.Password)
 	assert.False(t, opts.PullOnlyCredentials)
 }
+
+func TestBuildArgoCDEnsureOptionsExternalRegistryPort(t *testing.T) {
+	t.Parallel()
+
+	const host = "registry.example.com"
+
+	for _, endpoint := range []struct {
+		registry string
+		wantHost string
+	}{
+		{host, host},
+		{host + ":443", host},
+		{host + ":5000", host + ":5000"},
+	} {
+		t.Run(endpoint.registry, func(t *testing.T) {
+			t.Parallel()
+
+			config := v1alpha1.NewCluster()
+			config.Spec.Cluster.LocalRegistry.Registry = endpoint.registry + "/org/repo:staging"
+
+			options := setup.BuildArgoCDEnsureOptions(config, "test-cluster", "")
+			assert.Equal(t, "oci://"+endpoint.wantHost+"/org/repo", options.RepositoryURL)
+			assert.Equal(t, "staging", options.TargetRevision)
+		})
+	}
+}

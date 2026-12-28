@@ -1,6 +1,7 @@
 package fluxinstaller_test
 
 import (
+	"encoding/json"
 	"testing"
 
 	v1alpha1 "github.com/devantler-tech/ksail/v7/pkg/apis/cluster/v1alpha1"
@@ -27,6 +28,22 @@ func TestBuildExternalRegistryURL_Formats(t *testing.T) {
 			wantURL:    "oci://ghcr.io/myorg/myrepo",
 			wantSecret: fluxinstaller.ExternalRegistrySecretName,
 			wantTag:    "v2.0.0",
+		},
+		{
+			name: "registry with a custom HTTPS port",
+			registry: v1alpha1.LocalRegistry{
+				Registry: "user:pass@registry.example.com:5000/org/repo:staging",
+			},
+			wantURL:    "oci://registry.example.com:5000/org/repo",
+			wantSecret: fluxinstaller.ExternalRegistrySecretName,
+			wantTag:    "staging",
+		},
+		{
+			name: "registry with an explicit default HTTPS port",
+			registry: v1alpha1.LocalRegistry{
+				Registry: "registry.example.com:443/org/repo",
+			},
+			wantURL: "oci://registry.example.com/org/repo",
 		},
 		{
 			name: "docker.io registry",
@@ -402,4 +419,37 @@ func TestIsTransientAPIError_NilError(t *testing.T) {
 
 	result := fluxinstaller.IsTransientAPIError(nil)
 	assert.False(t, result)
+}
+
+func TestBuildRegistrySecretUsesExternalRegistryEndpoint(t *testing.T) {
+	t.Parallel()
+
+	const host = "registry.example.com"
+
+	for _, endpoint := range []struct {
+		registry string
+		wantHost string
+	}{
+		{host, host},
+		{host + ":443", host},
+		{host + ":5000", host + ":5000"},
+	} {
+		t.Run(endpoint.registry, func(t *testing.T) {
+			t.Parallel()
+
+			config := v1alpha1.NewCluster()
+			config.Spec.Cluster.LocalRegistry.Registry = "user:pass@" + endpoint.registry + "/org/repo"
+
+			secret, err := fluxinstaller.BuildRegistrySecret(config)
+			require.NoError(t, err)
+
+			var dockerConfig struct {
+				Auths map[string]json.RawMessage `json:"auths"`
+			}
+
+			require.NoError(t, json.Unmarshal(secret.Data[".dockerconfigjson"], &dockerConfig))
+			require.Len(t, dockerConfig.Auths, 1)
+			assert.Contains(t, dockerConfig.Auths, endpoint.wantHost)
+		})
+	}
 }
