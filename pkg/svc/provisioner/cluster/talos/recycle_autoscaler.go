@@ -339,7 +339,7 @@ func (p *Provisioner) recycleAutoscalerServers(
 		_, _ = fmt.Fprintf(p.logWriter,
 			"  [%d/%d] Recycling autoscaler node %s...\n", idx+1, len(ordered), server.Name)
 
-		recycleErr := p.recycleSingleAutoscalerNode(
+		recycleErr := p.drainAndDeleteHetznerWorker(
 			ctx, clientset, storage, hzProvider, server, recycled,
 		)
 		if recycleErr != nil {
@@ -352,11 +352,10 @@ func (p *Provisioner) recycleAutoscalerServers(
 	return nil
 }
 
-// recycleSingleAutoscalerNode performs the storage check → cordon → drain → storage
-// check → delete sequence for a single autoscaler-managed server. It does not provision
-// a replacement; the cluster-autoscaler does that from the refreshed template when
-// workloads need it. The names of a deleted server are added to recycled.
-func (p *Provisioner) recycleSingleAutoscalerNode(
+// drainAndDeleteHetznerWorker checks storage before and after draining a worker.
+// The names of a deleted server are added to recycled so its copies never count
+// as healthy when the next worker is checked.
+func (p *Provisioner) drainAndDeleteHetznerWorker(
 	ctx context.Context,
 	clientset kubernetes.Interface,
 	storage dynamic.Interface,

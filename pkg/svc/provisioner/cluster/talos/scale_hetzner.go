@@ -14,7 +14,8 @@ import (
 
 // scaleHetznerByRole adjusts the number of Hetzner servers for the given role.
 // Scale-up: creates new servers, waits for Talos API, applies config.
-// Scale-down: removes etcd members (for control-plane) then deletes servers (highest-index first).
+// Scale-down checks storage and drains workers. Control-plane removal cleans up
+// etcd membership before deleting a server.
 func (p *Provisioner) scaleHetznerByRole(
 	ctx context.Context,
 	clusterName, role string,
@@ -335,6 +336,12 @@ func (p *Provisioner) removeHetznerNodes(
 		count = len(existing)
 	}
 
+	if role == RoleWorker && count > 0 {
+		return p.removeHetznerWorkers(
+			ctx, clusterName, hzProvider, existing[len(existing)-count:], result,
+		)
+	}
+
 	for i := len(existing) - 1; i >= len(existing)-count; i-- {
 		server := existing[i]
 
@@ -366,6 +373,42 @@ func (p *Provisioner) removeHetznerNodes(
 		recordAppliedChange(result, role, server.Name, "removed")
 
 		_, _ = fmt.Fprintf(p.logWriter, "  ✓ Removed %s server %s\n", role, server.Name)
+	}
+
+	return nil
+}
+
+// removeHetznerWorkers drains the selected workers one at a time, checking for
+// storage copies before moving workloads and again before deleting their disks.
+func (p *Provisioner) removeHetznerWorkers(
+	ctx context.Context,
+	clusterName string,
+	hzProvider *hetzner.Provider,
+	servers []*hcloud.Server,
+	result *clusterupdate.UpdateResult,
+) error {
+	clientset, err := p.createK8sClient(clusterName)
+	if err != nil {
+		return err
+	}
+
+	storage, err := p.newDynamicClient(clusterName)
+	if err != nil {
+		return err
+	}
+
+	removed := map[string]bool{}
+	for index := len(servers) - 1; index >= 0; index-- {
+		server := servers[index]
+		err := p.drainAndDeleteHetznerWorker(ctx, clientset, storage, hzProvider, server, removed)
+		if err != nil {
+			recordFailedChange(result, RoleWorker, server.Name, err)
+
+			return fmt.Errorf("remove worker server %s: %w", server.Name, err)
+		}
+
+		recordAppliedChange(result, RoleWorker, server.Name, "removed")
+		_, _ = fmt.Fprintf(p.logWriter, "  ✓ Removed worker server %s\n", server.Name)
 	}
 
 	return nil
