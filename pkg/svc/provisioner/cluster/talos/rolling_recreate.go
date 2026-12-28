@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"strings"
 
 	"github.com/devantler-tech/ksail/v7/pkg/k8s/readiness"
@@ -72,7 +73,7 @@ func (p *Provisioner) rollRolesWorkerFirst(
 	rollWorker, rollControlPlane bool,
 	result *clusterupdate.UpdateResult,
 ) error {
-	clients := rollingReplacementClients{nodes: clientset, recycled: map[string]bool{}}
+	clients := rollingReplacementClients{nodes: clientset, retiredDisks: map[string]bool{}}
 
 	if rollWorker {
 		workerErr := p.rollingReplaceRole(ctx, clients, clusterName, RoleWorker, result)
@@ -92,9 +93,9 @@ func (p *Provisioner) rollRolesWorkerFirst(
 }
 
 type rollingReplacementClients struct {
-	nodes    kubernetes.Interface
-	storage  dynamic.Interface
-	recycled map[string]bool
+	nodes        kubernetes.Interface
+	storage      dynamic.Interface
+	retiredDisks map[string]bool
 }
 
 // Diff fields of the Hetzner server-type changes, the rolling-recreate changes.
@@ -261,7 +262,8 @@ func (p *Provisioner) rollingReplaceSingleNode(
 
 	// 1. Check storage on both sides of the drain before changing membership.
 	drained, drainErr := p.drainHetznerServerWithStorageCheck(
-		ctx, clients.nodes, clients.storage, oldServer, oldIP, clients.recycled,
+		ctx, clients.nodes, clients.storage, oldServer, oldIP,
+		poolServerNames{retiredDisks: clients.retiredDisks},
 	)
 	if drainErr != nil {
 		return drainErr
@@ -322,9 +324,7 @@ func (p *Provisioner) removeReplacementTarget(
 		return deleteErr
 	}
 
-	for _, name := range drained.outgoing {
-		clients.recycled[name] = true
-	}
+	maps.Copy(clients.retiredDisks, drained.diskIDs)
 
 	if drained.nodeName != "" {
 		p.deleteK8sNode(ctx, clients.nodes, drained.nodeName, metav1.DeleteOptions{})

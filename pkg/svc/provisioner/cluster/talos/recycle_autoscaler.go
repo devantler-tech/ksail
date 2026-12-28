@@ -3,6 +3,7 @@ package talosprovisioner
 import (
 	"context"
 	"fmt"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -369,7 +370,7 @@ func (p *Provisioner) drainAndDeleteHetznerWorker(
 	}
 
 	drained, drainErr := p.drainHetznerServerWithStorageCheck(
-		ctx, clientset, storage, server, serverIP, recycled,
+		ctx, clientset, storage, server, serverIP, poolServerNames{recycled: recycled},
 	)
 	if drainErr != nil {
 		return drainErr
@@ -403,6 +404,7 @@ type drainedHetznerServer struct {
 	nodeName     string
 	closedBefore bool
 	outgoing     []string
+	diskIDs      map[string]bool
 }
 
 // drainHetznerServerWithStorageCheck protects the disk before draining and
@@ -413,16 +415,16 @@ func (p *Provisioner) drainHetznerServerWithStorageCheck(
 	storage dynamic.Interface,
 	server *hcloud.Server,
 	serverIP string,
-	recycled map[string]bool,
+	names poolServerNames,
 ) (drainedHetznerServer, error) {
 	outgoing, closedBefore, namesErr := p.resolvePoolServer(ctx, clientset, server, serverIP)
 	if namesErr != nil {
 		return drainedHetznerServer{}, namesErr
 	}
 
-	names := poolServerNames{outgoing: outgoing, recycled: recycled}
+	names.outgoing = outgoing
 
-	storageErr := p.waitForPoolServerStorage(
+	originalDisks, storageErr := p.waitForPoolServerStorage(
 		ctx, clientset, storage, names, p.drainTimeout(),
 	)
 	if storageErr != nil {
@@ -435,7 +437,7 @@ func (p *Provisioner) drainHetznerServerWithStorageCheck(
 	}
 
 	// Draining can detach volumes, and healthy copies can disappear while it runs.
-	storageErr = p.waitForPoolServerStorage(
+	drainedDisks, storageErr := p.waitForPoolServerStorage(
 		ctx, clientset, storage, names, p.drainTimeout(),
 	)
 	if storageErr != nil {
@@ -444,10 +446,15 @@ func (p *Provisioner) drainHetznerServerWithStorageCheck(
 		return drainedHetznerServer{}, storageErr
 	}
 
+	disks := make(map[string]bool, len(originalDisks)+len(drainedDisks))
+	maps.Copy(disks, originalDisks)
+	maps.Copy(disks, drainedDisks)
+
 	return drainedHetznerServer{
 		nodeName:     nodeName,
 		closedBefore: closedBefore,
 		outgoing:     outgoing,
+		diskIDs:      disks,
 	}, nil
 }
 
