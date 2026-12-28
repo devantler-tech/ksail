@@ -10,6 +10,9 @@ var (
 	// ErrKSailConfigGeneration wraps failures when creating ksail.yaml.
 	ErrKSailConfigGeneration = errors.New("failed to generate ksail configuration")
 
+	// ErrKSailConfigIsFolder is returned when ksail.yaml already exists as a folder.
+	ErrKSailConfigIsFolder = errors.New("ksail.yaml is a folder, not a file")
+
 	// ErrKindConfigGeneration wraps failures when creating Kind configuration.
 	ErrKindConfigGeneration = errors.New("failed to generate kind configuration")
 

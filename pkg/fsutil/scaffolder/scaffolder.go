@@ -141,6 +141,11 @@ func (s *Scaffolder) WithClusterName(name string) *Scaffolder {
 func (s *Scaffolder) Scaffold(output string, force bool) error {
 	previousDistributionConfig := strings.TrimSpace(s.KSailConfig.Spec.Cluster.DistributionConfig)
 
+	err := checkKSailConfigIsNotFolder(output)
+	if err != nil {
+		return err
+	}
+
 	// Derive the multi-cluster layout up front so an invalid or reserved environment
 	// name aborts before any file is written.
 	multiClusterFiles, err := s.deriveMultiClusterFiles()
@@ -313,6 +318,20 @@ func (s *Scaffolder) applyKSailConfigDefaults() v1alpha1.Cluster {
 }
 
 // File handling helpers.
+
+// checkKSailConfigIsNotFolder fails when ksail.yaml already exists as a folder: Docker creates one when it
+// mounts a file that does not exist. Without this check the folder counts as an existing file, so the project
+// is scaffolded without a config (#9331).
+func checkKSailConfigIsNotFolder(output string) error {
+	configFile := filepath.Join(output, "ksail.yaml")
+
+	info, err := os.Stat(configFile)
+	if err == nil && info.IsDir() {
+		return fmt.Errorf("%w: remove %s and try again", ErrKSailConfigIsFolder, configFile)
+	}
+
+	return nil
+}
 
 // checkFileExistsAndSkip checks if a file exists and should be skipped based on force flag.
 // Returns true if the file should be skipped (exists and force=false), false otherwise.
