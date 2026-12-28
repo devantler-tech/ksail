@@ -345,7 +345,9 @@ func checkDriftUpdateOutcome(
 
 	scheme := newScheme(t)
 	cluster := newCluster(true)
+
 	const previousSpec = "{}"
+
 	cluster.Annotations = map[string]string{controller.LastAppliedSpecAnnotation: previousSpec}
 	fakeClient := newFakeClient(scheme, cluster)
 	prov := &fakeUpdaterProvisioner{
@@ -366,6 +368,7 @@ func checkDriftUpdateOutcome(
 
 	ready := apimeta.FindStatusCondition(got.Status.Conditions, v1alpha1.ConditionReady)
 	require.NotNil(t, ready)
+
 	appliedSpec := got.Annotations[controller.LastAppliedSpecAnnotation]
 
 	if wantMessage != "" {
