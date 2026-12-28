@@ -12,7 +12,7 @@ Only the KSail observations listed below were exercised.
 ## Management dependencies
 
 | Product and release          | Evaluated mode                    | Cluster API                     | State needed to resume management                  |
-| ---------------------------- | --------------------------------- | ------------------------------- | -------------------------------------------------- |
+|------------------------------|-----------------------------------|---------------------------------|----------------------------------------------------|
 | [KSail 7.225.98][ksail]      | Direct CLI, local Docker          | Absent on this path             | Project files, access and provider-specific inputs |
 | [Kommodity 0.189.2][kom]     | Talos cluster from its chart      | Packaged with Kommodity         | Kommodity service and its API database             |
 | [Windsor 0.10.3][windsor]    | Terraform and Flux blueprint      | No requirement on this path     | The selected context and Terraform backend state   |
@@ -53,7 +53,7 @@ KSail is source-available under PolyForm Shield, with separate documentation ter
 ## What KSail can recover
 
 | Scenario                        | Observed outcome                                                | Remaining boundary                        |
-| ------------------------------- | --------------------------------------------------------------- | ----------------------------------------- |
+|---------------------------------|-----------------------------------------------------------------|-------------------------------------------|
 | Kind kubeconfig lost            | Update restored it from a running Docker cluster                | A stopped cluster could not supply access |
 | Talos on Docker kubeconfig lost | Update regenerated it with the original Talos access file       | Loss of Talos access was not exercised    |
 | Interrupted local create        | The partial cluster remained. The CLI now reports a clean retry | Recovery still requires operator cleanup  |
