@@ -7,32 +7,39 @@ import (
 	"strings"
 
 	policiesv1beta1 "github.com/kyverno/api/api/policies.kyverno.io/v1beta1"
+	kyvernov2 "github.com/kyverno/kyverno/api/kyverno/v2"
 	vpolengine "github.com/kyverno/kyverno/pkg/cel/policies/vpol/engine"
 	engineapi "github.com/kyverno/kyverno/pkg/engine/api"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/client-go/tools/cache"
 )
 
 const kindPolicyException = "PolicyException"
 
-// UnsupportedClassicPolicyException reports a legacy exception whose effects
-// offline evaluation does not apply.
-func UnsupportedClassicPolicyException(doc map[string]any) (Violation, bool) {
+// UnsupportedClassicPolicyException checks a classic exception's definition and
+// reports that its effects are not applied by offline evaluation.
+func UnsupportedClassicPolicyException(doc map[string]any) (Violation, bool, error) {
 	if doc["apiVersion"] != "kyverno.io/v2" || doc["kind"] != kindPolicyException {
-		return Violation{}, false
+		return Violation{}, false, nil
 	}
 
-	object := unstructured.Unstructured{Object: doc}
+	exception := &kyvernov2.PolicyException{}
 
-	name := object.GetName()
-	if namespace := object.GetNamespace(); namespace != "" {
-		name = namespace + "/" + name
+	err := decodeInto(doc, exception)
+	if err != nil {
+		return Violation{}, true, err
+	}
+
+	name := cache.MetaObjectToName(exception).String()
+	if err := exception.Validate().ToAggregate(); err != nil {
+		return Violation{}, true, fmt.Errorf("%w %q: %w", errDecodePolicy, name, err)
 	}
 
 	return Violation{
 		Policy:      name,
 		Message:     "classic Kyverno PolicyException is not applied offline",
 		Unsupported: true,
-	}, true
+	}, true, nil
 }
 
 // IsPolicyException reports whether doc is a PolicyException of the CEL-based
