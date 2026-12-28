@@ -33,6 +33,9 @@ type SettingsResponse struct {
 	// secret values entered here are held only in memory for the running process and are lost on
 	// restart; the SPA surfaces this so it never implies secrets are securely persisted.
 	SecureStorageAvailable bool `json:"secureStorageAvailable"`
+	// SecureStoragePending is true while the OS secure store has not answered, for example because it is locked
+	// or asks the user first. Stored credentials cannot be seen or changed until it does.
+	SecureStoragePending bool `json:"secureStoragePending"`
 }
 
 // CredentialSetting describes one provider credential's configuration and resolution source. Secret

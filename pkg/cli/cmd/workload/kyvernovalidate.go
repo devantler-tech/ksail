@@ -117,9 +117,8 @@ func evaluateKyvernoDocuments(
 	}
 
 	docs := decodeDocuments(data)
-	warnUnsupportedKyvernoDocuments(docs, source, sink, attribution)
 
-	split, err := splitKyvernoPolicies(docs, skipKinds)
+	split, err := prepareKyvernoDocuments(docs, skipKinds, source, sink, attribution)
 	if err != nil {
 		return fmt.Errorf("%s: %w", source, err)
 	}
@@ -162,18 +161,39 @@ func evaluateKyvernoDocuments(
 	return nil
 }
 
+func prepareKyvernoDocuments(
+	docs []map[string]any,
+	skipKinds []string,
+	source string,
+	sink *celViolationSink,
+	attribution map[string]string,
+) (kyvernoSplit, error) {
+	err := warnUnsupportedKyvernoDocuments(docs, source, sink, attribution)
+	if err != nil {
+		return kyvernoSplit{}, err
+	}
+
+	return splitKyvernoPolicies(docs, skipKinds)
+}
+
 // warnUnsupportedKyvernoDocuments names policies and exceptions whose effects
-// are not applied offline, even if their kustomization has no targets.
+// are not applied offline, even if their kustomization has no targets. An invalid
+// classic exception is an input error, just as an invalid CEL exception is.
 func warnUnsupportedKyvernoDocuments(
 	docs []map[string]any,
 	source string,
 	sink *celViolationSink,
 	attribution map[string]string,
-) {
+) error {
 	for _, doc := range docs {
 		violation, found := kyvernopolicy.UnsupportedMutatingPolicy(doc)
 		if !found {
-			violation, found = kyvernopolicy.UnsupportedClassicPolicyException(doc)
+			var err error
+
+			violation, found, err = kyvernopolicy.UnsupportedClassicPolicyException(doc)
+			if err != nil {
+				return fmt.Errorf("load classic Kyverno PolicyException: %w", err)
+			}
 		}
 
 		if found {
@@ -181,6 +201,8 @@ func warnUnsupportedKyvernoDocuments(
 			sink.addKyverno(violation, doc, source, described)
 		}
 	}
+
+	return nil
 }
 
 // skippedNamespaceWarner records the mutations that could not be applied to this

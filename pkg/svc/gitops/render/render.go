@@ -101,6 +101,9 @@ type Result struct {
 type Options struct {
 	// Resolver renders a HelmRelease into its child manifests. Required.
 	Resolver ChartResolver
+	// SharedSources returns the chart sources of the whole tree. Expand calls it only
+	// when a HelmRelease uses a source that the stream lacks. Optional.
+	SharedSources func() *SharedSources
 }
 
 // objectMeta is the minimal identity probe decoded from each document.
@@ -151,7 +154,7 @@ func Expand(ctx context.Context, stream []byte, opts Options) (Result, error) {
 	for docIndex, doc := range docs {
 		meta := metas[docIndex]
 		if isHelmRelease(meta) {
-			expandHelmRelease(ctx, opts.Resolver, index, doc, meta, &result)
+			expandHelmRelease(ctx, opts, index, doc, meta, &result)
 
 			continue
 		}
@@ -172,7 +175,7 @@ func Expand(ctx context.Context, stream []byte, opts Options) (Result, error) {
 // (on failure) to result.
 func expandHelmRelease(
 	ctx context.Context,
-	resolver ChartResolver,
+	opts Options,
 	index SourceIndex,
 	doc []byte,
 	meta objectMeta,
@@ -193,7 +196,13 @@ func expandHelmRelease(
 
 	key := helmRelease.Namespace + "/" + helmRelease.Name
 
-	manifest, err := resolver.Render(ctx, &helmRelease, index)
+	manifest, err := opts.Resolver.Render(ctx, &helmRelease, index)
+	if opts.SharedSources != nil && errors.Is(err, ErrSourceNotFound) {
+		opts.SharedSources().complete(index)
+
+		manifest, err = opts.Resolver.Render(ctx, &helmRelease, index)
+	}
+
 	if err != nil {
 		result.Degradations = append(result.Degradations, Degradation{
 			HelmRelease: key,
