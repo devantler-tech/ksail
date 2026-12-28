@@ -1,6 +1,7 @@
 package v1alpha1
 
 import (
+	"net"
 	"os"
 	"strconv"
 	"strings"
@@ -17,6 +18,22 @@ type ParsedRegistry struct {
 	Username string
 
 	Password string
+}
+
+// RegistryHTTPSHost returns the host used for an HTTPS registry URL or auth key.
+// The default HTTPS port is implicit. Other ports identify a distinct endpoint.
+func RegistryHTTPSHost(host string, port int32) string {
+	const defaultHTTPSPort = 443
+
+	if port <= 0 || port == defaultHTTPSPort {
+		return host
+	}
+
+	if strings.HasPrefix(host, "[") && strings.HasSuffix(host, "]") {
+		host = host[1 : len(host)-1]
+	}
+
+	return net.JoinHostPort(host, strconv.Itoa(int(port)))
 }
 
 // Enabled returns true if the registry is configured (non-empty Registry string).
