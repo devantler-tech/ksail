@@ -13,6 +13,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
 )
 
@@ -71,21 +72,29 @@ func (p *Provisioner) rollRolesWorkerFirst(
 	rollWorker, rollControlPlane bool,
 	result *clusterupdate.UpdateResult,
 ) error {
+	clients := rollingReplacementClients{nodes: clientset, recycled: map[string]bool{}}
+
 	if rollWorker {
-		workerErr := p.rollingReplaceRole(ctx, clientset, clusterName, RoleWorker, result)
+		workerErr := p.rollingReplaceRole(ctx, clients, clusterName, RoleWorker, result)
 		if workerErr != nil {
 			return workerErr
 		}
 	}
 
 	if rollControlPlane {
-		cpErr := p.rollingReplaceRole(ctx, clientset, clusterName, RoleControlPlane, result)
+		cpErr := p.rollingReplaceRole(ctx, clients, clusterName, RoleControlPlane, result)
 		if cpErr != nil {
 			return cpErr
 		}
 	}
 
 	return nil
+}
+
+type rollingReplacementClients struct {
+	nodes    kubernetes.Interface
+	storage  dynamic.Interface
+	recycled map[string]bool
 }
 
 // Diff fields of the Hetzner server-type changes, the rolling-recreate changes.
@@ -114,7 +123,7 @@ func rolesFromRollingChanges(changes []clusterupdate.Change) (bool, bool) {
 // differs from the desired type, one at a time.
 func (p *Provisioner) rollingReplaceRole(
 	ctx context.Context,
-	clientset kubernetes.Interface,
+	clients rollingReplacementClients,
 	clusterName, role string,
 	result *clusterupdate.UpdateResult,
 ) error {
@@ -128,6 +137,11 @@ func (p *Provisioner) rollingReplaceRole(
 	toReplace := serversNeedingReplacement(existing, desiredType)
 	if len(toReplace) == 0 {
 		return nil
+	}
+
+	clients.storage, err = p.newDynamicClient(clusterName)
+	if err != nil {
+		return fmt.Errorf("%w: %w", ErrPoolServerStorageUnconfirmed, err)
 	}
 
 	// Fail fast before mutating infrastructure if the new type is unavailable.
@@ -155,7 +169,7 @@ func (p *Provisioner) rollingReplaceRole(
 			idx+1, len(toReplace), role, oldServer.Name, desiredType)
 
 		replaceErr := p.rollingReplaceSingleNode(
-			ctx, clientset, hzProvider, clusterName, role, oldServer, infra,
+			ctx, clients, hzProvider, clusterName, role, oldServer, infra,
 		)
 		if replaceErr != nil {
 			recordFailedChange(result, role, oldServer.Name, replaceErr)
@@ -223,7 +237,7 @@ func serversNeedingReplacement(
 // sequence for a single node, blocking until the replacement is Ready.
 func (p *Provisioner) rollingReplaceSingleNode(
 	ctx context.Context,
-	clientset kubernetes.Interface,
+	clients rollingReplacementClients,
 	hzProvider *hetzner.Provider,
 	clusterName, role string,
 	oldServer *hcloud.Server,
@@ -245,8 +259,10 @@ func (p *Provisioner) rollingReplaceSingleNode(
 		return prepareErr
 	}
 
-	// 1. Cordon and drain the outgoing node before removing it.
-	oldNodeName, drainErr := p.drainResolvedNode(ctx, clientset, oldIP)
+	// 1. Check storage on both sides of the drain before changing membership.
+	drained, drainErr := p.drainHetznerServerWithStorageCheck(
+		ctx, clients.nodes, clients.storage, oldServer, oldIP, clients.recycled,
+	)
 	if drainErr != nil {
 		return drainErr
 	}
@@ -268,9 +284,13 @@ func (p *Provisioner) rollingReplaceSingleNode(
 		return deleteErr
 	}
 
+	for _, name := range drained.outgoing {
+		clients.recycled[name] = true
+	}
+
 	// 4. Remove the now-stale Kubernetes node object (best-effort).
-	if oldNodeName != "" {
-		p.deleteK8sNode(ctx, clientset, oldNodeName, metav1.DeleteOptions{})
+	if drained.nodeName != "" {
+		p.deleteK8sNode(ctx, clients.nodes, drained.nodeName, metav1.DeleteOptions{})
 	}
 
 	// 5. Provision the replacement server with the new type and let it rejoin.
@@ -287,7 +307,7 @@ func (p *Provisioner) rollingReplaceSingleNode(
 	}
 
 	return p.configureAndWaitReplacement(
-		ctx, clientset, hzProvider, clusterName, oldServer, newServer, role, prepared.floatingIPID,
+		ctx, clients.nodes, hzProvider, clusterName, oldServer, newServer, role, prepared.floatingIPID,
 	)
 }
 

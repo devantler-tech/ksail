@@ -58,7 +58,8 @@ func TestRollingReplaceSingleNode_CleanupFailurePreservesServer(t *testing.T) {
 			})
 
 			err := provisioner.RollingReplaceSingleNodeForTest(
-				t.Context(), clientset, newMembershipCloud(transport), "scale-cluster",
+				t.Context(), clientset, newPoolServerHarness().storage,
+				newMembershipCloud(transport), "scale-cluster",
 				talosprovisioner.RoleControlPlane, server,
 			)
 

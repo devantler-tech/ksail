@@ -91,12 +91,13 @@ func (p *Provisioner) RemoveHetznerNodesForTest(
 
 // RollingReplaceSingleNodeForTest exposes the destructive replacement boundary.
 func (p *Provisioner) RollingReplaceSingleNodeForTest(
-	ctx context.Context, clientset kubernetes.Interface, hzProvider *hetzner.Provider,
+	ctx context.Context, clientset kubernetes.Interface, storage dynamic.Interface,
+	hzProvider *hetzner.Provider,
 	clusterName, role string, oldServer *hcloud.Server,
 ) error {
 	return p.rollingReplaceSingleNode(
 		ctx,
-		clientset,
+		rollingReplacementClients{nodes: clientset, storage: storage, recycled: map[string]bool{}},
 		hzProvider,
 		clusterName,
 		role,

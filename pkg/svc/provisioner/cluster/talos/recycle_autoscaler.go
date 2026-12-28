@@ -368,10 +368,50 @@ func (p *Provisioner) drainAndDeleteHetznerWorker(
 		return fmt.Errorf("resolving address for %s: %w", server.Name, addrErr)
 	}
 
-	// 1. Check storage before the drain, so a server that must stay is not disturbed.
+	drained, drainErr := p.drainHetznerServerWithStorageCheck(
+		ctx, clientset, storage, server, serverIP, recycled,
+	)
+	if drainErr != nil {
+		return drainErr
+	}
+
+	for _, name := range drained.outgoing {
+		recycled[name] = true
+	}
+
+	deleteErr := p.deleteHetznerServer(ctx, hzProvider, server)
+	if deleteErr != nil {
+		p.reopenPoolServer(ctx, clientset, drained.nodeName, drained.closedBefore, "server deletion")
+
+		return deleteErr
+	}
+
+	if drained.nodeName != "" {
+		p.deleteK8sNode(ctx, clientset, drained.nodeName, metav1.DeleteOptions{})
+	}
+
+	return nil
+}
+
+type drainedHetznerServer struct {
+	nodeName     string
+	closedBefore bool
+	outgoing     []string
+}
+
+// drainHetznerServerWithStorageCheck protects the disk before draining and
+// rechecks it before the caller can change membership or delete the server.
+func (p *Provisioner) drainHetznerServerWithStorageCheck(
+	ctx context.Context,
+	clientset kubernetes.Interface,
+	storage dynamic.Interface,
+	server *hcloud.Server,
+	serverIP string,
+	recycled map[string]bool,
+) (drainedHetznerServer, error) {
 	outgoing, closedBefore, namesErr := p.resolvePoolServer(ctx, clientset, server, serverIP)
 	if namesErr != nil {
-		return namesErr
+		return drainedHetznerServer{}, namesErr
 	}
 
 	names := poolServerNames{outgoing: outgoing, recycled: recycled}
@@ -380,43 +420,25 @@ func (p *Provisioner) drainAndDeleteHetznerWorker(
 		ctx, clientset, storage, names, p.drainTimeout(),
 	)
 	if storageErr != nil {
-		return storageErr
+		return drainedHetznerServer{}, storageErr
 	}
 
-	// 2. Cordon and drain the outgoing node before removing it.
 	nodeName, drainErr := p.drainResolvedNode(ctx, clientset, serverIP)
 	if drainErr != nil {
-		return drainErr
+		return drainedHetznerServer{}, drainErr
 	}
 
-	// 3. Check again: the drain detached volumes and took time.
+	// Draining can detach volumes, and healthy copies can disappear while it runs.
 	storageErr = p.waitForPoolServerStorage(
 		ctx, clientset, storage, names, p.drainTimeout(),
 	)
 	if storageErr != nil {
 		p.reopenPoolServer(ctx, clientset, nodeName, closedBefore, "storage check")
 
-		return storageErr
+		return drainedHetznerServer{}, storageErr
 	}
 
-	// 4. Delete the outgoing Hetzner server.
-	for _, name := range outgoing {
-		recycled[name] = true
-	}
-
-	deleteErr := p.deleteHetznerServer(ctx, hzProvider, server)
-	if deleteErr != nil {
-		p.reopenPoolServer(ctx, clientset, nodeName, closedBefore, "server deletion")
-
-		return deleteErr
-	}
-
-	// 5. Remove the now-stale Kubernetes node object (best-effort).
-	if nodeName != "" {
-		p.deleteK8sNode(ctx, clientset, nodeName, metav1.DeleteOptions{})
-	}
-
-	return nil
+	return drainedHetznerServer{nodeName: nodeName, closedBefore: closedBefore, outgoing: outgoing}, nil
 }
 
 // reopenPoolServer lets a drained server that stays take workloads again after the named

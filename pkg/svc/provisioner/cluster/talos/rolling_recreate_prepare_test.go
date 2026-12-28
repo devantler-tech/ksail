@@ -17,7 +17,10 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/client-go/kubernetes/fake"
+	k8stesting "k8s.io/client-go/testing"
 )
 
 func TestRollingReplaceSingleNode_PreparationFailurePreservesNode(t *testing.T) {
@@ -53,11 +56,13 @@ func TestRollingReplaceSingleNode_UsesImagePreparedBeforeDeletion(t *testing.T) 
 		) (talosprovisioner.EtcdMembershipClientForTest, error) {
 			return &membershipClient{}, nil
 		})
-	server := &hcloud.Server{ID: 1, Name: "scale-cluster-control-plane-1"}
-	server.PublicNet.IPv4.IP = net.ParseIP("192.0.2.1")
+	server := &hcloud.Server{ID: 1, Name: poolServerOne}
+	server.PublicNet.IPv4.IP = net.ParseIP("10.0.1.1")
+	harness := newPoolServerHarness(append(threeCopies(),
+		guardVolumeObject("attached", "healthy"), guardCopy(poolServerOne))...)
 
 	err := provisioner.RollingReplaceSingleNodeForTest(
-		t.Context(), fake.NewClientset(), hetzner.NewProvider(cloudClient),
+		t.Context(), harness.clientset, harness.storage, hetzner.NewProvider(cloudClient),
 		"scale-cluster", talosprovisioner.RoleControlPlane, server,
 	)
 
@@ -66,6 +71,103 @@ func TestRollingReplaceSingleNode_UsesImagePreparedBeforeDeletion(t *testing.T) 
 		"GET /images", "DELETE /servers/1", "GET /servers", "POST /servers",
 	}, transport.events, "image resolution must happen once, before deletion")
 	assert.Equal(t, int64(42), transport.createdImageID)
+	reads := 0
+	for _, action := range harness.storage.Actions() {
+		if action.Matches("list", "volumes") {
+			reads++
+		}
+	}
+	assert.Equal(t, 2, reads, "the volume check must run before and after the drain")
+}
+
+func TestRollingReplaceSingleNode_StorageFailurePreservesNode(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name         string
+		copies       []runtime.Object
+		failAfter    int
+		closedBefore bool
+		want         error
+	}{
+		{
+			name: "needed copy", copies: threeCopies()[:2],
+			want: talosprovisioner.ErrPoolServerHoldsStorage,
+		},
+		{
+			name: "storage unreadable before draining", copies: threeCopies(), failAfter: 1,
+			want: talosprovisioner.ErrPoolServerStorageUnconfirmed,
+		},
+		{
+			name: "storage unreadable after draining", copies: threeCopies(), failAfter: 2,
+			want: talosprovisioner.ErrPoolServerStorageUnconfirmed,
+		},
+		{
+			name:   "storage unreadable after draining an already cordoned node",
+			copies: threeCopies(), failAfter: 2, closedBefore: true,
+			want: talosprovisioner.ErrPoolServerStorageUnconfirmed,
+		},
+	}
+
+	for _, testCase := range cases {
+		t.Run(testCase.name, func(t *testing.T) {
+			t.Parallel()
+
+			harness := newPoolServerHarness(append(testCase.copies,
+				guardVolumeObject("attached", "healthy"), guardCopy(poolServerOne))...)
+			node, err := harness.clientset.CoreV1().Nodes().Get(t.Context(), poolServerOne, metav1.GetOptions{})
+			require.NoError(t, err)
+
+			if testCase.closedBefore {
+				node.Spec.Unschedulable = true
+				_, err = harness.clientset.CoreV1().Nodes().Update(t.Context(), node, metav1.UpdateOptions{})
+				require.NoError(t, err)
+			}
+
+			harness.clientset.ClearActions()
+
+			reads := 0
+			harness.storage.PrependReactor("list", "volumes", func(k8stesting.Action) (bool, runtime.Object, error) {
+				reads++
+				if testCase.failAfter > 0 && reads >= testCase.failAfter {
+					return true, nil, errStorageUnreadable
+				}
+
+				return false, nil, nil
+			})
+
+			membership := &membershipClient{}
+			transport := &membershipCloudTransport{address: "10.0.1.1"}
+			provisioner := talosprovisioner.NewProvisioner(nil,
+				talosprovisioner.NewOptions().WithDrainTimeout(guardShortWait)).
+				WithLogWriter(io.Discard).
+				WithTalosConfigsForTest(loadConfigs(t)).
+				WithTalosOptions(v1alpha1.OptionsTalos{ISO: v1alpha1.DefaultTalosISO}).
+				WithEtcdClientFactoryForTest(func(context.Context, string) (talosprovisioner.EtcdMembershipClientForTest, error) {
+					return membership, nil
+				})
+			server := &hcloud.Server{ID: 1, Name: poolServerOne}
+			server.PublicNet.IPv4.IP = net.ParseIP(transport.address)
+
+			err = provisioner.RollingReplaceSingleNodeForTest(
+				t.Context(), harness.clientset, harness.storage, newMembershipCloud(transport),
+				"scale-cluster", talosprovisioner.RoleControlPlane, server,
+			)
+			require.ErrorIs(t, err, testCase.want)
+			assert.Empty(t, membership.calls, "storage failure must precede membership changes")
+			assert.Empty(t, transport.writes, "storage failure must prevent server deletion")
+
+			if testCase.failAfter < 2 {
+				for _, action := range harness.clientset.Actions() {
+					assert.Contains(t, []string{"get", "list"}, action.GetVerb())
+				}
+			}
+
+			node, err = harness.clientset.CoreV1().Nodes().Get(t.Context(), poolServerOne, metav1.GetOptions{})
+			require.NoError(t, err)
+			assert.Equal(t, testCase.closedBefore, node.Spec.Unschedulable)
+		})
+	}
 }
 
 // preparedReplacementTransport permits only the offline provider sequence up
@@ -152,7 +254,8 @@ func assertReplacementPreparationFailure(t *testing.T, role, failure string) {
 	})
 
 	err := provisioner.RollingReplaceSingleNodeForTest(
-		t.Context(), clientset, newMembershipCloud(transport), "scale-cluster", role, server,
+		t.Context(), clientset, newPoolServerHarness().storage,
+		newMembershipCloud(transport), "scale-cluster", role, server,
 	)
 
 	require.ErrorIs(t, err, expectedErr)
