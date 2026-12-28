@@ -267,33 +267,14 @@ func (p *Provisioner) rollingReplaceSingleNode(
 		return drainErr
 	}
 
-	// 2. Control-plane etcd membership cleanup before removal.
-	if role == RoleControlPlane {
-		cleanupErr := p.etcdCleanupBeforeRemoval(ctx, oldIP)
-		if cleanupErr != nil {
-			// Leave the server and its current scheduling state intact. An
-			// ambiguous leave failure cannot safely authorize either deletion or
-			// automatic uncordon of a node that may already have left etcd.
-			return fmt.Errorf("etcd cleanup failed; retaining %s: %w", oldServer.Name, cleanupErr)
-		}
+	removeErr := p.removeReplacementTarget(
+		ctx, clients, hzProvider, oldServer, oldIP, role, drained,
+	)
+	if removeErr != nil {
+		return removeErr
 	}
 
-	// 3. Delete the outgoing Hetzner server.
-	deleteErr := p.deleteHetznerServer(ctx, hzProvider, oldServer)
-	if deleteErr != nil {
-		return deleteErr
-	}
-
-	for _, name := range drained.outgoing {
-		clients.recycled[name] = true
-	}
-
-	// 4. Remove the now-stale Kubernetes node object (best-effort).
-	if drained.nodeName != "" {
-		p.deleteK8sNode(ctx, clients.nodes, drained.nodeName, metav1.DeleteOptions{})
-	}
-
-	// 5. Provision the replacement server with the new type and let it rejoin.
+	// Provision the replacement server with the new type and let it rejoin.
 	newServer, createErr := p.createReplacementServer(
 		ctx,
 		hzProvider,
@@ -309,6 +290,40 @@ func (p *Provisioner) rollingReplaceSingleNode(
 	return p.configureAndWaitReplacement(
 		ctx, clients.nodes, hzProvider, clusterName, oldServer, newServer, role, prepared.floatingIPID,
 	)
+}
+
+// removeReplacementTarget removes a drained server and then drops its stale node object.
+func (p *Provisioner) removeReplacementTarget(
+	ctx context.Context,
+	clients rollingReplacementClients,
+	hzProvider *hetzner.Provider,
+	oldServer *hcloud.Server,
+	oldIP, role string,
+	drained drainedHetznerServer,
+) error {
+	if role == RoleControlPlane {
+		cleanupErr := p.etcdCleanupBeforeRemoval(ctx, oldIP)
+		if cleanupErr != nil {
+			// An ambiguous leave failure cannot authorize deletion or automatic
+			// uncordon of a node that may already have left etcd.
+			return fmt.Errorf("etcd cleanup failed; retaining %s: %w", oldServer.Name, cleanupErr)
+		}
+	}
+
+	deleteErr := p.deleteHetznerServer(ctx, hzProvider, oldServer)
+	if deleteErr != nil {
+		return deleteErr
+	}
+
+	for _, name := range drained.outgoing {
+		clients.recycled[name] = true
+	}
+
+	if drained.nodeName != "" {
+		p.deleteK8sNode(ctx, clients.nodes, drained.nodeName, metav1.DeleteOptions{})
+	}
+
+	return nil
 }
 
 type replacementBoot struct {

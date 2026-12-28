@@ -7,6 +7,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 
@@ -160,7 +161,8 @@ func assertReplacementStorageFailure(t *testing.T, testCase replacementStorageCa
 func newReplacementStorageHarness(t *testing.T, testCase replacementStorageCase) *poolServerHarness {
 	t.Helper()
 
-	objects := append(testCase.copies, guardVolumeObject("attached", "healthy"), guardCopy(poolServerOne))
+	objects := slices.Clone(testCase.copies)
+	objects = append(objects, guardVolumeObject("attached", "healthy"), guardCopy(poolServerOne))
 	harness := newPoolServerHarness(objects...)
 
 	if testCase.closedBefore {
