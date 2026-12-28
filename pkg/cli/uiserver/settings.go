@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"strings"
+	"time"
 
 	"github.com/devantler-tech/ksail/v7/pkg/apis/cluster/v1alpha1"
 	"github.com/devantler-tech/ksail/v7/pkg/svc/credentials"
@@ -15,40 +16,71 @@ import (
 	"github.com/devantler-tech/ksail/v7/pkg/webui/api"
 )
 
+// storeAnswerLimit is how long the start waits for the system's credential store. A working store answers well
+// within it. One that asks the user first, such as a locked macOS Keychain, answers later or never.
+const storeAnswerLimit = 3 * time.Second
+
 // newCredentialManager builds the credential manager backing the local UI's resolution, env overlay,
 // and Settings page. It degrades gracefully: a corrupt settings file yields nil (the caller then
-// falls back to plain environment resolution with no Settings page). The returned bool reports
-// whether secret values persist in an OS secure store; when false, the Settings page still works but
-// must signal that secrets are not securely persisted.
-func newCredentialManager() (*credentials.Manager, bool) {
-	store, persistent := credentials.DetectStore()
-	if !persistent {
-		slog.Warn("OS secure store unavailable; credential overrides will not persist " +
-			"(set provider credentials via environment variables instead)")
-	}
+// falls back to plain environment resolution with no Settings page).
+//
+// It returns after limit even when the system's credential store has not answered, because the desktop app opens
+// its first window only after this. Credentials then come from the environment until detect returns, and the
+// Settings page says so. The returned store reports whether it still waits and whether values persist.
+func newCredentialManager(
+	detect func() (credentials.Store, bool),
+	limit time.Duration,
+) (*credentials.Manager, *credentials.WaitingStore) {
+	store := credentials.NewWaitingStore()
 
 	manager, err := credentials.NewManager(store)
 	if err != nil {
 		slog.Warn("credential settings unavailable", "error", err)
 
-		return nil, false
+		return nil, store
 	}
 
-	overlayErr := manager.Overlay()
-	if overlayErr != nil {
-		slog.Warn("failed to apply stored credentials to the environment", "error", overlayErr)
+	// The settings that need no store, such as the editor, apply whatever the store does.
+	overlayCredentials(manager)
+
+	ready := make(chan struct{})
+
+	go func() {
+		defer close(ready)
+
+		answer, persistent := detect()
+		if !persistent {
+			slog.Warn("OS secure store unavailable; credential overrides will not persist " +
+				"(set provider credentials via environment variables instead)")
+		}
+
+		store.Answer(answer, persistent)
+		overlayCredentials(manager)
+	}()
+
+	select {
+	case <-ready:
+	case <-time.After(limit):
+		slog.Warn("OS secure store has not answered yet; stored credentials are used once it does")
 	}
 
-	return manager, persistent
+	return manager, store
+}
+
+func overlayCredentials(manager *credentials.Manager) {
+	err := manager.Overlay()
+	if err != nil {
+		slog.Warn("failed to apply stored credentials to the environment", "error", err)
+	}
 }
 
 // settingsService adapts a credentials.Manager to the operator API's SettingsService, mapping the
 // domain status/update types onto the wire types and translating validation errors to client errors.
 type settingsService struct {
 	manager *credentials.Manager
-	// secureStorageAvailable is false when credentials fall back to an in-memory store (no OS secure
-	// store). It is surfaced to the SPA so it does not claim secrets are securely persisted.
-	secureStorageAvailable bool
+	// store is the one the manager uses. It tells the SPA whether secrets are securely persisted, so that the
+	// page never claims it when credentials fall back to an in-memory store or the system has not answered.
+	store *credentials.WaitingStore
 }
 
 func (s settingsService) Get(_ context.Context) (api.SettingsResponse, error) {
@@ -59,7 +91,8 @@ func (s settingsService) Get(_ context.Context) (api.SettingsResponse, error) {
 
 	return api.SettingsResponse{
 		Credentials:            toCredentialSettings(statuses),
-		SecureStorageAvailable: s.secureStorageAvailable,
+		SecureStorageAvailable: s.store.Persistent(),
+		SecureStoragePending:   s.store.Waiting(),
 	}, nil
 }
 
@@ -67,6 +100,13 @@ func (s settingsService) Update(
 	ctx context.Context,
 	request api.SettingsUpdateRequest,
 ) (api.SettingsResponse, error) {
+	if s.store.Waiting() {
+		return api.SettingsResponse{}, fmt.Errorf(
+			"%w: %w; answer its question if it shows one, and then save again",
+			api.ErrInvalid, credentials.ErrStoreWaiting,
+		)
+	}
+
 	updates := make([]credentials.CredentialUpdate, 0, len(request.Updates))
 	for _, update := range request.Updates {
 		updates = append(updates, credentials.CredentialUpdate{
@@ -76,7 +116,7 @@ func (s settingsService) Update(
 		})
 	}
 
-	if !s.secureStorageAvailable {
+	if !s.store.Persistent() {
 		err := refuseUnkeptChanges(s.manager, updates)
 		if err != nil {
 			return api.SettingsResponse{}, err

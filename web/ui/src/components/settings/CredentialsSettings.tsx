@@ -120,6 +120,8 @@ export function CredentialsSettings({ onSaved }: { onSaved?: () => void }) {
   const [saving, setSaving] = useState(false);
   // Defaults to true so the "not persisted" warning never flashes before the first load resolves it.
   const [secureStorage, setSecureStorage] = useState(true);
+  // True while the system has not given access yet: stored credentials can be neither seen nor changed.
+  const [storagePending, setStoragePending] = useState(false);
   // reveal tracks which secret inputs are shown in plain text; testing tracks per-provider test calls.
   const [reveal, setReveal] = useState<Record<string, boolean>>({});
   const [testing, setTesting] = useState<Record<string, boolean>>({});
@@ -131,11 +133,14 @@ export function CredentialsSettings({ onSaved }: { onSaved?: () => void }) {
     const [settings, app] = await Promise.allSettled([getSettings(), getAppSettings()]);
     if (settings.status === "fulfilled") {
       setCredentials(settings.value.credentials);
-      // A retry after a failed preference read must not discard credential edits in progress.
+      // A retry after a failed preference read must not discard credential edits in progress. While the
+      // system's store has not answered there is nothing to edit, and the stored values are still to come.
+      const pending = settings.value.secureStoragePending ?? false;
       setDrafts((current) =>
-        Object.keys(current).length > 0 ? current : initDrafts(settings.value.credentials),
+        pending ? {} : Object.keys(current).length > 0 ? current : initDrafts(settings.value.credentials),
       );
       setSecureStorage(settings.value.secureStorageAvailable);
+      setStoragePending(pending);
     }
     // Without a successful read the preference is unknown, so its checkbox stays disabled.
     setAppSettings(app.status === "fulfilled" ? app.value : null);
@@ -247,7 +252,17 @@ export function CredentialsSettings({ onSaved }: { onSaved?: () => void }) {
           : ""}
       </p>
 
-      {!secureStorage ? (
+      {storagePending ? (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-800 dark:border-amber-700/60 dark:bg-amber-900/20 dark:text-amber-300">
+          <p>
+            Your system has not given KSail access to its secure store yet. If it shows a question or is
+            locked, answer it or unlock it. Until then, KSail uses the environment variables only.
+          </p>
+          <Button variant="secondary" size="sm" onClick={() => void load()}>
+            Check again
+          </Button>
+        </div>
+      ) : !secureStorage ? (
         <p className="rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-800 dark:border-amber-700/60 dark:bg-amber-900/20 dark:text-amber-300">
           No OS secure store is available, so secret values entered here are kept only for this
           running session and are <strong>not persisted</strong> — they are lost on restart. For
@@ -255,7 +270,7 @@ export function CredentialsSettings({ onSaved }: { onSaved?: () => void }) {
         </p>
       ) : null}
 
-      {groupByProvider(credentials).map(([provider, group]) => (
+      {(storagePending ? [] : groupByProvider(credentials)).map(([provider, group]) => (
         <section
           key={provider}
           className="rounded-lg border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900"
@@ -363,11 +378,13 @@ export function CredentialsSettings({ onSaved }: { onSaved?: () => void }) {
         </section>
       ))}
 
-      <div className="flex justify-end">
-        <Button onClick={() => void handleSave()} loading={saving} disabled={hasErrors}>
-          Save settings
-        </Button>
-      </div>
+      {storagePending ? null : (
+        <div className="flex justify-end">
+          <Button onClick={() => void handleSave()} loading={saving} disabled={hasErrors}>
+            Save settings
+          </Button>
+        </div>
+      )}
     </div>
   );
 }
