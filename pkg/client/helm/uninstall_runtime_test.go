@@ -38,7 +38,8 @@ type uninstallFixture struct {
 	deleted, hookCreated, hookCompleted, deletedBeforeHook bool
 	hookMode                                               string
 	// onHookWait, when set, is called once Helm has created the hook and waits for it.
-	onHookWait func()
+	// onHookCreate, when set, is called while Helm creates the hook.
+	onHookWait, onHookCreate func()
 }
 
 func writeUninstallJSON(response http.ResponseWriter, body any) {
@@ -230,6 +231,10 @@ func (fixture *uninstallFixture) serveHook(response http.ResponseWriter, request
 
 			return
 		}
+
+		if fixture.onHookCreate != nil {
+			fixture.onHookCreate()
+		}
 	}
 
 	job := uninstallHookJob(fixture.hookMode)
@@ -324,7 +329,7 @@ func TestRealHelmUninstallRunsPreDeleteHookBeforeDeletion(t *testing.T) {
 func TestRealHelmUninstallPreservesResourcesWhenHookFailsOrNeverCompletes(t *testing.T) {
 	t.Parallel()
 
-	for _, mode := range []string{"create-fails", "failed", "never-completes"} {
+	for _, mode := range []string{"create-fails", "failed", "never-completes", "cancelled-early"} {
 		t.Run(mode, func(t *testing.T) {
 			t.Parallel()
 			client, fixture := newUninstallRuntimeClient(t, mode)
@@ -332,11 +337,16 @@ func TestRealHelmUninstallPreservesResourcesWhenHookFailsOrNeverCompletes(t *tes
 			ctx, cancel := context.WithTimeout(t.Context(), uninstallTimeLimit)
 			defer cancel()
 
-			if mode == "never-completes" {
-				fixture.mu.Lock()
+			fixture.mu.Lock()
+
+			switch mode {
+			case "never-completes":
 				fixture.onHookWait = cancel
-				fixture.mu.Unlock()
+			case "cancelled-early":
+				fixture.onHookCreate = cancel
 			}
+
+			fixture.mu.Unlock()
 
 			started := time.Now()
 			err := client.UninstallRelease(ctx, "fixture", "fixture")
@@ -351,7 +361,7 @@ func TestRealHelmUninstallPreservesResourcesWhenHookFailsOrNeverCompletes(t *tes
 			require.NotContains(t, err.Error(), "wait strategy not set")
 
 			switch mode {
-			case "never-completes":
+			case "never-completes", "cancelled-early":
 				require.ErrorIs(t, err, context.Canceled)
 			case "failed":
 				require.Contains(t, err.Error(), "Job Failed")
