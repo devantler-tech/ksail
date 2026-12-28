@@ -28,7 +28,8 @@ spec:
 func TestValidateKyvernoClassicExceptionWarns(t *testing.T) {
 	t.Parallel()
 
-	const exception = `apiVersion: kyverno.io/v2
+	const (
+		exception = `apiVersion: kyverno.io/v2
 kind: PolicyException
 metadata:
   name: allow-unlabelled-config
@@ -44,7 +45,8 @@ spec:
           namespaces: [apps]
           names: [app-config]
 `
-	const warning = `policy "kyverno/allow-unlabelled-config" not evaluable offline`
+		warning = `policy "kyverno/allow-unlabelled-config" not evaluable offline`
+	)
 
 	t.Run("exception only", func(t *testing.T) {
 		t.Parallel()

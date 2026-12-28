@@ -22,6 +22,7 @@ func UnsupportedClassicPolicyException(doc map[string]any) (Violation, bool) {
 	}
 
 	object := unstructured.Unstructured{Object: doc}
+
 	name := object.GetName()
 	if namespace := object.GetNamespace(); namespace != "" {
 		name = namespace + "/" + name
