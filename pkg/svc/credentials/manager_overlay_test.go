@@ -71,6 +71,7 @@ func TestOverlayNeverUndoesALaterSave(t *testing.T) {
 	var saveErr error
 
 	early := false
+
 	select {
 	case saveErr = <-saved:
 		early = true
