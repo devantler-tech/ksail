@@ -3,9 +3,13 @@ package workload
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"sync"
 
 	"github.com/devantler-tech/ksail/v7/pkg/client/helm"
@@ -202,11 +206,18 @@ func (s *degradationSink) report(cmd *cobra.Command) {
 	warnDegradations(cmd, s.list)
 }
 
-// warnDegradations emits a warning for each non-silent render degradation. Silent
-// degradations (e.g. a source object owned by a different kustomization) are
-// skipped to avoid noise on large repos.
+// warnDegradations keeps detailed warnings and combines missing chart sources
+// into one coverage warning across the rendered targets.
 func warnDegradations(cmd *cobra.Command, degradations []render.Degradation) {
+	missingSources := map[string]struct{}{}
+
 	for _, degradation := range degradations {
+		if errors.Is(degradation.Err, render.ErrSourceNotFound) {
+			missingSources[degradation.HelmRelease] = struct{}{}
+
+			continue
+		}
+
 		if degradation.Silent {
 			continue
 		}
@@ -232,6 +243,16 @@ func warnDegradations(cmd *cobra.Command, degradations []render.Degradation) {
 			Type:    notify.WarningType,
 			Content: content,
 			Args:    []any{degradation.HelmRelease, degradation.Reason},
+			Writer:  cmd.ErrOrStderr(),
+		})
+	}
+
+	if len(missingSources) > 0 {
+		names := slices.Sorted(maps.Keys(missingSources))
+		notify.WriteMessage(notify.Message{
+			Type:    notify.WarningType,
+			Content: "HelmRelease charts not rendered offline because their sources were missing (%d): %s",
+			Args:    []any{len(names), strings.Join(names, ", ")},
 			Writer:  cmd.ErrOrStderr(),
 		})
 	}
