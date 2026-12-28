@@ -68,22 +68,7 @@ func fluxConfigMapValues(name, namespace string, documents []map[string]any) map
 	ambiguous := map[string]bool{}
 
 	for _, document := range documents {
-		object := unstructured.Unstructured{Object: document}
-		if !matchesSubstitutionSource(&object, "ConfigMap", namespace, name) {
-			continue
-		}
-
-		applies, _ := howFluxApplies(object.GetAnnotations())
-		if !applies {
-			continue
-		}
-
-		data, _, err := unstructured.NestedStringMap(document, "data")
-		if err != nil {
-			continue
-		}
-
-		for key, contents := range data {
+		for key, contents := range fluxConfigMapSourceData(name, namespace, document) {
 			if strings.Contains(contents, "${") && !fluxsubst.SubstitutionDisabled(document) {
 				ambiguous[key] = true
 
@@ -106,22 +91,36 @@ func fluxConfigMapValues(name, namespace string, documents []map[string]any) map
 	return values
 }
 
+func fluxConfigMapSourceData(name, namespace string, document map[string]any) map[string]string {
+	object := unstructured.Unstructured{Object: document}
+	applies, _ := howFluxApplies(object.GetAnnotations())
+	if !applies || !matchesSubstitutionSource(&object, "ConfigMap", namespace, name) {
+		return nil
+	}
+
+	data, _, err := unstructured.NestedStringMap(document, "data")
+	if err != nil {
+		return nil
+	}
+
+	return data
+}
+
 // A pair of escaped dollars takes precedence over a bare reference.
 var bareFluxAdmissionReference = regexp.MustCompile(`\$\$|\$\{[a-zA-Z_][a-zA-Z0-9_]*\}`)
 
 // substituteFluxAdmission runs Flux's template evaluator over each raw YAML
-// document. Bare unknowns keep the offline schema placeholder, while
-// expressions with defaults still pass through Flux's evaluator.
+// document. For admission an unavailable bare value becomes the schema
+// placeholder; source discovery instead keeps the unresolved reference.
 func substituteFluxAdmission(
 	raw []byte,
 	values map[string]string,
 	schemaOptions *fluxsubst.SchemaOptions,
 	forSources bool,
 ) ([]byte, error) {
-	inputs := append(slices.Collect(maps.Values(values)), string(raw))
-	placeholder := "KSailOfflineFluxPlaceholder"
-	for slices.ContainsFunc(inputs, func(input string) bool { return strings.Contains(input, placeholder) }) {
-		placeholder += "_"
+	placeholder := ""
+	if !forSources {
+		placeholder = offlineFluxPlaceholder(raw, values)
 	}
 
 	reader := yamlio.NewYAMLReader(bufio.NewReader(bytes.NewReader(raw)))
@@ -138,60 +137,86 @@ func substituteFluxAdmission(
 			return nil, fmt.Errorf("read Flux document: %w", err)
 		}
 
-		var object map[string]any
-
-		err = yaml.Unmarshal(document, &object)
+		expanded, err := substituteFluxAdmissionDocument(document, values, placeholder, schemaOptions)
 		if err != nil {
-			return nil, errFluxAdmissionInput
+			return nil, err
 		}
 
-		if len(object) == 0 {
-			continue
+		if len(expanded) != 0 {
+			documents = append(documents, expanded)
 		}
-
-		if fluxsubst.SubstitutionDisabled(object) || !bytes.Contains(document, []byte("${")) {
-			documents = append(documents, bytes.TrimSpace(document))
-
-			continue
-		}
-
-		input := bareFluxAdmissionReference.ReplaceAllStringFunc(string(document), func(reference string) string {
-			if reference == "$"+"$" {
-				return reference
-			}
-
-			name := strings.TrimSuffix(strings.TrimPrefix(reference, "${"), "}")
-			if _, known := values[name]; known {
-				return reference
-			}
-
-			if forSources {
-				return "$" + reference
-			}
-
-			return "$" + "${" + placeholder + "}"
-		})
-		expanded, err := envsubst.Eval(input, func(name string) (string, bool) {
-			return values[name], true
-		})
-		if err != nil {
-			return nil, errFluxAdmissionTemplate
-		}
-
-		output := []byte(expanded)
-		if !forSources {
-			output = fluxsubst.ExpandFluxPlaceholder(output, placeholder, schemaOptions)
-		}
-
-		parsed, err := yaml.YAMLToJSON(output)
-		if err != nil {
-			return nil, errFluxAdmissionOutput
-		}
-
-		documents = append(documents, parsed)
 	}
 
 	return bytes.Join(documents, []byte("\n---\n")), nil
+}
+
+func offlineFluxPlaceholder(raw []byte, values map[string]string) string {
+	inputs := append(slices.Collect(maps.Values(values)), string(raw))
+	placeholder := "KSailOfflineFluxPlaceholder"
+	for slices.ContainsFunc(inputs, func(input string) bool { return strings.Contains(input, placeholder) }) {
+		placeholder += "_"
+	}
+
+	return placeholder
+}
+
+func substituteFluxAdmissionDocument(
+	document []byte,
+	values map[string]string,
+	placeholder string,
+	schemaOptions *fluxsubst.SchemaOptions,
+) ([]byte, error) {
+	var object map[string]any
+
+	if err := yaml.Unmarshal(document, &object); err != nil {
+		return nil, errFluxAdmissionInput
+	}
+
+	if len(object) == 0 {
+		return nil, nil
+	}
+
+	if fluxsubst.SubstitutionDisabled(object) || !bytes.Contains(document, []byte("${")) {
+		return bytes.TrimSpace(document), nil
+	}
+
+	expanded, err := envsubst.Eval(escapeUnknownFluxReferences(string(document), values, placeholder),
+		func(name string) (string, bool) { return values[name], true },
+	)
+	if err != nil {
+		return nil, errFluxAdmissionTemplate
+	}
+
+	output := []byte(expanded)
+	if placeholder != "" {
+		output = fluxsubst.ExpandFluxPlaceholder(output, placeholder, schemaOptions)
+	}
+
+	parsed, err := yaml.YAMLToJSON(output)
+	if err != nil {
+		return nil, errFluxAdmissionOutput
+	}
+
+	return parsed, nil
+}
+
+func escapeUnknownFluxReferences(document string, values map[string]string, placeholder string) string {
+	return bareFluxAdmissionReference.ReplaceAllStringFunc(document, func(reference string) string {
+		if reference == "$"+"$" {
+			return reference
+		}
+
+		name := strings.TrimSuffix(strings.TrimPrefix(reference, "${"), "}")
+		if _, known := values[name]; known {
+			return reference
+		}
+
+		if placeholder == "" {
+			return "$" + reference
+		}
+
+		return "$" + "${" + placeholder + "}"
+	})
 }
 
 type fluxAdmissionVariant struct {

@@ -149,26 +149,58 @@ data:
 func TestValidateFluxAdmissionUsesParentOutput(t *testing.T) {
 	t.Parallel()
 
+	const policy = `apiVersion: kyverno.io/v1
+kind: ClusterPolicy
+metadata:
+  name: require-production-settings
+spec:
+  validationFailureAction: Enforce
+  rules:
+    - name: use-production
+      match:
+        any:
+          - resources:
+              kinds:
+                - ConfigMap
+              names:
+                - settings
+      validate:
+        message: "Production settings must use the production environment"
+        pattern:
+          data:
+            environment: production
+`
+	const config = `apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: settings
+data:
+  environment: '${environment:=production}'
+`
 	for _, source := range []string{"ConfigMap", "child Kustomization"} {
 		t.Run(source, func(t *testing.T) {
 			t.Parallel()
 
-			files := admissionValueTree("1")
-			files["settings/apps.yaml"] = files["clusters/prod/apps.yaml"]
-			files["settings/kustomization.yaml"] = kustomizationOf("apps.yaml", "variables.yaml")
-			files["settings/variables.yaml"] = variablesSource(
-				"ConfigMap", "data:\n  replicas: '${COUNT:=2}'\n",
-			)
-			delete(files, "clusters/prod/variables.yaml")
-			files["clusters/prod/kustomization.yaml"] = kustomizationOf("policy.yaml", "apps.yaml")
-			files["clusters/prod/apps.yaml"] = fluxKustomization(
-				"settings", "flux-system", "./settings", "  postBuild:\n    substitute:\n      COUNT: '1'\n",
-			)
-
+			files := map[string]string{
+				"clusters/prod/kustomization.yaml": kustomizationOf("policy.yaml", "parent.yaml"),
+				"clusters/prod/policy.yaml":        policy,
+				"clusters/prod/parent.yaml": fluxKustomization(
+					"parent", "flux-system", "./settings", "  postBuild:\n    substitute:\n      STAGE: staging\n",
+				),
+				"settings/apps.yaml": fluxKustomization(
+					"apps", "flux-system", "./apps", variablesFrom("ConfigMap"),
+				),
+				"settings/kustomization.yaml": kustomizationOf("apps.yaml", "variables.yaml"),
+				"settings/variables.yaml": variablesSource(
+					"ConfigMap", "data:\n  environment: '${STAGE:=production}'\n",
+				),
+				"apps/kustomization.yaml": kustomizationOf("settings.yaml"),
+				"apps/settings.yaml":      config,
+			}
 			if source == "child Kustomization" {
 				files["settings/apps.yaml"] = fluxKustomization(
 					"apps", "flux-system", "./apps",
-					"  postBuild:\n    substitute:\n      replicas: '${COUNT:=2}'\n",
+					"  postBuild:\n    substitute:\n      environment: '${STAGE:=production}'\n",
 				)
 			}
 
