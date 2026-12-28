@@ -838,6 +838,13 @@ runs:
           echo "K3s scale-down did not restore the original worker containers" >&2
           exit 1
         fi
+        # The removed worker must leave Kubernetes too. Otherwise its dead node breaks the tests below.
+        registered=$(kubectl get nodes --selector '!node-role.kubernetes.io/control-plane' --output name | awk 'NF { n++ } END { print n+0 }')
+        if [[ "$registered" -ne "$original_count" ]]; then
+          echo "Expected $original_count K3s workers in Kubernetes after scale-down, found $registered" >&2
+          kubectl get nodes >&2
+          exit 1
+        fi
         echo "K3s added one worker, converged on the repeated update and restored the original workers."
 
     - name: 🧪 ksail cluster update — same-version Talos schematic

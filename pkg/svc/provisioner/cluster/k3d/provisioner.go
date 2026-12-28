@@ -23,6 +23,7 @@ import (
 	k3dtypes "github.com/k3d-io/k3d/v5/pkg/types"
 	"github.com/sirupsen/logrus"
 	"github.com/spf13/cobra"
+	"k8s.io/client-go/kubernetes"
 )
 
 // ErrK3dRuntimeUnavailable is returned by the k3d provisioner when the k3d
@@ -84,6 +85,12 @@ type Provisioner struct {
 	// listNodes returns the nodes of the cluster. It is a seam so tests need no Docker. Defaults to
 	// listClusterNodes.
 	listNodes func(ctx context.Context, clusterName string) ([]nodeInfo, error)
+	// clusterClient connects to the cluster's Kubernetes API. It is a seam so tests need no live
+	// cluster. Defaults to newClusterClient.
+	clusterClient func(ctx context.Context, clusterName string) (kubernetes.Interface, error)
+	// deleteNodeContainer deletes the container of a node. It is a seam so tests need no Docker.
+	// Defaults to deleteK3dNode.
+	deleteNodeContainer func(ctx context.Context, nodeName string) error
 }
 
 // NewProvisioner constructs a new command-backed provisioner.
@@ -136,6 +143,8 @@ func NewProvisioner(
 	}
 	prov.listClustersRaw = prov.defaultListClustersRaw
 	prov.listNodes = prov.listClusterNodes
+	prov.clusterClient = prov.newClusterClient
+	prov.deleteNodeContainer = prov.deleteK3dNode
 
 	return prov
 }
