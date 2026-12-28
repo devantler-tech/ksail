@@ -381,7 +381,13 @@ func (p *Provisioner) drainAndDeleteHetznerWorker(
 
 	deleteErr := p.deleteHetznerServer(ctx, hzProvider, server)
 	if deleteErr != nil {
-		p.reopenPoolServer(ctx, clientset, drained.nodeName, drained.closedBefore, "server deletion")
+		p.reopenPoolServer(
+			ctx,
+			clientset,
+			drained.nodeName,
+			drained.closedBefore,
+			"server deletion",
+		)
 
 		return deleteErr
 	}
@@ -438,7 +444,11 @@ func (p *Provisioner) drainHetznerServerWithStorageCheck(
 		return drainedHetznerServer{}, storageErr
 	}
 
-	return drainedHetznerServer{nodeName: nodeName, closedBefore: closedBefore, outgoing: outgoing}, nil
+	return drainedHetznerServer{
+		nodeName:     nodeName,
+		closedBefore: closedBefore,
+		outgoing:     outgoing,
+	}, nil
 }
 
 // reopenPoolServer lets a drained server that stays take workloads again after the named

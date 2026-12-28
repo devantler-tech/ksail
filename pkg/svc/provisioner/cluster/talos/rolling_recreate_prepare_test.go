@@ -72,12 +72,15 @@ func TestRollingReplaceSingleNode_UsesImagePreparedBeforeDeletion(t *testing.T) 
 		"GET /images", "DELETE /servers/1", "GET /servers", "POST /servers",
 	}, transport.events, "image resolution must happen once, before deletion")
 	assert.Equal(t, int64(42), transport.createdImageID)
+
 	reads := 0
+
 	for _, action := range harness.storage.Actions() {
 		if action.Matches("list", "volumes") {
 			reads++
 		}
 	}
+
 	assert.Equal(t, 2, reads, "the volume check must run before and after the drain")
 }
 
@@ -153,12 +156,17 @@ func assertReplacementStorageFailure(t *testing.T, testCase replacementStorageCa
 		}
 	}
 
-	node, err := harness.clientset.CoreV1().Nodes().Get(t.Context(), poolServerOne, metav1.GetOptions{})
+	node, err := harness.clientset.CoreV1().
+		Nodes().
+		Get(t.Context(), poolServerOne, metav1.GetOptions{})
 	require.NoError(t, err)
 	assert.Equal(t, testCase.closedBefore, node.Spec.Unschedulable)
 }
 
-func newReplacementStorageHarness(t *testing.T, testCase replacementStorageCase) *poolServerHarness {
+func newReplacementStorageHarness(
+	t *testing.T,
+	testCase replacementStorageCase,
+) *poolServerHarness {
 	t.Helper()
 
 	objects := slices.Clone(testCase.copies)
@@ -178,14 +186,19 @@ func newReplacementStorageHarness(t *testing.T, testCase replacementStorageCase)
 	harness.clientset.ClearActions()
 
 	reads := 0
-	harness.storage.PrependReactor("list", "volumes", func(k8stesting.Action) (bool, runtime.Object, error) {
-		reads++
-		if testCase.failAfter > 0 && reads >= testCase.failAfter {
-			return true, nil, errStorageUnreadable
-		}
 
-		return false, nil, nil
-	})
+	harness.storage.PrependReactor(
+		"list",
+		"volumes",
+		func(k8stesting.Action) (bool, runtime.Object, error) {
+			reads++
+			if testCase.failAfter > 0 && reads >= testCase.failAfter {
+				return true, nil, errStorageUnreadable
+			}
+
+			return false, nil, nil
+		},
+	)
 
 	return harness
 }

@@ -288,7 +288,14 @@ func (p *Provisioner) rollingReplaceSingleNode(
 	}
 
 	return p.configureAndWaitReplacement(
-		ctx, clients.nodes, hzProvider, clusterName, oldServer, newServer, role, prepared.floatingIPID,
+		ctx,
+		clients.nodes,
+		hzProvider,
+		clusterName,
+		oldServer,
+		newServer,
+		role,
+		prepared.floatingIPID,
 	)
 }
 
