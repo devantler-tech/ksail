@@ -94,13 +94,3 @@ func TestExpandUsesSharedSources(t *testing.T) {
 		})
 	}
 }
-
-func TestChartSourceDocumentsKeepsOnlyChartSources(t *testing.T) {
-	t.Parallel()
-
-	got := string(render.ChartSourceDocuments(joinDocs(configMapYAML, ociRepoYAML, helmReleaseYAML)))
-
-	assert.Contains(t, got, "kind: OCIRepository")
-	assert.NotContains(t, got, "kind: ConfigMap")
-	assert.NotContains(t, got, "kind: HelmRelease")
-}

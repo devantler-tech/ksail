@@ -1,9 +1,6 @@
 package render
 
 import (
-	"bytes"
-
-	"github.com/devantler-tech/ksail/v7/pkg/fsutil"
 	sourcev1 "github.com/fluxcd/source-controller/api/v1"
 	"k8s.io/apimachinery/pkg/api/equality"
 )
@@ -66,19 +63,4 @@ func fillMissing[T any](index, shared map[string]*T) {
 			index[key] = repo
 		}
 	}
-}
-
-// ChartSourceDocuments returns the documents of stream that declare a chart source.
-func ChartSourceDocuments(stream []byte) []byte {
-	var sources [][]byte
-
-	for _, doc := range fsutil.SplitYAMLDocuments(stream) {
-		meta := parseObjectMeta(doc)
-		if isSourceKind(meta, sourcev1.OCIRepositoryKind) ||
-			isSourceKind(meta, sourcev1.HelmRepositoryKind) {
-			sources = append(sources, doc)
-		}
-	}
-
-	return bytes.Join(sources, []byte("\n---\n"))
 }

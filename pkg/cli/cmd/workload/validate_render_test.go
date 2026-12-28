@@ -502,3 +502,28 @@ func TestValidateNamesChartWhoseSharedSourceDiffers(t *testing.T) {
 	require.NoError(t, err)
 	assert.Contains(t, output, "differ between kustomizations (1): flux-system/app")
 }
+
+// A Flux Kustomization can change a source before it applies it. The chart then comes
+// from the changed source, not from the one on disk.
+func TestValidateRendersChartFromSourceAsFluxAppliesIt(t *testing.T) {
+	t.Parallel()
+
+	files := sharedSourceFiles(t, localChartURL(t, "invalidchart"))
+	files["clusters/prod/kustomization.yaml"] = kustomizationOf("sources.yaml", "apps.yaml")
+	files["clusters/prod/apps.yaml"] = fluxKustomization("apps", "flux-system", "./apps", "")
+	files["clusters/prod/sources.yaml"] = fluxKustomization("sources", "flux-system", "./sources",
+		"  patches:\n    - target:\n        kind: OCIRepository\n"+
+			"      patch: |-\n        - op: replace\n          path: /spec/url\n"+
+			"          value: "+localChartURL(t, "validchart")+"\n")
+
+	args := []string{"--skip-kinds", "OCIRepository,Kustomization", writeTree(t, files)}
+
+	output, err := runValidateWithRenderSchemas(t, args...)
+	require.NoError(t, err)
+	assert.NotContains(t, output, "not rendered offline")
+
+	_, err = runValidateWithRenderSchemas(
+		t, append(args, "--rules", writeRulesFile(t, requireProdNamespaceRule))...,
+	)
+	require.ErrorContains(t, err, "ConfigMap")
+}
