@@ -50,7 +50,7 @@ func (k *Provisioner) Update(
 
 	clusterName := k.resolveName(name)
 
-	err := k.applyWorkerScaling(ctx, clusterName, result)
+	err := k.applyWorkerScaling(ctx, clusterName, opts.Force, result)
 	if err != nil {
 		return result, fmt.Errorf("failed to scale workers: %w", err)
 	}
@@ -123,10 +123,12 @@ func (k *Provisioner) DiffConfig(
 
 // applyWorkerScaling handles adding or removing K3d agent nodes.
 // It reads the desired count from simpleCfg and compares to running agents
-// then uses k3d node create/delete commands to converge.
+// then uses k3d node create/delete commands to converge. With force, pods are moved off a
+// removed worker without regard to PodDisruptionBudgets.
 func (k *Provisioner) applyWorkerScaling(
 	ctx context.Context,
 	clusterName string,
+	force bool,
 	result *clusterupdate.UpdateResult,
 ) error {
 	if k.simpleCfg == nil {
@@ -148,7 +150,7 @@ func (k *Provisioner) applyWorkerScaling(
 	if delta > 0 {
 		err = k.addAgentNodes(ctx, clusterName, delta, result)
 	} else {
-		err = k.removeAgentNodes(ctx, clusterName, -delta, result)
+		err = k.removeAgentNodes(ctx, clusterName, -delta, force, result)
 	}
 
 	return err
@@ -213,6 +215,7 @@ func (k *Provisioner) removeAgentNodes(
 	ctx context.Context,
 	clusterName string,
 	count int,
+	force bool,
 	result *clusterupdate.UpdateResult,
 ) error {
 	agents, err := k.listAgentNodes(ctx, clusterName)
@@ -228,21 +231,14 @@ func (k *Provisioner) removeAgentNodes(
 	for i := len(agents) - 1; i >= len(agents)-count; i-- {
 		nodeName := agents[i]
 
-		nodeRunner := runner.NewCobraCommandRunner(io.Discard, io.Discard)
-		cmd := nodecommand.NewCmdNodeDelete()
-
-		err := k.runK3dSafely(func() error {
-			_, e := nodeRunner.Run(ctx, cmd, []string{nodeName})
-
-			return e //nolint:wrapcheck // wrapped below
-		})
+		err := k.removeAgentNode(ctx, clusterName, nodeName, force)
 		if err != nil {
 			result.FailedChanges = append(result.FailedChanges, clusterupdate.Change{
 				Field:  fieldK3dAgents,
-				Reason: fmt.Sprintf("failed to delete agent node %s: %v", nodeName, err),
+				Reason: fmt.Sprintf("failed to remove agent node %s: %v", nodeName, err),
 			})
 
-			return fmt.Errorf("failed to delete agent node %s: %w", nodeName, err)
+			return fmt.Errorf("failed to remove agent node %s: %w", nodeName, err)
 		}
 
 		result.AppliedChanges = append(result.AppliedChanges, clusterupdate.Change{

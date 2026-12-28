@@ -64,7 +64,7 @@ func (k *Provisioner) RemoveAgentNodesForTest(
 	clusterName string,
 	count int,
 ) error {
-	return k.removeAgentNodes(ctx, clusterName, count, &clusterupdate.UpdateResult{})
+	return k.removeAgentNodes(ctx, clusterName, count, false, &clusterupdate.UpdateResult{})
 }
 
 // K3kReadyTimeoutForTest exposes k3kReadyTimeout for unit testing.
@@ -190,6 +190,23 @@ func (k *Provisioner) WithRunningImageForTest(image string, err error) *Provisio
 	k.runningImage = func(context.Context, string) (string, error) { return image, err }
 
 	return k
+}
+
+// RemoveAgentNodeForTest exposes removeAgentNode with a chosen cluster and container deletion, so
+// a test needs neither Docker nor a live cluster.
+func (k *Provisioner) RemoveAgentNodeForTest(
+	ctx context.Context,
+	clientset kubernetes.Interface,
+	deleteContainer func(ctx context.Context, nodeName string) error,
+	nodeName string,
+	force bool,
+) error {
+	k.clusterClient = func(context.Context, string) (kubernetes.Interface, error) {
+		return clientset, nil
+	}
+	k.deleteNodeContainer = deleteContainer
+
+	return k.removeAgentNode(ctx, "dev", nodeName, force)
 }
 
 // WithNodesForTest sets how many server and agent nodes the cluster runs.

@@ -24,48 +24,6 @@ var errDrainListBoom = errors.New("boom: list pods failed")
 // defaultDrainTimeoutForTest mirrors the unexported defaultDrainTimeout constant.
 const defaultDrainTimeoutForTest = 10 * time.Minute
 
-func TestNewDrainHelper_StaticOptions(t *testing.T) {
-	t.Parallel()
-
-	clientset := fake.NewClientset()
-	helper := talosprovisioner.NewDrainHelperForTest(
-		context.Background(), clientset, 7*time.Minute, false, io.Discard,
-	)
-
-	assert.True(t, helper.Force, "Force should be set so bare pods are drained")
-	assert.True(t, helper.IgnoreAllDaemonSets, "DaemonSet pods should be ignored")
-	assert.True(t, helper.DeleteEmptyDirData, "emptyDir-backed pods should be deletable")
-	assert.Equal(t, 7*time.Minute, helper.Timeout, "timeout should be threaded through")
-	assert.Equal(t, -1, helper.GracePeriodSeconds, "should use pod's terminationGracePeriodSeconds")
-	assert.Positive(t, helper.SkipWaitForDeleteTimeoutSeconds,
-		"already-terminating pods should not block the whole drain")
-}
-
-func TestNewDrainHelper_DisableEviction(t *testing.T) {
-	t.Parallel()
-
-	tests := []struct {
-		name            string
-		disableEviction bool
-	}{
-		{name: "graceful eviction respects PodDisruptionBudgets", disableEviction: false},
-		{name: "force deletes pods bypassing PodDisruptionBudgets", disableEviction: true},
-	}
-
-	for _, testCase := range tests {
-		t.Run(testCase.name, func(t *testing.T) {
-			t.Parallel()
-
-			helper := talosprovisioner.NewDrainHelperForTest(
-				context.Background(), fake.NewClientset(),
-				time.Minute, testCase.disableEviction, io.Discard,
-			)
-
-			assert.Equal(t, testCase.disableEviction, helper.DisableEviction)
-		})
-	}
-}
-
 func TestDrainTimeout_FallsBackToDefaultWhenUnset(t *testing.T) {
 	t.Parallel()
 

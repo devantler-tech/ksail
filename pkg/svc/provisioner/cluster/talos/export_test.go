@@ -26,7 +26,6 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
-	kubedrain "k8s.io/kubectl/pkg/drain"
 )
 
 var errUpdateApplyStepNotFoundForTest = errors.New("update apply step not found")
@@ -869,17 +868,6 @@ func (p *Provisioner) DrainTimeoutForTest() time.Duration {
 // SetDrainForceForTest sets the request-scoped drainForce flag for unit testing.
 func (p *Provisioner) SetDrainForceForTest(force bool) {
 	p.drainForce = force
-}
-
-// NewDrainHelperForTest exposes newDrainHelper for unit testing.
-func NewDrainHelperForTest(
-	ctx context.Context,
-	clientset kubernetes.Interface,
-	timeout time.Duration,
-	disableEviction bool,
-	logWriter io.Writer,
-) *kubedrain.Helper {
-	return newDrainHelper(ctx, clientset, timeout, disableEviction, logWriter)
 }
 
 // WithTalosOptsForTest sets talosOpts on the provisioner for unit testing.

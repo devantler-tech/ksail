@@ -794,6 +794,59 @@ runs:
         fi
         echo "✅ stdout held one JSON document: $(jq -c . "$STDOUT_FILE")"
 
+    - name: 🧪 K3s worker scaling converges and restores the original workers
+      if: inputs.distribution == 'K3s' && inputs.provider == 'Docker' && inputs.init == 'true' && inputs.args == ''
+      shell: bash
+      env:
+        K8S_VERSION_FLAG: ${{ steps.k8s-version-pin.outputs.flag }}
+      run: |
+        set -euo pipefail
+        # This test runs before nested clusters are created on the dedicated K3s runner.
+        cluster_name=$(timeout 30s docker ps --filter label=k3d.role=server \
+          --format '{{.Label "k3d.cluster"}}' | sort -u)
+        if [[ -z "$cluster_name" || "$cluster_name" == *$'\n'* ]]; then
+          echo "Expected exactly one running K3s cluster for the worker scaling test" >&2
+          exit 1
+        fi
+        cluster_filter="label=k3d.cluster=$cluster_name"
+
+        worker_ids() {
+          timeout 30s docker ps -aq --filter "$cluster_filter" --filter label=k3d.role=agent | sort
+        }
+
+        original_workers=$(worker_ids)
+        original_count=$(printf '%s\n' "$original_workers" | awk 'NF { n++ } END { print n+0 }')
+        target_count=$((original_count + 1))
+        read -r -a version_flags <<< "$K8S_VERSION_FLAG"
+        update=(timeout --kill-after=10s 3m ksail cluster update --force --distribution K3s --provider Docker)
+        update+=("${version_flags[@]}")
+
+        "${update[@]}" --workers "$target_count"
+        scaled_workers=$(worker_ids)
+        scaled_count=$(printf '%s\n' "$scaled_workers" | awk 'NF { n++ } END { print n+0 }')
+        if [[ "$scaled_count" -ne "$target_count" ]]; then
+          echo "Expected $target_count K3s workers after scale-up, found $scaled_count" >&2
+          exit 1
+        fi
+
+        "${update[@]}" --workers "$target_count" --output json |
+          jq -es 'length == 1 and .[0].totalChanges == 0'
+
+        "${update[@]}" --workers "$original_count"
+        restored_workers=$(worker_ids)
+        if [[ "$restored_workers" != "$original_workers" ]]; then
+          echo "K3s scale-down did not restore the original worker containers" >&2
+          exit 1
+        fi
+        # The removed worker must leave Kubernetes too. Otherwise its dead node breaks the tests below.
+        registered=$(kubectl get nodes --selector '!node-role.kubernetes.io/control-plane' --output name | awk 'NF { n++ } END { print n+0 }')
+        if [[ "$registered" -ne "$original_count" ]]; then
+          echo "Expected $original_count K3s workers in Kubernetes after scale-down, found $registered" >&2
+          kubectl get nodes >&2
+          exit 1
+        fi
+        echo "K3s added one worker, converged on the repeated update and restored the original workers."
+
     - name: 🧪 ksail cluster update — same-version Talos schematic
       id: cluster-update-schematic
       if: inputs.provider == 'Hetzner' && inputs.distribution == 'Talos' && inputs.test-talos-schematic-rollout == 'true'
