@@ -60,7 +60,10 @@ func (w *WaitingStore) Set(key Key, value string) error {
 		return ErrStoreWaiting
 	}
 
-	return store.Set(key, value) //nolint:wrapcheck // the store that answered already names the failure
+	return store.Set(
+		key,
+		value,
+	) //nolint:wrapcheck // the store that answered already names the failure
 }
 
 // Delete implements Store.
