@@ -345,7 +345,11 @@ func TestListCmd_SaysWhenDockerIsUnreachable(t *testing.T) {
 			})
 			require.NoError(t, err)
 
-			assert.Equal(t, test.warnings, strings.Count(errBuf.String(), "Docker cannot be reached"))
+			assert.Equal(
+				t,
+				test.warnings,
+				strings.Count(errBuf.String(), "Docker cannot be reached"),
+			)
 
 			var rows []jsonListRow
 
