@@ -48,9 +48,12 @@ func TestUpdateAddsTalosNodes(t *testing.T) {
 
 			newSpec := &v1alpha1.ClusterSpec{}
 			newSpec.ControlPlanes, newSpec.Workers = 1, test.workers
+
 			result := &clusterupdate.UpdateResult{}
 			if test.rolling {
-				result.RollingRecreate = []clusterupdate.Change{{Field: "provider.hetzner.workerServerType"}}
+				result.RollingRecreate = []clusterupdate.Change{
+					{Field: "provider.hetzner.workerServerType"},
+				}
 			}
 
 			require.Equal(t, test.want,

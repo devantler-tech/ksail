@@ -12,7 +12,9 @@ import (
 	"github.com/devantler-tech/ksail/v7/pkg/svc/versionresolver"
 )
 
-var errHetznerDefaultISOTooOld = errors.New("default Hetzner ISO is older than the Talos version needed for new nodes")
+var errHetznerDefaultISOTooOld = errors.New(
+	"default Hetzner ISO is older than the Talos version needed for new nodes",
+)
 
 // updateAddsTalosNodes covers scale-up and rolling replacement, the two update
 // paths that need to boot new machines.
@@ -33,7 +35,8 @@ func (p *Provisioner) checkHetznerUpdateISO(ctx context.Context, clusterName str
 	}
 
 	if version := p.PinnedDistributionVersion(); version != "" {
-		if err := validateDefaultHetznerISOVersion(version); err != nil {
+		err := validateDefaultHetznerISOVersion(version)
+		if err != nil {
 			return err
 		}
 	}
@@ -64,16 +67,23 @@ func (p *Provisioner) checkRunningTalosAgainstDefaultISO(
 	}
 
 	if len(nodes) == 0 {
-		return fmt.Errorf("verify the default Hetzner ISO against running nodes: %w", clustererr.ErrNoNodesFound)
+		return fmt.Errorf(
+			"verify the default Hetzner ISO against running nodes: %w",
+			clustererr.ErrNoNodesFound,
+		)
 	}
 
 	for _, node := range nodes {
 		version, versionErr := p.getRunningTalosVersion(ctx, node.IP)
 		if versionErr != nil {
-			return fmt.Errorf("read running Talos version to verify the default Hetzner ISO: %w", versionErr)
+			return fmt.Errorf(
+				"read running Talos version to verify the default Hetzner ISO: %w",
+				versionErr,
+			)
 		}
 
-		if err := validateDefaultHetznerISOVersion(version); err != nil {
+		err := validateDefaultHetznerISOVersion(version)
+		if err != nil {
 			return err
 		}
 	}
@@ -95,7 +105,9 @@ func validateDefaultHetznerISOVersion(target string) error {
 	if isoVersion.Less(targetVersion) {
 		return fmt.Errorf(
 			"%w: ISO boots %s, cluster requires %s; configure a Talos snapshot or a matching custom ISO",
-			errHetznerDefaultISOTooOld, v1alpha1.DefaultHetznerTalosVersion, target,
+			errHetznerDefaultISOTooOld,
+			v1alpha1.DefaultHetznerTalosVersion,
+			target,
 		)
 	}
 
