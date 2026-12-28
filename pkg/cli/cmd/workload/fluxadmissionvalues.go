@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"github.com/devantler-tech/ksail/v7/pkg/svc/fluxsubst"
+	"github.com/devantler-tech/ksail/v7/pkg/svc/gitops/kyvernopolicy"
 	"github.com/devantler-tech/ksail/v7/pkg/svc/gitops/render"
 	kustomizev1 "github.com/fluxcd/kustomize-controller/api/v1"
 	"github.com/fluxcd/pkg/envsubst"
@@ -33,6 +34,7 @@ var (
 func fluxAdmissionValues(
 	kustomization *kustomizev1.Kustomization,
 	documents []map[string]any,
+	engine *kyvernopolicy.Engine,
 ) map[string]string {
 	values := map[string]string{}
 	if kustomization.Spec.PostBuild == nil {
@@ -40,6 +42,12 @@ func fluxAdmissionValues(
 	}
 
 	for _, source := range kustomization.Spec.PostBuild.SubstituteFrom {
+		if source.Kind == "ConfigMap" && sourceMayMutate(source.Name, kustomization.Namespace, documents, engine) {
+			clear(values)
+
+			continue
+		}
+
 		names, complete := sourceVariables(source, kustomization.Namespace, documents)
 		if !complete {
 			clear(values)
@@ -91,11 +99,19 @@ func fluxConfigMapValues(name, namespace string, documents []map[string]any) map
 	return values
 }
 
-func fluxConfigMapSourceData(name, namespace string, document map[string]any) map[string]string {
-	object := unstructured.Unstructured{Object: document}
+// A potentially mutated source does not establish values or a complete key set.
+func sourceMayMutate(
+	name, namespace string,
+	documents []map[string]any,
+	engine *kyvernopolicy.Engine,
+) bool {
+	return engine != nil && slices.ContainsFunc(documents, func(document map[string]any) bool {
+		return isFluxConfigMapSource(name, namespace, document) && engine.MayMutateAdmission(document)
+	})
+}
 
-	applies, _ := howFluxApplies(object.GetAnnotations())
-	if !applies || !matchesSubstitutionSource(&object, "ConfigMap", namespace, name) {
+func fluxConfigMapSourceData(name, namespace string, document map[string]any) map[string]string {
+	if !isFluxConfigMapSource(name, namespace, document) {
 		return nil
 	}
 
@@ -105,6 +121,13 @@ func fluxConfigMapSourceData(name, namespace string, document map[string]any) ma
 	}
 
 	return data
+}
+
+func isFluxConfigMapSource(name, namespace string, document map[string]any) bool {
+	object := unstructured.Unstructured{Object: document}
+	applies, _ := howFluxApplies(object.GetAnnotations())
+
+	return applies && matchesSubstitutionSource(&object, "ConfigMap", namespace, name)
 }
 
 // A pair of escaped dollars takes precedence over a bare reference.
@@ -244,7 +267,7 @@ type fluxAdmissionVariant struct {
 func (v *kustomizationValidator) fluxAdmissionVariants(
 	ctx context.Context,
 ) (map[string][]fluxAdmissionVariant, error) {
-	applications, err := v.fluxAdmissionApplications()
+	applications, err := v.fluxAdmissionApplications(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -293,12 +316,14 @@ func (v *kustomizationValidator) fluxAdmissionData(
 
 	var schemaOptions *fluxsubst.SchemaOptions
 
+	opts := v.opts
 	if v.renderer != nil && v.renderer.validationOptions != nil {
-		opts := v.renderer.validationOptions
-		schemaOptions = &fluxsubst.SchemaOptions{
-			SchemaLocations: opts.SchemaLocations, SchemaLocationsOnly: opts.SchemaLocationsOnly,
-			Strict: opts.Strict, CacheDirectory: opts.CacheDirectory,
-		}
+		opts = v.renderer.validationOptions
+	}
+
+	if opts != nil {
+		resolved := fluxValidationSchemaOptions(opts)
+		schemaOptions = &resolved
 	}
 
 	data, err := substituteFluxAdmission(binding.raw, values, schemaOptions, false)

@@ -222,3 +222,132 @@ func TestValidateFluxAdmissionUsesParentOutput(t *testing.T) {
 		})
 	}
 }
+
+func TestValidateFluxAdmissionIgnoresPossiblyMutatedSourceValues(t *testing.T) {
+	t.Parallel()
+
+	const mutation = `apiVersion: kyverno.io/v1
+kind: ClusterPolicy
+metadata:
+  name: set-production-replicas
+spec:
+  rules:
+    - name: set-replicas
+      match:
+        any:
+          - resources:
+              kinds:
+                - ConfigMap
+              names:
+                - variables
+      mutate:
+        patchStrategicMerge:
+          data:
+            replicas: "2"
+`
+
+	files := admissionValueTree("2")
+	files["clusters/prod/kustomization.yaml"] = kustomizationOf(
+		"policy.yaml", "apps.yaml", "variables.yaml", "mutation.yaml",
+	)
+	files["clusters/prod/variables.yaml"] = variablesSource("ConfigMap", "data:\n  replicas: '1'\n")
+	files["clusters/prod/mutation.yaml"] = mutation
+
+	_, err := runBindingValidate(t, writeTree(t, files))
+	require.NoError(t, err, "pre-admission ConfigMap data cannot override the offline fallback")
+
+	files["clusters/prod/mutation.yaml"] = strings.ReplaceAll(mutation, "variables", "other")
+	_, err = runBindingValidate(t, writeTree(t, files))
+	require.ErrorIs(t, err, workload.ErrKyvernoPolicyViolation)
+}
+
+//nolint:paralleltest // The schema helper isolates process-wide cache paths.
+func TestValidateFluxAdmissionUsesSelectedSchemaWithoutHelm(t *testing.T) {
+	seedSuppliedTypesCache(t)
+	location := suppliedTypesLocation(t, "local")
+
+	const policy = `apiVersion: kyverno.io/v1
+kind: ClusterPolicy
+metadata:
+  name: require-typed-placeholder
+spec:
+  validationFailureAction: Enforce
+  rules:
+    - name: check-size
+      match:
+        any:
+          - resources:
+              kinds:
+                - SuppliedTypes
+      validate:
+        message: "The size placeholder must be zero"
+        pattern:
+          spec:
+            size: 0
+`
+	manifest := strings.Replace(
+		typedLocationManifest, "\nspec:\n", "\n  annotations:\n    region: '${region:=us}'\nspec:\n", 1,
+	)
+	files := map[string]string{
+		"clusters/prod/kustomization.yaml": kustomizationOf("apps.yaml", "policy.yaml", "variables.yaml"),
+		"clusters/prod/apps.yaml": fluxKustomization(
+			"apps", "flux-system", "./apps", variablesFrom("Secret"),
+		) + "    substitute:\n      region: eu\n",
+		"clusters/prod/policy.yaml": policy,
+		"clusters/prod/variables.yaml": variablesSource(
+			"Secret", "stringData:\n  SIZE: ENC[fixture]\n  ENABLED: ENC[fixture]\n",
+		),
+		"apps/kustomization.yaml": kustomizationOf("widget.yaml"),
+		"apps/widget.yaml":        manifest,
+	}
+
+	_, err := runValidate(t, writeTree(t, files), "--kyverno-policies", "--skip-helm-render",
+		"--schema-location-mode", "only", "--schema-location", location)
+	require.NoError(t, err, "the selected schema types the placeholder used during admission")
+}
+
+func TestValidateFluxAdmissionKeepsHelmRenderedChildren(t *testing.T) {
+	t.Parallel()
+
+	chart := writeTree(t, map[string]string{
+		"Chart.yaml":          "apiVersion: v2\nname: bindings\nversion: 0.1.0\n",
+		"templates/apps.yaml": fluxKustomization("apps", "flux-system", "./apps", ""),
+	})
+	const release = `apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: bindings
+  namespace: flux-system
+  annotations:
+    region: '${region:=us}'
+spec:
+  interval: 5m
+  chartRef:
+    kind: OCIRepository
+    name: bindings
+`
+	const repository = `apiVersion: source.toolkit.fluxcd.io/v1
+kind: OCIRepository
+metadata:
+  name: bindings
+  namespace: flux-system
+spec:
+  interval: 5m
+  url: `
+	files := map[string]string{
+		"clusters/prod/kustomization.yaml": kustomizationOf("parent.yaml", "policy.yaml"),
+		"clusters/prod/parent.yaml": fluxKustomization(
+			"parent", "flux-system", "./parent", "  postBuild:\n    substitute:\n      region: eu\n",
+		),
+		"clusters/prod/policy.yaml": requireProductionSettingsPolicy,
+		"parent/kustomization.yaml": kustomizationOf("helmrelease.yaml", "ocirepository.yaml"),
+		"parent/helmrelease.yaml":   release,
+		"parent/ocirepository.yaml": repository + chart + "\n",
+		"apps/kustomization.yaml":   kustomizationOf("settings.yaml"),
+		"apps/settings.yaml":        environmentSettingsConfig,
+	}
+
+	_, err := runValidate(t, writeTree(t, files), "--kyverno-policies",
+		"--schema-location-mode", "only", "--schema-location", t.TempDir())
+	require.NoError(t, err, "substitution in the HelmRelease preserves the rendered Flux child")
+}

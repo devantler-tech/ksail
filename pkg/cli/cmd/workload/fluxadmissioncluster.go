@@ -2,10 +2,13 @@ package workload
 
 import (
 	"bytes"
+	"context"
 	"fmt"
 	"maps"
 	"reflect"
 	"slices"
+
+	"github.com/devantler-tech/ksail/v7/pkg/svc/gitops/kyvernopolicy"
 
 	kustomizev1 "github.com/fluxcd/kustomize-controller/api/v1"
 )
@@ -15,7 +18,7 @@ type fluxAdmissionApplication struct {
 	values  map[string]string
 }
 
-func (v *kustomizationValidator) fluxAdmissionApplications() (
+func (v *kustomizationValidator) fluxAdmissionApplications(ctx context.Context) (
 	map[string][]fluxAdmissionApplication, error,
 ) {
 	deliveries := v.fluxDeliveries()
@@ -23,7 +26,7 @@ func (v *kustomizationValidator) fluxAdmissionApplications() (
 	applications := map[string][]fluxAdmissionApplication{}
 
 	for _, root := range slices.Sorted(maps.Keys(roots)) {
-		cluster, err := v.resolveFluxAdmissionCluster(root, deliveries)
+		cluster, err := v.resolveFluxAdmissionCluster(ctx, root, deliveries)
 		if err != nil {
 			return nil, fmt.Errorf(
 				"resolve values for Flux cluster %s: %w",
@@ -44,12 +47,17 @@ func (v *kustomizationValidator) fluxAdmissionApplications() (
 // a substituted child or ConfigMap supplies its actual values to the next round.
 // Start with the schema-pass graph and resolve a separate graph for each cluster.
 func (v *kustomizationValidator) resolveFluxAdmissionCluster(
+	ctx context.Context,
 	root string,
 	initial map[string]fluxDelivery,
 ) (map[string][]fluxAdmissionApplication, error) {
 	deliveries := initial
 	for range maxFluxBindingRounds {
-		applications := v.clusterFluxApplications(root, deliveries)
+		applications, err := v.clusterFluxApplications(root, deliveries)
+		if err != nil {
+			return nil, err
+		}
+
 		next := maps.Clone(initial)
 
 		for dir, entries := range applications {
@@ -62,7 +70,7 @@ func (v *kustomizationValidator) resolveFluxAdmissionCluster(
 				continue
 			}
 
-			delivery, err := v.substitutedFluxDelivery(binding, initial[dir], entries)
+			delivery, err := v.substitutedFluxDelivery(ctx, binding, initial[dir], entries)
 			if err != nil {
 				return nil, err
 			}
@@ -83,13 +91,18 @@ func (v *kustomizationValidator) resolveFluxAdmissionCluster(
 func (v *kustomizationValidator) clusterFluxApplications(
 	root string,
 	deliveries map[string]fluxDelivery,
-) map[string][]fluxAdmissionApplication {
+) (map[string][]fluxAdmissionApplication, error) {
 	reached := reachedFolders(deliveries, root, false)
 
 	var documents []map[string]any
 
 	for _, dir := range reached {
 		documents = append(documents, deliveries[dir].documents...)
+	}
+
+	engine, err := v.fluxSourceMutationEngine(documents)
+	if err != nil {
+		return nil, err
 	}
 
 	cluster := relativeTo(v.dirPath, root)
@@ -101,17 +114,18 @@ func (v *kustomizationValidator) clusterFluxApplications(
 				if isActive(kustomization) {
 					applications[target] = append(applications[target], fluxAdmissionApplication{
 						cluster: cluster,
-						values:  fluxAdmissionValues(kustomization, documents),
+						values:  fluxAdmissionValues(kustomization, documents, engine),
 					})
 				}
 			}
 		}
 	}
 
-	return applications
+	return applications, nil
 }
 
 func (v *kustomizationValidator) substitutedFluxDelivery(
+	ctx context.Context,
 	binding *fluxBinding,
 	initial fluxDelivery,
 	entries []fluxAdmissionApplication,
@@ -130,7 +144,7 @@ func (v *kustomizationValidator) substitutedFluxDelivery(
 			return fluxDelivery{}, binding.wrap(err)
 		}
 
-		data, err = withCommonMetadata(data, binding.object)
+		data, err = v.renderFluxSourceDelivery(ctx, data, binding)
 		if err != nil {
 			return fluxDelivery{}, binding.wrap(err)
 		}
@@ -149,6 +163,48 @@ func (v *kustomizationValidator) substitutedFluxDelivery(
 	}
 
 	return fluxDelivery{documents: documents, applies: applies}, nil
+}
+
+func (v *kustomizationValidator) fluxSourceMutationEngine(
+	documents []map[string]any,
+) (*kyvernopolicy.Engine, error) {
+	var split kyvernoSplit
+
+	for _, document := range documents {
+		if !kyvernopolicy.IsPolicy(document) {
+			continue
+		}
+
+		policy, err := kyvernopolicy.DecodePolicy(document)
+		if err != nil {
+			return nil, fmt.Errorf("load Kyverno policy for Flux sources: %w", err)
+		}
+
+		if policy.GetSpec().HasMutateStandard() {
+			split.policies = append(split.policies, policy)
+		}
+	}
+
+	if len(split.policies) == 0 {
+		return nil, nil
+	}
+
+	return newKyvernoEngine(split, v.apiCallResponses), nil
+}
+
+func (v *kustomizationValidator) renderFluxSourceDelivery(
+	ctx context.Context, data []byte, binding *fluxBinding,
+) ([]byte, error) {
+	if v.renderer == nil {
+		return withCommonMetadata(data, binding.object)
+	}
+
+	result, err := v.renderer.renderExpanded(ctx, data)
+	if err != nil {
+		return nil, err
+	}
+
+	return finishFluxAdmissionRender(result, binding)
 }
 
 // The bindings model composition and identity from the schema-pass graph.
