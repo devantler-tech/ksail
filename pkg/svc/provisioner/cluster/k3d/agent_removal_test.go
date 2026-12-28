@@ -125,7 +125,8 @@ func TestProvisioner_RemoveAgentNode_DrainFails(t *testing.T) {
 	}
 }
 
-// When the container cannot be deleted, the worker still runs, so its Kubernetes node must stay.
+// When the container cannot be deleted, the worker still runs, so its Kubernetes node must stay and
+// take new pods again.
 func TestProvisioner_RemoveAgentNode_ContainerStays(t *testing.T) {
 	t.Parallel()
 
@@ -138,6 +139,39 @@ func TestProvisioner_RemoveAgentNode_ContainerStays(t *testing.T) {
 	)
 	require.ErrorIs(t, err, errAgentRemoval)
 
-	_, err = clientset.CoreV1().Nodes().Get(t.Context(), removedAgent, metav1.GetOptions{})
+	node, err := clientset.CoreV1().Nodes().Get(t.Context(), removedAgent, metav1.GetOptions{})
 	require.NoError(t, err)
+	assert.False(t, node.Spec.Unschedulable)
+}
+
+// Once the container is gone, no later update finds the node. So the node must go even when the update
+// is cancelled at that moment and the API server fails once.
+func TestProvisioner_RemoveAgentNode_CancelledAfterContainer(t *testing.T) {
+	t.Parallel()
+
+	clientset := agentWithPod()
+	tries := 0
+
+	clientset.PrependReactor(
+		"delete", "nodes",
+		func(clienttesting.Action) (bool, runtime.Object, error) {
+			tries++
+
+			return tries == 1, nil, errAgentRemoval
+		},
+	)
+
+	ctx, cancel := context.WithCancel(t.Context())
+	err := k3dprovisioner.NewProvisioner(nil, "").RemoveAgentNodeForTest(
+		ctx, clientset,
+		func(context.Context, string) error {
+			cancel()
+
+			return nil
+		},
+		removedAgent, false,
+	)
+	require.NoError(t, err)
+	assert.Equal(t, 2, tries)
+	requireNoNode(t, clientset)
 }
