@@ -2074,9 +2074,9 @@ github.com/aws/aws-sdk-go-v2/internal/v4a/internal/v4
 Material: m1d7f646279c6049a (license), SHA-256 cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30
 Files: LICENSE.txt
 
-Component: github.com/aws/aws-sdk-go-v2/service/cloudformation@v1.89.2
-Source: https://proxy.golang.org/github.com/aws/aws-sdk-go-v2/service/cloudformation/@v/v1.89.2.zip
-Selected Go source checksum: h1:GCVStbs1TcndSh6JtzkaG3WRfi/fB1eTx/c9mEseE28=
+Component: github.com/aws/aws-sdk-go-v2/service/cloudformation@v1.90.0
+Source: https://proxy.golang.org/github.com/aws/aws-sdk-go-v2/service/cloudformation/@v/v1.90.0.zip
+Selected Go source checksum: h1:uN96W1drmIDPmMMxDqIAmQ1SU2jGKVQy8fq7uVPIHu0=
 Raw classifier detections: Apache-2.0
 Effective package-admission terms: Apache-2.0
 Packages:
@@ -2978,9 +2978,9 @@ Material: mc7c0f0bbccab9fa6 (license), SHA-256 24f9c32c2d3b165c1f9eb4a8aa2c58241
 Files: LICENSE
 Material: me629e4479dce0ce4 (copyright-header), SHA-256 b4116ba75b316331c60e901741f228b17a0d5a941c07184bf1095ec21dc15825
 
-Component: github.com/coder/websocket@v1.8.16
-Source: https://proxy.golang.org/github.com/coder/websocket/@v/v1.8.16.zip
-Selected Go source checksum: h1:3u7G2/C4IF5ncN2CgWFzJDxi6r2YcAkrH4iuhW9Ufwo=
+Component: github.com/coder/websocket@v1.8.17
+Source: https://proxy.golang.org/github.com/coder/websocket/@v/v1.8.17.zip
+Selected Go source checksum: h1:nA5x7JVYEZI8GU0EG97skw9fhLA7pmsODOSM8En1JdU=
 Raw classifier detections: ISC
 Effective package-admission terms: ISC
 Packages:
@@ -5081,9 +5081,9 @@ github.com/go-test/deep
 Material: m8e387ae49b2c8d6d (license), SHA-256 7844917e4970db8f396a9ba12a77e40f5df0999854ccac7d29e814f7f991ce67
 Files: LICENSE
 
-Component: github.com/go-viper/mapstructure/v2@v2.5.0
-Source: https://proxy.golang.org/github.com/go-viper/mapstructure/v2/@v/v2.5.0.zip
-Selected Go source checksum: h1:vM5IJoUAy3d7zRSVtIwQgBj7BiWtMPfmPEgAXnvj1Ro=
+Component: github.com/go-viper/mapstructure/v2@v2.6.0
+Source: https://proxy.golang.org/github.com/go-viper/mapstructure/v2/@v/v2.6.0.zip
+Selected Go source checksum: h1:UMNJPL8AWYJALWOsrdHf90VZIHi0WB1ICFrIlbUrtWs=
 Raw classifier detections: MIT
 Effective package-admission terms: MIT
 Packages:
