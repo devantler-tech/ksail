@@ -12,7 +12,7 @@ import (
 	configdoc "github.com/siderolabs/talos/pkg/machinery/config/config"
 	"github.com/siderolabs/talos/pkg/machinery/config/container"
 	"github.com/siderolabs/talos/pkg/machinery/config/encoder"
-	"go.yaml.in/yaml/v3"
+	"gopkg.in/yaml.v3"
 )
 
 type machineConfigDocumentID struct {
@@ -76,9 +76,9 @@ func redactedMachineDocuments(
 	result := make(map[machineConfigDocumentID]map[string]any, len(documents))
 
 	for _, document := range documents {
-		id := machineConfigDocumentID{apiVersion: document.APIVersion(), kind: document.Kind()}
+		documentID := machineConfigDocumentID{apiVersion: document.APIVersion(), kind: document.Kind()}
 		if named, ok := document.(configdoc.NamedDocument); ok {
-			id.name = named.Name()
+			documentID.name = named.Name()
 		}
 
 		config, err := container.New(document)
@@ -92,11 +92,12 @@ func redactedMachineDocuments(
 		}
 
 		var settings map[string]any
-		if err := yaml.Unmarshal(encoded, &settings); err != nil {
+		err = yaml.Unmarshal(encoded, &settings)
+		if err != nil {
 			return nil, fmt.Errorf("read redacted machine config settings: %w", err)
 		}
 
-		result[id] = settings
+		result[documentID] = settings
 	}
 
 	return result, nil
