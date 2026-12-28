@@ -4,6 +4,7 @@ import (
 	"context"
 	"io"
 	"net"
+	"path/filepath"
 	"testing"
 
 	"github.com/devantler-tech/ksail/v7/pkg/svc/provisioner/cluster/clusterupdate"
@@ -106,4 +107,23 @@ func TestWaitForNewHetznerNodesReachable_WaitsAndSurfacesFailure(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), talosprovisioner.RoleWorker,
 		"error should name the role of the nodes that never became reachable")
+}
+
+func TestRemoveHetznerWorkersPreservesServerWithoutKubernetesAccess(t *testing.T) {
+	t.Parallel()
+
+	transport := &membershipCloudTransport{worker: true, address: "192.0.2.1"}
+	kubeconfig := filepath.Join(t.TempDir(), "missing-kubeconfig")
+	provisioner := talosprovisioner.NewProvisioner(
+		nil, talosprovisioner.NewOptions().WithKubeconfigPath(kubeconfig),
+	).WithInfraProvider(newMembershipCloud(transport)).WithLogWriter(io.Discard)
+
+	result := clusterupdate.NewEmptyUpdateResult()
+	err := provisioner.RemoveHetznerNodesForTest(
+		t.Context(), "scale-cluster", talosprovisioner.RoleWorker, 1, result,
+	)
+
+	require.ErrorContains(t, err, "kubeconfig")
+	assert.Empty(t, transport.writes, "worker removal must check storage before a cloud write")
+	assert.Empty(t, result.AppliedChanges)
 }
