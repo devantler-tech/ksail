@@ -23,17 +23,15 @@ name: 🔍 CodeQL
 # coverage while measuring each extractor command's peak RSS and elapsed time. Those
 # measurements are not whole-job memory peaks and do not establish why managed runners
 # receive shutdown signals; the termination cause remains unresolved in #7131. No CodeQL
-# `ram` or `threads` override is set. The owned workflow supports normal failed-job retries;
-# managed Code Quality remains a separate required check.
+# `ram` or `threads` override is set. This workflow supports normal failed-job retries.
 # The Go evidence guard rejects failed-project extraction diagnostics even when
 # Autobuild and analysis succeed, then requires real CLI, desktop, adapter and authenticated
 # dependency function bodies.
 #
-# Before it extracts, the Go autobuilder runs plain `make` at the repository root, here and in
-# the managed Code Quality job alike. The Makefile routes that call to
-# `.github/scripts/codeql-autobuild-prepare.sh`, which adds swap on a GitHub-hosted runner and
-# writes memory samples to the job log until the autobuilder exits. In the managed job that is
-# the only place the repository can act, so it is where the runner's memory can be observed.
+# Before it extracts, the Go autobuilder runs plain `make` at the repository root.
+# The Makefile routes that call to `.github/scripts/codeql-autobuild-prepare.sh`,
+# which adds swap on a GitHub-hosted runner and writes memory samples to the job
+# log until the autobuilder exits.
 #
 # Languages: actions, Go and JavaScript/TypeScript. It runs two sets of queries:
 #
@@ -43,8 +41,9 @@ name: 🔍 CodeQL
 #   Action rejects `analysis-kinds: code-quality` here). This workflow does run for forks, so the
 #   same rules apply to a contributor's pull request (devantler-tech/monorepo#5686).
 #
-# The "Require code scanning results" ruleset requires this scan and blocks on every new alert, of
-# either set. The "Require code quality results" ruleset still waits for the managed check.
+# The "Require code scanning results" ruleset blocks on new alerts from either set.
+# KSail is excluded from the separate managed Code Quality ruleset because this
+# workflow runs the same quality queries for branches and forks.
 
 on:
   push:
