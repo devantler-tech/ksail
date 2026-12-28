@@ -42,7 +42,8 @@ func fluxAdmissionValues(
 	}
 
 	for _, source := range kustomization.Spec.PostBuild.SubstituteFrom {
-		if source.Kind == "ConfigMap" && sourceMayMutate(source.Name, kustomization.Namespace, documents, engine) {
+		if source.Kind == "ConfigMap" &&
+			sourceMayMutate(source.Name, kustomization.Namespace, documents, engine) {
 			clear(values)
 
 			continue
@@ -106,7 +107,8 @@ func sourceMayMutate(
 	engine *kyvernopolicy.Engine,
 ) bool {
 	return engine != nil && slices.ContainsFunc(documents, func(document map[string]any) bool {
-		return isFluxConfigMapSource(name, namespace, document) && engine.MayMutateAdmission(document)
+		return isFluxConfigMapSource(name, namespace, document) &&
+			engine.MayMutateAdmission(document)
 	})
 }
 

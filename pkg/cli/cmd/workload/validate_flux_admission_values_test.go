@@ -285,11 +285,19 @@ spec:
           spec:
             size: 0
 `
+
 	manifest := strings.Replace(
-		typedLocationManifest, "\nspec:\n", "\n  annotations:\n    region: '${region:=us}'\nspec:\n", 1,
+		typedLocationManifest,
+		"\nspec:\n",
+		"\n  annotations:\n    region: '${region:=us}'\nspec:\n",
+		1,
 	)
 	files := map[string]string{
-		"clusters/prod/kustomization.yaml": kustomizationOf("apps.yaml", "policy.yaml", "variables.yaml"),
+		"clusters/prod/kustomization.yaml": kustomizationOf(
+			"apps.yaml",
+			"policy.yaml",
+			"variables.yaml",
+		),
 		"clusters/prod/apps.yaml": fluxKustomization(
 			"apps", "flux-system", "./apps", variablesFrom("Secret"),
 		) + "    substitute:\n      region: eu\n",
@@ -313,7 +321,9 @@ func TestValidateFluxAdmissionKeepsHelmRenderedChildren(t *testing.T) {
 		"Chart.yaml":          "apiVersion: v2\nname: bindings\nversion: 0.1.0\n",
 		"templates/apps.yaml": fluxKustomization("apps", "flux-system", "./apps", ""),
 	})
-	const release = `apiVersion: helm.toolkit.fluxcd.io/v2
+
+	const (
+		release = `apiVersion: helm.toolkit.fluxcd.io/v2
 kind: HelmRelease
 metadata:
   name: bindings
@@ -326,7 +336,7 @@ spec:
     kind: OCIRepository
     name: bindings
 `
-	const repository = `apiVersion: source.toolkit.fluxcd.io/v1
+		repository = `apiVersion: source.toolkit.fluxcd.io/v1
 kind: OCIRepository
 metadata:
   name: bindings
@@ -334,10 +344,15 @@ metadata:
 spec:
   interval: 5m
   url: `
+	)
+
 	files := map[string]string{
 		"clusters/prod/kustomization.yaml": kustomizationOf("parent.yaml", "policy.yaml"),
 		"clusters/prod/parent.yaml": fluxKustomization(
-			"parent", "flux-system", "./parent", "  postBuild:\n    substitute:\n      region: eu\n",
+			"parent",
+			"flux-system",
+			"./parent",
+			"  postBuild:\n    substitute:\n      region: eu\n",
 		),
 		"clusters/prod/policy.yaml": requireProductionSettingsPolicy,
 		"parent/kustomization.yaml": kustomizationOf("helmrelease.yaml", "ocirepository.yaml"),
