@@ -96,6 +96,29 @@ func TestValidateFluxAdmissionUnreadableSecretKeepsFallback(t *testing.T) {
 	require.NoError(t, err)
 }
 
+// Flux decrypts the value first, so its committed text must not reach a policy.
+// A key SOPS left readable is still the value the cluster uses.
+func TestValidateFluxAdmissionKeepsFallbackForEncryptedConfigMapValue(t *testing.T) {
+	t.Parallel()
+
+	const encrypted = "  other: ENC[AES256_GCM,data:Zg==,type:str]\nsops:\n  mac: fixture\n"
+
+	files := admissionValueTree("2")
+	files["clusters/prod/variables.yaml"] = variablesSource(
+		"ConfigMap",
+		"data:\n  replicas: ENC[AES256_GCM,data:Zg==,type:str]\n"+encrypted,
+	)
+	_, err := runBindingValidate(t, writeTree(t, files))
+	require.NoError(t, err, "an encrypted value is unknown, so the default applies")
+
+	files["clusters/prod/variables.yaml"] = variablesSource(
+		"ConfigMap",
+		"data:\n  replicas: '1'\n"+encrypted,
+	)
+	_, err = runBindingValidate(t, writeTree(t, files))
+	require.ErrorIs(t, err, workload.ErrKyvernoPolicyViolation)
+}
+
 func TestValidateFluxAdmissionKeepsBareSecretPlaceholderWithInlineValue(t *testing.T) {
 	t.Parallel()
 

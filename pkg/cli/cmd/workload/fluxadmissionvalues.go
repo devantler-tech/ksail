@@ -66,7 +66,7 @@ func fluxAdmissionValues(
 	for key, value := range kustomization.Spec.PostBuild.Substitute {
 		// Source discovery leaves unresolved parent references in child values.
 		// They override earlier sources without establishing a usable value.
-		if strings.Contains(value, "${") {
+		if strings.Contains(value, "${") || isSOPSCiphertext(value) {
 			delete(values, key)
 
 			continue
@@ -86,7 +86,9 @@ func fluxConfigMapValues(name, namespace string, documents []map[string]any) map
 
 	for _, document := range documents {
 		for key, contents := range fluxConfigMapSourceData(name, namespace, document) {
-			if strings.Contains(contents, "${") && !fluxsubst.SubstitutionDisabled(document) {
+			unresolved := strings.Contains(contents, "${") &&
+				!fluxsubst.SubstitutionDisabled(document)
+			if unresolved || isSOPSCiphertext(contents) {
 				ambiguous[key] = true
 
 				continue
@@ -106,6 +108,13 @@ func fluxConfigMapValues(name, namespace string, documents []map[string]any) map
 	}
 
 	return values
+}
+
+// Flux decrypts a SOPS-encrypted value before it substitutes it, so the committed
+// text is not the value the cluster uses. SOPS can leave other keys of the same
+// document readable, and those stay known.
+func isSOPSCiphertext(value string) bool {
+	return strings.HasPrefix(value, "ENC[AES256_GCM,")
 }
 
 // A potentially mutated source does not establish values or a complete key set.
