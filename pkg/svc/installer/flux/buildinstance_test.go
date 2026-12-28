@@ -30,22 +30,6 @@ func TestBuildExternalRegistryURL_Formats(t *testing.T) {
 			wantTag:    "v2.0.0",
 		},
 		{
-			name: "registry with a custom HTTPS port",
-			registry: v1alpha1.LocalRegistry{
-				Registry: "user:pass@registry.example.com:5000/org/repo:staging",
-			},
-			wantURL:    "oci://registry.example.com:5000/org/repo",
-			wantSecret: fluxinstaller.ExternalRegistrySecretName,
-			wantTag:    "staging",
-		},
-		{
-			name: "registry with an explicit default HTTPS port",
-			registry: v1alpha1.LocalRegistry{
-				Registry: "registry.example.com:443/org/repo",
-			},
-			wantURL: "oci://registry.example.com/org/repo",
-		},
-		{
 			name: "docker.io registry",
 			registry: v1alpha1.LocalRegistry{
 				Registry: "docker.io/library/nginx",
@@ -86,6 +70,35 @@ func TestBuildExternalRegistryURL_Formats(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestBuildExternalRegistryURL_ExplicitHTTPSPorts(t *testing.T) {
+	t.Parallel()
+
+	t.Run("custom port and credentials", func(t *testing.T) {
+		t.Parallel()
+
+		registry := v1alpha1.LocalRegistry{
+			Registry: "user:pass@registry.example.com:5000/org/repo:staging",
+		}
+
+		url, secret, tag := fluxinstaller.BuildExternalRegistryURL(registry)
+
+		assert.Equal(t, "oci://registry.example.com:5000/org/repo", url)
+		assert.Equal(t, fluxinstaller.ExternalRegistrySecretName, secret)
+		assert.Equal(t, "staging", tag)
+	})
+
+	t.Run("default port", func(t *testing.T) {
+		t.Parallel()
+
+		registry := v1alpha1.LocalRegistry{Registry: "registry.example.com:443/org/repo"}
+
+		url, secret, _ := fluxinstaller.BuildExternalRegistryURL(registry)
+
+		assert.Equal(t, "oci://registry.example.com/org/repo", url)
+		assert.Empty(t, secret)
+	})
 }
 
 func TestBuildInstance_MinimalConfig(t *testing.T) {
