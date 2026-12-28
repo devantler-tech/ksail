@@ -26,6 +26,7 @@ func (s *slowStore) Get(key credentials.Key) (string, bool, error) {
 		<-s.goOn
 	}
 
+	//nolint:wrapcheck // The test needs the store's own answer.
 	return s.MemoryStore.Get(key)
 }
 

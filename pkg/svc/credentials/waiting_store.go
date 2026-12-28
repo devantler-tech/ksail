@@ -50,7 +50,8 @@ func (w *WaitingStore) Get(key Key) (string, bool, error) {
 		return "", false, nil
 	}
 
-	return store.Get(key) //nolint:wrapcheck // the store that answered already names the failure
+	//nolint:wrapcheck // The store that answered already names the failure.
+	return store.Get(key)
 }
 
 // Set implements Store.
@@ -60,10 +61,8 @@ func (w *WaitingStore) Set(key Key, value string) error {
 		return ErrStoreWaiting
 	}
 
-	return store.Set(
-		key,
-		value,
-	) //nolint:wrapcheck // the store that answered already names the failure
+	//nolint:wrapcheck // The store that answered already names the failure.
+	return store.Set(key, value)
 }
 
 // Delete implements Store.
@@ -73,7 +72,8 @@ func (w *WaitingStore) Delete(key Key) error {
 		return ErrStoreWaiting
 	}
 
-	return store.Delete(key) //nolint:wrapcheck // the store that answered already names the failure
+	//nolint:wrapcheck // The store that answered already names the failure.
+	return store.Delete(key)
 }
 
 // answered returns the store without holding the lock during its calls, which can take long.
