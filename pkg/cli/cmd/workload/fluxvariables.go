@@ -505,8 +505,7 @@ func sourceVariables(
 
 	for _, document := range documents {
 		object := unstructured.Unstructured{Object: document}
-		if object.GetAPIVersion() != "v1" || object.GetKind() != source.Kind ||
-			object.GetName() != source.Name || object.GetNamespace() != namespace {
+		if !matchesSubstitutionSource(&object, source.Kind, namespace, source.Name) {
 			continue
 		}
 
@@ -523,6 +522,11 @@ func sourceVariables(
 	}
 
 	return names, found && !partial
+}
+
+func matchesSubstitutionSource(object *unstructured.Unstructured, kind, namespace, name string) bool {
+	return object.GetAPIVersion() == "v1" && object.GetKind() == kind &&
+		object.GetName() == name && object.GetNamespace() == namespace
 }
 
 // howFluxApplies reports whether Flux certainly applies an object with annotations,

@@ -20,6 +20,12 @@ import (
 	"sigs.k8s.io/yaml"
 )
 
+var (
+	errFluxAdmissionInput    = errors.New("cannot read Flux document before substitution")
+	errFluxAdmissionTemplate = errors.New("cannot evaluate Flux post-build substitution")
+	errFluxAdmissionOutput   = errors.New("flux post-build substitution produced invalid YAML")
+)
+
 // fluxAdmissionValues holds only values that are known before contacting a cluster.
 // A later source can override an earlier one. When the source is unreadable, its
 // keys cannot be used to claim a specific value, even if an earlier source had it.
@@ -59,8 +65,7 @@ func fluxConfigMapValues(name, namespace string, documents []map[string]any) map
 
 	for _, document := range documents {
 		object := unstructured.Unstructured{Object: document}
-		if object.GetAPIVersion() != "v1" || object.GetKind() != "ConfigMap" ||
-			object.GetName() != name || object.GetNamespace() != namespace {
+		if !matchesSubstitutionSource(&object, "ConfigMap", namespace, name) {
 			continue
 		}
 
@@ -108,8 +113,9 @@ func substituteFluxAdmission(raw []byte, values map[string]string) ([]byte, erro
 		}
 
 		var object map[string]any
-		if err := yaml.Unmarshal(document, &object); err != nil {
-			return nil, errors.New("cannot read Flux document before substitution")
+		err = yaml.Unmarshal(document, &object)
+		if err != nil {
+			return nil, errFluxAdmissionInput
 		}
 		if len(object) == 0 {
 			continue
@@ -125,12 +131,12 @@ func substituteFluxAdmission(raw []byte, values map[string]string) ([]byte, erro
 			return values[name], true
 		})
 		if err != nil {
-			return nil, errors.New("cannot evaluate Flux post-build substitution")
+			return nil, errFluxAdmissionTemplate
 		}
 
 		parsed, err := yaml.YAMLToJSON([]byte(expanded))
 		if err != nil {
-			return nil, errors.New("Flux post-build substitution produced invalid YAML")
+			return nil, errFluxAdmissionOutput
 		}
 
 		documents = append(documents, parsed)
@@ -338,11 +344,11 @@ func (v *kustomizationValidator) evaluateFluxAdmissionVariants(
 				version.attribution, shared[version.cluster], v.apiCallResponses, &binding.identity)
 		}
 
-		var violations kyvernoAdmissionViolations
+		var violations kyvernoAdmissionErrors
 		if errors.As(err, &violations) {
 			failures.add(version.cluster, violations...)
 		} else if err != nil {
-			evaluationErrors = append(evaluationErrors, fmt.Errorf("Flux cluster %s: %w", version.cluster, err))
+			evaluationErrors = append(evaluationErrors, fmt.Errorf("flux cluster %s: %w", version.cluster, err))
 		}
 
 		warnings.add(version.cluster, sink.list...)
@@ -356,7 +362,7 @@ func (v *kustomizationValidator) evaluateFluxAdmissionVariants(
 	v.kyvernoSink.mu.Unlock()
 
 	if len(failures) > 0 {
-		evaluationErrors = append(evaluationErrors, kyvernoAdmissionViolations(failures.messages()))
+		evaluationErrors = append(evaluationErrors, kyvernoAdmissionErrors(failures.messages()))
 	}
 
 	return errors.Join(evaluationErrors...)

@@ -156,7 +156,7 @@ func evaluateKyvernoDocuments(
 	}
 
 	if len(blocking) > 0 {
-		return kyvernoAdmissionViolations(blocking)
+		return kyvernoAdmissionErrors(blocking)
 	}
 
 	return nil
@@ -293,14 +293,14 @@ func decodeDocuments(data []byte) []map[string]any {
 	return docs
 }
 
-// kyvernoAdmissionViolations retains individual findings for deduplication.
-type kyvernoAdmissionViolations []string
+// kyvernoAdmissionErrors retains individual findings for deduplication.
+type kyvernoAdmissionErrors []string
 
-func (v kyvernoAdmissionViolations) Error() string {
+func (v kyvernoAdmissionErrors) Error() string {
 	return fmt.Sprintf("%s:\n  %s", ErrKyvernoPolicyViolation, strings.Join(v, "\n  "))
 }
 
-func (v kyvernoAdmissionViolations) Unwrap() error {
+func (v kyvernoAdmissionErrors) Unwrap() error {
 	return ErrKyvernoPolicyViolation
 }
 
