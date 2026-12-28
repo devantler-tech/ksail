@@ -146,10 +146,7 @@ data:
 	require.NoError(t, err, "known region and fallback coexist with the offline token placeholder")
 }
 
-func TestValidateFluxAdmissionUsesParentOutput(t *testing.T) {
-	t.Parallel()
-
-	const policy = `apiVersion: kyverno.io/v1
+const requireProductionSettingsPolicy = `apiVersion: kyverno.io/v1
 kind: ClusterPolicy
 metadata:
   name: require-production-settings
@@ -170,20 +167,24 @@ spec:
           data:
             environment: production
 `
-	const config = `apiVersion: v1
+const environmentSettingsConfig = `apiVersion: v1
 kind: ConfigMap
 metadata:
   name: settings
 data:
   environment: '${environment:=production}'
 `
+
+func TestValidateFluxAdmissionUsesParentOutput(t *testing.T) {
+	t.Parallel()
+
 	for _, source := range []string{"ConfigMap", "child Kustomization"} {
 		t.Run(source, func(t *testing.T) {
 			t.Parallel()
 
 			files := map[string]string{
 				"clusters/prod/kustomization.yaml": kustomizationOf("policy.yaml", "parent.yaml"),
-				"clusters/prod/policy.yaml":        policy,
+				"clusters/prod/policy.yaml":        requireProductionSettingsPolicy,
 				"clusters/prod/parent.yaml": fluxKustomization(
 					"parent", "flux-system", "./settings", "  postBuild:\n    substitute:\n      STAGE: staging\n",
 				),
@@ -195,7 +196,7 @@ data:
 					"ConfigMap", "data:\n  environment: '${STAGE:=production}'\n",
 				),
 				"apps/kustomization.yaml": kustomizationOf("settings.yaml"),
-				"apps/settings.yaml":      config,
+				"apps/settings.yaml":      environmentSettingsConfig,
 			}
 			if source == "child Kustomization" {
 				files["settings/apps.yaml"] = fluxKustomization(

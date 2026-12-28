@@ -168,7 +168,8 @@ func substituteFluxAdmissionDocument(
 ) ([]byte, error) {
 	var object map[string]any
 
-	if err := yaml.Unmarshal(document, &object); err != nil {
+	err := yaml.Unmarshal(document, &object)
+	if err != nil {
 		return nil, errFluxAdmissionInput
 	}
 
