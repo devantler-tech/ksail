@@ -192,6 +192,30 @@ func reportDrift(cmd *cobra.Command, diff *clusterupdate.UpdateResult, opts diff
 	return nil
 }
 
+// holdWaitingPin compares the nodes with the version they run when the pinned Kubernetes version has
+// to wait for the autoscaler nodes, because update leaves it alone as well.
+func holdWaitingPin(
+	cmd *cobra.Command,
+	ctx *localregistry.Context,
+	upgrader clusterupdate.Upgrader,
+	writer io.Writer,
+) {
+	pin := pinnedKubernetesVersion(ctx, upgrader)
+	if _, limited := upgrader.(clusterupdate.KubernetesVersionLimiter); !limited || pin == "" {
+		return
+	}
+
+	current, err := upgrader.GetCurrentVersions(cmd.Context(), resolveClusterNameFromContext(ctx))
+	if err == nil && waitsForAutoscalerNodes(writer, upgrader, current, pin) {
+		err = holdKubernetesVersion(upgrader, current.KubernetesVersion)
+	}
+
+	if err != nil {
+		notify.Warningf(cmd.ErrOrStderr(),
+			"Cannot check whether the pinned Kubernetes version has to wait: %v", err)
+	}
+}
+
 // displayDiffResult renders the diff output in the requested format.
 func displayDiffResult(
 	cmd *cobra.Command,
@@ -236,6 +260,8 @@ func mergeProvisionerDiff(
 
 	upgrader, supportsUpgrade := provisioner.(clusterupdate.Upgrader)
 	if supportsUpgrade {
+		holdWaitingPin(cmd, ctx, upgrader, skipWriter)
+
 		defer dropSkippedVersions(cmd.Context(), skipWriter, upgrader, mainDiff)
 	}
 

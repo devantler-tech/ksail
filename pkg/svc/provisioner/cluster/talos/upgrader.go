@@ -401,9 +401,15 @@ func (p *Provisioner) GetCurrentVersions(
 		return nil, err
 	}
 
+	autoscalerVersion, err := p.autoscalerTalosVersion(ctx, clusterName)
+	if err != nil {
+		return nil, fmt.Errorf("getting Talos version of the autoscaler nodes: %w", err)
+	}
+
 	return &clusterupdate.VersionInfo{
-		KubernetesVersion:   k8sVersion,
-		DistributionVersion: talosVersion,
+		KubernetesVersion:             k8sVersion,
+		DistributionVersion:           talosVersion,
+		AutoscalerDistributionVersion: autoscalerVersion,
 	}, nil
 }
 
@@ -583,6 +589,25 @@ func (p *Provisioner) SupportsKubernetesVersion(talosVersion, kubernetesVersion 
 // VersionSuffix returns an empty string since Talos uses plain semver tags.
 func (p *Provisioner) VersionSuffix() string {
 	return ""
+}
+
+// HoldKubernetesVersion drops the Kubernetes pin for the rest of this update and renders the
+// machine configuration, also the one for new autoscaler nodes, at the running version.
+func (p *Provisioner) HoldKubernetesVersion(runningVersion string) error {
+	if p.talosConfigs != nil {
+		configs, err := p.talosConfigs.WithKubernetesVersion(runningVersion)
+		if err != nil {
+			return fmt.Errorf("render the machine configuration: %w", err)
+		}
+
+		p.talosConfigs = configs
+	}
+
+	if p.options != nil {
+		p.options.KubernetesVersion = ""
+	}
+
+	return nil
 }
 
 // PrepareConfigForVersion is a no-op for Talos. Hetzner/Omni upgrade in place

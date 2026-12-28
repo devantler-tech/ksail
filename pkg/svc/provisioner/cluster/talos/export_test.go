@@ -1648,6 +1648,20 @@ func (p *Provisioner) ReadAutoscalerConfigSecretForTest(
 	return p.readAutoscalerConfigSecret(ctx)
 }
 
+// LowestJoinedTalosVersionForTest exposes lowestJoinedTalosVersion for unit testing.
+func LowestJoinedTalosVersionForTest(
+	ctx context.Context,
+	clientset kubernetes.Interface,
+	servers []*hcloud.Server,
+) (string, error) {
+	return lowestJoinedTalosVersion(ctx, clientset, servers)
+}
+
+// KubernetesVersionForTest returns the Kubernetes version that new nodes start with.
+func (p *Provisioner) KubernetesVersionForTest() string {
+	return p.talosConfigs.KubernetesVersion()
+}
+
 // ErrHetznerDefaultISOTooOldForTest exposes the refusal of an outdated default ISO.
 var ErrHetznerDefaultISOTooOldForTest = errHetznerDefaultISOTooOld
 
