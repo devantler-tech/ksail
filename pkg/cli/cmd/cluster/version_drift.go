@@ -103,7 +103,12 @@ func mergeDimensionsDrift(
 
 		if dimension.label == kubernetesLabel {
 			if dimension.pinnedVersion != "" &&
-				waitsForAutoscalerNodes(cmd.ErrOrStderr(), upgrader, current, dimension.pinnedVersion) {
+				waitsForAutoscalerNodes(
+					cmd.ErrOrStderr(),
+					upgrader,
+					current,
+					dimension.pinnedVersion,
+				) {
 				continue
 			}
 
