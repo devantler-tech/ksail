@@ -279,14 +279,20 @@ func (p *Provisioner) detectRoleMachineConfigDrift(
 		return nil, nil
 	}
 
-	p.logMachineConfigDrift(diff)
+	settings, err := machineConfigChangedSettings(running, desired)
+	if err != nil {
+		return nil, err
+	}
+
+	p.logMachineConfigDrift(diff, settings)
 
 	return []clusterupdate.Change{
 		{
-			Field:    MachineConfigField,
-			OldValue: configFingerprint(running),
-			NewValue: configFingerprint(desired),
-			Category: clusterupdate.ChangeCategoryInPlace,
+			Field:           MachineConfigField,
+			OldValue:        configFingerprint(running),
+			NewValue:        configFingerprint(desired),
+			ChangedSettings: &settings,
+			Category:        clusterupdate.ChangeCategoryInPlace,
 			Reason: fmt.Sprintf(
 				"Talos machine config (patches) differs from running %s nodes; "+
 					"will be re-applied without reboot",
@@ -1042,14 +1048,21 @@ func changedRegistrySecrets(oldConfig, newConfig talosconfig.Provider) string {
 
 // logMachineConfigDrift prints the (already secret-redacted) diff so operators
 // can see what changed, truncated to keep the change summary readable.
-func (p *Provisioner) logMachineConfigDrift(diff string) {
+func (p *Provisioner) logMachineConfigDrift(diff string, settings []string) {
 	lines := strings.Split(strings.TrimRight(diff, "\n"), "\n")
 	if len(lines) > maxDriftDiffLines {
 		omitted := len(lines) - maxDriftDiffLines
+
 		lines = append(
 			lines[:maxDriftDiffLines],
 			fmt.Sprintf("... (%d more diff lines)", omitted),
 		)
+		if len(settings) > 0 {
+			lines = append(lines, "Changed settings:")
+			for _, setting := range settings {
+				lines = append(lines, "  - "+setting)
+			}
+		}
 	}
 
 	_, _ = fmt.Fprintf(

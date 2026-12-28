@@ -222,6 +222,8 @@ type Change struct {
 	Category ChangeCategory
 	// Reason explains why this change has its category.
 	Reason string
+	// ChangedSettings contains paths for a group of machine config changes.
+	ChangedSettings *[]string
 	// Steps is how many version upgrades one after another reach the new version. Zero for
 	// other changes.
 	Steps int
