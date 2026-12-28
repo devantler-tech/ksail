@@ -72,10 +72,9 @@ func (f *fakeProvisioner) Exists(_ context.Context, _ string) (bool, error) {
 type fakeUpdaterProvisioner struct {
 	*fakeProvisioner
 
-	changes      int
-	updateResult *clusterupdate.UpdateResult
-	updateErr    error
-	updateCalls  int
+	changes       int
+	updateOutcome func() (*clusterupdate.UpdateResult, error)
+	updateCalls   int
 }
 
 func (f *fakeUpdaterProvisioner) DiffConfig(
@@ -102,7 +101,11 @@ func (f *fakeUpdaterProvisioner) Update(
 ) (*clusterupdate.UpdateResult, error) {
 	f.updateCalls++
 
-	return f.updateResult, f.updateErr
+	if f.updateOutcome != nil {
+		return f.updateOutcome()
+	}
+
+	return clusterupdate.NewEmptyUpdateResult(), nil
 }
 
 func (f *fakeUpdaterProvisioner) GetCurrentConfig(
@@ -353,8 +356,9 @@ func checkDriftUpdateOutcome(
 	prov := &fakeUpdaterProvisioner{
 		fakeProvisioner: &fakeProvisioner{exists: true},
 		changes:         1,
-		updateResult:    result,
-		updateErr:       updateErr,
+		updateOutcome: func() (*clusterupdate.UpdateResult, error) {
+			return result, updateErr
+		},
 	}
 	reconciler := newReconcilerWith(scheme, fakeClient, prov)
 
