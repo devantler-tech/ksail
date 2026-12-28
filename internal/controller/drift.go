@@ -13,6 +13,12 @@ import (
 	"github.com/devantler-tech/ksail/v7/pkg/svc/provisioner/cluster/clusterupdate"
 )
 
+var (
+	errMissingDriftUpdateResult = errors.New("provisioner returned no update result")
+	errDriftRecreationRequired  = errors.New("cluster recreation required to apply")
+	errDriftChangesFailed       = errors.New("provisioner reported unapplied configuration changes")
+)
+
 // reconcileDrift detects configuration drift against the last-applied spec and applies an
 // in-place update when the provisioner supports it. Provisioners that do not implement Updater
 // (or clusters without a recorded baseline) are reconciled to a baseline without changes.
@@ -68,8 +74,9 @@ func (r *ClusterReconciler) reconcileDrift(
 		return fmt.Errorf("update cluster: %w", err)
 	}
 
-	if err := unappliedDriftError(result); err != nil {
-		return fmt.Errorf("update cluster: %w", err)
+	outcomeErr := unappliedDriftError(result)
+	if outcomeErr != nil {
+		return fmt.Errorf("update cluster: %w", outcomeErr)
 	}
 
 	return r.recordAppliedSpec(ctx, cluster)
@@ -78,7 +85,7 @@ func (r *ClusterReconciler) reconcileDrift(
 // unappliedDriftError checks outcomes a provisioner can report without returning an error.
 func unappliedDriftError(result *clusterupdate.UpdateResult) error {
 	if result == nil {
-		return errors.New("provisioner returned no update result")
+		return errMissingDriftUpdateResult
 	}
 
 	if result.HasRecreateRequired() && !result.ClusterRecreated {
@@ -87,11 +94,11 @@ func unappliedDriftError(result *clusterupdate.UpdateResult) error {
 			fields = append(fields, change.Field)
 		}
 
-		return fmt.Errorf("cluster recreation required to apply %s", strings.Join(fields, ", "))
+		return fmt.Errorf("%w %s", errDriftRecreationRequired, strings.Join(fields, ", "))
 	}
 
 	if result.HasFailedChanges() {
-		return errors.New("provisioner reported unapplied configuration changes")
+		return errDriftChangesFailed
 	}
 
 	return nil

@@ -330,47 +330,58 @@ func TestReconcile_RecordsOnlyAppliedDrift(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
 
-			scheme := newScheme(t)
-			cluster := newCluster(true)
-			const previousSpec = "{}"
-			cluster.Annotations = map[string]string{controller.LastAppliedSpecAnnotation: previousSpec}
-			fakeClient := newFakeClient(scheme, cluster)
-			prov := &fakeUpdaterProvisioner{
-				fakeProvisioner: &fakeProvisioner{exists: true},
-				changes:         1,
-				updateResult:    test.result,
-				updateErr:       test.updateErr,
-			}
-			reconciler := newReconcilerWith(scheme, fakeClient, prov)
-
-			outcome, err := reconciler.Reconcile(t.Context(), request())
-			require.NoError(t, err)
-			assert.Equal(t, 1, prov.updateCalls, "drift should reach the provisioner once")
-			assert.Zero(t, prov.deleteCalls, "reconciliation must never delete the cluster here")
-
-			var got v1alpha1.Cluster
-			require.NoError(t, fakeClient.Get(t.Context(), request().NamespacedName, &got))
-
-			ready := apimeta.FindStatusCondition(got.Status.Conditions, v1alpha1.ConditionReady)
-			require.NotNil(t, ready)
-			appliedSpec := got.Annotations[controller.LastAppliedSpecAnnotation]
-
-			if test.wantMessage != "" {
-				assert.Equal(t, previousSpec, appliedSpec)
-				assert.Equal(t, metav1.ConditionFalse, ready.Status)
-				assert.Equal(t, "UpdateFailed", ready.Reason)
-				assert.Contains(t, ready.Message, test.wantMessage)
-				assert.Positive(t, outcome.RequeueAfter)
-
-				return
-			}
-
-			wantSpec, err := json.Marshal(cluster.Spec.Cluster)
-			require.NoError(t, err)
-			assert.JSONEq(t, string(wantSpec), appliedSpec)
-			assert.Equal(t, metav1.ConditionTrue, ready.Status)
+			checkDriftUpdateOutcome(t, test.result, test.updateErr, test.wantMessage)
 		})
 	}
+}
+
+func checkDriftUpdateOutcome(
+	t *testing.T,
+	result *clusterupdate.UpdateResult,
+	updateErr error,
+	wantMessage string,
+) {
+	t.Helper()
+
+	scheme := newScheme(t)
+	cluster := newCluster(true)
+	const previousSpec = "{}"
+	cluster.Annotations = map[string]string{controller.LastAppliedSpecAnnotation: previousSpec}
+	fakeClient := newFakeClient(scheme, cluster)
+	prov := &fakeUpdaterProvisioner{
+		fakeProvisioner: &fakeProvisioner{exists: true},
+		changes:         1,
+		updateResult:    result,
+		updateErr:       updateErr,
+	}
+	reconciler := newReconcilerWith(scheme, fakeClient, prov)
+
+	outcome, err := reconciler.Reconcile(t.Context(), request())
+	require.NoError(t, err)
+	assert.Equal(t, 1, prov.updateCalls, "drift should reach the provisioner once")
+	assert.Zero(t, prov.deleteCalls, "reconciliation must never delete the cluster here")
+
+	var got v1alpha1.Cluster
+	require.NoError(t, fakeClient.Get(t.Context(), request().NamespacedName, &got))
+
+	ready := apimeta.FindStatusCondition(got.Status.Conditions, v1alpha1.ConditionReady)
+	require.NotNil(t, ready)
+	appliedSpec := got.Annotations[controller.LastAppliedSpecAnnotation]
+
+	if wantMessage != "" {
+		assert.Equal(t, previousSpec, appliedSpec)
+		assert.Equal(t, metav1.ConditionFalse, ready.Status)
+		assert.Equal(t, "UpdateFailed", ready.Reason)
+		assert.Contains(t, ready.Message, wantMessage)
+		assert.Positive(t, outcome.RequeueAfter)
+
+		return
+	}
+
+	wantSpec, err := json.Marshal(cluster.Spec.Cluster)
+	require.NoError(t, err)
+	assert.JSONEq(t, string(wantSpec), appliedSpec)
+	assert.Equal(t, metav1.ConditionTrue, ready.Status)
 }
 
 func TestReconcile_NoDriftSkipsUpdate(t *testing.T) {
