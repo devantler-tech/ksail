@@ -76,7 +76,10 @@ func redactedMachineDocuments(
 	result := make(map[machineConfigDocumentID]map[string]any, len(documents))
 
 	for _, document := range documents {
-		documentID := machineConfigDocumentID{apiVersion: document.APIVersion(), kind: document.Kind()}
+		documentID := machineConfigDocumentID{
+			apiVersion: document.APIVersion(),
+			kind:       document.Kind(),
+		}
 		if named, ok := document.(configdoc.NamedDocument); ok {
 			documentID.name = named.Name()
 		}
@@ -92,6 +95,7 @@ func redactedMachineDocuments(
 		}
 
 		var settings map[string]any
+
 		err = yaml.Unmarshal(encoded, &settings)
 		if err != nil {
 			return nil, fmt.Errorf("read redacted machine config settings: %w", err)
@@ -111,6 +115,7 @@ func appendChangedMachineSettings(
 
 	for _, key := range slices.Compact(keys) {
 		oldValue, existed := before[key]
+
 		newValue, exists := after[key]
 		if existed == exists && reflect.DeepEqual(oldValue, newValue) {
 			continue
@@ -118,6 +123,7 @@ func appendChangedMachineSettings(
 
 		path := appendMachineSettingPath(parent, key)
 		oldSettings, oldMap := oldValue.(map[string]any)
+
 		newSettings, newMap := newValue.(map[string]any)
 		if (oldMap || !existed) && (newMap || !exists) && len(oldSettings)+len(newSettings) > 0 {
 			paths = appendChangedMachineSettings(paths, path, oldSettings, newSettings)

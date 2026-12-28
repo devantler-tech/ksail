@@ -17,9 +17,11 @@ func longMachineConfig(t *testing.T, value, cni string) talosconfig.Provider {
 
 	var config strings.Builder
 	config.WriteString("version: v1alpha1\nmachine:\n  sysctls:\n")
+
 	for index := range 70 {
 		fmt.Fprintf(&config, "    net.test.synthetic%03d: %q\n", index, value)
 	}
+
 	fmt.Fprintf(&config, "cluster:\n  network:\n    cni:\n      name: %s\n", cni)
 
 	provider, err := configloader.NewFromBytes([]byte(config.String()))
@@ -37,7 +39,11 @@ func TestLongMachineConfigDiffKeepsLateSettingVisible(t *testing.T) {
 	diff, err := machineConfigDiff(running, desired)
 	require.NoError(t, err)
 	require.Greater(t, strings.Count(diff, "\n"), maxDriftDiffLines)
-	require.NotContains(t, strings.Join(strings.Split(diff, "\n")[:maxDriftDiffLines], "\n"), "name: none")
+	require.NotContains(
+		t,
+		strings.Join(strings.Split(diff, "\n")[:maxDriftDiffLines], "\n"),
+		"name: none",
+	)
 
 	settings, err := machineConfigChangedSettings(running, desired)
 	require.NoError(t, err)
@@ -46,6 +52,7 @@ func TestLongMachineConfigDiffKeepsLateSettingVisible(t *testing.T) {
 	assert.Contains(t, settings, `machine.sysctls["net.test.synthetic069"]`)
 
 	var output bytes.Buffer
+
 	provisioner := NewProvisioner(nil, nil).WithLogWriter(&output)
 	provisioner.logMachineConfigDrift(diff, settings)
 	assert.Contains(t, output.String(), "more diff lines")

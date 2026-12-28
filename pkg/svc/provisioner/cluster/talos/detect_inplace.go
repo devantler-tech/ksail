@@ -1052,6 +1052,7 @@ func (p *Provisioner) logMachineConfigDrift(diff string, settings []string) {
 	lines := strings.Split(strings.TrimRight(diff, "\n"), "\n")
 	if len(lines) > maxDriftDiffLines {
 		omitted := len(lines) - maxDriftDiffLines
+
 		lines = append(
 			lines[:maxDriftDiffLines],
 			fmt.Sprintf("... (%d more diff lines)", omitted),
