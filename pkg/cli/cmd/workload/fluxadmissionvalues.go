@@ -66,7 +66,7 @@ func fluxAdmissionValues(
 	for key, value := range kustomization.Spec.PostBuild.Substitute {
 		// Source discovery leaves unresolved parent references in child values.
 		// They override earlier sources without establishing a usable value.
-		if strings.Contains(value, "${") || isSOPSCiphertext(value) {
+		if isUnresolvedFluxValue(value) {
 			delete(values, key)
 
 			continue
@@ -108,6 +108,11 @@ func fluxConfigMapValues(name, namespace string, documents []map[string]any) map
 	}
 
 	return values
+}
+
+// An inline value is unknown while it still refers to a parent or is encrypted.
+func isUnresolvedFluxValue(value string) bool {
+	return strings.Contains(value, "${") || isSOPSCiphertext(value)
 }
 
 // Flux decrypts a SOPS-encrypted value before it substitutes it, so the committed
