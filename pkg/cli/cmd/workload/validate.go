@@ -535,6 +535,10 @@ func buildValidationOptions(
 
 	if renderer != nil {
 		renderer.validationOptions = validationOpts
+		renderer.tree = path
+		renderer.sourceRoots = resolveFluxSourceRoots(
+			path, resolveFluxProject(cfg, configFound).artifactRoot,
+		)
 	}
 
 	if flags.includeCRDSchemas {
