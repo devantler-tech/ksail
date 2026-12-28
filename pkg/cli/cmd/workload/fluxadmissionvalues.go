@@ -64,8 +64,14 @@ func fluxAdmissionValues(
 		}
 	}
 
-	for key, value := range kustomization.Spec.PostBuild.Substitute {
-		// An inline value overrides the earlier sources, also when it is unknown itself.
+	applyInlineFluxValues(values, kustomization.Spec.PostBuild.Substitute)
+
+	return values
+}
+
+// An inline value overrides the sources, also when it is unknown itself.
+func applyInlineFluxValues(values, inline map[string]string) {
+	for key, value := range inline {
 		if isUnresolvedFluxValue(value) {
 			delete(values, key)
 
@@ -74,8 +80,6 @@ func fluxAdmissionValues(
 
 		values[key] = strings.ReplaceAll(value, "\n", "")
 	}
-
-	return values
 }
 
 // Flux reads ConfigMap data in its own namespace. A ConfigMap an operator may
