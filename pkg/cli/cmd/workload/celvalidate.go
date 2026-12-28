@@ -200,6 +200,7 @@ func documentIdentityFromObject(obj map[string]any) string {
 type celViolationSink struct {
 	mu   sync.Mutex
 	list []string
+	info []string
 	// content is the warning format, with one %s for the description. Empty
 	// means "CEL rule warning: %s"; the Kyverno pass sets its own.
 	content string
@@ -237,7 +238,7 @@ func (s *celViolationSink) report(cmd *cobra.Command) {
 		})
 	}
 
-	for _, description := range s.exemptionDescriptions() {
+	for _, description := range append(s.exemptionDescriptions(), s.info...) {
 		notify.WriteMessage(notify.Message{
 			Type:    notify.InfoType,
 			Content: "%s",

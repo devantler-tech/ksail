@@ -268,12 +268,9 @@ func (v *kustomizationValidator) runKyverno(
 	}
 
 	outputs := v.admittedOutputs(ctx)
-
-	policies := sharedClusterPolicies(outputs)
-	shared := kyvernoShared{
-		namespaces: sharedNamespaces(ctx, outputs, policies, v.apiCallResponses),
-		policies:   policies,
-	}
+	variants := v.fluxAdmissionVariants(ctx)
+	shared := v.kyvernoContext(ctx, outputs)
+	clusterContexts := v.kyvernoClusterContexts(ctx, outputs, variants)
 
 	dirs := slices.DeleteFunc(slices.Sorted(maps.Keys(v.passed)), func(dir string) bool {
 		return !v.plan.target(dir)
@@ -282,6 +279,10 @@ func (v *kustomizationValidator) runKyverno(
 	err := runParallelValidation(
 		ctx, cmd, dirs, v.dirPath, "Evaluating Kyverno policies", "🛡️",
 		func(taskCtx context.Context, dir string) error {
+			if versions := variants[dir]; len(versions) > 0 {
+				return v.evaluateFluxAdmissionVariants(taskCtx, dir, versions, clusterContexts)
+			}
+
 			return v.evaluateKyvernoTarget(taskCtx, dir, shared)
 		},
 		progressOpts...,
