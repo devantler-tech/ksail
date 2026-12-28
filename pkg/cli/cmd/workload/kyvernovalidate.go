@@ -118,12 +118,7 @@ func evaluateKyvernoDocuments(
 
 	docs := decodeDocuments(data)
 
-	err := warnUnsupportedKyvernoDocuments(docs, source, sink, attribution)
-	if err != nil {
-		return fmt.Errorf("%s: %w", source, err)
-	}
-
-	split, err := splitKyvernoPolicies(docs, skipKinds)
+	split, err := prepareKyvernoDocuments(docs, skipKinds, source, sink, attribution)
 	if err != nil {
 		return fmt.Errorf("%s: %w", source, err)
 	}
@@ -164,6 +159,21 @@ func evaluateKyvernoDocuments(
 	}
 
 	return nil
+}
+
+func prepareKyvernoDocuments(
+	docs []map[string]any,
+	skipKinds []string,
+	source string,
+	sink *celViolationSink,
+	attribution map[string]string,
+) (kyvernoSplit, error) {
+	err := warnUnsupportedKyvernoDocuments(docs, source, sink, attribution)
+	if err != nil {
+		return kyvernoSplit{}, err
+	}
+
+	return splitKyvernoPolicies(docs, skipKinds)
 }
 
 // warnUnsupportedKyvernoDocuments names policies and exceptions whose effects

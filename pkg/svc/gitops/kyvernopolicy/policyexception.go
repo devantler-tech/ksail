@@ -31,7 +31,9 @@ func UnsupportedClassicPolicyException(doc map[string]any) (Violation, bool, err
 	}
 
 	name := cache.MetaObjectToName(exception).String()
-	if err := exception.Validate().ToAggregate(); err != nil {
+
+	err = exception.Validate().ToAggregate()
+	if err != nil {
 		return Violation{}, true, fmt.Errorf("%w %q: %w", errDecodePolicy, name, err)
 	}
 
