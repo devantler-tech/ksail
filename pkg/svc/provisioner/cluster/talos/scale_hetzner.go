@@ -398,8 +398,9 @@ func (p *Provisioner) removeHetznerWorkers(
 	}
 
 	removed := map[string]bool{}
-	for index := len(servers) - 1; index >= 0; index-- {
-		server := servers[index]
+
+	for _, server := range slices.Backward(servers) {
+
 		err := p.drainAndDeleteHetznerWorker(ctx, clientset, storage, hzProvider, server, removed)
 		if err != nil {
 			recordFailedChange(result, RoleWorker, server.Name, err)

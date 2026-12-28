@@ -154,6 +154,7 @@ func (transport *membershipCloudTransport) RoundTrip(
 	request *http.Request,
 ) (*http.Response, error) {
 	statusCode := http.StatusOK
+
 	name, role := "scale-cluster-control-plane-1", "controlplane"
 	if transport.worker {
 		name, role = "scale-cluster-worker-1", "worker"
