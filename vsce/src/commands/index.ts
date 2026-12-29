@@ -554,20 +554,19 @@ export function registerCommands(deps: CommandDeps): void {
           const cluster = await chooseContextFor(target, "Select cluster to restore");
           if (!cluster) {return;}
 
-          // Confirm restore
-          const confirm = await vscode.window.showWarningMessage(
-            `Are you sure you want to restore cluster "${cluster.name}" (context "${cluster.context}")? This will overwrite current state.`,
-            { modal: true },
-            "Restore"
-          );
-          if (confirm !== "Restore") {return;}
-
           const openUris = await vscode.window.showOpenDialog({
             canSelectMany: false,
             filters: { "Backup archives": ["tar.gz"] },
             title: "Select backup archive to restore",
           });
           if (!openUris || openUris.length === 0) {return;}
+
+          const confirm = await vscode.window.showWarningMessage(
+            `Restore "${openUris[0].fsPath}" into context "${cluster.context}"? KSail skips existing resources.`,
+            { modal: true },
+            "Restore"
+          );
+          if (confirm !== "Restore") {return;}
 
           await executeWithProgress("Restoring cluster...", async () => {
             await restoreCluster(openUris[0].fsPath, cluster.context, outputChannel);
