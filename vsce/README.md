@@ -32,6 +32,10 @@ Use KSail from VS Code to manage Kubernetes clusters. The [VS Code Kubernetes ex
 Install [KSail for VS Code](https://marketplace.visualstudio.com/items?itemName=devantler-tech.ksail-vscode) by Devantler Tech.
 If you have the older extension by devantler, uninstall it first.
 
+### From Open VSX
+
+VSCodium, Cursor and Windsurf find it on [Open VSX](https://open-vsx.org/extension/devantler-tech/ksail-vscode).
+
 ## Create your first local cluster
 
 1. Install the KSail CLI and start Docker. In a terminal, run `ksail --version`.
