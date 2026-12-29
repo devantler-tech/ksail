@@ -62,7 +62,9 @@ func TestVSCodePublicationLooksUpItsOwnPackage(t *testing.T) {
 	}
 
 	require.NoError(t, json.Unmarshal(readRepoFile(t, "vsce/package.json"), &extension))
-	assert.Equal(t, "devantler-tech", extension.Publisher)
+	// The Marketplace never frees a name: `ksail` belongs to the listing under this publisher ID.
+	assert.Equal(t, "devantler", extension.Publisher)
+	assert.Equal(t, "ksail", extension.Name)
 
 	job := readReleaseJobs(t)[vscodePublicationJob]
 	check := findHarnessStep(t, job.Steps, "🔎 Verify an existing Marketplace package")
