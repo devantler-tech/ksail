@@ -35,6 +35,7 @@ jobs:
           New-Item -ItemType Directory -Path $download | Out-Null
           gh release download $tag --repo $repo --dir $download --pattern $archive --pattern $checksums
           if ($LASTEXITCODE -ne 0) { throw "Could not download the Windows archive for $tag." }
+          Remove-Item Env:GH_TOKEN
 
           $archivePath = Join-Path $download $archive
           $checksumPath = Join-Path $download $checksums
