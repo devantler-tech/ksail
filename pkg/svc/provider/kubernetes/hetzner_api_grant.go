@@ -387,9 +387,16 @@ func (p *Provider) revokeNestedAPIPortWithCredential(
 		return p.revokeHeldNestedAPIPort(ctx, cloud, host, namespace, service.UID)
 	}
 
-	// Older versions of KSail could release the port and leave its rule behind, so look for one.
-	// Without a rule there is nothing to lock: reserving the lock takes a firewall, and at the
-	// project's limit that would stop every cleanup.
+	return revokeLeftoverNestedAPIPort(ctx, cloud, host, namespace)
+}
+
+// revokeLeftoverNestedAPIPort removes a rule whose port is no longer held. Older versions of KSail
+// could release the port and leave its rule behind, so look for one.
+// Without a rule there is nothing to lock: reserving the lock takes a firewall, and at the
+// project's limit that would stop every cleanup.
+func revokeLeftoverNestedAPIPort(
+	ctx context.Context, cloud *hetzner.Provider, host, namespace string,
+) error {
 	granted, err := cloud.HasNestedAPIGrant(ctx, host, namespace)
 	if err != nil {
 		return fmt.Errorf("read nested API access: %w", err)
