@@ -18,6 +18,7 @@ func runTalosHostDebug(
 	_ string,
 	_ string,
 	_ string,
+	_ string,
 	_ []string,
 ) error {
 	return ErrTalosDebugNotSupportedOnWindows
