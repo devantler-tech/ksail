@@ -382,31 +382,20 @@ func (rm *RegistryManager) DeleteRegistriesOnNetwork(
 		return nil, err
 	}
 
-	var kept []KeptRegistryVolume
-
-	deletedNames := make([]string, 0, len(registries))
+	disconnected := make([]RegistryInfo, 0, len(registries))
 
 	for _, reg := range registries {
-		// Disconnect from network first
+		// A registry that can't leave the network is skipped: one with network issues must not
+		// keep the others from being deleted.
 		disconnectErr := rm.DisconnectFromNetwork(ctx, reg.Name, networkName)
 		if disconnectErr != nil {
-			// Log disconnect failure but continue - the registry may already be disconnected
-			// or we may still be able to delete it. This prevents cleanup from failing entirely
-			// when a single registry has network issues.
 			continue
 		}
 
-		deleted, volume := rm.deleteRegistryContainer(ctx, reg, deleteVolumes)
-		if deleted {
-			deletedNames = append(deletedNames, reg.Name)
-		}
-
-		if volume != nil {
-			kept = append(kept, *volume)
-		}
+		disconnected = append(disconnected, reg)
 	}
 
-	return deletedNames, keptVolumesError(kept)
+	return rm.DeleteRegistriesByInfo(ctx, disconnected, deleteVolumes)
 }
 
 // deleteRegistryContainer stops, removes a registry container, and optionally its volume.
