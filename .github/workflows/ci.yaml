@@ -2156,17 +2156,21 @@ jobs:
           check_operator_security_context() {
             OPERATOR_EXPECTED_RUN_AS_USER="$1" yq -e '
               select(.kind == "Deployment")
-              | .spec.template.spec as $pod
-              | ($pod.containers[] | select(.name == "operator") | .securityContext) as $container
+              | .spec.template.spec
               | (
-                ($pod.securityContext.seccompProfile.type == "RuntimeDefault")
-                and ($pod.securityContext.runAsUser == null)
-                and ($container.allowPrivilegeEscalation == false)
-                and ($container.privileged != true)
-                and ($container.runAsNonRoot == true)
-                and (($container.capabilities.drop | length) == 1)
-                and ($container.capabilities.drop[0] == "ALL")
-                and ($container.runAsUser == env(OPERATOR_EXPECTED_RUN_AS_USER))
+                (.securityContext.seccompProfile.type == "RuntimeDefault")
+                and (.securityContext.runAsUser == null)
+                and (
+                  .containers[] | select(.name == "operator") | .securityContext
+                  | (
+                    (.allowPrivilegeEscalation == false)
+                    and (.privileged != true)
+                    and (.runAsNonRoot == true)
+                    and ((.capabilities.drop | length) == 1)
+                    and (.capabilities.drop[0] == "ALL")
+                    and (.runAsUser == env(OPERATOR_EXPECTED_RUN_AS_USER))
+                  )
+                )
               )
             ' >/dev/null
           }

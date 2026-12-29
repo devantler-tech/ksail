@@ -142,20 +142,20 @@ Register the redirect URL with your provider, and point `ksail.local` at your In
 
 ### Operator
 
-| Key                               | Description                                                                                                                          | Default                                 |
-|-----------------------------------|--------------------------------------------------------------------------------------------------------------------------------------|-----------------------------------------|
-| `operator.enabled`                | Deploy the operator.                                                                                                                 | `true`                                  |
-| `operator.image.repository`       | Operator image repository.                                                                                                           | `ghcr.io/devantler-tech/ksail`          |
-| `operator.image.tag`              | Operator image tag. Defaults to `v<appVersion>` (the `v`-prefixed chart `appVersion`, matching the released image tag) when empty.   | `""`                                    |
-| `operator.image.pullPolicy`       | Operator image pull policy.                                                                                                          | `IfNotPresent`                          |
-| `operator.replicas`               | Number of operator replicas.                                                                                                         | `1`                                     |
-| `operator.leaderElection`         | Ensure a single active operator across replicas.                                                                                     | `true`                                  |
-| `operator.dockerSocket.enabled`   | Mount the host Docker socket for Docker-based distributions (Kind/K3d). Privileged and single-node — prefer VCluster/K3s in-cluster. | `false`                                 |
-| `operator.metricsBindAddress`     | Metrics bind address (`"0"` disables).                                                                                               | `"0"`                                   |
-| `operator.healthProbeBindAddress` | Health probe bind address.                                                                                                           | `":8081"`                               |
-| `operator.podSecurityContext`     | Security context for the operator pod.                                                                                               | `seccompProfile.type: RuntimeDefault`   |
-| `operator.securityContext`        | Security context for the operator container. The image provides the default user (UID `65532`).                                       | `allowPrivilegeEscalation: false`, `runAsNonRoot: true`, `capabilities.drop: [ALL]` |
-| `operator.resources`              | Operator resource requests/limits.                                                                                                   | requests `100m`/`128Mi`, limits `256Mi` |
+| Key                               | Description                                                                                                                          | Default                                                                             |
+|-----------------------------------|--------------------------------------------------------------------------------------------------------------------------------------|-------------------------------------------------------------------------------------|
+| `operator.enabled`                | Deploy the operator.                                                                                                                 | `true`                                                                              |
+| `operator.image.repository`       | Operator image repository.                                                                                                           | `ghcr.io/devantler-tech/ksail`                                                      |
+| `operator.image.tag`              | Operator image tag. Defaults to `v<appVersion>` (the `v`-prefixed chart `appVersion`, matching the released image tag) when empty.   | `""`                                                                                |
+| `operator.image.pullPolicy`       | Operator image pull policy.                                                                                                          | `IfNotPresent`                                                                      |
+| `operator.replicas`               | Number of operator replicas.                                                                                                         | `1`                                                                                 |
+| `operator.leaderElection`         | Ensure a single active operator across replicas.                                                                                     | `true`                                                                              |
+| `operator.dockerSocket.enabled`   | Mount the host Docker socket for Docker-based distributions (Kind/K3d). Privileged and single-node — prefer VCluster/K3s in-cluster. | `false`                                                                             |
+| `operator.metricsBindAddress`     | Metrics bind address (`"0"` disables).                                                                                               | `"0"`                                                                               |
+| `operator.healthProbeBindAddress` | Health probe bind address.                                                                                                           | `":8081"`                                                                           |
+| `operator.podSecurityContext`     | Security context for the operator pod.                                                                                               | `seccompProfile.type: RuntimeDefault`                                               |
+| `operator.securityContext`        | Security context for the operator container. The image provides the default user (UID `65532`).                                      | `allowPrivilegeEscalation: false`, `runAsNonRoot: true`, `capabilities.drop: [ALL]` |
+| `operator.resources`              | Operator resource requests/limits.                                                                                                   | requests `100m`/`128Mi`, limits `256Mi`                                             |
 
 ### API
 
