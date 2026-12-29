@@ -7,10 +7,10 @@
  */
 
 import * as vscode from "vscode";
+import { writtenContext } from "../ksail/contexts.js";
 import type { CloudExplorerV1, KubectlV1 } from "vscode-kubernetes-tools-api";
 import {
   listClusters,
-  resolveContext,
   type ClusterStatus,
 } from "../ksail/index.js";
 
@@ -143,7 +143,13 @@ export function createKSailCloudProvider(
     treeDataProvider,
     async getKubeconfigYaml(cluster: KSailCloudCluster): Promise<string | undefined> {
       try {
-        const contextName = resolveContext(cluster.name, cluster.distribution);
+        const contextName = cluster.provider ? writtenContext(cluster) : cluster.name;
+        if (!contextName) {
+          vscode.window.showErrorMessage(
+            `No known context for "${cluster.name}". Open its context in the Kubernetes view instead.`
+          );
+          return undefined;
+        }
 
         // Validate context name to prevent command injection
         if (!/^[\w@._-]+$/.test(contextName)) {
