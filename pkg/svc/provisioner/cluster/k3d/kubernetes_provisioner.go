@@ -160,7 +160,7 @@ func NewK3kProvisioner(cfg K3kProvisionerConfig) (*K3kProvisioner, error) {
 
 	// The nodes of a nested cluster are pods, so the local Docker knows nothing about them.
 	if cfg.K3dProvisioner != nil {
-		cfg.K3dProvisioner.runningImage = nil
+		cfg.K3dProvisioner.dockerNodes = nil
 	}
 
 	return &K3kProvisioner{

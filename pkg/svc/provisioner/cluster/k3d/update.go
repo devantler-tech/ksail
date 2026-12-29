@@ -170,26 +170,13 @@ func (k *Provisioner) addAgentNodes(
 		return fmt.Errorf("failed to list agent nodes: %w", err)
 	}
 
+	image := ""
+	if k.simpleCfg != nil {
+		image = k.simpleCfg.Image
+	}
+
 	for _, nodeName := range agentNodeNames(existing, clusterName, count) {
-		args := []string{
-			nodeName,
-			"--cluster", clusterName,
-			"--role", roleAgent,
-			"--wait",
-		}
-
-		if k.simpleCfg != nil && k.simpleCfg.Image != "" {
-			args = append(args, "--image", k.simpleCfg.Image)
-		}
-
-		nodeRunner := runner.NewCobraCommandRunner(io.Discard, io.Discard)
-		cmd := nodecommand.NewCmdNodeCreate()
-
-		runErr := k.runK3dSafely(func() error {
-			_, e := nodeRunner.Run(ctx, cmd, args)
-
-			return e //nolint:wrapcheck // wrapped below
-		})
+		runErr := k.createAgent(ctx, clusterName, nodeName, image)
 		if runErr != nil {
 			result.FailedChanges = append(result.FailedChanges, clusterupdate.Change{
 				Field:  fieldK3dAgents,
@@ -208,6 +195,22 @@ func (k *Provisioner) addAgentNodes(
 	}
 
 	return nil
+}
+
+// createAgent is the add-only step shared by CLI scaling and operator repair.
+func (k *Provisioner) createAgent(ctx context.Context, clusterName, nodeName, image string) error {
+	args := []string{nodeName, "--cluster", clusterName, "--role", roleAgent, "--wait"}
+	if image != "" {
+		args = append(args, "--image", image)
+	}
+
+	cmd := nodecommand.NewCmdNodeCreate()
+
+	return k.runK3dSafely(func() error {
+		_, err := k.nodeRunner.Run(ctx, cmd, args)
+
+		return err //nolint:wrapcheck // The caller identifies the operation.
+	})
 }
 
 // removeAgentNodes removes agent nodes from the cluster (highest-index first).

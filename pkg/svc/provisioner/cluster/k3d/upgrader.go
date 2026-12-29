@@ -38,13 +38,13 @@ func (k *Provisioner) GetCurrentVersions(
 ) (*clusterupdate.VersionInfo, error) {
 	image := ""
 
-	if k.runningImage != nil {
-		var err error
-
-		image, err = k.runningImage(ctx, k.resolveName(clusterName))
+	if k.dockerNodes != nil {
+		nodes, err := k.dockerNodes(ctx, k.resolveName(clusterName))
 		if err != nil {
 			return nil, fmt.Errorf("read the image the K3s nodes run: %w", err)
 		}
+
+		image = provider.ControlPlaneImage(nodes)
 	}
 
 	if image == "" {
@@ -84,11 +84,11 @@ func k3sImage(k *Provisioner) string {
 	return k3dconfigmanager.DefaultK3sImage
 }
 
-// runningK3sImage returns the image the cluster's servers run, or "" when it is not known.
-func runningK3sImage(ctx context.Context, clusterName string) (string, error) {
+// runningK3sNodes lists all containers carrying the exact K3d cluster label.
+func runningK3sNodes(ctx context.Context, clusterName string) ([]provider.NodeInfo, error) {
 	dockerClient, err := k3ddocker.GetDockerClient()
 	if err != nil {
-		return "", fmt.Errorf("getting k3d's Docker client: %w", err)
+		return nil, fmt.Errorf("getting k3d's Docker client: %w", err)
 	}
 
 	defer func() { _ = dockerClient.Close() }()
@@ -96,8 +96,8 @@ func runningK3sImage(ctx context.Context, clusterName string) (string, error) {
 	nodes, err := dockerprovider.NewProvider(dockerClient, dockerprovider.LabelSchemeK3d).
 		ListNodes(ctx, clusterName)
 	if err != nil {
-		return "", fmt.Errorf("list K3s nodes: %w", err)
+		return nil, fmt.Errorf("list K3s nodes: %w", err)
 	}
 
-	return provider.ControlPlaneImage(nodes), nil
+	return nodes, nil
 }
