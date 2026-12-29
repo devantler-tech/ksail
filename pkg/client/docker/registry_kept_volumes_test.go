@@ -48,7 +48,10 @@ func TestDeletingStorageReportsTheVolumeThatStays(t *testing.T) {
 			mockClient.EXPECT().ContainerRemove(ctx, "leftover", mock.Anything).Return(nil).Once()
 
 			if test.inspectErr == nil || test.knownVolume != "" {
-				mockClient.EXPECT().VolumeRemove(ctx, ownVolume, false).Return(test.removeErr).Once()
+				mockClient.EXPECT().
+					VolumeRemove(ctx, ownVolume, false).
+					Return(test.removeErr).
+					Once()
 			}
 
 			deleted, err := manager.DeleteRegistriesByInfo(ctx, []docker.RegistryInfo{
