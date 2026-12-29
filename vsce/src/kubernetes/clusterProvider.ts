@@ -9,6 +9,7 @@
 import * as vscode from "vscode";
 import { ClusterProviderV1 } from "vscode-kubernetes-tools-api";
 import { createCluster, getEnumValues } from "../ksail/index.js";
+import { clusterNamePattern, validateClusterName, validateNodeCount } from "../commands/prompts.js";
 
 /**
  * Step identifiers for the wizard flow
@@ -63,8 +64,9 @@ function getWizardStyles(): string {
         font-family: var(--vscode-font-family);
         box-sizing: border-box;
       }
-      select:focus, input:focus {
+      select:focus, input:focus, button:focus {
         outline: 1px solid var(--vscode-focusBorder);
+        outline-offset: 2px;
         border-color: var(--vscode-focusBorder);
       }
       button {
@@ -145,7 +147,7 @@ function buildSelect(name: string, values: string[], defaultIndex = 0): string {
  * Enum values come from the static ENUM_CATALOG (single-sourced against the Go
  * enums), so no async schema query is needed.
  */
-function buildConfigurePage(): string {
+function buildConfigurePage(error?: string): string {
   const distributions = getEnumValues("distribution");
   const providers = getEnumValues("provider");
   const cniValues = getEnumValues("cni");
@@ -154,15 +156,16 @@ function buildConfigurePage(): string {
   return `
     ${getWizardStyles()}
     <h2>Create KSail Cluster</h2>
-    <form id="${ClusterProviderV1.WIZARD_FORM_NAME}">
+    ${error ? `<p role="alert">${escapeHtml(error)}</p>` : ""}
+    <form id="${ClusterProviderV1.WIZARD_FORM_NAME}" onsubmit="event.preventDefault(); ${ClusterProviderV1.NEXT_PAGE}">
       <input type="hidden" name="${ClusterProviderV1.SENDING_STEP_KEY}" value="${STEPS.CONFIGURE}" />
       <input type="hidden" name="${ClusterProviderV1.CLUSTER_TYPE_KEY}" value="ksail" />
 
       <div class="field">
         <label for="clusterName">Cluster Name</label>
-        <div class="field-description">Lowercase alphanumeric, may contain hyphens (DNS-1123)</div>
+        <div class="field-description">Start with a lowercase letter. Use lowercase letters, digits and internal hyphens.</div>
         <input type="text" name="clusterName" id="clusterName" value="local"
-               pattern="[a-z0-9]([a-z0-9-]*[a-z0-9])?" maxlength="63" required />
+               pattern="${clusterNamePattern}" maxlength="63" required />
       </div>
 
       <div class="field">
@@ -191,19 +194,20 @@ function buildConfigurePage(): string {
 
       <div class="field">
         <label for="controlPlanes">Control Planes</label>
-        <input type="number" name="controlPlanes" id="controlPlanes" value="1" min="1" max="10" />
+        <input type="number" name="controlPlanes" id="controlPlanes" value="1" min="1" max="10" required />
       </div>
 
       <div class="field">
         <label for="workers">Workers</label>
-        <input type="number" name="workers" id="workers" value="0" min="0" max="100" />
+        <input type="number" name="workers" id="workers" value="0" min="0" max="100" required />
       </div>
 
       <div class="actions">
-        <button type="button" class="btn-primary" onclick="${ClusterProviderV1.NEXT_PAGE}">
+        <button type="submit" class="btn-primary">
           Create Cluster
         </button>
       </div>
+      <p>To cancel, close this tab before choosing Create Cluster.</p>
     </form>
   `;
 }
@@ -271,13 +275,20 @@ export function createKSailClusterProvider(
 
       if (sendingStep === STEPS.CONFIGURE) {
         // User submitted the configuration form — create the cluster
-        const clusterName = message.clusterName || "local";
+        const clusterName = message.clusterName;
+        const error = validateClusterName(clusterName)
+          ?? validateNodeCount(message.controlPlanes, 1, 10)
+          ?? validateNodeCount(message.workers, 0, 100);
+        if (error) {
+          wizard.showPage(buildConfigurePage(error));
+          return;
+        }
         const distribution = message.distribution;
         const provider = message.provider;
         const cni = message.cni;
         const gitopsEngine = message.gitopsEngine;
-        const controlPlanes = parseInt(message.controlPlanes, 10) || 1;
-        const workers = parseInt(message.workers, 10) || 0;
+        const controlPlanes = Number(message.controlPlanes);
+        const workers = Number(message.workers);
 
         // Show creating page
         wizard.showPage(buildCreatingPage(clusterName));

@@ -501,17 +501,17 @@ async function runFullCustomizationWizard(
 // Simple Prompts (for non-wizard use cases)
 // ============================================================================
 
-/**
- * Validate a cluster name against DNS-1123 label rules.
- * Returns an error message, or undefined when the name is valid.
- */
-function validateClusterName(value: string): string | undefined {
+// Match v1alpha1.ClusterNamePattern. Escape the hyphen for HTML's Unicode sets mode.
+export const clusterNamePattern = "[a-z]([a-z0-9\\-]*[a-z0-9])?";
+const clusterName = new RegExp("^" + clusterNamePattern + "$");
+
+/** Validate a name before either wizard sends it to KSail. */
+export function validateClusterName(value: string): string | undefined {
   if (!value) {
     return "Cluster name is required";
   }
-  // DNS-1123 validation
-  if (!/^[a-z0-9]([a-z0-9-]*[a-z0-9])?$/.test(value)) {
-    return "Must be lowercase alphanumeric, may contain hyphens, cannot start/end with hyphen";
+  if (!clusterName.test(value)) {
+    return "Start with a lowercase letter. Use lowercase letters, digits and internal hyphens.";
   }
   if (value.length > 63) {
     return "Must be 63 characters or less";
@@ -580,9 +580,15 @@ export async function promptYesNo(
   return selected?.value;
 }
 
-/**
- * Prompt for number input
- */
+/** Reject fractional or partial node counts before converting the input. */
+export function validateNodeCount(input: string, min: number, max: number): string | undefined {
+  if (!/^\d+$/.test(input) || Number(input) < min || Number(input) > max) {
+    return `Enter a whole number between ${min} and ${max}.`;
+  }
+  return undefined;
+}
+
+/** Prompt for number input. */
 export async function promptNumber(
   prompt: string,
   defaultValue: number,
@@ -592,17 +598,8 @@ export async function promptNumber(
   const value = await vscode.window.showInputBox({
     prompt,
     value: defaultValue.toString(),
-    validateInput: (input) => {
-      const num = parseInt(input, 10);
-      if (isNaN(num)) {
-        return "Must be a number";
-      }
-      if (num < min || num > max) {
-        return `Must be between ${min} and ${max}`;
-      }
-      return undefined;
-    },
+    validateInput: (input) => validateNodeCount(input, min, max),
   });
 
-  return value ? parseInt(value, 10) : undefined;
+  return value === undefined ? undefined : Number(value);
 }
