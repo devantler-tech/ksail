@@ -182,6 +182,7 @@ func (s *Scaffolder) generateProjectConfigs(output string, force bool) error {
 	previousDistributionConfig := s.KSailConfig.Spec.Cluster.DistributionConfig
 
 	var kindFile string
+
 	if s.KSailConfig.Spec.Cluster.Distribution == v1alpha1.DistributionVanilla {
 		file, err := s.kindConfigFile(output)
 		if err != nil {

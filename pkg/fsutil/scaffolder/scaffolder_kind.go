@@ -39,7 +39,8 @@ func (s *Scaffolder) kindConfigFile(output string) (string, error) {
 	}
 
 	file, err := filepath.Rel(root, destination)
-	if err != nil || !filepath.IsLocal(file) || !kindConfigPathWithinProject(root, destination, file) {
+	if err != nil || !filepath.IsLocal(file) ||
+		!kindConfigPathWithinProject(root, destination, file) {
 		file = ""
 	}
 
@@ -68,7 +69,11 @@ func kindConfigPathWithinProject(root, destination, file string) bool {
 
 func validateKindConfigDestination(destination, file string) (string, error) {
 	if file == "." || strings.EqualFold(file, ksailConfigFile) {
-		return "", fmt.Errorf("%w: invalid Kind configuration file %q", ErrKindConfigGeneration, file)
+		return "", fmt.Errorf(
+			"%w: invalid Kind configuration file %q",
+			ErrKindConfigGeneration,
+			file,
+		)
 	}
 
 	info, err := os.Stat(destination)
@@ -81,7 +86,11 @@ func validateKindConfigDestination(destination, file string) (string, error) {
 			ErrKindConfigGeneration, err,
 		)
 	case err != nil && !errors.Is(err, os.ErrNotExist):
-		return "", fmt.Errorf("%w: inspect Kind configuration file: %w", ErrKindConfigGeneration, err)
+		return "", fmt.Errorf(
+			"%w: inspect Kind configuration file: %w",
+			ErrKindConfigGeneration,
+			err,
+		)
 	default:
 		return file, nil
 	}
@@ -133,7 +142,11 @@ func (s *Scaffolder) generateCustomKindConfig(
 	if err == nil {
 		projectConfig, statErr := os.Stat(filepath.Join(output, ksailConfigFile))
 		if statErr == nil && os.SameFile(info, projectConfig) {
-			return fmt.Errorf("%w: invalid Kind configuration file %q", ErrKindConfigGeneration, file)
+			return fmt.Errorf(
+				"%w: invalid Kind configuration file %q",
+				ErrKindConfigGeneration,
+				file,
+			)
 		}
 	}
 
