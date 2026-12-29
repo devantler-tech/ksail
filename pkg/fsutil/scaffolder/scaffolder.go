@@ -314,6 +314,20 @@ func (s *Scaffolder) applyKSailConfigDefaults() v1alpha1.Cluster {
 
 // File handling helpers.
 
+// checkKSailConfigIsNotFolder fails when ksail.yaml already exists as a folder: Docker creates one when it
+// mounts a file that does not exist. Without this check the folder counts as an existing file, so the project
+// is scaffolded without a config (#9331).
+func checkKSailConfigIsNotFolder(output string) error {
+	configFile := filepath.Join(output, "ksail.yaml")
+
+	info, err := os.Stat(configFile)
+	if err == nil && info.IsDir() {
+		return fmt.Errorf("%w: remove %s and try again", ErrKSailConfigIsFolder, configFile)
+	}
+
+	return nil
+}
+
 // checkFileExistsAndSkip checks if a file exists and should be skipped based on force flag.
 // Returns true if the file should be skipped (exists and force=false), false otherwise.
 // Outputs appropriate warning message if skipping.
@@ -477,8 +491,14 @@ func (g *schemaHeaderGenerator) Generate(
 	return result, nil
 }
 
-// generateKSailConfig generates the ksail.yaml configuration file.
+// generateKSailConfig generates the ksail.yaml configuration file. Scaffold writes this file first, so a
+// ksail.yaml that is a folder stops it before anything is written.
 func (s *Scaffolder) generateKSailConfig(output string, force bool) error {
+	err := checkKSailConfigIsNotFolder(output)
+	if err != nil {
+		return err
+	}
+
 	// Apply distribution-specific defaults to ensure consistency with generated files
 	config := s.applyKSailConfigDefaults()
 

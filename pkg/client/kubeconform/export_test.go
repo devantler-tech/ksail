@@ -48,3 +48,8 @@ func (c *Client) SetRegistryBaseURL(url string) {
 func (c *Client) MaxRetryAttempts() int {
 	return c.maxRetryAttempts
 }
+
+// SetSchemaDownloadLimit sets how long one schema download may take.
+func (c *Client) SetSchemaDownloadLimit(limit time.Duration) {
+	c.schemaDownloadLimit = limit
+}

@@ -13,6 +13,7 @@ import (
 	kubernetesprovider "github.com/devantler-tech/ksail/v7/pkg/svc/provider/kubernetes"
 	kindprovisioner "github.com/devantler-tech/ksail/v7/pkg/svc/provisioner/cluster/kind"
 	kubeadmhetznerprovisioner "github.com/devantler-tech/ksail/v7/pkg/svc/provisioner/cluster/kubeadmhetzner"
+	"github.com/devantler-tech/ksail/v7/pkg/svc/provisioner/registry"
 	"sigs.k8s.io/kind/pkg/apis/config/defaults"
 	"sigs.k8s.io/kind/pkg/apis/config/v1alpha4"
 )
@@ -365,24 +366,17 @@ func withNeededMounts(
 // removeScaffoldedMirrorMounts drops the registry mounts that "ksail project init" writes into
 // kind.yaml. They hold a path on the machine where init ran, and an address without the cluster's
 // name. KSail configures those registries itself once the nodes run, which it skips for a mounted
-// one. Registry mounts from anywhere else are the user's own and stay.
+// one. Every other registry mount is the user's own and stays.
 func removeScaffoldedMirrorMounts(kindConfig *v1alpha4.Cluster, mirrorsDir string) {
+	// The folder may have been moved since init wrote the default one.
+	dirs := []string{mirrorsDir, kindconfigmanager.DefaultMirrorsDir}
+
 	isScaffolded := func(mount v1alpha4.Mount) bool {
 		host, isRegistry := strings.CutPrefix(mount.ContainerPath, containerdRegistryDir)
-		if !isRegistry {
-			return false
-		}
 
-		// The folder may have been moved since init wrote the default one.
-		for _, dir := range []string{mirrorsDir, kindconfigmanager.DefaultMirrorsDir} {
-			// Init resolved the folder, so its path holds no "." or "..".
-			dir = strings.ReplaceAll(filepath.ToSlash(filepath.Clean(dir)), "../", "")
-			if strings.HasSuffix(filepath.ToSlash(mount.HostPath), path.Join("/", dir, host)) {
-				return true
-			}
-		}
-
-		return false
+		return isRegistry && slices.ContainsFunc(dirs, func(dir string) bool {
+			return isScaffoldedMirrorFolder(mount.HostPath, dir, host)
+		})
 	}
 
 	for i := range kindConfig.Nodes {
@@ -390,4 +384,27 @@ func removeScaffoldedMirrorMounts(kindConfig *v1alpha4.Cluster, mirrorsDir strin
 			kindConfig.Nodes[i].ExtraMounts, isScaffolded,
 		)
 	}
+}
+
+// isScaffoldedMirrorFolder reports whether init wrote the folder of a registry. Its path must end like
+// the mirrors folder. The beginning can differ, because init may have run on another machine or before
+// the project was moved. A folder of the user can end the same way (#9313), but then it exists here and
+// holds something else than init writes.
+func isScaffoldedMirrorFolder(folder, mirrorsDir, host string) bool {
+	// Init resolved the folder, so its path holds no "." or "..".
+	end := strings.ReplaceAll(filepath.ToSlash(filepath.Clean(mirrorsDir)), "../", "")
+	if !strings.HasSuffix(filepath.ToSlash(folder), path.Join("/", end, host)) {
+		return false
+	}
+
+	// In the project's own folder, KSail also reads a file that the user changed.
+	// Kind reads a relative path from the working directory too.
+	own, ownErr := filepath.Abs(filepath.Join(".", mirrorsDir, host))
+
+	absolute, err := filepath.Abs(folder)
+	if ownErr == nil && err == nil && own == absolute {
+		return true
+	}
+
+	return !registry.HasOtherHostsConfig(folder, host)
 }

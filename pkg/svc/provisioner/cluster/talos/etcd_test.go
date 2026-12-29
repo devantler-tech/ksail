@@ -141,6 +141,7 @@ func membershipContainer(index, address string) container.Summary {
 // every attempted write, so a forbidden server deletion is directly observable.
 type membershipCloudTransport struct {
 	address            string
+	worker             bool
 	writes             []string
 	isoStatus          int
 	isoArchitecture    string
@@ -154,13 +155,18 @@ func (transport *membershipCloudTransport) RoundTrip(
 ) (*http.Response, error) {
 	statusCode := http.StatusOK
 
+	name, role := "scale-cluster-control-plane-1", "controlplane"
+	if transport.worker {
+		name, role = "scale-cluster-worker-1", "worker"
+	}
+
 	body := fmt.Sprintf(
 		`{"servers":[{
-			"id":1,"name":"scale-cluster-control-plane-1","status":"running",
-			"labels":{"ksail.owned":"true","ksail.cluster.name":"scale-cluster","ksail.node.type":"controlplane"},
+			"id":1,"name":%q,"status":"running",
+			"labels":{"ksail.owned":"true","ksail.cluster.name":"scale-cluster","ksail.node.type":%q},
 			"public_net":{"ipv4":{"ip":%q}}
 		}]}`,
-		transport.address,
+		name, role, transport.address,
 	)
 	if request.Method == http.MethodGet && strings.HasPrefix(request.URL.Path, "/isos/") {
 		body, statusCode = transport.isoResponse(request)

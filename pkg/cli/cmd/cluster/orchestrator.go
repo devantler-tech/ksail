@@ -400,10 +400,17 @@ func (o *updateOrchestrator) reconcileVersions(
 
 // pinnedKubernetesVersion returns the Kubernetes version to end on, or "" for the latest one.
 func (o *updateOrchestrator) pinnedKubernetesVersion(upgrader clusterupdate.Upgrader) string {
-	// An explicit spec.cluster.kubernetesVersion wins; otherwise the upgrader may
-	// pin the Kubernetes version implicitly (VCluster bakes it into the embedded SDK
-	// image, so it cannot be reached by a discovery-driven recreation).
-	pin := strings.TrimSpace(o.ctx.ClusterCfg.Spec.Cluster.KubernetesVersion)
+	return pinnedKubernetesVersion(o.ctx, upgrader)
+}
+
+// pinnedKubernetesVersion returns spec.cluster.kubernetesVersion when it is set. Otherwise the
+// upgrader may pin the Kubernetes version implicitly (VCluster bakes it into the embedded SDK image,
+// so it cannot be reached by a discovery-driven recreation).
+func pinnedKubernetesVersion(
+	ctx *localregistry.Context,
+	upgrader clusterupdate.Upgrader,
+) string {
+	pin := strings.TrimSpace(ctx.ClusterCfg.Spec.Cluster.KubernetesVersion)
 	if pin == "" {
 		pin = strings.TrimSpace(upgrader.PinnedKubernetesVersion())
 	}
@@ -440,22 +447,30 @@ func (o *updateOrchestrator) checkPinnedKubernetes(
 	return nil
 }
 
-// ErrKubernetesNotSupported is returned when the pinned Kubernetes version does not fit the
+// ErrKubernetesNotSupported is returned when a Kubernetes version of the update does not fit the
 // distribution version that the update ends on.
-var ErrKubernetesNotSupported = errors.New("pinned versions do not fit together")
+var ErrKubernetesNotSupported = errors.New("the versions do not fit together")
 
-// checkKubernetesRunsOn refuses a pinned Kubernetes version that the distribution version cannot
-// run. The distribution is upgraded first, so the refusal would otherwise come when all nodes are
-// upgraded. A recreated cluster starts at any version.
+// checkKubernetesRunsOn refuses a distribution version that cannot run the cluster's Kubernetes: the
+// version it has now, because the distribution is upgraded first, and the pinned one it ends on. The
+// refusal would otherwise come when all nodes are upgraded. A recreated cluster starts at any version.
 func (o *updateOrchestrator) checkKubernetesRunsOn(
 	upgrader clusterupdate.Upgrader,
 	current *clusterupdate.VersionInfo,
 	distributionVersion string,
 ) error {
-	pin := o.pinnedKubernetesVersion(upgrader)
-
 	limiter, ok := upgrader.(clusterupdate.KubernetesVersionLimiter)
-	if !ok || pin == "" || !upgradesDistributionInPlace(upgrader) {
+	if !ok || !upgradesDistributionInPlace(upgrader) {
+		return nil
+	}
+
+	err := o.checkRunningKubernetes(limiter, current, distributionVersion)
+	if err != nil {
+		return err
+	}
+
+	pin := o.pinnedKubernetesVersion(upgrader)
+	if pin == "" {
 		return nil
 	}
 
@@ -475,6 +490,79 @@ func (o *updateOrchestrator) checkKubernetesRunsOn(
 		distributionVersion,
 		target,
 	)
+}
+
+// checkRunningKubernetes refuses a new distribution version that is too new for the Kubernetes version
+// the cluster runs (#9294). A cluster that keeps its distribution version is left alone.
+func (o *updateOrchestrator) checkRunningKubernetes(
+	limiter clusterupdate.KubernetesVersionLimiter,
+	current *clusterupdate.VersionInfo,
+	distributionVersion string,
+) error {
+	if strings.TrimPrefix(distributionVersion, "v") ==
+		strings.TrimPrefix(current.DistributionVersion, "v") ||
+		limiter.SupportsKubernetesVersion(distributionVersion, current.KubernetesVersion) {
+		return nil
+	}
+
+	distribution := o.ctx.ClusterCfg.Spec.Cluster.Distribution
+
+	needed := oldestSupportedKubernetes(limiter, distributionVersion, current.KubernetesVersion)
+	if needed == "" {
+		return fmt.Errorf(
+			"%w: %s %s cannot run the cluster's Kubernetes %s; nothing was upgraded, so pin another %s version",
+			ErrKubernetesNotSupported,
+			distribution,
+			distributionVersion,
+			current.KubernetesVersion,
+			distribution,
+		)
+	}
+
+	advice := fmt.Sprintf(
+		"pin %s %s, upgrade Kubernetes, and then upgrade %s",
+		distribution, current.DistributionVersion, distribution,
+	)
+	if !limiter.SupportsKubernetesVersion(current.DistributionVersion, needed) {
+		advice = fmt.Sprintf(
+			"upgrade in steps: pin a %s version between %s and %s first",
+			distribution, current.DistributionVersion, distributionVersion,
+		)
+	}
+
+	return fmt.Errorf(
+		"%w: %s %s needs Kubernetes %s or newer, and the cluster runs %s; nothing was upgraded, so %s",
+		ErrKubernetesNotSupported,
+		distribution,
+		distributionVersion,
+		needed,
+		current.KubernetesVersion,
+		advice,
+	)
+}
+
+// oldestSupportedKubernetes returns the first minor version after the running one that the distribution
+// version can run, or "" when there is none, as for a running version that is too new.
+func oldestSupportedKubernetes(
+	limiter clusterupdate.KubernetesVersionLimiter,
+	distributionVersion, running string,
+) string {
+	// More minor versions than any distribution version is behind.
+	const searched = 20
+
+	version, err := versionresolver.ParseVersion(running)
+	if err != nil {
+		return ""
+	}
+
+	for minor := version.Minor + 1; minor <= version.Minor+searched; minor++ {
+		candidate := fmt.Sprintf("v%d.%d.0", version.Major, minor)
+		if limiter.SupportsKubernetesVersion(distributionVersion, candidate) {
+			return candidate
+		}
+	}
+
+	return ""
 }
 
 // reconcileDistributionVersion reconciles the distribution (OS) version: it caps
@@ -546,6 +634,10 @@ func (o *updateOrchestrator) reconcileKubernetesVersion(
 			}
 		}
 
+		if waitsForAutoscalerNodes(progressWriter(o.cmd), upgrader, currentVersions, pin) {
+			return false, holdKubernetesVersion(upgrader, currentVersions.KubernetesVersion)
+		}
+
 		return o.executePinnedUpgrade(
 			upgrader, kubernetesLabel, kubernetesLabel, upgrader.UpgradeKubernetes, pin,
 			currentVersions.KubernetesVersion,
@@ -560,7 +652,9 @@ func (o *updateOrchestrator) reconcileKubernetesVersion(
 		currentVersion: currentVersions.KubernetesVersion,
 		suffix:         upgrader.VersionSuffix(),
 		applyFn:        upgrader.UpgradeKubernetes,
-		supported:      supportedKubernetesVersions(upgrader, currentVersions),
+		supported: supportedKubernetesVersions(
+			progressWriter(o.cmd), upgrader, currentVersions,
+		),
 	})
 }
 
@@ -579,9 +673,11 @@ func (o *updateOrchestrator) recordDistributionTarget(dimension, version string)
 	}
 }
 
-// supportedKubernetesVersions returns the filter that leaves out Kubernetes versions the
-// cluster's distribution version cannot run. It is empty when there is no such limit.
+// supportedKubernetesVersions returns the filter that leaves out Kubernetes versions that a node of
+// the cluster cannot run. It is empty when there is no such limit. When only the autoscaler nodes
+// hold a version back, it says so once.
 func supportedKubernetesVersions(
+	out io.Writer,
 	upgrader clusterupdate.Upgrader,
 	current *clusterupdate.VersionInfo,
 ) []func(versionresolver.Version) bool {
@@ -590,9 +686,86 @@ func supportedKubernetesVersions(
 		return nil
 	}
 
+	reported := false
+
 	return []func(versionresolver.Version) bool{func(version versionresolver.Version) bool {
-		return limiter.SupportsKubernetesVersion(current.DistributionVersion, version.Original)
+		if !limiter.SupportsKubernetesVersion(current.DistributionVersion, version.Original) {
+			return false
+		}
+
+		if autoscalerNodesSupport(limiter, current, version.Original) {
+			return true
+		}
+
+		if !reported {
+			reportAutoscalerLimit(out, current, version.Original)
+
+			reported = true
+		}
+
+		return false
 	}}
+}
+
+// autoscalerNodesSupport reports whether the autoscaler nodes can run a Kubernetes version.
+func autoscalerNodesSupport(
+	limiter clusterupdate.KubernetesVersionLimiter,
+	current *clusterupdate.VersionInfo,
+	kubernetesVersion string,
+) bool {
+	return current.AutoscalerDistributionVersion == "" ||
+		limiter.SupportsKubernetesVersion(current.AutoscalerDistributionVersion, kubernetesVersion)
+}
+
+// waitsForAutoscalerNodes reports whether a pinned Kubernetes version has to wait until the
+// autoscaler nodes are replaced, and says so. Refusing the update instead would never end: the same
+// update is what replaces those nodes, after the version steps.
+func waitsForAutoscalerNodes(
+	out io.Writer,
+	upgrader clusterupdate.Upgrader,
+	current *clusterupdate.VersionInfo,
+	pin string,
+) bool {
+	limiter, ok := upgrader.(clusterupdate.KubernetesVersionLimiter)
+	if !ok || autoscalerNodesSupport(limiter, current, pin) {
+		return false
+	}
+
+	target, reason, err := normalizePinnedVersion(pin, current.KubernetesVersion)
+	if err != nil || reason != pinnedVersionProceed {
+		return false
+	}
+
+	reportAutoscalerLimit(out, current, target)
+
+	return true
+}
+
+// holdKubernetesVersion keeps a pin that has to wait out of the configuration that the rest of the
+// update writes to the nodes. Otherwise that step would install the version without an upgrade.
+func holdKubernetesVersion(upgrader clusterupdate.Upgrader, runningVersion string) error {
+	holder, ok := upgrader.(clusterupdate.KubernetesVersionHolder)
+	if !ok {
+		return nil
+	}
+
+	err := holder.HoldKubernetesVersion(runningVersion)
+	if err != nil {
+		return fmt.Errorf("keep Kubernetes %s: %w", runningVersion, err)
+	}
+
+	return nil
+}
+
+func reportAutoscalerLimit(
+	out io.Writer,
+	current *clusterupdate.VersionInfo,
+	kubernetesVersion string,
+) {
+	notify.Warningf(out,
+		"Autoscaler nodes still run distribution version %s, which cannot run Kubernetes %s. "+
+			"Run the update again when they are replaced.",
+		current.AutoscalerDistributionVersion, kubernetesVersion)
 }
 
 // distributionLabel names the distribution (OS) version dimension in user output
@@ -687,7 +860,7 @@ func (o *updateOrchestrator) executeVersionUpgrade(params versionUpgradeParams) 
 		return o.reportVersionUpgradeDryRun(params.upgradeType, path)
 	}
 
-	proceed, err := o.prepareVersionUpgrade(params)
+	proceed, err := o.prepareVersionUpgrade(params, path[len(path)-1].Version.Original)
 	if err != nil || !proceed {
 		return !proceed && err == nil, err
 	}
@@ -725,9 +898,13 @@ func (o *updateOrchestrator) acceptedUpgradePath(
 
 // prepareVersionUpgrade settles the planned changes, and then the CNI that a distribution upgrade
 // needs. It returns whether the upgrade should proceed.
-func (o *updateOrchestrator) prepareVersionUpgrade(params versionUpgradeParams) (bool, error) {
+func (o *updateOrchestrator) prepareVersionUpgrade(
+	params versionUpgradeParams,
+	target string,
+) (bool, error) {
 	proceed, err := o.settleBeforeUpgrade(
 		params.upgrader, o.recreatesCluster(params.upgrader, params.upgradeType),
+		o.restartingUpgrade(params.upgrader, params.upgradeType, params.currentVersion, target),
 	)
 	if err != nil || !proceed || params.upgradeType != distributionLabel {
 		return proceed, err
@@ -995,7 +1172,10 @@ func (o *updateOrchestrator) executePinnedUpgrade(
 		return false, err
 	}
 
-	proceed, err = o.settleBeforeUpgrade(upgrader, o.recreatesCluster(upgrader, label))
+	proceed, err = o.settleBeforeUpgrade(
+		upgrader, o.recreatesCluster(upgrader, label),
+		o.restartingUpgrade(upgrader, label, currentVersion, pinnedVersion),
+	)
 	if err != nil || !proceed {
 		return !proceed && err == nil, err
 	}
@@ -1102,6 +1282,24 @@ func normalizePinnedVersion(
 	return pinnedVersion, pinnedVersionProceed, nil
 }
 
+// requireCluster returns an error when the cluster does not exist or cannot be looked up.
+func requireCluster(
+	ctx context.Context,
+	provisioner clusterprovisioner.Provisioner,
+	clusterName string,
+) error {
+	exists, err := provisioner.Exists(ctx, clusterName)
+	if err != nil {
+		return fmt.Errorf("failed to check cluster existence: %w", err)
+	}
+
+	if !exists {
+		return fmt.Errorf("%w: %q", clustererr.ErrClusterDoesNotExist, clusterName)
+	}
+
+	return nil
+}
+
 // createAndVerifyProvisioner creates a provisioner and verifies the cluster exists.
 // It constructs a ComponentDetector from the cluster's kubeconfig and injects it
 // into the provisioner so that GetCurrentConfig probes the live cluster.
@@ -1128,13 +1326,9 @@ func createAndVerifyProvisioner(
 		return nil, fmt.Errorf("failed to create provisioner: %w", err)
 	}
 
-	exists, err := provisioner.Exists(cmd.Context(), clusterName)
+	err = requireCluster(cmd.Context(), provisioner, clusterName)
 	if err != nil {
-		return nil, fmt.Errorf("failed to check cluster existence: %w", err)
-	}
-
-	if !exists {
-		return nil, fmt.Errorf("%w: %q", clustererr.ErrClusterDoesNotExist, clusterName)
+		return nil, dockerOffOr(cmd, ctx.ClusterCfg, getLocalRegistryDeps(), err)
 	}
 
 	// Refresh kubeconfig from the remote provider if supported.
@@ -1218,8 +1412,9 @@ var isKubeconfigStaleFunc = kubeconfighook.IsKubeconfigStale
 //   - The exception is a Hetzner cluster with a floating IP that does not answer. The
 //     refresh goes through a node and names that node as the server, so it still works
 //     when only the floating IP is offline, for example after its Hetzner token was
-//     revoked. The update can then repair the address (ksail#8890). It puts the floating IP
-//     back as the server when it ends.
+//     revoked. The update can then repair the address (ksail#8890) or turn it off
+//     (ksail#9236). Unless it turns it off, it puts the floating IP back as the server when it
+//     ends.
 //
 //   - If the kubeconfig is missing or stale, the provisioner's KubeconfigRefresher
 //     is called. A hard error is returned only when the refresh fails AND no file
@@ -1241,7 +1436,7 @@ func refreshAndVerifyKubeconfig(
 
 	// Check the credentials of the cluster KSail manages: without a configured context an
 	// empty name would check the selected one, which can be another cluster. Only the Talos
-	// provisioner refreshes, and its context name follows from the cluster name.
+	// and Kind provisioners refresh, and their context names follow from the cluster name.
 	kubeconfigContext := kubeContextFor(clusterCfg, clusterName)
 
 	_, statErr := os.Stat(kubeconfigPath)
@@ -1258,7 +1453,9 @@ func refreshAndVerifyKubeconfig(
 	// kubeconfig credentials may still be valid; refreshing would also fail
 	// in that scenario.
 	if fileExists && !isKubeconfigStaleFunc(kubeconfigPath, kubeconfigContext) {
-		if !floatingIPOffline(cmd.Context(), clusterCfg, kubeconfigPath, clusterName) {
+		if !floatingIPOffline(
+			cmd.Context(), refresher, clusterCfg, kubeconfigPath, clusterName,
+		) {
 			return nil
 		}
 
@@ -2199,6 +2396,8 @@ func (o *updateOrchestrator) deleteForRecreation(outputTimer timer.Timer) error 
 	if err != nil {
 		return fmt.Errorf("failed to create provisioner: %w", err)
 	}
+
+	o.showRecreatedImage()
 
 	err = o.disconnectRegistriesBeforeRecreate()
 	if err != nil {

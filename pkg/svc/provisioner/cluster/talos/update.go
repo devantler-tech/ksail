@@ -132,6 +132,15 @@ func (p *Provisioner) planUpdate(
 		return plan, fmt.Errorf("plan update: %w", err)
 	}
 
+	if (proceed || opts.DryRun) && updateAddsTalosNodes(oldSpec, newSpec, result) {
+		bootErr := p.checkHetznerUpdateISO(ctx, p.resolveClusterName(name))
+		if bootErr != nil {
+			plan.proceed = false
+
+			return plan, bootErr
+		}
+	}
+
 	return plan, nil
 }
 

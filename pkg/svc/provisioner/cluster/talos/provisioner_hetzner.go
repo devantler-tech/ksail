@@ -1483,6 +1483,20 @@ func (p *Provisioner) createHetznerCluster(ctx context.Context, clusterName stri
 	return nil
 }
 
+// hetznerSnapshotSchematic returns the schematic that enables managed snapshot boot.
+func (p *Provisioner) hetznerSnapshotSchematic() string {
+	if p.snapshotManager == nil || p.talosOpts == nil {
+		return ""
+	}
+
+	schematicID := strings.TrimSpace(p.talosOpts.SchematicID)
+	if schematicID == "" && p.talosConfigs != nil {
+		return p.talosConfigs.SchematicID()
+	}
+
+	return schematicID
+}
+
 // ensureSnapshotImage ensures a Talos snapshot image exists when a schematic ID is configured.
 // It returns the snapshot image ID (0 when snapshot boot is not configured).
 // The schematic ID can come from either:
@@ -1493,22 +1507,12 @@ func (p *Provisioner) ensureSnapshotImage(ctx context.Context, clusterName strin
 		return p.preparedSnapshotImage(ctx, clusterName, binding)
 	}
 
-	if p.snapshotManager == nil || p.talosOpts == nil {
-		return 0, nil
-	}
-
-	schematicID := strings.TrimSpace(p.talosOpts.SchematicID)
-	version := strings.TrimSpace(p.talosOpts.Version)
-
-	// Fall back to auto-computed schematic from extensions
-	if schematicID == "" && p.talosConfigs != nil {
-		schematicID = p.talosConfigs.SchematicID()
-	}
-
+	schematicID := p.hetznerSnapshotSchematic()
 	if schematicID == "" {
 		return 0, nil
 	}
 
+	version := strings.TrimSpace(p.talosOpts.Version)
 	if version == "" {
 		return 0, ErrSchematicRequiresVersion
 	}

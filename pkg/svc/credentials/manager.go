@@ -141,9 +141,12 @@ type envSnapshot struct {
 // object the local UI backend uses to resolve, overlay, inspect, and update provider credentials.
 // It implements Resolver. Safe for concurrent use.
 type Manager struct {
-	store    Store
-	mu       sync.RWMutex
-	settings settings
+	store Store
+	// overlaying lets one Overlay run at a time, from its reads to its last change. A save during the first one,
+	// which a slow store can hold up, would otherwise be undone by the older values that the first one read.
+	overlaying sync.Mutex
+	mu         sync.RWMutex
+	settings   settings
 	// exported maps each environment-variable name this Manager has set via Overlay to the value the
 	// variable held *before* the first override. When a name is no longer backed by a stored value
 	// (cleared secret or renamed variable) it is restored to that original — re-set if it was present,
@@ -212,6 +215,9 @@ func (m *Manager) ExplicitValue(key Key) string {
 // launched from the Dock/Finder, which does not inherit the shell environment. Call it at startup
 // and after each update.
 func (m *Manager) Overlay() error {
+	m.overlaying.Lock()
+	defer m.overlaying.Unlock()
+
 	desired, err := m.desiredExports()
 	if err != nil {
 		return err

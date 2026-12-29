@@ -430,11 +430,10 @@ func (p *Provisioner) recycleAutoscalerServers(
 	return nil
 }
 
-// recycleSingleAutoscalerNode performs the storage check → cordon → drain → storage
-// check → delete sequence for a single autoscaler-managed server. It does not provision
-// a replacement; the cluster-autoscaler does that from the refreshed template when
-// workloads need it. The names of a deleted server are added to recycled.
-func (p *Provisioner) recycleSingleAutoscalerNode(
+// drainAndDeleteHetznerWorker checks storage before and after draining a worker.
+// The names of a deleted server are added to recycled so its copies never count
+// as healthy when the next worker is checked.
+func (p *Provisioner) drainAndDeleteHetznerWorker(
 	ctx context.Context,
 	clientset kubernetes.Interface,
 	storage dynamic.Interface,
@@ -558,7 +557,6 @@ func (p *Provisioner) resolvePoolServer(
 			"%w: list nodes: %w", ErrPoolServerStorageUnconfirmed, lastErr)
 	}
 
-	providerID := hetznerProviderIDPrefix + strconv.FormatInt(server.ID, 10)
 	names := []string{server.Name}
 	closedBefore := false
 
@@ -567,7 +565,7 @@ func (p *Provisioner) resolvePoolServer(
 		hasAddress := slices.ContainsFunc(node.Status.Addresses,
 			func(address corev1.NodeAddress) bool { return address.Address == serverIP })
 
-		if node.Name != server.Name && !hasAddress && node.Spec.ProviderID != providerID {
+		if !hasAddress && !isNodeOfServer(node, server) {
 			continue
 		}
 
@@ -583,6 +581,13 @@ func (p *Provisioner) resolvePoolServer(
 	}
 
 	return names, closedBefore, nil
+}
+
+// isNodeOfServer reports whether the Kubernetes node is the given server. Its name can differ, and the
+// provider ID is only there once the cloud controller has set it, so either one is enough.
+func isNodeOfServer(node *corev1.Node, server *hcloud.Server) bool {
+	return node.Name == server.Name ||
+		node.Spec.ProviderID == hetznerProviderIDPrefix+strconv.FormatInt(server.ID, 10)
 }
 
 // waitForAutoscalerRollout blocks until every cluster-autoscaler Deployment matching

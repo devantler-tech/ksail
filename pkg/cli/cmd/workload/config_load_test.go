@@ -74,6 +74,10 @@ func TestChecksStopWhenTheConfigCannotBeLoaded(t *testing.T) {
 			t.Helper()
 			require.NoError(t, os.Symlink("missing.yaml", configFile))
 		},
+		"a folder": func(t *testing.T, configFile string) {
+			t.Helper()
+			require.NoError(t, os.Mkdir(configFile, 0o750))
+		},
 	}
 
 	for command, create := range checkCommands() {

@@ -7,8 +7,10 @@
 //
 // Scope: admission mutate and validate rules of kyverno.io/v1 ClusterPolicy and Policy, and the
 // validations of CEL-based policies.kyverno.io ValidatingPolicy and
-// NamespacedValidatingPolicy (see CELEngine). Other policies.kyverno.io kinds
-// are not evaluated here; the mutating ones are reported by name.
+// NamespacedValidatingPolicy with their policies.kyverno.io PolicyExceptions (see
+// CELEngine). Other policies.kyverno.io kinds are not evaluated here; the mutating
+// ones are reported by name. The kyverno.io PolicyException of the classic policies
+// is not applied.
 package kyvernopolicy
 
 import (
@@ -50,7 +52,7 @@ const (
 var errDecodePolicy = errors.New("decode Kyverno policy")
 
 // Violation reports one policy rule failing, or erroring, against one
-// document.
+// document, or an exception exempting the document from the policy.
 type Violation struct {
 	// Policy is the policy's name; namespaced policies are prefixed with
 	// their namespace.
@@ -74,6 +76,9 @@ type Violation struct {
 	// UnknownNamespace identifies an offline namespace-context limitation, so
 	// callers can group repeated warnings without grouping actual failures.
 	UnknownNamespace string
+	// ExemptedBy names the PolicyException that exempts the document from the
+	// policy, so the policy was not applied to it. Only Policy is set besides it.
+	ExemptedBy string
 }
 
 // IsPolicy reports whether doc is a Kyverno policy this package evaluates.

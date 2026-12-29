@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -28,7 +29,11 @@ import (
 var (
 	errTestListClusters = errors.New("failed to list clusters")
 	errTestFactoryError = errors.New("factory error")
+	errTestDockerDown   = errors.New("docker does not answer")
 )
+
+// dockerAnswers stands in for a running Docker, so an empty list has no warning.
+func dockerAnswers(context.Context) error { return nil }
 
 // runningDockerStatus reports every cluster as Running, so STATUS-column snapshots are deterministic
 // without a live Docker daemon (the real probe is exercised by clusterdiscovery's own tests).
@@ -88,6 +93,7 @@ func TestListCmd_NoClusterFound_DockerProvider(t *testing.T) {
 	cmd.SetContext(context.Background())
 
 	deps := cluster.ListDeps{
+		DockerPing: dockerAnswers,
 		DistributionFactoryCreator: func(_ v1alpha1.Distribution) clusterprovisioner.Factory {
 			return fakeFactoryWithClusters{clusters: []string{}}
 		},
@@ -283,6 +289,7 @@ func TestListCmd_ListError(t *testing.T) {
 	cmd.SetContext(context.Background())
 
 	deps := cluster.ListDeps{
+		DockerPing: dockerAnswers,
 		DistributionFactoryCreator: func(_ v1alpha1.Distribution) clusterprovisioner.Factory {
 			return fakeFactoryWithClusters{
 				listErr: fmt.Errorf("test error: %w", errTestListClusters),
@@ -296,6 +303,60 @@ func TestListCmd_ListError(t *testing.T) {
 
 	// Since all distributions fail, no clusters found
 	require.Contains(t, outBuf.String(), "No clusters found")
+}
+
+// An empty list only means "no clusters" when Docker answered.
+//
+//nolint:paralleltest // uses isolated HOME state via TestMain
+func TestListCmd_SaysWhenDockerIsUnreachable(t *testing.T) {
+	t.Setenv("HCLOUD_TOKEN", "")
+	t.Setenv("OMNI_SERVICE_ACCOUNT_KEY", "")
+
+	dockerIsDown := func(context.Context) error { return errTestDockerDown }
+
+	tests := map[string]struct {
+		provider v1alpha1.Provider
+		ping     func(context.Context) error
+		clusters []string
+		warnings int
+	}{
+		"Docker asked for and down":           {v1alpha1.ProviderDocker, dockerIsDown, nil, 1},
+		"nothing found and Docker down":       {"", dockerIsDown, nil, 1},
+		"nothing found and Docker running":    {"", dockerAnswers, nil, 0},
+		"another provider asked for":          {v1alpha1.ProviderHetzner, dockerIsDown, nil, 0},
+		"clusters found, Docker is not asked": {"", dockerIsDown, []string{"dev"}, 0},
+	}
+
+	for name, test := range tests {
+		t.Run(name, func(t *testing.T) {
+			cmd, outBuf := newListCmdWithJSONOutput(t)
+
+			var errBuf bytes.Buffer
+
+			cmd.SetErr(&errBuf)
+
+			err := cluster.HandleListRunE(cmd, test.provider, cluster.ListDeps{
+				DistributionFactoryCreator: func(v1alpha1.Distribution) clusterprovisioner.Factory {
+					return fakeFactoryWithClusters{clusters: test.clusters}
+				},
+				DockerStatusFunc:   runningDockerStatus,
+				DockerPing:         test.ping,
+				KubeconfigPathFunc: func() string { return filepath.Join(t.TempDir(), "none") },
+			})
+			require.NoError(t, err)
+
+			assert.Equal(
+				t,
+				test.warnings,
+				strings.Count(errBuf.String(), "Docker cannot be reached"),
+			)
+
+			var rows []jsonListRow
+
+			require.NoError(t, json.Unmarshal(outBuf.Bytes(), &rows), "stdout stays readable JSON")
+			assert.Len(t, rows, len(test.clusters))
+		})
+	}
 }
 
 //nolint:paralleltest // uses t.Chdir
@@ -326,6 +387,7 @@ func TestListCmd_FactoryError(t *testing.T) {
 	cmd.SetContext(context.Background())
 
 	deps := cluster.ListDeps{
+		DockerPing: dockerAnswers,
 		DistributionFactoryCreator: func(_ v1alpha1.Distribution) clusterprovisioner.Factory {
 			return fakeFactoryWithErrors{}
 		},
@@ -686,6 +748,7 @@ func TestListCmd_OutputJSON_EmptyIsArray(t *testing.T) {
 	cmd, buf := newListCmdWithJSONOutput(t)
 
 	deps := cluster.ListDeps{
+		DockerPing: dockerAnswers,
 		DistributionFactoryCreator: func(_ v1alpha1.Distribution) clusterprovisioner.Factory {
 			return fakeFactoryWithClusters{clusters: []string{}}
 		},

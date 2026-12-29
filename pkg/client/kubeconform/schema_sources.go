@@ -12,7 +12,6 @@ import (
 	"strings"
 
 	"github.com/santhosh-tekuri/jsonschema/v6"
-	"github.com/yannh/kubeconform/pkg/cache"
 	"github.com/yannh/kubeconform/pkg/loader"
 	"github.com/yannh/kubeconform/pkg/registry"
 	"github.com/yannh/kubeconform/pkg/resource"
@@ -77,14 +76,11 @@ func (c *Client) newSource(opts *ValidationOptions, location string) (*schemaSou
 		return nil, fmt.Errorf("create schema cache directory: %w", err)
 	}
 
-	schemas, err := registry.New(location, cacheDir, opts.Strict, false, false)
-	if err != nil {
-		return nil, fmt.Errorf("schema location: %w", err)
-	}
+	files := c.newSchemaDownloader(opts)
 
-	files, err := loader.NewHTTPURLLoader(false, cache.NewOnDiskCache(cacheDir))
+	schemas, err := newSchemaRegistry(location, cacheDir, opts.Strict, files)
 	if err != nil {
-		return nil, fmt.Errorf("schema references: %w", err)
+		return nil, err
 	}
 
 	engine, err := validator.New([]string{location}, engineOptions(opts, cacheDir))

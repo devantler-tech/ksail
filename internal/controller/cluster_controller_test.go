@@ -72,8 +72,9 @@ func (f *fakeProvisioner) Exists(_ context.Context, _ string) (bool, error) {
 type fakeUpdaterProvisioner struct {
 	*fakeProvisioner
 
-	changes     int
-	updateCalls int
+	changes       int
+	updateOutcome func() (*clusterupdate.UpdateResult, error)
+	updateCalls   int
 }
 
 func (f *fakeUpdaterProvisioner) DiffConfig(
@@ -99,6 +100,10 @@ func (f *fakeUpdaterProvisioner) Update(
 	_ clusterupdate.UpdateOptions,
 ) (*clusterupdate.UpdateResult, error) {
 	f.updateCalls++
+
+	if f.updateOutcome != nil {
+		return f.updateOutcome()
+	}
 
 	return clusterupdate.NewEmptyUpdateResult(), nil
 }
@@ -283,24 +288,107 @@ func TestReconcile_DeletesAndRemovesFinalizer(t *testing.T) {
 	assert.True(t, apierrors.IsNotFound(getErr), "cluster should be gone after finalizer removal")
 }
 
-func TestReconcile_DetectsDriftAndUpdates(t *testing.T) {
+func TestReconcile_RecordsOnlyAppliedDrift(t *testing.T) {
 	t.Parallel()
+
+	recreateChanges := []clusterupdate.Change{
+		{Field: "cluster.workers", Category: clusterupdate.ChangeCategoryRecreateRequired},
+		{Field: "vanilla.mirrorsDir", Category: clusterupdate.ChangeCategoryRecreateRequired},
+	}
+
+	for _, test := range []struct {
+		name        string
+		result      *clusterupdate.UpdateResult
+		updateErr   error
+		wantMessage string
+	}{
+		{
+			name:   "in-place",
+			result: &clusterupdate.UpdateResult{AppliedChanges: []clusterupdate.Change{{Field: "cluster.cni"}}},
+		},
+		{
+			name:        "needs recreation",
+			result:      &clusterupdate.UpdateResult{RecreateRequired: recreateChanges},
+			wantMessage: "cluster recreation required to apply cluster.workers, vanilla.mirrorsDir",
+		},
+		{
+			name:   "recreation completed",
+			result: &clusterupdate.UpdateResult{RecreateRequired: recreateChanges, ClusterRecreated: true},
+		},
+		{
+			name:        "partially applied",
+			result:      &clusterupdate.UpdateResult{FailedChanges: []clusterupdate.Change{{Field: "cluster.cni"}}},
+			wantMessage: "provisioner reported unapplied configuration changes",
+		},
+		{
+			name:        "missing outcome",
+			wantMessage: "provisioner returned no update result",
+		},
+		{
+			name:        "provisioner failure",
+			updateErr:   errBoom,
+			wantMessage: "update cluster: boom",
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+
+			checkDriftUpdateOutcome(t, test.result, test.updateErr, test.wantMessage)
+		})
+	}
+}
+
+func checkDriftUpdateOutcome(
+	t *testing.T,
+	result *clusterupdate.UpdateResult,
+	updateErr error,
+	wantMessage string,
+) {
+	t.Helper()
 
 	scheme := newScheme(t)
 	cluster := newCluster(true)
-	cluster.Annotations = map[string]string{controller.LastAppliedSpecAnnotation: "{}"}
+
+	const previousSpec = "{}"
+
+	cluster.Annotations = map[string]string{controller.LastAppliedSpecAnnotation: previousSpec}
 	fakeClient := newFakeClient(scheme, cluster)
-	prov := &fakeUpdaterProvisioner{fakeProvisioner: &fakeProvisioner{exists: true}, changes: 1}
+	prov := &fakeUpdaterProvisioner{
+		fakeProvisioner: &fakeProvisioner{exists: true},
+		changes:         1,
+		updateOutcome: func() (*clusterupdate.UpdateResult, error) {
+			return result, updateErr
+		},
+	}
 	reconciler := newReconcilerWith(scheme, fakeClient, prov)
 
-	_, err := reconciler.Reconcile(context.Background(), request())
+	outcome, err := reconciler.Reconcile(t.Context(), request())
 	require.NoError(t, err)
-	assert.Equal(t, 1, prov.updateCalls, "Update should be applied when drift is detected")
+	assert.Equal(t, 1, prov.updateCalls, "drift should reach the provisioner once")
+	assert.Zero(t, prov.deleteCalls, "reconciliation must never delete the cluster here")
 
 	var got v1alpha1.Cluster
+	require.NoError(t, fakeClient.Get(t.Context(), request().NamespacedName, &got))
 
-	require.NoError(t, fakeClient.Get(context.Background(), request().NamespacedName, &got))
-	assert.Equal(t, v1alpha1.ClusterPhaseReady, got.Status.Phase)
+	ready := apimeta.FindStatusCondition(got.Status.Conditions, v1alpha1.ConditionReady)
+	require.NotNil(t, ready)
+
+	appliedSpec := got.Annotations[controller.LastAppliedSpecAnnotation]
+
+	if wantMessage != "" {
+		assert.Equal(t, previousSpec, appliedSpec)
+		assert.Equal(t, metav1.ConditionFalse, ready.Status)
+		assert.Equal(t, "UpdateFailed", ready.Reason)
+		assert.Contains(t, ready.Message, wantMessage)
+		assert.Positive(t, outcome.RequeueAfter)
+
+		return
+	}
+
+	wantSpec, err := json.Marshal(cluster.Spec.Cluster)
+	require.NoError(t, err)
+	assert.JSONEq(t, string(wantSpec), appliedSpec)
+	assert.Equal(t, metav1.ConditionTrue, ready.Status)
 }
 
 func TestReconcile_NoDriftSkipsUpdate(t *testing.T) {

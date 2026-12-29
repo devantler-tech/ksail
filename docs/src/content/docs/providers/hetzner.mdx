@@ -264,6 +264,12 @@ You can also provide the version per invocation, for example
 KSail's tracked default ISO ID, keeps the default version contract. A schematic
 snapshot also requires a version pin and takes precedence over the ISO.
 
+When scaling up a Talos cluster or replacing servers, KSail uses a prepared or managed
+snapshot if configured. Otherwise the new node boots from the configured ISO. With the
+tracked default ISO, KSail checks the pinned and running Talos versions before changing
+any servers. If the ISO is older, configure a snapshot for the cluster version or specify
+a matching custom ISO and Talos version before retrying.
+
 ### Autoscaler Configuration
 
 KSail supports node and pod autoscaling for Hetzner clusters via `spec.cluster.autoscaler`. Node pools are Hetzner-specific and map directly to the [Kubernetes Cluster Autoscaler](https://github.com/kubernetes/autoscaler) node group format.

@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/Masterminds/semver/v3"
 	"github.com/devantler-tech/ksail/v7/pkg/notify"
 	"github.com/devantler-tech/ksail/v7/pkg/svc/fluxsubst"
 	kustomizev1 "github.com/fluxcd/kustomize-controller/api/v1"
@@ -36,12 +37,13 @@ const (
 	fluxReconcileAnnotation = "kustomize.toolkit.fluxcd.io/reconcile"
 	// lenientSubstitutionGate turns off strict substitution in kustomize-controller.
 	lenientSubstitutionGate = "StrictPostBuildSubstitutions=false"
+	fluxMajor               = 2
+	// firstStrictFluxMinor is the first minor of Flux 2 with kustomize-controller 1.9, which
+	// refuses an undefined variable. Older ones replace it with nothing.
+	firstStrictFluxMinor = 9
+	// lastProbedFluxNumber is a minor and patch number that Flux 2 is far from.
+	lastProbedFluxNumber = 99
 )
-
-// lenientFluxVersion matches a pin to Flux 2.0 to 2.8. Those ship a
-// kustomize-controller older than 1.9, which replaces an undefined variable with
-// nothing instead of refusing it.
-var lenientFluxVersion = regexp.MustCompile(`^\s*[=~v]*2\.[0-8](\.[0-9xX*]+)?\s*$`)
 
 // fluxCluster is everything one cluster folder delivers.
 type fluxCluster struct {
@@ -126,7 +128,33 @@ func lenientFlux(documents []map[string]any, pinned string) bool {
 		}
 	}
 
-	return lenientFluxVersion.MatchString(version)
+	return allowsOnlyLenientFlux(version)
+}
+
+// allowsOnlyLenientFlux reports whether version, a pin or a range, allows Flux 2.0 to 2.8 and nothing
+// newer. Flux Operator installs the newest version that a range allows. The library cannot compare
+// two ranges, so this tries the versions.
+func allowsOnlyLenientFlux(version string) bool {
+	allowed, err := semver.NewConstraint(version)
+	if err != nil {
+		return false
+	}
+
+	allowsAny := func(major, firstMinor, lastMinor uint64) bool {
+		for minor := firstMinor; minor <= lastMinor; minor++ {
+			for patch := range uint64(lastProbedFluxNumber + 1) {
+				if allowed.Check(semver.New(major, minor, patch, "", "")) {
+					return true
+				}
+			}
+		}
+
+		return false
+	}
+
+	return allowsAny(fluxMajor, 0, firstStrictFluxMinor-1) &&
+		!allowsAny(fluxMajor, firstStrictFluxMinor, lastProbedFluxNumber) &&
+		!allowsAny(fluxMajor+1, 0, 0)
 }
 
 // disablesStrictSubstitution reports whether a patch in instance, a FluxInstance,
@@ -176,14 +204,39 @@ func disablesStrictSubstitution(instance map[string]any) bool {
 // warning, and nothing fails. Folders bindingErr keeps from being bound are not
 // checked, which is a warning unless the Kyverno pass already reports it.
 func (v *kustomizationValidator) checkFluxVariables(cmd *cobra.Command, bindingErr error) error {
-	deliveries := v.fluxDeliveries()
 	findings := variableFindings{failures: map[string]error{}, warnings: map[string]struct{}{}}
 
 	if bindingErr != nil && !v.kyverno {
 		findings.warn(fmt.Sprintf("could not check every Flux variable: %v", bindingErr))
 	}
 
-	for root, reached := range fluxRoots(deliveries) {
+	v.visitFluxApplications(
+		func(cluster fluxCluster, target string, kustomization *kustomizev1.Kustomization) {
+			v.checkKustomizationVariables(cluster, target, kustomization, &findings)
+		},
+	)
+
+	writeFluxWarnings(cmd, findings.warnings)
+
+	errs := make([]error, 0, len(findings.failures))
+	for _, message := range slices.Sorted(maps.Keys(findings.failures)) {
+		errs = append(errs, findings.failures[message])
+	}
+
+	return errors.Join(errs...)
+}
+
+// visitFluxApplications visits the applying Kustomizations with the documents
+// delivered by their own cluster, which supply its substitution sources.
+func (v *kustomizationValidator) visitFluxApplications(
+	visit func(fluxCluster, string, *kustomizev1.Kustomization),
+) {
+	deliveries := v.fluxDeliveries()
+
+	roots := fluxRoots(deliveries)
+	for _, root := range slices.Sorted(maps.Keys(roots)) {
+		reached := roots[root]
+
 		cluster := fluxCluster{root: root}
 		for _, dir := range reached {
 			cluster.documents = append(cluster.documents, deliveries[dir].documents...)
@@ -194,13 +247,16 @@ func (v *kustomizationValidator) checkFluxVariables(cmd *cobra.Command, bindingE
 		for _, dir := range reached {
 			for target, kustomizations := range deliveries[dir].applies {
 				for _, kustomization := range kustomizations {
-					v.checkKustomizationVariables(cluster, target, kustomization, &findings)
+					visit(cluster, target, kustomization)
 				}
 			}
 		}
 	}
+}
 
-	for _, warning := range slices.Sorted(maps.Keys(findings.warnings)) {
+// writeFluxWarnings prints warnings in a fixed order.
+func writeFluxWarnings(cmd *cobra.Command, warnings map[string]struct{}) {
+	for _, warning := range slices.Sorted(maps.Keys(warnings)) {
 		notify.WriteMessage(notify.Message{
 			Type:    notify.WarningType,
 			Content: "%s",
@@ -208,13 +264,6 @@ func (v *kustomizationValidator) checkFluxVariables(cmd *cobra.Command, bindingE
 			Writer:  cmd.ErrOrStderr(),
 		})
 	}
-
-	errs := make([]error, 0, len(findings.failures))
-	for _, message := range slices.Sorted(maps.Keys(findings.failures)) {
-		errs = append(errs, findings.failures[message])
-	}
-
-	return errors.Join(errs...)
 }
 
 // fluxDeliveries reads the output of every folder that reaches the cluster, in the
@@ -312,7 +361,10 @@ func reachedFolders(deliveries map[string]fluxDelivery, dir string, suspended bo
 	folders := []string{dir}
 
 	for index := 0; index < len(folders); index++ {
-		for target, kustomizations := range deliveries[folders[index]].applies {
+		applies := deliveries[folders[index]].applies
+		for _, target := range slices.Sorted(maps.Keys(applies)) {
+			kustomizations := applies[target]
+
 			applied := suspended || slices.ContainsFunc(kustomizations, isActive)
 			if applied && !slices.Contains(folders, target) {
 				folders = append(folders, target)
@@ -461,8 +513,7 @@ func sourceVariables(
 
 	for _, document := range documents {
 		object := unstructured.Unstructured{Object: document}
-		if object.GetAPIVersion() != "v1" || object.GetKind() != source.Kind ||
-			object.GetName() != source.Name || object.GetNamespace() != namespace {
+		if !matchesSubstitutionSource(&object, source.Kind, namespace, source.Name) {
 			continue
 		}
 
@@ -479,6 +530,14 @@ func sourceVariables(
 	}
 
 	return names, found && !partial
+}
+
+func matchesSubstitutionSource(
+	object *unstructured.Unstructured,
+	kind, namespace, name string,
+) bool {
+	return object.GetAPIVersion() == "v1" && object.GetKind() == kind &&
+		object.GetName() == name && object.GetNamespace() == namespace
 }
 
 // howFluxApplies reports whether Flux certainly applies an object with annotations,

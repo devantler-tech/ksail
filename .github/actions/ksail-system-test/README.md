@@ -72,6 +72,10 @@ together; the required harness verifies the three references match.
 
 - **Cluster Delete** (`ksail-system-test-cleanup`) — Deletes the cluster when `cleanup` is `"true"` (the default). A caller that must upload diagnostics first sets `cleanup: "false"` and runs the cleanup action itself afterwards; the Docker job in `ci.yaml` does this.
 
+### Phase 8 — Time limit (KWOK only)
+
+- **`cluster create --ttl`** (`ksail-test-ttl`) — Runs in the default KWOK job of `ci.yaml`, after the cleanup. One cluster must be deleted when its time is up. Another is deleted and created again under the same name during the wait, and must be kept
+
 ## Sub-Action Architecture
 
 ```text

@@ -713,6 +713,34 @@ func TestBuildDesiredNodeConfig_PinnedKubernetesVersionAppliesUpgrade(t *testing
 	assert.NotEmpty(t, diff, "a pinned version differing from running must be detected")
 }
 
+// A pin that has to wait must not reach the nodes through the regular configuration update either,
+// and new autoscaler nodes must start with the running version.
+func TestHoldKubernetesVersion_KeepsAWaitingPinOffTheNodes(t *testing.T) {
+	t.Parallel()
+
+	running := runningAtKubernetesVersion(t, "1.32.0")
+
+	desiredConfigs, err := talosconfigmanager.NewDefaultConfigsWithPatches(nil)
+	require.NoError(t, err)
+
+	desiredConfigs, err = desiredConfigs.WithKubernetesVersion("1.33.0")
+	require.NoError(t, err)
+
+	options := talosprovisioner.NewOptions().WithKubernetesVersion("1.33.0")
+	prov := talosprovisioner.NewProvisioner(desiredConfigs, options)
+	require.NoError(t, prov.HoldKubernetesVersion("v1.32.0"))
+
+	desired, err := prov.BuildDesiredNodeConfigForTest(
+		running, running, talosprovisioner.RoleControlPlane,
+	)
+	require.NoError(t, err)
+
+	diff, err := talosprovisioner.MachineConfigDiffForTest(running, desired)
+	require.NoError(t, err)
+	assert.Empty(t, diff, "the pin has to wait")
+	assert.Equal(t, "1.32.0", prov.KubernetesVersionForTest())
+}
+
 // runningWithHostname renders a config for the given role and injects the static
 // machine.network.hostname the same way create does on Hetzner (PatchTalosHostname:
 // set machine.network.hostname, strip the conflicting standalone HostnameConfig

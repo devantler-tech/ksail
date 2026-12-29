@@ -13,6 +13,26 @@ import (
 	"github.com/spf13/cobra"
 )
 
+// runTree checks the kustomizations of a directory, if it has any, and warns about
+// the Flux variables in yamlFiles and elsewhere that this does not check.
+func (v *kustomizationValidator) runTree(
+	ctx context.Context,
+	cmd *cobra.Command,
+	kustomizations []string,
+	yamlFiles []string,
+	progressOpts []notify.ProgressOption,
+) error {
+	var err error
+
+	if len(kustomizations) > 0 || v.coverage != nil {
+		err = v.run(ctx, cmd, kustomizations, progressOpts)
+	}
+
+	v.warnUncheckedFluxVariables(cmd, yamlFiles)
+
+	return err
+}
+
 // run builds every kustomization directory in parallel, decides from those
 // outputs how Flux applies each folder, checks every folder in the form it is
 // applied, and runs the Kyverno pass. Render degradations are reported last so
@@ -249,19 +269,25 @@ func (v *kustomizationValidator) runKyverno(
 
 	outputs := v.admittedOutputs(ctx)
 
-	policies := sharedClusterPolicies(outputs)
-	shared := kyvernoShared{
-		namespaces: sharedNamespaces(ctx, outputs, policies, v.apiCallResponses),
-		policies:   policies,
+	variants, err := v.fluxAdmissionVariants(ctx)
+	if err != nil {
+		return errors.Join(bindingErr, err)
 	}
+
+	shared := v.kyvernoContext(ctx, outputs)
+	clusterContexts := v.kyvernoClusterContexts(ctx, outputs, variants)
 
 	dirs := slices.DeleteFunc(slices.Sorted(maps.Keys(v.passed)), func(dir string) bool {
 		return !v.plan.target(dir)
 	})
 
-	err := runParallelValidation(
+	err = runParallelValidation(
 		ctx, cmd, dirs, v.dirPath, "Evaluating Kyverno policies", "🛡️",
 		func(taskCtx context.Context, dir string) error {
+			if versions := variants[dir]; len(versions) > 0 {
+				return v.evaluateFluxAdmissionVariants(taskCtx, dir, versions, clusterContexts)
+			}
+
 			return v.evaluateKyvernoTarget(taskCtx, dir, shared)
 		},
 		progressOpts...,

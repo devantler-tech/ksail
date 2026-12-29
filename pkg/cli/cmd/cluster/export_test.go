@@ -104,6 +104,15 @@ func ExportReconcileVersions(
 	return err
 }
 
+// ExportHoldWaitingPin runs the check that diff does before it compares the nodes.
+func ExportHoldWaitingPin(
+	cmd *cobra.Command,
+	upgrader clusterupdate.Upgrader,
+	cfg *v1alpha1.Cluster,
+) {
+	holdWaitingPin(cmd, contextFor([]*v1alpha1.Cluster{cfg}), upgrader, cmd.ErrOrStderr())
+}
+
 // ExportVersionDrift returns the version changes that diff reports.
 func ExportVersionDrift(
 	cmd *cobra.Command,
@@ -267,6 +276,11 @@ func ExportDefaultProvisionerFactory(
 	ctx *localregistry.Context,
 ) clusterprovisioner.DefaultFactory {
 	return defaultProvisionerFactory(ctx)
+}
+
+// ExportDockerOffOr exports dockerOffOr with the Docker that the environment names.
+func ExportDockerOffOr(cmd *cobra.Command, clusterCfg *v1alpha1.Cluster, err error) error {
+	return dockerOffOr(cmd, clusterCfg, localregistry.NewDependencies(), err)
 }
 
 // ExportCreateAndVerifyProvisioner exports createAndVerifyProvisioner for testing.
@@ -519,6 +533,17 @@ func ExportExecuteRecreateFlow(
 	return orchestrator.executeRecreateFlow()
 }
 
+// ExportDeleteForRecreation exposes the delete half of a recreation.
+func ExportDeleteForRecreation(
+	cmd *cobra.Command,
+	ctx *localregistry.Context,
+	clusterName string,
+) error {
+	orchestrator := &updateOrchestrator{cmd: cmd, ctx: ctx, clusterName: clusterName}
+
+	return orchestrator.deleteForRecreation(nil)
+}
+
 // ExportExecuteRecreateFlowWithConsent exposes the recreate flow with an explicit consent
 // value, so tests can prove what happens before --yes was given.
 func ExportExecuteRecreateFlowWithConsent(
@@ -708,7 +733,16 @@ func ExportAutoDeleteCluster(
 	clusterCfg *v1alpha1.Cluster,
 	eksConfig *clusterprovisioner.EKSConfig,
 ) error {
-	return autoDeleteCluster(cmd, clusterName, clusterCfg, eksConfig)
+	return autoDeleteCluster(cmd, clusterName, clusterCfg, eksConfig, nil)
+}
+
+// ExportDropEarlierTTL exports dropEarlierTTL for testing.
+func ExportDropEarlierTTL(
+	cmd *cobra.Command,
+	clusterName string,
+	regCtx *localregistry.Context,
+) func(created bool, eksConfig *clusterprovisioner.EKSConfig) {
+	return dropEarlierTTL(cmd, clusterName, regCtx)
 }
 
 // ExportDeleteResolvedClusterState exposes exact-target state cleanup for safety tests.
@@ -936,7 +970,7 @@ func ExportSaveClusterTTL(
 	eksConfig *clusterprovisioner.EKSConfig,
 	ttl time.Duration,
 ) error {
-	return saveClusterTTL(clusterName, clusterCfg, eksConfig, ttl)
+	return saveClusterTTL(clusterName, clusterCfg, eksConfig, state.NewTTLInfo(ttl))
 }
 
 // ExportDisplayComponents exports displayComponents for testing.
@@ -1409,4 +1443,23 @@ func ExportBuildComponentDetector(
 	ctx *localregistry.Context,
 ) *detector.ComponentDetector {
 	return buildComponentDetector(cmd, ctx)
+}
+
+// ExportReportStoppedCreate exports reportStoppedCreate for testing.
+//
+//nolint:gochecknoglobals // export_test.go pattern requires global variables to expose internal functions
+var ExportReportStoppedCreate = reportStoppedCreate
+
+// ExportReportDrift exports reportDrift for testing.
+func ExportReportDrift(
+	cmd *cobra.Command,
+	diff *clusterupdate.UpdateResult,
+	exitCode bool,
+) error {
+	return reportDrift(cmd, diff, diffOptions{exitCode: exitCode, format: getOutputFormat(cmd)})
+}
+
+// ExportReportDryRun exports reportDryRun for testing.
+func ExportReportDryRun(cmd *cobra.Command, diff *clusterupdate.UpdateResult) error {
+	return reportDryRun(cmd, diff)
 }

@@ -1,6 +1,7 @@
 package configmanager
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"os/user"
@@ -21,6 +22,8 @@ const (
 	// SuggestionsMinimumDistance represents the minimum levenshtein distance for command suggestions.
 	SuggestionsMinimumDistance = 2
 )
+
+var errConfigIsFolder = errors.New("it is a folder, not a file")
 
 // InitializeViper creates a new Viper instance with basic KSail configuration settings.
 // This function handles only the essential Viper setup and delegates specific concerns
@@ -164,10 +167,11 @@ func addParentDirectoriesToViperPaths(viperInstance *viper.Viper) {
 	}
 }
 
-// checkNearestConfigLink fails when the nearest ksail.yaml, in the working directory or above it, is a
-// link that leads nowhere. Discovery would skip it like a missing file, although it may name
-// another cluster than the active kubeconfig does (#9261).
-func checkNearestConfigLink() error {
+// checkNearestConfig fails when the nearest ksail.yaml, in the working directory or above it, is a link
+// that leads nowhere, or a folder: Docker creates one when it mounts a file that does not exist.
+// Discovery would skip both like a missing file, although the project may name another cluster than the
+// active kubeconfig does (#9261).
+func checkNearestConfig() error {
 	dir, err := filepath.Abs(".")
 	if err != nil {
 		return nil //nolint:nilerr // Discovery finds no project either then.
@@ -178,9 +182,17 @@ func checkNearestConfigLink() error {
 
 		_, linkErr := os.Lstat(configFile)
 		if linkErr == nil {
-			_, err = os.Stat(configFile)
+			info, err := os.Stat(configFile)
 			if err != nil {
 				return fmt.Errorf("failed to read config file %s: %w", configFile, err)
+			}
+
+			if info.IsDir() {
+				return fmt.Errorf(
+					"failed to read config file %s: %w",
+					configFile,
+					errConfigIsFolder,
+				)
 			}
 
 			return nil

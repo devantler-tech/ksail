@@ -44,11 +44,29 @@ func runTalosDryRun(
 ) (string, string) {
 	t.Helper()
 
+	stdout, stderr, err := runTalosUpdate(
+		t, provider, provisioner, append([]string{"--dry-run"}, args...)...,
+	)
+	require.NoError(t, err, "stdout:\n%s\nstderr:\n%s", stdout, stderr)
+	assert.Empty(t, provisioner.upgrades, "a dry run upgrades nothing")
+
+	return stdout, stderr
+}
+
+// runTalosUpdate runs `cluster update` for a Talos cluster on provider.
+func runTalosUpdate(
+	t *testing.T,
+	provider v1alpha1.Provider,
+	provisioner *updatableUpgraderFake,
+	args ...string,
+) (string, string, error) {
+	t.Helper()
+
 	provisioner.running = &v1alpha1.ClusterSpec{
 		Distribution: v1alpha1.DistributionTalos, Provider: provider, ControlPlanes: 1,
 	}
 
-	stdout, stderr, err := executeUpdateCommandIn(t, provisioner, func(dir string) {
+	return executeUpdateCommandIn(t, provisioner, func(dir string) {
 		writeFile(t, dir, "ksail.yaml", `apiVersion: ksail.io/v1alpha1
 kind: Cluster
 spec:
@@ -60,11 +78,7 @@ spec:
       kubeconfig: ./kubeconfig
       context: kind-test
 `)
-	}, append([]string{"--dry-run"}, args...)...)
-	require.NoError(t, err, "stdout:\n%s\nstderr:\n%s", stdout, stderr)
-	assert.Empty(t, provisioner.upgrades, "a dry run upgrades nothing")
-
-	return stdout, stderr
+	}, args...)
 }
 
 func talosUpgrader(image string) *updatableUpgraderFake {

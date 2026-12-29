@@ -81,7 +81,7 @@ func (o *updateOrchestrator) upgradeEKSControlPlane(
 	currentSpec *v1alpha1.ClusterSpec,
 	diff *clusterupdate.UpdateResult,
 ) (bool, error) {
-	proceed, err := o.settle(updater, currentSpec, diff)
+	proceed, err := o.settle(updater, currentSpec, diff, diff)
 	if err != nil || !proceed {
 		return false, err
 	}

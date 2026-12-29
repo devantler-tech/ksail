@@ -60,7 +60,7 @@ Yes. Use `ksail project init --name <name>` then `ksail cluster create` for each
 
 ### How do I create an ephemeral cluster that auto-destroys?
 
-Use `--ttl` with `ksail cluster create`. The process blocks until the TTL elapses, then auto-deletes the cluster and its state. Press Ctrl+C to cancel the wait and keep the cluster running.
+Use `--ttl` with `ksail cluster create`. The process blocks until the TTL elapses, then auto-deletes the cluster and its state. If you delete the cluster earlier and create another with the same name, the new one is left alone. Press Ctrl+C to cancel the wait and keep the cluster running.
 
 ```bash
 # Cluster auto-destroys after 1 hour
@@ -213,6 +213,10 @@ KSail is **source-available**, not open source by the [OSI definition](https://o
 ### What counts as "competing"?
 
 The [PolyForm Shield license](https://polyformproject.org/licenses/shield/1.0.0) defines competition broadly: goods and services compete even across different interfaces, platforms, or programming languages, and even when provided free of charge. If you market a product as a practical substitute for KSail, it competes.
+
+### May I use the KSail name?
+
+The license covers the code, not the name. You may say that your work uses KSail or is compatible with it. Please don't name your own product after KSail, or suggest that Devantler Tech made or approved it.
 
 ### How does the license affect contributors?
 

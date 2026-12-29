@@ -2,6 +2,7 @@ package uiserver
 
 import (
 	"context"
+	"time"
 
 	"github.com/devantler-tech/ksail/v7/pkg/svc/credentials"
 	"github.com/devantler-tech/ksail/v7/pkg/webui/api"
@@ -24,5 +25,19 @@ func UpdateCredentialsForTest(
 	manager *credentials.Manager,
 	request api.SettingsUpdateRequest,
 ) (api.SettingsResponse, error) {
-	return settingsService{manager: manager}.Update(ctx, request)
+	store := credentials.NewWaitingStore()
+	store.Answer(credentials.NewMemoryStore(), false)
+
+	return settingsService{manager: manager, store: store}.Update(ctx, request)
+}
+
+// SettingsForTest returns the manager and the Settings service of a server whose credential store answers through
+// detect. It waits for that answer no longer than limit.
+func SettingsForTest(
+	detect func() (credentials.Store, bool),
+	limit time.Duration,
+) (*credentials.Manager, api.SettingsService) {
+	manager, store := newCredentialManager(detect, limit)
+
+	return manager, settingsService{manager: manager, store: store}
 }

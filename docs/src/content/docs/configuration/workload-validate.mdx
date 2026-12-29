@@ -106,7 +106,7 @@ ksail workload validate ./k8s --refresh-schemas
 
 Refresh uses a temporary cache for the selected resources, fetches their schemas before typing Flux placeholders, and still performs full validation afterward. The persistent cache receives the downloaded entries only after all validation stages succeed. Unrelated cached schemas remain; normal validation reuses the refreshed entries without automatic expiry. If downloading or validation fails, the existing cached schemas are preserved. The temporary cache is removed on both success and failure.
 
-Registry locations are tried in order. When one refuses a request or cannot be reached, normal validation uses the schema of a later location, or a cached one. If that schema rejects the resource, the message also names the location that refused, because its schema may be newer. An answer that is no usable schema, such as an error page, counts as a refusal too. A refresh promises current schemas, so there any refusal fails, even when a later location has the schema. In normal validation, when no location delivers the schema and at least one refused, validation fails: the resource may be invalid. Folders that are validated at the same time share one download of a schema. Use explicit location selection when the default registries are not part of the intended schema set, as described below.
+Registry locations are tried in order. When one refuses a request, cannot be reached or takes longer than a minute for one schema, normal validation uses the schema of a later location, or a cached one. If that schema rejects the resource, the message also names the location that refused, because its schema may be newer. An answer that is no usable schema, such as an error page, counts as a refusal too. A refresh promises current schemas, so there any refusal fails, even when a later location has the schema. A server that took too long is not asked again in the same run. In normal validation, when no location delivers the schema and at least one refused, validation fails: the resource may be invalid. Folders that are validated at the same time share one download of a schema. Use explicit location selection when the default registries are not part of the intended schema set, as described below.
 
 Remote locations must be reachable during refresh. An unavailable selected schema fails refresh even when `--ignore-missing-schemas` would normally permit it; explicit kind exclusions still apply. Invalid enum values and incorrectly typed defaults continue to fail. A private schema absent from the catalogue can be supplied at the same time:
 
@@ -131,6 +131,10 @@ ksail workload validate ./k8s/helmrelease.yaml \
 Add `--refresh-schemas` while online if placeholders require schemas before validation or the cached response is stale. Offline reuse requires **every selected schema and remote reference** to be cached already, or supplied as a complete local reference graph. `only` chooses locations; it does not disable transport. Missing cache entries may still attempt a download and fail. TLS verification remains enabled, and invalid values or missing required schemas still fail.
 
 For a local schema tree, replace the location with `'./schemas/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json'`. Omit `--schema-location-mode only` or choose `additional` to retain the ordinary registry order.
+
+### Validate Rendered Charts
+
+KSail renders each Flux HelmRelease and validates the result, unless you pass `--skip-helm-render`. The chart source, such as a HelmRepository or an OCIRepository, may be in the same kustomization as the HelmRelease or in another one under the validated path. Changes that a Flux Kustomization makes to the source count. When two kustomizations apply the same source differently, KSail does not guess. It leaves the charts that need it out and names them in a warning.
 
 ### Avoid False Validation Failures
 
@@ -221,6 +225,8 @@ The usual cause is a shell script in a manifest whose own `${seed}` was meant fo
 - Sources are looked up only among the manifests that the same cluster folder delivers, so a variable that only another cluster defines is reported.
 - If a source is not among those manifests, optional or not, or Flux only merges into it, it may define anything. An undefined variable then gives a warning instead of a failure.
 - What a suspended Kustomization applies is not checked. If KSail cannot tell how Flux applies a folder, for example because two clusters patch it differently, that is reported too.
+- A Flux Kustomization in a plain file is not checked if no `kustomization.yaml` includes that file. You get a warning that names the file: add a `kustomization.yaml` that lists it.
+- Only a source named `flux-system` in the `flux-system` namespace is known to be this repository. If a Flux Kustomization reads another source but names a folder that exists here, you get a warning. Ignore it if that source is another repository.
 - Flux 2.8 and earlier replace an undefined variable with nothing. If the `FluxInstance` in the same cluster folder or `spec.workload.flux.distributionVersion` pins such a version, or the `FluxInstance` turns off `StrictPostBuildSubstitutions`, you get a warning instead of a failure. A `FluxInstance` that no kustomization includes is not seen, so set `distributionVersion` then. Syntax that Flux cannot parse fails on every version, once at least one variable is defined.
 
 ## Supported Substitution Syntax

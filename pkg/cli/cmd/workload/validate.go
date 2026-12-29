@@ -535,6 +535,10 @@ func buildValidationOptions(
 
 	if renderer != nil {
 		renderer.validationOptions = validationOpts
+		renderer.tree = path
+		renderer.sourceRoots = resolveFluxSourceRoots(
+			path, resolveFluxProject(cfg, configFound).artifactRoot,
+		)
 	}
 
 	if flags.includeCRDSchemas {
@@ -946,31 +950,29 @@ func validateDirectory(
 	kyvernoSink := &celViolationSink{content: "Kyverno policy warning: %s"}
 	defer kyvernoSink.report(cmd)
 
-	if len(targets.kustomizations) > 0 || coverage != nil {
-		validator := &kustomizationValidator{
-			dirPath:          dirPath,
-			kubeconform:      kubeconformClient,
-			kustomize:        kustomize.NewClient(),
-			renderer:         renderer,
-			sink:             &degradationSink{},
-			opts:             opts,
-			engine:           engine,
-			celSink:          celSink,
-			kyverno:          kyvernoPolicies,
-			kyvernoSink:      kyvernoSink,
-			apiCallResponses: apiCallFixture.responses,
-			sourceRoots:      resolveFluxSourceRoots(dirPath, project.artifactRoot),
-			fluxVersion:      project.version,
-			coverage:         coverage,
-		}
-
-		err := validator.run(ctx, cmd, targets.kustomizations, progressOpts)
-		if err != nil {
-			return err
-		}
-
-		yamlFiles = validator.excludeComposedFiles(yamlFiles)
+	validator := &kustomizationValidator{
+		dirPath:          dirPath,
+		kubeconform:      kubeconformClient,
+		kustomize:        kustomize.NewClient(),
+		renderer:         renderer,
+		sink:             &degradationSink{},
+		opts:             opts,
+		engine:           engine,
+		celSink:          celSink,
+		kyverno:          kyvernoPolicies,
+		kyvernoSink:      kyvernoSink,
+		apiCallResponses: apiCallFixture.responses,
+		sourceRoots:      resolveFluxSourceRoots(dirPath, project.artifactRoot),
+		fluxVersion:      project.version,
+		coverage:         coverage,
 	}
+
+	err = validator.runTree(ctx, cmd, targets.kustomizations, yamlFiles, progressOpts)
+	if err != nil {
+		return err
+	}
+
+	yamlFiles = validator.excludeComposedFiles(yamlFiles)
 
 	// Validate individual YAML files in parallel with progress display
 	return validateYAMLFiles(
@@ -1258,6 +1260,15 @@ func expandValidationSubstitutions(
 	return expandValidationSubstitutionsForStage(ctx, data, opts, false)
 }
 
+func fluxValidationSchemaOptions(opts *kubeconform.ValidationOptions) fluxsubst.SchemaOptions {
+	return fluxsubst.SchemaOptions{
+		SchemaLocations:     opts.SchemaLocations,
+		SchemaLocationsOnly: opts.SchemaLocationsOnly,
+		Strict:              opts.Strict,
+		CacheDirectory:      opts.CacheDirectory,
+	}
+}
+
 func expandValidationSubstitutionsForStage(
 	ctx context.Context,
 	data []byte,
@@ -1268,12 +1279,7 @@ func expandValidationSubstitutionsForStage(
 		return fluxsubst.ExpandFluxSubstitutions(data), nil
 	}
 
-	schemaOpts := fluxsubst.SchemaOptions{
-		SchemaLocations:     opts.SchemaLocations,
-		SchemaLocationsOnly: opts.SchemaLocationsOnly,
-		Strict:              opts.Strict,
-		CacheDirectory:      opts.CacheDirectory,
-	}
+	schemaOpts := fluxValidationSchemaOptions(opts)
 	if discoveringCRDs {
 		_, schemaOpts.DeferredKinds = discoverySchemaInput(data)
 	}

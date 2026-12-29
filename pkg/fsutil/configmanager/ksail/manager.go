@@ -353,7 +353,7 @@ func (m *ConfigManager) readConfig(silent bool) error {
 	}
 
 	if m.ConfigFile == "" {
-		err = checkNearestConfigLink()
+		err = checkNearestConfig()
 		if err != nil {
 			return err
 		}

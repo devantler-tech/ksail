@@ -302,6 +302,9 @@ export interface SettingsResponse {
   // memory for the running process and are lost on restart. The page surfaces this so it never
   // implies secrets are securely persisted.
   secureStorageAvailable: boolean;
+  // True while the OS secure store has not answered, for example because it is locked or asks the
+  // user first. Stored credentials cannot be seen or changed until it does.
+  secureStoragePending?: boolean;
 }
 
 // CredentialUpdate mutates one credential. Omit a field to leave it unchanged; send envVar="" to

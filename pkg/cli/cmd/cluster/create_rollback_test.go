@@ -9,6 +9,7 @@ import (
 
 	"github.com/devantler-tech/ksail/v7/pkg/cli/cmd/cluster"
 	dockerpkg "github.com/devantler-tech/ksail/v7/pkg/client/docker"
+	"github.com/docker/docker/api/types"
 	"github.com/docker/docker/api/types/container"
 	"github.com/docker/docker/api/types/network"
 	"github.com/spf13/cobra"
@@ -94,6 +95,7 @@ func newRollbackDocker(t *testing.T) *rollbackDocker {
 		}).Maybe()
 	docker.expectNetworks(client)
 	client.EXPECT().Close().Return(nil).Maybe()
+	client.EXPECT().Ping(mock.Anything).Return(types.Ping{}, nil).Maybe()
 
 	t.Cleanup(cluster.SetDockerClientInvokerForTests(
 		func(_ *cobra.Command, operation func(dockerpkg.Client) error) error {

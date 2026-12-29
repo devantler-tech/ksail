@@ -109,11 +109,12 @@ func handleCreateRunE(
 	}
 	defer releaseAssets()
 
-	controllerReconciliationStarted, creationErr := runClusterCreationWorkflow(
+	controllerReconciliationStarted, creationErr := runWatchedClusterCreation(
 		cmd,
 		cfgManager,
 		ctx,
 		deps,
+		clusterName,
 	)
 
 	requiredStateErr := persistCreatedEKSComponentStateAfterWorkflow(
@@ -138,12 +139,36 @@ func handleCreateRunE(
 				return nil
 			}
 
-			return autoDeleteCluster(cmd, clusterName, ctx.ClusterCfg, ctx.EKSConfig)
+			return autoDeleteCluster(cmd, clusterName, ctx.ClusterCfg, ctx.EKSConfig, nil)
 		},
 		func() error {
 			return maybeWaitForTTL(cmd, clusterName, ctx.ClusterCfg, ctx.EKSConfig)
 		},
 	)
+}
+
+// runWatchedClusterCreation creates the cluster, and explains what is left when it is stopped.
+func runWatchedClusterCreation(
+	cmd *cobra.Command,
+	cfgManager *ksailconfigmanager.ConfigManager,
+	ctx *localregistry.Context,
+	deps lifecycle.Deps,
+	clusterName string,
+) (bool, error) {
+	endWatch := explainStoppedCreate(
+		cmd.ErrOrStderr(),
+		ctx.ClusterCfg.Spec.Cluster.Provider,
+		clusterName,
+	)
+	defer endWatch()
+
+	finishDroppingTTL := dropEarlierTTL(cmd, clusterName, ctx)
+
+	controllerReconciliationStarted, err := runClusterCreationWorkflow(cmd, cfgManager, ctx, deps)
+
+	finishDroppingTTL(err == nil, ctx.EKSConfig)
+
+	return controllerReconciliationStarted, err
 }
 
 func prepareCreateConfig(
@@ -972,13 +997,19 @@ func maybeWaitForTTL(
 		return fmt.Errorf("resolve TTL auto-delete target: %w", err)
 	}
 
-	// Persist TTL for informational display (ksail cluster list / info).
-	saveErr := saveClusterTTL(clusterName, clusterCfg, eksConfig, ttl)
+	// The recorded TTL is shown by ksail cluster list / info, and it is how the wait below
+	// recognises the cluster this command created. Without it nothing may be deleted by name.
+	created := state.NewTTLInfo(ttl)
+
+	saveErr := saveClusterTTL(clusterName, clusterCfg, eksConfig, created)
 	if saveErr != nil {
 		notify.Warningf(cmd.OutOrStdout(),
-			"failed to save cluster TTL: %v", saveErr)
+			"failed to save cluster TTL: %v (cluster %q will not be auto-destroyed)",
+			saveErr, clusterName)
+
+		return nil
 	}
 
 	// Block and wait for TTL, then auto-destroy.
-	return waitForTTLAndDelete(cmd, clusterName, clusterCfg, eksConfig, ttl)
+	return waitForTTLAndDelete(cmd, clusterName, clusterCfg, eksConfig, ttl, created)
 }

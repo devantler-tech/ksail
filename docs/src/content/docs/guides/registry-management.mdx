@@ -58,12 +58,17 @@ produces — no external registry required to iterate locally.
     port in `spec.cluster.localRegistry` to run both.
   - `ksail.yaml` names no registry and no context, so KSail reads the address from the cluster that is
     selected in your kubeconfig, and that is another one. Select your own with `ksail cluster switch`.
+- **A push asks when KSail cannot tell.** This happens when `ksail.yaml` names no registry and no context,
+  your kubeconfig has several contexts but none for your project's cluster, and the selected cluster deploys
+  from an external registry. KSail names that cluster and waits for a "yes". Without a terminal, as in CI,
+  the push stops. Set `spec.cluster.connection.context` in `ksail.yaml`, or add `--registry`. A cluster
+  created with `--name` can need this too.
 - **KSail cannot always see it.** For example, a push still goes through when both clusters have the same
-  name, or when Docker cannot say whose local registry it is. With an external registry, KSail only stops
-  when `ksail.yaml` names your cluster, your kubeconfig has it too, and both contexts have the names that
-  KSail gives them. To decide yourself where a push goes, set `spec.cluster.localRegistry` or
+  name and a local registry, or when Docker cannot say whose local registry it is. With an external
+  registry, KSail only stops when `ksail.yaml` names your cluster and your kubeconfig has it too. To decide yourself where a push goes, set `spec.cluster.localRegistry` or
   `spec.cluster.connection.context` in `ksail.yaml`. An address that you give with `--registry` or
-  `KSAIL_REGISTRY` is never checked.
+  `KSAIL_REGISTRY` is never checked. With a target such as `oci://ghcr.io/acme/workloads:dev`, the selected
+  cluster isn't checked either.
 - **Deleting a cluster keeps the images.** If you create it again from the same folder, it starts with
   what you pushed last. To remove the images too, use `ksail cluster delete --delete-storage`. If you
   move the project folder, or open it with different capital letters in its path, the next new cluster starts with an empty registry, and the images of the old

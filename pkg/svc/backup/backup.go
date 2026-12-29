@@ -2,6 +2,7 @@ package backup
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"fmt"
 	"io"
@@ -104,9 +105,12 @@ func (b *Backupper) createBackupArchive(
 		backupResourceTypes(), b.opts.ExcludeTypes,
 	)
 
-	resourceCount, backedUpTypes := b.exportResources(
+	resourceCount, backedUpTypes, err := b.exportResources(
 		ctx, tmpDir, writer, filteredTypes,
 	)
+	if err != nil {
+		return err
+	}
 
 	metadata.ResourceCount = resourceCount
 	metadata.ResourceTypes = backedUpTypes
@@ -154,12 +158,14 @@ type exportResult struct {
 	err          error
 }
 
+// exportResources exports every resource type. It fails when one of them cannot be read: an archive
+// that lacks resources looks like a good one until somebody restores it.
 func (b *Backupper) exportResources(
 	ctx context.Context,
 	outputDir string,
 	writer io.Writer,
 	filteredTypes []string,
-) (int, []string) {
+) (int, []string, error) {
 	results := make([]exportResult, len(filteredTypes))
 
 	group, groupCtx := errgroup.WithContext(ctx)
@@ -182,15 +188,15 @@ func (b *Backupper) exportResources(
 	// Collect results in original order for deterministic output.
 	totalCount := 0
 
-	var backedUpTypes []string
+	var (
+		backedUpTypes, unreadTypes []string
+		firstErr                   error
+	)
 
 	for _, result := range results {
 		if result.err != nil {
-			_, _ = fmt.Fprintf(
-				writer,
-				"Warning: failed to export %s: %v\n",
-				result.resourceType, result.err,
-			)
+			unreadTypes = append(unreadTypes, result.resourceType)
+			firstErr = cmp.Or(firstErr, result.err)
 
 			continue
 		}
@@ -205,7 +211,17 @@ func (b *Backupper) exportResources(
 		}
 	}
 
-	return totalCount, backedUpTypes
+	if firstErr != nil {
+		return 0, nil, fmt.Errorf(
+			"%w: %s\n"+
+				"- no archive was written\n"+
+				"- to leave resource types out on purpose, pass --exclude-types\n"+
+				"- first problem: %w",
+			ErrUnreadResources, strings.Join(unreadTypes, ", "), firstErr,
+		)
+	}
+
+	return totalCount, backedUpTypes, nil
 }
 
 func filterExcludedTypes(resourceTypes, excludeTypes []string) []string {
@@ -284,14 +300,16 @@ func (b *Backupper) executeGetAndSave(
 		ctx, b.opts.KubeconfigPath, b.opts.Context, resourceType, namespace, clusterScoped,
 	)
 	if err != nil {
-		if strings.Contains(stderr, "the server doesn't have a resource type") {
+		// kubectl reports a type that this cluster does not have in its output or in the error.
+		const unknownType = "the server doesn't have a resource type"
+		if strings.Contains(stderr, unknownType) || strings.Contains(err.Error(), unknownType) {
 			return 0, nil
 		}
 
 		return 0, fmt.Errorf("failed to get resources: %w", err)
 	}
 
-	if len(output) == 0 || strings.Contains(output, "No resources found") {
+	if len(output) == 0 {
 		return 0, nil
 	}
 

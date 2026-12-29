@@ -121,9 +121,9 @@ var fluxCompositionFields = []string{ //nolint:gochecknoglobals // fixed list of
 // binding by name (ErrFluxFieldNotModelled) instead of being approximated:
 //   - fluxCompositionFields change the built output and are reproduced;
 //   - sourceRef, path and serviceAccountName choose what is built and as whom;
-//   - postBuild substitution is resolved with the same typed placeholders as
-//     every other folder, since substituteFrom values live in the cluster;
-//     checkFluxVariables checks that every variable is defined;
+//   - postBuild substitution uses typed placeholders for schema validation.
+//     Kyverno uses values it can read in each cluster's source;
+//     checkFluxVariables verifies that referenced variables are defined;
 //   - decryption only changes Secret values, which stay encrypted offline;
 //   - the rest schedule, order, wait for or prune the apply and leave the
 //     applied objects unchanged.
@@ -786,14 +786,20 @@ func (v *kustomizationValidator) admittedOutputs(ctx context.Context) []admitted
 		if bound && binding.composed() {
 			composed, _, err := binding.render(dir, v.composer(ctx))
 			if err == nil {
-				outputs = append(outputs, admittedOutput{data: composed, identity: identity})
+				outputs = append(
+					outputs,
+					admittedOutput{directory: dir, data: composed, identity: identity},
+				)
 
 				continue
 			}
 		}
 
 		if manifests, built := v.built[dir]; built {
-			outputs = append(outputs, admittedOutput{data: manifests.data, identity: identity})
+			outputs = append(
+				outputs,
+				admittedOutput{directory: dir, data: manifests.data, identity: identity},
+			)
 		}
 	}
 

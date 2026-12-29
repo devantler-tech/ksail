@@ -99,6 +99,10 @@ The [reader reference](docs/reader-reference.md) covers local setup details, clo
 - 🎓 [Resources](https://ksail.devantler.tech/resources/) — presentations and tutorials.
 - 🛠️ [Contributing](CONTRIBUTING.md) — make your first contribution.
 
+KSail is made by [Devantler Tech](https://devantler.tech/), a small software business in Denmark.
+We also build [web apps](https://devantler.tech/web-apps/) and
+[integrations](https://devantler.tech/integrations/) for others at a fixed price.
+
 ## License
 
 KSail is source-available under [PolyForm Shield 1.0.0](LICENSE), with use, redistribution and

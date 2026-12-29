@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"strings"
 	"time"
@@ -56,16 +57,24 @@ type Client struct {
 	registryBaseURL string
 	// downloads lets validations that run at the same time share one download.
 	downloads singleflight.Group
+	// schemaHTTP downloads the schemas.
+	schemaHTTP *http.Client
+	// schemaDownloadLimit is how long one schema download may take.
+	schemaDownloadLimit time.Duration
+	// slowServers lets all validations leave a server alone that takes too long.
+	slowServers slowServers
 }
 
 // NewClient creates a new kubeconform client.
 func NewClient() *Client {
 	return &Client{
-		maxRetryAttempts: defaultValidateMaxRetryAttempts,
-		retryBaseWait:    defaultValidateRetryBaseWait,
-		retryMaxWait:     defaultValidateRetryMaxWait,
-		catalogBaseURL:   catalogBaseURL,
-		registryBaseURL:  registryBaseURL,
+		maxRetryAttempts:    defaultValidateMaxRetryAttempts,
+		retryBaseWait:       defaultValidateRetryBaseWait,
+		retryMaxWait:        defaultValidateRetryMaxWait,
+		catalogBaseURL:      catalogBaseURL,
+		registryBaseURL:     registryBaseURL,
+		schemaHTTP:          newSchemaHTTPClient(),
+		schemaDownloadLimit: defaultSchemaDownloadLimit,
 	}
 }
 

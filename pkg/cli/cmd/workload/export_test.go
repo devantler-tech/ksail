@@ -15,6 +15,7 @@ import (
 	"github.com/devantler-tech/ksail/v7/pkg/client/hubble"
 	"github.com/devantler-tech/ksail/v7/pkg/client/kubeconform"
 	kubescapeclient "github.com/devantler-tech/ksail/v7/pkg/client/kubescape"
+	"github.com/devantler-tech/ksail/v7/pkg/client/oci"
 	"github.com/devantler-tech/ksail/v7/pkg/notify"
 	"github.com/devantler-tech/ksail/v7/pkg/svc/crdschema"
 	"github.com/devantler-tech/ksail/v7/pkg/svc/ephemeral"
@@ -122,6 +123,23 @@ func ExportLoadImageConfig(cmd *cobra.Command) (*v1alpha1.Cluster, error) {
 	}
 
 	return ctx.ClusterCfg, nil
+}
+
+// ExportLoadImageTarget returns the cluster that image export and import reach with these flags.
+func ExportLoadImageTarget(cmd *cobra.Command, args []string) (*v1alpha1.Connection, error) {
+	cfgManager := createImageConfigManager(cmd)
+
+	err := cmd.ParseFlags(args)
+	if err != nil {
+		return nil, err //nolint:wrapcheck // test export
+	}
+
+	ctx, err := initImageCommandContext(cmd, cfgManager)
+	if err != nil {
+		return nil, err
+	}
+
+	return &ctx.ClusterCfg.Spec.Cluster.Connection, nil
 }
 
 // ExportPollUntilApplicationReady exposes the production ArgoCD polling path.
@@ -816,4 +834,26 @@ func ExportEvaluateObservedWithoutNamespaces(ctx context.Context) error {
 		},
 		nil, nil, nil, &celViolationSink{},
 	)
+}
+
+// ExportPushAddress returns where a push goes, and with which user, when the detected registry is
+// host:port and the command line has the address.
+func ExportPushAddress(
+	host string, port int32, username, password, address string,
+) (string, string, error) {
+	ref, err := oci.ParseReference(address)
+	if err != nil {
+		return "", "", fmt.Errorf("parse address: %w", err)
+	}
+
+	params := &pushParams{Host: host, Port: port, Username: username, Password: password}
+
+	err = applyOCIRefOverrides(params, ref)
+	if err != nil {
+		return "", "", err
+	}
+
+	display, _ := formatRegistryEndpoints(params)
+
+	return display, params.Username, nil
 }
