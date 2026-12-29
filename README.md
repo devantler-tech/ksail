@@ -16,7 +16,8 @@ KSail brings Kubernetes cluster setup, application deployment and everyday opera
 Create local clusters with Docker, or work with supported cloud providers and existing Kubernetes
 clusters. Use it from your terminal, VS Code or an AI assistant.
 
-📖 **[Documentation](https://ksail.devantler.tech)** · **[Quickstart](https://ksail.devantler.tech/start/quickstart/)** · **[Support](#community--support)**
+📖 **[Documentation](https://ksail.devantler.tech)** · **[Quickstart](https://ksail.devantler.tech/start/quickstart/)** ·
+**[VS Code Marketplace](https://marketplace.visualstudio.com/items?itemName=devantler-tech.ksail-vscode)** · **[Support](#community--support)**
 
 ## Why KSail
 
