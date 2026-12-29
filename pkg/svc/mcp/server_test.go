@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"runtime"
+	"strings"
 	"testing"
 	"time"
 
@@ -190,6 +191,13 @@ func TestNewServer_ListTools(t *testing.T) {
 	assert.Contains(t, toolNames, "hello")
 	assert.Contains(t, toolNames, "world")
 	assert.Len(t, result.Tools, 2)
+
+	instructions := clientSession.InitializeResult().Instructions
+	_, listed, found := strings.Cut(instructions, "Tools: ")
+	require.True(t, found)
+
+	line, _, _ := strings.Cut(listed, "\n")
+	assert.ElementsMatch(t, toolNames, strings.Split(line, ", "))
 }
 
 func TestNewServer_CallTool(t *testing.T) {

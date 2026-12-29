@@ -404,6 +404,16 @@ func (p *Provisioner) runCreateCommand(kwokCtx context.Context) error {
 		return fmt.Errorf("failed to create KWOK cluster: %w", err)
 	}
 
+	// kwokctl logs and ignores kubeconfig write failures, so verify the context landed.
+	err = k8s.ValidateContextExists(kubeconfigPath, kwokContextPrefix+config.DefaultCluster)
+	if err != nil {
+		return fmt.Errorf(
+			"KWOK cluster created but failed to verify context in %s: %w",
+			kubeconfigPath,
+			err,
+		)
+	}
+
 	return nil
 }
 

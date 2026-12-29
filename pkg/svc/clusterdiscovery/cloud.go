@@ -24,7 +24,8 @@ import (
 	"k8s.io/client-go/kubernetes"
 )
 
-// listHetzner lists Talos clusters on Hetzner Cloud. With no token configured it skips silently.
+// listHetzner lists the clusters on Hetzner Cloud. A cluster whose servers do not tell which
+// distribution it runs is listed with an empty one. With no token configured it skips silently.
 func (d *Discoverer) listHetzner(ctx context.Context) ([]Cluster, error) {
 	lister := d.Hetzner
 	if lister == nil {
@@ -34,6 +35,17 @@ func (d *Discoverer) listHetzner(ctx context.Context) ([]Cluster, error) {
 		}
 
 		lister = hetzner.NewProviderFromToken(token)
+	}
+
+	if detailed, ok := lister.(interface {
+		ListAllClustersWithDistribution(ctx context.Context) ([]hetzner.ClusterInfo, error)
+	}); ok {
+		infos, err := detailed.ListAllClustersWithDistribution(ctx)
+		if err != nil {
+			return nil, fmt.Errorf("query Hetzner: %w", err)
+		}
+
+		return hetznerClusters(infos), nil
 	}
 
 	names, err := lister.ListAllClusters(ctx)
@@ -46,6 +58,20 @@ func (d *Discoverer) listHetzner(ctx context.Context) ([]Cluster, error) {
 		v1alpha1.DistributionTalos,
 		v1alpha1.ProviderHetzner,
 	), nil
+}
+
+// hetznerClusters converts the provider's ClusterInfo to discovered clusters.
+func hetznerClusters(infos []hetzner.ClusterInfo) []Cluster {
+	clusters := make([]Cluster, 0, len(infos))
+	for _, info := range infos {
+		clusters = append(clusters, Cluster{
+			Name:         info.Name,
+			Distribution: info.Distribution,
+			Provider:     v1alpha1.ProviderHetzner,
+		})
+	}
+
+	return clusters
 }
 
 // listOmni lists Talos clusters managed by Sidero Omni. Without both an endpoint and a service

@@ -34,7 +34,9 @@ The server listens on stdin, exposes supported KSail commands as MCP tools, and 
 
 <McpAvailableTools />
 
-MCP clients can discover available tools dynamically and toggle them on/off as needed. Each tool includes its name, a description, and a JSON schema with the subcommand selector enum and merged flags.
+When a client connects, the server reports the KSail build version and lists the registered tool
+groups in its instructions. Development builds report `dev`. Use `tools/list` to see each tool's
+description, subcommand selector and flags.
 
 ### Tool Annotations
 
