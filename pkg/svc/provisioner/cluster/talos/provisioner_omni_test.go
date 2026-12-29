@@ -1,6 +1,7 @@
 package talosprovisioner_test
 
 import (
+	"bytes"
 	"context"
 	"io"
 	"path/filepath"
