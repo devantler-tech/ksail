@@ -68,6 +68,7 @@ func TestVSCodePublicationLooksUpItsOwnPackage(t *testing.T) {
 	check := findHarnessStep(t, job.Steps, "🔎 Verify an existing Marketplace package")
 	assert.Contains(t, check.Run, "publisher="+extension.Publisher+"\n")
 	assert.Contains(t, check.Run, "extension="+extension.Name+"\n")
+	assert.Contains(t, check.Run, `"ksail_$version.vsix"`, "the released file keeps its own name")
 }
 
 func TestVSCodePublicationComparesPackageContents(t *testing.T) {
