@@ -156,6 +156,11 @@
         "mac": "cmd+shift+k d"
       }
     ],
+    "configurationDefaults": {
+      "vs-kubernetes": {
+        "vs-kubernetes.suppress-kubeconfig-not-found-alerts": true
+      }
+    },
     "configuration": {
       "title": "KSail",
       "properties": {
