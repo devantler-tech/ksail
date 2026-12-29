@@ -1,15 +1,47 @@
 package hetznertalos_test
 
 import (
+	"context"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"sync"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+// Only the executable is shared. Each invocation gets its own process, feed and repository.
+var updaterBinary func() (string, error) //nolint:gochecknoglobals // Initialized once before tests start.
+
+func TestMain(m *testing.M) {
+	dir, err := os.MkdirTemp("", "ksail-updater-*")
+	if err != nil {
+		_, _ = fmt.Fprintln(os.Stderr, err)
+
+		os.Exit(1)
+	}
+
+	defer func() { _ = os.RemoveAll(dir) }()
+
+	updaterBinary = sync.OnceValues(func() (string, error) {
+		path := filepath.Join(dir, "updater.exe")
+		//nolint:gosec // Only the private temporary output path varies. The package and command are fixed.
+		build := exec.CommandContext(context.Background(), "go", "build", "-o", path, "./cmd")
+
+		output, err := build.CombinedOutput()
+		if err != nil {
+			return "", fmt.Errorf("build updater: %w\n%s", err, output)
+		}
+
+		return path, nil
+	})
+
+	m.Run()
+}
 
 // TestUpdaterMovesCoupledDefaultsTogether catches a partial Hetzner catalog
 // update: every source field that controls the ISO/Talos compatibility pair
@@ -132,13 +164,16 @@ type OptionsTalos struct {
 func runUpdater(t *testing.T, repoRoot, feed string) (string, error) {
 	t.Helper()
 
+	binary, err := updaterBinary()
+	require.NoError(t, err)
+
 	feedPath := filepath.Join(t.TempDir(), "feed.rss")
 	require.NoError(t, os.WriteFile(feedPath, []byte(feed), 0o600))
 
 	// The test controls every argument passed to the subprocess.
 	cmd := exec.CommandContext( //nolint:gosec
 		t.Context(),
-		"go", "run", "./cmd", "--feed-file", feedPath, "--root", repoRoot,
+		binary, "--feed-file", feedPath, "--root", repoRoot,
 	)
 	output, err := cmd.CombinedOutput()
 
