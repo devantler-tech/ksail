@@ -88,11 +88,14 @@ spec:
         names: [settings]
         namespaces: [default]
 `
+
 	for _, rule := range []string{"check-team", "other-rule"} {
 		t.Run(rule, func(t *testing.T) {
 			t.Parallel()
 
-			exception, err := kyvernopolicy.DecodeClassicPolicyException(decodeYAML(t, sprintf(exceptionYAML, rule)))
+			exception, err := kyvernopolicy.DecodeClassicPolicyException(
+				decodeYAML(t, sprintf(exceptionYAML, rule)),
+			)
 			require.NoError(t, err)
 
 			engine := kyvernopolicy.NewEngine(

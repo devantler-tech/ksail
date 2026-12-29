@@ -199,7 +199,10 @@ func warnUnsupportedKyvernoDocuments(
 
 			if reason := kyvernopolicy.ClassicExceptionLimitation(exception); reason != "" {
 				violation = kyvernopolicy.Violation{
-					Policy: cache.MetaObjectToName(exception).String(), Message: reason, Unsupported: true,
+					Policy: cache.MetaObjectToName(exception).
+						String(),
+					Message:     reason,
+					Unsupported: true,
 				}
 				found = true
 			}

@@ -76,8 +76,12 @@ func TestValidateKyvernoClassicException(t *testing.T) {
 
 		out, err := validateKyvernoPolicies(t, root)
 		require.NoError(t, err)
-		assert.Contains(t, out, `policy "require-team-label" rule "check-team" not applied, exempt by `+
-			`PolicyException kyverno/allow-unlabelled-config: ConfigMap/apps/app-config`)
+		assert.Contains(
+			t,
+			out,
+			`policy "require-team-label" rule "check-team" not applied, exempt by `+
+				`PolicyException kyverno/allow-unlabelled-config: ConfigMap/apps/app-config`,
+		)
 	})
 }
 
@@ -87,12 +91,20 @@ func TestValidateKyvernoClassicExceptionDoesNotExempt(t *testing.T) {
 	t.Run("unmatched resource", func(t *testing.T) {
 		t.Parallel()
 
-		root := writeTwoLayerTree(t,
+		root := writeTwoLayerTree(
+			t,
 			map[string]string{
 				"exception.yaml": classicConfigMapException,
 				"policy.yaml":    requireTeamLabelPolicy("Enforce"),
 			},
-			map[string]string{"configmap.yaml": strings.Replace(unlabelledConfigMap, "app-config", "another-config", 1)},
+			map[string]string{
+				"configmap.yaml": strings.Replace(
+					unlabelledConfigMap,
+					"app-config",
+					"another-config",
+					1,
+				),
+			},
 		)
 
 		out, err := validateKyvernoPolicies(t, root)
@@ -137,7 +149,11 @@ func TestValidateKyvernoClassicExceptionForMutation(t *testing.T) {
 
 	out, err := validateKyvernoPolicies(t, root)
 	require.ErrorContains(t, err, `policy "require-team-label" rule "check-team" failed`)
-	assert.Contains(t, out, `policy "add-team-label" rule "add-team" not applied, exempt by PolicyException`)
+	assert.Contains(
+		t,
+		out,
+		`policy "add-team-label" rule "add-team" not applied, exempt by PolicyException`,
+	)
 }
 
 func TestValidateKyvernoMalformedClassicExceptionFails(t *testing.T) {

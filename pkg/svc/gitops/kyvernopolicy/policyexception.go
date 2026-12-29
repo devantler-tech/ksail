@@ -66,7 +66,9 @@ func ClassicExceptionLimitation(exception *kyvernov2.PolicyException) string {
 
 type classicExceptionSelector []*kyvernov2.PolicyException
 
-func (selector classicExceptionSelector) Find(policy, rule string) ([]*kyvernov2.PolicyException, error) {
+func (selector classicExceptionSelector) Find(
+	policy, rule string,
+) ([]*kyvernov2.PolicyException, error) {
 	var matches []*kyvernov2.PolicyException
 
 	for _, exception := range selector {
@@ -81,6 +83,7 @@ func (selector classicExceptionSelector) Find(policy, rule string) ([]*kyvernov2
 // classicExemptions records the skipped rules the native engine attributed to an exception.
 func classicExemptions(policy string, response engineapi.EngineResponse) []Violation {
 	var violations []Violation
+
 	for i := range response.PolicyResponse.Rules {
 		rule := &response.PolicyResponse.Rules[i]
 		if rule.Status() != engineapi.RuleStatusSkip {
@@ -90,7 +93,9 @@ func classicExemptions(policy string, response engineapi.EngineResponse) []Viola
 		for _, generic := range rule.Exceptions() {
 			if exception := generic.AsException(); exception != nil {
 				violations = append(violations, Violation{
-					Policy: policy, Rule: rule.Name(), ExemptedBy: cache.MetaObjectToName(exception).String(),
+					Policy:     policy,
+					Rule:       rule.Name(),
+					ExemptedBy: cache.MetaObjectToName(exception).String(),
 				})
 			}
 		}

@@ -99,7 +99,11 @@ func (s *celViolationSink) addExemption(violation kyvernopolicy.Violation, doc m
 		s.exemptions = map[exemptionKey]map[string]struct{}{}
 	}
 
-	key := exemptionKey{policy: violation.Policy, rule: violation.Rule, exception: violation.ExemptedBy}
+	key := exemptionKey{
+		policy:    violation.Policy,
+		rule:      violation.Rule,
+		exception: violation.ExemptedBy,
+	}
 	if s.exemptions[key] == nil {
 		s.exemptions[key] = map[string]struct{}{}
 	}
