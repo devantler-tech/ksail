@@ -481,8 +481,11 @@ func TestUpdateCommandRunsOnAnotherClusterWithConsent(t *testing.T) {
 	})
 }
 
+// A file without a provider is a file for Docker. A variable that is left over in the shell must not lead its
+// update to a cloud provider without a question.
+//
 //nolint:paralleltest // overrides the process-global TTY checker.
-func TestUpdateCommandIgnoresAProviderVariableThatKSailDoesNotLoad(t *testing.T) {
+func TestAProviderVariableIsAnotherClusterThanAFileWithoutOne(t *testing.T) {
 	t.Cleanup(confirm.SetTTYCheckerForTests(func() bool { return false }))
 
 	run := func(name, distribution, args string) (int, error) {
@@ -505,16 +508,16 @@ func TestUpdateCommandIgnoresAProviderVariableThatKSailDoesNotLoad(t *testing.T)
 		return provisioner.updates, err
 	}
 
-	for _, args := range []string{"--name test", "--name test --provider Docker"} {
-		updates, err := run("test", "Vanilla", args)
-		require.NoError(t, err, args)
-		assert.Equal(t, 1, updates, args)
-	}
+	updates, err := run("test", "Vanilla", "--name test --provider Docker")
+	require.NoError(t, err)
+	assert.Equal(t, 1, updates)
 
-	updates, err := run("local", "Talos", "--provider Hetzner")
-	require.ErrorIs(t, err, cluster.ErrOtherClusterConsentRequired)
-	require.ErrorContains(t, err, "provider is Hetzner, not Docker")
-	assert.Zero(t, updates)
+	for _, args := range []string{"--name local", "--provider Hetzner"} {
+		updates, err := run("local", "Talos", args)
+		require.ErrorIs(t, err, cluster.ErrOtherClusterConsentRequired, args)
+		require.ErrorContains(t, err, "provider is Hetzner, not Docker", args)
+		assert.Zero(t, updates, args)
+	}
 }
 
 //nolint:paralleltest // overrides the process-global TTY checker.
