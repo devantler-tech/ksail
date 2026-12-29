@@ -206,6 +206,8 @@ func (e *Engine) evaluateMutationWebhook(
 			return resource, nil, err
 		}
 
+		violations = append(violations, classicExemptions(policyName(policy), response)...)
+
 		switch {
 		case !response.IsSuccessful():
 			// A mutation that fails offline may read something only the cluster has,
