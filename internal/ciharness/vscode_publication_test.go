@@ -194,3 +194,62 @@ func TestVSCodePublicationIsIsolated(t *testing.T) {
 		}
 	}
 }
+
+// TestOpenVSXPublicationSendsTheReleasedPackage keeps every step that reaches Open VSX skipped until
+// it is switched on, on the workflow's own identity, and on the file that the release carries.
+func TestOpenVSXPublicationSendsTheReleasedPackage(t *testing.T) {
+	t.Parallel()
+
+	const name = "open-vsx"
+
+	jobs := readReleaseJobs(t)
+	job := jobs[name]
+
+	assert.Equal(t, []string{"validate-release-ref", "vscode-extension"}, job.Needs)
+	assert.Equal(t, map[string]string{"contents": "read", "id-token": "write"}, job.Permissions)
+	assert.False(t, job.ContinueOnError, "a failed publication must turn the run red")
+
+	install := findHarnessStep(
+		t, job.Steps, "📦 Install the publisher without running install scripts",
+	)
+	assert.Equal(t, "npm ci --ignore-scripts", install.Run)
+
+	download := findHarnessStep(t, job.Steps, "📥 Download the released VSIX")
+	assert.Equal(t, "release-vscode", download.With["name"])
+
+	repeated := findHarnessStep(t, job.Steps, "📥 Download the VSIX from the published release")
+	assert.Equal(
+		t,
+		`gh release download "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" `+
+			`--pattern ksail_"${GITHUB_REF_NAME#v}".vsix`,
+		repeated.Run,
+	)
+
+	publish := findHarnessStep(t, job.Steps, "📤 Publish to Open VSX")
+	assert.Empty(t, publish.Env, "the publication needs no stored token")
+	assert.Equal(
+		t,
+		"npx --no-install ovsx publish --trusted-publishing --skip-duplicate "+
+			`ksail_"${GITHUB_REF_NAME#v}".vsix`,
+		publish.Run,
+	)
+
+	const (
+		switchedOn = "vars.OPEN_VSX_PUBLISHING == 'true'"
+		modeIs     = switchedOn + " && needs.validate-release-ref.outputs.release-mode == "
+	)
+
+	assert.Equal(t, switchedOn, install.If)
+	assert.Equal(t, modeIs+"'build'", download.If)
+	assert.Equal(t, modeIs+"'verify'", repeated.If)
+	assert.Equal(
+		t,
+		switchedOn,
+		publish.If,
+		"a repeated run must publish what an earlier one could not",
+	)
+
+	for other := range jobs {
+		assert.NotContainsf(t, jobs[other].Needs, name, "%s must not wait for Open VSX", other)
+	}
+}

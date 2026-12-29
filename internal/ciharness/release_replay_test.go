@@ -451,6 +451,7 @@ func releaseReplayDependencies() map[string]string {
 		"cli-build":        "validate-release-ref",
 		"vscode-extension": "validate-release-ref", "desktop-macos": "validate-release-ref",
 		"vscode-marketplace": "validate-release-ref",
+		"open-vsx":           "validate-release-ref",
 		"desktop":            "validate-release-ref", "operator-chart": "goreleaser",
 		"mcp-publish": "goreleaser", "pages-build": "validate-release-ref",
 		"pages-deploy": "goreleaser", "publish-release": "goreleaser",
