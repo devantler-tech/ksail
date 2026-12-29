@@ -1769,6 +1769,9 @@ jobs:
         shell: bash
         env:
           HOME_ISOLATION_SHARD: ${{ matrix.shard }}
+          # As in the released program. With C enabled, a few dependencies make
+          # Go link every one of the large test programs through gcc (#9486).
+          CGO_ENABLED: "0"
         run: |
           set -euo pipefail
 
