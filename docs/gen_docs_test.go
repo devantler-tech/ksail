@@ -325,6 +325,7 @@ func assertEnumValues(t *testing.T, text string) {
 	t.Helper()
 
 	_, after, found := strings.Cut(text, "#### provider\n")
+
 	providers, _, end := strings.Cut(after, "\n#### ")
 	if !found || !end {
 		t.Fatal("missing provider section")
