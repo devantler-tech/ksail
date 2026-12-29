@@ -215,6 +215,19 @@ npx @vscode/vsce package --no-dependencies
 
 #### Testing locally
 
+Run `npm test` in `vsce/` for the Node tests. To exercise the first cluster
+in a Linux VS Code extension host, run the following after compiling and
+running the Node tests. Set `KSAIL_TEST_EXTENSIONS` to an isolated extensions
+directory containing Kubernetes Tools. The test creates a temporary profile
+and a stand-in CLI. It needs no cluster, Docker or store account.
+
+```sh
+# working-directory: ./vsce
+xvfb-run -a bash src/test/firstCluster.sh
+```
+
+To try the extension manually, follow these steps.
+
 1. Open the `vsce` folder in VSCode
 2. Press `F5` to launch Extension Development Host
 3. Test commands from the Command Palette (`Cmd+Shift+P` / `Ctrl+Shift+P`)
@@ -249,7 +262,7 @@ vsce/
 └── package.json               # Extension manifest
 ```
 
-See [vsce/README.md](vsce/README.md) for end-user feature documentation, or [ksail.devantler.tech/vscode-extension](https://ksail.devantler.tech/vscode-extension/) for the full docs site page.
+See [vsce/README.md](vsce/README.md) for end-user feature documentation, or [the VS Code extension guide](https://ksail.devantler.tech/integrations/vscode-extension/) for the full docs site page.
 
 ## Project Structure
 
