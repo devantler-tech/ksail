@@ -140,9 +140,9 @@ function createEnumQuickPickItems(
  */
 function enumStep(
   field: string,
-  options: { title: string; step: number; totalSteps: number; placeholder: string }
+  options: { title: string; step: number; totalSteps: number; placeholder: string; distribution?: string }
 ): Promise<string | undefined> {
-  const items = createEnumQuickPickItems(getEnumValues(field), describerFor(field));
+  const items = createEnumQuickPickItems(getEnumValues(field, options.distribution), describerFor(field));
   return showMultiStepQuickPick(items, options);
 }
 
@@ -205,6 +205,7 @@ export async function runClusterInitWizard(): Promise<ClusterInitOptions | undef
   // Step 4: Provider (first value is default)
   const provider = await enumStep("provider", {
     title,
+    distribution,
     step: 4,
     totalSteps,
     placeholder: "Select infrastructure provider",
@@ -214,6 +215,7 @@ export async function runClusterInitWizard(): Promise<ClusterInitOptions | undef
   // Step 5: CNI (first value is default)
   const cni = await enumStep("cni", {
     title,
+    distribution,
     step: 5,
     totalSteps,
     placeholder: "Select Container Network Interface (CNI)",
@@ -223,6 +225,7 @@ export async function runClusterInitWizard(): Promise<ClusterInitOptions | undef
   // Step 6: GitOps Engine (first value is default)
   const gitopsEngine = await enumStep("gitops-engine", {
     title,
+    distribution,
     step: 6,
     totalSteps,
     placeholder: "Select GitOps engine",
@@ -412,7 +415,7 @@ async function runFullCustomizationWizard(
   distributionConfigPath?: string,
   name?: string
 ): Promise<CreateClusterOptions | undefined> {
-  const totalSteps = startStep + 9; // 10 more steps for customization
+  let totalSteps = startStep + 9;
   let step = startStep;
 
   // Distribution
@@ -421,21 +424,25 @@ async function runFullCustomizationWizard(
   });
   if (!distribution) { return undefined; }
 
+  // eksctl reads node groups from eks.yaml, ignoring both node-count flags.
+  const managedNodes = distribution === "EKS";
+  if (managedNodes) { totalSteps -= 2; }
+
   // Provider
   const provider = await enumStep("provider", {
-    title, step: step++, totalSteps, placeholder: "Select infrastructure provider",
+    title, distribution, step: step++, totalSteps, placeholder: "Select infrastructure provider",
   });
   if (!provider) { return undefined; }
 
   // CNI
   const cni = await enumStep("cni", {
-    title, step: step++, totalSteps, placeholder: "Select Container Network Interface (CNI)",
+    title, distribution, step: step++, totalSteps, placeholder: "Select Container Network Interface (CNI)",
   });
   if (!cni) { return undefined; }
 
   // CSI
   const csi = await enumStep("csi", {
-    title, step: step++, totalSteps, placeholder: "Select Container Storage Interface (CSI)",
+    title, distribution, step: step++, totalSteps, placeholder: "Select Container Storage Interface (CSI)",
   });
   if (!csi) { return undefined; }
 
@@ -447,39 +454,31 @@ async function runFullCustomizationWizard(
 
   // Cert Manager
   const certManager = await enumStep("cert-manager", {
-    title, step: step++, totalSteps, placeholder: "Select Cert-Manager option",
+    title, distribution, step: step++, totalSteps, placeholder: "Select Cert-Manager option",
   });
   if (!certManager) { return undefined; }
 
   // Policy Engine
   const policyEngine = await enumStep("policy-engine", {
-    title, step: step++, totalSteps, placeholder: "Select Policy Engine",
+    title, distribution, step: step++, totalSteps, placeholder: "Select Policy Engine",
   });
   if (!policyEngine) { return undefined; }
 
   // GitOps Engine
   const gitopsEngine = await enumStep("gitops-engine", {
-    title, step: step, totalSteps, placeholder: "Select GitOps engine",
+    title, distribution, step, totalSteps,
+    placeholder: managedNodes ? "Select GitOps engine to create on AWS using eks.yaml" : "Select GitOps engine",
   });
   if (!gitopsEngine) { return undefined; }
 
-  // Control planes count
-  const controlPlanes = await promptNumber(
-    "Number of control plane nodes",
-    1,
-    1,
-    10
-  );
-  if (controlPlanes === undefined) { return undefined; }
+  let controlPlanes, workers;
+  if (!managedNodes) {
+    controlPlanes = await promptNumber("Number of control plane nodes", 1, 1, 10);
+    if (controlPlanes === undefined) { return undefined; }
 
-  // Workers count
-  const workers = await promptNumber(
-    "Number of worker nodes",
-    0,
-    0,
-    100
-  );
-  if (workers === undefined) { return undefined; }
+    workers = await promptNumber("Number of worker nodes. Press Enter to create the cluster", 0, 0, 100);
+    if (workers === undefined) { return undefined; }
+  }
 
   return {
     distributionConfigPath,

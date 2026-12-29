@@ -8,7 +8,7 @@
 
 import * as vscode from "vscode";
 import { ClusterProviderV1 } from "vscode-kubernetes-tools-api";
-import { createCluster, getEnumValues } from "../ksail/index.js";
+import { createCluster, getEnumDescription, getEnumValues } from "../ksail/index.js";
 import { clusterNamePattern, validateClusterName, validateNodeCount } from "../commands/prompts.js";
 
 /**
@@ -132,11 +132,16 @@ function escapeHtml(value: string): string {
 /**
  * Build a select dropdown HTML string
  */
-function buildSelect(name: string, values: string[], defaultIndex = 0): string {
+function buildSelect(name: string, field = name): string {
   const safeName = escapeHtml(name);
-  const options = values.map((v, i) => {
+  const distributions = getEnumValues("distribution");
+  const options = getEnumValues(field).map((v) => {
     const safeValue = escapeHtml(v);
-    return `<option value="${safeValue}"${i === defaultIndex ? " selected" : ""}>${safeValue}</option>`;
+    const allowed = distributions.filter(d => getEnumValues(field, d).includes(v));
+    const state = allowed.includes(distributions[0]) ? "" : " disabled hidden";
+    const description = escapeHtml(getEnumDescription(field, v));
+    return `<option value="${safeValue}" data-for="${escapeHtml(allowed.join(" "))}"
+              data-description="${description}"${state}>${safeValue}</option>`;
   }).join("\n          ");
   return `<select name="${safeName}" id="${safeName}">\n          ${options}\n        </select>`;
 }
@@ -148,16 +153,27 @@ function buildSelect(name: string, values: string[], defaultIndex = 0): string {
  * enums), so no async schema query is needed.
  */
 function buildConfigurePage(error?: string): string {
-  const distributions = getEnumValues("distribution");
-  const providers = getEnumValues("provider");
-  const cniValues = getEnumValues("cni");
-  const gitopsValues = getEnumValues("gitops-engine");
-
   return `
     ${getWizardStyles()}
     <h2>Create KSail Cluster</h2>
     ${error ? `<p role="alert">${escapeHtml(error)}</p>` : ""}
-    <form id="${ClusterProviderV1.WIZARD_FORM_NAME}" onsubmit="event.preventDefault(); ${ClusterProviderV1.NEXT_PAGE}">
+    <form id="${ClusterProviderV1.WIZARD_FORM_NAME}" onsubmit="event.preventDefault(); ${ClusterProviderV1.NEXT_PAGE}"
+      onchange="
+        const dist = this.elements.distribution.value;
+        for (const select of this.querySelectorAll('select')) {
+          for (const option of select.options) {
+            option.hidden = option.disabled = !option.dataset.for.split(' ').includes(dist);
+          }
+          if (select.selectedOptions[0].disabled) {
+            select.querySelector('option:enabled').selected = true;
+          }
+        }
+        for (const input of [this.elements.controlPlanes, this.elements.workers]) {
+          input.parentElement.hidden = input.disabled = dist === 'EKS';
+        }
+        this.querySelector('#requirements').textContent =
+          this.elements.provider.selectedOptions[0].dataset.description;
+      ">
       <input type="hidden" name="${ClusterProviderV1.SENDING_STEP_KEY}" value="${STEPS.CONFIGURE}" />
       <input type="hidden" name="${ClusterProviderV1.CLUSTER_TYPE_KEY}" value="ksail" />
 
@@ -171,25 +187,25 @@ function buildConfigurePage(error?: string): string {
       <div class="field">
         <label for="distribution">Distribution</label>
         <div class="field-description">Kubernetes distribution to use</div>
-        ${buildSelect("distribution", distributions)}
+        ${buildSelect("distribution")}
       </div>
 
       <div class="field">
         <label for="provider">Provider</label>
-        <div class="field-description">Infrastructure provider for cluster nodes</div>
-        ${buildSelect("provider", providers)}
+        <div class="field-description" id="requirements" aria-live="polite">${escapeHtml(getEnumDescription("provider", "Docker"))}</div>
+        ${buildSelect("provider")}
       </div>
 
       <div class="field">
         <label for="cni">CNI</label>
         <div class="field-description">Container Network Interface plugin</div>
-        ${buildSelect("cni", cniValues)}
+        ${buildSelect("cni")}
       </div>
 
       <div class="field">
         <label for="gitopsEngine">GitOps Engine</label>
         <div class="field-description">GitOps engine for declarative management</div>
-        ${buildSelect("gitopsEngine", gitopsValues)}
+        ${buildSelect("gitopsEngine", "gitops-engine")}
       </div>
 
       <div class="field">
@@ -275,20 +291,23 @@ export function createKSailClusterProvider(
 
       if (sendingStep === STEPS.CONFIGURE) {
         // User submitted the configuration form — create the cluster
-        const clusterName = message.clusterName;
-        const error = validateClusterName(clusterName)
-          ?? validateNodeCount(message.controlPlanes, 1, 10)
-          ?? validateNodeCount(message.workers, 0, 100);
+        const { clusterName, distribution, provider, cni, gitopsEngine } = message;
+        if (!getEnumValues("distribution").includes(distribution)
+          || !getEnumValues("provider", distribution).includes(provider)
+          || !getEnumValues("cni", distribution).includes(cni)
+          || !getEnumValues("gitops-engine", distribution).includes(gitopsEngine)) {
+          wizard.showPage(buildConfigurePage("Choose options supported by your distribution."));
+          return;
+        }
+        const managedNodes = distribution === "EKS";
+        const error = validateClusterName(clusterName) ?? (managedNodes ? undefined :
+          validateNodeCount(message.controlPlanes, 1, 10) ?? validateNodeCount(message.workers, 0, 100));
         if (error) {
           wizard.showPage(buildConfigurePage(error));
           return;
         }
-        const distribution = message.distribution;
-        const provider = message.provider;
-        const cni = message.cni;
-        const gitopsEngine = message.gitopsEngine;
-        const controlPlanes = Number(message.controlPlanes);
-        const workers = Number(message.workers);
+        const controlPlanes = managedNodes ? undefined : Number(message.controlPlanes);
+        const workers = managedNodes ? undefined : Number(message.workers);
 
         // Show creating page
         wizard.showPage(buildCreatingPage(clusterName));
