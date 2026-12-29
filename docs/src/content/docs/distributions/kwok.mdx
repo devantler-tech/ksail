@@ -7,7 +7,7 @@ KWOK creates ultra-fast simulated Kubernetes clusters for control-plane-level te
 
 ## What is KWOK?
 
-[KWOK](https://kwok.sigs.k8s.io/) (Kubernetes WithOut Kubelet) is a toolkit that enables simulating thousands of Kubernetes nodes and pods without running actual containers. KSail uses kwokctl's Docker runtime to run etcd, kube-apiserver, and the kwok-controller as Docker containers. Nodes and pods are simulated at the API level — they appear Ready and Running but consume no compute resources.
+[KWOK](https://kwok.sigs.k8s.io/) (Kubernetes WithOut Kubelet) is a toolkit that enables simulating thousands of Kubernetes nodes and pods without running actual containers. KSail uses kwokctl's Docker runtime to run etcd, kube-apiserver, and the kwok-controller as Docker containers. Nodes and pods are simulated at the API level — they can appear Ready and Running without starting workload containers.
 
 ## When to Use KWOK
 
@@ -16,7 +16,7 @@ KWOK creates ultra-fast simulated Kubernetes clusters for control-plane-level te
 | **Control-plane testing** | Validates API operations, RBAC, and admission webhook *configuration*. Webhook objects are accepted by the API server, but in-cluster webhook *execution* is not supported — no real pod serves the endpoint. |
 | **CI/CD speed** | Clusters start in seconds with minimal resource usage. |
 | **Scale testing** | Simulate thousands of nodes/pods without real infrastructure. |
-| **Tooling validation** | Test kubectl, Helm, and GitOps workflows against a real API server. |
+| **Tooling validation** | Test kubectl and manifest submission against a real API server. GitOps controllers cannot reconcile workloads here. |
 
 Consider other distributions when you need real containers ([Vanilla](/distributions/vanilla/), [K3s](/distributions/k3s/)), production-grade immutable infrastructure ([Talos](/distributions/talos/)), or isolated virtual clusters ([VCluster](/distributions/vcluster/)).
 
@@ -32,8 +32,7 @@ cd my-kwok-cluster
 
 ksail project init \
   --name dev-cluster \
-  --distribution KWOK \
-  --gitops-engine ArgoCD
+  --distribution KWOK
 ````
 
 This generates:
@@ -43,7 +42,8 @@ This generates:
   - `simulation.yaml` — ClusterLogs, ClusterExec, ClusterAttach, ClusterPortForward CRDs
   - `node-not-ready.yaml` — CEL-based node NotReady chaos stage (opt-in)
   - `pod-failure.yaml` — CEL-based pod failure chaos stage (opt-in)
-- `k8s/kustomization.yaml` — Directory for Kubernetes manifests
+- `k8s/kustomization.yaml` — list of Kubernetes manifests
+- `.devcontainer/devcontainer.json` — development container settings
 
 ### 2. Create the Cluster
 
@@ -51,7 +51,7 @@ This generates:
 ksail cluster create
 ````
 
-KSail creates Docker containers for the control plane (etcd, kube-apiserver, kwok-controller), configures simulation CRDs, and sets up kubectl automatically.
+KSail runs the control plane in Docker, adds one simulated node and configures kubectl.
 
 ### 3. Verify the Cluster
 
@@ -72,9 +72,9 @@ kubectl get pods --all-namespaces
 ````bash
 # Create a deployment — pods are simulated as Running
 kubectl create deployment nginx --image=nginx:1.25
-kubectl get pods -w  # Pods transition to Running via KWOK Stage simulation
+kubectl get pods  # Pods transition to Running via KWOK Stage simulation
 
-# Logs work via ClusterLogs CRD
+# The generated ClusterLogs uses /dev/null, so expect empty output
 kubectl logs deploy/nginx
 ````
 
@@ -115,20 +115,18 @@ See the [KWOK documentation](https://kwok.sigs.k8s.io/docs/user/) for all availa
 
 ### CEL Chaos Stages (KWOK v0.7.0+)
 
-KSail includes two example chaos stages that use [KWOK v0.7.0 CEL expression support](https://github.com/kubernetes-sigs/kwok/releases/tag/v0.7.0) for conditional node and pod simulation. These stages use label-based selectors with CEL expressions instead of the older JQ-based syntax.
+Before creating the cluster, uncomment the stages you want in `kwok/kustomization.yaml`. Run the following examples on the test cluster before cleanup. KSail includes two example chaos stages that use [KWOK v0.7.0 CEL expression support](https://github.com/kubernetes-sigs/kwok/releases/tag/v0.7.0) for conditional node and pod simulation. These stages use label-based selectors with CEL expressions instead of the older JQ-based syntax.
 
 **Node NotReady** (`node-not-ready.yaml`) — Transitions nodes to `NotReady` status when labeled:
 
 ````bash
-# Enable the stage by uncommenting it in kwok/kustomization.yaml, then:
-kubectl label node <name> node-not-ready.stage.kwok.x-k8s.io=true
+kubectl --context kwok-dev-cluster label nodes --all node-not-ready.stage.kwok.x-k8s.io=true
 ````
 
 **Pod Failure** (`pod-failure.yaml`) — Fails running pods when labeled:
 
 ````bash
-# Enable the stage by uncommenting it in kwok/kustomization.yaml, then:
-kubectl label pod <name> pod-failure.stage.kwok.x-k8s.io=true
+kubectl --context kwok-dev-cluster label pods -l app=nginx pod-failure.stage.kwok.x-k8s.io=true
 ````
 
 You can create additional custom stages by adding YAML files to the `kwok/` directory and referencing them in `kustomization.yaml`. See the [KWOK Stages Configuration documentation](https://kwok.sigs.k8s.io/docs/user/stages-configuration/) for the full Stage API.
@@ -142,7 +140,7 @@ The following components are **not installed** on KWOK clusters because they req
 | **CNI (Cilium, Calico)** | KWOK has no real network dataplane. `spec.cluster.cni` has no effect. |
 | **CSI (Local Path Provisioner)** | Requires real container execution; would never become truly ready. |
 | **cert-manager** | Webhook pods must serve real TLS endpoints. |
-| **Flux** | Simulated flux-operator pod never registers Flux CRDs; use ArgoCD instead. |
+| **Flux** | The simulated Flux operator cannot register Flux CRDs. |
 | **Policy engines (Kyverno, Gatekeeper)** | Register global `MutatingWebhookConfigurations` whose endpoints are never served, breaking subsequent Helm installs. |
 
 KSail emits a warning and skips each of these when `spec.cluster.distribution: KWOK` is set. For a full compatibility overview, see the [Support Matrix](/support-matrix/).
@@ -166,7 +164,7 @@ docker info        # Ensure Docker daemon is healthy
 **Symptom:** `kubectl get nodes` returns connection errors.
 
 ````bash
-kubectl config current-context    # Should show kwok-<cluster-name>
+kubectl config current-context    # Should show kwok-dev-cluster
 kubectl config use-context kwok-dev-cluster  # Switch if needed
 ````
 
@@ -174,10 +172,9 @@ kubectl config use-context kwok-dev-cluster  # Switch if needed
 
 **Symptom:** Pods stay in `Pending` state.
 
-This typically means KWOK's Stage configurations are missing. Ensure the `kwok/` directory is present or recreate the cluster:
+Check the simulated node and pod events. If any generated files are missing, rerun `ksail project init --distribution KWOK` to restore them before creating the next cluster.
 
 ````bash
-ksail cluster delete
-ksail project init --distribution KWOK
-ksail cluster create
+kubectl get nodes
+kubectl describe pods
 ````

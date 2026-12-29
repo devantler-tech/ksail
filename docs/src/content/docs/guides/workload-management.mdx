@@ -32,11 +32,11 @@ There are two ways to get manifests onto a cluster. Pick by what you're doing, n
    [`watch`](/cli-flags/workload/workload-watch/) to auto-apply on every file save.
 
 2. **GitOps — recommended for real environments.** Your manifests are the source of truth: KSail
-   compiles your source directory into a versioned OCI artifact, and [Flux or
+   packages your source directory into a versioned OCI artifact, and [Flux or
    ArgoCD](/guides/gitops-workflows/) reconciles the cluster to match.
 
    ```bash
-   ksail workload push        # compile the source dir and push the OCI artifact
+   ksail workload push        # package the source dir and push the OCI artifact
    ksail workload reconcile   # tell the GitOps engine to pull and apply
    ```
 
@@ -66,7 +66,7 @@ To block until something is ready — handy in scripts and CI:
 
 ```bash
 ksail workload wait deployment/nginx --for=condition=available
-ksail workload watch          # live view of resources as they change
+ksail workload get pods --watch  # follow changes to pods
 ```
 
 ## Operate
@@ -84,8 +84,12 @@ Scaffold new manifests with [`gen`](/cli-flags/workload/workload-gen-root/) inst
 from scratch:
 
 ```bash
+mkdir -p k8s
 ksail workload gen deployment my-app --image=nginx --port=80 > k8s/my-app.yaml
 ```
+
+For Kubernetes resources, `gen` forces a client-side dry run and writes YAML.
+For a Flux HelmRelease, pass `--export` to `ksail workload gen helmrelease`.
 
 ## Run one service locally
 
@@ -99,8 +103,8 @@ including an in-cluster traffic client, the local process, port selection, and c
 
 ## Check before you ship
 
-`ksail workload validate` and `ksail workload scan` inspect your manifests **fully offline, without a
-cluster** — which makes them an ideal CI gate:
+`ksail workload validate` and `ksail workload scan` check your manifests without a cluster by default.
+They may need network access for schemas, Helm charts or Kubescape policies.
 
 ```bash
 ksail workload validate   # schema validation + Flux ${VAR} substitution expansion
@@ -140,7 +144,7 @@ Beyond `push`/`reconcile`, the workload family also handles container images and
 
 | Command | What it does |
 |---------|--------------|
-| [`images`](/cli-flags/workload/workload-images/) | List the container images your workloads require |
+| [`images`](/cli-flags/workload/workload-images/) | List images for the cluster components enabled in `ksail.yaml` |
 | [`export`](/cli-flags/workload/workload-export/) / [`import`](/cli-flags/workload/workload-import/) | Move images as tar archives — air-gapped environments, CI caching |
 | [`cipher`](/cli-flags/workload/workload-cipher-root/) | Encrypt and decrypt SOPS secrets — see [Secret Management](/guides/secret-management/) |
 
@@ -150,7 +154,7 @@ Any workload command can run against a different config with `--config`. One rep
 workflow, a config per environment:
 
 ```bash
-# Validate the prod config's manifests offline, then deliver
+# Check the prod config's manifests, then deliver
 ksail --config ksail.prod.yaml workload validate
 ksail --config ksail.prod.yaml workload push
 ksail --config ksail.prod.yaml workload reconcile

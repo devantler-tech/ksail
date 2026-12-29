@@ -504,7 +504,7 @@ export interface KSailClusterConfiguration {
          */
         experimentalControlPlaneUpgrade?: boolean;
         /**
-         * Experimental: allow cluster update to create managed node groups added to eksctl.yaml. Default false. Requires verified cluster ownership; removals and instance-type changes still require recreation. Pending live EKS validation.
+         * Experimental: allow cluster update to create managed node groups added to eks.yaml. Default false. Requires verified cluster ownership; removals and instance-type changes still require recreation. Pending live EKS validation.
          */
         experimentalManagedNodegroupCreation?: boolean;
         /**

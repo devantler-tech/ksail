@@ -29,7 +29,7 @@ Each KSail project includes a ` + bt + `ksail.yaml` + bt + ` file describing clu
 // configEnvVarProse documents environment variable expansion.
 const configEnvVarProse = `## Environment Variable Expansion
 
-KSail supports environment variable expansion in all string configuration values using the ` + bt + `${VAR_NAME}` + bt + ` syntax for secure credentials, environment-specific paths, and dynamic values.
+KSail expands ` + bt + `${VAR_NAME}` + bt + ` in the [fields listed below](#scope).
 
 ### Syntax
 
@@ -254,17 +254,18 @@ const distributionDetails = `See [Distributions](/concepts/#distributions) for d
 
 - ` + bt + `Vanilla` + bt + ` (default) – Standard upstream Kubernetes via [Kind](https://kind.sigs.k8s.io/)
 - ` + bt + `K3s` + bt + ` – Lightweight Kubernetes via [K3d](https://k3d.io/)
-- ` + bt + `Talos` + bt + ` – [Talos Linux](https://www.talos.dev/) in Docker containers or Hetzner Cloud servers
+- ` + bt + `Talos` + bt + ` – [Talos Linux](https://www.talos.dev/) on Docker, Kubernetes, Hetzner or Omni
 - ` + bt + `VCluster` + bt + ` – Virtual clusters via [vCluster](https://www.vcluster.com/)
 - ` + bt + `KWOK` + bt + ` – Simulated clusters via [KWOK](https://kwok.sigs.k8s.io/) (control-plane only, no real workloads)
 - ` + bt + `EKS` + bt + ` – Amazon Elastic Kubernetes Service via [eksctl](https://eksctl.io/) (requires AWS credentials and the ` + bt + `eksctl` + bt + ` CLI on ` + bt + `PATH` + bt + `)
-- ` + bt + `GKE` + bt + ` – Google Kubernetes Engine via the native Go SDK (requires Google Cloud Application Default Credentials and a project via ` + bt + `GOOGLE_CLOUD_PROJECT` + bt + `)
-- ` + bt + `AKS` + bt + ` – Azure Kubernetes Service via the native Go SDK (requires Azure credentials and a subscription via ` + bt + `AZURE_SUBSCRIPTION_ID` + bt + `)`
+- ` + bt + `GKE` + bt + ` – Google Kubernetes Engine. See [GCP credentials, project and location](/providers/gcp/).
+- ` + bt + `AKS` + bt + ` – Azure Kubernetes Service. See [Azure credentials, subscription and resource group](/providers/azure/).`
 
 // providerDetails provides prose after the provider enum list.
 const providerDetails = `See [Providers](/concepts/#providers) for more details.
 
 - ` + bt + `Docker` + bt + ` (default) – Run nodes as Docker containers (local development)
+- ` + bt + `Kubernetes` + bt + ` – Run a nested cluster on an existing Kubernetes cluster
 - ` + bt + `Hetzner` + bt + ` – Run nodes on Hetzner Cloud servers (requires ` + bt + `HCLOUD_TOKEN` + bt + `)
 - ` + bt + `Omni` + bt + ` – Manage Talos cluster nodes through [Sidero Omni](https://omni.siderolabs.com/)
 - ` + bt + `AWS` + bt + ` – Manage EKS clusters on Amazon Web Services (requires standard AWS SDK credentials)
@@ -272,7 +273,7 @@ const providerDetails = `See [Providers](/concepts/#providers) for more details.
 - ` + bt + `Azure` + bt + ` – Manage AKS clusters on Microsoft Azure (requires DefaultAzureCredential-compatible credentials)
 
 > [!NOTE]
-> Hetzner and Omni providers are only supported with the ` + bt + `Talos` + bt + ` distribution. The AWS provider is only supported with the ` + bt + `EKS` + bt + ` distribution, the GCP provider only with the ` + bt + `GKE` + bt + ` distribution, and the Azure provider only with the ` + bt + `AKS` + bt + ` distribution.`
+> Hetzner supports Vanilla, K3s and Talos. Omni supports Talos only. See the [support matrix](/support-matrix/) for all valid combinations.`
 
 // configDistributionProse describes the distributionConfig field.
 const configDistributionProse = `#### distributionConfig
@@ -287,19 +288,15 @@ Path to the distribution-specific configuration file or directory. This tells KS
 - ` + bt + `VCluster` + bt + ` → ` + bt + `vcluster.yaml` + bt + `
 - ` + bt + `KWOK` + bt + ` → ` + bt + `kwok/` + bt + ` (directory)
 - ` + bt + `EKS` + bt + ` → ` + bt + `eks.yaml` + bt + `
-- ` + bt + `GKE` + bt + ` → ` + bt + `gke.yaml` + bt + ` (optional – the GKE API owns the cluster shape)
-- ` + bt + `AKS` + bt + ` → ` + bt + `aks.yaml` + bt + ` (optional – the AKS API owns the cluster shape)
+- ` + bt + `GKE` + bt + ` → ` + bt + `gke.yaml` + bt + ` (required for creation, optional for inspection)
+- ` + bt + `AKS` + bt + ` → ` + bt + `aks.yaml` + bt + ` (required for creation, optional for inspection)
 
 See [Distribution Configuration](#distribution-configuration) below for details on each format.`
 
 // configConnectionProse describes the connection sub-object.
 const configConnectionProse = `#### connection (Connection)
 
-| Field | Type | Default | Description |
-| ----- | ---- | ------- | ----------- |
-| ` + bt + `kubeconfig` + bt + ` | string | ` + bt + `~/.kube/config` + bt + ` | Path to kubeconfig file |
-| ` + bt + `context` + bt + ` | string | (derived) | Kubeconfig context name |
-| ` + bt + `timeout` + bt + ` | duration | – | Timeout for cluster operations |
+See the [connection fields](#specclusterconnection-connection) for types and defaults.
 
 **Which kubeconfig KSail uses:** the ` + bt + `--kubeconfig` + bt + ` flag, then this field, then the ` + bt + `KUBECONFIG` + bt + ` environment variable, then ` + bt + `~/.kube/config` + bt + `. When ` + bt + `KUBECONFIG` + bt + ` lists several files, KSail uses the first.
 
@@ -307,12 +304,12 @@ const configConnectionProse = `#### connection (Connection)
 
 - ` + bt + `Vanilla` + bt + ` → ` + bt + `kind-kind` + bt + `
 - ` + bt + `K3s` + bt + ` → ` + bt + `k3d-k3d-default` + bt + `
-- ` + bt + `Talos` + bt + ` (Docker/Hetzner) → ` + bt + `admin@talos-default` + bt + `
-- ` + bt + `Talos` + bt + ` (Omni) → the context name generated by Omni (e.g., ` + bt + `devantler-prod` + bt + `)
+- ` + bt + `Talos` + bt + ` → ` + bt + `admin@talos-default` + bt + `
 - ` + bt + `VCluster` + bt + ` → ` + bt + `vcluster-docker_vcluster-default` + bt + `
 - ` + bt + `KWOK` + bt + ` → ` + bt + `kwok-kwok-default` + bt + `
 
-When using Talos with Omni, Omni generates the context name; set ` + bt + `spec.cluster.connection.context` + bt + ` to that generated name.
+KSail renames the context from Omni to the configured context or, by default, ` + bt + `admin@<cluster-name>` + bt + `.
+For managed clusters see [EKS](/distributions/eks/), [GKE](/distributions/gke/) and [AKS](/distributions/aks/).
 
 **Context and cluster name:** a blank context is derived from the cluster name. When ` + bt + `metadata.name` + bt + ` names the cluster, ` + bt + `ksail cluster diff` + bt + ` and ` + bt + `ksail cluster update` + bt + ` reach it through a custom context, such as an OIDC context; a context that follows the naming convention above follows the cluster name instead. ` + bt + `ksail cluster create` + bt + `, a recreation during ` + bt + `ksail cluster update` + bt + `, and the ` + bt + `--name` + bt + ` flag use the context derived from the cluster name. GKE and AKS read the cluster name from the context, so they always derive it.
 
@@ -380,11 +377,11 @@ Registry configuration for GitOps workflows. Supports local Docker registries or
 > Credentials support ` + bt + `${ENV_VAR}` + bt + ` placeholders for secure handling.`
 
 // gitOpsEngineDetails provides prose after the GitOpsEngine enum list.
-const gitOpsEngineDetails = `GitOps engine for continuous deployment. See [GitOps](/concepts/#gitops). When set to ` + bt + `Flux` + bt + ` or ` + bt + `ArgoCD` + bt + `, KSail scaffolds a GitOps CR into your source directory.
+const gitOpsEngineDetails = `Choose a [GitOps engine](/concepts/#gitops). KSail creates the sync resource in the cluster during setup. If you select an engine and omit the registry, KSail uses ` + bt + `localhost:5050` + bt + `.
 
 - ` + bt + `None` + bt + ` (default) – No GitOps engine
-- ` + bt + `Flux` + bt + ` – Install [Flux CD](https://fluxcd.io/) and scaffold FluxInstance CR
-- ` + bt + `ArgoCD` + bt + ` – Install [Argo CD](https://argo-cd.readthedocs.io/) and scaffold Application CR`
+- ` + bt + `Flux` + bt + ` – Install [Flux CD](https://fluxcd.io/) and create a FluxInstance
+- ` + bt + `ArgoCD` + bt + ` – Install [Argo CD](https://argo-cd.readthedocs.io/) and create an Application`
 
 // configDistToolOptions describes distribution and tool-specific options.
 const configDistToolOptions = `#### Distribution and Tool Options
@@ -393,8 +390,6 @@ Advanced configuration options are direct fields under ` + bt + `spec.cluster` +
 
 **Talos options (` + bt + `spec.cluster.talos` + bt + `):**
 
-- ` + bt + `controlPlanes` + bt + ` – Number of control-plane nodes (default: ` + bt + `1` + bt + `)
-- ` + bt + `workers` + bt + ` – Number of worker nodes (default: ` + bt + `0` + bt + `)
 - ` + bt + `config` + bt + ` – Path to talosconfig file (default: ` + bt + `~/.talos/config` + bt + `)
 - ` + bt + `version` + bt + ` – Pin the Talos OS version; caps upgrades and selects the node image (default: built-in)
 - ` + bt + `iso` + bt + ` – Cloud provider ISO/image ID for Talos Linux (the x86 default follows Hetzner's official changelog; for ARM, look up the matching ISO ID under **Images → ISOs** in the Hetzner Cloud Console). A custom Hetzner ISO requires ` + bt + `version` + bt + ` to match that ISO's Talos release.
@@ -405,7 +400,7 @@ The Kubernetes version is set at the top level (` + bt + `spec.cluster.kubernete
 
 - ` + bt + `kubernetesVersion` + bt + ` – Pin the Kubernetes version (e.g. ` + bt + `v1.32.0` + bt + `). When unset, ` + bt + `cluster update` + bt + ` follows the newest version your Talos version supports and new clusters default to one compatible with the pinned ` + bt + `talos.version` + bt + `
 
-**Provider options (` + bt + `spec.provider` + bt + `):** infrastructure provider options (Hetzner, Omni, AWS, GCP, Kubernetes) are documented in the generated [spec.provider (ProviderSpec)](#specprovider-providerspec) sections below.
+See [provider settings](#specprovider-providerspec) for Hetzner, Omni, AWS, GCP, Azure and Kubernetes.
 
 **EKS upgrade credentials:** experimental control-plane upgrades check the effective EKS and STS credentials, including service-specific overrides. Temporary sessions must report an expiry beyond the bounded wait plus one minute. Reusing a captured selection preserves its expiry and endpoint settings. See [Experimental EKS control-plane upgrades](/distributions/eks/#experimental-control-plane-upgrades).
 
@@ -475,16 +470,15 @@ machine:
       max-pods: "250"
 ` + cbt + `
 
-See [Talos Configuration Reference](https://docs.siderolabs.com/talos/v1.14/reference/configuration/overview) for patch syntax. Use ` + bt + `spec.cluster.talos` + bt + ` to configure node counts:
+See [Talos Configuration Reference](https://docs.siderolabs.com/talos/v1.14/reference/configuration/overview) for patch syntax. Set node counts under ` + bt + `spec.cluster` + bt + `.
 
 ` + cbt + `yaml
 spec:
   cluster:
     distribution: Talos
     distributionConfig: talos
-    talos:
-      controlPlanes: 3
-      workers: 2
+    controlPlanes: 3
+    workers: 2
 ` + cbt + `
 
 #### Port Mappings (Docker Provider)
@@ -516,8 +510,7 @@ KSail provides a JSON Schema for IDE validation and autocompletion. Reference it
 # yaml-language-server: $schema=https://raw.githubusercontent.com/devantler-tech/ksail/main/schemas/ksail-config.schema.json
 apiVersion: ksail.io/v1alpha1
 kind: Cluster
-spec:
-  # ...
+spec: {}
 ` + cbt + `
 
 IDEs with YAML language support (e.g., VS Code + [Red Hat YAML extension](https://marketplace.visualstudio.com/items?itemName=redhat.vscode-yaml)) provide field autocompletion, inline docs, validation, and enum suggestions.

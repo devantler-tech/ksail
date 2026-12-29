@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"strings"
 
 	"github.com/devantler-tech/ksail/v7/pkg/apis/cluster/v1alpha1"
@@ -124,8 +125,12 @@ func mdxTableCell(text string) string {
 		"|", "\\|",
 	)
 
-	return replacer.Replace(collapsed)
+	// Markdown would turn the URL in an anchored regular expression into a
+	// link and hide the backslashes that readers need when copying the pattern.
+	return anchoredURL.ReplaceAllString(replacer.Replace(collapsed), "`$0`")
 }
+
+var anchoredURL = regexp.MustCompile(`\^https?://\S+?\$`)
 
 // describe resolves the documentation for a struct field: explicit jsonschema
 // struct tag descriptions win, then the field's own doc comment, then (for
@@ -231,6 +236,8 @@ func fieldTableRow(
 	defaultVal := "–"
 	if tagDefault := field.Tag.Get("default"); tagDefault != "" {
 		defaultVal = "`" + tagDefault + "`"
+	} else if value, ok := reflect.New(field.Type).Interface().(interface{ Default() any }); ok {
+		defaultVal = fmt.Sprintf("`%v`", value.Default())
 	}
 
 	return fmt.Sprintf(
@@ -310,6 +317,15 @@ func RenderTypeSections(path string, structType reflect.Type, fieldDocs FieldDoc
 	}
 
 	builder.WriteString(RenderFieldTable(structType, "", fieldDocs))
+	builder.WriteString(RenderNestedSections(path, structType, fieldDocs))
+
+	return builder.String()
+}
+
+// RenderNestedSections documents the children of a type whose own section
+// may contain hand-written examples between its table and its children.
+func RenderNestedSections(path string, structType reflect.Type, fieldDocs FieldDocs) string {
+	var builder strings.Builder
 
 	for field := range structType.Fields() {
 		childPath, childType, ok := nestedStructPath(path, field)

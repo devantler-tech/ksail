@@ -9,14 +9,18 @@ description: Common issues and solutions when using KSail
 
 Verify Docker is running with `docker ps`. If not running, start Docker Desktop (macOS) or `sudo systemctl start docker` (Linux).
 
+### Kind asks for Delegate=yes
+
+On Linux, `docker ps` can work even when Kind cannot create a Vanilla cluster. If the error mentions `Delegate=yes`, check the [Kind requirements for rootless Docker](https://kind.sigs.k8s.io/docs/user/rootless/). Kind needs cgroup v2 and permission to manage the node's cgroups.
+
 ### Cluster Creation Hangs
 
 Common causes: insufficient resources, firewall blocking Docker network access, or leftover cluster state.
 
 ```bash
 ksail cluster list
-ksail cluster delete --name <cluster-name>
-docker system prune -f
+docker system df
+docker stats --no-stream
 ```
 
 ### Port Already in Use
@@ -89,25 +93,25 @@ ksail project init --local-registry '${REG_USER}:${REG_TOKEN}@registry.example.c
 - `registry access denied` — credentials lack write permission
 - `registry is unreachable` — DNS failure, firewall, or registry down
 
-To diagnose mirror registry health:
+To diagnose mirror registry health, replace `my-registry` with a name from the first command.
 
 ```bash
 docker ps --filter label=io.ksail.registry --format 'table {{.Names}}\t{{.Status}}'
-docker inspect --format '{{json .State.Health}}' <container-name>
+docker inspect --format '{{json .State.Health}}' my-registry
 ```
 
 A registry container created for a named cluster records that cluster in a label. Cluster deletion removes the registries labelled with that cluster, plus registries without a cluster label — created by older KSail versions, or created without a cluster name — whose container name starts with `<cluster-name>-`. A registry whose name another existing cluster would also use (for example `foo-bar-ghcr.io` while both `foo` and `foo-bar` exist) is kept, because that cluster may share it.
 
-To list the registries labelled with one cluster:
+Replace `my-cluster` with your cluster's name to list its registries.
 
 ```bash
-docker ps -a --filter label=io.ksail.registry.cluster=<cluster-name> --format 'table {{.Names}}\t{{.Status}}'
+docker ps -a --filter label=io.ksail.registry.cluster=my-cluster --format 'table {{.Names}}\t{{.Status}}'
 ```
 
 That filter does not show unlabelled registries. To see those too, list registries whose name contains `<cluster-name>-`, together with their cluster label:
 
 ```bash
-docker ps -a --filter label=io.ksail.registry --filter name=<cluster-name>- --format 'table {{.Names}}\t{{.Label "io.ksail.registry.cluster"}}\t{{.Status}}'
+docker ps -a --filter label=io.ksail.registry --filter name=my-cluster- --format 'table {{.Names}}\t{{.Label "io.ksail.registry.cluster"}}\t{{.Status}}'
 ```
 
 The name filter matches any part of a name, so read the cluster column: a row naming another cluster belongs to that cluster, and an empty column marks an unlabelled registry.
@@ -118,7 +122,7 @@ Flux CRDs can take 7–10 minutes on resource-constrained systems; KSail allows 
 
 ```bash
 ksail workload get pods -n flux-system
-kubectl get crd <crd-name> -o jsonpath='{.status.conditions[?(@.type=="Established")].status}'
+kubectl get crd fluxinstances.fluxcd.controlplane.io -o jsonpath='{.status.conditions[?(@.type=="Established")].status}'
 ```
 
 ### Cluster Stability Check Failures
@@ -136,7 +140,7 @@ ksail workload get pods -A | grep -v Running
 ksail cluster delete && ksail cluster create
 ```
 
-If the error mentions `connectivity check pod image pull failed` with `ImagePullBackOff` or `ErrImagePull`, the check pod could not pull `busybox:stable` — typically a transient Docker Hub rate-limit or network issue. Verify reachability (`curl -I https://registry-1.docker.io/v2/`) and retry with `ksail cluster delete && ksail cluster create`.
+If the error mentions `connectivity check pod image pull failed` with `ImagePullBackOff` or `ErrImagePull`, the check pod could not pull `busybox:1.36.1`. Check Docker Hub rate limits and network access from the nodes.
 
 ### Flux Reconciliation Fails Immediately
 
@@ -204,10 +208,11 @@ blob integrity check failed: tar archive is truncated or corrupted: ...
 **Resolution**: The containerd content store on the node has an incomplete or corrupt blob for one of the exported images. Pull a fresh copy of the affected image locally and import it into the cluster to replace the corrupt data, then re-export:
 
 ```bash
-# Pull a fresh copy of the affected image into your local Docker daemon
-docker pull <image>
+# Replace this example with the affected image and tag.
+image=nginx:stable
+docker pull "$image"
 # Save it to a tar archive
-docker save <image> -o fresh.tar
+docker save -o fresh.tar "$image"
 # Import the fresh image into the cluster
 ksail workload import fresh.tar
 # Re-export
@@ -231,17 +236,17 @@ KSail retries transient Helm registry errors automatically (5 attempts, exponent
 
 ### Invalid ksail.yaml
 
-Validate against the [schema](https://github.com/devantler-tech/ksail/blob/main/schemas/ksail-config.schema.json) or re-initialize: `ksail project init --name my-cluster --distribution Vanilla`
+Validate against the [schema](https://github.com/devantler-tech/ksail/blob/main/schemas/ksail-config.schema.json). To compare your file with a new one, run `ksail project init --output ./example --distribution Vanilla` in an empty directory.
 
 ### Environment Variables Not Expanding
 
-Ensure environment variables are set before running KSail. Verify with `echo $MY_TOKEN` before using `${MY_TOKEN}` in configuration.
+Check the [fields that support expansion](/configuration/declarative-configuration/#scope). Use `test -n "$MY_TOKEN" && echo set` to check a value without printing it. Export the variable before starting KSail.
 
 ## LoadBalancer Issues
 
 ### LoadBalancer Service Stuck in Pending
 
-If `kubectl get svc` shows `<pending>` for `EXTERNAL-IP`, verify LoadBalancer is enabled in `ksail.yaml` (reinitialize with `--load-balancer Enabled` if not) and check the controller for your distribution:
+If `kubectl get svc` shows `<pending>` for `EXTERNAL-IP`, check [load balancing defaults](/configuration/loadbalancer/) and the controller for your provider.
 
 - **Vanilla**: `docker ps | grep ksail-cloud-provider-kind`
 - **Talos**: `kubectl get pods -n metallb-system`
@@ -253,13 +258,13 @@ If connection fails despite an external IP, ensure the application listens on `0
 
 ### MetalLB IP Pool Exhausted
 
-If new LoadBalancer services remain pending after several successful allocations, the MetalLB IP pool is exhausted. See the [LoadBalancer Configuration Guide](/configuration/loadbalancer/#troubleshooting) to expand the address range.
+If new Services stay pending, check `kubectl describe service <name>` for allocation errors. If the pool is full, [add another pool](/configuration/loadbalancer/#metallb-ip-pool-exhausted).
 
 ## Network Issues
 
 ### CNI Installation Failed
 
-If pods are stuck in `ContainerCreating` with CNI errors, check CNI pods with `ksail workload get pods -n kube-system -l k8s-app=cilium` (or `calico-node`). If failed, recreate: `ksail project init --cni Cilium && ksail cluster create`
+If pods stay in `ContainerCreating` with CNI errors, run `ksail workload get pods -A -l k8s-app=cilium` or `ksail workload get pods -A -l k8s-app=calico-node`. Inspect the failing pod's events before changing the network configuration.
 
 ## Talos Issues
 
@@ -294,7 +299,7 @@ The `talosconfig-ca` repair detects a known single-byte BasicConstraints corrupt
 **Verify manually** (optional):
 
 ```bash
-yq '.contexts.<context>.ca' ~/.talos/config | base64 -d | openssl x509 -noout -text
+yq '.contexts[.context].ca' ~/.talos/config | base64 -d | openssl x509 -noout -text
 ```
 
 If neither the repair nor a backup restore work, regenerate the talosconfig by re-running `ksail cluster create` (note: this requires destroying and recreating the cluster).
@@ -318,4 +323,4 @@ Wait a few seconds if `kubectl get nodes` returns connection errors immediately 
 
 ## Getting More Help
 
-Check [GitHub Issues](https://github.com/devantler-tech/ksail/issues) and [Discussions](https://github.com/devantler-tech/ksail/discussions). When reporting issues, include KSail version, OS, Docker version, `ksail.yaml`, error messages, and reproduction steps.
+Check [GitHub Issues](https://github.com/devantler-tech/ksail/issues) and [Discussions](https://github.com/devantler-tech/ksail/discussions). Include the KSail version, OS, relevant provider, error and steps to reproduce. Remove private values from logs and configuration before sharing them.

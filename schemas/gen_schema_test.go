@@ -13,6 +13,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/devantler-tech/ksail/v7/pkg/apis/cluster/v1alpha1"
 	jsonschema "github.com/santhosh-tekuri/jsonschema/v6"
 )
 
@@ -102,6 +103,16 @@ func TestGeneratedSchema(t *testing.T) {
 		// so the published schema has to accept the scaffolder's own output.
 		if schema["required"] != nil {
 			t.Errorf("required = %v, want no required fields at root", schema["required"])
+		}
+	})
+
+	t.Run("managed node groups refer to the EKS config", func(t *testing.T) {
+		t.Parallel()
+
+		field := mustNestedProp(t, schema, specKey, clusterKey, "eks", "experimentalManagedNodegroupCreation")
+		description, _ := field["description"].(string)
+		if !strings.Contains(description, v1alpha1.DefaultEKSDistributionConfig) {
+			t.Errorf("missing default EKS filename in %q", description)
 		}
 	})
 
