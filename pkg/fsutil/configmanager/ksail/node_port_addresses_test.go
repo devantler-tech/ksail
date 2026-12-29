@@ -76,7 +76,10 @@ func TestLoadConfig_TalosNodePortAddresses(t *testing.T) {
 			wantArg: []string{"0.0.0.0/0,::/0"}, wantRule: open,
 		},
 		"no patches folder": {
-			provider: "Hetzner", cni: "Default", noPatches: true, wantArg: []string{"0.0.0.0/0,::/0"},
+			provider:  "Hetzner",
+			cni:       "Default",
+			noPatches: true,
+			wantArg:   []string{"0.0.0.0/0,::/0"},
 		},
 		"no patches folder on Talos 1.14": {
 			provider: "Hetzner", cni: "Default", noPatches: true, talos: "v1.14.6",
