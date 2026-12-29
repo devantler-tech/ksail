@@ -70,7 +70,7 @@ ksail open chat --model auto --timeout 10m
 
 ### API providers (no Copilot subscription)
 
-The same provider contract is available in `ksail open chat`, `ksail open web`, and the desktop app. The CLI reads flags and `ksail.yaml`; web and desktop read **Settings → Editor & AI**. API keys resolve in this order:
+The same provider contract is available in `ksail open chat`, `ksail open web`, and the desktop app. The CLI reads flags and the [chat configuration](#configuration). Web and desktop read **Settings → Editor & AI**. API keys resolve in this order:
 
 1. The variable named by `apiKeyEnvVar` / `--api-key-env`, when explicitly configured. If it is unset, KSail fails closed and does not fall back.
 2. `KSAIL_AI_API_KEY`, including a key entered under **Settings → Credentials → AI providers**.
@@ -205,7 +205,15 @@ Read and URL operations are auto-approved without a prompt.
 
 ## Configuration
 
-Set the provider, model, and reasoning effort in `ksail.yaml` (flags override these values):
+Without `--config`, chat uses `ksail.yaml` in the current directory when available. Use the root `--config` flag to select a different file.
+
+``````bash
+ksail --config other.yaml open chat
+``````
+
+If KSail cannot read or parse the file selected by `--config`, it reports an error before starting the AI provider.
+
+Set the provider, model, and reasoning effort under `spec.chat`. Command-line flags override these settings.
 
 ``````yaml
 spec:

@@ -1,12 +1,15 @@
 package chat
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"os"
 	"time"
 
 	"github.com/devantler-tech/ksail/v7/pkg/apis/cluster/v1alpha1"
+	cliflags "github.com/devantler-tech/ksail/v7/pkg/cli/flags"
+	"github.com/devantler-tech/ksail/v7/pkg/fsutil"
 	"github.com/spf13/cobra"
 	"sigs.k8s.io/yaml"
 )
@@ -51,8 +54,10 @@ func parseChatFlags(cmd *cobra.Command) (flags, error) {
 	timeout, _ := cmd.Flags().GetDuration("timeout")
 	useTUI, _ := cmd.Flags().GetBool("tui")
 
-	// Load config values
-	cfg := loadChatConfig()
+	cfg, err := loadChatConfig(cmd)
+	if err != nil {
+		return flags{}, err
+	}
 
 	// Determine model: flag > config > "" (auto)
 	model := resolveModel(modelFlag, cfg.Model)
@@ -151,28 +156,41 @@ func resolveReasoningEffort(flagValue, configValue string) (string, error) {
 	return "", nil
 }
 
-// chatConfig holds configuration values loaded from ksail.yaml.
+// chatConfig holds configuration values loaded from the project configuration.
 type chatConfig = v1alpha1.ChatSpec
 
-// loadChatConfig loads chat configuration from ksail.yaml.
-// Returns empty strings if config doesn't exist or values are not set.
-func loadChatConfig() chatConfig {
-	// Try to load ksail.yaml from current directory
-	configPath := "ksail.yaml"
-
-	data, err := os.ReadFile(configPath)
+// loadChatConfig requires the explicitly selected config and treats the default file as optional.
+func loadChatConfig(cmd *cobra.Command) (chatConfig, error) {
+	configPath, err := cliflags.GetConfigPath(cmd)
 	if err != nil {
-		// Config doesn't exist or can't be read - use defaults
-		return chatConfig{}
+		return chatConfig{}, err
+	}
+
+	cfg, err := readChatConfig(cmp.Or(configPath, "ksail.yaml"))
+	if configPath == "" {
+		return cfg, nil
+	}
+
+	return cfg, err
+}
+
+func readChatConfig(configPath string) (chatConfig, error) {
+	canonicalPath, err := fsutil.EvalCanonicalPath(configPath)
+	if err != nil {
+		return chatConfig{}, fmt.Errorf("resolve chat config %q: %w", configPath, err)
+	}
+
+	data, err := os.ReadFile(canonicalPath)
+	if err != nil {
+		return chatConfig{}, fmt.Errorf("read chat config %q: %w", configPath, err)
 	}
 
 	var config v1alpha1.Cluster
 
 	err = yaml.Unmarshal(data, &config)
 	if err != nil {
-		// Config exists but couldn't be parsed - ignore and use defaults
-		return chatConfig{}
+		return chatConfig{}, fmt.Errorf("parse chat config %q: %w", configPath, err)
 	}
 
-	return config.Spec.Chat
+	return config.Spec.Chat, nil
 }
