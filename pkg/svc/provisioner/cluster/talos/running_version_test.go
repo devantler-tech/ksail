@@ -233,6 +233,7 @@ func TestDiffRendersUnpinnedDockerConfigForRunningTalos(t *testing.T) {
 	t.Parallel()
 
 	const olderRelease = "v1.13.9"
+
 	patches := []talosconfigmanager.Patch{{
 		Path:    "cni.yaml",
 		Scope:   talosconfigmanager.PatchScopeCluster,
@@ -250,10 +251,19 @@ func TestDiffRendersUnpinnedDockerConfigForRunningTalos(t *testing.T) {
 	require.True(t, createContract.MultidocKubernetesConfigSupported())
 	require.False(t, olderContract.MultidocKubernetesConfigSupported())
 
-	desired, err := talosconfigmanager.NewDefaultConfigsWithVersionContractAndPatches("", createContract, patches)
+	desired, err := talosconfigmanager.NewDefaultConfigsWithVersionContractAndPatches(
+		"",
+		createContract,
+		patches,
+	)
 	require.NoError(t, err)
-	running, err := talosconfigmanager.NewDefaultConfigsWithVersionContractAndPatches("", olderContract, patches)
+	running, err := talosconfigmanager.NewDefaultConfigsWithVersionContractAndPatches(
+		"",
+		olderContract,
+		patches,
+	)
 	require.NoError(t, err)
+
 	var fetched atomic.Bool
 
 	provisioner := talosprovisioner.NewProvisioner(desired, nil).

@@ -13,7 +13,9 @@ import (
 	talosconfig "github.com/siderolabs/talos/pkg/machinery/config"
 )
 
-var errDefaultTalosImageMissingTag = errors.New("default Docker Talos image is missing a version tag")
+var errDefaultTalosImageMissingTag = errors.New(
+	"default Docker Talos image is missing a version tag",
+)
 
 // ResolveClusterKubernetesVersion determines the Kubernetes version for a
 // cluster while accounting for provider-specific Talos bootstrap constraints.

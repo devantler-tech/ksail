@@ -557,7 +557,8 @@ func (c *Configs) WithKubernetesVersion(version string) (*Configs, error) {
 // WithVersionContract renders the original patches for the supplied Talos
 // release while preserving the bundle's PKI.
 func (c *Configs) WithVersionContract(contract *talosconfig.VersionContract) (*Configs, error) {
-	if contract == nil || c.versionContract != nil && c.versionContract.String() == contract.String() {
+	if contract == nil ||
+		c.versionContract != nil && c.versionContract.String() == contract.String() {
 		return c, nil
 	}
 

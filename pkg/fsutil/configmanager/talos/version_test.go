@@ -74,6 +74,7 @@ func TestResolveClusterVersionContractUnpinnedDocker(t *testing.T) {
 
 	tagged, ok := strings.CutPrefix(talos.DefaultTalosImage, "ghcr.io/siderolabs/talos:")
 	require.True(t, ok, "the embedded Docker image must specify a tag")
+
 	tag, _, _ := strings.Cut(tagged, "@")
 	require.NotEmpty(t, tag)
 	want, err := talos.ParseVersionContract(tag)

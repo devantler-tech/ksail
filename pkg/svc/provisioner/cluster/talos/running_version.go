@@ -35,7 +35,10 @@ func (p *Provisioner) useRunningConfigContract(
 	}
 
 	if image == "" {
-		return fmt.Errorf("%w: set spec.cluster.talos.version to the cluster's release", errRunningTalosVersionUnknown)
+		return fmt.Errorf(
+			"%w: set spec.cluster.talos.version to the cluster's release",
+			errRunningTalosVersionUnknown,
+		)
 	}
 
 	contract, err := talosconfigmanager.ParseVersionContract(clusterupdate.ExtractTag(image))
@@ -122,7 +125,8 @@ func (p *Provisioner) prepareConfigForUpdate(
 	name string,
 	spec *v1alpha1.ClusterSpec,
 ) error {
-	if err := p.useRunningConfigContract(ctx, name, spec); err != nil {
+	err := p.useRunningConfigContract(ctx, name, spec)
+	if err != nil {
 		return err
 	}
 
