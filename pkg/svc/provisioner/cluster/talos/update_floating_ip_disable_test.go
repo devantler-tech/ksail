@@ -49,6 +49,18 @@ func newFloatingIPDisableFixtureFor(
 ) *floatingIPDisableFixture {
 	t.Helper()
 
+	return newFloatingIPDisableFixtureForContract(t, floatingIPPresent, nil)
+}
+
+// newFloatingIPDisableFixtureForContract is newFloatingIPDisableFixtureFor under
+// a chosen version contract.
+func newFloatingIPDisableFixtureForContract(
+	t *testing.T,
+	floatingIPPresent bool,
+	contract *talosconfig.VersionContract,
+) *floatingIPDisableFixture {
+	t.Helper()
+
 	t.Setenv(testFloatingIPTokenEnvVar, "vip-test-token")
 
 	calls := &fipUpdateCalls{}
@@ -56,11 +68,11 @@ func newFloatingIPDisableFixtureFor(
 	hzProvider := newFipUpdateProvider(server.URL)
 	cloud := newFipUpdateProvider(fipUpdateTestServer(t, floatingIPPresent, calls).URL)
 
-	enabled := newFloatingIPTestProvisioner(t, v1alpha1.OptionsHetzner{
+	enabled := newFloatingIPTestProvisionerForContract(t, contract, v1alpha1.OptionsHetzner{
 		FloatingIPEnabled:  true,
 		FloatingIPLocation: "fsn1",
 		TokenEnvVar:        testFloatingIPTokenEnvVar,
-	}).WithInfraProvider(hzProvider)
+	}, nil).WithInfraProvider(hzProvider)
 	require.NoError(t, enabled.UpdateConfigsWithEndpointForTest(
 		t.Context(), hzProvider, "fip-cluster",
 		[]*hcloud.Server{controlPlaneServer(11, "fip-cluster-cp-0", "203.0.113.5")},
@@ -71,7 +83,7 @@ func newFloatingIPDisableFixtureFor(
 
 	kubeconfigPath := t.TempDir() + "/kubeconfig"
 	talosconfigPath := writeFloatingIPTalosconfig(t)
-	provisioner := newFloatingIPTestProvisionerWithOptions(t, v1alpha1.OptionsHetzner{
+	provisioner := newFloatingIPTestProvisionerForContract(t, contract, v1alpha1.OptionsHetzner{
 		FloatingIPLocation: "fsn1",
 		TokenEnvVar:        testFloatingIPTokenEnvVar,
 	}, talosprovisioner.NewOptions().
@@ -169,7 +181,20 @@ func hasHCloudVIP(config talosconfig.Provider) bool {
 //
 //nolint:paralleltest // the fixture sets the Hetzner token with t.Setenv.
 func TestUpdateApplySteps_FloatingIPDisableRevertsNodesThenReleases(t *testing.T) {
-	fixture := newFloatingIPDisableFixture(t)
+	for name, contract := range floatingIPContracts() {
+		t.Run(name, func(t *testing.T) {
+			assertFloatingIPDisableRevertsThenReleases(
+				t, newFloatingIPDisableFixtureForContract(t, true, contract),
+			)
+		})
+	}
+}
+
+// assertFloatingIPDisableRevertsThenReleases runs the disable steps and checks
+// the pushed config, the saved kubeconfig and talosconfig, and the release.
+func assertFloatingIPDisableRevertsThenReleases(t *testing.T, fixture *floatingIPDisableFixture) {
+	t.Helper()
+
 	result := clusterupdate.NewEmptyUpdateResult()
 
 	fixture.runStep(t, "reconcile floating IP endpoint", result)
