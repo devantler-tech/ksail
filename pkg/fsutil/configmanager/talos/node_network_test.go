@@ -4,9 +4,15 @@ import (
 	"testing"
 
 	talosconfig "github.com/devantler-tech/ksail/v7/pkg/fsutil/configmanager/talos"
+	machineryconfig "github.com/siderolabs/talos/pkg/machinery/config"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+// endpointOf is the address a machine config gives as the cluster's.
+func endpointOf(config machineryconfig.Provider) string {
+	return config.K8sClusterConfig().ClusterEndpoint().Hostname()
+}
 
 // Every node is told the first node's address, so the endpoint has to move with the range.
 func TestWithNodeNetworkCIDRMovesTheEndpointAndKeepsTheSecrets(t *testing.T) {
@@ -22,12 +28,12 @@ func TestWithNodeNetworkCIDRMovesTheEndpointAndKeepsTheSecrets(t *testing.T) {
 	require.NoError(t, err)
 
 	assert.Equal(t, talosconfig.DefaultNetworkCIDR, original.NodeNetworkCIDR())
-	assert.Equal(t, "10.5.0.2", original.ControlPlane().K8sClusterConfig().ClusterEndpoint().Hostname())
+	assert.Equal(t, "10.5.0.2", endpointOf(original.ControlPlane()))
 
 	for _, configs := range []*talosconfig.Configs{moved, named} {
 		assert.Equal(t, "10.5.1.0/24", configs.NodeNetworkCIDR())
-		assert.Equal(t, "10.5.1.2", configs.ControlPlane().K8sClusterConfig().ClusterEndpoint().Hostname())
-		assert.Equal(t, "10.5.1.2", configs.Worker().K8sClusterConfig().ClusterEndpoint().Hostname())
+		assert.Equal(t, "10.5.1.2", endpointOf(configs.ControlPlane()))
+		assert.Equal(t, "10.5.1.2", endpointOf(configs.Worker()))
 		assert.Equal(t, original.ControlPlane().Machine().Security().IssuingCA().Crt,
 			configs.ControlPlane().Machine().Security().IssuingCA().Crt)
 	}
@@ -45,7 +51,7 @@ func TestWithNodeNetworkCIDRKeepsAnExplicitEndpoint(t *testing.T) {
 	moved, err := exposed.WithNodeNetworkCIDR("10.5.1.0/24")
 	require.NoError(t, err)
 
-	assert.Equal(t, "127.0.0.1", moved.ControlPlane().K8sClusterConfig().ClusterEndpoint().Hostname())
+	assert.Equal(t, "127.0.0.1", endpointOf(moved.ControlPlane()))
 }
 
 func TestWithNodeNetworkCIDRReturnsTheSameConfigsWhenNothingChanges(t *testing.T) {
