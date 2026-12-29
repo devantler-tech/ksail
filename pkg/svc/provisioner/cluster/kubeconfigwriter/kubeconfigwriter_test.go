@@ -7,6 +7,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"k8s.io/client-go/tools/clientcmd"
+	clientcmdapi "k8s.io/client-go/tools/clientcmd/api"
 )
 
 func TestWriteRoundTrip(t *testing.T) {
@@ -51,27 +52,42 @@ func TestWriteRoundTrip(t *testing.T) {
 
 			config, err := clientcmd.Load(raw)
 			require.NoError(t, err)
-			require.Len(t, config.Clusters, 1)
-			require.Len(t, config.AuthInfos, 1)
-			require.Len(t, config.Contexts, 1)
 
-			cluster, exists := config.Clusters[testCase.contextName]
-			require.True(t, exists)
-			require.NotNil(t, cluster)
-			assert.Equal(t, testCase.server, cluster.Server)
-			assert.Equal(t, testCase.caData, cluster.CertificateAuthorityData)
-
-			authInfo, exists := config.AuthInfos[testCase.contextName]
-			require.True(t, exists)
-			require.NotNil(t, authInfo)
-			assert.Equal(t, testCase.token, authInfo.Token)
-
-			context, exists := config.Contexts[testCase.contextName]
-			require.True(t, exists)
-			require.NotNil(t, context)
-			assert.Equal(t, testCase.contextName, context.Cluster)
-			assert.Equal(t, testCase.contextName, context.AuthInfo)
-			assert.Equal(t, testCase.contextName, config.CurrentContext)
+			assertRoundTrip(
+				t, config, testCase.contextName, testCase.server, testCase.caData, testCase.token,
+			)
 		})
 	}
+}
+
+func assertRoundTrip(
+	t *testing.T,
+	config *clientcmdapi.Config,
+	contextName, server string,
+	caData []byte,
+	token string,
+) {
+	t.Helper()
+
+	require.Len(t, config.Clusters, 1)
+	require.Len(t, config.AuthInfos, 1)
+	require.Len(t, config.Contexts, 1)
+
+	cluster, exists := config.Clusters[contextName]
+	require.True(t, exists)
+	require.NotNil(t, cluster)
+	assert.Equal(t, server, cluster.Server)
+	assert.Equal(t, caData, cluster.CertificateAuthorityData)
+
+	authInfo, exists := config.AuthInfos[contextName]
+	require.True(t, exists)
+	require.NotNil(t, authInfo)
+	assert.Equal(t, token, authInfo.Token)
+
+	context, exists := config.Contexts[contextName]
+	require.True(t, exists)
+	require.NotNil(t, context)
+	assert.Equal(t, contextName, context.Cluster)
+	assert.Equal(t, contextName, context.AuthInfo)
+	assert.Equal(t, contextName, config.CurrentContext)
 }
