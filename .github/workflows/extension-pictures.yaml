@@ -1,0 +1,66 @@
+name: Extension pictures
+
+on:
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  pictures:
+    name: Take the pictures
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    permissions:
+      contents: read
+    steps:
+      - name: 📄 Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: 📦 Package the extension
+        working-directory: vsce
+        run: npm ci --no-audit --no-fund && npx --no-install vsce package --out "$RUNNER_TEMP/ksail.vsix"
+      - name: ⚙️ Install the editor, KSail and the extension
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir "$RUNNER_TEMP/dl" && cd "$RUNNER_TEMP/dl"
+          curl -fsSL -o code_amd64.deb 'https://update.code.visualstudio.com/latest/linux-deb-x64/stable'
+          gh release download --repo "$GITHUB_REPOSITORY" --pattern 'ksail_*_linux_amd64.tar.gz'
+          tar -xzf ksail_*_linux_amd64.tar.gz
+          sudo install -m 755 "$(find . -type f -name ksail | head -1)" /usr/local/bin/ksail
+          echo 'code code/add-microsoft-repo boolean false' | sudo debconf-set-selections
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ./code_amd64.deb xvfb fonts-inter >/dev/null
+          code --install-extension "$RUNNER_TEMP/ksail.vsix"
+      - name: ☸️ Start two local clusters
+        run: |
+          set -euo pipefail
+          for cluster in shop:Vanilla blog:K3s; do
+            folder="$RUNNER_TEMP/work/${cluster%:*}"
+            mkdir -p "$folder"
+            (cd "$folder" && ksail project init --name "${cluster%:*}" --distribution "${cluster#*:}" && ksail cluster create)
+          done
+      - name: 📸 Take the pictures
+        env:
+          EDITOR: /usr/share/code/code
+          EXTENSIONS: /home/runner/.vscode/extensions
+          PROFILE: ${{ runner.temp }}/user
+          PROJECT: ${{ runner.temp }}/work/shop
+          PICTURES: ${{ runner.temp }}/pictures
+        run: |
+          set -euo pipefail
+          mkdir -p "$PROFILE/User" "$PICTURES" "$RUNNER_TEMP/drive"
+          echo '{"security.workspace.trust.enabled": false, "workbench.startupEditor": "none", "telemetry.telemetryLevel": "off", "update.mode": "none", "extensions.autoCheckUpdates": false, "extensions.ignoreRecommendations": true, "workbench.secondarySideBar.defaultVisibility": "hidden", "chat.disableAIFeatures": true, "window.titleBarStyle": "native", "window.menuBarVisibility": "hidden", "window.commandCenter": false, "editor.minimap.enabled": false}' >"$PROFILE/User/settings.json"
+          cp vsce/pictures/take.mjs "$RUNNER_TEMP/drive/"
+          cd "$RUNNER_TEMP/drive"
+          npm init -y >/dev/null
+          PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 npm install --no-audit --no-fund playwright@1.60.0 >/dev/null
+          timeout 420 xvfb-run -a -s '-screen 0 2400x1500x24' node take.mjs
+      - name: 📤 Upload the pictures
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: extension-pictures
+          path: ${{ runner.temp }}/pictures
