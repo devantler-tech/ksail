@@ -1,10 +1,13 @@
 apiVersion: v2
 name: ksail-operator
-description: The KSail Kubernetes operator and optional web UI for declarative cluster management.
+description: >-
+  Create and manage Kubernetes clusters from inside Kubernetes. Declare Vanilla, K3s, Talos,
+  VCluster and cloud clusters as resources, with a built-in web UI and REST API.
 type: application
 version: 0.1.0
 appVersion: "0.1.0"
 home: https://ksail.devantler.tech
+icon: https://ksail.devantler.tech/favicon.png
 sources:
   - https://github.com/devantler-tech/ksail
 keywords:
@@ -12,6 +15,37 @@ keywords:
   - kubernetes
   - operator
   - gitops
+  - cluster-management
+  - multi-cluster
+  - talos
+  - k3s
+  - vcluster
+  - hetzner
 maintainers:
   - name: devantler-tech
     url: https://github.com/devantler-tech
+# Artifact Hub builds the chart's page from these. Check a change with its `ah lint --kind helm`.
+annotations:
+  artifacthub.io/operator: "true"
+  artifacthub.io/links: |
+    - name: Documentation
+      url: https://ksail.devantler.tech/guides/operator/
+    - name: support
+      url: https://github.com/devantler-tech/ksail/issues
+    - name: License (PolyForm Shield 1.0.0)
+      url: https://github.com/devantler-tech/ksail/blob/main/LICENSE
+  artifacthub.io/crds: |
+    - kind: Cluster
+      version: v1alpha1
+      name: clusters.ksail.io
+      displayName: Cluster
+      description: A Kubernetes cluster that the operator creates, updates and deletes.
+  artifacthub.io/crdsExamples: |
+    - apiVersion: ksail.io/v1alpha1
+      kind: Cluster
+      metadata:
+        name: my-cluster
+        namespace: ksail-system
+      spec:
+        cluster:
+          distribution: VCluster
