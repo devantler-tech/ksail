@@ -228,8 +228,8 @@ type OptionsHetzner struct {
 	// Examples: "fsn1" (Falkenstein), "nbg1" (Nuremberg), "hel1" (Helsinki).
 	// Defaults to "fsn1".
 	Location string `default:"fsn1" json:"location,omitzero"`
-	// NetworkName is the name of the private network to create or use.
-	// If empty, a network named "<cluster-name>-network" will be created.
+	// NetworkName is the name of the cluster's private network. KSail always calls it
+	// "<cluster-name>-network" and refuses another name, so it can be left out.
 	NetworkName string `json:"networkName,omitzero"`
 	// NetworkCIDR is the CIDR block for the private network.
 	// Defaults to "10.0.0.0/16".

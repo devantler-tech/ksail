@@ -98,6 +98,11 @@ func (p *Provisioner) selectHetznerNetwork(
 ) (*hcloud.Network, error) {
 	binding, prepared := hetzner.BootstrapResourcesFromContext(ctx)
 	if !prepared {
+		err := hetzner.CheckNetworkName(p.hetznerOpts.NetworkName, clusterName)
+		if err != nil {
+			return nil, fmt.Errorf("check network name: %w", err)
+		}
+
 		network, err := hzProvider.EnsureNetwork(ctx, clusterName, p.hetznerOpts.NetworkCIDR)
 		if err != nil {
 			return nil, fmt.Errorf("ensure network: %w", err)
