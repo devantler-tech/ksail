@@ -242,7 +242,12 @@ func TestOpenVSXPublicationSendsTheReleasedPackage(t *testing.T) {
 	assert.Equal(t, switchedOn, install.If)
 	assert.Equal(t, modeIs+"'build'", download.If)
 	assert.Equal(t, modeIs+"'verify'", repeated.If)
-	assert.Equal(t, switchedOn, publish.If, "a repeated run must publish what an earlier one could not")
+	assert.Equal(
+		t,
+		switchedOn,
+		publish.If,
+		"a repeated run must publish what an earlier one could not",
+	)
 
 	for other := range jobs {
 		assert.NotContainsf(t, jobs[other].Needs, name, "%s must not wait for Open VSX", other)
