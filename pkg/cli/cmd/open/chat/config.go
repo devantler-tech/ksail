@@ -163,7 +163,7 @@ type chatConfig = v1alpha1.ChatSpec
 func loadChatConfig(cmd *cobra.Command) (chatConfig, error) {
 	configPath, err := cliflags.GetConfigPath(cmd)
 	if err != nil {
-		return chatConfig{}, err
+		return chatConfig{}, fmt.Errorf("get config path: %w", err)
 	}
 
 	cfg, err := readChatConfig(cmp.Or(configPath, "ksail.yaml"))
@@ -180,7 +180,7 @@ func readChatConfig(configPath string) (chatConfig, error) {
 		return chatConfig{}, fmt.Errorf("resolve chat config %q: %w", configPath, err)
 	}
 
-	data, err := os.ReadFile(canonicalPath)
+	data, err := os.ReadFile(canonicalPath) //nolint:gosec // canonicalized above
 	if err != nil {
 		return chatConfig{}, fmt.Errorf("read chat config %q: %w", configPath, err)
 	}
