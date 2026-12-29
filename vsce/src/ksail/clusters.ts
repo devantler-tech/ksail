@@ -360,10 +360,10 @@ export async function restoreCluster(
  * Switch active kubeconfig context to a cluster
  */
 export async function switchCluster(
-  name: string,
+  context: string,
   outputChannel?: vscode.OutputChannel
 ): Promise<void> {
-  const args = ["cluster", "switch", name];
+  const args = ["cluster", "switch", "--context", context];
 
   const result = await runKsailCommand(args, undefined, outputChannel);
 

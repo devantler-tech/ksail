@@ -21,7 +21,6 @@ import {
   listClusters,
   parseClusterName,
   previewClusterUpdate,
-  resolveContext,
   restoreCluster,
   startCluster,
   stopCluster,
@@ -105,25 +104,6 @@ export interface CommandDeps {
 export function registerCommands(deps: CommandDeps): void {
   const { context, outputChannel, cloudExplorerAPI, clusterExplorerAPI, refreshAllViews } = deps;
 
-  /**
-   * Resolve a cluster name from a command target (Cloud Explorer or Cluster Explorer)
-   * or prompt the user to select one.
-   * Returns undefined if the user cancels the selection.
-   */
-  async function resolveClusterNameOrPrompt(
-    target: unknown | undefined,
-    promptMessage: string
-  ): Promise<string | undefined> {
-    const cloud = resolveCloudTarget(cloudExplorerAPI, target);
-    const clusterName = cloud?.name ?? resolveClusterExplorerTarget(clusterExplorerAPI, target);
-    if (clusterName) {
-      return clusterName;
-    }
-    const clusters = await listClusters();
-    const selected = await promptClusterSelection(clusters, promptMessage);
-    return selected?.name;
-  }
-
   /** Choose one cluster, with its provider, for a command that changes or deletes it. */
   async function chooseClusterFor(
     target: unknown | undefined,
@@ -148,25 +128,6 @@ export function registerCommands(deps: CommandDeps): void {
       list: () => listClusters(),
       pick: (clusters) => promptClusterSelection(clusters, promptMessage),
     });
-  }
-
-  /**
-   * Resolve the kubeconfig context name for a cluster.
-   *
-   * Prefers a distribution already known (e.g. from a Cloud Explorer target);
-   * otherwise looks it up in `cluster list` output. `resolveContext` builds the
-   * context name from the distribution (no `docker ps` sniffing).
-   */
-  async function resolveContextForCluster(
-    clusterName: string,
-    knownDistribution?: string
-  ): Promise<string> {
-    let distribution = knownDistribution;
-    if (!distribution) {
-      const clusters = await listClusters();
-      distribution = clusters.find((c) => c.name === clusterName)?.distribution;
-    }
-    return resolveContext(clusterName, distribution);
   }
 
   /**
@@ -375,59 +336,20 @@ export function registerCommands(deps: CommandDeps): void {
       "ksail.cluster.connect",
       async (target?: unknown) => {
         try {
-          let contextName: string | undefined;
-          let clusterName: string | undefined;
+          // From a project the CLI can use its configured context. Elsewhere
+          // resolve exactly the context that Backup and Restore would use.
+          const useProject = !target && (await vscode.workspace.findFiles("ksail.yaml", null, 1)).length > 0;
+          const cluster = useProject ? undefined : await chooseContextFor(target, "Select cluster to connect to");
+          if (!useProject && !cluster) {return;}
 
-          // If from cloud explorer, build context from the cluster's distribution
-          const cloud = resolveCloudTarget(cloudExplorerAPI, target);
-          if (cloud) {
-            clusterName = cloud.name;
-            contextName = await resolveContextForCluster(clusterName, cloud.distribution);
-          }
-
-          // If from cluster explorer, resolve distribution from cluster list
-          if (!clusterName) {
-            const clusterExplorerName = resolveClusterExplorerTarget(clusterExplorerAPI, target);
-            if (clusterExplorerName) {
-              clusterName = clusterExplorerName;
-              contextName = await resolveContextForCluster(clusterName);
-            }
-          }
-
-          if (!clusterName) {
-            // Not from cloud explorer - check for ksail.yaml or prompt for cluster
-            const ksailYamlExists = await vscode.workspace.findFiles("ksail.yaml", null, 1);
-            if (ksailYamlExists.length === 0) {
-              // No ksail.yaml and no cluster selected - prompt for cluster
-              const clusters = await listClusters();
-              if (clusters.length === 0) {
-                vscode.window.showErrorMessage("No clusters found to connect to.");
-                return;
-              }
-              const selected = await promptClusterSelection(clusters, "Select cluster to connect to");
-              if (!selected) { return; }
-              clusterName = selected.name;
-              contextName = resolveContext(clusterName, selected.distribution);
-            }
-            // If ksail.yaml exists and no cluster selected, CLI will use default context
-          }
-
-          // K9s requires interactive TTY - use VSCode Terminal API
-          const workspaceFolder = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
-          const binaryPath = getBinaryPath();
           const terminal = vscode.window.createTerminal({
-            name: `KSail: K9s${clusterName ? ` (${clusterName})` : ""}`,
-            cwd: workspaceFolder,
+            name: `KSail: K9s${cluster ? " (" + cluster.name + ")" : ""}`,
+            cwd: vscode.workspace.workspaceFolders?.[0]?.uri.fsPath,
+            shellPath: getBinaryPath(),
+            shellArgs: ["cluster", "connect", ...(cluster ? ["--context", cluster.context] : [])],
             env: { KSAIL_STARTED_BY: "vscode" },
           });
           terminal.show();
-
-          // Pass --context flag with correctly derived context name
-          if (contextName) {
-            terminal.sendText(`${binaryPath} cluster connect --context ${contextName}`);
-          } else {
-            terminal.sendText(`${binaryPath} cluster connect`);
-          }
         } catch (error) {
           showError("connect to cluster", error, outputChannel);
         }
@@ -588,13 +510,13 @@ export function registerCommands(deps: CommandDeps): void {
       "ksail.cluster.switch",
       async (target?: unknown) => {
         try {
-          const clusterName = await resolveClusterNameOrPrompt(target, "Select cluster to switch to");
-          if (!clusterName) {return;}
+          const cluster = await chooseContextFor(target, "Select cluster to switch to");
+          if (!cluster) {return;}
 
           await executeWithProgress("Switching cluster...", async () => {
-            await switchCluster(clusterName, outputChannel);
+            await switchCluster(cluster.context, outputChannel);
             vscode.window.showInformationMessage(
-              `Switched to cluster "${clusterName}"`
+              `Switched to context "${cluster.context}"`
             );
             refreshAllViews();
           });
