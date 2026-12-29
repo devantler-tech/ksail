@@ -13,9 +13,12 @@ import (
 
 	clicmd "github.com/devantler-tech/ksail/v7/pkg/cli/cmd"
 	"github.com/devantler-tech/ksail/v7/pkg/cli/cmd/open/chat"
+	"github.com/devantler-tech/ksail/v7/pkg/cli/flags"
 	chatui "github.com/devantler-tech/ksail/v7/pkg/cli/ui/chat"
 	"github.com/devantler-tech/ksail/v7/pkg/toolgen"
 	copilot "github.com/github/copilot-sdk/go"
+	"github.com/spf13/cobra"
+	"github.com/stretchr/testify/require"
 )
 
 const (
@@ -514,7 +517,8 @@ func runLoadChatConfigTest(t *testing.T, yamlContent, expectModel, expectReasoni
 	}
 
 	// Load config
-	cfg := chat.GetLoadChatConfig()()
+	cfg, err := chat.GetLoadChatConfig()(chat.NewChatCmd())
+	require.NoError(t, err)
 
 	// Verify model
 	if cfg.Model != expectModel {
@@ -524,6 +528,51 @@ func runLoadChatConfigTest(t *testing.T, yamlContent, expectModel, expectReasoni
 	// Verify reasoningEffort
 	if cfg.ReasoningEffort != expectReasoningEffort {
 		t.Errorf("Expected reasoningEffort %q, got %q", expectReasoningEffort, cfg.ReasoningEffort)
+	}
+}
+
+//nolint:paralleltest // t.Chdir changes the working directory for the process.
+func TestChatUsesSelectedConfig(t *testing.T) {
+	t.Chdir(t.TempDir())
+
+	require.NoError(
+		t,
+		os.WriteFile(
+			"ksail.yaml",
+			[]byte("spec:\n  chat:\n    reasoningEffort: default-choice\n"),
+			0o600,
+		),
+	)
+	require.NoError(
+		t,
+		os.WriteFile(
+			"other.yaml",
+			[]byte("spec:\n  chat:\n    reasoningEffort: selected-choice\n"),
+			0o600,
+		),
+	)
+	require.NoError(t, os.WriteFile("malformed.yaml", []byte("spec: ["), 0o600))
+
+	for _, testCase := range []struct {
+		path string
+		want string
+	}{
+		{path: "other.yaml", want: "selected-choice"},
+		{path: "missing.yaml", want: "chat config \"missing.yaml\""},
+		{path: "malformed.yaml", want: "parse chat config \"malformed.yaml\""},
+	} {
+		t.Run(testCase.path, func(t *testing.T) {
+			root := &cobra.Command{Use: "ksail", SilenceErrors: true, SilenceUsage: true}
+			root.PersistentFlags().String(flags.ConfigFlagName, "", "Project configuration")
+
+			open := &cobra.Command{Use: "open"}
+			open.AddCommand(chat.NewChatCmd())
+			root.AddCommand(open)
+			root.SetArgs([]string{"--config", testCase.path, "open", "chat"})
+
+			// A config or reasoning-effort error occurs before provider startup.
+			require.ErrorContains(t, root.Execute(), testCase.want)
+		})
 	}
 }
 
