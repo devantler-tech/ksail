@@ -39,3 +39,19 @@ test("a failed create explains what to do when Docker is down", async () => {
   reply = { exitCode: 1, stderr: "Cannot connect to the Docker daemon.", stdout: "" };
   await assert.rejects(createCluster(), /start Docker/i);
 });
+
+test("an older CLI rejecting --output gives upgrade guidance", async () => {
+  const { listClusters } = await import("../ksail/clusters.js");
+  reply = { exitCode: 1, stderr: "unknown flag: --output", stdout: "" };
+  await assert.rejects(listClusters(), /update the KSail CLI/i);
+});
+
+test("incompatible list output is distinct from an empty cluster list", async () => {
+  const { listClusters } = await import("../ksail/clusters.js");
+  for (const stdout of ["PROVIDER CLUSTER\ndocker dev", "{}", "[{}]", ""]) {
+    reply = { exitCode: 0, stdout, stderr: "" };
+    await assert.rejects(listClusters(), /ksail cluster list --output json/i);
+  }
+  reply.stdout = "[\n]";
+  assert.deepEqual(await listClusters(), []);
+});

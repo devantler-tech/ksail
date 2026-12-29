@@ -93,8 +93,13 @@ function dockerHint(message: string): string | undefined {
   return undefined;
 }
 
+const cliHint = "Update the KSail CLI and check that ksail.binaryPath points to it.";
+
 function failureDetail(result: KSailResult): string {
   const detail = result.stderr.trim() || result.stdout.trim();
+  if (/unknown (flag|command)/i.test(detail)) {
+    return `${detail.split("\n")[0]} ${cliHint}`;
+  }
   return dockerHint(detail) ?? (detail || `KSail exited with code ${result.exitCode}. Check KSail: Show Output.`);
 }
 
@@ -118,7 +123,17 @@ export async function listClusters(
     throw new Error(`Failed to list clusters: ${failureDetail(result)}`);
   }
 
-  const clusters = parseClusterListJson(result.stdout);
+  let clusters: ClusterInfo[];
+  try {
+    clusters = parseClusterListJson(result.stdout);
+  } catch {
+    // Older versions can print a table even when JSON was requested.
+    clusters = [];
+  }
+  // KSail always prints an empty JSON array when it found no clusters.
+  if (!clusters.length && !/^\s*\[\s*\]\s*$/.test(result.stdout)) {
+    throw new Error(`Expected JSON from ksail cluster list --output json. ${cliHint}`);
+  }
   const warning = dockerHint(result.stderr);
   if (warning && clusters.length === 0) {
     throw new Error(warning);
