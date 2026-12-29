@@ -58,8 +58,10 @@ func describeGenerator(cmd *cobra.Command) {
 		return
 	}
 
-	cmd.Long = strings.TrimSpace(cmd.Long + "\n\nKSail generates YAML locally and prints it to stdout. " +
-		"It always uses --dry-run=client and --output=yaml, regardless of the kubectl defaults below.")
+	cmd.Long = strings.TrimSpace(
+		cmd.Long + "\n\nKSail generates YAML locally and prints it to stdout. " +
+			"It always uses --dry-run=client and --output=yaml, regardless of the kubectl defaults below.",
+	)
 }
 
 // NewGenCmd creates and returns the gen command group namespace.

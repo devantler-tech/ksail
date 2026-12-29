@@ -92,7 +92,10 @@ func TestChatHelpExplainsWriteApproval(t *testing.T) {
 	help := chat.NewChatCmd().Long
 	if !strings.Contains(help, "Interactive mode asks for approval") ||
 		!strings.Contains(help, "Autopilot mode approves writes automatically") {
-		t.Errorf("help should distinguish write approval in Interactive and Autopilot modes: %s", help)
+		t.Errorf(
+			"help should distinguish write approval in Interactive and Autopilot modes: %s",
+			help,
+		)
 	}
 }
 
