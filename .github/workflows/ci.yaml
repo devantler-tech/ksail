@@ -455,6 +455,8 @@ jobs:
               - '.github/actions/cleanup-hetzner/**'
               - '.github/scripts/verify-hetzner-absence.sh'
               - '.github/scripts/verify-hetzner-absence.test.sh'
+              - '.github/scripts/report-failed-hetzner-cleanup.sh'
+              - '.github/scripts/report-failed-hetzner-cleanup.test.sh'
               - '.github/workflows/verify-hetzner-absence.yaml'
               - '.github/workflows/ci.yaml'
             gitops-assert-scripts:
@@ -685,6 +687,13 @@ jobs:
           .github/actions/cleanup-hetzner/cleanup-hetzner.test.sh
           shellcheck .github/scripts/verify-hetzner-absence.sh .github/scripts/verify-hetzner-absence.test.sh
           bash .github/scripts/verify-hetzner-absence.test.sh
+
+      - name: 📣 Verify a failed cleanup is reported once, without names
+        run: |
+          shellcheck \
+            .github/scripts/report-failed-hetzner-cleanup.sh \
+            .github/scripts/report-failed-hetzner-cleanup.test.sh
+          .github/scripts/report-failed-hetzner-cleanup.test.sh
 
   gitops-assert-scripts:
     name: 🔐 Validate GitOps And Workload Guards
@@ -1753,6 +1762,7 @@ jobs:
 
           # Keep the original ./... package set. The hosted profile in #8898
           # put cluster, Kubescape and Talos on the same alternating shard.
+          discovery_start=$SECONDS
           if ! HOME="$sandbox" go list ./... >"$sandbox/packages" 2>"$sandbox/package-errors.log"; then
             echo "::error::Home isolation was not verified: Go package discovery failed."
             exit 1
@@ -1767,7 +1777,13 @@ jobs:
                 package_shard=1 ;;
             esac
             if (( package_shard == HOME_ISOLATION_SHARD )); then
-              shard_packages+=("$package")
+              # Go starts tests in argument order. Run the longest packages
+              # first so they can overlap later builds and tests (#9447).
+              case "$package" in
+                */pkg/cli/cmd/cluster|*/pkg/cli/cmd/workload|*/pkg/client/kubescape|*/pkg/svc/provisioner/cluster/talos)
+                  shard_packages=("$package" "${shard_packages[@]}") ;;
+                *) shard_packages+=("$package") ;;
+              esac
             fi
             index=$((index + 1))
           done < "$sandbox/sorted-packages"
@@ -1778,11 +1794,14 @@ jobs:
           printf 'Home isolation shard %s checks %s of %s packages\n' \
             "$HOME_ISOLATION_SHARD" "${#shard_packages[@]}" "$index"
 
+          discovery_seconds=$((SECONDS - discovery_start))
+
           # A failed command cannot prove isolation, and cached test verdicts
           # cannot prove that this run left the canaries untouched. Retain the
           # result so even a failing suite reaches every canary check below.
           test_status=0
-          HOME="$sandbox" go test -count=1 -json "${shard_packages[@]}" >"$sandbox/test.log" 2>&1 || test_status=$?
+          HOME="$sandbox" go test -count=1 -json -debug-actiongraph="$sandbox/actions.json" \
+            "${shard_packages[@]}" >"$sandbox/test.log" 2>&1 || test_status=$?
 
           # Capture the post-run state with errexit disabled: a test that
           # deletes the canary files/dirs is itself a violation, and the empty
@@ -1953,6 +1972,17 @@ jobs:
                 printf "::error::Go build resource error: %s\n" "$category"
               fi
             done <<< "$resource_errors"
+          fi
+          # Go overlaps compilation and execution. Report the first start to
+          # last finish of each phase, keeping all commands and paths private.
+          if [ "$test_status" -eq 0 ]; then
+            jq -r --arg discovery "$discovery_seconds" '
+              def seconds: .[0:19] + "Z" | fromdateiso8601;
+              def span: (map(.TimeDone) | max | seconds) - (map(.TimeStart) | min | seconds);
+              (map(select(.Mode == "build" or .Mode == "link" or .Mode == "vet")) | span) as $build
+              | (map(select(.Mode == "test run")) | span) as $run
+              | "Discovery \($discovery)s, build (incl. link and vet) \($build)s, execution \($run)s (windows overlap)"
+            ' "$sandbox/actions.json" 2>/dev/null || echo "::warning::Go action timings unavailable."
           fi
           exit "$status"
 
@@ -2966,6 +2996,8 @@ jobs:
         env:
           FIXTURE_MODE: ${{ matrix.mode }}
         run: |
+          shellcheck .github/actions/ksail-system-test/k3s-start-diagnostics{,.test}.sh
+          bash .github/actions/ksail-system-test/k3s-start-diagnostics.test.sh
           shellcheck .github/scripts/diagnostics-artifact*.sh .github/scripts/verify-diagnostics-artifact.sh
           bash .github/scripts/diagnostics-artifact-fixture.test.sh "$GITHUB_WORKSPACE/.diagnostics-artifact-source"
           fixture_bin="$(mktemp -d)"

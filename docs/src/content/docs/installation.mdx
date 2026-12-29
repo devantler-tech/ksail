@@ -15,7 +15,7 @@ KSail works on all major operating systems and modern CPU architectures:
 | -------------------- | --------------- |
 | 🐧 Linux             | amd64 and arm64 |
 |  macOS              | arm64           |
-| ⊞ Windows (native untested; WSL2 recommended) | amd64 and arm64 |
+| ⊞ Windows (WSL2 recommended for local clusters) | amd64 and arm64 |
 
 ### Docker (Required for the Docker Provider)
 
@@ -79,13 +79,32 @@ Each Kubernetes distribution runs on one or more infrastructure providers (Docke
   <TabItem label="Binary Download">
     ### Binary Download
 
-    Download pre-built binaries from the [GitHub Releases](https://github.com/devantler-tech/ksail/releases) page:
+    Choose an archive from the [latest KSail release](https://github.com/devantler-tech/ksail/releases/latest).
 
-    1. Navigate to the [latest release](https://github.com/devantler-tech/ksail/releases/latest)
-    2. Download the appropriate binary for your OS and architecture
-    3. Extract the archive
-    4. Move the `ksail` binary to a directory in your PATH (e.g., `/usr/local/bin`)
-    5. Make it executable (Linux/macOS): `chmod +x ksail`
+    #### Linux and macOS
+
+    Download the archive for your operating system and architecture and extract it. Move `ksail` to a directory in your PATH, such as `/usr/local/bin`. If the executable bit is missing, set it with `chmod +x ksail`.
+
+    #### Windows (PowerShell)
+
+    For x64 Windows, download the ZIP ending in `_windows_amd64.zip`. For Windows on Arm, choose `_windows_arm64.zip`. Download the checksum file from the same release.
+
+    Open PowerShell, enter the path to the ZIP, and compare the SHA-256 value with the entry for that filename in the checksum file.
+
+    ```powershell
+    $zip = Read-Host 'Full path to the downloaded KSail ZIP'
+    Get-FileHash -LiteralPath $zip -Algorithm SHA256
+    ```
+
+    If the hashes match, extract to a folder in your user account and check the version.
+
+    ```powershell
+    $install = Join-Path $env:LOCALAPPDATA 'Programs\KSail'
+    Expand-Archive -LiteralPath $zip -DestinationPath $install
+    & (Join-Path $install 'ksail.exe') --version
+    ```
+
+    Add the extraction folder to your user `Path` and open a new PowerShell window to run `ksail` by name. The release check exercises native startup on Windows amd64. Use WSL2 for local-cluster workflows.
 
     Retain the accompanying `GoNotices` directory with the binary or its accompanying distribution materials.
 
@@ -106,6 +125,13 @@ Each Kubernetes distribution runs on one or more infrastructure providers (Docke
 
   </TabItem>
 </Tabs>
+
+## Verification
+
+```bash
+ksail --version   # show version
+ksail --help      # show all commands
+```
 
 ## Third-party Go notices
 
@@ -141,9 +167,11 @@ For Visual Studio Code users, install the KSail extension to manage clusters dir
     1. Open VSCode
     2. Press `Cmd+Shift+X` (macOS) or `Ctrl+Shift+X` (Windows/Linux) to open Extensions view
     3. Search for "KSail" — or type `@mcp` to filter MCP-compatible extensions and find KSail there
-    4. Click **Install** on the extension by devantler
+    4. Click **Install** on **KSail for VS Code** by Devantler Tech
 
-    **Marketplace Link:** [KSail - Visual Studio Marketplace](https://marketplace.visualstudio.com/items?itemName=devantler.ksail)
+    **Marketplace Link:** [KSail - Visual Studio Marketplace](https://marketplace.visualstudio.com/items?itemName=devantler-tech.ksail-vscode)
+
+    Do you have the older extension by devantler? Uninstall it first. VS Code does not switch to the new one by itself.
 
   </TabItem>
 
@@ -167,9 +195,3 @@ For Visual Studio Code users, install the KSail extension to manage clusters dir
 
 See the [VSCode Extension](/integrations/vscode-extension/) guide for detailed capabilities, commands, and settings.
 
-## Verification
-
-```bash
-ksail --version   # show version
-ksail --help      # show all commands
-```

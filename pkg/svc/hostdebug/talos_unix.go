@@ -12,11 +12,11 @@ import (
 	"syscall"
 
 	"github.com/devantler-tech/ksail/v7/pkg/fsutil"
+	talosprovisioner "github.com/devantler-tech/ksail/v7/pkg/svc/provisioner/cluster/talos"
 	"github.com/siderolabs/gen/channel"
 	"github.com/siderolabs/talos/pkg/machinery/api/common"
 	"github.com/siderolabs/talos/pkg/machinery/api/machine"
 	talosclient "github.com/siderolabs/talos/pkg/machinery/client"
-	clientconfig "github.com/siderolabs/talos/pkg/machinery/client/config"
 	"golang.org/x/term"
 )
 
@@ -37,6 +37,7 @@ func runTalosHostDebug(
 	ctx context.Context,
 	nodeEndpoint string,
 	talosconfigPath string,
+	clusterName string,
 	image string,
 	args []string,
 ) error {
@@ -45,7 +46,7 @@ func runTalosHostDebug(
 		return fmt.Errorf("expand talosconfig path: %w", err)
 	}
 
-	talosConfig, err := clientconfig.Open(expandedPath)
+	talosConfig, err := talosprovisioner.OpenClusterTalosconfig(expandedPath, clusterName)
 	if err != nil {
 		return fmt.Errorf("open talosconfig %q: %w", expandedPath, err)
 	}

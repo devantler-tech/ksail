@@ -164,16 +164,17 @@ do. `validate` then lists what is exempt instead of warning about it:
 ℹ Kyverno policy "require-probes" not applied, exempt by PolicyException kyverno/legacy: Deployment/apps/legacy
 ```
 
-- It must be a `policies.kyverno.io` exception. It works for `ValidatingPolicy` and
-  `NamespacedValidatingPolicy`. The older `kyverno.io` exceptions, for `ClusterPolicy` and `Policy`, are
-  not applied.
-- It must name the policy and its kind, all its `matchConditions` must be true, and it must not have
-  expired.
+- A `policies.kyverno.io` exception works for `ValidatingPolicy` and `NamespacedValidatingPolicy`.
+  It must name the policy and its kind, all its `matchConditions` must be true, and it must still be valid.
+- A `kyverno.io/v2` exception for a classic `ClusterPolicy` or `Policy` applies to the mutation and
+  validation rules it names when it can match the resource alone. `validate` reports classic exceptions
+  with conditions, namespace selectors, requester or operation filters, or individual Pod Security
+  Standard controls as not evaluable offline. Those exceptions exempt nothing in the offline check.
 - It may be in any folder of the tree. When a folder renders its own copy, that copy applies there.
 - It may be in any namespace. A cluster is stricter: Kyverno ignores exceptions unless they are turned
   on, and may accept them from one namespace only (`features.policyExceptions` in its Helm chart).
   KSail does not read those settings, so check them yourself.
-- Some conditions cannot be decided offline, such as one that looks something up in the cluster or reads
+- Some CEL conditions cannot be decided offline, such as one that looks something up in the cluster or reads
   a requester that is unknown. Such an exception exempts nothing. If the policy fails and only that
   condition is open, `validate` warns that the policy is not evaluable offline and names the exception.
 - An exception with `images` or `allowedValues` allows only those. Anything else still fails, also when

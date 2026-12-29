@@ -6,6 +6,7 @@
 [![Go Reference](https://pkg.go.dev/badge/github.com/devantler-tech/ksail/v7.svg)](https://pkg.go.dev/github.com/devantler-tech/ksail/v7)
 [![CI - KSail](https://github.com/devantler-tech/ksail/actions/workflows/ci.yaml/badge.svg)](https://github.com/devantler-tech/ksail/actions/workflows/ci.yaml)
 [![KSail MCP server on Glama](https://glama.ai/mcp/servers/devantler-tech/ksail/badges/score.svg)](https://glama.ai/mcp/servers/devantler-tech/ksail)
+[![Artifact Hub](https://img.shields.io/endpoint?url=https://artifacthub.io/badge/repository/ksail-operator)](https://artifacthub.io/packages/search?repo=ksail-operator)
 
 # 🛥️🐳 KSail
 
@@ -15,7 +16,8 @@ KSail brings Kubernetes cluster setup, application deployment and everyday opera
 Create local clusters with Docker, or work with supported cloud providers and existing Kubernetes
 clusters. Use it from your terminal, VS Code or an AI assistant.
 
-📖 **[Documentation](https://ksail.devantler.tech)** · **[Quickstart](https://ksail.devantler.tech/start/quickstart/)** · **[Support](#community--support)**
+📖 **[Documentation](https://ksail.devantler.tech)** · **[Quickstart](https://ksail.devantler.tech/start/quickstart/)** ·
+**[VS Code Marketplace](https://marketplace.visualstudio.com/items?itemName=devantler-tech.ksail-vscode)** · **[Support](#community--support)**
 
 ## Why KSail
 

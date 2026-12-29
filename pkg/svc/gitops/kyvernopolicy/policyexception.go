@@ -16,37 +16,96 @@ import (
 
 const kindPolicyException = "PolicyException"
 
-// UnsupportedClassicPolicyException checks a classic exception's definition and
-// reports that its effects are not applied by offline evaluation.
-func UnsupportedClassicPolicyException(doc map[string]any) (Violation, bool, error) {
-	if doc["apiVersion"] != "kyverno.io/v2" || doc["kind"] != kindPolicyException {
-		return Violation{}, false, nil
-	}
+// IsClassicPolicyException reports whether doc is a kyverno.io/v2 PolicyException.
+func IsClassicPolicyException(doc map[string]any) bool {
+	return doc["apiVersion"] == "kyverno.io/v2" && doc["kind"] == kindPolicyException
+}
 
+// DecodeClassicPolicyException loads and validates a classic Kyverno exception.
+func DecodeClassicPolicyException(doc map[string]any) (*kyvernov2.PolicyException, error) {
 	exception := &kyvernov2.PolicyException{}
 
 	err := decodeInto(doc, exception)
 	if err != nil {
-		return Violation{}, true, err
+		return nil, err
 	}
-
-	name := cache.MetaObjectToName(exception).String()
 
 	err = exception.Validate().ToAggregate()
 	if err != nil {
-		return Violation{}, true, fmt.Errorf("%w %q: %w", errDecodePolicy, name, err)
+		return nil, fmt.Errorf("%w %q: %w", errDecodePolicy, cache.MetaObjectToName(exception), err)
 	}
 
-	return Violation{
-		Policy:      name,
-		Message:     "classic Kyverno PolicyException is not applied offline",
-		Unsupported: true,
-	}, true, nil
+	return exception, nil
+}
+
+// ClassicExceptionLimitation explains which exceptions must stay out of the
+// offline selector. The native matcher can drop context errors without a result,
+// and its resource matching does not honor operation filters.
+func ClassicExceptionLimitation(exception *kyvernov2.PolicyException) string {
+	if exception.Spec.Conditions != nil {
+		return "conditions are not evaluated offline"
+	}
+
+	if exception.HasPodSecurity() {
+		return "Pod Security Standard controls are not evaluated offline"
+	}
+
+	for _, filter := range slices.Concat(exception.Spec.Match.Any, exception.Spec.Match.All) {
+		switch {
+		case filter.NamespaceSelector != nil:
+			return "namespace selectors are not evaluated for classic exceptions offline"
+		case !filter.UserInfo.IsEmpty():
+			return "requester filters are not evaluated for classic exceptions offline"
+		case len(filter.Operations) > 0:
+			return "operation filters are not evaluated for classic exceptions offline"
+		}
+	}
+
+	return ""
+}
+
+type classicExceptionSelector []*kyvernov2.PolicyException
+
+func (selector classicExceptionSelector) Find(
+	policy, rule string,
+) ([]*kyvernov2.PolicyException, error) {
+	var matches []*kyvernov2.PolicyException
+
+	for _, exception := range selector {
+		if exception.Contains(policy, rule) {
+			matches = append(matches, exception)
+		}
+	}
+
+	return matches, nil
+}
+
+// classicExemptions records the skipped rules the native engine attributed to an exception.
+func classicExemptions(policy string, response engineapi.EngineResponse) []Violation {
+	var violations []Violation
+
+	for i := range response.PolicyResponse.Rules {
+		rule := &response.PolicyResponse.Rules[i]
+		if rule.Status() != engineapi.RuleStatusSkip {
+			continue
+		}
+
+		for _, generic := range rule.Exceptions() {
+			if exception := generic.AsException(); exception != nil {
+				violations = append(violations, Violation{
+					Policy:     policy,
+					Rule:       rule.Name(),
+					ExemptedBy: cache.MetaObjectToName(exception).String(),
+				})
+			}
+		}
+	}
+
+	return violations
 }
 
 // IsPolicyException reports whether doc is a PolicyException of the CEL-based
-// policies. The kyverno.io PolicyException of the classic policies is another
-// type, which this package does not apply.
+// policies. The kyverno.io PolicyException of the classic policies is another type.
 func IsPolicyException(doc map[string]any) bool {
 	apiVersion, _ := doc["apiVersion"].(string)
 	group, version, found := strings.Cut(apiVersion, "/")

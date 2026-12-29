@@ -217,6 +217,23 @@ func TestSkippedVersionIsNotListedAsAChange(t *testing.T) {
 	assert.Equal(t, []string{"1.36.8", "v1.14.6"}, newVersions(diff))
 }
 
+// Someone else manages the versions, so a running version that could not be read is not drift.
+func TestSkippedVersionIsNotListedAsUnknown(t *testing.T) {
+	t.Parallel()
+
+	fake := &skippingUpgraderFake{skipKubernetes: true}
+	workers := clusterupdate.Change{Field: "cluster.workers", NewValue: "1"}
+	diff := &clusterupdate.UpdateResult{UnknownBaseline: []clusterupdate.Change{
+		{Field: "cluster.kubernetesVersion", NewValue: "1.36.8"}, workers,
+	}}
+
+	var out bytes.Buffer
+
+	cluster.ExportDropSkippedVersions(t.Context(), &out, fake, diff)
+	assert.Contains(t, out.String(), "Kubernetes upgrade skipped: managed by someone else")
+	assert.Equal(t, []clusterupdate.Change{workers}, diff.UnknownBaseline)
+}
+
 // tooNewUpgraderFake is a cluster whose configured version is skipped, with one other change.
 func tooNewUpgraderFake() *updatableUpgraderFake {
 	fake := pinnedUpgraderFake()

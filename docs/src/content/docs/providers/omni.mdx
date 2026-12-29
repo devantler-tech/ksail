@@ -108,14 +108,14 @@ This creates `ksail.yaml` and a `talos/` directory for Talos configuration patch
 
 ### Step 3: Configure Omni Options
 
-The scaffolder does not generate the `omni:` block automatically. Open `ksail.yaml` and add the Omni endpoint and machine allocation. You may also pin `talosVersion` and `kubernetesVersion` explicitly; if omitted, KSail resolves them from Omni automatically:
+The scaffolder does not generate the `omni:` block automatically. Open `ksail.yaml` and add the Omni endpoint and machine allocation. You may also pin `talosVersion` and `kubernetesVersion` there. If you leave one out, KSail uses `spec.cluster.talos.version` or `spec.cluster.kubernetesVersion`, and without those it resolves the version from Omni. If both places have a version and they differ, KSail uses the one under `omni:` and says so:
 
 ```yaml
 spec:
   provider:
     omni:
       endpoint: "https://<account>.omni.siderolabs.io:443"
-      # Optional: pin versions (auto-resolved from Omni if omitted)
+      # Optional: pin versions (see above for what is used if omitted)
       # talosVersion: "v1.9.5"
       # kubernetesVersion: "v1.32.3"
       # Choose a machine allocation strategy (or omit both to auto-discover):
