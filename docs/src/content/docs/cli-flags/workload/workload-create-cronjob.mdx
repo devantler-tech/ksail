@@ -16,10 +16,10 @@ Aliases:
 
 Examples:
   # Create a cron job
-  kubectl create cronjob my-job --image=busybox --schedule="*/1 * * * *"
+  ksail workload create cronjob my-job --image=busybox --schedule="*/1 * * * *"
   
   # Create a cron job with a command
-  kubectl create cronjob my-job --image=busybox --schedule="*/1 * * * *" -- date
+  ksail workload create cronjob my-job --image=busybox --schedule="*/1 * * * *" -- date
 
 Flags:
       --allow-missing-template-keys[=true|false]   If true, ignore any errors in templates when a field or map key is missing in the template. Only applies to golang and jsonpath output formats. (default true)

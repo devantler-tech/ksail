@@ -10,6 +10,12 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestClusterHelpCoversCloudProviders(t *testing.T) {
+	t.Parallel()
+
+	require.Contains(t, cluster.NewClusterCmd().Long, "local and cloud")
+}
+
 // TestClusterCmd_RegistersOIDCSubcommand guards the relocation of the OIDC
 // command from `ksail oidc` to `ksail cluster oidc`. It must stay wired as a
 // cluster subcommand with its `get-token` child, because generated kubeconfig

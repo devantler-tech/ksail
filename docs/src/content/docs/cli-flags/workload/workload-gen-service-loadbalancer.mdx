@@ -8,12 +8,14 @@ description: "Create a LoadBalancer service"
 ```text
 Create a LoadBalancer service with the specified name.
 
+KSail generates YAML locally and prints it to stdout. It always uses --dry-run=client and --output=yaml, regardless of the kubectl defaults below.
+
 Usage:
   ksail workload gen service loadbalancer NAME [--tcp=port:targetPort] [--dry-run=server|client|none] [flags]
 
 Examples:
   # Create a new LoadBalancer service named my-lbs
-  kubectl create service loadbalancer my-lbs --tcp=5678:8080
+  ksail workload gen service loadbalancer my-lbs --tcp=5678:8080
 
 Flags:
       --allow-missing-template-keys[=true|false]   If true, ignore any errors in templates when a field or map key is missing in the template. Only applies to golang and jsonpath output formats. (default true)

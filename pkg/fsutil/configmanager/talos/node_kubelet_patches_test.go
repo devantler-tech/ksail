@@ -121,23 +121,113 @@ func TestAllowSchedulingFalseKeepsTheControlPlaneTaint(t *testing.T) {
 		configs.ControlPlane().K8sNodeConfig().Taints()[controlPlaneRoleLabel])
 }
 
+type unsupportedKubeletCase struct {
+	name    string
+	fields  string
+	want    []string
+	without []string
+}
+
+func unsupportedKubeletCases() []unsupportedKubeletCase {
+	const (
+		ownDocument = "into its own Talos 1.14 configuration document"
+		mounts      = "    extraMounts:\n      - destination: /var/lib/secret-value\n" +
+			"        source: /var/lib/secret-value\n        type: bind\n"
+		provider  = "    credentialProviderConfig:\n      apiVersion: secret-value\n"
+		manifests = "    disableManifestsDirectory: true\n"
+	)
+
+	return []unsupportedKubeletCase{
+		{
+			name:   "removed mounts",
+			fields: mounts,
+			want: []string{
+				"machine.kubelet.extraMounts was removed",
+				"Retain kubelet mounts on Talos 1.14",
+			},
+			without: []string{ownDocument, "move machine.kubelet.extraMounts"},
+		},
+		{
+			name:   "credential provider has a new place",
+			fields: provider,
+			want: []string{
+				"move machine.kubelet.credentialProviderConfig to KubeCredentialProviderConfig.configuration",
+			},
+			without: []string{ownDocument},
+		},
+		{
+			name:   "any other field keeps the general advice",
+			fields: manifests,
+			want:   []string{"; move it " + ownDocument},
+		},
+		{
+			name:   "each field gets its own advice",
+			fields: provider + manifests + mounts,
+			want: []string{
+				"to KubeCredentialProviderConfig.configuration",
+				"machine.kubelet.extraMounts was removed",
+				"move machine.kubelet.disableManifestsDirectory " + ownDocument,
+			},
+		},
+	}
+}
+
 // TestUnsupportedKubeletFieldNamesTheField checks that a kubelet field with no
-// 1.14 document equivalent fails with a message the user can act on.
+// 1.14 document equivalent fails with advice the user can act on, naming the
+// field but never its value.
 func TestUnsupportedKubeletFieldNamesTheField(t *testing.T) {
 	t.Parallel()
 
-	_, err := talos.NewDefaultConfigsWithVersionContractAndPatches(
+	for _, testCase := range unsupportedKubeletCases() {
+		t.Run(testCase.name, func(t *testing.T) {
+			t.Parallel()
+
+			_, err := talos.NewDefaultConfigsWithVersionContractAndPatches(
+				"", talosconfig.TalosVersion1_14, []talos.Patch{{
+					Path:    "kubelet-patch",
+					Scope:   talos.PatchScopeCluster,
+					Content: []byte("machine:\n  kubelet:\n" + testCase.fields),
+				}},
+			)
+			require.ErrorIs(t, err, talos.ErrLegacyKubeletFieldUnsupported)
+			assert.Contains(t, err.Error(), "kubelet-patch")
+			assert.NotContains(t, err.Error(), "secret-value")
+
+			for _, want := range testCase.want {
+				assert.Contains(t, err.Error(), want)
+			}
+
+			for _, without := range testCase.without {
+				assert.NotContains(t, err.Error(), without)
+			}
+		})
+	}
+}
+
+// TestCredentialProviderDocumentIsAccepted checks that the place the error names
+// for machine.kubelet.credentialProviderConfig works as a patch.
+func TestCredentialProviderDocumentIsAccepted(t *testing.T) {
+	t.Parallel()
+
+	configs, err := talos.NewDefaultConfigsWithVersionContractAndPatches(
 		"", talosconfig.TalosVersion1_14, []talos.Patch{{
-			Path:  "kubelet-mounts",
+			Path:  "credential-provider",
 			Scope: talos.PatchScopeCluster,
-			Content: []byte("machine:\n  kubelet:\n    extraMounts:\n" +
-				"      - destination: /var/lib/example\n        source: /var/lib/example\n" +
-				"        type: bind\n        options: [bind, rw]\n"),
+			Content: []byte("apiVersion: v1alpha1\nkind: KubeCredentialProviderConfig\n" +
+				"configuration:\n  apiVersion: kubelet.config.k8s.io/v1\n" +
+				"  kind: CredentialProviderConfig\n  providers: []\n"),
 		}},
 	)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "machine.kubelet.extraMounts")
-	assert.Contains(t, err.Error(), "kubelet-mounts")
+	require.NoError(t, err)
+
+	for _, config := range []talosconfig.Provider{configs.ControlPlane(), configs.Worker()} {
+		_, err := config.ValidateAsClient(containerMode{})
+		require.NoError(t, err)
+
+		encoded, err := config.EncodeString()
+		require.NoError(t, err)
+		assert.Contains(t, encoded, "kind: KubeCredentialProviderConfig")
+	}
 }
 
 const (
