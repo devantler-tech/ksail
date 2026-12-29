@@ -214,6 +214,7 @@ func TestHomeIsolationGuardPackageShards(t *testing.T) {
 		"matrix":    map[string]any{"shard": []any{0, 1}},
 	}, job.Strategy)
 	assert.Equal(t, "${{ matrix.shard }}", step.Env["HOME_ISOLATION_SHARD"])
+	assert.Equal(t, "0", step.Env["CGO_ENABLED"], "the tests must link like the released program")
 
 	for shard, want := range []string{homeGuardFirstShard, homeGuardSecondShard} {
 		command, fixture := homeIsolationGuardCommand(t, step.Run, "", "", 0)
