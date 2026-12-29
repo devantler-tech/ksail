@@ -729,10 +729,12 @@ func knownDistributionVersions(
 		}
 
 		if !reported {
-			notify.Warningf(out,
+			notify.Warningf(
+				out,
 				"This KSail version does not know distribution version %s, so it does not upgrade to it. "+
 					"Update KSail first.",
-				version.Original)
+				version.Original,
+			)
 
 			reported = true
 		}
