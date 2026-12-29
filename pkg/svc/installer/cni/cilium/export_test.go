@@ -37,6 +37,9 @@ func FetchGatewayAPICRDs(
 	return fetchGatewayAPICRDs(ctx, url, timeout)
 }
 
+// GatewayAPICRDFetchMaxRetries is the production attempt limit.
+const GatewayAPICRDFetchMaxRetries = gatewayAPICRDFetchMaxRetries
+
 // FetchGatewayAPICRDsWithRetryForTest exports the configurable retry helper for testing.
 func FetchGatewayAPICRDsWithRetryForTest(
 	ctx context.Context,
