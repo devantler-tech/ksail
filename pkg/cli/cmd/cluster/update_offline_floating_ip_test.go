@@ -21,6 +21,7 @@ import (
 // address that refuses connections, as a floating IP does that no node claims.
 func offlineEndpointClusterCfg(t *testing.T, floatingIP bool) *v1alpha1.Cluster {
 	t.Helper()
+	t.Cleanup(cluster.SetAPIProbeIntervalForTests(0))
 
 	listener, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
 	require.NoError(t, err)

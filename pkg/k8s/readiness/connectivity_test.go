@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/devantler-tech/ksail/v7/pkg/k8s/readiness"
@@ -33,10 +34,7 @@ func TestWaitForInClusterAPIConnectivity_NoService(t *testing.T) {
 
 	clientset := fake.NewClientset()
 
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-
-	err := readiness.WaitForInClusterAPIConnectivity(ctx, clientset, 3*time.Second)
+	err := checkConnectivity(t, clientset, 5*time.Second, 3*time.Second)
 
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "get kubernetes service ClusterIP")
@@ -68,10 +66,7 @@ func TestWaitForInClusterAPIConnectivity_PodSucceeds(t *testing.T) {
 		},
 	)
 
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-
-	err := readiness.WaitForInClusterAPIConnectivity(ctx, clientset, 15*time.Second)
+	err := checkConnectivity(t, clientset, 30*time.Second, 15*time.Second)
 
 	require.NoError(t, err)
 }
@@ -104,10 +99,7 @@ func TestWaitForInClusterAPIConnectivity_Timeout(t *testing.T) {
 		},
 	)
 
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-
-	err := readiness.WaitForInClusterAPIConnectivity(ctx, clientset, 3*time.Second)
+	err := checkConnectivity(t, clientset, 10*time.Second, 3*time.Second)
 
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "in-cluster API connectivity check failed")
@@ -131,10 +123,7 @@ func TestWaitForInClusterAPIConnectivity_PermanentCreateError(t *testing.T) {
 		},
 	)
 
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-
-	err := readiness.WaitForInClusterAPIConnectivity(ctx, clientset, 3*time.Second)
+	err := checkConnectivity(t, clientset, 10*time.Second, 3*time.Second)
 
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "create connectivity check pod")
@@ -183,10 +172,7 @@ func TestWaitForInClusterAPIConnectivity_PermanentGetError(t *testing.T) {
 		},
 	)
 
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-
-	err := readiness.WaitForInClusterAPIConnectivity(ctx, clientset, 3*time.Second)
+	err := checkConnectivity(t, clientset, 10*time.Second, 3*time.Second)
 
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "get connectivity check pod")
@@ -251,10 +237,7 @@ func TestWaitForInClusterAPIConnectivity_ContextErrorIsTransient(t *testing.T) {
 		},
 	)
 
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-
-	err := readiness.WaitForInClusterAPIConnectivity(ctx, clientset, 15*time.Second)
+	err := checkConnectivity(t, clientset, 30*time.Second, 15*time.Second)
 
 	require.NoError(
 		t,
@@ -265,6 +248,12 @@ func TestWaitForInClusterAPIConnectivity_ContextErrorIsTransient(t *testing.T) {
 
 func TestConnectivityCheckPodSpec(t *testing.T) {
 	t.Parallel()
+
+	synctest.Test(t, assertConnectivityCheckPodSpec)
+}
+
+func assertConnectivityCheckPodSpec(t *testing.T) {
+	t.Helper()
 
 	clientset := fake.NewClientset(newKubernetesService())
 
@@ -302,7 +291,7 @@ func TestConnectivityCheckPodSpec(t *testing.T) {
 		},
 	)
 
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
 
 	err := readiness.WaitForInClusterAPIConnectivity(ctx, clientset, 15*time.Second)
@@ -335,12 +324,7 @@ func TestWaitForInClusterAPIConnectivity_ImagePullFailure(t *testing.T) {
 
 			clientset := newClientsetWithImagePullFailure(testCase.reason, testCase.message)
 
-			// Image pull failures are retried until the deadline, so use a
-			// short deadline to keep the test fast.
-			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-			defer cancel()
-
-			err := readiness.WaitForInClusterAPIConnectivity(ctx, clientset, 3*time.Second)
+			err := checkConnectivity(t, clientset, 10*time.Second, 3*time.Second)
 
 			require.Error(t, err)
 			require.Contains(t, err.Error(), "image pull failed")
@@ -401,10 +385,7 @@ func TestWaitForInClusterAPIConnectivity_ImagePullRetrySucceeds(t *testing.T) {
 		},
 	)
 
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-
-	err := readiness.WaitForInClusterAPIConnectivity(ctx, clientset, 15*time.Second)
+	err := checkConnectivity(t, clientset, 30*time.Second, 15*time.Second)
 
 	require.NoError(t, err, "transient image pull failures should be retried and succeed")
 }
@@ -450,3 +431,28 @@ func newClientsetWithImagePullFailure(reason, message string) *fake.Clientset {
 // connectivityPodName mirrors the constant from the production code so test
 // reactors can match by name.
 const connectivityPodName = "ksail-api-connectivity-check"
+
+// Advance the poll and both deadlines on one clock. The fake Kubernetes
+// client should see the two-second poll even on a busy three-second run.
+func checkConnectivity(
+	t *testing.T,
+	clientset *fake.Clientset,
+	timeout, deadline time.Duration,
+) error {
+	t.Helper()
+
+	var err error
+
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(t.Context(), timeout)
+		defer cancel()
+
+		err = readiness.WaitForInClusterAPIConnectivity(ctx, clientset, deadline)
+	})
+
+	if err != nil {
+		return fmt.Errorf("check fake cluster: %w", err)
+	}
+
+	return nil
+}

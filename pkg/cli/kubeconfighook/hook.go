@@ -414,6 +414,21 @@ func IsAPIServerUnreachable(
 	ctx context.Context,
 	kubeconfigPath, kubeconfigContext string,
 ) bool {
+	return IsAPIServerUnreachableWithInterval(
+		ctx,
+		kubeconfigPath,
+		kubeconfigContext,
+		unreachableCheckPause,
+	)
+}
+
+// IsAPIServerUnreachableWithInterval probes the same endpoint with a caller-supplied
+// pause between attempts. A zero interval still performs every connection attempt.
+func IsAPIServerUnreachableWithInterval(
+	ctx context.Context,
+	kubeconfigPath, kubeconfigContext string,
+	interval time.Duration,
+) bool {
 	restConfig, err := k8s.BuildRESTConfig(kubeconfigPath, kubeconfigContext)
 	if err != nil {
 		return false
@@ -439,7 +454,7 @@ func IsAPIServerUnreachable(
 		select {
 		case <-ctx.Done():
 			return false
-		case <-time.After(unreachableCheckPause):
+		case <-time.After(interval):
 		}
 	}
 }

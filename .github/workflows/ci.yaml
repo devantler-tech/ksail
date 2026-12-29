@@ -372,10 +372,11 @@ jobs:
               # which only the docs build runs, but not Go generators.
               # Avoid negative patterns — see system-test comment above.
               - 'docs/src/**'
-              # The command check in internal/clidocs reads these three.
+              # The command check in internal/clidocs reads these four.
               - 'README.md'
               - 'CONTRIBUTING.md'
               - 'copilot-plugin/skills/ksail/SKILL.md'
+              - '.github/actions/ksail-cluster/action.yml'
               - 'docs/public/**'
               - 'docs/tests/**'
               - 'docs/astro.config.*'
@@ -1768,6 +1769,9 @@ jobs:
         shell: bash
         env:
           HOME_ISOLATION_SHARD: ${{ matrix.shard }}
+          # As in the released program. With C enabled, a few dependencies make
+          # Go link every one of the large test programs through gcc (#9486).
+          CGO_ENABLED: "0"
         run: |
           set -euo pipefail
 

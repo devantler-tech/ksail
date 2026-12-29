@@ -152,6 +152,19 @@ func newFloatingIPTestProvisionerForContract(
 		WithVersionContract(contract)
 	configs, err := manager.Load(configmanager.LoadOptions{})
 	require.NoError(t, err)
+
+	return newFloatingIPTestProvisionerWithConfigs(t, hetznerOpts, options, configs)
+}
+
+// Use the caller's bundle directly so a versioned or patched fixture only generates PKI once.
+func newFloatingIPTestProvisionerWithConfigs(
+	t *testing.T,
+	hetznerOpts v1alpha1.OptionsHetzner,
+	options *talosprovisioner.Options,
+	configs *talos.Configs,
+) *talosprovisioner.Provisioner {
+	t.Helper()
+
 	require.NotNil(t, configs)
 
 	// The floating-IP fixtures use TEST-NET addresses nothing answers on, so

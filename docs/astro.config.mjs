@@ -79,25 +79,16 @@ export default defineConfig({
           tag: "meta",
           attrs: { name: "twitter:image", content: "https://ksail.devantler.tech/og-image.jpg" },
         },
-        // Umami privacy-first web analytics (self-hosted on the platform).
-        {
-          tag: "script",
-          attrs: {
-            src: "https://analytics.platform.devantler.tech/script.js",
-            "data-website-id": "27f83d6b-8ce4-4239-9387-eabc7f57cd68",
-            // Client-side host allowlist: the tracker only sends events when
-            // the page is served from this host, keeping forks, previews and
-            // local builds out of analytics (not a server-side spoof guard).
-            "data-domains": "ksail.devantler.tech",
-            defer: true,
-          },
-        },
       ],
       logo: {
         src: "./src/assets/logo.svg",
         replacesTitle: false,
       },
       favicon: "/favicon.svg",
+      components: {
+        // Adds the privacy page and the question about visitor statistics to every page.
+        Footer: "./src/components/Footer.astro",
+      },
       social: [
         {
           icon: "github",
