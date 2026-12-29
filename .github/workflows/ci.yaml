@@ -2975,6 +2975,8 @@ jobs:
         env:
           FIXTURE_MODE: ${{ matrix.mode }}
         run: |
+          shellcheck .github/actions/ksail-system-test/k3s-start-diagnostics{,.test}.sh
+          bash .github/actions/ksail-system-test/k3s-start-diagnostics.test.sh
           shellcheck .github/scripts/diagnostics-artifact*.sh .github/scripts/verify-diagnostics-artifact.sh
           bash .github/scripts/diagnostics-artifact-fixture.test.sh "$GITHUB_WORKSPACE/.diagnostics-artifact-source"
           fixture_bin="$(mktemp -d)"
