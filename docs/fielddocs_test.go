@@ -43,7 +43,12 @@ func TestLoadFieldDocs(t *testing.T) {
 	for typeName, fields := range fieldDocs {
 		for field, doc := range fields {
 			if strings.Contains(doc, "+kubebuilder:") {
-				t.Errorf("%s.%s shows an instruction for the CRD generator: %q", typeName, field, doc)
+				t.Errorf(
+					"%s.%s shows an instruction for the CRD generator: %q",
+					typeName,
+					field,
+					doc,
+				)
 			}
 		}
 	}
