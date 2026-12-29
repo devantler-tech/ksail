@@ -12,6 +12,8 @@ const maxKindBootstrapDiagnosticBytes = 64 << 10
 // Kind captures bootstrap output in RunError but its Error method omits it.
 // Emit only fixed diagnostic labels: kubeadm output can contain bootstrap
 // credentials, private endpoints and configuration that must not reach CI logs.
+// Kind also asks Docker about its nodes, and those labels tell a node that is gone
+// from a Docker that cannot be reached.
 func kindBootstrapDiagnostic(err error) string {
 	var commandError *kindexec.RunError
 	if !errors.As(err, &commandError) {
@@ -40,6 +42,15 @@ func kindBootstrapDiagnostic(err error) string {
 		{"cri v1 runtime api is not implemented", "container-runtime"},
 		{"unauthorized", "authentication"},
 		{"timed out waiting for the condition", "condition-timeout"},
+		{"no such object", "node-missing"},
+		{"no such container", "node-missing"},
+		{"is not running", "node-stopped"},
+		{"cannot connect to the docker daemon", "docker-unreachable"},
+		{"failed to connect to the docker api", "docker-unreachable"},
+		{"error during connect", "docker-unreachable"},
+		{"connection reset by peer", "connection-lost"},
+		{"broken pipe", "connection-lost"},
+		{"unexpected eof", "connection-lost"},
 		{"error execution phase kubelet-start:", "kubelet-start-stage"},
 		{"error execution phase preflight:", "preflight-stage"},
 		{"failed while waiting for tls bootstrap", "kubelet-tls-bootstrap"},
