@@ -728,6 +728,31 @@ func TestHetznerNodePortGrantRefusesMixedNodes(t *testing.T) {
 	)
 }
 
+// At the project's firewall limit no lock can be reserved, so a cleanup without a grant must not
+// need one. A grant that an older version left without a hold is still removed under the lock.
+func TestHetznerNodePortRevokeReservesALockOnlyForAGrant(t *testing.T) {
+	t.Parallel()
+
+	cloud := newAPIGrantCloud(t)
+	cloud.configure(func(state *apiGrantCloudState) { state.rejectFirewallReservation = true })
+	prov := newAPIGrantProvider(t, cloud, "hcloud://42")
+	require.NoError(t, prov.RevokeNestedAPIGrant(t.Context(), "ksail-demo"))
+
+	cloud.configure(func(state *apiGrantCloudState) {
+		state.rules = append(slices.Clone(state.rules), map[string]any{
+			"direction": "in", "protocol": "tcp", "port": "31443",
+			"source_ips": []string{"0.0.0.0/0"}, "description": "KSail nested API: ksail-demo",
+		})
+	})
+	require.ErrorContains(
+		t, prov.RevokeNestedAPIGrant(t.Context(), "ksail-demo"), "resource_limit_exceeded",
+	)
+
+	cloud.configure(func(state *apiGrantCloudState) { state.rejectFirewallReservation = false })
+	require.NoError(t, prov.RevokeNestedAPIGrant(t.Context(), "ksail-demo"))
+	assert.Len(t, cloud.snapshot().rules, 2)
+}
+
 // The grant is keyed by the namespace, which is unique on the host, so a same-named
 // cluster of another distribution keeps its own grant.
 func TestHetznerNodePortGrantIsKeyedByNamespace(t *testing.T) {

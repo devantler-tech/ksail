@@ -194,7 +194,7 @@ func (m *ConfigManager) Load(_ configmanager.LoadOptions) (*Configs, error) {
 	}
 
 	if m.nodePortsOnEveryAddress {
-		patches = withNodePortsOnEveryAddress(patches, versionContract)
+		patches = NodePortsOnEveryAddress(patches, versionContract)
 	}
 
 	// Create Configs from patches (with extensions if configured)

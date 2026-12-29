@@ -127,6 +127,8 @@ func TestDeleteRemovesLeftoverNamespaceWithoutHostAccess(t *testing.T) {
 
 func unusedAmbientDeletionHost(t *testing.T) (string, *atomic.Int32) {
 	t.Helper()
+	// The fixture hosts only serve releases kept in Secrets, whatever the developer's shell says.
+	t.Setenv("HELM_DRIVER", "secret")
 
 	var ambientCalls atomic.Int32
 

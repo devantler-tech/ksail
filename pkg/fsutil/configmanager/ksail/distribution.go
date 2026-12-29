@@ -203,11 +203,7 @@ func (m *ConfigManager) addHetznerPatches(
 
 	talosManager.WithAdditionalPatches(externalCloudProviderPatches())
 
-	// Servers from the Cluster Autoscaler have no Hetzner firewall, so there this would open every
-	// NodePort to the internet. Cilium replaces kube-proxy and does not need it.
-	autoscaled := m.Config.Spec.Cluster.Autoscaler.Node.Enabled.IsEnabled() ||
-		m.Config.Spec.Cluster.NodeAutoscaling == v1alpha1.NodeAutoscalingEnabled
-	if !autoscaled && m.Config.Spec.Cluster.CNI != v1alpha1.CNICilium {
+	if m.needsNodePortsOnEveryAddress() {
 		talosManager.WithNodePortsOnEveryAddress()
 	}
 
@@ -226,6 +222,18 @@ func (m *ConfigManager) addHetznerPatches(
 	}
 
 	return nil
+}
+
+// needsNodePortsOnEveryAddress reports whether kube-proxy must serve NodePorts on the public address
+// of the Hetzner servers too. Servers from the Cluster Autoscaler have no Hetzner firewall, so there
+// this would open every NodePort to the internet. Cilium replaces kube-proxy and does not need it.
+func (m *ConfigManager) needsNodePortsOnEveryAddress() bool {
+	cluster := m.Config.Spec.Cluster
+	autoscaled := cluster.Autoscaler.Node.Enabled.IsEnabled() ||
+		cluster.NodeAutoscaling == v1alpha1.NodeAutoscalingEnabled
+
+	return cluster.Provider == v1alpha1.ProviderHetzner && !autoscaled &&
+		cluster.CNI != v1alpha1.CNICilium
 }
 
 // addKubeletCertRotationPatches injects kubelet cert-rotation and CSR-approver patches
@@ -504,6 +512,10 @@ func (m *ConfigManager) cacheTalosConfig() error {
 		versionContract, contractErr := talosconfigmanager.ResolveClusterVersionContract(m.Config)
 		if contractErr != nil {
 			return fmt.Errorf("resolve pinned Talos version contract: %w", contractErr)
+		}
+
+		if m.needsNodePortsOnEveryAddress() {
+			patches = talosconfigmanager.NodePortsOnEveryAddress(patches, versionContract)
 		}
 
 		talosConfig, err = talosconfigmanager.NewDefaultConfigsWithExtensions(

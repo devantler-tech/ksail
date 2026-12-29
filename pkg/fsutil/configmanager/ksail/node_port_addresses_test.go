@@ -32,7 +32,7 @@ func TestLoadConfig_TalosNodePortAddresses(t *testing.T) {
 
 	tests := map[string]struct {
 		provider, cni, talos, patch, extra string
-		scaffolded                         bool
+		scaffolded, noPatches              bool
 		wantArg                            []string
 		wantConfig                         any
 		wantRule                           []string
@@ -75,6 +75,14 @@ func TestLoadConfig_TalosNodePortAddresses(t *testing.T) {
 			provider: "Hetzner", cni: "Default", scaffolded: true,
 			wantArg: []string{"0.0.0.0/0,::/0"}, wantRule: open,
 		},
+		"no patches folder": {
+			provider: "Hetzner", cni: "Default", noPatches: true, wantArg: []string{"0.0.0.0/0,::/0"},
+		},
+		"no patches folder on Talos 1.14": {
+			provider: "Hetzner", cni: "Default", noPatches: true, talos: "v1.14.6",
+			wantConfig: everywhere,
+		},
+		"no patches folder with Cilium": {provider: "Hetzner", cni: "Cilium", noPatches: true},
 		"Talos firewall switched off": {
 			provider: "Hetzner",
 			cni:      "Default",
@@ -98,8 +106,10 @@ func TestLoadConfig_TalosNodePortAddresses(t *testing.T) {
 
 			require.NoError(t, os.WriteFile("ksail.yaml", []byte(config), 0o600))
 
-			for _, dir := range []string{"cluster", "control-planes", "workers"} {
-				require.NoError(t, os.MkdirAll(filepath.Join("talos", dir), 0o750))
+			if !test.noPatches {
+				for _, dir := range []string{"cluster", "control-planes", "workers"} {
+					require.NoError(t, os.MkdirAll(filepath.Join("talos", dir), 0o750))
+				}
 			}
 
 			if test.patch != "" {

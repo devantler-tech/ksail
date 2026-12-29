@@ -48,7 +48,7 @@ func withNodePortRule(patches []Patch) []Patch {
 	blocked := false
 
 	for _, patch := range patches {
-		for _, document := range firewallDocuments(patch.Content) {
+		for _, document := range patchDocuments[firewallDocument](patch.Content) {
 			switch document.Kind {
 			case networkDefaultActionKind:
 				blocked = blocked || document.Ingress.Value == "block"
@@ -85,10 +85,10 @@ func (d firewallDocument) coversNodePort() bool {
 	return false
 }
 
-// firewallDocuments reads the documents of a patch as firewall documents. It stops at content it
-// cannot read, such as a JSON patch: applying the patches reports whatever is really wrong.
-func firewallDocuments(content []byte) []firewallDocument {
-	var documents []firewallDocument
+// patchDocuments reads the documents of a patch as T. It leaves out documents of another shape and
+// stops at content it cannot read: applying the patches reports whatever is really wrong.
+func patchDocuments[T any](content []byte) []T {
+	var documents []T
 
 	decoder := yamlv3.NewDecoder(bytes.NewReader(content))
 
@@ -99,7 +99,7 @@ func firewallDocuments(content []byte) []firewallDocument {
 			return documents
 		}
 
-		var document firewallDocument
+		var document T
 
 		if node.Decode(&document) == nil {
 			documents = append(documents, document)

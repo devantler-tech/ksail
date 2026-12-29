@@ -70,6 +70,52 @@ func TestWithNodePortsOnEveryAddress_FirewallRule(t *testing.T) {
 	}
 }
 
+// Only a setting of kube-proxy itself is a choice of the project. The same words elsewhere are not.
+func TestNodePortsOnEveryAddress_KeepsOnlyAnOwnChoice(t *testing.T) {
+	t.Parallel()
+
+	tests := map[string]struct {
+		patch string
+		own   bool
+	}{
+		"argument": {
+			patch: "cluster:\n  proxy:\n    extraArgs:\n      \"nodeport-addresses\": 10.0.0.0/8\n",
+			own:   true,
+		},
+		"flow style": {
+			patch: "cluster: {proxy: {extraArgs: {nodeport-addresses: 10.0.0.0/8}}}\n", own: true,
+		},
+		"configuration file, second document": {
+			patch: "machine: {}\n---\nkind: KubeProxyConfig\nconfig:\n  nodePortAddresses: [10.0.0.0/8]\n",
+			own:   true,
+		},
+		"argument in the configuration file": {
+			patch: "kind: KubeProxyConfig\nextraArgs:\n  nodeport-addresses: 10.0.0.0/8\n",
+			own:   true,
+		},
+		"JSON patch": {
+			patch: `[{"op":"add","path":"/cluster/proxy/extraArgs/nodeport-addresses","value":"10.0.0.0/8"}]`,
+			own:   true,
+		},
+		"annotation": {
+			patch: "machine:\n  nodeAnnotations:\n    example.com/note: nodePortAddresses\n",
+		},
+		"another program's argument": {
+			patch: "cluster:\n  apiServer:\n    extraArgs:\n      nodeport-addresses: x\n",
+		},
+		"comment": {patch: "machine: {} # nodeport-addresses\n"},
+	}
+
+	for name, test := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			patches := talos.NodePortsOnEveryAddress([]talos.Patch{{Content: []byte(test.patch)}}, nil)
+			assert.Equal(t, test.own, len(patches) == 1)
+		})
+	}
+}
+
 // nodePortSources lists the networks that the Talos firewall rules let in on TCP port 31000.
 func nodePortSources(provider talosconfig.Provider) []string {
 	const nodePort = 31000

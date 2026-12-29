@@ -61,6 +61,8 @@ extraArgs:
 )
 
 const (
+	kubeProxyConfigKind = "KubeProxyConfig"
+
 	legacyNodePortAddressesPatchYAML = `cluster:
   proxy:
     extraArgs:
@@ -75,14 +77,14 @@ config:
 `
 )
 
-// withNodePortsOnEveryAddress lets kube-proxy serve NodePorts on every address of a node. Talos runs
+// NodePortsOnEveryAddress lets kube-proxy serve NodePorts on every address of a node. Talos runs
 // kube-proxy in nftables mode, which serves them on the node's main address only. On Hetzner that
 // is the private one, while a nested cluster publishes its API on the public one. The Talos ingress
 // firewall drops NodePorts as well, so its rule comes with it (see withNodePortRule). The Hetzner
 // firewall then decides which ports can be reached from outside. Talos adds lists from several
 // patches together, so a project that chooses the addresses itself keeps its patches unchanged.
 // See: https://kubernetes.io/docs/reference/networking/virtual-ips/#migrating-from-iptables-mode-to-nftables
-func withNodePortsOnEveryAddress(
+func NodePortsOnEveryAddress(
 	patches []Patch,
 	versionContract *talosconfig.VersionContract,
 ) []Patch {
@@ -103,19 +105,46 @@ func withNodePortsOnEveryAddress(
 }
 
 // setsNodePortAddresses reports whether a patch chooses kube-proxy's NodePort addresses, as an
-// argument or in its configuration file. Comments do not count.
+// argument or in its configuration file.
 func setsNodePortAddresses(patches []Patch) bool {
 	for _, patch := range patches {
-		for line := range strings.SplitSeq(string(patch.Content), "\n") {
-			setting, _, _ := strings.Cut(line, "#")
-			if strings.Contains(setting, "nodeport-addresses") ||
-				strings.Contains(setting, "nodePortAddresses") {
+		for _, document := range patchDocuments[proxyDocument](patch.Content) {
+			_, legacy := document.Cluster.Proxy.ExtraArgs["nodeport-addresses"]
+			_, argument := document.ExtraArgs["nodeport-addresses"]
+			_, setting := document.Config["nodePortAddresses"]
+
+			if legacy || (document.Kind == kubeProxyConfigKind && (argument || setting)) {
 				return true
+			}
+		}
+
+		for _, operations := range patchDocuments[[]jsonPatchOperation](patch.Content) {
+			for _, operation := range operations {
+				if strings.HasSuffix(operation.Path, "/extraArgs/nodeport-addresses") {
+					return true
+				}
 			}
 		}
 	}
 
 	return false
+}
+
+// jsonPatchOperation is one step of a JSON patch, which Talos accepts for a single document.
+type jsonPatchOperation struct {
+	Path string `yaml:"path"`
+}
+
+// proxyDocument holds the places where a Talos document can choose kube-proxy's NodePort addresses.
+type proxyDocument struct {
+	Kind      string         `yaml:"kind"`
+	Config    map[string]any `yaml:"config"`
+	ExtraArgs map[string]any `yaml:"extraArgs"`
+	Cluster   struct {
+		Proxy struct {
+			ExtraArgs map[string]any `yaml:"extraArgs"`
+		} `yaml:"proxy"`
+	} `yaml:"cluster"`
 }
 
 // OIDCPatchConfig contains the legacy OIDC flag values that map to a
