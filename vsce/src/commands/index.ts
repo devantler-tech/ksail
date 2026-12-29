@@ -7,6 +7,8 @@
  * and standalone command palette invocations.
  */
 
+import { homedir } from "node:os";
+import { join } from "node:path";
 import { findProject, inProject, workingDirectory } from "../ksail/project.js";
 import * as vscode from "vscode";
 import type { API, CloudExplorerV1, ClusterExplorerV1_1 } from "vscode-kubernetes-tools-api";
@@ -457,8 +459,9 @@ export function registerCommands(deps: CommandDeps): void {
           const cluster = await chooseContextFor(target, "Select cluster to backup");
           if (!cluster) {return;}
 
+          const filename = `${cluster.name.replace(/[\\/:]/g, "-")}-backup.tar.gz`;
           const saveUri = await vscode.window.showSaveDialog({
-            defaultUri: vscode.Uri.file(`${cluster.name.replace(/[\\/:]/g, "-")}-backup.tar.gz`),
+            defaultUri: vscode.Uri.file(join(workingDirectory() ?? homedir(), filename)),
             filters: { "Backup archives": ["tar.gz"] },
             title: "Save cluster backup",
           });

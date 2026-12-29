@@ -20,6 +20,8 @@ export const messages: string[] = [];
 export const terminals: TerminalOptions[] = [];
 export const keys: (string | number)[] = [];
 export const folder = (fsPath: string) => ({ uri: { fsPath } });
+export const Uri = { file: (fsPath: string) => ({ fsPath }) };
+export const saves: string[] = [];
 export const state = { config: "", list: "[]" };
 export const workspace = {
   workspaceFolders: [folder("/one")],
@@ -80,6 +82,10 @@ export const window = {
   showInformationMessage: log,
   showErrorMessage: log,
   showWarningMessage: async (message: string) => { log(message); return keys.shift(); },
+  showSaveDialog: ({ defaultUri }: { defaultUri: { fsPath: string } }) => {
+    saves.push(defaultUri.fsPath);
+    return undefined;
+  },
   showOpenDialog: () => [{ fsPath: "/archive.tar.gz" }],
   createTerminal: (options: TerminalOptions) => {
     terminals.push(options);
