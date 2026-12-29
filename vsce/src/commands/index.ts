@@ -462,7 +462,7 @@ export function registerCommands(deps: CommandDeps): void {
           const filename = `${cluster.name.replace(/[\\/:]/g, "-")}-backup.tar.gz`;
           const saveUri = await vscode.window.showSaveDialog({
             defaultUri: vscode.Uri.file(join(workingDirectory() ?? homedir(), filename)),
-            filters: { "Backup archives": ["tar.gz"] },
+            filters: { "Backup archives (.tar.gz)": ["gz"] },
             title: "Save cluster backup",
           });
           if (!saveUri) {return;}
@@ -491,7 +491,7 @@ export function registerCommands(deps: CommandDeps): void {
 
           const openUris = await vscode.window.showOpenDialog({
             canSelectMany: false,
-            filters: { "Backup archives": ["tar.gz"] },
+            filters: { "Backup archives (.tar.gz)": ["gz"] },
             title: "Select backup archive to restore",
           });
           if (!openUris || openUris.length === 0) {return;}

@@ -22,6 +22,7 @@ export const keys: (string | number)[] = [];
 export const folder = (fsPath: string) => ({ uri: { fsPath } });
 export const Uri = { file: (fsPath: string) => ({ fsPath }) };
 export const saves: string[] = [];
+export const extensions: string[] = [];
 export const state = { config: "", list: "[]" };
 export const workspace = {
   workspaceFolders: [folder("/one")],
@@ -82,7 +83,8 @@ export const window = {
   showInformationMessage: log,
   showErrorMessage: log,
   showWarningMessage: async (message: string) => { log(message); return keys.shift(); },
-  showSaveDialog: ({ defaultUri }: { defaultUri: { fsPath: string } }) => {
+  showSaveDialog: ({ defaultUri, filters }: { defaultUri: { fsPath: string }; filters: Record<string, string[]> }) => {
+    extensions.push(...Object.values(filters).flat());
     saves.push(defaultUri.fsPath);
     return undefined;
   },
