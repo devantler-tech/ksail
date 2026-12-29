@@ -127,7 +127,7 @@ func (s *Scaffolder) WithClusterName(name string) *Scaffolder {
 //
 // This method orchestrates the generation of:
 //   - ksail.yaml configuration
-//   - Distribution-specific configuration (kind.yaml or k3d.yaml)
+//   - Distribution-specific configuration (for example, kind.yaml or k3d.yaml)
 //   - kind/mirrors directory with hosts.toml files (for Kind with mirror registries)
 //   - kustomization.yaml in the source directory
 //   - .devcontainer/devcontainer.json (unless disabled via WithDevcontainer(false))
@@ -148,6 +148,14 @@ func (s *Scaffolder) Scaffold(output string, force bool) error {
 		return err
 	}
 
+	var kindConfigFile string
+	if s.KSailConfig.Spec.Cluster.Distribution == v1alpha1.DistributionVanilla {
+		kindConfigFile, err = s.kindConfigFile(output)
+		if err != nil {
+			return err
+		}
+	}
+
 	err = s.generateKSailConfig(output, force)
 	if err != nil {
 		return err
@@ -160,7 +168,7 @@ func (s *Scaffolder) Scaffold(output string, force bool) error {
 		}
 	}
 
-	err = s.generateDistributionConfig(output, force)
+	err = s.generateDistributionConfig(output, kindConfigFile, force)
 	if err != nil {
 		return err
 	}
@@ -523,10 +531,10 @@ func (s *Scaffolder) generateKSailConfig(output string, force bool) error {
 }
 
 // generateDistributionConfig generates the distribution-specific configuration file.
-func (s *Scaffolder) generateDistributionConfig(output string, force bool) error {
+func (s *Scaffolder) generateDistributionConfig(output, kindConfigFile string, force bool) error {
 	switch s.KSailConfig.Spec.Cluster.Distribution {
 	case v1alpha1.DistributionVanilla:
-		return s.generateKindConfig(output, force)
+		return s.generateKindConfig(output, kindConfigFile, force)
 	case v1alpha1.DistributionK3s:
 		return s.generateK3dConfig(output, force)
 	case v1alpha1.DistributionTalos:

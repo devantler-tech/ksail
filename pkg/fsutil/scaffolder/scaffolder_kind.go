@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/devantler-tech/ksail/v7/pkg/apis/cluster/v1alpha1"
+	"github.com/devantler-tech/ksail/v7/pkg/fsutil"
 	kindconfigmanager "github.com/devantler-tech/ksail/v7/pkg/fsutil/configmanager/kind"
 	yamlgenerator "github.com/devantler-tech/ksail/v7/pkg/fsutil/generator/yaml"
 	"github.com/devantler-tech/ksail/v7/pkg/svc/provisioner/registry"
@@ -18,11 +19,60 @@ func (s *Scaffolder) GetKindMirrorsDir() string {
 	return kindconfigmanager.ResolveMirrorsDir(&s.KSailConfig)
 }
 
-// generateKindConfig generates the kind.yaml configuration file.
-func (s *Scaffolder) generateKindConfig(output string, force bool) error {
+// kindConfigFile resolves a configuration to generate relative to the project.
+// An existing configuration outside the project is used as a reference.
+func (s *Scaffolder) kindConfigFile(output string) (string, error) {
+	configured := strings.TrimSpace(s.KSailConfig.Spec.Cluster.DistributionConfig)
+	if configured == "" || configured == KindConfigFile {
+		return KindConfigFile, nil
+	}
+
+	root, err := filepath.Abs(output)
+	if err != nil {
+		return "", fmt.Errorf("%w: resolve project directory: %w", ErrKindConfigGeneration, err)
+	}
+
+	destination := configured
+	if !filepath.IsAbs(destination) {
+		destination = filepath.Join(root, destination)
+	}
+
+	info, statErr := os.Stat(destination)
+	if statErr == nil && !info.Mode().IsRegular() {
+		return "", fmt.Errorf("%w: %q is not a regular file", ErrKindConfigGeneration, configured)
+	}
+
+	file, err := filepath.Rel(root, destination)
+	if err == nil && filepath.IsLocal(file) && fsutil.IsPathWithinDirectory(destination, root) {
+		if file == "." || strings.EqualFold(file, "ksail.yaml") {
+			return "", fmt.Errorf("%w: invalid Kind configuration file %q", ErrKindConfigGeneration, configured)
+		}
+
+		return file, nil
+	}
+
+	if statErr != nil {
+		return "", fmt.Errorf(
+			"%w: configuration outside the project must already exist: %w", ErrKindConfigGeneration, statErr,
+		)
+	}
+
+	return "", nil
+}
+
+// generateKindConfig generates the selected Kind configuration file.
+func (s *Scaffolder) generateKindConfig(output, file string, force bool) error {
+	if file == "" {
+		return nil
+	}
+
 	kindConfig, err := s.buildKindConfig(output)
 	if err != nil {
 		return fmt.Errorf("%w: %w", ErrKindConfigGeneration, err)
+	}
+
+	if file != KindConfigFile {
+		return s.generateCustomKindConfig(output, file, kindConfig, force)
 	}
 
 	opts := yamlgenerator.Options{
@@ -43,6 +93,37 @@ func (s *Scaffolder) generateKindConfig(output string, force bool) error {
 			},
 		},
 	)
+}
+
+func (s *Scaffolder) generateCustomKindConfig(output, file string, cfg *v1alpha4.Cluster, force bool) error {
+	destination := filepath.Join(output, file)
+	if info, err := os.Stat(destination); err == nil {
+		projectConfig, statErr := os.Stat(filepath.Join(output, "ksail.yaml"))
+		if statErr == nil && os.SameFile(info, projectConfig) {
+			return fmt.Errorf("%w: invalid Kind configuration file %q", ErrKindConfigGeneration, file)
+		}
+	}
+
+	skip, existed, _ := s.checkFileExistsAndSkip(destination, file, force)
+	if skip {
+		return nil
+	}
+
+	yaml, err := s.KindGenerator.Generate(cfg, yamlgenerator.Options{})
+	if err != nil {
+		return fmt.Errorf("%w: %w", ErrKindConfigGeneration, err)
+	}
+
+	written, err := fsutil.TryWriteFileWithin(output, file, yaml, force)
+	if err != nil {
+		return fmt.Errorf("%w: %w", ErrKindConfigGeneration, err)
+	}
+
+	if written {
+		s.notifyFileAction(file, existed)
+	}
+
+	return nil
 }
 
 // buildKindConfig creates the Kind cluster configuration object.
