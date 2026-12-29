@@ -445,23 +445,28 @@ func (o *updateOrchestrator) checkPinnedKubernetes(
 // distribution version that the update ends on.
 var ErrKubernetesNotSupported = errors.New("the versions do not fit together")
 
-// checkKubernetesRunsOn refuses a distribution version that cannot run the cluster's Kubernetes: the
-// version it has now, because the distribution is upgraded first, and the pinned one it ends on. The
-// refusal would otherwise come when all nodes are upgraded. A recreated cluster starts at any version.
+// checkKubernetesRunsOn refuses an upgrade path whose distribution versions cannot run the cluster's
+// Kubernetes. Every version on the path has to run the version it has now, because the distribution is
+// upgraded first, and the last one also has to run the pinned one. The refusal would otherwise come
+// when all nodes are upgraded. A recreated cluster starts at any version.
 func (o *updateOrchestrator) checkKubernetesRunsOn(
 	upgrader clusterupdate.Upgrader,
 	current *clusterupdate.VersionInfo,
-	distributionVersion string,
+	path ...string,
 ) error {
 	limiter, ok := upgrader.(clusterupdate.KubernetesVersionLimiter)
-	if !ok || !upgradesDistributionInPlace(upgrader) {
+	if !ok || !upgradesDistributionInPlace(upgrader) || len(path) == 0 {
 		return nil
 	}
 
-	err := o.checkRunningKubernetes(limiter, current, distributionVersion)
-	if err != nil {
-		return err
+	for _, version := range path {
+		err := o.checkRunningKubernetes(limiter, current, version)
+		if err != nil {
+			return err
+		}
 	}
+
+	distributionVersion := path[len(path)-1]
 
 	pin := o.pinnedKubernetesVersion(upgrader)
 	if pin == "" {
@@ -487,19 +492,35 @@ func (o *updateOrchestrator) checkKubernetesRunsOn(
 }
 
 // checkRunningKubernetes refuses a new distribution version that is too new for the Kubernetes version
-// the cluster runs (#9294). A cluster that keeps its distribution version is left alone.
+// the cluster runs, or that this build cannot judge (#9294). A cluster that keeps its distribution
+// version is left alone.
 func (o *updateOrchestrator) checkRunningKubernetes(
 	limiter clusterupdate.KubernetesVersionLimiter,
 	current *clusterupdate.VersionInfo,
 	distributionVersion string,
 ) error {
 	if strings.TrimPrefix(distributionVersion, "v") ==
-		strings.TrimPrefix(current.DistributionVersion, "v") ||
-		limiter.SupportsKubernetesVersion(distributionVersion, current.KubernetesVersion) {
+		strings.TrimPrefix(current.DistributionVersion, "v") {
 		return nil
 	}
 
 	distribution := o.ctx.ClusterCfg.Spec.Cluster.Distribution
+
+	if !canJudgeUpgrade(limiter, current, distributionVersion) {
+		return fmt.Errorf(
+			"%w: this KSail version does not know %s %s, so it cannot tell whether that version "+
+				"runs the cluster's Kubernetes %s; nothing was upgraded, so update KSail or pin an older %s version",
+			ErrKubernetesNotSupported,
+			distribution,
+			distributionVersion,
+			current.KubernetesVersion,
+			distribution,
+		)
+	}
+
+	if limiter.SupportsKubernetesVersion(distributionVersion, current.KubernetesVersion) {
+		return nil
+	}
 
 	needed := oldestSupportedKubernetes(limiter, distributionVersion, current.KubernetesVersion)
 	if needed == "" {
@@ -567,8 +588,8 @@ func (o *updateOrchestrator) reconcileDistributionVersion(
 	resolver versionresolver.Resolver,
 	currentVersions *clusterupdate.VersionInfo,
 ) (bool, error) {
-	accepts := func(distributionVersion string) error {
-		return o.checkKubernetesRunsOn(upgrader, currentVersions, distributionVersion)
+	accepts := func(path ...string) error {
+		return o.checkKubernetesRunsOn(upgrader, currentVersions, path...)
 	}
 
 	if pin := upgrader.PinnedDistributionVersion(); pin != "" {
@@ -605,7 +626,10 @@ func (o *updateOrchestrator) reconcileDistributionVersion(
 		currentVersion: currentVersions.DistributionVersion,
 		suffix:         upgrader.VersionSuffix(),
 		applyFn:        upgrader.UpgradeDistribution,
-		accepts:        accepts,
+		supported: knownDistributionVersions(
+			progressWriter(o.cmd), upgrader, currentVersions,
+		),
+		accepts: accepts,
 	})
 }
 
@@ -665,6 +689,70 @@ func (o *updateOrchestrator) recordDistributionTarget(dimension, version string)
 	if dimension == distributionLabel {
 		o.distributionTarget = version
 	}
+}
+
+// canJudgeUpgrade reports whether this build can tell which Kubernetes versions a new distribution
+// version runs. A patch release runs the same ones as the running version.
+func canJudgeUpgrade(
+	limiter clusterupdate.KubernetesVersionLimiter,
+	current *clusterupdate.VersionInfo,
+	distributionVersion string,
+) bool {
+	if limiter.KnowsDistributionVersion(distributionVersion) {
+		return true
+	}
+
+	target, targetErr := versionresolver.ParseVersion(distributionVersion)
+	running, runningErr := versionresolver.ParseVersion(current.DistributionVersion)
+
+	return targetErr == nil && runningErr == nil &&
+		target.Major == running.Major && target.Minor == running.Minor
+}
+
+// knownDistributionVersions returns the filter that ends a distribution upgrade before a version that
+// this build cannot judge, and says so once. It is empty when there is no such limit.
+func knownDistributionVersions(
+	out io.Writer,
+	upgrader clusterupdate.Upgrader,
+	current *clusterupdate.VersionInfo,
+) []func(versionresolver.Version) bool {
+	limiter, ok := upgrader.(clusterupdate.KubernetesVersionLimiter)
+	if !ok || !upgradesDistributionInPlace(upgrader) {
+		return nil
+	}
+
+	reported := false
+
+	return []func(versionresolver.Version) bool{func(version versionresolver.Version) bool {
+		if canJudgeUpgrade(limiter, current, version.Original) {
+			return true
+		}
+
+		if !reported {
+			notify.Warningf(out,
+				"This KSail version does not know distribution version %s, so it does not upgrade to it. "+
+					"Update KSail first.",
+				version.Original)
+
+			reported = true
+		}
+
+		return false
+	}}
+}
+
+// supportedVersions returns the filters for one version dimension.
+func supportedVersions(
+	out io.Writer,
+	upgrader clusterupdate.Upgrader,
+	current *clusterupdate.VersionInfo,
+	dimension string,
+) []func(versionresolver.Version) bool {
+	if dimension == distributionLabel {
+		return knownDistributionVersions(out, upgrader, current)
+	}
+
+	return supportedKubernetesVersions(out, upgrader, current)
 }
 
 // supportedKubernetesVersions returns the filter that leaves out Kubernetes versions that a node of
@@ -785,8 +873,8 @@ type versionUpgradeParams struct {
 	applyFn        upgradeFunc
 	// supported leaves out versions the cluster cannot run.
 	supported []func(versionresolver.Version) bool
-	// accepts refuses the version the upgrade ends on, before anything changes.
-	accepts func(version string) error
+	// accepts refuses the versions the upgrade goes through, before anything changes.
+	accepts func(path ...string) error
 }
 
 // skipsUpgrade reports whether the upgrader would skip an upgrade to a version, and says why.
@@ -862,8 +950,8 @@ func (o *updateOrchestrator) executeVersionUpgrade(params versionUpgradeParams) 
 	return o.applyVersionUpgradePath(params, path)
 }
 
-// acceptedUpgradePath computes the upgrade path, and refuses it when the version it ends on, or the
-// running one when there is nothing newer, is not accepted.
+// acceptedUpgradePath computes the upgrade path, and refuses it when a version on it, or the running
+// one when there is nothing newer, is not accepted.
 func (o *updateOrchestrator) acceptedUpgradePath(
 	params versionUpgradeParams,
 ) ([]versionresolver.UpgradeStep, error) {
@@ -876,12 +964,16 @@ func (o *updateOrchestrator) acceptedUpgradePath(
 	}
 
 	if params.accepts != nil {
-		final := params.currentVersion
-		if err == nil {
-			final = path[len(path)-1].Version.Original
+		versions := make([]string, 0, len(path))
+		for _, step := range path {
+			versions = append(versions, step.Version.Original)
 		}
 
-		acceptErr := params.accepts(final)
+		if len(versions) == 0 {
+			versions = []string{params.currentVersion}
+		}
+
+		acceptErr := params.accepts(versions...)
 		if acceptErr != nil {
 			return nil, acceptErr
 		}

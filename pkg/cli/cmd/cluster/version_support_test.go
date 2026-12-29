@@ -48,6 +48,11 @@ func (*limitedUpgraderFake) SupportsKubernetesVersion(distribution, kubernetes s
 	return !strings.HasPrefix(distribution, "v1.13.") || !strings.HasPrefix(kubernetes, "v1.37.")
 }
 
+// KnowsDistributionVersion does not know version 1.15.
+func (*limitedUpgraderFake) KnowsDistributionVersion(distribution string) bool {
+	return !strings.HasPrefix(distribution, "v1.15.")
+}
+
 type tagRegistry map[string][]string
 
 func (r tagRegistry) ListVersions(
