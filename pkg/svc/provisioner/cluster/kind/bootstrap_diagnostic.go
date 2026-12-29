@@ -2,12 +2,19 @@ package kindprovisioner
 
 import (
 	"errors"
+	"slices"
 	"strings"
 
 	kindexec "sigs.k8s.io/kind/pkg/exec"
 )
 
 const maxKindBootstrapDiagnosticBytes = 64 << 10
+
+// Several messages mean the same for the reader, so they share a label.
+const (
+	dockerUnreachableLabel = "docker-unreachable"
+	connectionLostLabel    = "connection-lost"
+)
 
 // Kind captures bootstrap output in RunError but its Error method omits it.
 // Emit only fixed diagnostic labels: kubeadm output can contain bootstrap
@@ -45,17 +52,17 @@ func kindBootstrapDiagnostic(err error) string {
 		{"no such object", "node-missing"},
 		{"no such container", "node-missing"},
 		{"is not running", "node-stopped"},
-		{"cannot connect to the docker daemon", "docker-unreachable"},
-		{"failed to connect to the docker api", "docker-unreachable"},
-		{"error during connect", "docker-unreachable"},
-		{"connection reset by peer", "connection-lost"},
-		{"broken pipe", "connection-lost"},
-		{"unexpected eof", "connection-lost"},
+		{"cannot connect to the docker daemon", dockerUnreachableLabel},
+		{"failed to connect to the docker api", dockerUnreachableLabel},
+		{"error during connect", dockerUnreachableLabel},
+		{"connection reset by peer", connectionLostLabel},
+		{"broken pipe", connectionLostLabel},
+		{"unexpected eof", connectionLostLabel},
 		{"error execution phase kubelet-start:", "kubelet-start-stage"},
 		{"error execution phase preflight:", "preflight-stage"},
 		{"failed while waiting for tls bootstrap", "kubelet-tls-bootstrap"},
 	} {
-		if strings.Contains(text, signal.needle) {
+		if strings.Contains(text, signal.needle) && !slices.Contains(labels, signal.label) {
 			labels = append(labels, signal.label)
 		}
 	}
