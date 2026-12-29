@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/devantler-tech/ksail/v7/pkg/apis/cluster/v1alpha1"
@@ -468,21 +469,21 @@ func TestStandaloneEKSLifecycleProcess(t *testing.T) {
 		}
 	}
 
-	ctx := t.Context()
-
 	if os.Getenv("KSAIL_EKS_PROCESS_TIMEOUT") == "true" {
-		var cancel context.CancelFunc
+		// Stop holds the real file lock until the parent releases it. Only the
+		// competing command advances its retries and deadline on a fake clock.
+		synctest.Test(t, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+			defer cancel()
 
-		ctx, cancel = context.WithTimeout(ctx, 2*time.Second)
-		defer cancel()
-
-		cmd.SetContext(ctx)
-		require.ErrorIs(t, execute(), context.DeadlineExceeded)
+			cmd.SetContext(ctx)
+			require.ErrorIs(t, execute(), context.DeadlineExceeded)
+		})
 
 		return
 	}
 
-	cmd.SetContext(ctx)
+	cmd.SetContext(t.Context())
 	require.NoError(t, execute())
 }
 
