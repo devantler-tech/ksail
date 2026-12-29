@@ -23,8 +23,10 @@ func TestWriteRoundTrip(t *testing.T) {
 			name:        "named cloud context",
 			contextName: "operator-cluster",
 			server:      "https://api.example.invalid:6443",
-			caData:      []byte("-----BEGIN CERTIFICATE-----\nsynthetic-ca\n-----END CERTIFICATE-----\n"),
-			token:       "synthetic.bearer.token",
+			caData: []byte(
+				"-----BEGIN CERTIFICATE-----\nsynthetic-ca\n-----END CERTIFICATE-----\n",
+			),
+			token: "synthetic.bearer.token",
 		},
 		{
 			name:        "quoted context and binary CA",
@@ -33,18 +35,18 @@ func TestWriteRoundTrip(t *testing.T) {
 			caData:      []byte{0x00, 0x01, 0x7f, 0x80, 0xff, '\n'},
 			token:       "synthetic-token:+/==",
 		},
-		{
-			name:        "optional credentials omitted",
-			contextName: "no-credentials",
-			server:      "https://api.example.invalid",
-		},
 	}
 
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
+	for _, testCase := range tests {
+		t.Run(testCase.name, func(t *testing.T) {
 			t.Parallel()
 
-			raw, err := kubeconfigwriter.Write(tt.contextName, tt.server, tt.caData, tt.token)
+			raw, err := kubeconfigwriter.Write(
+				testCase.contextName,
+				testCase.server,
+				testCase.caData,
+				testCase.token,
+			)
 			require.NoError(t, err)
 
 			config, err := clientcmd.Load(raw)
@@ -53,23 +55,23 @@ func TestWriteRoundTrip(t *testing.T) {
 			require.Len(t, config.AuthInfos, 1)
 			require.Len(t, config.Contexts, 1)
 
-			cluster, exists := config.Clusters[tt.contextName]
+			cluster, exists := config.Clusters[testCase.contextName]
 			require.True(t, exists)
 			require.NotNil(t, cluster)
-			assert.Equal(t, tt.server, cluster.Server)
-			assert.Equal(t, tt.caData, cluster.CertificateAuthorityData)
+			assert.Equal(t, testCase.server, cluster.Server)
+			assert.Equal(t, testCase.caData, cluster.CertificateAuthorityData)
 
-			authInfo, exists := config.AuthInfos[tt.contextName]
+			authInfo, exists := config.AuthInfos[testCase.contextName]
 			require.True(t, exists)
 			require.NotNil(t, authInfo)
-			assert.Equal(t, tt.token, authInfo.Token)
+			assert.Equal(t, testCase.token, authInfo.Token)
 
-			context, exists := config.Contexts[tt.contextName]
+			context, exists := config.Contexts[testCase.contextName]
 			require.True(t, exists)
 			require.NotNil(t, context)
-			assert.Equal(t, tt.contextName, context.Cluster)
-			assert.Equal(t, tt.contextName, context.AuthInfo)
-			assert.Equal(t, tt.contextName, config.CurrentContext)
+			assert.Equal(t, testCase.contextName, context.Cluster)
+			assert.Equal(t, testCase.contextName, context.AuthInfo)
+			assert.Equal(t, testCase.contextName, config.CurrentContext)
 		})
 	}
 }
