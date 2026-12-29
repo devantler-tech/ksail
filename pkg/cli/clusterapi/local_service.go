@@ -733,7 +733,10 @@ func (s *Service) startJob(
 		return v1alpha1.Spec{}, overlappingJobError(name)
 	}
 
-	target := v1alpha1.ClusterSpec{Distribution: distribution, Provider: provider}
+	target := v1alpha1.ClusterSpec{
+		Distribution: lifecycleDistribution(distribution, provider),
+		Provider:     provider,
+	}
 
 	// EKS mutations reach a remote AWS account, so refuse one whose target KSail cannot confirm it
 	// owns. Checking before the job is registered keeps a refused mutation from leaving an in-flight
@@ -762,6 +765,20 @@ func (s *Service) startJob(
 	s.mu.Unlock()
 
 	return v1alpha1.Spec{Cluster: target}, nil
+}
+
+// lifecycleDistribution returns the distribution whose provisioner deletes, starts or stops a
+// cluster. A Hetzner cluster of unknown distribution runs K3s or Vanilla. Both use the same code
+// for these actions, so Vanilla stands in for either one and the cluster stays manageable.
+func lifecycleDistribution(
+	distribution v1alpha1.Distribution,
+	provider v1alpha1.Provider,
+) v1alpha1.Distribution {
+	if distribution == "" && provider == v1alpha1.ProviderHetzner {
+		return v1alpha1.DistributionVanilla
+	}
+
+	return distribution
 }
 
 // confirmEKSOwnership reports whether KSail can confirm it owns the named EKS cluster, so a
