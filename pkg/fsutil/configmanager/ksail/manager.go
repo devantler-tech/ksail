@@ -615,7 +615,8 @@ func (m *ConfigManager) makeScanExceptionsAbsolute() error {
 // the defaults, which compare the plain file names. A path typed with --distribution-config belongs to
 // the working directory, and a new project writes its files elsewhere, so both stay as they are.
 func (m *ConfigManager) makeDistributionConfigAbsolute(ignoreConfigFile bool) error {
-	if _, typed := m.typedFlags[distributionConfigFlag]; typed || ignoreConfigFile || !m.configFileFound {
+	if _, typed := m.typedFlags[distributionConfigFlag]; typed || ignoreConfigFile ||
+		!m.configFileFound {
 		return nil
 	}
 
