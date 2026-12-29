@@ -95,7 +95,7 @@ ksail --config ksail.prod.yaml workload push
 ksail --config ksail.staging.yaml cluster update
 ```
 
-Place `--config` immediately after `ksail`. The examples above use the standard configuration loader. For chat, run `ksail open chat` from the directory containing `ksail.yaml`.
+Place `--config` immediately after `ksail`. The examples above use the standard configuration loader. `ksail open chat` accepts `--config` too. Without it, chat reads `ksail.yaml` from the current directory only, not from parent directories.
 
 For multi-environment patterns (separate config files per environment, environment variable expansion, and CI/CD usage), see [Multi-Environment Workflows](/guides/multi-environment/).
 
@@ -115,14 +115,18 @@ ksail cluster create
 
 Environment variables use the `KSAIL_` prefix and follow the configuration path in uppercase with underscores:
 
-| Setting                          | Environment Variable                   |
-|----------------------------------|----------------------------------------|
-| `spec.cluster.distribution`      | `KSAIL_SPEC_CLUSTER_DISTRIBUTION`      |
-| `spec.cluster.cni`               | `KSAIL_SPEC_CLUSTER_CNI`               |
-| `spec.cluster.gitOpsEngine`      | `KSAIL_SPEC_CLUSTER_GITOPSENGINE`      |
-| `spec.provider.hetzner.location` | `KSAIL_SPEC_PROVIDER_HETZNER_LOCATION` |
-| `spec.provider.omni.endpoint`    | `KSAIL_SPEC_PROVIDER_OMNI_ENDPOINT`    |
-| `spec.workload.tag`              | `KSAIL_SPEC_WORKLOAD_TAG`              |
+| Setting                           | Environment Variable                    |
+|-----------------------------------|-----------------------------------------|
+| `metadata.name`                   | `KSAIL_METADATA_NAME`                   |
+| `spec.cluster.distribution`       | `KSAIL_SPEC_CLUSTER_DISTRIBUTION`       |
+| `spec.cluster.controlPlanes`      | `KSAIL_SPEC_CLUSTER_CONTROLPLANES`      |
+| `spec.cluster.workers`            | `KSAIL_SPEC_CLUSTER_WORKERS`            |
+| `spec.cluster.kubernetesVersion`  | `KSAIL_SPEC_CLUSTER_KUBERNETESVERSION`  |
+| `spec.cluster.talos.version`      | `KSAIL_SPEC_CLUSTER_TALOS_VERSION`      |
+| `spec.cluster.connection.context` | `KSAIL_SPEC_CLUSTER_CONNECTION_CONTEXT` |
+| `spec.workload.sourceDirectory`   | `KSAIL_SPEC_WORKLOAD_SOURCEDIRECTORY`   |
+
+The settings in the table, and `kubeconfig` and `timeout` under `spec.cluster.connection`, always work. For any other setting, the variable only replaces a value that is already in `ksail.yaml`. For example, `KSAIL_SPEC_CLUSTER_CNI` has no effect unless the file has `spec.cluster.cni`.
 
 ### Variable Expansion (`${VAR}`)
 

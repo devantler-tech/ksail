@@ -39,6 +39,14 @@ func TestLoadFieldDocs(t *testing.T) {
 	if doc := fieldDocs["OptionsOmni"][""]; !strings.Contains(doc, "Sidero Omni") {
 		t.Errorf("OptionsOmni type-level doc comment not extracted, got %q", doc)
 	}
+
+	for typeName, fields := range fieldDocs {
+		for field, doc := range fields {
+			if strings.Contains(doc, "+kubebuilder:") {
+				t.Errorf("%s.%s shows an instruction for the CRD generator: %q", typeName, field, doc)
+			}
+		}
+	}
 }
 
 func TestRenderFieldTableOptionsHetzner(t *testing.T) {

@@ -224,7 +224,7 @@ type ValidationConfig struct {
 	// skipping CRDs whose schema in the CRDs-catalog is stale or missing, which
 	// kubeconform would otherwise reject (e.g. valid newer fields flagged as
 	// "additional properties not allowed").
-	SkipKinds []string `json:"skipKinds,omitzero" jsonschema_description:"Additional Kubernetes kinds to skip during 'ksail workload validate' (Secrets are skipped by default via --skip-secrets). Use for CRDs whose CRDs-catalog schema is stale or missing, which kubeconform would otherwise reject."` //nolint:lll
+	SkipKinds []string `json:"skipKinds,omitzero" jsonschema_description:"Additional Kubernetes kinds to skip during 'ksail workload validate' (Secrets are skipped by default via --skip-secrets). Use for CRDs whose CRDs-catalog schema is stale, or missing when --ignore-missing-schemas=false."` //nolint:lll
 
 	// SchemaLocations lists additional kubeconform schema locations (local
 	// directories or URL templates) consulted after built-in Kubernetes schemas
@@ -233,7 +233,7 @@ type ValidationConfig struct {
 	SchemaLocations []string `json:"schemaLocations,omitzero" jsonschema_description:"Additional kubeconform schema locations (local directories or URL templates) for 'ksail workload validate'. Consulted after built-in Kubernetes schemas but before the CRDs-catalog, so CRDs with missing or stale catalogue entries can be validated against a supplied schema instead of being skipped via skipKinds. A directory is searched using kubeconform's default '{{.ResourceKind}}{{.KindSuffix}}.json' layout; a URL/path template (e.g. 'schemas/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json') is used verbatim. Merged with --schema-location."` //nolint:lll
 
 	// HelmRender controls whether HelmReleases are rendered before validation.
-	HelmRender *bool `json:"helmRender,omitzero" jsonschema_description:"Render HelmReleases (Kustomize + Helm) before 'ksail workload validate' so the actually-applied manifests are validated rather than the opaque HelmRelease CR. Charts are resolved from the OCIRepository/HelmRepository sources in the same directory and rendered in-process; releases that cannot be rendered offline fall back to validating the CR. Defaults to true. Override per-run with --skip-helm-render."` //nolint:lll
+	HelmRender *bool `json:"helmRender,omitzero" jsonschema_description:"Render HelmReleases (Kustomize + Helm) before 'ksail workload validate' so the actually-applied manifests are validated rather than the opaque HelmRelease CR. Charts are resolved from the OCIRepository/HelmRepository sources in the same kustomization, or in another one under the validated path, and rendered in-process; releases that cannot be rendered offline fall back to validating the CR. Defaults to true. Override per-run with --skip-helm-render."` //nolint:lll
 
 	// Rules is the path to a YAML CEL rules file evaluated during validation, so
 	// rule validation can be a turnkey CI gate declared once in ksail.yaml rather
