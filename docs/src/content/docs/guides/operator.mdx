@@ -118,6 +118,86 @@ helm upgrade ksail-operator oci://ghcr.io/devantler-tech/charts/ksail-operator \
 
 The `helm upgrade --install` examples below need the same CRD step when the release already exists.
 
+## Check for changes outside KSail
+
+Live drift detection is experimental and off by default. Install the updated CRD
+[when upgrading](#upgrading). Set this field on each managed `Cluster` you want to check.
+
+```yaml
+spec:
+  cluster:
+    experimentalLiveDrift: true
+```
+
+The operator checks for spec edits first, including on the regular poll every
+minute by default. A new cluster gets its first inventory check after creation. Read the
+`LiveDrift` condition on the hub. For example, for a cluster named `orchard` in
+the current namespace, run the following command.
+
+```bash
+kubectl get clusters.ksail.io orchard -o jsonpath='{.status.conditions[?(@.type=="LiveDrift")]}'
+```
+
+`True` gives the field, wanted value, observed value and next action.
+`False` covers only the fields listed in the message. `Unknown` means the
+operator could not check the requested state. Check the condition's
+`observedGeneration` against `metadata.generation`.
+
+| Distribution and provider | Live fields | Automatic correction | Report only | Reads per steady poll |
+| --- | --- | --- | --- | --- |
+| Talos on Docker | Control planes, workers, stopped nodes, pinned Talos image version | None | All observed changes | 1 Docker list |
+| Talos, Vanilla or K3s on Hetzner | Control planes, workers, powered-off servers, server type per role | None | All observed changes | 1 server list |
+| Talos on Omni | Control planes, workers, powered-off machines | None | All observed changes | 1 machine status list |
+| Vanilla (Kind) on Docker | Control planes, workers, stopped nodes | None | All observed changes | 1 Docker list |
+| K3s (K3d) on Docker | Servers, agents, stopped nodes | Add one missing agent if safe | All other changes | 1 Docker list |
+| VCluster (Vind) on Docker | Stopped nodes | None | All observed changes | 1 Docker list |
+| EKS on AWS with an explicit Kubernetes minor | Active control-plane version | None | Version difference | 1 DescribeCluster |
+| Nested clusters, KWOK, GKE, AKS, EKS without a usable pin and other unsupported paths | None | None | Compare the last-applied annotation | 1 existence check |
+
+Counts include stopped nodes. The operator expects zero stopped nodes. It skips
+worker counts under node autoscaling. Image tags and server types must agree
+across the relevant nodes. A missing or mixed value stays unknown. The operator
+does not infer Kubernetes versions from images or read a local kubeconfig to
+guess them. The EKS operator has no declared `eksctl` node groups to compare.
+The host registration is excluded.
+
+During provisioning, updates or teardown, the operator waits. It also leaves
+a deliberately stopped cluster alone. If a previous operation was interrupted,
+verify that it finished before resuming management.
+
+The table counts live drift checks. Spec updates, runtime status and component
+installation are separate. A list can use several pages or SDK retries.
+Creation, adoption and spec edits each need one existence check. Adoption can
+also read one inventory. The reads share a ten-second deadline. A failed or partial
+read never authorizes a correction. The operator waits for the next poll.
+It does not recreate an owned cluster just because it disappeared from a list.
+
+Spec edits use the same updater and permissions as before. This includes edits
+to fields the inventory cannot measure. Review edits carefully. They can still
+replace nodes or remove data. The operator skips the live check while applying
+an edit. It checks again on the next poll after recording the new spec. A failed
+update keeps the previous annotation and follows the usual retry schedule.
+Turning on the switch alone does not request an update.
+
+When the recorded spec matches, the operator looks for changes made outside
+KSail. It can add one missing K3d worker under the conditions below. It only
+reports other differences. It never removes or replaces nodes or wipes storage
+to correct an outside change. On unsupported paths, `AnnotationOnly` means the
+operator compared only the last-applied annotation with the spec. It cannot
+confirm what is running.
+
+For a ready K3d cluster, the operator can append one worker at the end of the
+numbered list. It must reach the child Kubernetes API, which is often unavailable
+from a pod with only the Docker socket. It rechecks Docker once, gets the
+cluster's server kubeconfig and lists child Nodes once. All nodes must be
+running and Ready. Names, counts and images must agree. A stale Node, a gap in
+the names or any other difference blocks the addition. The operator checks
+the latest Cluster again before calling the same add operation as a CLI update.
+These checks and the add share a separate ten-second timeout. The operator
+records `WorkerAdditionAttempted` before the attempt. It tries at most once per
+generation, even after a timeout or restart. Check the child cluster if the next
+poll still shows a difference.
+
 ## Component Installation
 
 The operator reconciles the *full* `Cluster` spec, not just the bare cluster. After a cluster is provisioned it installs the components you declared — CNI, CSI, CDI, metrics-server, cert-manager, load-balancer, policy-engine, and the GitOps engine — into the child cluster, in order:

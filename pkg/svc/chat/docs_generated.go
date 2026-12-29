@@ -1186,6 +1186,7 @@ func generatedDocumentation() string {
 		"| `nodeAutoscaling` | enum | `Disabled` | Deprecated. Use autoscaler.node.enabled instead. Do not set both nodeAutoscaling and autoscaler. |\n",
 		"| `autoscaler` | AutoscalerConfig | – | Pod and node autoscaling configuration (supersedes deprecated nodeAutoscaling) |\n",
 		"| `importImages` | string | – | Path to tar archive with container images to import after cluster creation but before component installation |\n",
+		"| `experimentalLiveDrift` | boolean | – | Check live provider data on each operator poll. Off by default. |\n",
 		"| `controlPlanes` | int32 | `1` | Number of control-plane nodes to create for the cluster (provider/distribution-agnostic) |\n",
 		"| `workers` | int32 | – | Number of worker nodes to create for the cluster (provider/distribution-agnostic) |\n",
 		"| `kubernetesVersion` | string | – | Kubernetes version for cluster updates and Talos creation. EKS, Kind and K3d creation use their distribution config. Experimental EKS updates require an explicit minor and eks.experimentalControlPlaneUpgrade and never discover upgrades automatically. EKS refuses downgrades. Other distributions follow the latest stable version on update when unset; new Talos clusters use a default compatible with the pinned Talos version. |\n",
