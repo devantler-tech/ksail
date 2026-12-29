@@ -26,7 +26,7 @@ func savedTalosconfig(t *testing.T, current string, contexts []string) string {
 	return path
 }
 
-func TestOpenClusterTalosconfigSelectsfunc TestOpenClusterTalosconfigSelectsTheClustersContext(t *testing.T) {
+func TestOpenClusterTalosconfigSelectsTheClustersContext(t *testing.T) {
 	t.Parallel()
 
 	tests := map[string]struct {
