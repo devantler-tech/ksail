@@ -24,15 +24,19 @@ export interface KSailCloudCluster {
   readonly status: ClusterStatus;
 }
 
+type CloudNode = KSailCloudCluster | vscode.TreeItem;
+
 /**
  * TreeDataProvider for KSail clusters in the Kubernetes Cloud Explorer.
  */
-export class KSailCloudTreeDataProvider implements vscode.TreeDataProvider<KSailCloudCluster> {
+export class KSailCloudTreeDataProvider implements vscode.TreeDataProvider<CloudNode> {
   private _onDidChangeTreeData = new vscode.EventEmitter<KSailCloudCluster | undefined | null | void>();
   readonly onDidChangeTreeData = this._onDidChangeTreeData.event;
 
   private clusters: KSailCloudCluster[] = [];
   private isLoading = false;
+  private refreshPending = false;
+  private loadError?: string;
 
   constructor(private outputChannel: vscode.OutputChannel) {
     this.loadClusters();
@@ -44,6 +48,8 @@ export class KSailCloudTreeDataProvider implements vscode.TreeDataProvider<KSail
 
   private async loadClusters(): Promise<void> {
     if (this.isLoading) {
+      // Creation can finish while the initial (empty) list is still in flight.
+      this.refreshPending = true;
       return;
     }
     this.isLoading = true;
@@ -57,19 +63,26 @@ export class KSailCloudTreeDataProvider implements vscode.TreeDataProvider<KSail
         distribution: c.distribution,
         status: c.status ?? "unknown",
       }));
-      this._onDidChangeTreeData.fire();
+      this.loadError = undefined;
     } catch (error) {
-      this.outputChannel.appendLine(
-        `Failed to load clusters: ${error instanceof Error ? error.message : String(error)}`
-      );
+      this.loadError = error instanceof Error ? error.message : String(error);
+      this.outputChannel.appendLine(`Failed to load clusters: ${this.loadError}`);
       this.clusters = [];
-      this._onDidChangeTreeData.fire();
     } finally {
       this.isLoading = false;
+      if (this.refreshPending) {
+        this.refreshPending = false;
+        this.refresh();
+      } else {
+        this._onDidChangeTreeData.fire();
+      }
     }
   }
 
-  getTreeItem(element: KSailCloudCluster): vscode.TreeItem {
+  getTreeItem(element: CloudNode): vscode.TreeItem {
+    if (!("name" in element)) {
+      return element;
+    }
     const item = new vscode.TreeItem(element.name, vscode.TreeItemCollapsibleState.None);
 
     // Status-based icon
@@ -98,8 +111,18 @@ export class KSailCloudTreeDataProvider implements vscode.TreeDataProvider<KSail
     return item;
   }
 
-  getChildren(): KSailCloudCluster[] {
-    return this.clusters;
+  getChildren(): CloudNode[] {
+    if (this.clusters.length || this.isLoading) {
+      return this.clusters;
+    }
+    const item = new vscode.TreeItem(
+      this.loadError ? "Could not load clusters. Show Output" : "No clusters. Create Cluster"
+    );
+    item.tooltip = this.loadError;
+    item.command = this.loadError
+      ? { title: "Show Output", command: "ksail.showOutput" }
+      : { title: "Create Cluster", command: "ksail.cluster.create" };
+    return [item];
   }
 }
 

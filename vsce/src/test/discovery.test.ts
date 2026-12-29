@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { registerHooks } from "node:module";
 import test from "node:test";
+import { setImmediate } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
 import type { KSailResult } from "../ksail/binary.js";
 
@@ -14,7 +15,7 @@ registerHooks({
   },
 });
 
-let reply: KSailResult;
+let reply: KSailResult | Promise<KSailResult>;
 const warnings: string[] = [];
 export const runKsailCommand = async () => reply;
 const progress: string[] = [];
@@ -58,8 +59,39 @@ test("incompatible list output is distinct from an empty cluster list", async ()
     reply = { exitCode: 0, stdout, stderr: "" };
     await assert.rejects(listClusters(), /ksail cluster list --output json/i);
   }
-  reply.stdout = "[\n]";
+  reply = { exitCode: 0, stdout: "[\n]", stderr: "" };
   assert.deepEqual(await listClusters(), []);
+});
+
+export class EventEmitter {
+  fire() { return undefined; }
+}
+export class TreeItem {
+  constructor(public label: string) {}
+}
+
+test("refresh during slow startup still shows the newly created cluster", async () => {
+  const { KSailCloudTreeDataProvider } = await import("../kubernetes/cloudProvider.js");
+  let finish!: (result: KSailResult) => void;
+  reply = new Promise((resolve) => { finish = resolve; });
+  const tree = new KSailCloudTreeDataProvider({
+    appendLine: () => undefined,
+  } as unknown as import("vscode").OutputChannel);
+  reply = { exitCode: 0, stdout: '[{"name":"new","provider":"omni"}]', stderr: "" };
+  tree.refresh();
+  finish({ exitCode: 0, stdout: "[]", stderr: "" });
+  await setImmediate();
+  assert.deepEqual(tree.getChildren().map((c) => "name" in c && c.name), ["new"]);
+
+  reply = { exitCode: 1, stderr: "unknown flag: --output", stdout: "" };
+  tree.refresh();
+  await setImmediate();
+  assert.equal(tree.getTreeItem(tree.getChildren()[0]).command?.command, "ksail.showOutput");
+
+  reply = { exitCode: 0, stdout: "[]", stderr: "" };
+  tree.refresh();
+  await setImmediate();
+  assert.equal(tree.getTreeItem(tree.getChildren()[0]).command?.command, "ksail.cluster.create");
 });
 
 test("show progress while waiting for the cluster picker", async () => {
