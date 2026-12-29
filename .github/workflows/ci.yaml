@@ -3354,7 +3354,7 @@ jobs:
     permissions:
       contents: read
       pull-requests: read
-    uses: devantler-tech/.github/.github/workflows/check-installed-skills.yaml@328d207853970594931a7e2668d637b37f6ba5df # v28.14.0
+    uses: devantler-tech/.github/.github/workflows/check-installed-skills.yaml@d2bae75adeb1fab449054fa54f63bb6eb3f90c6b # v28.14.3
 
   megalinter:
     name: MegaLinter
