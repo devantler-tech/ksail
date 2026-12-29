@@ -10,7 +10,23 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestOpenClusterTalosconfigSelectsTheClustersContext(t *testing.T) {
+// savedTalosconfig writes a talosconfig with these contexts and returns its path.
+func savedTalosconfig(t *testing.T, current string, contexts []string) string {
+	t.Helper()
+
+	saved := &clientconfig.Config{Context: current, Contexts: map[string]*clientconfig.Context{}}
+
+	for _, name := range contexts {
+		saved.Contexts[name] = &clientconfig.Context{CA: name}
+	}
+
+	path := filepath.Join(t.TempDir(), "config")
+	require.NoError(t, saved.Save(path))
+
+	return path
+}
+
+func TestOpenClusterTalosconfigSelectsfunc TestOpenClusterTalosconfigSelectsTheClustersContext(t *testing.T) {
 	t.Parallel()
 
 	tests := map[string]struct {
@@ -54,16 +70,7 @@ func TestOpenClusterTalosconfigSelectsTheClustersContext(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
-			path := filepath.Join(t.TempDir(), "config")
-			saved := &clientconfig.Config{
-				Context: test.current, Contexts: map[string]*clientconfig.Context{},
-			}
-
-			for _, contextName := range test.contexts {
-				saved.Contexts[contextName] = &clientconfig.Context{CA: contextName}
-			}
-
-			require.NoError(t, saved.Save(path))
+			path := savedTalosconfig(t, test.current, test.contexts)
 
 			config, err := talosprovisioner.OpenClusterTalosconfig(path, test.cluster)
 			require.NoError(t, err)
