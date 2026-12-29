@@ -101,17 +101,16 @@ func TestResolveOmniVersions_KubernetesVersionFallsBackToConfigs(t *testing.T) {
 	assert.NotEmpty(t, kubernetesVersion)
 }
 
-// The versions pinned under spec.cluster count on Omni too (#9090).
-func TestResolveOmniVersions_ClusterPins(t *testing.T) {
-	t.Parallel()
+type omniPinCase struct {
+	cluster        v1alpha1.OptionsTalos
+	omni           v1alpha1.OptionsOmni
+	wantTalos      string
+	wantKubernetes string
+	wantLog        string
+}
 
-	tests := map[string]struct {
-		cluster        v1alpha1.OptionsTalos
-		omni           v1alpha1.OptionsOmni
-		wantTalos      string
-		wantKubernetes string
-		wantLog        string
-	}{
+func omniPinCases() map[string]omniPinCase {
+	return map[string]omniPinCase{
 		"the cluster's versions": {
 			cluster:        v1alpha1.OptionsTalos{Version: "v1.11.2", KubernetesVersion: "1.31.0"},
 			wantTalos:      "v1.11.2",
@@ -145,8 +144,13 @@ func TestResolveOmniVersions_ClusterPins(t *testing.T) {
 				"not 1.32.0 from spec.cluster.kubernetesVersion\n",
 		},
 	}
+}
 
-	for name, test := range tests {
+// The versions pinned under spec.cluster count on Omni too (#9090).
+func TestResolveOmniVersions_ClusterPins(t *testing.T) {
+	t.Parallel()
+
+	for name, test := range omniPinCases() {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
