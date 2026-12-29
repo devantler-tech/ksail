@@ -389,7 +389,7 @@ spec:
                       experimentalManagedNodegroupCreation:
                         description: |-
                           ExperimentalManagedNodegroupCreation allows cluster update to create managed
-                          node groups added to eks.yaml. Default false: additions require recreation.
+                          node groups added to eksctl.yaml. Default false: additions require recreation.
                           Existing managed node-group scaling does not require this option. Removals
                           and instance-type changes still require recreation. Creation requires a
                           verified cluster identity and remains experimental pending live EKS validation.

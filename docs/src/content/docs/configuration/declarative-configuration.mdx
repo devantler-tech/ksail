@@ -631,7 +631,7 @@ OptionsEKS defines options specific to the EKS distribution.
 | Field | Type | Default | Description |
 | ----- | ---- | ------- | ----------- |
 | `experimentalControlPlaneUpgrade` | boolean | – | Experimental: reconcile an explicit Kubernetes version through a single-minor EKS control-plane upgrade. CLI-only; ignored by the operator. Default false. Requires verified ownership; worker nodes and add-ons are managed separately. Pending live AWS validation. |
-| `experimentalManagedNodegroupCreation` | boolean | – | Experimental: allow cluster update to create managed node groups added to eks.yaml. Default false. Requires verified cluster ownership; removals and instance-type changes still require recreation. Pending live EKS validation. |
+| `experimentalManagedNodegroupCreation` | boolean | – | Experimental: allow cluster update to create managed node groups added to eksctl.yaml. Default false. Requires verified cluster ownership; removals and instance-type changes still require recreation. Pending live EKS validation. |
 | `experimentalAWSLoadBalancerController` | boolean | – | Experimental: install the AWS Load Balancer Controller when spec.cluster.loadBalancer is Enabled, replacing the default in-tree Classic Load Balancer path. Default false (nothing is installed). IAM permissions and subnet tags are prerequisites KSail does not create. |
 | `awsLoadBalancerControllerServiceAccount` | string | – | Name of a pre-created IRSA service account for the AWS Load Balancer Controller (AWS's documented Helm install path). When set the chart is installed with serviceAccount.create=false and this name; when empty the chart creates its own service account and IAM comes from node-role credentials. Only used with experimentalAWSLoadBalancerController. |
 
