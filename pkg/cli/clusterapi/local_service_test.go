@@ -18,6 +18,7 @@ import (
 	"github.com/devantler-tech/ksail/v7/pkg/svc/clusterdiscovery"
 	"github.com/devantler-tech/ksail/v7/pkg/svc/credentials"
 	"github.com/devantler-tech/ksail/v7/pkg/svc/eksidentity"
+	"github.com/devantler-tech/ksail/v7/pkg/svc/provider/hetzner"
 	clusterprovisioner "github.com/devantler-tech/ksail/v7/pkg/svc/provisioner/cluster"
 	"github.com/devantler-tech/ksail/v7/pkg/svc/provisioner/cluster/clustererr"
 	"github.com/devantler-tech/ksail/v7/pkg/svc/state"
@@ -1229,6 +1230,61 @@ func TestCreatePassesProviderToFactory(t *testing.T) {
 		assert.Equal(t, v1alpha1.ProviderHetzner, built.Spec.Cluster.Provider)
 	case <-time.After(eventuallyTimeout):
 		t.Fatal("factory was never asked to build the requested Talos/Hetzner cluster")
+	}
+}
+
+// hetznerDistributionLister is a Hetzner discovery lister that also reports distributions.
+type hetznerDistributionLister struct {
+	infos []hetzner.ClusterInfo
+}
+
+func (l hetznerDistributionLister) ListAllClusters(context.Context) ([]string, error) {
+	return nil, nil
+}
+
+func (l hetznerDistributionLister) ListAllClustersWithDistribution(
+	context.Context,
+) ([]hetzner.ClusterInfo, error) {
+	return l.infos, nil
+}
+
+// TestDeleteHetznerClusterUsesItsDistribution checks which provisioner deletes a Hetzner cluster:
+// its own, or for a cluster of unknown distribution the one K3s and Vanilla have in common.
+func TestDeleteHetznerClusterUsesItsDistribution(t *testing.T) {
+	t.Parallel()
+
+	for listed, want := range map[v1alpha1.Distribution]v1alpha1.Distribution{
+		v1alpha1.DistributionK3s:   v1alpha1.DistributionK3s,
+		v1alpha1.DistributionTalos: v1alpha1.DistributionTalos,
+		"":                         v1alpha1.DistributionVanilla,
+	} {
+		t.Run("listed as "+string(listed), func(t *testing.T) {
+			t.Parallel()
+
+			captured := make(chan *v1alpha1.Cluster, 1)
+			service := clusterapi.NewTestService(
+				func(_ *v1alpha1.Cluster) (clusterprovisioner.Factory, error) {
+					return recordingFactory{sink: captured}, nil
+				},
+			)
+			service.AddHetznerDiscoveryForTest(hetznerDistributionLister{
+				infos: []hetzner.ClusterInfo{{Name: "prod", Distribution: listed}},
+			})
+
+			shown, err := service.Get(context.Background(), "default", "prod")
+			require.NoError(t, err)
+			assert.Equal(t, listed, shown.Spec.Cluster.Distribution)
+
+			require.NoError(t, service.Delete(context.Background(), "default", "prod"))
+
+			select {
+			case built := <-captured:
+				assert.Equal(t, want, built.Spec.Cluster.Distribution)
+				assert.Equal(t, v1alpha1.ProviderHetzner, built.Spec.Cluster.Provider)
+			case <-time.After(eventuallyTimeout):
+				t.Fatal("factory was never asked to build a provisioner for the delete")
+			}
+		})
 	}
 }
 

@@ -42,7 +42,7 @@ func buildListJSON(providers []v1alpha1.Provider, results []listResult) []ListIt
 			rows = append(rows, ListItemJSON{
 				Name:         result.ClusterName,
 				Provider:     strings.ToLower(string(result.Provider)),
-				Distribution: string(result.Distribution),
+				Distribution: distributionLabel(result.Distribution),
 				Status:       statusLabel(result.RunState),
 				TTL:          listTTLValue(result),
 			})

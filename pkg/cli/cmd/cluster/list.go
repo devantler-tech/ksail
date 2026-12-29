@@ -321,7 +321,7 @@ func buildTableRows(providers []v1alpha1.Provider, results []listResult) [][]str
 
 			row := []string{
 				strings.ToLower(string(result.Provider)),
-				string(result.Distribution),
+				distributionLabel(result.Distribution),
 				result.ClusterName,
 				statusLabel(result.RunState),
 			}
@@ -345,6 +345,19 @@ func buildTableRows(providers []v1alpha1.Provider, results []listResult) [][]str
 	}
 
 	return rows
+}
+
+// unknownLabel is shown for a run-state or a distribution the provider cannot tell.
+const unknownLabel = "Unknown"
+
+// distributionLabel renders the distribution of a managed cluster. It is empty when the provider
+// cannot tell which distribution the cluster runs.
+func distributionLabel(distribution v1alpha1.Distribution) string {
+	if distribution == "" {
+		return unknownLabel
+	}
+
+	return string(distribution)
 }
 
 // unmanagedResults returns the unmanaged (kubeconfig-only) clusters — the ones the provider-ordered
@@ -516,9 +529,9 @@ func statusLabel(runState clusterdiscovery.RunState) string {
 	case clusterdiscovery.RunStateUnmanaged:
 		return "Unmanaged"
 	case clusterdiscovery.RunStateUnknown:
-		return "Unknown"
+		return unknownLabel
 	default:
-		return "Unknown"
+		return unknownLabel
 	}
 }
 
