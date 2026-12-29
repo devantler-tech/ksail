@@ -418,7 +418,7 @@ func (p *Provisioner) recycleAutoscalerServers(
 			"  [%d/%d] Recycling autoscaler node %s...\n", idx+1, len(ordered), server.Name)
 
 		recycleErr := p.drainAndDeleteHetznerWorker(
-			ctx, clientset, storage, hzProvider, server, recycled,
+			ctx, clientset, storage, hzProvider, recycle, server, recycled,
 		)
 		if recycleErr != nil {
 			return fmt.Errorf("recycling autoscaler node %s: %w", server.Name, recycleErr)
@@ -430,7 +430,8 @@ func (p *Provisioner) recycleAutoscalerServers(
 	return nil
 }
 
-// drainAndDeleteHetznerWorker checks storage before and after draining a worker.
+// drainAndDeleteHetznerWorker checks storage before and after draining a worker. A recycle also makes
+// it check that the user agreed; removing a worker the configuration dropped passes nil.
 // The names of a deleted server are added to recycled so its copies never count
 // as healthy when the next worker is checked.
 func (p *Provisioner) drainAndDeleteHetznerWorker(
