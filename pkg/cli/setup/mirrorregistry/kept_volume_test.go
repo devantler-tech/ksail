@@ -6,6 +6,7 @@ import (
 	"context"
 	"testing"
 
+	cerrdefs "github.com/containerd/errdefs"
 	"github.com/devantler-tech/ksail/v7/pkg/apis/cluster/v1alpha1"
 	dockerclient "github.com/devantler-tech/ksail/v7/pkg/client/docker"
 	"github.com/docker/docker/api/types/container"
@@ -93,6 +94,48 @@ func TestDeletingAClusterOfAnEarlierVersionKeepsTheSharedVolume(t *testing.T) {
 			} else {
 				assert.NotContains(t, out.String(), "docker volume rm")
 			}
+		})
+	}
+}
+
+// Once its registry is gone, nothing finds a volume that stays, so the command must name it.
+func TestDeletingAClusterReportsAVolumeThatCouldNotBeRemoved(t *testing.T) {
+	t.Parallel()
+
+	const volume = keptVolumeRegistry + "-0123456789ab"
+
+	for name, test := range map[string]struct {
+		removeErr error
+		want      string
+	}{
+		"docker fails":              {removeErr: assert.AnError, want: "could not be removed"},
+		"used by another container": {removeErr: cerrdefs.ErrConflict, want: "container uses it"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			client := registryBeingDeleted(t, volume)
+			client.EXPECT().VolumeRemove(mock.Anything, volume, false).Return(test.removeErr).Once()
+
+			var out, warnings bytes.Buffer
+
+			cmd := &cobra.Command{}
+			cmd.SetContext(context.Background())
+			cmd.SetOut(&out)
+			cmd.SetErr(&warnings)
+
+			err := CleanupRegistriesByNetwork(
+				cmd, nil, v1alpha1.DistributionVanilla, "local", true, nil,
+				CleanupDependencies{
+					DockerInvoker: func(_ *cobra.Command, run func(dockerclient.Client) error) error {
+						return run(client)
+					},
+				},
+			)
+			require.NoError(t, err)
+			assert.Contains(t, out.String(), keptVolumeRegistry)
+			assert.Contains(t, warnings.String(), test.want)
+			assert.Contains(t, warnings.String(), "docker volume rm "+volume)
 		})
 	}
 }
