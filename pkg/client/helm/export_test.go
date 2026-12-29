@@ -14,6 +14,7 @@ import (
 	v1 "helm.sh/helm/v4/pkg/release/v1"
 	helmv4driver "helm.sh/helm/v4/pkg/storage/driver"
 	"k8s.io/client-go/discovery"
+	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/metadata"
 )
 
@@ -197,4 +198,16 @@ func (c *Client) LastReleaseApplyMethod(releaseName string) (string, error) {
 // NewRetryingReleaseReads wraps a storage driver the way a cluster client does.
 func NewRetryingReleaseReads(driver helmv4driver.Driver) helmv4driver.Driver {
 	return retryingReleaseReads{Driver: driver}
+}
+
+// StoppedWorkloadsOf compares the workloads of a manifest with the cluster, for testing.
+func StoppedWorkloadsOf(
+	ctx context.Context, clientset kubernetes.Interface, manifest, namespace string,
+) ([]string, error) {
+	declared, err := manifestObjects(manifest)
+	if err != nil {
+		return nil, err
+	}
+
+	return stoppedWorkloads(ctx, clientset, declared, namespace)
 }

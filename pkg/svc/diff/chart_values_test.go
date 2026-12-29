@@ -45,3 +45,22 @@ func TestCheckChartValuesStaysSilentWithoutDrift(t *testing.T) {
 
 	assert.Zero(t, result.TotalChanges())
 }
+
+// A component that is installed but does not run must not read as "no drift" (ksail#9462).
+func TestCheckStoppedWorkloads(t *testing.T) {
+	t.Parallel()
+
+	engine := specdiff.NewEngine(v1alpha1.DistributionVanilla, v1alpha1.ProviderDocker)
+	result := clusterupdate.NewEmptyUpdateResult()
+
+	engine.CheckStoppedWorkloads(specdiff.MetricsServerValuesField, "metrics-server", nil, result)
+	assert.Zero(t, result.TotalChanges())
+
+	engine.CheckStoppedWorkloads(
+		specdiff.MetricsServerValuesField, "metrics-server",
+		[]string{"deployment/metrics-server"}, result,
+	)
+	require.Len(t, result.InPlaceChanges, 1)
+	assert.Equal(t, specdiff.MetricsServerValuesField, result.InPlaceChanges[0].Field)
+	assert.Equal(t, "deployment/metrics-server not running", result.InPlaceChanges[0].OldValue)
+}
