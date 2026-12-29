@@ -36,22 +36,24 @@ func TestCR001_StartInitialization(t *testing.T) {
 	t.Run("Multiple Start calls reset the timer", func(t *testing.T) {
 		t.Parallel()
 
-		tmr := timer.New()
-		tmr.Start()
-		time.Sleep(50 * time.Millisecond)
+		synctest.Test(t, func(t *testing.T) {
+			tmr := timer.New()
+			tmr.Start()
+			time.Sleep(50 * time.Millisecond)
 
-		// Reset with second Start()
-		tmr.Start()
-		total, stage := tmr.GetTiming()
+			// Reset with second Start()
+			tmr.Start()
+			total, stage := tmr.GetTiming()
 
-		// After reset, durations should be near-zero again
-		if total > 10*time.Millisecond {
-			t.Errorf("Expected total duration < 10ms after second Start(), got %v", total)
-		}
+			// After reset, durations should be near-zero again
+			if total > 10*time.Millisecond {
+				t.Errorf("Expected total duration < 10ms after second Start(), got %v", total)
+			}
 
-		if stage > 10*time.Millisecond {
-			t.Errorf("Expected stage duration < 10ms after second Start(), got %v", stage)
-		}
+			if stage > 10*time.Millisecond {
+				t.Errorf("Expected stage duration < 10ms after second Start(), got %v", stage)
+			}
+		})
 	})
 }
 
@@ -86,12 +88,12 @@ func TestCR003_NewStageTransition(t *testing.T) {
 
 	t.Run("NewStage resets stage timer while preserving total", func(t *testing.T) {
 		t.Parallel()
-		testNewStageResetPreservesTotal(t)
+		synctest.Test(t, testNewStageResetPreservesTotal)
 	})
 
 	t.Run("Multiple NewStage calls work correctly", func(t *testing.T) {
 		t.Parallel()
-		testMultipleNewStageCalls(t)
+		synctest.Test(t, testMultipleNewStageCalls)
 	})
 }
 
@@ -153,66 +155,70 @@ func assertDurationInRange(t *testing.T, duration time.Duration, minMs, maxMs in
 func TestCR004_GetTimingReturnsCurrentState(t *testing.T) {
 	t.Parallel()
 
-	tmr := timer.New()
-	tmr.Start()
+	synctest.Test(t, func(t *testing.T) {
+		tmr := timer.New()
+		tmr.Start()
 
-	// First call
-	time.Sleep(50 * time.Millisecond)
+		// First call
+		time.Sleep(50 * time.Millisecond)
 
-	total1, stage1 := tmr.GetTiming()
+		total1, stage1 := tmr.GetTiming()
 
-	// Second call (should return updated durations)
-	time.Sleep(50 * time.Millisecond)
+		// Second call (should return updated durations)
+		time.Sleep(50 * time.Millisecond)
 
-	total2, stage2 := tmr.GetTiming()
+		total2, stage2 := tmr.GetTiming()
 
-	// Verify no side effects - each call returns current state
-	if total2 <= total1 {
-		t.Errorf("Expected total2 (%v) > total1 (%v)", total2, total1)
-	}
+		// Verify no side effects - each call returns current state
+		if total2 <= total1 {
+			t.Errorf("Expected total2 (%v) > total1 (%v)", total2, total1)
+		}
 
-	if stage2 <= stage1 {
-		t.Errorf("Expected stage2 (%v) > stage1 (%v)", stage2, stage1)
-	}
+		if stage2 <= stage1 {
+			t.Errorf("Expected stage2 (%v) > stage1 (%v)", stage2, stage1)
+		}
 
-	// Third call (verify consistency)
-	time.Sleep(20 * time.Millisecond)
+		// Third call (verify consistency)
+		time.Sleep(20 * time.Millisecond)
 
-	total3, stage3 := tmr.GetTiming()
+		total3, stage3 := tmr.GetTiming()
 
-	if total3 <= total2 {
-		t.Errorf("Expected total3 (%v) > total2 (%v)", total3, total2)
-	}
+		if total3 <= total2 {
+			t.Errorf("Expected total3 (%v) > total2 (%v)", total3, total2)
+		}
 
-	if stage3 <= stage2 {
-		t.Errorf("Expected stage3 (%v) > stage2 (%v)", stage3, stage2)
-	}
+		if stage3 <= stage2 {
+			t.Errorf("Expected stage3 (%v) > stage2 (%v)", stage3, stage2)
+		}
+	})
 }
 
 // TestCR005_SingleStageCommand validates single-stage behavior (total == stage).
 func TestCR005_SingleStageCommand(t *testing.T) {
 	t.Parallel()
 
-	tmr := timer.New()
-	tmr.Start()
+	synctest.Test(t, func(t *testing.T) {
+		tmr := timer.New()
+		tmr.Start()
 
-	time.Sleep(100 * time.Millisecond)
+		time.Sleep(100 * time.Millisecond)
 
-	total, stage := tmr.GetTiming()
+		total, stage := tmr.GetTiming()
 
-	// Without NewStage(), total should equal stage
-	if total != stage {
-		t.Errorf(
-			"Expected total == stage for single-stage command, got total=%v stage=%v",
-			total,
-			stage,
-		)
-	}
+		// Without NewStage(), total should equal stage
+		if total != stage {
+			t.Errorf(
+				"Expected total == stage for single-stage command, got total=%v stage=%v",
+				total,
+				stage,
+			)
+		}
 
-	// Verify they're both in expected range
-	if total < 90*time.Millisecond || total > 150*time.Millisecond {
-		t.Errorf("Expected duration ≈ 100ms, got %v", total)
-	}
+		// Verify they're both in expected range
+		if total < 90*time.Millisecond || total > 150*time.Millisecond {
+			t.Errorf("Expected duration ≈ 100ms, got %v", total)
+		}
+	})
 }
 
 // TestCR008_DurationPrecision validates duration precision and formatting.
@@ -227,45 +233,49 @@ func TestCR008_DurationPrecision(t *testing.T) {
 	t.Run("Duration.String() formats correctly", func(t *testing.T) {
 		t.Parallel()
 
-		tmr := timer.New()
-		tmr.Start()
+		synctest.Test(t, func(t *testing.T) {
+			tmr := timer.New()
+			tmr.Start()
 
-		time.Sleep(1500 * time.Millisecond)
+			time.Sleep(1500 * time.Millisecond)
 
-		total, _ := tmr.GetTiming()
+			total, _ := tmr.GetTiming()
 
-		// Verify Duration.String() produces readable format
-		str := total.String()
-		if str == "" {
-			t.Error("Expected non-empty string from Duration.String()")
-		}
+			// Verify Duration.String() produces readable format
+			str := total.String()
+			if str == "" {
+				t.Error("Expected non-empty string from Duration.String()")
+			}
 
-		// Should contain "s" for seconds
-		if len(str) < 2 {
-			t.Errorf("Expected formatted duration string, got %q", str)
-		}
+			// Should contain "s" for seconds
+			if len(str) < 2 {
+				t.Errorf("Expected formatted duration string, got %q", str)
+			}
+		})
 	})
 
 	t.Run("Millisecond precision visible", func(t *testing.T) {
 		t.Parallel()
 
-		tmr := timer.New()
-		tmr.Start()
+		synctest.Test(t, func(t *testing.T) {
+			tmr := timer.New()
+			tmr.Start()
 
-		time.Sleep(123 * time.Millisecond)
+			time.Sleep(123 * time.Millisecond)
 
-		total, _ := tmr.GetTiming()
+			total, _ := tmr.GetTiming()
 
-		// Should be in range 100-200ms
-		if total < 100*time.Millisecond || total > 200*time.Millisecond {
-			t.Errorf("Expected duration ≈ 123ms, got %v", total)
-		}
+			// Should be in range 100-200ms
+			if total < 100*time.Millisecond || total > 200*time.Millisecond {
+				t.Errorf("Expected duration ≈ 123ms, got %v", total)
+			}
 
-		// String should show milliseconds
-		str := total.String()
-		if str == "" {
-			t.Error("Expected formatted duration with milliseconds")
-		}
+			// String should show milliseconds
+			str := total.String()
+			if str == "" {
+				t.Error("Expected formatted duration with milliseconds")
+			}
+		})
 	})
 }
 
