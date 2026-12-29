@@ -3,7 +3,7 @@ title: LoadBalancer Configuration
 description: Configure LoadBalancer support across different Kubernetes distributions and infrastructure providers.
 ---
 
-LoadBalancer services expose applications to external traffic. KSail supports LoadBalancer across all distributions with distribution-specific implementations for each platform.
+LoadBalancer Services expose applications to external traffic. The implementation depends on the distribution and provider. KWOK simulates workloads and cannot route traffic to them.
 
 ## Overview
 
@@ -16,6 +16,9 @@ LoadBalancer support varies by Kubernetes distribution and infrastructure provid
 | Talos           | Docker   | MetalLB                           | Disabled         | Yes                    |
 | Talos           | Hetzner  | hcloud-cloud-controller-manager   | Enabled          | No                     |
 | VCluster (Vind) | Docker   | Delegated to host cluster         | N/A              | N/A                    |
+| EKS             | AWS      | AWS Service integration           | Enabled          | No                     |
+| GKE             | GCP      | Google Cloud load balancing       | Enabled          | No                     |
+| AKS             | Azure    | Azure Load Balancer               | Enabled          | No                     |
 
 VCluster delegates LoadBalancer to the host cluster — `spec.cluster.loadBalancer` has no effect and never triggers a cluster update. Use the `--load-balancer` flag or `spec.cluster.loadBalancer` in `ksail.yaml` with values `Default`, `Enabled`, or `Disabled`.
 
@@ -130,10 +133,10 @@ ksail project init \
 ksail cluster create
 ```
 
-The Hetzner CCM provisions a real cloud load balancer with a public IP in 30–60 seconds (subject to Hetzner billing).
+When you create a Service of type `LoadBalancer`, the cloud controller requests a billable Hetzner load balancer. After applying the Service below, watch for its address.
 
 ```bash
-kubectl get svc my-app -w  # EXTERNAL-IP appears after 30–60 seconds
+kubectl get svc my-app -w
 ```
 
 #### Annotations
@@ -185,7 +188,7 @@ grep 'loadBalancer:' ksail.yaml || echo "(not set — effective value: Default)"
 # Hetzner:  kubectl logs -n kube-system -l app=hcloud-cloud-controller-manager
 ```
 
-**Common fixes:** LoadBalancer disabled → re-init with `--load-balancer Enabled`. Cloud Provider KIND not running → delete and recreate cluster. MetalLB IP pool exhausted → expand the pool (see below). Hetzner → ensure `HCLOUD_TOKEN` is set during cluster creation.
+If load balancing is off, set `spec.cluster.loadBalancer: Enabled`. Review `ksail cluster update --dry-run` before applying the change. Check the controller logs and the Service events. For Hetzner, ensure `HCLOUD_TOKEN` is set during cluster creation.
 
 ### Cannot Access LoadBalancer IP
 
@@ -195,7 +198,7 @@ grep 'loadBalancer:' ksail.yaml || echo "(not set — effective value: Default)"
 
 ```bash
 kubectl get pods -l app=my-app          # verify pods are Running
-kubectl get endpoints my-app            # check endpoint IPs are populated
+kubectl get endpointslices -l kubernetes.io/service-name=my-app
 kubectl logs -l app=my-app              # review pod logs
 # Test from within the cluster:
 kubectl run test --rm -it --restart=Never --image=curlimages/curl -- curl http://my-app.default.svc.cluster.local
@@ -207,7 +210,7 @@ kubectl run test --rm -it --restart=Never --image=curlimages/curl -- curl http:/
 
 **Symptom:** New LoadBalancer services remain `<pending>` after many allocations (default pool has 51 IPs: `172.18.255.200–172.18.255.250`).
 
-**Fix:** Create an additional `IPAddressPool` in `metallb-system`:
+Choose unused addresses on your Docker network, outside the existing pool. Add both a pool and an advertisement in `metallb-system`. The following example assumes the last four addresses are free.
 
 ```yaml
 apiVersion: metallb.io/v1beta1
@@ -217,6 +220,15 @@ metadata:
   namespace: metallb-system
 spec:
   addresses:
-    - 172.18.255.200-172.18.255.254 # Expanded from .250 to .254
+    - 172.18.255.251-172.18.255.254
+---
+apiVersion: metallb.io/v1beta1
+kind: L2Advertisement
+metadata:
+  name: expanded-l2
+  namespace: metallb-system
+spec:
+  ipAddressPools:
+    - expanded-pool
 ```
 

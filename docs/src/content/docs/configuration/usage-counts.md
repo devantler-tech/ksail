@@ -13,7 +13,7 @@ ksail telemetry status
 
 `ksail telemetry status` shows whether it is on, why, and an example of what KSail sends.
 
-`DO_NOT_TRACK=1` always keeps it off. CI jobs and scripts send nothing unless someone turned it on for that user. Only released versions can send counts; a KSail that you build yourself never does.
+`DO_NOT_TRACK=1` always keeps it off. CI jobs and scripts send nothing unless someone turned it on for that user. KSail also needs a release version and an HTTPS destination set at build time. A plain `go build` leaves the destination empty.
 
 ## What is sent
 

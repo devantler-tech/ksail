@@ -36,6 +36,8 @@ only the provider and the depth of installed components differ.
 
 ```yaml
 # ksail.yaml — local: thin test-bed on Docker
+metadata:
+  name: local
 spec:
   cluster:
     distribution: Talos
@@ -51,6 +53,8 @@ spec:
 
 ```yaml
 # ksail.prod.yaml — production: full cluster on Hetzner
+metadata:
+  name: prod
 spec:
   cluster:
     distribution: Talos
@@ -61,7 +65,7 @@ spec:
     distributionConfig: talos             # modular Talos patches for prod
     autoscaler:
       node:
-        enabled: true
+        enabled: Enabled
         maxNodesTotal: 10
         pools:
           - { name: autoscale, serverType: cx33, min: 0, max: 4 }
@@ -72,7 +76,7 @@ spec:
     kustomizationFile: clusters/prod
 ```
 
-Every operation targets an environment by config — there is no separate "prod CLI":
+Use distinct cluster names so each cluster has its own saved state and context. Prepare both patch directories and workload overlays first. For production, set `HCLOUD_TOKEN` and `GHCR_TOKEN`, and replace the example registry user and path.
 
 ```bash
 ksail cluster create                               # local
@@ -90,7 +94,7 @@ ksail --config ksail.prod.yaml cluster create      # production
 | Secrets at rest | SOPS-encrypted `*.enc.yaml`, key per environment | [Secret Management](/guides/secret-management/) |
 | Credentials in config | `${VAR}` expansion keeps configs Git-safe | [Configuration](/configuration/) |
 | Scaling production | `autoscaler.node` pools | [Cluster Provisioning](/guides/cluster-provisioning/) |
-| CI gate | `workload validate` + `workload scan`, offline | [CI/CD Integration](/guides/cicd-integration/) |
+| CI gate | `workload validate` and `workload scan` without a cluster | [CI/CD Integration](/guides/cicd-integration/) |
 
 ## The delivery pipeline
 
@@ -127,4 +131,4 @@ A typical pipeline keeps two concerns separate so an unreachable node can never 
 - **One source of truth** — every environment is a thin overlay on shared bases.
 - **Credential-free Git** — secrets are SOPS-encrypted; tokens arrive via `${VAR}` expansion.
 - **Fail-safe delivery** — manifests ship independently of node configuration.
-- **Confidence before deploy** — validation and security scanning gate every change, offline.
+- **Confidence before deploy** — validation and scanning run before delivery. Validation can download missing schemas.

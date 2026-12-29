@@ -28,7 +28,8 @@ This lets you debug a specific service using real cluster traffic without image 
 ## Prerequisites
 
 - [KSail CLI](/installation/) installed
-- Docker running
+- Docker running and `kubectl` installed for the deployment examples
+- A local executable named `my-app` that listens on the target port
 - [mirrord CLI](https://mirrord.dev/docs/overview/quick-start/) installed:
 
   ```bash
@@ -53,6 +54,7 @@ kubectl --context k3d-dev create deployment my-app --image=nginx:latest --port=8
   --dry-run=client -o yaml | kubectl --context k3d-dev apply -f -
 kubectl --context k3d-dev expose deployment my-app --port=80 \
   --dry-run=client -o yaml | kubectl --context k3d-dev apply -f -
+kubectl --context k3d-dev rollout status deployment/my-app --timeout=2m
 ```
 
 ### 3. Configure mirrord
@@ -61,6 +63,7 @@ Create a `.mirrord/mirrord.json` configuration file in your project directory:
 
 ```json
 {
+  "kube_context": "k3d-dev",
   "target": {
     "path": "deployment/my-app",
     "namespace": "default"
@@ -76,7 +79,9 @@ Create a `.mirrord/mirrord.json` configuration file in your project directory:
 ```
 
 > [!NOTE]
-> mirrord uses your default kubeconfig (`~/.kube/config`) unless you set `kube_context` or point to a different file. If you have configured a custom kubeconfig path in KSail via `spec.cluster.connection.kubeconfig`, add `"kubeconfig": "<path>"` here to match.
+> `kube_context` selects a context within a kubeconfig file. If you configured
+> `spec.cluster.connection.kubeconfig` in KSail, set `"kubeconfig": "<path>"`
+> in mirrord to use the same file.
 
 | Field | Description |
 |-------|-------------|
@@ -88,7 +93,7 @@ Create a `.mirrord/mirrord.json` configuration file in your project directory:
 ### 4. Run your process through mirrord
 
 ```bash
-mirrord exec --config .mirrord/mirrord.json -- ./my-app
+mirrord exec -f .mirrord/mirrord.json -- ./my-app
 ```
 
 Your local `my-app` process now receives a copy of all traffic destined for `deployment/my-app`, and inherits its environment variables and file access.
@@ -116,13 +121,7 @@ Switch modes by updating `feature.network.incoming` in your `.mirrord/mirrord.js
 
 ## Context-Specific Configuration
 
-Use the kubeconfig context for your KSail distribution. Pass it directly on the command line to override the default context:
-
-```bash
-mirrord exec --context k3d-dev --config .mirrord/mirrord.json -- ./my-app
-```
-
-Or set it in `mirrord.json`:
+Select your KSail cluster in `mirrord.json` with `kube_context`:
 
 ```json
 {
@@ -155,7 +154,7 @@ ksail cluster create
 tilt up
 
 # Terminal 2 — live debugging with real traffic
-mirrord exec --config .mirrord/mirrord.json -- dlv debug ./cmd/server
+mirrord exec -f .mirrord/mirrord.json -- dlv debug ./cmd/server
 ```
 
 See [Companion Tools](/integrations/companion-tools/) for a full comparison of KSail's companion tool integrations.

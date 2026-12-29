@@ -7,13 +7,13 @@ KSail can provision short-lived, per-PR preview Kubernetes clusters in GitHub Ac
 
 - **`ksail-cluster` composite action** — one-step cluster provisioning with caching and GitOps CI support
 - **`validate` input** — validates manifests before cluster creation
-- **`delete: true` input** — always-on cluster cleanup, even on failure
+- **Cleanup** — delete the cluster after your tests with a separate `if: always()` step
 
 This pattern positions KSail as a lightweight alternative to tools like [mirrord-preview](https://mirrord.dev/) for teams who want GitOps-native preview environments backed by real Kubernetes clusters.
 
 ## Minimal Example
 
-The following workflow creates an ephemeral cluster on every pull request, validates manifests, deploys via GitOps, runs smoke tests, then tears the cluster down:
+Start with a [Flux project](/start/deliver-with-gitops/) that uses K3s on Docker, a local registry and a populated `k8s/kustomization.yaml`. The workflow keeps the existing project by setting `init: "false"`. It validates the manifests, creates the cluster, reconciles and runs a smoke test before cleanup.
 
 ```yaml
 # .github/workflows/pr-preview.yaml
@@ -27,31 +27,34 @@ jobs:
   preview:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Provision preview cluster
         id: cluster
-        uses: devantler-tech/ksail/.github/actions/ksail-cluster@main
+        uses: devantler-tech/ksail/.github/actions/ksail-cluster@v7.228.3
         with:
+          init: "false"
+          distribution: K3s
           validate: "true"      # validate manifests before cluster creation
           push: "true"          # push manifests to OCI registry for GitOps
           reconcile: "true"     # trigger GitOps reconcile and wait
-          delete: "true"        # delete cluster when done (runs even on failure)
 
       - name: Run smoke tests
         env:
           KUBECONFIG: ${{ steps.cluster.outputs.kubeconfig }}
-        run: |
-          kubectl get pods -A
-          # ... your smoke/integration tests here
+        run: kubectl get pods -A
+
+      - name: Delete preview cluster
+        if: always() && steps.cluster.outputs.kubeconfig != ''
+        run: ksail cluster delete --force
 ```
 
 > [!NOTE]
-> `delete: true` uses `if: always()` internally, so the cluster is deleted even if upstream steps fail. You do not need a separate cleanup step for the success path.
+> `delete: "true"` runs inside the action, before later steps in the job. Use it only when no later step needs the cluster. If creation fails before producing a kubeconfig output, check for leftover resources.
 
 ## Complete GitOps CI Workflow
 
-For teams using Flux or ArgoCD, the full GitOps preview pattern includes manifest validation, OCI push, and reconcile:
+For an existing K3s project with Flux or ArgoCD, match the action's distribution and provider to your config. This example waits for the `my-app` Deployment in the `my-app` namespace.
 
 ```yaml
 # .github/workflows/pr-preview.yaml
@@ -69,40 +72,40 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
-      packages: write   # required if pushing to GHCR
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Provision preview cluster with GitOps
         id: cluster
-        uses: devantler-tech/ksail/.github/actions/ksail-cluster@main
+        uses: devantler-tech/ksail/.github/actions/ksail-cluster@v7.228.3
         with:
-          distribution: K3s       # K3s starts fastest; swap for Vanilla, Talos, or VCluster
+          init: "false"
+          distribution: K3s
           validate: "true"        # fail fast if manifests are invalid
           push: "true"            # push manifests to the cluster's local OCI registry
           reconcile: "true"       # wait for Flux/ArgoCD to reconcile successfully
-          delete: "true"          # always clean up
-          sops-age-key: ${{ secrets.SOPS_AGE_KEY }}   # optional: decrypt SOPS secrets
 
       - name: Run integration tests
         env:
           KUBECONFIG: ${{ steps.cluster.outputs.kubeconfig }}
-        run: |
-          # Tests run against the fully reconciled cluster
-          kubectl get pods -n my-app -l app=my-app
-          curl -f http://localhost:8080/healthz || exit 1
+        run: kubectl rollout status deployment/my-app -n my-app --timeout=2m
+
+      - name: Delete preview cluster
+        if: always() && steps.cluster.outputs.kubeconfig != ''
+        run: ksail cluster delete --force
 ```
 
 ## Multi-Environment PR Preview
 
-Combine `--config` with the preview pattern to test against a staging-like config:
+Use an existing Talos-on-Docker preview config. In this example the action cleans up as soon as it finishes.
 
 ```yaml
 - name: Provision staging-like preview cluster
   id: cluster
-  uses: devantler-tech/ksail/.github/actions/ksail-cluster@main
+  uses: devantler-tech/ksail/.github/actions/ksail-cluster@v7.228.3
   with:
+    distribution: Talos
     config: ksail.staging.yaml   # use staging config (Talos + Cilium + Kyverno)
     init: "false"                # config already exists in the repo, skip reinit
     validate: "true"
@@ -115,16 +118,18 @@ See [Multi-Environment Workflows](/guides/multi-environment/) for the full `--co
 
 ## Failure Path: Manual Cleanup
 
-When running without `delete: true` (e.g., you want to keep the cluster alive for debugging a failed CI run), add an explicit cleanup step using `if: always()`:
+For a custom smoke test, leave `delete` off. Run cleanup after the test, even if it failed.
 
 ```yaml
 steps:
-  - uses: actions/checkout@v4
+  - uses: actions/checkout@v7
 
   - name: Provision preview cluster
     id: cluster
-    uses: devantler-tech/ksail/.github/actions/ksail-cluster@main
+    uses: devantler-tech/ksail/.github/actions/ksail-cluster@v7.228.3
     with:
+      init: "false"
+      distribution: K3s
       push: "true"
       reconcile: "true"
       # NOTE: delete is intentionally omitted here — handled below
@@ -135,16 +140,16 @@ steps:
     run: ./scripts/smoke-test.sh
 
   - name: Delete preview cluster
-    if: always()   # runs even when smoke tests fail
-    run: ksail cluster delete
+    if: always() && steps.cluster.outputs.kubeconfig != ''
+    run: ksail cluster delete --force
 ```
 
 > [!TIP]
-> Using `delete: true` on the action is equivalent to the manual cleanup pattern above — both use `if: always()`. Prefer `delete: true` for simplicity unless you need custom cleanup logic (e.g., exporting logs before deletion).
+> If you passed `config: ksail.staging.yaml`, use `ksail --config ksail.staging.yaml cluster delete --force` for cleanup too.
 
 ## Kubeconfig Access
 
-The action outputs the kubeconfig file path in `steps.<id>.outputs.kubeconfig`. Pass it to subsequent steps via `KUBECONFIG`:
+The action writes the kubeconfig path to `steps.<id>.outputs.kubeconfig`. It checks `--kubeconfig` in `args`, then the first file in `KUBECONFIG`, then `~/.kube/config`. If you set a custom path in `ksail.yaml`, pass it in `args` too.
 
 ```yaml
 - name: Deploy additional resources
@@ -168,7 +173,7 @@ You can also set it globally for all subsequent steps:
 | Input | Default | Description |
 |-------|---------|-------------|
 | `distribution` | `Vanilla` | Cluster distribution (Vanilla, K3s, Talos, VCluster, KWOK) |
-| `provider` | `Docker` | Infrastructure provider (Docker, Hetzner) |
+| `provider` | `Docker` | Match the provider in your config. Hetzner needs `HCLOUD_TOKEN`. Omni needs `OMNI_SERVICE_ACCOUNT_KEY` and `OMNI_ENDPOINT`. |
 | `config` | `""` | Path to alternate `ksail.yaml` (e.g. `ksail.staging.yaml`) |
 | `validate` | `false` | Run `ksail workload validate` before cluster creation (after `init`, when enabled) |
 | `scan` | `false` | Run `ksail workload scan` (can be enabled independently of `validate`) |
@@ -180,14 +185,16 @@ You can also set it globally for all subsequent steps:
 | `scan-verbose` | `false` | Show all scanned resources in output, not just failed ones |
 | `push` | `false` | Run `ksail workload push` after creation |
 | `reconcile` | `false` | Run `ksail workload reconcile` after push |
-| `delete` | `false` | Delete cluster at the end (`if: always()`) |
-| `args` | `""` | Extra args passed to `cluster init` (and `cluster create` when `init` is skipped) |
-| `init` | `true` | Run `ksail project init` before create |
+| `delete` | `false` | Attempt cleanup at the end of the action (`if: always()`) |
+| `args` | `""` | Extra arguments for `project init`, or for `cluster create` when `init` is skipped |
+| `init` | `true` | Run `ksail project init --force` before create. Set to `false` to keep existing files. |
 | `install` | `true` | Install KSail from releases (set to `false` if already in PATH) |
 | `cache` | `true` | Cache Helm charts and mirror registry volumes |
-| `ksail-version` | `latest` | KSail version to install (e.g. `5.55.0`) |
+| `ksail-version` | `latest` | KSail version to install (e.g. `7.228.3`) |
 | `sops-age-key` | `""` | SOPS Age private key for secret decryption |
-| `hcloud-token` | `""` | Hetzner Cloud API token (required when `provider` is `Hetzner`) |
+| `mirror-registry` | `""` | Comma-separated mirror specs replacing the defaults |
+| `hetzner-server-type` | `""` | Server class for initialized Hetzner/Talos clusters |
+| `inventory-trial-server-type` / `inventory-trial-location` | `""` | Optional Talos/Hetzner inventory trial overrides |
 | `hosts-file` | `""` | Path to a hosts file to append to `/etc/hosts` |
 | `root-ca-cert-file` | `""` | Path to a root CA certificate to install as trusted |
 
@@ -195,8 +202,7 @@ You can also set it globally for all subsequent steps:
 
 ## Tips
 
-- **K3s starts fastest** — use `distribution: K3s` for PRs where spin-up time matters.
-- **Pin the action version** using a release tag (e.g. `@v7.56.0`) or a commit SHA for reproducible CI, or `@main` for bleeding-edge — there is currently no floating major tag like `@v7`.
+- **Pin both versions** with a release tag or commit SHA for the action and `ksail-version` for the CLI.
 - **Cache hits speed up CI significantly** — the `cache: true` default restores Helm charts and mirror registry volumes, avoiding repeated Docker Hub pulls.
 - **Combine with path filters** (`paths:` in `on.pull_request`) to skip the preview cluster when only non-Kubernetes files changed.
 - **Validate early** — set `validate: true` to fail fast on invalid manifests before spending time on cluster provisioning.

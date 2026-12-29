@@ -7,7 +7,7 @@ import DemoVideo from "../../../components/DemoVideo.astro";
 
 Create and manage local Kubernetes clusters with a single command. KSail:
 
-- Supports [Vanilla, K3s, Talos, VCluster, and KWOK](/concepts/#distributions) distributions, with [EKS](/distributions/eks/) scaffolding available
+- Supports [Vanilla, K3s, Talos, VCluster, and KWOK](/concepts/#distributions) locally and [EKS](/distributions/eks/), [GKE](/distributions/gke/) and [AKS](/distributions/aks/) on managed cloud services
 - Generates native config files (`kind.yaml`, `k3d.yaml`, Talos patches, `vcluster.yaml`, `kwok/`) that work directly with upstream tools
 - Auto-configures [CNI](/concepts/#container-network-interface-cni), [CSI](/concepts/#container-storage-interface-csi), [metrics-server](/concepts/#metrics-server), [cert-manager](/concepts/#cert-manager), and [policy engines](/concepts/#policy-engines) with automatic retry and exponential backoff
 
@@ -37,7 +37,7 @@ ksail cluster create --ttl 1h
 
 ## Updating Clusters
 
-`ksail cluster update` applies changes from `ksail.yaml` to a running cluster. Changes are classified as in-place (no disruption), reboot-required, recreate-required, or wipe-required. Use `--dry-run` to preview changes without applying them. The preview also lists the version upgrades that the update would do, with the number of steps. Use `--output json` for a machine-readable diff in CI pipelines or [MCP tools](/integrations/mcp/):
+`ksail cluster update` applies changes from `ksail.yaml` to a running cluster. KSail can apply a change in place, reboot nodes, wipe partitions, replace nodes one at a time or recreate the cluster. Use `--dry-run` to preview changes and version upgrade steps. Use `--output json` for a machine-readable diff in CI pipelines or [MCP tools](/integrations/mcp/).
 
 ```bash
 # Preview changes without applying
@@ -73,13 +73,13 @@ ksail cluster diff --output json | jq .recreateRequired
 ksail cluster diff --exit-code
 ```
 
-Changes are classified the same way as `cluster update`: in-place, reboot-required, recreate-required, or wipe-required. Unlike `cluster update --dry-run`, `cluster diff` is a pure read operation — it never applies or stages any changes.
+`ksail cluster diff` reports the same change categories as `ksail cluster update`. Add `--include-version-drift` to check versions too. This may contact an OCI registry.
 
 ## High Availability Component Defaults
 
-When a cluster has **3 or more nodes** (control planes + workers ≥ 3), KSail automatically applies HA-ready defaults to supported Helm-based component installers. Below the 3-node threshold, no HA values are injected to avoid unschedulable pods on single-node or dual-node clusters.
+When the configured control planes and workers total **3 or more nodes**, KSail applies high availability (HA) defaults to supported Helm charts.
 
-Some charts ship a PodDisruptionBudget even without HA values. Below the threshold KSail relaxes those budgets, so draining a node during a Talos upgrade or node replacement can always finish. Today this applies to Gatekeeper, whose controller-manager budget is set to `minAvailable: 0`.
+Below three nodes, KSail sets `minAvailable: 0` on Gatekeeper’s controller-manager PodDisruptionBudget. Other budgets can still block a drain.
 
 The possible HA settings are:
 
@@ -102,22 +102,23 @@ Each component receives the subset of these settings it supports. The table belo
 | cluster-autoscaler | replicas |
 | hcloud-ccm | replicaCount |
 | hetzner-csi | controller replicaCount |
+| AWS Load Balancer Controller | replicaCount |
 
 > [!NOTE]
-> Flux Operator (single-replica with leader election), MetalLB controller (single-replica by design), and DaemonSet components are excluded — they are inherently HA or do not support replica scaling via Helm values.
+> KSail skips replica scaling for the Flux Operator, MetalLB controller and DaemonSets.
 
 ## Node Autoscaling
 
-When an external node autoscaler (such as [Cluster Autoscaler](https://github.com/kubernetes/autoscaler/tree/master/cluster-autoscaler), [Karpenter](https://karpenter.sh/), or [Omni dynamic allocation](https://omni.siderolabs.com/)) manages your node counts, set `spec.cluster.autoscaler.node.enabled: true` in `ksail.yaml` to prevent `ksail cluster update` from interfering.
+When an external node autoscaler manages your Talos node counts, set `spec.cluster.autoscaler.node.enabled: Enabled` in `ksail.yaml`. On Hetzner, this setting also tells KSail to install the [Cluster Autoscaler](https://github.com/kubernetes/autoscaler/tree/master/cluster-autoscaler).
 
-By default (`false`), KSail reconciles `spec.cluster.controlPlanes` and `spec.cluster.workers` on every `ksail cluster update`. With autoscaling enabled, those diffs are skipped — the external autoscaler is the single source of truth for node counts. `ksail cluster create` is unaffected; initial node counts are still applied on first provision.
+By default (`Disabled`), KSail reconciles `spec.cluster.controlPlanes` and `spec.cluster.workers` on Talos. With autoscaling enabled, updates skip those counts. The initial counts still apply when you create the cluster.
 
 ```yaml
 spec:
   cluster:
     autoscaler:
       node:
-        enabled: true
+        enabled: Enabled
 ```
 
 > [!NOTE]
@@ -133,7 +134,7 @@ If a release cannot be inspected, KSail prints a warning and continues with the 
 
 ## Version Upgrades
 
-`ksail cluster update` reconciles the cluster's distribution and Kubernetes versions declaratively on every run — there are no opt-in upgrade flags. Each version follows one of two rules:
+For Vanilla, K3s, Talos and VCluster, `ksail cluster update` checks the distribution and Kubernetes versions on every run. Each version follows one of two rules.
 
 - **Unset → follow latest.** When you do not declare a version, KSail upgrades toward the latest stable version available in the OCI registry. On Talos, that is the newest Kubernetes version your Talos version supports.
 - **Set → pin.** When you declare a version, KSail reconciles toward exactly that version (and never downgrades). Declare it in `ksail.yaml` (`spec.cluster.kubernetesVersion` and, for Talos, `spec.cluster.talos.version`) or per invocation with `--kubernetes-version` / `--distribution-version`. Precedence is flag > environment variable > config file > default.
@@ -149,20 +150,21 @@ ksail cluster update --kubernetes-version v1.34.0
 ksail cluster update --distribution-version v1.13.3
 ```
 
-The same fields apply at creation time: `ksail cluster create` provisions at the declared version, or at KSail's built-in default (the latest version this KSail build supports) when unset.
+`ksail cluster create` uses the declared versions or the defaults shipped with KSail. On Docker, without a Talos version pin, KSail generates machine configuration for the default node image at creation. On update it uses the oldest running control-plane version. If KSail cannot read that version, set `spec.cluster.talos.version` to the release on the cluster.
 
 **Upgrade strategy by distribution:**
 
 | Distribution | Strategy | Details |
 |---|---|---|
-| **Talos** | Rolling upgrade | Upgrades nodes in-place via the Talos API — no downtime for multi-node clusters |
+| **Talos on Hetzner** | Rolling upgrade | Upgrades nodes one at a time via the Talos API |
 | **Talos on Docker** | Talos: recreation. Kubernetes: rolling upgrade | A Docker node cannot change its own Talos version. KSail deletes and recreates the cluster, including its data |
 | **Vanilla (Kind)** | Recreation | Cluster is deleted and recreated at the target version |
 | **K3s (K3d)** | Recreation | Cluster is deleted and recreated at the target version |
 | **VCluster** | Recreation | Cluster is deleted and recreated using KSail's embedded vCluster/Kubernetes defaults; versions only advance when those defaults change (for example, after updating KSail) |
 | **KWOK** | Not supported | KWOK has no version reconciliation; the controller image is pinned to the version bundled with KSail |
+| **EKS** | Experimental control-plane upgrade | [Opt in and set a target version](/distributions/eks/#experimental-control-plane-upgrades). KSail leaves worker nodes and add-ons unchanged. |
 
-For Talos (rolling upgrades), KSail upgrades one minor version at a time, to the newest patch of each. For recreation-based distributions, KSail skips intermediate versions and recreates the cluster once at the target version. You will be prompted for confirmation before any recreation; pass `--force` or `--yes` (`-y`) to skip the prompt. Without a terminal, as in CI, KSail cannot ask, so it refuses the recreation unless `--yes` is passed.
+For rolling upgrades, KSail upgrades one minor version at a time. For recreation, KSail goes directly to the target version. Review the preview first. Recreation deletes the cluster's data. KSail asks for confirmation and requires `--yes` (`-y`) without a terminal.
 
 ## CLI Reference
 
@@ -171,5 +173,5 @@ For Talos (rolling upgrades), KSail upgrades one minor version at a time, to the
 ## Related
 
 - [Declarative Configuration](/configuration/declarative-configuration/) — `ksail.yaml` reference
-- [Distributions](/distributions/vanilla/) — distribution-specific setup
+- [Distributions](/distributions/) — distribution-specific setup
 - [Multi-Environment Workflows](/guides/multi-environment/) — manage dev/staging/prod from one project
