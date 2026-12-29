@@ -59,9 +59,10 @@ function openPage({ localStorage = memoryStorage(), doNotTrack = null } = {}) {
   const no = element({ statisticsAnswer: "no" });
   const close = element();
   const open = element();
+  const states = ["yes", "no", "dnt", "unsaved"].map((state) => element({ statisticsState: state }));
   const panel = Object.assign(element(), {
     querySelector: () => close,
-    querySelectorAll: (selector) => (selector === "[data-statistics-answer]" ? [yes, no] : []),
+    querySelectorAll: (selector) => (selector === "[data-statistics-answer]" ? [yes, no] : states),
   });
   const trackers = [];
   const page = element();
@@ -93,6 +94,7 @@ function openPage({ localStorage = memoryStorage(), doNotTrack = null } = {}) {
     panel,
     trackers,
     localStorage,
+    shown: () => states.filter((text) => !text.hidden).map((text) => text.dataset.statisticsState),
     scroll: () => {
       window.scrollY = 900;
       window.dispatch("scroll");
@@ -195,6 +197,21 @@ test("looking at the answer and closing again keeps it", () => {
   page.close.dispatch("click");
 
   assert.equal(page.send(), "a page view");
+});
+
+test("the question says what really happens to the visits", () => {
+  const shown = (options) => {
+    const page = openPage(options);
+    page.open.dispatch("click");
+
+    return page.shown();
+  };
+
+  assert.deepEqual(shown(), []);
+  assert.deepEqual(shown({ localStorage: memoryStorage(answered("no")) }), ["no"]);
+  assert.deepEqual(shown({ localStorage: fullStorage(answered("yes")) }), ["yes"], "an old yes still counts");
+  assert.deepEqual(shown({ localStorage: fullStorage() }), ["unsaved"]);
+  assert.deepEqual(shown({ localStorage: memoryStorage(answered("yes")), doNotTrack: "1" }), ["dnt"]);
 });
 
 test("Do Not Track is never asked or counted", () => {

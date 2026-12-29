@@ -101,7 +101,8 @@ export function startStatistics(window) {
 
   let openedBy = null;
   const show = () => {
-    const state = refusesTracking(window) ? "dnt" : canSave(storage) ? (readAnswer(storage) ?? "none") : "unsaved";
+    const unanswered = canSave(storage) ? "none" : "unsaved";
+    const state = refusesTracking(window) ? "dnt" : (readAnswer(storage) ?? unanswered);
     for (const text of panel.querySelectorAll("[data-statistics-state]")) {
       text.hidden = text.dataset.statisticsState !== state;
     }
