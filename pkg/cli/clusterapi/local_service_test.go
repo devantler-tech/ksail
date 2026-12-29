@@ -829,18 +829,17 @@ func TestDeleteKeepsClusterFailedWhenDeletionErrors(t *testing.T) {
 	}, eventuallyTimeout, eventuallyTick)
 }
 
-// TestDeleteRemovesTheSavedState checks that a delete from the app leaves nothing behind that a new
-// cluster with the same name would be compared with, whether the cluster was still there or not.
-func TestDeleteRemovesTheSavedState(t *testing.T) {
-	t.Parallel()
+// savedStateCase is one delete from the app with a saved state under the cluster's name.
+type savedStateCase struct {
+	name      string
+	saved     v1alpha1.Distribution
+	provider  v1alpha1.Provider
+	deleteErr error
+	kept      bool
+}
 
-	testCases := []struct {
-		name      string
-		saved     v1alpha1.Distribution
-		provider  v1alpha1.Provider
-		deleteErr error
-		kept      bool
-	}{
+func savedStateCases() []savedStateCase {
+	return []savedStateCase{
 		{name: "deleted", saved: v1alpha1.DistributionVanilla},
 		{
 			name:      "already-gone",
@@ -861,8 +860,14 @@ func TestDeleteRemovesTheSavedState(t *testing.T) {
 			kept:     true,
 		},
 	}
+}
 
-	for _, testCase := range testCases {
+// TestDeleteRemovesTheSavedState checks that a delete from the app leaves nothing behind that a new
+// cluster with the same name would be compared with, whether the cluster was still there or not.
+func TestDeleteRemovesTheSavedState(t *testing.T) {
+	t.Parallel()
+
+	for _, testCase := range savedStateCases() {
 		t.Run(testCase.name, func(t *testing.T) {
 			t.Parallel()
 

@@ -43,9 +43,9 @@ var ErrInvalidClusterName = errors.New(
 // persistedClusterSpec is the content of spec.json. The version sits beside the fields of the spec, so
 // a KSail from before the version still reads the file.
 type persistedClusterSpec struct {
-	Version int `json:"version"`
-
 	*v1alpha1.ClusterSpec
+
+	Version int `json:"version"`
 }
 
 // clusterStateDir returns the per-cluster state directory path for a given cluster name.
