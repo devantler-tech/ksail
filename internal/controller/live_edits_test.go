@@ -150,3 +150,30 @@ func TestLiveDriftFailedEditKeepsBaseline(t *testing.T) {
 		})
 	}
 }
+
+// Not every edit needs work on the nodes. Reading the nodes must resume after one that doesn't.
+func TestLiveDriftResumesAfterEditWithoutInfrastructureChanges(t *testing.T) {
+	t.Parallel()
+
+	nodes := &clusterupdate.NodeObservation{ControlPlanes: 1, Workers: 1}
+	prov := liveObserver(t, nodes)
+	prov.changes = 0
+	scheme := newScheme(t)
+	hub := newFakeClient(scheme, liveCluster())
+	reconciler := newReconcilerWith(scheme, hub, prov)
+	cluster := pollLive(t, reconciler)
+
+	cluster.Spec.Cluster.MetricsServer = v1alpha1.MetricsServerEnabled
+	cluster.Generation++
+	require.NoError(t, hub.Update(t.Context(), cluster))
+
+	edited := pollLive(t, reconciler)
+	assertEditPending(t, edited)
+	assert.Zero(t, prov.updateCalls)
+	assert.Equal(t, 1, prov.calls)
+
+	nodes.Workers--
+	stopped := pollLive(t, reconciler)
+	assert.Equal(t, 2, prov.calls)
+	assert.True(t, apimeta.IsStatusConditionTrue(stopped.Status.Conditions, "LiveDrift"))
+}
