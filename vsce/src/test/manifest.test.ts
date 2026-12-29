@@ -13,3 +13,10 @@ test("the Kubernetes view does not wait for a kubeconfig", () => {
     "vs-kubernetes.suppress-kubeconfig-not-found-alerts": true,
   });
 });
+
+test("the empty Kubernetes view offers the first cluster", () => {
+  const [welcome] = manifest.contributes.viewsWelcome;
+  assert.ok(manifest.activationEvents.includes(`onView:${welcome.view}`));
+  const [, command] = /^\[.+\]\(command:(.+)\)$/m.exec(welcome.contents) ?? [];
+  assert.ok(manifest.contributes.commands.some((entry: { command: string }) => entry.command === command));
+});
