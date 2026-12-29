@@ -1184,7 +1184,7 @@ func (p *Provisioner) diffConfig(
 		return nil, ErrMinimumControlPlanes
 	}
 
-	formatErr := p.checkConfigFormatAfterSkippedUpgrade(ctx, name)
+	formatErr := p.prepareConfigForUpdate(ctx, name, newSpec)
 	if formatErr != nil {
 		return nil, formatErr
 	}

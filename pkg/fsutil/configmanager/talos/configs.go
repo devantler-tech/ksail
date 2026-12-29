@@ -47,8 +47,10 @@ type Configs struct {
 	// endpoint is an optional override endpoint IP for cloud deployments (e.g., Hetzner public IP).
 	// When empty, the endpoint is calculated from networkCIDR.
 	endpoint string
-	// patches is stored for regeneration with a new name.
+	// patches keeps the original input for regeneration under another contract.
 	patches []Patch
+	// providerPatches keeps the contract-specific patches for external providers.
+	providerPatches []Patch
 	// nameOverride reapplies the selected name after configured patches during
 	// regeneration, without exporting those internal overrides to providers.
 	nameOverride bool
@@ -160,11 +162,6 @@ func NewDefaultConfigsWithExtensions(
 	patches := make([]Patch, 0, 1+len(additionalPatches))
 	patches = append(patches, allowSchedulingPatch)
 	patches = append(patches, additionalPatches...)
-
-	patches, err := migrateKubernetesPatchesForContract(patches, versionContract)
-	if err != nil {
-		return nil, fmt.Errorf("failed to migrate Kubernetes patches: %w", err)
-	}
 
 	return newConfigsWithFactory(
 		DefaultClusterName,
@@ -557,6 +554,21 @@ func (c *Configs) WithKubernetesVersion(version string) (*Configs, error) {
 	})
 }
 
+// WithVersionContract renders the original patches for the supplied Talos
+// release while preserving the bundle's PKI.
+func (c *Configs) WithVersionContract(contract *talosconfig.VersionContract) (*Configs, error) {
+	if contract == nil ||
+		c.versionContract != nil && c.versionContract.String() == contract.String() {
+		return c, nil
+	}
+
+	return c.regenerate(func(params *regenParams) error {
+		params.versionContract = contract
+
+		return c.preserveSecrets(params)
+	})
+}
+
 // ExtractSecrets extracts the secrets bundle from the current config for reuse.
 // Returns nil if the bundle or control plane config is not set, or an error if
 // the secrets bundle cannot be derived from the control plane config.
@@ -597,14 +609,7 @@ func (c *Configs) KubernetesVersion() string {
 // Internal cluster-name overrides used during bundle generation are excluded.
 // A copy is returned to prevent callers from mutating the internal state.
 func (c *Configs) Patches() []Patch {
-	if c.patches == nil {
-		return nil
-	}
-
-	result := make([]Patch, len(c.patches))
-	copy(result, c.patches)
-
-	return result
+	return slices.Clone(c.providerPatches)
 }
 
 // SchematicID returns the computed Talos Image Factory schematic ID.
@@ -806,16 +811,14 @@ func newConfigsWithFactory(
 	versionContract *talosconfig.VersionContract,
 	factory factoryConfig,
 ) (*Configs, error) {
-	return newConfigsWithEndpointAndSecrets(
-		clusterName,
-		kubernetesVersion,
-		networkCIDR,
-		"",
-		patches,
-		nil,
-		versionContract,
-		factory,
-	)
+	return newConfigsWithEndpointAndSecrets(regenParams{
+		name:              clusterName,
+		kubernetesVersion: kubernetesVersion,
+		networkCIDR:       networkCIDR,
+		patches:           patches,
+		versionContract:   versionContract,
+		factory:           factory,
+	})
 }
 
 // resolveControlPlaneIP determines the control plane IP from explicit endpoint or network CIDR.
@@ -913,20 +916,21 @@ func newConfigBundle(
 // an existing secrets bundle. This is used by WithEndpoint to regenerate configs with a new
 // endpoint without regenerating the PKI (CA, keys, tokens), which would cause certificate mismatches.
 // If versionContract is nil, it follows the tracked default Hetzner bootstrap ISO.
-func newConfigsWithEndpointAndSecrets(
-	clusterName string,
-	kubernetesVersion string,
-	networkCIDR string,
-	endpointIP string,
-	patches []Patch,
-	existingSecrets *secrets.Bundle,
-	versionContract *talosconfig.VersionContract,
-	factory factoryConfig,
-) (*Configs, error) {
+func newConfigsWithEndpointAndSecrets(params regenParams) (*Configs, error) {
 	// Default nil versionContract so the stored and generated values always match.
-	versionContract, err := resolveVersionContract(versionContract)
+	versionContract, err := resolveVersionContract(params.versionContract)
 	if err != nil {
 		return nil, err
+	}
+
+	migrated, err := migrateKubernetesPatchesForContract(params.patches, versionContract)
+	if err != nil {
+		return nil, fmt.Errorf("failed to migrate Kubernetes patches: %w", err)
+	}
+
+	patches := migrated
+	if params.nameOverride {
+		patches = appendFinalClusterNamePatches(patches, params.name)
 	}
 
 	scoped, err := scopePatchesForContract(patches, versionContract)
@@ -934,20 +938,20 @@ func newConfigsWithEndpointAndSecrets(
 		return nil, err
 	}
 
-	controlPlaneIP, err := resolveControlPlaneIP(endpointIP, networkCIDR)
+	controlPlaneIP, err := resolveControlPlaneIP(params.endpoint, params.networkCIDR)
 	if err != nil {
 		return nil, err
 	}
 
 	genOptions := append(buildBaseGenOptions(controlPlaneIP, versionContract), scoped.genOptions...)
-	if existingSecrets != nil {
-		genOptions = append(genOptions, generate.WithSecretsBundle(existingSecrets))
+	if params.secrets != nil {
+		genOptions = append(genOptions, generate.WithSecretsBundle(params.secrets))
 	}
 
 	configBundle, err := newConfigBundle(
-		clusterName,
+		params.name,
 		"https://"+net.JoinHostPort(controlPlaneIP, "6443"),
-		kubernetesVersion,
+		params.kubernetesVersion,
 		genOptions,
 		scoped,
 	)
@@ -955,22 +959,36 @@ func newConfigsWithEndpointAndSecrets(
 		return nil, err
 	}
 
-	schematic, err := applySchematic(configBundle, factory)
+	schematic, err := applySchematic(configBundle, params.factory)
 	if err != nil {
 		return nil, err
 	}
 
 	return &Configs{
-		Name:              clusterName,
+		Name:              params.name,
 		bundle:            configBundle,
-		kubernetesVersion: kubernetesVersion,
-		networkCIDR:       networkCIDR,
-		endpoint:          endpointIP,
-		patches:           patches,
+		kubernetesVersion: params.kubernetesVersion,
+		networkCIDR:       params.networkCIDR,
+		endpoint:          params.endpoint,
+		patches:           params.patches,
+		providerPatches:   migrated,
+		nameOverride:      params.nameOverride,
 		versionContract:   versionContract,
-		factory:           factory,
+		factory:           params.factory,
 		schematic:         schematic,
 	}, nil
+}
+
+// Role patches run after cluster patches. Clone the slice to keep the final
+// name overrides out of the list returned to external providers.
+func appendFinalClusterNamePatches(patches []Patch, name string) []Patch {
+	content := fmt.Appendf(nil, "cluster:\n  clusterName: %q\n", name)
+
+	return append(
+		slices.Clone(patches),
+		Patch{Path: "ksail-control-plane-name", Scope: PatchScopeControlPlane, Content: content},
+		Patch{Path: "ksail-worker-name", Scope: PatchScopeWorker, Content: content},
+	)
 }
 
 // validateLegacyKubeletImage reads the explicit pin. Talos's Image accessor
@@ -1096,10 +1114,7 @@ func (c *Configs) patchRoles(patcher func(cfg *v1alpha1.Config) error) error {
 	return nil
 }
 
-// regenParams bundles every input needed to regenerate a Configs bundle. It
-// replaces the 8-positional-parameter newConfigsWithEndpointAndSecrets call that
-// each With* method threaded by hand, so a new regeneration variant mutates a
-// named field instead of re-spelling the whole argument list.
+// regenParams contains the inputs for initial construction and regeneration.
 type regenParams struct {
 	name              string
 	nameOverride      bool
@@ -1153,40 +1168,7 @@ func (c *Configs) regenerate(mutate func(*regenParams) error) (*Configs, error) 
 		return nil, err
 	}
 
-	patches := params.patches
-	if params.nameOverride {
-		content := fmt.Appendf(nil, "cluster:\n  clusterName: %q\n", params.name)
-		// Role patches run after cluster patches. Reapply final name overrides
-		// for both roles on every regeneration, without changing the stored list.
-		patches = append(
-			slices.Clone(patches),
-			Patch{
-				Path:    "ksail-control-plane-name",
-				Scope:   PatchScopeControlPlane,
-				Content: content,
-			},
-			Patch{Path: "ksail-worker-name", Scope: PatchScopeWorker, Content: content},
-		)
-	}
-
-	updated, err := newConfigsWithEndpointAndSecrets(
-		params.name,
-		params.kubernetesVersion,
-		params.networkCIDR,
-		params.endpoint,
-		patches,
-		params.secrets,
-		params.versionContract,
-		params.factory,
-	)
-	if err != nil {
-		return nil, err
-	}
-
-	updated.patches = params.patches
-	updated.nameOverride = params.nameOverride
-
-	return updated, nil
+	return newConfigsWithEndpointAndSecrets(params)
 }
 
 // preserveSecrets extracts the current PKI into params.secrets so regeneration

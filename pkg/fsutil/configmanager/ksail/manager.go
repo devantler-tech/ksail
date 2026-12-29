@@ -42,6 +42,7 @@ type ConfigManager struct {
 	decoded                *capturingDecoder
 	typedFlags             map[string]string
 	skipTalosMachineConfig bool
+	existingCluster        bool
 	Writer                 io.Writer
 	command                *cobra.Command
 	// ConfigFile is the explicit config file path (from --config flag).
@@ -110,6 +111,15 @@ func NewCommandConfigManager(
 	manager.AddFlagsFromFields(cmd)
 
 	return manager
+}
+
+// ForExistingCluster keeps unpinned Docker Talos patches in the legacy
+// baseline during loading. The provisioner selects the running nodes'
+// version before comparing or applying the desired machine configuration.
+func (m *ConfigManager) ForExistingCluster() *ConfigManager {
+	m.existingCluster = true
+
+	return m
 }
 
 // Load loads the configuration with the specified options.
