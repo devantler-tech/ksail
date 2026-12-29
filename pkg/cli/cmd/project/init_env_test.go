@@ -226,3 +226,12 @@ func setBaseKustomizationFile(t *testing.T, root, kustomizationFile string) {
 	require.NoError(t, err)
 	require.NoError(t, os.WriteFile(filepath.Join(root, "ksail.yaml"), data, 0o600))
 }
+
+// The variable was dropped without a word, because a new project has no file with the setting (issue #9508).
+//
+//nolint:paralleltest // uses t.Setenv
+func TestInitFollowsTheVariableOfASetting(t *testing.T) {
+	t.Setenv("KSAIL_SPEC_CLUSTER_CNI", "Cilium")
+
+	assert.Contains(t, readWorkspaceFile(t, initWorkspace(t, ""), "ksail.yaml"), "cni: Cilium")
+}
