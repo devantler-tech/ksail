@@ -195,8 +195,8 @@ func TestVSCodePublicationIsIsolated(t *testing.T) {
 	}
 }
 
-// TestOpenVSXPublicationSendsTheReleasedPackage keeps the job for Open VSX skipped until it is
-// switched on, on the workflow's own identity, and on the file that the release carries.
+// TestOpenVSXPublicationSendsTheReleasedPackage keeps every step that reaches Open VSX skipped until
+// it is switched on, on the workflow's own identity, and on the file that the release carries.
 func TestOpenVSXPublicationSendsTheReleasedPackage(t *testing.T) {
 	t.Parallel()
 
@@ -205,7 +205,6 @@ func TestOpenVSXPublicationSendsTheReleasedPackage(t *testing.T) {
 	jobs := readReleaseJobs(t)
 	job := jobs[name]
 
-	assert.Equal(t, "vars.OPEN_VSX_PUBLISHING == 'true'", job.If)
 	assert.Equal(t, []string{"validate-release-ref", "vscode-extension"}, job.Needs)
 	assert.Equal(t, map[string]string{"contents": "read", "id-token": "write"}, job.Permissions)
 	assert.False(t, job.ContinueOnError, "a failed publication must turn the run red")
@@ -226,6 +225,10 @@ func TestOpenVSXPublicationSendsTheReleasedPackage(t *testing.T) {
 			`ksail_"${GITHUB_REF_NAME#v}".vsix`,
 		publish.Run,
 	)
+
+	for _, step := range []harnessStep{install, download, publish} {
+		assert.Contains(t, step.If, "vars.OPEN_VSX_PUBLISHING == 'true' && ", step.Name)
+	}
 
 	for other := range jobs {
 		assert.NotContainsf(t, jobs[other].Needs, name, "%s must not wait for Open VSX", other)

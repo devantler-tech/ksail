@@ -522,10 +522,9 @@ jobs:
   # (devantler-tech/ksail#9434). Like the Marketplace, Open VSX trusts this workflow's identity, so no
   # token is stored. It only does so once the namespace has a first version, published by hand, and
   # this workflow as a trusted publisher: until then the repository variable OPEN_VSX_PUBLISHING is
-  # unset and the job is skipped. Nothing depends on this job.
+  # unset and the steps that publish are skipped. Nothing depends on this job.
   open-vsx:
     name: 📤 Publish VSCode Extension to Open VSX
-    if: vars.OPEN_VSX_PUBLISHING == 'true'
     needs: [validate-release-ref, vscode-extension]
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -549,17 +548,17 @@ jobs:
           proof: ${{ needs.validate-release-ref.outputs.replay-proof }}
 
       - name: ⚙️ Setup Node.js
-        if: needs.validate-release-ref.outputs.release-mode == 'build'
+        if: vars.OPEN_VSX_PUBLISHING == 'true' && needs.validate-release-ref.outputs.release-mode == 'build'
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v6.4.0 # zizmor: ignore[cache-poisoning]
         with:
           node-version: "24"
 
       - name: 📦 Install the publisher without running install scripts
-        if: needs.validate-release-ref.outputs.release-mode == 'build'
+        if: vars.OPEN_VSX_PUBLISHING == 'true' && needs.validate-release-ref.outputs.release-mode == 'build'
         run: npm ci --ignore-scripts
 
       - name: 📥 Download the released VSIX
-        if: needs.validate-release-ref.outputs.release-mode == 'build'
+        if: vars.OPEN_VSX_PUBLISHING == 'true' && needs.validate-release-ref.outputs.release-mode == 'build'
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: release-vscode
@@ -567,7 +566,7 @@ jobs:
 
       # A rerun finds the version that an earlier attempt published, and leaves it alone.
       - name: 📤 Publish to Open VSX
-        if: needs.validate-release-ref.outputs.release-mode == 'build'
+        if: vars.OPEN_VSX_PUBLISHING == 'true' && needs.validate-release-ref.outputs.release-mode == 'build'
         run: npx --no-install ovsx publish --trusted-publishing --skip-duplicate ksail_"${GITHUB_REF_NAME#v}".vsix
 
       - name: ♻️ Reuse verified publication
