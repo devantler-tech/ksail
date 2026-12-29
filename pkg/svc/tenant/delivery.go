@@ -31,6 +31,8 @@ type DeliverPROptions struct {
 	Register bool
 	// KustomizationPath is the explicit path to kustomization.yaml (optional; auto-discovers if empty).
 	KustomizationPath string
+	// ArgoCDRBACCMPath is the shared ConfigMap file updated during Argo CD registration.
+	ArgoCDRBACCMPath string
 }
 
 // DeliverPR orchestrates delivering tenant changes as a pull request:
@@ -136,10 +138,19 @@ func collectFiles(ctx context.Context, opts DeliverPROptions) (map[string][]byte
 		return nil, fmt.Errorf("collecting tenant files: %w", err)
 	}
 
-	if opts.Register {
-		kErr := collectKustomizationFile(files, opts.OutputDir, opts.KustomizationPath, repoRoot)
-		if kErr != nil {
-			return nil, kErr
+	if !opts.Register {
+		return files, nil
+	}
+
+	kErr := collectKustomizationFile(files, opts.OutputDir, opts.KustomizationPath, repoRoot)
+	if kErr != nil {
+		return nil, kErr
+	}
+
+	if opts.ArgoCDRBACCMPath != "" {
+		rbacErr := collectDeliveryFile(files, opts.ArgoCDRBACCMPath, repoRoot)
+		if rbacErr != nil {
+			return nil, fmt.Errorf("collecting Argo CD RBAC ConfigMap: %w", rbacErr)
 		}
 	}
 
@@ -159,17 +170,26 @@ func collectKustomizationFile(
 		kustomizationPath = found
 	}
 
-	kContent, err := fsutil.ReadFileSafe(repoRoot, kustomizationPath)
+	err := collectDeliveryFile(files, kustomizationPath, repoRoot)
 	if err != nil {
-		return fmt.Errorf("reading kustomization.yaml: %w", err)
+		return fmt.Errorf("collecting kustomization.yaml: %w", err)
 	}
 
-	kRelPath, err := safeRelPath(repoRoot, kustomizationPath)
+	return nil
+}
+
+func collectDeliveryFile(files map[string][]byte, path, repoRoot string) error {
+	content, err := fsutil.ReadFileSafe(repoRoot, path)
 	if err != nil {
 		return err
 	}
 
-	files[filepath.ToSlash(kRelPath)] = kContent
+	relPath, err := safeRelPath(repoRoot, path)
+	if err != nil {
+		return err
+	}
+
+	files[filepath.ToSlash(relPath)] = content
 
 	return nil
 }
