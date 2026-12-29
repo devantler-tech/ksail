@@ -2,7 +2,7 @@
  * KSail module exports
  */
 
-export { getBinaryPath, isBinaryAvailable, runKsailCommand, type KSailResult } from "./binary.js";
+export { ensureBinary, getBinaryPath, isBinaryAvailable, runKsailCommand, type KSailResult } from "./binary.js";
 
 export {
   backupCluster, clusterInfo, createCluster, deleteCluster,

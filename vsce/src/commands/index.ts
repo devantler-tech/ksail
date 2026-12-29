@@ -16,6 +16,7 @@ import {
   clusterInfo,
   createCluster,
   deleteCluster,
+  ensureBinary,
   getBinaryPath,
   initCluster,
   listClusters,
@@ -157,6 +158,7 @@ export function registerCommands(deps: CommandDeps): void {
   context.subscriptions.push(
     vscode.commands.registerCommand("ksail.cluster.init", async () => {
       try {
+        if (!await ensureBinary()) {return;}
         // Run multi-step wizard
         const options = await runClusterInitWizard();
         if (!options) { return; }
@@ -189,6 +191,7 @@ export function registerCommands(deps: CommandDeps): void {
   context.subscriptions.push(
     vscode.commands.registerCommand("ksail.cluster.create", async () => {
       try {
+        if (!await ensureBinary()) {return;}
         // Run multi-step wizard
         const options = await runClusterCreateWizard();
         if (!options) { return; }

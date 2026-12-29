@@ -15,7 +15,7 @@
 import * as vscode from "vscode";
 import * as k8s from "vscode-kubernetes-tools-api";
 import { registerCommands } from "./commands/index.js";
-import { isBinaryAvailable } from "./ksail/index.js";
+import { ensureBinary } from "./ksail/index.js";
 import {
   createKSailCloudProvider,
   createKSailClusterProvider,
@@ -61,13 +61,8 @@ export async function activate(
   context.subscriptions.push(createKSailConfigWatcher());
   context.subscriptions.push(createConfigChangeListener());
 
-  // Check if KSail binary is available
-  const binaryAvailable = await isBinaryAvailable();
-  if (!binaryAvailable) {
-    outputChannel.appendLine(
-      "Warning: KSail binary not found. Please install KSail or configure ksail.binaryPath."
-    );
-  }
+  // A slow version check must not hold up activation.
+  void ensureBinary();
 
   // ── Kubernetes Extension: KubectlV1 API ──
   const kubectlAPI = await k8s.extension.kubectl.v1;
@@ -120,6 +115,12 @@ export async function activate(
       clusterExplorerAPI.api.refresh();
     }
   };
+
+  context.subscriptions.push(vscode.workspace.onDidChangeConfiguration(async (event) => {
+    if (event.affectsConfiguration("ksail.binaryPath") && await ensureBinary()) {
+      refreshAllViews();
+    }
+  }));
 
   // Register with the Kubernetes extension's Cluster Provider ("Create Cluster" wizard)
   const clusterProviderAPI = await k8s.extension.clusterProvider.v1;
