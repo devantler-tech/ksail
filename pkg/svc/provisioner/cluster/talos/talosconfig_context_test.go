@@ -20,7 +20,14 @@ func TestOpenClusterTalosconfigSelectsTheClustersContext(t *testing.T) {
 		want     string
 	}{
 		"another cluster was created last": {
-			contexts: []string{"one", "two", "three"}, current: "three", cluster: "two", want: "two",
+			contexts: []string{
+				"one",
+				"two",
+				"three",
+			},
+			current: "three",
+			cluster: "two",
+			want:    "two",
 		},
 		"the cluster is current": {
 			contexts: []string{"one", "two"}, current: "two", cluster: "two", want: "two",
