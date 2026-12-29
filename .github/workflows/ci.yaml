@@ -787,7 +787,7 @@ jobs:
       || (github.event_name == 'pull_request'
       && github.event.pull_request.head.repo.full_name == github.repository
       && needs.changes.outputs.govuln-allowlist == 'true')
-    uses: devantler-tech/.github/.github/workflows/validate-go-project.yaml@2b9c0ed7b7cf71bed1090b3902d317caed8524c0 # v28.3.2
+    uses: devantler-tech/.github/.github/workflows/validate-go-project.yaml@a1cb0d83493c0f146879ef580c169a7868c61ff1 # v28.9.0
     # The canonical defaults make a default-branch run answer "did the check run" rather than
     # "did the diff touch a Go file". On main the branch's green IS the protection
     # signal, so a path filter that skips the suite or the scan leaves main green
@@ -2258,7 +2258,7 @@ jobs:
       # This job already waits for the producer. Reuse its exact sealed bytes
       # instead of restoring Go modules or compiling again after cache eviction.
       - name: 📥 Restore KSail binary
-        uses: devantler-tech/ksail/.github/actions/restore-ksail-binary@c7d7665075a4ebdf9fb5881002426fa7bcc5da9f
+        uses: devantler-tech/ksail/.github/actions/restore-ksail-binary@a393ec3605f54040b4c20c4ab717c141d550a60e
         with:
           artifact-id: ${{ needs.build-artifact.outputs.artifact-id }}
           binary-sha256: ${{ needs.build-artifact.outputs.binary-sha256 }}
@@ -2566,7 +2566,7 @@ jobs:
         timeout-minutes: 1
         continue-on-error: true
         # Pin the identical published action until actionlint supports $/ references.
-        uses: devantler-tech/ksail/.github/actions/restore-ksail-binary@c7d7665075a4ebdf9fb5881002426fa7bcc5da9f
+        uses: devantler-tech/ksail/.github/actions/restore-ksail-binary@a393ec3605f54040b4c20c4ab717c141d550a60e
         with:
           artifact-id: ${{ needs.build-artifact.outputs.artifact-id }}
           binary-sha256: ${{ needs.build-artifact.outputs.binary-sha256 }}
@@ -2576,7 +2576,7 @@ jobs:
         if: steps.ksail-binary.outcome == 'failure'
         timeout-minutes: 1
         continue-on-error: true
-        uses: devantler-tech/ksail/.github/actions/restore-ksail-binary@c7d7665075a4ebdf9fb5881002426fa7bcc5da9f
+        uses: devantler-tech/ksail/.github/actions/restore-ksail-binary@a393ec3605f54040b4c20c4ab717c141d550a60e
         with:
           artifact-id: ${{ needs.build-artifact.outputs.artifact-id }}
           binary-sha256: ${{ needs.build-artifact.outputs.binary-sha256 }}
@@ -2584,7 +2584,7 @@ jobs:
       - name: 🔁 Restore KSail binary a last time
         if: steps.ksail-binary-again.outcome == 'failure'
         timeout-minutes: 20
-        uses: devantler-tech/ksail/.github/actions/restore-ksail-binary@c7d7665075a4ebdf9fb5881002426fa7bcc5da9f
+        uses: devantler-tech/ksail/.github/actions/restore-ksail-binary@a393ec3605f54040b4c20c4ab717c141d550a60e
         with:
           artifact-id: ${{ needs.build-artifact.outputs.artifact-id }}
           binary-sha256: ${{ needs.build-artifact.outputs.binary-sha256 }}
@@ -3226,7 +3226,7 @@ jobs:
         with:
           persist-credentials: false
       - name: 🧹 Free runner disk
-        uses: devantler-tech/ksail/.github/actions/free-disk-space@c7d7665075a4ebdf9fb5881002426fa7bcc5da9f
+        uses: devantler-tech/ksail/.github/actions/free-disk-space@a393ec3605f54040b4c20c4ab717c141d550a60e
       - name: ⚙️ Setup Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
@@ -3318,14 +3318,14 @@ jobs:
     name: Retired repository links
     permissions:
       contents: read
-    uses: devantler-tech/.github/.github/workflows/validate-retired-repo-links.yaml@2b9c0ed7b7cf71bed1090b3902d317caed8524c0 # v28.3.2
+    uses: devantler-tech/.github/.github/workflows/validate-retired-repo-links.yaml@a1cb0d83493c0f146879ef580c169a7868c61ff1 # v28.9.0
 
   megalinter:
     name: MegaLinter
     if: ${{ !inputs.run_local_recovery_trial }}
     permissions:
       contents: read
-    uses: devantler-tech/.github/.github/workflows/validate-megalinter.yaml@2b9c0ed7b7cf71bed1090b3902d317caed8524c0 # v28.3.2
+    uses: devantler-tech/.github/.github/workflows/validate-megalinter.yaml@a1cb0d83493c0f146879ef580c169a7868c61ff1 # v28.9.0
     with:
       flavor: go
       use-current-actionlint: true
