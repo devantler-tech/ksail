@@ -14,7 +14,8 @@ func ExportResolveKustomizationPath(
 
 //nolint:gochecknoglobals // export_test.go pattern requires global variables to expose internal functions
 var (
-	ExportAddResource = addResource
+	ExportAddResource    = addResource
+	ExportWriteManifests = writeManifests
 	//nolint:gochecknoglobals // export_test.go pattern exposes internal helpers as globals.
 	ExportRemoveResource         = removeResource
 	ExportHasDuplicateNamespaces = hasDuplicateNamespaces
