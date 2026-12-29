@@ -229,7 +229,7 @@ func setBaseKustomizationFile(t *testing.T, root, kustomizationFile string) {
 
 // The variable was dropped without a word, because a new project has no file with the setting (issue #9508).
 //
-//nolint:paralleltest // uses t.Setenv
+
 func TestInitFollowsTheVariableOfASetting(t *testing.T) {
 	t.Setenv("KSAIL_SPEC_CLUSTER_CNI", "Cilium")
 
