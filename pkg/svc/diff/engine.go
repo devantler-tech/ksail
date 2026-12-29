@@ -311,6 +311,26 @@ func (e *Engine) CheckChartValues(
 	})
 }
 
+// CheckStoppedWorkloads appends an in-place change under field when workloads of an installed
+// KSail-managed component are gone from the cluster or scaled to 0 (ksail#9462).
+func (e *Engine) CheckStoppedWorkloads(
+	field, component string,
+	stopped []string,
+	result *clusterupdate.UpdateResult,
+) {
+	if len(stopped) == 0 {
+		return
+	}
+
+	routeChange(result, clusterupdate.Change{
+		Field:    field,
+		OldValue: strings.Join(stopped, ", ") + " not running",
+		NewValue: "running",
+		Category: clusterupdate.ChangeCategoryInPlace,
+		Reason:   fmt.Sprintf("the %s release can be installed again in-place", component),
+	})
+}
+
 // fieldRule describes how to diff a single scalar field.
 type fieldRule struct {
 	field    string

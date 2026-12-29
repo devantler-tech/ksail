@@ -317,6 +317,30 @@ func sameObject(tracked, object trackedResource, releaseNamespace string) bool {
 func (c *Client) releaseResources(
 	ctx context.Context, config *rest.Config, releaseName, namespace string,
 ) ([]trackedResource, error) {
+	records, err := releaseRecords(ctx, config, releaseName, namespace)
+	if err != nil {
+		return nil, err
+	}
+
+	var resources []trackedResource
+
+	for _, record := range records {
+		declared, err := manifestResources(record.Manifest)
+		if err != nil {
+			return nil, err
+		}
+
+		resources = append(resources, declared...)
+	}
+
+	return resources, nil
+}
+
+// releaseRecords reads the latest and the deployed record of the release from the release storage
+// the way Helm does, within the caller's deadline.
+func releaseRecords(
+	ctx context.Context, config *rest.Config, releaseName, namespace string,
+) ([]*v1.Release, error) {
 	bounded := rest.CopyConfig(config)
 	bounded.Timeout = releaseManifestReadTimeout
 
@@ -346,18 +370,7 @@ func (c *Client) releaseResources(
 		return nil, fmt.Errorf("read the records of release %q: %w", releaseName, err)
 	}
 
-	var resources []trackedResource
-
-	for _, record := range records {
-		declared, err := manifestResources(record.Manifest)
-		if err != nil {
-			return nil, err
-		}
-
-		resources = append(resources, declared...)
-	}
-
-	return resources, nil
+	return records, nil
 }
 
 // latestAndDeployedRecords returns the latest record of a release and, when that record is not
@@ -399,19 +412,40 @@ func newerRecord(current, candidate *v1.Release) *v1.Release {
 	return current
 }
 
-// manifestResources lists the objects a rendered release manifest declares. Helm installs the
-// items of a List document, and Argo CD tracks those items, so a List is flattened.
+// manifestResources identifies the objects a rendered release manifest declares.
 func manifestResources(manifest string) ([]trackedResource, error) {
+	objects, err := manifestObjects(manifest)
+	if err != nil {
+		return nil, err
+	}
+
+	resources := make([]trackedResource, 0, len(objects))
+
+	for _, object := range objects {
+		resources = append(resources, trackedResource{
+			Group:     object.GroupVersionKind().Group,
+			Kind:      object.GetKind(),
+			Namespace: object.GetNamespace(),
+			Name:      object.GetName(),
+		})
+	}
+
+	return resources, nil
+}
+
+// manifestObjects returns the objects a rendered release manifest declares. Helm installs the
+// items of a List document, and Argo CD tracks those items, so a List is flattened.
+func manifestObjects(manifest string) ([]*unstructured.Unstructured, error) {
 	decoder := utilyaml.NewYAMLOrJSONDecoder(strings.NewReader(manifest), len(manifest)+1)
 
-	var resources []trackedResource
+	var objects []*unstructured.Unstructured
 
 	for {
 		var object unstructured.Unstructured
 
 		err := decoder.Decode(&object.Object)
 		if errors.Is(err, io.EOF) {
-			return resources, nil
+			return objects, nil
 		}
 
 		if err != nil {
@@ -422,7 +456,7 @@ func manifestResources(manifest string) ([]trackedResource, error) {
 			continue
 		}
 
-		resources, err = appendDeclared(resources, &object)
+		objects, err = appendDeclared(objects, &object)
 		if err != nil {
 			return nil, fmt.Errorf("parse the release manifest: %w", err)
 		}
@@ -431,15 +465,10 @@ func manifestResources(manifest string) ([]trackedResource, error) {
 
 // appendDeclared appends an object, or each item of a List, to the declared objects.
 func appendDeclared(
-	resources []trackedResource, object *unstructured.Unstructured,
-) ([]trackedResource, error) {
+	objects []*unstructured.Unstructured, object *unstructured.Unstructured,
+) ([]*unstructured.Unstructured, error) {
 	if !object.IsList() {
-		return append(resources, trackedResource{
-			Group:     object.GroupVersionKind().Group,
-			Kind:      object.GetKind(),
-			Namespace: object.GetNamespace(),
-			Name:      object.GetName(),
-		}), nil
+		return append(objects, object), nil
 	}
 
 	err := object.EachListItem(func(item runtime.Object) error {
@@ -450,7 +479,7 @@ func appendDeclared(
 
 		var err error
 
-		resources, err = appendDeclared(resources, entry)
+		objects, err = appendDeclared(objects, entry)
 
 		return err
 	})
@@ -458,5 +487,5 @@ func appendDeclared(
 		return nil, fmt.Errorf("read the items of a List document: %w", err)
 	}
 
-	return resources, nil
+	return objects, nil
 }
