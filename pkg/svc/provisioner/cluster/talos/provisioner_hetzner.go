@@ -1430,14 +1430,9 @@ func (p *Provisioner) createHetznerCluster(ctx context.Context, clusterName stri
 
 	_, _ = fmt.Fprintf(p.logWriter, "Creating Talos cluster %q on Hetzner Cloud...\n", clusterName)
 
-	// Check if cluster already exists
-	exists, err := hzProvider.NodesExist(ctx, clusterName)
+	err = p.checkNewHetznerCluster(ctx, hzProvider, clusterName)
 	if err != nil {
-		return fmt.Errorf("failed to check if cluster exists: %w", err)
-	}
-
-	if exists {
-		return fmt.Errorf("%w: %s", ErrClusterAlreadyExists, clusterName)
+		return err
 	}
 
 	snapshotImageID, err := p.ensureSnapshotImage(ctx, clusterName)
@@ -1479,6 +1474,29 @@ func (p *Provisioner) createHetznerCluster(ctx context.Context, clusterName stri
 		"\nSuccessfully created Talos cluster %q on Hetzner Cloud\n",
 		clusterName,
 	)
+
+	return nil
+}
+
+// checkNewHetznerCluster refuses a cluster before anything is made for it, such as a paid snapshot.
+func (p *Provisioner) checkNewHetznerCluster(
+	ctx context.Context,
+	hzProvider *hetzner.Provider,
+	clusterName string,
+) error {
+	err := hetzner.CheckNetworkName(p.hetznerOpts.NetworkName, clusterName)
+	if err != nil {
+		return fmt.Errorf("check network name: %w", err)
+	}
+
+	exists, err := hzProvider.NodesExist(ctx, clusterName)
+	if err != nil {
+		return fmt.Errorf("failed to check if cluster exists: %w", err)
+	}
+
+	if exists {
+		return fmt.Errorf("%w: %s", ErrClusterAlreadyExists, clusterName)
+	}
 
 	return nil
 }

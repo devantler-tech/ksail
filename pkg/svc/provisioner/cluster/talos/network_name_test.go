@@ -42,3 +42,26 @@ func TestAnotherHetznerNetworkNameIsRefused(t *testing.T) {
 	require.ErrorContains(t, err, "lab-network")
 	assert.Zero(t, requests.Load())
 }
+
+// A refused name must not leave anything behind, such as a paid snapshot of the Talos image.
+func TestCreateRefusesAnotherHetznerNetworkNameFirst(t *testing.T) {
+	t.Parallel()
+
+	var requests atomic.Int32
+
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, _ *http.Request) {
+		requests.Add(1)
+		writer.WriteHeader(http.StatusInternalServerError)
+	}))
+	t.Cleanup(server.Close)
+
+	provisioner := talosprovisioner.NewProvisioner(nil, &talosprovisioner.Options{}).
+		WithHetznerOptions(v1alpha1.OptionsHetzner{NetworkName: "shared"}).
+		WithInfraProvider(hetzner.NewProvider(
+			hcloud.NewClient(hcloud.WithEndpoint(server.URL), hcloud.WithToken("test-token")),
+		))
+
+	err := provisioner.Create(t.Context(), "lab")
+	require.ErrorIs(t, err, hetzner.ErrNetworkNameNotUsed)
+	assert.Zero(t, requests.Load())
+}
