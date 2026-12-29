@@ -3348,6 +3348,14 @@ jobs:
       contents: read
     uses: devantler-tech/.github/.github/workflows/validate-retired-repo-links.yaml@a1cb0d83493c0f146879ef580c169a7868c61ff1 # v28.9.0
 
+  check-installed-skills:
+    name: Check installed skills
+    if: ${{ github.event_name == 'pull_request' || github.event_name == 'merge_group' }}
+    permissions:
+      contents: read
+      pull-requests: read
+    uses: devantler-tech/.github/.github/workflows/check-installed-skills.yaml@d2bae75adeb1fab449054fa54f63bb6eb3f90c6b # v28.14.3
+
   megalinter:
     name: MegaLinter
     if: ${{ !inputs.run_local_recovery_trial }}
@@ -3367,6 +3375,7 @@ jobs:
     needs:
       [
         retired-repo-links,
+        check-installed-skills,
         megalinter,
         changes,
         ci-go,
@@ -3413,6 +3422,7 @@ jobs:
           check-workflow-startup: ${{ contains(fromJSON('["pull_request","push","merge_group"]'), github.event_name) }}
           job-results: >-
             ${{ needs.retired-repo-links.result }}
+            ${{ (github.event_name == 'pull_request' || github.event_name == 'merge_group') && (needs.check-installed-skills.result == 'success' && 'success' || 'failure') || 'skipped' }}
             ${{ !inputs.run_local_recovery_trial && (needs.megalinter.result == 'success' && 'success' || 'failure') || 'skipped' }}
             ${{ needs.changes.result }}
             ${{ needs.ci-go.result }}
