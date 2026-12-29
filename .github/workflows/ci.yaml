@@ -455,6 +455,8 @@ jobs:
               - '.github/actions/cleanup-hetzner/**'
               - '.github/scripts/verify-hetzner-absence.sh'
               - '.github/scripts/verify-hetzner-absence.test.sh'
+              - '.github/scripts/report-failed-hetzner-cleanup.sh'
+              - '.github/scripts/report-failed-hetzner-cleanup.test.sh'
               - '.github/workflows/verify-hetzner-absence.yaml'
               - '.github/workflows/ci.yaml'
             gitops-assert-scripts:
@@ -685,6 +687,13 @@ jobs:
           .github/actions/cleanup-hetzner/cleanup-hetzner.test.sh
           shellcheck .github/scripts/verify-hetzner-absence.sh .github/scripts/verify-hetzner-absence.test.sh
           bash .github/scripts/verify-hetzner-absence.test.sh
+
+      - name: 📣 Verify a failed cleanup is reported once, without names
+        run: |
+          shellcheck \
+            .github/scripts/report-failed-hetzner-cleanup.sh \
+            .github/scripts/report-failed-hetzner-cleanup.test.sh
+          .github/scripts/report-failed-hetzner-cleanup.test.sh
 
   gitops-assert-scripts:
     name: 🔐 Validate GitOps And Workload Guards
