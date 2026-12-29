@@ -455,8 +455,8 @@ jobs:
               - '.github/actions/cleanup-hetzner/**'
               - '.github/scripts/verify-hetzner-absence.sh'
               - '.github/scripts/verify-hetzner-absence.test.sh'
-              - '.github/scripts/verify-nested-api-grant.sh'
-              - '.github/scripts/verify-nested-api-grant.test.sh'
+              - '.github/scripts/report-failed-hetzner-cleanup.sh'
+              - '.github/scripts/report-failed-hetzner-cleanup.test.sh'
               - '.github/workflows/verify-hetzner-absence.yaml'
               - '.github/workflows/ci.yaml'
             gitops-assert-scripts:
