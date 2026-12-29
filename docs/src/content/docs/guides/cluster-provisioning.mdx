@@ -58,6 +58,9 @@ If the new Talos version cannot run the pinned Kubernetes version, or the one th
 error names the oldest version that fits. Pin Talos to the version you have, upgrade Kubernetes, and then upgrade Talos. For a
 cluster that is far behind, KSail tells you to pin a Talos version in between first.
 
+On Hetzner, KSail upgrades only to Talos minor versions that it knows, because it cannot tell which Kubernetes versions a newer one runs. An
+update without a Talos pin ends before such a version and says so, and a pin on one is refused. Update KSail first.
+
 ## Drift Detection
 
 `ksail cluster diff` compares the desired configuration in `ksail.yaml` against the live cluster state and reports any drift — without applying changes. Use it in CI pipelines or monitoring workflows to catch unintended drift early.
