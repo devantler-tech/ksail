@@ -6,7 +6,6 @@ import (
 	"time"
 
 	"github.com/devantler-tech/ksail/v7/pkg/fsutil"
-	clientconfig "github.com/siderolabs/talos/pkg/machinery/client/config"
 	"github.com/siderolabs/talos/pkg/provision"
 	"github.com/siderolabs/talos/pkg/provision/access"
 )
@@ -64,7 +63,7 @@ func (p *Provisioner) waitForDockerClusterReadyAfterStart(
 		return fmt.Errorf("failed to expand talosconfig path: %w", err)
 	}
 
-	talosConfig, err := clientconfig.Open(talosconfigPath)
+	talosConfig, err := OpenClusterTalosconfig(talosconfigPath, clusterName)
 	if err != nil {
 		return fmt.Errorf("failed to load talosconfig: %w", err)
 	}

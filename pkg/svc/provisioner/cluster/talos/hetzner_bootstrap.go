@@ -321,7 +321,7 @@ func (p *Provisioner) waitForHetznerClusterReadyAfterStart(
 	}
 
 	// Load TalosConfig from disk (since we don't have the config bundle during start)
-	talosConfig, err := clientconfig.Open("")
+	talosConfig, err := OpenClusterTalosconfig("", clusterName)
 	if err != nil {
 		return fmt.Errorf("failed to load talosconfig: %w", err)
 	}
