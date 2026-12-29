@@ -7,11 +7,10 @@
  */
 
 import * as vscode from "vscode";
+import { writtenContext } from "../ksail/contexts.js";
 import type { CloudExplorerV1, KubectlV1 } from "vscode-kubernetes-tools-api";
 import {
-  detectClusterStatus,
   listClusters,
-  resolveContext,
   type ClusterStatus,
 } from "../ksail/index.js";
 
@@ -25,15 +24,19 @@ export interface KSailCloudCluster {
   readonly status: ClusterStatus;
 }
 
+type CloudNode = KSailCloudCluster | vscode.TreeItem;
+
 /**
  * TreeDataProvider for KSail clusters in the Kubernetes Cloud Explorer.
  */
-export class KSailCloudTreeDataProvider implements vscode.TreeDataProvider<KSailCloudCluster> {
+export class KSailCloudTreeDataProvider implements vscode.TreeDataProvider<CloudNode> {
   private _onDidChangeTreeData = new vscode.EventEmitter<KSailCloudCluster | undefined | null | void>();
   readonly onDidChangeTreeData = this._onDidChangeTreeData.event;
 
   private clusters: KSailCloudCluster[] = [];
   private isLoading = false;
+  private refreshPending = false;
+  private loadError?: string;
 
   constructor(private outputChannel: vscode.OutputChannel) {
     this.loadClusters();
@@ -45,6 +48,8 @@ export class KSailCloudTreeDataProvider implements vscode.TreeDataProvider<KSail
 
   private async loadClusters(): Promise<void> {
     if (this.isLoading) {
+      // Creation can finish while the initial (empty) list is still in flight.
+      this.refreshPending = true;
       return;
     }
     this.isLoading = true;
@@ -52,44 +57,32 @@ export class KSailCloudTreeDataProvider implements vscode.TreeDataProvider<KSail
     try {
       const clusterList = await listClusters(this.outputChannel);
 
-      // Initial load with unknown status
       this.clusters = clusterList.map((c) => ({
         name: c.name,
         provider: c.provider,
         distribution: c.distribution,
         status: c.status ?? "unknown",
       }));
-      this._onDidChangeTreeData.fire();
-
-      // Detect status in parallel, then update
-      const statusPromises = clusterList.map(async (cluster) => {
-        try {
-          return await detectClusterStatus(cluster.name, cluster.provider);
-        } catch {
-          return "unknown" as ClusterStatus;
-        }
-      });
-
-      const statuses = await Promise.all(statusPromises);
-      this.clusters = clusterList.map((c, i) => ({
-        name: c.name,
-        provider: c.provider,
-        distribution: c.distribution,
-        status: statuses[i],
-      }));
-      this._onDidChangeTreeData.fire();
+      this.loadError = undefined;
     } catch (error) {
-      this.outputChannel.appendLine(
-        `Failed to load clusters: ${error instanceof Error ? error.message : String(error)}`
-      );
+      this.loadError = error instanceof Error ? error.message : String(error);
+      this.outputChannel.appendLine(`Failed to load clusters: ${this.loadError}`);
       this.clusters = [];
-      this._onDidChangeTreeData.fire();
     } finally {
       this.isLoading = false;
+      if (this.refreshPending) {
+        this.refreshPending = false;
+        this.refresh();
+      } else {
+        this._onDidChangeTreeData.fire();
+      }
     }
   }
 
-  getTreeItem(element: KSailCloudCluster): vscode.TreeItem {
+  getTreeItem(element: CloudNode): vscode.TreeItem {
+    if (!("name" in element)) {
+      return element;
+    }
     const item = new vscode.TreeItem(element.name, vscode.TreeItemCollapsibleState.None);
 
     // Status-based icon
@@ -101,28 +94,35 @@ export class KSailCloudTreeDataProvider implements vscode.TreeDataProvider<KSail
       item.iconPath = new vscode.ThemeIcon("server");
     }
 
-    // Provider as description
-    item.description = element.provider.charAt(0).toUpperCase() + element.provider.slice(1);
+    const provider = element.provider.charAt(0).toUpperCase() + element.provider.slice(1);
+    const status = element.status.charAt(0).toUpperCase() + element.status.slice(1);
+    item.description = provider ? `${provider} · ${status}` : status;
 
     // Context value for menus + kubeconfig support
     const kubeconfigCtx = "kubernetes.providesKubeconfig";
     item.contextValue = `ksail-cluster-${element.status} ${kubeconfigCtx}`;
 
-    const statusText = element.status === "unknown"
-      ? "Status: Unknown"
-      : `Status: ${element.status === "running" ? "Running" : "Stopped"}`;
-
     item.tooltip = new vscode.MarkdownString(
       `**${element.name}**\n\n` +
-      `- Provider: ${element.provider}\n` +
-      `- ${statusText}`
+      `- Provider: ${provider || "Unknown"}\n` +
+      `- Status: ${status}`
     );
 
     return item;
   }
 
-  getChildren(): KSailCloudCluster[] {
-    return this.clusters;
+  getChildren(): CloudNode[] {
+    if (this.clusters.length || this.isLoading) {
+      return this.clusters;
+    }
+    const item = new vscode.TreeItem(
+      this.loadError ? "Could not load clusters. Show Output" : "No clusters. Create Cluster"
+    );
+    item.tooltip = this.loadError;
+    item.command = this.loadError
+      ? { title: "Show Output", command: "ksail.showOutput" }
+      : { title: "Create Cluster", command: "ksail.cluster.create" };
+    return [item];
   }
 }
 
@@ -143,7 +143,13 @@ export function createKSailCloudProvider(
     treeDataProvider,
     async getKubeconfigYaml(cluster: KSailCloudCluster): Promise<string | undefined> {
       try {
-        const contextName = resolveContext(cluster.name, cluster.distribution);
+        const contextName = cluster.provider ? writtenContext(cluster) : cluster.name;
+        if (!contextName) {
+          vscode.window.showErrorMessage(
+            `No known context for "${cluster.name}". Open its context in the Kubernetes view instead.`
+          );
+          return undefined;
+        }
 
         // Validate context name to prevent command injection
         if (!/^[\w@._-]+$/.test(contextName)) {

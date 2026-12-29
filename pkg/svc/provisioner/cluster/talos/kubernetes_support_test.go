@@ -20,3 +20,14 @@ func TestSupportsKubernetesVersion(t *testing.T) {
 	assert.True(t, provisioner.SupportsKubernetesVersion("v1.1.0", "v1.25.0"))
 	assert.True(t, provisioner.SupportsKubernetesVersion("unknown", "v1.37.0"))
 }
+
+func TestKnowsDistributionVersion(t *testing.T) {
+	t.Parallel()
+
+	provisioner := talosprovisioner.NewProvisioner(nil, talosprovisioner.NewOptions())
+
+	assert.True(t, provisioner.KnowsDistributionVersion("v1.13.10"))
+	assert.True(t, provisioner.KnowsDistributionVersion("1.14.99"))
+	assert.False(t, provisioner.KnowsDistributionVersion("v1.99.0"))
+	assert.False(t, provisioner.KnowsDistributionVersion("unknown"))
+}

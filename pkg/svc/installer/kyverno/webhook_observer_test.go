@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	kyvernoinstaller "github.com/devantler-tech/ksail/v7/pkg/svc/installer/kyverno"
@@ -70,36 +71,38 @@ func TestWebhookReadinessRequiresPolicyTLS(t *testing.T) {
 
 //nolint:paralleltest // Overrides the shared clientset factory.
 func TestWebhookReadinessWaitsForPolicyCA(t *testing.T) {
-	clientset := k8sfake.NewClientset(
-		webhookObservationFixture("kyverno-resource-mutating-webhook-cfg"),
-	)
-	policyReads := 0
+	synctest.Test(t, func(t *testing.T) {
+		clientset := k8sfake.NewClientset(
+			webhookObservationFixture("kyverno-resource-mutating-webhook-cfg"),
+		)
+		policyReads := 0
 
-	clientset.PrependReactor("get", "mutatingwebhookconfigurations",
-		func(action k8stesting.Action) (bool, runtime.Object, error) {
-			getAction, ok := action.(k8stesting.GetAction)
-			if !ok || getAction.GetName() != "kyverno-policy-mutating-webhook-cfg" {
-				return false, nil, nil
-			}
+		clientset.PrependReactor("get", "mutatingwebhookconfigurations",
+			func(action k8stesting.Action) (bool, runtime.Object, error) {
+				getAction, ok := action.(k8stesting.GetAction)
+				if !ok || getAction.GetName() != "kyverno-policy-mutating-webhook-cfg" {
+					return false, nil, nil
+				}
 
-			policyReads++
+				policyReads++
 
-			var caBundle []byte
-			if policyReads > 1 {
-				caBundle = []byte("published-policy-ca")
-			}
+				var caBundle []byte
+				if policyReads > 1 {
+					caBundle = []byte("published-policy-ca")
+				}
 
-			return true, webhookObservationFixture(
-				"kyverno-policy-mutating-webhook-cfg", caBundle,
-			), nil
-		},
-	)
-	installer := webhookObserver(t, clientset)
+				return true, webhookObservationFixture(
+					"kyverno-policy-mutating-webhook-cfg", caBundle,
+				), nil
+			},
+		)
+		installer := webhookObserver(t, clientset)
 
-	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
-	defer cancel()
+		ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+		defer cancel()
 
-	require.NoError(t, installer.WaitForWebhookReadyForTest(ctx))
+		require.NoError(t, installer.WaitForWebhookReadyForTest(ctx))
+	})
 }
 
 //nolint:paralleltest // Overrides the shared clientset factory.
@@ -195,47 +198,49 @@ func TestWebhookResourceTLSRemainsRequired(t *testing.T) {
 
 //nolint:paralleltest // Overrides the shared clientset factory.
 func TestWebhookResourceWaitRechecksPolicyTLS(t *testing.T) {
-	clientset := k8sfake.NewClientset()
-	policyReads, resourceReads := 0, 0
+	synctest.Test(t, func(t *testing.T) {
+		clientset := k8sfake.NewClientset()
+		policyReads, resourceReads := 0, 0
 
-	clientset.PrependReactor("get", "mutatingwebhookconfigurations",
-		func(action k8stesting.Action) (bool, runtime.Object, error) {
-			getAction, ok := action.(k8stesting.GetAction)
-			if !ok {
-				return false, nil, nil
-			}
-
-			switch getAction.GetName() {
-			case "kyverno-policy-mutating-webhook-cfg":
-				policyReads++
-
-				var bundle []byte
-				if policyReads == 1 {
-					bundle = []byte("policy-ca")
+		clientset.PrependReactor("get", "mutatingwebhookconfigurations",
+			func(action k8stesting.Action) (bool, runtime.Object, error) {
+				getAction, ok := action.(k8stesting.GetAction)
+				if !ok {
+					return false, nil, nil
 				}
 
-				return true, webhookObservationFixture(getAction.GetName(), bundle), nil
-			case "kyverno-resource-mutating-webhook-cfg":
-				resourceReads++
+				switch getAction.GetName() {
+				case "kyverno-policy-mutating-webhook-cfg":
+					policyReads++
 
-				var bundle []byte
-				if resourceReads > 1 {
-					bundle = []byte("resource-ca")
+					var bundle []byte
+					if policyReads == 1 {
+						bundle = []byte("policy-ca")
+					}
+
+					return true, webhookObservationFixture(getAction.GetName(), bundle), nil
+				case "kyverno-resource-mutating-webhook-cfg":
+					resourceReads++
+
+					var bundle []byte
+					if resourceReads > 1 {
+						bundle = []byte("resource-ca")
+					}
+
+					return true, webhookObservationFixture(getAction.GetName(), bundle), nil
+				default:
+					return false, nil, nil
 				}
+			},
+		)
+		installer := webhookObserver(t, clientset)
 
-				return true, webhookObservationFixture(getAction.GetName(), bundle), nil
-			default:
-				return false, nil, nil
-			}
-		},
-	)
-	installer := webhookObserver(t, clientset)
+		ctx, cancel := context.WithTimeout(t.Context(), 2500*time.Millisecond)
+		defer cancel()
 
-	ctx, cancel := context.WithTimeout(t.Context(), 2500*time.Millisecond)
-	defer cancel()
-
-	// Resource publication cannot finish against an earlier policy observation.
-	require.ErrorIs(t, installer.WaitForWebhookReadyForTest(ctx), context.DeadlineExceeded)
+		// Resource publication cannot finish against an earlier policy observation.
+		require.ErrorIs(t, installer.WaitForWebhookReadyForTest(ctx), context.DeadlineExceeded)
+	})
 }
 
 //nolint:paralleltest // Overrides the shared clientset factory.
@@ -289,54 +294,56 @@ func TestWebhookResourceReadFailurePropagates(t *testing.T) {
 
 //nolint:paralleltest // Overrides the shared clientset factory.
 func TestWebhookResourceCAEventuallyPublished(t *testing.T) {
-	clientset := k8sfake.NewClientset(
-		webhookObservationFixture("kyverno-policy-mutating-webhook-cfg", []byte("policy-ca")),
-		webhookObservationFixture("kyverno-resource-mutating-webhook-cfg", nil),
-	)
-	resourceReads := 0
+	synctest.Test(t, func(t *testing.T) {
+		clientset := k8sfake.NewClientset(
+			webhookObservationFixture("kyverno-policy-mutating-webhook-cfg", []byte("policy-ca")),
+			webhookObservationFixture("kyverno-resource-mutating-webhook-cfg", nil),
+		)
+		resourceReads := 0
 
-	clientset.PrependReactor("get", "mutatingwebhookconfigurations",
-		func(action k8stesting.Action) (bool, runtime.Object, error) {
-			getAction, ok := action.(k8stesting.GetAction)
-			if !ok || getAction.GetName() != "kyverno-resource-mutating-webhook-cfg" {
-				return false, nil, nil
-			}
-
-			resourceReads++
-			if resourceReads > 1 {
-				config := webhookObservationFixture(
-					getAction.GetName(), []byte("published-resource-ca"),
-				)
-
-				updateErr := clientset.Tracker().Update(
-					admissionregistrationv1.SchemeGroupVersion.WithResource("mutatingwebhookconfigurations"),
-					config, "",
-				)
-				if updateErr != nil {
-					return true, nil, fmt.Errorf("publishing resource CA: %w", updateErr)
+		clientset.PrependReactor("get", "mutatingwebhookconfigurations",
+			func(action k8stesting.Action) (bool, runtime.Object, error) {
+				getAction, ok := action.(k8stesting.GetAction)
+				if !ok || getAction.GetName() != "kyverno-resource-mutating-webhook-cfg" {
+					return false, nil, nil
 				}
-			}
 
-			return false, nil, nil
-		},
-	)
-	installer := webhookObserver(t, clientset)
+				resourceReads++
+				if resourceReads > 1 {
+					config := webhookObservationFixture(
+						getAction.GetName(), []byte("published-resource-ca"),
+					)
 
-	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
-	defer cancel()
+					updateErr := clientset.Tracker().Update(
+						admissionregistrationv1.SchemeGroupVersion.WithResource("mutatingwebhookconfigurations"),
+						config, "",
+					)
+					if updateErr != nil {
+						return true, nil, fmt.Errorf("publishing resource CA: %w", updateErr)
+					}
+				}
 
-	require.NoError(t, installer.WaitForWebhookReadyForTest(ctx))
+				return false, nil, nil
+			},
+		)
+		installer := webhookObserver(t, clientset)
 
-	observed, err := clientset.Tracker().Get(
-		admissionregistrationv1.SchemeGroupVersion.WithResource("mutatingwebhookconfigurations"),
-		"", "kyverno-resource-mutating-webhook-cfg",
-	)
-	require.NoError(t, err)
+		ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+		defer cancel()
 
-	config, ok := observed.(*admissionregistrationv1.MutatingWebhookConfiguration)
-	require.True(t, ok)
-	require.NotEmpty(t, config.Webhooks[0].ClientConfig.CABundle,
-		"readiness returned before the resource CA was published")
+		require.NoError(t, installer.WaitForWebhookReadyForTest(ctx))
+
+		observed, err := clientset.Tracker().Get(
+			admissionregistrationv1.SchemeGroupVersion.WithResource("mutatingwebhookconfigurations"),
+			"", "kyverno-resource-mutating-webhook-cfg",
+		)
+		require.NoError(t, err)
+
+		config, ok := observed.(*admissionregistrationv1.MutatingWebhookConfiguration)
+		require.True(t, ok)
+		require.NotEmpty(t, config.Webhooks[0].ClientConfig.CABundle,
+			"readiness returned before the resource CA was published")
+	})
 }
 
 //nolint:paralleltest // Overrides the shared clientset factory.

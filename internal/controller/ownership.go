@@ -42,6 +42,10 @@ var errPartlyGone = errors.New("parts of the cluster still exist, delete them wi
 // errNotOwned is reported when the expected name belongs to something the operator did not create.
 var errNotOwned = errors.New("this name is taken by something the operator did not create")
 
+func adoptRequested(cluster *v1alpha1.Cluster) bool {
+	return cluster.Annotations[v1alpha1.AdoptAnnotation] == "true"
+}
+
 // ensureOwned records that the underlying cluster belongs to the operator before anything touches
 // it, so an operator that stops during a create still recognises its cluster. It returns errNotOwned
 // for an existing cluster that is neither recorded nor explicitly adopted.
@@ -70,7 +74,7 @@ func (r *ClusterReconciler) ensureOwned(
 	switch {
 	case taken == "":
 		recordOwned(cluster, reasonCreating, "The operator creates this cluster")
-	case cluster.Annotations[v1alpha1.AdoptAnnotation] == "true":
+	case adoptRequested(cluster):
 		err := r.dropBaselines(ctx, cluster)
 		if err != nil {
 			return err

@@ -49,13 +49,12 @@ func TestDiffConfig_ReportsRebootsAndWipes(t *testing.T) {
 
 	server := fipUpdateTestServerWithServers(t, false, &fipUpdateCalls{},
 		fipUpdateControlPlaneServerJSON, fipUpdateWorkerServerJSON)
-	provisioner := newFloatingIPTestProvisioner(t, v1alpha1.OptionsHetzner{
+	provisioner := newFloatingIPTestProvisionerWithConfigs(t, v1alpha1.OptionsHetzner{
 		ControlPlaneServerType: "cx22",
 		WorkerServerType:       "cx22",
 		NodeAutoscalerEnabled:  true,
-	}).
-		WithInfraProvider(newFipUpdateProvider(server.URL)).
-		WithTalosConfigsForTest(desired)
+	}, nil, desired).
+		WithInfraProvider(newFipUpdateProvider(server.URL))
 	provisioner.WithNodeConfigFetcherForTest(
 		func(context.Context, string) (talosconfig.Provider, error) {
 			return running.ControlPlane(), nil

@@ -67,3 +67,10 @@ test("resolveContext and parseClusterName round-trip for prefixed distributions"
     assert.equal(parseClusterName(context), name, `${distribution} round-trip`);
   }
 });
+
+test("the Kubernetes provider's nested contexts are recognized in Cluster Explorer", () => {
+  for (const context of ["k3k-local", "vcluster-local"]) {
+    assert.equal(isKSailContext(context), true);
+    assert.equal(parseClusterName(context), "local");
+  }
+});

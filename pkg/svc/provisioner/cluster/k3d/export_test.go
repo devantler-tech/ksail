@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/devantler-tech/ksail/v7/pkg/runner"
+	"github.com/devantler-tech/ksail/v7/pkg/svc/provider"
 	"github.com/devantler-tech/ksail/v7/pkg/svc/provisioner/cluster/clusterupdate"
 	k3kv1beta1 "github.com/rancher/k3k/pkg/apis/k3k.io/v1beta1"
 	corev1 "k8s.io/api/core/v1"
@@ -195,7 +196,20 @@ func ApplyPrivilegedPodGuardPolicyForTest(
 
 // WithRunningImageForTest sets the image that the cluster's servers run.
 func (k *Provisioner) WithRunningImageForTest(image string, err error) *Provisioner {
-	k.runningImage = func(context.Context, string) (string, error) { return image, err }
+	k.dockerNodes = func(context.Context, string) ([]provider.NodeInfo, error) {
+		return []provider.NodeInfo{{Role: "server", Image: image}}, err
+	}
+
+	return k
+}
+
+// WithObservationForTest supplies a Docker inventory, child API and agent create command.
+func (k *Provisioner) WithObservationForTest(
+	nodes provider.NodeLister, child kubernetes.Interface, commands runner.CommandRunner,
+) *Provisioner {
+	k.dockerNodes = nodes.ListNodes
+	k.clusterClient = func(context.Context, string) (kubernetes.Interface, error) { return child, nil }
+	k.nodeRunner = commands
 
 	return k
 }

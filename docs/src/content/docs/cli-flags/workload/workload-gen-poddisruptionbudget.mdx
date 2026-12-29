@@ -8,6 +8,8 @@ description: "Create a pod disruption budget with the specified name"
 ```text
 Create a pod disruption budget with the specified name, selector, and desired minimum available pods.
 
+KSail generates YAML locally and prints it to stdout. It always uses --dry-run=client and --output=yaml, regardless of the kubectl defaults below.
+
 Usage:
   ksail workload gen poddisruptionbudget NAME --selector=SELECTOR --min-available=N [--dry-run=server|client|none] [flags]
 
@@ -17,11 +19,11 @@ Aliases:
 Examples:
   # Create a pod disruption budget named my-pdb that will select all pods with the app=rails label
   # and require at least one of them being available at any point in time
-  kubectl create poddisruptionbudget my-pdb --selector=app=rails --min-available=1
+  ksail workload gen poddisruptionbudget my-pdb --selector=app=rails --min-available=1
   
   # Create a pod disruption budget named my-pdb that will select all pods with the app=nginx label
   # and require at least half of the pods selected to be available at any point in time
-  kubectl create pdb my-pdb --selector=app=nginx --min-available=50%
+  ksail workload gen pdb my-pdb --selector=app=nginx --min-available=50%
 
 Flags:
       --allow-missing-template-keys[=true|false]   If true, ignore any errors in templates when a field or map key is missing in the template. Only applies to golang and jsonpath output formats. (default true)

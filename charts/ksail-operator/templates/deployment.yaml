@@ -22,10 +22,18 @@ spec:
       {{- end }}
     spec:
       serviceAccountName: {{ include "ksail-operator.serviceAccountName" . }}
+      {{- with .Values.operator.podSecurityContext }}
+      securityContext:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
       containers:
         - name: operator
           image: {{ include "ksail-operator.operatorImage" . | quote }}
           imagePullPolicy: {{ .Values.operator.image.pullPolicy }}
+          {{- with .Values.operator.securityContext }}
+          securityContext:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
           args:
             - operator
             - --health-probe-bind-address={{ .Values.operator.healthProbeBindAddress }}

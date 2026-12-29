@@ -238,6 +238,8 @@ func runResolvedDeleteAction(
 	// Delete the cluster
 	err = executeDelete(cmd, tmr, provisioner, resolved)
 	if errors.Is(err, clustererr.ErrClusterNotFound) {
+		removeLeftoverState(cmd, resolved)
+
 		return removeLeftoverRegistries(cmd, tmr, resolved, flags.storage, preDiscovered)
 	}
 

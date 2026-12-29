@@ -191,13 +191,10 @@ func deleteRegistriesByInfoCore(
 			registries,
 			deleteVolumes,
 		)
-		if deleteErr != nil {
-			return fmt.Errorf("failed to delete registries: %w", deleteErr)
-		}
 
 		deletedNames = names
 
-		return nil
+		return reportStorageThatStayed(cmd, deleteErr)
 	})
 
 	return deletedNames, err
@@ -252,11 +249,8 @@ func deleteRegistriesOnNetworkCore(
 			registries,
 			deleteVolumes,
 		)
-		if deleteErr != nil {
-			return fmt.Errorf("failed to delete registries: %w", deleteErr)
-		}
 
-		return nil
+		return reportStorageThatStayed(cmd, deleteErr)
 	})
 
 	return registryNames, found, err
@@ -283,6 +277,42 @@ func reportKeptVolume(
 		Args:   []any{dockerclient.SharedRegistryVolumeName, dockerclient.SharedRegistryVolumeName},
 		Writer: cmd.OutOrStdout(),
 	})
+}
+
+// reportStorageThatStayed names every volume that Docker did not remove, so that the user can do it:
+// its registry is gone, so another delete does not find it. Any other error is returned.
+func reportStorageThatStayed(cmd *cobra.Command, deleteErr error) error {
+	if deleteErr == nil {
+		return nil
+	}
+
+	kept, ok := errors.AsType[*dockerclient.KeptVolumesError](deleteErr)
+	if !ok {
+		return fmt.Errorf("failed to delete registries: %w", deleteErr)
+	}
+
+	for _, volume := range kept.Volumes {
+		message := notify.Message{Type: notify.WarningType, Writer: cmd.ErrOrStderr()}
+
+		switch {
+		case volume.Volume == "":
+			message.Content = "Docker did not say which volume the registry '%s' used, so its images may " +
+				"still be on this machine. List the volumes with 'docker volume ls': %v"
+			message.Args = []any{volume.Registry, volume.Err}
+		case volume.InUse():
+			message.Content = "keeping the Docker volume '%s' of the registry '%s', because another " +
+				"container uses it. When you need it no longer, remove it with 'docker volume rm %s'"
+			message.Args = []any{volume.Volume, volume.Registry, volume.Volume}
+		default:
+			message.Content = "the Docker volume '%s' of the registry '%s' could not be removed. " +
+				"Remove it with 'docker volume rm %s': %v"
+			message.Args = []any{volume.Volume, volume.Registry, volume.Volume, volume.Err}
+		}
+
+		notify.WriteMessage(message)
+	}
+
+	return nil
 }
 
 // displayRegistryCleanupOutputWithTimer shows the cleanup stage output for deleted registries.

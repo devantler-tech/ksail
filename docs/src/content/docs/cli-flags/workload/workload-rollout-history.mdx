@@ -13,10 +13,10 @@ Usage:
 
 Examples:
   # View the rollout history of a deployment
-  kubectl rollout history deployment/abc
+  ksail workload rollout history deployment/abc
   
   # View the details of daemonset revision 3
-  kubectl rollout history daemonset/abc --revision=3
+  ksail workload rollout history daemonset/abc --revision=3
 
 Flags:
       --allow-missing-template-keys[=true|false]   If true, ignore any errors in templates when a field or map key is missing in the template. Only applies to golang and jsonpath output formats. (default true)

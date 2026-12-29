@@ -90,6 +90,7 @@ jobs:
       gitops-assert-scripts: ${{ steps.filter.outputs.gitops-assert-scripts }}
       kubeconform-cancellation: ${{ steps.filter.outputs.kubeconform-cancellation }}
       native-home-paths: ${{ steps.filter.outputs.native-home-paths }}
+      windows-compile: ${{ steps.filter.outputs.windows-compile }}
       windows-notice-staging: ${{ steps.filter.outputs.windows-notice-staging }}
     steps:
       - name: 📄 Checkout
@@ -132,6 +133,11 @@ jobs:
               - 'third_party/**'
               - 'pkg/fsutil/pathutil/**'
               - '.gitattributes'
+              - '.github/workflows/ci.yaml'
+            windows-compile:
+              - '**/*.go'
+              - 'go.mod'
+              - 'go.sum'
               - '.github/workflows/ci.yaml'
             native-home-paths:
               - 'pkg/fsutil/**'
@@ -366,10 +372,11 @@ jobs:
               # which only the docs build runs, but not Go generators.
               # Avoid negative patterns — see system-test comment above.
               - 'docs/src/**'
-              # The command check in internal/clidocs reads these three.
+              # The command check in internal/clidocs reads these four.
               - 'README.md'
               - 'CONTRIBUTING.md'
               - 'copilot-plugin/skills/ksail/SKILL.md'
+              - '.github/actions/ksail-cluster/action.yml'
               - 'docs/public/**'
               - 'docs/tests/**'
               - 'docs/astro.config.*'
@@ -512,6 +519,43 @@ jobs:
             | tee "$RUNNER_TEMP/ksail-native-kubeconfig.log"
           grep -q '^--- PASS: TestMergeKubeconfigReplacesDanglingFinalSymlink ' \
             "$RUNNER_TEMP/ksail-native-kubeconfig.log"
+
+  # A release needs the Windows program, and only the release used to build it: a Windows stand-in
+  # that no longer matched its Unix twin stopped five releases (#9498).
+  compile-windows:
+    name: 🪟 Compile for Windows
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    needs: [changes]
+    if: needs.changes.outputs.windows-compile == 'true'
+    permissions:
+      contents: read
+    steps:
+      - name: 📄 Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: 🧹 Free disk space
+        run: bash .github/scripts/free-disk-space-early.sh
+
+      - name: ⚙️ Setup Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - name: ♻️ Restore Go modules
+        uses: devantler-tech/ksail/.github/actions/restore-go-modules@93412f612d35018a21eafd7cf28b523b92f5038a
+
+      # The same target and settings as the Windows program in .goreleaser.yaml. With more than one
+      # package, go build checks that they compile and writes nothing.
+      - name: 🏗️ Compile every package
+        env:
+          CGO_ENABLED: "0"
+          GOOS: windows
+          GOARCH: amd64
+        run: go build ./...
 
   windows-notice-staging:
     name: 🪟 Stage Go Notices on Windows
@@ -2157,8 +2201,33 @@ jobs:
       - name: 📐 Helm template (value permutations)
         run: |
           set -euo pipefail
+          check_operator_security_context() {
+            OPERATOR_EXPECTED_RUN_AS_USER="$1" yq -e '
+              select(.kind == "Deployment")
+              | .spec.template.spec
+              | (
+                (.securityContext.seccompProfile.type == "RuntimeDefault")
+                and (.securityContext.runAsUser == null)
+                and (
+                  .containers[] | select(.name == "operator") | .securityContext
+                  | (
+                    (.allowPrivilegeEscalation == false)
+                    and (.privileged != true)
+                    and (.runAsNonRoot == true)
+                    and ((.capabilities.drop | length) == 1)
+                    and (.capabilities.drop[0] == "ALL")
+                    and (.runAsUser == env(OPERATOR_EXPECTED_RUN_AS_USER))
+                  )
+                )
+              )
+            ' >/dev/null
+          }
+
           echo "=== defaults (operator only) ==="
-          helm template ksail-operator charts/ksail-operator >/dev/null
+          helm template ksail-operator charts/ksail-operator | check_operator_security_context null
+          echo "=== operator security context override ==="
+          helm template ksail-operator charts/ksail-operator \
+            --set operator.securityContext.runAsUser=65532 | check_operator_security_context 65532
           echo "=== ui.ingress.enabled ==="
           helm template ksail-operator charts/ksail-operator \
             --set ui.ingress.enabled=true >/dev/null
@@ -3352,6 +3421,14 @@ jobs:
       contents: read
     uses: devantler-tech/.github/.github/workflows/validate-retired-repo-links.yaml@a1cb0d83493c0f146879ef580c169a7868c61ff1 # v28.9.0
 
+  check-installed-skills:
+    name: Check installed skills
+    if: ${{ github.event_name == 'pull_request' || github.event_name == 'merge_group' }}
+    permissions:
+      contents: read
+      pull-requests: read
+    uses: devantler-tech/.github/.github/workflows/check-installed-skills.yaml@d2bae75adeb1fab449054fa54f63bb6eb3f90c6b # v28.14.3
+
   megalinter:
     name: MegaLinter
     if: ${{ !inputs.run_local_recovery_trial }}
@@ -3371,6 +3448,7 @@ jobs:
     needs:
       [
         retired-repo-links,
+        check-installed-skills,
         megalinter,
         changes,
         ci-go,
@@ -3402,6 +3480,7 @@ jobs:
         release-graph-audit,
         release-publication-scripts,
         native-home-paths,
+        compile-windows,
         windows-notice-staging,
         eks-smoke-scripts,
         k3k-sentinel-scripts,
@@ -3417,6 +3496,7 @@ jobs:
           check-workflow-startup: ${{ contains(fromJSON('["pull_request","push","merge_group"]'), github.event_name) }}
           job-results: >-
             ${{ needs.retired-repo-links.result }}
+            ${{ (github.event_name == 'pull_request' || github.event_name == 'merge_group') && (needs.check-installed-skills.result == 'success' && 'success' || 'failure') || 'skipped' }}
             ${{ !inputs.run_local_recovery_trial && (needs.megalinter.result == 'success' && 'success' || 'failure') || 'skipped' }}
             ${{ needs.changes.result }}
             ${{ needs.ci-go.result }}
@@ -3448,6 +3528,7 @@ jobs:
             ${{ needs.release-graph-audit.result }}
             ${{ needs.release-publication-scripts.result }}
             ${{ needs.native-home-paths.result }}
+            ${{ needs.compile-windows.result }}
             ${{ needs.windows-notice-staging.result }}
             ${{ needs.eks-smoke-scripts.result }}
             ${{ needs.k3k-sentinel-scripts.result }}

@@ -32,6 +32,27 @@ Use KSail from VS Code to manage Kubernetes clusters. The [VS Code Kubernetes ex
 Install [KSail for VS Code](https://marketplace.visualstudio.com/items?itemName=devantler-tech.ksail-vscode) by Devantler Tech.
 If you have the older extension by devantler, uninstall it first.
 
+## Create your first local cluster
+
+1. Install the KSail CLI and start Docker. In a terminal, run `ksail --version`.
+   If VS Code cannot find it, choose **Open Settings** in the warning and set
+   `ksail.binaryPath` to the full executable path. Leave out quotes and arguments.
+2. Open an empty folder outside any existing KSail project. Press **F1**, type
+   **KSail: Create Cluster** and press **Enter**. In a workspace with several
+   folders, choose the one to use.
+3. Choose **Create with CLI defaults** and press **Enter**. This starts creation
+   immediately. With a fresh setup you get Vanilla Kubernetes on Docker.
+   Use **KSail: Show Output** to follow the CLI while it works.
+4. When creation finishes, run **KSail: Show KSail Info** and select the cluster.
+   You can also find it under **Kubernetes → Clouds → KSail**.
+5. To clean up, run **KSail: Delete Cluster**. Check the name and provider,
+   confirm **Delete**, then choose whether to keep the storage volumes.
+   Press **Esc** at either prompt to leave the cluster alone.
+
+Use the arrow keys to move through a wizard, **Enter** to accept a choice and
+**Esc** to cancel before submission. **KSail: Init Cluster** writes project
+files. Run **KSail: Create Cluster** in that folder to start the cluster.
+
 ## Documentation
 
 See the [VS Code extension guide](https://ksail.devantler.tech/integrations/vscode-extension/) for commands, wizard choices and settings.

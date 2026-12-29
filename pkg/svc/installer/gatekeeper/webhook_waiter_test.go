@@ -3,6 +3,7 @@ package gatekeeperinstaller_test
 import (
 	"context"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	gatekeeperinstaller "github.com/devantler-tech/ksail/v7/pkg/svc/installer/gatekeeper"
@@ -27,76 +28,80 @@ func TestWaitForGatekeeperWebhookReadyImmediatelyReady(t *testing.T) {
 func TestWaitForGatekeeperWebhookReadyNotFoundThenReady(t *testing.T) {
 	t.Parallel()
 
-	// Start with no webhook config — simulates the brief window between Helm
-	// reporting install success and the chart actually creating the resource.
-	fakeClientset := k8sfake.NewClientset()
+	synctest.Test(t, func(t *testing.T) {
+		// Start with no webhook config — simulates the brief window between Helm
+		// reporting install success and the chart actually creating the resource.
+		fakeClientset := k8sfake.NewClientset()
 
-	// Create the webhook config after a short delay, mimicking async chart creation.
-	// The channel is buffered so the goroutine never blocks if the test returns early.
-	createErrCh := make(chan error, 1)
+		// Create the webhook config after a short delay, mimicking async chart creation.
+		// The channel is buffered so the goroutine never blocks if the test returns early.
+		createErrCh := make(chan error, 1)
 
-	go func() {
-		time.Sleep(50 * time.Millisecond)
+		go func() {
+			time.Sleep(50 * time.Millisecond)
 
-		cfg := readyGatekeeperWebhookConfig()
+			cfg := readyGatekeeperWebhookConfig()
 
-		_, err := fakeClientset.AdmissionregistrationV1().
-			ValidatingWebhookConfigurations().
-			Create(context.Background(), cfg, metav1.CreateOptions{})
-		createErrCh <- err
-	}()
+			_, err := fakeClientset.AdmissionregistrationV1().
+				ValidatingWebhookConfigurations().
+				Create(context.Background(), cfg, metav1.CreateOptions{})
+			createErrCh <- err
+		}()
 
-	err := gatekeeperinstaller.WaitForGatekeeperWebhookReady(
-		context.Background(), fakeClientset, 3*time.Second,
-	)
+		err := gatekeeperinstaller.WaitForGatekeeperWebhookReady(
+			context.Background(), fakeClientset, 3*time.Second,
+		)
 
-	require.NoError(t, err)
-	require.NoError(t, <-createErrCh, "webhook Create in goroutine failed")
+		require.NoError(t, err)
+		require.NoError(t, <-createErrCh, "webhook Create in goroutine failed")
+	})
 }
 
 func TestWaitForGatekeeperWebhookReadyCaBundlePopulatedAfterDelay(t *testing.T) {
 	t.Parallel()
 
-	// Start with an empty caBundle — simulates the cert-controller not yet having
-	// injected the TLS certificate into the ValidatingWebhookConfiguration.
-	fakeClientset := k8sfake.NewClientset(unreadyGatekeeperWebhookConfig())
+	synctest.Test(t, func(t *testing.T) {
+		// Start with an empty caBundle — simulates the cert-controller not yet having
+		// injected the TLS certificate into the ValidatingWebhookConfiguration.
+		fakeClientset := k8sfake.NewClientset(unreadyGatekeeperWebhookConfig())
 
-	// Populate caBundle after a short delay to simulate the cert-controller injection.
-	// The channel is buffered so the goroutine never blocks if the test returns early.
-	updateErrCh := make(chan error, 1)
+		// Populate caBundle after a short delay to simulate the cert-controller injection.
+		// The channel is buffered so the goroutine never blocks if the test returns early.
+		updateErrCh := make(chan error, 1)
 
-	go func() {
-		time.Sleep(50 * time.Millisecond)
+		go func() {
+			time.Sleep(50 * time.Millisecond)
 
-		desired := readyGatekeeperWebhookConfig()
+			desired := readyGatekeeperWebhookConfig()
 
-		cfg, err := fakeClientset.AdmissionregistrationV1().
-			ValidatingWebhookConfigurations().
-			Get(context.Background(), desired.Name, metav1.GetOptions{})
-		if err != nil {
-			updateErrCh <- err
+			cfg, err := fakeClientset.AdmissionregistrationV1().
+				ValidatingWebhookConfigurations().
+				Get(context.Background(), desired.Name, metav1.GetOptions{})
+			if err != nil {
+				updateErrCh <- err
 
-			return
-		}
-
-		for i := range cfg.Webhooks {
-			if i < len(desired.Webhooks) {
-				cfg.Webhooks[i].ClientConfig.CABundle = desired.Webhooks[i].ClientConfig.CABundle
+				return
 			}
-		}
 
-		_, err = fakeClientset.AdmissionregistrationV1().
-			ValidatingWebhookConfigurations().
-			Update(context.Background(), cfg, metav1.UpdateOptions{})
-		updateErrCh <- err
-	}()
+			for i := range cfg.Webhooks {
+				if i < len(desired.Webhooks) {
+					cfg.Webhooks[i].ClientConfig.CABundle = desired.Webhooks[i].ClientConfig.CABundle
+				}
+			}
 
-	err := gatekeeperinstaller.WaitForGatekeeperWebhookReady(
-		context.Background(), fakeClientset, 3*time.Second,
-	)
+			_, err = fakeClientset.AdmissionregistrationV1().
+				ValidatingWebhookConfigurations().
+				Update(context.Background(), cfg, metav1.UpdateOptions{})
+			updateErrCh <- err
+		}()
 
-	require.NoError(t, err)
-	require.NoError(t, <-updateErrCh, "webhook Update in goroutine failed")
+		err := gatekeeperinstaller.WaitForGatekeeperWebhookReady(
+			context.Background(), fakeClientset, 3*time.Second,
+		)
+
+		require.NoError(t, err)
+		require.NoError(t, <-updateErrCh, "webhook Update in goroutine failed")
+	})
 }
 
 // readyGatekeeperWebhookConfig returns a ValidatingWebhookConfiguration with a
