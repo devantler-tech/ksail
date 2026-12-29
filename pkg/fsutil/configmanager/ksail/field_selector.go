@@ -89,7 +89,7 @@ func StandardKustomizationFileFieldSelector() FieldSelector[v1alpha1.Cluster] {
 func DefaultDistributionConfigFieldSelector() FieldSelector[v1alpha1.Cluster] {
 	return FieldSelector[v1alpha1.Cluster]{
 		Selector:     func(c *v1alpha1.Cluster) any { return &c.Spec.Cluster.DistributionConfig },
-		FlagName:     "distribution-config",
+		FlagName:     distributionConfigFlag,
 		Description:  "Configuration file for the distribution",
 		DefaultValue: defaultDistributionConfigPath,
 	}

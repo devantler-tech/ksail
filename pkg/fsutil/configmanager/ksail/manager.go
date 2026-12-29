@@ -14,6 +14,7 @@ import (
 	"github.com/devantler-tech/ksail/v7/pkg/envvar"
 	configmanagerinterface "github.com/devantler-tech/ksail/v7/pkg/fsutil/configmanager"
 	"github.com/devantler-tech/ksail/v7/pkg/k8s"
+	"github.com/devantler-tech/ksail/v7/pkg/notify"
 	clusterprovisioner "github.com/devantler-tech/ksail/v7/pkg/svc/provisioner/cluster"
 	"github.com/devantler-tech/ksail/v7/pkg/svc/provisioner/cluster/clusterupdate"
 	"github.com/devantler-tech/ksail/v7/pkg/telemetry"
@@ -22,6 +23,13 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 	"github.com/spf13/viper"
+)
+
+// distributionConfigKey and distributionConfigFlag name the distribution's own config in ksail.yaml and
+// on the command line.
+const (
+	distributionConfigKey  = "spec.cluster.distributionConfig"
+	distributionConfigFlag = "distribution-config"
 )
 
 // ErrDistributionConfigNotFound is returned when a distribution config file is not found.
@@ -249,6 +257,10 @@ func (m *ConfigManager) loadConfigWithOptions(
 	}
 
 	if !silent {
+		if !skipDistributionConfig {
+			m.warnMissingDistributionConfig()
+		}
+
 		m.notifyLoadingComplete(tmr)
 	}
 
@@ -301,7 +313,7 @@ func (m *ConfigManager) unmarshalWithFlagOverrides(ignoreConfigFile bool) error 
 	m.applyGitOpsAwareDefaults(flagOverrides)
 	m.applyDistributionConfigDefaults()
 
-	return nil
+	return m.makeDistributionConfigAbsolute(ignoreConfigFile)
 }
 
 // validateAndFinalizeConfig validates the config and loads distribution-specific configuration.
@@ -606,6 +618,48 @@ func (m *ConfigManager) makeScanExceptionsAbsolute() error {
 	m.Config.Spec.Workload.Scan.Exceptions = absPath
 
 	return nil
+}
+
+// makeDistributionConfigAbsolute reads the distribution's own config (kind.yaml, talos/ and so on)
+// from the folder of ksail.yaml, so a command finds it from any subfolder of the project. It runs after
+// the defaults, which compare the plain file names. A path typed with --distribution-config belongs to
+// the working directory, and a new project writes its files elsewhere, so both stay as they are.
+func (m *ConfigManager) makeDistributionConfigAbsolute(ignoreConfigFile bool) error {
+	if _, typed := m.typedFlags[distributionConfigFlag]; typed || ignoreConfigFile ||
+		!m.configFileFound {
+		return nil
+	}
+
+	absPath, err := m.makePathAbsolute(strings.TrimSpace(m.Config.Spec.Cluster.DistributionConfig))
+	if err != nil {
+		return fmt.Errorf("failed to resolve distribution config path: %w", err)
+	}
+
+	m.Config.Spec.Cluster.DistributionConfig = absPath
+
+	return nil
+}
+
+// warnMissingDistributionConfig says that a distribution config the user named does not exist. Without
+// a name there is nothing to say: the default files are optional.
+func (m *ConfigManager) warnMissingDistributionConfig() {
+	if !m.anySet(distributionConfigKey, distributionConfigFlag) {
+		return
+	}
+
+	path := m.Config.Spec.Cluster.DistributionConfig
+
+	_, err := os.Stat(path)
+	if !os.IsNotExist(err) {
+		return
+	}
+
+	notify.WriteMessage(notify.Message{
+		Type:    notify.WarningType,
+		Content: "distributionConfig '%s' does not exist, so its settings are not used",
+		Args:    []any{path},
+		Writer:  m.Writer,
+	})
 }
 
 func (m *ConfigManager) captureChangedFlagValues() map[string]string {
