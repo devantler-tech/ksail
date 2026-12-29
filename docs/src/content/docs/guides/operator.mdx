@@ -5,7 +5,7 @@ description: Manage KSail clusters declaratively from inside Kubernetes — the 
 
 import { Steps } from "@astrojs/starlight/components";
 
-The KSail operator brings declarative cluster management *into* Kubernetes. It reconciles `Cluster` custom resources (`ksail.io/v1alpha1`), so you can provision and manage KSail-supported distributions with `kubectl apply` — or let your GitOps engine do it for you. An optional [web UI](/guides/web-ui/) and OIDC-authenticated REST API are included.
+The KSail operator brings declarative cluster management *into* Kubernetes. It reconciles `Cluster` custom resources (`ksail.io/v1alpha1`), so you can provision and manage KSail-supported distributions with `kubectl apply` — or let your GitOps engine do it for you. A [web UI](/guides/web-ui/) and a REST API come with it, and you can put both behind OIDC sign-in.
 
 ## What the Chart Deploys
 
@@ -15,11 +15,11 @@ The KSail operator brings declarative cluster management *into* Kubernetes. It r
 | `Cluster` CRD | Installed automatically from the chart's `crds/` directory | — |
 | RBAC | ServiceAccount plus the (Cluster)Role and binding the operator needs | `serviceAccount.create` |
 | REST API | Served by the operator, consumed by the UI | `api.bindPort` (`0` disables) |
-| Web UI | Dashboard that talks to the REST API | `ui.enabled` (default `false`) |
+| Web UI | Dashboard that the operator serves on the same port as the REST API | `api.bindPort` (`0` disables both) |
 | OIDC auth | App-driven login protecting the REST API and UI | `auth.oidc.enabled` (default `false`) |
 
 > [!WARNING]
-> The REST API is unauthenticated by default. Enable OIDC (`auth.oidc.enabled=true`) to require sign-in, or set `api.bindPort=0` to disable the API entirely when you don't need the UI.
+> The REST API and the web UI are on by default, without sign-in. Enable OIDC (`auth.oidc.enabled=true`) to require sign-in, or set `api.bindPort=0` to turn both off.
 
 ## Getting Started
 
@@ -124,24 +124,20 @@ The operator reconciles the *full* `Cluster` spec, not just the bare cluster. Af
 2. **Infrastructure** — CSI, CDI, metrics-server, cert-manager, load-balancer, policy-engine.
 3. **GitOps engine** (Flux or ArgoCD) last.
 
-Installation is idempotent and gated, so a steady reconcile does not re-run Helm every tick: the operator records a `last-applied-components` baseline and re-applies only when the component-relevant spec changes. Progress is reported in a **`ComponentsReady`** status condition and a per-component `status.components` summary the [web UI](#enabling-the-web-ui) renders. A component that fails to install marks the cluster **`Degraded`** with `ComponentsReady=False` and requeues — it does **not** fail provisioning, and it retries as the child API becomes reachable. Components you later flip off (to `None`/`Default`) are uninstalled from the recorded baseline.
+Installation is idempotent and gated, so a steady reconcile does not re-run Helm every tick: the operator records a `last-applied-components` baseline and re-applies only when the component-relevant spec changes. Progress is reported in a **`ComponentsReady`** status condition and a per-component `status.components` summary the [web UI](#opening-the-web-ui) renders. A component that fails to install marks the cluster **`Degraded`** with `ComponentsReady=False` and requeues — it does **not** fail provisioning, and it retries as the child API becomes reachable. Components you later flip off (to `None`/`Default`) are uninstalled from the recorded baseline.
 
 > [!NOTE]
 > Component installation needs the operator to reach the child cluster's API. It does so for **nested** distributions (VCluster, K3s/k3k, Kind, KWOK, Talos running as pods), **cloud** distributions (EKS, GKE, AKS), and **Hetzner**. A cluster whose kubeconfig is bound to the local **Docker** network (Kind/K3d under the Docker provider) is provisioned but unreachable from the operator pod, so component installation is **skipped** for it (the operator logs this) — install its components with the KSail CLI instead.
 
-## Enabling the Web UI
+## Opening the Web UI
+
+The operator serves the web UI itself, so there is nothing to switch on. Without an Ingress, port-forward to reach it. The Service is named `<release-name>-ksail-operator`:
 
 ```bash
-helm upgrade --install ksail-operator oci://ghcr.io/devantler-tech/charts/ksail-operator \
-  --version <version> --namespace ksail-system --create-namespace \
-  --set ui.enabled=true
+kubectl port-forward -n ksail-system svc/ksail-operator-ksail-operator 8080:8080
 ```
 
-Without an Ingress, port-forward to reach it (the Service is named `<release-name>-ksail-operator-ui`):
-
-```bash
-kubectl port-forward -n ksail-system svc/ksail-operator-ksail-operator-ui 8080:80
-```
+Then open `http://localhost:8080`.
 
 Set `ui.readOnly=true` in GitOps-enforced environments so the Git repository stays the single source of truth — the operator enforces read-only mode server-side, not just in the frontend.
 
@@ -152,7 +148,6 @@ OIDC closes the otherwise-unauthenticated REST API. The API owns the login/callb
 ```bash
 helm upgrade --install ksail-operator oci://ghcr.io/devantler-tech/charts/ksail-operator \
   --version <version> --namespace ksail-system --create-namespace \
-  --set ui.enabled=true \
   --set ui.ingress.enabled=true \
   --set ui.ingress.hosts[0].host=ksail.example.com \
   --set auth.oidc.enabled=true \
