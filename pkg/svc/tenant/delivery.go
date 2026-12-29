@@ -181,7 +181,7 @@ func collectKustomizationFile(
 func collectDeliveryFile(files map[string][]byte, path, repoRoot string) error {
 	content, err := fsutil.ReadFileSafe(repoRoot, path)
 	if err != nil {
-		return err
+		return fmt.Errorf("reading %s: %w", path, err)
 	}
 
 	relPath, err := safeRelPath(repoRoot, path)
