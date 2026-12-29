@@ -59,7 +59,7 @@ KSail is source-available under PolyForm Shield, with separate documentation ter
 | Saved KSail state lost            | Kind and Talos on Docker could still be compared and updated    | The kubeconfig and the project were kept   |
 | Worker removed on Talos on Docker | Update added a new worker, which became ready                   | Kind cannot add nodes, so KSail only warns |
 | Helm release record removed       | Update installed the component again                            | Tried with cert-manager only               |
-| Component deleted or scaled to 0  | Update did not notice it                                        | [Follow-up][component]                     |
+| Component deleted or scaled to 0  | Update brought it back on Kind and Talos on Docker              | Tried with [two components][component]     |
 | Interrupted local create          | The partial cluster remained. The CLI now reports a clean retry | Recovery still requires operator cleanup   |
 | EKS creation record absent        | Ownership recovery has an accepted design                       | Fresh-host behaviour still needs proof     |
 | CLI and operator handoff          | Shared state and writer rules are proposed                      | Neither handoff direction has been tried   |
