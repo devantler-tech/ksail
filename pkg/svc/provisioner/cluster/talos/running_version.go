@@ -25,16 +25,7 @@ func (p *Provisioner) useRunningConfigContract(
 	name string,
 	spec *v1alpha1.ClusterSpec,
 ) error {
-	if p.dockerClient == nil || p.talosConfigs == nil || p.hetznerOpts != nil || p.omniOpts != nil {
-		return nil
-	}
-
-	if (spec.Provider != "" && spec.Provider != v1alpha1.ProviderDocker) ||
-		strings.TrimSpace(spec.Talos.Version) != "" {
-		return nil
-	}
-
-	if p.talosOpts != nil && strings.TrimSpace(p.talosOpts.Version) != "" {
+	if !p.usesRunningConfigContract(spec) {
 		return nil
 	}
 
@@ -49,7 +40,7 @@ func (p *Provisioner) useRunningConfigContract(
 
 	contract, err := talosconfigmanager.ParseVersionContract(clusterupdate.ExtractTag(image))
 	if err != nil {
-		return err
+		return fmt.Errorf("resolve the running Docker Talos contract: %w", err)
 	}
 
 	configs, err := p.talosConfigs.WithVersionContract(contract)
@@ -60,6 +51,19 @@ func (p *Provisioner) useRunningConfigContract(
 	p.talosConfigs = configs
 
 	return nil
+}
+
+func (p *Provisioner) usesRunningConfigContract(spec *v1alpha1.ClusterSpec) bool {
+	if p.dockerClient == nil || p.talosConfigs == nil || p.hetznerOpts != nil || p.omniOpts != nil {
+		return false
+	}
+
+	if spec.Provider != "" && spec.Provider != v1alpha1.ProviderDocker {
+		return false
+	}
+
+	return strings.TrimSpace(spec.Talos.Version) == "" &&
+		(p.talosOpts == nil || strings.TrimSpace(p.talosOpts.Version) == "")
 }
 
 // useRunningImage makes new nodes run the Talos version of the cluster. The configured version can
@@ -111,9 +115,17 @@ func (p *Provisioner) runningDockerImage(ctx context.Context, clusterName string
 	return lowest, nil
 }
 
-// checkConfigFormatAfterSkippedUpgrade shows the problem of checkConfigFormat in a dry run and
-// before update asks for consent. An upgrade that update can make solves it.
-func (p *Provisioner) checkConfigFormatAfterSkippedUpgrade(ctx context.Context, name string) error {
+// prepareConfigForUpdate selects the running contract for unpinned Docker
+// clusters and checks whether a pinned contract requires an OS upgrade.
+func (p *Provisioner) prepareConfigForUpdate(
+	ctx context.Context,
+	name string,
+	spec *v1alpha1.ClusterSpec,
+) error {
+	if err := p.useRunningConfigContract(ctx, name, spec); err != nil {
+		return err
+	}
+
 	formatErr := p.checkConfigFormat(ctx, p.resolveClusterName(name))
 	if formatErr == nil {
 		return nil

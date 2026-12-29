@@ -204,11 +204,13 @@ func TestDiffStopsWhenTheUpgradeToTheConfigIsSkipped(t *testing.T) {
 				system.Info{KernelVersion: test.kernel}, nil,
 			)
 
-			spec := &v1alpha1.ClusterSpec{ControlPlanes: 1}
+			talosOptions := v1alpha1.OptionsTalos{Version: "v1.14.0"}
+			spec := &v1alpha1.ClusterSpec{ControlPlanes: 1, Talos: talosOptions}
 
 			_, err = talosprovisioner.NewProvisioner(
 				configs, talosprovisioner.NewOptions().WithTalosImage(talosImage+"v1.14.0"),
 			).
+				WithTalosOptions(talosOptions).
 				WithDockerClient(client).
 				WithLogWriter(io.Discard).
 				WithNodeConfigFetcherForTest(

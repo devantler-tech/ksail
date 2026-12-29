@@ -929,18 +929,7 @@ func newConfigsWithEndpointAndSecrets(params regenParams) (*Configs, error) {
 
 	patches := migrated
 	if params.nameOverride {
-		content := fmt.Appendf(nil, "cluster:\n  clusterName: %q\n", params.name)
-		// Role patches run after cluster patches. Keep the final name
-		// overrides out of the list returned to external providers.
-		patches = append(
-			slices.Clone(patches),
-			Patch{
-				Path:    "ksail-control-plane-name",
-				Scope:   PatchScopeControlPlane,
-				Content: content,
-			},
-			Patch{Path: "ksail-worker-name", Scope: PatchScopeWorker, Content: content},
-		)
+		patches = appendFinalClusterNamePatches(patches, params.name)
 	}
 
 	scoped, err := scopePatchesForContract(patches, versionContract)
@@ -987,6 +976,18 @@ func newConfigsWithEndpointAndSecrets(params regenParams) (*Configs, error) {
 		factory:           params.factory,
 		schematic:         schematic,
 	}, nil
+}
+
+// Role patches run after cluster patches. Clone the slice to keep the final
+// name overrides out of the list returned to external providers.
+func appendFinalClusterNamePatches(patches []Patch, name string) []Patch {
+	content := fmt.Appendf(nil, "cluster:\n  clusterName: %q\n", name)
+
+	return append(
+		slices.Clone(patches),
+		Patch{Path: "ksail-control-plane-name", Scope: PatchScopeControlPlane, Content: content},
+		Patch{Path: "ksail-worker-name", Scope: PatchScopeWorker, Content: content},
+	)
 }
 
 // validateLegacyKubeletImage reads the explicit pin. Talos's Image accessor

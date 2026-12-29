@@ -115,7 +115,7 @@ func (m *ConfigManager) loadTalosConfig() (*talosconfigmanager.Configs, error) {
 
 	contract, err := m.talosVersionContract()
 	if err != nil {
-		return nil, fmt.Errorf("resolve Talos version contract: %w", err)
+		return nil, err
 	}
 
 	talosManager.WithVersionContract(contract)
@@ -492,7 +492,7 @@ func (m *ConfigManager) cacheTalosConfig() error {
 		// be paired with an incompatible default Kubernetes version.
 		versionContract, contractErr := m.talosVersionContract()
 		if contractErr != nil {
-			return fmt.Errorf("resolve Talos version contract: %w", contractErr)
+			return contractErr
 		}
 
 		talosConfig, err = talosconfigmanager.NewDefaultConfigsWithExtensions(
@@ -1179,10 +1179,22 @@ func ingressFirewallPatches(
 
 func (m *ConfigManager) talosVersionContract() (*talosconfig.VersionContract, error) {
 	spec := m.Config.Spec.Cluster
+
+	var (
+		contract *talosconfig.VersionContract
+		err      error
+	)
+
 	if m.existingCluster && (spec.Provider == "" || spec.Provider == v1alpha1.ProviderDocker) &&
 		strings.TrimSpace(spec.Talos.Version) == "" {
-		return talosconfigmanager.ParseVersionContract("")
+		contract, err = talosconfigmanager.ParseVersionContract("")
+	} else {
+		contract, err = talosconfigmanager.ResolveClusterVersionContract(m.Config)
 	}
 
-	return talosconfigmanager.ResolveClusterVersionContract(m.Config)
+	if err != nil {
+		return nil, fmt.Errorf("resolve Talos version contract: %w", err)
+	}
+
+	return contract, nil
 }
