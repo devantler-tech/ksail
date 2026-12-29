@@ -125,12 +125,14 @@ func liveReplicas(
 	switch declared.GetKind() {
 	case kindDeployment:
 		live, getErr := clientset.AppsV1().Deployments(namespace).Get(ctx, name, options)
-		if err = getErr; err == nil {
+		err = getErr
+		if err == nil {
 			replicas = live.Spec.Replicas
 		}
 	case kindStatefulSet:
 		live, getErr := clientset.AppsV1().StatefulSets(namespace).Get(ctx, name, options)
-		if err = getErr; err == nil {
+		err = getErr
+		if err == nil {
 			replicas = live.Spec.Replicas
 		}
 	case kindDaemonSet:

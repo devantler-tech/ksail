@@ -461,7 +461,7 @@ func TestCheckChartValuesDrift_ReportsStoppedWorkloads(t *testing.T) {
 		"running": {inst: &stoppedInstaller{}},
 		"drifted values too are one change": {
 			inst: &stoppedInstaller{
-				driftingInstaller: driftingInstaller{drifted: true}, stopped: stopped,
+				drifted: true, stopped: stopped,
 			},
 			changes: 1,
 		},
