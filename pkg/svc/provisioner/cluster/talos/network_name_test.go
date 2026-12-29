@@ -20,10 +20,12 @@ func TestAnotherHetznerNetworkNameIsRefused(t *testing.T) {
 
 	var requests atomic.Int32
 
-	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, _ *http.Request) {
-		requests.Add(1)
-		writer.WriteHeader(http.StatusInternalServerError)
-	}))
+	server := httptest.NewServer(
+		http.HandlerFunc(func(writer http.ResponseWriter, _ *http.Request) {
+			requests.Add(1)
+			writer.WriteHeader(http.StatusInternalServerError)
+		}),
+	)
 	t.Cleanup(server.Close)
 
 	provisioner := talosprovisioner.NewProvisioner(nil, &talosprovisioner.Options{}).
