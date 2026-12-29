@@ -9,12 +9,12 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// talosSpec describes a Talos cluster with pinned versions.
-func talosSpec(controlPlanes, workers int32, talos, kubernetes string) *v1alpha1.ClusterSpec {
+// talosSpec describes a Talos cluster with one control plane and pinned versions.
+func talosSpec(workers int32, talos, kubernetes string) *v1alpha1.ClusterSpec {
 	spec := clusterupdate.DefaultCurrentSpec(
 		v1alpha1.DistributionTalos, v1alpha1.ProviderDocker,
 	)
-	spec.ControlPlanes = controlPlanes
+	spec.ControlPlanes = 1
 	spec.Workers = workers
 	spec.Talos.Version = talos
 	spec.KubernetesVersion = kubernetes
@@ -40,7 +40,7 @@ func TestEngine_NodeFieldsAreUnknownUntilTheyAreRead(t *testing.T) {
 	t.Parallel()
 
 	engine := diff.NewEngine(v1alpha1.DistributionTalos, v1alpha1.ProviderDocker)
-	result := unreadNodes(engine, talosSpec(1, 2, "v1.14.9", "v1.37.4"))
+	result := unreadNodes(engine, talosSpec(2, "v1.14.9", "v1.37.4"))
 
 	require.Zero(t, result.TotalChanges())
 	require.Len(t, result.UnknownBaseline, 4)
@@ -62,31 +62,31 @@ func TestEngine_CompareNodeFields(t *testing.T) {
 	}{
 		{
 			name:    "a healthy cluster has no drift",
-			live:    talosSpec(1, 2, "v1.14.9", "1.37.4"),
-			desired: talosSpec(1, 2, "v1.14.9", "v1.37.4"),
+			live:    talosSpec(2, "v1.14.9", "1.37.4"),
+			desired: talosSpec(2, "v1.14.9", "v1.37.4"),
 		},
 		{
 			name:    "a missing worker is reported with the real number",
-			live:    talosSpec(1, 1, "", ""),
-			desired: talosSpec(1, 2, "", ""),
+			live:    talosSpec(1, "", ""),
+			desired: talosSpec(2, "", ""),
 			want:    map[string]string{"cluster.workers": "1"},
 		},
 		{
 			name:    "workers that nobody asked for are reported",
-			live:    talosSpec(1, 2, "", ""),
-			desired: talosSpec(1, 0, "", ""),
+			live:    talosSpec(2, "", ""),
+			desired: talosSpec(0, "", ""),
 			want:    map[string]string{"cluster.workers": "2"},
 		},
 		{
 			name:    "another version is reported",
-			live:    talosSpec(1, 0, "v1.14.8", "1.37.4"),
-			desired: talosSpec(1, 0, "v1.14.9", "v1.37.4"),
+			live:    talosSpec(0, "v1.14.8", "1.37.4"),
+			desired: talosSpec(0, "v1.14.9", "v1.37.4"),
 			want:    map[string]string{"cluster.talos.version": "v1.14.8"},
 		},
 		{
 			name:    "a version that could not be read stays unknown",
-			live:    talosSpec(1, 0, "", "1.37.4"),
-			desired: talosSpec(1, 0, "v1.14.9", "v1.37.4"),
+			live:    talosSpec(0, "", "1.37.4"),
+			desired: talosSpec(0, "v1.14.9", "v1.37.4"),
 			unknown: []string{"cluster.talos.version"},
 		},
 	} {
