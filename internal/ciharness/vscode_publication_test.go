@@ -2,6 +2,7 @@ package ciharness_test
 
 import (
 	"archive/zip"
+	"encoding/json"
 	"os"
 	"os/exec"
 	"strings"
@@ -48,6 +49,25 @@ func TestVSCodePublicationUsesWorkflowIdentity(t *testing.T) {
 	download := findHarnessStep(t, job.Steps, "📥 Download the released VSIX")
 	assert.True(t, strings.HasPrefix(download.Uses, "actions/download-artifact@"))
 	assert.Equal(t, "release-vscode", download.With["name"])
+}
+
+// TestVSCodePublicationLooksUpItsOwnPackage ties the package a retried release looks up to the
+// extension it publishes, so a rename cannot leave one of them behind.
+func TestVSCodePublicationLooksUpItsOwnPackage(t *testing.T) {
+	t.Parallel()
+
+	var extension struct {
+		Name      string `json:"name"`
+		Publisher string `json:"publisher"`
+	}
+
+	require.NoError(t, json.Unmarshal(readRepoFile(t, "vsce/package.json"), &extension))
+	assert.Equal(t, "devantler-tech", extension.Publisher)
+
+	job := readReleaseJobs(t)[vscodePublicationJob]
+	check := findHarnessStep(t, job.Steps, "🔎 Verify an existing Marketplace package")
+	assert.Contains(t, check.Run, "publisher="+extension.Publisher+"\n")
+	assert.Contains(t, check.Run, "extension="+extension.Name+"\n")
 }
 
 func TestVSCodePublicationComparesPackageContents(t *testing.T) {

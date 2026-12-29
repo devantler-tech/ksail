@@ -489,7 +489,7 @@ jobs:
           set -euo pipefail
           bash ../.github/scripts/validate-release-ref.sh
           version=${GITHUB_REF_NAME#v}
-          publisher=devantler
+          publisher=devantler-tech
           extension=ksail
           gallery_host="$publisher.gallery.vsassets.io"
           package_path="/_apis/public/gallery/publisher/$publisher/extension/$extension/$version/assetbyname/Microsoft.VisualStudio.Services.VSIXPackage"
