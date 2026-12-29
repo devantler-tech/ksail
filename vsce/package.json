@@ -1,9 +1,9 @@
 {
-  "name": "ksail",
-  "displayName": "KSail",
+  "name": "ksail-vscode",
+  "displayName": "KSail for VS Code",
   "description": "One CLI to create Kubernetes clusters on your laptop or in the cloud and deploy to them with GitOps.",
   "version": "0.1.0",
-  "publisher": "devantler",
+  "publisher": "devantler-tech",
   "icon": "resources/icon.png",
   "license": "PolyForm-Shield-1.0.0",
   "repository": {
