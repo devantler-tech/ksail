@@ -501,14 +501,21 @@ func (p *Provider) GetClusterStatus(
 
 // DeleteServer deletes a single Hetzner Cloud server.
 // Unlike DeleteNodes, this targets a specific server without removing infrastructure.
+// Hetzner accepts the request first and deletes afterwards, so this waits for the outcome:
+// a caller that records the server as gone must not do so when the deletion fails later.
 func (p *Provider) DeleteServer(ctx context.Context, server *hcloud.Server) error {
 	if p.client == nil {
 		return provider.ErrProviderUnavailable
 	}
 
-	_, _, err := p.client.Server.DeleteWithResult(ctx, server)
+	result, _, err := p.client.Server.DeleteWithResult(ctx, server)
 	if err != nil {
 		return fmt.Errorf("failed to delete server %s: %w", server.Name, err)
+	}
+
+	err = p.waitForAction(ctx, result.Action)
+	if err != nil {
+		return fmt.Errorf("failed waiting for server %s deletion: %w", server.Name, err)
 	}
 
 	return nil
