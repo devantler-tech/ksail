@@ -212,13 +212,12 @@ func TestPushToACompleteAddressUsesTheLoginForTheConfiguredRegistryOnly(t *testi
 	dir := projectOnPort(t, project)
 	t.Chdir(dir)
 
-	path := filepath.Join(dir, "ksail.yaml")
-	config, err := os.ReadFile(path) //nolint:gosec // a file of this test
+	config, err := os.ReadFile("ksail.yaml")
 	require.NoError(t, err)
 
 	withLogin := strings.Replace(string(config), "registry: localhost", "registry: user:test-value@localhost", 1)
 	require.NotEqual(t, string(config), withLogin)
-	require.NoError(t, os.WriteFile(path, []byte(withLogin), 0o600))
+	require.NoError(t, os.WriteFile("ksail.yaml", []byte(withLogin), 0o600))
 
 	_, err = runPush("oci://localhost:" + strconv.Itoa(int(project)) + "/app")
 	require.Error(t, err)
@@ -243,15 +242,14 @@ func TestPushToACompleteAddressFillsInTheTag(t *testing.T) {
 	assert.Contains(t, output, address+":dev")
 	assert.Positive(t, writes.Load())
 
-	path := filepath.Join(dir, "ksail.yaml")
-	config, err := os.ReadFile(path) //nolint:gosec // a file of this test
+	config, err := os.ReadFile("ksail.yaml")
 	require.NoError(t, err)
 
 	withoutRegistry := strings.Replace(
 		string(config), "    localRegistry:\n      registry: localhost:"+strconv.Itoa(int(port))+"\n", "", 1,
 	) + "    tag: stable\n"
 	require.NotContains(t, withoutRegistry, "localRegistry")
-	require.NoError(t, os.WriteFile(path, []byte(withoutRegistry), 0o600))
+	require.NoError(t, os.WriteFile("ksail.yaml", []byte(withoutRegistry), 0o600))
 
 	for _, test := range []struct{ typed, want string }{{"", ":stable"}, {":v1", ":v1"}} {
 		output, err = runPush("oci://" + address + test.typed)
