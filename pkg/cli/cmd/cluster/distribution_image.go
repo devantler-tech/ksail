@@ -36,7 +36,7 @@ func (o *updateOrchestrator) reconcileDistributionImage(
 		return false, nil
 	}
 
-	proceed, err := o.settleBeforeUpgrade(upgrader, false)
+	proceed, err := o.settleBeforeUpgrade(upgrader, false, restartingImage())
 	if err != nil || !proceed {
 		return !proceed && err == nil, err
 	}

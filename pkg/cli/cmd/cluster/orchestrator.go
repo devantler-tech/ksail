@@ -854,7 +854,7 @@ func (o *updateOrchestrator) executeVersionUpgrade(params versionUpgradeParams) 
 		return o.reportVersionUpgradeDryRun(params.upgradeType, path)
 	}
 
-	proceed, err := o.prepareVersionUpgrade(params)
+	proceed, err := o.prepareVersionUpgrade(params, path[len(path)-1].Version.Original)
 	if err != nil || !proceed {
 		return !proceed && err == nil, err
 	}
@@ -892,9 +892,13 @@ func (o *updateOrchestrator) acceptedUpgradePath(
 
 // prepareVersionUpgrade settles the planned changes, and then the CNI that a distribution upgrade
 // needs. It returns whether the upgrade should proceed.
-func (o *updateOrchestrator) prepareVersionUpgrade(params versionUpgradeParams) (bool, error) {
+func (o *updateOrchestrator) prepareVersionUpgrade(
+	params versionUpgradeParams,
+	target string,
+) (bool, error) {
 	proceed, err := o.settleBeforeUpgrade(
 		params.upgrader, o.recreatesCluster(params.upgrader, params.upgradeType),
+		o.restartingUpgrade(params.upgrader, params.upgradeType, params.currentVersion, target),
 	)
 	if err != nil || !proceed || params.upgradeType != distributionLabel {
 		return proceed, err
@@ -1162,7 +1166,10 @@ func (o *updateOrchestrator) executePinnedUpgrade(
 		return false, err
 	}
 
-	proceed, err = o.settleBeforeUpgrade(upgrader, o.recreatesCluster(upgrader, label))
+	proceed, err = o.settleBeforeUpgrade(
+		upgrader, o.recreatesCluster(upgrader, label),
+		o.restartingUpgrade(upgrader, label, currentVersion, pinnedVersion),
+	)
 	if err != nil || !proceed {
 		return !proceed && err == nil, err
 	}

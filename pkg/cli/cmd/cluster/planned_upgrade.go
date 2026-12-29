@@ -27,21 +27,77 @@ func (o *updateOrchestrator) planUpgrade(
 // mergePlannedUpgrades adds the upgrades of a dry run to the changes it reports. They replace
 // the changed version settings, which would count the same upgrade a second time.
 func (o *updateOrchestrator) mergePlannedUpgrades(diff *clusterupdate.UpdateResult) {
+	diff.InPlaceChanges = withoutUpgradedSettings(
+		diff.InPlaceChanges, o.plannedUpgrades.AllChanges(),
+	)
+
+	diff.InPlaceChanges = append(diff.InPlaceChanges, o.plannedUpgrades.InPlaceChanges...)
+	diff.RebootRequired = append(diff.RebootRequired, o.plannedUpgrades.RebootRequired...)
+	diff.RecreateRequired = append(diff.RecreateRequired, o.plannedUpgrades.RecreateRequired...)
+}
+
+// withoutUpgradedSettings leaves out the changed version settings that the upgrades carry out.
+func withoutUpgradedSettings(changes, upgrades []clusterupdate.Change) []clusterupdate.Change {
 	settings := map[string]string{
 		"distribution.version": "cluster.talos.version",
 		"kubernetes.version":   "cluster.kubernetesVersion",
 	}
 
-	for _, upgrade := range o.plannedUpgrades.AllChanges() {
-		diff.InPlaceChanges = slices.DeleteFunc(
-			diff.InPlaceChanges,
-			func(change clusterupdate.Change) bool {
-				return change.Field == settings[upgrade.Field]
-			},
-		)
+	changes = slices.Clone(changes)
+
+	for _, upgrade := range upgrades {
+		changes = slices.DeleteFunc(changes, func(change clusterupdate.Change) bool {
+			return change.Field == settings[upgrade.Field]
+		})
 	}
 
-	diff.InPlaceChanges = append(diff.InPlaceChanges, o.plannedUpgrades.InPlaceChanges...)
-	diff.RebootRequired = append(diff.RebootRequired, o.plannedUpgrades.RebootRequired...)
-	diff.RecreateRequired = append(diff.RecreateRequired, o.plannedUpgrades.RecreateRequired...)
+	return changes
+}
+
+// withRestarts returns diff with the upgrades that restart servers, for the question before the
+// first upgrade. diff itself stays as it is.
+func withRestarts(
+	diff *clusterupdate.UpdateResult,
+	restarts []clusterupdate.Change,
+) *clusterupdate.UpdateResult {
+	if len(restarts) == 0 {
+		return diff
+	}
+
+	asked := *diff
+	asked.InPlaceChanges = withoutUpgradedSettings(diff.InPlaceChanges, restarts)
+	asked.RebootRequired = slices.Concat(diff.RebootRequired, restarts)
+
+	return &asked
+}
+
+// restartNotice says in the question what a Talos upgrade does to the servers.
+const restartNotice = "the servers restart, and autoscaler servers may be replaced"
+
+// restartingUpgrade describes an upgrade of the distribution that restarts the running servers. It
+// is empty for every other upgrade.
+func (o *updateOrchestrator) restartingUpgrade(
+	upgrader clusterupdate.Upgrader,
+	label, currentVersion, target string,
+) []clusterupdate.Change {
+	category := versionUpgradeCategory(o.ctx, upgrader, label)
+	if label != distributionLabel || category != clusterupdate.ChangeCategoryRebootRequired {
+		return nil
+	}
+
+	return []clusterupdate.Change{{
+		Field:    "distribution.version",
+		OldValue: currentVersion,
+		NewValue: target,
+		Category: category,
+		Reason:   "Talos upgrade: " + restartNotice,
+	}}
+}
+
+// restartingImage describes a new boot image that restarts the running servers.
+func restartingImage() []clusterupdate.Change {
+	change := distributionImageChange()
+	change.Reason = "new Talos boot image: " + restartNotice
+
+	return []clusterupdate.Change{change}
 }

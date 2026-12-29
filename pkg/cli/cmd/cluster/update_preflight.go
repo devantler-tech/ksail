@@ -37,11 +37,13 @@ func changesNeedingConsent(diff *clusterupdate.UpdateResult) []clusterupdate.Cha
 }
 
 // settleBeforeUpgrade asks and refuses before the first version upgrade, so that an update that
-// stops has changed nothing (#9132). An upgrade that recreates the cluster asks for itself. It
-// returns whether the update should proceed.
+// stops has changed nothing (#9132). An upgrade that recreates the cluster asks for itself. The
+// question also names restarts, the upgrades that restart servers (#9215). It returns whether the
+// update should proceed.
 func (o *updateOrchestrator) settleBeforeUpgrade(
 	upgrader clusterupdate.Upgrader,
 	recreates bool,
+	restarts []clusterupdate.Change,
 ) (bool, error) {
 	o.versionsReconciled = true
 
@@ -57,11 +59,15 @@ func (o *updateOrchestrator) settleBeforeUpgrade(
 
 	dropSkippedVersions(o.cmd.Context(), io.Discard, upgrader, diff)
 
-	if !o.consent && diff.NeedsUserConfirmation() {
-		o.showChanges(diff)
+	asked := withRestarts(diff, restarts)
+
+	if !o.consent && asked.NeedsUserConfirmation() {
+		o.showChanges(asked)
+		// The rest of the run reports the changes without the upgrade, which is done by then.
+		o.shown = diff
 	}
 
-	return o.settle(updater, currentSpec, diff)
+	return o.settle(updater, currentSpec, diff, asked)
 }
 
 // recreatesCluster reports whether an upgrade of the version deletes and recreates the cluster.
@@ -71,12 +77,12 @@ func (o *updateOrchestrator) recreatesCluster(upgrader clusterupdate.Upgrader, l
 	) == clusterupdate.ChangeCategoryRecreateRequired
 }
 
-// settle asks for everything in diff that needs an answer, and lets the provisioner refuse what
-// it would refuse later. It changes nothing.
+// settle asks for everything in asked that needs an answer, and lets the provisioner refuse what
+// it would refuse later in diff. It changes nothing.
 func (o *updateOrchestrator) settle(
 	updater clusterprovisioner.Updater,
 	currentSpec *v1alpha1.ClusterSpec,
-	diff *clusterupdate.UpdateResult,
+	diff, asked *clusterupdate.UpdateResult,
 ) (bool, error) {
 	if diff.HasRecreateRequired() {
 		reportRecreateRequired(o.cmd, diff)
@@ -91,7 +97,7 @@ func (o *updateOrchestrator) settle(
 		return true, nil
 	}
 
-	rolling, proceed, err := o.confirmChanges(diff)
+	rolling, proceed, err := o.confirmChanges(asked)
 	if err != nil {
 		return false, err
 	}
