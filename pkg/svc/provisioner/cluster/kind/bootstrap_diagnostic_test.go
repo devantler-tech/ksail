@@ -96,6 +96,11 @@ func TestCreateTellsAMissingNodeFromAnUnreachableDocker(t *testing.T) {
 			output: "error during connect: Get \"http://private.example/json\": unexpected EOF",
 			want:   "docker-unreachable, connection-lost",
 		},
+		{
+			name:   "two signs of the same cause",
+			output: "error during connect: Cannot connect to the Docker daemon at tcp://private.example:2375.",
+			want:   "docker-unreachable",
+		},
 		{name: "nothing printed", output: "", want: "unclassified"},
 	} {
 		t.Run(testCase.name, func(t *testing.T) {
