@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"math"
 	"net/netip"
+	"slices"
 
 	dockerclient "github.com/devantler-tech/ksail/v7/pkg/client/docker"
 	"github.com/docker/docker/api/types/network"
@@ -98,11 +99,5 @@ func firstFreeCIDR(firstCIDR string, used []netip.Prefix) (string, error) {
 }
 
 func overlapsAny(candidate netip.Prefix, used []netip.Prefix) bool {
-	for _, subnet := range used {
-		if candidate.Overlaps(subnet) {
-			return true
-		}
-	}
-
-	return false
+	return slices.ContainsFunc(used, candidate.Overlaps)
 }
