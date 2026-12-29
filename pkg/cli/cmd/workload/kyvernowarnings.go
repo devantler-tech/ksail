@@ -86,7 +86,7 @@ func (s *celViolationSink) namespaceDescriptions() []string {
 
 // exemptionKey is a Kyverno policy and the PolicyException that exempts from it.
 type exemptionKey struct {
-	policy, exception string
+	policy, rule, exception string
 }
 
 // addExemption records that an exception exempts doc from a policy, so that an
@@ -99,7 +99,11 @@ func (s *celViolationSink) addExemption(violation kyvernopolicy.Violation, doc m
 		s.exemptions = map[exemptionKey]map[string]struct{}{}
 	}
 
-	key := exemptionKey{policy: violation.Policy, exception: violation.ExemptedBy}
+	key := exemptionKey{
+		policy:    violation.Policy,
+		rule:      violation.Rule,
+		exception: violation.ExemptedBy,
+	}
 	if s.exemptions[key] == nil {
 		s.exemptions[key] = map[string]struct{}{}
 	}
@@ -111,9 +115,14 @@ func (s *celViolationSink) addExemption(violation kyvernopolicy.Violation, doc m
 func (s *celViolationSink) exemptionDescriptions() []string {
 	descriptions := make([]string, 0, len(s.exemptions))
 	for key, resources := range s.exemptions {
+		policy := fmt.Sprintf("Kyverno policy %q", key.policy)
+		if key.rule != "" {
+			policy += fmt.Sprintf(" rule %q", key.rule)
+		}
+
 		descriptions = append(descriptions, fmt.Sprintf(
-			"Kyverno policy %q not applied, exempt by PolicyException %s: %s",
-			key.policy, key.exception,
+			"%s not applied, exempt by PolicyException %s: %s",
+			policy, key.exception,
 			strings.Join(slices.Sorted(maps.Keys(resources)), ", "),
 		))
 	}
