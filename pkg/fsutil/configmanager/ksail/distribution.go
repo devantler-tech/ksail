@@ -23,6 +23,7 @@ import (
 	"github.com/devantler-tech/ksail/v7/pkg/notify"
 	clusterprovisioner "github.com/devantler-tech/ksail/v7/pkg/svc/provisioner/cluster"
 	k3dv1alpha5 "github.com/k3d-io/k3d/v5/pkg/config/v1alpha5"
+	talosconfig "github.com/siderolabs/talos/pkg/machinery/config"
 	"google.golang.org/protobuf/encoding/protojson"
 	kindv1alpha4 "sigs.k8s.io/kind/pkg/apis/config/v1alpha4"
 	"sigs.k8s.io/yaml"
@@ -112,14 +113,12 @@ func (m *ConfigManager) loadTalosConfig() (*talosconfigmanager.Configs, error) {
 	)
 	talosManager.WithEnvLookup(m.Config.Spec.Cluster.LocalRegistry.PullEnvLookup(nil))
 
-	// Align the version contract with the pinned Talos version so that
-	// generated machine configs only use fields the target version supports.
-	contractErr := applyPinnedVersionContract(
-		m.Config, talosManager,
-	)
-	if contractErr != nil {
-		return nil, contractErr
+	contract, err := m.talosVersionContract()
+	if err != nil {
+		return nil, fmt.Errorf("resolve Talos version contract: %w", err)
 	}
+
+	talosManager.WithVersionContract(contract)
 
 	// Add Hetzner-specific patches (external cloud provider + ingress firewall).
 	err = m.addHetznerPatches(talosManager, patchesDir)
@@ -491,9 +490,9 @@ func (m *ConfigManager) cacheTalosConfig() error {
 		// no scaffolded talos/ dir, this fallback must still honor a pin or cap the
 		// default to the pinned Talos version — otherwise a pinned older Talos would
 		// be paired with an incompatible default Kubernetes version.
-		versionContract, contractErr := talosconfigmanager.ResolveClusterVersionContract(m.Config)
+		versionContract, contractErr := m.talosVersionContract()
 		if contractErr != nil {
-			return fmt.Errorf("resolve pinned Talos version contract: %w", contractErr)
+			return fmt.Errorf("resolve Talos version contract: %w", contractErr)
 		}
 
 		talosConfig, err = talosconfigmanager.NewDefaultConfigsWithExtensions(
@@ -1178,20 +1177,12 @@ func ingressFirewallPatches(
 	}, nil
 }
 
-// applyPinnedVersionContract validates the selected ISO and sets the machine-config
-// version contract before patches are loaded or migrated.
-func applyPinnedVersionContract(
-	cluster *v1alpha1.Cluster,
-	talosManager *talosconfigmanager.ConfigManager,
-) error {
-	contract, err := talosconfigmanager.ResolveClusterVersionContract(cluster)
-	if err != nil {
-		return fmt.Errorf("resolve pinned Talos version contract: %w", err)
+func (m *ConfigManager) talosVersionContract() (*talosconfig.VersionContract, error) {
+	spec := m.Config.Spec.Cluster
+	if m.existingCluster && (spec.Provider == "" || spec.Provider == v1alpha1.ProviderDocker) &&
+		strings.TrimSpace(spec.Talos.Version) == "" {
+		return talosconfigmanager.ParseVersionContract("")
 	}
 
-	if contract != nil {
-		talosManager.WithVersionContract(contract)
-	}
-
-	return nil
+	return talosconfigmanager.ResolveClusterVersionContract(m.Config)
 }

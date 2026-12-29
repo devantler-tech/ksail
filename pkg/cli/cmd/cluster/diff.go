@@ -118,7 +118,7 @@ func newDiffConfigManager(cmd *cobra.Command) *ksailconfigmanager.ConfigManager 
 		cmd.Flags().Lookup(name).Hidden = true
 	}
 
-	return cfgManager
+	return cfgManager.ForExistingCluster()
 }
 
 // diffOptions bundles the per-invocation diff flags so handleDiffRunE keeps a

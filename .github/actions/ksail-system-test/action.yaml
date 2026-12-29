@@ -620,8 +620,8 @@ runs:
         # newest Talos tag in the registry, while Hetzner boots from an ISO fixed at
         # DefaultHetznerTalosVersion, so the "no-op" update would otherwise run
         # a rolling OS upgrade of every node (28 steps on 2026-11-23, #8543).
-        # Docker nodes already run the newest tag, and an explicit version there
-        # changes the machine-config contract the cluster was created with (#8545).
+        # Pin the running OS on Docker too. Starting without an OS pin and
+        # pinning the version already installed must preserve machine config (#8545).
         case "$DISTRIBUTION" in
           Talos)
             version=$(kubectl version --request-timeout=30s -o json | jq -er '.serverVersion.gitVersion')
@@ -629,7 +629,7 @@ runs:
               echo "❌ ERROR: could not determine the created Talos Kubernetes version"
               exit 1
             fi
-            if [[ "$PROVIDER" != Hetzner ]]; then
+            if [[ "$PROVIDER" != Hetzner && "$PROVIDER" != Docker ]]; then
               echo "🔖 Pinning cluster update to Kubernetes $version (as created)"
               echo "flag=--kubernetes-version $version" >> "$GITHUB_OUTPUT"
               exit 0

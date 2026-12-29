@@ -132,6 +132,34 @@ func TestLoadConfig_TalosFallbackUsesPinnedVersionContract(t *testing.T) {
 		"pinned Talos 1.14 fallback must use the multi-document version contract")
 }
 
+//nolint:paralleltest // Uses t.Chdir to isolate filesystem state for config loading.
+func TestLoadConfig_TalosDockerUpdateKeepsLegacyPatchesUntilVersionIsKnown(t *testing.T) {
+	t.Chdir(t.TempDir())
+
+	require.NoError(t, os.WriteFile("ksail.yaml", []byte(`apiVersion: ksail.io/v1alpha1
+kind: Cluster
+spec:
+  cluster:
+    distribution: Talos
+    provider: Docker
+`), 0o600))
+	require.NoError(t, os.MkdirAll("talos/cluster", 0o700))
+	require.NoError(t, os.WriteFile("talos/cluster/authorization.yaml", []byte(`cluster:
+  apiServer:
+    extraArgs:
+      authorization-mode: Node,RBAC
+`), 0o600))
+
+	manager := configmanager.NewConfigManager(io.Discard, "").ForExistingCluster()
+	manager.Viper.SetConfigFile("ksail.yaml")
+
+	cluster, err := manager.Load(configmanagerinterface.LoadOptions{})
+	require.NoError(t, err)
+	assert.Empty(t, cluster.Spec.Cluster.Talos.Version)
+	require.NotNil(t, manager.DistributionConfig.Talos)
+	assert.False(t, manager.DistributionConfig.Talos.UsesKubernetesDocuments())
+}
+
 func findTalosPatch(
 	t *testing.T,
 	patches []talosconfigmanager.Patch,

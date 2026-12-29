@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 
+	"github.com/devantler-tech/ksail/v7/pkg/apis/cluster/v1alpha1"
 	talosconfigmanager "github.com/devantler-tech/ksail/v7/pkg/fsutil/configmanager/talos"
 	"github.com/devantler-tech/ksail/v7/pkg/svc/provisioner/cluster/clusterupdate"
 	"github.com/devantler-tech/ksail/v7/pkg/svc/versionresolver"
@@ -13,6 +15,52 @@ import (
 var errConfigTooNew = errors.New(
 	"the configuration is for Talos 1.14 or later, which the cluster cannot read",
 )
+
+var errRunningTalosVersionUnknown = errors.New("cannot read the running Docker Talos version")
+
+// useRunningConfigContract renders unpinned Docker updates for the oldest
+// control plane, even when create would choose a newer shipped image.
+func (p *Provisioner) useRunningConfigContract(
+	ctx context.Context,
+	name string,
+	spec *v1alpha1.ClusterSpec,
+) error {
+	if p.dockerClient == nil || p.talosConfigs == nil || p.hetznerOpts != nil || p.omniOpts != nil {
+		return nil
+	}
+
+	if (spec.Provider != "" && spec.Provider != v1alpha1.ProviderDocker) ||
+		strings.TrimSpace(spec.Talos.Version) != "" {
+		return nil
+	}
+
+	if p.talosOpts != nil && strings.TrimSpace(p.talosOpts.Version) != "" {
+		return nil
+	}
+
+	image, err := p.runningDockerImage(ctx, p.resolveClusterName(name))
+	if err != nil {
+		return err
+	}
+
+	if image == "" {
+		return fmt.Errorf("%w: set spec.cluster.talos.version to the cluster's release", errRunningTalosVersionUnknown)
+	}
+
+	contract, err := talosconfigmanager.ParseVersionContract(clusterupdate.ExtractTag(image))
+	if err != nil {
+		return err
+	}
+
+	configs, err := p.talosConfigs.WithVersionContract(contract)
+	if err != nil {
+		return fmt.Errorf("render machine config for the running Talos version: %w", err)
+	}
+
+	p.talosConfigs = configs
+
+	return nil
+}
 
 // useRunningImage makes new nodes run the Talos version of the cluster. The configured version can
 // be another one, when update skipped the upgrade to it.

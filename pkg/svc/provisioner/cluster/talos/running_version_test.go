@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"sync/atomic"
 	"testing"
 
 	"github.com/devantler-tech/ksail/v7/pkg/apis/cluster/v1alpha1"
@@ -224,4 +225,51 @@ func TestDiffStopsWhenTheUpgradeToTheConfigIsSkipped(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestDiffRendersUnpinnedDockerConfigForRunningTalos(t *testing.T) {
+	t.Parallel()
+
+	const olderRelease = "v1.13.9"
+	patches := []talosconfigmanager.Patch{{
+		Path:    "cni.yaml",
+		Scope:   talosconfigmanager.PatchScopeCluster,
+		Content: []byte("cluster:\n  network:\n    cni:\n      name: none\n"),
+	}}
+	cluster := v1alpha1.NewCluster()
+	cluster.Spec.Cluster.Distribution = v1alpha1.DistributionTalos
+	cluster.Spec.Cluster.Provider = v1alpha1.ProviderDocker
+	cluster.Spec.Cluster.ControlPlanes = 1
+
+	createContract, err := talosconfigmanager.ResolveClusterVersionContract(cluster)
+	require.NoError(t, err)
+	olderContract, err := talosconfigmanager.ParseVersionContract(olderRelease)
+	require.NoError(t, err)
+	require.True(t, createContract.MultidocKubernetesConfigSupported())
+	require.False(t, olderContract.MultidocKubernetesConfigSupported())
+
+	desired, err := talosconfigmanager.NewDefaultConfigsWithVersionContractAndPatches("", createContract, patches)
+	require.NoError(t, err)
+	running, err := talosconfigmanager.NewDefaultConfigsWithVersionContractAndPatches("", olderContract, patches)
+	require.NoError(t, err)
+	var fetched atomic.Bool
+
+	provisioner := talosprovisioner.NewProvisioner(desired, nil).
+		WithDockerClient(clusterRunning(t, talosImage+olderRelease)).
+		WithLogWriter(io.Discard).
+		WithNodeConfigFetcherForTest(func(context.Context, string) (talosconfig.Provider, error) {
+			fetched.Store(true)
+
+			return running.ControlPlane(), nil
+		})
+
+	// The operator passes the original spec, where the Docker provider can be omitted.
+	spec := cluster.Spec.Cluster
+	spec.Provider = ""
+
+	result, err := provisioner.DiffConfig(t.Context(), "test", &spec, &spec)
+	require.NoError(t, err)
+	require.True(t, fetched.Load(), "the running config was compared")
+	require.NotNil(t, result)
+	assert.Empty(t, result.InPlaceChanges)
 }

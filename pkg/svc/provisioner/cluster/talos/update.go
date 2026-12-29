@@ -1184,6 +1184,11 @@ func (p *Provisioner) diffConfig(
 		return nil, ErrMinimumControlPlanes
 	}
 
+	contractErr := p.useRunningConfigContract(ctx, name, newSpec)
+	if contractErr != nil {
+		return nil, contractErr
+	}
+
 	formatErr := p.checkConfigFormatAfterSkippedUpgrade(ctx, name)
 	if formatErr != nil {
 		return nil, formatErr

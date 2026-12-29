@@ -171,14 +171,17 @@ func readOptionalVersionFixture(t *testing.T, root *os.Root, name string) []byte
 
 func TestSystemTestTalosNoopUsesRunningVersion(t *testing.T) {
 	t.Parallel()
-	output, _, err := runVersionStep(t, "🔖 Resolve Kubernetes version pin for update", nil)
+
+	output, _, err := runVersionStep(
+		t,
+		"🔖 Resolve Kubernetes version pin for update",
+		map[string]string{"FIXTURE_OS_IMAGE": "Talos (v1.14.7)"},
+	)
 	require.NoError(t, err, output)
-	assert.Contains(t, output, "flag=--kubernetes-version v1.36.2\n")
-	assert.NotContains(t, output, "--distribution-version")
+	assert.Contains(t, output, "flag=--kubernetes-version v1.36.2 --distribution-version v1.14.7\n")
 }
 
-// Only Hetzner pins the Talos OS: Docker nodes already run the newest tag, and an explicit
-// version there changes the machine-config contract the cluster was created with.
+// Hetzner nodes initially boot from a fixed ISO, whose version can lag the default Docker image.
 func TestSystemTestTalosNoopPinsHetznerTalosVersion(t *testing.T) {
 	t.Parallel()
 
@@ -189,6 +192,19 @@ func TestSystemTestTalosNoopPinsHetznerTalosVersion(t *testing.T) {
 	)
 	require.NoError(t, err, output)
 	assert.Contains(t, output, "flag=--kubernetes-version v1.36.2 --distribution-version v1.12.4")
+}
+
+func TestSystemTestTalosNoopPinsOnlyKubernetesForOmni(t *testing.T) {
+	t.Parallel()
+
+	output, _, err := runVersionStep(
+		t,
+		"🔖 Resolve Kubernetes version pin for update",
+		map[string]string{"PROVIDER": "Omni", "FIXTURE_OS_IMAGE": "unknown"},
+	)
+	require.NoError(t, err, output)
+	assert.Contains(t, output, "flag=--kubernetes-version v1.36.2\n")
+	assert.NotContains(t, output, "--distribution-version")
 }
 
 // The no-op update must not upgrade the Talos OS either (#8543): an unpinned update follows the
