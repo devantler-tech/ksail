@@ -321,7 +321,7 @@ func buildTableRows(providers []v1alpha1.Provider, results []listResult) [][]str
 
 			row := []string{
 				strings.ToLower(string(result.Provider)),
-				distributionLabel(result.Distribution),
+				listedDistribution(result.Distribution),
 				result.ClusterName,
 				statusLabel(result.RunState),
 			}
@@ -350,9 +350,9 @@ func buildTableRows(providers []v1alpha1.Provider, results []listResult) [][]str
 // unknownLabel is shown for a run-state or a distribution the provider cannot tell.
 const unknownLabel = "Unknown"
 
-// distributionLabel renders the distribution of a managed cluster. It is empty when the provider
+// listedDistribution renders the distribution of a managed cluster. It is empty when the provider
 // cannot tell which distribution the cluster runs.
-func distributionLabel(distribution v1alpha1.Distribution) string {
+func listedDistribution(distribution v1alpha1.Distribution) string {
 	if distribution == "" {
 		return unknownLabel
 	}
