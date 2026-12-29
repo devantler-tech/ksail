@@ -872,6 +872,7 @@ func TestDeleteRemovesTheSavedState(t *testing.T) {
 			t.Parallel()
 
 			name := "saved-state-" + testCase.name
+
 			t.Cleanup(func() { _ = state.DeleteClusterState(name) })
 			require.NoError(t, state.SaveClusterSpec(
 				name,
