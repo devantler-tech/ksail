@@ -19,6 +19,7 @@ var (
 	ExportRemoveResource         = removeResource
 	ExportHasDuplicateNamespaces = hasDuplicateNamespaces
 	ExportIsValidType            = isValidType
+	ExportCollectFiles           = collectFiles
 	//nolint:gochecknoglobals // export_test.go pattern exposes internal helpers as globals.
 	ExportSafeRelPath = safeRelPath
 
