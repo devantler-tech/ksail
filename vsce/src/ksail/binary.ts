@@ -49,6 +49,7 @@ export async function runKsailCommand(
     const proc = spawn(binaryPath, args, {
       cwd: workingDir,
       timeout,
+      killSignal: timeout ? "SIGKILL" : undefined,
       // Lets the usage counts tell the extension from a person who types a command.
       env: { ...process.env, KSAIL_STARTED_BY: "vscode" },
     });
@@ -79,6 +80,10 @@ export async function runKsailCommand(
     });
 
     proc.on("close", (code, signal) => {
+      if (timeout && proc.killed) {
+        reject(new Error(`KSail did not respond within ${timeout / 1000} seconds. Check ksail.binaryPath and try again.`));
+        return;
+      }
       // A command that a signal ended has no exit code, and it did not finish its work.
       resolve({
         stdout,

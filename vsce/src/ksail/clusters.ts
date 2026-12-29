@@ -113,10 +113,12 @@ function failureDetail(result: KSailResult): string {
 export async function listClusters(
   outputChannel?: vscode.OutputChannel
 ): Promise<ClusterInfo[]> {
-  const result = await runKsailCommand(
-    ["cluster", "list", "--output", "json"],
-    undefined,
-    outputChannel
+  const result = await vscode.window.withProgress(
+    {
+      location: outputChannel ? vscode.ProgressLocation.Window : vscode.ProgressLocation.Notification,
+      title: "Listing KSail clusters...",
+    },
+    () => runKsailCommand(["cluster", "list", "--output", "json"], undefined, outputChannel, 30_000)
   );
 
   if (result.exitCode !== 0) {

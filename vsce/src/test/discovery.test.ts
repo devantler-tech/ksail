@@ -17,7 +17,13 @@ registerHooks({
 let reply: KSailResult;
 const warnings: string[] = [];
 export const runKsailCommand = async () => reply;
+const progress: string[] = [];
+export const ProgressLocation = { Window: 10, Notification: 15 };
 export const window = {
+  withProgress: ({ title }: { title: string }, run: () => Promise<unknown>) => {
+    progress.push(title);
+    return run();
+  },
   showWarningMessage: (message: string) => warnings.push(message),
 };
 
@@ -54,4 +60,12 @@ test("incompatible list output is distinct from an empty cluster list", async ()
   }
   reply.stdout = "[\n]";
   assert.deepEqual(await listClusters(), []);
+});
+
+test("show progress while waiting for the cluster picker", async () => {
+  const { listClusters } = await import("../ksail/clusters.js");
+  progress.length = 0;
+  reply = { exitCode: 0, stdout: "[]", stderr: "" };
+  await listClusters();
+  assert.match(progress[0], /listing.*clusters/i);
 });

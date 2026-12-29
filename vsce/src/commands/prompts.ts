@@ -541,7 +541,9 @@ export async function promptClusterSelection(
   title?: string
 ): Promise<ClusterInfo | undefined> {
   if (clusters.length === 0) {
-    vscode.window.showWarningMessage("No clusters found");
+    vscode.window.showWarningMessage(
+      "No matching clusters found. Check your provider or run KSail: Create Cluster."
+    );
     return undefined;
   }
 
