@@ -35,6 +35,7 @@ func waitForTTLAndDelete(
 	eksConfig *clusterprovisioner.EKSConfig,
 	ttl time.Duration,
 	created state.TTLInfo,
+	newTimer func(time.Duration) *time.Timer,
 ) error {
 	notify.Infof(cmd.OutOrStdout(),
 		"cluster will auto-destroy in %s (press Ctrl+C to cancel)", ttl)
@@ -43,7 +44,7 @@ func waitForTTLAndDelete(
 	ctx, stop := signal.NotifyContext(cmd.Context(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
-	timer := time.NewTimer(ttl)
+	timer := newTimer(ttl)
 	defer timer.Stop()
 
 	select {

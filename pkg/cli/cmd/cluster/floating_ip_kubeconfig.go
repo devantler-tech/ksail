@@ -20,6 +20,9 @@ import (
 // then the check that it answers.
 const floatingIPLookupTimeout = 30 * time.Second
 
+//nolint:gochecknoglobals // Offline endpoint tests control the interval between real probes.
+var isAPIServerUnreachable = kubeconfighook.IsAPIServerUnreachable
+
 // floatingIPReader is implemented by provisioners that can look up the floating IP of a
 // cluster. The address is empty when the cluster has none.
 type floatingIPReader interface {
@@ -41,7 +44,7 @@ func floatingIPOffline(
 	kubeconfigPath, clusterName string,
 ) bool {
 	if clusterCfg.Spec.Cluster.Provider != v1alpha1.ProviderHetzner ||
-		!kubeconfighook.IsAPIServerUnreachable(
+		!isAPIServerUnreachable(
 			ctx, kubeconfigPath, kubeContextFor(clusterCfg, clusterName),
 		) {
 		return false
@@ -209,7 +212,7 @@ func reportRestoredFloatingIP(
 	)
 	defer cancel()
 
-	if kubeconfighook.IsAPIServerUnreachable(
+	if isAPIServerUnreachable(
 		ctx, moved.path, kubeContextFor(clusterCfg, clusterName),
 	) {
 		notify.Warningf(cmd.ErrOrStderr(),

@@ -9,6 +9,8 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/devantler-tech/ksail/v7/pkg/client/oci"
 	"github.com/google/go-containerregistry/pkg/authn"
@@ -50,17 +52,21 @@ const (
 func TestPushWithRetry_RetriesTokenExchangeDenial(t *testing.T) {
 	t.Parallel()
 
-	var callCount atomic.Int32
+	synctest.Test(t, func(t *testing.T) {
+		var callCount atomic.Int32
 
-	push := mockPushFn(&callCount, []error{deniedAt(t, signInExchangeURL), nil})
+		push := mockPushFn(&callCount, []error{deniedAt(t, signInExchangeURL), nil})
 
-	ref, err := name.ParseReference("ghcr.io/org/repo:latest")
-	require.NoError(t, err)
+		ref, err := name.ParseReference("ghcr.io/org/repo:latest")
+		require.NoError(t, err)
 
-	err = oci.PushWithRetry(context.Background(), ref, nil, nil, push)
+		started := time.Now()
+		err = oci.PushWithRetry(context.Background(), ref, nil, nil, push)
 
-	require.NoError(t, err)
-	assert.Equal(t, int32(2), callCount.Load())
+		require.NoError(t, err)
+		assert.Equal(t, int32(2), callCount.Load())
+		assert.Equal(t, 2*time.Second, time.Since(started))
+	})
 }
 
 // A denial that persists still fails, after the attempt budget, carrying the
@@ -68,19 +74,23 @@ func TestPushWithRetry_RetriesTokenExchangeDenial(t *testing.T) {
 func TestPushWithRetry_PersistentTokenExchangeDenialExhaustsAttempts(t *testing.T) {
 	t.Parallel()
 
-	var callCount atomic.Int32
+	synctest.Test(t, func(t *testing.T) {
+		var callCount atomic.Int32
 
-	push := mockPushFn(&callCount, []error{deniedAt(t, signInExchangeURL)})
+		push := mockPushFn(&callCount, []error{deniedAt(t, signInExchangeURL)})
 
-	ref, err := name.ParseReference("ghcr.io/org/repo:latest")
-	require.NoError(t, err)
+		ref, err := name.ParseReference("ghcr.io/org/repo:latest")
+		require.NoError(t, err)
 
-	err = oci.PushWithRetry(context.Background(), ref, nil, nil, push)
+		started := time.Now()
+		err = oci.PushWithRetry(context.Background(), ref, nil, nil, push)
 
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "push failed after 3 attempts")
-	assert.Contains(t, err.Error(), "DENIED")
-	assert.Equal(t, int32(3), callCount.Load())
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "push failed after 3 attempts")
+		assert.Contains(t, err.Error(), "DENIED")
+		assert.Equal(t, int32(3), callCount.Load())
+		assert.Equal(t, (2+4)*time.Second, time.Since(started))
+	})
 }
 
 // Negative control: a DENIED from the registry API itself (not the token

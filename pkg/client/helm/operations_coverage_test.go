@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/devantler-tech/ksail/v7/pkg/client/helm"
@@ -165,6 +166,7 @@ func TestInstallChartWithRetry(t *testing.T) {
 		name          string
 		setupMock     func(m *helm.MockInterface)
 		ctx           func() (context.Context, context.CancelFunc)
+		wantDelay     time.Duration
 		wantErr       bool
 		wantErrSubstr string
 	}{
@@ -191,7 +193,8 @@ func TestInstallChartWithRetry(t *testing.T) {
 			wantErrSubstr: "failed to install",
 		},
 		{
-			name: "transient error retries and succeeds",
+			name:      "transient error retries and succeeds",
+			wantDelay: 3 * time.Second,
 			setupMock: func(m *helm.MockInterface) {
 				m.On("InstallOrUpgradeChart", mock.Anything, mock.Anything).
 					Return(nil, errTestTransient).Once()
@@ -223,26 +226,31 @@ func TestInstallChartWithRetry(t *testing.T) {
 		t.Run(testCase.name, func(t *testing.T) {
 			t.Parallel()
 
-			mockClient := helm.NewMockInterface(t)
-			testCase.setupMock(mockClient)
+			synctest.Test(t, func(t *testing.T) {
+				mockClient := helm.NewMockInterface(t)
+				testCase.setupMock(mockClient)
 
-			ctx, cancel := testCase.ctx()
-			defer cancel()
+				ctx, cancel := testCase.ctx()
+				defer cancel()
 
-			spec := &helm.ChartSpec{
-				ReleaseName: "test",
-				ChartName:   "test-chart",
-				Namespace:   "default",
-			}
+				spec := &helm.ChartSpec{
+					ReleaseName: "test",
+					ChartName:   "test-chart",
+					Namespace:   "default",
+				}
 
-			err := helm.InstallChartWithRetry(ctx, mockClient, spec, "test-repo")
+				started := time.Now()
+				err := helm.InstallChartWithRetry(ctx, mockClient, spec, "test-repo")
 
-			if testCase.wantErr {
-				require.Error(t, err)
-				assert.Contains(t, err.Error(), testCase.wantErrSubstr)
-			} else {
-				require.NoError(t, err)
-			}
+				assert.Equal(t, testCase.wantDelay, time.Since(started))
+
+				if testCase.wantErr {
+					require.Error(t, err)
+					assert.Contains(t, err.Error(), testCase.wantErrSubstr)
+				} else {
+					require.NoError(t, err)
+				}
+			})
 		})
 	}
 }
