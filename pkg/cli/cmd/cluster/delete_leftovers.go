@@ -15,6 +15,7 @@ import (
 	"github.com/devantler-tech/ksail/v7/pkg/notify"
 	"github.com/devantler-tech/ksail/v7/pkg/svc/clusterdiscovery"
 	clusterdetector "github.com/devantler-tech/ksail/v7/pkg/svc/detector/cluster"
+	"github.com/devantler-tech/ksail/v7/pkg/svc/state"
 	"github.com/devantler-tech/ksail/v7/pkg/timer"
 	"github.com/spf13/cobra"
 )
@@ -62,6 +63,7 @@ func deleteWithoutNodes(
 	}
 
 	removeLeftoverContexts(cmd, kubeconfigPath, resolved.ClusterName)
+	removeLeftoverState(cmd, resolved)
 
 	return nil
 }
@@ -141,5 +143,48 @@ func removeLeftoverContexts(cmd *cobra.Command, kubeconfigPath, clusterName stri
 		}
 
 		notify.Infof(cmd.OutOrStdout(), "removed context '%s' from the kubeconfig", contextName)
+	}
+}
+
+// removeLeftoverState removes what KSail saved about a cluster that no longer exists. A new cluster with
+// the same name would otherwise be compared with it.
+//
+// It keeps the state when a cluster with that name may still exist: one on another provider, one of
+// another kind in Docker, or any when Docker cannot tell. EKS state is bound to a region and an account,
+// and the EKS delete looks after it.
+func removeLeftoverState(cmd *cobra.Command, resolved *lifecycle.ResolvedClusterInfo) {
+	if resolved.Provider == v1alpha1.ProviderAWS {
+		return
+	}
+
+	removed, err := state.DeleteMissingClusterState(
+		resolved.ClusterName,
+		func(saved *v1alpha1.ClusterSpec) bool {
+			if !state.SameProvider(saved.Provider, resolved.Provider) {
+				return false
+			}
+
+			if !state.SameProvider(resolved.Provider, v1alpha1.ProviderDocker) {
+				return true
+			}
+
+			existing, complete := listDockerClustersFunc(cmd.Context())
+			_, exists := existing[resolved.ClusterName]
+
+			return complete && !exists
+		},
+	)
+	if err != nil {
+		notify.Warningf(cmd.OutOrStdout(), "failed to clean up cluster state: %v", err)
+
+		return
+	}
+
+	if removed {
+		notify.Infof(
+			cmd.OutOrStdout(),
+			"cluster '%s' does not exist, so its saved state was removed",
+			resolved.ClusterName,
+		)
 	}
 }

@@ -1136,7 +1136,7 @@ func (s *Service) runDelete(ctx context.Context, name string, spec v1alpha1.Spec
 		name,
 		spec,
 		func(actionCtx context.Context, p clusterprovisioner.Provisioner) error {
-			return deleteProvisionerAndState(actionCtx, p, name, spec.Cluster.Distribution)
+			return deleteProvisionerAndState(actionCtx, p, name, &spec.Cluster)
 		},
 		func() {
 			cleanupErr := deleteEKSClusterState(name)
@@ -1176,21 +1176,38 @@ func deleteProvisionerAndState(
 	ctx context.Context,
 	provisioner clusterprovisioner.Provisioner,
 	name string,
-	distribution v1alpha1.Distribution,
+	target *v1alpha1.ClusterSpec,
 ) error {
 	err := provisioner.Delete(ctx, name)
-	if distribution == v1alpha1.DistributionEKS &&
-		(err == nil || errors.Is(err, clustererr.ErrClusterNotFound)) {
-		cleanupErr := deleteEKSClusterState(name)
+	if err == nil || errors.Is(err, clustererr.ErrClusterNotFound) {
+		cleanupErr := deleteLocalClusterState(name, target)
 		if cleanupErr != nil {
-			// Cloud deletion succeeded. Warn about local cleanup without stranding a failed job.
-			slog.Warn("failed to clean up local EKS cluster state after deletion",
+			// The cluster is gone. Warn about local cleanup without stranding a failed job.
+			slog.Warn("failed to clean up local cluster state after deletion",
 				"cluster", name, "error", cleanupErr)
 		}
 	}
 
 	if err != nil {
 		return fmt.Errorf("delete cluster: %w", err)
+	}
+
+	return nil
+}
+
+// deleteLocalClusterState removes what KSail saved about a cluster that is gone. State that was saved
+// for a cluster of another distribution or on another provider with the same name stays.
+func deleteLocalClusterState(name string, target *v1alpha1.ClusterSpec) error {
+	if target.Distribution == v1alpha1.DistributionEKS {
+		return deleteEKSClusterState(name)
+	}
+
+	_, err := state.DeleteMissingClusterState(name, func(saved *v1alpha1.ClusterSpec) bool {
+		return saved.Distribution == target.Distribution &&
+			state.SameProvider(saved.Provider, target.Provider)
+	})
+	if err != nil {
+		return fmt.Errorf("delete cluster state: %w", err)
 	}
 
 	return nil

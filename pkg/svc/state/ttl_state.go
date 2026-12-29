@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/devantler-tech/ksail/v7/pkg/fsutil"
 )
 
 const (
@@ -308,7 +310,7 @@ func writeTTL(ttlPath string, info TTLInfo) error {
 		return fmt.Errorf("failed to marshal ttl info: %w", err)
 	}
 
-	err = os.WriteFile(ttlPath, data, filePermissions)
+	err = fsutil.AtomicWriteFile(ttlPath, data, filePermissions)
 	if err != nil {
 		return fmt.Errorf("failed to write ttl state: %w", err)
 	}

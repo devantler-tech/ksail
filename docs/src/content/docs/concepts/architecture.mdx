@@ -128,7 +128,7 @@ Local clusters use Docker. Nested clusters need a [Kubernetes host](/providers/k
 
 ## State Persistence
 
-After creation, KSail tries to save the cluster settings in `~/.ksail/clusters/<name>/spec.json`. Updates combine live observations with this record for settings the cluster cannot report, such as the Talos ISO.
+After creation, KSail tries to save the cluster settings in `~/.ksail/clusters/<name>/spec.json`. Updates combine live observations with this record for settings the cluster cannot report, such as the Talos ISO. An update stops when the file is damaged or was saved by a newer KSail. Deleting the cluster removes the file, also when the cluster is already gone.
 
 ## AI Integration
 
