@@ -253,7 +253,7 @@ export async function initCluster(
   options: InitClusterOptions = {},
   outputChannel?: vscode.OutputChannel
 ): Promise<void> {
-  const args = ["cluster", "init"];
+  const args = ["project", "init"];
 
   addCommonClusterArgs(args, options);
 

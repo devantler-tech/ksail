@@ -201,7 +201,7 @@ export function registerCommands(deps: CommandDeps): void {
         if (!options) { return; }
 
         // Execute init
-        await executeWithProgress("Initializing cluster...", async () => {
+        await executeWithProgress("Writing project files...", async () => {
           await initCluster(
             {
               name: options.name,
@@ -214,7 +214,7 @@ export function registerCommands(deps: CommandDeps): void {
             outputChannel
           );
           vscode.window.showInformationMessage(
-            `Cluster "${options.name}" initialized successfully`
+            `Project files written to ${options.outputPath}. Run KSail: Create Cluster in that folder to start "${options.name}".`
           );
           refreshAllViews();
         });
@@ -232,13 +232,11 @@ export function registerCommands(deps: CommandDeps): void {
         const options = await runClusterCreateWizard();
         if (!options) { return; }
 
-        const clusterName = options.name || "cluster";
-
         try {
           await vscode.window.withProgress(
             {
               location: vscode.ProgressLocation.Notification,
-              title: `Creating cluster "${clusterName}"...`,
+              title: options.name ? `Creating cluster "${options.name}"...` : "Creating cluster...",
               cancellable: false,
             },
             async (progress) => {
@@ -264,7 +262,9 @@ export function registerCommands(deps: CommandDeps): void {
           const successMessage = options.name
             ? `Cluster "${options.name}" created successfully`
             : "Cluster created successfully";
-          vscode.window.showInformationMessage(successMessage);
+          vscode.window.showInformationMessage(
+            `${successMessage}. Run KSail: Show KSail Info to inspect it.`
+          );
         } finally {
           refreshAllViews();
         }
