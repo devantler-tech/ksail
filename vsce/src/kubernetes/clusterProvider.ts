@@ -6,6 +6,7 @@
  * and selects "KSail", an HTML-based wizard guides them through configuration.
  */
 
+import { inProject } from "../ksail/project.js";
 import * as vscode from "vscode";
 import { ClusterProviderV1 } from "vscode-kubernetes-tools-api";
 import { createCluster, getEnumDescription, getEnumValues } from "../ksail/index.js";
@@ -309,17 +310,15 @@ export function createKSailClusterProvider(
         const controlPlanes = managedNodes ? undefined : Number(message.controlPlanes);
         const workers = managedNodes ? undefined : Number(message.workers);
 
-        // Show creating page
-        wizard.showPage(buildCreatingPage(clusterName));
-
-        // Start creation in the background
-        createCluster(
-          { name: clusterName, distribution, provider, cni, gitopsEngine, controlPlanes, workers },
-          outputChannel
-        ).then(() => {
+        void inProject(async () => {
+          wizard.showPage(buildCreatingPage(clusterName));
+          await createCluster(
+            { name: clusterName, distribution, provider, cni, gitopsEngine, controlPlanes, workers },
+            outputChannel
+          );
           wizard.showPage(buildResultPage(true, clusterName));
           onClusterCreated?.();
-        }).catch((error: unknown) => {
+        }, true).catch((error: unknown) => {
           const errorMsg = error instanceof Error ? error.message : String(error);
           outputChannel.appendLine(`Failed to create cluster: ${errorMsg}`);
           wizard.showPage(buildResultPage(false, clusterName, errorMsg));

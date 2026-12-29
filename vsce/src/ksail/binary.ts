@@ -4,6 +4,7 @@
  * Provides direct execution of the KSail CLI binary.
  */
 
+import { workingDirectory } from "./project.js";
 import { spawn } from "child_process";
 import * as vscode from "vscode";
 
@@ -28,7 +29,7 @@ export function getBinaryPath(): string {
  * Run a KSail command and return the result
  *
  * @param args Command arguments
- * @param cwd Working directory (defaults to first workspace folder)
+ * @param cwd Working directory (defaults to the chosen project folder)
  * @param outputChannel Optional output channel for streaming output
  * @param timeout Limit read-only probes. Never interrupt a cluster change.
  */
@@ -39,7 +40,7 @@ export async function runKsailCommand(
   timeout?: number
 ): Promise<KSailResult> {
   const binaryPath = getBinaryPath();
-  const workingDir = cwd ?? vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
+  const workingDir = cwd ?? workingDirectory();
 
   if (outputChannel) {
     outputChannel.appendLine(`> ${binaryPath} ${args.join(" ")}`);

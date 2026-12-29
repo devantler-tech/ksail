@@ -8,7 +8,7 @@ import type { TerminalOptions } from "vscode";
 
 registerHooks({
   resolve(id, context, next) {
-    return id === "vscode" || id === "child_process"
+    return id === "vscode" || id === "child_process" || id === "node:fs/promises"
       ? { shortCircuit: true, url: pathToFileURL(__filename).href }
       : next(id, context);
   },
@@ -24,8 +24,11 @@ export const state = { config: "", list: "[]" };
 export const workspace = {
   workspaceFolders: [folder("/one")],
   getConfiguration: () => ({ get: () => binary }),
-  findFiles: async () => state.config ? [{ fsPath: state.config }] : [],
 };
+
+export async function lstat(file: string) {
+  if (file !== state.config) { throw Object.assign(new Error(), { code: "ENOENT" }); }
+}
 
 export function spawn(_file: string, args: string[], options: { cwd: string }) {
   const proc = Object.assign(new EventEmitter(), {

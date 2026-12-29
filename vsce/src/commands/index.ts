@@ -7,6 +7,7 @@
  * and standalone command palette invocations.
  */
 
+import { findProject, inProject, workingDirectory } from "../ksail/project.js";
 import * as vscode from "vscode";
 import type { API, CloudExplorerV1, ClusterExplorerV1_1 } from "vscode-kubernetes-tools-api";
 import {
@@ -146,6 +147,14 @@ export function registerCommands(deps: CommandDeps): void {
     return clusters.find((c) => c.name === clusterName)?.provider;
   }
 
+  function registerClusterCommand(id: string, handler: (target?: unknown) => Promise<void>) {
+    return vscode.commands.registerCommand(id, async (target?: unknown) => {
+      const setup = id === "ksail.cluster.create" || id === "ksail.cluster.init";
+      if ((setup || id === "ksail.cluster.connect") && !await ensureBinary()) {return;}
+      await inProject(() => handler(target), setup);
+    });
+  }
+
   // Refresh command
   context.subscriptions.push(
     vscode.commands.registerCommand("ksail.refresh", () => {
@@ -156,9 +165,8 @@ export function registerCommands(deps: CommandDeps): void {
 
   // Cluster init (with multi-step wizard)
   context.subscriptions.push(
-    vscode.commands.registerCommand("ksail.cluster.init", async () => {
+    registerClusterCommand("ksail.cluster.init", async () => {
       try {
-        if (!await ensureBinary()) {return;}
         // Run multi-step wizard
         const options = await runClusterInitWizard();
         if (!options) { return; }
@@ -189,9 +197,8 @@ export function registerCommands(deps: CommandDeps): void {
 
   // Cluster create (with multi-step wizard)
   context.subscriptions.push(
-    vscode.commands.registerCommand("ksail.cluster.create", async () => {
+    registerClusterCommand("ksail.cluster.create", async () => {
       try {
-        if (!await ensureBinary()) {return;}
         // Run multi-step wizard
         const options = await runClusterCreateWizard();
         if (!options) { return; }
@@ -240,7 +247,7 @@ export function registerCommands(deps: CommandDeps): void {
 
   // Cluster delete (with storage prompt)
   context.subscriptions.push(
-    vscode.commands.registerCommand(
+    registerClusterCommand(
       "ksail.cluster.delete",
       async (target?: unknown) => {
         try {
@@ -287,7 +294,7 @@ export function registerCommands(deps: CommandDeps): void {
 
   // Cluster start
   context.subscriptions.push(
-    vscode.commands.registerCommand(
+    registerClusterCommand(
       "ksail.cluster.start",
       async (target?: unknown) => {
         try {
@@ -311,7 +318,7 @@ export function registerCommands(deps: CommandDeps): void {
 
   // Cluster stop
   context.subscriptions.push(
-    vscode.commands.registerCommand(
+    registerClusterCommand(
       "ksail.cluster.stop",
       async (target?: unknown) => {
         try {
@@ -335,19 +342,19 @@ export function registerCommands(deps: CommandDeps): void {
 
   // Cluster connect (K9s)
   context.subscriptions.push(
-    vscode.commands.registerCommand(
+    registerClusterCommand(
       "ksail.cluster.connect",
       async (target?: unknown) => {
         try {
           // From a project the CLI can use its configured context. Elsewhere
           // resolve exactly the context that Backup and Restore would use.
-          const useProject = !target && (await vscode.workspace.findFiles("ksail.yaml", null, 1)).length > 0;
+          const useProject = !target && await findProject();
           const cluster = useProject ? undefined : await chooseContextFor(target, "Select cluster to connect to");
           if (!useProject && !cluster) {return;}
 
           const terminal = vscode.window.createTerminal({
             name: `KSail: K9s${cluster ? " (" + cluster.name + ")" : ""}`,
-            cwd: vscode.workspace.workspaceFolders?.[0]?.uri.fsPath,
+            cwd: workingDirectory(),
             shellPath: getBinaryPath(),
             shellArgs: ["cluster", "connect", ...(cluster ? ["--context", cluster.context] : [])],
             env: { KSAIL_STARTED_BY: "vscode" },
@@ -366,7 +373,7 @@ export function registerCommands(deps: CommandDeps): void {
 
   // Cluster info
   context.subscriptions.push(
-    vscode.commands.registerCommand(
+    registerClusterCommand(
       "ksail.cluster.info",
       async (target?: unknown) => {
         try {
@@ -402,7 +409,7 @@ export function registerCommands(deps: CommandDeps): void {
 
   // Cluster update
   context.subscriptions.push(
-    vscode.commands.registerCommand(
+    registerClusterCommand(
       "ksail.cluster.update",
       async (target?: unknown) => {
         try {
@@ -443,7 +450,7 @@ export function registerCommands(deps: CommandDeps): void {
 
   // Cluster backup
   context.subscriptions.push(
-    vscode.commands.registerCommand(
+    registerClusterCommand(
       "ksail.cluster.backup",
       async (target?: unknown) => {
         try {
@@ -472,7 +479,7 @@ export function registerCommands(deps: CommandDeps): void {
 
   // Cluster restore
   context.subscriptions.push(
-    vscode.commands.registerCommand(
+    registerClusterCommand(
       "ksail.cluster.restore",
       async (target?: unknown) => {
         try {
@@ -509,7 +516,7 @@ export function registerCommands(deps: CommandDeps): void {
 
   // Cluster switch
   context.subscriptions.push(
-    vscode.commands.registerCommand(
+    registerClusterCommand(
       "ksail.cluster.switch",
       async (target?: unknown) => {
         try {

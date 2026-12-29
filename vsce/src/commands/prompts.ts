@@ -9,6 +9,7 @@
  * Uses VSCode's multi-step QuickPick pattern with step indicators.
  */
 
+import { findProject, workingDirectory } from "../ksail/project.js";
 import * as vscode from "vscode";
 import {
   describerFor,
@@ -168,7 +169,7 @@ export async function runClusterInitWizard(): Promise<ClusterInitOptions | undef
   const totalSteps = 6;
 
   // Get workspace folder for default output path
-  const workspaceFolder = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath ?? ".";
+  const workspaceFolder = workingDirectory() ?? ".";
 
   // Step 1: Output path
   const outputPath = await showMultiStepInputBox({
@@ -249,12 +250,8 @@ export async function runClusterInitWizard(): Promise<ClusterInitOptions | undef
 export async function runClusterCreateWizard(): Promise<CreateClusterOptions | undefined> {
   const title = "KSail: Create Cluster";
 
-  // Check if ksail.yaml exists in workspace
-  const ksailYamlExists = await vscode.workspace.findFiles("ksail.yaml", null, 1);
-  const hasKsailYaml = ksailYamlExists.length > 0;
-
-  // If no ksail.yaml, prompt user to init first or continue with defaults
-  if (!hasKsailYaml) {
+  const project = await findProject();
+  if (!project) {
     const noConfigItems: QuickPickItemWithValue<"defaults" | "customize" | "init">[] = [
       {
         label: "$(play) Create with CLI defaults",
@@ -306,7 +303,7 @@ export async function runClusterCreateWizard(): Promise<CreateClusterOptions | u
   const distConfigItems: QuickPickItemWithValue<string | "browse" | "none">[] = [
     {
       label: "$(dash) Use default from ksail.yaml",
-      description: "Let KSail determine the distribution config (default)",
+      description: project,
       value: "none",
       picked: true,
     },
