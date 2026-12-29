@@ -309,8 +309,13 @@ export async function runClusterCreateWizard(): Promise<CreateClusterOptions | u
     },
     {
       label: "$(folder-opened) Browse for distribution config...",
-      description: "Select kind.yaml, k3d.yaml, or Talos config",
+      description: "Select a YAML file such as kind.yaml or k3d.yaml",
       value: "browse",
+    },
+    {
+      label: "$(folder) Browse for distribution directory...",
+      description: "Select a Talos or KWOK configuration directory",
+      value: "directory",
     },
   ];
 
@@ -323,13 +328,14 @@ export async function runClusterCreateWizard(): Promise<CreateClusterOptions | u
   if (distConfigSelection === undefined) { return undefined; }
 
   let distributionConfigPath: string | undefined;
-  if (distConfigSelection === "browse") {
+  if (distConfigSelection !== "none") {
+    const directory = distConfigSelection === "directory";
     const result = await vscode.window.showOpenDialog({
-      canSelectFiles: true,
-      canSelectFolders: false,
+      canSelectFiles: !directory,
+      canSelectFolders: directory,
       canSelectMany: false,
-      filters: { "YAML files": ["yaml", "yml"] },
-      title: "Select distribution config (kind.yaml, k3d.yaml, etc.)",
+      filters: directory ? undefined : { "YAML files": ["yaml", "yml"] },
+      title: directory ? "Select distribution directory" : "Select distribution config (kind.yaml, k3d.yaml, etc.)",
     });
     if (!result || result.length === 0) { return undefined; }
     distributionConfigPath = result[0].fsPath;

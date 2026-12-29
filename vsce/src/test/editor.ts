@@ -86,7 +86,8 @@ export const window = {
     saves.push(defaultUri.fsPath);
     return undefined;
   },
-  showOpenDialog: () => [{ fsPath: "/archive.tar.gz" }],
+  showOpenDialog: (options: { canSelectFolders?: boolean }) =>
+    [{ fsPath: options.canSelectFolders ? "/talos" : "/archive.tar.gz" }],
   createTerminal: (options: TerminalOptions) => {
     terminals.push(options);
     return { show() { return undefined; }, sendText: log };
