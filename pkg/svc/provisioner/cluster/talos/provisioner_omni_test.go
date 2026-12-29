@@ -100,6 +100,69 @@ func TestResolveOmniVersions_KubernetesVersionFallsBackToConfigs(t *testing.T) {
 	assert.NotEmpty(t, kubernetesVersion)
 }
 
+// The versions pinned under spec.cluster count on Omni too (#9090).
+func TestResolveOmniVersions_ClusterPins(t *testing.T) {
+	t.Parallel()
+
+	tests := map[string]struct {
+		cluster        v1alpha1.OptionsTalos
+		omni           v1alpha1.OptionsOmni
+		wantTalos      string
+		wantKubernetes string
+		wantLog        string
+	}{
+		"the cluster's versions": {
+			cluster:        v1alpha1.OptionsTalos{Version: "v1.11.2", KubernetesVersion: "1.31.0"},
+			wantTalos:      "v1.11.2",
+			wantKubernetes: "1.31.0",
+		},
+		"only the cluster's Kubernetes version": {
+			cluster:        v1alpha1.OptionsTalos{KubernetesVersion: "1.31.0"},
+			wantTalos:      "1.12.4",
+			wantKubernetes: "1.31.0",
+		},
+		"both the same": {
+			cluster:        v1alpha1.OptionsTalos{Version: "1.11.2", KubernetesVersion: "v1.31.0"},
+			omni:           v1alpha1.OptionsOmni{TalosVersion: "v1.11.2", KubernetesVersion: "1.31.0"},
+			wantTalos:      "v1.11.2",
+			wantKubernetes: "1.31.0",
+		},
+		"both, and they differ": {
+			cluster:        v1alpha1.OptionsTalos{Version: "v1.12.4", KubernetesVersion: "1.32.0"},
+			omni:           v1alpha1.OptionsOmni{TalosVersion: "v1.11.2", KubernetesVersion: "1.31.0"},
+			wantTalos:      "v1.11.2",
+			wantKubernetes: "1.31.0",
+			wantLog: "  Using v1.11.2 from spec.provider.omni.talosVersion, " +
+				"not v1.12.4 from spec.cluster.talos.version\n" +
+				"  Using 1.31.0 from spec.provider.omni.kubernetesVersion, " +
+				"not 1.32.0 from spec.cluster.kubernetesVersion\n",
+		},
+	}
+
+	for name, test := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			var log bytes.Buffer
+
+			configs := createTestTalosConfigs(t, "test-cluster")
+			provisioner := talosprovisioner.NewProvisioner(configs, nil).
+				WithTalosOptions(test.cluster).
+				WithOmniOptions(test.omni).
+				WithLogWriter(&log)
+
+			talosVersion, kubernetesVersion, err := provisioner.ResolveOmniVersionsForTest(
+				t.Context(), newOmniProviderWithVersions(t, "1.11.2", "1.12.4"),
+			)
+
+			require.NoError(t, err)
+			assert.Equal(t, test.wantTalos, talosVersion)
+			assert.Equal(t, test.wantKubernetes, kubernetesVersion)
+			assert.Equal(t, test.wantLog, log.String())
+		})
+	}
+}
+
 func TestResolveOmniVersions_NilClientReturnsError(t *testing.T) {
 	t.Parallel()
 

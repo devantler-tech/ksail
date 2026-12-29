@@ -4,8 +4,10 @@ import (
 	"context"
 	"fmt"
 	"path/filepath"
+	"strings"
 	"time"
 
+	"github.com/devantler-tech/ksail/v7/pkg/apis/cluster/v1alpha1"
 	"github.com/devantler-tech/ksail/v7/pkg/fsutil"
 	"github.com/devantler-tech/ksail/v7/pkg/k8s"
 	"github.com/devantler-tech/ksail/v7/pkg/k8s/readiness"
@@ -271,20 +273,15 @@ func (p *Provisioner) syncAndWaitOmniCluster(
 	return nil
 }
 
-// resolveOmniVersions determines the Talos and Kubernetes versions for the Omni cluster.
-// TalosVersion comes from omniOpts; when not set, Omni is queried for the latest available version.
-// KubernetesVersion comes from omniOpts, then from Omni's compatible versions (only when Omni is
-// queried for TalosVersion), and finally from talosConfigs.
+// resolveOmniVersions determines the Talos and Kubernetes versions for the Omni cluster. A pin comes
+// from the Omni options, or else from spec.cluster. Without a pin for Talos, Omni is asked for its
+// latest version, and for the Kubernetes version that goes with it. Without either, the Kubernetes
+// version comes from talosConfigs.
 func (p *Provisioner) resolveOmniVersions(
 	ctx context.Context,
 	omniProv *omniprovider.Provider,
 ) (string, string, error) {
-	var talosVersion, kubernetesVersion string
-
-	if p.omniOpts != nil {
-		talosVersion = p.omniOpts.TalosVersion
-		kubernetesVersion = p.omniOpts.KubernetesVersion
-	}
+	talosVersion, kubernetesVersion := p.pinnedOmniVersions()
 
 	// Query Omni for the latest available Talos version when not set explicitly.
 	if talosVersion == "" {
@@ -306,6 +303,54 @@ func (p *Provisioner) resolveOmniVersions(
 	}
 
 	return talosVersion, kubernetesVersion, nil
+}
+
+// pinnedOmniVersions returns the Talos and Kubernetes versions that the user pinned, each empty
+// when there is no pin.
+func (p *Provisioner) pinnedOmniVersions() (string, string) {
+	var (
+		omni  v1alpha1.OptionsOmni
+		talos v1alpha1.OptionsTalos
+	)
+
+	if p.omniOpts != nil {
+		omni = *p.omniOpts
+	}
+
+	if p.talosOpts != nil {
+		talos = *p.talosOpts
+	}
+
+	return p.pinnedOmniVersion(
+			"spec.provider.omni.talosVersion", omni.TalosVersion,
+			"spec.cluster.talos.version", talos.Version,
+		), p.pinnedOmniVersion(
+			"spec.provider.omni.kubernetesVersion", omni.KubernetesVersion,
+			"spec.cluster.kubernetesVersion", talos.KubernetesVersion,
+		)
+}
+
+// pinnedOmniVersion returns the version from the Omni options, or else the cluster's own. It says
+// which one it uses when the two differ.
+func (p *Provisioner) pinnedOmniVersion(
+	omniField, omniVersion, clusterField, clusterVersion string,
+) string {
+	omniVersion = strings.TrimSpace(omniVersion)
+	clusterVersion = strings.TrimSpace(clusterVersion)
+
+	if omniVersion == "" {
+		return clusterVersion
+	}
+
+	if clusterVersion != "" &&
+		strings.TrimPrefix(omniVersion, "v") != strings.TrimPrefix(clusterVersion, "v") {
+		_, _ = fmt.Fprintf(
+			p.logWriter, "  Using %s from %s, not %s from %s\n",
+			omniVersion, omniField, clusterVersion, clusterField,
+		)
+	}
+
+	return omniVersion
 }
 
 // omniMachineClass returns the Omni machine class name from options, or empty if not set.
