@@ -564,7 +564,8 @@ function showError(
   outputChannel: vscode.OutputChannel
 ): void {
   const message = error instanceof Error ? error.message : String(error);
-  outputChannel.appendLine(`Error: Failed to ${action}: ${message}`);
-  vscode.window.showErrorMessage(`Failed to ${action}: ${message}`);
+  const detail = message.startsWith("Failed to ") ? message : `Failed to ${action}: ${message}`;
+  outputChannel.appendLine(`Error: ${detail}`);
+  vscode.window.showErrorMessage(detail);
   outputChannel.show();
 }

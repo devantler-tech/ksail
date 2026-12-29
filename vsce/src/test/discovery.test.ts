@@ -1,0 +1,41 @@
+import assert from "node:assert/strict";
+import { registerHooks } from "node:module";
+import test from "node:test";
+import { pathToFileURL } from "node:url";
+import type { KSailResult } from "../ksail/binary.js";
+
+// Substitute only VS Code and CLI execution, keeping the real command wrappers.
+registerHooks({
+  resolve(id, context, next) {
+    if (id === "vscode" || (id === "./binary.js" && context.parentURL?.endsWith("/ksail/clusters.js"))) {
+      return { shortCircuit: true, url: pathToFileURL(__filename).href };
+    }
+    return next(id, context);
+  },
+});
+
+let reply: KSailResult;
+const warnings: string[] = [];
+export const runKsailCommand = async () => reply;
+export const window = {
+  showWarningMessage: (message: string) => warnings.push(message),
+};
+
+test("a successful list can still warn that Docker clusters are missing", async () => {
+  const { listClusters } = await import("../ksail/clusters.js");
+  reply = {
+    exitCode: 0,
+    stdout: "[]",
+    stderr: "Warning: Docker cannot be reached, so clusters in Docker are not listed",
+  };
+  await assert.rejects(listClusters(), /start Docker/i);
+  reply.stdout = '[{"name":"edge","provider":"omni"}]';
+  assert.equal((await listClusters())[0].name, "edge");
+  assert.match(warnings[0], /start Docker/i);
+});
+
+test("a failed create explains what to do when Docker is down", async () => {
+  const { createCluster } = await import("../ksail/clusters.js");
+  reply = { exitCode: 1, stderr: "Cannot connect to the Docker daemon.", stdout: "" };
+  await assert.rejects(createCluster(), /start Docker/i);
+});

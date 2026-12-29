@@ -5,7 +5,7 @@
  */
 
 import * as vscode from "vscode";
-import { runKsailCommand } from "./binary.js";
+import { runKsailCommand, type KSailResult } from "./binary.js";
 import { parseClusterListJson, type ClusterInfo } from "./clusterList.js";
 import { clusterTargetArgs, type ClusterTarget, contextNameArgs } from "./clusterTarget.js";
 
@@ -85,6 +85,19 @@ function addCommonClusterArgs(args: string[], options: CommonClusterOptions): vo
   }
 }
 
+// An unreachable Docker daemon is a warning even when the list exits successfully.
+function dockerHint(message: string): string | undefined {
+  if (/Docker (cannot be reached|is not running)|cannot connect to the Docker daemon/i.test(message)) {
+    return "KSail cannot reach Docker. Start Docker or check your Docker connection, then try again.";
+  }
+  return undefined;
+}
+
+function failureDetail(result: KSailResult): string {
+  const detail = result.stderr.trim() || result.stdout.trim();
+  return dockerHint(detail) ?? (detail || `KSail exited with code ${result.exitCode}. Check KSail: Show Output.`);
+}
+
 /**
  * List all clusters.
  *
@@ -102,10 +115,19 @@ export async function listClusters(
   );
 
   if (result.exitCode !== 0) {
-    throw new Error(`Failed to list clusters: ${result.stderr}`);
+    throw new Error(`Failed to list clusters: ${failureDetail(result)}`);
   }
 
-  return parseClusterListJson(result.stdout);
+  const clusters = parseClusterListJson(result.stdout);
+  const warning = dockerHint(result.stderr);
+  if (warning && clusters.length === 0) {
+    throw new Error(warning);
+  }
+  // Keep the reachable clusters available. Background refreshes already log stderr.
+  if (warning && !outputChannel) {
+    void vscode.window.showWarningMessage(warning);
+  }
+  return clusters;
 }
 
 /**
@@ -119,7 +141,7 @@ async function runClusterCommand(
   const result = await runKsailCommand(args, undefined, outputChannel);
 
   if (result.exitCode !== 0) {
-    throw new Error(`Failed to ${failVerb} cluster: ${result.stderr || result.stdout}`);
+    throw new Error(`Failed to ${failVerb} cluster: ${failureDetail(result)}`);
   }
   return result.stdout + result.stderr;
 }
@@ -254,7 +276,7 @@ export async function clusterInfo(
   const result = await runKsailCommand(args, undefined, outputChannel);
 
   if (result.exitCode !== 0) {
-    throw new Error(`Failed to get cluster info: ${result.stderr || result.stdout}`);
+    throw new Error(`Failed to get cluster info: ${failureDetail(result)}`);
   }
 
   return result.stdout;
@@ -273,7 +295,7 @@ export async function backupCluster(
   const result = await runKsailCommand(args, undefined, outputChannel);
 
   if (result.exitCode !== 0) {
-    throw new Error(`Failed to backup cluster: ${result.stderr || result.stdout}`);
+    throw new Error(`Failed to backup cluster: ${failureDetail(result)}`);
   }
 }
 
@@ -290,7 +312,7 @@ export async function restoreCluster(
   const result = await runKsailCommand(args, undefined, outputChannel);
 
   if (result.exitCode !== 0) {
-    throw new Error(`Failed to restore cluster: ${result.stderr || result.stdout}`);
+    throw new Error(`Failed to restore cluster: ${failureDetail(result)}`);
   }
 }
 
@@ -306,6 +328,6 @@ export async function switchCluster(
   const result = await runKsailCommand(args, undefined, outputChannel);
 
   if (result.exitCode !== 0) {
-    throw new Error(`Failed to switch cluster: ${result.stderr || result.stdout}`);
+    throw new Error(`Failed to switch cluster: ${failureDetail(result)}`);
   }
 }
