@@ -153,6 +153,8 @@ Register the redirect URL with your provider, and point `ksail.local` at your In
 | `operator.dockerSocket.enabled`   | Mount the host Docker socket for Docker-based distributions (Kind/K3d). Privileged and single-node — prefer VCluster/K3s in-cluster. | `false`                                 |
 | `operator.metricsBindAddress`     | Metrics bind address (`"0"` disables).                                                                                               | `"0"`                                   |
 | `operator.healthProbeBindAddress` | Health probe bind address.                                                                                                           | `":8081"`                               |
+| `operator.podSecurityContext`     | Security context for the operator pod.                                                                                               | `seccompProfile.type: RuntimeDefault`   |
+| `operator.securityContext`        | Security context for the operator container. The image provides the default user (UID `65532`).                                       | `allowPrivilegeEscalation: false`, `runAsNonRoot: true`, `capabilities.drop: [ALL]` |
 | `operator.resources`              | Operator resource requests/limits.                                                                                                   | requests `100m`/`128Mi`, limits `256Mi` |
 
 ### API
