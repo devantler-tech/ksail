@@ -6,6 +6,7 @@
 [![Go Reference](https://pkg.go.dev/badge/github.com/devantler-tech/ksail/v7.svg)](https://pkg.go.dev/github.com/devantler-tech/ksail/v7)
 [![CI - KSail](https://github.com/devantler-tech/ksail/actions/workflows/ci.yaml/badge.svg)](https://github.com/devantler-tech/ksail/actions/workflows/ci.yaml)
 [![KSail MCP server on Glama](https://glama.ai/mcp/servers/devantler-tech/ksail/badges/score.svg)](https://glama.ai/mcp/servers/devantler-tech/ksail)
+[![Artifact Hub](https://img.shields.io/endpoint?url=https://artifacthub.io/badge/repository/ksail-operator)](https://artifacthub.io/packages/search?repo=ksail-operator)
 
 # 🛥️🐳 KSail
 
