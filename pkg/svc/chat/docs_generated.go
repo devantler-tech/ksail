@@ -8842,7 +8842,7 @@ func generatedDocumentation() string {
 		"\n",
 		"### Skip Validation for Specific Kinds\n",
 		"\n",
-		"By default, `workload validate` can use the [CRDs-catalog](https://github.com/datreeio/CRDs-catalog) for custom resources. A stale schema can reject a valid new field. Missing schemas and Kubernetes Secrets are skipped by default.\n",
+		"By default, `workload validate` can use the [CRDs-catalog](https://github.com/datreeio/CRDs-catalog) for custom resources. A stale schema can reject a valid new field. Missing schemas and Kubernetes Secrets are skipped by default. After the run, KSail names the types without a schema and counts their resources, so you can see what was not checked. Kinds that you chose to skip are not listed.\n",
 		"\n",
 		"Refresh a stale cached schema first, or supply the current schema with `--schema-location`. Skip only kinds whose schemas are genuinely unavailable, using `--skip-kinds`:\n",
 		"\n",
