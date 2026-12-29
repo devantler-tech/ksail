@@ -1562,7 +1562,7 @@ func generatedDocumentation() string {
 		"| `controlPlaneServerType` | string | `cx23` | ControlPlaneServerType is the Hetzner server type for control-plane nodes. Examples: \"cx23\" (x86), \"cax11\" (ARM), \"cpx21\" (AMD). Defaults to \"cx23\". |\n",
 		"| `workerServerType` | string | `cx23` | WorkerServerType is the Hetzner server type for worker nodes. Examples: \"cx23\" (x86), \"cax11\" (ARM), \"cpx21\" (AMD). Defaults to \"cx23\". |\n",
 		"| `location` | string | `fsn1` | Location is the Hetzner datacenter location. Examples: \"fsn1\" (Falkenstein), \"nbg1\" (Nuremberg), \"hel1\" (Helsinki). Defaults to \"fsn1\". |\n",
-		"| `networkName` | string | – | NetworkName is the name of the private network to create or use. If empty, a network named \"&lt;cluster-name&gt;-network\" will be created. |\n",
+		"| `networkName` | string | – | NetworkName is the name of the cluster's private network. KSail always calls it \"&lt;cluster-name&gt;-network\" and refuses another name, so it can be left out. |\n",
 		"| `networkCidr` | string | `10.0.0.0/16` | NetworkCIDR is the CIDR block for the private network. Defaults to \"10.0.0.0/16\". |\n",
 		"| `sshKeyName` | string | – | SSHKeyName is the name of the SSH key to use for server access. The key must already exist in the Hetzner Cloud project. If empty, no pre-registered Hetzner SSH key is attached. Vanilla and K3s nodes are still bootstrapped over SSH with a generated per-cluster keypair delivered through cloud-init. |\n",
 		"| `tokenEnvVar` | string | `HCLOUD_TOKEN` | TokenEnvVar is the environment variable containing the Hetzner API token. Defaults to \"HCLOUD_TOKEN\". |\n",

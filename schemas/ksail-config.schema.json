@@ -826,7 +826,7 @@
                 },
                 "networkName": {
                   "type": "string",
-                  "description": "NetworkName is the name of the private network to create or use.\nIf empty, a network named \"\u003ccluster-name\u003e-network\" will be created."
+                  "description": "NetworkName is the name of the cluster's private network. KSail always calls it\n\"\u003ccluster-name\u003e-network\" and refuses another name, so it can be left out."
                 },
                 "networkCidr": {
                   "type": "string",

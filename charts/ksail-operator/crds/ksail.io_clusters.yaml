@@ -935,8 +935,8 @@ spec:
                         type: string
                       networkName:
                         description: |-
-                          NetworkName is the name of the private network to create or use.
-                          If empty, a network named "<cluster-name>-network" will be created.
+                          NetworkName is the name of the cluster's private network. KSail always calls it
+                          "<cluster-name>-network" and refuses another name, so it can be left out.
                         type: string
                       placementGroup:
                         description: |-
