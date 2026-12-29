@@ -22,14 +22,14 @@ func TestWithNodeNetworkCIDRMovesTheEndpointAndKeepsTheSecrets(t *testing.T) {
 	require.NoError(t, err)
 
 	assert.Equal(t, talosconfig.DefaultNetworkCIDR, original.NodeNetworkCIDR())
-	assert.Equal(t, "10.5.0.2", original.ControlPlane().Cluster().Endpoint().Hostname())
+	assert.Equal(t, "10.5.0.2", original.ControlPlane().K8sClusterConfig().ClusterEndpoint().Hostname())
 
 	for _, configs := range []*talosconfig.Configs{moved, named} {
 		assert.Equal(t, "10.5.1.0/24", configs.NodeNetworkCIDR())
-		assert.Equal(t, "10.5.1.2", configs.ControlPlane().Cluster().Endpoint().Hostname())
-		assert.Equal(t, "10.5.1.2", configs.Worker().Cluster().Endpoint().Hostname())
-		assert.Equal(t, original.ControlPlane().Cluster().Secret(),
-			configs.ControlPlane().Cluster().Secret())
+		assert.Equal(t, "10.5.1.2", configs.ControlPlane().K8sClusterConfig().ClusterEndpoint().Hostname())
+		assert.Equal(t, "10.5.1.2", configs.Worker().K8sClusterConfig().ClusterEndpoint().Hostname())
+		assert.Equal(t, original.ControlPlane().Machine().Security().IssuingCA().Crt,
+			configs.ControlPlane().Machine().Security().IssuingCA().Crt)
 	}
 }
 
@@ -45,7 +45,7 @@ func TestWithNodeNetworkCIDRKeepsAnExplicitEndpoint(t *testing.T) {
 	moved, err := exposed.WithNodeNetworkCIDR("10.5.1.0/24")
 	require.NoError(t, err)
 
-	assert.Equal(t, "127.0.0.1", moved.ControlPlane().Cluster().Endpoint().Hostname())
+	assert.Equal(t, "127.0.0.1", moved.ControlPlane().K8sClusterConfig().ClusterEndpoint().Hostname())
 }
 
 func TestWithNodeNetworkCIDRReturnsTheSameConfigsWhenNothingChanges(t *testing.T) {

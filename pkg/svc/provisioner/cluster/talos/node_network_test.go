@@ -55,7 +55,7 @@ func TestCreateGivesASecondClusterItsOwnRange(t *testing.T) {
 		return request.Network.CIDRs[0].String() == "10.5.1.0/24" &&
 			request.Network.GatewayAddrs[0].String() == "10.5.1.1" &&
 			node.IPs[0].String() == "10.5.1.2" &&
-			node.Config.Cluster().Endpoint().Hostname() == "10.5.1.2"
+			node.Config.K8sClusterConfig().ClusterEndpoint().Hostname() == "10.5.1.2"
 	}), mock.Anything).Return(created, nil)
 	sdk.On("Close").Return(nil)
 
