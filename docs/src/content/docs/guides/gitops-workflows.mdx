@@ -20,16 +20,17 @@ same two commands carry you from laptop to production.
 ```mermaid
 flowchart TD
     accTitle: The GitOps loop
-    accDescr: You edit manifests under k8s/. ksail workload push compiles them and pushes an OCI artifact. ksail workload reconcile tells the GitOps engine to pull and apply it. Flux or ArgoCD applies the change, and the loop starts again with your next edit.
+    accDescr: You edit manifests under k8s/. ksail workload push packages them and pushes an OCI artifact. ksail workload reconcile tells the GitOps engine to pull and apply it. Flux or ArgoCD applies the change, and the loop starts again with your next edit.
 
-    Edit["edit k8s/"] --> Push["ksail workload push<br/>compile + push OCI artifact"]
+    Edit["edit k8s/"] --> Push["ksail workload push<br/>package + push OCI artifact"]
     Push --> Reconcile["ksail workload reconcile<br/>tell the engine<br/>to pull & apply"]
     Reconcile --> Apply["Flux/ArgoCD applies"]
     Apply --> Edit
 ```
 
-- **`ksail workload push`** compiles your source directory (`spec.workload.sourceDirectory`, default
-  `k8s`) into an OCI artifact and pushes it to `spec.cluster.localRegistry.registry`.
+- **`ksail workload push`** packages the `.yaml`, `.yml`, and `.json` files under
+  `spec.workload.sourceDirectory` (default `k8s`) into an OCI artifact. Empty files with these
+  extensions cause an error. KSail pushes the artifact to `spec.cluster.localRegistry.registry`.
 - **`ksail workload reconcile`** triggers the in-cluster GitOps engine to pull that artifact and apply it,
   then waits for the rollout to converge.
 
@@ -49,7 +50,8 @@ the cluster's source of truth in your repository and works the same from your la
    ksail project init --gitops-engine Flux --local-registry localhost:5050
    ```
 
-   This wires a GitOps engine and a local OCI registry into `ksail.yaml`:
+   This configures Flux and a local OCI registry. KSail uses `k8s` as the source directory
+   by default, so it leaves `spec.workload.sourceDirectory` out of the generated file.
 
    ```yaml
    # ksail.yaml (excerpt)
@@ -58,8 +60,6 @@ the cluster's source of truth in your repository and works the same from your la
        gitOpsEngine: Flux
        localRegistry:
          registry: localhost:5050
-     workload:
-       sourceDirectory: k8s
    ```
 
 2. **Create the cluster.** `ksail cluster create` provisions the cluster, installs the engine, and
@@ -72,7 +72,7 @@ the cluster's source of truth in your repository and works the same from your la
 3. **Push and reconcile.** Edit manifests under `k8s/`, then ship them:
 
    ```bash
-   ksail workload push        # compile k8s/ and push the OCI artifact
+   ksail workload push        # package k8s/ and push the OCI artifact
    ksail workload reconcile   # tell the engine to pull and apply it
    ```
 
@@ -105,8 +105,8 @@ errors return 1.
 
 ## Validate before you ship
 
-`ksail workload validate` and `ksail workload scan` are **offline CI gates** — they check your manifests
-without a cluster, so they run anywhere:
+`ksail workload validate` and `ksail workload scan` check your manifests without a cluster by default.
+They may need network access for schemas, Helm charts or Kubescape policies.
 
 ```bash
 ksail workload validate                                  # schema (kubeconform) + Flux ${var} substitution
@@ -164,16 +164,17 @@ do. `validate` then lists what is exempt instead of warning about it:
 ℹ Kyverno policy "require-probes" not applied, exempt by PolicyException kyverno/legacy: Deployment/apps/legacy
 ```
 
-- It must be a `policies.kyverno.io` exception. It works for `ValidatingPolicy` and
-  `NamespacedValidatingPolicy`. The older `kyverno.io` exceptions, for `ClusterPolicy` and `Policy`, are
-  not applied.
-- It must name the policy and its kind, all its `matchConditions` must be true, and it must not have
-  expired.
+- A `policies.kyverno.io` exception works for `ValidatingPolicy` and `NamespacedValidatingPolicy`.
+  It must name the policy and its kind, all its `matchConditions` must be true, and it must still be valid.
+- A `kyverno.io/v2` exception for a classic `ClusterPolicy` or `Policy` applies to the mutation and
+  validation rules it names when it can match the resource alone. `validate` reports classic exceptions
+  with conditions, namespace selectors, requester or operation filters, or individual Pod Security
+  Standard controls as not evaluable offline. Those exceptions exempt nothing in the offline check.
 - It may be in any folder of the tree. When a folder renders its own copy, that copy applies there.
 - It may be in any namespace. A cluster is stricter: Kyverno ignores exceptions unless they are turned
   on, and may accept them from one namespace only (`features.policyExceptions` in its Helm chart).
   KSail does not read those settings, so check them yourself.
-- Some conditions cannot be decided offline, such as one that looks something up in the cluster or reads
+- Some CEL conditions cannot be decided offline, such as one that looks something up in the cluster or reads
   a requester that is unknown. Such an exception exempts nothing. If the policy fails and only that
   condition is open, `validate` warns that the policy is not evaluable offline and names the exception.
 - An exception with `images` or `allowedValues` allows only those. Anything else still fails, also when
@@ -245,7 +246,7 @@ One repository drives many clusters: keep a config per environment (`ksail.yaml`
 and target each command with `--config`:
 
 ```bash
-ksail --config ksail.prod.yaml workload validate   # check prod's manifests offline
+ksail --config ksail.prod.yaml workload validate   # check prod's manifests
 ksail --config ksail.prod.yaml workload push
 ksail --config ksail.prod.yaml workload reconcile
 ```
@@ -255,7 +256,7 @@ See the [Multi-Environment guide](/guides/multi-environment/).
 
 As a project grows, the flat `k8s/` directory becomes a layered Kustomize repository (shared `bases/` →
 provider overlays → per-cluster overlays), with each cluster's `spec.workload.kustomizationFile` pointing
-at its overlay and a Flux dependency chain reconciling `bootstrap → infrastructure-controllers →
+at its Flux overlay and a dependency chain reconciling `bootstrap → infrastructure-controllers →
 infrastructure → apps` in order. See [Project Structure & GitOps Layout](/concepts/project-structure/)
 for the full layout.
 

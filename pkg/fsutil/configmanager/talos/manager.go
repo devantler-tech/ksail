@@ -183,17 +183,12 @@ func (m *ConfigManager) Load(_ configmanager.LoadOptions) (*Configs, error) {
 	// Append additional runtime patches
 	patches = append(patches, m.additionalPatches...)
 
-	versionContract, err := resolveVersionContract(m.versionContract)
-	if err != nil {
-		return nil, err
-	}
-
-	patches, err = migrateKubernetesPatchesForContract(patches, versionContract)
-	if err != nil {
-		return nil, fmt.Errorf("failed to migrate Kubernetes patches: %w", err)
-	}
-
 	if m.nodePortsOnEveryAddress {
+		versionContract, contractErr := resolveVersionContract(m.versionContract)
+		if contractErr != nil {
+			return nil, contractErr
+		}
+
 		patches = NodePortsOnEveryAddress(patches, versionContract)
 	}
 
@@ -203,7 +198,7 @@ func (m *ConfigManager) Load(_ configmanager.LoadOptions) (*Configs, error) {
 		m.kubernetesVersion,
 		m.networkCIDR,
 		patches,
-		versionContract,
+		m.versionContract,
 		m.factory,
 	)
 	if err != nil {

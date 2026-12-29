@@ -21,7 +21,7 @@ For local development and testing, consider the [Vanilla](/distributions/vanilla
 
 1. **AWS account** — with permissions to create EKS clusters, IAM roles, and VPCs
 2. **AWS credentials** — configure via `aws configure` or environment variables (`AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_REGION`, `AWS_DEFAULT_REGION`)
-3. **Docker** — required locally for the `ksail` CLI
+3. **[eksctl](https://eksctl.io/installation/)** — install it on your `PATH` for cluster creation, listing and deletion.
 
 ## What EKS Provides by Default
 
@@ -51,7 +51,8 @@ ksail project init \
 This generates:
 - `ksail.yaml` — KSail cluster configuration
 - `eks.yaml` — eksctl `ClusterConfig` (source of truth for cluster metadata)
-- `k8s/kustomization.yaml` — directory for Kubernetes manifests
+- `k8s/kustomization.yaml` — list of Kubernetes manifests
+- `.devcontainer/devcontainer.json` — development container settings
 
 ### 2. Review and Edit `eks.yaml`
 
@@ -91,7 +92,7 @@ Edit this file to match your AWS environment: region, Kubernetes version, instan
 
 ### 3. Configure `ksail.yaml`
 
-The `ksail.yaml` references your EKS cluster. All cluster metadata lives in `eks.yaml` — do not duplicate it in `ksail.yaml`:
+Use the same cluster name in both files. Set the region, creation version, add-ons and node groups in `eks.yaml`.
 
 ```yaml
 # yaml-language-server: $schema=https://raw.githubusercontent.com/devantler-tech/ksail/main/schemas/ksail-config.schema.json
@@ -126,7 +127,7 @@ KSail invokes eksctl to provision the cluster from `eks.yaml` and waits for comp
 | `ksail cluster delete` | Deletes the cluster, unwinding the eksctl CloudFormation stacks     |
 | `ksail cluster stop`   | Scales every managed nodegroup to zero to halt node costs           |
 | `ksail cluster start`  | Restores the desired, minimum, and maximum capacity saved by stop   |
-| `ksail cluster list`   | Lists clusters in the configured region (all regions when unset)    |
+| `ksail cluster list --provider AWS` | Lists clusters in the configured region, or the default region of `eksctl` if none is set |
 | `ksail cluster info`   | Shows cluster details                                               |
 
 ### Recover missing local ownership state
@@ -321,7 +322,7 @@ When `spec.cluster.connection.context` is not set, KSail selects the context for
 - EKS only supports the **AWS provider** — the Docker, Hetzner, and Omni providers are not available
 - The control plane keeps running (and billing) while nodegroups are stopped — use `ksail cluster delete` to tear down the cluster and stop its cluster-related charges (resources provisioned by workloads, such as load balancers or persistent volumes, may need separate cleanup)
 - `ksail cluster update` applies `desiredCapacity`, `minSize`, and `maxSize` changes to existing managed node groups in-place. Adding a managed node group requires the experimental opt-in above; without it, additions require cluster recreation. Changing an instance type or removing a managed node group still requires recreation. Other fields on existing groups (including AMI family, volumes, labels, taints, subnets, and IAM) are not currently diffed, so update will not detect those changes.
-- KSail-managed component installation (CNI/CSI/GitOps/security add-ons beyond eksctl's built-ins) is still in progress — the AWS Load Balancer Controller is available behind the experimental `spec.cluster.eks.experimentalAWSLoadBalancerController` opt-in; see [Support Matrix](/support-matrix/)
+- To install the AWS Load Balancer Controller, set `spec.cluster.loadBalancer: Enabled` and `spec.cluster.eks.experimentalAWSLoadBalancerController: true`. Supply the IAM permissions and subnet tags described in the [Support Matrix](/support-matrix/).
 
 ## Related
 

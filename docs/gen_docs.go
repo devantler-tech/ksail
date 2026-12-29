@@ -262,6 +262,8 @@ func writeCLIPage(path, title, description string, c *cobra.Command) error {
 // commandSeeAlso maps Cobra command paths (from c.CommandPath()) to "See also"
 // footers appended after the auto-generated help text block.
 var commandSeeAlso = map[string]string{
+	"ksail workload intercept": "\n> Released binaries default to the `ksail-steer` image tagged with the KSail release. " +
+		"Only an unversioned build uses `:latest`, as shown above.\n",
 	"ksail workload watch": "\n> For image rebuild automation and local↔remote traffic bridging, see the [Companion Tools](/integrations/companion-tools/) guide.\n",
 }
 
@@ -329,14 +331,20 @@ func generateConfigReferenceTables(b *strings.Builder, fieldDocs docs.FieldDocs)
 	b.WriteString("### Top-Level Fields\n\n")
 	b.WriteString("| Field | Type | Required | Description |\n")
 	b.WriteString("| ----- | ---- | -------- | ----------- |\n")
-	b.WriteString("| `apiVersion` | string | Yes | Must be `ksail.io/v1alpha1` |\n")
-	b.WriteString("| `kind` | string | Yes | Must be `Cluster` |\n")
-	b.WriteString("| `spec` | object | Yes | Cluster and workload specification (see below) |\n\n")
+	b.WriteString("| `apiVersion` | string | No | Use `ksail.io/v1alpha1` |\n")
+	b.WriteString("| `kind` | string | No | Use `Cluster` |\n")
+	b.WriteString("| `metadata` | object | No | Set `metadata.name` to name the cluster. |\n")
+	b.WriteString("| `spec` | object | No | Cluster and workload settings |\n\n")
+	b.WriteString("These fields are optional in the CLI configuration file. " +
+		"Keep the version and kind that `ksail project init` writes. " +
+		"Defaults in the tables are Go field tags and enum defaults for an empty configuration. " +
+		"A dash means neither supplies a default. Some settings depend on other fields. " +
+		"For example, the provider defaults to AWS for EKS, GCP for GKE and Azure for AKS.\n\n")
 
 	// spec.
 	b.WriteString("### spec\n\n")
 	b.WriteString(
-		"The `spec` field is a `Spec` object that defines editor, cluster, and workload configuration.\n\n",
+		"Use `spec` to configure the editor, cluster, provider, workloads and chat.\n\n",
 	)
 	b.WriteString(docs.RenderFieldTable(reflect.TypeOf(v1alpha1.Spec{}), "", fieldDocs))
 
@@ -399,9 +407,8 @@ func generateConfigReferenceTables(b *strings.Builder, fieldDocs docs.FieldDocs)
 	b.WriteString(configDistToolOptions)
 	b.WriteString("\n\n")
 
-	// spec.cluster.autoscaler (AutoscalerConfig) and nested types.
-	b.WriteString(docs.RenderTypeSections(
-		"spec.cluster.autoscaler", reflect.TypeOf(v1alpha1.AutoscalerConfig{}), fieldDocs,
+	b.WriteString(docs.RenderNestedSections(
+		"spec.cluster", reflect.TypeFor[v1alpha1.ClusterSpec](), fieldDocs,
 	))
 
 	// spec.provider (ProviderSpec) and nested provider option types.
@@ -410,9 +417,7 @@ func generateConfigReferenceTables(b *strings.Builder, fieldDocs docs.FieldDocs)
 	))
 
 	// spec.workload (WorkloadSpec).
-	b.WriteString("### spec.workload (WorkloadSpec)\n\n")
-	b.WriteString(docs.RenderFieldTable(reflect.TypeOf(v1alpha1.WorkloadSpec{}), "", fieldDocs))
-	b.WriteString("\n")
+	b.WriteString(docs.RenderTypeSections("spec.workload", reflect.TypeFor[v1alpha1.WorkloadSpec](), fieldDocs))
 
 	// spec.chat (ChatSpec).
 	b.WriteString("### spec.chat (ChatSpec)\n\n")

@@ -23,7 +23,6 @@ The Omni provider is ideal when you:
 2. **Registered machines** — At least one machine must be registered in your Omni instance and available for allocation (see [Omni docs: Register a Machine](https://docs.siderolabs.com/omni/omni-cluster-setup/registering-machines/register-machines-with-omni)). Machines can be allocated dynamically via a machine class, statically by UUID list, or auto-discovered from the available pool when neither is configured.
 3. **Service account key** — Create one in the Omni web UI under **Settings → Service Accounts**; the key is a base64-encoded string
 4. **Omni API endpoint** — Your account-specific URL, typically `https://<account>.omni.siderolabs.io:443`
-5. **Docker** — Required locally for `ksail` CLI operations
 
 ## Configuration
 
@@ -34,9 +33,6 @@ Export the service account key so KSail can authenticate with the Omni API:
 ```bash
 export OMNI_SERVICE_ACCOUNT_KEY=your-base64-encoded-service-account-key
 ```
-
-> [!TIP]
-> Add the export to your shell profile (`~/.bashrc`, `~/.zshrc`) to persist across sessions.
 
 By default, KSail reads from `OMNI_SERVICE_ACCOUNT_KEY`. To use a different environment variable name, set `spec.provider.omni.serviceAccountKeyEnvVar` in `ksail.yaml`.
 
@@ -53,19 +49,16 @@ spec:
   cluster:
     distribution: Talos
     provider: Omni
-    talos:
-      controlPlanes: 1
-      workers: 2
+    controlPlanes: 1
+    workers: 2
   provider:
     omni:
-      # Required: your Omni API endpoint
+      # Set the endpoint here or export OMNI_ENDPOINT
       endpoint: "https://<account>.omni.siderolabs.io:443"
       # Optional: pin the Talos version to deploy.
-      # If omitted, KSail resolves the latest available version from Omni.
-      talosVersion: "v1.9.5"
+      # talosVersion: "v1.9.5"
       # Optional: pin the Kubernetes version to deploy.
-      # If omitted, KSail resolves a compatible version from Omni or Talos config defaults.
-      kubernetesVersion: "v1.32.3"
+      # kubernetesVersion: "v1.32.3"
       # Machine allocation strategy — choose one (or omit both to auto-discover):
       # Dynamic: allocate machines from a named machine class
       machineClass: "my-machine-class"
@@ -73,6 +66,7 @@ spec:
       # machines:
       #   - "uuid-of-machine-1"
       #   - "uuid-of-machine-2"
+      #   - "uuid-of-machine-3"
       # Auto-discover: omit both machineClass and machines to let KSail
       # query Omni for available (unallocated) machines at cluster creation time.
       # Optional: override default env var names
@@ -108,14 +102,14 @@ This creates `ksail.yaml` and a `talos/` directory for Talos configuration patch
 
 ### Step 3: Configure Omni Options
 
-The scaffolder does not generate the `omni:` block automatically. Open `ksail.yaml` and add the Omni endpoint and machine allocation. You may also pin `talosVersion` and `kubernetesVersion` explicitly; if omitted, KSail resolves them from Omni automatically:
+The scaffolder does not generate the `omni:` block automatically. Set `OMNI_ENDPOINT` or add the endpoint to `ksail.yaml`. You can specify machine allocation there too. You may also pin `talosVersion` and `kubernetesVersion` there. If you leave one out, KSail uses `spec.cluster.talos.version` or `spec.cluster.kubernetesVersion`, and without those it resolves the version from Omni. If both places have a version and they differ, KSail uses the one under `omni:` and says so:
 
 ```yaml
 spec:
   provider:
     omni:
       endpoint: "https://<account>.omni.siderolabs.io:443"
-      # Optional: pin versions (auto-resolved from Omni if omitted)
+      # Optional: pin versions (see above for what is used if omitted)
       # talosVersion: "v1.9.5"
       # kubernetesVersion: "v1.32.3"
       # Choose a machine allocation strategy (or omit both to auto-discover):
@@ -123,6 +117,7 @@ spec:
       # machines:
       #   - "uuid-of-machine-1"
       #   - "uuid-of-machine-2"
+      #   - "uuid-of-machine-3"
 ```
 
 If you omit both `machineClass` and `machines`, KSail queries Omni for available (unallocated) machines at cluster creation time and assigns the required count automatically.
@@ -134,16 +129,7 @@ ksail cluster create
 ```
 
 > [!NOTE]
-> Omni generates the kubeconfig context name (e.g., `devantler-prod`). This differs from the `admin@<name>` convention used by Docker/Hetzner Talos clusters. After creation, retrieve the context name from your kubeconfig and set it in `ksail.yaml` so KSail can resolve it:
->
-> ```yaml
-> spec:
->   cluster:
->     connection:
->       context: "your-omni-generated-context"
-> ```
->
-> See [Context defaults by distribution](/configuration/declarative-configuration/) for the full reference.
+> KSail renames the context from Omni to `admin@my-omni-cluster`. To choose another name, set `spec.cluster.connection.context` before creation.
 
 > [!NOTE]
 > Deleting the cluster removes the Omni cluster resource and deallocates machines. The machines remain registered in Omni and can be reused for future clusters.
@@ -151,7 +137,7 @@ ksail cluster create
 ### Step 5: Cleanup
 
 ```bash
-# Delete the cluster (deallocates machines in Omni, does not wipe them)
+# Delete the cluster and release its machines in Omni
 ksail cluster delete
 ```
 
@@ -193,7 +179,7 @@ KSail authenticates via a service account key — no direct SSH or Talos API acc
 ### List Clusters
 
 ```bash
-ksail cluster list
+ksail cluster list --provider Omni
 ```
 
 Lists all clusters visible to your Omni account, including clusters created outside KSail, when both `OMNI_SERVICE_ACCOUNT_KEY` and `OMNI_ENDPOINT` are set in your environment. The list command does not read `spec.provider.omni.endpoint` from `ksail.yaml`, so `OMNI_ENDPOINT` must be configured explicitly for listing.
@@ -204,7 +190,7 @@ Lists all clusters visible to your Omni account, including clusters created outs
 ksail cluster info
 ```
 
-Displays Kubernetes control-plane and core service endpoints for the current context (thin wrapper around `kubectl cluster-info`). For Omni-specific machine stages and node roles, use the Omni web UI or Omni CLI.
+Shows the provider status and any Kubernetes API details KSail can read for this cluster.
 
 ### Update Cluster
 
@@ -227,10 +213,10 @@ KSail detects the Omni provider automatically from the server URL (`*.omni.sider
 
 KSail manages your Omni kubeconfig automatically:
 
-- **Initial fetch** — If no kubeconfig exists (e.g., a fresh CI runner), KSail fetches it from Omni before running any command. The parent directory (`~/.kube/`) is created if needed.
-- **Token refresh** — Tokens have a **30-day TTL** and are renewed transparently before any CLI command runs (when the token has 5 minutes or less remaining).
+- **Initial fetch** — In an Omni project, KSail can fetch a missing kubeconfig before running workload commands. It creates the parent directory if needed.
+- **Token refresh** — In an Omni project, KSail requests 30-day tokens. It tries to refresh a token when it has five minutes or less left or when the API server rejects it.
 
-No manual action is required in either case.
+If the fetch or refresh fails, KSail warns you and continues with any local kubeconfig. Check the credentials and endpoint before retrying.
 
 > [!NOTE]
 > Automatic kubeconfig management is skipped when you pass `--kubeconfig` explicitly. In that case, you are managing the kubeconfig yourself and KSail will not modify it.
@@ -249,9 +235,9 @@ spec:
 
 **`TalosVersion is required`** or **`KubernetesVersion is required`** — Version resolution produced an empty value. This typically means the Omni query returned no results and no fallback was available. Set both fields explicitly as shown above.
 
-**`omni service account key is not set`** — The env var is missing or empty. Run `echo $OMNI_SERVICE_ACCOUNT_KEY` to check. Re-export if needed. If you use a custom variable name, verify it matches `spec.provider.omni.serviceAccountKeyEnvVar` in `ksail.yaml`.
+**`omni service account key is not set`** — Run `test -n "$OMNI_SERVICE_ACCOUNT_KEY" && echo set` to check whether the key is set. If you use a custom variable name, verify it matches `spec.provider.omni.serviceAccountKeyEnvVar` in `ksail.yaml`.
 
-**`omni endpoint is required`** — `spec.provider.omni.endpoint` is missing from `ksail.yaml` and the `OMNI_ENDPOINT` env var is not set. Add it:
+**`omni endpoint is required`** — Set `OMNI_ENDPOINT` or add this setting for project commands.
 
 ```yaml
 spec:
@@ -264,9 +250,8 @@ spec:
 
 **`cloud provider requires an external registry`** — Omni-managed nodes cannot reach Docker-based local registries running on your machine. When `spec.cluster.localRegistry` is enabled, it must point to an internet-accessible registry (e.g., `ghcr.io/myorg`). KSail returns this error early if a non-external registry is configured.
 
-**`context deadline exceeded` or connection errors** — Verify the endpoint URL is correct and includes the port (`:443`). Check connectivity with `curl -I https://<account>.omni.siderolabs.io:443` and ensure no firewall blocks outbound HTTPS.
+**`context deadline exceeded` or connection errors** — Verify the endpoint URL is correct and includes the port (`:443`). Check connectivity with `curl -I "$OMNI_ENDPOINT"` after setting `OMNI_ENDPOINT` and ensure no firewall blocks outbound HTTPS.
 
 **`not enough available machines in Omni for the requested node count`** — Auto-discovery found fewer available (unallocated) machines than the cluster requires. Log in to the [Omni web UI](https://omni.siderolabs.com/), navigate to **Machines**, and verify enough machines are registered and not already allocated to another cluster. Alternatively, set `machineClass` or `machines` explicitly to control allocation.
 
 **`MachineClass and Machines are mutually exclusive (set one or the other)`** — Both `spec.provider.omni.machineClass` and `spec.provider.omni.machines` are set in `ksail.yaml`. Remove one: use `machineClass` for dynamic allocation, `machines` for static allocation, or omit both for auto-discovery.
-

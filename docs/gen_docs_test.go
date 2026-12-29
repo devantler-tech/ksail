@@ -324,6 +324,19 @@ func TestConfigReferenceExists(t *testing.T) {
 func assertEnumValues(t *testing.T, text string) {
 	t.Helper()
 
+	_, after, found := strings.Cut(text, "#### provider\n")
+
+	providers, _, end := strings.Cut(after, "\n#### ")
+	if !found || !end {
+		t.Fatal("missing provider section")
+	}
+
+	for _, provider := range v1alpha1.ValidProviders() {
+		if !strings.Contains(providers, "- `"+string(provider)+"`") {
+			t.Errorf("missing provider value %q", provider)
+		}
+	}
+
 	dist := v1alpha1.Distribution("")
 	for _, v := range dist.ValidValues() {
 		if !strings.Contains(text, "`"+v+"`") {

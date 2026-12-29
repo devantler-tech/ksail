@@ -147,7 +147,9 @@ func runTalosHostDebugFromInfo(ctx context.Context, opts Options) error {
 		return err
 	}
 
-	return runTalosHostDebug(ctx, nodeEndpoint, talosconfigPath, opts.Image, opts.Args)
+	return runTalosHostDebug(
+		ctx, nodeEndpoint, talosconfigPath, opts.Info.ClusterName, opts.Image, opts.Args,
+	)
 }
 
 // resolveTalosNodeEndpoint resolves a node name to a Talos API endpoint.

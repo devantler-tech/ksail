@@ -1,6 +1,7 @@
 package talos
 
 import (
+	"errors"
 	"fmt"
 	"strconv"
 	"strings"
@@ -10,6 +11,10 @@ import (
 	"github.com/siderolabs/talos/pkg/machinery/api/machine"
 	"github.com/siderolabs/talos/pkg/machinery/compatibility"
 	talosconfig "github.com/siderolabs/talos/pkg/machinery/config"
+)
+
+var errDefaultTalosImageMissingTag = errors.New(
+	"default Docker Talos image is missing a version tag",
 )
 
 // ResolveClusterKubernetesVersion determines the Kubernetes version for a
@@ -73,15 +78,26 @@ func normalizeKubernetesVersion(version string) string {
 }
 
 // ResolveClusterVersionContract selects the machine-config contract for a cluster.
+// Unpinned Docker clusters use the version of the default node image.
 // A custom Hetzner ISO has no known Talos release, so it must not inherit the
 // tracked default ISO's contract. Snapshot boot already requires a version pin.
 func ResolveClusterVersionContract(
 	cluster *v1alpha1.Cluster,
 ) (*talosconfig.VersionContract, error) {
 	options := cluster.Spec.Cluster.Talos
-	if cluster.Spec.Cluster.Provider == v1alpha1.ProviderHetzner &&
+	provider := cluster.Spec.Cluster.Provider
+	version := strings.TrimSpace(options.Version)
+
+	if provider == v1alpha1.ProviderDocker && version == "" {
+		version = strings.TrimSpace(extractImageTag(DefaultTalosImage))
+		if version == "" {
+			return nil, fmt.Errorf("%w: %q", errDefaultTalosImageMissingTag, DefaultTalosImage)
+		}
+	}
+
+	if provider == v1alpha1.ProviderHetzner &&
 		options.ISO != 0 && options.ISO != v1alpha1.DefaultTalosISO &&
-		strings.TrimSpace(options.Version) == "" {
+		version == "" {
 		return nil, fmt.Errorf(
 			"%w: ISO %d; set spec.cluster.talos.version or --distribution-version to the ISO's Talos release",
 			v1alpha1.ErrTalosCustomISOVersionRequired,
@@ -89,13 +105,14 @@ func ResolveClusterVersionContract(
 		)
 	}
 
-	return ParseVersionContract(options.Version)
+	return ParseVersionContract(version)
 }
 
 // ParseVersionContract resolves a pinned Talos version to the machinery
 // contract used for config generation. An empty pin follows the Talos release
 // provided by KSail's tracked default Hetzner bootstrap ISO. Callers with a
-// Cluster must use ResolveClusterVersionContract to validate custom ISO pins.
+// Cluster must use ResolveClusterVersionContract for provider-specific defaults
+// and custom ISO pin validation.
 func ParseVersionContract(pinnedVersion string) (*talosconfig.VersionContract, error) {
 	pinnedVersion = strings.TrimSpace(pinnedVersion)
 	if pinnedVersion == "" {

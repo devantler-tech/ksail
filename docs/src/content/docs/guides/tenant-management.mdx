@@ -58,50 +58,49 @@ The `--type` flag defaults to auto-detect from `ksail.yaml` `gitOpsEngine`.
 
 <Steps>
 
-1. **Scaffold the tenant** into your platform repo. `--type` auto-detects from `ksail.yaml`:
+1. **Scaffold and register the tenant** in a Flux project with an existing `k8s/kustomization.yaml`.
+   Set `--output` to the platform's source directory. The default is the current directory.
 
    ```bash
-   # Auto-detect type (reads gitOpsEngine from ksail.yaml)
-   ksail tenant create my-team --output platform/tenants/
-
-   # Or pin the type, namespaces, and bound ClusterRole explicitly
-   ksail tenant create my-team --output platform/tenants/ \
+   ksail tenant create my-team --output k8s --register \
      --type flux \
-     --namespace my-team --namespace my-team-staging \
-     --cluster-role view
+     --registry oci://ghcr.io --tenant-repo my-org/my-team \
+     --source-directory .
    ```
 
-   Namespaces default to the tenant name; the bound ClusterRole defaults to `edit`. The command writes:
+   The namespace defaults to the tenant name and the ClusterRole to `edit`. Repeat
+   `--namespace` or `--cluster-role` for additional namespaces or roles. The command writes:
 
    <FileTree>
 
-   - platform/tenants/my-team/
+   - k8s/my-team/
      - kustomization.yaml
      - namespace.yaml
      - serviceaccount.yaml
      - rolebinding.yaml
-     - … (flux or argocd sync resources if applicable)
+     - sync.yaml
 
    </FileTree>
 
-2. **Register it** in the platform's `kustomization.yaml` so GitOps picks it up. `--register` appends the
-   tenant to the nearest `kustomization.yaml` for you:
-
-   ```bash
-   ksail tenant create my-team --output platform/tenants/ --register
-   ```
+2. **Review the registration.** `--register` adds the tenant path to the nearest
+   `kustomization.yaml`, starting at the output directory and walking up. Use
+   `--kustomization-path` to choose another file.
 
 3. **Apply or ship it** (see [Apply tenant manifests](#apply-tenant-manifests) for the GitOps path).
 
 </Steps>
 
+The examples below are alternatives. Choose one when creating a tenant. A second create with
+the same name and output directory fails if that tenant already exists.
+
 ### Deliver via pull request
 
-Use `--delivery pr` to open the platform change as a pull request instead of writing it to your working
-tree. The platform repo is auto-detected from the local `git remote origin`:
+With `--delivery pr`, KSail writes local files first and then opens a GitHub pull request.
+It needs a GitHub token and detects the platform repo from the local `origin` remote.
+This example delivers an RBAC-only tenant:
 
 ```bash
-ksail tenant create my-team --register --delivery pr \
+ksail tenant create my-team --type kubectl --output k8s --register --delivery pr \
   --git-provider github
 ```
 
@@ -109,7 +108,7 @@ Override the repo with `--platform-repo` and the PR target with `--target-branch
 default branch):
 
 ```bash
-ksail tenant create my-team --register --delivery pr \
+ksail tenant create my-team --type kubectl --output k8s --register --delivery pr \
   --git-provider github \
   --platform-repo my-org/platform-repo \
   --target-branch develop
@@ -119,19 +118,22 @@ ksail tenant create my-team --register --delivery pr \
 
 For Flux tenants, point the sync source at the tenant's published artifact. OCI is the default and the
 recommended pattern — the tenant publishes manifests as an OCI artifact and the platform registers an
-OCIRepository against it:
+OCIRepository against it. The generated source follows the `latest` tag. The default sync path
+is `./k8s`. For an artifact built by `ksail workload push`, use `--source-directory .` because
+the contents of the source directory sit at the archive root. Publish to the same path and tag,
+for example `oci://ghcr.io/my-org/my-team:latest`.
 
 ```bash
 # OCI source (default)
 ksail tenant create my-team --type flux \
-  --sync-source oci \
+  --sync-source oci --source-directory . \
   --registry oci://ghcr.io \
   --tenant-repo my-org/my-team
 
 # OCI source with a path suffix (avoids tag collisions when Docker images and
 # Kubernetes manifests are published to the same registry path)
 ksail tenant create my-team --type flux \
-  --sync-source oci \
+  --sync-source oci --source-directory . \
   --registry oci://ghcr.io \
   --tenant-repo my-org/my-team \
   --oci-path manifests
@@ -151,11 +153,12 @@ When scaffolding a tenant repo, KSail resolves the GitHub token through a fallba
 
 If no token resolves, repo scaffolding is skipped with a warning and the command still succeeds. In CI,
 provide a non-empty token via `--git-token`, `GH_TOKEN`, or `GITHUB_TOKEN` if you want scaffolding to run.
-Only `ksail tenant delete --delete-repo` fails when no token can be resolved. Pass `--git-token` explicitly
+Both `--delivery pr` and `tenant delete --delete-repo` require a token. Pass `--git-token` explicitly
 only to override the auto-detected token:
 
 ```bash
 ksail tenant create my-team --type flux \
+  --sync-source git \
   --git-provider github \
   --tenant-repo my-org/my-team-infra \
   --git-token "${MY_BOT_TOKEN}"
@@ -199,14 +202,14 @@ details.
 ArgoCD tenants generate RBAC isolation manifests, an AppProject, and an Application:
 
 ```bash
-ksail tenant create my-team --type argocd \
+ksail tenant create my-team --type argocd --output k8s \
   --git-provider github \
   --tenant-repo my-org/my-team-infra
 ```
 
 <FileTree>
 
-- platform/tenants/my-team/
+- k8s/my-team/
   - kustomization.yaml
   - namespace.yaml
   - serviceaccount.yaml
@@ -219,7 +222,7 @@ ksail tenant create my-team --type argocd \
 Add `--register` to also merge the tenant RBAC policy into the shared `argocd-rbac-cm` ConfigMap:
 
 ```bash
-ksail tenant create my-team --type argocd \
+ksail tenant create my-team --type argocd --output k8s \
   --git-provider github \
   --tenant-repo my-org/my-team-infra \
   --register
@@ -273,7 +276,7 @@ are **opt-in** — nothing below is generated unless you ask for it.
 Enable the recommended baseline with a single flag:
 
 ```bash
-ksail tenant create my-team --production
+ksail tenant create my-team --type kubectl --output k8s --production
 ```
 
 `--production` turns on Pod Security Standards (`baseline`), a default-deny NetworkPolicy, a ResourceQuota,
@@ -282,7 +285,7 @@ explicitly overrides the umbrella default. The resulting tenant directory adds:
 
 <FileTree>
 
-- platform/tenants/my-team/
+- k8s/my-team/
   - kustomization.yaml
   - namespace.yaml + Pod Security Standards labels
   - serviceaccount.yaml + automountServiceAccountToken: false
@@ -334,11 +337,11 @@ After generating manifests, apply them with the workflow that matches how the te
 
 ```bash
 # Created without --register? Apply the generated tenant directory directly
-ksail workload apply -k platform/tenants/my-team/
+ksail workload apply -k k8s/my-team/
 
 # Created with --register (the parent kustomization already includes the tenant)?
 # Apply the parent directory
-ksail workload apply -k platform/tenants/
+ksail workload apply -k k8s/
 ```
 
 With GitOps, push and reconcile instead — the registered source then pulls each tenant's artifact:
@@ -352,18 +355,20 @@ See [GitOps Workflows](/guides/gitops-workflows/) for the full push/reconcile lo
 
 ## Offboard a tenant
 
+Use the same output directory you passed to `create`. Choose one of these commands.
+
 ```bash
 # Remove manifests and unregister from kustomization.yaml (default)
-ksail tenant delete my-team
+ksail tenant delete my-team --output k8s
 
 # Also delete the tenant Git repository (token resolved automatically;
 # requires a valid token from the fallback chain above)
-ksail tenant delete my-team --delete-repo \
+ksail tenant delete my-team --output k8s --delete-repo \
   --git-provider github \
   --tenant-repo my-org/my-team-infra
 
 # Keep the kustomization.yaml entry
-ksail tenant delete my-team --unregister=false
+ksail tenant delete my-team --output k8s --unregister=false
 ```
 
 When deleting an ArgoCD tenant, KSail also removes the tenant's policy entries from the `argocd-rbac-cm`

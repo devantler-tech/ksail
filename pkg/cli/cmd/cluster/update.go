@@ -97,7 +97,7 @@ Use --output json to emit a machine-readable diff for CI/MCP consumption.`,
 func newUpdateRunE(
 	cfgManager *ksailconfigmanager.ConfigManager,
 ) func(*cobra.Command, []string) error {
-	runUpdate := lifecycle.WrapHandler(cfgManager, handleUpdateRunE)
+	runUpdate := lifecycle.WrapHandler(cfgManager.ForExistingCluster(), handleUpdateRunE)
 
 	return func(cmd *cobra.Command, args []string) error {
 		routeConfigLoadingProgress(cmd, cfgManager)

@@ -1,11 +1,11 @@
 ---
 title: Backup & Restore
-description: Export cluster resources to a compressed archive and restore them to any cluster — with dependency-ordered restore, scoping flags, and dry-run.
+description: Back up Kubernetes resource manifests and restore them to a compatible cluster.
 ---
 
 import { Steps } from "@astrojs/starlight/components";
 
-Export cluster resources to a compressed archive and restore them to any cluster — even one running a different distribution. Because backups capture portable YAML rather than disk images, they double as a migration path between Vanilla, K3s, Talos, and VCluster clusters.
+KSail saves Kubernetes resource manifests in a compressed archive. You can restore them to another cluster if it supports the same APIs and storage configuration.
 
 ```bash
 ksail cluster backup ./backup.tar.gz
@@ -13,24 +13,31 @@ ksail cluster restore ./backup.tar.gz
 ```
 
 > [!NOTE]
-> This feature backs up resource manifests (YAML) only. Persistent volume **data** is not included.
+> Back up persistent volume **data** separately. Protect the archive because it can contain Secrets.
 
 Both commands use the cluster that `spec.cluster.connection.context` in `ksail.yaml` names. Without one, they use the cluster that is selected in your kubeconfig. To choose another cluster, pass `--name`. Each command shows the context it uses.
 
 ## What's in the Archive
 
-A backup is a compressed tarball (`.tar.gz`) with resources organized by type, server-side metadata stripped so the manifests apply cleanly elsewhere, and a manifest inventory that restore operations use to apply everything in dependency order.
+KSail removes server-assigned metadata and status, then stores YAML by resource type in a `.tar.gz` archive. It backs up these resources in dependency order.
+
+- CustomResourceDefinitions, Namespaces, StorageClasses, PersistentVolumes and PersistentVolumeClaims
+- Secrets (except Helm release Secrets), ConfigMaps and ServiceAccounts
+- Roles, RoleBindings, ClusterRoles and ClusterRoleBindings
+- Services, Deployments, StatefulSets, DaemonSets, Jobs, CronJobs and Ingresses
+
+This list excludes individual Pods, Events and instances of custom resources.
 
 ## Scoping a Backup
 
-By default everything is captured (minus `events`). Narrow the scope when you need less:
+By default KSail reads all namespaces. `--namespaces` limits namespaced resources only. KSail still includes cluster-scoped resources such as Namespaces and ClusterRoles.
 
 ```bash
-# Only specific namespaces
+# Limit namespaced resources
 ksail cluster backup ./backup.tar.gz --namespaces default,kube-system
 
-# Skip noisy or ephemeral resource types
-ksail cluster backup ./backup.tar.gz --exclude-types events,pods
+# Omit batch workloads
+ksail cluster backup ./backup.tar.gz --exclude-types jobs,cronjobs
 
 # Trade speed for size with the gzip level (-1 = default, 9 = smallest)
 ksail cluster backup ./backup.tar.gz --compression 9
@@ -40,18 +47,18 @@ If KSail can't read one of the resource types, the backup fails and says which. 
 
 ## Restoring
 
-Resources are restored in dependency order — CRDs first, then namespaces, storage, and finally workloads — so nothing lands before what it depends on. When a resource already exists in the target cluster, `--existing-resource-policy` decides what happens:
+KSail restores resources in the order above. Use `--existing-resource-policy` to choose how to handle existing resources.
 
 | Policy | Behavior |
 |--------|----------|
 | `none` (default) | Skip resources that already exist |
-| `update` | Patch existing resources to match the backup |
+| `update` | Use server-side apply and force field ownership on conflicts |
 
-Preview before you commit:
+With `none`, `--dry-run` previews a client-side create. It cannot detect conflicts with live resources. With `update`, it asks the API server to preview the apply.
 
 ```bash
 ksail cluster restore ./backup.tar.gz --dry-run
-ksail cluster restore ./backup.tar.gz --existing-resource-policy update
+ksail cluster restore ./backup.tar.gz --existing-resource-policy update --dry-run
 ```
 
 ## Migrating Between Clusters
@@ -61,32 +68,33 @@ ksail cluster restore ./backup.tar.gz --existing-resource-policy update
 1. **Back up the source cluster:**
 
    ```bash
-   ksail cluster backup ./migrate.tar.gz --exclude-types events,pods
+   ksail cluster backup ./migrate.tar.gz
    ```
 
-2. **Create the target cluster** — any distribution works:
+2. **Create the target cluster in a new directory.** This example uses K3s.
 
    ```bash
+   mkdir new-home && cd new-home
    ksail project init --name new-home --distribution K3s
    ksail cluster create
    ```
 
-3. **Dry-run the restore** to spot conflicts early:
+3. **Preview the restore.**
 
    ```bash
-   ksail cluster restore ./migrate.tar.gz --dry-run
+   ksail cluster restore ../migrate.tar.gz --name new-home --dry-run
    ```
 
 4. **Restore for real:**
 
    ```bash
-   ksail cluster restore ./migrate.tar.gz
+   ksail cluster restore ../migrate.tar.gz --name new-home
    ```
 
 </Steps>
 
 > [!TIP]
-> Take a backup before a risky `ksail cluster update` — if the change goes sideways, recreate the cluster and restore in minutes.
+> Test the restore and check volume data before you retire the source cluster.
 
 ## CLI Reference
 

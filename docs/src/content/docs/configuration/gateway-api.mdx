@@ -1,11 +1,11 @@
 ---
 title: Gateway API with KSail + Cilium
-description: How to use Kubernetes Gateway API (HTTPRoute, GRPCRoute) with KSail clusters that use Cilium CNI — zero extra setup required.
+description: Route HTTP traffic through Cilium on a local Vanilla cluster.
 ---
 
 import { FileTree, Steps } from "@astrojs/starlight/components";
 
-KSail clusters using the **Cilium** CNI option come Gateway API–ready out of the box. When you select `cni: Cilium`, KSail automatically:
+On Vanilla with Docker, selecting `cni: Cilium` makes KSail do the following during cluster creation.
 
 1. **Installs Gateway API CRDs** (experimental channel, on the release line the bundled Cilium version is built against) before the Cilium Helm chart.
 2. **Enables Cilium's Gateway API controller** (`gatewayAPI.enabled: true`) in the Helm values.
@@ -14,20 +14,29 @@ KSail clusters using the **Cilium** CNI option come Gateway API–ready out of t
 You don't need to install any additional controllers or CRD bundles manually.
 
 > [!NOTE]
-> This guide assumes you are using **Cilium** as your CNI. Gateway API is not automatically enabled on the Default (kindnet) CNI. If you initialized your cluster without specifying `--cni`, run `ksail project init --cni Cilium` to get a Cilium-enabled cluster.
+> This example uses a new Vanilla cluster. The default Kind network plugin does not provide a Gateway controller.
 
 ## Prerequisites
 
 - [KSail CLI](/installation/) installed
 - Docker running
-- A cluster initialized with Cilium:
+- A new project in an empty directory
 
   ```bash
   ksail project init --cni Cilium
-  ksail cluster create
   ```
 
-  Or update an existing `ksail.yaml` to set `spec.cluster.cni: Cilium` and run `ksail cluster update`.
+  In `kind.yaml`, add this mapping to the first control-plane node under `nodes`. Keep its other settings. This lets you reach the node's HTTP listener on your laptop.
+
+  ```yaml
+  extraPortMappings:
+    - containerPort: 80
+      hostPort: 8080
+      listenAddress: "127.0.0.1"
+      protocol: TCP
+  ```
+
+  Run `ksail cluster create`.
 
 - `kubectl` accessible (KSail writes the kubeconfig context — see [Companion Tools](/integrations/companion-tools/) for context names per distribution).
 
@@ -96,7 +105,7 @@ The Gateway API request path is: **`GatewayClass` → `Gateway` → `HTTPRoute` 
    ```
 
    > [!NOTE]
-   > On Docker-based clusters (Vanilla, K3s, VCluster) **without an external LoadBalancer** (such as MetalLB), KSail configures Cilium's Gateway API integration to use `hostNetwork` mode — the Gateway does not get its own external IP and traffic reaches it via the node's host ports. When you enable an external LoadBalancer, `hostNetwork` is not applied and Gateways may receive an IP via a `Service`. For Hetzner and Omni cloud providers, the Gateway receives a real external IP. KWOK has no real network dataplane, so Gateway API traffic routing does not function even though the configuration objects are accepted by the API server.
+   > KSail enables Cilium's `hostNetwork` mode on Docker when load balancing is off. The Gateway listens on the node. With load balancing enabled, look for the address assigned to the Gateway's Service instead.
 
 3. **Create an HTTPRoute**
 
@@ -129,14 +138,10 @@ The Gateway API request path is: **`GatewayClass` → `Gateway` → `HTTPRoute` 
 
 4. **Test the route**
 
-   For local Docker clusters, port-forward the Cilium Gateway Service to test:
+   Send the route's hostname through the port you mapped in `kind.yaml`.
 
    ```bash
-   # Port-forward the Cilium Envoy listener Service created for the Gateway
-   kubectl -n kube-system port-forward svc/cilium-gateway-my-gateway 8080:80 &
-
-   # Send a request that matches the HTTPRoute hostname
-   curl -H "Host: httpbin.local" http://localhost:8080/get
+   curl -H "Host: httpbin.local" http://127.0.0.1:8080/get
    ```
 
 </Steps>
@@ -236,7 +241,7 @@ spec:
 ```
 
 > [!TIP]
-> Use [cert-manager](https://cert-manager.io/) to automatically provision TLS certificates. Install it with `ksail workload install cert-manager jetstack/cert-manager` and configure an `Issuer` or `ClusterIssuer` to populate the secret automatically.
+> To install [cert-manager](https://cert-manager.io/) when creating the cluster, add `--cert-manager Enabled` to `ksail project init`. Configure an issuer and a `Certificate` with `spec.secretName: my-tls-secret`.
 
 ## Migration from Ingress
 
@@ -271,7 +276,7 @@ When using KSail with Flux or ArgoCD, place Gateway and HTTPRoute manifests in y
 The Gateway API CRDs and the `cilium` GatewayClass are managed by KSail (installed during `cluster create`). Your manifests only need to declare `Gateway` and `HTTPRoute` resources — no CRD or GatewayClass manifest is needed in your source directory.
 
 ```bash
-ksail workload apply -f k8s/
+ksail workload apply -k k8s/
 # or with GitOps
 ksail workload push
 ksail workload reconcile
@@ -302,7 +307,7 @@ Check for port conflicts or missing CRDs. On Docker clusters without an external
 **HTTPRoute not routing traffic:**
 
 ```bash
-kubectl get httproute my-route -o yaml
+kubectl get httproute httpbin-route -o yaml
 ```
 
 Check `status.parents[].conditions` for `Accepted` and `ResolvedRefs` — both must be `True`. If `ResolvedRefs` is `False`, the backend `Service` may not exist or the port may be wrong.
@@ -315,7 +320,7 @@ Gateway API CRDs are installed by KSail during `cluster create` for Cilium clust
 kubectl get crd | grep gateway.networking.k8s.io
 ```
 
-Re-run `ksail cluster update` to reinstall CRDs if they are missing.
+Check the Cilium installation log for a failed Gateway API CRD download. Run `ksail cluster diff` before deciding how to repair the cluster.
 
 ## Related
 

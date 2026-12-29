@@ -5,7 +5,7 @@ description: Install the ksail plugin for GitHub Copilot CLI or Claude Code to a
 
 The ksail plugin for [GitHub Copilot CLI](https://docs.github.com/en/copilot/how-tos/copilot-cli) and [Claude Code](https://code.claude.com/docs/en/plugins) is published in the [devantler-tech agent plugin marketplace](https://github.com/devantler-tech/agent-plugins), alongside the other devantler-tech plugins. The plugin:
 
-- Registers the `ksail` [MCP server](/integrations/mcp/) (via `ksail open mcp`), giving the assistant direct access to consolidated `cluster_*`, `workload_*`, and `cipher_*` tools.
+- Registers the [MCP server](/integrations/mcp/) with `ksail open mcp`. It offers project, cluster, tenant and workload tools. SOPS operations such as `cipher_encrypt` belong to `workload_write`.
 - Adds a **ksail** skill so the assistant knows when to reach for ksail and links back to this documentation site instead of guessing at flag semantics.
 
 ## Install
@@ -45,7 +45,7 @@ If you installed the plugin earlier from the ksail repository's own marketplace,
 ## Prerequisites
 
 - `ksail` available on `PATH` — see the [Installation Guide](/installation/).
-- Docker running (required for all local cluster providers).
+- Docker running for clusters that use the Docker provider.
 
 ## What it contains
 

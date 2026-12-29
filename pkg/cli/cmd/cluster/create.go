@@ -427,7 +427,7 @@ func ensureLocalRegistriesReady(
 		return err
 	}
 
-	err = checkDockerHost(cmd, ctx.ClusterCfg, localDeps)
+	err = prepareDockerHost(cmd, ctx, localDeps)
 	if err != nil {
 		return err
 	}

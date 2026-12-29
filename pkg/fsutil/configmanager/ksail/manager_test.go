@@ -675,7 +675,11 @@ func TestLoadSilentSkipsNotifications(t *testing.T) {
 
 	require.NotNil(t, cluster)
 	assert.Equal(t, v1alpha1.DistributionVanilla, cluster.Spec.Cluster.Distribution)
-	assert.Equal(t, "kind.yaml", cluster.Spec.Cluster.DistributionConfig)
+	assert.Equal(
+		t,
+		filepath.Join(tempDir, "kind.yaml"),
+		cluster.Spec.Cluster.DistributionConfig,
+	)
 }
 
 // TestLoadConfigValidationFailureMessages verifies validation error notifications.
