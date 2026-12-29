@@ -417,8 +417,8 @@ func (p *Provisioner) recycleAutoscalerServers(
 		_, _ = fmt.Fprintf(p.logWriter,
 			"  [%d/%d] Recycling autoscaler node %s...\n", idx+1, len(ordered), server.Name)
 
-		recycleErr := p.recycleSingleAutoscalerNode(
-			ctx, clientset, storage, hzProvider, recycle, server, recycled,
+		recycleErr := p.drainAndDeleteHetznerWorker(
+			ctx, clientset, storage, hzProvider, server, recycled,
 		)
 		if recycleErr != nil {
 			return fmt.Errorf("recycling autoscaler node %s: %w", server.Name, recycleErr)
