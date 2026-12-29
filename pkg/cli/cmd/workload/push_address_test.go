@@ -6,7 +6,6 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -209,8 +208,7 @@ func TestPushUsesTheLoginForTheConfiguredRegistryOnly(t *testing.T) {
 func TestPushToACompleteAddressUsesTheLoginForTheConfiguredRegistryOnly(t *testing.T) {
 	project, projectCalls := signInRegistry(t)
 	other, otherCalls := signInRegistry(t)
-	dir := projectOnPort(t, project)
-	t.Chdir(dir)
+	t.Chdir(projectOnPort(t, project))
 
 	config, err := os.ReadFile("ksail.yaml")
 	require.NoError(t, err)
@@ -232,8 +230,7 @@ func TestPushToACompleteAddressUsesTheLoginForTheConfiguredRegistryOnly(t *testi
 //nolint:paralleltest // changes the working directory.
 func TestPushToACompleteAddressFillsInTheTag(t *testing.T) {
 	port, writes := countingRegistry(t)
-	dir := projectOnPort(t, port)
-	t.Chdir(dir)
+	t.Chdir(projectOnPort(t, port))
 
 	address := "localhost:" + strconv.Itoa(int(port)) + "/app"
 
