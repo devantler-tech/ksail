@@ -1,5 +1,6 @@
-// Package clidocs checks that every KSail command that the documentation and the VS Code extension use
-// exists. A renamed command broke the extension's AI server for half a year without anyone noticing.
+// Package clidocs checks that every KSail command that the documentation, the VS Code extension and the
+// published GitHub Action use exists. A renamed command broke the extension's AI server for half a year
+// without anyone noticing.
 package clidocs_test
 
 import (
@@ -25,6 +26,8 @@ const (
 	repositoryRoot = "../.."
 	// skill teaches AI assistants how to use KSail.
 	skill = "copilot-plugin/skills/ksail/SKILL.md"
+	// publishedAction is the GitHub Action that other repositories use.
+	publishedAction = ".github/actions/ksail-cluster/action.yml"
 )
 
 var (
@@ -53,6 +56,8 @@ var (
 	// skillGroup is one entry of the skill's command list, with the lines that belong to it.
 	skillGroup = regexp.MustCompile("(?m)^- `ksail ([a-z]+)`:(.*(?:\n  .*)*)")
 	skillName  = regexp.MustCompile("`([a-z]+)`")
+	// optionalConfig is how the published action passes --config, before the command's name.
+	optionalConfig = regexp.MustCompile(`\$\{CONFIG:\+--config "\$CONFIG"\} `)
 )
 
 func TestDocumentedCommandsExist(t *testing.T) {
@@ -254,6 +259,20 @@ func TestExtensionCommandsExist(t *testing.T) {
 	}
 
 	require.GreaterOrEqual(t, checked, 12, "the search no longer finds the extension's commands")
+}
+
+// The action called an old command name, so it failed for everybody who gave it a SOPS key.
+func TestPublishedActionCommandsExist(t *testing.T) {
+	t.Parallel()
+
+	root := newRootCommand()
+	commands := examples(optionalConfig.ReplaceAllString(read(t, publishedAction), ""))
+
+	for _, args := range commands {
+		requireCommand(t, root, publishedAction, args)
+	}
+
+	require.GreaterOrEqual(t, len(commands), 10, "the search no longer finds the action's commands")
 }
 
 // newRootCommand builds every command of KSail. That is slow, so each test does it once.
