@@ -120,8 +120,9 @@ func (m *ConfigManager) WithAdditionalPatches(patches []Patch) *ConfigManager {
 	return m
 }
 
-// WithNodePortsOnEveryAddress lets kube-proxy serve NodePorts on every address of a node,
-// unless the project's own patches already choose the addresses.
+// WithNodePortsOnEveryAddress lets kube-proxy serve NodePorts on every address of a node and lets
+// them through the Talos ingress firewall, unless the project's own patches already choose the
+// addresses.
 func (m *ConfigManager) WithNodePortsOnEveryAddress() *ConfigManager {
 	m.nodePortsOnEveryAddress = true
 	m.config = nil

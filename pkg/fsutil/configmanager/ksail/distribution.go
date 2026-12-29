@@ -189,7 +189,8 @@ func (m *ConfigManager) addCalicoFeatureGatePatch(
 
 // addHetznerPatches injects Hetzner-specific runtime patches into talosManager:
 //   - external cloud provider patch (always, for CCM node initialization)
-//   - kube-proxy NodePort addresses (when kube-proxy runs and every server has a firewall)
+//   - kube-proxy NodePort addresses and their Talos firewall rule (when kube-proxy runs and
+//     every server has a Hetzner firewall)
 //   - ingress firewall patches (when IngressFirewall is not Disabled AND patch files
 //     are not already present on disk, to avoid duplicates with init-generated files)
 func (m *ConfigManager) addHetznerPatches(
