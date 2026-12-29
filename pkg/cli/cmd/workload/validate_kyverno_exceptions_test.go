@@ -26,11 +26,8 @@ spec:
 `
 }
 
-func TestValidateKyvernoClassicException(t *testing.T) {
-	t.Parallel()
-
-	const (
-		exception = `apiVersion: kyverno.io/v2
+const (
+	classicConfigMapException = `apiVersion: kyverno.io/v2
 kind: PolicyException
 metadata:
   name: allow-unlabelled-config
@@ -46,20 +43,23 @@ spec:
           namespaces: [apps]
           names: [app-config]
 `
-		warning = `policy "kyverno/allow-unlabelled-config" not evaluable offline`
-	)
+	classicExceptionWarning = `policy "kyverno/allow-unlabelled-config" not evaluable offline`
+)
+
+func TestValidateKyvernoClassicException(t *testing.T) {
+	t.Parallel()
 
 	t.Run("exception only", func(t *testing.T) {
 		t.Parallel()
 
 		root := writeTwoLayerTree(t,
-			map[string]string{"exception.yaml": exception},
+			map[string]string{"exception.yaml": classicConfigMapException},
 			map[string]string{"configmap.yaml": unlabelledConfigMap},
 		)
 
 		out, err := validateKyvernoPolicies(t, root)
 		require.NoError(t, err)
-		assert.NotContains(t, out, warning)
+		assert.NotContains(t, out, classicExceptionWarning)
 		assert.NotContains(t, out, "exempt by")
 	})
 
@@ -68,7 +68,7 @@ spec:
 
 		root := writeTwoLayerTree(t,
 			map[string]string{
-				"exception.yaml": exception,
+				"exception.yaml": classicConfigMapException,
 				"policy.yaml":    requireTeamLabelPolicy("Enforce"),
 			},
 			map[string]string{"configmap.yaml": unlabelledConfigMap},
@@ -76,15 +76,20 @@ spec:
 
 		out, err := validateKyvernoPolicies(t, root)
 		require.NoError(t, err)
-		assert.Contains(t, out, `policy "require-team-label" rule "check-team" not applied, exempt by PolicyException kyverno/allow-unlabelled-config: ConfigMap/apps/app-config`)
+		assert.Contains(t, out, `policy "require-team-label" rule "check-team" not applied, exempt by `+
+			`PolicyException kyverno/allow-unlabelled-config: ConfigMap/apps/app-config`)
 	})
+}
+
+func TestValidateKyvernoClassicExceptionDoesNotExempt(t *testing.T) {
+	t.Parallel()
 
 	t.Run("unmatched resource", func(t *testing.T) {
 		t.Parallel()
 
 		root := writeTwoLayerTree(t,
 			map[string]string{
-				"exception.yaml": exception,
+				"exception.yaml": classicConfigMapException,
 				"policy.yaml":    requireTeamLabelPolicy("Enforce"),
 			},
 			map[string]string{"configmap.yaml": strings.Replace(unlabelledConfigMap, "app-config", "another-config", 1)},
@@ -100,7 +105,7 @@ spec:
 
 		root := writeTwoLayerTree(t,
 			map[string]string{
-				"exception.yaml": exception + "          operations: [UPDATE]\n",
+				"exception.yaml": classicConfigMapException + "          operations: [UPDATE]\n",
 				"policy.yaml":    requireTeamLabelPolicy("Enforce"),
 			},
 			map[string]string{"configmap.yaml": unlabelledConfigMap},
@@ -108,27 +113,31 @@ spec:
 
 		out, err := validateKyvernoPolicies(t, root)
 		require.ErrorContains(t, err, `policy "require-team-label" rule "check-team" failed`)
-		assert.Contains(t, out, warning)
+		assert.Contains(t, out, classicExceptionWarning)
 		assert.NotContains(t, out, "exempt by")
 	})
+}
 
-	t.Run("mutation rule", func(t *testing.T) {
-		t.Parallel()
+func TestValidateKyvernoClassicExceptionForMutation(t *testing.T) {
+	t.Parallel()
 
-		mutationException := strings.NewReplacer("require-team-label", "add-team-label", "check-team", "add-team").Replace(exception)
-		root := writeTwoLayerTree(t,
-			map[string]string{
-				"exception.yaml":  mutationException,
-				"mutation.yaml":   configMapTeamMutation,
-				"validation.yaml": requireTeamLabelPolicy("Enforce"),
-			},
-			map[string]string{"configmap.yaml": unlabelledConfigMap},
-		)
+	mutationException := strings.NewReplacer(
+		"require-team-label", "add-team-label",
+		"check-team", "add-team",
+	).Replace(classicConfigMapException)
 
-		out, err := validateKyvernoPolicies(t, root)
-		require.ErrorContains(t, err, `policy "require-team-label" rule "check-team" failed`)
-		assert.Contains(t, out, `policy "add-team-label" rule "add-team" not applied, exempt by PolicyException`)
-	})
+	root := writeTwoLayerTree(t,
+		map[string]string{
+			"exception.yaml":  mutationException,
+			"mutation.yaml":   configMapTeamMutation,
+			"validation.yaml": requireTeamLabelPolicy("Enforce"),
+		},
+		map[string]string{"configmap.yaml": unlabelledConfigMap},
+	)
+
+	out, err := validateKyvernoPolicies(t, root)
+	require.ErrorContains(t, err, `policy "require-team-label" rule "check-team" failed`)
+	assert.Contains(t, out, `policy "add-team-label" rule "add-team" not applied, exempt by PolicyException`)
 }
 
 func TestValidateKyvernoMalformedClassicExceptionFails(t *testing.T) {
