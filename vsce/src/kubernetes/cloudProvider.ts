@@ -9,7 +9,6 @@
 import * as vscode from "vscode";
 import type { CloudExplorerV1, KubectlV1 } from "vscode-kubernetes-tools-api";
 import {
-  detectClusterStatus,
   listClusters,
   resolveContext,
   type ClusterStatus,
@@ -52,30 +51,11 @@ export class KSailCloudTreeDataProvider implements vscode.TreeDataProvider<KSail
     try {
       const clusterList = await listClusters(this.outputChannel);
 
-      // Initial load with unknown status
       this.clusters = clusterList.map((c) => ({
         name: c.name,
         provider: c.provider,
         distribution: c.distribution,
         status: c.status ?? "unknown",
-      }));
-      this._onDidChangeTreeData.fire();
-
-      // Detect status in parallel, then update
-      const statusPromises = clusterList.map(async (cluster) => {
-        try {
-          return await detectClusterStatus(cluster.name, cluster.provider);
-        } catch {
-          return "unknown" as ClusterStatus;
-        }
-      });
-
-      const statuses = await Promise.all(statusPromises);
-      this.clusters = clusterList.map((c, i) => ({
-        name: c.name,
-        provider: c.provider,
-        distribution: c.distribution,
-        status: statuses[i],
       }));
       this._onDidChangeTreeData.fire();
     } catch (error) {
@@ -101,21 +81,18 @@ export class KSailCloudTreeDataProvider implements vscode.TreeDataProvider<KSail
       item.iconPath = new vscode.ThemeIcon("server");
     }
 
-    // Provider as description
-    item.description = element.provider.charAt(0).toUpperCase() + element.provider.slice(1);
+    const provider = element.provider.charAt(0).toUpperCase() + element.provider.slice(1);
+    const status = element.status.charAt(0).toUpperCase() + element.status.slice(1);
+    item.description = provider ? `${provider} · ${status}` : status;
 
     // Context value for menus + kubeconfig support
     const kubeconfigCtx = "kubernetes.providesKubeconfig";
     item.contextValue = `ksail-cluster-${element.status} ${kubeconfigCtx}`;
 
-    const statusText = element.status === "unknown"
-      ? "Status: Unknown"
-      : `Status: ${element.status === "running" ? "Running" : "Stopped"}`;
-
     item.tooltip = new vscode.MarkdownString(
       `**${element.name}**\n\n` +
-      `- Provider: ${element.provider}\n` +
-      `- ${statusText}`
+      `- Provider: ${provider || "Unknown"}\n` +
+      `- Status: ${status}`
     );
 
     return item;

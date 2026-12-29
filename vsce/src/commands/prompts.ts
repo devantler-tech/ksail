@@ -547,7 +547,7 @@ export async function promptClusterSelection(
 
   const items = clusters.map((c) => ({
     label: c.name,
-    description: c.provider,
+    description: c.provider || "Unmanaged",
     cluster: c,
   }));
 

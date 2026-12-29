@@ -7,7 +7,7 @@
 
 import * as vscode from "vscode";
 import type { ClusterExplorerV1_1, KubectlV1 } from "vscode-kubernetes-tools-api";
-import { detectClusterStatus, listClusters, type ClusterStatus } from "../ksail/clusters.js";
+import { listClusters, type ClusterStatus } from "../ksail/clusters.js";
 import { isKSailContext, parseClusterName } from "../ksail/contexts.js";
 import { getPodLogs } from "../ksail/kubectl.js";
 
@@ -48,13 +48,9 @@ export function createKSailNodeUICustomizer(
     inflight = (async () => {
       try {
         const clusters = await listClusters(outputChannel);
-        const entries = await Promise.all(
-          clusters.map(async (c) => {
-            const status = await detectClusterStatus(c.name, c.provider);
-            return [c.name, status] as const;
-          })
-        );
-        cachedClusters = new Map(entries);
+        cachedClusters = new Map(clusters
+          .filter((c) => c.provider)
+          .map((c) => [c.name, c.status ?? "unknown"]));
         cacheTimestamp = Date.now();
       } catch {
         cachedClusters = cachedClusters ?? new Map();

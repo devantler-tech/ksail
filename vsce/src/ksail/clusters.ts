@@ -6,7 +6,7 @@
 
 import * as vscode from "vscode";
 import { runKsailCommand } from "./binary.js";
-import { parseClusterListJson, type ClusterInfo, type ClusterStatus } from "./clusterList.js";
+import { parseClusterListJson, type ClusterInfo } from "./clusterList.js";
 import { clusterTargetArgs, type ClusterTarget, contextNameArgs } from "./clusterTarget.js";
 
 export type { ClusterInfo, ClusterStatus } from "./clusterList.js";
@@ -89,7 +89,7 @@ function addCommonClusterArgs(args: string[], options: CommonClusterOptions): vo
  * List all clusters.
  *
  * Consumes `ksail cluster list --output json` (a JSON array of
- * { name, provider, distribution, ttl }) — the human table format is
+ * { name, provider, distribution, status, ttl }) — the human table format is
  * shape-unstable (the TTL column is conditional) and is never parsed here.
  */
 export async function listClusters(
@@ -106,68 +106,6 @@ export async function listClusters(
   }
 
   return parseClusterListJson(result.stdout);
-}
-
-/**
- * Helper to spawn Docker and collect output.
- *
- * Retained for status sniffing (detectClusterStatus) only; `cluster list` does
- * not yet emit a status field (planned for Phase 5).
- */
-async function spawnDocker(
-  args: string[],
-  defaultValue: string
-): Promise<string> {
-  try {
-    const { spawn } = await import("child_process");
-
-    return new Promise((resolve) => {
-      const proc = spawn("docker", args);
-
-      let output = "";
-      proc.stdout.on("data", (data: Buffer) => {
-        output += data.toString();
-      });
-
-      proc.on("close", (code) => {
-        resolve(code === 0 ? output.trim() : defaultValue);
-      });
-
-      proc.on("error", () => {
-        resolve(defaultValue);
-      });
-    });
-  } catch {
-    return defaultValue;
-  }
-}
-
-/**
- * Detect cluster status by checking Docker container state
- * Only works for Docker-based providers (Kind, K3d)
- */
-export async function detectClusterStatus(
-  clusterName: string,
-  provider: string
-): Promise<ClusterStatus> {
-  // Only check status for Docker-based providers
-  if (provider.toLowerCase() !== "docker") {
-    return "unknown";
-  }
-
-  const output = await spawnDocker(
-    ["ps", "-a", "--filter", `name=${clusterName}`, "--format", "{{.State}}"],
-    ""
-  );
-
-  const states = output.split("\n").filter(Boolean);
-  if (states.length === 0) {
-    return "unknown";
-  }
-  if (states.some((state) => state === "running")) {
-    return "running";
-  }
-  return "stopped";
 }
 
 /**

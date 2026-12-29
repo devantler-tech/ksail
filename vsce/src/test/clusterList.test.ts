@@ -44,7 +44,7 @@ test("captures ttl when present and leaves it undefined for null", () => {
   assert.equal(clusters[1].ttl, undefined);
 });
 
-test("defaults status to unknown (no status field in the JSON yet)", () => {
+test("defaults status to unknown (no status field in older JSON)", () => {
   const clusters = parseClusterListJson(
     '[{"name":"a","provider":"docker","distribution":"Vanilla","ttl":null}]',
   );
@@ -106,4 +106,18 @@ test("throws when the top-level JSON is not an array", () => {
     () => parseClusterListJson('{"name":"a"}'),
     /not an array/,
   );
+});
+
+test("uses KSail's reported status and handles older or unfamiliar output", () => {
+  const output = JSON.stringify([
+    { name: "dev", provider: "docker", status: "Running" },
+    { name: "stage", provider: "docker", status: "Stopped" },
+    { name: "prod", provider: "hetzner", status: "Unknown" },
+    { name: "other", provider: "", status: "Unmanaged" },
+    { name: "old", provider: "docker" },
+    { name: "future", provider: "docker", status: "Other" },
+  ]);
+  assert.deepEqual(parseClusterListJson(output).map((c) => c.status), [
+    "running", "stopped", "unknown", "unmanaged", "unknown", "unknown",
+  ]);
 });
