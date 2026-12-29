@@ -1,0 +1,45 @@
+name: 🏷️ Publish Artifact Hub Ownership
+
+# Artifact Hub gives the "Verified publisher" mark when the chart's registry holds the listing's ID
+# under the tag `artifacthub.io`. The tag stays, so this only runs when the file changes.
+on:
+  push:
+    branches: [main]
+    paths:
+      - .github/artifacthub-repo.yml
+      - .github/workflows/publish-artifacthub-ownership.yaml
+
+permissions: {}
+
+concurrency:
+  group: publish-artifacthub-ownership
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    name: 🏷️ Publish Artifact Hub Ownership
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read # read the file
+      packages: write # add the tag beside the chart
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install ORAS
+        uses: oras-project/setup-oras@7aaaa39a92a58d993bf61fb110ec1fe52ce4b965 # v2.0.5
+
+      - name: Publish the file
+        working-directory: .github
+        env:
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GHCR_USER: ${{ github.actor }}
+        run: |
+          set -euo pipefail
+          printf '%s' "$GHCR_TOKEN" | oras login ghcr.io --username "$GHCR_USER" --password-stdin
+          oras push ghcr.io/devantler-tech/charts//Users/homelab-mac-mini/git-personal/monorepo/ksail-operatorrtifacthub.io \
+            --config /dev/null:application/vnd.cncf.artifacthub.config.v1+yaml \
+            artifacthub-repo.yml:application/vnd.cncf.artifacthub.repository-metadata.layer.v1.yaml
