@@ -535,8 +535,22 @@ func runLoadChatConfigTest(t *testing.T, yamlContent, expectModel, expectReasoni
 func TestChatUsesSelectedConfig(t *testing.T) {
 	t.Chdir(t.TempDir())
 
-	require.NoError(t, os.WriteFile("ksail.yaml", []byte("spec:\n  chat:\n    reasoningEffort: default-choice\n"), 0o600))
-	require.NoError(t, os.WriteFile("other.yaml", []byte("spec:\n  chat:\n    reasoningEffort: selected-choice\n"), 0o600))
+	require.NoError(
+		t,
+		os.WriteFile(
+			"ksail.yaml",
+			[]byte("spec:\n  chat:\n    reasoningEffort: default-choice\n"),
+			0o600,
+		),
+	)
+	require.NoError(
+		t,
+		os.WriteFile(
+			"other.yaml",
+			[]byte("spec:\n  chat:\n    reasoningEffort: selected-choice\n"),
+			0o600,
+		),
+	)
 	require.NoError(t, os.WriteFile("malformed.yaml", []byte("spec: ["), 0o600))
 
 	for _, testCase := range []struct {
@@ -550,6 +564,7 @@ func TestChatUsesSelectedConfig(t *testing.T) {
 		t.Run(testCase.path, func(t *testing.T) {
 			root := &cobra.Command{Use: "ksail", SilenceErrors: true, SilenceUsage: true}
 			root.PersistentFlags().String(flags.ConfigFlagName, "", "Project configuration")
+
 			open := &cobra.Command{Use: "open"}
 			open.AddCommand(chat.NewChatCmd())
 			root.AddCommand(open)
