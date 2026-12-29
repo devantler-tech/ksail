@@ -5,6 +5,7 @@ import (
 	"errors"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/devantler-tech/ksail/v7/pkg/client/oci"
@@ -195,17 +196,21 @@ func TestErrorsAreDistinct(t *testing.T) {
 func TestVerifyWithRetry_RetriesOnRetryableError(t *testing.T) {
 	t.Parallel()
 
-	mock := &mockVerifier{errors: []error{errDeadlineExceeded, errDeadlineExceeded, nil}}
+	synctest.Test(t, func(t *testing.T) {
+		mock := &mockVerifier{errors: []error{errDeadlineExceeded, errDeadlineExceeded, nil}}
 
-	err := oci.VerifyWithRetry(
-		context.Background(),
-		mock,
-		oci.VerifyOptions{RegistryEndpoint: "ghcr.io", Repository: "test/repo"},
-		100*time.Millisecond,
-	)
+		started := time.Now()
+		err := oci.VerifyWithRetry(
+			context.Background(),
+			mock,
+			oci.VerifyOptions{RegistryEndpoint: "ghcr.io", Repository: "test/repo"},
+			100*time.Millisecond,
+		)
 
-	require.NoError(t, err)
-	assert.Equal(t, int32(3), mock.callCount.Load())
+		require.NoError(t, err)
+		assert.Equal(t, int32(3), mock.callCount.Load())
+		assert.Equal(t, (2+4)*time.Second, time.Since(started))
+	})
 }
 
 func TestVerifyWithRetry_NonRetryableErrorStopsImmediately(t *testing.T) {
@@ -229,17 +234,21 @@ func TestVerifyWithRetry_NonRetryableErrorStopsImmediately(t *testing.T) {
 func TestVerifyWithRetry_AllAttemptsExhausted(t *testing.T) {
 	t.Parallel()
 
-	mock := &mockVerifier{errors: []error{errBadGateway}}
+	synctest.Test(t, func(t *testing.T) {
+		mock := &mockVerifier{errors: []error{errBadGateway}}
 
-	err := oci.VerifyWithRetry(
-		context.Background(),
-		mock,
-		oci.VerifyOptions{RegistryEndpoint: "ghcr.io", Repository: "test/repo"},
-		100*time.Millisecond,
-	)
+		started := time.Now()
+		err := oci.VerifyWithRetry(
+			context.Background(),
+			mock,
+			oci.VerifyOptions{RegistryEndpoint: "ghcr.io", Repository: "test/repo"},
+			100*time.Millisecond,
+		)
 
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "registry access verification failed")
-	assert.Contains(t, err.Error(), "502 Bad Gateway")
-	assert.Equal(t, int32(3), mock.callCount.Load())
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "registry access verification failed")
+		assert.Contains(t, err.Error(), "502 Bad Gateway")
+		assert.Equal(t, int32(3), mock.callCount.Load())
+		assert.Equal(t, (2+4)*time.Second, time.Since(started))
+	})
 }
