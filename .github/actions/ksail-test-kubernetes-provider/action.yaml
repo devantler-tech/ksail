@@ -248,6 +248,15 @@ runs:
                 exec dind -c dind -- docker inspect --type container \
                 --format '{{range .NetworkSettings.Ports}}{{range .}}{{.HostPort}}{{println}}{{end}}{{end}}' "$DIAG_NODE" 2>/dev/null \
                 || echo 'Nested port-binding evidence unavailable'
+              # Tells a node that is gone from a Docker that cannot be reached or was started again.
+              echo 'Nested containers:'
+              timeout --kill-after=1s 10s kubectl --context "$HOST_CONTEXT" -n "ksail-$NESTED_NAME" \
+                exec dind -c dind -- docker ps --all --format '{{.Names}}: {{.Status}}' 2>/dev/null \
+                || echo 'Nested container list unavailable'
+              timeout --kill-after=1s 10s kubectl --context "$HOST_CONTEXT" -n "ksail-$NESTED_NAME" \
+                get pod dind --request-timeout=5s \
+                -o 'custom-columns=PHASE:.status.phase,READY:.status.containerStatuses[*].ready,RESTARTS:.status.containerStatuses[*].restartCount,LAST-END:.status.containerStatuses[*].lastState.terminated.reason' 2>/dev/null \
+                || echo 'Nested Docker pod status unavailable'
               if [ "${DIST,,}" = vanilla ]; then
                 echo 'Outer fixture Docker subnet configuration count:'
                 timeout --kill-after=1s 10s docker network inspect kind --format '{{len .IPAM.Config}}' 2>/dev/null \
