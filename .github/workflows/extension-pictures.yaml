@@ -51,13 +51,9 @@ jobs:
           PICTURES: ${{ runner.temp }}/pictures
         run: |
           set -euo pipefail
-          mkdir -p "$PROFILE/User" "$PICTURES" "$RUNNER_TEMP/drive"
+          mkdir -p "$PROFILE/User" "$PICTURES"
           echo '{"security.workspace.trust.enabled": false, "workbench.startupEditor": "none", "telemetry.telemetryLevel": "off", "update.mode": "none", "extensions.autoCheckUpdates": false, "extensions.ignoreRecommendations": true, "workbench.secondarySideBar.defaultVisibility": "hidden", "chat.disableAIFeatures": true, "window.titleBarStyle": "native", "window.menuBarVisibility": "hidden", "window.commandCenter": false, "editor.minimap.enabled": false}' >"$PROFILE/User/settings.json"
-          cp vsce/pictures/take.mjs "$RUNNER_TEMP/drive/"
-          cd "$RUNNER_TEMP/drive"
-          npm init -y >/dev/null
-          PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 npm install --no-audit --no-fund playwright@1.60.0 >/dev/null
-          timeout 420 xvfb-run -a -s '-screen 0 2400x1500x24' node take.mjs
+          timeout 420 xvfb-run -a -s '-screen 0 2400x1500x24' node vsce/pictures/take.mjs
       - name: 📤 Upload the pictures
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
