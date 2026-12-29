@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/devantler-tech/ksail/v7/pkg/cli/cmd/cluster"
@@ -135,6 +136,21 @@ func TestNewBackupCmd_DeprecatedAliases(t *testing.T) {
 		"-n shorthand should be marked deprecated (reserved for --name)")
 	assert.Empty(t, nsFlag.Deprecated,
 		"the long --namespaces flag itself must NOT be deprecated")
+}
+
+func TestNewBackupCmd_ExcludeTypesExample(t *testing.T) {
+	t.Parallel()
+
+	cmd := cluster.NewBackupCmd()
+	_, example, found := strings.Cut(cmd.Long, "--exclude-types ")
+	require.True(t, found)
+
+	// Both types are exported by the backup engine. Pods and events never are.
+	value, _, _ := strings.Cut(example, "\n")
+	require.NoError(t, cmd.ParseFlags([]string{"--exclude-types", value}))
+	excluded, err := cmd.Flags().GetStringSlice("exclude-types")
+	require.NoError(t, err)
+	assert.Equal(t, []string{"jobs", "cronjobs"}, excluded)
 }
 
 func TestPrintBackupSummary(t *testing.T) {

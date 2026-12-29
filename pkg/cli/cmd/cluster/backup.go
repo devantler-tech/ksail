@@ -78,7 +78,7 @@ contents are not included in the current implementation.
 Example:
   ksail cluster backup ./my-backup.tar.gz
   ksail cluster backup ./backup.tar.gz --namespaces default,kube-system
-  ksail cluster backup ./backup.tar.gz --exclude-types events,pods`,
+  ksail cluster backup ./backup.tar.gz --exclude-types jobs,cronjobs`,
 		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return runBackup(cmd.Context(), cmd, flags, args)

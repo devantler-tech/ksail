@@ -6,6 +6,7 @@ package docs
 import (
 	"fmt"
 	"maps"
+	"os"
 	"regexp"
 	"slices"
 	"strings"
@@ -43,6 +44,10 @@ func CaptureHelp(command *cobra.Command) string {
 // SanitizeHelpText replaces user-specific home directory paths
 // (e.g. "/Users/name/...") with "~" so generated pages are machine-independent.
 func SanitizeHelpText(text string) string {
+	if home, err := os.UserHomeDir(); err == nil && home != "/" {
+		text = strings.ReplaceAll(text, `"`+home+"/", `"~/`)
+	}
+
 	return regexp.MustCompile(`"/(?:Users|home)/[^/]+/`).ReplaceAllString(text, `"~/`)
 }
 
@@ -55,6 +60,8 @@ func RenderCLIIndexPage(root *cobra.Command) string {
 	// output matches what the released binary prints.
 	root.InitDefaultHelpCmd()
 	root.InitDefaultCompletionCmd()
+	root.InitDefaultHelpFlag()
+	root.InitDefaultVersionFlag()
 
 	var builder strings.Builder
 
@@ -66,8 +73,7 @@ func RenderCLIIndexPage(root *cobra.Command) string {
 	builder.WriteString("---\n\n")
 	builder.WriteString(AutoGenTag)
 	builder.WriteString("\n\n")
-	builder.WriteString("KSail provides a comprehensive CLI for managing Kubernetes clusters and ")
-	builder.WriteString("workloads. Below is the root command help output.\n\n")
+	builder.WriteString("Use `-h` or `--help` with any command. The individual pages omit this common flag.\n\n")
 	builder.WriteString("```text\n")
 	builder.WriteString(SanitizeHelpText(CaptureHelp(root)))
 	builder.WriteString("\n```\n\n")

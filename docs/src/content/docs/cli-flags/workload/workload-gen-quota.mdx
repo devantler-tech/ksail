@@ -8,6 +8,8 @@ description: "Create a quota with the specified name"
 ```text
 Create a resource quota with the specified name, hard limits, and optional scopes.
 
+KSail generates YAML locally and prints it to stdout. It always uses --dry-run=client and --output=yaml, regardless of the kubectl defaults below.
+
 Usage:
   ksail workload gen quota NAME [--hard=key1=value1,key2=value2] [--scopes=Scope1,Scope2] [--dry-run=server|client|none] [flags]
 
@@ -16,10 +18,10 @@ Aliases:
 
 Examples:
   # Create a new resource quota named my-quota
-  kubectl create quota my-quota --hard=cpu=1,memory=1G,pods=2,services=3,replicationcontrollers=2,resourcequotas=1,secrets=5,persistentvolumeclaims=10
+  ksail workload gen quota my-quota --hard=cpu=1,memory=1G,pods=2,services=3,replicationcontrollers=2,resourcequotas=1,secrets=5,persistentvolumeclaims=10
   
   # Create a new resource quota named best-effort
-  kubectl create quota best-effort --hard=pods=100 --scopes=BestEffort
+  ksail workload gen quota best-effort --hard=pods=100 --scopes=BestEffort
 
 Flags:
       --allow-missing-template-keys[=true|false]   If true, ignore any errors in templates when a field or map key is missing in the template. Only applies to golang and jsonpath output formats. (default true)

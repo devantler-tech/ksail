@@ -2779,6 +2779,8 @@ func TestScanCmdShowsHelp(t *testing.T) {
 		t.Fatalf("expected no error executing scan --help, got %v", err)
 	}
 
+	require.Contains(t, output.String(), "download policies from GitHub")
+	require.Contains(t, output.String(), "cached policies")
 	snaps.MatchSnapshot(t, normalizeHomePaths(output.String()))
 }
 

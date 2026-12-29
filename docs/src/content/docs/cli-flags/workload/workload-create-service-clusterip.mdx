@@ -13,10 +13,10 @@ Usage:
 
 Examples:
   # Create a new ClusterIP service named my-cs
-  kubectl create service clusterip my-cs --tcp=5678:8080
+  ksail workload create service clusterip my-cs --tcp=5678:8080
   
   # Create a new ClusterIP service named my-cs (in headless mode)
-  kubectl create service clusterip my-cs --clusterip="None"
+  ksail workload create service clusterip my-cs --clusterip="None"
 
 Flags:
       --allow-missing-template-keys[=true|false]   If true, ignore any errors in templates when a field or map key is missing in the template. Only applies to golang and jsonpath output formats. (default true)

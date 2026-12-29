@@ -17,7 +17,7 @@ Examples:
   # Mark the nginx deployment as paused
   # Any current state of the deployment will continue its function; new updates
   # to the deployment will not have an effect as long as the deployment is paused
-  kubectl rollout pause deployment/nginx
+  ksail workload rollout pause deployment/nginx
 
 Flags:
       --allow-missing-template-keys[=true|false]   If true, ignore any errors in templates when a field or map key is missing in the template. Only applies to golang and jsonpath output formats. (default true)

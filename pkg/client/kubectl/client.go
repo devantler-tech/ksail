@@ -3,6 +3,7 @@ package kubectl
 import (
 	"errors"
 	"os"
+	"slices"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -99,5 +100,22 @@ func (c *Client) customizeCommand(
 func replaceKubectlInExamples(cmd *cobra.Command) {
 	if cmd.Example != "" {
 		cmd.Example = strings.ReplaceAll(cmd.Example, "kubectl", "ksail workload")
+	}
+
+	for _, sub := range cmd.Commands() {
+		// kubectl inherits --namespace from its root. The nested KSail
+		// commands do not. Omit those example paragraphs, including the
+		// comments, instead of silently targeting the current namespace.
+		if sub.Example != "" && sub.Flag("namespace") == nil {
+			const separator = "\n  \n" // blank line in kubectl's indented examples
+
+			blocks := strings.Split(sub.Example, separator)
+			blocks = slices.DeleteFunc(blocks, func(block string) bool {
+				return strings.Contains(block, " --namespace ") || strings.Contains(block, " -n ")
+			})
+			sub.Example = strings.Join(blocks, separator)
+		}
+
+		replaceKubectlInExamples(sub)
 	}
 }

@@ -29,7 +29,7 @@ type ScanOptions struct {
 	// Exceptions is the path to a Kubescape exceptions file (a JSON array of
 	// PostureExceptionPolicy objects). Forwarded to Kubescape's --exceptions to
 	// suppress justified findings. Empty means no exceptions. Loaded from the
-	// local file with no cloud account; the scan stays fully offline.
+	// local file without a cloud account. Kubescape fetches policies separately.
 	Exceptions string
 }
 
@@ -64,8 +64,7 @@ func buildScanInfo(path string, opts *ScanOptions) *cautils.ScanInfo {
 
 	if opts.Exceptions != "" {
 		// UseExceptions is the field Kubescape's --exceptions flag sets; the
-		// embedded runner loads exceptions from this local file (NewLoadPolicy)
-		// and keeps the scan air-gapped.
+		// embedded runner loads exceptions from this local file (NewLoadPolicy).
 		scanInfo.UseExceptions = opts.Exceptions
 	}
 
