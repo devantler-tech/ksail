@@ -123,14 +123,20 @@ func TestResolveOmniVersions_ClusterPins(t *testing.T) {
 			wantKubernetes: "1.31.0",
 		},
 		"both the same": {
-			cluster:        v1alpha1.OptionsTalos{Version: "1.11.2", KubernetesVersion: "v1.31.0"},
-			omni:           v1alpha1.OptionsOmni{TalosVersion: "v1.11.2", KubernetesVersion: "1.31.0"},
+			cluster: v1alpha1.OptionsTalos{Version: "1.11.2", KubernetesVersion: "v1.31.0"},
+			omni: v1alpha1.OptionsOmni{
+				TalosVersion:      "v1.11.2",
+				KubernetesVersion: "1.31.0",
+			},
 			wantTalos:      "v1.11.2",
 			wantKubernetes: "1.31.0",
 		},
 		"both, and they differ": {
-			cluster:        v1alpha1.OptionsTalos{Version: "v1.12.4", KubernetesVersion: "1.32.0"},
-			omni:           v1alpha1.OptionsOmni{TalosVersion: "v1.11.2", KubernetesVersion: "1.31.0"},
+			cluster: v1alpha1.OptionsTalos{Version: "v1.12.4", KubernetesVersion: "1.32.0"},
+			omni: v1alpha1.OptionsOmni{
+				TalosVersion:      "v1.11.2",
+				KubernetesVersion: "1.31.0",
+			},
 			wantTalos:      "v1.11.2",
 			wantKubernetes: "1.31.0",
 			wantLog: "  Using v1.11.2 from spec.provider.omni.talosVersion, " +
