@@ -97,9 +97,8 @@ func runTalosNetworkAction(
 
 	clusterName := talosconfigmanager.ResolveClusterName(ctx.ClusterCfg, ctx.TalosConfig)
 	networkName := clusterName // Talos uses cluster name as network name
-	// Use DefaultNetworkCIDR (10.5.0.0/24) for the Docker bridge network.
-	// This is the CIDR the Talos SDK uses for the Docker bridge network, NOT the pod CIDR.
-	networkCIDR := talosconfigmanager.DefaultNetworkCIDR
+	// The Docker network the nodes run on, NOT the pod CIDR.
+	networkCIDR := ctx.TalosConfig.NodeNetworkCIDR()
 	writer := ctx.Cmd.OutOrStdout()
 
 	return EnsureDockerNetworkExists(execCtx, dockerClient, networkName, networkCIDR, writer)
@@ -125,7 +124,7 @@ func runTalosConnectAction(
 	}
 
 	networkName := clusterName
-	networkCIDR := talosconfigmanager.DefaultNetworkCIDR
+	networkCIDR := ctx.TalosConfig.NodeNetworkCIDR()
 	writer := ctx.Cmd.OutOrStdout()
 
 	// Connect registries to the network with static IPs

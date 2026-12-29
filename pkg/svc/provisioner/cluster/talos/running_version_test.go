@@ -75,6 +75,7 @@ func TestAddedNodesRunTheTalosVersionOfTheCluster(t *testing.T) {
 			t.Parallel()
 
 			client := clusterRunning(t, test.running...)
+			expectNetworks(client, nil)
 			client.EXPECT().ContainerCreate(
 				mock.Anything,
 				mock.MatchedBy(func(config *container.Config) bool {

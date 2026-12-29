@@ -303,6 +303,35 @@ func (c *Configs) WithEndpoint(endpointIP string) (*Configs, error) {
 	})
 }
 
+// NodeNetworkCIDR returns the address range of the Docker network the nodes run on. It is not the pod
+// range, which NetworkCIDR returns.
+func (c *Configs) NodeNetworkCIDR() string {
+	if c == nil || c.networkCIDR == "" {
+		return DefaultNetworkCIDR
+	}
+
+	return c.networkCIDR
+}
+
+// WithNodeNetworkCIDR creates a new Configs whose nodes run on the given Docker network range,
+// preserving the existing PKI. The first node's address in that range becomes the endpoint every
+// node is configured with, unless WithEndpoint set one. Call it before ApplyMirrorRegistries,
+// whose changes are not part of what is regenerated.
+//
+// Returns a new Configs instance; the original is not modified. Returns the original unchanged
+// when cidr is empty or already in use.
+func (c *Configs) WithNodeNetworkCIDR(cidr string) (*Configs, error) {
+	if cidr == "" || cidr == c.NodeNetworkCIDR() {
+		return c, nil
+	}
+
+	return c.regenerate(func(params *regenParams) error {
+		params.networkCIDR = cidr
+
+		return c.preserveSecrets(params)
+	})
+}
+
 // WithCertSANs creates a new Configs whose Kubernetes API server and machine certificates include
 // the given Subject Alternative Names, preserving the existing PKI. This is needed when the
 // Kubernetes API is reached via a stable exposure address (NodePort/LoadBalancer/Gateway) that

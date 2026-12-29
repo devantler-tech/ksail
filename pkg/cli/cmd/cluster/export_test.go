@@ -1444,3 +1444,12 @@ func ExportReportDrift(
 func ExportReportDryRun(cmd *cobra.Command, diff *clusterupdate.UpdateResult) error {
 	return reportDryRun(cmd, diff)
 }
+
+// ExportPrepareDockerHost exports prepareDockerHost for testing.
+func ExportPrepareDockerHost(
+	cmd *cobra.Command,
+	ctx *localregistry.Context,
+	localDeps localregistry.Dependencies,
+) error {
+	return prepareDockerHost(cmd, ctx, localDeps)
+}

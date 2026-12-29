@@ -309,6 +309,10 @@ spec:
 - Verify Talos health: `talosctl -n <node-ip> health`.
 - Reinstall CNI with `ksail cluster update`.
 
+### Several Clusters on One Machine
+
+Each Talos cluster on Docker gets its own network, starting at `10.5.0.0/24`. KSail takes the next free range (`10.5.1.0/24`, `10.5.2.0/24`, and so on) when another cluster or Docker network already uses one. If it reports that no range is free, run `docker network ls` and remove a cluster or network you no longer need.
+
 ### LoadBalancer Not Working (Docker)
 
 Verify MetalLB is enabled in `ksail.yaml` (`loadBalancer: Enabled`), check MetalLB pods (`kubectl get pods -n metallb-system`), and verify IP pool exists (`kubectl get ipaddresspools -n metallb-system`). On macOS, Docker runs in a Linux VM so MetalLB virtual IPs are not routable from the host—use `extraPortMappings` instead (see [Port Mappings (Docker Provider)](#port-mappings-docker-provider)).

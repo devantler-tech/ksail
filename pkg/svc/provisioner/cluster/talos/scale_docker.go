@@ -111,9 +111,9 @@ func (p *Provisioner) addDockerNodes(
 
 	indices := availableDockerNodeIndices(existing, clusterName, role, count)
 
-	cidr, err := netip.ParsePrefix(p.options.NetworkCIDR)
+	cidr, err := p.nodeNetworkPrefix(ctx, clusterName)
 	if err != nil {
-		return fmt.Errorf("invalid network CIDR: %w", err)
+		return err
 	}
 
 	config := p.configForRole(role)

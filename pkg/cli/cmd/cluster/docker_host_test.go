@@ -10,8 +10,10 @@ import (
 	"github.com/devantler-tech/ksail/v7/pkg/cli/setup/localregistry"
 	dockerpkg "github.com/devantler-tech/ksail/v7/pkg/client/docker"
 	ksailconfigmanager "github.com/devantler-tech/ksail/v7/pkg/fsutil/configmanager/ksail"
+	talosconfigmanager "github.com/devantler-tech/ksail/v7/pkg/fsutil/configmanager/talos"
 	talosprovisioner "github.com/devantler-tech/ksail/v7/pkg/svc/provisioner/cluster/talos"
 	"github.com/devantler-tech/ksail/v7/pkg/timer"
+	"github.com/docker/docker/api/types/network"
 	"github.com/docker/docker/api/types/system"
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
@@ -88,4 +90,38 @@ func TestRecreateKeepsTheClusterWhenTheKernelIsTooOldForTalos(t *testing.T) {
 
 	require.ErrorIs(t, err, talosprovisioner.ErrDockerHostKernelTooOld)
 	assert.Zero(t, factory.calls, "the existing cluster must not be deleted")
+}
+
+// Mirror registries, the Docker network and the nodes all read the range from the config, so it is
+// settled before any of them is created.
+func TestASecondTalosClusterGetsItsOwnNetworkRange(t *testing.T) {
+	t.Parallel()
+
+	configs, err := talosconfigmanager.NewDefaultConfigs()
+	require.NoError(t, err)
+
+	ctx := localTalosContext()
+	ctx.TalosConfig = configs
+
+	client := dockerpkg.NewMockAPIClient(t)
+	client.EXPECT().Info(mock.Anything).Return(system.Info{KernelVersion: "6.15.0"}, nil)
+	client.EXPECT().NetworkList(mock.Anything, mock.Anything).Return([]network.Summary{{
+		Name: "first",
+		IPAM: network.IPAM{
+			Config: []network.IPAMConfig{{Subnet: talosconfigmanager.DefaultNetworkCIDR}},
+		},
+	}}, nil)
+
+	err = cluster.ExportPrepareDockerHost(
+		dockerHostTestCommand(t),
+		ctx,
+		localregistry.NewDependencies(localregistry.WithDockerInvoker(
+			func(_ *cobra.Command, operation func(dockerpkg.Client) error) error {
+				return operation(client)
+			},
+		)),
+	)
+
+	require.NoError(t, err)
+	assert.Equal(t, "10.5.1.0/24", ctx.TalosConfig.NodeNetworkCIDR())
 }
