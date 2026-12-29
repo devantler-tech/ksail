@@ -23,6 +23,12 @@ type chartValuesDriftChecker interface {
 	ValuesDrifted(ctx context.Context) (bool, error)
 }
 
+// stoppedWorkloadChecker is implemented by installers that can compare the installed release with
+// the workloads that run.
+type stoppedWorkloadChecker interface {
+	StoppedWorkloads(ctx context.Context) ([]string, error)
+}
+
 type installerFactory = func(*v1alpha1.Cluster) (installer.Installer, error)
 
 // chartValuesDriftProbe names one KSail-managed Helm component whose rendered
@@ -382,4 +388,34 @@ func checkComponentValuesDrift(
 	baselineKnown = true
 
 	diffEngine.CheckChartValues(probe.field, probe.component, drifted, diff)
+
+	// The upgrade for drifted values also brings the workloads back.
+	if !drifted {
+		checkStoppedWorkloads(cmd, diffEngine, diff, probe, inst)
+	}
+}
+
+// checkStoppedWorkloads appends an in-place change when the component is installed, but its
+// workloads were deleted or scaled to 0 (ksail#9462).
+func checkStoppedWorkloads(
+	cmd *cobra.Command,
+	diffEngine *specdiff.Engine,
+	diff *clusterupdate.UpdateResult,
+	probe chartValuesDriftProbe,
+	inst installer.Installer,
+) {
+	checker, ok := inst.(stoppedWorkloadChecker)
+	if !ok {
+		return
+	}
+
+	stopped, err := checker.StoppedWorkloads(cmd.Context())
+	if err != nil {
+		notify.Warningf(cmd.ErrOrStderr(),
+			"Cannot check whether %s is running: %v", probe.component, err)
+
+		return
+	}
+
+	diffEngine.CheckStoppedWorkloads(probe.field, probe.component, stopped, diff)
 }

@@ -236,7 +236,7 @@ func fieldTableRow(
 	defaultVal := "–"
 	if tagDefault := field.Tag.Get("default"); tagDefault != "" {
 		defaultVal = "`" + tagDefault + "`"
-	} else if value, ok := reflect.New(field.Type).Interface().(interface{ Default() any }); ok {
+	} else if value, ok := reflect.TypeAssert[interface{ Default() any }](reflect.New(field.Type)); ok {
 		defaultVal = fmt.Sprintf("`%v`", value.Default())
 	}
 
