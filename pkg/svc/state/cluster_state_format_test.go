@@ -143,6 +143,15 @@ func TestSaveClusterSpec_FailedWriteKeepsThePreviousFile(t *testing.T) {
 	assert.Equal(t, v1alpha1.DistributionK3s, loaded.Distribution)
 }
 
+func TestSameProvider(t *testing.T) {
+	t.Parallel()
+
+	assert.True(t, state.SameProvider("", v1alpha1.ProviderDocker))
+	assert.True(t, state.SameProvider(v1alpha1.ProviderHetzner, v1alpha1.ProviderHetzner))
+	assert.False(t, state.SameProvider("", v1alpha1.ProviderHetzner))
+	assert.False(t, state.SameProvider(v1alpha1.ProviderOmni, v1alpha1.ProviderHetzner))
+}
+
 func TestDeleteMissingClusterState(t *testing.T) {
 	t.Parallel()
 

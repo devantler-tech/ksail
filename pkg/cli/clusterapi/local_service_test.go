@@ -837,6 +837,7 @@ func TestDeleteRemovesTheSavedState(t *testing.T) {
 	testCases := []struct {
 		name      string
 		saved     v1alpha1.Distribution
+		provider  v1alpha1.Provider
 		deleteErr error
 		kept      bool
 	}{
@@ -853,6 +854,12 @@ func TestDeleteRemovesTheSavedState(t *testing.T) {
 			kept:      true,
 		},
 		{name: "saved-for-another", saved: v1alpha1.DistributionK3s, kept: true},
+		{
+			name:     "saved-for-another-provider",
+			saved:    v1alpha1.DistributionVanilla,
+			provider: v1alpha1.ProviderHetzner,
+			kept:     true,
+		},
 	}
 
 	for _, testCase := range testCases {
@@ -862,7 +869,8 @@ func TestDeleteRemovesTheSavedState(t *testing.T) {
 			name := "saved-state-" + testCase.name
 			t.Cleanup(func() { _ = state.DeleteClusterState(name) })
 			require.NoError(t, state.SaveClusterSpec(
-				name, &v1alpha1.ClusterSpec{Distribution: testCase.saved},
+				name,
+				&v1alpha1.ClusterSpec{Distribution: testCase.saved, Provider: testCase.provider},
 			))
 
 			service := newTestService(map[v1alpha1.Distribution]*fakeProvisioner{

@@ -1,6 +1,7 @@
 package state
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -179,6 +180,11 @@ func parseClusterSpec(statePath string, data []byte) (*v1alpha1.ClusterSpec, err
 	}
 
 	return &spec, nil
+}
+
+// SameProvider reports whether two providers are the same. An empty one is Docker, the default.
+func SameProvider(one, other v1alpha1.Provider) bool {
+	return cmp.Or(one, v1alpha1.ProviderDocker) == cmp.Or(other, v1alpha1.ProviderDocker)
 }
 
 // DeleteMissingClusterState removes the saved spec and TTL of a cluster that no longer exists, and says

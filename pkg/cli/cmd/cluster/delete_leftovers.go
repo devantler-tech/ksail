@@ -160,16 +160,11 @@ func removeLeftoverState(cmd *cobra.Command, resolved *lifecycle.ResolvedCluster
 	removed, err := state.DeleteMissingClusterState(
 		resolved.ClusterName,
 		func(saved *v1alpha1.ClusterSpec) bool {
-			provider := saved.Provider
-			if provider == "" {
-				provider = v1alpha1.ProviderDocker
-			}
-
-			if provider != resolved.Provider {
+			if !state.SameProvider(saved.Provider, resolved.Provider) {
 				return false
 			}
 
-			if provider != v1alpha1.ProviderDocker {
+			if !state.SameProvider(resolved.Provider, v1alpha1.ProviderDocker) {
 				return true
 			}
 
