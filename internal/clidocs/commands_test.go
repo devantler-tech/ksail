@@ -138,7 +138,8 @@ func TestExtensionCommandsExist(t *testing.T) {
 		for _, match := range stringArray.FindAllStringSubmatch(function, -1) {
 			args := literals(match[1])
 			// An option in second place means that the command is a variable: namedVerb finds its values.
-			if args[0] != "cluster" || len(args) < 2 || strings.HasPrefix(args[1], "-") {
+			if !slices.Contains([]string{"cluster", "project"}, args[0]) || len(args) < 2 ||
+				strings.HasPrefix(args[1], "-") {
 				continue
 			}
 

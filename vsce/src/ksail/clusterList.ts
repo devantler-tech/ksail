@@ -5,27 +5,16 @@
  * Kept dependency-free so it can be unit-tested with the node test runner
  * without standing up the VSCode extension host.
  *
- * The CLI emits a JSON array of objects shaped like:
- *   { "name": string, "provider": string, "distribution": string, "ttl": string | null }
- *
- * Source of truth for the contract: pkg/cli/cmd/cluster/list.go (the `--output json`
- * encoder added in the same Phase 4 PR; the human table is PROVIDER/DISTRIBUTION/CLUSTER[/TTL]).
+ * See pkg/cli/cmd/cluster/list_output.go for the JSON contract.
  */
 
-/**
- * Cluster status.
- *
- * `ksail cluster list` does not yet emit a status field (planned for Phase 5);
- * until then status is sniffed separately (see detectClusterStatus) and defaults
- * to "unknown".
- */
-export type ClusterStatus = "running" | "stopped" | "unknown";
+/** ClusterStatus includes kubeconfig contexts with no known provider. */
+export type ClusterStatus = "running" | "stopped" | "unmanaged" | "unknown";
 
 /**
  * Cluster information parsed from `ksail cluster list --output json`.
  *
- * `distribution` comes straight from the JSON, so the extension no longer
- * re-derives it from `docker ps`. `status` is populated later by status sniffing.
+ * Older releases omit status, so use the unknown icon until KSail reports it.
  */
 export interface ClusterInfo {
   name: string;
@@ -43,6 +32,7 @@ interface RawClusterListEntry {
   provider?: unknown;
   distribution?: unknown;
   ttl?: unknown;
+  status?: unknown;
 }
 
 /**
@@ -91,12 +81,14 @@ export function parseClusterListJson(output: string): ClusterInfo[] {
     if (name === undefined) {
       continue; // a cluster without a name is unusable downstream
     }
+    const status = asString(entry.status)?.toLowerCase();
     clusters.push({
       name,
       provider: asString(entry.provider) ?? "",
       distribution: asString(entry.distribution),
       ttl: asString(entry.ttl),
-      status: "unknown",
+      status: status === "running" || status === "stopped" || status === "unmanaged"
+        ? status : "unknown",
     });
   }
 
