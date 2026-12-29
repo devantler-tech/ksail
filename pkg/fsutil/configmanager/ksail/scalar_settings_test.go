@@ -67,7 +67,11 @@ func TestEveryScalarSettingFollowsItsVariable(t *testing.T) {
 	settings := yamlScalars(reflect.TypeFor[v1alpha1.Spec](), "spec", nil)
 	require.Greater(t, len(settings), 50)
 
-	values := map[reflect.Kind]string{reflect.String: "from-env", reflect.Bool: "true", reflect.Struct: "1m30s"}
+	values := map[reflect.Kind]string{
+		reflect.String: "from-env",
+		reflect.Bool:   "true",
+		reflect.Struct: "1m30s",
+	}
 
 	for _, setting := range settings {
 		value, known := values[setting.kind]
@@ -96,7 +100,6 @@ func TestEveryScalarSettingFollowsItsVariable(t *testing.T) {
 	}
 }
 
-//nolint:paralleltest // Uses t.Setenv and t.Chdir.
 func TestLoadAddsAVariableThatTheFileLeavesOut(t *testing.T) {
 	dir := t.TempDir()
 	t.Chdir(dir)
@@ -112,6 +115,11 @@ func TestLoadAddsAVariableThatTheFileLeavesOut(t *testing.T) {
 	)
 	require.NoError(t, err)
 	assert.Equal(t, v1alpha1.CNICilium, config.Spec.Cluster.CNI)
-	assert.Equal(t, "from-env", config.Spec.Workload.Tag, "a variable still replaces a value in the file")
+	assert.Equal(
+		t,
+		"from-env",
+		config.Spec.Workload.Tag,
+		"a variable still replaces a value in the file",
+	)
 	assert.Empty(t, config.Spec.Cluster.Provider, "a setting without a variable stays unset")
 }
