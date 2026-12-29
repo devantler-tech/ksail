@@ -437,7 +437,7 @@ To test the Omni provider locally, you need:
 
 The release process for KSail is fully automated and split across two GitHub Actions workflows:
 
-1. **Release** (`.github/workflows/release.yaml`) runs on pushes to `main` and creates the next semantic version tag (`vX.Y.Z`) based on Conventional Commits (typically the PR title / squash-merge commit message).
+1. **Release** (`.github/workflows/release.yaml`) runs once a day, or when a maintainer starts it for an urgent fix, and creates the next semantic version tag (`vX.Y.Z`) based on Conventional Commits (typically the PR title / squash-merge commit message).
 2. **CD** (`.github/workflows/cd.yaml`) runs on tag pushes (`v*`) and uses **GoReleaser** to build and publish release artifacts, followed by MCP registry publishing, documentation deployment to GitHub Pages, and VSCode extension publishing.
 
 Versioning conventions:
