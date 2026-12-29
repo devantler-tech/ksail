@@ -70,7 +70,8 @@ func (k *Provisioner) DiffConfig(
 ) (*clusterupdate.UpdateResult, error) {
 	result := clusterupdate.NewEmptyUpdateResult()
 
-	if k.simpleCfg == nil {
+	// A nested K3s cluster can expose this method without a Docker provisioner.
+	if k == nil || k.simpleCfg == nil {
 		return result, nil
 	}
 

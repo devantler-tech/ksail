@@ -396,6 +396,10 @@ spec:
                           Graduation: https://github.com/devantler-tech/ksail/issues/6923.
                         type: boolean
                     type: object
+                  experimentalLiveDrift:
+                    description: ExperimentalLiveDrift asks the operator to compare
+                      live provider data on each poll.
+                    type: boolean
                   gitOpsEngine:
                     description: 'GitOpsEngine selects the GitOps engine KSail bootstraps:
                       None, Flux, or ArgoCD.'

@@ -317,6 +317,10 @@ export interface KSailClusterConfiguration {
        */
       importImages?: string;
       /**
+       * Check live provider data on each operator poll. Off by default.
+       */
+      experimentalLiveDrift?: boolean;
+      /**
        * Number of control-plane nodes to create for the cluster (provider/distribution-agnostic)
        */
       controlPlanes?: number;
