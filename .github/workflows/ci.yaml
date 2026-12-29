@@ -2153,8 +2153,33 @@ jobs:
       - name: 📐 Helm template (value permutations)
         run: |
           set -euo pipefail
+          check_operator_security_context() {
+            OPERATOR_EXPECTED_RUN_AS_USER="$1" yq -e '
+              select(.kind == "Deployment")
+              | .spec.template.spec
+              | (
+                (.securityContext.seccompProfile.type == "RuntimeDefault")
+                and (.securityContext.runAsUser == null)
+                and (
+                  .containers[] | select(.name == "operator") | .securityContext
+                  | (
+                    (.allowPrivilegeEscalation == false)
+                    and (.privileged != true)
+                    and (.runAsNonRoot == true)
+                    and ((.capabilities.drop | length) == 1)
+                    and (.capabilities.drop[0] == "ALL")
+                    and (.runAsUser == env(OPERATOR_EXPECTED_RUN_AS_USER))
+                  )
+                )
+              )
+            ' >/dev/null
+          }
+
           echo "=== defaults (operator only) ==="
-          helm template ksail-operator charts/ksail-operator >/dev/null
+          helm template ksail-operator charts/ksail-operator | check_operator_security_context null
+          echo "=== operator security context override ==="
+          helm template ksail-operator charts/ksail-operator \
+            --set operator.securityContext.runAsUser=65532 | check_operator_security_context 65532
           echo "=== ui.ingress.enabled ==="
           helm template ksail-operator charts/ksail-operator \
             --set ui.ingress.enabled=true >/dev/null

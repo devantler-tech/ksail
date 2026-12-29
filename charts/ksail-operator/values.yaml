@@ -21,6 +21,14 @@ operator:
     enabled: false
   metricsBindAddress: "0"
   healthProbeBindAddress: ":8081"
+  podSecurityContext:
+    seccompProfile:
+      type: RuntimeDefault
+  securityContext:
+    allowPrivilegeEscalation: false
+    runAsNonRoot: true
+    capabilities:
+      drop: [ALL]
   resources:
     requests:
       cpu: 100m
