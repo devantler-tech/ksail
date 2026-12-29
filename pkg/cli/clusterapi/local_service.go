@@ -1162,18 +1162,34 @@ func deleteProvisionerAndState(
 	distribution v1alpha1.Distribution,
 ) error {
 	err := provisioner.Delete(ctx, name)
-	if distribution == v1alpha1.DistributionEKS &&
-		(err == nil || errors.Is(err, clustererr.ErrClusterNotFound)) {
-		cleanupErr := deleteEKSClusterState(name)
+	if err == nil || errors.Is(err, clustererr.ErrClusterNotFound) {
+		cleanupErr := deleteLocalClusterState(name, distribution)
 		if cleanupErr != nil {
-			// Cloud deletion succeeded. Warn about local cleanup without stranding a failed job.
-			slog.Warn("failed to clean up local EKS cluster state after deletion",
+			// The cluster is gone. Warn about local cleanup without stranding a failed job.
+			slog.Warn("failed to clean up local cluster state after deletion",
 				"cluster", name, "error", cleanupErr)
 		}
 	}
 
 	if err != nil {
 		return fmt.Errorf("delete cluster: %w", err)
+	}
+
+	return nil
+}
+
+// deleteLocalClusterState removes what KSail saved about a cluster that is gone. State that was saved
+// for a cluster of another distribution with the same name stays.
+func deleteLocalClusterState(name string, distribution v1alpha1.Distribution) error {
+	if distribution == v1alpha1.DistributionEKS {
+		return deleteEKSClusterState(name)
+	}
+
+	_, err := state.DeleteMissingClusterState(name, func(saved *v1alpha1.ClusterSpec) bool {
+		return saved.Distribution == distribution
+	})
+	if err != nil {
+		return fmt.Errorf("delete cluster state: %w", err)
 	}
 
 	return nil

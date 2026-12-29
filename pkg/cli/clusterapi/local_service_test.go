@@ -829,6 +829,68 @@ func TestDeleteKeepsClusterFailedWhenDeletionErrors(t *testing.T) {
 	}, eventuallyTimeout, eventuallyTick)
 }
 
+// TestDeleteRemovesTheSavedState checks that a delete from the app leaves nothing behind that a new
+// cluster with the same name would be compared with, whether the cluster was still there or not.
+func TestDeleteRemovesTheSavedState(t *testing.T) {
+	t.Parallel()
+
+	testCases := []struct {
+		name      string
+		saved     v1alpha1.Distribution
+		deleteErr error
+		kept      bool
+	}{
+		{name: "deleted", saved: v1alpha1.DistributionVanilla},
+		{
+			name:      "already-gone",
+			saved:     v1alpha1.DistributionVanilla,
+			deleteErr: clustererr.ErrClusterNotFound,
+		},
+		{
+			name:      "delete-failed",
+			saved:     v1alpha1.DistributionVanilla,
+			deleteErr: errSimulatedDeleteFailure,
+			kept:      true,
+		},
+		{name: "saved-for-another", saved: v1alpha1.DistributionK3s, kept: true},
+	}
+
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			t.Parallel()
+
+			name := "saved-state-" + testCase.name
+			t.Cleanup(func() { _ = state.DeleteClusterState(name) })
+			require.NoError(t, state.SaveClusterSpec(
+				name, &v1alpha1.ClusterSpec{Distribution: testCase.saved},
+			))
+
+			service := newTestService(map[v1alpha1.Distribution]*fakeProvisioner{
+				v1alpha1.DistributionVanilla: {
+					clusters:  []string{name},
+					deleteErr: testCase.deleteErr,
+				},
+			})
+			require.NoError(t, service.Delete(t.Context(), "default", name))
+			require.Eventually(t, func() bool {
+				list, err := service.List(t.Context())
+				require.NoError(t, err)
+
+				phase, _ := phaseOf(list, name)
+
+				return phase != v1alpha1.ClusterPhaseDeleting
+			}, eventuallyTimeout, eventuallyTick)
+
+			_, err := state.LoadClusterSpec(name)
+			if testCase.kept {
+				require.NoError(t, err)
+			} else {
+				require.ErrorIs(t, err, state.ErrStateNotFound)
+			}
+		})
+	}
+}
+
 // conditionsOf returns the status conditions of the named cluster in a list, or nil if absent.
 func conditionsOf(list *v1alpha1.ClusterList, name string) []metav1.Condition {
 	for i := range list.Items {
