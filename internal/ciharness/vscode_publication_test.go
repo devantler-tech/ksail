@@ -217,6 +217,14 @@ func TestOpenVSXPublicationSendsTheReleasedPackage(t *testing.T) {
 	download := findHarnessStep(t, job.Steps, "📥 Download the released VSIX")
 	assert.Equal(t, "release-vscode", download.With["name"])
 
+	repeated := findHarnessStep(t, job.Steps, "📥 Download the VSIX from the published release")
+	assert.Equal(
+		t,
+		`gh release download "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" `+
+			`--pattern ksail_"${GITHUB_REF_NAME#v}".vsix`,
+		repeated.Run,
+	)
+
 	publish := findHarnessStep(t, job.Steps, "📤 Publish to Open VSX")
 	assert.Empty(t, publish.Env, "the publication needs no stored token")
 	assert.Equal(
@@ -226,9 +234,15 @@ func TestOpenVSXPublicationSendsTheReleasedPackage(t *testing.T) {
 		publish.Run,
 	)
 
-	for _, step := range []harnessStep{install, download, publish} {
-		assert.Contains(t, step.If, "vars.OPEN_VSX_PUBLISHING == 'true' && ", step.Name)
-	}
+	const (
+		on     = "vars.OPEN_VSX_PUBLISHING == 'true'"
+		modeIs = on + " && needs.validate-release-ref.outputs.release-mode == "
+	)
+
+	assert.Equal(t, on, install.If)
+	assert.Equal(t, modeIs+"'build'", download.If)
+	assert.Equal(t, modeIs+"'verify'", repeated.If)
+	assert.Equal(t, on, publish.If, "a repeated run must publish what an earlier one could not")
 
 	for other := range jobs {
 		assert.NotContainsf(t, jobs[other].Needs, name, "%s must not wait for Open VSX", other)

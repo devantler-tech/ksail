@@ -548,13 +548,13 @@ jobs:
           proof: ${{ needs.validate-release-ref.outputs.replay-proof }}
 
       - name: ⚙️ Setup Node.js
-        if: vars.OPEN_VSX_PUBLISHING == 'true' && needs.validate-release-ref.outputs.release-mode == 'build'
+        if: vars.OPEN_VSX_PUBLISHING == 'true'
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v6.4.0 # zizmor: ignore[cache-poisoning]
         with:
           node-version: "24"
 
       - name: 📦 Install the publisher without running install scripts
-        if: vars.OPEN_VSX_PUBLISHING == 'true' && needs.validate-release-ref.outputs.release-mode == 'build'
+        if: vars.OPEN_VSX_PUBLISHING == 'true'
         run: npm ci --ignore-scripts
 
       - name: 📥 Download the released VSIX
@@ -564,15 +564,18 @@ jobs:
           name: release-vscode
           path: vsce
 
+      # A repeated release run builds nothing. It takes the file from the published release,
+      # which the admission step has just verified, so a version that failed here gets there after all.
+      - name: 📥 Download the VSIX from the published release
+        if: vars.OPEN_VSX_PUBLISHING == 'true' && needs.validate-release-ref.outputs.release-mode == 'verify'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release download "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --pattern ksail_"${GITHUB_REF_NAME#v}".vsix
+
       # A rerun finds the version that an earlier attempt published, and leaves it alone.
       - name: 📤 Publish to Open VSX
-        if: vars.OPEN_VSX_PUBLISHING == 'true' && needs.validate-release-ref.outputs.release-mode == 'build'
+        if: vars.OPEN_VSX_PUBLISHING == 'true'
         run: npx --no-install ovsx publish --trusted-publishing --skip-duplicate ksail_"${GITHUB_REF_NAME#v}".vsix
-
-      - name: ♻️ Reuse verified publication
-        if: needs.validate-release-ref.outputs.release-mode == 'verify'
-        shell: bash
-        run: printf 'Reusing the immutable publication verified for %s.\n' "$GITHUB_SHA"
 
   # The desktop app is a tagged entry point in the shared Go module that links a system webview via
   # CGO and cannot be cross-compiled in the main release, so this job runs a second GoReleaser config

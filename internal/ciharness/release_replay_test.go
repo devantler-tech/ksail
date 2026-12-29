@@ -549,8 +549,8 @@ func TestReleaseReplayReusesPublishedArtifacts(t *testing.T) {
 	admission := ksailActionPin(t, "release-admission")
 
 	for _, name := range []string{
-		"cli-build", "goreleaser", "vscode-extension", "vscode-marketplace", "open-vsx", "desktop-macos",
-		"desktop", "operator-chart",
+		"cli-build", "goreleaser", "vscode-extension", "vscode-marketplace", "desktop-macos", "desktop",
+		"operator-chart",
 	} {
 		job := jobs[name]
 		for _, step := range job.Steps {
