@@ -89,6 +89,19 @@ func TestModeToolExecution(t *testing.T) {
 	}
 }
 
+func TestChatHelpExplainsWriteApproval(t *testing.T) {
+	t.Parallel()
+
+	help := chat.NewChatCmd().Long
+	if !strings.Contains(help, "Interactive mode asks for approval") ||
+		!strings.Contains(help, "Autopilot mode approves writes automatically") {
+		t.Errorf(
+			"help should distinguish write approval in Interactive and Autopilot modes: %s",
+			help,
+		)
+	}
+}
+
 // TestModeToggle verifies that mode toggling cycles correctly: Interactive → Plan → Autopilot → Interactive.
 func TestModeToggle(t *testing.T) {
 	t.Parallel()

@@ -1,6 +1,8 @@
 package gen
 
 import (
+	"strings"
+
 	"github.com/devantler-tech/ksail/v7/pkg/client/kubectl"
 	"github.com/spf13/cobra"
 )
@@ -38,7 +40,28 @@ func createGenCmd(
 	cmd, err := createMethod(client)
 	cobra.CheckErr(err)
 
+	describeGenerator(cmd)
+
 	return cmd
+}
+
+// kubectl's create examples write to the cluster. KSail forces a client
+// dry run and YAML output, including on nested service and secret commands.
+func describeGenerator(cmd *cobra.Command) {
+	cmd.Example = strings.ReplaceAll(cmd.Example, "ksail workload create ", "ksail workload gen ")
+
+	if cmd.HasSubCommands() {
+		for _, child := range cmd.Commands() {
+			describeGenerator(child)
+		}
+
+		return
+	}
+
+	cmd.Long = strings.TrimSpace(
+		cmd.Long + "\n\nKSail generates YAML locally and prints it to stdout. " +
+			"It always uses --dry-run=client and --output=yaml, regardless of the kubectl defaults below.",
+	)
 }
 
 // NewGenCmd creates and returns the gen command group namespace.
@@ -46,8 +69,8 @@ func NewGenCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "gen",
 		Short: "Generate Kubernetes resource manifests",
-		Long: "Generate Kubernetes resource manifests using kubectl create with --dry-run=client -o yaml. " +
-			"The generated YAML is printed to stdout and can be redirected to a file using shell redirection (> file.yaml).",
+		Long: "Generate Kubernetes manifests as YAML on stdout. Redirect the output to save it to a file. " +
+			"Use --export with helmrelease.",
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			return cmd.Help()
 		},

@@ -50,8 +50,9 @@ as-is with a warning. Use --no-render to scan the raw files instead.
 Exceptions: pass --exceptions <file> to forward a Kubescape exceptions file (a JSON
 array of PostureExceptionPolicy objects) so justified, runtime-enforced findings
 (e.g. Kyverno admission mutation, Cilium network policies, VPA-managed resources) are
-suppressed and --compliance-threshold 100 can gate CI. The file loads locally with no
-cloud account and the scan stays offline.
+suppressed and --compliance-threshold 100 can gate CI. The exceptions file loads
+locally without a cloud account. Kubescape tries to download policies from GitHub
+and falls back to cached policies if the download fails.
 
 The frameworks, exceptions file, and compliance threshold can also be set under
 spec.workload.scan in ksail.yaml so 'ksail workload scan' (no args) is a turnkey CI
