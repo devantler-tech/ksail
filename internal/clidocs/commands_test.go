@@ -36,7 +36,9 @@ var (
 	)
 	// Field descriptions quote examples with apostrophes. A workflow may quote an entire run step.
 	singleQuotedCommand = regexp.MustCompile(`'((?:\./)?ksail[ \t]+[^'\n]+)'`)
-	quotedRunStep       = regexp.MustCompile(`(?m)^([ \t-]*run:[ \t]+)"((?:\./)?ksail[ \t]+[^"\n]+)"`)
+	quotedRunStep       = regexp.MustCompile(
+		`(?m)^([ \t-]*run:[ \t]+)"((?:\./)?ksail[ \t]+[^"\n]+)"`,
+	)
 	// quotedValue holds words that belong to another program, such as --editor "code --wait".
 	quotedValue = regexp.MustCompile(`"[^"]*"|'[^']*'`)
 	// continuedLine is one command written on two lines.
@@ -108,6 +110,7 @@ func requireCurrentHelp(t *testing.T, root *cobra.Command, file, text string) {
 
 	_, title, found := strings.Cut(text, "title: \"ksail ")
 	require.True(t, found, "%s: missing command title", file)
+
 	path, _, _ := strings.Cut(title, "\"")
 	command, rest, err := root.Find(strings.Fields(path))
 	require.NoError(t, err, "%s: %s", file, path)
@@ -146,12 +149,16 @@ func TestExamples(t *testing.T) {
 		"See `ksail --config ksail.yaml cluster info` and `ksail --version`.\n"
 
 	require.Equal(t, [][]string{
-		{"cluster", "list"}, {"cluster", "bad-command", "--oops"},
-		{"project", "init", "--bad-flag=foo"}, {"workload", "get", "pods"},
+		{"cluster", "list"},
+		{"cluster", "bad-command", "--oops"},
+		{"project", "init", "--bad-flag=foo"},
+		{"workload", "get", "pods"},
 		{"open", "chat", "--model", "test"},
-		{"workload", "validate"}, {"cluster", "list", "--provider", "Docker"},
+		{"workload", "validate"},
+		{"cluster", "list", "--provider", "Docker"},
 		{"workload", "edit", "--editor", "value", "deployment/example"},
-		{"--config", "ksail.yaml", "cluster", "info"}, {"--version"},
+		{"--config", "ksail.yaml", "cluster", "info"},
+		{"--version"},
 	}, examples(text))
 }
 
@@ -274,6 +281,7 @@ func TestInvalidExamples(t *testing.T) {
 	t.Parallel()
 
 	root := newRootCommand()
+
 	const page = "ksail cluster list && ksail workload gen wrong-command\n" +
 		"  run: ksail cluster create  --wrong-flag=foo\n" +
 		"ksail workload exec pod -- echo --not-a-ksail-flag"

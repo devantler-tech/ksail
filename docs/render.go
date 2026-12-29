@@ -74,7 +74,9 @@ func RenderCLIIndexPage(root *cobra.Command) string {
 	builder.WriteString("---\n\n")
 	builder.WriteString(AutoGenTag)
 	builder.WriteString("\n\n")
-	builder.WriteString("Use `-h` or `--help` with any command. The individual pages omit this common flag.\n\n")
+	builder.WriteString(
+		"Use `-h` or `--help` with any command. The individual pages omit this common flag.\n\n",
+	)
 	builder.WriteString("```text\n")
 	builder.WriteString(SanitizeHelpText(CaptureHelp(root)))
 	builder.WriteString("\n```\n\n")
