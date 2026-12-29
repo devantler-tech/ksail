@@ -7,7 +7,7 @@ description: Guide for setting up KSail development environment and contributing
 
 **Required:** [Go 1.27.5+](https://go.dev/dl/) (`go version` ≥ 1.27.5), [Docker](https://docs.docker.com/get-started/) (`docker ps` without errors), [Git](https://git-scm.com/).
 
-**Optional:** Node.js 24 (docs), golangci-lint, VSCode with Go extension.
+Use Node.js 24 for the docs, the web UI and the desktop app. For Go development, you can also install golangci-lint and the VS Code Go extension.
 
 ## Development Setup
 
@@ -31,6 +31,9 @@ cd docs/ && npm ci && cd ..  # docs only
 ````bash
 go build -o ksail && ./ksail --version
 ````
+
+This builds the CLI with a placeholder page for `ksail open web`. Run `make build`
+to include the web UI.
 
 ### Native desktop app
 
@@ -68,15 +71,16 @@ See [CONTRIBUTING.md](https://github.com/devantler-tech/ksail/blob/main/CONTRIBU
 
 ## Development Workflow
 
-Create a feature branch, make focused atomic changes, write tests, and update docs:
+Create a feature branch, make a focused change, write tests and update the docs.
+Use a temporary directory for the smoke test so the generated files stay out of your commit.
 
 ````bash
 go test ./... && golangci-lint run && go build -o ksail
-./ksail project init                                       # Smoke test
-git add . && git commit -m "feat: add widget to cluster create" && git push origin feature/my-feature
+./ksail project init --output "$(mktemp -d)"
 ````
 
-Commit types: `feat`, `fix`, `docs`, `refactor`, `test`, `chore`, `perf`. Open a PR with a clear description and ensure CI passes.
+Stage only the files you changed. Sign your commits with `git commit -S` and open a draft
+PR with a Conventional Commit title. Include the issue number and your test results.
 
 ## Coding Standards
 
@@ -94,9 +98,10 @@ npm run preview  # preview production build
 
 ## Debugging
 
-### Enable Debug Logging
+### Debug a command
 
-KSail doesn't have built-in debug logging yet. Use temporary `fmt.Printf("DEBUG: value = %+v\n", value)` statements or the [Delve debugger](https://github.com/go-delve/delve):
+Some commands offer diagnostics, such as `ksail workload watch --debug`.
+To step through the code, use the [Delve debugger](https://github.com/go-delve/delve).
 
 ````bash
 go install github.com/go-delve/delve/cmd/dlv@latest
@@ -117,7 +122,10 @@ VSCode users can set breakpoints and press F5 with a `.vscode/launch.json` confi
 
 ## CI/CD and Releases
 
-CI runs on pull requests and merges to `main` (build, test, lint). Releases are automated — push to `main` triggers tagging, which triggers GoReleaser publishing. For workflow details, see the [CI](https://github.com/devantler-tech/ksail/blob/main/CONTRIBUTING.md#ci) section in CONTRIBUTING.md; for the full release process, see [Release Process](https://github.com/devantler-tech/ksail/blob/main/CONTRIBUTING.md#release-process).
+CI builds, tests and lints pull requests and changes to `main`. On each push to `main`,
+semantic-release checks whether the commits warrant a new version. A new version tag
+starts the GoReleaser build. See [CI](https://github.com/devantler-tech/ksail/blob/main/CONTRIBUTING.md#ci)
+and [Release Process](https://github.com/devantler-tech/ksail/blob/main/CONTRIBUTING.md#release-process).
 
 The Go CodeQL job checks extraction diagnostics and requires real CLI and desktop
 function bodies in its database. A failed module extraction fails the job even when

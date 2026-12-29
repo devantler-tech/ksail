@@ -3,18 +3,23 @@ title: VSCode Extension
 description: Manage Kubernetes clusters directly from Visual Studio Code with the KSail extension
 ---
 
-The KSail VSCode extension brings cluster management into your editor. It integrates with the [VS Code Kubernetes extension](https://marketplace.visualstudio.com/items?itemName=ms-kubernetes-tools.vscode-kubernetes-tools) to surface KSail clusters in the Cloud Explorer and Cluster Explorer, provides interactive wizards for cluster operations, a command palette with keyboard shortcuts, and a built-in MCP server for AI assistants.
+The [VS Code Kubernetes extension](https://marketplace.visualstudio.com/items?itemName=ms-kubernetes-tools.vscode-kubernetes-tools)
+shows KSail clusters in Cloud Explorer and Cluster Explorer. Use the KSail extension
+to manage them through wizards, commands and keyboard shortcuts.
 
 ## Installation
 
-See the [Installation Guide — VSCode Extension](/installation/#vscode-extension) for Marketplace and VSIX installation steps.
+Install **KSail for VS Code** (`devantler-tech.ksail-vscode`) by Devantler Tech.
+See the [installation guide](/installation/#vscode-extension) for Marketplace and VSIX steps.
 
 **Prerequisites:**
 
-- [KSail CLI](/installation/) installed and available in PATH
-- Docker running (for local cluster operations)
+- VS Code 1.140.0 or later
+- [KSail CLI](/installation/) on your `PATH` or configured in `ksail.binaryPath`
+- Docker running if you use the Docker provider
 - [VS Code Kubernetes Tools](https://marketplace.visualstudio.com/items?itemName=ms-kubernetes-tools.vscode-kubernetes-tools) extension (installed automatically as a dependency)
-- K9s (optional — for `Connect to Cluster` command)
+
+**Connect to Cluster** opens the K9s terminal UI built into KSail.
 
 ## Features
 
@@ -27,28 +32,36 @@ KSail clusters appear as top-level entries under **KSail** in the Kubernetes ext
 
 ### Cluster Explorer Contributor
 
-In the Kubernetes extension's **Cluster Explorer**, KSail-managed contexts are annotated with `(KSail)` and a status label (Running / Stopped / Unknown). Right-click a KSail context for the same cluster lifecycle actions.
+The **Cluster Explorer** labels recognized contexts with `(KSail)`. When the extension can
+determine the status, it shows `(KSail · Running)` or `(KSail · Stopped)`.
+Right-click a KSail context for the same cluster lifecycle actions.
 
 ### Cluster Provider (Create Cluster Wizard)
 
-Selecting **Create Cluster → KSail** in the Kubernetes extension opens an HTML-based wizard. Configuration options (distribution, provider, CNI, GitOps engine) are fetched at runtime from the KSail MCP schema so they stay in sync with the installed CLI version. Built-in fallback values are used when the MCP server is unreachable.
+Selecting **Create Cluster → KSail** in the Kubernetes extension opens a form.
+Choose a name, distribution, provider, CNI, GitOps engine and node counts.
+The choices ship with the extension.
 
 ### Interactive Wizards
 
-The **Init** and **Create** commands launch multi-step wizards with:
+**Init Cluster** asks where to write the files, then asks for the cluster name,
+distribution, provider, CNI and GitOps engine. **Create Cluster** can use a
+`ksail.yaml` file, the CLI defaults or custom settings such as CSI and Metrics Server.
 
-- Distribution selection: Vanilla, K3s, Talos, VCluster, KWOK
-- Provider selection: Docker, Hetzner, Omni
-- Component configuration (CNI, CSI, GitOps engine, etc.)
-- Output path selection for generated files
+The wizards offer Vanilla, K3s, Talos, VCluster, KWOK and EKS. The provider choices
+are Docker, Hetzner, Omni, AWS and Kubernetes. Check the [support matrix](/support-matrix/)
+before choosing a pair. For GKE or AKS, configure the project with the CLI.
 
 ### MCP Server
 
-The extension exposes KSail as an MCP server for AI assistants in VSCode (e.g., GitHub Copilot). No separate configuration is needed — the extension handles server lifecycle automatically. See [MCP Server](/integrations/mcp/) for details on available tools.
+The extension registers `ksail open mcp` for AI assistants such as GitHub Copilot.
+It uses the first workspace folder when one is open. See [MCP Server](/integrations/mcp/)
+for the available tools.
 
 ## Commands
 
-Access all commands via the Command Palette (`Cmd+Shift+P` / `Ctrl+Shift+P`):
+Open the Command Palette with `Cmd+Shift+P` on macOS or `Ctrl+Shift+P` on Windows
+and Linux. Use `Ctrl` in place of `Cmd` for the shortcuts below on Windows and Linux.
 
 | Command | Description | Shortcut |
 |---------|-------------|---------|
@@ -63,7 +76,6 @@ Access all commands via the Command Palette (`Cmd+Shift+P` / `Ctrl+Shift+P`):
 | `KSail: Delete Cluster` | Delete the cluster | `Cmd+Shift+K D` |
 | `KSail: Connect to Cluster (K9s)` | Open K9s terminal UI | — |
 | `KSail: Show KSail Info` | Show cluster info via KSail CLI | — |
-| `KSail: Refresh Clusters` | Refresh the Cloud Explorer and Cluster Explorer views (and clear cached status) | — |
 | `KSail: Show Output` | Open the KSail output channel | — |
 
 ## Settings
@@ -76,7 +88,7 @@ Configure in VSCode settings (`Cmd+,` / `Ctrl+,`) or `settings.json`:
 
 ## Contributing
 
-For build instructions, architecture overview, and development workflows, see [vsce/README.md](https://github.com/devantler-tech/ksail/blob/main/vsce/README.md) in the repository.
+For build and test instructions, see [Contributing to the VS Code extension](https://github.com/devantler-tech/ksail/blob/main/CONTRIBUTING.md#vscode-extension).
 
 ## Further Reading
 

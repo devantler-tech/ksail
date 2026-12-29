@@ -433,3 +433,58 @@ func TestUpdatePath_LeavesMatchingCertManagerAlone(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, result.AppliedChanges)
 }
+
+// stoppedInstaller is an installed component whose values match, but whose workloads do not run.
+type stoppedInstaller struct {
+	driftingInstaller
+
+	stopped []string
+	stopErr error
+}
+
+func (s *stoppedInstaller) StoppedWorkloads(context.Context) ([]string, error) {
+	return s.stopped, s.stopErr
+}
+
+// A deleted or scaled down component used to read as "No changes detected" (ksail#9462).
+//
+//nolint:paralleltest // overrides the process-wide installer factories.
+func TestCheckChartValuesDrift_ReportsStoppedWorkloads(t *testing.T) {
+	stopped := []string{"deployment/cert-manager"}
+
+	for name, test := range map[string]struct {
+		inst    *stoppedInstaller
+		changes int
+		warning string
+	}{
+		"stopped": {inst: &stoppedInstaller{stopped: stopped}, changes: 1},
+		"running": {inst: &stoppedInstaller{}},
+		"drifted values too are one change": {
+			inst: &stoppedInstaller{
+				drifted: true, stopped: stopped,
+			},
+			changes: 1,
+		},
+		"cannot be read": {
+			inst:    &stoppedInstaller{stopErr: errValuesProbeFailed},
+			warning: "Cannot check whether cert-manager is running",
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Cleanup(cluster.SetCertManagerInstallerFactoryForTests(
+				func(*v1alpha1.Cluster) (installer.Installer, error) { return test.inst, nil },
+			))
+
+			cmd, stderr := newDriftCmd()
+			diff := clusterupdate.NewEmptyUpdateResult()
+			cluster.ExportCheckChartValuesDrift(cmd, newCertManagerDriftContext(), diff)
+
+			require.Len(t, diff.InPlaceChanges, test.changes)
+			assert.Contains(t, stderr.String(), test.warning)
+
+			for _, change := range diff.InPlaceChanges {
+				assert.Equal(t, specdiff.CertManagerValuesField, change.Field)
+			}
+		})
+	}
+}

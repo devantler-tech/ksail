@@ -216,3 +216,46 @@ func TestValuesDrifted_ReportsAMissingHelmClient(t *testing.T) {
 	_, err = installer.RenderedValues()
 	require.Error(t, err)
 }
+
+// workloadClient is a Helm client that also knows which workloads of a release run.
+type workloadClient struct {
+	*helm.MockInterface
+}
+
+func (*workloadClient) StoppedWorkloads(
+	_ context.Context, releaseName, namespace string,
+) ([]string, error) {
+	return []string{namespace + "/" + releaseName}, nil
+}
+
+// A deleted Cilium must not read as "no changes", unless Flux manages it (ksail#9462).
+func TestStoppedWorkloadsAsksForTheCiliumRelease(t *testing.T) {
+	t.Parallel()
+
+	for name, test := range map[string]struct {
+		labels map[string]string
+		want   []string
+	}{
+		"KSail's own release": {
+			labels: map[string]string{"owner": "helm"}, want: []string{"kube-system/cilium"},
+		},
+		"managed by Flux": {labels: map[string]string{"helm.toolkit.fluxcd.io/name": "cilium"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			client := &workloadClient{MockInterface: helm.NewMockInterface(t)}
+			client.EXPECT().
+				ReleaseExists(mock.Anything, "cilium", "kube-system").
+				Return(true, nil)
+			client.EXPECT().
+				GetReleaseStorageLabels(mock.Anything, "cilium", "kube-system").
+				Return(test.labels, nil)
+
+			stopped, err := newDriftInstaller(client, vanillaWithoutLoadBalancer()).
+				StoppedWorkloads(t.Context())
+			require.NoError(t, err)
+			assert.Equal(t, test.want, stopped)
+		})
+	}
+}

@@ -9,7 +9,7 @@ This guide explains KSail's architecture and design decisions at a level useful 
 
 KSail is built on several core principles:
 
-1. **Single Binary Distribution** — All Kubernetes tools are embedded as Go libraries, eliminating external dependencies except Docker
+1. **Single Binary Distribution** — KSail bundles common Kubernetes tools. Local clusters need Docker. EKS also needs `eksctl` on your path.
 2. **No Vendor Lock-In** — Uses native distribution configs (kind.yaml, k3d.yaml, Talos patches, vcluster.yaml)
 3. **Declarative Configuration** — Everything as code in version-controlled files
 4. **Provider/Provisioner Separation** — Infrastructure management separated from distribution configuration
@@ -30,11 +30,11 @@ graph TB
     Services --> Clients
 
     subgraph "Infrastructure"
-        Provider[Providers<br/>Docker, Hetzner, Omni]
+        Provider[Providers<br/>Docker, Kubernetes, Hetzner, Omni, AWS, GCP, Azure]
     end
 
     subgraph "Distributions"
-        Provisioner["Provisioners<br/>Vanilla (Kind), K3s (K3d), Talos, VCluster, KWOK"]
+        Provisioner["Provisioners<br/>Vanilla, K3s, Talos, VCluster, KWOK, EKS, GKE, AKS"]
     end
 
     subgraph "Components"
@@ -72,7 +72,7 @@ sequenceDiagram
 
 ### Example: Talos Distribution
 
-Talos demonstrates the provider/provisioner separation. The same Talos provisioner generates machine configs and bootstraps Kubernetes regardless of which provider is used: Docker (local containers), Hetzner (cloud servers with CCM and CSI), or Omni (Sidero API). This enables a consistent Talos experience across all environments.
+Talos runs in Docker containers, inside a Kubernetes host or on Hetzner servers. With the Omni provider, KSail asks Omni to manage the machines and bootstrap the cluster.
 
 ## Component Lifecycle
 
@@ -84,7 +84,7 @@ Components are installed in two phases to ensure dependencies are met:
 
 #### Phase 1: Infrastructure Components
 Installed immediately after CNI becomes ready:
-- **CSI** — Storage drivers (local-path, Longhorn, Hetzner CSI)
+- **Storage** — Local Path Provisioner or Hetzner CSI
 - **Metrics Server** — Resource metrics API
 - **LoadBalancer** — Cloud Provider KIND (Vanilla) or MetalLB (Talos)
 - **Cert Manager** — TLS certificate management
@@ -101,11 +101,11 @@ Before Phase 2, KSail always performs a **Cluster Stability Check** — verifyin
 
 KSail detects installed components by querying Helm release history and the Kubernetes API (and, for Docker-based providers, inspecting the Docker daemon where needed), and determines the active distribution, provider, and cluster name from the kubeconfig context. It distinguishes KSail-managed GitOps resources from unrelated ones to avoid interfering with external GitOps setups.
 
-The diff service classifies update impact as **in-place** (no disruption), **reboot-required** (node reboot), or **recreate-required** (full cluster recreation).
+Run `ksail cluster update --dry-run` to see which changes apply in place and which need a reboot, a partition wipe, rolling node replacement or full cluster recreation.
 
 ## Embedded Tools Approach
 
-KSail embeds Kubernetes tools as Go libraries instead of shelling out to CLI tools, delivering a single binary with no external dependencies, locked tool versions via `go.mod`, direct API access (no output parsing), no process-spawning overhead, and structured error handling from Go APIs.
+KSail embeds the tools below as Go libraries. The Go module pins their versions.
 
 ### Embedded Tools
 
@@ -124,13 +124,11 @@ KSail embeds Kubernetes tools as Go libraries instead of shelling out to CLI too
 
 ### External Dependencies
 
-Only Docker is required externally (as the container runtime for local clusters). Cloud providers require credentials: `HCLOUD_TOKEN` for Hetzner, and a service account key (default env: `OMNI_SERVICE_ACCOUNT_KEY`, configurable via `spec.provider.omni.serviceAccountKeyEnvVar`) for Omni.
+Local clusters use Docker. Nested clusters need a [Kubernetes host](/providers/kubernetes/). Cloud providers need credentials. See the [provider guides](/concepts/#providers) for each setup. Install [eksctl](/providers/aws/) for EKS.
 
 ## State Persistence
 
-Talos and VCluster can introspect running configuration (Talos via API, VCluster via Kubernetes resources), so KSail needs no local state for them.
-
-Vanilla (Kind) and K3s (K3d) don't expose cluster config via API, so KSail persists their ClusterSpecs to `~/.ksail/clusters/<name>/spec.json`. This enables `ksail cluster update` to compare desired vs current state.
+After creation, KSail tries to save the cluster settings in `~/.ksail/clusters/<name>/spec.json`. Updates combine live observations with this record for settings the cluster cannot report, such as the Talos ISO.
 
 ## AI Integration
 

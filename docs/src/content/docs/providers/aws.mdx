@@ -3,7 +3,7 @@ title: AWS Provider
 description: Deploy managed Amazon EKS clusters with KSail using the AWS provider and eksctl.
 ---
 
-The AWS provider creates and manages managed [Amazon EKS](https://aws.amazon.com/eks/) clusters via [eksctl](https://eksctl.io/). It supports the full cluster lifecycle (`create`, `delete`, `start`, `stop`, `list`, `info`) and is the only provider available for the [EKS distribution](/distributions/eks/).
+The AWS provider manages [Amazon EKS](https://aws.amazon.com/eks/) clusters. It is the only provider available for the [EKS distribution](/distributions/eks/).
 
 > [!NOTE]
 > The AWS provider only supports the **EKS** distribution. For local Docker-based clusters, see the [Docker Provider](/providers/docker/).
@@ -18,7 +18,7 @@ The AWS provider creates and manages managed [Amazon EKS](https://aws.amazon.com
    export AWS_REGION=us-east-1
    ```
    KSail defaults to reading the AWS region from `AWS_REGION`. If you also use other AWS tooling that expects `AWS_DEFAULT_REGION`, you may set both variables to the same value.
-3. **Docker** — required locally for the `ksail` CLI
+3. **[eksctl](https://eksctl.io/installation/)** — KSail runs this command from your `PATH` to create, list and delete clusters. Use `ksail cluster list --provider AWS` for EKS. Discovery checks for a pair of AWS keys, a named profile or a shared AWS credentials or config file. An instance profile alone does not trigger discovery.
 
 ## Configuration
 
@@ -36,7 +36,7 @@ spec:
     provider: AWS
 ```
 
-All cluster-specific metadata (region, version, nodegroups, addons) lives in `eks.yaml` — not in `ksail.yaml`. See the [EKS distribution guide](/distributions/eks/) for the full `eks.yaml` configuration reference.
+Set the region, initial version, node groups and add-ons in `eks.yaml`. Use `ksail.yaml` for KSail settings such as the experimental control-plane upgrade. See the [EKS distribution guide](/distributions/eks/) for the full `eks.yaml` configuration reference.
 
 ### Standalone lifecycle commands
 
@@ -62,9 +62,9 @@ EKS applies stop asynchronously. If start reports that stop is still in progress
 | Local registries             | ❌ Not supported                            |
 | Local mirrors                | ❌ Not supported (use external URLs)        |
 | CNI                          | Amazon VPC CNI (provided by default)        |
-| CSI                          | Amazon EBS CSI Driver (provided by default) |
+| CSI                          | Amazon EBS CSI Driver add-on in the generated `eks.yaml` |
 | LoadBalancer support         | Built-in (AWS-managed)                      |
-| AWS Load Balancer Controller | 🚧 Optional / not installed by KSail        |
+| AWS Load Balancer Controller | Experimental. Set `spec.cluster.loadBalancer: Enabled` and `spec.cluster.eks.experimentalAWSLoadBalancerController: true` after configuring IAM and subnet tags. |
 
 ## Limitations
 

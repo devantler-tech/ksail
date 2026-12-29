@@ -5,11 +5,9 @@ description: Go from zero to a running Kubernetes cluster with your first worklo
 
 import { Steps } from "@astrojs/starlight/components";
 
-This is the fastest path from nothing to a running cluster with a workload on it. It uses the
-**Vanilla** distribution (upstream Kubernetes via Kind) because it is the quickest to start and needs
-only Docker. The same commands work for every other [distribution](/distributions/); only the
-`--distribution` flag changes. Talos in Docker also
-[needs Linux 6.15 or newer](/distributions/talos/#talos-on-an-older-linux-kernel) on the system that runs Docker.
+This tutorial runs **Vanilla** Kubernetes with Kind in Docker. Other
+[distributions](/distributions/) have different provider and setup requirements.
+KWOK simulates pods and cannot run the nginx example.
 
 :::note[Prerequisites]
 - **[KSail installed](/installation/)** — `ksail --version` should print a version.
@@ -24,15 +22,16 @@ only Docker. The same commands work for every other [distribution](/distribution
 
    ```bash
    mkdir quickstart && cd quickstart
-   ksail project init --name quickstart --distribution Vanilla
+   ksail project init --name quickstart --distribution Vanilla --provider Docker
    ```
 
-2. KSail writes a few things you can commit to Git:
+2. Check the generated files.
 
    | File | What it is |
    |------|------------|
-   | `ksail.yaml` | KSail's declarative cluster config — distribution, networking, GitOps, registries |
-   | `kind.yaml` | The native Kind config (works with `kind` directly — no lock-in) |
+   | `ksail.yaml` | Cluster name and settings. KSail omits settings that use the defaults. |
+   | `kind.yaml` | Native Kind config. Check the absolute mount paths if you move the project. |
+   | `kind/mirrors/` | Registry settings mounted into each Kind node |
    | `k8s/` | Your workload manifests, with a `kustomization.yaml` to start |
    | `.devcontainer/devcontainer.json` | A ready-to-use [Dev Container](https://containers.dev/) so the project opens in GitHub Codespaces or VS Code Dev Containers with Docker-in-Docker and the KSail CLI already on `PATH` — pass `--no-devcontainer` to skip it |
 
@@ -44,9 +43,8 @@ only Docker. The same commands work for every other [distribution](/distribution
 ksail cluster create
 ```
 
-This provisions the nodes and installs the cluster's components (CNI, metrics-server, and anything else
-your `ksail.yaml` selects), retrying transient failures automatically. First run pulls images, so give it
-a minute.
+Kind creates the cluster with its default networking. Vanilla leaves Metrics Server disabled
+by default. The first run can take a few minutes while Docker downloads the images.
 
 Verify it is up:
 
@@ -96,10 +94,9 @@ ksail workload apply -k ./k8s
 ```
 
 :::tip[`apply` is the learning shortcut]
-`ksail workload apply` is the quickest way to push manifests at a cluster while you experiment. The
-**recommended** way to run real environments is GitOps — commit your manifests, then
-`ksail workload push` + `ksail workload reconcile`. That's the next tutorial:
-**[Deliver with GitOps](/start/deliver-with-gitops/)**.
+This project uses `ksail workload apply` without a GitOps engine.
+The next tutorial, **[Deliver with GitOps](/start/deliver-with-gitops/)**, configures
+Flux and a registry for `ksail workload push` and `ksail workload reconcile`.
 :::
 
 ## 4. Inspect what you deployed
@@ -123,13 +120,15 @@ For an interactive view, open [K9s](https://k9scli.io/) against the cluster:
 ksail cluster connect
 ```
 
+Type `:quit` and press Enter to leave K9s.
+
 ## 5. Clean up
 
 ```bash
-ksail cluster delete
+ksail cluster delete --name quickstart --provider Docker
 ```
 
-KSail lists what it will remove. Type `yes` to confirm.
+In an interactive terminal, review the list and type `yes` to confirm.
 
 ## What's next
 
@@ -138,8 +137,7 @@ KSail lists what it will remove. Type `yes` to confirm.
 1. **[Deliver with GitOps →](/start/deliver-with-gitops/)** — the recommended workflow: package your
    manifests as an OCI artifact and let Flux or ArgoCD reconcile them.
 
-2. **[Choose your setup →](/distributions/)** — when to reach for K3s, Talos, VCluster, KWOK, or EKS, and
-   which provider runs each.
+2. **[Choose your setup →](/distributions/)** — compare distributions and their providers.
 
 3. **[Browse the guides →](/guides/)** — task-focused how-tos for registries, secrets, multi-environment
    workflows, tenants, CI/CD, and more.

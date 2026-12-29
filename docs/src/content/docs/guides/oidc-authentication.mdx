@@ -1,13 +1,13 @@
 ---
 title: OIDC Authentication
-description: Configure Kubernetes API server OIDC authentication with KSail — native exec credential plugin replaces kubelogin, works across all distributions.
+description: Configure Kubernetes OIDC authentication and use KSail as a kubectl exec credential plugin.
 ---
 
 import { Steps } from "@astrojs/starlight/components";
 
 KSail provides native OIDC (OpenID Connect) authentication support. When configured, KSail:
 
-1. **Injects OIDC flags** into the Kubernetes API server at cluster creation time (per-distribution).
+1. Configures the Kubernetes API server on [supported distributions](#api-server-configuration).
 2. **Acts as an exec credential plugin** (`ksail cluster oidc get-token`) — replacing the need for [kubelogin](https://github.com/int128/kubelogin).
 3. **Auto-configures kubeconfig** with an OIDC user and context after cluster creation.
 
@@ -16,24 +16,25 @@ KSail provides native OIDC (OpenID Connect) authentication support. When configu
 
 ## Prerequisites
 
-- [KSail CLI](/installation/) installed
-- Docker running
-- An OIDC provider (e.g., Dex) — either already deployed or planned for deployment via GitOps
+- [KSail](/installation/) and `kubectl` on your `PATH`
+- Docker for the local Vanilla example
+- An HTTPS OIDC issuer that the API server and your computer can reach
+- A public client registered with the redirect URI `http://localhost:18000/callback` and support for the authorization code flow with PKCE
 
 ## Quick Start
 
 <Steps>
-1. **Initialize a cluster with OIDC**
+1. **Initialize a Vanilla cluster with OIDC.** Replace the issuer URL and client ID with yours.
 
    ```bash
-   ksail project init \
+   ksail project init --name demo --distribution Vanilla \
      --oidc-issuer-url https://dex.example.com \
      --oidc-client-id kubectl \
      --oidc-extra-scope email \
      --oidc-extra-scope groups
    ```
 
-   Or add OIDC configuration to an existing `ksail.yaml`:
+   Or set these fields in `ksail.yaml` before creating the cluster.
 
    ```yaml
    spec:
@@ -43,7 +44,6 @@ KSail provides native OIDC (OpenID Connect) authentication support. When configu
          clientID: kubectl
          extraScopes:
            - email
-           - profile
            - groups
    ```
 
@@ -55,15 +55,13 @@ KSail provides native OIDC (OpenID Connect) authentication support. When configu
 
    KSail automatically:
    - Configures the API server with `--oidc-*` flags
-   - Adds an `oidc-<cluster-name>` user to your kubeconfig (exec-based, pointing to `ksail cluster oidc get-token`)
-   - Adds an `oidc@<cluster-name>` context
+   - Adds an `oidc-demo` user to your kubeconfig (exec-based, pointing to `ksail cluster oidc get-token`)
+   - Adds an `oidc@demo` context
 
-3. **Deploy your OIDC provider**
-
-   Deploy your OIDC provider (e.g., Dex) as a workload. Once it's running, the OIDC context becomes usable:
+3. **Grant access and sign in.** Use the admin context to [bind a role](#rbac-integration) to your OIDC identity. Then try listing pods.
 
    ```bash
-   kubectl --context oidc@<cluster-name> get pods
+   kubectl --context oidc@demo get pods
    ```
 
    On first use, `ksail cluster oidc get-token` opens your browser for authentication.
@@ -76,7 +74,7 @@ All OIDC settings live under `spec.cluster.oidc` in `ksail.yaml`. See the [Decla
 
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
-| `issuerURL` | `string` | — | OIDC provider issuer URL. Setting this enables OIDC. |
+| `issuerURL` | `string` | — | HTTPS issuer URL. Set this together with `clientID`. |
 | `clientID` | `string` | — | OIDC client ID for kubectl authentication. |
 | `extraScopes` | `[]string` | — | Additional OIDC scopes beyond `openid`. |
 | `usernameClaim` | `string` | `email` | JWT claim for Kubernetes username. |
@@ -104,7 +102,7 @@ OIDC can also be configured via CLI flags on `ksail project init`, `ksail cluste
 
 ### API Server Configuration
 
-KSail injects the following flags into the Kubernetes API server based on `spec.cluster.oidc`:
+On distributions that use API server flags, KSail translates `spec.cluster.oidc` to these settings.
 
 ```
 --oidc-issuer-url=<issuerURL>
@@ -113,7 +111,7 @@ KSail injects the following flags into the Kubernetes API server based on `spec.
 --oidc-username-prefix=<usernamePrefix>
 --oidc-groups-claim=<groupsClaim>
 --oidc-groups-prefix=<groupsPrefix>
---oidc-ca-file=<caFile>           # only when caFile is set
+--oidc-ca-file=/etc/kubernetes/pki/oidc-ca.crt           # only when caFile is set
 ```
 
 Each distribution handles this differently:
@@ -122,8 +120,10 @@ Each distribution handles this differently:
 |-------------|-----------|
 | **Vanilla** (Kind) | kubeadm `ClusterConfiguration` patch with `apiServer.extraArgs` |
 | **K3s** (K3d) | `--kube-apiserver-arg=--oidc-*` flags |
-| **Talos** | `cluster.apiServer.extraArgs` machine config patch |
+| **Talos** | `project init` writes `KubeAuthenticationConfig` when you pin Talos 1.14 or newer. An earlier version or no pin produces a `cluster.apiServer.extraArgs` patch. |
 | **VCluster** | `controlPlane.distro.k8s.apiServer.extraArgs` Helm values |
+
+Talos uses native patches for the API server. KSail warns that `spec.cluster.oidc` is deprecated on Talos, but it still reads that section to add the OIDC user and context. If you use only a Talos patch, configure the [kubeconfig entries](#kubeconfig-layout) yourself.
 
 ### Exec Credential Plugin
 
@@ -141,17 +141,17 @@ Each distribution handles this differently:
 
 ### Kubeconfig Layout
 
-After `ksail cluster create`, your kubeconfig contains both admin and OIDC entries:
+For the Vanilla example, the relevant parts of the kubeconfig look like this.
 
 ```yaml
-# Admin user (certificate-based, always works)
+# Admin user (certificate-based)
 users:
-- name: <cluster-name>
+- name: kind-demo
   user:
     client-certificate-data: ...
 
 # OIDC user (exec-based, requires OIDC provider to be running)
-- name: oidc-<cluster-name>
+- name: oidc-demo
   user:
     exec:
       apiVersion: client.authentication.k8s.io/v1
@@ -168,33 +168,29 @@ users:
 
 contexts:
 # Admin context (default)
-- name: kind-<cluster-name>
+- name: kind-demo
   context:
-    cluster: kind-<cluster-name>
-    user: <cluster-name>
+    cluster: kind-demo
+    user: kind-demo
 
 # OIDC context
-- name: oidc@<cluster-name>
+- name: oidc@demo
   context:
-    cluster: kind-<cluster-name>
-    user: oidc-<cluster-name>
+    cluster: kind-demo
+    user: oidc-demo
 ```
 
 The admin context remains the default. Switch to the OIDC context explicitly:
 
 ```bash
-kubectl --context oidc@<cluster-name> get pods
+kubectl --context oidc@demo get pods
 # or
-kubectl config use-context oidc@<cluster-name>
+kubectl config use-context oidc@demo
 ```
 
-## Chicken-and-Egg: OIDC Provider Deployment
+## Deploying an OIDC Provider
 
-The API server OIDC flags reference an OIDC provider that is deployed *after* cluster creation. This is expected:
-
-- The admin context (certificate-based) always works, regardless of OIDC provider state.
-- The OIDC context becomes usable once the OIDC provider is running.
-- Deploy your OIDC provider via GitOps (`ksail workload apply`, Flux, or ArgoCD).
+If you host your own provider inside the cluster, use the admin context to set it up. Wait until the issuer is reachable before testing the OIDC context.
 
 ## Self-Signed OIDC Providers (Local Development)
 
@@ -212,34 +208,38 @@ spec:
         - groups
 ```
 
-The `caFile` field specifies a **host path** to the CA certificate. KSail automatically handles mounting it into the cluster:
+Set `caFile` to the CA certificate on your computer. KSail makes it available to the API server as follows.
 - **Kind/Vanilla**: Mounted as a read-only `extraMount` into all nodes at `/etc/kubernetes/pki/oidc-ca.crt`
 - **K3d/K3s**: Mounted as a volume into server nodes at `/etc/kubernetes/pki/oidc-ca.crt`
-- **Talos**: CA content is embedded via `machine.files` onto the node filesystem at `/etc/kubernetes/pki/oidc-ca.crt`
-- **VCluster**: Mounted via a `hostPath` volume from the host Kubernetes node into the VCluster control plane pod
+- **Talos**: The structured authentication patch embeds the CA. The legacy patch uses `machine.files`.
+- **VCluster**: The control plane pod uses a `hostPath` volume. The host Kubernetes node must already have `/etc/kubernetes/pki/oidc-ca.crt`.
 
 The CA file path is also passed to `ksail cluster oidc get-token` via kubeconfig exec args for client-side token verification.
 
 ## RBAC Integration
 
-OIDC usernames and groups are available in Kubernetes RBAC. With the default prefixes:
+To grant read access with the default prefixes, replace the example subject with your user or group. Remove the other subject and save this binding as `oidc-view.yaml`.
 
 ```yaml
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding
 metadata:
-  name: oidc-admin
+  name: oidc-view
 roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: ClusterRole
-  name: cluster-admin
+  name: view
 subjects:
   # Bind to a specific OIDC user
   - kind: User
     name: "oidc:user@example.com"
   # Or bind to an OIDC group
   - kind: Group
-    name: "oidc:platform-admins"
+    name: "oidc:platform-readers"
+```
+
+```bash
+kubectl --context kind-demo apply -f oidc-view.yaml
 ```
 
 ## Multi-Cluster OIDC (Federation)
@@ -257,7 +257,7 @@ There is no central control plane to manage: trust is established declaratively,
 
 ### Single Sign-On Across Clusters
 
-Because tokens come from one provider, **you authenticate once and the session is reused across all federated clusters**. This works today with no extra configuration: `ksail cluster oidc get-token` caches tokens in `~/.ksail/oidc/cache/` keyed by the **issuer URL, client ID, and scopes** — *not* by cluster name. The first `kubectl` call against any federated cluster opens the browser; every subsequent call against any cluster sharing that OIDC configuration reuses the cached token (and silently refreshes it when it expires).
+`ksail cluster oidc get-token` caches tokens in `~/.ksail/oidc/cache/` by issuer URL, client ID and sorted scopes. Clusters with the same settings can reuse a valid token. On expiry, KSail tries a refresh token if available. If it cannot refresh, you need to sign in again.
 
 ### Workflow
 
@@ -286,7 +286,7 @@ Because tokens come from one provider, **you authenticate once and the session i
 
    ```bash
    kubectl --context oidc@cluster-a get pods   # opens the browser on first use
-   kubectl --context oidc@cluster-b get pods   # reuses the cached token — no second login
+   kubectl --context oidc@cluster-b get pods   # reuses the token while valid
    ```
 
 </Steps>
@@ -301,7 +301,7 @@ The model so far covers **identity federation** — a single *human* identity, a
 > [!NOTE]
 > **Design decision:** KSail does **not** implement workload-identity projection itself. It delegates to the standards-based mechanisms already present in a KSail-managed platform — Kubernetes [projected service-account tokens](https://kubernetes.io/docs/tasks/configure-pod-container/configure-service-account/#serviceaccount-token-volume-projection) and [SPIFFE/SPIRE](https://spiffe.io/) — and documents how to wire the trust. This mirrors the [shared-issuer model](#federation-model-shared-issuer-trust): trust is established declaratively, per cluster, against a shared issuer, with **no central control plane**. It is also consistent with KSail's posture of configuring *connections* to identity infrastructure rather than reimplementing it (KSail already injects each cluster's API-server OIDC flags but does not deploy the provider).
 
-Because KSail delegates here, **no new `ksail.yaml` field is required** — the existing OIDC configuration plus each distribution's service-account issuer already supply the trust anchors. Pick the mechanism that matches your trust requirements:
+Configure trust separately at the receiver. The user sign-in settings above do not establish trust between clusters.
 
 ### Option A — Projected service-account tokens (lightweight, no mesh)
 
@@ -325,11 +325,11 @@ This extends the shared-issuer model from *user* tokens to *workload* tokens. Ev
 
 2. **Trust the source cluster's issuer at the receiver**
 
-   Configure the receiving cluster (or external service) to validate tokens against the **source** cluster's service-account OIDC discovery document (`<issuer>/.well-known/openid-configuration` → JWKS). On the receiver this is the same [API-server OIDC configuration](#api-server-configuration) KSail already understands, pointed at the source issuer; on a non-Kubernetes verifier it is standard OIDC discovery.
+   Configure the receiver to verify the source issuer, its signing keys and the audience. For Kubernetes, use a distinct issuer and map the `sub` claim to a username with a unique prefix. The default `email` claim in this guide is for human users.
 
 3. **Authorize the projected identity**
 
-   Bind RBAC (or the external service's policy) to the token's subject — `system:serviceaccount:<namespace>:<name>` — exactly as with [portable RBAC](#rbac-integration).
+   Bind permissions to the mapped username. For example, with the prefix `source:`, the receiving cluster sees `source:system:serviceaccount:<namespace>:<name>`.
 </Steps>
 
 The source cluster's issuer URL must be **resolvable by the verifier** (a stable, externally reachable discovery endpoint), and audiences should be receiver-specific so a token cannot be replayed against an unintended cluster.
@@ -338,8 +338,6 @@ The source cluster's issuer URL must be **resolvable by the verifier** (a stable
 
 For mutual workload authentication across a fleet, use [SPIFFE/SPIRE](https://spiffe.io/). Each cluster runs a SPIRE server owning a **trust domain**; clusters federate by exchanging trust bundles over the [SPIFFE Federation](https://github.com/spiffe/spiffe/blob/main/standards/SPIFFE_Federation.md) endpoint API, after which a workload's SVID — `spiffe://<trust-domain>/ns/<namespace>/sa/<service-account>` — is verifiable in every federated trust domain.
 
-> [!NOTE]
-> A KSail-managed platform that runs **Cilium with mutual authentication already runs an embedded SPIRE** as the workload-identity substrate, so Option B is often available with no extra deployment — federate the existing trust domains rather than standing up SPIRE from scratch.
 
 ### Choosing between them
 

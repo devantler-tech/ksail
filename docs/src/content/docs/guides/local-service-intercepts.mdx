@@ -17,7 +17,7 @@ only want to observe traffic while the workload continues serving it, use
 | Mode | Cluster workload | Local process |
 |------|------------------|---------------|
 | `intercept` | Stops serving the intercepted traffic while the session is active | Receives the request and returns the response |
-| `mirror` | Keeps serving normally | Receives a copy for inspection or replay |
+| `mirror` | Keeps serving normally | Captures packets in `mirror.pcap` by default. Use `--to` for live replay. |
 
 ## Before you start
 
@@ -30,7 +30,7 @@ You need:
 - an admission policy that permits the injected ephemeral container's single added Linux capability,
   `NET_ADMIN`;
 - the local process listening on `127.0.0.1` before the intercept starts; and
-- Python 3 for the local demo server below (replace it with your own application in real use).
+- Go for the local demo server below, or your own application.
 
 :::caution[Intercept mutates the selected live pod]
 KSail adds an ephemeral container and a temporary iptables redirect inside one running pod. Use it
@@ -124,14 +124,13 @@ using the in-cluster application.
 
    ```bash
    ksail workload apply -f /tmp/ksail-intercept-demo.yaml
-   ksail workload exec --namespace ksail-intercept-demo \
-     --pod-running-timeout=2m deployment/intercept-demo -- true
-   ksail workload exec --namespace ksail-intercept-demo \
-     --pod-running-timeout=2m traffic-client -- true
+   ksail workload wait --namespace ksail-intercept-demo \
+     --for=condition=Available --timeout=2m deployment/intercept-demo
+   ksail workload wait --namespace ksail-intercept-demo \
+     --for=condition=Ready --timeout=2m pod/traffic-client
    ```
 
-   The two no-op `exec` calls wait for a running target pod and traffic-client pod. The baseline
-   request in the next step then verifies that the Service and nginx container are ready together.
+   The next request verifies that the Service routes traffic to nginx.
 
 2. **Confirm the remote baseline.** Send a request from the traffic client to the Service:
 
@@ -161,19 +160,32 @@ using the in-cluster application.
 3. **Start the local process.** In a second terminal, serve a different response on loopback:
 
    ```bash
-   mkdir -p /tmp/ksail-intercept-local
-   printf 'served by the local process\n' > /tmp/ksail-intercept-local/index.html
-   python3 -m http.server 8080 --bind 127.0.0.1 \
-     --directory /tmp/ksail-intercept-local
+   cat > /tmp/ksail-intercept-demo.go <<'EOF'
+   package main
+
+   import (
+       "fmt"
+       "log"
+       "net/http"
+   )
+
+   func main() {
+       http.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) {
+           fmt.Fprintln(w, "served by the local process")
+       })
+       log.Fatal(http.ListenAndServe("127.0.0.1:18080", nil))
+   }
+   EOF
+   go run /tmp/ksail-intercept-demo.go
    ```
 
-4. **Start the intercept.** In a third terminal, redirect the pod's port `80` to local port `8080`:
+4. **Start the intercept.** In a third terminal, redirect the pod's port `80` to local port `18080`:
 
    ```bash
    ksail workload intercept intercept-demo \
      --namespace ksail-intercept-demo \
      --service-port 80 \
-     --local-port 8080
+     --local-port 18080
    ```
 
    `--service-port` is the port the container receives after any Service `targetPort` mapping. It is
@@ -215,11 +227,11 @@ using the in-cluster application.
    the steering agent removes its redirect rule, and the command exits successfully. Repeating the
    request returns `served by the cluster` again.
 
-   Stop the Python server, then remove the demo resources:
+   Stop the Go server, then remove the demo resources:
 
    ```bash
    ksail workload delete -f /tmp/ksail-intercept-demo.yaml --wait
-   rm -rf /tmp/ksail-intercept-local /tmp/ksail-intercept-demo.yaml
+   rm /tmp/ksail-intercept-demo.go /tmp/ksail-intercept-demo.yaml
    ```
 
 </Steps>

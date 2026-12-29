@@ -156,3 +156,26 @@ func TestConfigReferenceProviderSections(t *testing.T) {
 		}
 	}
 }
+
+func TestConfigReferenceFields(t *testing.T) {
+	t.Parallel()
+
+	text := readOrSkip(t, "src/content/docs/configuration/declarative-configuration.mdx")
+
+	for _, expected := range []string{
+		"| `distribution` | enum | `Vanilla` |",
+		"| `provider` | enum | `Docker` |",
+		"### spec.cluster.localRegistry.credentials ",
+		"### spec.cluster.talos.extraPortMappings[] ",
+		"### spec.cluster.sops ",
+		"### spec.cluster.eks ",
+		"### spec.workload.validation ",
+		"### spec.workload.scan ",
+		"`^https://token\\.actions\\.githubusercontent\\.com$`",
+		"`^https://github\\.com/org/repo/\\.github/workflows/cd\\.yaml@refs/.*$`",
+	} {
+		if !strings.Contains(text, expected) {
+			t.Errorf("missing configuration reference entry %q", expected)
+		}
+	}
+}

@@ -12,9 +12,8 @@
 
 ![KSail creates a Kind cluster, deploys nginx until both pods run, then deletes the cluster](docs/public/demos/cluster-lifecycle.gif)
 
-KSail brings Kubernetes cluster setup, application deployment and everyday operations into one tool.
-Create local clusters with Docker, or work with supported cloud providers and existing Kubernetes
-clusters. Use it from your terminal, VS Code or an AI assistant.
+KSail is one CLI to create Kubernetes clusters on your laptop or in the cloud and deploy to them with GitOps.
+You can also use it with existing clusters, from VS Code, in a browser, in the desktop app or with an AI assistant.
 
 📖 **[Documentation](https://ksail.devantler.tech)** · **[Quickstart](https://ksail.devantler.tech/start/quickstart/)** ·
 **[VS Code Marketplace](https://marketplace.visualstudio.com/items?itemName=devantler-tech.ksail-vscode)** · **[Support](#community--support)**
@@ -44,13 +43,14 @@ helps when you also deploy to the cluster, keep secrets in Git or use more than 
 | Operate clusters      | K9s, backup and restore, multi-tenancy                                 |
 | Work with AI          | Chat assistant, MCP server and VS Code extension                       |
 
-See [features](https://ksail.devantler.tech/features/) and the
+See the [guides](https://ksail.devantler.tech/guides/) and the
 [support matrix](https://ksail.devantler.tech/support-matrix/) for supported platforms and combinations.
 KWOK simulates clusters; it does not run applications. Cloud providers need their own setup and incur charges.
 
 ## Quick install
 
-On Linux or an Apple Silicon Mac, with `curl`, `tar` and `sha256sum` or `shasum` available:
+On Linux (amd64 or arm64) or an Apple Silicon Mac, install with `curl`, `tar`
+and either `sha256sum` or `shasum`.
 
 ```sh
 curl -fsSL https://github.com/devantler-tech/ksail/releases/latest/download/install.sh | sh

@@ -3,7 +3,7 @@ title: GCP Provider
 description: Deploy managed Google Kubernetes Engine (GKE) clusters with KSail using the GCP provider and Application Default Credentials.
 ---
 
-The GCP provider creates managed [Google Kubernetes Engine (GKE)](https://cloud.google.com/kubernetes-engine) clusters via the Google Cloud SDK. It is the only provider available for the [GKE distribution](/distributions/gke/).
+The GCP provider creates managed [Google Kubernetes Engine (GKE)](https://cloud.google.com/kubernetes-engine) clusters through the GKE API. It is the only provider available for the [GKE distribution](/distributions/gke/).
 
 > [!NOTE]
 > The GCP provider only supports the **GKE** distribution. For local Docker-based clusters, see the [Docker Provider](/providers/docker/).
@@ -23,7 +23,8 @@ The GCP provider creates managed [Google Kubernetes Engine (GKE)](https://cloud.
    export GOOGLE_CLOUD_LOCATION=europe-north1
    ```
    The location may be a zone (`europe-north1-a`) or a region (`europe-north1`), and can also be set in `gke.yaml` (the environment variable wins when both are set). Listing clusters works without a location by searching all locations.
-4. **Docker** — required locally for the `ksail` CLI
+
+Use `ksail cluster list --provider GCP` to list GKE clusters. Discovery checks for `GOOGLE_APPLICATION_CREDENTIALS` or `~/.config/gcloud/application_default_credentials.json`. If neither is present, it skips GCP.
 
 ## Configuration
 

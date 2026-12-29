@@ -1,6 +1,6 @@
 ---
 title: CI/CD Integration
-description: The recommended KSail CI/CD shape — an offline validate-and-scan gate on every pull request, ordered manifest-then-node delivery on merge, and one-step ephemeral clusters in GitHub Actions.
+description: Validate and scan manifests on pull requests, deliver them on merge and run temporary clusters in GitHub Actions.
 ---
 
 import { Code, Steps, TabItem, Tabs } from "@astrojs/starlight/components";
@@ -8,7 +8,7 @@ import checkManifests from "../../../examples/check-manifests.yaml?raw";
 
 KSail is a single static binary, so CI/CD is just the same commands you run on your laptop —
 `workload validate`, `workload scan`, `workload push`, `workload reconcile`, `cluster update` —
-wired into a pipeline. This guide shows the recommended shape: a fast **offline gate** on every pull
+wired into a pipeline. This guide shows how to check manifests without a cluster on every pull
 request, **ordered delivery** on merge, and how to spin up real clusters in GitHub Actions when a job
 actually needs one.
 
@@ -23,10 +23,10 @@ actually needs one.
 ```mermaid
 flowchart TD
     accTitle: The recommended CI/CD shape
-    accDescr: On every pull request, validate and scan run offline with no cluster. On merge, delivery runs push, then reconcile, then cluster update, so manifests ship first and node configuration is synced last.
+    accDescr: On every pull request, validate and scan run without a cluster. On merge, delivery runs push, then reconcile, then cluster update.
 
     subgraph PullRequest["pull request"]
-        Gate["validate + scan<br/>(offline, no cluster)"]
+        Gate["validate + scan<br/>(no cluster)"]
     end
 
     subgraph Merge["merge"]
@@ -40,17 +40,14 @@ flowchart TD
     Gate ~~~ Push
 ```
 
-- **On every pull request**, gate the change offline — no cluster, no credentials beyond what
-  rendering needs.
-- **On merge**, deliver manifests first, then sync node configuration, so an unreachable node can
-  never block application delivery.
+- **On every pull request**, validate and scan the manifests.
+- **On merge**, deliver manifests first, then update node configuration.
 
-## 1. Gate every pull request — offline
+## 1. Gate every pull request
 
 `ksail workload validate` (schema validation via kubeconform, with Flux `${var}` substitution resolved
 from a local schema cache) and `ksail workload scan` (security posture via [Kubescape](https://kubescape.io))
-both run **fully offline, without a cluster**. That makes them an ideal PR gate: fast, deterministic,
-and free of cloud access.
+run without a cluster by default. Allow access to remote schemas, Helm charts and Kubescape policies.
 
 Save this file as `.github/workflows/check-manifests.yaml`. It needs no secrets and creates no cluster:
 
@@ -67,8 +64,8 @@ nothing never passes. Add one first:
 ksail workload gen deployment web --image=nginx:1.29 > k8s/deployment.yaml
 ```
 
-Then list `deployment.yaml` under `resources` in `k8s/kustomization.yaml`. A file that is not listed there is
-neither scanned nor deployed.
+Then list `deployment.yaml` under `resources` in `k8s/kustomization.yaml` so it appears in the
+rendered scan and deployment.
 :::
 
 Without a limit, the scan prints a score and passes. Once you know your score, make it the lowest one you
@@ -125,18 +122,16 @@ Once a change lands, deliver it. KSail keeps two concerns separate and **orders 
 
 </Steps>
 
-Run `cluster update` **last** on purpose. Pushing and reconciling manifests talks to the GitOps engine
-over the Kubernetes API; updating node configuration touches the underlying nodes, which can be slow or
-temporarily unreachable. Ordering delivery before node sync means a stuck or offline node can never
-block application delivery — the manifests are already on their way. This is the same ordering described
-in the [Reference Architecture](/concepts/reference-architecture/).
+`workload push` sends the artifact to the registry. `workload reconcile` talks to the GitOps engine
+through the Kubernetes API. Running `cluster update` last lets you begin delivery before a potentially
+slow node update. See the [Reference Architecture](/concepts/reference-architecture/).
 
 :::note[Credentials reach CI as secrets]
 Configs stay Git-safe via `${VAR}` expansion, so the pipeline supplies the values as secrets:
 - A **registry token** consumed via `${VAR}` in `spec.cluster.localRegistry.registry` (e.g.
   `"user:${GHCR_TOKEN}@ghcr.io/org/platform/manifests"`).
-- A **SOPS age key** written to `~/.config/sops/age/keys.txt` (e.g. from a `SOPS_AGE_KEY` secret) so
-  the engine can decrypt `*.enc.yaml` on the way in.
+- A **SOPS age key** in `SOPS_AGE_KEY` when KSail provisions the engine's decryption Secret.
+  A push of already encrypted manifests needs no age key.
 
 See [Secret Management](/guides/secret-management/) and [Configuration](/configuration/).
 :::
@@ -148,18 +143,17 @@ one — integration tests, smoke tests, a per-PR preview — the `ksail-cluster`
 between runs, and runs `init` + `create` in one step:
 
 ```yaml
-- uses: devantler-tech/ksail/.github/actions/ksail-cluster@main
+- uses: devantler-tech/ksail/.github/actions/ksail-cluster@v7.228.3
   with:
     distribution: K3s
 ```
 
 The action outputs `kubeconfig` — the path to the provisioned cluster's kubeconfig — so follow-up steps
-can talk to it with any tool. Pair it with [`--ttl`](/guides/ephemeral-clusters/) as a cleanup safety
-net so the cluster self-destructs even if a job is cancelled mid-run.
+can talk to it with any tool. For a custom path, pass `--kubeconfig` in `args`.
+The action does not read the output path from the config file.
 
 > [!NOTE]
-> Examples reference the action at `@main` for brevity. For reproducible pipelines, pin to a release tag
-> (e.g. `@v7.56.0`) or a commit SHA — there is currently no floating major tag like `@v7`.
+> Pin the action with a release tag or commit SHA. Use `ksail-version: "7.228.3"` to pin the CLI too.
 
 <Tabs>
   <TabItem label="Integration tests">
@@ -168,25 +162,30 @@ net so the cluster self-destructs even if a job is cancelled mid-run.
       integration:
         runs-on: ubuntu-latest
         steps:
-          - uses: actions/checkout@v4
-          - uses: devantler-tech/ksail/.github/actions/ksail-cluster@main
+          - uses: actions/checkout@v7
+          - uses: devantler-tech/ksail/.github/actions/ksail-cluster@v7.228.3
             id: cluster
             with:
-              distribution: Vanilla
+              distribution: K3s
+              init: "false"
           - name: Run tests against the cluster
             env:
               KUBECONFIG: ${{ steps.cluster.outputs.kubeconfig }}
-            run: go test ./... -tags=integration
+            run: go test -tags=integration ./...
+          - name: Delete test cluster
+            if: always() && steps.cluster.outputs.kubeconfig != ''
+            run: ksail cluster delete --force
     ```
   </TabItem>
   <TabItem label="Full GitOps pipeline">
-    Validate manifests, create the cluster, push to its local registry, and wait for the GitOps engine
-    to reconcile — all from inputs:
+    After checkout, use an existing K3s project with a local registry and Flux or ArgoCD.
+    Keep the checked-in config and Kustomization by skipping initialization.
 
     ```yaml
-    - uses: devantler-tech/ksail/.github/actions/ksail-cluster@main
+    - uses: devantler-tech/ksail/.github/actions/ksail-cluster@v7.228.3
       with:
         distribution: K3s
+        init: "false"
         validate: "true"     # ksail workload validate before create
         push: "true"         # ksail workload push after create
         reconcile: "true"    # ksail workload reconcile and wait
@@ -194,17 +193,19 @@ net so the cluster self-destructs even if a job is cancelled mid-run.
     ```
   </TabItem>
   <TabItem label="Security scanning">
-    Run [Kubescape](https://kubescape.io) and upload results to GitHub Code Scanning:
+    After checkout, scan an existing K3s project and upload results to GitHub Code Scanning.
+    Grant the job `contents: read` and `security-events: write`.
 
     ```yaml
-    - uses: devantler-tech/ksail/.github/actions/ksail-cluster@main
+    - uses: devantler-tech/ksail/.github/actions/ksail-cluster@v7.228.3
       with:
-        distribution: Vanilla
+        distribution: K3s
+        init: "false"
         scan: "true"
         scan-framework: nsa,mitre
         scan-format: sarif
         scan-output: results.sarif
-    - uses: github/codeql-action/upload-sarif@v3
+    - uses: github/codeql-action/upload-sarif@v4
       with:
         sarif_file: results.sarif
     ```
@@ -218,21 +219,21 @@ net so the cluster self-destructs even if a job is cancelled mid-run.
 | `distribution` | `Vanilla` | Distribution to provision (Vanilla, K3s, Talos, VCluster, KWOK) |
 | `provider` | `Docker` | Infrastructure provider; cloud providers need credentials via env vars (`HCLOUD_TOKEN`, `OMNI_SERVICE_ACCOUNT_KEY`) |
 | `ksail-version` | `latest` | Pin a released KSail version for reproducible pipelines |
-| `args` | — | Extra CLI arguments passed to `cluster init` |
-| `config` | — | Use an existing `ksail.yaml` instead of scaffolding (`init: "false"` skips init entirely) |
+| `args` | — | Extra arguments for `project init`, or for `cluster create` if init is skipped |
+| `config` | — | Path passed to `--config`. Match `distribution` and `provider` to your config. |
+| `init` | `true` | Run `project init --force`. Set to `false` to keep existing files. |
 | `cache` | `true` | Cache Helm charts and mirror registry volumes between runs |
 | `sops-age-key` | — | SOPS age key for decrypting secrets during Flux setup |
 | `validate` / `scan` | `false` | Pre-create manifest validation and Kubescape scanning |
 | `push` / `reconcile` | `false` | GitOps push and reconcile after create |
-| `delete` | `false` | Tear the cluster down at the end (runs even on failure) |
+| `delete` | `false` | Attempt cleanup inside the action, before the next job step |
 
 See the [action source](https://github.com/devantler-tech/ksail/tree/main/.github/actions/ksail-cluster)
 for the complete input list, including scan thresholds and host customization.
 
 > [!TIP]
-> On hosted runners the cluster disappears with the VM, so `delete` defaults to `false`. Set
-> `delete: "true"` on self-hosted runners — and always for cloud providers like Hetzner, where leaked
-> clusters cost real money.
+> If a later step uses the cluster, [clean up after that step](/guides/pr-preview-clusters/#failure-path-manual-cleanup).
+> Otherwise use `delete: "true"`. Check for leftover cloud resources if a job is interrupted.
 
 ## Beyond GitHub Actions
 
@@ -244,8 +245,8 @@ ksail project init --distribution K3s
 ksail cluster create
 ```
 
-Add [`--ttl`](/guides/ephemeral-clusters/) so clusters self-destruct even when a job is cancelled
-mid-run.
+Delete the cluster after testing. [`--ttl`](/guides/ephemeral-clusters/) blocks the create command
+and only works while that process is alive.
 
 ## Hardening the supply chain (optional)
 
@@ -267,5 +268,5 @@ for it.
 - [Reference Architecture](/concepts/reference-architecture/) — the full multi-environment delivery pipeline
 - [Multi-Environment Workflows](/guides/multi-environment/) — `--config` per environment
 - [PR Preview Clusters](/guides/pr-preview-clusters/) — per-PR ephemeral clusters in GitHub Actions
-- [Ephemeral Clusters](/guides/ephemeral-clusters/) — `--ttl` auto-destruction for CI safety nets
+- [Ephemeral Clusters](/guides/ephemeral-clusters/) — how `--ttl` works and when to delete explicitly
 - [Secret Management](/guides/secret-management/) — SOPS keys and `${VAR}` tokens in CI

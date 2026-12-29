@@ -3,8 +3,6 @@ title: AI Chat Assistant
 description: Interactive AI-powered chat for cluster configuration and troubleshooting
 ---
 
-import { Card, CardGrid } from "@astrojs/starlight/components";
-
 The AI Chat Assistant provides an interactive interface for cluster configuration, troubleshooting, and learning. It understands KSail's CLI and configuration schemas, can execute commands with your approval, and works with GitHub Copilot or an API provider you already use.
 
 ## Prerequisites
@@ -15,7 +13,9 @@ Choose one provider path:
 - **Hosted API provider**: select OpenAI, Anthropic, Google Gemini, Azure OpenAI, or OpenRouter; set a model and the provider's API-key environment variable. No Copilot subscription or login is used.
 - **Local/custom endpoint**: select Ollama or `openai-compatible`, set a model, and provide a base URL for a custom endpoint. A key is optional for these two provider types.
 
-KSail embeds the shared chat runtime. `COPILOT_CLI_PATH` is only an optional override for that runtime; API-provider users do not authenticate to GitHub Copilot.
+Release binaries bundle the shared chat runtime. For a local Go build, install
+the Copilot CLI on your `PATH` or set `COPILOT_CLI_PATH` to its executable.
+API providers use their own authentication.
 
 ## Starting a Chat Session
 
@@ -55,8 +55,8 @@ ANTHROPIC_API_KEY=... ksail open chat --provider anthropic --model claude-sonnet
 # Use Gemini's OpenAI-compatible endpoint
 GEMINI_API_KEY=... ksail open chat --provider gemini --model gemini-2.5-pro
 
-# Use a keyless local Ollama model
-ksail open chat --provider ollama --model qwen3:8b
+# Use a keyless local Ollama model with no shared key set
+KSAIL_AI_API_KEY= ksail open chat --provider ollama --model qwen3:8b
 
 # Use any other OpenAI-compatible endpoint and a custom key variable
 TEAM_AI_KEY=... ksail open chat --provider openai-compatible --model team-model \
@@ -70,10 +70,12 @@ ksail open chat --model auto --timeout 10m
 
 ### API providers (no Copilot subscription)
 
-The same provider contract is available in `ksail open chat`, `ksail open web`, and the desktop app. The CLI reads flags and the [chat configuration](#configuration). Web and desktop read **Settings → Editor & AI**. API keys resolve in this order:
+The same providers are available in `ksail open chat`, `ksail open web` and the desktop app.
+The CLI reads flags and the [chat configuration](#configuration). The web UI and desktop
+app read **Settings → Editor & AI**. KSail looks for an API key in the following order.
 
-1. The variable named by `apiKeyEnvVar` / `--api-key-env`, when explicitly configured. If it is unset, KSail fails closed and does not fall back.
-2. `KSAIL_AI_API_KEY`, including a key entered under **Settings → Credentials → AI providers**.
+1. If you set `apiKeyEnvVar` or `--api-key-env`, KSail checks only that variable. If it is empty, providers that require a key return an error.
+2. Otherwise, KSail checks `KSAIL_AI_API_KEY`. The web UI and desktop app can use a key saved under **Settings → Credentials → AI providers**.
 3. The provider's conventional variable:
 
 | Provider | Default endpoint | Conventional key variable |
@@ -86,7 +88,9 @@ The same provider contract is available in `ksail open chat`, `ksail open web`, 
 | Ollama | `http://localhost:11434/v1` | Optional |
 | OpenAI-compatible | User-supplied | Optional |
 
-The key itself never belongs in `ksail.yaml`. The local Settings UI stores it in the operating system's secure store when available and returns only its presence over the Settings API.
+Use HTTPS for provider URLs. HTTP works only for keyless Ollama or OpenAI-compatible endpoints
+on the local loopback interface. Keep keys out of `ksail.yaml`. The local Settings UI uses
+the operating system's secure store when available.
 
 Anthropic uses the runtime's native Anthropic wire format. Gemini, OpenRouter, Ollama, and custom endpoints use their OpenAI-compatible surfaces; that custom option also covers compatible services such as AWS Bedrock, xAI, Groq, Mistral, and DeepSeek when supplied with their endpoint and key-variable name. Provider-specific features outside the common chat/tool-calling surface may not be available.
 
@@ -111,7 +115,8 @@ In non-interactive environments (CI, remote servers, containers), authenticate w
 
 ## Slash Commands
 
-Type `/` in the input box to open the command picker — a floating autocomplete popup with arrow-key navigation, **Enter** to fire (or fill if the command takes an argument), and **Tab** to fill without firing.
+In the terminal UI, type `/` to open the command picker. Navigate with the arrow
+keys. Press **Enter** to run a command or choose its arguments. **Tab** fills in the command.
 
 | Command | Arguments | Description |
 |---------|-----------|-------------|
@@ -165,14 +170,14 @@ Chat sessions support unlimited conversation length through automatic background
 ### Navigation
 - **Enter** — Send message
 - **Alt + Enter** — New line in input
-- **↑/↓** — Navigate command history (when input is empty) or scroll viewport
+- **↑/↓** — Browse earlier prompts while the assistant is idle
 - **PgUp/PgDn** — Scroll conversation viewport
 
 ### Modes & Settings
 - **Tab** — Cycle chat mode (Interactive → Plan → Autopilot → Interactive)
 - **/** — Open command picker (autocomplete for slash commands)
 - **Ctrl+T** — Expand/collapse tool execution details
-- **Ctrl+O** — Change AI model (lazy-loaded picker)
+- **Ctrl+O** — Open the Copilot model picker. For other providers, use `/model <model-id>`.
 - **Ctrl+E** — Change reasoning effort level
 - **Ctrl+H** — View session history
 - **Ctrl+N** — Start new chat session
@@ -186,8 +191,9 @@ When an MCP tool requests additional input:
 ### Permission Prompts
 When an operation requires approval, an inline permission modal appears:
 - **y** — Allow this operation once
+- **s** — Allow for this session when the prompt offers that option
 - **a** — Allow always (switches to Autopilot mode; operations are auto-approved while Autopilot is enabled)
-- **n / Esc** — Deny
+- **n / Esc** — Enter an optional reason. Press **Enter** to deny or **Esc** to return to the prompt.
 
 Read and URL operations are auto-approved without a prompt.
 
@@ -253,7 +259,7 @@ The same fields are available under **Settings → Editor & AI** for the web and
 
 ### View Past Sessions
 
-Press **Ctrl+H** to open session history. Navigate with **↑/↓**, filter with **/**, rename with **r**, delete with **d**, or select with **Enter**. Sessions persist in `~/.ksail/chat/sessions/`.
+Press **Ctrl+H** to open session history. Navigate with **↑/↓**, filter with **/**, rename with **r**, delete with **d**, or select with **Enter**. KSail stores session metadata in `~/.ksail/chat/sessions/`. The chat runtime supplies the message history.
 
 ### Start New Session
 
@@ -270,7 +276,9 @@ ksail cluster diagnose          # human-readable
 ksail cluster diagnose --output json   # machine-readable (healthScore and findings[])
 ```
 
-The command works with Vanilla, K3s, Talos, and VCluster, and exits 0 even when failures are reported (non-zero means the Kubernetes API could not be queried — e.g., the cluster is unreachable or credentials lack sufficient permissions).
+The command queries the Kubernetes API. It exits 0 even when it reports unhealthy
+resources. A nonzero exit means the command failed, for example because the cluster
+was unreachable or the requested context was ambiguous.
 
 ## Troubleshooting
 
@@ -280,7 +288,7 @@ The command works with Vanilla, K3s, Talos, and VCluster, and exits 0 even when 
 
 **Timeout errors:** Increase timeout for complex operations (`--timeout 15m`).
 
-**Authentication errors:** Check the selected provider's key variable. Copilot users can authenticate interactively or set `KSAIL_COPILOT_TOKEN` / `COPILOT_TOKEN`; KSail retries transient Copilot authentication failures up to three times.
+**Authentication errors** — Check the selected provider's key variable. Copilot users can sign in interactively or set `KSAIL_COPILOT_TOKEN` or `COPILOT_TOKEN`. KSail makes up to three attempts to check Copilot authentication after transient errors.
 
 ## See Also
 
