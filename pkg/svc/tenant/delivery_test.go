@@ -157,6 +157,7 @@ func TestCollectFiles_RegisteredArgoCD(t *testing.T) {
 	require.NoError(t, err, "%s", output)
 
 	const tenantName = "my-tenant"
+
 	platformDir := filepath.Join(repoRoot, "k8s")
 	outputDir := filepath.Join(platformDir, "tenants")
 	tenantDir := filepath.Join(outputDir, tenantName)
@@ -164,6 +165,7 @@ func TestCollectFiles_RegisteredArgoCD(t *testing.T) {
 
 	kustomizationPath := filepath.Join(platformDir, "platform-kustomization.yaml")
 	rbacCMPath := filepath.Join(platformDir, "argocd-access.yaml")
+
 	const existingRBAC = `apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -172,7 +174,11 @@ data:
   policy.csv: |
     p, role:existing-team, projects, get, existing-team, allow
 `
-	require.NoError(t, os.WriteFile(filepath.Join(tenantDir, "namespace.yaml"), []byte("kind: Namespace"), 0o600))
+
+	require.NoError(
+		t,
+		os.WriteFile(filepath.Join(tenantDir, "namespace.yaml"), []byte("kind: Namespace"), 0o600),
+	)
 	require.NoError(t, os.WriteFile(kustomizationPath, []byte("resources: []\n"), 0o600))
 	require.NoError(t, os.WriteFile(rbacCMPath, []byte(existingRBAC), 0o600))
 	require.NoError(t, tenant.RegisterTenant(tenantName, outputDir, kustomizationPath))
