@@ -126,17 +126,29 @@ func TestInstalledSkillCheckIsRequiredOnPullRequestsAndMergeGroups(t *testing.T)
 	workflow := readCIWorkflow(t, ".github/workflows/ci.yaml")
 	check, found := workflow.Jobs["check-installed-skills"]
 	require.True(t, found)
-	assert.Regexp(t, `^devantler-tech/\.github/\.github/workflows/check-installed-skills\.yaml@[a-f0-9]{40}$`, check.Uses)
-	assert.Equal(t, map[string]string{"contents": "read", "pull-requests": "read"}, check.Permissions)
+	assert.Regexp(
+		t,
+		`^devantler-tech/\.github/\.github/workflows/check-installed-skills\.yaml@[a-f0-9]{40}$`,
+		check.Uses,
+	)
+	assert.Equal(
+		t,
+		map[string]string{"contents": "read", "pull-requests": "read"},
+		check.Permissions,
+	)
 	assert.False(t, check.ContinueOnError)
 
 	const events = "github.event_name == 'pull_request' || github.event_name == 'merge_group'"
 	assert.Equal(t, "${{ "+events+" }}", check.If)
+
 	aggregate := workflow.Jobs["require-checks-in-pr"]
 	assert.Contains(t, aggregate.Needs, "check-installed-skills")
 	require.NotEmpty(t, aggregate.Steps)
-	assert.Contains(t, stringValue(aggregate.Steps[0].With["job-results"]),
-		"${{ ("+events+") && (needs.check-installed-skills.result == 'success' && 'success' || 'failure') || 'skipped' }}")
+	assert.Contains(
+		t,
+		stringValue(aggregate.Steps[0].With["job-results"]),
+		"${{ ("+events+") && (needs.check-installed-skills.result == 'success' && 'success' || 'failure') || 'skipped' }}",
+	)
 }
 
 func TestNoDefaultBranchWorkflowCancelsRunsInProgress(t *testing.T) {
