@@ -392,7 +392,7 @@ To test the Hetzner provider locally, you need:
 
 **Note:** Hetzner tests incur cloud costs. Use `ksail cluster delete` to clean up resources.
 
-**Note:** The Hetzner workflow (`.github/workflows/system-test-hetzner.yaml`) ends with a safety-net `cleanup` job that always runs, also after a failure. It uses the action at `.github/actions/cleanup-hetzner/action.yaml` and is not intended for local execution.
+**Note:** The Hetzner workflow (`.github/workflows/system-test-hetzner.yaml`) ends with a safety-net `cleanup` job that always runs, also after a failure. It uses the action at `.github/actions/cleanup-hetzner/action.yaml` and is not intended for local execution. When it fails in the weekly run, the workflow opens an issue that names the kinds of resources that are left, or adds a comment to the open one.
 
 **Cleanup boundary:** the job deletes only the resources of the clusters that run created. Each call selects one cluster by its `ksail.cluster.name` label, which includes the workflow run id. It removes that cluster's servers, placement groups, firewalls, networks and floating IPs (a floating IP only when it also carries `ksail.owned=true`). It does not touch other clusters in the project, including ones you created by hand. Remove anything else through the Hetzner Cloud Console or the `hcloud` CLI.
 
