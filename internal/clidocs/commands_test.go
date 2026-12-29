@@ -122,9 +122,10 @@ func examples(text string) [][]string {
 	text = singleQuotedCommand.ReplaceAllString(text, "`$1`")
 	text = quotedRunStep.ReplaceAllString(text, "$1$2")
 
-	var commands [][]string
+	matches := documentedCommand.FindAllStringSubmatchIndex(text, -1)
+	commands := make([][]string, 0, len(matches))
 
-	for _, match := range documentedCommand.FindAllStringSubmatchIndex(text, -1) {
+	for _, match := range matches {
 		line, _, _ := strings.Cut(text[match[2]:], "\n")
 		command, _, _ := strings.Cut(line, "`")
 		commands = append(commands, words(command))
@@ -288,23 +289,23 @@ func TestInvalidExamples(t *testing.T) {
 }
 
 // requireCommand fails the test unless args name a command with current options.
-func requireCommand(t reporter, root *cobra.Command, file string, args []string) {
-	t.Helper()
+func requireCommand(tester reporter, root *cobra.Command, file string, args []string) {
+	tester.Helper()
 
 	line := "ksail " + strings.Join(args, " ")
 
 	command, rest, err := root.Find(args)
 	if err != nil || (command == root && !isFlagOnly(args)) {
-		t.Errorf("%s: %q is not a command", file, line)
+		tester.Errorf("%s: %q is not a command", file, line)
 
 		return
 	}
 
-	operand := requireOptions(t, file+": "+strconv.Quote(line), command, rest)
+	operand := requireOptions(tester, file+": "+strconv.Quote(line), command, rest)
 	// KSail's groups take subcommands, even when RunE prints help and
 	// Cobra's default argument validator would accept an arbitrary word.
 	if command.HasSubCommands() && subcommandName.MatchString(operand) {
-		t.Errorf("%s: %q: there is no %q", file, line, operand)
+		tester.Errorf("%s: %q: there is no %q", file, line, operand)
 	}
 }
 
@@ -316,12 +317,12 @@ func isFlagOnly(args []string) bool {
 // requireOptions fails the test for an unknown or outdated option. It returns the first word that is
 // neither an option nor the value of one.
 func requireOptions(
-	t reporter,
+	tester reporter,
 	where string,
 	command *cobra.Command,
 	args []string,
 ) string {
-	t.Helper()
+	tester.Helper()
 
 	operand := ""
 
@@ -342,13 +343,13 @@ func requireOptions(
 
 		flag := option(command, name)
 		if flag == nil {
-			t.Errorf("%s: there is no option %s", where, name)
+			tester.Errorf("%s: there is no option %s", where, name)
 
 			continue
 		}
 
 		if outdated := deprecation(flag, name); outdated != "" {
-			t.Errorf("%s: %s is outdated: %s", where, name, outdated)
+			tester.Errorf("%s: %s is outdated: %s", where, name, outdated)
 		}
 
 		if takesNext(flag, name) && !hasValue && len(args) > 0 {

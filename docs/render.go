@@ -44,7 +44,8 @@ func CaptureHelp(command *cobra.Command) string {
 // SanitizeHelpText replaces user-specific home directory paths
 // (e.g. "/Users/name/...") with "~" so generated pages are machine-independent.
 func SanitizeHelpText(text string) string {
-	if home, err := os.UserHomeDir(); err == nil && home != "/" {
+	home, err := os.UserHomeDir()
+	if err == nil && home != "/" {
 		text = strings.ReplaceAll(text, `"`+home+"/", `"~/`)
 	}
 

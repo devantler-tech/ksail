@@ -32,18 +32,10 @@ func TestRenderCLIIndexPage(t *testing.T) {
 	root := cmd.NewRootCmd(testVersion, "", "")
 	page := docs.RenderCLIIndexPage(root)
 
-	for _, flag := range []string{"--help", "--version"} {
-		if !strings.Contains(page, ", "+flag) {
-			t.Errorf("root help missing %s", flag)
+	for _, part := range []string{", --help", ", --version", "auto-generated", "## Command Groups"} {
+		if !strings.Contains(page, part) {
+			t.Errorf("index page missing %q", part)
 		}
-	}
-
-	if !strings.Contains(page, "auto-generated") {
-		t.Error("index page missing auto-generation tag")
-	}
-
-	if !strings.Contains(page, "## Command Groups") {
-		t.Error("index page missing Command Groups section")
 	}
 
 	for _, sub := range root.Commands() {
