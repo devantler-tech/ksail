@@ -94,8 +94,16 @@ func (o *updateOrchestrator) restartingUpgrade(
 	}}
 }
 
-// restartingImage describes a new boot image that restarts the running servers.
-func restartingImage() []clusterupdate.Change {
+// restartingImage describes a new boot image that restarts the running servers. It is empty for a
+// cluster whose nodes are created anew instead.
+func (o *updateOrchestrator) restartingImage(
+	upgrader clusterupdate.Upgrader,
+) []clusterupdate.Change {
+	category := versionUpgradeCategory(o.ctx, upgrader, distributionLabel)
+	if category != clusterupdate.ChangeCategoryRebootRequired {
+		return nil
+	}
+
 	change := distributionImageChange()
 	change.Reason = "new Talos boot image: " + restartNotice
 
