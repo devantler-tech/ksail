@@ -215,6 +215,7 @@ func TestPushToACompleteAddressUsesTheLoginForTheConfiguredRegistryOnly(t *testi
 
 	withLogin := strings.Replace(string(config), "registry: localhost", "registry: user:test-value@localhost", 1)
 	require.NotEqual(t, string(config), withLogin)
+	//nolint:gosec // G703: fixed file name in the folder set by t.Chdir.
 	require.NoError(t, os.WriteFile("ksail.yaml", []byte(withLogin), 0o600))
 
 	_, err = runPush("oci://localhost:" + strconv.Itoa(int(project)) + "/app")
@@ -246,6 +247,7 @@ func TestPushToACompleteAddressFillsInTheTag(t *testing.T) {
 		string(config), "    localRegistry:\n      registry: localhost:"+strconv.Itoa(int(port))+"\n", "", 1,
 	) + "    tag: stable\n"
 	require.NotContains(t, withoutRegistry, "localRegistry")
+	//nolint:gosec // G703: fixed file name in the folder set by t.Chdir.
 	require.NoError(t, os.WriteFile("ksail.yaml", []byte(withoutRegistry), 0o600))
 
 	for _, test := range []struct{ typed, want string }{{"", ":stable"}, {":v1", ":v1"}} {
