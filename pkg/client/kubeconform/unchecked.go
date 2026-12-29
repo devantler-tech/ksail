@@ -20,6 +20,41 @@ type UncheckedResources struct {
 	byVersion map[string]map[string]map[string]struct{}
 }
 
+// Summary says how many resources were not checked and names their types, with one line for each
+// apiVersion. It is empty when every resource had a schema.
+func (u *UncheckedResources) Summary() string {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+
+	var (
+		resources, types int
+		lines            strings.Builder
+	)
+
+	for _, version := range slices.Sorted(maps.Keys(u.byVersion)) {
+		kinds := u.byVersion[version]
+		counted := make([]string, 0, len(kinds))
+
+		for _, kind := range slices.Sorted(maps.Keys(kinds)) {
+			resources += len(kinds[kind])
+			types++
+
+			counted = append(counted, fmt.Sprintf("%s (%d)", kind, len(kinds[kind])))
+		}
+
+		lines.WriteString("\n" + version + ": " + strings.Join(counted, ", "))
+	}
+
+	if resources == 0 {
+		return ""
+	}
+
+	return fmt.Sprintf(
+		"Not checked, because no schema was found (resources: %d, types: %d):%s",
+		resources, types, lines.String(),
+	)
+}
+
 // add records what the results skipped for a missing schema. Kinds that the user chose to skip
 // are left out.
 func (u *UncheckedResources) add(results []validator.Result, skipKinds []string) {
@@ -60,39 +95,4 @@ func (u *UncheckedResources) addSignature(sig *resource.Signature) {
 	}
 
 	kinds[sig.Kind][sig.Namespace+"/"+sig.Name] = struct{}{}
-}
-
-// Summary says how many resources were not checked and names their types, with one line for each
-// apiVersion. It is empty when every resource had a schema.
-func (u *UncheckedResources) Summary() string {
-	u.mu.Lock()
-	defer u.mu.Unlock()
-
-	var (
-		resources, types int
-		lines            strings.Builder
-	)
-
-	for _, version := range slices.Sorted(maps.Keys(u.byVersion)) {
-		kinds := u.byVersion[version]
-		counted := make([]string, 0, len(kinds))
-
-		for _, kind := range slices.Sorted(maps.Keys(kinds)) {
-			resources += len(kinds[kind])
-			types++
-
-			counted = append(counted, fmt.Sprintf("%s (%d)", kind, len(kinds[kind])))
-		}
-
-		lines.WriteString("\n" + version + ": " + strings.Join(counted, ", "))
-	}
-
-	if resources == 0 {
-		return ""
-	}
-
-	return fmt.Sprintf(
-		"Not checked, because no schema was found (resources: %d, types: %d):%s",
-		resources, types, lines.String(),
-	)
 }

@@ -67,7 +67,12 @@ func TestUncheckedNamesTypesWithoutASchema(t *testing.T) {
 		assert.Equal(t, want, opts.Unchecked.Summary(), run)
 
 		if run == "remembered" {
-			assert.Equal(t, before, catalog.requests.Load(), "the second run asked the catalog again")
+			assert.Equal(
+				t,
+				before,
+				catalog.requests.Load(),
+				"the second run asked the catalog again",
+			)
 		}
 	}
 }
@@ -79,7 +84,9 @@ func TestUncheckedIsEmptyWhenEveryResourceHasASchema(t *testing.T) {
 	writeSchemaFixture(t, directory+"/widgetthing_v1.json", currentWidgetSchema)
 
 	opts := &kubeconform.ValidationOptions{
-		SchemaLocations:      []string{directory + "/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json"},
+		SchemaLocations: []string{
+			directory + "/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json",
+		},
 		SchemaLocationsOnly:  true,
 		CacheDirectory:       t.TempDir(),
 		IgnoreMissingSchemas: true,
