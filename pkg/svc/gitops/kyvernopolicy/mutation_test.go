@@ -316,7 +316,10 @@ spec:
 	require.NoError(t, err)
 
 	engine := kyvernopolicy.NewEngine(
-		[]kyvernov1.PolicyInterface{policy(t, appendConfigMapFinalizer), policy(t, clusterTeamMutation)},
+		[]kyvernov1.PolicyInterface{
+			policy(t, appendConfigMapFinalizer),
+			policy(t, clusterTeamMutation),
+		},
 		nil,
 		kyvernopolicy.WithClassicPolicyExceptions([]*kyvernov2.PolicyException{exception}),
 	)
