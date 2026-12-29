@@ -1,6 +1,7 @@
 package scaffolder
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -37,27 +38,53 @@ func (s *Scaffolder) kindConfigFile(output string) (string, error) {
 		destination = filepath.Join(root, destination)
 	}
 
-	info, statErr := os.Stat(destination)
-	if statErr == nil && !info.Mode().IsRegular() {
-		return "", fmt.Errorf("%w: %q is not a regular file", ErrKindConfigGeneration, configured)
+	file, err := filepath.Rel(root, destination)
+	if err != nil || !filepath.IsLocal(file) || !kindConfigPathWithinProject(root, destination, file) {
+		file = ""
 	}
 
-	file, err := filepath.Rel(root, destination)
-	if err == nil && filepath.IsLocal(file) && fsutil.IsPathWithinDirectory(destination, root) {
-		if file == "." || strings.EqualFold(file, "ksail.yaml") {
-			return "", fmt.Errorf("%w: invalid Kind configuration file %q", ErrKindConfigGeneration, configured)
-		}
+	return validateKindConfigDestination(destination, file)
+}
 
+func kindConfigPathWithinProject(root, destination, file string) bool {
+	// An unclean absolute path may resolve differently from its cleaned spelling.
+	if destination != filepath.Clean(destination) {
+		return fsutil.IsPathWithinDirectory(destination, root)
+	}
+
+	// The contained writer can create missing directories. Check the nearest path
+	// component that exists, including dangling symlinks.
+	for relative := file; relative != "."; relative = filepath.Dir(relative) {
+		component := filepath.Join(root, relative)
+
+		_, err := os.Lstat(component)
+		if !errors.Is(err, os.ErrNotExist) {
+			return err == nil && fsutil.IsPathWithinDirectory(component, root)
+		}
+	}
+
+	return true
+}
+
+func validateKindConfigDestination(destination, file string) (string, error) {
+	if file == "." || strings.EqualFold(file, ksailConfigFile) {
+		return "", fmt.Errorf("%w: invalid Kind configuration file %q", ErrKindConfigGeneration, file)
+	}
+
+	info, err := os.Stat(destination)
+	switch {
+	case err == nil && !info.Mode().IsRegular():
+		return "", fmt.Errorf("%w: %q is not a regular file", ErrKindConfigGeneration, destination)
+	case err != nil && file == "":
+		return "", fmt.Errorf(
+			"%w: configuration outside the project must already exist: %w",
+			ErrKindConfigGeneration, err,
+		)
+	case err != nil && !errors.Is(err, os.ErrNotExist):
+		return "", fmt.Errorf("%w: inspect Kind configuration file: %w", ErrKindConfigGeneration, err)
+	default:
 		return file, nil
 	}
-
-	if statErr != nil {
-		return "", fmt.Errorf(
-			"%w: configuration outside the project must already exist: %w", ErrKindConfigGeneration, statErr,
-		)
-	}
-
-	return "", nil
 }
 
 // generateKindConfig generates the selected Kind configuration file.
@@ -95,10 +122,16 @@ func (s *Scaffolder) generateKindConfig(output, file string, force bool) error {
 	)
 }
 
-func (s *Scaffolder) generateCustomKindConfig(output, file string, cfg *v1alpha4.Cluster, force bool) error {
+func (s *Scaffolder) generateCustomKindConfig(
+	output, file string,
+	cfg *v1alpha4.Cluster,
+	force bool,
+) error {
 	destination := filepath.Join(output, file)
-	if info, err := os.Stat(destination); err == nil {
-		projectConfig, statErr := os.Stat(filepath.Join(output, "ksail.yaml"))
+
+	info, err := os.Stat(destination)
+	if err == nil {
+		projectConfig, statErr := os.Stat(filepath.Join(output, ksailConfigFile))
 		if statErr == nil && os.SameFile(info, projectConfig) {
 			return fmt.Errorf("%w: invalid Kind configuration file %q", ErrKindConfigGeneration, file)
 		}

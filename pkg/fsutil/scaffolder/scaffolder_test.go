@@ -122,8 +122,8 @@ func TestScaffoldKindDistributionConfigPath(t *testing.T) {
 		"default": {wantPath: scaffolder.KindConfigFile},
 		"custom":  {configPath: "kind-dev.yaml", wantPath: "kind-dev.yaml"},
 		"nested": {
-			configPath: filepath.Join("config", "kind-dev.yaml"),
-			wantPath:   filepath.Join("config", "kind-dev.yaml"),
+			configPath: filepath.Join("config", "dev", "kind-dev.yaml"),
+			wantPath:   filepath.Join("config", "dev", "kind-dev.yaml"),
 		},
 	}
 
@@ -131,7 +131,7 @@ func TestScaffoldKindDistributionConfigPath(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
-			output := t.TempDir()
+			output := filepath.Join(t.TempDir(), "project")
 			cluster := createKindCluster(name)
 			cluster.Spec.Cluster.DistributionConfig = testCase.configPath
 
@@ -171,10 +171,28 @@ func TestScaffoldKindDistributionConfigOutsideProject(t *testing.T) {
 	require.NoError(t, os.WriteFile(external, []byte(existing), 0o600))
 	require.NoError(t, instance.Scaffold(project, true))
 
-	contents, err := os.ReadFile(external)
-	require.NoError(t, err)
-	assert.Equal(t, existing, string(contents))
+	assert.Equal(t, existing, readScaffoldedFile(t, external))
 	assert.NoFileExists(t, filepath.Join(project, scaffolder.KindConfigFile))
+}
+
+func TestScaffoldKindDistributionConfigThroughSymlink(t *testing.T) {
+	t.Parallel()
+
+	project := t.TempDir()
+	external := t.TempDir()
+
+	err := os.Symlink(external, filepath.Join(project, "linked"))
+	if err != nil {
+		t.Skipf("symlinks not supported: %v", err)
+	}
+
+	cluster := createKindCluster("custom")
+	cluster.Spec.Cluster.DistributionConfig = filepath.Join("linked", "dev", "kind-dev.yaml")
+	instance := scaffolder.NewScaffolder(cluster, io.Discard, nil)
+
+	require.ErrorIs(t, instance.Scaffold(project, true), scaffolder.ErrKindConfigGeneration)
+	assert.NoFileExists(t, filepath.Join(project, "ksail.yaml"))
+	assert.NoDirExists(t, filepath.Join(external, "dev"))
 }
 
 func TestScaffoldBasicOperations(t *testing.T) {
