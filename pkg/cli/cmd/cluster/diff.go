@@ -154,6 +154,7 @@ func handleDiffRunE(
 
 	diff := computeSpecOnlyDiff(cmd, ctx)
 	recordUnselectableKubeContext(diff, contextErr)
+	nodeFieldEngine(ctx).MarkNodeFieldsUnknown(diff)
 
 	// Opt-in: also report version-reconciliation drift (matches update --dry-run). It says on its
 	// own why a version is skipped, unless it cannot read the running versions.
@@ -280,6 +281,8 @@ func mergeProvisionerDiff(
 		return
 	}
 
+	nodeFieldEngine(ctx).CompareNodeFields(currentSpec, &ctx.ClusterCfg.Spec.Cluster, mainDiff)
+
 	provisionerDiff, err := updater.DiffConfig(
 		cmd.Context(), clusterName, currentSpec, &ctx.ClusterCfg.Spec.Cluster,
 	)
@@ -291,6 +294,15 @@ func mergeProvisionerDiff(
 	}
 
 	specdiff.MergeProvisionerDiff(mainDiff, provisionerDiff)
+}
+
+// nodeFieldEngine returns the engine that compares what only the provisioner can read from the
+// running nodes: how many there are, and which versions they run.
+func nodeFieldEngine(ctx *localregistry.Context) *specdiff.Engine {
+	return specdiff.NewEngine(
+		ctx.ClusterCfg.Spec.Cluster.Distribution,
+		ctx.ClusterCfg.Spec.Cluster.Provider,
+	)
 }
 
 // recordUnselectableKubeContext marks the live baseline unknown when the cluster's
