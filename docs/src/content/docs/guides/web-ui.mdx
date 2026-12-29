@@ -31,7 +31,7 @@ flowchart LR
 |---------|---------|----------|
 | Browser | `ksail open web` | Quick visual management of local clusters without installing anything extra |
 | Desktop app | `ksail open desktop` | A dedicated window outside the browser, launchable from your dock |
-| In-cluster | Helm chart with `ui.enabled=true` | Team-shared dashboards over [operator-managed clusters](/guides/operator/), with optional OIDC sign-in |
+| In-cluster | The operator's Helm chart | Team-shared dashboards over [operator-managed clusters](/guides/operator/), with optional OIDC sign-in |
 
 ## Running Locally
 
@@ -57,13 +57,15 @@ flowchart LR
     `ksail open desktop` launches the app from, in order: a `ksail-desktop` binary next to the `ksail` executable, the same binary on your `PATH`, or (on macOS) an installed **KSail** app.
   </TabItem>
   <TabItem label="In-cluster (operator)">
-    Enable the UI when installing the [KSail operator](/guides/operator/) Helm chart:
+    The [KSail operator](/guides/operator/) serves the UI itself. Install its Helm chart, then forward its port:
 
     ```bash
     helm upgrade --install ksail-operator oci://ghcr.io/devantler-tech/charts/ksail-operator \
-      --namespace ksail-system --create-namespace \
-      --set ui.enabled=true
+      --namespace ksail-system --create-namespace --wait
+    kubectl port-forward -n ksail-system svc/ksail-operator-ksail-operator 8080:8080
     ```
+
+    Then open `http://localhost:8080`.
 
     The in-cluster UI manages `Cluster` custom resources instead of local Docker containers, and supports OIDC authentication and a server-enforced read-only mode. See [Kubernetes Operator](/guides/operator/) for the full setup.
   </TabItem>
@@ -73,7 +75,7 @@ flowchart LR
 
 You can add the UI to an iPhone or iPad Home Screen, or to the Dock on a Mac, and open it in its own window with the KSail name and icon, like an app.
 
-To reach it from a phone or tablet, serve it from the cluster: install the [KSail operator](/guides/operator/) with `ui.enabled=true`, expose the UI through the chart's Ingress, and turn on OIDC sign-in so only signed-in users can reach the API. [Securing with OIDC](/guides/operator/#securing-with-oidc) shows the settings.
+To reach it from a phone or tablet, serve it from the cluster: install the [KSail operator](/guides/operator/), expose the UI through the chart's Ingress, and turn on OIDC sign-in so only signed-in users can reach the API. [Securing with OIDC](/guides/operator/#securing-with-oidc) shows the settings.
 
 1. Open the UI's address in Safari and sign in.
 2. Tap **Share**, then **Add to Home Screen**. On a Mac, choose **File** → **Add to Dock**.
