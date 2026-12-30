@@ -211,6 +211,7 @@ func TestHomeIsolationGuardRestoresGoBuildCache(t *testing.T) {
 		restoreName = "♻️ Restore the compiled Go tests from main"
 		guardName   = "🏠 Verify tests never touch the real home directory"
 	)
+
 	workflow := readCIWorkflow(t, ".github/workflows/ci.yaml")
 	steps := workflow.Jobs["home-isolation"].Steps
 	sharedRestore := findHarnessStep(t, workflow.Jobs["generate"].Steps, restoreName)
@@ -224,11 +225,18 @@ func TestHomeIsolationGuardRestoresGoBuildCache(t *testing.T) {
 	restoreIndex := harnessStepIndex(t, steps, restoreName)
 	assert.Less(t, harnessStepIndex(t, steps, setupName), restoreIndex)
 	assert.Less(t, restoreIndex, harnessStepIndex(t, steps, guardName))
-	assert.Empty(t, findHarnessStep(t, steps, guardName).If, "a cache hit must still run the isolation guard")
+	assert.Empty(
+		t,
+		findHarnessStep(t, steps, guardName).If,
+		"a cache hit must still run the isolation guard",
+	)
 
 	for _, step := range steps {
 		assert.False(t, strings.HasPrefix(step.Uses, "actions/cache@") ||
-			strings.HasPrefix(step.Uses, "actions/cache/save@"), "step %q must not save a cache", step.Name)
+			strings.HasPrefix(
+				step.Uses,
+				"actions/cache/save@",
+			), "step %q must not save a cache", step.Name)
 	}
 }
 
