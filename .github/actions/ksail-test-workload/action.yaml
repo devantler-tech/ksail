@@ -251,6 +251,29 @@ runs:
         esac
         "$GITHUB_WORKSPACE/.github/scripts/assert-gitops-deployed.sh" "$GITOPS_ENGINE" "$fixture"
 
+    # The guide tells users to push an image to localhost:5050 and to use that name in a Deployment.
+    # Flux and Argo CD reach the registry by its container name, so the step above can pass while no
+    # pod can pull an image (#9557). KWOK runs no containers.
+    - name: 🧪 Run an image from the local registry
+      id: local-registry-image
+      if: >-
+        steps.resolve-gitops-engine.outputs.engine != '' &&
+        !contains(inputs.args, 'ghcr.io') &&
+        inputs.distribution != 'KWOK'
+      shell: bash
+      env:
+        SOURCE_IMAGE: ${{ inputs.test-workload-image }}
+        TIMEOUT: ${{ inputs.workload-timeout }}
+      run: |
+        set -euo pipefail
+        image=localhost:5050/ksail-system-test:local
+        docker pull --quiet "$SOURCE_IMAGE"
+        docker tag "$SOURCE_IMAGE" "$image"
+        docker push --quiet "$image"
+        ksail workload create deployment local-registry-image --image="$image"
+        ksail workload wait --for=condition=Available deployment/local-registry-image --timeout="$TIMEOUT"
+        ksail workload delete deployment/local-registry-image
+
     - name: 🧪 ksail workload delete
       shell: bash
       env:
@@ -259,7 +282,7 @@ runs:
         ksail workload delete deployment/"$WORKLOAD_NAME" --ignore-not-found
 
     - name: 🐞 Debug Kubernetes failure
-      if: failure() && (steps.workload-create.outcome == 'failure' || steps.workload-install.outcome == 'failure' || steps.workload-install-verify.outcome == 'failure' || steps.workload-apply.outcome == 'failure' || steps.workload-scale.outcome == 'failure' || steps.workload-push-reconcile.outcome == 'failure')
+      if: failure() && (steps.workload-create.outcome == 'failure' || steps.workload-install.outcome == 'failure' || steps.workload-install-verify.outcome == 'failure' || steps.workload-apply.outcome == 'failure' || steps.workload-scale.outcome == 'failure' || steps.workload-push-reconcile.outcome == 'failure' || steps.local-registry-image.outcome == 'failure')
       uses: ./.github/actions/debug-kubernetes-failure
       with:
         kubectl-command: "ksail workload"

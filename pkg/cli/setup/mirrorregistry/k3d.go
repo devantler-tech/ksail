@@ -277,4 +277,17 @@ func configureK3dNativeLocalRegistry(
 	if _, exists := hostEndpoints[registryHost]; !exists {
 		hostEndpoints[registryHost] = []string{registryEndpoint}
 	}
+
+	if clusterCfg.Spec.Cluster.LocalRegistry.IsExternal() {
+		return
+	}
+
+	// The nodes also get the address where the user pushes images.
+	pushHost := net.JoinHostPort(
+		clusterCfg.Spec.Cluster.LocalRegistry.ResolvedHost(),
+		strconv.Itoa(hostPort),
+	)
+	if _, exists := hostEndpoints[pushHost]; !exists {
+		hostEndpoints[pushHost] = []string{registryEndpoint}
+	}
 }

@@ -44,6 +44,9 @@ and the OCI artifact `ksail workload push` publishes for [GitOps reconciliation]
    `k8s/kustomization.yaml`. Run `ksail workload push` and `ksail workload reconcile`
    to send the manifest change to Flux.
 
+   KSail gives every node this address when it creates the cluster. If an older KSail created yours and a pod
+   can't pull the image, create the cluster again.
+
 </Steps>
 
 The result: a registry that backs both your dev image builds and the GitOps artifact `workload push`
