@@ -119,7 +119,8 @@ func TestOutgoingWorkersLeavesHealthyOnesInService(t *testing.T) {
 			existing: []*hcloud.Server{new1, old2, old3, new4},
 			desired:  "new",
 			ready:    map[string]bool{"w-2": true, "w-3": true, "w-4": true},
-			count:    1, want: []*hcloud.Server{new1},
+			count:    1,
+			want:     []*hcloud.Server{new1},
 		},
 		{
 			name:     "an old and a new worker are not Ready: the failed replacement goes first",
