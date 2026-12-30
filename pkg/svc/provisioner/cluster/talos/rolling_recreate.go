@@ -234,8 +234,10 @@ func serversNeedingReplacement(
 	return out
 }
 
-// rollingReplaceSingleNode performs the drain → remove → recreate → rejoin
-// sequence for a single node, blocking until the replacement is Ready.
+// rollingReplaceSingleNode replaces a single node and blocks until the replacement
+// is Ready. A worker's replacement joins before the outgoing worker is drained, so a
+// server that cannot be created costs no capacity. A control plane leaves first,
+// which keeps etcd at its size.
 func (p *Provisioner) rollingReplaceSingleNode(
 	ctx context.Context,
 	clients rollingReplacementClients,
@@ -260,7 +262,50 @@ func (p *Provisioner) rollingReplaceSingleNode(
 		return prepareErr
 	}
 
-	// 1. Check storage on both sides of the drain before changing membership.
+	replace := func() error {
+		newServer, createErr := p.createReplacementServer(
+			ctx, hzProvider, clusterName, role, infra, prepared.imageID,
+		)
+		if createErr != nil {
+			return createErr
+		}
+
+		return p.configureAndWaitReplacement(
+			ctx, clients.nodes, hzProvider, clusterName,
+			oldServer, newServer, role, prepared.floatingIPID,
+		)
+	}
+
+	remove := func() error {
+		return p.drainAndRemoveReplacementTarget(
+			ctx, clients, hzProvider, oldServer, oldIP, role,
+		)
+	}
+
+	steps := []func() error{remove, replace}
+	if role == RoleWorker {
+		steps = []func() error{replace, remove}
+	}
+
+	for _, step := range steps {
+		stepErr := step()
+		if stepErr != nil {
+			return stepErr
+		}
+	}
+
+	return nil
+}
+
+// drainAndRemoveReplacementTarget checks storage on both sides of the drain before it
+// changes membership or removes the outgoing server.
+func (p *Provisioner) drainAndRemoveReplacementTarget(
+	ctx context.Context,
+	clients rollingReplacementClients,
+	hzProvider *hetzner.Provider,
+	oldServer *hcloud.Server,
+	oldIP, role string,
+) error {
 	drained, drainErr := p.drainHetznerServerWithStorageCheck(
 		ctx, clients.nodes, clients.storage, oldServer, oldIP,
 		poolServerNames{retiredDisks: clients.retiredDisks},
@@ -269,35 +314,8 @@ func (p *Provisioner) rollingReplaceSingleNode(
 		return drainErr
 	}
 
-	removeErr := p.removeReplacementTarget(
+	return p.removeReplacementTarget(
 		ctx, clients, hzProvider, oldServer, oldIP, role, drained,
-	)
-	if removeErr != nil {
-		return removeErr
-	}
-
-	// Provision the replacement server with the new type and let it rejoin.
-	newServer, createErr := p.createReplacementServer(
-		ctx,
-		hzProvider,
-		clusterName,
-		role,
-		infra,
-		prepared.imageID,
-	)
-	if createErr != nil {
-		return createErr
-	}
-
-	return p.configureAndWaitReplacement(
-		ctx,
-		clients.nodes,
-		hzProvider,
-		clusterName,
-		oldServer,
-		newServer,
-		role,
-		prepared.floatingIPID,
 	)
 }
 
@@ -623,10 +641,9 @@ func (p *Provisioner) uncordonAfterFailure(
 	}
 }
 
-// createReplacementServer provisions a single new server for the role. The index
-// is computed after the outgoing server was deleted, so its freed slot is the
-// lowest available index and the replacement reclaims the removed node's name
-// rather than allocating a higher one (#5312).
+// createReplacementServer provisions a single new server for the role on the lowest
+// free index (#5312). A control plane reclaims the name of the server deleted before
+// it. A worker joins while the outgoing one still runs, so it takes the next free name.
 func (p *Provisioner) createReplacementServer(
 	ctx context.Context,
 	hzProvider *hetzner.Provider,

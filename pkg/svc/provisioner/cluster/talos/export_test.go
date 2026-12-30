@@ -89,6 +89,13 @@ func (p *Provisioner) RemoveHetznerNodesForTest(
 	return p.removeHetznerNodes(ctx, clusterName, role, count, result)
 }
 
+// OutgoingWorkersForTest exposes the choice of workers a scale-down removes.
+func OutgoingWorkersForTest(
+	existing []*hcloud.Server, desiredType string, ready map[string]bool, count int,
+) []*hcloud.Server {
+	return outgoingWorkers(existing, desiredType, ready, count)
+}
+
 // RollingReplaceSingleNodeForTest exposes the destructive replacement boundary.
 func (p *Provisioner) RollingReplaceSingleNodeForTest(
 	ctx context.Context, clientset kubernetes.Interface, storage dynamic.Interface,

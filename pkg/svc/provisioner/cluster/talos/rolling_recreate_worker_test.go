@@ -1,0 +1,98 @@
+package talosprovisioner_test
+
+import (
+	"io"
+	"net"
+	"net/http"
+	"testing"
+
+	"github.com/devantler-tech/ksail/v7/pkg/apis/cluster/v1alpha1"
+	"github.com/devantler-tech/ksail/v7/pkg/svc/provider/hetzner"
+	talosprovisioner "github.com/devantler-tech/ksail/v7/pkg/svc/provisioner/cluster/talos"
+	"github.com/hetznercloud/hcloud-go/v2/hcloud"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+// A worker type that sells out must not cost the cluster a worker.
+func TestRollingReplaceSingleNode_WorkerStaysWhenReplacementCannotBeCreated(t *testing.T) {
+	t.Parallel()
+
+	transport := &preparedReplacementTransport{}
+	cloudClient := hcloud.NewClient(
+		hcloud.WithToken("test-token"), hcloud.WithEndpoint("https://prepare.invalid"),
+		hcloud.WithHTTPClient(&http.Client{Transport: transport}),
+	)
+	provisioner := newClientErrProvisioner(t).
+		WithTalosConfigsForTest(loadConfigs(t)).
+		WithTalosOptions(v1alpha1.OptionsTalos{SchematicID: "test-schematic", Version: "v1.13.3"}).
+		WithHetznerOptions(v1alpha1.OptionsHetzner{Location: "fsn1", WorkerServerType: "cx33"}).
+		WithSnapshotManager(hetzner.NewSnapshotManager(cloudClient, io.Discard))
+	server := &hcloud.Server{ID: 1, Name: poolServerOne}
+	server.PublicNet.IPv4.IP = net.ParseIP("10.0.1.1")
+	harness := newPoolServerHarness(append(threeCopies(),
+		guardVolumeObject("attached", "healthy"), guardCopy(poolServerOne))...)
+	harness.clientset.ClearActions()
+
+	err := provisioner.RollingReplaceSingleNodeForTest(
+		t.Context(), harness.clientset, harness.storage, hetzner.NewProvider(cloudClient),
+		"scale-cluster", talosprovisioner.RoleWorker, server,
+	)
+
+	require.ErrorContains(t, err, "fixture stops after observing prepared image")
+	assert.Equal(t, []string{"GET /images", "GET /servers", "POST /servers"}, transport.events,
+		"the new worker must be created before the outgoing one is deleted")
+	assert.Empty(t, harness.clientset.Actions(), "the outgoing worker must stay in service")
+}
+
+func TestOutgoingWorkers(t *testing.T) {
+	t.Parallel()
+
+	worker := func(name, serverType string) *hcloud.Server {
+		return &hcloud.Server{Name: name, ServerType: &hcloud.ServerType{Name: serverType}}
+	}
+	old1, old2, old3 := worker("w-1", "old"), worker("w-2", "old"), worker("w-3", "old")
+	new4 := worker("w-4", "new")
+	allReady := map[string]bool{"w-1": true, "w-2": true, "w-3": true, "w-4": true}
+
+	for _, testCase := range []struct {
+		name     string
+		existing []*hcloud.Server
+		desired  string
+		ready    map[string]bool
+		count    int
+		want     []*hcloud.Server
+	}{
+		{
+			name: "one type: the last names go", existing: []*hcloud.Server{old1, old2, old3},
+			desired: "old", ready: allReady, count: 2, want: []*hcloud.Server{old3, old2},
+		},
+		{
+			name:     "a stopped replacement: the old type goes",
+			existing: []*hcloud.Server{old1, old2, old3, new4},
+			desired:  "new", ready: allReady, count: 1, want: []*hcloud.Server{old3},
+		},
+		{
+			name:     "the new worker is not Ready: it goes",
+			existing: []*hcloud.Server{old1, old2, old3, new4},
+			desired:  "new", ready: map[string]bool{"w-1": true, "w-2": true, "w-3": true},
+			count: 1, want: []*hcloud.Server{new4},
+		},
+		{
+			name:     "more than the old ones go: the new type follows",
+			existing: []*hcloud.Server{old1, new4},
+			desired:  "new", ready: allReady, count: 2, want: []*hcloud.Server{old1, new4},
+		},
+	} {
+		t.Run(testCase.name, func(t *testing.T) {
+			t.Parallel()
+
+			before := append([]*hcloud.Server{}, testCase.existing...)
+
+			assert.Equal(t, testCase.want, talosprovisioner.OutgoingWorkersForTest(
+				testCase.existing, testCase.desired, testCase.ready, testCase.count,
+			))
+			assert.Equal(t, before, testCase.existing, "the inventory must not be reordered")
+		})
+	}
+}
