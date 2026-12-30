@@ -141,11 +141,12 @@ See [Secret Management](/guides/secret-management/) and [Configuration](/configu
 ## 3. Provision a cluster in GitHub Actions
 
 The gate above needs no cluster, so it only installs KSail with `setup-ksail-cli`. When a job *does* need
-one — integration tests, smoke tests, a per-PR preview — the `ksail-cluster` composite action sets up KSail, caches Helm charts and mirror-registry images
-between runs, and runs `init` + `create` in one step:
+one — integration tests, smoke tests, a per-PR preview — the
+[KSail Cluster](https://github.com/devantler-tech/ksail-cluster-action) action installs KSail and creates the
+cluster in one step. It also keeps Helm charts and mirror-registry images between runs:
 
 ```yaml
-- uses: devantler-tech/ksail/.github/actions/ksail-cluster@v7.228.3
+- uses: devantler-tech/ksail-cluster-action@v1.0.0
   with:
     distribution: K3s
 ```
@@ -155,7 +156,7 @@ can talk to it with any tool. For a custom path, pass `--kubeconfig` in `args`.
 The action does not read the output path from the config file.
 
 > [!NOTE]
-> Pin the action with a release tag or commit SHA. Use `ksail-version: "7.228.3"` to pin the CLI too.
+> Pin the action with a release tag or commit SHA. Set `ksail-version`, such as `"7.231.0"`, to pin the CLI too.
 
 <Tabs>
   <TabItem label="Integration tests">
@@ -165,7 +166,7 @@ The action does not read the output path from the config file.
         runs-on: ubuntu-latest
         steps:
           - uses: actions/checkout@v7
-          - uses: devantler-tech/ksail/.github/actions/ksail-cluster@v7.228.3
+          - uses: devantler-tech/ksail-cluster-action@v1.0.0
             id: cluster
             with:
               distribution: K3s
@@ -184,7 +185,7 @@ The action does not read the output path from the config file.
     Keep the checked-in config and Kustomization by skipping initialization.
 
     ```yaml
-    - uses: devantler-tech/ksail/.github/actions/ksail-cluster@v7.228.3
+    - uses: devantler-tech/ksail-cluster-action@v1.0.0
       with:
         distribution: K3s
         init: "false"
@@ -195,18 +196,12 @@ The action does not read the output path from the config file.
     ```
   </TabItem>
   <TabItem label="Security scanning">
-    After checkout, scan an existing K3s project and upload results to GitHub Code Scanning.
+    A scan needs no cluster. After checkout, scan your project and upload the results to GitHub Code Scanning.
     Grant the job `contents: read` and `security-events: write`.
 
     ```yaml
-    - uses: devantler-tech/ksail/.github/actions/ksail-cluster@v7.228.3
-      with:
-        distribution: K3s
-        init: "false"
-        scan: "true"
-        scan-framework: nsa,mitre
-        scan-format: sarif
-        scan-output: results.sarif
+    - uses: devantler-tech/.github/actions/setup-ksail-cli@v28.19.0
+    - run: ksail workload scan --framework nsa,mitre --format sarif --output results.sarif
     - uses: github/codeql-action/upload-sarif@v4
       with:
         sarif_file: results.sarif
@@ -218,7 +213,7 @@ The action does not read the output path from the config file.
 
 | Input | Default | Description |
 |-------|---------|-------------|
-| `distribution` | `Vanilla` | Distribution to provision (Vanilla, K3s, Talos, VCluster, KWOK) |
+| `distribution` | `Vanilla` | Distribution to provision (Vanilla, K3s, Talos, VCluster) |
 | `provider` | `Docker` | Infrastructure provider; cloud providers need credentials via env vars (`HCLOUD_TOKEN`, `OMNI_SERVICE_ACCOUNT_KEY`) |
 | `ksail-version` | `latest` | Pin a released KSail version for reproducible pipelines |
 | `args` | — | Extra arguments for `project init`, or for `cluster create` if init is skipped |
@@ -226,16 +221,14 @@ The action does not read the output path from the config file.
 | `init` | `true` | Run `project init --force`. Set to `false` to keep existing files. |
 | `cache` | `true` | Cache Helm charts and mirror registry volumes between runs |
 | `sops-age-key` | — | SOPS age key for decrypting secrets during Flux setup |
-| `validate` / `scan` | `false` | Pre-create manifest validation and Kubescape scanning |
+| `validate` | `false` | Check the manifests before the cluster is created |
 | `push` / `reconcile` | `false` | GitOps push and reconcile after create |
-| `delete` | `false` | Attempt cleanup inside the action, before the next job step |
 
-See the [action source](https://github.com/devantler-tech/ksail/tree/main/.github/actions/ksail-cluster)
-for the complete input list, including scan thresholds and host customization.
+The [action's own page](https://github.com/devantler-tech/ksail-cluster-action#inputs) lists every input.
 
 > [!TIP]
-> If a later step uses the cluster, [clean up after that step](/guides/pr-preview-clusters/#failure-path-manual-cleanup).
-> Otherwise use `delete: "true"`. Check for leftover cloud resources if a job is interrupted.
+> A cluster in Docker disappears with the runner. A cluster on Hetzner or Omni keeps running, so
+> [delete it in a last step](/guides/pr-preview-clusters/#failure-path-manual-cleanup).
 
 ## Beyond GitHub Actions
 
