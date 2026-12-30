@@ -37,10 +37,16 @@ func TestRegenerateGoNoticesKeepsGenerationApartFromWriteAuthority(t *testing.T)
 		map[string]string{"contents": "read", "pull-requests": "read"},
 		regenerate.Permissions,
 	)
+	assert.Equal(t, "github.ref != format('refs/heads/{0}', github.event.repository.default_branch) && "+
+		"startsWith(github.ref, 'refs/heads/dependabot/go_modules/')", regenerate.If)
+	setup := findHarnessStep(t, regenerate.Steps, "⚙️ Setup Go")
+	assert.Equal(t, false, setup.With["cache"])
 
 	for _, step := range regenerate.Steps {
 		assert.Falsef(t, strings.HasPrefix(step.Uses, mintAction),
 			"step %q must not mint a write token beside the generator", step.Name)
+		assert.NotContains(t, step.Uses, "actions/cache")
+		assert.NotContains(t, step.Uses, "/restore-go-modules@")
 	}
 }
 

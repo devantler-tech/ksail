@@ -38,6 +38,10 @@ jobs:
   regenerate:
     name: 🧾 Regenerate notices
     needs: [synchronize]
+    # Keep dependency execution in the Dependabot branch's cache scope.
+    if: >-
+      github.ref != format('refs/heads/{0}', github.event.repository.default_branch) &&
+      startsWith(github.ref, 'refs/heads/dependabot/go_modules/')
     runs-on: ubuntu-latest
     timeout-minutes: 45
     # This job compiles and runs code from the bumped dependency graph, exactly as
@@ -127,9 +131,6 @@ jobs:
         with:
           go-version-file: go.mod
           cache: false
-
-      - name: ♻️ Restore Go modules
-        uses: devantler-tech/ksail/.github/actions/restore-go-modules@93412f612d35018a21eafd7cf28b523b92f5038a
 
       - name: 🧾 Regenerate Go notices
         # The audited owner is the only writer. Its hosted-run guard admits update
