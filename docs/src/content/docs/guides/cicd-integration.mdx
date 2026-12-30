@@ -55,6 +55,8 @@ Save this file as `.github/workflows/check-manifests.yaml`. It needs no secrets 
 
 The [`setup-ksail-cli`](https://github.com/devantler-tech/.github/tree/main/actions/setup-ksail-cli)
 action installs the newest KSail and checks the download. Set its `version` input to stay on one version.
+If your project lists its tools in `mise.toml`, use [`mise-action`](https://github.com/jdx/mise-action) instead:
+it installs the KSail version [from that file](/installation/#mise-linuxmacoswindows).
 
 :::note[New project?]
 `scan` fails with `no resources found to scan` until the project has an app, so that a check that looked at
