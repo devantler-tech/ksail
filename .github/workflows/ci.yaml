@@ -1751,7 +1751,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [0, 1]
+        shard: [0, 1, 2, 3]
     steps:
       - name: 📄 Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -1809,21 +1809,25 @@ jobs:
           hist_before="$(sha256sum "$sandbox/.ksail/switch-history.json" | cut -d' ' -f1)"
           tree_before="$(find "$sandbox/.kube" "$sandbox/.ksail" | sort)"
 
-          # Keep the original ./... package set. The hosted profile in #8898
-          # put cluster, Kubescape and Talos on the same alternating shard.
+          # Keep the original ./... package set. Split the longest packages
+          # identified in the hosted profiles across the four ARM shards.
           discovery_start=$SECONDS
           if ! HOME="$sandbox" go list ./... >"$sandbox/packages" 2>"$sandbox/package-errors.log"; then
             echo "::error::Home isolation was not verified: Go package discovery failed."
             exit 1
           fi
           LC_ALL=C sort "$sandbox/packages" >"$sandbox/sorted-packages"
+          inventory_sha256="$(sha256sum "$sandbox/sorted-packages" | cut -d' ' -f1)"
+          printf 'Home isolation package inventory SHA-256 %s\n' "$inventory_sha256"
           index=0
           shard_packages=()
           while IFS= read -r package; do
-            package_shard=$((index % 2))
+            package_shard=$((index % 4))
             case "$package" in
-              github.com/devantler-tech/ksail/v7/pkg/cli/cmd/cluster|github.com/devantler-tech/ksail/v7/pkg/client/helm)
-                package_shard=1 ;;
+              */pkg/cli/cmd/cluster) package_shard=0 ;;
+              */pkg/cli/cmd/workload) package_shard=1 ;;
+              */pkg/client/kubescape) package_shard=2 ;;
+              */pkg/svc/provisioner/cluster/talos) package_shard=3 ;;
             esac
             if (( package_shard == HOME_ISOLATION_SHARD )); then
               # Go starts tests in argument order. Run the longest packages
@@ -1842,6 +1846,7 @@ jobs:
           fi
           printf 'Home isolation shard %s checks %s of %s packages\n' \
             "$HOME_ISOLATION_SHARD" "${#shard_packages[@]}" "$index"
+          printf 'Home isolation package %s\n' "${shard_packages[@]}"
 
           discovery_seconds=$((SECONDS - discovery_start))
 

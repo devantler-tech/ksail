@@ -1,9 +1,12 @@
 package ciharness_test
 
 import (
+	"crypto/sha256"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -20,19 +23,23 @@ type homeGuardCase struct {
 }
 
 const (
-	homeGuardFirstShard = "test\n-count=1\n-json\n" +
-		"github.com/devantler-tech/ksail/v7/pkg/svc/provisioner/cluster/talos\n" +
-		"github.com/devantler-tech/ksail/v7/pkg/cli/cmd/workload\n" +
-		"github.com/devantler-tech/ksail/v7/internal/ciharness\n" +
-		"github.com/devantler-tech/ksail/v7/pkg/client/oci\n"
-	homeGuardSecondShard = "test\n-count=1\n-json\n" +
-		"github.com/devantler-tech/ksail/v7/pkg/client/kubescape\n" +
-		"github.com/devantler-tech/ksail/v7/pkg/cli/cmd/cluster\n" +
-		"github.com/devantler-tech/ksail/v7/internal/gonotices\n" +
-		"github.com/devantler-tech/ksail/v7/pkg/cli/cmd/tenant\n" +
-		"github.com/devantler-tech/ksail/v7/pkg/client/docker\n" +
-		"github.com/devantler-tech/ksail/v7/pkg/client/helm\n" +
-		"github.com/devantler-tech/ksail/v7/pkg/svc/provider\n"
+	homeGuardTestArgs      = "test\n-count=1\n-json\n"
+	homeGuardPackagePrefix = "github.com/devantler-tech/ksail/v7/"
+	homeGuardFirstShard    = homeGuardTestArgs +
+		homeGuardPackagePrefix + "pkg/cli/cmd/cluster\n" +
+		homeGuardPackagePrefix + "internal/ciharness\n" +
+		homeGuardPackagePrefix + "pkg/client/oci\n"
+	homeGuardSecondShard = homeGuardTestArgs +
+		homeGuardPackagePrefix + "pkg/cli/cmd/workload\n" +
+		homeGuardPackagePrefix + "internal/gonotices\n" +
+		homeGuardPackagePrefix + "pkg/client/docker\n" +
+		homeGuardPackagePrefix + "pkg/svc/provider\n"
+	homeGuardThirdShard = homeGuardTestArgs +
+		homeGuardPackagePrefix + "pkg/client/kubescape\n" +
+		homeGuardPackagePrefix + "pkg/client/helm\n"
+	homeGuardFourthShard = homeGuardTestArgs +
+		homeGuardPackagePrefix + "pkg/svc/provisioner/cluster/talos\n" +
+		homeGuardPackagePrefix + "pkg/cli/cmd/tenant\n"
 )
 
 // TestHomeIsolationGuardWorkflow executes the actual workflow fence. A failed command must not
@@ -211,12 +218,17 @@ func TestHomeIsolationGuardPackageShards(t *testing.T) {
 	step := findHarnessStep(t, job.Steps, "🏠 Verify tests never touch the real home directory")
 	assert.Equal(t, map[string]any{
 		"fail-fast": false,
-		"matrix":    map[string]any{"shard": []any{0, 1}},
+		"matrix":    map[string]any{"shard": []any{0, 1, 2, 3}},
 	}, job.Strategy)
+	assert.Contains(t, workflow.Jobs["require-checks-in-pr"].Needs, "home-isolation")
 	assert.Equal(t, "${{ matrix.shard }}", step.Env["HOME_ISOLATION_SHARD"])
 	assert.Equal(t, "0", step.Env["CGO_ENABLED"], "the tests must link like the released program")
 
-	for shard, want := range []string{homeGuardFirstShard, homeGuardSecondShard} {
+	var inventory, tested []string
+
+	for shard, want := range []string{
+		homeGuardFirstShard, homeGuardSecondShard, homeGuardThirdShard, homeGuardFourthShard,
+	} {
 		command, fixture := homeIsolationGuardCommand(t, step.Run, "", "", 0)
 		command.Env = append(command.Env, "HOME_ISOLATION_SHARD="+strconv.Itoa(shard))
 
@@ -226,12 +238,42 @@ func TestHomeIsolationGuardPackageShards(t *testing.T) {
 
 		directory, err := os.OpenRoot(fixture)
 		require.NoError(t, err)
+		t.Cleanup(func() { require.NoError(t, directory.Close()) })
 
 		args, err := directory.ReadFile("arguments")
-		require.NoError(t, directory.Close())
 		require.NoError(t, err)
-		assert.Equal(t, want, string(args))
+		assert.Equal(t, want, string(args), "shard %d must run its longest package first", shard)
+		shardPackages := strings.Fields(strings.TrimPrefix(string(args), homeGuardTestArgs))
+		tested = append(tested, shardPackages...)
+
+		discovery, err := directory.ReadFile("discovered-packages")
+		require.NoError(t, err)
+		discovered := strings.Fields(string(discovery))
+		slices.Sort(discovered)
+
+		if shard == 0 {
+			inventory = discovered
+		}
+
+		require.Equal(t, inventory, discovered, "every shard must discover the same package inventory")
+		digest := sha256.Sum256([]byte(strings.Join(discovered, "\n") + "\n"))
+		wantMarkers := []string{fmt.Sprintf("Home isolation package inventory SHA-256 %x", digest)}
+		for _, pkg := range shardPackages {
+			wantMarkers = append(wantMarkers, "Home isolation package "+pkg)
+		}
+
+		var logged []string
+
+		for line := range strings.SplitSeq(string(output), "\n") {
+			if strings.HasPrefix(line, "Home isolation package ") {
+				logged = append(logged, line)
+			}
+		}
+
+		assert.Equal(t, wantMarkers, logged, "shard %d must log its inventory digest and tested packages", shard)
 	}
+
+	assert.ElementsMatch(t, inventory, tested, "every discovered package must be tested exactly once")
 }
 
 func TestHomeIsolationGuardRefusesFailedPackageDiscovery(t *testing.T) {
@@ -299,7 +341,8 @@ func exerciseHomeIsolationGuard(t *testing.T, script string, test homeGuardCase)
 
 	hashCalls, readErr := directory.ReadFile("hash-calls")
 	require.NoError(t, readErr)
-	assert.Equal(t, 4, strings.Count(string(hashCalls), "hash\n"))
+	assert.Equal(t, []string{"config", "switch-history.json", "sorted-packages", "config", "switch-history.json"},
+		strings.Fields(string(hashCalls)))
 
 	for _, name := range []string{"tmp", "real-home"} {
 		entries, readErr := os.ReadDir(filepath.Join(fixture, name))
@@ -390,7 +433,7 @@ func homeIsolationGuardCommand(
 	// GNU coreutils; both backends still calculate the real canary digests.
 	writeExecutableStub(t, filepath.Join(fixture, "bin", "sha256sum"), `#!/usr/bin/env bash
 set -euo pipefail
-printf 'hash\n' >> "$HOME_GUARD_FIXTURE/hash-calls"
+printf '%s\n' "${1##*/}" >> "$HOME_GUARD_FIXTURE/hash-calls"
 if [[ "$HOME_GUARD_HASH_KIND" == shasum ]]; then
   exec "$HOME_GUARD_HASH" -a 256 "$@"
 fi
@@ -447,7 +490,8 @@ case "$1" in
     printf 'github.com/devantler-tech/ksail/v7/%s\n' \
       pkg/client/kubescape internal/ciharness pkg/client/helm internal/gonotices \
       pkg/client/docker pkg/cli/cmd/cluster pkg/client/oci pkg/cli/cmd/tenant \
-      pkg/svc/provisioner/cluster/talos pkg/cli/cmd/workload pkg/svc/provider
+      pkg/svc/provisioner/cluster/talos pkg/cli/cmd/workload pkg/svc/provider |
+      tee "$HOME_GUARD_FIXTURE/discovered-packages"
     ;;
   test)
     [[ "$HOME" == "$HOME_GUARD_FIXTURE"/tmp/* ]] || {
