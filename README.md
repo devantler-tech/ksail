@@ -93,6 +93,8 @@ Review the cluster name and confirm deletion when prompted. Project files remain
 Continue with the [quickstart guide](https://ksail.devantler.tech/start/quickstart/) to deploy an application.
 The [reader reference](docs/reader-reference.md) covers local setup details, cloud providers and optional
 [AI assistant plugins](docs/reader-reference.md#ai-assistant-plugins).
+The [plain-text documentation index](https://ksail.devantler.tech/llms.txt) helps AI assistants find the guides,
+configuration reference, and commands.
 
 ## Community & support
 
