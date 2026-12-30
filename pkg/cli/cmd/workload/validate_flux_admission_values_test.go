@@ -206,45 +206,158 @@ data:
   environment: '${environment:=production}'
 `
 
-// The value that a parent fills in is not written in the cluster's files, so the
-// workload keeps its own fallback.
-func TestValidateFluxAdmissionKeepsFallbackForForwardedValue(t *testing.T) {
+// A ConfigMap source with a forwarded reference still leaves the value unknown.
+func TestValidateFluxAdmissionKeepsFallbackForForwardedConfigMapValue(t *testing.T) {
 	t.Parallel()
 
-	for _, source := range []string{"ConfigMap", "child Kustomization"} {
-		t.Run(source, func(t *testing.T) {
+	files := map[string]string{
+		"clusters/prod/kustomization.yaml": kustomizationOf("policy.yaml", "parent.yaml"),
+		"clusters/prod/policy.yaml":        requireProductionSettingsPolicy,
+		"clusters/prod/parent.yaml": fluxKustomization(
+			"parent", "flux-system", "./settings", stageSubstitution("staging"),
+		),
+		"settings/apps.yaml": fluxKustomization(
+			"apps", "flux-system", "./apps", variablesFrom("ConfigMap"),
+		),
+		"settings/kustomization.yaml": kustomizationOf("apps.yaml", "variables.yaml"),
+		"settings/variables.yaml": variablesSource(
+			"ConfigMap", "data:\n  environment: '${STAGE:=production}'\n",
+		),
+		"apps/kustomization.yaml": kustomizationOf("settings.yaml"),
+		"apps/settings.yaml":      environmentSettingsConfig,
+	}
+
+	_, err := runBindingValidate(t, writeTree(t, files))
+	require.NoError(t, err)
+}
+
+func stageSubstitution(stage string) string {
+	return "  postBuild:\n    substitute:\n      STAGE: " + stage + "\n"
+}
+
+func forwardedInlineAdmissionTree(
+	parentPostBuild, fallback string,
+	throughIntermediate bool,
+) map[string]string {
+	files := map[string]string{
+		"clusters/prod/kustomization.yaml": kustomizationOf("policy.yaml", "parent.yaml"),
+		"clusters/prod/policy.yaml":        requireProductionSettingsPolicy,
+		"clusters/prod/parent.yaml": fluxKustomization(
+			"parent", "flux-system", "./settings", parentPostBuild,
+		),
+		"apps/kustomization.yaml": kustomizationOf("settings.yaml"),
+		"apps/settings.yaml": strings.Replace(
+			environmentSettingsConfig, "${environment:=production}", "${environment:="+fallback+"}", 1,
+		),
+	}
+
+	childDir, childStage := "settings", "STAGE"
+	if throughIntermediate {
+		files["settings/kustomization.yaml"] = kustomizationOf("intermediate.yaml")
+		files["settings/intermediate.yaml"] = fluxKustomization(
+			"intermediate", "flux-system", "./nested",
+			"  postBuild:\n    substitute:\n      FORWARDED_STAGE: '${STAGE}'\n",
+		)
+		childDir, childStage = "nested", "FORWARDED_STAGE"
+	}
+
+	files[childDir+"/kustomization.yaml"] = kustomizationOf("apps.yaml")
+	files[childDir+"/apps.yaml"] = fluxKustomization(
+		"apps", "flux-system", "./apps",
+		"  postBuild:\n    substitute:\n      environment: '${"+childStage+"}'\n",
+	)
+
+	return files
+}
+
+func TestValidateFluxAdmissionUsesForwardedInlineValue(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name                string
+		stage               string
+		fallback            string
+		throughIntermediate bool
+		wantViolation       bool
+	}{
+		{name: "one parent admits", stage: "production", fallback: "staging"},
+		{name: "one parent violates", stage: "staging", fallback: "production", wantViolation: true},
+		{name: "two parents admit", stage: "production", fallback: "staging", throughIntermediate: true},
+		{
+			name:                "two parents violate",
+			stage:               "staging",
+			fallback:            "production",
+			throughIntermediate: true,
+			wantViolation:       true,
+		},
+	}
+
+	for _, testCase := range cases {
+		t.Run(testCase.name, func(t *testing.T) {
 			t.Parallel()
 
-			files := map[string]string{
-				"clusters/prod/kustomization.yaml": kustomizationOf("policy.yaml", "parent.yaml"),
-				"clusters/prod/policy.yaml":        requireProductionSettingsPolicy,
-				"clusters/prod/parent.yaml": fluxKustomization(
-					"parent",
-					"flux-system",
-					"./settings",
-					"  postBuild:\n    substitute:\n      STAGE: staging\n",
-				),
-				"settings/apps.yaml": fluxKustomization(
-					"apps", "flux-system", "./apps", variablesFrom("ConfigMap"),
-				),
-				"settings/kustomization.yaml": kustomizationOf("apps.yaml", "variables.yaml"),
-				"settings/variables.yaml": variablesSource(
-					"ConfigMap", "data:\n  environment: '${STAGE:=production}'\n",
-				),
-				"apps/kustomization.yaml": kustomizationOf("settings.yaml"),
-				"apps/settings.yaml":      environmentSettingsConfig,
-			}
-			if source == "child Kustomization" {
-				files["settings/apps.yaml"] = fluxKustomization(
-					"apps", "flux-system", "./apps",
-					"  postBuild:\n    substitute:\n      environment: '${STAGE:=production}'\n",
-				)
+			files := forwardedInlineAdmissionTree(
+				stageSubstitution(testCase.stage), testCase.fallback, testCase.throughIntermediate,
+			)
+			_, err := runBindingValidate(t, writeTree(t, files))
+			if testCase.wantViolation {
+				require.ErrorIs(t, err, workload.ErrKyvernoPolicyViolation)
+				require.ErrorContains(t, err, "Production settings must use the production environment")
+				require.ErrorContains(t, err, "clusters/prod")
+
+				return
 			}
 
-			_, err := runBindingValidate(t, writeTree(t, files))
 			require.NoError(t, err)
 		})
 	}
+}
+
+func TestValidateFluxAdmissionKeepsFallbackForUnresolvedInlineForwarding(t *testing.T) {
+	t.Parallel()
+
+	files := forwardedInlineAdmissionTree(
+		variablesFrom("Secret")+"    substitute:\n      OTHER: harmless\n", "production", true,
+	)
+	files["clusters/prod/kustomization.yaml"] = kustomizationOf("policy.yaml", "parent.yaml", "variables.yaml")
+	files["clusters/prod/variables.yaml"] = variablesSource(
+		"Secret", "stringData:\n  STAGE: ENC[fixture]\n",
+	)
+
+	_, err := runBindingValidate(t, writeTree(t, files))
+	require.NoError(t, err, "an unreadable source stays unknown through both parents")
+}
+
+func TestValidateFluxAdmissionKeepsFallbackForOptedOutChild(t *testing.T) {
+	t.Parallel()
+
+	files := forwardedInlineAdmissionTree(stageSubstitution("staging"), "production", false)
+	files["settings/apps.yaml"] = strings.Replace(
+		files["settings/apps.yaml"],
+		"metadata:\n",
+		"metadata:\n  annotations:\n    kustomize.toolkit.fluxcd.io/substitute: disabled\n",
+		1,
+	)
+
+	_, err := runBindingValidate(t, writeTree(t, files))
+	require.NoError(t, err, "the parent does not substitute into the opted-out child")
+}
+
+func TestValidateFluxAdmissionKeepsFallbackForAmbiguousInlineForwarding(t *testing.T) {
+	t.Parallel()
+
+	files := forwardedInlineAdmissionTree(stageSubstitution("staging"), "production", false)
+	files["clusters/prod/kustomization.yaml"] = kustomizationOf("policy.yaml", "parent.yaml", "second.yaml")
+	files["clusters/prod/second.yaml"] = fluxKustomization(
+		"second", "flux-system", "./settings", stageSubstitution("preview"),
+	)
+
+	_, err := runBindingValidate(t, writeTree(t, files))
+	require.NoError(t, err, "disagreeing active parents leave the forwarded value unknown")
+
+	files["clusters/prod/second.yaml"] += "  suspend: true\n"
+	_, err = runBindingValidate(t, writeTree(t, files))
+	require.ErrorIs(t, err, workload.ErrKyvernoPolicyViolation, "the only active parent supplies staging")
 }
 
 func TestValidateFluxAdmissionIgnoresPossiblyMutatedSourceValues(t *testing.T) {

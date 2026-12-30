@@ -41,9 +41,7 @@ func (v *kustomizationValidator) fluxAdmissionApplications(ctx context.Context) 
 	return applications, nil
 }
 
-// clusterFluxApplications returns the values that each folder of one cluster gets. Only
-// what is written in the cluster's files counts as a value: one that a parent
-// Kustomization or a mutation policy fills in stays unknown.
+// clusterFluxApplications returns values supplied by the files of one cluster.
 func (v *kustomizationValidator) clusterFluxApplications(
 	ctx context.Context,
 	root string,
@@ -75,10 +73,28 @@ func (v *kustomizationValidator) clusterFluxApplications(
 		engine = newKyvernoEngine(split, v.apiCallResponses)
 	}
 
+	return v.collectFluxApplications(root, reached, deliveries, written, sources, engine), nil
+}
+
+func (v *kustomizationValidator) collectFluxApplications(
+	root string,
+	reached []string,
+	deliveries map[string]fluxDelivery,
+	written map[string][]map[string]any,
+	sources []map[string]any,
+	engine *kyvernopolicy.Engine,
+) map[string][]fluxAdmissionApplication {
 	cluster := relativeTo(v.dirPath, root)
 	applications := map[string][]fluxAdmissionApplication{}
+	parentCount := activeFluxParentCount(reached, deliveries)
+	// Folders are visited breadth-first, so the single parent of an unambiguous
+	// folder is visited before that folder. The root has no known parent values.
+	parents := map[string]map[string]string{root: nil}
 
 	for _, dir := range reached {
+		parentValues, knownChain := parents[dir]
+		rendered := v.renderForwardedFluxDocuments(dir, parentValues)
+
 		for target, kustomizations := range deliveries[dir].applies {
 			for _, kustomization := range kustomizations {
 				if !isActive(kustomization) {
@@ -86,15 +102,62 @@ func (v *kustomizationValidator) clusterFluxApplications(
 				}
 
 				source := writtenFluxKustomization(kustomization, written[dir], engine)
+				candidate := writtenFluxKustomization(kustomization, rendered, nil)
+				forwarded := forwardedFluxValues(source, candidate, parentValues)
+				values := fluxAdmissionValues(source, sources, engine, forwarded)
 				applications[target] = append(applications[target], fluxAdmissionApplication{
 					cluster: cluster,
-					values:  fluxAdmissionValues(source, sources, engine),
+					values:  values,
 				})
+
+				// With mutation policies, the offline graph cannot establish what
+				// a parent delivered after admission. Keep the existing fallback.
+				if engine == nil && source != nil && knownChain && target != root &&
+					parentCount[target] == 1 {
+					parents[target] = values
+				}
 			}
 		}
 	}
 
-	return applications, nil
+	return applications
+}
+
+func activeFluxParentCount(reached []string, deliveries map[string]fluxDelivery) map[string]int {
+	counts := map[string]int{}
+	for _, dir := range reached {
+		for target, kustomizations := range deliveries[dir].applies {
+			for _, kustomization := range kustomizations {
+				if isActive(kustomization) {
+					counts[target]++
+				}
+			}
+		}
+	}
+
+	return counts
+}
+
+func (v *kustomizationValidator) renderForwardedFluxDocuments(
+	dir string,
+	values map[string]string,
+) []map[string]any {
+	binding := v.plan.bindings[dir]
+	if binding == nil || len(values) == 0 {
+		return nil
+	}
+
+	data, err := substituteFluxAdmission(binding.raw, values, nil)
+	if err != nil {
+		return nil
+	}
+
+	data, err = withCommonMetadata(data, binding.object)
+	if err != nil {
+		return nil
+	}
+
+	return decodeDocuments(data)
 }
 
 // writtenFluxDocuments returns the documents of dir before Flux substitutes anything in

@@ -36,6 +36,7 @@ func fluxAdmissionValues(
 	kustomization *kustomizev1.Kustomization,
 	documents []map[string]any,
 	engine *kyvernopolicy.Engine,
+	forwarded map[string]string,
 ) map[string]string {
 	values := map[string]string{}
 	if kustomization == nil || kustomization.Spec.PostBuild == nil {
@@ -65,6 +66,41 @@ func fluxAdmissionValues(
 	}
 
 	applyInlineFluxValues(values, kustomization.Spec.PostBuild.Substitute)
+	maps.Copy(values, forwarded)
+
+	return values
+}
+
+// forwardedFluxValues accepts a value only when every referenced input is known
+// and the expanded YAML still declares the resulting value as a string.
+func forwardedFluxValues(
+	written, rendered *kustomizev1.Kustomization,
+	parent map[string]string,
+) map[string]string {
+	if written == nil || rendered == nil || written.Spec.PostBuild == nil ||
+		rendered.Spec.PostBuild == nil || written.Spec.Path != rendered.Spec.Path ||
+		written.Spec.SourceRef != rendered.Spec.SourceRef || written.Spec.Suspend != rendered.Spec.Suspend {
+		return nil
+	}
+
+	values := map[string]string{}
+	for key, template := range written.Spec.PostBuild.Substitute {
+		renderedValue, present := rendered.Spec.PostBuild.Substitute[key]
+		if !present || !strings.Contains(template, "${") || strings.Contains(template, "$$") {
+			continue
+		}
+
+		allKnown := true
+		value, err := envsubst.Eval(template, func(name string) (string, bool) {
+			value, known := parent[name]
+			allKnown = allKnown && known
+
+			return value, true
+		})
+		if err == nil && allKnown && value == renderedValue && !isUnresolvedFluxValue(value) {
+			values[key] = strings.ReplaceAll(value, "\n", "")
+		}
+	}
 
 	return values
 }
