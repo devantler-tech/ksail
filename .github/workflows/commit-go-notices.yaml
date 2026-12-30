@@ -6,6 +6,11 @@ name: Commit Go Notices
 # get the token. A change here takes effect once the caller and the trust policy name its commit.
 on:
   workflow_call:
+    inputs:
+      head:
+        description: The Dependabot branch head used to regenerate the notices.
+        required: true
+        type: string
 
 permissions: {}
 
@@ -21,9 +26,56 @@ jobs:
       contents: read
       id-token: write # proves this job to the GitHub token broker (devantler-tech/monorepo ADR 0020)
     steps:
+      - name: Admit the synchronized branch head
+        id: admit-head
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          BRANCH: ${{ github.ref_name }}
+          DISPATCH_SHA: ${{ github.sha }}
+          HEAD_SHA: ${{ inputs.head }}
+        run: |
+          set -euo pipefail
+
+          refuse() {
+            echo "::error::$1"
+            exit 1
+          }
+
+          [[ "$REPO" == devantler-tech/ksail && "$BRANCH" =~ ^dependabot/go_modules/[A-Za-z0-9._/-]+$ &&
+            "$DISPATCH_SHA" =~ ^[0-9a-f]{40}$ && "$HEAD_SHA" =~ ^[0-9a-f]{40}$ ]] ||
+            refuse "Unexpected repository, branch or commit."
+          current_head="$(gh api "repos/${REPO}/git/ref/heads/${BRANCH}" --jq .object.sha)"
+          [[ "$current_head" == "$HEAD_SHA" ]] || refuse "The Dependabot branch moved after regeneration."
+
+          if [[ "$HEAD_SHA" != "$DISPATCH_SHA" ]]; then
+            merge="$(gh api "repos/${REPO}/commits/${HEAD_SHA}")"
+            base="$(jq -er --arg head "$HEAD_SHA" --arg dispatch "$DISPATCH_SHA" '
+              select(.sha == $head and .commit.verification.verified == true and
+                .committer.login == "web-flow" and .committer.id == 19864447 and .committer.type == "User" and
+                (.author.type == "Bot" and (
+                  (.author.login == "botantler-1[bot]" and .author.id == 185060876) or
+                  (.author.login == "botantler-2[bot]" and .author.id == 296234498))) and
+                (.parents | length == 2 and .[0].sha == $dispatch)) |
+              .parents[1].sha | select(type == "string" and test("^[0-9a-f]{40}$"))
+            ' <<<"$merge")" || refuse "The branch head is not a signed synchronization of the dispatched commit."
+
+            # Main may advance while the generator runs. Verify the merge imported a commit
+            # on main, then keep the exact generated-on head as the write precondition.
+            main="$(gh api "repos/${REPO}/git/ref/heads/main" --jq .object.sha)"
+            [[ "$main" =~ ^[0-9a-f]{40}$ ]] || refuse "Could not verify the current main commit."
+            status="$(gh api "repos/${REPO}/compare/${base}...${main}" --jq .status)"
+            [[ "$status" == identical || "$status" == ahead ]] ||
+              refuse "The synchronization base is not on main."
+          fi
+
+          printf 'head=%s\n' "$HEAD_SHA" >>"$GITHUB_OUTPUT"
+
       - name: 📄 Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ steps.admit-head.outputs.head }}
           persist-credentials: false
 
       - name: 📥 Download the regenerated notices
@@ -46,7 +98,7 @@ jobs:
           GH_TOKEN: ${{ steps.generate-token.outputs.token }}
           REPO: ${{ github.repository }}
           BRANCH: ${{ github.ref_name }}
-          HEAD_SHA: ${{ github.sha }}
+          HEAD_SHA: ${{ steps.admit-head.outputs.head }}
           COMMIT_MESSAGE: "chore(deps): regenerate Go notices"
           # One request carries the files as base64. The eight targets together
           # are about 50 MB, so the files go in several commits below this size.
