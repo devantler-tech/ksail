@@ -56,6 +56,7 @@ var (
 	errVolumesMissCopies = errors.New(
 		"volumes miss a copy, are being moved or do not report their health",
 	)
+	errLonghornAbsent       = errors.New("longhorn is not installed")
 	errLonghornTypesMissing = errors.New(
 		"the longhorn-system namespace exists but Longhorn's volumes cannot be listed; if Longhorn " +
 			"was uninstalled, delete that namespace",
