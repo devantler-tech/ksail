@@ -1,6 +1,6 @@
 ---
-title: Hetzner Provider
-description: Deploy production-ready Talos, K3s, or Vanilla (kubeadm) Kubernetes clusters on Hetzner Cloud servers with KSail.
+title: Talos, K3s and kubeadm on Hetzner Cloud
+description: Create a Talos, K3s, or kubeadm Kubernetes cluster on Hetzner Cloud with KSail. Follow the Talos quick start and check cloud costs before creating servers.
 ---
 
 The Hetzner provider creates Kubernetes cluster nodes as [Hetzner Cloud](https://www.hetzner.com/cloud/) servers. Nodes run Talos Linux (the default and most battle-tested path), or a standard Linux image bootstrapped into a native **K3s** or **Vanilla (kubeadm)** cluster via cloud-init. It provisions real cloud infrastructure with public IPs, private networking, load balancers, and persistent volumes — ideal for production-grade clusters and cloud testing.
@@ -23,53 +23,53 @@ The Hetzner provider is ideal when you:
 2. **API token** — Create one in the [Hetzner Cloud Console](https://console.hetzner.cloud/) → Project → Security → API Tokens (read/write permissions)
 3. **Talos ISO or Schematic** *(Talos distribution only)* — Either KSail's automatically tracked default x86 Talos ISO must be available in your Hetzner Cloud project (for ARM, look up the matching ISO ID in the Hetzner Cloud Console), or a [Talos factory schematic ID](https://factory.talos.dev) can be provided via `spec.cluster.talos.schematicId` so KSail builds the snapshot automatically. See [Talos options](/configuration/declarative-configuration/#distribution-and-tool-options).
 
-## Create a Talos cluster from archived bootstrap assets
+## Quick Start
 
-Talos clusters on Hetzner using Cilium can install three bootstrap
-components from a local directory.
+This example creates three Hetzner Cloud servers, one Talos control plane and two workers. Check the [current Hetzner Cloud prices](https://www.hetzner.com/cloud/) for the server type and location you use. Hetzner bills for the servers until you delete them in [step 5](#step-5-cleanup). Public IPv4 addresses and any load balancers or volumes you create may incur separate charges. [Hetzner billing FAQ](https://docs.hetzner.com/cloud/billing/faq/)
+
+### Step 1: Configure API Token
+
+Export `HCLOUD_TOKEN` in the shell where you will run KSail. See [Environment Variable](#environment-variable) for the command.
+
+### Step 2: Initialize Project
 
 ```bash
-ksail cluster create --bootstrap-assets /path/to/approved/bootstrap-assets \
-  --bootstrap-asset-sha256 "cilium.tgz=$CILIUM_SHA256" \
-  --bootstrap-asset-sha256 "gateway-api.yaml=$GATEWAY_SHA256" \
-  --bootstrap-asset-sha256 "hcloud-ccm.tgz=$HCLOUD_CCM_SHA256" \
-  --bootstrap-asset-sha256 "hetzner-bootstrap.json=$HETZNER_BINDING_SHA256"
+ksail project init \
+  --name my-hetzner-cluster \
+  --distribution Talos \
+  --provider Hetzner \
+  --control-planes 1 \
+  --workers 2
 ```
 
-Provide the release-pinned Cilium chart as `cilium.tgz`, the matching
-experimental Gateway API release bundle as `gateway-api.yaml`, and the
-release-pinned Hetzner cloud controller chart as `hcloud-ccm.tgz`. Include
-`hetzner-bootstrap.json` with the approved network ID, protected Talos snapshot
-ID, and private gateway. The IDs and address below are examples.
+This creates `ksail.yaml` and a `talos/` directory for Talos configuration patches.
 
-```json
-{"schema":1,"network_id":12344,"image_id":15780,"gateway":"10.77.0.5"}
+### Step 3: Create Cluster
+
+```bash
+ksail cluster create
 ```
 
-Supply lowercase SHA-256 digests from an independently trusted release or
-recovery record. KSail verifies the bytes against those pins and stages the
-verified files in a private directory before its first provider write. It
-then checks the release identities and reads the network and snapshot by
-exact ID. The network must match the target name, private subnet, and
-default route. The x86 snapshot must match the Talos version, schematic,
-and target name. If either prepared resource is absent or mismatched, this
-mode stops before creating a replacement network or contacting Image Factory.
-The cloud controller uses the approved network ID and leaves its routes under
-operator control. Cilium handles pod routing. A later `ksail cluster update`
-keeps that route setting. It uses the public chart repository only when another
-cloud controller setting changed. If GitOps manages that release, KSail leaves
-it alone. Earlier KSail versions turned the routes back on during an update.
-If that happened to your cluster, set the Helm value
-`env.HCLOUD_NETWORK_ROUTES_ENABLED.value` to the text `"false"` once on the
-`hcloud-cloud-controller-manager` release in `kube-system`. Later updates keep
-it.
+KSail creates Hetzner Cloud servers, boots them with Talos Linux, bootstraps Kubernetes, configures kubectl context, and installs the Hetzner Cloud Controller Manager and CSI driver.
 
-`ksail cluster delete` keeps the protected snapshot.
+### Step 4: Verify Cluster
 
-The target still needs an approved Talos boot image, Kubernetes and workload
-container images, and Hetzner API access. If the public image registries are
-unavailable, configure the targets to use an independently reachable mirror
-with the required images. Prepare any other enabled add-ons separately.
+```bash
+ksail cluster info
+kubectl get nodes -o wide
+kubectl get pods -n kube-system
+```
+
+### Step 5: Cleanup
+
+```bash
+ksail cluster delete
+```
+
+> [!WARNING]
+> This permanently deletes the cluster's servers and associated resources. Check the Hetzner Cloud Console for any resources you chose to keep, such as a retained snapshot, which can still incur charges.
+
+See the [successful Talos on Hetzner system test from 20 December 2026](https://github.com/devantler-tech/ksail/actions/runs/50583686497) for a recorded run and its cleanup.
 
 ## Configuration
 
@@ -119,7 +119,7 @@ spec:
       location: "fsn1"
       # Private network settings
       networkCidr: "10.0.0.0/16"
-      # Leave networkName unset: servers always join <cluster>-network
+      # Leave networkName unset. KSail refuses any other name than <cluster>-network
       # Optional: SSH key for server access (Talos API is primary)
       # sshKeyName: "my-key"
       # Optional: override the default env var name (default: HCLOUD_TOKEN)
@@ -383,50 +383,6 @@ KSail applies them through **two complementary mechanisms** so they are correct 
 
 Under the hood this is delivered via the autoscaler's `HCLOUD_CLUSTER_CONFIG` (per-pool cloud-init, image, labels, and taints), which KSail writes to the `cluster-autoscaler-config` Secret. Changing a pool's labels or taints on `ksail cluster update` is applied in place and recycles that pool's existing autoscaler nodes so they pick up the change. When an update pushes other Talos config changes to existing autoscaler nodes, each node gets its pool's config, so the `ksail.io/autoscaled` marker and the pool's labels and taints stay on it. A node whose pool is no longer configured is reported as a failed change and left as it is.
 
-## Quick Start
-
-### Step 1: Configure API Token
-
-Set `HCLOUD_TOKEN` as described in the [Configuration](#configuration) section above, then verify it is exported in your shell.
-
-### Step 2: Initialize Project
-
-```bash
-ksail project init \
-  --name my-hetzner-cluster \
-  --distribution Talos \
-  --provider Hetzner \
-  --control-planes 1 \
-  --workers 2
-```
-
-This creates `ksail.yaml` and a `talos/` directory for Talos configuration patches.
-
-### Step 3: Create Cluster
-
-```bash
-ksail cluster create
-```
-
-KSail creates Hetzner Cloud servers, boots them with Talos Linux, bootstraps Kubernetes, configures kubectl context, and installs the Hetzner Cloud Controller Manager and CSI driver.
-
-### Step 4: Verify Cluster
-
-```bash
-ksail cluster info
-kubectl get nodes -o wide
-kubectl get pods -n kube-system
-```
-
-### Step 5: Cleanup
-
-```bash
-ksail cluster delete
-```
-
-> [!WARNING]
-> This deletes the Hetzner Cloud servers, load balancers, and associated resources. You will stop being charged, but the operation is irreversible.
-
 ## Architecture
 
 KSail provisions Hetzner Cloud servers running Talos Linux, connected via a private network. The Hetzner Cloud Controller Manager provides native load balancer integration, and the Hetzner CSI Driver provisions persistent volumes backed by Hetzner Block Storage.
@@ -493,6 +449,55 @@ KSail applies two independent firewall layers for Hetzner Talos clusters:
 > The generated rules assume the default Talos pod subnet, `10.244.0.0/16`. If you set another one, replace it under `kubernetes-api` and `kubelet` in this file, and under `kubelet` in `talos/workers/ingress-firewall-rules.yaml`. This works only if `talos/cluster/ingress-firewall-default-action.yaml` exists too. If one of the three files is missing, KSail also adds its own rules, and those replace yours where the rule has the same name.
 
 ## Operations
+
+### Create a Talos cluster from archived bootstrap assets
+
+Talos clusters on Hetzner using Cilium can install three bootstrap
+components from a local directory.
+
+```bash
+ksail cluster create --bootstrap-assets /path/to/approved/bootstrap-assets \
+  --bootstrap-asset-sha256 "cilium.tgz=$CILIUM_SHA256" \
+  --bootstrap-asset-sha256 "gateway-api.yaml=$GATEWAY_SHA256" \
+  --bootstrap-asset-sha256 "hcloud-ccm.tgz=$HCLOUD_CCM_SHA256" \
+  --bootstrap-asset-sha256 "hetzner-bootstrap.json=$HETZNER_BINDING_SHA256"
+```
+
+Provide the release-pinned Cilium chart as `cilium.tgz`, the matching
+experimental Gateway API release bundle as `gateway-api.yaml`, and the
+release-pinned Hetzner cloud controller chart as `hcloud-ccm.tgz`. Include
+`hetzner-bootstrap.json` with the approved network ID, protected Talos snapshot
+ID, and private gateway. The IDs and address below are examples.
+
+```json
+{"schema":1,"network_id":12344,"image_id":15780,"gateway":"10.77.0.5"}
+```
+
+Supply lowercase SHA-256 digests from an independently trusted release or
+recovery record. KSail verifies the bytes against those pins and stages the
+verified files in a private directory before its first provider write. It
+then checks the release identities and reads the network and snapshot by
+exact ID. The network must match the target name, private subnet, and
+default route. The x86 snapshot must match the Talos version, schematic,
+and target name. If either prepared resource is absent or mismatched, this
+mode stops before creating a replacement network or contacting Image Factory.
+The cloud controller uses the approved network ID and leaves its routes under
+operator control. Cilium handles pod routing. A later `ksail cluster update`
+keeps that route setting. It uses the public chart repository only when another
+cloud controller setting changed. If GitOps manages that release, KSail leaves
+it alone. Earlier KSail versions turned the routes back on during an update.
+If that happened to your cluster, set the Helm value
+`env.HCLOUD_NETWORK_ROUTES_ENABLED.value` to the text `"false"` once on the
+`hcloud-cloud-controller-manager` release in `kube-system`. Later updates keep
+it.
+
+`ksail cluster delete` keeps the protected snapshot.
+
+The target still needs an approved Talos boot image, Kubernetes and workload
+container images, and Hetzner API access. If the public image registries are
+unavailable, configure the targets to use an independently reachable mirror
+with the required images. Prepare any other enabled add-ons separately.
+
 
 ### Talos Snapshot Lifecycle
 

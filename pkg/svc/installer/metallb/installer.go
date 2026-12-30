@@ -21,7 +21,6 @@ const (
 	metallbRelease   = "metallb"
 	metallbNamespace = "metallb-system"
 	metallbChartName = "metallb/metallb"
-	defaultIPRange   = "172.18.255.200-172.18.255.250"
 
 	// metallbAPIGroup and metallbAPIVersion identify MetalLB's CRD GroupVersion.
 	metallbAPIGroup   = "metallb.io"
@@ -50,17 +49,13 @@ type Installer struct {
 }
 
 // NewInstaller creates a new MetalLB installer instance.
-// If ipRange is empty, it uses the default range suitable for Docker networks.
+// If ipRange is empty, Install takes a range from the network of the cluster's own nodes.
 func NewInstaller(
 	client helm.Interface,
 	kubeconfig, context string,
 	timeout time.Duration,
 	ipRange string,
 ) *Installer {
-	if ipRange == "" {
-		ipRange = defaultIPRange
-	}
-
 	return &Installer{
 		Base: helmutil.NewBase(
 			"metallb",
@@ -81,6 +76,8 @@ func NewInstaller(
 				Wait:            true,
 				WaitForJobs:     true,
 				Timeout:         timeout,
+				// MetalLB leaves control-plane nodes out by default, and a small Talos cluster has no other nodes.
+				SetValues: map[string]string{"speaker.ignoreExcludeLB": "true"},
 			},
 		),
 		kubeconfig: kubeconfig,
@@ -130,9 +127,33 @@ func (m *Installer) ensurePrivilegedNamespace(ctx context.Context) error {
 	return nil
 }
 
+// choosePool settles the addresses for load balancers, unless the caller chose them.
+func (m *Installer) choosePool(ctx context.Context) error {
+	if m.ipRange != "" {
+		return nil
+	}
+
+	clientset, err := k8s.NewClientset(m.kubeconfig, m.context)
+	if err != nil {
+		return fmt.Errorf("failed to create kubernetes client: %w", err)
+	}
+
+	m.ipRange, err = nodeNetworkPool(ctx, clientset)
+	if err != nil {
+		return fmt.Errorf("choose load balancer addresses: %w", err)
+	}
+
+	return nil
+}
+
 // configureMetalLB waits for the MetalLB CRDs to become available and then
 // creates or updates the IPAddressPool and L2Advertisement resources.
 func (m *Installer) configureMetalLB(ctx context.Context) error {
+	err := m.choosePool(ctx)
+	if err != nil {
+		return err
+	}
+
 	dynamicClient, err := k8s.NewDynamicClient(m.kubeconfig, m.context)
 	if err != nil {
 		return fmt.Errorf("failed to create dynamic client: %w", err)
@@ -242,6 +263,11 @@ func (m *Installer) ensureIPAddressPool(
 
 	_, err := client.Resource(gvr).Namespace(metallbNamespace).
 		Apply(ctx, "default-pool", pool, metav1.ApplyOptions{FieldManager: "ksail"})
+	// Somebody chose other addresses for this pool. They stay.
+	if apierrors.IsConflict(err) {
+		return nil
+	}
+
 	if err != nil {
 		return fmt.Errorf("failed to apply IPAddressPool: %w", err)
 	}

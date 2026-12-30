@@ -176,6 +176,29 @@ func TestEnsureInfrastructureUsesResolvedNameAndSSHKey(t *testing.T) {
 	assert.Equal(t, testClusterName, infra.lastClusterName)
 }
 
+// The servers never joined a network with another name (#9508), so nothing may be created for one.
+func TestEnsureInfrastructureRefusesAnotherNetworkName(t *testing.T) {
+	t.Parallel()
+
+	for name, refused := range map[string]bool{
+		"": false, testClusterName + "-network": false, "shared": true,
+	} {
+		infra := &fakeInfra{networkID: 1}
+		base := newBase(infra, v1alpha1.OptionsHetzner{NetworkName: name})
+
+		_, err := base.EnsureInfrastructure(context.Background(), testClusterName)
+		if !refused {
+			require.NoError(t, err, name)
+
+			continue
+		}
+
+		require.ErrorIs(t, err, hetzner.ErrNetworkNameNotUsed)
+		require.ErrorContains(t, err, testClusterName+"-network")
+		assert.Zero(t, infra.ensureNetworkCalls)
+	}
+}
+
 func TestEnsureInfrastructureReturnsResolvedIDs(t *testing.T) {
 	t.Parallel()
 
