@@ -13,6 +13,8 @@ KSail is a CLI tool that bundles common Kubernetes tooling into a single binary.
 
 KSail eliminates tool sprawl by embedding kubectl, helm, kind, k3d, vcluster, flux, and argocd into one binary with a consistent workflow across distributions. It uses standard native config files (kind.yaml, k3d.yaml, vcluster.yaml), provides declarative configuration with built-in best practices, and includes GitOps integration—without vendor lock-in.
 
+If one local cluster is all you need, keep the tool you have. [Coming from Kind, K3d or talosctl](/start/coming-from-kind-k3d-talosctl/) shows the same job done both ways and what happens to your files.
+
 ### Am I locked into KSail?
 
 No. KSail generates native configuration files usable directly with their respective tools:
