@@ -11,7 +11,6 @@ import (
 	"github.com/devantler-tech/ksail/v7/pkg/svc/provisioner/registry"
 	"github.com/docker/docker/api/types/container"
 	"github.com/docker/docker/api/types/network"
-	k3dtypes "github.com/k3d-io/k3d/v5/pkg/config/types"
 	k3dv1alpha5 "github.com/k3d-io/k3d/v5/pkg/config/v1alpha5"
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
@@ -34,7 +33,7 @@ func registryContextFor(
 			LocalRegistry: v1alpha1.LocalRegistry{Registry: address},
 		}}},
 		KindConfig: &kindv1alpha4.Cluster{Name: "shop"},
-		K3dConfig:  &k3dv1alpha5.SimpleConfig{ObjectMeta: k3dtypes.ObjectMeta{Name: "shop"}},
+		K3dConfig:  &k3dv1alpha5.SimpleConfig{Name: "shop"},
 	}
 }
 
@@ -73,14 +72,30 @@ func TestMissing(t *testing.T) {
 		containers   []container.Summary
 		want         bool
 	}{
-		"no container":         {v1alpha1.DistributionVanilla, v1alpha1.ProviderDocker, local, nil, true},
-		"no container for K3d": {v1alpha1.DistributionK3s, v1alpha1.ProviderDocker, local, nil, true},
+		"no container": {
+			v1alpha1.DistributionVanilla,
+			v1alpha1.ProviderDocker,
+			local,
+			nil,
+			true,
+		},
+		"no container for K3d": {
+			v1alpha1.DistributionK3s,
+			v1alpha1.ProviderDocker,
+			local,
+			nil,
+			true,
+		},
 		"attached": {
 			v1alpha1.DistributionK3s, v1alpha1.ProviderDocker, local, attachedTo("k3d-shop"), false,
 		},
 		// An update stopped before it attached the container.
 		"only on another network": {
-			v1alpha1.DistributionVanilla, v1alpha1.ProviderDocker, local, attachedTo("bridge"), true,
+			v1alpha1.DistributionVanilla,
+			v1alpha1.ProviderDocker,
+			local,
+			attachedTo("bridge"),
+			true,
 		},
 		"not configured": {v1alpha1.DistributionVanilla, v1alpha1.ProviderDocker, "", nil, false},
 		"external": {

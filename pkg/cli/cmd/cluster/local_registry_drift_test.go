@@ -92,6 +92,7 @@ func reconcileFluxWithRegistry(
 	cmd.SetOut(&bytes.Buffer{})
 
 	result := clusterupdate.NewEmptyUpdateResult()
+
 	err := cluster.ExportReconcileWithRegistry(
 		cmd, clusterCfg, recordingFluxFactories(steps), addLocalRegistry,
 		fluxWithRegistryDiff(), result,
