@@ -116,6 +116,10 @@ ksail tenant create my-team --type kubectl --output k8s --register --delivery pr
 
 ### Flux tenants
 
+KSail checks the sync source and prepares all manifests before it writes the tenant directory.
+If generation fails, correct the flags and run the command again. A new tenant needs no `--force`
+for that. When you replace a tenant with `--force`, a failure leaves the existing files as they were.
+
 For Flux tenants, point the sync source at the tenant's published artifact. OCI is the default and the
 recommended pattern — the tenant publishes manifests as an OCI artifact and the platform registers an
 OCIRepository against it. The generated source follows the `latest` tag. The default sync path

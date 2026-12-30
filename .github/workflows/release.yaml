@@ -2,20 +2,19 @@
 name: Release
 on:
   workflow_dispatch:
-  # Auto-release: every push to main runs semantic-release (create-release.yaml).
-  # Its commit-analyzer cuts a new vX.Y.Z tag only when the merged commits warrant
-  # one (fix: → patch, feat: → minor, BREAKING CHANGE/! → major) and no-ops otherwise
-  # (chore:/docs:/ci:, and any type with the scope ci, such as perf(ci): — users get the
-  # same program). The tag push then triggers cd.yaml's GoReleaser publish.
-  push:
-    branches:
-      - main
+  # One release a day (#9161): users meet one version with the whole day's changes instead of one for
+  # every merge. An urgent fix doesn't wait: start this workflow by hand (AGENTS.md, "Releases").
+  # semantic-release (create-release.yaml) looks at every commit since the last tag. Its commit-analyzer
+  # cuts a new vX.Y.Z tag only when one of them warrants it (fix: → patch, feat: → minor,
+  # BREAKING CHANGE/! → major) and no-ops otherwise (chore:/docs:/ci:, and any type with the scope ci,
+  # such as perf(ci): — users get the same program). The tag push then triggers cd.yaml's GoReleaser publish.
+  schedule:
+    - cron: "23 4 * * *"
 
 concurrency:
   group: "Release"
   cancel-in-progress: false
-  # Keep every pending release instead of replacing it with a newer one, so a
-  # burst of merges publishes each release in order.
+  # Keep a release that was started by hand instead of replacing it with a newer one.
   queue: max
 
 permissions:
@@ -32,4 +31,4 @@ jobs:
     permissions:
       contents: read
       id-token: write
-    uses: devantler-tech/.github/.github/workflows/create-release.yaml@a1cb0d83493c0f146879ef580c169a7868c61ff1 # v28.9.0
+    uses: devantler-tech/.github/.github/workflows/create-release.yaml@4aad542135e234b01cdc62d30ae3dbb1a3b764bf # v28.19.0

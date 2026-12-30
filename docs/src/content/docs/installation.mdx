@@ -76,6 +76,33 @@ Each Kubernetes distribution runs on one or more infrastructure providers (Docke
 
   </TabItem>
 
+  <TabItem label="mise">
+    ### mise (Linux/macOS/Windows)
+
+    [mise](https://mise.jdx.dev) installs the tools that a project lists in its `mise.toml`, so everybody who works on the project gets the same version. In the project's folder, run:
+
+    ```bash
+    mise use --pin github:devantler-tech/ksail
+    ```
+
+    This adds the newest version to `mise.toml`, for example:
+
+    ```toml title="mise.toml"
+    [tools]
+    "github:devantler-tech/ksail" = "7.225.117"
+    ```
+
+    Commit that file. Everybody else then runs `mise install`. To move the project to a newer version:
+
+    ```bash
+    mise upgrade --bump github:devantler-tech/ksail
+    ```
+
+    > [!NOTE]
+    > By default, mise only offers a release after it has been out for a day. Name the version to get it sooner, for example `mise use github:devantler-tech/ksail@<version>`.
+
+  </TabItem>
+
   <TabItem label="Binary Download">
     ### Binary Download
 
@@ -158,7 +185,7 @@ For Copilot, run `copilot auth login` or configure token authentication. See [AI
 
 ## VSCode Extension
 
-For Visual Studio Code users, install the KSail extension to manage clusters directly from your editor.
+Install the KSail extension to manage clusters from Visual Studio Code, or from an editor built on it, such as VSCodium or Cursor. The editor has to be based on VS Code 1.140.0 or later.
 
 <Tabs>
   <TabItem label="Marketplace">
@@ -172,6 +199,25 @@ For Visual Studio Code users, install the KSail extension to manage clusters dir
     **Marketplace Link:** [KSail - Visual Studio Marketplace](https://marketplace.visualstudio.com/items?itemName=devantler-tech.ksail-vscode)
 
     Do you have the older extension by devantler? Uninstall it first. VS Code does not switch to the new one by itself.
+
+  </TabItem>
+
+  <TabItem label="Open VSX">
+    ### Install from Open VSX
+
+    VSCodium, Cursor and Windsurf get their extensions from [Open VSX](https://open-vsx.org).
+
+    1. Open the Extensions view with `Cmd+Shift+X` (macOS) or `Ctrl+Shift+X` (Windows/Linux)
+    2. Search for "KSail"
+    3. Click **Install** on **KSail for VS Code** by Devantler Tech
+
+    In a terminal, VSCodium can install it too:
+
+    ```bash
+    codium --install-extension devantler-tech.ksail-vscode
+    ```
+
+    **Open VSX Link:** [KSail - Open VSX](https://open-vsx.org/extension/devantler-tech/ksail-vscode)
 
   </TabItem>
 

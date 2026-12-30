@@ -98,7 +98,7 @@ func (c *certSANsUpdate) bundleProvisioner(t *testing.T) *talosprovisioner.Provi
 	)
 	require.NoError(t, err)
 
-	return newFloatingIPTestProvisioner(t, c.opts).WithTalosConfigsForTest(configs)
+	return newFloatingIPTestProvisionerWithConfigs(t, c.opts, nil, configs)
 }
 
 // provisioner returns a fresh provisioner, which models the next CLI invocation:

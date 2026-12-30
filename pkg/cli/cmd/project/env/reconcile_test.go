@@ -76,6 +76,8 @@ func TestNewReconcileCmd_IsStable(t *testing.T) {
 	// A stable command is listed in help and tool-surface generation.
 	assert.False(t, cmd.Hidden, "env reconcile should not be hidden")
 	assert.NotContains(t, cmd.Long, "--experimental")
+	// The experimental purge command needs a declared environment, which an orphan lacks.
+	assert.NotContains(t, cmd.Long, "--purge")
 }
 
 //nolint:paralleltest // uses t.Chdir to set the working directory

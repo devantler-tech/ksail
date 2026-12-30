@@ -8,9 +8,12 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/devantler-tech/ksail/v7/pkg/apis/cluster/v1alpha1"
 	"github.com/devantler-tech/ksail/v7/pkg/cli/cmd/cluster"
 	"github.com/devantler-tech/ksail/v7/pkg/cli/lifecycle"
 	"github.com/devantler-tech/ksail/v7/pkg/cli/ui/confirm"
+	"github.com/devantler-tech/ksail/v7/pkg/svc/provisioner/cluster/clustererr"
+	"github.com/devantler-tech/ksail/v7/pkg/svc/state"
 	"github.com/stretchr/testify/require"
 	"k8s.io/client-go/tools/clientcmd"
 	clientcmdapi "k8s.io/client-go/tools/clientcmd/api"
@@ -212,4 +215,65 @@ func TestDelete_ClusterWithoutNodes_Declined(t *testing.T) {
 	config, err := clientcmd.LoadFromFile(kubeconfig)
 	require.NoError(t, err)
 	require.Contains(t, config.Contexts, "kind-my-cluster")
+}
+
+// TestDelete_MissingCluster_RemovesOnlyItsSavedState covers a cluster that was removed without KSail.
+// What KSail saved about it must not wait for a new cluster with the same name (#8501).
+//
+//nolint:paralleltest // Cannot use t.Parallel() with t.Chdir() and t.Setenv() in helper
+func TestDelete_MissingCluster_RemovesOnlyItsSavedState(t *testing.T) {
+	const name = "gone-cluster"
+
+	testCases := []struct {
+		name     string
+		provider v1alpha1.Provider
+		existing map[string]struct{}
+		complete bool
+		removed  bool
+	}{
+		{
+			name:     "saved for Docker",
+			provider: v1alpha1.ProviderDocker,
+			complete: true,
+			removed:  true,
+		},
+		{name: "saved without a provider", complete: true, removed: true},
+		{name: "saved for another provider", provider: v1alpha1.ProviderHetzner, complete: true},
+		{
+			name:     "a cluster with that name exists after all",
+			provider: v1alpha1.ProviderDocker,
+			existing: map[string]struct{}{name: {}},
+			complete: true,
+		},
+		{name: "Docker cannot list the clusters", provider: v1alpha1.ProviderDocker},
+	}
+
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			t.Cleanup(setupContextBasedTest(t, "unrelated", false, nil))
+			t.Cleanup(cluster.ExportSetListDockerClusters(
+				func(context.Context) (map[string]struct{}, bool) {
+					return testCase.existing, testCase.complete
+				},
+			))
+			t.Cleanup(func() { _ = state.DeleteClusterState(name) })
+
+			require.NoError(t, state.SaveClusterSpec(name, &v1alpha1.ClusterSpec{
+				Distribution: v1alpha1.DistributionVanilla,
+				Provider:     testCase.provider,
+			}))
+
+			output, err := runDelete(t, []string{"--name", name, "--force"}, "")
+			require.ErrorIs(t, err, clustererr.ErrClusterNotFound)
+
+			_, err = state.LoadClusterSpec(name)
+			if testCase.removed {
+				require.ErrorIs(t, err, state.ErrStateNotFound)
+				require.Contains(t, output, "its saved state was removed")
+			} else {
+				require.NoError(t, err)
+				require.NotContains(t, output, "saved state")
+			}
+		})
+	}
 }

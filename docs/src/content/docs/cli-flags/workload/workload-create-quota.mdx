@@ -16,10 +16,10 @@ Aliases:
 
 Examples:
   # Create a new resource quota named my-quota
-  kubectl create quota my-quota --hard=cpu=1,memory=1G,pods=2,services=3,replicationcontrollers=2,resourcequotas=1,secrets=5,persistentvolumeclaims=10
+  ksail workload create quota my-quota --hard=cpu=1,memory=1G,pods=2,services=3,replicationcontrollers=2,resourcequotas=1,secrets=5,persistentvolumeclaims=10
   
   # Create a new resource quota named best-effort
-  kubectl create quota best-effort --hard=pods=100 --scopes=BestEffort
+  ksail workload create quota best-effort --hard=pods=100 --scopes=BestEffort
 
 Flags:
       --allow-missing-template-keys[=true|false]   If true, ignore any errors in templates when a field or map key is missing in the template. Only applies to golang and jsonpath output formats. (default true)

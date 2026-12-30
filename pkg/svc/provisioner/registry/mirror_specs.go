@@ -199,6 +199,19 @@ func BuildMirrorEntries(
 	return entries
 }
 
+// BuildLocalRegistryEntry returns the entry that sends the address where the user pushes images, such
+// as localhost:5050, to the local registry container of the cluster.
+func BuildLocalRegistryEntry(clusterName, address string) MirrorEntry {
+	endpoint := LocalRegistryEndpoint(clusterName)
+
+	return MirrorEntry{
+		Host:          address,
+		ContainerName: BuildLocalRegistryName(clusterName),
+		Endpoint:      endpoint,
+		Remote:        endpoint,
+	}
+}
+
 // BuildHostEndpointMap merges parsed mirror specifications with existing host endpoint
 // mappings. Generated mirror endpoints are tracked internally while upstream remotes are
 // appended to preserve fallbacks. Returns the updated map and a boolean indicating

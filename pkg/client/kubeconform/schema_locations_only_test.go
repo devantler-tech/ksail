@@ -192,7 +192,9 @@ func TestOnlyLocationsMissingReferenceFails(t *testing.T) {
 
 	missing := `{"type":"object","properties":{"data":{"$ref":"` + server.URL + `/absent.json"}}}`
 	require.NoError(t, os.WriteFile(local, []byte(missing), 0o600))
-	require.Error(t, kubeconform.NewClient().ValidateBytes(
+
+	client := newFastRetryClient()
+	require.Error(t, client.ValidateBytes(
 		t.Context(),
 		"selection.yaml",
 		[]byte(selectionConfigMap),
@@ -206,4 +208,5 @@ func TestOnlyLocationsMissingReferenceFails(t *testing.T) {
 		requests.Load(),
 		"selection is not a transport prohibition; missing references still fail",
 	)
+	require.Equal(t, int64(client.MaxRetryAttempts()*downloadsPerAttempt), requests.Load())
 }

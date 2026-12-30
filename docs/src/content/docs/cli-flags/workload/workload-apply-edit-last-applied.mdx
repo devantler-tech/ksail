@@ -21,10 +21,10 @@ Usage:
 
 Examples:
   # Edit the last-applied-configuration annotations by type/name in YAML
-  kubectl apply edit-last-applied deployment/nginx
+  ksail workload apply edit-last-applied deployment/nginx
   
   # Edit the last-applied-configuration annotations by file in JSON
-  kubectl apply edit-last-applied -f deploy.yaml -o json
+  ksail workload apply edit-last-applied -f deploy.yaml -o json
 
 Flags:
       --allow-missing-template-keys[=true|false]   If true, ignore any errors in templates when a field or map key is missing in the template. Only applies to golang and jsonpath output formats. (default true)

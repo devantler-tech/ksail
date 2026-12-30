@@ -10,7 +10,7 @@ to manage them through wizards, commands and keyboard shortcuts.
 ## Installation
 
 Install **KSail for VS Code** (`devantler-tech.ksail-vscode`) by Devantler Tech.
-See the [installation guide](/installation/#vscode-extension) for Marketplace and VSIX steps.
+See the [installation guide](/installation/#vscode-extension) for the steps with the Marketplace, Open VSX or a file.
 
 **Prerequisites:**
 
@@ -21,26 +21,51 @@ See the [installation guide](/installation/#vscode-extension) for Marketplace an
 
 **Connect to Cluster** opens the K9s terminal UI built into KSail.
 
+## Create your first local cluster
+
+1. Install the KSail CLI and start Docker. In a terminal, run `ksail --version`.
+   If VS Code cannot find it, choose **Open Settings** in the warning and set
+   `ksail.binaryPath` to the full executable path. Leave out quotes and arguments.
+2. Open an empty folder outside any existing KSail project. Press **F1**, type
+   **KSail: Create Cluster** and press **Enter**. In a workspace with several
+   folders, choose the one to use.
+3. Choose **Create with CLI defaults** and press **Enter**. This starts creation
+   immediately. With a fresh setup you get Vanilla Kubernetes on Docker.
+   Use **KSail: Show Output** to follow the CLI while it works.
+4. When creation finishes, run **KSail: Show KSail Info** and select the cluster.
+   You can also find it under **Kubernetes → Clouds → KSail**.
+5. To clean up, run **KSail: Delete Cluster**. Check the name and provider,
+   confirm **Delete**, then choose whether to keep the storage volumes.
+   Press **Esc** at either prompt to leave the cluster alone.
+
+If you see **Update the KSail CLI**, install the [current release](/installation/)
+and check that the setting points to that copy. Older versions can omit status
+or lack JSON output for `cluster list`. If Docker cannot be reached, start it,
+check your connection and retry. For other errors, open **KSail: Show Output**
+and check **Show KSail Info** before retrying a partially completed operation.
+
 ## Features
 
 ### Cloud Explorer Integration
 
-KSail clusters appear as top-level entries under **KSail** in the Kubernetes extension's **Clouds** view. Each cluster shows its name, provider, and status icon. Right-click a cluster for context-sensitive actions:
+KSail clusters appear as top-level entries under **KSail** in the Kubernetes extension's **Clouds** view. A check means Running, a slashed circle means Stopped and a server means Unknown or Unmanaged.
+The label includes the status in text. An unmanaged entry is a kubeconfig context without a known provider.
+The list can omit providers that are unreachable. For AWS or nested clusters,
+check `ksail cluster list --provider AWS` or `ksail cluster list --provider Kubernetes` in a terminal.
+Right-click a cluster for context-sensitive actions:
 
-- **All clusters:** Info, Start, Stop, Connect, Update, Switch, Backup, Restore, Delete
+- **Cluster menu:** Info, Start, Stop, Connect, Update, Switch, Backup, Restore, Delete
 - **From the KSail cloud node context menu:** Create Cluster
 
 ### Cluster Explorer Contributor
 
 The **Cluster Explorer** labels recognized contexts with `(KSail)`. When the extension can
 determine the status, it shows `(KSail · Running)` or `(KSail · Stopped)`.
-Right-click a KSail context for the same cluster lifecycle actions.
-
-### Cluster Provider (Create Cluster Wizard)
-
-Selecting **Create Cluster → KSail** in the Kubernetes extension opens a form.
-Choose a name, distribution, provider, CNI, GitOps engine and node counts.
-The choices ship with the extension.
+Right-click a KSail context for the same cluster lifecycle actions. With the
+keyboard, focus the item and open its context menu with **Shift+F10** on
+Windows or Linux. Commands that change a cluster require a known provider.
+If several clusters share a name, start context-based actions from the exact
+context in the Kubernetes view.
 
 ### Interactive Wizards
 
@@ -50,18 +75,34 @@ distribution, provider, CNI and GitOps engine. **Create Cluster** can use a
 
 The wizards offer Vanilla, K3s, Talos, VCluster, KWOK and EKS. The provider choices
 are Docker, Hetzner, Omni, AWS and Kubernetes. Check the [support matrix](/support-matrix/)
-before choosing a pair. For GKE or AKS, configure the project with the CLI.
+for prerequisites. The wizards filter providers by distribution. Kubernetes
+requires a working host cluster. Hetzner, Omni and AWS need accounts and can
+incur charges. For EKS, set up `eksctl` and an `eks.yaml` with the matching
+name and node groups. For GKE or AKS, configure the project with the CLI.
+
+Use arrow keys and **Enter** for choices. Press **Esc** before the final
+answer to cancel. **Initialize first** only writes project files. Open the
+output folder and run **KSail: Create Cluster** again. The CLI searches that
+folder and its parents for `ksail.yaml`. Keep the three defaults to use that
+project unchanged. To override distribution settings, select a YAML file or
+a Talos or KWOK directory. Custom settings override the project values.
+
+With several folders open, choose the project for each command. Background
+discovery uses the first folder.
 
 ### MCP Server
 
 The extension registers `ksail open mcp` for AI assistants such as GitHub Copilot.
-It uses the first workspace folder when one is open. See [MCP Server](/integrations/mcp/)
-for the available tools.
+Run **MCP: List Servers**, choose **KSail** and start the server. Review the
+executable and trust prompt before allowing it to run. The server uses
+`ksail.binaryPath` and the first workspace folder when one is open. Open a
+project in its own window to use a different folder. See
+[MCP Server](/integrations/mcp/) for the available tools.
 
 ## Commands
 
 Open the Command Palette with `Cmd+Shift+P` on macOS or `Ctrl+Shift+P` on Windows
-and Linux. Use `Ctrl` in place of `Cmd` for the shortcuts below on Windows and Linux.
+and Linux. Press and release the first key combination, then press the final letter. Use `Ctrl` in place of `Cmd` for the shortcuts below on Windows and Linux.
 
 | Command | Description | Shortcut |
 |---------|-------------|---------|
@@ -71,10 +112,10 @@ and Linux. Use `Ctrl` in place of `Cmd` for the shortcuts below on Windows and L
 | `KSail: Start Cluster` | Start an existing cluster | — |
 | `KSail: Stop Cluster` | Stop a running cluster | — |
 | `KSail: Switch Cluster` | Switch the active kubeconfig context | — |
-| `KSail: Backup Cluster` | Backup cluster resources | — |
-| `KSail: Restore Cluster` | Restore cluster resources from a backup | — |
-| `KSail: Delete Cluster` | Delete the cluster | `Cmd+Shift+K D` |
-| `KSail: Connect to Cluster (K9s)` | Open K9s terminal UI | — |
+| `KSail: Backup Cluster` | Save resource manifests to a .tar.gz archive. Volume contents are excluded | — |
+| `KSail: Restore Cluster` | Select an archive, check the target context and confirm Restore. Existing resources are skipped | — |
+| `KSail: Delete Cluster` | Confirm the cluster and choose whether to delete storage | `Cmd+Shift+K D` |
+| `KSail: Connect to Cluster (K9s)` | Open K9s for the project or the selected context | — |
 | `KSail: Show KSail Info` | Show cluster info via KSail CLI | — |
 | `KSail: Show Output` | Open the KSail output channel | — |
 

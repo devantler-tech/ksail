@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 
+	"github.com/devantler-tech/ksail/v7/internal/buildmeta"
 	"github.com/devantler-tech/ksail/v7/pkg/cli/annotations"
 	mcpsvc "github.com/devantler-tech/ksail/v7/pkg/svc/mcp"
 	"github.com/spf13/cobra"
@@ -40,20 +41,7 @@ The server will run until the client disconnects or the process is terminated.`,
 func runMCPServer(cmd *cobra.Command) error {
 	ctx := context.Background()
 
-	// Get root command for tool generation
-	rootCmd := cmd.Root()
-
-	// Get version from root command annotation
-	version := "dev"
-
-	if rootCmd.Annotations != nil {
-		if v, ok := rootCmd.Annotations["version"]; ok {
-			version = v
-		}
-	}
-
-	// Create server configuration
-	cfg := mcpsvc.DefaultConfig(rootCmd, version)
+	cfg := mcpsvc.DefaultConfig(cmd.Root(), buildmeta.Version)
 
 	// Set working directory to current directory
 	workDir, err := os.Getwd()

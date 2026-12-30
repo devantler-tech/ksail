@@ -95,6 +95,10 @@ type componentReconciler struct {
 	// argoCDErr replays the first attempt's failure for the other field.
 	argoCDInstalled bool
 	argoCDErr       error
+	// addLocalRegistry creates the local registry beside the running cluster.
+	addLocalRegistry func() error
+	// localRegistryFailed keeps the GitOps engine from being set up without its registry.
+	localRegistryFailed bool
 	// loadBalancerReconciled coalesces the generic load-balancer field and the
 	// EKS-specific controller opt-in when both change in one update pass.
 	loadBalancerReconciled bool
@@ -203,6 +207,7 @@ func (r *componentReconciler) handlerForField(
 	}
 	handlers[specdiff.EKSLoadBalancerControllerField] = r.reconcileLoadBalancer
 	handlers[specdiff.RegistryCredentialField] = r.reconcileRegistryCredentials
+	handlers[specdiff.LocalRegistryField] = r.reconcileLocalRegistry
 	handlers[specdiff.FluxVerifyField] = r.reconcileFluxVerify
 	handlers[specdiff.CertManagerValuesField] = r.reconcileCertManagerValues
 	handlers[specdiff.CalicoPrerequisitesField] = r.reconcileCalicoPrerequisites
@@ -243,6 +248,7 @@ func isComponentReconcileField(field string) bool {
 		"cluster.workload.flux.distributionVersion",
 		specdiff.EKSLoadBalancerControllerField,
 		specdiff.RegistryCredentialField,
+		specdiff.LocalRegistryField,
 		specdiff.FluxVerifyField,
 		specdiff.CertManagerValuesField,
 		specdiff.CalicoPrerequisitesField,
@@ -868,6 +874,10 @@ func (r *componentReconciler) reconcileGitOpsEngine(
 		return r.uninstallGitOpsEngine(ctx, change)
 	}
 
+	if r.localRegistryFailed {
+		return errLocalRegistryUnavailable
+	}
+
 	// Install the new GitOps engine
 	switch newValue {
 	case v1alpha1.GitOpsEngineFlux:
@@ -875,13 +885,34 @@ func (r *componentReconciler) reconcileGitOpsEngine(
 		if err != nil {
 			return fmt.Errorf("failed to install Flux: %w", err)
 		}
-
-		return nil
 	case v1alpha1.GitOpsEngineArgoCD:
-		return r.installArgoCDOnce(ctx)
+		err := r.installArgoCDOnce(ctx)
+		if err != nil {
+			return err
+		}
 	default:
 		return nil
 	}
+
+	return r.configureGitOpsEngine(ctx)
+}
+
+// configureGitOpsEngine points a newly installed engine at the workloads, as cluster creation
+// does. The installation alone delivers nothing.
+func (r *componentReconciler) configureGitOpsEngine(ctx context.Context) error {
+	kubeconfigPath, err := kubeconfig.GetKubeconfigPathFromConfig(r.clusterCfg)
+	if err != nil {
+		return fmt.Errorf("failed to get kubeconfig path: %w", err)
+	}
+
+	err = setup.ConfigureGitOpsEngine(
+		ctx, r.cmd, r.clusterCfg, r.factories, r.clusterName, kubeconfigPath,
+	)
+	if err != nil {
+		return fmt.Errorf("failed to configure the GitOps engine: %w", err)
+	}
+
+	return nil
 }
 
 // reconcileArgoCDValues upgrades Argo CD to the chart values this KSail

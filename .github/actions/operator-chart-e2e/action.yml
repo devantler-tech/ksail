@@ -91,13 +91,11 @@ runs:
       run: |
         set -euo pipefail
         op_repo="${OPERATOR_IMAGE%:*}"; op_tag="${OPERATOR_IMAGE##*:}"
-        # fullnameOverride keeps the resource name clean (ksail-operator) instead
-        # of <release>-<chart>. pullPolicy=Never forces use of the kind-loaded
-        # image and fails fast if the load broke. ui.readOnly wires --read-only
-        # onto the operator, enabling the deterministic 403 mutation assertion.
+        # Use the release and resource names from the Web UI guide. pullPolicy=Never
+        # forces use of the kind-loaded image and fails fast if the load broke.
+        # ui.readOnly wires --read-only onto the operator for the 403 mutation assertion.
         helm install ksail-operator charts/ksail-operator \
           --namespace "$NS" --create-namespace \
-          --set fullnameOverride=ksail-operator \
           --set operator.image.repository="$op_repo" \
           --set operator.image.tag="$op_tag" \
           --set operator.image.pullPolicy=Never \
@@ -126,13 +124,13 @@ runs:
         kubectl wait --for=condition=Established crd/clusters.ksail.io --timeout=60s
 
         echo "=== Rollout ==="
-        kubectl -n "$NS" rollout status deploy/ksail-operator --timeout=180s
+        kubectl -n "$NS" rollout status deploy/ksail-operator-ksail-operator --timeout=180s
 
         PF_OP=""
         trap 'kill "${PF_OP:-}" 2>/dev/null || true' EXIT
 
         echo "=== Operator REST API + embedded UI (same origin) ==="
-        kubectl -n "$NS" port-forward svc/ksail-operator 18080:8080 >/tmp/pf-operator.log 2>&1 &
+        kubectl -n "$NS" port-forward svc/ksail-operator-ksail-operator 18080:8080 >/tmp/pf-operator.log 2>&1 &
         PF_OP=$!
         wait_http "http://127.0.0.1:18080/readyz" 200
         echo "  ✅ /readyz"
@@ -184,10 +182,11 @@ runs:
       env:
         NS: ${{ inputs.namespace }}
       run: |
-        echo "==== describe deploy/ksail-operator ===="
-        kubectl -n "$NS" describe deploy ksail-operator || true
-        echo "==== logs deploy/ksail-operator ===="
-        kubectl -n "$NS" logs deploy/ksail-operator --all-containers --tail=200 || true
+        deployment=deploy/ksail-operator-ksail-operator
+        echo "==== describe $deployment ===="
+        kubectl -n "$NS" describe "$deployment" || true
+        echo "==== logs $deployment ===="
+        kubectl -n "$NS" logs "$deployment" --all-containers --tail=200 || true
 
     - name: 🐞 Debug Kubernetes failure
       if: failure()

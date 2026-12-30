@@ -1,6 +1,7 @@
 package clusterprovisioner
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"path"
@@ -24,6 +25,13 @@ const maxKindNodes = 1000
 
 // ErrTooManyKindNodes is returned when a Kind cluster asks for more nodes than KSail creates.
 var ErrTooManyKindNodes = errors.New("too many nodes for a Kind cluster")
+
+// ErrNestedOIDCCAFile is returned when a nested Vanilla cluster asks for the certificate of an OIDC
+// issuer. The nested nodes can't read a file on the user's machine.
+var ErrNestedOIDCCAFile = errors.New(
+	"spec.cluster.oidc.caFile is not supported for a Vanilla cluster on the Kubernetes provider; " +
+		"use an issuer with a publicly trusted certificate",
+)
 
 func (f DefaultFactory) createKindProvisioner(
 	cluster *v1alpha1.Cluster,
@@ -53,31 +61,9 @@ func (f DefaultFactory) createKindProvisioner(
 		cluster.Spec.Cluster.Provider != v1alpha1.ProviderKubernetes,
 	)
 
-	// Enable the MutatingAdmissionPolicy feature gate / v1beta1 admissionregistration
-	// API only for Calico, whose v3.30+ CRD chart ships MutatingAdmissionPolicy
-	// resources. Enabling it elsewhere makes other components (e.g. Kyverno) attempt to
-	// use the API and fail.
-	if cluster.Spec.Cluster.CNI == v1alpha1.CNICalico {
-		kindconfigmanager.ApplyAPIServerFeatureGates(kindConfig)
-	}
-
-	// Apply kubelet certificate rotation patches when metrics-server is enabled.
-	// This must happen AFTER applyKindNodeCounts since that function may replace the nodes slice.
-	if cluster.Spec.Cluster.MetricsServer == v1alpha1.MetricsServerEnabled {
-		kindconfigmanager.ApplyKubeletCertRotationPatches(kindConfig)
-	}
-
-	// Apply containerd image verifier plugin patch when image verification is enabled.
-	if cluster.Spec.Cluster.ImageVerification == v1alpha1.ImageVerificationEnabled {
-		kindconfigmanager.ApplyImageVerificationPatches(kindConfig)
-	}
-
-	// Apply containerd CDI patch when CDI is enabled.
-	cdiVal := cluster.Spec.Cluster.CDI.EffectiveValue(
-		cluster.Spec.Cluster.Distribution, cluster.Spec.Cluster.Provider,
-	)
-	if cdiVal == v1alpha1.CDIEnabled {
-		kindconfigmanager.ApplyCDIPatches(kindConfig)
+	err = applyKindFeatures(kindConfig, cluster)
+	if err != nil {
+		return nil, nil, err
 	}
 
 	// Kubernetes provider: run Kind inside a DinD pod on the host cluster
@@ -172,6 +158,7 @@ func (f DefaultFactory) createKindKubernetesProvisioner(
 	// Configure Kind for DinD: API server must bind to all interfaces
 	// and use a fixed port so it's accessible from outside the DinD container.
 	applyKindDinDNetworking(kindConfig)
+	applyNestedKindRanges(kindConfig, opts)
 
 	provisioner, err := kindprovisioner.NewKubernetesProvisioner(
 		kindprovisioner.KubernetesProvisionerConfig{
@@ -232,6 +219,23 @@ apiServer:
 	}
 }
 
+// applyNestedKindRanges gives a nested Kind cluster the provider's pod and service ranges.
+// With Kind's own pod range, which most host clusters use too, the first nested pod gives the nested
+// node the address of the host's pod gateway. That is where requests to the exposed API come from, and
+// the kernel drops requests that seem to come from the node itself (#9544).
+// The provider's ranges are IPv4, so an IPv6 or dual-stack cluster keeps the ranges from its config.
+func applyNestedKindRanges(kindConfig *v1alpha4.Cluster, opts v1alpha1.OptionsKubernetes) {
+	family := kindConfig.Networking.IPFamily
+	if family != "" && family != v1alpha4.IPv4Family {
+		return
+	}
+
+	kindConfig.Networking.PodSubnet = cmp.Or(opts.PodCIDR, v1alpha1.DefaultKubernetesPodCIDR)
+	kindConfig.Networking.ServiceSubnet = cmp.Or(
+		opts.ServiceCIDR, v1alpha1.DefaultKubernetesServiceCIDR,
+	)
+}
+
 // checkedKindConfig returns the Kind config. It is an error when there is none, or when the spec asks
 // for more nodes than maxKindNodes.
 func (f DefaultFactory) checkedKindConfig(cluster *v1alpha1.Cluster) (*v1alpha4.Cluster, error) {
@@ -253,6 +257,55 @@ func (f DefaultFactory) checkedKindConfig(cluster *v1alpha1.Cluster) (*v1alpha4.
 	}
 
 	return f.DistributionConfig.Kind, nil
+}
+
+// applyKindFeatures adds the settings that the chosen components need. It must run after
+// applyKindNodeCounts, which can replace the nodes.
+func applyKindFeatures(kindConfig *v1alpha4.Cluster, cluster *v1alpha1.Cluster) error {
+	spec := cluster.Spec.Cluster
+
+	// Enable the MutatingAdmissionPolicy feature gate / v1beta1 admissionregistration
+	// API only for Calico, whose v3.30+ CRD chart ships MutatingAdmissionPolicy
+	// resources. Enabling it elsewhere makes other components (e.g. Kyverno) attempt to
+	// use the API and fail.
+	if spec.CNI == v1alpha1.CNICalico {
+		kindconfigmanager.ApplyAPIServerFeatureGates(kindConfig)
+	}
+
+	// Apply kubelet certificate rotation patches when metrics-server is enabled.
+	if spec.MetricsServer == v1alpha1.MetricsServerEnabled {
+		kindconfigmanager.ApplyKubeletCertRotationPatches(kindConfig)
+	}
+
+	// Apply containerd image verifier plugin patch when image verification is enabled.
+	if spec.ImageVerification == v1alpha1.ImageVerificationEnabled {
+		kindconfigmanager.ApplyImageVerificationPatches(kindConfig)
+	}
+
+	// Apply containerd CDI patch when CDI is enabled.
+	if spec.CDI.EffectiveValue(spec.Distribution, spec.Provider) == v1alpha1.CDIEnabled {
+		kindconfigmanager.ApplyCDIPatches(kindConfig)
+	}
+
+	return applyKindOIDC(kindConfig, cluster)
+}
+
+// applyKindOIDC tells the API server which OIDC provider to trust, also when kind.yaml doesn't.
+// Without it, the sign-in works and the API server refuses the token (#9547).
+func applyKindOIDC(kindConfig *v1alpha4.Cluster, cluster *v1alpha1.Cluster) error {
+	oidc := &cluster.Spec.Cluster.OIDC
+	nested := cluster.Spec.Cluster.Provider == v1alpha1.ProviderKubernetes
+
+	if nested && oidc.Enabled() && oidc.CAFile != "" {
+		return ErrNestedOIDCCAFile
+	}
+
+	err := kindconfigmanager.ApplyOIDCPatches(kindConfig, oidc)
+	if err != nil {
+		return fmt.Errorf("configure OIDC for the API server: %w", err)
+	}
+
+	return nil
 }
 
 // applyKindNodeCounts applies node count overrides from CLI flags / cluster-level

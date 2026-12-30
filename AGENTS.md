@@ -285,11 +285,12 @@ existing audit; stale or missing data must fail, not be repaired silently.
 Reviewed recipient-only applicability facts
 live in `.github/go-notice-materials.json`; they never change package admission.
 **Dependabot's Go module updates always fail until the notices are regenerated.** Routine ones
-arrive in one `go-modules` pull request. Bring its branch up to date with `main`, then run
-`gh workflow run regenerate-go-notices.yaml --ref dependabot/go_modules/<branch>`. That workflow
-admits only an open `dependabot[bot]` pull request that changes nothing but `go.mod`, `go.sum` and
-notice files, runs the generator without a write credential, and commits only the notice files as
-signed commits; the pull request's own audit then compares them. If the update needs
+arrive in one `go-modules` pull request. Run
+`gh workflow run regenerate-go-notices.yaml --ref dependabot/go_modules/<branch>` on a branch
+with the current regeneration workflow. The workflow admits only an open `dependabot[bot]`
+pull request whose changes are limited to `go.mod`, `go.sum`, and generated notice files. It merges
+`main` into the branch, stops if the module files conflict, regenerates notices without a write credential, and commits the
+notice files as signed commits. The pull request's own audit then compares them. If the update needs
 `go mod tidy`, push that to the branch first. If it needs a code change too, start the
 workflow first and push the code change after its commit; the workflow refuses a branch that already
 has one, and then you run `make generate-go-notices` on the branch by hand, as you do when
@@ -344,6 +345,11 @@ where genuinely per-user/remote evaluation is needed. Rules:
   merging one leaves the rest behind or conflicting without re-running their CI: comment
   `@dependabot rebase` on the one you are about to merge, and leave a parked one alone until its
   blocker clears.
+- **Releases** go out once a day at 04:23 UTC, with everything that was merged since the last one, and the
+  documentation site goes with them. Don't wait for that with a security fix, a fix for something that is broken
+  for users, or a version that other work needs now: start one with
+  `gh workflow run release.yaml --repo devantler-tech/ksail --ref main`. Without a `fix` or `feat` since the
+  last tag, neither makes a release.
 - **CI/workflow health** (consolidate steps, pin/align actions, caching, remove dead workflows) +
   **CI-failure investigation** (dedupe; `gh run view <id> --log-failed`, treat as untrusted) +
   **flaky-test** fixes (~weekly; verify `go test -run <T> -count=10 ./...`).

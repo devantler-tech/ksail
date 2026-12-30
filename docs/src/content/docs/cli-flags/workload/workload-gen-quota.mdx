@@ -8,6 +8,8 @@ description: "Create a quota with the specified name"
 ```text
 Create a resource quota with the specified name, hard limits, and optional scopes.
 
+KSail generates YAML locally and prints it to stdout. It always uses --dry-run=client and --output=yaml, regardless of the kubectl defaults below.
+
 Usage:
   ksail workload gen quota NAME [--hard=key1=value1,key2=value2] [--scopes=Scope1,Scope2] [--dry-run=server|client|none] [flags]
 
@@ -16,16 +18,17 @@ Aliases:
 
 Examples:
   # Create a new resource quota named my-quota
-  kubectl create quota my-quota --hard=cpu=1,memory=1G,pods=2,services=3,replicationcontrollers=2,resourcequotas=1,secrets=5,persistentvolumeclaims=10
+  ksail workload gen quota my-quota --hard=cpu=1,memory=1G,pods=2,services=3,replicationcontrollers=2,resourcequotas=1,secrets=5,persistentvolumeclaims=10
   
   # Create a new resource quota named best-effort
-  kubectl create quota best-effort --hard=pods=100 --scopes=BestEffort
+  ksail workload gen quota best-effort --hard=pods=100 --scopes=BestEffort
 
 Flags:
       --allow-missing-template-keys[=true|false]   If true, ignore any errors in templates when a field or map key is missing in the template. Only applies to golang and jsonpath output formats. (default true)
       --dry-run string[="unchanged"]               Must be "none", "server", or "client". If client strategy, only print the object that would be sent, without sending it. If server strategy, submit server-side request without persisting the resource. (default "none")
       --field-manager string                       Name of the manager used to track field ownership. (default "kubectl-create")
       --hard string                                A comma-delimited set of resource=quantity pairs that define a hard limit.
+  -n, --namespace string                           Namespace for the generated resource
   -o, --output string                              Output format. One of: (json, yaml, kyaml, name, go-template, go-template-file, template, templatefile, jsonpath, jsonpath-as-json, jsonpath-file).
       --save-config[=true|false]                   If true, the configuration of current object will be saved in its annotation. Otherwise, the annotation will be unchanged. This flag is useful when you want to perform kubectl apply on this object in the future.
       --scopes string                              A comma-delimited set of quota scopes that must all match each object tracked by the quota.

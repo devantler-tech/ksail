@@ -41,6 +41,31 @@ func assertNamespaceYAML(t *testing.T, output, namespaceName string) {
 	require.Contains(t, output, namespaceName)
 }
 
+func TestNestedCommandExamples(t *testing.T) {
+	t.Parallel()
+
+	client, _ := newTestClient()
+	for _, example := range []struct {
+		parent *cobra.Command
+		args   []string
+		prefix string
+	}{
+		{client.CreateApplyCommand(""), []string{"view-last-applied"}, "ksail workload apply view-last-applied "},
+		{client.CreateCreateCommand(""), []string{"secret", "generic"}, "ksail workload create secret generic "},
+		{client.CreateCreateCommand(""), []string{"token"}, "ksail workload create token myapp --duration "},
+		{client.CreateRolloutCommand(""), []string{"restart"}, "ksail workload rollout restart deployment/nginx"},
+		{client.CreateRolloutCommand(""), []string{"status"}, "ksail workload rollout status "},
+	} {
+		cmd, rest, err := example.parent.Find(example.args)
+		require.NoError(t, err)
+		require.Empty(t, rest)
+		require.Contains(t, cmd.Example, example.prefix)
+		require.NotContains(t, cmd.Example, "kubectl ")
+		require.NotContains(t, cmd.Example, " --namespace ")
+		require.NotContains(t, cmd.Example, " -n ")
+	}
+}
+
 func TestNewClient(t *testing.T) {
 	t.Parallel()
 

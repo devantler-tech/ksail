@@ -157,4 +157,8 @@ func TestKubernetesProvisioner_DiffConfig_DoesNotCountThePodAsNodes(t *testing.T
 	)
 	require.NoError(t, err)
 	assert.Empty(t, result.Notices)
+
+	observed, err := provisioner.ObserveNodes(t.Context(), "dev", &v1alpha1.ClusterSpec{})
+	require.NoError(t, err)
+	assert.Nil(t, observed)
 }

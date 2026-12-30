@@ -17,6 +17,7 @@ import (
 	hetzner "github.com/devantler-tech/ksail/v7/pkg/svc/provider/hetzner"
 	talosprovisioner "github.com/devantler-tech/ksail/v7/pkg/svc/provisioner/cluster/talos"
 	"github.com/hetznercloud/hcloud-go/v2/hcloud"
+	talosconfig "github.com/siderolabs/talos/pkg/machinery/config"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -125,9 +126,45 @@ func newFloatingIPTestProvisionerWithOptions(
 ) *talosprovisioner.Provisioner {
 	t.Helper()
 
-	manager := talos.NewConfigManager(t.TempDir(), "fip-cluster", "1.32.0", "10.5.0.0/24")
+	return newFloatingIPTestProvisionerForContract(t, nil, hetznerOpts, options)
+}
+
+// floatingIPContracts are the config layouts the enable and disable paths are
+// checked under: the default one and Talos 1.14's documents.
+func floatingIPContracts() map[string]*talosconfig.VersionContract {
+	return map[string]*talosconfig.VersionContract{
+		"default contract": nil,
+		"Talos 1.14":       talosconfig.TalosVersion1_14,
+	}
+}
+
+// newFloatingIPTestProvisionerForContract is
+// newFloatingIPTestProvisionerWithOptions under a chosen version contract.
+func newFloatingIPTestProvisionerForContract(
+	t *testing.T,
+	contract *talosconfig.VersionContract,
+	hetznerOpts v1alpha1.OptionsHetzner,
+	options *talosprovisioner.Options,
+) *talosprovisioner.Provisioner {
+	t.Helper()
+
+	manager := talos.NewConfigManager(t.TempDir(), "fip-cluster", "1.32.0", "10.5.0.0/24").
+		WithVersionContract(contract)
 	configs, err := manager.Load(configmanager.LoadOptions{})
 	require.NoError(t, err)
+
+	return newFloatingIPTestProvisionerWithConfigs(t, hetznerOpts, options, configs)
+}
+
+// Use the caller's bundle directly so a versioned or patched fixture only generates PKI once.
+func newFloatingIPTestProvisionerWithConfigs(
+	t *testing.T,
+	hetznerOpts v1alpha1.OptionsHetzner,
+	options *talosprovisioner.Options,
+	configs *talos.Configs,
+) *talosprovisioner.Provisioner {
+	t.Helper()
+
 	require.NotNil(t, configs)
 
 	// The floating-IP fixtures use TEST-NET addresses nothing answers on, so
@@ -287,8 +324,22 @@ func assertFloatingIPRenderedConfigs(t *testing.T, configs *talos.Configs) {
 // IP in the certificate SAN set, and a Talos VIP block on the control-plane
 // machine configs so the elected leader owns the address (no t.Parallel:
 // t.Setenv provides the hcloud token the VIP block embeds).
+//
+//nolint:paralleltest // the subtests share the Hetzner token set with t.Setenv.
 func TestUpdateConfigsWithEndpoint_FloatingIPEnabled(t *testing.T) {
 	t.Setenv(testFloatingIPTokenEnvVar, "vip-test-token")
+
+	for name, contract := range floatingIPContracts() {
+		t.Run(name, func(t *testing.T) {
+			assertFloatingIPEnabledEndpoint(t, contract)
+		})
+	}
+}
+
+// assertFloatingIPEnabledEndpoint drives the enabled endpoint path and checks the
+// rendered configs, the saved kubeconfig and the cluster metadata.
+func assertFloatingIPEnabledEndpoint(t *testing.T, contract *talosconfig.VersionContract) {
+	t.Helper()
 
 	var assignCalls atomic.Int32
 
@@ -298,11 +349,11 @@ func TestUpdateConfigsWithEndpoint_FloatingIPEnabled(t *testing.T) {
 		hcloud.WithEndpoint(server.URL),
 	)
 
-	provisioner := newFloatingIPTestProvisioner(t, v1alpha1.OptionsHetzner{
+	provisioner := newFloatingIPTestProvisionerForContract(t, contract, v1alpha1.OptionsHetzner{
 		FloatingIPEnabled:  true,
 		FloatingIPLocation: "fsn1",
 		TokenEnvVar:        testFloatingIPTokenEnvVar,
-	})
+	}, nil)
 
 	err := provisioner.UpdateConfigsWithEndpointForTest(
 		t.Context(),

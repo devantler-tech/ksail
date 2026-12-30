@@ -360,10 +360,11 @@ func moveLegacyMachineFields(
 				remaining := slices.Sorted(maps.Keys(kubelet))
 
 				return nil, nil, false, fmt.Errorf(
-					"patch %q: machine.kubelet.%s: %w; move it into its own Talos 1.14 configuration document",
+					"patch %q: machine.kubelet.%s: %w; %s",
 					patchPath,
 					strings.Join(remaining, ", machine.kubelet."),
 					ErrLegacyKubeletFieldUnsupported,
+					unsupportedKubeletAdvice(remaining),
 				)
 			}
 		}
@@ -381,6 +382,38 @@ func moveLegacyMachineFields(
 			kubeletDocument,
 			kubeletConfigKind,
 		), hasKubelet && (len(kubelet) == 0 || len(kubelet) != kubeletFieldsBefore), nil
+}
+
+// unsupportedKubeletAdvice says what to do about the machine.kubelet fields that
+// neither KubeletConfig nor KubeNodeConfig takes. It names fields, never values.
+func unsupportedKubeletAdvice(fields []string) string {
+	const ownDocument = " into its own Talos 1.14 configuration document"
+
+	var advice, others []string
+
+	for _, field := range fields {
+		switch field {
+		case "credentialProviderConfig":
+			advice = append(advice, "move machine.kubelet.credentialProviderConfig "+
+				"to KubeCredentialProviderConfig.configuration")
+		case "extraMounts":
+			advice = append(advice, "machine.kubelet.extraMounts was removed in the Talos 1.14 "+
+				"configuration documents; delete it, or keep the mount as described under "+
+				`"Retain kubelet mounts on Talos 1.14" in the KSail Talos guide`)
+		default:
+			others = append(others, "machine.kubelet."+field)
+		}
+	}
+
+	if len(advice) == 0 {
+		return "move it" + ownDocument
+	}
+
+	if len(others) > 0 {
+		advice = append(advice, "move "+strings.Join(others, ", ")+ownDocument)
+	}
+
+	return strings.Join(advice, "; ")
 }
 
 func moveFields(source, target map[string]any, fields map[string]string) {

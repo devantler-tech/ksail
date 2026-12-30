@@ -317,6 +317,10 @@ export interface KSailClusterConfiguration {
        */
       importImages?: string;
       /**
+       * Check live provider data on each operator poll. Off by default.
+       */
+      experimentalLiveDrift?: boolean;
+      /**
        * Number of control-plane nodes to create for the cluster (provider/distribution-agnostic)
        */
       controlPlanes?: number;
@@ -504,7 +508,7 @@ export interface KSailClusterConfiguration {
          */
         experimentalControlPlaneUpgrade?: boolean;
         /**
-         * Experimental: allow cluster update to create managed node groups added to eksctl.yaml. Default false. Requires verified cluster ownership; removals and instance-type changes still require recreation. Pending live EKS validation.
+         * Experimental: allow cluster update to create managed node groups added to eks.yaml. Default false. Requires verified cluster ownership; removals and instance-type changes still require recreation. Pending live EKS validation.
          */
         experimentalManagedNodegroupCreation?: boolean;
         /**
@@ -543,8 +547,8 @@ export interface KSailClusterConfiguration {
          */
         location?: string;
         /**
-         * NetworkName is the name of the private network to create or use.
-         * If empty, a network named "<cluster-name>-network" will be created.
+         * NetworkName is the network name that the cloud controller and the CSI driver use.
+         * Leave it empty: the servers always join "<cluster-name>-network".
          */
         networkName?: string;
         /**
@@ -903,7 +907,7 @@ export interface KSailClusterConfiguration {
        */
       validation?: {
         /**
-         * Additional Kubernetes kinds to skip during 'ksail workload validate' (Secrets are skipped by default via --skip-secrets). Use for CRDs whose CRDs-catalog schema is stale or missing, which kubeconform would otherwise reject.
+         * Additional Kubernetes kinds to skip during 'ksail workload validate' (Secrets are skipped by default via --skip-secrets). Use for CRDs whose CRDs-catalog schema is stale, or missing when --ignore-missing-schemas=false.
          */
         skipKinds?: string[];
         /**
@@ -911,7 +915,7 @@ export interface KSailClusterConfiguration {
          */
         schemaLocations?: string[];
         /**
-         * Render HelmReleases (Kustomize + Helm) before 'ksail workload validate' so the actually-applied manifests are validated rather than the opaque HelmRelease CR. Charts are resolved from the OCIRepository/HelmRepository sources in the same directory and rendered in-process; releases that cannot be rendered offline fall back to validating the CR. Defaults to true. Override per-run with --skip-helm-render.
+         * Render HelmReleases (Kustomize + Helm) before 'ksail workload validate' so the actually-applied manifests are validated rather than the opaque HelmRelease CR. Charts are resolved from the OCIRepository/HelmRepository sources in the same kustomization, or in another one under the validated path, and rendered in-process; releases that cannot be rendered offline fall back to validating the CR. Defaults to true. Override per-run with --skip-helm-render.
          */
         helmRender?: boolean;
         /**

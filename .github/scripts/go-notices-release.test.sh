@@ -15,9 +15,10 @@ fail() {
 }
 
 extract() {
+	local workflow_json="${4:-$work/workflow.json}"
 	jq -er --arg job "$1" --arg id "$2" \
 		'.jobs[$job].steps[] | select(.id == $id) | .run | select(type == "string" and length > 0)' \
-		"$work/workflow.json" >"$3" || fail "missing executable $1/$2"
+		"$workflow_json" >"$3" || fail "missing executable $1/$2"
 }
 
 contracts() {
@@ -184,6 +185,121 @@ package_tests() {
 	printf 'PASS: Linux/Windows archive members and stage/verify refusals\n'
 }
 
+write_sync_modules() {
+	local dir="$1" alpha="$2" zulu="$3"
+	cat >"$dir/go.mod" <<EOF
+module example.test/fixture
+
+go 1.27.5
+
+require (
+	example.test/alpha $alpha
+	example.test/bravo v1.0.0
+	example.test/charlie v1.0.0
+	example.test/delta v1.0.0
+	example.test/echo v1.0.0
+	example.test/zulu $zulu
+)
+EOF
+	cat >"$dir/go.sum" <<EOF
+example.test/alpha $alpha h1:alpha
+example.test/bravo v1.0.0 h1:bravo
+example.test/charlie v1.0.0 h1:charlie
+example.test/delta v1.0.0 h1:delta
+example.test/echo v1.0.0 h1:echo
+example.test/zulu $zulu h1:zulu
+EOF
+}
+
+make_sync_fixture() (
+	local dir="$1" scenario="$2" branch_base zulu=v1.0.0 path
+	local -a notices=(
+		.github/go-notice-receipts.json
+		notices/go/cli-linux-amd64/THIRD_PARTY_NOTICES.txt
+		notices/go/cli-linux-amd64/manifest.json
+	)
+	mkdir -p "$dir/repo/.github" "$dir/repo/notices/go/cli-linux-amd64" "$dir/runner"
+	cd "$dir/repo"
+	git init -q -b main
+	git config user.name 'Go Notice Fixture'
+	git config user.email 'fixture@example.test'
+	git config commit.gpgsign false
+	git config core.hooksPath "$dir/no-hooks"
+	write_sync_modules . v1.0.0 v1.0.0
+	for path in "${notices[@]}"; do printf 'base notice\n' >"$path"; done
+	git add .
+	git commit -qm base
+	branch_base="$(git rev-parse HEAD)"
+
+	write_sync_modules . v1.0.0 v2.0.0
+	for path in "${notices[@]}"; do printf 'main notice\n' >"$path"; done
+	printf 'main-only change\n' >README.md
+	git add .
+	git commit -qm main
+	git update-ref refs/remotes/origin/main HEAD
+
+	if [[ "$scenario" == current* ]]; then
+		branch_base="$(git rev-parse HEAD)"
+		zulu=v2.0.0
+	fi
+	git switch -q --detach "$branch_base"
+	write_sync_modules . v2.0.0 "$zulu"
+	for path in "${notices[@]}"; do printf 'branch notice\n' >"$path"; done
+	case "$scenario" in
+	go.mod | go.sum) sed -i '/example\.test\/zulu/s/v1\.0\.0/v3.0.0/' "$scenario" ;;
+	unallowed | current-unallowed) printf 'branch-only change\n' >unexpected.txt ;;
+	esac
+	git add .
+	git commit -qm dependabot
+)
+
+sync_tests() {
+	local scenario dir head base artifact
+	yq -o=json '.' "$repo_root/.github/workflows/synchronize-go-notices.yaml" >"$work/synchronize.json"
+	extract synchronize prepare "$work/prepare.sh" "$work/synchronize.json"
+	for scenario in merge go.mod go.sum unallowed current current-unallowed; do
+		dir="$work/sync-$scenario"
+		make_sync_fixture "$dir" "$scenario"
+		head="$(git -C "$dir/repo" rev-parse HEAD)"
+		base="$(git -C "$dir/repo" rev-parse refs/remotes/origin/main)"
+		artifact="$dir/runner/go-notice-sync"
+		git init -q --bare "$dir/objects.git"
+		git -C "$dir/repo" branch admitted "$head"
+		git -C "$dir/objects.git" fetch --no-tags --no-recurse-submodules "$dir/repo" \
+			refs/heads/admitted:refs/heads/admitted refs/heads/main:refs/remotes/origin/main 2>/dev/null
+		git -C "$dir/objects.git" symbolic-ref HEAD refs/heads/admitted
+		: >"$dir/output"
+		if (cd "$dir/objects.git" && HEAD_SHA="$head" RUNNER_TEMP="$dir/runner" \
+			GITHUB_OUTPUT="$dir/output" "$BASH" -e "$work/prepare.sh") >"$dir/log" 2>&1; then
+			case "$scenario" in
+			merge)
+				grep -Fxq 'needed=true' "$dir/output" || fail 'synchronization did not request a merge'
+				grep -Fxq "base=$base" "$dir/output" || fail 'synchronization selected the wrong main commit'
+				write_sync_modules "$dir" v2.0.0 v2.0.0
+				cmp "$dir/go.mod" "$artifact/go.mod" || fail 'synchronization lost changes in go.mod'
+				cmp "$dir/go.sum" "$artifact/go.sum" || fail 'synchronization lost changes in go.sum'
+				;;
+			current)
+				grep -Fxq 'needed=false' "$dir/output" || fail 'synchronization requested a merge on current main'
+				grep -Fxq "head=$head" "$dir/output" || fail 'synchronization changed an already-current head'
+				[[ ! -e "$artifact/go.mod" && ! -e "$artifact/go.sum" ]] || fail 'synchronization wrote a merge artifact on current main'
+				;;
+			*) fail "synchronization accepted $scenario" ;;
+			esac
+		else
+			case "$scenario" in
+			go.mod | go.sum) grep -Fq "Could not merge $scenario" "$dir/log" || fail "synchronization did not explain the conflict in $scenario" ;;
+			unallowed | current-unallowed) grep -Fq 'changes a path outside' "$dir/log" || fail "synchronization did not explain the refusal in $scenario" ;;
+			*)
+				cat "$dir/log" >&2
+				fail "synchronization refused $scenario"
+				;;
+			esac
+		fi
+	done
+	printf 'PASS: Dependabot synchronization merges module edits, reports conflicts, and enforces branch paths\n'
+}
+
 case "${1:-all}" in
 contracts) contracts ;;
 package)
@@ -194,11 +310,13 @@ producers)
 	make_stubs
 	producer_tests
 	;;
+sync) sync_tests ;;
 all)
 	contracts
 	make_stubs
 	producer_tests
 	package_tests
+	sync_tests
 	;;
 *) fail 'unknown test selection' ;;
 esac

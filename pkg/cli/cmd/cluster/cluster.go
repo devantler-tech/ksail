@@ -78,7 +78,7 @@ func NewClusterCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "cluster",
 		Short: "Manage cluster lifecycle",
-		Long: `Manage lifecycle operations for local Kubernetes clusters, including ` +
+		Long: `Manage local and cloud Kubernetes clusters, including ` +
 			`provisioning, teardown, and status.`,
 		Args:         cobra.NoArgs,
 		RunE:         handleClusterRunE,

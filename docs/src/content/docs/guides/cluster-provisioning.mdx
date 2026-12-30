@@ -58,6 +58,9 @@ If the new Talos version cannot run the pinned Kubernetes version, or the one th
 error names the oldest version that fits. Pin Talos to the version you have, upgrade Kubernetes, and then upgrade Talos. For a
 cluster that is far behind, KSail tells you to pin a Talos version in between first.
 
+On Hetzner, KSail upgrades only to Talos minor versions that it knows, because it cannot tell which Kubernetes versions a newer one runs. An
+update without a Talos pin ends before such a version and says so, and a pin on one is refused. Update KSail first.
+
 ## Drift Detection
 
 `ksail cluster diff` compares the desired configuration in `ksail.yaml` against the live cluster state and reports any drift — without applying changes. Use it in CI pipelines or monitoring workflows to catch unintended drift early.
@@ -136,7 +139,7 @@ If a release cannot be inspected, KSail prints a warning and continues with the 
 
 For Vanilla, K3s, Talos and VCluster, `ksail cluster update` checks the distribution and Kubernetes versions on every run. Each version follows one of two rules.
 
-- **Unset → follow latest.** When you do not declare a version, KSail upgrades toward the latest stable version available in the OCI registry. On Talos, that is the newest Kubernetes version your Talos version supports.
+- **Unset → follow latest.** When you do not declare a version, KSail upgrades toward the latest stable version available in the OCI registry. On Talos, that is the newest Kubernetes version your Talos version supports. A new Talos cluster starts on the newest version that your KSail release was tested with, so an update shortly after a Kubernetes release can upgrade it.
 - **Set → pin.** When you declare a version, KSail reconciles toward exactly that version (and never downgrades). Declare it in `ksail.yaml` (`spec.cluster.kubernetesVersion` and, for Talos, `spec.cluster.talos.version`) or per invocation with `--kubernetes-version` / `--distribution-version`. Precedence is flag > environment variable > config file > default.
 
 ```bash

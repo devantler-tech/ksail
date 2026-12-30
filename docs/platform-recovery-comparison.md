@@ -59,13 +59,13 @@ KSail is source-available under PolyForm Shield, with separate documentation ter
 | Saved KSail state lost            | Kind and Talos on Docker could still be compared and updated    | The kubeconfig and the project were kept   |
 | Worker removed on Talos on Docker | Update added a new worker, which became ready                   | Kind cannot add nodes, so KSail only warns |
 | Helm release record removed       | Update installed the component again                            | Tried with cert-manager only               |
-| Component deleted or scaled to 0  | Update did not notice it                                        | [Follow-up][component]                     |
+| Component deleted or scaled to 0  | Update installed it again on Kind and Talos on Docker           | [Not in 7.228.3 or earlier][component]     |
 | Interrupted local create          | The partial cluster remained. The CLI now reports a clean retry | Recovery still requires operator cleanup   |
 | EKS creation record absent        | Ownership recovery has an accepted design                       | Fresh-host behaviour still needs proof     |
 | CLI and operator handoff          | Shared state and writer rules are proposed                      | Neither handoff direction has been tried   |
 
 [Kind follow-up and trial][kind] · [Talos and interruption trials][local-trial] ·
-[Trial of changes by hand][drift-trial] ·
+[Trial of changes by hand][drift-trial] · [Trial of a deleted component][component-trial] ·
 [Interruption follow-up][interrupt] · [EKS ownership decision][eks] ·
 [Shared state proposal][state]
 
@@ -117,7 +117,8 @@ cloud parity remain unmeasured. Use the existing [shared state delivery work][op
 [kind]: https://github.com/devantler-tech/ksail/pull/9361
 [local-trial]: https://github.com/devantler-tech/ksail/issues/6359#issuecomment-8094910959
 [drift-trial]: https://github.com/devantler-tech/ksail/issues/6359#issuecomment-8186533719
-[component]: https://github.com/devantler-tech/ksail/issues/9462
+[component]: https://github.com/devantler-tech/ksail/pull/9465
+[component-trial]: https://github.com/devantler-tech/ksail/actions/runs/52530362411
 [interrupt]: https://github.com/devantler-tech/ksail/pull/9359
 [eks]: adr/0003-recover-eks-ownership-without-creation-state.md
 [state]: adr/0013-shared-cluster-state-contract.md

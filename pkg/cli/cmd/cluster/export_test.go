@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/devantler-tech/ksail/v7/pkg/apis/cluster/v1alpha1"
+	"github.com/devantler-tech/ksail/v7/pkg/cli/kubeconfighook"
 	"github.com/devantler-tech/ksail/v7/pkg/cli/lifecycle"
 	"github.com/devantler-tech/ksail/v7/pkg/cli/setup"
 	"github.com/devantler-tech/ksail/v7/pkg/cli/setup/localregistry"
@@ -441,7 +442,7 @@ func ExportConfirmDisruptiveChanges(
 	cmd *cobra.Command,
 	diff *clusterupdate.UpdateResult,
 	force bool,
-) (bool, bool) {
+) (bool, bool, error) {
 	return confirmDisruptiveChanges(cmd, diff, force)
 }
 
@@ -704,7 +705,17 @@ func ExportMaybeWaitForTTL(
 	clusterName string,
 	clusterCfg *v1alpha1.Cluster,
 ) error {
-	return maybeWaitForTTL(cmd, clusterName, clusterCfg, nil)
+	return maybeWaitForTTL(cmd, clusterName, clusterCfg, nil, time.NewTimer)
+}
+
+// ExportWaitForTTLWithTimer lets a test expire the timer once the TTL has been recorded.
+func ExportWaitForTTLWithTimer(
+	cmd *cobra.Command,
+	clusterName string,
+	clusterCfg *v1alpha1.Cluster,
+	newTimer func(time.Duration) *time.Timer,
+) error {
+	return maybeWaitForTTL(cmd, clusterName, clusterCfg, nil, newTimer)
 }
 
 // ExportAutoDeleteCluster exports autoDeleteCluster for offline TTL safety tests.
@@ -840,6 +851,22 @@ func ExportReconcileComponents(
 	eksRegion ...string,
 ) error {
 	r := newComponentReconciler(cmd, clusterCfg, "test-cluster", eksRegion...)
+
+	return r.reconcileComponents(context.Background(), diff, result)
+}
+
+// ExportReconcileWithRegistry runs reconcileComponents with the given factories and registry step.
+func ExportReconcileWithRegistry(
+	cmd *cobra.Command,
+	clusterCfg *v1alpha1.Cluster,
+	factories *setup.InstallerFactories,
+	addLocalRegistry func() error,
+	diff *clusterupdate.UpdateResult,
+	result *clusterupdate.UpdateResult,
+) error {
+	r := newComponentReconciler(cmd, clusterCfg, "test-cluster")
+	r.factories = factories
+	r.addLocalRegistry = addLocalRegistry
 
 	return r.reconcileComponents(context.Background(), diff, result)
 }
@@ -1046,6 +1073,16 @@ func ExportRefreshAndVerifyKubeconfig(
 	clusterName string,
 ) error {
 	return refreshAndVerifyKubeconfig(cmd, refresher, clusterCfg, clusterName)
+}
+
+// SetAPIProbeIntervalForTests keeps the real client and all retries in serial offline tests.
+func SetAPIProbeIntervalForTests(interval time.Duration) func() {
+	original := isAPIServerUnreachable
+	isAPIServerUnreachable = func(ctx context.Context, path, kubeContext string) bool {
+		return kubeconfighook.IsAPIServerUnreachableWithInterval(ctx, path, kubeContext, interval)
+	}
+
+	return func() { isAPIServerUnreachable = original }
 }
 
 // ExportSetIsKubeconfigStaleFunc overrides the isKubeconfigStaleFunc for testing.

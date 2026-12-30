@@ -6,19 +6,17 @@
  * Architecture:
  * - MCP server provider: Registers KSail with VSCode's native MCP infrastructure
  *   for GitHub Copilot and agent mode integration
- * - Kubernetes extension integration: Registers KSail as a Cloud Provider,
- *   Cluster Provider, and Cluster Explorer contributor in the Kubernetes
- *   extension's activity bar
+ * - Kubernetes extension integration: Registers KSail as a Cloud Provider
+ *   and Cluster Explorer contributor in the Kubernetes extension's activity bar
  * - Binary execution: Direct CLI execution for extension UI (commands, status)
  */
 
 import * as vscode from "vscode";
 import * as k8s from "vscode-kubernetes-tools-api";
 import { registerCommands } from "./commands/index.js";
-import { isBinaryAvailable } from "./ksail/index.js";
+import { ensureBinary } from "./ksail/index.js";
 import {
   createKSailCloudProvider,
-  createKSailClusterProvider,
   createKSailNodeUICustomizer,
   disposePodLogChannels,
   showPodLogs,
@@ -61,13 +59,8 @@ export async function activate(
   context.subscriptions.push(createKSailConfigWatcher());
   context.subscriptions.push(createConfigChangeListener());
 
-  // Check if KSail binary is available
-  const binaryAvailable = await isBinaryAvailable();
-  if (!binaryAvailable) {
-    outputChannel.appendLine(
-      "Warning: KSail binary not found. Please install KSail or configure ksail.binaryPath."
-    );
-  }
+  // A slow version check must not hold up activation.
+  void ensureBinary();
 
   // ── Kubernetes Extension: KubectlV1 API ──
   const kubectlAPI = await k8s.extension.kubectl.v1;
@@ -121,20 +114,11 @@ export async function activate(
     }
   };
 
-  // Register with the Kubernetes extension's Cluster Provider ("Create Cluster" wizard)
-  const clusterProviderAPI = await k8s.extension.clusterProvider.v1;
-  if (clusterProviderAPI.available) {
-    const ksailClusterProvider = createKSailClusterProvider(outputChannel, () => {
-      // Refresh cloud explorer when a cluster is created via the wizard
+  context.subscriptions.push(vscode.workspace.onDidChangeConfiguration(async (event) => {
+    if (event.affectsConfiguration("ksail.binaryPath") && await ensureBinary()) {
       refreshAllViews();
-    });
-    clusterProviderAPI.api.register(ksailClusterProvider);
-    outputChannel.appendLine("Registered KSail with Kubernetes Cluster Provider");
-  } else {
-    outputChannel.appendLine(
-      `Cluster Provider API not available: ${clusterProviderAPI.reason}`
-    );
-  }
+    }
+  }));
 
   // Register commands (cloud explorer context commands + standalone commands)
   registerCommands({

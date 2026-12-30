@@ -582,8 +582,25 @@ func (p *Provisioner) SupportsKubernetesVersion(talosVersion, kubernetesVersion 
 
 	err = kubernetes.SupportedWith(talos)
 
-	// The Talos SDK only knows a range of Talos minor versions. Its error has no type.
-	return err == nil || strings.HasPrefix(err.Error(), "compatibility with version")
+	return err == nil || isUnknownTalosVersion(err)
+}
+
+// KnowsDistributionVersion reports whether this build knows which Kubernetes versions a Talos
+// version can run.
+func (p *Provisioner) KnowsDistributionVersion(talosVersion string) bool {
+	talos, err := compatibility.ParseTalosVersion(&machine.VersionInfo{Tag: talosVersion})
+	if err != nil {
+		return false
+	}
+
+	// The answer about an unknown Talos version is the same for every Kubernetes version.
+	return !isUnknownTalosVersion(new(compatibility.KubernetesVersion).SupportedWith(talos))
+}
+
+// isUnknownTalosVersion reports whether the Talos SDK refused to judge a Talos version. It only
+// knows a range of minor versions, and its error has no type.
+func isUnknownTalosVersion(err error) bool {
+	return err != nil && strings.HasPrefix(err.Error(), "compatibility with version")
 }
 
 // VersionSuffix returns an empty string since Talos uses plain semver tags.

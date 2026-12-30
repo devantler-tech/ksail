@@ -1,16 +1,8 @@
 # KSail for VS Code
 
-Use KSail from VS Code to manage Kubernetes clusters. The [VS Code Kubernetes extension](https://marketplace.visualstudio.com/items?itemName=ms-kubernetes-tools.vscode-kubernetes-tools) shows KSail clusters in the Cloud Explorer and Cluster Explorer.
+One CLI to create Kubernetes clusters on your laptop or in the cloud and deploy to them with GitOps.
 
-## Features
-
-- **Cloud Explorer Integration**: KSail clusters appear under **KSail** in the Kubernetes extension's Clouds view with status icons and context menus
-- **Cluster Explorer** shows a KSail label and the cluster status when known.
-- **Create Cluster** opens a wizard in the Kubernetes extension. The choices ship with the KSail extension.
-- **Interactive Wizards**: Step-by-step configuration for init and create operations
-- **Command Palette**: Full access to cluster lifecycle operations (init, create, update, start, stop, switch, backup, restore, delete, connect)
-- **Keyboard Shortcuts**: Quick access to common operations
-- **MCP Server Provider**: Exposes KSail as an MCP server for AI assistants
+![VS Code shows two running clusters, shop and blog, next to the ksail.yaml file of the shop cluster.](pictures/clusters.jpg)
 
 ## Requirements
 
@@ -18,6 +10,23 @@ Use KSail from VS Code to manage Kubernetes clusters. The [VS Code Kubernetes ex
 - [KSail](https://ksail.devantler.tech/installation/) CLI on your `PATH` or configured in the `ksail.binaryPath` setting
 - Docker running if you use the Docker provider
 - [VS Code Kubernetes Tools](https://marketplace.visualstudio.com/items?itemName=ms-kubernetes-tools.vscode-kubernetes-tools) extension (installed automatically as a dependency)
+
+## Features
+
+- **Cloud Explorer Integration**: KSail clusters appear under **KSail** in the Kubernetes extension's Clouds view with status icons and context menus
+- **Cluster Explorer** shows a KSail label and the cluster status when known.
+- **Interactive Wizards**: Step-by-step configuration for init and create operations
+- **Command Palette**: Full access to cluster lifecycle operations (init, create, update, start, stop, switch, backup, restore, delete, connect)
+- **Keyboard Shortcuts**: Quick access to common operations
+- **MCP Server Provider**: Exposes KSail as an MCP server for AI assistants
+
+**KSail: Init Cluster** asks which kind of Kubernetes you want:
+
+![The KSail wizard lists Vanilla, K3s, Talos, VCluster, KWOK and EKS, each with a short explanation.](pictures/new-cluster.jpg)
+
+**KSail: Show KSail Info** tells you about a running cluster:
+
+![KSail shows the status, node, address and components of the shop cluster.](pictures/cluster-info.jpg)
 
 ## Installation
 
@@ -31,6 +40,31 @@ Use KSail from VS Code to manage Kubernetes clusters. The [VS Code Kubernetes ex
 
 Install [KSail for VS Code](https://marketplace.visualstudio.com/items?itemName=devantler-tech.ksail-vscode) by Devantler Tech.
 If you have the older extension by devantler, uninstall it first.
+
+### From Open VSX
+
+VSCodium, Cursor and Windsurf find it on [Open VSX](https://open-vsx.org/extension/devantler-tech/ksail-vscode).
+
+## Create your first local cluster
+
+1. Install the KSail CLI and start Docker. In a terminal, run `ksail --version`.
+   If VS Code cannot find it, choose **Open Settings** in the warning and set
+   `ksail.binaryPath` to the full executable path. Leave out quotes and arguments.
+2. Open an empty folder outside any existing KSail project. Press **F1**, type
+   **KSail: Create Cluster** and press **Enter**. In a workspace with several
+   folders, choose the one to use.
+3. Choose **Create with CLI defaults** and press **Enter**. This starts creation
+   immediately. With a fresh setup you get Vanilla Kubernetes on Docker.
+   Use **KSail: Show Output** to follow the CLI while it works.
+4. When creation finishes, run **KSail: Show KSail Info** and select the cluster.
+   You can also find it under **Kubernetes → Clouds → KSail**.
+5. To clean up, run **KSail: Delete Cluster**. Check the name and provider,
+   confirm **Delete**, then choose whether to keep the storage volumes.
+   Press **Esc** at either prompt to leave the cluster alone.
+
+Use the arrow keys to move through a wizard, **Enter** to accept a choice and
+**Esc** to cancel before submission. **KSail: Init Cluster** writes project
+files. Run **KSail: Create Cluster** in that folder to start the cluster.
 
 ## Documentation
 

@@ -16,7 +16,8 @@ KSail is one CLI to create Kubernetes clusters on your laptop or in the cloud an
 You can also use it with existing clusters, from VS Code, in a browser, in the desktop app or with an AI assistant.
 
 📖 **[Documentation](https://ksail.devantler.tech)** · **[Quickstart](https://ksail.devantler.tech/start/quickstart/)** ·
-**[VS Code Marketplace](https://marketplace.visualstudio.com/items?itemName=devantler-tech.ksail-vscode)** · **[Support](#community--support)**
+**[KSail Cluster action](https://github.com/marketplace/actions/ksail-cluster)** ·
+**[VS Code Marketplace](https://marketplace.visualstudio.com/items?itemName=devantler-tech.ksail-vscode)** · **[Open VSX](https://open-vsx.org/extension/devantler-tech/ksail-vscode)** · **[Support](#community--support)**
 
 ## Why KSail
 
@@ -93,6 +94,8 @@ Review the cluster name and confirm deletion when prompted. Project files remain
 Continue with the [quickstart guide](https://ksail.devantler.tech/start/quickstart/) to deploy an application.
 The [reader reference](docs/reader-reference.md) covers local setup details, cloud providers and optional
 [AI assistant plugins](docs/reader-reference.md#ai-assistant-plugins).
+The [plain-text documentation index](https://ksail.devantler.tech/llms.txt) helps AI assistants find the guides,
+configuration reference, and commands.
 
 ## Community & support
 

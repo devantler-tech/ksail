@@ -9,6 +9,7 @@
  * Uses VSCode's multi-step QuickPick pattern with step indicators.
  */
 
+import { findProject, workingDirectory } from "../ksail/project.js";
 import * as vscode from "vscode";
 import {
   describerFor,
@@ -140,9 +141,9 @@ function createEnumQuickPickItems(
  */
 function enumStep(
   field: string,
-  options: { title: string; step: number; totalSteps: number; placeholder: string }
+  options: { title: string; step: number; totalSteps: number; placeholder: string; distribution?: string }
 ): Promise<string | undefined> {
-  const items = createEnumQuickPickItems(getEnumValues(field), describerFor(field));
+  const items = createEnumQuickPickItems(getEnumValues(field, options.distribution), describerFor(field));
   return showMultiStepQuickPick(items, options);
 }
 
@@ -168,7 +169,7 @@ export async function runClusterInitWizard(): Promise<ClusterInitOptions | undef
   const totalSteps = 6;
 
   // Get workspace folder for default output path
-  const workspaceFolder = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath ?? ".";
+  const workspaceFolder = workingDirectory() ?? ".";
 
   // Step 1: Output path
   const outputPath = await showMultiStepInputBox({
@@ -205,6 +206,7 @@ export async function runClusterInitWizard(): Promise<ClusterInitOptions | undef
   // Step 4: Provider (first value is default)
   const provider = await enumStep("provider", {
     title,
+    distribution,
     step: 4,
     totalSteps,
     placeholder: "Select infrastructure provider",
@@ -214,6 +216,7 @@ export async function runClusterInitWizard(): Promise<ClusterInitOptions | undef
   // Step 5: CNI (first value is default)
   const cni = await enumStep("cni", {
     title,
+    distribution,
     step: 5,
     totalSteps,
     placeholder: "Select Container Network Interface (CNI)",
@@ -223,6 +226,7 @@ export async function runClusterInitWizard(): Promise<ClusterInitOptions | undef
   // Step 6: GitOps Engine (first value is default)
   const gitopsEngine = await enumStep("gitops-engine", {
     title,
+    distribution,
     step: 6,
     totalSteps,
     placeholder: "Select GitOps engine",
@@ -246,12 +250,8 @@ export async function runClusterInitWizard(): Promise<ClusterInitOptions | undef
 export async function runClusterCreateWizard(): Promise<CreateClusterOptions | undefined> {
   const title = "KSail: Create Cluster";
 
-  // Check if ksail.yaml exists in workspace
-  const ksailYamlExists = await vscode.workspace.findFiles("ksail.yaml", null, 1);
-  const hasKsailYaml = ksailYamlExists.length > 0;
-
-  // If no ksail.yaml, prompt user to init first or continue with defaults
-  if (!hasKsailYaml) {
+  const project = await findProject();
+  if (!project) {
     const noConfigItems: QuickPickItemWithValue<"defaults" | "customize" | "init">[] = [
       {
         label: "$(play) Create with CLI defaults",
@@ -303,14 +303,19 @@ export async function runClusterCreateWizard(): Promise<CreateClusterOptions | u
   const distConfigItems: QuickPickItemWithValue<string | "browse" | "none">[] = [
     {
       label: "$(dash) Use default from ksail.yaml",
-      description: "Let KSail determine the distribution config (default)",
+      description: project,
       value: "none",
       picked: true,
     },
     {
       label: "$(folder-opened) Browse for distribution config...",
-      description: "Select kind.yaml, k3d.yaml, or Talos config",
+      description: "Select a YAML file such as kind.yaml or k3d.yaml",
       value: "browse",
+    },
+    {
+      label: "$(folder) Browse for distribution directory...",
+      description: "Select a Talos or KWOK configuration directory",
+      value: "directory",
     },
   ];
 
@@ -323,13 +328,14 @@ export async function runClusterCreateWizard(): Promise<CreateClusterOptions | u
   if (distConfigSelection === undefined) { return undefined; }
 
   let distributionConfigPath: string | undefined;
-  if (distConfigSelection === "browse") {
+  if (distConfigSelection !== "none") {
+    const directory = distConfigSelection === "directory";
     const result = await vscode.window.showOpenDialog({
-      canSelectFiles: true,
-      canSelectFolders: false,
+      canSelectFiles: !directory,
+      canSelectFolders: directory,
       canSelectMany: false,
-      filters: { "YAML files": ["yaml", "yml"] },
-      title: "Select distribution config (kind.yaml, k3d.yaml, etc.)",
+      filters: directory ? undefined : { "YAML files": ["yaml", "yml"] },
+      title: directory ? "Select distribution directory" : "Select distribution config (kind.yaml, k3d.yaml, etc.)",
     });
     if (!result || result.length === 0) { return undefined; }
     distributionConfigPath = result[0].fsPath;
@@ -412,7 +418,7 @@ async function runFullCustomizationWizard(
   distributionConfigPath?: string,
   name?: string
 ): Promise<CreateClusterOptions | undefined> {
-  const totalSteps = startStep + 9; // 10 more steps for customization
+  let totalSteps = startStep + 9;
   let step = startStep;
 
   // Distribution
@@ -421,21 +427,25 @@ async function runFullCustomizationWizard(
   });
   if (!distribution) { return undefined; }
 
+  // eksctl reads node groups from eks.yaml, ignoring both node-count flags.
+  const managedNodes = distribution === "EKS";
+  if (managedNodes) { totalSteps -= 2; }
+
   // Provider
   const provider = await enumStep("provider", {
-    title, step: step++, totalSteps, placeholder: "Select infrastructure provider",
+    title, distribution, step: step++, totalSteps, placeholder: "Select infrastructure provider",
   });
   if (!provider) { return undefined; }
 
   // CNI
   const cni = await enumStep("cni", {
-    title, step: step++, totalSteps, placeholder: "Select Container Network Interface (CNI)",
+    title, distribution, step: step++, totalSteps, placeholder: "Select Container Network Interface (CNI)",
   });
   if (!cni) { return undefined; }
 
   // CSI
   const csi = await enumStep("csi", {
-    title, step: step++, totalSteps, placeholder: "Select Container Storage Interface (CSI)",
+    title, distribution, step: step++, totalSteps, placeholder: "Select Container Storage Interface (CSI)",
   });
   if (!csi) { return undefined; }
 
@@ -447,39 +457,31 @@ async function runFullCustomizationWizard(
 
   // Cert Manager
   const certManager = await enumStep("cert-manager", {
-    title, step: step++, totalSteps, placeholder: "Select Cert-Manager option",
+    title, distribution, step: step++, totalSteps, placeholder: "Select Cert-Manager option",
   });
   if (!certManager) { return undefined; }
 
   // Policy Engine
   const policyEngine = await enumStep("policy-engine", {
-    title, step: step++, totalSteps, placeholder: "Select Policy Engine",
+    title, distribution, step: step++, totalSteps, placeholder: "Select Policy Engine",
   });
   if (!policyEngine) { return undefined; }
 
   // GitOps Engine
   const gitopsEngine = await enumStep("gitops-engine", {
-    title, step: step, totalSteps, placeholder: "Select GitOps engine",
+    title, distribution, step, totalSteps,
+    placeholder: managedNodes ? "Select GitOps engine to create on AWS using eks.yaml" : "Select GitOps engine",
   });
   if (!gitopsEngine) { return undefined; }
 
-  // Control planes count
-  const controlPlanes = await promptNumber(
-    "Number of control plane nodes",
-    1,
-    1,
-    10
-  );
-  if (controlPlanes === undefined) { return undefined; }
+  let controlPlanes, workers;
+  if (!managedNodes) {
+    controlPlanes = await promptNumber("Number of control plane nodes", 1, 1, 10);
+    if (controlPlanes === undefined) { return undefined; }
 
-  // Workers count
-  const workers = await promptNumber(
-    "Number of worker nodes",
-    0,
-    0,
-    100
-  );
-  if (workers === undefined) { return undefined; }
+    workers = await promptNumber("Number of worker nodes. Press Enter to create the cluster", 0, 0, 100);
+    if (workers === undefined) { return undefined; }
+  }
 
   return {
     distributionConfigPath,
@@ -501,17 +503,16 @@ async function runFullCustomizationWizard(
 // Simple Prompts (for non-wizard use cases)
 // ============================================================================
 
-/**
- * Validate a cluster name against DNS-1123 label rules.
- * Returns an error message, or undefined when the name is valid.
- */
-function validateClusterName(value: string): string | undefined {
+// Match v1alpha1.ClusterNamePattern.
+const clusterName = /^[a-z]([a-z0-9-]*[a-z0-9])?$/;
+
+/** Validate a name before a wizard sends it to KSail. */
+export function validateClusterName(value: string): string | undefined {
   if (!value) {
     return "Cluster name is required";
   }
-  // DNS-1123 validation
-  if (!/^[a-z0-9]([a-z0-9-]*[a-z0-9])?$/.test(value)) {
-    return "Must be lowercase alphanumeric, may contain hyphens, cannot start/end with hyphen";
+  if (!clusterName.test(value)) {
+    return "Start with a lowercase letter. Use lowercase letters, digits and internal hyphens.";
   }
   if (value.length > 63) {
     return "Must be 63 characters or less";
@@ -541,13 +542,15 @@ export async function promptClusterSelection(
   title?: string
 ): Promise<ClusterInfo | undefined> {
   if (clusters.length === 0) {
-    vscode.window.showWarningMessage("No clusters found");
+    vscode.window.showWarningMessage(
+      "No matching clusters found. Check your provider or run KSail: Create Cluster."
+    );
     return undefined;
   }
 
   const items = clusters.map((c) => ({
     label: c.name,
-    description: c.provider,
+    description: c.provider || "Unmanaged",
     cluster: c,
   }));
 
@@ -578,9 +581,15 @@ export async function promptYesNo(
   return selected?.value;
 }
 
-/**
- * Prompt for number input
- */
+/** Reject fractional or partial node counts before converting the input. */
+function validateNodeCount(input: string, min: number, max: number): string | undefined {
+  if (!/^\d+$/.test(input) || Number(input) < min || Number(input) > max) {
+    return `Enter a whole number between ${min} and ${max}.`;
+  }
+  return undefined;
+}
+
+/** Prompt for number input. */
 export async function promptNumber(
   prompt: string,
   defaultValue: number,
@@ -590,17 +599,8 @@ export async function promptNumber(
   const value = await vscode.window.showInputBox({
     prompt,
     value: defaultValue.toString(),
-    validateInput: (input) => {
-      const num = parseInt(input, 10);
-      if (isNaN(num)) {
-        return "Must be a number";
-      }
-      if (num < min || num > max) {
-        return `Must be between ${min} and ${max}`;
-      }
-      return undefined;
-    },
+    validateInput: (input) => validateNodeCount(input, min, max),
   });
 
-  return value ? parseInt(value, 10) : undefined;
+  return value === undefined ? undefined : Number(value);
 }

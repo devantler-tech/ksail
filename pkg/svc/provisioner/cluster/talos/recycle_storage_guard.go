@@ -2,7 +2,9 @@ package talosprovisioner
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -27,14 +29,16 @@ type poolStorageState struct {
 	// unsettled are volumes with a copy on the server, or attached to it, that miss a
 	// copy, whose health is not known right now, or whose copy is being moved away.
 	unsettled []string
+	diskIDs   map[string]bool
 }
 
-// poolServerNames says which node names stand for the server about to go, and which for
-// servers this run already deleted. Kubernetes can keep showing a deleted server as Ready
-// for a while, so copies recorded on one must never count.
+// poolServerNames identifies the outgoing server and the copies to exclude. A pool recycle
+// excludes the deleted node names. A rolling replacement excludes the deleted disks because
+// the replacement server takes over the node name.
 type poolServerNames struct {
-	outgoing []string
-	recycled map[string]bool
+	outgoing     []string
+	recycled     map[string]bool
+	retiredDisks map[string]bool
 }
 
 // volumeCopies says, by "<namespace>/<volume>", where the copies of each volume are.
@@ -49,10 +53,11 @@ type volumeCopies struct {
 	elsewhere map[string]map[string]bool
 	// healthy counts the healthy copies behind elsewhere, two on one server as two.
 	healthy map[string]int64
+	diskIDs map[string]bool
 }
 
-// waitForPoolServerStorage returns nil only once deleting the server recorded under
-// names.outgoing cannot cost a Longhorn volume a copy it needs. Deleting a server
+// waitForPoolServerStorage returns the outgoing Longhorn disks once deleting the server
+// recorded under names.outgoing cannot cost a volume a copy it needs. Deleting a server
 // destroys its disks, unlike the reboot that the opt-in storageHealthTimeout gate
 // protects, so this check is always on and treats anything it cannot read as unsafe.
 //
@@ -67,11 +72,12 @@ func (p *Provisioner) waitForPoolServerStorage(
 	storage dynamic.Interface,
 	names poolServerNames,
 	timeout time.Duration,
-) error {
+) (map[string]bool, error) {
 	var (
 		stopErr error
 		lastErr error
 		waiting bool
+		diskIDs map[string]bool
 	)
 
 	pollErr := readiness.PollForReadiness(ctx, timeout, func(ctx context.Context) (bool, error) {
@@ -92,6 +98,8 @@ func (p *Provisioner) waitForPoolServerStorage(
 			lastErr = fmt.Errorf("%w: %s",
 				errVolumesMissCopies, summarizeVolumes(state.unsettled))
 		default:
+			diskIDs = state.diskIDs
+
 			return true, nil
 		}
 
@@ -105,13 +113,18 @@ func (p *Provisioner) waitForPoolServerStorage(
 
 	switch {
 	case pollErr == nil:
-		return nil
+		return diskIDs, nil
 	case stopErr != nil:
-		return stopErr
+		return nil, stopErr
 	case lastErr != nil:
-		return fmt.Errorf("%w within %s: %w", ErrPoolServerStorageUnconfirmed, timeout, lastErr)
+		return nil, fmt.Errorf(
+			"%w within %s: %w",
+			ErrPoolServerStorageUnconfirmed,
+			timeout,
+			lastErr,
+		)
 	default:
-		return fmt.Errorf("%w: %w", ErrPoolServerStorageUnconfirmed, pollErr)
+		return nil, fmt.Errorf("%w: %w", ErrPoolServerStorageUnconfirmed, pollErr)
 	}
 }
 
@@ -123,22 +136,12 @@ func (p *Provisioner) readPoolStorageState(
 	storage dynamic.Interface,
 	names poolServerNames,
 ) (poolStorageState, error) {
-	volumes, err := storage.Resource(longhornVolumeGVR()).List(ctx, metav1.ListOptions{})
-	if apierrors.IsNotFound(err) {
-		detected, detectErr := p.longhornDetected(ctx, clientset)
-		if detectErr != nil {
-			return poolStorageState{}, detectErr
-		}
-
-		if !detected {
-			return poolStorageState{}, nil
-		}
-
-		return poolStorageState{}, fmt.Errorf("%w: %w", errLonghornTypesMissing, err)
-	}
-
-	if err != nil {
-		return poolStorageState{}, fmt.Errorf("list longhorn volumes: %w", err)
+	volumes, err := p.listLonghornVolumes(ctx, clientset, storage)
+	switch {
+	case errors.Is(err, errLonghornAbsent):
+		return poolStorageState{}, nil
+	case err != nil:
+		return poolStorageState{}, err
 	}
 
 	replicas, err := storage.Resource(
@@ -167,7 +170,98 @@ func (p *Provisioner) readPoolStorageState(
 		return poolStorageState{}, err
 	}
 
-	return classifyVolumes(volumes.Items, names, copies)
+	state, err := classifyVolumes(volumes.Items, names, copies)
+	if err != nil {
+		return poolStorageState{}, err
+	}
+
+	if names.retiredDisks != nil {
+		state.diskIDs = outgoingDiskIDs(longhornNodes.Items, names.outgoing)
+		maps.Copy(state.diskIDs, copies.diskIDs)
+	}
+
+	return state, nil
+}
+
+// longhornServerNames returns the names of all servers Longhorn has a record of, also those
+// that are gone. It returns none for a cluster without Longhorn.
+func (p *Provisioner) longhornServerNames(
+	ctx context.Context,
+	clientset kubernetes.Interface,
+	storage dynamic.Interface,
+) ([]string, error) {
+	_, err := p.listLonghornVolumes(ctx, clientset, storage)
+	switch {
+	case errors.Is(err, errLonghornAbsent):
+		return nil, nil
+	case err != nil:
+		return nil, err
+	}
+
+	nodes, err := storage.Resource(
+		longhornVolumeGVR().GroupVersion().WithResource("nodes"),
+	).List(ctx, metav1.ListOptions{})
+	if err != nil {
+		return nil, fmt.Errorf("list longhorn nodes: %w", err)
+	}
+
+	names := make([]string, len(nodes.Items))
+	for i := range nodes.Items {
+		names[i] = nodes.Items[i].GetName()
+	}
+
+	return names, nil
+}
+
+// listLonghornVolumes reports errLonghornAbsent when Longhorn is not installed.
+func (p *Provisioner) listLonghornVolumes(
+	ctx context.Context,
+	clientset kubernetes.Interface,
+	storage dynamic.Interface,
+) (*unstructured.UnstructuredList, error) {
+	volumes, err := storage.Resource(longhornVolumeGVR()).List(ctx, metav1.ListOptions{})
+
+	switch {
+	case apierrors.IsNotFound(err):
+		detected, detectErr := p.longhornDetected(ctx, clientset)
+		if detectErr != nil {
+			return nil, detectErr
+		}
+
+		if !detected {
+			return nil, errLonghornAbsent
+		}
+
+		return nil, fmt.Errorf("%w: %w", errLonghornTypesMissing, err)
+	case err != nil:
+		return nil, fmt.Errorf("list longhorn volumes: %w", err)
+	default:
+		return volumes, nil
+	}
+}
+
+// outgoingDiskIDs records disks even when their node or disk is not Ready.
+func outgoingDiskIDs(nodes []unstructured.Unstructured, outgoing []string) map[string]bool {
+	disks := map[string]bool{}
+
+	for i := range nodes {
+		node := &nodes[i]
+		if !slices.Contains(outgoing, node.GetName()) {
+			continue
+		}
+
+		status, _, _ := unstructured.NestedMap(node.Object, "status", "diskStatus")
+		for _, entry := range status {
+			disk, _ := entry.(map[string]any)
+			diskID, _, _ := unstructured.NestedString(disk, "diskUUID")
+
+			if diskID != "" {
+				disks[diskID] = true
+			}
+		}
+	}
+
+	return disks
 }
 
 // readyNodeNames returns the names of the Kubernetes nodes that are Ready. Longhorn
@@ -251,6 +345,7 @@ func countVolumeCopies(
 		leaving:   map[string]bool{},
 		elsewhere: map[string]map[string]bool{},
 		healthy:   map[string]int64{},
+		diskIDs:   map[string]bool{},
 	}
 
 	for i := range replicas {
@@ -271,13 +366,9 @@ func countVolumeCopies(
 
 		switch {
 		case slices.Contains(names.outgoing, node):
-			copies.held[key] = true
-
-			moving, _, _ := unstructured.NestedBool(replica.Object, "spec", "evictionRequested")
-			if moving {
-				copies.leaving[key] = true
-			}
-		case disks[node][diskID] && !names.recycled[node] && longhornCopyHealthy(replica):
+			copies.recordOutgoingReplica(key, diskID, replica)
+		case disks[node][diskID] && !names.recycled[node] &&
+			!names.retiredDisks[diskID] && longhornCopyHealthy(replica):
 			if copies.elsewhere[key] == nil {
 				copies.elsewhere[key] = map[string]bool{}
 			}
@@ -288,6 +379,21 @@ func countVolumeCopies(
 	}
 
 	return copies, nil
+}
+
+func (copies volumeCopies) recordOutgoingReplica(
+	key, diskID string,
+	replica *unstructured.Unstructured,
+) {
+	copies.held[key] = true
+	if diskID != "" {
+		copies.diskIDs[diskID] = true
+	}
+
+	moving, _, _ := unstructured.NestedBool(replica.Object, "spec", "evictionRequested")
+	if moving {
+		copies.leaving[key] = true
+	}
 }
 
 // longhornCopyHealthy mirrors Longhorn's own IsAvailableHealthyReplica, and also
