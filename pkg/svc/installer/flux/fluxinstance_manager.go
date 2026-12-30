@@ -103,10 +103,16 @@ func (m *instanceManager) setup(
 
 // waitForReady waits for the FluxInstance to report a Ready condition.
 // The FluxInstance controller sets this condition when Flux controllers are installed
-// and the sync source (OCIRepository) is ready.
+// and the sync source (OCIRepository) is ready. It also waits for the manifests of the cluster, so the
+// wait ends early, with the answer of Flux, when Flux keeps refusing them.
 func (m *instanceManager) waitForReady(ctx context.Context) error {
+	waitCtx, stop := context.WithCancel(ctx)
+	defer stop()
+
+	refusal := &syncRefusal{}
+
 	return pollUntilReady(
-		ctx,
+		waitCtx,
 		m.apiWaiter.timeout,
 		m.apiWaiter.interval,
 		"FluxInstance to be ready",
@@ -115,9 +121,8 @@ func (m *instanceManager) waitForReady(ctx context.Context) error {
 			fluxClient, err := newFluxResourcesClient(m.restConfig)
 			if err != nil {
 				// Client creation errors are transient during CRD initialization.
-				// Don't return error, just keep polling.
-				//nolint:nilerr // Transient error - continue polling
-				return false, nil
+				// Don't return them, just keep polling.
+				return false, refusal.err()
 			}
 
 			instance := &FluxInstance{}
@@ -129,9 +134,8 @@ func (m *instanceManager) waitForReady(ctx context.Context) error {
 			err = fluxClient.Get(ctx, key, instance)
 			if err != nil {
 				// All Get errors are transient (NotFound, API not ready, etc)
-				// Don't return error, just keep polling.
-				//nolint:nilerr // Transient error - continue polling
-				return false, nil
+				// Don't return them, just keep polling.
+				return false, refusal.err()
 			}
 
 			// Check for Ready condition
@@ -144,8 +148,12 @@ func (m *instanceManager) waitForReady(ctx context.Context) error {
 				}
 			}
 
-			// Not ready yet, keep waiting
-			return false, nil
+			// Not ready yet. Keep waiting, unless Flux has refused the manifests for some time.
+			if refusal.observe(readSyncRefusal(waitCtx, m.restConfig), time.Now()) {
+				stop()
+			}
+
+			return false, refusal.err()
 		},
 	)
 }
