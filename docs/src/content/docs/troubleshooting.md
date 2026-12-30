@@ -116,6 +116,42 @@ docker ps -a --filter label=io.ksail.registry --filter name=my-cluster- --format
 
 The name filter matches any part of a name, so read the cluster column: a row naming another cluster belongs to that cluster, and an empty column marks an unlabelled registry.
 
+### Flux cannot find the initial workload artifact
+
+Older KSail versions could configure Flux before pushing the first workload artifact. If that push
+failed, retrying `ksail cluster update` can report `No changes detected` while Flux still has nothing
+to apply.
+
+Run the following commands from the project directory, using the same `--config` option as the
+failed update if you supplied one. The `FluxInstance` should already show the configured tag under
+`spec.sync.ref`, and the `OCIRepository` should report a missing manifest, such as `manifest unknown`.
+
+```bash
+ksail workload get fluxinstance flux -n flux-system -o yaml
+ksail workload get ocirepository flux-system -n flux-system -o yaml
+```
+
+Fix the registry write error reported by the failed update first. If this project owns publication
+of the repository and tag, check out the intended manifests and confirm that the configured push
+target matches the Flux source. Check `KSAIL_REGISTRY` if set, since it can override the project's
+registry for `workload push`. Then publish the artifact.
+
+```bash
+ksail workload push
+```
+
+If CI or another project publishes the tag, restore the artifact through that publisher. Once the
+intended artifact is available, trigger reconciliation and check the root Kustomization.
+
+```bash
+ksail workload reconcile
+ksail workload get kustomization flux-system -n flux-system -o yaml
+```
+
+Recovery is complete when the Kustomization reports `Ready=True` and its `status.lastAppliedRevision`
+matches the OCIRepository's `status.artifact.revision` for the expected tag. Run the OCIRepository
+check above again to read that revision.
+
 ### Flux Operator Installation Timeout
 
 Flux CRDs can take 7–10 minutes on resource-constrained systems; KSail allows up to 12 minutes. If timeouts persist, check resources (`docker stats`) and ensure 4 GB+ RAM.
