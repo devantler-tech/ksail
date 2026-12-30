@@ -109,6 +109,12 @@ When you run `ksail cluster update`, KSail:
    - **Wipe-required** — requires partition wipe (disk encryption migration)
 4. Applies changes using the appropriate Talos SDK mode
 
+When the diff lists changes that require node reboots, type `yes` at the confirmation
+prompt or pass `--yes`. With no terminal on standard input, KSail refuses the update
+before applying changes unless you pass `--yes`. Add `--yes` to existing CI jobs and
+scripts that should apply these updates. Use `ksail cluster update --dry-run` to preview
+the diff.
+
 ## Talos 1.14 Kubernetes Patch Migration
 
 When generating a Talos 1.14 or newer configuration, KSail converts supported legacy
