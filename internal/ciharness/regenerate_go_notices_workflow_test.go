@@ -37,8 +37,12 @@ func TestRegenerateGoNoticesKeepsGenerationApartFromWriteAuthority(t *testing.T)
 		map[string]string{"contents": "read", "pull-requests": "read"},
 		regenerate.Permissions,
 	)
-	assert.Equal(t, "github.ref != format('refs/heads/{0}', github.event.repository.default_branch) && "+
-		"startsWith(github.ref, 'refs/heads/dependabot/go_modules/')", regenerate.If)
+	assert.Equal(
+		t,
+		"github.ref != format('refs/heads/{0}', github.event.repository.default_branch) && "+
+			"startsWith(github.ref, 'refs/heads/dependabot/go_modules/')",
+		regenerate.If,
+	)
 	setup := findHarnessStep(t, regenerate.Steps, "⚙️ Setup Go")
 	assert.Equal(t, false, setup.With["cache"])
 
@@ -74,6 +78,7 @@ func TestRegenerateGoNoticesUsesTheSynchronizedHead(t *testing.T) {
 
 	checkout := findHarnessStep(t, regenerate.Steps, "📄 Checkout")
 	require.True(t, strings.HasPrefix(checkout.Uses, "actions/checkout@"))
+
 	for index, step := range regenerate.Steps {
 		if strings.HasPrefix(step.Uses, "actions/checkout@") {
 			assert.Equal(t, "${{ github.ref }}", step.With["ref"])
