@@ -255,7 +255,7 @@ make_sync_fixture() (
 
 sync_tests() {
 	local scenario dir head base artifact
-	yq -o=json '.' "$repo_root/.github/workflows/commit-go-notices.yaml" >"$work/synchronize.json"
+	yq -o=json '.' "$repo_root/.github/workflows/synchronize-go-notices.yaml" >"$work/synchronize.json"
 	extract synchronize prepare "$work/prepare.sh" "$work/synchronize.json"
 	for scenario in merge go.mod go.sum unallowed current current-unallowed; do
 		dir="$work/sync-$scenario"
@@ -263,8 +263,13 @@ sync_tests() {
 		head="$(git -C "$dir/repo" rev-parse HEAD)"
 		base="$(git -C "$dir/repo" rev-parse refs/remotes/origin/main)"
 		artifact="$dir/runner/go-notice-sync"
+		git init -q --bare "$dir/objects.git"
+		git -C "$dir/repo" branch admitted "$head"
+		git -C "$dir/objects.git" fetch --no-tags --no-recurse-submodules "$dir/repo" \
+			refs/heads/admitted:refs/heads/admitted refs/heads/main:refs/remotes/origin/main 2>/dev/null
+		git -C "$dir/objects.git" symbolic-ref HEAD refs/heads/admitted
 		: >"$dir/output"
-		if (cd "$dir/repo" && HEAD_SHA="$head" RUNNER_TEMP="$dir/runner" \
+		if (cd "$dir/objects.git" && HEAD_SHA="$head" RUNNER_TEMP="$dir/runner" \
 			GITHUB_OUTPUT="$dir/output" "$BASH" -e "$work/prepare.sh") >"$dir/log" 2>&1; then
 			case "$scenario" in
 			merge)
