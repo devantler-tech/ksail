@@ -42,6 +42,10 @@ func TestScaffoldKindKeepsNodeSettings(t *testing.T) {
 	require.Len(t, config.Nodes, 2)
 	require.Len(t, config.Nodes[0].KubeadmConfigPatches, 2)
 	assert.Contains(t, config.Nodes[0].KubeadmConfigPatches[0], "serverTLSBootstrap: true")
-	assert.Contains(t, config.Nodes[0].KubeadmConfigPatches[1], "value: \"https://dex.example.com\"")
+	assert.Contains(
+		t,
+		config.Nodes[0].KubeadmConfigPatches[1],
+		"value: \"https://dex.example.com\"",
+	)
 	require.Len(t, config.Nodes[1].KubeadmConfigPatches, 1, "a worker runs no API server")
 }
