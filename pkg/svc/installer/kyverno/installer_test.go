@@ -3,6 +3,7 @@ package kyvernoinstaller_test
 import (
 	"context"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/devantler-tech/ksail/v7/pkg/client/helm"
@@ -185,66 +186,70 @@ func unreadyWebhookConfig() *admissionregistrationv1.MutatingWebhookConfiguratio
 
 //nolint:paralleltest // Mutates shared test seams exposed by export_test.go.
 func TestInstallWebhookDelayedReadiness(t *testing.T) {
-	// Not parallel: overrides the package-level newClientsetFn var.
-	fakeClientset := k8sfake.NewClientset(
-		unreadyWebhookConfig(),
-		webhookObservationFixture("kyverno-resource-mutating-webhook-cfg"),
-	)
+	synctest.Test(t, func(t *testing.T) {
+		// Not parallel: overrides the package-level newClientsetFn var.
+		fakeClientset := k8sfake.NewClientset(
+			unreadyWebhookConfig(),
+			webhookObservationFixture("kyverno-resource-mutating-webhook-cfg"),
+		)
 
-	restore := kyvernoinstaller.SetNewClientsetFn(
-		func(_, _ string) (kubernetes.Interface, error) { return fakeClientset, nil },
-	)
-	defer restore()
+		restore := kyvernoinstaller.SetNewClientsetFn(
+			func(_, _ string) (kubernetes.Interface, error) { return fakeClientset, nil },
+		)
+		defer restore()
 
-	// Populate caBundle after a short delay to simulate delayed TLS init.
-	// Use a buffered channel so the goroutine never blocks if Install returns first.
-	updateErrCh := make(chan error, 1)
+		// Populate caBundle after a short delay to simulate delayed TLS init.
+		// Use a buffered channel so the goroutine never blocks if Install returns first.
+		updateErrCh := make(chan error, 1)
 
-	go func() {
-		time.Sleep(500 * time.Millisecond)
+		go func() {
+			time.Sleep(500 * time.Millisecond)
 
-		cfg := readyWebhookConfig()
+			cfg := readyWebhookConfig()
 
-		_, err := fakeClientset.AdmissionregistrationV1().
-			MutatingWebhookConfigurations().
-			Update(context.Background(), cfg, metav1.UpdateOptions{})
-		updateErrCh <- err
-	}()
+			_, err := fakeClientset.AdmissionregistrationV1().
+				MutatingWebhookConfigurations().
+				Update(context.Background(), cfg, metav1.UpdateOptions{})
+			updateErrCh <- err
+		}()
 
-	installer, client := newInstallerWithDefaults(t)
-	expectKyvernoInstall(t, client, nil)
+		installer, client := newInstallerWithDefaults(t)
+		expectKyvernoInstall(t, client, nil)
 
-	err := installer.Install(context.Background())
+		err := installer.Install(context.Background())
 
-	require.NoError(t, err)
-	require.NoError(t, <-updateErrCh, "webhook Update in goroutine failed")
+		require.NoError(t, err)
+		require.NoError(t, <-updateErrCh, "webhook Update in goroutine failed")
+	})
 }
 
 //nolint:paralleltest // Mutates shared test seams exposed by export_test.go.
 func TestInstallWebhookTimeoutIsNonBlocking(t *testing.T) {
-	// Not parallel: overrides the package-level newClientsetFn and
-	// webhookReadinessTimeout vars.
-	fakeClientset := k8sfake.NewClientset(
-		unreadyWebhookConfig(),
-		webhookObservationFixture("kyverno-resource-mutating-webhook-cfg"),
-	)
+	synctest.Test(t, func(t *testing.T) {
+		// Not parallel: overrides the package-level newClientsetFn and
+		// webhookReadinessTimeout vars.
+		fakeClientset := k8sfake.NewClientset(
+			unreadyWebhookConfig(),
+			webhookObservationFixture("kyverno-resource-mutating-webhook-cfg"),
+		)
 
-	restoreClientset := kyvernoinstaller.SetNewClientsetFn(
-		func(_, _ string) (kubernetes.Interface, error) { return fakeClientset, nil },
-	)
-	defer restoreClientset()
+		restoreClientset := kyvernoinstaller.SetNewClientsetFn(
+			func(_, _ string) (kubernetes.Interface, error) { return fakeClientset, nil },
+		)
+		defer restoreClientset()
 
-	// Use a very short webhook timeout so the test does not wait 5 minutes.
-	restoreTimeout := kyvernoinstaller.SetWebhookReadinessTimeout(500 * time.Millisecond)
-	defer restoreTimeout()
+		// Use a very short webhook timeout so the test does not wait 5 minutes.
+		restoreTimeout := kyvernoinstaller.SetWebhookReadinessTimeout(500 * time.Millisecond)
+		defer restoreTimeout()
 
-	installer, client := newInstallerWithDefaults(t)
-	expectKyvernoInstall(t, client, nil)
+		installer, client := newInstallerWithDefaults(t)
+		expectKyvernoInstall(t, client, nil)
 
-	// The caBundle is never populated, but Install should return nil because the
-	// webhook wait retains its best-effort timeout behavior. This does not
-	// establish that policy admission requests will succeed.
-	err := installer.Install(context.Background())
+		// The caBundle is never populated, but Install should return nil because the
+		// webhook wait retains its best-effort timeout behavior. This does not
+		// establish that policy admission requests will succeed.
+		err := installer.Install(context.Background())
 
-	require.NoError(t, err)
+		require.NoError(t, err)
+	})
 }

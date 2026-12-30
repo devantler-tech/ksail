@@ -1,6 +1,13 @@
 # KSail for VS Code
 
-Use KSail from VS Code to manage Kubernetes clusters. The [VS Code Kubernetes extension](https://marketplace.visualstudio.com/items?itemName=ms-kubernetes-tools.vscode-kubernetes-tools) shows KSail clusters in the Cloud Explorer and Cluster Explorer.
+One CLI to create Kubernetes clusters on your laptop or in the cloud and deploy to them with GitOps.
+
+## Requirements
+
+- VS Code 1.140.0 or later
+- [KSail](https://ksail.devantler.tech/installation/) CLI on your `PATH` or configured in the `ksail.binaryPath` setting
+- Docker running if you use the Docker provider
+- [VS Code Kubernetes Tools](https://marketplace.visualstudio.com/items?itemName=ms-kubernetes-tools.vscode-kubernetes-tools) extension (installed automatically as a dependency)
 
 ## Features
 
@@ -11,13 +18,6 @@ Use KSail from VS Code to manage Kubernetes clusters. The [VS Code Kubernetes ex
 - **Command Palette**: Full access to cluster lifecycle operations (init, create, update, start, stop, switch, backup, restore, delete, connect)
 - **Keyboard Shortcuts**: Quick access to common operations
 - **MCP Server Provider**: Exposes KSail as an MCP server for AI assistants
-
-## Requirements
-
-- VS Code 1.140.0 or later
-- [KSail](https://ksail.devantler.tech/installation/) CLI on your `PATH` or configured in the `ksail.binaryPath` setting
-- Docker running if you use the Docker provider
-- [VS Code Kubernetes Tools](https://marketplace.visualstudio.com/items?itemName=ms-kubernetes-tools.vscode-kubernetes-tools) extension (installed automatically as a dependency)
 
 ## Installation
 
@@ -31,6 +31,10 @@ Use KSail from VS Code to manage Kubernetes clusters. The [VS Code Kubernetes ex
 
 Install [KSail for VS Code](https://marketplace.visualstudio.com/items?itemName=devantler-tech.ksail-vscode) by Devantler Tech.
 If you have the older extension by devantler, uninstall it first.
+
+### From Open VSX
+
+VSCodium, Cursor and Windsurf find it on [Open VSX](https://open-vsx.org/extension/devantler-tech/ksail-vscode).
 
 ## Create your first local cluster
 

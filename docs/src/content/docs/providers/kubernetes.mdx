@@ -8,7 +8,7 @@ The Kubernetes provider runs nested cluster nodes as pods inside an existing hos
 KSail picks the exposure mechanism automatically, in order of preference:
 
 1. **Gateway API** ([TCPRoute](https://gateway-api.sigs.k8s.io/)) — used when `spec.provider.kubernetes.gatewayClassName` is set and the host cluster has a TCPRoute-capable Gateway controller.
-2. **LoadBalancer Service** — used when the host cluster has a LoadBalancer controller that assigns an external address.
+2. **LoadBalancer Service** (KWOK clusters only) — used when the host cluster has a LoadBalancer controller that assigns an external address. The other distributions skip this step.
 3. **NodePort Service** — the universal fallback; the nested API is reached at `https://<node-address>:<nodePort>`.
 
 The resolved address is written into the nested cluster's kubeconfig, and is added to the nested API server's certificate SANs so TLS verification succeeds.
@@ -42,7 +42,7 @@ The Kubernetes provider is ideal when you:
 6. **Gateway controller with TCPRoute support** — e.g. [Envoy Gateway](https://gateway.envoyproxy.io/), [Cilium](https://cilium.io/), or [Istio](https://istio.io/). The controller must implement TCPRoute (v1alpha2), not only HTTPRoute.
 7. **GatewayClass** — must exist on the host cluster (created by the Gateway controller)
 
-When `gatewayClassName` is empty (the default), KSail falls back to a LoadBalancer Service, then a NodePort Service.
+When `gatewayClassName` is empty (the default), KSail uses a NodePort Service. KWOK clusters try a LoadBalancer Service first.
 
 ## Configuration
 
@@ -55,7 +55,7 @@ metadata:
   name: my-nested-cluster
 spec:
   cluster:
-    distribution: K3s          # or Vanilla, Talos, VCluster
+    distribution: Talos        # or Vanilla, K3s, VCluster, KWOK
     provider: Kubernetes
   provider:
     kubernetes:
@@ -65,7 +65,7 @@ spec:
       podCidr: "10.64.0.0/16"          # nested pod CIDR (must not overlap host)
       serviceCidr: "10.128.0.0/16"     # nested service CIDR (must not overlap host)
       persistence:
-        enabled: false                  # true for PVC-backed persistent clusters
+        enabled: false                  # true for PVC-backed clusters (Vanilla, Talos, KWOK)
         storageClassName: ""            # empty = cluster default StorageClass
         size: "20Gi"                    # PVC size when persistence is enabled
 ```
@@ -82,7 +82,9 @@ spec:
 
 ### CIDR Configuration
 
-Nested cluster CIDRs **must not overlap** with the host cluster's pod or service CIDRs. The defaults below are chosen to avoid conflicts with common host cluster ranges.
+Nested cluster CIDRs **must not overlap** with the host cluster's pod or service CIDRs. The defaults below are chosen to avoid conflicts with common host cluster ranges. KSail does not check for an overlap.
+
+`podCidr` and `serviceCidr` set the ranges of K3s and Talos clusters, and the IP pool when KSail installs Calico. For Vanilla, set the ranges under `networking` in `kind.yaml`. VCluster and KWOK don't use the two fields.
 
 | Default | Range | Purpose |
 | --- | --- | --- |
@@ -97,7 +99,7 @@ Common host cluster CIDR ranges to avoid:
 
 By default, nested clusters are **ephemeral** — all state is lost on pod restart. This matches KSail's GitOps-first philosophy where cluster state is reconstructible from Git.
 
-Enable persistence for long-lived environments:
+For Vanilla, Talos and KWOK, enable persistence for long-lived environments:
 
 ```yaml
 provider:
@@ -106,6 +108,8 @@ provider:
       enabled: true
       size: "20Gi"    # includes etcd + containerd image cache
 ```
+
+Nested K3s clusters are always ephemeral. VCluster follows `vcluster.yaml`. If that says nothing, VCluster keeps its data when the host has a default StorageClass.
 
 ## Architecture
 
@@ -117,6 +121,7 @@ Each nested cluster runs in a dedicated namespace on the host cluster. The names
 | Vanilla (Kind) | `ksail-<name>` | Docker-in-Docker | Docker daemon sidecar, Kind SDK operates against it |
 | Talos | `ksail-<name>` | Docker-in-Docker | Docker daemon sidecar, Talos SDK operates against it |
 | VCluster | `vcluster-<name>` | Helm release | VCluster deployed via Helm driver on host cluster |
+| KWOK | `ksail-<name>` | Docker-in-Docker | Docker daemon sidecar, kwokctl operates against it |
 
 ````mermaid
 graph TB
@@ -141,7 +146,7 @@ graph TB
 The nested cluster's API server is exposed through the first mechanism that yields a stable address:
 
 1. **Gateway API** (when `gatewayClassName` is set) — a ClusterIP Service targeting the control-plane pod(s), a **Gateway** (TCP listener on the nested API server port), and a **TCPRoute** routing the listener to the Service. The Gateway controller's LoadBalancer provides the external address.
-2. **LoadBalancer Service** — a Service of type `LoadBalancer` targeting the control-plane pod(s); the host LoadBalancer controller assigns the external address.
+2. **LoadBalancer Service** (KWOK clusters only) — a Service of type `LoadBalancer` targeting the control-plane pod(s); the host LoadBalancer controller assigns the external address.
 3. **NodePort Service** — a Service of type `NodePort`; KSail resolves a reachable node address (preferring a node `ExternalIP`, then the host cluster's API address, then a node `InternalIP`).
 
 In every case the resolved address is added to the nested API server's certificate SANs and written to the nested cluster's kubeconfig, so `kubectl` verifies TLS and connects directly — the connection survives the `ksail` process exiting.
@@ -174,7 +179,7 @@ This lists all nested clusters discovered on the host cluster. The host kubeconf
 
 **`kubectl` times out connecting to the nested cluster** — The resolved exposure address may not be routable from your machine. This is common with NodePort/LoadBalancer addresses on local Docker-based host clusters on macOS/Windows, where service addresses live inside the Docker VM. Use Docker Desktop's localhost LoadBalancer, install `cloud-provider-kind`, or configure a TCPRoute-capable Gateway whose address is routable. Inspect the exposure: `kubectl get svc,gateway,tcproute -n <namespace>`.
 
-**`nested cluster CIDR overlaps`** — Change `spec.provider.kubernetes.podCidr` and/or `spec.provider.kubernetes.serviceCidr` to ranges that don't overlap with your host cluster. Check host CIDRs: `kubectl cluster-info dump | grep -m 1 service-cluster-ip-range`
+**Pods or services in the nested cluster are unreachable** — Its ranges may overlap with those of the host. For K3s and Talos, change `spec.provider.kubernetes.podCidr` and/or `spec.provider.kubernetes.serviceCidr` to ranges that don't overlap with your host cluster. Check host CIDRs: `kubectl cluster-info dump | grep -m 1 service-cluster-ip-range`
 
 **Pods stuck in `Pending`** — The host cluster may not allow privileged pods. Check PodSecurityStandard: `kubectl get ns <namespace> -o jsonpath='{.metadata.labels.pod-security\.kubernetes\.io/enforce}'`
 

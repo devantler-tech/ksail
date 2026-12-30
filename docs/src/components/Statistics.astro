@@ -1,0 +1,89 @@
+---
+// The question about visitor statistics. src/statistics/consent.mjs opens it and acts on the answer.
+---
+
+<section class="statistics" data-statistics aria-labelledby="statistics-title" tabindex="-1" hidden>
+  <h2 id="statistics-title">May we count your visit?</h2>
+  <p>
+    It shows us which pages help. Our own server gets your IP address and browser details, and no analytics company
+    does. <a href="/privacy/">Read what we count</a>
+  </p>
+  <p data-statistics-state="yes" hidden>Your answer is Yes. Your visits are counted.</p>
+  <p data-statistics-state="no" hidden>Your answer is No. Your visits are not counted.</p>
+  <p data-statistics-state="dnt" hidden>Your browser sends Do Not Track, so your visits are not counted.</p>
+  <p data-statistics-state="unsaved" hidden>Your browser can't save an answer, so your visits are not counted.</p>
+  <div class="answers">
+    <button type="button" data-statistics-answer="yes">Yes</button>
+    <button type="button" data-statistics-answer="no">No</button>
+    <button type="button" class="close" data-statistics-close>Close</button>
+  </div>
+</section>
+
+<script>
+  import { startStatistics } from "../statistics/consent.mjs";
+
+  startStatistics(window);
+</script>
+
+<style>
+  .statistics {
+    position: fixed;
+    inset-block-end: 1rem;
+    inset-inline: 1rem;
+    z-index: 20;
+    max-width: 26rem;
+    margin-inline-start: auto;
+    padding: 1rem 1.25rem;
+    border: 1px solid var(--sl-color-gray-5);
+    border-radius: 0.75rem;
+    background: var(--sl-color-bg);
+    box-shadow: var(--sl-shadow-lg);
+    font-size: var(--sl-text-sm);
+  }
+  .statistics:focus {
+    outline: 2px solid var(--sl-color-text-accent);
+    outline-offset: 2px;
+  }
+  h2 {
+    font-size: var(--sl-text-base);
+  }
+  p {
+    margin-block-start: 0.5rem;
+  }
+  a {
+    color: var(--sl-color-text-accent);
+  }
+  .answers {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.75rem;
+    margin-block-start: 1rem;
+  }
+  /* Yes and No look the same, so neither is the easier one. */
+  button {
+    min-width: 5.5rem;
+    min-height: 2.75rem;
+    border: 1px solid var(--sl-color-text-accent);
+    border-radius: 0.5rem;
+    background: transparent;
+    color: var(--sl-color-white);
+    font: inherit;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  button.close {
+    min-width: 0;
+    margin-inline-start: auto;
+    border: 0;
+    font-weight: 400;
+    text-decoration: underline;
+  }
+  button:focus-visible {
+    outline: 2px solid var(--sl-color-text-accent);
+    outline-offset: 2px;
+  }
+  /* Room to scroll the end of the page clear of the question. */
+  :global(body:has([data-statistics]:not([hidden]))) {
+    padding-block-end: 18rem;
+  }
+</style>

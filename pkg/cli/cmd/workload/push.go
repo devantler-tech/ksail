@@ -301,9 +301,9 @@ func resolvePushParams(
 ) (*pushParams, error) {
 	cfg := cmdCtx.ClusterCfg
 
-	// If OCI reference is fully specified, use it directly without detection
+	// A reference with a host and a port says where to push, so nothing is asked of the cluster.
 	if ociRef != nil && ociRef.Host != "" && ociRef.Port > 0 {
-		return newPushParamsFromOCIRef(cfg, ociRef, pathFlag)
+		return newPushParamsFromOCIRef(cfg, ociRef, pathFlag, viperInstance)
 	}
 
 	registryInfo, err := detectRegistry(cmd, cmdCtx, ociRef, viperInstance)
@@ -514,11 +514,13 @@ func isRegistryPort(params *pushParams, port int32) bool {
 	return port == httpsPort || (port == httpPort && oci.IsLocalEndpoint(params.Host))
 }
 
-// newPushParamsFromOCIRef creates push params when a complete OCI reference is provided.
+// newPushParamsFromOCIRef creates push params when the OCI reference names a host and a port. The login and
+// the tag of the project's registry are used when the reference names that registry.
 func newPushParamsFromOCIRef(
 	cfg *v1alpha1.Cluster,
 	ociRef *oci.Reference,
 	pathFlag string,
+	viperInstance *viper.Viper,
 ) (*pushParams, error) {
 	sourceDir := resolveSourceDir(cfg, pathFlag)
 
@@ -530,15 +532,26 @@ func newPushParamsFromOCIRef(
 		return nil, fmt.Errorf("resolve source directory %q: %w", sourceDir, err)
 	}
 
-	return &pushParams{
+	params := &pushParams{
 		Host:         ociRef.Host,
 		Port:         ociRef.Port,
 		Repository:   ociRef.FullRepository(),
-		Ref:          ociRef.Ref,
 		SourceDir:    canonDir,
 		GitOpsEngine: resolveGitOpsEngine(cfg),
 		IsExternal:   false,
-	}, nil
+	}
+
+	var registryTag string
+
+	project, err := registryhelpers.ConfiguredRegistry(viperInstance, cfg)
+	if err == nil && isSameRegistry(&pushParams{Host: project.Host, Port: project.Port}, ociRef) {
+		params.Username, params.Password = project.Username, project.Password
+		registryTag = project.Tag
+	}
+
+	params.Ref = resolveRef(ociRef, cfg.Spec.Workload.Tag, registryTag)
+
+	return params, nil
 }
 
 // resolveRef determines the artifact ref/tag from the OCI ref, workload tag, registry-embedded tag, or default.

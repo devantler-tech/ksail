@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/devantler-tech/ksail/v7/pkg/cli/cmd/workload"
@@ -22,6 +23,12 @@ import (
 // attempt that remains visible until the controller handles this task's own request.
 func TestKustomizationTaskWaitsForFreshReconcileResult(t *testing.T) {
 	t.Parallel()
+
+	synctest.Test(t, assertFreshReconciliation)
+}
+
+func assertFreshReconciliation(t *testing.T) {
+	t.Helper()
 
 	const revision = "same-revision"
 
@@ -156,6 +163,12 @@ func staleRequestKustomization(revision string) *unstructured.Unstructured {
 // to a current permanent verdict and preserves the caller's original deadline.
 func TestKustomizationTaskUnacknowledgedRequestKeepsDeadline(t *testing.T) {
 	t.Parallel()
+
+	synctest.Test(t, assertUnacknowledgedReconcileTimeout)
+}
+
+func assertUnacknowledgedReconcileTimeout(t *testing.T) {
+	t.Helper()
 
 	api := dynamicfake.NewSimpleDynamicClient(
 		runtime.NewScheme(),

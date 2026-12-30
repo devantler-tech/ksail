@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/devantler-tech/ksail/v7/pkg/apis/cluster/v1alpha1"
@@ -94,7 +95,7 @@ func collectStructFieldDocs(
 	}
 
 	if typeDoc != nil {
-		fields[""] = mdxTableCell(typeDoc.Text())
+		fields[""] = docCell(typeDoc)
 	}
 
 	for _, field := range structType.Fields.List {
@@ -102,7 +103,7 @@ func collectStructFieldDocs(
 			continue
 		}
 
-		doc := mdxTableCell(field.Doc.Text())
+		doc := docCell(field.Doc)
 
 		for _, name := range field.Names {
 			fields[name.Name] = doc
@@ -110,6 +111,16 @@ func collectStructFieldDocs(
 	}
 
 	return fields
+}
+
+// docCell returns a doc comment as one table cell. It leaves out the lines that are
+// instructions for the CRD generator and mean nothing to a reader.
+func docCell(comment *ast.CommentGroup) string {
+	lines := slices.DeleteFunc(strings.Split(comment.Text(), "\n"), func(line string) bool {
+		return strings.HasPrefix(line, "+kubebuilder:")
+	})
+
+	return mdxTableCell(strings.Join(lines, " "))
 }
 
 // mdxTableCell collapses text to a single line and escapes characters that

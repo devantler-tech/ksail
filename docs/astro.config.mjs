@@ -3,6 +3,7 @@ import mermaid from "astro-mermaid";
 import { defineConfig } from "astro/config";
 import starlightGithubAlerts from "starlight-github-alerts";
 import starlightLinksValidator from "starlight-links-validator";
+import starlightLlmsTxt from "starlight-llms-txt";
 import { legacyRedirects } from "./src/redirects/legacy-cli-flags.mjs";
 import { legacyPageRedirects } from "./src/redirects/legacy-pages.mjs";
 
@@ -79,25 +80,16 @@ export default defineConfig({
           tag: "meta",
           attrs: { name: "twitter:image", content: "https://ksail.devantler.tech/og-image.jpg" },
         },
-        // Umami privacy-first web analytics (self-hosted on the platform).
-        {
-          tag: "script",
-          attrs: {
-            src: "https://analytics.platform.devantler.tech/script.js",
-            "data-website-id": "27f83d6b-8ce4-4239-9387-eabc7f57cd68",
-            // Client-side host allowlist: the tracker only sends events when
-            // the page is served from this host, keeping forks, previews and
-            // local builds out of analytics (not a server-side spoof guard).
-            "data-domains": "ksail.devantler.tech",
-            defer: true,
-          },
-        },
       ],
       logo: {
         src: "./src/assets/logo.svg",
         replacesTitle: false,
       },
       favicon: "/favicon.svg",
+      components: {
+        // Adds the privacy page and the question about visitor statistics to every page.
+        Footer: "./src/components/Footer.astro",
+      },
       social: [
         {
           icon: "github",
@@ -117,6 +109,36 @@ export default defineConfig({
       plugins: [
         starlightLinksValidator(),
         starlightGithubAlerts(),
+        // The pages as plain text for AI assistants: llms.txt lists what there is.
+        starlightLlmsTxt({
+          details:
+            "Commands and settings change between releases. These pages describe the newest one, so check the installed version with `ksail --version`.",
+          customSets: [
+            {
+              label: "Getting started",
+              paths: ["index*", "installation", "start/**", "concepts/**"],
+              description: "installing KSail, the first cluster and the ideas behind it",
+            },
+            {
+              label: "Guides",
+              paths: ["guides/**", "integrations/**", "troubleshooting", "faq"],
+              description: "how to do one task, use KSail with other tools and solve common problems",
+            },
+            {
+              label: "Configuration",
+              paths: ["configuration/**", "distributions/**", "providers/**", "support-matrix"],
+              description: "every setting in ksail.yaml, and what each distribution and provider supports",
+            },
+            {
+              label: "Commands",
+              paths: ["cli-flags/**"],
+              description: "every ksail command with its flags",
+            },
+          ],
+          exclude: ["cli-flags/**", "development", "privacy"],
+          // Keep lists, tables and hints as they are, and leave out the link symbol beside each heading.
+          minify: { note: false, tip: false, details: false, whitespace: false, customSelectors: [".sl-anchor-link"] },
+        }),
       ],
       sidebar: [
         {

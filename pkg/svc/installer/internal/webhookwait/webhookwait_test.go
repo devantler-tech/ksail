@@ -3,6 +3,7 @@ package webhookwait_test
 import (
 	"context"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/devantler-tech/ksail/v7/pkg/svc/installer/internal/webhookwait"
@@ -71,46 +72,50 @@ func TestPollValidatingImmediatelyReady(t *testing.T) {
 func TestPollValidatingNotFoundThenReady(t *testing.T) {
 	t.Parallel()
 
-	clientset := k8sfake.NewClientset()
+	synctest.Test(t, func(t *testing.T) {
+		clientset := k8sfake.NewClientset()
 
-	createErrCh := make(chan error, 1)
+		createErrCh := make(chan error, 1)
 
-	go func() {
-		time.Sleep(50 * time.Millisecond)
+		go func() {
+			time.Sleep(50 * time.Millisecond)
 
-		_, err := clientset.AdmissionregistrationV1().
-			ValidatingWebhookConfigurations().
-			Create(context.Background(), validatingConfig("vwc", []byte("ca")), metav1.CreateOptions{})
-		createErrCh <- err
-	}()
+			_, err := clientset.AdmissionregistrationV1().
+				ValidatingWebhookConfigurations().
+				Create(context.Background(), validatingConfig("vwc", []byte("ca")), metav1.CreateOptions{})
+			createErrCh <- err
+		}()
 
-	err := webhookwait.Poll(
-		context.Background(),
-		clientset,
-		webhookwait.Validating,
-		"vwc",
-		"polling vwc",
-		3*time.Second,
-	)
+		err := webhookwait.Poll(
+			context.Background(),
+			clientset,
+			webhookwait.Validating,
+			"vwc",
+			"polling vwc",
+			3*time.Second,
+		)
 
-	require.NoError(t, err)
-	require.NoError(t, <-createErrCh, "webhook Create in goroutine failed")
+		require.NoError(t, err)
+		require.NoError(t, <-createErrCh, "webhook Create in goroutine failed")
+	})
 }
 
 func TestPollEmptyCABundleTimesOut(t *testing.T) {
 	t.Parallel()
 
-	clientset := k8sfake.NewClientset(mutatingConfig("mwc", nil))
+	synctest.Test(t, func(t *testing.T) {
+		clientset := k8sfake.NewClientset(mutatingConfig("mwc", nil))
 
-	err := webhookwait.Poll(
-		context.Background(),
-		clientset,
-		webhookwait.Mutating,
-		"mwc",
-		"polling mwc",
-		200*time.Millisecond,
-	)
+		err := webhookwait.Poll(
+			context.Background(),
+			clientset,
+			webhookwait.Mutating,
+			"mwc",
+			"polling mwc",
+			200*time.Millisecond,
+		)
 
-	require.Error(t, err)
-	require.Contains(t, err.Error(), "polling mwc")
+		require.Error(t, err)
+		require.Contains(t, err.Error(), "polling mwc")
+	})
 }

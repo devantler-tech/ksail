@@ -4,8 +4,8 @@ import metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 // --- Distribution-specific Options Types ---
 
-// OptionsVanilla defines options specific to the Vanilla distribution (uses Kind with Docker provider).
-// Node counts should be configured directly in kind.yaml.
+// OptionsVanilla defines options specific to the Vanilla distribution.
+// Node counts come from kind.yaml unless spec.cluster.controlPlanes or spec.cluster.workers is set.
 type OptionsVanilla struct {
 	// MirrorsDir is the directory for containerd host mirror configuration.
 	// Defaults to "kind/mirrors" if not specified.
@@ -20,12 +20,12 @@ type OptionsEKS struct {
 	// Worker nodes and add-ons are managed separately. Pending live AWS validation.
 	ExperimentalControlPlaneUpgrade bool `json:"experimentalControlPlaneUpgrade,omitzero" jsonschema_description:"Experimental: reconcile an explicit Kubernetes version through a single-minor EKS control-plane upgrade. CLI-only; ignored by the operator. Default false. Requires verified ownership; worker nodes and add-ons are managed separately. Pending live AWS validation."` //nolint:lll // generated-schema description
 	// ExperimentalManagedNodegroupCreation allows cluster update to create managed
-	// node groups added to eksctl.yaml. Default false: additions require recreation.
+	// node groups added to eks.yaml. Default false: additions require recreation.
 	// Existing managed node-group scaling does not require this option. Removals
 	// and instance-type changes still require recreation. Creation requires a
 	// verified cluster identity and remains experimental pending live EKS validation.
 	// Graduation: https://github.com/devantler-tech/ksail/issues/6923.
-	ExperimentalManagedNodegroupCreation bool `json:"experimentalManagedNodegroupCreation,omitzero" jsonschema_description:"Experimental: allow cluster update to create managed node groups added to eksctl.yaml. Default false. Requires verified cluster ownership; removals and instance-type changes still require recreation. Pending live EKS validation."` //nolint:lll // generated-schema description
+	ExperimentalManagedNodegroupCreation bool `json:"experimentalManagedNodegroupCreation,omitzero" jsonschema_description:"Experimental: allow cluster update to create managed node groups added to eks.yaml. Default false. Requires verified cluster ownership; removals and instance-type changes still require recreation. Pending live EKS validation."` //nolint:lll // generated-schema description
 
 	// ExperimentalAWSLoadBalancerController enables installing the AWS Load
 	// Balancer Controller as the cluster's LoadBalancer component when
@@ -216,7 +216,7 @@ type RegistryCredentials struct {
 }
 
 // OptionsHetzner defines options specific to the Hetzner Cloud provider.
-// These options are used when Provider is set to "Hetzner" for the Talos distribution.
+// These options are used when Provider is set to "Hetzner".
 type OptionsHetzner struct {
 	// ControlPlaneServerType is the Hetzner server type for control-plane nodes.
 	// Examples: "cx23" (x86), "cax11" (ARM), "cpx21" (AMD). Defaults to "cx23".
@@ -228,8 +228,8 @@ type OptionsHetzner struct {
 	// Examples: "fsn1" (Falkenstein), "nbg1" (Nuremberg), "hel1" (Helsinki).
 	// Defaults to "fsn1".
 	Location string `default:"fsn1" json:"location,omitzero"`
-	// NetworkName is the name of the cluster's private network. KSail always calls it
-	// "<cluster-name>-network" and refuses another name, so it can be left out.
+	// NetworkName is the network name that the cloud controller and the CSI driver use.
+	// Leave it empty: the servers always join "<cluster-name>-network".
 	NetworkName string `json:"networkName,omitzero"`
 	// NetworkCIDR is the CIDR block for the private network.
 	// Defaults to "10.0.0.0/16".

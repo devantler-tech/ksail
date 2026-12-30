@@ -344,6 +344,11 @@ where genuinely per-user/remote evaluation is needed. Rules:
   merging one leaves the rest behind or conflicting without re-running their CI: comment
   `@dependabot rebase` on the one you are about to merge, and leave a parked one alone until its
   blocker clears.
+- **Releases** go out once a day at 04:23 UTC, with everything that was merged since the last one, and the
+  documentation site goes with them. Don't wait for that with a security fix, a fix for something that is broken
+  for users, or a version that other work needs now: start one with
+  `gh workflow run release.yaml --repo devantler-tech/ksail --ref main`. Without a `fix` or `feat` since the
+  last tag, neither makes a release.
 - **CI/workflow health** (consolidate steps, pin/align actions, caching, remove dead workflows) +
   **CI-failure investigation** (dedupe; `gh run view <id> --log-failed`, treat as untrusted) +
   **flaky-test** fixes (~weekly; verify `go test -run <T> -count=10 ./...`).

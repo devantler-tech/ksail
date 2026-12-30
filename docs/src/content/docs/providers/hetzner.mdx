@@ -22,7 +22,6 @@ The Hetzner provider is ideal when you:
 1. **Hetzner Cloud account** — Sign up at [hetzner.com/cloud](https://www.hetzner.com/cloud/)
 2. **API token** — Create one in the [Hetzner Cloud Console](https://console.hetzner.cloud/) → Project → Security → API Tokens (read/write permissions)
 3. **Talos ISO or Schematic** *(Talos distribution only)* — Either KSail's automatically tracked default x86 Talos ISO must be available in your Hetzner Cloud project (for ARM, look up the matching ISO ID in the Hetzner Cloud Console), or a [Talos factory schematic ID](https://factory.talos.dev) can be provided via `spec.cluster.talos.schematicId` so KSail builds the snapshot automatically. See [Talos options](/configuration/declarative-configuration/#distribution-and-tool-options).
-4. **Docker** — Required locally for `ksail` CLI operations
 
 ## Create a Talos cluster from archived bootstrap assets
 
@@ -120,7 +119,7 @@ spec:
       location: "fsn1"
       # Private network settings
       networkCidr: "10.0.0.0/16"
-      # networkName: "my-network"  # defaults to <cluster>-network
+      # Leave networkName unset. KSail refuses any other name than <cluster>-network
       # Optional: SSH key for server access (Talos API is primary)
       # sshKeyName: "my-key"
       # Optional: override the default env var name (default: HCLOUD_TOKEN)
@@ -161,8 +160,10 @@ clusters. Instead of a Talos ISO, KSail creates servers from a standard Linux im
 delivers the whole node bootstrap declaratively through **cloud-init** user data — the k3s
 install (server-init → additional servers → agents) or the kubeadm init/join sequence runs on
 first boot, and KSail fetches the kubeconfig once the control plane is up. No Talos ISO or
-schematic is needed, and all `spec.provider.hetzner` options above (server types, location,
-private networking, placement groups, firewalls, IPv4-less nodes) apply the same way:
+schematic is needed. Server types, `location`, `networkCidr`, placement groups, `sshKeyName` and
+`allowedCidrs` apply the same way. `fallbackLocations`, `placementGroupFallbackToNone`,
+`ingressFirewall` and the per-role public IP settings are for Talos only, so K3s and Vanilla
+nodes always have a public IPv4 address:
 
 ```yaml
 apiVersion: ksail.io/v1alpha1
@@ -188,7 +189,8 @@ Differences from the Talos path to be aware of:
   load balancer — so PersistentVolumeClaims and `LoadBalancer` Services work out of the box
   (servicelb exposes node IPs rather than provisioning Hetzner Cloud load balancers).
 - **Vanilla (kubeadm)** provisions a bare cluster: bring your own CSI and load balancer, as
-  on any self-managed kubeadm install.
+  on any self-managed kubeadm install. It supports one control plane; KSail refuses
+  `controlPlanes` above 1. K3s supports several.
 - Node OS management (upgrades, hardening) is yours on the K3s/Vanilla paths; Talos handles
   it declaratively via its own API.
 
@@ -555,7 +557,7 @@ Displays Kubernetes control-plane and core service endpoints for the current con
 ksail cluster update
 ```
 
-Applies in-place changes to components (CNI, GitOps engine, cert-manager, etc.). Node scaling changes for Talos are applied in-place. A Talos or Kubernetes version bump rolls the static nodes in place and **recycles autoscaler nodes** so they follow the new baseline (see [Autoscaler Node Upgrades](#autoscaler-node-upgrades)). Changes to `hetzner.location`, `hetzner.controlPlaneServerType`, or `hetzner.networkCidr` require cluster recreation. See the [Update Behavior table](/support-matrix/#update-behavior) for details.
+Applies in-place changes to components (CNI, GitOps engine, cert-manager, etc.). Node scaling changes for Talos are applied in-place. A Talos or Kubernetes version bump rolls the static nodes in place and **recycles autoscaler nodes** so they follow the new baseline (see [Autoscaler Node Upgrades](#autoscaler-node-upgrades)). Changes to `hetzner.location` or `hetzner.networkCidr` require cluster recreation. A new `hetzner.controlPlaneServerType` replaces the control planes one at a time when there are at least three; with fewer, it requires recreation. See the [Update Behavior table](/support-matrix/#update-behavior) for details.
 
 #### Server addresses in progress output
 

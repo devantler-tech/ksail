@@ -4,15 +4,11 @@ import (
 	"testing"
 
 	armcontainerservice "github.com/Azure/azure-sdk-for-go/sdk/resourcemanager/containerservice/armcontainerservice/v7"
-	clusterprovisioner "github.com/devantler-tech/ksail/v7/pkg/svc/provisioner/cluster"
 	aksprovisioner "github.com/devantler-tech/ksail/v7/pkg/svc/provisioner/cluster/aks"
 	"github.com/devantler-tech/ksail/v7/pkg/svc/provisioner/cluster/clustererr"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
-
-// The AKS provisioner exposes the operator's Connector capability.
-var _ clusterprovisioner.Connector = (*aksprovisioner.Provisioner)(nil)
 
 // provisionedCluster assembles a ManagedCluster in the given ARM provisioning
 // state.

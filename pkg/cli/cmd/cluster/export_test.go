@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/devantler-tech/ksail/v7/pkg/apis/cluster/v1alpha1"
+	"github.com/devantler-tech/ksail/v7/pkg/cli/kubeconfighook"
 	"github.com/devantler-tech/ksail/v7/pkg/cli/lifecycle"
 	"github.com/devantler-tech/ksail/v7/pkg/cli/setup"
 	"github.com/devantler-tech/ksail/v7/pkg/cli/setup/localregistry"
@@ -704,7 +705,17 @@ func ExportMaybeWaitForTTL(
 	clusterName string,
 	clusterCfg *v1alpha1.Cluster,
 ) error {
-	return maybeWaitForTTL(cmd, clusterName, clusterCfg, nil)
+	return maybeWaitForTTL(cmd, clusterName, clusterCfg, nil, time.NewTimer)
+}
+
+// ExportWaitForTTLWithTimer lets a test expire the timer once the TTL has been recorded.
+func ExportWaitForTTLWithTimer(
+	cmd *cobra.Command,
+	clusterName string,
+	clusterCfg *v1alpha1.Cluster,
+	newTimer func(time.Duration) *time.Timer,
+) error {
+	return maybeWaitForTTL(cmd, clusterName, clusterCfg, nil, newTimer)
 }
 
 // ExportAutoDeleteCluster exports autoDeleteCluster for offline TTL safety tests.
@@ -1046,6 +1057,16 @@ func ExportRefreshAndVerifyKubeconfig(
 	clusterName string,
 ) error {
 	return refreshAndVerifyKubeconfig(cmd, refresher, clusterCfg, clusterName)
+}
+
+// SetAPIProbeIntervalForTests keeps the real client and all retries in serial offline tests.
+func SetAPIProbeIntervalForTests(interval time.Duration) func() {
+	original := isAPIServerUnreachable
+	isAPIServerUnreachable = func(ctx context.Context, path, kubeContext string) bool {
+		return kubeconfighook.IsAPIServerUnreachableWithInterval(ctx, path, kubeContext, interval)
+	}
+
+	return func() { isAPIServerUnreachable = original }
 }
 
 // ExportSetIsKubeconfigStaleFunc overrides the isKubeconfigStaleFunc for testing.

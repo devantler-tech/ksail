@@ -389,7 +389,7 @@ spec:
                       experimentalManagedNodegroupCreation:
                         description: |-
                           ExperimentalManagedNodegroupCreation allows cluster update to create managed
-                          node groups added to eksctl.yaml. Default false: additions require recreation.
+                          node groups added to eks.yaml. Default false: additions require recreation.
                           Existing managed node-group scaling does not require this option. Removals
                           and instance-type changes still require recreation. Creation requires a
                           verified cluster identity and remains experimental pending live EKS validation.
@@ -935,8 +935,8 @@ spec:
                         type: string
                       networkName:
                         description: |-
-                          NetworkName is the name of the cluster's private network. KSail always calls it
-                          "<cluster-name>-network" and refuses another name, so it can be left out.
+                          NetworkName is the network name that the cloud controller and the CSI driver use.
+                          Leave it empty: the servers always join "<cluster-name>-network".
                         type: string
                       placementGroup:
                         description: |-
