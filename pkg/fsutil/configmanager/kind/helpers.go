@@ -81,13 +81,13 @@ func ApplyKubeletCertRotationPatches(kindConfig *kindv1alpha4.Cluster) {
 	}
 
 	// Add the kubelet cert rotation patch to all nodes that don't have it yet
-	for i := range kindConfig.Nodes {
-		if slices.Contains(kindConfig.Nodes[i].KubeadmConfigPatches, KubeletCertRotationPatch) {
+	for index := range kindConfig.Nodes {
+		if slices.Contains(kindConfig.Nodes[index].KubeadmConfigPatches, KubeletCertRotationPatch) {
 			continue
 		}
 
-		kindConfig.Nodes[i].KubeadmConfigPatches = append(
-			kindConfig.Nodes[i].KubeadmConfigPatches,
+		kindConfig.Nodes[index].KubeadmConfigPatches = append(
+			kindConfig.Nodes[index].KubeadmConfigPatches,
 			KubeletCertRotationPatch,
 		)
 	}

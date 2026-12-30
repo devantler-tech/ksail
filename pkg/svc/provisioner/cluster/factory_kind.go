@@ -60,34 +60,7 @@ func (f DefaultFactory) createKindProvisioner(
 		cluster.Spec.Cluster.Provider != v1alpha1.ProviderKubernetes,
 	)
 
-	// Enable the MutatingAdmissionPolicy feature gate / v1beta1 admissionregistration
-	// API only for Calico, whose v3.30+ CRD chart ships MutatingAdmissionPolicy
-	// resources. Enabling it elsewhere makes other components (e.g. Kyverno) attempt to
-	// use the API and fail.
-	if cluster.Spec.Cluster.CNI == v1alpha1.CNICalico {
-		kindconfigmanager.ApplyAPIServerFeatureGates(kindConfig)
-	}
-
-	// Apply kubelet certificate rotation patches when metrics-server is enabled.
-	// This must happen AFTER applyKindNodeCounts since that function may replace the nodes slice.
-	if cluster.Spec.Cluster.MetricsServer == v1alpha1.MetricsServerEnabled {
-		kindconfigmanager.ApplyKubeletCertRotationPatches(kindConfig)
-	}
-
-	// Apply containerd image verifier plugin patch when image verification is enabled.
-	if cluster.Spec.Cluster.ImageVerification == v1alpha1.ImageVerificationEnabled {
-		kindconfigmanager.ApplyImageVerificationPatches(kindConfig)
-	}
-
-	// Apply containerd CDI patch when CDI is enabled.
-	cdiVal := cluster.Spec.Cluster.CDI.EffectiveValue(
-		cluster.Spec.Cluster.Distribution, cluster.Spec.Cluster.Provider,
-	)
-	if cdiVal == v1alpha1.CDIEnabled {
-		kindconfigmanager.ApplyCDIPatches(kindConfig)
-	}
-
-	err = applyKindOIDC(kindConfig, cluster)
+	err = applyKindFeatures(kindConfig, cluster)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -265,6 +238,37 @@ func (f DefaultFactory) checkedKindConfig(cluster *v1alpha1.Cluster) (*v1alpha4.
 	}
 
 	return f.DistributionConfig.Kind, nil
+}
+
+// applyKindFeatures adds the settings that the chosen components need. It must run after
+// applyKindNodeCounts, which can replace the nodes.
+func applyKindFeatures(kindConfig *v1alpha4.Cluster, cluster *v1alpha1.Cluster) error {
+	spec := cluster.Spec.Cluster
+
+	// Enable the MutatingAdmissionPolicy feature gate / v1beta1 admissionregistration
+	// API only for Calico, whose v3.30+ CRD chart ships MutatingAdmissionPolicy
+	// resources. Enabling it elsewhere makes other components (e.g. Kyverno) attempt to
+	// use the API and fail.
+	if spec.CNI == v1alpha1.CNICalico {
+		kindconfigmanager.ApplyAPIServerFeatureGates(kindConfig)
+	}
+
+	// Apply kubelet certificate rotation patches when metrics-server is enabled.
+	if spec.MetricsServer == v1alpha1.MetricsServerEnabled {
+		kindconfigmanager.ApplyKubeletCertRotationPatches(kindConfig)
+	}
+
+	// Apply containerd image verifier plugin patch when image verification is enabled.
+	if spec.ImageVerification == v1alpha1.ImageVerificationEnabled {
+		kindconfigmanager.ApplyImageVerificationPatches(kindConfig)
+	}
+
+	// Apply containerd CDI patch when CDI is enabled.
+	if spec.CDI.EffectiveValue(spec.Distribution, spec.Provider) == v1alpha1.CDIEnabled {
+		kindconfigmanager.ApplyCDIPatches(kindConfig)
+	}
+
+	return applyKindOIDC(kindConfig, cluster)
 }
 
 // applyKindOIDC tells the API server which OIDC provider to trust, also when kind.yaml doesn't.
