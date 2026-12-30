@@ -144,7 +144,7 @@ What this buys you:
 - **Faster cluster recreation.** Recreating a cluster can reuse images still in the mirror cache.
 
 :::tip[Extend the cache to CI]
-In GitHub Actions, the [`ksail-cluster` composite action](/guides/cicd-integration/) persists mirror
+In GitHub Actions, the [KSail Cluster action](/guides/cicd-integration/) persists mirror
 registry volumes between workflow runs (`cache: "true"`). It skips volumes for hosts with
 credentials in the `mirror-registry` input.
 :::
