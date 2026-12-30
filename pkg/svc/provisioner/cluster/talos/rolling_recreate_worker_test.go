@@ -14,9 +14,12 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// A worker type that sells out must not cost the cluster a worker.
-func TestRollingReplaceSingleNode_WorkerStaysWhenReplacementCannotBeCreated(t *testing.T) {
-	t.Parallel()
+// replaceWorker replaces the first pool server as a worker and returns what the fake Hetzner
+// saw. Creating the new server always fails there.
+func replaceWorker(
+	t *testing.T, harness *poolServerHarness,
+) (*preparedReplacementTransport, error) {
+	t.Helper()
 
 	transport := &preparedReplacementTransport{}
 	cloudClient := hcloud.NewClient(
@@ -30,8 +33,7 @@ func TestRollingReplaceSingleNode_WorkerStaysWhenReplacementCannotBeCreated(t *t
 		WithSnapshotManager(hetzner.NewSnapshotManager(cloudClient, io.Discard))
 	server := &hcloud.Server{ID: 1, Name: poolServerOne}
 	server.PublicNet.IPv4.IP = net.ParseIP("10.0.1.1")
-	harness := newPoolServerHarness(append(threeCopies(),
-		guardVolumeObject("attached", "healthy"), guardCopy(poolServerOne))...)
+
 	harness.clientset.ClearActions()
 
 	err := provisioner.RollingReplaceSingleNodeForTest(
@@ -39,10 +41,54 @@ func TestRollingReplaceSingleNode_WorkerStaysWhenReplacementCannotBeCreated(t *t
 		"scale-cluster", talosprovisioner.RoleWorker, server,
 	)
 
+	return transport, err //nolint:wrapcheck // the caller checks the exact error
+}
+
+// A worker type that sells out must not cost the cluster a worker.
+func TestRollingReplaceSingleNode_WorkerStaysWhenReplacementCannotBeCreated(t *testing.T) {
+	t.Parallel()
+
+	harness := newPoolServerHarness(append(threeCopies(),
+		guardVolumeObject("attached", "healthy"), guardCopy(poolServerOne))...)
+	transport, err := replaceWorker(t, harness)
+
 	require.ErrorContains(t, err, "fixture stops after observing prepared image")
 	assert.Equal(t, []string{"GET /images", "GET /servers", "POST /servers"}, transport.events,
 		"the new worker must be created before the outgoing one is deleted")
-	assert.Empty(t, harness.clientset.Actions(), "the outgoing worker must stay in service")
+	assert.Equal(t, "scale-cluster-worker-1", transport.createdName)
+
+	for _, action := range harness.clientset.Actions() {
+		assert.Contains(t, []string{"get", "list"}, action.GetVerb(),
+			"the outgoing worker must stay in service")
+	}
+}
+
+// Longhorn keeps the record of a deleted server while scheduling is on for it. An empty disk
+// under that name is never used.
+func TestRollingReplaceSingleNode_WorkerSkipsNamesLonghornStillKnows(t *testing.T) {
+	t.Parallel()
+
+	harness := newPoolServerHarness(
+		guardLonghornNode("scale-cluster-worker-1", "gone-1", "False", "False"),
+		guardLonghornNode("scale-cluster-worker-2", "gone-2", "False", "False"),
+		guardLonghornNode("scale-cluster-worker-4", "disk-4", "True", "True"),
+	)
+	transport, err := replaceWorker(t, harness)
+
+	require.ErrorContains(t, err, "fixture stops after observing prepared image")
+	assert.Equal(t, "scale-cluster-worker-3", transport.createdName)
+}
+
+func TestRollingReplaceSingleNode_WorkerNeedsReadableStorageNames(t *testing.T) {
+	t.Parallel()
+
+	harness := newPoolServerHarness()
+	harness.failStorageList("nodes", errStorageUnreadable)
+
+	transport, err := replaceWorker(t, harness)
+
+	require.ErrorIs(t, err, errStorageUnreadable)
+	assert.Equal(t, []string{"GET /images"}, transport.events, "no server may be rented")
 }
 
 type outgoingWorkersCase struct {
