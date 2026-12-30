@@ -203,6 +203,35 @@ func TestHomeIsolationGuardRepeatedFailures(t *testing.T) {
 	})
 }
 
+func TestHomeIsolationGuardRestoresGoBuildCache(t *testing.T) {
+	t.Parallel()
+
+	const (
+		setupName   = "⚙️ Setup Go"
+		restoreName = "♻️ Restore the compiled Go tests from main"
+		guardName   = "🏠 Verify tests never touch the real home directory"
+	)
+	workflow := readCIWorkflow(t, ".github/workflows/ci.yaml")
+	steps := workflow.Jobs["home-isolation"].Steps
+	sharedRestore := findHarnessStep(t, workflow.Jobs["generate"].Steps, restoreName)
+	restore := findHarnessStep(t, steps, restoreName)
+
+	assert.True(t, strings.HasPrefix(restore.Uses, "actions/cache/restore@"))
+	assert.Equal(t, sharedRestore.Uses, restore.Uses)
+	assert.Equal(t, sharedRestore.With, restore.With)
+	assert.Empty(t, restore.If, "both shards must try the same restore")
+	assert.Equal(t, "setup-go", findHarnessStep(t, steps, setupName).ID)
+	restoreIndex := harnessStepIndex(t, steps, restoreName)
+	assert.Less(t, harnessStepIndex(t, steps, setupName), restoreIndex)
+	assert.Less(t, restoreIndex, harnessStepIndex(t, steps, guardName))
+	assert.Empty(t, findHarnessStep(t, steps, guardName).If, "a cache hit must still run the isolation guard")
+
+	for _, step := range steps {
+		assert.False(t, strings.HasPrefix(step.Uses, "actions/cache@") ||
+			strings.HasPrefix(step.Uses, "actions/cache/save@"), "step %q must not save a cache", step.Name)
+	}
+}
+
 func TestHomeIsolationGuardPackageShards(t *testing.T) {
 	t.Parallel()
 
