@@ -32,7 +32,7 @@ func (rm *RegistryManager) IsRegistryInUse(ctx context.Context, name string) (bo
 	}
 
 	// Check if container is running
-	return containers[0].State == "running", nil
+	return containers[0].State == container.StateRunning, nil
 }
 
 // GetRegistryPort returns the host port for a registry.
@@ -70,7 +70,7 @@ func (rm *RegistryManager) IsContainerRunning(ctx context.Context, name string) 
 		return false, nil
 	}
 
-	return found.State == "running", nil
+	return found.State == container.StateRunning, nil
 }
 
 // GetContainerPort returns the host port for a container with the given exact name.
@@ -106,7 +106,7 @@ func (rm *RegistryManager) IsContainerRunningOnNetwork(
 	name, networkName string,
 ) (bool, error) {
 	found, exists, err := rm.containerByName(ctx, name)
-	if err != nil || !exists || found.State != "running" || found.NetworkSettings == nil {
+	if err != nil || !exists || found.State != container.StateRunning || found.NetworkSettings == nil {
 		return false, err
 	}
 
@@ -131,7 +131,7 @@ func (rm *RegistryManager) RunForeignContainerOnNetwork(
 		return false, nil
 	}
 
-	if found.State != "running" {
+	if found.State != container.StateRunning {
 		err = StartRegistryContainer(ctx, rm.client, found.ID)
 		if err != nil {
 			return true, err
