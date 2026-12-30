@@ -263,13 +263,8 @@ func (p *Provisioner) rollingReplaceSingleNode(
 	}
 
 	replace := func() error {
-		taken, namesErr := p.workerNamesInStorage(ctx, clients, role)
-		if namesErr != nil {
-			return namesErr
-		}
-
 		newServer, createErr := p.createReplacementServer(
-			ctx, hzProvider, clusterName, role, infra, prepared.imageID, taken,
+			ctx, clients, hzProvider, clusterName, role, infra, prepared.imageID,
 		)
 		if createErr != nil {
 			return createErr
@@ -649,15 +644,20 @@ func (p *Provisioner) uncordonAfterFailure(
 // createReplacementServer provisions a single new server for the role on the lowest
 // free index (#5312). A control plane reclaims the name of the server deleted before
 // it. A worker joins while the outgoing one still runs, so it takes the next free name
-// that is not in taken.
+// that Longhorn does not know.
 func (p *Provisioner) createReplacementServer(
 	ctx context.Context,
+	clients rollingReplacementClients,
 	hzProvider *hetzner.Provider,
 	clusterName, role string,
 	infra HetznerInfra,
 	imageID int64,
-	taken []string,
 ) (*hcloud.Server, error) {
+	taken, namesErr := p.workerNamesInStorage(ctx, clients, role)
+	if namesErr != nil {
+		return nil, namesErr
+	}
+
 	existing, listErr := p.listHetznerNodesByRole(ctx, hzProvider, clusterName, role)
 	if listErr != nil {
 		return nil, fmt.Errorf("failed to list %s nodes: %w", role, listErr)
