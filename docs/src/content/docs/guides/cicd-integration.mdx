@@ -142,7 +142,7 @@ See [Secret Management](/guides/secret-management/) and [Configuration](/configu
 
 The gate above needs no cluster, so it only installs KSail with `setup-ksail-cli`. When a job *does* need
 one — integration tests, smoke tests, a per-PR preview — the
-[KSail Cluster](https://github.com/devantler-tech/ksail-cluster-action) action installs KSail and creates the
+[KSail Cluster](https://github.com/marketplace/actions/ksail-cluster) action installs KSail and creates the
 cluster in one step. It also keeps Helm charts and mirror-registry images between runs:
 
 ```yaml
