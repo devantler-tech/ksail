@@ -208,6 +208,7 @@ func newReplacementStorageHarness(
 type preparedReplacementTransport struct {
 	events         []string
 	createdImageID int64
+	createdName    string
 }
 
 func (transport *preparedReplacementTransport) RoundTrip(
@@ -228,7 +229,8 @@ func (transport *preparedReplacementTransport) RoundTrip(
 		response = `{"action":{"id":1,"status":"success"}}`
 	case "POST /servers":
 		var payload struct {
-			Image int64 `json:"image"`
+			Image int64  `json:"image"`
+			Name  string `json:"name"`
 		}
 
 		err := json.NewDecoder(request.Body).Decode(&payload)
@@ -237,6 +239,7 @@ func (transport *preparedReplacementTransport) RoundTrip(
 		}
 
 		transport.createdImageID = payload.Image
+		transport.createdName = payload.Name
 		statusCode = http.StatusForbidden
 		response = `{"error":{"code":"forbidden","message":"fixture stops after observing prepared image"}}`
 	default:

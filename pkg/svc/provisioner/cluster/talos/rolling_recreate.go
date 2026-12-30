@@ -263,8 +263,13 @@ func (p *Provisioner) rollingReplaceSingleNode(
 	}
 
 	replace := func() error {
+		taken, namesErr := p.workerNamesInStorage(ctx, clients, role)
+		if namesErr != nil {
+			return namesErr
+		}
+
 		newServer, createErr := p.createReplacementServer(
-			ctx, hzProvider, clusterName, role, infra, prepared.imageID,
+			ctx, hzProvider, clusterName, role, infra, prepared.imageID, taken,
 		)
 		if createErr != nil {
 			return createErr
@@ -643,17 +648,23 @@ func (p *Provisioner) uncordonAfterFailure(
 
 // createReplacementServer provisions a single new server for the role on the lowest
 // free index (#5312). A control plane reclaims the name of the server deleted before
-// it. A worker joins while the outgoing one still runs, so it takes the next free name.
+// it. A worker joins while the outgoing one still runs, so it takes the next free name
+// that is not in taken.
 func (p *Provisioner) createReplacementServer(
 	ctx context.Context,
 	hzProvider *hetzner.Provider,
 	clusterName, role string,
 	infra HetznerInfra,
 	imageID int64,
+	taken []string,
 ) (*hcloud.Server, error) {
 	existing, listErr := p.listHetznerNodesByRole(ctx, hzProvider, clusterName, role)
 	if listErr != nil {
 		return nil, fmt.Errorf("failed to list %s nodes: %w", role, listErr)
+	}
+
+	for _, name := range taken {
+		existing = append(existing, &hcloud.Server{Name: name})
 	}
 
 	indices := availableHetznerNodeIndices(existing, clusterName, role, 1)
@@ -677,6 +688,26 @@ func (p *Provisioner) createReplacementServer(
 	}
 
 	return servers[0], nil
+}
+
+// workerNamesInStorage returns the server names Longhorn still knows. It keeps the record of
+// a deleted server while scheduling is on for it or a copy is listed there. A new worker with
+// that name would get the old disk's record, and Longhorn would never use its empty disk.
+func (p *Provisioner) workerNamesInStorage(
+	ctx context.Context,
+	clients rollingReplacementClients,
+	role string,
+) ([]string, error) {
+	if role != RoleWorker {
+		return nil, nil
+	}
+
+	names, err := p.longhornServerNames(ctx, clients.nodes, clients.storage)
+	if err != nil {
+		return nil, fmt.Errorf("choose a name for the new worker: %w", err)
+	}
+
+	return names, nil
 }
 
 // deleteK8sNode removes a stale Kubernetes node object on a best-effort basis.

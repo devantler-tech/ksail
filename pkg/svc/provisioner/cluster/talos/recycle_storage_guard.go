@@ -183,6 +183,36 @@ func (p *Provisioner) readPoolStorageState(
 	return state, nil
 }
 
+// longhornServerNames returns the names of all servers Longhorn has a record of, also those
+// that are gone. It returns none for a cluster without Longhorn.
+func (p *Provisioner) longhornServerNames(
+	ctx context.Context,
+	clientset kubernetes.Interface,
+	storage dynamic.Interface,
+) ([]string, error) {
+	_, err := p.listLonghornVolumes(ctx, clientset, storage)
+	switch {
+	case errors.Is(err, errLonghornAbsent):
+		return nil, nil
+	case err != nil:
+		return nil, err
+	}
+
+	nodes, err := storage.Resource(
+		longhornVolumeGVR().GroupVersion().WithResource("nodes"),
+	).List(ctx, metav1.ListOptions{})
+	if err != nil {
+		return nil, fmt.Errorf("list longhorn nodes: %w", err)
+	}
+
+	names := make([]string, len(nodes.Items))
+	for i := range nodes.Items {
+		names[i] = nodes.Items[i].GetName()
+	}
+
+	return names, nil
+}
+
 // listLonghornVolumes reports errLonghornAbsent when Longhorn is not installed.
 func (p *Provisioner) listLonghornVolumes(
 	ctx context.Context,
