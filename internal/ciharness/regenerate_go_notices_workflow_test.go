@@ -13,6 +13,9 @@ import (
 // it: with different commits, the called job would get no token.
 const commitGoNoticesRevision = "13e0e745767cae4356ba7090694679536b1cbfdd"
 
+// The signed main revision that first carried the data-only synchronization job.
+const synchronizeGoNoticesRevision = "05ac855d6960b8b7fd68197bd108b246bafa8cae"
+
 // The regeneration workflow runs dependency-graph code for a Dependabot pull request and then
 // writes to that pull request's branch (ksail#8334). Those two halves must stay in separate jobs:
 // the job that runs the generator holds no write credential, and the job that holds one takes its
@@ -67,11 +70,7 @@ func TestRegenerateGoNoticesCommitsOnlyThroughTheReviewedCommit(t *testing.T) {
 func TestRegenerateGoNoticesTrustPolicyIsExactlyTheReviewedGrant(t *testing.T) {
 	t.Parallel()
 
-	var policy map[string]any
-
-	require.NoError(t, yaml.Unmarshal(
-		readRepoFile(t, ".github/chainguard/regenerate-go-notices.sts.yaml"), &policy,
-	))
+	policy := readGoNoticeTrustPolicy(t, ".github/chainguard/regenerate-go-notices.sts.yaml")
 	assert.Equal(t, map[string]any{
 		"issuer": "https://token.actions.githubusercontent.com",
 		"subject_pattern": "repo:devantler-tech/ksail:ref:" +
@@ -84,4 +83,35 @@ func TestRegenerateGoNoticesTrustPolicyIsExactlyTheReviewedGrant(t *testing.T) {
 		},
 		"permissions": map[string]any{"contents": "write"},
 	}, policy)
+}
+
+func TestSynchronizeGoNoticesTrustPolicyIsExactlyTheReviewedGrant(t *testing.T) {
+	t.Parallel()
+
+	const dependabotRef = `refs/heads/dependabot/go_modules/[^:]+`
+
+	policy := readGoNoticeTrustPolicy(t, ".github/chainguard/synchronize-go-notices.sts.yaml")
+	assert.Equal(t, map[string]any{
+		"issuer":          "https://token.actions.githubusercontent.com",
+		"subject_pattern": "repo:devantler-tech/ksail:ref:" + dependabotRef,
+		"claim_pattern": map[string]any{
+			"repository_owner_id": "178524219",
+			"event_name":          "workflow_dispatch",
+			"workflow_ref": `devantler-tech/ksail/\.github/workflows/` +
+				`regenerate-go-notices\.yaml@` + dependabotRef,
+			"job_workflow_ref": `devantler-tech/ksail/\.github/workflows/` +
+				`synchronize-go-notices\.yaml@` + synchronizeGoNoticesRevision,
+		},
+		"permissions": map[string]any{"contents": "write"},
+	}, policy)
+}
+
+func readGoNoticeTrustPolicy(t *testing.T, path string) map[string]any {
+	t.Helper()
+
+	var policy map[string]any
+
+	require.NoError(t, yaml.Unmarshal(readRepoFile(t, path), &policy))
+
+	return policy
 }
