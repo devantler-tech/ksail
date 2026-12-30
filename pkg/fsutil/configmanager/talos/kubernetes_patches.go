@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 
 	talosconfig "github.com/siderolabs/talos/pkg/machinery/config"
@@ -108,21 +109,16 @@ func NodePortsOnEveryAddress(
 // argument or in its configuration file.
 func setsNodePortAddresses(patches []Patch) bool {
 	for _, patch := range patches {
-		for _, document := range patchDocuments[proxyDocument](patch.Content) {
-			_, legacy := document.Cluster.Proxy.ExtraArgs["nodeport-addresses"]
-			_, argument := document.ExtraArgs["nodeport-addresses"]
-			_, setting := document.Config["nodePortAddresses"]
-
-			if legacy || (document.Kind == kubeProxyConfigKind && (argument || setting)) {
-				return true
-			}
+		if slices.ContainsFunc(
+			patchDocuments[proxyDocument](patch.Content),
+			proxyDocument.setsNodePortAddresses,
+		) {
+			return true
 		}
 
 		for _, operations := range patchDocuments[[]jsonPatchOperation](patch.Content) {
-			for _, operation := range operations {
-				if strings.HasSuffix(operation.Path, "/extraArgs/nodeport-addresses") {
-					return true
-				}
+			if slices.ContainsFunc(operations, jsonPatchOperation.setsNodePortAddresses) {
+				return true
 			}
 		}
 	}
@@ -132,7 +128,31 @@ func setsNodePortAddresses(patches []Patch) bool {
 
 // jsonPatchOperation is one step of a JSON patch, which Talos accepts for a single document.
 type jsonPatchOperation struct {
-	Path string `yaml:"path"`
+	Path  string `yaml:"path"`
+	Value any    `yaml:"value"`
+}
+
+// setsNodePortAddresses reads the step as the document it writes, because a step can also set a
+// parent of the argument, such as /cluster/proxy.
+func (o jsonPatchOperation) setsNodePortAddresses() bool {
+	value := o.Value
+
+	if o.Path != "" {
+		segments := strings.Split(strings.TrimPrefix(o.Path, "/"), "/")
+		for _, segment := range slices.Backward(segments) {
+			value = map[string]any{segment: value}
+		}
+	}
+
+	content, err := yamlv3.Marshal(value)
+	if err != nil {
+		return false
+	}
+
+	return slices.ContainsFunc(
+		patchDocuments[proxyDocument](content),
+		proxyDocument.setsNodePortAddresses,
+	)
 }
 
 // proxyDocument holds the places where a Talos document can choose kube-proxy's NodePort addresses.
@@ -145,6 +165,14 @@ type proxyDocument struct {
 			ExtraArgs map[string]any `yaml:"extraArgs"`
 		} `yaml:"proxy"`
 	} `yaml:"cluster"`
+}
+
+func (d proxyDocument) setsNodePortAddresses() bool {
+	_, legacy := d.Cluster.Proxy.ExtraArgs["nodeport-addresses"]
+	_, argument := d.ExtraArgs["nodeport-addresses"]
+	_, setting := d.Config["nodePortAddresses"]
+
+	return legacy || (d.Kind == kubeProxyConfigKind && (argument || setting))
 }
 
 // OIDCPatchConfig contains the legacy OIDC flag values that map to a

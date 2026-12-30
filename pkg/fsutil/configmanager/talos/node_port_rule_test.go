@@ -70,6 +70,56 @@ func TestWithNodePortsOnEveryAddress_FirewallRule(t *testing.T) {
 	}
 }
 
+// A project can limit the NodePorts of one role only. The other role still needs its rule.
+func TestWithNodePortsOnEveryAddress_FirewallRulePerRole(t *testing.T) {
+	t.Parallel()
+
+	const (
+		block = "apiVersion: v1alpha1\nkind: NetworkDefaultActionConfig\ningress: block\n"
+		rule  = "apiVersion: v1alpha1\nkind: NetworkRuleConfig\nname: mine\nportSelector:\n" +
+			"  ports:\n    - 31000\n  protocol: tcp\ningress:\n  - subnet: 10.0.0.0/8\n"
+	)
+
+	open := []string{"0.0.0.0/0", "::/0"}
+	mine := []string{"10.0.0.0/8"}
+
+	tests := map[string]struct {
+		blockScope, ruleScope      talos.PatchScope
+		wantControlPlane, wantWork []string
+	}{
+		"own rule for workers": {
+			blockScope: talos.PatchScopeCluster, ruleScope: talos.PatchScopeWorker,
+			wantControlPlane: open, wantWork: mine,
+		},
+		"own rule for control planes": {
+			blockScope: talos.PatchScopeCluster, ruleScope: talos.PatchScopeControlPlane,
+			wantControlPlane: mine, wantWork: open,
+		},
+		"only workers block": {
+			blockScope: talos.PatchScopeWorker, ruleScope: talos.PatchScopeControlPlane,
+			wantControlPlane: mine, wantWork: open,
+		},
+	}
+
+	for name, test := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			configs, err := talos.NewConfigManager(t.TempDir(), "test", "1.32.0", "10.5.0.0/24").
+				WithAdditionalPatches([]talos.Patch{
+					{Path: "block", Scope: test.blockScope, Content: []byte(block)},
+					{Path: "rule", Scope: test.ruleScope, Content: []byte(rule)},
+				}).
+				WithNodePortsOnEveryAddress().
+				Load(configmanager.LoadOptions{})
+			require.NoError(t, err)
+
+			assert.Equal(t, test.wantControlPlane, nodePortSources(configs.ControlPlane()))
+			assert.Equal(t, test.wantWork, nodePortSources(configs.Worker()))
+		})
+	}
+}
+
 // Only a setting of kube-proxy itself is a choice of the project. The same words elsewhere are not.
 func TestNodePortsOnEveryAddress_KeepsOnlyAnOwnChoice(t *testing.T) {
 	t.Parallel()
@@ -96,6 +146,24 @@ func TestNodePortsOnEveryAddress_KeepsOnlyAnOwnChoice(t *testing.T) {
 		"JSON patch": {
 			patch: `[{"op":"add","path":"/cluster/proxy/extraArgs/nodeport-addresses","value":"10.0.0.0/8"}]`,
 			own:   true,
+		},
+		"JSON patch of the arguments": {
+			patch: `[{"op":"add","path":"/cluster/proxy/extraArgs","value":{"nodeport-addresses":"10.0.0.0/8"}}]`,
+			own:   true,
+		},
+		"JSON patch of the proxy": {
+			patch: `[{"op":"add","path":"/cluster/proxy","value":{"extraArgs":{"nodeport-addresses":"10.0.0.0/8"}}}]`,
+			own:   true,
+		},
+		"JSON patch of the whole document": {
+			patch: `[{"op":"add","path":"","value":{"cluster":{"proxy":{"extraArgs":{"nodeport-addresses":"x"}}}}}]`,
+			own:   true,
+		},
+		"JSON patch of the proxy without the argument": {
+			patch: `[{"op":"add","path":"/cluster/proxy","value":{"disabled":false}}]`,
+		},
+		"JSON patch of another program's argument": {
+			patch: `[{"op":"add","path":"/cluster/apiServer/extraArgs/nodeport-addresses","value":"x"}]`,
 		},
 		"annotation": {
 			patch: "machine:\n  nodeAnnotations:\n    example.com/note: nodePortAddresses\n",

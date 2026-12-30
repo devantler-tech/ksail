@@ -42,33 +42,54 @@ type firewallDocument struct {
 // withNodePortRule lets TCP NodePorts through a Talos ingress firewall that blocks by default.
 // Talos checks new connections to a node's own addresses before kube-proxy forwards them, so a port
 // without a rule is dropped without an answer. A project with its own rule for one of these ports
-// keeps it: Talos accepts what any rule allows, so a second rule would widen the first.
+// keeps it: Talos accepts what any rule allows, so a second rule would widen the first. Control
+// planes and workers can have different rules, so each role is judged by the patches it gets.
 // See: https://docs.siderolabs.com/talos/v1.14/networking/ingress-firewall
 func withNodePortRule(patches []Patch) []Patch {
+	controlPlanes := blocksNodePorts(patches, PatchScopeControlPlane)
+	workers := blocksNodePorts(patches, PatchScopeWorker)
+
+	scope := PatchScopeCluster
+
+	switch {
+	case !controlPlanes && !workers:
+		return patches
+	case !workers:
+		scope = PatchScopeControlPlane
+	case !controlPlanes:
+		scope = PatchScopeWorker
+	}
+
+	return append(patches, Patch{
+		Path:    "ingress-firewall-node-ports",
+		Scope:   scope,
+		Content: []byte(nodePortRulePatchYAML),
+	})
+}
+
+// blocksNodePorts reports whether the firewall of the nodes in one role blocks by default and has
+// no rule of the project for a NodePort.
+func blocksNodePorts(patches []Patch, role PatchScope) bool {
 	blocked := false
 
 	for _, patch := range patches {
+		if patch.Scope != PatchScopeCluster && patch.Scope != role {
+			continue
+		}
+
 		for _, document := range patchDocuments[firewallDocument](patch.Content) {
 			switch document.Kind {
 			case networkDefaultActionKind:
 				blocked = blocked || document.Ingress.Value == "block"
 			case networkRuleKind:
 				if document.coversNodePort() {
-					return patches
+					return false
 				}
 			}
 		}
 	}
 
-	if !blocked {
-		return patches
-	}
-
-	return append(patches, Patch{
-		Path:    "ingress-firewall-node-ports",
-		Scope:   PatchScopeCluster,
-		Content: []byte(nodePortRulePatchYAML),
-	})
+	return blocked
 }
 
 func (d firewallDocument) coversNodePort() bool {
