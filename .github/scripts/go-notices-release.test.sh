@@ -285,7 +285,10 @@ sync_tests() {
 			case "$scenario" in
 			go.mod | go.sum) grep -Fq "Could not merge $scenario" "$dir/log" || fail "synchronization did not explain the conflict in $scenario" ;;
 			unallowed | current-unallowed) grep -Fq 'changes a path outside' "$dir/log" || fail "synchronization did not explain the refusal in $scenario" ;;
-			*) cat "$dir/log" >&2; fail "synchronization refused $scenario" ;;
+			*)
+				cat "$dir/log" >&2
+				fail "synchronization refused $scenario"
+				;;
 			esac
 		fi
 	done
