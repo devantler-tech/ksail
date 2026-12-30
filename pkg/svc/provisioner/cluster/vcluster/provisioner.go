@@ -269,8 +269,14 @@ func (p *Provisioner) Create(ctx context.Context, name string) error {
 	logger := newStreamLogger()
 
 	err = createWithRetry(
-		ctx, opts, globalFlags, target, logger,
-		createRetryDelay, createWithDownloadedImages(versions.kubernetesVersion), cleanupFailedCreate,
+		ctx,
+		opts,
+		globalFlags,
+		target,
+		logger,
+		createRetryDelay,
+		createWithDownloadedImages(versions.kubernetesVersion),
+		cleanupFailedCreate,
 	)
 	if err != nil {
 		return err

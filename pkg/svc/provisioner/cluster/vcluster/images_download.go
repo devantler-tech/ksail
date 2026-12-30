@@ -78,7 +78,7 @@ func createWithDownloadedImages(kubernetesVersion string) createDockerFn {
 			}
 		}
 
-		return cli.CreateDocker(ctx, opts, globalFlags, clusterName, logger) //nolint:wrapcheck // the caller wraps
+		return cli.CreateDocker(ctx, opts, globalFlags, clusterName, logger)
 	}
 }
 
@@ -122,7 +122,7 @@ func downloadNodeImage(ctx context.Context, image nodeImage, logger loftlog.Logg
 		return fmt.Errorf("unpack %s: %w", image.reference, err)
 	}
 
-	err = os.Chmod(unpacked, downloadFolderMode) //nolint:gosec // G302: vCluster mounts it into the node
+	err = os.Chmod(unpacked, downloadFolderMode)
 	if err != nil {
 		return fmt.Errorf("open up %s: %w", unpacked, err)
 	}

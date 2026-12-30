@@ -72,7 +72,9 @@ func TestNodeImageIsDownloadedOnce(t *testing.T) {
 	))
 	t.Cleanup(server.Close)
 
-	ref, err := name.ParseReference(strings.TrimPrefix(server.URL, "http://") + "/kubernetes:v1-full")
+	ref, err := name.ParseReference(
+		strings.TrimPrefix(server.URL, "http://") + "/kubernetes:v1-full",
+	)
 	require.NoError(t, err)
 	require.NoError(t, remote.Write(ref, imageWithOneFilePerLayer(t)))
 
