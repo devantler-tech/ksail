@@ -2,6 +2,8 @@
 
 One CLI to create Kubernetes clusters on your laptop or in the cloud and deploy to them with GitOps.
 
+![VS Code shows two running clusters, shop and blog, next to the ksail.yaml file of the shop cluster.](pictures/clusters.jpg)
+
 ## Requirements
 
 - VS Code 1.140.0 or later
@@ -13,11 +15,18 @@ One CLI to create Kubernetes clusters on your laptop or in the cloud and deploy 
 
 - **Cloud Explorer Integration**: KSail clusters appear under **KSail** in the Kubernetes extension's Clouds view with status icons and context menus
 - **Cluster Explorer** shows a KSail label and the cluster status when known.
-- **Create Cluster** opens a wizard in the Kubernetes extension. The choices ship with the KSail extension.
 - **Interactive Wizards**: Step-by-step configuration for init and create operations
 - **Command Palette**: Full access to cluster lifecycle operations (init, create, update, start, stop, switch, backup, restore, delete, connect)
 - **Keyboard Shortcuts**: Quick access to common operations
 - **MCP Server Provider**: Exposes KSail as an MCP server for AI assistants
+
+**KSail: Init Cluster** asks which kind of Kubernetes you want:
+
+![The KSail wizard lists Vanilla, K3s, Talos, VCluster, KWOK and EKS, each with a short explanation.](pictures/new-cluster.jpg)
+
+**KSail: Show KSail Info** tells you about a running cluster:
+
+![KSail shows the status, node, address and components of the shop cluster.](pictures/cluster-info.jpg)
 
 ## Installation
 

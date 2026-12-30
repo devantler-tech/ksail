@@ -119,7 +119,7 @@ spec:
       location: "fsn1"
       # Private network settings
       networkCidr: "10.0.0.0/16"
-      # Leave networkName unset: servers always join <cluster>-network
+      # Leave networkName unset. KSail refuses any other name than <cluster>-network
       # Optional: SSH key for server access (Talos API is primary)
       # sshKeyName: "my-key"
       # Optional: override the default env var name (default: HCLOUD_TOKEN)

@@ -126,7 +126,7 @@ Environment variables use the `KSAIL_` prefix and follow the configuration path 
 | `spec.cluster.connection.context` | `KSAIL_SPEC_CLUSTER_CONNECTION_CONTEXT` |
 | `spec.workload.sourceDirectory`   | `KSAIL_SPEC_WORKLOAD_SOURCEDIRECTORY`   |
 
-The settings in the table, and `kubeconfig` and `timeout` under `spec.cluster.connection`, always work. For any other setting, the variable only replaces a value that is already in `ksail.yaml`. For example, `KSAIL_SPEC_CLUSTER_CNI` has no effect unless the file has `spec.cluster.cni`.
+The table shows examples. Every setting under `spec` that holds one value has a variable, also when `ksail.yaml` leaves the setting out. For example, `KSAIL_SPEC_CLUSTER_CNI=Cilium ksail project init` makes a project with Cilium. A list, such as `allowedCidrs`, belongs in the file.
 
 ### Variable Expansion (`${VAR}`)
 
