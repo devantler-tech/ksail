@@ -98,9 +98,12 @@ func TestChecksStopWhenTheConfigCannotBeLoaded(t *testing.T) {
 //
 //nolint:paralleltest // Changes the working directory.
 func TestChecksReportMisspelledSettings(t *testing.T) {
+	// The images command would otherwise fetch the metrics-server chart after
+	// reporting the unknown key. This project needs no external charts.
 	misspelled := writeConfig(
 		"apiVersion: ksail.io/v1alpha1\nkind: Cluster\n" +
-			"spec:\n  workload:\n    scan:\n      complianceTreshold: 100\n",
+			"spec:\n  cluster:\n    metricsServer: Disabled\n" +
+			"  workload:\n    scan:\n      complianceTreshold: 100\n",
 	)
 
 	commands := checkCommands()
@@ -108,8 +111,10 @@ func TestChecksReportMisspelledSettings(t *testing.T) {
 
 	for command, create := range commands {
 		t.Run(command, func(t *testing.T) {
-			// Only the warning matters here: images fails, because it renders real charts.
-			stderr, _ := runInProject(t, create, misspelled)
+			stderr, err := runInProject(t, create, misspelled)
+			if command == "images" {
+				require.NoError(t, err)
+			}
 
 			assert.Contains(t, stderr, "spec.workload.scan.complianceTreshold")
 		})

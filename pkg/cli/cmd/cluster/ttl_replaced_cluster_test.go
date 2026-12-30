@@ -150,19 +150,26 @@ func waitWhile(
 	clusterCfg.Spec.Cluster.Provider = provider
 
 	cmd, output := ttlCommand(t)
-	done := make(chan error, 1)
+	// Recording must finish before the timer starts. Replace the cluster at
+	// that boundary, then fire the timer through the usual select.
+	started := false
+	expire := func(ttl time.Duration) *time.Timer {
+		require.Equal(t, replacedClusterTTL, ttl)
 
-	go func() { done <- cluster.ExportMaybeWaitForTTL(cmd, replacedClusterName, clusterCfg) }()
+		record, err := state.LoadClusterTTL(replacedClusterName)
+		require.NoError(t, err)
+		require.Equal(t, ttl.String(), record.Duration)
 
-	require.Eventually(t, func() bool {
-		_, err := state.LoadClusterTTL(replacedClusterName)
+		started = true
 
-		return err == nil
-	}, replacedClusterTTL, time.Millisecond)
+		during()
 
-	during()
+		return time.NewTimer(0)
+	}
 
-	err := <-done
+	err := cluster.ExportWaitForTTLWithTimer(cmd, replacedClusterName, clusterCfg, expire)
+
+	require.True(t, started)
 
 	return recorder.deleted, output.String(), err
 }

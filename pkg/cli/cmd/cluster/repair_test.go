@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/devantler-tech/ksail/v7/pkg/cli/annotations"
 	clustercmd "github.com/devantler-tech/ksail/v7/pkg/cli/cmd/cluster"
 	"github.com/devantler-tech/ksail/v7/pkg/svc/repairer"
 )
@@ -21,6 +22,17 @@ func (s *stubRepair) Name() string { return s.name }
 
 func (s *stubRepair) Run(_ context.Context, _ io.Writer) repairer.Result {
 	return s.result
+}
+
+// TestRepairCmd_IsAWrite keeps the command among the tools that change
+// something: a repair rewrites files on the user's computer.
+func TestRepairCmd_IsAWrite(t *testing.T) {
+	t.Parallel()
+
+	got := clustercmd.NewRepairCmd(nil).Annotations[annotations.AnnotationPermission]
+	if got != "write" {
+		t.Fatalf("expected the write permission, got %q", got)
+	}
 }
 
 func TestRepairCmd_RunsRegisteredRepairs(t *testing.T) {

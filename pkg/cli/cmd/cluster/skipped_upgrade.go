@@ -66,7 +66,7 @@ func recreatedKubernetesVersion(
 }
 
 // dropSkippedVersions removes the configured versions that the upgrader skips from the changes:
-// the cluster keeps the version it runs. It says why on writer.
+// the cluster keeps the version it runs, also when that version is unknown. It says why on writer.
 func dropSkippedVersions(
 	ctx context.Context,
 	writer io.Writer,
@@ -78,14 +78,14 @@ func dropSkippedVersions(
 		"cluster.kubernetesVersion": kubernetesLabel,
 	}
 
-	diff.InPlaceChanges = slices.DeleteFunc(
-		diff.InPlaceChanges,
-		func(change clusterupdate.Change) bool {
-			label, ok := labels[change.Field]
+	skipped := func(change clusterupdate.Change) bool {
+		label, ok := labels[change.Field]
 
-			return ok && reportSkippedUpgrade(
-				ctx, writer, upgrader, label, normalizeVersionTag(change.NewValue),
-			)
-		},
-	)
+		return ok && reportSkippedUpgrade(
+			ctx, writer, upgrader, label, normalizeVersionTag(change.NewValue),
+		)
+	}
+
+	diff.InPlaceChanges = slices.DeleteFunc(diff.InPlaceChanges, skipped)
+	diff.UnknownBaseline = slices.DeleteFunc(diff.UnknownBaseline, skipped)
 }

@@ -215,6 +215,19 @@ npx @vscode/vsce package --no-dependencies
 
 #### Testing locally
 
+Run `npm test` in `vsce/` for the Node tests. To exercise the first cluster
+in a Linux VS Code extension host, run the following after compiling and
+running the Node tests. Set `KSAIL_TEST_EXTENSIONS` to an isolated extensions
+directory containing Kubernetes Tools. The test creates a temporary profile
+and a stand-in CLI. It needs no cluster, Docker or store account.
+
+```sh
+# working-directory: ./vsce
+xvfb-run -a bash src/test/firstCluster.sh
+```
+
+To try the extension manually, follow these steps.
+
 1. Open the `vsce` folder in VSCode
 2. Press `F5` to launch Extension Development Host
 3. Test commands from the Command Palette (`Cmd+Shift+P` / `Ctrl+Shift+P`)
@@ -249,7 +262,7 @@ vsce/
 └── package.json               # Extension manifest
 ```
 
-See [vsce/README.md](vsce/README.md) for end-user feature documentation, or [ksail.devantler.tech/vscode-extension](https://ksail.devantler.tech/vscode-extension/) for the full docs site page.
+See [vsce/README.md](vsce/README.md) for end-user feature documentation, or [the VS Code extension guide](https://ksail.devantler.tech/integrations/vscode-extension/) for the full docs site page.
 
 ## Project Structure
 
@@ -392,7 +405,7 @@ To test the Hetzner provider locally, you need:
 
 **Note:** Hetzner tests incur cloud costs. Use `ksail cluster delete` to clean up resources.
 
-**Note:** The Hetzner workflow (`.github/workflows/system-test-hetzner.yaml`) ends with a safety-net `cleanup` job that always runs, also after a failure. It uses the action at `.github/actions/cleanup-hetzner/action.yaml` and is not intended for local execution.
+**Note:** The Hetzner workflow (`.github/workflows/system-test-hetzner.yaml`) ends with a safety-net `cleanup` job that always runs, also after a failure. It uses the action at `.github/actions/cleanup-hetzner/action.yaml` and is not intended for local execution. When it fails in the weekly run, the workflow opens an issue that names the kinds of resources that are left, or adds a comment to the open one.
 
 **Cleanup boundary:** the job deletes only the resources of the clusters that run created. Each call selects one cluster by its `ksail.cluster.name` label, which includes the workflow run id. It removes that cluster's servers, placement groups, firewalls, networks and floating IPs (a floating IP only when it also carries `ksail.owned=true`). It does not touch other clusters in the project, including ones you created by hand. Remove anything else through the Hetzner Cloud Console or the `hcloud` CLI.
 
@@ -424,7 +437,7 @@ To test the Omni provider locally, you need:
 
 The release process for KSail is fully automated and split across two GitHub Actions workflows:
 
-1. **Release** (`.github/workflows/release.yaml`) runs on pushes to `main` and creates the next semantic version tag (`vX.Y.Z`) based on Conventional Commits (typically the PR title / squash-merge commit message).
+1. **Release** (`.github/workflows/release.yaml`) runs once a day, or when a maintainer starts it for an urgent fix, and creates the next semantic version tag (`vX.Y.Z`) based on Conventional Commits (typically the PR title / squash-merge commit message).
 2. **CD** (`.github/workflows/cd.yaml`) runs on tag pushes (`v*`) and uses **GoReleaser** to build and publish release artifacts, followed by MCP registry publishing, documentation deployment to GitHub Pages, and VSCode extension publishing.
 
 Versioning conventions:

@@ -28,6 +28,8 @@ For local development and testing, consider the [Vanilla](/distributions/vanilla
 
 ## Quick Start
 
+Start with the [Azure prerequisites](/providers/azure/#prerequisites). Use an existing resource group.
+
 ### 1. Initialize an AKS Project
 
 ```bash
@@ -42,7 +44,8 @@ ksail project init \
 
 This generates:
 - `ksail.yaml` — KSail cluster configuration
-- `k8s/kustomization.yaml` — directory for Kubernetes manifests
+- `k8s/kustomization.yaml` — list of Kubernetes manifests
+- `.devcontainer/devcontainer.json` — development container settings
 
 No `aks.yaml` is scaffolded — you author it when creating a cluster (see below).
 
@@ -53,12 +56,14 @@ No `aks.yaml` is scaffolded — you author it when creating a cluster (see below
 ```yaml
 name: aks-default
 location: swedencentral
+identity:
+  type: SystemAssigned
 properties:
   dnsPrefix: aks-default
   agentPoolProfiles:
     - name: default
       count: 1
-      vmSize: Standard_DS2_v2
+      vmSize: Standard_D4s_v5
       mode: System
 ```
 
@@ -86,8 +91,8 @@ See the [Azure provider guide](/providers/azure/) for the full credential and en
 | `ksail cluster delete` | Deletes the cluster                                                      |
 | `ksail cluster stop`   | AKS native stop — deallocates the whole cluster while keeping its state  |
 | `ksail cluster start`  | AKS native start — restores the stopped cluster                          |
-| `ksail cluster list`   | Lists clusters in the subscription                                       |
-| `ksail cluster info`   | Shows cluster details                                                    |
+| `ksail cluster list --provider Azure` | Lists clusters in the resource group, or the whole subscription if no group is set |
+| `ksail cluster info`   | Shows available Kubernetes API details. The Azure provider reports status as unknown. |
 
 ## Limitations
 

@@ -60,6 +60,23 @@ func TestProvisioner_Update_NilSpecs(t *testing.T) {
 	}
 }
 
+func TestK3kSpecEditWithoutDocker(t *testing.T) {
+	t.Parallel()
+
+	// The operator builds nested K3s without an embedded Docker provisioner.
+	nested := &k3dprovisioner.K3kProvisioner{}
+	old := &v1alpha1.ClusterSpec{
+		Distribution: v1alpha1.DistributionK3s,
+		Provider:     v1alpha1.ProviderKubernetes,
+	}
+	want := old.DeepCopy()
+	want.Workers++
+
+	plan, err := nested.DiffConfig(t.Context(), "orchard", old, want)
+	require.NoError(t, err)
+	assert.Zero(t, plan.TotalChanges())
+}
+
 func TestProvisioner_DiffConfig_NilSimpleConfig(t *testing.T) {
 	t.Parallel()
 

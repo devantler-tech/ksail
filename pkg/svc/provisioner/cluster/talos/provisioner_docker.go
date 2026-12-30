@@ -38,17 +38,7 @@ func (p *Provisioner) createDockerCluster(ctx context.Context, clusterName strin
 		return err
 	}
 
-	// Check if cluster already exists
-	exists, err := p.Exists(ctx, clusterName)
-	if err != nil {
-		return fmt.Errorf("failed to check if cluster exists: %w", err)
-	}
-
-	if exists {
-		return fmt.Errorf("%w: %s", ErrClusterAlreadyExists, clusterName)
-	}
-
-	err = CheckDockerHostKernel(ctx, p.dockerClient, p.options.TalosImage, p.logWriter)
+	err = p.prepareNewDockerCluster(ctx, clusterName)
 	if err != nil {
 		return err
 	}
@@ -90,6 +80,26 @@ func (p *Provisioner) createDockerCluster(ctx context.Context, clusterName strin
 		time.Since(provisionStart).Truncate(time.Second))
 
 	return nil
+}
+
+// prepareNewDockerCluster refuses a name that is taken and a host that cannot run Talos, and then
+// settles the network range the nodes use.
+func (p *Provisioner) prepareNewDockerCluster(ctx context.Context, clusterName string) error {
+	exists, err := p.Exists(ctx, clusterName)
+	if err != nil {
+		return fmt.Errorf("failed to check if cluster exists: %w", err)
+	}
+
+	if exists {
+		return fmt.Errorf("%w: %s", ErrClusterAlreadyExists, clusterName)
+	}
+
+	err = CheckDockerHostKernel(ctx, p.dockerClient, p.options.TalosImage, p.logWriter)
+	if err != nil {
+		return err
+	}
+
+	return p.useNodeNetwork(ctx, clusterName)
 }
 
 // deleteDockerCluster deletes a Talos-in-Docker cluster using the Talos SDK.

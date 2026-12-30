@@ -75,8 +75,8 @@ func (e ProviderError) Error() string {
 
 func (e ProviderError) Unwrap() error { return e.Err }
 
-// ClusterLister lists the cluster names managed by a single-distribution cloud provider (Hetzner,
-// Omni, AWS, GCP, Azure). *hetzner.Provider, *omni.Provider, *aws.Provider, *gcp.Provider and
+// ClusterLister lists the cluster names managed by a cloud provider (Hetzner, Omni, AWS, GCP,
+// Azure). *hetzner.Provider, *omni.Provider, *aws.Provider, *gcp.Provider and
 // *azure.Provider all satisfy it.
 type ClusterLister interface {
 	ListAllClusters(ctx context.Context) ([]string, error)

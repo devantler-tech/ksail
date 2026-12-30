@@ -178,12 +178,21 @@ func TestBuildFluxStopsWaitingWhenCanceled(t *testing.T) {
 	release, err := kustomize.HoldSchemaGate(t.Context())
 	require.NoError(t, err)
 
+	// Keep the gate closed for both checks. A broken caller that ignores
+	// cancellation must still be released by the original safety timer.
+	done := t.Context().Done()
 	freed := make(chan struct{})
+
+	t.Cleanup(func() { <-freed })
 
 	go func() {
 		defer close(freed)
 
-		time.Sleep(2 * time.Second)
+		select {
+		case <-done:
+		case <-time.After(2 * time.Second):
+		}
+
 		release()
 	}()
 
@@ -198,8 +207,6 @@ func TestBuildFluxStopsWaitingWhenCanceled(t *testing.T) {
 		t.Error("the schema was read during a build")
 	}), context.DeadlineExceeded)
 	require.Less(t, time.Since(start), time.Second, "the canceled callers stopped waiting")
-
-	<-freed
 }
 
 // A build replaces the schema, so it must wait for a reader, and stop when canceled.

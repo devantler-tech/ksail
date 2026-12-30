@@ -169,6 +169,8 @@ func TestBuildNodeUserDataMultiNodeOrderAndLabels(t *testing.T) {
 
 	assert.Equal(t, "controlplane", nodes[0].Labels[hetzner.LabelNodeType])
 	assert.Equal(t, "worker", nodes[4].Labels[hetzner.LabelNodeType])
+	assert.Equal(t, "K3s", nodes[0].Labels[hetzner.LabelDistribution])
+	assert.Equal(t, "K3s", nodes[4].Labels[hetzner.LabelDistribution])
 }
 
 func TestBuildNodeUserDataDeliversSSHAuthorizedKeys(t *testing.T) {

@@ -14,6 +14,40 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestGeneratorHelp(t *testing.T) {
+	t.Parallel()
+
+	deployment := gen.NewDeploymentCmd()
+	secret, _, err := gen.NewSecretCmd().Find([]string{"generic"})
+	require.NoError(t, err)
+
+	for _, cmd := range []*cobra.Command{deployment, secret} {
+		require.Contains(t, cmd.Example, "ksail workload gen ")
+		require.NotContains(t, cmd.Example, "kubectl create ")
+		require.Contains(t, cmd.Long, "--dry-run=client and --output=yaml")
+	}
+
+	output, _, err := execGen(t, gen.NewDeploymentCmd,
+		[]string{"demo", "--image=nginx", "--output=json", "--dry-run=none"})
+	require.NoError(t, err)
+	require.Contains(t, output, "kind: Deployment")
+}
+
+func TestHelmReleaseExportHelp(t *testing.T) {
+	t.Parallel()
+
+	require.Contains(t, gen.NewGenCmd().Long, "--export")
+	require.Contains(t, gen.NewHelmReleaseCmd().Long, "--export")
+
+	args := []string{"demo", "--source=HelmRepository/demo", "--chart=demo"}
+	_, _, err := execGen(t, gen.NewHelmReleaseCmd, args)
+	require.ErrorContains(t, err, "--export")
+
+	output, _, err := execGen(t, gen.NewHelmReleaseCmd, append(args, "--export"))
+	require.NoError(t, err)
+	require.Contains(t, output, "kind: HelmRelease")
+}
+
 func TestGenClusterRoleBinding(t *testing.T) {
 	t.Parallel()
 

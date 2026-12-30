@@ -9,8 +9,8 @@
 // validations of CEL-based policies.kyverno.io ValidatingPolicy and
 // NamespacedValidatingPolicy with their policies.kyverno.io PolicyExceptions (see
 // CELEngine). Other policies.kyverno.io kinds are not evaluated here; the mutating
-// ones are reported by name. The kyverno.io PolicyException of the classic policies
-// is not applied.
+// ones are reported by name. Classic PolicyExceptions with resource-only matching
+// apply to the rules they name.
 package kyvernopolicy
 
 import (
@@ -77,7 +77,7 @@ type Violation struct {
 	// callers can group repeated warnings without grouping actual failures.
 	UnknownNamespace string
 	// ExemptedBy names the PolicyException that exempts the document from the
-	// policy, so the policy was not applied to it. Only Policy is set besides it.
+	// policy or named rule, so that policy or rule was not applied to it.
 	ExemptedBy string
 }
 
@@ -161,6 +161,19 @@ type engineOptions struct {
 	apiCallResponses  APICallResponses
 	observedResources bool
 	unapplied         []map[string]any
+	classicExceptions classicExceptionSelector
+}
+
+// WithClassicPolicyExceptions supplies validated classic exceptions that can be
+// matched from the resource alone. The caller reports the unsupported inputs.
+func WithClassicPolicyExceptions(exceptions []*kyvernov2.PolicyException) EngineOption {
+	return func(options *engineOptions) {
+		for _, exception := range exceptions {
+			if ClassicExceptionLimitation(exception) == "" {
+				options.classicExceptions = append(options.classicExceptions, exception)
+			}
+		}
+	}
 }
 
 // WithUnappliedPolicies names the policies.kyverno.io mutating policies that also act on
@@ -215,6 +228,11 @@ func NewEngine(
 		contextLoader = apiCallFixtureLoaderFactory(options.apiCallResponses)
 	}
 
+	var exceptionSelector engineapi.PolicyExceptionSelector
+	if len(options.classicExceptions) > 0 {
+		exceptionSelector = options.classicExceptions
+	}
+
 	return &Engine{
 		validating:      validating,
 		mutating:        mutating,
@@ -232,7 +250,7 @@ func NewEngine(
 			nil,
 			imageverifycache.DisabledImageVerifyCache(),
 			contextLoader,
-			nil,
+			exceptionSelector,
 			&isCluster,
 		),
 	}
@@ -759,7 +777,7 @@ func collect(
 	errorBlocking := enforcing(policy.GetSpec()) &&
 		policy.GetSpec().GetFailurePolicy(ctx) == kyvernov1.Fail
 
-	var violations []Violation
+	violations := classicExemptions(policyName(policy), response)
 
 	for i := range response.PolicyResponse.Rules {
 		rule := &response.PolicyResponse.Rules[i]

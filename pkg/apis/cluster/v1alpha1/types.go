@@ -152,6 +152,8 @@ type ClusterSpec struct {
 	// Supersedes spec.cluster.nodeAutoscaling (deprecated; aliased on load).
 	Autoscaler   AutoscalerConfig `json:"autoscaler,omitzero"   jsonschema_description:"Pod and node autoscaling configuration (supersedes deprecated nodeAutoscaling)"`                               //nolint:lll // Long description required for JSON schema
 	ImportImages string           `json:"importImages,omitzero" jsonschema_description:"Path to tar archive with container images to import after cluster creation but before component installation"` //nolint:lll // Long description required for JSON schema
+	// ExperimentalLiveDrift asks the operator to compare live provider data on each poll.
+	ExperimentalLiveDrift bool `json:"experimentalLiveDrift,omitzero" jsonschema_description:"Check live provider data on each operator poll. Off by default."` //nolint:lll
 	// ControlPlanes is the number of control-plane nodes (default: 1).
 	// Provider/distribution-agnostic: applies to Vanilla (Kind), K3s (K3d), Talos, and VCluster.
 	// Supersedes spec.cluster.talos.controlPlanes (deprecated; aliased on load).

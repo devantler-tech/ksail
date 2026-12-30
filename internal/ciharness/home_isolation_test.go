@@ -21,14 +21,18 @@ type homeGuardCase struct {
 
 const (
 	homeGuardFirstShard = "test\n-count=1\n-json\n" +
+		"github.com/devantler-tech/ksail/v7/pkg/svc/provisioner/cluster/talos\n" +
+		"github.com/devantler-tech/ksail/v7/pkg/cli/cmd/workload\n" +
 		"github.com/devantler-tech/ksail/v7/internal/ciharness\n" +
 		"github.com/devantler-tech/ksail/v7/pkg/client/oci\n"
 	homeGuardSecondShard = "test\n-count=1\n-json\n" +
-		"github.com/devantler-tech/ksail/v7/internal/gonotices\n" +
+		"github.com/devantler-tech/ksail/v7/pkg/client/kubescape\n" +
 		"github.com/devantler-tech/ksail/v7/pkg/cli/cmd/cluster\n" +
+		"github.com/devantler-tech/ksail/v7/internal/gonotices\n" +
+		"github.com/devantler-tech/ksail/v7/pkg/cli/cmd/tenant\n" +
 		"github.com/devantler-tech/ksail/v7/pkg/client/docker\n" +
 		"github.com/devantler-tech/ksail/v7/pkg/client/helm\n" +
-		"github.com/devantler-tech/ksail/v7/pkg/client/kubescape\n"
+		"github.com/devantler-tech/ksail/v7/pkg/svc/provider\n"
 )
 
 // TestHomeIsolationGuardWorkflow executes the actual workflow fence. A failed command must not
@@ -210,6 +214,7 @@ func TestHomeIsolationGuardPackageShards(t *testing.T) {
 		"matrix":    map[string]any{"shard": []any{0, 1}},
 	}, job.Strategy)
 	assert.Equal(t, "${{ matrix.shard }}", step.Env["HOME_ISOLATION_SHARD"])
+	assert.Equal(t, "0", step.Env["CGO_ENABLED"], "the tests must link like the released program")
 
 	for shard, want := range []string{homeGuardFirstShard, homeGuardSecondShard} {
 		command, fixture := homeIsolationGuardCommand(t, step.Run, "", "", 0)
@@ -217,6 +222,7 @@ func TestHomeIsolationGuardPackageShards(t *testing.T) {
 
 		output, err := command.CombinedOutput()
 		require.NoError(t, err, "%s", output)
+		assert.Contains(t, string(output), "build (incl. link and vet) 8s, execution 5s")
 
 		directory, err := os.OpenRoot(fixture)
 		require.NoError(t, err)
@@ -440,7 +446,8 @@ case "$1" in
     fi
     printf 'github.com/devantler-tech/ksail/v7/%s\n' \
       pkg/client/kubescape internal/ciharness pkg/client/helm internal/gonotices \
-      pkg/client/docker pkg/cli/cmd/cluster pkg/client/oci
+      pkg/client/docker pkg/cli/cmd/cluster pkg/client/oci pkg/cli/cmd/tenant \
+      pkg/svc/provisioner/cluster/talos pkg/cli/cmd/workload pkg/svc/provider
     ;;
   test)
     [[ "$HOME" == "$HOME_GUARD_FIXTURE"/tmp/* ]] || {
@@ -451,7 +458,15 @@ case "$1" in
     [[ "$GOMODCACHE" == "$HOME_GUARD_FIXTURE/modules" ]]
     [[ "$GOPATH" == "$HOME_GUARD_FIXTURE/gopath" ]]
     [[ -s "$HOME/.kube/config" && -s "$HOME/.ksail/switch-history.json" ]]
-    printf '%s\n' "$@" > "$HOME_GUARD_FIXTURE/arguments"
+    [[ "$4" == "-debug-actiongraph=$HOME/actions.json" ]]
+    printf '%s\n' "$1" "$2" "$3" "${@:5}" >> "$HOME_GUARD_FIXTURE/arguments"
+    cat > "$HOME/actions.json" <<'JSON'
+[
+  {"Mode":"build","TimeStart":"2026-01-01T00:00:00Z","TimeDone":"2026-01-01T00:00:06Z"},
+  {"Mode":"link","TimeStart":"2026-01-01T00:00:04Z","TimeDone":"2026-01-01T00:00:08Z"},
+  {"Mode":"test run","TimeStart":"2026-01-01T00:00:05Z","TimeDone":"2026-01-01T00:00:10Z"}
+]
+JSON
     case "$HOME_GUARD_MUTATION" in
       kube) printf 'changed\n' > "$HOME/.kube/config" ;;
       history) printf 'changed\n' > "$HOME/.ksail/switch-history.json" ;;

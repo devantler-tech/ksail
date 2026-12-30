@@ -15,10 +15,10 @@ Usage:
 
 Examples:
   # View the last-applied-configuration annotations by type/name in YAML
-  kubectl apply view-last-applied deployment/nginx
+  ksail workload apply view-last-applied deployment/nginx
   
   # View the last-applied-configuration annotations by file in JSON
-  kubectl apply view-last-applied -f deploy.yaml -o json
+  ksail workload apply view-last-applied -f deploy.yaml -o json
 
 Flags:
       --all[=true|false]         Select all resources in the namespace of the specified resource types

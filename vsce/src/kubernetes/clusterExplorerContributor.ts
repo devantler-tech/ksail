@@ -7,8 +7,8 @@
 
 import * as vscode from "vscode";
 import type { ClusterExplorerV1_1, KubectlV1 } from "vscode-kubernetes-tools-api";
-import { detectClusterStatus, listClusters, type ClusterStatus } from "../ksail/clusters.js";
-import { isKSailContext, parseClusterName } from "../ksail/contexts.js";
+import { listClusters, type ClusterStatus } from "../ksail/clusters.js";
+import { isKSailContext, writtenContext } from "../ksail/contexts.js";
 import { getPodLogs } from "../ksail/kubectl.js";
 
 // ── NodeUICustomizer ─────────────────────────────────────────────────
@@ -28,7 +28,7 @@ export interface KSailNodeUICustomizerResult {
 export function createKSailNodeUICustomizer(
   outputChannel: vscode.OutputChannel
 ): KSailNodeUICustomizerResult {
-  // Cache known KSail cluster names and their statuses
+  // Cache known KSail context names and their statuses
   let cachedClusters: Map<string, ClusterStatus> | undefined;
   let cacheTimestamp = 0;
   let inflight: Promise<Map<string, ClusterStatus>> | undefined;
@@ -48,13 +48,13 @@ export function createKSailNodeUICustomizer(
     inflight = (async () => {
       try {
         const clusters = await listClusters(outputChannel);
-        const entries = await Promise.all(
-          clusters.map(async (c) => {
-            const status = await detectClusterStatus(c.name, c.provider);
-            return [c.name, status] as const;
-          })
-        );
-        cachedClusters = new Map(entries);
+        cachedClusters = new Map();
+        for (const cluster of clusters) {
+          const context = cluster.provider && writtenContext(cluster);
+          if (context) {
+            cachedClusters.set(context, cachedClusters.has(context) ? "unknown" : cluster.status ?? "unknown");
+          }
+        }
         cacheTimestamp = Date.now();
       } catch {
         cachedClusters = cachedClusters ?? new Map();
@@ -90,20 +90,14 @@ export function createKSailNodeUICustomizer(
         return;
       }
 
-      // Extract cluster name using shared helper
-      const clusterName = parseClusterName(contextName);
-      if (!clusterName) {
-        return;
-      }
-
       // Verify it's actually a KSail-managed cluster
       const clusters = await getKSailClusters();
-      if (!clusters.has(clusterName)) {
+      if (!clusters.has(contextName)) {
         return;
       }
 
       // Annotate with KSail label and cluster status
-      const status = clusters.get(clusterName);
+      const status = clusters.get(contextName);
       const statusLabel = status === "running" ? " · Running"
         : status === "stopped" ? " · Stopped"
         : "";

@@ -45,6 +45,7 @@ func TestNewWebCmdFlagsAndAnnotations(t *testing.T) {
 	cmd := open.NewWebCmd()
 
 	assert.Equal(t, "web", cmd.Name())
+	assert.Contains(t, cmd.Long, "Docker and the cloud providers")
 	assert.Equal(t, "true", cmd.Annotations[annotations.AnnotationExclude])
 
 	portFlag := cmd.Flags().Lookup("port")

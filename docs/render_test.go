@@ -16,18 +16,26 @@ import (
 // testVersion is the version string used for test root commands.
 const testVersion = "test"
 
+func TestSanitizeHelpTextUsesCurrentHome(t *testing.T) {
+	t.Setenv("HOME", "/tmp/ksail-docs-test")
+	t.Setenv("USERPROFILE", "/tmp/ksail-docs-test")
+
+	got := docs.SanitizeHelpText(`(default "/tmp/ksail-docs-test/.kube/config")`)
+	if got != `(default "~/.kube/config")` {
+		t.Errorf("unexpected default path %s", got)
+	}
+}
+
 func TestRenderCLIIndexPage(t *testing.T) {
 	t.Parallel()
 
 	root := cmd.NewRootCmd(testVersion, "", "")
 	page := docs.RenderCLIIndexPage(root)
 
-	if !strings.Contains(page, "auto-generated") {
-		t.Error("index page missing auto-generation tag")
-	}
-
-	if !strings.Contains(page, "## Command Groups") {
-		t.Error("index page missing Command Groups section")
+	for _, part := range []string{", --help", ", --version", "auto-generated", "## Command Groups"} {
+		if !strings.Contains(page, part) {
+			t.Errorf("index page missing %q", part)
+		}
 	}
 
 	for _, sub := range root.Commands() {

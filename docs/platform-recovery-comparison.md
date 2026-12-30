@@ -2,7 +2,7 @@
 
 <!-- cspell:words Kommodity k0rdent KubeOne Scaleway Corti Kine -->
 
-28 December 2026 · [KSail comparison and trial history][spike]
+29 December 2026 · [KSail comparison and trial history][spike]
 
 A workload may keep running while its management plane is unavailable. The comparison below
 focuses on what an operator needs to change or recover the cluster after a workstation or
@@ -52,15 +52,20 @@ KSail is source-available under PolyForm Shield, with separate documentation ter
 
 ## What KSail can recover
 
-| Scenario                        | Observed outcome                                                | Remaining boundary                        |
-|---------------------------------|-----------------------------------------------------------------|-------------------------------------------|
-| Kind kubeconfig lost            | Update restored it from a running Docker cluster                | A stopped cluster could not supply access |
-| Talos on Docker kubeconfig lost | Update regenerated it with the original Talos access file       | Loss of Talos access was not exercised    |
-| Interrupted local create        | The partial cluster remained. The CLI now reports a clean retry | Recovery still requires operator cleanup  |
-| EKS creation record absent      | Ownership recovery has an accepted design                       | Fresh-host behaviour still needs proof    |
-| CLI and operator handoff        | Shared state and writer rules are proposed                      | Neither handoff direction has been tried  |
+| Scenario                          | Observed outcome                                                | Remaining boundary                         |
+|-----------------------------------|-----------------------------------------------------------------|--------------------------------------------|
+| Kind kubeconfig lost              | Update restored it from a running Docker cluster                | A stopped cluster could not supply access  |
+| Talos on Docker kubeconfig lost   | Update regenerated it with the original Talos access file       | Loss of Talos access was not exercised     |
+| Saved KSail state lost            | Kind and Talos on Docker could still be compared and updated    | The kubeconfig and the project were kept   |
+| Worker removed on Talos on Docker | Update added a new worker, which became ready                   | Kind cannot add nodes, so KSail only warns |
+| Helm release record removed       | Update installed the component again                            | Tried with cert-manager only               |
+| Component deleted or scaled to 0  | Update installed it again on Kind and Talos on Docker           | [Not in 7.228.3 or earlier][component]     |
+| Interrupted local create          | The partial cluster remained. The CLI now reports a clean retry | Recovery still requires operator cleanup   |
+| EKS creation record absent        | Ownership recovery has an accepted design                       | Fresh-host behaviour still needs proof     |
+| CLI and operator handoff          | Shared state and writer rules are proposed                      | Neither handoff direction has been tried   |
 
 [Kind follow-up and trial][kind] · [Talos and interruption trials][local-trial] ·
+[Trial of changes by hand][drift-trial] · [Trial of a deleted component][component-trial] ·
 [Interruption follow-up][interrupt] · [EKS ownership decision][eks] ·
 [Shared state proposal][state]
 
@@ -111,6 +116,9 @@ cloud parity remain unmeasured. Use the existing [shared state delivery work][op
 [ksail-licence]: ../LICENSE
 [kind]: https://github.com/devantler-tech/ksail/pull/9361
 [local-trial]: https://github.com/devantler-tech/ksail/issues/6359#issuecomment-8094910959
+[drift-trial]: https://github.com/devantler-tech/ksail/issues/6359#issuecomment-8186533719
+[component]: https://github.com/devantler-tech/ksail/pull/9465
+[component-trial]: https://github.com/devantler-tech/ksail/actions/runs/52530362411
 [interrupt]: https://github.com/devantler-tech/ksail/pull/9359
 [eks]: adr/0003-recover-eks-ownership-without-creation-state.md
 [state]: adr/0013-shared-cluster-state-contract.md

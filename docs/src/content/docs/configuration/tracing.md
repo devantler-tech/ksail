@@ -16,7 +16,7 @@ export OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4318
 ksail workload get pods
 ```
 
-Each command becomes one trace, named after the command. Every HTTP and gRPC call that it makes is recorded under it.
+KSail names each trace after the command. Instrumented builds also record its HTTP and gRPC calls. To set a separate HTTP destination for traces, use `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` with the full path, such as `http://localhost:4318/v1/traces`.
 
 KSail uses OTLP over HTTP. For gRPC, also set `OTEL_EXPORTER_OTLP_PROTOCOL=grpc` and use the server's gRPC port, usually 4317. If your server needs a key, set `OTEL_EXPORTER_OTLP_HEADERS`. Use the server's final address, because KSail does not follow redirects over HTTP/1.1.
 

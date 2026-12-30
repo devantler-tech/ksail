@@ -50,7 +50,7 @@ func (r *ClusterReconciler) reconcileDrift(
 	}
 
 	if diff.TotalChanges() == 0 {
-		return nil
+		return r.settleSpecEdit(ctx, cluster)
 	}
 
 	r.markProgressing(
@@ -80,6 +80,21 @@ func (r *ClusterReconciler) reconcileDrift(
 	}
 
 	return r.recordAppliedSpec(ctx, cluster)
+}
+
+// settleSpecEdit records an edit that needs no work on the nodes as applied. Live drift checks wait
+// while an edit is pending, so without this they would never read the nodes again. The write returns
+// the stored status, so the conditions this reconcile set are kept aside.
+func (r *ClusterReconciler) settleSpecEdit(ctx context.Context, cluster *v1alpha1.Cluster) error {
+	if !cluster.Spec.Cluster.ExperimentalLiveDrift {
+		return nil
+	}
+
+	status := cluster.Status.DeepCopy()
+	err := r.recordAppliedSpec(ctx, cluster)
+	cluster.Status = *status
+
+	return err
 }
 
 // unappliedDriftError checks outcomes a provisioner can report without returning an error.

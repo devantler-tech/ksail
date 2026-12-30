@@ -365,13 +365,14 @@ runs:
       env:
         SOPS_AGE_KEY: ${{ inputs.sops-age-key }}
       run: |
-        # Extract the AGE-SECRET-KEY line from the input (supports both bare keys and key files with comments)
-        AGE_KEY=$(echo "$SOPS_AGE_KEY" | grep -oE 'AGE-SECRET-KEY-[A-Za-z0-9]+' | head -1)
+        # Extract the AGE-SECRET-KEY line from the input (supports both bare keys and key files with comments).
+        # A post-quantum key has one more dash: AGE-SECRET-KEY-PQ-1...
+        AGE_KEY=$(echo "$SOPS_AGE_KEY" | grep -oE 'AGE-SECRET-KEY-[A-Za-z0-9-]+' | head -1 || true)
         if [ -z "$AGE_KEY" ]; then
           echo "❌ No valid AGE-SECRET-KEY found in sops-age-key input"
           exit 1
         fi
-        ksail cipher import "$AGE_KEY"
+        ksail workload cipher import "$AGE_KEY"
 
     - name: ✅ Validate Hetzner server class
       if: inputs.hetzner-server-type != ''

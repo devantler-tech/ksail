@@ -16,19 +16,19 @@ Aliases:
 
 Examples:
   # Create a deployment named my-dep that runs the busybox image
-  kubectl create deployment my-dep --image=busybox
+  ksail workload create deployment my-dep --image=busybox
   
   # Create a deployment with a command
-  kubectl create deployment my-dep --image=busybox -- date
+  ksail workload create deployment my-dep --image=busybox -- date
   
   # Create a deployment named my-dep that runs the nginx image with 3 replicas
-  kubectl create deployment my-dep --image=nginx --replicas=3
+  ksail workload create deployment my-dep --image=nginx --replicas=3
   
   # Create a deployment named my-dep that runs the busybox image and expose port 5701
-  kubectl create deployment my-dep --image=busybox --port=5701
+  ksail workload create deployment my-dep --image=busybox --port=5701
   
   # Create a deployment named my-dep that runs multiple containers
-  kubectl create deployment my-dep --image=busybox:latest --image=ubuntu:latest --image=nginx
+  ksail workload create deployment my-dep --image=busybox:latest --image=ubuntu:latest --image=nginx
 
 Flags:
       --allow-missing-template-keys[=true|false]   If true, ignore any errors in templates when a field or map key is missing in the template. Only applies to golang and jsonpath output formats. (default true)

@@ -3,11 +3,16 @@ package mcp_test
 import (
 	"bytes"
 	"context"
+	"os"
+	"os/exec"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/devantler-tech/ksail/v7/internal/buildmeta"
 	"github.com/devantler-tech/ksail/v7/pkg/cli/annotations"
 	mcpcmd "github.com/devantler-tech/ksail/v7/pkg/cli/cmd/open/mcp"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 	"github.com/stretchr/testify/assert"
@@ -96,9 +101,6 @@ func TestNewMCPCmd_RootCommandIntegration(t *testing.T) {
 	rootCmd := &cobra.Command{
 		Use:     "ksail",
 		Version: "v5.0.0",
-		Annotations: map[string]string{
-			"version": "v5.0.0",
-		},
 	}
 
 	mcpCmd := mcpcmd.NewMCPCmd()
@@ -108,6 +110,42 @@ func TestNewMCPCmd_RootCommandIntegration(t *testing.T) {
 	// Verify the command is properly attached
 	require.NotNil(t, mcpCmd.Parent(), "MCP command should have a parent")
 	assert.Equal(t, rootCmd, mcpCmd.Root(), "Root should be accessible")
+}
+
+func TestMCPBuildVersion(t *testing.T) {
+	t.Parallel()
+
+	const version = "v7.42.0"
+
+	// Run the real stdio command in a child so it owns its input and output.
+	if os.Getenv("KSAIL_TEST_MCP_SERVER") == "1" {
+		buildmeta.Version = version
+		root := &cobra.Command{Use: "ksail", Version: version + " (Built on test from Git SHA abc)"}
+		root.AddCommand(mcpcmd.NewMCPCmd())
+		root.SetArgs([]string{"mcp"})
+		require.NoError(t, root.Execute())
+
+		return
+	}
+
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+
+	binary, err := os.Executable()
+	require.NoError(t, err)
+
+	//nolint:gosec // G204: os.Executable identifies this test binary and the selector is fixed.
+	cmd := exec.CommandContext(ctx, binary, "-test.run=^TestMCPBuildVersion$")
+
+	cmd.Env = append(os.Environ(), "KSAIL_TEST_MCP_SERVER=1")
+
+	client := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "1"}, nil)
+	session, err := client.Connect(ctx, &mcp.CommandTransport{Command: cmd}, nil)
+	require.NoError(t, err)
+
+	defer func() { _ = session.Close() }()
+
+	assert.Equal(t, version, session.InitializeResult().ServerInfo.Version)
 }
 
 func TestNewMCPCmd_ExecuteWithoutServer(t *testing.T) {

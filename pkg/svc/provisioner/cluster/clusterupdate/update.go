@@ -631,6 +631,9 @@ type KubernetesVersionLimiter interface {
 	// SupportsKubernetesVersion reports whether the distribution version can run the
 	// Kubernetes version.
 	SupportsKubernetesVersion(distributionVersion, kubernetesVersion string) bool
+	// KnowsDistributionVersion reports whether this build knows which Kubernetes versions the
+	// distribution version can run. SupportsKubernetesVersion accepts every pair otherwise.
+	KnowsDistributionVersion(distributionVersion string) bool
 }
 
 // KubernetesVersionHolder is implemented by upgraders whose regular update also writes the pinned

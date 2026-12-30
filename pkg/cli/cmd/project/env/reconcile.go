@@ -28,10 +28,8 @@ which are missing it, and which overlay directories no environment declares
 (orphans) — prints it, and scaffolds the missing overlays (the shared
 clusters/base plus a clusters/<name> kustomization referencing it).
 
-Generation never overwrites: existing files are preserved (a second run reports
-the same paths while rewriting nothing) and orphan overlays are only surfaced,
-never deleted — resolving an orphan is the operator's call ("ksail project env
-add" to declare it, or "ksail project env rm --purge" semantics to remove it).
+Reconcile preserves existing files and reports orphan overlays. Review each
+orphan before restoring its missing configuration or removing it manually.
 
 Examples:
   # Print the plan and scaffold the missing overlays

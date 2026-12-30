@@ -733,7 +733,10 @@ func (s *Service) startJob(
 		return v1alpha1.Spec{}, overlappingJobError(name)
 	}
 
-	target := v1alpha1.ClusterSpec{Distribution: distribution, Provider: provider}
+	target := v1alpha1.ClusterSpec{
+		Distribution: lifecycleDistribution(distribution, provider),
+		Provider:     provider,
+	}
 
 	// EKS mutations reach a remote AWS account, so refuse one whose target KSail cannot confirm it
 	// owns. Checking before the job is registered keeps a refused mutation from leaving an in-flight
@@ -762,6 +765,20 @@ func (s *Service) startJob(
 	s.mu.Unlock()
 
 	return v1alpha1.Spec{Cluster: target}, nil
+}
+
+// lifecycleDistribution returns the distribution whose provisioner deletes, starts or stops a
+// cluster. A Hetzner cluster of unknown distribution runs K3s or Vanilla. Both use the same code
+// for these actions, so Vanilla stands in for either one and the cluster stays manageable.
+func lifecycleDistribution(
+	distribution v1alpha1.Distribution,
+	provider v1alpha1.Provider,
+) v1alpha1.Distribution {
+	if distribution == "" && provider == v1alpha1.ProviderHetzner {
+		return v1alpha1.DistributionVanilla
+	}
+
+	return distribution
 }
 
 // confirmEKSOwnership reports whether KSail can confirm it owns the named EKS cluster, so a
@@ -1119,7 +1136,7 @@ func (s *Service) runDelete(ctx context.Context, name string, spec v1alpha1.Spec
 		name,
 		spec,
 		func(actionCtx context.Context, p clusterprovisioner.Provisioner) error {
-			return deleteProvisionerAndState(actionCtx, p, name, spec.Cluster.Distribution)
+			return deleteProvisionerAndState(actionCtx, p, name, &spec.Cluster)
 		},
 		func() {
 			cleanupErr := deleteEKSClusterState(name)
@@ -1159,21 +1176,38 @@ func deleteProvisionerAndState(
 	ctx context.Context,
 	provisioner clusterprovisioner.Provisioner,
 	name string,
-	distribution v1alpha1.Distribution,
+	target *v1alpha1.ClusterSpec,
 ) error {
 	err := provisioner.Delete(ctx, name)
-	if distribution == v1alpha1.DistributionEKS &&
-		(err == nil || errors.Is(err, clustererr.ErrClusterNotFound)) {
-		cleanupErr := deleteEKSClusterState(name)
+	if err == nil || errors.Is(err, clustererr.ErrClusterNotFound) {
+		cleanupErr := deleteLocalClusterState(name, target)
 		if cleanupErr != nil {
-			// Cloud deletion succeeded. Warn about local cleanup without stranding a failed job.
-			slog.Warn("failed to clean up local EKS cluster state after deletion",
+			// The cluster is gone. Warn about local cleanup without stranding a failed job.
+			slog.Warn("failed to clean up local cluster state after deletion",
 				"cluster", name, "error", cleanupErr)
 		}
 	}
 
 	if err != nil {
 		return fmt.Errorf("delete cluster: %w", err)
+	}
+
+	return nil
+}
+
+// deleteLocalClusterState removes what KSail saved about a cluster that is gone. State that was saved
+// for a cluster of another distribution or on another provider with the same name stays.
+func deleteLocalClusterState(name string, target *v1alpha1.ClusterSpec) error {
+	if target.Distribution == v1alpha1.DistributionEKS {
+		return deleteEKSClusterState(name)
+	}
+
+	_, err := state.DeleteMissingClusterState(name, func(saved *v1alpha1.ClusterSpec) bool {
+		return saved.Distribution == target.Distribution &&
+			state.SameProvider(saved.Provider, target.Provider)
+	})
+	if err != nil {
+		return fmt.Errorf("delete cluster state: %w", err)
 	}
 
 	return nil

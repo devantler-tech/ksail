@@ -10,7 +10,6 @@ import (
 	"github.com/devantler-tech/ksail/v7/pkg/svc/provisioner/cluster/clustererr"
 	machineapi "github.com/siderolabs/talos/pkg/machinery/api/machine"
 	talosclient "github.com/siderolabs/talos/pkg/machinery/client"
-	clientconfig "github.com/siderolabs/talos/pkg/machinery/client/config"
 	talosconfig "github.com/siderolabs/talos/pkg/machinery/config"
 )
 
@@ -175,7 +174,7 @@ func (p *Provisioner) tryClientFromSavedConfig(
 	ctx context.Context,
 	talosconfigPath, nodeIP string,
 ) (*talosclient.Client, error) {
-	savedCfg, openErr := clientconfig.Open(talosconfigPath)
+	savedCfg, openErr := OpenClusterTalosconfig(talosconfigPath, p.resolveClusterName(""))
 	if openErr != nil {
 		return nil, fmt.Errorf("%w: %w", errSavedTalosconfigUnavailable, openErr)
 	}
