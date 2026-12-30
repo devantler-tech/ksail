@@ -207,13 +207,8 @@ func configureFlux(
 		return fmt.Errorf("resolve registry host for flux: %w", resolveErr)
 	}
 
-	// Step 1: Setup FluxInstance CR (does not wait for readiness)
-	err := factories.SetupFluxInstance(ctx, kubeconfig, clusterCfg, clusterName, registryHost)
-	if err != nil {
-		return fmt.Errorf("failed to setup FluxInstance: %w", err)
-	}
-
-	// Step 2: Check if OCI artifact exists and push if needed
+	// Publish the artifact before configuring sync. A failed push then leaves
+	// the sync absent so a subsequent update can retry workload setup.
 	artifactPushed, err := factories.callEnsureOCIArtifact(
 		ctx,
 		cmd,
@@ -225,7 +220,12 @@ func configureFlux(
 		return fmt.Errorf("failed to ensure OCI artifact: %w", err)
 	}
 
-	// Step 3: Wait for FluxInstance to be ready (only if artifact was pushed/exists)
+	err = factories.SetupFluxInstance(ctx, kubeconfig, clusterCfg, clusterName, registryHost)
+	if err != nil {
+		return fmt.Errorf("failed to setup FluxInstance: %w", err)
+	}
+
+	// Wait for FluxInstance readiness when an artifact is available.
 	if artifactPushed {
 		notify.WriteMessage(
 			notify.Message{

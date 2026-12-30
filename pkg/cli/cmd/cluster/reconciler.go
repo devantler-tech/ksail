@@ -25,8 +25,10 @@ const defaultReconcileTimeout = 5 * time.Minute
 
 // Diff field names both the component reconciler and the update orchestrator dispatch on.
 const (
-	fieldClusterCNI           = "cluster.cni"
-	fieldClusterMetricsServer = "cluster.metricsServer"
+	fieldClusterCNI              = "cluster.cni"
+	fieldClusterMetricsServer    = "cluster.metricsServer"
+	fieldGitOpsWorkloadSync      = "cluster.workload.sync"
+	fieldFluxDistributionVersion = "cluster.workload.flux.distributionVersion"
 )
 
 var errCalicoInstallerFactoryUnavailable = errors.New("calico installer factory is unavailable")
@@ -195,15 +197,16 @@ func (r *componentReconciler) handlerForField(
 	field string,
 ) (func(context.Context, clusterupdate.Change) error, bool) {
 	handlers := map[string]func(context.Context, clusterupdate.Change) error{
-		fieldClusterCNI:                             r.reconcileCNI,
-		"cluster.csi":                               r.reconcileCSI,
-		fieldClusterMetricsServer:                   r.reconcileMetricsServer,
-		"cluster.loadBalancer":                      r.reconcileLoadBalancer,
-		"cluster.certManager":                       r.reconcileCertManager,
-		"cluster.policyEngine":                      r.reconcilePolicyEngine,
-		"cluster.gitOpsEngine":                      r.reconcileGitOpsEngine,
-		"cluster.workload.tag":                      r.reconcileWorkloadTag,
-		"cluster.workload.flux.distributionVersion": r.reconcileFluxVersion,
+		fieldClusterCNI:              r.reconcileCNI,
+		"cluster.csi":                r.reconcileCSI,
+		fieldClusterMetricsServer:    r.reconcileMetricsServer,
+		"cluster.loadBalancer":       r.reconcileLoadBalancer,
+		"cluster.certManager":        r.reconcileCertManager,
+		"cluster.policyEngine":       r.reconcilePolicyEngine,
+		"cluster.gitOpsEngine":       r.reconcileGitOpsEngine,
+		fieldGitOpsWorkloadSync:      r.reconcileWorkloadSync,
+		"cluster.workload.tag":       r.reconcileWorkloadTag,
+		fieldFluxDistributionVersion: r.reconcileFluxVersion,
 	}
 	handlers[specdiff.EKSLoadBalancerControllerField] = r.reconcileLoadBalancer
 	handlers[specdiff.RegistryCredentialField] = r.reconcileRegistryCredentials
@@ -244,8 +247,9 @@ func isComponentReconcileField(field string) bool {
 		"cluster.certManager",
 		"cluster.policyEngine",
 		"cluster.gitOpsEngine",
+		fieldGitOpsWorkloadSync,
 		"cluster.workload.tag",
-		"cluster.workload.flux.distributionVersion",
+		fieldFluxDistributionVersion,
 		specdiff.EKSLoadBalancerControllerField,
 		specdiff.RegistryCredentialField,
 		specdiff.LocalRegistryField,
@@ -897,8 +901,29 @@ func (r *componentReconciler) reconcileGitOpsEngine(
 	return r.configureGitOpsEngine(ctx)
 }
 
-// configureGitOpsEngine points a newly installed engine at the workloads, as cluster creation
-// does. The installation alone delivers nothing.
+// reconcileWorkloadSync retries workload setup for an already-installed GitOps engine.
+func (r *componentReconciler) reconcileWorkloadSync(
+	ctx context.Context,
+	_ clusterupdate.Change,
+) error {
+	var err error
+	if r.localRegistryFailed {
+		err = errLocalRegistryUnavailable
+	} else {
+		err = r.configureGitOpsEngine(ctx)
+	}
+
+	// Any later Flux repairs must keep the outcome of this setup. Reasserting
+	// the instance after a failed push would create a sync with no artifact.
+	if r.clusterCfg.Spec.Cluster.GitOpsEngine == v1alpha1.GitOpsEngineFlux {
+		r.fluxReasserted = true
+		r.fluxReassertErr = err
+	}
+
+	return err
+}
+
+// configureGitOpsEngine points an installed engine at the workloads, as cluster creation does.
 func (r *componentReconciler) configureGitOpsEngine(ctx context.Context) error {
 	kubeconfigPath, err := kubeconfig.GetKubeconfigPathFromConfig(r.clusterCfg)
 	if err != nil {
