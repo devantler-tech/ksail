@@ -442,7 +442,7 @@ func ExportConfirmDisruptiveChanges(
 	cmd *cobra.Command,
 	diff *clusterupdate.UpdateResult,
 	force bool,
-) (bool, bool) {
+) (bool, bool, error) {
 	return confirmDisruptiveChanges(cmd, diff, force)
 }
 

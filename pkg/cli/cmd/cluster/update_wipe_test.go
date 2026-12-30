@@ -65,8 +65,9 @@ func TestConfirmDisruptiveChanges_AsksBeforeWipe(t *testing.T) {
 	cmd.SetOut(&out)
 	cmd.SetErr(&out)
 
-	_, proceed := cluster.ExportConfirmDisruptiveChanges(cmd, wipeDiff(), false)
+	_, proceed, err := cluster.ExportConfirmDisruptiveChanges(cmd, wipeDiff(), false)
 
+	require.NoError(t, err)
 	assert.False(t, proceed)
 	assert.Contains(t, out.String(), "machine.systemDiskEncryption.ephemeral")
 }

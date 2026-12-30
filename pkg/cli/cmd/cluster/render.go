@@ -331,10 +331,15 @@ func writeDataRows(
 	}
 }
 
+// ErrRebootConsentRequired is returned when planned node reboots need --yes
+// because there is no terminal to prompt on.
+var ErrRebootConsentRequired = errors.New("node reboots require --yes")
+
 // confirmDisruptiveChanges prompts for confirmation when the diff contains
 // disruptive changes (node reboots, partition wipes or rolling node replacement) and consent
 // (--yes, or the deprecated --force) was not given. It returns whether rolling
-// node replacement is authorized and whether the update should proceed.
+// node replacement is authorized and whether the update should proceed. Planned
+// reboots without consent are refused when there is no terminal.
 //
 // Rolling replacement is authorized by consent OR an interactive confirmation.
 // It is reported separately from the destructive --force-drain (which governs
@@ -344,20 +349,32 @@ func confirmDisruptiveChanges(
 	cmd *cobra.Command,
 	diff *clusterupdate.UpdateResult,
 	consent bool,
-) (bool, bool) {
-	if !diff.HasRebootRequired() && !diff.HasWipeRequired() && !diff.HasRollingRecreate() {
-		return consent, true
+) (bool, bool, error) {
+	reboot := diff.HasRebootRequired()
+	if consent || (!reboot && !diff.HasWipeRequired() && !diff.HasRollingRecreate()) {
+		return consent, true, nil
 	}
 
-	if confirm.ShouldSkipPrompt(consent) {
-		return consent, true
+	if reboot && !confirm.IsTTY() {
+		var changes strings.Builder
+
+		writePromptChanges(&changes, "%d change(s) require node reboots:\n", diff.RebootRequired)
+
+		return false, false, fmt.Errorf(
+			"%w: no terminal is attached\n%s",
+			ErrRebootConsentRequired, strings.TrimRight(changes.String(), "\n"),
+		)
+	}
+
+	if !reboot && confirm.ShouldSkipPrompt(false) {
+		return false, true, nil
 	}
 
 	if !promptForDisruptiveChanges(cmd, diff) {
-		return false, false
+		return false, false, nil
 	}
 
-	return consent || diff.HasRollingRecreate(), true
+	return diff.HasRollingRecreate(), true, nil
 }
 
 // promptForDisruptiveChanges warns about reboot-required, wipe-required and

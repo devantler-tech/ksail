@@ -411,6 +411,8 @@ func TestUpdateCommandAsksFirst(t *testing.T) {
 		"fewer nodes, consented":          {fewer, "--yes", "", 1, nil},
 		"fewer nodes, declined":           {fewer, "", declined, 0, nil},
 		"fewer nodes, confirmed":          {fewer, "", confirmed, 1, nil},
+		"reboot, no terminal":             {reboot, "", "", 0, cluster.ErrRebootConsentRequired},
+		"reboot, consented":               {reboot, "--yes", "", 1, nil},
 		"reboot, confirmed":               {reboot, "", confirmed, 1, nil},
 		"reboot, declined":                {reboot, "", declined, 0, nil},
 		"another cluster":                 {more, other, "", 0, cluster.ErrOtherClusterConsentRequired},
@@ -427,6 +429,12 @@ func TestUpdateCommandAsksFirst(t *testing.T) {
 				t, provisioner, waitingTalosConfig(t), strings.Fields(test.args)...,
 			)
 			require.ErrorIs(t, err, test.refusal)
+
+			if errors.Is(test.refusal, cluster.ErrRebootConsentRequired) {
+				require.ErrorContains(t, err, "--yes")
+				require.ErrorContains(t, err, "talos.kubelet: a → b")
+			}
+
 			assert.Equal(t, test.updates, provisioner.updates)
 
 			assert.Len(t, provisioner.upgrades, test.updates, "stopped before the version upgrade")
