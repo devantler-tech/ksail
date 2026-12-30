@@ -143,10 +143,14 @@ jobs:
               { echo "::error::The branch or main moved. Run notice regeneration again."; exit 1; }
           }
           put_blob() {
-            local file="$1" oid
-            base64 -w0 <"$file" | jq -Rs '{encoding:"base64",content:.}' >"$stage/blob.json"
-            oid="$(gh api -X POST "repos/${REPO}/git/blobs" --input "$stage/blob.json" --jq .sha)"
-            [[ "$oid" == "$(git hash-object --no-filters "$file")" ]]
+            local file="$1" expected oid
+            expected="$(git hash-object --no-filters "$file")" || return 1
+            base64 -w0 <"$file" | jq -Rs '{encoding:"base64",content:.}' >"$stage/blob.json" || return 1
+            oid="$(gh api -X POST "repos/${REPO}/git/blobs" --input "$stage/blob.json" --jq .sha)" || return 1
+            if [[ "$oid" != "$expected" ]]; then
+              echo "::error::GitHub returned a different blob for $(basename "$file")." >&2
+              return 1
+            fi
             printf '%s\n' "$oid"
           }
 
