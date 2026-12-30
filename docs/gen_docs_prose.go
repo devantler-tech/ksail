@@ -399,7 +399,7 @@ KSail cannot infer a Talos release from a custom ISO ID and refuses to generate 
 
 The Kubernetes version is set at the top level (` + bt + `spec.cluster.kubernetesVersion` + bt + `), not under ` + bt + `talos` + bt + `:
 
-- ` + bt + `kubernetesVersion` + bt + ` – Pin the Kubernetes version (e.g. ` + bt + `v1.32.0` + bt + `). When unset, ` + bt + `cluster update` + bt + ` follows the newest version your Talos version supports and new clusters default to one compatible with the pinned ` + bt + `talos.version` + bt + `
+- ` + bt + `kubernetesVersion` + bt + ` – Pin the Kubernetes version (e.g. ` + bt + `v1.32.0` + bt + `). When unset, ` + bt + `cluster update` + bt + ` follows the newest version your Talos version supports and new clusters start on the version KSail was tested with, or an older one that the pinned ` + bt + `talos.version` + bt + ` can run
 
 See [provider settings](#specprovider-providerspec) for Hetzner, Omni, AWS, GCP, Azure and Kubernetes.
 
