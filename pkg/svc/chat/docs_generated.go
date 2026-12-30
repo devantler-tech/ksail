@@ -1397,7 +1397,7 @@ func generatedDocumentation() string {
 		"\n",
 		"The Kubernetes version is set at the top level (`spec.cluster.kubernetesVersion`), not under `talos`:\n",
 		"\n",
-		"- `kubernetesVersion` – Pin the Kubernetes version (e.g. `v1.32.0`). When unset, `cluster update` follows the newest version your Talos version supports and new clusters default to one compatible with the pinned `talos.version`\n",
+		"- `kubernetesVersion` – Pin the Kubernetes version (e.g. `v1.32.0`). When unset, `cluster update` follows the newest version your Talos version supports and new clusters start on the version KSail was tested with, or an older one that the pinned `talos.version` can run\n",
 		"\n",
 		"See [provider settings](#specprovider-providerspec) for Hetzner, Omni, AWS, GCP, Azure and Kubernetes.\n",
 		"\n",
