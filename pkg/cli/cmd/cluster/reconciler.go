@@ -25,9 +25,10 @@ const defaultReconcileTimeout = 5 * time.Minute
 
 // Diff field names both the component reconciler and the update orchestrator dispatch on.
 const (
-	fieldClusterCNI           = "cluster.cni"
-	fieldClusterMetricsServer = "cluster.metricsServer"
-	fieldGitOpsWorkloadSync   = "cluster.workload.sync"
+	fieldClusterCNI              = "cluster.cni"
+	fieldClusterMetricsServer    = "cluster.metricsServer"
+	fieldGitOpsWorkloadSync      = "cluster.workload.sync"
+	fieldFluxDistributionVersion = "cluster.workload.flux.distributionVersion"
 )
 
 var errCalicoInstallerFactoryUnavailable = errors.New("calico installer factory is unavailable")
@@ -196,16 +197,16 @@ func (r *componentReconciler) handlerForField(
 	field string,
 ) (func(context.Context, clusterupdate.Change) error, bool) {
 	handlers := map[string]func(context.Context, clusterupdate.Change) error{
-		fieldClusterCNI:                             r.reconcileCNI,
-		"cluster.csi":                               r.reconcileCSI,
-		fieldClusterMetricsServer:                   r.reconcileMetricsServer,
-		"cluster.loadBalancer":                      r.reconcileLoadBalancer,
-		"cluster.certManager":                       r.reconcileCertManager,
-		"cluster.policyEngine":                      r.reconcilePolicyEngine,
-		"cluster.gitOpsEngine":                      r.reconcileGitOpsEngine,
-		fieldGitOpsWorkloadSync:                     r.reconcileWorkloadSync,
-		"cluster.workload.tag":                      r.reconcileWorkloadTag,
-		"cluster.workload.flux.distributionVersion": r.reconcileFluxVersion,
+		fieldClusterCNI:              r.reconcileCNI,
+		"cluster.csi":                r.reconcileCSI,
+		fieldClusterMetricsServer:    r.reconcileMetricsServer,
+		"cluster.loadBalancer":       r.reconcileLoadBalancer,
+		"cluster.certManager":        r.reconcileCertManager,
+		"cluster.policyEngine":       r.reconcilePolicyEngine,
+		"cluster.gitOpsEngine":       r.reconcileGitOpsEngine,
+		fieldGitOpsWorkloadSync:      r.reconcileWorkloadSync,
+		"cluster.workload.tag":       r.reconcileWorkloadTag,
+		fieldFluxDistributionVersion: r.reconcileFluxVersion,
 	}
 	handlers[specdiff.EKSLoadBalancerControllerField] = r.reconcileLoadBalancer
 	handlers[specdiff.RegistryCredentialField] = r.reconcileRegistryCredentials
@@ -248,7 +249,7 @@ func isComponentReconcileField(field string) bool {
 		"cluster.gitOpsEngine",
 		fieldGitOpsWorkloadSync,
 		"cluster.workload.tag",
-		"cluster.workload.flux.distributionVersion",
+		fieldFluxDistributionVersion,
 		specdiff.EKSLoadBalancerControllerField,
 		specdiff.RegistryCredentialField,
 		specdiff.LocalRegistryField,

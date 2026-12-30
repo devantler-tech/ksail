@@ -309,7 +309,7 @@ func canApplySpecOnlyDiffInPlace(diff *clusterupdate.UpdateResult) bool {
 		switch change.Field {
 		case specdiff.LocalRegistryField, fieldGitOpsWorkloadSync:
 			return false
-		case "cluster.workload.flux.distributionVersion", specdiff.FluxVerifyField:
+		case fieldFluxDistributionVersion, specdiff.FluxVerifyField:
 			// Workload setup already applies these Flux settings.
 			return !repairingSync
 		default:
@@ -2195,7 +2195,7 @@ func readWorkloadSync(
 	if engine == v1alpha1.GitOpsEngineFlux {
 		instance, err := fluxinstaller.GetCurrentFluxInstance(goCtx, kubeconfigPath, kubeContext)
 		if err != nil {
-			return workloadSync{}, err
+			return workloadSync{}, fmt.Errorf("read FluxInstance: %w", err)
 		}
 
 		if instance == nil || instance.Spec.Sync == nil {
