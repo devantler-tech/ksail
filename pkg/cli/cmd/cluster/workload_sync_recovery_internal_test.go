@@ -37,13 +37,22 @@ func TestWorkloadSyncRecoveryPlan(t *testing.T) {
 		sync      workloadSync
 		wantSync  bool
 	}{
-		{name: "missing with registry", registry: "localhost:5000", installed: flux, wantSync: true},
+		{
+			name:      "missing with registry",
+			registry:  "localhost:5000",
+			installed: flux,
+			wantSync:  true,
+		},
 		{name: "missing with explicit tag", tag: "v1", installed: flux, wantSync: true},
 		{name: "missing without registry or tag", installed: flux},
-		{name: "present with implicit ref", registry: "localhost:5000", installed: flux,
-			sync: workloadSync{exists: true}},
-		{name: "installed engine differs", registry: "localhost:5000",
-			installed: v1alpha1.GitOpsEngineArgoCD},
+		{
+			name: "present with implicit ref", registry: "localhost:5000", installed: flux,
+			sync: workloadSync{exists: true},
+		},
+		{
+			name: "installed engine differs", registry: "localhost:5000",
+			installed: v1alpha1.GitOpsEngineArgoCD,
+		},
 	}
 
 	for _, testCase := range cases {
@@ -80,6 +89,7 @@ func TestWorkloadSyncRecoverySkipsFailedLookup(t *testing.T) {
 	var stderr bytes.Buffer
 
 	cmd.SetErr(&stderr)
+
 	diff := clusterupdate.NewEmptyUpdateResult()
 	diffEngine := specdiff.NewEngine(cfg.Spec.Cluster.Distribution, cfg.Spec.Cluster.Provider)
 	checkWorkloadTagDrift(cmd, &localregistry.Context{ClusterCfg: cfg},
@@ -114,6 +124,7 @@ func TestWorkloadSyncRecoveryRetriesSetupWithoutHelm(t *testing.T) {
 			cfg := workloadSyncRecoveryConfig(t, testCase.engine)
 			cmd := &cobra.Command{}
 			cmd.SetOut(io.Discard)
+
 			probe := &workloadSyncRecoveryProbe{artifactErr: errWorkloadSyncArtifactForTest}
 			apply := func() (*clusterupdate.UpdateResult, error) {
 				diff := clusterupdate.NewEmptyUpdateResult()
@@ -123,6 +134,7 @@ func TestWorkloadSyncRecoveryRetriesSetupWithoutHelm(t *testing.T) {
 				require.Len(t, diff.InPlaceChanges, 1)
 				diff.InPlaceChanges = append(diff.InPlaceChanges, testCase.followup...)
 				require.True(t, canApplySpecOnlyDiffInPlace(diff))
+
 				reconciler := newComponentReconciler(cmd, cfg, "test")
 				reconciler.factories = probe.factories()
 				result := clusterupdate.NewEmptyUpdateResult()

@@ -185,7 +185,11 @@ func (m *ManagerImpl) GetApplicationRevision(
 		"targetRevision",
 	)
 	if err != nil {
-		return "", false, fmt.Errorf("read targetRevision from Argo CD Application %s: %w", name, err)
+		return "", false, fmt.Errorf(
+			"read targetRevision from Argo CD Application %s: %w",
+			name,
+			err,
+		)
 	}
 
 	return revision, true, nil

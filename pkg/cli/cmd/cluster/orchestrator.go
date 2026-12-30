@@ -301,9 +301,12 @@ func canApplySpecOnlyDiffInPlace(diff *clusterupdate.UpdateResult) bool {
 		return false
 	}
 
-	repairingSync := slices.ContainsFunc(diff.InPlaceChanges, func(change clusterupdate.Change) bool {
-		return change.Field == fieldGitOpsWorkloadSync
-	})
+	repairingSync := slices.ContainsFunc(
+		diff.InPlaceChanges,
+		func(change clusterupdate.Change) bool {
+			return change.Field == fieldGitOpsWorkloadSync
+		},
+	)
 
 	return !slices.ContainsFunc(diff.InPlaceChanges, func(change clusterupdate.Change) bool {
 		switch change.Field {
