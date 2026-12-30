@@ -60,7 +60,7 @@ func TestMissing(t *testing.T) {
 
 	const local = "localhost:5050"
 
-	on := func(name string) []container.Summary {
+	attachedTo := func(name string) []container.Summary {
 		return []container.Summary{{NetworkSettings: &container.NetworkSettingsSummary{
 			Networks: map[string]*network.EndpointSettings{name: {}},
 		}}}
@@ -76,11 +76,11 @@ func TestMissing(t *testing.T) {
 		"no container":         {v1alpha1.DistributionVanilla, v1alpha1.ProviderDocker, local, nil, true},
 		"no container for K3d": {v1alpha1.DistributionK3s, v1alpha1.ProviderDocker, local, nil, true},
 		"attached": {
-			v1alpha1.DistributionK3s, v1alpha1.ProviderDocker, local, on("k3d-shop"), false,
+			v1alpha1.DistributionK3s, v1alpha1.ProviderDocker, local, attachedTo("k3d-shop"), false,
 		},
 		// An update stopped before it attached the container.
 		"only on another network": {
-			v1alpha1.DistributionVanilla, v1alpha1.ProviderDocker, local, on("bridge"), true,
+			v1alpha1.DistributionVanilla, v1alpha1.ProviderDocker, local, attachedTo("bridge"), true,
 		},
 		"not configured": {v1alpha1.DistributionVanilla, v1alpha1.ProviderDocker, "", nil, false},
 		"external": {
