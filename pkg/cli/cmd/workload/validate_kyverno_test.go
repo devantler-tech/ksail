@@ -3,6 +3,7 @@ package workload_test
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -70,6 +71,34 @@ data:
 	}
 
 	return dir
+}
+
+func TestValidateKyvernoWarnsWhenRequesterCouldBeExcluded(t *testing.T) {
+	t.Parallel()
+
+	policy := strings.Replace(
+		requireTeamLabelPolicy("Enforce"),
+		"      validate:\n",
+		`      exclude:
+        any:
+          - subjects:
+              - kind: ServiceAccount
+                name: kustomize-controller
+                namespace: flux-system
+      validate:
+`,
+		1,
+	)
+	dir := writeKyvernoKustomization(t, policy, false)
+
+	output, err := validateKyvernoPolicies(t, dir)
+	require.NoError(t, err)
+	assert.Contains(
+		t,
+		output,
+		`policy "require-team-label" rule "check-team" not evaluable offline`,
+	)
+	assert.Contains(t, output, "admission requester is unknown, so a subject exclusion may apply")
 }
 
 const apiCallFixturePolicy = `apiVersion: kyverno.io/v1
