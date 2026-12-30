@@ -132,23 +132,6 @@ func TestInstaller_Uninstall_ContextTimeout(t *testing.T) {
 	assert.ErrorIs(t, err, context.DeadlineExceeded)
 }
 
-func TestNewInstaller_DefaultIPRange(t *testing.T) {
-	t.Parallel()
-
-	client := helm.NewMockInterface(t)
-	installer := metallbinstaller.NewInstaller(
-		client,
-		"~/.kube/config",
-		"test-context",
-		5*time.Minute,
-		"",
-	)
-
-	ipRange := metallbinstaller.ExportIPRange(installer)
-	assert.Equal(t, "172.18.255.200-172.18.255.250", ipRange,
-		"empty ipRange should default to the Docker network range")
-}
-
 func TestNewInstaller_ExplicitIPRange(t *testing.T) {
 	t.Parallel()
 

@@ -283,6 +283,11 @@ func (b *Base) EnsureInfrastructure(
 	ctx context.Context,
 	clusterName string,
 ) (ResolvedInfra, error) {
+	err := hetzner.CheckNetworkName(b.Opts.NetworkName, clusterName)
+	if err != nil {
+		return ResolvedInfra{}, fmt.Errorf("check network name: %w", err)
+	}
+
 	cidr := b.Opts.NetworkCIDR
 	if cidr == "" {
 		cidr = v1alpha1.DefaultHetznerNetworkCIDR

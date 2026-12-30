@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -199,4 +200,69 @@ func TestPushUsesTheLoginForTheConfiguredRegistryOnly(t *testing.T) {
 	require.Error(t, err)
 	assert.Positive(t, otherCalls.requests.Load(), "the push reaches the other registry")
 	assert.Zero(t, otherCalls.logins.Load(), "another registry does not get the login")
+}
+
+// An address with a host and a port got neither the login nor the tag of the project's registry (#9355).
+//
+//nolint:paralleltest // changes the working directory.
+func TestPushToACompleteAddressUsesTheLoginForTheConfiguredRegistryOnly(t *testing.T) {
+	project, projectCalls := signInRegistry(t)
+	other, otherCalls := signInRegistry(t)
+	t.Chdir(projectOnPort(t, project))
+
+	config, err := os.ReadFile("ksail.yaml")
+	require.NoError(t, err)
+
+	withLogin := strings.Replace(
+		string(config),
+		"registry: localhost",
+		"registry: user:test-value@localhost",
+		1,
+	)
+	require.NotEqual(t, string(config), withLogin)
+	//nolint:gosec // G703: fixed file name in the folder set by t.Chdir.
+	require.NoError(t, os.WriteFile("ksail.yaml", []byte(withLogin), 0o600))
+
+	_, err = runPush("oci://localhost:" + strconv.Itoa(int(project)) + "/app")
+	require.Error(t, err)
+	assert.Positive(t, projectCalls.logins.Load(), "the project's registry gets the login")
+
+	_, err = runPush("oci://localhost:" + strconv.Itoa(int(other)) + "/app")
+	require.Error(t, err)
+	assert.Positive(t, otherCalls.requests.Load(), "the push reaches the other registry")
+	assert.Zero(t, otherCalls.logins.Load(), "another registry does not get the login")
+}
+
+//nolint:paralleltest // changes the working directory.
+func TestPushToACompleteAddressFillsInTheTag(t *testing.T) {
+	port, writes := countingRegistry(t)
+	t.Chdir(projectOnPort(t, port))
+
+	address := "localhost:" + strconv.Itoa(int(port)) + "/app"
+
+	output, err := runPush("oci://" + address)
+	require.NoError(t, err, output)
+	assert.Contains(t, output, address+":dev")
+	assert.Positive(t, writes.Load())
+
+	config, err := os.ReadFile("ksail.yaml")
+	require.NoError(t, err)
+
+	withoutRegistry := strings.Replace(
+		string(
+			config,
+		),
+		"    localRegistry:\n      registry: localhost:"+strconv.Itoa(int(port))+"\n",
+		"",
+		1,
+	) + "    tag: stable\n"
+	require.NotContains(t, withoutRegistry, "localRegistry")
+	//nolint:gosec // G703: fixed file name in the folder set by t.Chdir.
+	require.NoError(t, os.WriteFile("ksail.yaml", []byte(withoutRegistry), 0o600))
+
+	for _, test := range []struct{ typed, want string }{{"", ":stable"}, {":v1", ":v1"}} {
+		output, err = runPush("oci://" + address + test.typed)
+		require.NoError(t, err, output)
+		assert.Contains(t, output, address+test.want)
+	}
 }

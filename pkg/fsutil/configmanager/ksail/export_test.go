@@ -119,3 +119,6 @@ func (m *ConfigManager) ResolveAKSNameFromContextForTest() string {
 
 // ReadAKSConfigSpecForTest exposes readAKSConfigSpec for testing.
 var ReadAKSConfigSpecForTest = readAKSConfigSpec
+
+// ClusterDecodeHookForTest exposes clusterDecodeHook for testing.
+var ClusterDecodeHookForTest = clusterDecodeHook

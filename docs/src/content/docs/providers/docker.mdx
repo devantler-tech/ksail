@@ -151,7 +151,7 @@ LoadBalancer behavior depends on the distribution running on Docker:
 | --- | --- |
 | Vanilla (Kind) | [cloud-provider-kind](https://github.com/kubernetes-sigs/cloud-provider-kind) (external Docker container) |
 | K3s (K3d) | Built-in ServiceLB (Klipper-LB) |
-| Talos | [MetalLB](https://metallb.io/) with default IP pool `172.18.255.200–172.18.255.250` |
+| Talos | [MetalLB](https://metallb.io/) with addresses on the network of the nodes |
 | VCluster | Vind networking |
 | KWOK | Simulated services only |
 
