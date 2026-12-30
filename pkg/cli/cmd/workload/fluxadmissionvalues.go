@@ -36,6 +36,7 @@ func fluxAdmissionValues(
 	kustomization *kustomizev1.Kustomization,
 	documents []map[string]any,
 	engine *kyvernopolicy.Engine,
+	forwarded map[string]string,
 ) map[string]string {
 	values := map[string]string{}
 	if kustomization == nil || kustomization.Spec.PostBuild == nil {
@@ -65,8 +66,61 @@ func fluxAdmissionValues(
 	}
 
 	applyInlineFluxValues(values, kustomization.Spec.PostBuild.Substitute)
+	maps.Copy(values, forwarded)
 
 	return values
+}
+
+// forwardedFluxValues accepts a value only when every referenced input is known
+// and the expanded YAML still declares the resulting value as a string.
+func forwardedFluxValues(
+	written, rendered *kustomizev1.Kustomization,
+	parent map[string]string,
+) map[string]string {
+	if !matchingFluxSubstitutionSource(written, rendered) {
+		return nil
+	}
+
+	values := map[string]string{}
+
+	for key, template := range written.Spec.PostBuild.Substitute {
+		renderedValue, present := rendered.Spec.PostBuild.Substitute[key]
+		if !present {
+			continue
+		}
+
+		if value, known := knownForwardedFluxValue(template, renderedValue, parent); known {
+			values[key] = value
+		}
+	}
+
+	return values
+}
+
+func matchingFluxSubstitutionSource(written, rendered *kustomizev1.Kustomization) bool {
+	return written != nil && rendered != nil && written.Spec.PostBuild != nil &&
+		rendered.Spec.PostBuild != nil && written.Spec.Path == rendered.Spec.Path &&
+		written.Spec.SourceRef == rendered.Spec.SourceRef && written.Spec.Suspend == rendered.Spec.Suspend
+}
+
+func knownForwardedFluxValue(template, rendered string, parent map[string]string) (string, bool) {
+	if !strings.Contains(template, "${") || strings.Contains(template, "$$") {
+		return "", false
+	}
+
+	allKnown := true
+
+	value, err := envsubst.Eval(template, func(name string) (string, bool) {
+		value, known := parent[name]
+		allKnown = allKnown && known
+
+		return value, true
+	})
+	if err != nil || !allKnown || value != rendered || isUnresolvedFluxValue(value) {
+		return "", false
+	}
+
+	return strings.ReplaceAll(value, "\n", ""), true
 }
 
 // An inline value overrides the sources, also when it is unknown itself.
