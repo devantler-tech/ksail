@@ -27,8 +27,13 @@ func TestSyncRefusalEndsTheWaitOnlyWhenItLasts(t *testing.T) {
 		end     bool
 		reason  string
 	}{
-		"never refused":         {nil, time.Hour, false, ""},
-		"refused a moment ago":  {map[time.Duration]string{0: noNamespace}, time.Second, false, noNamespace},
+		"never refused": {nil, time.Hour, false, ""},
+		"refused a moment ago": {
+			map[time.Duration]string{0: noNamespace},
+			time.Second,
+			false,
+			noNamespace,
+		},
 		"refused for the grace": {repeated(noNamespace), 3 * time.Minute, true, noNamespace},
 		"another reason meanwhile": {
 			map[time.Duration]string{0: "webhook is starting", 2 * time.Minute: noNamespace},
@@ -98,9 +103,14 @@ func TestReadSyncRefusal(t *testing.T) {
 				"apiVersion": "kustomize.toolkit.fluxcd.io/v1",
 				"kind":       "Kustomization",
 				"metadata":   map[string]any{"name": "flux-system", "namespace": "flux-system"},
-				"status": map[string]any{"conditions": []any{map[string]any{
-					"type": "Ready", "status": test.status, "reason": test.reason, "message": noNamespace + "\n",
-				}}},
+				"status": map[string]any{"conditions": []any{
+					map[string]any{
+						"type":    "Ready",
+						"status":  test.status,
+						"reason":  test.reason,
+						"message": noNamespace + "\n",
+					},
+				}},
 			}}
 			newUnstructuredClient = func(*rest.Config) (dynamic.Interface, error) {
 				return dynamicfake.NewSimpleDynamicClient(runtime.NewScheme(), kustomization), nil
