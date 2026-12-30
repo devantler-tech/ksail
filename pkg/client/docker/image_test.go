@@ -143,8 +143,14 @@ func TestPullImageKubernetesRegistryQuota(t *testing.T) {
 			`{"errorDetail":{"message":"unexpected status: 429 Too Many Requests"}}`,
 		))
 		completed := io.NopCloser(strings.NewReader(`{"status":"Pull complete"}`))
-		first := mockClient.EXPECT().ImagePull(ctx, image, mock.Anything).Return(throttled, nil).Once()
-		second := mockClient.EXPECT().ImagePull(ctx, image, mock.Anything).Return(completed, nil).Once()
+		first := mockClient.EXPECT().
+			ImagePull(ctx, image, mock.Anything).
+			Return(throttled, nil).
+			Once()
+		second := mockClient.EXPECT().
+			ImagePull(ctx, image, mock.Anything).
+			Return(completed, nil).
+			Once()
 		mock.InOrder(first, second)
 
 		require.NoError(t, docker.PullImage(ctx, mockClient, image))
