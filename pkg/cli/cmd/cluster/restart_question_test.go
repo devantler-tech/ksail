@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/devantler-tech/ksail/v7/pkg/apis/cluster/v1alpha1"
+	"github.com/devantler-tech/ksail/v7/pkg/cli/cmd/cluster"
 	"github.com/devantler-tech/ksail/v7/pkg/cli/ui/confirm"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -76,22 +77,29 @@ func TestAnUpgradeThatRestartsServersIsAskedAbout(t *testing.T) {
 	}
 }
 
-// Without a terminal or with --yes, the upgrade goes ahead like every other restart.
+// Upgrades that add a reboot to the plan need --yes when there is no terminal.
 //
 //nolint:paralleltest // uses t.Chdir and replaces the process's stdout/stderr.
-func TestAnUpgradeThatRestartsServersAsksNobodyWithoutATerminal(t *testing.T) {
+func TestAnUpgradeThatRestartsServersNeedsConsentWithoutATerminal(t *testing.T) {
 	for _, args := range [][]string{nil, {"--yes"}} {
 		for name, test := range restartingUpgraders(t) {
 			t.Run(strings.Join(append([]string{name}, args...), " "), func(t *testing.T) {
-				t.Cleanup(confirm.SetTTYCheckerForTests(func() bool { return len(args) > 0 }))
+				t.Cleanup(confirm.SetTTYCheckerForTests(func() bool { return false }))
 				t.Cleanup(confirm.SetStdinReaderForTests(strings.NewReader("")))
 
 				stdout, stderr, err := runTalosUpdate(
 					t, v1alpha1.ProviderHetzner, test.provisioner, args...,
 				)
-				require.NoError(t, err, stderr)
 				assert.NotContains(t, stdout+stderr, "Type \"yes\"")
-				assert.Equal(t, []string{test.upgrade}, test.provisioner.upgrades)
+				if len(args) == 0 {
+					require.ErrorIs(t, err, cluster.ErrRebootConsentRequired)
+					require.ErrorContains(t, err, test.question)
+					assert.Empty(t, test.provisioner.upgrades)
+					assert.Zero(t, test.provisioner.updates)
+				} else {
+					require.NoError(t, err, stderr)
+					assert.Equal(t, []string{test.upgrade}, test.provisioner.upgrades)
+				}
 			})
 		}
 	}
@@ -107,7 +115,7 @@ func TestAnUpgradeThatRestartsServersIsNotACheckedChange(t *testing.T) {
 	provisioner.distributionPin = "v1.13.11"
 	provisioner.diff = rollingChange()
 
-	_, stderr, err := runTalosUpdate(t, v1alpha1.ProviderHetzner, provisioner)
+	_, stderr, err := runTalosUpdate(t, v1alpha1.ProviderHetzner, provisioner, "--yes")
 	require.NoError(t, err, stderr)
 	require.NotEmpty(t, provisioner.checks)
 	require.NotNil(t, provisioner.checks[0].Planned)
