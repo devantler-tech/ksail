@@ -1677,3 +1677,12 @@ func UpdateAddsTalosNodesForTest(
 ) bool {
 	return updateAddsTalosNodes(oldSpec, newSpec, result)
 }
+
+// SelectHetznerNetworkForTest exposes selectHetznerNetwork for testing.
+func (p *Provisioner) SelectHetznerNetworkForTest(
+	ctx context.Context,
+	hzProvider *hetzner.Provider,
+	clusterName string,
+) (*hcloud.Network, error) {
+	return p.selectHetznerNetwork(ctx, hzProvider, clusterName)
+}
