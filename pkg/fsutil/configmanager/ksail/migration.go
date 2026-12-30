@@ -192,6 +192,8 @@ func migrateDeprecatedImageVerification(cfg *v1alpha1.Cluster, out io.Writer) er
 // warnDeprecatedTalosPatchFields emits deprecation warnings for ksail.yaml fields
 // that wrap native Talos machine config patches. These fields are deprecated for Talos
 // clusters; users should manage patches directly in the talos/ patch directories.
+// spec.provider.hetzner.ingressFirewall is not one of them: KSail adds the firewall rules itself when
+// the patch files are gone, so only this setting turns the firewall off.
 func warnDeprecatedTalosPatchFields(cfg *v1alpha1.Cluster, out io.Writer) {
 	if cfg == nil || out == nil {
 		return
@@ -203,7 +205,6 @@ func warnDeprecatedTalosPatchFields(cfg *v1alpha1.Cluster, out io.Writer) {
 
 	warnCDIDeprecation(cfg, out)
 	warnOIDCDeprecation(cfg, out)
-	warnIngressFirewallDeprecation(cfg, out)
 }
 
 func warnCDIDeprecation(cfg *v1alpha1.Cluster, out io.Writer) {
@@ -227,21 +228,6 @@ func warnOIDCDeprecation(cfg *v1alpha1.Cluster, out io.Writer) {
 			"Configure OIDC via native Talos patches in talos/cluster/oidc.yaml instead "+
 			"(KubeAuthenticationConfig on Talos 1.14+; "+
 			"cluster.apiServer.extraArgs on older releases).\n")
-}
-
-func warnIngressFirewallDeprecation(cfg *v1alpha1.Cluster, out io.Writer) {
-	if cfg.Spec.Cluster.Provider != v1alpha1.ProviderHetzner {
-		return
-	}
-
-	if cfg.Spec.Provider.Hetzner.IngressFirewall != v1alpha1.IngressFirewallDisabled {
-		return
-	}
-
-	_, _ = fmt.Fprintf(out,
-		"warning: spec.provider.hetzner.ingressFirewall is deprecated for Talos clusters. "+
-			"To disable the ingress firewall, remove the firewall patch files from "+
-			"talos/cluster/, talos/control-planes/, and talos/workers/ instead.\n")
 }
 
 func migrateDeprecatedInt32(

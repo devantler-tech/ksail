@@ -13,6 +13,8 @@ KSail is a CLI tool that bundles common Kubernetes tooling into a single binary.
 
 KSail eliminates tool sprawl by embedding kubectl, helm, kind, k3d, vcluster, flux, and argocd into one binary with a consistent workflow across distributions. It uses standard native config files (kind.yaml, k3d.yaml, vcluster.yaml), provides declarative configuration with built-in best practices, and includes GitOps integration—without vendor lock-in.
 
+If one local cluster is all you need, keep the tool you have. [Coming from Kind, K3d or talosctl](/start/coming-from-kind-k3d-talosctl/) shows the same job done both ways and what happens to your files.
+
 ### Am I locked into KSail?
 
 No. KSail generates native configuration files usable directly with their respective tools:
@@ -96,7 +98,7 @@ LoadBalancer support varies by distribution and provider:
 
 - **Vanilla**: cloud-provider-kind
 - **K3s**: built-in ServiceLB
-- **Talos/Docker**: MetalLB (pool 172.18.255.200-172.18.255.250); **Talos/Hetzner**: Hetzner Cloud Load Balancer
+- **Talos/Docker**: MetalLB (on the network of the nodes); **Talos/Hetzner**: Hetzner Cloud Load Balancer
 - **VCluster**: delegates to host cluster (`spec.cluster.loadBalancer` has no effect)
 - **KWOK**: simulated via API (no real traffic routing)
 - **EKS**: in-tree `Service` type `LoadBalancer` support ships with the cluster; the AWS Load Balancer Controller is an experimental opt-in (`spec.cluster.eks.experimentalAWSLoadBalancerController`) that KSail does not install by default

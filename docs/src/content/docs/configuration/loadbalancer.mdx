@@ -88,7 +88,9 @@ spec:
     loadBalancer: Enabled
 ```
 
-KSail configures MetalLB with a default IP pool of `172.18.255.200–172.18.255.250` in Layer 2 (ARP/NDP) mode on the Docker bridge network, chosen to avoid conflicts with typical Docker allocations.
+KSail gives MetalLB the addresses `.200` to `.229` on the network of the cluster's nodes. The first Talos cluster normally uses `10.5.0.0/24`, so its pool runs from `10.5.0.200` to `10.5.0.229`. The next cluster uses `10.5.1.0/24`. On Linux, the Docker host reaches these addresses directly.
+
+A cluster from an older version of KSail gets the right pool at the next `ksail cluster update`. Its Services then get new addresses.
 
 #### How It Works
 
@@ -96,7 +98,7 @@ KSail installs MetalLB via Helm, configures an `IPAddressPool` and `L2Advertisem
 
 #### Custom IP Pool
 
-To use a custom IP range, you'll need to create custom MetalLB resources after cluster creation:
+Create your own MetalLB resources after the cluster is created. Choose addresses on the network of the nodes (`kubectl get nodes --output wide`), because nothing answers on another network. Stay clear of the nodes, which count up from `.2`, and the KSail registries, which count down from `.250`:
 
 ```yaml
 apiVersion: metallb.io/v1beta1
@@ -106,7 +108,7 @@ metadata:
   namespace: metallb-system
 spec:
   addresses:
-    - 172.18.100.1-172.18.100.254
+    - 10.5.0.100-10.5.0.150
 ---
 apiVersion: metallb.io/v1beta1
 kind: L2Advertisement
@@ -208,9 +210,9 @@ kubectl run test --rm -it --restart=Never --image=curlimages/curl -- curl http:/
 
 ### MetalLB IP Pool Exhausted
 
-**Symptom:** New LoadBalancer services remain `<pending>` after many allocations (default pool has 51 IPs: `172.18.255.200–172.18.255.250`).
+**Symptom:** New LoadBalancer services remain `<pending>` after many allocations (the default pool has 30 addresses).
 
-Choose unused addresses on your Docker network, outside the existing pool. Add both a pool and an advertisement in `metallb-system`. The following example assumes the last four addresses are free.
+Choose unused addresses on the network of the nodes, outside the existing pool. Add both a pool and an advertisement in `metallb-system`. The example is for nodes on `10.5.0.0/24`.
 
 ```yaml
 apiVersion: metallb.io/v1beta1
@@ -220,7 +222,7 @@ metadata:
   namespace: metallb-system
 spec:
   addresses:
-    - 172.18.255.251-172.18.255.254
+    - 10.5.0.100-10.5.0.150
 ---
 apiVersion: metallb.io/v1beta1
 kind: L2Advertisement

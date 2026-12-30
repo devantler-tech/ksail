@@ -471,6 +471,7 @@ jobs:
               - '.github/scripts/assert-gitops-deployed.test.sh'
               - '.github/actions/ksail-test-workload/**'
               - '.github/actions/ksail-system-test/helm-values-precedence.sh'
+              - '.github/actions/ksail-system-test/load-balancer-reachable.sh'
               - '.github/workflows/ci.yaml'
 
   native-home-paths:
@@ -762,7 +763,8 @@ jobs:
             .github/actions/ksail-test-workload/install-with-recovery.test.sh \
             .github/scripts/assert-gitops-deployed.sh \
             .github/scripts/assert-gitops-deployed.test.sh \
-            .github/actions/ksail-system-test/helm-values-precedence.sh
+            .github/actions/ksail-system-test/helm-values-precedence.sh \
+            .github/actions/ksail-system-test/load-balancer-reachable.sh
           .github/scripts/assert-gitops-deployed.test.sh
           .github/actions/ksail-test-workload/remote-resource-guard.test.sh
           .github/actions/ksail-test-workload/install-with-recovery.test.sh
@@ -836,7 +838,7 @@ jobs:
       || (github.event_name == 'pull_request'
       && github.event.pull_request.head.repo.full_name == github.repository
       && needs.changes.outputs.govuln-allowlist == 'true')
-    uses: devantler-tech/.github/.github/workflows/validate-go-project.yaml@a1cb0d83493c0f146879ef580c169a7868c61ff1 # v28.9.0
+    uses: devantler-tech/.github/.github/workflows/validate-go-project.yaml@69d25d729b6e62abb0a724da8d29c4af254aa47e # v28.18.0
     # The canonical defaults make a default-branch run answer "did the check run" rather than
     # "did the diff touch a Go file". On main the branch's green IS the protection
     # signal, so a path filter that skips the suite or the scan leaves main green
@@ -2325,6 +2327,9 @@ jobs:
 
       - name: 🔍 Verify restored cache rejects missing image data
         run: |
+          shellcheck .github/actions/warm-mirror-cache/image-inventory.sh \
+            .github/actions/warm-mirror-cache/image-inventory.test.sh
+          bash .github/actions/warm-mirror-cache/image-inventory.test.sh
           shellcheck .github/actions/warm-mirror-cache/cache-validation.test.sh
           bash .github/actions/warm-mirror-cache/cache-validation.test.sh
           shellcheck .github/actions/warm-mirror-cache/pull-helper-image.sh \
@@ -2356,7 +2361,7 @@ jobs:
       # This job already waits for the producer. Reuse its exact sealed bytes
       # instead of restoring Go modules or compiling again after cache eviction.
       - name: 📥 Restore KSail binary
-        uses: devantler-tech/ksail/.github/actions/restore-ksail-binary@a393ec3605f54040b4c20c4ab717c141d550a60e
+        uses: devantler-tech/ksail/.github/actions/restore-ksail-binary@12935d597832bdc089e83dfcb948bd8b9a9c6f8e
         with:
           artifact-id: ${{ needs.build-artifact.outputs.artifact-id }}
           binary-sha256: ${{ needs.build-artifact.outputs.binary-sha256 }}
@@ -2664,7 +2669,7 @@ jobs:
         timeout-minutes: 1
         continue-on-error: true
         # Pin the identical published action until actionlint supports $/ references.
-        uses: devantler-tech/ksail/.github/actions/restore-ksail-binary@a393ec3605f54040b4c20c4ab717c141d550a60e
+        uses: devantler-tech/ksail/.github/actions/restore-ksail-binary@12935d597832bdc089e83dfcb948bd8b9a9c6f8e
         with:
           artifact-id: ${{ needs.build-artifact.outputs.artifact-id }}
           binary-sha256: ${{ needs.build-artifact.outputs.binary-sha256 }}
@@ -2674,7 +2679,7 @@ jobs:
         if: steps.ksail-binary.outcome == 'failure'
         timeout-minutes: 1
         continue-on-error: true
-        uses: devantler-tech/ksail/.github/actions/restore-ksail-binary@a393ec3605f54040b4c20c4ab717c141d550a60e
+        uses: devantler-tech/ksail/.github/actions/restore-ksail-binary@12935d597832bdc089e83dfcb948bd8b9a9c6f8e
         with:
           artifact-id: ${{ needs.build-artifact.outputs.artifact-id }}
           binary-sha256: ${{ needs.build-artifact.outputs.binary-sha256 }}
@@ -2682,7 +2687,7 @@ jobs:
       - name: 🔁 Restore KSail binary a last time
         if: steps.ksail-binary-again.outcome == 'failure'
         timeout-minutes: 20
-        uses: devantler-tech/ksail/.github/actions/restore-ksail-binary@a393ec3605f54040b4c20c4ab717c141d550a60e
+        uses: devantler-tech/ksail/.github/actions/restore-ksail-binary@12935d597832bdc089e83dfcb948bd8b9a9c6f8e
         with:
           artifact-id: ${{ needs.build-artifact.outputs.artifact-id }}
           binary-sha256: ${{ needs.build-artifact.outputs.binary-sha256 }}
@@ -3326,7 +3331,7 @@ jobs:
         with:
           persist-credentials: false
       - name: 🧹 Free runner disk
-        uses: devantler-tech/ksail/.github/actions/free-disk-space@a393ec3605f54040b4c20c4ab717c141d550a60e
+        uses: devantler-tech/ksail/.github/actions/free-disk-space@12935d597832bdc089e83dfcb948bd8b9a9c6f8e
       - name: ⚙️ Setup Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
@@ -3361,7 +3366,7 @@ jobs:
           go test ./... -count=1 2>&1 | tee "$RUNNER_TEMP/local-recovery-evidence/go-test.log"
       - name: ⚙️ Install the canonical CI linter
         if: ${{ !cancelled() && steps.local-safety.outcome == 'success' }}
-        uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
+        uses: golangci/golangci-lint-action@7ea8a6a1a5d2fe712d3dd4b2c555144a110eb5b6 # v10.0.0
         with:
           version: v2.14.0
           install-only: true
@@ -3418,7 +3423,7 @@ jobs:
     name: Retired repository links
     permissions:
       contents: read
-    uses: devantler-tech/.github/.github/workflows/validate-retired-repo-links.yaml@a1cb0d83493c0f146879ef580c169a7868c61ff1 # v28.9.0
+    uses: devantler-tech/.github/.github/workflows/validate-retired-repo-links.yaml@69d25d729b6e62abb0a724da8d29c4af254aa47e # v28.18.0
 
   check-installed-skills:
     name: Check installed skills
@@ -3426,14 +3431,14 @@ jobs:
     permissions:
       contents: read
       pull-requests: read
-    uses: devantler-tech/.github/.github/workflows/check-installed-skills.yaml@d2bae75adeb1fab449054fa54f63bb6eb3f90c6b # v28.14.3
+    uses: devantler-tech/.github/.github/workflows/check-installed-skills.yaml@69d25d729b6e62abb0a724da8d29c4af254aa47e # v28.18.0
 
   megalinter:
     name: MegaLinter
     if: ${{ !inputs.run_local_recovery_trial }}
     permissions:
       contents: read
-    uses: devantler-tech/.github/.github/workflows/validate-megalinter.yaml@a1cb0d83493c0f146879ef580c169a7868c61ff1 # v28.9.0
+    uses: devantler-tech/.github/.github/workflows/validate-megalinter.yaml@69d25d729b6e62abb0a724da8d29c4af254aa47e # v28.18.0
     with:
       flavor: go
       use-current-actionlint: true
@@ -3490,7 +3495,7 @@ jobs:
       ]
     if: ${{ always() }}
     steps:
-      - uses: devantler-tech/.github/actions/aggregate-job-checks@a597b3c8d0e532b1a154e1c9b3b6800c229c1d93 # v27.3.8
+      - uses: devantler-tech/.github/actions/aggregate-job-checks@69d25d729b6e62abb0a724da8d29c4af254aa47e # v28.18.0
         with:
           check-workflow-startup: ${{ contains(fromJSON('["pull_request","push","merge_group"]'), github.event_name) }}
           job-results: >-

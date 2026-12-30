@@ -79,7 +79,7 @@ The table below is generated from the same distribution metadata KSail checks yo
 - **LoadBalancer support by distribution** — see [LoadBalancer Configuration](/configuration/loadbalancer/) for full details:
   - **Vanilla (Kind) on Docker**: Uses cloud-provider-kind (runs as external Docker container)
   - **K3s on Docker**: Uses built-in ServiceLB (Klipper-LB)
-  - **Talos on Docker**: Uses MetalLB with default IP pool (172.18.255.200-172.18.255.250)
+  - **Talos on Docker**: Uses MetalLB with addresses on the network of the nodes
   - **Talos on Hetzner**: Uses Hetzner Cloud Load Balancer (cloud provider integration)
 - **VCluster footnotes:**
   - ¹ KSail can install Cilium or Calico when selected. The default uses the networking provided by vCluster.

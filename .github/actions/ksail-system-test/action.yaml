@@ -508,6 +508,20 @@ runs:
         gitops-path: ${{ inputs.gitops-path }}
         distribution: ${{ inputs.distribution }}
 
+    - name: 🧪 LoadBalancer Service answers on the Docker host
+      # KSail installs MetalLB only for Talos on Docker, and only when load balancers are Enabled.
+      if: >-
+        inputs.provider == 'Docker' && inputs.distribution == 'Talos' &&
+        contains(inputs.args, '--load-balancer Enabled') && contains(inputs.args, '--name system-test-cluster')
+      shell: bash
+      env:
+        ARGS: ${{ steps.resolve-args.outputs.args }}
+        TEST_IMAGE: ${{ inputs.test-workload-image }}
+      run: |
+        set -euo pipefail
+        bash "$GITHUB_WORKSPACE/.github/actions/ksail-system-test/load-balancer-reachable.sh" 2>&1 |
+          tee /tmp/ksail-system-test-logs/load-balancer-reachable.log
+
     - name: 🧪 Native Flux Helm values precedence
       if: >-
         inputs.provider == 'Docker' && inputs.distribution == 'Vanilla' && inputs.init == 'true' &&

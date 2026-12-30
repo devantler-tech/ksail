@@ -1,9 +1,8 @@
 /**
  * KSail Enum Catalog (single source for the VSCE wizards)
  *
- * One place describing the selectable values for cluster scaffolding. Both the
- * QuickPick wizard (commands/prompts.ts) and the HTML "Create Cluster" wizard
- * (kubernetes/clusterProvider.ts) import these — no second, drifting copy.
+ * One place describing the selectable values for cluster scaffolding. The
+ * wizards in commands/prompts.ts import these — no second, drifting copy.
  *
  * The wizards offer a subset of the Go enums:
  *   - distribution → pkg/apis/cluster/v1alpha1/distribution.go (ValidDistributions)
