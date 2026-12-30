@@ -149,8 +149,13 @@ func noticeHeadFixtures() []noticeHeadFixture {
 			wantCalls: mainCalls,
 		},
 		{
-			name: "wrong first parent", head: noticeMergeSHA,
-			env: []string{"FIXTURE_FIRST_PARENT=" + noticeCurrentMain}, wantCalls: commitCalls, wantError: badMerge,
+			name: "wrong first parent",
+			head: noticeMergeSHA,
+			env: []string{
+				"FIXTURE_FIRST_PARENT=" + noticeCurrentMain,
+			},
+			wantCalls: commitCalls,
+			wantError: badMerge,
 		},
 		{
 			name: "invalid signature", head: noticeMergeSHA,
@@ -181,6 +186,7 @@ func TestCommitGoNoticesChecksTheSynchronizedHead(t *testing.T) {
 	t.Parallel()
 
 	requireTestExecutable(t, "bash")
+
 	jq, err := exec.LookPath("jq")
 	require.NoError(t, err, "the admission fixture needs jq")
 	bin := t.TempDir()
@@ -212,6 +218,7 @@ func checkNoticeHeadFixture(t *testing.T, script, bin string, fixture noticeHead
 	command.Dir = directory.Name()
 	command.Stdin = strings.NewReader(script)
 	command.WaitDelay = time.Second
+
 	command.Env = append([]string{
 		"PATH=" + bin,
 		"GH_TOKEN=fixture-token",
@@ -226,6 +233,7 @@ func checkNoticeHeadFixture(t *testing.T, script, bin string, fixture noticeHead
 
 	diagnostics, err := command.CombinedOutput()
 	require.NoError(t, ctx.Err(), string(diagnostics))
+
 	if fixture.wantError == "" {
 		require.NoError(t, err, string(diagnostics))
 	} else {
@@ -241,6 +249,7 @@ func checkNoticeHeadFixture(t *testing.T, script, bin string, fixture noticeHead
 
 	outputs, err := directory.ReadFile("outputs")
 	require.NoError(t, err)
+
 	if fixture.wantError == "" {
 		assert.Equal(t, "head="+fixture.head+"\n", string(outputs))
 	} else {
