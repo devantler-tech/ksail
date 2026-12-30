@@ -374,7 +374,12 @@ func (e *Engine) EvaluateAdmission(
 
 		if policyContext != nil {
 			response := e.engine.Validate(ctx, policyContext)
-			violations = append(violations, collect(ctx, policy, response)...)
+			results := collect(ctx, policy, response)
+			if admissionInfo == nil {
+				warnUnknownRequesterExclusions(policyContext, results)
+			}
+
+			violations = append(violations, results...)
 		}
 	}
 
