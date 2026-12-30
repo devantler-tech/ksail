@@ -17,6 +17,10 @@ into it instead of rearchitecting later.
 - my-project/
   - ksail.yaml cluster config (distribution, provider, GitOps, registries)
   - kind.yaml native distribution config
+  - kind/
+    - mirrors/ registry mirror settings, one folder per registry
+  - .devcontainer/
+    - devcontainer.json skip it with `--no-devcontainer`
   - k8s/
     - kustomization.yaml
     - … your manifests

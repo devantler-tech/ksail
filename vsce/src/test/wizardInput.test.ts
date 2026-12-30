@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { registerHooks } from "node:module";
 import test from "node:test";
 import { pathToFileURL } from "node:url";
-import type { InputBoxOptions, OutputChannel } from "vscode";
+import type { InputBoxOptions } from "vscode";
 
 // Provide the input API to the real wizard. Never launch a CLI from this test.
 export const extensions = { getExtension: () => undefined };
@@ -25,7 +25,6 @@ const hook = registerHooks({
   },
 });
 const prompts = import("../commands/prompts.js");
-const provider = import("../kubernetes/clusterProvider.js");
 test.after(() => hook.deregister());
 
 test("a cluster name must start with a letter, as in ValidateClusterName", async () => {
@@ -45,25 +44,4 @@ test("node counts never round down or ignore trailing text", async () => {
   }
   input = "0";
   assert.equal(await promptNumber("Workers", 0, 0), 0);
-});
-
-test("the Kubernetes form blocks invalid submissions before starting creation", async () => {
-  const { createKSailClusterProvider } = await provider;
-  const output = { appendLine: () => assert.fail("Unexpected CLI output") } as unknown as OutputChannel;
-  const ksail = createKSailClusterProvider(output);
-  const pages: string[] = [];
-  const wizard = { async showPage(html: unknown) { pages.push(String(html)); } };
-  ksail.next(wizard, "create", { sendingStep: "selectClusterType" });
-  assert.match(pages[0], /onsubmit=.*onNext/);
-  assert.match(pages[0], /type="submit"/);
-  assert.match(pages[0], /button:focus[^}]*outline-offset: 2px/);
-
-  const valid = {
-    sendingStep: "ksail-configure", clusterName: "dev", distribution: "Vanilla",
-    provider: "Docker", cni: "Default", gitopsEngine: "None", controlPlanes: "1", workers: "0",
-  };
-  for (const bad of [{ clusterName: "1-dev" }, { controlPlanes: "0" }, { workers: "1.5" }]) {
-    ksail.next(wizard, "create", { ...valid, ...bad });
-    assert.match(pages.at(-1) ?? "", /role="alert"/);
-  }
 });

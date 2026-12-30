@@ -284,6 +284,17 @@ func ResolveRegistry(ctx context.Context, opts ResolveRegistryOptions) (*Info, e
 	return nil, ErrNoRegistryFound
 }
 
+// ConfiguredRegistry returns the registry that the --registry flag, KSAIL_REGISTRY or ksail.yaml names, in
+// that order. It asks neither a cluster nor Docker.
+func ConfiguredRegistry(v *viper.Viper, cfg *v1alpha1.Cluster) (*Info, error) {
+	info, err := resolveFromViper(v)
+	if err == nil {
+		return info, nil
+	}
+
+	return resolveFromConfig(cfg)
+}
+
 // withoutForeignCredentials drops credentials that belong to another registry than the host.
 func withoutForeignCredentials(info *Info, host string) *Info {
 	if info.Host != host {

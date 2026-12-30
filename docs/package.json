@@ -4,10 +4,11 @@
   "version": "0.0.1",
   "scripts": {
     "dev": "astro dev",
-    "build": "npm run test:dependencies && npm run test:redirects && npm run test:statistics && astro build",
+    "build": "npm run test:dependencies && npm run test:redirects && npm run test:statistics && astro build && npm run test:llms",
     "test:dependencies": "node --test tests/dependency-compatibility.test.mjs",
     "test:redirects": "node --test tests/legacy-cli-flags-redirects.test.mjs tests/legacy-pages-redirects.test.mjs",
     "test:statistics": "node --test tests/statistics-consent.test.mjs",
+    "test:llms": "node --test tests/llms-txt.test.mjs",
     "preview": "astro preview",
     "astro": "astro"
   },
@@ -19,7 +20,8 @@
     "astro-mermaid": "^2.2.2",
     "mermaid": "^12.4.1",
     "sharp": "^0.35.6",
-    "starlight-links-validator": "^0.27.2"
+    "starlight-links-validator": "^0.27.2",
+    "starlight-llms-txt": "^0.12.0"
   },
   "devDependencies": {
     "starlight-github-alerts": "^0.5.0"

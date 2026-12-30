@@ -295,8 +295,8 @@ On every `cluster create`/`update`, KSail checks the `flux-operator` Helm releas
 
 - If the release is already **owned by a GitOps controller** (its Helm storage Secret carries a Flux
   `helm.toolkit.fluxcd.io/name` label, or an ArgoCD `argocd.argoproj.io/managed-by` label), KSail **skips
-  the install** and prints `flux-operator: skipping install — release "flux-operator" is managed by
-  <controller>`. This means a repo-declared `flux-operator` HelmRelease owns the version, and repeated
+  the install** and prints `flux-operator: skipping KSail-managed Helm change — release
+  "flux-operator" is managed by <controller>`. This means a repo-declared `flux-operator` HelmRelease owns the version, and repeated
   KSail runs never downgrade or flap it.
 - Otherwise KSail seeds (or upgrades to) its configured/pinned version, exactly as before.
 

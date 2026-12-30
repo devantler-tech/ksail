@@ -191,6 +191,16 @@ Once connected, you can manage Kubernetes clusters with natural language. Here a
 | "Encrypt the secrets.yaml file with SOPS" | `workload_write` (cipher_encrypt) |
 | "Import my SOPS age key from the key file" | `workload_write` (cipher_import) |
 
+## Give your assistant the documentation
+
+An assistant can read these pages as plain text, so it doesn't have to guess a command or a setting. Give it this address:
+
+```text
+https://ksail.devantler.tech/llms.txt
+```
+
+The file lists the documentation in parts, such as **Configuration** and **Commands**. Most assistants need only one part. The complete documentation is about 1.2 MB, which is more than many of them can read at once.
+
 ## Tips
 
 - **Available tools**: KSail consolidates its commands into a small set of MCP tools grouped by permission level. For the complete, auto-generated tool catalog with subcommands and flags, see the [MCP Server reference](/integrations/mcp/#available-tools).

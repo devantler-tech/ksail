@@ -315,7 +315,7 @@ For managed clusters see [EKS](/distributions/eks/), [GKE](/distributions/gke/) 
 
 **Which cluster ` + bt + `ksail workload` + bt + ` commands use:** the ` + bt + `--context` + bt + ` flag, then this field, then the context selected in the kubeconfig. Name the context here when your kubeconfig holds more than one cluster, so that a command never reaches the wrong one. With ` + bt + `--kubeconfig` + bt + `, this field is ignored, and the context selected in that file is used.
 
-**Timeout format:** Go duration string (e.g., ` + bt + `30s` + bt + `, ` + bt + `5m` + bt + `, ` + bt + `1h` + bt + `)`
+**Timeout format:** a whole number with one unit (e.g., ` + bt + `30s` + bt + `, ` + bt + `5m` + bt + `, ` + bt + `1h` + bt + `). Write ` + bt + `90m` + bt + `, not ` + bt + `1h30m` + bt + ``
 
 // cniDetails provides prose after the CNI enum list.
 const cniDetails = `See [CNI](/concepts/#container-network-interface-cni) for more details.
@@ -329,7 +329,8 @@ const csiDetails = `See [CSI](/concepts/#container-storage-interface-csi) for mo
 
 - ` + bt + `Default` + bt + ` (default) – Uses the distribution × provider's default behavior:
   - K3s: includes local-path-provisioner
-  - Vanilla/Talos × Docker: no CSI
+  - Vanilla × Docker: Kind includes local-path-provisioner
+  - Talos × Docker: no CSI
   - Talos × Hetzner: includes Hetzner CSI driver
 - ` + bt + `Enabled` + bt + ` – Explicitly installs CSI driver (local-path-provisioner for local clusters, Hetzner CSI for Talos × Hetzner)
 - ` + bt + `Disabled` + bt + ` – Disables CSI installation (for K3s, this disables the default local-storage)`
@@ -343,8 +344,8 @@ const metricsServerDetails = `Whether to install [metrics-server](/concepts/#met
 
 When metrics-server is enabled on Vanilla or Talos, KSail automatically:
 
-1. Configures kubelet certificate rotation (` + bt + `serverTLSBootstrap: true` + bt + `)
-2. Installs [kubelet-csr-approver](/concepts/#kubelet-csr-approver) to approve certificate requests
+1. Configures kubelet certificate rotation (` + bt + `serverTLSBootstrap: true` + bt + ` on Vanilla, ` + bt + `rotate-server-certificates: "true"` + bt + ` on Talos)
+2. Installs an approver for the certificate requests ([kubelet-csr-approver](/concepts/#kubelet-csr-approver) on Vanilla, kubelet-serving-cert-approver on Talos)
 3. Deploys metrics-server with secure TLS communication`
 
 // certManagerDetails provides prose after the CertManager enum list.
