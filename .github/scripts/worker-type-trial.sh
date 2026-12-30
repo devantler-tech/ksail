@@ -164,10 +164,11 @@ echo "=== Installing Longhorn, with one volume whose only copy is on ${kept_name
 kubectl create namespace "$namespace"
 kubectl create namespace longhorn-system
 kubectl label namespace longhorn-system pod-security.kubernetes.io/enforce=privileged
+# Longhorn never lets the last copy of the first two go, so one copy each would stop every drain.
 helm install longhorn longhorn --repo https://charts.longhorn.io --version "$longhorn_version" \
 	--namespace longhorn-system --wait --timeout 15m --set persistence.defaultClass=false --set longhornUI.replicas=0 \
-	--set csi.attacherReplicaCount=1 --set csi.provisionerReplicaCount=1 \
-	--set csi.resizerReplicaCount=1 --set csi.snapshotterReplicaCount=1
+	--set csi.attacherReplicaCount=2 --set csi.provisionerReplicaCount=2 \
+	--set csi.resizerReplicaCount=2 --set csi.snapshotterReplicaCount=2
 settle "Longhorn can use both workers" longhorn_ready "$(jq -c 'map(.name)' <<<"$first")"
 longhorn_node "$kept_name" '{"tags":["data"]}'
 kubectl apply -n "$namespace" -f - <<'YAML'
