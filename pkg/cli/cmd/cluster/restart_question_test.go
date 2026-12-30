@@ -91,6 +91,7 @@ func TestAnUpgradeThatRestartsServersNeedsConsentWithoutATerminal(t *testing.T) 
 					t, v1alpha1.ProviderHetzner, test.provisioner, args...,
 				)
 				assert.NotContains(t, stdout+stderr, "Type \"yes\"")
+
 				if len(args) == 0 {
 					require.ErrorIs(t, err, cluster.ErrRebootConsentRequired)
 					require.ErrorContains(t, err, test.question)
