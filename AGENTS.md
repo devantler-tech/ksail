@@ -285,11 +285,12 @@ existing audit; stale or missing data must fail, not be repaired silently.
 Reviewed recipient-only applicability facts
 live in `.github/go-notice-materials.json`; they never change package admission.
 **Dependabot's Go module updates always fail until the notices are regenerated.** Routine ones
-arrive in one `go-modules` pull request. Bring its branch up to date with `main`, then run
-`gh workflow run regenerate-go-notices.yaml --ref dependabot/go_modules/<branch>`. That workflow
-admits only an open `dependabot[bot]` pull request that changes nothing but `go.mod`, `go.sum` and
-notice files, runs the generator without a write credential, and commits only the notice files as
-signed commits; the pull request's own audit then compares them. If the update needs
+arrive in one `go-modules` pull request. Run
+`gh workflow run regenerate-go-notices.yaml --ref dependabot/go_modules/<branch>` on a branch
+with the current regeneration workflow. The workflow admits only an open `dependabot[bot]`
+pull request whose changes are limited to `go.mod`, `go.sum`, and generated notice files. It merges
+`main` into the branch, stops if the module files conflict, regenerates notices without a write credential, and commits the
+notice files as signed commits. The pull request's own audit then compares them. If the update needs
 `go mod tidy`, push that to the branch first. If it needs a code change too, start the
 workflow first and push the code change after its commit; the workflow refuses a branch that already
 has one, and then you run `make generate-go-notices` on the branch by hand, as you do when

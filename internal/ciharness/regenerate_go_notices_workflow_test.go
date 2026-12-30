@@ -11,10 +11,15 @@ import (
 
 // The one reviewed commit of commit-go-notices.yaml. The caller and the trust policy must both name
 // it: with different commits, the called job would get no token.
-const commitGoNoticesRevision = "13e0e745767cae4356ba7090694679536b1cbfdd"
+const commitGoNoticesRevision = "3d7be6110e75f578b04752d1cd37729a7774cfdf"
 
 // The signed main revision that first carried the data-only synchronization job.
 const synchronizeGoNoticesRevision = "05ac855d6960b8b7fd68197bd108b246bafa8cae"
+
+const (
+	noticeRegenerationWorkflow = ".github/workflows/regenerate-go-notices.yaml"
+	synchronizedNoticeHead     = "${{ needs.synchronize.outputs.head }}"
+)
 
 // The regeneration workflow runs dependency-graph code for a Dependabot pull request and then
 // writes to that pull request's branch (ksail#8334). Those two halves must stay in separate jobs:
@@ -23,7 +28,7 @@ const synchronizeGoNoticesRevision = "05ac855d6960b8b7fd68197bd108b246bafa8cae"
 func TestRegenerateGoNoticesKeepsGenerationApartFromWriteAuthority(t *testing.T) {
 	t.Parallel()
 
-	workflow := readCIWorkflow(t, ".github/workflows/regenerate-go-notices.yaml")
+	workflow := readCIWorkflow(t, noticeRegenerationWorkflow)
 
 	regenerate, found := workflow.Jobs["regenerate"]
 	require.True(t, found, "regenerate job is missing")
@@ -37,21 +42,52 @@ func TestRegenerateGoNoticesKeepsGenerationApartFromWriteAuthority(t *testing.T)
 		assert.Falsef(t, strings.HasPrefix(step.Uses, mintAction),
 			"step %q must not mint a write token beside the generator", step.Name)
 	}
+}
 
-	// Both jobs run on the dispatched Dependabot branch itself.
-	assertChecksOutOwnCommit(t, regenerate.Steps)
+func TestRegenerateGoNoticesUsesTheSynchronizedHead(t *testing.T) {
+	t.Parallel()
+
+	workflow := readCIWorkflow(t, noticeRegenerationWorkflow)
+	synchronize, found := workflow.Jobs["synchronize"]
+	require.True(t, found, "synchronize job is missing")
+	assert.Equal(t,
+		"devantler-tech/ksail/.github/workflows/synchronize-go-notices.yaml@"+
+			synchronizeGoNoticesRevision,
+		synchronize.Uses,
+	)
+	assert.Empty(t, synchronize.Steps)
+	assert.Equal(t, map[string]string{
+		"contents": "read", "pull-requests": "read", "id-token": "write",
+	}, synchronize.Permissions)
+
+	regenerate, found := workflow.Jobs["regenerate"]
+	require.True(t, found, "regenerate job is missing")
+	assert.Equal(t, []string{"synchronize"}, regenerate.Needs)
+	admission := findHarnessStep(t, regenerate.Steps, "🔎 Admit the branch")
+	assert.Equal(t, synchronizedNoticeHead, admission.Env["HEAD_SHA"])
+
+	checkout := findHarnessStep(t, regenerate.Steps, "📄 Checkout")
+	require.True(t, strings.HasPrefix(checkout.Uses, "actions/checkout@"))
+	for _, step := range regenerate.Steps {
+		if strings.HasPrefix(step.Uses, "actions/checkout@") {
+			assert.Equal(t, synchronizedNoticeHead, step.With["ref"])
+			assert.Equal(t, false, step.With["persist-credentials"])
+			assert.NotContains(t, step.With, "repository")
+		}
+	}
 }
 
 func TestRegenerateGoNoticesCommitsOnlyThroughTheReviewedCommit(t *testing.T) {
 	t.Parallel()
 
-	workflow := readCIWorkflow(t, ".github/workflows/regenerate-go-notices.yaml")
+	workflow := readCIWorkflow(t, noticeRegenerationWorkflow)
 
 	// The trust policy admits this commit alone, so a branch cannot change the commit job and
 	// still get a write token.
 	caller, found := workflow.Jobs["commit"]
 	require.True(t, found, "commit job is missing")
-	assert.Equal(t, []string{"regenerate"}, caller.Needs)
+	assert.ElementsMatch(t, []string{"synchronize", "regenerate"}, caller.Needs)
+	assert.Equal(t, "needs.regenerate.outputs.changed == 'true'", caller.If)
 	assert.Equal(
 		t,
 		"devantler-tech/ksail/.github/workflows/commit-go-notices.yaml@"+commitGoNoticesRevision,
@@ -63,6 +99,10 @@ func TestRegenerateGoNoticesCommitsOnlyThroughTheReviewedCommit(t *testing.T) {
 		map[string]string{"contents": "read", "id-token": "write"},
 		caller.Permissions,
 	)
+
+	var reusable todosWorkflow
+	require.NoError(t, yaml.Unmarshal(readRepoFile(t, noticeRegenerationWorkflow), &reusable))
+	assert.Equal(t, map[string]any{"head": synchronizedNoticeHead}, reusable.Jobs["commit"].With)
 }
 
 // The commit job's whole authority is the repository trust policy, so the policy is compared

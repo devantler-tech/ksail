@@ -12,6 +12,6 @@ subject_pattern: repo:devantler-tech/ksail:ref:refs/heads/dependabot/go_modules/
 claim_pattern:
   repository_owner_id: "178524219"
   event_name: workflow_dispatch
-  job_workflow_ref: devantler-tech/ksail/\.github/workflows/commit-go-notices\.yaml@13e0e745767cae4356ba7090694679536b1cbfdd
+  job_workflow_ref: devantler-tech/ksail/\.github/workflows/commit-go-notices\.yaml@3d7be6110e75f578b04752d1cd37729a7774cfdf
 permissions:
   contents: write

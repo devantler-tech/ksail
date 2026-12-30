@@ -9,11 +9,10 @@ name: Regenerate Go Notices
 #
 #   gh workflow run regenerate-go-notices.yaml --ref dependabot/go_modules/<branch>
 #
-# It runs on that branch, never on main, so the bumped dependency code it compiles
-# and runs gets the branch's cache scope and no default-branch context. The
-# generator runs in a job that holds no write credential. A second job, defined in
-# commit-go-notices.yaml, executes nothing from the checkout and commits only
-# the regenerated notice files as signed commits. The pull request's own CI then compares them like any other head.
+# The synchronization job brings main into the Dependabot branch before generation.
+# The generator uses that exact branch head with read-only permissions. The final
+# job reads the patch as data and signs the regenerated notice changes.
+# Pull request CI compares the notices at the new head.
 on:
   workflow_dispatch:
 
@@ -28,8 +27,17 @@ env:
   GOPROXY: "https://proxy.golang.org,direct"
 
 jobs:
+  synchronize:
+    name: Bring the Dependabot branch up to date
+    permissions:
+      contents: read
+      pull-requests: read
+      id-token: write
+    uses: devantler-tech/ksail/.github/workflows/synchronize-go-notices.yaml@05ac855d6960b8b7fd68197bd108b246bafa8cae
+
   regenerate:
     name: 🧾 Regenerate notices
+    needs: [synchronize]
     runs-on: ubuntu-latest
     timeout-minutes: 45
     # This job compiles and runs code from the bumped dependency graph, exactly as
@@ -47,7 +55,7 @@ jobs:
           REPO: ${{ github.repository }}
           OWNER: ${{ github.repository_owner }}
           REF: ${{ github.ref }}
-          HEAD_SHA: ${{ github.sha }}
+          HEAD_SHA: ${{ needs.synchronize.outputs.head }}
         run: |
           set -euo pipefail
 
@@ -61,6 +69,7 @@ jobs:
           # before doing any work.
           [[ "$REF" =~ ^refs/heads/dependabot/go_modules/[A-Za-z0-9._/-]+$ ]] ||
             refuse "Start this workflow on a Dependabot Go module branch, not ${REF}."
+          [[ "$HEAD_SHA" =~ ^[0-9a-f]{40}$ ]] || refuse "Expected a 40-character synchronized commit SHA."
           branch="${REF#refs/heads/}"
 
           pulls="$(gh api --method GET "repos/${REPO}/pulls" \
@@ -105,6 +114,7 @@ jobs:
       - name: 📄 Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ needs.synchronize.outputs.head }}
           persist-credentials: false
 
       - name: 🧹 Free disk space
@@ -171,9 +181,11 @@ jobs:
   # patch, which the reviewed copy refuses unless it holds nothing but notice files.
   commit:
     name: 📤 Commit regenerated notices
-    needs: [regenerate]
+    needs: [synchronize, regenerate]
     if: needs.regenerate.outputs.changed == 'true'
     permissions:
       contents: read
       id-token: write # proves the called job to the GitHub token broker (devantler-tech/monorepo ADR 0020)
-    uses: devantler-tech/ksail/.github/workflows/commit-go-notices.yaml@13e0e745767cae4356ba7090694679536b1cbfdd
+    uses: devantler-tech/ksail/.github/workflows/commit-go-notices.yaml@3d7be6110e75f578b04752d1cd37729a7774cfdf
+    with:
+      head: ${{ needs.synchronize.outputs.head }}
