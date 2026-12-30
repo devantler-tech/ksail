@@ -32,8 +32,8 @@ func contextOf(ctx *Context) registryContext {
 	)
 }
 
-// Missing reports whether the configuration asks for a registry container that does not exist, or that
-// is not attached to the network of the cluster. That is the case for a cluster that another tool
+// Missing reports whether the configuration asks for a registry container that does not exist, does not
+// run, or is not attached to the network of the cluster. That is the case for a cluster that another tool
 // created, for one that KSail created before the registry was configured, and after an update that
 // stopped between creating the container and attaching it.
 func Missing(cmd *cobra.Command, ctx *Context, localDeps Dependencies) (bool, error) {
@@ -42,32 +42,61 @@ func Missing(cmd *cobra.Command, ctx *Context, localDeps Dependencies) (bool, er
 	}
 
 	regCtx := contextOf(ctx)
-	name := registry.BuildLocalRegistryName(regCtx.clusterName)
-	attached := false
+	ready := false
 
-	err := localDeps.DockerInvoker(cmd, func(dockerClient dockerclient.Client) error {
+	err := withRegistryContainer(cmd, regCtx, localDeps,
+		func(manager *dockerclient.RegistryManager, name string) error {
+			var err error
+
+			ready, err = manager.IsContainerRunningOnNetwork(cmd.Context(), name, regCtx.networkName)
+			if err != nil {
+				return fmt.Errorf("look for registry %s: %w", name, err)
+			}
+
+			return nil
+		},
+	)
+	if err != nil {
+		return false, fmt.Errorf("check local registry: %w", err)
+	}
+
+	return !ready, nil
+}
+
+// startStopped starts the registry container if it exists and is stopped.
+func startStopped(cmd *cobra.Command, regCtx registryContext, localDeps Dependencies) error {
+	return withRegistryContainer(cmd, regCtx, localDeps,
+		func(manager *dockerclient.RegistryManager, name string) error {
+			err := manager.StartExistingContainer(cmd.Context(), name)
+			if err != nil {
+				return fmt.Errorf("start registry %s: %w", name, err)
+			}
+
+			return nil
+		},
+	)
+}
+
+// withRegistryContainer runs action with the name of the registry container. K3d creates its registry
+// without the labels of KSail, so callers look for the name only.
+func withRegistryContainer(
+	cmd *cobra.Command,
+	regCtx registryContext,
+	localDeps Dependencies,
+	action func(manager *dockerclient.RegistryManager, name string) error,
+) error {
+	return localDeps.DockerInvoker(cmd, func(dockerClient dockerclient.Client) error {
 		manager, err := dockerclient.NewRegistryManager(dockerClient)
 		if err != nil {
 			return fmt.Errorf("create registry manager: %w", err)
 		}
 
-		// K3d creates its registry without the labels of KSail, so this looks for the name only.
-		attached, err = manager.IsContainerOnNetwork(cmd.Context(), name, regCtx.networkName)
-		if err != nil {
-			return fmt.Errorf("look for registry %s: %w", name, err)
-		}
-
-		return nil
+		return action(manager, registry.BuildLocalRegistryName(regCtx.clusterName))
 	})
-	if err != nil {
-		return false, fmt.Errorf("check local registry: %w", err)
-	}
-
-	return !attached, nil
 }
 
-// AddToExistingCluster creates the registry container and attaches it to the network of a cluster
-// that already runs. Unlike the stages of cluster creation it does this for K3d as well, because
+// AddToExistingCluster creates the registry container, or starts the one that is stopped, and attaches
+// it to the network of a cluster that already runs. Unlike the stages of cluster creation it does this for K3d as well, because
 // K3d creates its own registry only together with a cluster.
 func AddToExistingCluster(
 	cmd *cobra.Command,
@@ -81,6 +110,16 @@ func AddToExistingCluster(
 
 	regCtx := contextOf(ctx)
 	regCtx.projectDir = ctx.ProjectDir
+
+	err := startStopped(cmd, regCtx, localDeps)
+	if err != nil {
+		return err
+	}
+
+	missing, err := Missing(cmd, ctx, localDeps)
+	if err != nil || !missing {
+		return err
+	}
 
 	provision := provisionAction(ctx.ClusterCfg)
 	connect := connectAction(ctx.ClusterCfg)
