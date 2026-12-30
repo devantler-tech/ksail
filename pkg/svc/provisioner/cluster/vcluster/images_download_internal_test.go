@@ -3,6 +3,8 @@ package vclusterprovisioner
 import (
 	"archive/tar"
 	"bytes"
+	"context"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -12,6 +14,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/google/go-containerregistry/pkg/name"
 	"github.com/google/go-containerregistry/pkg/registry"
@@ -121,4 +124,44 @@ func TestNodeImagesGoWhereVClusterLooks(t *testing.T) {
 	assert.Equal(t, "ghcr.io/loft-sh/vcluster-pro:0.38.1", images[1].reference)
 	assert.Equal(t,
 		filepath.Join("home", ".vcluster", "docker", "vcluster", "0.38.1"), images[1].folder)
+}
+
+var (
+	errDownloadPasses  = errors.New("read tcp: i/o timeout")
+	errDownloadRefused = errors.New("manifest unknown")
+)
+
+func TestDownloadIsTriedAgainOnlyWhenTheErrorMayPass(t *testing.T) {
+	t.Parallel()
+
+	images := nodeImages("config.json", "v1", "0")
+
+	for name, testCase := range map[string]struct {
+		firstError error
+		calls      int
+		wantErr    error
+	}{
+		"passes on the second attempt": {firstError: errDownloadPasses, calls: 3},
+		"stops at a lasting error": {
+			firstError: errDownloadRefused, calls: 1, wantErr: errDownloadRefused,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			calls := 0
+			err := downloadNodeImages(t.Context(), images, loftlog.Discard, time.Millisecond,
+				func(context.Context, nodeImage, loftlog.Logger) error {
+					calls++
+					if calls == 1 {
+						return testCase.firstError
+					}
+
+					return nil
+				})
+
+			require.ErrorIs(t, err, testCase.wantErr)
+			assert.Equal(t, testCase.calls, calls)
+		})
+	}
 }

@@ -257,26 +257,17 @@ func (p *Provisioner) Create(ctx context.Context, name string) error {
 
 	opts.Values = valuesFiles
 
-	// vCluster takes the Kubernetes version from the same values.
-	versions, err := loadControllerManagerCompatibilityConfig(
-		vclusterconfigmanager.DefaultKubernetesVersion, p.valuesPath, true,
-	)
+	globalFlags := newGlobalFlags()
+	logger := newStreamLogger()
+
+	err = p.prepareNodeImages(ctx, globalFlags, logger)
 	if err != nil {
 		return err
 	}
 
-	globalFlags := newGlobalFlags()
-	logger := newStreamLogger()
-
 	err = createWithRetry(
-		ctx,
-		opts,
-		globalFlags,
-		target,
-		logger,
-		createRetryDelay,
-		createWithDownloadedImages(versions.kubernetesVersion),
-		cleanupFailedCreate,
+		ctx, opts, globalFlags, target, logger,
+		createRetryDelay, cli.CreateDocker, cleanupFailedCreate,
 	)
 	if err != nil {
 		return err

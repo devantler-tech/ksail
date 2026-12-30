@@ -9,7 +9,10 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"time"
 
+	vclusterconfigmanager "github.com/devantler-tech/ksail/v7/pkg/fsutil/configmanager/vcluster"
+	"github.com/devantler-tech/ksail/v7/pkg/svc/provisioner/cluster/internal/retry"
 	"github.com/google/go-containerregistry/pkg/authn"
 	"github.com/google/go-containerregistry/pkg/name"
 	v1 "github.com/google/go-containerregistry/pkg/v1"
@@ -17,7 +20,6 @@ import (
 	"github.com/google/go-containerregistry/pkg/v1/layout"
 	"github.com/google/go-containerregistry/pkg/v1/remote"
 	loftlog "github.com/loft-sh/log"
-	"github.com/loft-sh/vcluster/pkg/cli"
 	"github.com/loft-sh/vcluster/pkg/cli/flags"
 	"github.com/loft-sh/vcluster/pkg/cli/oci"
 )
@@ -56,30 +58,71 @@ func nodeImages(configPath, kubernetesVersion, vClusterVersion string) []nodeIma
 	}
 }
 
-// createWithDownloadedImages downloads the node images and then lets vCluster create the cluster.
+// prepareNodeImages downloads what vCluster is about to need. vCluster takes the Kubernetes version from the same
+// values.
+func (p *Provisioner) prepareNodeImages(
+	ctx context.Context,
+	globalFlags *flags.GlobalFlags,
+	logger loftlog.Logger,
+) error {
+	versions, err := loadControllerManagerCompatibilityConfig(
+		vclusterconfigmanager.DefaultKubernetesVersion, p.valuesPath, true,
+	)
+	if err != nil {
+		return err
+	}
+
+	images := nodeImages(
+		globalFlags.Config,
+		versions.kubernetesVersion,
+		strings.TrimPrefix(vclusterconfigmanager.ChartVersion(), "v"),
+	)
+
+	return downloadNodeImages(ctx, images, logger, createRetryDelay, downloadNodeImage)
+}
+
+// downloadFn matches downloadNodeImage for dependency injection.
+type downloadFn func(ctx context.Context, image nodeImage, logger loftlog.Logger) error
+
+// downloadNodeImages downloads the node images before vCluster needs them, and tries again after an error that
+// may pass.
 //
 // vCluster's own download writes the progress of several layers to one buffer at the same time, and that can
 // crash the whole process (#9519).
-func createWithDownloadedImages(kubernetesVersion string) createDockerFn {
-	return func(
-		ctx context.Context,
-		opts *cli.CreateOptions,
-		globalFlags *flags.GlobalFlags,
-		clusterName string,
-		logger loftlog.Logger,
-	) error {
-		images := nodeImages(
-			globalFlags.Config, kubernetesVersion, strings.TrimPrefix(opts.ChartVersion, "v"),
-		)
-		for _, image := range images {
-			err := downloadNodeImage(ctx, image, logger)
-			if err != nil {
-				return err
+//
+// This has its own retries, outside createWithRetry. Those delete the cluster before the next attempt, and a
+// failed download says nothing about a cluster that may already run under this name.
+func downloadNodeImages(
+	ctx context.Context,
+	images []nodeImage,
+	logger loftlog.Logger,
+	retryDelay time.Duration,
+	download downloadFn,
+) error {
+	return retry.Do(ctx, retry.Config{ //nolint:wrapcheck // identity preserved
+		MaxAttempts: createMaxAttempts,
+		RetryDelay:  retryDelay,
+		Attempt: func(ctx context.Context) error {
+			for _, image := range images {
+				err := download(ctx, image, logger)
+				if err != nil {
+					return err
+				}
 			}
-		}
 
-		return cli.CreateDocker(ctx, opts, globalFlags, clusterName, logger)
-	}
+			return nil
+		},
+		IsTransient: isTransientCreateError,
+		Logf:        logger.Warnf,
+		WrapNonTransient: func(err error) error {
+			return fmt.Errorf("failed to download the vCluster node images: %w", err)
+		},
+		WrapExhausted: func(attempts int, err error) error {
+			return fmt.Errorf(
+				"failed to download the vCluster node images after %d attempts: %w", attempts, err,
+			)
+		},
+	})
 }
 
 // downloadNodeImage unpacks an image into its folder, unless the folder is already there. The folder appears
