@@ -143,6 +143,13 @@ func errNoRoom() error {
 	})
 }
 
+// errNoRoomLater is the same failure, reported after Hetzner accepted the server.
+func errNoRoomLater() error {
+	return fmt.Errorf("creating the temporary server failed: %w", hcloud.ActionError{
+		Code: "resource_unavailable", Message: "error during placement",
+	})
+}
+
 func (u *sequenceUploader) locations() []string {
 	u.mu.Lock()
 	defer u.mu.Unlock()
@@ -160,6 +167,7 @@ func TestSnapshotManager_EnsureTalosSnapshot_BuildsWhereThereIsRoom(t *testing.T
 
 	uploader := &sequenceUploader{results: []uploadOutcome{
 		{err: errNoRoom()},
+		{err: errNoRoomLater()},
 		{image: &hcloud.Image{ID: 77}},
 	}}
 	api := &buildResourcesAPI{}
@@ -175,12 +183,12 @@ func TestSnapshotManager_EnsureTalosSnapshot_BuildsWhereThereIsRoom(t *testing.T
 
 	require.NoError(t, err)
 	assert.Equal(t, int64(77), imageID)
-	assert.Equal(t, []string{"fsn1", "nbg1"}, uploader.locations())
+	assert.Equal(t, []string{"fsn1", "nbg1", "hel1"}, uploader.locations())
 	assert.ElementsMatch(
 		t,
-		[]string{buildServerPath, buildSSHKeyPath},
+		[]string{buildServerPath, buildSSHKeyPath, buildServerPath, buildSSHKeyPath},
 		api.deletedPaths(),
-		"what the failed attempt left is deleted before the next location",
+		"what each failed attempt left is deleted before the next location",
 	)
 	assert.Contains(t, logBuf.String(), "no room for the temporary server in fsn1")
 }

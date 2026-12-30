@@ -257,7 +257,7 @@ func (sm *SnapshotManager) buildSnapshotAnywhere(
 
 		failures = append(failures, fmt.Errorf("in %s: %w", location, err))
 
-		if ctx.Err() != nil || !IsPlacementError(err) {
+		if ctx.Err() != nil || !hasNoRoomForBuildServer(err) {
 			break
 		}
 
@@ -274,6 +274,21 @@ func (sm *SnapshotManager) buildSnapshotAnywhere(
 	}
 
 	return nil, errors.Join(failures...)
+}
+
+// hasNoRoomForBuildServer also recognizes a server that Hetzner accepted and then could not
+// place, which it reports on the create action. IsPlacementError leaves that out, because it
+// also decides whether to repeat the creation of a cluster server that may already exist.
+// Here the failed attempt is deleted before the next one.
+func hasNoRoomForBuildServer(err error) bool {
+	if IsPlacementError(err) {
+		return true
+	}
+
+	actionErr, ok := errors.AsType[hcloud.ActionError](err)
+
+	return ok && (actionErr.Code == string(hcloud.ErrorCodePlacementError) ||
+		actionErr.Code == string(hcloud.ErrorCodeResourceUnavailable))
 }
 
 // buildSnapshotRetryingDownload runs the snapshot build and repeats it, up to
