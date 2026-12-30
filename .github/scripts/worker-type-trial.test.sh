@@ -38,6 +38,7 @@ case "$1 $2" in
 		touch started
 		change 'map(select(.id != 11)) + [{id: 13, name: "w-3", type: "cpx42"}, {id: 14, name: "w-4", type: "cpx42"}]'
 		[[ "$WORLD" != stops-too-early ]] || change '[{id: 11, name: "w-1", type: "cpx32"}] + map(select(.id != 14))'
+		[[ "$WORLD" != reuses-name ]] || change 'map(if .id == 14 then .name = "w-1" else . end)'
 		if [[ "$WORLD" == ignores-storage ]]; then change 'map(select(.id != 12))'; exit 0; fi
 		echo "$holds"; exit 1
 	fi
@@ -120,6 +121,7 @@ refused copy-elsewhere "the volume's copies are on 'w-1'"
 refused other-change 'the plan has another change than the server type'
 refused ignores-storage 'the update went past the only copy of the volume'
 refused stops-too-early 'expected server 12 and two of the new type'
+refused reuses-name 'a new worker took the name w-1'
 refused too-few 'the plan has another change than the server type'
 refused other-error 'the update stopped for another reason than the storage'
 refused removes-new 'the servers changed from'

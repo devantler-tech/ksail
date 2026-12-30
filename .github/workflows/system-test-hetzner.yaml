@@ -731,6 +731,9 @@ jobs:
           kubectl get nodes -o wide || true
           kubectl get pods -A || true
           kubectl get volumes.longhorn.io,replicas.longhorn.io,nodes.longhorn.io -n longhorn-system || true
+          kubectl get pdb -A || true
+          kubectl get nodes.longhorn.io -n longhorn-system -o yaml || true
+          kubectl logs -n longhorn-system -l app=longhorn-manager --all-containers --prefix --tail=200 || true
 
       - name: 🧹 Delete the cluster
         if: ${{ always() }}

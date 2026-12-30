@@ -157,6 +157,7 @@ KUBERNETES="$version" yq -i '.spec.cluster.kubernetesVersion = strenv(KUBERNETES
 settle "both workers are Ready" all_ready 2
 first=$(workers)
 replaced_id=$(jq -r '.[0].id' <<<"$first")
+replaced_name=$(jq -r '.[0].name' <<<"$first")
 kept_id=$(jq -r '.[1].id' <<<"$first")
 kept_name=$(jq -r '.[1].name' <<<"$first")
 
@@ -231,6 +232,9 @@ second=$(workers)
 jq -e --argjson old "$replaced_id" --argjson kept "$kept_id" --arg type "$new_type" \
 	'any(.[]; .id == $kept) and all(.[]; .id != $old) and ([.[] | select(.type == $type)] | length) == 2' <<<"$second" >/dev/null ||
 	fail "expected server $kept_id and two of the new type without $replaced_id, but found $second"
+# Longhorn still has a record of the old disk under that name and would not use the new one.
+jq -e --arg name "$replaced_name" 'all(.[]; .name != $name)' <<<"$second" >/dev/null ||
+	fail "a new worker took the name $replaced_name, which Longhorn still knows"
 kept_accepts_workloads
 settle "the volume is still in use" writer_ready
 echo "✅ The update replaced the first worker, added the next one and stopped at the only copy"
