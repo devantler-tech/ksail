@@ -33,12 +33,15 @@ func TestHetznerScaleNodeIndicesReservesLonghornWorkerNames(t *testing.T) {
 
 	provisioner := newHetznerScaleTestProvisioner(t, map[string]scaleKubeResponse{
 		scaleLonghornVolumesPath: {http.StatusOK, scaleLonghornVolumeList},
-		scaleLonghornNodesPath: {http.StatusOK, `{"apiVersion":"longhorn.io/v1beta2","kind":"NodeList","items":[
+		scaleLonghornNodesPath: {
+			http.StatusOK,
+			`{"apiVersion":"longhorn.io/v1beta2","kind":"NodeList","items":[
 			{"metadata":{"name":"scale-cluster-worker-2","namespace":"longhorn-system"}},
 			{"metadata":{"name":"scale-cluster-worker-3","namespace":"longhorn-system"}},
 			{"metadata":{"name":"scale-cluster-worker-5","namespace":"longhorn-system"}},
 			{"metadata":{"name":"other-cluster-worker-4","namespace":"longhorn-system"}}
-		]}`},
+		]}`,
+		},
 	})
 	existing := []*hcloud.Server{
 		{Name: "scale-cluster-worker-1"},
@@ -119,23 +122,29 @@ func newHetznerScaleTestProvisioner(
 ) *talosprovisioner.Provisioner {
 	t.Helper()
 
-	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
-		response, exists := responses[request.URL.Path]
-		if request.Method != http.MethodGet || !exists {
-			t.Errorf("unexpected Kubernetes request: %s %s", request.Method, request.URL.Path)
-			writer.WriteHeader(http.StatusBadRequest)
+	server := httptest.NewServer(
+		http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+			response, exists := responses[request.URL.Path]
+			if request.Method != http.MethodGet || !exists {
+				t.Errorf("unexpected Kubernetes request: %s %s", request.Method, request.URL.Path)
+				writer.WriteHeader(http.StatusBadRequest)
 
-			return
-		}
+				return
+			}
 
-		writer.Header().Set("Content-Type", "application/json")
-		writer.WriteHeader(response.status)
-		_, _ = io.WriteString(writer, response.body)
-	}))
+			writer.Header().Set("Content-Type", "application/json")
+			writer.WriteHeader(response.status)
+			_, _ = io.WriteString(writer, response.body)
+		}),
+	)
 	t.Cleanup(server.Close)
 
 	kubeContext := "admin@" + hetznerScaleTestCluster
-	kubeconfig := writeKubeconfigSelecting(t, kubeContext, map[string]string{kubeContext: server.URL})
+	kubeconfig := writeKubeconfigSelecting(
+		t,
+		kubeContext,
+		map[string]string{kubeContext: server.URL},
+	)
 
 	return talosprovisioner.NewProvisioner(nil, talosprovisioner.NewOptions().
 		WithKubeconfigPath(kubeconfig)).WithLogWriter(io.Discard)
