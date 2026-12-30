@@ -52,7 +52,7 @@ func TestOutgoingWorkers(t *testing.T) {
 		return &hcloud.Server{Name: name, ServerType: &hcloud.ServerType{Name: serverType}}
 	}
 	old1, old2, old3 := worker("w-1", "old"), worker("w-2", "old"), worker("w-3", "old")
-	new4 := worker("w-4", "new")
+	new1, new4 := worker("w-1", "new"), worker("w-4", "new")
 	allReady := map[string]bool{"w-1": true, "w-2": true, "w-3": true, "w-4": true}
 
 	for _, testCase := range []struct {
@@ -77,6 +77,25 @@ func TestOutgoingWorkers(t *testing.T) {
 			existing: []*hcloud.Server{old1, old2, old3, new4},
 			desired:  "new", ready: map[string]bool{"w-1": true, "w-2": true, "w-3": true},
 			count: 1, want: []*hcloud.Server{new4},
+		},
+		{
+			// The second replacement got the name of the first worker that left.
+			name:     "a later replacement with a lower name is not Ready: it goes, not a healthy one",
+			existing: []*hcloud.Server{new1, old2, old3, new4},
+			desired:  "new", ready: map[string]bool{"w-2": true, "w-3": true, "w-4": true},
+			count: 1, want: []*hcloud.Server{new1},
+		},
+		{
+			name:     "an old and a new worker are not Ready: the failed replacement goes first",
+			existing: []*hcloud.Server{new1, old2, old3, new4},
+			desired:  "new", ready: map[string]bool{"w-2": true, "w-4": true},
+			count: 2, want: []*hcloud.Server{new1, old3},
+		},
+		{
+			name:     "one type: a worker that is not Ready goes before a healthy one",
+			existing: []*hcloud.Server{old1, old2, old3},
+			desired:  "old", ready: map[string]bool{"w-2": true, "w-3": true},
+			count: 1, want: []*hcloud.Server{old1},
 		},
 		{
 			name:     "more than the old ones go: the new type follows",

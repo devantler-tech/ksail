@@ -420,10 +420,12 @@ func (p *Provisioner) removeHetznerWorkers(
 	return nil
 }
 
-// outgoingWorkers picks the workers a scale-down removes, last name first. A replacement
-// that stopped after its new worker joined leaves one worker too many, so workers of
-// another type than desired go first. That needs every worker of the desired type to be
-// Ready: otherwise the new one may be what failed, and the old ones carry the load.
+// outgoingWorkers picks the workers a scale-down removes. A replacement that stopped
+// half-way leaves one worker too many. Workers that are not Ready go first, a failed
+// replacement before an old one, because the healthy ones carry the load. Its name says
+// nothing: a replacement can get the lowest free one. Then workers of another type than
+// desired go, and healthy workers of the desired type last. Within a group the last
+// name goes first.
 func outgoingWorkers(
 	existing []*hcloud.Server,
 	desiredType string,
@@ -434,13 +436,25 @@ func outgoingWorkers(
 	slices.Reverse(order)
 
 	outdated := serversNeedingReplacement(order, desiredType)
-	isOutdated := func(server *hcloud.Server) bool { return slices.Contains(outdated, server) }
 
-	if !slices.ContainsFunc(order, func(server *hcloud.Server) bool {
-		return !isOutdated(server) && !ready[server.Name]
-	}) {
-		order = slices.Concat(outdated, slices.DeleteFunc(order, isOutdated))
+	rank := func(server *hcloud.Server) int {
+		old := slices.Contains(outdated, server)
+
+		switch {
+		case !ready[server.Name] && !old:
+			return 0
+		case !ready[server.Name]:
+			return 1
+		case old:
+			return 2 //nolint:mnd // position in the order above
+		default:
+			return 3 //nolint:mnd // position in the order above
+		}
 	}
+
+	slices.SortStableFunc(order, func(first, second *hcloud.Server) int {
+		return rank(first) - rank(second)
+	})
 
 	return order[:count]
 }
