@@ -131,39 +131,64 @@ func TestMissing(t *testing.T) {
 }
 
 // A registry that K3d created has no KSail labels, so creating it again would fail on its name.
-func TestAStoppedRegistryIsMissingAndGetsStarted(t *testing.T) {
+func TestAddToExistingClusterRepairsTheRegistryOfK3d(t *testing.T) {
 	t.Parallel()
 
 	stopped := attachedTo("k3d-shop")
 	stopped[0].State = "exited"
 
-	client := dockerclient.NewMockAPIClient(t)
-	client.EXPECT().ContainerList(mock.Anything, mock.Anything).Return(stopped, nil).Twice()
-	client.EXPECT().ContainerStart(mock.Anything, "registry", mock.Anything).Return(nil).Once()
-	client.EXPECT().
-		ContainerList(mock.Anything, mock.Anything).
-		Return(attachedTo("k3d-shop"), nil).
-		Once()
-
-	deps := localregistry.NewDependencies(localregistry.WithDockerInvoker(
-		func(_ *cobra.Command, action func(dockerclient.Client) error) error {
-			return action(client)
-		},
-	))
-	deps.ServiceFactory = func(registry.Config) (registry.Service, error) {
-		t.Error("the container exists, so nothing is created")
-
-		return &attachedService{}, nil
+	tests := map[string]struct {
+		containers []container.Summary
+		repair     func(client *dockerclient.MockAPIClient)
+	}{
+		"stopped": {stopped, func(client *dockerclient.MockAPIClient) {
+			client.EXPECT().
+				ContainerStart(mock.Anything, "registry", mock.Anything).
+				Return(nil).
+				Once()
+		}},
+		"on another network": {attachedTo("bridge"), func(client *dockerclient.MockAPIClient) {
+			client.EXPECT().
+				NetworkConnect(mock.Anything, "k3d-shop", "registry", mock.Anything).
+				Return(nil).
+				Once()
+		}},
 	}
 
-	cluster := registryContextFor(v1alpha1.DistributionK3s, v1alpha1.ProviderDocker, local)
+	for name, test := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 
-	missing, err := localregistry.Missing(newTestCmd(), cluster, deps)
-	require.NoError(t, err)
-	assert.True(t, missing)
+			client := dockerclient.NewMockAPIClient(t)
+			client.EXPECT().
+				ContainerList(mock.Anything, mock.Anything).
+				Return(test.containers, nil).
+				Twice()
+			test.repair(client)
 
-	err = localregistry.AddToExistingCluster(newTestCmd(), cluster, stubLifecycleDeps(), deps)
-	require.NoError(t, err)
+			deps := localregistry.NewDependencies(localregistry.WithDockerInvoker(
+				func(_ *cobra.Command, action func(dockerclient.Client) error) error {
+					return action(client)
+				},
+			))
+			deps.ServiceFactory = func(registry.Config) (registry.Service, error) {
+				t.Error("the container exists, so nothing is created")
+
+				return &attachedService{}, nil
+			}
+
+			cluster := registryContextFor(v1alpha1.DistributionK3s, v1alpha1.ProviderDocker, local)
+
+			missing, err := localregistry.Missing(newTestCmd(), cluster, deps)
+			require.NoError(t, err)
+			assert.True(t, missing)
+
+			err = localregistry.AddToExistingCluster(
+				newTestCmd(), cluster, stubLifecycleDeps(), deps,
+			)
+			require.NoError(t, err)
+		})
+	}
 }
 
 func TestMissingReportsAFailedCheck(t *testing.T) {

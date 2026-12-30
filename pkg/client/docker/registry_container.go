@@ -120,19 +120,42 @@ func (rm *RegistryManager) IsContainerRunningOnNetwork(
 	return attached, nil
 }
 
-// StartExistingContainer starts the container with the given exact name if it exists and does not run.
-// Like GetContainerPort, it does not require KSail labels.
-func (rm *RegistryManager) StartExistingContainer(ctx context.Context, name string) error {
+// RunForeignContainerOnNetwork starts the container with the given exact name and attaches it to the
+// network, and reports whether there is one. It leaves out a container with the labels of KSail,
+// because CreateRegistry handles that one and also checks its settings.
+func (rm *RegistryManager) RunForeignContainerOnNetwork(
+	ctx context.Context,
+	name, networkName string,
+) (bool, error) {
 	containers, err := rm.listContainersByNameOnly(ctx, name)
 	if err != nil {
-		return fmt.Errorf("failed to list containers: %w", err)
+		return false, fmt.Errorf("failed to list containers: %w", err)
 	}
 
-	if len(containers) == 0 || containers[0].State == "running" {
-		return nil
+	if len(containers) == 0 || containers[0].Labels[RegistryLabelKey] != "" {
+		return false, nil
 	}
 
-	return StartRegistryContainer(ctx, rm.client, containers[0].ID)
+	found := containers[0]
+	if found.State != "running" {
+		err = StartRegistryContainer(ctx, rm.client, found.ID)
+		if err != nil {
+			return true, err
+		}
+	}
+
+	if found.NetworkSettings != nil {
+		if _, attached := found.NetworkSettings.Networks[networkName]; attached {
+			return true, nil
+		}
+	}
+
+	err = rm.client.NetworkConnect(ctx, networkName, found.ID, &network.EndpointSettings{})
+	if err != nil {
+		return true, fmt.Errorf("failed to connect %s to network %s: %w", name, networkName, err)
+	}
+
+	return true, nil
 }
 
 // Container management helpers.

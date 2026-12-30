@@ -63,18 +63,31 @@ func Missing(cmd *cobra.Command, ctx *Context, localDeps Dependencies) (bool, er
 	return !ready, nil
 }
 
-// startStopped starts the registry container if it exists and is stopped.
-func startStopped(cmd *cobra.Command, regCtx registryContext, localDeps Dependencies) error {
-	return withRegistryContainer(cmd, regCtx, localDeps,
+// repairForeign starts and attaches a registry container that KSail didn't create, and reports whether
+// there is one. Creating it again would fail on its name.
+func repairForeign(
+	cmd *cobra.Command,
+	regCtx registryContext,
+	localDeps Dependencies,
+) (bool, error) {
+	repaired := false
+
+	err := withRegistryContainer(cmd, regCtx, localDeps,
 		func(manager *dockerclient.RegistryManager, name string) error {
-			err := manager.StartExistingContainer(cmd.Context(), name)
+			var err error
+
+			repaired, err = manager.RunForeignContainerOnNetwork(
+				cmd.Context(), name, regCtx.networkName,
+			)
 			if err != nil {
-				return fmt.Errorf("start registry %s: %w", name, err)
+				return fmt.Errorf("repair registry %s: %w", name, err)
 			}
 
 			return nil
 		},
 	)
+
+	return repaired, err
 }
 
 // withRegistryContainer runs action with the name of the registry container. K3d creates its registry
@@ -95,9 +108,9 @@ func withRegistryContainer(
 	})
 }
 
-// AddToExistingCluster creates the registry container, or starts the one that is stopped, and attaches
-// it to the network of a cluster that already runs. Unlike the stages of cluster creation it does this for K3d as well, because
-// K3d creates its own registry only together with a cluster.
+// AddToExistingCluster creates the registry container, or starts the one that is stopped, and
+// attaches it to the network of a cluster that already runs. Unlike the stages of cluster creation it
+// does this for K3d as well, because K3d creates its own registry only together with a cluster.
 func AddToExistingCluster(
 	cmd *cobra.Command,
 	ctx *Context,
@@ -111,13 +124,8 @@ func AddToExistingCluster(
 	regCtx := contextOf(ctx)
 	regCtx.projectDir = ctx.ProjectDir
 
-	err := startStopped(cmd, regCtx, localDeps)
-	if err != nil {
-		return err
-	}
-
-	missing, err := Missing(cmd, ctx, localDeps)
-	if err != nil || !missing {
+	repaired, err := repairForeign(cmd, regCtx, localDeps)
+	if err != nil || repaired {
 		return err
 	}
 
