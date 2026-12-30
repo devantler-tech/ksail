@@ -77,32 +77,48 @@ func forwardedFluxValues(
 	written, rendered *kustomizev1.Kustomization,
 	parent map[string]string,
 ) map[string]string {
-	if written == nil || rendered == nil || written.Spec.PostBuild == nil ||
-		rendered.Spec.PostBuild == nil || written.Spec.Path != rendered.Spec.Path ||
-		written.Spec.SourceRef != rendered.Spec.SourceRef || written.Spec.Suspend != rendered.Spec.Suspend {
+	if !matchingFluxSubstitutionSource(written, rendered) {
 		return nil
 	}
 
 	values := map[string]string{}
 	for key, template := range written.Spec.PostBuild.Substitute {
 		renderedValue, present := rendered.Spec.PostBuild.Substitute[key]
-		if !present || !strings.Contains(template, "${") || strings.Contains(template, "$$") {
+		if !present {
 			continue
 		}
 
-		allKnown := true
-		value, err := envsubst.Eval(template, func(name string) (string, bool) {
-			value, known := parent[name]
-			allKnown = allKnown && known
-
-			return value, true
-		})
-		if err == nil && allKnown && value == renderedValue && !isUnresolvedFluxValue(value) {
-			values[key] = strings.ReplaceAll(value, "\n", "")
+		if value, known := knownForwardedFluxValue(template, renderedValue, parent); known {
+			values[key] = value
 		}
 	}
 
 	return values
+}
+
+func matchingFluxSubstitutionSource(written, rendered *kustomizev1.Kustomization) bool {
+	return written != nil && rendered != nil && written.Spec.PostBuild != nil &&
+		rendered.Spec.PostBuild != nil && written.Spec.Path == rendered.Spec.Path &&
+		written.Spec.SourceRef == rendered.Spec.SourceRef && written.Spec.Suspend == rendered.Spec.Suspend
+}
+
+func knownForwardedFluxValue(template, rendered string, parent map[string]string) (string, bool) {
+	if !strings.Contains(template, "${") || strings.Contains(template, "$$") {
+		return "", false
+	}
+
+	allKnown := true
+	value, err := envsubst.Eval(template, func(name string) (string, bool) {
+		value, known := parent[name]
+		allKnown = allKnown && known
+
+		return value, true
+	})
+	if err != nil || !allKnown || value != rendered || isUnresolvedFluxValue(value) {
+		return "", false
+	}
+
+	return strings.ReplaceAll(value, "\n", ""), true
 }
 
 // An inline value overrides the sources, also when it is unknown itself.
