@@ -74,11 +74,17 @@ func TestRegenerateGoNoticesUsesTheSynchronizedHead(t *testing.T) {
 
 	checkout := findHarnessStep(t, regenerate.Steps, "📄 Checkout")
 	require.True(t, strings.HasPrefix(checkout.Uses, "actions/checkout@"))
-	for _, step := range regenerate.Steps {
+	for index, step := range regenerate.Steps {
 		if strings.HasPrefix(step.Uses, "actions/checkout@") {
-			assert.Equal(t, synchronizedNoticeHead, step.With["ref"])
+			assert.Equal(t, "${{ github.ref }}", step.With["ref"])
 			assert.Equal(t, false, step.With["persist-credentials"])
 			assert.NotContains(t, step.With, "repository")
+			require.Less(t, index+1, len(regenerate.Steps))
+			verification := regenerate.Steps[index+1]
+			assert.Equal(t, "Verify the synchronized checkout", verification.Name)
+			assert.Equal(t, synchronizedNoticeHead, verification.Env["HEAD_SHA"])
+			assert.Contains(t, verification.Run, `"$(git rev-parse HEAD)" != "$HEAD_SHA"`)
+			assert.Contains(t, verification.Run, "exit 1")
 		}
 	}
 }

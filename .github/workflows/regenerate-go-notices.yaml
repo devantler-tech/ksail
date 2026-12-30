@@ -118,8 +118,19 @@ jobs:
       - name: 📄 Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ needs.synchronize.outputs.head }}
+          ref: ${{ github.ref }}
           persist-credentials: false
+
+      - name: Verify the synchronized checkout
+        shell: bash
+        env:
+          HEAD_SHA: ${{ needs.synchronize.outputs.head }}
+        run: |
+          set -euo pipefail
+          if [[ "$(git rev-parse HEAD)" != "$HEAD_SHA" ]]; then
+            echo '::error::The branch moved after synchronization. Run notice regeneration again.'
+            exit 1
+          fi
 
       - name: 🧹 Free disk space
         env:
