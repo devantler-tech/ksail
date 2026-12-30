@@ -26,7 +26,7 @@ func PullImage(ctx context.Context, dockerClient Client, imageName string) error
 		return pullImageOnce(ctx, dockerClient, imageName)
 	}
 
-	return netretry.Do(ctx, registryPullAttempts, registryPullFirstDelay, registryPullMaxDelay,
+	err := netretry.Do(ctx, registryPullAttempts, registryPullFirstDelay, registryPullMaxDelay,
 		func() error { return pullImageOnce(ctx, dockerClient, imageName) },
 		netretry.WithRetryable(func(err error) bool {
 			// The daemon can send the upstream HTTP error in either the API error
@@ -34,6 +34,11 @@ func PullImage(ctx context.Context, dockerClient Client, imageName string) error
 			return strings.Contains(err.Error(), "429 Too Many Requests")
 		}),
 	)
+	if err != nil {
+		return fmt.Errorf("pull from Kubernetes registry: %w", err)
+	}
+
+	return nil
 }
 
 func pullImageOnce(ctx context.Context, dockerClient Client, imageName string) error {
