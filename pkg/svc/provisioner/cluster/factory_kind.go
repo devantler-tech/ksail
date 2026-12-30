@@ -1,6 +1,7 @@
 package clusterprovisioner
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"path"
@@ -172,6 +173,7 @@ func (f DefaultFactory) createKindKubernetesProvisioner(
 	// Configure Kind for DinD: API server must bind to all interfaces
 	// and use a fixed port so it's accessible from outside the DinD container.
 	applyKindDinDNetworking(kindConfig)
+	applyNestedKindRanges(kindConfig, opts)
 
 	provisioner, err := kindprovisioner.NewKubernetesProvisioner(
 		kindprovisioner.KubernetesProvisionerConfig{
@@ -230,6 +232,23 @@ apiServer:
 			},
 		}
 	}
+}
+
+// applyNestedKindRanges gives a nested Kind cluster the provider's pod and service ranges.
+// With Kind's own pod range, which most host clusters use too, the first nested pod gives the nested
+// node the address of the host's pod gateway. That is where requests to the exposed API come from, and
+// the kernel drops requests that seem to come from the node itself (#9544).
+// The provider's ranges are IPv4, so an IPv6 or dual-stack cluster keeps the ranges from its config.
+func applyNestedKindRanges(kindConfig *v1alpha4.Cluster, opts v1alpha1.OptionsKubernetes) {
+	family := kindConfig.Networking.IPFamily
+	if family != "" && family != v1alpha4.IPv4Family {
+		return
+	}
+
+	kindConfig.Networking.PodSubnet = cmp.Or(opts.PodCIDR, v1alpha1.DefaultKubernetesPodCIDR)
+	kindConfig.Networking.ServiceSubnet = cmp.Or(
+		opts.ServiceCIDR, v1alpha1.DefaultKubernetesServiceCIDR,
+	)
 }
 
 // checkedKindConfig returns the Kind config. It is an error when there is none, or when the spec asks

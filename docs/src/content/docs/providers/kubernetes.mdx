@@ -91,6 +91,8 @@ Nested cluster CIDRs **must not overlap** with the host cluster's pod or service
 | `10.64.0.0/16` | Pod CIDR | IP addresses for nested cluster pods |
 | `10.128.0.0/16` | Service CIDR | ClusterIP addresses for nested cluster services |
 
+`podCidr` and `serviceCidr` apply to nested Vanilla, K3s and Talos clusters, and replace the ranges in their own configuration files. A Vanilla cluster with `ipFamily: ipv6` or `dual` keeps the ranges from `kind.yaml`.
+
 Common host cluster CIDR ranges to avoid:
 - `10.244.0.0/16` — default pod CIDR (Flannel, Calico)
 - `10.96.0.0/12` — default service CIDR (kubeadm)
