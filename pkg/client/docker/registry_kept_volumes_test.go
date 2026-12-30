@@ -104,3 +104,43 @@ func TestDeletingStorageGoesOnAfterAVolumeThatStays(t *testing.T) {
 	assert.Equal(t, []string{"first", "second"}, deleted)
 	assert.NotContains(t, err.Error(), "second")
 }
+
+// K3d deletes the registry it made together with the cluster, so it is gone when KSail comes to it.
+func TestDeletingARegistryThatIsAlreadyGoneSucceeds(t *testing.T) {
+	t.Parallel()
+
+	for name, test := range map[string]struct {
+		stopErr   error
+		removeErr error
+	}{
+		"before it is stopped": {stopErr: cerrdefs.ErrNotFound, removeErr: cerrdefs.ErrNotFound},
+		"after it is stopped":  {removeErr: cerrdefs.ErrNotFound},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			mockClient, manager, ctx := setupTestRegistryManager(t)
+
+			mockClient.EXPECT().
+				ContainerInspect(ctx, "gone").
+				Return(container.InspectResponse{}, cerrdefs.ErrNotFound).
+				Once()
+			mockClient.EXPECT().
+				ContainerStop(ctx, "gone", mock.Anything).
+				Return(test.stopErr).
+				Once()
+			mockClient.EXPECT().
+				ContainerRemove(ctx, "gone", mock.Anything).
+				Return(test.removeErr).
+				Once()
+			mockClient.EXPECT().VolumeRemove(ctx, ownVolume, false).Return(nil).Once()
+
+			deleted, err := manager.DeleteRegistriesByInfo(ctx, []docker.RegistryInfo{
+				{Name: leftoverRegistry, ID: "gone", VolumeName: ownVolume},
+			}, true)
+
+			require.NoError(t, err)
+			assert.Equal(t, []string{leftoverRegistry}, deleted)
+		})
+	}
+}

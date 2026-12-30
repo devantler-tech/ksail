@@ -211,6 +211,17 @@ runs:
               fi
               sleep 5
             done
+            # The nested node's network changes when its first pod starts, and that can cut the
+            # API off (#9544). So wait for a nested pod through the same API before the last request.
+            # KWOK only simulates its pods.
+            if [ "$nested_ready" = "true" ] && [ "${DIST,,}" != kwok ]; then
+              echo "  ⏳ Waiting for a running pod in $DIST..."
+              if ! timeout --kill-after=1s 260s kubectl --context "$NESTED_CONTEXT" -n kube-system \
+                rollout status deployment/coredns --timeout=240s --request-timeout=250s; then
+                echo "  ❌ $DIST nested API stopped answering, or no nested pod became ready"
+                nested_ready=false
+              fi
+            fi
             if [ "$nested_ready" = "true" ]; then
               echo "  ⏳ Verifying $DIST cluster info..."
               if timeout --kill-after=1s 30s ksail cluster info --name "$NESTED_NAME" --provider Kubernetes 2>&1 | tee "$INFO_LOG"; then
