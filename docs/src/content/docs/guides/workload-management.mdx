@@ -85,10 +85,11 @@ from scratch:
 
 ```bash
 mkdir -p k8s
-ksail workload gen deployment my-app --image=nginx --port=80 > k8s/my-app.yaml
+ksail workload gen deployment my-app --image=nginx --port=80 --namespace=default > k8s/my-app.yaml
 ```
 
 For Kubernetes resources, `gen` forces a client-side dry run and writes YAML.
+Use `--namespace` or `-n` to set `metadata.namespace` on a namespaced resource.
 For a Flux HelmRelease, pass `--export` to `ksail workload gen helmrelease`.
 
 ## Run one service locally
