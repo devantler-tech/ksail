@@ -281,6 +281,11 @@ The tag is resolved differently depending on the context:
 manual intervention required. See [Declarative Configuration](/configuration/declarative-configuration/)
 for the full `spec.workload` reference.
 
+`ksail cluster update` also adds what an existing cluster lacks. If you add `gitOpsEngine` and
+`localRegistry` to `ksail.yaml`, it creates the registry, installs the engine and points it at your
+workloads. This works for a cluster that Kind or K3d created as well. `ksail cluster diff` shows a
+registry that is missing as `cluster.localRegistry`.
+
 ## Bootstrap → GitOps handoff (Flux)
 
 KSail's Flux install is a **bootstrap seed**, not a steady-state owner. Because Flux must exist before it

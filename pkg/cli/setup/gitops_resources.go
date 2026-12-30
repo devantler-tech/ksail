@@ -66,6 +66,32 @@ func resolveClusterNameFromContext(clusterCfg *v1alpha1.Cluster) string {
 	return clusterCfg.Spec.Cluster.Distribution.DefaultClusterName()
 }
 
+// ConfigureGitOpsEngine points the GitOps engine of the cluster at its workloads: it creates the
+// resources of the engine and pushes a first artifact when there is none.
+func ConfigureGitOpsEngine(
+	ctx context.Context,
+	cmd *cobra.Command,
+	clusterCfg *v1alpha1.Cluster,
+	factories *InstallerFactories,
+	clusterName string,
+	kubeconfig string,
+) error {
+	writer := cmd.OutOrStdout()
+
+	switch clusterCfg.Spec.Cluster.GitOpsEngine {
+	case v1alpha1.GitOpsEngineArgoCD:
+		return configureArgoCD(
+			ctx, cmd, factories, kubeconfig, clusterCfg, clusterName, writer,
+		)
+	case v1alpha1.GitOpsEngineFlux:
+		return configureFlux(ctx, cmd, factories, kubeconfig, clusterCfg, clusterName, writer)
+	case v1alpha1.GitOpsEngineNone:
+		return nil
+	default:
+		return nil
+	}
+}
+
 func configureGitOpsResources(
 	ctx context.Context,
 	cmd *cobra.Command,
