@@ -82,6 +82,7 @@ func forwardedFluxValues(
 	}
 
 	values := map[string]string{}
+
 	for key, template := range written.Spec.PostBuild.Substitute {
 		renderedValue, present := rendered.Spec.PostBuild.Substitute[key]
 		if !present {
@@ -108,6 +109,7 @@ func knownForwardedFluxValue(template, rendered string, parent map[string]string
 	}
 
 	allKnown := true
+
 	value, err := envsubst.Eval(template, func(name string) (string, bool) {
 		value, known := parent[name]
 		allKnown = allKnown && known

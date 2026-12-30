@@ -125,6 +125,7 @@ func (v *kustomizationValidator) collectFluxApplications(
 
 func activeFluxParentCount(reached []string, deliveries map[string]fluxDelivery) map[string]int {
 	counts := map[string]int{}
+
 	for _, dir := range reached {
 		for target, kustomizations := range deliveries[dir].applies {
 			for _, kustomization := range kustomizations {
