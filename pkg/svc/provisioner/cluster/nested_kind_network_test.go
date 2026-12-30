@@ -70,29 +70,43 @@ func TestCreateProvisioner_NestedKindNetworks(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
-			kubeconfig := filepath.Join(t.TempDir(), "kubeconfig")
-			require.NoError(t, os.WriteFile(kubeconfig, []byte(hostKubeconfig), 0o600))
-
-			cluster := &v1alpha1.Cluster{}
-			cluster.Spec.Cluster.Distribution = v1alpha1.DistributionVanilla
-			cluster.Spec.Cluster.Provider = testCase.provider
-			cluster.Spec.Cluster.Connection.Kubeconfig = kubeconfig
-			cluster.Spec.Provider.Kubernetes = testCase.options
-			cluster.Spec.Provider.Kubernetes.Kubeconfig = kubeconfig
-
-			factory := clusterprovisioner.DefaultFactory{
-				DistributionConfig: &clusterprovisioner.DistributionConfig{
-					Kind: &v1alpha4.Cluster{Name: "nested", Networking: testCase.networking},
-				},
-			}
-
-			_, config, err := factory.Create(t.Context(), cluster)
-			require.NoError(t, err)
-
-			kindConfig, ok := config.(*v1alpha4.Cluster)
-			require.True(t, ok)
+			kindConfig := createKindConfig(t, testCase.provider, testCase.networking, testCase.options)
 			assert.Equal(t, testCase.podSubnet, kindConfig.Networking.PodSubnet)
 			assert.Equal(t, testCase.serviceSubnet, kindConfig.Networking.ServiceSubnet)
 		})
 	}
+}
+
+// createKindConfig returns the Kind config that the factory hands to the provisioner.
+func createKindConfig(
+	t *testing.T,
+	provider v1alpha1.Provider,
+	networking v1alpha4.Networking,
+	options v1alpha1.OptionsKubernetes,
+) *v1alpha4.Cluster {
+	t.Helper()
+
+	kubeconfig := filepath.Join(t.TempDir(), "kubeconfig")
+	require.NoError(t, os.WriteFile(kubeconfig, []byte(hostKubeconfig), 0o600))
+
+	cluster := &v1alpha1.Cluster{}
+	cluster.Spec.Cluster.Distribution = v1alpha1.DistributionVanilla
+	cluster.Spec.Cluster.Provider = provider
+	cluster.Spec.Cluster.Connection.Kubeconfig = kubeconfig
+	cluster.Spec.Provider.Kubernetes = options
+	cluster.Spec.Provider.Kubernetes.Kubeconfig = kubeconfig
+
+	factory := clusterprovisioner.DefaultFactory{
+		DistributionConfig: &clusterprovisioner.DistributionConfig{
+			Kind: &v1alpha4.Cluster{Name: "nested", Networking: networking},
+		},
+	}
+
+	_, config, err := factory.Create(t.Context(), cluster)
+	require.NoError(t, err)
+
+	kindConfig, ok := config.(*v1alpha4.Cluster)
+	require.True(t, ok)
+
+	return kindConfig
 }
