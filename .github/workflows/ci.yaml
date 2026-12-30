@@ -2327,6 +2327,9 @@ jobs:
 
       - name: 🔍 Verify restored cache rejects missing image data
         run: |
+          shellcheck .github/actions/warm-mirror-cache/image-inventory.sh \
+            .github/actions/warm-mirror-cache/image-inventory.test.sh
+          bash .github/actions/warm-mirror-cache/image-inventory.test.sh
           shellcheck .github/actions/warm-mirror-cache/cache-validation.test.sh
           bash .github/actions/warm-mirror-cache/cache-validation.test.sh
           shellcheck .github/actions/warm-mirror-cache/pull-helper-image.sh \
