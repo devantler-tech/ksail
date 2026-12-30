@@ -25,6 +25,13 @@ const maxKindNodes = 1000
 // ErrTooManyKindNodes is returned when a Kind cluster asks for more nodes than KSail creates.
 var ErrTooManyKindNodes = errors.New("too many nodes for a Kind cluster")
 
+// ErrNestedOIDCCAFile is returned when a nested Vanilla cluster asks for the certificate of an OIDC
+// issuer. The nested nodes can't read a file on the user's machine.
+var ErrNestedOIDCCAFile = errors.New(
+	"spec.cluster.oidc.caFile is not supported for a Vanilla cluster on the Kubernetes provider; " +
+		"use an issuer with a publicly trusted certificate",
+)
+
 func (f DefaultFactory) createKindProvisioner(
 	cluster *v1alpha1.Cluster,
 ) (Provisioner, any, error) {
@@ -78,6 +85,11 @@ func (f DefaultFactory) createKindProvisioner(
 	)
 	if cdiVal == v1alpha1.CDIEnabled {
 		kindconfigmanager.ApplyCDIPatches(kindConfig)
+	}
+
+	err = applyKindOIDC(kindConfig, cluster)
+	if err != nil {
+		return nil, nil, err
 	}
 
 	// Kubernetes provider: run Kind inside a DinD pod on the host cluster
@@ -253,6 +265,24 @@ func (f DefaultFactory) checkedKindConfig(cluster *v1alpha1.Cluster) (*v1alpha4.
 	}
 
 	return f.DistributionConfig.Kind, nil
+}
+
+// applyKindOIDC tells the API server which OIDC provider to trust, also when kind.yaml doesn't.
+// Without it, the sign-in works and the API server refuses the token (#9547).
+func applyKindOIDC(kindConfig *v1alpha4.Cluster, cluster *v1alpha1.Cluster) error {
+	oidc := &cluster.Spec.Cluster.OIDC
+	nested := cluster.Spec.Cluster.Provider == v1alpha1.ProviderKubernetes
+
+	if nested && oidc.Enabled() && oidc.CAFile != "" {
+		return ErrNestedOIDCCAFile
+	}
+
+	err := kindconfigmanager.ApplyOIDCPatches(kindConfig, oidc)
+	if err != nil {
+		return fmt.Errorf("configure OIDC for the API server: %w", err)
+	}
+
+	return nil
 }
 
 // applyKindNodeCounts applies node count overrides from CLI flags / cluster-level
