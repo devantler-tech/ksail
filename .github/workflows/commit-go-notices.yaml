@@ -6,11 +6,25 @@ name: Commit Go Notices
 # get the token. A change here takes effect once the caller and the trust policy name its commit.
 on:
   workflow_call:
+    inputs:
+      synchronize:
+        description: Bring an open Dependabot Go module branch up to date with main.
+        type: boolean
+        default: false
+      synchronized_head:
+        description: The signed head returned by the synchronization job.
+        type: string
+        default: ""
+    outputs:
+      head:
+        description: The admitted branch head after synchronization.
+        value: ${{ jobs.synchronize.outputs.head }}
 
 permissions: {}
 
 jobs:
   commit:
+    if: inputs.synchronize == false
     name: 📤 Commit regenerated notices
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -24,6 +38,7 @@ jobs:
       - name: 📄 Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ inputs.synchronized_head || github.sha }}
           persist-credentials: false
 
       - name: 📥 Download the regenerated notices
@@ -46,7 +61,8 @@ jobs:
           GH_TOKEN: ${{ steps.generate-token.outputs.token }}
           REPO: ${{ github.repository }}
           BRANCH: ${{ github.ref_name }}
-          HEAD_SHA: ${{ github.sha }}
+          DISPATCH_SHA: ${{ github.sha }}
+          HEAD_SHA: ${{ inputs.synchronized_head || github.sha }}
           COMMIT_MESSAGE: "chore(deps): regenerate Go notices"
           # One request carries the files as base64. The eight targets together
           # are about 50 MB, so the files go in several commits below this size.
@@ -59,6 +75,19 @@ jobs:
             { echo "::error::Unexpected head branch."; exit 1; }
           [[ "$(git rev-parse HEAD)" == "$HEAD_SHA" ]] ||
             { echo "::error::The checkout is not the admitted head."; exit 1; }
+
+          if [[ "$HEAD_SHA" != "$DISPATCH_SHA" ]]; then
+            # The caller can supply a new head only through the signed merge
+            # made by this workflow for the original dispatch and current main.
+            main="$(gh api "repos/${REPO}/git/ref/heads/main" --jq .object.sha)"
+            sync="$(gh api "repos/${REPO}/commits/${HEAD_SHA}")"
+            jq -e --arg sha "$HEAD_SHA" --arg original "$DISPATCH_SHA" --arg main "$main" '
+              .sha == $sha and .commit.verification.verified == true and
+              (.author.login == "botantler-1[bot]" or .author.login == "botantler-2[bot]") and
+              [.parents[].sha] == [$original,$main]
+            ' <<<"$sync" >/dev/null ||
+              { echo "::error::Not a signed synchronization of the original head with current main."; exit 1; }
+          fi
 
           git apply --index "${RUNNER_TEMP}/go-notices/go-notices.patch"
 
@@ -158,3 +187,159 @@ jobs:
           fi
 
           echo "Regenerated notices committed to ${BRANCH} in ${commits} signed commit(s); head is ${parent}."
+
+  synchronize:
+    name: Bring the Dependabot branch up to date
+    if: inputs.synchronize
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      pull-requests: read
+      id-token: write
+    outputs:
+      head: ${{ steps.publish.outputs.head || steps.prepare.outputs.head }}
+    steps:
+      - name: Admit the current Dependabot pull request
+        id: admit
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          BRANCH: ${{ github.ref_name }}
+          HEAD_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          [[ "$REPO" == devantler-tech/ksail && "$HEAD_SHA" =~ ^[0-9a-f]{40}$ &&
+            "$BRANCH" =~ ^dependabot/go_modules/[A-Za-z0-9._/-]+$ ]]
+          pulls="$(gh api -X GET "repos/${REPO}/pulls" \
+            -f state=open -f base=main -f "head=devantler-tech:${BRANCH}")"
+          number="$(jq -er --arg repo "$REPO" --arg branch "$BRANCH" --arg sha "$HEAD_SHA" '
+            select(length == 1) | .[0] |
+            select(.user.login == "dependabot[bot]" and .user.id == 49699333 and .user.type == "Bot" and
+              .head.repo.full_name == $repo and .head.ref == $branch and .head.sha == $sha and
+              .base.repo.full_name == $repo and .base.ref == "main") | .number
+          ' <<<"$pulls")" || { echo "::error::This is no longer the head of an open Dependabot Go pull request."; exit 1; }
+          [[ "$number" =~ ^[1-9][0-9]*$ ]]
+          printf 'number=%s\n' "$number" >>"$GITHUB_OUTPUT"
+
+      - name: Read the admitted head and main
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Prepare the module files
+        id: prepare
+        shell: bash
+        env:
+          HEAD_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          [[ "$HEAD_SHA" =~ ^[0-9a-f]{40}$ && "$(git rev-parse HEAD)" == "$HEAD_SHA" ]]
+          main="$(git rev-parse --verify 'refs/remotes/origin/main^{commit}')"
+          ancestor="$(git merge-base --all "$HEAD_SHA" "$main")"
+          [[ "$ancestor" =~ ^[0-9a-f]{40}$ ]] ||
+            { echo "::error::The branch and main need one common ancestor."; exit 1; }
+
+          stage="$RUNNER_TEMP/go-notice-sync"
+          mkdir -m 700 "$stage"
+          git diff --no-ext-diff --name-only --no-renames -z "$ancestor" "$HEAD_SHA" >"$stage/changed"
+          allowed='^(go\.mod|go\.sum|\.github/go-notice-receipts\.json|notices/go/[a-z0-9-]+/(THIRD_PARTY_NOTICES\.txt|manifest\.json))$'
+          module_changed=false
+          while IFS= read -r -d '' path; do
+            [[ "$path" =~ $allowed ]] ||
+              { echo "::error::The Dependabot branch changes a path outside the module files and generated notices."; exit 1; }
+            case "$path" in go.mod | go.sum) module_changed=true ;; esac
+          done <"$stage/changed"
+          [[ "$module_changed" == true ]] ||
+            { echo "::error::The Dependabot branch changes neither go.mod nor go.sum."; exit 1; }
+          if [[ "$ancestor" == "$main" ]]; then
+            printf 'needed=false\nhead=%s\n' "$HEAD_SHA" >>"$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          for path in go.mod go.sum; do
+            for source in "$HEAD_SHA" "$ancestor" "$main"; do
+              [[ "$(git ls-tree "$source" -- "$path")" == '100644 blob '* ]] ||
+                { echo "::error file=$path::Expected a regular module file at each revision."; exit 1; }
+              git show "$source:$path" >"$stage/$path.$source"
+            done
+            # The merge is intentionally limited to the two module files. The
+            # generated notices come from main and will be regenerated afterward.
+            if ! git merge-file -p "$stage/$path.$HEAD_SHA" "$stage/$path.$ancestor" \
+              "$stage/$path.$main" >"$stage/$path"; then
+              echo "::error file=$path::Could not merge $path with main. Resolve the module conflict first."
+              exit 1
+            fi
+          done
+          printf 'needed=true\nbase=%s\n' "$main" >>"$GITHUB_OUTPUT"
+
+      - name: Generate the GitHub App token
+        if: steps.prepare.outputs.needed == 'true'
+        uses: octo-sts/action@f603d3be9d8dd9871a265776e625a27b00effe05 # v1.1.1
+        id: sync-token
+        with:
+          domain: sts.platform.devantler.tech
+          scope: devantler-tech/ksail
+          identity: regenerate-go-notices
+
+      - name: Write the signed merge
+        if: steps.prepare.outputs.needed == 'true'
+        id: publish
+        shell: bash
+        env:
+          GH_TOKEN: ${{ steps.sync-token.outputs.token }}
+          READ_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          BRANCH: ${{ github.ref_name }}
+          HEAD_SHA: ${{ github.sha }}
+          BASE_SHA: ${{ steps.prepare.outputs.base }}
+          PR: ${{ steps.admit.outputs.number }}
+        run: |
+          set -euo pipefail
+          [[ "$BASE_SHA" =~ ^[0-9a-f]{40}$ && "$PR" =~ ^[1-9][0-9]*$ ]]
+          stage="$RUNNER_TEMP/go-notice-sync"
+          check_heads() {
+            local pull current_main current_head
+            pull="$(GH_TOKEN="$READ_TOKEN" gh api "repos/${REPO}/pulls/${PR}")"
+            current_main="$(gh api "repos/${REPO}/git/ref/heads/main" --jq .object.sha)"
+            current_head="$(gh api "repos/${REPO}/git/ref/heads/${BRANCH}" --jq .object.sha)"
+            jq -e --arg head "$HEAD_SHA" '.state == "open" and .head.sha == $head' <<<"$pull" >/dev/null &&
+              [[ "$current_main" == "$BASE_SHA" && "$current_head" == "$HEAD_SHA" ]] ||
+              { echo "::error::The branch or main moved. Run notice regeneration again."; exit 1; }
+          }
+          put_blob() {
+            local file="$1" oid
+            base64 -w0 <"$file" | jq -Rs '{encoding:"base64",content:.}' >"$stage/blob.json"
+            oid="$(gh api -X POST "repos/${REPO}/git/blobs" --input "$stage/blob.json" --jq .sha)"
+            [[ "$oid" == "$(git hash-object --no-filters "$file")" ]]
+            printf '%s\n' "$oid"
+          }
+
+          check_heads
+          module="$(put_blob "$stage/go.mod")"
+          sums="$(put_blob "$stage/go.sum")"
+          base_tree="$(git rev-parse "${BASE_SHA}^{tree}")"
+          jq -n --arg base "$base_tree" --arg module "$module" --arg sums "$sums" '{
+            base_tree: $base, tree: [
+              {path:"go.mod", mode:"100644", type:"blob", sha:$module},
+              {path:"go.sum", mode:"100644", type:"blob", sha:$sums}
+            ]}' >"$stage/tree.json"
+          tree="$(gh api -X POST "repos/${REPO}/git/trees" --input "$stage/tree.json" --jq .sha)"
+          [[ "$tree" =~ ^[0-9a-f]{40}$ ]]
+          jq -n --arg head "$HEAD_SHA" --arg base "$BASE_SHA" --arg tree "$tree" \
+            '{message:"chore(deps): bring the Go module update up to date with main", tree:$tree, parents:[$head,$base]}' \
+            >"$stage/commit.json"
+          merge="$(gh api -X POST "repos/${REPO}/git/commits" --input "$stage/commit.json")"
+          oid="$(jq -er --arg head "$HEAD_SHA" --arg base "$BASE_SHA" --arg tree "$tree" '
+            select(.verification.verified == true and .tree.sha == $tree and
+              [.parents[].sha] == [$head,$base]) | .sha | select(test("^[0-9a-f]{40}$"))
+          ' <<<"$merge")" || { echo "::error::GitHub did not sign the intended merge."; exit 1; }
+
+          check_heads
+          jq -n --arg sha "$oid" '{sha:$sha,force:false}' >"$stage/ref.json"
+          gh api -X PATCH "repos/${REPO}/git/refs/heads/${BRANCH}" --input "$stage/ref.json" \
+            --jq .object.sha | grep -Fx "$oid" >/dev/null
+          printf 'head=%s\n' "$oid" >>"$GITHUB_OUTPUT"
