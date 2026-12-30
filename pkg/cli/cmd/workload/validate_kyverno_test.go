@@ -76,19 +76,28 @@ data:
 func TestValidateKyvernoWarnsWhenRequesterCouldBeExcluded(t *testing.T) {
 	t.Parallel()
 
-	policy := strings.Replace(requireTeamLabelPolicy("Enforce"), "      validate:\n", `      exclude:
+	policy := strings.Replace(
+		requireTeamLabelPolicy("Enforce"),
+		"      validate:\n",
+		`      exclude:
         any:
           - subjects:
               - kind: ServiceAccount
                 name: kustomize-controller
                 namespace: flux-system
       validate:
-`, 1)
+`,
+		1,
+	)
 	dir := writeKyvernoKustomization(t, policy, false)
 
 	output, err := validateKyvernoPolicies(t, dir)
 	require.NoError(t, err)
-	assert.Contains(t, output, `policy "require-team-label" rule "check-team" not evaluable offline`)
+	assert.Contains(
+		t,
+		output,
+		`policy "require-team-label" rule "check-team" not evaluable offline`,
+	)
 	assert.Contains(t, output, "admission requester is unknown, so a subject exclusion may apply")
 }
 
