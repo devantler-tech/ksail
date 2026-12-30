@@ -70,7 +70,12 @@ func TestCreateProvisioner_NestedKindNetworks(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
-			kindConfig := createKindConfig(t, testCase.provider, testCase.networking, testCase.options)
+			kindConfig := createKindConfig(
+				t,
+				testCase.provider,
+				testCase.networking,
+				testCase.options,
+			)
 			assert.Equal(t, testCase.podSubnet, kindConfig.Networking.PodSubnet)
 			assert.Equal(t, testCase.serviceSubnet, kindConfig.Networking.ServiceSubnet)
 		})
