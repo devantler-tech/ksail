@@ -96,9 +96,15 @@ KSail also starts a download cache for `docker.io`, `ghcr.io`, `quay.io` and `re
 KSail finds a cluster that Kind made. `ksail cluster list` shows it, and commands such as `ksail workload get nodes`
 work on it. [Unmanaged clusters](/guides/unmanaged-clusters/) lists what works on a cluster from another tool.
 
-To get the local registry and Flux from the example above, let KSail create the cluster.
-`ksail cluster update` [doesn't add a local registry yet](https://github.com/devantler-tech/ksail/issues/9558). Delete that cluster first, for example with
-`kind delete cluster --name shop`. This deletes the cluster's data, so back up what you need.
+To add the local registry and Flux from the example above, run `ksail project init` as shown there, then:
+
+```bash
+ksail cluster diff     # shows what KSail would change
+ksail cluster update
+```
+
+Read the list first. Some differences, such as another Kubernetes version, make KSail create the cluster again.
+This deletes the cluster's data. A pod can't pull your own images from `localhost:5050` in a cluster that got its registry this way.
 
 ## What still belongs to the original tool
 

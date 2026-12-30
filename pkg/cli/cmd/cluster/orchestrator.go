@@ -236,8 +236,8 @@ func (o *updateOrchestrator) runVerifiedProvisioner(
 // runWithoutUpdater handles distributions whose provisioner does not implement
 // the Updater interface (e.g. VCluster): it computes a spec-level diff to avoid
 // blind recreation when nothing changed and applies component chart-values
-// changes through their installers without replacing the cluster. Other changes
-// require recreation.
+// changes and a missing local registry without replacing the cluster. Other
+// changes require recreation.
 func (o *updateOrchestrator) runWithoutUpdater() error {
 	specDiff := computeSpecOnlyDiff(o.cmd, o.ctx)
 	o.mergePlannedUpgrades(specDiff)
@@ -253,7 +253,8 @@ func (o *updateOrchestrator) applySpecOnlyDiff(specDiff *clusterupdate.UpdateRes
 			return nil
 		}
 
-		reconciler := newComponentReconciler(o.cmd, o.ctx.ClusterCfg, o.clusterName)
+		reconciler := newComponentReconciler(o.cmd, o.ctx.ClusterCfg, o.clusterName).
+			withLocalRegistry(o.ctx, o.deps)
 		result := clusterupdate.NewEmptyUpdateResult()
 		err := reconciler.reconcileComponents(o.cmd.Context(), specDiff, result)
 		reportFailedChanges(o.cmd, result)
@@ -292,10 +293,11 @@ func (o *updateOrchestrator) applySpecOnlyDiff(specDiff *clusterupdate.UpdateRes
 }
 
 // isChartValuesOnlyDiff requires a complete diff made only of the changes the
-// chart-values drift probes report. Each is one Helm upgrade of a component that
-// is already installed, so applying it never needs a new cluster: recreating one
-// for it would delete the workloads to change a setting (ksail#7703). Unknown
-// baselines and every other change retain the existing recreation path.
+// chart-values drift probes report and a missing local registry. Each is one Helm
+// upgrade of a component that is already installed, or a container beside the
+// cluster, so applying it never needs a new cluster: recreating one for it would
+// delete the workloads to change a setting (ksail#7703). Unknown baselines and
+// every other change retain the existing recreation path.
 func isChartValuesOnlyDiff(diff *clusterupdate.UpdateResult) bool {
 	if diff.HasUnknownBaseline() || len(diff.InPlaceChanges) == 0 ||
 		diff.TotalChanges() != len(diff.InPlaceChanges) {
@@ -303,7 +305,8 @@ func isChartValuesOnlyDiff(diff *clusterupdate.UpdateResult) bool {
 	}
 
 	return !slices.ContainsFunc(diff.InPlaceChanges, func(change clusterupdate.Change) bool {
-		return !isChartValuesDriftField(change.Field)
+		return change.Field != specdiff.LocalRegistryField &&
+			!isChartValuesDriftField(change.Field)
 	})
 }
 
@@ -1762,6 +1765,9 @@ func (o *updateOrchestrator) computeUpdateDiff(
 	// differently behind an unchanged spec)
 	checkChartValuesDrift(o.cmd, o.ctx, diffEngine, diff)
 
+	// Check for a configured local registry that does not exist
+	checkLocalRegistryDrift(o.cmd, o.ctx, diffEngine, diff)
+
 	promoteUnsupportedInPlaceChanges(updater, diff)
 
 	return currentSpec, diff, nil
@@ -1863,6 +1869,9 @@ func computeSpecOnlyDiff(
 	// Check for component chart-values drift, so `ksail cluster diff` previews the
 	// upgrades `cluster update` applies.
 	checkChartValuesDrift(cmd, ctx, diffEngine, diff)
+
+	// Check for a configured local registry that does not exist
+	checkLocalRegistryDrift(cmd, ctx, diffEngine, diff)
 
 	return diff
 }
@@ -2218,7 +2227,7 @@ func (o *updateOrchestrator) applyOrReportChanges(
 
 	reconciler := newComponentReconciler(
 		o.cmd, o.ctx.ClusterCfg, o.clusterName, o.eksRegion(),
-	)
+	).withLocalRegistry(o.ctx, o.deps)
 
 	return applyInPlaceChanges(
 		o.cmd, updater, reconciler, o.clusterName,

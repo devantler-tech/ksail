@@ -855,6 +855,22 @@ func ExportReconcileComponents(
 	return r.reconcileComponents(context.Background(), diff, result)
 }
 
+// ExportReconcileWithRegistry runs reconcileComponents with the given factories and registry step.
+func ExportReconcileWithRegistry(
+	cmd *cobra.Command,
+	clusterCfg *v1alpha1.Cluster,
+	factories *setup.InstallerFactories,
+	addLocalRegistry func() error,
+	diff *clusterupdate.UpdateResult,
+	result *clusterupdate.UpdateResult,
+) error {
+	r := newComponentReconciler(cmd, clusterCfg, "test-cluster")
+	r.factories = factories
+	r.addLocalRegistry = addLocalRegistry
+
+	return r.reconcileComponents(context.Background(), diff, result)
+}
+
 // ExportReconcileClusterAutoscaler exposes reconcileClusterAutoscaler for unit testing.
 func ExportReconcileClusterAutoscaler(
 	cmd *cobra.Command,

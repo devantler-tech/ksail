@@ -24,6 +24,11 @@ const EKSLoadBalancerControllerField = "cluster.eks.experimentalAWSLoadBalancerC
 //nolint:gosec // G101 false positive: a diff key, not a credential.
 const RegistryCredentialField = "cluster.localRegistry.credentials"
 
+// LocalRegistryField is the diff key for a configured local registry whose container does not
+// exist. Reconciliation uses the same constant so field renames cannot silently disconnect
+// detection from application.
+const LocalRegistryField = "cluster.localRegistry"
+
 // FluxVerifyField is the diff key for artifact signature verification on the
 // flux-system OCIRepository. Reconciliation uses the same constant so field
 // renames cannot silently disconnect detection from application.
@@ -240,6 +245,28 @@ func (e *Engine) CheckFluxVerify(
 		fluxVerifyDriftedDisplay, "configured", "",
 		"artifact signature verification can be re-asserted in-place on the OCIRepository",
 		clusterupdate.ChangeCategoryInPlace)
+}
+
+// CheckLocalRegistry records an in-place change when the configured local registry does not exist.
+// The structural diff cannot see that: no cluster API shows the registry, so an empty baseline
+// means "unknown" there. The change comes first, because the GitOps engine delivers from the
+// registry and is set up after it.
+func (e *Engine) CheckLocalRegistry(
+	missing bool,
+	address string,
+	result *clusterupdate.UpdateResult,
+) {
+	if !missing {
+		return
+	}
+
+	result.InPlaceChanges = append([]clusterupdate.Change{{
+		Field:    LocalRegistryField,
+		OldValue: "missing",
+		NewValue: address,
+		Category: clusterupdate.ChangeCategoryInPlace,
+		Reason:   "the registry can be created beside the running cluster",
+	}}, result.InPlaceChanges...)
 }
 
 // CheckRegistryCredential appends an in-place change when the credential in the
