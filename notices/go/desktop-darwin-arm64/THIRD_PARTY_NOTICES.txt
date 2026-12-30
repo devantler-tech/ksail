@@ -3011,6 +3011,17 @@ github.com/common-nighthawk/go-figure
 Material: m6613322bb134a078 (license), SHA-256 422c2781c00c5f889ae1669e0065a5318376f184528fc7378a153c8e3838d216
 Files: LICENSE
 
+Component: github.com/containerd/callscreen@v0.1.0
+Source: https://proxy.golang.org/github.com/containerd/callscreen/@v/v0.1.0.zip
+Selected Go source checksum: h1:qdPY9fpji4OTaoPINJvAmOE3SDu9O6963JQamMfk/WI=
+Raw classifier detections: Apache-2.0
+Effective package-admission terms: Apache-2.0
+Packages:
+github.com/containerd/callscreen
+Material: m2a714db5343032f8 (license), SHA-256 4bbe3b885e8cd1907ab4cf9a41e862e74e24b5422297a4f2fe524e6a30ada2b4
+Files: LICENSE
+Material: maaaae92d5bc916e5 (copyright-header), SHA-256 52365a56340adc4cfb38583b4a787a98c9cda3bd1e8fa3f302f01e2e89e9c021
+
 Component: github.com/containerd/console@v1.0.5
 Source: https://proxy.golang.org/github.com/containerd/console/@v/v1.0.5.zip
 Selected Go source checksum: h1:R0ymNeydRqH2DmakFNdmjR2k0t7UPuiOV/N/27/qqsc=
@@ -3054,9 +3065,9 @@ Material: m3f03e2f3d737cf7b (copyright-header), SHA-256 938109aaa305884dcdf6d545
 Material: maaaae92d5bc916e5 (copyright-header), SHA-256 52365a56340adc4cfb38583b4a787a98c9cda3bd1e8fa3f302f01e2e89e9c021
 Material: mb665c39a066bf17f (copyright-header), SHA-256 62d7209795fd07f83cce8f0a00cce2d7bcf371047aaa5420a4cda607bcaa79eb
 
-Component: github.com/containerd/containerd/v2@v2.4.3
-Source: https://proxy.golang.org/github.com/containerd/containerd/v2/@v/v2.4.3.zip
-Selected Go source checksum: h1:5JQkoBtUy2fZ0STEQaGAh7OkdlbyF6YqXK+Mf9bpUNg=
+Component: github.com/containerd/containerd/v2@v2.4.4
+Source: https://proxy.golang.org/github.com/containerd/containerd/v2/@v/v2.4.4.zip
+Selected Go source checksum: h1:RhTR+N7HsMtuxnsS8JhJwYAyXCk0Fa+SWMoTzv5SnR4=
 Raw classifier detections: Apache-2.0
 Effective package-admission terms: Apache-2.0
 Packages:
@@ -3071,6 +3082,7 @@ github.com/containerd/containerd/v2/core/events/proxy
 github.com/containerd/containerd/v2/core/images
 github.com/containerd/containerd/v2/core/images/archive
 github.com/containerd/containerd/v2/core/images/usage
+github.com/containerd/containerd/v2/core/internal/traversal
 github.com/containerd/containerd/v2/core/introspection
 github.com/containerd/containerd/v2/core/introspection/proxy
 github.com/containerd/containerd/v2/core/leases
@@ -3098,6 +3110,7 @@ github.com/containerd/containerd/v2/internal/fsverity
 github.com/containerd/containerd/v2/internal/fsview
 github.com/containerd/containerd/v2/internal/kmutex
 github.com/containerd/containerd/v2/internal/lazyregexp
+github.com/containerd/containerd/v2/internal/netpolicy
 github.com/containerd/containerd/v2/internal/randutil
 github.com/containerd/containerd/v2/internal/userns
 github.com/containerd/containerd/v2/pkg/archive
