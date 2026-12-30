@@ -65,7 +65,7 @@ ksail workload gen deployment web --image=nginx:1.29 > k8s/deployment.yaml
 ```
 
 Then list `deployment.yaml` under `resources` in `k8s/kustomization.yaml` so it appears in the
-rendered scan and deployment.
+rendered scan and deployment. Also add the line `namespace: default` there, because Flux refuses a manifest without a namespace.
 :::
 
 Without a limit, the scan prints a score and passes. Once you know your score, make it the lowest one you
