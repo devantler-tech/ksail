@@ -409,7 +409,7 @@ jobs:
 
       - name: 📦 Create VSIX package
         if: needs.validate-release-ref.outputs.release-mode == 'build'
-        run: npx @vscode/vsce package "$VERSION" --baseImagesUrl "https://raw.githubusercontent.com/$GITHUB_REPOSITORY/v$VERSION/vsce" --out ksail_"$VERSION".vsix
+        run: npx @vscode/vsce package "$VERSION" --baseImagesUrl "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/raw/v$VERSION/vsce" --out ksail_"$VERSION".vsix
         env:
           VERSION: ${{ steps.get_version.outputs.version }}
 
