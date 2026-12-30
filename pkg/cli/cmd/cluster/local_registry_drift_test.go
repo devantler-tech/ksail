@@ -120,7 +120,7 @@ func TestUpdateAddsTheRegistryAndPointsFluxAtIt(t *testing.T) {
 
 	assert.Len(t, result.AppliedChanges, 2)
 	assert.Equal(t, []string{
-		"add registry", "install Flux", "point Flux at test-cluster", "push", "wait for Flux",
+		"add registry", "install Flux", "push", "point Flux at test-cluster", "wait for Flux",
 	}, steps)
 }
 
