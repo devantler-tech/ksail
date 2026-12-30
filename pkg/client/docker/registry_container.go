@@ -61,16 +61,16 @@ func (rm *RegistryManager) GetRegistryPort(ctx context.Context, name string) (in
 // Unlike IsRegistryInUse, this method does not require KSail labels, making it
 // suitable for detecting K3d-managed registries.
 func (rm *RegistryManager) IsContainerRunning(ctx context.Context, name string) (bool, error) {
-	containers, err := rm.listContainersByNameOnly(ctx, name)
+	found, exists, err := rm.containerByName(ctx, name)
 	if err != nil {
-		return false, fmt.Errorf("failed to list containers: %w", err)
+		return false, err
 	}
 
-	if len(containers) == 0 {
+	if !exists {
 		return false, nil
 	}
 
-	return containers[0].State == "running", nil
+	return found.State == "running", nil
 }
 
 // GetContainerPort returns the host port for a container with the given exact name.
@@ -81,16 +81,16 @@ func (rm *RegistryManager) GetContainerPort(
 	name string,
 	privatePort uint16,
 ) (int, error) {
-	containers, err := rm.listContainersByNameOnly(ctx, name)
+	found, exists, err := rm.containerByName(ctx, name)
 	if err != nil {
-		return 0, fmt.Errorf("failed to list containers: %w", err)
+		return 0, err
 	}
 
-	if len(containers) == 0 {
+	if !exists {
 		return 0, ErrRegistryNotFound
 	}
 
-	for _, port := range containers[0].Ports {
+	for _, port := range found.Ports {
 		if port.PrivatePort == privatePort {
 			return int(port.PublicPort), nil
 		}
@@ -105,17 +105,17 @@ func (rm *RegistryManager) IsContainerRunningOnNetwork(
 	ctx context.Context,
 	name, networkName string,
 ) (bool, error) {
-	containers, err := rm.listContainersByNameOnly(ctx, name)
+	found, exists, err := rm.containerByName(ctx, name)
 	if err != nil {
-		return false, fmt.Errorf("failed to list containers: %w", err)
+		return false, err
 	}
 
-	if len(containers) == 0 || containers[0].State != "running" ||
-		containers[0].NetworkSettings == nil {
+	if !exists || found.State != "running" ||
+		found.NetworkSettings == nil {
 		return false, nil
 	}
 
-	_, attached := containers[0].NetworkSettings.Networks[networkName]
+	_, attached := found.NetworkSettings.Networks[networkName]
 
 	return attached, nil
 }
@@ -127,16 +127,15 @@ func (rm *RegistryManager) RunForeignContainerOnNetwork(
 	ctx context.Context,
 	name, networkName string,
 ) (bool, error) {
-	containers, err := rm.listContainersByNameOnly(ctx, name)
+	found, exists, err := rm.containerByName(ctx, name)
 	if err != nil {
-		return false, fmt.Errorf("failed to list containers: %w", err)
+		return false, err
 	}
 
-	if len(containers) == 0 || containers[0].Labels[RegistryLabelKey] != "" {
+	if !exists || found.Labels[RegistryLabelKey] != "" {
 		return false, nil
 	}
 
-	found := containers[0]
 	if found.State != "running" {
 		err = StartRegistryContainer(ctx, rm.client, found.ID)
 		if err != nil {
@@ -201,6 +200,23 @@ func (rm *RegistryManager) listContainersByNameOnly(
 	filterArgs.Add("name", "^/"+name+"$")
 
 	return rm.listRegistryContainersByFilter(ctx, filterArgs)
+}
+
+// containerByName gives the container with the given exact name, and whether there is one.
+func (rm *RegistryManager) containerByName(
+	ctx context.Context,
+	name string,
+) (container.Summary, bool, error) {
+	containers, err := rm.listContainersByNameOnly(ctx, name)
+	if err != nil {
+		return container.Summary{}, false, fmt.Errorf("failed to list containers: %w", err)
+	}
+
+	if len(containers) == 0 {
+		return container.Summary{}, false, nil
+	}
+
+	return containers[0], true, nil
 }
 
 // listAllRegistryContainers lists all ksail-managed registry containers.
