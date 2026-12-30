@@ -242,6 +242,34 @@ Validate against the [schema](https://github.com/devantler-tech/ksail/blob/main/
 
 Check the [fields that support expansion](/configuration/declarative-configuration/#scope). Use `test -n "$MY_TOKEN" && echo set` to check a value without printing it. Export the variable before starting KSail.
 
+### Kubernetes Commands Hang During Sign-in
+
+If a command hangs while opening a browser or waiting for sign-in, check whether
+the kubeconfig runs an external [credential plugin](https://kubernetes.io/docs/reference/access-authn-authz/authentication/#client-go-credential-plugins).
+Use the kubeconfig file and context that the stalled KSail command targeted.
+With `kubectl` installed, run the following after replacing the example values:
+
+```bash
+kubectl --kubeconfig ./cluster.config --context my-cluster config view --minify \
+  -o jsonpath='{.users[0].user.exec.command}{"\n"}'
+```
+
+This reads the local file and prints only the configured executable. An empty
+line means the user for that context has no exec plugin. A name identifies the
+plugin to check. The Kubernetes request timeout can expire while KSail is still
+waiting for that plugin to return credentials.
+
+Complete the sign-in if you expected the prompt. If the prompt has stalled,
+interrupt a read-only command with Ctrl+C and follow the plugin provider's login
+instructions. Then try a read-only request against the same target:
+
+```bash
+ksail workload get pods --kubeconfig ./cluster.config --context my-cluster
+```
+
+A pod list or a `No resources found` message confirms that the request reached
+the cluster and the active identity can list pods in the selected namespace.
+
 ## LoadBalancer Issues
 
 ### LoadBalancer Service Stuck in Pending
