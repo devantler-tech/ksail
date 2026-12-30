@@ -156,3 +156,29 @@ KSail pins tools and component versions per [release](https://github.com/devantl
 - `go.mod` and its `replace` directives for kubectl, Helm, Kind, K3d, vCluster, KWOK and SOPS
 - `pkg/fsutil/configmanager/vcluster/Dockerfile` for the vCluster chart and Kubernetes image
 - `pkg/svc/installer/flux/Dockerfile.distribution` and `pkg/svc/installer/argocd/Dockerfile.app` for GitOps versions
+
+## How This Documentation Was Checked
+
+On 29 and 30 December 2026, every page was compared with the code of the newest release that day, 7.229.4 to 7.230.2. Corrections since then are part of the pages. The CLI and configuration references are generated from the code, and a check on every change finds commands and flags that KSail doesn't know.
+
+| What | How it was checked |
+| --- | --- |
+| Commands, flags and their help | Run with the released Linux program |
+| New projects for Vanilla, K3s and Talos, and the files they contain | Run with the released Linux program |
+| `workload gen`, `workload validate`, environment variables and key import | Run with the released Linux program |
+| Starting the MCP server and listing its tools | Run with the released Linux program |
+| Vanilla, K3s, Talos, VCluster and KWOK clusters in Docker: creating, updating, stopping, starting and deleting them | Run by our tests before a code change is merged |
+| Deploying an app, delivering through Flux or Argo CD, backup and restore, and a Kubernetes upgrade on Talos | Run on a cluster by the same tests |
+| Installing the operator with its chart | Run on a cluster by the same tests |
+
+These parts were only read next to the code, because they need a running cluster, an account or another computer:
+
+- the examples for Hetzner, Omni, AWS, Google Cloud and Azure
+- encrypted Talos disks on a running node
+- signing in through an OIDC provider
+- the web UI and service intercepts on a running cluster
+- secrets in HashiCorp Vault, and delivery to a tenant's own repository
+- AI chat with a provider, and the companion tools
+- installing with Homebrew, the install script, on Windows, and the editor extension
+
+Did something not work as described? [Tell us](https://github.com/devantler-tech/ksail/issues/new/choose), with the page and the version from `ksail --version`.
