@@ -21,6 +21,8 @@ import (
 
 var errDockerOff = errors.New("docker is off")
 
+const local = "localhost:5050"
+
 func registryContextFor(
 	distribution v1alpha1.Distribution,
 	provider v1alpha1.Provider,
@@ -54,16 +56,15 @@ func depsWithContainers(
 	))
 }
 
+// attachedTo is a running registry container on the given network.
+func attachedTo(name string) []container.Summary {
+	return []container.Summary{{NetworkSettings: &container.NetworkSettingsSummary{
+		Networks: map[string]*network.EndpointSettings{name: {}},
+	}}}
+}
+
 func TestMissing(t *testing.T) {
 	t.Parallel()
-
-	const local = "localhost:5050"
-
-	attachedTo := func(name string) []container.Summary {
-		return []container.Summary{{NetworkSettings: &container.NetworkSettingsSummary{
-			Networks: map[string]*network.EndpointSettings{name: {}},
-		}}}
-	}
 
 	tests := map[string]struct {
 		distribution v1alpha1.Distribution
@@ -130,7 +131,7 @@ func TestMissingReportsAFailedCheck(t *testing.T) {
 
 	missing, err := localregistry.Missing(
 		newTestCmd(),
-		registryContextFor(v1alpha1.DistributionVanilla, v1alpha1.ProviderDocker, "localhost:5050"),
+		registryContextFor(v1alpha1.DistributionVanilla, v1alpha1.ProviderDocker, local),
 		depsWithContainers(t, nil, errDockerOff),
 	)
 
@@ -183,7 +184,7 @@ func TestAddToExistingClusterCreatesAndAttachesTheRegistry(t *testing.T) {
 
 			err := localregistry.AddToExistingCluster(
 				newTestCmd(),
-				registryContextFor(distribution, v1alpha1.ProviderDocker, "localhost:5050"),
+				registryContextFor(distribution, v1alpha1.ProviderDocker, local),
 				stubLifecycleDeps(),
 				deps,
 			)
