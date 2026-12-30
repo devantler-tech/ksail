@@ -663,11 +663,7 @@ func (p *Provisioner) createReplacementServer(
 		return nil, fmt.Errorf("failed to list %s nodes: %w", role, listErr)
 	}
 
-	for _, name := range taken {
-		existing = append(existing, &hcloud.Server{Name: name})
-	}
-
-	indices := availableHetznerNodeIndices(existing, clusterName, role, 1)
+	indices := availableHetznerNodeIndices(existing, clusterName, role, 1, taken)
 
 	// Use the image resolved before the outgoing server was removed. Do not
 	// perform a late lookup or build that could strand the replacement sequence.

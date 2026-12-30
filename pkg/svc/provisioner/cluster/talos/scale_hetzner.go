@@ -43,7 +43,10 @@ func (p *Provisioner) addHetznerNodes(
 		return err
 	}
 
-	indices := availableHetznerNodeIndices(existing, clusterName, role, count)
+	indices, err := p.hetznerScaleNodeIndices(ctx, existing, clusterName, role, count)
+	if err != nil {
+		return err
+	}
 
 	servers, err := p.provisionHetznerScaleServers(
 		ctx, hzProvider, clusterName, role, indices, result,
@@ -69,6 +72,36 @@ func (p *Provisioner) addHetznerNodes(
 	}
 
 	return nil
+}
+
+// hetznerScaleNodeIndices checks for worker names Longhorn still holds before
+// scale-up can create any cloud resources.
+func (p *Provisioner) hetznerScaleNodeIndices(
+	ctx context.Context,
+	existing []*hcloud.Server,
+	clusterName, role string,
+	count int,
+) ([]int, error) {
+	if role != RoleWorker {
+		return availableHetznerNodeIndices(existing, clusterName, role, count, nil), nil
+	}
+
+	nodes, err := p.createK8sClient(clusterName)
+	if err != nil {
+		return nil, fmt.Errorf("choose names for new workers: %w", err)
+	}
+
+	storage, err := p.newDynamicClient(clusterName)
+	if err != nil {
+		return nil, fmt.Errorf("choose names for new workers: %w", err)
+	}
+
+	reserved, err := p.longhornServerNames(ctx, nodes, storage)
+	if err != nil {
+		return nil, fmt.Errorf("choose names for new workers: %w", err)
+	}
+
+	return availableHetznerNodeIndices(existing, clusterName, role, count, reserved), nil
 }
 
 // provisionHetznerScaleServers runs the pre-flight checks (server-type
@@ -493,22 +526,22 @@ func (p *Provisioner) listHetznerNodesByRole(
 }
 
 // availableHetznerNodeIndices returns the next `count` 1-based indices to allocate
-// for a node role, reclaiming the lowest freed index first so a recreated node
-// reuses a removed node's name (e.g. nodes 1,3 after removing 2 yield 2) rather
-// than climbing to max+1 (#5312).
+// for a node role, reusing the lowest free name that no server or storage record
+// still holds.
 func availableHetznerNodeIndices(
 	servers []*hcloud.Server,
 	clusterName, role string,
 	count int,
+	reservedNames []string,
 ) []int {
 	prefix := fmt.Sprintf("%s-%s-", clusterName, role)
 
-	names := make([]string, len(servers))
-	for i, server := range servers {
-		names[i] = server.Name
+	names := make([]string, 0, len(servers)+len(reservedNames))
+	for _, server := range servers {
+		names = append(names, server.Name)
 	}
 
-	return availableNodeIndices(names, prefix, count)
+	return availableNodeIndices(append(names, reservedNames...), prefix, count)
 }
 
 // deleteHetznerServer deletes a single Hetzner Cloud server.

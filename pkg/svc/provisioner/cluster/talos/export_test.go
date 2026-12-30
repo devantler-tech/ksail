@@ -82,6 +82,20 @@ func (p *Provisioner) WithEtcdClientFactoryForTest(
 	return p
 }
 
+// AddHetznerNodesForTest exposes the scale-up orchestration.
+func (p *Provisioner) AddHetznerNodesForTest(
+	ctx context.Context, clusterName, role string, count int, result *clusterupdate.UpdateResult,
+) error {
+	return p.addHetznerNodes(ctx, clusterName, role, count, result)
+}
+
+// HetznerScaleNodeIndicesForTest exposes name allocation during scale-up.
+func (p *Provisioner) HetznerScaleNodeIndicesForTest(
+	ctx context.Context, existing []*hcloud.Server, clusterName, role string, count int,
+) ([]int, error) {
+	return p.hetznerScaleNodeIndices(ctx, existing, clusterName, role, count)
+}
+
 // RemoveHetznerNodesForTest exposes the scale-down orchestration.
 func (p *Provisioner) RemoveHetznerNodesForTest(
 	ctx context.Context, clusterName, role string, count int, result *clusterupdate.UpdateResult,
