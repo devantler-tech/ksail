@@ -147,6 +147,7 @@ export default defineConfig({
             { label: "Installation", link: "/installation/" },
             { label: "Quickstart", link: "/start/quickstart/" },
             { label: "Deliver with GitOps", link: "/start/deliver-with-gitops/" },
+            { label: "Coming from Kind, K3d or talosctl", link: "/start/coming-from-kind-k3d-talosctl/" },
           ],
         },
         {

@@ -1,0 +1,122 @@
+---
+title: Coming from Kind, K3d or talosctl
+description: What KSail changes for people who already use Kind, K3d or talosctl, what happens to your files, and when the original tool is the better choice.
+---
+
+KSail runs [Kind](https://kind.sigs.k8s.io/), [K3d](https://k3d.io/) and
+[Talos in Docker](https://docs.siderolabs.com/talos/v1.14/platform-specific-installations/local-platforms/docker)
+for you and reads the files you already have. You gain one program for the steps around the cluster:
+a local registry, Flux or Argo CD, and delivery of your manifests.
+
+## When to keep the tool you have
+
+**Stay with Kind, K3d or `talosctl` if a cluster is all you need.** KSail adds a program and a `ksail.yaml` file,
+and gives you little in return, when:
+
+- you want one cluster without GitOps, for example to test a Helm chart
+- you already have a script for the registry and GitOps, and you are happy with it
+- you use an option that `ksail.yaml` and the tool's own file don't cover
+- you need an open source license. KSail uses [PolyForm Shield](/faq/#licensing), which doesn't allow competing products.
+
+KSail helps when you repeat the same setup in several projects, use more than one of these tools, or want
+the same commands on your laptop, in CI and in the cloud.
+
+## The same job, both ways
+
+The job: a cluster from an existing `kind.yaml`, a local registry, and Flux that deploys the `k8s/` folder.
+The folder holds your manifests and a `kustomization.yaml` that lists them.
+
+### With Kind, Flux and Docker
+
+This needs `kind`, `kubectl`, `flux` and `docker`. The registry part is a short form of
+[Kind's own guide](https://kind.sigs.k8s.io/docs/user/local-registry/).
+
+```bash
+kind create cluster --config kind.yaml   # the file names the cluster "shop"
+
+# A registry that both you and the nodes can reach
+docker run -d --restart=always -p 127.0.0.1:5001:5000 --network kind --name kind-registry registry:3
+for node in $(kind get nodes --name shop); do
+  docker exec "$node" mkdir -p /etc/containerd/certs.d/localhost:5001
+  echo '[host."http://kind-registry:5000"]' |
+    docker exec -i "$node" cp /dev/stdin /etc/containerd/certs.d/localhost:5001/hosts.toml
+done
+
+# Flux, and the k8s folder as its source
+flux install
+flux push artifact oci://localhost:5001/shop:dev --path=k8s --source=local --revision=dev
+flux create source oci shop --url=oci://kind-registry:5000/shop --tag=dev --insecure
+flux create kustomization shop --source=OCIRepository/shop --path=./ --prune=true --interval=1m
+```
+
+### With KSail
+
+This needs `ksail` and Docker. Run it in the folder with your `kind.yaml`:
+
+```bash
+ksail project init --name shop --distribution Vanilla --gitops-engine Flux --local-registry localhost:5050
+ksail cluster create
+ksail workload push
+ksail workload reconcile
+```
+
+`ksail project init` writes your choices to `ksail.yaml`, so the next person only runs the last three commands.
+After you change a manifest, repeat `push` and `reconcile`.
+
+For K3d, use `--distribution K3s`. For Talos, use `--distribution Talos`. The other commands stay the same.
+
+:::caution[Your own images]
+The registry delivers your manifests to Flux. A pod can't pull an image that you pushed to `localhost:5050` yet:
+see [issue 9557](https://github.com/devantler-tech/ksail/issues/9557). The setup with Kind alone, as in its own guide, does support that,
+so keep it for now if you build images on your computer.
+:::
+
+## What happens to your files
+
+`ksail project init` skips a file that exists, unless you pass `--force`. It says so:
+
+```text
+⚠ skipped 'kind.yaml', file exists use --force to overwrite
+```
+
+| You have | What KSail does with it |
+|----------|-------------------------|
+| `kind.yaml` | Creates the cluster from it. It stays a normal Kind file, and `kind create cluster --config kind.yaml` still works. |
+| `k3d.yaml` | Creates the cluster from it. It stays a normal K3d file, and `k3d cluster create --config k3d.yaml` still works. |
+| Talos patches | Put them in `talos/cluster/` for all nodes, `talos/control-planes/` or `talos/workers/`. They stay normal [Talos patches](https://docs.siderolabs.com/talos/v1.14/configure-your-talos-cluster/system-configuration/patching), but `talosctl` takes them one at a time, with `--config-patch @file`. |
+| `k8s/` with a `kustomization.yaml` | Deploys what the file lists. Use `--source-directory` for a folder with another name. |
+
+If your file has another name, pass it with `--distribution-config`.
+To stop using KSail, delete `ksail.yaml` and go on with the original tool.
+
+KSail also starts a download cache for `docker.io`, `ghcr.io`, `quay.io` and `registry.k8s.io`, each in a container of its own.
+`ksail cluster delete` removes them with the cluster.
+
+## A cluster that already runs
+
+KSail finds a cluster that Kind made. `ksail cluster list` shows it, and commands such as `ksail workload get nodes`
+work on it. [Unmanaged clusters](/guides/unmanaged-clusters/) lists what works on a cluster from another tool.
+
+To get the local registry and Flux from the example above, let KSail create the cluster.
+`ksail cluster update` [doesn't add a local registry yet](https://github.com/devantler-tech/ksail/issues/9558). Delete that cluster first, for example with
+`kind delete cluster --name shop`. This deletes the cluster's data, so back up what you need.
+
+## What still belongs to the original tool
+
+KSail doesn't replace the documentation of these tools. Go there for:
+
+- **Kind:** [every option in `kind.yaml`](https://kind.sigs.k8s.io/docs/user/configuration/), and building your own node images
+- **K3d:** [every option in `k3d.yaml`](https://k3d.io/stable/usage/configfile/)
+- **Talos:** [machine configuration patches](https://docs.siderolabs.com/talos/v1.14/configure-your-talos-cluster/system-configuration/patching)
+  and [`talosctl`](https://docs.siderolabs.com/talos/v1.14/reference/cli) for logs and status on a node
+
+You can keep using `kind`, `k3d`, `talosctl` and `kubectl` on a cluster that KSail created.
+
+:::note[Checked versions]
+We ran the commands on this page on 30 December 2026 with KSail 7.230.2, Kind 0.33.0, K3d 5.9.0, Flux 2.10.2 and Talos 1.14.
+:::
+
+## Next step
+
+[Install KSail](/installation/), and then try the [Quickstart](/start/quickstart/). To see what each distribution supports,
+read about [Vanilla (Kind)](/distributions/vanilla/), [K3s (K3d)](/distributions/k3s/) or [Talos](/distributions/talos/).
