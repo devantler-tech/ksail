@@ -231,6 +231,8 @@ func PrepareTalosConfigWithMirrors(
 		return false
 	}
 
+	applyLocalRegistryToTalos(clusterCfg, talosConfig, clusterName)
+
 	if len(mirrorSpecs) == 0 {
 		return false
 	}

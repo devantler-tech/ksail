@@ -22,14 +22,17 @@ import (
 //
 // If scaffolded hosts.toml files are already mounted via extraMounts in the Kind config,
 // this function skips injection for those hosts to avoid read-only filesystem errors.
+//
+// The extra entries are for registries that are no mirror, such as the local registry.
 func ConfigureContainerdRegistryMirrors(
 	ctx context.Context,
 	kindConfig *v1alpha4.Cluster,
 	mirrorSpecs []registry.MirrorSpec,
 	dockerClient dockerclient.Client,
 	_ io.Writer,
+	extraEntries ...registry.MirrorEntry,
 ) error {
-	entriesToInject := getEntriesToInject(kindConfig, mirrorSpecs)
+	entriesToInject := getEntriesToInject(kindConfig, mirrorSpecs, extraEntries)
 	if len(entriesToInject) == 0 {
 		return nil
 	}
@@ -54,11 +57,8 @@ func ConfigureContainerdRegistryMirrors(
 func getEntriesToInject(
 	kindConfig *v1alpha4.Cluster,
 	mirrorSpecs []registry.MirrorSpec,
+	extraEntries []registry.MirrorEntry,
 ) []registry.MirrorEntry {
-	if len(mirrorSpecs) == 0 {
-		return nil
-	}
-
 	// Get cluster name to use as container prefix (must match how registries were created)
 	clusterName := "kind"
 	if kindConfig != nil && kindConfig.Name != "" {
@@ -70,7 +70,10 @@ func getEntriesToInject(
 		return nil
 	}
 
-	entries := registry.BuildMirrorEntries(mirrorSpecs, clusterName, nil, nil, nil)
+	entries := append(
+		registry.BuildMirrorEntries(mirrorSpecs, clusterName, nil, nil, nil),
+		extraEntries...,
+	)
 
 	var entriesToInject []registry.MirrorEntry
 

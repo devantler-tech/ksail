@@ -219,12 +219,14 @@ func resolveNativeRegistryHost(simpleCfg *k3dv1alpha5.SimpleConfig) string {
 	return simpleCfg.Registries.Create.Name + ":" + strconv.Itoa(dockerclient.DefaultRegistryPort)
 }
 
-// filterMirrorHosts returns sorted hosts excluding the native registry.
+// filterMirrorHosts returns sorted hosts excluding the native registry and every address, such as
+// localhost:5050, that leads to it.
 func filterMirrorHosts(mirrors map[string]mirrorConfig, nativeHost string) []string {
 	hosts := make([]string, 0, len(mirrors))
 
-	for host := range mirrors {
-		if nativeHost != "" && host == nativeHost {
+	for host, mirror := range mirrors {
+		if nativeHost != "" &&
+			(host == nativeHost || slices.Contains(mirror.Endpoint, "http://"+nativeHost)) {
 			continue
 		}
 
