@@ -81,7 +81,7 @@ func reconcileFluxWithRegistry(
 	t *testing.T,
 	steps *[]string,
 	addLocalRegistry func() error,
-) (*clusterupdate.UpdateResult, error) {
+) *clusterupdate.UpdateResult {
 	t.Helper()
 
 	clusterCfg := newReconcileTestClusterCfg()
@@ -96,8 +96,13 @@ func reconcileFluxWithRegistry(
 		cmd, clusterCfg, recordingFluxFactories(steps), addLocalRegistry,
 		fluxWithRegistryDiff(), result,
 	)
+	if result.HasFailedChanges() {
+		require.Error(t, err)
+	} else {
+		require.NoError(t, err)
+	}
 
-	return result, err
+	return result
 }
 
 // Installing the operator alone delivers nothing (ksail#9558).
@@ -106,13 +111,12 @@ func TestUpdateAddsTheRegistryAndPointsFluxAtIt(t *testing.T) {
 
 	var steps []string
 
-	result, err := reconcileFluxWithRegistry(t, &steps, func() error {
+	result := reconcileFluxWithRegistry(t, &steps, func() error {
 		steps = append(steps, "add registry")
 
 		return nil
 	})
 
-	require.NoError(t, err)
 	assert.Len(t, result.AppliedChanges, 2)
 	assert.Equal(t, []string{
 		"add registry", "install Flux", "point Flux at test-cluster", "push", "wait for Flux",
@@ -125,9 +129,8 @@ func TestUpdateLeavesTheGitOpsEngineOutWithoutItsRegistry(t *testing.T) {
 
 	var steps []string
 
-	result, err := reconcileFluxWithRegistry(t, &steps, func() error { return errPortTaken })
+	result := reconcileFluxWithRegistry(t, &steps, func() error { return errPortTaken })
 
-	require.Error(t, err)
 	assert.Empty(t, steps)
 	assert.Empty(t, result.AppliedChanges)
 	require.Len(t, result.FailedChanges, 2)
