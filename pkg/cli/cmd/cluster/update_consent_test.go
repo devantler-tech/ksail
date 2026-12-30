@@ -429,7 +429,8 @@ func TestUpdateCommandAsksFirst(t *testing.T) {
 				t, provisioner, waitingTalosConfig(t), strings.Fields(test.args)...,
 			)
 			require.ErrorIs(t, err, test.refusal)
-			if test.refusal == cluster.ErrRebootConsentRequired {
+
+			if errors.Is(test.refusal, cluster.ErrRebootConsentRequired) {
 				require.ErrorContains(t, err, "--yes")
 				require.ErrorContains(t, err, "talos.kubelet: a → b")
 			}
