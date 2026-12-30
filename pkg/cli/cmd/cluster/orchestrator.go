@@ -236,8 +236,8 @@ func (o *updateOrchestrator) runVerifiedProvisioner(
 // runWithoutUpdater handles distributions whose provisioner does not implement
 // the Updater interface (e.g. VCluster): it computes a spec-level diff to avoid
 // blind recreation when nothing changed and applies component chart-values
-// changes through their installers without replacing the cluster. Other changes
-// require recreation.
+// changes, GitOps workload setup and a missing local registry without replacing the cluster. Other
+// changes require recreation.
 func (o *updateOrchestrator) runWithoutUpdater() error {
 	specDiff := computeSpecOnlyDiff(o.cmd, o.ctx)
 	o.mergePlannedUpgrades(specDiff)
@@ -246,14 +246,15 @@ func (o *updateOrchestrator) runWithoutUpdater() error {
 }
 
 func (o *updateOrchestrator) applySpecOnlyDiff(specDiff *clusterupdate.UpdateResult) error {
-	if isChartValuesOnlyDiff(specDiff) {
+	if canApplySpecOnlyDiffInPlace(specDiff) {
 		displayChangesSummary(o.cmd, specDiff)
 
 		if o.dryRun {
 			return nil
 		}
 
-		reconciler := newComponentReconciler(o.cmd, o.ctx.ClusterCfg, o.clusterName)
+		reconciler := newComponentReconciler(o.cmd, o.ctx.ClusterCfg, o.clusterName).
+			withLocalRegistry(o.ctx, o.deps)
 		result := clusterupdate.NewEmptyUpdateResult()
 		err := reconciler.reconcileComponents(o.cmd.Context(), specDiff, result)
 		reportFailedChanges(o.cmd, result)
@@ -291,19 +292,32 @@ func (o *updateOrchestrator) applySpecOnlyDiff(specDiff *clusterupdate.UpdateRes
 	return o.executeRecreateFlow()
 }
 
-// isChartValuesOnlyDiff requires a complete diff made only of the changes the
-// chart-values drift probes report. Each is one Helm upgrade of a component that
-// is already installed, so applying it never needs a new cluster: recreating one
-// for it would delete the workloads to change a setting (ksail#7703). Unknown
-// baselines and every other change retain the existing recreation path.
-func isChartValuesOnlyDiff(diff *clusterupdate.UpdateResult) bool {
+// canApplySpecOnlyDiffInPlace allows chart-values reconciliation, workload setup
+// for an installed GitOps engine, and creation of a missing local registry.
+// Unknown baselines and other changes retain the existing recreation path.
+func canApplySpecOnlyDiffInPlace(diff *clusterupdate.UpdateResult) bool {
 	if diff.HasUnknownBaseline() || len(diff.InPlaceChanges) == 0 ||
 		diff.TotalChanges() != len(diff.InPlaceChanges) {
 		return false
 	}
 
+	repairingSync := slices.ContainsFunc(
+		diff.InPlaceChanges,
+		func(change clusterupdate.Change) bool {
+			return change.Field == fieldGitOpsWorkloadSync
+		},
+	)
+
 	return !slices.ContainsFunc(diff.InPlaceChanges, func(change clusterupdate.Change) bool {
-		return !isChartValuesDriftField(change.Field)
+		switch change.Field {
+		case specdiff.LocalRegistryField, fieldGitOpsWorkloadSync:
+			return false
+		case fieldFluxDistributionVersion, specdiff.FluxVerifyField:
+			// Workload setup already applies these Flux settings.
+			return !repairingSync
+		default:
+			return !isChartValuesDriftField(change.Field)
+		}
 	})
 }
 
@@ -1745,8 +1759,8 @@ func (o *updateOrchestrator) computeUpdateDiff(
 
 	specdiff.MergeProvisionerDiff(diff, provisionerDiff)
 
-	// Check for workload tag drift (stale GitOps sync ref)
-	checkWorkloadTagDrift(o.cmd, o.ctx, diffEngine, diff)
+	// Check for missing GitOps workload sync or a stale workload tag.
+	checkWorkloadTagDrift(o.cmd, o.ctx, currentSpec.GitOpsEngine, diffEngine, diff)
 
 	// Check for Flux distribution-version drift (spec.workload.flux.distributionVersion)
 	checkFluxDistributionVersionDrift(o.cmd, o.ctx, diffEngine, diff)
@@ -1761,6 +1775,9 @@ func (o *updateOrchestrator) computeUpdateDiff(
 	// Check for component chart-values drift (values a KSail upgrade renders
 	// differently behind an unchanged spec)
 	checkChartValuesDrift(o.cmd, o.ctx, diffEngine, diff)
+
+	// Check for a configured local registry that does not exist
+	checkLocalRegistryDrift(o.cmd, o.ctx, diffEngine, diff)
 
 	promoteUnsupportedInPlaceChanges(updater, diff)
 
@@ -1843,8 +1860,8 @@ func computeSpecOnlyDiff(
 		&ctx.ClusterCfg.Spec.Provider,
 	)
 
-	// Check for workload tag drift (stale GitOps sync ref)
-	checkWorkloadTagDrift(cmd, ctx, diffEngine, diff)
+	// Check for missing GitOps workload sync or a stale workload tag.
+	checkWorkloadTagDrift(cmd, ctx, currentSpec.GitOpsEngine, diffEngine, diff)
 
 	// Check for Flux distribution-version drift (spec.workload.flux.distributionVersion)
 	checkFluxDistributionVersionDrift(cmd, ctx, diffEngine, diff)
@@ -1863,6 +1880,9 @@ func computeSpecOnlyDiff(
 	// Check for component chart-values drift, so `ksail cluster diff` previews the
 	// upgrades `cluster update` applies.
 	checkChartValuesDrift(cmd, ctx, diffEngine, diff)
+
+	// Check for a configured local registry that does not exist
+	checkLocalRegistryDrift(cmd, ctx, diffEngine, diff)
 
 	return diff
 }
@@ -1949,49 +1969,65 @@ func applyDistributionSpecOverrides(spec *v1alpha1.ClusterSpec) {
 	}
 }
 
-// checkWorkloadTagDrift queries the running GitOps sync resource for its current
-// tag (FluxInstance.sync.ref or ArgoCD Application.targetRevision) and compares
-// it against the desired tag from configuration. If they differ, an in-place
-// change is appended to the diff result. This detects stale sync refs left by
-// pre-v6.7.1 cluster creation.
-// Errors during cluster queries are logged as warnings and skipped — they should
-// not block the rest of the update.
+type workloadSync struct {
+	ref    string
+	exists bool
+}
+
+// checkWorkloadTagDrift compares the live sync ref with the configured tag.
+// When an installed engine lacks its sync resource, it schedules workload
+// setup again if a registry or tag is configured.
 func checkWorkloadTagDrift(
 	cmd *cobra.Command,
 	ctx *localregistry.Context,
+	installedEngine v1alpha1.GitOpsEngine,
 	diffEngine *specdiff.Engine,
 	diff *clusterupdate.UpdateResult,
 ) {
 	gitOpsEngine := ctx.ClusterCfg.Spec.Cluster.GitOpsEngine
-	if gitOpsEngine.IsNone() {
+	if gitOpsEngine != v1alpha1.GitOpsEngineFlux && gitOpsEngine != v1alpha1.GitOpsEngineArgoCD {
 		return
 	}
 
-	currentTag, queried := queryLiveDrift(cmd, ctx,
+	sync, queried := queryLiveDrift(cmd, ctx,
 		"workload tag", "query current GitOps sync ref",
-		func(goCtx context.Context, kubeconfigPath, kubeContext string) (string, error) {
-			switch gitOpsEngine {
-			case v1alpha1.GitOpsEngineFlux:
-				return fluxinstaller.GetCurrentSyncRef(goCtx, kubeconfigPath, kubeContext)
-			case v1alpha1.GitOpsEngineArgoCD:
-				return getCurrentArgoCDTargetRevision(goCtx, kubeconfigPath, kubeContext)
-			case v1alpha1.GitOpsEngineNone:
-				return "", nil
-			default:
-				return "", nil
-			}
+		func(goCtx context.Context, kubeconfigPath, kubeContext string) (workloadSync, error) {
+			return readWorkloadSync(goCtx, kubeconfigPath, kubeContext, gitOpsEngine)
 		},
 	)
-
-	// Empty current tag means the resource does not exist yet (or the engine has
-	// no sync resource to read) — no drift to fix.
-	if !queried || currentTag == "" {
+	if !queried {
 		return
 	}
 
-	desiredTag := fluxinstaller.ResolveDesiredTag(ctx.ClusterCfg)
+	recordWorkloadSyncDrift(
+		&ctx.ClusterCfg.Spec.Cluster, ctx.ClusterCfg.Spec.Workload.Tag, installedEngine, sync, diff,
+	)
 
-	diffEngine.CheckWorkloadTag(currentTag, desiredTag, gitOpsEngine, diff)
+	if sync.exists && sync.ref != "" {
+		desiredTag := fluxinstaller.ResolveDesiredTag(ctx.ClusterCfg)
+		diffEngine.CheckWorkloadTag(sync.ref, desiredTag, gitOpsEngine, diff)
+	}
+}
+
+func recordWorkloadSyncDrift(
+	spec *v1alpha1.ClusterSpec,
+	workloadTag string,
+	installedEngine v1alpha1.GitOpsEngine,
+	sync workloadSync,
+	diff *clusterupdate.UpdateResult,
+) {
+	if sync.exists || installedEngine != spec.GitOpsEngine ||
+		(!spec.LocalRegistry.Enabled() && strings.TrimSpace(workloadTag) == "") {
+		return
+	}
+
+	diff.InPlaceChanges = append(diff.InPlaceChanges, clusterupdate.Change{
+		Field:    fieldGitOpsWorkloadSync,
+		OldValue: "missing",
+		NewValue: "configured",
+		Category: clusterupdate.ChangeCategoryInPlace,
+		Reason:   "GitOps workload setup can resume for the installed engine",
+	})
 }
 
 // queryLiveDrift runs one drift check's cluster query under the policy every
@@ -2152,23 +2188,37 @@ func checkFluxVerifyDrift(
 	diffEngine.CheckFluxVerify(drifted, gitOpsEngine, diff)
 }
 
-// getCurrentArgoCDTargetRevision queries the ArgoCD Application for its current
-// targetRevision. Returns empty string if the Application does not exist.
-func getCurrentArgoCDTargetRevision(
+// readWorkloadSync distinguishes an absent sync resource from one whose ref is
+// empty, such as an Argo CD Application relying on the default revision.
+func readWorkloadSync(
 	goCtx context.Context,
 	kubeconfigPath, kubeContext string,
-) (string, error) {
+	engine v1alpha1.GitOpsEngine,
+) (workloadSync, error) {
+	if engine == v1alpha1.GitOpsEngineFlux {
+		instance, err := fluxinstaller.GetCurrentFluxInstance(goCtx, kubeconfigPath, kubeContext)
+		if err != nil {
+			return workloadSync{}, fmt.Errorf("read FluxInstance: %w", err)
+		}
+
+		if instance == nil || instance.Spec.Sync == nil {
+			return workloadSync{}, nil
+		}
+
+		return workloadSync{ref: instance.Spec.Sync.Ref, exists: true}, nil
+	}
+
 	mgr, err := argocdclient.NewManagerFromKubeconfig(kubeconfigPath, kubeContext)
 	if err != nil {
-		return "", fmt.Errorf("create argocd manager: %w", err)
+		return workloadSync{}, fmt.Errorf("create argocd manager: %w", err)
 	}
 
-	rev, err := mgr.GetCurrentTargetRevision(goCtx, "")
+	rev, exists, err := mgr.GetApplicationRevision(goCtx, "")
 	if err != nil {
-		return "", fmt.Errorf("get argocd target revision: %w", err)
+		return workloadSync{}, fmt.Errorf("get argocd target revision: %w", err)
 	}
 
-	return rev, nil
+	return workloadSync{ref: rev, exists: exists}, nil
 }
 
 // applyOrReportChanges handles dry-run, recreate-required, no-changes, and
@@ -2218,7 +2268,7 @@ func (o *updateOrchestrator) applyOrReportChanges(
 
 	reconciler := newComponentReconciler(
 		o.cmd, o.ctx.ClusterCfg, o.clusterName, o.eksRegion(),
-	)
+	).withLocalRegistry(o.ctx, o.deps)
 
 	return applyInPlaceChanges(
 		o.cmd, updater, reconciler, o.clusterName,

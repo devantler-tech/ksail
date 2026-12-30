@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -20,7 +19,7 @@ import (
 )
 
 // goListPackageFields limits `go list -json` to the fields goListPackage reads: the full record is
-// about 69 MB per module and platform, and the audit lists ten of them.
+// about 69 MB per module and platform.
 const goListPackageFields = "ImportPath,Name,Dir,Standard,Module,GoFiles,CgoFiles,SFiles,CFiles,HFiles," +
 	"CXXFiles,MFiles,FFiles,SwigFiles,SwigCXXFiles,SysoFiles,EmbedFiles,IgnoredGoFiles,Imports"
 
@@ -151,31 +150,17 @@ func listDependencyEntry(
 }
 
 func (listing dependencyListing) run(ctx context.Context) ([]goListPackage, error) {
-	//nolint:gosec // G204: a fixed go subcommand; tags come from moduleBuildTags.
-	cmd := exec.CommandContext(
-		ctx,
-		"go",
-		"list",
-		"-deps",
-		"-mod=readonly",
-		"-tags="+listing.tags,
-		"-json="+goListPackageFields,
-		listing.entry,
-	)
-	cmd.Dir = listing.moduleDir
-
-	cmd.Env = auditGoEnv(
+	env := auditGoEnv(
 		"GOOS="+listing.target.goos, "GOARCH="+listing.target.goarch, "CGO_ENABLED="+listing.cgo,
 	)
 
-	var stderr bytes.Buffer
-
-	cmd.Stderr = &stderr
-
-	out, err := cmd.Output()
+	out, err := runGoCommandWithEnv(
+		ctx, listing.moduleDir, env,
+		"list", "-deps", "-mod=readonly", "-tags="+listing.tags,
+		"-json="+goListPackageFields, listing.entry,
+	)
 	if err != nil {
-		return nil, fmt.Errorf("list dependency packages for %s: %w\n%s", listing.target, err,
-			boundGoStderr(stderr.String(), goCommandStderrLimit))
+		return nil, fmt.Errorf("list dependency packages for %s: %w", listing.target, err)
 	}
 
 	var packages []goListPackage
@@ -462,7 +447,7 @@ func auditedReleaseConfigDigests() map[string]string {
 		"scripts/go-instrumented.sh":                         "e3cc41224ad01f402c2ac78adc1e26d12dc19732d7eb66906f43b301527757fb",
 		"scripts/stage-webui.sh":                             "56f99977b9e5026eedd693e59da4e0cd82d0167e94d0ce4b9c7bb5ce2cd8ed3c",
 		".github/actions/free-disk-space/free-disk-space.sh": "2dd12fcf3779137ca1cb5f21194947f6a10d3f94f8fb438a1a29ec9021fbdc30",
-		".github/workflows/cd.yaml#without-uses":             "47e62315d37d9db877604ecd1ec5724a7424a195b8cda66fe0a3c1aab744406c",
+		".github/workflows/cd.yaml#without-uses":             "94d8e5645bd9cc70f93cc7a09b32221b1f6e08c757b0c1565d4dc0e12f2c09b2",
 	}
 }
 

@@ -81,7 +81,9 @@ func TestWarnDeprecatedTalosPatchFields_OIDCDisabled(t *testing.T) {
 	assert.NotContains(t, out.String(), "spec.cluster.oidc is deprecated")
 }
 
-func TestWarnDeprecatedTalosPatchFields_IngressFirewallDisabled(t *testing.T) {
+// TestWarnDeprecatedTalosPatchFields_KeepsTheFirewallSwitch checks that nobody is told to remove the
+// only setting that turns the ingress firewall off.
+func TestWarnDeprecatedTalosPatchFields_KeepsTheFirewallSwitch(t *testing.T) {
 	t.Parallel()
 
 	cfg := v1alpha1.NewCluster()
@@ -91,32 +93,7 @@ func TestWarnDeprecatedTalosPatchFields_IngressFirewallDisabled(t *testing.T) {
 
 	var out bytes.Buffer
 	configmanager.WarnDeprecatedTalosPatchFieldsForTest(cfg, &out)
-	assert.Contains(t, out.String(), "spec.provider.hetzner.ingressFirewall is deprecated")
-}
-
-func TestWarnDeprecatedTalosPatchFields_IngressFirewallEnabled(t *testing.T) {
-	t.Parallel()
-
-	cfg := v1alpha1.NewCluster()
-	cfg.Spec.Cluster.Distribution = v1alpha1.DistributionTalos
-	cfg.Spec.Cluster.Provider = v1alpha1.ProviderHetzner
-	cfg.Spec.Provider.Hetzner.IngressFirewall = v1alpha1.IngressFirewallEnabled
-
-	var out bytes.Buffer
-	configmanager.WarnDeprecatedTalosPatchFieldsForTest(cfg, &out)
-	assert.NotContains(t, out.String(), "spec.provider.hetzner.ingressFirewall is deprecated")
-}
-
-func TestWarnDeprecatedTalosPatchFields_IngressFirewallNonHetzner(t *testing.T) {
-	t.Parallel()
-
-	cfg := v1alpha1.NewCluster()
-	cfg.Spec.Cluster.Distribution = v1alpha1.DistributionTalos
-	cfg.Spec.Cluster.Provider = v1alpha1.ProviderDocker
-
-	var out bytes.Buffer
-	configmanager.WarnDeprecatedTalosPatchFieldsForTest(cfg, &out)
-	assert.NotContains(t, out.String(), "spec.provider.hetzner.ingressFirewall is deprecated")
+	assert.Empty(t, out.String())
 }
 
 // setLegacyImageVerification sets the deprecated Talos-scoped imageVerification

@@ -1,16 +1,8 @@
 # KSail for VS Code
 
-Use KSail from VS Code to manage Kubernetes clusters. The [VS Code Kubernetes extension](https://marketplace.visualstudio.com/items?itemName=ms-kubernetes-tools.vscode-kubernetes-tools) shows KSail clusters in the Cloud Explorer and Cluster Explorer.
+One CLI to create Kubernetes clusters on your laptop or in the cloud and deploy to them with GitOps.
 
-## Features
-
-- **Cloud Explorer Integration**: KSail clusters appear under **KSail** in the Kubernetes extension's Clouds view with status icons and context menus
-- **Cluster Explorer** shows a KSail label and the cluster status when known.
-- **Create Cluster** opens a wizard in the Kubernetes extension. The choices ship with the KSail extension.
-- **Interactive Wizards**: Step-by-step configuration for init and create operations
-- **Command Palette**: Full access to cluster lifecycle operations (init, create, update, start, stop, switch, backup, restore, delete, connect)
-- **Keyboard Shortcuts**: Quick access to common operations
-- **MCP Server Provider**: Exposes KSail as an MCP server for AI assistants
+![VS Code shows two running clusters, shop and blog, next to the ksail.yaml file of the shop cluster.](pictures/clusters.jpg)
 
 ## Requirements
 
@@ -18,6 +10,23 @@ Use KSail from VS Code to manage Kubernetes clusters. The [VS Code Kubernetes ex
 - [KSail](https://ksail.devantler.tech/installation/) CLI on your `PATH` or configured in the `ksail.binaryPath` setting
 - Docker running if you use the Docker provider
 - [VS Code Kubernetes Tools](https://marketplace.visualstudio.com/items?itemName=ms-kubernetes-tools.vscode-kubernetes-tools) extension (installed automatically as a dependency)
+
+## Features
+
+- **Cloud Explorer Integration**: KSail clusters appear under **KSail** in the Kubernetes extension's Clouds view with status icons and context menus
+- **Cluster Explorer** shows a KSail label and the cluster status when known.
+- **Interactive Wizards**: Step-by-step configuration for init and create operations
+- **Command Palette**: Full access to cluster lifecycle operations (init, create, update, start, stop, switch, backup, restore, delete, connect)
+- **Keyboard Shortcuts**: Quick access to common operations
+- **MCP Server Provider**: Exposes KSail as an MCP server for AI assistants
+
+**KSail: Init Cluster** asks which kind of Kubernetes you want:
+
+![The KSail wizard lists Vanilla, K3s, Talos, VCluster, KWOK and EKS, each with a short explanation.](pictures/new-cluster.jpg)
+
+**KSail: Show KSail Info** tells you about a running cluster:
+
+![KSail shows the status, node, address and components of the shop cluster.](pictures/cluster-info.jpg)
 
 ## Installation
 
@@ -31,6 +40,10 @@ Use KSail from VS Code to manage Kubernetes clusters. The [VS Code Kubernetes ex
 
 Install [KSail for VS Code](https://marketplace.visualstudio.com/items?itemName=devantler-tech.ksail-vscode) by Devantler Tech.
 If you have the older extension by devantler, uninstall it first.
+
+### From Open VSX
+
+VSCodium, Cursor and Windsurf find it on [Open VSX](https://open-vsx.org/extension/devantler-tech/ksail-vscode).
 
 ## Create your first local cluster
 

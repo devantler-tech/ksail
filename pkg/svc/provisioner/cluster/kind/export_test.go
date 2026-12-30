@@ -81,7 +81,7 @@ func HostsToConfigureForTest(
 	kindConfig *v1alpha4.Cluster,
 	mirrorSpecs []registry.MirrorSpec,
 ) []string {
-	entries := getEntriesToInject(kindConfig, mirrorSpecs)
+	entries := getEntriesToInject(kindConfig, mirrorSpecs, nil)
 
 	hosts := make([]string, 0, len(entries))
 	for _, entry := range entries {

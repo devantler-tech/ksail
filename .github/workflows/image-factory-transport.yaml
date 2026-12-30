@@ -33,7 +33,7 @@ jobs:
       - name: Verify diagnostic boundaries
         run: go test -race ./internal/diagnostics/imagefactory ./internal/imagefactorytransport
       - name: Check the changed helpers with the repository's pinned Go linter
-        uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a
+        uses: golangci/golangci-lint-action@7ea8a6a1a5d2fe712d3dd4b2c555144a110eb5b6
         with:
           version: v2.14.0
           args: --fix --timeout=4m ./internal/diagnostics/imagefactory ./internal/imagefactorytransport

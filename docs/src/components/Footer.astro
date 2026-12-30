@@ -1,0 +1,34 @@
+---
+// Starlight's footer, with the privacy page and the reader's answer about visitor statistics below it.
+import Default from "@astrojs/starlight/components/Footer.astro";
+import Statistics from "./Statistics.astro";
+---
+
+<Default />
+<p class="privacy">
+  <a href="/privacy/">Privacy</a>
+  <button type="button" data-statistics-open>Visitor statistics</button>
+</p>
+<Statistics />
+
+<style>
+  .privacy {
+    display: flex;
+    justify-content: center;
+    gap: 1.5rem;
+    margin-block: 1.5rem;
+    font-size: var(--sl-text-xs);
+  }
+  .privacy :is(a, button) {
+    padding: 0.5rem 0;
+    border: 0;
+    background: transparent;
+    color: var(--sl-color-gray-3);
+    font: inherit;
+    text-decoration: underline;
+    cursor: pointer;
+  }
+  .privacy :is(a, button):hover {
+    color: var(--sl-color-white);
+  }
+</style>

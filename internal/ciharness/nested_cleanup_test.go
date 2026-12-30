@@ -23,6 +23,10 @@ if [[ "${1:-}" == --context ]]; then
         ;;
       *) exit 99 ;;
     esac
+    if [[ "$3 ${4:-} ${5:-} ${6:-} ${7:-}" == '-n kube-system rollout status deployment/coredns' ]]; then
+      [[ "$FIXTURE_MODE" != pod-cuts-api-off ]] || { echo 'fixture nested API timed out' >&2; exit 1; }
+      exit 0
+    fi
     [[ "$3 ${4:-}" == 'get --raw=/readyz' ]] || exit 99
     case "$FIXTURE_MODE" in
       ready-error) echo 'fixture nested API unreachable' >&2; exit 1 ;;
@@ -224,6 +228,20 @@ func nestedFixtureTimeoutPath(t *testing.T) string {
 	require.NoError(t, err, "GNU timeout is required for the process-bound regression")
 
 	return path
+}
+
+// TestNestedReadinessAsksAgainOnceAPodRuns covers #9544: the API answered right after creation and
+// stopped when the first nested pod started.
+func TestNestedReadinessAsksAgainOnceAPodRuns(t *testing.T) {
+	t.Parallel()
+
+	output, calls, err := runNestedCleanup(t, "pod-cuts-api-off")
+	require.Error(t, err, output)
+	assert.Contains(t, output, "nested API stopped answering, or no nested pod became ready")
+	assert.NotContains(t, output, "All Kubernetes provider tests passed")
+	assert.Contains(
+		t, calls, "ksail cluster delete --provider Kubernetes --name nested-vanilla --force",
+	)
 }
 
 func TestNestedReadinessRejectsUnreachableAPIDespiteInfoSuccess(t *testing.T) {

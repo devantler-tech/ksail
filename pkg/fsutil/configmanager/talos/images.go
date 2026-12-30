@@ -21,3 +21,12 @@ func talosImage() string {
 		"Talos",
 	)
 }
+
+// kubernetesVersion returns the Kubernetes version of the kubelet image in the embedded Dockerfile.
+func kubernetesVersion() string {
+	return parser.ParseImageFromDockerfile(
+		dockerfile,
+		`FROM\s+ghcr\.io/siderolabs/kubelet:v([^\s@]+)`,
+		"Talos Kubernetes",
+	)
+}

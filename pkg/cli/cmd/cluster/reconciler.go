@@ -25,8 +25,10 @@ const defaultReconcileTimeout = 5 * time.Minute
 
 // Diff field names both the component reconciler and the update orchestrator dispatch on.
 const (
-	fieldClusterCNI           = "cluster.cni"
-	fieldClusterMetricsServer = "cluster.metricsServer"
+	fieldClusterCNI              = "cluster.cni"
+	fieldClusterMetricsServer    = "cluster.metricsServer"
+	fieldGitOpsWorkloadSync      = "cluster.workload.sync"
+	fieldFluxDistributionVersion = "cluster.workload.flux.distributionVersion"
 )
 
 var errCalicoInstallerFactoryUnavailable = errors.New("calico installer factory is unavailable")
@@ -95,6 +97,10 @@ type componentReconciler struct {
 	// argoCDErr replays the first attempt's failure for the other field.
 	argoCDInstalled bool
 	argoCDErr       error
+	// addLocalRegistry creates the local registry beside the running cluster.
+	addLocalRegistry func() error
+	// localRegistryFailed keeps the GitOps engine from being set up without its registry.
+	localRegistryFailed bool
 	// loadBalancerReconciled coalesces the generic load-balancer field and the
 	// EKS-specific controller opt-in when both change in one update pass.
 	loadBalancerReconciled bool
@@ -191,18 +197,20 @@ func (r *componentReconciler) handlerForField(
 	field string,
 ) (func(context.Context, clusterupdate.Change) error, bool) {
 	handlers := map[string]func(context.Context, clusterupdate.Change) error{
-		fieldClusterCNI:                             r.reconcileCNI,
-		"cluster.csi":                               r.reconcileCSI,
-		fieldClusterMetricsServer:                   r.reconcileMetricsServer,
-		"cluster.loadBalancer":                      r.reconcileLoadBalancer,
-		"cluster.certManager":                       r.reconcileCertManager,
-		"cluster.policyEngine":                      r.reconcilePolicyEngine,
-		"cluster.gitOpsEngine":                      r.reconcileGitOpsEngine,
-		"cluster.workload.tag":                      r.reconcileWorkloadTag,
-		"cluster.workload.flux.distributionVersion": r.reconcileFluxVersion,
+		fieldClusterCNI:              r.reconcileCNI,
+		"cluster.csi":                r.reconcileCSI,
+		fieldClusterMetricsServer:    r.reconcileMetricsServer,
+		"cluster.loadBalancer":       r.reconcileLoadBalancer,
+		"cluster.certManager":        r.reconcileCertManager,
+		"cluster.policyEngine":       r.reconcilePolicyEngine,
+		"cluster.gitOpsEngine":       r.reconcileGitOpsEngine,
+		fieldGitOpsWorkloadSync:      r.reconcileWorkloadSync,
+		"cluster.workload.tag":       r.reconcileWorkloadTag,
+		fieldFluxDistributionVersion: r.reconcileFluxVersion,
 	}
 	handlers[specdiff.EKSLoadBalancerControllerField] = r.reconcileLoadBalancer
 	handlers[specdiff.RegistryCredentialField] = r.reconcileRegistryCredentials
+	handlers[specdiff.LocalRegistryField] = r.reconcileLocalRegistry
 	handlers[specdiff.FluxVerifyField] = r.reconcileFluxVerify
 	handlers[specdiff.CertManagerValuesField] = r.reconcileCertManagerValues
 	handlers[specdiff.CalicoPrerequisitesField] = r.reconcileCalicoPrerequisites
@@ -239,10 +247,12 @@ func isComponentReconcileField(field string) bool {
 		"cluster.certManager",
 		"cluster.policyEngine",
 		"cluster.gitOpsEngine",
+		fieldGitOpsWorkloadSync,
 		"cluster.workload.tag",
-		"cluster.workload.flux.distributionVersion",
+		fieldFluxDistributionVersion,
 		specdiff.EKSLoadBalancerControllerField,
 		specdiff.RegistryCredentialField,
+		specdiff.LocalRegistryField,
 		specdiff.FluxVerifyField,
 		specdiff.CertManagerValuesField,
 		specdiff.CalicoPrerequisitesField,
@@ -868,6 +878,10 @@ func (r *componentReconciler) reconcileGitOpsEngine(
 		return r.uninstallGitOpsEngine(ctx, change)
 	}
 
+	if r.localRegistryFailed {
+		return errLocalRegistryUnavailable
+	}
+
 	// Install the new GitOps engine
 	switch newValue {
 	case v1alpha1.GitOpsEngineFlux:
@@ -875,13 +889,55 @@ func (r *componentReconciler) reconcileGitOpsEngine(
 		if err != nil {
 			return fmt.Errorf("failed to install Flux: %w", err)
 		}
-
-		return nil
 	case v1alpha1.GitOpsEngineArgoCD:
-		return r.installArgoCDOnce(ctx)
+		err := r.installArgoCDOnce(ctx)
+		if err != nil {
+			return err
+		}
 	default:
 		return nil
 	}
+
+	return r.configureGitOpsEngine(ctx)
+}
+
+// reconcileWorkloadSync retries workload setup for an already-installed GitOps engine.
+func (r *componentReconciler) reconcileWorkloadSync(
+	ctx context.Context,
+	_ clusterupdate.Change,
+) error {
+	var err error
+	if r.localRegistryFailed {
+		err = errLocalRegistryUnavailable
+	} else {
+		err = r.configureGitOpsEngine(ctx)
+	}
+
+	// Any later Flux repairs must keep the outcome of this setup. Reasserting
+	// the instance after a failed push would create a sync with no artifact.
+	if r.clusterCfg.Spec.Cluster.GitOpsEngine == v1alpha1.GitOpsEngineFlux {
+		r.fluxReasserted = true
+		r.fluxReassertErr = err
+	}
+
+	return err
+}
+
+// configureGitOpsEngine points an installed engine at the workloads, as cluster creation does.
+func (r *componentReconciler) configureGitOpsEngine(ctx context.Context) error {
+	kubeconfigPath, err := kubeconfig.GetKubeconfigPathFromConfig(r.clusterCfg)
+	if err != nil {
+		return fmt.Errorf("failed to get kubeconfig path: %w", err)
+	}
+
+	err = setup.ConfigureGitOpsEngine(
+		ctx, r.cmd, r.clusterCfg, r.factories, r.clusterName, kubeconfigPath,
+	)
+	if err != nil {
+		return fmt.Errorf("failed to configure the GitOps engine: %w", err)
+	}
+
+	return nil
 }
 
 // reconcileArgoCDValues upgrades Argo CD to the chart values this KSail

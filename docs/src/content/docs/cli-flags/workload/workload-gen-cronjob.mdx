@@ -28,6 +28,7 @@ Flags:
       --dry-run string[="unchanged"]               Must be "none", "server", or "client". If client strategy, only print the object that would be sent, without sending it. If server strategy, submit server-side request without persisting the resource. (default "none")
       --field-manager string                       Name of the manager used to track field ownership. (default "kubectl-create")
       --image string                               Image name to run.
+  -n, --namespace string                           Namespace for the generated resource
   -o, --output string                              Output format. One of: (json, yaml, kyaml, name, go-template, go-template-file, template, templatefile, jsonpath, jsonpath-as-json, jsonpath-file).
       --restart string                             job's restart policy. supported values: OnFailure, Never
       --save-config[=true|false]                   If true, the configuration of current object will be saved in its annotation. Otherwise, the annotation will be unchanged. This flag is useful when you want to perform kubectl apply on this object in the future.

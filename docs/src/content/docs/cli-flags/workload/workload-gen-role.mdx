@@ -30,6 +30,7 @@ Flags:
       --allow-missing-template-keys[=true|false]   If true, ignore any errors in templates when a field or map key is missing in the template. Only applies to golang and jsonpath output formats. (default true)
       --dry-run string[="unchanged"]               Must be "none", "server", or "client". If client strategy, only print the object that would be sent, without sending it. If server strategy, submit server-side request without persisting the resource. (default "none")
       --field-manager string                       Name of the manager used to track field ownership. (default "kubectl-create")
+  -n, --namespace string                           Namespace for the generated resource
   -o, --output string                              Output format. One of: (json, yaml, kyaml, name, go-template, go-template-file, template, templatefile, jsonpath, jsonpath-as-json, jsonpath-file).
       --resource strings                           Resource that the rule applies to
       --resource-name stringArray                  Resource in the white list that the rule applies to, repeat this flag for multiple items

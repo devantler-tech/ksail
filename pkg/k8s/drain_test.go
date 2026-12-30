@@ -25,6 +25,8 @@ func TestNewDrainHelper_StaticOptions(t *testing.T) {
 	assert.Equal(t, -1, helper.GracePeriodSeconds, "should use pod's terminationGracePeriodSeconds")
 	assert.Positive(t, helper.SkipWaitForDeleteTimeoutSeconds,
 		"already-terminating pods should not block the whole drain")
+	assert.Equal(t, 5*time.Second, helper.EvictErrorRetryDelay,
+		"a refused eviction should not be retried without a pause")
 }
 
 func TestNewDrainHelper_DisableEviction(t *testing.T) {

@@ -129,6 +129,56 @@ func TestPullImage(t *testing.T) {
 	})
 }
 
+func TestPullImageKubernetesRegistryQuota(t *testing.T) {
+	t.Parallel()
+
+	const image = "registry.k8s.io/cloud-provider-kind/cloud-controller-manager:v0.12.0"
+
+	t.Run("retries a quota error in the download stream", func(t *testing.T) {
+		t.Parallel()
+
+		ctx := t.Context()
+		mockClient := docker.NewMockAPIClient(t)
+		throttled := io.NopCloser(strings.NewReader(
+			`{"errorDetail":{"message":"unexpected status: 429 Too Many Requests"}}`,
+		))
+		completed := io.NopCloser(strings.NewReader(`{"status":"Pull complete"}`))
+		first := mockClient.EXPECT().
+			ImagePull(ctx, image, mock.Anything).
+			Return(throttled, nil).
+			Once()
+		second := mockClient.EXPECT().
+			ImagePull(ctx, image, mock.Anything).
+			Return(completed, nil).
+			Once()
+		mock.InOrder(first, second)
+
+		require.NoError(t, docker.PullImage(ctx, mockClient, image))
+	})
+
+	t.Run("returns the upstream error after the last attempt", func(t *testing.T) {
+		t.Parallel()
+
+		ctx := t.Context()
+		mockClient := docker.NewMockAPIClient(t)
+		quota := errors.New("unexpected status: 429 Too Many Requests")
+		mockClient.EXPECT().ImagePull(ctx, image, mock.Anything).Return(nil, quota).Times(4)
+
+		require.ErrorIs(t, docker.PullImage(ctx, mockClient, image), quota)
+	})
+
+	t.Run("keeps permanent errors immediate", func(t *testing.T) {
+		t.Parallel()
+
+		ctx := t.Context()
+		mockClient := docker.NewMockAPIClient(t)
+		unauthorized := errors.New("authentication required")
+		mockClient.EXPECT().ImagePull(ctx, image, mock.Anything).Return(nil, unauthorized).Once()
+
+		require.ErrorIs(t, docker.PullImage(ctx, mockClient, image), unauthorized)
+	})
+}
+
 // failingReader implements io.Reader that always returns an error.
 type failingReader struct {
 	err error

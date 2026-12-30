@@ -3,8 +3,11 @@ package registry
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"net"
 	"path/filepath"
+	"strconv"
 
+	dockerclient "github.com/devantler-tech/ksail/v7/pkg/client/docker"
 	"github.com/devantler-tech/ksail/v7/pkg/k8s"
 	"k8s.io/apimachinery/pkg/util/validation"
 )
@@ -78,6 +81,14 @@ func trimHyphens(value string) string {
 // For example: kind-default-local-registry, talos-default-local-registry.
 func BuildLocalRegistryName(clusterName string) string {
 	return BuildRegistryName(clusterName, LocalRegistryBaseName)
+}
+
+// LocalRegistryEndpoint is where the nodes of a cluster reach its local registry container.
+func LocalRegistryEndpoint(clusterName string) string {
+	return "http://" + net.JoinHostPort(
+		BuildLocalRegistryName(clusterName),
+		strconv.Itoa(dockerclient.DefaultRegistryPort),
+	)
 }
 
 // BuildLocalRegistryVolumeName names the volume that holds what one project pushed for one cluster.

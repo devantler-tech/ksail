@@ -409,7 +409,7 @@ jobs:
 
       - name: 📦 Create VSIX package
         if: needs.validate-release-ref.outputs.release-mode == 'build'
-        run: npx @vscode/vsce package "$VERSION" --out ksail_"$VERSION".vsix
+        run: npx @vscode/vsce package "$VERSION" --baseImagesUrl "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/raw/v$VERSION/vsce" --out ksail_"$VERSION".vsix
         env:
           VERSION: ${{ steps.get_version.outputs.version }}
 
@@ -692,7 +692,7 @@ jobs:
 
       - name: 🛠️ Setup desktop build (Go, Node.js, webview deps, staged web UI)
         if: needs.validate-release-ref.outputs.release-mode == 'build'
-        uses: devantler-tech/ksail/.github/actions/setup-desktop-build@bc93791e4e954c1840e44dec94a99f5818154739
+        uses: devantler-tech/ksail/.github/actions/setup-desktop-build@6b010d902f187e266e537367082efe836990df7d
 
       - name: 🏷️ Extract version from tag
         if: needs.validate-release-ref.outputs.release-mode == 'build'

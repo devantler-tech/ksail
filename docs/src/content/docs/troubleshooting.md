@@ -80,7 +80,7 @@ client-go's `.lock` convention. Do not remove another writer's lock to force rec
 
 ### Registry Access and Image Push Failures
 
-KSail automatically retries transient registry errors (HTTP 429, 5xx, timeouts) during cluster create/update and `ksail workload push` (up to 5 attempts, exponential backoff 5s–30s). For authentication errors, verify connectivity and credentials:
+KSail automatically retries transient registry errors (HTTP 429, 5xx, timeouts) during cluster create/update (external registries, up to 5 attempts) and `ksail workload push` (up to 3 attempts), with exponential backoff 5s–30s. For authentication errors, verify connectivity and credentials:
 
 ```bash
 curl -I https://registry.example.com/v2/
@@ -115,6 +115,42 @@ docker ps -a --filter label=io.ksail.registry --filter name=my-cluster- --format
 ```
 
 The name filter matches any part of a name, so read the cluster column: a row naming another cluster belongs to that cluster, and an empty column marks an unlabelled registry.
+
+### Flux cannot find the initial workload artifact
+
+Older KSail versions could configure Flux before pushing the first workload artifact. If that push
+failed, retrying `ksail cluster update` can report `No changes detected` while Flux still has nothing
+to apply.
+
+Run the following commands from the project directory, using the same `--config` option as the
+failed update if you supplied one. The `FluxInstance` should already show the configured tag under
+`spec.sync.ref`, and the `OCIRepository` should report a missing manifest, such as `manifest unknown`.
+
+```bash
+ksail workload get fluxinstance flux -n flux-system -o yaml
+ksail workload get ocirepository flux-system -n flux-system -o yaml
+```
+
+Fix the registry write error reported by the failed update first. If this project owns publication
+of the repository and tag, check out the intended manifests and confirm that the configured push
+target matches the Flux source. Check `KSAIL_REGISTRY` if set, since it can override the project's
+registry for `workload push`. Then publish the artifact.
+
+```bash
+ksail workload push
+```
+
+If CI or another project publishes the tag, restore the artifact through that publisher. Once the
+intended artifact is available, trigger reconciliation and check the root Kustomization.
+
+```bash
+ksail workload reconcile
+ksail workload get kustomization flux-system -n flux-system -o yaml
+```
+
+Recovery is complete when the Kustomization reports `Ready=True` and its `status.lastAppliedRevision`
+matches the OCIRepository's `status.artifact.revision` for the expected tag. Run the OCIRepository
+check above again to read that revision.
 
 ### Flux Operator Installation Timeout
 
@@ -242,6 +278,34 @@ Validate against the [schema](https://github.com/devantler-tech/ksail/blob/main/
 
 Check the [fields that support expansion](/configuration/declarative-configuration/#scope). Use `test -n "$MY_TOKEN" && echo set` to check a value without printing it. Export the variable before starting KSail.
 
+### Kubernetes Commands Hang During Sign-in
+
+If a command hangs while opening a browser or waiting for sign-in, check whether
+the kubeconfig runs an external [credential plugin](https://kubernetes.io/docs/reference/access-authn-authz/authentication/#client-go-credential-plugins).
+Use the kubeconfig file and context that the stalled KSail command targeted.
+With `kubectl` installed, run the following after replacing the example values:
+
+```bash
+kubectl --kubeconfig ./cluster.config --context my-cluster config view --minify \
+  -o jsonpath='{.users[0].user.exec.command}{"\n"}'
+```
+
+This reads the local file and prints only the configured executable. An empty
+line means the user for that context has no exec plugin. A name identifies the
+plugin to check. The Kubernetes request timeout can expire while KSail is still
+waiting for that plugin to return credentials.
+
+Complete the sign-in if you expected the prompt. If the prompt has stalled,
+interrupt a read-only command with Ctrl+C and follow the plugin provider's login
+instructions. Then try a read-only request against the same target:
+
+```bash
+ksail workload get pods --kubeconfig ./cluster.config --context my-cluster
+```
+
+A pod list or a `No resources found` message confirms that the request reached
+the cluster and the active identity can list pods in the selected namespace.
+
 ## LoadBalancer Issues
 
 ### LoadBalancer Service Stuck in Pending
@@ -308,7 +372,7 @@ If neither the repair nor a backup restore work, regenerate the talosconfig by r
 
 ### Transient Startup Failures
 
-KSail automatically retries transient VCluster startup failures (up to 5 attempts, 5-second delay), including exit status 22/EINVAL, D-Bus errors, network transients, GHCR pull failures, and node join timeouts (kubelet TLS bootstrap). `Retrying vCluster create (attempt 2/5)...` messages are expected — no action required.
+KSail automatically retries transient VCluster startup failures (up to 5 attempts, 5-second delay), including exit status 22/EINVAL, D-Bus errors, network transients, GHCR pull failures, and node join timeouts (kubelet TLS bootstrap). `Retrying cluster create (attempt 2/5)...` messages are expected — no action required.
 
 If all retries fail, check Docker resource limits. See the [VCluster guide](/distributions/vcluster/#troubleshooting) for details.
 

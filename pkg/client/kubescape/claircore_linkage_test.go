@@ -188,10 +188,9 @@ func claircoreBuilds() []claircoreBuild {
 	}
 }
 
-// claircoreBuildDeps lists every package one build's main package links on any
-// shipped platform, with that build's tags and CGO setting. A platform-specific
-// file only enters the graph of its own GOOS/GOARCH, so each is listed and the
-// results are merged.
+// Keep Claircore's full six-platform matrix, including darwin/amd64. Share
+// exact entry listings with the license audit and the other Claircore check.
+// The broader ./... listings include packages the program does not link.
 func claircoreBuildDeps(t *testing.T, root string, build claircoreBuild) []string {
 	t.Helper()
 
@@ -201,19 +200,13 @@ func claircoreBuildDeps(t *testing.T, root string, build claircoreBuild) []strin
 
 	for _, goos := range []string{"darwin", "linux", "windows"} {
 		for _, goarch := range []string{"amd64", "arm64"} {
-			out, err := runGoCommandWithEnv(
-				t.Context(), root,
-				[]string{"CGO_ENABLED=" + build.cgo, "GOOS=" + goos, "GOARCH=" + goarch},
-				"list", "-deps", "-tags="+build.tags, build.entry,
-			)
-			if err != nil {
-				t.Fatal(err)
-			}
+			target := platform{goos, goarch}
+			listed := listDependencyEntry(t, root, target, build.cgo, build.tags, build.entry)
 
-			for pkg := range strings.FieldsSeq(string(out)) {
-				if !seen[pkg] {
-					seen[pkg] = true
-					packages = append(packages, pkg)
+			for _, pkg := range listed {
+				if !seen[pkg.ImportPath] {
+					seen[pkg.ImportPath] = true
+					packages = append(packages, pkg.ImportPath)
 				}
 			}
 		}
@@ -369,18 +362,14 @@ func moduleRoot(t *testing.T) string {
 // fetch failure), short enough that a large output cannot swamp the test log.
 const goCommandStderrLimit = 4 << 10
 
-// runGoCommand runs `go <args>` in moduleDir and returns its stdout. Every
-// guard in this file shells out through it, so a failure always names the
-// command, the module and the go command's own diagnostic from stderr —
-// bounded by goCommandStderrLimit — rather than only an exit status (issue
-// #6977): `go list` fails for several genuinely different reasons, and the
-// exit status alone cannot tell them apart.
+// runGoCommand runs `go <args>` in moduleDir and returns its stdout.
 func runGoCommand(ctx context.Context, moduleDir string, args ...string) ([]byte, error) {
-	return runGoCommandWithEnv(ctx, moduleDir, nil, args...)
+	return runGoCommandWithEnv(ctx, moduleDir, os.Environ(), args...)
 }
 
-// runGoCommandWithEnv is runGoCommand with extra environment entries appended to
-// the caller's, which override any earlier value of the same variable.
+// runGoCommandWithEnv uses the given environment. Report the command, module
+// and bounded stderr on failure. An exit status alone cannot distinguish
+// the different reasons go list can fail (#6977).
 func runGoCommandWithEnv(
 	ctx context.Context,
 	moduleDir string,
@@ -393,7 +382,7 @@ func runGoCommandWithEnv(
 	cmd := exec.CommandContext(ctx, "go", args...)
 	cmd.Dir = moduleDir
 
-	cmd.Env = append(os.Environ(), env...)
+	cmd.Env = env
 	cmd.Stderr = &stderr
 
 	out, err := cmd.Output()
