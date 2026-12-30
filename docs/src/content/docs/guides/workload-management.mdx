@@ -88,6 +88,19 @@ mkdir -p k8s
 ksail workload gen deployment my-app --image=nginx --port=80 > k8s/my-app.yaml
 ```
 
+List the file in `k8s/kustomization.yaml`, and say there which namespace it belongs in. The generated file
+doesn't, and Flux refuses a manifest without one:
+
+```yaml title="k8s/kustomization.yaml"
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: default
+resources:
+  - my-app.yaml
+```
+
+This puts everything in the list in that namespace.
+
 For Kubernetes resources, `gen` forces a client-side dry run and writes YAML.
 For a Flux HelmRelease, pass `--export` to `ksail workload gen helmrelease`.
 

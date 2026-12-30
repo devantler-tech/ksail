@@ -277,4 +277,26 @@ func configureK3dNativeLocalRegistry(
 	if _, exists := hostEndpoints[registryHost]; !exists {
 		hostEndpoints[registryHost] = []string{registryEndpoint}
 	}
+
+	addPushAddress(clusterCfg, hostPort, registryEndpoint, hostEndpoints)
+}
+
+// addPushAddress leads the nodes from the address where the user pushes images to the registry.
+func addPushAddress(
+	clusterCfg *v1alpha1.Cluster,
+	hostPort int,
+	registryEndpoint string,
+	hostEndpoints map[string][]string,
+) {
+	if clusterCfg.Spec.Cluster.LocalRegistry.IsExternal() {
+		return
+	}
+
+	pushHost := net.JoinHostPort(
+		clusterCfg.Spec.Cluster.LocalRegistry.ResolvedHost(),
+		strconv.Itoa(hostPort),
+	)
+	if _, exists := hostEndpoints[pushHost]; !exists {
+		hostEndpoints[pushHost] = []string{registryEndpoint}
+	}
 }

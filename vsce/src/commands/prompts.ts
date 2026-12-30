@@ -503,11 +503,10 @@ async function runFullCustomizationWizard(
 // Simple Prompts (for non-wizard use cases)
 // ============================================================================
 
-// Match v1alpha1.ClusterNamePattern. Escape the hyphen for HTML's Unicode sets mode.
-export const clusterNamePattern = "[a-z]([a-z0-9\\-]*[a-z0-9])?";
-const clusterName = new RegExp("^" + clusterNamePattern + "$");
+// Match v1alpha1.ClusterNamePattern.
+const clusterName = /^[a-z]([a-z0-9-]*[a-z0-9])?$/;
 
-/** Validate a name before either wizard sends it to KSail. */
+/** Validate a name before a wizard sends it to KSail. */
 export function validateClusterName(value: string): string | undefined {
   if (!value) {
     return "Cluster name is required";
@@ -583,7 +582,7 @@ export async function promptYesNo(
 }
 
 /** Reject fractional or partial node counts before converting the input. */
-export function validateNodeCount(input: string, min: number, max: number): string | undefined {
+function validateNodeCount(input: string, min: number, max: number): string | undefined {
   if (!/^\d+$/.test(input) || Number(input) < min || Number(input) > max) {
     return `Enter a whole number between ${min} and ${max}.`;
   }

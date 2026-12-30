@@ -3,6 +3,7 @@ import mermaid from "astro-mermaid";
 import { defineConfig } from "astro/config";
 import starlightGithubAlerts from "starlight-github-alerts";
 import starlightLinksValidator from "starlight-links-validator";
+import starlightLlmsTxt from "starlight-llms-txt";
 import { legacyRedirects } from "./src/redirects/legacy-cli-flags.mjs";
 import { legacyPageRedirects } from "./src/redirects/legacy-pages.mjs";
 
@@ -108,6 +109,36 @@ export default defineConfig({
       plugins: [
         starlightLinksValidator(),
         starlightGithubAlerts(),
+        // The pages as plain text for AI assistants: llms.txt lists what there is.
+        starlightLlmsTxt({
+          details:
+            "Commands and settings change between releases. These pages describe the newest one, so check the installed version with `ksail --version`.",
+          customSets: [
+            {
+              label: "Getting started",
+              paths: ["index*", "installation", "start/**", "concepts/**"],
+              description: "installing KSail, the first cluster and the ideas behind it",
+            },
+            {
+              label: "Guides",
+              paths: ["guides/**", "integrations/**", "troubleshooting", "faq"],
+              description: "how to do one task, use KSail with other tools and solve common problems",
+            },
+            {
+              label: "Configuration",
+              paths: ["configuration/**", "distributions/**", "providers/**", "support-matrix"],
+              description: "every setting in ksail.yaml, and what each distribution and provider supports",
+            },
+            {
+              label: "Commands",
+              paths: ["cli-flags/**"],
+              description: "every ksail command with its flags",
+            },
+          ],
+          exclude: ["cli-flags/**", "development", "privacy"],
+          // Keep lists, tables and hints as they are, and leave out the link symbol beside each heading.
+          minify: { note: false, tip: false, details: false, whitespace: false, customSelectors: [".sl-anchor-link"] },
+        }),
       ],
       sidebar: [
         {
@@ -116,6 +147,7 @@ export default defineConfig({
             { label: "Installation", link: "/installation/" },
             { label: "Quickstart", link: "/start/quickstart/" },
             { label: "Deliver with GitOps", link: "/start/deliver-with-gitops/" },
+            { label: "Coming from Kind, K3d or talosctl", link: "/start/coming-from-kind-k3d-talosctl/" },
           ],
         },
         {
@@ -192,6 +224,7 @@ export default defineConfig({
                 { label: "Docker", link: "/providers/docker/" },
                 { label: "Kubernetes (Nested)", link: "/providers/kubernetes/" },
                 { label: "Hetzner", link: "/providers/hetzner/" },
+                { label: "Compare Hetzner tools", link: "/providers/hetzner-comparison/" },
                 { label: "Omni (Sidero)", link: "/providers/omni/" },
                 { label: "AWS", link: "/providers/aws/" },
                 { label: "GCP", link: "/providers/gcp/" },

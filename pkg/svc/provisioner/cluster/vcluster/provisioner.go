@@ -72,6 +72,7 @@ const dockerDriver = "docker"
 // daemon or container runtime hits a temporary invalid-argument condition.
 // "fetching blob: denied: denied" has been observed when GHCR transiently
 // rejects blob downloads mid-pull for the VCluster Kubernetes base image.
+// "DENIED: denied" is the same answer to KSail's own download of that image.
 // "Egress is over the account limit" is returned by GHCR when the GitHub
 // Actions runner or account hits an egress quota/account limit mid-transfer
 // (HTTP 503).
@@ -95,6 +96,7 @@ func transientCreateErrors() []string {
 		"Failed to connect to bus",
 		"exit status 22",
 		"fetching blob: denied: denied",
+		"DENIED: denied",
 		"Egress is over the account limit",
 		"i/o timeout",
 		"connection reset by peer",
@@ -257,6 +259,11 @@ func (p *Provisioner) Create(ctx context.Context, name string) error {
 
 	globalFlags := newGlobalFlags()
 	logger := newStreamLogger()
+
+	err = p.prepareNodeImages(ctx, globalFlags, logger)
+	if err != nil {
+		return err
+	}
 
 	err = createWithRetry(
 		ctx, opts, globalFlags, target, logger,

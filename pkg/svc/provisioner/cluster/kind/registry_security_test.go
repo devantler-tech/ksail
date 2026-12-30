@@ -411,3 +411,45 @@ func TestConfigureContainerdRegistryMirrors_NonZeroExitCode(t *testing.T) {
 	require.Error(t, err)
 	require.ErrorIs(t, err, kindprovisioner.ErrExecFailed)
 }
+
+// The entry for the local registry goes to every node, also without mirrors. A folder that the user
+// mounted for that address stays as it is.
+func TestConfigureContainerdRegistryMirrors_LocalRegistry(t *testing.T) {
+	t.Parallel()
+
+	entry := registry.BuildLocalRegistryEntry("shop", "localhost:5050")
+
+	mounted := &v1alpha4.Cluster{Name: "shop", Nodes: []v1alpha4.Node{{
+		ExtraMounts: []v1alpha4.Mount{{
+			ContainerPath: "/etc/containerd/certs.d/localhost:5050",
+		}},
+	}}}
+	require.NoError(t, kindprovisioner.ConfigureContainerdRegistryMirrors(
+		t.Context(), mounted, nil, docker.NewMockAPIClient(t), io.Discard, entry,
+	))
+
+	mockClient := docker.NewMockAPIClient(t)
+	mockClient.EXPECT().ContainerList(mock.Anything, mock.Anything).
+		Return([]container.Summary{{
+			Names:  []string{"/shop-worker"},
+			Labels: map[string]string{"io.x-k8s.kind.cluster": "shop"},
+		}}, nil).Once()
+
+	var command string
+
+	mockClient.EXPECT().ContainerExecCreate(mock.Anything, "shop-worker", mock.Anything).
+		Run(func(_ context.Context, _ string, options container.ExecOptions) {
+			command = strings.Join(options.Cmd, " ")
+		}).
+		Return(container.ExecCreateResponse{ID: "exec-id"}, nil).Once()
+	mockClient.EXPECT().ContainerExecAttach(mock.Anything, "exec-id", mock.Anything).
+		Return(newMockHijackedResponse(), nil).Once()
+	mockClient.EXPECT().ContainerExecInspect(mock.Anything, "exec-id").
+		Return(container.ExecInspect{ExitCode: 0}, nil).Once()
+
+	require.NoError(t, kindprovisioner.ConfigureContainerdRegistryMirrors(
+		t.Context(), &v1alpha4.Cluster{Name: "shop"}, nil, mockClient, io.Discard, entry,
+	))
+	require.Contains(t, command, "/etc/containerd/certs.d/localhost:5050")
+	require.Contains(t, command, `[host."http://shop-local-registry:5000"]`)
+}

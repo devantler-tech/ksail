@@ -187,6 +187,9 @@ func (s *Scaffolder) buildKindConfig(output string) (*v1alpha4.Cluster, error) {
 		Name:       clusterName,
 	}
 
+	// The settings below are added to the nodes, so the nodes have to be there first (#9547).
+	s.applyKindNodeCounts(kindConfig)
+
 	// Disable default CNI if using a non-default CNI (Cilium or Calico)
 	if s.KSailConfig.Spec.Cluster.CNI == v1alpha1.CNICilium ||
 		s.KSailConfig.Spec.Cluster.CNI == v1alpha1.CNICalico {
@@ -217,9 +220,6 @@ func (s *Scaffolder) buildKindConfig(output string) (*v1alpha4.Cluster, error) {
 			return nil, fmt.Errorf("applying OIDC patches: %w", err)
 		}
 	}
-
-	// Apply node counts from CLI flags (stored in Talos options)
-	s.applyKindNodeCounts(kindConfig)
 
 	s.addMirrorMountsToKindConfig(kindConfig, output)
 

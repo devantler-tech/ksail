@@ -205,16 +205,15 @@ func TestCheckChartValuesDrift_WarnsWhenLoadBalancerCannotBeCompared(t *testing.
 	}
 }
 
-// TestMetalLBRendersNoChartValues records why the MetalLB probe reports
-// nothing today: KSail passes the chart no values and applies its address pool
-// as a resource after install. Rendering values later activates the probe.
-func TestMetalLBRendersNoChartValues(t *testing.T) {
+// An existing cluster gets the right addresses at the next update because KSail gives the chart a value that
+// older installs lack (#9509).
+func TestMetalLBRendersTheValueThatOlderInstallsLack(t *testing.T) {
 	t.Parallel()
 
 	values, err := metallbinstaller.NewInstaller(nil, "", "", 0, "").RenderedValues()
 
 	require.NoError(t, err)
-	assert.Empty(t, values)
+	assert.Equal(t, map[string]any{"speaker": map[string]any{"ignoreExcludeLB": true}}, values)
 }
 
 // TestReconcileMetalLBValuesSharesOneUpgrade coalesces a cluster.loadBalancer

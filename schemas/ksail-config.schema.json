@@ -786,7 +786,7 @@
                 },
                 "experimentalManagedNodegroupCreation": {
                   "type": "boolean",
-                  "description": "Experimental: allow cluster update to create managed node groups added to eksctl.yaml. Default false. Requires verified cluster ownership; removals and instance-type changes still require recreation. Pending live EKS validation."
+                  "description": "Experimental: allow cluster update to create managed node groups added to eks.yaml. Default false. Requires verified cluster ownership; removals and instance-type changes still require recreation. Pending live EKS validation."
                 },
                 "experimentalAWSLoadBalancerController": {
                   "type": "boolean",
@@ -826,7 +826,7 @@
                 },
                 "networkName": {
                   "type": "string",
-                  "description": "NetworkName is the name of the private network to create or use.\nIf empty, a network named \"\u003ccluster-name\u003e-network\" will be created."
+                  "description": "NetworkName is the network name that the cloud controller and the CSI driver use.\nLeave it empty: the servers always join \"\u003ccluster-name\u003e-network\"."
                 },
                 "networkCidr": {
                   "type": "string",
@@ -1172,7 +1172,7 @@
                     "type": "string"
                   },
                   "type": "array",
-                  "description": "Additional Kubernetes kinds to skip during 'ksail workload validate' (Secrets are skipped by default via --skip-secrets). Use for CRDs whose CRDs-catalog schema is stale or missing, which kubeconform would otherwise reject."
+                  "description": "Additional Kubernetes kinds to skip during 'ksail workload validate' (Secrets are skipped by default via --skip-secrets). Use for CRDs whose CRDs-catalog schema is stale, or missing when --ignore-missing-schemas=false."
                 },
                 "schemaLocations": {
                   "items": {
@@ -1183,7 +1183,7 @@
                 },
                 "helmRender": {
                   "type": "boolean",
-                  "description": "Render HelmReleases (Kustomize + Helm) before 'ksail workload validate' so the actually-applied manifests are validated rather than the opaque HelmRelease CR. Charts are resolved from the OCIRepository/HelmRepository sources in the same directory and rendered in-process; releases that cannot be rendered offline fall back to validating the CR. Defaults to true. Override per-run with --skip-helm-render."
+                  "description": "Render HelmReleases (Kustomize + Helm) before 'ksail workload validate' so the actually-applied manifests are validated rather than the opaque HelmRelease CR. Charts are resolved from the OCIRepository/HelmRepository sources in the same kustomization, or in another one under the validated path, and rendered in-process; releases that cannot be rendered offline fall back to validating the CR. Defaults to true. Override per-run with --skip-helm-render."
                 },
                 "rules": {
                   "type": "string",
