@@ -307,18 +307,3 @@ else
   printf '%s\n' "$json"
 fi
 `
-
-// A checkout that names another ref or repository would bring in code the branch admission never
-// looked at.
-func assertChecksOutOwnCommit(t *testing.T, steps []harnessStep) {
-	t.Helper()
-
-	for _, step := range steps {
-		if strings.HasPrefix(step.Uses, "actions/checkout@") {
-			assert.NotContainsf(t, step.With, "ref",
-				"step %q must check out the run's own commit", step.Name)
-			assert.NotContainsf(t, step.With, "repository",
-				"step %q must stay in this repository", step.Name)
-		}
-	}
-}
