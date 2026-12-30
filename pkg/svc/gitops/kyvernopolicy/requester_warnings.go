@@ -61,6 +61,11 @@ func broadenSubjectExclusion(exclude *kyvernov1.MatchResources) bool {
 	filters := exclude.Any
 	if len(filters) == 0 {
 		filters = exclude.All
+
+		// One requester must fit every filter here, and two filters can name different requesters.
+		if countSubjectFilters(filters) > 1 {
+			return false
+		}
 	}
 
 	if len(filters) == 0 {
@@ -77,6 +82,18 @@ func broadenSubjectExclusion(exclude *kyvernov1.MatchResources) bool {
 	}
 
 	return changed
+}
+
+func countSubjectFilters(filters kyvernov1.ResourceFilters) int {
+	count := 0
+
+	for i := range filters {
+		if len(filters[i].Subjects) > 0 {
+			count++
+		}
+	}
+
+	return count
 }
 
 // Role-based exclusions also require cluster RBAC, which is outside this check.

@@ -308,6 +308,34 @@ func TestEvaluateAs_UnknownRequesterExclusionSelectsResource(t *testing.T) {
 	}
 }
 
+func TestEvaluateAs_UnknownRequesterMustFitEveryExclusion(t *testing.T) {
+	t.Parallel()
+
+	for name, bothFilters := range map[string]bool{"one subject": false, "two subjects": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			pol := policy(t, fluxExemptPolicy)
+			exclude := pol.GetSpec().Rules[0].ExcludeResources
+			exclude.All, exclude.Any = exclude.Any, nil
+
+			if bothFilters {
+				other := exclude.All[0].DeepCopy()
+				other.Subjects[0].Name = "tenant-a"
+				exclude.All = append(exclude.All, *other)
+			}
+
+			engine := kyvernopolicy.NewEngine([]kyvernov1.PolicyInterface{pol}, nil)
+
+			violations, err := engine.EvaluateAs(t.Context(), configMap("default", nil), nil)
+			require.NoError(t, err)
+			require.Len(t, violations, 1)
+			assert.Equal(t, bothFilters, violations[0].Blocking)
+			assert.Equal(t, !bothFilters, violations[0].Unsupported)
+		})
+	}
+}
+
 func TestEvaluateAs_ApplyOnePreservesRequesterRuleOrder(t *testing.T) {
 	t.Parallel()
 
