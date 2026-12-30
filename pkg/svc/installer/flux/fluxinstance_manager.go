@@ -121,9 +121,8 @@ func (m *instanceManager) waitForReady(ctx context.Context) error {
 			fluxClient, err := newFluxResourcesClient(m.restConfig)
 			if err != nil {
 				// Client creation errors are transient during CRD initialization.
-				// Don't return error, just keep polling.
-				//nolint:nilerr // Transient error - continue polling
-				return false, nil
+				// Don't return them, just keep polling.
+				return false, refusal.err()
 			}
 
 			instance := &FluxInstance{}
@@ -135,9 +134,8 @@ func (m *instanceManager) waitForReady(ctx context.Context) error {
 			err = fluxClient.Get(ctx, key, instance)
 			if err != nil {
 				// All Get errors are transient (NotFound, API not ready, etc)
-				// Don't return error, just keep polling.
-				//nolint:nilerr // Transient error - continue polling
-				return false, nil
+				// Don't return them, just keep polling.
+				return false, refusal.err()
 			}
 
 			// Check for Ready condition
