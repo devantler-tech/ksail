@@ -1,6 +1,8 @@
 package cluster_test
 
 import (
+	"context"
+	"io"
 	"testing"
 
 	v1alpha1 "github.com/devantler-tech/ksail/v7/pkg/apis/cluster/v1alpha1"
@@ -9,6 +11,7 @@ import (
 	specdiff "github.com/devantler-tech/ksail/v7/pkg/svc/diff"
 	"github.com/devantler-tech/ksail/v7/pkg/svc/installer"
 	"github.com/devantler-tech/ksail/v7/pkg/svc/provisioner/cluster/clusterupdate"
+	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -128,6 +131,21 @@ func TestReconcileArgoCDValuesSharesOneUpgrade(t *testing.T) {
 	t.Cleanup(cluster.SetArgoCDInstallerFactoryForTests(
 		func(*v1alpha1.Cluster) (installer.Installer, error) { return inst, nil },
 	))
+	t.Cleanup(cluster.SetEnsureOCIArtifactForTests(
+		func(context.Context, *cobra.Command, *v1alpha1.Cluster, string, io.Writer) (bool, error) {
+			return true, nil
+		},
+	))
+
+	configured := 0
+
+	t.Cleanup(cluster.SetEnsureArgoCDResourcesForTests(
+		func(context.Context, string, *v1alpha1.Cluster, string) error {
+			configured++
+
+			return nil
+		},
+	))
 
 	result := clusterupdate.NewEmptyUpdateResult()
 	err := cluster.ExportReconcileComponents(
@@ -136,6 +154,7 @@ func TestReconcileArgoCDValuesSharesOneUpgrade(t *testing.T) {
 
 	require.NoError(t, err)
 	assert.Equal(t, 1, inst.installs, "both fields share one Argo CD upgrade")
+	assert.Equal(t, 1, configured, "a new Argo CD is pointed at the workloads once")
 	assert.Len(t, result.AppliedChanges, 2)
 }
 

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 
+	cerrdefs "github.com/containerd/errdefs"
 	"github.com/docker/docker/api/types/container"
 	"github.com/docker/docker/api/types/filters"
 )
@@ -415,15 +416,15 @@ func (rm *RegistryManager) deleteRegistryContainer(
 		volumeName, volumeErr = rm.registryVolumeName(ctx, reg)
 	}
 
-	// Stop container
+	// A container that is already gone counts as deleted: k3d removes its registry with the cluster.
 	stopErr := rm.client.ContainerStop(ctx, reg.ID, container.StopOptions{})
-	if stopErr != nil {
+	if stopErr != nil && !cerrdefs.IsNotFound(stopErr) {
 		return false, nil
 	}
 
 	// Remove container
 	removeErr := rm.client.ContainerRemove(ctx, reg.ID, container.RemoveOptions{})
-	if removeErr != nil {
+	if removeErr != nil && !cerrdefs.IsNotFound(removeErr) {
 		return false, nil
 	}
 

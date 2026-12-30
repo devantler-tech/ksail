@@ -226,7 +226,7 @@ func classicIdentityCases() map[string][]identityCase {
 				name: "other subject is rejected", doc: unlabelled,
 				identity: tenantIdentity(), blocking: 1,
 			},
-			{name: "no identity is an empty requester", doc: unlabelled, blocking: 1},
+			{name: "unknown requester may be excluded", doc: unlabelled, unsupported: 1},
 		},
 		fluxGroupExemptPolicy: {
 			{name: "excluded group is admitted", doc: unlabelled, identity: fluxIdentity()},
@@ -275,6 +275,100 @@ func TestEvaluateAs_ClassicPolicyReadingIdentity(t *testing.T) {
 			})
 		}
 	}
+}
+
+func TestEvaluateAs_UnknownRequesterExclusionSelectsResource(t *testing.T) {
+	t.Parallel()
+
+	for excludedName, wantUnsupported := range map[string]bool{"settings": true, "unrelated": false} {
+		t.Run(excludedName, func(t *testing.T) {
+			t.Parallel()
+
+			pol := policy(t, fluxExemptPolicy)
+			pol.GetSpec().Rules[0].ExcludeResources.Any[0].Names = []string{excludedName}
+			engine := kyvernopolicy.NewEngine([]kyvernov1.PolicyInterface{pol}, nil)
+
+			violations, err := engine.EvaluateAs(t.Context(), configMap("default", nil), nil)
+			require.NoError(t, err)
+			require.Len(t, violations, 1)
+
+			violation := violations[0]
+			assert.Equal(t, "flux-exempt", violation.Policy)
+			assert.Equal(t, "check-team", violation.Rule)
+			assert.False(t, violation.Error)
+			assert.Equal(t, wantUnsupported, violation.Unsupported)
+			assert.Equal(t, !wantUnsupported, violation.Blocking)
+
+			if wantUnsupported {
+				assert.Contains(t, violation.Message, "admission requester is unknown")
+			} else {
+				assert.Contains(t, violation.Message, "label team is required")
+			}
+		})
+	}
+}
+
+func TestEvaluateAs_UnknownRequesterMustFitEveryExclusion(t *testing.T) {
+	t.Parallel()
+
+	for name, bothFilters := range map[string]bool{"one subject": false, "two subjects": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			pol := policy(t, fluxExemptPolicy)
+			exclude := pol.GetSpec().Rules[0].ExcludeResources
+			exclude.All, exclude.Any = exclude.Any, nil
+
+			if bothFilters {
+				other := exclude.All[0].DeepCopy()
+				other.Subjects[0].Name = "tenant-a"
+				exclude.All = append(exclude.All, *other)
+			}
+
+			engine := kyvernopolicy.NewEngine([]kyvernov1.PolicyInterface{pol}, nil)
+
+			violations, err := engine.EvaluateAs(t.Context(), configMap("default", nil), nil)
+			require.NoError(t, err)
+			require.Len(t, violations, 1)
+			assert.Equal(t, bothFilters, violations[0].Blocking)
+			assert.Equal(t, !bothFilters, violations[0].Unsupported)
+		})
+	}
+}
+
+func TestEvaluateAs_ApplyOnePreservesRequesterRuleOrder(t *testing.T) {
+	t.Parallel()
+
+	const ownerRule = `  - name: check-owner
+    match:
+      any:
+      - resources:
+          kinds: ["ConfigMap"]
+    validate:
+      message: "label owner is required"
+      pattern:
+        metadata:
+          labels:
+            owner: "?*"
+`
+
+	pol := policy(t, fluxExemptPolicy+ownerRule)
+	applyOne := kyvernov1.ApplyOne
+	pol.GetSpec().ApplyRules = &applyOne
+	engine := kyvernopolicy.NewEngine([]kyvernov1.PolicyInterface{pol}, nil)
+
+	unknown, err := engine.EvaluateAs(t.Context(), configMap("default", nil), nil)
+	require.NoError(t, err)
+	requireOneUnsupported(t, unknown, "check-team", "admission requester is unknown")
+
+	// An explicitly excluded requester reaches the second rule.
+	excluded, err := engine.EvaluateAs(t.Context(), configMap("default", nil), fluxIdentity())
+	require.NoError(t, err)
+	require.Len(t, excluded, 1)
+	assert.Equal(t, "check-owner", excluded[0].Rule)
+	assert.True(t, excluded[0].Blocking)
+	assert.False(t, excluded[0].Error)
+	assert.False(t, excluded[0].Unsupported)
 }
 
 func decodeYAMLName(t *testing.T, content string) string {

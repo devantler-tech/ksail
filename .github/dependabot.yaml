@@ -283,9 +283,15 @@ updates:
       time: "01:50"
 
   - package-ecosystem: docker
-    directory: /pkg/fsutil/configmanager/talos # Talos image (embedded in Go via go:embed)
+    directory: /pkg/fsutil/configmanager/talos # Talos and kubelet images (embedded in Go via go:embed)
     cooldown:
       default-days: 7
+    ignore:
+      # Each Talos release line runs Kubernetes up to a certain minor version. A new minor is taken
+      # together with the Talos line that supports it.
+      - dependency-name: "siderolabs/kubelet"
+        update-types:
+          ["version-update:semver-minor", "version-update:semver-major"]
     schedule:
       interval: daily
       time: "02:00"

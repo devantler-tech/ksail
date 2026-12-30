@@ -1,7 +1,7 @@
-// Package clidocs checks that every KSail command that the documentation, the VS Code extension and the
+// Check that every KSail command that the documentation, the VS Code extension and the
 // published GitHub Action use exists. A renamed command broke the extension's AI server for half a year
 // without anyone noticing.
-package clidocs_test
+package main_test
 
 import (
 	"cmp"
@@ -16,6 +16,7 @@ import (
 	"testing"
 
 	"github.com/devantler-tech/ksail/v7/docs"
+	"github.com/devantler-tech/ksail/v7/internal/clidocs"
 	"github.com/devantler-tech/ksail/v7/pkg/cli/cmd"
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
@@ -23,7 +24,7 @@ import (
 )
 
 const (
-	repositoryRoot = "../.."
+	repositoryRoot = "."
 	// skill teaches AI assistants how to use KSail.
 	skill = "copilot-plugin/skills/ksail/SKILL.md"
 	// publishedAction is the GitHub Action that other repositories use.
@@ -31,23 +32,6 @@ const (
 )
 
 var (
-	// Match only the start so the next command in a shell pipeline or list is also checked.
-	documentedCommand = regexp.MustCompile(
-		"(?m)(?:^[ \\t]*(?:-? *run:[ \\t]+)?|[`$|&;(][ \\t]*)" +
-			`(?:[a-zA-Z_][a-zA-Z_0-9]*=(?:"[^"\n]*"|'[^'\n]*'|\S*)[ \t]+)*` +
-			`(?:\./)?ksail[ \t]+(-{0,2}[a-zA-Z])`,
-	)
-	// Field descriptions quote examples with apostrophes. A workflow may quote an entire run step.
-	singleQuotedCommand = regexp.MustCompile(`'((?:\./)?ksail[ \t]+[^'\n]+)'`)
-	quotedRunStep       = regexp.MustCompile(
-		`(?m)^([ \t-]*run:[ \t]+)"((?:\./)?ksail[ \t]+[^"\n]+)"`,
-	)
-	// quotedValue holds words that belong to another program, such as --editor "code --wait".
-	quotedValue = regexp.MustCompile(`"[^"]*"|'[^']*'`)
-	// continuedLine is one command written on two lines.
-	continuedLine = regexp.MustCompile(`[ \t]*\\\r?\n[ \t]*`)
-	// commandEnd starts a comment, another command or a sentence behind the command.
-	commandEnd     = regexp.MustCompile(`\s+(#|\||&&|>|\\).*|[;)].*`)
 	subcommandName = regexp.MustCompile(`^[a-zA-Z][a-zA-Z0-9_-]*$`)
 	stringArray    = regexp.MustCompile(`\[("[^\]]*)\]`)
 	quoted         = regexp.MustCompile(`"([^"]*)"`)
@@ -90,7 +74,7 @@ func TestDocumentedCommandsExist(t *testing.T) {
 			requireCurrentHelp(t, root, file, text)
 		}
 
-		for _, args := range examples(text) {
+		for _, args := range clidocs.Examples(text) {
 			checked++
 
 			requireCommand(t, root, file, args)
@@ -123,48 +107,6 @@ func requireCurrentHelp(t *testing.T, root *cobra.Command, file, text string) {
 
 	help := docs.SanitizeHelpText(docs.CaptureHelp(command))
 	require.Contains(t, text, "```text\n"+help+"\n```", "%s: run go generate ./docs/...", file)
-}
-
-func examples(text string) [][]string {
-	text = continuedLine.ReplaceAllString(text, " ")
-	text = singleQuotedCommand.ReplaceAllString(text, "`$1`")
-	text = quotedRunStep.ReplaceAllString(text, "$1$2")
-
-	matches := documentedCommand.FindAllStringSubmatchIndex(text, -1)
-	commands := make([][]string, 0, len(matches))
-
-	for _, match := range matches {
-		line, _, _ := strings.Cut(text[match[2]:], "\n")
-		command, _, _ := strings.Cut(line, "`")
-		commands = append(commands, words(command))
-	}
-
-	return commands
-}
-
-func TestExamples(t *testing.T) {
-	t.Parallel()
-
-	const text = "ksail cluster list && ksail cluster bad-command --oops\n" +
-		"  run: ksail   project init  --bad-flag=foo | ksail workload get pods\n" +
-		"KEY='two words' ENV=local ksail open chat --model test\n" +
-		"Use 'ksail workload validate' to check manifests.\n" +
-		"  - run: \"ksail cluster list --provider Docker\"\n" +
-		"$ ./ksail workload edit --editor \"code --wait\" \\\n  deployment/example\n" +
-		"See `ksail --config ksail.yaml cluster info` and `ksail --version`.\n"
-
-	require.Equal(t, [][]string{
-		{"cluster", "list"},
-		{"cluster", "bad-command", "--oops"},
-		{"project", "init", "--bad-flag=foo"},
-		{"workload", "get", "pods"},
-		{"open", "chat", "--model", "test"},
-		{"workload", "validate"},
-		{"cluster", "list", "--provider", "Docker"},
-		{"workload", "edit", "--editor", "value", "deployment/example"},
-		{"--config", "ksail.yaml", "cluster", "info"},
-		{"--version"},
-	}, examples(text))
 }
 
 // TestSkillListsEveryCommand compares the skill's command list with the commands that KSail shows.
@@ -266,7 +208,7 @@ func TestPublishedActionCommandsExist(t *testing.T) {
 	t.Parallel()
 
 	root := newRootCommand()
-	commands := examples(optionalConfig.ReplaceAllString(read(t, publishedAction), ""))
+	commands := clidocs.Examples(optionalConfig.ReplaceAllString(read(t, publishedAction), ""))
 
 	for _, args := range commands {
 		requireCommand(t, root, publishedAction, args)
@@ -307,7 +249,7 @@ func TestInvalidExamples(t *testing.T) {
 		"ksail workload exec pod -- echo --not-a-ksail-flag"
 
 	var failures diagnostics
-	for _, args := range examples(page) {
+	for _, args := range clidocs.Examples(page) {
 		requireCommand(&failures, root, "guide.md", args)
 	}
 
@@ -412,13 +354,6 @@ func deprecation(flag *pflag.Flag, name string) string {
 // takesNext tells whether the next word is the option's value. In -n5, the value is in the same word.
 func takesNext(flag *pflag.Flag, name string) bool {
 	return flag.NoOptDefVal == "" && (strings.HasPrefix(name, "--") || len(name) == 2)
-}
-
-// words splits a documented command and leaves out what follows it.
-func words(line string) []string {
-	line = quotedValue.ReplaceAllString(line, "value")
-
-	return strings.Fields(commandEnd.ReplaceAllString(line, ""))
 }
 
 func option(command *cobra.Command, name string) *pflag.Flag {

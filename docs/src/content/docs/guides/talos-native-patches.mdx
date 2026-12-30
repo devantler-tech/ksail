@@ -22,8 +22,7 @@ This gives you:
 |-----------------|-------------|-------------------|
 | `spec.cluster.cdi` | `talos/cluster/disable-cdi.yaml` | ✅ |
 | `spec.cluster.oidc.*` | `talos/cluster/oidc.yaml` | ✅ |
-| `spec.provider.hetzner.ingressFirewall` | `talos/cluster/` + role-specific patches | ✅ |
-| `spec.cluster.talos.imageVerification` | `talos/cluster/image-verification.yaml` | ✅ |
+| `spec.cluster.talos.imageVerification` | `spec.cluster.imageVerification` for `project init`, then `talos/cluster/image-verification.yaml` | ✅ |
 
 **Not deprecated** (these are KSail orchestration concerns, not patch wrappers):
 
@@ -32,6 +31,7 @@ This gives you:
 - `spec.cluster.talos.extraPortMappings` — Docker provider concern
 - `spec.cluster.cni` — Helm install/uninstall (Kubernetes-level)
 - `spec.cluster.metricsServer` — Helm install/uninstall (Kubernetes-level)
+- `spec.provider.hetzner.ingressFirewall` — turns the ingress firewall on or off
 
 ## Migration Steps
 
@@ -51,30 +51,34 @@ To enable CDI (Talos 1.13+ default), simply delete this patch file.
 
 ### OIDC
 
-Remove `spec.cluster.oidc.*` from `ksail.yaml`. Manage OIDC configuration directly in
-`talos/cluster/oidc.yaml` (created by `ksail project init --oidc-issuer-url=...`).
+Manage the API server's side directly in `talos/cluster/oidc.yaml` (created by
+`ksail project init --oidc-issuer-url=... --oidc-client-id=...`). KSail still reads
+`spec.cluster.oidc` to add the [sign-in to your kubeconfig](/guides/oidc-authentication/#kubeconfig-layout).
+Keep it in `ksail.yaml` for that, or add the kubeconfig entries yourself.
 
-On Talos 1.14 and later, this file is a `KubeAuthenticationConfig` document. See
+When you pin Talos 1.14 or later, `project init` writes a `KubeAuthenticationConfig` document. See
 [the Talos reference](https://docs.siderolabs.com/talos/v1.14/reference/configuration/kubernetes/kubeauthenticationconfig)
-for its format.
+for its format. For an earlier version, or without a pin, it writes API-server flags.
 
 ### Ingress Firewall
 
-Remove `spec.provider.hetzner.ingressFirewall` from `ksail.yaml`. The firewall patches are scaffolded by
-`ksail project init` in:
+For Hetzner, `ksail project init` writes the firewall patches to:
 
 - `talos/cluster/ingress-firewall-default-action.yaml`
 - `talos/control-planes/ingress-firewall-rules.yaml`
 - `talos/workers/ingress-firewall-rules.yaml`
 
-To disable the firewall, delete these patch files.
+Change the rules in these files. To turn the firewall off, delete all three **and** set
+`spec.provider.hetzner.ingressFirewall: Disabled`. If a file is missing without that setting, KSail adds its
+own rules.
 
 See [Talos Ingress Firewall docs](https://docs.siderolabs.com/talos/v1.13/networking/ingress-firewall).
 
 ### Image Verification
 
-Remove `spec.cluster.talos.imageVerification` from `ksail.yaml`. Add an `ImageVerificationConfig`
-document directly to `talos/cluster/image-verification.yaml`.
+Remove `spec.cluster.talos.imageVerification` from `ksail.yaml`. For a new project,
+`ksail project init --image-verification Enabled` writes a template. For an existing one, add an
+`ImageVerificationConfig` document directly to `talos/cluster/image-verification.yaml`.
 
 See [Talos Image Verification docs](https://docs.siderolabs.com/talos/v1.14/security/verifying-image-signatures).
 
@@ -153,13 +157,9 @@ Some layouts require an explicit conversion:
 
 ## Backward Compatibility
 
-Deprecated fields continue to work. When a deprecated field is set:
-
-- KSail emits a deprecation warning during config loading
-- If the corresponding patch file exists on disk, the patch file takes precedence
-- If no patch file exists, KSail injects the patch at runtime (current behavior)
-
-There is no urgency to migrate — fields will be supported until a future major version.
+KSail still reads the deprecated fields, and warns when one is set. For Talos, `ksail project init` turns them
+into patch files. `ksail cluster create` and `ksail cluster update` use only the files, so a field without
+its file changes nothing on the nodes.
 
 ## Related Links
 

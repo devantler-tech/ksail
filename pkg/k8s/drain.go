@@ -16,6 +16,11 @@ import (
 // drain budget while the rest of the node waits behind it.
 const drainSkipWaitForDeleteSeconds = 60
 
+// drainEvictionRetryDelay is the pause before a refused eviction is tried again, as in
+// kubectl. Without it, one pod that may not move makes the helper ask the API server
+// without a break until the drain times out.
+const drainEvictionRetryDelay = 5 * time.Second
+
 // NewDrainHelper builds the kubectl drain helper for a node that is about to be
 // rebooted or removed. When disableEviction is true the helper deletes pods directly
 // instead of going through the Eviction API, bypassing PodDisruptionBudgets.
@@ -37,6 +42,7 @@ func NewDrainHelper(
 		Timeout:                         timeout,
 		GracePeriodSeconds:              -1, // use pod's terminationGracePeriodSeconds
 		SkipWaitForDeleteTimeoutSeconds: drainSkipWaitForDeleteSeconds,
+		EvictErrorRetryDelay:            drainEvictionRetryDelay,
 		DisableEviction:                 disableEviction,
 		Out:                             logWriter,
 		ErrOut:                          logWriter,

@@ -17,6 +17,8 @@ The Hetzner provider is ideal when you:
 > [!NOTE]
 > The Hetzner provider supports the **Talos**, **K3s**, and **Vanilla (kubeadm)** distributions. Talos is the default and most battle-tested path; the K3s and Vanilla paths bootstrap standard Linux servers via cloud-init (see [K3s and Vanilla clusters](#k3s-and-vanilla-kubeadm-clusters) below). For local Docker-based clusters, see the [Docker Provider](/providers/docker/) or the [Talos distribution guide](/distributions/talos/).
 
+If you're choosing a tool for Hetzner, [compare KSail with Terraform modules, hetzner-k3s and Cluster API](/providers/hetzner-comparison/).
+
 ## Prerequisites
 
 1. **Hetzner Cloud account** — Sign up at [hetzner.com/cloud](https://www.hetzner.com/cloud/)
@@ -532,6 +534,8 @@ If volumes are rebuilding, Longhorn is already moving the copies away, or storag
 After a change to the boot image, which is what the Talos version, the extensions and the kernel arguments are part of, the next `ksail cluster update` tries again. After any other change that needs new servers, such as disk encryption, it does **not**: the servers that are left keep their old setup. Once their storage is safe, drain and delete them yourself, and the autoscaler creates new ones when they are needed.
 
 To let the update continue, have Longhorn [evict the copies](https://longhorn.io/docs/latest/nodes-and-volumes/nodes/disks-or-nodes-eviction/) from the server first. This needs enough free space on other servers. KSail does not check other kinds of storage that live on a server, such as local-path volumes.
+
+**Fixed servers whose type changes.** Changing the type of a fixed worker or control-plane server replaces it. For a worker, KSail creates the new server first and waits until its node is Ready, so your Hetzner project needs room for one more server during the update. If the new server cannot be created, the old worker stays as it was. The new worker never takes the name of a server that Longhorn still has a record of, because Longhorn would not use its disk. If an update stops half-way, the next one removes the worker that is too many: one that is not Ready first, a failed new server before an old one, and otherwise one of the old type. A control plane is removed before its replacement is created. KSail runs the same Longhorn check before draining the node and again before changing etcd membership or deleting the server. If the check finds a needed copy or cannot confirm storage safety within the drain timeout, KSail keeps the server and restores the node's scheduling state if it cordoned the node for this attempt.
 
 > [!NOTE]
 > Recycling drains nodes one at a time, so a strict PodDisruptionBudget can slow or block it. Pods that cannot be evicted within the drain timeout fail the update so the condition surfaces rather than abruptly evicting workloads.

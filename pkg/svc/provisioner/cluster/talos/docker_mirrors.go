@@ -83,6 +83,8 @@ func (p *Provisioner) useClusterMirrors(
 		for host, mirror := range mirrors {
 			setClusterMirror(endpoints, host, mirror)
 		}
+
+		copyLocalRegistry(endpoints, configured[0], registry.LocalRegistryEndpoint(clusterName))
 	})
 	if err != nil {
 		return fmt.Errorf("set the registry mirrors: %w", err)
@@ -205,6 +207,17 @@ func setClusterMirror(endpoints map[string][]string, host string, mirror cluster
 	}
 
 	endpoints[host] = addresses
+}
+
+// copyLocalRegistry gives a new node the addresses that lead to the local registry on the running
+// nodes. KSail adds them when it creates the cluster, so the project files do not have them.
+func copyLocalRegistry(endpoints, running map[string][]string, localRegistry string) {
+	for host, addresses := range running {
+		if _, configured := endpoints[host]; !configured &&
+			slices.Contains(addresses, localRegistry) {
+			endpoints[host] = addresses
+		}
+	}
 }
 
 // mirrorAddress returns the address of the registry container for a host.

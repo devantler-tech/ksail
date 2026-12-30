@@ -147,6 +147,7 @@ export default defineConfig({
             { label: "Installation", link: "/installation/" },
             { label: "Quickstart", link: "/start/quickstart/" },
             { label: "Deliver with GitOps", link: "/start/deliver-with-gitops/" },
+            { label: "Coming from Kind, K3d or talosctl", link: "/start/coming-from-kind-k3d-talosctl/" },
           ],
         },
         {
@@ -223,6 +224,7 @@ export default defineConfig({
                 { label: "Docker", link: "/providers/docker/" },
                 { label: "Kubernetes (Nested)", link: "/providers/kubernetes/" },
                 { label: "Hetzner", link: "/providers/hetzner/" },
+                { label: "Compare Hetzner tools", link: "/providers/hetzner-comparison/" },
                 { label: "Omni (Sidero)", link: "/providers/omni/" },
                 { label: "AWS", link: "/providers/aws/" },
                 { label: "GCP", link: "/providers/gcp/" },

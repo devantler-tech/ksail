@@ -372,7 +372,7 @@ jobs:
               # which only the docs build runs, but not Go generators.
               # Avoid negative patterns — see system-test comment above.
               - 'docs/src/**'
-              # The command check in internal/clidocs reads these four.
+              # The command check in documented_commands_test.go reads these four.
               - 'README.md'
               - 'CONTRIBUTING.md'
               - 'copilot-plugin/skills/ksail/SKILL.md'
@@ -838,7 +838,7 @@ jobs:
       || (github.event_name == 'pull_request'
       && github.event.pull_request.head.repo.full_name == github.repository
       && needs.changes.outputs.govuln-allowlist == 'true')
-    uses: devantler-tech/.github/.github/workflows/validate-go-project.yaml@69d25d729b6e62abb0a724da8d29c4af254aa47e # v28.18.0
+    uses: devantler-tech/.github/.github/workflows/validate-go-project.yaml@4aad542135e234b01cdc62d30ae3dbb1a3b764bf # v28.19.0
     # The canonical defaults make a default-branch run answer "did the check run" rather than
     # "did the diff touch a Go file". On main the branch's green IS the protection
     # signal, so a path filter that skips the suite or the scan leaves main green
@@ -1478,7 +1478,7 @@ jobs:
 
       # The shared Go tests skip pull requests that change only the documentation or the extension.
       - name: 📖 Verify the commands in the documentation and the VS Code extension
-        run: go test ./internal/clidocs -count=1
+        run: go test . ./internal/clidocs -count=1
 
       - name: ❌ Fail if generated files are out of date (fork PR)
         if: >-
@@ -2327,6 +2327,9 @@ jobs:
 
       - name: 🔍 Verify restored cache rejects missing image data
         run: |
+          shellcheck .github/actions/warm-mirror-cache/image-inventory.sh \
+            .github/actions/warm-mirror-cache/image-inventory.test.sh
+          bash .github/actions/warm-mirror-cache/image-inventory.test.sh
           shellcheck .github/actions/warm-mirror-cache/cache-validation.test.sh
           bash .github/actions/warm-mirror-cache/cache-validation.test.sh
           shellcheck .github/actions/warm-mirror-cache/pull-helper-image.sh \
@@ -2358,7 +2361,7 @@ jobs:
       # This job already waits for the producer. Reuse its exact sealed bytes
       # instead of restoring Go modules or compiling again after cache eviction.
       - name: 📥 Restore KSail binary
-        uses: devantler-tech/ksail/.github/actions/restore-ksail-binary@12935d597832bdc089e83dfcb948bd8b9a9c6f8e
+        uses: devantler-tech/ksail/.github/actions/restore-ksail-binary@5ca5fa90ea3c4f613614fd4e8e8ee2e005aacd0f
         with:
           artifact-id: ${{ needs.build-artifact.outputs.artifact-id }}
           binary-sha256: ${{ needs.build-artifact.outputs.binary-sha256 }}
@@ -2666,7 +2669,7 @@ jobs:
         timeout-minutes: 1
         continue-on-error: true
         # Pin the identical published action until actionlint supports $/ references.
-        uses: devantler-tech/ksail/.github/actions/restore-ksail-binary@12935d597832bdc089e83dfcb948bd8b9a9c6f8e
+        uses: devantler-tech/ksail/.github/actions/restore-ksail-binary@5ca5fa90ea3c4f613614fd4e8e8ee2e005aacd0f
         with:
           artifact-id: ${{ needs.build-artifact.outputs.artifact-id }}
           binary-sha256: ${{ needs.build-artifact.outputs.binary-sha256 }}
@@ -2676,7 +2679,7 @@ jobs:
         if: steps.ksail-binary.outcome == 'failure'
         timeout-minutes: 1
         continue-on-error: true
-        uses: devantler-tech/ksail/.github/actions/restore-ksail-binary@12935d597832bdc089e83dfcb948bd8b9a9c6f8e
+        uses: devantler-tech/ksail/.github/actions/restore-ksail-binary@5ca5fa90ea3c4f613614fd4e8e8ee2e005aacd0f
         with:
           artifact-id: ${{ needs.build-artifact.outputs.artifact-id }}
           binary-sha256: ${{ needs.build-artifact.outputs.binary-sha256 }}
@@ -2684,7 +2687,7 @@ jobs:
       - name: 🔁 Restore KSail binary a last time
         if: steps.ksail-binary-again.outcome == 'failure'
         timeout-minutes: 20
-        uses: devantler-tech/ksail/.github/actions/restore-ksail-binary@12935d597832bdc089e83dfcb948bd8b9a9c6f8e
+        uses: devantler-tech/ksail/.github/actions/restore-ksail-binary@5ca5fa90ea3c4f613614fd4e8e8ee2e005aacd0f
         with:
           artifact-id: ${{ needs.build-artifact.outputs.artifact-id }}
           binary-sha256: ${{ needs.build-artifact.outputs.binary-sha256 }}
@@ -3328,7 +3331,7 @@ jobs:
         with:
           persist-credentials: false
       - name: 🧹 Free runner disk
-        uses: devantler-tech/ksail/.github/actions/free-disk-space@12935d597832bdc089e83dfcb948bd8b9a9c6f8e
+        uses: devantler-tech/ksail/.github/actions/free-disk-space@5ca5fa90ea3c4f613614fd4e8e8ee2e005aacd0f
       - name: ⚙️ Setup Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
@@ -3420,7 +3423,7 @@ jobs:
     name: Retired repository links
     permissions:
       contents: read
-    uses: devantler-tech/.github/.github/workflows/validate-retired-repo-links.yaml@69d25d729b6e62abb0a724da8d29c4af254aa47e # v28.18.0
+    uses: devantler-tech/.github/.github/workflows/validate-retired-repo-links.yaml@4aad542135e234b01cdc62d30ae3dbb1a3b764bf # v28.19.0
 
   check-installed-skills:
     name: Check installed skills
@@ -3428,14 +3431,14 @@ jobs:
     permissions:
       contents: read
       pull-requests: read
-    uses: devantler-tech/.github/.github/workflows/check-installed-skills.yaml@69d25d729b6e62abb0a724da8d29c4af254aa47e # v28.18.0
+    uses: devantler-tech/.github/.github/workflows/check-installed-skills.yaml@4aad542135e234b01cdc62d30ae3dbb1a3b764bf # v28.19.0
 
   megalinter:
     name: MegaLinter
     if: ${{ !inputs.run_local_recovery_trial }}
     permissions:
       contents: read
-    uses: devantler-tech/.github/.github/workflows/validate-megalinter.yaml@69d25d729b6e62abb0a724da8d29c4af254aa47e # v28.18.0
+    uses: devantler-tech/.github/.github/workflows/validate-megalinter.yaml@4aad542135e234b01cdc62d30ae3dbb1a3b764bf # v28.19.0
     with:
       flavor: go
       use-current-actionlint: true
@@ -3492,7 +3495,7 @@ jobs:
       ]
     if: ${{ always() }}
     steps:
-      - uses: devantler-tech/.github/actions/aggregate-job-checks@69d25d729b6e62abb0a724da8d29c4af254aa47e # v28.18.0
+      - uses: devantler-tech/.github/actions/aggregate-job-checks@4aad542135e234b01cdc62d30ae3dbb1a3b764bf # v28.19.0
         with:
           check-workflow-startup: ${{ contains(fromJSON('["pull_request","push","merge_group"]'), github.event_name) }}
           job-results: >-
