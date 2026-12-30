@@ -136,6 +136,80 @@ func TestSnapshotManager_EnsureTalosSnapshot_DownloadFailureOutlastingTheBound(t
 	)
 }
 
+// errNoRoom is what the uploader reports when Hetzner cannot place the temporary server.
+func errNoRoom() error {
+	return fmt.Errorf("creating the temporary server failed: %w", hcloud.Error{
+		Code: hcloud.ErrorCodeResourceUnavailable, Message: "error during placement",
+	})
+}
+
+// errNoRoomLater is the same failure, reported after Hetzner accepted the server.
+func errNoRoomLater() error {
+	return fmt.Errorf("creating the temporary server failed: %w", hcloud.ActionError{
+		Code: "resource_unavailable", Message: "error during placement",
+	})
+}
+
+func (u *sequenceUploader) locations() []string {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+
+	names := make([]string, 0, len(u.calls))
+	for _, call := range u.calls {
+		names = append(names, call.Location.Name)
+	}
+
+	return names
+}
+
+func TestSnapshotManager_EnsureTalosSnapshot_BuildsWhereThereIsRoom(t *testing.T) {
+	t.Parallel()
+
+	uploader := &sequenceUploader{results: []uploadOutcome{
+		{err: errNoRoom()},
+		{err: errNoRoomLater()},
+		{image: &hcloud.Image{ID: 77}},
+	}}
+	api := &buildResourcesAPI{}
+	client := newBuildResourcesAPI(t, api)
+
+	var logBuf bytes.Buffer
+
+	manager := hetzner.NewSnapshotManagerWithUploaderForTest(client, uploader, &logBuf)
+
+	imageID, err := manager.EnsureTalosSnapshot(
+		t.Context(), "retry-cluster", "v1.9.0", "abc123", nil,
+	)
+
+	require.NoError(t, err)
+	assert.Equal(t, int64(77), imageID)
+	assert.Equal(t, []string{"fsn1", "nbg1", "hel1"}, uploader.locations())
+	assert.ElementsMatch(
+		t,
+		[]string{buildServerPath, buildSSHKeyPath, buildServerPath, buildSSHKeyPath},
+		api.deletedPaths(),
+		"what each failed attempt left is deleted before the next location",
+	)
+	assert.Contains(t, logBuf.String(), "no room for the temporary server in fsn1")
+}
+
+func TestSnapshotManager_EnsureTalosSnapshot_NoRoomAnywhere(t *testing.T) {
+	t.Parallel()
+
+	uploader := &sequenceUploader{results: []uploadOutcome{{err: errNoRoom()}}}
+	client := newBuildResourcesAPI(t, &buildResourcesAPI{})
+	manager := hetzner.NewSnapshotManagerWithUploaderForTest(client, uploader, nil)
+
+	_, err := manager.EnsureTalosSnapshot(t.Context(), "retry-cluster", "v1.9.0", "abc123", nil)
+
+	require.ErrorIs(t, err, hetzner.ErrSnapshotBuildFailed)
+	assert.Equal(t, []string{"fsn1", "nbg1", "hel1"}, uploader.locations())
+
+	for _, location := range uploader.locations() {
+		require.ErrorContains(t, err, "in "+location+": creating the temporary server failed")
+	}
+}
+
 func TestSnapshotManager_EnsureTalosSnapshot_DoesNotRetryOtherFailures(t *testing.T) {
 	t.Parallel()
 
