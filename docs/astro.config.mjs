@@ -224,6 +224,7 @@ export default defineConfig({
                 { label: "Docker", link: "/providers/docker/" },
                 { label: "Kubernetes (Nested)", link: "/providers/kubernetes/" },
                 { label: "Hetzner", link: "/providers/hetzner/" },
+                { label: "Compare Hetzner tools", link: "/providers/hetzner-comparison/" },
                 { label: "Omni (Sidero)", link: "/providers/omni/" },
                 { label: "AWS", link: "/providers/aws/" },
                 { label: "GCP", link: "/providers/gcp/" },

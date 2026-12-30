@@ -465,3 +465,35 @@ func TestApplyOIDCPatches_CAFileAddsArgAndMounts(t *testing.T) {
 	mount := kindConfig.Nodes[0].ExtraMounts[0]
 	assert.Equal(t, v1alpha1.OIDCCAContainerPath, mount.ContainerPath)
 }
+
+// TestApplyOIDCPatches_KeepsTheIssuerInTheConfig checks that an issuer from kind.yaml stays the only
+// one, however it is written there.
+func TestApplyOIDCPatches_KeepsTheIssuerInTheConfig(t *testing.T) {
+	t.Parallel()
+
+	const written = "kind: ClusterConfiguration\napiServer:\n  extraArgs:\n" +
+		"    - name: oidc-issuer-url\n      value: https://own.example.com\n"
+
+	jsonPatch := kindv1alpha4.PatchJSON6902{
+		Group: "kubeadm.k8s.io", Version: "v1beta4", Kind: "ClusterConfiguration",
+		Patch: `[{"op":"add","path":"/apiServer/extraArgs/-","value":{"name":"oidc-issuer-url"}}]`,
+	}
+
+	for name, config := range map[string]kindv1alpha4.Cluster{
+		"on the cluster": {KubeadmConfigPatches: []string{written}},
+		"on a node": {Nodes: []kindv1alpha4.Node{{
+			Role: kindv1alpha4.ControlPlaneRole, KubeadmConfigPatches: []string{written},
+		}}},
+		"as a JSON patch": {KubeadmConfigPatchesJSON6902: []kindv1alpha4.PatchJSON6902{jsonPatch}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			want := config.DeepCopy()
+			oidc := &v1alpha1.OIDCSpec{IssuerURL: "https://dex.example.com", ClientID: "ksail"}
+
+			require.NoError(t, kind.ApplyOIDCPatches(&config, oidc))
+			assert.Equal(t, want, &config)
+		})
+	}
+}

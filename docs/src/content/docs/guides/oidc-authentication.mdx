@@ -118,10 +118,12 @@ Each distribution handles this differently:
 
 | Distribution | Mechanism |
 |-------------|-----------|
-| **Vanilla** (Kind) | kubeadm `ClusterConfiguration` patch with `apiServer.extraArgs` |
+| **Vanilla** (Kind) | kubeadm `ClusterConfiguration` patch with `apiServer.extraArgs`. `project init` writes it to `kind.yaml`, and `cluster create` adds it when `kind.yaml` names no issuer. |
 | **K3s** (K3d) | `--kube-apiserver-arg=--oidc-*` flags |
 | **Talos** | `project init` writes `KubeAuthenticationConfig` when you pin Talos 1.14 or newer. An earlier version or no pin produces a `cluster.apiServer.extraArgs` patch. |
 | **VCluster** | `controlPlane.distro.k8s.apiServer.extraArgs` Helm values |
+
+For K3s, VCluster and Talos, `project init` writes these settings to the distribution's own configuration. If you add `spec.cluster.oidc` to `ksail.yaml` later, add them there too. Vanilla and K3s clusters on Hetzner don't get them yet.
 
 Talos uses native patches for the API server. KSail warns that `spec.cluster.oidc` is deprecated on Talos, but it still reads that section to add the OIDC user and context. If you use only a Talos patch, configure the [kubeconfig entries](#kubeconfig-layout) yourself.
 
@@ -209,7 +211,7 @@ spec:
 ```
 
 Set `caFile` to the CA certificate on your computer. KSail makes it available to the API server as follows.
-- **Kind/Vanilla**: Mounted as a read-only `extraMount` into all nodes at `/etc/kubernetes/pki/oidc-ca.crt`
+- **Kind/Vanilla**: Mounted as a read-only `extraMount` into all nodes at `/etc/kubernetes/pki/oidc-ca.crt`. A Vanilla cluster on the Kubernetes provider can't use `caFile`
 - **K3d/K3s**: Mounted as a volume into server nodes at `/etc/kubernetes/pki/oidc-ca.crt`
 - **Talos**: The structured authentication patch embeds the CA. The legacy patch uses `machine.files`.
 - **VCluster**: The control plane pod uses a `hostPath` volume. The host Kubernetes node must already have `/etc/kubernetes/pki/oidc-ca.crt`.
