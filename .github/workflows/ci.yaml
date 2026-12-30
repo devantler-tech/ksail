@@ -838,7 +838,7 @@ jobs:
       || (github.event_name == 'pull_request'
       && github.event.pull_request.head.repo.full_name == github.repository
       && needs.changes.outputs.govuln-allowlist == 'true')
-    uses: devantler-tech/.github/.github/workflows/validate-go-project.yaml@a1cb0d83493c0f146879ef580c169a7868c61ff1 # v28.9.0
+    uses: devantler-tech/.github/.github/workflows/validate-go-project.yaml@69d25d729b6e62abb0a724da8d29c4af254aa47e # v28.18.0
     # The canonical defaults make a default-branch run answer "did the check run" rather than
     # "did the diff touch a Go file". On main the branch's green IS the protection
     # signal, so a path filter that skips the suite or the scan leaves main green
@@ -3420,7 +3420,7 @@ jobs:
     name: Retired repository links
     permissions:
       contents: read
-    uses: devantler-tech/.github/.github/workflows/validate-retired-repo-links.yaml@a1cb0d83493c0f146879ef580c169a7868c61ff1 # v28.9.0
+    uses: devantler-tech/.github/.github/workflows/validate-retired-repo-links.yaml@69d25d729b6e62abb0a724da8d29c4af254aa47e # v28.18.0
 
   check-installed-skills:
     name: Check installed skills
@@ -3428,14 +3428,14 @@ jobs:
     permissions:
       contents: read
       pull-requests: read
-    uses: devantler-tech/.github/.github/workflows/check-installed-skills.yaml@d2bae75adeb1fab449054fa54f63bb6eb3f90c6b # v28.14.3
+    uses: devantler-tech/.github/.github/workflows/check-installed-skills.yaml@69d25d729b6e62abb0a724da8d29c4af254aa47e # v28.18.0
 
   megalinter:
     name: MegaLinter
     if: ${{ !inputs.run_local_recovery_trial }}
     permissions:
       contents: read
-    uses: devantler-tech/.github/.github/workflows/validate-megalinter.yaml@a1cb0d83493c0f146879ef580c169a7868c61ff1 # v28.9.0
+    uses: devantler-tech/.github/.github/workflows/validate-megalinter.yaml@69d25d729b6e62abb0a724da8d29c4af254aa47e # v28.18.0
     with:
       flavor: go
       use-current-actionlint: true
