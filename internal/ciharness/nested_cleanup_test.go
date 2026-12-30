@@ -18,10 +18,11 @@ printf 'kubectl %s\n' "$*" >> "$FIXTURE_CALLS"
 if [[ "${1:-}" == --context ]]; then
   if [[ "$2" != fixture-host ]]; then
     case "$2" in
-      kind-nested-vanilla|k3k-nested-k3s|vcluster-nested-vcluster|admin@nested-talos|kwok-nested-kwok) ;;
+      kind-nested-vanilla|k3k-nested-k3s|vcluster-nested-vcluster|admin@nested-talos|kwok-nested-kwok)
+        if [[ "$3 ${4:-}" == 'config view' ]]; then echo https://203.0.113.7:31234; exit 0; fi
+        ;;
       *) exit 99 ;;
     esac
-    if [[ "$3 ${4:-}" == 'config view' ]]; then echo https://203.0.113.7:31234; exit 0; fi
     [[ "$3 ${4:-}" == 'get --raw=/readyz' ]] || exit 99
     case "$FIXTURE_MODE" in
       ready-error) echo 'fixture nested API unreachable' >&2; exit 1 ;;
