@@ -48,7 +48,11 @@ func Missing(cmd *cobra.Command, ctx *Context, localDeps Dependencies) (bool, er
 		func(manager *dockerclient.RegistryManager, name string) error {
 			var err error
 
-			ready, err = manager.IsContainerRunningOnNetwork(cmd.Context(), name, regCtx.networkName)
+			ready, err = manager.IsContainerRunningOnNetwork(
+				cmd.Context(),
+				name,
+				regCtx.networkName,
+			)
 			if err != nil {
 				return fmt.Errorf("look for registry %s: %w", name, err)
 			}

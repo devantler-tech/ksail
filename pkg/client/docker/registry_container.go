@@ -106,7 +106,8 @@ func (rm *RegistryManager) IsContainerRunningOnNetwork(
 	name, networkName string,
 ) (bool, error) {
 	found, exists, err := rm.containerByName(ctx, name)
-	if err != nil || !exists || found.State != container.StateRunning || found.NetworkSettings == nil {
+	if err != nil || !exists || found.State != container.StateRunning ||
+		found.NetworkSettings == nil {
 		return false, err
 	}
 
