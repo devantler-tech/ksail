@@ -65,10 +65,9 @@ After you change a manifest, repeat `push` and `reconcile`.
 
 For K3d, use `--distribution K3s`. For Talos, use `--distribution Talos`. The other commands stay the same.
 
-:::caution[Your own images]
-The registry delivers your manifests to Flux. A pod can't pull an image that you pushed to `localhost:5050` yet:
-see [issue 9557](https://github.com/devantler-tech/ksail/issues/9557). The setup with Kind alone, as in its own guide, does support that,
-so keep it for now if you build images on your computer.
+:::tip[Your own images]
+Push an image to `localhost:5050` and use the same address in your manifests:
+[Registry management](/guides/registry-management/) shows the steps.
 :::
 
 ## What happens to your files
