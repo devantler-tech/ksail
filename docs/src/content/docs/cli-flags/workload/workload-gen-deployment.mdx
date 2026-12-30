@@ -37,6 +37,7 @@ Flags:
       --dry-run string[="unchanged"]               Must be "none", "server", or "client". If client strategy, only print the object that would be sent, without sending it. If server strategy, submit server-side request without persisting the resource. (default "none")
       --field-manager string                       Name of the manager used to track field ownership. (default "kubectl-create")
       --image strings                              Image names to run. A deployment can have multiple images set for multi-container pod.
+  -n, --namespace string                           Namespace for the generated resource
   -o, --output string                              Output format. One of: (json, yaml, kyaml, name, go-template, go-template-file, template, templatefile, jsonpath, jsonpath-as-json, jsonpath-file).
       --port int32                                 The containerPort that this deployment exposes. (default -1)
   -r, --replicas int32                             Number of replicas to create. Default is 1. (default 1)
