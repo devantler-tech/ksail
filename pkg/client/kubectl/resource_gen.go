@@ -124,7 +124,8 @@ func (c *Client) newResourceCmd(resourceType string, namespaced bool) (*cobra.Co
 	wrapperCmd.SetErr(c.ioStreams.ErrOut)
 
 	if namespaced {
-		wrapperCmd.PersistentFlags().StringP("namespace", "n", "", "Namespace for the generated resource")
+		wrapperCmd.PersistentFlags().
+			StringP("namespace", "n", "", "Namespace for the generated resource")
 	}
 
 	// If the resource has subcommands (like secret/service), recursively copy them
