@@ -116,14 +116,14 @@ func TestMissingReportsAFailedCheck(t *testing.T) {
 	assert.False(t, missing)
 }
 
-type recordingService struct {
+type attachedService struct {
 	registry.Service
 
 	created  registry.CreateOptions
 	networks []string
 }
 
-func (s *recordingService) Create(
+func (s *attachedService) Create(
 	_ context.Context,
 	opts registry.CreateOptions,
 ) (v1alpha1.OCIRegistry, error) {
@@ -132,7 +132,7 @@ func (s *recordingService) Create(
 	return v1alpha1.OCIRegistry{}, nil
 }
 
-func (s *recordingService) Start(
+func (s *attachedService) Start(
 	_ context.Context,
 	opts registry.StartOptions,
 ) (v1alpha1.OCIRegistry, error) {
@@ -153,7 +153,7 @@ func TestAddToExistingClusterCreatesAndAttachesTheRegistry(t *testing.T) {
 		t.Run(string(distribution), func(t *testing.T) {
 			t.Parallel()
 
-			service := &recordingService{}
+			service := &attachedService{}
 			deps := depsWithContainers(t, nil, nil)
 			deps.ServiceFactory = func(registry.Config) (registry.Service, error) {
 				return service, nil
