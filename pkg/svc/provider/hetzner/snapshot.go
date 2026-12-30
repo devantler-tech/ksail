@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/apricote/hcloud-upload-image/hcloudimages"
+	"github.com/devantler-tech/ksail/v7/pkg/apis/cluster/v1alpha1"
 	"github.com/devantler-tech/ksail/v7/pkg/client/netretry"
 	"github.com/hetznercloud/hcloud-go/v2/hcloud"
 )
@@ -140,7 +141,7 @@ func (sm *SnapshotManager) EnsureTalosSnapshot(
 
 	buildID := rand.Text()
 
-	image, err := sm.buildSnapshotRetryingDownload(ctx, buildID, hcloudimages.UploadOptions{
+	image, err := sm.buildSnapshotAnywhere(ctx, buildID, hcloudimages.UploadOptions{
 		ImageURL:         imageURL,
 		ImageCompression: hcloudimages.CompressionXZ,
 		Architecture:     hcloud.ArchitectureX86,
@@ -227,6 +228,52 @@ func (sm *SnapshotManager) findExistingSnapshot(
 	}
 
 	return 0, nil
+}
+
+// buildSnapshotAnywhere builds the snapshot in the first location that has room for the
+// temporary server. The uploader knows only one location, and a snapshot serves every
+// location, so a full one is no reason to fail the whole create or update. Only a placement
+// error moves on. What the failed attempt may have left is deleted first, and if that fails
+// the build stops, so two temporary servers never run at the same time.
+func (sm *SnapshotManager) buildSnapshotAnywhere(
+	ctx context.Context,
+	buildID string,
+	opts hcloudimages.UploadOptions,
+) (*hcloud.Image, error) {
+	locations := append(
+		[]string{v1alpha1.DefaultHetznerLocation},
+		v1alpha1.DefaultHetznerFallbackLocations()...,
+	)
+
+	var failures []error
+
+	for _, location := range locations {
+		opts.Location = &hcloud.Location{Name: location}
+
+		image, err := sm.buildSnapshotRetryingDownload(ctx, buildID, opts)
+		if err == nil {
+			return image, nil
+		}
+
+		failures = append(failures, fmt.Errorf("in %s: %w", location, err))
+
+		if ctx.Err() != nil || !IsPlacementError(err) {
+			break
+		}
+
+		_, _ = fmt.Fprintf(sm.logWriter,
+			"  Hetzner has no room for the temporary server in %s\n", location,
+		)
+
+		cleanupErr := sm.deleteBuildResources(ctx, buildID)
+		if cleanupErr != nil {
+			failures = append(failures, cleanupErr)
+
+			break
+		}
+	}
+
+	return nil, errors.Join(failures...)
 }
 
 // buildSnapshotRetryingDownload runs the snapshot build and repeats it, up to
