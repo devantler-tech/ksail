@@ -372,7 +372,7 @@ jobs:
               # which only the docs build runs, but not Go generators.
               # Avoid negative patterns — see system-test comment above.
               - 'docs/src/**'
-              # The command check in internal/clidocs reads these four.
+              # The command check in documented_commands_test.go reads these four.
               - 'README.md'
               - 'CONTRIBUTING.md'
               - 'copilot-plugin/skills/ksail/SKILL.md'
@@ -1478,7 +1478,7 @@ jobs:
 
       # The shared Go tests skip pull requests that change only the documentation or the extension.
       - name: 📖 Verify the commands in the documentation and the VS Code extension
-        run: go test ./internal/clidocs -count=1
+        run: go test . ./internal/clidocs -count=1
 
       - name: ❌ Fail if generated files are out of date (fork PR)
         if: >-

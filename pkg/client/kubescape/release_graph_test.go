@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -20,7 +19,7 @@ import (
 )
 
 // goListPackageFields limits `go list -json` to the fields goListPackage reads: the full record is
-// about 69 MB per module and platform, and the audit lists ten of them.
+// about 69 MB per module and platform.
 const goListPackageFields = "ImportPath,Name,Dir,Standard,Module,GoFiles,CgoFiles,SFiles,CFiles,HFiles," +
 	"CXXFiles,MFiles,FFiles,SwigFiles,SwigCXXFiles,SysoFiles,EmbedFiles,IgnoredGoFiles,Imports"
 
@@ -151,31 +150,17 @@ func listDependencyEntry(
 }
 
 func (listing dependencyListing) run(ctx context.Context) ([]goListPackage, error) {
-	//nolint:gosec // G204: a fixed go subcommand; tags come from moduleBuildTags.
-	cmd := exec.CommandContext(
-		ctx,
-		"go",
-		"list",
-		"-deps",
-		"-mod=readonly",
-		"-tags="+listing.tags,
-		"-json="+goListPackageFields,
-		listing.entry,
-	)
-	cmd.Dir = listing.moduleDir
-
-	cmd.Env = auditGoEnv(
+	env := auditGoEnv(
 		"GOOS="+listing.target.goos, "GOARCH="+listing.target.goarch, "CGO_ENABLED="+listing.cgo,
 	)
 
-	var stderr bytes.Buffer
-
-	cmd.Stderr = &stderr
-
-	out, err := cmd.Output()
+	out, err := runGoCommandWithEnv(
+		ctx, listing.moduleDir, env,
+		"list", "-deps", "-mod=readonly", "-tags="+listing.tags,
+		"-json="+goListPackageFields, listing.entry,
+	)
 	if err != nil {
-		return nil, fmt.Errorf("list dependency packages for %s: %w\n%s", listing.target, err,
-			boundGoStderr(stderr.String(), goCommandStderrLimit))
+		return nil, fmt.Errorf("list dependency packages for %s: %w", listing.target, err)
 	}
 
 	var packages []goListPackage
