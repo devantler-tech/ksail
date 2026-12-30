@@ -99,6 +99,26 @@ func (rm *RegistryManager) GetContainerPort(
 	return 0, ErrRegistryPortNotFound
 }
 
+// IsContainerOnNetwork reports whether a container with the given exact name exists and is attached to
+// the network. Like GetContainerPort, it does not require KSail labels.
+func (rm *RegistryManager) IsContainerOnNetwork(
+	ctx context.Context,
+	name, networkName string,
+) (bool, error) {
+	containers, err := rm.listContainersByNameOnly(ctx, name)
+	if err != nil {
+		return false, fmt.Errorf("failed to list containers: %w", err)
+	}
+
+	if len(containers) == 0 || containers[0].NetworkSettings == nil {
+		return false, nil
+	}
+
+	_, attached := containers[0].NetworkSettings.Networks[networkName]
+
+	return attached, nil
+}
+
 // Container management helpers.
 
 // listRegistryContainersByFilter lists all containers (running and stopped) matching

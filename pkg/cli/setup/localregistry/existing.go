@@ -2,7 +2,6 @@ package localregistry
 
 import (
 	"context"
-	"errors"
 	"fmt"
 
 	"github.com/devantler-tech/ksail/v7/pkg/apis/cluster/v1alpha1"
@@ -27,16 +26,24 @@ func usesContainer(ctx *Context) bool {
 		!spec.LocalRegistry.IsExternal()
 }
 
-// Missing reports whether the configuration asks for a registry container that does not exist.
-// That is the case for a cluster that another tool created, and for one that KSail created before
-// the registry was configured.
+func contextOf(ctx *Context) registryContext {
+	return newRegistryContext(
+		ctx.ClusterCfg, ctx.KindConfig, ctx.K3dConfig, ctx.TalosConfig, ctx.VClusterConfig,
+	)
+}
+
+// Missing reports whether the configuration asks for a registry container that does not exist, or that
+// is not attached to the network of the cluster. That is the case for a cluster that another tool
+// created, for one that KSail created before the registry was configured, and after an update that
+// stopped between creating the container and attaching it.
 func Missing(cmd *cobra.Command, ctx *Context, localDeps Dependencies) (bool, error) {
 	if !usesContainer(ctx) {
 		return false, nil
 	}
 
-	name := registry.BuildLocalRegistryName(ClusterName(ctx))
-	missing := false
+	regCtx := contextOf(ctx)
+	name := registry.BuildLocalRegistryName(regCtx.clusterName)
+	attached := false
 
 	err := localDeps.DockerInvoker(cmd, func(dockerClient dockerclient.Client) error {
 		manager, err := dockerclient.NewRegistryManager(dockerClient)
@@ -44,26 +51,19 @@ func Missing(cmd *cobra.Command, ctx *Context, localDeps Dependencies) (bool, er
 			return fmt.Errorf("create registry manager: %w", err)
 		}
 
-		// K3d creates its registry without the labels of KSail, so look for the name only. A
-		// container without a port exists too: it is stopped.
-		_, err = manager.GetContainerPort(cmd.Context(), name, dockerclient.DefaultRegistryPort)
-
-		switch {
-		case errors.Is(err, dockerclient.ErrRegistryNotFound):
-			missing = true
-
-			return nil
-		case err == nil, errors.Is(err, dockerclient.ErrRegistryPortNotFound):
-			return nil
-		default:
+		// K3d creates its registry without the labels of KSail, so this looks for the name only.
+		attached, err = manager.IsContainerOnNetwork(cmd.Context(), name, regCtx.networkName)
+		if err != nil {
 			return fmt.Errorf("look for registry %s: %w", name, err)
 		}
+
+		return nil
 	})
 	if err != nil {
 		return false, fmt.Errorf("check local registry: %w", err)
 	}
 
-	return missing, nil
+	return !attached, nil
 }
 
 // AddToExistingCluster creates the registry container and attaches it to the network of a cluster
@@ -79,9 +79,7 @@ func AddToExistingCluster(
 		return nil
 	}
 
-	regCtx := newRegistryContext(
-		ctx.ClusterCfg, ctx.KindConfig, ctx.K3dConfig, ctx.TalosConfig, ctx.VClusterConfig,
-	)
+	regCtx := contextOf(ctx)
 	regCtx.projectDir = ctx.ProjectDir
 
 	provision := provisionAction(ctx.ClusterCfg)

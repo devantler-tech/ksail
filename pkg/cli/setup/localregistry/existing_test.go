@@ -10,6 +10,7 @@ import (
 	dockerclient "github.com/devantler-tech/ksail/v7/pkg/client/docker"
 	"github.com/devantler-tech/ksail/v7/pkg/svc/provisioner/registry"
 	"github.com/docker/docker/api/types/container"
+	"github.com/docker/docker/api/types/network"
 	k3dtypes "github.com/k3d-io/k3d/v5/pkg/config/types"
 	k3dv1alpha5 "github.com/k3d-io/k3d/v5/pkg/config/v1alpha5"
 	"github.com/spf13/cobra"
@@ -59,7 +60,11 @@ func TestMissing(t *testing.T) {
 
 	const local = "localhost:5050"
 
-	running := []container.Summary{{Ports: []container.Port{{PrivatePort: 5000, PublicPort: 5050}}}}
+	on := func(name string) []container.Summary {
+		return []container.Summary{{NetworkSettings: &container.NetworkSettingsSummary{
+			Networks: map[string]*network.EndpointSettings{name: {}},
+		}}}
+	}
 
 	tests := map[string]struct {
 		distribution v1alpha1.Distribution
@@ -70,10 +75,12 @@ func TestMissing(t *testing.T) {
 	}{
 		"no container":         {v1alpha1.DistributionVanilla, v1alpha1.ProviderDocker, local, nil, true},
 		"no container for K3d": {v1alpha1.DistributionK3s, v1alpha1.ProviderDocker, local, nil, true},
-		"running":              {v1alpha1.DistributionK3s, v1alpha1.ProviderDocker, local, running, false},
-		"stopped": {
-			v1alpha1.DistributionVanilla, v1alpha1.ProviderDocker, local,
-			[]container.Summary{{State: "exited"}}, false,
+		"attached": {
+			v1alpha1.DistributionK3s, v1alpha1.ProviderDocker, local, on("k3d-shop"), false,
+		},
+		// An update stopped before it attached the container.
+		"only on another network": {
+			v1alpha1.DistributionVanilla, v1alpha1.ProviderDocker, local, on("bridge"), true,
 		},
 		"not configured": {v1alpha1.DistributionVanilla, v1alpha1.ProviderDocker, "", nil, false},
 		"external": {
@@ -149,7 +156,7 @@ func TestAddToExistingClusterCreatesAndAttachesTheRegistry(t *testing.T) {
 		v1alpha1.DistributionK3s:     "k3d-shop",
 	}
 
-	for distribution, network := range tests {
+	for distribution, networkName := range tests {
 		t.Run(string(distribution), func(t *testing.T) {
 			t.Parallel()
 
@@ -169,7 +176,7 @@ func TestAddToExistingClusterCreatesAndAttachesTheRegistry(t *testing.T) {
 			require.NoError(t, err)
 			assert.Equal(t, "shop-local-registry", service.created.Name)
 			assert.Equal(t, 5050, service.created.Port)
-			assert.Equal(t, network, service.networks[len(service.networks)-1])
+			assert.Equal(t, networkName, service.networks[len(service.networks)-1])
 		})
 	}
 }
