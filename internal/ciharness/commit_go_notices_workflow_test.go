@@ -94,13 +94,12 @@ func TestCommitGoNoticesUsesOnlyTheAdmittedHead(t *testing.T) {
 	assert.Equal(t, "admit-head", admission.ID)
 	assert.Empty(t, admission.If)
 	assert.False(t, admission.ContinueOnError)
-	assert.Equal(t, map[string]string{
-		"GH_TOKEN":     "${{ github.token }}",
-		"REPO":         "${{ github.repository }}",
-		"BRANCH":       "${{ github.ref_name }}",
-		"DISPATCH_SHA": "${{ github.sha }}",
-		"HEAD_SHA":     "${{ inputs.head }}",
-	}, admission.Env)
+	assert.Len(t, admission.Env, 5)
+	assert.Equal(t, "${{ github.token }}", admission.Env["GH_TOKEN"])
+	assert.Equal(t, "${{ github.repository }}", admission.Env["REPO"])
+	assert.Equal(t, "${{ github.ref_name }}", admission.Env["BRANCH"])
+	assert.Equal(t, "${{ github.sha }}", admission.Env["DISPATCH_SHA"])
+	assert.Equal(t, "${{ inputs.head }}", admission.Env["HEAD_SHA"])
 
 	commit := findHarnessStep(t, steps, "📤 Commit the regenerated notices")
 	assert.Equal(t, "${{ github.ref_name }}", commit.Env["BRANCH"])
@@ -130,9 +129,7 @@ type noticeHeadFixture struct {
 	wantError string
 }
 
-func TestCommitGoNoticesChecksTheSynchronizedHead(t *testing.T) {
-	t.Parallel()
-
+func noticeHeadFixtures() []noticeHeadFixture {
 	const (
 		branchCall  = "branch\n"
 		commitCalls = branchCall + "commit\n"
@@ -140,16 +137,7 @@ func TestCommitGoNoticesChecksTheSynchronizedHead(t *testing.T) {
 		badMerge    = "not a signed synchronization of the dispatched commit"
 	)
 
-	requireTestExecutable(t, "bash")
-	jq, err := exec.LookPath("jq")
-	require.NoError(t, err, "the admission fixture needs jq")
-	bin := t.TempDir()
-	require.NoError(t, os.Symlink(jq, filepath.Join(bin, "jq")))
-	writeExecutableStub(t, filepath.Join(bin, "gh"), noticeHeadGitHubFixture)
-	steps := readCIWorkflow(t, noticeWriterWorkflow).Jobs["commit"].Steps
-	admission := findHarnessStep(t, steps, noticeHeadAdmission)
-
-	for _, fixture := range []noticeHeadFixture{
+	return []noticeHeadFixture{
 		{name: "unchanged dispatch head", head: noticeDispatchSHA, wantCalls: branchCall},
 		{name: "signed merge with main advanced", head: noticeMergeSHA, wantCalls: mainCalls},
 		{
@@ -186,7 +174,22 @@ func TestCommitGoNoticesChecksTheSynchronizedHead(t *testing.T) {
 			env: []string{"FIXTURE_STATUS=diverged"}, wantCalls: mainCalls,
 			wantError: "synchronization base is not on main",
 		},
-	} {
+	}
+}
+
+func TestCommitGoNoticesChecksTheSynchronizedHead(t *testing.T) {
+	t.Parallel()
+
+	requireTestExecutable(t, "bash")
+	jq, err := exec.LookPath("jq")
+	require.NoError(t, err, "the admission fixture needs jq")
+	bin := t.TempDir()
+	require.NoError(t, os.Symlink(jq, filepath.Join(bin, "jq")))
+	writeExecutableStub(t, filepath.Join(bin, "gh"), noticeHeadGitHubFixture)
+	steps := readCIWorkflow(t, noticeWriterWorkflow).Jobs["commit"].Steps
+	admission := findHarnessStep(t, steps, noticeHeadAdmission)
+
+	for _, fixture := range noticeHeadFixtures() {
 		t.Run(fixture.name, func(t *testing.T) {
 			t.Parallel()
 			checkNoticeHeadFixture(t, admission.Run, bin, fixture)
