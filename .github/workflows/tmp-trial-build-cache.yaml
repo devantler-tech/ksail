@@ -1,0 +1,53 @@
+name: trial build cache fallback
+on:
+  push:
+    branches: [kagent/tmp-trial-build-cache]
+permissions: {}
+jobs:
+  coverage:
+    name: trial (${{ matrix.fallback }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        fallback: [none, main]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: |
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/share/boost /usr/share/swift /opt/hostedtoolcache/CodeQL || true
+          mkdir -p "$RUNNER_TEMP/go-tmp"; echo "GOTMPDIR=$RUNNER_TEMP/go-tmp" >> "$GITHUB_ENV"
+      - id: go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - id: p
+        run: |
+          echo "mod=$(go env GOMODCACHE)" >> "$GITHUB_OUTPUT"
+          echo "build=$(go env GOCACHE)" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.p.outputs.mod }}
+          key: go-mod-v1-Linux-X64-.-trial
+          restore-keys: go-mod-v1-Linux-X64-.-
+      - if: matrix.fallback == 'main'
+        id: b
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.p.outputs.build }}
+          key: go-build-v1-Linux-X64-${{ steps.go.outputs.go-version }}-.-coverage-trial
+          restore-keys: go-build-v1-Linux-X64-${{ steps.go.outputs.go-version }}-.-coverage-
+      - run: |
+          echo "matched: ${MATCHED}"; go env -w GOTOOLCHAIN=go1.26.0+auto; go mod download
+          start=$SECONDS
+          status=0
+          go test -timeout 20m -race -coverprofile=coverage.txt -covermode=atomic ./... > out.txt 2>&1 || status=$?
+          echo "TRIAL seconds=$((SECONDS-start)) exit=$status cached=$(grep -c '(cached)' out.txt) packages=$(grep -c '^ok' out.txt)"
+          grep -E '^(FAIL|---)' out.txt | head -20 || true
+        env:
+          MATCHED: ${{ steps.b.outputs.cache-matched-key }}
