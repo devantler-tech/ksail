@@ -15,7 +15,6 @@ One CLI to create Kubernetes clusters on your laptop or in the cloud and deploy 
 
 - **Cloud Explorer Integration**: KSail clusters appear under **KSail** in the Kubernetes extension's Clouds view with status icons and context menus
 - **Cluster Explorer** shows a KSail label and the cluster status when known.
-- **Create Cluster** opens a wizard in the Kubernetes extension. The choices ship with the KSail extension.
 - **Interactive Wizards**: Step-by-step configuration for init and create operations
 - **Command Palette**: Full access to cluster lifecycle operations (init, create, update, start, stop, switch, backup, restore, delete, connect)
 - **Keyboard Shortcuts**: Quick access to common operations
