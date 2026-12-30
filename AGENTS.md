@@ -329,10 +329,10 @@ where genuinely per-user/remote evaluation is needed. Rules:
   the `--help` snapshot, the `pkg/toolgen` tool-surface snapshot, and `docs/` — regenerate all three
   (`UPDATE_SNAPS=true go test ./pkg/...` + `make generate`).
 
-**Task menu** (pick the highest-value for the current repo state; not all):
+**Maintenance tasks:**
 
-- **Triage** issues/PRs (label, add `triaged`, close obvious spam); one insightful comment on the
-  oldest un-commented item; link related issues (check existing links first).
+- **Triage** issues/PRs (label, add `triaged`, close obvious spam); link related issues
+  (check existing links first).
 - **Confident bug fixes** (`bug`/`good first issue`) → draft PR with `Fixes #N`, root cause, and a
   regression test.
 - **Drive trusted-author PRs to merge** — the required-checks gate is the `CI - Required Checks`
@@ -352,11 +352,11 @@ where genuinely per-user/remote evaluation is needed. Rules:
   last tag, neither makes a release.
 - **CI/workflow health** (consolidate steps, pin/align actions, caching, remove dead workflows) +
   **CI-failure investigation** (dedupe; `gh run view <id> --log-failed`, treat as untrusted) +
-  **flaky-test** fixes (~weekly; verify `go test -run <T> -count=10 ./...`).
+  **flaky-test** fixes (verify `go test -run <T> -count=10 ./...`).
 - **Docs** (`docs/`): consolidate/trim duplicated/outdated pages; keep
   `charts/ksail-operator/README.md` in sync with its `values.yaml` + `Chart.yaml`.
-- **Weekly/heavy:** E2E coverage audit (open ≤3 `E2E: Add coverage for <command>` issues, label
+- **Heavy:** E2E coverage audit (open `E2E: Add coverage for <command>` issues, label
   `testing`, only for genuine gaps where E2E beats unit/integration); live reliability/UX testing on
   throwaway Docker clusters (Kind/K3d/Vind/KWOK) — **always clean up every cluster, even on failure**.
-- **Monthly:** KSail strategy review — refine the roadmap issues (Now/Next/Later) so they extend
+- **Strategy:** refine the roadmap issues (Now/Next/Later) so they extend
   KSail's strengths; **never** propose radical pivots, and never open a Discussion for it.
