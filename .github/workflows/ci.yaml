@@ -1193,7 +1193,7 @@ jobs:
           persist-credentials: false
 
       - name: Restore the KSail binary built for this change
-        uses: devantler-tech/ksail/.github/actions/restore-ksail-binary@a393ec3605f54040b4c20c4ab717c141d550a60e
+        uses: devantler-tech/ksail/.github/actions/restore-ksail-binary@5ca5fa90ea3c4f613614fd4e8e8ee2e005aacd0f
         with:
           artifact-id: ${{ needs.build-artifact.outputs.artifact-id }}
           binary-sha256: ${{ needs.build-artifact.outputs.binary-sha256 }}
