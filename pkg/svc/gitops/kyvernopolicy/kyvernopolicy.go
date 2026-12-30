@@ -374,6 +374,7 @@ func (e *Engine) EvaluateAdmission(
 
 		if policyContext != nil {
 			response := e.engine.Validate(ctx, policyContext)
+
 			results := collect(ctx, policy, response)
 			if admissionInfo == nil {
 				warnUnknownRequesterExclusions(policyContext, results)

@@ -37,12 +37,14 @@ func requesterCouldExclude(ctx *policycontext.PolicyContext, name string) bool {
 	policy := ctx.Policy()
 	resource := ctx.NewResource()
 	rules := autogen.Default.ComputeRules(policy, resource.GetKind())
+
 	index := slices.IndexFunc(rules, func(rule kyvernov1.Rule) bool { return rule.Name == name })
 	if index < 0 || rules[index].ExcludeResources == nil {
 		return false
 	}
 
 	rule := rules[index]
+
 	possible := rule.DeepCopy()
 	if !broadenSubjectExclusion(possible.ExcludeResources) {
 		return false
@@ -66,6 +68,7 @@ func broadenSubjectExclusion(exclude *kyvernov1.MatchResources) bool {
 	}
 
 	changed := false
+
 	for i := range filters {
 		filter := &filters[i]
 		if broadenSubjectFilter(&filter.UserInfo, &filter.ResourceDescription) {
