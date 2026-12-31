@@ -280,10 +280,8 @@ func friendlyTypeName(fieldType reflect.Type) string {
 		return "string"
 	case reflect.Bool:
 		return "boolean"
-	case reflect.Int32:
-		return "int32"
-	case reflect.Int64:
-		return "int64"
+	case reflect.Int32, reflect.Int64:
+		return fieldType.Kind().String()
 	case reflect.Pointer:
 		return friendlyTypeName(fieldType.Elem())
 	case reflect.Slice:
