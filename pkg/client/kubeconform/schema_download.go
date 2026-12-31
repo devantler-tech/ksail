@@ -67,9 +67,24 @@ type schemaDownloader struct {
 func newSchemaHTTPClient() *http.Client {
 	client := retryablehttp.NewClient()
 	client.RetryMax = schemaDownloadRetries
+	client.CheckRetry = schemaRetryPolicy
 	client.Logger = nil
 
 	return client.StandardClient()
+}
+
+func schemaRetryPolicy(ctx context.Context, response *http.Response, err error) (bool, error) {
+	retry, policyErr := retryablehttp.DefaultRetryPolicy(ctx, response, err)
+	deadline, bounded := ctx.Deadline()
+	if !retry || !bounded {
+		return retry, policyErr
+	}
+
+	// With ordinary backoff set to zero, only Retry-After supplies a delay. Keep the
+	// HTTP response if the requested wait would consume the rest of the download budget.
+	wait := retryablehttp.DefaultBackoff(0, 0, 0, response)
+
+	return wait <= 0 || wait < time.Until(deadline), policyErr
 }
 
 func (c *Client) newSchemaDownloader(opts *ValidationOptions) *schemaDownloader {
