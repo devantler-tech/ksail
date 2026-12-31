@@ -2163,6 +2163,7 @@ func generatedDocumentation() string {
 		"  -k, --kubeconfig string             Path to kubeconfig file for context cleanup\n",
 		"  -n, --name string                   Name of the cluster to delete\n",
 		"  -p, --provider Provider             Provider to use (Docker, Hetzner, Omni, AWS, GCP, Azure, Kubernetes)\n",
+		"      --recover-api-grant string      Revoke the Hetzner API grant for this exact missing nested namespace\n",
 		"\n",
 		"Global Flags:\n",
 		"      --benchmark[=true|false]      Show per-activity benchmark output\n",

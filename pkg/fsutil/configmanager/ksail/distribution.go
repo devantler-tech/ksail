@@ -188,6 +188,8 @@ func (m *ConfigManager) addCalicoFeatureGatePatch(
 
 // addHetznerPatches injects Hetzner-specific runtime patches into talosManager:
 //   - external cloud provider patch (always, for CCM node initialization)
+//   - kube-proxy NodePort addresses and their Talos firewall rule (when kube-proxy runs and
+//     every server has a Hetzner firewall)
 //   - ingress firewall patches (when IngressFirewall is not Disabled AND patch files
 //     are not already present on disk, to avoid duplicates with init-generated files)
 func (m *ConfigManager) addHetznerPatches(
@@ -199,6 +201,10 @@ func (m *ConfigManager) addHetznerPatches(
 	}
 
 	talosManager.WithAdditionalPatches(externalCloudProviderPatches())
+
+	if m.needsNodePortsOnEveryAddress() {
+		talosManager.WithNodePortsOnEveryAddress()
+	}
 
 	if m.Config.Spec.Provider.Hetzner.IngressFirewall != v1alpha1.IngressFirewallDisabled &&
 		!ingressFirewallPatchFilesExist(patchesDir) {
@@ -215,6 +221,18 @@ func (m *ConfigManager) addHetznerPatches(
 	}
 
 	return nil
+}
+
+// needsNodePortsOnEveryAddress reports whether kube-proxy must serve NodePorts on the public address
+// of the Hetzner servers too. Servers from the Cluster Autoscaler have no Hetzner firewall, so there
+// this would open every NodePort to the internet. Cilium replaces kube-proxy and does not need it.
+func (m *ConfigManager) needsNodePortsOnEveryAddress() bool {
+	cluster := m.Config.Spec.Cluster
+	autoscaled := cluster.Autoscaler.Node.Enabled.IsEnabled() ||
+		cluster.NodeAutoscaling == v1alpha1.NodeAutoscalingEnabled
+
+	return cluster.Provider == v1alpha1.ProviderHetzner && !autoscaled &&
+		cluster.CNI != v1alpha1.CNICilium
 }
 
 // addKubeletCertRotationPatches injects kubelet cert-rotation and CSR-approver patches
@@ -493,6 +511,10 @@ func (m *ConfigManager) cacheTalosConfig() error {
 		versionContract, contractErr := m.talosVersionContract()
 		if contractErr != nil {
 			return contractErr
+		}
+
+		if m.needsNodePortsOnEveryAddress() {
+			patches = talosconfigmanager.NodePortsOnEveryAddress(patches, versionContract)
 		}
 
 		talosConfig, err = talosconfigmanager.NewDefaultConfigsWithExtensions(

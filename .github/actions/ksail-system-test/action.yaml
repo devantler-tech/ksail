@@ -1582,6 +1582,41 @@ runs:
 
     # ── Phase 5 — Debug ──────────────────────────────────────────────
 
+    # A nested API is a NodePort on the host, which Talos' own firewall also filters
+    # (ksail#8411). Print that chain to the job log, where a failed trial can be read
+    # without its artifact: ports and verdicts only, never an address.
+    - name: 🐞 Show the Talos firewall rules of a failed nested trial
+      if: >-
+        failure()
+        && inputs.provider == 'Hetzner'
+        && inputs.distribution == 'Talos'
+        && steps.kubernetes-provider-tests.outcome == 'failure'
+      continue-on-error: true
+      shell: bash
+      run: |
+        set -euo pipefail
+        echo '=== Talos prerouting firewall chain ==='
+        version=$(awk '$1 == "github.com/siderolabs/talos" { print $2 }' "$GITHUB_WORKSPACE/go.mod")
+        [[ "$version" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+        dir="$RUNNER_TEMP/talosctl-${version}"
+        release="https://github.com/siderolabs/talos/releases/download/${version}"
+        mkdir -p "$dir"
+        curl -fsSL --retry 3 --max-time 120 -o "$dir/talosctl-linux-amd64" "$release/talosctl-linux-amd64"
+        curl -fsSL --retry 3 --max-time 30 -o "$dir/sha256sum.txt" "$release/sha256sum.txt"
+        (cd "$dir" && grep -E '  talosctl-linux-amd64$' sha256sum.txt | sha256sum --check --strict --status)
+        chmod 0755 "$dir/talosctl-linux-amd64"
+        node=$(kubectl get nodes -l node-role.kubernetes.io/control-plane --request-timeout=10s \
+          -o 'jsonpath={.items[0].status.addresses[?(@.type=="ExternalIP")].address}' 2>/dev/null)
+        node=${node%% *}
+        [ -n "$node" ]
+        timeout --kill-after=1s 30s "$dir/talosctl-linux-amd64" --talosconfig "$HOME/.talos/config" \
+          -e "$node" -n "$node" get nftableschain prerouting -o json 2>/dev/null |
+          jq -er '"policy=\(.spec.policy)", (.spec.rules[] |
+            "protocol=\(.matchLayer4.protocol // "any")" +
+            " ports=\([.matchLayer4.matchDestinationPort.ranges[]? | "\(.lo)-\(.hi)"] | join(","))" +
+            " states=\([.matchConntrackState.states[]?] | join(","))" +
+            " verdict=\(.verdict)")'
+
     - name: 🐞 Debug Kubernetes failure
       if: >-
         inputs.comprehensive-debug == 'true'

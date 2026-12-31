@@ -18,7 +18,9 @@ printf 'kubectl %s\n' "$*" >> "$FIXTURE_CALLS"
 if [[ "${1:-}" == --context ]]; then
   if [[ "$2" != fixture-host ]]; then
     case "$2" in
-      kind-nested-vanilla|k3k-nested-k3s|vcluster-nested-vcluster|admin@nested-talos|kwok-nested-kwok) ;;
+      kind-nested-vanilla|k3k-nested-k3s|vcluster-nested-vcluster|admin@nested-talos|kwok-nested-kwok)
+        if [[ "$3 ${4:-}" == 'config view' ]]; then echo https://203.0.113.7:31234; exit 0; fi
+        ;;
       *) exit 99 ;;
     esac
     if [[ "$3 ${4:-} ${5:-} ${6:-} ${7:-}" == '-n kube-system rollout status deployment/coredns' ]]; then
@@ -404,6 +406,7 @@ func nestedCleanupEnvironment(t *testing.T, dir, mode string) []string {
 		"PATH="+dir+string(os.PathListSeparator)+os.Getenv("PATH"),
 		"DISTRIBUTIONS=Vanilla,K3s", "TIMEOUT=1200", "CNI=", "ASSERT_K3K_SERVER_CREATOR=false",
 		"DOCKERHUB_USERNAME=", "DOCKERHUB_TOKEN=", "GHCR_USERNAME=", "GHCR_TOKEN=",
+		"HCLOUD_TOKEN=",
 		"FIXTURE_MODE="+mode, "FIXTURE_CALLS="+filepath.Join(dir, "calls"),
 		"FIXTURE_LOG_DIR="+filepath.Join(dir, "logs"),
 	)

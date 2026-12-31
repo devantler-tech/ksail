@@ -568,6 +568,10 @@ workload_write
         "description": "Behavior depends on the selected subcommand; see the matching CLI subcommand's --help for details",
         "type": "string"
       },
+      "recover-api-grant": {
+        "description": "Revoke the Hetzner API grant for this exact missing nested namespace (applies to: delete)",
+        "type": "string"
+      },
       "talosconfig": {
         "description": "path to talosconfig (default: ~/.talos/config) (applies to: repair)",
         "type": "string"

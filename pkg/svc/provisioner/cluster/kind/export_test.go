@@ -3,6 +3,7 @@ package kindprovisioner
 import (
 	"context"
 
+	kubernetesprovider "github.com/devantler-tech/ksail/v7/pkg/svc/provider/kubernetes"
 	"github.com/devantler-tech/ksail/v7/pkg/svc/provisioner/registry"
 	"k8s.io/client-go/kubernetes"
 	"sigs.k8s.io/kind/pkg/apis/config/v1alpha4"
@@ -88,4 +89,15 @@ func HostsToConfigureForTest(
 	}
 
 	return hosts
+}
+
+// ExistsInDinDForTest exposes existsInDinD of a provisioner that runs Kind through inner.
+func ExistsInDinDForTest(
+	ctx context.Context, inner *Provisioner, dockerPort int, target string,
+) (bool, error) {
+	outer := &KubernetesProvisioner{Provisioner: inner}
+
+	return outer.existsInDinD(
+		ctx, &kubernetesprovider.PortForwardSession{LocalPort: dockerPort}, target,
+	)
 }

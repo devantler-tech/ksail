@@ -94,6 +94,38 @@ func TestUnmanagedClusterGuard_KubernetesHostAliases(t *testing.T) {
 	assert.Positive(t, hostReads.Load())
 }
 
+func TestDeleteRecoverAPIGrantUsesTheExplicitRecoveryPath(t *testing.T) {
+	isolateNestedGuardProviders(t)
+	t.Chdir(t.TempDir())
+
+	resolved, hostReads := nestedGuardHost(t, "", nil, http.StatusOK)
+	t.Setenv("KSAIL_HOST_KUBECONFIG", resolved.KubernetesOpts.Kubeconfig)
+	t.Setenv("KSAIL_HOST_CONTEXT", resolved.KubernetesOpts.Context)
+	t.Setenv("KUBECONFIG", resolved.KubernetesOpts.Kubeconfig)
+	t.Setenv("HCLOUD_TOKEN", "")
+
+	for _, trial := range []struct {
+		namespace, errorContains string
+	}{
+		{"vcluster-other", "select an exact nested namespace"},
+		{"vcluster-nested", "hetzner credential required"},
+	} {
+		cmd := cluster.NewDeleteCmd()
+		cmd.SetArgs([]string{
+			"--name", "nested", "--provider", "Kubernetes", "--force",
+			"--recover-api-grant", trial.namespace,
+		})
+
+		require.ErrorContains(
+			t,
+			cmd.ExecuteContext(t.Context()),
+			trial.errorContains,
+			trial.namespace,
+		)
+		assert.Zero(t, hostReads.Load(), "fail before the ordinary delete or any host request")
+	}
+}
+
 //nolint:paralleltest // keeps the production guard isolated from real provider credentials.
 func TestUnmanagedClusterGuard_KubernetesHostFailures(t *testing.T) {
 	isolateNestedGuardProviders(t)
@@ -173,9 +205,9 @@ func TestKubernetesCleanup_NamespaceReadFailureStopsDeletion(t *testing.T) {
 	require.Error(t, provisioner.Delete(t.Context(), resolved.ClusterName))
 	assert.EqualValues(
 		t,
-		1,
+		3,
 		hostReads.Load(),
-		"a failed ownership read must stop cleanup immediately",
+		"only check the three candidate namespaces when none can be verified",
 	)
 
 	kubeconfig, err := clientcmd.LoadFromFile(resolved.KubeconfigPath)
@@ -228,12 +260,16 @@ func TestKubernetesCleanup_PartialDeletionRequiresExplicitLocalRecovery(t *testi
 	t.Parallel()
 
 	var (
-		requests, deletes atomic.Int32
-		failLaterRead     atomic.Bool
+		requests, deletes                    atomic.Int32
+		failLaterRead, laterNamespacePresent atomic.Bool
 	)
 
 	failLaterRead.Store(true)
-	host := partialNestedDeletionHost(t, &requests, &deletes, &failLaterRead)
+	laterNamespacePresent.Store(true)
+
+	host := partialNestedDeletionHost(
+		t, &requests, &deletes, &failLaterRead, &laterNamespacePresent,
+	)
 	path := filepath.Join(t.TempDir(), "config")
 	config := forgetFixture(host.URL, filepath.Join(t.TempDir(), "exec-plugin-ran"), false)
 	require.NoError(t, clientcmd.WriteToFile(*config, path))
@@ -259,17 +295,16 @@ func TestKubernetesCleanup_PartialDeletionRequiresExplicitLocalRecovery(t *testi
 	assert.Contains(t, afterFailure.Contexts, "kind-nested")
 
 	failLaterRead.Store(false)
+	require.NoError(t, cluster.ExportUnmanagedClusterGuard(t.Context(), resolved))
+
+	// Simulate separate cleanup of the remaining owned namespace before local recovery.
+	laterNamespacePresent.Store(false)
 
 	err = cluster.ExportUnmanagedClusterGuard(t.Context(), resolved)
 	require.ErrorIs(t, err, cluster.ErrUnmanagedCluster)
 	require.ErrorContains(t, err, "cluster forget")
-	assert.NotContains(
-		t,
-		err.Error(),
-		"--experimental",
-		"the recovery hint names the stable command",
-	)
-	assert.EqualValues(t, 1, deletes.Load(), "retry must not delete the unowned namespace")
+	assert.NotContains(t, err.Error(), "--experimental")
+	assert.EqualValues(t, 1, deletes.Load(), "the guard must not delete any namespace")
 	beforeRecovery := requests.Load()
 	_, err = executeForget(t, "--kubeconfig", path, "--context", "kind-nested")
 	require.NoError(t, err)
@@ -284,7 +319,7 @@ func TestKubernetesCleanup_PartialDeletionRequiresExplicitLocalRecovery(t *testi
 func partialNestedDeletionHost(
 	t *testing.T,
 	requests, deletes *atomic.Int32,
-	failLaterRead *atomic.Bool,
+	failLaterRead, laterNamespacePresent *atomic.Bool,
 ) *httptest.Server {
 	t.Helper()
 
@@ -294,6 +329,10 @@ func partialNestedDeletionHost(
 		http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 			requests.Add(1)
 			writer.Header().Set("Content-Type", "application/json")
+
+			if writeEmptyHostNodes(t, writer, request) {
+				return
+			}
 
 			if request.Method == http.MethodDelete {
 				assert.Equal(t, "/api/v1/namespaces/ksail-nested", request.URL.Path)
@@ -305,40 +344,90 @@ func partialNestedDeletionHost(
 				return
 			}
 
-			if request.URL.Path == "/api/v1/namespaces/ksail-nested" && !namespaceDeleted.Load() {
-				_ = json.NewEncoder(writer).Encode(corev1.Namespace{
-					Name:            "ksail-nested",
-					Labels:          nestedGuardOwnedLabels(),
-					UID:             "owned-uid",
-					ResourceVersion: "42",
-				})
-
-				return
-			}
-
-			if request.URL.Path == "/api/v1/namespaces/k3k-nested" && failLaterRead.Load() {
-				writePartialDeletionDenied(t, writer)
-
-				return
-			}
-			// A same-named but unowned namespace remains outside the deletion grant.
-			if request.URL.Path == "/api/v1/namespaces/vcluster-nested" {
-				_ = json.NewEncoder(writer).
-					Encode(corev1.Namespace{Name: "vcluster-nested"})
-
-				return
-			}
-
-			writer.WriteHeader(http.StatusNotFound)
-			_ = json.NewEncoder(writer).Encode(metav1.Status{
-				Status: "Failure", Reason: metav1.StatusReasonNotFound,
-				Code: http.StatusNotFound,
-			})
+			writePartialCleanupNamespace(
+				t, writer, request.URL.Path, namespaceDeleted.Load(),
+				laterNamespacePresent.Load(), failLaterRead.Load(),
+			)
 		}),
 	)
 	t.Cleanup(host.Close)
 
 	return host
+}
+
+func writePartialCleanupNamespace(
+	t *testing.T,
+	writer http.ResponseWriter,
+	path string,
+	firstDeleted, laterNamespacePresent, failLaterRead bool,
+) {
+	t.Helper()
+
+	switch path {
+	case "/api/v1/namespaces/ksail-nested":
+		if !firstDeleted {
+			writeOwnedCleanupNamespace(t, writer, "ksail-nested")
+
+			return
+		}
+	case "/api/v1/namespaces/k3k-nested":
+		if laterNamespacePresent {
+			if firstDeleted && failLaterRead {
+				writePartialDeletionDenied(t, writer)
+			} else {
+				writeOwnedCleanupNamespace(t, writer, "k3k-nested")
+			}
+
+			return
+		}
+	case "/api/v1/namespaces/vcluster-nested":
+		// This same-named namespace remains outside the deletion grant.
+		err := json.NewEncoder(writer).Encode(corev1.Namespace{Name: "vcluster-nested"})
+		if err != nil {
+			t.Error(err)
+		}
+
+		return
+	}
+
+	writer.WriteHeader(http.StatusNotFound)
+
+	err := json.NewEncoder(writer).Encode(metav1.Status{
+		Status: "Failure", Reason: metav1.StatusReasonNotFound, Code: http.StatusNotFound,
+	})
+	if err != nil {
+		t.Error(err)
+	}
+}
+
+func writeOwnedCleanupNamespace(t *testing.T, writer http.ResponseWriter, name string) {
+	t.Helper()
+
+	err := json.NewEncoder(writer).Encode(corev1.Namespace{
+		Name:            name,
+		Labels:          nestedGuardOwnedLabels(),
+		UID:             types.UID(name + "-uid"),
+		ResourceVersion: "42",
+	})
+	if err != nil {
+		t.Error(err)
+	}
+}
+
+// writeEmptyHostNodes answers the host node list the nested API grant reads before
+// deletion. A real API server lists nodes; it never answers the collection with 404.
+func writeEmptyHostNodes(t *testing.T, writer http.ResponseWriter, request *http.Request) bool {
+	t.Helper()
+
+	if request.Method != http.MethodGet || request.URL.Path != "/api/v1/nodes" {
+		return false
+	}
+
+	assert.NoError(t, json.NewEncoder(writer).Encode(corev1.NodeList{
+		APIVersion: "v1", Kind: "NodeList",
+	}))
+
+	return true
 }
 
 func writePartialDeletionDenied(t *testing.T, writer http.ResponseWriter) {
@@ -358,6 +447,10 @@ func nestedCleanupHost(t *testing.T, deletes *atomic.Int32) *httptest.Server {
 	host := httptest.NewServer(
 		http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 			writer.Header().Set("Content-Type", "application/json")
+
+			if writeEmptyHostNodes(t, writer, request) {
+				return
+			}
 
 			if request.URL.Path != "/api/v1/namespaces/ksail-nested" {
 				writer.WriteHeader(http.StatusNotFound)

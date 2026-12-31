@@ -98,69 +98,13 @@ func (p *KubernetesProvisioner) Create(
 ) error {
 	target := setName(name, p.kindConfig.Name)
 
-	// Preserve the host kubeconfig's current-context (the Kind SDK switches it to "kind-<name>"
-	// on create) when the host is resolved from current-context. With an explicit host context
-	// configured, leave the user pointed at the new nested cluster.
-	restoreContext, err := k8s.PreserveCurrentContextUnlessExplicit(p.kubeconfigPath, p.hostContext)
-	if err != nil {
-		return fmt.Errorf("preserve host kubeconfig context: %w", err)
-	}
-
-	defer restoreContext()
-
-	// Step 1: Ensure namespace + DinD pod
-	err = p.setupDinD(ctx, target)
-	if err != nil {
-		return err
-	}
-
-	// Step 2: Resolve a stable, server-side exposure (Gateway → NodePort) for the nested API
-	// server. The LoadBalancer tier is skipped to avoid the host LB controller (e.g. K3s
-	// klipper-lb) binding the API server port on the node. This address survives the CLI process
-	// exit and is written to the kubeconfig, so no long-lived port-forward is needed.
-	exposure, err := p.k8sProvider.ResolveExposure(
-		ctx, p.dynamicClient,
-		kubernetesprovider.APIExposureSpec{
-			ClusterName:      target,
-			APIPort:          p.apiServerPort,
-			GatewayClassName: p.gatewayClassName,
-			HostAddress:      p.restConfig.Host,
-			SkipLoadBalancer: true,
+	err := p.k8sProvider.WithNestedAPILifecycle(
+		ctx, kubernetesprovider.NamespaceName(target), func(ctx context.Context) error {
+			return p.createNestedCluster(ctx, target)
 		},
 	)
 	if err != nil {
-		return fmt.Errorf("expose API server: %w", err)
-	}
-
-	// Step 3: Add the exposure address to the API server cert SANs so kubectl verifies TLS when
-	// connecting via the stable address (the kubeadm patch also keeps 127.0.0.1/localhost).
-	appendAPIServerCertSAN(p.kindConfig, exposure.Address)
-
-	// Step 4: Start exec tunnel for Docker API (2375) to localhost.
-	// The exec tunnel uses CRI exec + nc instead of SPDY port-forward,
-	// which correctly handles Docker's HTTP connection hijacking (101 Upgrade)
-	// for docker exec operations.
-	dockerPF, err := p.k8sProvider.StartExecTunnel(
-		ctx, p.restConfig, target,
-		kubernetesprovider.DinDPodName, kubernetesprovider.DinDContainerName,
-		kubernetesprovider.DinDDockerPort,
-	)
-	if err != nil {
-		return fmt.Errorf("port-forward Docker API: %w", err)
-	}
-	defer dockerPF.Close()
-
-	// Step 5: Set DOCKER_HOST so the Kind SDK talks to DinD
-	err = p.createInDinD(ctx, dockerPF, target)
-	if err != nil {
-		return err
-	}
-
-	// Step 6: Point the kubeconfig at the stable exposure address and publish it as a host-cluster
-	// Secret so the operator's Connector can install components into the child cluster.
-	err = p.finalizeKubeconfig(ctx, target, exposure.ServerURL())
-	if err != nil {
-		return err
+		return fmt.Errorf("create nested Kind cluster: %w", err)
 	}
 
 	return nil
@@ -217,6 +161,29 @@ func (p *KubernetesProvisioner) createInDinD(
 	return nil
 }
 
+// existsInDinD reports whether Kind has nodes for the cluster inside DinD. Kind can report an error
+// after the cluster runs, for example when it cannot write the kubeconfig.
+func (p *KubernetesProvisioner) existsInDinD(
+	ctx context.Context,
+	dockerPF *kubernetesprovider.PortForwardSession,
+	target string,
+) (bool, error) {
+	var exists bool
+
+	err := kubernetesprovider.WithRemoteDockerHost(dockerPF, func() error {
+		var err error
+
+		exists, err = p.Provisioner.Exists(ctx, target)
+
+		return err
+	})
+	if err != nil {
+		return false, fmt.Errorf("look for Kind nodes in DinD: %w", err)
+	}
+
+	return exists, nil
+}
+
 // setupDinD creates the namespace and DinD pod, then waits for readiness.
 func (p *KubernetesProvisioner) setupDinD(ctx context.Context, clusterName string) error {
 	//nolint:wrapcheck // DinDLifecycle.SetupDinD already wraps with "setup DinD" context
@@ -235,9 +202,9 @@ func (p *KubernetesProvisioner) dindLifecycle() nested.DinDLifecycle {
 	}
 }
 
-// finalizeKubeconfig verifies the rewritten exposure with the nested credentials before publishing
-// it as a host-cluster Secret. Kind's successful bootstrap only proves its internal API path;
-// it does not establish that the stable, externally advertised route works.
+// finalizeKubeconfig verifies the advertised route with the nested credentials
+// before publishing the connector Secret. The inner cluster already exists, so
+// retain its exposure while the caller recovers from a connection failure.
 func (p *KubernetesProvisioner) finalizeKubeconfig(
 	ctx context.Context,
 	target, serverURL string,
@@ -336,4 +303,79 @@ apiServer:
 			KubeadmConfigPatches: []string{patch},
 		})
 	}
+}
+
+func (p *KubernetesProvisioner) createNestedCluster(ctx context.Context, target string) error {
+	// Preserve the host kubeconfig's current-context (the Kind SDK switches it to "kind-<name>"
+	// on create) when the host is resolved from current-context. With an explicit host context
+	// configured, leave the user pointed at the new nested cluster.
+	restoreContext, err := k8s.PreserveCurrentContextUnlessExplicit(p.kubeconfigPath, p.hostContext)
+	if err != nil {
+		return fmt.Errorf("preserve host kubeconfig context: %w", err)
+	}
+
+	defer restoreContext()
+
+	// Step 1: Ensure namespace + DinD pod
+	err = p.setupDinD(ctx, target)
+	if err != nil {
+		return err
+	}
+
+	// Step 2: Resolve a stable, server-side exposure (Gateway → NodePort) for the nested API
+	// server. The LoadBalancer tier is skipped to avoid the host LB controller (e.g. K3s
+	// klipper-lb) binding the API server port on the node. This address survives the CLI process
+	// exit and is written to the kubeconfig, so no long-lived port-forward is needed.
+	exposure, err := p.k8sProvider.ResolveExposure(
+		ctx, p.dynamicClient,
+		kubernetesprovider.APIExposureSpec{
+			ClusterName:      target,
+			APIPort:          p.apiServerPort,
+			GatewayClassName: p.gatewayClassName,
+			HostAddress:      p.restConfig.Host,
+			SkipLoadBalancer: true,
+		},
+	)
+	if err != nil {
+		return fmt.Errorf("expose API server: %w", exposure.CleanupOnFailure(ctx, err))
+	}
+
+	// Step 3: Add the exposure address to the API server cert SANs so kubectl verifies TLS when
+	// connecting via the stable address (the kubeadm patch also keeps 127.0.0.1/localhost).
+	appendAPIServerCertSAN(p.kindConfig, exposure.Address)
+
+	// Step 4: Start exec tunnel for Docker API (2375) to localhost.
+	// The exec tunnel uses CRI exec + nc instead of SPDY port-forward,
+	// which correctly handles Docker's HTTP connection hijacking (101 Upgrade)
+	// for docker exec operations.
+	dockerPF, err := p.k8sProvider.StartExecTunnel(
+		ctx, p.restConfig, target,
+		kubernetesprovider.DinDPodName, kubernetesprovider.DinDContainerName,
+		kubernetesprovider.DinDDockerPort,
+	)
+	if err != nil {
+		return fmt.Errorf("port-forward Docker API: %w", exposure.CleanupOnFailure(ctx, err))
+	}
+	defer dockerPF.Close()
+
+	// Step 5: Set DOCKER_HOST so the Kind SDK talks to DinD
+	err = p.createInDinD(ctx, dockerPF, target)
+	if err != nil {
+		created := func(ctx context.Context) (bool, error) {
+			return p.existsInDinD(ctx, dockerPF, target)
+		}
+
+		return fmt.Errorf(
+			"create nested cluster: %w", exposure.CleanupUnlessCreated(ctx, err, created),
+		)
+	}
+
+	// Step 6: Point the kubeconfig at the stable exposure address and publish it as a host-cluster
+	// Secret so the operator's Connector can install components into the child cluster.
+	err = p.finalizeKubeconfig(ctx, target, exposure.ServerURL())
+	if err != nil {
+		return fmt.Errorf("create nested cluster: %w", err)
+	}
+
+	return nil
 }

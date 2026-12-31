@@ -55,6 +55,8 @@ type ConfigManager struct {
 	configLoaded      bool
 	// additionalPatches are runtime patches added programmatically.
 	additionalPatches []Patch
+	// nodePortsOnEveryAddress makes kube-proxy serve NodePorts on every address of a node.
+	nodePortsOnEveryAddress bool
 	// versionContract controls which Talos version-gated config fields are generated.
 	// Defaults to the version contract for the tracked Hetzner bootstrap ISO.
 	versionContract *talosconfig.VersionContract
@@ -118,6 +120,17 @@ func (m *ConfigManager) WithAdditionalPatches(patches []Patch) *ConfigManager {
 	return m
 }
 
+// WithNodePortsOnEveryAddress lets kube-proxy serve NodePorts on every address of a node and lets
+// them through the Talos ingress firewall, unless the project's own patches already choose the
+// addresses.
+func (m *ConfigManager) WithNodePortsOnEveryAddress() *ConfigManager {
+	m.nodePortsOnEveryAddress = true
+	m.config = nil
+	m.configLoaded = false
+
+	return m
+}
+
 // WithExtensions sets the official extensions included in the Image Factory installer.
 func (m *ConfigManager) WithExtensions(extensions []string) *ConfigManager {
 	m.factory.extensions = extensions
@@ -169,6 +182,15 @@ func (m *ConfigManager) Load(_ configmanager.LoadOptions) (*Configs, error) {
 
 	// Append additional runtime patches
 	patches = append(patches, m.additionalPatches...)
+
+	if m.nodePortsOnEveryAddress {
+		versionContract, contractErr := resolveVersionContract(m.versionContract)
+		if contractErr != nil {
+			return nil, contractErr
+		}
+
+		patches = NodePortsOnEveryAddress(patches, versionContract)
+	}
 
 	// Create Configs from patches (with extensions if configured)
 	configs, err := newConfigsWithFactory(
