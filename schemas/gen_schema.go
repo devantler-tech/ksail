@@ -129,14 +129,14 @@ func customizeSchema(schema *jsonschema.Schema) error {
 		schema.Properties.Delete("status")
 	}
 
-	// Set kind/apiVersion enums from constants.
+	// Kind and API version are fixed identifiers.
 	if schema.Properties != nil {
 		if p, ok := schema.Properties.Get("kind"); ok && p != nil {
-			p.Enum = []any{v1alpha1.Kind}
+			p.Const = v1alpha1.Kind
 		}
 
 		if p, ok := schema.Properties.Get("apiVersion"); ok && p != nil {
-			p.Enum = []any{v1alpha1.APIVersion}
+			p.Const = v1alpha1.APIVersion
 		}
 	}
 
@@ -207,7 +207,7 @@ func addDistributionProviderConstraints(schema *jsonschema.Schema) error {
 		ifProperties.Set("distribution", &jsonschema.Schema{Const: string(distribution)})
 
 		thenProperties := jsonschema.NewProperties()
-		thenProperties.Set("provider", &jsonschema.Schema{Enum: supportedProviderValues(distribution)})
+		thenProperties.Set("provider", providerConstraint(distribution))
 
 		cluster.AllOf = append(cluster.AllOf, &jsonschema.Schema{
 			If: &jsonschema.Schema{
@@ -222,6 +222,22 @@ func addDistributionProviderConstraints(schema *jsonschema.Schema) error {
 	}
 
 	return nil
+}
+
+// The provider key has many choices. Use constants for narrower per-distribution
+// restrictions without treating the key itself as a boolean.
+func providerConstraint(distribution v1alpha1.Distribution) *jsonschema.Schema {
+	values := supportedProviderValues(distribution)
+	switch len(values) {
+	case 1:
+		return &jsonschema.Schema{Const: values[0]}
+	case 2:
+		return &jsonschema.Schema{AnyOf: []*jsonschema.Schema{
+			{Const: values[0]}, {Const: values[1]},
+		}}
+	default:
+		return &jsonschema.Schema{Enum: values}
+	}
 }
 
 // supportedProviderValues returns the providers valid for the distribution as
@@ -338,6 +354,10 @@ func enumValues(valuer v1alpha1.EnumValuer) []any {
 // customTypeMapper provides custom schema mappings for v1alpha1 types.
 // It automatically detects enum types that implement the EnumValuer interface.
 func customTypeMapper(t reflect.Type) *jsonschema.Schema {
+	if v1alpha1.IsBinaryToggle(t) {
+		return &jsonschema.Schema{Type: "boolean"}
+	}
+
 	// AutoscalerExpanderList accepts either a single expander (scalar) or an
 	// ordered priority list, so expose both shapes via oneOf in the schema.
 	if t == reflect.TypeFor[v1alpha1.AutoscalerExpanderList]() {
