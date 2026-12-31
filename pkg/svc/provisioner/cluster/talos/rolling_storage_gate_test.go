@@ -1,9 +1,11 @@
 package talosprovisioner_test
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"io"
+	"strings"
 	"testing"
 	"time"
 
