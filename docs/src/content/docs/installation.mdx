@@ -103,6 +103,26 @@ Each Kubernetes distribution runs on one or more infrastructure providers (Docke
 
   </TabItem>
 
+  <TabItem label="Scoop">
+    ### Scoop (Windows)
+
+    [Scoop](https://scoop.sh) installs command-line tools on Windows without administrator rights. Install the latest release, for x64 or Arm:
+
+    ```powershell
+    scoop install https://github.com/devantler-tech/ksail/releases/latest/download/ksail.json
+    ```
+
+    Scoop checks the download against its checksum and puts `ksail` on your path. To update later:
+
+    ```powershell
+    scoop update ksail
+    ```
+
+    > [!TIP]
+    > Use WSL2 for local clusters.
+
+  </TabItem>
+
   <TabItem label="Binary Download">
     ### Binary Download
 

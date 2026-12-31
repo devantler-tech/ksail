@@ -57,11 +57,12 @@ fi
 	exit 3
 }
 hex() { printf "$1%.0s" {1..64}; }
-# goreleaser is what GoReleaser uploads to the draft itself: its checksums file, the installer and the
-# Cluster CRD it attaches as extra files, and the archives, each with the SHA-256 digest GitHub records
+# goreleaser is what GoReleaser uploads to the draft itself: its checksums file, the installer, the Scoop
+# file and the Cluster CRD it attaches as extra files, and the archives, each with the SHA-256 digest GitHub records
 # for an uploaded asset.
 goreleaser="[
   {\"id\":101,\"name\":\"install.sh\",\"size\":10,\"digest\":\"sha256:$(hex f)\"},
+  {\"id\":109,\"name\":\"ksail.json\",\"size\":10,\"digest\":\"sha256:$(hex f)\"},
   {\"id\":102,\"name\":\"ksail_7.175.1_checksums.txt\",\"size\":10,\"digest\":\"sha256:$(hex d)\"},
   {\"id\":105,\"name\":\"ksail.io_clusters.yaml\",\"size\":10,\"digest\":\"sha256:$(hex e)\"},
   {\"id\":106,\"name\":\"ksail_7.175.1_darwin_arm64.tar.gz\",\"size\":10,\"digest\":\"sha256:$(hex a)\"},
@@ -97,6 +98,7 @@ duplicate)
 draft-without-checksums) drafted "$(without "${goreleaser}" ksail_7.175.1_checksums.txt)" ;;
 draft-without-crd) drafted "$(without "${goreleaser}" ksail.io_clusters.yaml)" ;;
 draft-without-installer) drafted "$(without "${goreleaser}" install.sh)" ;;
+draft-without-scoop-file) drafted "$(without "${goreleaser}" ksail.json)" ;;
 draft-without-archive) drafted "$(without "${goreleaser}" "${linux}")" ;;
 draft-digest-mismatch) drafted "$(redigested "${goreleaser}" "${linux}" "\"sha256:$(hex 0)\"")" ;;
 published-without-checksums) published "$(without "${complete}" ksail_7.175.1_checksums.txt)" ;;
@@ -163,6 +165,7 @@ run_case draft-without-checksums-asset draft-without-checksums 1 'missing or emp
 run_case draft-without-crd draft-without-crd 1 'missing or empty assets: ksail.io_clusters.yaml'
 # install.sh is a GoReleaser extra file: a draft without it must block before anything is uploaded.
 run_case draft-without-installer draft-without-installer 1 'missing or empty assets: install.sh'
+run_case draft-without-scoop-file draft-without-scoop-file 1 'missing or empty assets: ksail.json'
 run_case draft-without-goreleaser-archive draft-without-archive 1 'missing or empty assets: ksail_7.175.1_linux_amd64.tar.gz'
 run_case draft-archive-digest-mismatch draft-digest-mismatch 1 'ksail_7.175.1_linux_amd64.tar.gz does not match its checksum'
 run_case published-release published 0 'state=published'
