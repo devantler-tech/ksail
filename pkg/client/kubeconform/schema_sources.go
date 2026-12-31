@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"net/url"
 	"os"
 	"slices"
 	"strconv"
@@ -329,13 +330,15 @@ func (s *schemaSource) load(sig *resource.Signature) error {
 		err = fmt.Errorf("%w: %s: %w", errSchemaUnusable, path, err)
 	}
 
+	references := referenceLoader{URLLoader: s.references, loaded: map[string]any{}}
+
 	if err == nil {
-		err = compileSchema(path, schema, s.references)
+		err = compileSchema(path, schema, references)
 	}
 
 	if err != nil {
 		// The downloader saves every answer. A broken one must not fail later runs too.
-		for _, file := range brokenFiles(path, err) {
+		for _, file := range references.brokenFiles(path, err) {
 			_ = os.Remove(cachedSchemaPath(s.cacheDir, file))
 		}
 	}
@@ -343,10 +346,29 @@ func (s *schemaSource) load(sig *resource.Signature) error {
 	return err
 }
 
+// referenceLoader remembers the files that a schema refers to, directly or through another file.
+type referenceLoader struct {
+	jsonschema.URLLoader
+
+	loaded map[string]any
+}
+
+// Load loads one file.
+func (l referenceLoader) Load(address string) (any, error) {
+	file, err := l.URLLoader.Load(address)
+	if err != nil {
+		return nil, err //nolint:wrapcheck // The library adds the address.
+	}
+
+	l.loaded[address] = file
+
+	return file, nil
+}
+
 // brokenFiles returns the addresses of the files that can make a schema unusable. That can be one
-// the schema refers to. When a part of that file is missing, either of the two can be wrong. The
-// other files stay in the cache, because other schemas can need them.
-func brokenFiles(path string, err error) []string {
+// the schema refers to. When a part of that file is missing, a file that asks for the part can be
+// wrong too. The other files stay in the cache, because other schemas can need them.
+func (l referenceLoader) brokenFiles(path string, err error) []string {
 	var (
 		failed  *jsonschema.LoadURLError
 		invalid *jsonschema.SchemaValidationError
@@ -360,12 +382,59 @@ func brokenFiles(path string, err error) []string {
 	case errors.As(err, &invalid):
 		return []string{withoutFragment(invalid.URL)}
 	case errors.As(err, &missing):
-		return []string{withoutFragment(path), withoutFragment(missing.URL)}
+		return append(l.askingFor(missing.URL), withoutFragment(path), withoutFragment(missing.URL))
 	case errors.As(err, &anchor):
-		return []string{withoutFragment(path), withoutFragment(anchor.URL)}
+		return append(l.askingFor(anchor.Reference), withoutFragment(path), withoutFragment(anchor.URL))
 	default:
 		return []string{withoutFragment(path)}
 	}
+}
+
+// askingFor returns the loaded files with a reference to the same part of a file. It compares only
+// the part, because a schema can change the address that its references start from.
+func (l referenceLoader) askingFor(missing string) []string {
+	var files []string
+
+	for address, file := range l.loaded {
+		if refersTo(file, fragment(missing)) {
+			files = append(files, withoutFragment(address))
+		}
+	}
+
+	return files
+}
+
+// refersTo reports whether a schema, or one inside it, has a reference to this part of a file.
+func refersTo(schema any, part string) bool {
+	switch value := schema.(type) {
+	case map[string]any:
+		reference, isText := value["$ref"].(string)
+		if isText && fragment(reference) == part {
+			return true
+		}
+
+		for _, inner := range value {
+			if refersTo(inner, part) {
+				return true
+			}
+		}
+	case []any:
+		return slices.ContainsFunc(value, func(inner any) bool { return refersTo(inner, part) })
+	}
+
+	return false
+}
+
+// fragment returns the part of a file that an address names. Two addresses can escape it differently.
+func fragment(address string) string {
+	_, part, _ := strings.Cut(address, "#")
+
+	plain, err := url.PathUnescape(part)
+	if err != nil {
+		return part
+	}
+
+	return plain
 }
 
 func withoutFragment(address string) string {
