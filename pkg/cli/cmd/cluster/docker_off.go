@@ -2,12 +2,14 @@ package cluster
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
 	v1alpha1 "github.com/devantler-tech/ksail/v7/pkg/apis/cluster/v1alpha1"
 	"github.com/devantler-tech/ksail/v7/pkg/cli/setup/localregistry"
 	dockerclient "github.com/devantler-tech/ksail/v7/pkg/client/docker"
+	"github.com/devantler-tech/ksail/v7/pkg/svc/provisioner/cluster/clustererr"
 	docker "github.com/docker/docker/client"
 	"github.com/spf13/cobra"
 )
@@ -31,15 +33,19 @@ func dockerOffOr(
 		return err
 	}
 
-	dockerErr := localDeps.DockerInvoker(cmd, func(dockerClient dockerclient.Client) error {
-		ctx, cancel := context.WithTimeout(cmd.Context(), dockerPingTimeout)
-		defer cancel()
+	ctx, cancel := context.WithTimeout(cmd.Context(), dockerPingTimeout)
+	defer cancel()
 
+	dockerErr := localDeps.DockerInvoker(cmd, func(dockerClient dockerclient.Client) error {
 		_, pingErr := dockerClient.Ping(ctx)
 
 		return pingErr //nolint:wrapcheck // wrapped below, with every other error of the invoker.
 	})
 	if !docker.IsErrConnectionFailed(dockerErr) {
+		return err
+	}
+
+	if errors.Is(err, clustererr.ErrClusterDoesNotExist) && dockerclient.CLIHasServer(ctx) {
 		return err
 	}
 

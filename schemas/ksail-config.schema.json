@@ -3,15 +3,11 @@
   "properties": {
     "kind": {
       "type": "string",
-      "enum": [
-        "Cluster"
-      ]
+      "const": "Cluster"
     },
     "apiVersion": {
       "type": "string",
-      "enum": [
-        "ksail.io/v1alpha1"
-      ]
+      "const": "ksail.io/v1alpha1"
     },
     "metadata": {
       "properties": {
@@ -161,9 +157,7 @@
               "then": {
                 "properties": {
                   "provider": {
-                    "enum": [
-                      "AWS"
-                    ]
+                    "const": "AWS"
                   }
                 }
               }
@@ -182,9 +176,7 @@
               "then": {
                 "properties": {
                   "provider": {
-                    "enum": [
-                      "GCP"
-                    ]
+                    "const": "GCP"
                   }
                 }
               }
@@ -203,9 +195,7 @@
               "then": {
                 "properties": {
                   "provider": {
-                    "enum": [
-                      "Azure"
-                    ]
+                    "const": "Azure"
                   }
                 }
               }
@@ -309,20 +299,12 @@
               "description": "LoadBalancer controls load-balancer support. Default keeps the\ndistribution and provider behavior; Enabled or Disabled override it."
             },
             "certManager": {
-              "type": "string",
-              "enum": [
-                "Enabled",
-                "Disabled"
-              ],
-              "description": "CertManager controls whether cert-manager is installed (Enabled or Disabled)."
+              "type": "boolean",
+              "description": "CertManager controls whether cert-manager is installed."
             },
             "imageVerification": {
-              "type": "string",
-              "enum": [
-                "Enabled",
-                "Disabled"
-              ],
-              "description": "Container-image signature verification scaffolding for all distributions: Talos scaffolds an ImageVerificationConfig document (1.13+); Vanilla/Kind injects a containerd verifier plugin patch; K3s/K3d scaffolds a containerd config template and mounts it into node containers. Requires verifier binaries (and typically policy) in the node image bin_dir. Disabled skips it."
+              "type": "boolean",
+              "description": "Container-image signature verification scaffolding for all distributions: Talos scaffolds an ImageVerificationConfig document (1.13+); Vanilla/Kind injects a containerd verifier plugin patch; K3s/K3d scaffolds a containerd config template and mounts it into node containers. Requires verifier binaries (and typically policy) in the node image bin_dir. Set false to skip it."
             },
             "policyEngine": {
               "type": "string",
@@ -422,11 +404,7 @@
               "description": "SOPS configures automatic creation of the SOPS Age secret used to decrypt\nencrypted manifests in the cluster."
             },
             "nodeAutoscaling": {
-              "type": "string",
-              "enum": [
-                "Enabled",
-                "Disabled"
-              ],
+              "type": "boolean",
               "description": "Deprecated. Use autoscaler.node.enabled instead. Do not set both nodeAutoscaling and autoscaler.",
               "deprecated": true
             },
@@ -435,19 +413,11 @@
                 "pod": {
                   "properties": {
                     "horizontal": {
-                      "type": "string",
-                      "enum": [
-                        "Enabled",
-                        "Disabled"
-                      ],
+                      "type": "boolean",
                       "description": "Horizontal controls Horizontal Pod Autoscaler (HPA) support."
                     },
                     "vertical": {
-                      "type": "string",
-                      "enum": [
-                        "Enabled",
-                        "Disabled"
-                      ],
+                      "type": "boolean",
                       "description": "Vertical controls Vertical Pod Autoscaler (VPA) support."
                     }
                   },
@@ -458,12 +428,8 @@
                 "node": {
                   "properties": {
                     "enabled": {
-                      "type": "string",
-                      "enum": [
-                        "Enabled",
-                        "Disabled"
-                      ],
-                      "description": "Whether the Cluster Autoscaler is installed to manage worker node counts dynamically (Enabled or Disabled). A YAML boolean is accepted as an alias (true=Enabled, false=Disabled)."
+                      "type": "boolean",
+                      "description": "Enabled installs the Cluster Autoscaler to manage worker node counts dynamically."
                     },
                     "pools": {
                       "items": {
@@ -752,11 +718,7 @@
                   "description": "ExtraPortMappings defines additional port mappings from Docker containers to the host.\nOnly used with the Docker provider. Useful on macOS where MetalLB virtual IPs\nare not accessible from the host because Docker runs in a Linux VM.\nPorts are exposed on the first control-plane node (when multiple control-planes are configured)."
                 },
                 "imageVerification": {
-                  "type": "string",
-                  "enum": [
-                    "Enabled",
-                    "Disabled"
-                  ],
+                  "type": "boolean",
                   "description": "DEPRECATED: use spec.cluster.imageVerification instead"
                 },
                 "drainTimeout": {
@@ -872,12 +834,8 @@
                   "description": "Hetzner location the floating IP is homed in (routing latency only). Defaults to the cluster's location."
                 },
                 "ingressFirewall": {
-                  "type": "string",
-                  "enum": [
-                    "Enabled",
-                    "Disabled"
-                  ],
-                  "description": "IngressFirewall controls the Talos OS-level ingress firewall configuration.\nWhen Enabled (default), KSail generates NetworkDefaultActionConfig and NetworkRuleConfig\ndocuments as Talos machine config patches, providing defense-in-depth at the node level\nindependent of the Hetzner Cloud Firewall.\nSee: https://www.talos.dev/latest/talos-guides/network/ingress-firewall/"
+                  "type": "boolean",
+                  "description": "IngressFirewall controls the Talos OS-level ingress firewall configuration.\nWhen true (default), KSail generates NetworkDefaultActionConfig and NetworkRuleConfig\ndocuments as Talos machine config patches, providing defense-in-depth at the node level\nindependent of the Hetzner Cloud Firewall.\nSee: https://www.talos.dev/latest/talos-guides/network/ingress-firewall/"
                 },
                 "serverLimit": {
                   "type": "integer",

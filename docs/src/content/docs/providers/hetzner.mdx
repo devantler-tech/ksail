@@ -131,8 +131,8 @@ spec:
       # placementGroup: "my-placement"  # defaults to <cluster>-placement
       # fallbackLocations: ["nbg1", "hel1"]
       # placementGroupFallbackToNone: false
-      # Talos OS-level ingress firewall (default: Enabled — provides defense-in-depth)
-      # ingressFirewall: "Enabled"  # or "Disabled"
+      # Talos OS-level ingress firewall (default: true — provides defense-in-depth)
+      # ingressFirewall: true
       # Restrict public Kubernetes API (6443) access on control planes and public Talos API (50000) access on every node to these CIDRs.
       # Nodes keep access to both APIs over the private cluster network, so do not list them.
       # When empty, both APIs are open to 0.0.0.0/0 and ::/0 (all IPv4 and IPv6).
@@ -305,8 +305,8 @@ spec:
                 value: gpu
                 effect: NoSchedule
       pod:
-        horizontal: Disabled       # Enabled | Disabled (pod autoscaler setting; metrics-server is configured separately)
-        vertical: Disabled         # Enabled | Disabled (reserved for future VPA support; not yet implemented)
+        horizontal: false  # pod autoscaler setting; metrics-server is configured separately
+        vertical: false  # reserved for future VPA support; not yet implemented
   provider:
     hetzner:
       serverLimit: 20              # project quota; must be ≥ the reachable total (controlPlanes + workers + sum(pool.max), capped by maxNodesTotal)
@@ -426,7 +426,7 @@ When using the Hetzner provider, KSail automatically installs:
 - **Hetzner Cloud Controller Manager** — Provisions Hetzner Cloud Load Balancers for `type: LoadBalancer` services
 - **Hetzner CSI Driver** — Provisions Hetzner Block Storage volumes for `PersistentVolumeClaim` resources
 - **Placement groups** — Distributes servers across physical hosts for high availability (configurable)
-- **Cluster Autoscaler** — Installed automatically when `autoscaler.node.enabled: true` (or the deprecated `nodeAutoscaling: Enabled`). Scales node pools defined under `autoscaler.node.pools` based on pending pod demand.
+- **Cluster Autoscaler** — Installed automatically when `autoscaler.node.enabled: true` (or the deprecated `nodeAutoscaling: true`). Scales node pools defined under `autoscaler.node.pools` based on pending pod demand.
 
 ### Node Addresses
 
@@ -437,7 +437,7 @@ Nodes talk to each other over the private Hetzner Cloud Network, so KSail select
 KSail applies two independent firewall layers for Hetzner Talos clusters:
 
 1. **Hetzner Cloud Firewall** — Restricts external traffic at the network perimeter. KSail manages three rules: Talos API (50000/tcp), Kubernetes API (6443/tcp), and ICMP. Ports for cluster-internal communication (etcd, kubelet, trustd) are not exposed because nodes communicate over the private Hetzner Cloud Network. When `allowedCidrs` is set, the Kubernetes and Talos API rules restrict source IPs to those CIDR blocks instead of `0.0.0.0/0` and `::/0`.
-2. **Talos OS-level ingress firewall** — Defense-in-depth at the node level, enabled by default (`spec.provider.hetzner.ingressFirewall: Enabled`). Blocks all ingress by default; opens only the ports required for each node role (control plane vs worker), restricted to the cluster subnet where appropriate. The kubelet port also accepts the Talos pod subnet (`10.244.0.0/16`), so in-cluster clients such as metrics-server can reach it. When `allowedCidrs` is set, the public Kubernetes API and Talos API `NetworkRuleConfig` rules restrict public source IPs to those CIDRs. Nodes keep access to both APIs from the private cluster subnet, and pods keep access to the Kubernetes API. Disable with `ingressFirewall: Disabled` if you manage node-level firewall rules yourself.
+2. **Talos OS-level ingress firewall** — Defense-in-depth at the node level, enabled by default (`spec.provider.hetzner.ingressFirewall: true`). Blocks all ingress by default; opens only the ports required for each node role (control plane vs worker), restricted to the cluster subnet where appropriate. The kubelet port also accepts the Talos pod subnet (`10.244.0.0/16`), so in-cluster clients such as metrics-server can reach it. When `allowedCidrs` is set, the public Kubernetes API and Talos API `NetworkRuleConfig` rules restrict public source IPs to those CIDRs. Nodes keep access to both APIs from the private cluster subnet, and pods keep access to the Kubernetes API. Disable with `ingressFirewall: false` if you manage node-level firewall rules yourself.
 
 > [!NOTE]
 > **Upgrading from older KSail versions**: Clusters created before the firewall hardening change used 6 Hetzner Cloud Firewall rules. KSail now manages 3 rules (Talos API, Kubernetes API, and ICMP), with etcd, kubelet, and trustd access kept on the private Hetzner Cloud Network. Running `ksail cluster update` automatically migrates existing clusters to the current rule set.

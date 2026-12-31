@@ -189,11 +189,12 @@ func (v *sourceValidator) validateResource(
 	return result
 }
 
-// forgetRefusals makes the next attempt ask again where a location refused.
+// forgetRefusals makes the next attempt ask again where a location refused, unless it asked
+// to wait beyond the download budget.
 func (v *sourceValidator) forgetRefusals() {
 	for _, source := range v.all {
 		maps.DeleteFunc(source.answers, func(_ string, answer error) bool {
-			return errors.Is(answer, errSchemaRefused)
+			return errors.Is(answer, errSchemaRefused) && !errors.Is(answer, errSchemaRetryDeferred)
 		})
 	}
 }

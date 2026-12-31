@@ -3,6 +3,7 @@ package talosprovisioner
 import (
 	"context"
 	"fmt"
+	"io"
 	"slices"
 	"strings"
 	"time"
@@ -172,9 +173,10 @@ func (p *Provisioner) newDynamicClient(clusterName string) (dynamic.Interface, e
 // timeout elapses. It is a no-op when the gate is disabled (timeout <= 0) or no
 // storage backend was detected (prober == nil). A transient prober error (e.g. the
 // API briefly unreachable just after a reboot) is treated as "keep waiting" rather
-// than a hard failure; on timeout the error names the volumes still unhealthy so the
-// operator can see what the roll is waiting on (and pair the gate with spare rebuild
-// capacity — see the storageHealthTimeout option docs).
+// than a hard failure, and the first one is shown. On timeout the error names the volumes
+// still unhealthy, or why the last check failed, so the operator can see what the roll is
+// waiting on (and pair the gate with spare rebuild capacity — see the storageHealthTimeout
+// option docs).
 func (p *Provisioner) waitForStorageHealthy(
 	ctx context.Context,
 	prober storageHealthProber,
@@ -184,43 +186,78 @@ func (p *Provisioner) waitForStorageHealthy(
 		return nil
 	}
 
-	var lastUnhealthy []string
-
-	loggedWaiting := false
+	wait := storageWait{prober: prober, log: p.logWriter}
 
 	pollErr := readiness.PollForReadiness(ctx, timeout, func(ctx context.Context) (bool, error) {
-		unhealthy, err := prober.degradedVolumes(ctx)
-		if err != nil {
-			// Transient (e.g. API not yet reachable after the reboot): keep polling
-			// until the timeout rather than failing the roll on a blip.
-			return false, nil //nolint:nilerr
-		}
-
-		lastUnhealthy = unhealthy
-		if len(unhealthy) == 0 {
-			return true, nil
-		}
-
-		if !loggedWaiting {
-			_, _ = fmt.Fprintf(p.logWriter,
-				"    Waiting for storage volumes to rebuild before next node: %s\n",
-				strings.Join(unhealthy, ", "))
-
-			loggedWaiting = true
-		}
-
-		return false, nil
+		return wait.over(ctx), nil
 	})
 	if pollErr != nil {
-		stuck := strings.Join(lastUnhealthy, ", ")
-		if stuck == "" {
-			stuck = "volume health could not be determined"
-		}
-
-		return fmt.Errorf("%w after %s: %s", ErrStorageHealthTimeout, timeout, stuck)
+		return fmt.Errorf("%w after %s: %s", ErrStorageHealthTimeout, timeout, wait.reason())
 	}
 
 	return nil
+}
+
+// storageWait remembers what the last check of the storage volumes found.
+type storageWait struct {
+	prober      storageHealthProber
+	log         io.Writer
+	unhealthy   []string
+	err         error
+	saidWaiting bool
+	saidError   bool
+}
+
+// over checks the volumes once. It says the first time that it waits for them, and the first
+// time that a check failed.
+func (w *storageWait) over(ctx context.Context) bool {
+	unhealthy, err := w.prober.degradedVolumes(ctx)
+	if err != nil {
+		w.failed(ctx, err)
+
+		return false
+	}
+
+	w.unhealthy, w.err = unhealthy, nil
+
+	if len(unhealthy) > 0 && !w.saidWaiting {
+		_, _ = fmt.Fprintf(w.log,
+			"    Waiting for storage volumes to rebuild before next node: %s\n",
+			strings.Join(unhealthy, ", "))
+
+		w.saidWaiting = true
+	}
+
+	return len(unhealthy) == 0
+}
+
+// failed keeps the error of a check. The API may not be reachable yet after the restart, so the
+// wait goes on. A check that the timeout itself cut off says nothing about the storage.
+func (w *storageWait) failed(ctx context.Context, err error) {
+	if ctx.Err() != nil {
+		return
+	}
+
+	w.err = err
+
+	if !w.saidError {
+		_, _ = fmt.Fprintf(w.log,
+			"    ⚠ Could not check the storage volumes, trying again: %v\n", err)
+
+		w.saidError = true
+	}
+}
+
+// reason says what the wait was still for.
+func (w *storageWait) reason() string {
+	switch {
+	case w.err != nil:
+		return fmt.Sprintf("volume health could not be determined: %v", w.err)
+	case len(w.unhealthy) == 0:
+		return "volume health could not be determined"
+	default:
+		return strings.Join(w.unhealthy, ", ")
+	}
 }
 
 // multiStorageProber unions the degraded sets of its probers, so the generic
@@ -396,14 +433,18 @@ func (l *longhornVolumeProber) degradedVolumes(ctx context.Context) ([]string, e
 	}
 
 	if len(v2Volumes) > 0 {
-		purging, err := l.volumesPurgingSnapshots(ctx, v2Volumes)
+		purging, err := l.busyVolumes(
+			ctx, "engines", "volumeName", v2Volumes, enginePurgesSnapshots,
+		)
 		if err != nil {
 			return nil, err
 		}
 
 		unhealthy = append(unhealthy, purging...)
 
-		deleting, err := l.volumesDeletingSnapshots(ctx, v2Volumes)
+		deleting, err := l.busyVolumes(
+			ctx, "snapshots", "volume", v2Volumes, longhornSnapshotRemovalActive,
+		)
 		if err != nil {
 			return nil, err
 		}
@@ -416,88 +457,76 @@ func (l *longhornVolumeProber) degradedVolumes(ctx context.Context) ([]string, e
 	return slices.Compact(unhealthy), nil
 }
 
-func (l *longhornVolumeProber) volumesPurgingSnapshots(
+// busyVolumes lists the V2 volumes that one of the given Longhorn records says are busy.
+// The volume's name is in the given field of each record's spec.
+func (l *longhornVolumeProber) busyVolumes(
 	ctx context.Context,
+	resource, volumeField string,
 	v2Volumes map[string]bool,
+	busy func(record *unstructured.Unstructured) (bool, error),
 ) ([]string, error) {
-	engines, err := l.client.Resource(longhornVolumeGVR().GroupVersion().WithResource("engines")).
-		Namespace(longhornNamespace).List(ctx, metav1.ListOptions{})
+	records, err := l.client.Resource(longhornVolumeGVR().GroupVersion().WithResource(resource)).
+		Namespace(longhornNamespace).
+		List(ctx, metav1.ListOptions{})
 	if err != nil {
-		return nil, fmt.Errorf("list longhorn engines: %w", err)
+		return nil, fmt.Errorf("list longhorn %s: %w", resource, err)
 	}
 
 	var blocked []string
 
-	for i := range engines.Items {
-		engine := &engines.Items[i]
+	for i := range records.Items {
+		record := &records.Items[i]
 
-		name, _, err := unstructured.NestedString(engine.Object, "spec", "volumeName")
+		name, _, err := unstructured.NestedString(record.Object, "spec", volumeField)
 		if err != nil {
-			return nil, fmt.Errorf("read longhorn engine volume name: %w", err)
+			return nil, fmt.Errorf("read the volume name in longhorn %s: %w", resource, err)
 		}
 
 		if !v2Volumes[name] {
 			continue
 		}
 
-		statuses, _, err := unstructured.NestedMap(engine.Object, "status", "purgeStatus")
+		waiting, err := busy(record)
 		if err != nil {
-			return nil, fmt.Errorf("read longhorn snapshot purge status: %w", err)
+			return nil, err
 		}
 
-		for replica := range statuses {
-			purging, _, err := unstructured.NestedBool(statuses, replica, "isPurging")
-			if err != nil {
-				return nil, fmt.Errorf("read longhorn snapshot purge progress: %w", err)
-			}
-
-			if purging {
-				blocked = append(blocked, engine.GetNamespace()+"/"+name)
-
-				break
-			}
+		if waiting {
+			blocked = append(blocked, record.GetNamespace()+"/"+name)
 		}
 	}
 
 	return blocked, nil
 }
 
-func (l *longhornVolumeProber) volumesDeletingSnapshots(
-	ctx context.Context,
-	v2Volumes map[string]bool,
-) ([]string, error) {
-	snapshots, err := l.client.Resource(longhornVolumeGVR().GroupVersion().WithResource("snapshots")).
-		Namespace(longhornNamespace).
-		List(ctx, metav1.ListOptions{})
+func enginePurgesSnapshots(engine *unstructured.Unstructured) (bool, error) {
+	field, _, err := unstructured.NestedFieldNoCopy(engine.Object, "status", "purgeStatus")
 	if err != nil {
-		return nil, fmt.Errorf("list longhorn snapshots: %w", err)
+		return false, fmt.Errorf("read longhorn snapshot purge status: %w", err)
 	}
 
-	var blocked []string
+	// Longhorn writes null on the engine of a volume that isn't in use.
+	if field == nil {
+		return false, nil
+	}
 
-	for i := range snapshots.Items {
-		snapshot := &snapshots.Items[i]
+	statuses, _, err := unstructured.NestedMap(engine.Object, "status", "purgeStatus")
+	if err != nil {
+		return false, fmt.Errorf("read longhorn snapshot purge status: %w", err)
+	}
 
-		name, _, err := unstructured.NestedString(snapshot.Object, "spec", "volume")
+	for replica := range statuses {
+		purging, _, err := unstructured.NestedBool(statuses, replica, "isPurging")
 		if err != nil {
-			return nil, fmt.Errorf("read longhorn snapshot volume name: %w", err)
+			return false, fmt.Errorf("read longhorn snapshot purge progress: %w", err)
 		}
 
-		if !v2Volumes[name] {
-			continue
-		}
-
-		removing, err := longhornSnapshotRemovalActive(snapshot)
-		if err != nil {
-			return nil, err
-		}
-
-		if removing {
-			blocked = append(blocked, snapshot.GetNamespace()+"/"+name)
+		if purging {
+			return true, nil
 		}
 	}
 
-	return blocked, nil
+	return false, nil
 }
 
 func longhornSnapshotRemovalActive(snapshot *unstructured.Unstructured) (bool, error) {

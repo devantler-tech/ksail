@@ -1,8 +1,10 @@
 package configmanager
 
 import (
+	"errors"
 	"fmt"
 	"reflect"
+	"strings"
 	"time"
 
 	"github.com/devantler-tech/ksail/v7/pkg/apis/cluster/v1alpha1"
@@ -19,8 +21,41 @@ import (
 var clusterDecodeHook = mapstructure.ComposeDecodeHookFunc(
 	metav1DurationDecodeHook(),
 	autoscalerExpanderListDecodeHook(),
+	namedChoiceDecodeHook,
 	toggleBoolAliasDecodeHook(),
 )
+
+var errNamedChoice = errors.New("expected a named choice, got a boolean")
+
+// Inspect the enclosing object before mapstructure can coerce a boolean to
+// "1" or "0". Protocol and Flux provider are plain strings in the Go API.
+func namedChoiceDecodeHook(_ reflect.Type, target reflect.Type, data any) (any, error) {
+	fields, ok := data.(map[string]any)
+	if !ok {
+		return data, nil
+	}
+
+	var field string
+
+	switch target {
+	case reflect.TypeFor[v1alpha1.PortMapping]():
+		field = "protocol"
+	case reflect.TypeFor[v1alpha1.OptionsHetzner]():
+		field = "placementGroupStrategy"
+	case reflect.TypeFor[v1alpha1.FluxVerifySpec]():
+		field = "provider"
+	default:
+		return data, nil
+	}
+
+	for key, value := range fields {
+		if _, isBool := value.(bool); isBool && strings.EqualFold(key, field) {
+			return nil, fmt.Errorf("%s: %w", field, errNamedChoice)
+		}
+	}
+
+	return data, nil
+}
 
 // autoscalerExpanderListDecodeHook normalises a scalar autoscaler expander value
 // into an AutoscalerExpanderList so that both the legacy scalar form
@@ -46,14 +81,8 @@ func autoscalerExpanderListDecodeHook() mapstructure.DecodeHookFuncType {
 	}
 }
 
-// toggleBoolAliasDecodeHook coerces a YAML/JSON boolean landing in a toggle-enum
-// field (CertManager, CSI, MetricsServer, …) into its canonical "Enabled" /
-// "Disabled" string before the enum's own validation runs. The config loader
-// uses viper+mapstructure rather than sigs.k8s.io/yaml, so the enum's
-// UnmarshalJSON never fires on this path; this hook is what lets `certManager:
-// true` be accepted as a non-breaking alias for `certManager: Enabled`. The
-// long-standing string spelling keeps working unchanged because non-bool sources
-// pass through untouched.
+// toggleBoolAliasDecodeHook converts config booleans to the typed values used
+// by the CLI and provisioners. Legacy strings and three-way defaults still load.
 func toggleBoolAliasDecodeHook() mapstructure.DecodeHookFuncType {
 	return func(fromType reflect.Type, toType reflect.Type, data any) (any, error) {
 		if fromType.Kind() != reflect.Bool {

@@ -218,7 +218,24 @@ spec:
     distributionConfig: kind.yaml
 ` + cbt + `
 
-This minimal configuration creates a Vanilla cluster (implemented with Kind) using defaults for all other settings.`
+This minimal configuration creates a Vanilla cluster (implemented with Kind) using defaults for all other settings.
+
+## Boolean settings and named choices
+
+Use unquoted ` + bt + `true` + bt + ` or ` + bt + `false` + bt + ` for switches such as ` + bt + `certManager` + bt + ` and ` + bt + `autoscaler.node.enabled` + bt + `.
+The CLI still reads ` + bt + `Enabled` + bt + ` and ` + bt + `Disabled` + bt + ` for these switches. Before applying the new Cluster schema,
+update operator manifests to use booleans for cert-manager, image verification, autoscaling and the Hetzner ingress firewall.
+
+Keep named values when selecting a protocol, strategy or provider.
+
+| Setting | Values | If omitted |
+| --- | --- | --- |
+| ` + bt + `spec.cluster.talos.extraPortMappings[].protocol` + bt + ` | ` + bt + `TCP` + bt + ` or ` + bt + `UDP` + bt + ` | TCP |
+| ` + bt + `spec.provider.hetzner.placementGroupStrategy` + bt + ` | ` + bt + `Spread` + bt + ` or ` + bt + `None` + bt + ` | Spread |
+| ` + bt + `spec.workload.flux.verify.provider` + bt + ` | ` + bt + `cosign` + bt + ` or ` + bt + `notation` + bt + ` | Verification off |
+
+Settings with a third option also keep their names. For example, ` + bt + `csi: Default` + bt + ` follows the distribution,
+while ` + bt + `Enabled` + bt + ` and ` + bt + `Disabled` + bt + ` override it.`
 
 // configCompleteExampleProse has the complete ksail.yaml example.
 const configCompleteExampleProse = `## Complete Example
@@ -239,7 +256,7 @@ spec:
     cni: Cilium
     csi: Default
     metricsServer: Enabled
-    certManager: Enabled
+    certManager: true
     policyEngine: Kyverno
     localRegistry:
       registry: localhost:5050
@@ -348,11 +365,11 @@ When metrics-server is enabled on Vanilla or Talos, KSail automatically:
 2. Installs an approver for the certificate requests ([kubelet-csr-approver](/concepts/#kubelet-csr-approver) on Vanilla, kubelet-serving-cert-approver on Talos)
 3. Deploys metrics-server with secure TLS communication`
 
-// certManagerDetails provides prose after the CertManager enum list.
+// certManagerDetails explains the cert-manager switch.
 const certManagerDetails = `Whether to install [cert-manager](/concepts/#cert-manager) for TLS certificate management.
 
-- ` + bt + `Enabled` + bt + ` – Install cert-manager
-- ` + bt + `Disabled` + bt + ` (default) – Skip installation`
+- ` + bt + `true` + bt + ` – Install cert-manager
+- ` + bt + `false` + bt + ` (default) – Skip installation`
 
 // policyEngineDetails provides prose after the PolicyEngine enum list.
 const policyEngineDetails = `Policy engine to install for enforcing security, compliance, and best practices. See [Policy Engines](/concepts/#policy-engines) for details.

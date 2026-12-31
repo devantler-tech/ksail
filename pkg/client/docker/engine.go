@@ -1,8 +1,12 @@
 package docker
 
 import (
+	"bytes"
+	"context"
 	"errors"
 	"fmt"
+	"os/exec"
+	"time"
 
 	"github.com/docker/docker/client"
 )
@@ -27,6 +31,18 @@ func GetDockerClient() (Client, error) {
 	}
 
 	return dockerClient, nil
+}
+
+// CLIHasServer reports whether the Docker CLI can read the server version on its active context.
+// Unlike the SDK's environment configuration, the CLI also reads the selected Docker context.
+func CLIHasServer(ctx context.Context) bool {
+	cmd := exec.CommandContext(ctx, "docker", "version", "--format", "{{.Server.Version}}")
+	// An SSH subprocess can keep the output pipe open after the CLI has been killed.
+	cmd.WaitDelay = time.Second
+
+	output, err := cmd.Output()
+
+	return err == nil && len(bytes.TrimSpace(output)) > 0
 }
 
 // GetConcreteDockerClient creates a Docker client and returns the concrete *client.Client type.

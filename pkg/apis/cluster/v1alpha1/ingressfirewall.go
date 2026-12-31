@@ -5,6 +5,7 @@ package v1alpha1
 // NetworkRuleConfig documents as Talos machine config patches, providing defense-in-depth
 // independent of the Hetzner Cloud Firewall.
 // See: https://docs.siderolabs.com/talos/v1.14/networking/ingress-firewall
+// +kubebuilder:validation:Type=boolean
 type IngressFirewall string
 
 const (

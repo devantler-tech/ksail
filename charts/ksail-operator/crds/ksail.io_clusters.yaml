@@ -128,11 +128,9 @@ spec:
                               low-priority balloon-pod overprovisioning.
                             type: boolean
                           enabled:
-                            description: |-
-                              Enabled controls whether the Cluster Autoscaler is installed to manage
-                              worker node counts dynamically (Enabled or Disabled). A YAML boolean is
-                              still accepted on load (true -> Enabled, false -> Disabled).
-                            type: string
+                            description: Enabled installs the Cluster Autoscaler to
+                              manage worker node counts dynamically.
+                            type: boolean
                           expander:
                             description: |-
                               Expander selects the Cluster Autoscaler expander strategy. It accepts a
@@ -280,11 +278,11 @@ spec:
                           horizontal:
                             description: Horizontal controls Horizontal Pod Autoscaler
                               (HPA) support.
-                            type: string
+                            type: boolean
                           vertical:
                             description: Vertical controls Vertical Pod Autoscaler
                               (VPA) support.
-                            type: string
+                            type: boolean
                         type: object
                     type: object
                   cdi:
@@ -293,9 +291,8 @@ spec:
                       (Default, Enabled, or Disabled).
                     type: string
                   certManager:
-                    description: CertManager controls whether cert-manager is installed
-                      (Enabled or Disabled).
-                    type: string
+                    description: CertManager controls whether cert-manager is installed.
+                    type: boolean
                   cni:
                     description: |-
                       CNI selects the Container Network Interface plugin. Default keeps the
@@ -412,10 +409,10 @@ spec:
                         - Vanilla (Kind): injects a containerd image-verifier plugin patch.
                         - K3s (K3d): scaffolds a containerd config template with the image-verifier
                           plugin and mounts it into the node containers.
-                      Enabled requires verifier binaries (and typically policy) to be present in the
-                      node image bin_dir. Disabled (default) skips it.
+                      Enabling this requires verifier binaries (and typically policy) to be present in the
+                      node image bin_dir. The default is false.
                       Supersedes spec.cluster.talos.imageVerification (deprecated; aliased on load).
-                    type: string
+                    type: boolean
                   importImages:
                     type: string
                   kubernetesVersion:
@@ -494,7 +491,7 @@ spec:
                     description: |-
                       NodeAutoscaling is a deprecated alias for spec.cluster.autoscaler.node.enabled
                       and is migrated on load. Do not set both nodeAutoscaling and autoscaler.
-                    type: string
+                    type: boolean
                   oidc:
                     description: |-
                       OIDC defines OIDC authentication configuration.
@@ -661,20 +658,23 @@ spec:
                             protocol:
                               description: Protocol is the network protocol (TCP or
                                 UDP). Defaults to TCP.
+                              enum:
+                              - TCP
+                              - UDP
                               type: string
                           type: object
                         type: array
                       imageVerification:
                         description: |-
                           ImageVerification enables scaffolding of a Talos ImageVerificationConfig document
-                          during project init. When Enabled, generates an image-verification.yaml template
+                          during project init. When true, generates an image-verification.yaml template
                           in the Talos patches directory with commented-out examples for keyless (Cosign/OIDC)
                           and public key verification rules. Requires Talos 1.13+.
 
                           Deprecated: use spec.cluster.imageVerification. This field is kept as a
                           migration alias and emits a warning on load (the value is copied into the
                           cluster-level field). Removal planned in a future minor release.
-                        type: string
+                        type: boolean
                       iso:
                         description: |-
                           ISO is the cloud provider's ISO/image ID for booting Talos Linux.
@@ -918,11 +918,11 @@ spec:
                       ingressFirewall:
                         description: |-
                           IngressFirewall controls the Talos OS-level ingress firewall configuration.
-                          When Enabled (default), KSail generates NetworkDefaultActionConfig and NetworkRuleConfig
+                          When true (default), KSail generates NetworkDefaultActionConfig and NetworkRuleConfig
                           documents as Talos machine config patches, providing defense-in-depth at the node level
                           independent of the Hetzner Cloud Firewall.
                           See: https://www.talos.dev/latest/talos-guides/network/ingress-firewall/
-                        type: string
+                        type: boolean
                       location:
                         description: |-
                           Location is the Hetzner datacenter location.
@@ -958,6 +958,9 @@ spec:
                           "Spread" (default) distributes servers across different physical hosts for HA.
                           "None" disables placement groups, useful when Hetzner resources are constrained.
                           Note: Spread groups are limited to 10 servers per datacenter.
+                        enum:
+                        - None
+                        - Spread
                         type: string
                       serverLimit:
                         description: |-
@@ -1168,6 +1171,9 @@ spec:
                               type: object
                             type: array
                           provider:
+                            enum:
+                            - cosign
+                            - notation
                             type: string
                           secretRef:
                             description: |-
