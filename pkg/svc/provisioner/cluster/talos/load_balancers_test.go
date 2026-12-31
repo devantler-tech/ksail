@@ -159,11 +159,12 @@ func TestServerThatStaysKeepsALabelThatSomeoneElseSetFirst(t *testing.T) {
 			once.Do(func() {
 				other := node.DeepCopy()
 				other.Labels[corev1.LabelNodeExcludeBalancers] = ""
-				assert.NoError(t, harness.clientset.Tracker().Update(nodes, other, ""))
+				require.NoError(t, harness.clientset.Tracker().Update(nodes, other, ""))
 
 				conflict = apierrors.NewConflict(nodes.GroupResource(), node.Name, nil)
 			})
 
+			//nolint:wrapcheck // a conflict is recognised by its exact error
 			return conflict != nil, nil, conflict
 		})
 
