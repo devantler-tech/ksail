@@ -233,6 +233,12 @@ func eksRegionScopedStatePath(clusterName, region, fileNameFormat string) (strin
 // same-named cluster, while it cannot safely identify another region. A name-scoped
 // TTL saved before TTLs were region-scoped is handled by eksRegionTTLPaths.
 func DeleteEKSRegionState(clusterName, region string, accountIDs ...string) error {
+	return withClusterStateLock(clusterName, func() error {
+		return deleteEKSRegionState(clusterName, region, accountIDs)
+	})
+}
+
+func deleteEKSRegionState(clusterName, region string, accountIDs []string) error {
 	statePaths, err := eksRegionStatePaths(clusterName, region, accountIDs)
 	if err != nil {
 		return err

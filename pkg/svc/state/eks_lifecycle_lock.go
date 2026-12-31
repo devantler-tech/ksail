@@ -31,13 +31,25 @@ func WithEKSLifecycleLock(
 	ctx context.Context,
 	clusterName string,
 	action func() error,
+) error {
+	return withNamedLock(ctx, clusterName, "eks", "EKS lifecycle", action)
+}
+
+func withClusterStateLock(clusterName string, action func() error) error {
+	return withNamedLock(context.Background(), clusterName, "state", "cluster state", action)
+}
+
+func withNamedLock(
+	ctx context.Context,
+	clusterName, scope, operation string,
+	action func() error,
 ) (result error) {
 	err := ctx.Err()
 	if err != nil {
-		return fmt.Errorf("acquire EKS lifecycle lock: %w", err)
+		return fmt.Errorf("acquire %s lock: %w", operation, err)
 	}
 
-	path, err := eksLifecycleLockPath(clusterName)
+	path, err := namedLockPath(clusterName, scope)
 	if err != nil {
 		return err
 	}
@@ -47,7 +59,7 @@ func WithEKSLifecycleLock(
 	defer func() {
 		closeErr := lock.Close()
 		if closeErr != nil {
-			result = errors.Join(result, fmt.Errorf("release EKS lifecycle lock: %w", closeErr))
+			result = errors.Join(result, fmt.Errorf("release %s lock: %w", operation, closeErr))
 		}
 	}()
 
@@ -56,13 +68,13 @@ func WithEKSLifecycleLock(
 
 	_, err = lock.TryLockContext(lockCtx, eksLockRetryInterval)
 	if err != nil {
-		return fmt.Errorf("wait for EKS lifecycle operation on %q: %w", clusterName, err)
+		return fmt.Errorf("wait for %s operation on %q: %w", operation, clusterName, err)
 	}
 
 	// Cancellation can race the successful OS lock attempt. Do not enter the transition after it.
 	err = lockCtx.Err()
 	if err != nil {
-		return fmt.Errorf("enter EKS lifecycle operation: %w", err)
+		return fmt.Errorf("enter %s operation: %w", operation, err)
 	}
 
 	cancel()
@@ -70,8 +82,8 @@ func WithEKSLifecycleLock(
 	return action()
 }
 
-// eksLifecycleLockPath validates the name and keeps the lock outside removable cluster state.
-func eksLifecycleLockPath(clusterName string) (string, error) {
+// namedLockPath validates the name and keeps the lock outside removable cluster state.
+func namedLockPath(clusterName, scope string) (string, error) {
 	if strings.TrimSpace(clusterName) == "" || clusterName == "." {
 		return "", ErrInvalidClusterName
 	}
@@ -81,16 +93,16 @@ func eksLifecycleLockPath(clusterName string) (string, error) {
 		return "", err
 	}
 
-	dir := filepath.Join(filepath.Dir(filepath.Dir(clusterDir)), "locks", "eks")
+	dir := filepath.Join(filepath.Dir(filepath.Dir(clusterDir)), "locks", scope)
 
 	err = os.MkdirAll(dir, dirPermissions)
 	if err != nil {
-		return "", fmt.Errorf("create EKS lifecycle lock directory: %w", err)
+		return "", fmt.Errorf("create cluster lock directory: %w", err)
 	}
 
 	path, err := fsutil.EvalCanonicalPath(filepath.Join(dir, clusterName+".lock"))
 	if err != nil {
-		return "", fmt.Errorf("resolve EKS lifecycle lock path: %w", err)
+		return "", fmt.Errorf("resolve cluster lock path: %w", err)
 	}
 
 	return path, nil

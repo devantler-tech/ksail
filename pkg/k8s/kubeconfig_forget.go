@@ -3,6 +3,7 @@ package k8s
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"os"
@@ -30,12 +31,63 @@ func ForgetContext(ctx context.Context, path, contextName string) (bool, error) 
 	return forgetContextWithWrite(ctx, path, contextName, fsutil.AtomicWriteFile)
 }
 
+// KubeconfigContextDigest identifies a context together with its cluster and user entries.
+// It ignores the active context and any other entries in the same kubeconfig.
+func KubeconfigContextDigest(config *clientcmdapi.Config, name string) (string, error) {
+	entry := config.Contexts[name]
+	if entry == nil {
+		return "", nil
+	}
+
+	selected := clientcmdapi.NewConfig()
+	selected.Contexts[name] = entry
+	if cluster := config.Clusters[entry.Cluster]; cluster != nil {
+		selected.Clusters[entry.Cluster] = cluster
+	}
+	if user := config.AuthInfos[entry.AuthInfo]; user != nil {
+		selected.AuthInfos[entry.AuthInfo] = user
+	}
+
+	raw, err := clientcmd.Write(*selected)
+	if err != nil {
+		return "", fmt.Errorf("encode kubeconfig context: %w", err)
+	}
+
+	return fmt.Sprintf("%x", sha256.Sum256(raw)), nil
+}
+
+// ForgetContextsIfUnchanged removes verified contexts in one write, and only if their connection
+// records still match. A context already removed is a no-op on retry.
+func ForgetContextsIfUnchanged(ctx context.Context, path string, expected map[string]string) error {
+	for _, digest := range expected {
+		if digest == "" {
+			return ErrExplicitConnectionRequired
+		}
+	}
+
+	_, err := forgetContextsWithWrite(ctx, path, expected, fsutil.AtomicWriteFile)
+
+	return err
+}
+
 func forgetContextWithWrite(
 	ctx context.Context,
 	path, contextName string,
 	write func(string, []byte, os.FileMode) error,
 ) (bool, error) {
-	if path == "" || contextName == "" {
+	return forgetContextsWithWrite(ctx, path, map[string]string{contextName: ""}, write)
+}
+
+func forgetContextsWithWrite(
+	ctx context.Context,
+	path string,
+	expected map[string]string,
+	write func(string, []byte, os.FileMode) error,
+) (bool, error) {
+	if path == "" || len(expected) == 0 {
+		return false, ErrExplicitConnectionRequired
+	}
+	if _, invalid := expected[""]; invalid {
 		return false, ErrExplicitConnectionRequired
 	}
 
@@ -70,12 +122,13 @@ func forgetContextWithWrite(
 		return false, fmt.Errorf("close kubeconfig lock: %w", err)
 	}
 
-	return forgetLockedContext(ctx, canonical, contextName, write)
+	return forgetLockedContexts(ctx, canonical, expected, write)
 }
 
-func forgetLockedContext(
+func forgetLockedContexts(
 	ctx context.Context,
-	canonical, contextName string,
+	canonical string,
+	expected map[string]string,
 	write func(string, []byte, os.FileMode) error,
 ) (bool, error) {
 	info, err := os.Stat(canonical)
@@ -96,17 +149,9 @@ func forgetLockedContext(
 	if err != nil {
 		return false, fmt.Errorf("parse kubeconfig: %w", err)
 	}
-
-	selected, exists := config.Contexts[contextName]
-	if !exists {
-		return false, nil
-	}
-
-	delete(config.Contexts, contextName)
-	removeUnreferencedConnection(config, selected)
-
-	if config.CurrentContext == contextName {
-		config.CurrentContext = ""
+	removed, err := removeMatchingKubeconfigContexts(config, expected)
+	if err != nil || !removed {
+		return false, err
 	}
 
 	result, err := clientcmd.Write(*config)
@@ -125,6 +170,37 @@ func forgetLockedContext(
 	}
 
 	return true, nil
+}
+
+func removeMatchingKubeconfigContexts(config *clientcmdapi.Config, expected map[string]string) (bool, error) {
+	for contextName, recordedDigest := range expected {
+		if recordedDigest == "" {
+			continue
+		}
+		digest, err := KubeconfigContextDigest(config, contextName)
+		if err != nil {
+			return false, err
+		}
+		if digest != "" && digest != recordedDigest {
+			return false, ErrKubeconfigChanged
+		}
+	}
+
+	removed := false
+	for contextName := range expected {
+		selected, exists := config.Contexts[contextName]
+		if !exists {
+			continue
+		}
+		delete(config.Contexts, contextName)
+		removeUnreferencedConnection(config, selected)
+		removed = true
+
+		if config.CurrentContext == contextName {
+			config.CurrentContext = ""
+		}
+	}
+	return removed, nil
 }
 
 // replaceUnchangedKubeconfig supplements the cooperative lock with a drift check.

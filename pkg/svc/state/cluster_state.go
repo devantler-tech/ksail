@@ -79,6 +79,10 @@ func clusterStatePath(clusterName string) (string, error) {
 // This allows the update command to compare against the actual creation-time
 // configuration instead of static defaults. A write that is cut off leaves the previous file as it was.
 func SaveClusterSpec(clusterName string, spec *v1alpha1.ClusterSpec) error {
+	return withClusterStateLock(clusterName, func() error { return saveClusterSpec(clusterName, spec) })
+}
+
+func saveClusterSpec(clusterName string, spec *v1alpha1.ClusterSpec) error {
 	statePath, err := clusterStatePath(clusterName)
 	if err != nil {
 		return err
@@ -195,6 +199,21 @@ func DeleteMissingClusterState(
 	clusterName string,
 	belongs func(*v1alpha1.ClusterSpec) bool,
 ) (bool, error) {
+	var removed bool
+	err := withClusterStateLock(clusterName, func() error {
+		var err error
+		removed, err = deleteMissingClusterState(clusterName, belongs)
+
+		return err
+	})
+
+	return removed, err
+}
+
+func deleteMissingClusterState(
+	clusterName string,
+	belongs func(*v1alpha1.ClusterSpec) bool,
+) (bool, error) {
 	saved, err := LoadClusterSpec(clusterName)
 	if errors.Is(err, ErrStateNotFound) {
 		return false, nil
@@ -231,6 +250,10 @@ func DeleteMissingClusterState(
 // This should be called during cluster deletion to clean up.
 // Returns nil if the state does not exist (idempotent).
 func DeleteClusterState(clusterName string) error {
+	return withClusterStateLock(clusterName, func() error { return deleteClusterState(clusterName) })
+}
+
+func deleteClusterState(clusterName string) error {
 	dir, err := clusterStateDir(clusterName)
 	if err != nil {
 		return err
