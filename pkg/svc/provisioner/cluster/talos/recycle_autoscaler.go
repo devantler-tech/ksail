@@ -253,7 +253,8 @@ func (p *Provisioner) prepareAutoscalerNodeConvergence(
 		return nil, nil, false, rolloutErr
 	}
 
-	if err := p.checkAutoscalerTemplate(ctx, observed); err != nil {
+	err = p.checkAutoscalerTemplate(ctx, observed)
+	if err != nil {
 		return nil, nil, false, err
 	}
 
@@ -292,7 +293,8 @@ func (p *Provisioner) applyInPlaceToAutoscalerNodes(
 		return nil
 	}
 
-	if err := p.checkAutoscalerTemplate(ctx, observed); err != nil {
+	err = p.checkAutoscalerTemplate(ctx, observed)
+	if err != nil {
 		return err
 	}
 

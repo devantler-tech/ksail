@@ -103,18 +103,15 @@ func (p *Provisioner) ensureAutoscalerSecretIfNeeded(
 		return err
 	}
 
-	desiredImageID := strconv.FormatInt(snapshotImageID, 10)
-	changed := observed != nil && observed.changed
-	imageChanged := autoscalerImageChanged(changed, pendingImage, prevImageID, desiredImageID)
-
 	return p.convergeAutoscalerBaseline(
 		ctx,
 		clusterName,
 		diff,
 		result,
 		observed,
-		imageChanged,
-		desiredImageID,
+		pendingImage,
+		prevImageID,
+		strconv.FormatInt(snapshotImageID, 10),
 	)
 }
 
@@ -125,10 +122,12 @@ func (p *Provisioner) convergeAutoscalerBaseline(
 	clusterName string,
 	diff, result *clusterupdate.UpdateResult,
 	observed *autoscalerTemplateObservation,
-	imageChanged bool,
-	desiredImageID string,
+	pendingImage bool,
+	previousImageID, desiredImageID string,
 ) error {
 	changed := observed != nil && observed.changed
+	imageChanged := autoscalerImageChanged(changed, pendingImage, previousImageID, desiredImageID)
+
 	if imageChanged {
 		err := p.activateAutoscalerImage(ctx, !changed)
 		if err != nil {

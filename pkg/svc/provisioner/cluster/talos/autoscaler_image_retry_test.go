@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -32,6 +33,8 @@ import (
 )
 
 const autoscalerRetryEnvironmentVariable = "KSAIL_TEST_IMAGE"
+
+var errAutoscalerRetryResourceVersionChanged = errors.New("resource version changed")
 
 func TestAutoscalerImageRefreshMigratesLegacySecret(t *testing.T) {
 	t.Setenv(autoscalerRetryEnvironmentVariable, "test-token")
@@ -246,11 +249,13 @@ func TestAutoscalerImageRefreshRetriesInterruptedRestart(t *testing.T) {
 func TestAutoscalerImageRefreshRejectsRestoredTemplateBeforeConvergence(t *testing.T) {
 	t.Setenv(autoscalerRetryEnvironmentVariable, "test-token")
 
-	for _, requestPath := range []string{"/servers", "/apis/apps/v1/namespaces/kube-system/deployments"} {
-		t.Run(requestPath, func(t *testing.T) {
-			assertAutoscalerInventoryRejectsRestoredTemplate(t, requestPath)
-		})
-	}
+	assertAutoscalerInventoryRejectsRestoredTemplate(t, "/servers")
+}
+
+func TestAutoscalerImageRefreshRejectsRestoredTemplateDuringRolloutWait(t *testing.T) {
+	t.Setenv(autoscalerRetryEnvironmentVariable, "test-token")
+
+	assertAutoscalerInventoryRejectsRestoredTemplate(t, "/apis/apps/v1/namespaces/kube-system/deployments")
 }
 
 func assertAutoscalerInventoryRejectsRestoredTemplate(t *testing.T, requestPath string) {
@@ -318,12 +323,13 @@ func TestAcknowledgeAutoscalerImageKeepsOriginalRevisionOnConflict(t *testing.T)
 
 		restored := saved.DeepCopy()
 		restored.ResourceVersion = "4"
-		if err := client.Tracker().Update(resource, restored, restored.Namespace); err != nil {
-			return true, nil, err
+		err := client.Tracker().Update(resource, restored, restored.Namespace)
+		if err != nil {
+			return true, nil, fmt.Errorf("restore autoscaler template in fake tracker: %w", err)
 		}
 
 		return true, nil, apierrors.NewConflict(
-			resource.GroupResource(), saved.Name, errors.New("resource version changed"),
+			resource.GroupResource(), saved.Name, errAutoscalerRetryResourceVersionChanged,
 		)
 	})
 
@@ -444,18 +450,8 @@ func autoscalerImageRetryServer(
 				"/api/v1/namespaces/kube-system/secrets/cluster-autoscaler-config":
 				serveAutoscalerRetrySecret(t, client, writer, request)
 			case "/apis/apps/v1/namespaces/kube-system/deployments":
-				if interruptRestart && deploymentLists.Add(1) == 1 {
-					writer.WriteHeader(http.StatusBadRequest)
-					_, _ = io.WriteString(
-						writer,
-						`{"apiVersion":"v1","kind":"Status","status":"Failure",`+
-							`"message":"fixture interrupts restart","reason":"BadRequest","code":400}`,
-					)
-
-					return
-				}
-
-				serveAutoscalerRetryDeploymentList(t, client, writer, request)
+				interrupt := interruptRestart && deploymentLists.Add(1) == 1
+				serveAutoscalerRetryDeploymentList(t, client, writer, request, interrupt)
 			case "/apis/apps/v1/namespaces/kube-system/deployments/cluster-autoscaler":
 				serveAutoscalerRetryDeployment(t, client, writer, request)
 			case "/images":
@@ -486,8 +482,20 @@ func serveAutoscalerRetryDeploymentList(
 	client *fake.Clientset,
 	writer http.ResponseWriter,
 	request *http.Request,
+	interrupt bool,
 ) {
 	t.Helper()
+
+	if interrupt {
+		writer.WriteHeader(http.StatusBadRequest)
+		_, _ = io.WriteString(
+			writer,
+			`{"apiVersion":"v1","kind":"Status","status":"Failure",`+
+				`"message":"fixture interrupts restart","reason":"BadRequest","code":400}`,
+		)
+
+		return
+	}
 
 	deployments, err := client.AppsV1().Deployments("kube-system").List(
 		request.Context(), metav1.ListOptions{},
