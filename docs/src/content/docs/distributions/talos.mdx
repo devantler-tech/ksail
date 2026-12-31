@@ -366,10 +366,10 @@ spec:
       extraPortMappings:
         - containerPort: 80
           hostPort: 8080
-          udp: false
+          protocol: TCP
         - containerPort: 443
           hostPort: 8443
-          udp: false
+          protocol: TCP
 ```
 
 Access services at `http://localhost:<hostPort>` (for the example above, `http://localhost:8080`). Ports are applied to the first control-plane node only—in multi-control-plane clusters, additional control-plane nodes do not receive port mappings to avoid Docker host port collisions. See the [Declarative Configuration](/configuration/declarative-configuration/#port-mappings-docker-provider) reference for the full field specification.

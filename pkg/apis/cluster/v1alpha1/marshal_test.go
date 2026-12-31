@@ -795,10 +795,10 @@ func TestCluster_MarshalJSON_ConnectionDefaultsPruned(t *testing.T) {
 }
 
 // ---------------------------------------------------------------------------
-// Marshal: optional spread placement groups
+// Marshal: PlacementGroupStrategy Defaulter interface pruning
 // ---------------------------------------------------------------------------
 
-func TestCluster_MarshalJSON_SpreadPlacementGroupsOmitted(t *testing.T) {
+func TestCluster_MarshalJSON_PlacementGroupStrategyDefaultPruned(t *testing.T) {
 	t.Parallel()
 
 	cluster := v1alpha1.Cluster{
@@ -807,7 +807,7 @@ func TestCluster_MarshalJSON_SpreadPlacementGroupsOmitted(t *testing.T) {
 		Spec: v1alpha1.Spec{
 			Provider: v1alpha1.ProviderSpec{
 				Hetzner: v1alpha1.OptionsHetzner{
-					SpreadPlacementGroups: nil,
+					PlacementGroupStrategy: v1alpha1.PlacementGroupStrategySpread,
 				},
 			},
 		},
@@ -817,10 +817,10 @@ func TestCluster_MarshalJSON_SpreadPlacementGroupsOmitted(t *testing.T) {
 	require.NoError(t, err)
 
 	jsonStr := string(data)
-	assert.NotContains(t, jsonStr, "spreadPlacementGroups")
+	assert.NotContains(t, jsonStr, "placementGroupStrategy")
 }
 
-func TestCluster_MarshalJSON_SpreadPlacementGroupsFalseKept(t *testing.T) {
+func TestCluster_MarshalJSON_PlacementGroupStrategyNoneKept(t *testing.T) {
 	t.Parallel()
 
 	cluster := v1alpha1.Cluster{
@@ -829,7 +829,7 @@ func TestCluster_MarshalJSON_SpreadPlacementGroupsFalseKept(t *testing.T) {
 		Spec: v1alpha1.Spec{
 			Provider: v1alpha1.ProviderSpec{
 				Hetzner: v1alpha1.OptionsHetzner{
-					SpreadPlacementGroups: new(false),
+					PlacementGroupStrategy: v1alpha1.PlacementGroupStrategyNone,
 				},
 			},
 		},
@@ -839,7 +839,8 @@ func TestCluster_MarshalJSON_SpreadPlacementGroupsFalseKept(t *testing.T) {
 	require.NoError(t, err)
 
 	jsonStr := string(data)
-	assert.Contains(t, jsonStr, `"spreadPlacementGroups":false`)
+	assert.Contains(t, jsonStr, "placementGroupStrategy")
+	assert.Contains(t, jsonStr, "None")
 }
 
 // ---------------------------------------------------------------------------
@@ -1074,7 +1075,7 @@ func TestCluster_MarshalJSON_ExtraPortMappings(t *testing.T) {
 					Workers:       2,
 					ISO:           999999,
 					ExtraPortMappings: []v1alpha1.PortMapping{
-						{ContainerPort: 80, HostPort: 8080, UDP: true},
+						{ContainerPort: 80, HostPort: 8080, Protocol: "UDP"},
 						{ContainerPort: 443, HostPort: 8443},
 					},
 				},

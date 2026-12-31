@@ -32,9 +32,9 @@ func TestFluxVerifySpecEnabled(t *testing.T) {
 			want: false,
 		},
 		{
-			name: "notation is enabled",
-			spec: v1alpha1.FluxVerifySpec{UseNotation: new(true)},
-			want: true,
+			name: "whitespace provider is disabled",
+			spec: v1alpha1.FluxVerifySpec{Provider: blankWhitespace},
+			want: false,
 		},
 		{
 			name: "matchers without provider is disabled",
@@ -47,7 +47,7 @@ func TestFluxVerifySpecEnabled(t *testing.T) {
 		},
 		{
 			name: "cosign provider is enabled",
-			spec: v1alpha1.FluxVerifySpec{UseNotation: new(false)},
+			spec: v1alpha1.FluxVerifySpec{Provider: providerCosign},
 			want: true,
 		},
 	}
@@ -71,19 +71,19 @@ func TestBuildVerifyPatch(t *testing.T) {
 	}{
 		{
 			name: "provider only",
-			spec: v1alpha1.FluxVerifySpec{UseNotation: new(false)},
+			spec: v1alpha1.FluxVerifySpec{Provider: providerCosign},
 			want: map[string]any{providerKey: providerCosign},
 		},
 		{
-			name: "notation provider",
-			spec: v1alpha1.FluxVerifySpec{UseNotation: new(true)},
+			name: "provider is trimmed",
+			spec: v1alpha1.FluxVerifySpec{Provider: "  notation  "},
 			want: map[string]any{providerKey: "notation"},
 		},
 		{
 			name: "key-based with secretRef",
 			spec: v1alpha1.FluxVerifySpec{
-				UseNotation: new(false),
-				SecretRef:   v1alpha1.FluxVerifySecretRef{Name: "cosign-public-key"},
+				Provider:  providerCosign,
+				SecretRef: v1alpha1.FluxVerifySecretRef{Name: "cosign-public-key"},
 			},
 			want: map[string]any{
 				providerKey: providerCosign,
@@ -93,8 +93,8 @@ func TestBuildVerifyPatch(t *testing.T) {
 		{
 			name: "blank secretRef name is omitted",
 			spec: v1alpha1.FluxVerifySpec{
-				UseNotation: new(false),
-				SecretRef:   v1alpha1.FluxVerifySecretRef{Name: blankWhitespace},
+				Provider:  providerCosign,
+				SecretRef: v1alpha1.FluxVerifySecretRef{Name: blankWhitespace},
 			},
 			want: map[string]any{providerKey: providerCosign},
 		},
@@ -113,7 +113,7 @@ func TestBuildVerifyPatchCosignKeyless(t *testing.T) {
 	t.Parallel()
 
 	spec := v1alpha1.FluxVerifySpec{
-		UseNotation: new(false),
+		Provider: providerCosign,
 		MatchOIDCIdentity: []v1alpha1.FluxVerifyOIDCIdentity{
 			{
 				Issuer:  `^https://token\.actions\.githubusercontent\.com$`,
@@ -141,7 +141,7 @@ func TestApplyVerifySetsVerifyOnEmptyObject(t *testing.T) {
 	t.Parallel()
 
 	desired := fluxinstaller.BuildVerifyPatch(v1alpha1.FluxVerifySpec{
-		UseNotation:       new(false),
+		Provider:          providerCosign,
 		MatchOIDCIdentity: []v1alpha1.FluxVerifyOIDCIdentity{{Issuer: "i", Subject: "s"}},
 	})
 	obj := map[string]any{"spec": map[string]any{"url": "oci://example.com/repo"}}
@@ -159,7 +159,7 @@ func TestApplyVerifySetsVerifyOnEmptyObject(t *testing.T) {
 func TestApplyVerifyIsIdempotent(t *testing.T) {
 	t.Parallel()
 
-	desired := fluxinstaller.BuildVerifyPatch(v1alpha1.FluxVerifySpec{UseNotation: new(false)})
+	desired := fluxinstaller.BuildVerifyPatch(v1alpha1.FluxVerifySpec{Provider: providerCosign})
 	obj := map[string]any{}
 
 	// First application sets the field and reports an update is needed.
@@ -179,7 +179,7 @@ func TestApplyVerifyUpdatesWhenDifferent(t *testing.T) {
 	obj := map[string]any{
 		"spec": map[string]any{"verify": map[string]any{providerKey: "notation"}},
 	}
-	desired := fluxinstaller.BuildVerifyPatch(v1alpha1.FluxVerifySpec{UseNotation: new(false)})
+	desired := fluxinstaller.BuildVerifyPatch(v1alpha1.FluxVerifySpec{Provider: providerCosign})
 
 	done, err := fluxinstaller.ApplyVerify(obj, desired)
 	require.NoError(t, err)

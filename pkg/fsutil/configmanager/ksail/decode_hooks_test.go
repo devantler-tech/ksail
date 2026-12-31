@@ -1,7 +1,6 @@
 package configmanager_test
 
 import (
-	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -204,7 +203,7 @@ func TestConfigManager_NodeAutoscalerEnabledBoolAlias(t *testing.T) {
 	}
 }
 
-func TestConfigManagerBooleanChoices(t *testing.T) {
+func TestConfigManagerTogglesAndNamedChoices(t *testing.T) {
 	t.Parallel()
 
 	const config = `apiVersion: ksail.io/v1alpha1
@@ -219,44 +218,59 @@ spec:
     talos:
       extraPortMappings:
         - containerPort: 53
-          %s
+          protocol: UDP
   provider:
     hetzner:
       ingressFirewall: false
-      %s
+      placementGroupStrategy: None
   workload:
     flux:
       verify:
-        %s
+        provider: cosign
 `
 
-	for _, tc := range []struct {
-		name, protocol, placement, verifier string
-	}{
-		{"boolean", "udp: true", "spreadPlacementGroups: false", "useNotation: false"},
-		{"legacy", "protocol: UDP", "placementGroupStrategy: None", "provider: cosign"},
+	path := filepath.Join(t.TempDir(), "ksail.yaml")
+	require.NoError(t, os.WriteFile(path, []byte(config), 0o600))
+
+	manager := configmanager.NewConfigManager(nil, path)
+	cluster, err := manager.Load(configmanagerinterface.LoadOptions{
+		SkipValidation:         true,
+		SkipDistributionConfig: true,
+		Silent:                 true,
+	})
+	require.NoError(t, err)
+
+	spec := cluster.Spec
+	assert.Equal(t, v1alpha1.CertManagerEnabled, spec.Cluster.CertManager)
+	assert.Equal(t, v1alpha1.IngressFirewallDisabled, spec.Provider.Hetzner.IngressFirewall)
+	assert.Equal(t, v1alpha1.PlacementGroupStrategyNone, spec.Provider.Hetzner.PlacementGroupStrategy)
+	assert.Equal(t, "cosign", spec.Workload.Flux.Verify.Provider)
+	require.Len(t, spec.Cluster.Talos.ExtraPortMappings, 1)
+	assert.Equal(t, "UDP", spec.Cluster.Talos.ExtraPortMappings[0].Protocol)
+}
+
+func TestConfigManagerRejectsBooleanForNamedChoice(t *testing.T) {
+	t.Parallel()
+
+	for field, spec := range map[string]string{
+		"protocol":               "cluster: {talos: {extraPortMappings: [{protocol: true}]}}",
+		"placementGroupStrategy": "provider: {hetzner: {placementGroupStrategy: false}}",
+		"provider":               "workload: {flux: {verify: {provider: false}}}",
 	} {
-		t.Run(tc.name, func(t *testing.T) {
+		t.Run(field, func(t *testing.T) {
 			t.Parallel()
 
-			content := fmt.Sprintf(config, tc.protocol, tc.placement, tc.verifier)
 			path := filepath.Join(t.TempDir(), "ksail.yaml")
-			require.NoError(t, os.WriteFile(path, []byte(content), 0o600))
+			content := []byte("spec:\n  " + spec + "\n")
+			require.NoError(t, os.WriteFile(path, content, 0o600))
 
 			manager := configmanager.NewConfigManager(nil, path)
-			cluster, err := manager.Load(configmanagerinterface.LoadOptions{
-				SkipValidation: true,
-				Silent:         true,
+			_, err := manager.Load(configmanagerinterface.LoadOptions{
+				SkipValidation:         true,
+				SkipDistributionConfig: true,
+				Silent:                 true,
 			})
-			require.NoError(t, err)
-
-			spec := cluster.Spec
-			assert.Equal(t, v1alpha1.CertManagerEnabled, spec.Cluster.CertManager)
-			assert.Equal(t, v1alpha1.IngressFirewallDisabled, spec.Provider.Hetzner.IngressFirewall)
-			assert.Equal(t, new(false), spec.Provider.Hetzner.SpreadPlacementGroups)
-			assert.Equal(t, new(false), spec.Workload.Flux.Verify.UseNotation)
-			require.Len(t, spec.Cluster.Talos.ExtraPortMappings, 1)
-			assert.True(t, spec.Cluster.Talos.ExtraPortMappings[0].UDP)
+			require.ErrorContains(t, err, field+": expected a named choice")
 		})
 	}
 }

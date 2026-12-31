@@ -87,12 +87,7 @@ func (p *ociRepositoryPatcher) ensureInsecure(ctx context.Context) error {
 // buildVerifyPatch renders the OCIRepository spec.verify block from KSail's
 // workload verify config as an unstructured map suitable for SetNestedMap.
 func buildVerifyPatch(cfg v1alpha1.FluxVerifySpec) map[string]any {
-	provider := "cosign"
-	if cfg.UseNotation != nil && *cfg.UseNotation {
-		provider = "notation"
-	}
-
-	verify := map[string]any{"provider": provider}
+	verify := map[string]any{"provider": strings.TrimSpace(cfg.Provider)}
 
 	if name := strings.TrimSpace(cfg.SecretRef.Name); name != "" {
 		verify["secretRef"] = map[string]any{"name": name}

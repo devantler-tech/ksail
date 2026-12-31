@@ -119,8 +119,7 @@ func TestGeneratedSchema(t *testing.T) {
 	})
 
 	testClusterEnums(t, schema)
-	testConfigBooleans(t, schema)
-	checkEnumSize(t, schema, "root")
+	testTogglesAndNamedChoices(t, schema)
 
 	testNoRequiredFields(t, schema)
 	testFieldDescriptions(t, schema)
@@ -260,6 +259,8 @@ func testDistributionProviderConstraints(t *testing.T, schema map[string]any) {
 		assertConstant(t, providersByDistribution["EKS"], "AWS")
 		assertConstant(t, providersByDistribution["GKE"], "GCP")
 		assertConstant(t, providersByDistribution["AKS"], "Azure")
+		assertEnum(t, providersByDistribution["VCluster"], []string{"Docker", "Kubernetes"})
+		assertEnum(t, providersByDistribution["KWOK"], []string{"Docker", "Kubernetes"})
 		assertEnum(
 			t,
 			providersByDistribution["Talos"],
@@ -522,36 +523,16 @@ func assertConstant(t *testing.T, prop map[string]any, want string) {
 	}
 }
 
-// Include nested lists, unions and conditional schemas in the regression check.
-func checkEnumSize(t *testing.T, node any, path string) {
-	t.Helper()
-
-	switch value := node.(type) {
-	case map[string]any:
-		if options, ok := value["enum"].([]any); ok && len(options) <= 2 {
-			t.Errorf("%s exposes a short enum %v", path, options)
-		}
-
-		for key, child := range value {
-			checkEnumSize(t, child, path+"."+key)
-		}
-	case []any:
-		for _, child := range value {
-			checkEnumSize(t, child, path+"[]")
-		}
-	}
-}
-
-func testConfigBooleans(t *testing.T, schema map[string]any) {
+func testTogglesAndNamedChoices(t *testing.T, schema map[string]any) {
 	t.Helper()
 
 	spec := mustProp(t, schema, specKey)
+
 	for _, path := range []string{
 		"cluster.certManager", "cluster.imageVerification", "cluster.talos.imageVerification",
 		"cluster.nodeAutoscaling", "cluster.autoscaler.node.enabled",
 		"cluster.autoscaler.pod.horizontal", "cluster.autoscaler.pod.vertical",
-		"provider.hetzner.ingressFirewall", "provider.hetzner.spreadPlacementGroups",
-		"workload.flux.verify.useNotation",
+		"provider.hetzner.ingressFirewall",
 	} {
 		prop := mustNestedProp(t, spec, strings.Split(path, ".")...)
 		if prop["type"] != "boolean" {
@@ -561,9 +542,15 @@ func testConfigBooleans(t *testing.T, schema map[string]any) {
 
 	ports := mustNestedProp(t, spec, clusterKey, "talos", "extraPortMappings")
 	item := mustMap(t, ports["items"], "port mapping")
-	if prop := mustProp(t, item, "udp"); prop["type"] != "boolean" {
-		t.Errorf("udp type = %v, want boolean", prop["type"])
-	}
+	assertEnum(t, mustProp(t, item, "protocol"), []string{"TCP", "UDP"})
 
-	assertEnum(t, mustNestedProp(t, spec, clusterKey, "csi"), []string{"Default", "Enabled", "Disabled"})
+	hetzner := mustNestedProp(t, spec, "provider", "hetzner")
+	assertEnum(t, mustProp(t, hetzner, "placementGroupStrategy"), []string{"None", "Spread"})
+
+	verify := mustNestedProp(t, spec, "workload", "flux", "verify")
+	assertEnum(t, mustProp(t, verify, "provider"), []string{"cosign", "notation"})
+
+	triState := []string{"Default", "Enabled", "Disabled"}
+	assertEnum(t, mustNestedProp(t, spec, clusterKey, "csi"), triState)
+	assertEnum(t, mustNestedProp(t, spec, clusterKey, "sops", "enabled"), triState)
 }

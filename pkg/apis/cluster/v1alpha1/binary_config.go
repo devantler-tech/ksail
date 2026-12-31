@@ -8,8 +8,8 @@ import (
 
 // IsBinaryToggle reports whether a config type represents a boolean.
 // Binary toggles keep their typed CLI and provisioning values internally. Only
-// these types use booleans in config and state. A third choice such as Default
-// must remain distinguishable from both true and false.
+// Enabled/Disabled switches use booleans in config and state. Named choices
+// such as TCP/UDP and toggles with a Default option remain enums.
 func IsBinaryToggle(t reflect.Type) bool {
 	switch t {
 	case reflect.TypeFor[CertManager](),

@@ -244,15 +244,15 @@ func TestPortMappingsToStrings_ValidMappings(t *testing.T) {
 		{
 			"converts TCP mappings",
 			[]v1alpha1.PortMapping{
-				{ContainerPort: 80, HostPort: 8080, UDP: false},
-				{ContainerPort: 443, HostPort: 8443, UDP: false},
+				{ContainerPort: 80, HostPort: 8080, Protocol: "TCP"},
+				{ContainerPort: 443, HostPort: 8443, Protocol: "TCP"},
 			},
 			[]string{"8080:80/tcp", "8443:443/tcp"},
 		},
 		{
 			"converts UDP mappings",
 			[]v1alpha1.PortMapping{
-				{ContainerPort: 53, HostPort: 5353, UDP: true},
+				{ContainerPort: 53, HostPort: 5353, Protocol: "UDP"},
 			},
 			[]string{"5353:53/udp"},
 		},
@@ -299,23 +299,30 @@ func TestPortMappingsToStrings_InvalidMappings(t *testing.T) {
 		{
 			"rejects zero container port",
 			[]v1alpha1.PortMapping{
-				{ContainerPort: 0, HostPort: 8080, UDP: false},
+				{ContainerPort: 0, HostPort: 8080, Protocol: "TCP"},
 			},
 			talosprovisioner.ErrContainerPortOutOfRange,
 		},
 		{
 			"rejects negative container port",
 			[]v1alpha1.PortMapping{
-				{ContainerPort: -1, HostPort: 8080, UDP: false},
+				{ContainerPort: -1, HostPort: 8080, Protocol: "TCP"},
 			},
 			talosprovisioner.ErrContainerPortOutOfRange,
 		},
 		{
 			"rejects container port over 65535",
 			[]v1alpha1.PortMapping{
-				{ContainerPort: 70000, HostPort: 8080, UDP: false},
+				{ContainerPort: 70000, HostPort: 8080, Protocol: "TCP"},
 			},
 			talosprovisioner.ErrContainerPortOutOfRange,
+		},
+		{
+			"rejects invalid protocol",
+			[]v1alpha1.PortMapping{
+				{ContainerPort: 80, HostPort: 8080, Protocol: "SCTP"},
+			},
+			talosprovisioner.ErrInvalidProtocol,
 		},
 	}
 

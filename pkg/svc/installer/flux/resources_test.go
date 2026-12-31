@@ -359,7 +359,7 @@ func TestBuildInstanceAddsFluxVerifyKustomizePatch(t *testing.T) {
 				SourceDirectory: "k8s",
 				Flux: v1alpha1.FluxConfig{
 					Verify: v1alpha1.FluxVerifySpec{
-						UseNotation: new(false),
+						Provider: providerCosign,
 						MatchOIDCIdentity: []v1alpha1.FluxVerifyOIDCIdentity{
 							{Issuer: "issuer", Subject: "subject"},
 						},

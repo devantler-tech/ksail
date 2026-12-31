@@ -127,7 +127,7 @@ spec:
       # Optional: override the default env var name (default: HCLOUD_TOKEN)
       # tokenEnvVar: "MY_CUSTOM_HCLOUD_TOKEN"
       # Placement group settings for HA
-      spreadPlacementGroups: true
+      placementGroupStrategy: "Spread"  # or "None"
       # placementGroup: "my-placement"  # defaults to <cluster>-placement
       # fallbackLocations: ["nbg1", "hel1"]
       # placementGroupFallbackToNone: false
@@ -608,7 +608,7 @@ spec:
 
 **Server creation fails with resource unavailability** — If the precheck passes but server creation still fails (transient capacity issue), configure `spec.provider.hetzner.fallbackLocations` to try alternative datacenter locations automatically (see example above).
 
-**Placement group errors** — Hetzner limits spread placement groups to 10 servers per datacenter. Reduce your node count or set `spreadPlacementGroups: false`. For best-effort HA, set `placementGroupFallbackToNone: true` to fall back automatically when spread placement fails.
+**Placement group errors** — Hetzner limits spread placement groups to 10 servers per datacenter. Reduce your node count or set `placementGroupStrategy: "None"`. For best-effort HA, set `placementGroupFallbackToNone: true` to fall back automatically when spread placement fails.
 
 **`autoscaler configuration exceeds Hetzner server limit`** — The reachable total node count (`controlPlanes + workers + sum(pool.max)`, clamped by `maxNodesTotal` when set) exceeds `hetzner.serverLimit`. Increase `serverLimit`, reduce your pool `max` values, or lower `maxNodesTotal` to cap the cluster total.
 

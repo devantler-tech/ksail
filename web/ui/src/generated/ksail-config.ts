@@ -457,9 +457,9 @@ export interface KSailClusterConfiguration {
            */
           hostPort?: number;
           /**
-           * UDP selects UDP instead of TCP. Defaults to false.
+           * Protocol is the network protocol (TCP or UDP). Defaults to TCP.
            */
-          udp?: boolean;
+          protocol?: "TCP" | "UDP";
         }[];
         /**
          * DEPRECATED: use spec.cluster.imageVerification instead
@@ -570,14 +570,16 @@ export interface KSailClusterConfiguration {
          */
         tokenEnvVar?: string;
         /**
-         * SpreadPlacementGroups distributes servers across distinct physical hosts.
-         * Defaults to true. Set false to disable spread groups.
+         * PlacementGroupStrategy controls whether and how placement groups are used.
+         * "Spread" (default) distributes servers across different physical hosts for HA.
+         * "None" disables placement groups, useful when Hetzner resources are constrained.
+         * Note: Spread groups are limited to 10 servers per datacenter.
          */
-        spreadPlacementGroups?: boolean;
+        placementGroupStrategy?: "None" | "Spread";
         /**
          * PlacementGroup is the name of the placement group for server distribution.
          * If empty, a placement group named "<cluster-name>-placement" will be created.
-         * Only used when spreadPlacementGroups is true.
+         * Only used when PlacementGroupStrategy is "Spread".
          */
         placementGroup?: string;
         /**
@@ -864,10 +866,9 @@ export interface KSailClusterConfiguration {
          */
         verify?: {
           /**
-           * UseNotation selects the Flux signature verifier. True selects notation,
-           * false selects cosign. Omit the field to leave verification disabled.
+           * Signature verification technology for the generated Flux OCIRepository (cosign or notation). Set to enable verification; empty disables it. Applies only when gitOpsEngine is Flux.
            */
-          useNotation?: boolean;
+          provider?: "cosign" | "notation";
           /**
            * Reference to a Kubernetes Secret in the flux-system namespace holding the trusted public keys or certificates. Used for key-based cosign or notation verification; omit for cosign keyless.
            */

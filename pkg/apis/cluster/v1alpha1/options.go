@@ -164,8 +164,9 @@ type PortMapping struct {
 	ContainerPort int32 `json:"containerPort"`
 	// HostPort is the port on the host. If 0, Docker assigns a random port.
 	HostPort int32 `json:"hostPort,omitzero"`
-	// UDP selects UDP instead of TCP. Defaults to false.
-	UDP bool `json:"udp,omitzero"`
+	// Protocol is the network protocol (TCP or UDP). Defaults to TCP.
+	// +kubebuilder:validation:Enum=TCP;UDP
+	Protocol string `default:"TCP" json:"protocol,omitzero" jsonschema:"enum=TCP,enum=UDP,default=TCP"`
 }
 
 // LocalRegistry defines options for the host-local OCI registry integration.
@@ -243,12 +244,15 @@ type OptionsHetzner struct {
 	// TokenEnvVar is the environment variable containing the Hetzner API token.
 	// Defaults to "HCLOUD_TOKEN".
 	TokenEnvVar string `default:"HCLOUD_TOKEN" json:"tokenEnvVar,omitzero"`
-	// SpreadPlacementGroups distributes servers across distinct physical hosts.
-	// Defaults to true. Set false to disable spread groups.
-	SpreadPlacementGroups *bool `json:"spreadPlacementGroups,omitzero"`
+	// PlacementGroupStrategy controls whether and how placement groups are used.
+	// "Spread" (default) distributes servers across different physical hosts for HA.
+	// "None" disables placement groups, useful when Hetzner resources are constrained.
+	// Note: Spread groups are limited to 10 servers per datacenter.
+	// +kubebuilder:validation:Enum=None;Spread
+	PlacementGroupStrategy PlacementGroupStrategy `default:"Spread" json:"placementGroupStrategy,omitzero"`
 	// PlacementGroup is the name of the placement group for server distribution.
 	// If empty, a placement group named "<cluster-name>-placement" will be created.
-	// Only used when spreadPlacementGroups is true.
+	// Only used when PlacementGroupStrategy is "Spread".
 	PlacementGroup string `json:"placementGroup,omitzero"`
 	// FallbackLocations specifies alternative datacenter locations to try when
 	// server creation fails in the primary location due to resource unavailability.
@@ -545,13 +549,4 @@ type KubernetesPersistence struct {
 	// Size is the storage request size for the PVC.
 	// Defaults to "20Gi".
 	Size string `default:"20Gi" json:"size,omitzero"`
-}
-
-// PlacementStrategy resolves the optional setting for the Hetzner client.
-func (o *OptionsHetzner) PlacementStrategy() string {
-	if o.SpreadPlacementGroups != nil && !*o.SpreadPlacementGroups {
-		return string(PlacementGroupStrategyNone)
-	}
-
-	return string(PlacementGroupStrategySpread)
 }

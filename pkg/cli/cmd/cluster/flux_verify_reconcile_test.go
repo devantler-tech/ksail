@@ -137,7 +137,7 @@ func specOnlyDiffRanVerifyCheck(t *testing.T, clusterCfg *v1alpha1.Cluster) bool
 func fluxClusterWithVerify() *v1alpha1.Cluster {
 	clusterCfg := v1alpha1.NewCluster()
 	clusterCfg.Spec.Cluster.GitOpsEngine = v1alpha1.GitOpsEngineFlux
-	clusterCfg.Spec.Workload.Flux.Verify = v1alpha1.FluxVerifySpec{UseNotation: new(false)}
+	clusterCfg.Spec.Workload.Flux.Verify = v1alpha1.FluxVerifySpec{Provider: "cosign"}
 
 	return clusterCfg
 }

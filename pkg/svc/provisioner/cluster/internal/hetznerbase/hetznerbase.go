@@ -312,7 +312,7 @@ func (b *Base) EnsureInfrastructure(
 	placementGroup, err := b.Infra.EnsurePlacementGroup(
 		ctx,
 		clusterName,
-		b.Opts.PlacementStrategy(),
+		b.Opts.PlacementGroupStrategy.String(),
 		b.Opts.PlacementGroup,
 	)
 	if err != nil {

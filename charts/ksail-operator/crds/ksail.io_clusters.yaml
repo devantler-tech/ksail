@@ -655,10 +655,13 @@ spec:
                                 Docker assigns a random port.
                               format: int32
                               type: integer
-                            udp:
-                              description: UDP selects UDP instead of TCP. Defaults
-                                to false.
-                              type: boolean
+                            protocol:
+                              description: Protocol is the network protocol (TCP or
+                                UDP). Defaults to TCP.
+                              enum:
+                              - TCP
+                              - UDP
+                              type: string
                           type: object
                         type: array
                       imageVerification:
@@ -939,7 +942,7 @@ spec:
                         description: |-
                           PlacementGroup is the name of the placement group for server distribution.
                           If empty, a placement group named "<cluster-name>-placement" will be created.
-                          Only used when spreadPlacementGroups is true.
+                          Only used when PlacementGroupStrategy is "Spread".
                         type: string
                       placementGroupFallbackToNone:
                         description: |-
@@ -948,6 +951,16 @@ spec:
                           When true and placement fails, retries server creation without a placement group.
                           Defaults to false to preserve HA guarantees; set to true for best-effort provisioning.
                         type: boolean
+                      placementGroupStrategy:
+                        description: |-
+                          PlacementGroupStrategy controls whether and how placement groups are used.
+                          "Spread" (default) distributes servers across different physical hosts for HA.
+                          "None" disables placement groups, useful when Hetzner resources are constrained.
+                          Note: Spread groups are limited to 10 servers per datacenter.
+                        enum:
+                        - None
+                        - Spread
+                        type: string
                       serverLimit:
                         description: |-
                           ServerLimit is the maximum number of Hetzner servers (control-plane + worker + autoscaler
@@ -957,11 +970,6 @@ spec:
                           limit. Defaults to DefaultHetznerServerLimit (10).
                         format: int32
                         type: integer
-                      spreadPlacementGroups:
-                        description: |-
-                          SpreadPlacementGroups distributes servers across distinct physical hosts.
-                          Defaults to true. Set false to disable spread groups.
-                        type: boolean
                       sshKeyName:
                         description: |-
                           SSHKeyName is the name of the SSH key to use for server access.
@@ -1161,6 +1169,11 @@ spec:
                                   type: string
                               type: object
                             type: array
+                          provider:
+                            enum:
+                            - cosign
+                            - notation
+                            type: string
                           secretRef:
                             description: |-
                               FluxVerifySecretRef references the Kubernetes Secret holding the trusted
@@ -1169,11 +1182,6 @@ spec:
                               name:
                                 type: string
                             type: object
-                          useNotation:
-                            description: |-
-                              UseNotation selects the Flux signature verifier. True selects notation,
-                              false selects cosign. Omit the field to leave verification disabled.
-                            type: boolean
                         type: object
                     type: object
                   kustomizationFile:

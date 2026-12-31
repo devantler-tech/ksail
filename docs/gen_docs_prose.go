@@ -220,24 +220,22 @@ spec:
 
 This minimal configuration creates a Vanilla cluster (implemented with Kind) using defaults for all other settings.
 
-## Boolean settings
+## Boolean settings and named choices
 
-Use unquoted ` + bt + `true` + bt + ` and ` + bt + `false` + bt + ` for two-way switches. For example, ` + bt + `certManager: true` + bt + `
-installs cert-manager. Settings with a third choice keep their named values.
-For example, ` + bt + `csi: Default` + bt + ` follows the distribution, while ` + bt + `Enabled` + bt + ` and ` + bt + `Disabled` + bt + ` override it.
+Use unquoted ` + bt + `true` + bt + ` or ` + bt + `false` + bt + ` for switches such as ` + bt + `certManager` + bt + ` and ` + bt + `autoscaler.node.enabled` + bt + `.
+The CLI still reads ` + bt + `Enabled` + bt + ` and ` + bt + `Disabled` + bt + ` for these switches. Before applying the new Cluster schema,
+update operator manifests to use booleans for cert-manager, image verification, autoscaling and the Hetzner ingress firewall.
 
-The CLI can read older spellings. Update these keys in ` + bt + `ksail.yaml` + bt + ` and in operator
-manifests before applying the new Cluster schema.
+Keep named values when selecting a protocol, strategy or provider.
 
-| Previous setting | New setting | Meaning |
+| Setting | Values | If omitted |
 | --- | --- | --- |
-| ` + bt + `Enabled` + bt + ` or ` + bt + `Disabled` + bt + ` on binary switches | ` + bt + `true` + bt + ` or ` + bt + `false` + bt + ` | Applies to cert-manager, image verification, autoscaling and the Hetzner ingress firewall. |
-| ` + bt + `spec.cluster.talos.extraPortMappings[].protocol` + bt + ` | ` + bt + `udp` + bt + ` | Set ` + bt + `true` + bt + ` for UDP. The default is TCP. |
-| ` + bt + `spec.provider.hetzner.placementGroupStrategy` + bt + ` | ` + bt + `spreadPlacementGroups` + bt + ` | Set ` + bt + `false` + bt + ` for None. Spread is the default. |
-| ` + bt + `spec.workload.flux.verify.provider` + bt + ` | ` + bt + `useNotation` + bt + ` | Set ` + bt + `true` + bt + ` for notation or ` + bt + `false` + bt + ` for cosign. Omit the key to leave verification off. |
+| ` + bt + `spec.cluster.talos.extraPortMappings[].protocol` + bt + ` | ` + bt + `TCP` + bt + ` or ` + bt + `UDP` + bt + ` | TCP |
+| ` + bt + `spec.provider.hetzner.placementGroupStrategy` + bt + ` | ` + bt + `Spread` + bt + ` or ` + bt + `None` + bt + ` | Spread |
+| ` + bt + `spec.workload.flux.verify.provider` + bt + ` | ` + bt + `cosign` + bt + ` or ` + bt + `notation` + bt + ` | Verification off |
 
-Use only one spelling for each setting. In particular, **` + bt + `useNotation: false` + bt + ` enables cosign verification**.
-The generated Flux OCIRepository still uses Flux's native ` + bt + `provider` + bt + ` key.`
+Settings with a third option also keep their names. For example, ` + bt + `csi: Default` + bt + ` follows the distribution,
+while ` + bt + `Enabled` + bt + ` and ` + bt + `Disabled` + bt + ` override it.`
 
 // configCompleteExampleProse has the complete ksail.yaml example.
 const configCompleteExampleProse = `## Complete Example
@@ -513,10 +511,10 @@ spec:
       extraPortMappings:
         - containerPort: 80
           hostPort: 8080
-          udp: false
+          protocol: TCP
         - containerPort: 443
           hostPort: 8443
-          udp: false
+          protocol: TCP
 ` + cbt + `
 
 Access services at ` + bt + `http://localhost:8080` + bt + `. Ports are exposed on the first control-plane node; in multi-control-plane clusters, ` + bt + `extraPortMappings` + bt + ` apply only to that node.`

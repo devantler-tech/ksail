@@ -113,13 +113,9 @@
               "then": {
                 "properties": {
                   "provider": {
-                    "anyOf": [
-                      {
-                        "const": "Docker"
-                      },
-                      {
-                        "const": "Kubernetes"
-                      }
+                    "enum": [
+                      "Docker",
+                      "Kubernetes"
                     ]
                   }
                 }
@@ -139,13 +135,9 @@
               "then": {
                 "properties": {
                   "provider": {
-                    "anyOf": [
-                      {
-                        "const": "Docker"
-                      },
-                      {
-                        "const": "Kubernetes"
-                      }
+                    "enum": [
+                      "Docker",
+                      "Kubernetes"
                     ]
                   }
                 }
@@ -708,9 +700,14 @@
                         "type": "integer",
                         "description": "HostPort is the port on the host. If 0, Docker assigns a random port."
                       },
-                      "udp": {
-                        "type": "boolean",
-                        "description": "UDP selects UDP instead of TCP. Defaults to false."
+                      "protocol": {
+                        "type": "string",
+                        "enum": [
+                          "TCP",
+                          "UDP"
+                        ],
+                        "description": "Protocol is the network protocol (TCP or UDP). Defaults to TCP.",
+                        "default": "TCP"
                       }
                     },
                     "additionalProperties": false,
@@ -805,13 +802,17 @@
                   "type": "string",
                   "description": "TokenEnvVar is the environment variable containing the Hetzner API token.\nDefaults to \"HCLOUD_TOKEN\"."
                 },
-                "spreadPlacementGroups": {
-                  "type": "boolean",
-                  "description": "SpreadPlacementGroups distributes servers across distinct physical hosts.\nDefaults to true. Set false to disable spread groups."
+                "placementGroupStrategy": {
+                  "type": "string",
+                  "enum": [
+                    "None",
+                    "Spread"
+                  ],
+                  "description": "PlacementGroupStrategy controls whether and how placement groups are used.\n\"Spread\" (default) distributes servers across different physical hosts for HA.\n\"None\" disables placement groups, useful when Hetzner resources are constrained.\nNote: Spread groups are limited to 10 servers per datacenter."
                 },
                 "placementGroup": {
                   "type": "string",
-                  "description": "PlacementGroup is the name of the placement group for server distribution.\nIf empty, a placement group named \"\u003ccluster-name\u003e-placement\" will be created.\nOnly used when spreadPlacementGroups is true."
+                  "description": "PlacementGroup is the name of the placement group for server distribution.\nIf empty, a placement group named \"\u003ccluster-name\u003e-placement\" will be created.\nOnly used when PlacementGroupStrategy is \"Spread\"."
                 },
                 "fallbackLocations": {
                   "items": {
@@ -1060,9 +1061,13 @@
                 },
                 "verify": {
                   "properties": {
-                    "useNotation": {
-                      "type": "boolean",
-                      "description": "UseNotation selects the Flux signature verifier. True selects notation,\nfalse selects cosign. Omit the field to leave verification disabled."
+                    "provider": {
+                      "type": "string",
+                      "enum": [
+                        "cosign",
+                        "notation"
+                      ],
+                      "description": "Signature verification technology for the generated Flux OCIRepository (cosign or notation). Set to enable verification; empty disables it. Applies only when gitOpsEngine is Flux."
                     },
                     "secretRef": {
                       "properties": {

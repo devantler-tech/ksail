@@ -224,20 +224,15 @@ func addDistributionProviderConstraints(schema *jsonschema.Schema) error {
 	return nil
 }
 
-// The provider key has many choices. Use constants for narrower per-distribution
-// restrictions without treating the key itself as a boolean.
+// A distribution with a single provider fixes its value. Otherwise keep
+// the provider names in an enum, even when only two are supported.
 func providerConstraint(distribution v1alpha1.Distribution) *jsonschema.Schema {
 	values := supportedProviderValues(distribution)
-	switch len(values) {
-	case 1:
+	if len(values) == 1 {
 		return &jsonschema.Schema{Const: values[0]}
-	case 2:
-		return &jsonschema.Schema{AnyOf: []*jsonschema.Schema{
-			{Const: values[0]}, {Const: values[1]},
-		}}
-	default:
-		return &jsonschema.Schema{Enum: values}
 	}
+
+	return &jsonschema.Schema{Enum: values}
 }
 
 // supportedProviderValues returns the providers valid for the distribution as

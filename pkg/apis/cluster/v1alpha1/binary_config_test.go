@@ -27,21 +27,22 @@ func TestBooleanConfigRoundTrip(t *testing.T) {
     talos:
       extraPortMappings:
         - containerPort: 53
-          udp: true
+          protocol: UDP
   provider:
     hetzner:
-      spreadPlacementGroups: false
+      placementGroupStrategy: None
       ingressFirewall: false
   workload:
     flux:
       verify:
-        useNotation: false
+        provider: cosign
 `
 
 	var cluster v1alpha1.Cluster
 
 	require.NoError(t, yaml.Unmarshal([]byte(config), &cluster))
-	assert.Equal(t, "None", cluster.Spec.Provider.Hetzner.PlacementStrategy())
+	assert.Equal(t, v1alpha1.PlacementGroupStrategyNone,
+		cluster.Spec.Provider.Hetzner.PlacementGroupStrategy)
 	assert.True(t, cluster.Spec.Workload.Flux.Verify.Enabled())
 	assert.True(t, cluster.Spec.Cluster.Autoscaler.Node.Enabled.IsEnabled())
 
@@ -70,28 +71,24 @@ func TestBooleanConfigLegacyState(t *testing.T) {
 			{"containerPort":53,"protocol":"UDP"},{"containerPort":80,"protocol":"TCP"}
 		]}},
 		"provider":{"hetzner":{"placementGroupStrategy":"None","ingressFirewall":"Disabled"}},
-		"workload":{"flux":{"verify":{"provider":"  notation  "}}}
+		"workload":{"flux":{"verify":{"provider":"notation"}}}
 	}`
 
 	var spec v1alpha1.Spec
 
 	require.NoError(t, json.Unmarshal([]byte(legacy), &spec))
-	assert.True(t, spec.Cluster.Talos.ExtraPortMappings[0].UDP)
-	assert.False(t, spec.Cluster.Talos.ExtraPortMappings[1].UDP)
-	assert.Equal(t, new(false), spec.Provider.Hetzner.SpreadPlacementGroups)
-	assert.Equal(t, new(true), spec.Workload.Flux.Verify.UseNotation)
+	require.Len(t, spec.Cluster.Talos.ExtraPortMappings, 2)
+	assert.Equal(t, "UDP", spec.Cluster.Talos.ExtraPortMappings[0].Protocol)
+	assert.Equal(t, "TCP", spec.Cluster.Talos.ExtraPortMappings[1].Protocol)
+	assert.Equal(t, v1alpha1.PlacementGroupStrategyNone, spec.Provider.Hetzner.PlacementGroupStrategy)
+	assert.Equal(t, "notation", spec.Workload.Flux.Verify.Provider)
 
 	data, err := json.Marshal(spec)
 	require.NoError(t, err)
 	assert.Contains(t, string(data), `"certManager":true`)
 	assert.Contains(t, string(data), `"ingressFirewall":false`)
-	assert.Contains(t, string(data), `"useNotation":true`)
-	assert.NotContains(t, string(data), "placementGroupStrategy")
-
-	var defaults v1alpha1.Spec
-
-	assert.Equal(t, "Spread", defaults.Provider.Hetzner.PlacementStrategy())
-	assert.False(t, defaults.Workload.Flux.Verify.Enabled())
+	assert.Contains(t, string(data), `"provider":"notation"`)
+	assert.Contains(t, string(data), `"placementGroupStrategy":"None"`)
 }
 
 func TestInvalidBinaryChoices(t *testing.T) {
@@ -99,10 +96,9 @@ func TestInvalidBinaryChoices(t *testing.T) {
 
 	for _, input := range []string{
 		`{"cluster":{"certManager":"Default"}}`,
-		`{"cluster":{"talos":{"extraPortMappings":[{"protocol":"SCTP"}]}}}`,
-		`{"provider":{"hetzner":{"placementGroupStrategy":"None","spreadPlacementGroups":true}}}`,
-		`{"workload":{"flux":{"verify":{"provider":"unknown"}}}}`,
-		`{"workload":{"flux":{"verify":{"provider":"cosign","useNotation":true}}}}`,
+		`{"cluster":{"talos":{"extraPortMappings":[{"protocol":true}]}}}`,
+		`{"provider":{"hetzner":{"placementGroupStrategy":false}}}`,
+		`{"workload":{"flux":{"verify":{"provider":true}}}}`,
 	} {
 		var spec v1alpha1.Spec
 

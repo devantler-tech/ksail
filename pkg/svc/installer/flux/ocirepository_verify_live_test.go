@@ -106,8 +106,8 @@ func verifyingCluster() *v1alpha1.Cluster {
 	clusterCfg := v1alpha1.NewCluster()
 	clusterCfg.Spec.Cluster.GitOpsEngine = v1alpha1.GitOpsEngineFlux
 	clusterCfg.Spec.Workload.Flux.Verify = v1alpha1.FluxVerifySpec{
-		UseNotation: new(false),
-		SecretRef:   v1alpha1.FluxVerifySecretRef{Name: "cosign-public-key"},
+		Provider:  verifyProviderCosign,
+		SecretRef: v1alpha1.FluxVerifySecretRef{Name: "cosign-public-key"},
 	}
 
 	return clusterCfg

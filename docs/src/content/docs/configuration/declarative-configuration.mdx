@@ -203,24 +203,22 @@ spec:
 
 This minimal configuration creates a Vanilla cluster (implemented with Kind) using defaults for all other settings.
 
-## Boolean settings
+## Boolean settings and named choices
 
-Use unquoted `true` and `false` for two-way switches. For example, `certManager: true`
-installs cert-manager. Settings with a third choice keep their named values.
-For example, `csi: Default` follows the distribution, while `Enabled` and `Disabled` override it.
+Use unquoted `true` or `false` for switches such as `certManager` and `autoscaler.node.enabled`.
+The CLI still reads `Enabled` and `Disabled` for these switches. Before applying the new Cluster schema,
+update operator manifests to use booleans for cert-manager, image verification, autoscaling and the Hetzner ingress firewall.
 
-The CLI can read older spellings. Update these keys in `ksail.yaml` and in operator
-manifests before applying the new Cluster schema.
+Keep named values when selecting a protocol, strategy or provider.
 
-| Previous setting | New setting | Meaning |
+| Setting | Values | If omitted |
 | --- | --- | --- |
-| `Enabled` or `Disabled` on binary switches | `true` or `false` | Applies to cert-manager, image verification, autoscaling and the Hetzner ingress firewall. |
-| `spec.cluster.talos.extraPortMappings[].protocol` | `udp` | Set `true` for UDP. The default is TCP. |
-| `spec.provider.hetzner.placementGroupStrategy` | `spreadPlacementGroups` | Set `false` for None. Spread is the default. |
-| `spec.workload.flux.verify.provider` | `useNotation` | Set `true` for notation or `false` for cosign. Omit the key to leave verification off. |
+| `spec.cluster.talos.extraPortMappings[].protocol` | `TCP` or `UDP` | TCP |
+| `spec.provider.hetzner.placementGroupStrategy` | `Spread` or `None` | Spread |
+| `spec.workload.flux.verify.provider` | `cosign` or `notation` | Verification off |
 
-Use only one spelling for each setting. In particular, **`useNotation: false` enables cosign verification**.
-The generated Flux OCIRepository still uses Flux's native `provider` key.
+Settings with a third option also keep their names. For example, `csi: Default` follows the distribution,
+while `Enabled` and `Disabled` override it.
 
 ## Complete Example
 
@@ -643,7 +641,7 @@ PortMapping defines a mapping between a container port and a host port.
 | ----- | ---- | ------- | ----------- |
 | `containerPort` | int32 | – | ContainerPort is the port inside the container. |
 | `hostPort` | int32 | – | HostPort is the port on the host. If 0, Docker assigns a random port. |
-| `udp` | boolean | – | UDP selects UDP instead of TCP. Defaults to false. |
+| `protocol` | string | `TCP` | Protocol is the network protocol (TCP or UDP). Defaults to TCP. |
 
 ### spec.cluster.eks (OptionsEKS)
 
@@ -682,8 +680,8 @@ OptionsHetzner defines options specific to the Hetzner Cloud provider. These opt
 | `networkCidr` | string | `10.0.0.0/16` | NetworkCIDR is the CIDR block for the private network. Defaults to "10.0.0.0/16". |
 | `sshKeyName` | string | – | SSHKeyName is the name of the SSH key to use for server access. The key must already exist in the Hetzner Cloud project. If empty, no pre-registered Hetzner SSH key is attached. Vanilla and K3s nodes are still bootstrapped over SSH with a generated per-cluster keypair delivered through cloud-init. |
 | `tokenEnvVar` | string | `HCLOUD_TOKEN` | TokenEnvVar is the environment variable containing the Hetzner API token. Defaults to "HCLOUD_TOKEN". |
-| `spreadPlacementGroups` | boolean | – | SpreadPlacementGroups distributes servers across distinct physical hosts. Defaults to true. Set false to disable spread groups. |
-| `placementGroup` | string | – | PlacementGroup is the name of the placement group for server distribution. If empty, a placement group named "&lt;cluster-name&gt;-placement" will be created. Only used when spreadPlacementGroups is true. |
+| `placementGroupStrategy` | enum | `Spread` | PlacementGroupStrategy controls whether and how placement groups are used. "Spread" (default) distributes servers across different physical hosts for HA. "None" disables placement groups, useful when Hetzner resources are constrained. Note: Spread groups are limited to 10 servers per datacenter. |
+| `placementGroup` | string | – | PlacementGroup is the name of the placement group for server distribution. If empty, a placement group named "&lt;cluster-name&gt;-placement" will be created. Only used when PlacementGroupStrategy is "Spread". |
 | `fallbackLocations` | []string | – | Alternative datacenter locations to try when server creation in the primary location fails due to resource unavailability. When empty defaults to nbg1 and hel1 (both in the eu-central network zone matching the default fsn1 primary location). |
 | `placementGroupFallbackToNone` | boolean | – | PlacementGroupFallbackToNone allows automatic fallback to no placement group when spread placement constraints cannot be satisfied (e.g., due to datacenter capacity). When true and placement fails, retries server creation without a placement group. Defaults to false to preserve HA guarantees; set to true for best-effort provisioning. |
 | `floatingIPEnabled` | boolean | – | Provision a Hetzner floating IP and render it as the stable Kubernetes/Talos API endpoint (endpoint + certificate SANs + a control-plane Talos VIP block for leader ownership handover; the hcloud API token is embedded in the control-plane machine config). Defaults to false. |
@@ -797,7 +795,7 @@ FluxVerifySpec configures signature verification for the flux-system OCIReposito
 
 | Field | Type | Default | Description |
 | ----- | ---- | ------- | ----------- |
-| `useNotation` | boolean | – | UseNotation selects the Flux signature verifier. True selects notation, false selects cosign. Omit the field to leave verification disabled. |
+| `provider` | string | – | Signature verification technology for the generated Flux OCIRepository (cosign or notation). Set to enable verification; empty disables it. Applies only when gitOpsEngine is Flux. |
 | `secretRef` | FluxVerifySecretRef | – | Reference to a Kubernetes Secret in the flux-system namespace holding the trusted public keys or certificates. Used for key-based cosign or notation verification; omit for cosign keyless. |
 | `matchOIDCIdentity` | []FluxVerifyOIDCIdentity | – | Identity matchers for cosign keyless verification. The artifact is accepted if any matcher matches the signing identity in the Fulcio certificate. |
 
@@ -943,10 +941,10 @@ spec:
       extraPortMappings:
         - containerPort: 80
           hostPort: 8080
-          udp: false
+          protocol: TCP
         - containerPort: 443
           hostPort: 8443
-          udp: false
+          protocol: TCP
 ```
 
 Access services at `http://localhost:8080`. Ports are exposed on the first control-plane node; in multi-control-plane clusters, `extraPortMappings` apply only to that node.
