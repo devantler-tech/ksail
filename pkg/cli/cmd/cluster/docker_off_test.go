@@ -71,12 +71,12 @@ printf '27.1.1\n'
 	ctx := localContext(v1alpha1.DistributionKWOK)
 	_, err := cluster.ExportCreateAndVerifyProvisioner(cmd, ctx, "local")
 	require.ErrorIs(t, err, clustererr.ErrClusterDoesNotExist)
-	assert.ErrorContains(t, err, `"local"`)
+	require.ErrorContains(t, err, `"local"`)
 	assert.False(t, docker.IsErrConnectionFailed(err), "got: %v", err)
 
 	err = cluster.ExportDockerOffOr(cmd, ctx.ClusterCfg, errCreateFailed)
 	assert.True(t, docker.IsErrConnectionFailed(err), "got: %v", err)
-	assert.ErrorContains(t, err, errCreateFailed.Error())
+	require.ErrorContains(t, err, errCreateFailed.Error())
 }
 
 // KWOK creates no registries through KSail first, so nothing else says that Docker is off.
