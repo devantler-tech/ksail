@@ -288,16 +288,7 @@ func (host *nestedDeleteHostFixture) serve(
 	var response any
 	switch request.URL.Path {
 	case "/api/v1/namespaces/ksail-nested":
-		if request.Method == http.MethodDelete {
-			response = host.deleteNamespaceResponse(writer)
-		} else if host.deletes.Load() == 0 {
-			writeOwnedCleanupNamespace(t, writer, "ksail-nested")
-			return
-		} else if host.recreated.Load() && host.deletes.Load() == 1 {
-			response = corev1.Namespace{ObjectMeta: metav1.ObjectMeta{
-				Name: "ksail-nested", Labels: nestedGuardOwnedLabels(), UID: "new-child-uid",
-			}}
-		}
+		response = host.childNamespaceResponse(writer, request.Method)
 	case "/api/v1/namespaces/vcluster-nested":
 		if host.unowned.Load() {
 			response = corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "vcluster-nested"}}
@@ -326,6 +317,28 @@ func (host *nestedDeleteHostFixture) serve(
 	assert.NoError(t, json.NewEncoder(writer).Encode(response))
 }
 
+func (host *nestedDeleteHostFixture) childNamespaceResponse(writer http.ResponseWriter, method string) any {
+	if method == http.MethodDelete {
+		return host.deleteNamespaceResponse(writer)
+	}
+
+	namespace := corev1.Namespace{ObjectMeta: metav1.ObjectMeta{
+		Name: "ksail-nested", Labels: nestedGuardOwnedLabels(),
+	}}
+	deletes := host.deletes.Load()
+	switch {
+	case deletes == 0:
+		namespace.UID = "ksail-nested-uid"
+		namespace.ResourceVersion = "42"
+	case deletes == 1 && host.recreated.Load():
+		namespace.UID = "new-child-uid"
+	default:
+		return nil
+	}
+
+	return namespace
+}
+
 func (host *nestedDeleteHostFixture) deleteNamespaceResponse(writer http.ResponseWriter) metav1.Status {
 	host.deletes.Add(1)
 	if host.deleteSucceeds.Load() {
@@ -334,7 +347,9 @@ func (host *nestedDeleteHostFixture) deleteNamespaceResponse(writer http.Respons
 	writer.WriteHeader(http.StatusInternalServerError)
 
 	return metav1.Status{
-		Status: "Failure", Reason: metav1.StatusReasonInternalError,
-		Message: "lost delete reply", Code: http.StatusInternalServerError,
+		TypeMeta: metav1.TypeMeta{Kind: "Status", APIVersion: "v1"},
+		Status:   metav1.StatusFailure,
+		Reason:   metav1.StatusReasonInternalError,
+		Message:  "lost delete reply", Code: http.StatusInternalServerError,
 	}
 }

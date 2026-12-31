@@ -46,36 +46,22 @@ func SaveNestedDeleteReceipt(
 	expectedSpec *v1alpha1.ClusterSpec,
 	receipt *NestedDeleteReceipt,
 ) error {
-	return withNamedLock(ctx, clusterName, "state", "cluster state", func() error {
-		return saveNestedDeleteReceipt(clusterName, expectedSpec, receipt)
+	return withNestedStateRoot(ctx, clusterName, func(root *os.Root) error {
+		return saveNestedDeleteReceipt(root, expectedSpec, receipt)
 	})
 }
 
 func saveNestedDeleteReceipt(
-	clusterName string,
+	root *os.Root,
 	expectedSpec *v1alpha1.ClusterSpec,
 	receipt *NestedDeleteReceipt,
 ) error {
-	dir, err := clusterStateDir(clusterName)
-	if err != nil {
-		return err
-	}
-
-	root, err := openNestedStateRoot(dir)
-	if err != nil {
-		return err
-	}
-	if root == nil {
-		return errNestedDeleteStateChanged
-	}
-	defer func() { _ = root.Close() }()
-
 	specFile, raw, err := readNestedStateFile(root, specFileName)
 	if err != nil {
 		return err
 	}
 
-	current, err := parseClusterSpec(filepath.Join(dir, specFileName), raw)
+	current, err := parseClusterSpec(filepath.Join(root.Name(), specFileName), raw)
 	if err != nil {
 		return err
 	}
@@ -95,7 +81,7 @@ func saveNestedDeleteReceipt(
 		return fmt.Errorf("encode nested delete receipt: %w", err)
 	}
 
-	err = fsutil.AtomicWriteFile(filepath.Join(dir, nestedDeleteFileName), data, filePermissions)
+	err = fsutil.AtomicWriteFile(filepath.Join(root.Name(), nestedDeleteFileName), data, filePermissions)
 	if err != nil {
 		return fmt.Errorf("save nested delete receipt: %w", err)
 	}
@@ -105,11 +91,7 @@ func saveNestedDeleteReceipt(
 
 // LoadNestedDeleteReceipt returns nil when no confirmed delete was recorded for this name.
 func LoadNestedDeleteReceipt(clusterName string) (*NestedDeleteReceipt, error) {
-	dir, err := clusterStateDir(clusterName)
-	if err != nil {
-		return nil, err
-	}
-	root, err := openNestedStateRoot(dir)
+	root, err := openNestedStateRoot(clusterName)
 	if err != nil || root == nil {
 		return nil, err
 	}
@@ -146,29 +128,16 @@ func FinishNestedDelete(
 	receipt *NestedDeleteReceipt,
 	cleanupKubeconfig func() error,
 ) error {
-	return withNamedLock(ctx, clusterName, "state", "cluster state", func() error {
-		return finishNestedDelete(clusterName, receipt, cleanupKubeconfig)
+	return withNestedStateRoot(ctx, clusterName, func(root *os.Root) error {
+		return finishNestedDelete(root, receipt, cleanupKubeconfig)
 	})
 }
 
 func finishNestedDelete(
-	clusterName string,
+	root *os.Root,
 	receipt *NestedDeleteReceipt,
 	cleanupKubeconfig func() error,
 ) error {
-	dir, err := clusterStateDir(clusterName)
-	if err != nil {
-		return err
-	}
-	root, err := openNestedStateRoot(dir)
-	if err != nil {
-		return err
-	}
-	if root == nil {
-		return errNestedDeleteStateChanged
-	}
-	defer func() { _ = root.Close() }()
-
 	current, err := loadNestedDeleteReceipt(root)
 	if err != nil {
 		return err
@@ -199,12 +168,32 @@ func finishNestedDelete(
 		return fmt.Errorf("remove nested delete receipt: %w", err)
 	}
 
-	_ = os.Remove(dir)
+	_ = os.Remove(root.Name())
 
 	return nil
 }
 
-func openNestedStateRoot(dir string) (*os.Root, error) {
+func withNestedStateRoot(ctx context.Context, clusterName string, action func(*os.Root) error) error {
+	return withNamedLock(ctx, clusterName, clusterStateLockScope, clusterStateLockOperation, func() error {
+		root, err := openNestedStateRoot(clusterName)
+		if err != nil {
+			return err
+		}
+		if root == nil {
+			return errNestedDeleteStateChanged
+		}
+		defer func() { _ = root.Close() }()
+
+		return action(root)
+	})
+}
+
+func openNestedStateRoot(clusterName string) (*os.Root, error) {
+	dir, err := clusterStateDir(clusterName)
+	if err != nil {
+		return nil, err
+	}
+
 	exists, err := clusterStateDirExists(dir)
 	if err != nil || !exists {
 		return nil, err

@@ -63,7 +63,7 @@ func (p *kubernetesCleanupProvisioner) recordNestedDeleteReceipt(ctx context.Con
 
 	err := p.saveNestedDeleteReceipt(ctx, namespace, uid)
 	if err != nil {
-		slog.Debug("could not record nested delete recovery", "cluster", p.clusterName, "error", err)
+		slog.Debug("could not verify or record nested delete recovery")
 	}
 }
 
@@ -74,24 +74,13 @@ func (p *kubernetesCleanupProvisioner) saveNestedDeleteReceipt(ctx context.Conte
 	}
 
 	conn := nestedDeleteConnectionFor(p.clusterName, spec.Distribution)
-	if spec.Provider != v1alpha1.ProviderKubernetes || conn.namespace != namespace ||
-		(spec.Connection.Context != "" && spec.Connection.Context != conn.context) ||
-		spec.Connection.Kubeconfig == "" {
+	if spec.Provider != v1alpha1.ProviderKubernetes || conn.namespace != namespace {
 		return errNestedDeleteTargetChanged
 	}
 
-	path, err := canonicalNestedKubeconfig(p.nestedKubeconfigPath)
+	path, err := nestedDeleteKubeconfigPath(p.nestedKubeconfigPath, conn.context, spec.Connection)
 	if err != nil {
 		return err
-	}
-
-	savedPath, err := canonicalNestedKubeconfig(spec.Connection.Kubeconfig)
-	if err != nil {
-		return err
-	}
-
-	if path != savedPath {
-		return errNestedDeleteTargetChanged
 	}
 
 	contexts, err := p.verifyNestedKubeconfig(ctx, path, conn, spec)
@@ -120,6 +109,27 @@ func (p *kubernetesCleanupProvisioner) saveNestedDeleteReceipt(ctx context.Conte
 	return nil
 }
 
+func nestedDeleteKubeconfigPath(path, contextName string, saved v1alpha1.Connection) (string, error) {
+	if saved.Kubeconfig == "" || (saved.Context != "" && saved.Context != contextName) {
+		return "", errNestedDeleteTargetChanged
+	}
+
+	canonicalPath, err := canonicalNestedKubeconfig(path)
+	if err != nil {
+		return "", err
+	}
+
+	savedPath, err := canonicalNestedKubeconfig(saved.Kubeconfig)
+	if err != nil {
+		return "", err
+	}
+	if canonicalPath != savedPath {
+		return "", errNestedDeleteTargetChanged
+	}
+
+	return canonicalPath, nil
+}
+
 func (p *kubernetesCleanupProvisioner) verifyNestedKubeconfig(
 	ctx context.Context,
 	path string,
@@ -141,18 +151,7 @@ func (p *kubernetesCleanupProvisioner) verifyNestedKubeconfig(
 		return nil, fmt.Errorf("parse published child kubeconfig: %w", err)
 	}
 
-	localCA, localUser := nestedConnectionCredentials(local, conn.context)
-	remoteCA, remoteUser := nestedConnectionCredentials(remote, remote.CurrentContext)
-	if len(localCA) == 0 || !bytes.Equal(localCA, remoteCA) || localUser == nil || remoteUser == nil {
-		return nil, errNestedDeleteTargetChanged
-	}
-
-	// The connector may rewrite the endpoint and rename entries. Match the embedded TLS trust
-	// and a child credential to distinguish same-named children even if they use the same CA.
-	certMatches := len(localUser.ClientCertificateData) != 0 &&
-		bytes.Equal(localUser.ClientCertificateData, remoteUser.ClientCertificateData)
-	tokenMatches := localUser.Token != "" && localUser.Token == remoteUser.Token
-	if !certMatches && !tokenMatches {
+	if !nestedConnectionsMatch(local, conn.context, remote) {
 		return nil, errNestedDeleteTargetChanged
 	}
 
@@ -171,6 +170,22 @@ func (p *kubernetesCleanupProvisioner) verifyNestedKubeconfig(
 	}
 
 	return digests, nil
+}
+
+func nestedConnectionsMatch(local *clientcmdapi.Config, name string, remote *clientcmdapi.Config) bool {
+	localCA, localUser := nestedConnectionCredentials(local, name)
+	remoteCA, remoteUser := nestedConnectionCredentials(remote, remote.CurrentContext)
+	if len(localCA) == 0 || !bytes.Equal(localCA, remoteCA) || localUser == nil || remoteUser == nil {
+		return false
+	}
+
+	// The connector may rewrite the endpoint and rename entries. Match the embedded TLS trust
+	// and a child credential to distinguish same-named children even if they use the same CA.
+	certMatches := len(localUser.ClientCertificateData) != 0 &&
+		bytes.Equal(localUser.ClientCertificateData, remoteUser.ClientCertificateData)
+	tokenMatches := localUser.Token != "" && localUser.Token == remoteUser.Token
+
+	return certMatches || tokenMatches
 }
 
 func nestedOIDCContext(config *clientcmdapi.Config, name string, spec *v1alpha1.ClusterSpec) string {
@@ -230,42 +245,48 @@ func RecoverKubernetesDelete(
 		return false, err
 	}
 
-	path, err := canonicalNestedKubeconfig(resolved.KubeconfigPath)
+	err = provisioner.recoverAbsentNestedDelete(ctx, resolved.KubeconfigPath, receipt, confirm)
+
+	return err == nil, err
+}
+
+func (p *kubernetesCleanupProvisioner) recoverAbsentNestedDelete(
+	ctx context.Context,
+	kubeconfigPath string,
+	receipt *state.NestedDeleteReceipt,
+	confirm func() error,
+) error {
+	path, err := canonicalNestedKubeconfig(kubeconfigPath)
 	if err != nil {
-		return false, err
+		return err
 	}
 
 	if path != receipt.KubeconfigPath {
-		return false, errNestedDeleteTargetChanged
+		return errNestedDeleteTargetChanged
 	}
 
-	if err := provisioner.verifyNestedDeleteHost(ctx, receipt); err != nil {
-		return false, err
+	if err := p.verifyNestedDeleteHost(ctx, receipt); err != nil {
+		return err
 	}
 
 	if confirm != nil {
 		if err := confirm(); err != nil {
-			return false, err
+			return err
 		}
 
-		live, err = provisioner.nestedDeleteTargetIsLive(ctx)
+		live, err := p.nestedDeleteTargetIsLive(ctx)
 		if err != nil {
-			return false, err
+			return err
 		}
 		if live {
-			return false, errNestedDeleteTargetChanged
+			return errNestedDeleteTargetChanged
 		}
-		if err := provisioner.verifyNestedDeleteHost(ctx, receipt); err != nil {
-			return false, err
+		if err := p.verifyNestedDeleteHost(ctx, receipt); err != nil {
+			return err
 		}
 	}
 
-	err = finishNestedDelete(ctx, resolved.ClusterName, receipt)
-	if err != nil {
-		return false, err
-	}
-
-	return true, nil
+	return finishNestedDelete(ctx, p.clusterName, receipt)
 }
 
 func finishNestedDelete(ctx context.Context, clusterName string, receipt *state.NestedDeleteReceipt) error {

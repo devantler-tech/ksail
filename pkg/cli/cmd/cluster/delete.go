@@ -127,23 +127,7 @@ func runDeleteAction(
 	}
 
 	if resolved.Provider == v1alpha1.ProviderAWS {
-		// The AWS preview only needs the resolved target name. Keep operator think time outside
-		// the lock; both the initial ownership guard and its final reverification stay inside it.
-		if !confirm.ShouldSkipPrompt(flags.force) {
-			err := promptForDeletion(cmd, resolved, nil, false)
-			if err != nil {
-				return err
-			}
-		}
-
-		err := state.WithEKSLifecycleLock(cmd.Context(), resolved.ClusterName, func() error {
-			return runResolvedDeleteAction(cmd, flags, tmr, resolved)
-		})
-		if err != nil {
-			return fmt.Errorf("EKS delete operation: %w", err)
-		}
-
-		return nil
+		return runEKSDeleteAction(cmd, flags, tmr, resolved)
 	}
 	if resolved.Provider == v1alpha1.ProviderKubernetes {
 		recovered, err := recoverNestedDelete(cmd, flags, resolved)
@@ -153,6 +137,31 @@ func runDeleteAction(
 	}
 
 	return runResolvedDeleteAction(cmd, flags, tmr, resolved)
+}
+
+func runEKSDeleteAction(
+	cmd *cobra.Command,
+	flags *deleteFlags,
+	tmr timer.Timer,
+	resolved *lifecycle.ResolvedClusterInfo,
+) error {
+	// The preview only needs the target name. Confirm before locking, then verify ownership
+	// and delete while holding the lock.
+	if !confirm.ShouldSkipPrompt(flags.force) {
+		err := promptForDeletion(cmd, resolved, nil, false)
+		if err != nil {
+			return err
+		}
+	}
+
+	err := state.WithEKSLifecycleLock(cmd.Context(), resolved.ClusterName, func() error {
+		return runResolvedDeleteAction(cmd, flags, tmr, resolved)
+	})
+	if err != nil {
+		return fmt.Errorf("EKS delete operation: %w", err)
+	}
+
+	return nil
 }
 
 func recoverOrphanGrant(

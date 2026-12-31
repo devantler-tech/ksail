@@ -1001,7 +1001,7 @@ func (p *kubernetesCleanupProvisioner) cleanNestedDeleteFiles(ctx context.Contex
 			return spec.Provider == v1alpha1.ProviderKubernetes
 		})
 		if err != nil {
-			slog.Warn("failed to clean up nested cluster state", "error", err)
+			slog.Warn("failed to clean up nested cluster state")
 		}
 	}
 

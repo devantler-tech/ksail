@@ -13,7 +13,11 @@ import (
 	"github.com/gofrs/flock"
 )
 
-const eksLockRetryInterval = 25 * time.Millisecond
+const (
+	lockRetryInterval         = 25 * time.Millisecond
+	clusterStateLockScope     = "state"
+	clusterStateLockOperation = "cluster state"
+)
 
 // DefaultEKSLifecycleLockTimeout lets brief contention settle while returning a retryable failure
 // when another long-running transition owns the cluster. It only bounds acquisition, not the action.
@@ -36,19 +40,61 @@ func WithEKSLifecycleLock(
 }
 
 func withClusterStateLock(clusterName string, action func() error) error {
-	return withNamedLock(context.Background(), clusterName, "state", "cluster state", action)
+	return withFileLock(clusterName, clusterStateLockScope, clusterStateLockOperation, func(lock *flock.Flock) error {
+		// The legacy state APIs have no caller context. Bound the wait using the same
+		// file lock and retry interval as receipt operations, which have a context.
+		deadline := time.Now().Add(DefaultEKSLifecycleLockTimeout)
+		for time.Now().Before(deadline) {
+			locked, err := lock.TryLock()
+			if err != nil {
+				return fmt.Errorf("wait for cluster state operation on %q: %w", clusterName, err)
+			}
+			if locked {
+				if !time.Now().Before(deadline) {
+					return fmt.Errorf("enter cluster state operation: %w", context.DeadlineExceeded)
+				}
+
+				return nil
+			}
+			time.Sleep(min(time.Until(deadline), lockRetryInterval))
+		}
+
+		return fmt.Errorf("wait for cluster state operation on %q: %w", clusterName, context.DeadlineExceeded)
+	}, action)
 }
 
 func withNamedLock(
 	ctx context.Context,
 	clusterName, scope, operation string,
 	action func() error,
-) (result error) {
+) error {
 	err := ctx.Err()
 	if err != nil {
 		return fmt.Errorf("acquire %s lock: %w", operation, err)
 	}
+	return withFileLock(clusterName, scope, operation, func(lock *flock.Flock) error {
+		lockCtx, cancel := context.WithTimeout(ctx, DefaultEKSLifecycleLockTimeout)
+		defer cancel()
 
+		_, err := lock.TryLockContext(lockCtx, lockRetryInterval)
+		if err != nil {
+			return fmt.Errorf("wait for %s operation on %q: %w", operation, clusterName, err)
+		}
+
+		// Cancellation can race acquisition. Do not enter the transition after it.
+		if err := lockCtx.Err(); err != nil {
+			return fmt.Errorf("enter %s operation: %w", operation, err)
+		}
+
+		return nil
+	}, action)
+}
+
+func withFileLock(
+	clusterName, scope, operation string,
+	acquire func(*flock.Flock) error,
+	action func() error,
+) (result error) {
 	path, err := namedLockPath(clusterName, scope)
 	if err != nil {
 		return err
@@ -63,21 +109,9 @@ func withNamedLock(
 		}
 	}()
 
-	lockCtx, cancel := context.WithTimeout(ctx, DefaultEKSLifecycleLockTimeout)
-	defer cancel()
-
-	_, err = lock.TryLockContext(lockCtx, eksLockRetryInterval)
-	if err != nil {
-		return fmt.Errorf("wait for %s operation on %q: %w", operation, clusterName, err)
+	if err := acquire(lock); err != nil {
+		return err
 	}
-
-	// Cancellation can race the successful OS lock attempt. Do not enter the transition after it.
-	err = lockCtx.Err()
-	if err != nil {
-		return fmt.Errorf("enter %s operation: %w", operation, err)
-	}
-
-	cancel()
 
 	return action()
 }
