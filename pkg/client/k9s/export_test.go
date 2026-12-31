@@ -5,3 +5,8 @@ package k9s
 func SilenceKlogForTest() {
 	silenceKlog()
 }
+
+// StateFolder exposes where the k9s library puts its logs.
+func StateFolder(goos, home, xdgStateHome string) string {
+	return stateFolder(goos, home, xdgStateHome)
+}
