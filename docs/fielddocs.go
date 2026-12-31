@@ -245,6 +245,7 @@ func fieldTableRow(
 	fieldDocs FieldDocs,
 ) string {
 	defaultVal := "–"
+
 	if v1alpha1.IsBinaryToggle(field.Type) {
 		value, _ := reflect.TypeAssert[v1alpha1.Defaulter](reflect.New(field.Type))
 		defaultVal = fmt.Sprintf("`%t`", fmt.Sprint(value.Default()) == v1alpha1.ToggleEnabled)

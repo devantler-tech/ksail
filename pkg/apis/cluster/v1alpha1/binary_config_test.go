@@ -80,7 +80,11 @@ func TestBooleanConfigLegacyState(t *testing.T) {
 	require.Len(t, spec.Cluster.Talos.ExtraPortMappings, 2)
 	assert.Equal(t, "UDP", spec.Cluster.Talos.ExtraPortMappings[0].Protocol)
 	assert.Equal(t, "TCP", spec.Cluster.Talos.ExtraPortMappings[1].Protocol)
-	assert.Equal(t, v1alpha1.PlacementGroupStrategyNone, spec.Provider.Hetzner.PlacementGroupStrategy)
+	assert.Equal(
+		t,
+		v1alpha1.PlacementGroupStrategyNone,
+		spec.Provider.Hetzner.PlacementGroupStrategy,
+	)
 	assert.Equal(t, "notation", spec.Workload.Flux.Verify.Provider)
 
 	data, err := json.Marshal(spec)

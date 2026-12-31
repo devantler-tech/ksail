@@ -243,7 +243,11 @@ spec:
 	spec := cluster.Spec
 	assert.Equal(t, v1alpha1.CertManagerEnabled, spec.Cluster.CertManager)
 	assert.Equal(t, v1alpha1.IngressFirewallDisabled, spec.Provider.Hetzner.IngressFirewall)
-	assert.Equal(t, v1alpha1.PlacementGroupStrategyNone, spec.Provider.Hetzner.PlacementGroupStrategy)
+	assert.Equal(
+		t,
+		v1alpha1.PlacementGroupStrategyNone,
+		spec.Provider.Hetzner.PlacementGroupStrategy,
+	)
 	assert.Equal(t, "cosign", spec.Workload.Flux.Verify.Provider)
 	require.Len(t, spec.Cluster.Talos.ExtraPortMappings, 1)
 	assert.Equal(t, "UDP", spec.Cluster.Talos.ExtraPortMappings[0].Protocol)
