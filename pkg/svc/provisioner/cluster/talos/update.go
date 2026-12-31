@@ -1318,15 +1318,29 @@ func (p *Provisioner) applyNodeScalingChanges(
 		)
 	}
 
-	return p.scaleByProvider(ctx, clusterName, cpDelta, workerDelta, result)
+	return p.scaleByProvider(ctx, clusterName, []roleScaling{
+		{role: RoleControlPlane, planned: int(oldSpec.ControlPlanes), delta: cpDelta},
+		{role: RoleWorker, planned: int(oldSpec.Workers), delta: workerDelta},
+	}, result)
+}
+
+// roleScaling is the planned change to the number of nodes with one role.
+type roleScaling struct {
+	role    string
+	planned int // nodes with the role when the update was planned
+	delta   int // nodes to add, or to remove when negative
 }
 
 // scaleByProvider applies node scaling changes using the Docker or Hetzner provider backend.
 // Omni scaling is handled separately by scaleOmniByRole before this method is called.
+//
+// The deltas only fit the node counts they were planned from. Another update can finish in
+// between, so every count is compared before the first change. Each count is compared again
+// right before its own change, because scaling the control planes takes minutes.
 func (p *Provisioner) scaleByProvider(
 	ctx context.Context,
 	clusterName string,
-	cpDelta, workerDelta int,
+	scalings []roleScaling,
 	result *clusterupdate.UpdateResult,
 ) error {
 	scaleRole := p.scaleDockerByRole
@@ -1334,17 +1348,58 @@ func (p *Provisioner) scaleByProvider(
 		scaleRole = p.scaleHetznerByRole
 	}
 
-	if cpDelta != 0 {
-		err := scaleRole(ctx, clusterName, RoleControlPlane, cpDelta, result)
+	scalings = slices.DeleteFunc(scalings, func(scaling roleScaling) bool {
+		return scaling.delta == 0
+	})
+
+	err := p.requirePlannedNodeCounts(ctx, clusterName, scalings)
+	if err != nil {
+		return err
+	}
+
+	for idx, scaling := range scalings {
+		if idx > 0 {
+			err = p.requirePlannedNodeCounts(ctx, clusterName, scalings[idx:])
+			if err != nil {
+				return err
+			}
+		}
+
+		err = scaleRole(ctx, clusterName, scaling.role, scaling.delta, result)
 		if err != nil {
 			return err
 		}
 	}
 
-	if workerDelta != 0 {
-		err := scaleRole(ctx, clusterName, RoleWorker, workerDelta, result)
-		if err != nil {
-			return err
+	return nil
+}
+
+// requirePlannedNodeCounts refuses to scale when the cluster no longer has the number of nodes
+// that the update was planned from.
+func (p *Provisioner) requirePlannedNodeCounts(
+	ctx context.Context,
+	clusterName string,
+	scalings []roleScaling,
+) error {
+	nodes, err := p.getNodesByRole(ctx, clusterName)
+	if err != nil {
+		return fmt.Errorf("count nodes before scaling: %w", err)
+	}
+
+	controlPlanes, workers := countNodeRoles(nodes)
+
+	for _, scaling := range scalings {
+		current := int(workers)
+		if scaling.role == RoleControlPlane {
+			current = int(controlPlanes)
+		}
+
+		if current != scaling.planned {
+			return fmt.Errorf(
+				"%w: the cluster has %d %s node(s), but this update was planned for %d; "+
+					"check that no other update is running, then run the update again",
+				ErrNodeCountChanged, current, scaling.role, scaling.planned,
+			)
 		}
 	}
 
