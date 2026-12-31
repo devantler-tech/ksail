@@ -12,6 +12,7 @@ import (
 	"github.com/devantler-tech/ksail/v7/internal/buildmeta"
 	"github.com/devantler-tech/ksail/v7/pkg/addressmask"
 	"github.com/devantler-tech/ksail/v7/pkg/cli/cmd"
+	"github.com/devantler-tech/ksail/v7/pkg/client/k9s"
 	"github.com/devantler-tech/ksail/v7/pkg/client/klogutil"
 	"github.com/devantler-tech/ksail/v7/pkg/client/kubectl"
 	"github.com/devantler-tech/ksail/v7/pkg/notify"
@@ -22,6 +23,8 @@ import (
 )
 
 func main() {
+	k9s.GiveStateFolder()
+
 	exitCode := runSafely(os.Args[1:], runWithArgs, os.Stderr)
 
 	if exitCode != 0 {
