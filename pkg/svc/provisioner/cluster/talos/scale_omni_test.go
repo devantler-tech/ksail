@@ -244,7 +244,7 @@ func TestOmniScalingPlanShowsTheChangedPatches(t *testing.T) {
 	changes, output = planOmniWorkers(t, omniProv, edited, pins, 3)
 	assert.Equal(t, map[string]string{
 		"workers":                      "1 -> 3",
-		"omni.patches.cluster/added":   "none -> added",
+		"omni.patches.cluster/added":   "absent -> added",
 		"omni.patches.cluster/removed": "current -> removed",
 		"omni.patches.workers/changed": "current -> changed",
 	}, changes)

@@ -74,7 +74,7 @@ func omniPatchChange(change omniprovider.PatchChange) clusterupdate.Change {
 
 	switch {
 	case !change.Before:
-		before, after = "none", "added"
+		before, after = "absent", "added"
 	case !change.After:
 		after = "removed"
 	}
