@@ -331,7 +331,7 @@ func TestHandleInitRunE_RespectsCertManagerFlag(t *testing.T) {
 		t.Fatalf("expected ksail.yaml to be scaffolded: %v", err)
 	}
 
-	if !strings.Contains(string(content), "certManager: Enabled") {
+	if !strings.Contains(string(content), "certManager: true") {
 		t.Fatalf("expected ksail.yaml to enable cert-manager when flag is set\n%s", content)
 	}
 }
