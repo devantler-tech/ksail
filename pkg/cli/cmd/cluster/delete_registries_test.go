@@ -49,9 +49,13 @@ type mirrorRegistryDocker struct {
 	mu         sync.Mutex
 	registries map[string]*registryState
 	order      []string
-	client     *dockerpkg.MockAPIClient
-	lists      int // how often the containers were listed
-	failList   int // which of those listings fails, counted from 1
+	nodes      []string // names of cluster nodes, seen only by a listing without filters
+	network    string   // the network the registries are attached to
+	// ownsNetwork says that KSail created the network.
+	ownsNetwork bool
+	client      *dockerpkg.MockAPIClient
+	lists       int // how often the containers were listed
+	failList    int // which of those listings fails, counted from 1
 }
 
 func newMirrorRegistryDocker(t *testing.T) *mirrorRegistryDocker {
@@ -62,8 +66,9 @@ func newMirrorRegistryDocker(t *testing.T) *mirrorRegistryDocker {
 			mirrorRegistryID:       {name: mirrorRegistryName, connected: true},
 			otherClusterRegistryID: {name: otherClusterRegistryRef, connected: true},
 		},
-		order:  []string{mirrorRegistryID, otherClusterRegistryID},
-		client: dockerpkg.NewMockAPIClient(t),
+		order:   []string{mirrorRegistryID, otherClusterRegistryID},
+		network: kindNetworkName,
+		client:  dockerpkg.NewMockAPIClient(t),
 	}
 
 	docker.client.EXPECT().
@@ -92,7 +97,11 @@ func newMirrorRegistryDocker(t *testing.T) *mirrorRegistryDocker {
 		Maybe()
 	docker.client.EXPECT().
 		NetworkList(mock.Anything, mock.Anything).
-		Return([]network.Summary{}, nil).
+		RunAndReturn(docker.listNetworks).
+		Maybe()
+	docker.client.EXPECT().
+		NetworkRemove(mock.Anything, mock.Anything).
+		Return(nil).
 		Maybe()
 	docker.client.EXPECT().Close().Return(nil).Maybe()
 
@@ -142,7 +151,32 @@ func (d *mirrorRegistryDocker) listContainers(
 		})
 	}
 
+	if options.Filters.Len() == 0 {
+		for _, node := range d.nodes {
+			summaries = append(summaries, container.Summary{ID: node, Names: []string{"/" + node}})
+		}
+	}
+
 	return summaries, nil
+}
+
+// listNetworks lists the network when KSail created it, with the labels KSail puts on it.
+func (d *mirrorRegistryDocker) listNetworks(
+	context.Context,
+	network.ListOptions,
+) ([]network.Summary, error) {
+	if !d.ownsNetwork {
+		return []network.Summary{}, nil
+	}
+
+	return []network.Summary{{
+		ID:   d.network + "-id",
+		Name: d.network,
+		Labels: map[string]string{
+			"talos.owned":        "true",
+			"talos.cluster.name": d.network,
+		},
+	}}, nil
 }
 
 // matchesNameFilters reports whether a container name matches any of Docker's name filters, each
@@ -162,7 +196,7 @@ func matchesNameFilters(name string, patterns []string) bool {
 	return false
 }
 
-// inspectRegistry shows the registry on the "kind" network while it is attached.
+// inspectRegistry shows the registry on its network while it is attached.
 func (d *mirrorRegistryDocker) inspectRegistry(
 	_ context.Context,
 	containerID string,
@@ -174,7 +208,7 @@ func (d *mirrorRegistryDocker) inspectRegistry(
 
 	networks := map[string]*network.EndpointSettings{}
 	if registry.connected {
-		networks[kindNetworkName] = &network.EndpointSettings{}
+		networks[d.network] = &network.EndpointSettings{}
 	}
 
 	return container.InspectResponse{

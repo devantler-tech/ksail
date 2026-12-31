@@ -897,6 +897,11 @@ func ExportIsCloudProviderKindContainer(name string) bool {
 	return isCloudProviderKindContainer(name)
 }
 
+// ExportIsK3dClusterFromNodes exposes isK3dClusterFromNodes for unit testing.
+func ExportIsK3dClusterFromNodes(nodes []string, clusterName string) bool {
+	return isK3dClusterFromNodes(nodes, clusterName)
+}
+
 // ExportIsKindClusterFromNodes exposes isKindClusterFromNodes for unit testing.
 func ExportIsKindClusterFromNodes(nodes []string, clusterName string) bool {
 	return isKindClusterFromNodes(nodes, clusterName)

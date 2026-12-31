@@ -400,9 +400,11 @@ func detectDeleteClusterInfo(
 	isKindCluster := detectedInfo != nil &&
 		detectedInfo.Distribution == v1alpha1.DistributionVanilla
 
+	var nodes []string
+
 	// Fallback: detect Kind cluster from container naming patterns if kubeconfig detection failed
 	if !isKindCluster && resolved.Provider == v1alpha1.ProviderDocker {
-		nodes := discoverDockerNodes(cmd, resolved.ClusterName)
+		nodes = discoverDockerNodes(cmd, resolved.ClusterName)
 		isKindCluster = isKindClusterFromNodes(nodes, resolved.ClusterName)
 	}
 
@@ -420,8 +422,16 @@ func detectDeleteClusterInfo(
 	// its registry network as Talos — the cluster name — instead of "kind". Discovery then finds
 	// nothing, the resulting ErrNoRegistriesFound is swallowed as "nothing to do", and the
 	// registries are left running while delete reports success (#6286).
-	if clusterInfo.Distribution == "" && isKindCluster {
-		clusterInfo.Distribution = v1alpha1.DistributionVanilla
+	//
+	// K3s needs the same: its network is "k3d-" plus the cluster name, and both the registries and
+	// the network KSail made for it are looked up by that name (#9136).
+	if clusterInfo.Distribution == "" {
+		switch {
+		case isKindCluster:
+			clusterInfo.Distribution = v1alpha1.DistributionVanilla
+		case isK3dClusterFromNodes(nodes, resolved.ClusterName):
+			clusterInfo.Distribution = v1alpha1.DistributionK3s
+		}
 	}
 
 	return detectedInfo, isKindCluster, clusterInfo
@@ -934,6 +944,22 @@ func isKindClusterFromNodes(nodes []string, clusterName string) bool {
 	for _, node := range nodes {
 		if matchesKindPattern(node, clusterName) {
 			return true
+		}
+	}
+
+	return false
+}
+
+// isK3dClusterFromNodes determines if a cluster is a K3d cluster by checking if any of its nodes
+// is named k3d-{cluster}-server-{N} or k3d-{cluster}-agent-{N}. The suffix must be a number, so
+// that a node of the cluster "dev-server-1" is not taken for one of "dev".
+func isK3dClusterFromNodes(nodes []string, clusterName string) bool {
+	for _, node := range nodes {
+		for _, role := range []string{"server", "agent"} {
+			index, found := strings.CutPrefix(node, "k3d-"+clusterName+"-"+role+"-")
+			if found && isNumericString(index) {
+				return true
+			}
 		}
 	}
 

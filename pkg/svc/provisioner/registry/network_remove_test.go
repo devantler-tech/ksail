@@ -57,7 +57,12 @@ func TestRemoveOwnedNetwork_Unused_RemovesIt(t *testing.T) {
 	require.NoError(t, err)
 
 	assert.True(t, listed.All, "stopped containers must count as users of the network")
-	assert.Equal(t, []string{ownedNetworkID}, listed.Filters.Get("network"))
+	assert.ElementsMatch(
+		t,
+		[]string{ownedNetworkID, ownedNetworkName},
+		listed.Filters.Get("network"),
+		"a container that never started is only found by the network's name",
+	)
 	assert.Contains(t, out.String(), "deleting network 'k3d-demo'")
 }
 

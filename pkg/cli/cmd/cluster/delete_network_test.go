@@ -70,6 +70,29 @@ func TestDelete_K3s_RemovesItsNetwork(t *testing.T) {
 	assert.Contains(t, output, "deleting network 'k3d-my-cluster'")
 }
 
+// TestDelete_K3s_WithoutKubeconfigContext_RemovesNetworkAndRegistries reproduces #9136: with no
+// context for the cluster in the kubeconfig, only its node names say that it is a K3s cluster.
+//
+//nolint:paralleltest // Cannot use t.Parallel() with t.Chdir() and t.Setenv() in helper
+func TestDelete_K3s_WithoutKubeconfigContext_RemovesNetworkAndRegistries(t *testing.T) {
+	t.Cleanup(setupContextBasedTest(t, "unrelated", true, nil))
+
+	docker := newMirrorRegistryDocker(t)
+	docker.nodes = []string{"k3d-my-cluster-server-0"}
+	docker.network = "k3d-my-cluster"
+	docker.order = []string{mirrorRegistryID}
+	docker.ownsNetwork = true
+
+	output, err := runDelete(t, []string{"--name", "my-cluster", "--force"}, "")
+	require.NoError(t, err)
+	require.Contains(t, output, "cluster deleted")
+
+	_, removed := docker.state(mirrorRegistryID)
+	assert.True(t, removed, "the mirror registry must be removed:\n%s", output)
+	assert.Contains(t, output, "deleting network 'k3d-my-cluster'")
+	docker.client.AssertCalled(t, "NetworkRemove", mock.Anything, "k3d-my-cluster-id")
+}
+
 // TestDelete_Kind_KeepsTheSharedNetwork pins that a delete never touches the "kind" network,
 // which every Kind cluster uses.
 //
