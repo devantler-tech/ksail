@@ -12,6 +12,15 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+// roleConfig is the config that a node of the role runs.
+func roleConfig(configs *talosconfigmanager.Configs, role string) talosconfig.Provider {
+	if role == RoleWorker {
+		return configs.Worker()
+	}
+
+	return configs.ControlPlane()
+}
+
 // TestDriftSaysWhatAPinnedKubernetesUpgradeLeaves compares real Talos configs. The upgrade to
 // the pinned version changes the images, and a patch changes something else (#9229).
 func TestDriftSaysWhatAPinnedKubernetesUpgradeLeaves(t *testing.T) {
@@ -37,14 +46,6 @@ func TestDriftSaysWhatAPinnedKubernetesUpgradeLeaves(t *testing.T) {
 	pin := &Options{KubernetesVersion: current.KubernetesVersion()}
 
 	for _, role := range []string{RoleControlPlane, RoleWorker} {
-		running := func(configs *talosconfigmanager.Configs) talosconfig.Provider {
-			if role == RoleWorker {
-				return configs.Worker()
-			}
-
-			return configs.ControlPlane()
-		}
-
 		detect := func(
 			desired, live *talosconfigmanager.Configs, options *Options,
 		) []clusterupdate.Change {
@@ -52,7 +53,7 @@ func TestDriftSaysWhatAPinnedKubernetesUpgradeLeaves(t *testing.T) {
 			prov.logWriter = io.Discard
 
 			changes, detectErr := prov.detectRoleMachineConfigDrift(
-				running(live), live.ControlPlane(), role,
+				roleConfig(live, role), live.ControlPlane(), role,
 			)
 			require.NoError(t, detectErr)
 

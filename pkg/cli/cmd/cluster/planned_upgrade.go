@@ -36,11 +36,14 @@ func (o *updateOrchestrator) mergePlannedUpgrades(diff *clusterupdate.UpdateResu
 	diff.RecreateRequired = append(diff.RecreateRequired, o.plannedUpgrades.RecreateRequired...)
 }
 
+// kubernetesVersionField is the change field of a Kubernetes version upgrade.
+const kubernetesVersionField = "kubernetes.version"
+
 // withoutUpgradedSettings leaves out the changed version settings that the upgrades carry out.
 func withoutUpgradedSettings(changes, upgrades []clusterupdate.Change) []clusterupdate.Change {
 	settings := map[string]string{
 		"distribution.version": "cluster.talos.version",
-		"kubernetes.version":   "cluster.kubernetesVersion",
+		kubernetesVersionField: "cluster.kubernetesVersion",
 	}
 
 	changes = slices.Clone(changes)
@@ -50,7 +53,7 @@ func withoutUpgradedSettings(changes, upgrades []clusterupdate.Change) []cluster
 			return change.Field == settings[upgrade.Field]
 		})
 
-		if upgrade.Field == "kubernetes.version" {
+		if upgrade.Field == kubernetesVersionField {
 			changes = withoutUpgradedMachineConfig(changes)
 		}
 	}
