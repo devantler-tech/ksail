@@ -12,7 +12,7 @@ import (
 // verifyEnabledCluster returns a cluster config with Flux signature verification switched on.
 func verifyEnabledCluster(provider string) *v1alpha1.Cluster {
 	cfg := &v1alpha1.Cluster{}
-	cfg.Spec.Workload.Flux.Verify.Provider = provider
+	cfg.Spec.Workload.Flux.Verify.UseNotation = new(provider == "notation")
 
 	return cfg
 }
