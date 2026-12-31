@@ -120,13 +120,14 @@ type OptionsTalos struct {
 	// Ports are exposed on the first control-plane node (when multiple control-planes are configured).
 	ExtraPortMappings []PortMapping `json:"extraPortMappings,omitzero"`
 	// ImageVerification enables scaffolding of a Talos ImageVerificationConfig document
-	// during project init. When Enabled, generates an image-verification.yaml template
+	// during project init. When true, generates an image-verification.yaml template
 	// in the Talos patches directory with commented-out examples for keyless (Cosign/OIDC)
 	// and public key verification rules. Requires Talos 1.13+.
 	//
 	// Deprecated: use spec.cluster.imageVerification. This field is kept as a
 	// migration alias and emits a warning on load (the value is copied into the
 	// cluster-level field). Removal planned in a future minor release.
+	// +kubebuilder:validation:Type=boolean
 	ImageVerification ImageVerification `json:"imageVerification,omitzero" jsonschema_description:"DEPRECATED: use spec.cluster.imageVerification instead"` //nolint:lll
 	// DrainTimeout is the per-node pod-eviction budget for rolling node drains during
 	// `cluster update` (rolling reboot and Hetzner server-type rolling-recreate). When
@@ -164,8 +165,8 @@ type PortMapping struct {
 	ContainerPort int32 `json:"containerPort"`
 	// HostPort is the port on the host. If 0, Docker assigns a random port.
 	HostPort int32 `json:"hostPort,omitzero"`
-	// Protocol is the network protocol (TCP or UDP). Defaults to TCP.
-	Protocol string `default:"TCP" json:"protocol,omitzero" jsonschema:"enum=TCP,enum=UDP,default=TCP"`
+	// UDP selects UDP instead of TCP. Defaults to false.
+	UDP bool `json:"udp,omitzero"`
 }
 
 // LocalRegistry defines options for the host-local OCI registry integration.
@@ -243,14 +244,12 @@ type OptionsHetzner struct {
 	// TokenEnvVar is the environment variable containing the Hetzner API token.
 	// Defaults to "HCLOUD_TOKEN".
 	TokenEnvVar string `default:"HCLOUD_TOKEN" json:"tokenEnvVar,omitzero"`
-	// PlacementGroupStrategy controls whether and how placement groups are used.
-	// "Spread" (default) distributes servers across different physical hosts for HA.
-	// "None" disables placement groups, useful when Hetzner resources are constrained.
-	// Note: Spread groups are limited to 10 servers per datacenter.
-	PlacementGroupStrategy PlacementGroupStrategy `default:"Spread" json:"placementGroupStrategy,omitzero"`
+	// SpreadPlacementGroups distributes servers across distinct physical hosts.
+	// Defaults to true. Set false to disable spread groups.
+	SpreadPlacementGroups *bool `json:"spreadPlacementGroups,omitzero"`
 	// PlacementGroup is the name of the placement group for server distribution.
 	// If empty, a placement group named "<cluster-name>-placement" will be created.
-	// Only used when PlacementGroupStrategy is "Spread".
+	// Only used when spreadPlacementGroups is true.
 	PlacementGroup string `json:"placementGroup,omitzero"`
 	// FallbackLocations specifies alternative datacenter locations to try when
 	// server creation fails in the primary location due to resource unavailability.
@@ -284,10 +283,11 @@ type OptionsHetzner struct {
 	// cluster's Location.
 	FloatingIPLocation string `json:"floatingIPLocation,omitzero" jsonschema_description:"Hetzner location the floating IP is homed in (routing latency only). Defaults to the cluster's location."` //nolint:lll,tagliatelle // floatingIP casing matches the sibling *PublicIPv4 fields
 	// IngressFirewall controls the Talos OS-level ingress firewall configuration.
-	// When Enabled (default), KSail generates NetworkDefaultActionConfig and NetworkRuleConfig
+	// When true (default), KSail generates NetworkDefaultActionConfig and NetworkRuleConfig
 	// documents as Talos machine config patches, providing defense-in-depth at the node level
 	// independent of the Hetzner Cloud Firewall.
 	// See: https://www.talos.dev/latest/talos-guides/network/ingress-firewall/
+	// +kubebuilder:validation:Type=boolean
 	IngressFirewall IngressFirewall `default:"Enabled" json:"ingressFirewall,omitzero"`
 	// ServerLimit is the maximum number of Hetzner servers (control-plane + worker + autoscaler
 	// pool capacity) permitted in this cluster. Used by ValidateAutoscalerConfig to prevent
@@ -547,4 +547,13 @@ type KubernetesPersistence struct {
 	// Size is the storage request size for the PVC.
 	// Defaults to "20Gi".
 	Size string `default:"20Gi" json:"size,omitzero"`
+}
+
+// PlacementStrategy resolves the optional setting for the Hetzner client.
+func (o *OptionsHetzner) PlacementStrategy() string {
+	if o.SpreadPlacementGroups != nil && !*o.SpreadPlacementGroups {
+		return string(PlacementGroupStrategyNone)
+	}
+
+	return string(PlacementGroupStrategySpread)
 }
