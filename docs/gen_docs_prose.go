@@ -239,7 +239,7 @@ spec:
     cni: Cilium
     csi: Default
     metricsServer: Enabled
-    certManager: Enabled
+    certManager: true
     policyEngine: Kyverno
     localRegistry:
       registry: localhost:5050
@@ -348,11 +348,11 @@ When metrics-server is enabled on Vanilla or Talos, KSail automatically:
 2. Installs an approver for the certificate requests ([kubelet-csr-approver](/concepts/#kubelet-csr-approver) on Vanilla, kubelet-serving-cert-approver on Talos)
 3. Deploys metrics-server with secure TLS communication`
 
-// certManagerDetails provides prose after the CertManager enum list.
+// certManagerDetails explains the cert-manager switch.
 const certManagerDetails = `Whether to install [cert-manager](/concepts/#cert-manager) for TLS certificate management.
 
-- ` + bt + `Enabled` + bt + ` – Install cert-manager
-- ` + bt + `Disabled` + bt + ` (default) – Skip installation`
+- ` + bt + `true` + bt + ` – Install cert-manager
+- ` + bt + `false` + bt + ` (default) – Skip installation`
 
 // policyEngineDetails provides prose after the PolicyEngine enum list.
 const policyEngineDetails = `Policy engine to install for enforcing security, compliance, and best practices. See [Policy Engines](/concepts/#policy-engines) for details.
@@ -494,10 +494,10 @@ spec:
       extraPortMappings:
         - containerPort: 80
           hostPort: 8080
-          protocol: TCP
+          udp: false
         - containerPort: 443
           hostPort: 8443
-          protocol: TCP
+          udp: false
 ` + cbt + `
 
 Access services at ` + bt + `http://localhost:8080` + bt + `. Ports are exposed on the first control-plane node; in multi-control-plane clusters, ` + bt + `extraPortMappings` + bt + ` apply only to that node.`
