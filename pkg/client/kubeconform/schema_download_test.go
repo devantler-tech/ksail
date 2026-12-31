@@ -116,19 +116,26 @@ func TestSchemaDownloadRetryAfterBeyondLimit(t *testing.T) {
 			t.Parallel()
 
 			mux := http.NewServeMux()
-			mux.HandleFunc("/primary/widget.json", func(writer http.ResponseWriter, _ *http.Request) {
-				writer.Header().Set("Retry-After", "3600")
-				writer.WriteHeader(status)
-			})
-			mux.HandleFunc("/alternate/widget.json", func(writer http.ResponseWriter, _ *http.Request) {
-				_, _ = writer.Write([]byte(objectSchema))
-			})
+			mux.HandleFunc(
+				"/primary/widget.json",
+				func(writer http.ResponseWriter, _ *http.Request) {
+					writer.Header().Set("Retry-After", "3600")
+					writer.WriteHeader(status)
+				},
+			)
+			mux.HandleFunc(
+				"/alternate/widget.json",
+				func(writer http.ResponseWriter, _ *http.Request) {
+					_, _ = writer.Write([]byte(objectSchema))
+				},
+			)
 			server := httptest.NewServer(mux)
 			t.Cleanup(server.Close)
 
 			client := newFastRetryClient()
 			client.SetRetryConfig(1, time.Millisecond, time.Millisecond)
 			client.SetSchemaDownloadLimit(downloadLimit)
+
 			opts := &kubeconform.ValidationOptions{
 				SchemaLocations:     []string{server.URL + "/primary/{{.ResourceKind}}.json"},
 				SchemaLocationsOnly: true,
@@ -136,7 +143,10 @@ func TestSchemaDownloadRetryAfterBeyondLimit(t *testing.T) {
 			}
 			err := client.ValidateBytes(t.Context(), "a.yaml", []byte(widget), opts)
 
-			opts.SchemaLocations = append(opts.SchemaLocations, server.URL+"/alternate/{{.ResourceKind}}.json")
+			opts.SchemaLocations = append(
+				opts.SchemaLocations,
+				server.URL+"/alternate/{{.ResourceKind}}.json",
+			)
 			fallbackErr := client.ValidateBytes(t.Context(), "a.yaml", []byte(widget), opts)
 
 			require.ErrorIs(t, err, kubeconform.ErrValidationFailed)
@@ -151,21 +161,25 @@ func TestSchemaDownloadRetryAfterWithinLimit(t *testing.T) {
 	t.Parallel()
 
 	var requests atomic.Int32
-	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, _ *http.Request) {
-		if requests.Add(1) == 1 {
-			writer.Header().Set("Retry-After", "0")
-			writer.WriteHeader(http.StatusTooManyRequests)
 
-			return
-		}
+	server := httptest.NewServer(
+		http.HandlerFunc(func(writer http.ResponseWriter, _ *http.Request) {
+			if requests.Add(1) == 1 {
+				writer.Header().Set("Retry-After", "0")
+				writer.WriteHeader(http.StatusTooManyRequests)
 
-		_, _ = writer.Write([]byte(objectSchema))
-	}))
+				return
+			}
+
+			_, _ = writer.Write([]byte(objectSchema))
+		}),
+	)
 	t.Cleanup(server.Close)
 
 	client := newFastRetryClient()
 	client.SetRetryConfig(1, time.Millisecond, time.Millisecond)
 	client.SetSchemaDownloadLimit(downloadLimit)
+
 	opts := &kubeconform.ValidationOptions{
 		SchemaLocations:     []string{server.URL + "/{{.ResourceKind}}.json"},
 		SchemaLocationsOnly: true,
