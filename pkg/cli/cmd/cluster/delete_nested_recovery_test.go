@@ -2,6 +2,7 @@ package cluster_test
 
 import (
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -223,7 +224,12 @@ func runNestedDelete(t *testing.T, name, path string) error {
 	cmd := cluster.NewDeleteCmd()
 	cmd.SetArgs([]string{"--name", name, "--provider", "Kubernetes", "--kubeconfig", path, "--force"})
 
-	return cmd.ExecuteContext(t.Context())
+	err := cmd.ExecuteContext(t.Context())
+	if err != nil {
+		return fmt.Errorf("delete nested cluster: %w", err)
+	}
+
+	return nil
 }
 
 type nestedDeleteHostFixture struct {

@@ -25,9 +25,9 @@ var (
 // NestedDeleteReceipt binds a confirmed delete to a host and the child connection it owned.
 // The receipt authorizes only local cleanup, once the same host reports the namespaces absent.
 type NestedDeleteReceipt struct {
-	HostUID        string            `json:"hostUID"`
+	HostUID        string            `json:"hostUid"`
 	Namespace      string            `json:"namespace"`
-	NamespaceUID   string            `json:"namespaceUID"`
+	NamespaceUID   string            `json:"namespaceUid"`
 	KubeconfigPath string            `json:"kubeconfigPath"`
 	Contexts       map[string]string `json:"contexts"`
 	Spec           nestedStateFile   `json:"spec"`
@@ -147,10 +147,9 @@ func finishNestedDelete(
 		return errNestedDeleteStateChanged
 	}
 
-	names := []string{ttlFileName, specFileName}
-	files := []nestedStateFile{receipt.TTL, receipt.Spec}
-	for i, name := range names {
-		err = verifyNestedStateFile(root, name, files[i])
+	names := []string{ttlFileName, specFileName, nestedDeleteFileName}
+	for i, file := range []nestedStateFile{receipt.TTL, receipt.Spec} {
+		err = verifyNestedStateFile(root, names[i], file)
 		if err != nil {
 			return err
 		}
@@ -161,7 +160,7 @@ func finishNestedDelete(
 		return fmt.Errorf("clean up nested kubeconfig: %w", err)
 	}
 
-	err = removeNestedFiles(root, append(names, nestedDeleteFileName))
+	err = removeNestedFiles(root, names)
 	if err != nil {
 		return err
 	}

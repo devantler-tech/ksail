@@ -233,8 +233,11 @@ func RecoverKubernetesDelete(
 	confirm func() error,
 ) (bool, error) {
 	receipt, err := state.LoadNestedDeleteReceipt(resolved.ClusterName)
-	if err != nil || receipt == nil {
-		return false, err
+	if err != nil {
+		return false, fmt.Errorf("load nested delete receipt: %w", err)
+	}
+	if receipt == nil {
+		return false, nil
 	}
 
 	provisioner, err := newKubernetesCleanupProvisioner(resolved.ClusterName, resolved.KubernetesOpts, "", false)
@@ -298,11 +301,11 @@ func (p *kubernetesCleanupProvisioner) recoverAbsentNestedDelete(
 func finishNestedDelete(ctx context.Context, clusterName string, receipt *state.NestedDeleteReceipt) error {
 	err := state.FinishNestedDelete(ctx, clusterName, receipt, func() error {
 		err := k8s.ForgetContextsIfUnchanged(ctx, receipt.KubeconfigPath, receipt.Contexts)
-		if errors.Is(err, os.ErrNotExist) {
-			return nil
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return fmt.Errorf("forget recorded kubeconfig contexts: %w", err)
 		}
 
-		return err
+		return nil
 	})
 	if err != nil {
 		return fmt.Errorf("finish local nested delete: %w", err)
