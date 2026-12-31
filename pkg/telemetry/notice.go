@@ -73,10 +73,10 @@ func (c *Client) rememberNotice() error {
 		return fmt.Errorf("create the settings directory: %w", err)
 	}
 
-	noticed := c.SettingPath + noticedSuffix
-
-	err = fsutil.WithOwner(noticed, func() error {
-		file, openErr := os.OpenFile(noticed, os.O_WRONLY|os.O_CREATE|os.O_EXCL, settingFileMode)
+	err = fsutil.WithOwner(c.SettingPath+noticedSuffix, func() error {
+		file, openErr := os.OpenFile(
+			c.SettingPath+noticedSuffix, os.O_WRONLY|os.O_CREATE|os.O_EXCL, settingFileMode,
+		)
 		if openErr != nil {
 			return fmt.Errorf("create the file: %w", openErr)
 		}

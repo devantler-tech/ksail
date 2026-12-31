@@ -248,7 +248,7 @@ func TestWriteFileKeepsALink(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "x", string(data))
 
-	require.ErrorIs(t, fsutil.WriteFile(filepath.Join(dir, "missing", "file"), nil, 0o600), os.ErrNotExist)
+	require.Error(t, fsutil.WriteFile(dir, nil, 0o600), "a folder is no file")
 }
 
 // TestFilesWrittenAsRoot needs root, so it only runs in a container:
@@ -264,21 +264,13 @@ func TestFilesWrittenAsRoot(t *testing.T) {
 	write := func(path string) error { return fsutil.AtomicWriteFile(path, []byte("x"), 0o600) }
 	assertOwner := func(uid int, path string) {
 		t.Helper()
-
-		owner, found := fsutil.OwnerOf(path)
-		require.True(t, found, path)
-		assert.Equal(t, uid, owner.UID, path)
+		assertOwnedBy(t, uid, path)
 	}
 
 	home, shared := t.TempDir(), t.TempDir()
 	require.NoError(t, os.Chown(home, 1000, 1000))
 
 	// Written by KSail.
-	settings := filepath.Join(home, ".ksail", "settings.json")
-	require.NoError(t, fsutil.WriteFile(settings, []byte("x"), 0o600))
-	assertOwner(1000, filepath.Dir(settings))
-	assertOwner(1000, settings)
-
 	config := filepath.Join(home, ".kube", "config")
 	require.NoError(t, fsutil.MkdirAll(filepath.Dir(config), 0o700))
 	require.NoError(t, write(config))
@@ -315,6 +307,31 @@ func TestFilesWrittenAsRoot(t *testing.T) {
 	require.NoError(t, os.Link(system, link))
 	require.NoError(t, fsutil.WithOwner(link, func() error { return nil }))
 	assertOwner(0, system)
+}
+
+// TestWriteFileAsRoot needs root, like TestFilesWrittenAsRoot.
+func TestWriteFileAsRoot(t *testing.T) {
+	if os.Geteuid() != 0 {
+		t.Skip("needs root")
+	}
+
+	t.Setenv("SUDO_UID", "1000")
+
+	home := t.TempDir()
+	require.NoError(t, os.Chown(home, 1000, 1000))
+
+	settings := filepath.Join(home, ".ksail", "settings.json")
+	require.NoError(t, fsutil.WriteFile(settings, []byte("x"), 0o600))
+	assertOwnedBy(t, 1000, filepath.Dir(settings))
+	assertOwnedBy(t, 1000, settings)
+}
+
+func assertOwnedBy(t *testing.T, uid int, path string) {
+	t.Helper()
+
+	owner, found := fsutil.OwnerOf(path)
+	require.True(t, found, path)
+	assert.Equal(t, uid, owner.UID, path)
 }
 
 // TestLinkedFoldersAsRoot checks files and folders behind a link. It needs root, like

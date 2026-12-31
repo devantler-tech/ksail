@@ -100,7 +100,7 @@ func captureVerifiedSnapshot(
 		return publishErr
 	})
 	if err != nil {
-		return etcdSnapshotArtifact{}, err
+		return etcdSnapshotArtifact{}, fmt.Errorf("publish etcd snapshot: %w", err)
 	}
 
 	return artifact, nil
