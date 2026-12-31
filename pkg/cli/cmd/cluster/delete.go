@@ -127,26 +127,42 @@ func runDeleteAction(
 	}
 
 	if resolved.Provider == v1alpha1.ProviderAWS {
-		// The AWS preview only needs the resolved target name. Keep operator think time outside
-		// the lock; both the initial ownership guard and its final reverification stay inside it.
-		if !confirm.ShouldSkipPrompt(flags.force) {
-			err := promptForDeletion(cmd, resolved, nil, false)
-			if err != nil {
-				return err
-			}
-		}
+		return runEKSDeleteAction(cmd, flags, tmr, resolved)
+	}
 
-		err := state.WithEKSLifecycleLock(cmd.Context(), resolved.ClusterName, func() error {
-			return runResolvedDeleteAction(cmd, flags, tmr, resolved)
-		})
-		if err != nil {
-			return fmt.Errorf("EKS delete operation: %w", err)
+	if resolved.Provider == v1alpha1.ProviderKubernetes {
+		recovered, err := recoverNestedDelete(cmd, flags, resolved)
+		if err != nil || recovered {
+			return err
 		}
-
-		return nil
 	}
 
 	return runResolvedDeleteAction(cmd, flags, tmr, resolved)
+}
+
+func runEKSDeleteAction(
+	cmd *cobra.Command,
+	flags *deleteFlags,
+	tmr timer.Timer,
+	resolved *lifecycle.ResolvedClusterInfo,
+) error {
+	// The preview only needs the target name. Confirm before locking, then verify ownership
+	// and delete while holding the lock.
+	if !confirm.ShouldSkipPrompt(flags.force) {
+		err := promptForDeletion(cmd, resolved, nil, false)
+		if err != nil {
+			return err
+		}
+	}
+
+	err := state.WithEKSLifecycleLock(cmd.Context(), resolved.ClusterName, func() error {
+		return runResolvedDeleteAction(cmd, flags, tmr, resolved)
+	})
+	if err != nil {
+		return fmt.Errorf("EKS delete operation: %w", err)
+	}
+
+	return nil
 }
 
 func recoverOrphanGrant(
@@ -211,14 +227,12 @@ func runResolvedDeleteAction(
 		return deleteWithoutNodes(cmd, flags, tmr, resolved, err)
 	}
 
-	// Detect cluster distribution and info before deletion
-	// This must happen before deletion while kubeconfig is still available
+	// Detect the cluster distribution while kubeconfig is still available.
 	detectedInfo, isKindCluster, clusterInfo := detectDeleteClusterInfo(cmd, resolved)
 
-	// Create provisioner for the provider
-	options := minimalProvisionerOptions(resolved, flags.storage)
-
-	provisioner, err := createDeleteProvisioner(cmd.Context(), clusterInfo, options)
+	provisioner, err := createDeleteProvisioner(
+		cmd.Context(), clusterInfo, minimalProvisionerOptions(resolved, flags.storage),
+	)
 	if err != nil {
 		return fmt.Errorf("failed to create provisioner: %w", err)
 	}
@@ -235,19 +249,18 @@ func runResolvedDeleteAction(
 	// untouched, or the next delete cannot find its registries on the network (#8353).
 	disconnectRegistriesBeforeDelete(cmd, clusterInfo, preDiscovered)
 
-	// Delete the cluster
 	err = executeDelete(cmd, tmr, provisioner, resolved)
-	if errors.Is(err, clustererr.ErrClusterNotFound) {
+	if err != nil {
+		if !errors.Is(err, clustererr.ErrClusterNotFound) ||
+			resolved.Provider == v1alpha1.ProviderKubernetes {
+			return err
+		}
+
 		removeLeftoverState(cmd, resolved)
 
 		return removeLeftoverRegistries(cmd, tmr, resolved, flags.storage, preDiscovered)
 	}
 
-	if err != nil {
-		return err
-	}
-
-	// Perform post-deletion cleanup
 	performPostDeletionCleanup(
 		cmd,
 		tmr,
@@ -260,6 +273,43 @@ func runResolvedDeleteAction(
 	)
 
 	return nil
+}
+
+func recoverNestedDelete(
+	cmd *cobra.Command,
+	flags *deleteFlags,
+	resolved *lifecycle.ResolvedClusterInfo,
+) (bool, error) {
+	var confirmation func() error
+	if !confirm.ShouldSkipPrompt(flags.force) {
+		confirmation = func() error {
+			_, _ = fmt.Fprintf(
+				cmd.OutOrStdout(),
+				"Remove local kubeconfig entries and saved state for deleted cluster %q?\n",
+				resolved.ClusterName,
+			)
+			if !confirm.PromptForConfirmation(cmd.OutOrStdout()) {
+				return confirm.ErrDeletionCancelled
+			}
+
+			return nil
+		}
+	}
+
+	recovered, err := lifecycle.RecoverKubernetesDelete(cmd.Context(), resolved, confirmation)
+	if err != nil {
+		return false, fmt.Errorf("recover local files after nested cluster deletion: %w", err)
+	}
+
+	if recovered {
+		notify.Infof(
+			cmd.OutOrStdout(),
+			"removed local files for deleted cluster '%s'",
+			resolved.ClusterName,
+		)
+	}
+
+	return recovered, nil
 }
 
 // removeLeftoverRegistries removes the registries of a cluster that does not exist. A create that
@@ -410,6 +460,7 @@ func minimalProvisionerOptions(
 		AWSResolution:        resolved.AWSResolution,
 		AWSOwnershipVerifier: resolved.AWSOwnershipVerifier,
 		DeleteStorage:        deleteStorage,
+		RecordNestedDelete:   resolved.Provider == v1alpha1.ProviderKubernetes,
 	}
 }
 
@@ -834,9 +885,12 @@ func executeDelete(
 
 	// Clean up persisted state (spec + TTL) for the deleted cluster.
 	// Best-effort: log a warning on failure rather than blocking success.
-	stateErr := deleteResolvedClusterState(resolved)
-	if stateErr != nil {
-		notify.Warningf(cmd.OutOrStdout(), "failed to clean up cluster state: %v", stateErr)
+	// The Kubernetes provisioner completes its receipt before deleting its local state.
+	if resolved.Provider != v1alpha1.ProviderKubernetes {
+		stateErr := deleteResolvedClusterState(resolved)
+		if stateErr != nil {
+			notify.Warningf(cmd.OutOrStdout(), "failed to clean up cluster state: %v", stateErr)
+		}
 	}
 
 	outputTimer := flags.MaybeTimer(cmd, tmr)
