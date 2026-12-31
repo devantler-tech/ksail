@@ -82,7 +82,7 @@ func newBootstrapProvisioner(endpoint string) *talosprovisioner.Provisioner {
 		WithHetznerOptions(v1alpha1.OptionsHetzner{
 			ControlPlaneServerType: "cx42", WorkerServerType: "cx42",
 			Location: "fsn1", NetworkCIDR: bootstrapCIDR,
-			PlacementGroupStrategy: v1alpha1.PlacementGroupStrategyNone,
+			SpreadPlacementGroups: new(false),
 		})
 }
 
