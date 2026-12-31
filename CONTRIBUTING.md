@@ -454,6 +454,7 @@ The CD workflow implements an atomic publication strategy to ensure users never 
 
 1. **Draft Creation**: **GoReleaser** creates a **draft release** (configured in `.goreleaser.yaml`) with:
    - Compiled binaries for multiple platforms (Darwin arm64, Linux/Windows on amd64/arm64)
+   - `ksail.json`, the file that installs and updates KSail with Scoop on Windows
    - Docker images published to GHCR
    - Generated changelog from commit history
 

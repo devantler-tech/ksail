@@ -61,3 +61,42 @@ jobs:
             throw "The native KSail CLI did not report release $tag."
           }
           Write-Host "Verified the published Windows amd64 CLI for $tag."
+
+  scoop:
+    name: Install the release with Scoop
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, windows-11-arm]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - name: Install KSail with the published command
+        shell: pwsh
+        run: |
+          $release = 'https://github.com/devantler-tech/ksail/releases/latest/download/ksail.json'
+          $found = Invoke-WebRequest -Uri $release -SkipHttpErrorCheck
+          if ($found.StatusCode -eq 404) {
+            # Releases from before the Scoop file was added don't have it.
+            Write-Host '::warning::The latest KSail release has no Scoop file, so nothing was tested.'
+            exit 0
+          }
+          if ($found.StatusCode -ne 200) { throw "Could not read the Scoop file: HTTP $($found.StatusCode)." }
+          Invoke-RestMethod -Uri https://get.scoop.sh -OutFile "$env:RUNNER_TEMP/install-scoop.ps1"
+          # The runner's account is an administrator, which Scoop's installer otherwise refuses.
+          & "$env:RUNNER_TEMP/install-scoop.ps1" -RunAsAdmin
+          $env:PATH = "$HOME\scoop\shims;$env:PATH"
+
+          scoop install $release
+          $app = "$HOME\scoop\apps\ksail\current"
+          $version = (Get-Content -LiteralPath "$app\manifest.json" -Raw | ConvertFrom-Json).version
+          $reported = ksail --version
+          if ($LASTEXITCODE -ne 0 -or $reported -notmatch ('(?:^|\s)v?' + [regex]::Escape($version) + '(?:\s|$)')) {
+            throw "KSail from Scoop did not report version $version."
+          }
+          foreach ($notice in 'THIRD_PARTY_NOTICES.txt', 'manifest.json', 'release.txt') {
+            if (-not (Test-Path -LiteralPath "$app\GoNotices\$notice" -PathType Leaf)) {
+              throw "The installed folder is missing $notice."
+            }
+          }
+          Write-Host "Installed KSail $version with Scoop."

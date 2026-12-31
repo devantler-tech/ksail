@@ -111,7 +111,7 @@ jq -se 'add | select(type == "array") | select(all(
   select((map(.id) | unique | length) == length) |
   sort_by(.name) | map({id,name,size,digest})' "$tmp/asset-pages.json" >"$tmp/assets.json" || blocked 'invalid release asset set'
 
-expected=(install.sh "ksail_${version}_checksums.txt" "ksail_${version}.vsix"
+expected=(install.sh ksail.json "ksail_${version}_checksums.txt" "ksail_${version}.vsix"
 	"KSail_${version}_darwin_arm64.zip" "ksail-desktop_${version}_linux_amd64.tar.gz"
 	"ksail-desktop_${version}_windows_amd64.zip")
 archives=("ksail_${version}_darwin_arm64.tar.gz" "ksail_${version}_linux_amd64.tar.gz"
