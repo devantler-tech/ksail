@@ -137,8 +137,10 @@ func holdsOneEntry(path string) bool {
 
 	defer func() { _ = list.Close() }()
 
-	// With only one entry there, the read ends early without an error.
-	names, err := list.Readdirnames(2)
+	// Enough to tell one entry from more. With only one there, the read ends early without an error.
+	const enough = 2
+
+	names, err := list.Readdirnames(enough)
 
 	return err == nil && len(names) == 1
 }
