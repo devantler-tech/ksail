@@ -136,7 +136,7 @@ func saveToSwitchHistory(name string) {
 		return
 	}
 
-	mkErr := os.MkdirAll(filepath.Dir(path), switchHistoryDirPerms)
+	mkErr := fsutil.MkdirAll(filepath.Dir(path), switchHistoryDirPerms)
 	if mkErr != nil {
 		return
 	}

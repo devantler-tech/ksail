@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
 	"path/filepath"
 	"strings"
 	"time"
@@ -54,9 +53,16 @@ func WithEKSLifecycleLock(
 	lockCtx, cancel := context.WithTimeout(ctx, DefaultEKSLifecycleLockTimeout)
 	defer cancel()
 
-	_, err = lock.TryLockContext(lockCtx, eksLockRetryInterval)
+	err = fsutil.WithOwner(path, func() error {
+		_, lockErr := lock.TryLockContext(lockCtx, eksLockRetryInterval)
+		if lockErr != nil {
+			return fmt.Errorf("wait for EKS lifecycle operation on %q: %w", clusterName, lockErr)
+		}
+
+		return nil
+	})
 	if err != nil {
-		return fmt.Errorf("wait for EKS lifecycle operation on %q: %w", clusterName, err)
+		return fmt.Errorf("lock EKS lifecycle: %w", err)
 	}
 
 	// Cancellation can race the successful OS lock attempt. Do not enter the transition after it.
@@ -83,7 +89,7 @@ func eksLifecycleLockPath(clusterName string) (string, error) {
 
 	dir := filepath.Join(filepath.Dir(filepath.Dir(clusterDir)), "locks", "eks")
 
-	err = os.MkdirAll(dir, dirPermissions)
+	err = fsutil.MkdirAll(dir, dirPermissions)
 	if err != nil {
 		return "", fmt.Errorf("create EKS lifecycle lock directory: %w", err)
 	}

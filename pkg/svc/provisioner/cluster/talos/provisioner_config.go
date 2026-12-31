@@ -76,10 +76,10 @@ func (p *Provisioner) saveTalosconfig(configBundle *bundle.Bundle) error {
 	newConfig := configBundle.TalosConfig()
 
 	// Try to load existing talosconfig; if it doesn't exist, save directly
-	existing, openErr := clientconfig.Open(talosconfigPath)
+	existing, openErr := openTalosconfig(talosconfigPath)
 	if openErr != nil {
-		if os.IsNotExist(openErr) {
-			saveErr := newConfig.Save(talosconfigPath)
+		if errors.Is(openErr, fs.ErrNotExist) {
+			saveErr := writeTalosconfig(newConfig, talosconfigPath)
 			if saveErr != nil {
 				return fmt.Errorf("failed to save talosconfig: %w", saveErr)
 			}
@@ -95,7 +95,7 @@ func (p *Provisioner) saveTalosconfig(configBundle *bundle.Bundle) error {
 	// Merge new contexts into existing config (renames colliding contexts with -N suffix)
 	existing.Merge(newConfig)
 
-	saveErr := existing.Save(talosconfigPath)
+	saveErr := writeTalosconfig(existing, talosconfigPath)
 	if saveErr != nil {
 		return fmt.Errorf("failed to save merged talosconfig: %w", saveErr)
 	}
@@ -120,9 +120,9 @@ func (p *Provisioner) repointTalosconfigEndpoint(clusterName, fromIP, toIP strin
 		return err
 	}
 
-	existing, err := clientconfig.Open(talosconfigPath)
+	existing, err := openTalosconfig(talosconfigPath)
 	if err != nil {
-		if os.IsNotExist(err) {
+		if errors.Is(err, fs.ErrNotExist) {
 			return nil
 		}
 
@@ -133,7 +133,7 @@ func (p *Provisioner) repointTalosconfigEndpoint(clusterName, fromIP, toIP strin
 		return nil
 	}
 
-	err = existing.Save(talosconfigPath)
+	err = writeTalosconfig(existing, talosconfigPath)
 	if err != nil {
 		return fmt.Errorf("failed to save repointed talosconfig: %w", err)
 	}
@@ -257,11 +257,11 @@ func mergeTalosconfigBytes(talosconfigPath string, newData []byte) error {
 	}
 
 	// Try to load existing talosconfig
-	existing, openErr := clientconfig.Open(talosconfigPath)
+	existing, openErr := openTalosconfig(talosconfigPath)
 	if openErr != nil {
-		if os.IsNotExist(openErr) {
+		if errors.Is(openErr, fs.ErrNotExist) {
 			// No existing file; save the new config directly
-			saveErr := newConfig.Save(talosconfigPath)
+			saveErr := writeTalosconfig(newConfig, talosconfigPath)
 			if saveErr != nil {
 				return fmt.Errorf("failed to save new talosconfig: %w", saveErr)
 			}
@@ -275,9 +275,41 @@ func mergeTalosconfigBytes(talosconfigPath string, newData []byte) error {
 	// Merge new contexts into existing config
 	existing.Merge(newConfig)
 
-	saveErr := existing.Save(talosconfigPath)
+	saveErr := writeTalosconfig(existing, talosconfigPath)
 	if saveErr != nil {
 		return fmt.Errorf("failed to save merged talosconfig: %w", saveErr)
+	}
+
+	return nil
+}
+
+// openTalosconfig reads the talosconfig at path. The Talos library creates a missing file, which with
+// sudo has to belong to the user who ran it.
+func openTalosconfig(path string) (*clientconfig.Config, error) {
+	var config *clientconfig.Config
+
+	err := fsutil.WithOwner(path, func() error {
+		var openErr error
+
+		config, openErr = clientconfig.Open(path)
+		if openErr != nil {
+			return fmt.Errorf("open talosconfig: %w", openErr)
+		}
+
+		return nil
+	})
+	if err != nil {
+		return nil, err //nolint:wrapcheck // It is wrapped where the file is opened.
+	}
+
+	return config, nil
+}
+
+// writeTalosconfig writes config to path. With sudo, the file belongs to the user who ran it.
+func writeTalosconfig(config *clientconfig.Config, path string) error {
+	err := fsutil.WithOwner(path, func() error { return config.Save(path) })
+	if err != nil {
+		return fmt.Errorf("write talosconfig: %w", err)
 	}
 
 	return nil
@@ -369,10 +401,10 @@ func (p *Provisioner) cleanupTalosconfig(clusterName string) error {
 	}
 
 	// Open the talosconfig file
-	cfg, err := clientconfig.Open(talosconfigPath)
+	cfg, err := openTalosconfig(talosconfigPath)
 	if err != nil {
 		// If the file doesn't exist, nothing to clean up
-		if os.IsNotExist(err) {
+		if errors.Is(err, fs.ErrNotExist) {
 			return nil
 		}
 
@@ -401,7 +433,7 @@ func (p *Provisioner) cleanupTalosconfig(clusterName string) error {
 	}
 
 	// Save the modified config
-	saveErr := cfg.Save(talosconfigPath)
+	saveErr := writeTalosconfig(cfg, talosconfigPath)
 	if saveErr != nil {
 		return fmt.Errorf("failed to save talosconfig: %w", saveErr)
 	}

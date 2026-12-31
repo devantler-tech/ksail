@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/devantler-tech/ksail/v7/pkg/fsutil"
 	"github.com/go-logr/logr"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/exporters/otlp/otlpmetric/otlpmetrichttp"
@@ -100,12 +101,12 @@ func (c *Client) Set(enabled bool) error {
 		setting = settingOn
 	}
 
-	err := os.MkdirAll(filepath.Dir(c.SettingPath), settingDirMode)
+	err := fsutil.MkdirAll(filepath.Dir(c.SettingPath), settingDirMode)
 	if err != nil {
 		return fmt.Errorf("create the settings directory: %w", err)
 	}
 
-	err = os.WriteFile(c.SettingPath, []byte(setting+"\n"), settingFileMode)
+	err = fsutil.WriteFile(c.SettingPath, []byte(setting+"\n"), settingFileMode)
 	if err != nil {
 		return fmt.Errorf("store the telemetry setting: %w", err)
 	}
