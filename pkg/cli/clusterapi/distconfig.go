@@ -483,7 +483,6 @@ func writeEKSConfig(name, region string) (string, error) {
 
 	content := scaffolder.RenderEKSConfig(scaffolder.DefaultEKSConfigParams(name, region))
 
-	//nolint:gosec // eksConfigPath canonicalizes and contains configPath within ~/.ksail/clusters.
 	writeErr := fsutil.WriteFile(configPath, content, eksConfigFileMode)
 	if writeErr != nil {
 		return "", fmt.Errorf("write eks config: %w", writeErr)
