@@ -8,12 +8,14 @@ description: "Create a cluster role binding for a particular cluster role"
 ```text
 Create a cluster role binding for a particular cluster role.
 
+KSail generates YAML locally and prints it to stdout. It always uses --dry-run=client and --output=yaml, regardless of the kubectl defaults below.
+
 Usage:
   ksail workload gen clusterrolebinding NAME --clusterrole=NAME [--user=username] [--group=groupname] [--serviceaccount=namespace:serviceaccountname] [--dry-run=server|client|none] [flags]
 
 Examples:
   # Create a cluster role binding for user1, user2, and group1 using the cluster-admin cluster role
-  kubectl create clusterrolebinding cluster-admin --clusterrole=cluster-admin --user=user1 --user=user2 --group=group1
+  ksail workload gen clusterrolebinding cluster-admin --clusterrole=cluster-admin --user=user1 --user=user2 --group=group1
 
 Flags:
       --allow-missing-template-keys[=true|false]   If true, ignore any errors in templates when a field or map key is missing in the template. Only applies to golang and jsonpath output formats. (default true)

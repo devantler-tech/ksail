@@ -74,6 +74,7 @@ type FluxKustomizationStatus struct {
 // verification is configured here instead. Has no effect for other GitOps
 // engines (e.g. ArgoCD).
 type FluxVerifySpec struct {
+	// +kubebuilder:validation:Enum=cosign;notation
 	Provider          string                   `json:"provider,omitzero"          jsonschema:"enum=cosign,enum=notation" jsonschema_description:"Signature verification technology for the generated Flux OCIRepository (cosign or notation). Set to enable verification; empty disables it. Applies only when gitOpsEngine is Flux."`         //nolint:lll
 	SecretRef         FluxVerifySecretRef      `json:"secretRef,omitzero"                                                jsonschema_description:"Reference to a Kubernetes Secret in the flux-system namespace holding the trusted public keys or certificates. Used for key-based cosign or notation verification; omit for cosign keyless."` //nolint:lll
 	MatchOIDCIdentity []FluxVerifyOIDCIdentity `json:"matchOIDCIdentity,omitzero"                                        jsonschema_description:"Identity matchers for cosign keyless verification. The artifact is accepted if any matcher matches the signing identity in the Fulcio certificate."`                                          //nolint:lll,tagliatelle // mirrors Flux OCIRepository.spec.verify.matchOIDCIdentity casing

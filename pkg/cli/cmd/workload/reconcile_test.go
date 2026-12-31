@@ -7,6 +7,7 @@ import (
 	"io"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/devantler-tech/ksail/v7/pkg/cli/cmd/workload"
@@ -62,34 +63,42 @@ func TestPollArgoCDApplicationRecoversFromTransportFailure(t *testing.T) {
 		t.Run(message, func(t *testing.T) {
 			t.Parallel()
 
-			var calls atomic.Int32
-
-			client := newArgoCDPollClient(
-				func(action k8stesting.Action) (bool, runtime.Object, error) {
-					assert.Equal(t, "argocd", action.GetNamespace())
-					getAction, ok := action.(k8stesting.GetAction)
-					require.True(t, ok)
-					assert.Equal(t, "test-app", getAction.GetName())
-
-					if calls.Add(1) == 1 {
-						return true, argoCDPollApplication(message), nil
-					}
-
-					return true, argoCDPollApplication(""), nil
-				},
-			)
-
-			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
-			defer cancel()
-
-			err := workload.ExportPollUntilApplicationReady(ctx, client, "test-app")
-			require.NoError(t, err)
-			assert.Equal(
-				t, int32(2), calls.Load(),
-				"stale healthy status must not finish the first poll",
-			)
+			synctest.Test(t, func(t *testing.T) {
+				assertArgoCDPollRecovery(t, message)
+			})
 		})
 	}
+}
+
+func assertArgoCDPollRecovery(t *testing.T, message string) {
+	t.Helper()
+
+	var calls atomic.Int32
+
+	client := newArgoCDPollClient(
+		func(action k8stesting.Action) (bool, runtime.Object, error) {
+			assert.Equal(t, "argocd", action.GetNamespace())
+			getAction, ok := action.(k8stesting.GetAction)
+			require.True(t, ok)
+			assert.Equal(t, "test-app", getAction.GetName())
+
+			if calls.Add(1) == 1 {
+				return true, argoCDPollApplication(message), nil
+			}
+
+			return true, argoCDPollApplication(""), nil
+		},
+	)
+
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+
+	err := workload.ExportPollUntilApplicationReady(ctx, client, "test-app")
+	require.NoError(t, err)
+	assert.Equal(
+		t, int32(2), calls.Load(),
+		"stale healthy status must not finish the first poll",
+	)
 }
 
 // TestPollArgoCDApplicationFailsFastOnMissingArtifact rejects permanent failures on the first poll.
@@ -117,6 +126,12 @@ func TestPollArgoCDApplicationFailsFastOnMissingArtifact(t *testing.T) {
 // TestPollArgoCDApplicationTimeoutPreservesTransportCause keeps failure details and an inspection command.
 func TestPollArgoCDApplicationTimeoutPreservesTransportCause(t *testing.T) {
 	t.Parallel()
+
+	synctest.Test(t, assertArgoCDTransportTimeout)
+}
+
+func assertArgoCDTransportTimeout(t *testing.T) {
+	t.Helper()
 
 	client := newArgoCDPollClient(func(_ k8stesting.Action) (bool, runtime.Object, error) {
 		return true, argoCDPollApplication("connection refused"), nil
@@ -208,7 +223,13 @@ func TestPermanentArgoCDPollFailureDoesNotEscapeIntoOuterRetries(t *testing.T) {
 // even when retained diagnostics contain an earlier transient transport failure.
 func TestArgoCDReadinessTimeoutIsNotRetried(t *testing.T) {
 	t.Parallel()
-	timeoutErr := expiredArgoCDPollingError(t)
+
+	var timeoutErr error
+
+	synctest.Test(t, func(t *testing.T) {
+		timeoutErr = expiredArgoCDPollingError(t)
+	})
+
 	client := newArgoCDPollClient(func(k8stesting.Action) (bool, runtime.Object, error) {
 		return true, argoCDPollApplication("connection refused"), nil
 	})

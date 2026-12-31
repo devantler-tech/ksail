@@ -118,6 +118,8 @@ func TestBuildNodeUserDataMultiNodeOrderRolesAndJoin(t *testing.T) {
 	assert.Equal(t, hetzner.NodeTypeControlPlane, nodes[1].Labels[hetzner.LabelNodeType])
 	assert.Equal(t, hetzner.NodeTypeWorker, nodes[3].Labels[hetzner.LabelNodeType])
 	assert.Equal(t, "3", nodes[3].Labels[hetzner.LabelNodeIndex])
+	assert.Equal(t, "Vanilla", nodes[0].Labels[hetzner.LabelDistribution])
+	assert.Equal(t, "Vanilla", nodes[3].Labels[hetzner.LabelDistribution])
 }
 
 // TestBuildNodeUserDataRejectsDeprecatedServerJoinFiles pins the fail-fast

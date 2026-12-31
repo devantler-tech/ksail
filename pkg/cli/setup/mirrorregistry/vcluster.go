@@ -97,6 +97,7 @@ func runVClusterPostClusterConnectAction(
 
 	err := vclusterprovisioner.ConfigureContainerdRegistryMirrors(
 		execCtx, clusterName, ctx.MirrorSpecs, dockerClient, ctx.Cmd.OutOrStdout(),
+		localRegistryEntries(ctx.ClusterCfg, clusterName)...,
 	)
 	if err != nil {
 		return fmt.Errorf("failed to configure containerd registry mirrors: %w", err)

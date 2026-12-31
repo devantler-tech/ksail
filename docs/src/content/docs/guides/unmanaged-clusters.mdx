@@ -1,16 +1,13 @@
 ---
 title: Unmanaged (kubeconfig-only) Clusters
-description: How KSail sees and operates on clusters that exist in your kubeconfig but were not provisioned by KSail — clearly marked unmanaged, with ksail-only lifecycle actions refused rather than silently failing.
+description: List, switch to and diagnose clusters discovered through your kubeconfig.
 ---
 
-KSail can **see and operate on any cluster in your kubeconfig**, even one it did not provision — a managed cloud cluster (EKS/GKE/AKS), a `kubeadm` cluster, or a colleague's cluster shared with you. These appear as **unmanaged** clusters: KSail surfaces them clearly marked, never hidden and never shown as a normal managed cluster, and refuses ksail-only lifecycle actions on them with a documented message instead of failing silently.
+KSail can use a cluster in your kubeconfig even if you provisioned it elsewhere. `ksail cluster list` checks Docker, Hetzner and Omni by default. It marks kubeconfig contexts that it cannot match to a discovered cluster as `Unmanaged`.
 
-> [!NOTE]
-> A cluster is marked **unmanaged** when it is a kubeconfig context that KSail did not find among the providers it discovered. By default `ksail cluster list` discovers only **Docker, Hetzner and Omni**, so the marker means "not discovered", not "definitely not created by KSail": a KSail-created **EKS** or **nested-Kubernetes** cluster is not queried by default and therefore also shows up as `Unmanaged`. Pass `--provider` to widen discovery. In every case KSail has no provider or distribution spec to read for the context, so anything requiring provisioning is unavailable — while the Kubernetes-API surface works normally.
+This can include a KSail-created cluster on another provider. For example, run `ksail cluster list --provider AWS` to check AWS alone. A provider filter omits kubeconfig-only rows.
 
 ## Seeing unmanaged clusters
-
-`ksail cluster list` includes kubeconfig contexts KSail did not provision, each shown with an explicit **unmanaged** marker:
 
 ```sh
 ksail cluster list
@@ -47,15 +44,15 @@ The overview reports failed reads and shows unavailable counts as `—`, not zer
 
 ## Operating within limits
 
-Much of KSail's read/operate surface is client-go-backed, so it works against the **selected kubeconfig context** — managed or not. Switch to the unmanaged cluster first, then use it like any other:
+Run these examples outside a KSail project so its settings do not override the selected context.
 
 ```sh
-ksail cluster switch my-eks-prod           # switch the active kubeconfig context
-ksail cluster connect                      # open k9s against the selected context
-ksail cluster info --name my-eks-prod      # endpoint + kubeconfig access for a named cluster
-ksail cluster diagnose --name my-eks-prod  # diagnoses the ACTIVE context; --name only labels the report
-ksail cluster backup ./snapshot            # snapshot Kubernetes resources over the API server
-ksail cluster restore ./snapshot           # restore them
+ksail cluster switch --context my-eks-prod  # select this exact context
+ksail cluster connect                       # open K9s
+ksail cluster info --name my-eks-prod
+ksail cluster diagnose --name my-eks-prod
+ksail cluster backup ./snapshot.tar.gz
+ksail cluster restore ./snapshot.tar.gz --dry-run
 ```
 
 `ksail cluster switch` with no name opens a picker that lists unmanaged contexts after your KSail clusters, each marked `(unmanaged)`. Shell completion offers them as `--context=<name>`, which selects that exact kubeconfig context even when a managed cluster shares its name. You can type the same flag directly, for example `ksail cluster switch --context dev`. Positional cluster names keep their existing distribution matching. Switching to an unmanaged context prints a notice; the switch itself works the same as for any other context.
@@ -64,7 +61,7 @@ ksail cluster restore ./snapshot           # restore them
 > **The context must live in the kubeconfig KSail reads.** Commands use `spec.cluster.connection.kubeconfig` in `ksail.yaml` when it names a file, then the first file `KUBECONFIG` names, and then `~/.kube/config`. The web UI, the desktop app and `cluster list` do not read `ksail.yaml` for this. So if your project names its own file, set `KUBECONFIG` to that file too, or the two will look in different places.
 
 > [!IMPORTANT]
-> `cluster diagnose --name <name>` does **not** select the named context — it builds its Kubernetes client from your kubeconfig's **current context** and uses `--name` only to label the report. Always `ksail cluster switch <name>` first, or you will diagnose the wrong cluster. Tracked in [#6117](https://github.com/devantler-tech/ksail/issues/6117).
+> `ksail cluster diagnose --name my-eks-prod` resolves the name without switching contexts. An unknown or ambiguous name is an error. Without `--name`, diagnosis uses the current kubeconfig context.
 
 Within the `ksail workload` group, the commands that work against any selected unmanaged context are the **API-backed** ones: the kubectl-style wrappers (`get`, `logs`, `apply`, `exec`, `describe`, `wait`, `forward`, …) plus `watch`, `edit`, `validate`, `scan`, and `debug`. Helm-based `workload install` works too — all resolve the kubeconfig and need no KSail metadata. (Backup and restore are **`ksail cluster`** subcommands, shown above, not `workload` ones.)
 
@@ -73,22 +70,14 @@ Within the `ksail workload` group, the commands that work against any selected u
 
 ## What is refused (ksail-only actions)
 
-Anything that needs KSail-managed provisioning or a `spec.cluster.*` configuration is **clearly refused** on an unmanaged cluster — never a silent no-op or a stack trace:
-
-```sh
-ksail cluster delete --name my-eks-prod
-# Error: "my-eks-prod" is an unmanaged cluster: cluster is not managed by ksail;
-#        read-only operations (list, resource browsing, logs, exec) still work
-```
-
-The refusal covers the lifecycle operations KSail cannot drive without a provider:
+KSail refuses lifecycle operations when it confirms the cluster is unmanaged.
 
 - **Lifecycle** — `delete`, `update`, `start`, `stop` are refused with the unmanaged message (no provider/distribution to act on). `create` is not a selected-context action — it provisions from `ksail.yaml`, so it is unaffected by this guard.
 - **Component installation** — CNI, CSI, metrics-server, GitOps/Flux, policy engine (all driven from `spec.cluster.*`).
 - **GitOps reconciliation** — `workload reconcile` targets GitOps-managed workloads and needs a Flux/GitOps-configured cluster, not just a kubeconfig.
 
 > [!NOTE]
-> The unmanaged guard **fails open on incomplete discovery**: if KSail cannot fully enumerate every provider (for example a stopped Docker daemon), it does not wrongly refuse a cluster it might actually manage — it only refuses a cluster that is confirmed unmanaged and present in the kubeconfig.
+> Incomplete discovery can prevent KSail from confirming that the cluster is unmanaged. Check the target before you run a lifecycle command.
 
 ## Limitations summary
 
@@ -96,7 +85,7 @@ The refusal covers the lifecycle operations KSail cannot drive without a provide
 | --- | --- | --- |
 | List / switch / connect | ✅ | ✅ (marked unmanaged) |
 | Info | ✅ | ✅ with a resolvable `--name` |
-| Diagnose | ✅ | ⚠️ diagnoses the **active** context — `switch` first ([#6117](https://github.com/devantler-tech/ksail/issues/6117)) |
+| Diagnose | ✅ | ✅ with a resolvable `--name` or the current context |
 | `workload` API-backed (get, logs, exec, apply, watch, forward, install, …) | ✅ | ✅ |
 | `workload network` / `images` / `push` | ✅ | ⚠️ also need a local `ksail.yaml` |
 | `workload export` / `import` | ✅ (Docker) | ⛔ Docker-backed nodes only |

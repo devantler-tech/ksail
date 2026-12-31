@@ -18,6 +18,7 @@ import (
 	"github.com/devantler-tech/ksail/v7/pkg/svc/clusterdiscovery"
 	"github.com/devantler-tech/ksail/v7/pkg/svc/credentials"
 	"github.com/devantler-tech/ksail/v7/pkg/svc/eksidentity"
+	"github.com/devantler-tech/ksail/v7/pkg/svc/provider/hetzner"
 	clusterprovisioner "github.com/devantler-tech/ksail/v7/pkg/svc/provisioner/cluster"
 	"github.com/devantler-tech/ksail/v7/pkg/svc/provisioner/cluster/clustererr"
 	"github.com/devantler-tech/ksail/v7/pkg/svc/state"
@@ -829,6 +830,82 @@ func TestDeleteKeepsClusterFailedWhenDeletionErrors(t *testing.T) {
 	}, eventuallyTimeout, eventuallyTick)
 }
 
+// savedStateCase is one delete from the app with a saved state under the cluster's name.
+type savedStateCase struct {
+	name      string
+	saved     v1alpha1.Distribution
+	provider  v1alpha1.Provider
+	deleteErr error
+	kept      bool
+}
+
+func savedStateCases() []savedStateCase {
+	return []savedStateCase{
+		{name: "deleted", saved: v1alpha1.DistributionVanilla},
+		{
+			name:      "already-gone",
+			saved:     v1alpha1.DistributionVanilla,
+			deleteErr: clustererr.ErrClusterNotFound,
+		},
+		{
+			name:      "delete-failed",
+			saved:     v1alpha1.DistributionVanilla,
+			deleteErr: errSimulatedDeleteFailure,
+			kept:      true,
+		},
+		{name: "saved-for-another", saved: v1alpha1.DistributionK3s, kept: true},
+		{
+			name:     "saved-for-another-provider",
+			saved:    v1alpha1.DistributionVanilla,
+			provider: v1alpha1.ProviderHetzner,
+			kept:     true,
+		},
+	}
+}
+
+// TestDeleteRemovesTheSavedState checks that a delete from the app leaves nothing behind that a new
+// cluster with the same name would be compared with, whether the cluster was still there or not.
+func TestDeleteRemovesTheSavedState(t *testing.T) {
+	t.Parallel()
+
+	for _, testCase := range savedStateCases() {
+		t.Run(testCase.name, func(t *testing.T) {
+			t.Parallel()
+
+			name := "saved-state-" + testCase.name
+
+			t.Cleanup(func() { _ = state.DeleteClusterState(name) })
+			require.NoError(t, state.SaveClusterSpec(
+				name,
+				&v1alpha1.ClusterSpec{Distribution: testCase.saved, Provider: testCase.provider},
+			))
+
+			service := newTestService(map[v1alpha1.Distribution]*fakeProvisioner{
+				v1alpha1.DistributionVanilla: {
+					clusters:  []string{name},
+					deleteErr: testCase.deleteErr,
+				},
+			})
+			require.NoError(t, service.Delete(t.Context(), "default", name))
+			require.Eventually(t, func() bool {
+				list, err := service.List(t.Context())
+				require.NoError(t, err)
+
+				phase, _ := phaseOf(list, name)
+
+				return phase != v1alpha1.ClusterPhaseDeleting
+			}, eventuallyTimeout, eventuallyTick)
+
+			_, err := state.LoadClusterSpec(name)
+			if testCase.kept {
+				require.NoError(t, err)
+			} else {
+				require.ErrorIs(t, err, state.ErrStateNotFound)
+			}
+		})
+	}
+}
+
 // conditionsOf returns the status conditions of the named cluster in a list, or nil if absent.
 func conditionsOf(list *v1alpha1.ClusterList, name string) []metav1.Condition {
 	for i := range list.Items {
@@ -1229,6 +1306,61 @@ func TestCreatePassesProviderToFactory(t *testing.T) {
 		assert.Equal(t, v1alpha1.ProviderHetzner, built.Spec.Cluster.Provider)
 	case <-time.After(eventuallyTimeout):
 		t.Fatal("factory was never asked to build the requested Talos/Hetzner cluster")
+	}
+}
+
+// hetznerDistributionLister is a Hetzner discovery lister that also reports distributions.
+type hetznerDistributionLister struct {
+	infos []hetzner.ClusterInfo
+}
+
+func (l hetznerDistributionLister) ListAllClusters(context.Context) ([]string, error) {
+	return nil, nil
+}
+
+func (l hetznerDistributionLister) ListAllClustersWithDistribution(
+	context.Context,
+) ([]hetzner.ClusterInfo, error) {
+	return l.infos, nil
+}
+
+// TestDeleteHetznerClusterUsesItsDistribution checks which provisioner deletes a Hetzner cluster:
+// its own, or for a cluster of unknown distribution the one K3s and Vanilla have in common.
+func TestDeleteHetznerClusterUsesItsDistribution(t *testing.T) {
+	t.Parallel()
+
+	for listed, want := range map[v1alpha1.Distribution]v1alpha1.Distribution{
+		v1alpha1.DistributionK3s:   v1alpha1.DistributionK3s,
+		v1alpha1.DistributionTalos: v1alpha1.DistributionTalos,
+		"":                         v1alpha1.DistributionVanilla,
+	} {
+		t.Run("listed as "+string(listed), func(t *testing.T) {
+			t.Parallel()
+
+			captured := make(chan *v1alpha1.Cluster, 1)
+			service := clusterapi.NewTestService(
+				func(_ *v1alpha1.Cluster) (clusterprovisioner.Factory, error) {
+					return recordingFactory{sink: captured}, nil
+				},
+			)
+			service.AddHetznerDiscoveryForTest(hetznerDistributionLister{
+				infos: []hetzner.ClusterInfo{{Name: "prod", Distribution: listed}},
+			})
+
+			shown, err := service.Get(context.Background(), "default", "prod")
+			require.NoError(t, err)
+			assert.Equal(t, listed, shown.Spec.Cluster.Distribution)
+
+			require.NoError(t, service.Delete(context.Background(), "default", "prod"))
+
+			select {
+			case built := <-captured:
+				assert.Equal(t, want, built.Spec.Cluster.Distribution)
+				assert.Equal(t, v1alpha1.ProviderHetzner, built.Spec.Cluster.Provider)
+			case <-time.After(eventuallyTimeout):
+				t.Fatal("factory was never asked to build a provisioner for the delete")
+			}
+		})
 	}
 }
 

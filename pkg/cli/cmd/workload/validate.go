@@ -193,7 +193,8 @@ func addKubeconformValidateFlags(cmd *cobra.Command, flags *validateFlags) {
 		&flags.schemaLocations,
 		"schema-location",
 		nil,
-		"Supplied kubeconform schema locations (local directory or URL/path template), "+
+		"Supplied kubeconform schema locations (URL/path template or local directory with folders "+
+			"such as master-standalone), "+
 			"after built-ins by default or exclusively with --schema-location-mode only "+
 			"(merged with spec.workload.validation.schemaLocations from ksail.yaml)",
 	)
@@ -334,6 +335,7 @@ func runValidateCmdInner(
 	}
 
 	defer cleanup()
+	defer reportUncheckedResources(cmd, validationOpts.Unchecked)
 
 	// Compile the CEL rules once up front so a malformed rules file fails fast
 	// (before any manifest is processed) rather than silently skipping the rules.
@@ -360,6 +362,21 @@ func runValidateCmdInner(
 		ctx, cmd, path, kubeconformClient, validationOpts, renderer, engine, kyvernoPolicies,
 		apiCallFixture, resolveFluxProject(cfg, configFound), coverage,
 	)
+}
+
+// reportUncheckedResources names the types that passed only because no schema was found for them.
+func reportUncheckedResources(cmd *cobra.Command, unchecked *kubeconform.UncheckedResources) {
+	summary := unchecked.Summary()
+	if summary == "" {
+		return
+	}
+
+	notify.WriteMessage(notify.Message{
+		Type:    notify.InfoType,
+		Content: "%s",
+		Args:    []any{summary},
+		Writer:  cmd.ErrOrStderr(),
+	})
 }
 
 // resolveValidationTarget canonicalizes the input before comparing it with any
@@ -503,6 +520,7 @@ func buildValidationOptions(
 		Strict:               flags.strict,
 		IgnoreMissingSchemas: flags.ignoreMissingSchemas,
 		SchemaLocationsOnly:  flags.schemaLocationMode == "only",
+		Unchecked:            &kubeconform.UncheckedResources{},
 	}
 
 	if flags.schemaRefresh != nil {

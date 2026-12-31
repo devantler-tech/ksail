@@ -23,6 +23,7 @@ import (
 	"github.com/devantler-tech/ksail/v7/pkg/notify"
 	clusterprovisioner "github.com/devantler-tech/ksail/v7/pkg/svc/provisioner/cluster"
 	k3dv1alpha5 "github.com/k3d-io/k3d/v5/pkg/config/v1alpha5"
+	talosconfig "github.com/siderolabs/talos/pkg/machinery/config"
 	"google.golang.org/protobuf/encoding/protojson"
 	kindv1alpha4 "sigs.k8s.io/kind/pkg/apis/config/v1alpha4"
 	"sigs.k8s.io/yaml"
@@ -112,14 +113,12 @@ func (m *ConfigManager) loadTalosConfig() (*talosconfigmanager.Configs, error) {
 	)
 	talosManager.WithEnvLookup(m.Config.Spec.Cluster.LocalRegistry.PullEnvLookup(nil))
 
-	// Align the version contract with the pinned Talos version so that
-	// generated machine configs only use fields the target version supports.
-	contractErr := applyPinnedVersionContract(
-		m.Config, talosManager,
-	)
-	if contractErr != nil {
-		return nil, contractErr
+	contract, err := m.talosVersionContract()
+	if err != nil {
+		return nil, err
 	}
+
+	talosManager.WithVersionContract(contract)
 
 	// Add Hetzner-specific patches (external cloud provider + ingress firewall).
 	err = m.addHetznerPatches(talosManager, patchesDir)
@@ -189,6 +188,8 @@ func (m *ConfigManager) addCalicoFeatureGatePatch(
 
 // addHetznerPatches injects Hetzner-specific runtime patches into talosManager:
 //   - external cloud provider patch (always, for CCM node initialization)
+//   - kube-proxy NodePort addresses and their Talos firewall rule (when kube-proxy runs and
+//     every server has a Hetzner firewall)
 //   - ingress firewall patches (when IngressFirewall is not Disabled AND patch files
 //     are not already present on disk, to avoid duplicates with init-generated files)
 func (m *ConfigManager) addHetznerPatches(
@@ -200,6 +201,10 @@ func (m *ConfigManager) addHetznerPatches(
 	}
 
 	talosManager.WithAdditionalPatches(externalCloudProviderPatches())
+
+	if m.needsNodePortsOnEveryAddress() {
+		talosManager.WithNodePortsOnEveryAddress()
+	}
 
 	if m.Config.Spec.Provider.Hetzner.IngressFirewall != v1alpha1.IngressFirewallDisabled &&
 		!ingressFirewallPatchFilesExist(patchesDir) {
@@ -216,6 +221,18 @@ func (m *ConfigManager) addHetznerPatches(
 	}
 
 	return nil
+}
+
+// needsNodePortsOnEveryAddress reports whether kube-proxy must serve NodePorts on the public address
+// of the Hetzner servers too. Servers from the Cluster Autoscaler have no Hetzner firewall, so there
+// this would open every NodePort to the internet. Cilium replaces kube-proxy and does not need it.
+func (m *ConfigManager) needsNodePortsOnEveryAddress() bool {
+	cluster := m.Config.Spec.Cluster
+	autoscaled := cluster.Autoscaler.Node.Enabled.IsEnabled() ||
+		cluster.NodeAutoscaling == v1alpha1.NodeAutoscalingEnabled
+
+	return cluster.Provider == v1alpha1.ProviderHetzner && !autoscaled &&
+		cluster.CNI != v1alpha1.CNICilium
 }
 
 // addKubeletCertRotationPatches injects kubelet cert-rotation and CSR-approver patches
@@ -491,9 +508,13 @@ func (m *ConfigManager) cacheTalosConfig() error {
 		// no scaffolded talos/ dir, this fallback must still honor a pin or cap the
 		// default to the pinned Talos version — otherwise a pinned older Talos would
 		// be paired with an incompatible default Kubernetes version.
-		versionContract, contractErr := talosconfigmanager.ResolveClusterVersionContract(m.Config)
+		versionContract, contractErr := m.talosVersionContract()
 		if contractErr != nil {
-			return fmt.Errorf("resolve pinned Talos version contract: %w", contractErr)
+			return contractErr
+		}
+
+		if m.needsNodePortsOnEveryAddress() {
+			patches = talosconfigmanager.NodePortsOnEveryAddress(patches, versionContract)
 		}
 
 		talosConfig, err = talosconfigmanager.NewDefaultConfigsWithExtensions(
@@ -1178,20 +1199,24 @@ func ingressFirewallPatches(
 	}, nil
 }
 
-// applyPinnedVersionContract validates the selected ISO and sets the machine-config
-// version contract before patches are loaded or migrated.
-func applyPinnedVersionContract(
-	cluster *v1alpha1.Cluster,
-	talosManager *talosconfigmanager.ConfigManager,
-) error {
-	contract, err := talosconfigmanager.ResolveClusterVersionContract(cluster)
+func (m *ConfigManager) talosVersionContract() (*talosconfig.VersionContract, error) {
+	spec := m.Config.Spec.Cluster
+
+	var (
+		contract *talosconfig.VersionContract
+		err      error
+	)
+
+	if m.existingCluster && (spec.Provider == "" || spec.Provider == v1alpha1.ProviderDocker) &&
+		strings.TrimSpace(spec.Talos.Version) == "" {
+		contract, err = talosconfigmanager.ParseVersionContract("")
+	} else {
+		contract, err = talosconfigmanager.ResolveClusterVersionContract(m.Config)
+	}
+
 	if err != nil {
-		return fmt.Errorf("resolve pinned Talos version contract: %w", err)
+		return nil, fmt.Errorf("resolve Talos version contract: %w", err)
 	}
 
-	if contract != nil {
-		talosManager.WithVersionContract(contract)
-	}
-
-	return nil
+	return contract, nil
 }

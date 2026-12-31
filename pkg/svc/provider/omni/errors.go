@@ -12,6 +12,11 @@ var (
 	ErrTemplateReaderRequired = errors.New("templateReader must not be nil")
 	// ErrNoTalosVersions is returned when no Talos versions are available in Omni.
 	ErrNoTalosVersions = errors.New("no Talos versions available in Omni")
+	// ErrClusterVersionUnknown is returned when Omni names no Talos or Kubernetes version
+	// for a cluster.
+	ErrClusterVersionUnknown = errors.New(
+		"omni does not say which Talos and Kubernetes versions the cluster has",
+	)
 	// ErrInsufficientAvailableMachines is returned when Omni does not have enough
 	// available (unallocated) machines to satisfy the requested node count.
 	ErrInsufficientAvailableMachines = errors.New(

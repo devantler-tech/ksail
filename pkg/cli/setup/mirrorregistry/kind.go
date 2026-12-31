@@ -102,6 +102,10 @@ func runKindPostClusterConnectAction(
 		ctx.MirrorSpecs,
 		dockerClient,
 		ctx.Cmd.OutOrStdout(),
+		localRegistryEntries(
+			ctx.ClusterCfg,
+			kindconfigmanager.ResolveClusterName(ctx.ClusterCfg, ctx.KindConfig),
+		)...,
 	)
 	if err != nil {
 		return fmt.Errorf("failed to configure containerd registry mirrors: %w", err)

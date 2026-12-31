@@ -2,7 +2,7 @@ import { ChevronDown, ChevronRight } from "lucide-react";
 import { useEffect, useState, type FormEvent } from "react";
 import type { Cluster, ClusterMeta, ClusterSpec, ProviderInfo } from "../api.ts";
 import { clusterToYaml, yamlToCluster } from "../lib/clusterYaml.ts";
-import { availableProviders, COMPONENT_LABELS, preferredProvider, unavailableProviders, useMeta } from "../lib/meta.ts";
+import { availableProviders, COMPONENT_LABELS, componentSelection, preferredProvider, unavailableProviders, useMeta } from "../lib/meta.ts";
 import { Button, Modal, SegmentedControl, SelectField, TextField } from "./ui.tsx";
 
 // creatableDistributions narrows the offered distributions to those that still have at least one
@@ -38,7 +38,7 @@ export interface ClusterFormValues {
 export type FormMode = "create" | "edit";
 
 // specFromValues maps the form fields to a ClusterSpec. Node counts are parsed to numbers; the
-// component enums are sent verbatim (default values serialize away server-side via omitzero). Lives
+// cert-manager selection becomes a boolean. Lives
 // here (next to ClusterFormValues) so both App's submit and the YAML preview can build a spec.
 export function specFromValues(values: ClusterFormValues): ClusterSpec {
   const controlPlanes = Number.parseInt(values.controlPlanes, 10);
@@ -54,7 +54,7 @@ export function specFromValues(values: ClusterFormValues): ClusterSpec {
     cdi: values.cdi as ClusterSpec["cdi"],
     metricsServer: values.metricsServer as ClusterSpec["metricsServer"],
     loadBalancer: values.loadBalancer as ClusterSpec["loadBalancer"],
-    certManager: values.certManager as ClusterSpec["certManager"],
+    certManager: values.certManager === "Enabled",
     policyEngine: values.policyEngine as ClusterSpec["policyEngine"],
     gitOpsEngine: values.gitOpsEngine as ClusterSpec["gitOpsEngine"],
   };
@@ -168,7 +168,7 @@ function valuesFromCluster(cluster: Cluster, meta: ClusterMeta, distributions: s
     cdi: spec.cdi || defaults.cdi,
     metricsServer: spec.metricsServer || defaults.metricsServer,
     loadBalancer: spec.loadBalancer || defaults.loadBalancer,
-    certManager: spec.certManager || defaults.certManager,
+    certManager: componentSelection(spec.certManager, defaults.certManager),
     policyEngine: spec.policyEngine || defaults.policyEngine,
     gitOpsEngine: spec.gitOpsEngine || defaults.gitOpsEngine,
   };

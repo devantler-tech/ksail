@@ -1,12 +1,14 @@
 package tenant_test
 
 import (
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/devantler-tech/ksail/v7/pkg/svc/tenant"
+	"github.com/devantler-tech/ksail/v7/pkg/svc/tenant/gitprovider"
 	"github.com/gkampitakis/go-snaps/snaps"
 	"github.com/stretchr/testify/require"
 )
@@ -85,6 +87,115 @@ func TestGenerate_FluxType(t *testing.T) {
 	require.Contains(t, string(kustomizationContent), "sync.yaml")
 
 	snaps.MatchSnapshot(t, string(kustomizationContent))
+}
+
+func TestGenerate_FluxRetry(t *testing.T) {
+	t.Parallel()
+
+	for _, testCase := range []struct {
+		name string
+		opts tenant.Options
+		want error
+	}{
+		{"missing registry", tenant.Options{TenantRepo: "org/team"}, tenant.ErrRegistryRequired},
+		{"missing repo", tenant.Options{Registry: "oci://ghcr.io"}, tenant.ErrTenantRepoRequired},
+		{"invalid repo", tenant.Options{
+			Registry: "oci://ghcr.io", TenantRepo: "team",
+		}, gitprovider.ErrInvalidRepoFormat},
+		{"missing provider", tenant.Options{
+			SyncSource: tenant.SyncSourceGit, TenantRepo: "org/team",
+		}, tenant.ErrGitProviderRequired},
+	} {
+		t.Run(testCase.name, func(t *testing.T) {
+			t.Parallel()
+
+			opts := testCase.opts
+			opts.OutputDir = t.TempDir()
+			opts.Name = "team"
+			opts.TenantType = tenant.TypeFlux
+			require.ErrorIs(t, tenant.Generate(opts), testCase.want)
+
+			entries, err := os.ReadDir(opts.OutputDir)
+			require.NoError(t, err)
+			require.Empty(t, entries)
+
+			opts.Registry = "oci://ghcr.io"
+			opts.TenantRepo = "org/team"
+			opts.GitProvider = "gitlab"
+			require.NoError(t, tenant.Generate(opts))
+			require.FileExists(t, filepath.Join(opts.OutputDir, opts.Name, "sync.yaml"))
+		})
+	}
+}
+
+func TestGenerate_FailedForcePreservesTenant(t *testing.T) {
+	t.Parallel()
+
+	opts := tenant.Options{Name: "team", OutputDir: t.TempDir(), TenantType: tenant.TypeKubectl}
+	require.NoError(t, tenant.Generate(opts))
+	dir := filepath.Join(opts.OutputDir, opts.Name)
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "custom.yaml"), []byte("keep"), 0o600))
+
+	opts.Force = true
+	opts.TenantType = tenant.TypeFlux
+	opts.Namespaces = []string{"replacement"}
+	require.ErrorIs(t, tenant.Generate(opts), tenant.ErrRegistryRequired)
+	require.FileExists(t, filepath.Join(dir, "custom.yaml"))
+	require.FileExists(t, filepath.Join(dir, "kustomization.yaml"))
+	content, err := fs.ReadFile(os.DirFS(dir), "namespace.yaml")
+	require.NoError(t, err)
+	require.NotContains(t, string(content), "replacement")
+}
+
+func TestWriteManifests_Rollback(t *testing.T) {
+	t.Parallel()
+
+	for name, replace := range map[string]bool{"new": false, "force": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			parent := t.TempDir()
+			dir := filepath.Join(parent, "team")
+
+			if replace {
+				require.NoError(t, os.Mkdir(dir, 0o750))
+				require.NoError(
+					t,
+					os.WriteFile(filepath.Join(dir, "sync.yaml"), []byte("old"), 0o600),
+				)
+			}
+
+			// Fail publication once, after staging and any backup, but allow restoration.
+			failed := false
+			rename := func(from, destination string) error {
+				if destination == dir && !failed {
+					failed = true
+
+					return os.ErrPermission
+				}
+
+				return os.Rename(from, destination)
+			}
+
+			files := map[string]string{"sync.yaml": "new"}
+			err := tenant.ExportWriteManifests(dir, files, replace, rename)
+			require.ErrorIs(t, err, os.ErrPermission)
+			require.True(t, failed)
+
+			entries, err := os.ReadDir(parent)
+			require.NoError(t, err)
+
+			if replace {
+				require.Len(t, entries, 1)
+
+				content, err := fs.ReadFile(os.DirFS(dir), "sync.yaml")
+				require.NoError(t, err)
+				require.Equal(t, "old", string(content))
+			} else {
+				require.Empty(t, entries)
+			}
+		})
+	}
 }
 
 func TestGenerate_ArgoCDType(t *testing.T) {

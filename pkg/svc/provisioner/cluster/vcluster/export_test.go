@@ -1,7 +1,31 @@
 //nolint:gochecknoglobals // export_test.go pattern requires global variables to expose internal functions
 package vclusterprovisioner
 
-import "time"
+import (
+	"context"
+	"time"
+
+	loftlog "github.com/loft-sh/log"
+	"github.com/loft-sh/vcluster/pkg/cli"
+	"github.com/loft-sh/vcluster/pkg/cli/flags"
+)
+
+// ReadinessHostKubeconfigForTest creates a host-selection fixture in a temporary directory.
+var ReadinessHostKubeconfigForTest = readinessHostKubeconfig
+
+// InstallChartForTest replaces the chart installation of a creation.
+func (p *KubernetesProvisioner) InstallChartForTest(install func(context.Context) error) {
+	p.installChart = func(
+		ctx context.Context, _ *cli.CreateOptions, _ *flags.GlobalFlags, _ string, _ loftlog.Logger,
+	) error {
+		return install(ctx)
+	}
+}
+
+// ClearDeletionHostForTest simulates an unset provider REST configuration.
+func (p *KubernetesProvisioner) ClearDeletionHostForTest() {
+	p.restConfig = nil
+}
 
 // MergeReadyVClusterKubeconfigWithClientForTest exposes the readiness publication boundary.
 var MergeReadyVClusterKubeconfigWithClientForTest = mergeReadyVClusterKubeconfigWithClient

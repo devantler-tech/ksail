@@ -108,13 +108,19 @@ func configureViperPaths(viperInstance *viper.Viper) {
 }
 
 // configureViperEnvironment sets up environment variable handling for Viper.
-// Uses AutomaticEnv() for automatic environment variable binding with explicit binding for nested fields.
+// Every scalar setting follows its documented variable, such as KSAIL_SPEC_CLUSTER_CNI. The names that are
+// spelled out below are older or shorter ones that keep working.
 func configureViperEnvironment(viperInstance *viper.Viper) {
 	viperInstance.SetEnvPrefix(EnvPrefix)
 	viperInstance.SetEnvKeyReplacer(strings.NewReplacer(".", "_", "-", "_"))
 	viperInstance.AutomaticEnv()
 
-	// Explicitly bind nested environment variables for better compatibility
+	// AutomaticEnv alone only replaces a value that the config file already has: viper leaves out a key that
+	// it doesn't know when it fills in the configuration.
+	for _, key := range scalarSettings() {
+		_ = viperInstance.BindEnv(key)
+	}
+
 	_ = viperInstance.BindEnv("metadata.name", "KSAIL_METADATA_NAME")
 	_ = viperInstance.BindEnv("spec.cluster.distribution", "KSAIL_SPEC_DISTRIBUTION")
 	_ = viperInstance.BindEnv("spec.workload.sourcedirectory", "KSAIL_SPEC_SOURCEDIRECTORY")

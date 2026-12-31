@@ -1,6 +1,7 @@
 package v1alpha1
 
 // PodAutoscalerVertical defines whether Vertical Pod Autoscaling (VPA) is enabled.
+// +kubebuilder:validation:Type=boolean
 type PodAutoscalerVertical string
 
 const (

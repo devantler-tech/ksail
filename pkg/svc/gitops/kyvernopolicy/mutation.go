@@ -78,9 +78,12 @@ func (e *Engine) mutateAdmission(
 			return resource, nil, err
 		}
 
-		// A mutation that was not evaluated may have changed the object too.
-		if len(findings) > 0 ||
-			!apiequality.Semantic.DeepEqual(resource.Object, admitted.Object) {
+		// An unevaluated mutation may have changed the object. A rule known
+		// to be exempt cannot change it.
+		unknownMutation := slices.ContainsFunc(findings, func(finding Violation) bool {
+			return finding.ExemptedBy == ""
+		})
+		if unknownMutation || !apiequality.Semantic.DeepEqual(resource.Object, admitted.Object) {
 			reinvokeBefore = index
 		}
 
@@ -205,6 +208,8 @@ func (e *Engine) evaluateMutationWebhook(
 		if err != nil {
 			return resource, nil, err
 		}
+
+		violations = append(violations, classicExemptions(policyName(policy), response)...)
 
 		switch {
 		case !response.IsSuccessful():

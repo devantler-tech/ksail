@@ -75,13 +75,15 @@ func TestSelectedSchemaFixtureProvenance(t *testing.T) {
 // command. Real HTTP 404 misses never insert fictional built-in cache entries.
 // Fresh subprocesses isolate proxy, root certificates and config state.
 //
-//nolint:paralleltest // Subprocesses own isolated environments and ordered cache phases.
+//nolint:tparallel // The parent calls Parallel after the child branch, which must use Setenv.
 func TestValidateSelectedSchemaLocations(t *testing.T) {
 	if phase := os.Getenv("KSAIL_SCHEMA_SELECTION_PHASE"); phase != "" {
 		runSelectedSchemaChild(t, phase)
 
 		return
 	}
+
+	t.Parallel()
 
 	var offline atomic.Bool
 
@@ -112,16 +114,41 @@ func TestValidateSelectedSchemaLocations(t *testing.T) {
 		)
 	}
 
-	requests.Store(0)
-	run("builtin-offline")
-	require.Positive(t, requests.Load(), "a built-in kind must still ask the built-in registry")
-	requests.Store(0)
-	run("missing-cache")
-	require.Positive(t, requests.Load(), "an incomplete cache can attempt transport and must fail")
-	offline.Store(false)
-	requests.Store(0)
-	run("untrusted-tls")
-	require.Zero(t, requests.Load(), "untrusted TLS fails before accepting schema bytes")
+	// Only the built-in control needs the warmed cache. Each failure control
+	// owns its manifest, registry and request counter while the retries overlap.
+	t.Run("builtin-offline", func(t *testing.T) {
+		t.Parallel()
+
+		requests.Store(0)
+		selectedSchemaPhaseRunner(t, home, manifests, proxy, certificate)("builtin-offline")
+		require.Positive(t, requests.Load(), "a built-in kind must still ask the built-in registry")
+	})
+	t.Run("missing-cache", func(t *testing.T) {
+		t.Parallel()
+
+		count := runFreshSchemaControl(t, "missing-cache", true)
+		require.Positive(t, count, "an incomplete cache can attempt transport and must fail")
+	})
+	t.Run("untrusted-tls", func(t *testing.T) {
+		t.Parallel()
+
+		count := runFreshSchemaControl(t, "untrusted-tls", false)
+		require.Zero(t, count, "untrusted TLS fails before accepting schema bytes")
+	})
+}
+
+func runFreshSchemaControl(t *testing.T, phase string, unavailable bool) int64 {
+	t.Helper()
+
+	var offline atomic.Bool
+	offline.Store(unavailable)
+
+	var requests atomic.Int64
+
+	proxy, certificate := selectedSchemaRegistry(t, &offline, &requests)
+	selectedSchemaPhaseRunner(t, t.TempDir(), t.TempDir(), proxy, certificate)(phase)
+
+	return requests.Load()
 }
 
 // selectedSchemaRegistry serves the pinned schema through a private TLS endpoint.
@@ -162,8 +189,7 @@ func selectedSchemaRegistry(
 	return proxy.URL, certificate
 }
 
-// selectedSchemaPhaseRunner retains one cache across independent processes and
-// gives incomplete-cache and TLS controls fresh homes without changing transport.
+// selectedSchemaPhaseRunner retains the supplied cache across independent processes.
 func selectedSchemaPhaseRunner(
 	t *testing.T,
 	home, manifests, proxy, certificate string,
@@ -175,11 +201,6 @@ func selectedSchemaPhaseRunner(
 
 		ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
 		defer cancel()
-
-		phaseHome := home
-		if phase == "untrusted-tls" || phase == "missing-cache" {
-			phaseHome = t.TempDir()
-		}
 
 		trustedCertificate := certificate
 		if phase == "untrusted-tls" {
@@ -198,11 +219,11 @@ func selectedSchemaPhaseRunner(
 		cmd.Env = append(
 			os.Environ(),
 			"KSAIL_SCHEMA_SELECTION_PHASE="+phase,
-			"KSAIL_SCHEMA_SELECTION_HOME="+phaseHome,
-			"HOME="+phaseHome,
-			"USERPROFILE="+phaseHome,
-			"XDG_CACHE_HOME="+phaseHome,
-			"LOCALAPPDATA="+phaseHome,
+			"KSAIL_SCHEMA_SELECTION_HOME="+home,
+			"HOME="+home,
+			"USERPROFILE="+home,
+			"XDG_CACHE_HOME="+home,
+			"LOCALAPPDATA="+home,
 			"HTTPS_PROXY="+proxy,
 			"HTTP_PROXY="+proxy,
 			"NO_PROXY=127.0.0.1,localhost",

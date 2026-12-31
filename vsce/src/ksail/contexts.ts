@@ -56,6 +56,9 @@ const CONTEXT_PREFIXES: readonly ContextPrefixEntry[] = [
   { distribution: "talos", prefix: "admin@", pattern: /^admin@/ },
   { distribution: "vcluster", prefix: "vcluster-docker_", pattern: /^vcluster-docker_/ },
   { distribution: "kwok", prefix: "kwok-", pattern: /^kwok-/ },
+  // These follow the Docker entries so resolveContext retains its defaults.
+  { distribution: "k3s", prefix: "k3k-", pattern: /^k3k-/ },
+  { distribution: "vcluster", prefix: "vcluster-", pattern: /^vcluster-/ },
 ];
 
 /**

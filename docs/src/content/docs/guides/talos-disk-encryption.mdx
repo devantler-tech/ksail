@@ -11,7 +11,8 @@ For upstream details, see the [Talos disk encryption docs](https://docs.siderola
 
 - A running Talos cluster managed by KSail
 - Encryption config patches prepared (machine config with `systemDiskEncryption` settings)
-- Redundant workloads — migration is rolling but temporarily reduces cluster capacity
+- Redundant workloads and room to reschedule them on other nodes
+- Tested backups of cluster state and volume data. A wipe destroys the data on the affected partition.
 
 ## Detecting Encryption Changes
 
@@ -21,17 +22,17 @@ Use `--dry-run` to preview whether an update requires partition wipes:
 ksail cluster update --dry-run
 ```
 
-KSail compares the running node configs against the desired configs and reports any encryption changes that require a wipe-and-reboot cycle.
+KSail compares the running and desired configuration on one control-plane node. It looks for changes in the encryption provider for EPHEMERAL and STATE. This check assumes the same settings across nodes.
 
 ## Automated Migration
 
-KSail can orchestrate a rolling encryption migration automatically:
+Review the dry run first. `--yes` skips confirmation. `--force-drain` permits partition wipes and direct pod deletion, bypassing PodDisruptionBudgets. This can interrupt workloads and cause data loss.
 
 ```bash
 ksail cluster update --yes --force-drain
 ```
 
-Workers are processed before control-plane nodes. The procedure differs by partition:
+KSail processes workers before control-plane nodes. If both partitions change, it finishes the EPHEMERAL migration before starting STATE.
 
 ### EPHEMERAL Partition
 
@@ -61,37 +62,37 @@ For each node:
 
 ## Manual Migration
 
-If automated migration is not suitable (for example, clusters not managed by KSail or when you need finer control), you can perform the steps manually with `talosctl`.
+For manual migration, set `NODE` to the node name and `NODE_IP` to its IP address. Verify both values and prepare `config.yaml` for that node. Run one step at a time.
 
 ### EPHEMERAL Partition
 
 ```bash
 # For each node (one at a time):
-kubectl cordon <node>
-kubectl drain <node> --ignore-daemonsets --delete-emptydir-data
-talosctl apply-config -f config.yaml -n <node-ip> --mode=staged
-talosctl reset --system-labels-to-wipe EPHEMERAL -n <node-ip> --reboot=true
+kubectl cordon "${NODE:?Set NODE}"
+kubectl drain "${NODE:?Set NODE}" --ignore-daemonsets --delete-emptydir-data
+talosctl apply-config -f config.yaml -n "${NODE_IP:?Set NODE_IP}" --mode=staged
+talosctl reset --system-labels-to-wipe EPHEMERAL -n "${NODE_IP:?Set NODE_IP}" --reboot=true
 # Wait for the node to rejoin and become Ready
-kubectl uncordon <node>
+kubectl uncordon "${NODE:?Set NODE}"
 ```
 
 ### STATE Partition
 
 ```bash
 # For each node (one at a time):
-kubectl cordon <node>
-kubectl drain <node> --ignore-daemonsets --delete-emptydir-data
-talosctl reset --system-labels-to-wipe STATE -n <node-ip> --reboot=true
+kubectl cordon "${NODE:?Set NODE}"
+kubectl drain "${NODE:?Set NODE}" --ignore-daemonsets --delete-emptydir-data
+talosctl reset --system-labels-to-wipe STATE -n "${NODE_IP:?Set NODE_IP}" --reboot=true
 # Node enters maintenance mode — apply config insecurely
-talosctl apply-config --insecure -n <node-ip> -f config.yaml
+talosctl apply-config --insecure -n "${NODE_IP:?Set NODE_IP}" -f config.yaml
 # Wait for the node to rejoin and become Ready
-kubectl uncordon <node>
+kubectl uncordon "${NODE:?Set NODE}"
 ```
 
 ### Important Notes
 
 - **One node at a time** — always wait for the previous node to become Ready before proceeding
-- **Drain before wiping** — prevents workload disruption
+- **Drain before wiping** — allow time for workloads to reschedule. Draining deletes local `emptyDir` data.
 - **Verify cluster health** between nodes (`kubectl get nodes`, `talosctl health`)
 
 ## Removing Encryption

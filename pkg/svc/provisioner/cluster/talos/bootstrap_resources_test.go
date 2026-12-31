@@ -10,6 +10,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/devantler-tech/ksail/v7/internal/testutil/firewalllocktest"
 	"github.com/devantler-tech/ksail/v7/pkg/apis/cluster/v1alpha1"
 	"github.com/devantler-tech/ksail/v7/pkg/svc/provider/hetzner"
 	talosprovisioner "github.com/devantler-tech/ksail/v7/pkg/svc/provisioner/cluster/talos"
@@ -61,9 +62,9 @@ func TestCreateWithPreparedHetznerResources(t *testing.T) {
 			require.ErrorContains(t, err, "fixture stops before a real server")
 			assert.EqualValues(
 				t,
-				2,
+				4,
 				writes.Load(),
-				"only firewall and server creation are permitted",
+				"only the firewall, its name lock (reserve and release) and the server are written",
 			)
 		})
 	}
@@ -124,12 +125,11 @@ func newBootstrapEndpoint(t *testing.T, invalid string, writes *atomic.Int32) st
 			`{"error":{"code":"invalid_input","message":"fixture stops before a real server"}}`,
 		)
 	})
-	server := httptest.NewServer(
-		http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
-			if request.Method != http.MethodGet {
-				writes.Add(1)
-			}
+	// Creating a cluster first reserves the firewall's name. The store answers that part.
+	var locks firewalllocktest.Store
 
+	resources := locks.Wrap(
+		http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 			handler, pattern := mux.Handler(request)
 			if pattern == "" {
 				t.Errorf("unexpected Hetzner API request %s %s", request.Method, request.URL.Path)
@@ -137,6 +137,23 @@ func newBootstrapEndpoint(t *testing.T, invalid string, writes *atomic.Int32) st
 
 			writer.Header().Set("Content-Type", "application/json")
 			handler.ServeHTTP(writer, request)
+		}),
+	)
+
+	return serveCountingWrites(t, resources, writes)
+}
+
+// serveCountingWrites also counts the requests that reserve and release the lock.
+func serveCountingWrites(t *testing.T, resources http.Handler, writes *atomic.Int32) string {
+	t.Helper()
+
+	server := httptest.NewServer(
+		http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+			if request.Method != http.MethodGet {
+				writes.Add(1)
+			}
+
+			resources.ServeHTTP(writer, request)
 		}),
 	)
 	t.Cleanup(server.Close)

@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/devantler-tech/ksail/v7/pkg/svc/provider/hetzner"
@@ -93,24 +94,26 @@ func TestWaitForServersStatus_ContextErrorAttribution(t *testing.T) {
 		t.Run(testCase.name, func(t *testing.T) {
 			t.Parallel()
 
-			ctx, cancel := context.WithTimeout(
-				t.Context(),
-				hetzner.DefaultPollingInterval+10*time.Second,
-			)
-			defer cancel()
+			synctest.Test(t, func(t *testing.T) {
+				ctx, cancel := context.WithTimeout(
+					t.Context(),
+					hetzner.DefaultPollingInterval+10*time.Second,
+				)
+				defer cancel()
 
-			var requestStarted atomic.Bool
+				var requestStarted atomic.Bool
 
-			prov := hetzner.NewProvider(testCase.client(cancel, &requestStarted))
+				prov := hetzner.NewProvider(testCase.client(cancel, &requestStarted))
 
-			err := prov.WaitForServersStatusForTest(ctx, "test-cluster", hcloud.ServerStatusOff)
+				err := prov.WaitForServersStatusForTest(ctx, "test-cluster", hcloud.ServerStatusOff)
 
-			require.True(
-				t,
-				requestStarted.Load(),
-				"the deadline must interrupt an actual status request",
-			)
-			testCase.checkError(t, err, ctx.Err())
+				require.True(
+					t,
+					requestStarted.Load(),
+					"the deadline must interrupt an actual status request",
+				)
+				testCase.checkError(t, err, ctx.Err())
+			})
 		})
 	}
 }

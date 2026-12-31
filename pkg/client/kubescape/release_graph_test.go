@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -20,7 +19,7 @@ import (
 )
 
 // goListPackageFields limits `go list -json` to the fields goListPackage reads: the full record is
-// about 69 MB per module and platform, and the audit lists ten of them.
+// about 69 MB per module and platform.
 const goListPackageFields = "ImportPath,Name,Dir,Standard,Module,GoFiles,CgoFiles,SFiles,CFiles,HFiles," +
 	"CXXFiles,MFiles,FFiles,SwigFiles,SwigCXXFiles,SysoFiles,EmbedFiles,IgnoredGoFiles,Imports"
 
@@ -151,31 +150,17 @@ func listDependencyEntry(
 }
 
 func (listing dependencyListing) run(ctx context.Context) ([]goListPackage, error) {
-	//nolint:gosec // G204: a fixed go subcommand; tags come from moduleBuildTags.
-	cmd := exec.CommandContext(
-		ctx,
-		"go",
-		"list",
-		"-deps",
-		"-mod=readonly",
-		"-tags="+listing.tags,
-		"-json="+goListPackageFields,
-		listing.entry,
-	)
-	cmd.Dir = listing.moduleDir
-
-	cmd.Env = auditGoEnv(
+	env := auditGoEnv(
 		"GOOS="+listing.target.goos, "GOARCH="+listing.target.goarch, "CGO_ENABLED="+listing.cgo,
 	)
 
-	var stderr bytes.Buffer
-
-	cmd.Stderr = &stderr
-
-	out, err := cmd.Output()
+	out, err := runGoCommandWithEnv(
+		ctx, listing.moduleDir, env,
+		"list", "-deps", "-mod=readonly", "-tags="+listing.tags,
+		"-json="+goListPackageFields, listing.entry,
+	)
 	if err != nil {
-		return nil, fmt.Errorf("list dependency packages for %s: %w\n%s", listing.target, err,
-			boundGoStderr(stderr.String(), goCommandStderrLimit))
+		return nil, fmt.Errorf("list dependency packages for %s: %w", listing.target, err)
 	}
 
 	var packages []goListPackage
@@ -451,18 +436,18 @@ func goreleaserCGO(t *testing.T, path string) string {
 func auditedReleaseConfigDigests() map[string]string {
 	return map[string]string{
 		".gitattributes":                                     "1ead9663001faa3b845df138a5477739b1a0b25dee520a457c973eb0d5d06663",
-		".goreleaser.yaml":                                   "c36fac19e7ad2174523bdca0ba2830405ed74fcea0b80f0f6e0a2f7581a8aa3c",
+		".goreleaser.yaml":                                   "2cb85b4ea6d0a8eb1e5304f98d7e3f62e6f93cb98ffb8ca649e74383d1995a06",
 		".goreleaser.desktop.yaml":                           "85a8d69957d6882817112faf5c7b9935932747c6696e49050205aa636178e6ed",
 		".github/actions/setup-desktop-build/action.yml":     "148ab46c474e23a9bef1107ef18002c9b69c3c8a2ba0a7762f2693784d1bc8e0",
 		".github/scripts/download-go-modules.sh":             "e5af8edf61a77de4397e952a05b1cc6ca0f83cd848523c4cf6b3aaa2539561fa",
-		".github/scripts/resolve-release-replay.sh":          "e4ee032575f7b9bbfacfdbdf7036206fcd3ab890782feb7b869ae02cb3faaa7a",
+		".github/scripts/resolve-release-replay.sh":          "22afe4a33e49090eb8ae3a3bceb12572b0df2be30cdb2b827666cec448ce60e6",
 		".github/scripts/go-notices.go":                      "e7b4840dd9245a7576e578ed14d4e01efc6ed3aca664f20949bd133fbb8c61d9",
 		".github/actions/release-admission/action.yaml":      "a8ac217c7e2195fee64b364748a6724b99aa0aa4a9988127084f1d6b45953f0c",
 		"otel.instrumentation.go":                            "930e7d9478ce299a437cd4059e09072724a703776be06e28d60f95d2a57dda26",
 		"scripts/go-instrumented.sh":                         "e3cc41224ad01f402c2ac78adc1e26d12dc19732d7eb66906f43b301527757fb",
 		"scripts/stage-webui.sh":                             "56f99977b9e5026eedd693e59da4e0cd82d0167e94d0ce4b9c7bb5ce2cd8ed3c",
 		".github/actions/free-disk-space/free-disk-space.sh": "2dd12fcf3779137ca1cb5f21194947f6a10d3f94f8fb438a1a29ec9021fbdc30",
-		".github/workflows/cd.yaml#without-uses":             "d12a6cdb0d79ad11f3c9b4b7111dfa45052b75587646f53d7725f0a519f1ef80",
+		".github/workflows/cd.yaml#without-uses":             "94d8e5645bd9cc70f93cc7a09b32221b1f6e08c757b0c1565d4dc0e12f2c09b2",
 	}
 }
 

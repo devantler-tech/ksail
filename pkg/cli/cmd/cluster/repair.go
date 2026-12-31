@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 
+	"github.com/devantler-tech/ksail/v7/pkg/cli/annotations"
 	"github.com/devantler-tech/ksail/v7/pkg/notify"
 	"github.com/devantler-tech/ksail/v7/pkg/svc/repairer"
 	talosconfigrepair "github.com/devantler-tech/ksail/v7/pkg/svc/repairer/talosconfig"
@@ -43,6 +44,9 @@ Currently supported repairs:
 Each repair is idempotent and writes a timestamped backup of any file
 it modifies.`,
 		SilenceUsage: true,
+		Annotations: map[string]string{
+			annotations.AnnotationPermission: permissionWrite,
+		},
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			return runRepair(cmd.Context(), cmd, repairs, talosconfigPath)
 		},

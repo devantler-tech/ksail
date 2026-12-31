@@ -13,6 +13,8 @@ KSail is a CLI tool that bundles common Kubernetes tooling into a single binary.
 
 KSail eliminates tool sprawl by embedding kubectl, helm, kind, k3d, vcluster, flux, and argocd into one binary with a consistent workflow across distributions. It uses standard native config files (kind.yaml, k3d.yaml, vcluster.yaml), provides declarative configuration with built-in best practices, and includes GitOps integration—without vendor lock-in.
 
+If one local cluster is all you need, keep the tool you have. [Coming from Kind, K3d or talosctl](/start/coming-from-kind-k3d-talosctl/) shows the same job done both ways and what happens to your files.
+
 ### Am I locked into KSail?
 
 No. KSail generates native configuration files usable directly with their respective tools:
@@ -20,8 +22,6 @@ No. KSail generates native configuration files usable directly with their respec
 ```bash
 kind create cluster --config kind.yaml
 k3d cluster create --config k3d.yaml
-talosctl cluster create --config-patch @talos/cluster/patches.yaml
-vcluster create my-cluster --values vcluster.yaml
 ```
 
 ### Is KSail production-ready?
@@ -36,7 +36,7 @@ KSail supports Linux (amd64, arm64), macOS (arm64/Apple Silicon), and Windows (W
 
 ### Do I need to install Docker, kubectl, helm, etc.?
 
-Docker is required for local cluster creation. KSail embeds kubectl, helm, kind, k3d, vcluster, flux, and argocd as Go libraries—no separate installation needed. For Hetzner cloud clusters, you need a Hetzner account and API token.
+Local clusters need Docker. KSail includes kubectl, Helm, Kind, K3d, vCluster, Flux and Argo CD. EKS needs `eksctl` on your path. See the [provider guides](/concepts/#providers) for cloud credentials and host cluster requirements.
 
 ### How do I update KSail?
 
@@ -44,7 +44,7 @@ The update method depends on how you installed it:
 
 ```bash
 curl -fsSL https://github.com/devantler-tech/ksail/releases/latest/download/install.sh | sh  # Shell installer
-brew upgrade devantler-tech/tap/ksail                                                        # Homebrew
+brew upgrade --cask devantler-tech/tap/ksail                                                 # Homebrew
 # Manual binary: https://github.com/devantler-tech/ksail/releases
 ```
 
@@ -52,11 +52,11 @@ brew upgrade devantler-tech/tap/ksail                                           
 
 ### Which Kubernetes distributions does KSail support?
 
-KSail currently supports **Vanilla** (Kind), **K3s** (K3d), **Talos**, **VCluster** (Vind), **KWOK** (kwokctl, simulated), and **EKS** (cluster lifecycle and managed node-group capacity updates supported via `eksctl`; KSail-managed component installation is still in progress). See the [Support Matrix](/support-matrix/) for current provider compatibility and feature status.
+Choose Vanilla, K3s, Talos, VCluster, KWOK, EKS, GKE or AKS. KWOK simulates workloads. See the [Support Matrix](/support-matrix/) for compatible providers and features.
 
 ### Can I create multiple clusters?
 
-Yes. Use `ksail project init --name <name>` then `ksail cluster create` for each cluster. List all with `ksail cluster list`.
+Yes. Use a separate directory and name for each cluster. Run `ksail project init --name <name>` and then `ksail cluster create`. By default, `ksail cluster list` queries Docker, Hetzner and Omni. For other providers, specify one, for example `ksail cluster list --provider GCP`.
 
 ### How do I create an ephemeral cluster that auto-destroys?
 
@@ -86,7 +86,7 @@ You can also use `kubectl config use-context <context-name>` directly, or list a
 
 ### Can I use my own container registry?
 
-Yes! KSail supports local registries with optional authentication, mirror registries to avoid rate limits, and external registries with authentication. Credentials are automatically discovered from Docker config (`~/.docker/config.json`), environment variables, or GitOps secrets. See [Registry Management](/guides/registry-management/) for configuration examples.
+Yes! KSail supports local registries with optional authentication, mirror registries to avoid rate limits, and external registries with authentication. KSail takes the credentials from the registry address (`user:password@host`, with `${VAR}` placeholders), from environment variables, or from the registry Secret of the GitOps engine. It doesn't read `~/.docker/config.json`. See [Registry Management](/guides/registry-management/) for configuration examples.
 
 ### What happens if I change the distribution or provider in ksail.yaml?
 
@@ -98,10 +98,11 @@ LoadBalancer support varies by distribution and provider:
 
 - **Vanilla**: cloud-provider-kind
 - **K3s**: built-in ServiceLB
-- **Talos/Docker**: MetalLB (pool 172.18.255.200-172.18.255.250); **Talos/Hetzner**: Hetzner Cloud Load Balancer
+- **Talos/Docker**: MetalLB (on the network of the nodes); **Talos/Hetzner**: Hetzner Cloud Load Balancer
 - **VCluster**: delegates to host cluster (`spec.cluster.loadBalancer` has no effect)
 - **KWOK**: simulated via API (no real traffic routing)
 - **EKS**: in-tree `Service` type `LoadBalancer` support ships with the cluster; the AWS Load Balancer Controller is an experimental opt-in (`spec.cluster.eks.experimentalAWSLoadBalancerController`) that KSail does not install by default
+- **GKE and AKS** use their cloud provider's load balancers.
 
 See the [Support Matrix](/support-matrix/#component--distribution-matrix) for the full compatibility table.
 
@@ -135,11 +136,11 @@ It compares the current cluster state against `ksail.yaml` and exits with `No ch
 
 ### Can I use Helm charts with KSail?
 
-Yes. KSail includes Helm v4. Use `ksail workload install <chart> --namespace <ns>` to install a chart, or `ksail workload gen helmrelease <name> --source=oci://registry/chart` to generate a HelmRelease for GitOps.
+Yes. KSail includes Helm v4. Run `ksail workload install <release> <chart> --namespace <ns>` to install a chart. To generate a HelmRelease for a Flux HelmRepository named `podinfo`, run `ksail workload gen helmrelease podinfo --source=HelmRepository/podinfo --chart=podinfo --export`.
 
 ### How do I debug failing pods?
 
-Use `ksail workload logs <resource>` to view logs, `ksail workload describe <resource>` to inspect resources, and `ksail workload exec <resource> -- /bin/sh` to shell into a container.
+Use `ksail workload logs <pod>` to view logs, `ksail workload describe pod <pod>` to inspect the pod and `ksail workload exec -i -t <pod> -- /bin/sh` to open a shell if the image includes one.
 
 ## GitOps
 
@@ -158,7 +159,7 @@ ksail workload push
 ksail workload reconcile
 ```
 
-To use your own Git repository, configure the GitOps engine after initialization—KSail scaffolds the initial CRs.
+KSail creates the initial sync resources during cluster creation. To use your own Git repository, configure the engine to read from it.
 
 ### Why does Flux operator installation take so long?
 
@@ -190,11 +191,11 @@ Alternatively, use environment variable placeholders in a shared `ksail.yaml`. F
 
 ### How do I manage secrets with KSail?
 
-KSail includes **SOPS** for secret encryption via `ksail workload cipher <file>` (age, PGP, cloud KMS). See [Secret Management](/guides/secret-management/).
+Configure SOPS recipients, then run `ksail workload cipher encrypt secrets.yaml`. See [Secret Management](/guides/secret-management/).
 
 ### Are my credentials stored securely?
 
-KSail expands `${VAR}` syntax at runtime; credentials are never stored in config files. Example: `ksail project init --local-registry 'user:${REGISTRY_TOKEN}@registry.example.com'` (set `REGISTRY_TOKEN` before running).
+Keep credentials out of Git. Use the [registry credential settings](/configuration/declarative-configuration/#example-separate-push-and-pull-credentials) to name the environment variables that hold your tokens. Review generated files before committing them.
 
 ## Licensing
 
@@ -224,4 +225,4 @@ By submitting a pull request, you agree that your contribution is licensed under
 
 ## Troubleshooting
 
-For common solutions, see the [Troubleshooting Guide](/troubleshooting/). To clean up all cluster and Docker resources, run `ksail cluster delete && docker system prune`. For help, visit [GitHub Discussions](https://github.com/devantler-tech/ksail/discussions) or [GitHub Issues](https://github.com/devantler-tech/ksail/issues).
+For common solutions, see the [Troubleshooting Guide](/troubleshooting/). Check the target with `ksail cluster info` before removing a disposable cluster with `ksail cluster delete`. For help, visit [GitHub Discussions](https://github.com/devantler-tech/ksail/discussions) or [GitHub Issues](https://github.com/devantler-tech/ksail/issues).

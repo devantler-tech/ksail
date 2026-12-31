@@ -155,7 +155,7 @@ func (p *Provisioner) getRunningSchematic(ctx context.Context, nodeIP string) (s
 			}
 			defer client.Close() //nolint:errcheck
 
-			schematic, err = schematicFromState(ctx, client.COSI)
+			schematic, err = schematicFromState(ctx, client.State())
 
 			return err
 		},
@@ -255,7 +255,7 @@ func (p *Provisioner) nodeImageMatchesTarget(
 
 			matches, err = runningImageMatchesTarget(
 				ctx,
-				client.COSI,
+				client.State(),
 				version,
 				desiredVersion,
 				p.resolveSchematicID(),

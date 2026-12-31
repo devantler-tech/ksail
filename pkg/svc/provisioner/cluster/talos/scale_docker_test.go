@@ -135,6 +135,7 @@ func TestAddDockerNodes_ControlPlane_CreatesAllNodes(t *testing.T) {
 	t.Parallel()
 
 	mockClient := docker.NewMockAPIClient(t)
+	expectNetworks(mockClient, nil)
 	mockClient.EXPECT().
 		Info(mock.Anything).
 		Return(system.Info{KernelVersion: "6.15.0"}, nil).
@@ -180,6 +181,7 @@ func TestAddDockerNodes_Workers_CreatesAllNodes(t *testing.T) {
 	t.Parallel()
 
 	mockClient := docker.NewMockAPIClient(t)
+	expectNetworks(mockClient, nil)
 	mockClient.EXPECT().
 		Info(mock.Anything).
 		Return(system.Info{KernelVersion: "6.15.0"}, nil).
@@ -221,6 +223,7 @@ func TestAddDockerNodes_ContainerCreateFails_ReturnsError(t *testing.T) {
 	t.Parallel()
 
 	mockClient := docker.NewMockAPIClient(t)
+	expectNetworks(mockClient, nil)
 	mockClient.EXPECT().
 		Info(mock.Anything).
 		Return(system.Info{KernelVersion: "6.15.0"}, nil).
@@ -261,6 +264,7 @@ func TestAddDockerNodes_ZeroCount_NoOp(t *testing.T) {
 	t.Parallel()
 
 	mockClient := docker.NewMockAPIClient(t)
+	expectNetworks(mockClient, nil)
 	mockClient.EXPECT().
 		Info(mock.Anything).
 		Return(system.Info{KernelVersion: "6.15.0"}, nil).

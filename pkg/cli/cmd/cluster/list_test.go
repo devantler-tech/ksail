@@ -515,6 +515,25 @@ func TestDisplayListResults_NoTTLColumn(t *testing.T) {
 	assert.NotContains(t, output, "TTL")
 }
 
+func TestDisplayListResults_UnknownDistribution(t *testing.T) {
+	t.Parallel()
+
+	var buf bytes.Buffer
+
+	results := []cluster.ExportListResult{
+		cluster.ExportNewListResultWithRunState(
+			v1alpha1.ProviderHetzner,
+			"",
+			"old-cluster",
+			clusterdiscovery.RunStateRunning,
+		),
+	}
+
+	cluster.ExportDisplayListResults(&buf, []v1alpha1.Provider{v1alpha1.ProviderHetzner}, results)
+
+	assert.Regexp(t, `hetzner\s+Unknown\s+old-cluster\s+Running`, buf.String())
+}
+
 func TestStatusLabel(t *testing.T) {
 	t.Parallel()
 

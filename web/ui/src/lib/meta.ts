@@ -35,6 +35,13 @@ export const COMPONENT_LABELS: Record<string, string> = {
   gitOpsEngine: "GitOps Engine",
 };
 
+// The form uses the labels offered by /meta, including for boolean fields.
+// Keep an explicit false distinct from a missing setting.
+export function componentSelection(value: string | boolean | undefined, fallback: string): string {
+  if (typeof value === "boolean") return value ? "Enabled" : "Disabled";
+  return value || fallback;
+}
+
 // preferredProvider picks the provider to pre-select for a distribution in the create form. Which
 // provider is the zero-config choice depends on the surface: the local `ksail open web`/desktop backend
 // (recognizable by its per-provider availability report) is Docker-first — Docker is KSail's only

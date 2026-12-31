@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/devantler-tech/ksail/v7/pkg/fsutil"
 	"github.com/wailsapp/wails/v3/pkg/application"
 )
 
@@ -96,7 +97,7 @@ func saveWindowStateTo(path string, state windowState) {
 		return
 	}
 
-	if os.MkdirAll(filepath.Dir(path), windowStateDirMode) != nil {
+	if fsutil.MkdirAll(filepath.Dir(path), windowStateDirMode) != nil {
 		return
 	}
 
@@ -105,7 +106,7 @@ func saveWindowStateTo(path string, state windowState) {
 		return
 	}
 
-	_ = os.WriteFile(path, data, windowStateFileMode)
+	_ = fsutil.WriteFile(path, data, windowStateFileMode)
 }
 
 // windowTracker records the window's latest geometry as the user moves/resizes it, so it can be

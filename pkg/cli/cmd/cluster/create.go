@@ -142,7 +142,7 @@ func handleCreateRunE(
 			return autoDeleteCluster(cmd, clusterName, ctx.ClusterCfg, ctx.EKSConfig, nil)
 		},
 		func() error {
-			return maybeWaitForTTL(cmd, clusterName, ctx.ClusterCfg, ctx.EKSConfig)
+			return maybeWaitForTTL(cmd, clusterName, ctx.ClusterCfg, ctx.EKSConfig, time.NewTimer)
 		},
 	)
 }
@@ -427,7 +427,7 @@ func ensureLocalRegistriesReady(
 		return err
 	}
 
-	err = checkDockerHost(cmd, ctx.ClusterCfg, localDeps)
+	err = prepareDockerHost(cmd, ctx, localDeps)
 	if err != nil {
 		return err
 	}
@@ -974,6 +974,7 @@ func maybeWaitForTTL(
 	clusterName string,
 	clusterCfg *v1alpha1.Cluster,
 	eksConfig *clusterprovisioner.EKSConfig,
+	newTimer func(time.Duration) *time.Timer,
 ) error {
 	ttlStr, _ := cmd.Flags().GetString("ttl")
 	if ttlStr == "" {
@@ -1011,5 +1012,5 @@ func maybeWaitForTTL(
 	}
 
 	// Block and wait for TTL, then auto-destroy.
-	return waitForTTLAndDelete(cmd, clusterName, clusterCfg, eksConfig, ttl, created)
+	return waitForTTLAndDelete(cmd, clusterName, clusterCfg, eksConfig, ttl, created, newTimer)
 }

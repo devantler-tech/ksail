@@ -11,6 +11,8 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/devantler-tech/ksail/v7/pkg/apis/cluster/v1alpha1"
@@ -93,7 +95,7 @@ func collectStructFieldDocs(
 	}
 
 	if typeDoc != nil {
-		fields[""] = mdxTableCell(typeDoc.Text())
+		fields[""] = docCell(typeDoc)
 	}
 
 	for _, field := range structType.Fields.List {
@@ -101,7 +103,7 @@ func collectStructFieldDocs(
 			continue
 		}
 
-		doc := mdxTableCell(field.Doc.Text())
+		doc := docCell(field.Doc)
 
 		for _, name := range field.Names {
 			fields[name.Name] = doc
@@ -109,6 +111,16 @@ func collectStructFieldDocs(
 	}
 
 	return fields
+}
+
+// docCell returns a doc comment as one table cell. It leaves out the lines that are
+// instructions for the CRD generator and mean nothing to a reader.
+func docCell(comment *ast.CommentGroup) string {
+	lines := slices.DeleteFunc(strings.Split(comment.Text(), "\n"), func(line string) bool {
+		return strings.HasPrefix(line, "+kubebuilder:")
+	})
+
+	return mdxTableCell(strings.Join(lines, " "))
 }
 
 // mdxTableCell collapses text to a single line and escapes characters that
@@ -124,8 +136,12 @@ func mdxTableCell(text string) string {
 		"|", "\\|",
 	)
 
-	return replacer.Replace(collapsed)
+	// Markdown would turn the URL in an anchored regular expression into a
+	// link and hide the backslashes that readers need when copying the pattern.
+	return anchoredURL.ReplaceAllString(replacer.Replace(collapsed), "`$0`")
 }
+
+var anchoredURL = regexp.MustCompile(`\^https?://\S+?\$`)
 
 // describe resolves the documentation for a struct field: explicit jsonschema
 // struct tag descriptions win, then the field's own doc comment, then (for
@@ -229,8 +245,14 @@ func fieldTableRow(
 	fieldDocs FieldDocs,
 ) string {
 	defaultVal := "–"
-	if tagDefault := field.Tag.Get("default"); tagDefault != "" {
+
+	if v1alpha1.IsBinaryToggle(field.Type) {
+		value, _ := reflect.TypeAssert[v1alpha1.Defaulter](reflect.New(field.Type))
+		defaultVal = fmt.Sprintf("`%t`", fmt.Sprint(value.Default()) == v1alpha1.ToggleEnabled)
+	} else if tagDefault := field.Tag.Get("default"); tagDefault != "" {
 		defaultVal = "`" + tagDefault + "`"
+	} else if value, ok := reflect.TypeAssert[interface{ Default() any }](reflect.New(field.Type)); ok {
+		defaultVal = fmt.Sprintf("`%v`", value.Default())
 	}
 
 	return fmt.Sprintf(
@@ -246,6 +268,10 @@ func fieldTableRow(
 //
 //nolint:exhaustive // The default case handles all other reflect.Kind values.
 func friendlyTypeName(fieldType reflect.Type) string {
+	if v1alpha1.IsBinaryToggle(fieldType) {
+		return "boolean"
+	}
+
 	switch fieldType.Kind() {
 	case reflect.String:
 		if reflect.PointerTo(fieldType).Implements(reflect.TypeFor[v1alpha1.EnumValuer]()) {
@@ -255,10 +281,8 @@ func friendlyTypeName(fieldType reflect.Type) string {
 		return "string"
 	case reflect.Bool:
 		return "boolean"
-	case reflect.Int32:
-		return "int32"
-	case reflect.Int64:
-		return "int64"
+	case reflect.Int32, reflect.Int64:
+		return fieldType.Kind().String()
 	case reflect.Pointer:
 		return friendlyTypeName(fieldType.Elem())
 	case reflect.Slice:
@@ -310,6 +334,15 @@ func RenderTypeSections(path string, structType reflect.Type, fieldDocs FieldDoc
 	}
 
 	builder.WriteString(RenderFieldTable(structType, "", fieldDocs))
+	builder.WriteString(RenderNestedSections(path, structType, fieldDocs))
+
+	return builder.String()
+}
+
+// RenderNestedSections documents the children of a type whose own section
+// may contain hand-written examples between its table and its children.
+func RenderNestedSections(path string, structType reflect.Type, fieldDocs FieldDocs) string {
+	var builder strings.Builder
 
 	for field := range structType.Fields() {
 		childPath, childType, ok := nestedStructPath(path, field)

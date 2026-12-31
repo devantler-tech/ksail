@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 
@@ -188,6 +189,39 @@ func TestDryRunReportsPlannedKubernetesUpgrade(t *testing.T) {
 	require.Len(t, diff.InPlaceChanges, 1)
 	assert.Equal(t, "kubernetes.version", diff.InPlaceChanges[0].Field)
 	assert.Equal(t, "v1.37.1", diff.InPlaceChanges[0].NewValue)
+}
+
+// A pinned Kubernetes upgrade also changes the images in the servers' settings. That is the same
+// change, but a patch in the same run is another one (ksail#9229).
+//
+//nolint:paralleltest // uses t.Chdir and replaces the process's stdout/stderr.
+func TestDryRunReportsPinnedKubernetesUpgradeOnce(t *testing.T) {
+	images := []string{"cluster.apiServer.image", "machine.kubelet.image"}
+
+	for _, left := range [][]string{{}, {"machine.sysctls"}} {
+		settings := append(slices.Clone(images), left...)
+		provisioner := talosUpgrader("")
+		provisioner.diff = &clusterupdate.UpdateResult{InPlaceChanges: []clusterupdate.Change{{
+			Field: "machine.config", OldValue: "sha256:old", NewValue: "sha256:new",
+			Category:                       clusterupdate.ChangeCategoryInPlace,
+			ChangedSettings:                &settings,
+			SettingsAfterKubernetesUpgrade: &left,
+		}}}
+
+		stdout, _ := runTalosDryRun(
+			t, v1alpha1.ProviderHetzner, provisioner,
+			"--kubernetes-version", "v1.36.8", "--output", "json",
+		)
+		diff := decodeDiff(t, stdout)
+		assert.Equal(t, 1+len(left), diff.TotalChanges, stdout)
+		require.Len(t, diff.InPlaceChanges, 1+len(left))
+		assert.Equal(t, "kubernetes.version", diff.InPlaceChanges[len(left)].Field)
+
+		if len(left) > 0 {
+			assert.Equal(t, "machine.config", diff.InPlaceChanges[0].Field)
+			assert.Equal(t, left, *diff.InPlaceChanges[0].ChangedSettings)
+		}
+	}
 }
 
 // A changed boot image reboots the nodes at an unchanged version.

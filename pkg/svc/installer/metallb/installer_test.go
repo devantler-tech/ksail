@@ -142,11 +142,6 @@ func TestNewInstaller_IPRangeFormats(t *testing.T) {
 		want    string
 	}{
 		{
-			name:    "default IP range",
-			ipRange: "",
-			want:    "172.18.255.200-172.18.255.250",
-		},
-		{
 			name:    "custom IP range",
 			ipRange: "10.0.0.100-10.0.0.200",
 			want:    "10.0.0.100-10.0.0.200",

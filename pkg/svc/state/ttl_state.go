@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/devantler-tech/ksail/v7/pkg/fsutil"
 )
 
 const (
@@ -62,12 +64,7 @@ func SaveClusterTTL(clusterName string, ttl time.Duration) error {
 		return ErrNonPositiveTTL
 	}
 
-	ttlPath, err := clusterTTLPath(clusterName)
-	if err != nil {
-		return err
-	}
-
-	return writeTTL(ttlPath, NewTTLInfo(ttl))
+	return WriteClusterTTL(clusterName, NewTTLInfo(ttl))
 }
 
 // WriteClusterTTL persists info as the TTL of a cluster, keeping its expiry time.
@@ -77,7 +74,7 @@ func WriteClusterTTL(clusterName string, info TTLInfo) error {
 		return err
 	}
 
-	return writeTTL(ttlPath, info)
+	return withClusterStateLock(clusterName, func() error { return writeTTL(ttlPath, info) })
 }
 
 // SaveEKSClusterTTL persists TTL information for the EKS cluster clusterName in region. It is kept
@@ -114,12 +111,19 @@ func DeleteClusterTTL(clusterName string) error {
 		return err
 	}
 
-	return removeTTLs(ttlPath)
+	return withClusterStateLock(clusterName, func() error { return removeTTLs(ttlPath) })
 }
 
 // DeleteEKSClusterTTL removes the TTL of the EKS cluster clusterName in region and keeps its other
 // state. A cluster without a TTL is not an error.
 func DeleteEKSClusterTTL(clusterName, region string) error {
+	return withClusterStateLock(
+		clusterName,
+		func() error { return deleteEKSClusterTTL(clusterName, region) },
+	)
+}
+
+func deleteEKSClusterTTL(clusterName, region string) error {
 	ttlPaths, err := eksRegionTTLPaths(clusterName, region)
 	if err != nil {
 		return err
@@ -298,7 +302,7 @@ func eksTTLPath(clusterName, region string) (string, error) {
 func writeTTL(ttlPath string, info TTLInfo) error {
 	dir := filepath.Dir(ttlPath)
 
-	err := os.MkdirAll(dir, dirPermissions)
+	err := fsutil.MkdirAll(dir, dirPermissions)
 	if err != nil {
 		return fmt.Errorf("failed to create state directory %s: %w", dir, err)
 	}
@@ -308,7 +312,7 @@ func writeTTL(ttlPath string, info TTLInfo) error {
 		return fmt.Errorf("failed to marshal ttl info: %w", err)
 	}
 
-	err = os.WriteFile(ttlPath, data, filePermissions)
+	err = fsutil.AtomicWriteFile(ttlPath, data, filePermissions)
 	if err != nil {
 		return fmt.Errorf("failed to write ttl state: %w", err)
 	}

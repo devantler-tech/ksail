@@ -86,6 +86,7 @@ func newProvisionerFromOptions(
 		WithKubeconfigPath(kubeconfigPath).
 		WithKubeconfigContext(kubeconfigContext).
 		WithTalosconfigPath(talosconfigPath).
+		WithNetworkCIDR(talosConfigs.NodeNetworkCIDR()).
 		WithKubernetesVersion(opts.KubernetesVersion).
 		WithDrainTimeout(opts.DrainTimeout.Duration).
 		WithStorageHealthTimeout(opts.StorageHealthTimeout.Duration).

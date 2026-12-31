@@ -80,7 +80,8 @@ Providers:
   - OpenAI, Anthropic, Google Gemini, Azure OpenAI, or OpenRouter (API key)
   - Ollama or any OpenAI-compatible endpoint
 
-Write operations require explicit confirmation before execution.`,
+In the terminal UI, Interactive mode asks for approval before writes.
+Autopilot mode approves writes automatically.`,
 		SilenceUsage: true,
 		Annotations: map[string]string{
 			annotations.AnnotationExclude: annotations.AnnotationValueTrue,

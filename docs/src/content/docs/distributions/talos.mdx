@@ -133,7 +133,7 @@ Talos is ideal for security-focused production workloads, GitOps workflows, and 
 
     #### Step 3: Add the Omni Endpoint
 
-    The scaffolder does not create an `omni:` block in `ksail.yaml`. You must add `spec.provider.omni.endpoint` manually:
+    The scaffolder does not create an `omni:` block in `ksail.yaml`. Set the `OMNI_ENDPOINT` environment variable, or add `spec.provider.omni.endpoint`:
 
     ```yaml
     spec:
@@ -152,14 +152,7 @@ Talos is ideal for security-focused production workloads, GitOps workflows, and 
     ```
 
     > [!NOTE]
-    > Omni generates the kubeconfig context name (e.g., `<account>-<cluster>`), which differs from the `admin@<name>` convention used by Docker and Hetzner Talos clusters. After creation, retrieve the context name from your kubeconfig and set it in `ksail.yaml`:
-    >
-    > ```yaml
-    > spec:
-    >   cluster:
-    >     connection:
-    >       context: "your-omni-generated-context"
-    > ```
+    > KSail names the kubeconfig context `admin@<name>`, as for other Talos clusters. Set `spec.cluster.connection.context` to use another name.
     >
     > See the [Omni Provider](/providers/omni/) guide for full details.
 
@@ -309,6 +302,10 @@ spec:
 - Verify Talos health: `talosctl -n <node-ip> health`.
 - Reinstall CNI with `ksail cluster update`.
 
+### Several Clusters on One Machine
+
+Each Talos cluster on Docker gets its own network, starting at `10.5.0.0/24`. KSail takes the next free range (`10.5.1.0/24`, `10.5.2.0/24`, and so on) when another cluster or Docker network already uses one. If it reports that no range is free, run `docker network ls` and remove a cluster or network you no longer need.
+
 ### LoadBalancer Not Working (Docker)
 
 Verify MetalLB is enabled in `ksail.yaml` (`loadBalancer: Enabled`), check MetalLB pods (`kubectl get pods -n metallb-system`), and verify IP pool exists (`kubectl get ipaddresspools -n metallb-system`). On macOS, Docker runs in a Linux VM so MetalLB virtual IPs are not routable from the host—use `extraPortMappings` instead (see [Port Mappings (Docker Provider)](#port-mappings-docker-provider)).
@@ -345,10 +342,11 @@ spec:
       node:
         enabled: true
         expander: LeastWaste      # single value, or a priority list e.g. [LeastNodes, LeastWaste] (Price is not supported for Hetzner)
-        maxNodesTotal: 10         # cap across all pools
+        maxNodesTotal: 10         # cap for the whole cluster, including control planes and fixed workers
         pools:
           - name: workers
             serverType: cpx21     # Hetzner server type
+            location: fsn1        # required: Hetzner datacenter
             min: 1
             max: 5
 ```

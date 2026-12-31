@@ -37,8 +37,23 @@ runs:
         # cleanup remains best-effort; cloud teardown is unbounded and visible
         # because it may wait on provider APIs or lifecycle finalizers.
         if [ "$PROVIDER" = "Docker" ] && [ "$DISTRIBUTION" = "K3s" ]; then
+          # A kubeconfig without the cluster must not leave its network behind (ksail#9136).
+          NODES=(docker ps --all --quiet --filter "name=^k3d-$CLUSTER_NAME-server-")
+          CHECK_NETWORK=false
+          if [ -n "$CLUSTER_NAME" ] && [ -n "$("${NODES[@]}")" ]; then
+            CHECK_NETWORK=true
+            : > /tmp/ksail-system-test-empty-kubeconfig
+            DELETE_COMMAND+=(--kubeconfig /tmp/ksail-system-test-empty-kubeconfig)
+          fi
           timeout --kill-after=10s 2m "${DELETE_COMMAND[@]}" \
             || echo "⚠️ ksail cluster delete failed (cluster may not have been created)"
+          if [ "$CHECK_NETWORK" = "true" ] && [ -z "$("${NODES[@]}")" ]; then
+            if docker network inspect "k3d-$CLUSTER_NAME" > /dev/null 2>&1; then
+              echo "❌ ERROR: ksail deleted the cluster but left its network k3d-$CLUSTER_NAME behind"
+              exit 1
+            fi
+            echo "✅ The cluster and its network are gone, without a kubeconfig for the cluster"
+          fi
         elif [ "$PROVIDER" = "Docker" ]; then
           "${DELETE_COMMAND[@]}" \
             || echo "⚠️ ksail cluster delete failed (cluster may not have been created)"

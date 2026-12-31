@@ -45,7 +45,8 @@ is supported for K3d, but most other changes require cluster recreation.
 
 Changes are classified into the following categories:
   - In-Place: Applied without disruption
-  - Reboot-Required: Applied but may require node reboots
+  - Reboot-Required: These changes may reboot nodes. Type "yes" at the prompt
+    or pass --yes to apply them. Runs without a terminal on stdin require --yes.
   - Wipe-Required: Requires wiping node partitions (e.g. disk encryption
     migration); requires --force-drain
   - Rolling-Recreate: Nodes are replaced one at a time (e.g. a Talos × Hetzner
@@ -97,7 +98,7 @@ Use --output json to emit a machine-readable diff for CI/MCP consumption.`,
 func newUpdateRunE(
 	cfgManager *ksailconfigmanager.ConfigManager,
 ) func(*cobra.Command, []string) error {
-	runUpdate := lifecycle.WrapHandler(cfgManager, handleUpdateRunE)
+	runUpdate := lifecycle.WrapHandler(cfgManager.ForExistingCluster(), handleUpdateRunE)
 
 	return func(cmd *cobra.Command, args []string) error {
 		routeConfigLoadingProgress(cmd, cfgManager)

@@ -1,9 +1,11 @@
-// Package clidocs checks that every KSail command that the documentation and the VS Code extension use
-// exists. A renamed command broke the extension's AI server for half a year without anyone noticing.
-package clidocs_test
+// Check that every KSail command that the documentation, the VS Code extension and the
+// published GitHub Action use exists. A renamed command broke the extension's AI server for half a year
+// without anyone noticing.
+package main_test
 
 import (
 	"cmp"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -13,6 +15,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/devantler-tech/ksail/v7/docs"
+	"github.com/devantler-tech/ksail/v7/internal/clidocs"
 	"github.com/devantler-tech/ksail/v7/pkg/cli/cmd"
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
@@ -20,20 +24,15 @@ import (
 )
 
 const (
-	repositoryRoot = "../.."
+	repositoryRoot = "."
 	// skill teaches AI assistants how to use KSail.
 	skill = "copilot-plugin/skills/ksail/SKILL.md"
+	// publishedAction is the GitHub Action that other repositories use.
+	publishedAction = ".github/actions/ksail-cluster/action.yml"
 )
 
 var (
-	documentedCommand = regexp.MustCompile("(?m)(?:^[ \t]*|[`$|&;(] *)ksail (-{0,2}[a-z][^\n`]*)")
-	// commandEnd starts a comment, another command or a sentence behind the command.
-	// quotedValue holds words that belong to another program, such as --editor "code --wait".
-	quotedValue = regexp.MustCompile(`"[^"]*"|'[^']*'`)
-	// continuedLine is one command written on two lines.
-	continuedLine  = regexp.MustCompile(`[ \t]*\\\n[ \t]*`)
-	commandEnd     = regexp.MustCompile(`\s+(#|\||&&|>|\\).*|[;)].*|\s{2}.*`)
-	subcommandName = regexp.MustCompile(`^[a-z][a-z-]*$`)
+	subcommandName = regexp.MustCompile(`^[a-zA-Z][a-zA-Z0-9_-]*$`)
 	stringArray    = regexp.MustCompile(`\[("[^\]]*)\]`)
 	quoted         = regexp.MustCompile(`"([^"]*)"`)
 	namedVerb      = regexp.MustCompile(`clusterTargetArgs\("([^"]+)"`)
@@ -41,6 +40,8 @@ var (
 	// skillGroup is one entry of the skill's command list, with the lines that belong to it.
 	skillGroup = regexp.MustCompile("(?m)^- `ksail ([a-z]+)`:(.*(?:\n  .*)*)")
 	skillName  = regexp.MustCompile("`([a-z]+)`")
+	// optionalConfig is how the published action passes --config, before the command's name.
+	optionalConfig = regexp.MustCompile(`\$\{CONFIG:\+--config "\$CONFIG"\} `)
 )
 
 func TestDocumentedCommandsExist(t *testing.T) {
@@ -51,9 +52,11 @@ func TestDocumentedCommandsExist(t *testing.T) {
 
 	err := fs.WalkDir(
 		repository,
-		"docs/src/content",
+		"docs/src",
 		func(path string, _ fs.DirEntry, err error) error {
-			if extension := filepath.Ext(path); extension == ".md" || extension == ".mdx" {
+			// Include the MCP partial and the YAML workflow imported by the CI guide.
+			switch filepath.Ext(path) {
+			case ".md", ".mdx", ".yaml", ".yml":
 				files = append(files, path)
 			}
 
@@ -66,15 +69,44 @@ func TestDocumentedCommandsExist(t *testing.T) {
 	checked := 0
 
 	for _, file := range files {
-		text := continuedLine.ReplaceAllString(read(t, file), " ")
-		for _, match := range documentedCommand.FindAllStringSubmatch(text, -1) {
+		text := read(t, file)
+		if strings.HasPrefix(file, "docs/src/content/docs/cli-flags/") {
+			requireCurrentHelp(t, root, file, text)
+		}
+
+		for _, args := range clidocs.Examples(text) {
 			checked++
 
-			requireCommand(t, root, file, words(match[1]))
+			requireCommand(t, root, file, args)
 		}
 	}
 
 	require.Greater(t, checked, 400, "the search no longer finds the documented commands")
+}
+
+// Flag tables also contain options that no example uses. Compare the entire
+// help block with the same renderer as go generate, without running a command.
+func requireCurrentHelp(t *testing.T, root *cobra.Command, file, text string) {
+	t.Helper()
+
+	if filepath.Base(file) == "index.mdx" {
+		// Generation starts with a fresh root, before any lookups or test-only flag setup.
+		index := docs.RenderCLIIndexPage(cmd.NewRootCmd("dev", "", ""))
+		require.Equal(t, index, text, "%s: run go generate ./docs/...", file)
+
+		return
+	}
+
+	_, title, found := strings.Cut(text, "title: \"ksail ")
+	require.True(t, found, "%s: missing command title", file)
+
+	path, _, _ := strings.Cut(title, "\"")
+	command, rest, err := root.Find(strings.Fields(path))
+	require.NoError(t, err, "%s: %s", file, path)
+	require.Empty(t, rest, "%s: unknown command %s", file, path)
+
+	help := docs.SanitizeHelpText(docs.CaptureHelp(command))
+	require.Contains(t, text, "```text\n"+help+"\n```", "%s: run go generate ./docs/...", file)
 }
 
 // TestSkillListsEveryCommand compares the skill's command list with the commands that KSail shows.
@@ -138,7 +170,8 @@ func TestExtensionCommandsExist(t *testing.T) {
 		for _, match := range stringArray.FindAllStringSubmatch(function, -1) {
 			args := literals(match[1])
 			// An option in second place means that the command is a variable: namedVerb finds its values.
-			if args[0] != "cluster" || len(args) < 2 || strings.HasPrefix(args[1], "-") {
+			if !slices.Contains([]string{"cluster", "project"}, args[0]) || len(args) < 2 ||
+				strings.HasPrefix(args[1], "-") {
 				continue
 			}
 
@@ -170,6 +203,20 @@ func TestExtensionCommandsExist(t *testing.T) {
 	require.GreaterOrEqual(t, checked, 12, "the search no longer finds the extension's commands")
 }
 
+// The action called an old command name, so it failed for everybody who gave it a SOPS key.
+func TestPublishedActionCommandsExist(t *testing.T) {
+	t.Parallel()
+
+	root := newRootCommand()
+	commands := clidocs.Examples(optionalConfig.ReplaceAllString(read(t, publishedAction), ""))
+
+	for _, args := range commands {
+		requireCommand(t, root, publishedAction, args)
+	}
+
+	require.GreaterOrEqual(t, len(commands), 10, "the search no longer finds the action's commands")
+}
+
 // newRootCommand builds every command of KSail. That is slow, so each test does it once.
 func newRootCommand() *cobra.Command {
 	root := cmd.NewRootCmd("1.0.0", "", "")
@@ -178,23 +225,57 @@ func newRootCommand() *cobra.Command {
 	return root
 }
 
+// A small reporter lets the regression tests check the same diagnostics as a real page.
+type reporter interface {
+	Helper()
+	Errorf(format string, args ...any)
+}
+
+type diagnostics struct{ messages []string }
+
+func (*diagnostics) Helper() {}
+
+func (d *diagnostics) Errorf(format string, args ...any) {
+	d.messages = append(d.messages, fmt.Sprintf(format, args...))
+}
+
+func TestInvalidExamples(t *testing.T) {
+	t.Parallel()
+
+	root := newRootCommand()
+
+	const page = "ksail cluster list && ksail workload gen wrong-command\n" +
+		"  run: ksail cluster create  --wrong-flag=foo\n" +
+		"ksail workload exec pod -- echo --not-a-ksail-flag"
+
+	var failures diagnostics
+	for _, args := range clidocs.Examples(page) {
+		requireCommand(&failures, root, "guide.md", args)
+	}
+
+	require.Len(t, failures.messages, 2)
+	require.Contains(t, failures.messages[0], "wrong-command")
+	require.Contains(t, failures.messages[1], "there is no option --wrong-flag")
+}
+
 // requireCommand fails the test unless args name a command with current options.
-func requireCommand(t *testing.T, root *cobra.Command, file string, args []string) {
-	t.Helper()
+func requireCommand(tester reporter, root *cobra.Command, file string, args []string) {
+	tester.Helper()
 
 	line := "ksail " + strings.Join(args, " ")
 
 	command, rest, err := root.Find(args)
 	if err != nil || (command == root && !isFlagOnly(args)) {
-		t.Errorf("%s: %q is not a command", file, line)
+		tester.Errorf("%s: %q is not a command", file, line)
 
 		return
 	}
 
-	operand := requireOptions(t, file+": "+strconv.Quote(line), command, rest)
-	if command.HasSubCommands() && subcommandName.MatchString(operand) &&
-		(!command.Runnable() || command.ValidateArgs([]string{operand}) != nil) {
-		t.Errorf("%s: %q: there is no %q", file, line, operand)
+	operand := requireOptions(tester, file+": "+strconv.Quote(line), command, rest)
+	// KSail's groups take subcommands, even when RunE prints help and
+	// Cobra's default argument validator would accept an arbitrary word.
+	if command.HasSubCommands() && subcommandName.MatchString(operand) {
+		tester.Errorf("%s: %q: there is no %q", file, line, operand)
 	}
 }
 
@@ -206,12 +287,12 @@ func isFlagOnly(args []string) bool {
 // requireOptions fails the test for an unknown or outdated option. It returns the first word that is
 // neither an option nor the value of one.
 func requireOptions(
-	t *testing.T,
+	tester reporter,
 	where string,
 	command *cobra.Command,
 	args []string,
 ) string {
-	t.Helper()
+	tester.Helper()
 
 	operand := ""
 
@@ -232,13 +313,13 @@ func requireOptions(
 
 		flag := option(command, name)
 		if flag == nil {
-			t.Errorf("%s: there is no option %s", where, name)
+			tester.Errorf("%s: there is no option %s", where, name)
 
 			continue
 		}
 
 		if outdated := deprecation(flag, name); outdated != "" {
-			t.Errorf("%s: %s is outdated: %s", where, name, outdated)
+			tester.Errorf("%s: %s is outdated: %s", where, name, outdated)
 		}
 
 		if takesNext(flag, name) && !hasValue && len(args) > 0 {
@@ -273,13 +354,6 @@ func deprecation(flag *pflag.Flag, name string) string {
 // takesNext tells whether the next word is the option's value. In -n5, the value is in the same word.
 func takesNext(flag *pflag.Flag, name string) bool {
 	return flag.NoOptDefVal == "" && (strings.HasPrefix(name, "--") || len(name) == 2)
-}
-
-// words splits a documented command and leaves out what follows it.
-func words(line string) []string {
-	line = quotedValue.ReplaceAllString(line, "value")
-
-	return strings.Fields(commandEnd.ReplaceAllString(line, ""))
 }
 
 func option(command *cobra.Command, name string) *pflag.Flag {

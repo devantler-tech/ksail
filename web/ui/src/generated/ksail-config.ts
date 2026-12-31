@@ -93,13 +93,13 @@ export interface KSailClusterConfiguration {
        */
       loadBalancer?: "Default" | "Enabled" | "Disabled";
       /**
-       * CertManager controls whether cert-manager is installed (Enabled or Disabled).
+       * CertManager controls whether cert-manager is installed.
        */
-      certManager?: "Enabled" | "Disabled";
+      certManager?: boolean;
       /**
-       * Container-image signature verification scaffolding for all distributions: Talos scaffolds an ImageVerificationConfig document (1.13+); Vanilla/Kind injects a containerd verifier plugin patch; K3s/K3d scaffolds a containerd config template and mounts it into node containers. Requires verifier binaries (and typically policy) in the node image bin_dir. Disabled skips it.
+       * Container-image signature verification scaffolding for all distributions: Talos scaffolds an ImageVerificationConfig document (1.13+); Vanilla/Kind injects a containerd verifier plugin patch; K3s/K3d scaffolds a containerd config template and mounts it into node containers. Requires verifier binaries (and typically policy) in the node image bin_dir. Set false to skip it.
        */
-      imageVerification?: "Enabled" | "Disabled";
+      imageVerification?: boolean;
       /**
        * PolicyEngine selects the policy engine to install: None, Kyverno, or Gatekeeper.
        */
@@ -197,7 +197,7 @@ export interface KSailClusterConfiguration {
        * @deprecated
        * Deprecated. Use autoscaler.node.enabled instead. Do not set both nodeAutoscaling and autoscaler.
        */
-      nodeAutoscaling?: "Enabled" | "Disabled";
+      nodeAutoscaling?: boolean;
       /**
        * Pod and node autoscaling configuration (supersedes deprecated nodeAutoscaling)
        */
@@ -209,20 +209,20 @@ export interface KSailClusterConfiguration {
           /**
            * Horizontal controls Horizontal Pod Autoscaler (HPA) support.
            */
-          horizontal?: "Enabled" | "Disabled";
+          horizontal?: boolean;
           /**
            * Vertical controls Vertical Pod Autoscaler (VPA) support.
            */
-          vertical?: "Enabled" | "Disabled";
+          vertical?: boolean;
         };
         /**
          * Node configures node-level autoscaling via the Cluster Autoscaler.
          */
         node?: {
           /**
-           * Whether the Cluster Autoscaler is installed to manage worker node counts dynamically (Enabled or Disabled). A YAML boolean is accepted as an alias (true=Enabled, false=Disabled).
+           * Enabled installs the Cluster Autoscaler to manage worker node counts dynamically.
            */
-          enabled?: "Enabled" | "Disabled";
+          enabled?: boolean;
           /**
            * Pools defines the node pools the Cluster Autoscaler may scale (Hetzner only).
            */
@@ -316,6 +316,10 @@ export interface KSailClusterConfiguration {
        * Path to tar archive with container images to import after cluster creation but before component installation
        */
       importImages?: string;
+      /**
+       * Check live provider data on each operator poll. Off by default.
+       */
+      experimentalLiveDrift?: boolean;
       /**
        * Number of control-plane nodes to create for the cluster (provider/distribution-agnostic)
        */
@@ -460,7 +464,7 @@ export interface KSailClusterConfiguration {
         /**
          * DEPRECATED: use spec.cluster.imageVerification instead
          */
-        imageVerification?: "Enabled" | "Disabled";
+        imageVerification?: boolean;
         /**
          * DrainTimeout is the per-node pod-eviction budget for rolling node drains during
          * `cluster update` (rolling reboot and Hetzner server-type rolling-recreate). When
@@ -504,7 +508,7 @@ export interface KSailClusterConfiguration {
          */
         experimentalControlPlaneUpgrade?: boolean;
         /**
-         * Experimental: allow cluster update to create managed node groups added to eksctl.yaml. Default false. Requires verified cluster ownership; removals and instance-type changes still require recreation. Pending live EKS validation.
+         * Experimental: allow cluster update to create managed node groups added to eks.yaml. Default false. Requires verified cluster ownership; removals and instance-type changes still require recreation. Pending live EKS validation.
          */
         experimentalManagedNodegroupCreation?: boolean;
         /**
@@ -543,8 +547,8 @@ export interface KSailClusterConfiguration {
          */
         location?: string;
         /**
-         * NetworkName is the name of the private network to create or use.
-         * If empty, a network named "<cluster-name>-network" will be created.
+         * NetworkName is the network name that the cloud controller and the CSI driver use.
+         * Leave it empty: the servers always join "<cluster-name>-network".
          */
         networkName?: string;
         /**
@@ -599,18 +603,18 @@ export interface KSailClusterConfiguration {
         floatingIPLocation?: string;
         /**
          * IngressFirewall controls the Talos OS-level ingress firewall configuration.
-         * When Enabled (default), KSail generates NetworkDefaultActionConfig and NetworkRuleConfig
+         * When true (default), KSail generates NetworkDefaultActionConfig and NetworkRuleConfig
          * documents as Talos machine config patches, providing defense-in-depth at the node level
          * independent of the Hetzner Cloud Firewall.
          * See: https://www.talos.dev/latest/talos-guides/network/ingress-firewall/
          */
-        ingressFirewall?: "Enabled" | "Disabled";
+        ingressFirewall?: boolean;
         /**
          * Maximum total Hetzner servers allowed for this cluster — the account/project quota. Validation rejects configs whose reachable total (control-planes + workers + pool capacity clamped by autoscaler.node.maxNodesTotal when set) exceeds it. Set to 0 to use the default limit of 10
          */
         serverLimit?: number;
         /**
-         * CIDR blocks allowed to access the public Kubernetes API on control-plane nodes and public Talos API on every node. For Vanilla and K3s on Hetzner the same blocks also gate SSH (22) and the Kubernetes API (6443) used to bootstrap nodes, so include the address of the machine running ksail. Private worker Talos API access from the cluster network remains enabled. When empty defaults to 0.0.0.0/0 and ::/0 (open to all IPv4 and IPv6).
+         * CIDR blocks allowed to access the public Kubernetes API on control-plane nodes and public Talos API on every node. Talos nodes retain access to both APIs over the private cluster network. For Vanilla and K3s on Hetzner the same blocks also gate SSH (22) and the Kubernetes API (6443) used to bootstrap nodes, so include the address of the machine running ksail. When empty defaults to 0.0.0.0/0 and ::/0 (open to all IPv4 and IPv6).
          */
         allowedCidrs?: string[];
         /**
@@ -903,15 +907,15 @@ export interface KSailClusterConfiguration {
        */
       validation?: {
         /**
-         * Additional Kubernetes kinds to skip during 'ksail workload validate' (Secrets are skipped by default via --skip-secrets). Use for CRDs whose CRDs-catalog schema is stale or missing, which kubeconform would otherwise reject.
+         * Additional Kubernetes kinds to skip during 'ksail workload validate' (Secrets are skipped by default via --skip-secrets). Use for CRDs whose CRDs-catalog schema is stale, or missing when --ignore-missing-schemas=false.
          */
         skipKinds?: string[];
         /**
-         * Additional kubeconform schema locations (local directories or URL templates) for 'ksail workload validate'. Consulted after built-in Kubernetes schemas but before the CRDs-catalog, so CRDs with missing or stale catalogue entries can be validated against a supplied schema instead of being skipped via skipKinds. A directory is searched using kubeconform's default '{{.ResourceKind}}{{.KindSuffix}}.json' layout; a URL/path template (e.g. 'schemas/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json') is used verbatim. Merged with --schema-location.
+         * Additional kubeconform schema locations (local directories or URL templates) for 'ksail workload validate'. Consulted after built-in Kubernetes schemas but before the CRDs-catalog, so CRDs with missing or stale catalogue entries can be validated against a supplied schema instead of being skipped via skipKinds. A directory is searched with kubeconform's folder layout, for example 'schemas/master-standalone/role-rbac-v1.json'. For files directly in a directory, give the path template 'schemas/{{.ResourceKind}}{{.KindSuffix}}.json'. A URL/path template (e.g. 'schemas/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json') is used verbatim. Merged with --schema-location.
          */
         schemaLocations?: string[];
         /**
-         * Render HelmReleases (Kustomize + Helm) before 'ksail workload validate' so the actually-applied manifests are validated rather than the opaque HelmRelease CR. Charts are resolved from the OCIRepository/HelmRepository sources in the same directory and rendered in-process; releases that cannot be rendered offline fall back to validating the CR. Defaults to true. Override per-run with --skip-helm-render.
+         * Render HelmReleases (Kustomize + Helm) before 'ksail workload validate' so the actually-applied manifests are validated rather than the opaque HelmRelease CR. Charts are resolved from the OCIRepository/HelmRepository sources in the same kustomization, or in another one under the validated path, and rendered in-process; releases that cannot be rendered offline fall back to validating the CR. Defaults to true. Override per-run with --skip-helm-render.
          */
         helmRender?: boolean;
         /**

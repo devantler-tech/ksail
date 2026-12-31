@@ -229,6 +229,7 @@ func releaseReplayAssets(t *testing.T, directory string, installer, crd []byte) 
 		"ksail-desktop_1.2.3_linux_amd64.tar.gz",
 		"ksail-desktop_1.2.3_windows_amd64.zip",
 		"ksail_1.2.3.vsix",
+		"ksail.json",
 	}
 
 	assets := make([]map[string]any, 0, len(names))
@@ -451,6 +452,7 @@ func releaseReplayDependencies() map[string]string {
 		"cli-build":        "validate-release-ref",
 		"vscode-extension": "validate-release-ref", "desktop-macos": "validate-release-ref",
 		"vscode-marketplace": "validate-release-ref",
+		"open-vsx":           "validate-release-ref",
 		"desktop":            "validate-release-ref", "operator-chart": "goreleaser",
 		"mcp-publish": "goreleaser", "pages-build": "validate-release-ref",
 		"pages-deploy": "goreleaser", "publish-release": "goreleaser",

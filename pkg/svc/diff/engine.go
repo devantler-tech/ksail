@@ -24,6 +24,11 @@ const EKSLoadBalancerControllerField = "cluster.eks.experimentalAWSLoadBalancerC
 //nolint:gosec // G101 false positive: a diff key, not a credential.
 const RegistryCredentialField = "cluster.localRegistry.credentials"
 
+// LocalRegistryField is the diff key for a configured local registry whose container does not
+// exist. Reconciliation uses the same constant so field renames cannot silently disconnect
+// detection from application.
+const LocalRegistryField = "cluster.localRegistry"
+
 // FluxVerifyField is the diff key for artifact signature verification on the
 // flux-system OCIRepository. Reconciliation uses the same constant so field
 // renames cannot silently disconnect detection from application.
@@ -242,6 +247,28 @@ func (e *Engine) CheckFluxVerify(
 		clusterupdate.ChangeCategoryInPlace)
 }
 
+// CheckLocalRegistry records an in-place change when the configured local registry does not exist.
+// The structural diff cannot see that: no cluster API shows the registry, so an empty baseline
+// means "unknown" there. The change comes first, because the GitOps engine delivers from the
+// registry and is set up after it.
+func (e *Engine) CheckLocalRegistry(
+	missing bool,
+	address string,
+	result *clusterupdate.UpdateResult,
+) {
+	if !missing {
+		return
+	}
+
+	result.InPlaceChanges = append([]clusterupdate.Change{{
+		Field:    LocalRegistryField,
+		OldValue: "missing",
+		NewValue: address,
+		Category: clusterupdate.ChangeCategoryInPlace,
+		Reason:   "the registry can be created beside the running cluster",
+	}}, result.InPlaceChanges...)
+}
+
 // CheckRegistryCredential appends an in-place change when the credential in the
 // KSail-managed registry Secret has drifted from the one the resolved
 // configuration would write. This is what makes a credential-only rotation
@@ -308,6 +335,26 @@ func (e *Engine) CheckChartValues(
 			"the %s release can be upgraded in-place to the values this KSail version renders",
 			component,
 		),
+	})
+}
+
+// CheckStoppedWorkloads appends an in-place change under field when workloads of an installed
+// KSail-managed component are gone from the cluster or scaled to 0 (ksail#9462).
+func (e *Engine) CheckStoppedWorkloads(
+	field, component string,
+	stopped []string,
+	result *clusterupdate.UpdateResult,
+) {
+	if len(stopped) == 0 {
+		return
+	}
+
+	routeChange(result, clusterupdate.Change{
+		Field:    field,
+		OldValue: strings.Join(stopped, ", ") + " not running",
+		NewValue: "running",
+		Category: clusterupdate.ChangeCategoryInPlace,
+		Reason:   fmt.Sprintf("the %s release can be installed again in-place", component),
 	})
 }
 

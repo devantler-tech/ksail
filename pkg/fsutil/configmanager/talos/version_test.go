@@ -1,6 +1,7 @@
 package talos_test
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/devantler-tech/ksail/v7/pkg/apis/cluster/v1alpha1"
@@ -13,8 +14,8 @@ import (
 // (<= 1.35) is older than the built-in default, used to exercise capping.
 const pinnedTalos112 = "v1.12.4"
 
-// TestResolveClusterVersionContract preserves explicit ISO release contracts and
-// the default behavior for providers that do not boot Hetzner ISOs.
+// TestResolveClusterVersionContract preserves explicit version pins and the
+// existing defaults for providers other than Docker.
 func TestResolveClusterVersionContract(t *testing.T) {
 	t.Parallel()
 
@@ -42,7 +43,12 @@ func TestResolveClusterVersionContract(t *testing.T) {
 			iso:      123456,
 			version:  "v1.14.0-alpha.2",
 		},
-		{name: "Docker ignores ISO", provider: v1alpha1.ProviderDocker, iso: 123456},
+		{
+			name:     "pinned Docker ignores ISO",
+			provider: v1alpha1.ProviderDocker,
+			iso:      123456,
+			version:  "1.13.2",
+		},
 		{name: "Omni ignores ISO", provider: v1alpha1.ProviderOmni, iso: 123456},
 	}
 	for _, testCase := range tests {
@@ -61,6 +67,44 @@ func TestResolveClusterVersionContract(t *testing.T) {
 			assert.Equal(t, expected.String(), contract.String())
 		})
 	}
+}
+
+func TestResolveClusterVersionContractUnpinnedDocker(t *testing.T) {
+	t.Parallel()
+
+	tagged, ok := strings.CutPrefix(talos.DefaultTalosImage, "ghcr.io/siderolabs/talos:")
+	require.True(t, ok, "the embedded Docker image must specify a tag")
+
+	tag, _, _ := strings.Cut(tagged, "@")
+	require.NotEmpty(t, tag)
+	want, err := talos.ParseVersionContract(tag)
+	require.NoError(t, err)
+
+	cluster := v1alpha1.NewCluster()
+	cluster.Spec.Cluster.Distribution = v1alpha1.DistributionTalos
+	cluster.Spec.Cluster.Provider = v1alpha1.ProviderDocker
+
+	got, err := talos.ResolveClusterVersionContract(cluster)
+	require.NoError(t, err)
+	assert.Equal(t, want.String(), got.String())
+
+	cluster.Spec.Cluster.Talos.Version = " \t"
+	cluster.Spec.Cluster.Talos.ISO = 123456
+	got, err = talos.ResolveClusterVersionContract(cluster)
+	require.NoError(t, err)
+	assert.Equal(t, want.String(), got.String())
+}
+
+func TestResolveClusterVersionContractRejectsUnpinnedCustomHetznerISO(t *testing.T) {
+	t.Parallel()
+
+	cluster := v1alpha1.NewCluster()
+	cluster.Spec.Cluster.Provider = v1alpha1.ProviderHetzner
+	cluster.Spec.Cluster.Talos.ISO = 123456
+	cluster.Spec.Cluster.Talos.Version = " \t"
+
+	_, err := talos.ResolveClusterVersionContract(cluster)
+	require.ErrorIs(t, err, v1alpha1.ErrTalosCustomISOVersionRequired)
 }
 
 func TestParseVersionContract(t *testing.T) {
@@ -109,7 +153,7 @@ var resolveKubernetesVersionCases = []struct {
 		want: talos.DefaultKubernetesVersion,
 	},
 	{
-		// Talos 1.12 supports Kubernetes <= 1.35, so the 1.36 default is capped.
+		// Talos 1.12 supports Kubernetes <= 1.35, so the default is capped.
 		name:        "default capped for older pinned talos",
 		pinnedTalos: pinnedTalos112,
 		want:        "1.35.0",
@@ -120,14 +164,20 @@ var resolveKubernetesVersionCases = []struct {
 		want:        "1.35.0",
 	},
 	{
-		// Talos 1.13 supports Kubernetes <= 1.36, so the 1.37 default is capped.
-		name:        "default capped for the previous talos minor",
+		// Talos 1.13 supports Kubernetes <= 1.36, so the default is capped.
+		name:        "default capped for Talos 1.13",
 		pinnedTalos: "v1.13.2",
 		want:        "1.36.0",
 	},
 	{
+		// Talos 1.14 supports Kubernetes <= 1.37, so the default is capped.
+		name:        "default capped for Talos 1.14",
+		pinnedTalos: "v1.14.9",
+		want:        "1.37.0",
+	},
+	{
 		name:        "default kept when pinned talos supports it",
-		pinnedTalos: "v1.14.6",
+		pinnedTalos: "v1.15.0",
 		want:        talos.DefaultKubernetesVersion,
 	},
 	{

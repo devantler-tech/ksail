@@ -137,6 +137,7 @@ func TestReleaseConfigTestsCoverEveryReader(t *testing.T) {
 	t.Parallel()
 
 	root := filepath.Join("..", "..")
+	references := releaseFileReferences()
 	readers := 0
 
 	err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, walkErr error) error {
@@ -166,7 +167,7 @@ func TestReleaseConfigTestsCoverEveryReader(t *testing.T) {
 
 		relative = filepath.ToSlash(relative)
 
-		file := namedReleaseFile(t, path)
+		file := namedReleaseFile(t, path, references)
 		if file == "" {
 			return nil
 		}
@@ -188,33 +189,58 @@ func TestReleaseConfigTestsCoverEveryReader(t *testing.T) {
 	assert.Positive(t, readers, "no Go file names a release file, so this check examined nothing")
 }
 
+type releaseFileReference struct {
+	file string
+	name string
+}
+
+// Resolve the names once for the repository walk, in releaseConfigFiles order.
+func releaseFileReferences() []releaseFileReference {
+	var references []releaseFileReference
+
+	for _, file := range releaseConfigFiles() {
+		names := []string{filepath.Base(file)}
+
+		switch {
+		case strings.HasPrefix(names[0], "action.y"):
+			names = []string{filepath.Base(filepath.Dir(file))}
+		case names[0] == "cd.yaml":
+			// Whole path or last path element, so "abcd.yaml" does not count.
+			names = []string{"workflows/cd.yaml", "\"cd.yaml\""}
+		}
+
+		for _, name := range names {
+			references = append(references, releaseFileReference{file: file, name: name})
+		}
+	}
+
+	return references
+}
+
 // namedReleaseFile returns the first release file that a non-comment line of a Go file names.
-func namedReleaseFile(t *testing.T, path string) string {
+func namedReleaseFile(t *testing.T, path string, references []releaseFileReference) string {
 	t.Helper()
 
 	content, err := os.ReadFile(path) //nolint:gosec // The path comes from walking this repository.
 	require.NoError(t, err)
 
-	for line := range strings.Lines(string(content)) {
+	// Most files name no release file, so only check comments and line order on a hit.
+	source := string(content)
+
+	if !slices.ContainsFunc(references, func(ref releaseFileReference) bool {
+		return strings.Contains(source, ref.name)
+	}) {
+		return ""
+	}
+
+	for line := range strings.Lines(source) {
 		if strings.HasPrefix(strings.TrimSpace(line), "//") {
 			continue
 		}
 
-		for _, file := range releaseConfigFiles() {
-			names := []string{filepath.Base(file)}
-
-			switch {
-			case strings.HasPrefix(names[0], "action.y"):
-				names = []string{filepath.Base(filepath.Dir(file))}
-			case names[0] == "cd.yaml":
-				// Whole path or last path element, so "abcd.yaml" does not count.
-				names = []string{"workflows/cd.yaml", "\"cd.yaml\""}
-			}
-
-			for _, name := range names {
-				if strings.Contains(line, name) {
-					return file
-				}
+		for _, ref := range references {
+			if strings.Contains(line, ref.name) {
+				return ref.file
 			}
 		}
 	}

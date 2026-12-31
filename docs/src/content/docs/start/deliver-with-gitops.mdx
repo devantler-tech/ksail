@@ -21,15 +21,15 @@ workflow KSail is built around, and the one that scales from your laptop to prod
 ```mermaid
 flowchart TD
     accTitle: The GitOps loop
-    accDescr: You edit manifests under k8s/. ksail workload push compiles them and pushes an OCI artifact. ksail workload reconcile tells the GitOps engine to pull and apply it. Flux or ArgoCD applies the change, and the loop starts again with your next edit.
+    accDescr: You edit manifests under k8s/. ksail workload push packages them and pushes an OCI artifact. ksail workload reconcile tells the GitOps engine to pull and apply it. Flux or ArgoCD applies the change, and the loop starts again with your next edit.
 
-    Edit["edit k8s/"] --> Push["ksail workload push<br/>compile + push OCI artifact"]
+    Edit["edit k8s/"] --> Push["ksail workload push<br/>package + push OCI artifact"]
     Push --> Reconcile["ksail workload reconcile<br/>tell the engine<br/>to pull & apply"]
     Reconcile --> Apply["Flux/ArgoCD applies"]
     Apply --> Edit
 ```
 
-- **`ksail workload push`** compiles your source directory and pushes it as an OCI artifact to a registry.
+- **`ksail workload push`** packages your source directory and pushes it as an OCI artifact to a registry.
 - **`ksail workload reconcile`** triggers the in-cluster GitOps engine to pull that artifact and apply it.
 
 ## 1. Initialize a GitOps project
@@ -43,7 +43,8 @@ ksail project init \
   --local-registry localhost:5050
 ```
 
-This scaffolds a `ksail.yaml` with a GitOps engine and a local OCI registry already wired up:
+This configures Flux and a local OCI registry. KSail uses `k8s` as the source directory
+by default, so it leaves `spec.workload.sourceDirectory` out of `ksail.yaml`.
 
 ```yaml
 # ksail.yaml (excerpt)
@@ -57,8 +58,6 @@ spec:
     gitOpsEngine: Flux
     localRegistry:
       registry: localhost:5050
-  workload:
-    sourceDirectory: k8s
 ```
 
 ## 2. Create the cluster
@@ -77,7 +76,7 @@ Add `nginx.yaml` and list it in `kustomization.yaml`, both under `k8s/`, exactly
 belongs in one, and it deploys only the files that `kustomization.yaml` lists. Then:
 
 ```bash
-ksail workload push        # compile k8s/ and push the OCI artifact
+ksail workload push        # package k8s/ and push the OCI artifact
 ksail workload reconcile   # tell Flux to pull and apply it
 ```
 
@@ -96,7 +95,7 @@ The same project can describe many clusters. Keep a second config — say `ksail
 with `--config`:
 
 ```bash
-# Validate the prod config's manifests offline — no cluster needed
+# Validate the prod config's manifests without a cluster
 ksail --config ksail.prod.yaml workload validate
 
 # Deliver to prod
@@ -108,9 +107,9 @@ ksail --config ksail.prod.yaml workload reconcile
 environment. See the [Multi-Environment guide](/guides/multi-environment/) for the full pattern.
 
 :::tip[Validate before you ship]
-`ksail workload validate` and `ksail workload scan` check your manifests — schema validation, Flux
-variable substitution, and security posture — **fully offline, without a cluster**. They make an ideal CI
-gate. See [Workload Management](/guides/workload-management/) and [CI/CD Integration](/guides/cicd-integration/).
+`ksail workload validate` and `ksail workload scan` check your manifests without a cluster by default.
+They may need network access for schemas, Helm charts or Kubescape policies. See [Workload Management](/guides/workload-management/)
+and [CI/CD Integration](/guides/cicd-integration/).
 :::
 
 ## What's next

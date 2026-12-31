@@ -52,7 +52,8 @@ func assertUnavailableISOPreservesNode(t *testing.T, role string, status int) {
 	})
 
 	err := provisioner.RollingReplaceSingleNodeForTest(
-		t.Context(), clientset, newMembershipCloud(transport), "scale-cluster", role, server,
+		t.Context(), clientset, newPoolServerHarness().storage,
+		newMembershipCloud(transport), "scale-cluster", role, server,
 	)
 
 	require.ErrorContains(t, err, "ISO")
@@ -107,6 +108,7 @@ func TestRollingReplaceSingleNode_RemainingPrerequisitesPreserveNode(t *testing.
 			err := provisioner.RollingReplaceSingleNodeForTest(
 				t.Context(),
 				clientset,
+				newPoolServerHarness().storage,
 				newMembershipCloud(transport),
 				"scale-cluster",
 				talosprovisioner.RoleControlPlane,

@@ -1,0 +1,13 @@
+# Grants the pinned synchronization job contents write on KSail to bring the
+# Dependabot Go branch up to date with a signed merge. The regeneration workflow
+# will call this revision in a separate wiring change.
+issuer: https://token.actions.githubusercontent.com
+# Git forbids `:` in ref names, so this matches only branches under the prefix.
+subject_pattern: repo:devantler-tech/ksail:ref:refs/heads/dependabot/go_modules/[^:]+
+claim_pattern:
+  repository_owner_id: "178524219"
+  event_name: workflow_dispatch
+  workflow_ref: devantler-tech/ksail/\.github/workflows/regenerate-go-notices\.yaml@refs/heads/dependabot/go_modules/[^:]+
+  job_workflow_ref: devantler-tech/ksail/\.github/workflows/synchronize-go-notices\.yaml@05ac855d6960b8b7fd68197bd108b246bafa8cae
+permissions:
+  contents: write

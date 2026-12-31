@@ -142,13 +142,24 @@ func (m *ManagerImpl) UpdateTargetRevision(
 }
 
 // GetCurrentTargetRevision returns the Application's current targetRevision.
-// Returns empty string if the Application does not exist.
+// It returns an empty string if the Application is missing or has no explicit revision.
 func (m *ManagerImpl) GetCurrentTargetRevision(
 	ctx context.Context,
 	applicationName string,
 ) (string, error) {
+	revision, _, err := m.GetApplicationRevision(ctx, applicationName)
+
+	return revision, err
+}
+
+// GetApplicationRevision returns the Application's targetRevision and whether
+// the Application exists. An existing Application may have an empty revision.
+func (m *ManagerImpl) GetApplicationRevision(
+	ctx context.Context,
+	applicationName string,
+) (string, bool, error) {
 	if ctx == nil {
-		return "", errNilContext
+		return "", false, errNilContext
 	}
 
 	name := applicationName
@@ -161,27 +172,27 @@ func (m *ManagerImpl) GetCurrentTargetRevision(
 		Get(ctx, name, metav1.GetOptions{})
 	if err != nil {
 		if apierrors.IsNotFound(err) {
-			return "", nil
+			return "", false, nil
 		}
 
-		return "", fmt.Errorf("get Argo CD Application %s: %w", name, err)
+		return "", false, fmt.Errorf("get Argo CD Application %s: %w", name, err)
 	}
 
-	rev, found, err := unstructured.NestedString(
+	revision, _, err := unstructured.NestedString(
 		obj.Object,
 		"spec",
 		"source",
 		"targetRevision",
 	)
 	if err != nil {
-		return "", fmt.Errorf("read targetRevision from Argo CD Application %s: %w", name, err)
+		return "", false, fmt.Errorf(
+			"read targetRevision from Argo CD Application %s: %w",
+			name,
+			err,
+		)
 	}
 
-	if !found {
-		return "", nil
-	}
-
-	return rev, nil
+	return revision, true, nil
 }
 
 func (m *ManagerImpl) ensureNamespace(ctx context.Context, name string) error {

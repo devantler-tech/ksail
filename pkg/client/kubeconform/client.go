@@ -170,6 +170,8 @@ func (c *Client) validateData(
 			return fmt.Errorf("%w", ctx.Err())
 		}
 
+		opts.Unchecked.add(results, opts.SkipKinds)
+
 		return c.processResults(results, opts.Attribution)
 	})
 }
@@ -313,6 +315,8 @@ type ValidationOptions struct {
 	// a multi-layer render points at the originating layer. A nil map (the default)
 	// disables attribution and leaves failure messages unchanged.
 	Attribution map[string]string
+	// Unchecked optionally collects the resources that were skipped because no schema was found.
+	Unchecked *UncheckedResources
 }
 
 // Refreshing reports whether these options belong to an explicit schema refresh session.

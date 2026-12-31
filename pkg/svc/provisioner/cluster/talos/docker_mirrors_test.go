@@ -39,6 +39,7 @@ func TestAddedDockerNodeUsesTheMirrorsOfTheCluster(t *testing.T) {
 			Username: "control-plane-user", Password: "secret",
 		},
 		{Host: "quay.io", Endpoints: []string{"https://removed.example.com"}},
+		{Host: "localhost:5050", Endpoints: []string{"http://mirrored-local-registry:5000"}},
 	}))
 
 	project, err := talosconfigmanager.NewDefaultConfigsWithPatches([]talosconfigmanager.Patch{
@@ -61,6 +62,9 @@ func TestAddedDockerNodeUsesTheMirrorsOfTheCluster(t *testing.T) {
 		assert.Equal(t, []string{"http://mirrored-ghcr.io:5000"},
 			registries.RegistryMirrors["ghcr.io"].MirrorEndpoints)
 		assert.NotContains(t, registries.RegistryMirrors, "quay.io")
+		require.Contains(t, registries.RegistryMirrors, "localhost:5050", "the local registry")
+		assert.Equal(t, []string{"http://mirrored-local-registry:5000"},
+			registries.RegistryMirrors["localhost:5050"].MirrorEndpoints)
 		assert.NotContains(t, registries.RegistryConfig, "ghcr.io")
 	}
 
