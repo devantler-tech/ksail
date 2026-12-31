@@ -1189,6 +1189,36 @@ func (p *Provisioner) diffConfig(
 		return nil, formatErr
 	}
 
+	appendNodeCountChanges(oldSpec, newSpec, result)
+	p.appendInPlaceMachineConfigDrift(ctx, name, result)
+
+	err := p.appendOmniScalingChanges(ctx, name, oldSpec, newSpec, result)
+	if err != nil {
+		return result, err
+	}
+
+	err = p.appendAutoscalerTemplateDrift(ctx, result)
+	if err != nil {
+		return result, err
+	}
+
+	// Live floating-IP drift must be part of DiffConfig because the CLI uses this
+	// result as its preflight gate. Detecting it only inside Update is unreachable
+	// when floatingIPEnabled is the sole desired change: the CLI would otherwise
+	// report "No changes detected" and never call Update (#5947).
+	err = p.mergeFloatingIPChanges(ctx, name, result)
+	if err != nil {
+		return result, err
+	}
+
+	return result, nil
+}
+
+// appendNodeCountChanges adds a new number of control planes or workers.
+func appendNodeCountChanges(
+	oldSpec, newSpec *v1alpha1.ClusterSpec,
+	result *clusterupdate.UpdateResult,
+) {
 	// Compare control plane count
 	if oldSpec.ControlPlanes != newSpec.ControlPlanes {
 		result.InPlaceChanges = append(result.InPlaceChanges, clusterupdate.Change{
@@ -1210,24 +1240,6 @@ func (p *Provisioner) diffConfig(
 			Reason:   "worker nodes can be added/removed via provider",
 		})
 	}
-
-	p.appendInPlaceMachineConfigDrift(ctx, name, result)
-
-	err := p.appendAutoscalerTemplateDrift(ctx, result)
-	if err != nil {
-		return result, err
-	}
-
-	// Live floating-IP drift must be part of DiffConfig because the CLI uses this
-	// result as its preflight gate. Detecting it only inside Update is unreachable
-	// when floatingIPEnabled is the sole desired change: the CLI would otherwise
-	// report "No changes detected" and never call Update (#5947).
-	err = p.mergeFloatingIPChanges(ctx, name, result)
-	if err != nil {
-		return result, err
-	}
-
-	return result, nil
 }
 
 // appendAutoscalerTemplateDrift detects drift between the rendered worker
