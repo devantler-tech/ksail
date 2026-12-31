@@ -38,7 +38,9 @@ var (
 		"an earlier download from this server took too long, so KSail does not ask it again in this run",
 	)
 	errSchemaDownloadStatus = errors.New("unexpected answer")
-	errSchemaRetryDeferred  = errors.New("the server asked to wait beyond the remaining download time")
+	errSchemaRetryDeferred  = errors.New(
+		"the server asked to wait beyond the remaining download time",
+	)
 )
 
 // slowServers remembers which servers did not finish a download in time. Without it, every type, file
