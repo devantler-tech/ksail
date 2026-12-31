@@ -212,6 +212,15 @@ func convertString(val reflect.Value) any {
 		return nil
 	}
 
+	if IsBinaryToggle(val.Type()) {
+		if str == ToggleEnabled || str == ToggleDisabled {
+			return str == ToggleEnabled
+		}
+
+		// Defer invalid values to the type's MarshalJSON for a useful error.
+		return val.Interface()
+	}
+
 	return str
 }
 
