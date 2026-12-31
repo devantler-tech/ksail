@@ -33,7 +33,7 @@ jobs:
       contents: read
       pull-requests: read
       id-token: write
-    uses: devantler-tech/ksail/.github/workflows/synchronize-go-notices.yaml@05ac855d6960b8b7fd68197bd108b246bafa8cae
+    uses: devantler-tech/ksail/.github/workflows/synchronize-go-notices.yaml@53139539e0e1cb3375e61c5118f044f1e39eca24
 
   regenerate:
     name: 🧾 Regenerate notices
