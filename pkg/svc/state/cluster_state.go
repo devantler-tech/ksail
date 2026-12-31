@@ -22,7 +22,8 @@ const (
 	specFileName = "spec.json"
 	// clusterSpecVersion is the format of spec.json that this KSail writes, and the newest it reads.
 	// A file without a version was saved before the format had one and counts as version 0.
-	clusterSpecVersion = 1
+	// Version 2 writes on/off switches as booleans. Version 1 used Enabled and Disabled.
+	clusterSpecVersion = 2
 	// dirPermissions is the permission mode for state directories.
 	dirPermissions = 0o700
 	// filePermissions is the permission mode for state files.
@@ -40,8 +41,8 @@ var ErrInvalidClusterName = errors.New(
 	"invalid cluster name: must not contain path separators or '..'",
 )
 
-// persistedClusterSpec is the content of spec.json. The version sits beside the fields of the spec, so
-// a KSail from before the version still reads the file.
+// persistedClusterSpec keeps the version beside the spec fields so readers
+// can check it before decoding fields whose types may have changed.
 type persistedClusterSpec struct {
 	*v1alpha1.ClusterSpec
 

@@ -245,7 +245,11 @@ func fieldTableRow(
 	fieldDocs FieldDocs,
 ) string {
 	defaultVal := "–"
-	if tagDefault := field.Tag.Get("default"); tagDefault != "" {
+
+	if v1alpha1.IsBinaryToggle(field.Type) {
+		value, _ := reflect.TypeAssert[v1alpha1.Defaulter](reflect.New(field.Type))
+		defaultVal = fmt.Sprintf("`%t`", fmt.Sprint(value.Default()) == v1alpha1.ToggleEnabled)
+	} else if tagDefault := field.Tag.Get("default"); tagDefault != "" {
 		defaultVal = "`" + tagDefault + "`"
 	} else if value, ok := reflect.TypeAssert[interface{ Default() any }](reflect.New(field.Type)); ok {
 		defaultVal = fmt.Sprintf("`%v`", value.Default())
@@ -264,6 +268,10 @@ func fieldTableRow(
 //
 //nolint:exhaustive // The default case handles all other reflect.Kind values.
 func friendlyTypeName(fieldType reflect.Type) string {
+	if v1alpha1.IsBinaryToggle(fieldType) {
+		return "boolean"
+	}
+
 	switch fieldType.Kind() {
 	case reflect.String:
 		if reflect.PointerTo(fieldType).Implements(reflect.TypeFor[v1alpha1.EnumValuer]()) {
@@ -273,10 +281,8 @@ func friendlyTypeName(fieldType reflect.Type) string {
 		return "string"
 	case reflect.Bool:
 		return "boolean"
-	case reflect.Int32:
-		return "int32"
-	case reflect.Int64:
-		return "int64"
+	case reflect.Int32, reflect.Int64:
+		return fieldType.Kind().String()
 	case reflect.Pointer:
 		return friendlyTypeName(fieldType.Elem())
 	case reflect.Slice:

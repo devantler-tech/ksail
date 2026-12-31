@@ -69,7 +69,7 @@ For Hetzner, `ksail project init` writes the firewall patches to:
 - `talos/workers/ingress-firewall-rules.yaml`
 
 Change the rules in these files. To turn the firewall off, delete all three **and** set
-`spec.provider.hetzner.ingressFirewall: Disabled`. If a file is missing without that setting, KSail adds its
+`spec.provider.hetzner.ingressFirewall: false`. If a file is missing without that setting, KSail adds its
 own rules.
 
 See [Talos Ingress Firewall docs](https://docs.siderolabs.com/talos/v1.13/networking/ingress-firewall).

@@ -123,7 +123,7 @@ type ClusterSpec struct {
 	// LoadBalancer controls load-balancer support. Default keeps the
 	// distribution and provider behavior; Enabled or Disabled override it.
 	LoadBalancer LoadBalancer `json:"loadBalancer,omitzero"`
-	// CertManager controls whether cert-manager is installed (Enabled or Disabled).
+	// CertManager controls whether cert-manager is installed.
 	CertManager CertManager `json:"certManager,omitzero"`
 	// ImageVerification controls container-image signature verification scaffolding
 	// for every supported distribution (not just Talos):
@@ -131,10 +131,10 @@ type ClusterSpec struct {
 	//   - Vanilla (Kind): injects a containerd image-verifier plugin patch.
 	//   - K3s (K3d): scaffolds a containerd config template with the image-verifier
 	//     plugin and mounts it into the node containers.
-	// Enabled requires verifier binaries (and typically policy) to be present in the
-	// node image bin_dir. Disabled (default) skips it.
+	// Enabling this requires verifier binaries (and typically policy) to be present in the
+	// node image bin_dir. The default is false.
 	// Supersedes spec.cluster.talos.imageVerification (deprecated; aliased on load).
-	ImageVerification ImageVerification `json:"imageVerification,omitzero" jsonschema_description:"Container-image signature verification scaffolding for all distributions: Talos scaffolds an ImageVerificationConfig document (1.13+); Vanilla/Kind injects a containerd verifier plugin patch; K3s/K3d scaffolds a containerd config template and mounts it into node containers. Requires verifier binaries (and typically policy) in the node image bin_dir. Disabled skips it."` //nolint:lll
+	ImageVerification ImageVerification `json:"imageVerification,omitzero" jsonschema_description:"Container-image signature verification scaffolding for all distributions: Talos scaffolds an ImageVerificationConfig document (1.13+); Vanilla/Kind injects a containerd verifier plugin patch; K3s/K3d scaffolds a containerd config template and mounts it into node containers. Requires verifier binaries (and typically policy) in the node image bin_dir. Set false to skip it."` //nolint:lll
 	// PolicyEngine selects the policy engine to install: None, Kyverno, or Gatekeeper.
 	PolicyEngine PolicyEngine `json:"policyEngine,omitzero"`
 	// LocalRegistry configures the host-local OCI registry (or an external
@@ -230,7 +230,7 @@ type ValidationConfig struct {
 	// directories or URL templates) consulted after built-in Kubernetes schemas
 	// but before the CRDs-catalog, so missing or stale catalogue entries do not
 	// prevent validation against the supplied current CRD schema.
-	SchemaLocations []string `json:"schemaLocations,omitzero" jsonschema_description:"Additional kubeconform schema locations (local directories or URL templates) for 'ksail workload validate'. Consulted after built-in Kubernetes schemas but before the CRDs-catalog, so CRDs with missing or stale catalogue entries can be validated against a supplied schema instead of being skipped via skipKinds. A directory is searched using kubeconform's default '{{.ResourceKind}}{{.KindSuffix}}.json' layout; a URL/path template (e.g. 'schemas/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json') is used verbatim. Merged with --schema-location."` //nolint:lll
+	SchemaLocations []string `json:"schemaLocations,omitzero" jsonschema_description:"Additional kubeconform schema locations (local directories or URL templates) for 'ksail workload validate'. Consulted after built-in Kubernetes schemas but before the CRDs-catalog, so CRDs with missing or stale catalogue entries can be validated against a supplied schema instead of being skipped via skipKinds. A directory is searched with kubeconform's folder layout, for example 'schemas/master-standalone/role-rbac-v1.json'. For files directly in a directory, give the path template 'schemas/{{.ResourceKind}}{{.KindSuffix}}.json'. A URL/path template (e.g. 'schemas/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json') is used verbatim. Merged with --schema-location."` //nolint:lll
 
 	// HelmRender controls whether HelmReleases are rendered before validation.
 	HelmRender *bool `json:"helmRender,omitzero" jsonschema_description:"Render HelmReleases (Kustomize + Helm) before 'ksail workload validate' so the actually-applied manifests are validated rather than the opaque HelmRelease CR. Charts are resolved from the OCIRepository/HelmRepository sources in the same kustomization, or in another one under the validated path, and rendered in-process; releases that cannot be rendered offline fall back to validating the CR. Defaults to true. Override per-run with --skip-helm-render."` //nolint:lll

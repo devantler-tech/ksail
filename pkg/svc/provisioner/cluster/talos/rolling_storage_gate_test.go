@@ -1,9 +1,11 @@
 package talosprovisioner_test
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"io"
+	"strings"
 	"testing"
 	"time"
 
@@ -68,11 +70,13 @@ func TestWaitForStorageHealthy_TimesOutNamingVolumes(t *testing.T) {
 
 // TestWaitForStorageHealthy_TransientErrorThenTimeout asserts a prober that keeps
 // erroring does not hard-fail the roll mid-poll; it keeps waiting until the timeout
-// and reports the could-not-determine fallback rather than the raw prober error.
+// and says why the check failed, also while it waits.
 func TestWaitForStorageHealthy_TransientErrorThenTimeout(t *testing.T) {
 	t.Parallel()
 
-	prov := newGateProvisioner()
+	var output bytes.Buffer
+
+	prov := newGateProvisioner().WithLogWriter(&output)
 	prober := talosprovisioner.StorageHealthProberForTest(
 		func(_ context.Context) ([]string, error) { return nil, errProber },
 	)
@@ -82,7 +86,8 @@ func TestWaitForStorageHealthy_TransientErrorThenTimeout(t *testing.T) {
 	require.ErrorIs(t, err, talosprovisioner.ErrStorageHealthTimeout)
 	require.NotErrorIs(t, err, errProber,
 		"transient prober errors must not surface as the gate error")
-	assert.Contains(t, err.Error(), "could not be determined")
+	assert.Contains(t, err.Error(), "could not be determined: "+errProber.Error())
+	assert.Equal(t, 1, strings.Count(output.String(), errProber.Error()), output.String())
 }
 
 // TestWaitForStorageHealthy_DisabledIsNoOp covers AC: gate disabled (timeout 0) or no
@@ -354,6 +359,38 @@ func TestLonghornDegradedVolumes_AllHealthy(t *testing.T) {
 	got, err := talosprovisioner.LonghornDegradedVolumesForTest(context.Background(), client)
 	require.NoError(t, err)
 	assert.Empty(t, got)
+}
+
+// TestLonghornStorageGateReadsAVolumeThatIsNotInUse uses the records that Longhorn 1.13 keeps of
+// a detached V2 volume: its engine is stopped and has null where a running one has a purge status.
+func TestLonghornStorageGateReadsAVolumeThatIsNotInUse(t *testing.T) {
+	t.Parallel()
+
+	detached := longhornVolume("pvc-detached", "unknown")
+	degraded := longhornVolume("pvc-degraded", "degraded")
+
+	for _, volume := range []*unstructured.Unstructured{detached, degraded} {
+		require.NoError(t, unstructured.SetNestedField(volume.Object, "v2", "spec", "dataEngine"))
+	}
+
+	engine := &unstructured.Unstructured{Object: map[string]any{
+		"apiVersion": "longhorn.io/v1beta2",
+		"kind":       "Engine",
+		"metadata":   map[string]any{"name": "pvc-detached-e-0", "namespace": "longhorn-system"},
+		"spec":       map[string]any{"volumeName": "pvc-detached", "dataEngine": "v2"},
+		"status":     map[string]any{"currentState": "stopped", "purgeStatus": nil},
+	}}
+
+	client := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(),
+		map[schema.GroupVersionResource]string{
+			talosprovisioner.LonghornVolumeGVRForTest():                       "VolumeList",
+			{Group: "longhorn.io", Version: "v1beta2", Resource: "engines"}:   "EngineList",
+			{Group: "longhorn.io", Version: "v1beta2", Resource: "snapshots"}: "SnapshotList",
+		}, detached, degraded, engine)
+
+	unhealthy, err := talosprovisioner.LonghornDegradedVolumesForTest(t.Context(), client)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"longhorn-system/pvc-degraded"}, unhealthy)
 }
 
 func TestLonghornStorageGateWaitsForActiveV2SnapshotPurge(t *testing.T) {

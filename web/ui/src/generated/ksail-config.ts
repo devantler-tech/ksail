@@ -93,13 +93,13 @@ export interface KSailClusterConfiguration {
        */
       loadBalancer?: "Default" | "Enabled" | "Disabled";
       /**
-       * CertManager controls whether cert-manager is installed (Enabled or Disabled).
+       * CertManager controls whether cert-manager is installed.
        */
-      certManager?: "Enabled" | "Disabled";
+      certManager?: boolean;
       /**
-       * Container-image signature verification scaffolding for all distributions: Talos scaffolds an ImageVerificationConfig document (1.13+); Vanilla/Kind injects a containerd verifier plugin patch; K3s/K3d scaffolds a containerd config template and mounts it into node containers. Requires verifier binaries (and typically policy) in the node image bin_dir. Disabled skips it.
+       * Container-image signature verification scaffolding for all distributions: Talos scaffolds an ImageVerificationConfig document (1.13+); Vanilla/Kind injects a containerd verifier plugin patch; K3s/K3d scaffolds a containerd config template and mounts it into node containers. Requires verifier binaries (and typically policy) in the node image bin_dir. Set false to skip it.
        */
-      imageVerification?: "Enabled" | "Disabled";
+      imageVerification?: boolean;
       /**
        * PolicyEngine selects the policy engine to install: None, Kyverno, or Gatekeeper.
        */
@@ -197,7 +197,7 @@ export interface KSailClusterConfiguration {
        * @deprecated
        * Deprecated. Use autoscaler.node.enabled instead. Do not set both nodeAutoscaling and autoscaler.
        */
-      nodeAutoscaling?: "Enabled" | "Disabled";
+      nodeAutoscaling?: boolean;
       /**
        * Pod and node autoscaling configuration (supersedes deprecated nodeAutoscaling)
        */
@@ -209,20 +209,20 @@ export interface KSailClusterConfiguration {
           /**
            * Horizontal controls Horizontal Pod Autoscaler (HPA) support.
            */
-          horizontal?: "Enabled" | "Disabled";
+          horizontal?: boolean;
           /**
            * Vertical controls Vertical Pod Autoscaler (VPA) support.
            */
-          vertical?: "Enabled" | "Disabled";
+          vertical?: boolean;
         };
         /**
          * Node configures node-level autoscaling via the Cluster Autoscaler.
          */
         node?: {
           /**
-           * Whether the Cluster Autoscaler is installed to manage worker node counts dynamically (Enabled or Disabled). A YAML boolean is accepted as an alias (true=Enabled, false=Disabled).
+           * Enabled installs the Cluster Autoscaler to manage worker node counts dynamically.
            */
-          enabled?: "Enabled" | "Disabled";
+          enabled?: boolean;
           /**
            * Pools defines the node pools the Cluster Autoscaler may scale (Hetzner only).
            */
@@ -464,7 +464,7 @@ export interface KSailClusterConfiguration {
         /**
          * DEPRECATED: use spec.cluster.imageVerification instead
          */
-        imageVerification?: "Enabled" | "Disabled";
+        imageVerification?: boolean;
         /**
          * DrainTimeout is the per-node pod-eviction budget for rolling node drains during
          * `cluster update` (rolling reboot and Hetzner server-type rolling-recreate). When
@@ -603,12 +603,12 @@ export interface KSailClusterConfiguration {
         floatingIPLocation?: string;
         /**
          * IngressFirewall controls the Talos OS-level ingress firewall configuration.
-         * When Enabled (default), KSail generates NetworkDefaultActionConfig and NetworkRuleConfig
+         * When true (default), KSail generates NetworkDefaultActionConfig and NetworkRuleConfig
          * documents as Talos machine config patches, providing defense-in-depth at the node level
          * independent of the Hetzner Cloud Firewall.
          * See: https://www.talos.dev/latest/talos-guides/network/ingress-firewall/
          */
-        ingressFirewall?: "Enabled" | "Disabled";
+        ingressFirewall?: boolean;
         /**
          * Maximum total Hetzner servers allowed for this cluster — the account/project quota. Validation rejects configs whose reachable total (control-planes + workers + pool capacity clamped by autoscaler.node.maxNodesTotal when set) exceeds it. Set to 0 to use the default limit of 10
          */
@@ -911,7 +911,7 @@ export interface KSailClusterConfiguration {
          */
         skipKinds?: string[];
         /**
-         * Additional kubeconform schema locations (local directories or URL templates) for 'ksail workload validate'. Consulted after built-in Kubernetes schemas but before the CRDs-catalog, so CRDs with missing or stale catalogue entries can be validated against a supplied schema instead of being skipped via skipKinds. A directory is searched using kubeconform's default '{{.ResourceKind}}{{.KindSuffix}}.json' layout; a URL/path template (e.g. 'schemas/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json') is used verbatim. Merged with --schema-location.
+         * Additional kubeconform schema locations (local directories or URL templates) for 'ksail workload validate'. Consulted after built-in Kubernetes schemas but before the CRDs-catalog, so CRDs with missing or stale catalogue entries can be validated against a supplied schema instead of being skipped via skipKinds. A directory is searched with kubeconform's folder layout, for example 'schemas/master-standalone/role-rbac-v1.json'. For files directly in a directory, give the path template 'schemas/{{.ResourceKind}}{{.KindSuffix}}.json'. A URL/path template (e.g. 'schemas/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json') is used verbatim. Merged with --schema-location.
          */
         schemaLocations?: string[];
         /**
