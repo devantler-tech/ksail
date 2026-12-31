@@ -86,6 +86,7 @@ func withClusterStateLock(clusterName string, action func() error) error {
 			// The legacy state APIs have no caller context. Bound the wait using the same
 			// file lock and retry interval as receipt operations, which have a context.
 			deadline := time.Now().Add(DefaultEKSLifecycleLockTimeout)
+
 			err := fsutil.WithOwner(path, func() error {
 				return tryClusterStateLock(clusterName, lock, deadline)
 			})
@@ -117,7 +118,11 @@ func tryClusterStateLock(clusterName string, lock *flock.Flock, deadline time.Ti
 		time.Sleep(min(time.Until(deadline), eksLockRetryInterval))
 	}
 
-	return fmt.Errorf("wait for cluster state operation on %q: %w", clusterName, context.DeadlineExceeded)
+	return fmt.Errorf(
+		"wait for cluster state operation on %q: %w",
+		clusterName,
+		context.DeadlineExceeded,
+	)
 }
 
 func withNamedLock(
@@ -137,7 +142,12 @@ func withNamedLock(
 		err := fsutil.WithOwner(path, func() error {
 			_, lockErr := lock.TryLockContext(lockCtx, eksLockRetryInterval)
 			if lockErr != nil {
-				return fmt.Errorf("wait for %s operation on %q: %w", operation, clusterName, lockErr)
+				return fmt.Errorf(
+					"wait for %s operation on %q: %w",
+					operation,
+					clusterName,
+					lockErr,
+				)
 			}
 
 			return nil
