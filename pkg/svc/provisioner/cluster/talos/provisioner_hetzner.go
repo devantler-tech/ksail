@@ -53,7 +53,7 @@ func (p *Provisioner) ensureHetznerInfra(
 	placementGroup, err := hzProvider.EnsurePlacementGroup(
 		ctx,
 		clusterName,
-		p.hetznerOpts.PlacementGroupStrategy.String(),
+		p.hetznerOpts.PlacementStrategy(),
 		p.hetznerOpts.PlacementGroup,
 	)
 	if err != nil {
