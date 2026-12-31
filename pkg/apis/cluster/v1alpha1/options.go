@@ -127,7 +127,6 @@ type OptionsTalos struct {
 	// Deprecated: use spec.cluster.imageVerification. This field is kept as a
 	// migration alias and emits a warning on load (the value is copied into the
 	// cluster-level field). Removal planned in a future minor release.
-	// +kubebuilder:validation:Type=boolean
 	ImageVerification ImageVerification `json:"imageVerification,omitzero" jsonschema_description:"DEPRECATED: use spec.cluster.imageVerification instead"` //nolint:lll
 	// DrainTimeout is the per-node pod-eviction budget for rolling node drains during
 	// `cluster update` (rolling reboot and Hetzner server-type rolling-recreate). When
@@ -287,7 +286,6 @@ type OptionsHetzner struct {
 	// documents as Talos machine config patches, providing defense-in-depth at the node level
 	// independent of the Hetzner Cloud Firewall.
 	// See: https://www.talos.dev/latest/talos-guides/network/ingress-firewall/
-	// +kubebuilder:validation:Type=boolean
 	IngressFirewall IngressFirewall `default:"Enabled" json:"ingressFirewall,omitzero"`
 	// ServerLimit is the maximum number of Hetzner servers (control-plane + worker + autoscaler
 	// pool capacity) permitted in this cluster. Used by ValidateAutoscalerConfig to prevent
