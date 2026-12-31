@@ -10,5 +10,5 @@
 #   breaks Flux bootstrap when the manifests' bundled Flux distribution restructures a
 #   CRD the operator patches (see ksail#5595).
 
-FROM ghcr.io/controlplaneio-fluxcd/charts/flux-operator:0.65.0@sha256:dd38b33792591c23b44e12a1ec437b0ce964793d98533fb481fb83ff9cbc05be
-FROM ghcr.io/controlplaneio-fluxcd/flux-operator-manifests:v0.65.0@sha256:97fa95cfffc3fc952cb5a62eec31ebe6e35dfc2754a272ecf20722dcd167730a
+FROM ghcr.io/controlplaneio-fluxcd/charts/flux-operator:0.66.0@sha256:6c2c788fa3fc876471d3e34b742e198d39683375c1a1a4c4a2ce46ff62147dd6
+FROM ghcr.io/controlplaneio-fluxcd/flux-operator-manifests:v0.66.0@sha256:62b8611706bc896394e1651792933e91274f0dbdf9af31c57f0726586e101924
