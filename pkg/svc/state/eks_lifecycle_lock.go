@@ -47,7 +47,9 @@ func WithEKSLifecycleLock(
 
 	lock := flock.New(path, flock.SetPermissions(filePermissions))
 
-	defer closeNamedLock(lock, "EKS lifecycle", &result)
+	defer func() {
+		result = errors.Join(result, closeNamedLock(lock, "EKS lifecycle"))
+	}()
 
 	lockCtx, cancel := context.WithTimeout(ctx, DefaultEKSLifecycleLockTimeout)
 	defer cancel()
@@ -88,7 +90,7 @@ func withClusterStateLock(clusterName string, action func() error) error {
 				return tryClusterStateLock(clusterName, lock, deadline)
 			})
 			if err != nil {
-				return err
+				return fmt.Errorf("lock cluster state: %w", err)
 			}
 
 			if !time.Now().Before(deadline) {
@@ -134,11 +136,14 @@ func withNamedLock(
 
 		err := fsutil.WithOwner(path, func() error {
 			_, lockErr := lock.TryLockContext(lockCtx, eksLockRetryInterval)
+			if lockErr != nil {
+				return fmt.Errorf("wait for %s operation on %q: %w", operation, clusterName, lockErr)
+			}
 
-			return lockErr
+			return nil
 		})
 		if err != nil {
-			return fmt.Errorf("wait for %s operation on %q: %w", operation, clusterName, err)
+			return fmt.Errorf("lock %s: %w", operation, err)
 		}
 
 		// Cancellation can race acquisition. Do not enter the transition after it.
@@ -163,7 +168,9 @@ func withFileLock(
 
 	lock := flock.New(path, flock.SetPermissions(filePermissions))
 
-	defer closeNamedLock(lock, operation, &result)
+	defer func() {
+		result = errors.Join(result, closeNamedLock(lock, operation))
+	}()
 
 	err = acquire(path, lock)
 	if err != nil {
@@ -173,11 +180,13 @@ func withFileLock(
 	return action()
 }
 
-func closeNamedLock(lock *flock.Flock, operation string, result *error) {
+func closeNamedLock(lock *flock.Flock, operation string) error {
 	err := lock.Close()
 	if err != nil {
-		*result = errors.Join(*result, fmt.Errorf("release %s lock: %w", operation, err))
+		return fmt.Errorf("release %s lock: %w", operation, err)
 	}
+
+	return nil
 }
 
 // namedLockPath validates the name and keeps the lock outside removable cluster state.
