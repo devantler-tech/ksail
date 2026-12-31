@@ -38,6 +38,7 @@ var (
 		"an earlier download from this server took too long, so KSail does not ask it again in this run",
 	)
 	errSchemaDownloadStatus = errors.New("unexpected answer")
+	errSchemaRetryDeferred  = errors.New("the server asked to wait beyond the remaining download time")
 )
 
 // slowServers remembers which servers did not finish a download in time. Without it, every type, file
@@ -79,16 +80,20 @@ func schemaRetryPolicy(ctx context.Context, response *http.Response, err error) 
 		return retry, fmt.Errorf("check schema retry: %w", policyErr)
 	}
 
+	return retry && !schemaRetryAfterExceedsBudget(ctx, response), nil
+}
+
+func schemaRetryAfterExceedsBudget(ctx context.Context, response *http.Response) bool {
 	deadline, bounded := ctx.Deadline()
-	if !retry || !bounded {
-		return retry, nil
+	if !bounded {
+		return false
 	}
 
 	// With ordinary backoff set to zero, only Retry-After supplies a delay. Keep the
 	// HTTP response if the requested wait would consume the rest of the download budget.
 	wait := retryablehttp.DefaultBackoff(0, 0, 0, response)
 
-	return wait <= 0 || wait < time.Until(deadline), nil
+	return wait > 0 && wait >= time.Until(deadline)
 }
 
 func (c *Client) newSchemaDownloader(opts *ValidationOptions) *schemaDownloader {
@@ -144,7 +149,7 @@ func (d *schemaDownloader) download(address string) ([]byte, error) {
 	defer cancel()
 
 	content, err := d.request(ctx, address)
-	if err != nil && ctx.Err() != nil {
+	if err != nil && ctx.Err() != nil && !errors.Is(err, errSchemaRetryDeferred) {
 		d.slow.add(parsed.Host)
 
 		return nil, fmt.Errorf(
@@ -177,9 +182,14 @@ func (d *schemaDownloader) request(ctx context.Context, address string) ([]byte,
 		//nolint:err113 // lacks recognises this error by its type and text, like the engine's own.
 		return nil, loader.NewNotFoundError(fmt.Errorf("could not find schema at %s", address))
 	default:
+		statusErr := errSchemaDownloadStatus
+		if schemaRetryAfterExceedsBudget(ctx, response) {
+			statusErr = errSchemaRetryDeferred
+		}
+
 		return nil, fmt.Errorf(
 			"error while downloading schema at %s - %w: received HTTP status %d",
-			address, errSchemaDownloadStatus, response.StatusCode,
+			address, statusErr, response.StatusCode,
 		)
 	}
 

@@ -115,10 +115,13 @@ func TestSchemaDownloadRetryAfterBeyondLimit(t *testing.T) {
 		t.Run(http.StatusText(status), func(t *testing.T) {
 			t.Parallel()
 
+			var primaryRequests atomic.Int32
+
 			mux := http.NewServeMux()
 			mux.HandleFunc(
 				"/primary/widget.json",
 				func(writer http.ResponseWriter, _ *http.Request) {
+					primaryRequests.Add(1)
 					writer.Header().Set("Retry-After", "3600")
 					writer.WriteHeader(status)
 				},
@@ -133,7 +136,6 @@ func TestSchemaDownloadRetryAfterBeyondLimit(t *testing.T) {
 			t.Cleanup(server.Close)
 
 			client := newFastRetryClient()
-			client.SetRetryConfig(1, time.Millisecond, time.Millisecond)
 			client.SetSchemaDownloadLimit(downloadLimit)
 
 			opts := &kubeconform.ValidationOptions{
@@ -142,6 +144,7 @@ func TestSchemaDownloadRetryAfterBeyondLimit(t *testing.T) {
 				CacheDirectory:      t.TempDir(),
 			}
 			err := client.ValidateBytes(t.Context(), "a.yaml", []byte(widget), opts)
+			require.Equal(t, int32(1), primaryRequests.Load())
 
 			opts.SchemaLocations = append(
 				opts.SchemaLocations,
