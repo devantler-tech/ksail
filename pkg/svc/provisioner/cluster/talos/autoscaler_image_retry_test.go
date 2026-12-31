@@ -289,7 +289,7 @@ func assertAutoscalerInventoryRejectsRestoredTemplate(t *testing.T, requestPath 
 				return
 			}
 
-			restoreAutoscalerTemplate(t, request.Context(), client, previous)
+			restoreAutoscalerTemplate(t, request, client, previous)
 		},
 	)
 
@@ -311,12 +311,13 @@ func assertAutoscalerInventoryRejectsRestoredTemplate(t *testing.T, requestPath 
 
 func restoreAutoscalerTemplate(
 	t *testing.T,
-	ctx context.Context,
+	request *http.Request,
 	client *fake.Clientset,
 	previous *corev1.Secret,
 ) {
 	t.Helper()
 
+	ctx := request.Context()
 	secrets := client.CoreV1().Secrets(previous.Namespace)
 	saved, err := secrets.Get(ctx, previous.Name, metav1.GetOptions{})
 	require.NoError(t, err)
