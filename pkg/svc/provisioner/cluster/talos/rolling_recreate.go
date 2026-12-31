@@ -307,7 +307,7 @@ func (p *Provisioner) drainAndRemoveReplacementTarget(
 	oldIP, role string,
 ) error {
 	drained, drainErr := p.drainHetznerServerWithStorageCheck(
-		ctx, clients.nodes, clients.storage, oldServer, oldIP,
+		ctx, clients.nodes, clients.storage, nil, oldServer, oldIP,
 		poolServerNames{retiredDisks: clients.retiredDisks},
 	)
 	if drainErr != nil {

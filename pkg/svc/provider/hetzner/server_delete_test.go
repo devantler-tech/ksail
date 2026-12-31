@@ -63,3 +63,19 @@ func TestDeleteServer_ReportsADeletionThatFailed(t *testing.T) {
 
 	require.ErrorIs(t, err, hetzner.ErrHetznerActionFailed)
 }
+
+func TestDeleteServer_AcceptsAnAnswerWithoutAnAction(t *testing.T) {
+	t.Parallel()
+
+	srv := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, _ *http.Request) {
+		writer.Header().Set("Content-Type", "application/json")
+		_, _ = writer.Write([]byte(`{}`))
+	}))
+	t.Cleanup(srv.Close)
+
+	err := hetzner.NewProvider(newTestHcloudClient(t, srv.URL)).DeleteServer(
+		t.Context(), &hcloud.Server{ID: 7, Name: "worker-1"},
+	)
+
+	require.NoError(t, err)
+}
