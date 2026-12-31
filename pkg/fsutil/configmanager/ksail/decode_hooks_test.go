@@ -1,6 +1,7 @@
 package configmanager_test
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -199,6 +200,63 @@ func TestConfigManager_NodeAutoscalerEnabledBoolAlias(t *testing.T) {
 			t.Parallel()
 
 			assert.Equal(t, testCase.expected, loadNodeAutoscalerEnabledConfig(t, testCase.value))
+		})
+	}
+}
+
+func TestConfigManagerBooleanChoices(t *testing.T) {
+	t.Parallel()
+
+	const config = `apiVersion: ksail.io/v1alpha1
+kind: Cluster
+metadata:
+  name: test-choices
+spec:
+  cluster:
+    distribution: Talos
+    provider: Docker
+    certManager: true
+    talos:
+      extraPortMappings:
+        - containerPort: 53
+          %s
+  provider:
+    hetzner:
+      ingressFirewall: false
+      %s
+  workload:
+    flux:
+      verify:
+        %s
+`
+
+	for _, tc := range []struct {
+		name, protocol, placement, verifier string
+	}{
+		{"boolean", "udp: true", "spreadPlacementGroups: false", "useNotation: false"},
+		{"legacy", "protocol: UDP", "placementGroupStrategy: None", "provider: cosign"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			content := fmt.Sprintf(config, tc.protocol, tc.placement, tc.verifier)
+			path := filepath.Join(t.TempDir(), "ksail.yaml")
+			require.NoError(t, os.WriteFile(path, []byte(content), 0o600))
+
+			manager := configmanager.NewConfigManager(nil, path)
+			cluster, err := manager.Load(configmanagerinterface.LoadOptions{
+				SkipValidation: true,
+				Silent:         true,
+			})
+			require.NoError(t, err)
+
+			spec := cluster.Spec
+			assert.Equal(t, v1alpha1.CertManagerEnabled, spec.Cluster.CertManager)
+			assert.Equal(t, v1alpha1.IngressFirewallDisabled, spec.Provider.Hetzner.IngressFirewall)
+			assert.Equal(t, new(false), spec.Provider.Hetzner.SpreadPlacementGroups)
+			assert.Equal(t, new(false), spec.Workload.Flux.Verify.UseNotation)
+			require.Len(t, spec.Cluster.Talos.ExtraPortMappings, 1)
+			assert.True(t, spec.Cluster.Talos.ExtraPortMappings[0].UDP)
 		})
 	}
 }
