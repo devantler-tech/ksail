@@ -1,6 +1,7 @@
 package v1alpha1
 
 // CertManager defines the cert-manager options for a KSail cluster.
+// +kubebuilder:validation:Type=boolean
 type CertManager string
 
 const (
