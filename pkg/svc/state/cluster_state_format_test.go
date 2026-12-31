@@ -47,17 +47,31 @@ func TestSaveClusterSpec_WritesTheVersionBesideTheSpec(t *testing.T) {
 	require.NoError(t, state.SaveClusterSpec(name, &v1alpha1.ClusterSpec{
 		Distribution: v1alpha1.DistributionTalos,
 		Provider:     v1alpha1.ProviderHetzner,
+		CertManager:  v1alpha1.CertManagerEnabled,
 	}))
 
 	assert.JSONEq(
 		t,
-		`{"version": 1, "distribution": "Talos", "provider": "Hetzner"}`,
+		`{"version": 2, "distribution": "Talos", "provider": "Hetzner", "certManager": true}`,
 		string(readPersistedSpec(t, name)),
 	)
 
 	entries, err := os.ReadDir(dir)
 	require.NoError(t, err)
 	assert.Len(t, entries, 1, "the temporary file of the write is left")
+}
+
+func TestLoadClusterSpec_ReadsVersionOneStringToggles(t *testing.T) {
+	t.Parallel()
+
+	const name = "test-format-version-one"
+
+	writeSavedSpec(t, name, `{"version":1,"certManager":"Enabled","imageVerification":"Disabled"}`)
+
+	loaded, err := state.LoadClusterSpec(name)
+	require.NoError(t, err)
+	assert.Equal(t, v1alpha1.CertManagerEnabled, loaded.CertManager)
+	assert.Equal(t, v1alpha1.ImageVerificationDisabled, loaded.ImageVerification)
 }
 
 func TestLoadClusterSpec_ReadsAFileFromBeforeTheVersion(t *testing.T) {
@@ -83,8 +97,8 @@ func TestLoadClusterSpec_RefusesWhatItCannotRead(t *testing.T) {
 		// A field that changed its shape must not hide that the version is the reason.
 		{
 			name:    "newer",
-			content: `{"version": 2, "distribution": {"name": "K3s"}}`,
-			says:    "version 2",
+			content: `{"version": 3, "distribution": {"name": "K3s"}}`,
+			says:    "version 3",
 			tooNew:  true,
 		},
 		{name: "cut-off", content: `{"version": 1, "distribution": "K3`, says: "is damaged"},
