@@ -4028,6 +4028,25 @@ github.com/dylibso/observe-sdk/go
 Material: m9f8e40ba1c776d35 (license), SHA-256 3232046a5fce355338637b40a95c60e029e23b281421d0809570d9c8ab7b098f
 Files: LICENSE
 
+Component: github.com/ebitengine/purego@v0.11.3
+Source: https://proxy.golang.org/github.com/ebitengine/purego/@v/v0.11.3.zip
+Selected Go source checksum: h1:OB+JLpdm7ioymhyA+6s5kbb/uOuYycAgL8NNTFc5MLg=
+Raw classifier detections: Apache-2.0
+Effective package-admission terms: Apache-2.0
+Packages:
+github.com/ebitengine/purego
+github.com/ebitengine/purego/internal/cgo
+github.com/ebitengine/purego/internal/strings
+Material: m1c1ab208f144c229 (license), SHA-256 b40930bbcf80744c86c46a12bc9da056641d722716c378f5659b9e555ef833e1
+Files: LICENSE
+Material: m1f5b32ec392c43e6 (compiled-source-copyright-header), SHA-256 6c0446246267e7f1a1bd3935ac7d302e5bc2366350c812dd27c117ad95b5a85d
+Material: m38169c00b4279917 (copyright-header), SHA-256 78699e4c3124a4af8b28047af6a0436e16209d593964410c2c0bd2d35b32033d
+Material: m7ccf269bf352ac5e (copyright-header), SHA-256 8244bc956fa0524ef04d533bec76dd11e48ca6dd1c1a1b820283e00029e43820
+Material: md5609fda807d39d9 (copyright-header), SHA-256 8eb38600fb68e9db3ce1e74f1a42b742e0ac2158c43b91517a564e8ea7b85de9
+Material: mde988ecbc67051e8 (copyright-header), SHA-256 c1351f91c2f6458df79437b564b745012966be84dcd237d89badf1e53e95b8a3
+Material: me9b6eafb59d7694d (assembly-copyright-header), SHA-256 8eb38600fb68e9db3ce1e74f1a42b742e0ac2158c43b91517a564e8ea7b85de9
+Material: mfccf4e862de3f054 (copyright-header), SHA-256 361ba32e4ceb476bac98fc75630ebf993955d83a4e147765eed41856d2b8c4a3
+
 Component: github.com/elliotchance/orderedmap@v1.5.0
 Source: https://proxy.golang.org/github.com/elliotchance/orderedmap/@v/v1.5.0.zip
 Selected Go source checksum: h1:1IsExUsjv5XNBD3ZdC7jkAAqLWOOKdbPTmkHx63OsBg=
@@ -11909,9 +11928,9 @@ github.com/wagoodman/go-progress
 Material: m07df6d71878137bf (license), SHA-256 834337f919cdd410951883fb3a926427c3f5614d140a83fadc54d07a2ffde9cc
 Files: LICENSE
 
-Component: github.com/wailsapp/wails/v3@v3.1.0
-Source: https://proxy.golang.org/github.com/wailsapp/wails/v3/@v/v3.1.0.zip
-Selected Go source checksum: h1:ld0AXSicXiTTsIvmTq3qNn9FzCP8vIHRSJdkRLgaAo8=
+Component: github.com/wailsapp/wails/v3@v3.2.0
+Source: https://proxy.golang.org/github.com/wailsapp/wails/v3/@v/v3.2.0.zip
+Selected Go source checksum: h1:CdTkEmAButX9ATuL4CqRC/H71ShCfO72/wc6EkJgLcg=
 Raw classifier detections: MIT
 Effective package-admission terms: MIT
 Packages:
@@ -11937,6 +11956,7 @@ github.com/wailsapp/wails/v3/internal/runtime
 github.com/wailsapp/wails/v3/internal/signal
 github.com/wailsapp/wails/v3/internal/sliceutil
 github.com/wailsapp/wails/v3/internal/tint
+github.com/wailsapp/wails/v3/internal/usernssandbox
 github.com/wailsapp/wails/v3/internal/userpaths
 github.com/wailsapp/wails/v3/internal/version
 github.com/wailsapp/wails/v3/pkg/application
@@ -25526,6 +25546,13 @@ SOFTWARE.
 
 
 
+--- Recipient material SHA-256 361ba32e4ceb476bac98fc75630ebf993955d83a4e147765eed41856d2b8c4a3 ---
+// SPDX-License-Identifier: Apache-2.0
+// SPDX-FileCopyrightText: 2023 The Ebitengine Authors
+
+
+
+
 --- Recipient material SHA-256 36a154529bac7536ee91b8def7831a60141cb3b7aa06b2ef74603a0833ac45c0 ---
 // Copyright 2016 The Go Authors. All rights reserved.
 // Use of this source code is governed by a BSD-style
@@ -37468,6 +37495,13 @@ SOFTWARE.
 
 
 
+--- Recipient material SHA-256 78699e4c3124a4af8b28047af6a0436e16209d593964410c2c0bd2d35b32033d ---
+// SPDX-License-Identifier: Apache-2.0
+// SPDX-FileCopyrightText: 2025 The Ebitengine Authors
+
+
+
+
 --- Recipient material SHA-256 789a09944a7cb26317116da3851f7e8068f267168fab83b940a7ce920582df5a ---
 // Copyright (c) 2020-2023 Uber Technologies, Inc.
 //
@@ -39567,6 +39601,13 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
+
+
+--- Recipient material SHA-256 8244bc956fa0524ef04d533bec76dd11e48ca6dd1c1a1b820283e00029e43820 ---
+// SPDX-License-Identifier: Apache-2.0
+// SPDX-FileCopyrightText: 2024 The Ebitengine Authors
+
+
 
 
 --- Recipient material SHA-256 82593431f9c94c5938f510452853f65148ad8a5e9be52c734206d8afccf393ef ---
@@ -42735,6 +42776,13 @@ SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
 CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
 OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+
+
+--- Recipient material SHA-256 8eb38600fb68e9db3ce1e74f1a42b742e0ac2158c43b91517a564e8ea7b85de9 ---
+// SPDX-License-Identifier: Apache-2.0
+// SPDX-FileCopyrightText: 2022 The Ebitengine Authors
+
 
 
 
@@ -52413,6 +52461,13 @@ Permission is hereby granted, free of charge, to any person obtaining a copy of 
 The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.
 
 THE SOFTWARE IS PROVIDED “AS IS”, WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+
+--- Recipient material SHA-256 c1351f91c2f6458df79437b564b745012966be84dcd237d89badf1e53e95b8a3 ---
+// SPDX-License-Identifier: Apache-2.0
+// SPDX-FileCopyrightText: 2026 The Ebitengine Authors
+
+
 
 
 --- Recipient material SHA-256 c15cabc8b7426c59efdf3405a392abf77fdd83ef46bbc92424901e12e3284d3d ---

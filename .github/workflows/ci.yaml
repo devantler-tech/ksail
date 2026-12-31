@@ -1193,7 +1193,7 @@ jobs:
           persist-credentials: false
 
       - name: Restore the KSail binary built for this change
-        uses: devantler-tech/ksail/.github/actions/restore-ksail-binary@5ca5fa90ea3c4f613614fd4e8e8ee2e005aacd0f
+        uses: devantler-tech/ksail/.github/actions/restore-ksail-binary@e47f7c56f2e8d8047f188c5cb01b3d6536a5d258
         with:
           artifact-id: ${{ needs.build-artifact.outputs.artifact-id }}
           binary-sha256: ${{ needs.build-artifact.outputs.binary-sha256 }}
@@ -1786,7 +1786,7 @@ jobs:
       - name: 📤 Open PR for generated changes (protected branch)
         id: protected-repair
         if: github.event_name != 'pull_request'
-        uses: peter-evans/create-pull-request@197560e40247a4a511e4a792e6dbcfbcabd37b03 # v8.1.4
+        uses: peter-evans/create-pull-request@e5b5aa8e18f676760a46ca8f5678522165749f77 # v8.1.5
         with:
           token: ${{ steps.generate-token.outputs.token }}
           commit-message: "chore: sync modules and update generated files"
@@ -2432,7 +2432,7 @@ jobs:
       # This job already waits for the producer. Reuse its exact sealed bytes
       # instead of restoring Go modules or compiling again after cache eviction.
       - name: 📥 Restore KSail binary
-        uses: devantler-tech/ksail/.github/actions/restore-ksail-binary@5ca5fa90ea3c4f613614fd4e8e8ee2e005aacd0f
+        uses: devantler-tech/ksail/.github/actions/restore-ksail-binary@e47f7c56f2e8d8047f188c5cb01b3d6536a5d258
         with:
           artifact-id: ${{ needs.build-artifact.outputs.artifact-id }}
           binary-sha256: ${{ needs.build-artifact.outputs.binary-sha256 }}
@@ -2740,7 +2740,7 @@ jobs:
         timeout-minutes: 1
         continue-on-error: true
         # Pin the identical published action until actionlint supports $/ references.
-        uses: devantler-tech/ksail/.github/actions/restore-ksail-binary@5ca5fa90ea3c4f613614fd4e8e8ee2e005aacd0f
+        uses: devantler-tech/ksail/.github/actions/restore-ksail-binary@e47f7c56f2e8d8047f188c5cb01b3d6536a5d258
         with:
           artifact-id: ${{ needs.build-artifact.outputs.artifact-id }}
           binary-sha256: ${{ needs.build-artifact.outputs.binary-sha256 }}
@@ -2750,7 +2750,7 @@ jobs:
         if: steps.ksail-binary.outcome == 'failure'
         timeout-minutes: 1
         continue-on-error: true
-        uses: devantler-tech/ksail/.github/actions/restore-ksail-binary@5ca5fa90ea3c4f613614fd4e8e8ee2e005aacd0f
+        uses: devantler-tech/ksail/.github/actions/restore-ksail-binary@e47f7c56f2e8d8047f188c5cb01b3d6536a5d258
         with:
           artifact-id: ${{ needs.build-artifact.outputs.artifact-id }}
           binary-sha256: ${{ needs.build-artifact.outputs.binary-sha256 }}
@@ -2758,7 +2758,7 @@ jobs:
       - name: 🔁 Restore KSail binary a last time
         if: steps.ksail-binary-again.outcome == 'failure'
         timeout-minutes: 20
-        uses: devantler-tech/ksail/.github/actions/restore-ksail-binary@5ca5fa90ea3c4f613614fd4e8e8ee2e005aacd0f
+        uses: devantler-tech/ksail/.github/actions/restore-ksail-binary@e47f7c56f2e8d8047f188c5cb01b3d6536a5d258
         with:
           artifact-id: ${{ needs.build-artifact.outputs.artifact-id }}
           binary-sha256: ${{ needs.build-artifact.outputs.binary-sha256 }}
@@ -3402,7 +3402,7 @@ jobs:
         with:
           persist-credentials: false
       - name: 🧹 Free runner disk
-        uses: devantler-tech/ksail/.github/actions/free-disk-space@5ca5fa90ea3c4f613614fd4e8e8ee2e005aacd0f
+        uses: devantler-tech/ksail/.github/actions/free-disk-space@e47f7c56f2e8d8047f188c5cb01b3d6536a5d258
       - name: ⚙️ Setup Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
