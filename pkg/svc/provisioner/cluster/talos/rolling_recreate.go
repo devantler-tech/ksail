@@ -337,7 +337,7 @@ func (p *Provisioner) removeReplacementTarget(
 		}
 	}
 
-	deleteErr := p.deleteHetznerServer(ctx, hzProvider, oldServer)
+	deleteErr := p.deleteDrainedServer(ctx, clients.nodes, hzProvider, oldServer, drained.nodeName)
 	if deleteErr != nil {
 		return deleteErr
 	}
