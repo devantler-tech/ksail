@@ -101,7 +101,7 @@ func TestCountNodeRoles(t *testing.T) {
 func TestUpdateCallsOmniNodeScaling(t *testing.T) {
 	t.Parallel()
 
-	_, omniProv := newOmniClusterToScale(t, "demo", 1, 1)
+	_, omniProv := newOmniClusterToScale(t, "demo", 1)
 
 	provisioner := talosprovisioner.NewProvisioner(nil, nil).
 		WithOmniOptions(v1alpha1.OptionsOmni{
@@ -341,7 +341,7 @@ func TestApplyNodeScalingChanges_NoDelta(t *testing.T) {
 func TestApplyNodeScalingChanges_OmniScalingIsAttempted(t *testing.T) {
 	t.Parallel()
 
-	_, omniProv := newOmniClusterToScale(t, "test", 1, 0)
+	_, omniProv := newOmniClusterToScale(t, "test", 0)
 
 	provisioner := talosprovisioner.NewProvisioner(nil, nil).
 		WithLogWriter(io.Discard).

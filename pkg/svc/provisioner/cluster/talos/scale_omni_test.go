@@ -21,11 +21,12 @@ const (
 	omniMachineClass  = "servers"
 )
 
-// newOmniClusterToScale is an Omni that offers a newer Talos version than its ready cluster runs.
+// newOmniClusterToScale is an Omni that offers a newer Talos version than its ready cluster with
+// one control plane runs.
 func newOmniClusterToScale(
 	t *testing.T,
 	name string,
-	controlPlanes, workers int,
+	workers int,
 ) (state.State, *omniprovider.Provider) {
 	t.Helper()
 
@@ -48,7 +49,7 @@ func newOmniClusterToScale(
 		ClusterName:       name,
 		TalosVersion:      "1.11.2",
 		KubernetesVersion: "1.31.0",
-		ControlPlanes:     controlPlanes,
+		ControlPlanes:     1,
 		Workers:           workers,
 		MachineClass:      omniMachineClass,
 	})
@@ -75,6 +76,7 @@ func scaleOmniWorkers(
 		WithInfraProvider(omniProv).
 		WithLogWriter(io.Discard)
 
+	//nolint:wrapcheck // the tests compare the error as KSail returns it.
 	return provisioner.ApplyNodeScalingChangesForTest(
 		t.Context(), scaledOmniCluster,
 		&v1alpha1.ClusterSpec{ControlPlanes: 1, Workers: 1},
@@ -105,7 +107,7 @@ func TestOmniScalingKeepsTheVersionsOfTheCluster(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
-			omniState, omniProv := newOmniClusterToScale(t, scaledOmniCluster, 1, 1)
+			omniState, omniProv := newOmniClusterToScale(t, scaledOmniCluster, 1)
 
 			require.NoError(t, scaleOmniWorkers(t, omniProv, opts))
 			assert.Equal(t, uint32(3), omniWorkers(t, omniState))
@@ -121,7 +123,7 @@ func TestOmniScalingKeepsTheVersionsOfTheCluster(t *testing.T) {
 func TestOmniScalingChangesNothingWithoutTheVersionsOfTheCluster(t *testing.T) {
 	t.Parallel()
 
-	omniState, omniProv := newOmniClusterToScale(t, scaledOmniCluster, 1, 1)
+	omniState, omniProv := newOmniClusterToScale(t, scaledOmniCluster, 1)
 
 	_, err := safe.StateUpdateWithConflicts(
 		t.Context(), omniState, omnires.NewCluster(scaledOmniCluster).Metadata(),
