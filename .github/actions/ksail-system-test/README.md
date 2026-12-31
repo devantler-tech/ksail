@@ -24,6 +24,7 @@ There is no offline phase any more: manifest generation, the `open mcp --help` s
 ### Phase 4 — Online Tests (cluster running)
 
 - **Workload Lifecycle** (`ksail-test-workload`) — Full CRUD: create, get, describe, logs, scale, install (Helm), apply (kustomize), push/reconcile (GitOps), delete
+- **Load Balancer** (Talos on Docker with `--load-balancer Enabled`) — Call a `LoadBalancer` Service from the Docker host
 - **Workload Mirror** (`ksail-test-workload-mirror`, optional, Docker provider only) — Smoke-test `workload mirror` against a live HTTP deployment. On any other provider the phase is skipped even when `test-workload-mirror` is `"true"`
 - **Image Export & Import** (`ksail-test-image-export-import`) — Vanilla and K3s only
 - **Workload Watch** (`ksail-test-workload-watch`)
@@ -71,6 +72,10 @@ together; the required harness verifies the three references match.
 ### Phase 7 — Cleanup
 
 - **Cluster Delete** (`ksail-system-test-cleanup`) — Deletes the cluster when `cleanup` is `"true"` (the default). A caller that must upload diagnostics first sets `cleanup: "false"` and runs the cleanup action itself afterwards; the Docker job in `ci.yaml` does this.
+
+### Phase 8 — Time limit (KWOK only)
+
+- **`cluster create --ttl`** (`ksail-test-ttl`) — Runs in the default KWOK job of `ci.yaml`, after the cleanup. One cluster must be deleted when its time is up. Another is deleted and created again under the same name during the wait, and must be kept
 
 ## Sub-Action Architecture
 

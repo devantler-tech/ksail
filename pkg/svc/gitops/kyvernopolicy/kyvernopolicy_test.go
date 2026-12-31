@@ -6,6 +6,7 @@ import (
 
 	"github.com/devantler-tech/ksail/v7/pkg/svc/gitops/kyvernopolicy"
 	kyvernov1 "github.com/kyverno/kyverno/api/kyverno/v1"
+	kyvernov2 "github.com/kyverno/kyverno/api/kyverno/v2"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"sigs.k8s.io/yaml"
@@ -66,6 +67,56 @@ func requireTeam(t *testing.T, action string) kyvernov1.PolicyInterface {
 	t.Helper()
 
 	return policy(t, sprintf(requireTeamLabel, action))
+}
+
+func TestEvaluate_ClassicExceptionAppliesOnlyToNamedRule(t *testing.T) {
+	t.Parallel()
+
+	const exceptionYAML = `apiVersion: kyverno.io/v2
+kind: PolicyException
+metadata:
+  name: settings-team
+  namespace: kyverno
+spec:
+  exceptions:
+  - policyName: require-team-label
+    ruleNames: [%s]
+  match:
+    any:
+    - resources:
+        kinds: [ConfigMap]
+        names: [settings]
+        namespaces: [default]
+`
+
+	for _, rule := range []string{"check-team", "other-rule"} {
+		t.Run(rule, func(t *testing.T) {
+			t.Parallel()
+
+			exception, err := kyvernopolicy.DecodeClassicPolicyException(
+				decodeYAML(t, sprintf(exceptionYAML, rule)),
+			)
+			require.NoError(t, err)
+
+			engine := kyvernopolicy.NewEngine(
+				[]kyvernov1.PolicyInterface{requireTeam(t, "Enforce")},
+				nil,
+				kyvernopolicy.WithClassicPolicyExceptions([]*kyvernov2.PolicyException{exception}),
+			)
+			violations, err := engine.Evaluate(t.Context(), configMap("default", nil))
+			require.NoError(t, err)
+			require.Len(t, violations, 1)
+			assert.Equal(t, "check-team", violations[0].Rule)
+
+			if rule == "check-team" {
+				assert.Equal(t, "kyverno/settings-team", violations[0].ExemptedBy)
+				assert.False(t, violations[0].Blocking)
+			} else {
+				assert.Empty(t, violations[0].ExemptedBy)
+				assert.True(t, violations[0].Blocking)
+			}
+		})
+	}
 }
 
 func TestEvaluate_EnforceFailureIsBlocking(t *testing.T) {

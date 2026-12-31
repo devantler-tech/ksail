@@ -292,3 +292,23 @@ func TestWriteCreatesAMissingKubeSystem(t *testing.T) {
 	require.Equal(t, liveUID, namespace.UID)
 	require.Equal(t, string(liveUID), readMarker(t, client).Data[clusteridentity.KeyKubeSystemUID])
 }
+
+// TestWriteReportsTimeout covers an API server that stops answering while the marker is written.
+func TestWriteReportsTimeout(t *testing.T) {
+	t.Parallel()
+
+	for _, verb := range []string{"get", "create"} {
+		t.Run(verb, func(t *testing.T) {
+			t.Parallel()
+
+			client := fake.NewClientset(kubeSystem(liveUID))
+			client.PrependReactor(verb, "configmaps",
+				func(k8stesting.Action) (bool, runtime.Object, error) {
+					return true, nil, context.DeadlineExceeded
+				})
+
+			err := clusteridentity.Write(t.Context(), client, marker())
+			require.ErrorIs(t, err, context.DeadlineExceeded)
+		})
+	}
+}

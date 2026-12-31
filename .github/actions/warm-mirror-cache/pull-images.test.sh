@@ -105,4 +105,61 @@ grep -v refused "$fixture/images" >"$fixture/mirrored"
 output=$(bash "$action_dir/pull-images.sh" "$fixture/mirrored") || fail "the pull failed"
 [[ "$(cat "$GITHUB_OUTPUT")" == all-mirrored=true ]] || fail "complete mirrors are not reported"
 
+# A perfectly sealed tar can still lack an image. Model a plain registry
+# whose inventory consists only of the restored archive's contents.
+export GITHUB_RUN_ID=17 GITHUB_RUN_ATTEMPT=1
+cat >"$fixture/bin/docker" <<'SH'
+#!/usr/bin/env bash
+set -eu
+case "$1 $2" in
+"volume create" | "rm -f") ;;
+"volume rm") rm -f "$FIXTURE/loaded" ;;
+"run --pull=never")
+	[[ $* != *PROXY* && $* != *REMOTEURL* ]] || exit 98
+	if [[ $* == *busybox* ]]; then
+		[[ $* == *"$FIXTURE:/backup:ro"* && $* == *"/backup/docker.io.tar"* ]] || exit 96
+		tar -xOf "$FIXTURE/docker.io.tar" contents >"$FIXTURE/loaded"
+	else
+		[[ $* == *127.0.0.1:5506:5000* && $* == *registry:3 ]] || exit 97
+	fi
+	;;
+*) touch "$FIXTURE/unexpected"; exit 99 ;;
+esac
+SH
+cat >"$fixture/bin/skopeo" <<'SH'
+#!/usr/bin/env bash
+ref=${*: -2:1}
+if [[ $1 != copy || $ref != docker://127.0.0.1:5506/* || ${*: -1} != dir:* ]]; then
+	touch "$FIXTURE/unexpected"
+	exit 99
+fi
+printf '%s\n' "$ref" >>"$FIXTURE/served"
+grep -Fxq -- "${ref#docker://127.0.0.1:5506/}" "$FIXTURE/loaded"
+SH
+printf '%s\n' '#!/bin/sh' 'exit 0' >"$fixture/bin/curl"
+chmod +x "$fixture/bin/"*
+
+printf '%s\n' 'rancher/k3s:v1@sha256:abc' 'docker.io/library/busybox:1.37' 'nginx:latest' 'ghcr.io/example/other:v1' >"$fixture/required"
+printf '%s\n' 'rancher/k3s@sha256:abc' 'library/nginx:latest' >"$fixture/contents"
+for registry in docker.io ghcr.io quay.io registry.k8s.io ecr-public.aws.com; do
+	tar -cf "$fixture/$registry.tar" -C "$fixture" contents
+done
+check_offline() {
+	bash "$action_dir/pull-images.sh" --verify-hub "$fixture/required" "$fixture"
+}
+bash "$action_dir/mirror-artifact.sh" prepare "$fixture" fixture-key
+bash "$action_dir/mirror-artifact.sh" verify "$fixture" fixture-key
+if output=$(check_offline 2>&1); then fail "accepted a sealed mirror missing busybox"; fi
+[[ $output == *'cannot serve docker.io/library/busybox:1.37 offline'* ]] || fail "wrong failure"
+[[ ! -e $fixture/loaded ]] || fail "left a stale mirror after a failed check"
+echo 'library/busybox:1.37' >>"$fixture/contents"
+tar -cf "$fixture/docker.io.tar" -C "$fixture" contents
+: >"$fixture/served"
+output=$(check_offline) || fail "complete mirror failed"
+[[ $(wc -l <"$fixture/served") -eq 3 && ! -e $fixture/unexpected && ! -e $fixture/loaded ]] ||
+	fail "unexpected registry call, fallback or stale volume"
+echo 'ghcr.io/example/other:v1' >"$fixture/required"
+if output=$(check_offline 2>&1); then fail "accepted an empty Hub inventory"; fi
+[[ $output == *'No Docker Hub images verified'* ]] || fail "wrong inventory failure"
+
 echo "PASS: pull-images"

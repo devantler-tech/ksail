@@ -22,7 +22,7 @@ import (
 // architecture-matching image server-side at creation
 // ([hetzner.CreateServerOpts.ImageName]), so no client-side image lookup is
 // needed.
-const DefaultImageName = "ubuntu-24.04"
+const DefaultImageName = hetzner.StockImageName
 
 const maxDecodedUserDataBytes = 1 << 20
 

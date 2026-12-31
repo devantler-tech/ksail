@@ -39,10 +39,10 @@ flowchart TD
 
 The single most important idea in KSail is the separation of two concerns:
 
-- A **distribution** (internally, a *provisioner*) is *what* Kubernetes you run — Vanilla, K3s, Talos,
-  VCluster, KWOK, or EKS. It decides the flavor and how the cluster is configured.
+- A **distribution** selects the Kubernetes implementation. Choose Vanilla, K3s, Talos,
+  VCluster, KWOK, EKS, GKE or AKS.
 - A **provider** is *where* the nodes run — Docker (local containers), Kubernetes (nested pods), Hetzner
-  (cloud servers), Omni (Talos via Sidero's SaaS), or AWS (managed EKS).
+  (cloud servers), Omni (managed Talos), AWS (EKS), GCP (GKE) or Azure (AKS).
 
 ```yaml
 # ksail.yaml — "what" and "where" are independent
@@ -63,13 +63,13 @@ every pairing is valid; the [Choose your setup](/distributions/) decision aid an
 (CSI), GitOps engine, registries, and more. It's meant to be committed to Git. Alongside it sit the native
 distribution configs (`kind.yaml`, `talos/`, …) for distribution-specific tuning.
 
-Values support **`${VAR}` expansion** so one config can stay credential-free in Git
+Selected [fields](/configuration/declarative-configuration/#scope) support **`${VAR}` expansion** so one config can stay credential-free in Git
 (`registry: "user:${GHCR_TOKEN}@ghcr.io/org/…"`). See [Configuration](/configuration/) for the full
 reference.
 
 ## The cluster lifecycle
 
-Every distribution and provider shares the same verbs:
+These commands cover the usual lifecycle. The changes you can apply depend on the distribution.
 
 ```bash
 ksail project init      # scaffold ksail.yaml + native configs + k8s/
@@ -97,14 +97,9 @@ specific environment's config with `--config ksail.prod.yaml`. See
 
 ## Cluster state
 
-To run `update` correctly, KSail needs to know a cluster's *current* state:
-
-- Distributions that can introspect themselves (e.g. **Talos**) are read directly from the cluster.
-- Distributions that can't (e.g. **Kind**, **K3d**) have their spec **persisted** by KSail under
-  `~/.ksail/clusters/<name>/` so it can compute an accurate diff.
-
-This is why `ksail cluster update` can detect drift and classify changes as in-place, reboot-required, or
-recreate-required. See [Architecture](/concepts/architecture/) for the details.
+KSail compares your config with live cluster data and the settings it saved under
+`~/.ksail/clusters/<name>/`. Run `ksail cluster diff` to check for drift.
+See [Architecture](/concepts/architecture/) for details.
 
 ---
 
@@ -122,24 +117,25 @@ deployment, scaling, and management of containerized applications. See
 
 ## Distributions
 
-KSail supports six distributions. Each has a dedicated reference page with setup and tuning details; the
-[Choose your setup](/distributions/) page helps you pick.
+See [Choose your setup](/distributions/) for help picking a distribution.
 
 | Distribution | Tool | Upstream docs |
 |--------------|------|---------------|
 | [Vanilla](/distributions/vanilla/) | [Kind](https://kind.sigs.k8s.io/) | [config](https://kind.sigs.k8s.io/docs/user/configuration/) |
 | [K3s](/distributions/k3s/) | [K3d](https://k3d.io/) | [K3s](https://docs.k3s.io/) · [config](https://k3d.io/stable/usage/configfile/) |
-| [Talos](/distributions/talos/) | [Talos Linux](https://www.talos.dev/) | [config reference](https://www.talos.dev/latest/reference/configuration/) |
+| [Talos](/distributions/talos/) | [Talos Linux](https://www.talos.dev/) | [config reference](https://docs.siderolabs.com/talos/v1.14/reference/configuration/overview) |
 | [VCluster](/distributions/vcluster/) | [vCluster (Vind)](https://www.vcluster.com/) | [vcluster.yaml](https://www.vcluster.com/docs/vcluster/configure/vcluster-yaml/) |
 | [KWOK](/distributions/kwok/) | [kwokctl](https://kwok.sigs.k8s.io/) | [user guide](https://kwok.sigs.k8s.io/docs/user/) |
 | [EKS](/distributions/eks/) | [eksctl](https://eksctl.io/) | [EKS docs](https://docs.aws.amazon.com/eks/) |
+| [GKE](/distributions/gke/) | Google Kubernetes Engine | [GKE docs](https://cloud.google.com/kubernetes-engine/docs) |
+| [AKS](/distributions/aks/) | Azure Kubernetes Service | [AKS docs](https://learn.microsoft.com/azure/aks/) |
 
 ## Providers
 
 Providers are infrastructure backends that run cluster nodes. KSail abstracts provider-specific operations
 behind the shared lifecycle. Each has a dedicated page: [Docker](/providers/docker/),
 [Kubernetes (Nested)](/providers/kubernetes/), [Hetzner](/providers/hetzner/), [Omni](/providers/omni/),
-and [AWS](/providers/aws/).
+[AWS](/providers/aws/), [GCP](/providers/gcp/) and [Azure](/providers/azure/).
 
 > [!NOTE]
 > Hetzner runs Talos, K3s and Vanilla (kubeadm) clusters; Omni is Talos-only. KSail enables Hetzner
@@ -207,11 +203,11 @@ Policy engines enforce security, compliance, and best practices through admissio
 
 ## GitOps
 
-[GitOps](https://opengitops.dev/) uses Git (or an OCI registry) as the single source of truth for declarative infrastructure and applications. Pick one engine per cluster at `ksail project init --gitops-engine`.
+[GitOps](https://opengitops.dev/) uses Git or an OCI registry as the source of truth for infrastructure and applications. Run `ksail project init --gitops-engine Flux` or `ksail project init --gitops-engine ArgoCD` to select an engine.
 
 ### Flux
 
-[Flux](https://fluxcd.io/) keeps clusters in sync with configuration in Git or OCI registries. See [documentation](https://fluxcd.io/flux/), [concepts](https://fluxcd.io/flux/concepts/), and [FluxInstance CRD](https://fluxcd.io/flux/components/).
+[Flux](https://fluxcd.io/) keeps clusters in sync with configuration in Git or OCI registries. See [documentation](https://fluxcd.io/flux/), [concepts](https://fluxcd.io/flux/concepts/), and [FluxInstance CRD](https://fluxoperator.dev/docs/crd/fluxinstance/).
 
 ### ArgoCD
 

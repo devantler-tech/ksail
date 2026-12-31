@@ -3,6 +3,7 @@ package k8s_test
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/devantler-tech/ksail/v7/pkg/k8s"
@@ -269,4 +270,45 @@ func TestMergeKubeconfigReplacesDanglingFinalSymlink(t *testing.T) {
 	merged, err := clientcmd.LoadFromFile(path)
 	require.NoError(t, err)
 	assert.Equal(t, "new-context", merged.CurrentContext)
+}
+
+// TestMergeRefreshedKubeconfigKeepsSelection pins that refreshing one cluster never changes
+// which cluster kubectl talks to.
+func TestMergeRefreshedKubeconfigKeepsSelection(t *testing.T) {
+	t.Parallel()
+
+	danglingSelection := strings.Replace(
+		existingKubeconfigCluster, "current-context: existing-context", "current-context: gone", 1,
+	)
+	noSelection := strings.Replace(
+		existingKubeconfigCluster, "current-context: existing-context\n", "", 1,
+	)
+
+	for _, testCase := range []struct {
+		name     string
+		existing string
+		expected string
+	}{
+		{"keeps another selected cluster", existingKubeconfigCluster, "existing-context"},
+		{"keeps the refreshed cluster selected", newKubeconfigCluster, "new-context"},
+		{"replaces a selection that does not exist", danglingSelection, "new-context"},
+		{"selects the cluster when nothing is selected", noSelection, "new-context"},
+		{"selects the cluster in a new file", "", "new-context"},
+	} {
+		t.Run(testCase.name, func(t *testing.T) {
+			t.Parallel()
+
+			path := filepath.Join(t.TempDir(), "kubeconfig")
+			if testCase.existing != "" {
+				require.NoError(t, os.WriteFile(path, []byte(testCase.existing), 0o600))
+			}
+
+			require.NoError(t, k8s.MergeRefreshedKubeconfig(path, []byte(newKubeconfigCluster)))
+
+			merged, err := clientcmd.LoadFromFile(path)
+			require.NoError(t, err)
+			assert.Equal(t, testCase.expected, merged.CurrentContext)
+			assert.Equal(t, "new-token", merged.AuthInfos["new-user"].Token)
+		})
+	}
 }

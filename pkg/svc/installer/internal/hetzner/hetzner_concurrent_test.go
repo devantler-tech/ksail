@@ -109,3 +109,22 @@ func TestEnsureSecret_CreateConflictThenUpdate(t *testing.T) {
 	err := hetzner.EnsureSecretForTest(context.Background(), clientset, "updated-token", nil)
 	require.NoError(t, err)
 }
+
+// TestEnsureSecret_ReportsUpdateTimeout covers an API server that stops answering during the
+// update: the install must not go on with the old token.
+func TestEnsureSecret_ReportsUpdateTimeout(t *testing.T) {
+	t.Parallel()
+
+	clientset := fake.NewClientset(&corev1.Secret{
+		Name:      hetzner.SecretName,
+		Namespace: hetzner.Namespace,
+		Data:      map[string][]byte{"token": []byte("old-token")},
+	})
+	clientset.PrependReactor("update", "secrets",
+		func(_ k8stesting.Action) (bool, runtime.Object, error) {
+			return true, nil, context.DeadlineExceeded
+		})
+
+	err := hetzner.EnsureSecretForTest(t.Context(), clientset, "new-token", nil)
+	require.ErrorIs(t, err, context.DeadlineExceeded)
+}

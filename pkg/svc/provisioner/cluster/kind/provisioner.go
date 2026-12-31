@@ -117,6 +117,7 @@ type Provider interface {
 	Delete(name, kubeconfigPath string) error
 	List() ([]string, error)
 	ListNodes(name string) ([]string, error)
+	KubeConfig(name string, internal bool) (string, error)
 }
 
 // Provisioner is an implementation of the ClusterProvisioner interface for provisioning kind clusters.
@@ -137,6 +138,8 @@ type Provisioner struct {
 	// Nested diagnostics keep failed nodes inside their existing owned DinD pod
 	// until the caller captures bounded evidence and performs the normal delete.
 	retainOnFailure bool
+	// nested is set for a cluster inside a pod. Its provider lists that pod, not the nodes in it.
+	nested bool
 	// waitForReady blocks until the cluster is genuinely ready (API reachable
 	// and a basic authorized read succeeds). It is a seam so tests can run
 	// Start() without a live cluster. Defaults to k8s.WaitForClusterReady.
@@ -293,6 +296,25 @@ func (k *Provisioner) Delete(ctx context.Context, name string) error {
 	_, err = k.runner.Run(ctx, cmd, args)
 	if err != nil {
 		return fmt.Errorf("failed to delete kind cluster: %w", err)
+	}
+
+	return nil
+}
+
+// RefreshKubeconfig reads the kubeconfig from a running kind cluster and saves it. The other
+// entries and the selected context of an existing file stay as they are.
+// This implements the KubeconfigRefresher interface.
+func (k *Provisioner) RefreshKubeconfig(_ context.Context, name string) error {
+	target := setName(name, k.kindConfig.Name)
+
+	data, err := k.kindSDKProvider.KubeConfig(target, false)
+	if err != nil {
+		return fmt.Errorf("read kubeconfig from kind cluster %q: %w", target, err)
+	}
+
+	err = k8s.MergeRefreshedKubeconfig(k.kubeConfig, []byte(data))
+	if err != nil {
+		return fmt.Errorf("save kubeconfig of kind cluster %q: %w", target, err)
 	}
 
 	return nil

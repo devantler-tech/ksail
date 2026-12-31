@@ -3,7 +3,6 @@ package hetznerbase_test
 import (
 	"bytes"
 	"context"
-	"net"
 	"regexp"
 	"testing"
 	"time"
@@ -90,14 +89,7 @@ func TestBringUpNodeSSHWaitIsBounded(t *testing.T) {
 	pair, err := sshbootstrap.GenerateKeyPair()
 	require.NoError(t, err)
 
-	listener, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
-	require.NoError(t, err)
-
-	host, port, err := net.SplitHostPort(listener.Addr().String())
-	require.NoError(t, err)
-	require.NoError(t, listener.Close())
-
-	infra := &fakeInfra{createdServer: serverWithPublicIPv4(host)}
+	infra := &fakeInfra{createdServer: serverWithPublicIPv4("127.0.0.1")}
 	base := newBase(infra, v1alpha1.OptionsHetzner{})
 	base.BringUpSSHTimeout = testStageTimeout
 
@@ -105,7 +97,7 @@ func TestBringUpNodeSSHWaitIsBounded(t *testing.T) {
 		Signer:          pair.Signer,
 		HostKeyCallback: gossh.FixedHostKey(pair.Signer.PublicKey()),
 		KubeconfigPath:  testKubeconfigPath,
-		Port:            port,
+		Port:            refusedPort,
 	}
 
 	done := make(chan error, 1)

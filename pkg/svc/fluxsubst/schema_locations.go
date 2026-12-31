@@ -3,6 +3,7 @@ package fluxsubst
 import (
 	"bytes"
 	"fmt"
+	"slices"
 	"strings"
 	"text/template"
 
@@ -11,8 +12,8 @@ import (
 	"github.com/yannh/kubeconform/pkg/registry"
 )
 
-// schemaFallbackLocationCount includes Kubernetes built-ins and the CRD catalogue.
-const schemaFallbackLocationCount = 2
+// registryLocation is the name that kubeconform gives its built-in registry.
+const registryLocation = "default"
 
 const defaultSchemaLocation = "https://raw.githubusercontent.com/" +
 	"yannh/kubernetes-json-schema/master/" +
@@ -41,15 +42,7 @@ type SchemaOptions struct {
 // order. Missing or malformed schemas retain string fallback; validation reports
 // the actual schema errors and never treats fallback typing as a valid verdict.
 func fetchSchemaWithOptions(apiVersion, kind string, opts SchemaOptions) map[string]any {
-	locations := make([]string, 0, len(opts.SchemaLocations)+schemaFallbackLocationCount)
-	if !opts.SchemaLocationsOnly && !kubeconform.IsCustomResourceVersion(apiVersion) {
-		locations = append(locations, "default")
-	}
-
-	locations = append(locations, opts.SchemaLocations...)
-	if !opts.SchemaLocationsOnly {
-		locations = append(locations, catalogSchemaLocation)
-	}
+	locations := schemaLocationOrder(apiVersion, opts)
 
 	cacheDir := opts.CacheDirectory
 	if cacheDir == "" {
@@ -67,13 +60,31 @@ func fetchSchemaWithOptions(apiVersion, kind string, opts SchemaOptions) map[str
 	return nil
 }
 
+// schemaLocationOrder lists the locations in the order in which validation asks them.
+func schemaLocationOrder(apiVersion string, opts SchemaOptions) []string {
+	if opts.SchemaLocationsOnly {
+		return opts.SchemaLocations
+	}
+
+	others := append(slices.Clone(opts.SchemaLocations), catalogSchemaLocation)
+
+	switch {
+	case kubeconform.IsCustomResourceVersion(apiVersion):
+		return others
+	case kubeconform.IsKubernetesExtensionVersion(apiVersion):
+		return append(others, registryLocation)
+	default:
+		return append([]string{registryLocation}, others...)
+	}
+}
+
 // fetchLocationSchema reads a local schema natively or a remote schema solely from disk.
 func fetchLocationSchema(
 	location, apiVersion, kind string,
 	opts SchemaOptions,
 	disk cache.Cache,
 ) map[string]any {
-	if location == "default" || strings.HasPrefix(location, "http") {
+	if location == registryLocation || strings.HasPrefix(location, "http") {
 		url, err := resolveSchemaLocation(location, apiVersion, kind, opts.Strict)
 		if err != nil {
 			return nil
@@ -120,7 +131,7 @@ func resolveSchemaLocation(
 	location, apiVersion, kind string,
 	strict bool,
 ) (string, error) {
-	if location == "default" {
+	if location == registryLocation {
 		location = defaultSchemaLocation
 	} else if !strings.HasSuffix(location, "json") {
 		location += "/{{.NormalizedKubernetesVersion}}-standalone{{.StrictSuffix}}/" +

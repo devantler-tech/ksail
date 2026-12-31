@@ -10,8 +10,8 @@ var (
 	ManagerOptions = managerOptions
 	// IsNodeReady exposes isNodeReady for testing.
 	IsNodeReady = isNodeReady
-	// ResolveProvider exposes resolveProvider for testing.
-	ResolveProvider = resolveProvider
+	// ChildClusterRESTConfig exposes childClusterRESTConfig for testing.
+	ChildClusterRESTConfig = childClusterRESTConfig
 	// RunInstallers exposes runInstallers for testing.
 	RunInstallers = runInstallers
 	// RunUninstallers exposes runUninstallers for testing.

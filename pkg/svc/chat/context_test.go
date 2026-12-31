@@ -15,7 +15,7 @@ func newTestRootCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:   "ksail",
 		Short: "KSail CLI",
-		Long:  "KSail is an SDK for Kubernetes clusters.",
+		Long:  "KSail manages Kubernetes clusters.",
 	}
 }
 
@@ -33,7 +33,7 @@ func TestDefaultSystemContextConfig_CLIHelpFromRootCommand(t *testing.T) {
 
 	cfg := chat.DefaultSystemContextConfig(newTestRootCmd())
 
-	assert.Contains(t, cfg.CLIHelp, "KSail is an SDK for Kubernetes clusters.")
+	assert.Contains(t, cfg.CLIHelp, "KSail manages Kubernetes clusters.")
 	assert.Contains(t, cfg.CLIHelp, "Usage:")
 }
 

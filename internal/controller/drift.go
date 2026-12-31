@@ -3,12 +3,20 @@ package controller
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
+	"strings"
 
 	"github.com/devantler-tech/ksail/v7/pkg/apis/cluster/v1alpha1"
 	clusterprovisioner "github.com/devantler-tech/ksail/v7/pkg/svc/provisioner/cluster"
 	"github.com/devantler-tech/ksail/v7/pkg/svc/provisioner/cluster/clusterupdate"
+)
+
+var (
+	errMissingDriftUpdateResult = errors.New("provisioner returned no update result")
+	errDriftRecreationRequired  = errors.New("cluster recreation required to apply")
+	errDriftChangesFailed       = errors.New("provisioner reported unapplied configuration changes")
 )
 
 // reconcileDrift detects configuration drift against the last-applied spec and applies an
@@ -24,8 +32,12 @@ func (r *ClusterReconciler) reconcileDrift(
 		return nil
 	}
 
-	oldSpec, hasBaseline := lastAppliedSpec(cluster)
-	if !hasBaseline {
+	oldSpec, err := lastAppliedSpec(cluster)
+	if err != nil {
+		return err
+	}
+
+	if oldSpec == nil {
 		// No baseline yet (e.g. a cluster adopted by the operator): record the current spec.
 		return r.recordAppliedSpec(ctx, cluster)
 	}
@@ -38,7 +50,7 @@ func (r *ClusterReconciler) reconcileDrift(
 	}
 
 	if diff.TotalChanges() == 0 {
-		return nil
+		return r.settleSpecEdit(ctx, cluster)
 	}
 
 	r.markProgressing(
@@ -49,7 +61,7 @@ func (r *ClusterReconciler) reconcileDrift(
 	)
 	_ = r.updateStatus(ctx, cluster)
 
-	_, err = updater.Update(
+	result, err := updater.Update(
 		ctx,
 		ProvisionedName(cluster),
 		oldSpec,
@@ -62,25 +74,73 @@ func (r *ClusterReconciler) reconcileDrift(
 		return fmt.Errorf("update cluster: %w", err)
 	}
 
+	outcomeErr := unappliedDriftError(result)
+	if outcomeErr != nil {
+		return fmt.Errorf("update cluster: %w", outcomeErr)
+	}
+
 	return r.recordAppliedSpec(ctx, cluster)
 }
 
+// settleSpecEdit records an edit that needs no work on the nodes as applied. Live drift checks wait
+// while an edit is pending, so without this they would never read the nodes again. The write returns
+// the stored status, so the conditions this reconcile set are kept aside.
+func (r *ClusterReconciler) settleSpecEdit(ctx context.Context, cluster *v1alpha1.Cluster) error {
+	if !cluster.Spec.Cluster.ExperimentalLiveDrift {
+		return nil
+	}
+
+	status := cluster.Status.DeepCopy()
+	err := r.recordAppliedSpec(ctx, cluster)
+	cluster.Status = *status
+
+	return err
+}
+
+// unappliedDriftError checks outcomes a provisioner can report without returning an error.
+func unappliedDriftError(result *clusterupdate.UpdateResult) error {
+	if result == nil {
+		return errMissingDriftUpdateResult
+	}
+
+	if result.HasRecreateRequired() && !result.ClusterRecreated {
+		fields := make([]string, 0, len(result.RecreateRequired))
+		for _, change := range result.RecreateRequired {
+			fields = append(fields, change.Field)
+		}
+
+		return fmt.Errorf("%w %s", errDriftRecreationRequired, strings.Join(fields, ", "))
+	}
+
+	if result.HasFailedChanges() {
+		return errDriftChangesFailed
+	}
+
+	return nil
+}
+
 // lastAppliedSpec returns the cluster spec the operator last provisioned, parsed from the
-// last-applied annotation. The second return is false when no valid baseline is recorded.
-func lastAppliedSpec(cluster *v1alpha1.Cluster) (*v1alpha1.ClusterSpec, bool) {
-	raw, ok := cluster.Annotations[LastAppliedSpecAnnotation]
-	if !ok || raw == "" {
-		return nil, false
+// last-applied annotation, or nil without one. An unreadable annotation is an error: recording the
+// current spec over it would hide a change that was never applied.
+func lastAppliedSpec(cluster *v1alpha1.Cluster) (*v1alpha1.ClusterSpec, error) {
+	raw := cluster.Annotations[LastAppliedSpecAnnotation]
+	if raw == "" {
+		return nil, nil //nolint:nilnil // No baseline is not an error.
 	}
 
 	var spec v1alpha1.ClusterSpec
 
 	err := json.Unmarshal([]byte(raw), &spec)
 	if err != nil {
-		return nil, false
+		return nil, fmt.Errorf(
+			"the annotation %s cannot be read, so changes to the cluster are unknown. Remove it to "+
+				"record the current spec as applied: %w",
+			LastAppliedSpecAnnotation,
+			err,
+		)
 	}
 
-	return &spec, true
+	return &spec, nil
 }
 
 // recordAppliedSpec stores the current cluster spec as the drift-detection baseline.

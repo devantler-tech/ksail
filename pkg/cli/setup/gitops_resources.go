@@ -66,6 +66,32 @@ func resolveClusterNameFromContext(clusterCfg *v1alpha1.Cluster) string {
 	return clusterCfg.Spec.Cluster.Distribution.DefaultClusterName()
 }
 
+// ConfigureGitOpsEngine points the GitOps engine of the cluster at its workloads: it creates the
+// resources of the engine and pushes a first artifact when there is none.
+func ConfigureGitOpsEngine(
+	ctx context.Context,
+	cmd *cobra.Command,
+	clusterCfg *v1alpha1.Cluster,
+	factories *InstallerFactories,
+	clusterName string,
+	kubeconfig string,
+) error {
+	writer := cmd.OutOrStdout()
+
+	switch clusterCfg.Spec.Cluster.GitOpsEngine {
+	case v1alpha1.GitOpsEngineArgoCD:
+		return configureArgoCD(
+			ctx, cmd, factories, kubeconfig, clusterCfg, clusterName, writer,
+		)
+	case v1alpha1.GitOpsEngineFlux:
+		return configureFlux(ctx, cmd, factories, kubeconfig, clusterCfg, clusterName, writer)
+	case v1alpha1.GitOpsEngineNone:
+		return nil
+	default:
+		return nil
+	}
+}
+
 func configureGitOpsResources(
 	ctx context.Context,
 	cmd *cobra.Command,
@@ -181,13 +207,8 @@ func configureFlux(
 		return fmt.Errorf("resolve registry host for flux: %w", resolveErr)
 	}
 
-	// Step 1: Setup FluxInstance CR (does not wait for readiness)
-	err := factories.SetupFluxInstance(ctx, kubeconfig, clusterCfg, clusterName, registryHost)
-	if err != nil {
-		return fmt.Errorf("failed to setup FluxInstance: %w", err)
-	}
-
-	// Step 2: Check if OCI artifact exists and push if needed
+	// Publish the artifact before configuring sync. A failed push then leaves
+	// the sync absent so a subsequent update can retry workload setup.
 	artifactPushed, err := factories.callEnsureOCIArtifact(
 		ctx,
 		cmd,
@@ -199,7 +220,12 @@ func configureFlux(
 		return fmt.Errorf("failed to ensure OCI artifact: %w", err)
 	}
 
-	// Step 3: Wait for FluxInstance to be ready (only if artifact was pushed/exists)
+	err = factories.SetupFluxInstance(ctx, kubeconfig, clusterCfg, clusterName, registryHost)
+	if err != nil {
+		return fmt.Errorf("failed to setup FluxInstance: %w", err)
+	}
+
+	// Wait for FluxInstance readiness when an artifact is available.
 	if artifactPushed {
 		notify.WriteMessage(
 			notify.Message{
@@ -209,7 +235,9 @@ func configureFlux(
 			},
 		)
 
-		err = factories.WaitForFluxReady(ctx, kubeconfig)
+		err = factories.WaitForFluxReady(
+			ctx, kubeconfig, clusterCfg.Spec.Cluster.Connection.Context,
+		)
 		if err != nil {
 			return fmt.Errorf("failed waiting for Flux to be ready: %w", err)
 		}

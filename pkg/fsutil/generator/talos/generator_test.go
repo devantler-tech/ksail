@@ -1239,3 +1239,54 @@ func TestIngressFirewallKubeletRuleDoesNotDuplicatePodCIDR(t *testing.T) {
 
 	assert.Equal(t, 1, strings.Count(kubelet, "subnet: "+talosgenerator.DefaultPodCIDR))
 }
+
+// TestIngressFirewallCPRulesYAMLKeepsClusterAccessWhenRestricted pins that allowedCIDRs limits only
+// outside addresses (ksail#9105). Workers and pods reach the Kubernetes API through the control
+// plane's private address, so refusing the cluster's own networks keeps every worker from joining.
+func TestIngressFirewallCPRulesYAMLKeepsClusterAccessWhenRestricted(t *testing.T) {
+	t.Parallel()
+
+	const nodes, outside = "10.0.0.0/16", "203.0.113.0/24"
+
+	for name, testCase := range map[string]struct {
+		allowed   []string
+		api, apid []string
+	}{
+		"outside address": {
+			allowed: []string{outside},
+			api:     []string{outside, nodes, talosgenerator.DefaultPodCIDR},
+			apid:    []string{outside, nodes},
+		},
+		"cluster networks already listed": {
+			allowed: []string{"10.0.0.5/16", talosgenerator.DefaultPodCIDR},
+			api:     []string{nodes, talosgenerator.DefaultPodCIDR},
+			apid:    []string{nodes, talosgenerator.DefaultPodCIDR},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			rules := talosgenerator.IngressFirewallCPRulesYAML(nodes, 8472, testCase.allowed)
+
+			for rule, want := range map[string][]string{
+				"kubernetes-api": testCase.api,
+				"apid":           testCase.apid,
+			} {
+				assert.Equal(t, want, ingressSubnets(networkRuleDocument(t, rules, rule)), rule)
+			}
+		})
+	}
+}
+
+// ingressSubnets lists the subnets a rule document allows, in order.
+func ingressSubnets(document string) []string {
+	var subnets []string
+
+	for line := range strings.Lines(document) {
+		if subnet, found := strings.CutPrefix(strings.TrimSpace(line), "- subnet: "); found {
+			subnets = append(subnets, subnet)
+		}
+	}
+
+	return subnets
+}

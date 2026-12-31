@@ -1,6 +1,8 @@
 package cluster
 
 import (
+	"io"
+
 	"github.com/devantler-tech/ksail/v7/pkg/cli/annotations"
 	"github.com/devantler-tech/ksail/v7/pkg/cli/cmd/clusterflags"
 	"github.com/devantler-tech/ksail/v7/pkg/cli/lifecycle"
@@ -116,7 +118,7 @@ func newDiffConfigManager(cmd *cobra.Command) *ksailconfigmanager.ConfigManager 
 		cmd.Flags().Lookup(name).Hidden = true
 	}
 
-	return cfgManager
+	return cfgManager.ForExistingCluster()
 }
 
 // diffOptions bundles the per-invocation diff flags so handleDiffRunE keeps a
@@ -152,35 +154,67 @@ func handleDiffRunE(
 
 	diff := computeSpecOnlyDiff(cmd, ctx)
 	recordUnselectableKubeContext(diff, contextErr)
+	nodeFieldEngine(ctx).MarkNodeFieldsUnknown(diff)
+
+	// Opt-in: also report version-reconciliation drift (matches update --dry-run). It says on its
+	// own why a version is skipped, unless it cannot read the running versions.
+	skipWriter := cmd.ErrOrStderr()
+	if opts.includeVersionDrift && mergeVersionDrift(cmd, ctx, diff) {
+		skipWriter = io.Discard
+	}
 
 	// Also try provisioner-level diff for Updater-capable provisioners.
 	// This adds distribution-specific changes (e.g., node counts, Talos config).
-	mergeProvisionerDiff(cmd, ctx, diff)
+	mergeProvisionerDiff(cmd, ctx, diff, skipWriter)
 
-	// Opt-in: also report version-reconciliation drift (matches update --dry-run).
-	if opts.includeVersionDrift {
-		mergeVersionDrift(cmd, ctx, diff)
+	return reportDrift(cmd, diff, opts)
+}
+
+// reportDrift shows the drift, and returns an error for it when the user asked for an exit code.
+func reportDrift(cmd *cobra.Command, diff *clusterupdate.UpdateResult, opts diffOptions) error {
+	warnNotices(cmd, diff)
+
+	switch {
+	case diff.TotalChanges() > 0 || diff.HasUnknownBaseline():
+		displayDiffResult(cmd, diff, opts.format)
+	case opts.format == outputFormatJSON:
+		emitDiffJSON(cmd, diff)
+	case len(diff.Notices) == 0:
+		notify.Infof(cmd.OutOrStdout(), "No configuration drift detected")
 	}
 
-	if diff.TotalChanges() == 0 && !diff.HasUnknownBaseline() {
-		if opts.format == outputFormatJSON {
-			emitDiffJSON(cmd, diff)
-		} else {
-			notify.Infof(cmd.OutOrStdout(), "No configuration drift detected")
-		}
-
-		return nil
-	}
-
-	displayDiffResult(cmd, diff, opts.format)
-
-	if opts.exitCode {
-		// An unknown baseline is treated as drift: the tool cannot confirm the
-		// cluster matches the desired configuration.
-		return &DriftExitError{Changes: diff.TotalChanges() + len(diff.UnknownBaseline)}
+	// An unknown baseline is treated as drift: the tool cannot confirm the cluster matches the
+	// desired configuration. So is a difference that update cannot apply.
+	drift := diff.TotalChanges() + len(diff.UnknownBaseline) + len(diff.Notices)
+	if opts.exitCode && drift > 0 {
+		return &DriftExitError{Changes: drift}
 	}
 
 	return nil
+}
+
+// holdWaitingPin compares the nodes with the version they run when the pinned Kubernetes version has
+// to wait for the autoscaler nodes, because update leaves it alone as well.
+func holdWaitingPin(
+	cmd *cobra.Command,
+	ctx *localregistry.Context,
+	upgrader clusterupdate.Upgrader,
+	writer io.Writer,
+) {
+	pin := pinnedKubernetesVersion(ctx, upgrader)
+	if _, limited := upgrader.(clusterupdate.KubernetesVersionLimiter); !limited || pin == "" {
+		return
+	}
+
+	current, err := upgrader.GetCurrentVersions(cmd.Context(), resolveClusterNameFromContext(ctx))
+	if err == nil && waitsForAutoscalerNodes(writer, upgrader, current, pin) {
+		err = holdKubernetesVersion(upgrader, current.KubernetesVersion)
+	}
+
+	if err != nil {
+		notify.Warningf(cmd.ErrOrStderr(),
+			"Cannot check whether the pinned Kubernetes version has to wait: %v", err)
+	}
 }
 
 // displayDiffResult renders the diff output in the requested format.
@@ -210,6 +244,7 @@ func mergeProvisionerDiff(
 	cmd *cobra.Command,
 	ctx *localregistry.Context,
 	mainDiff *clusterupdate.UpdateResult,
+	skipWriter io.Writer,
 ) {
 	factory := newProvisionerFactory(ctx)
 
@@ -222,6 +257,13 @@ func mergeProvisionerDiff(
 		)
 
 		return
+	}
+
+	upgrader, supportsUpgrade := provisioner.(clusterupdate.Upgrader)
+	if supportsUpgrade {
+		holdWaitingPin(cmd, ctx, upgrader, skipWriter)
+
+		defer dropSkippedVersions(cmd.Context(), skipWriter, upgrader, mainDiff)
 	}
 
 	updater, ok := provisioner.(clusterprovisioner.Updater)
@@ -239,6 +281,8 @@ func mergeProvisionerDiff(
 		return
 	}
 
+	nodeFieldEngine(ctx).CompareNodeFields(currentSpec, &ctx.ClusterCfg.Spec.Cluster, mainDiff)
+
 	provisionerDiff, err := updater.DiffConfig(
 		cmd.Context(), clusterName, currentSpec, &ctx.ClusterCfg.Spec.Cluster,
 	)
@@ -250,6 +294,15 @@ func mergeProvisionerDiff(
 	}
 
 	specdiff.MergeProvisionerDiff(mainDiff, provisionerDiff)
+}
+
+// nodeFieldEngine returns the engine that compares what only the provisioner can read from the
+// running nodes: how many there are, and which versions they run.
+func nodeFieldEngine(ctx *localregistry.Context) *specdiff.Engine {
+	return specdiff.NewEngine(
+		ctx.ClusterCfg.Spec.Cluster.Distribution,
+		ctx.ClusterCfg.Spec.Cluster.Provider,
+	)
 }
 
 // recordUnselectableKubeContext marks the live baseline unknown when the cluster's

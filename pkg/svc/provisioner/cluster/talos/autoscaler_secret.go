@@ -300,7 +300,9 @@ func (p *Provisioner) propagateAutoscalerBaseline(
 	result *clusterupdate.UpdateResult,
 ) error {
 	if autoscalerRecycleRequired(diff, false) {
-		return p.recycleAutoscalerNodes(ctx, clusterName, result)
+		return explainRecycleFailure(
+			p.recycleAutoscalerNodes(ctx, clusterName, result), imageChanged,
+		)
 	}
 
 	if imageChanged {
@@ -315,6 +317,18 @@ func (p *Provisioner) propagateAutoscalerBaseline(
 	}
 
 	return p.applyInPlaceToAutoscalerNodes(ctx, clusterName, result)
+}
+
+// explainRecycleFailure tells the user when the next update will not finish an interrupted
+// recycle. Only a changed boot image leaves a pending mark on the Secret
+// (mergeAutoscalerSecretData). After any other change the Secret is already up to date,
+// so the next update sees nothing to do and the servers that are left keep the old setup.
+func explainRecycleFailure(err error, imageChanged bool) error {
+	if err == nil || imageChanged {
+		return err
+	}
+
+	return fmt.Errorf("%w; %w", err, errRecycleNotRepeated)
 }
 
 // autoscalerRecycleRequired reports whether the refreshed baseline can only reach

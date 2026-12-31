@@ -11,3 +11,4 @@ eslint.config.mjs
 **/*.ts
 **/.eslintrc*
 *.vsix
+pictures/**

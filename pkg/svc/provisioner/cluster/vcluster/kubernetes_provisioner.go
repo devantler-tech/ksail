@@ -252,6 +252,17 @@ func (p *KubernetesProvisioner) Delete(ctx context.Context, name string) error {
 
 	namespace := NamespacePrefix + clusterName
 
+	exists, err := p.Exists(ctx, clusterName)
+	if err != nil {
+		return err
+	}
+
+	// The vCluster library does nothing without a control plane, so what a failed create left would
+	// stay.
+	if !exists {
+		return p.deleteLeftoverNamespace(ctx, clusterName, namespace)
+	}
+
 	deleteOpts := &cli.DeleteOptions{
 		DeleteNamespace: true,
 		DeleteContext:   true,
@@ -269,7 +280,7 @@ func (p *KubernetesProvisioner) Delete(ctx context.Context, name string) error {
 	)
 
 	// platformClient is nil — no platform integration for local clusters.
-	err := cli.DeleteHelm(ctx, nil, deleteOpts, globalFlags, clusterName, logger)
+	err = cli.DeleteHelm(ctx, nil, deleteOpts, globalFlags, clusterName, logger)
 	if err != nil {
 		return fmt.Errorf("delete vCluster via Helm: %w", err)
 	}
@@ -283,7 +294,9 @@ func (p *KubernetesProvisioner) Delete(ctx context.Context, name string) error {
 	return nil
 }
 
-// Exists checks whether the vCluster namespace exists on the host cluster.
+// Exists checks whether the vCluster runs on the host cluster. A host cluster that does not answer is
+// an error: taken for "does not exist", it would let a caller treat the vCluster of someone else as
+// its own.
 func (p *KubernetesProvisioner) Exists(ctx context.Context, name string) (bool, error) {
 	clusterName := p.clusterName
 	if clusterName == "" {
@@ -301,18 +314,25 @@ func (p *KubernetesProvisioner) Exists(ctx context.Context, name string) (bool, 
 		return false, nil
 	}
 
-	// Also check that the vCluster release exists in the namespace
-	globalFlags := p.newHostGlobalFlags(namespace)
-	logger := p.newLogger()
+	// The chart runs the control plane as a StatefulSet or a Deployment. These are read here because
+	// the vCluster library only logs a failed read.
+	release := metav1.ListOptions{LabelSelector: "app=vcluster,release=" + clusterName}
 
-	_, findErr := find.GetVCluster(ctx, globalFlags.Context, clusterName, namespace, logger)
-	if findErr != nil {
-		// GetVCluster returns an error when the vCluster is not found — this is
-		// expected and means the cluster does not exist.
-		return false, nil //nolint:nilerr // error means "not found"
+	statefulSets, err := p.hostClientset.AppsV1().StatefulSets(namespace).List(ctx, release)
+	if err != nil {
+		return false, fmt.Errorf("list vCluster stateful sets: %w", err)
 	}
 
-	return true, nil
+	if len(statefulSets.Items) > 0 {
+		return true, nil
+	}
+
+	deployments, err := p.hostClientset.AppsV1().Deployments(namespace).List(ctx, release)
+	if err != nil {
+		return false, fmt.Errorf("list vCluster deployments: %w", err)
+	}
+
+	return len(deployments.Items) > 0, nil
 }
 
 // Kubeconfig returns a kubeconfig for the named vCluster reachable from inside the host cluster
@@ -386,6 +406,39 @@ func (p *KubernetesProvisioner) List(ctx context.Context) ([]string, error) {
 	}
 
 	return names, nil
+}
+
+// deleteLeftoverNamespace deletes the namespace of a vCluster without a control plane. Create puts the
+// labels only on a namespace it creates, so a namespace of someone else stays.
+func (p *KubernetesProvisioner) deleteLeftoverNamespace(
+	ctx context.Context,
+	clusterName, namespace string,
+) error {
+	namespaces := p.hostClientset.CoreV1().Namespaces()
+
+	found, err := namespaces.Get(ctx, namespace, metav1.GetOptions{})
+	if apierrors.IsNotFound(err) {
+		return nil
+	}
+
+	if err != nil {
+		return fmt.Errorf("get vCluster namespace %s: %w", namespace, err)
+	}
+
+	for label, value := range kubernetesprovider.CommonLabels(clusterName) {
+		if found.Labels[label] != value {
+			return nil
+		}
+	}
+
+	err = namespaces.Delete(ctx, namespace, metav1.DeleteOptions{
+		Preconditions: &metav1.Preconditions{UID: &found.UID},
+	})
+	if err != nil && !apierrors.IsNotFound(err) {
+		return fmt.Errorf("delete vCluster namespace %s: %w", namespace, err)
+	}
+
+	return nil
 }
 
 // dumpNestedVClusterFailureDiagnostics is an opt-in (KSAIL_NESTED_DEBUG) diagnostic that dumps

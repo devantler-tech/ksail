@@ -108,8 +108,20 @@ func TestValidateIncludeCRDSchemas_CatchesInvalidCR(t *testing.T) {
 
 	dir := writeCRDTree(t, invalidWidget)
 
-	_, err := runValidate(t, dir, "--include-crd-schemas")
-	require.Error(t, err, "an invalid CR should be caught against its CRD-derived schema")
+	// A refused lookup of the CustomResourceDefinition schema would fail too, and hide a miss.
+	_, err := runValidate(
+		t,
+		dir,
+		"--include-crd-schemas",
+		"--skip-kinds",
+		"CustomResourceDefinition",
+	)
+	require.ErrorContains(
+		t,
+		err,
+		"bogus",
+		"an invalid CR should be caught against its CRD-derived schema",
+	)
 }
 
 // TestValidateIncludeCRDSchemas_PassesValidCR is the flag-on happy path: a valid
@@ -119,7 +131,14 @@ func TestValidateIncludeCRDSchemas_PassesValidCR(t *testing.T) {
 
 	dir := writeCRDTree(t, validWidget)
 
-	_, err := runValidate(t, dir, "--include-crd-schemas")
+	// No registry has a schema for CustomResourceDefinition itself.
+	_, err := runValidate(
+		t,
+		dir,
+		"--include-crd-schemas",
+		"--skip-kinds",
+		"CustomResourceDefinition",
+	)
 	require.NoError(t, err, "a valid CR should pass against its CRD-derived schema")
 }
 
@@ -131,7 +150,7 @@ func TestValidateWithoutCRDSchemas_SkipsCR(t *testing.T) {
 
 	dir := writeCRDTree(t, invalidWidget)
 
-	_, err := runValidate(t, dir)
+	_, err := runValidate(t, dir, "--skip-kinds", "CustomResourceDefinition")
 	require.NoError(t, err, "without --include-crd-schemas the CR is skipped, so it must pass")
 }
 
@@ -146,10 +165,17 @@ func TestValidateIncludeCRDSchemas_CatchesInvalidRenderedCR(t *testing.T) {
 
 	dir := writeRenderedCRDKustomization(t, invalidWidget)
 
-	_, err := runValidate(t, dir, "--include-crd-schemas", "--skip-kinds", "OCIRepository")
-	require.Error(
+	_, err := runValidate(
+		t,
+		dir,
+		"--include-crd-schemas",
+		"--skip-kinds",
+		"OCIRepository,CustomResourceDefinition",
+	)
+	require.ErrorContains(
 		t,
 		err,
+		"bogus",
 		"an invalid CR should be caught against a schema derived from a rendered CRD",
 	)
 }
@@ -161,7 +187,13 @@ func TestValidateIncludeCRDSchemas_PassesValidRenderedCR(t *testing.T) {
 
 	dir := writeRenderedCRDKustomization(t, validWidget)
 
-	_, err := runValidate(t, dir, "--include-crd-schemas", "--skip-kinds", "OCIRepository")
+	_, err := runValidate(
+		t,
+		dir,
+		"--include-crd-schemas",
+		"--skip-kinds",
+		"OCIRepository,CustomResourceDefinition",
+	)
 	require.NoError(t, err, "a valid CR should pass against a schema derived from a rendered CRD")
 }
 

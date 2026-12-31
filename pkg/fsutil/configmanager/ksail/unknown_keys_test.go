@@ -9,6 +9,7 @@ import (
 	"github.com/devantler-tech/ksail/v7/pkg/apis/cluster/v1alpha1"
 	configmanagerinterface "github.com/devantler-tech/ksail/v7/pkg/fsutil/configmanager"
 	configmanager "github.com/devantler-tech/ksail/v7/pkg/fsutil/configmanager/ksail"
+	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"sigs.k8s.io/yaml"
@@ -412,4 +413,27 @@ func TestLoadWarnsAboutIgnoredYAMLDocuments(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A command that loads the config with output and then once more silently warns only once.
+func TestWarnUnknownKeysOnlyOncePerCommand(t *testing.T) {
+	t.Parallel()
+
+	configPath := writeUnknownKeyConfig(t, t.TempDir(), misspelledWorkloadKeyYAML)
+
+	var output, errorOutput bytes.Buffer
+
+	cmd := &cobra.Command{Use: "create"}
+	cmd.Flags().String("config", configPath, "")
+	cmd.SetOut(&output)
+	cmd.SetErr(&errorOutput)
+
+	manager := configmanager.NewCommandConfigManager(cmd, nil)
+
+	_, err := manager.Load(configmanagerinterface.LoadOptions{})
+	require.NoError(t, err)
+	assert.Contains(t, output.String(), "unknown key in ksail.yaml is ignored")
+
+	manager.WarnUnknownKeys(cmd)
+	assert.Empty(t, errorOutput.String())
 }

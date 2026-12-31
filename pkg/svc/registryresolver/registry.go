@@ -195,6 +195,24 @@ type ResolveRegistryOptions struct {
 	// lookups and credential merging. When nil, a default bundle is derived from
 	// ClusterConfig's Connection settings (falling back to default loading rules).
 	Clients *Clients
+	// Project is the project that pushes. When set, a configured local address must not be served by the
+	// registry of another cluster, and an address read from the selected cluster must not be another
+	// cluster's. An address from the --registry flag or KSAIL_REGISTRY is not checked.
+	Project *Project
+	// ConfirmSelectedCluster asks whether the address of the selected cluster may be used, when nothing
+	// shows whether that cluster is the project's. When it is nil, nobody can be asked and the
+	// resolution stops.
+	ConfirmSelectedCluster func(contextName, address string) bool
+	// TargetHost is the registry host that the user named for this push, such as ghcr.io in
+	// oci://ghcr.io/acme/workloads. The push then does not go to the selected cluster's address, so
+	// that cluster is not checked, and its credentials are only used for the same host.
+	TargetHost string
+}
+
+// namesExternalTarget reports whether the user named an external registry for this push. A local
+// address without a port still takes the port of the resolved registry, so it does not count.
+func (opts ResolveRegistryOptions) namesExternalTarget() bool {
+	return opts.TargetHost != "" && isExternalHost(opts.TargetHost)
 }
 
 // clientsForOptions returns the explicit Clients bundle when provided, otherwise
@@ -233,12 +251,26 @@ func ResolveRegistry(ctx context.Context, opts ResolveRegistryOptions) (*Info, e
 	// Priority 2: Config file (ksail.yaml localRegistry)
 	info, err = resolveFromConfig(opts.ClusterConfig)
 	if err == nil {
+		err = checkRegistryOwner(ctx, opts.Project, info)
+		if err != nil {
+			return nil, err
+		}
+
 		return info, nil
 	}
 
 	// Priority 3: Cluster GitOps resources (FluxInstance or ArgoCD Application)
 	info, err = resolveFromGitOps(ctx, clients, opts.ClusterConfig)
 	if err == nil {
+		if opts.namesExternalTarget() {
+			return withoutForeignCredentials(info, opts.TargetHost), nil
+		}
+
+		err = checkGitOpsOwner(ctx, opts, clients, info)
+		if err != nil {
+			return nil, err
+		}
+
 		return info, nil
 	}
 
@@ -250,6 +282,27 @@ func ResolveRegistry(ctx context.Context, opts ResolveRegistryOptions) (*Info, e
 
 	// Priority 5: Error (no registry found)
 	return nil, ErrNoRegistryFound
+}
+
+// ConfiguredRegistry returns the registry that the --registry flag, KSAIL_REGISTRY or ksail.yaml names, in
+// that order. It asks neither a cluster nor Docker.
+func ConfiguredRegistry(v *viper.Viper, cfg *v1alpha1.Cluster) (*Info, error) {
+	info, err := resolveFromViper(v)
+	if err == nil {
+		return info, nil
+	}
+
+	return resolveFromConfig(cfg)
+}
+
+// withoutForeignCredentials drops credentials that belong to another registry than the host.
+func withoutForeignCredentials(info *Info, host string) *Info {
+	if info.Host != host {
+		info.Username = ""
+		info.Password = ""
+	}
+
+	return info
 }
 
 func resolveFromViper(v *viper.Viper) (*Info, error) {

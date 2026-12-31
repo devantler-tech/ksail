@@ -17,7 +17,7 @@ This guide explains how the expansion works, why environment variables are not r
 Instead, KSail uses **typed schema-aware placeholders** derived from the Kubernetes JSON schema. Validation catches type mismatches at schema-check time, not at deploy time.
 
 > [!NOTE]
-> Commands that deploy or push manifests (`workload apply`, `workload push`, `workload reconcile`) do **not** expand Flux `${VAR}` substitutions from your local environment. They pass manifests through (or trigger GitOps reconciliation), and Flux performs substitution **in-cluster** via Kustomization `postBuild.substitute` / `substituteFrom`. Only `workload validate` simulates substitutions client-side, using deterministic placeholders instead of reading environment variables.
+> `workload apply` applies your manifests directly. `workload push` packages them, and `workload reconcile` triggers the GitOps engine. None of these commands fills Flux placeholders from your shell. Flux performs substitution in the cluster via `postBuild.substitute` or `substituteFrom`. Local validation and rendered scans simulate substitution.
 
 ## Expansion Rules
 
@@ -83,6 +83,8 @@ Placeholder inference reads remote schemas only from kubeconform's disk cache; s
 
 Schema files are looked up from the OS user cache directory (for example `~/.cache/ksail/kubeconform/`), or from `${TMPDIR}/ksail/kubeconform` when the user cache directory is unavailable (such as in some CI environments).
 
+With `--ignore-missing-schemas` (the default), KSail also remembers there for 24 hours that a custom resource has no schema in the CRDs-catalog, and does not ask again until then. The same goes for extensions of Kubernetes in a `*.k8s.io` group, such as `gateway.networking.k8s.io`, once neither the CRDs-catalog nor the Kubernetes registry has a schema. The CRDs-catalog is asked first for them. Types in the groups of Kubernetes itself, such as `networking.k8s.io`, are always looked up. Only a clear "not found" answer is remembered, never a failed request. Starting a validation with `--refresh-schemas` clears this memory, even if that validation then fails.
+
 - **Core Kubernetes resources** (Deployment, Service, ConfigMap, …): typed via [kubernetes-json-schema](https://github.com/yannh/kubernetes-json-schema) **when the relevant schema is present in the kubeconform disk cache**
 - **CRDs** (FluxCD, cert-manager, …): typed via the [CRDs-catalog](https://github.com/datreeio/CRDs-catalog) **when their schemas are present in the kubeconform disk cache**
 - **Supplied schemas** (`--schema-location` or `spec.workload.validation.schemaLocations`): local files are read directly; remote templates and registry directories use the same cache keys as kubeconform
@@ -102,9 +104,9 @@ If a valid new field is rejected because an older schema is cached, fetch curren
 ksail workload validate ./k8s --refresh-schemas
 ```
 
-Refresh uses a temporary cache for the selected resources, fetches their schemas before typing Flux placeholders, and still performs full validation afterward. The persistent cache receives the downloaded entries only after all validation stages succeed. Unrelated cached schemas remain; normal validation reuses the refreshed entries without automatic expiry. If downloading or validation fails, the existing cache is preserved. The temporary cache is removed on both success and failure.
+Refresh uses a temporary cache for the selected resources, fetches their schemas before typing Flux placeholders, and still performs full validation afterward. The persistent cache receives the downloaded entries only after all validation stages succeed. Unrelated cached schemas remain; normal validation reuses the refreshed entries without automatic expiry. If downloading or validation fails, the existing cached schemas are preserved. The temporary cache is removed on both success and failure.
 
-Registry locations are tried in order. An unreachable earlier location can stop ordinary validation before a later cached schema is considered. The built-in Kubernetes registry cannot do this to a custom resource outside `.k8s.io`, because it is not asked for one. Use explicit location selection when the default registries are not part of the intended schema set, as described below.
+Registry locations are tried in order. When one refuses a request, cannot be reached or takes longer than a minute for one schema, normal validation uses the schema of a later location, or a cached one. If that schema rejects the resource, the message also names the location that refused, because its schema may be newer. An answer that is no usable schema, such as an error page, counts as a refusal too. A refresh promises current schemas, so there any refusal fails, even when a later location has the schema. A server that took too long is not asked again in the same run. In normal validation, when no location delivers the schema and at least one refused, validation fails: the resource may be invalid. Folders that are validated at the same time share one download of a schema. Use explicit location selection when the default registries are not part of the intended schema set, as described below.
 
 Remote locations must be reachable during refresh. An unavailable selected schema fails refresh even when `--ignore-missing-schemas` would normally permit it; explicit kind exclusions still apply. Invalid enum values and incorrectly typed defaults continue to fail. A private schema absent from the catalogue can be supplied at the same time:
 
@@ -130,15 +132,19 @@ Add `--refresh-schemas` while online if placeholders require schemas before vali
 
 For a local schema tree, replace the location with `'./schemas/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json'`. Omit `--schema-location-mode only` or choose `additional` to retain the ordinary registry order.
 
+### Validate Rendered Charts
+
+KSail renders each Flux HelmRelease and validates the result, unless you pass `--skip-helm-render`. The chart source, such as a HelmRepository or an OCIRepository, may be in the same kustomization as the HelmRelease or in another one under the validated path. Changes that a Flux Kustomization makes to the source count. When two kustomizations apply the same source differently, KSail does not guess. It leaves the charts that need it out and names them in a warning.
+
 ### Avoid False Validation Failures
 
 If `workload validate` reports a type error for a field that uses `${VAR}` without a default, add a meaningful default of the correct type:
 
 ```yaml
-# Before — bare ${VAR} expands to "placeholder" (string), fails integer validation
+# Without a schema for inference, a bare variable becomes a string
 spec:
   replicas: ${REPLICA_COUNT}
-
+---
 # After — default 2 is correctly typed as an integer
 spec:
   replicas: ${REPLICA_COUNT:-2}
@@ -152,7 +158,7 @@ When using `${VAR:-default}`, ensure the default value matches the field's expec
 # This will fail validation: "2" is a string, but replicas expects an integer
 spec:
   replicas: ${REPLICA_COUNT:-"2"}
-
+---
 # Correct: unquoted numeric default
 spec:
   replicas: ${REPLICA_COUNT:-2}
@@ -160,7 +166,7 @@ spec:
 
 ### Skip Validation for Specific Kinds
 
-`workload validate` checks each resource against its JSON schema from the [CRDs-catalog](https://github.com/datreeio/CRDs-catalog). When a CRD's catalog schema is **stale or missing**, kubeconform can reject otherwise-valid manifests — for example flagging a newer field as `additional properties ... not allowed`. (Kubernetes `Secret`s are already skipped by default to avoid SOPS-related failures.)
+By default, `workload validate` can use the [CRDs-catalog](https://github.com/datreeio/CRDs-catalog) for custom resources. A stale schema can reject a valid new field. Missing schemas and Kubernetes Secrets are skipped by default. After the run, KSail names the types without a schema and counts their resources, so you can see what was not checked. Kinds that you chose to skip are not listed.
 
 Refresh a stale cached schema first, or supply the current schema with `--schema-location`. Skip only kinds whose schemas are genuinely unavailable, using `--skip-kinds`:
 
@@ -204,6 +210,24 @@ ksail --config ksail.prod.yaml workload validate
 ```
 
 See [Multi-Environment Workflows](/guides/multi-environment/) for how to structure per-environment config files.
+
+## Undefined Variables
+
+Placeholders keep schema checks working, but they also hide a variable that nothing defines. Flux 2.9 and later refuse to build such a manifest, so `workload validate` checks for it separately: for each Flux Kustomization with a `postBuild` in the validated folder that applies this repository, it runs Flux's own substitution on the objects the Kustomization applies and fails on every variable that would be refused.
+
+```text
+undefined Flux variable: Deployment web/sign-in spec.template.spec.containers[0].args[2] refers to ${seed}, which Flux Kustomization flux-system/apps (from clusters/prod) does not define
+```
+
+The usual cause is a shell script in a manifest whose own `${seed}` was meant for the shell. Write `$${seed}`, or set the label or annotation `kustomize.toolkit.fluxcd.io/substitute: disabled` on the object. If the variable is meant for Flux, define it or give it a default (`${seed:-value}`, or `${seed:-}` if empty is fine).
+
+- Names come from `postBuild.substitute` and from the keys of each `substituteFrom` ConfigMap or Secret. SOPS leaves a Secret's keys readable, so an encrypted Secret counts.
+- Sources are looked up only among the manifests that the same cluster folder delivers, so a variable that only another cluster defines is reported.
+- If a source is not among those manifests, optional or not, or Flux only merges into it, it may define anything. An undefined variable then gives a warning instead of a failure.
+- What a suspended Kustomization applies is not checked. If KSail cannot tell how Flux applies a folder, for example because two clusters patch it differently, that is reported too.
+- A Flux Kustomization in a plain file is not checked if no `kustomization.yaml` includes that file. You get a warning that names the file: add a `kustomization.yaml` that lists it.
+- Only a source named `flux-system` in the `flux-system` namespace is known to be this repository. If a Flux Kustomization reads another source but names a folder that exists here, you get a warning. Ignore it if that source is another repository.
+- Flux 2.8 and earlier replace an undefined variable with nothing. If the `FluxInstance` in the same cluster folder or `spec.workload.flux.distributionVersion` pins such a version, or the `FluxInstance` turns off `StrictPostBuildSubstitutions`, you get a warning instead of a failure. A `FluxInstance` that no kustomization includes is not seen, so set `distributionVersion` then. Syntax that Flux cannot parse fails on every version, once at least one variable is defined.
 
 ## Supported Substitution Syntax
 

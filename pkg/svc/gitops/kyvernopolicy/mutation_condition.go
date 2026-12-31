@@ -3,7 +3,9 @@ package kyvernopolicy
 import (
 	"fmt"
 	"slices"
+	"strings"
 
+	"cel.dev/cel-go/cel"
 	celast "cel.dev/cel-go/common/ast"
 	admissionregistrationv1 "k8s.io/api/admissionregistration/v1"
 )
@@ -16,6 +18,11 @@ type conditionInputs struct {
 	object      bool
 	// namespace is the Namespace of the object, on its own or in a larger value.
 	namespace bool
+	// lookup and namespaceObject only exist for the exceptions of CEL policies.
+	// lookup is a library that asks the cluster, a registry or the network.
+	lookup bool
+	// namespaceObject is the name or the labels of the Namespace of the object.
+	namespaceObject bool
 }
 
 // unknownCondition explains which input of the match conditions is not available
@@ -56,24 +63,31 @@ func readConditionInputs(
 	}
 
 	for _, condition := range conditions {
-		parsed, issues := parser.Parse(condition.Expression)
-		if issues != nil && issues.Err() != nil {
+		if inputs.readExpression(parser, condition.Expression) != nil {
 			inputs.unavailable = true
-
-			continue
-		}
-
-		identifiers := celast.MatchDescendants(
-			celast.NavigateAST(parsed.NativeRep()), celast.KindMatcher(celast.IdentKind),
-		)
-		for _, identifier := range identifiers {
-			if !boundLocally(identifier) {
-				inputs.add(identifier)
-			}
 		}
 	}
 
 	return inputs, nil
+}
+
+// readExpression records what expression reads. One that does not parse is an error.
+func (i *conditionInputs) readExpression(parser *cel.Env, expression string) error {
+	parsed, issues := parser.Parse(expression)
+	if issues != nil && issues.Err() != nil {
+		return issues.Err() //nolint:wrapcheck // The callers know which condition it is.
+	}
+
+	identifiers := celast.MatchDescendants(
+		celast.NavigateAST(parsed.NativeRep()), celast.KindMatcher(celast.IdentKind),
+	)
+	for _, identifier := range identifiers {
+		if !boundLocally(identifier) {
+			i.add(identifier)
+		}
+	}
+
+	return nil
 }
 
 // boundLocally reports whether identifier names a variable of an enclosing
@@ -111,14 +125,26 @@ func variablesIn(loop celast.ComprehensionExpr, part celast.Expr) []string {
 
 // add records what identifier reads.
 func (i *conditionInputs) add(identifier celast.NavigableExpr) {
-	switch identifier.AsIdent() {
-	case "authorizer", ".authorizer":
+	switch strings.TrimPrefix(identifier.AsIdent(), ".") {
+	case "authorizer":
 		i.unavailable = true
-	case "object", ".object":
+	case "object":
 		i.addObject(selectedPath(identifier))
-	case "request", ".request":
+	case "request":
 		i.addRequest(selectedPath(identifier))
+	case namespaceObjectVariable:
+		i.addNamespaceObject(selectedPath(identifier))
+	case httpLibrary, "resource", "globalContext", "image":
+		i.lookup = true
 	}
+}
+
+// addNamespaceObject records a read of the field at path of the object's Namespace.
+// Offline only its name and labels are known.
+func (i *conditionInputs) addNamespaceObject(path []string) {
+	i.namespaceObject = true
+	i.unavailable = i.unavailable || len(path) < 2 || path[0] != "metadata" ||
+		(path[1] != "name" && path[1] != "labels")
 }
 
 // addObject records a read of the object's field at path. The object or its metadata used

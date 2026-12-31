@@ -2,6 +2,7 @@ package ciharness_test
 
 import (
 	"archive/zip"
+	"encoding/json"
 	"os"
 	"os/exec"
 	"strings"
@@ -48,6 +49,26 @@ func TestVSCodePublicationUsesWorkflowIdentity(t *testing.T) {
 	download := findHarnessStep(t, job.Steps, "📥 Download the released VSIX")
 	assert.True(t, strings.HasPrefix(download.Uses, "actions/download-artifact@"))
 	assert.Equal(t, "release-vscode", download.With["name"])
+}
+
+// TestVSCodePublicationLooksUpItsOwnPackage ties the package a retried release looks up to the
+// extension it publishes, so a rename cannot leave one of them behind.
+func TestVSCodePublicationLooksUpItsOwnPackage(t *testing.T) {
+	t.Parallel()
+
+	var extension struct {
+		Name      string `json:"name"`
+		Publisher string `json:"publisher"`
+	}
+
+	require.NoError(t, json.Unmarshal(readRepoFile(t, "vsce/package.json"), &extension))
+	assert.Equal(t, "devantler-tech", extension.Publisher)
+
+	job := readReleaseJobs(t)[vscodePublicationJob]
+	check := findHarnessStep(t, job.Steps, "🔎 Verify an existing Marketplace package")
+	assert.Contains(t, check.Run, "publisher="+extension.Publisher+"\n")
+	assert.Contains(t, check.Run, "extension="+extension.Name+"\n")
+	assert.Contains(t, check.Run, `"ksail_$version.vsix"`, "the released file keeps its own name")
 }
 
 func TestVSCodePublicationComparesPackageContents(t *testing.T) {
@@ -192,5 +213,64 @@ func TestVSCodePublicationIsIsolated(t *testing.T) {
 				)
 			}
 		}
+	}
+}
+
+// TestOpenVSXPublicationSendsTheReleasedPackage keeps every step that reaches Open VSX skipped until
+// it is switched on, on the workflow's own identity, and on the file that the release carries.
+func TestOpenVSXPublicationSendsTheReleasedPackage(t *testing.T) {
+	t.Parallel()
+
+	const name = "open-vsx"
+
+	jobs := readReleaseJobs(t)
+	job := jobs[name]
+
+	assert.Equal(t, []string{"validate-release-ref", "vscode-extension"}, job.Needs)
+	assert.Equal(t, map[string]string{"contents": "read", "id-token": "write"}, job.Permissions)
+	assert.False(t, job.ContinueOnError, "a failed publication must turn the run red")
+
+	install := findHarnessStep(
+		t, job.Steps, "📦 Install the publisher without running install scripts",
+	)
+	assert.Equal(t, "npm ci --ignore-scripts", install.Run)
+
+	download := findHarnessStep(t, job.Steps, "📥 Download the released VSIX")
+	assert.Equal(t, "release-vscode", download.With["name"])
+
+	repeated := findHarnessStep(t, job.Steps, "📥 Download the VSIX from the published release")
+	assert.Equal(
+		t,
+		`gh release download "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" `+
+			`--pattern ksail_"${GITHUB_REF_NAME#v}".vsix`,
+		repeated.Run,
+	)
+
+	publish := findHarnessStep(t, job.Steps, "📤 Publish to Open VSX")
+	assert.Empty(t, publish.Env, "the publication needs no stored token")
+	assert.Equal(
+		t,
+		"npx --no-install ovsx publish --trusted-publishing --skip-duplicate "+
+			`ksail_"${GITHUB_REF_NAME#v}".vsix`,
+		publish.Run,
+	)
+
+	const (
+		switchedOn = "vars.OPEN_VSX_PUBLISHING == 'true'"
+		modeIs     = switchedOn + " && needs.validate-release-ref.outputs.release-mode == "
+	)
+
+	assert.Equal(t, switchedOn, install.If)
+	assert.Equal(t, modeIs+"'build'", download.If)
+	assert.Equal(t, modeIs+"'verify'", repeated.If)
+	assert.Equal(
+		t,
+		switchedOn,
+		publish.If,
+		"a repeated run must publish what an earlier one could not",
+	)
+
+	for other := range jobs {
+		assert.NotContainsf(t, jobs[other].Needs, name, "%s must not wait for Open VSX", other)
 	}
 }

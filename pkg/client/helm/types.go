@@ -15,6 +15,7 @@ var (
 	errChartSpecRequired       = errors.New("helm: chart spec is required")
 	errUnexpectedReleaseType   = errors.New("helm: unexpected release type")
 	errUnexpectedChartType     = errors.New("helm: unexpected chart type")
+	errNoRegistryVersion       = errors.New("repository index names no registry version")
 	errUnsupportedClientType   = errors.New("helm: unsupported client type for OCI chart")
 	errListReleasesUnsupported = errors.New(
 		"helm: ListReleases not supported on template-only client",

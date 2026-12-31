@@ -14,6 +14,11 @@ func GetSchemaTypeAtPath(schema map[string]any, path string) string {
 	return getSchemaTypeAtPath(schema, path)
 }
 
+// SubstitutionDisabled reports whether obj opts out of Flux substitution.
+func SubstitutionDisabled(obj map[string]any) bool {
+	return substitutionDisabled(obj)
+}
+
 // SchemaURLs returns the candidate schema URLs for a given apiVersion/kind.
 func SchemaURLs(apiVersion, kind string) []string {
 	return schemaURLs(apiVersion, kind)

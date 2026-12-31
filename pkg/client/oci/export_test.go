@@ -24,3 +24,13 @@ var IsNotFoundError = isNotFoundError
 
 // BuildRemoteOptionsWithAuth exports buildRemoteOptionsWithAuth for testing.
 var BuildRemoteOptionsWithAuth = buildRemoteOptionsWithAuth
+
+// ExportPushScheme returns the scheme that a push to the endpoint may use.
+func ExportPushScheme(endpoint string) (string, error) {
+	ref, err := parseOCIReference(endpoint, "app", "dev")
+	if err != nil {
+		return "", err
+	}
+
+	return ref.Context().Scheme(), nil
+}

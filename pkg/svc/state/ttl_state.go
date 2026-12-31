@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/devantler-tech/ksail/v7/pkg/fsutil"
 )
 
 const (
@@ -35,6 +37,14 @@ type TTLInfo struct {
 	Duration string `json:"duration"`
 }
 
+// NewTTLInfo returns the TTL of a cluster that should be destroyed ttl from now.
+func NewTTLInfo(ttl time.Duration) TTLInfo {
+	return TTLInfo{
+		ExpiresAt: time.Now().UTC().Add(ttl),
+		Duration:  ttl.String(),
+	}
+}
+
 // Remaining returns the duration remaining until TTL expiry.
 // Returns a non-positive duration if the TTL has already expired.
 func (t *TTLInfo) Remaining() time.Duration {
@@ -59,7 +69,17 @@ func SaveClusterTTL(clusterName string, ttl time.Duration) error {
 		return err
 	}
 
-	return writeTTL(ttlPath, ttl)
+	return writeTTL(ttlPath, NewTTLInfo(ttl))
+}
+
+// WriteClusterTTL persists info as the TTL of a cluster, keeping its expiry time.
+func WriteClusterTTL(clusterName string, info TTLInfo) error {
+	ttlPath, err := clusterTTLPath(clusterName)
+	if err != nil {
+		return err
+	}
+
+	return writeTTL(ttlPath, info)
 }
 
 // SaveEKSClusterTTL persists TTL information for the EKS cluster clusterName in region. It is kept
@@ -74,7 +94,51 @@ func SaveEKSClusterTTL(clusterName, region string, ttl time.Duration) error {
 		return err
 	}
 
-	return writeTTL(ttlPath, ttl)
+	return writeTTL(ttlPath, NewTTLInfo(ttl))
+}
+
+// WriteEKSClusterTTL persists info as the TTL of the EKS cluster clusterName in region, keeping its
+// expiry time.
+func WriteEKSClusterTTL(clusterName, region string, info TTLInfo) error {
+	ttlPath, err := eksTTLPath(clusterName, region)
+	if err != nil {
+		return err
+	}
+
+	return writeTTL(ttlPath, info)
+}
+
+// DeleteClusterTTL removes the TTL of a cluster and keeps its other state. A cluster without a TTL
+// is not an error.
+func DeleteClusterTTL(clusterName string) error {
+	ttlPath, err := clusterTTLPath(clusterName)
+	if err != nil {
+		return err
+	}
+
+	return removeTTLs(ttlPath)
+}
+
+// DeleteEKSClusterTTL removes the TTL of the EKS cluster clusterName in region and keeps its other
+// state. A cluster without a TTL is not an error.
+func DeleteEKSClusterTTL(clusterName, region string) error {
+	ttlPaths, err := eksRegionTTLPaths(clusterName, region)
+	if err != nil {
+		return err
+	}
+
+	return removeTTLs(ttlPaths...)
+}
+
+func removeTTLs(ttlPaths ...string) error {
+	for _, ttlPath := range ttlPaths {
+		err := os.Remove(ttlPath)
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return fmt.Errorf("failed to remove ttl state: %w", err)
+		}
+	}
+
+	return nil
 }
 
 // LoadClusterTTL loads TTL information for a cluster.
@@ -233,7 +297,7 @@ func eksTTLPath(clusterName, region string) (string, error) {
 	return eksRegionScopedStatePath(clusterName, region, eksTTLFileNameFormat)
 }
 
-func writeTTL(ttlPath string, ttl time.Duration) error {
+func writeTTL(ttlPath string, info TTLInfo) error {
 	dir := filepath.Dir(ttlPath)
 
 	err := os.MkdirAll(dir, dirPermissions)
@@ -241,17 +305,12 @@ func writeTTL(ttlPath string, ttl time.Duration) error {
 		return fmt.Errorf("failed to create state directory %s: %w", dir, err)
 	}
 
-	info := TTLInfo{
-		ExpiresAt: time.Now().UTC().Add(ttl),
-		Duration:  ttl.String(),
-	}
-
 	data, err := json.MarshalIndent(info, "", "  ")
 	if err != nil {
 		return fmt.Errorf("failed to marshal ttl info: %w", err)
 	}
 
-	err = os.WriteFile(ttlPath, data, filePermissions)
+	err = fsutil.AtomicWriteFile(ttlPath, data, filePermissions)
 	if err != nil {
 		return fmt.Errorf("failed to write ttl state: %w", err)
 	}

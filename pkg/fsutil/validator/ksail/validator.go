@@ -179,6 +179,11 @@ func (v *Validator) validateDistribution(
 		})
 	}
 
+	// The default file follows from the distribution, so its absence only repeats a wrong value.
+	if distribution != "" && !distribution.IsValid() {
+		return
+	}
+
 	// Validate distributionConfig field
 	if config.Spec.Cluster.DistributionConfig == "" {
 		result.AddError(validator.ValidationError{

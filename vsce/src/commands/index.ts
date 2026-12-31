@@ -7,6 +7,9 @@
  * and standalone command palette invocations.
  */
 
+import { homedir } from "node:os";
+import { join } from "node:path";
+import { findProject, inProject, workingDirectory } from "../ksail/project.js";
 import * as vscode from "vscode";
 import type { API, CloudExplorerV1, ClusterExplorerV1_1 } from "vscode-kubernetes-tools-api";
 import {
@@ -16,15 +19,17 @@ import {
   clusterInfo,
   createCluster,
   deleteCluster,
+  ensureBinary,
   getBinaryPath,
   initCluster,
   listClusters,
   parseClusterName,
-  resolveContext,
+  previewClusterUpdate,
   restoreCluster,
   startCluster,
   stopCluster,
   switchCluster,
+  updateAfterPreview,
   updateCluster,
   type ClusterTarget,
   type ContextTarget,
@@ -103,25 +108,6 @@ export interface CommandDeps {
 export function registerCommands(deps: CommandDeps): void {
   const { context, outputChannel, cloudExplorerAPI, clusterExplorerAPI, refreshAllViews } = deps;
 
-  /**
-   * Resolve a cluster name from a command target (Cloud Explorer or Cluster Explorer)
-   * or prompt the user to select one.
-   * Returns undefined if the user cancels the selection.
-   */
-  async function resolveClusterNameOrPrompt(
-    target: unknown | undefined,
-    promptMessage: string
-  ): Promise<string | undefined> {
-    const cloud = resolveCloudTarget(cloudExplorerAPI, target);
-    const clusterName = cloud?.name ?? resolveClusterExplorerTarget(clusterExplorerAPI, target);
-    if (clusterName) {
-      return clusterName;
-    }
-    const clusters = await listClusters();
-    const selected = await promptClusterSelection(clusters, promptMessage);
-    return selected?.name;
-  }
-
   /** Choose one cluster, with its provider, for a command that changes or deletes it. */
   async function chooseClusterFor(
     target: unknown | undefined,
@@ -149,25 +135,6 @@ export function registerCommands(deps: CommandDeps): void {
   }
 
   /**
-   * Resolve the kubeconfig context name for a cluster.
-   *
-   * Prefers a distribution already known (e.g. from a Cloud Explorer target);
-   * otherwise looks it up in `cluster list` output. `resolveContext` builds the
-   * context name from the distribution (no `docker ps` sniffing).
-   */
-  async function resolveContextForCluster(
-    clusterName: string,
-    knownDistribution?: string
-  ): Promise<string> {
-    let distribution = knownDistribution;
-    if (!distribution) {
-      const clusters = await listClusters();
-      distribution = clusters.find((c) => c.name === clusterName)?.distribution;
-    }
-    return resolveContext(clusterName, distribution);
-  }
-
-  /**
    * Resolve a cluster's provider, falling back to a `cluster list` lookup when
    * it is not already known from the command target.
    */
@@ -182,6 +149,14 @@ export function registerCommands(deps: CommandDeps): void {
     return clusters.find((c) => c.name === clusterName)?.provider;
   }
 
+  function registerClusterCommand(id: string, handler: (target?: unknown) => Promise<void>) {
+    return vscode.commands.registerCommand(id, async (target?: unknown) => {
+      const setup = id === "ksail.cluster.create" || id === "ksail.cluster.init";
+      if ((setup || id === "ksail.cluster.connect") && !await ensureBinary()) {return;}
+      await inProject(() => handler(target), setup);
+    });
+  }
+
   // Refresh command
   context.subscriptions.push(
     vscode.commands.registerCommand("ksail.refresh", () => {
@@ -192,14 +167,14 @@ export function registerCommands(deps: CommandDeps): void {
 
   // Cluster init (with multi-step wizard)
   context.subscriptions.push(
-    vscode.commands.registerCommand("ksail.cluster.init", async () => {
+    registerClusterCommand("ksail.cluster.init", async () => {
       try {
         // Run multi-step wizard
         const options = await runClusterInitWizard();
         if (!options) { return; }
 
         // Execute init
-        await executeWithProgress("Initializing cluster...", async () => {
+        await executeWithProgress("Writing project files...", async () => {
           await initCluster(
             {
               name: options.name,
@@ -212,7 +187,7 @@ export function registerCommands(deps: CommandDeps): void {
             outputChannel
           );
           vscode.window.showInformationMessage(
-            `Cluster "${options.name}" initialized successfully`
+            `Project files written to ${options.outputPath}. Run KSail: Create Cluster in that folder to start "${options.name}".`
           );
           refreshAllViews();
         });
@@ -224,19 +199,17 @@ export function registerCommands(deps: CommandDeps): void {
 
   // Cluster create (with multi-step wizard)
   context.subscriptions.push(
-    vscode.commands.registerCommand("ksail.cluster.create", async () => {
+    registerClusterCommand("ksail.cluster.create", async () => {
       try {
         // Run multi-step wizard
         const options = await runClusterCreateWizard();
         if (!options) { return; }
 
-        const clusterName = options.name || "cluster";
-
         try {
           await vscode.window.withProgress(
             {
               location: vscode.ProgressLocation.Notification,
-              title: `Creating cluster "${clusterName}"...`,
+              title: options.name ? `Creating cluster "${options.name}"...` : "Creating cluster...",
               cancellable: false,
             },
             async (progress) => {
@@ -262,7 +235,9 @@ export function registerCommands(deps: CommandDeps): void {
           const successMessage = options.name
             ? `Cluster "${options.name}" created successfully`
             : "Cluster created successfully";
-          vscode.window.showInformationMessage(successMessage);
+          vscode.window.showInformationMessage(
+            `${successMessage}. Run KSail: Show KSail Info to inspect it.`
+          );
         } finally {
           refreshAllViews();
         }
@@ -274,7 +249,7 @@ export function registerCommands(deps: CommandDeps): void {
 
   // Cluster delete (with storage prompt)
   context.subscriptions.push(
-    vscode.commands.registerCommand(
+    registerClusterCommand(
       "ksail.cluster.delete",
       async (target?: unknown) => {
         try {
@@ -321,7 +296,7 @@ export function registerCommands(deps: CommandDeps): void {
 
   // Cluster start
   context.subscriptions.push(
-    vscode.commands.registerCommand(
+    registerClusterCommand(
       "ksail.cluster.start",
       async (target?: unknown) => {
         try {
@@ -345,7 +320,7 @@ export function registerCommands(deps: CommandDeps): void {
 
   // Cluster stop
   context.subscriptions.push(
-    vscode.commands.registerCommand(
+    registerClusterCommand(
       "ksail.cluster.stop",
       async (target?: unknown) => {
         try {
@@ -369,63 +344,24 @@ export function registerCommands(deps: CommandDeps): void {
 
   // Cluster connect (K9s)
   context.subscriptions.push(
-    vscode.commands.registerCommand(
+    registerClusterCommand(
       "ksail.cluster.connect",
       async (target?: unknown) => {
         try {
-          let contextName: string | undefined;
-          let clusterName: string | undefined;
+          // From a project the CLI can use its configured context. Elsewhere
+          // resolve exactly the context that Backup and Restore would use.
+          const useProject = !target && await findProject();
+          const cluster = useProject ? undefined : await chooseContextFor(target, "Select cluster to connect to");
+          if (!useProject && !cluster) {return;}
 
-          // If from cloud explorer, build context from the cluster's distribution
-          const cloud = resolveCloudTarget(cloudExplorerAPI, target);
-          if (cloud) {
-            clusterName = cloud.name;
-            contextName = await resolveContextForCluster(clusterName, cloud.distribution);
-          }
-
-          // If from cluster explorer, resolve distribution from cluster list
-          if (!clusterName) {
-            const clusterExplorerName = resolveClusterExplorerTarget(clusterExplorerAPI, target);
-            if (clusterExplorerName) {
-              clusterName = clusterExplorerName;
-              contextName = await resolveContextForCluster(clusterName);
-            }
-          }
-
-          if (!clusterName) {
-            // Not from cloud explorer - check for ksail.yaml or prompt for cluster
-            const ksailYamlExists = await vscode.workspace.findFiles("ksail.yaml", null, 1);
-            if (ksailYamlExists.length === 0) {
-              // No ksail.yaml and no cluster selected - prompt for cluster
-              const clusters = await listClusters();
-              if (clusters.length === 0) {
-                vscode.window.showErrorMessage("No clusters found to connect to.");
-                return;
-              }
-              const selected = await promptClusterSelection(clusters, "Select cluster to connect to");
-              if (!selected) { return; }
-              clusterName = selected.name;
-              contextName = resolveContext(clusterName, selected.distribution);
-            }
-            // If ksail.yaml exists and no cluster selected, CLI will use default context
-          }
-
-          // K9s requires interactive TTY - use VSCode Terminal API
-          const workspaceFolder = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
-          const binaryPath = getBinaryPath();
           const terminal = vscode.window.createTerminal({
-            name: `KSail: K9s${clusterName ? ` (${clusterName})` : ""}`,
-            cwd: workspaceFolder,
+            name: `KSail: K9s${cluster ? " (" + cluster.name + ")" : ""}`,
+            cwd: workingDirectory(),
+            shellPath: getBinaryPath(),
+            shellArgs: ["cluster", "connect", ...(cluster ? ["--context", cluster.context] : [])],
             env: { KSAIL_STARTED_BY: "vscode" },
           });
           terminal.show();
-
-          // Pass --context flag with correctly derived context name
-          if (contextName) {
-            terminal.sendText(`${binaryPath} cluster connect --context ${contextName}`);
-          } else {
-            terminal.sendText(`${binaryPath} cluster connect`);
-          }
         } catch (error) {
           showError("connect to cluster", error, outputChannel);
         }
@@ -439,7 +375,7 @@ export function registerCommands(deps: CommandDeps): void {
 
   // Cluster info
   context.subscriptions.push(
-    vscode.commands.registerCommand(
+    registerClusterCommand(
       "ksail.cluster.info",
       async (target?: unknown) => {
         try {
@@ -475,7 +411,7 @@ export function registerCommands(deps: CommandDeps): void {
 
   // Cluster update
   context.subscriptions.push(
-    vscode.commands.registerCommand(
+    registerClusterCommand(
       "ksail.cluster.update",
       async (target?: unknown) => {
         try {
@@ -483,12 +419,29 @@ export function registerCommands(deps: CommandDeps): void {
           if (!cluster) {return;}
           const clusterName = cluster.name;
 
-          await executeWithProgress("Updating cluster...", async () => {
-            await updateCluster(cluster, outputChannel);
-            vscode.window.showInformationMessage(
-              `Cluster "${clusterName}" updated successfully`
-            );
-            refreshAllViews();
+          await updateAfterPreview(cluster, {
+            preview: (args) => executeWithProgress("Checking what would change...", async () => {
+              outputChannel.show(true);
+              return previewClusterUpdate(args, outputChannel);
+            }),
+            // A notification, because the question opens by itself: a list or a modal message
+            // takes the keyboard, so keys meant for the editor could start the update. VS Code
+            // hides it after a while, and it stays available under the bell.
+            ask: async (question, button) => {
+              outputChannel.appendLine("Nothing has changed yet. Choose Update in the notification to apply the changes. If it is hidden, open it with the bell in the status bar.");
+              return vscode.window.showWarningMessage(question, button);
+            },
+            apply: (args) => executeWithProgress("Updating cluster...", async () => {
+              try {
+                await updateCluster(args, outputChannel);
+              } finally {
+                // A failed update can still have changed the cluster.
+                refreshAllViews();
+              }
+              vscode.window.showInformationMessage(
+                `Cluster "${clusterName}" updated successfully`
+              );
+            }),
           });
         } catch (error) {
           showError("update cluster", error, outputChannel);
@@ -499,16 +452,17 @@ export function registerCommands(deps: CommandDeps): void {
 
   // Cluster backup
   context.subscriptions.push(
-    vscode.commands.registerCommand(
+    registerClusterCommand(
       "ksail.cluster.backup",
       async (target?: unknown) => {
         try {
           const cluster = await chooseContextFor(target, "Select cluster to backup");
           if (!cluster) {return;}
 
+          const filename = `${cluster.name.replace(/[\\/:]/g, "-")}-backup.tar.gz`;
           const saveUri = await vscode.window.showSaveDialog({
-            defaultUri: vscode.Uri.file(`${cluster.name.replace(/[\\/:]/g, "-")}-backup.tar.gz`),
-            filters: { "Backup archives": ["tar.gz"] },
+            defaultUri: vscode.Uri.file(join(workingDirectory() ?? homedir(), filename)),
+            filters: { "Backup archives (.tar.gz)": ["gz"] },
             title: "Save cluster backup",
           });
           if (!saveUri) {return;}
@@ -528,27 +482,26 @@ export function registerCommands(deps: CommandDeps): void {
 
   // Cluster restore
   context.subscriptions.push(
-    vscode.commands.registerCommand(
+    registerClusterCommand(
       "ksail.cluster.restore",
       async (target?: unknown) => {
         try {
           const cluster = await chooseContextFor(target, "Select cluster to restore");
           if (!cluster) {return;}
 
-          // Confirm restore
+          const openUris = await vscode.window.showOpenDialog({
+            canSelectMany: false,
+            filters: { "Backup archives (.tar.gz)": ["gz"] },
+            title: "Select backup archive to restore",
+          });
+          if (!openUris || openUris.length === 0) {return;}
+
           const confirm = await vscode.window.showWarningMessage(
-            `Are you sure you want to restore cluster "${cluster.name}" (context "${cluster.context}")? This will overwrite current state.`,
+            `Restore "${openUris[0].fsPath}" into context "${cluster.context}"? KSail skips existing resources.`,
             { modal: true },
             "Restore"
           );
           if (confirm !== "Restore") {return;}
-
-          const openUris = await vscode.window.showOpenDialog({
-            canSelectMany: false,
-            filters: { "Backup archives": ["tar.gz"] },
-            title: "Select backup archive to restore",
-          });
-          if (!openUris || openUris.length === 0) {return;}
 
           await executeWithProgress("Restoring cluster...", async () => {
             await restoreCluster(openUris[0].fsPath, cluster.context, outputChannel);
@@ -566,17 +519,17 @@ export function registerCommands(deps: CommandDeps): void {
 
   // Cluster switch
   context.subscriptions.push(
-    vscode.commands.registerCommand(
+    registerClusterCommand(
       "ksail.cluster.switch",
       async (target?: unknown) => {
         try {
-          const clusterName = await resolveClusterNameOrPrompt(target, "Select cluster to switch to");
-          if (!clusterName) {return;}
+          const cluster = await chooseContextFor(target, "Select cluster to switch to");
+          if (!cluster) {return;}
 
           await executeWithProgress("Switching cluster...", async () => {
-            await switchCluster(clusterName, outputChannel);
+            await switchCluster(cluster.context, outputChannel);
             vscode.window.showInformationMessage(
-              `Switched to cluster "${clusterName}"`
+              `Switched to context "${cluster.context}"`
             );
             refreshAllViews();
           });
@@ -621,7 +574,8 @@ function showError(
   outputChannel: vscode.OutputChannel
 ): void {
   const message = error instanceof Error ? error.message : String(error);
-  outputChannel.appendLine(`Error: Failed to ${action}: ${message}`);
-  vscode.window.showErrorMessage(`Failed to ${action}: ${message}`);
+  const detail = message.startsWith("Failed to ") ? message : `Failed to ${action}: ${message}`;
+  outputChannel.appendLine(`Error: ${detail}`);
+  vscode.window.showErrorMessage(detail);
   outputChannel.show();
 }

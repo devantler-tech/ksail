@@ -329,6 +329,123 @@ func TestNarrowChecksDownloadPackageModulesThroughBoundedRetry(t *testing.T) {
 	}
 }
 
+// The desktop checks on Linux, Windows and macOS survive a dropped Go proxy stream (#8053).
+func TestDesktopChecksDownloadThroughBoundedRetry(t *testing.T) {
+	t.Parallel()
+
+	jobs := readCIWorkflow(t, ".github/workflows/desktop.yaml").Jobs
+	for job, want := range map[string]struct{ download, script, compile string }{
+		"build-desktop": {
+			download: "🧹 Verify shared module is tidy",
+			script:   "bash .github/scripts/verify-go-tidy.sh",
+			compile:  "🏗️ Build desktop app",
+		},
+		"build-macos": {
+			download: "📥 Download Go modules",
+			script:   "bash .github/scripts/download-go-modules.sh",
+			compile:  "🧪 Test desktop app (Darwin helpers included)",
+		},
+	} {
+		t.Run(job, func(t *testing.T) {
+			t.Parallel()
+
+			steps := jobs[job].Steps
+			download := findHarnessStep(t, steps, want.download)
+
+			assert.Equal(t, want.script, strings.TrimSpace(download.Run))
+			assert.Empty(t, download.If, "every run must download through the retry")
+			assert.False(t, download.ContinueOnError, "an exhausted download must fail the job")
+			assert.Less(t, harnessStepIndex(t, steps, "⚙️ Setup Go"),
+				harnessStepIndex(t, steps, want.download), "download with the configured toolchain")
+			assert.Less(t, harnessStepIndex(t, steps, want.download),
+				harnessStepIndex(t, steps, want.compile), "download before the first compilation")
+		})
+	}
+}
+
+// goTidyScenario is one run of the tidy check with a number of lost downloads.
+type goTidyScenario struct {
+	lost, calls, exit      int
+	diff, message, backoff string
+}
+
+// A tidy check without an answer is tried again; an untidy module fails on the first answer.
+func TestGoTidyCheckRetriesOnlyWithoutAnAnswer(t *testing.T) {
+	t.Parallel()
+	requireTestExecutable(t, "bash")
+
+	const (
+		closed = "the remote host closed the connection"
+		untidy = "+require example.invalid"
+	)
+
+	for name, scenario := range map[string]goTidyScenario{
+		"tidy":      {calls: 1},
+		"two_lost":  {lost: 2, calls: 3, message: closed, backoff: "5\n10\n"},
+		"exhausted": {lost: 3, calls: 3, exit: 7, message: closed, backoff: "5\n10\n"},
+		"untidy":    {calls: 1, exit: 1, diff: untidy, message: "is not tidy"},
+		"untidy_after_one": {
+			lost: 1, calls: 2, exit: 1, diff: untidy, message: "is not tidy", backoff: "5\n",
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			runGoTidyScenario(t, scenario)
+		})
+	}
+}
+
+// Run the checked-in script against a stub whose lost downloads exit 7 without a diff.
+func runGoTidyScenario(t *testing.T, scenario goTidyScenario) {
+	t.Helper()
+
+	directory := t.TempDir()
+	writeModuleDownloadStubs(t, directory)
+	writeExecutableStub(t, filepath.Join(directory, "go"), `#!/usr/bin/env bash
+set -euo pipefail
+[[ "$*" == "mod tidy -diff" ]] || exit 64
+printf 'tidy\n' >> "$DOWNLOAD_CALLS"
+if [[ "$(wc -l < "$DOWNLOAD_CALLS")" -le "$DOWNLOAD_FAILURES" ]]; then
+	echo 'go: the remote host closed the connection' >&2
+	exit 7
+fi
+if [[ -n "$TIDY_DIFF" ]]; then printf '%s\n' "$TIDY_DIFF"; exit 1; fi
+`)
+
+	calls, delays := filepath.Join(directory, "calls"), filepath.Join(directory, "delays")
+	require.NoError(t, os.WriteFile(delays, nil, 0o600))
+
+	command := exec.CommandContext(t.Context(), "bash", ".github/scripts/verify-go-tidy.sh")
+	command.Dir = filepath.Join("..", "..")
+
+	command.Env = append(os.Environ(),
+		"PATH="+directory+string(os.PathListSeparator)+os.Getenv("PATH"),
+		"DOWNLOAD_CALLS="+calls,
+		"DOWNLOAD_DELAYS="+delays,
+		"DOWNLOAD_FAILURES="+strconv.Itoa(scenario.lost),
+		"TIDY_DIFF="+scenario.diff)
+
+	output, runErr := command.CombinedOutput()
+	if scenario.exit == 0 {
+		require.NoErrorf(t, runErr, "check failed: %s", output)
+	} else {
+		var exitErr *exec.ExitError
+		require.ErrorAs(t, runErr, &exitErr)
+		assert.Equal(t, scenario.exit, exitErr.ExitCode())
+	}
+
+	assert.Contains(t, string(output), scenario.message)
+	assert.Contains(t, string(output), scenario.diff, "show what is not tidy")
+
+	recorded, err := os.ReadFile(calls) //nolint:gosec // The test created this path.
+	require.NoError(t, err)
+	assert.Equal(t, scenario.calls, strings.Count(string(recorded), "tidy\n"))
+
+	waited, err := os.ReadFile(delays) //nolint:gosec // The test created this path.
+	require.NoError(t, err)
+	assert.Equal(t, scenario.backoff, string(waited))
+}
+
 func assertPackageDownloadCommands(t *testing.T, run, script string, groups []string) {
 	t.Helper()
 

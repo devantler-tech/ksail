@@ -1393,8 +1393,7 @@ func testInvalidDistributionValue(t *testing.T) {
 			Kind:       "Cluster",
 			Spec: v1alpha1.Spec{
 				Cluster: v1alpha1.ClusterSpec{
-					Distribution:       v1alpha1.Distribution("InvalidDistribution"),
-					DistributionConfig: "config.yaml",
+					Distribution: v1alpha1.Distribution("InvalidDistribution"),
 				},
 			},
 		}
@@ -1403,7 +1402,7 @@ func testInvalidDistributionValue(t *testing.T) {
 		result := validator.Validate(config)
 
 		assert.False(t, result.Valid, "Invalid distribution should fail validation")
-		assert.NotEmpty(t, result.Errors, "Should have validation errors")
+		assert.Len(t, result.Errors, 1, "A wrong value should not also ask for distributionConfig")
 
 		// Check for invalid distribution error
 		found := false

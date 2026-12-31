@@ -11,86 +11,86 @@ import (
 
 // CreateNamespaceCmd creates a Namespace manifest generator command using the client's IO streams.
 func (c *Client) CreateNamespaceCmd() (*cobra.Command, error) {
-	return c.newResourceCmd("namespace")
+	return c.newResourceCmd("namespace", false)
 }
 
 // CreateConfigMapCmd creates a ConfigMap manifest generator command using the client's IO streams.
 func (c *Client) CreateConfigMapCmd() (*cobra.Command, error) {
-	return c.newResourceCmd("configmap")
+	return c.newResourceCmd("configmap", true)
 }
 
 // CreateSecretCmd creates a Secret manifest generator command using the client's IO streams.
 func (c *Client) CreateSecretCmd() (*cobra.Command, error) {
-	return c.newResourceCmd("secret")
+	return c.newResourceCmd("secret", true)
 }
 
 // CreateServiceAccountCmd creates a ServiceAccount manifest generator command using the client's IO streams.
 func (c *Client) CreateServiceAccountCmd() (*cobra.Command, error) {
-	return c.newResourceCmd("serviceaccount")
+	return c.newResourceCmd("serviceaccount", true)
 }
 
 // CreateDeploymentCmd creates a Deployment manifest generator command using the client's IO streams.
 func (c *Client) CreateDeploymentCmd() (*cobra.Command, error) {
-	return c.newResourceCmd("deployment")
+	return c.newResourceCmd("deployment", true)
 }
 
 // CreateJobCmd creates a Job manifest generator command using the client's IO streams.
 func (c *Client) CreateJobCmd() (*cobra.Command, error) {
-	return c.newResourceCmd("job")
+	return c.newResourceCmd("job", true)
 }
 
 // CreateCronJobCmd creates a CronJob manifest generator command using the client's IO streams.
 func (c *Client) CreateCronJobCmd() (*cobra.Command, error) {
-	return c.newResourceCmd("cronjob")
+	return c.newResourceCmd("cronjob", true)
 }
 
 // CreateServiceCmd creates a Service manifest generator command using the client's IO streams.
 func (c *Client) CreateServiceCmd() (*cobra.Command, error) {
-	return c.newResourceCmd("service")
+	return c.newResourceCmd("service", true)
 }
 
 // CreateIngressCmd creates an Ingress manifest generator command using the client's IO streams.
 func (c *Client) CreateIngressCmd() (*cobra.Command, error) {
-	return c.newResourceCmd("ingress")
+	return c.newResourceCmd("ingress", true)
 }
 
 // CreateRoleCmd creates a Role manifest generator command using the client's IO streams.
 func (c *Client) CreateRoleCmd() (*cobra.Command, error) {
-	return c.newResourceCmd("role")
+	return c.newResourceCmd("role", true)
 }
 
 // CreateRoleBindingCmd creates a RoleBinding manifest generator command using the client's IO streams.
 func (c *Client) CreateRoleBindingCmd() (*cobra.Command, error) {
-	return c.newResourceCmd("rolebinding")
+	return c.newResourceCmd("rolebinding", true)
 }
 
 // CreateClusterRoleCmd creates a ClusterRole manifest generator command using the client's IO streams.
 func (c *Client) CreateClusterRoleCmd() (*cobra.Command, error) {
-	return c.newResourceCmd("clusterrole")
+	return c.newResourceCmd("clusterrole", false)
 }
 
 // CreateClusterRoleBindingCmd creates a ClusterRoleBinding manifest generator command using the client's IO streams.
 func (c *Client) CreateClusterRoleBindingCmd() (*cobra.Command, error) {
-	return c.newResourceCmd("clusterrolebinding")
+	return c.newResourceCmd("clusterrolebinding", false)
 }
 
 // CreateQuotaCmd creates a ResourceQuota manifest generator command using the client's IO streams.
 func (c *Client) CreateQuotaCmd() (*cobra.Command, error) {
-	return c.newResourceCmd("quota")
+	return c.newResourceCmd("quota", true)
 }
 
 // CreatePodDisruptionBudgetCmd creates a PodDisruptionBudget manifest generator command using the client's IO streams.
 func (c *Client) CreatePodDisruptionBudgetCmd() (*cobra.Command, error) {
-	return c.newResourceCmd("poddisruptionbudget")
+	return c.newResourceCmd("poddisruptionbudget", true)
 }
 
 // CreatePriorityClassCmd creates a PriorityClass manifest generator command using the client's IO streams.
 func (c *Client) CreatePriorityClassCmd() (*cobra.Command, error) {
-	return c.newResourceCmd("priorityclass")
+	return c.newResourceCmd("priorityclass", false)
 }
 
 // newResourceCmd creates a gen command that wraps kubectl create with forced --dry-run=client -o yaml.
-func (c *Client) newResourceCmd(resourceType string) (*cobra.Command, error) {
+func (c *Client) newResourceCmd(resourceType string, namespaced bool) (*cobra.Command, error) {
 	tempCreateCmd := c.createCommandSafely("")
 
 	// Find the subcommand for this resource type
@@ -122,6 +122,11 @@ func (c *Client) newResourceCmd(resourceType string) (*cobra.Command, error) {
 	// When added as subcommand to another command, this can be overridden by parent
 	wrapperCmd.SetOut(c.ioStreams.Out)
 	wrapperCmd.SetErr(c.ioStreams.ErrOut)
+
+	if namespaced {
+		wrapperCmd.PersistentFlags().
+			StringP("namespace", "n", "", "Namespace for the generated resource")
+	}
 
 	// If the resource has subcommands (like secret/service), recursively copy them
 	if len(resourceCmd.Commands()) > 0 {
@@ -176,17 +181,20 @@ func (c *Client) createFreshClient(cmd *cobra.Command) *Client {
 	})
 }
 
-// prepareAndExecuteGen is a helper that handles the common pattern of:
-// 1. Finding the target command
-// 2. Setting forced flags
-// 3. Setting output streams
-// 4. Copying user flags
-// 5. Executing the command.
+// prepareAndExecuteGen applies the generator flags before running the selected kubectl command.
 func (c *Client) prepareAndExecuteGen(
-	targetCmd *cobra.Command,
-	wrapperCmd *cobra.Command,
+	createCmd, targetCmd, wrapperCmd *cobra.Command,
 	args []string,
 ) error {
+	// Kubectl binds its factory's config flags to the create command, even
+	// when the generator executes one of that command's descendants.
+	if namespace := wrapperCmd.Flag("namespace"); namespace != nil && namespace.Changed {
+		err := createCmd.Flags().Set(namespace.Name, namespace.Value.String())
+		if err != nil {
+			return fmt.Errorf("set generator namespace: %w", err)
+		}
+	}
+
 	// Force --dry-run=client and -o yaml
 	err := c.setForcedFlags(targetCmd)
 	if err != nil {
@@ -228,7 +236,7 @@ func (c *Client) executeSubcommandGen(
 		return fmt.Errorf("%w: %s %s", ErrResourceCommandNotFound, parentType, subType)
 	}
 
-	return freshClient.prepareAndExecuteGen(freshSubCmd, cmd, args)
+	return freshClient.prepareAndExecuteGen(createCmd, freshSubCmd, cmd, args)
 }
 
 // executeResourceGen executes kubectl create with forced --dry-run=client -o yaml flags.
@@ -241,7 +249,7 @@ func (c *Client) executeResourceGen(resourceType string, cmd *cobra.Command, arg
 		return fmt.Errorf("%w: %s", ErrResourceCommandNotFound, resourceType)
 	}
 
-	return freshClient.prepareAndExecuteGen(freshResourceCmd, cmd, args)
+	return freshClient.prepareAndExecuteGen(createCmd, freshResourceCmd, cmd, args)
 }
 
 // findResourceCommand finds a kubectl create subcommand by resource type name.

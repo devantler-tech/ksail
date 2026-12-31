@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -18,6 +19,10 @@ var ErrWipeRequired = errors.New("partition wipe required")
 // rolling node replacement (e.g., a Hetzner server-type change) and --force was
 // not provided.
 var ErrRollingRecreateRequired = errors.New("rolling node replacement required")
+
+// ErrUnplannedDisruption is returned when an update finds a reboot, wipe or node replacement
+// that was not in the plan the user saw.
+var ErrUnplannedDisruption = errors.New("the update would do more than the plan showed")
 
 // MinControlPlanesForRollingReplace is the minimum number of control-plane nodes
 // required to replace control planes one at a time while preserving etcd quorum.
@@ -217,6 +222,11 @@ type Change struct {
 	Category ChangeCategory
 	// Reason explains why this change has its category.
 	Reason string
+	// ChangedSettings contains paths for a group of machine config changes.
+	ChangedSettings *[]string
+	// Steps is how many version upgrades one after another reach the new version. Zero for
+	// other changes.
+	Steps int
 }
 
 // UpdateResult describes the outcome of a cluster update operation.
@@ -235,6 +245,9 @@ type UpdateResult struct {
 	// UnknownBaseline lists fields whose current value could not be read from the
 	// cluster. These are informational only and never drive an apply or recreate.
 	UnknownBaseline []Change
+	// Notices tell the user about differences that an update cannot apply. They never
+	// drive an apply or recreate.
+	Notices []string
 	// AppliedChanges lists changes that were successfully applied.
 	AppliedChanges []Change
 	// FailedChanges lists changes that failed to apply.
@@ -280,6 +293,7 @@ func NewUpdateResultFromDiff(diff *UpdateResult) *UpdateResult {
 		WipeRequired:     diff.WipeRequired,
 		RollingRecreate:  diff.RollingRecreate,
 		UnknownBaseline:  diff.UnknownBaseline,
+		Notices:          diff.Notices,
 		AppliedChanges:   make([]Change, 0),
 		FailedChanges:    make([]Change, 0),
 	}
@@ -401,6 +415,10 @@ type UpdateOptions struct {
 	// server-type change). It is gated separately from Force so that confirming a
 	// rolling replacement never implicitly authorizes a partition wipe.
 	AllowRollingRecreate bool
+	// Planned is the plan the user saw. When it is set, an update that finds a reboot, wipe or
+	// node replacement outside it is refused before these changes start (#9131). It does not
+	// cover autoscaler servers that are replaced while the update is applied (#9175).
+	Planned *UpdateResult
 }
 
 // BeginUpdate runs the shared Update entry sequence: nil-guard the specs,
@@ -464,7 +482,7 @@ func RunUpdate(
 //   - If diffErr is non-nil, return it immediately.
 //   - If dry-run, return the diff immediately.
 //   - Create a mutable result from the diff.
-//   - If recreate-required changes exist, return an error.
+//   - If recreate-required changes, or disruptive changes outside opts.Planned, exist, return an error.
 //
 // Returns (result, true, nil) when the caller should continue applying changes.
 // Returns (result, false, nil/err) when the caller should return result as-is.
@@ -487,6 +505,14 @@ func PrepareUpdate(
 	if diff.HasRecreateRequired() {
 		return result, false, fmt.Errorf("%w: %d changes require recreation",
 			recreateErr, len(diff.RecreateRequired))
+	}
+
+	unplanned := unplannedDisruption(opts.Planned, diff)
+	if len(unplanned) > 0 {
+		return result, false, fmt.Errorf(
+			"%w: %s; these changes were not started, run the update again to see the full plan",
+			ErrUnplannedDisruption, strings.Join(unplanned, ", "),
+		)
 	}
 
 	// Wipe-required changes need explicit --force confirmation
@@ -524,6 +550,10 @@ type VersionInfo struct {
 	// For distributions where Kubernetes and distribution versions are the same
 	// (Kind, K3s), this matches KubernetesVersion.
 	DistributionVersion string
+	// AutoscalerDistributionVersion is the lowest distribution version on the cluster's
+	// autoscaler nodes, or "" when it has none. An upgrade in place leaves those nodes on their
+	// version, so they limit the Kubernetes version until they are replaced.
+	AutoscalerDistributionVersion string
 }
 
 // Upgrader is an optional interface for provisioners that support version upgrades.
@@ -601,6 +631,16 @@ type KubernetesVersionLimiter interface {
 	// SupportsKubernetesVersion reports whether the distribution version can run the
 	// Kubernetes version.
 	SupportsKubernetesVersion(distributionVersion, kubernetesVersion string) bool
+	// KnowsDistributionVersion reports whether this build knows which Kubernetes versions the
+	// distribution version can run. SupportsKubernetesVersion accepts every pair otherwise.
+	KnowsDistributionVersion(distributionVersion string) bool
+}
+
+// KubernetesVersionHolder is implemented by upgraders whose regular update also writes the pinned
+// Kubernetes version to the nodes. When the pin has to wait, update tells it to keep the running one.
+type KubernetesVersionHolder interface {
+	// HoldKubernetesVersion makes the rest of this update keep the running Kubernetes version.
+	HoldKubernetesVersion(runningVersion string) error
 }
 
 // ExtractTag returns the tag portion of an OCI image reference, stripping any
@@ -616,4 +656,31 @@ func ExtractTag(image string) string {
 	}
 
 	return ""
+}
+
+// unplannedDisruption returns the fields whose change reboots, wipes or replaces nodes in found
+// but not in planned. Without a plan there is nothing to compare with.
+func unplannedDisruption(planned, found *UpdateResult) []string {
+	if planned == nil {
+		return nil
+	}
+
+	expected := make(map[string]bool)
+	for _, change := range disruptiveChanges(planned) {
+		expected[change.Field] = true
+	}
+
+	var unplanned []string
+
+	for _, change := range disruptiveChanges(found) {
+		if !expected[change.Field] {
+			unplanned = append(unplanned, change.Field)
+		}
+	}
+
+	return unplanned
+}
+
+func disruptiveChanges(diff *UpdateResult) []Change {
+	return slices.Concat(diff.RebootRequired, diff.WipeRequired, diff.RollingRecreate)
 }

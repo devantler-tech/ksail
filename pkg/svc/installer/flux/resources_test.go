@@ -1235,7 +1235,7 @@ func TestWaitForFluxReady_DiagnosticsIncludedOnTimeout(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 150*time.Millisecond)
 	defer cancel()
 
-	err := fluxinstaller.WaitForFluxReady(ctx, "")
+	err := fluxinstaller.WaitForFluxReady(ctx, "", "")
 
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "failed waiting for FluxInstance to be ready")

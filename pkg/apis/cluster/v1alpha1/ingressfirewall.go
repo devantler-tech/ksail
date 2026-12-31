@@ -4,7 +4,7 @@ package v1alpha1
 // When Enabled, KSail generates NetworkDefaultActionConfig (ingress: block) and
 // NetworkRuleConfig documents as Talos machine config patches, providing defense-in-depth
 // independent of the Hetzner Cloud Firewall.
-// See: https://www.talos.dev/latest/talos-guides/network/ingress-firewall/
+// See: https://docs.siderolabs.com/talos/v1.14/networking/ingress-firewall
 type IngressFirewall string
 
 const (

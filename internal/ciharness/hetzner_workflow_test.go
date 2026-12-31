@@ -126,6 +126,7 @@ func assertSchematicRolloutActionSelection(t *testing.T) {
 	assert.Contains(t, rollout.If, "inputs.distribution == 'Talos'")
 	assert.Contains(t, rollout.If, "inputs.test-talos-schematic-rollout == 'true'")
 	assert.Contains(t, rollout.Run, "Would reconcile distribution image")
+	assert.Contains(t, rollout.Run, "Detected 1 configuration changes:")
 	assert.Contains(t, rollout.Run, "No changes detected")
 	assert.Equal(t, "${{ steps.k8s-version-pin.outputs.flag }}", rollout.Env["K8S_VERSION_FLAG"])
 

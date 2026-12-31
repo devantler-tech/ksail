@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/devantler-tech/ksail/v7/pkg/k8s"
 	"github.com/devantler-tech/ksail/v7/pkg/svc/provisioner/cluster/clustererr"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -79,7 +80,7 @@ func UpsertSecret(
 		return fmt.Errorf("create secret %s/%s: %w", secret.Namespace, secret.Name, err)
 	}
 
-	err = retry.RetryOnConflict(retry.DefaultRetry, func() error {
+	err = k8s.RetryOnConflict(retry.DefaultRetry, func() error {
 		existing, getErr := clientset.CoreV1().Secrets(secret.Namespace).
 			Get(ctx, secret.Name, metav1.GetOptions{})
 		if getErr != nil {

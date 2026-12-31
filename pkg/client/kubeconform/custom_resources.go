@@ -1,97 +1,153 @@
 package kubeconform
 
 import (
-	"context"
-	"fmt"
-	"io"
+	"slices"
 	"strings"
+	"sync"
 
 	"github.com/yannh/kubeconform/pkg/resource"
-	"github.com/yannh/kubeconform/pkg/validator"
+	"k8s.io/apimachinery/pkg/runtime"
+	utilruntime "k8s.io/apimachinery/pkg/util/runtime"
+	"k8s.io/client-go/kubernetes/scheme"
 )
 
-// builtinSchemaLocation names kubeconform's own registry of Kubernetes schemas.
-const builtinSchemaLocation = "default"
+// schemaKubernetesVersion is the Kubernetes version whose schemas are used.
+const schemaKubernetesVersion = "master"
 
-// customResourceValidator checks custom resources without asking the built-in
-// Kubernetes registry first. That registry never has their schemas, and a network
-// error on the pointless lookup would fail validation although the real schema is
-// supplied or cached.
-type customResourceValidator struct {
-	validator.Validator
+// kubernetesGroupSuffix ends the dotted groups of Kubernetes itself and of its extensions.
+const kubernetesGroupSuffix = ".k8s.io"
 
-	custom validator.Validator
-}
-
-// createDefaultValidator combines the ordinary locations with a second engine
-// that leaves out the built-in registry for custom resources.
+// createDefaultValidator orders the locations by the kind of type. The built-in Kubernetes
+// registry never has the schemas of custom resources, so it is not asked for them. It is asked
+// last for types such as Gateway, which only look like Kubernetes' own.
 func (c *Client) createDefaultValidator(
 	opts *ValidationOptions,
 	schemaLocations []string,
-) (validator.Validator, error) {
-	builtin, err := c.createValidatorWithLocations(opts, schemaLocations)
+) (*sourceValidator, error) {
+	combined, err := c.newSourceValidator(opts)
+	if err != nil {
+		return nil, err
+	}
+
+	builtin, err := c.newSources(opts, schemaLocations)
 	if err != nil {
 		return nil, err
 	}
 
 	// The implicit registry always comes first. A "default" the caller supplied
 	// itself comes later and keeps its place.
-	custom, err := c.createValidatorWithLocations(opts, schemaLocations[1:])
-	if err != nil {
-		return nil, fmt.Errorf("custom resources: %w", err)
+	custom := builtin[1:]
+	extension := append(slices.Clone(custom), builtin[0])
+
+	combined.all = builtin
+	combined.sources = func(sig *resource.Signature) []*schemaSource {
+		switch {
+		case IsCustomResourceVersion(sig.Version):
+			return custom
+		case IsKubernetesExtensionVersion(sig.Version):
+			return extension
+		default:
+			return builtin
+		}
 	}
 
-	return &customResourceValidator{Validator: builtin, custom: custom}, nil
-}
-
-// ValidateResource picks the engine from the resource's API group. Resources
-// without a readable signature keep the ordinary engine's error reporting.
-func (v *customResourceValidator) ValidateResource(res resource.Resource) validator.Result {
-	// Signature caches its lenient result, and a cached one makes the engine skip
-	// its own strict checks. Read it from a copy.
-	probe := res
-
-	sig, err := probe.Signature()
-	if err == nil && sig != nil && IsCustomResourceVersion(sig.Version) {
-		return v.custom.ValidateResource(res)
+	// Without IgnoreMissingSchemas a missing schema is a failure, and a refresh
+	// exists to ask again. Both need the current answers.
+	if opts.IgnoreMissingSchemas && opts.schemaRefresh == nil {
+		combined.known = builtin[1 : len(builtin)-1]
+		combined.missing = c.rememberMissingSchemas(opts)
 	}
 
-	return v.Validator.ValidateResource(res)
+	return combined, nil
 }
 
-// ValidateWithContext validates every resource in the stream, expanding lists
-// like the wrapped engine does.
-func (v *customResourceValidator) ValidateWithContext(
-	ctx context.Context,
-	filename string,
-	reader io.ReadCloser,
-) []validator.Result {
-	defer func() { _ = reader.Close() }()
+// newSources prepares schema locations.
+func (c *Client) newSources(opts *ValidationOptions, locations []string) ([]*schemaSource, error) {
+	sources := make([]*schemaSource, 0, len(locations))
 
-	results := []validator.Result{}
+	for _, location := range locations {
+		source, err := c.newSource(opts, location)
+		if err != nil {
+			return nil, err
+		}
 
-	resources, _ := resource.FromStream(ctx, filename, reader)
-	for res := range resources {
-		results = append(results, v.ValidateResource(res))
+		sources = append(sources, source)
 	}
 
-	return results
+	return sources, nil
 }
 
-// Validate validates every resource in the stream.
-func (v *customResourceValidator) Validate(
-	filename string,
-	reader io.ReadCloser,
-) []validator.Result {
-	return v.ValidateWithContext(context.Background(), filename, reader)
+// rememberMissingSchemas lets the validator skip lookups that recently found nothing.
+// Kubernetes' own types have a schema, so they are never remembered.
+func (c *Client) rememberMissingSchemas(
+	opts *ValidationOptions,
+) func(sig *resource.Signature) *missingSchemas {
+	custom := &missingSchemas{
+		directory: opts.cacheDirectory(),
+		schemaURLs: func(sig *resource.Signature) []string {
+			return []string{catalogSchemaURL(c.catalogBaseURL, sig)}
+		},
+	}
+	extension := &missingSchemas{
+		directory: opts.cacheDirectory(),
+		schemaURLs: func(sig *resource.Signature) []string {
+			return []string{
+				catalogSchemaURL(c.catalogBaseURL, sig),
+				registrySchemaURL(c.registryBaseURL, opts.Strict, sig),
+			}
+		},
+	}
+
+	return func(sig *resource.Signature) *missingSchemas {
+		switch {
+		case IsCustomResourceVersion(sig.Version):
+			return custom
+		case IsKubernetesExtensionVersion(sig.Version):
+			return extension
+		default:
+			return nil
+		}
+	}
 }
 
 // IsCustomResourceVersion reports whether an apiVersion cannot belong to
 // Kubernetes itself. Its own groups are either undotted ("apps") or end in
-// ".k8s.io". Some custom resources use that suffix too; they keep the ordinary
-// lookup, so a new Kubernetes group is never left unvalidated.
+// ".k8s.io". Some custom resources use that suffix too, see
+// IsKubernetesExtensionVersion.
 func IsCustomResourceVersion(apiVersion string) bool {
 	group, _, found := strings.Cut(apiVersion, "/")
 
-	return found && strings.Contains(group, ".") && !strings.HasSuffix(group, ".k8s.io")
+	return found && strings.Contains(group, ".") && !strings.HasSuffix(group, kubernetesGroupSuffix)
 }
+
+// IsKubernetesExtensionVersion reports whether an apiVersion ends in ".k8s.io" but is no
+// group that this KSail version knows as Kubernetes' own. It is then most likely a custom
+// resource such as Gateway or VolumeSnapshot, whose schema only the catalog has. It can
+// also be a newer Kubernetes group, so the built-in registry is still asked.
+func IsKubernetesExtensionVersion(apiVersion string) bool {
+	group, _, found := strings.Cut(apiVersion, "/")
+
+	return found && strings.HasSuffix(group, kubernetesGroupSuffix) &&
+		!slices.Contains(kubernetesGroups(), group)
+}
+
+// kubernetesGroups returns the API groups that ship with Kubernetes. It fills a scheme of
+// its own, because other packages can add their types to the shared one.
+//
+//nolint:gochecknoglobals // The list never changes and is needed for every resource.
+var kubernetesGroups = sync.OnceValue(func() []string {
+	builtin := runtime.NewScheme()
+	utilruntime.Must(scheme.AddToScheme(builtin))
+
+	versions := builtin.PrioritizedVersionsAllGroups()
+	groups := make([]string, 0, len(versions)+1)
+
+	// The registry has the aggregation API's schema, but client-go lacks its types.
+	groups = append(groups, "apiregistration.k8s.io")
+
+	for _, version := range versions {
+		groups = append(groups, version.Group)
+	}
+
+	return groups
+})

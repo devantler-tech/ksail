@@ -9,6 +9,7 @@ import (
 	vclusterprovisioner "github.com/devantler-tech/ksail/v7/pkg/svc/provisioner/cluster/vcluster"
 	"github.com/devantler-tech/ksail/v7/pkg/webui/api"
 	corev1 "k8s.io/api/core/v1"
+	apimeta "k8s.io/apimachinery/pkg/api/meta"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/rest"
@@ -55,6 +56,14 @@ func childClusterRESTConfig(
 		return nil, fmt.Errorf(
 			"%w: resource access requires a VCluster cluster, got %s",
 			api.ErrNotSupported, cluster.Spec.Cluster.Distribution,
+		)
+	}
+
+	// The connection is found by name only, so it could lead to a vcluster of someone else.
+	if apimeta.IsStatusConditionFalse(cluster.Status.Conditions, v1alpha1.ConditionOwned) {
+		return nil, fmt.Errorf(
+			"%w: the operator does not manage the cluster behind %q",
+			api.ErrNotSupported, cluster.Name,
 		)
 	}
 

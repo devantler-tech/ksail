@@ -6,10 +6,11 @@ import (
 	"time"
 
 	copilot "github.com/github/copilot-sdk/go"
+	"github.com/spf13/cobra"
 )
 
 // GetLoadChatConfig returns the loadChatConfig function for testing purposes.
-func GetLoadChatConfig() func() chatConfig {
+func GetLoadChatConfig() func(*cobra.Command) (chatConfig, error) {
 	return loadChatConfig
 }
 

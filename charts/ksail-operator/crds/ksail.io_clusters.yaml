@@ -389,13 +389,17 @@ spec:
                       experimentalManagedNodegroupCreation:
                         description: |-
                           ExperimentalManagedNodegroupCreation allows cluster update to create managed
-                          node groups added to eksctl.yaml. Default false: additions require recreation.
+                          node groups added to eks.yaml. Default false: additions require recreation.
                           Existing managed node-group scaling does not require this option. Removals
                           and instance-type changes still require recreation. Creation requires a
                           verified cluster identity and remains experimental pending live EKS validation.
                           Graduation: https://github.com/devantler-tech/ksail/issues/6923.
                         type: boolean
                     type: object
+                  experimentalLiveDrift:
+                    description: ExperimentalLiveDrift asks the operator to compare
+                      live provider data on each poll.
+                    type: boolean
                   gitOpsEngine:
                     description: 'GitOpsEngine selects the GitOps engine KSail bootstraps:
                       None, Flux, or ArgoCD.'
@@ -931,8 +935,8 @@ spec:
                         type: string
                       networkName:
                         description: |-
-                          NetworkName is the name of the private network to create or use.
-                          If empty, a network named "<cluster-name>-network" will be created.
+                          NetworkName is the network name that the cloud controller and the CSI driver use.
+                          Leave it empty: the servers always join "<cluster-name>-network".
                         type: string
                       placementGroup:
                         description: |-
@@ -1445,6 +1449,17 @@ spec:
                 description: |-
                   ObservedProvider is the infrastructure provider the cluster's own nodes prove it runs on,
                   reported alongside ObservedDistribution. Empty when the nodes prove no single provider.
+                type: string
+              ownedCluster:
+                description: |-
+                  OwnedCluster names the kind of cluster that the Owned condition was recorded for: distribution,
+                  provider and, for a cloud that lets the resource choose, the variables that name its region or
+                  resource group. A spec that describes another cluster is refused until it is set back.
+                type: string
+              ownedPlace:
+                description: |-
+                  OwnedPlace names the settings that lead to the account or host cluster of the owned cluster. A
+                  spec with other settings is refused until they are set back.
                 type: string
               phase:
                 description: Phase is a high-level summary of the cluster lifecycle.

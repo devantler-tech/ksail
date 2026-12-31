@@ -27,29 +27,29 @@ The table below is generated from the same distribution metadata KSail checks yo
 **Notes:**
 
 - Docker provider requires Docker Desktop or Docker Engine installed locally — see [Docker Provider](/providers/docker/) for setup details
-- Kubernetes provider runs nested cluster nodes as pods inside an existing host Kubernetes cluster — no Docker daemon required on the host; see [Kubernetes Provider](/providers/kubernetes/) for setup details
-- Hetzner provider requires `HCLOUD_TOKEN` and runs Talos, K3s and Vanilla clusters on Hetzner Cloud servers. Talos clusters also need a Talos ISO available in your Hetzner account (KSail tracks the compatible x86 default automatically; for ARM, look up the matching ISO ID in the Hetzner Cloud Console). K3s clusters run native K3s instead of K3d and Vanilla clusters run kubeadm instead of Kind, on a standard Linux image set up through cloud-init, so they need no Talos ISO — see [Hetzner Provider](/providers/hetzner/) for setup details
-- Omni provider requires a [Sidero Omni](https://www.siderolabs.com/omni/) account, an `OMNI_SERVICE_ACCOUNT_KEY` environment variable, and an Omni API endpoint configured via `spec.provider.omni.endpoint` in your KSail configuration — see [Omni Provider](/providers/omni/) for setup details
-- AWS provider requires AWS credentials and an AWS account with EKS permissions — see [AWS Provider](/providers/aws/) for setup details; cluster lifecycle (create/delete/start/stop/list/info) and in-place managed node-group capacity updates are supported via eksctl. EKS ships the Amazon VPC CNI and in-tree `Service` type `LoadBalancer` support with the cluster. The **Amazon EBS CSI Driver is an EKS add-on requested by KSail's default `eks.yaml` scaffold** (the `aws-ebs-csi-driver` addon) rather than being built into the distribution itself. The **AWS Load Balancer Controller is separate and experimental** — KSail's default path installs nothing, and it is opt-in via `spec.cluster.eks.experimentalAWSLoadBalancerController`. KSail-managed component installation is still in progress (the 🚧 cells below)
-- GCP provider requires Application Default Credentials plus `GOOGLE_CLOUD_PROJECT` and `GOOGLE_CLOUD_LOCATION` — see [GCP Provider](/providers/gcp/) for setup details; cluster lifecycle (create/delete/start/stop/list/info) is supported, and GKE's managed CNI/CSI/LoadBalancer/metrics ship with the cluster
-- Azure provider requires `DefaultAzureCredential`-resolvable credentials plus `AZURE_SUBSCRIPTION_ID` and `AZURE_RESOURCE_GROUP` — see [Azure Provider](/providers/azure/) for setup details; cluster lifecycle (create/delete/start/stop/list/info) is supported, and AKS's managed CNI/CSI/LoadBalancer/metrics ship with the cluster
-- VCluster uses the [Vind](https://github.com/loft-sh/vcluster) Docker driver to run the control plane and optional worker nodes directly as Docker containers
-- KWOK uses the kwokctl Docker runtime to run etcd, kube-apiserver, and kwok-controller as Docker containers — nodes and pods are simulated at the API level
+- The [Kubernetes provider](/providers/kubernetes/) uses a host Kubernetes cluster. Depending on the distribution, it uses Docker inside a pod, K3k or a vCluster chart. For API access, KSail tries a configured Gateway, then NodePort. KWOK also tries a LoadBalancer before NodePort.
+- [Hetzner](/providers/hetzner/) requires `HCLOUD_TOKEN`. Talos needs a compatible ISO or a snapshot built from a schematic. K3s and Vanilla use cloud-init on Linux servers.
+- [Omni](/providers/omni/) requires `OMNI_SERVICE_ACCOUNT_KEY`. Set the API endpoint with `spec.provider.omni.endpoint` or `OMNI_ENDPOINT`.
+- [AWS](/providers/aws/) requires credentials with EKS permissions and `eksctl` on your `PATH`. The default `eks.yaml` requests the `aws-ebs-csi-driver` add-on.
+- [GCP](/providers/gcp/) requires Application Default Credentials and `GOOGLE_CLOUD_PROJECT`. Set `GOOGLE_CLOUD_LOCATION` to create a cluster.
+- [Azure](/providers/azure/) requires credentials that `DefaultAzureCredential` can use and `AZURE_SUBSCRIPTION_ID`. Set `AZURE_RESOURCE_GROUP` to create a cluster.
+- On Docker, VCluster uses the [Vind](https://github.com/loft-sh/vcluster) Docker driver to run the control plane and optional worker nodes directly as Docker containers
+- On Docker, KWOK uses the kwokctl Docker runtime to run etcd, kube-apiserver, and kwok-controller as Docker containers — nodes and pods are simulated at the API level
 
 ## Component × Distribution Matrix
 
 | Component                     | Vanilla | K3s      | Talos               | VCluster | KWOK     | EKS              |
 | ----------------------------- | ------- | -------- | ------------------- | -------- | -------- | ---------------- |
 | **CNI**                       |
-| Cilium                        | ✅      | ✅       | ✅                  | N/A¹     | ❌¹¹     | ❌               |
-| Calico                        | ✅      | ✅       | ✅                  | N/A¹     | ❌¹¹     | ❌               |
+| Cilium                        | ✅      | ✅       | ✅                  | ✅¹      | ❌¹¹     | ❌               |
+| Calico                        | ✅      | ✅       | ✅                  | ✅¹      | ❌¹¹     | ❌               |
 | Amazon VPC CNI                | ❌      | ❌       | ❌                  | ❌       | ❌       | Built-in         |
 | **CSI**                       |
-| Local Path Provisioner        | ✅      | Built-in | ✅ (Docker)         | N/A²     | ❌¹²     | ❌               |
+| Local Path Provisioner        | ✅      | Built-in | ✅ (Docker)         | ✅²      | ❌¹²     | ❌               |
 | Hetzner CSI Driver            | ❌      | ❌       | ✅ (Hetzner)        | ❌       | ❌       | ❌               |
 | Amazon EBS CSI Driver         | ❌      | ❌       | ❌                  | ❌       | ❌       | Add-on¹⁰         |
 | **LoadBalancer**              |
-| LoadBalancer Support          | ✅      | Built-in | ✅ (Docker/Hetzner) | N/A³     | Sim⁷     | Built-in         |
+| LoadBalancer Support          | ✅      | Built-in | ✅ (Docker/Hetzner) | N/A³     | ❌       | Built-in         |
 | Cloud Provider KIND           | ✅      | ❌       | ❌                  | ❌       | ❌       | ❌               |
 | MetalLB                       | ❌      | ❌       | ✅ (Docker)         | ❌       | ❌       | ❌               |
 | Hetzner CCM                   | ❌      | ❌       | ✅ (Hetzner)        | ❌       | ❌       | ❌               |
@@ -58,7 +58,7 @@ The table below is generated from the same distribution metadata KSail checks yo
 | Flux                          | ✅      | ✅       | ✅                  | ✅       | ❌⁹      | 🚧¹⁰            |
 | ArgoCD                        | ✅      | ✅       | ✅                  | ✅       | Sim⁷     | 🚧¹⁰            |
 | **Observability**             |
-| Metrics Server                | ✅      | Built-in | ✅                  | N/A⁴     | Sim⁷     | 🚧¹⁰            |
+| Metrics Server                | ✅      | Built-in | ✅                  | ✅⁴      | Sim⁷     | 🚧¹⁰            |
 | **Security**                  |
 | cert-manager                  | ✅      | ✅       | ✅                  | ✅       | ❌¹²     | 🚧¹⁰            |
 | Kyverno                       | ✅      | ✅       | ✅                  | ✅       | ❌⁸      | 🚧¹⁰            |
@@ -68,7 +68,7 @@ The table below is generated from the same distribution metadata KSail checks yo
 | Mirror Registries             | ✅      | ✅       | ✅                  | ✅       | Sim⁷     | ❌               |
 | External Registries with Auth | ✅      | ✅       | ✅                  | ✅       | Sim⁷     | 🚧¹⁰            |
 | **Image Verification**        |
-| Image Verification            | ✅⁶     | ❌       | ✅ (1.13+)          | ❌       | ❌       | ❌               |
+| Image Verification            | ✅⁶     | ✅⁶      | ✅ (1.13+)          | ❌       | ❌       | ❌               |
 
 **Notes:**
 
@@ -79,17 +79,18 @@ The table below is generated from the same distribution metadata KSail checks yo
 - **LoadBalancer support by distribution** — see [LoadBalancer Configuration](/configuration/loadbalancer/) for full details:
   - **Vanilla (Kind) on Docker**: Uses cloud-provider-kind (runs as external Docker container)
   - **K3s on Docker**: Uses built-in ServiceLB (Klipper-LB)
-  - **Talos on Docker**: Uses MetalLB with default IP pool (172.18.255.200-172.18.255.250)
+  - **Talos on Docker**: Uses MetalLB with addresses on the network of the nodes
   - **Talos on Hetzner**: Uses Hetzner Cloud Load Balancer (cloud provider integration)
 - **VCluster footnotes:**
-  - ¹ CNI is managed internally by the vCluster control plane — Vind configures networking within the Docker containers
-  - ² CSI is managed internally by vCluster — no separate CSI driver needed
-  - ³ LoadBalancer is delegated to the host cluster by vCluster — `spec.cluster.loadBalancer` has no effect on VCluster and KSail does not install any LoadBalancer controller
-  - ⁴ Metrics Server is managed internally by vCluster
+  - ¹ KSail can install Cilium or Calico when selected. The default uses the networking provided by vCluster.
+  - ² `csi: Enabled` requests Local Path Provisioner. The update diff skips CSI for VCluster and Vanilla.
+  - ³ KSail skips LoadBalancer installation on VCluster.
+  - ⁴ Set `metricsServer: Enabled` to request installation.
+- **⁶ Image verification** — `ksail project init --distribution K3s --image-verification Enabled` mounts a containerd template for K3d. [Vanilla](/distributions/vanilla/#image-verification) uses a containerd patch. Both need verifier binaries in the node image.
 - **⁷ KWOK Simulation**: Components are installed as API objects and their pods appear Running via KWOK's Stage simulation. They do not execute real workloads — KWOK simulates pod lifecycle at the API level. See [KWOK Distribution](/distributions/kwok/) for details.
 - **⁸ KWOK Policy Engines**: Kyverno and Gatekeeper are not installed on KWOK. Both register global `MutatingWebhookConfigurations` that intercept all Kubernetes API requests. On KWOK, no real pod serves the webhook endpoint, so every webhook call times out — breaking all subsequent Helm installs. KSail silently skips policy engine installation when `spec.cluster.distribution: KWOK` is set and emits a warning at cluster creation time.
 - **⁹ KWOK Flux**: Flux is not installed on KWOK. KSail skips Flux installation and configuration entirely (with a warning) because Flux cannot function on KWOK. GitOps reconciliation is not functional on KWOK, including with ArgoCD, because controller pods are only simulated and cannot sync resources. Use a non-KWOK distribution for real GitOps syncing, or use `ksail workload apply` on KWOK for non-GitOps manifest application.
-- **¹⁰ EKS**: The EKS cluster lifecycle (`create`/`delete`/`start`/`stop`/`list`/`info`) is supported via eksctl. `ksail cluster update` applies `desiredCapacity`, `minSize`, and `maxSize` changes to existing managed node groups in-place; instance-type changes and managed node-group additions/removals require recreation, while other managed-node-group fields are not currently diffed. Full KSail-managed component installer support (GitOps, security, and load-balancer add-ons beyond the VPC CNI that EKS ships by default and the EBS CSI driver scaffolded in `eks.yaml`) is still in progress; the AWS Load Balancer Controller can be installed behind the experimental `spec.cluster.eks.experimentalAWSLoadBalancerController` opt-in together with `loadBalancer: Enabled` (IAM permissions and subnet tags are prerequisites KSail does not create; clusters following AWS's IRSA setup can reuse their pre-created service account via `spec.cluster.eks.awsLoadBalancerControllerServiceAccount`). See [EKS Distribution](/distributions/eks/) for details.
+- **¹⁰ EKS** — The AWS Load Balancer Controller requires `spec.cluster.loadBalancer: Enabled` and `spec.cluster.eks.experimentalAWSLoadBalancerController: true`. Supply IAM permissions and subnet tags. Use `spec.cluster.eks.awsLoadBalancerControllerServiceAccount` for an existing service account. See [EKS](/distributions/eks/) for update options.
 - **¹¹ KWOK CNI**: Cilium and Calico are not installed on KWOK. KWOK runs simulated pods with no real network dataplane, so CNI plugins are never functional and are always skipped. If a non-default CNI is configured in `ksail.yaml` for a KWOK cluster, KSail emits a warning and skips installation. The `spec.cluster.cni` setting has no effect on KWOK clusters.
 - **¹² KWOK CSI and cert-manager**: Local Path Provisioner (CSI) and cert-manager are not installed on KWOK. The Local Path Provisioner Deployment pod and cert-manager webhook pods require real container processes that KWOK does not provide, so readiness never becomes true and installation would time out. KSail skips installation of these components when `spec.cluster.distribution: KWOK` is set and emits a warning at cluster creation time.
 
@@ -115,44 +116,23 @@ See the generated [CLI Flags reference](/cli-flags/) for the complete, always-cu
 
 ## Update Behavior
 
-The `ksail cluster update` command applies configuration changes to a running cluster.
-Changes are classified by impact: **in-place** (no disruption), **reboot-required** (node restart needed), or **recreate-required** (full cluster recreation).
+Preview changes before applying them. `ksail cluster update --dry-run` shows whether KSail can apply a change in place, reboot nodes, wipe partitions, replace nodes one at a time or recreate the cluster. Add `--output json` for machine-readable output.
 
-| Change                   | Vanilla (Kind) | K3s (K3d) | Talos    | VCluster (Vind) | KWOK (kwokctl) | EKS        |
-| ------------------------ | -------------- | --------- | -------- | --------------- | -------------- | ---------- |
-| Distribution             | Recreate       | Recreate  | Recreate | Recreate        | Recreate       | 🚧¹⁰      |
-| Provider                 | Recreate       | Recreate  | Recreate | Recreate        | Recreate       | 🚧¹⁰      |
-| CNI                      | In-place       | In-place  | In-place | N/A             | N/A¹¹          | 🚧¹⁰      |
-| CSI                      | N/A⁵           | In-place  | In-place | N/A             | ❌¹²           | 🚧¹⁰      |
-| Metrics Server           | In-place       | In-place  | In-place | N/A             | Sim⁷           | 🚧¹⁰      |
-| Load Balancer            | In-place       | In-place  | N/A¹     | N/A             | Sim⁷           | 🚧¹⁰      |
-| cert-manager             | In-place       | In-place  | In-place | In-place        | ❌¹²           | 🚧¹⁰      |
-| Policy Engine            | In-place       | In-place  | In-place | In-place        | ❌⁸            | 🚧¹⁰      |
-| GitOps Engine            | In-place       | In-place  | In-place | In-place        | Sim⁷           | 🚧¹⁰      |
-| Local Registry           | Recreate       | In-place  | In-place | In-place        | Sim⁷           | ❌         |
-| Mirrors Dir              | Recreate       | N/A       | N/A      | N/A             | N/A            | ❌         |
-| Control Planes           | Recreate       | Recreate  | In-place | Recreate        | Recreate       | 🚧¹⁰      |
-| Workers                  | Recreate       | In-place  | In-place | N/A             | N/A            | In-place¹⁰ |
-| Hetzner Server Type (CP) | N/A            | N/A       | Recreate | N/A             | N/A            | N/A        |
-| Hetzner Location         | N/A            | N/A       | Recreate | N/A             | N/A            | N/A        |
-| Hetzner Network          | N/A            | N/A       | Recreate | N/A             | N/A            | N/A        |
+| Distribution | Update behavior |
+| --- | --- |
+| Vanilla (Kind) | Component changes can apply in place. To change node counts, recreate the cluster. |
+| K3s (K3d) | KSail can scale workers in place. To change the server count, recreate the cluster. |
+| Talos | KSail can scale nodes in place. On Hetzner, changing the control-plane server type requires at least three control planes for rolling replacement. With fewer, KSail plans recreation. |
+| VCluster, KWOK, GKE and AKS | KSail can update chart values alone in place. Other detected changes require recreation. |
+| [EKS](/distributions/eks/) | KSail can update managed node group capacity in place. Adding a group in place and upgrading the control plane each require a separate experimental opt-in. |
 
-**Notes:**
-
-- "In-place" changes are applied without cluster downtime via Helm or provider APIs
-- "Recreate" changes trigger a cluster recreation. `ksail cluster update` will prompt before proceeding; use `--force` (or `-y` / `--yes`) to skip the prompt for non-interactive runs, or run `ksail cluster delete && ksail cluster create` manually.
-- If no changes are detected, `ksail cluster update` exits immediately with no modifications (idempotent no-op)
-- Use `ksail cluster update --dry-run` to preview changes before applying; add `--output json` for machine-readable diff output (suitable for CI gating or [MCP tools](/integrations/mcp/))
-- Talos supports the broadest set of in-place updates, including node scaling for both control-plane and worker nodes across all providers — including Omni (via declarative cluster template sync)
-- Kind does not support any structural node changes after creation
-- VCluster (Vind) runs control-plane and optional worker nodes as Docker containers — CNI, CSI, and metrics-server are managed by the vCluster Helm chart and are N/A for update operations; LoadBalancer services are provided by the host cluster, and `spec.cluster.loadBalancer` is ignored for VCluster and will not trigger a cluster update
-- **¹ Load Balancer for Talos**: For Talos, the provider determines which LoadBalancer implementation is used (MetalLB on Docker, Hetzner Cloud Controller Manager on Hetzner). The `spec.cluster.loadBalancer` setting controls whether KSail installs LoadBalancer support. See [FAQ](/faq/#which-distributions-support-loadbalancer-services) for details.
-- **⁵ CSI for Vanilla (Kind)**: Kind bundles local-path-provisioner by default. KSail's detector reports it as `CSIEnabled` but cannot distinguish Kind's bundled CSI from a KSail-installed CSI driver, so CSI comparison is skipped entirely during `ksail cluster update`. To change CSI settings on a Vanilla cluster, recreate it with `ksail cluster delete && ksail cluster create`.
-- **⁶ Image Verification for Vanilla (Kind)**: Uses the containerd `io.containerd.image-verifier.v1.bindir` plugin (requires containerd 2.x / Kind `v0.31.0+` / `kindest/node:v1.35.1+`). Verifier binaries (e.g., Cosign, Notation) must be pre-installed in a custom Kind node image at `/opt/image-verifier/bin`. See [Vanilla Image Verification](/distributions/vanilla/#image-verification).
+Recreation deletes cluster data. Use `--yes` (`-y`) to skip confirmation. The separate `--force-drain` flag allows partition wipes and direct pod deletion during drains. See [Cluster Provisioning](/guides/cluster-provisioning/) for version upgrades and confirmation rules.
 
 ## Platform Requirements
 
-| Requirement | Minimum                                  | Recommended   |
+For a small local Docker cluster, start with these estimates. Allow extra capacity for additional nodes and workloads.
+
+| Requirement | Starting point                                  | Recommended   |
 | ----------- | ---------------------------------------- | ------------- |
 | Docker      | Docker Desktop 4.x or Docker Engine 24.x | Latest stable |
 | RAM         | 4 GB                                     | 8 GB+         |
@@ -167,26 +147,38 @@ Changes are classified by impact: **in-place** (no disruption), **reboot-require
 | Linux (x86_64)        | ✅      |
 | Linux (arm64)         | ✅      |
 | Windows (WSL2)        | ✅      |
-| Windows (native)      | ❌      |
+| Windows (amd64, arm64) | ✅ CLI binaries |
 
 ## Version Compatibility
 
-KSail embeds specific versions of Kubernetes tooling:
+KSail pins tools and component versions per [release](https://github.com/devantler-tech/ksail/releases). Select the tag that matches your CLI and check these files in its source tree.
 
-| Tool         | Embedded Version  | Purpose                    |
-| ------------ | ----------------- | -------------------------- |
-| kubectl      | Latest            | Kubernetes CLI             |
-| Helm         | v4 (with kstatus) | Package manager            |
-| Kind         | Latest            | Vanilla clusters           |
-| K3d          | Latest            | K3s clusters               |
-| vCluster SDK | v0.34.0           | VCluster virtual clusters  |
-| kwokctl      | Latest            | KWOK simulated clusters    |
-| Flux         | Latest            | GitOps toolkit             |
-| ArgoCD       | Latest            | GitOps continuous delivery |
-| SOPS         | Latest            | Secret encryption          |
+- `go.mod` and its `replace` directives for kubectl, Helm, Kind, K3d, vCluster, KWOK and SOPS
+- `pkg/fsutil/configmanager/vcluster/Dockerfile` for the vCluster chart and Kubernetes image
+- `pkg/svc/installer/flux/Dockerfile.distribution` and `pkg/svc/installer/argocd/Dockerfile.app` for GitOps versions
 
-**Notes:**
+## How This Documentation Was Checked
 
-- Kubernetes versions depend on the distribution release
-- Component versions (CNI, CSI, etc.) are updated with KSail releases
-- See [releases](https://github.com/devantler-tech/ksail/releases) for specific version information
+On 29 and 30 December 2026, every page was compared with the code of the newest release that day, 7.229.4 to 7.230.2. Corrections since then are part of the pages. The CLI and configuration references are generated from the code, and a check on every change finds commands and flags that KSail doesn't know.
+
+| What | How it was checked |
+| --- | --- |
+| Commands, flags and their help | Run with the released Linux program |
+| New projects for Vanilla, K3s and Talos, and the files they contain | Run with the released Linux program |
+| `workload gen`, `workload validate`, environment variables and key import | Run with the released Linux program |
+| Starting the MCP server and listing its tools | Run with the released Linux program |
+| Vanilla, K3s, Talos, VCluster and KWOK clusters in Docker: creating, updating, stopping, starting and deleting them | Run by our tests before a code change is merged |
+| Deploying an app, delivering through Flux or Argo CD, backup and restore, and a Kubernetes upgrade on Talos | Run on a cluster by the same tests |
+| Installing the operator with its chart | Run on a cluster by the same tests |
+
+These parts were only read next to the code, because they need a running cluster, an account or another computer:
+
+- the examples for Hetzner, Omni, AWS, Google Cloud and Azure
+- encrypted Talos disks on a running node
+- signing in through an OIDC provider
+- the web UI and service intercepts on a running cluster
+- secrets in HashiCorp Vault, and delivery to a tenant's own repository
+- AI chat with a provider, and the companion tools
+- installing with Homebrew, the install script, on Windows, and the editor extension
+
+Did something not work as described? [Tell us](https://github.com/devantler-tech/ksail/issues/new/choose), with the page and the version from `ksail --version`.

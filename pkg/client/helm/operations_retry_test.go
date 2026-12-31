@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/devantler-tech/ksail/v7/pkg/client/helm"
@@ -71,58 +72,68 @@ func TestInstallChartWithRetry_ContextCancellation(t *testing.T) {
 func TestInstallChartWithRetry_MaxRetriesExhausted(t *testing.T) {
 	t.Parallel()
 
-	mockClient := helm.NewMockInterface(t)
-	ctx := context.Background()
+	synctest.Test(t, func(t *testing.T) {
+		mockClient := helm.NewMockInterface(t)
+		ctx := context.Background()
 
-	spec := &helm.ChartSpec{
-		ReleaseName: "my-release",
-		ChartName:   "my-chart",
-		Namespace:   "default",
-	}
+		spec := &helm.ChartSpec{
+			ReleaseName: "my-release",
+			ChartName:   "my-chart",
+			Namespace:   "default",
+		}
 
-	transientErr := fmt.Errorf("install error: %w", errHelmConnectionResetByPeer)
+		transientErr := fmt.Errorf("install error: %w", errHelmConnectionResetByPeer)
 
-	// All 5 retry attempts fail with transient error.
-	mockClient.EXPECT().InstallOrUpgradeChart(
-		mock.Anything,
-		mock.Anything,
-	).Return(nil, transientErr).Times(5)
+		// All 5 retry attempts fail with transient error.
+		mockClient.EXPECT().InstallOrUpgradeChart(
+			mock.Anything,
+			mock.Anything,
+		).Return(nil, transientErr).Times(5)
 
-	err := helm.InstallChartWithRetry(ctx, mockClient, spec, "test-repo")
+		started := time.Now()
+		err := helm.InstallChartWithRetry(ctx, mockClient, spec, "test-repo")
 
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "failed to install test-repo chart")
-	assert.Contains(t, err.Error(), "connection reset by peer")
+		assert.Equal(t, (3+6+12+24)*time.Second, time.Since(started))
+
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "failed to install test-repo chart")
+		assert.Contains(t, err.Error(), "connection reset by peer")
+	})
 }
 
 func TestInstallChartWithRetry_SuccessOnThirdAttempt(t *testing.T) {
 	t.Parallel()
 
-	mockClient := helm.NewMockInterface(t)
-	ctx := context.Background()
+	synctest.Test(t, func(t *testing.T) {
+		mockClient := helm.NewMockInterface(t)
+		ctx := context.Background()
 
-	spec := &helm.ChartSpec{
-		ReleaseName: "my-release",
-		ChartName:   "my-chart",
-		Namespace:   "default",
-	}
+		spec := &helm.ChartSpec{
+			ReleaseName: "my-release",
+			ChartName:   "my-chart",
+			Namespace:   "default",
+		}
 
-	transientErr := fmt.Errorf("install error: %w", errHelmConnectionResetByPeer)
+		transientErr := fmt.Errorf("install error: %w", errHelmConnectionResetByPeer)
 
-	// First two calls fail, third succeeds.
-	mockClient.EXPECT().InstallOrUpgradeChart(
-		mock.Anything,
-		mock.Anything,
-	).Return(nil, transientErr).Twice()
+		// First two calls fail, third succeeds.
+		mockClient.EXPECT().InstallOrUpgradeChart(
+			mock.Anything,
+			mock.Anything,
+		).Return(nil, transientErr).Twice()
 
-	mockClient.EXPECT().InstallOrUpgradeChart(
-		mock.Anything,
-		mock.Anything,
-	).Return(&helm.ReleaseInfo{Name: "my-release"}, nil).Once()
+		mockClient.EXPECT().InstallOrUpgradeChart(
+			mock.Anything,
+			mock.Anything,
+		).Return(&helm.ReleaseInfo{Name: "my-release"}, nil).Once()
 
-	err := helm.InstallChartWithRetry(ctx, mockClient, spec, "test-repo")
+		started := time.Now()
+		err := helm.InstallChartWithRetry(ctx, mockClient, spec, "test-repo")
 
-	require.NoError(t, err)
+		assert.Equal(t, (3+6)*time.Second, time.Since(started))
+
+		require.NoError(t, err)
+	})
 }
 
 func TestInstallOrUpgradeChart_SkipWaitDisablesWait(t *testing.T) {

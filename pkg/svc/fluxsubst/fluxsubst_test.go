@@ -84,19 +84,20 @@ func TestSplitAPIVersion(t *testing.T) {
 	}
 }
 
-func TestSchemaURLs_MatchKubeconformLocations(t *testing.T) {
-	t.Parallel()
+// schemaURLsCase is one resource and the addresses where kubeconform looks for its schema.
+type schemaURLsCase struct {
+	apiVersion string
+	kind       string
+	want       []string
+}
 
+func schemaURLsCases() []schemaURLsCase {
 	const (
 		builtin = "https://raw.githubusercontent.com/yannh/kubernetes-json-schema/master/"
 		catalog = "https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/"
 	)
 
-	tests := []struct {
-		apiVersion string
-		kind       string
-		want       []string
-	}{
+	return []schemaURLsCase{
 		{
 			apiVersion: "v1",
 			kind:       "ConfigMap",
@@ -125,6 +126,16 @@ func TestSchemaURLs_MatchKubeconformLocations(t *testing.T) {
 			},
 		},
 		{
+			// Extensions of Kubernetes have their schema in the catalog.
+			apiVersion: "gateway.networking.k8s.io/v1",
+			kind:       "HTTPRoute",
+			want: []string{
+				catalog + "gateway.networking.k8s.io/httproute_v1.json",
+				builtin + "master-standalone/httproute-gateway-v1.json",
+				builtin + "master-standalone-strict/httproute-gateway-v1.json",
+			},
+		},
+		{
 			apiVersion: "helm.toolkit.fluxcd.io/v2",
 			kind:       "HelmRelease",
 			want: []string{
@@ -134,8 +145,12 @@ func TestSchemaURLs_MatchKubeconformLocations(t *testing.T) {
 			},
 		},
 	}
+}
 
-	for _, test := range tests {
+func TestSchemaURLs_MatchKubeconformLocations(t *testing.T) {
+	t.Parallel()
+
+	for _, test := range schemaURLsCases() {
 		got := fluxsubst.SchemaURLs(test.apiVersion, test.kind)
 		if !slices.Equal(got, test.want) {
 			t.Errorf("SchemaURLs(%q, %q) = %q, want %q", test.apiVersion, test.kind, got, test.want)

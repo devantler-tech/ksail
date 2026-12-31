@@ -5,21 +5,27 @@ import (
 	"fmt"
 	"strings"
 
+	cerrdefs "github.com/containerd/errdefs"
 	"github.com/docker/docker/api/types/container"
 	"github.com/docker/docker/api/types/filters"
 )
 
 // CreateRegistry creates a registry container with the given configuration.
-// If the registry already exists, it returns ErrRegistryAlreadyExists.
+// An existing registry is reused. A local registry that holds the images of another cluster or does
+// not serve the requested host port is replaced when no cluster uses it. Otherwise it is reported as
+// ErrRegistryVolumeMismatch or ErrRegistryPortMismatch.
 func (rm *RegistryManager) CreateRegistry(ctx context.Context, config RegistryConfig) error {
 	// Check if registry already exists
-	exists, err := rm.registryExists(ctx, config.Name)
+	existing, err := rm.listRegistryContainers(ctx, config.Name)
 	if err != nil {
 		return fmt.Errorf("failed to check if registry exists: %w", err)
 	}
 
-	if exists {
-		return nil
+	if len(existing) > 0 {
+		reuse, reuseErr := rm.reuseRegistry(ctx, existing[0], config)
+		if reuseErr != nil || reuse {
+			return reuseErr
+		}
 	}
 
 	// Pull registry image if not present
@@ -255,6 +261,11 @@ type RegistryInfo struct {
 	// ClusterName is the owning cluster from RegistryClusterLabelKey, or empty for containers
 	// created without it (older KSail versions and registries KSail does not manage).
 	ClusterName string
+	// FoundByLabel is true when the registry was found by that label and not on the cluster's
+	// network. It may then serve a cluster of another distribution with the same name.
+	FoundByLabel bool
+	// VolumeName is the volume that holds the registry's data, or empty when it is not known.
+	VolumeName string
 }
 
 // ListRegistriesOnNetwork returns all registry containers connected to a specific network.
@@ -282,6 +293,43 @@ func (rm *RegistryManager) ListRegistriesOnNetwork(
 		if ok {
 			registries = append(registries, regInfo)
 		}
+	}
+
+	return registries, nil
+}
+
+// ListRegistriesOfCluster returns the registry containers KSail created for the given cluster, on any
+// network or on none. It goes only by KSail's own labels, never by the container's name.
+func (rm *RegistryManager) ListRegistriesOfCluster(
+	ctx context.Context,
+	clusterName string,
+) ([]RegistryInfo, error) {
+	if clusterName == "" {
+		return nil, nil
+	}
+
+	containers, err := rm.listAllRegistryImageContainers(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("failed to list registry containers: %w", err)
+	}
+
+	registries := make([]RegistryInfo, 0, len(containers))
+
+	for _, summary := range containers {
+		_, isKSailOwned := summary.Labels[RegistryLabelKey]
+		if !isKSailOwned || summary.Labels[RegistryClusterLabelKey] != clusterName ||
+			len(summary.Names) == 0 {
+			continue
+		}
+
+		registries = append(registries, RegistryInfo{
+			Name:         strings.TrimPrefix(summary.Names[0], "/"),
+			ID:           summary.ID,
+			IsKSailOwned: true,
+			ClusterName:  clusterName,
+			FoundByLabel: true,
+			VolumeName:   dataVolume(summary.Mounts),
+		})
 	}
 
 	return registries, nil
@@ -317,12 +365,14 @@ func (rm *RegistryManager) extractRegistryInfoIfOnNetwork(
 		ID:           containerSummary.ID,
 		IsKSailOwned: isKSailOwned,
 		ClusterName:  containerSummary.Labels[RegistryClusterLabelKey],
+		VolumeName:   registryDataVolume(inspect),
 	}, true
 }
 
 // DeleteRegistriesOnNetwork deletes all registry containers connected to a specific network.
 // This is used for cleaning up registries when deleting non-scaffolded clusters.
-// If deleteVolumes is true, associated volumes will also be deleted.
+// If deleteVolumes is true, associated volumes will also be deleted. Like DeleteRegistriesByInfo, it
+// returns a KeptVolumesError for the ones that stayed.
 func (rm *RegistryManager) DeleteRegistriesOnNetwork(
 	ctx context.Context,
 	networkName string,
@@ -333,78 +383,79 @@ func (rm *RegistryManager) DeleteRegistriesOnNetwork(
 		return nil, err
 	}
 
-	deletedNames := make([]string, 0, len(registries))
+	disconnected := make([]RegistryInfo, 0, len(registries))
 
 	for _, reg := range registries {
-		// Disconnect from network first
+		// A registry that can't leave the network is skipped: one with network issues must not
+		// keep the others from being deleted.
 		disconnectErr := rm.DisconnectFromNetwork(ctx, reg.Name, networkName)
 		if disconnectErr != nil {
-			// Log disconnect failure but continue - the registry may already be disconnected
-			// or we may still be able to delete it. This prevents cleanup from failing entirely
-			// when a single registry has network issues.
 			continue
 		}
 
-		deleted := rm.deleteRegistryContainer(ctx, reg, deleteVolumes)
-		if deleted {
-			deletedNames = append(deletedNames, reg.Name)
-		}
+		disconnected = append(disconnected, reg)
 	}
 
-	return deletedNames, nil
+	return rm.DeleteRegistriesByInfo(ctx, disconnected, deleteVolumes)
 }
 
 // deleteRegistryContainer stops, removes a registry container, and optionally its volume.
-// Returns true if the container was successfully deleted.
+// Returns true if the container was successfully deleted, and the volume if that one stayed.
 func (rm *RegistryManager) deleteRegistryContainer(
 	ctx context.Context,
 	reg RegistryInfo,
 	deleteVolumes bool,
-) bool {
-	volumeName := rm.getRegistryVolumeName(ctx, reg.ID, deleteVolumes)
+) (bool, *KeptRegistryVolume) {
+	var (
+		volumeName string
+		volumeErr  error
+	)
 
-	// Stop container
+	// Only the container knows its volume, so ask before it is gone.
+	if deleteVolumes {
+		volumeName, volumeErr = rm.registryVolumeName(ctx, reg)
+	}
+
+	// A container that is already gone counts as deleted: k3d removes its registry with the cluster.
 	stopErr := rm.client.ContainerStop(ctx, reg.ID, container.StopOptions{})
-	if stopErr != nil {
-		return false
+	if stopErr != nil && !cerrdefs.IsNotFound(stopErr) {
+		return false, nil
 	}
 
 	// Remove container
 	removeErr := rm.client.ContainerRemove(ctx, reg.ID, container.RemoveOptions{})
-	if removeErr != nil {
-		return false
+	if removeErr != nil && !cerrdefs.IsNotFound(removeErr) {
+		return false, nil
 	}
 
-	// Delete volume if requested
-	if deleteVolumes && volumeName != "" {
-		_ = rm.client.VolumeRemove(ctx, volumeName, false)
+	// Without a request to delete it, the name is empty.
+	if volumeErr == nil {
+		_, volumeErr = removeRegistryVolume(ctx, rm.client, volumeName)
 	}
 
-	return true
+	if volumeErr != nil {
+		return true, &KeptRegistryVolume{Registry: reg.Name, Volume: volumeName, Err: volumeErr}
+	}
+
+	return true, nil
 }
 
-// getRegistryVolumeName returns the volume name for a registry container if deleteVolumes is true.
-func (rm *RegistryManager) getRegistryVolumeName(
+// registryVolumeName returns the volume that holds a registry's data, or "" when it has none. When
+// Docker cannot say so now, the volume that was seen when the registry was found counts.
+func (rm *RegistryManager) registryVolumeName(
 	ctx context.Context,
-	containerID string,
-	deleteVolumes bool,
-) string {
-	if !deleteVolumes {
-		return ""
+	reg RegistryInfo,
+) (string, error) {
+	inspect, err := inspectContainer(ctx, rm.client, reg.ID)
+	if err == nil {
+		return registryDataVolume(inspect), nil
 	}
 
-	inspect, inspectErr := inspectContainer(ctx, rm.client, containerID)
-	if inspectErr != nil {
-		return ""
+	if reg.VolumeName != "" {
+		return reg.VolumeName, nil
 	}
 
-	for _, mount := range inspect.Mounts {
-		if mount.Destination == RegistryDataPath {
-			return mount.Name
-		}
-	}
-
-	return ""
+	return "", err
 }
 
 // listAllRegistryImageContainers lists all containers using the registry image (any registry).
@@ -419,19 +470,27 @@ func (rm *RegistryManager) listAllRegistryImageContainers(
 
 // DeleteRegistriesByInfo deletes registry containers using pre-discovered registry information.
 // This is used when registries need to be discovered before cluster deletion (e.g., Talos)
-// but deleted afterward, as the network may no longer exist.
+// but deleted afterward, as the network may no longer exist. It returns the names of the deleted
+// registries also with a KeptVolumesError, which lists the storage that stayed.
 func (rm *RegistryManager) DeleteRegistriesByInfo(
 	ctx context.Context,
 	registries []RegistryInfo,
 	deleteVolumes bool,
 ) ([]string, error) {
+	var kept []KeptRegistryVolume
+
 	deletedNames := make([]string, 0, len(registries))
 
 	for _, reg := range registries {
-		if deleted := rm.deleteRegistryContainer(ctx, reg, deleteVolumes); deleted {
+		deleted, volume := rm.deleteRegistryContainer(ctx, reg, deleteVolumes)
+		if deleted {
 			deletedNames = append(deletedNames, reg.Name)
+		}
+
+		if volume != nil {
+			kept = append(kept, *volume)
 		}
 	}
 
-	return deletedNames, nil
+	return deletedNames, keptVolumesError(kept)
 }

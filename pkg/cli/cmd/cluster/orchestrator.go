@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"slices"
 	"strings"
@@ -15,6 +16,7 @@ import (
 	"github.com/devantler-tech/ksail/v7/pkg/cli/lifecycle"
 	"github.com/devantler-tech/ksail/v7/pkg/cli/setup"
 	"github.com/devantler-tech/ksail/v7/pkg/cli/setup/localregistry"
+	"github.com/devantler-tech/ksail/v7/pkg/cli/setup/mirrorregistry"
 	argocdclient "github.com/devantler-tech/ksail/v7/pkg/client/argocd"
 	docker "github.com/devantler-tech/ksail/v7/pkg/client/docker"
 	ksailconfigmanager "github.com/devantler-tech/ksail/v7/pkg/fsutil/configmanager/ksail"
@@ -58,10 +60,19 @@ type updateOrchestrator struct {
 	// cluster, so a baseline read before it is stale. It is set before each step
 	// that can write, never after, so a failed or partial step also counts.
 	versionsReconciled bool
+	// baseline is the live configuration, read before version reconciliation.
+	baseline *clusterBaseline
+	// agreed is what the user agreed to before the first version upgrade, or nil before that.
+	agreed *updateConsent
+	// shown holds the changes that the user has seen.
+	shown *clusterupdate.UpdateResult
 
 	// distributionTarget is the distribution version this run upgraded to, or would upgrade
 	// to in a dry run. It is empty when the distribution version stays as it is.
 	distributionTarget string
+
+	// plannedUpgrades lists the upgrades that a dry run would do.
+	plannedUpgrades clusterupdate.UpdateResult
 }
 
 // clusterBaseline is the live configuration read before version reconciliation.
@@ -96,10 +107,12 @@ func newUpdateOrchestrator(
 // desired configuration, then applies changes in-place where possible, falling
 // back to cluster recreation when necessary.
 func (o *updateOrchestrator) run(outputTimer timer.Timer) error {
-	provisioner, err := createAndVerifyProvisioner(o.cmd, o.ctx, o.clusterName)
+	provisioner, restore, err := createProvisionerKeepingFloatingIP(o.cmd, o.ctx, o.clusterName)
 	if err != nil {
 		return err
 	}
+
+	defer restore()
 
 	// An implicit EKS context must be the one eksctl wrote, or every drift probe
 	// reads nothing and update cannot inspect the cluster it would change.
@@ -162,15 +175,13 @@ func (o *updateOrchestrator) runVerifiedProvisioner(
 		return o.runEKSUpdate(provisioner, outputTimer)
 	}
 
-	var baseline *clusterBaseline
-
 	updater, supportsUpdate := provisioner.(clusterprovisioner.Updater)
 	if supportsUpdate {
 		// Version reconciliation can mutate snapshots, autoscaler configuration and
 		// nodes before the regular diff. Refuse an unknown baseline first.
 		var err error
 
-		baseline, err = o.readBaseline(updater)
+		o.baseline, err = o.readBaseline(updater)
 		if err != nil {
 			return err
 		}
@@ -198,18 +209,26 @@ func (o *updateOrchestrator) runVerifiedProvisioner(
 	// Reading the live configuration takes a minute or more on a large remote
 	// cluster, so read it again only when reconciliation may have changed it.
 	if o.versionsReconciled {
-		baseline = nil
+		o.baseline = nil
 	}
 
 	// Compute full diff; return error if current config cannot be retrieved
 	// instead of falling back to recreation, which would be destructive.
-	currentSpec, diff, diffErr := o.computeUpdateDiff(updater, baseline)
+	currentSpec, diff, diffErr := o.computeUpdateDiff(updater, o.baseline)
 	if diffErr != nil {
 		return diffErr
 	}
 
+	upgrader, ok := provisioner.(clusterupdate.Upgrader)
+	if ok {
+		// Version reconciliation has already said why.
+		dropSkippedVersions(o.cmd.Context(), io.Discard, upgrader, diff)
+	}
+
+	o.mergePlannedUpgrades(diff)
+
 	// Display changes summary
-	displayChangesSummary(o.cmd, diff)
+	o.showChanges(diff)
 
 	return o.applyOrReportChanges(updater, currentSpec, diff, outputTimer)
 }
@@ -217,23 +236,25 @@ func (o *updateOrchestrator) runVerifiedProvisioner(
 // runWithoutUpdater handles distributions whose provisioner does not implement
 // the Updater interface (e.g. VCluster): it computes a spec-level diff to avoid
 // blind recreation when nothing changed and applies component chart-values
-// changes through their installers without replacing the cluster. Other changes
-// require recreation.
+// changes, GitOps workload setup and a missing local registry without replacing the cluster. Other
+// changes require recreation.
 func (o *updateOrchestrator) runWithoutUpdater() error {
 	specDiff := computeSpecOnlyDiff(o.cmd, o.ctx)
+	o.mergePlannedUpgrades(specDiff)
 
 	return o.applySpecOnlyDiff(specDiff)
 }
 
 func (o *updateOrchestrator) applySpecOnlyDiff(specDiff *clusterupdate.UpdateResult) error {
-	if isChartValuesOnlyDiff(specDiff) {
+	if canApplySpecOnlyDiffInPlace(specDiff) {
 		displayChangesSummary(o.cmd, specDiff)
 
 		if o.dryRun {
 			return nil
 		}
 
-		reconciler := newComponentReconciler(o.cmd, o.ctx.ClusterCfg, o.clusterName)
+		reconciler := newComponentReconciler(o.cmd, o.ctx.ClusterCfg, o.clusterName).
+			withLocalRegistry(o.ctx, o.deps)
 		result := clusterupdate.NewEmptyUpdateResult()
 		err := reconciler.reconcileComponents(o.cmd.Context(), specDiff, result)
 		reportFailedChanges(o.cmd, result)
@@ -271,19 +292,32 @@ func (o *updateOrchestrator) applySpecOnlyDiff(specDiff *clusterupdate.UpdateRes
 	return o.executeRecreateFlow()
 }
 
-// isChartValuesOnlyDiff requires a complete diff made only of the changes the
-// chart-values drift probes report. Each is one Helm upgrade of a component that
-// is already installed, so applying it never needs a new cluster: recreating one
-// for it would delete the workloads to change a setting (ksail#7703). Unknown
-// baselines and every other change retain the existing recreation path.
-func isChartValuesOnlyDiff(diff *clusterupdate.UpdateResult) bool {
+// canApplySpecOnlyDiffInPlace allows chart-values reconciliation, workload setup
+// for an installed GitOps engine, and creation of a missing local registry.
+// Unknown baselines and other changes retain the existing recreation path.
+func canApplySpecOnlyDiffInPlace(diff *clusterupdate.UpdateResult) bool {
 	if diff.HasUnknownBaseline() || len(diff.InPlaceChanges) == 0 ||
 		diff.TotalChanges() != len(diff.InPlaceChanges) {
 		return false
 	}
 
+	repairingSync := slices.ContainsFunc(
+		diff.InPlaceChanges,
+		func(change clusterupdate.Change) bool {
+			return change.Field == fieldGitOpsWorkloadSync
+		},
+	)
+
 	return !slices.ContainsFunc(diff.InPlaceChanges, func(change clusterupdate.Change) bool {
-		return !isChartValuesDriftField(change.Field)
+		switch change.Field {
+		case specdiff.LocalRegistryField, fieldGitOpsWorkloadSync:
+			return false
+		case fieldFluxDistributionVersion, specdiff.FluxVerifyField:
+			// Workload setup already applies these Flux settings.
+			return !repairingSync
+		default:
+			return !isChartValuesDriftField(change.Field)
+		}
 	})
 }
 
@@ -325,6 +359,11 @@ func (o *updateOrchestrator) reconcileVersions(
 		return false, fmt.Errorf("failed to get current versions: %w", err)
 	}
 
+	err = o.checkPinnedKubernetes(upgrader, currentVersions)
+	if err != nil {
+		return false, err
+	}
+
 	// Distribution version first (the runtime must support the target K8s version).
 	recreated, err := o.reconcileDistributionVersion(upgrader, resolver, currentVersions)
 	if err != nil {
@@ -333,6 +372,27 @@ func (o *updateOrchestrator) reconcileVersions(
 
 	if recreated {
 		return true, nil
+	}
+
+	// Only a dry run gets here with a target that recreates the cluster.
+	if o.distributionTarget != "" {
+		version := recreatedKubernetesVersion(o.ctx, upgrader)
+		if version != "" {
+			notify.Infof(progressWriter(o.cmd),
+				"The recreated cluster gets Kubernetes %s.", version)
+
+			// Without the check, a real run would recreate the cluster because of a plan.
+			if o.dryRun {
+				mergeRecreatedVersion(&o.plannedUpgrades, versionDimension{
+					label:            kubernetesLabel,
+					currentVersion:   currentVersions.KubernetesVersion,
+					recreatedVersion: version,
+					steps:            1,
+				})
+			}
+
+			return false, nil
+		}
 	}
 
 	// Then Kubernetes version. A distribution upgrade in place does not move the running
@@ -346,6 +406,194 @@ func (o *updateOrchestrator) reconcileVersions(
 	return o.reconcileKubernetesVersion(upgrader, resolver, currentVersions)
 }
 
+// pinnedKubernetesVersion returns the Kubernetes version to end on, or "" for the latest one.
+func (o *updateOrchestrator) pinnedKubernetesVersion(upgrader clusterupdate.Upgrader) string {
+	return pinnedKubernetesVersion(o.ctx, upgrader)
+}
+
+// pinnedKubernetesVersion returns spec.cluster.kubernetesVersion when it is set. Otherwise the
+// upgrader may pin the Kubernetes version implicitly (VCluster bakes it into the embedded SDK image,
+// so it cannot be reached by a discovery-driven recreation).
+func pinnedKubernetesVersion(
+	ctx *localregistry.Context,
+	upgrader clusterupdate.Upgrader,
+) string {
+	pin := strings.TrimSpace(ctx.ClusterCfg.Spec.Cluster.KubernetesVersion)
+	if pin == "" {
+		pin = strings.TrimSpace(upgrader.PinnedKubernetesVersion())
+	}
+
+	return pin
+}
+
+// checkPinnedKubernetes refuses a Kubernetes version that the cluster cannot be upgraded to before
+// the distribution is upgraded in place. A recreated cluster starts at any version.
+func (o *updateOrchestrator) checkPinnedKubernetes(
+	upgrader clusterupdate.Upgrader,
+	current *clusterupdate.VersionInfo,
+) error {
+	pin := o.pinnedKubernetesVersion(upgrader)
+	if pin == "" || !upgradesDistributionInPlace(upgrader) {
+		return nil
+	}
+
+	target, reason, err := normalizePinnedVersion(pin, current.KubernetesVersion)
+	if err != nil || reason != pinnedVersionProceed {
+		return err
+	}
+
+	checker, ok := upgrader.(clusterupdate.KubernetesPathChecker)
+	if !ok {
+		return nil
+	}
+
+	err = checker.CheckKubernetesPath(current.KubernetesVersion, target)
+	if err != nil {
+		return fmt.Errorf("check pinned Kubernetes version: %w", err)
+	}
+
+	return nil
+}
+
+// ErrKubernetesNotSupported is returned when a Kubernetes version of the update does not fit the
+// distribution version that the update ends on.
+var ErrKubernetesNotSupported = errors.New("the versions do not fit together")
+
+// checkKubernetesRunsOn refuses an upgrade path whose distribution versions cannot run the cluster's
+// Kubernetes. Every version on the path has to run the version it has now, because the distribution is
+// upgraded first, and the last one also has to run the pinned one. The refusal would otherwise come
+// when all nodes are upgraded. A recreated cluster starts at any version.
+func (o *updateOrchestrator) checkKubernetesRunsOn(
+	upgrader clusterupdate.Upgrader,
+	current *clusterupdate.VersionInfo,
+	path ...string,
+) error {
+	limiter, ok := upgrader.(clusterupdate.KubernetesVersionLimiter)
+	if !ok || !upgradesDistributionInPlace(upgrader) || len(path) == 0 {
+		return nil
+	}
+
+	for _, version := range path {
+		err := o.checkRunningKubernetes(limiter, current, version)
+		if err != nil {
+			return err
+		}
+	}
+
+	distributionVersion := path[len(path)-1]
+
+	pin := o.pinnedKubernetesVersion(upgrader)
+	if pin == "" {
+		return nil
+	}
+
+	target, reason, err := normalizePinnedVersion(pin, current.KubernetesVersion)
+	if err != nil || reason != pinnedVersionProceed {
+		return err
+	}
+
+	if limiter.SupportsKubernetesVersion(distributionVersion, target) {
+		return nil
+	}
+
+	return fmt.Errorf(
+		"%w: %s %s cannot run Kubernetes %s; nothing was upgraded, so change one of the two versions",
+		ErrKubernetesNotSupported,
+		o.ctx.ClusterCfg.Spec.Cluster.Distribution,
+		distributionVersion,
+		target,
+	)
+}
+
+// checkRunningKubernetes refuses a new distribution version that is too new for the Kubernetes version
+// the cluster runs, or that this build cannot judge (#9294). A cluster that keeps its distribution
+// version is left alone.
+func (o *updateOrchestrator) checkRunningKubernetes(
+	limiter clusterupdate.KubernetesVersionLimiter,
+	current *clusterupdate.VersionInfo,
+	distributionVersion string,
+) error {
+	if strings.TrimPrefix(distributionVersion, "v") ==
+		strings.TrimPrefix(current.DistributionVersion, "v") {
+		return nil
+	}
+
+	distribution := o.ctx.ClusterCfg.Spec.Cluster.Distribution
+
+	if !canJudgeUpgrade(limiter, current, distributionVersion) {
+		return fmt.Errorf(
+			"%w: this KSail version does not know %s %s, so it cannot tell whether that version "+
+				"runs the cluster's Kubernetes %s; nothing was upgraded, so update KSail or pin an older %s version",
+			ErrKubernetesNotSupported,
+			distribution,
+			distributionVersion,
+			current.KubernetesVersion,
+			distribution,
+		)
+	}
+
+	if limiter.SupportsKubernetesVersion(distributionVersion, current.KubernetesVersion) {
+		return nil
+	}
+
+	needed := oldestSupportedKubernetes(limiter, distributionVersion, current.KubernetesVersion)
+	if needed == "" {
+		return fmt.Errorf(
+			"%w: %s %s cannot run the cluster's Kubernetes %s; nothing was upgraded, so pin another %s version",
+			ErrKubernetesNotSupported,
+			distribution,
+			distributionVersion,
+			current.KubernetesVersion,
+			distribution,
+		)
+	}
+
+	advice := fmt.Sprintf(
+		"pin %s %s, upgrade Kubernetes, and then upgrade %s",
+		distribution, current.DistributionVersion, distribution,
+	)
+	if !limiter.SupportsKubernetesVersion(current.DistributionVersion, needed) {
+		advice = fmt.Sprintf(
+			"upgrade in steps: pin a %s version between %s and %s first",
+			distribution, current.DistributionVersion, distributionVersion,
+		)
+	}
+
+	return fmt.Errorf(
+		"%w: %s %s needs Kubernetes %s or newer, and the cluster runs %s; nothing was upgraded, so %s",
+		ErrKubernetesNotSupported,
+		distribution,
+		distributionVersion,
+		needed,
+		current.KubernetesVersion,
+		advice,
+	)
+}
+
+// oldestSupportedKubernetes returns the first minor version after the running one that the distribution
+// version can run, or "" when there is none, as for a running version that is too new.
+func oldestSupportedKubernetes(
+	limiter clusterupdate.KubernetesVersionLimiter,
+	distributionVersion, running string,
+) string {
+	// More minor versions than any distribution version is behind.
+	const searched = 20
+
+	version, err := versionresolver.ParseVersion(running)
+	if err != nil {
+		return ""
+	}
+
+	for minor := version.Minor + 1; minor <= version.Minor+searched; minor++ {
+		candidate := fmt.Sprintf("v%d.%d.0", version.Major, minor)
+		if limiter.SupportsKubernetesVersion(distributionVersion, candidate) {
+			return candidate
+		}
+	}
+
+	return ""
+}
+
 // reconcileDistributionVersion reconciles the distribution (OS) version: it caps
 // at spec.cluster.talos.version when that pin is set (Talos), otherwise it follows
 // the latest stable version discovered from the OCI registry.
@@ -354,8 +602,22 @@ func (o *updateOrchestrator) reconcileDistributionVersion(
 	resolver versionresolver.Resolver,
 	currentVersions *clusterupdate.VersionInfo,
 ) (bool, error) {
+	accepts := func(path ...string) error {
+		return o.checkKubernetesRunsOn(upgrader, currentVersions, path...)
+	}
+
 	if pin := upgrader.PinnedDistributionVersion(); pin != "" {
 		target, reason, err := normalizePinnedVersion(pin, currentVersions.DistributionVersion)
+		if err != nil {
+			return false, err
+		}
+
+		final := target
+		if reason == pinnedVersionNewer {
+			final = currentVersions.DistributionVersion
+		}
+
+		err = accepts(final)
 		if err != nil {
 			return false, err
 		}
@@ -378,6 +640,10 @@ func (o *updateOrchestrator) reconcileDistributionVersion(
 		currentVersion: currentVersions.DistributionVersion,
 		suffix:         upgrader.VersionSuffix(),
 		applyFn:        upgrader.UpgradeDistribution,
+		supported: knownDistributionVersions(
+			progressWriter(o.cmd), upgrader, currentVersions,
+		),
+		accepts: accepts,
 	})
 }
 
@@ -389,14 +655,7 @@ func (o *updateOrchestrator) reconcileKubernetesVersion(
 	resolver versionresolver.Resolver,
 	currentVersions *clusterupdate.VersionInfo,
 ) (bool, error) {
-	// An explicit spec.cluster.kubernetesVersion wins; otherwise the upgrader may
-	// pin the Kubernetes version implicitly (VCluster bakes it into the embedded SDK
-	// image, so it cannot be reached by a discovery-driven recreation).
-	pin := strings.TrimSpace(o.ctx.ClusterCfg.Spec.Cluster.KubernetesVersion)
-	if pin == "" {
-		pin = strings.TrimSpace(upgrader.PinnedKubernetesVersion())
-	}
-
+	pin := o.pinnedKubernetesVersion(upgrader)
 	if pin != "" {
 		if planner, ok := upgrader.(clusterupdate.KubernetesUpgradePlanner); ok {
 			var err error
@@ -407,8 +666,12 @@ func (o *updateOrchestrator) reconcileKubernetesVersion(
 			}
 		}
 
+		if waitsForAutoscalerNodes(progressWriter(o.cmd), upgrader, currentVersions, pin) {
+			return false, holdKubernetesVersion(upgrader, currentVersions.KubernetesVersion)
+		}
+
 		return o.executePinnedUpgrade(
-			upgrader, "Kubernetes", "Kubernetes", upgrader.UpgradeKubernetes, pin,
+			upgrader, kubernetesLabel, kubernetesLabel, upgrader.UpgradeKubernetes, pin,
 			currentVersions.KubernetesVersion,
 		)
 	}
@@ -416,12 +679,14 @@ func (o *updateOrchestrator) reconcileKubernetesVersion(
 	return o.executeVersionUpgrade(versionUpgradeParams{
 		upgrader:       upgrader,
 		resolver:       resolver,
-		upgradeType:    "Kubernetes",
+		upgradeType:    kubernetesLabel,
 		imageRef:       upgrader.KubernetesImageRef(),
 		currentVersion: currentVersions.KubernetesVersion,
 		suffix:         upgrader.VersionSuffix(),
 		applyFn:        upgrader.UpgradeKubernetes,
-		supported:      supportedKubernetesVersions(upgrader, currentVersions),
+		supported: supportedKubernetesVersions(
+			progressWriter(o.cmd), upgrader, currentVersions,
+		),
 	})
 }
 
@@ -440,9 +705,77 @@ func (o *updateOrchestrator) recordDistributionTarget(dimension, version string)
 	}
 }
 
-// supportedKubernetesVersions returns the filter that leaves out Kubernetes versions the
-// cluster's distribution version cannot run. It is empty when there is no such limit.
+// canJudgeUpgrade reports whether this build can tell which Kubernetes versions a new distribution
+// version runs. A patch release runs the same ones as the running version.
+func canJudgeUpgrade(
+	limiter clusterupdate.KubernetesVersionLimiter,
+	current *clusterupdate.VersionInfo,
+	distributionVersion string,
+) bool {
+	if limiter.KnowsDistributionVersion(distributionVersion) {
+		return true
+	}
+
+	target, targetErr := versionresolver.ParseVersion(distributionVersion)
+	running, runningErr := versionresolver.ParseVersion(current.DistributionVersion)
+
+	return targetErr == nil && runningErr == nil &&
+		target.Major == running.Major && target.Minor == running.Minor
+}
+
+// knownDistributionVersions returns the filter that ends a distribution upgrade before a version that
+// this build cannot judge, and says so once. It is empty when there is no such limit.
+func knownDistributionVersions(
+	out io.Writer,
+	upgrader clusterupdate.Upgrader,
+	current *clusterupdate.VersionInfo,
+) []func(versionresolver.Version) bool {
+	limiter, ok := upgrader.(clusterupdate.KubernetesVersionLimiter)
+	if !ok || !upgradesDistributionInPlace(upgrader) {
+		return nil
+	}
+
+	reported := false
+
+	return []func(versionresolver.Version) bool{func(version versionresolver.Version) bool {
+		if canJudgeUpgrade(limiter, current, version.Original) {
+			return true
+		}
+
+		if !reported {
+			notify.Warningf(
+				out,
+				"This KSail version does not know distribution version %s, so it does not upgrade to it. "+
+					"Update KSail first.",
+				version.Original,
+			)
+
+			reported = true
+		}
+
+		return false
+	}}
+}
+
+// supportedVersions returns the filters for one version dimension.
+func supportedVersions(
+	out io.Writer,
+	upgrader clusterupdate.Upgrader,
+	current *clusterupdate.VersionInfo,
+	dimension string,
+) []func(versionresolver.Version) bool {
+	if dimension == distributionLabel {
+		return knownDistributionVersions(out, upgrader, current)
+	}
+
+	return supportedKubernetesVersions(out, upgrader, current)
+}
+
+// supportedKubernetesVersions returns the filter that leaves out Kubernetes versions that a node of
+// the cluster cannot run. It is empty when there is no such limit. When only the autoscaler nodes
+// hold a version back, it says so once.
 func supportedKubernetesVersions(
+	out io.Writer,
 	upgrader clusterupdate.Upgrader,
 	current *clusterupdate.VersionInfo,
 ) []func(versionresolver.Version) bool {
@@ -451,14 +784,94 @@ func supportedKubernetesVersions(
 		return nil
 	}
 
+	reported := false
+
 	return []func(versionresolver.Version) bool{func(version versionresolver.Version) bool {
-		return limiter.SupportsKubernetesVersion(current.DistributionVersion, version.Original)
+		if !limiter.SupportsKubernetesVersion(current.DistributionVersion, version.Original) {
+			return false
+		}
+
+		if autoscalerNodesSupport(limiter, current, version.Original) {
+			return true
+		}
+
+		if !reported {
+			reportAutoscalerLimit(out, current, version.Original)
+
+			reported = true
+		}
+
+		return false
 	}}
+}
+
+// autoscalerNodesSupport reports whether the autoscaler nodes can run a Kubernetes version.
+func autoscalerNodesSupport(
+	limiter clusterupdate.KubernetesVersionLimiter,
+	current *clusterupdate.VersionInfo,
+	kubernetesVersion string,
+) bool {
+	return current.AutoscalerDistributionVersion == "" ||
+		limiter.SupportsKubernetesVersion(current.AutoscalerDistributionVersion, kubernetesVersion)
+}
+
+// waitsForAutoscalerNodes reports whether a pinned Kubernetes version has to wait until the
+// autoscaler nodes are replaced, and says so. Refusing the update instead would never end: the same
+// update is what replaces those nodes, after the version steps.
+func waitsForAutoscalerNodes(
+	out io.Writer,
+	upgrader clusterupdate.Upgrader,
+	current *clusterupdate.VersionInfo,
+	pin string,
+) bool {
+	limiter, ok := upgrader.(clusterupdate.KubernetesVersionLimiter)
+	if !ok || autoscalerNodesSupport(limiter, current, pin) {
+		return false
+	}
+
+	target, reason, err := normalizePinnedVersion(pin, current.KubernetesVersion)
+	if err != nil || reason != pinnedVersionProceed {
+		return false
+	}
+
+	reportAutoscalerLimit(out, current, target)
+
+	return true
+}
+
+// holdKubernetesVersion keeps a pin that has to wait out of the configuration that the rest of the
+// update writes to the nodes. Otherwise that step would install the version without an upgrade.
+func holdKubernetesVersion(upgrader clusterupdate.Upgrader, runningVersion string) error {
+	holder, ok := upgrader.(clusterupdate.KubernetesVersionHolder)
+	if !ok {
+		return nil
+	}
+
+	err := holder.HoldKubernetesVersion(runningVersion)
+	if err != nil {
+		return fmt.Errorf("keep Kubernetes %s: %w", runningVersion, err)
+	}
+
+	return nil
+}
+
+func reportAutoscalerLimit(
+	out io.Writer,
+	current *clusterupdate.VersionInfo,
+	kubernetesVersion string,
+) {
+	notify.Warningf(out,
+		"Autoscaler nodes still run distribution version %s, which cannot run Kubernetes %s. "+
+			"Run the update again when they are replaced.",
+		current.AutoscalerDistributionVersion, kubernetesVersion)
 }
 
 // distributionLabel names the distribution (OS) version dimension in user output
 // and as the PrepareConfigForVersion key.
 const distributionLabel = "distribution"
+
+// kubernetesLabel names the Kubernetes version dimension in the same places.
+const kubernetesLabel = "Kubernetes"
 
 // upgradeFunc is the signature for UpgradeKubernetes / UpgradeDistribution.
 type upgradeFunc func(ctx context.Context, clusterName, fromVersion, toVersion string) error
@@ -476,16 +889,29 @@ type versionUpgradeParams struct {
 	applyFn        upgradeFunc
 	// supported leaves out versions the cluster cannot run.
 	supported []func(versionresolver.Version) bool
+	// accepts refuses the versions the upgrade goes through, before anything changes.
+	accepts func(path ...string) error
+}
+
+// skipsUpgrade reports whether the upgrader would skip an upgrade to a version, and says why.
+func (o *updateOrchestrator) skipsUpgrade(
+	upgrader clusterupdate.Upgrader,
+	label, version string,
+) bool {
+	return reportSkippedUpgrade(
+		o.cmd.Context(), progressWriter(o.cmd), upgrader, label, version,
+	)
 }
 
 // executeVersionUpgrade discovers available versions, computes an upgrade path,
 // and applies each step. For distributions requiring recreation, it jumps to the
 // latest version and triggers a single recreate.
 func (o *updateOrchestrator) executeVersionUpgrade(params versionUpgradeParams) (bool, error) {
-	if params.imageRef == "" {
+	if params.imageRef == "" ||
+		o.skipsUpgrade(params.upgrader, params.upgradeType, params.currentVersion) {
 		// This distribution has no separate image to discover versions from for
 		// this dimension (e.g. it bundles its version with Kubernetes); nothing to
-		// reconcile here.
+		// reconcile here. Nor is there for an upgrade that would be skipped.
 		return false, nil
 	}
 
@@ -497,10 +923,7 @@ func (o *updateOrchestrator) executeVersionUpgrade(params versionUpgradeParams) 
 		Writer: progressWriter(o.cmd),
 	})
 
-	path, err := versionresolver.ComputeUpgradePath(
-		o.cmd.Context(), params.resolver, params.imageRef, params.currentVersion, params.suffix,
-		params.supported...,
-	)
+	path, err := o.acceptedUpgradePath(params)
 	if err != nil {
 		if params.upgradeType == distributionLabel &&
 			errors.Is(err, versionresolver.ErrNoUpgradesAvailable) {
@@ -527,20 +950,71 @@ func (o *updateOrchestrator) executeVersionUpgrade(params versionUpgradeParams) 
 
 	if o.dryRun {
 		o.recordDistributionTarget(params.upgradeType, path[len(path)-1].Version.Original)
+		o.planUpgrade(
+			params.upgrader, params.upgradeType, params.currentVersion,
+			path[len(path)-1].Version.Original, latestVersionReason, len(path),
+		)
 
 		return o.reportVersionUpgradeDryRun(params.upgradeType, path)
 	}
 
-	o.versionsReconciled = true
-
-	if params.upgradeType == distributionLabel {
-		err = o.reconcileCNIBeforeDistributionUpgrade(params.upgrader)
-		if err != nil {
-			return false, err
-		}
+	proceed, err := o.prepareVersionUpgrade(params, path[len(path)-1].Version.Original)
+	if err != nil || !proceed {
+		return !proceed && err == nil, err
 	}
 
 	return o.applyVersionUpgradePath(params, path)
+}
+
+// acceptedUpgradePath computes the upgrade path, and refuses it when a version on it, or the running
+// one when there is nothing newer, is not accepted.
+func (o *updateOrchestrator) acceptedUpgradePath(
+	params versionUpgradeParams,
+) ([]versionresolver.UpgradeStep, error) {
+	path, err := versionresolver.ComputeUpgradePath(
+		o.cmd.Context(), params.resolver, params.imageRef, params.currentVersion, params.suffix,
+		params.supported...,
+	)
+	if err != nil && !errors.Is(err, versionresolver.ErrNoUpgradesAvailable) {
+		return nil, fmt.Errorf("failed to compute %s upgrade path: %w", params.upgradeType, err)
+	}
+
+	if params.accepts != nil {
+		versions := make([]string, 0, len(path))
+		for _, step := range path {
+			versions = append(versions, step.Version.Original)
+		}
+
+		if len(versions) == 0 {
+			versions = []string{params.currentVersion}
+		}
+
+		acceptErr := params.accepts(versions...)
+		if acceptErr != nil {
+			return nil, acceptErr
+		}
+	}
+
+	return path, err //nolint:wrapcheck // ErrNoUpgradesAvailable, which the caller handles.
+}
+
+// prepareVersionUpgrade settles the planned changes, and then the CNI that a distribution upgrade
+// needs. It returns whether the upgrade should proceed.
+func (o *updateOrchestrator) prepareVersionUpgrade(
+	params versionUpgradeParams,
+	target string,
+) (bool, error) {
+	proceed, err := o.settleBeforeUpgrade(
+		params.upgrader, o.recreatesCluster(params.upgrader, params.upgradeType),
+		o.restartingUpgrade(params.upgrader, params.upgradeType, params.currentVersion, target),
+	)
+	if err != nil || !proceed || params.upgradeType != distributionLabel {
+		return proceed, err
+	}
+
+	err = o.reconcileCNIBeforeDistributionUpgrade(params.upgrader)
+
+	return err == nil, err
 }
 
 // handleUpgradePathError maps a ComputeUpgradePath failure to the right outcome:
@@ -556,7 +1030,7 @@ func (o *updateOrchestrator) handleUpgradePathError(
 		return false, nil
 	}
 
-	return false, fmt.Errorf("failed to compute %s upgrade path: %w", upgradeType, err)
+	return false, err
 }
 
 // reportVersionUpgradeDryRun prints the computed upgrade path without applying it.
@@ -691,7 +1165,7 @@ func (o *updateOrchestrator) handleRecreationUpgrade(
 
 	// Under --output json the recreation is the run's result: record it as the
 	// one document, in the shape `cluster diff --include-version-drift` reports.
-	if getOutputFormat(o.cmd) == outputFormatJSON {
+	if getOutputFormat(o.cmd) == outputFormatJSON && o.shown == nil {
 		emitDiffJSON(o.cmd, &clusterupdate.UpdateResult{
 			RecreateRequired: []clusterupdate.Change{{
 				Field:    strings.ToLower(upgradeType) + ".version",
@@ -717,11 +1191,7 @@ const (
 
 // reportRecreation says so when upgrading a version deletes the cluster.
 func (o *updateOrchestrator) reportRecreation(upgrader clusterupdate.Upgrader, label string) {
-	if versionUpgradeCategory(
-		o.ctx,
-		upgrader,
-		label,
-	) == clusterupdate.ChangeCategoryRecreateRequired {
+	if o.recreatesCluster(upgrader, label) {
 		notify.Infof(progressWriter(o.cmd),
 			"This %s upgrade deletes and recreates the cluster.", label)
 	}
@@ -755,6 +1225,10 @@ func (o *updateOrchestrator) reportPinnedUpgradePreamble(
 	case pinnedVersionProceed:
 	}
 
+	if o.skipsUpgrade(upgrader, label, pinnedVersion) {
+		return pinnedVersion, false, nil
+	}
+
 	o.reportRecreation(upgrader, label)
 
 	notify.WriteMessage(notify.Message{
@@ -766,6 +1240,9 @@ func (o *updateOrchestrator) reportPinnedUpgradePreamble(
 
 	if o.dryRun {
 		o.recordDistributionTarget(label, pinnedVersion)
+		o.planUpgrade(
+			upgrader, label, currentVersion, pinnedVersion, pinnedViaConfigurationReason, 1,
+		)
 		notify.Infof(progressWriter(o.cmd),
 			"Dry run complete. Would upgrade %s to pinned version %s.", label, pinnedVersion)
 
@@ -797,7 +1274,13 @@ func (o *updateOrchestrator) executePinnedUpgrade(
 		return false, err
 	}
 
-	o.versionsReconciled = true
+	proceed, err = o.settleBeforeUpgrade(
+		upgrader, o.recreatesCluster(upgrader, label),
+		o.restartingUpgrade(upgrader, label, currentVersion, pinnedVersion),
+	)
+	if err != nil || !proceed {
+		return !proceed && err == nil, err
+	}
 
 	if dimension == distributionLabel {
 		err = o.reconcileCNIBeforeDistributionUpgrade(upgrader)
@@ -901,6 +1384,24 @@ func normalizePinnedVersion(
 	return pinnedVersion, pinnedVersionProceed, nil
 }
 
+// requireCluster returns an error when the cluster does not exist or cannot be looked up.
+func requireCluster(
+	ctx context.Context,
+	provisioner clusterprovisioner.Provisioner,
+	clusterName string,
+) error {
+	exists, err := provisioner.Exists(ctx, clusterName)
+	if err != nil {
+		return fmt.Errorf("failed to check cluster existence: %w", err)
+	}
+
+	if !exists {
+		return fmt.Errorf("%w: %q", clustererr.ErrClusterDoesNotExist, clusterName)
+	}
+
+	return nil
+}
+
 // createAndVerifyProvisioner creates a provisioner and verifies the cluster exists.
 // It constructs a ComponentDetector from the cluster's kubeconfig and injects it
 // into the provisioner so that GetCurrentConfig probes the live cluster.
@@ -927,13 +1428,9 @@ func createAndVerifyProvisioner(
 		return nil, fmt.Errorf("failed to create provisioner: %w", err)
 	}
 
-	exists, err := provisioner.Exists(cmd.Context(), clusterName)
+	err = requireCluster(cmd.Context(), provisioner, clusterName)
 	if err != nil {
-		return nil, fmt.Errorf("failed to check cluster existence: %w", err)
-	}
-
-	if !exists {
-		return nil, fmt.Errorf("%w: %q", clustererr.ErrClusterDoesNotExist, clusterName)
+		return nil, dockerOffOr(cmd, ctx.ClusterCfg, getLocalRegistryDeps(), err)
 	}
 
 	// Refresh kubeconfig from the remote provider if supported.
@@ -1014,6 +1511,13 @@ var isKubeconfigStaleFunc = kubeconfighook.IsKubeconfigStale
 //     connection refused) — this is intentional because the credentials may still
 //     be valid and refreshing would also fail in that scenario.
 //
+//   - The exception is a Hetzner cluster with a floating IP that does not answer. The
+//     refresh goes through a node and names that node as the server, so it still works
+//     when only the floating IP is offline, for example after its Hetzner token was
+//     revoked. The update can then repair the address (ksail#8890) or turn it off
+//     (ksail#9236). Unless it turns it off, it puts the floating IP back as the server when it
+//     ends.
+//
 //   - If the kubeconfig is missing or stale, the provisioner's KubeconfigRefresher
 //     is called. A hard error is returned only when the refresh fails AND no file
 //     exists as a fallback. If a file already existed (even if stale), a warning is
@@ -1032,7 +1536,10 @@ func refreshAndVerifyKubeconfig(
 		return fmt.Errorf("failed to resolve kubeconfig path: %w", pathErr)
 	}
 
-	kubeconfigContext := clusterCfg.Spec.Cluster.Connection.Context
+	// Check the credentials of the cluster KSail manages: without a configured context an
+	// empty name would check the selected one, which can be another cluster. Only the Talos
+	// and Kind provisioners refresh, and their context names follow from the cluster name.
+	kubeconfigContext := kubeContextFor(clusterCfg, clusterName)
 
 	_, statErr := os.Stat(kubeconfigPath)
 	if statErr != nil && !os.IsNotExist(statErr) {
@@ -1048,7 +1555,15 @@ func refreshAndVerifyKubeconfig(
 	// kubeconfig credentials may still be valid; refreshing would also fail
 	// in that scenario.
 	if fileExists && !isKubeconfigStaleFunc(kubeconfigPath, kubeconfigContext) {
-		return nil
+		if !floatingIPOffline(
+			cmd.Context(), refresher, clusterCfg, kubeconfigPath, clusterName,
+		) {
+			return nil
+		}
+
+		notify.Warningf(cmd.ErrOrStderr(),
+			"The Kubernetes API does not answer at the address in the kubeconfig; "+
+				"connecting through a control-plane node instead")
 	}
 
 	err := refresher.RefreshKubeconfig(cmd.Context(), clusterName)
@@ -1084,7 +1599,14 @@ func buildComponentDetector(
 	cmd *cobra.Command,
 	ctx *localregistry.Context,
 ) *detector.ComponentDetector {
-	helmClient, kubeconfig, err := setup.HelmClientForCluster(ctx.ClusterCfg)
+	kubeContext := resolveKubeContext(ctx)
+
+	// Both clients must read the managed cluster. An empty context would make the Helm client
+	// read the selected one, which can be another cluster.
+	targetCfg := ctx.ClusterCfg.DeepCopy()
+	targetCfg.Spec.Cluster.Connection.Context = kubeContext
+
+	helmClient, kubeconfig, err := setup.HelmClientForCluster(targetCfg)
 	if err != nil {
 		notify.Warningf(cmd.ErrOrStderr(),
 			"Cannot create Helm client for component detection, using defaults: %v", err)
@@ -1092,7 +1614,7 @@ func buildComponentDetector(
 		return nil
 	}
 
-	k8sClientset, err := k8s.NewClientset(kubeconfig, resolveKubeContext(ctx))
+	k8sClientset, err := k8s.NewClientset(kubeconfig, kubeContext)
 	if err != nil {
 		notify.Warningf(cmd.ErrOrStderr(),
 			"Cannot create K8s clientset for component detection, using defaults: %v", err)
@@ -1237,8 +1759,8 @@ func (o *updateOrchestrator) computeUpdateDiff(
 
 	specdiff.MergeProvisionerDiff(diff, provisionerDiff)
 
-	// Check for workload tag drift (stale GitOps sync ref)
-	checkWorkloadTagDrift(o.cmd, o.ctx, diffEngine, diff)
+	// Check for missing GitOps workload sync or a stale workload tag.
+	checkWorkloadTagDrift(o.cmd, o.ctx, currentSpec.GitOpsEngine, diffEngine, diff)
 
 	// Check for Flux distribution-version drift (spec.workload.flux.distributionVersion)
 	checkFluxDistributionVersionDrift(o.cmd, o.ctx, diffEngine, diff)
@@ -1253,6 +1775,9 @@ func (o *updateOrchestrator) computeUpdateDiff(
 	// Check for component chart-values drift (values a KSail upgrade renders
 	// differently behind an unchanged spec)
 	checkChartValuesDrift(o.cmd, o.ctx, diffEngine, diff)
+
+	// Check for a configured local registry that does not exist
+	checkLocalRegistryDrift(o.cmd, o.ctx, diffEngine, diff)
 
 	promoteUnsupportedInPlaceChanges(updater, diff)
 
@@ -1335,8 +1860,8 @@ func computeSpecOnlyDiff(
 		&ctx.ClusterCfg.Spec.Provider,
 	)
 
-	// Check for workload tag drift (stale GitOps sync ref)
-	checkWorkloadTagDrift(cmd, ctx, diffEngine, diff)
+	// Check for missing GitOps workload sync or a stale workload tag.
+	checkWorkloadTagDrift(cmd, ctx, currentSpec.GitOpsEngine, diffEngine, diff)
 
 	// Check for Flux distribution-version drift (spec.workload.flux.distributionVersion)
 	checkFluxDistributionVersionDrift(cmd, ctx, diffEngine, diff)
@@ -1355,6 +1880,9 @@ func computeSpecOnlyDiff(
 	// Check for component chart-values drift, so `ksail cluster diff` previews the
 	// upgrades `cluster update` applies.
 	checkChartValuesDrift(cmd, ctx, diffEngine, diff)
+
+	// Check for a configured local registry that does not exist
+	checkLocalRegistryDrift(cmd, ctx, diffEngine, diff)
 
 	return diff
 }
@@ -1441,49 +1969,65 @@ func applyDistributionSpecOverrides(spec *v1alpha1.ClusterSpec) {
 	}
 }
 
-// checkWorkloadTagDrift queries the running GitOps sync resource for its current
-// tag (FluxInstance.sync.ref or ArgoCD Application.targetRevision) and compares
-// it against the desired tag from configuration. If they differ, an in-place
-// change is appended to the diff result. This detects stale sync refs left by
-// pre-v6.7.1 cluster creation.
-// Errors during cluster queries are logged as warnings and skipped — they should
-// not block the rest of the update.
+type workloadSync struct {
+	ref    string
+	exists bool
+}
+
+// checkWorkloadTagDrift compares the live sync ref with the configured tag.
+// When an installed engine lacks its sync resource, it schedules workload
+// setup again if a registry or tag is configured.
 func checkWorkloadTagDrift(
 	cmd *cobra.Command,
 	ctx *localregistry.Context,
+	installedEngine v1alpha1.GitOpsEngine,
 	diffEngine *specdiff.Engine,
 	diff *clusterupdate.UpdateResult,
 ) {
 	gitOpsEngine := ctx.ClusterCfg.Spec.Cluster.GitOpsEngine
-	if gitOpsEngine.IsNone() {
+	if gitOpsEngine != v1alpha1.GitOpsEngineFlux && gitOpsEngine != v1alpha1.GitOpsEngineArgoCD {
 		return
 	}
 
-	currentTag, queried := queryLiveDrift(cmd, ctx,
+	sync, queried := queryLiveDrift(cmd, ctx,
 		"workload tag", "query current GitOps sync ref",
-		func(goCtx context.Context, kubeconfigPath, kubeContext string) (string, error) {
-			switch gitOpsEngine {
-			case v1alpha1.GitOpsEngineFlux:
-				return fluxinstaller.GetCurrentSyncRef(goCtx, kubeconfigPath, kubeContext)
-			case v1alpha1.GitOpsEngineArgoCD:
-				return getCurrentArgoCDTargetRevision(goCtx, kubeconfigPath, kubeContext)
-			case v1alpha1.GitOpsEngineNone:
-				return "", nil
-			default:
-				return "", nil
-			}
+		func(goCtx context.Context, kubeconfigPath, kubeContext string) (workloadSync, error) {
+			return readWorkloadSync(goCtx, kubeconfigPath, kubeContext, gitOpsEngine)
 		},
 	)
-
-	// Empty current tag means the resource does not exist yet (or the engine has
-	// no sync resource to read) — no drift to fix.
-	if !queried || currentTag == "" {
+	if !queried {
 		return
 	}
 
-	desiredTag := fluxinstaller.ResolveDesiredTag(ctx.ClusterCfg)
+	recordWorkloadSyncDrift(
+		&ctx.ClusterCfg.Spec.Cluster, ctx.ClusterCfg.Spec.Workload.Tag, installedEngine, sync, diff,
+	)
 
-	diffEngine.CheckWorkloadTag(currentTag, desiredTag, gitOpsEngine, diff)
+	if sync.exists && sync.ref != "" {
+		desiredTag := fluxinstaller.ResolveDesiredTag(ctx.ClusterCfg)
+		diffEngine.CheckWorkloadTag(sync.ref, desiredTag, gitOpsEngine, diff)
+	}
+}
+
+func recordWorkloadSyncDrift(
+	spec *v1alpha1.ClusterSpec,
+	workloadTag string,
+	installedEngine v1alpha1.GitOpsEngine,
+	sync workloadSync,
+	diff *clusterupdate.UpdateResult,
+) {
+	if sync.exists || installedEngine != spec.GitOpsEngine ||
+		(!spec.LocalRegistry.Enabled() && strings.TrimSpace(workloadTag) == "") {
+		return
+	}
+
+	diff.InPlaceChanges = append(diff.InPlaceChanges, clusterupdate.Change{
+		Field:    fieldGitOpsWorkloadSync,
+		OldValue: "missing",
+		NewValue: "configured",
+		Category: clusterupdate.ChangeCategoryInPlace,
+		Reason:   "GitOps workload setup can resume for the installed engine",
+	})
 }
 
 // queryLiveDrift runs one drift check's cluster query under the policy every
@@ -1644,23 +2188,37 @@ func checkFluxVerifyDrift(
 	diffEngine.CheckFluxVerify(drifted, gitOpsEngine, diff)
 }
 
-// getCurrentArgoCDTargetRevision queries the ArgoCD Application for its current
-// targetRevision. Returns empty string if the Application does not exist.
-func getCurrentArgoCDTargetRevision(
+// readWorkloadSync distinguishes an absent sync resource from one whose ref is
+// empty, such as an Argo CD Application relying on the default revision.
+func readWorkloadSync(
 	goCtx context.Context,
 	kubeconfigPath, kubeContext string,
-) (string, error) {
+	engine v1alpha1.GitOpsEngine,
+) (workloadSync, error) {
+	if engine == v1alpha1.GitOpsEngineFlux {
+		instance, err := fluxinstaller.GetCurrentFluxInstance(goCtx, kubeconfigPath, kubeContext)
+		if err != nil {
+			return workloadSync{}, fmt.Errorf("read FluxInstance: %w", err)
+		}
+
+		if instance == nil || instance.Spec.Sync == nil {
+			return workloadSync{}, nil
+		}
+
+		return workloadSync{ref: instance.Spec.Sync.Ref, exists: true}, nil
+	}
+
 	mgr, err := argocdclient.NewManagerFromKubeconfig(kubeconfigPath, kubeContext)
 	if err != nil {
-		return "", fmt.Errorf("create argocd manager: %w", err)
+		return workloadSync{}, fmt.Errorf("create argocd manager: %w", err)
 	}
 
-	rev, err := mgr.GetCurrentTargetRevision(goCtx, "")
+	rev, exists, err := mgr.GetApplicationRevision(goCtx, "")
 	if err != nil {
-		return "", fmt.Errorf("get argocd target revision: %w", err)
+		return workloadSync{}, fmt.Errorf("get argocd target revision: %w", err)
 	}
 
-	return rev, nil
+	return workloadSync{ref: rev, exists: exists}, nil
 }
 
 // applyOrReportChanges handles dry-run, recreate-required, no-changes, and
@@ -1679,7 +2237,7 @@ func (o *updateOrchestrator) applyOrReportChanges(
 		return o.handleRecreateRequired(diff)
 	}
 
-	if !diff.HasInPlaceChanges() && !diff.HasRebootRequired() && !diff.HasRollingRecreate() {
+	if diff.TotalChanges() == 0 {
 		err := o.auditUnchangedUpdate(updater)
 		if err != nil {
 			return err
@@ -1710,7 +2268,7 @@ func (o *updateOrchestrator) applyOrReportChanges(
 
 	reconciler := newComponentReconciler(
 		o.cmd, o.ctx.ClusterCfg, o.clusterName, o.eksRegion(),
-	)
+	).withLocalRegistry(o.ctx, o.deps)
 
 	return applyInPlaceChanges(
 		o.cmd, updater, reconciler, o.clusterName,
@@ -1774,6 +2332,15 @@ func (o *updateOrchestrator) repairEKSComponentState() error {
 // handleRecreateRequired warns about recreate-required changes and proceeds
 // with recreation, prompting for confirmation unless --force is set.
 func (o *updateOrchestrator) handleRecreateRequired(diff *clusterupdate.UpdateResult) error {
+	if o.agreed == nil || !o.agreed.recreate {
+		reportRecreateRequired(o.cmd, diff)
+	}
+
+	return o.executeRecreateFlow()
+}
+
+// reportRecreateRequired says which changes need a new cluster.
+func reportRecreateRequired(cmd *cobra.Command, diff *clusterupdate.UpdateResult) {
 	var block strings.Builder
 
 	fmt.Fprintf(&block, "%d changes require cluster recreation:\n", len(diff.RecreateRequired))
@@ -1785,9 +2352,7 @@ func (o *updateOrchestrator) handleRecreateRequired(diff *clusterupdate.UpdateRe
 		)
 	}
 
-	notify.Warningf(o.cmd.OutOrStderr(), "%s", strings.TrimRight(block.String(), "\n"))
-
-	return o.executeRecreateFlow()
+	notify.Warningf(cmd.OutOrStderr(), "%s", strings.TrimRight(block.String(), "\n"))
 }
 
 // errUpdateChangesFailed signals that one or more changes failed to apply during
@@ -1826,6 +2391,7 @@ func applyInPlaceChanges(
 		RollingReboot:        true,
 		Force:                forceDrain,
 		AllowRollingRecreate: allowRolling,
+		Planned:              diff,
 	}
 
 	notify.Titlef(cmd.OutOrStdout(), "🔄", "Applying changes...")
@@ -1929,20 +2495,9 @@ func finalizeInPlaceApply(
 func (o *updateOrchestrator) executeRecreateFlow() error {
 	outputTimer := flags.MaybeTimer(o.cmd, o.deps.Timer)
 
-	err := checkDockerHost(o.cmd, o.ctx.ClusterCfg, getLocalRegistryDeps())
-	if err != nil {
+	proceed, err := o.agreeToRecreate()
+	if err != nil || !proceed {
 		return err
-	}
-
-	proceed, err := confirmRecreate(o.cmd, o.clusterName, o.consent)
-	if err != nil {
-		return err
-	}
-
-	if !proceed {
-		o.cancelled = true
-
-		return nil
 	}
 
 	err = lifecycle.VerifyAWSOwnershipBeforeMutation(
@@ -1978,7 +2533,12 @@ func (o *updateOrchestrator) deleteForRecreation(outputTimer timer.Timer) error 
 		return fmt.Errorf("failed to create provisioner: %w", err)
 	}
 
-	o.disconnectRegistriesBeforeRecreate()
+	o.showRecreatedImage()
+
+	err = o.disconnectRegistriesBeforeRecreate()
+	if err != nil {
+		return err
+	}
 
 	// Execute delete
 	notify.WriteMessage(notify.Message{
@@ -2033,9 +2593,23 @@ func (o *updateOrchestrator) createRecreatedCluster(createdContext string) error
 // disconnectRegistriesBeforeRecreate releases Docker network attachments that
 // would otherwise prevent the provisioner from deleting the network. The
 // registries remain available for reuse by the create half of the workflow.
-func (o *updateOrchestrator) disconnectRegistriesBeforeRecreate() {
+// The create half refuses a connected local registry that holds other images. So a failure to
+// disconnect it stops the recreation while the cluster still exists.
+func (o *updateOrchestrator) disconnectRegistriesBeforeRecreate() error {
 	if o.ctx.ClusterCfg.Spec.Cluster.Provider != v1alpha1.ProviderDocker {
-		return
+		return nil
+	}
+
+	err := mirrorregistry.DisconnectLocalRegistry(
+		o.cmd,
+		mirrorregistry.GetNetworkNameForDistribution(
+			o.ctx.ClusterCfg.Spec.Cluster.Distribution, o.clusterName,
+		),
+		o.clusterName,
+		getCleanupDeps(),
+	)
+	if err != nil {
+		return fmt.Errorf("prepare the registries before the cluster is deleted: %w", err)
 	}
 
 	clusterInfo := &clusterdetector.Info{
@@ -2049,6 +2623,8 @@ func (o *updateOrchestrator) disconnectRegistriesBeforeRecreate() {
 		clusterInfo,
 		discoverRegistriesBeforeDelete(o.cmd, clusterInfo),
 	)
+
+	return nil
 }
 
 // finishRecreateFlow keeps successful recreation finalization separate from the

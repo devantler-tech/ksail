@@ -144,7 +144,7 @@ Examples:
   ksail workload push oci://localhost:5050/my-app/base:v1.0.0 --path=./k8s
 
 All parts of the OCI reference are optional and will be inferred:
-  - host:port: Auto-detected from running local-registry container
+  - host:port: The project's registry. For another host, the default port
   - repository: Derived from source directory name
   - ref: Defaults to "dev"
 
@@ -179,8 +179,9 @@ If no path is provided, the path is resolved in order:
 Exceptions: pass --exceptions <file> to forward a Kubescape exceptions file (a JSON
 array of PostureExceptionPolicy objects) so justified, runtime-enforced findings
 (e.g. Kyverno admission mutation, Cilium network policies, VPA-managed resources) are
-suppressed and --compliance-threshold 100 can gate CI. The file loads locally with no
-cloud account and the scan stays offline.
+suppressed and --compliance-threshold 100 can gate CI. The exceptions file loads
+locally without a cloud account. Kubescape tries to download policies from GitHub
+and falls back to cached policies if the download fails.
 
 The frameworks, exceptions file, and compliance threshold can also be set under
 spec.workload.scan in ksail.yaml so 'ksail workload scan' (no args) is a turnkey CI
@@ -250,8 +251,10 @@ Use --refresh-schemas to fetch selected schemas into a temporary cache before ty
 placeholders. The persistent cache is updated only after the complete validation succeeds.
 This requires access to remote schema locations; unavailable selected schemas fail even
 when --ignore-missing-schemas is enabled. Kind exclusions still apply. Normal runs reuse
-the persistent cache without automatic expiry. Registry locations are tried in order: an
-unreachable earlier location can stop validation before a later cached schema is used.
+the persistent cache without automatic expiry. Registry locations are tried in order.
+When one refuses a request, a later location or a cached schema is used. Validation fails
+when no location delivers the schema and at least one of them could not be reached. With
+--refresh-schemas any refusal fails, because a later schema could be older.
 
 Use --schema-location-mode only to select exactly the supplied/configured locations,
 including derived CRD schemas, without implicit built-in or catalogue registries.
@@ -272,7 +275,7 @@ Flags:
       --ignore-missing-schemas[=true|false]   Ignore resources with missing schemas (default true)
       --include-crd-schemas[=true|false]      Derive kubeconform schemas from CustomResourceDefinition manifests in the path so that custom resources whose CRD ships in the repo are validated instead of skipped (off by default; a CRD that cannot be converted is warned and skipped)
       --kyverno-api-call-responses string     Path, relative to the working directory, to a reviewed offline response fixture for Kyverno Kubernetes apiCall context entries. Exact method and URL-path matches only; missing responses fail closed and no live cluster or service access is enabled. Overrides spec.workload.validation.kyvernoApiCallResponses from ksail.yaml.
-      --kyverno-policies[=true|false]         Evaluate the source's own Kyverno ClusterPolicy and Policy admission mutate and validate rules, and its CEL-based ValidatingPolicy and NamespacedValidatingPolicy validations, against the rendered manifests as if each document were being created. Supported admission mutations run before validation on the same object. A mutation that cannot be evaluated offline is not applied, nor is a later one that depends on the object; each is reported by policy and rule name, as are background mutations that target existing objects. On by default when ksail.yaml sets spec.cluster.policyEngine to Kyverno, off otherwise; --kyverno-policies=false turns it off. Each kustomization is evaluated against the policies in its own rendered output plus every cluster-scoped ClusterPolicy and ValidatingPolicy any other kustomization renders (its own copy of a same-named policy wins); a namespaced Policy or NamespacedValidatingPolicy applies only within the kustomization that renders it, loose YAML files are not evaluated, and other policies.kyverno.io kinds are not supported. When the tree renders Flux Kustomizations reading its own flux-system source, admission follows them: each one's spec.path (resolved against the Git top level for a GitRepository, otherwise against the source directory) is built the way Flux builds it (its targetNamespace, patches, images and components merged into the folder's kustomization, or into one Flux generates for a folder without one; a child Kustomization is read from its parent's composed output; its commonMetadata labels and annotations are then set on every object it applies), as its serviceAccountName in its own namespace or else as the kustomize-controller service account; a folder another folder includes is evaluated only through it unless a Flux Kustomization also applies it, in which case it is also evaluated with that binding's identity and composed output; a failure in a folder no Flux Kustomization applies is reported as unbound; and a path outside the validated tree, a missing path, or two Flux Kustomizations applying one folder differently, a spec field validation does not reproduce (such as kubeConfig), or bindings that never settle, each fail by name. Without them, every kustomization is evaluated as rendered with no requester identity, in the namespace each document declares (a policy that depends on the namespace of a namespaced document that declares none is reported as a warning). A ValidatingPolicy that calls the http library, or a CEL lookup of cluster, registry or global-context data, cannot be evaluated offline. A classic policy's Kubernetes apiCall context requires a reviewed --kyverno-api-call-responses fixture; the fixture never enables live cluster or service access, and a missing response fails a validation closed and leaves a mutation out with a warning. Namespace labels come from the kustomization's own Namespaces first, then from a Namespace another kustomization renders, unless two render it with different labels. For an unrendered Namespace, selectors are evaluated only when Kubernetes' immutable kubernetes.io/metadata.name label determines the result; other labels remain unknown. Repeated unknown-namespace warnings are grouped by policy, rule, namespace and reason, with evaluation, resource and source counts and a representative example. A rule a cluster would enforce fails validation; an audit-only failure or a rule that cannot be evaluated offline is reported as a warning.
+      --kyverno-policies[=true|false]         Evaluate the source's own Kyverno ClusterPolicy and Policy admission mutate and validate rules, and its CEL-based ValidatingPolicy and NamespacedValidatingPolicy validations, against the rendered manifests as if each document were being created. Supported admission mutations run before validation on the same object. A mutation that cannot be evaluated offline is not applied, nor is a later one that depends on the object; each is reported by policy and rule name, as are background mutations that target existing objects. On by default when ksail.yaml sets spec.cluster.policyEngine to Kyverno, off otherwise; --kyverno-policies=false turns it off. Each kustomization is evaluated against the policies in its own rendered output plus every cluster-scoped ClusterPolicy and ValidatingPolicy any other kustomization renders (its own copy of a same-named policy wins); a namespaced Policy or NamespacedValidatingPolicy applies only within the kustomization that renders it, loose YAML files are not evaluated, and other policies.kyverno.io kinds are not supported. A policies.kyverno.io PolicyException that any kustomization renders, in whichever namespace, exempts what its matchConditions select from the ValidatingPolicy or NamespacedValidatingPolicy it names, and the exempt resources are listed; one that cannot be decided offline exempts nothing, but turns the failure into a warning. A kyverno.io/v2 PolicyException with resource-only matching exempts the matched resources from the classic rules it names. Exceptions that require other inputs are reported and do not exempt any resource. When the tree renders Flux Kustomizations reading its own flux-system source, admission follows them: each one's spec.path (resolved against the Git top level for a GitRepository, otherwise against the source directory) is built the way Flux builds it (its targetNamespace, patches, images and components merged into the folder's kustomization, or into one Flux generates for a folder without one; a child Kustomization is read from its parent's composed output; its commonMetadata labels and annotations are then set on every object it applies), as its serviceAccountName in its own namespace or else as the kustomize-controller service account; a folder another folder includes is evaluated only through it unless a Flux Kustomization also applies it, in which case it is also evaluated with that binding's identity and composed output; a failure in a folder no Flux Kustomization applies is reported as unbound; and a path outside the validated tree, a missing path, or two Flux Kustomizations applying one folder differently, a spec field validation does not reproduce (such as kubeConfig), or bindings that never settle, each fail by name. Without them, every kustomization is evaluated as rendered with no requester identity, in the namespace each document declares (a policy that depends on the namespace of a namespaced document that declares none is reported as a warning). A ValidatingPolicy that calls the http library, or a CEL lookup of cluster, registry or global-context data, cannot be evaluated offline. A classic policy's Kubernetes apiCall context requires a reviewed --kyverno-api-call-responses fixture; the fixture never enables live cluster or service access, and a missing response fails a validation closed and leaves a mutation out with a warning. Namespace labels come from the kustomization's own Namespaces first, then from a Namespace another kustomization renders, unless two render it with different labels. For an unrendered Namespace, selectors are evaluated only when Kubernetes' immutable kubernetes.io/metadata.name label determines the result; other labels remain unknown. Repeated unknown-namespace warnings are grouped by policy, rule, namespace and reason, with evaluation, resource and source counts and a representative example. A rule a cluster would enforce fails validation; an audit-only failure or a rule that cannot be evaluated offline is reported as a warning.
       --refresh-schemas[=true|false]          Download selected schemas anew and update the cache only after validation succeeds; unavailable selected schemas fail even when missing schemas are normally ignored
       --require-flux-workloads[=true|false]   Require a workload image reachable from the configured Flux overlay.
       --rules string                          Path to a YAML CEL rules file. Each rule's CEL expression is evaluated against every rendered document (bound to the 'object' variable); an error-severity violation fails validation, a warning-severity violation is reported without failing. Overrides spec.workload.validation.rules from ksail.yaml.
@@ -441,10 +444,10 @@ Usage:
 
 Examples:
   # Edit the last-applied-configuration annotations by type/name in YAML
-  kubectl apply edit-last-applied deployment/nginx
+  ksail workload apply edit-last-applied deployment/nginx
   
   # Edit the last-applied-configuration annotations by file in JSON
-  kubectl apply edit-last-applied -f deploy.yaml -o json
+  ksail workload apply edit-last-applied -f deploy.yaml -o json
 
 Flags:
       --allow-missing-template-keys[=true|false]   If true, ignore any errors in templates when a field or map key is missing in the template. Only applies to golang and jsonpath output formats. (default true)
@@ -474,13 +477,13 @@ Usage:
 
 Examples:
   # Set the last-applied-configuration of a resource to match the contents of a file
-  kubectl apply set-last-applied -f deploy.yaml
+  ksail workload apply set-last-applied -f deploy.yaml
   
   # Execute set-last-applied against each configuration file in a directory
-  kubectl apply set-last-applied -f path/
+  ksail workload apply set-last-applied -f path/
   
   # Set the last-applied-configuration of a resource to match the contents of a file; will create the annotation if it does not already exist
-  kubectl apply set-last-applied -f deploy.yaml --create-annotation=true
+  ksail workload apply set-last-applied -f deploy.yaml --create-annotation=true
 
 Flags:
       --allow-missing-template-keys[=true|false]   If true, ignore any errors in templates when a field or map key is missing in the template. Only applies to golang and jsonpath output formats. (default true)
@@ -509,10 +512,10 @@ Usage:
 
 Examples:
   # View the last-applied-configuration annotations by type/name in YAML
-  kubectl apply view-last-applied deployment/nginx
+  ksail workload apply view-last-applied deployment/nginx
   
   # View the last-applied-configuration annotations by file in JSON
-  kubectl apply view-last-applied -f deploy.yaml -o json
+  ksail workload apply view-last-applied -f deploy.yaml -o json
 
 Flags:
       --all[=true|false]         Select all resources in the namespace of the specified resource types
@@ -623,22 +626,22 @@ Usage:
 
 Examples:
   # Create a cluster role named "pod-reader" that allows user to perform "get", "watch" and "list" on pods
-  kubectl create clusterrole pod-reader --verb=get,list,watch --resource=pods
+  ksail workload create clusterrole pod-reader --verb=get,list,watch --resource=pods
   
   # Create a cluster role named "pod-reader" with ResourceName specified
-  kubectl create clusterrole pod-reader --verb=get --resource=pods --resource-name=readablepod --resource-name=anotherpod
+  ksail workload create clusterrole pod-reader --verb=get --resource=pods --resource-name=readablepod --resource-name=anotherpod
   
   # Create a cluster role named "foo" with API Group specified
-  kubectl create clusterrole foo --verb=get,list,watch --resource=rs.apps
+  ksail workload create clusterrole foo --verb=get,list,watch --resource=rs.apps
   
   # Create a cluster role named "foo" with SubResource specified
-  kubectl create clusterrole foo --verb=get,list,watch --resource=pods,pods/status
+  ksail workload create clusterrole foo --verb=get,list,watch --resource=pods,pods/status
   
   # Create a cluster role name "foo" with NonResourceURL specified
-  kubectl create clusterrole "foo" --verb=get --non-resource-url=/logs/*
+  ksail workload create clusterrole "foo" --verb=get --non-resource-url=/logs/*
   
   # Create a cluster role name "monitoring" with AggregationRule specified
-  kubectl create clusterrole monitoring --aggregation-rule="rbac.example.com/aggregate-to-monitoring=true"
+  ksail workload create clusterrole monitoring --aggregation-rule="rbac.example.com/aggregate-to-monitoring=true"
 
 Flags:
       --aggregation-rule mapStringString           An aggregation label selector for combining ClusterRoles.
@@ -671,7 +674,7 @@ Usage:
 
 Examples:
   # Create a cluster role binding for user1, user2, and group1 using the cluster-admin cluster role
-  kubectl create clusterrolebinding cluster-admin --clusterrole=cluster-admin --user=user1 --user=user2 --group=group1
+  ksail workload create clusterrolebinding cluster-admin --clusterrole=cluster-admin --user=user1 --user=user2 --group=group1
 
 Flags:
       --allow-missing-template-keys[=true|false]   If true, ignore any errors in templates when a field or map key is missing in the template. Only applies to golang and jsonpath output formats. (default true)
@@ -712,16 +715,16 @@ Aliases:
 
 Examples:
   # Create a new config map named my-config based on folder bar
-  kubectl create configmap my-config --from-file=path/to/bar
+  ksail workload create configmap my-config --from-file=path/to/bar
   
   # Create a new config map named my-config with specified keys instead of file basenames on disk
-  kubectl create configmap my-config --from-file=key1=/path/to/bar/file1.txt --from-file=key2=/path/to/bar/file2.txt
+  ksail workload create configmap my-config --from-file=key1=/path/to/bar/file1.txt --from-file=key2=/path/to/bar/file2.txt
   
   # Create a new config map named my-config with key1=config1 and key2=config2
-  kubectl create configmap my-config --from-literal=key1=config1 --from-literal=key2=config2
+  ksail workload create configmap my-config --from-literal=key1=config1 --from-literal=key2=config2
   
   # Create a new config map named my-config with key=value pairs from an env file
-  kubectl create configmap my-config --from-env-file=path/to/bar.env
+  ksail workload create configmap my-config --from-env-file=path/to/bar.env
 
 Flags:
       --allow-missing-template-keys[=true|false]   If true, ignore any errors in templates when a field or map key is missing in the template. Only applies to golang and jsonpath output formats. (default true)
@@ -756,10 +759,10 @@ Aliases:
 
 Examples:
   # Create a cron job
-  kubectl create cronjob my-job --image=busybox --schedule="*/1 * * * *"
+  ksail workload create cronjob my-job --image=busybox --schedule="*/1 * * * *"
   
   # Create a cron job with a command
-  kubectl create cronjob my-job --image=busybox --schedule="*/1 * * * *" -- date
+  ksail workload create cronjob my-job --image=busybox --schedule="*/1 * * * *" -- date
 
 Flags:
       --allow-missing-template-keys[=true|false]   If true, ignore any errors in templates when a field or map key is missing in the template. Only applies to golang and jsonpath output formats. (default true)
@@ -793,19 +796,19 @@ Aliases:
 
 Examples:
   # Create a deployment named my-dep that runs the busybox image
-  kubectl create deployment my-dep --image=busybox
+  ksail workload create deployment my-dep --image=busybox
   
   # Create a deployment with a command
-  kubectl create deployment my-dep --image=busybox -- date
+  ksail workload create deployment my-dep --image=busybox -- date
   
   # Create a deployment named my-dep that runs the nginx image with 3 replicas
-  kubectl create deployment my-dep --image=nginx --replicas=3
+  ksail workload create deployment my-dep --image=nginx --replicas=3
   
   # Create a deployment named my-dep that runs the busybox image and expose port 5701
-  kubectl create deployment my-dep --image=busybox --port=5701
+  ksail workload create deployment my-dep --image=busybox --port=5701
   
   # Create a deployment named my-dep that runs multiple containers
-  kubectl create deployment my-dep --image=busybox:latest --image=ubuntu:latest --image=nginx
+  ksail workload create deployment my-dep --image=busybox:latest --image=ubuntu:latest --image=nginx
 
 Flags:
       --allow-missing-template-keys[=true|false]   If true, ignore any errors in templates when a field or map key is missing in the template. Only applies to golang and jsonpath output formats. (default true)
@@ -884,37 +887,37 @@ Aliases:
 Examples:
   # Create a single ingress called 'simple' that directs requests to foo.com/bar to svc
   # svc1:8080 with a TLS secret "my-cert"
-  kubectl create ingress simple --rule="foo.com/bar=svc1:8080,tls=my-cert"
+  ksail workload create ingress simple --rule="foo.com/bar=svc1:8080,tls=my-cert"
   
   # Create a catch all ingress of "/path" pointing to service svc:port and Ingress Class as "otheringress"
-  kubectl create ingress catch-all --class=otheringress --rule="/path=svc:port"
+  ksail workload create ingress catch-all --class=otheringress --rule="/path=svc:port"
   
   # Create an ingress with two annotations: ingress.annotation1 and ingress.annotations2
-  kubectl create ingress annotated --class=default --rule="foo.com/bar=svc:port" \
+  ksail workload create ingress annotated --class=default --rule="foo.com/bar=svc:port" \
   --annotation ingress.annotation1=foo \
   --annotation ingress.annotation2=bla
   
   # Create an ingress with the same host and multiple paths
-  kubectl create ingress multipath --class=default \
+  ksail workload create ingress multipath --class=default \
   --rule="foo.com/=svc:port" \
   --rule="foo.com/admin/=svcadmin:portadmin"
   
   # Create an ingress with multiple hosts and the pathType as Prefix
-  kubectl create ingress ingress1 --class=default \
+  ksail workload create ingress ingress1 --class=default \
   --rule="foo.com/path*=svc:8080" \
   --rule="bar.com/admin*=svc2:http"
   
   # Create an ingress with TLS enabled using the default ingress certificate and different path types
-  kubectl create ingress ingtls --class=default \
+  ksail workload create ingress ingtls --class=default \
   --rule="foo.com/=svc:https,tls" \
   --rule="foo.com/path/subpath*=othersvc:8080"
   
   # Create an ingress with TLS enabled using a specific secret and pathType as Prefix
-  kubectl create ingress ingsecret --class=default \
+  ksail workload create ingress ingsecret --class=default \
   --rule="foo.com/*=svc:8080,tls=secret1"
   
   # Create an ingress with a default backend
-  kubectl create ingress ingdefault --class=default \
+  ksail workload create ingress ingdefault --class=default \
   --default-backend=defaultsvc:http \
   --rule="foo.com/*=svc:8080,tls=secret1"
 
@@ -948,13 +951,13 @@ Usage:
 
 Examples:
   # Create a job
-  kubectl create job my-job --image=busybox
+  ksail workload create job my-job --image=busybox
   
   # Create a job with a command
-  kubectl create job my-job --image=busybox -- date
+  ksail workload create job my-job --image=busybox -- date
   
   # Create a job from a cron job named "a-cronjob"
-  kubectl create job test-job --from=cronjob/a-cronjob
+  ksail workload create job test-job --from=cronjob/a-cronjob
 
 Flags:
       --allow-missing-template-keys[=true|false]   If true, ignore any errors in templates when a field or map key is missing in the template. Only applies to golang and jsonpath output formats. (default true)
@@ -1029,7 +1032,7 @@ Aliases:
 
 Examples:
   # Create a new namespace named my-namespace
-  kubectl create namespace my-namespace
+  ksail workload create namespace my-namespace
 
 Flags:
       --allow-missing-template-keys[=true|false]   If true, ignore any errors in templates when a field or map key is missing in the template. Only applies to golang and jsonpath output formats. (default true)
@@ -1061,11 +1064,11 @@ Aliases:
 Examples:
   # Create a pod disruption budget named my-pdb that will select all pods with the app=rails label
   # and require at least one of them being available at any point in time
-  kubectl create poddisruptionbudget my-pdb --selector=app=rails --min-available=1
+  ksail workload create poddisruptionbudget my-pdb --selector=app=rails --min-available=1
   
   # Create a pod disruption budget named my-pdb that will select all pods with the app=nginx label
   # and require at least half of the pods selected to be available at any point in time
-  kubectl create pdb my-pdb --selector=app=nginx --min-available=50%
+  ksail workload create pdb my-pdb --selector=app=nginx --min-available=50%
 
 Flags:
       --allow-missing-template-keys[=true|false]   If true, ignore any errors in templates when a field or map key is missing in the template. Only applies to golang and jsonpath output formats. (default true)
@@ -1099,13 +1102,13 @@ Aliases:
 
 Examples:
   # Create a priority class named high-priority
-  kubectl create priorityclass high-priority --value=1000 --description="high priority"
+  ksail workload create priorityclass high-priority --value=1000 --description="high priority"
   
   # Create a priority class named default-priority that is considered as the global default priority
-  kubectl create priorityclass default-priority --value=1000 --global-default=true --description="default priority"
+  ksail workload create priorityclass default-priority --value=1000 --global-default=true --description="default priority"
   
   # Create a priority class named high-priority that cannot preempt pods with lower priority
-  kubectl create priorityclass high-priority --value=1000 --description="high priority" --preemption-policy="Never"
+  ksail workload create priorityclass high-priority --value=1000 --description="high priority" --preemption-policy="Never"
 
 Flags:
       --allow-missing-template-keys[=true|false]   If true, ignore any errors in templates when a field or map key is missing in the template. Only applies to golang and jsonpath output formats. (default true)
@@ -1140,10 +1143,10 @@ Aliases:
 
 Examples:
   # Create a new resource quota named my-quota
-  kubectl create quota my-quota --hard=cpu=1,memory=1G,pods=2,services=3,replicationcontrollers=2,resourcequotas=1,secrets=5,persistentvolumeclaims=10
+  ksail workload create quota my-quota --hard=cpu=1,memory=1G,pods=2,services=3,replicationcontrollers=2,resourcequotas=1,secrets=5,persistentvolumeclaims=10
   
   # Create a new resource quota named best-effort
-  kubectl create quota best-effort --hard=pods=100 --scopes=BestEffort
+  ksail workload create quota best-effort --hard=pods=100 --scopes=BestEffort
 
 Flags:
       --allow-missing-template-keys[=true|false]   If true, ignore any errors in templates when a field or map key is missing in the template. Only applies to golang and jsonpath output formats. (default true)
@@ -1173,16 +1176,16 @@ Usage:
 
 Examples:
   # Create a role named "pod-reader" that allows user to perform "get", "watch" and "list" on pods
-  kubectl create role pod-reader --verb=get --verb=list --verb=watch --resource=pods
+  ksail workload create role pod-reader --verb=get --verb=list --verb=watch --resource=pods
   
   # Create a role named "pod-reader" with ResourceName specified
-  kubectl create role pod-reader --verb=get --resource=pods --resource-name=readablepod --resource-name=anotherpod
+  ksail workload create role pod-reader --verb=get --resource=pods --resource-name=readablepod --resource-name=anotherpod
   
   # Create a role named "foo" with API Group specified
-  kubectl create role foo --verb=get,list,watch --resource=rs.apps
+  ksail workload create role foo --verb=get,list,watch --resource=rs.apps
   
   # Create a role named "foo" with SubResource specified
-  kubectl create role foo --verb=get,list,watch --resource=pods,pods/status
+  ksail workload create role foo --verb=get,list,watch --resource=pods,pods/status
 
 Flags:
       --allow-missing-template-keys[=true|false]   If true, ignore any errors in templates when a field or map key is missing in the template. Only applies to golang and jsonpath output formats. (default true)
@@ -1213,10 +1216,10 @@ Usage:
 
 Examples:
   # Create a role binding for user1, user2, and group1 using the admin cluster role
-  kubectl create rolebinding admin --clusterrole=admin --user=user1 --user=user2 --group=group1
+  ksail workload create rolebinding admin --clusterrole=admin --user=user1 --user=user2 --group=group1
   
   # Create a role binding for service account monitoring:sa-dev using the admin role
-  kubectl create rolebinding admin-binding --role=admin --serviceaccount=monitoring:sa-dev
+  ksail workload create rolebinding admin-binding --role=admin --serviceaccount=monitoring:sa-dev
 
 Flags:
       --allow-missing-template-keys[=true|false]   If true, ignore any errors in templates when a field or map key is missing in the template. Only applies to golang and jsonpath output formats. (default true)
@@ -1290,10 +1293,10 @@ Usage:
 
 Examples:
   # If you do not already have a .dockercfg file, create a dockercfg secret directly
-  kubectl create secret docker-registry my-secret --docker-server=DOCKER_REGISTRY_SERVER --docker-username=DOCKER_USER --docker-password=DOCKER_PASSWORD --docker-email=DOCKER_EMAIL
+  ksail workload create secret docker-registry my-secret --docker-server=DOCKER_REGISTRY_SERVER --docker-username=DOCKER_USER --docker-password=DOCKER_PASSWORD --docker-email=DOCKER_EMAIL
   
   # Create a new secret named my-secret from ~/.docker/config.json
-  kubectl create secret docker-registry my-secret --from-file=path/to/.docker/config.json
+  ksail workload create secret docker-registry my-secret --from-file=path/to/.docker/config.json
 
 Flags:
       --allow-missing-template-keys[=true|false]   If true, ignore any errors in templates when a field or map key is missing in the template. Only applies to golang and jsonpath output formats. (default true)
@@ -1333,19 +1336,19 @@ Usage:
 
 Examples:
   # Create a new secret named my-secret with keys for each file in folder bar
-  kubectl create secret generic my-secret --from-file=path/to/bar
+  ksail workload create secret generic my-secret --from-file=path/to/bar
   
   # Create a new secret named my-secret with specified keys instead of names on disk
-  kubectl create secret generic my-secret --from-file=ssh-privatekey=path/to/id_rsa --from-file=ssh-publickey=path/to/id_rsa.pub
+  ksail workload create secret generic my-secret --from-file=ssh-privatekey=path/to/id_rsa --from-file=ssh-publickey=path/to/id_rsa.pub
   
   # Create a new secret named my-secret with key1=supersecret and key2=topsecret
-  kubectl create secret generic my-secret --from-literal=key1=supersecret --from-literal=key2=topsecret
+  ksail workload create secret generic my-secret --from-literal=key1=supersecret --from-literal=key2=topsecret
   
   # Create a new secret named my-secret using a combination of a file and a literal
-  kubectl create secret generic my-secret --from-file=ssh-privatekey=path/to/id_rsa --from-literal=passphrase=topsecret
+  ksail workload create secret generic my-secret --from-file=ssh-privatekey=path/to/id_rsa --from-literal=passphrase=topsecret
   
   # Create a new secret named my-secret from env files
-  kubectl create secret generic my-secret --from-env-file=path/to/foo.env --from-env-file=path/to/bar.env
+  ksail workload create secret generic my-secret --from-env-file=path/to/foo.env --from-env-file=path/to/bar.env
 
 Flags:
       --allow-missing-template-keys[=true|false]   If true, ignore any errors in templates when a field or map key is missing in the template. Only applies to golang and jsonpath output formats. (default true)
@@ -1380,7 +1383,7 @@ Usage:
 
 Examples:
   # Create a new TLS secret named tls-secret with the given key pair
-  kubectl create secret tls tls-secret --cert=path/to/tls.crt --key=path/to/tls.key
+  ksail workload create secret tls tls-secret --cert=path/to/tls.crt --key=path/to/tls.key
 
 Flags:
       --allow-missing-template-keys[=true|false]   If true, ignore any errors in templates when a field or map key is missing in the template. Only applies to golang and jsonpath output formats. (default true)
@@ -1439,10 +1442,10 @@ Usage:
 
 Examples:
   # Create a new ClusterIP service named my-cs
-  kubectl create service clusterip my-cs --tcp=5678:8080
+  ksail workload create service clusterip my-cs --tcp=5678:8080
   
   # Create a new ClusterIP service named my-cs (in headless mode)
-  kubectl create service clusterip my-cs --clusterip="None"
+  ksail workload create service clusterip my-cs --clusterip="None"
 
 Flags:
       --allow-missing-template-keys[=true|false]   If true, ignore any errors in templates when a field or map key is missing in the template. Only applies to golang and jsonpath output formats. (default true)
@@ -1474,7 +1477,7 @@ Usage:
 
 Examples:
   # Create a new ExternalName service named my-ns
-  kubectl create service externalname my-ns --external-name bar.com
+  ksail workload create service externalname my-ns --external-name bar.com
 
 Flags:
       --allow-missing-template-keys[=true|false]   If true, ignore any errors in templates when a field or map key is missing in the template. Only applies to golang and jsonpath output formats. (default true)
@@ -1504,7 +1507,7 @@ Usage:
 
 Examples:
   # Create a new LoadBalancer service named my-lbs
-  kubectl create service loadbalancer my-lbs --tcp=5678:8080
+  ksail workload create service loadbalancer my-lbs --tcp=5678:8080
 
 Flags:
       --allow-missing-template-keys[=true|false]   If true, ignore any errors in templates when a field or map key is missing in the template. Only applies to golang and jsonpath output formats. (default true)
@@ -1533,7 +1536,7 @@ Usage:
 
 Examples:
   # Create a new NodePort service named my-ns
-  kubectl create service nodeport my-ns --tcp=5678:8080
+  ksail workload create service nodeport my-ns --tcp=5678:8080
 
 Flags:
       --allow-missing-template-keys[=true|false]   If true, ignore any errors in templates when a field or map key is missing in the template. Only applies to golang and jsonpath output formats. (default true)
@@ -1566,7 +1569,7 @@ Aliases:
 
 Examples:
   # Create a new service account named my-service-account
-  kubectl create serviceaccount my-service-account
+  ksail workload create serviceaccount my-service-account
 
 Flags:
       --allow-missing-template-keys[=true|false]   If true, ignore any errors in templates when a field or map key is missing in the template. Only applies to golang and jsonpath output formats. (default true)
@@ -1738,22 +1741,19 @@ Usage:
 
 Examples:
   # Request a token to authenticate to the kube-apiserver as the service account "myapp" in the current namespace
-  kubectl create token myapp
-  
-  # Request a token for a service account in a custom namespace
-  kubectl create token myapp --namespace myns
+  ksail workload create token myapp
   
   # Request a token with a custom expiration
-  kubectl create token myapp --duration 10m
+  ksail workload create token myapp --duration 10m
   
   # Request a token with a custom audience
-  kubectl create token myapp --audience https://example.com
+  ksail workload create token myapp --audience https://example.com
   
   # Request a token bound to an instance of a Secret object
-  kubectl create token myapp --bound-object-kind Secret --bound-object-name mysecret
+  ksail workload create token myapp --bound-object-kind Secret --bound-object-name mysecret
   
   # Request a token bound to an instance of a Secret object with a specific UID
-  kubectl create token myapp --bound-object-kind Secret --bound-object-name mysecret --bound-object-uid 0d4691ed-659b-4935-a832-355f77ee47cc
+  ksail workload create token myapp --bound-object-kind Secret --bound-object-name mysecret --bound-object-uid 0d4691ed-659b-4935-a832-355f77ee47cc
 
 Flags:
       --allow-missing-template-keys[=true|false]   If true, ignore any errors in templates when a field or map key is missing in the template. Only applies to golang and jsonpath output formats. (default true)
@@ -2336,7 +2336,7 @@ Global Flags:
 ---
 
 [TestWorkloadHelpSnapshots/gen - 1]
-Generate Kubernetes resource manifests using kubectl create with --dry-run=client -o yaml. The generated YAML is printed to stdout and can be redirected to a file using shell redirection (> file.yaml).
+Generate Kubernetes manifests as YAML on stdout. Redirect the output to save it to a file. Use --export with helmrelease.
 
 Usage:
   ksail workload gen [flags]
@@ -2395,7 +2395,7 @@ Use "ksail workload gen [command] --help" for more information about a command.
 ---
 
 [TestWorkloadHelpSnapshots/gen_helmrelease - 1]
-Generate a HelmRelease resource for a given HelmRepository, GitRepository, Bucket, or chart reference source.
+Generate a HelmRelease resource for a given HelmRepository, GitRepository, Bucket, or chart reference source. Use --export to print YAML. Applying a HelmRelease directly is not supported.
 
 Usage:
   ksail workload gen helmrelease [NAME] [flags]
@@ -2911,7 +2911,7 @@ Examples:
   ksail workload push oci://localhost:5050/my-app/base:v1.0.0 --path=./k8s
 
 All parts of the OCI reference are optional and will be inferred:
-  - host:port: Auto-detected from running local-registry container
+  - host:port: The project's registry. For another host, the default port
   - repository: Derived from source directory name
   - ref: Defaults to "dev"
 
@@ -3016,10 +3016,10 @@ Usage:
 
 Examples:
   # View the rollout history of a deployment
-  kubectl rollout history deployment/abc
+  ksail workload rollout history deployment/abc
   
   # View the details of daemonset revision 3
-  kubectl rollout history daemonset/abc --revision=3
+  ksail workload rollout history daemonset/abc --revision=3
 
 Flags:
       --allow-missing-template-keys[=true|false]   If true, ignore any errors in templates when a field or map key is missing in the template. Only applies to golang and jsonpath output formats. (default true)
@@ -3052,7 +3052,7 @@ Examples:
   # Mark the nginx deployment as paused
   # Any current state of the deployment will continue its function; new updates
   # to the deployment will not have an effect as long as the deployment is paused
-  kubectl rollout pause deployment/nginx
+  ksail workload rollout pause deployment/nginx
 
 Flags:
       --allow-missing-template-keys[=true|false]   If true, ignore any errors in templates when a field or map key is missing in the template. Only applies to golang and jsonpath output formats. (default true)
@@ -3082,17 +3082,14 @@ Usage:
   ksail workload rollout restart RESOURCE
 
 Examples:
-  # Restart all deployments in the test-namespace namespace
-  kubectl rollout restart deployment -n test-namespace
-  
   # Restart a deployment
-  kubectl rollout restart deployment/nginx
+  ksail workload rollout restart deployment/nginx
   
   # Restart a daemon set
-  kubectl rollout restart daemonset/abc
+  ksail workload rollout restart daemonset/abc
   
   # Restart deployments with the app=nginx label
-  kubectl rollout restart deployment --selector=app=nginx
+  ksail workload rollout restart deployment --selector=app=nginx
 
 Flags:
       --allow-missing-template-keys[=true|false]   If true, ignore any errors in templates when a field or map key is missing in the template. Only applies to golang and jsonpath output formats. (default true)
@@ -3123,7 +3120,7 @@ Usage:
 
 Examples:
   # Resume an already paused deployment
-  kubectl rollout resume deployment/nginx
+  ksail workload rollout resume deployment/nginx
 
 Flags:
       --allow-missing-template-keys[=true|false]   If true, ignore any errors in templates when a field or map key is missing in the template. Only applies to golang and jsonpath output formats. (default true)
@@ -3154,7 +3151,7 @@ Usage:
 
 Examples:
   # Watch the rollout status of a deployment
-  kubectl rollout status deployment/nginx
+  ksail workload rollout status deployment/nginx
 
 Flags:
   -f, --filename strings         Filename, directory, or URL to files identifying the resource to get from a server.
@@ -3181,13 +3178,13 @@ Usage:
 
 Examples:
   # Roll back to the previous deployment
-  kubectl rollout undo deployment/abc
+  ksail workload rollout undo deployment/abc
   
   # Roll back to daemonset revision 3
-  kubectl rollout undo daemonset/abc --to-revision=3
+  ksail workload rollout undo daemonset/abc --to-revision=3
   
   # Roll back to the previous deployment with dry-run
-  kubectl rollout undo --dry-run=server deployment/abc
+  ksail workload rollout undo --dry-run=server deployment/abc
 
 Flags:
       --allow-missing-template-keys[=true|false]   If true, ignore any errors in templates when a field or map key is missing in the template. Only applies to golang and jsonpath output formats. (default true)
@@ -3294,8 +3291,9 @@ If no path is provided, the path is resolved in order:
 Exceptions: pass --exceptions <file> to forward a Kubescape exceptions file (a JSON
 array of PostureExceptionPolicy objects) so justified, runtime-enforced findings
 (e.g. Kyverno admission mutation, Cilium network policies, VPA-managed resources) are
-suppressed and --compliance-threshold 100 can gate CI. The file loads locally with no
-cloud account and the scan stays offline.
+suppressed and --compliance-threshold 100 can gate CI. The exceptions file loads
+locally without a cloud account. Kubescape tries to download policies from GitHub
+and falls back to cached policies if the download fails.
 
 The frameworks, exceptions file, and compliance threshold can also be set under
 spec.workload.scan in ksail.yaml so 'ksail workload scan' (no args) is a turnkey CI
@@ -3370,8 +3368,10 @@ Use --refresh-schemas to fetch selected schemas into a temporary cache before ty
 placeholders. The persistent cache is updated only after the complete validation succeeds.
 This requires access to remote schema locations; unavailable selected schemas fail even
 when --ignore-missing-schemas is enabled. Kind exclusions still apply. Normal runs reuse
-the persistent cache without automatic expiry. Registry locations are tried in order: an
-unreachable earlier location can stop validation before a later cached schema is used.
+the persistent cache without automatic expiry. Registry locations are tried in order.
+When one refuses a request, a later location or a cached schema is used. Validation fails
+when no location delivers the schema and at least one of them could not be reached. With
+--refresh-schemas any refusal fails, because a later schema could be older.
 
 Use --schema-location-mode only to select exactly the supplied/configured locations,
 including derived CRD schemas, without implicit built-in or catalogue registries.
@@ -3392,7 +3392,7 @@ Flags:
       --ignore-missing-schemas[=true|false]   Ignore resources with missing schemas (default true)
       --include-crd-schemas[=true|false]      Derive kubeconform schemas from CustomResourceDefinition manifests in the path so that custom resources whose CRD ships in the repo are validated instead of skipped (off by default; a CRD that cannot be converted is warned and skipped)
       --kyverno-api-call-responses string     Path, relative to the working directory, to a reviewed offline response fixture for Kyverno Kubernetes apiCall context entries. Exact method and URL-path matches only; missing responses fail closed and no live cluster or service access is enabled. Overrides spec.workload.validation.kyvernoApiCallResponses from ksail.yaml.
-      --kyverno-policies[=true|false]         Evaluate the source's own Kyverno ClusterPolicy and Policy admission mutate and validate rules, and its CEL-based ValidatingPolicy and NamespacedValidatingPolicy validations, against the rendered manifests as if each document were being created. Supported admission mutations run before validation on the same object. A mutation that cannot be evaluated offline is not applied, nor is a later one that depends on the object; each is reported by policy and rule name, as are background mutations that target existing objects. On by default when ksail.yaml sets spec.cluster.policyEngine to Kyverno, off otherwise; --kyverno-policies=false turns it off. Each kustomization is evaluated against the policies in its own rendered output plus every cluster-scoped ClusterPolicy and ValidatingPolicy any other kustomization renders (its own copy of a same-named policy wins); a namespaced Policy or NamespacedValidatingPolicy applies only within the kustomization that renders it, loose YAML files are not evaluated, and other policies.kyverno.io kinds are not supported. When the tree renders Flux Kustomizations reading its own flux-system source, admission follows them: each one's spec.path (resolved against the Git top level for a GitRepository, otherwise against the source directory) is built the way Flux builds it (its targetNamespace, patches, images and components merged into the folder's kustomization, or into one Flux generates for a folder without one; a child Kustomization is read from its parent's composed output; its commonMetadata labels and annotations are then set on every object it applies), as its serviceAccountName in its own namespace or else as the kustomize-controller service account; a folder another folder includes is evaluated only through it unless a Flux Kustomization also applies it, in which case it is also evaluated with that binding's identity and composed output; a failure in a folder no Flux Kustomization applies is reported as unbound; and a path outside the validated tree, a missing path, or two Flux Kustomizations applying one folder differently, a spec field validation does not reproduce (such as kubeConfig), or bindings that never settle, each fail by name. Without them, every kustomization is evaluated as rendered with no requester identity, in the namespace each document declares (a policy that depends on the namespace of a namespaced document that declares none is reported as a warning). A ValidatingPolicy that calls the http library, or a CEL lookup of cluster, registry or global-context data, cannot be evaluated offline. A classic policy's Kubernetes apiCall context requires a reviewed --kyverno-api-call-responses fixture; the fixture never enables live cluster or service access, and a missing response fails a validation closed and leaves a mutation out with a warning. Namespace labels come from the kustomization's own Namespaces first, then from a Namespace another kustomization renders, unless two render it with different labels. For an unrendered Namespace, selectors are evaluated only when Kubernetes' immutable kubernetes.io/metadata.name label determines the result; other labels remain unknown. Repeated unknown-namespace warnings are grouped by policy, rule, namespace and reason, with evaluation, resource and source counts and a representative example. A rule a cluster would enforce fails validation; an audit-only failure or a rule that cannot be evaluated offline is reported as a warning.
+      --kyverno-policies[=true|false]         Evaluate the source's own Kyverno ClusterPolicy and Policy admission mutate and validate rules, and its CEL-based ValidatingPolicy and NamespacedValidatingPolicy validations, against the rendered manifests as if each document were being created. Supported admission mutations run before validation on the same object. A mutation that cannot be evaluated offline is not applied, nor is a later one that depends on the object; each is reported by policy and rule name, as are background mutations that target existing objects. On by default when ksail.yaml sets spec.cluster.policyEngine to Kyverno, off otherwise; --kyverno-policies=false turns it off. Each kustomization is evaluated against the policies in its own rendered output plus every cluster-scoped ClusterPolicy and ValidatingPolicy any other kustomization renders (its own copy of a same-named policy wins); a namespaced Policy or NamespacedValidatingPolicy applies only within the kustomization that renders it, loose YAML files are not evaluated, and other policies.kyverno.io kinds are not supported. A policies.kyverno.io PolicyException that any kustomization renders, in whichever namespace, exempts what its matchConditions select from the ValidatingPolicy or NamespacedValidatingPolicy it names, and the exempt resources are listed; one that cannot be decided offline exempts nothing, but turns the failure into a warning. A kyverno.io/v2 PolicyException with resource-only matching exempts the matched resources from the classic rules it names. Exceptions that require other inputs are reported and do not exempt any resource. When the tree renders Flux Kustomizations reading its own flux-system source, admission follows them: each one's spec.path (resolved against the Git top level for a GitRepository, otherwise against the source directory) is built the way Flux builds it (its targetNamespace, patches, images and components merged into the folder's kustomization, or into one Flux generates for a folder without one; a child Kustomization is read from its parent's composed output; its commonMetadata labels and annotations are then set on every object it applies), as its serviceAccountName in its own namespace or else as the kustomize-controller service account; a folder another folder includes is evaluated only through it unless a Flux Kustomization also applies it, in which case it is also evaluated with that binding's identity and composed output; a failure in a folder no Flux Kustomization applies is reported as unbound; and a path outside the validated tree, a missing path, or two Flux Kustomizations applying one folder differently, a spec field validation does not reproduce (such as kubeConfig), or bindings that never settle, each fail by name. Without them, every kustomization is evaluated as rendered with no requester identity, in the namespace each document declares (a policy that depends on the namespace of a namespaced document that declares none is reported as a warning). A ValidatingPolicy that calls the http library, or a CEL lookup of cluster, registry or global-context data, cannot be evaluated offline. A classic policy's Kubernetes apiCall context requires a reviewed --kyverno-api-call-responses fixture; the fixture never enables live cluster or service access, and a missing response fails a validation closed and leaves a mutation out with a warning. Namespace labels come from the kustomization's own Namespaces first, then from a Namespace another kustomization renders, unless two render it with different labels. For an unrendered Namespace, selectors are evaluated only when Kubernetes' immutable kubernetes.io/metadata.name label determines the result; other labels remain unknown. Repeated unknown-namespace warnings are grouped by policy, rule, namespace and reason, with evaluation, resource and source counts and a representative example. A rule a cluster would enforce fails validation; an audit-only failure or a rule that cannot be evaluated offline is reported as a warning.
       --refresh-schemas[=true|false]          Download selected schemas anew and update the cache only after validation succeeds; unavailable selected schemas fail even when missing schemas are normally ignored
       --require-flux-workloads[=true|false]   Require a workload image reachable from the configured Flux overlay.
       --rules string                          Path to a YAML CEL rules file. Each rule's CEL expression is evaluated against every rendered document (bound to the 'object' variable); an error-severity violation fails validation, a warning-severity violation is reported without failing. Overrides spec.workload.validation.rules from ksail.yaml.

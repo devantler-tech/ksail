@@ -146,8 +146,11 @@ func TestProvisionerCreateStopsWhenTheKernelIsTooOld(t *testing.T) {
 func TestAddingNodesStopsWhenTheKernelIsTooOld(t *testing.T) {
 	t.Parallel()
 
+	client := refusingHost(t)
+	client.EXPECT().ContainerList(mock.Anything, mock.Anything).Return(nil, nil)
+
 	err := talosprovisioner.NewProvisioner(createTestTalosConfigs(t, "test"), nil).
-		WithDockerClient(refusingHost(t)).
+		WithDockerClient(client).
 		WithLogWriter(io.Discard).
 		AddDockerNodesForTest(
 			context.Background(), "test", talosprovisioner.RoleWorker, 1,

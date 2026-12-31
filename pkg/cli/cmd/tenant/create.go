@@ -134,7 +134,7 @@ func handleCreateRunE(cmd *cobra.Command, args []string) error {
 
 	opts.OutputDir = outputDir
 
-	err = generateAndRegister(cmd, opts)
+	rbacCMPath, err := generateAndRegister(cmd, opts)
 	if err != nil {
 		return err
 	}
@@ -149,7 +149,7 @@ func handleCreateRunE(cmd *cobra.Command, args []string) error {
 
 	// Deliver via PR if requested.
 	if delivery == "pr" {
-		return handlePRDelivery(cmd, opts)
+		return handlePRDelivery(cmd, opts, rbacCMPath)
 	}
 
 	notify.Successf(cmd.OutOrStdout(), "Tenant %q created successfully in %s", opts.Name, outputDir)
@@ -157,26 +157,28 @@ func handleCreateRunE(cmd *cobra.Command, args []string) error {
 	return nil
 }
 
-func generateAndRegister(cmd *cobra.Command, opts tenant.Options) error {
+func generateAndRegister(cmd *cobra.Command, opts tenant.Options) (string, error) {
 	err := tenant.Generate(opts)
 	if err != nil {
-		return fmt.Errorf("generating tenant: %w", err)
+		return "", fmt.Errorf("generating tenant: %w", err)
 	}
 
-	if opts.Register {
-		regErr := registerTenantWithRBAC(opts)
-		if regErr != nil {
-			return regErr
-		}
-
-		notify.Successf(cmd.OutOrStdout(), "Tenant %q registered in kustomization.yaml", opts.Name)
+	if !opts.Register {
+		return "", nil
 	}
 
-	return nil
+	rbacCMPath, err := registerTenantWithRBAC(opts)
+	if err != nil {
+		return "", err
+	}
+
+	notify.Successf(cmd.OutOrStdout(), "Tenant %q registered in kustomization.yaml", opts.Name)
+
+	return rbacCMPath, nil
 }
 
-func handlePRDelivery(cmd *cobra.Command, opts tenant.Options) error {
-	prURL, err := deliverPR(cmd, opts)
+func handlePRDelivery(cmd *cobra.Command, opts tenant.Options, rbacCMPath string) error {
+	prURL, err := deliverPR(cmd, opts, rbacCMPath)
 	if err != nil {
 		return err
 	}
@@ -379,6 +381,8 @@ func loadKSailConfig(cmd *cobra.Command) (*v1alpha1.Cluster, bool, error) {
 		return nil, false, fmt.Errorf("loading config: %w", err)
 	}
 
+	cfgManager.WarnUnknownKeys(cmd)
+
 	return cfg, cfgManager.IsConfigFileFound(), nil
 }
 
@@ -432,7 +436,7 @@ func resolveSyncSource(syncSourceStr string, opts *tenant.Options) error {
 	return nil
 }
 
-func deliverPR(cmd *cobra.Command, opts tenant.Options) (string, error) {
+func deliverPR(cmd *cobra.Command, opts tenant.Options, rbacCMPath string) (string, error) {
 	ctx := cmd.Context()
 
 	prURL, err := tenant.DeliverPR(ctx, tenant.DeliverPROptions{
@@ -444,6 +448,7 @@ func deliverPR(cmd *cobra.Command, opts tenant.Options) (string, error) {
 		OutputDir:         opts.OutputDir,
 		Register:          opts.Register,
 		KustomizationPath: opts.KustomizationPath,
+		ArgoCDRBACCMPath:  rbacCMPath,
 	})
 	if err != nil {
 		return "", fmt.Errorf("delivering PR: %w", err)
@@ -507,36 +512,33 @@ func scaffoldTenantRepo(cmd *cobra.Command, opts tenant.Options) error {
 }
 
 // registerTenantWithRBAC registers the tenant in kustomization.yaml and,
-// for ArgoCD tenants, merges RBAC policy into the shared argocd-rbac-cm.
-func registerTenantWithRBAC(opts tenant.Options) error {
+// for ArgoCD tenants, merges RBAC policy and returns the shared file's path.
+func registerTenantWithRBAC(opts tenant.Options) (string, error) {
 	err := tenant.RegisterTenant(
 		opts.Name, opts.OutputDir, opts.KustomizationPath,
 	)
 	if err != nil {
-		return fmt.Errorf("registering tenant: %w", err)
+		return "", fmt.Errorf("registering tenant: %w", err)
 	}
 
 	if opts.TenantType == tenant.TypeArgoCD {
-		err = mergeArgoCDRBACPolicy(opts)
-		if err != nil {
-			return err
-		}
+		return mergeArgoCDRBACPolicy(opts)
 	}
 
-	return nil
+	return "", nil
 }
 
-func mergeArgoCDRBACPolicy(opts tenant.Options) error {
+func mergeArgoCDRBACPolicy(opts tenant.Options) (string, error) {
 	kPath, err := tenant.ResolveKustomizationPath(opts.OutputDir, opts.KustomizationPath)
 	if err != nil {
-		return fmt.Errorf("resolving kustomization path for RBAC merge: %w", err)
+		return "", fmt.Errorf("resolving kustomization path for RBAC merge: %w", err)
 	}
 
 	kDir := filepath.Dir(kPath)
 
 	rbacCMPath, err := tenant.FindArgoCDRBACCM(kDir)
 	if err != nil {
-		return fmt.Errorf("scanning for argocd-rbac-cm: %w", err)
+		return "", fmt.Errorf("scanning for argocd-rbac-cm: %w", err)
 	}
 
 	// If no existing file found, create one with the default filename.
@@ -546,7 +548,7 @@ func mergeArgoCDRBACPolicy(opts tenant.Options) error {
 
 	mergeErr := tenant.MergeArgoCDRBACPolicyFile(rbacCMPath, opts.Name)
 	if mergeErr != nil {
-		return fmt.Errorf("merging ArgoCD RBAC policy: %w", mergeErr)
+		return "", fmt.Errorf("merging ArgoCD RBAC policy: %w", mergeErr)
 	}
 
 	// Register the RBAC CM file in the kustomization.yaml resources.
@@ -554,8 +556,8 @@ func mergeArgoCDRBACPolicy(opts tenant.Options) error {
 
 	regErr := tenant.RegisterResource(kPath, resourceName)
 	if regErr != nil {
-		return fmt.Errorf("registering argocd-rbac-cm in kustomization: %w", regErr)
+		return "", fmt.Errorf("registering argocd-rbac-cm in kustomization: %w", regErr)
 	}
 
-	return nil
+	return rbacCMPath, nil
 }

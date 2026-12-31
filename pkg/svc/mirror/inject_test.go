@@ -1,6 +1,7 @@
 package mirror_test
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"testing"
@@ -273,4 +274,21 @@ func TestWaitForTapTimeout(t *testing.T) {
 
 	require.Error(t, err)
 	assert.NotErrorIs(t, err, mirror.ErrTapTerminated)
+}
+
+// TestInjectTapReportsTimeout covers an API server that stops answering during the update:
+// without the error the caller would wait for a container that was never added.
+func TestInjectTapReportsTimeout(t *testing.T) {
+	t.Parallel()
+
+	clientset := k8sfake.NewClientset(newPod("api-0", selectorLabels(), corev1.PodRunning))
+	clientset.PrependReactor("update", "pods",
+		func(k8stesting.Action) (bool, runtime.Object, error) {
+			return true, nil, context.DeadlineExceeded
+		})
+
+	name, err := mirror.InjectTap(t.Context(), clientset, newTapPoint())
+
+	require.ErrorIs(t, err, context.DeadlineExceeded)
+	assert.Empty(t, name)
 }

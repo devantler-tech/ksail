@@ -183,6 +183,12 @@ updates:
         update-types:
           - minor
           - patch
+    ignore:
+      # The notice workflow, its trust policy and a contract test must all name the same
+      # reviewed commit. Dependabot moves only one of the three, and offers every new commit
+      # on main although the file did not change, so each of its PRs fails (ksail#9129).
+      # When commit-go-notices.yaml changes, move all three by hand.
+      - dependency-name: "devantler-tech/ksail/.github/workflows/commit-go-notices.yaml"
 
   # The workflow that the CI/CD guide shows. It is only an example, so once a month is enough.
   - package-ecosystem: github-actions
@@ -277,9 +283,15 @@ updates:
       time: "01:50"
 
   - package-ecosystem: docker
-    directory: /pkg/fsutil/configmanager/talos # Talos image (embedded in Go via go:embed)
+    directory: /pkg/fsutil/configmanager/talos # Talos and kubelet images (embedded in Go via go:embed)
     cooldown:
       default-days: 7
+    ignore:
+      # Each Talos release line runs Kubernetes up to a certain minor version. A new minor is taken
+      # together with the Talos line that supports it.
+      - dependency-name: "siderolabs/kubelet"
+        update-types:
+          ["version-update:semver-minor", "version-update:semver-major"]
     schedule:
       interval: daily
       time: "02:00"

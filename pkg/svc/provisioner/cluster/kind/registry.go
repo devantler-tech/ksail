@@ -22,14 +22,17 @@ import (
 //
 // If scaffolded hosts.toml files are already mounted via extraMounts in the Kind config,
 // this function skips injection for those hosts to avoid read-only filesystem errors.
+//
+// The extra entries are for registries that are no mirror, such as the local registry.
 func ConfigureContainerdRegistryMirrors(
 	ctx context.Context,
 	kindConfig *v1alpha4.Cluster,
 	mirrorSpecs []registry.MirrorSpec,
 	dockerClient dockerclient.Client,
 	_ io.Writer,
+	extraEntries ...registry.MirrorEntry,
 ) error {
-	entriesToInject := getEntriesToInject(kindConfig, mirrorSpecs)
+	entriesToInject := getEntriesToInject(kindConfig, mirrorSpecs, extraEntries)
 	if len(entriesToInject) == 0 {
 		return nil
 	}
@@ -54,11 +57,8 @@ func ConfigureContainerdRegistryMirrors(
 func getEntriesToInject(
 	kindConfig *v1alpha4.Cluster,
 	mirrorSpecs []registry.MirrorSpec,
+	extraEntries []registry.MirrorEntry,
 ) []registry.MirrorEntry {
-	if len(mirrorSpecs) == 0 {
-		return nil
-	}
-
 	// Get cluster name to use as container prefix (must match how registries were created)
 	clusterName := "kind"
 	if kindConfig != nil && kindConfig.Name != "" {
@@ -66,7 +66,14 @@ func getEntriesToInject(
 	}
 
 	mountedHosts := buildMountedHostsSet(kindConfig)
-	entries := registry.BuildMirrorEntries(mirrorSpecs, clusterName, nil, nil, nil)
+	if mountedHosts[allRegistryHosts] {
+		return nil
+	}
+
+	entries := append(
+		registry.BuildMirrorEntries(mirrorSpecs, clusterName, nil, nil, nil),
+		extraEntries...,
+	)
 
 	var entriesToInject []registry.MirrorEntry
 
@@ -102,6 +109,9 @@ func getKindNodesForCluster(
 	return nodes, nil
 }
 
+// allRegistryHosts stands for every host in the set of mounted ones: the user mounted the whole folder.
+const allRegistryHosts = "*"
+
 // buildMountedHostsSet returns a set of registry hosts that have extraMounts configured
 // in the Kind config. These hosts have scaffolded hosts.toml files that will be mounted
 // directly into the containers.
@@ -117,15 +127,18 @@ func buildMountedHostsSet(kindConfig *v1alpha4.Cluster) map[string]bool {
 	for _, node := range kindConfig.Nodes {
 		for _, mount := range node.ExtraMounts {
 			// Check if this mount is for containerd certs.d
-			if after, ok := strings.CutPrefix(mount.ContainerPath, certsPrefix); ok {
+			if after, ok := strings.CutPrefix(mount.ContainerPath+"/", certsPrefix); ok {
 				// Extract the registry host from the path
 				// e.g., /etc/containerd/certs.d/docker.io -> docker.io
 				host := after
 
-				host = strings.TrimSuffix(host, "/")
-				if host != "" {
-					mountedHosts[host] = true
+				// A single file of the host may be mounted: docker.io/hosts.toml
+				host, _, _ = strings.Cut(host, "/")
+				if host == "" {
+					host = allRegistryHosts
 				}
+
+				mountedHosts[host] = true
 			}
 		}
 	}

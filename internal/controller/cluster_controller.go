@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/devantler-tech/ksail/v7/pkg/apis/cluster/v1alpha1"
@@ -161,6 +162,8 @@ type ClusterReconciler struct {
 	ReadyRequeue time.Duration
 	// TransitionalRequeue overrides the transitional requeue interval (zero uses the default).
 	TransitionalRequeue time.Duration
+	// Keep a stalled provider from accumulating outstanding reads for the same cluster.
+	polls sync.Map
 }
 
 // +kubebuilder:rbac:groups=ksail.io,resources=clusters,verbs=get;list;watch;create;update;patch;delete
@@ -205,6 +208,11 @@ func (r *ClusterReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ct
 		return ctrl.Result{}, nil
 	}
 
+	identityErr := checkIdentity(&cluster)
+	if identityErr != nil {
+		return r.fail(ctx, &cluster, reasonOtherCluster, identityErr)
+	}
+
 	log.Info("reconciling cluster", "distribution", cluster.Spec.Cluster.Distribution)
 
 	return r.reconcileNormal(ctx, &cluster)
@@ -228,40 +236,31 @@ func (r *ClusterReconciler) reconcileNormal(
 	ctx context.Context,
 	cluster *v1alpha1.Cluster,
 ) (ctrl.Result, error) {
+	// A second reconciler must not change resourceVersion underneath the
+	// reconciler that is about to record the result of a create or update.
+	if cluster.Spec.Cluster.ExperimentalLiveDrift && inTransition(cluster) {
+		return ctrl.Result{RequeueAfter: r.transitionalRequeue()}, nil
+	}
+
 	before := cluster.Status.DeepCopy()
 
 	provisioner, err := r.NewProvisioner(ctx, cluster)
 	if err != nil {
-		return r.fail(ctx, cluster, "ProvisionerError", err)
+		if cluster.Spec.Cluster.ExperimentalLiveDrift {
+			return r.unknownObservation(ctx, cluster, before)
+		}
+
+		return r.fail(ctx, cluster, reasonProvisionerError, err)
 	}
 
-	exists, err := provisioner.Exists(ctx, ProvisionedName(cluster))
-	if err != nil {
-		return r.fail(ctx, cluster, "ExistsCheckFailed", err)
+	result, prepareErr := r.reconcileInfrastructure(ctx, cluster, provisioner, before)
+	if prepareErr != nil || !result.IsZero() {
+		return result, prepareErr
 	}
 
-	if !exists {
-		r.markProgressing(
-			cluster,
-			v1alpha1.ClusterPhaseProvisioning,
-			"Creating",
-			"Creating cluster",
-		)
-
-		statusErr := r.updateStatusIfChanged(ctx, cluster, before)
-		if statusErr != nil {
-			return ctrl.Result{}, statusErr
-		}
-
-		createErr := r.provisionAndRecord(ctx, cluster, provisioner)
-		if createErr != nil {
-			return r.fail(ctx, cluster, "CreateFailed", createErr)
-		}
-	} else {
-		driftErr := r.reconcileDrift(ctx, cluster, provisioner)
-		if driftErr != nil {
-			return r.fail(ctx, cluster, "UpdateFailed", driftErr)
-		}
+	if !cluster.Spec.Cluster.ExperimentalLiveDrift {
+		apimeta.RemoveStatusCondition(&cluster.Status.Conditions, liveDrift)
+		apimeta.RemoveStatusCondition(&cluster.Status.Conditions, workerAttempt)
 	}
 
 	// Gather runtime status (endpoint, kubeconfig, node readiness) best-effort: a failure here must
@@ -489,20 +488,14 @@ func (r *ClusterReconciler) reconcileDelete(
 		return ctrl.Result{}, nil
 	}
 
-	r.markProgressing(cluster, v1alpha1.ClusterPhaseDeleting, "Deleting", "Deleting cluster")
-	// Status update is best-effort during deletion; ignore conflicts on a terminating object.
-	_ = r.updateStatus(ctx, cluster)
-
-	provisioner, err := r.NewProvisioner(ctx, cluster)
+	err := checkIdentity(cluster)
 	if err != nil {
-		return ctrl.Result{}, fmt.Errorf("build provisioner for deletion: %w", err)
+		return r.fail(ctx, cluster, reasonOtherCluster, err)
 	}
 
-	delErr := provisioner.Delete(ctx, ProvisionedName(cluster))
-	if delErr != nil {
-		// Return only the error: controller-runtime ignores Result when err != nil and applies
-		// its rate-limited backoff, so a RequeueAfter here would have no effect.
-		return ctrl.Result{}, fmt.Errorf("delete cluster: %w", delErr)
+	err = r.deleteOwned(ctx, cluster)
+	if err != nil {
+		return ctrl.Result{}, err
 	}
 
 	controllerutil.RemoveFinalizer(cluster, FinalizerName)
@@ -518,6 +511,44 @@ func (r *ClusterReconciler) reconcileDelete(
 	return ctrl.Result{}, nil
 }
 
+// deleteOwned deletes what the operator created or adopted for the resource, and nothing else.
+func (r *ClusterReconciler) deleteOwned(ctx context.Context, cluster *v1alpha1.Cluster) error {
+	switch {
+	case isOwned(cluster):
+		return r.deleteUnderlying(ctx, cluster)
+	case createFailed(cluster):
+		return r.deleteLeftovers(ctx, cluster)
+	default:
+		logf.FromContext(ctx).Info(
+			"removing the resource only: the operator did not create a cluster for it",
+			"cluster", ProvisionedName(cluster),
+		)
+
+		return nil
+	}
+}
+
+// deleteUnderlying deletes the cluster that the resource stands for.
+func (r *ClusterReconciler) deleteUnderlying(ctx context.Context, cluster *v1alpha1.Cluster) error {
+	r.markProgressing(cluster, v1alpha1.ClusterPhaseDeleting, "Deleting", "Deleting cluster")
+	// Status update is best-effort during deletion; ignore conflicts on a terminating object.
+	_ = r.updateStatus(ctx, cluster)
+
+	provisioner, err := r.NewProvisioner(ctx, cluster)
+	if err != nil {
+		return fmt.Errorf("build provisioner for deletion: %w", err)
+	}
+
+	err = deleteIfPresent(ctx, provisioner, cluster)
+	if err != nil {
+		// Return only the error: controller-runtime ignores Result when err != nil and applies
+		// its rate-limited backoff, so a RequeueAfter here would have no effect.
+		return fmt.Errorf("delete cluster: %w", err)
+	}
+
+	return nil
+}
+
 // reader returns the uncached API reader when available (avoids caching every namespace/workload),
 // falling back to the cached client.
 func (r *ClusterReconciler) reader() client.Reader {
@@ -528,6 +559,27 @@ func (r *ClusterReconciler) reader() client.Reader {
 	return r.Client
 }
 
+// announceCreate shows in the status that the create starts.
+func (r *ClusterReconciler) announceCreate(
+	ctx context.Context,
+	cluster *v1alpha1.Cluster,
+	before *v1alpha1.ClusterStatus,
+) error {
+	if cluster.Spec.Cluster.ExperimentalLiveDrift {
+		setCondition(cluster, liveDrift, metav1.ConditionUnknown, "Creating",
+			"Waiting for creation to finish. No inventory checked yet.")
+	}
+
+	r.markProgressing(
+		cluster,
+		v1alpha1.ClusterPhaseProvisioning,
+		"Creating",
+		"Creating cluster",
+	)
+
+	return r.updateStatusIfChanged(ctx, cluster, before)
+}
+
 // provisionAndRecord creates the underlying cluster and records the applied spec baseline.
 func (r *ClusterReconciler) provisionAndRecord(
 	ctx context.Context,
@@ -536,8 +588,113 @@ func (r *ClusterReconciler) provisionAndRecord(
 ) error {
 	createErr := provisioner.Create(ctx, ProvisionedName(cluster))
 	if createErr != nil {
-		return fmt.Errorf("create cluster: %w", createErr)
+		withdrawErr := r.withdrawAfterFailedCreate(ctx, cluster, provisioner)
+
+		return errors.Join(fmt.Errorf("create cluster: %w", createErr), withdrawErr)
 	}
 
 	return r.recordAppliedSpec(ctx, cluster)
+}
+
+// A zero result lets the component and runtime status reconcilers proceed.
+func (r *ClusterReconciler) reconcileInfrastructure(
+	ctx context.Context,
+	cluster *v1alpha1.Cluster,
+	provisioner clusterprovisioner.Provisioner,
+	before *v1alpha1.ClusterStatus,
+) (ctrl.Result, error) {
+	snapshot, err := r.inspect(ctx, cluster, provisioner)
+	if err != nil {
+		return r.handleInspectionError(ctx, cluster, before, err)
+	}
+
+	if cluster.Spec.Cluster.ExperimentalLiveDrift && !snapshot.exists && isOwned(cluster) {
+		const message = "cluster wanted present, found no cluster in the provider listing. " +
+			"Check the provider. No automatic recreation."
+
+		return r.report(ctx, cluster, before, message)
+	}
+
+	ownErr := r.ensureOwned(ctx, cluster, snapshot.exists)
+	if ownErr != nil {
+		return r.refuse(ctx, cluster, ownErr)
+	}
+
+	if !snapshot.exists {
+		return r.createMissing(ctx, cluster, provisioner, before)
+	}
+
+	return r.reconcileExisting(ctx, cluster, provisioner, snapshot, before)
+}
+
+func (r *ClusterReconciler) reconcileExisting(
+	ctx context.Context,
+	cluster *v1alpha1.Cluster,
+	provisioner clusterprovisioner.Provisioner,
+	snapshot inventory,
+	before *v1alpha1.ClusterStatus,
+) (ctrl.Result, error) {
+	if cluster.Spec.Cluster.ExperimentalLiveDrift && !snapshot.specEdit {
+		return r.reconcileLive(ctx, cluster, provisioner, snapshot.nodes, before)
+	}
+
+	if snapshot.specEdit {
+		// Invalidate an earlier match before reconcileDrift publishes Updating.
+		noteSpecEdit(cluster, provisioner)
+	}
+
+	driftErr := r.reconcileDrift(ctx, cluster, provisioner)
+	if driftErr != nil {
+		return r.fail(ctx, cluster, "UpdateFailed", driftErr)
+	}
+
+	return ctrl.Result{}, nil
+}
+
+func (r *ClusterReconciler) handleInspectionError(
+	ctx context.Context, cluster *v1alpha1.Cluster, before *v1alpha1.ClusterStatus, err error,
+) (ctrl.Result, error) {
+	if errors.Is(err, errPollBusy) || errors.Is(err, errStalePoll) {
+		return ctrl.Result{RequeueAfter: r.transitionalRequeue()}, nil
+	}
+
+	if errors.Is(err, errInvalidBaseline) {
+		return r.waitForInventory(ctx, cluster, before, "InvalidBaseline",
+			"Cannot read the last-applied annotation. Check the baseline. No changes made.")
+	}
+
+	if cluster.Spec.Cluster.ExperimentalLiveDrift {
+		return r.unknownObservation(ctx, cluster, before)
+	}
+
+	return r.fail(ctx, cluster, reasonExistsCheckFailed, err)
+}
+
+func (r *ClusterReconciler) createMissing(
+	ctx context.Context,
+	cluster *v1alpha1.Cluster,
+	provisioner clusterprovisioner.Provisioner,
+	before *v1alpha1.ClusterStatus,
+) (ctrl.Result, error) {
+	statusErr := r.announceCreate(ctx, cluster, before)
+	if statusErr != nil {
+		return ctrl.Result{}, statusErr
+	}
+
+	createErr := r.provisionAndRecord(ctx, cluster, provisioner)
+	if createErr != nil {
+		return r.fail(ctx, cluster, "CreateFailed", createErr)
+	}
+
+	if cluster.Spec.Cluster.ExperimentalLiveDrift {
+		setCondition(
+			cluster,
+			liveDrift,
+			metav1.ConditionUnknown,
+			"Created",
+			"Check live state on the next poll.",
+		)
+	}
+
+	return ctrl.Result{}, nil
 }

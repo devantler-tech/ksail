@@ -50,8 +50,9 @@ as-is with a warning. Use --no-render to scan the raw files instead.
 Exceptions: pass --exceptions <file> to forward a Kubescape exceptions file (a JSON
 array of PostureExceptionPolicy objects) so justified, runtime-enforced findings
 (e.g. Kyverno admission mutation, Cilium network policies, VPA-managed resources) are
-suppressed and --compliance-threshold 100 can gate CI. The file loads locally with no
-cloud account and the scan stays offline.
+suppressed and --compliance-threshold 100 can gate CI. The exceptions file loads
+locally without a cloud account. Kubescape tries to download policies from GitHub
+and falls back to cached policies if the download fails.
 
 The frameworks, exceptions file, and compliance threshold can also be set under
 spec.workload.scan in ksail.yaml so 'ksail workload scan' (no args) is a turnkey CI
@@ -189,17 +190,17 @@ func runScanCmdInner(
 	// Load ksail.yaml once so the source path, the Helm-render setting, and the
 	// spec.workload.scan gate settings are derived from a single read (mirrors
 	// the validate command).
-	cfg, configFound, loadErr := loadValidateConfigSilently(cmd)
+	cfg, configFound, err := loadValidateConfig(cmd)
+	if err != nil {
+		return err
+	}
 
 	settings, err := resolveScanSettings(cmd, flags, cfg, configFound)
 	if err != nil {
 		return err
 	}
 
-	path, err := resolveValidatePath(args, cfg, configFound, loadErr)
-	if err != nil {
-		return err
-	}
+	path := resolveValidatePath(args, cfg, configFound)
 
 	canonPath, err := fsutil.EvalCanonicalPath(path)
 	if err != nil {

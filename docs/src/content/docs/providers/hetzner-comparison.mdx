@@ -1,0 +1,88 @@
+---
+title: KSail and other ways to run Kubernetes at Hetzner
+description: Compare KSail, kube-hetzner, hetzner-k3s, hcloud-k8s and Cluster API Provider Hetzner for cluster creation, upgrades, autoscaling, GitOps and teardown.
+---
+
+## When another tool is a better fit
+
+- **Your team manages infrastructure with Terraform or OpenTofu.** Choose kube-hetzner for K3s or RKE2, or hcloud-k8s for Talos with a module that versions Talos, Kubernetes and its bundled components together. [kube-hetzner v3.4.0 setup][kh-config] · [hcloud-k8s 6.6.0 lifecycle][hcloud-lifecycle]
+- **You want a CLI focused on K3s.** Choose hetzner-k3s if you want to configure a K3s cluster in one YAML file and have the tool install the Hetzner cloud controller and CSI driver. [hetzner-k3s v2.28.0 install][hk-install] · [configuration][hk-config]
+- **You manage clusters through Cluster API.** Choose Cluster API Provider Hetzner (CAPH) if you want a Kubernetes management cluster to reconcile infrastructure from Cluster API objects. [CAPH v1.1.15 management cluster][caph-management] · [workload cluster][caph-settings]
+- **You need Hetzner Dedicated servers through Robot.** CAPH documents dedicated control-plane and worker options for servers you purchase first. For worker nodes, hcloud-k8s installs Talos on Robot servers, and kube-hetzner documents how to join a Robot server as a K3s agent. [CAPH v1.1.15 bare metal][caph-robot] · [hcloud-k8s 6.6.0 bare-metal workers][hcloud-robot] · [kube-hetzner v3.4.0 Robot integration][kh-robot]
+
+## How the tools compare
+
+The table uses the releases named in the first column. GitOps refers to bootstrapping workload delivery with an engine such as Flux or Argo CD.
+
+| Tool and version | Kubernetes | Where settings live | Node and Kubernetes updates | Node autoscaling | GitOps | Cluster deletion |
+| --- | --- | --- | --- | --- | --- | --- |
+| **kube-hetzner v3.4.0** | K3s (default) or RKE2 on Hetzner Cloud. [Distribution option][kh-distro] | HCL in `kube.tf` with Terraform or OpenTofu. [Setup][kh-config] | OS updates use host update timers with Kured for reboots. Kubernetes upgrades use System Upgrade Controller and upgrade plans. [OS and Kubernetes upgrades][kh-upgrades] · [Kubernetes upgrade toggle][kh-kube-upgrades] | Cluster Autoscaler pools with per-pool minimum and maximum node counts. [Node pool input][kh-autoscaler] | Set up workload GitOps separately. The module documents external Argo CD management of selected add-ons. [Setup][kh-config] · [Upgrade controller input][kh-gitops] | Use the state-aware destroy wrapper. It reports possible orphaned resources for follow-up. [Remove a cluster][kh-delete] |
+| **hetzner-k3s v2.28.0** | K3s on Hetzner Cloud. [Installed components][hk-install] | Cluster and node-pool YAML passed to `hetzner-k3s` with `--config`. [Configuration][hk-config] | Rerun `create` to add nodes. `upgrade` uses System Upgrade Controller for K3s. Rerun `create` after the upgrade to update templates for new nodes. For the OS, the guide describes draining, patching and rebooting one node at a time. [Maintenance][hk-maintenance] | Cluster Autoscaler with per-pool minimum and maximum instance counts. [Autoscaling][hk-autoscaler] | The documented setup deploys applications with Helm and `kubectl`. Set up a GitOps engine separately. [Setup guide][hk-gitops] | `hetzner-k3s delete --config …` removes resources the tool created. Application load balancers and persistent storage need separate cleanup. [Deletion guide][hk-delete] |
+| **hcloud-k8s 6.6.0** (`terraform-hcloud-kubernetes`) | Kubernetes on Talos, with Cloud nodes and optional Robot workers. The 6.x module line targets Talos 1.14 and Kubernetes 1.35. [Version policy][hcloud-lifecycle] · [Robot workers][hcloud-robot] | Terraform or OpenTofu module in `kubernetes.tf`, including control-plane and worker pools. [Installation][hcloud-config] | Module releases coordinate Talos, Kubernetes and bundled component versions. Talos or Kubernetes minor-version changes require a module major upgrade. Enable node discovery to have the module manage Talos upgrades for existing autoscaled nodes. [Lifecycle][hcloud-lifecycle] · [Autoscaled node upgrades][hcloud-node-upgrades] | Optional Cluster Autoscaler with minimum and maximum counts per pool. [Autoscaler configuration][hcloud-autoscaler] | Applies built-in and extra manifests through Talos. Workload GitOps is outside the documented component setup. [Components and extra manifests][hcloud-components] | Apply `cluster_delete_protection = false`, then run `terraform destroy` or `tofu destroy`. [Teardown][hcloud-delete] |
+| **CAPH v1.1.15** | Kubernetes via kubeadm in the documented Cluster API setup. Supports Cloud servers and documented dedicated-server roles. [Node images][caph-os] · [Bare-metal options][caph-robot] | YAML for `Cluster`, `MachineDeployment` and other Cluster API objects in a management cluster. [Workload configuration][caph-settings] | Update the CAPH and Cluster API providers with `clusterctl`. Follow the linked Cluster API upgrade guide for Kubernetes versions on control-plane and worker nodes. [Upgrade guide][caph-upgrades] | The pinned quickstart leaves Cluster Autoscaler setup unspecified. [Workload cluster add-ons][caph-addons] | Workload GitOps is outside the documented bootstrap. [Workload cluster add-ons][caph-addons] | Delete the `Cluster` object from the management cluster so controllers can clean up infrastructure. [Cleanup][caph-delete] |
+| **KSail v7.230.2** | Talos, K3s or Vanilla (kubeadm) on Hetzner Cloud servers. [Hetzner provider][ksail-hetzner] | `ksail.yaml` for the cluster and provider. Talos projects also have a `talos/` patch directory. [Provider configuration][ksail-config] · [Talos project setup][ksail-init] | `ksail cluster update` can scale Talos nodes in place, roll static nodes for supported Talos or Kubernetes upgrades, and recycle autoscaled nodes. You manage the node OS on K3s and kubeadm. [Talos updates][ksail-update] · [K3s and kubeadm][ksail-linux] | Optional Cluster Autoscaler for Talos with Hetzner-specific node pools. [Cluster provisioning][ksail-autoscaler] · [Pool settings][ksail-pools] | Configure Flux or Argo CD through KSail. [Supported components][ksail-components] · [GitOps workflow][ksail-gitops] | `ksail cluster delete` removes cluster servers. `--delete-storage` also requests block storage deletion and removes managed Talos schematic snapshots. [Cleanup][ksail-cleanup] · [Delete flags][ksail-delete] · [Talos snapshots][ksail-snapshot] |
+
+## When KSail fits
+
+Choose KSail if you want one CLI to try workloads locally with Docker and operate clusters on Hetzner Cloud, with Flux or Argo CD available through the same configuration. Check which combinations support the components your workloads need. [KSail v7.230.2 support matrix][ksail-matrix]
+
+KSail's Hetzner provider manages Cloud virtual servers. Choose a tool with Robot integration for dedicated servers. The kubeadm path supports one control plane, so choose a different setup if you need a highly available kubeadm control plane. [KSail v7.230.2 Hetzner provider][ksail-hetzner] · [kubeadm topology limit][ksail-kubeadm-limit]
+
+KSail's Talos setup installs the Hetzner cloud controller and CSI driver. Its K3s setup uses K3s's own ServiceLB and local-path storage by default. Choose hetzner-k3s if you want the Hetzner cloud controller and CSI driver included in the documented K3s installation. [KSail v7.230.2 K3s and kubeadm][ksail-linux] · [KSail Talos setup][ksail-talos-components] · [hetzner-k3s v2.28.0 install][hk-install]
+
+See the [Hetzner provider guide](/providers/hetzner/) for prerequisites and the [Talos on Hetzner quick start](/providers/hetzner/#quick-start) to create and remove a test cluster.
+
+## Moving an existing cluster
+
+When changing provisioning tools, create a new cluster and move your applications and data.
+
+1. Inventory workloads, manifests, Helm values, secrets, storage and public endpoints. Take application-consistent backups of persistent data and verify you can restore them.
+2. Create the new cluster alongside the old one. Reinstall platform components and redeploy applications. Restore persistent data or replicate it to the new cluster.
+3. Check workloads and data before switching traffic. Keep the old cluster available through your rollback window, then use its original tool to delete the cluster and check for resources you intended to remove.
+
+CAPH's `clusterctl move` covers a different operation. It transfers existing Cluster API objects between management clusters. [CAPH v1.1.15 management-cluster move][caph-move]
+
+[kh-config]: https://github.com/kube-hetzner/terraform-hcloud-kube-hetzner/blob/v3.4.0/README.md#quick-start
+[kh-distro]: https://github.com/kube-hetzner/terraform-hcloud-kube-hetzner/blob/v3.4.0/docs/terraform.md#input_kubernetes_distribution
+[kh-upgrades]: https://github.com/kube-hetzner/terraform-hcloud-kube-hetzner/blob/v3.4.0/docs/upgrades.md#in-major-kubernetes-and-os-upgrades
+[kh-kube-upgrades]: https://github.com/kube-hetzner/terraform-hcloud-kube-hetzner/blob/v3.4.0/docs/terraform.md#input_automatically_upgrade_kubernetes
+[kh-autoscaler]: https://github.com/kube-hetzner/terraform-hcloud-kube-hetzner/blob/v3.4.0/docs/terraform.md#input_autoscaler_nodepools
+[kh-gitops]: https://github.com/kube-hetzner/terraform-hcloud-kube-hetzner/blob/v3.4.0/docs/terraform.md#input_enable_system_upgrade_controller
+[kh-delete]: https://github.com/kube-hetzner/terraform-hcloud-kube-hetzner/blob/v3.4.0/README.md#remove-a-cluster
+[kh-robot]: https://github.com/kube-hetzner/terraform-hcloud-kube-hetzner/blob/v3.4.0/docs/add-robot-server.md
+[hk-install]: https://github.com/vitobotta/hetzner-k3s/blob/v2.28.0/README.md#what-gets-installed
+[hk-config]: https://github.com/vitobotta/hetzner-k3s/blob/v2.28.0/README.md#2-create-a-configuration-file
+[hk-maintenance]: https://github.com/vitobotta/hetzner-k3s/blob/v2.28.0/docs/Maintenance.md
+[hk-autoscaler]: https://github.com/vitobotta/hetzner-k3s/blob/v2.28.0/README.md#autoscaling
+[hk-gitops]: https://github.com/vitobotta/hetzner-k3s/blob/v2.28.0/docs/Setting_up_a_cluster.md#instructions
+[hk-delete]: https://github.com/vitobotta/hetzner-k3s/blob/v2.28.0/docs/Deleting_a_cluster.md
+[hcloud-config]: https://github.com/hcloud-k8s/terraform-hcloud-kubernetes/blob/6.6.0/README.md?plain=1#L167-L209
+[hcloud-lifecycle]: https://github.com/hcloud-k8s/terraform-hcloud-kubernetes/blob/6.6.0/README.md?plain=1#L1434-L1472
+[hcloud-robot]: https://github.com/hcloud-k8s/terraform-hcloud-kubernetes/blob/6.6.0/README.md?plain=1#L254-L274
+[hcloud-node-upgrades]: https://github.com/hcloud-k8s/terraform-hcloud-kubernetes/blob/6.6.0/README.md#talos-upgrades-and-configuration-changes
+[hcloud-autoscaler]: https://github.com/hcloud-k8s/terraform-hcloud-kubernetes/blob/6.6.0/README.md?plain=1#L473-L493
+[hcloud-components]: https://github.com/hcloud-k8s/terraform-hcloud-kubernetes/blob/6.6.0/README.md?plain=1#L524-L578
+[hcloud-delete]: https://github.com/hcloud-k8s/terraform-hcloud-kubernetes/blob/6.6.0/README.md?plain=1#L234-L250
+[caph-management]: https://github.com/syself/cluster-api-provider-hetzner/blob/v1.1.15/docs/caph/01-getting-started/02-quickstart/02-management-cluster-setup.md
+[caph-settings]: https://github.com/syself/cluster-api-provider-hetzner/blob/v1.1.15/docs/caph/01-getting-started/02-quickstart/03-creating-a-workload-cluster.md?plain=1#L9-L32
+[caph-os]: https://github.com/syself/cluster-api-provider-hetzner/blob/v1.1.15/README.md?plain=1#L75-L82
+[caph-robot]: https://github.com/syself/cluster-api-provider-hetzner/blob/v1.1.15/docs/caph/02-topics/05-baremetal/01-introduction.md
+[caph-upgrades]: https://github.com/syself/cluster-api-provider-hetzner/blob/v1.1.15/docs/caph/02-topics/04-upgrading-caph.md
+[caph-addons]: https://github.com/syself/cluster-api-provider-hetzner/blob/v1.1.15/docs/caph/01-getting-started/02-quickstart/03-creating-a-workload-cluster.md?plain=1#L74-L141
+[caph-delete]: https://github.com/syself/cluster-api-provider-hetzner/blob/v1.1.15/docs/caph/01-getting-started/02-quickstart/03-creating-a-workload-cluster.md?plain=1#L143-L161
+[caph-move]: https://github.com/syself/cluster-api-provider-hetzner/blob/v1.1.15/docs/caph/01-getting-started/02-quickstart/04-next-steps.md#moving-components
+[ksail-hetzner]: https://github.com/devantler-tech/ksail/blob/v7.230.2/docs/src/content/docs/providers/hetzner.mdx?plain=1#L6-L18
+[ksail-config]: https://github.com/devantler-tech/ksail/blob/v7.230.2/docs/src/content/docs/providers/hetzner.mdx#ksailyaml-reference
+[ksail-init]: https://github.com/devantler-tech/ksail/blob/v7.230.2/docs/src/content/docs/providers/hetzner.mdx#step-2-initialize-project
+[ksail-update]: https://github.com/devantler-tech/ksail/blob/v7.230.2/docs/src/content/docs/providers/hetzner.mdx#update-cluster
+[ksail-linux]: https://github.com/devantler-tech/ksail/blob/v7.230.2/docs/src/content/docs/providers/hetzner.mdx#k3s-and-vanilla-kubeadm-clusters
+[ksail-pools]: https://github.com/devantler-tech/ksail/blob/v7.230.2/docs/src/content/docs/providers/hetzner.mdx#autoscaler-configuration
+[ksail-autoscaler]: https://github.com/devantler-tech/ksail/blob/v7.230.2/docs/src/content/docs/guides/cluster-provisioning.mdx#node-autoscaling
+[ksail-components]: https://github.com/devantler-tech/ksail/blob/v7.230.2/docs/src/content/docs/support-matrix.mdx#component--distribution-matrix
+[ksail-gitops]: https://github.com/devantler-tech/ksail/blob/v7.230.2/docs/src/content/docs/guides/gitops-workflows.mdx
+[ksail-cleanup]: https://github.com/devantler-tech/ksail/blob/v7.230.2/docs/src/content/docs/providers/hetzner.mdx#step-5-cleanup
+[ksail-delete]: https://github.com/devantler-tech/ksail/blob/v7.230.2/docs/src/content/docs/cli-flags/cluster/cluster-delete.mdx
+[ksail-snapshot]: https://github.com/devantler-tech/ksail/blob/v7.230.2/docs/src/content/docs/providers/hetzner.mdx#talos-snapshot-lifecycle
+[ksail-matrix]: https://github.com/devantler-tech/ksail/blob/v7.230.2/docs/src/content/docs/support-matrix.mdx
+[ksail-kubeadm-limit]: https://github.com/devantler-tech/ksail/blob/v7.230.2/pkg/svc/provisioner/cluster/kubeadmhetzner/errors.go#L17-L20
+[ksail-talos-components]: https://github.com/devantler-tech/ksail/blob/v7.230.2/docs/src/content/docs/providers/hetzner.mdx#installed-components

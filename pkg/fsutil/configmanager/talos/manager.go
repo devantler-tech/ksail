@@ -9,7 +9,6 @@ import (
 	"github.com/devantler-tech/ksail/v7/pkg/fsutil"
 	configmanager "github.com/devantler-tech/ksail/v7/pkg/fsutil/configmanager"
 	talosconfig "github.com/siderolabs/talos/pkg/machinery/config"
-	talosconstants "github.com/siderolabs/talos/pkg/machinery/constants"
 	"sigs.k8s.io/yaml"
 )
 
@@ -24,12 +23,13 @@ var _ configmanager.ConfigManager[Configs] = (*ConfigManager)(nil)
 //nolint:gochecknoglobals // Exported constant initialized from embedded Dockerfile
 var DefaultTalosImage = talosImage()
 
-// DefaultKubernetesVersion is the Kubernetes version supported by the embedded
-// Talos machinery. Keeping one source of truth lets Dependabot's Talos updates
-// advance the default compatibility pair without a copied KSail literal.
+// DefaultKubernetesVersion is the Kubernetes version of a new cluster, without a "v".
+// This value is read from the Dockerfile in this package which is updated by Dependabot.
+// The Talos machinery has a default of its own, but that stays on the patch release of the day
+// Talos was built, so the first `cluster update` would upgrade every new cluster.
 //
-//nolint:gochecknoglobals // Talos machinery exposes its default as a variable
-var DefaultKubernetesVersion = talosconstants.DefaultKubernetesVersion
+//nolint:gochecknoglobals // Exported constant initialized from embedded Dockerfile
+var DefaultKubernetesVersion = kubernetesVersion()
 
 // Default configuration values for Talos clusters.
 const (
@@ -170,23 +170,13 @@ func (m *ConfigManager) Load(_ configmanager.LoadOptions) (*Configs, error) {
 	// Append additional runtime patches
 	patches = append(patches, m.additionalPatches...)
 
-	versionContract, err := resolveVersionContract(m.versionContract)
-	if err != nil {
-		return nil, err
-	}
-
-	patches, err = migrateKubernetesPatchesForContract(patches, versionContract)
-	if err != nil {
-		return nil, fmt.Errorf("failed to migrate Kubernetes patches: %w", err)
-	}
-
 	// Create Configs from patches (with extensions if configured)
 	configs, err := newConfigsWithFactory(
 		m.clusterName,
 		m.kubernetesVersion,
 		m.networkCIDR,
 		patches,
-		versionContract,
+		m.versionContract,
 		m.factory,
 	)
 	if err != nil {

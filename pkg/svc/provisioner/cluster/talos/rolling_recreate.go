@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"strings"
 
 	"github.com/devantler-tech/ksail/v7/pkg/k8s/readiness"
@@ -13,6 +14,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
 )
 
@@ -71,21 +73,29 @@ func (p *Provisioner) rollRolesWorkerFirst(
 	rollWorker, rollControlPlane bool,
 	result *clusterupdate.UpdateResult,
 ) error {
+	clients := rollingReplacementClients{nodes: clientset, retiredDisks: map[string]bool{}}
+
 	if rollWorker {
-		workerErr := p.rollingReplaceRole(ctx, clientset, clusterName, RoleWorker, result)
+		workerErr := p.rollingReplaceRole(ctx, clients, clusterName, RoleWorker, result)
 		if workerErr != nil {
 			return workerErr
 		}
 	}
 
 	if rollControlPlane {
-		cpErr := p.rollingReplaceRole(ctx, clientset, clusterName, RoleControlPlane, result)
+		cpErr := p.rollingReplaceRole(ctx, clients, clusterName, RoleControlPlane, result)
 		if cpErr != nil {
 			return cpErr
 		}
 	}
 
 	return nil
+}
+
+type rollingReplacementClients struct {
+	nodes        kubernetes.Interface
+	storage      dynamic.Interface
+	retiredDisks map[string]bool
 }
 
 // Diff fields of the Hetzner server-type changes, the rolling-recreate changes.
@@ -114,7 +124,7 @@ func rolesFromRollingChanges(changes []clusterupdate.Change) (bool, bool) {
 // differs from the desired type, one at a time.
 func (p *Provisioner) rollingReplaceRole(
 	ctx context.Context,
-	clientset kubernetes.Interface,
+	clients rollingReplacementClients,
 	clusterName, role string,
 	result *clusterupdate.UpdateResult,
 ) error {
@@ -128,6 +138,11 @@ func (p *Provisioner) rollingReplaceRole(
 	toReplace := serversNeedingReplacement(existing, desiredType)
 	if len(toReplace) == 0 {
 		return nil
+	}
+
+	clients.storage, err = p.newDynamicClient(clusterName)
+	if err != nil {
+		return fmt.Errorf("%w: %w", ErrPoolServerStorageUnconfirmed, err)
 	}
 
 	// Fail fast before mutating infrastructure if the new type is unavailable.
@@ -155,7 +170,7 @@ func (p *Provisioner) rollingReplaceRole(
 			idx+1, len(toReplace), role, oldServer.Name, desiredType)
 
 		replaceErr := p.rollingReplaceSingleNode(
-			ctx, clientset, hzProvider, clusterName, role, oldServer, infra,
+			ctx, clients, hzProvider, clusterName, role, oldServer, infra,
 		)
 		if replaceErr != nil {
 			recordFailedChange(result, role, oldServer.Name, replaceErr)
@@ -219,11 +234,13 @@ func serversNeedingReplacement(
 	return out
 }
 
-// rollingReplaceSingleNode performs the drain → remove → recreate → rejoin
-// sequence for a single node, blocking until the replacement is Ready.
+// rollingReplaceSingleNode replaces a single node and blocks until the replacement
+// is Ready. A worker's replacement joins before the outgoing worker is drained, so a
+// server that cannot be created costs no capacity. A control plane leaves first,
+// which keeps etcd at its size.
 func (p *Provisioner) rollingReplaceSingleNode(
 	ctx context.Context,
-	clientset kubernetes.Interface,
+	clients rollingReplacementClients,
 	hzProvider *hetzner.Provider,
 	clusterName, role string,
 	oldServer *hcloud.Server,
@@ -245,50 +262,93 @@ func (p *Provisioner) rollingReplaceSingleNode(
 		return prepareErr
 	}
 
-	// 1. Cordon and drain the outgoing node before removing it.
-	oldNodeName, drainErr := p.drainResolvedNode(ctx, clientset, oldIP)
+	replace := func() error {
+		newServer, createErr := p.createReplacementServer(
+			ctx, clients, hzProvider, clusterName, role, infra, prepared.imageID,
+		)
+		if createErr != nil {
+			return createErr
+		}
+
+		return p.configureAndWaitReplacement(
+			ctx, clients.nodes, hzProvider, clusterName,
+			oldServer, newServer, role, prepared.floatingIPID,
+		)
+	}
+
+	remove := func() error {
+		return p.drainAndRemoveReplacementTarget(
+			ctx, clients, hzProvider, oldServer, oldIP, role,
+		)
+	}
+
+	steps := []func() error{remove, replace}
+	if role == RoleWorker {
+		steps = []func() error{replace, remove}
+	}
+
+	for _, step := range steps {
+		stepErr := step()
+		if stepErr != nil {
+			return stepErr
+		}
+	}
+
+	return nil
+}
+
+// drainAndRemoveReplacementTarget checks storage on both sides of the drain before it
+// changes membership or removes the outgoing server.
+func (p *Provisioner) drainAndRemoveReplacementTarget(
+	ctx context.Context,
+	clients rollingReplacementClients,
+	hzProvider *hetzner.Provider,
+	oldServer *hcloud.Server,
+	oldIP, role string,
+) error {
+	drained, drainErr := p.drainHetznerServerWithStorageCheck(
+		ctx, clients.nodes, clients.storage, oldServer, oldIP,
+		poolServerNames{retiredDisks: clients.retiredDisks},
+	)
 	if drainErr != nil {
 		return drainErr
 	}
 
-	// 2. Control-plane etcd membership cleanup before removal.
+	return p.removeReplacementTarget(
+		ctx, clients, hzProvider, oldServer, oldIP, role, drained,
+	)
+}
+
+// removeReplacementTarget removes a drained server and then drops its stale node object.
+func (p *Provisioner) removeReplacementTarget(
+	ctx context.Context,
+	clients rollingReplacementClients,
+	hzProvider *hetzner.Provider,
+	oldServer *hcloud.Server,
+	oldIP, role string,
+	drained drainedHetznerServer,
+) error {
 	if role == RoleControlPlane {
 		cleanupErr := p.etcdCleanupBeforeRemoval(ctx, oldIP)
 		if cleanupErr != nil {
-			// Leave the server and its current scheduling state intact. An
-			// ambiguous leave failure cannot safely authorize either deletion or
-			// automatic uncordon of a node that may already have left etcd.
+			// An ambiguous leave failure cannot authorize deletion or automatic
+			// uncordon of a node that may already have left etcd.
 			return fmt.Errorf("etcd cleanup failed; retaining %s: %w", oldServer.Name, cleanupErr)
 		}
 	}
 
-	// 3. Delete the outgoing Hetzner server.
 	deleteErr := p.deleteHetznerServer(ctx, hzProvider, oldServer)
 	if deleteErr != nil {
 		return deleteErr
 	}
 
-	// 4. Remove the now-stale Kubernetes node object (best-effort).
-	if oldNodeName != "" {
-		p.deleteK8sNode(ctx, clientset, oldNodeName, metav1.DeleteOptions{})
+	maps.Copy(clients.retiredDisks, drained.diskIDs)
+
+	if drained.nodeName != "" {
+		p.deleteK8sNode(ctx, clients.nodes, drained.nodeName, metav1.DeleteOptions{})
 	}
 
-	// 5. Provision the replacement server with the new type and let it rejoin.
-	newServer, createErr := p.createReplacementServer(
-		ctx,
-		hzProvider,
-		clusterName,
-		role,
-		infra,
-		prepared.imageID,
-	)
-	if createErr != nil {
-		return createErr
-	}
-
-	return p.configureAndWaitReplacement(
-		ctx, clientset, hzProvider, clusterName, oldServer, newServer, role, prepared.floatingIPID,
-	)
+	return nil
 }
 
 type replacementBoot struct {
@@ -551,19 +611,8 @@ func (p *Provisioner) cordonAndDrain(
 		// The drain runs before the node is removed, so a failure aborts the update
 		// with the node still cordoned. Uncordon it (best-effort) so the cluster
 		// returns to its prior schedulable state instead of permanently losing the
-		// node's capacity. Detach from the parent ctx (which may already be cancelled,
-		// e.g. Ctrl-C) but bound the cleanup so an unreachable API can't hang it.
-		cleanupCtx, cancel := context.WithTimeout(
-			context.WithoutCancel(ctx), uncordonCleanupTimeout,
-		)
-		defer cancel()
-
-		uncordonErr := p.uncordonNode(cleanupCtx, clientset, nodeName)
-		if uncordonErr != nil {
-			_, _ = fmt.Fprintf(p.logWriter,
-				"    ⚠ Failed to uncordon %s after drain failure (best-effort): %v\n",
-				nodeName, uncordonErr)
-		}
+		// node's capacity.
+		p.uncordonAfterFailure(ctx, clientset, nodeName, "drain")
 
 		return fmt.Errorf("drain: %w", drainErr)
 	}
@@ -571,20 +620,51 @@ func (p *Provisioner) cordonAndDrain(
 	return nil
 }
 
-// createReplacementServer provisions a single new server for the role. The index
-// is computed after the outgoing server was deleted, so its freed slot is the
-// lowest available index and the replacement reclaims the removed node's name
-// rather than allocating a higher one (#5312).
+// uncordonAfterFailure makes a node schedulable again, best-effort, after the named step
+// failed and the node stays. It detaches from the parent ctx (which may already be
+// cancelled, e.g. Ctrl-C) but bounds the cleanup so an unreachable API can't hang it.
+func (p *Provisioner) uncordonAfterFailure(
+	ctx context.Context,
+	clientset kubernetes.Interface,
+	nodeName, step string,
+) {
+	cleanupCtx, cancel := context.WithTimeout(
+		context.WithoutCancel(ctx), uncordonCleanupTimeout,
+	)
+	defer cancel()
+
+	uncordonErr := p.uncordonNode(cleanupCtx, clientset, nodeName)
+	if uncordonErr != nil {
+		_, _ = fmt.Fprintf(p.logWriter,
+			"    ⚠ Failed to uncordon %s after %s failure (best-effort): %v\n",
+			nodeName, step, uncordonErr)
+	}
+}
+
+// createReplacementServer provisions a single new server for the role on the lowest
+// free index (#5312). A control plane reclaims the name of the server deleted before
+// it. A worker joins while the outgoing one still runs, so it takes the next free name
+// that Longhorn does not know.
 func (p *Provisioner) createReplacementServer(
 	ctx context.Context,
+	clients rollingReplacementClients,
 	hzProvider *hetzner.Provider,
 	clusterName, role string,
 	infra HetznerInfra,
 	imageID int64,
 ) (*hcloud.Server, error) {
+	taken, namesErr := p.workerNamesInStorage(ctx, clients, role)
+	if namesErr != nil {
+		return nil, namesErr
+	}
+
 	existing, listErr := p.listHetznerNodesByRole(ctx, hzProvider, clusterName, role)
 	if listErr != nil {
 		return nil, fmt.Errorf("failed to list %s nodes: %w", role, listErr)
+	}
+
+	for _, name := range taken {
+		existing = append(existing, &hcloud.Server{Name: name})
 	}
 
 	indices := availableHetznerNodeIndices(existing, clusterName, role, 1)
@@ -608,6 +688,26 @@ func (p *Provisioner) createReplacementServer(
 	}
 
 	return servers[0], nil
+}
+
+// workerNamesInStorage returns the server names Longhorn still knows. It keeps the record of
+// a deleted server while scheduling is on for it or a copy is listed there. A new worker with
+// that name would get the old disk's record, and Longhorn would never use its empty disk.
+func (p *Provisioner) workerNamesInStorage(
+	ctx context.Context,
+	clients rollingReplacementClients,
+	role string,
+) ([]string, error) {
+	if role != RoleWorker {
+		return nil, nil
+	}
+
+	names, err := p.longhornServerNames(ctx, clients.nodes, clients.storage)
+	if err != nil {
+		return nil, fmt.Errorf("choose a name for the new worker: %w", err)
+	}
+
+	return names, nil
 }
 
 // deleteK8sNode removes a stale Kubernetes node object on a best-effort basis.

@@ -3,7 +3,6 @@ package talosprovisioner
 import (
 	"context"
 	"fmt"
-	"io"
 	"slices"
 	"strings"
 	"time"
@@ -29,13 +28,6 @@ import (
 // takes several minutes, and overrunning it aborted the whole update. It is
 // aligned with nodeReadinessTimeout.
 const defaultDrainTimeout = 10 * time.Minute
-
-// drainSkipWaitForDeleteSeconds tells the drain helper to stop waiting on a pod
-// once its DeletionTimestamp is older than this many seconds. The node is about to
-// be rebooted or destroyed, so a pod that has accepted eviction but is slow to
-// terminate (e.g. a Job pod stuck in Terminating) must not consume the entire
-// drain budget while the rest of the node waits behind it.
-const drainSkipWaitForDeleteSeconds = 60
 
 // nodeReadinessTimeout is the timeout for waiting for a single node to become ready
 // after reboot.
@@ -134,37 +126,8 @@ func (p *Provisioner) drainTimeout() time.Duration {
 	return defaultDrainTimeout
 }
 
-// newDrainHelper builds the kubectl drain helper used by drainNode. It is split
-// out so the timeout / skip-wait / eviction-bypass wiring can be unit-tested
-// without a live cluster. When disableEviction is true the helper deletes pods
-// directly instead of going through the Eviction API, bypassing
-// PodDisruptionBudgets (see drainNode for when that is enabled).
-func newDrainHelper(
-	ctx context.Context,
-	clientset kubernetes.Interface,
-	timeout time.Duration,
-	disableEviction bool,
-	logWriter io.Writer,
-) *kubedrain.Helper {
-	return &kubedrain.Helper{
-		Ctx:    ctx,
-		Client: clientset,
-		// Force is kubectl-drain's flag to also remove standalone pods not backed by
-		// a controller; it is unrelated to KSail's --force (which sets disableEviction).
-		Force:                           true,
-		IgnoreAllDaemonSets:             true,
-		DeleteEmptyDirData:              true,
-		Timeout:                         timeout,
-		GracePeriodSeconds:              -1, // use pod's terminationGracePeriodSeconds
-		SkipWaitForDeleteTimeoutSeconds: drainSkipWaitForDeleteSeconds,
-		DisableEviction:                 disableEviction,
-		Out:                             logWriter,
-		ErrOut:                          logWriter,
-	}
-}
-
 // drainNode evicts all pods from a Kubernetes node. The wait budget is
-// p.drainTimeout(); pods already terminating past drainSkipWaitForDeleteSeconds
+// p.drainTimeout(); pods that have been terminating for a while
 // no longer block it. When p.drainForce is set (an explicit --force/--yes on the
 // update) the drain deletes pods directly, bypassing PodDisruptionBudgets so the
 // roll can complete even when a budget would never allow graceful eviction (e.g.
@@ -176,7 +139,7 @@ func (p *Provisioner) drainNode(
 	nodeName string,
 ) error {
 	timeout := p.drainTimeout()
-	drainer := newDrainHelper(ctx, clientset, timeout, p.drainForce, p.logWriter)
+	drainer := k8s.NewDrainHelper(ctx, clientset, timeout, p.drainForce, p.logWriter)
 
 	pods, errs := drainer.GetPodsForDeletion(nodeName)
 	if len(errs) > 0 {
@@ -554,7 +517,7 @@ func updateLatestNode(
 	nodeName string,
 	mutate func(node *corev1.Node) bool,
 ) error {
-	retryErr := retry.RetryOnConflict(retry.DefaultRetry, func() error {
+	retryErr := k8s.RetryOnConflict(retry.DefaultRetry, func() error {
 		node, getErr := clientset.CoreV1().Nodes().Get(ctx, nodeName, metav1.GetOptions{})
 		if getErr != nil {
 			return fmt.Errorf("get node %s: %w", nodeName, getErr)

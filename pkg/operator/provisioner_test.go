@@ -3,6 +3,7 @@ package operator_test
 import (
 	"testing"
 
+	"github.com/devantler-tech/ksail/v7/internal/controller"
 	"github.com/devantler-tech/ksail/v7/pkg/apis/cluster/v1alpha1"
 	"github.com/devantler-tech/ksail/v7/pkg/operator"
 	"github.com/stretchr/testify/assert"
@@ -205,34 +206,34 @@ func TestResolveProvider(t *testing.T) {
 	// Explicit provider is respected.
 	explicit := clusterWithDistribution("c1", v1alpha1.DistributionVanilla)
 	explicit.Spec.Cluster.Provider = v1alpha1.ProviderDocker
-	assert.Equal(t, v1alpha1.ProviderDocker, operator.ResolveProvider(explicit))
+	assert.Equal(t, v1alpha1.ProviderDocker, controller.ResolveProvider(explicit))
 
 	// Unset provider defaults to Docker (the Provider zero value) for non-EKS distributions.
 	assert.Equal(
 		t,
 		v1alpha1.ProviderDocker,
-		operator.ResolveProvider(clusterWithDistribution("c1", v1alpha1.DistributionVCluster)),
+		controller.ResolveProvider(clusterWithDistribution("c1", v1alpha1.DistributionVCluster)),
 	)
 
 	// EKS defaults to AWS, its only provider.
 	assert.Equal(
 		t,
 		v1alpha1.ProviderAWS,
-		operator.ResolveProvider(clusterWithDistribution("c1", v1alpha1.DistributionEKS)),
+		controller.ResolveProvider(clusterWithDistribution("c1", v1alpha1.DistributionEKS)),
 	)
 
 	// GKE defaults to GCP, its only provider.
 	assert.Equal(
 		t,
 		v1alpha1.ProviderGCP,
-		operator.ResolveProvider(clusterWithDistribution("c1", v1alpha1.DistributionGKE)),
+		controller.ResolveProvider(clusterWithDistribution("c1", v1alpha1.DistributionGKE)),
 	)
 
 	// AKS defaults to Azure, its only provider.
 	assert.Equal(
 		t,
 		v1alpha1.ProviderAzure,
-		operator.ResolveProvider(clusterWithDistribution("c1", v1alpha1.DistributionAKS)),
+		controller.ResolveProvider(clusterWithDistribution("c1", v1alpha1.DistributionAKS)),
 	)
 }
 

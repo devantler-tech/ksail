@@ -60,8 +60,20 @@ func writeKubeconfig(t *testing.T, dir, token string) string {
 	return kubeconfigPath
 }
 
-// writeKubeconfigWithServer writes a kubeconfig pointing at the given server URL.
+// writeKubeconfigWithServer writes a kubeconfig pointing at the given server URL. It does
+// not check the server's certificate.
 func writeKubeconfigWithServer(t *testing.T, dir, serverURL, token string) string {
+	t.Helper()
+
+	return writeKubeconfigForServer(t, dir, token, &clientcmdapi.Cluster{
+		Server:                serverURL,
+		InsecureSkipTLSVerify: true,
+	})
+}
+
+func writeKubeconfigForServer(
+	t *testing.T, dir, token string, server *clientcmdapi.Cluster,
+) string {
 	t.Helper()
 
 	const contextName = "test"
@@ -70,10 +82,7 @@ func writeKubeconfigWithServer(t *testing.T, dir, serverURL, token string) strin
 
 	cfg := clientcmdapi.NewConfig()
 	cfg.CurrentContext = contextName
-	cfg.Clusters[contextName] = &clientcmdapi.Cluster{
-		Server:                serverURL,
-		InsecureSkipTLSVerify: true,
-	}
+	cfg.Clusters[contextName] = server
 	cfg.AuthInfos[contextName] = &clientcmdapi.AuthInfo{
 		Token: token,
 	}
@@ -353,4 +362,42 @@ func TestIsKubeconfigStale_ExplicitContext(t *testing.T) {
 
 	// Explicit context points to the reachable server → not stale
 	assert.False(t, kubeconfighook.IsKubeconfigStale(kubeconfigPath, "reachable"))
+}
+
+func TestIsAPIServerUnreachable(t *testing.T) {
+	t.Parallel()
+
+	rejecting := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusUnauthorized)
+	}))
+	t.Cleanup(rejecting.Close)
+
+	// Answers with a certificate the kubeconfig does not trust.
+	untrusted := httptest.NewTLSServer(http.NotFoundHandler())
+	t.Cleanup(untrusted.Close)
+
+	for name, test := range map[string]struct {
+		server string
+		want   bool
+	}{
+		"ConnectionRefused":    {server: "https://127.0.0.1:1", want: true},
+		"RejectedCredential":   {server: rejecting.URL, want: false},
+		"UntrustedCertificate": {server: untrusted.URL, want: false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			path := writeKubeconfigForServer(t, t.TempDir(), "some-token",
+				&clientcmdapi.Cluster{Server: test.server})
+			assert.Equal(t, test.want,
+				kubeconfighook.IsAPIServerUnreachable(t.Context(), path, ""))
+		})
+	}
+
+	t.Run("MissingKubeconfig", func(t *testing.T) {
+		t.Parallel()
+
+		assert.False(t, kubeconfighook.IsAPIServerUnreachable(
+			t.Context(), "/nonexistent/kubeconfig", ""))
+	})
 }

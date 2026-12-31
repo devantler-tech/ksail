@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"fmt"
 
+	"github.com/devantler-tech/ksail/v7/pkg/apis/cluster/v1alpha1"
 	cloudinitbootstrap "github.com/devantler-tech/ksail/v7/pkg/svc/bootstrap/cloudinit"
 	k3sbootstrap "github.com/devantler-tech/ksail/v7/pkg/svc/bootstrap/k3s"
 	"github.com/devantler-tech/ksail/v7/pkg/svc/provider/hetzner"
@@ -77,7 +78,9 @@ func (p *Provisioner) buildNodeUserData(
 			index:    node.Index,
 			role:     node.Config.Role,
 			userData: userData,
-			labels:   hetzner.NodeLabels(clusterName, nodeType(node.Config.Role), node.Index),
+			labels: hetzner.DistributionNodeLabels(
+				clusterName, v1alpha1.DistributionK3s, nodeType(node.Config.Role), node.Index,
+			),
 		})
 	}
 

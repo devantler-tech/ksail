@@ -753,3 +753,37 @@ func TestWorkerServerTypeChangeCategory(t *testing.T) {
 	assert.Equal(t, clusterupdate.ChangeCategoryRollingRecreate,
 		clusterupdate.WorkerServerTypeChangeCategory(4))
 }
+
+// The plan can miss a reboot when a node could not be read at that moment. The update must
+// then stop, and not restart nodes that nobody was told about (#9131).
+func TestPrepareUpdate_RefusesDisruptionOutsideThePlan(t *testing.T) {
+	t.Parallel()
+
+	change := []clusterupdate.Change{{Field: "machine.features.diskQuotaSupport"}}
+
+	for name, found := range map[string]*clusterupdate.UpdateResult{
+		"reboot":      {RebootRequired: change},
+		"wipe":        {WipeRequired: change},
+		"replacement": {RollingRecreate: change},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			opts := clusterupdate.UpdateOptions{
+				Force:                true,
+				AllowRollingRecreate: true,
+				Planned:              &clusterupdate.UpdateResult{InPlaceChanges: change},
+			}
+
+			_, proceed, err := clusterupdate.PrepareUpdate(found, nil, opts, errRecreateRequired)
+			require.ErrorIs(t, err, clusterupdate.ErrUnplannedDisruption)
+			require.ErrorContains(t, err, "machine.features.diskQuotaSupport")
+			assert.False(t, proceed)
+
+			opts.Planned = found
+			_, proceed, err = clusterupdate.PrepareUpdate(found, nil, opts, errRecreateRequired)
+			require.NoError(t, err)
+			assert.True(t, proceed)
+		})
+	}
+}

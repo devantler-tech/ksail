@@ -6,7 +6,6 @@ import (
 	"path/filepath"
 	"testing"
 
-	clusterprovisioner "github.com/devantler-tech/ksail/v7/pkg/svc/provisioner/cluster"
 	"github.com/devantler-tech/ksail/v7/pkg/svc/provisioner/cluster/clustererr"
 	kindprovisioner "github.com/devantler-tech/ksail/v7/pkg/svc/provisioner/cluster/kind"
 	"github.com/stretchr/testify/assert"
@@ -16,10 +15,6 @@ import (
 	k8sfake "k8s.io/client-go/kubernetes/fake"
 	"k8s.io/client-go/tools/clientcmd"
 )
-
-// The nested Kind provisioner must satisfy the operator's Connector capability so InstallComponents
-// installs components into the child cluster instead of skipping it.
-var _ clusterprovisioner.Connector = (*kindprovisioner.KubernetesProvisioner)(nil)
 
 const kindConnectorTestCluster = "nested-kind"
 

@@ -78,7 +78,7 @@ contents are not included in the current implementation.
 Example:
   ksail cluster backup ./my-backup.tar.gz
   ksail cluster backup ./backup.tar.gz --namespaces default,kube-system
-  ksail cluster backup ./backup.tar.gz --exclude-types events,pods`,
+  ksail cluster backup ./backup.tar.gz --exclude-types jobs,cronjobs`,
 		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return runBackup(cmd.Context(), cmd, flags, args)
@@ -131,7 +131,7 @@ func registerBackupFlags(cmd *cobra.Command, flags *backupFlags) {
 	cmd.Flags().StringVar(
 		&flags.name, "name", "",
 		"Name of the cluster to back up (resolves the kubeconfig like the other cluster "+
-			"commands; defaults to the current kubeconfig context when unset)",
+			"commands; defaults to the context in ksail.yaml, else the selected one)",
 	)
 }
 
@@ -186,6 +186,7 @@ func runBackup(
 	writer := cmd.OutOrStdout()
 	_, _ = fmt.Fprintf(writer, "Starting cluster backup...\n")
 	_, _ = fmt.Fprintf(writer, "   Output: %s\n", flags.outputPath)
+	printTargetContext(writer, kubeContext)
 
 	if len(flags.namespaces) > 0 {
 		_, _ = fmt.Fprintf(writer, "   Namespaces: %v\n", flags.namespaces)

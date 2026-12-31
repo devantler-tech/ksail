@@ -12,15 +12,18 @@ import (
 	"github.com/devantler-tech/ksail/v7/pkg/cli/annotations"
 	"github.com/devantler-tech/ksail/v7/pkg/cli/cmd/clusterflags"
 	"github.com/devantler-tech/ksail/v7/pkg/cli/flags"
+	"github.com/devantler-tech/ksail/v7/pkg/cli/kubeconfig"
 	"github.com/devantler-tech/ksail/v7/pkg/cli/lifecycle"
 	"github.com/devantler-tech/ksail/v7/pkg/cli/setup"
 	"github.com/devantler-tech/ksail/v7/pkg/cli/setup/localregistry"
 	"github.com/devantler-tech/ksail/v7/pkg/cli/setup/mirrorregistry"
+	"github.com/devantler-tech/ksail/v7/pkg/fsutil"
 	configmanager "github.com/devantler-tech/ksail/v7/pkg/fsutil/configmanager"
 	k3dconfigmanager "github.com/devantler-tech/ksail/v7/pkg/fsutil/configmanager/k3d"
 	kindconfigmanager "github.com/devantler-tech/ksail/v7/pkg/fsutil/configmanager/kind"
 	ksailconfigmanager "github.com/devantler-tech/ksail/v7/pkg/fsutil/configmanager/ksail"
 	talosconfigmanager "github.com/devantler-tech/ksail/v7/pkg/fsutil/configmanager/talos"
+	"github.com/devantler-tech/ksail/v7/pkg/k8s"
 	"github.com/devantler-tech/ksail/v7/pkg/notify"
 	imagesvc "github.com/devantler-tech/ksail/v7/pkg/svc/image"
 	clusterprovisioner "github.com/devantler-tech/ksail/v7/pkg/svc/provisioner/cluster"
@@ -95,7 +98,7 @@ func handleCreateRunE(
 		return err
 	}
 
-	err = prepareCreateConfig(cmd, ctx)
+	err = prepareCreateConfig(cmd, ctx, clusterName)
 	if err != nil {
 		return err
 	}
@@ -106,11 +109,12 @@ func handleCreateRunE(
 	}
 	defer releaseAssets()
 
-	controllerReconciliationStarted, creationErr := runClusterCreationWorkflow(
+	controllerReconciliationStarted, creationErr := runWatchedClusterCreation(
 		cmd,
 		cfgManager,
 		ctx,
 		deps,
+		clusterName,
 	)
 
 	requiredStateErr := persistCreatedEKSComponentStateAfterWorkflow(
@@ -125,6 +129,7 @@ func handleCreateRunE(
 	}
 
 	recordCreatedCluster(cmd, clusterName, ctx.ClusterCfg)
+	announceKubeconfigFromEnv(cmd, ctx.ClusterCfg)
 
 	return finishCreateWithTTL(
 		requiredStateErr,
@@ -134,15 +139,43 @@ func handleCreateRunE(
 				return nil
 			}
 
-			return autoDeleteCluster(cmd, clusterName, ctx.ClusterCfg, ctx.EKSConfig)
+			return autoDeleteCluster(cmd, clusterName, ctx.ClusterCfg, ctx.EKSConfig, nil)
 		},
 		func() error {
-			return maybeWaitForTTL(cmd, clusterName, ctx.ClusterCfg, ctx.EKSConfig)
+			return maybeWaitForTTL(cmd, clusterName, ctx.ClusterCfg, ctx.EKSConfig, time.NewTimer)
 		},
 	)
 }
 
-func prepareCreateConfig(cmd *cobra.Command, ctx *localregistry.Context) error {
+// runWatchedClusterCreation creates the cluster, and explains what is left when it is stopped.
+func runWatchedClusterCreation(
+	cmd *cobra.Command,
+	cfgManager *ksailconfigmanager.ConfigManager,
+	ctx *localregistry.Context,
+	deps lifecycle.Deps,
+	clusterName string,
+) (bool, error) {
+	endWatch := explainStoppedCreate(
+		cmd.ErrOrStderr(),
+		ctx.ClusterCfg.Spec.Cluster.Provider,
+		clusterName,
+	)
+	defer endWatch()
+
+	finishDroppingTTL := dropEarlierTTL(cmd, clusterName, ctx)
+
+	controllerReconciliationStarted, err := runClusterCreationWorkflow(cmd, cfgManager, ctx, deps)
+
+	finishDroppingTTL(err == nil, ctx.EKSConfig)
+
+	return controllerReconciliationStarted, err
+}
+
+func prepareCreateConfig(
+	cmd *cobra.Command,
+	ctx *localregistry.Context,
+	clusterName string,
+) error {
 	err := validateEKSMutationConfigSource(ctx)
 	if err != nil {
 		return err
@@ -150,7 +183,23 @@ func prepareCreateConfig(cmd *cobra.Command, ctx *localregistry.Context) error {
 
 	clusterflags.ApplyClusterMutationFlags(cmd, ctx.ClusterCfg)
 
-	return validatePostMutationFlags(ctx)
+	err = validatePostMutationFlags(ctx)
+	if err != nil {
+		return err
+	}
+
+	return checkClusterIsNew(cmd.Context(), ctx, clusterName)
+}
+
+// announceKubeconfigFromEnv names the kubeconfig KSail uses for a new cluster when KUBECONFIG chose
+// it, so a variable left over in a terminal does not hide where the cluster went.
+func announceKubeconfigFromEnv(cmd *cobra.Command, clusterCfg *v1alpha1.Cluster) {
+	fromEnv, err := k8s.KubeconfigPathFromEnv()
+	if err != nil || fromEnv == "" || clusterCfg.Spec.Cluster.Connection.Kubeconfig != fromEnv {
+		return
+	}
+
+	notify.Infof(cmd.OutOrStdout(), "using kubeconfig %s (from KUBECONFIG)", fromEnv)
 }
 
 // recordCreatedCluster keeps the best-effort records of a successful create: the saved
@@ -378,7 +427,7 @@ func ensureLocalRegistriesReady(
 		return err
 	}
 
-	err = checkDockerHost(cmd, ctx.ClusterCfg, localDeps)
+	err = prepareDockerHost(cmd, ctx, localDeps)
 	if err != nil {
 		return err
 	}
@@ -437,7 +486,15 @@ func executeClusterLifecycle(
 ) error {
 	deps.Timer.NewStage()
 
-	err := lifecycle.RunWithConfig(cmd, deps, newCreateLifecycleConfig(), clusterCfg)
+	kubeconfigPath, err := kubeconfig.GetKubeconfigPathFromConfig(clusterCfg)
+	if err != nil {
+		return fmt.Errorf("resolve kubeconfig path: %w", err)
+	}
+
+	// Several distributions write the kubeconfig with a library or program of their own.
+	err = fsutil.WithOwner(kubeconfigPath, func() error {
+		return lifecycle.RunWithConfig(cmd, deps, newCreateLifecycleConfig(), clusterCfg)
+	})
 	if err != nil {
 		return fmt.Errorf("failed to execute cluster lifecycle: %w", err)
 	}
@@ -917,6 +974,7 @@ func maybeWaitForTTL(
 	clusterName string,
 	clusterCfg *v1alpha1.Cluster,
 	eksConfig *clusterprovisioner.EKSConfig,
+	newTimer func(time.Duration) *time.Timer,
 ) error {
 	ttlStr, _ := cmd.Flags().GetString("ttl")
 	if ttlStr == "" {
@@ -940,13 +998,19 @@ func maybeWaitForTTL(
 		return fmt.Errorf("resolve TTL auto-delete target: %w", err)
 	}
 
-	// Persist TTL for informational display (ksail cluster list / info).
-	saveErr := saveClusterTTL(clusterName, clusterCfg, eksConfig, ttl)
+	// The recorded TTL is shown by ksail cluster list / info, and it is how the wait below
+	// recognises the cluster this command created. Without it nothing may be deleted by name.
+	created := state.NewTTLInfo(ttl)
+
+	saveErr := saveClusterTTL(clusterName, clusterCfg, eksConfig, created)
 	if saveErr != nil {
 		notify.Warningf(cmd.OutOrStdout(),
-			"failed to save cluster TTL: %v", saveErr)
+			"failed to save cluster TTL: %v (cluster %q will not be auto-destroyed)",
+			saveErr, clusterName)
+
+		return nil
 	}
 
 	// Block and wait for TTL, then auto-destroy.
-	return waitForTTLAndDelete(cmd, clusterName, clusterCfg, eksConfig, ttl)
+	return waitForTTLAndDelete(cmd, clusterName, clusterCfg, eksConfig, ttl, created, newTimer)
 }

@@ -23,6 +23,7 @@ import (
 	"github.com/devantler-tech/ksail/v7/pkg/notify"
 	clusterprovisioner "github.com/devantler-tech/ksail/v7/pkg/svc/provisioner/cluster"
 	k3dv1alpha5 "github.com/k3d-io/k3d/v5/pkg/config/v1alpha5"
+	talosconfig "github.com/siderolabs/talos/pkg/machinery/config"
 	"google.golang.org/protobuf/encoding/protojson"
 	kindv1alpha4 "sigs.k8s.io/kind/pkg/apis/config/v1alpha4"
 	"sigs.k8s.io/yaml"
@@ -112,14 +113,12 @@ func (m *ConfigManager) loadTalosConfig() (*talosconfigmanager.Configs, error) {
 	)
 	talosManager.WithEnvLookup(m.Config.Spec.Cluster.LocalRegistry.PullEnvLookup(nil))
 
-	// Align the version contract with the pinned Talos version so that
-	// generated machine configs only use fields the target version supports.
-	contractErr := applyPinnedVersionContract(
-		m.Config, talosManager,
-	)
-	if contractErr != nil {
-		return nil, contractErr
+	contract, err := m.talosVersionContract()
+	if err != nil {
+		return nil, err
 	}
+
+	talosManager.WithVersionContract(contract)
 
 	// Add Hetzner-specific patches (external cloud provider + ingress firewall).
 	err = m.addHetznerPatches(talosManager, patchesDir)
@@ -400,6 +399,24 @@ func (m *ConfigManager) loadAndCacheDistributionConfig() error {
 	}
 }
 
+// adoptNodeCounts takes the node counts from the distribution's own config file, unless the user set
+// them in ksail.yaml, with a flag or in the environment (#9277). A cloud provider does not read that
+// file, so there it must not decide how many servers are created.
+func (m *ConfigManager) adoptNodeCounts(controlPlanes, workers int) {
+	cluster := &m.Config.Spec.Cluster
+	if cluster.Provider.IsCloud() {
+		return
+	}
+
+	if !m.controlPlanesExplicit && controlPlanes > 0 {
+		cluster.ControlPlanes = int32(controlPlanes) //nolint:gosec // a node count fits in an int32
+	}
+
+	if !m.workersExplicit && workers > 0 {
+		cluster.Workers = int32(workers) //nolint:gosec // a node count fits in an int32
+	}
+}
+
 func (m *ConfigManager) cacheKindConfig() error {
 	kindConfig, err := m.loadKindConfig()
 	if err != nil && !errors.Is(err, ErrDistributionConfigNotFound) {
@@ -416,6 +433,18 @@ func (m *ConfigManager) cacheKindConfig() error {
 
 	m.DistributionConfig.Kind = kindConfig
 
+	controlPlanes, workers := 0, 0
+
+	for _, node := range kindConfig.Nodes {
+		if node.Role == kindv1alpha4.WorkerRole {
+			workers++
+		} else {
+			controlPlanes++
+		}
+	}
+
+	m.adoptNodeCounts(controlPlanes, workers)
+
 	return nil
 }
 
@@ -431,6 +460,7 @@ func (m *ConfigManager) cacheK3dConfig() error {
 	}
 
 	m.DistributionConfig.K3d = k3dConfig
+	m.adoptNodeCounts(k3dConfig.Servers, k3dConfig.Agents)
 
 	return nil
 }
@@ -460,9 +490,9 @@ func (m *ConfigManager) cacheTalosConfig() error {
 		// no scaffolded talos/ dir, this fallback must still honor a pin or cap the
 		// default to the pinned Talos version — otherwise a pinned older Talos would
 		// be paired with an incompatible default Kubernetes version.
-		versionContract, contractErr := talosconfigmanager.ResolveClusterVersionContract(m.Config)
+		versionContract, contractErr := m.talosVersionContract()
 		if contractErr != nil {
-			return fmt.Errorf("resolve pinned Talos version contract: %w", contractErr)
+			return contractErr
 		}
 
 		talosConfig, err = talosconfigmanager.NewDefaultConfigsWithExtensions(
@@ -1076,7 +1106,7 @@ func (m *ConfigManager) resolveAKSNameFromContext() string {
 //  1. Initialize nodes with a providerID (spec.providerID)
 //  2. Write node labels that CSI DaemonSets require for scheduling
 //
-// See: https://www.talos.dev/latest/kubernetes-guides/configuration/cloud-provider/
+// See: https://kubernetes.io/docs/tasks/administer-cluster/running-cloud-controller/
 func externalCloudProviderPatches() []talosconfigmanager.Patch {
 	return []talosconfigmanager.Patch{
 		{
@@ -1099,8 +1129,8 @@ var (
 // This generates three patches: a default action (ingress: block) for all nodes, plus
 // per-role NetworkRuleConfig documents for control-plane and worker nodes.
 // When allowedCIDRs is non-empty, the CP rules restrict apid and kubernetes-api access
-// to the specified CIDR blocks instead of 0.0.0.0/0.
-// See: https://www.talos.dev/latest/talos-guides/network/ingress-firewall/
+// to the specified CIDR blocks and the cluster networks that need it, instead of 0.0.0.0/0.
+// See: https://docs.siderolabs.com/talos/v1.14/networking/ingress-firewall
 func ingressFirewallPatches(
 	networkCIDR string,
 	cniPort int,
@@ -1147,20 +1177,24 @@ func ingressFirewallPatches(
 	}, nil
 }
 
-// applyPinnedVersionContract validates the selected ISO and sets the machine-config
-// version contract before patches are loaded or migrated.
-func applyPinnedVersionContract(
-	cluster *v1alpha1.Cluster,
-	talosManager *talosconfigmanager.ConfigManager,
-) error {
-	contract, err := talosconfigmanager.ResolveClusterVersionContract(cluster)
+func (m *ConfigManager) talosVersionContract() (*talosconfig.VersionContract, error) {
+	spec := m.Config.Spec.Cluster
+
+	var (
+		contract *talosconfig.VersionContract
+		err      error
+	)
+
+	if m.existingCluster && (spec.Provider == "" || spec.Provider == v1alpha1.ProviderDocker) &&
+		strings.TrimSpace(spec.Talos.Version) == "" {
+		contract, err = talosconfigmanager.ParseVersionContract("")
+	} else {
+		contract, err = talosconfigmanager.ResolveClusterVersionContract(m.Config)
+	}
+
 	if err != nil {
-		return fmt.Errorf("resolve pinned Talos version contract: %w", err)
+		return nil, fmt.Errorf("resolve Talos version contract: %w", err)
 	}
 
-	if contract != nil {
-		talosManager.WithVersionContract(contract)
-	}
-
-	return nil
+	return contract, nil
 }

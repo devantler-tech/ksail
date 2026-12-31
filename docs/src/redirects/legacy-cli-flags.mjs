@@ -171,8 +171,9 @@ export function legacyRedirects(directory = referenceDirectory) {
       );
     }
 
-    redirects[`/configuration/cli-flags/${legacyPage}/`] =
-      page === "" ? "/cli-flags/" : `/cli-flags/${page}/`;
+    const target = page === "" ? "/cli-flags/" : `/cli-flags/${page}/`;
+    redirects[`/configuration/cli-flags/${legacyPage}/`] = target;
+    redirects[`/configuration/cli-flags/${legacyPage}.html`] = target;
   }
 
   return redirects;

@@ -663,6 +663,36 @@ func TestApplyAutoscalerConfigSecret_CreateConflictFallsBackToUpdate(t *testing.
 	assert.Equal(t, newConfig, decodePoolCloudInit(t, cfg.NodeConfigs["pool1"].CloudInit))
 }
 
+// TestApplyAutoscalerConfigSecret_ReportsTimeout covers an API server that stops answering.
+// The retry helper drops an error that wraps a timeout, and the caller would then read
+// "already up to date".
+func TestApplyAutoscalerConfigSecret_ReportsTimeout(t *testing.T) {
+	t.Parallel()
+
+	stored := autoscalerSecretFor(t, "old-image", nil)
+
+	for verb, clientset := range map[string]*fake.Clientset{
+		"get":    fake.NewClientset(stored),
+		"create": fake.NewClientset(),
+		"update": fake.NewClientset(stored),
+	} {
+		t.Run(verb, func(t *testing.T) {
+			t.Parallel()
+
+			clientset.PrependReactor(verb, "secrets",
+				func(_ k8stesting.Action) (bool, runtime.Object, error) {
+					return true, nil, context.DeadlineExceeded
+				})
+
+			changed, err := talosprovisioner.ApplyAutoscalerConfigSecret(
+				t.Context(), clientset, "new-image", nil,
+			)
+			require.ErrorIs(t, err, context.DeadlineExceeded)
+			assert.False(t, changed)
+		})
+	}
+}
+
 // largeWorkerConfigYAML builds a worker-config-shaped YAML blob larger than
 // Hetzner's 32 KiB user_data limit — the situation from issue #5015 where the
 // raw config overflowed. It mixes a high-entropy PKI chunk (incompressible) with

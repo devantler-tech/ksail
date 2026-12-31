@@ -29,7 +29,7 @@ data: "this is not valid for strict mode"
 	err := client.ValidateBytes(context.Background(), "test.yaml", []byte(invalidManifest), opts)
 	require.Error(t, err)
 	require.ErrorIs(t, err, kubeconform.ErrValidationFailed)
-	assert.Contains(t, err.Error(), "validation failed")
+	require.ErrorContains(t, err, "'/data'")
 }
 
 func TestValidateBytes_NilOptions(t *testing.T) {

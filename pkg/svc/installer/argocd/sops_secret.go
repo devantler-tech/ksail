@@ -44,7 +44,7 @@ func EnsureSopsAgeSecret(
 		return nil
 	}
 
-	restConfig, err := k8s.BuildRESTConfig(kubeconfig, "")
+	restConfig, err := k8s.BuildRESTConfig(kubeconfig, clusterCfg.Spec.Cluster.Connection.Context)
 	if err != nil {
 		return fmt.Errorf(
 			"build REST config for sops-age secret: %w", err,

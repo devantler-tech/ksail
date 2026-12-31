@@ -47,6 +47,24 @@ func (c *Installer) ValuesDrifted(ctx context.Context) (bool, error) {
 	return drifted, nil
 }
 
+// StoppedWorkloads returns the workloads of the installed Calico operator release that are gone or
+// scaled to 0, see [helmutil.Base.StoppedWorkloads].
+func (c *Installer) StoppedWorkloads(ctx context.Context) ([]string, error) {
+	client, err := c.GetClient()
+	if err != nil {
+		return nil, fmt.Errorf("calico workloads client: %w", err)
+	}
+
+	skipped, err := c.prerequisitesGitOpsManaged(ctx)
+	if err != nil || skipped {
+		return nil, err
+	}
+
+	//nolint:wrapcheck // helmutil already wraps with the component name
+	return helmutil.NewBase("calico", client, c.GetTimeout(), nil, c.chartSpec()).
+		StoppedWorkloads(ctx)
+}
+
 func (c *Installer) recordedPrerequisites(ctx context.Context) (bool, error) {
 	_, core, _, err := c.prerequisiteClients()
 	if err != nil {

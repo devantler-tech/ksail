@@ -28,18 +28,20 @@ var enableContainerdRegistryHosts string
 // VCluster nodes are Docker containers with containerd, so the same hosts.toml injection
 // approach used by Kind works here. The function targets containers matching the
 // vcluster.cp.<name> and vcluster.node.<name>.* naming convention.
+//
+// The extra entries are for registries that are no mirror, such as the local registry.
 func ConfigureContainerdRegistryMirrors(
 	ctx context.Context,
 	clusterName string,
 	mirrorSpecs []registry.MirrorSpec,
 	dockerClient dockerclient.Client,
 	_ io.Writer,
+	extraEntries ...registry.MirrorEntry,
 ) error {
-	if len(mirrorSpecs) == 0 {
-		return nil
-	}
-
-	entries := registry.BuildMirrorEntries(mirrorSpecs, clusterName, nil, nil, nil)
+	entries := append(
+		registry.BuildMirrorEntries(mirrorSpecs, clusterName, nil, nil, nil),
+		extraEntries...,
+	)
 	if len(entries) == 0 {
 		return nil
 	}

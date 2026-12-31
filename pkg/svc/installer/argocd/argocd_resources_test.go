@@ -17,6 +17,7 @@ func TestEnsureDefaultResources_InvalidKubeconfig(t *testing.T) {
 	err := argocdinstaller.EnsureDefaultResources(
 		context.Background(),
 		"/nonexistent/path/kubeconfig",
+		"",
 		5*time.Minute,
 	)
 
@@ -29,6 +30,7 @@ func TestEnsureDefaultResources_EmptyKubeconfig(t *testing.T) {
 
 	err := argocdinstaller.EnsureDefaultResources(
 		context.Background(),
+		"",
 		"",
 		5*time.Minute,
 	)

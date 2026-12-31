@@ -5,12 +5,14 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"sort"
 	"strings"
 	"sync"
 
 	v1alpha1 "github.com/devantler-tech/ksail/v7/pkg/apis/cluster/v1alpha1"
 	"github.com/devantler-tech/ksail/v7/pkg/cli/lifecycle"
+	dockerclient "github.com/devantler-tech/ksail/v7/pkg/client/docker"
 	eksclient "github.com/devantler-tech/ksail/v7/pkg/client/eks"
 	eksctlclient "github.com/devantler-tech/ksail/v7/pkg/client/eksctl"
 	"github.com/devantler-tech/ksail/v7/pkg/fsutil"
@@ -18,6 +20,7 @@ import (
 	"github.com/devantler-tech/ksail/v7/pkg/svc/credentials"
 	clusterdetector "github.com/devantler-tech/ksail/v7/pkg/svc/detector/cluster"
 	"github.com/devantler-tech/ksail/v7/pkg/svc/eksidentity"
+	dockerprovider "github.com/devantler-tech/ksail/v7/pkg/svc/provider/docker"
 	clusterprovisioner "github.com/devantler-tech/ksail/v7/pkg/svc/provisioner/cluster"
 	"github.com/devantler-tech/ksail/v7/pkg/svc/state"
 )
@@ -88,8 +91,57 @@ type managedClusterLister func(ctx context.Context) (managed map[string]struct{}
 // result by cluster name. complete is false when any provider failed to list, so the guard can fail
 // open rather than refuse a cluster the failed provider might actually manage.
 func discoverManagedClusters(ctx context.Context) (map[string]struct{}, bool) {
-	clusters, failures := (&clusterdiscovery.Discoverer{}).
-		Discover(ctx, clusterdiscovery.DefaultProviders())
+	return discoverClusters(
+		ctx,
+		&clusterdiscovery.Discoverer{},
+		clusterdiscovery.DefaultProviders(),
+	)
+}
+
+// discoverDockerClusters is discoverManagedClusters for the Docker provider only, so a cloud
+// provider that cannot be reached does not make the answer incomplete. Callers take a complete answer
+// as proof that a cluster does not exist, so one distribution that cannot be listed is enough to make
+// it incomplete.
+func discoverDockerClusters(ctx context.Context) (map[string]struct{}, bool) {
+	existing, complete := discoverClusters(
+		ctx,
+		&clusterdiscovery.Discoverer{ReportDockerFailures: true},
+		[]v1alpha1.Provider{v1alpha1.ProviderDocker},
+	)
+
+	names, err := kwokClustersInDocker(ctx)
+	for _, name := range names {
+		existing[name] = struct{}{}
+	}
+
+	return existing, complete && err == nil
+}
+
+// kwokClustersInDocker lists the KWOK clusters that have containers. KWOK itself lists only the ones
+// in a folder of the current user, so with sudo it does not see the clusters of the user (#9298).
+func kwokClustersInDocker(ctx context.Context) ([]string, error) {
+	client, err := dockerclient.GetDockerClient()
+	if err != nil {
+		return nil, fmt.Errorf("get Docker client: %w", err)
+	}
+
+	defer func() { _ = client.Close() }()
+
+	names, err := dockerprovider.NewProvider(client, dockerprovider.LabelSchemeKWOK).
+		ListAllClusters(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("list KWOK containers: %w", err)
+	}
+
+	return names, nil
+}
+
+func discoverClusters(
+	ctx context.Context,
+	discoverer *clusterdiscovery.Discoverer,
+	providers []v1alpha1.Provider,
+) (map[string]struct{}, bool) {
+	clusters, failures := discoverer.Discover(ctx, providers)
 
 	managed := make(map[string]struct{}, len(clusters))
 	for _, cluster := range clusters {
@@ -773,6 +825,11 @@ func guardUpdateTargetManaged(
 	// guideline; EvalCanonicalPath tolerates a not-yet-existing file by resolving its parent, so a
 	// missing kubeconfig still falls through to the guard's fail-open path).
 	canonical, err := fsutil.EvalCanonicalPath(kubeconfigPath)
+	if errors.Is(err, os.ErrNotExist) {
+		// Its directory is missing too, as on a computer that never had a cluster.
+		canonical, err = filepath.Clean(kubeconfigPath), nil
+	}
+
 	if err != nil {
 		return nil, nil, fmt.Errorf("canonicalize kubeconfig path %q: %w", kubeconfigPath, err)
 	}

@@ -353,3 +353,14 @@ func TestLocalRegistry_Parse_InvalidPortTreatedAsHost(t *testing.T) {
 	assert.Equal(t, "myhost:notaport", parsed.Host)
 	assert.Equal(t, int32(0), parsed.Port)
 }
+
+func TestRegistryHTTPSHost(t *testing.T) {
+	t.Parallel()
+
+	const host = "registry.example.com"
+
+	assert.Equal(t, host, v1alpha1.RegistryHTTPSHost(host, 0))
+	assert.Equal(t, host, v1alpha1.RegistryHTTPSHost(host, 443))
+	assert.Equal(t, host+":5000", v1alpha1.RegistryHTTPSHost(host, 5000))
+	assert.Equal(t, "[2001:db8::1]:5000", v1alpha1.RegistryHTTPSHost("[2001:db8::1]", 5000))
+}

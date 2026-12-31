@@ -13,12 +13,13 @@ import (
 type Base struct {
 	Dynamic        dynamic.Interface
 	KubeconfigPath string
+	KubeContext    string
 }
 
 // NewBase creates a new Base reconciler with a dynamic client from kubeconfig.
-// The dynamic client is configured for the default context in the kubeconfig.
-func NewBase(kubeconfigPath string) (*Base, error) {
-	restConfig, err := k8s.BuildRESTConfig(kubeconfigPath, "")
+// It uses kubeContext, or the context selected in the kubeconfig when kubeContext is empty.
+func NewBase(kubeconfigPath, kubeContext string) (*Base, error) {
+	restConfig, err := k8s.BuildRESTConfig(kubeconfigPath, kubeContext)
 	if err != nil {
 		return nil, fmt.Errorf("build rest config: %w", err)
 	}
@@ -31,6 +32,7 @@ func NewBase(kubeconfigPath string) (*Base, error) {
 	return &Base{
 		Dynamic:        dynamicClient,
 		KubeconfigPath: kubeconfigPath,
+		KubeContext:    kubeContext,
 	}, nil
 }
 
@@ -39,12 +41,12 @@ func NewBaseWithClient(dynamicClient dynamic.Interface) *Base {
 	return &Base{Dynamic: dynamicClient}
 }
 
-// New creates a reconciler of type T that embeds Base from a kubeconfig path.
+// New creates a reconciler of type T that embeds Base from a kubeconfig path and context.
 // The constructor function should create the concrete reconciler type with the provided base.
-func New[T any](kubeconfigPath string, constructor func(*Base) T) (T, error) {
+func New[T any](kubeconfigPath, kubeContext string, constructor func(*Base) T) (T, error) {
 	var zero T
 
-	base, err := NewBase(kubeconfigPath)
+	base, err := NewBase(kubeconfigPath, kubeContext)
 	if err != nil {
 		return zero, fmt.Errorf("create reconciler base: %w", err)
 	}

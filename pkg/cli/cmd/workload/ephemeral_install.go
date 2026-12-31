@@ -136,12 +136,12 @@ func withEphemeralChecks(
 
 // resolveEphemeralSourcePath uses the same argument/config/cwd precedence as offline checks.
 func resolveEphemeralSourcePath(cmd *cobra.Command, args []string) (string, error) {
-	cfg, configFound, loadErr := loadValidateConfigSilently(cmd)
-
-	path, err := resolveValidatePath(args, cfg, configFound, loadErr)
+	cfg, configFound, err := loadValidateConfig(cmd)
 	if err != nil {
 		return "", err
 	}
+
+	path := resolveValidatePath(args, cfg, configFound)
 
 	canonPath, err := fsutil.EvalCanonicalPath(path)
 	if err != nil {

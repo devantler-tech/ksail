@@ -12,7 +12,6 @@ import (
 	"strings"
 
 	"github.com/devantler-tech/ksail/v7/pkg/apis/cluster/v1alpha1"
-	"github.com/devantler-tech/ksail/v7/pkg/fsutil"
 	talosconfigmanager "github.com/devantler-tech/ksail/v7/pkg/fsutil/configmanager/talos"
 	"github.com/devantler-tech/ksail/v7/pkg/k8s"
 	"github.com/devantler-tech/ksail/v7/pkg/svc/provider/hetzner"
@@ -99,6 +98,11 @@ func (p *Provisioner) selectHetznerNetwork(
 ) (*hcloud.Network, error) {
 	binding, prepared := hetzner.BootstrapResourcesFromContext(ctx)
 	if !prepared {
+		err := hetzner.CheckNetworkName(p.hetznerOpts.NetworkName, clusterName)
+		if err != nil {
+			return nil, fmt.Errorf("check network name: %w", err)
+		}
+
 		network, err := hzProvider.EnsureNetwork(ctx, clusterName, p.hetznerOpts.NetworkCIDR)
 		if err != nil {
 			return nil, fmt.Errorf("ensure network: %w", err)
@@ -1075,7 +1079,9 @@ const (
 )
 
 // newSecretKubeclient builds a Kubernetes clientset from the provisioner's
-// configured kubeconfig for managing Hetzner-related secrets. purpose is woven
+// configured kubeconfig for managing Hetzner-related secrets. It names the cluster's
+// context, never the one that is selected in the file: that can be another cluster, which
+// would then get this cluster's secrets. purpose is woven
 // into the error messages to identify the calling context.
 func (p *Provisioner) newSecretKubeclient(purpose string) (kubernetes.Interface, error) {
 	if p.options.KubeconfigPath == "" {
@@ -1086,17 +1092,12 @@ func (p *Provisioner) newSecretKubeclient(purpose string) (kubernetes.Interface,
 		)
 	}
 
-	expandedPath, err := fsutil.ExpandHomePath(p.options.KubeconfigPath)
+	kubeconfigPath, kubeconfigContext, err := p.resolveKubeconfig(p.resolveClusterName(""))
 	if err != nil {
-		return nil, fmt.Errorf("expanding kubeconfig path for %s: %w", purpose, err)
+		return nil, fmt.Errorf("resolving kubeconfig for %s: %w", purpose, err)
 	}
 
-	kubeconfigPath, err := fsutil.EvalCanonicalPath(expandedPath)
-	if err != nil {
-		return nil, fmt.Errorf("canonicalizing kubeconfig path for %s: %w", purpose, err)
-	}
-
-	kubeclient, err := k8s.NewClientset(kubeconfigPath, p.options.KubeconfigContext)
+	kubeclient, err := k8s.NewClientset(kubeconfigPath, kubeconfigContext)
 	if err != nil {
 		return nil, fmt.Errorf("creating kubeclient for %s: %w", purpose, err)
 	}
@@ -1191,7 +1192,7 @@ func (p *Provisioner) updateHcloudSecret(
 	secretsClient corev1client.SecretInterface,
 	desiredData map[string][]byte,
 ) error {
-	retryErr := retry.RetryOnConflict(retry.DefaultRetry, func() error {
+	retryErr := k8s.RetryOnConflict(retry.DefaultRetry, func() error {
 		latest, getErr := secretsClient.Get(ctx, hcloudSecretName, metav1.GetOptions{})
 		if getErr != nil {
 			return fmt.Errorf("get hcloud secret for update: %w", getErr)
@@ -1249,11 +1250,8 @@ func (p *Provisioner) ensureAutoscalerSecret(
 		return false, err
 	}
 
-	changed, err := ApplyAutoscalerConfigSecret(
-		ctx,
-		kubeclient,
-		strconv.FormatInt(snapshotImageID, 10),
-		poolConfigs,
+	changed, err := p.storeAutoscalerTemplates(
+		ctx, kubeclient, strconv.FormatInt(snapshotImageID, 10), poolConfigs,
 	)
 	if err != nil {
 		return false, fmt.Errorf("applying autoscaler config secret: %w", err)
@@ -1270,6 +1268,21 @@ func (p *Provisioner) ensureAutoscalerSecret(
 	}
 
 	return changed, p.restartAutoscalerAfterConfigChange(ctx, kubeclient)
+}
+
+// storeAutoscalerTemplates writes pools to the cluster-autoscaler-config Secret with the
+// endpoint SANs their stored templates carry. It reports whether the Secret changed.
+func (p *Provisioner) storeAutoscalerTemplates(
+	ctx context.Context,
+	kubeclient kubernetes.Interface,
+	snapshotImageID string,
+	pools []AutoscalerPoolConfig,
+) (bool, error) {
+	return applyAutoscalerTemplates(ctx, kubeclient, snapshotImageID,
+		func(stored *corev1.Secret) []AutoscalerPoolConfig {
+			return p.keepTemplateEndpointSANs(stored, pools)
+		},
+	)
 }
 
 // buildAutoscalerPoolConfigs builds the per-pool autoscaler configs from the
@@ -1417,14 +1430,9 @@ func (p *Provisioner) createHetznerCluster(ctx context.Context, clusterName stri
 
 	_, _ = fmt.Fprintf(p.logWriter, "Creating Talos cluster %q on Hetzner Cloud...\n", clusterName)
 
-	// Check if cluster already exists
-	exists, err := hzProvider.NodesExist(ctx, clusterName)
+	err = p.checkNewHetznerCluster(ctx, hzProvider, clusterName)
 	if err != nil {
-		return fmt.Errorf("failed to check if cluster exists: %w", err)
-	}
-
-	if exists {
-		return fmt.Errorf("%w: %s", ErrClusterAlreadyExists, clusterName)
+		return err
 	}
 
 	snapshotImageID, err := p.ensureSnapshotImage(ctx, clusterName)
@@ -1470,6 +1478,43 @@ func (p *Provisioner) createHetznerCluster(ctx context.Context, clusterName stri
 	return nil
 }
 
+// checkNewHetznerCluster refuses a cluster before anything is made for it, such as a paid snapshot.
+func (p *Provisioner) checkNewHetznerCluster(
+	ctx context.Context,
+	hzProvider *hetzner.Provider,
+	clusterName string,
+) error {
+	err := hetzner.CheckNetworkName(p.hetznerOpts.NetworkName, clusterName)
+	if err != nil {
+		return fmt.Errorf("check network name: %w", err)
+	}
+
+	exists, err := hzProvider.NodesExist(ctx, clusterName)
+	if err != nil {
+		return fmt.Errorf("failed to check if cluster exists: %w", err)
+	}
+
+	if exists {
+		return fmt.Errorf("%w: %s", ErrClusterAlreadyExists, clusterName)
+	}
+
+	return nil
+}
+
+// hetznerSnapshotSchematic returns the schematic that enables managed snapshot boot.
+func (p *Provisioner) hetznerSnapshotSchematic() string {
+	if p.snapshotManager == nil || p.talosOpts == nil {
+		return ""
+	}
+
+	schematicID := strings.TrimSpace(p.talosOpts.SchematicID)
+	if schematicID == "" && p.talosConfigs != nil {
+		return p.talosConfigs.SchematicID()
+	}
+
+	return schematicID
+}
+
 // ensureSnapshotImage ensures a Talos snapshot image exists when a schematic ID is configured.
 // It returns the snapshot image ID (0 when snapshot boot is not configured).
 // The schematic ID can come from either:
@@ -1480,22 +1525,12 @@ func (p *Provisioner) ensureSnapshotImage(ctx context.Context, clusterName strin
 		return p.preparedSnapshotImage(ctx, clusterName, binding)
 	}
 
-	if p.snapshotManager == nil || p.talosOpts == nil {
-		return 0, nil
-	}
-
-	schematicID := strings.TrimSpace(p.talosOpts.SchematicID)
-	version := strings.TrimSpace(p.talosOpts.Version)
-
-	// Fall back to auto-computed schematic from extensions
-	if schematicID == "" && p.talosConfigs != nil {
-		schematicID = p.talosConfigs.SchematicID()
-	}
-
+	schematicID := p.hetznerSnapshotSchematic()
 	if schematicID == "" {
 		return 0, nil
 	}
 
+	version := strings.TrimSpace(p.talosOpts.Version)
 	if version == "" {
 		return 0, ErrSchematicRequiresVersion
 	}

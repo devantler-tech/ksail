@@ -3,6 +3,7 @@ package gke
 import (
 	"context"
 	"fmt"
+	"strings"
 	"time"
 
 	container "cloud.google.com/go/container/apiv1"
@@ -195,7 +196,34 @@ func (c *Client) ListClusters(
 		return nil, fmt.Errorf("listing GKE clusters: %w", err)
 	}
 
+	// A cluster in a zone that did not answer is not in the list. It must not count as absent, so the
+	// clusters that were found come with an error.
+	if missing := response.GetMissingZones(); len(missing) > 0 {
+		return response.GetClusters(),
+			fmt.Errorf("%w: %s", ErrIncompleteListing, strings.Join(missing, ", "))
+	}
+
 	return response.GetClusters(), nil
+}
+
+// FindCluster looks the named cluster up in the listing of the location. It
+// reports false only when every zone answered and none has the cluster.
+func (c *Client) FindCluster(
+	ctx context.Context,
+	project string,
+	location string,
+	name string,
+) (*containerpb.Cluster, bool, error) {
+	clusters, err := c.ListClusters(ctx, project, location)
+
+	// A zone that did not answer does not matter once the cluster is found.
+	for _, cluster := range clusters {
+		if cluster.GetName() == name {
+			return cluster, true, nil
+		}
+	}
+
+	return nil, false, err
 }
 
 // SetNodePoolSize resizes the named node pool to the given node count and

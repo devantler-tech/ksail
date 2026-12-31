@@ -120,6 +120,37 @@ func TestCIWorkflowKeepsDefaultBranchRunsAlive(t *testing.T) {
 	)
 }
 
+func TestInstalledSkillCheckIsRequiredOnPullRequestsAndMergeGroups(t *testing.T) {
+	t.Parallel()
+
+	workflow := readCIWorkflow(t, ".github/workflows/ci.yaml")
+	check, found := workflow.Jobs["check-installed-skills"]
+	require.True(t, found)
+	assert.Regexp(
+		t,
+		`^devantler-tech/\.github/\.github/workflows/check-installed-skills\.yaml@[a-f0-9]{40}$`,
+		check.Uses,
+	)
+	assert.Equal(
+		t,
+		map[string]string{"contents": "read", "pull-requests": "read"},
+		check.Permissions,
+	)
+	assert.False(t, check.ContinueOnError)
+
+	const events = "github.event_name == 'pull_request' || github.event_name == 'merge_group'"
+	assert.Equal(t, "${{ "+events+" }}", check.If)
+
+	aggregate := workflow.Jobs["require-checks-in-pr"]
+	assert.Contains(t, aggregate.Needs, "check-installed-skills")
+	require.NotEmpty(t, aggregate.Steps)
+	assert.Contains(
+		t,
+		stringValue(aggregate.Steps[0].With["job-results"]),
+		"${{ ("+events+") && (needs.check-installed-skills.result == 'success' && 'success' || 'failure') || 'skipped' }}",
+	)
+}
+
 func TestNoDefaultBranchWorkflowCancelsRunsInProgress(t *testing.T) {
 	t.Parallel()
 
@@ -245,7 +276,8 @@ func TestMayCancelDefaultBranchRuns(t *testing.T) {
 const approvedGroupExpression = "ci-ksail-${{ github.workflow }}-" +
 	"${{ github.ref == 'refs/heads/main' && github.run_id || github.ref }}" +
 	"${{ inputs.run_local_recovery_trial && ':local-recovery-trial' || '' }}" +
-	"${{ inputs.dockerhub_anonymous && ':anonymous' || '' }}"
+	"${{ inputs.dockerhub_anonymous && ':anonymous' || '' }}" +
+	"${{ inputs.dockerhub_anonymous_warm && ':anonymous-warm' || '' }}"
 
 // runsOnDefaultBranch reports whether a workflow's triggers admit a push to
 // main. It FAILS OPEN toward inclusion: anything that might run there is
@@ -537,7 +569,7 @@ func TestDesktopChecksSharedManifestWithoutPRExemption(t *testing.T) {
 	job, found := workflow.Jobs["build-desktop"]
 	require.True(t, found)
 	tidy := step(t, job.Steps, "🧹 Verify shared module is tidy")
-	assert.Equal(t, "go mod tidy -diff", tidy["run"])
+	assert.Equal(t, "bash .github/scripts/verify-go-tidy.sh", tidy["run"])
 	assert.NotContains(t, tidy, "if", "every dependency branch needs a real tidy gate")
 	assert.NotContains(t, tidy, "working-directory", "verify the shared root manifest")
 }

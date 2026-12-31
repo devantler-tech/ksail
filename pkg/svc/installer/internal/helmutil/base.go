@@ -45,8 +45,16 @@ func NewBase(
 
 // WithLocalChart returns a copy backed by an archive and local value overrides.
 func (b *Base) WithLocalChart(path string, overrides map[string]string) *Base {
+	base := b.WithValueOverrides(overrides)
+	base.repo = nil
+	base.spec.ChartName, base.spec.RepoURL = path, ""
+
+	return base
+}
+
+// WithValueOverrides returns a copy that also sets the given JSON values.
+func (b *Base) WithValueOverrides(overrides map[string]string) *Base {
 	base, spec := *b, *b.spec
-	spec.ChartName, spec.RepoURL = path, ""
 
 	if len(overrides) != 0 {
 		spec.SetJSONVals = make(map[string]string, len(b.spec.SetJSONVals)+len(overrides))
@@ -54,7 +62,7 @@ func (b *Base) WithLocalChart(path string, overrides map[string]string) *Base {
 		maps.Copy(spec.SetJSONVals, overrides)
 	}
 
-	base.repo, base.spec = nil, &spec
+	base.spec = &spec
 
 	return &base
 }

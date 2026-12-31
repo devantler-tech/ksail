@@ -13,7 +13,7 @@ Each KSail project includes a `ksail.yaml` file describing cluster distribution,
 
 ## Environment Variable Expansion
 
-KSail supports environment variable expansion in all string configuration values using the `${VAR_NAME}` syntax for secure credentials, environment-specific paths, and dynamic values.
+KSail expands `${VAR_NAME}` in the [fields listed below](#scope).
 
 ### Syntax
 
@@ -237,13 +237,16 @@ spec:
 
 | Field | Type | Required | Description |
 | ----- | ---- | -------- | ----------- |
-| `apiVersion` | string | Yes | Must be `ksail.io/v1alpha1` |
-| `kind` | string | Yes | Must be `Cluster` |
-| `spec` | object | Yes | Cluster and workload specification (see below) |
+| `apiVersion` | string | No | Use `ksail.io/v1alpha1` |
+| `kind` | string | No | Use `Cluster` |
+| `metadata` | object | No | Set `metadata.name` to name the cluster. |
+| `spec` | object | No | Cluster and workload settings |
+
+These fields are optional in the CLI configuration file. Keep the version and kind that `ksail project init` writes. Defaults in the tables are Go field tags and enum defaults for an empty configuration. A dash means neither supplies a default. Some settings depend on other fields. For example, the provider defaults to AWS for EKS, GCP for GKE and Azure for AKS.
 
 ### spec
 
-The `spec` field is a `Spec` object that defines editor, cluster, and workload configuration.
+Use `spec` to configure the editor, cluster, provider, workloads and chat.
 
 | Field | Type | Default | Description |
 | ----- | ---- | ------- | ----------- |
@@ -263,22 +266,23 @@ Editor command for interactive workflows (e.g., `code --wait`, `vim`). Falls bac
 | ----- | ---- | ------- | ----------- |
 | `distributionConfig` | string | – | Path to the distribution's own configuration file or directory (e.g. kind.yaml, k3d.yaml, talos/, vcluster.yaml, kwok/, eks.yaml, gke.yaml, or aks.yaml). CLI-only; ignored by the operator. |
 | `connection` | Connection | – | Connection defines how KSail connects to the cluster: the kubeconfig path, context name, and operation timeout. CLI-only (local kubeconfig path/context); ignored by the operator. |
-| `distribution` | enum | – | Distribution selects the Kubernetes distribution to provision: Vanilla (Kind), K3s (K3d), Talos, VCluster, KWOK (simulated), EKS (AWS), GKE (Google Cloud), or AKS (Azure). |
-| `provider` | enum | – | Provider selects the infrastructure that runs the cluster nodes: Docker, Hetzner, Omni, AWS, GCP, Azure, or Kubernetes (nested clusters inside an existing cluster). Each distribution supports a subset of providers; when empty, KSail uses the distribution's default provider. |
-| `cni` | enum | – | CNI selects the Container Network Interface plugin. Default keeps the distribution's built-in CNI; Cilium or Calico install that CNI instead. |
-| `csi` | enum | – | CSI controls Container Storage Interface support. Default keeps the distribution's behavior; Enabled installs a CSI driver (local-path-provisioner, or Hetzner CSI on Hetzner); Disabled installs none. |
-| `cdi` | enum | – | CDI controls Container Device Interface support in the container runtime (Default, Enabled, or Disabled). |
-| `metricsServer` | enum | – | MetricsServer controls metrics-server installation. Default keeps the distribution's behavior; Enabled or Disabled override it. |
-| `loadBalancer` | enum | – | LoadBalancer controls load-balancer support. Default keeps the distribution and provider behavior; Enabled or Disabled override it. |
-| `certManager` | enum | – | CertManager controls whether cert-manager is installed (Enabled or Disabled). |
-| `imageVerification` | enum | – | Container-image signature verification scaffolding for all distributions: Talos scaffolds an ImageVerificationConfig document (1.13+); Vanilla/Kind injects a containerd verifier plugin patch; K3s/K3d scaffolds a containerd config template and mounts it into node containers. Requires verifier binaries (and typically policy) in the node image bin_dir. Disabled skips it. |
-| `policyEngine` | enum | – | PolicyEngine selects the policy engine to install: None, Kyverno, or Gatekeeper. |
+| `distribution` | enum | `Vanilla` | Distribution selects the Kubernetes distribution to provision: Vanilla (Kind), K3s (K3d), Talos, VCluster, KWOK (simulated), EKS (AWS), GKE (Google Cloud), or AKS (Azure). |
+| `provider` | enum | `Docker` | Provider selects the infrastructure that runs the cluster nodes: Docker, Hetzner, Omni, AWS, GCP, Azure, or Kubernetes (nested clusters inside an existing cluster). Each distribution supports a subset of providers; when empty, KSail uses the distribution's default provider. |
+| `cni` | enum | `Default` | CNI selects the Container Network Interface plugin. Default keeps the distribution's built-in CNI; Cilium or Calico install that CNI instead. |
+| `csi` | enum | `Default` | CSI controls Container Storage Interface support. Default keeps the distribution's behavior; Enabled installs a CSI driver (local-path-provisioner, or Hetzner CSI on Hetzner); Disabled installs none. |
+| `cdi` | enum | `Default` | CDI controls Container Device Interface support in the container runtime (Default, Enabled, or Disabled). |
+| `metricsServer` | enum | `Default` | MetricsServer controls metrics-server installation. Default keeps the distribution's behavior; Enabled or Disabled override it. |
+| `loadBalancer` | enum | `Default` | LoadBalancer controls load-balancer support. Default keeps the distribution and provider behavior; Enabled or Disabled override it. |
+| `certManager` | enum | `Disabled` | CertManager controls whether cert-manager is installed (Enabled or Disabled). |
+| `imageVerification` | enum | `Disabled` | Container-image signature verification scaffolding for all distributions: Talos scaffolds an ImageVerificationConfig document (1.13+); Vanilla/Kind injects a containerd verifier plugin patch; K3s/K3d scaffolds a containerd config template and mounts it into node containers. Requires verifier binaries (and typically policy) in the node image bin_dir. Disabled skips it. |
+| `policyEngine` | enum | `None` | PolicyEngine selects the policy engine to install: None, Kyverno, or Gatekeeper. |
 | `localRegistry` | LocalRegistry | – | LocalRegistry configures the host-local OCI registry (or an external registry for cloud providers) used by GitOps workflows. |
-| `gitOpsEngine` | enum | – | GitOpsEngine selects the GitOps engine KSail bootstraps: None, Flux, or ArgoCD. |
+| `gitOpsEngine` | enum | `None` | GitOpsEngine selects the GitOps engine KSail bootstraps: None, Flux, or ArgoCD. |
 | `sops` | SOPS | – | SOPS configures automatic creation of the SOPS Age secret used to decrypt encrypted manifests in the cluster. |
-| `nodeAutoscaling` | enum | – | Deprecated. Use autoscaler.node.enabled instead. Do not set both nodeAutoscaling and autoscaler. |
+| `nodeAutoscaling` | enum | `Disabled` | Deprecated. Use autoscaler.node.enabled instead. Do not set both nodeAutoscaling and autoscaler. |
 | `autoscaler` | AutoscalerConfig | – | Pod and node autoscaling configuration (supersedes deprecated nodeAutoscaling) |
 | `importImages` | string | – | Path to tar archive with container images to import after cluster creation but before component installation |
+| `experimentalLiveDrift` | boolean | – | Check live provider data on each operator poll. Off by default. |
 | `controlPlanes` | int32 | `1` | Number of control-plane nodes to create for the cluster (provider/distribution-agnostic) |
 | `workers` | int32 | – | Number of worker nodes to create for the cluster (provider/distribution-agnostic) |
 | `kubernetesVersion` | string | – | Kubernetes version for cluster updates and Talos creation. EKS, Kind and K3d creation use their distribution config. Experimental EKS updates require an explicit minor and eks.experimentalControlPlaneUpgrade and never discover upgrades automatically. EKS refuses downgrades. Other distributions follow the latest stable version on update when unset; new Talos clusters use a default compatible with the pinned Talos version. |
@@ -293,18 +297,19 @@ See [Distributions](/concepts/#distributions) for detailed information.
 
 - `Vanilla` (default) – Standard upstream Kubernetes via [Kind](https://kind.sigs.k8s.io/)
 - `K3s` – Lightweight Kubernetes via [K3d](https://k3d.io/)
-- `Talos` – [Talos Linux](https://www.talos.dev/) in Docker containers or Hetzner Cloud servers
+- `Talos` – [Talos Linux](https://www.talos.dev/) on Docker, Kubernetes, Hetzner or Omni
 - `VCluster` – Virtual clusters via [vCluster](https://www.vcluster.com/)
 - `KWOK` – Simulated clusters via [KWOK](https://kwok.sigs.k8s.io/) (control-plane only, no real workloads)
 - `EKS` – Amazon Elastic Kubernetes Service via [eksctl](https://eksctl.io/) (requires AWS credentials and the `eksctl` CLI on `PATH`)
-- `GKE` – Google Kubernetes Engine via the native Go SDK (requires Google Cloud Application Default Credentials and a project via `GOOGLE_CLOUD_PROJECT`)
-- `AKS` – Azure Kubernetes Service via the native Go SDK (requires Azure credentials and a subscription via `AZURE_SUBSCRIPTION_ID`)
+- `GKE` – Google Kubernetes Engine. See [GCP credentials, project and location](/providers/gcp/).
+- `AKS` – Azure Kubernetes Service. See [Azure credentials, subscription and resource group](/providers/azure/).
 
 #### provider
 
 See [Providers](/concepts/#providers) for more details.
 
 - `Docker` (default) – Run nodes as Docker containers (local development)
+- `Kubernetes` – Run a nested cluster on an existing Kubernetes cluster
 - `Hetzner` – Run nodes on Hetzner Cloud servers (requires `HCLOUD_TOKEN`)
 - `Omni` – Manage Talos cluster nodes through [Sidero Omni](https://omni.siderolabs.com/)
 - `AWS` – Manage EKS clusters on Amazon Web Services (requires standard AWS SDK credentials)
@@ -312,7 +317,7 @@ See [Providers](/concepts/#providers) for more details.
 - `Azure` – Manage AKS clusters on Microsoft Azure (requires DefaultAzureCredential-compatible credentials)
 
 > [!NOTE]
-> Hetzner and Omni providers are only supported with the `Talos` distribution. The AWS provider is only supported with the `EKS` distribution, the GCP provider only with the `GKE` distribution, and the Azure provider only with the `AKS` distribution.
+> Hetzner supports Vanilla, K3s and Talos. Omni supports Talos only. See the [support matrix](/support-matrix/) for all valid combinations.
 
 #### distributionConfig
 
@@ -326,33 +331,33 @@ Path to the distribution-specific configuration file or directory. This tells KS
 - `VCluster` → `vcluster.yaml`
 - `KWOK` → `kwok/` (directory)
 - `EKS` → `eks.yaml`
-- `GKE` → `gke.yaml` (optional – the GKE API owns the cluster shape)
-- `AKS` → `aks.yaml` (optional – the AKS API owns the cluster shape)
+- `GKE` → `gke.yaml` (required for creation, optional for inspection)
+- `AKS` → `aks.yaml` (required for creation, optional for inspection)
 
 See [Distribution Configuration](#distribution-configuration) below for details on each format.
 
 #### connection (Connection)
 
-| Field | Type | Default | Description |
-| ----- | ---- | ------- | ----------- |
-| `kubeconfig` | string | `~/.kube/config` | Path to kubeconfig file |
-| `context` | string | (derived) | Kubeconfig context name |
-| `timeout` | duration | – | Timeout for cluster operations |
+See the [connection fields](#specclusterconnection-connection) for types and defaults.
+
+**Which kubeconfig KSail uses:** the `--kubeconfig` flag, then this field, then the `KUBECONFIG` environment variable, then `~/.kube/config`. When `KUBECONFIG` lists several files, KSail uses the first.
 
 **Context defaults by distribution:**
 
 - `Vanilla` → `kind-kind`
 - `K3s` → `k3d-k3d-default`
-- `Talos` (Docker/Hetzner) → `admin@talos-default`
-- `Talos` (Omni) → the context name generated by Omni (e.g., `devantler-prod`)
+- `Talos` → `admin@talos-default`
 - `VCluster` → `vcluster-docker_vcluster-default`
 - `KWOK` → `kwok-kwok-default`
 
-When using Talos with Omni, Omni generates the context name; set `spec.cluster.connection.context` to that generated name.
+KSail renames the context from Omni to the configured context or, by default, `admin@<cluster-name>`.
+For managed clusters see [EKS](/distributions/eks/), [GKE](/distributions/gke/) and [AKS](/distributions/aks/).
 
 **Context and cluster name:** a blank context is derived from the cluster name. When `metadata.name` names the cluster, `ksail cluster diff` and `ksail cluster update` reach it through a custom context, such as an OIDC context; a context that follows the naming convention above follows the cluster name instead. `ksail cluster create`, a recreation during `ksail cluster update`, and the `--name` flag use the context derived from the cluster name. GKE and AKS read the cluster name from the context, so they always derive it.
 
-**Timeout format:** Go duration string (e.g., `30s`, `5m`, `1h`)
+**Which cluster `ksail workload` commands use:** the `--context` flag, then this field, then the context selected in the kubeconfig. Name the context here when your kubeconfig holds more than one cluster, so that a command never reaches the wrong one. With `--kubeconfig`, this field is ignored, and the context selected in that file is used.
+
+**Timeout format:** a whole number with one unit (e.g., `30s`, `5m`, `1h`). Write `90m`, not `1h30m`
 
 #### cni
 
@@ -368,7 +373,8 @@ See [CSI](/concepts/#container-storage-interface-csi) for more details.
 
 - `Default` (default) – Uses the distribution × provider's default behavior:
   - K3s: includes local-path-provisioner
-  - Vanilla/Talos × Docker: no CSI
+  - Vanilla × Docker: Kind includes local-path-provisioner
+  - Talos × Docker: no CSI
   - Talos × Hetzner: includes Hetzner CSI driver
 - `Enabled` – Explicitly installs CSI driver (local-path-provisioner for local clusters, Hetzner CSI for Talos × Hetzner)
 - `Disabled` – Disables CSI installation (for K3s, this disables the default local-storage)
@@ -383,8 +389,8 @@ Whether to install [metrics-server](/concepts/#metrics-server) for resource metr
 
 When metrics-server is enabled on Vanilla or Talos, KSail automatically:
 
-1. Configures kubelet certificate rotation (`serverTLSBootstrap: true`)
-2. Installs [kubelet-csr-approver](/concepts/#kubelet-csr-approver) to approve certificate requests
+1. Configures kubelet certificate rotation (`serverTLSBootstrap: true` on Vanilla, `rotate-server-certificates: "true"` on Talos)
+2. Installs an approver for the certificate requests ([kubelet-csr-approver](/concepts/#kubelet-csr-approver) on Vanilla, kubelet-serving-cert-approver on Talos)
 3. Deploys metrics-server with secure TLS communication
 
 #### certManager
@@ -419,11 +425,11 @@ Registry configuration for GitOps workflows. Supports local Docker registries or
 
 #### gitOpsEngine
 
-GitOps engine for continuous deployment. See [GitOps](/concepts/#gitops). When set to `Flux` or `ArgoCD`, KSail scaffolds a GitOps CR into your source directory.
+Choose a [GitOps engine](/concepts/#gitops). KSail creates the sync resource in the cluster during setup. If you select an engine and omit the registry, KSail uses `localhost:5050`.
 
 - `None` (default) – No GitOps engine
-- `Flux` – Install [Flux CD](https://fluxcd.io/) and scaffold FluxInstance CR
-- `ArgoCD` – Install [Argo CD](https://argo-cd.readthedocs.io/) and scaffold Application CR
+- `Flux` – Install [Flux CD](https://fluxcd.io/) and create a FluxInstance
+- `ArgoCD` – Install [Argo CD](https://argo-cd.readthedocs.io/) and create an Application
 
 #### Distribution and Tool Options
 
@@ -431,8 +437,6 @@ Advanced configuration options are direct fields under `spec.cluster`. See [Sche
 
 **Talos options (`spec.cluster.talos`):**
 
-- `controlPlanes` – Number of control-plane nodes (default: `1`)
-- `workers` – Number of worker nodes (default: `0`)
 - `config` – Path to talosconfig file (default: `~/.talos/config`)
 - `version` – Pin the Talos OS version; caps upgrades and selects the node image (default: built-in)
 - `iso` – Cloud provider ISO/image ID for Talos Linux (the x86 default follows Hetzner's official changelog; for ARM, look up the matching ISO ID under **Images → ISOs** in the Hetzner Cloud Console). A custom Hetzner ISO requires `version` to match that ISO's Talos release.
@@ -441,9 +445,9 @@ KSail cannot infer a Talos release from a custom ISO ID and refuses to generate 
 
 The Kubernetes version is set at the top level (`spec.cluster.kubernetesVersion`), not under `talos`:
 
-- `kubernetesVersion` – Pin the Kubernetes version (e.g. `v1.32.0`). When unset, `cluster update` follows the newest version your Talos version supports and new clusters default to one compatible with the pinned `talos.version`
+- `kubernetesVersion` – Pin the Kubernetes version (e.g. `v1.32.0`). When unset, `cluster update` follows the newest version your Talos version supports and new clusters start on the version KSail was tested with, or an older one that the pinned `talos.version` can run
 
-**Provider options (`spec.provider`):** infrastructure provider options (Hetzner, Omni, AWS, GCP, Kubernetes) are documented in the generated [spec.provider (ProviderSpec)](#specprovider-providerspec) sections below.
+See [provider settings](#specprovider-providerspec) for Hetzner, Omni, AWS, GCP, Azure and Kubernetes.
 
 **EKS upgrade credentials:** experimental control-plane upgrades check the effective EKS and STS credentials, including service-specific overrides. Temporary sessions must report an expiry beyond the bounded wait plus one minute. Reusing a captured selection preserves its expiry and endpoint settings. See [Experimental EKS control-plane upgrades](/distributions/eks/#experimental-control-plane-upgrades).
 
@@ -452,6 +456,63 @@ The Kubernetes version is set at the top level (`spec.cluster.kubernetesVersion`
 **Vanilla options (`spec.cluster.vanilla`):**
 
 - `mirrorsDir` – Directory for containerd host mirror configuration
+
+### spec.cluster.connection (Connection)
+
+Connection defines connection options for a KSail cluster.
+
+| Field | Type | Default | Description |
+| ----- | ---- | ------- | ----------- |
+| `kubeconfig` | string | `~/.kube/config` | Kubeconfig is the path to the kubeconfig file KSail reads and writes. Defaults to "~/.kube/config". |
+| `context` | string | – | Context is the kubeconfig context for the cluster. When empty, KSail derives it from the distribution and cluster name (e.g. "kind-kind"). |
+| `timeout` | Duration | – | Timeout is the maximum time KSail waits for cluster operations to complete (e.g. "5m"). |
+
+### spec.cluster.localRegistry (LocalRegistry)
+
+LocalRegistry defines options for the host-local OCI registry integration. For cloud providers (e.g., Hetzner), this can be used to configure an external registry.
+
+| Field | Type | Default | Description |
+| ----- | ---- | ------- | ----------- |
+| `registry` | string | – | Registry is the full registry specification in the format: [user:pass@]host[:port][/path] When populated, enables registry integration for GitOps workflows. Examples: - "localhost:5050" (local Docker registry) - "ghcr.io/myorg/myrepo" (GitHub Container Registry with path) - "$&#123;USER&#125;:$&#123;PASS&#125;@ghcr.io:443/myorg" (with credentials from env vars) Credentials support $&#123;ENV_VAR&#125; placeholders for environment variable expansion. |
+| `credentials` | RegistryCredentials | – | Credentials declares which environment variables hold the registry token for each execution path. When set, it takes precedence over any password embedded in the Registry spec. |
+
+### spec.cluster.localRegistry.credentials (RegistryCredentials)
+
+RegistryCredentials declares the environment variables that hold the registry token for each execution path. Following the KSail *EnvVar convention, each field contains the *name* of an environment variable rather than a token value, so credential resolution stays explicit, deterministic, and registry-agnostic. Resolution: - CLI and publish (push) paths read CLITokenEnvVar, falling back to TokenEnvVar only when the override is not configured. - Cluster (pull) paths read ClusterTokenEnvVar, falling back to TokenEnvVar only when the override is not configured. - A configured override stays authoritative even when its environment variable is missing or empty; resolution never falls back on process-environment state. - When no field is set, the password embedded in the Registry spec is used. Splitting the two paths lets a cluster receive a least-privilege pull-only token while the CLI keeps a token that may also push.
+
+| Field | Type | Default | Description |
+| ----- | ---- | ------- | ----------- |
+| `tokenEnvVar` | string | – | TokenEnvVar is the environment variable holding the registry token used by both push and pull paths unless a path-specific override is configured. Example: "GHCR_TOKEN". |
+| `cliTokenEnvVar` | string | – | CLITokenEnvVar overrides TokenEnvVar for CLI and publish (push) paths. Example: "GHCR_PUSH_TOKEN". |
+| `clusterTokenEnvVar` | string | – | ClusterTokenEnvVar overrides TokenEnvVar for cluster-side pull paths, so the token persisted into the cluster can be pull-only. Example: "GHCR_PULL_TOKEN". |
+
+### spec.cluster.sops (SOPS)
+
+SOPS defines configuration for automatic SOPS Age secret creation in the cluster. When enabled (default: auto-detect), KSail creates a "sops-age" generic Secret containing the Age private key(s): - For Flux: in the flux-system namespace, referenced by Kustomization CRDs via spec.decryption.secretRef. - For ArgoCD: in the argocd namespace, for use by Config Management Plugins or repo-server SOPS integration.
+
+| Field | Type | Default | Description |
+| ----- | ---- | ------- | ----------- |
+| `ageKeyEnvVar` | string | `SOPS_AGE_KEY` | Deprecated: Use Env.Var instead. AgeKeyEnvVar is the name of the environment variable containing the Age private key. Kept for backward compatibility. When Env.Var is set, it takes priority over AgeKeyEnvVar. |
+| `enabled` | enum | `Default` | Whether the SOPS Age secret is created. Default auto-detects (creates only when an Age key is found); Enabled requires a key (errors if missing); Disabled skips creation. A YAML boolean is accepted as an alias (true=Enabled, false=Disabled). |
+| `env` | SOPSEnv | – | Env configures the environment variable source for the Age private key. |
+| `extract` | SOPSExtract | – | Extract configures extraction of Age private keys from a key file. |
+
+### spec.cluster.sops.env (SOPSEnv)
+
+SOPSEnv configures the environment variable source for the Age private key.
+
+| Field | Type | Default | Description |
+| ----- | ---- | ------- | ----------- |
+| `var` | string | – | Var is the name of the environment variable containing the Age private key. When set, takes priority over SOPS.AgeKeyEnvVar. Leave empty to fall back to AgeKeyEnvVar (default: "SOPS_AGE_KEY"). |
+
+### spec.cluster.sops.extract (SOPSExtract)
+
+SOPSExtract configures extraction of Age private keys from a key file.
+
+| Field | Type | Default | Description |
+| ----- | ---- | ------- | ----------- |
+| `file` | string | – | File is the path to the Age key file (absolute or relative to the working directory). Defaults to the OS-specific SOPS age key path when empty. |
+| `publicKeys` | []string | – | PublicKeys is a list of Age public keys (age1...) used to select which private keys to include in the SOPS secret. For each private key in the key file, its public key is derived and compared against this list. Only matching private keys are included. When empty (default), all private keys from the file are included. |
 
 ### spec.cluster.autoscaler (AutoscalerConfig)
 
@@ -468,8 +529,8 @@ PodAutoscalerConfig defines configuration for pod-level autoscaling.
 
 | Field | Type | Default | Description |
 | ----- | ---- | ------- | ----------- |
-| `horizontal` | enum | – | Horizontal controls Horizontal Pod Autoscaler (HPA) support. |
-| `vertical` | enum | – | Vertical controls Vertical Pod Autoscaler (VPA) support. |
+| `horizontal` | enum | `Disabled` | Horizontal controls Horizontal Pod Autoscaler (HPA) support. |
+| `vertical` | enum | `Disabled` | Vertical controls Vertical Pod Autoscaler (VPA) support. |
 
 ### spec.cluster.autoscaler.node (NodeAutoscalerConfig)
 
@@ -477,7 +538,7 @@ NodeAutoscalerConfig defines configuration for node-level autoscaling. When Enab
 
 | Field | Type | Default | Description |
 | ----- | ---- | ------- | ----------- |
-| `enabled` | enum | – | Whether the Cluster Autoscaler is installed to manage worker node counts dynamically (Enabled or Disabled). A YAML boolean is accepted as an alias (true=Enabled, false=Disabled). |
+| `enabled` | enum | `Disabled` | Whether the Cluster Autoscaler is installed to manage worker node counts dynamically (Enabled or Disabled). A YAML boolean is accepted as an alias (true=Enabled, false=Disabled). |
 | `pools` | []NodePool | – | Pools defines the node pools the Cluster Autoscaler may scale (Hetzner only). |
 | `maxNodesTotal` | int32 | – | Maximum total number of nodes in the cluster (control-planes + workers + autoscaler nodes). Passed verbatim to the cluster-autoscaler --max-nodes-total flag — the autoscaler evaluates it against the count of ALL nodes so this is the whole-cluster ceiling and not an autoscaler-only budget. Set to 0 to disable the global cap; growth is then bounded only by the per-pool max values and serverLimit. A positive value should be &lt;= the effective serverLimit (serverLimit: 0 means its default limit of 10). |
 | `expander` | enum \| []enum | – | Node expander strategy for the cluster autoscaler. Accepts either a single value (e.g. LeastWaste) or an ordered priority list (e.g. [LeastNodes, LeastWaste]) applied as a chain — the first expander filters node groups and each later one breaks the previous tie (upstream --expander=least-nodes,least-waste). |
@@ -513,6 +574,69 @@ NodePoolTaint defines a Kubernetes node taint applied to every node in an autosc
 | `value` | string | – | Value is the optional taint value. |
 | `effect` | enum | – | Effect is the scheduling effect: NoSchedule, PreferNoSchedule, or NoExecute. |
 
+### spec.cluster.oidc (OIDCSpec)
+
+OIDCSpec defines OIDC authentication configuration for a KSail cluster. When IssuerURL is set, KSail configures the Kubernetes API server with OIDC flags and sets up kubeconfig with exec-based OIDC credentials.
+
+| Field | Type | Default | Description |
+| ----- | ---- | ------- | ----------- |
+| `issuerURL` | string | – | OIDC provider issuer URL |
+| `clientID` | string | – | OIDC client ID for kubectl |
+| `extraScopes` | []string | – | Additional OIDC scopes beyond openid |
+| `usernameClaim` | string | `email` | JWT claim for username |
+| `usernamePrefix` | string | `oidc:` | Prefix for OIDC usernames |
+| `groupsClaim` | string | `groups` | JWT claim for groups |
+| `groupsPrefix` | string | `oidc:` | Prefix for OIDC groups |
+| `caFile` | string | – | CA cert path for self-signed OIDC |
+
+### spec.cluster.vanilla (OptionsVanilla)
+
+OptionsVanilla defines options specific to the Vanilla distribution. Node counts come from kind.yaml unless spec.cluster.controlPlanes or spec.cluster.workers is set.
+
+| Field | Type | Default | Description |
+| ----- | ---- | ------- | ----------- |
+| `mirrorsDir` | string | – | MirrorsDir is the directory for containerd host mirror configuration. Defaults to "kind/mirrors" if not specified. |
+
+### spec.cluster.talos (OptionsTalos)
+
+OptionsTalos defines options specific to the Talos distribution.
+
+| Field | Type | Default | Description |
+| ----- | ---- | ------- | ----------- |
+| `version` | string | – | Version pins the Talos OS (distribution) version used for cluster creation and upgrades. When set, KSail uses this version as the Docker container image tag and `cluster update` reconciles the cluster toward it (skipping downgrades). Accepts values with or without the "v" prefix (e.g., "v1.11.2" or "1.11.2"). When empty, `cluster create` uses KSail's built-in default version and `cluster update` follows the latest stable version available in the OCI registry. Override per invocation with the --distribution-version flag (precedence: flag &gt; env &gt; config &gt; default). Required for a custom Hetzner ISO; set it to the Talos release that ISO boots. |
+| `controlPlanes` | int32 | – | DEPRECATED: use spec.cluster.controlPlanes instead |
+| `workers` | int32 | – | DEPRECATED: use spec.cluster.workers instead |
+| `config` | string | `~/.talos/config` | Config is the path to the talosconfig file. Defaults to "~/.talos/config". |
+| `iso` | int64 | `125127` | ISO is the cloud provider's ISO/image ID for booting Talos Linux. Only used when targeting cloud providers (e.g., Hetzner Cloud). For Hetzner: See https://docs.hetzner.cloud/changelog for available Talos ISOs. The x86 default is advanced automatically from Hetzner's official changelog. For ARM, look up the matching Talos ISO ID in the Hetzner Cloud Console (Images → ISOs). A custom Hetzner ISO requires Version to match the ISO's Talos release. When SchematicID is set, ISO is ignored in favour of a pre-built snapshot. |
+| `schematicId` | string | – | SchematicID is the Talos factory schematic ID used to build a Hetzner snapshot image. When set, KSail uploads a Talos OS disk snapshot using this schematic ID and Version instead of booting from the cloud ISO specified in ISO. Obtain a schematic ID from https://factory.talos.dev. Only used when targeting cloud providers (e.g., Hetzner Cloud). |
+| `extensions` | []string | – | Extensions lists Talos Image Factory official system extension names to include in the node image. KSail automatically computes the Image Factory schematic ID from this list and sets machine.install.image to the version-appropriate factory installer repository (`factory.talos.dev/installer` before Talos 1.14, `factory.talos.dev/metal-installer` for Talos 1.14+) using the Talos config bundle's existing install image tag. For Hetzner, the schematic is also used for snapshot building. Extension names follow the Image Factory convention (e.g., "siderolabs/iscsi-tools"). The Image Factory resolves extension versions automatically per Talos release. When SchematicID is also set, it takes precedence over Extensions. |
+| `extraPortMappings` | []PortMapping | – | ExtraPortMappings defines additional port mappings from Docker containers to the host. Only used with the Docker provider. Useful on macOS where MetalLB virtual IPs are not accessible from the host because Docker runs in a Linux VM. Ports are exposed on the first control-plane node (when multiple control-planes are configured). |
+| `imageVerification` | enum | `Disabled` | DEPRECATED: use spec.cluster.imageVerification instead |
+| `drainTimeout` | Duration | – | DrainTimeout is the per-node pod-eviction budget for rolling node drains during `cluster update` (rolling reboot and Hetzner server-type rolling-recreate). When unset, KSail uses 10m. Increase it for clusters whose stateful workloads need longer to evict gracefully — e.g. Longhorn volume rebuilds or database failovers gated by PodDisruptionBudgets. A drain that exceeds this budget aborts the update; re-run with --force-drain to delete pods bypassing PodDisruptionBudgets instead. Override per invocation with --drain-timeout. Example: "15m". |
+| `storageHealthTimeout` | Duration | – | StorageHealthTimeout opts into a between-node storage-health gate during the `cluster update` rolling reboot. When set to a positive duration, the roll waits — up to this timeout — for the cluster's storage to return to a stable state before draining the next node: generically, no PersistentVolume in phase Failed, no PersistentVolumeClaim in phase Lost, and no VolumeAttachment with an attach/detach error; plus, when a replicated node-local storage backend is detected (Longhorn), no degraded or faulted replicated volume. This prevents progressively faulting volumes whose replicas are spread one-per-node: without the gate the roll advances as soon as a node reports Kubernetes Ready, so rebooting consecutive replica holders before a rebuild completes can take every replica of a volume down at once. Default off (unset / 0): behaviour is unchanged. The gate only helps when replicas have spare capacity to rebuild during the roll; on a fully drained pool with hard anti-affinity it times out (naming the stuck volumes) rather than hanging. Example: "10m". |
+| `requireStorageHealth` | boolean | – | RequireStorageHealth requires Kubernetes access, a drainable node, and a healthy storage observation before a Talos image upgrade. It requires a positive storageHealthTimeout. The default is false. |
+
+### spec.cluster.talos.extraPortMappings[] (PortMapping)
+
+PortMapping defines a mapping between a container port and a host port.
+
+| Field | Type | Default | Description |
+| ----- | ---- | ------- | ----------- |
+| `containerPort` | int32 | – | ContainerPort is the port inside the container. |
+| `hostPort` | int32 | – | HostPort is the port on the host. If 0, Docker assigns a random port. |
+| `protocol` | string | `TCP` | Protocol is the network protocol (TCP or UDP). Defaults to TCP. |
+
+### spec.cluster.eks (OptionsEKS)
+
+OptionsEKS defines options specific to the EKS distribution.
+
+| Field | Type | Default | Description |
+| ----- | ---- | ------- | ----------- |
+| `experimentalControlPlaneUpgrade` | boolean | – | Experimental: reconcile an explicit Kubernetes version through a single-minor EKS control-plane upgrade. CLI-only; ignored by the operator. Default false. Requires verified ownership; worker nodes and add-ons are managed separately. Pending live AWS validation. |
+| `experimentalManagedNodegroupCreation` | boolean | – | Experimental: allow cluster update to create managed node groups added to eks.yaml. Default false. Requires verified cluster ownership; removals and instance-type changes still require recreation. Pending live EKS validation. |
+| `experimentalAWSLoadBalancerController` | boolean | – | Experimental: install the AWS Load Balancer Controller when spec.cluster.loadBalancer is Enabled, replacing the default in-tree Classic Load Balancer path. Default false (nothing is installed). IAM permissions and subnet tags are prerequisites KSail does not create. |
+| `awsLoadBalancerControllerServiceAccount` | string | – | Name of a pre-created IRSA service account for the AWS Load Balancer Controller (AWS's documented Helm install path). When set the chart is installed with serviceAccount.create=false and this name; when empty the chart creates its own service account and IAM comes from node-role credentials. Only used with experimentalAWSLoadBalancerController. |
+
 ### spec.provider (ProviderSpec)
 
 ProviderSpec defines provider-specific configuration for infrastructure providers. This separates infrastructure provider concerns (Hetzner servers, Omni SaaS) from cluster/distribution concerns in ClusterSpec.
@@ -528,14 +652,14 @@ ProviderSpec defines provider-specific configuration for infrastructure provider
 
 ### spec.provider.hetzner (OptionsHetzner)
 
-OptionsHetzner defines options specific to the Hetzner Cloud provider. These options are used when Provider is set to "Hetzner" for the Talos distribution.
+OptionsHetzner defines options specific to the Hetzner Cloud provider. These options are used when Provider is set to "Hetzner".
 
 | Field | Type | Default | Description |
 | ----- | ---- | ------- | ----------- |
 | `controlPlaneServerType` | string | `cx23` | ControlPlaneServerType is the Hetzner server type for control-plane nodes. Examples: "cx23" (x86), "cax11" (ARM), "cpx21" (AMD). Defaults to "cx23". |
 | `workerServerType` | string | `cx23` | WorkerServerType is the Hetzner server type for worker nodes. Examples: "cx23" (x86), "cax11" (ARM), "cpx21" (AMD). Defaults to "cx23". |
 | `location` | string | `fsn1` | Location is the Hetzner datacenter location. Examples: "fsn1" (Falkenstein), "nbg1" (Nuremberg), "hel1" (Helsinki). Defaults to "fsn1". |
-| `networkName` | string | – | NetworkName is the name of the private network to create or use. If empty, a network named "&lt;cluster-name&gt;-network" will be created. |
+| `networkName` | string | – | NetworkName is the network name that the cloud controller and the CSI driver use. Leave it empty: the servers always join "&lt;cluster-name&gt;-network". |
 | `networkCidr` | string | `10.0.0.0/16` | NetworkCIDR is the CIDR block for the private network. Defaults to "10.0.0.0/16". |
 | `sshKeyName` | string | – | SSHKeyName is the name of the SSH key to use for server access. The key must already exist in the Hetzner Cloud project. If empty, no pre-registered Hetzner SSH key is attached. Vanilla and K3s nodes are still bootstrapped over SSH with a generated per-cluster keypair delivered through cloud-init. |
 | `tokenEnvVar` | string | `HCLOUD_TOKEN` | TokenEnvVar is the environment variable containing the Hetzner API token. Defaults to "HCLOUD_TOKEN". |
@@ -625,6 +749,8 @@ KubernetesPersistence defines storage persistence configuration for the Kubernet
 
 ### spec.workload (WorkloadSpec)
 
+WorkloadSpec defines workload-related configuration.
+
 | Field | Type | Default | Description |
 | ----- | ---- | ------- | ----------- |
 | `sourceDirectory` | string | `k8s` | Path to the directory containing Kubernetes manifests. Used as the default path by validate, watch, and push when no explicit path argument is given. |
@@ -636,6 +762,72 @@ KubernetesPersistence defines storage persistence configuration for the Kubernet
 | `validation` | ValidationConfig | – | Configuration for the workload validate command (additional kinds to skip, etc.). |
 | `scan` | ScanConfig | – | Configuration for the workload scan command (Kubescape exceptions, frameworks, compliance threshold) so 'ksail workload scan' (no args) can act as a turnkey CI gate. |
 
+### spec.workload.flux (FluxConfig)
+
+FluxConfig holds the Flux-specific bootstrap configuration KSail applies when it seeds Flux during cluster bootstrap: the operator/distribution version pins and signature verification for the OCIRepository KSail generates. The version pins are optional (an empty value means KSail uses its built-in pinned version) and configure only the bootstrap seed — once a GitOps repository owns the flux-operator HelmRelease or the FluxInstance, that repository becomes the steady-state owner and KSail defers.
+
+| Field | Type | Default | Description |
+| ----- | ---- | ------- | ----------- |
+| `operatorVersion` | string | – | Flux operator Helm chart version for the bootstrap seed. Empty uses KSail's pinned version. Ignored once a GitOps repo owns the flux-operator release. |
+| `distributionVersion` | string | – | FluxInstance spec.distribution.version for the bootstrap seed. Empty uses KSail's default (2.x). A repo-declared FluxInstance takes precedence. |
+| `verify` | FluxVerifySpec | – | Signature verification (cosign/notation) rendered onto the flux-system OCIRepository KSail generates, so Flux rejects artifacts whose signature fails verification. Empty disables it. |
+
+### spec.workload.flux.verify (FluxVerifySpec)
+
+FluxVerifySpec configures signature verification for the flux-system OCIRepository that KSail generates and owns when gitOpsEngine is Flux. KSail renders it onto that OCIRepository's spec.verify (Flux's native OCIRepository.spec.verify) so Flux rejects any artifact whose signature fails verification at pull time. Because KSail owns and continuously reconciles the OCIRepository, a hand-written in-repo override would fight reconciliation — so verification is configured here instead. Has no effect for other GitOps engines (e.g. ArgoCD).
+
+| Field | Type | Default | Description |
+| ----- | ---- | ------- | ----------- |
+| `provider` | string | – | Signature verification technology for the generated Flux OCIRepository (cosign or notation). Set to enable verification; empty disables it. Applies only when gitOpsEngine is Flux. |
+| `secretRef` | FluxVerifySecretRef | – | Reference to a Kubernetes Secret in the flux-system namespace holding the trusted public keys or certificates. Used for key-based cosign or notation verification; omit for cosign keyless. |
+| `matchOIDCIdentity` | []FluxVerifyOIDCIdentity | – | Identity matchers for cosign keyless verification. The artifact is accepted if any matcher matches the signing identity in the Fulcio certificate. |
+
+### spec.workload.flux.verify.secretRef (FluxVerifySecretRef)
+
+FluxVerifySecretRef references the Kubernetes Secret holding the trusted public keys or certificates used for signature verification.
+
+| Field | Type | Default | Description |
+| ----- | ---- | ------- | ----------- |
+| `name` | string | – | Name of the Kubernetes Secret in the flux-system namespace containing the trusted public keys or certificates. |
+
+### spec.workload.flux.verify.matchOIDCIdentity[] (FluxVerifyOIDCIdentity)
+
+FluxVerifyOIDCIdentity is a cosign keyless identity matcher. Both fields are Go regular expressions matched against the Fulcio signing certificate.
+
+| Field | Type | Default | Description |
+| ----- | ---- | ------- | ----------- |
+| `issuer` | string | – | Go regular expression matched against the OIDC issuer in the Fulcio certificate (e.g. `^https://token\.actions\.githubusercontent\.com$`). |
+| `subject` | string | – | Go regular expression matched against the identity subject in the Fulcio certificate (e.g. `^https://github\.com/org/repo/\.github/workflows/cd\.yaml@refs/.*$`). |
+
+### spec.workload.watch (WatchConfig)
+
+WatchConfig defines configuration for the workload watch command.
+
+| Field | Type | Default | Description |
+| ----- | ---- | ------- | ----------- |
+| `hooks` | []string | – | Shell commands to run before each apply (e.g. docker build, make generate). Executed sequentially; if any hook fails the apply is skipped. CLI-only; ignored by the operator. |
+
+### spec.workload.validation (ValidationConfig)
+
+ValidationConfig defines configuration for the workload validate command.
+
+| Field | Type | Default | Description |
+| ----- | ---- | ------- | ----------- |
+| `skipKinds` | []string | – | Additional Kubernetes kinds to skip during 'ksail workload validate' (Secrets are skipped by default via --skip-secrets). Use for CRDs whose CRDs-catalog schema is stale, or missing when --ignore-missing-schemas=false. |
+| `schemaLocations` | []string | – | Additional kubeconform schema locations (local directories or URL templates) for 'ksail workload validate'. Consulted after built-in Kubernetes schemas but before the CRDs-catalog, so CRDs with missing or stale catalogue entries can be validated against a supplied schema instead of being skipped via skipKinds. A directory is searched using kubeconform's default '&#123;&#123;.ResourceKind&#125;&#125;&#123;&#123;.KindSuffix&#125;&#125;.json' layout; a URL/path template (e.g. 'schemas/&#123;&#123;.Group&#125;&#125;/&#123;&#123;.ResourceKind&#125;&#125;_&#123;&#123;.ResourceAPIVersion&#125;&#125;.json') is used verbatim. Merged with --schema-location. |
+| `helmRender` | boolean | – | Render HelmReleases (Kustomize + Helm) before 'ksail workload validate' so the actually-applied manifests are validated rather than the opaque HelmRelease CR. Charts are resolved from the OCIRepository/HelmRepository sources in the same kustomization, or in another one under the validated path, and rendered in-process; releases that cannot be rendered offline fall back to validating the CR. Defaults to true. Override per-run with --skip-helm-render. |
+| `rules` | string | – | Path to a YAML CEL rules file for 'ksail workload validate'. Each rule's CEL expression is evaluated against every rendered document (bound to the 'object' variable); an error-severity violation fails validation, a warning-severity violation is reported without failing. Lets rule validation be declared once as a turnkey CI gate instead of passing --rules each run. Overridden by --rules. |
+| `kyvernoApiCallResponses` | string | – | Path, relative to the working directory, to a ksail.dev/v1alpha1 KyvernoAPICallResponses fixture for offline Kyverno apiCall context. Exact method and URL-path matches only; missing responses fail closed and no live cluster or service access is enabled. Overridden by --kyverno-api-call-responses. |
+
+### spec.workload.scan (ScanConfig)
+
+ScanConfig defines configuration for the workload scan command, letting 'ksail workload scan' (no args) act as a turnkey CI gate the same way spec.workload.validation configures 'ksail workload validate'.
+
+| Field | Type | Default | Description |
+| ----- | ---- | ------- | ----------- |
+| `exceptions` | string | – | Path to a Kubescape exceptions file forwarded to 'kubescape --exceptions'. Uses Kubescape's native exceptions format (a JSON array of PostureExceptionPolicy objects) to suppress justified, runtime-enforced findings (e.g. Kyverno admission mutation, Cilium network policies, VPA-managed resources) so 'ksail workload scan' can gate at complianceThreshold 100. A relative path resolves against the ksail.yaml directory. Override per-run with --exceptions. |
+| `frameworks` | []string | – | Security frameworks 'ksail workload scan' (no args) scans against (e.g. nsa, mitre, cis, pss). Defaults to nsa when unset. Override per-run with --framework. |
+| `complianceThreshold` | int32 | – | Minimum Kubescape compliance score (whole percentage, 0-100) required for 'ksail workload scan' (no args) to pass; the scan fails below it. Unset means no threshold gate. Override per-run with --compliance-threshold (which also accepts fractional values). |
 
 ### spec.chat (ChatSpec)
 
@@ -653,6 +845,8 @@ KubernetesPersistence defines storage persistence configuration for the Kubernet
 ## Distribution Configuration
 
 KSail references distribution-specific configuration files to customize cluster behavior. The path to these files is set via `spec.cluster.distributionConfig`.
+
+For Vanilla and K3s, the number of nodes comes from `kind.yaml` or `k3d.yaml`. If you set `controlPlanes` or `workers` in `ksail.yaml`, or with a flag, that number is used instead. The nodes in `kind.yaml` keep their other settings, such as port mappings.
 
 ### Vanilla (implemented with Kind) Configuration
 
@@ -697,7 +891,7 @@ ports:
 
 **Default:** `talos/` directory
 
-Talos uses a directory structure for [Talos machine configuration patches](https://www.talos.dev/latest/reference/configuration/). Place YAML patch files in `talos/cluster/` (all nodes), `talos/control-planes/`, or `talos/workers/`:
+Talos uses a directory structure for [Talos machine configuration patches](https://docs.siderolabs.com/talos/v1.14/reference/configuration/overview). Place YAML patch files in `talos/cluster/` (all nodes), `talos/control-planes/`, or `talos/workers/`:
 
 ```yaml
 # talos/cluster/kubelet.yaml  (applies to all nodes)
@@ -707,16 +901,15 @@ machine:
       max-pods: "250"
 ```
 
-See [Talos Configuration Reference](https://www.talos.dev/latest/reference/configuration/) for patch syntax. Use `spec.cluster.talos` to configure node counts:
+See [Talos Configuration Reference](https://docs.siderolabs.com/talos/v1.14/reference/configuration/overview) for patch syntax. Set node counts under `spec.cluster`.
 
 ```yaml
 spec:
   cluster:
     distribution: Talos
     distributionConfig: talos
-    talos:
-      controlPlanes: 3
-      workers: 2
+    controlPlanes: 3
+    workers: 2
 ```
 
 #### Port Mappings (Docker Provider)
@@ -747,10 +940,9 @@ KSail provides a JSON Schema for IDE validation and autocompletion. Reference it
 # yaml-language-server: $schema=https://raw.githubusercontent.com/devantler-tech/ksail/main/schemas/ksail-config.schema.json
 apiVersion: ksail.io/v1alpha1
 kind: Cluster
-spec:
-  # ...
+spec: {}
 ```
 
 IDEs with YAML language support (e.g., VS Code + [Red Hat YAML extension](https://marketplace.visualstudio.com/items?itemName=redhat.vscode-yaml)) provide field autocompletion, inline docs, validation, and enum suggestions.
 
-KSail also checks the file when a command loads it and reports its progress: a key it does not recognise — a misspelling, or a setting nested at the wrong level — is reported as a warning that names the key's path and, when one is close, the key you probably meant. KSail ignores that key, so rename or remove it. KSail reads only the first YAML document in the file, so it also warns when another document with content follows it. Commands that load the configuration quietly, without printing load progress, skip these checks.
+KSail also checks the file when a command loads it: a key it does not recognise — a misspelling, or a setting nested at the wrong level — is reported as a warning that names the key's path and, when one is close, the key you probably meant. KSail ignores that key, so rename or remove it. KSail reads only the first YAML document in the file, so it also warns when another document with content follows it, or when the file holds no settings at all. Commands whose output you may want to use in a script, such as `ksail workload get`, print these warnings to standard error. Shell completion prints none, and `ksail workload get` does not read the file when you pass `--kubeconfig`.

@@ -178,6 +178,7 @@ type fakeUpdater struct {
 	err     error
 	diffErr error
 	calls   int
+	opts    clusterupdate.UpdateOptions
 }
 
 type fieldSupportUpdater struct {
@@ -205,9 +206,10 @@ func (f *fakeUpdater) Update(
 	_ context.Context,
 	_ string,
 	_, _ *v1alpha1.ClusterSpec,
-	_ clusterupdate.UpdateOptions,
+	opts clusterupdate.UpdateOptions,
 ) (*clusterupdate.UpdateResult, error) {
 	f.calls++
+	f.opts = opts
 
 	return f.result, f.err
 }
@@ -1478,11 +1480,8 @@ func TestConfirmDisruptiveChanges( //nolint:funlen // Table-driven tests are nat
 		InPlaceChanges: []clusterupdate.Change{{Field: testFieldClusterCNI}},
 	}
 
-	// Only branches that do not depend on TTY state are asserted: the
-	// no-disruptive-change path, and the consent path (ShouldSkipPrompt always
-	// skips the prompt when consent is given via --yes/--force). The interactive
-	// prompt branch reads a global TTY/stdin state that is not injectable, so it
-	// is left to E2E.
+	// These cases work regardless of stdin. Prompt and refusal tests set
+	// process-wide stdin overrides and run without t.Parallel.
 	tests := []struct {
 		name             string
 		diff             *clusterupdate.UpdateResult
@@ -1521,12 +1520,13 @@ func TestConfirmDisruptiveChanges( //nolint:funlen // Table-driven tests are nat
 			cmd.SetOut(&bytes.Buffer{})
 			cmd.SetErr(&bytes.Buffer{})
 
-			allowRolling, proceed := cluster.ExportConfirmDisruptiveChanges(
+			allowRolling, proceed, err := cluster.ExportConfirmDisruptiveChanges(
 				cmd,
 				testCase.diff,
 				testCase.consent,
 			)
 
+			require.NoError(t, err)
 			assert.Equal(t, testCase.wantAllowRolling, allowRolling)
 			assert.Equal(t, testCase.wantProceed, proceed)
 		})

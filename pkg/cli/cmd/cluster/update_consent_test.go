@@ -1,8 +1,8 @@
 package cluster_test
 
 import (
-	"bytes"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -36,17 +36,15 @@ const (
 		"    provider: Azure\n    connection:\n      context: old\n"
 )
 
-func quietCommand(t *testing.T) (*cobra.Command, *bytes.Buffer) {
+func quietCommand(t *testing.T) *cobra.Command {
 	t.Helper()
-
-	var out bytes.Buffer
 
 	cmd := &cobra.Command{}
 	cmd.SetContext(t.Context())
-	cmd.SetOut(&out)
-	cmd.SetErr(&out)
+	cmd.SetOut(io.Discard)
+	cmd.SetErr(io.Discard)
 
-	return cmd, &out
+	return cmd
 }
 
 //nolint:paralleltest // overrides the process-global TTY checker.
@@ -64,6 +62,7 @@ func TestUpdateOfAnotherClusterNeedsConsent(t *testing.T) {
 		"a file with only its context":  {contextOnlyFile, "--name local", ""},
 		"a custom context, kept":        {customKind, "--provider Docker", ""},
 		"EKS, named in its own config":  {eksFile, "--name eks-prod", ""},
+		"EKS, the default provider":     {eksFile, "--provider AWS", ""},
 		"AKS, the described cluster":    {aksFile, "--name local --provider Azure", ""},
 		"AKS, another name":             {aksFile, "--name prod --provider Azure", "name is prod, not local"},
 		"another name":                  {localTalosFile, "--name prod", "name is prod, not local"},
@@ -340,7 +339,7 @@ func TestRemovingNodesNeedsConsent(t *testing.T) {
 	for _, field := range []string{
 		"cluster.workers", "workers", "k3d.agents", "cluster.controlPlanes", "controlPlanes",
 	} {
-		cmd, _ := quietCommand(t)
+		cmd := quietCommand(t)
 		fewer, more := countChange(field, "10", "9"), countChange(field, "9", "10")
 
 		assert.True(t, fewer.NeedsUserConfirmation(), "the JSON plan says so")
@@ -360,8 +359,9 @@ func TestRemovingNodesNeedsConsent(t *testing.T) {
 	}
 }
 
+//nolint:paralleltest // overrides the process-global TTY checker.
 func TestEveryKindOfRemovedNodeIsReportedOnce(t *testing.T) {
-	t.Parallel()
+	t.Cleanup(confirm.SetTTYCheckerForTests(func() bool { return false }))
 
 	diff := countChange("cluster.workers", "3", "1")
 	diff.InPlaceChanges = append(
@@ -375,6 +375,10 @@ func TestEveryKindOfRemovedNodeIsReportedOnce(t *testing.T) {
 	require.Len(t, removals, 2)
 	assert.Equal(t, "cluster.workers", removals[0].Field)
 	assert.Equal(t, "controlPlanes", removals[1].Field)
+
+	cmd := quietCommand(t)
+	_, err := cluster.ExportConfirmNodeRemoval(cmd, diff, false)
+	require.ErrorContains(t, err, "(cluster.workers: 3 → 1; controlPlanes: 3 → 1)")
 }
 
 // The whole command stops before it changes anything.
@@ -407,6 +411,9 @@ func TestUpdateCommandAsksFirst(t *testing.T) {
 		"fewer nodes, consented":          {fewer, "--yes", "", 1, nil},
 		"fewer nodes, declined":           {fewer, "", declined, 0, nil},
 		"fewer nodes, confirmed":          {fewer, "", confirmed, 1, nil},
+		"reboot, no terminal":             {reboot, "", "", 0, cluster.ErrRebootConsentRequired},
+		"reboot, consented":               {reboot, "--yes", "", 1, nil},
+		"reboot, confirmed":               {reboot, "", confirmed, 1, nil},
 		"reboot, declined":                {reboot, "", declined, 0, nil},
 		"another cluster":                 {more, other, "", 0, cluster.ErrOtherClusterConsentRequired},
 		"another cluster, declined":       {more, other, declined, 0, nil},
@@ -416,16 +423,21 @@ func TestUpdateCommandAsksFirst(t *testing.T) {
 			t.Cleanup(confirm.SetTTYCheckerForTests(func() bool { return test.answer != "" }))
 			t.Cleanup(confirm.SetStdinReaderForTests(strings.NewReader(test.answer)))
 
-			provisioner := pinnedUpgraderFake()
-			provisioner.diff = test.diff()
+			provisioner := waitingUpgraderFake(test.diff())
 
-			_, _, err := executeUpdateCommand(t, provisioner, strings.Fields(test.args)...)
+			_, _, err := executeUpdateCommandIn(
+				t, provisioner, waitingTalosConfig(t), strings.Fields(test.args)...,
+			)
 			require.ErrorIs(t, err, test.refusal)
+
+			if errors.Is(test.refusal, cluster.ErrRebootConsentRequired) {
+				require.ErrorContains(t, err, "--yes")
+				require.ErrorContains(t, err, "talos.kubelet: a → b")
+			}
+
 			assert.Equal(t, test.updates, provisioner.updates)
 
-			if strings.HasPrefix(test.args, other) {
-				assert.Empty(t, provisioner.upgrades, "stopped before the version upgrade")
-			}
+			assert.Len(t, provisioner.upgrades, test.updates, "stopped before the version upgrade")
 		})
 	}
 }
@@ -477,8 +489,11 @@ func TestUpdateCommandRunsOnAnotherClusterWithConsent(t *testing.T) {
 	})
 }
 
+// A file without a provider is a file for Docker. A variable that is left over in the shell must not lead its
+// update to a cloud provider without a question.
+//
 //nolint:paralleltest // overrides the process-global TTY checker.
-func TestUpdateCommandIgnoresAProviderVariableThatKSailDoesNotLoad(t *testing.T) {
+func TestAProviderVariableIsAnotherClusterThanAFileWithoutOne(t *testing.T) {
 	t.Cleanup(confirm.SetTTYCheckerForTests(func() bool { return false }))
 
 	run := func(name, distribution, args string) (int, error) {
@@ -501,16 +516,16 @@ func TestUpdateCommandIgnoresAProviderVariableThatKSailDoesNotLoad(t *testing.T)
 		return provisioner.updates, err
 	}
 
-	for _, args := range []string{"--name test", "--name test --provider Docker"} {
-		updates, err := run("test", "Vanilla", args)
-		require.NoError(t, err, args)
-		assert.Equal(t, 1, updates, args)
-	}
+	updates, err := run("test", "Vanilla", "--name test --provider Docker")
+	require.NoError(t, err)
+	assert.Equal(t, 1, updates)
 
-	updates, err := run("local", "Talos", "--provider Hetzner")
-	require.ErrorIs(t, err, cluster.ErrOtherClusterConsentRequired)
-	require.ErrorContains(t, err, "provider is Hetzner, not Docker")
-	assert.Zero(t, updates)
+	for _, args := range []string{"--name local", "--provider Hetzner"} {
+		updates, err := run("local", "Talos", args)
+		require.ErrorIs(t, err, cluster.ErrOtherClusterConsentRequired, args)
+		require.ErrorContains(t, err, "provider is Hetzner, not Docker", args)
+		assert.Zero(t, updates, args)
+	}
 }
 
 //nolint:paralleltest // overrides the process-global TTY checker.
@@ -604,6 +619,30 @@ func TestAnUnusedVariableInTheNameStillNeedsConsent(t *testing.T) {
 
 	_, err := cluster.ExportConfirmOtherCluster(cmd, path, false)
 	require.ErrorIs(t, err, cluster.ErrOtherClusterConsentRequired)
+}
+
+//nolint:paralleltest // uses t.Chdir and replaces process-wide stdin/stdout/stderr.
+func TestUpdateCommandRefusesWithDevNullStdin(t *testing.T) {
+	devNull, err := os.Open(os.DevNull)
+	require.NoError(t, err)
+
+	t.Cleanup(func() {
+		_ = devNull.Close()
+	})
+
+	originalStdin := os.Stdin
+	os.Stdin = devNull
+
+	t.Cleanup(func() {
+		os.Stdin = originalStdin
+	})
+
+	provisioner := waitingUpgraderFake(countChange("workers", "2", "1"))
+
+	_, _, err = executeUpdateCommandIn(t, provisioner, waitingTalosConfig(t))
+	require.ErrorIs(t, err, cluster.ErrNodeRemovalConsentRequired)
+	require.ErrorContains(t, err, "--yes")
+	assert.Zero(t, provisioner.updates)
 }
 
 // clearTargetSettings keeps the developer's own environment out of a test. KSail ignores empty values.

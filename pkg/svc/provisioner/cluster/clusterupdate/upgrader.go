@@ -20,6 +20,20 @@ type DistributionImagePlanner interface {
 	DistributionImageChanged(ctx context.Context, clusterName string) (bool, error)
 }
 
+// UpgradeChecker is implemented by upgraders that skip some upgrades. Callers ask it first, so
+// that they do not announce an upgrade that will not happen. Both methods return an error that
+// wraps clustererr.ErrUpgradeSkipped and says why, or nil when the upgrade would run.
+type UpgradeChecker interface {
+	CheckDistributionUpgrade(ctx context.Context, toVersion string) error
+	CheckKubernetesUpgrade(ctx context.Context, toVersion string) error
+}
+
+// KubernetesPathChecker is implemented by upgraders that cannot reach every newer Kubernetes
+// version from the running one. It returns an error that says what to do instead.
+type KubernetesPathChecker interface {
+	CheckKubernetesPath(fromVersion, toVersion string) error
+}
+
 // UpgraderMetadata is the static-per-call descriptor an Upgrader exposes for the
 // version-reconciliation orchestrator: the OCI image references used for version
 // discovery, the version pins implied by the distribution itself, and the image

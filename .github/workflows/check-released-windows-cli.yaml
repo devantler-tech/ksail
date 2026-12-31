@@ -1,0 +1,63 @@
+---
+name: Check - Released Windows CLI
+
+on:
+  pull_request:
+    paths:
+      - .github/workflows/check-released-windows-cli.yaml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows-cli:
+    name: Run the released Windows CLI
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - name: Verify the Windows archive and run KSail
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $repo = 'devantler-tech/ksail'
+          $tag = gh release view --repo $repo --json tagName --jq .tagName
+          if ($LASTEXITCODE -ne 0 -or $tag -notmatch '^v\d+\.\d+\.\d+$') {
+            throw 'Could not identify the latest stable KSail release.'
+          }
+
+          $version = $tag.Substring(1)
+          $archive = "ksail_${version}_windows_amd64.zip"
+          $checksums = "ksail_${version}_checksums.txt"
+          $download = Join-Path $env:RUNNER_TEMP 'ksail-release'
+          New-Item -ItemType Directory -Path $download | Out-Null
+          gh release download $tag --repo $repo --dir $download --pattern $archive --pattern $checksums
+          if ($LASTEXITCODE -ne 0) { throw "Could not download the Windows archive for $tag." }
+          Remove-Item Env:GH_TOKEN
+
+          $archivePath = Join-Path $download $archive
+          $checksumPath = Join-Path $download $checksums
+          $pattern = '^([0-9a-f]{64})\s+\*?' + [regex]::Escape($archive) + '\s*$'
+          $entries = @(Select-String -LiteralPath $checksumPath -Pattern $pattern)
+          if ($entries.Count -ne 1) { throw "Expected one published checksum for $archive." }
+          $expected = $entries[0].Matches[0].Groups[1].Value
+          $actual = (Get-FileHash -LiteralPath $archivePath -Algorithm SHA256).Hash
+          if ($actual -ne $expected) { throw "The downloaded $archive failed its checksum." }
+
+          $install = Join-Path $env:RUNNER_TEMP 'ksail-install'
+          Expand-Archive -LiteralPath $archivePath -DestinationPath $install
+          foreach ($notice in 'THIRD_PARTY_NOTICES.txt', 'manifest.json', 'release.txt') {
+            if (-not (Test-Path -LiteralPath (Join-Path $install "GoNotices/$notice") -PathType Leaf)) {
+              throw "The extracted archive is missing $notice."
+            }
+          }
+
+          $exe = Join-Path $install 'ksail.exe'
+          $reported = & $exe --version
+          $versionPattern = '(?:^|\s)v?' + [regex]::Escape($version) + '(?:\s|$)'
+          if ($LASTEXITCODE -ne 0 -or $reported -notmatch $versionPattern) {
+            throw "The native KSail CLI did not report release $tag."
+          }
+          Write-Host "Verified the published Windows amd64 CLI for $tag."

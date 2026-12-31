@@ -24,6 +24,11 @@ const (
 	// For example, "0" for the first control-plane node.
 	LabelNodeIndex = "ksail.node.index"
 
+	// LabelDistribution identifies the Kubernetes distribution the node runs, such as "K3s".
+	// K3s and Vanilla nodes carry it. They boot the same stock image, so nothing else tells
+	// them apart.
+	LabelDistribution = "ksail.distribution"
+
 	// LabelAutoscalerNodeGroup is applied by the Kubernetes Cluster Autoscaler
 	// (hcloud provider) to servers it creates. The value is the node group
 	// (pool) name configured in the autoscaler deployment.

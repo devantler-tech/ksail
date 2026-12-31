@@ -62,16 +62,32 @@ func ResolveKubeconfigPath(path string) (string, error) {
 		return expanded, nil
 	}
 
-	if envPath := firstKubeconfigEnvPath(); envPath != "" {
-		expanded, err := fsutil.ExpandHomePath(envPath)
-		if err != nil {
-			return "", fmt.Errorf("expand kubeconfig path from env: %w", err)
-		}
+	envPath, err := KubeconfigPathFromEnv()
+	if err != nil {
+		return "", err
+	}
 
-		return expanded, nil
+	if envPath != "" {
+		return envPath, nil
 	}
 
 	return DefaultKubeconfigPath(), nil
+}
+
+// KubeconfigPathFromEnv returns the expanded first non-empty entry of KUBECONFIG, or an empty string
+// when KUBECONFIG is unset or names no path.
+func KubeconfigPathFromEnv() (string, error) {
+	envPath := firstKubeconfigEnvPath()
+	if envPath == "" {
+		return "", nil
+	}
+
+	expanded, err := fsutil.ExpandHomePath(envPath)
+	if err != nil {
+		return "", fmt.Errorf("expand kubeconfig path from env: %w", err)
+	}
+
+	return expanded, nil
 }
 
 // ActiveKubeconfigPath returns the kubeconfig a caller with no explicit path reads, in

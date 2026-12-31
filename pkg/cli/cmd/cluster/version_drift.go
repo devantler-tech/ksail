@@ -16,6 +16,9 @@ import (
 // configuration names explicitly, rather than the latest stable release.
 const pinnedViaConfigurationReason = "pinned via configuration"
 
+// latestVersionReason explains a version change that follows the newest supported release.
+const latestVersionReason = "latest supported version"
+
 // versionDimension describes one read-only version-reconciliation dimension
 // (distribution or Kubernetes) for drift computation.
 type versionDimension struct {
@@ -32,11 +35,18 @@ type versionDimension struct {
 	pinnedVersion string
 	// category says what reaching the target does to the cluster.
 	category clusterupdate.ChangeCategory
+	// steps is how many upgrades it takes to reach the target. Zero when it is not known.
+	steps int
 	// planner validates pinned Kubernetes targets.
 	planner clusterupdate.KubernetesUpgradePlanner
 	// imagePlanner checks boot-image drift when the OS version already matches.
 	imagePlanner clusterupdate.DistributionImagePlanner
 	clusterName  string
+	// upgrader says which upgrades it would skip.
+	upgrader clusterupdate.Upgrader
+	// recreatedVersion is the Kubernetes version the cluster gets when a new distribution version
+	// recreates it. Empty when that does not decide the version.
+	recreatedVersion string
 	// supported leaves out versions the cluster cannot run.
 	supported []func(versionresolver.Version) bool
 }
@@ -52,20 +62,24 @@ type versionDimension struct {
 // because resolving "latest" performs OCI registry lookups, which would otherwise
 // make `cluster diff` network-dependent and fire its --exit-code CI gate whenever
 // upstream cuts a release.
+//
+// It returns false when it could not read the running versions.
 func mergeVersionDrift(
 	cmd *cobra.Command,
 	ctx *localregistry.Context,
 	mainDiff *clusterupdate.UpdateResult,
-) {
+) bool {
 	upgrader, current, ok := loadVersionUpgrader(cmd, ctx)
 	if !ok {
-		return
+		return false
 	}
 
 	resolver := versionresolver.NewPromotionAwareResolver(versionresolver.NewOCIResolver())
 
 	mergeDimensionsDrift(cmd, mainDiff, resolver, upgrader, current,
 		versionDimensions(ctx, upgrader, current))
+
+	return true
 }
 
 // mergeDimensionsDrift merges the drift of each dimension. Like update, it checks which
@@ -78,19 +92,52 @@ func mergeDimensionsDrift(
 	current *clusterupdate.VersionInfo,
 	dimensions []versionDimension,
 ) {
+	recreated := false
+
 	for _, dimension := range dimensions {
-		if dimension.supported != nil {
-			dimension.supported = supportedKubernetesVersions(upgrader, current)
+		if recreated && dimension.recreatedVersion != "" {
+			mergeRecreatedVersion(mainDiff, dimension)
+
+			continue
 		}
 
+		if dimension.label == kubernetesLabel && dimension.pinnedVersion != "" &&
+			waitsForAutoscalerNodes(
+				cmd.ErrOrStderr(), upgrader, current, dimension.pinnedVersion,
+			) {
+			continue
+		}
+
+		dimension.supported = supportedVersions(
+			cmd.ErrOrStderr(), upgrader, current, dimension.label,
+		)
+
 		target := mergeDimensionDrift(cmd, mainDiff, resolver, dimension)
-		if target != "" && dimension.label == distributionLabel &&
-			upgradesDistributionInPlace(upgrader) {
+		if target == "" || dimension.label != distributionLabel {
+			continue
+		}
+
+		recreated = dimension.category == clusterupdate.ChangeCategoryRecreateRequired
+
+		if upgradesDistributionInPlace(upgrader) {
 			planned := *current
 			planned.DistributionVersion = target
 			current = &planned
 		}
 	}
+}
+
+// mergeRecreatedVersion reports the version that recreating the cluster gives it, which can also be
+// an older one.
+func mergeRecreatedVersion(mainDiff *clusterupdate.UpdateResult, dimension versionDimension) {
+	if versionsEqual(dimension.currentVersion, dimension.recreatedVersion) {
+		return
+	}
+
+	dimension.category = clusterupdate.ChangeCategoryRecreateRequired
+	appendVersionChange(
+		mainDiff, dimension, dimension.recreatedVersion, "version the recreated cluster gets",
+	)
 }
 
 // loadVersionUpgrader creates a provisioner for the configured cluster and, when
@@ -137,11 +184,6 @@ func versionDimensions(
 	upgrader clusterupdate.Upgrader,
 	current *clusterupdate.VersionInfo,
 ) []versionDimension {
-	kubePin := strings.TrimSpace(ctx.ClusterCfg.Spec.Cluster.KubernetesVersion)
-	if kubePin == "" {
-		kubePin = strings.TrimSpace(upgrader.PinnedKubernetesVersion())
-	}
-
 	planner, _ := upgrader.(clusterupdate.KubernetesUpgradePlanner)
 	imagePlanner, _ := upgrader.(clusterupdate.DistributionImagePlanner)
 
@@ -154,17 +196,19 @@ func versionDimensions(
 			pinnedVersion:  upgrader.PinnedDistributionVersion(),
 			category:       versionUpgradeCategory(ctx, upgrader, distributionLabel),
 			imagePlanner:   imagePlanner,
+			upgrader:       upgrader,
 			clusterName:    resolveClusterNameFromContext(ctx),
 		},
 		{
-			label:          "Kubernetes",
-			imageRef:       upgrader.KubernetesImageRef(),
-			currentVersion: current.KubernetesVersion,
-			suffix:         upgrader.VersionSuffix(),
-			pinnedVersion:  kubePin,
-			category:       versionUpgradeCategory(ctx, upgrader, "Kubernetes"),
-			planner:        planner,
-			supported:      supportedKubernetesVersions(upgrader, current),
+			label:            kubernetesLabel,
+			imageRef:         upgrader.KubernetesImageRef(),
+			currentVersion:   current.KubernetesVersion,
+			suffix:           upgrader.VersionSuffix(),
+			pinnedVersion:    pinnedKubernetesVersion(ctx, upgrader),
+			category:         versionUpgradeCategory(ctx, upgrader, kubernetesLabel),
+			planner:          planner,
+			recreatedVersion: recreatedKubernetesVersion(ctx, upgrader),
+			upgrader:         upgrader,
 		},
 	}
 }
@@ -189,6 +233,16 @@ func mergeDimensionDrift(
 	if versionsEqual(dimension.currentVersion, target) {
 		mergeDistributionImageDrift(cmd, mainDiff, dimension)
 
+		return ""
+	}
+
+	if reportSkippedUpgrade(
+		cmd.Context(),
+		cmd.ErrOrStderr(),
+		dimension.upgrader,
+		dimension.label,
+		target,
+	) {
 		return ""
 	}
 
@@ -223,13 +277,19 @@ func mergeDistributionImageDrift(
 	}
 
 	if changed {
-		mainDiff.RebootRequired = append(mainDiff.RebootRequired, clusterupdate.Change{
-			Field:    "distribution.image",
-			OldValue: "running boot image",
-			NewValue: "configured boot image",
-			Category: clusterupdate.ChangeCategoryRebootRequired,
-			Reason:   "boot image differs at the same distribution version",
-		})
+		mainDiff.RebootRequired = append(mainDiff.RebootRequired, distributionImageChange())
+	}
+}
+
+// distributionImageChange describes a new boot image at an unchanged distribution version.
+func distributionImageChange() clusterupdate.Change {
+	return clusterupdate.Change{
+		Field:    "distribution.image",
+		OldValue: "running boot image",
+		NewValue: "configured boot image",
+		Category: clusterupdate.ChangeCategoryRebootRequired,
+		Reason: "boot image differs at the same distribution version, or an earlier rollout of " +
+			"it is not finished",
 	}
 }
 
@@ -287,7 +347,27 @@ func resolveDimensionTarget(
 		return normalizeVersionTag(dimension.pinnedVersion), pinnedViaConfigurationReason, true
 	}
 
+	return latestDimensionTarget(cmd, resolver, dimension)
+}
+
+// latestDimensionTarget returns the newest version from the OCI registry that the cluster can
+// be upgraded to.
+func latestDimensionTarget(
+	cmd *cobra.Command,
+	resolver versionresolver.Resolver,
+	dimension versionDimension,
+) (string, string, bool) {
 	if dimension.imageRef == "" {
+		return "", "", false
+	}
+
+	if reportSkippedUpgrade(
+		cmd.Context(),
+		cmd.ErrOrStderr(),
+		dimension.upgrader,
+		dimension.label,
+		dimension.currentVersion,
+	) {
 		return "", "", false
 	}
 
@@ -309,7 +389,7 @@ func resolveDimensionTarget(
 		return "", "", false
 	}
 
-	return path[len(path)-1].Version.Original, "latest supported version", true
+	return path[len(path)-1].Version.Original, latestVersionReason, true
 }
 
 // appendVersionChange records a version drift as a Change in the appropriate
@@ -326,6 +406,7 @@ func appendVersionChange(
 		NewValue: target,
 		Category: dimension.category,
 		Reason:   "version reconciliation (" + reason + ")",
+		Steps:    dimension.steps,
 	}
 
 	switch change.Category {

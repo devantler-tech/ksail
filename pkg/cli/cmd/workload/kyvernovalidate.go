@@ -12,7 +12,9 @@ import (
 	"github.com/devantler-tech/ksail/v7/pkg/svc/gitops/kyvernopolicy"
 	policiesv1beta1 "github.com/kyverno/api/api/policies.kyverno.io/v1beta1"
 	kyvernov1 "github.com/kyverno/kyverno/api/kyverno/v1"
+	kyvernov2 "github.com/kyverno/kyverno/api/kyverno/v2"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/client-go/tools/cache"
 )
 
 // ErrKyvernoPolicyViolation is returned when a rendered document fails a Kyverno
@@ -40,7 +42,13 @@ const kyvernoPoliciesFlagDescription = "Evaluate the source's own Kyverno Cluste
 	"ClusterPolicy and ValidatingPolicy any other kustomization renders (its own copy of " +
 	"a same-named policy wins); a namespaced Policy or NamespacedValidatingPolicy applies " +
 	"only within the kustomization that renders it, loose YAML files are not evaluated, and other " +
-	"policies.kyverno.io kinds are not supported. When the tree renders Flux Kustomizations " +
+	"policies.kyverno.io kinds are not supported. A policies.kyverno.io PolicyException that any " +
+	"kustomization renders, in whichever namespace, exempts what its matchConditions select from " +
+	"the ValidatingPolicy or NamespacedValidatingPolicy it names, and the exempt resources are " +
+	"listed; one that cannot be decided offline exempts nothing, but turns the failure into a " +
+	"warning. A kyverno.io/v2 PolicyException with resource-only matching exempts the matched " +
+	"resources from the classic rules it names. Exceptions that require other inputs are reported " +
+	"and do not exempt any resource. When the tree renders Flux Kustomizations " +
 	"reading its own flux-system source, admission follows them: each one's spec.path (resolved " +
 	"against the Git top level for a GitRepository, otherwise against the source directory) is " +
 	"built the way Flux builds it (its targetNamespace, patches, images and components merged into " +
@@ -113,9 +121,8 @@ func evaluateKyvernoDocuments(
 	}
 
 	docs := decodeDocuments(data)
-	warnUnsupportedMutatingPolicies(docs, source, sink, attribution)
 
-	split, err := splitKyvernoPolicies(docs, skipKinds)
+	split, err := prepareKyvernoDocuments(docs, skipKinds, source, sink, attribution)
 	if err != nil {
 		return fmt.Errorf("%s: %w", source, err)
 	}
@@ -139,7 +146,7 @@ func evaluateKyvernoDocuments(
 		return fmt.Errorf("apply Kyverno mutations to Namespaces in %s: %w", source, err)
 	}
 
-	celEngine, err := kyvernopolicy.NewCELEngine(split.celPolicies, namespaces)
+	celEngine, err := split.celEngine(namespaces)
 	if err != nil {
 		return fmt.Errorf("load Kyverno ValidatingPolicies in %s: %w", source, err)
 	}
@@ -152,26 +159,62 @@ func evaluateKyvernoDocuments(
 	}
 
 	if len(blocking) > 0 {
-		return fmt.Errorf("%w:\n  %s", ErrKyvernoPolicyViolation, strings.Join(blocking, "\n  "))
+		return kyvernoAdmissionErrors(blocking)
 	}
 
 	return nil
 }
 
-// warnUnsupportedMutatingPolicies names the policies whose mutations are never
-// applied offline, whether or not their kustomization has anything to validate.
-func warnUnsupportedMutatingPolicies(
+func prepareKyvernoDocuments(
+	docs []map[string]any,
+	skipKinds []string,
+	source string,
+	sink *celViolationSink,
+	attribution map[string]string,
+) (kyvernoSplit, error) {
+	err := warnUnsupportedKyvernoDocuments(docs, source, sink, attribution)
+	if err != nil {
+		return kyvernoSplit{}, err
+	}
+
+	return splitKyvernoPolicies(docs, skipKinds)
+}
+
+// warnUnsupportedKyvernoDocuments names policies and exceptions whose effects
+// are not applied offline, even if their kustomization has no targets. An invalid
+// classic exception is an input error, just as an invalid CEL exception is.
+func warnUnsupportedKyvernoDocuments(
 	docs []map[string]any,
 	source string,
 	sink *celViolationSink,
 	attribution map[string]string,
-) {
+) error {
 	for _, doc := range docs {
-		if violation, found := kyvernopolicy.UnsupportedMutatingPolicy(doc); found {
+		violation, found := kyvernopolicy.UnsupportedMutatingPolicy(doc)
+		if kyvernopolicy.IsClassicPolicyException(doc) {
+			exception, err := kyvernopolicy.DecodeClassicPolicyException(doc)
+			if err != nil {
+				return fmt.Errorf("load classic Kyverno PolicyException: %w", err)
+			}
+
+			if reason := kyvernopolicy.ClassicExceptionLimitation(exception); reason != "" {
+				violation = kyvernopolicy.Violation{
+					Policy: cache.MetaObjectToName(exception).
+						String(),
+					Message:     reason,
+					Unsupported: true,
+				}
+				found = true
+			}
+		}
+
+		if found {
 			described := describeKyvernoViolation(violation, doc, source, attribution)
 			sink.addKyverno(violation, doc, source, described)
 		}
 	}
+
+	return nil
 }
 
 // skippedNamespaceWarner records the mutations that could not be applied to this
@@ -198,7 +241,10 @@ func skippedNamespaceWarner(
 func newKyvernoEngine(
 	split kyvernoSplit, apiCallResponses kyvernopolicy.APICallResponses,
 ) *kyvernopolicy.Engine {
-	options := []kyvernopolicy.EngineOption{kyvernopolicy.WithUnappliedPolicies(split.unapplied)}
+	options := []kyvernopolicy.EngineOption{
+		kyvernopolicy.WithUnappliedPolicies(split.unapplied),
+		kyvernopolicy.WithClassicPolicyExceptions(split.classicExceptions),
+	}
 	if apiCallResponses != nil {
 		options = append(options, kyvernopolicy.WithAPICallResponses(apiCallResponses))
 	}
@@ -227,6 +273,12 @@ func evaluateKyvernoTargets(
 		}
 
 		for _, violation := range violations {
+			if violation.ExemptedBy != "" {
+				sink.addExemption(violation, doc)
+
+				continue
+			}
+
 			described := describeKyvernoViolation(violation, doc, source, attribution)
 
 			if violation.Blocking {
@@ -283,11 +335,23 @@ func decodeDocuments(data []byte) []map[string]any {
 	return docs
 }
 
+// kyvernoAdmissionErrors retains individual findings for deduplication.
+type kyvernoAdmissionErrors []string
+
+func (v kyvernoAdmissionErrors) Error() string {
+	return fmt.Sprintf("%s:\n  %s", ErrKyvernoPolicyViolation, strings.Join(v, "\n  "))
+}
+
+func (v kyvernoAdmissionErrors) Unwrap() error {
+	return ErrKyvernoPolicyViolation
+}
+
 // admittedOutput is what the cluster is asked to admit from one folder, and the
 // requester that applies it, which is nil when it is unknown.
 type admittedOutput struct {
-	data     []byte
-	identity *kyvernopolicy.Identity
+	directory string
+	data      []byte
+	identity  *kyvernopolicy.Identity
 }
 
 // admitNamespaces returns the Namespaces of output as the cluster stores them, after
@@ -295,7 +359,7 @@ type admittedOutput struct {
 func (output admittedOutput) admitNamespaces(
 	ctx context.Context,
 	docs []map[string]any,
-	policies []sharedClusterPolicy,
+	policies []kyvernoPolicyDocument,
 	apiCallResponses kyvernopolicy.APICallResponses,
 ) ([]map[string]any, error) {
 	split, err := splitKyvernoPolicies(docs, nil)
@@ -326,7 +390,7 @@ func (output admittedOutput) admitNamespaces(
 func sharedNamespaces(
 	ctx context.Context,
 	outputs []admittedOutput,
-	policies []sharedClusterPolicy,
+	policies []kyvernoPolicyDocument,
 	apiCallResponses kyvernopolicy.APICallResponses,
 ) []map[string]any {
 	rendered, admitted := namespaceVariants{}, namespaceVariants{}
@@ -434,46 +498,89 @@ func importedNamespaces(docs, shared []map[string]any) []map[string]any {
 // sharedClusterPolicies).
 type kyvernoShared struct {
 	namespaces []map[string]any
-	policies   []sharedClusterPolicy
+	policies   []kyvernoPolicyDocument
 }
 
-// sharedClusterPolicy is one decoded cluster-scoped Kyverno policy, keyed by kind
-// and name. Exactly one of classic, cel and unapplied is set.
-type sharedClusterPolicy struct {
-	key     string
-	classic kyvernov1.PolicyInterface
-	cel     policiesv1beta1.ValidatingPolicyLike
+// kyvernoPolicyDocument holds one decoded Kyverno policy or exception. For
+// policies and exceptions shared across outputs, key identifies duplicates.
+type kyvernoPolicyDocument struct {
+	key              string
+	classic          kyvernov1.PolicyInterface
+	cel              policiesv1beta1.ValidatingPolicyLike
+	exception        *policiesv1beta1.PolicyException
+	classicException *kyvernov2.PolicyException
 	// unapplied is a mutating policy that is not applied offline.
 	unapplied map[string]any
 }
 
+func decodeKyvernoPolicyDocument(doc map[string]any) (kyvernoPolicyDocument, error) {
+	var (
+		policy kyvernoPolicyDocument
+		err    error
+		kind   string
+	)
+
+	switch {
+	case kyvernopolicy.IsPolicy(doc):
+		policy.classic, err = kyvernopolicy.DecodePolicy(doc)
+		kind = "Kyverno policy"
+	case kyvernopolicy.IsValidatingPolicy(doc):
+		policy.cel, err = kyvernopolicy.DecodeValidatingPolicy(doc)
+		kind = "Kyverno ValidatingPolicy"
+	case kyvernopolicy.IsClusterMutatingPolicy(doc):
+		policy.unapplied = doc
+	case kyvernopolicy.IsPolicyException(doc):
+		policy.exception, err = kyvernopolicy.DecodePolicyException(doc)
+		kind = "Kyverno PolicyException"
+	case kyvernopolicy.IsClassicPolicyException(doc):
+		policy.classicException, err = kyvernopolicy.DecodeClassicPolicyException(doc)
+		kind = "classic Kyverno PolicyException"
+	}
+
+	if err != nil {
+		return kyvernoPolicyDocument{}, fmt.Errorf("load %s: %w", kind, err)
+	}
+
+	return policy, nil
+}
+
 // clusterPolicyKey identifies a cluster-scoped policy document by kind and name,
-// the identity a cluster stores it under. ok is false for any other document.
+// and an exception by its namespace too, the identity a cluster stores it under. ok
+// is false for any other document.
 func clusterPolicyKey(doc map[string]any) (string, bool) {
-	if !kyvernopolicy.IsClusterScopedPolicy(doc) && !kyvernopolicy.IsClusterMutatingPolicy(doc) {
+	object := unstructured.Unstructured{Object: doc}
+	if kyvernopolicy.IsClassicPolicyException(doc) {
+		return "kyverno.io/PolicyException/" + object.GetNamespace() + "/" + object.GetName(), true
+	}
+
+	if !kyvernopolicy.IsClusterScopedPolicy(doc) &&
+		!kyvernopolicy.IsClusterMutatingPolicy(doc) && !kyvernopolicy.IsPolicyException(doc) {
 		return "", false
 	}
 
-	kind, _ := doc["kind"].(string)
-	name, _, _ := unstructured.NestedString(doc, "metadata", "name")
+	name := object.GetName()
+	if kyvernopolicy.IsPolicyException(doc) {
+		name = object.GetNamespace() + "/" + name
+	}
 
-	return kind + "/" + name, true
+	return object.GetKind() + "/" + name, true
 }
 
 // sharedClusterPolicies collects the cluster-scoped Kyverno policies —
 // ClusterPolicy, ValidatingPolicy and MutatingPolicy — rendered across every kustomization's
 // output. A cluster-scoped policy governs every namespace once applied, so it
 // applies to documents whichever kustomization delivers them: a policy shipped by
-// an infrastructure layer must still catch a workload in an apps layer.
+// an infrastructure layer must still catch a workload in an apps layer. A
+// PolicyException reaches as far as the policy it names, so it is collected too.
 //
 // When two outputs render a policy of the same kind and name, the first output
 // (in the order given) supplies it. A policy that does not decode is left out:
 // the kustomization that renders it fails on it in its own evaluation, so the
 // run cannot report clean.
-func sharedClusterPolicies(outputs []admittedOutput) []sharedClusterPolicy {
+func sharedClusterPolicies(outputs []admittedOutput) []kyvernoPolicyDocument {
 	seen := map[string]struct{}{}
 
-	var shared []sharedClusterPolicy
+	var shared []kyvernoPolicyDocument
 
 	for _, output := range outputs {
 		for _, doc := range decodeDocuments(output.data) {
@@ -486,23 +593,12 @@ func sharedClusterPolicies(outputs []admittedOutput) []sharedClusterPolicy {
 				continue
 			}
 
-			entry := sharedClusterPolicy{key: key}
-
-			var err error
-
-			switch {
-			case kyvernopolicy.IsPolicy(doc):
-				entry.classic, err = kyvernopolicy.DecodePolicy(doc)
-			case kyvernopolicy.IsClusterMutatingPolicy(doc):
-				entry.unapplied = doc
-			default:
-				entry.cel, err = kyvernopolicy.DecodeValidatingPolicy(doc)
-			}
-
+			entry, err := decodeKyvernoPolicyDocument(doc)
 			if err != nil {
 				continue
 			}
 
+			entry.key = key
 			seen[key] = struct{}{}
 
 			shared = append(shared, entry)
@@ -512,12 +608,12 @@ func sharedClusterPolicies(outputs []admittedOutput) []sharedClusterPolicy {
 	return shared
 }
 
-// addSharedClusterPolicies adds every shared cluster-scoped policy that docs does
-// not render itself, so a kustomization's own copy of a policy always wins and no
+// addSharedClusterPolicies adds every shared cluster-scoped policy and exception
+// that docs does not render itself, so a kustomization's own copy always wins and no
 // policy is applied twice.
 func (s *kyvernoSplit) addSharedClusterPolicies(
 	docs []map[string]any,
-	shared []sharedClusterPolicy,
+	shared []kyvernoPolicyDocument,
 ) {
 	if len(shared) == 0 {
 		return
@@ -532,18 +628,24 @@ func (s *kyvernoSplit) addSharedClusterPolicies(
 	}
 
 	for _, policy := range shared {
-		if _, rendered := own[policy.key]; rendered {
-			continue
+		if _, rendered := own[policy.key]; !rendered {
+			s.addPolicy(policy)
 		}
+	}
+}
 
-		switch {
-		case policy.classic != nil:
-			s.policies = append(s.policies, policy.classic)
-		case policy.unapplied != nil:
-			s.unapplied = append(s.unapplied, policy.unapplied)
-		default:
-			s.celPolicies = append(s.celPolicies, policy.cel)
-		}
+func (s *kyvernoSplit) addPolicy(policy kyvernoPolicyDocument) {
+	switch {
+	case policy.classic != nil:
+		s.policies = append(s.policies, policy.classic)
+	case policy.cel != nil:
+		s.celPolicies = append(s.celPolicies, policy.cel)
+	case policy.unapplied != nil:
+		s.unapplied = append(s.unapplied, policy.unapplied)
+	case policy.exception != nil:
+		s.exceptions = append(s.exceptions, policy.exception)
+	case policy.classicException != nil:
+		s.classicExceptions = append(s.classicExceptions, policy.classicException)
 	}
 }
 
@@ -552,53 +654,47 @@ func (s *kyvernoSplit) addSharedClusterPolicies(
 type kyvernoSplit struct {
 	policies    []kyvernov1.PolicyInterface
 	celPolicies []policiesv1beta1.ValidatingPolicyLike
+	// exceptions exempt documents from celPolicies.
+	exceptions        []*policiesv1beta1.PolicyException
+	classicExceptions []*kyvernov2.PolicyException
 	// unapplied holds the mutating policies that are not applied offline.
 	unapplied []map[string]any
 	targets   []map[string]any
 }
 
-// splitKyvernoPolicies separates the Kyverno policies in docs, classic and CEL,
-// from the documents to evaluate against them, dropping skipped kinds from the
-// latter.
-func splitKyvernoPolicies(docs []map[string]any, skipKinds []string) (kyvernoSplit, error) {
-	skip := make(map[string]struct{}, len(skipKinds))
-	for _, kind := range skipKinds {
-		skip[kind] = struct{}{}
+// celEngine returns an engine for the CEL policies and the exceptions from them.
+func (s *kyvernoSplit) celEngine(
+	namespaces []map[string]any,
+) (*kyvernopolicy.CELEngine, error) {
+	engine, err := kyvernopolicy.NewCELEngine(s.celPolicies, namespaces, s.exceptions...)
+	if err != nil {
+		return nil, fmt.Errorf("prepare ValidatingPolicies: %w", err)
 	}
 
+	return engine, nil
+}
+
+// splitKyvernoPolicies separates the Kyverno policies in docs, classic and CEL,
+// from the documents to evaluate against them, dropping skipped kinds from the
+// latter. A policy may govern who may write an exception, so an exception is one of
+// those documents too.
+func splitKyvernoPolicies(docs []map[string]any, skipKinds []string) (kyvernoSplit, error) {
 	var split kyvernoSplit
 
 	for _, doc := range docs {
-		if kyvernopolicy.IsPolicy(doc) {
-			policy, err := kyvernopolicy.DecodePolicy(doc)
-			if err != nil {
-				return kyvernoSplit{}, fmt.Errorf("load Kyverno policy: %w", err)
-			}
+		policy, err := decodeKyvernoPolicyDocument(doc)
+		if err != nil {
+			return kyvernoSplit{}, err
+		}
 
-			split.policies = append(split.policies, policy)
+		split.addPolicy(policy)
 
+		if policy.classic != nil || policy.cel != nil {
 			continue
 		}
 
-		if kyvernopolicy.IsValidatingPolicy(doc) {
-			policy, err := kyvernopolicy.DecodeValidatingPolicy(doc)
-			if err != nil {
-				return kyvernoSplit{}, fmt.Errorf("load Kyverno ValidatingPolicy: %w", err)
-			}
-
-			split.celPolicies = append(split.celPolicies, policy)
-
+		if kind, _ := doc["kind"].(string); slices.Contains(skipKinds, kind) {
 			continue
-		}
-
-		if kyvernopolicy.IsClusterMutatingPolicy(doc) {
-			split.unapplied = append(split.unapplied, doc)
-		}
-
-		if kind, _ := doc["kind"].(string); kind != "" {
-			if _, skipped := skip[kind]; skipped {
-				continue
-			}
 		}
 
 		split.targets = append(split.targets, doc)

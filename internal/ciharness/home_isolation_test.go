@@ -21,14 +21,18 @@ type homeGuardCase struct {
 
 const (
 	homeGuardFirstShard = "test\n-count=1\n-json\n" +
+		"github.com/devantler-tech/ksail/v7/pkg/svc/provisioner/cluster/talos\n" +
+		"github.com/devantler-tech/ksail/v7/pkg/cli/cmd/workload\n" +
 		"github.com/devantler-tech/ksail/v7/internal/ciharness\n" +
 		"github.com/devantler-tech/ksail/v7/pkg/client/oci\n"
 	homeGuardSecondShard = "test\n-count=1\n-json\n" +
-		"github.com/devantler-tech/ksail/v7/internal/gonotices\n" +
+		"github.com/devantler-tech/ksail/v7/pkg/client/kubescape\n" +
 		"github.com/devantler-tech/ksail/v7/pkg/cli/cmd/cluster\n" +
+		"github.com/devantler-tech/ksail/v7/internal/gonotices\n" +
+		"github.com/devantler-tech/ksail/v7/pkg/cli/cmd/tenant\n" +
 		"github.com/devantler-tech/ksail/v7/pkg/client/docker\n" +
 		"github.com/devantler-tech/ksail/v7/pkg/client/helm\n" +
-		"github.com/devantler-tech/ksail/v7/pkg/client/kubescape\n"
+		"github.com/devantler-tech/ksail/v7/pkg/svc/provider\n"
 )
 
 // TestHomeIsolationGuardWorkflow executes the actual workflow fence. A failed command must not
@@ -119,6 +123,70 @@ func TestHomeIsolationGuardBuildResourceDiagnostics(t *testing.T) {
 	}
 }
 
+// TestHomeIsolationGuardNetworkDiagnostics names a failed test that met a network error, and only
+// that test. A download that the stored schemas refuse gets other advice: a rerun cannot help.
+func TestHomeIsolationGuardNetworkDiagnostics(t *testing.T) {
+	t.Parallel()
+
+	workflow := readCIWorkflow(t, ".github/workflows/ci.yaml")
+	step := findHarnessStep(t, workflow.Jobs["home-isolation"].Steps,
+		"🏠 Verify tests never touch the real home directory")
+
+	for _, test := range []struct{ class, diagnostic string }{
+		{
+			"network",
+			"Network error in a failed test, a rerun may pass: " +
+				"github.com/devantler-tech/ksail/v7/internal/ciharness/TestIsolationProbe\n",
+		},
+		{
+			"refused-download",
+			"Refused download in a failed test, a rerun will fail too. Store the missing schema, " +
+				"see internal/testutil/schemacache/testdata/README.md: " +
+				"github.com/devantler-tech/ksail/v7/internal/ciharness/TestIsolationProbe\n",
+		},
+		{
+			"network-elsewhere",
+			"Failed test function: github.com/devantler-tech/ksail/v7/internal/ciharness/TestIsolationProbe",
+		},
+	} {
+		t.Run(test.class, func(t *testing.T) {
+			t.Parallel()
+
+			exerciseHomeIsolationGuard(t, step.Run, homeGuardCase{
+				name: test.class, exitCode: 1, wantFailure: true, failureClass: test.class,
+				diagnostic: test.diagnostic,
+			})
+		})
+	}
+}
+
+// TestHomeIsolationGuardFailureCauses reports where and how a test failed, without its output.
+// Go names no failed test after a timeout, so the guard finds the one that was running.
+func TestHomeIsolationGuardFailureCauses(t *testing.T) {
+	t.Parallel()
+
+	workflow := readCIWorkflow(t, ".github/workflows/ci.yaml")
+	step := findHarnessStep(t, workflow.Jobs["home-isolation"].Steps,
+		"🏠 Verify tests never touch the real home directory")
+
+	for _, test := range []struct{ class, cause string }{
+		{"cause-assertion", "probe_test.go:12"},
+		{"cause-refused", "connection refused, probe_test.go:12"},
+		{"cause-timeout", "timed out, probe_test.go:12"},
+	} {
+		t.Run(test.class, func(t *testing.T) {
+			t.Parallel()
+
+			exerciseHomeIsolationGuard(t, step.Run, homeGuardCase{
+				name: test.class, exitCode: 1, wantFailure: true, failureClass: test.class,
+				diagnostic: "Cause of a failed test: " +
+					"github.com/devantler-tech/ksail/v7/internal/ciharness/TestIsolationProbe: " +
+					test.cause + "\n",
+			})
+		})
+	}
+}
+
 // TestHomeIsolationGuardRepeatedFailures preserves distinct later failures within the annotation budget.
 func TestHomeIsolationGuardRepeatedFailures(t *testing.T) {
 	t.Parallel()
@@ -146,6 +214,7 @@ func TestHomeIsolationGuardPackageShards(t *testing.T) {
 		"matrix":    map[string]any{"shard": []any{0, 1}},
 	}, job.Strategy)
 	assert.Equal(t, "${{ matrix.shard }}", step.Env["HOME_ISOLATION_SHARD"])
+	assert.Equal(t, "0", step.Env["CGO_ENABLED"], "the tests must link like the released program")
 
 	for shard, want := range []string{homeGuardFirstShard, homeGuardSecondShard} {
 		command, fixture := homeIsolationGuardCommand(t, step.Run, "", "", 0)
@@ -153,6 +222,7 @@ func TestHomeIsolationGuardPackageShards(t *testing.T) {
 
 		output, err := command.CombinedOutput()
 		require.NoError(t, err, "%s", output)
+		assert.Contains(t, string(output), "build (incl. link and vet) 8s, execution 5s")
 
 		directory, err := os.OpenRoot(fixture)
 		require.NoError(t, err)
@@ -250,9 +320,10 @@ func assertHomeFailureClasses(t *testing.T, output, failureClass string) {
 	wantCounts := []int{0, 0, 0}
 
 	switch failureClass {
-	case "package":
+	case "package", "cause-timeout":
 		wantCounts[0] = 1
-	case "test":
+	case "test", "network", "network-elsewhere", "refused-download",
+		"cause-assertion", "cause-refused":
 		wantCounts[1] = 1
 	case "build", "resource-disk", "resource-disk-uppercase", "resource-quota",
 		"resource-memory", "resource-killed", "resource-process":
@@ -266,6 +337,27 @@ func assertHomeFailureClasses(t *testing.T, output, failureClass string) {
 
 	assert.Equal(t, wantCounts, counts,
 		"only the selected distinct failure classes should be emitted: %s", output)
+
+	wantNetwork := 0
+	if failureClass == "network" {
+		wantNetwork = 1
+	}
+
+	assert.Equal(t, wantNetwork, strings.Count(output, "Network error in a failed test"),
+		"only a test that failed after a network error should be named, once: %s", output)
+
+	wantRefused := 0
+	if failureClass == "refused-download" {
+		wantRefused = 1
+	}
+
+	assert.Equal(t, wantRefused, strings.Count(output, "Refused download in a failed test"),
+		"only a test whose download was refused should be named, once: %s", output)
+
+	if strings.HasPrefix(failureClass, "cause-") {
+		assert.Equal(t, 1, strings.Count(output, "Cause of a failed test:"),
+			"only the failed test should have its cause named, once: %s", output)
+	}
 }
 
 // homeIsolationGuardCommand isolates the workflow while retaining real hashing.
@@ -354,7 +446,8 @@ case "$1" in
     fi
     printf 'github.com/devantler-tech/ksail/v7/%s\n' \
       pkg/client/kubescape internal/ciharness pkg/client/helm internal/gonotices \
-      pkg/client/docker pkg/cli/cmd/cluster pkg/client/oci
+      pkg/client/docker pkg/cli/cmd/cluster pkg/client/oci pkg/cli/cmd/tenant \
+      pkg/svc/provisioner/cluster/talos pkg/cli/cmd/workload pkg/svc/provider
     ;;
   test)
     [[ "$HOME" == "$HOME_GUARD_FIXTURE"/tmp/* ]] || {
@@ -365,7 +458,15 @@ case "$1" in
     [[ "$GOMODCACHE" == "$HOME_GUARD_FIXTURE/modules" ]]
     [[ "$GOPATH" == "$HOME_GUARD_FIXTURE/gopath" ]]
     [[ -s "$HOME/.kube/config" && -s "$HOME/.ksail/switch-history.json" ]]
-    printf '%s\n' "$@" > "$HOME_GUARD_FIXTURE/arguments"
+    [[ "$4" == "-debug-actiongraph=$HOME/actions.json" ]]
+    printf '%s\n' "$1" "$2" "$3" "${@:5}" >> "$HOME_GUARD_FIXTURE/arguments"
+    cat > "$HOME/actions.json" <<'JSON'
+[
+  {"Mode":"build","TimeStart":"2026-01-01T00:00:00Z","TimeDone":"2026-01-01T00:00:06Z"},
+  {"Mode":"link","TimeStart":"2026-01-01T00:00:04Z","TimeDone":"2026-01-01T00:00:08Z"},
+  {"Mode":"test run","TimeStart":"2026-01-01T00:00:05Z","TimeDone":"2026-01-01T00:00:10Z"}
+]
+JSON
     case "$HOME_GUARD_MUTATION" in
       kube) printf 'changed\n' > "$HOME/.kube/config" ;;
       history) printf 'changed\n' > "$HOME/.ksail/switch-history.json" ;;
@@ -387,6 +488,53 @@ case "$1" in
             'github.com/devantler-tech/ksail/v7/internal/ciharness' 'TestIsolationProbe/PRIVATE_FIXTURE_DETAIL'
           printf '{"Action":"fail","Package":"%s","Test":"TestIsolationProbe"}\n' \
             'github.com/devantler-tech/ksail/v7/internal/ciharness'
+          ;;
+        network|refused-download)
+          address=127.0.0.1:1080
+          if [[ "$HOME_GUARD_FAILURE_CLASS" == refused-download ]]; then address=127.0.0.1:1; fi
+          for ((i = 0; i < 3; i++)); do
+            printf '{"Action":"output","Package":"%s","Test":"%s/PRIVATE_FIXTURE_DETAIL_%s","Output":"%s"}\n' \
+              'github.com/devantler-tech/ksail/v7/internal/ciharness' TestIsolationProbe "$i" \
+              "PRIVATE_FIXTURE_DETAIL giving up after 3 attempt(s): dial tcp $address: connection refused"
+            printf '{"Action":"fail","Package":"%s","Test":"TestIsolationProbe/PRIVATE_FIXTURE_DETAIL_%s"}\n' \
+              'github.com/devantler-tech/ksail/v7/internal/ciharness' "$i"
+          done
+          printf '{"Action":"fail","Package":"%s","Test":"TestIsolationProbe"}\n' \
+            'github.com/devantler-tech/ksail/v7/internal/ciharness'
+          ;;
+        network-elsewhere)
+          for test in TestPassingProbe TestIsolationProbe/PRIVATE_FIXTURE_DETAIL; do
+            printf '{"Action":"output","Package":"%s","Test":"%s","Output":"dial: i/o timeout"}\n' \
+              'github.com/devantler-tech/ksail/v7/internal/ciharness' "$test"
+            printf '{"Action":"pass","Package":"%s","Test":"%s"}\n' \
+              'github.com/devantler-tech/ksail/v7/internal/ciharness' "$test"
+          done
+          printf '{"Action":"fail","Package":"%s","Test":"TestIsolationProbe"}\n' \
+            'github.com/devantler-tech/ksail/v7/internal/ciharness'
+          ;;
+        cause-assertion|cause-refused|cause-timeout)
+          case "$HOME_GUARD_FAILURE_CLASS" in
+            cause-assertion) message='PRIVATE_FIXTURE_DETAIL' ;;
+            cause-refused) message='dial tcp PRIVATE_FIXTURE_DETAIL: connect: connection refused' ;;
+            cause-timeout) message='panic: test timed out after 10m0s' ;;
+          esac
+          # The passing test beside it has a place and an error too. Neither may be reported.
+          printf '{"Action":"output","Package":"%s","Test":"TestPassingProbe","Output":"%s"}\n' \
+            'github.com/devantler-tech/ksail/v7/internal/ciharness' '    passing_test.go:7: EOF\\n'
+          printf '{"Action":"pass","Package":"%s","Test":"TestPassingProbe"}\n' \
+            'github.com/devantler-tech/ksail/v7/internal/ciharness'
+          for output in "    probe_test.go:12: PRIVATE_FIXTURE_DETAIL\\n" "$message\\n"; do
+            printf '{"Action":"output","Package":"%s","Test":"%s","Output":"%s"}\n' \
+              'github.com/devantler-tech/ksail/v7/internal/ciharness' \
+              TestIsolationProbe/PRIVATE_FIXTURE_DETAIL "$output"
+          done
+          if [[ "$HOME_GUARD_FAILURE_CLASS" == cause-timeout ]]; then
+            printf '{"Action":"fail","Package":"%s"}\n' \
+              'github.com/devantler-tech/ksail/v7/internal/ciharness'
+          else
+            printf '{"Action":"fail","Package":"%s","Test":"TestIsolationProbe/PRIVATE_FIXTURE_DETAIL"}\n' \
+              'github.com/devantler-tech/ksail/v7/internal/ciharness'
+          fi
           ;;
         build)
           printf '{"Action":"fail","Package":"%s","FailedBuild":"%s"}\n' \

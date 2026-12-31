@@ -6,11 +6,11 @@
 
 /* Typography */
 :root {
-  --sl-font: "Hanken Grotesque", -apple-system, blinkmacsystemfont, "Segoe UI", roboto, helvetica, arial, sans-serif;
-  --sl-font-mono: "JetBrains Mono", ui-monospace, sfmono-regular, menlo, consolas, monospace;
+  --sl-font: -apple-system, blinkmacsystemfont, "Segoe UI", roboto, helvetica, arial, sans-serif;
+  --sl-font-mono: "JetBrains Mono Variable", ui-monospace, sfmono-regular, menlo, consolas, monospace;
 
   /* Distinctive display face for headings and the hero. */
-  --ksail-font-display: "Bricolage Grotesque", var(--sl-font);
+  --ksail-font-display: "Bricolage Grotesque Variable", var(--sl-font);
 
   /* Brand accents, theme-independent. */
   --ksail-cyan: #2ec4e6;
@@ -358,4 +358,21 @@ footer {
   margin: 1.5rem auto;
   border-radius: 10px;
   box-shadow: 0 8px 24px rgb(0 0 0 / 30%);
+}
+
+/* A touch screen always shows the copy button. Keep it in the title bar, off the commands. */
+@media (hover: none) {
+  .expressive-code .frame.is-terminal .copy {
+    inset-block-start: 1px;
+    inset-inline-end: 0.25rem;
+  }
+
+  .expressive-code .frame.is-terminal .copy button {
+    width: 2rem;
+    height: 2rem;
+  }
+
+  .expressive-code .frame.is-terminal .copy button::before {
+    border: none;
+  }
 }

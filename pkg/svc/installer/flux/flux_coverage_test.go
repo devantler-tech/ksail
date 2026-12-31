@@ -164,14 +164,21 @@ func TestSetupInstance_LoadRESTConfigError(t *testing.T) {
 
 //nolint:paralleltest // Mutates shared test seams exposed by export_test.go.
 func TestWaitForFluxReady_LoadRESTConfigError(t *testing.T) {
-	restoreREST := fluxinstaller.SetLoadRESTConfig(func(_, _ string) (*rest.Config, error) {
-		return nil, errors.New("no config")
-	})
+	usedContext := ""
+
+	restoreREST := fluxinstaller.SetLoadRESTConfig(
+		func(_, kubeContext string) (*rest.Config, error) {
+			usedContext = kubeContext
+
+			return nil, errors.New("no config")
+		},
+	)
 	defer restoreREST()
 
-	err := fluxinstaller.WaitForFluxReady(context.Background(), "")
+	err := fluxinstaller.WaitForFluxReady(context.Background(), "", "admin@managed")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "no config")
+	assert.Equal(t, "admin@managed", usedContext)
 }
 
 //nolint:paralleltest // Mutates shared test seams exposed by export_test.go.
@@ -182,7 +189,7 @@ func TestWaitForFluxReady_NilContext(t *testing.T) {
 	defer restoreREST()
 
 	//nolint:staticcheck // intentionally passing nil context to test nil-guard
-	err := fluxinstaller.WaitForFluxReady(nil, "")
+	err := fluxinstaller.WaitForFluxReady(nil, "", "")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "no config")
 }
@@ -387,6 +394,28 @@ func TestPollUntilReady_ErrorPropagation(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "timed out")
 	assert.Contains(t, err.Error(), "transient failure")
+}
+
+func TestPollUntilReady_ForgetsAnErrorThatWentAway(t *testing.T) {
+	t.Parallel()
+
+	checkErr := errors.New("refused at first")
+	calls := 0
+
+	err := fluxinstaller.PollUntilReady(
+		context.Background(), 50*time.Millisecond, 10*time.Millisecond, "test-resource",
+		func() (bool, error) {
+			calls++
+			if calls == 1 {
+				return false, checkErr
+			}
+
+			return false, nil
+		},
+	)
+
+	require.ErrorIs(t, err, context.DeadlineExceeded)
+	require.NotErrorIs(t, err, checkErr)
 }
 
 func TestPollUntilReady_BecomesReadyAfterRetries(t *testing.T) {

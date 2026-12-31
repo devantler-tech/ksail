@@ -23,6 +23,7 @@ import (
 	"github.com/devantler-tech/ksail/v7/pkg/svc/eksidentity"
 	clusterprovisioner "github.com/devantler-tech/ksail/v7/pkg/svc/provisioner/cluster"
 	"github.com/devantler-tech/ksail/v7/pkg/svc/provisioner/cluster/clustererr"
+	k3dprovisioner "github.com/devantler-tech/ksail/v7/pkg/svc/provisioner/cluster/k3d"
 	talosprovisioner "github.com/devantler-tech/ksail/v7/pkg/svc/provisioner/cluster/talos"
 	"github.com/devantler-tech/ksail/v7/pkg/svc/state"
 	"github.com/spf13/cobra"
@@ -207,7 +208,7 @@ func resolveAWSRegion(
 // ResolveClusterInfo resolves the cluster name, provider, and kubeconfig from flags, config, or kubeconfig.
 // Priority for cluster name: flag > config > kubeconfig context.
 // Priority for provider: flag > config > default (Docker).
-// Priority for kubeconfig: flag > env (KUBECONFIG) > config > default (~/.kube/config).
+// Priority for kubeconfig: flag > config > env (KUBECONFIG) > default (~/.kube/config).
 //
 // When cmd is non-nil, the --config persistent flag is honored for config loading.
 //
@@ -313,6 +314,10 @@ func loadConfig(
 	})
 	if err != nil {
 		return nil, nil, fmt.Errorf("load cluster config: %w", err)
+	}
+
+	if cmd != nil {
+		cfgManager.WarnUnknownKeys(cmd)
 	}
 
 	if cfg == nil || !cfgManager.IsConfigFileFound() {
@@ -864,16 +869,23 @@ func (p *kubernetesCleanupProvisioner) Create(_ context.Context, _ string) error
 }
 
 func (p *kubernetesCleanupProvisioner) Delete(ctx context.Context, _ string) error {
+	var guardErr error
+
 	// Try all known namespace prefixes used by nested cluster provisioners:
 	// - "ksail-" for DinD-based Kind-on-Kubernetes
 	// - "k3k-" for k3k-based K3s-on-Kubernetes
 	// - "vcluster-" for vCluster-on-Kubernetes (Helm driver)
 	for _, prefix := range []string{namespaceKsailPrefix, namespaceK3kPrefix, namespaceVClusterPrefix} {
 		namespaceName := prefix + p.clusterName
-		err := p.verifyAndDeleteNamespace(ctx, namespaceName)
-		//nolint:wsl
+
+		deleted, err := p.verifyAndDeleteNamespace(ctx, namespaceName)
 		if err != nil {
 			return err
+		}
+
+		if deleted && prefix == namespaceK3kPrefix {
+			// The namespace delete does not reach the guard, which belongs to the whole host.
+			guardErr = k3dprovisioner.DeletePrivilegedPodGuard(ctx, p.clientset, p.clusterName)
 		}
 	}
 
@@ -887,6 +899,11 @@ func (p *kubernetesCleanupProvisioner) Delete(ctx context.Context, _ string) err
 	for _, prefix := range []string{"kind-", namespaceK3kPrefix, namespaceVClusterPrefix, "admin@", "kwok-"} {
 		contextName := prefix + p.clusterName
 		_ = k8s.CleanupKubeconfig(cleanupPath, contextName, contextName, contextName, io.Discard)
+	}
+
+	// The cluster is gone by now, so the kubeconfig entries go too before this is reported.
+	if guardErr != nil {
+		return fmt.Errorf("clean up host cluster: %w", guardErr)
 	}
 
 	return nil
@@ -969,18 +986,19 @@ func (p *kubernetesCleanupProvisioner) namespaceOwnership(
 }
 
 // verifyAndDeleteNamespace rechecks exact ownership before deleting. Missing or
-// unowned namespaces are left untouched; a failed ownership read stops cleanup.
+// unowned namespaces are left untouched; a failed ownership read stops cleanup. It reports whether
+// a namespace of this cluster was there and is now gone or terminating.
 func (p *kubernetesCleanupProvisioner) verifyAndDeleteNamespace(
 	ctx context.Context,
 	namespaceName string,
-) error {
+) (bool, error) {
 	owned, identity, err := p.namespaceOwnership(ctx, namespaceName)
 	if err != nil {
-		return err
+		return false, err
 	}
 
 	if !owned {
-		return nil
+		return false, nil
 	}
 
 	// List the pods while the namespace is known to be ours. Once it is gone, someone else may create
@@ -991,16 +1009,16 @@ func (p *kubernetesCleanupProvisioner) verifyAndDeleteNamespace(
 		Preconditions: identity,
 	})
 	if apierrors.IsNotFound(err) {
-		return nil
+		return true, nil
 	}
 
 	if err != nil {
-		return fmt.Errorf("delete namespace %s: %w", namespaceName, err)
+		return false, fmt.Errorf("delete namespace %s: %w", namespaceName, err)
 	}
 
 	p.stopPods(ctx, pods)
 
-	return nil
+	return true, nil
 }
 
 // listPods returns the pods in a namespace, or none when the host does not answer in time.

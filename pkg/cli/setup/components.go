@@ -94,7 +94,7 @@ type InstallerFactories struct {
 	) error
 	// WaitForFluxReady waits for the FluxInstance to be ready.
 	// Call after pushing OCI artifacts.
-	WaitForFluxReady func(ctx context.Context, kubeconfig string) error
+	WaitForFluxReady func(ctx context.Context, kubeconfig, kubeContext string) error
 	// EnsureOCIArtifact checks if an OCI artifact exists and pushes one if needed.
 	// Returns true if artifact exists or was pushed, false if not needed.
 	// Set to nil to use the default implementation.

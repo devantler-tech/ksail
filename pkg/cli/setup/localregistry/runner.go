@@ -161,6 +161,7 @@ func (r *actionRunner) prepareContext(checkLocalRegistry bool) *registryContext 
 	regCtx := newRegistryContext(
 		clusterCfg, r.ctx.KindConfig, r.ctx.K3dConfig, r.ctx.TalosConfig, r.ctx.VClusterConfig,
 	)
+	regCtx.projectDir = r.ctx.ProjectDir
 
 	return &regCtx
 }
@@ -172,7 +173,12 @@ func (r *actionRunner) run(checkLocalRegistry bool) error {
 		return nil
 	}
 
-	handler := wrapActionWithContext(*regCtx, r.action)
+	return r.runStage(*regCtx)
+}
+
+// runStage executes the action for the given registry.
+func (r *actionRunner) runStage(regCtx registryContext) error {
+	handler := wrapActionWithContext(regCtx, r.action)
 
 	err := setup.RunDockerStage(
 		r.cmd,

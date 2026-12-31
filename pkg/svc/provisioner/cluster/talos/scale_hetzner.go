@@ -14,7 +14,8 @@ import (
 
 // scaleHetznerByRole adjusts the number of Hetzner servers for the given role.
 // Scale-up: creates new servers, waits for Talos API, applies config.
-// Scale-down: removes etcd members (for control-plane) then deletes servers (highest-index first).
+// Scale-down checks storage and drains workers. Control-plane removal cleans up
+// etcd membership before deleting a server.
 func (p *Provisioner) scaleHetznerByRole(
 	ctx context.Context,
 	clusterName, role string,
@@ -335,6 +336,10 @@ func (p *Provisioner) removeHetznerNodes(
 		count = len(existing)
 	}
 
+	if role == RoleWorker && count > 0 {
+		return p.removeHetznerWorkers(ctx, clusterName, hzProvider, existing, count, result)
+	}
+
 	for i := len(existing) - 1; i >= len(existing)-count; i-- {
 		server := existing[i]
 
@@ -369,6 +374,89 @@ func (p *Provisioner) removeHetznerNodes(
 	}
 
 	return nil
+}
+
+// removeHetznerWorkers removes count of the existing workers. It drains them one at a
+// time, checking for storage copies before moving workloads and again before deleting
+// their disks.
+func (p *Provisioner) removeHetznerWorkers(
+	ctx context.Context,
+	clusterName string,
+	hzProvider *hetzner.Provider,
+	existing []*hcloud.Server,
+	count int,
+	result *clusterupdate.UpdateResult,
+) error {
+	clientset, err := p.createK8sClient(clusterName)
+	if err != nil {
+		return err
+	}
+
+	storage, err := p.newDynamicClient(clusterName)
+	if err != nil {
+		return err
+	}
+
+	ready, err := readyNodeNames(ctx, clientset)
+	if err != nil {
+		return err
+	}
+
+	removed := map[string]bool{}
+	servers := outgoingWorkers(existing, p.hetznerServerType(RoleWorker), ready, count)
+
+	for _, server := range servers {
+		err := p.drainAndDeleteHetznerWorker(ctx, clientset, storage, hzProvider, server, removed)
+		if err != nil {
+			recordFailedChange(result, RoleWorker, server.Name, err)
+
+			return fmt.Errorf("remove worker server %s: %w", server.Name, err)
+		}
+
+		recordAppliedChange(result, RoleWorker, server.Name, "removed")
+		_, _ = fmt.Fprintf(p.logWriter, "  ✓ Removed worker server %s\n", server.Name)
+	}
+
+	return nil
+}
+
+// outgoingWorkers picks the workers a scale-down removes. A replacement that stopped
+// half-way leaves one worker too many. Workers that are not Ready go first, a failed
+// replacement before an old one, because the healthy ones carry the load. Its name says
+// nothing: a replacement can get the lowest free one. Then workers of another type than
+// desired go, and healthy workers of the desired type last. Within a group the last
+// name goes first.
+func outgoingWorkers(
+	existing []*hcloud.Server,
+	desiredType string,
+	ready map[string]bool,
+	count int,
+) []*hcloud.Server {
+	order := slices.Clone(existing)
+	slices.Reverse(order)
+
+	outdated := serversNeedingReplacement(order, desiredType)
+
+	rank := func(server *hcloud.Server) int {
+		old := slices.Contains(outdated, server)
+
+		switch {
+		case !ready[server.Name] && !old:
+			return 0
+		case !ready[server.Name]:
+			return 1
+		case old:
+			return 2 //nolint:mnd // position in the order above
+		default:
+			return 3 //nolint:mnd // position in the order above
+		}
+	}
+
+	slices.SortStableFunc(order, func(first, second *hcloud.Server) int {
+		return rank(first) - rank(second)
+	})
+
+	return order[:count]
 }
 
 // listHetznerNodesByRole returns servers for a cluster filtered by role, sorted by name.

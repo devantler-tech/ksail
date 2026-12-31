@@ -3,11 +3,11 @@ title: VCluster
 description: Learn how to create and manage virtual Kubernetes clusters with KSail using VCluster distribution.
 ---
 
-VCluster creates lightweight, isolated virtual Kubernetes clusters that run as Docker containers. This guide walks you through creating your first VCluster, understanding when to use it, and exploring common use cases.
+VCluster creates virtual Kubernetes clusters. This example uses the Docker provider. This guide walks you through creating your first VCluster, understanding when to use it, and exploring common use cases.
 
 ## What is VCluster?
 
-[VCluster](https://www.vcluster.com/) provides virtual Kubernetes clusters—fully functional Kubernetes control planes that ordinarily run as pods inside a host Kubernetes cluster. KSail uses the [Vind](https://github.com/loft-sh/vcluster) Docker driver to run VCluster directly on Docker instead, without requiring a host cluster. Each VCluster is isolated, starts in seconds, and shares Docker infrastructure—making it ideal for CI/CD and local multi-environment development.
+[VCluster](https://www.vcluster.com/) provides virtual Kubernetes clusters—fully functional Kubernetes control planes that ordinarily run as pods inside a host Kubernetes cluster. The Docker provider uses [Vind](https://github.com/loft-sh/vcluster) to run VCluster without a host Kubernetes cluster. The [Kubernetes provider](/providers/kubernetes/) installs the vCluster chart on an existing host cluster.
 
 ## When to Use VCluster
 
@@ -34,7 +34,8 @@ ksail project init \
 This generates:
 - `ksail.yaml` — KSail cluster configuration
 - `vcluster.yaml` — VCluster Helm values (native configuration)
-- `k8s/kustomization.yaml` — Directory for Kubernetes manifests
+- `k8s/kustomization.yaml` — list of Kubernetes manifests
+- `.devcontainer/devcontainer.json` — development container settings
 
 ### 2. Create the Cluster
 
@@ -48,8 +49,8 @@ KSail creates Docker containers for the control plane, bootstraps the GitOps eng
 
 ````bash
 ksail cluster info
-kubectl get nodes
-kubectl get pods --all-namespaces
+ksail workload get nodes
+ksail workload get pods --all-namespaces
 ````
 
 ### 4. Deploy Workloads
@@ -72,29 +73,7 @@ controlPlane:
   distro:
     k8s:
       image:
-        tag: v1.35.3
-  statefulSet:
-    resources:
-      limits:
-        memory: 2Gi
-      requests:
-        memory: 256Mi
-
-# Sync options - what gets synced from virtual to host
-sync:
-  persistentVolumes:
-    enabled: true
-  storageClasses:
-    enabled: true
-  nodes:
-    enabled: true
-
-# Networking
-networking:
-  replicateServices:
-    toHost:
-      - from: default
-        to: vcluster-default
+        tag: v1.37.4
 ````
 
 See the [vCluster configuration documentation](https://www.vcluster.com/docs/vcluster/configure/vcluster-yaml/) for all options.
@@ -105,7 +84,7 @@ For real-world VCluster workflow examples — CI/CD pipelines, multi-environment
 
 ## Architecture
 
-VCluster runs a full Kubernetes control plane (API server, scheduler, controller manager, etcd) as pods inside a host Kubernetes cluster. In KSail, the Vind driver runs these components as Docker containers instead. Pods are scheduled onto cluster nodes (the control-plane node or optional worker nodes), each of which runs as a Docker container. When using host-cluster deployment mode, selected resources can be synced between the virtual and host cluster.
+On Docker, Vind runs the control plane in a container. Pods run on the control-plane node or optional worker nodes. With the Kubernetes provider, selected resources can sync between the virtual and host cluster.
 
 ## Comparison with Other Distributions
 
@@ -117,7 +96,7 @@ For a full comparison across all distributions and supported components, see the
 
 **Symptom:** `ksail cluster create` hangs or fails.
 
-KSail automatically retries transient VCluster startup failures: up to 5 attempts (5-second delays) during create, and up to 3 attempts (3-minute timeout each) during the readiness check. Log messages like `Retrying vCluster create (attempt 2/5)...` are expected — wait for completion before investigating.
+On Docker, KSail makes up to five attempts to create a VCluster, with five seconds between retries. It then tries to connect up to three times. Each readiness check can take three minutes.
 
 **D-Bus startup errors** (`Failed to connect to bus`) come from a race in which systemd inside the VCluster container hasn't finished initializing D-Bus before the install script runs. KSail treats this like any other transient failure: it deletes the partial cluster and retries on a fresh container. No user action is required.
 
@@ -129,38 +108,37 @@ lsof -i :6443      # Check for port 6443 conflicts
 docker info | grep -i memory  # Ensure 2GB+ RAM allocated to Docker
 ````
 
-If all retries fail, run `ksail cluster delete && ksail cluster create`.
+If all retries fail, inspect the reported error before retrying.
 
 ### kubectl Commands Fail
 
 **Symptom:** `kubectl get nodes` returns connection errors.
 
 ````bash
-kubectl config current-context    # Should show your VCluster name
-kubectl config use-context dev-cluster  # Switch if needed
+kubectl config current-context
+kubectl config use-context vcluster-docker_dev-cluster
 ````
 
-If the context is missing, delete and recreate the cluster.
+If the context is missing, check `KUBECONFIG` and `ksail cluster info`.
 
 ### Pod Scheduling Issues
 
 **Symptom:** Pods remain in `Pending` state.
 
 ````bash
-kubectl describe pod <pod-name>  # Check scheduling errors
-kubectl top nodes                # Check resource availability
-kubectl get nodes                # All nodes should show Ready
+kubectl describe pods  # Check scheduling errors
+kubectl get nodes      # All nodes should show Ready
 ````
 
 ### Slow Performance
 
-Increase Docker resources (4 GB RAM, 2 CPUs minimum) in Docker Desktop settings, and delete unused clusters with `ksail cluster list` / `ksail cluster delete`.
+Check CPU and memory use with `docker stats`. Increase Docker resources if needed.
 
 ## Advanced Topics
 
 ### Multiple Control-Plane Replicas
 
-For high-availability scenarios, run multiple control-plane replicas:
+The [Kubernetes provider](/providers/kubernetes/) deploys the vCluster chart. For a chart deployment with a compatible backing store, set the replica count in `vcluster.yaml`. The Docker driver runs one control-plane container.
 
 ````yaml
 # vcluster.yaml
@@ -170,23 +148,11 @@ controlPlane:
       replicas: 3
 ````
 
-See the [vCluster high-availability docs](https://www.vcluster.com/docs/vcluster/configure/vcluster-yaml/control-plane/stateful-set/high-availability) for details.
-
-### Custom Distributions
-
-VCluster supports `k8s` (default), `k0s`, and `k3s` as internal distributions. Set the active distro under `controlPlane.distro` in `vcluster.yaml`:
-
-````yaml
-# vcluster.yaml — switch to k0s
-controlPlane:
-  distro:
-    k0s:
-      enabled: true
-````
+See the [vCluster high-availability docs](https://www.vcluster.com/docs/vcluster/deploy/control-plane/kubernetes-pod/high-availability) for details.
 
 ### Resource Limits
 
-Control resource consumption:
+With the Kubernetes provider, set requests and limits for the control-plane StatefulSet:
 
 ````yaml
 # vcluster.yaml
@@ -200,4 +166,3 @@ controlPlane:
         cpu: "100m"
         memory: 256Mi
 ````
-
