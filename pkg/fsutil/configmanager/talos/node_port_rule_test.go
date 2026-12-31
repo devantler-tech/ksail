@@ -178,11 +178,8 @@ func TestNodePortsOnEveryAddress_KeepsOnlyAnOwnChoice(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
-			patches := talos.NodePortsOnEveryAddress(
-				[]talos.Patch{{Content: []byte(test.patch)}},
-				nil,
-			)
-			assert.Equal(t, test.own, len(patches) == 1)
+			own := []talos.Patch{{Content: []byte(test.patch)}}
+			assert.Equal(t, test.own, len(talos.NodePortsOnEveryAddress(own, nil)) == 1)
 		})
 	}
 }
