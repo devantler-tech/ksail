@@ -89,6 +89,76 @@ func WithOwner(path string, write func() error) error {
 	return write()
 }
 
+// GiveFolder is for a folder that a library made, with everything in it. With sudo, all of it that
+// belongs to root goes to the user who ran sudo, if the folder is in one of theirs. So do the folders
+// around it that hold nothing else, because the library made those as well.
+func GiveFolder(path string) {
+	if !isRoot() {
+		return
+	}
+
+	var around []string
+
+	for current := filepath.Clean(path); ; current = filepath.Dir(current) {
+		parent := filepath.Dir(current)
+		if parent == current || !holdsOnly(parent, filepath.Base(current)) {
+			break
+		}
+
+		around = append(around, parent)
+	}
+
+	// The outermost folder comes first, because each one takes its owner from the folder it is in.
+	for _, folder := range slices.Backward(around) {
+		giveFromRoot(folder)
+	}
+
+	_ = filepath.WalkDir(path, func(entry string, _ os.DirEntry, _ error) error {
+		giveFromRoot(entry)
+
+		return nil
+	})
+}
+
+// holdsOnly reports whether the folder at path has exactly one entry, with this name. It reads two at
+// most, because a folder around the one that a library made can hold thousands.
+func holdsOnly(path, name string) bool {
+	folder, err := os.OpenRoot(path)
+	if err != nil {
+		return false
+	}
+
+	defer func() { _ = folder.Close() }()
+
+	list, err := folder.Open(".")
+	if err != nil {
+		return false
+	}
+
+	defer func() { _ = list.Close() }()
+
+	// Enough to tell one entry from more. With only one there, the read ends early without an error.
+	const enough = 2
+
+	names, err := list.Readdirnames(enough)
+
+	return err == nil && len(names) == 1 && names[0] == name
+}
+
+// giveFromRoot gives the folder or plain file at path to the user who ran sudo, unless it already
+// belongs to someone other than root.
+func giveFromRoot(path string) {
+	info, err := os.Lstat(path)
+	if err != nil {
+		return
+	}
+
+	current, known := ownerFrom(info)
+	if known && current.uid == 0 {
+		giveToUser(path)
+	}
+}
+
 // keepOwner gives a file that is about to replace path the owner that path should have.
 func keepOwner(replacement *os.File, path string) {
 	if !isRoot() {
