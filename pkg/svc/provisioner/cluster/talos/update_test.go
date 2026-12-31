@@ -19,12 +19,9 @@ import (
 	talosconfigmanager "github.com/devantler-tech/ksail/v7/pkg/fsutil/configmanager/talos"
 	"github.com/devantler-tech/ksail/v7/pkg/svc/detector"
 	"github.com/devantler-tech/ksail/v7/pkg/svc/provider"
-	omniprovider "github.com/devantler-tech/ksail/v7/pkg/svc/provider/omni"
 	"github.com/devantler-tech/ksail/v7/pkg/svc/provisioner/cluster/clusterupdate"
 	talosprovisioner "github.com/devantler-tech/ksail/v7/pkg/svc/provisioner/cluster/talos"
 	"github.com/devantler-tech/ksail/v7/pkg/svc/state"
-	"github.com/siderolabs/omni/client/api/omni/specs"
-	omnires "github.com/siderolabs/omni/client/pkg/omni/resources/omni"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
@@ -104,20 +101,7 @@ func TestCountNodeRoles(t *testing.T) {
 func TestUpdateCallsOmniNodeScaling(t *testing.T) {
 	t.Parallel()
 
-	testState := newInMemStateForOmniTest()
-
-	// Seed a TalosVersion so resolveOmniVersions succeeds
-	tv := omnires.NewTalosVersion("1.11.2")
-	tv.TypedSpec().Value.CompatibleKubernetesVersions = []string{"1.32.0"}
-	require.NoError(t, testState.Create(context.Background(), tv))
-
-	// Seed a ready ClusterStatus so WaitForClusterReady returns immediately
-	cs := omnires.NewClusterStatus("demo")
-	cs.TypedSpec().Value.Phase = specs.ClusterStatusSpec_RUNNING
-	cs.TypedSpec().Value.Ready = true
-	require.NoError(t, testState.Create(context.Background(), cs))
-
-	omniProv := omniprovider.NewProviderWithState(testState)
+	_, omniProv := newOmniClusterToScale(t, "demo", 1)
 
 	provisioner := talosprovisioner.NewProvisioner(nil, nil).
 		WithOmniOptions(v1alpha1.OptionsOmni{
@@ -357,20 +341,7 @@ func TestApplyNodeScalingChanges_NoDelta(t *testing.T) {
 func TestApplyNodeScalingChanges_OmniScalingIsAttempted(t *testing.T) {
 	t.Parallel()
 
-	testState := newInMemStateForOmniTest()
-
-	// Seed a TalosVersion so resolveOmniVersions succeeds
-	tv := omnires.NewTalosVersion("1.11.2")
-	tv.TypedSpec().Value.CompatibleKubernetesVersions = []string{"1.32.0"}
-	require.NoError(t, testState.Create(context.Background(), tv))
-
-	// Seed a ready ClusterStatus so WaitForClusterReady returns immediately
-	cs := omnires.NewClusterStatus("test")
-	cs.TypedSpec().Value.Phase = specs.ClusterStatusSpec_RUNNING
-	cs.TypedSpec().Value.Ready = true
-	require.NoError(t, testState.Create(context.Background(), cs))
-
-	omniProv := omniprovider.NewProviderWithState(testState)
+	_, omniProv := newOmniClusterToScale(t, "test", 0)
 
 	provisioner := talosprovisioner.NewProvisioner(nil, nil).
 		WithLogWriter(io.Discard).
