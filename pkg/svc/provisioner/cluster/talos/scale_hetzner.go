@@ -337,9 +337,7 @@ func (p *Provisioner) removeHetznerNodes(
 	}
 
 	if role == RoleWorker && count > 0 {
-		return p.removeHetznerWorkers(
-			ctx, clusterName, hzProvider, existing[len(existing)-count:], result,
-		)
+		return p.removeHetznerWorkers(ctx, clusterName, hzProvider, existing, count, result)
 	}
 
 	for i := len(existing) - 1; i >= len(existing)-count; i-- {
@@ -378,13 +376,15 @@ func (p *Provisioner) removeHetznerNodes(
 	return nil
 }
 
-// removeHetznerWorkers drains the selected workers one at a time, checking for
-// storage copies before moving workloads and again before deleting their disks.
+// removeHetznerWorkers removes count of the existing workers. It drains them one at a
+// time, checking for storage copies before moving workloads and again before deleting
+// their disks.
 func (p *Provisioner) removeHetznerWorkers(
 	ctx context.Context,
 	clusterName string,
 	hzProvider *hetzner.Provider,
-	servers []*hcloud.Server,
+	existing []*hcloud.Server,
+	count int,
 	result *clusterupdate.UpdateResult,
 ) error {
 	clientset, err := p.createK8sClient(clusterName)
@@ -397,12 +397,16 @@ func (p *Provisioner) removeHetznerWorkers(
 		return err
 	}
 
-	removed := map[string]bool{}
+	ready, err := readyNodeNames(ctx, clientset)
+	if err != nil {
+		return err
+	}
 
-	for _, server := range slices.Backward(servers) {
-		err := p.drainAndDeleteHetznerWorker(
-			ctx, clientset, storage, hzProvider, nil, server, removed,
-		)
+	removed := map[string]bool{}
+	servers := outgoingWorkers(existing, p.hetznerServerType(RoleWorker), ready, count)
+
+	for _, server := range servers {
+		err := p.drainAndDeleteHetznerWorker(ctx, clientset, storage, hzProvider, server, removed)
 		if err != nil {
 			recordFailedChange(result, RoleWorker, server.Name, err)
 
@@ -414,6 +418,45 @@ func (p *Provisioner) removeHetznerWorkers(
 	}
 
 	return nil
+}
+
+// outgoingWorkers picks the workers a scale-down removes. A replacement that stopped
+// half-way leaves one worker too many. Workers that are not Ready go first, a failed
+// replacement before an old one, because the healthy ones carry the load. Its name says
+// nothing: a replacement can get the lowest free one. Then workers of another type than
+// desired go, and healthy workers of the desired type last. Within a group the last
+// name goes first.
+func outgoingWorkers(
+	existing []*hcloud.Server,
+	desiredType string,
+	ready map[string]bool,
+	count int,
+) []*hcloud.Server {
+	order := slices.Clone(existing)
+	slices.Reverse(order)
+
+	outdated := serversNeedingReplacement(order, desiredType)
+
+	rank := func(server *hcloud.Server) int {
+		old := slices.Contains(outdated, server)
+
+		switch {
+		case !ready[server.Name] && !old:
+			return 0
+		case !ready[server.Name]:
+			return 1
+		case old:
+			return 2 //nolint:mnd // position in the order above
+		default:
+			return 3 //nolint:mnd // position in the order above
+		}
+	}
+
+	slices.SortStableFunc(order, func(first, second *hcloud.Server) int {
+		return rank(first) - rank(second)
+	})
+
+	return order[:count]
 }
 
 // listHetznerNodesByRole returns servers for a cluster filtered by role, sorted by name.
