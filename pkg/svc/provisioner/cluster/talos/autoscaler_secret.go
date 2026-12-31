@@ -98,12 +98,13 @@ func (p *Provisioner) ensureAutoscalerSecretIfNeeded(
 	// Restart the autoscaler when the config changed so it reloads the new
 	// Kubernetes version / snapshot baked into the Secret (read as env vars,
 	// which Kubernetes does not live-reload).
-	changed, err := p.ensureAutoscalerSecret(ctx, configBundle, snapshotImageID, true)
+	observed, err := p.ensureAutoscalerSecret(ctx, configBundle, snapshotImageID, true)
 	if err != nil {
 		return err
 	}
 
 	desiredImageID := strconv.FormatInt(snapshotImageID, 10)
+	changed := observed != nil && observed.changed
 	imageChanged := autoscalerImageChanged(changed, pendingImage, prevImageID, desiredImageID)
 
 	return p.convergeAutoscalerBaseline(
@@ -111,7 +112,7 @@ func (p *Provisioner) ensureAutoscalerSecretIfNeeded(
 		clusterName,
 		diff,
 		result,
-		changed,
+		observed,
 		imageChanged,
 		desiredImageID,
 	)
@@ -123,9 +124,11 @@ func (p *Provisioner) convergeAutoscalerBaseline(
 	ctx context.Context,
 	clusterName string,
 	diff, result *clusterupdate.UpdateResult,
-	changed, imageChanged bool,
+	observed *autoscalerTemplateObservation,
+	imageChanged bool,
 	desiredImageID string,
 ) error {
+	changed := observed != nil && observed.changed
 	if imageChanged {
 		err := p.activateAutoscalerImage(ctx, !changed)
 		if err != nil {
@@ -134,8 +137,11 @@ func (p *Provisioner) convergeAutoscalerBaseline(
 	}
 
 	secretChanged := p.autoscalerSecretChangedThisUpdate(changed, diff)
+	if (secretChanged || imageChanged) && observed == nil {
+		return errAutoscalerSnapshotImageUnavailable
+	}
 
-	err := p.reconcileAutoscalerNodes(ctx, clusterName, diff, secretChanged, imageChanged, result)
+	err := p.reconcileAutoscalerNodes(ctx, clusterName, diff, secretChanged, imageChanged, observed, result)
 	if err != nil || !imageChanged {
 		return err
 	}
@@ -145,7 +151,7 @@ func (p *Provisioner) convergeAutoscalerBaseline(
 			failed, errAutoscalerNodeConfigurationChangesFailed)
 	}
 
-	return p.completeAutoscalerImageBaseline(ctx, desiredImageID)
+	return p.completeAutoscalerImageBaseline(ctx, desiredImageID, observed)
 }
 
 // autoscalerSecretChangedThisUpdate reports whether the autoscaler Secret changed
@@ -267,6 +273,7 @@ func (p *Provisioner) reconcileAutoscalerNodes(
 	diff *clusterupdate.UpdateResult,
 	secretChanged bool,
 	imageChanged bool,
+	observed *autoscalerTemplateObservation,
 	result *clusterupdate.UpdateResult,
 ) error {
 	if !secretChanged && !imageChanged {
@@ -275,7 +282,7 @@ func (p *Provisioner) reconcileAutoscalerNodes(
 		return err
 	}
 
-	return p.propagateAutoscalerBaseline(ctx, clusterName, diff, imageChanged, result)
+	return p.propagateAutoscalerBaseline(ctx, clusterName, diff, imageChanged, observed, result)
 }
 
 // propagateAutoscalerBaseline brings existing autoscaler nodes to the refreshed
@@ -297,26 +304,27 @@ func (p *Provisioner) propagateAutoscalerBaseline(
 	clusterName string,
 	diff *clusterupdate.UpdateResult,
 	imageChanged bool,
+	observed *autoscalerTemplateObservation,
 	result *clusterupdate.UpdateResult,
 ) error {
 	if autoscalerRecycleRequired(diff, false) {
 		return explainRecycleFailure(
-			p.recycleAutoscalerNodes(ctx, clusterName, result), imageChanged,
+			p.recycleAutoscalerNodes(ctx, clusterName, observed, result), imageChanged,
 		)
 	}
 
 	if imageChanged {
-		err := p.recycleAutoscalerImageNodes(ctx, clusterName, result)
+		err := p.recycleAutoscalerImageNodes(ctx, clusterName, observed, result)
 		if err != nil {
 			return err
 		}
 	}
 
 	if autoscalerRebootRequired(diff) {
-		return p.rollingRebootAutoscalerNodes(ctx, clusterName, result)
+		return p.rollingRebootAutoscalerNodes(ctx, clusterName, observed, result)
 	}
 
-	return p.applyInPlaceToAutoscalerNodes(ctx, clusterName, result)
+	return p.applyInPlaceToAutoscalerNodes(ctx, clusterName, observed, result)
 }
 
 // explainRecycleFailure tells the user when the next update will not finish an interrupted

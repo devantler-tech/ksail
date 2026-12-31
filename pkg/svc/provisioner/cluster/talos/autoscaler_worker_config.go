@@ -34,6 +34,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/util/retry"
 )
@@ -541,9 +542,29 @@ func ApplyAutoscalerConfigSecret(
 	snapshotImageID string,
 	pools []AutoscalerPoolConfig,
 ) (bool, error) {
-	return applyAutoscalerTemplates(ctx, kubeclient, snapshotImageID,
+	observed, err := applyAutoscalerTemplates(ctx, kubeclient, snapshotImageID,
 		func(*corev1.Secret) []AutoscalerPoolConfig { return pools },
 	)
+
+	return err == nil && observed.changed, err
+}
+
+// autoscalerTemplateObservation identifies the exact Secret used to activate the template.
+// Comparing the revision detects an intervening write even when it restores identical data.
+type autoscalerTemplateObservation struct {
+	changed         bool
+	uid             types.UID
+	resourceVersion string
+}
+
+func observeAutoscalerTemplate(secret *corev1.Secret, changed bool) *autoscalerTemplateObservation {
+	return &autoscalerTemplateObservation{
+		changed: changed, uid: secret.UID, resourceVersion: secret.ResourceVersion,
+	}
+}
+
+func (o *autoscalerTemplateObservation) matches(secret *corev1.Secret) bool {
+	return o.uid == secret.UID && o.resourceVersion == secret.ResourceVersion
 }
 
 // applyAutoscalerTemplates is ApplyAutoscalerConfigSecret for pools that depend on the stored
@@ -554,44 +575,43 @@ func applyAutoscalerTemplates(
 	kubeclient kubernetes.Interface,
 	snapshotImageID string,
 	poolsFor func(stored *corev1.Secret) []AutoscalerPoolConfig,
-) (bool, error) {
-	var changed bool
+) (*autoscalerTemplateObservation, error) {
+	var observed *autoscalerTemplateObservation
 
 	err := ksailk8s.RetryOnWriteRace(retry.DefaultRetry, func() error {
 		var writeErr error
 
-		changed, writeErr = writeAutoscalerTemplates(ctx, kubeclient, snapshotImageID, poolsFor)
+		observed, writeErr = writeAutoscalerTemplates(ctx, kubeclient, snapshotImageID, poolsFor)
 
 		return writeErr
 	})
 	if err != nil {
-		return false, fmt.Errorf("write autoscaler config secret: %w", err)
+		return nil, fmt.Errorf("write autoscaler config secret: %w", err)
 	}
 
-	return changed, nil
+	return observed, nil
 }
 
 // writeAutoscalerTemplates creates the Secret, or updates it when a desired key differs. It
-// reports whether it wrote anything, so that the caller does not roll the autoscaler for a
-// Secret it did not change.
+// returns the revision from the successful write or the read that found the template unchanged.
 func writeAutoscalerTemplates(
 	ctx context.Context,
 	kubeclient kubernetes.Interface,
 	snapshotImageID string,
 	poolsFor func(stored *corev1.Secret) []AutoscalerPoolConfig,
-) (bool, error) {
+) (*autoscalerTemplateObservation, error) {
 	secretsClient := kubeclient.CoreV1().Secrets(autoscalerConfigSecretNamespace)
 
 	stored, err := secretsClient.Get(ctx, autoscalerConfigSecretName, metav1.GetOptions{})
 
 	missing := apierrors.IsNotFound(err)
 	if err != nil && !missing {
-		return false, fmt.Errorf("get autoscaler config secret: %w", err)
+		return nil, fmt.Errorf("get autoscaler config secret: %w", err)
 	}
 
 	clusterConfig, err := buildClusterConfigSecretValue(snapshotImageID, poolsFor(stored))
 	if err != nil {
-		return false, err
+		return nil, err
 	}
 
 	desiredData := map[string][]byte{
@@ -599,28 +619,28 @@ func writeAutoscalerTemplates(
 	}
 
 	if missing {
-		_, err = secretsClient.Create(ctx, &corev1.Secret{
+		created, err := secretsClient.Create(ctx, &corev1.Secret{
 			Name:      autoscalerConfigSecretName,
 			Namespace: autoscalerConfigSecretNamespace,
 			Data:      desiredData,
 		}, metav1.CreateOptions{})
 		if err != nil {
-			return false, fmt.Errorf("create autoscaler config secret: %w", err)
+			return nil, fmt.Errorf("create autoscaler config secret: %w", err)
 		}
 
-		return true, nil
+		return observeAutoscalerTemplate(created, true), nil
 	}
 
 	if !mergeAutoscalerSecretData(stored, desiredData) {
-		return false, nil
+		return observeAutoscalerTemplate(stored, false), nil
 	}
 
-	_, err = secretsClient.Update(ctx, stored, metav1.UpdateOptions{})
+	updated, err := secretsClient.Update(ctx, stored, metav1.UpdateOptions{})
 	if err != nil {
-		return false, fmt.Errorf("update autoscaler config secret: %w", err)
+		return nil, fmt.Errorf("update autoscaler config secret: %w", err)
 	}
 
-	return true, nil
+	return observeAutoscalerTemplate(updated, true), nil
 }
 
 // AutoscalerWorkerTemplateField is the change field `cluster update` reports when

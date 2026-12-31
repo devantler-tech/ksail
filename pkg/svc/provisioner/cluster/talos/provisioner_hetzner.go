@@ -1218,7 +1218,7 @@ func (p *Provisioner) updateHcloudSecret(
 
 // ensureAutoscalerSecret creates the cluster-autoscaler-config Secret when the
 // node autoscaler is enabled and bootstrap used a snapshot image. It reports
-// whether the Secret's data changed.
+// the resulting Secret revision and whether its data changed.
 //
 // When restartIfChanged is true (cluster update) and the data actually changed,
 // it rolls the running cluster-autoscaler Deployment so it reloads the new config
@@ -1233,51 +1233,51 @@ func (p *Provisioner) ensureAutoscalerSecret(
 	configBundle *bundle.Bundle,
 	snapshotImageID int64,
 	restartIfChanged bool,
-) (bool, error) {
+) (*autoscalerTemplateObservation, error) {
 	if p.hetznerOpts == nil || !p.hetznerOpts.NodeAutoscalerEnabled || snapshotImageID <= 0 {
-		return false, nil
+		return nil, nil //nolint:nilnil // No template is applicable, so there is no revision to report.
 	}
 
 	_, _ = fmt.Fprintf(p.logWriter, "Applying cluster-autoscaler config secret...\n")
 
 	kubeclient, err := p.newSecretKubeclient("autoscaler secret")
 	if err != nil {
-		return false, err
+		return nil, err
 	}
 
 	poolConfigs, err := p.buildAutoscalerPoolConfigs(configBundle)
 	if err != nil {
-		return false, err
+		return nil, err
 	}
 
-	changed, err := p.storeAutoscalerTemplates(
+	observed, err := p.storeAutoscalerTemplates(
 		ctx, kubeclient, strconv.FormatInt(snapshotImageID, 10), poolConfigs,
 	)
 	if err != nil {
-		return false, fmt.Errorf("applying autoscaler config secret: %w", err)
+		return nil, fmt.Errorf("applying autoscaler config secret: %w", err)
 	}
 
-	if changed {
+	if observed.changed {
 		_, _ = fmt.Fprintf(p.logWriter, "  ✓ Cluster autoscaler config secret applied\n")
 	} else {
 		_, _ = fmt.Fprintf(p.logWriter, "  ✓ Cluster autoscaler config secret already up to date\n")
 	}
 
-	if !restartIfChanged || !changed {
-		return changed, nil
+	if !restartIfChanged || !observed.changed {
+		return observed, nil
 	}
 
-	return changed, p.restartAutoscalerAfterConfigChange(ctx, kubeclient)
+	return observed, p.restartAutoscalerAfterConfigChange(ctx, kubeclient)
 }
 
 // storeAutoscalerTemplates writes pools to the cluster-autoscaler-config Secret with the
-// endpoint SANs their stored templates carry. It reports whether the Secret changed.
+// endpoint SANs their stored templates carry.
 func (p *Provisioner) storeAutoscalerTemplates(
 	ctx context.Context,
 	kubeclient kubernetes.Interface,
 	snapshotImageID string,
 	pools []AutoscalerPoolConfig,
-) (bool, error) {
+) (*autoscalerTemplateObservation, error) {
 	return applyAutoscalerTemplates(ctx, kubeclient, snapshotImageID,
 		func(stored *corev1.Secret) []AutoscalerPoolConfig {
 			return p.keepTemplateEndpointSANs(stored, pools)

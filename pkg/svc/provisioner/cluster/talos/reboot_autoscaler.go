@@ -41,10 +41,11 @@ import (
 func (p *Provisioner) rollingRebootAutoscalerNodes(
 	ctx context.Context,
 	clusterName string,
+	observed *autoscalerTemplateObservation,
 	result *clusterupdate.UpdateResult,
 ) error {
 	clientset, ordered, ok, err := p.prepareAutoscalerNodeConvergence(
-		ctx, clusterName, "  ⓘ No autoscaler nodes to reboot\n", result,
+		ctx, clusterName, "  ⓘ No autoscaler nodes to reboot\n", observed, result,
 	)
 	if err != nil || !ok {
 		return err

@@ -3,9 +3,11 @@ package talosprovisioner_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -20,10 +22,13 @@ import (
 	"github.com/stretchr/testify/require"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/kubernetes/fake"
 	"k8s.io/client-go/kubernetes/scheme"
+	k8stesting "k8s.io/client-go/testing"
 )
 
 const autoscalerRetryEnvironmentVariable = "KSAIL_TEST_IMAGE"
@@ -238,6 +243,98 @@ func TestAutoscalerImageRefreshRetriesInterruptedRestart(t *testing.T) {
 	)
 }
 
+func TestAutoscalerImageRefreshRejectsRestoredTemplateBeforeConvergence(t *testing.T) {
+	t.Setenv(autoscalerRetryEnvironmentVariable, "test-token")
+
+	for _, requestPath := range []string{"/servers", "/apis/apps/v1/namespaces/kube-system/deployments"} {
+		t.Run(requestPath, func(t *testing.T) {
+			assertAutoscalerInventoryRejectsRestoredTemplate(t, requestPath)
+		})
+	}
+}
+
+func assertAutoscalerInventoryRejectsRestoredTemplate(t *testing.T, requestPath string) {
+	t.Helper()
+
+	client := autoscalerImageRetryClient(t)
+	secrets := client.CoreV1().Secrets("kube-system")
+	previous, err := secrets.Get(t.Context(), "cluster-autoscaler-config", metav1.GetOptions{})
+	require.NoError(t, err)
+
+	serverLists := &atomic.Int32{}
+	serverLists.Store(1) // The next listing returns an old worker that would need replacement.
+	var interleaved atomic.Bool
+	server := autoscalerImageRetryServer(t, client, serverLists, false, func(request *http.Request) {
+		if request.URL.Path != requestPath || (requestPath != "/servers" && serverLists.Load() != 2) {
+			return
+		}
+
+		if interleaved.Swap(true) {
+			return
+		}
+
+		ctx := request.Context()
+		saved, getErr := secrets.Get(ctx, previous.Name, metav1.GetOptions{})
+		require.NoError(t, getErr)
+		require.Equal(t, "2", saved.ResourceVersion, "the API returned a new version when it saved A")
+		require.NotEqual(t, saved.Data, previous.Data)
+
+		other := saved.DeepCopy()
+		other.Data = previous.Data
+		other.ResourceVersion = "3"
+		_, writeErr := secrets.Update(ctx, other, metav1.UpdateOptions{})
+		require.NoError(t, writeErr)
+
+		saved.ResourceVersion = "4"
+		_, writeErr = secrets.Update(ctx, saved, metav1.UpdateOptions{})
+		require.NoError(t, writeErr)
+	})
+
+	err = newAutoscalerImageRetryProvisioner(t, server.URL, loadConfigs(t)).
+		EnsureAutoscalerSecretIfNeededForTest(t.Context(), "test-cluster")
+	require.True(t, interleaved.Load(), "the fixture must restore the Secret during convergence")
+	require.ErrorContains(t, err, "autoscaler template changed during convergence")
+	assert.EqualValues(t, 2, serverLists.Load(), "abort after the first inventory and before convergence")
+	secret, err := secrets.Get(t.Context(), previous.Name, metav1.GetOptions{})
+	require.NoError(t, err)
+	assert.Equal(t, "4", secret.ResourceVersion)
+	assert.Equal(t, "2", secret.Annotations["ksail.io/autoscaler-image-rollout-pending"])
+}
+
+func TestAcknowledgeAutoscalerImageKeepsOriginalRevisionOnConflict(t *testing.T) {
+	t.Parallel()
+
+	saved := autoscalerSecretFor(t, "2", nil)
+	saved.ResourceVersion = "2"
+	saved.Annotations = map[string]string{"ksail.io/autoscaler-image-rollout-pending": "2"}
+	client := fake.NewClientset(saved)
+	resource := corev1.SchemeGroupVersion.WithResource("secrets")
+	var writes int
+	client.PrependReactor("update", "secrets", func(k8stesting.Action) (bool, runtime.Object, error) {
+		writes++
+		if writes > 1 {
+			return false, nil, nil
+		}
+
+		restored := saved.DeepCopy()
+		restored.ResourceVersion = "4"
+		if err := client.Tracker().Update(resource, restored, restored.Namespace); err != nil {
+			return true, nil, err
+		}
+
+		return true, nil, apierrors.NewConflict(
+			resource.GroupResource(), saved.Name, errors.New("resource version changed"),
+		)
+	})
+
+	err := talosprovisioner.AcknowledgeAutoscalerImageForTest(t.Context(), client, "2", saved)
+	require.ErrorContains(t, err, "autoscaler template changed during convergence")
+	assert.Equal(t, 1, writes, "the retry must keep the original observation")
+	secret, err := client.CoreV1().Secrets(saved.Namespace).Get(t.Context(), saved.Name, metav1.GetOptions{})
+	require.NoError(t, err)
+	assert.Equal(t, "2", secret.Annotations["ksail.io/autoscaler-image-rollout-pending"])
+}
+
 func TestAutoscalerImageRefreshWithoutSnapshotManagerDoesNotRecycle(t *testing.T) {
 	t.Setenv(autoscalerRetryEnvironmentVariable, "test-token")
 
@@ -286,6 +383,7 @@ func autoscalerImageRetryClient(t *testing.T) *fake.Clientset {
 	require.NoError(t, err)
 
 	initial.Annotations = map[string]string{"example.com/preserved": "external"}
+	initial.ResourceVersion = "1"
 	_, err = client.CoreV1().
 		Secrets("kube-system").
 		Update(t.Context(), initial, metav1.UpdateOptions{})
@@ -329,6 +427,7 @@ func autoscalerImageRetryServer(
 	client *fake.Clientset,
 	serverLists *atomic.Int32,
 	interruptRestart bool,
+	beforeRequest ...func(*http.Request),
 ) *httptest.Server {
 	t.Helper()
 
@@ -336,6 +435,9 @@ func autoscalerImageRetryServer(
 	server := httptest.NewServer(
 		http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 			writer.Header().Set("Content-Type", "application/json")
+			for _, interleave := range beforeRequest {
+				interleave(request)
+			}
 
 			switch request.URL.Path {
 			case "/api/v1/namespaces/kube-system/secrets/hcloud",
@@ -479,6 +581,9 @@ func serveAutoscalerRetrySecret(
 		}
 
 		if err == nil {
+			version, parseErr := strconv.Atoi(secret.ResourceVersion)
+			require.NoError(t, parseErr)
+			secret.ResourceVersion = strconv.Itoa(version + 1)
 			secret, err = secrets.Update(request.Context(), secret, metav1.UpdateOptions{})
 		}
 	} else {

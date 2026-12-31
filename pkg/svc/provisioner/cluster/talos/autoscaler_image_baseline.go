@@ -20,6 +20,10 @@ var errAutoscalerImageBaselineChanged = errors.New(
 	"autoscaler image baseline changed during convergence",
 )
 
+var errAutoscalerTemplateChanged = errors.New(
+	"autoscaler template changed during convergence; rerun the update",
+)
+
 var errAutoscalerSnapshotImageUnavailable = errors.New("autoscaler snapshot image is unavailable")
 
 func hasPendingAutoscalerImageRollout(
@@ -86,17 +90,48 @@ func mergeAutoscalerSecretData(secret *corev1.Secret, desiredData map[string][]b
 	return true
 }
 
-// completeAutoscalerImageBaseline acknowledges successful node convergence. A
-// concurrent desired-image change is left pending and fails this invocation;
-// unrelated Secret data and annotations are preserved by the conflict retry.
-func (p *Provisioner) completeAutoscalerImageBaseline(ctx context.Context, imageID string) error {
+// checkAutoscalerTemplate verifies that the Secret revision used for rollout
+// remains current before changing the inventoried workers.
+func (p *Provisioner) checkAutoscalerTemplate(
+	ctx context.Context,
+	observed *autoscalerTemplateObservation,
+) error {
+	if observed == nil {
+		return nil
+	}
+
+	kubeclient, err := p.newSecretKubeclient("autoscaler template convergence")
+	if err != nil {
+		return err
+	}
+
+	secret, err := kubeclient.CoreV1().Secrets(autoscalerConfigSecretNamespace).
+		Get(ctx, autoscalerConfigSecretName, metav1.GetOptions{})
+	if err != nil {
+		return fmt.Errorf("checking autoscaler template before node convergence: %w", err)
+	}
+
+	if !observed.matches(secret) {
+		return errAutoscalerTemplateChanged
+	}
+
+	return nil
+}
+
+// completeAutoscalerImageBaseline acknowledges successful node convergence
+// against the same Secret revision used for rollout.
+func (p *Provisioner) completeAutoscalerImageBaseline(
+	ctx context.Context,
+	imageID string,
+	observed *autoscalerTemplateObservation,
+) error {
 	kubeclient, err := p.newSecretKubeclient("autoscaler image convergence")
 	if err != nil {
 		return err
 	}
 
 	return acknowledgeAutoscalerImage(
-		ctx, kubeclient.CoreV1().Secrets(autoscalerConfigSecretNamespace), imageID,
+		ctx, kubeclient.CoreV1().Secrets(autoscalerConfigSecretNamespace), imageID, observed,
 	)
 }
 
@@ -104,11 +139,16 @@ func acknowledgeAutoscalerImage(
 	ctx context.Context,
 	secrets corev1client.SecretInterface,
 	imageID string,
+	observed *autoscalerTemplateObservation,
 ) error {
 	err := k8s.RetryOnConflict(retry.DefaultRetry, func() error {
 		secret, getErr := secrets.Get(ctx, autoscalerConfigSecretName, metav1.GetOptions{})
 		if getErr != nil {
 			return fmt.Errorf("reading converged autoscaler Secret: %w", getErr)
+		}
+
+		if !observed.matches(secret) {
+			return errAutoscalerTemplateChanged
 		}
 
 		currentImage, decodeErr := snapshotImageIDFromSecret(secret)

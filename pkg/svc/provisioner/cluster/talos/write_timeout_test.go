@@ -35,7 +35,7 @@ func TestClusterWritesReportTimeout(t *testing.T) {
 			name: "finished image rollout", resource: "secrets", stored: pendingImage,
 			write: func(ctx context.Context, clientset *fake.Clientset) error {
 				return talosprovisioner.AcknowledgeAutoscalerImageForTest(
-					ctx, clientset, "new-image",
+					ctx, clientset, "new-image", pendingImage,
 				)
 			},
 		},

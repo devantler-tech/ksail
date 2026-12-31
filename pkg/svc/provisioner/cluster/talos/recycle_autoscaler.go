@@ -55,9 +55,10 @@ const autoscalerRolloutTimeout = 5 * time.Minute
 func (p *Provisioner) recycleAutoscalerNodes(
 	ctx context.Context,
 	clusterName string,
+	observed *autoscalerTemplateObservation,
 	result *clusterupdate.UpdateResult,
 ) error {
-	return p.recycleAutoscalerNodesWithImageCheck(ctx, clusterName, nil, result)
+	return p.recycleAutoscalerNodesWithImageCheck(ctx, clusterName, nil, observed, result)
 }
 
 // recycleAutoscalerImageNodes recycles only the servers of configured pools whose
@@ -66,6 +67,7 @@ func (p *Provisioner) recycleAutoscalerNodes(
 func (p *Provisioner) recycleAutoscalerImageNodes(
 	ctx context.Context,
 	clusterName string,
+	observed *autoscalerTemplateObservation,
 	result *clusterupdate.UpdateResult,
 ) error {
 	return p.recycleAutoscalerNodesWithImageCheck(ctx, clusterName,
@@ -75,17 +77,18 @@ func (p *Provisioner) recycleAutoscalerImageNodes(
 			}
 
 			return p.nodeImageMatchesTarget(ctx, ip, p.talosOpts.Version)
-		}, result)
+		}, observed, result)
 }
 
 func (p *Provisioner) recycleAutoscalerNodesWithImageCheck(
 	ctx context.Context,
 	clusterName string,
 	imageMatches func(context.Context, string) (bool, error),
+	observed *autoscalerTemplateObservation,
 	result *clusterupdate.UpdateResult,
 ) error {
 	clientset, ordered, ok, err := p.prepareAutoscalerNodeConvergence(
-		ctx, clusterName, "  ⓘ No autoscaler nodes to recycle\n", result,
+		ctx, clusterName, "  ⓘ No autoscaler nodes to recycle\n", observed, result,
 	)
 	if err != nil || !ok {
 		return err
@@ -226,6 +229,7 @@ func (p *Provisioner) prepareAutoscalerNodeConvergence(
 	ctx context.Context,
 	clusterName string,
 	noneMsg string,
+	observed *autoscalerTemplateObservation,
 	result *clusterupdate.UpdateResult,
 ) (kubernetes.Interface, []*hcloud.Server, bool, error) {
 	servers, err := p.listAutoscalerServers(ctx, clusterName, result)
@@ -249,6 +253,10 @@ func (p *Provisioner) prepareAutoscalerNodeConvergence(
 		return nil, nil, false, rolloutErr
 	}
 
+	if err := p.checkAutoscalerTemplate(ctx, observed); err != nil {
+		return nil, nil, false, err
+	}
+
 	return clientset, sortServersByName(servers), true, nil
 }
 
@@ -270,6 +278,7 @@ func (p *Provisioner) prepareAutoscalerNodeConvergence(
 func (p *Provisioner) applyInPlaceToAutoscalerNodes(
 	ctx context.Context,
 	clusterName string,
+	observed *autoscalerTemplateObservation,
 	result *clusterupdate.UpdateResult,
 ) error {
 	servers, err := p.listAutoscalerServers(ctx, clusterName, result)
@@ -281,6 +290,10 @@ func (p *Provisioner) applyInPlaceToAutoscalerNodes(
 		_, _ = fmt.Fprintf(p.logWriter, "  ⓘ No autoscaler nodes to reconcile\n")
 
 		return nil
+	}
+
+	if err := p.checkAutoscalerTemplate(ctx, observed); err != nil {
+		return err
 	}
 
 	_, _ = fmt.Fprintf(p.logWriter,

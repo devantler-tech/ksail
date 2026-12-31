@@ -760,7 +760,9 @@ func (p *Provisioner) StoreAutoscalerTemplatesForTest(
 	snapshotImageID string,
 	pools []AutoscalerPoolConfig,
 ) (bool, error) {
-	return p.storeAutoscalerTemplates(ctx, kubeclient, snapshotImageID, pools)
+	observed, err := p.storeAutoscalerTemplates(ctx, kubeclient, snapshotImageID, pools)
+
+	return err == nil && observed.changed, err
 }
 
 // DetectAutoscalerTemplateDriftForTest exposes detectAutoscalerTemplateDrift for
@@ -777,7 +779,7 @@ func (p *Provisioner) ApplyInPlaceToAutoscalerNodesForTest(
 	clusterName string,
 	result *clusterupdate.UpdateResult,
 ) error {
-	return p.applyInPlaceToAutoscalerNodes(ctx, clusterName, result)
+	return p.applyInPlaceToAutoscalerNodes(ctx, clusterName, nil, result)
 }
 
 // RollingRebootAutoscalerNodesForTest exposes rollingRebootAutoscalerNodes for unit testing.
@@ -786,7 +788,7 @@ func (p *Provisioner) RollingRebootAutoscalerNodesForTest(
 	clusterName string,
 	result *clusterupdate.UpdateResult,
 ) error {
-	return p.rollingRebootAutoscalerNodes(ctx, clusterName, result)
+	return p.rollingRebootAutoscalerNodes(ctx, clusterName, nil, result)
 }
 
 // RestartAutoscalerAfterConfigChangeForTest exposes restartAutoscalerAfterConfigChange
@@ -809,7 +811,7 @@ func (p *Provisioner) RecycleAutoscalerNodesForTest(
 	clusterName string,
 	result *clusterupdate.UpdateResult,
 ) error {
-	return p.recycleAutoscalerNodes(ctx, clusterName, result)
+	return p.recycleAutoscalerNodes(ctx, clusterName, nil, result)
 }
 
 // RecycleAutoscalerServersForTest exposes recycleAutoscalerServers for unit testing.
@@ -1130,7 +1132,7 @@ func (p *Provisioner) PropagateAutoscalerBaselineForTest(
 	imageChanged bool,
 	result *clusterupdate.UpdateResult,
 ) error {
-	return p.propagateAutoscalerBaseline(ctx, clusterName, diff, imageChanged, result)
+	return p.propagateAutoscalerBaseline(ctx, clusterName, diff, imageChanged, nil, result)
 }
 
 // --- between-node storage-health gate (#5467) test seam ---
@@ -1434,7 +1436,7 @@ func (p *Provisioner) ReconcileAutoscalerNodesForTest(
 	imageChanged bool,
 	result *clusterupdate.UpdateResult,
 ) error {
-	return p.reconcileAutoscalerNodes(ctx, clusterName, diff, secretChanged, imageChanged, result)
+	return p.reconcileAutoscalerNodes(ctx, clusterName, diff, secretChanged, imageChanged, nil, result)
 }
 
 // EnsureAutoscalerSecretIfNeededWithResultForTest exposes
@@ -1626,9 +1628,11 @@ func AcknowledgeAutoscalerImageForTest(
 	ctx context.Context,
 	clientset kubernetes.Interface,
 	imageID string,
+	secret *corev1.Secret,
 ) error {
 	return acknowledgeAutoscalerImage(
 		ctx, clientset.CoreV1().Secrets(autoscalerConfigSecretNamespace), imageID,
+		observeAutoscalerTemplate(secret, false),
 	)
 }
 
