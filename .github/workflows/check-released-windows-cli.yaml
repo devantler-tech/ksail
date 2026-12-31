@@ -75,7 +75,8 @@ jobs:
         shell: pwsh
         run: |
           $release = 'https://github.com/devantler-tech/ksail/releases/latest/download/ksail.json'
-          $found = Invoke-WebRequest -Uri $release -SkipHttpErrorCheck
+          $manifest = "$env:RUNNER_TEMP/ksail.json"
+          $found = Invoke-WebRequest -Uri $release -SkipHttpErrorCheck -OutFile $manifest -PassThru
           if ($found.StatusCode -eq 404) {
             # Releases from before the Scoop file was added don't have it.
             Write-Host '::warning::The latest KSail release has no Scoop file, so nothing was tested.'
@@ -89,7 +90,8 @@ jobs:
 
           scoop install $release
           $app = "$HOME\scoop\apps\ksail\current"
-          $version = (Get-Content -LiteralPath "$app\manifest.json" -Raw | ConvertFrom-Json).version
+          $version = (Get-Content -LiteralPath $manifest -Raw | ConvertFrom-Json).version
+          if (-not $version) { throw "The Scoop file names no version." }
           $reported = ksail --version
           if ($LASTEXITCODE -ne 0 -or $reported -notmatch ('(?:^|\s)v?' + [regex]::Escape($version) + '(?:\s|$)')) {
             throw "KSail from Scoop did not report version $version."
