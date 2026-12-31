@@ -140,7 +140,15 @@ func (p *Provisioner) convergeAutoscalerBaseline(
 		return errAutoscalerSnapshotImageUnavailable
 	}
 
-	err := p.reconcileAutoscalerNodes(ctx, clusterName, diff, secretChanged, imageChanged, observed, result)
+	err := p.reconcileAutoscalerNodes(
+		ctx,
+		clusterName,
+		diff,
+		secretChanged,
+		imageChanged,
+		observed,
+		result,
+	)
 	if err != nil || !imageChanged {
 		return err
 	}

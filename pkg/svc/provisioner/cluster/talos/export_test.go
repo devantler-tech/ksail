@@ -1436,7 +1436,15 @@ func (p *Provisioner) ReconcileAutoscalerNodesForTest(
 	imageChanged bool,
 	result *clusterupdate.UpdateResult,
 ) error {
-	return p.reconcileAutoscalerNodes(ctx, clusterName, diff, secretChanged, imageChanged, nil, result)
+	return p.reconcileAutoscalerNodes(
+		ctx,
+		clusterName,
+		diff,
+		secretChanged,
+		imageChanged,
+		nil,
+		result,
+	)
 }
 
 // EnsureAutoscalerSecretIfNeededWithResultForTest exposes
