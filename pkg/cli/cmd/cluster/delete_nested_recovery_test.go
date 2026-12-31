@@ -39,6 +39,7 @@ func nestedDeleteTrials() []nestedDeleteTrial {
 			name: "kubeconfig cleanup already finished",
 			change: func(t *testing.T, _ *nestedDeleteHostFixture, path string) {
 				t.Helper()
+
 				for _, name := range []string{"kind-nested", "oidc@nested"} {
 					_, err := k8s.ForgetContext(t.Context(), path, name)
 					require.NoError(t, err)
@@ -49,8 +50,10 @@ func nestedDeleteTrials() []nestedDeleteTrial {
 			name: "kubeconfig replaced",
 			change: func(t *testing.T, _ *nestedDeleteHostFixture, path string) {
 				t.Helper()
+
 				config, err := clientcmd.LoadFromFile(path)
 				require.NoError(t, err)
+
 				config.Clusters["kind-nested"].Server = "https://different-child.invalid"
 				require.NoError(t, clientcmd.WriteToFile(*config, path))
 			},
@@ -99,6 +102,7 @@ func TestDelete_RecoversInterruptedNestedDelete(t *testing.T) {
 			receipt, err := state.LoadNestedDeleteReceipt("nested")
 			require.NoError(t, err)
 			require.NotNil(t, receipt, "proof must be persisted before deleting the namespace")
+
 			if testCase.change != nil {
 				testCase.change(t, host, path)
 			}
@@ -111,10 +115,13 @@ func TestDelete_RecoversInterruptedNestedDelete(t *testing.T) {
 
 func assertNestedDeleteRecovery(t *testing.T, path string, err error, wantError string) {
 	t.Helper()
+
 	config, readErr := clientcmd.LoadFromFile(path)
 	require.NoError(t, readErr)
+
 	_, specErr := state.LoadClusterSpec("nested")
 	_, ttlErr := state.LoadClusterTTL("nested")
+
 	if wantError != "" {
 		require.ErrorContains(t, err, wantError)
 		require.NoError(t, specErr)
@@ -131,7 +138,9 @@ func assertNestedDeleteRecovery(t *testing.T, path string, err error, wantError 
 		assert.NotContains(t, config.Contexts, "oidc@nested")
 		assert.NotContains(t, config.AuthInfos, "oidc-nested")
 	}
+
 	assert.Contains(t, config.Contexts, "k3k-nested", "keep other same-name local connections")
+
 	_, err = state.LoadEKSClusterTTL("nested", "us-east-1")
 	require.NoError(t, err, "keep region-specific state of another provider")
 }
@@ -147,6 +156,7 @@ func TestDelete_ContinuesNormalDeleteWithOldNestedReceipt(t *testing.T) {
 	// A new create has saved a different spec. The fresh target still goes through normal deletion.
 	spec, err := state.LoadClusterSpec("nested")
 	require.NoError(t, err)
+
 	spec.Connection.Timeout.Duration = time.Minute
 	require.NoError(t, state.SaveClusterSpec("nested", spec))
 
@@ -160,15 +170,18 @@ func TestDelete_NestedKubeconfigWriteFailureKeepsReceipt(t *testing.T) {
 
 	path, host := setupNestedDeleteRecovery(t)
 	host.deleteSucceeds.Store(true)
+
 	lockPath := path + ".lock"
 	require.NoError(t, os.WriteFile(lockPath, nil, 0o600))
 
 	require.ErrorContains(t, runNestedDelete(t, "nested", path), "lock kubeconfig")
+
 	_, err := state.LoadClusterSpec("nested")
 	require.NoError(t, err)
 	require.NoError(t, os.Remove(lockPath))
 
 	require.NoError(t, runNestedDelete(t, "nested", path))
+
 	_, err = state.LoadClusterSpec("nested")
 	require.ErrorIs(t, err, state.ErrStateNotFound)
 	assert.EqualValues(t, 1, host.deletes.Load(), "retry performs only local cleanup")
@@ -184,9 +197,11 @@ func TestDelete_NestedWithoutConnectorSecretStillDeletesManagedNamespace(t *test
 
 	require.NoError(t, runNestedDelete(t, "nested", path))
 	assert.EqualValues(t, 1, host.deletes.Load())
+
 	config, err := clientcmd.LoadFromFile(path)
 	require.NoError(t, err)
 	assert.NotContains(t, config.Contexts, "kind-nested")
+
 	_, err = state.LoadClusterSpec("nested")
 	require.ErrorIs(t, err, state.ErrStateNotFound)
 	_, err = state.LoadEKSClusterTTL("nested", "us-east-1")
@@ -211,6 +226,7 @@ func TestDelete_UnrecordedAbsentNestedClusterKeepsItsLocalState(t *testing.T) {
 	host.deletes.Store(1) // Simulate an absent namespace without a receipt.
 
 	require.ErrorIs(t, runNestedDelete(t, "nested", path), cluster.ErrUnmanagedCluster)
+
 	_, err := state.LoadClusterSpec("nested")
 	require.NoError(t, err)
 	config, err := clientcmd.LoadFromFile(path)
@@ -221,8 +237,11 @@ func TestDelete_UnrecordedAbsentNestedClusterKeepsItsLocalState(t *testing.T) {
 
 func runNestedDelete(t *testing.T, name, path string) error {
 	t.Helper()
+
 	cmd := cluster.NewDeleteCmd()
-	cmd.SetArgs([]string{"--name", name, "--provider", "Kubernetes", "--kubeconfig", path, "--force"})
+	cmd.SetArgs(
+		[]string{"--name", name, "--provider", "Kubernetes", "--kubeconfig", path, "--force"},
+	)
 
 	err := cmd.ExecuteContext(t.Context())
 	if err != nil {
@@ -261,9 +280,11 @@ func setupNestedDeleteRecovery(t *testing.T) (string, *nestedDeleteHostFixture) 
 	childConfig.CurrentContext = "kind-nested"
 	secretData, err := clientcmd.Write(*childConfig)
 	require.NoError(t, err)
+
 	childConfig.Contexts["k3k-nested"] = &clientcmdapi.Context{Cluster: "k3k-nested"}
 	childConfig.Clusters["k3k-nested"] = &clientcmdapi.Cluster{Server: "https://other.invalid"}
 	require.NoError(t, clientcmd.WriteToFile(*childConfig, childPath))
+
 	oidc := v1alpha1.OIDCSpec{IssuerURL: "https://issuer.invalid", ClientID: "test-cli"}
 	require.NoError(t, k8s.AddOIDCKubeconfigEntries(&k8s.OIDCExecConfig{
 		KubeconfigPath: childPath, DisplayName: "nested", ClusterEntryName: "kind-nested",
@@ -271,9 +292,11 @@ func setupNestedDeleteRecovery(t *testing.T) (string, *nestedDeleteHostFixture) 
 	}, io.Discard))
 
 	fixture := &nestedDeleteHostFixture{}
-	host := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
-		fixture.serve(t, writer, request, secretData)
-	}))
+	host := httptest.NewServer(
+		http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+			fixture.serve(t, writer, request, secretData)
+		}),
+	)
 	t.Cleanup(host.Close)
 
 	hostPath := filepath.Join(t.TempDir(), "host-config")
@@ -304,26 +327,29 @@ func (host *nestedDeleteHostFixture) serve(
 ) {
 	t.Helper()
 	writer.Header().Set("Content-Type", "application/json")
+
 	if writeEmptyHostNodes(t, writer, request) {
 		return
 	}
 
 	var response any
+
 	switch request.URL.Path {
 	case "/api/v1/namespaces/ksail-nested":
 		response = host.childNamespaceResponse(writer, request.Method)
 	case "/api/v1/namespaces/vcluster-nested":
 		if host.unowned.Load() {
-			response = corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "vcluster-nested"}}
+			response = corev1.Namespace{Name: "vcluster-nested"}
 		}
 	case "/api/v1/namespaces/kube-system":
 		uid := types.UID("host-uid")
 		if host.replaced.Load() {
 			uid = "replacement-host-uid"
 		}
-		response = corev1.Namespace{ObjectMeta: metav1.ObjectMeta{
+
+		response = corev1.Namespace{
 			Name: "kube-system", UID: uid,
-		}}
+		}
 	case "/api/v1/namespaces/ksail-nested/secrets/kind-nested-kubeconfig":
 		if !host.secretUnavailable.Load() {
 			response = corev1.Secret{Data: map[string][]byte{"kubeconfig.yaml": secretData}}
@@ -340,14 +366,18 @@ func (host *nestedDeleteHostFixture) serve(
 	assert.NoError(t, json.NewEncoder(writer).Encode(response))
 }
 
-func (host *nestedDeleteHostFixture) childNamespaceResponse(writer http.ResponseWriter, method string) any {
+func (host *nestedDeleteHostFixture) childNamespaceResponse(
+	writer http.ResponseWriter,
+	method string,
+) any {
 	if method == http.MethodDelete {
 		return host.deleteNamespaceResponse(writer)
 	}
 
-	namespace := corev1.Namespace{ObjectMeta: metav1.ObjectMeta{
+	namespace := corev1.Namespace{
 		Name: "ksail-nested", Labels: nestedGuardOwnedLabels(),
-	}}
+	}
+
 	deletes := host.deletes.Load()
 	switch {
 	case deletes == 0:
@@ -362,17 +392,21 @@ func (host *nestedDeleteHostFixture) childNamespaceResponse(writer http.Response
 	return namespace
 }
 
-func (host *nestedDeleteHostFixture) deleteNamespaceResponse(writer http.ResponseWriter) metav1.Status {
+func (host *nestedDeleteHostFixture) deleteNamespaceResponse(
+	writer http.ResponseWriter,
+) metav1.Status {
 	host.deletes.Add(1)
+
 	if host.deleteSucceeds.Load() {
 		return metav1.Status{Status: "Success"}
 	}
+
 	writer.WriteHeader(http.StatusInternalServerError)
 
 	return metav1.Status{
-		TypeMeta: metav1.TypeMeta{Kind: "Status", APIVersion: "v1"},
-		Status:   metav1.StatusFailure,
-		Reason:   metav1.StatusReasonInternalError,
-		Message:  "lost delete reply", Code: http.StatusInternalServerError,
+		Kind: "Status", APIVersion: "v1",
+		Status:  metav1.StatusFailure,
+		Reason:  metav1.StatusReasonInternalError,
+		Message: "lost delete reply", Code: http.StatusInternalServerError,
 	}
 }

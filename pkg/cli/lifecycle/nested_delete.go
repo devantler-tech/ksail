@@ -23,13 +23,18 @@ import (
 	clientcmdapi "k8s.io/client-go/tools/clientcmd/api"
 )
 
-var errNestedDeleteTargetChanged = errors.New("nested delete receipt does not match the host, namespace, or kubeconfig")
+var errNestedDeleteTargetChanged = errors.New(
+	"nested delete receipt does not match the host, namespace, or kubeconfig",
+)
 
 type nestedDeleteConnection struct {
 	namespace, secret, key, context string
 }
 
-func nestedDeleteConnectionFor(name string, distribution v1alpha1.Distribution) nestedDeleteConnection {
+func nestedDeleteConnectionFor(
+	name string,
+	distribution v1alpha1.Distribution,
+) nestedDeleteConnection {
 	const key = "kubeconfig.yaml"
 
 	// K3k also removes a cluster-scoped pod guard after namespace deletion. Its live
@@ -37,20 +42,32 @@ func nestedDeleteConnectionFor(name string, distribution v1alpha1.Distribution) 
 	switch distribution {
 	case v1alpha1.DistributionVanilla:
 		conn := kindprovisioner.ConnectionFor(name)
+
 		return nestedDeleteConnection{conn.Namespace, conn.SecretName, key, conn.ContextName}
 	case v1alpha1.DistributionKWOK:
 		conn := kwokprovisioner.ConnectionFor(name)
+
 		return nestedDeleteConnection{conn.Namespace, conn.SecretName, key, conn.ContextName}
 	case v1alpha1.DistributionTalos:
 		conn := talosprovisioner.ConnectionFor(name)
-		return nestedDeleteConnection{conn.Namespace, conn.SecretName, key, distribution.ContextName(name)}
+
+		return nestedDeleteConnection{
+			conn.Namespace,
+			conn.SecretName,
+			key,
+			distribution.ContextName(name),
+		}
 	case v1alpha1.DistributionVCluster:
 		conn := vclusterprovisioner.ConnectionFor(name)
+
 		return nestedDeleteConnection{
 			conn.Namespace, conn.SecretName, vclusterprovisioner.KubeconfigSecretKey,
 			vclusterprovisioner.KubernetesContextName(name),
 		}
-	case v1alpha1.DistributionK3s, v1alpha1.DistributionEKS, v1alpha1.DistributionGKE, v1alpha1.DistributionAKS:
+	case v1alpha1.DistributionK3s,
+		v1alpha1.DistributionEKS,
+		v1alpha1.DistributionGKE,
+		v1alpha1.DistributionAKS:
 		return nestedDeleteConnection{}
 	}
 
@@ -59,7 +76,10 @@ func nestedDeleteConnectionFor(name string, distribution v1alpha1.Distribution) 
 
 // recordNestedDeleteReceipt is best-effort so an old or customized kubeconfig can still be
 // deleted normally. A receipt requires both saved state and a child connection corroborated by the host.
-func (p *kubernetesCleanupProvisioner) recordNestedDeleteReceipt(ctx context.Context, namespace, uid string) {
+func (p *kubernetesCleanupProvisioner) recordNestedDeleteReceipt(
+	ctx context.Context,
+	namespace, uid string,
+) {
 	ctx, cancel := context.WithTimeout(ctx, podStopRequestTimeout)
 	defer cancel()
 
@@ -69,7 +89,10 @@ func (p *kubernetesCleanupProvisioner) recordNestedDeleteReceipt(ctx context.Con
 	}
 }
 
-func (p *kubernetesCleanupProvisioner) saveNestedDeleteReceipt(ctx context.Context, namespace, uid string) error {
+func (p *kubernetesCleanupProvisioner) saveNestedDeleteReceipt(
+	ctx context.Context,
+	namespace, uid string,
+) error {
 	spec, err := state.LoadClusterSpec(p.clusterName)
 	if err != nil {
 		return fmt.Errorf("load saved nested spec: %w", err)
@@ -99,20 +122,26 @@ func (p *kubernetesCleanupProvisioner) saveNestedDeleteReceipt(ctx context.Conte
 	if err != nil {
 		return fmt.Errorf("record nested delete receipt: %w", err)
 	}
+
 	receipt := &state.NestedDeleteReceipt{
 		HostUID: hostUID, Namespace: namespace, NamespaceUID: uid,
 		KubeconfigPath: path, Contexts: contexts,
 	}
+
 	err = state.SaveNestedDeleteReceipt(ctx, p.clusterName, spec, receipt)
 	if err != nil {
 		return fmt.Errorf("record nested delete receipt: %w", err)
 	}
+
 	p.nestedDeleteReceipt = receipt
 
 	return nil
 }
 
-func nestedDeleteKubeconfigPath(path, contextName string, saved v1alpha1.Connection) (string, error) {
+func nestedDeleteKubeconfigPath(
+	path, contextName string,
+	saved v1alpha1.Connection,
+) (string, error) {
 	if saved.Kubeconfig == "" || (saved.Context != "" && saved.Context != contextName) {
 		return "", errNestedDeleteTargetChanged
 	}
@@ -126,6 +155,7 @@ func nestedDeleteKubeconfigPath(path, contextName string, saved v1alpha1.Connect
 	if err != nil {
 		return "", err
 	}
+
 	if canonicalPath != savedPath {
 		return "", errNestedDeleteTargetChanged
 	}
@@ -144,7 +174,9 @@ func (p *kubernetesCleanupProvisioner) verifyNestedKubeconfig(
 		return nil, fmt.Errorf("read local child kubeconfig: %w", err)
 	}
 
-	secret, err := p.clientset.CoreV1().Secrets(conn.namespace).Get(ctx, conn.secret, metav1.GetOptions{})
+	secret, err := p.clientset.CoreV1().
+		Secrets(conn.namespace).
+		Get(ctx, conn.secret, metav1.GetOptions{})
 	if err != nil {
 		return nil, fmt.Errorf("read child kubeconfig from the owned namespace: %w", err)
 	}
@@ -169,16 +201,23 @@ func (p *kubernetesCleanupProvisioner) verifyNestedKubeconfig(
 		if err != nil {
 			return nil, fmt.Errorf("record child kubeconfig digest: %w", err)
 		}
+
 		digests[name] = digest
 	}
 
 	return digests, nil
 }
 
-func nestedConnectionsMatch(local *clientcmdapi.Config, name string, remote *clientcmdapi.Config) bool {
+func nestedConnectionsMatch(
+	local *clientcmdapi.Config,
+	name string,
+	remote *clientcmdapi.Config,
+) bool {
 	localCA, localUser := nestedConnectionCredentials(local, name)
+
 	remoteCA, remoteUser := nestedConnectionCredentials(remote, remote.CurrentContext)
-	if len(localCA) == 0 || !bytes.Equal(localCA, remoteCA) || localUser == nil || remoteUser == nil {
+	if len(localCA) == 0 || !bytes.Equal(localCA, remoteCA) || localUser == nil ||
+		remoteUser == nil {
 		return false
 	}
 
@@ -191,22 +230,35 @@ func nestedConnectionsMatch(local *clientcmdapi.Config, name string, remote *cli
 	return certMatches || tokenMatches
 }
 
-func nestedOIDCContext(config *clientcmdapi.Config, name string, spec *v1alpha1.ClusterSpec) string {
+func nestedOIDCContext(
+	config *clientcmdapi.Config,
+	name string,
+	spec *v1alpha1.ClusterSpec,
+) string {
 	if !spec.OIDC.Enabled() {
 		return ""
 	}
+
 	displayName := ExtractClusterNameFromContext(name, spec.Distribution)
 	oidcName, userName := "oidc@"+displayName, "oidc-"+displayName
+
 	entry := config.Contexts[oidcName]
-	if entry == nil || entry.Cluster != config.Contexts[name].Cluster || entry.AuthInfo != userName {
+	if entry == nil || entry.Cluster != config.Contexts[name].Cluster ||
+		entry.AuthInfo != userName {
 		return ""
 	}
+
 	user := config.AuthInfos[userName]
 	if user == nil || user.Exec == nil || user.Exec.Command != "ksail" {
 		return ""
 	}
+
 	want := []string{
-		"cluster", "oidc", "get-token", "--issuer-url=" + spec.OIDC.IssuerURL, "--client-id=" + spec.OIDC.ClientID,
+		"cluster",
+		"oidc",
+		"get-token",
+		"--issuer-url=" + spec.OIDC.IssuerURL,
+		"--client-id=" + spec.OIDC.ClientID,
 	}
 	if len(user.Exec.Args) < len(want) || !slices.Equal(user.Exec.Args[:len(want)], want) {
 		return ""
@@ -215,9 +267,13 @@ func nestedOIDCContext(config *clientcmdapi.Config, name string, spec *v1alpha1.
 	return oidcName
 }
 
-func nestedConnectionCredentials(config *clientcmdapi.Config, name string) ([]byte, *clientcmdapi.AuthInfo) {
+func nestedConnectionCredentials(
+	config *clientcmdapi.Config,
+	name string,
+) ([]byte, *clientcmdapi.AuthInfo) {
 	if entry := config.Contexts[name]; entry != nil {
-		if server := config.Clusters[entry.Cluster]; server != nil && !server.InsecureSkipTLSVerify {
+		if server := config.Clusters[entry.Cluster]; server != nil &&
+			!server.InsecureSkipTLSVerify {
 			return server.CertificateAuthorityData, config.AuthInfos[entry.AuthInfo]
 		}
 	}
@@ -236,14 +292,21 @@ func RecoverKubernetesDelete(
 	if err != nil {
 		return false, fmt.Errorf("load nested delete receipt: %w", err)
 	}
+
 	if receipt == nil {
 		return false, nil
 	}
 
-	provisioner, err := newKubernetesCleanupProvisioner(resolved.ClusterName, resolved.KubernetesOpts, "", false)
+	provisioner, err := newKubernetesCleanupProvisioner(
+		resolved.ClusterName,
+		resolved.KubernetesOpts,
+		"",
+		false,
+	)
 	if err != nil {
 		return false, err
 	}
+
 	live, err := provisioner.nestedDeleteTargetIsLive(ctx)
 	if err != nil || live {
 		// A live KSail-owned namespace goes through the normal ownership gate and confirmation,
@@ -286,9 +349,11 @@ func (p *kubernetesCleanupProvisioner) recoverAbsentNestedDelete(
 		if err != nil {
 			return err
 		}
+
 		if live {
 			return errNestedDeleteTargetChanged
 		}
+
 		err = p.verifyNestedDeleteHost(ctx, receipt)
 		if err != nil {
 			return err
@@ -298,7 +363,11 @@ func (p *kubernetesCleanupProvisioner) recoverAbsentNestedDelete(
 	return finishNestedDelete(ctx, p.clusterName, receipt)
 }
 
-func finishNestedDelete(ctx context.Context, clusterName string, receipt *state.NestedDeleteReceipt) error {
+func finishNestedDelete(
+	ctx context.Context,
+	clusterName string,
+	receipt *state.NestedDeleteReceipt,
+) error {
 	err := state.FinishNestedDelete(ctx, clusterName, receipt, func() error {
 		err := k8s.ForgetContextsIfUnchanged(ctx, receipt.KubeconfigPath, receipt.Contexts)
 		if err != nil && !errors.Is(err, os.ErrNotExist) {
@@ -316,16 +385,21 @@ func finishNestedDelete(ctx context.Context, clusterName string, receipt *state.
 
 func (p *kubernetesCleanupProvisioner) nestedDeleteTargetIsLive(ctx context.Context) (bool, error) {
 	var absenceErr error
+
 	for _, prefix := range []string{namespaceKsailPrefix, namespaceK3kPrefix, namespaceVClusterPrefix} {
 		name := prefix + p.clusterName
+
 		owned, identity, err := p.namespaceOwnership(ctx, name)
 		if err != nil {
 			absenceErr = errors.Join(absenceErr, err)
+
 			continue
 		}
+
 		if owned {
 			return true, nil
 		}
+
 		if identity != nil {
 			absenceErr = errors.Join(absenceErr, errNestedDeleteTargetChanged)
 		}
@@ -342,6 +416,7 @@ func (p *kubernetesCleanupProvisioner) verifyNestedDeleteHost(
 	if err != nil {
 		return err
 	}
+
 	if hostUID != receipt.HostUID || (receipt.Namespace != namespaceKsailPrefix+p.clusterName &&
 		receipt.Namespace != namespaceVClusterPrefix+p.clusterName) {
 		return errNestedDeleteTargetChanged
@@ -365,7 +440,9 @@ func canonicalNestedKubeconfig(path string) (string, error) {
 }
 
 func (p *kubernetesCleanupProvisioner) nestedDeleteHostUID(ctx context.Context) (string, error) {
-	identity, err := p.clientset.CoreV1().Namespaces().Get(ctx, metav1.NamespaceSystem, metav1.GetOptions{})
+	identity, err := p.clientset.CoreV1().
+		Namespaces().
+		Get(ctx, metav1.NamespaceSystem, metav1.GetOptions{})
 	if err != nil {
 		return "", fmt.Errorf("verify nested delete host: %w", err)
 	}

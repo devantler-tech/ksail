@@ -40,10 +40,12 @@ func KubeconfigContextDigest(config *clientcmdapi.Config, name string) (string, 
 	}
 
 	selected := clientcmdapi.NewConfig()
+
 	selected.Contexts[name] = entry
 	if cluster := config.Clusters[entry.Cluster]; cluster != nil {
 		selected.Clusters[entry.Cluster] = cluster
 	}
+
 	if user := config.AuthInfos[entry.AuthInfo]; user != nil {
 		selected.AuthInfos[entry.AuthInfo] = user
 	}
@@ -87,6 +89,7 @@ func forgetContextsWithWrite(
 	if path == "" || len(expected) == 0 {
 		return false, ErrExplicitConnectionRequired
 	}
+
 	if _, invalid := expected[""]; invalid {
 		return false, ErrExplicitConnectionRequired
 	}
@@ -149,6 +152,7 @@ func forgetLockedContexts(
 	if err != nil {
 		return false, fmt.Errorf("parse kubeconfig: %w", err)
 	}
+
 	removed, err := removeMatchingKubeconfigContexts(config, expected)
 	if err != nil || !removed {
 		return false, err
@@ -172,34 +176,43 @@ func forgetLockedContexts(
 	return true, nil
 }
 
-func removeMatchingKubeconfigContexts(config *clientcmdapi.Config, expected map[string]string) (bool, error) {
+func removeMatchingKubeconfigContexts(
+	config *clientcmdapi.Config,
+	expected map[string]string,
+) (bool, error) {
 	for contextName, recordedDigest := range expected {
 		if recordedDigest == "" {
 			continue
 		}
+
 		digest, err := KubeconfigContextDigest(config, contextName)
 		if err != nil {
 			return false, err
 		}
+
 		if digest != "" && digest != recordedDigest {
 			return false, ErrKubeconfigChanged
 		}
 	}
 
 	removed := false
+
 	for contextName := range expected {
 		selected, exists := config.Contexts[contextName]
 		if !exists {
 			continue
 		}
+
 		delete(config.Contexts, contextName)
 		removeUnreferencedConnection(config, selected)
+
 		removed = true
 
 		if config.CurrentContext == contextName {
 			config.CurrentContext = ""
 		}
 	}
+
 	return removed, nil
 }
 

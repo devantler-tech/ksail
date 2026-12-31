@@ -117,7 +117,10 @@ func DeleteClusterTTL(clusterName string) error {
 // DeleteEKSClusterTTL removes the TTL of the EKS cluster clusterName in region and keeps its other
 // state. A cluster without a TTL is not an error.
 func DeleteEKSClusterTTL(clusterName, region string) error {
-	return withClusterStateLock(clusterName, func() error { return deleteEKSClusterTTL(clusterName, region) })
+	return withClusterStateLock(
+		clusterName,
+		func() error { return deleteEKSClusterTTL(clusterName, region) },
+	)
 }
 
 func deleteEKSClusterTTL(clusterName, region string) error {

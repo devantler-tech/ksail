@@ -934,6 +934,7 @@ func (p *kubernetesCleanupProvisioner) Delete(ctx context.Context, _ string) err
 	if err != nil {
 		return err
 	}
+
 	if p.recordNestedDelete && !owned {
 		return clustererr.ErrClusterNotFound
 	}
@@ -942,6 +943,7 @@ func (p *kubernetesCleanupProvisioner) Delete(ctx context.Context, _ string) err
 	if cleanupErr != nil {
 		return errors.Join(cleanupErr, guardErr)
 	}
+
 	if p.recordNestedDelete && !deletedOwned {
 		return clustererr.ErrClusterNotFound
 	}
@@ -1010,22 +1012,30 @@ func (p *kubernetesCleanupProvisioner) deleteNestedNamespaces(
 	targets []string,
 ) (bool, error, error) {
 	var cleanupErr, guardErr error
+
 	deletedOwned := false
 	p.nestedDeleteReceipt = nil
 	recordLocalCleanup := p.recordNestedDelete && len(targets) == 1
 
 	for _, namespaceName := range targets {
-		err := p.verifyAndDeleteNamespace(ctx, provider, namespaceName, recordLocalCleanup, func(ctx context.Context) {
-			deletedOwned = true
-			if namespaceName == namespaceK3kPrefix+p.clusterName {
-				// The namespace delete does not reach the guard, which belongs to the whole host.
-				guardErr = k3dprovisioner.DeletePrivilegedPodGuard(
-					ctx,
-					p.clientset,
-					p.clusterName,
-				)
-			}
-		})
+		err := p.verifyAndDeleteNamespace(
+			ctx,
+			provider,
+			namespaceName,
+			recordLocalCleanup,
+			func(ctx context.Context) {
+				deletedOwned = true
+
+				if namespaceName == namespaceK3kPrefix+p.clusterName {
+					// The namespace delete does not reach the guard, which belongs to the whole host.
+					guardErr = k3dprovisioner.DeletePrivilegedPodGuard(
+						ctx,
+						p.clientset,
+						p.clusterName,
+					)
+				}
+			},
+		)
 		cleanupErr = errors.Join(cleanupErr, err)
 
 		if errors.Is(err, kubernetesprovider.ErrNestedAPIInterrupted) {
@@ -1040,7 +1050,10 @@ func (p *kubernetesCleanupProvisioner) deleteNestedNamespaces(
 	return deletedOwned, cleanupErr, guardErr
 }
 
-func (p *kubernetesCleanupProvisioner) cleanNestedDeleteFiles(ctx context.Context, guardErr error) error {
+func (p *kubernetesCleanupProvisioner) cleanNestedDeleteFiles(
+	ctx context.Context,
+	guardErr error,
+) error {
 	if p.nestedDeleteReceipt != nil {
 		if guardErr != nil {
 			return guardErr
@@ -1060,9 +1073,12 @@ func (p *kubernetesCleanupProvisioner) cleanNestedDeleteFiles(ctx context.Contex
 	}
 
 	if p.recordNestedDelete && guardErr == nil {
-		_, err := state.DeleteMissingClusterState(p.clusterName, func(spec *v1alpha1.ClusterSpec) bool {
-			return spec.Provider == v1alpha1.ProviderKubernetes
-		})
+		_, err := state.DeleteMissingClusterState(
+			p.clusterName,
+			func(spec *v1alpha1.ClusterSpec) bool {
+				return spec.Provider == v1alpha1.ProviderKubernetes
+			},
+		)
 		if err != nil {
 			slog.Warn("failed to clean up nested cluster state")
 		}

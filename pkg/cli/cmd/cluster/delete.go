@@ -129,6 +129,7 @@ func runDeleteAction(
 	if resolved.Provider == v1alpha1.ProviderAWS {
 		return runEKSDeleteAction(cmd, flags, tmr, resolved)
 	}
+
 	if resolved.Provider == v1alpha1.ProviderKubernetes {
 		recovered, err := recoverNestedDelete(cmd, flags, resolved)
 		if err != nil || recovered {
@@ -250,7 +251,8 @@ func runResolvedDeleteAction(
 
 	err = executeDelete(cmd, tmr, provisioner, resolved)
 	if err != nil {
-		if !errors.Is(err, clustererr.ErrClusterNotFound) || resolved.Provider == v1alpha1.ProviderKubernetes {
+		if !errors.Is(err, clustererr.ErrClusterNotFound) ||
+			resolved.Provider == v1alpha1.ProviderKubernetes {
 			return err
 		}
 
@@ -260,7 +262,14 @@ func runResolvedDeleteAction(
 	}
 
 	performPostDeletionCleanup(
-		cmd, tmr, resolved, flags, preDiscovered, isKindCluster, detectedInfo, clusterInfo.Distribution,
+		cmd,
+		tmr,
+		resolved,
+		flags,
+		preDiscovered,
+		isKindCluster,
+		detectedInfo,
+		clusterInfo.Distribution,
 	)
 
 	return nil
@@ -274,8 +283,11 @@ func recoverNestedDelete(
 	var confirmation func() error
 	if !confirm.ShouldSkipPrompt(flags.force) {
 		confirmation = func() error {
-			_, _ = fmt.Fprintf(cmd.OutOrStdout(),
-				"Remove local kubeconfig entries and saved state for deleted cluster %q?\n", resolved.ClusterName)
+			_, _ = fmt.Fprintf(
+				cmd.OutOrStdout(),
+				"Remove local kubeconfig entries and saved state for deleted cluster %q?\n",
+				resolved.ClusterName,
+			)
 			if !confirm.PromptForConfirmation(cmd.OutOrStdout()) {
 				return confirm.ErrDeletionCancelled
 			}
@@ -290,7 +302,11 @@ func recoverNestedDelete(
 	}
 
 	if recovered {
-		notify.Infof(cmd.OutOrStdout(), "removed local files for deleted cluster '%s'", resolved.ClusterName)
+		notify.Infof(
+			cmd.OutOrStdout(),
+			"removed local files for deleted cluster '%s'",
+			resolved.ClusterName,
+		)
 	}
 
 	return recovered, nil
@@ -842,9 +858,13 @@ func executeDelete(
 	})
 
 	notify.WriteMessage(notify.Message{
-		Type:    notify.ActivityType,
-		Content: fmt.Sprintf("deleting cluster '%s' on %s", resolved.ClusterName, resolved.Provider),
-		Writer:  cmd.OutOrStdout(),
+		Type: notify.ActivityType,
+		Content: fmt.Sprintf(
+			"deleting cluster '%s' on %s",
+			resolved.ClusterName,
+			resolved.Provider,
+		),
+		Writer: cmd.OutOrStdout(),
 	})
 
 	// Check if cluster exists

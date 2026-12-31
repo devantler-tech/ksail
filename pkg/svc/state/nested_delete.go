@@ -66,7 +66,8 @@ func saveNestedDeleteReceipt(
 		return err
 	}
 
-	if !reflect.DeepEqual(current, expectedSpec) || current.Provider != v1alpha1.ProviderKubernetes {
+	if !reflect.DeepEqual(current, expectedSpec) ||
+		current.Provider != v1alpha1.ProviderKubernetes {
 		return errNestedDeleteStateChanged
 	}
 
@@ -76,12 +77,17 @@ func saveNestedDeleteReceipt(
 	}
 
 	receipt.Spec, receipt.TTL = specFile, ttlFile
+
 	data, err := json.Marshal(receipt)
 	if err != nil {
 		return fmt.Errorf("encode nested delete receipt: %w", err)
 	}
 
-	err = fsutil.AtomicWriteFile(filepath.Join(root.Name(), nestedDeleteFileName), data, filePermissions)
+	err = fsutil.AtomicWriteFile(
+		filepath.Join(root.Name(), nestedDeleteFileName),
+		data,
+		filePermissions,
+	)
 	if err != nil {
 		return fmt.Errorf("save nested delete receipt: %w", err)
 	}
@@ -107,6 +113,7 @@ func loadNestedDeleteReceipt(root *os.Root) (*NestedDeleteReceipt, error) {
 	}
 
 	var receipt NestedDeleteReceipt
+
 	err = json.Unmarshal(data, &receipt)
 	if err != nil {
 		return nil, fmt.Errorf("decode nested delete receipt: %w", err)
@@ -143,6 +150,7 @@ func finishNestedDelete(
 	if err != nil {
 		return err
 	}
+
 	if !reflect.DeepEqual(current, receipt) {
 		return errNestedDeleteStateChanged
 	}
@@ -181,19 +189,30 @@ func removeNestedFiles(root *os.Root, names []string) error {
 	return nil
 }
 
-func withNestedStateRoot(ctx context.Context, clusterName string, action func(*os.Root) error) error {
-	return withNamedLock(ctx, clusterName, clusterStateLockScope, clusterStateLockOperation, func() error {
-		root, err := openNestedStateRoot(clusterName)
-		if err != nil {
-			return err
-		}
-		if root == nil {
-			return errNestedDeleteStateChanged
-		}
-		defer func() { _ = root.Close() }()
+func withNestedStateRoot(
+	ctx context.Context,
+	clusterName string,
+	action func(*os.Root) error,
+) error {
+	return withNamedLock(
+		ctx,
+		clusterName,
+		clusterStateLockScope,
+		clusterStateLockOperation,
+		func() error {
+			root, err := openNestedStateRoot(clusterName)
+			if err != nil {
+				return err
+			}
 
-		return action(root)
-	})
+			if root == nil {
+				return errNestedDeleteStateChanged
+			}
+			defer func() { _ = root.Close() }()
+
+			return action(root)
+		},
+	)
 }
 
 func openNestedStateRoot(clusterName string) (*os.Root, error) {
@@ -206,6 +225,7 @@ func openNestedStateRoot(clusterName string) (*os.Root, error) {
 	if err != nil || !exists {
 		return nil, err
 	}
+
 	root, err := os.OpenRoot(dir)
 	if err != nil {
 		return nil, fmt.Errorf("open nested cluster state directory: %w", err)
@@ -233,11 +253,16 @@ func readNestedStateFile(root *os.Root, name string) (nestedStateFile, []byte, e
 	if errors.Is(err, os.ErrNotExist) {
 		return nestedStateFile{}, nil, nil
 	}
+
 	if err != nil {
 		return nestedStateFile{}, nil, fmt.Errorf("stat nested cluster state: %w", err)
 	}
+
 	if !info.Mode().IsRegular() {
-		return nestedStateFile{}, nil, fmt.Errorf("nested cluster state must be a regular file: %w", os.ErrInvalid)
+		return nestedStateFile{}, nil, fmt.Errorf(
+			"nested cluster state must be a regular file: %w",
+			os.ErrInvalid,
+		)
 	}
 
 	data, err := root.ReadFile(name)
@@ -245,5 +270,8 @@ func readNestedStateFile(root *os.Root, name string) (nestedStateFile, []byte, e
 		return nestedStateFile{}, nil, fmt.Errorf("read nested cluster state: %w", err)
 	}
 
-	return nestedStateFile{Digest: fmt.Sprintf("%x", sha256.Sum256(data)), Modified: info.ModTime().UTC()}, data, nil
+	return nestedStateFile{
+		Digest:   fmt.Sprintf("%x", sha256.Sum256(data)),
+		Modified: info.ModTime().UTC(),
+	}, data, nil
 }
