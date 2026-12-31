@@ -433,14 +433,18 @@ func (l *longhornVolumeProber) degradedVolumes(ctx context.Context) ([]string, e
 	}
 
 	if len(v2Volumes) > 0 {
-		purging, err := l.volumesPurgingSnapshots(ctx, v2Volumes)
+		purging, err := l.busyVolumes(
+			ctx, "engines", "volumeName", v2Volumes, enginePurgesSnapshots,
+		)
 		if err != nil {
 			return nil, err
 		}
 
 		unhealthy = append(unhealthy, purging...)
 
-		deleting, err := l.volumesDeletingSnapshots(ctx, v2Volumes)
+		deleting, err := l.busyVolumes(
+			ctx, "snapshots", "volume", v2Volumes, longhornSnapshotRemovalActive,
+		)
 		if err != nil {
 			return nil, err
 		}
@@ -453,37 +457,42 @@ func (l *longhornVolumeProber) degradedVolumes(ctx context.Context) ([]string, e
 	return slices.Compact(unhealthy), nil
 }
 
-func (l *longhornVolumeProber) volumesPurgingSnapshots(
+// busyVolumes lists the V2 volumes that one of the given Longhorn records says are busy.
+// The volume's name is in the given field of each record's spec.
+func (l *longhornVolumeProber) busyVolumes(
 	ctx context.Context,
+	resource, volumeField string,
 	v2Volumes map[string]bool,
+	busy func(record *unstructured.Unstructured) (bool, error),
 ) ([]string, error) {
-	engines, err := l.client.Resource(longhornVolumeGVR().GroupVersion().WithResource("engines")).
-		Namespace(longhornNamespace).List(ctx, metav1.ListOptions{})
+	records, err := l.client.Resource(longhornVolumeGVR().GroupVersion().WithResource(resource)).
+		Namespace(longhornNamespace).
+		List(ctx, metav1.ListOptions{})
 	if err != nil {
-		return nil, fmt.Errorf("list longhorn engines: %w", err)
+		return nil, fmt.Errorf("list longhorn %s: %w", resource, err)
 	}
 
 	var blocked []string
 
-	for i := range engines.Items {
-		engine := &engines.Items[i]
+	for i := range records.Items {
+		record := &records.Items[i]
 
-		name, _, err := unstructured.NestedString(engine.Object, "spec", "volumeName")
+		name, _, err := unstructured.NestedString(record.Object, "spec", volumeField)
 		if err != nil {
-			return nil, fmt.Errorf("read longhorn engine volume name: %w", err)
+			return nil, fmt.Errorf("read the volume name in longhorn %s: %w", resource, err)
 		}
 
 		if !v2Volumes[name] {
 			continue
 		}
 
-		purging, err := enginePurgesSnapshots(engine)
+		waiting, err := busy(record)
 		if err != nil {
 			return nil, err
 		}
 
-		if purging {
-			blocked = append(blocked, engine.GetNamespace()+"/"+name)
+		if waiting {
+			blocked = append(blocked, record.GetNamespace()+"/"+name)
 		}
 	}
 
@@ -518,44 +527,6 @@ func enginePurgesSnapshots(engine *unstructured.Unstructured) (bool, error) {
 	}
 
 	return false, nil
-}
-
-func (l *longhornVolumeProber) volumesDeletingSnapshots(
-	ctx context.Context,
-	v2Volumes map[string]bool,
-) ([]string, error) {
-	snapshots, err := l.client.Resource(longhornVolumeGVR().GroupVersion().WithResource("snapshots")).
-		Namespace(longhornNamespace).
-		List(ctx, metav1.ListOptions{})
-	if err != nil {
-		return nil, fmt.Errorf("list longhorn snapshots: %w", err)
-	}
-
-	var blocked []string
-
-	for i := range snapshots.Items {
-		snapshot := &snapshots.Items[i]
-
-		name, _, err := unstructured.NestedString(snapshot.Object, "spec", "volume")
-		if err != nil {
-			return nil, fmt.Errorf("read longhorn snapshot volume name: %w", err)
-		}
-
-		if !v2Volumes[name] {
-			continue
-		}
-
-		removing, err := longhornSnapshotRemovalActive(snapshot)
-		if err != nil {
-			return nil, err
-		}
-
-		if removing {
-			blocked = append(blocked, snapshot.GetNamespace()+"/"+name)
-		}
-	}
-
-	return blocked, nil
 }
 
 func longhornSnapshotRemovalActive(snapshot *unstructured.Unstructured) (bool, error) {
