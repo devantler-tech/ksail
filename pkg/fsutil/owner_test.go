@@ -227,6 +227,30 @@ func TestWithOwnerReturnsTheErrorOfTheWrite(t *testing.T) {
 	require.ErrorIs(t, fsutil.WithOwner(file, func() error { return errWrite }), errWrite)
 }
 
+func TestWriteFileKeepsALink(t *testing.T) {
+	t.Parallel()
+
+	if runtime.GOOS == "windows" {
+		t.Skip("links need extra rights there")
+	}
+
+	dir := t.TempDir()
+	file, link := filepath.Join(dir, "file"), filepath.Join(dir, "link")
+	require.NoError(t, os.Symlink("file", link))
+
+	require.NoError(t, fsutil.WriteFile(link, []byte("x"), 0o600))
+
+	info, err := os.Lstat(link)
+	require.NoError(t, err)
+	assert.Equal(t, os.ModeSymlink, info.Mode().Type(), "the link is still a link")
+
+	data, err := os.ReadFile(file) //nolint:gosec // a file of this test
+	require.NoError(t, err)
+	assert.Equal(t, "x", string(data))
+
+	require.Error(t, fsutil.WriteFile(dir, nil, 0o600), "a folder is no file")
+}
+
 // TestFilesWrittenAsRoot needs root, so it only runs in a container:
 //
 //	docker run --rm -v "$PWD":/src -w /src golang go test ./pkg/fsutil -run AsRoot -v
@@ -240,10 +264,7 @@ func TestFilesWrittenAsRoot(t *testing.T) {
 	write := func(path string) error { return fsutil.AtomicWriteFile(path, []byte("x"), 0o600) }
 	assertOwner := func(uid int, path string) {
 		t.Helper()
-
-		owner, found := fsutil.OwnerOf(path)
-		require.True(t, found, path)
-		assert.Equal(t, uid, owner.UID, path)
+		assertOwnedBy(t, uid, path)
 	}
 
 	home, shared := t.TempDir(), t.TempDir()
@@ -286,6 +307,31 @@ func TestFilesWrittenAsRoot(t *testing.T) {
 	require.NoError(t, os.Link(system, link))
 	require.NoError(t, fsutil.WithOwner(link, func() error { return nil }))
 	assertOwner(0, system)
+}
+
+// TestWriteFileAsRoot needs root, like TestFilesWrittenAsRoot.
+func TestWriteFileAsRoot(t *testing.T) {
+	if os.Geteuid() != 0 {
+		t.Skip("needs root")
+	}
+
+	t.Setenv("SUDO_UID", "1000")
+
+	home := t.TempDir()
+	require.NoError(t, os.Chown(home, 1000, 1000))
+
+	settings := filepath.Join(home, ".ksail", "settings.json")
+	require.NoError(t, fsutil.WriteFile(settings, []byte("x"), 0o600))
+	assertOwnedBy(t, 1000, filepath.Dir(settings))
+	assertOwnedBy(t, 1000, settings)
+}
+
+func assertOwnedBy(t *testing.T, uid int, path string) {
+	t.Helper()
+
+	owner, found := fsutil.OwnerOf(path)
+	require.True(t, found, path)
+	assert.Equal(t, uid, owner.UID, path)
 }
 
 // TestLinkedFoldersAsRoot checks files and folders behind a link. It needs root, like

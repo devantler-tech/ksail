@@ -142,7 +142,7 @@ func (p pluginStore) stagePlugin(
 		return "", "", err
 	}
 
-	err = os.MkdirAll(dir, pluginDirMode)
+	err = fsutil.MkdirAll(dir, pluginDirMode)
 	if err != nil {
 		return "", "", fmt.Errorf("%w: create plugins dir: %w", ErrPluginInstall, err)
 	}
@@ -151,6 +151,9 @@ func (p pluginStore) stagePlugin(
 	if err != nil {
 		return "", "", fmt.Errorf("%w: staging dir: %w", ErrPluginInstall, err)
 	}
+
+	// With sudo, the plugin's files get the owner of the folder they are in, so that one comes first.
+	_ = fsutil.WithOwner(staging, func() error { return nil })
 
 	root, err := stageArchive(archive, staging)
 	if err != nil {
@@ -573,7 +576,7 @@ func extractTarEntry(
 
 	switch header.Typeflag {
 	case tar.TypeDir:
-		err := os.MkdirAll(target, pluginDirMode)
+		err := fsutil.MkdirAll(target, pluginDirMode)
 		if err != nil {
 			return 0, fmt.Errorf("%w: create directory: %w", ErrPluginInstall, err)
 		}
@@ -588,12 +591,25 @@ func extractTarEntry(
 			)
 		}
 
-		err := os.MkdirAll(filepath.Dir(target), pluginDirMode)
+		err := fsutil.MkdirAll(filepath.Dir(target), pluginDirMode)
 		if err != nil {
 			return 0, fmt.Errorf("%w: create directory: %w", ErrPluginInstall, err)
 		}
 
-		return writePluginFile(target, reader, header.Size)
+		var written int64
+
+		err = fsutil.WithOwner(target, func() error {
+			var writeErr error
+
+			written, writeErr = writePluginFile(target, reader, header.Size)
+
+			return writeErr
+		})
+		if err != nil {
+			return written, fmt.Errorf("extract %q: %w", header.Name, err)
+		}
+
+		return written, nil
 	default:
 		// Skip symlinks, hardlinks, devices and fifos — they could escape the directory or do harm.
 		return 0, nil

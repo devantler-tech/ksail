@@ -81,7 +81,7 @@ func LoadCachedToken(cacheDir, key string) *CachedToken {
 
 // SaveCachedToken persists a token result to the cache directory.
 func SaveCachedToken(cacheDir, key string, token *TokenResult) error {
-	err := os.MkdirAll(cacheDir, cacheDirPerm)
+	err := fsutil.MkdirAll(cacheDir, cacheDirPerm)
 	if err != nil {
 		return fmt.Errorf("failed to create cache directory: %w", err)
 	}

@@ -16,6 +16,41 @@ const (
 	connectionLostLabel    = "connection-lost"
 )
 
+// kubeadmStages returns the stages of "kubeadm init" and "kubeadm join". kubeadm names the one
+// it stopped in.
+func kubeadmStages() []string {
+	return []string{
+		"preflight", "certs", "kubeconfig", "etcd", "control-plane", "kubelet-start",
+		"wait-control-plane", "upload-config", "upload-certs", "mark-control-plane",
+		"bootstrap-token", "kubelet-finalize", "addon", "show-join-command",
+		"control-plane-prepare", "check-etcd", "etcd-join", "kubelet-wait-bootstrap",
+		"control-plane-join",
+	}
+}
+
+// kubeadmLabels names the stage that kubeadm stopped in and the control-plane components
+// that did not become healthy.
+func kubeadmLabels(text string) []string {
+	var labels []string
+
+	for _, stage := range kubeadmStages() {
+		failed := "error execution phase " + stage
+		if strings.Contains(text, failed+":") || strings.Contains(text, failed+"/") {
+			labels = append(labels, stage+"-stage")
+		}
+	}
+
+	for _, component := range []string{
+		"kube-apiserver", "kube-controller-manager", "kube-scheduler",
+	} {
+		if strings.Contains(text, "[control-plane-check] "+component+" is not healthy") {
+			labels = append(labels, component+"-unhealthy")
+		}
+	}
+
+	return labels
+}
+
 // Kind captures bootstrap output in RunError but its Error method omits it.
 // Emit only fixed diagnostic labels: kubeadm output can contain bootstrap
 // credentials, private endpoints and configuration that must not reach CI logs.
@@ -58,14 +93,14 @@ func kindBootstrapDiagnostic(err error) string {
 		{"connection reset by peer", connectionLostLabel},
 		{"broken pipe", connectionLostLabel},
 		{"unexpected eof", connectionLostLabel},
-		{"error execution phase kubelet-start:", "kubelet-start-stage"},
-		{"error execution phase preflight:", "preflight-stage"},
 		{"failed while waiting for tls bootstrap", "kubelet-tls-bootstrap"},
 	} {
 		if strings.Contains(text, signal.needle) && !slices.Contains(labels, signal.label) {
 			labels = append(labels, signal.label)
 		}
 	}
+
+	labels = append(labels, kubeadmLabels(text)...)
 
 	if len(labels) == 0 {
 		labels = append(labels, "unclassified")
