@@ -289,26 +289,7 @@ func assertAutoscalerInventoryRejectsRestoredTemplate(t *testing.T, requestPath 
 				return
 			}
 
-			ctx := request.Context()
-			saved, getErr := secrets.Get(ctx, previous.Name, metav1.GetOptions{})
-			require.NoError(t, getErr)
-			require.Equal(
-				t,
-				"2",
-				saved.ResourceVersion,
-				"the API returned a new version when it saved A",
-			)
-			require.NotEqual(t, saved.Data, previous.Data)
-
-			other := saved.DeepCopy()
-			other.Data = previous.Data
-			other.ResourceVersion = "3"
-			_, writeErr := secrets.Update(ctx, other, metav1.UpdateOptions{})
-			require.NoError(t, writeErr)
-
-			saved.ResourceVersion = "4"
-			_, writeErr = secrets.Update(ctx, saved, metav1.UpdateOptions{})
-			require.NoError(t, writeErr)
+			restoreAutoscalerTemplate(t, request.Context(), client, previous)
 		},
 	)
 
@@ -326,6 +307,31 @@ func assertAutoscalerInventoryRejectsRestoredTemplate(t *testing.T, requestPath 
 	require.NoError(t, err)
 	assert.Equal(t, "4", secret.ResourceVersion)
 	assert.Equal(t, "2", secret.Annotations["ksail.io/autoscaler-image-rollout-pending"])
+}
+
+func restoreAutoscalerTemplate(
+	t *testing.T,
+	ctx context.Context,
+	client *fake.Clientset,
+	previous *corev1.Secret,
+) {
+	t.Helper()
+
+	secrets := client.CoreV1().Secrets(previous.Namespace)
+	saved, err := secrets.Get(ctx, previous.Name, metav1.GetOptions{})
+	require.NoError(t, err)
+	require.Equal(t, "2", saved.ResourceVersion, "the API returned a new version when it saved A")
+	require.NotEqual(t, saved.Data, previous.Data)
+
+	other := saved.DeepCopy()
+	other.Data = previous.Data
+	other.ResourceVersion = "3"
+	_, err = secrets.Update(ctx, other, metav1.UpdateOptions{})
+	require.NoError(t, err)
+
+	saved.ResourceVersion = "4"
+	_, err = secrets.Update(ctx, saved, metav1.UpdateOptions{})
+	require.NoError(t, err)
 }
 
 func TestAcknowledgeAutoscalerImageKeepsOriginalRevisionOnConflict(t *testing.T) {
