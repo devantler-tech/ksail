@@ -172,9 +172,10 @@ func (p *Provisioner) newDynamicClient(clusterName string) (dynamic.Interface, e
 // timeout elapses. It is a no-op when the gate is disabled (timeout <= 0) or no
 // storage backend was detected (prober == nil). A transient prober error (e.g. the
 // API briefly unreachable just after a reboot) is treated as "keep waiting" rather
-// than a hard failure; on timeout the error names the volumes still unhealthy so the
-// operator can see what the roll is waiting on (and pair the gate with spare rebuild
-// capacity — see the storageHealthTimeout option docs).
+// than a hard failure, and the first one is shown. On timeout the error names the volumes
+// still unhealthy, or why the last check failed, so the operator can see what the roll is
+// waiting on (and pair the gate with spare rebuild capacity — see the storageHealthTimeout
+// option docs).
 func (p *Provisioner) waitForStorageHealthy(
 	ctx context.Context,
 	prober storageHealthProber,
@@ -184,19 +185,34 @@ func (p *Provisioner) waitForStorageHealthy(
 		return nil
 	}
 
-	var lastUnhealthy []string
+	var (
+		lastUnhealthy []string
+		lastErr       error
+	)
 
-	loggedWaiting := false
+	loggedWaiting, loggedError := false, false
 
 	pollErr := readiness.PollForReadiness(ctx, timeout, func(ctx context.Context) (bool, error) {
 		unhealthy, err := prober.degradedVolumes(ctx)
 		if err != nil {
 			// Transient (e.g. API not yet reachable after the reboot): keep polling
-			// until the timeout rather than failing the roll on a blip.
+			// until the timeout rather than failing the roll on a blip. A check that the
+			// timeout itself cut off says nothing about the storage.
+			if ctx.Err() == nil {
+				lastErr = err
+			}
+
+			if !loggedError && lastErr != nil {
+				_, _ = fmt.Fprintf(p.logWriter,
+					"    ⚠ Could not check the storage volumes, trying again: %v\n", lastErr)
+
+				loggedError = true
+			}
+
 			return false, nil //nolint:nilerr
 		}
 
-		lastUnhealthy = unhealthy
+		lastUnhealthy, lastErr = unhealthy, nil
 		if len(unhealthy) == 0 {
 			return true, nil
 		}
@@ -213,7 +229,11 @@ func (p *Provisioner) waitForStorageHealthy(
 	})
 	if pollErr != nil {
 		stuck := strings.Join(lastUnhealthy, ", ")
-		if stuck == "" {
+
+		switch {
+		case lastErr != nil:
+			stuck = fmt.Sprintf("volume health could not be determined: %v", lastErr)
+		case stuck == "":
 			stuck = "volume health could not be determined"
 		}
 
@@ -437,6 +457,16 @@ func (l *longhornVolumeProber) volumesPurgingSnapshots(
 		}
 
 		if !v2Volumes[name] {
+			continue
+		}
+
+		field, _, err := unstructured.NestedFieldNoCopy(engine.Object, "status", "purgeStatus")
+		if err != nil {
+			return nil, fmt.Errorf("read longhorn snapshot purge status: %w", err)
+		}
+
+		// Longhorn writes null on the engine of a volume that isn't in use.
+		if field == nil {
 			continue
 		}
 
