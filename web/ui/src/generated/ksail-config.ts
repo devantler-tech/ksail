@@ -93,13 +93,13 @@ export interface KSailClusterConfiguration {
        */
       loadBalancer?: "Default" | "Enabled" | "Disabled";
       /**
-       * CertManager controls whether cert-manager is installed (Enabled or Disabled).
+       * CertManager controls whether cert-manager is installed.
        */
-      certManager?: "Enabled" | "Disabled";
+      certManager?: boolean;
       /**
-       * Container-image signature verification scaffolding for all distributions: Talos scaffolds an ImageVerificationConfig document (1.13+); Vanilla/Kind injects a containerd verifier plugin patch; K3s/K3d scaffolds a containerd config template and mounts it into node containers. Requires verifier binaries (and typically policy) in the node image bin_dir. Disabled skips it.
+       * Container-image signature verification scaffolding for all distributions: Talos scaffolds an ImageVerificationConfig document (1.13+); Vanilla/Kind injects a containerd verifier plugin patch; K3s/K3d scaffolds a containerd config template and mounts it into node containers. Requires verifier binaries (and typically policy) in the node image bin_dir. Set false to skip it.
        */
-      imageVerification?: "Enabled" | "Disabled";
+      imageVerification?: boolean;
       /**
        * PolicyEngine selects the policy engine to install: None, Kyverno, or Gatekeeper.
        */
@@ -197,7 +197,7 @@ export interface KSailClusterConfiguration {
        * @deprecated
        * Deprecated. Use autoscaler.node.enabled instead. Do not set both nodeAutoscaling and autoscaler.
        */
-      nodeAutoscaling?: "Enabled" | "Disabled";
+      nodeAutoscaling?: boolean;
       /**
        * Pod and node autoscaling configuration (supersedes deprecated nodeAutoscaling)
        */
@@ -209,20 +209,20 @@ export interface KSailClusterConfiguration {
           /**
            * Horizontal controls Horizontal Pod Autoscaler (HPA) support.
            */
-          horizontal?: "Enabled" | "Disabled";
+          horizontal?: boolean;
           /**
            * Vertical controls Vertical Pod Autoscaler (VPA) support.
            */
-          vertical?: "Enabled" | "Disabled";
+          vertical?: boolean;
         };
         /**
          * Node configures node-level autoscaling via the Cluster Autoscaler.
          */
         node?: {
           /**
-           * Whether the Cluster Autoscaler is installed to manage worker node counts dynamically (Enabled or Disabled). A YAML boolean is accepted as an alias (true=Enabled, false=Disabled).
+           * Enabled installs the Cluster Autoscaler to manage worker node counts dynamically.
            */
-          enabled?: "Enabled" | "Disabled";
+          enabled?: boolean;
           /**
            * Pools defines the node pools the Cluster Autoscaler may scale (Hetzner only).
            */
@@ -457,14 +457,14 @@ export interface KSailClusterConfiguration {
            */
           hostPort?: number;
           /**
-           * Protocol is the network protocol (TCP or UDP). Defaults to TCP.
+           * UDP selects UDP instead of TCP. Defaults to false.
            */
-          protocol?: "TCP" | "UDP";
+          udp?: boolean;
         }[];
         /**
          * DEPRECATED: use spec.cluster.imageVerification instead
          */
-        imageVerification?: "Enabled" | "Disabled";
+        imageVerification?: boolean;
         /**
          * DrainTimeout is the per-node pod-eviction budget for rolling node drains during
          * `cluster update` (rolling reboot and Hetzner server-type rolling-recreate). When
@@ -570,16 +570,14 @@ export interface KSailClusterConfiguration {
          */
         tokenEnvVar?: string;
         /**
-         * PlacementGroupStrategy controls whether and how placement groups are used.
-         * "Spread" (default) distributes servers across different physical hosts for HA.
-         * "None" disables placement groups, useful when Hetzner resources are constrained.
-         * Note: Spread groups are limited to 10 servers per datacenter.
+         * SpreadPlacementGroups distributes servers across distinct physical hosts.
+         * Defaults to true. Set false to disable spread groups.
          */
-        placementGroupStrategy?: "None" | "Spread";
+        spreadPlacementGroups?: boolean;
         /**
          * PlacementGroup is the name of the placement group for server distribution.
          * If empty, a placement group named "<cluster-name>-placement" will be created.
-         * Only used when PlacementGroupStrategy is "Spread".
+         * Only used when spreadPlacementGroups is true.
          */
         placementGroup?: string;
         /**
@@ -603,12 +601,12 @@ export interface KSailClusterConfiguration {
         floatingIPLocation?: string;
         /**
          * IngressFirewall controls the Talos OS-level ingress firewall configuration.
-         * When Enabled (default), KSail generates NetworkDefaultActionConfig and NetworkRuleConfig
+         * When true (default), KSail generates NetworkDefaultActionConfig and NetworkRuleConfig
          * documents as Talos machine config patches, providing defense-in-depth at the node level
          * independent of the Hetzner Cloud Firewall.
          * See: https://www.talos.dev/latest/talos-guides/network/ingress-firewall/
          */
-        ingressFirewall?: "Enabled" | "Disabled";
+        ingressFirewall?: boolean;
         /**
          * Maximum total Hetzner servers allowed for this cluster — the account/project quota. Validation rejects configs whose reachable total (control-planes + workers + pool capacity clamped by autoscaler.node.maxNodesTotal when set) exceeds it. Set to 0 to use the default limit of 10
          */
@@ -866,9 +864,10 @@ export interface KSailClusterConfiguration {
          */
         verify?: {
           /**
-           * Signature verification technology for the generated Flux OCIRepository (cosign or notation). Set to enable verification; empty disables it. Applies only when gitOpsEngine is Flux.
+           * UseNotation selects the Flux signature verifier. True selects notation,
+           * false selects cosign. Omit the field to leave verification disabled.
            */
-          provider?: "cosign" | "notation";
+          useNotation?: boolean;
           /**
            * Reference to a Kubernetes Secret in the flux-system namespace holding the trusted public keys or certificates. Used for key-based cosign or notation verification; omit for cosign keyless.
            */
