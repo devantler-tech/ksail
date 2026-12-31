@@ -25,14 +25,14 @@ func TestFluxVerifySpecEnabled(t *testing.T) {
 	}{
 		{
 			name: "provider set is enabled",
-			spec: v1alpha1.FluxVerifySpec{Provider: "cosign"},
+			spec: v1alpha1.FluxVerifySpec{UseNotation: new(false)},
 			want: true,
 		},
 		{name: "empty provider is disabled", spec: v1alpha1.FluxVerifySpec{}, want: false},
 		{
-			name: "whitespace-only provider is disabled",
-			spec: v1alpha1.FluxVerifySpec{Provider: "  \t "},
-			want: false,
+			name: "notation is enabled",
+			spec: v1alpha1.FluxVerifySpec{UseNotation: new(true)},
+			want: true,
 		},
 	}
 
