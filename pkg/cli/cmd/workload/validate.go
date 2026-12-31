@@ -193,7 +193,8 @@ func addKubeconformValidateFlags(cmd *cobra.Command, flags *validateFlags) {
 		&flags.schemaLocations,
 		"schema-location",
 		nil,
-		"Supplied kubeconform schema locations (URL/path template or local directory with folders such as master-standalone), "+
+		"Supplied kubeconform schema locations (URL/path template or local directory with folders "+
+			"such as master-standalone), "+
 			"after built-ins by default or exclusively with --schema-location-mode only "+
 			"(merged with spec.workload.validation.schemaLocations from ksail.yaml)",
 	)
