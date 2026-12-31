@@ -73,12 +73,17 @@ func (cloud *scaleCountCloud) scale(t *testing.T, planned, wanted [2]int32) erro
 			hcloud.WithHTTPClient(&http.Client{Transport: cloud}),
 		)))
 
-	return provisioner.ApplyNodeScalingChangesForTest(
+	err := provisioner.ApplyNodeScalingChangesForTest(
 		t.Context(), "scale-cluster",
 		&v1alpha1.ClusterSpec{ControlPlanes: planned[0], Workers: planned[1]},
 		&v1alpha1.ClusterSpec{ControlPlanes: wanted[0], Workers: wanted[1]},
 		clusterupdate.NewEmptyUpdateResult(),
 	)
+	if err != nil {
+		return fmt.Errorf("scale nodes: %w", err)
+	}
+
+	return nil
 }
 
 // TestScalingRefusesAChangedNodeCount covers two updates at the same time: the first one has
