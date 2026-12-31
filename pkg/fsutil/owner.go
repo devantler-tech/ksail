@@ -101,7 +101,7 @@ func GiveFolder(path string) {
 
 	for current := filepath.Clean(path); ; current = filepath.Dir(current) {
 		parent := filepath.Dir(current)
-		if parent == current || !holdsOneEntry(parent) {
+		if parent == current || !holdsOnly(parent, filepath.Base(current)) {
 			break
 		}
 
@@ -120,9 +120,9 @@ func GiveFolder(path string) {
 	})
 }
 
-// holdsOneEntry reports whether the folder at path has exactly one entry. It reads two at most, because
-// a folder around the one that a library made can hold thousands.
-func holdsOneEntry(path string) bool {
+// holdsOnly reports whether the folder at path has exactly one entry, with this name. It reads two at
+// most, because a folder around the one that a library made can hold thousands.
+func holdsOnly(path, name string) bool {
 	folder, err := os.OpenRoot(path)
 	if err != nil {
 		return false
@@ -142,7 +142,7 @@ func holdsOneEntry(path string) bool {
 
 	names, err := list.Readdirnames(enough)
 
-	return err == nil && len(names) == 1
+	return err == nil && len(names) == 1 && names[0] == name
 }
 
 // giveFromRoot gives the folder or plain file at path to the user who ran sudo, unless it already

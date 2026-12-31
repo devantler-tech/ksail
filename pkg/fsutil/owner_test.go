@@ -410,6 +410,13 @@ func TestGiveFolderAsRoot(t *testing.T) {
 	assertOwnedBy(t, 0, kept)
 	assertOwnedBy(t, 0, filepath.Join(kept, "k9s"))
 
+	// So does a folder that holds only something else, because the library wrote in another place.
+	unrelated := filepath.Join(home, "unrelated")
+	require.NoError(t, os.MkdirAll(filepath.Join(unrelated, "other"), 0o700))
+	fsutil.GiveFolder(filepath.Join(unrelated, "k9s"))
+	assertOwnedBy(t, 0, unrelated)
+	assertOwnedBy(t, 0, filepath.Join(unrelated, "other"))
+
 	// So does everything outside the folders of the user.
 	outside := filepath.Join(system, "state", "k9s")
 	require.NoError(t, os.MkdirAll(outside, 0o700))
