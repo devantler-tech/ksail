@@ -14,6 +14,7 @@ func providerNetworkContracts() []*talosconfig.VersionContract {
 	return []*talosconfig.VersionContract{
 		talosconfig.TalosVersion1_12,
 		talosconfig.TalosVersion1_14,
+		talosconfig.TalosVersion1_15,
 	}
 }
 
@@ -68,7 +69,7 @@ func TestConfigs_WithProviderNetworksPinsHetznerNodesToPrivateNetwork(t *testing
 				assert.Equal(
 					t,
 					[]string{want},
-					updated.ControlPlane().Cluster().Etcd().AdvertisedSubnets(),
+					updated.ControlPlane().EtcdMemberConfig().AdvertisedSubnets(),
 				)
 				assert.Equal(
 					t,
@@ -128,7 +129,7 @@ func TestConfigs_WithProviderNetworksKeepsPatchedHetznerSelection(t *testing.T) 
 			assert.Equal(
 				t,
 				[]string{"10.8.0.0/24"},
-				controlPlane.Cluster().Etcd().AdvertisedSubnets(),
+				controlPlane.EtcdMemberConfig().AdvertisedSubnets(),
 			)
 			assert.Equal(
 				t,

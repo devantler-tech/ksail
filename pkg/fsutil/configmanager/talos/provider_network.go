@@ -129,7 +129,12 @@ func privateNodeIPSubnets(node talosconfig.Provider, networkCIDR string) []strin
 }
 
 func privateEtcdPatches(node talosconfig.Provider, networkCIDR string) []Patch {
-	if node == nil || len(node.Cluster().Etcd().AdvertisedSubnets()) > 0 {
+	if node == nil {
+		return nil
+	}
+
+	member := node.EtcdMemberConfig()
+	if member != nil && len(member.AdvertisedSubnets()) > 0 {
 		return nil
 	}
 

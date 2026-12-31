@@ -57,6 +57,7 @@ func TestNodeAndKubeletPatchesValidateUnderEveryContract(t *testing.T) {
 		name     string
 		contract *talosconfig.VersionContract
 	}{
+		{name: "Talos 1.15 documents", contract: talosconfig.TalosVersion1_15},
 		{name: "Talos 1.14 documents", contract: talosconfig.TalosVersion1_14},
 		{name: "Talos 1.12 v1alpha1", contract: talosconfig.TalosVersion1_12},
 	} {

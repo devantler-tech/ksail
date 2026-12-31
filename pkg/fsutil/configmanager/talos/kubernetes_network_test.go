@@ -16,7 +16,9 @@ import (
 func TestConfigs_WithKubernetesNetworkOverridesRoleNetworks(t *testing.T) {
 	t.Parallel()
 
-	for _, contract := range []*talosconfig.VersionContract{talosconfig.TalosVersion1_12, talosconfig.TalosVersion1_14} {
+	for _, contract := range []*talosconfig.VersionContract{
+		talosconfig.TalosVersion1_12, talosconfig.TalosVersion1_14, talosconfig.TalosVersion1_15,
+	} {
 		t.Run(contract.String(), func(t *testing.T) {
 			t.Parallel()
 
@@ -81,7 +83,9 @@ func loadTalosRoleNetworkFixture(
 func TestConfigs_WithKubernetesNetworkPreservesIdentity(t *testing.T) {
 	t.Parallel()
 
-	for _, contract := range []*talosconfig.VersionContract{talosconfig.TalosVersion1_12, talosconfig.TalosVersion1_14} {
+	for _, contract := range []*talosconfig.VersionContract{
+		talosconfig.TalosVersion1_12, talosconfig.TalosVersion1_14, talosconfig.TalosVersion1_15,
+	} {
 		t.Run(contract.String(), func(t *testing.T) {
 			t.Parallel()
 			original := loadTalosNetworkIdentityFixture(t, contract)

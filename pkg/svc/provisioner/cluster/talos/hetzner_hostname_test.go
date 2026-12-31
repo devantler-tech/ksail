@@ -78,7 +78,9 @@ type machineConfigView struct {
 func workerConfigBytes(t *testing.T) []byte {
 	t.Helper()
 
-	manager := talosconfigmanager.NewConfigManager("", "prod", "1.32.0", "10.5.0.0/24")
+	manager := talosconfigmanager.NewConfigManager(
+		"", "prod", talosconfigmanager.DefaultKubernetesVersion, "10.5.0.0/24",
+	)
 
 	configs, err := manager.Load(configmanager.LoadOptions{})
 	require.NoError(t, err)

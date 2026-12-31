@@ -84,7 +84,7 @@ updates:
         exclude-patterns:
           # 1.4 deprecates the X25519 keys that KSail still accepts (ksail#8934).
           - "filippo.io/age"
-          # Waits for the Kubernetes version that KSail builds on (ksail#8382).
+          # Held at 0.2.42 until KSail builds on a newer Kubernetes (ksail#7259).
           - "github.com/siderolabs/go-kubernetes"
           # Needs newer libraries than Kyverno and vCluster support (ksail#7259).
           - "github.com/derailed/k9s"

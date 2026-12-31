@@ -713,7 +713,7 @@ func (values *legacyAPIServerPatchValues) migrateAPIServerDocument(
 
 func multiDocumentAPIServerFieldName(field string) (string, bool) {
 	switch field {
-	case "image", "extraArgs", "env", "resources":
+	case imageField, extraArgsField, "env", "resources":
 		return field, true
 	case "certSANs":
 		return "certExtraSANs", true

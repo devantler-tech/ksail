@@ -105,7 +105,7 @@ func (p *Provisioner) upgradeNodeTalosVersion(
 	// resuming an interrupted or partial roll (a mixed-version cluster) it would
 	// otherwise reboot nodes that already run the desired version.
 	matches, matchErr := runningImageMatchesTarget(
-		ctx, talosClient.COSI, runningVersion, desiredTag, p.resolveSchematicID(),
+		ctx, talosClient.State(), runningVersion, desiredTag, p.resolveSchematicID(),
 	)
 	if matchErr != nil {
 		return fmt.Errorf("checking running image on %s: %w", nodeIP, matchErr)
@@ -271,7 +271,7 @@ func (p *Provisioner) pullInstallerImage(
 		nodeIP,
 	)
 
-	stream, err := talosClient.ImageClient.Pull(ctx, &machineapi.ImageServicePullRequest{
+	stream, err := talosClient.ImageService().Pull(ctx, &machineapi.ImageServicePullRequest{
 		Containerd: containerd,
 		ImageRef:   installerImage,
 	})
@@ -305,7 +305,7 @@ func (p *Provisioner) lifecycleUpgrade(
 ) error {
 	_, _ = fmt.Fprintf(p.logWriter, "    Upgrading %s via LifecycleService...\n", nodeIP)
 
-	stream, err := talosClient.LifecycleClient.Upgrade(
+	stream, err := talosClient.LifecycleService().Upgrade(
 		ctx,
 		&machineapi.LifecycleServiceUpgradeRequest{
 			Containerd: containerd,
