@@ -514,6 +514,12 @@ func TestReferenceToAMissingPartIsLoadedAgain(t *testing.T) {
 	}
 }
 
+func answer(body string) http.HandlerFunc {
+	return func(writer http.ResponseWriter, _ *http.Request) {
+		_, _ = writer.Write([]byte(body))
+	}
+}
+
 // The file in the middle can be the wrong one: the widget refers to a list, and the list asks for a
 // part that the common file lacks. A file that asks for another part stays in the cache.
 func TestRepairedFileInAChainIsLoadedAgain(t *testing.T) {
@@ -530,12 +536,6 @@ func TestRepairedFileInAChainIsLoadedAgain(t *testing.T) {
 				list, others atomic.Int32
 				repaired     atomic.Bool
 			)
-
-			answer := func(body string) http.HandlerFunc {
-				return func(writer http.ResponseWriter, _ *http.Request) {
-					_, _ = writer.Write([]byte(body))
-				}
-			}
 
 			mux := http.NewServeMux()
 			mux.HandleFunc("/widget.json", answer(
@@ -555,12 +555,8 @@ func TestRepairedFileInAChainIsLoadedAgain(t *testing.T) {
 					return
 				}
 
-				answer(
-					`{"properties": {"spec": {"items": [{"$ref": "`+reference+`"}]}}}`,
-				)(
-					writer,
-					request,
-				)
+				body := `{"properties": {"spec": {"items": [{"$ref": "` + reference + `"}]}}}`
+				answer(body)(writer, request)
 			})
 
 			server := httptest.NewServer(mux)
