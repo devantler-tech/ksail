@@ -224,6 +224,9 @@ type Change struct {
 	Reason string
 	// ChangedSettings contains paths for a group of machine config changes.
 	ChangedSettings *[]string
+	// SettingsAfterKubernetesUpgrade contains the ChangedSettings that are left once the pinned
+	// Kubernetes version runs. Nil when the change has nothing to do with that version.
+	SettingsAfterKubernetesUpgrade *[]string
 	// Steps is how many version upgrades one after another reach the new version. Zero for
 	// other changes.
 	Steps int

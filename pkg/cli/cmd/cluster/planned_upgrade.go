@@ -49,9 +49,33 @@ func withoutUpgradedSettings(changes, upgrades []clusterupdate.Change) []cluster
 		changes = slices.DeleteFunc(changes, func(change clusterupdate.Change) bool {
 			return change.Field == settings[upgrade.Field]
 		})
+
+		if upgrade.Field == "kubernetes.version" {
+			changes = withoutUpgradedMachineConfig(changes)
+		}
 	}
 
 	return changes
+}
+
+// withoutUpgradedMachineConfig leaves out the machine settings that change only because of the
+// Kubernetes upgrade. A patch that changes something else stays.
+func withoutUpgradedMachineConfig(changes []clusterupdate.Change) []clusterupdate.Change {
+	left := make([]clusterupdate.Change, 0, len(changes))
+
+	for _, change := range changes {
+		if after := change.SettingsAfterKubernetesUpgrade; after != nil {
+			if len(*after) == 0 {
+				continue
+			}
+
+			change.ChangedSettings = after
+		}
+
+		left = append(left, change)
+	}
+
+	return left
 }
 
 // withRestarts returns diff with the upgrades that restart servers, for the question before the
