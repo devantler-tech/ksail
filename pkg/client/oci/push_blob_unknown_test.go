@@ -25,7 +25,8 @@ func TestPushWithRetry_UploadedBlobUnknownIsRetried(t *testing.T) {
 	backend := registry.New()
 	server := httptest.NewServer(http.HandlerFunc(
 		func(writer http.ResponseWriter, request *http.Request) {
-			if request.Method == http.MethodPut && strings.Contains(request.URL.Path, "/manifests/") &&
+			if request.Method == http.MethodPut &&
+				strings.Contains(request.URL.Path, "/manifests/") &&
 				manifests.Add(1) == 1 {
 				writer.Header().Set("Content-Type", "application/json")
 				writer.WriteHeader(http.StatusNotFound)
