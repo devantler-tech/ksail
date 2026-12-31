@@ -218,7 +218,26 @@ spec:
     distributionConfig: kind.yaml
 ` + cbt + `
 
-This minimal configuration creates a Vanilla cluster (implemented with Kind) using defaults for all other settings.`
+This minimal configuration creates a Vanilla cluster (implemented with Kind) using defaults for all other settings.
+
+## Boolean settings
+
+Use unquoted ` + bt + `true` + bt + ` and ` + bt + `false` + bt + ` for two-way switches. For example, ` + bt + `certManager: true` + bt + `
+installs cert-manager. Settings with a third choice keep their named values.
+For example, ` + bt + `csi: Default` + bt + ` follows the distribution, while ` + bt + `Enabled` + bt + ` and ` + bt + `Disabled` + bt + ` override it.
+
+The CLI can read older spellings. Update these keys in ` + bt + `ksail.yaml` + bt + ` and in operator
+manifests before applying the new Cluster schema.
+
+| Previous setting | New setting | Meaning |
+| --- | --- | --- |
+| ` + bt + `Enabled` + bt + ` or ` + bt + `Disabled` + bt + ` on binary switches | ` + bt + `true` + bt + ` or ` + bt + `false` + bt + ` | Applies to cert-manager, image verification, autoscaling and the Hetzner ingress firewall. |
+| ` + bt + `spec.cluster.talos.extraPortMappings[].protocol` + bt + ` | ` + bt + `udp` + bt + ` | Set ` + bt + `true` + bt + ` for UDP. The default is TCP. |
+| ` + bt + `spec.provider.hetzner.placementGroupStrategy` + bt + ` | ` + bt + `spreadPlacementGroups` + bt + ` | Set ` + bt + `false` + bt + ` for None. Spread is the default. |
+| ` + bt + `spec.workload.flux.verify.provider` + bt + ` | ` + bt + `useNotation` + bt + ` | Set ` + bt + `true` + bt + ` for notation or ` + bt + `false` + bt + ` for cosign. Omit the key to leave verification off. |
+
+Use only one spelling for each setting. In particular, **` + bt + `useNotation: false` + bt + ` enables cosign verification**.
+The generated Flux OCIRepository still uses Flux's native ` + bt + `provider` + bt + ` key.`
 
 // configCompleteExampleProse has the complete ksail.yaml example.
 const configCompleteExampleProse = `## Complete Example
