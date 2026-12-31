@@ -692,7 +692,7 @@ jobs:
 
       - name: 🛠️ Setup desktop build (Go, Node.js, webview deps, staged web UI)
         if: needs.validate-release-ref.outputs.release-mode == 'build'
-        uses: devantler-tech/ksail/.github/actions/setup-desktop-build@8bed1daa933e22aabc72b6974128d5ef7b25754f
+        uses: devantler-tech/ksail/.github/actions/setup-desktop-build@e22bf26e544eac00203d0adcc31c38518ab6dd1d
 
       - name: 🏷️ Extract version from tag
         if: needs.validate-release-ref.outputs.release-mode == 'build'
