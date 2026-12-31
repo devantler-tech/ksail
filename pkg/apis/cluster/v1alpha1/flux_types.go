@@ -1,10 +1,6 @@
 package v1alpha1
 
-import (
-	"strings"
-
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-)
+import metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 // --- Flux Types ---
 
@@ -74,9 +70,12 @@ type FluxKustomizationStatus struct {
 // verification is configured here instead. Has no effect for other GitOps
 // engines (e.g. ArgoCD).
 type FluxVerifySpec struct {
-	Provider          string                   `json:"provider,omitzero"          jsonschema:"enum=cosign,enum=notation" jsonschema_description:"Signature verification technology for the generated Flux OCIRepository (cosign or notation). Set to enable verification; empty disables it. Applies only when gitOpsEngine is Flux."`         //nolint:lll
-	SecretRef         FluxVerifySecretRef      `json:"secretRef,omitzero"                                                jsonschema_description:"Reference to a Kubernetes Secret in the flux-system namespace holding the trusted public keys or certificates. Used for key-based cosign or notation verification; omit for cosign keyless."` //nolint:lll
-	MatchOIDCIdentity []FluxVerifyOIDCIdentity `json:"matchOIDCIdentity,omitzero"                                        jsonschema_description:"Identity matchers for cosign keyless verification. The artifact is accepted if any matcher matches the signing identity in the Fulcio certificate."`                                          //nolint:lll,tagliatelle // mirrors Flux OCIRepository.spec.verify.matchOIDCIdentity casing
+	// UseNotation selects the Flux signature verifier. True selects notation,
+	// false selects cosign. Omit the field to leave verification disabled.
+	UseNotation *bool `json:"useNotation,omitzero"`
+
+	SecretRef         FluxVerifySecretRef      `json:"secretRef,omitzero"         jsonschema_description:"Reference to a Kubernetes Secret in the flux-system namespace holding the trusted public keys or certificates. Used for key-based cosign or notation verification; omit for cosign keyless."` //nolint:lll
+	MatchOIDCIdentity []FluxVerifyOIDCIdentity `json:"matchOIDCIdentity,omitzero" jsonschema_description:"Identity matchers for cosign keyless verification. The artifact is accepted if any matcher matches the signing identity in the Fulcio certificate."`                                          //nolint:lll,tagliatelle // mirrors Flux OCIRepository.spec.verify.matchOIDCIdentity casing
 }
 
 // FluxVerifySecretRef references the Kubernetes Secret holding the trusted
@@ -92,9 +91,7 @@ type FluxVerifyOIDCIdentity struct {
 	Subject string `json:"subject,omitzero" jsonschema_description:"Go regular expression matched against the identity subject in the Fulcio certificate (e.g. ^https://github\\.com/org/repo/\\.github/workflows/cd\\.yaml@refs/.*$)."` //nolint:lll
 }
 
-// Enabled reports whether signature verification is configured. Verification
-// requires a provider; an empty provider leaves the generated OCIRepository
-// without a spec.verify block.
+// Enabled reports whether a verification method was explicitly selected.
 func (v FluxVerifySpec) Enabled() bool {
-	return strings.TrimSpace(v.Provider) != ""
+	return v.UseNotation != nil
 }
