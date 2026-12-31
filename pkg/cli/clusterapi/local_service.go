@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/devantler-tech/ksail/v7/pkg/apis/cluster/v1alpha1"
+	"github.com/devantler-tech/ksail/v7/pkg/fsutil"
 	"github.com/devantler-tech/ksail/v7/pkg/k8s"
 	"github.com/devantler-tech/ksail/v7/pkg/svc/awssso"
 	"github.com/devantler-tech/ksail/v7/pkg/svc/clusterdiscovery"
@@ -1071,14 +1072,7 @@ func (s *Service) runCreate(ctx context.Context, name string, spec v1alpha1.Spec
 	}
 
 	if err == nil {
-		err = s.runProvisioner(
-			ctx,
-			name,
-			spec,
-			func(actionCtx context.Context, p clusterprovisioner.Provisioner) error {
-				return p.Create(actionCtx, name)
-			},
-		)
+		err = s.createWithProvisioner(ctx, name, spec)
 	}
 
 	if err == nil && isEKS {
@@ -1263,6 +1257,26 @@ func (s *Service) runGuardedProvisionerWithMissing(
 	}
 
 	return run()
+}
+
+// createWithProvisioner creates the cluster. Several distributions write the kubeconfig with a library
+// or program of their own, so with sudo it is given to the user who ran KSail afterwards.
+func (s *Service) createWithProvisioner(
+	ctx context.Context,
+	name string,
+	spec v1alpha1.Spec,
+) error {
+	//nolint:wrapcheck // The provisioner's own error, shown to the user as it is.
+	return fsutil.WithOwner(s.kubeconfigPath(), func() error {
+		return s.runProvisioner(
+			ctx,
+			name,
+			spec,
+			func(actionCtx context.Context, p clusterprovisioner.Provisioner) error {
+				return p.Create(actionCtx, name)
+			},
+		)
+	})
 }
 
 // runProvisioner builds a provisioner for the requested spec and runs the supplied action against

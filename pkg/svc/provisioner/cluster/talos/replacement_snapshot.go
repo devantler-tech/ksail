@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/devantler-tech/ksail/v7/pkg/fsutil"
 	machineapi "github.com/siderolabs/talos/pkg/machinery/api/machine"
 	"go.etcd.io/bbolt"
 	"google.golang.org/grpc"
@@ -72,7 +73,7 @@ func captureVerifiedSnapshot(
 			ErrEtcdSnapshotUnverified, name)
 	}
 
-	err := os.MkdirAll(dir, snapshotDirMode)
+	err := fsutil.MkdirAll(dir, snapshotDirMode)
 	if err != nil {
 		return etcdSnapshotArtifact{}, fmt.Errorf("create snapshot directory: %w", err)
 	}
@@ -82,13 +83,22 @@ func captureVerifiedSnapshot(
 		return etcdSnapshotArtifact{}, err
 	}
 
-	artifact, err := publishVerifiedSnapshot(partial, filepath.Join(dir, name), membership)
+	var artifact etcdSnapshotArtifact
 
-	removeErr := os.Remove(partial)
-	if removeErr != nil && !errors.Is(removeErr, os.ErrNotExist) && err == nil {
-		err = fmt.Errorf("remove partial snapshot: %w", removeErr)
-	}
+	final := filepath.Join(dir, name)
 
+	err = fsutil.WithOwner(final, func() error {
+		var publishErr error
+
+		artifact, publishErr = publishVerifiedSnapshot(partial, final, membership)
+
+		removeErr := os.Remove(partial)
+		if removeErr != nil && !errors.Is(removeErr, os.ErrNotExist) && publishErr == nil {
+			return fmt.Errorf("remove partial snapshot: %w", removeErr)
+		}
+
+		return publishErr
+	})
 	if err != nil {
 		return etcdSnapshotArtifact{}, err
 	}

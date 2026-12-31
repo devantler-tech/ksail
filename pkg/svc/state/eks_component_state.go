@@ -55,7 +55,7 @@ func SaveEKSComponentState(clusterName, region string, snapshot *EKSComponentSta
 		return err
 	}
 
-	err = os.MkdirAll(filepath.Dir(statePath), dirPermissions)
+	err = fsutil.MkdirAll(filepath.Dir(statePath), dirPermissions)
 	if err != nil {
 		return fmt.Errorf("failed to create EKS component state directory: %w", err)
 	}

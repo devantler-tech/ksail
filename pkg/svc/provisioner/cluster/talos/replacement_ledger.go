@@ -257,7 +257,7 @@ func saveReplacementLedger(path string, ledger replacementLedger) error {
 }
 
 func ensurePrivateDir(dir string) error {
-	err := os.MkdirAll(dir, ledgerDirMode)
+	err := fsutil.MkdirAll(dir, ledgerDirMode)
 	if err != nil {
 		return fmt.Errorf("create replacement ledger directory: %w", err)
 	}

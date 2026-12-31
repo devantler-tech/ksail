@@ -227,6 +227,30 @@ func TestWithOwnerReturnsTheErrorOfTheWrite(t *testing.T) {
 	require.ErrorIs(t, fsutil.WithOwner(file, func() error { return errWrite }), errWrite)
 }
 
+func TestWriteFileKeepsALink(t *testing.T) {
+	t.Parallel()
+
+	if runtime.GOOS == "windows" {
+		t.Skip("links need extra rights there")
+	}
+
+	dir := t.TempDir()
+	file, link := filepath.Join(dir, "file"), filepath.Join(dir, "link")
+	require.NoError(t, os.Symlink("file", link))
+
+	require.NoError(t, fsutil.WriteFile(link, []byte("x"), 0o600))
+
+	info, err := os.Lstat(link)
+	require.NoError(t, err)
+	assert.Equal(t, os.ModeSymlink, info.Mode().Type(), "the link is still a link")
+
+	data, err := os.ReadFile(file) //nolint:gosec // a file of this test
+	require.NoError(t, err)
+	assert.Equal(t, "x", string(data))
+
+	require.ErrorIs(t, fsutil.WriteFile(filepath.Join(dir, "missing", "file"), nil, 0o600), os.ErrNotExist)
+}
+
 // TestFilesWrittenAsRoot needs root, so it only runs in a container:
 //
 //	docker run --rm -v "$PWD":/src -w /src golang go test ./pkg/fsutil -run AsRoot -v
@@ -250,6 +274,11 @@ func TestFilesWrittenAsRoot(t *testing.T) {
 	require.NoError(t, os.Chown(home, 1000, 1000))
 
 	// Written by KSail.
+	settings := filepath.Join(home, ".ksail", "settings.json")
+	require.NoError(t, fsutil.WriteFile(settings, []byte("x"), 0o600))
+	assertOwner(1000, filepath.Dir(settings))
+	assertOwner(1000, settings)
+
 	config := filepath.Join(home, ".kube", "config")
 	require.NoError(t, fsutil.MkdirAll(filepath.Dir(config), 0o700))
 	require.NoError(t, write(config))

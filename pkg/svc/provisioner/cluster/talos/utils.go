@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/devantler-tech/ksail/v7/pkg/fsutil"
 	talosconfigmanager "github.com/devantler-tech/ksail/v7/pkg/fsutil/configmanager/talos"
 	"github.com/devantler-tech/ksail/v7/pkg/svc/versionresolver"
 	talosimages "github.com/siderolabs/talos/pkg/images"
@@ -54,7 +55,7 @@ func getStateDirectory() (string, error) {
 
 	stateDir := filepath.Join(homeDir, ".talos", "clusters")
 
-	mkdirErr := os.MkdirAll(stateDir, stateDirectoryPermissions)
+	mkdirErr := fsutil.MkdirAll(stateDir, stateDirectoryPermissions)
 	if mkdirErr != nil {
 		return "", fmt.Errorf("failed to create state directory: %w", mkdirErr)
 	}
