@@ -35,6 +35,12 @@ const (
 	LabelTalosType        = "talos.type"
 )
 
+// Kind label constants. Kind sets them on every container of a cluster.
+const (
+	LabelKindCluster = "io.x-k8s.kind.cluster"
+	LabelKindRole    = "io.x-k8s.kind.role"
+)
+
 // K3d label constants.
 const (
 	LabelK3dCluster = "k3d.cluster"
@@ -50,6 +56,7 @@ const (
 // Node role constants used across label schemes.
 const (
 	roleControlPlane = "control-plane"
+	roleWorker       = "worker"
 	roleAddon        = "addon"
 )
 

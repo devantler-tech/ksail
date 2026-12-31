@@ -5,8 +5,8 @@
  */
 
 import * as vscode from "vscode";
-import { runKsailCommand } from "./binary.js";
-import { parseClusterListJson, type ClusterInfo, type ClusterStatus } from "./clusterList.js";
+import { runKsailCommand, type KSailResult } from "./binary.js";
+import { parseClusterListJson, type ClusterInfo } from "./clusterList.js";
 import { clusterTargetArgs, type ClusterTarget, contextNameArgs } from "./clusterTarget.js";
 
 export type { ClusterInfo, ClusterStatus } from "./clusterList.js";
@@ -85,89 +85,66 @@ function addCommonClusterArgs(args: string[], options: CommonClusterOptions): vo
   }
 }
 
+// An unreachable Docker daemon is a warning even when the list exits successfully.
+function dockerHint(message: string): string | undefined {
+  if (/Docker (cannot be reached|is not running)|cannot connect to the Docker daemon/i.test(message)) {
+    return "KSail cannot reach Docker. Start Docker or check your Docker connection, then try again.";
+  }
+  return undefined;
+}
+
+const cliHint = "Update the KSail CLI and check that ksail.binaryPath points to it.";
+
+function failureDetail(result: KSailResult): string {
+  const detail = result.stderr.trim() || result.stdout.trim();
+  if (/unknown (flag|command)/i.test(detail)) {
+    return `${detail.split("\n")[0]} ${cliHint}`;
+  }
+  return dockerHint(detail) ?? (detail || `KSail exited with code ${result.exitCode}. Check KSail: Show Output.`);
+}
+
 /**
  * List all clusters.
  *
  * Consumes `ksail cluster list --output json` (a JSON array of
- * { name, provider, distribution, ttl }) — the human table format is
+ * { name, provider, distribution, status, ttl }) — the human table format is
  * shape-unstable (the TTL column is conditional) and is never parsed here.
  */
 export async function listClusters(
   outputChannel?: vscode.OutputChannel
 ): Promise<ClusterInfo[]> {
-  const result = await runKsailCommand(
-    ["cluster", "list", "--output", "json"],
-    undefined,
-    outputChannel
+  const result = await vscode.window.withProgress(
+    {
+      location: outputChannel ? vscode.ProgressLocation.Window : vscode.ProgressLocation.Notification,
+      title: "Listing KSail clusters...",
+    },
+    () => runKsailCommand(["cluster", "list", "--output", "json"], undefined, outputChannel, 30_000)
   );
 
   if (result.exitCode !== 0) {
-    throw new Error(`Failed to list clusters: ${result.stderr}`);
+    throw new Error(`Failed to list clusters: ${failureDetail(result)}`);
   }
 
-  return parseClusterListJson(result.stdout);
-}
-
-/**
- * Helper to spawn Docker and collect output.
- *
- * Retained for status sniffing (detectClusterStatus) only; `cluster list` does
- * not yet emit a status field (planned for Phase 5).
- */
-async function spawnDocker(
-  args: string[],
-  defaultValue: string
-): Promise<string> {
+  let clusters: ClusterInfo[];
   try {
-    const { spawn } = await import("child_process");
-
-    return new Promise((resolve) => {
-      const proc = spawn("docker", args);
-
-      let output = "";
-      proc.stdout.on("data", (data: Buffer) => {
-        output += data.toString();
-      });
-
-      proc.on("close", (code) => {
-        resolve(code === 0 ? output.trim() : defaultValue);
-      });
-
-      proc.on("error", () => {
-        resolve(defaultValue);
-      });
-    });
+    clusters = parseClusterListJson(result.stdout);
   } catch {
-    return defaultValue;
+    // Older versions can print a table even when JSON was requested.
+    clusters = [];
   }
-}
-
-/**
- * Detect cluster status by checking Docker container state
- * Only works for Docker-based providers (Kind, K3d)
- */
-export async function detectClusterStatus(
-  clusterName: string,
-  provider: string
-): Promise<ClusterStatus> {
-  // Only check status for Docker-based providers
-  if (provider.toLowerCase() !== "docker") {
-    return "unknown";
+  // KSail always prints an empty JSON array when it found no clusters.
+  if (!clusters.length && !/^\s*\[\s*\]\s*$/.test(result.stdout)) {
+    throw new Error(`Expected JSON from ksail cluster list --output json. ${cliHint}`);
   }
-
-  const output = await spawnDocker(
-    ["ps", "-a", "--filter", `name=${clusterName}`, "--format", "{{.State}}"],
-    ""
-  );
-
-  const states = output.split("\n").filter(Boolean);
-  if (states.length === 0) {
-    return "unknown";
+  const warning = dockerHint(result.stderr);
+  if (warning && clusters.length === 0) {
+    throw new Error(warning);
   }
-  if (states.some((state) => state === "running")) {
-    return "running";
+  // Keep the reachable clusters available. Background refreshes already log stderr.
+  if (warning && !outputChannel) {
+    void vscode.window.showWarningMessage(warning);
   }
-  return "stopped";
+  return clusters;
 }
 
 /**
@@ -181,7 +158,7 @@ async function runClusterCommand(
   const result = await runKsailCommand(args, undefined, outputChannel);
 
   if (result.exitCode !== 0) {
-    throw new Error(`Failed to ${failVerb} cluster: ${result.stderr || result.stdout}`);
+    throw new Error(`Failed to ${failVerb} cluster: ${failureDetail(result)}`);
   }
   return result.stdout + result.stderr;
 }
@@ -253,7 +230,7 @@ export async function initCluster(
   options: InitClusterOptions = {},
   outputChannel?: vscode.OutputChannel
 ): Promise<void> {
-  const args = ["cluster", "init"];
+  const args = ["project", "init"];
 
   addCommonClusterArgs(args, options);
 
@@ -316,7 +293,7 @@ export async function clusterInfo(
   const result = await runKsailCommand(args, undefined, outputChannel);
 
   if (result.exitCode !== 0) {
-    throw new Error(`Failed to get cluster info: ${result.stderr || result.stdout}`);
+    throw new Error(`Failed to get cluster info: ${failureDetail(result)}`);
   }
 
   return result.stdout;
@@ -335,7 +312,7 @@ export async function backupCluster(
   const result = await runKsailCommand(args, undefined, outputChannel);
 
   if (result.exitCode !== 0) {
-    throw new Error(`Failed to backup cluster: ${result.stderr || result.stdout}`);
+    throw new Error(`Failed to backup cluster: ${failureDetail(result)}`);
   }
 }
 
@@ -352,7 +329,7 @@ export async function restoreCluster(
   const result = await runKsailCommand(args, undefined, outputChannel);
 
   if (result.exitCode !== 0) {
-    throw new Error(`Failed to restore cluster: ${result.stderr || result.stdout}`);
+    throw new Error(`Failed to restore cluster: ${failureDetail(result)}`);
   }
 }
 
@@ -360,14 +337,14 @@ export async function restoreCluster(
  * Switch active kubeconfig context to a cluster
  */
 export async function switchCluster(
-  name: string,
+  context: string,
   outputChannel?: vscode.OutputChannel
 ): Promise<void> {
-  const args = ["cluster", "switch", name];
+  const args = ["cluster", "switch", "--context", context];
 
   const result = await runKsailCommand(args, undefined, outputChannel);
 
   if (result.exitCode !== 0) {
-    throw new Error(`Failed to switch cluster: ${result.stderr || result.stdout}`);
+    throw new Error(`Failed to switch cluster: ${failureDetail(result)}`);
   }
 }

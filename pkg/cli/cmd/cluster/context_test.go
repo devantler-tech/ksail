@@ -310,6 +310,32 @@ func TestIsKindClusterFromNodes(t *testing.T) {
 	}
 }
 
+func TestIsK3dClusterFromNodes(t *testing.T) {
+	t.Parallel()
+
+	tests := map[string]struct {
+		nodes []string
+		want  bool
+	}{
+		"server":                     {nodes: []string{"k3d-dev-server-0"}, want: true},
+		"agent":                      {nodes: []string{"k3d-dev-agent-12"}, want: true},
+		"load balancer only":         {nodes: []string{"k3d-dev-serverlb"}},
+		"cluster named dev-server-1": {nodes: []string{"k3d-dev-server-1-server-0"}},
+		"another cluster":            {nodes: []string{"k3d-dev2-server-0"}},
+		"Kind":                       {nodes: []string{"dev-control-plane", "dev-worker"}},
+		"no nodes":                   {},
+	}
+
+	for name, testCase := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			got := cluster.ExportIsK3dClusterFromNodes(testCase.nodes, "dev")
+			assert.Equal(t, testCase.want, got)
+		})
+	}
+}
+
 func TestMatchesKindPattern_WorkerZero(t *testing.T) {
 	t.Parallel()
 

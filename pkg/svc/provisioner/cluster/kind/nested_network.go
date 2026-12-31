@@ -6,8 +6,10 @@ import (
 	"fmt"
 	"net/netip"
 	"slices"
+	"time"
 
 	cerrdefs "github.com/containerd/errdefs"
+	"github.com/devantler-tech/ksail/v7/pkg/client/netretry"
 	"github.com/docker/docker/api/types/network"
 	"github.com/docker/docker/api/types/system"
 	dockerclient "github.com/docker/docker/client"
@@ -15,6 +17,14 @@ import (
 
 // nestedKindNetworkName is the Docker network Kind attaches its nodes to.
 const nestedKindNetworkName = "kind"
+
+// The connection to the nested daemon runs through a tunnel that can drop. The check starts over
+// a few times then, because it is the first thing that uses the tunnel and is safe to repeat.
+const (
+	nestedNetworkAttempts = 5
+	nestedNetworkBaseWait = 500 * time.Millisecond
+	nestedNetworkMaxWait  = 4 * time.Second
+)
 
 // ErrNestedKindNetworkInUse is returned when a persisted nested `kind` network predates the
 // planned address pool but still has containers attached, so it cannot be replaced safely.
@@ -37,6 +47,18 @@ type nestedNetworkClient interface {
 // outside the pool is removed so Kind recreates it from the pool; one with containers attached is
 // refused, because removing it would cut those containers off.
 func reconcileNestedKindNetwork(ctx context.Context, client nestedNetworkClient) error {
+	err := netretry.Do(
+		ctx, nestedNetworkAttempts, nestedNetworkBaseWait, nestedNetworkMaxWait,
+		func() error { return reconcileNestedKindNetworkOnce(ctx, client) },
+	)
+	if err != nil {
+		return fmt.Errorf("check nested kind network: %w", err)
+	}
+
+	return nil
+}
+
+func reconcileNestedKindNetworkOnce(ctx context.Context, client nestedNetworkClient) error {
 	info, err := client.Info(ctx)
 	if err != nil {
 		return fmt.Errorf("read nested Docker address pools: %w", err)

@@ -3,7 +3,7 @@ title: Ephemeral Admission Checks
 description: Check workload admission against an isolated Kind cluster with the declared operators installed.
 ---
 
-`ksail workload validate --ephemeral` and `ksail workload scan --ephemeral` add Kubernetes API admission checks to their normal offline checks. The mode is experimental and off by default. It requires a running Docker daemon and creates a separate Kind cluster with its own temporary kubeconfig.
+`ksail workload validate --ephemeral` and `ksail workload scan --ephemeral` add Kubernetes API admission checks after the local checks. The mode is experimental and off by default. It requires a running Docker daemon and creates a separate Kind cluster with its own temporary kubeconfig. Downloading schemas, charts, images or Kubescape policies may require network access.
 
 ```bash
 # Select the overlay you intend to deploy.
@@ -11,7 +11,7 @@ ksail workload validate ./k8s/overlays/test --include-crd-schemas --ephemeral
 ksail workload scan ./k8s/overlays/test --ephemeral
 ```
 
-The offline validation or security scan runs first. If it fails, KSail does not create a cluster. For valid input, KSail applies namespaces and CRDs, waits for CRD establishment, prepares ConfigMaps and Secrets, installs declared Helm charts and waits for their workloads and jobs, then submits the remaining resources through server-side apply with strict field validation. After chart installation, KSail also reapplies the bootstrap resources to check their updates against newly installed policies. An API rejection fails the command and identifies the affected resource.
+The local validation or security scan runs first. If it fails, KSail does not create a cluster. For valid input, KSail applies namespaces and CRDs, waits for CRD establishment, prepares ConfigMaps and Secrets, installs declared Helm charts and waits for their workloads and jobs, then submits the remaining resources through server-side apply with strict field validation. After chart installation, KSail also reapplies the bootstrap resources to check their updates against newly installed policies. An API rejection fails the command and identifies the affected resource.
 
 ## Supply reviewed API context offline
 

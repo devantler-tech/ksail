@@ -24,9 +24,8 @@ var openBrowser = browser.Open
 
 const webLongDesc = `Open the KSail web UI to provision and manage clusters on your machine.
 
-This starts a small local web server (bound to 127.0.0.1 only) that serves the KSail web UI and a
-REST API backed by your local cluster lifecycle, then opens it in your browser. It is the same UI
-the KSail operator serves in a cluster, but here it manages clusters locally via Docker.
+The server binds to 127.0.0.1 and opens the UI in your browser.
+The UI uses Docker and the cloud providers configured on your machine.
 
 The server runs until you press Ctrl+C.
 
@@ -77,10 +76,7 @@ func runWebCmd(cmd *cobra.Command, port int, noBrowser bool) error {
 
 	server := uiserver.NewServer()
 
-	// Wire the Copilot-backed AI assistant (read-only) onto the local backend, using the root command for
-	// tool generation. Kept in the command layer (not the shared uiserver) so the Copilot SDK stays out
-	// of the desktop app, which reuses uiserver without the assistant. The panel stays hidden unless
-	// Copilot is configured; the subprocess is stopped on shutdown.
+	// Wire the AI assistant onto the local backend using the root command for tool generation.
 	// Seed the assistant's model/effort from the saved app settings (Settings → Editor & AI), read
 	// fresh per turn so a change applies without restarting the server.
 	chatRunner := webchat.New(cmd.Root(), webchat.WithSessionDefaults(func() v1alpha1.ChatSpec {

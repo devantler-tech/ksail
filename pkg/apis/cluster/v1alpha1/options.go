@@ -4,8 +4,8 @@ import metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 // --- Distribution-specific Options Types ---
 
-// OptionsVanilla defines options specific to the Vanilla distribution (uses Kind with Docker provider).
-// Node counts should be configured directly in kind.yaml.
+// OptionsVanilla defines options specific to the Vanilla distribution.
+// Node counts come from kind.yaml unless spec.cluster.controlPlanes or spec.cluster.workers is set.
 type OptionsVanilla struct {
 	// MirrorsDir is the directory for containerd host mirror configuration.
 	// Defaults to "kind/mirrors" if not specified.
@@ -20,12 +20,12 @@ type OptionsEKS struct {
 	// Worker nodes and add-ons are managed separately. Pending live AWS validation.
 	ExperimentalControlPlaneUpgrade bool `json:"experimentalControlPlaneUpgrade,omitzero" jsonschema_description:"Experimental: reconcile an explicit Kubernetes version through a single-minor EKS control-plane upgrade. CLI-only; ignored by the operator. Default false. Requires verified ownership; worker nodes and add-ons are managed separately. Pending live AWS validation."` //nolint:lll // generated-schema description
 	// ExperimentalManagedNodegroupCreation allows cluster update to create managed
-	// node groups added to eksctl.yaml. Default false: additions require recreation.
+	// node groups added to eks.yaml. Default false: additions require recreation.
 	// Existing managed node-group scaling does not require this option. Removals
 	// and instance-type changes still require recreation. Creation requires a
 	// verified cluster identity and remains experimental pending live EKS validation.
 	// Graduation: https://github.com/devantler-tech/ksail/issues/6923.
-	ExperimentalManagedNodegroupCreation bool `json:"experimentalManagedNodegroupCreation,omitzero" jsonschema_description:"Experimental: allow cluster update to create managed node groups added to eksctl.yaml. Default false. Requires verified cluster ownership; removals and instance-type changes still require recreation. Pending live EKS validation."` //nolint:lll // generated-schema description
+	ExperimentalManagedNodegroupCreation bool `json:"experimentalManagedNodegroupCreation,omitzero" jsonschema_description:"Experimental: allow cluster update to create managed node groups added to eks.yaml. Default false. Requires verified cluster ownership; removals and instance-type changes still require recreation. Pending live EKS validation."` //nolint:lll // generated-schema description
 
 	// ExperimentalAWSLoadBalancerController enables installing the AWS Load
 	// Balancer Controller as the cluster's LoadBalancer component when
@@ -120,7 +120,7 @@ type OptionsTalos struct {
 	// Ports are exposed on the first control-plane node (when multiple control-planes are configured).
 	ExtraPortMappings []PortMapping `json:"extraPortMappings,omitzero"`
 	// ImageVerification enables scaffolding of a Talos ImageVerificationConfig document
-	// during project init. When Enabled, generates an image-verification.yaml template
+	// during project init. When true, generates an image-verification.yaml template
 	// in the Talos patches directory with commented-out examples for keyless (Cosign/OIDC)
 	// and public key verification rules. Requires Talos 1.13+.
 	//
@@ -165,6 +165,7 @@ type PortMapping struct {
 	// HostPort is the port on the host. If 0, Docker assigns a random port.
 	HostPort int32 `json:"hostPort,omitzero"`
 	// Protocol is the network protocol (TCP or UDP). Defaults to TCP.
+	// +kubebuilder:validation:Enum=TCP;UDP
 	Protocol string `default:"TCP" json:"protocol,omitzero" jsonschema:"enum=TCP,enum=UDP,default=TCP"`
 }
 
@@ -216,7 +217,7 @@ type RegistryCredentials struct {
 }
 
 // OptionsHetzner defines options specific to the Hetzner Cloud provider.
-// These options are used when Provider is set to "Hetzner" for the Talos distribution.
+// These options are used when Provider is set to "Hetzner".
 type OptionsHetzner struct {
 	// ControlPlaneServerType is the Hetzner server type for control-plane nodes.
 	// Examples: "cx23" (x86), "cax11" (ARM), "cpx21" (AMD). Defaults to "cx23".
@@ -228,8 +229,8 @@ type OptionsHetzner struct {
 	// Examples: "fsn1" (Falkenstein), "nbg1" (Nuremberg), "hel1" (Helsinki).
 	// Defaults to "fsn1".
 	Location string `default:"fsn1" json:"location,omitzero"`
-	// NetworkName is the name of the private network to create or use.
-	// If empty, a network named "<cluster-name>-network" will be created.
+	// NetworkName is the network name that the cloud controller and the CSI driver use.
+	// Leave it empty: the servers always join "<cluster-name>-network".
 	NetworkName string `json:"networkName,omitzero"`
 	// NetworkCIDR is the CIDR block for the private network.
 	// Defaults to "10.0.0.0/16".
@@ -247,6 +248,7 @@ type OptionsHetzner struct {
 	// "Spread" (default) distributes servers across different physical hosts for HA.
 	// "None" disables placement groups, useful when Hetzner resources are constrained.
 	// Note: Spread groups are limited to 10 servers per datacenter.
+	// +kubebuilder:validation:Enum=None;Spread
 	PlacementGroupStrategy PlacementGroupStrategy `default:"Spread" json:"placementGroupStrategy,omitzero"`
 	// PlacementGroup is the name of the placement group for server distribution.
 	// If empty, a placement group named "<cluster-name>-placement" will be created.
@@ -284,7 +286,7 @@ type OptionsHetzner struct {
 	// cluster's Location.
 	FloatingIPLocation string `json:"floatingIPLocation,omitzero" jsonschema_description:"Hetzner location the floating IP is homed in (routing latency only). Defaults to the cluster's location."` //nolint:lll,tagliatelle // floatingIP casing matches the sibling *PublicIPv4 fields
 	// IngressFirewall controls the Talos OS-level ingress firewall configuration.
-	// When Enabled (default), KSail generates NetworkDefaultActionConfig and NetworkRuleConfig
+	// When true (default), KSail generates NetworkDefaultActionConfig and NetworkRuleConfig
 	// documents as Talos machine config patches, providing defense-in-depth at the node level
 	// independent of the Hetzner Cloud Firewall.
 	// See: https://www.talos.dev/latest/talos-guides/network/ingress-firewall/
@@ -299,11 +301,12 @@ type OptionsHetzner struct {
 	// and the Talos API (50000) on every node to the specified CIDR blocks. When empty, both
 	// APIs are open to the entire internet (0.0.0.0/0 and ::/0). Applied to both the Hetzner
 	// Cloud Firewall and the Talos OS-level ingress firewall for defense-in-depth.
+	// Talos nodes retain access to both APIs over the private cluster network.
 	// For Vanilla and K3s on Hetzner, whose nodes are bootstrapped over SSH, the same list
 	// also gates SSH (22) and the Kubernetes API (6443), so the address of the machine running
 	// ksail must be included.
 	// Examples: ["203.0.113.0/24", "198.51.100.0/24"]
-	AllowedCIDRs []string `json:"allowedCidrs,omitzero" jsonschema_description:"CIDR blocks allowed to access the public Kubernetes API on control-plane nodes and public Talos API on every node. For Vanilla and K3s on Hetzner the same blocks also gate SSH (22) and the Kubernetes API (6443) used to bootstrap nodes, so include the address of the machine running ksail. Private worker Talos API access from the cluster network remains enabled. When empty defaults to 0.0.0.0/0 and ::/0 (open to all IPv4 and IPv6)."` //nolint:lll
+	AllowedCIDRs []string `json:"allowedCidrs,omitzero" jsonschema_description:"CIDR blocks allowed to access the public Kubernetes API on control-plane nodes and public Talos API on every node. Talos nodes retain access to both APIs over the private cluster network. For Vanilla and K3s on Hetzner the same blocks also gate SSH (22) and the Kubernetes API (6443) used to bootstrap nodes, so include the address of the machine running ksail. When empty defaults to 0.0.0.0/0 and ::/0 (open to all IPv4 and IPv6)."` //nolint:lll
 	// WorkerPublicIPv4 controls whether worker nodes are assigned a public IPv4 address.
 	// nil (default) or true assigns a public IPv4 (billed by Hetzner). false provisions
 	// IPv4-less workers; ksail then reaches their Talos API over the private network — which

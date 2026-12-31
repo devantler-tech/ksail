@@ -52,6 +52,7 @@ var (
 	errVolumesMissCopies = errors.New(
 		"volumes miss a copy, are being moved or do not report their health",
 	)
+	errLonghornAbsent       = errors.New("longhorn is not installed")
 	errLonghornTypesMissing = errors.New(
 		"the longhorn-system namespace exists but Longhorn's volumes cannot be listed; if Longhorn " +
 			"was uninstalled, delete that namespace",
@@ -81,6 +82,8 @@ var (
 	ErrKernelModuleLoadFailed = errors.New("failed to load kernel module")
 	// ErrMinimumControlPlanes is returned when scaling would reduce control-plane nodes below 1.
 	ErrMinimumControlPlanes = errors.New("cannot scale control-plane nodes below 1")
+	// ErrNodeCountChanged is returned when nodes were added or removed after an update was planned.
+	ErrNodeCountChanged = errors.New("the number of nodes changed after this update was planned")
 	// ErrEtcdLeaveCluster is returned when an etcd member fails to leave the cluster.
 	ErrEtcdLeaveCluster = errors.New("failed to remove etcd member")
 	// ErrNoConfigForRole is returned when no Talos machine config is available for a role.

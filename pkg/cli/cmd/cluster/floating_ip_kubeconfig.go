@@ -20,6 +20,9 @@ import (
 // then the check that it answers.
 const floatingIPLookupTimeout = 30 * time.Second
 
+//nolint:gochecknoglobals // Offline endpoint tests control the interval between real probes.
+var isAPIServerUnreachable = kubeconfighook.IsAPIServerUnreachable
+
 // floatingIPReader is implemented by provisioners that can look up the floating IP of a
 // cluster. The address is empty when the cluster has none.
 type floatingIPReader interface {
@@ -31,16 +34,38 @@ func usesFloatingIP(clusterCfg *v1alpha1.Cluster) bool {
 		clusterCfg.Spec.Provider.Hetzner.FloatingIPEnabled
 }
 
-// floatingIPOffline reports whether clusterCfg is a Hetzner cluster with a floating IP and
-// the Kubernetes API does not answer at the address the kubeconfig names.
+// floatingIPOffline reports whether the Kubernetes API does not answer at the address the
+// kubeconfig names, and that address is the floating IP of a Hetzner cluster. When ksail.yaml
+// turns the floating IP off, only the cluster can tell whether it still has one (ksail#9236).
 func floatingIPOffline(
 	ctx context.Context,
+	refresher clusterprovisioner.KubeconfigRefresher,
 	clusterCfg *v1alpha1.Cluster,
 	kubeconfigPath, clusterName string,
 ) bool {
-	return usesFloatingIP(clusterCfg) && kubeconfighook.IsAPIServerUnreachable(
-		ctx, kubeconfigPath, kubeContextFor(clusterCfg, clusterName),
-	)
+	if clusterCfg.Spec.Cluster.Provider != v1alpha1.ProviderHetzner ||
+		!isAPIServerUnreachable(
+			ctx, kubeconfigPath, kubeContextFor(clusterCfg, clusterName),
+		) {
+		return false
+	}
+
+	if usesFloatingIP(clusterCfg) {
+		return true
+	}
+
+	reader, ok := refresher.(floatingIPReader)
+	if !ok {
+		return false
+	}
+
+	ctx, cancel := context.WithTimeout(ctx, floatingIPLookupTimeout)
+	defer cancel()
+
+	// Without an answer the kubeconfig stays as it is. The update reports the problem itself.
+	address, err := reader.FloatingIPAddress(ctx, clusterName)
+
+	return err == nil && namesHost(kubeconfigEntryOf(clusterCfg, clusterName).server, address)
 }
 
 // kubeconfigEntry is the cluster entry of the saved kubeconfig that an update uses.
@@ -57,6 +82,12 @@ func savedKubeconfigEntry(clusterCfg *v1alpha1.Cluster, clusterName string) kube
 		return kubeconfigEntry{}
 	}
 
+	return kubeconfigEntryOf(clusterCfg, clusterName)
+}
+
+// kubeconfigEntryOf returns the entry of a cluster in the saved kubeconfig. It is empty when
+// the kubeconfig has no such entry.
+func kubeconfigEntryOf(clusterCfg *v1alpha1.Cluster, clusterName string) kubeconfigEntry {
 	path, err := kubeconfig.GetKubeconfigPathFromConfig(clusterCfg)
 	if err != nil {
 		return kubeconfigEntry{}
@@ -109,7 +140,8 @@ func createProvisionerKeepingFloatingIP(
 // It does so even when the floating IP still does not answer: the next update then goes
 // through a node again, but nothing would replace a node address later. It leaves the file
 // alone when the update saved another server, and when the address it had before is not the
-// cluster's floating IP: that one is no better than the node.
+// cluster's floating IP: that one is no better than the node. An update that turns the
+// floating IP off leaves the node in place.
 func restoreFloatingIPServer(
 	cmd *cobra.Command,
 	provisioner clusterprovisioner.Provisioner,
@@ -180,7 +212,9 @@ func reportRestoredFloatingIP(
 	)
 	defer cancel()
 
-	if floatingIPOffline(ctx, clusterCfg, moved.path, clusterName) {
+	if isAPIServerUnreachable(
+		ctx, moved.path, kubeContextFor(clusterCfg, clusterName),
+	) {
 		notify.Warningf(cmd.ErrOrStderr(),
 			"the kubeconfig names the floating IP %s again, which still does not answer. "+
 				"Until it does, run kubectl with --server %s", address, moved.server)

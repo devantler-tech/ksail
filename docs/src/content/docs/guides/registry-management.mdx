@@ -1,6 +1,6 @@
 ---
 title: Registry Management
-description: Run a local OCI registry for your images and GitOps artifacts, and pull-through mirror registries that beat rate limits and survive cluster recreation.
+description: Run a local OCI registry for images and GitOps artifacts, and cache upstream images with pull-through mirrors.
 ---
 
 import { Steps } from "@astrojs/starlight/components";
@@ -29,19 +29,23 @@ and the OCI artifact `ksail workload push` publishes for [GitOps reconciliation]
 1. **Wire a registry at init**, then create the cluster:
 
    ```bash
-   ksail project init --local-registry localhost:5050
+   ksail project init --gitops-engine Flux --local-registry localhost:5050
    ksail cluster create
    ```
 
-2. **Build and push** an image to it like any other registry:
+2. **Build and push** an image from a directory containing your Dockerfile:
 
    ```bash
    docker build -t localhost:5050/my-app .
    docker push localhost:5050/my-app
    ```
 
-3. **Reference it** from a manifest in your source directory — the cluster pulls `localhost:5050/my-app`
-   on the next [reconcile](/guides/gitops-workflows/).
+3. **Reference the image** as `localhost:5050/my-app` in a Deployment listed in
+   `k8s/kustomization.yaml`. Run `ksail workload push` and `ksail workload reconcile`
+   to send the manifest change to Flux.
+
+   KSail gives every node this address when it creates the cluster. If an older KSail created yours and a pod
+   can't pull the image, create the cluster again.
 
 </Steps>
 
@@ -58,14 +62,20 @@ produces — no external registry required to iterate locally.
     port in `spec.cluster.localRegistry` to run both.
   - `ksail.yaml` names no registry and no context, so KSail reads the address from the cluster that is
     selected in your kubeconfig, and that is another one. Select your own with `ksail cluster switch`.
+- **A push asks when KSail cannot tell.** This happens when `ksail.yaml` names no registry and no context,
+  your kubeconfig has several contexts but none for your project's cluster, and the selected cluster deploys
+  from an external registry. KSail names that cluster and waits for a "yes". Without a terminal, as in CI,
+  the push stops. Set `spec.cluster.connection.context` in `ksail.yaml`, or add `--registry`. A cluster
+  created with `--name` can need this too.
 - **KSail cannot always see it.** For example, a push still goes through when both clusters have the same
-  name, or when Docker cannot say whose local registry it is. With an external registry, KSail only stops
-  when `ksail.yaml` names your cluster, your kubeconfig has it too, and both contexts have the names that
-  KSail gives them. To decide yourself where a push goes, set `spec.cluster.localRegistry` or
+  name and a local registry, or when Docker cannot say whose local registry it is. With an external
+  registry, KSail only stops when `ksail.yaml` names your cluster and your kubeconfig has it too. To decide yourself where a push goes, set `spec.cluster.localRegistry` or
   `spec.cluster.connection.context` in `ksail.yaml`. An address that you give with `--registry` or
-  `KSAIL_REGISTRY` is never checked.
+  `KSAIL_REGISTRY` is never checked. With a target such as `oci://ghcr.io/acme/workloads:dev`, the selected
+  cluster isn't checked either.
 - **Deleting a cluster keeps the images.** If you create it again from the same folder, it starts with
-  what you pushed last. To remove the images too, use `ksail cluster delete --delete-storage`. If you
+  what you pushed last. To remove the images too, use `ksail cluster delete --delete-storage`. When Docker
+  cannot remove them, a warning names the volume and the command that removes it. If you
   move the project folder, or open it with different capital letters in its path, the next new cluster starts with an empty registry, and the images of the old
   folder stay on your disk. `docker volume ls --filter name=local-registry` lists all of them.
 - **K3s is different.** Its registry is always empty in a new cluster.
@@ -99,12 +109,11 @@ quotes on the CLI) so they reach KSail verbatim. This keeps tokens out of versio
 ## Mirror upstream registries
 
 Mirror registries are pull-through caches that sit between your cluster and upstream registries. The first
-pull fetches from upstream and caches the image in a Docker volume; every later pull — from *any* KSail
-cluster on the machine — is served locally. Recreating a cluster does not empty the cache.
+pull fetches from upstream and caches the image in a Docker volume. Clusters using the same
+mirror can reuse cached layers. A tag lookup may still contact the upstream registry.
 
-Docker-based clusters (Vanilla, K3s, Talos-on-Docker, VCluster, KWOK) enable mirrors for `docker.io`,
-`ghcr.io`, `quay.io`, and `registry.k8s.io` by default. Talos on Hetzner requires explicit mirror
-configuration.
+The Docker and Kubernetes providers default to mirrors for `docker.io`, `ghcr.io`,
+`quay.io`, and `registry.k8s.io`. Cloud providers have no default mirrors.
 
 ```bash
 # Format: [user:pass@]host[=upstream]
@@ -113,37 +122,45 @@ configuration.
 
 # Mirror Docker Hub through its real upstream endpoint
 ksail project init --mirror-registry docker.io=https://registry-1.docker.io
+```
 
-# Authenticated mirror — higher rate limits, private images
-ksail project init --mirror-registry '${GITHUB_USER}:${GITHUB_TOKEN}@ghcr.io=https://ghcr.io'
+For an authenticated mirror, set `GITHUB_USER` and `GITHUB_TOKEN` in your environment.
+Pass the mirror specification to `cluster create` too. The generated Kind
+`hosts.toml` records the endpoints and omits the credentials.
+
+```bash
+mirror='${GITHUB_USER}:${GITHUB_TOKEN}@ghcr.io=https://ghcr.io'
+ksail project init --mirror-registry "$mirror"
+ksail cluster create --mirror-registry "$mirror"
 ```
 
 :::caution[`--mirror-registry` replaces the defaults]
-Whatever you pass **completely replaces** the default mirror list (`docker.io`, `ghcr.io`, `quay.io`,
-`registry.k8s.io`) — it does not append. To customize one mirror while keeping the others, pass all of
-them on the same `ksail project init` invocation.
+Pass all the mirrors you want on each invocation. At creation, KSail also reads existing Kind
+and Talos mirror settings. Flags take precedence for matching hosts.
 :::
 
 What this buys you:
 
-- **No more rate limits.** Anonymous Docker Hub pulls are throttled aggressively in CI and shared
-  networks; a mirror pulls once and serves everyone.
+- **Fewer upstream pulls.** Reusing cached layers can reduce requests to rate-limited registries.
 - **Store images once.** Multiple clusters on the same machine share one cache instead of each pulling its
   own copy.
-- **Fast recreate loops.** `ksail cluster delete && ksail cluster create` reuses every cached image — the
-  second create is dramatically faster.
+- **Faster cluster recreation.** Recreating a cluster can reuse images still in the mirror cache.
 
 :::tip[Extend the cache to CI]
-In GitHub Actions, the [`ksail-cluster` composite action](/guides/cicd-integration/) persists mirror
-registry volumes between workflow runs (`cache: "true"`), extending the same speedup to your pipeline.
+In GitHub Actions, the [KSail Cluster action](/guides/cicd-integration/) persists mirror
+registry volumes between workflow runs (`cache: "true"`). It skips volumes for hosts with
+credentials in the `mirror-registry` input.
 :::
 
 ## Credentials
 
-For both registry kinds, you rarely pass credentials inline. KSail auto-discovers them from, in order, your
-Docker config (`~/.docker/config.json`, e.g. after `docker login ghcr.io`), environment variables (the
-`${VAR}` placeholders above), and GitOps secrets already in the cluster. A `docker login` you have already
-run is usually enough.
+For `workload push`, KSail checks `--registry` or `KSAIL_REGISTRY`, the configured local registry,
+GitOps resources in the cluster, then a matching Docker registry container. When it discovers an
+external registry through GitOps, KSail can read the corresponding registry Secret.
+
+Under `spec.cluster.localRegistry.credentials`, `tokenEnvVar` names a shared token variable.
+`cliTokenEnvVar` overrides it for publishing and `clusterTokenEnvVar` for cluster pulls.
+Mirror credentials come from each mirror specification.
 
 ## CLI Reference
 

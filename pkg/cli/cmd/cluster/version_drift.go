@@ -101,9 +101,16 @@ func mergeDimensionsDrift(
 			continue
 		}
 
-		if dimension.supported != nil {
-			dimension.supported = supportedKubernetesVersions(upgrader, current)
+		if dimension.label == kubernetesLabel && dimension.pinnedVersion != "" &&
+			waitsForAutoscalerNodes(
+				cmd.ErrOrStderr(), upgrader, current, dimension.pinnedVersion,
+			) {
+			continue
 		}
+
+		dimension.supported = supportedVersions(
+			cmd.ErrOrStderr(), upgrader, current, dimension.label,
+		)
 
 		target := mergeDimensionDrift(cmd, mainDiff, resolver, dimension)
 		if target == "" || dimension.label != distributionLabel {
@@ -177,11 +184,6 @@ func versionDimensions(
 	upgrader clusterupdate.Upgrader,
 	current *clusterupdate.VersionInfo,
 ) []versionDimension {
-	kubePin := strings.TrimSpace(ctx.ClusterCfg.Spec.Cluster.KubernetesVersion)
-	if kubePin == "" {
-		kubePin = strings.TrimSpace(upgrader.PinnedKubernetesVersion())
-	}
-
 	planner, _ := upgrader.(clusterupdate.KubernetesUpgradePlanner)
 	imagePlanner, _ := upgrader.(clusterupdate.DistributionImagePlanner)
 
@@ -202,12 +204,11 @@ func versionDimensions(
 			imageRef:         upgrader.KubernetesImageRef(),
 			currentVersion:   current.KubernetesVersion,
 			suffix:           upgrader.VersionSuffix(),
-			pinnedVersion:    kubePin,
+			pinnedVersion:    pinnedKubernetesVersion(ctx, upgrader),
 			category:         versionUpgradeCategory(ctx, upgrader, kubernetesLabel),
 			planner:          planner,
 			recreatedVersion: recreatedKubernetesVersion(ctx, upgrader),
 			upgrader:         upgrader,
-			supported:        supportedKubernetesVersions(upgrader, current),
 		},
 	}
 }

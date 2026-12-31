@@ -41,15 +41,14 @@ KSail is maintained by
 
 ## Try it
 
-With Docker running, on Linux or an Apple Silicon Mac:
+<span data-umami-event="home-try-install">[Install KSail](/installation/)</span>
+and start Docker. Run this in an empty directory.
 
 ```bash
-brew install --cask devantler-tech/tap/ksail
-ksail cluster create --name ksail-demo
+ksail cluster create --name ksail-demo --distribution Vanilla --provider Docker
 ```
 
-Now you have a cluster. `ksail cluster delete --name ksail-demo` removes it again. No Homebrew?
-<span data-umami-event="home-try-install">[See the other ways to install](/installation/)</span>.
+Run `ksail cluster delete --name ksail-demo --provider Docker` to remove it.
 
 For a project that keeps its settings in files and has something deployed to it,
 <span data-umami-event="home-try-quickstart">[follow the quickstart](/start/quickstart/)</span>.
@@ -62,9 +61,9 @@ For a project that keeps its settings in files and has something deployed to it,
 ## What you can do
 
 export const features = [
-  { icon: "☸️", title: "Create clusters anywhere", event: "home-feature-clusters", href: "/distributions/", body: "Vanilla, K3s, Talos, VCluster and KWOK in Docker or on cloud servers, or managed EKS, GKE and AKS — with your choice of CNI, CSI and policy engine." },
+  { icon: "☸️", title: "Create clusters anywhere", event: "home-feature-clusters", href: "/distributions/", body: "Run Vanilla, K3s, Talos or VCluster in Docker. Simulate clusters with KWOK. For managed Kubernetes, choose EKS, GKE or AKS." },
   { icon: "🔄", title: "Deliver with GitOps", event: "home-feature-gitops", href: "/guides/gitops-workflows/", body: "Flux or ArgoCD built in. <code>workload push</code> packages your manifests as an OCI artifact and <code>workload reconcile</code> rolls them out." },
-  { icon: "✅", title: "Validate before you deploy", event: "home-feature-validate", href: "/configuration/workload-validate/", body: "Schema-check and security-scan your manifests offline, with no cluster — an ideal CI gate." },
+  { icon: "✅", title: "Validate before you deploy", event: "home-feature-validate", href: "/configuration/workload-validate/", body: "Check manifest schemas and scan for security issues without a cluster. Offline checks need local or cached schemas." },
   { icon: "🔐", title: "Keep secrets in Git", event: "home-feature-secrets", href: "/guides/secret-management/", body: "Encrypt, decrypt and edit secrets with built-in SOPS and Age." },
   { icon: "🩺", title: "Run day-2 operations", event: "home-feature-operations", href: "/guides/day-2-operations/", body: "Diagnose cluster health, back up and restore, mirror registries and onboard tenants." },
   { icon: "🖥️", title: "Work your way", event: "home-feature-interfaces", href: "/guides/web-ui/", body: "Use the terminal, the web UI or desktop app, the VS Code extension, or an AI assistant over chat or MCP." },

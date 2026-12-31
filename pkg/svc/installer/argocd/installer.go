@@ -94,6 +94,14 @@ func (a *Installer) ValuesDrifted(ctx context.Context) (bool, error) {
 	return drifted, nil
 }
 
+// StoppedWorkloads returns the workloads of the installed Argo CD release that are gone or scaled
+// to 0, see [helmutil.Base.StoppedWorkloads].
+func (a *Installer) StoppedWorkloads(ctx context.Context) ([]string, error) {
+	//nolint:wrapcheck // helmutil already wraps with the component name
+	return helmutil.NewBase("argocd", a.client, a.timeout, nil, a.chartSpec()).
+		StoppedWorkloads(ctx)
+}
+
 // Images returns the container images used by Argo CD.
 func (a *Installer) Images(ctx context.Context) ([]string, error) {
 	images, err := helmutil.ImagesFromChart(ctx, a.client, a.chartSpec())

@@ -168,6 +168,72 @@ func (_c *MockProvider_Delete_Call) RunAndReturn(run func(name string, kubeconfi
 	return _c
 }
 
+// KubeConfig provides a mock function for the type MockProvider
+func (_mock *MockProvider) KubeConfig(name string, internal bool) (string, error) {
+	ret := _mock.Called(name, internal)
+
+	if len(ret) == 0 {
+		panic("no return value specified for KubeConfig")
+	}
+
+	var r0 string
+	var r1 error
+	if returnFunc, ok := ret.Get(0).(func(string, bool) (string, error)); ok {
+		return returnFunc(name, internal)
+	}
+	if returnFunc, ok := ret.Get(0).(func(string, bool) string); ok {
+		r0 = returnFunc(name, internal)
+	} else {
+		r0 = ret.Get(0).(string)
+	}
+	if returnFunc, ok := ret.Get(1).(func(string, bool) error); ok {
+		r1 = returnFunc(name, internal)
+	} else {
+		r1 = ret.Error(1)
+	}
+	return r0, r1
+}
+
+// MockProvider_KubeConfig_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'KubeConfig'
+type MockProvider_KubeConfig_Call struct {
+	*mock.Call
+}
+
+// KubeConfig is a helper method to define mock.On call
+//   - name string
+//   - internal bool
+func (_e *MockProvider_Expecter) KubeConfig(name any, internal any) *MockProvider_KubeConfig_Call {
+	return &MockProvider_KubeConfig_Call{Call: _e.mock.On("KubeConfig", name, internal)}
+}
+
+func (_c *MockProvider_KubeConfig_Call) Run(run func(name string, internal bool)) *MockProvider_KubeConfig_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 string
+		if args[0] != nil {
+			arg0 = args[0].(string)
+		}
+		var arg1 bool
+		if args[1] != nil {
+			arg1 = args[1].(bool)
+		}
+		run(
+			arg0,
+			arg1,
+		)
+	})
+	return _c
+}
+
+func (_c *MockProvider_KubeConfig_Call) Return(s string, err error) *MockProvider_KubeConfig_Call {
+	_c.Call.Return(s, err)
+	return _c
+}
+
+func (_c *MockProvider_KubeConfig_Call) RunAndReturn(run func(name string, internal bool) (string, error)) *MockProvider_KubeConfig_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
 // List provides a mock function for the type MockProvider
 func (_mock *MockProvider) List() ([]string, error) {
 	ret := _mock.Called()

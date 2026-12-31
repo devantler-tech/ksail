@@ -5,6 +5,7 @@ package v1alpha1
 // Regardless of this setting, KSail always manages and diffs baseline node counts
 // (controlPlanes and workers) during cluster update operations.
 // NOTE: Use spec.cluster.autoscaler.node.enabled ([NodeAutoscalerEnabled]) instead.
+// +kubebuilder:validation:Type=boolean
 type NodeAutoscaling string
 
 const (

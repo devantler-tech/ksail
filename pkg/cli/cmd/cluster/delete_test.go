@@ -495,6 +495,8 @@ func getContainerTestCases() []containerTestCase {
 
 		// Talos patterns
 		{"talos_controlplane", "my-cluster-controlplane-1", "my-cluster", true},
+		{"talos_control_plane_from_create", "my-cluster-control-plane-1", "my-cluster", true},
+		{"talos_control_plane_prefix_clash", "dev2-control-plane-1", "dev", false},
 		{"talos_worker", "my-cluster-worker-1", "my-cluster", true},
 		{"talos_worker_0", "dev-worker-0", "dev", true},
 		{"talos_different_cluster", "staging-controlplane-0", "dev", false},

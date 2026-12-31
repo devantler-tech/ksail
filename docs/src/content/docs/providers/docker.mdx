@@ -3,7 +3,7 @@ title: Docker Provider
 description: Run Kubernetes cluster nodes as Docker containers for fast local development with KSail.
 ---
 
-The Docker provider runs Kubernetes cluster nodes as local Docker containers. It is the default provider for all distributions and is the only external dependency required by KSail — no cloud accounts or remote infrastructure needed.
+Docker is the default provider for local clusters. You need Docker running on your machine and no cloud account.
 
 ## When to Use the Docker Provider
 
@@ -15,7 +15,7 @@ The Docker provider is ideal when you:
 - Run CI/CD pipelines that require an ephemeral Kubernetes cluster
 
 > [!NOTE]
-> The Docker provider supports **all** distributions: Vanilla, K3s, Talos, and VCluster. See the [Support Matrix](/support-matrix/) for component compatibility.
+> Docker supports Vanilla, K3s, Talos, VCluster and KWOK. See the [Support Matrix](/support-matrix/) for component compatibility.
 
 ## Prerequisites
 
@@ -46,10 +46,11 @@ The Docker provider uses different labeling schemes depending on the distributio
 
 | Distribution | Labeling Scheme |
 | --- | --- |
-| Vanilla (Kind) | Container name prefix `kind-` |
+| Vanilla (Kind) | Labels `io.x-k8s.kind.cluster` and `io.x-k8s.kind.role` |
 | K3s (K3d) | Labels `k3d.cluster` and `k3d.role` |
 | Talos | Labels `talos.cluster.name` and `talos.type` |
 | VCluster (Vind) | Name prefixes `vcluster.cp.`, `vcluster.node.`, `vcluster.lb.` |
+| KWOK | Container names such as `kwok-<cluster>-kwok-controller` |
 
 You do not need to configure labeling manually — KSail handles it automatically.
 
@@ -79,8 +80,8 @@ KSail creates Docker containers as Kubernetes nodes, bootstraps the cluster, and
 
 ```bash
 ksail cluster info
-kubectl get nodes
-kubectl get pods -A
+ksail workload get nodes
+ksail workload get pods -A
 ```
 
 ### Step 4: Cleanup
@@ -91,7 +92,7 @@ ksail cluster delete
 
 ## Architecture
 
-Each Kubernetes node runs as an isolated Docker container on a shared Docker bridge network. No VMs are involved — container start-up is near-instant.
+The Vanilla cluster above runs one Docker container per node on a shared network. KWOK runs control-plane containers and simulates the nodes.
 
 ````mermaid
 graph TB
@@ -115,7 +116,7 @@ graph TB
     CP -.->|"kubeconfig"| KSAIL
 ````
 
-The Docker provider delegates distribution-specific bootstrapping to the appropriate provisioner (Kind, K3d, Talos SDK, or vCluster SDK). KSail never requires you to interact with Docker directly after initial installation.
+KSail uses Kind, K3d, Talos, Vind or kwokctl to set up the cluster.
 
 ## Operations
 
@@ -129,7 +130,7 @@ ksail cluster start    # Restart stopped containers
 ### List Clusters
 
 ```bash
-ksail cluster list
+ksail cluster list --provider Docker
 ```
 
 Lists all Docker-based clusters managed by KSail across every distribution.
@@ -140,7 +141,7 @@ Lists all Docker-based clusters managed by KSail across every distribution.
 ksail cluster info
 ```
 
-Displays Kubernetes control-plane and core service endpoints for the current context.
+Shows Docker status and any available Kubernetes API details for the selected cluster.
 
 ## LoadBalancer Support
 
@@ -150,8 +151,9 @@ LoadBalancer behavior depends on the distribution running on Docker:
 | --- | --- |
 | Vanilla (Kind) | [cloud-provider-kind](https://github.com/kubernetes-sigs/cloud-provider-kind) (external Docker container) |
 | K3s (K3d) | Built-in ServiceLB (Klipper-LB) |
-| Talos | [MetalLB](https://metallb.io/) with default IP pool `172.18.255.200–172.18.255.250` |
-| VCluster | Delegated to host cluster |
+| Talos | [MetalLB](https://metallb.io/) with addresses on the network of the nodes |
+| VCluster | Vind networking |
+| KWOK | Simulated services only |
 
 See [LoadBalancer Configuration](/configuration/loadbalancer/) for details.
 
@@ -159,9 +161,8 @@ See [LoadBalancer Configuration](/configuration/loadbalancer/) for details.
 
 **`Cannot connect to the Docker daemon`** — Docker is not running. Start Docker Desktop or the Docker Engine service (`sudo systemctl start docker` on Linux).
 
-**`docker ps` returns permission errors** — Your user is not in the `docker` group. Run `sudo usermod -aG docker $USER` and log out/in, or use `sudo` for Docker commands.
+**`docker ps` returns permission errors** — Check your Docker context and whether your user can access the Docker socket.
 
-**Cluster creation hangs** — Check available system resources. Docker containers need sufficient CPU and memory. See [Platform Requirements](/support-matrix/#platform-requirements) for minimums.
+**Cluster creation hangs** — Check available system resources. Docker containers need sufficient CPU and memory. See [Platform Requirements](/support-matrix/#platform-requirements) for starting estimates.
 
-**Port conflicts** — Another service is using a port that KSail needs. Stop the conflicting service or delete stale clusters with `ksail cluster delete`.
-
+**Port conflicts** — Another service is using a port that KSail needs. Check the port mappings with `docker ps` and choose a free host port.

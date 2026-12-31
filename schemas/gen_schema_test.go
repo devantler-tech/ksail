@@ -105,20 +105,21 @@ func TestGeneratedSchema(t *testing.T) {
 		}
 	})
 
-	t.Run("kind enum", func(t *testing.T) {
+	t.Run("kind constant", func(t *testing.T) {
 		t.Parallel()
 
 		kindProp := mustProp(t, schema, "kind")
-		assertEnum(t, kindProp, []string{"Cluster"})
+		assertConstant(t, kindProp, "Cluster")
 	})
-	t.Run("apiVersion enum", func(t *testing.T) {
+	t.Run("apiVersion constant", func(t *testing.T) {
 		t.Parallel()
 
 		apiProp := mustProp(t, schema, "apiVersion")
-		assertEnum(t, apiProp, []string{"ksail.io/v1alpha1"})
+		assertConstant(t, apiProp, "ksail.io/v1alpha1")
 	})
 
 	testClusterEnums(t, schema)
+	testTogglesAndNamedChoices(t, schema)
 
 	testNoRequiredFields(t, schema)
 	testFieldDescriptions(t, schema)
@@ -255,9 +256,11 @@ func testDistributionProviderConstraints(t *testing.T, schema map[string]any) {
 
 		providersByDistribution := collectProviderConstraints(t, allOf)
 
-		assertEnum(t, providersByDistribution["EKS"], []string{"AWS"})
-		assertEnum(t, providersByDistribution["GKE"], []string{"GCP"})
-		assertEnum(t, providersByDistribution["AKS"], []string{"Azure"})
+		assertConstant(t, providersByDistribution["EKS"], "AWS")
+		assertConstant(t, providersByDistribution["GKE"], "GCP")
+		assertConstant(t, providersByDistribution["AKS"], "Azure")
+		assertEnum(t, providersByDistribution["VCluster"], []string{"Docker", "Kubernetes"})
+		assertEnum(t, providersByDistribution["KWOK"], []string{"Docker", "Kubernetes"})
 		assertEnum(
 			t,
 			providersByDistribution["Talos"],
@@ -510,4 +513,44 @@ func forEachDescription(node any, visit func(string)) {
 			forEachDescription(child, visit)
 		}
 	}
+}
+
+func assertConstant(t *testing.T, prop map[string]any, want string) {
+	t.Helper()
+
+	if prop["const"] != want {
+		t.Errorf("const = %v, want %s", prop["const"], want)
+	}
+}
+
+func testTogglesAndNamedChoices(t *testing.T, schema map[string]any) {
+	t.Helper()
+
+	spec := mustProp(t, schema, specKey)
+
+	for _, path := range []string{
+		"cluster.certManager", "cluster.imageVerification", "cluster.talos.imageVerification",
+		"cluster.nodeAutoscaling", "cluster.autoscaler.node.enabled",
+		"cluster.autoscaler.pod.horizontal", "cluster.autoscaler.pod.vertical",
+		"provider.hetzner.ingressFirewall",
+	} {
+		prop := mustNestedProp(t, spec, strings.Split(path, ".")...)
+		if prop["type"] != "boolean" {
+			t.Errorf("%s type = %v, want boolean", path, prop["type"])
+		}
+	}
+
+	ports := mustNestedProp(t, spec, clusterKey, "talos", "extraPortMappings")
+	item := mustMap(t, ports["items"], "port mapping")
+	assertEnum(t, mustProp(t, item, "protocol"), []string{"TCP", "UDP"})
+
+	hetzner := mustNestedProp(t, spec, "provider", "hetzner")
+	assertEnum(t, mustProp(t, hetzner, "placementGroupStrategy"), []string{"None", "Spread"})
+
+	verify := mustNestedProp(t, spec, "workload", "flux", "verify")
+	assertEnum(t, mustProp(t, verify, "provider"), []string{"cosign", "notation"})
+
+	triState := []string{"Default", "Enabled", "Disabled"}
+	assertEnum(t, mustNestedProp(t, spec, clusterKey, "csi"), triState)
+	assertEnum(t, mustNestedProp(t, spec, clusterKey, "sops", "enabled"), triState)
 }

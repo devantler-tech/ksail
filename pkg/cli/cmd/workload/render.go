@@ -3,9 +3,13 @@ package workload
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"sync"
 
 	"github.com/devantler-tech/ksail/v7/pkg/client/helm"
@@ -29,6 +33,14 @@ type gitopsRenderer struct {
 	// Validation shares its effective options before CRD discovery and rendering.
 	validationOptions *kubeconform.ValidationOptions
 	discoveringCRDs   bool
+
+	// tree is the validated directory, whose kustomizations lend each other their chart
+	// sources. Empty leaves every kustomization on its own. sourceRoots are where the paths
+	// of its Flux Kustomizations resolve.
+	tree              string
+	sourceRoots       fluxSourceRoots
+	sharedSourcesOnce sync.Once
+	sharedSources     *render.SharedSources
 
 	// CRD discovery retains each complete result for the following validation pass.
 	// Parallel consumers remove their entries as validation takes ownership of them.
@@ -117,11 +129,6 @@ func (g *gitopsRenderer) expand(ctx context.Context, kustDir string) (render.Res
 // expandBuilt substitutes and Helm-renders already-built kustomize output. It never
 // consults the prepared results, which belong to the directory as built on disk.
 func (g *gitopsRenderer) expandBuilt(ctx context.Context, output []byte) (render.Result, error) {
-	helmClient, err := helm.NewTemplateOnlyClient()
-	if err != nil {
-		return render.Result{}, fmt.Errorf("create helm template client: %w", err)
-	}
-
 	expanded, err := expandValidationSubstitutionsForStage(
 		ctx, output, g.validationOptions, g.discoveringCRDs,
 	)
@@ -129,17 +136,109 @@ func (g *gitopsRenderer) expandBuilt(ctx context.Context, output []byte) (render
 		return render.Result{}, fmt.Errorf("prepare validation schemas: %w", err)
 	}
 
-	result, err := render.Expand(ctx, expanded, render.Options{
+	return g.renderExpanded(ctx, expanded)
+}
+
+// renderExpanded renders HelmReleases after the caller has substituted Flux values.
+func (g *gitopsRenderer) renderExpanded(ctx context.Context, data []byte) (render.Result, error) {
+	helmClient, err := helm.NewTemplateOnlyClient()
+	if err != nil {
+		return render.Result{}, fmt.Errorf("create helm template client: %w", err)
+	}
+
+	opts := render.Options{
 		Resolver: render.NewHelmChartResolver(
 			helmClient,
 			render.WithChartCache(g.chartCache),
 		),
-	})
+	}
+	if g.tree != "" {
+		opts.SharedSources = func() *render.SharedSources { return g.treeSources(ctx) }
+	}
+
+	result, err := render.Expand(ctx, data, opts)
 	if err != nil {
 		return render.Result{}, fmt.Errorf("expand HelmReleases: %w", err)
 	}
 
 	return result, nil
+}
+
+// treeSources returns the chart sources of the tree, collected once per run.
+func (g *gitopsRenderer) treeSources(ctx context.Context) *render.SharedSources {
+	g.sharedSourcesOnce.Do(func() {
+		g.sharedSources = render.NewSharedSources()
+
+		for _, output := range g.appliedOutputs(ctx) {
+			g.sharedSources.Add(output)
+		}
+	})
+
+	return g.sharedSources
+}
+
+// appliedOutputs builds every folder of the tree as Flux applies it, without rendering
+// its charts. A folder that a Flux Kustomization composes counts as composed, and one
+// that others only include is left out. So is one that does not build: its own check
+// reports why.
+func (g *gitopsRenderer) appliedOutputs(ctx context.Context) [][]byte {
+	kustomizations, err := findKustomizations(g.tree)
+	if err != nil {
+		return nil
+	}
+
+	built := make(map[string][]byte, len(kustomizations))
+
+	for _, dir := range kustomizations {
+		output, err := g.build(ctx, dir)
+		if err != nil {
+			continue
+		}
+
+		data, err := g.substitute(ctx, output)
+		if err == nil {
+			built[dir] = data
+		}
+	}
+
+	client := kustomize.NewClient()
+	compose := func(dir string, binding *fluxBinding) ([]byte, map[string]string, error) {
+		output, err := client.BuildFlux(ctx, binding.root, dir, binding.object)
+		if err != nil {
+			return nil, nil, binding.wrap(err)
+		}
+
+		data, err := g.substitute(ctx, output)
+
+		return data, nil, err
+	}
+
+	// The checks of the tree report a Flux Kustomization that fails.
+	plan, _ := planFluxBindings(g.tree, g.sourceRoots, kustomizations, built, compose, "")
+
+	var outputs [][]byte
+
+	for _, dir := range append(kustomizations, plan.generatedTargets()...) {
+		if !plan.target(dir) {
+			continue
+		}
+
+		data := built[dir]
+		if binding, bound := plan.bindings[dir]; bound && binding.composed() {
+			data, _, _ = binding.render(dir, compose) // Nothing when it fails.
+		}
+
+		outputs = append(outputs, data)
+	}
+
+	return outputs
+}
+
+// substitute fills in the Flux variables of a kustomize build.
+func (g *gitopsRenderer) substitute(ctx context.Context, output *bytes.Buffer) ([]byte, error) {
+	return expandValidationSubstitutionsForStage(
+		ctx, output.Bytes(), g.validationOptions, g.discoveringCRDs,
+	)
 }
 
 // renderToTempDir renders one kustomization directory to a fresh temp directory
@@ -202,11 +301,18 @@ func (s *degradationSink) report(cmd *cobra.Command) {
 	warnDegradations(cmd, s.list)
 }
 
-// warnDegradations emits a warning for each non-silent render degradation. Silent
-// degradations (e.g. a source object owned by a different kustomization) are
-// skipped to avoid noise on large repos.
+// warnDegradations keeps detailed warnings and combines missing chart sources
+// into one coverage warning across the rendered targets.
 func warnDegradations(cmd *cobra.Command, degradations []render.Degradation) {
+	missingSources := map[string]struct{}{}
+
 	for _, degradation := range degradations {
+		if errors.Is(degradation.Err, render.ErrSourceNotFound) {
+			missingSources[degradation.HelmRelease] = struct{}{}
+
+			continue
+		}
+
 		if degradation.Silent {
 			continue
 		}
@@ -233,6 +339,17 @@ func warnDegradations(cmd *cobra.Command, degradations []render.Degradation) {
 			Content: content,
 			Args:    []any{degradation.HelmRelease, degradation.Reason},
 			Writer:  cmd.ErrOrStderr(),
+		})
+	}
+
+	if len(missingSources) > 0 {
+		names := slices.Sorted(maps.Keys(missingSources))
+		notify.WriteMessage(notify.Message{
+			Type: notify.WarningType,
+			Content: "HelmRelease charts not rendered offline because their sources were missing " +
+				"or differ between kustomizations (%d): %s",
+			Args:   []any{len(names), strings.Join(names, ", ")},
+			Writer: cmd.ErrOrStderr(),
 		})
 	}
 }

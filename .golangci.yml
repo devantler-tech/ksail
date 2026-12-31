@@ -149,7 +149,7 @@ linters:
         - k8s.io/kubectl
         - k8s.io/metrics
         - sigs.k8s.io/controller-runtime
-        # siderolabs/talos v1.14.6 holds its v0.37.1 node modules the same way (#7259).
+        # siderolabs/talos v1.15.0 holds its v0.38.0 node modules the same way (#7259).
         - k8s.io/cri-api
         - k8s.io/kube-proxy
         - k8s.io/kubelet
@@ -159,6 +159,10 @@ linters:
         - github.com/vbauerster/mpb/v8
         # rekor-tiles raises the exporter past the option Kyverno v1.19.2 still calls.
         - go.opentelemetry.io/otel/exporters/prometheus
+        # siderolabs/talos v1.15.0 raises these past what controller-runtime v0.24 (#7259) and
+        # Kyverno v1.19.2 build against.
+        - github.com/siderolabs/go-kubernetes
+        - go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp
     wsl_v5:
       allow-first-in-block: true
       allow-whole-block: false
@@ -200,6 +204,9 @@ linters:
             # jsonschema is the engine inside kubeconform. pkg/client/kubeconform uses it to tell a
             # schema with a refused reference from a broken one (#9265). Already linked through it.
             - github.com/santhosh-tekuri/jsonschema/v6
+            # retryablehttp downloads schemas in pkg/client/kubeconform, with a time limit that kubeconform
+            # does not have (#9303). Already linked through it.
+            - github.com/hashicorp/go-retryablehttp
             - github.com/containerd
             - github.com/coreos/go-oidc
             - github.com/cosi-project

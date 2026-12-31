@@ -155,8 +155,11 @@ func TestFetchGatewayAPICRDs(t *testing.T) {
 	t.Run("returns error on connection failure", func(t *testing.T) {
 		t.Parallel()
 
-		_, err := ciliuminstaller.FetchGatewayAPICRDs(
+		// Exhaust the same attempts against the closed port without waiting
+		// for the production backoff between connection refusals.
+		_, err := ciliuminstaller.FetchGatewayAPICRDsWithRetryForTest(
 			context.Background(), "http://127.0.0.1:0/nonexistent", 5*time.Second,
+			ciliuminstaller.GatewayAPICRDFetchMaxRetries, time.Millisecond, 8*time.Millisecond,
 		)
 
 		require.Error(t, err)

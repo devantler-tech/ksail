@@ -8,6 +8,8 @@ description: "Create a priority class with the specified name"
 ```text
 Create a priority class with the specified name, value, globalDefault and description.
 
+KSail generates YAML locally and prints it to stdout. It always uses --dry-run=client and --output=yaml, regardless of the kubectl defaults below.
+
 Usage:
   ksail workload gen priorityclass NAME --value=VALUE --global-default=BOOL [--dry-run=server|client|none] [flags]
 
@@ -16,13 +18,13 @@ Aliases:
 
 Examples:
   # Create a priority class named high-priority
-  kubectl create priorityclass high-priority --value=1000 --description="high priority"
+  ksail workload gen priorityclass high-priority --value=1000 --description="high priority"
   
   # Create a priority class named default-priority that is considered as the global default priority
-  kubectl create priorityclass default-priority --value=1000 --global-default=true --description="default priority"
+  ksail workload gen priorityclass default-priority --value=1000 --global-default=true --description="default priority"
   
   # Create a priority class named high-priority that cannot preempt pods with lower priority
-  kubectl create priorityclass high-priority --value=1000 --description="high priority" --preemption-policy="Never"
+  ksail workload gen priorityclass high-priority --value=1000 --description="high priority" --preemption-policy="Never"
 
 Flags:
       --allow-missing-template-keys[=true|false]   If true, ignore any errors in templates when a field or map key is missing in the template. Only applies to golang and jsonpath output formats. (default true)

@@ -28,6 +28,8 @@ import (
 const (
 	// Configuration file names.
 
+	ksailConfigFile = "ksail.yaml"
+
 	// KindConfigFile is the default filename for Kind distribution configuration.
 	KindConfigFile = "kind.yaml"
 
@@ -127,7 +129,7 @@ func (s *Scaffolder) WithClusterName(name string) *Scaffolder {
 //
 // This method orchestrates the generation of:
 //   - ksail.yaml configuration
-//   - Distribution-specific configuration (kind.yaml or k3d.yaml)
+//   - Distribution-specific configuration (for example, kind.yaml or k3d.yaml)
 //   - kind/mirrors directory with hosts.toml files (for Kind with mirror registries)
 //   - kustomization.yaml in the source directory
 //   - .devcontainer/devcontainer.json (unless disabled via WithDevcontainer(false))
@@ -139,8 +141,6 @@ func (s *Scaffolder) WithClusterName(name string) *Scaffolder {
 // Returns:
 //   - error: Any error encountered during scaffolding
 func (s *Scaffolder) Scaffold(output string, force bool) error {
-	previousDistributionConfig := strings.TrimSpace(s.KSailConfig.Spec.Cluster.DistributionConfig)
-
 	// Derive the multi-cluster layout up front so an invalid or reserved environment
 	// name aborts before any file is written.
 	multiClusterFiles, err := s.deriveMultiClusterFiles()
@@ -148,19 +148,7 @@ func (s *Scaffolder) Scaffold(output string, force bool) error {
 		return err
 	}
 
-	err = s.generateKSailConfig(output, force)
-	if err != nil {
-		return err
-	}
-
-	if force {
-		cleanupErr := s.removeFormerDistributionConfig(output, previousDistributionConfig)
-		if cleanupErr != nil {
-			return cleanupErr
-		}
-	}
-
-	err = s.generateDistributionConfig(output, force)
+	err = s.generateProjectConfigs(output, force)
 	if err != nil {
 		return err
 	}
@@ -187,6 +175,36 @@ func (s *Scaffolder) Scaffold(output string, force bool) error {
 	}
 
 	return nil
+}
+
+// generateProjectConfigs validates the Kind destination before writing the project configuration.
+func (s *Scaffolder) generateProjectConfigs(output string, force bool) error {
+	previousDistributionConfig := s.KSailConfig.Spec.Cluster.DistributionConfig
+
+	var kindFile string
+
+	if s.KSailConfig.Spec.Cluster.Distribution == v1alpha1.DistributionVanilla {
+		file, err := s.kindConfigFile(output)
+		if err != nil {
+			return err
+		}
+
+		kindFile = file
+	}
+
+	err := s.generateKSailConfig(output, force)
+	if err != nil {
+		return err
+	}
+
+	if force {
+		cleanupErr := s.removeFormerDistributionConfig(output, previousDistributionConfig)
+		if cleanupErr != nil {
+			return cleanupErr
+		}
+	}
+
+	return s.generateDistributionConfig(output, kindFile, force)
 }
 
 // deriveMultiClusterFiles derives the multi-cluster layout when MultiClusterEnv is
@@ -313,6 +331,20 @@ func (s *Scaffolder) applyKSailConfigDefaults() v1alpha1.Cluster {
 }
 
 // File handling helpers.
+
+// checkKSailConfigIsNotFolder fails when ksail.yaml already exists as a folder: Docker creates one when it
+// mounts a file that does not exist. Without this check the folder counts as an existing file, so the project
+// is scaffolded without a config (#9331).
+func checkKSailConfigIsNotFolder(output string) error {
+	configFile := filepath.Join(output, ksailConfigFile)
+
+	info, err := os.Stat(configFile)
+	if err == nil && info.IsDir() {
+		return fmt.Errorf("%w: remove %s and try again", ErrKSailConfigIsFolder, configFile)
+	}
+
+	return nil
+}
 
 // checkFileExistsAndSkip checks if a file exists and should be skipped based on force flag.
 // Returns true if the file should be skipped (exists and force=false), false otherwise.
@@ -477,13 +509,19 @@ func (g *schemaHeaderGenerator) Generate(
 	return result, nil
 }
 
-// generateKSailConfig generates the ksail.yaml configuration file.
+// generateKSailConfig generates the ksail.yaml configuration file. Scaffold writes this file first, so a
+// ksail.yaml that is a folder stops it before anything is written.
 func (s *Scaffolder) generateKSailConfig(output string, force bool) error {
+	err := checkKSailConfigIsNotFolder(output)
+	if err != nil {
+		return err
+	}
+
 	// Apply distribution-specific defaults to ensure consistency with generated files
 	config := s.applyKSailConfigDefaults()
 
 	opts := yamlgenerator.Options{
-		Output: filepath.Join(output, "ksail.yaml"),
+		Output: filepath.Join(output, ksailConfigFile),
 		Force:  force,
 	}
 
@@ -493,7 +531,7 @@ func (s *Scaffolder) generateKSailConfig(output string, force bool) error {
 			Gen:         &schemaHeaderGenerator{inner: s.KSailYAMLGenerator},
 			Model:       config,
 			Opts:        opts,
-			DisplayName: "ksail.yaml",
+			DisplayName: ksailConfigFile,
 			Force:       force,
 			WrapErr: func(err error) error {
 				return fmt.Errorf("%w: %w", ErrKSailConfigGeneration, err)
@@ -503,10 +541,10 @@ func (s *Scaffolder) generateKSailConfig(output string, force bool) error {
 }
 
 // generateDistributionConfig generates the distribution-specific configuration file.
-func (s *Scaffolder) generateDistributionConfig(output string, force bool) error {
+func (s *Scaffolder) generateDistributionConfig(output, kindConfigFile string, force bool) error {
 	switch s.KSailConfig.Spec.Cluster.Distribution {
 	case v1alpha1.DistributionVanilla:
-		return s.generateKindConfig(output, force)
+		return s.generateKindConfig(output, kindConfigFile, force)
 	case v1alpha1.DistributionK3s:
 		return s.generateK3dConfig(output, force)
 	case v1alpha1.DistributionTalos:

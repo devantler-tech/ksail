@@ -35,6 +35,11 @@ func TestManagerGetCurrentTargetRevision_ReturnsEmptyForNonExistentApplication(t
 	rev, err := testMgr.mgr.GetCurrentTargetRevision(context.Background(), "ksail")
 	require.NoError(t, err)
 	require.Empty(t, rev)
+
+	rev, exists, err := testMgr.mgr.GetApplicationRevision(t.Context(), "ksail")
+	require.NoError(t, err)
+	require.False(t, exists)
+	require.Empty(t, rev)
 }
 
 func TestManagerGetCurrentTargetRevision_ReturnsConfiguredRevision(t *testing.T) {
@@ -51,6 +56,11 @@ func TestManagerGetCurrentTargetRevision_ReturnsConfiguredRevision(t *testing.T)
 
 	rev, err := testMgr.mgr.GetCurrentTargetRevision(context.Background(), "ksail")
 	require.NoError(t, err)
+	require.Equal(t, "v1", rev)
+
+	rev, exists, err := testMgr.mgr.GetApplicationRevision(t.Context(), "ksail")
+	require.NoError(t, err)
+	require.True(t, exists)
 	require.Equal(t, "v1", rev)
 }
 
@@ -100,6 +110,11 @@ func TestManagerGetCurrentTargetRevision_ReturnsEmptyWhenFieldAbsent(t *testing.
 	rev, err := testMgr.mgr.GetCurrentTargetRevision(context.Background(), "no-rev")
 	require.NoError(t, err)
 	require.Empty(t, rev)
+
+	rev, exists, err := testMgr.mgr.GetApplicationRevision(t.Context(), "no-rev")
+	require.NoError(t, err)
+	require.True(t, exists)
+	require.Empty(t, rev)
 }
 
 func TestManagerGetCurrentTargetRevision_ReturnsErrorForMalformedRevision(t *testing.T) {
@@ -132,6 +147,11 @@ func TestManagerGetCurrentTargetRevision_ReturnsErrorForMalformedRevision(t *tes
 	require.Error(t, err)
 	require.ErrorContains(t, err, "read targetRevision")
 	require.Empty(t, rev)
+
+	rev, exists, err := testMgr.mgr.GetApplicationRevision(t.Context(), "bad-rev")
+	require.ErrorContains(t, err, "read targetRevision")
+	require.False(t, exists)
+	require.Empty(t, rev)
 }
 
 func TestManagerGetCurrentTargetRevision_ReturnsErrorWhenGetFails(t *testing.T) {
@@ -150,5 +170,10 @@ func TestManagerGetCurrentTargetRevision_ReturnsErrorWhenGetFails(t *testing.T) 
 	require.Error(t, err)
 	require.ErrorContains(t, err, "get Argo CD Application")
 	require.ErrorContains(t, err, "simulated get failure")
+	require.Empty(t, rev)
+
+	rev, exists, err := testMgr.mgr.GetApplicationRevision(t.Context(), "ksail")
+	require.ErrorIs(t, err, errSimulatedGetFailure)
+	require.False(t, exists)
 	require.Empty(t, rev)
 }

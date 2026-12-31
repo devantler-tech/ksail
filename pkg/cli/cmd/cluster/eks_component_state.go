@@ -64,7 +64,8 @@ func persistRequiredEKSComponentState(
 // clearDeletedEKSState invalidates every state artifact that could otherwise
 // be mistaken for the replacement EKS cluster. It runs after deletion and
 // before creation so a failed recreate cannot retain ownership of a cluster
-// that no longer exists.
+// that no longer exists. The TTL is kept: a recreating update replaces the cluster on purpose, and
+// the `create --ttl` command that waits for it still has to delete the replacement.
 func clearDeletedEKSState(ctx *localregistry.Context, clusterName string) error {
 	if ctx == nil || ctx.ClusterCfg == nil ||
 		ctx.ClusterCfg.Spec.Cluster.Distribution != v1alpha1.DistributionEKS {
@@ -88,9 +89,19 @@ func clearDeletedEKSState(ctx *localregistry.Context, clusterName string) error 
 		return fmt.Errorf("clear deleted EKS state: %w", err)
 	}
 
+	// Without a readable TTL there is nothing to keep, and the recreation must go on.
+	ttl, ttlErr := state.LoadEKSClusterTTL(clusterName, region)
+
 	err = state.DeleteEKSRegionState(clusterName, region, accountID)
 	if err != nil {
 		return fmt.Errorf("clear deleted EKS state: %w", err)
+	}
+
+	if ttlErr == nil {
+		err = state.WriteEKSClusterTTL(clusterName, region, *ttl)
+		if err != nil {
+			return fmt.Errorf("keep the TTL of the recreated EKS cluster: %w", err)
+		}
 	}
 
 	return nil

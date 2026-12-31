@@ -81,7 +81,7 @@ func (o *updateOrchestrator) upgradeEKSControlPlane(
 	currentSpec *v1alpha1.ClusterSpec,
 	diff *clusterupdate.UpdateResult,
 ) (bool, error) {
-	proceed, err := o.settle(updater, currentSpec, diff)
+	proceed, err := o.settle(updater, currentSpec, diff, diff)
 	if err != nil || !proceed {
 		return false, err
 	}
@@ -130,7 +130,7 @@ func (o *updateOrchestrator) planEKSVersionUpgrade(
 	return eksVersionPlan{
 		upgrader: upgrader,
 		change: clusterupdate.Change{
-			Field: "kubernetes.version", OldValue: current.KubernetesVersion, NewValue: target,
+			Field: kubernetesVersionField, OldValue: current.KubernetesVersion, NewValue: target,
 			Category: planner.KubernetesUpgradeCategory(), Reason: pinnedViaConfigurationReason,
 			Steps: 1,
 		},

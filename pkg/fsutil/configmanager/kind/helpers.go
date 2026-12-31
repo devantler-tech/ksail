@@ -2,6 +2,7 @@ package kind
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/devantler-tech/ksail/v7/pkg/apis/cluster/v1alpha1"
@@ -79,10 +80,14 @@ func ApplyKubeletCertRotationPatches(kindConfig *kindv1alpha4.Cluster) {
 		}}
 	}
 
-	// Add the kubelet cert rotation patch to all nodes
-	for i := range kindConfig.Nodes {
-		kindConfig.Nodes[i].KubeadmConfigPatches = append(
-			kindConfig.Nodes[i].KubeadmConfigPatches,
+	// Add the kubelet cert rotation patch to all nodes that don't have it yet
+	for index := range kindConfig.Nodes {
+		if slices.Contains(kindConfig.Nodes[index].KubeadmConfigPatches, KubeletCertRotationPatch) {
+			continue
+		}
+
+		kindConfig.Nodes[index].KubeadmConfigPatches = append(
+			kindConfig.Nodes[index].KubeadmConfigPatches,
 			KubeletCertRotationPatch,
 		)
 	}
@@ -174,8 +179,9 @@ func ApplyAPIServerFeatureGates(kindConfig *kindv1alpha4.Cluster) {
 // The patch is applied to all control-plane nodes via KubeadmConfigPatches.
 // When a CA file is configured, an extraMount is added to make the host CA file
 // available inside the Kind container at OIDCCAContainerPath.
+// A config that already names an issuer is left alone: it comes from "ksail project init" or the user.
 func ApplyOIDCPatches(kindConfig *kindv1alpha4.Cluster, oidc *v1alpha1.OIDCSpec) error {
-	if oidc == nil || !oidc.Enabled() {
+	if oidc == nil || !oidc.Enabled() || namesOIDCIssuer(kindConfig) {
 		return nil
 	}
 
@@ -217,6 +223,25 @@ func ApplyOIDCPatches(kindConfig *kindv1alpha4.Cluster, oidc *v1alpha1.OIDCSpec)
 	}
 
 	return nil
+}
+
+// namesOIDCIssuer reports whether a kubeadm patch in the config sets the API server's OIDC issuer.
+func namesOIDCIssuer(kindConfig *kindv1alpha4.Cluster) bool {
+	patches := slices.Clone(kindConfig.KubeadmConfigPatches)
+	jsonPatches := slices.Clone(kindConfig.KubeadmConfigPatchesJSON6902)
+
+	for _, node := range kindConfig.Nodes {
+		patches = append(patches, node.KubeadmConfigPatches...)
+		jsonPatches = append(jsonPatches, node.KubeadmConfigPatchesJSON6902...)
+	}
+
+	for _, patch := range jsonPatches {
+		patches = append(patches, patch.Patch)
+	}
+
+	return slices.ContainsFunc(patches, func(patch string) bool {
+		return strings.Contains(patch, "oidc-issuer-url")
+	})
 }
 
 // buildOIDCKubeadmPatch generates a kubeadm ClusterConfiguration patch with API server OIDC flags.

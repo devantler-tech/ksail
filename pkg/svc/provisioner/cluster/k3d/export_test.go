@@ -2,9 +2,11 @@ package k3dprovisioner
 
 import (
 	"context"
+	"slices"
 	"time"
 
 	"github.com/devantler-tech/ksail/v7/pkg/runner"
+	"github.com/devantler-tech/ksail/v7/pkg/svc/provider"
 	"github.com/devantler-tech/ksail/v7/pkg/svc/provisioner/cluster/clusterupdate"
 	k3kv1beta1 "github.com/rancher/k3k/pkg/apis/k3k.io/v1beta1"
 	corev1 "k8s.io/api/core/v1"
@@ -63,7 +65,7 @@ func (k *Provisioner) RemoveAgentNodesForTest(
 	clusterName string,
 	count int,
 ) error {
-	return k.removeAgentNodes(ctx, clusterName, count, &clusterupdate.UpdateResult{})
+	return k.removeAgentNodes(ctx, clusterName, count, false, &clusterupdate.UpdateResult{})
 }
 
 // K3kReadyTimeoutForTest exposes k3kReadyTimeout for unit testing.
@@ -81,6 +83,14 @@ func (p *K3kProvisioner) BuildClusterCRForTest(
 	clusterName, namespace, certSAN string,
 ) *k3kv1beta1.Cluster {
 	return p.buildClusterCR(clusterName, namespace, certSAN)
+}
+
+// CreateAndWaitForClusterForTest exposes the k3k resource's creation boundary.
+func (p *K3kProvisioner) CreateAndWaitForClusterForTest(
+	ctx context.Context,
+	name, namespace, address string,
+) (bool, error) {
+	return p.createAndWaitForCluster(ctx, name, namespace, address)
 }
 
 // EnsureNamespaceForTest exposes ensureNamespace for unit testing. name is the lifecycle argument
@@ -141,6 +151,13 @@ func AgentNodeNamesForTest(existing []string, clusterName string, count int) []s
 	return agentNodeNames(existing, clusterName, count)
 }
 
+// AgentNamesForTest exposes which agent nodes of a "k3d node list" belong to a cluster.
+func AgentNamesForTest(nodeList, clusterName string) ([]string, error) {
+	nodes, err := parseClusterNodes(nodeList, clusterName)
+
+	return agentNames(nodes, clusterName), err
+}
+
 // ResolveNameForTest exposes resolveName for unit testing.
 func (k *Provisioner) ResolveNameForTest(name string) string {
 	return k.resolveName(name)
@@ -179,7 +196,48 @@ func ApplyPrivilegedPodGuardPolicyForTest(
 
 // WithRunningImageForTest sets the image that the cluster's servers run.
 func (k *Provisioner) WithRunningImageForTest(image string, err error) *Provisioner {
-	k.runningImage = func(context.Context, string) (string, error) { return image, err }
+	k.dockerNodes = func(context.Context, string) ([]provider.NodeInfo, error) {
+		return []provider.NodeInfo{{Role: "server", Image: image}}, err
+	}
+
+	return k
+}
+
+// WithObservationForTest supplies a Docker inventory, child API and agent create command.
+func (k *Provisioner) WithObservationForTest(
+	nodes provider.NodeLister, child kubernetes.Interface, commands runner.CommandRunner,
+) *Provisioner {
+	k.dockerNodes = nodes.ListNodes
+	k.clusterClient = func(context.Context, string) (kubernetes.Interface, error) { return child, nil }
+	k.nodeRunner = commands
+
+	return k
+}
+
+// RemoveAgentNodeForTest exposes removeAgentNode with a chosen cluster and container deletion, so
+// a test needs neither Docker nor a live cluster.
+func (k *Provisioner) RemoveAgentNodeForTest(
+	ctx context.Context,
+	clientset kubernetes.Interface,
+	deleteContainer func(ctx context.Context, nodeName string) error,
+	nodeName string,
+	force bool,
+) error {
+	k.clusterClient = func(context.Context, string) (kubernetes.Interface, error) {
+		return clientset, nil
+	}
+	k.deleteNodeContainer = deleteContainer
+
+	return k.removeAgentNode(ctx, "dev", nodeName, force)
+}
+
+// WithNodesForTest sets how many server and agent nodes the cluster runs.
+func (k *Provisioner) WithNodesForTest(servers, agents int) *Provisioner {
+	nodes := slices.Concat(
+		slices.Repeat([]nodeInfo{{Role: "server"}}, servers),
+		slices.Repeat([]nodeInfo{{Role: roleAgent}}, agents),
+	)
+	k.listNodes = func(context.Context, string) ([]nodeInfo, error) { return nodes, nil }
 
 	return k
 }

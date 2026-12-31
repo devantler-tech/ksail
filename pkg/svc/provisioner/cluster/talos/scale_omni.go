@@ -46,15 +46,18 @@ func (p *Provisioner) scaleOmniByRole(
 
 // syncOmniScaling builds an updated cluster template with the desired node counts,
 // syncs it to Omni, and waits for the cluster to become ready.
+//
+// The template names the versions that the cluster already has, whatever ksail.yaml pins: Omni
+// starts an upgrade as soon as a template names other ones, and it manages upgrades itself.
 func (p *Provisioner) syncOmniScaling(
 	ctx context.Context,
 	omniProv *omniprovider.Provider,
 	clusterName string,
 	newCPCount, newWorkerCount int,
 ) error {
-	talosVersion, kubernetesVersion, err := p.resolveOmniVersions(ctx, omniProv)
+	talosVersion, kubernetesVersion, err := omniProv.ClusterVersions(ctx, clusterName)
 	if err != nil {
-		return fmt.Errorf("failed to resolve versions for scaling: %w", err)
+		return fmt.Errorf("nothing was changed: %w", err)
 	}
 
 	machines, err := p.resolveOmniMachinesForScaling(

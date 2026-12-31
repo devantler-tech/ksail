@@ -509,7 +509,7 @@ func (p *Provisioner) fetchAPIServerState(
 
 	defer client.Close() //nolint:errcheck
 
-	statuses, err := safe.StateListAll[*talosresk8s.StaticPodStatus](ctx, client.COSI)
+	statuses, err := safe.StateListAll[*talosresk8s.StaticPodStatus](ctx, client.State())
 	if err != nil {
 		return state, fmt.Errorf("list static pod statuses: %w", err)
 	}
@@ -529,7 +529,7 @@ func (p *Provisioner) fetchAPIServerState(
 	}
 
 	pod, err := safe.StateGet[*talosresk8s.StaticPod](
-		ctx, client.COSI,
+		ctx, client.State(),
 		talosresk8s.NewStaticPod(talosresk8s.NamespaceName, talosresk8s.APIServerID).Metadata(),
 	)
 	if err != nil && !cosistate.IsNotFoundError(err) {

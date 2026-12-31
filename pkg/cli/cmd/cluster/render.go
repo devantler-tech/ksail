@@ -28,7 +28,26 @@ func reportNoApplicableChanges(cmd *cobra.Command, diff *clusterupdate.UpdateRes
 		return
 	}
 
+	if diff != nil && len(diff.Notices) > 0 {
+		notify.Infof(cmd.OutOrStdout(), "No changes applied")
+
+		return
+	}
+
 	notify.Infof(cmd.OutOrStdout(), "No changes detected")
+}
+
+// hasDifferences reports whether there is anything to show: a change, an unknown baseline or a notice.
+func hasDifferences(diff *clusterupdate.UpdateResult) bool {
+	return diff.TotalChanges() > 0 || diff.HasUnknownBaseline() || len(diff.Notices) > 0
+}
+
+// warnNotices shows the differences that an update cannot apply. They go to stderr, so they never
+// mix with JSON output.
+func warnNotices(cmd *cobra.Command, diff *clusterupdate.UpdateResult) {
+	for _, notice := range diff.Notices {
+		notify.Warningf(cmd.ErrOrStderr(), "%s", notice)
+	}
 }
 
 // reportDryRun prints a summary for dry-run mode and confirms no changes were applied.
@@ -36,10 +55,10 @@ func reportNoApplicableChanges(cmd *cobra.Command, diff *clusterupdate.UpdateRes
 // (displayChangesSummary already emits JSON when there is anything to report).
 func reportDryRun(cmd *cobra.Command, diff *clusterupdate.UpdateResult) error {
 	if getOutputFormat(cmd) == outputFormatJSON {
-		// displayChangesSummary already emitted JSON when there were changes or an
-		// unknown baseline. Only emit JSON here for the genuinely empty case so
+		// displayChangesSummary already emitted JSON when there were changes, an
+		// unknown baseline or a notice. Only emit JSON here for the genuinely empty case so
 		// CI/MCP still get a result.
-		if diff != nil && diff.TotalChanges() == 0 && !diff.HasUnknownBaseline() {
+		if diff != nil && !hasDifferences(diff) {
 			emitDiffJSON(cmd, diff)
 		}
 
@@ -81,13 +100,20 @@ func reportFailedChanges(cmd *cobra.Command, result *clusterupdate.UpdateResult)
 // Fields with no change are omitted.
 // When --output json is set, emits machine-readable JSON instead of the table.
 func displayChangesSummary(cmd *cobra.Command, diff *clusterupdate.UpdateResult) {
-	if diff.TotalChanges() == 0 && !diff.HasUnknownBaseline() {
+	warnNotices(cmd, diff)
+
+	if !hasDifferences(diff) {
 		return
 	}
 
 	if getOutputFormat(cmd) == outputFormatJSON {
 		emitDiffJSON(cmd, diff)
 
+		return
+	}
+
+	// The warnings above already say everything.
+	if diff.TotalChanges() == 0 && !diff.HasUnknownBaseline() {
 		return
 	}
 
@@ -305,10 +331,15 @@ func writeDataRows(
 	}
 }
 
+// ErrRebootConsentRequired is returned when planned node reboots need --yes
+// because there is no terminal to prompt on.
+var ErrRebootConsentRequired = errors.New("node reboots require --yes")
+
 // confirmDisruptiveChanges prompts for confirmation when the diff contains
 // disruptive changes (node reboots, partition wipes or rolling node replacement) and consent
 // (--yes, or the deprecated --force) was not given. It returns whether rolling
-// node replacement is authorized and whether the update should proceed.
+// node replacement is authorized and whether the update should proceed. Planned
+// reboots without consent are refused when there is no terminal.
 //
 // Rolling replacement is authorized by consent OR an interactive confirmation.
 // It is reported separately from the destructive --force-drain (which governs
@@ -318,20 +349,32 @@ func confirmDisruptiveChanges(
 	cmd *cobra.Command,
 	diff *clusterupdate.UpdateResult,
 	consent bool,
-) (bool, bool) {
-	if !diff.HasRebootRequired() && !diff.HasWipeRequired() && !diff.HasRollingRecreate() {
-		return consent, true
+) (bool, bool, error) {
+	reboot := diff.HasRebootRequired()
+	if consent || (!reboot && !diff.HasWipeRequired() && !diff.HasRollingRecreate()) {
+		return consent, true, nil
 	}
 
-	if confirm.ShouldSkipPrompt(consent) {
-		return consent, true
+	if reboot && !confirm.IsTTY() {
+		var changes strings.Builder
+
+		writePromptChanges(&changes, "%d change(s) require node reboots:\n", diff.RebootRequired)
+
+		return false, false, fmt.Errorf(
+			"%w: no terminal is attached\n%s",
+			ErrRebootConsentRequired, strings.TrimRight(changes.String(), "\n"),
+		)
+	}
+
+	if !reboot && confirm.ShouldSkipPrompt(false) {
+		return false, true, nil
 	}
 
 	if !promptForDisruptiveChanges(cmd, diff) {
-		return false, false
+		return false, false, nil
 	}
 
-	return consent || diff.HasRollingRecreate(), true
+	return diff.HasRollingRecreate(), true, nil
 }
 
 // promptForDisruptiveChanges warns about reboot-required, wipe-required and

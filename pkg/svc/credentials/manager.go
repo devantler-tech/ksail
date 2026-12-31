@@ -11,6 +11,7 @@ import (
 	"sync"
 
 	"github.com/devantler-tech/ksail/v7/pkg/apis/cluster/v1alpha1"
+	"github.com/devantler-tech/ksail/v7/pkg/fsutil"
 )
 
 // settingsFileMode and settingsDirMode keep the on-disk settings (env-var-name overrides — not
@@ -141,9 +142,12 @@ type envSnapshot struct {
 // object the local UI backend uses to resolve, overlay, inspect, and update provider credentials.
 // It implements Resolver. Safe for concurrent use.
 type Manager struct {
-	store    Store
-	mu       sync.RWMutex
-	settings settings
+	store Store
+	// overlaying lets one Overlay run at a time, from its reads to its last change. A save during the first one,
+	// which a slow store can hold up, would otherwise be undone by the older values that the first one read.
+	overlaying sync.Mutex
+	mu         sync.RWMutex
+	settings   settings
 	// exported maps each environment-variable name this Manager has set via Overlay to the value the
 	// variable held *before* the first override. When a name is no longer backed by a stored value
 	// (cleared secret or renamed variable) it is restored to that original — re-set if it was present,
@@ -212,6 +216,9 @@ func (m *Manager) ExplicitValue(key Key) string {
 // launched from the Dock/Finder, which does not inherit the shell environment. Call it at startup
 // and after each update.
 func (m *Manager) Overlay() error {
+	m.overlaying.Lock()
+	defer m.overlaying.Unlock()
+
 	desired, err := m.desiredExports()
 	if err != nil {
 		return err
@@ -613,7 +620,7 @@ func saveSettings(value settings) error {
 		return err
 	}
 
-	mkErr := os.MkdirAll(filepath.Dir(path), settingsDirMode)
+	mkErr := fsutil.MkdirAll(filepath.Dir(path), settingsDirMode)
 	if mkErr != nil {
 		return fmt.Errorf("create settings directory: %w", mkErr)
 	}
@@ -623,7 +630,7 @@ func saveSettings(value settings) error {
 		return fmt.Errorf("encode settings: %w", marshalErr)
 	}
 
-	writeErr := os.WriteFile(path, data, settingsFileMode)
+	writeErr := fsutil.WriteFile(path, data, settingsFileMode)
 	if writeErr != nil {
 		return fmt.Errorf("write settings: %w", writeErr)
 	}

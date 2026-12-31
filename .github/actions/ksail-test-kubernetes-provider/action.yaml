@@ -163,6 +163,11 @@ runs:
             kwok) NESTED_CONTEXT="kwok-$NESTED_NAME" ;;
             *) echo "❌ Unsupported nested distribution: $DIST"; exit 64 ;;
           esac
+          case "${DIST,,}" in
+            k3s) NESTED_NAMESPACE="k3k-$NESTED_NAME" ;;
+            vcluster) NESTED_NAMESPACE="vcluster-$NESTED_NAME" ;;
+            *) NESTED_NAMESPACE="ksail-$NESTED_NAME" ;;
+          esac
           dist_failed=false
           echo "──────────────────────────────────────────────────────"
           echo "🧪 Testing: $DIST on Kubernetes provider (name: $NESTED_NAME)"
@@ -211,6 +216,17 @@ runs:
               fi
               sleep 5
             done
+            # The nested node's network changes when its first pod starts, and that can cut the
+            # API off (#9544). So wait for a nested pod through the same API before the last request.
+            # KWOK only simulates its pods.
+            if [ "$nested_ready" = "true" ] && [ "${DIST,,}" != kwok ]; then
+              echo "  ⏳ Waiting for a running pod in $DIST..."
+              if ! timeout --kill-after=1s 260s kubectl --context "$NESTED_CONTEXT" -n kube-system \
+                rollout status deployment/coredns --timeout=240s --request-timeout=250s; then
+                echo "  ❌ $DIST nested API stopped answering, or no nested pod became ready"
+                nested_ready=false
+              fi
+            fi
             if [ "$nested_ready" = "true" ]; then
               echo "  ⏳ Verifying $DIST cluster info..."
               if timeout --kill-after=1s 30s ksail cluster info --name "$NESTED_NAME" --provider Kubernetes 2>&1 | tee "$INFO_LOG"; then
@@ -221,6 +237,18 @@ runs:
               fi
             else
               echo "  ❌ $DIST nested API readiness FAILED"
+              record_failure
+            fi
+          fi
+
+          # On a Hetzner host the API must be open through this cluster's own grant and
+          # no wider. The endpoint is the one a user of the new cluster gets.
+          if [ "$create_ok" = "true" ] && [ -n "${HCLOUD_TOKEN:-}" ]; then
+            nested_url=$(kubectl --context "$NESTED_CONTEXT" config view --minify -o 'jsonpath={.clusters[0].cluster.server}' || true)
+            if bash "$GITHUB_WORKSPACE/.github/scripts/verify-nested-api-grant.sh" present "$NESTED_NAMESPACE" "$nested_url"; then
+              echo "  ✅ $DIST API grant is exact"
+            else
+              echo "  ❌ $DIST API grant check FAILED"
               record_failure
             fi
           fi
@@ -248,6 +276,15 @@ runs:
                 exec dind -c dind -- docker inspect --type container \
                 --format '{{range .NetworkSettings.Ports}}{{range .}}{{.HostPort}}{{println}}{{end}}{{end}}' "$DIAG_NODE" 2>/dev/null \
                 || echo 'Nested port-binding evidence unavailable'
+              # Tells a node that is gone from a Docker that cannot be reached or was started again.
+              echo 'Nested containers:'
+              timeout --kill-after=1s 10s kubectl --context "$HOST_CONTEXT" -n "ksail-$NESTED_NAME" \
+                exec dind -c dind -- docker ps --all --format '{{.Names}}: {{.Status}}' 2>/dev/null \
+                || echo 'Nested container list unavailable'
+              timeout --kill-after=1s 10s kubectl --context "$HOST_CONTEXT" -n "ksail-$NESTED_NAME" \
+                get pod dind --request-timeout=5s \
+                -o 'custom-columns=PHASE:.status.phase,READY:.status.containerStatuses[*].ready,RESTARTS:.status.containerStatuses[*].restartCount,LAST-END:.status.containerStatuses[*].lastState.terminated.reason' 2>/dev/null \
+                || echo 'Nested Docker pod status unavailable'
               if [ "${DIST,,}" = vanilla ]; then
                 echo 'Outer fixture Docker subnet configuration count:'
                 timeout --kill-after=1s 10s docker network inspect kind --format '{{len .IPAM.Config}}' 2>/dev/null \
@@ -353,6 +390,16 @@ runs:
             record_failure
             finish_distribution
             break
+          fi
+
+          # Deletion must also close the port that the grant opened.
+          if [ -n "${HCLOUD_TOKEN:-}" ]; then
+            if bash "$GITHUB_WORKSPACE/.github/scripts/verify-nested-api-grant.sh" absent "$NESTED_NAMESPACE"; then
+              echo "  ✅ $DIST API grant removed"
+            else
+              echo "  ❌ $DIST API grant removal FAILED"
+              record_failure
+            fi
           fi
 
           finish_distribution

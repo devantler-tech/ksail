@@ -1,10 +1,8 @@
 package v1alpha1
 
-// NodeAutoscalerEnabled is the toggle enum for spec.cluster.autoscaler.node.enabled.
-// It replaces the plain bool that field previously used, converging it with the
-// other Enabled/Disabled toggle enums in this spec. A YAML/JSON boolean is still
-// accepted on load (true -> Enabled, false -> Disabled) via the toggle bool-alias
-// decode hook, so existing ksail.yaml files keep working unchanged.
+// NodeAutoscalerEnabled stores the typed CLI value for autoscaler.node.enabled.
+// Config and state use true/false. Existing Enabled/Disabled strings also load.
+// +kubebuilder:validation:Type=boolean
 type NodeAutoscalerEnabled string
 
 const (

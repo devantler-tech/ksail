@@ -1,10 +1,14 @@
 package workload
 
 import (
+	"cmp"
+	"errors"
 	"fmt"
+	"strings"
 
 	v1alpha1 "github.com/devantler-tech/ksail/v7/pkg/apis/cluster/v1alpha1"
 	"github.com/devantler-tech/ksail/v7/pkg/cli/annotations"
+	"github.com/devantler-tech/ksail/v7/pkg/cli/ui/confirm"
 	"github.com/devantler-tech/ksail/v7/pkg/client/oci"
 	"github.com/devantler-tech/ksail/v7/pkg/fsutil"
 	configmanager "github.com/devantler-tech/ksail/v7/pkg/fsutil/configmanager/ksail"
@@ -15,6 +19,16 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
 )
+
+// httpsPort and httpPort are the ports of a registry address that has none. Only a local registry
+// may use plain HTTP.
+const (
+	httpsPort = 443
+	httpPort  = 80
+)
+
+// ErrRegistryPortRequired is returned when a registry has a name without a dot and no port.
+var ErrRegistryPortRequired = errors.New("a registry name without a dot needs a port")
 
 // NewPushCmd creates the workload push command.
 func NewPushCmd() *cobra.Command {
@@ -74,7 +88,7 @@ Examples:
   ksail workload push oci://localhost:5050/my-app/base:v1.0.0 --path=./k8s
 
 All parts of the OCI reference are optional and will be inferred:
-  - host:port: Auto-detected from running local-registry container
+  - host:port: The project's registry. For another host, the default port
   - repository: Derived from source directory name
   - ref: Defaults to "dev"`
 }
@@ -287,12 +301,12 @@ func resolvePushParams(
 ) (*pushParams, error) {
 	cfg := cmdCtx.ClusterCfg
 
-	// If OCI reference is fully specified, use it directly without detection
+	// A reference with a host and a port says where to push, so nothing is asked of the cluster.
 	if ociRef != nil && ociRef.Host != "" && ociRef.Port > 0 {
-		return newPushParamsFromOCIRef(cfg, ociRef, pathFlag)
+		return newPushParamsFromOCIRef(cfg, ociRef, pathFlag, viperInstance)
 	}
 
-	registryInfo, err := detectRegistry(cmd, cmdCtx, viperInstance)
+	registryInfo, err := detectRegistry(cmd, cmdCtx, ociRef, viperInstance)
 	if err != nil {
 		return nil, err
 	}
@@ -309,9 +323,11 @@ func resolvePushParams(
 	}
 
 	params := &pushParams{
-		Host:       registryInfo.Host,
-		Port:       registryInfo.Port,
-		Repository: registryInfo.Repository,
+		Host: registryInfo.Host,
+		Port: registryInfo.Port,
+		// The repository name reflects the user-supplied relative path, not the absolute
+		// filesystem path.
+		Repository: cmp.Or(registryInfo.Repository, registry.SanitizeRepoName(sourceDir)),
 		Username:   registryInfo.Username,
 		Password:   registryInfo.Password,
 		IsExternal: registryInfo.IsExternal,
@@ -320,13 +336,9 @@ func resolvePushParams(
 	}
 
 	// Override with OCI reference values if provided
-	applyOCIRefOverrides(params, ociRef)
-
-	// Fallback repository from source directory if not set.
-	// Use the original (pre-canonicalized) sourceDir so the repo name
-	// reflects the user-supplied relative path, not the absolute filesystem path.
-	if params.Repository == "" {
-		params.Repository = registry.SanitizeRepoName(sourceDir)
+	err = applyOCIRefOverrides(params, ociRef)
+	if err != nil {
+		return nil, err
 	}
 
 	// Resolve GitOps engine
@@ -350,6 +362,7 @@ func resolvePushParams(
 func detectRegistry(
 	cmd *cobra.Command,
 	cmdCtx *commandContext,
+	ociRef *oci.Reference,
 	viperInstance *viper.Viper,
 ) (*registryhelpers.Info, error) {
 	cmd.Println()
@@ -368,6 +381,11 @@ func detectRegistry(
 		Writer:  cmd.OutOrStdout(),
 	})
 
+	var targetHost string
+	if ociRef != nil {
+		targetHost = ociRef.Host
+	}
+
 	registryInfo, err := registryhelpers.ResolveRegistry(
 		cmd.Context(),
 		registryhelpers.ResolveRegistryOptions{
@@ -375,6 +393,9 @@ func detectRegistry(
 			ClusterConfig: cmdCtx.ClusterCfg,
 			Project:       cmdCtx.Project,
 			ClusterName:   cmdCtx.ClusterCfg.Spec.Cluster.Connection.Context,
+
+			ConfirmSelectedCluster: selectedClusterPrompt(cmd),
+			TargetHost:             targetHost,
 		},
 	)
 	if err != nil {
@@ -384,18 +405,32 @@ func detectRegistry(
 	return registryInfo, nil
 }
 
+// selectedClusterPrompt asks before a push to the selected cluster when nothing shows that it is the
+// project's. It returns nil without a terminal, because then nobody can answer.
+func selectedClusterPrompt(cmd *cobra.Command) func(contextName, address string) bool {
+	if !confirm.IsTTY() {
+		return nil
+	}
+
+	return func(contextName, address string) bool {
+		notify.Warningf(
+			cmd.OutOrStderr(),
+			"Your kubeconfig has no cluster with this project's name. The push goes to %s, and the "+
+				"selected cluster %q deploys it.",
+			address,
+			contextName,
+		)
+
+		_, _ = fmt.Fprint(cmd.OutOrStdout(), "Type \"yes\" to proceed: ")
+
+		return confirm.PromptForConfirmation(cmd.OutOrStdout())
+	}
+}
+
 // applyOCIRefOverrides applies OCI reference values to params if provided.
-func applyOCIRefOverrides(params *pushParams, ociRef *oci.Reference) {
+func applyOCIRefOverrides(params *pushParams, ociRef *oci.Reference) error {
 	if ociRef == nil {
-		return
-	}
-
-	if ociRef.Host != "" {
-		params.Host = ociRef.Host
-	}
-
-	if ociRef.Port > 0 {
-		params.Port = ociRef.Port
+		return nil
 	}
 
 	if ociRef.FullRepository() != "" {
@@ -405,13 +440,87 @@ func applyOCIRefOverrides(params *pushParams, ociRef *oci.Reference) {
 	if ociRef.Ref != "" {
 		params.Ref = ociRef.Ref
 	}
+
+	return applyRegistryAddress(params, ociRef)
 }
 
-// newPushParamsFromOCIRef creates push params when a complete OCI reference is provided.
+// applyRegistryAddress applies the host and port of the OCI reference. The port and login of the
+// detected registry belong to that registry, so they are not used for another one.
+func applyRegistryAddress(params *pushParams, ociRef *oci.Reference) error {
+	otherName := ociRef.Host != "" && !strings.EqualFold(ociRef.Host, params.Host)
+
+	if otherName && ociRef.Port == 0 && isRepositoryName(ociRef.Host) {
+		return fmt.Errorf(
+			"%w: use oci://%[2]s:<port>/%[3]s:%[4]s, or oci://docker.io/%[2]s/%[3]s:%[4]s for Docker Hub",
+			ErrRegistryPortRequired,
+			ociRef.Host,
+			params.Repository,
+			params.Ref,
+		)
+	}
+
+	if !isSameRegistry(params, ociRef) {
+		params.Port, params.Username, params.Password = 0, "", ""
+	}
+
+	if otherName {
+		params.Host = ociRef.Host
+	}
+
+	if ociRef.Port > 0 {
+		params.Port = ociRef.Port
+	}
+
+	return nil
+}
+
+// isSameRegistry reports whether the OCI reference stays on the detected registry.
+func isSameRegistry(params *pushParams, ociRef *oci.Reference) bool {
+	if ociRef.Host != "" && !strings.EqualFold(ociRef.Host, params.Host) &&
+		registryName(ociRef.Host, ociRef.Port) != registryName(params.Host, params.Port) {
+		return false
+	}
+
+	return ociRef.Port == 0 || isRegistryPort(params, ociRef.Port)
+}
+
+// registryName returns one name for all the ways to write Docker Hub, and otherwise the host.
+func registryName(host string, port int32) string {
+	host = strings.ToLower(host)
+	if host == "index.docker.io" || (port == 0 && isRepositoryName(host)) {
+		return "docker.io"
+	}
+
+	return host
+}
+
+// isRepositoryName reports whether a host without a port would be read as the first part of a
+// repository on Docker Hub.
+func isRepositoryName(host string) bool {
+	return host != "localhost" && !strings.ContainsAny(host, ".:")
+}
+
+// isRegistryPort reports whether a push to the detected registry can use the given port. Without a
+// port, a push tries HTTPS first, and a local registry may fall back to plain HTTP.
+func isRegistryPort(params *pushParams, port int32) bool {
+	if params.Port > 0 {
+		return port == params.Port
+	}
+
+	if isRepositoryName(params.Host) {
+		return false
+	}
+
+	return port == httpsPort || (port == httpPort && oci.IsLocalEndpoint(params.Host))
+}
+
+// newPushParamsFromOCIRef creates push params when the OCI reference names a host and a port. The login and
+// the tag of the project's registry are used when the reference names that registry.
 func newPushParamsFromOCIRef(
 	cfg *v1alpha1.Cluster,
 	ociRef *oci.Reference,
 	pathFlag string,
+	viperInstance *viper.Viper,
 ) (*pushParams, error) {
 	sourceDir := resolveSourceDir(cfg, pathFlag)
 
@@ -423,15 +532,26 @@ func newPushParamsFromOCIRef(
 		return nil, fmt.Errorf("resolve source directory %q: %w", sourceDir, err)
 	}
 
-	return &pushParams{
+	params := &pushParams{
 		Host:         ociRef.Host,
 		Port:         ociRef.Port,
 		Repository:   ociRef.FullRepository(),
-		Ref:          ociRef.Ref,
 		SourceDir:    canonDir,
 		GitOpsEngine: resolveGitOpsEngine(cfg),
 		IsExternal:   false,
-	}, nil
+	}
+
+	var registryTag string
+
+	project, err := registryhelpers.ConfiguredRegistry(viperInstance, cfg)
+	if err == nil && isSameRegistry(&pushParams{Host: project.Host, Port: project.Port}, ociRef) {
+		params.Username, params.Password = project.Username, project.Password
+		registryTag = project.Tag
+	}
+
+	params.Ref = resolveRef(ociRef, cfg.Spec.Workload.Tag, registryTag)
+
+	return params, nil
 }
 
 // resolveRef determines the artifact ref/tag from the OCI ref, workload tag, registry-embedded tag, or default.

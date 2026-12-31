@@ -191,14 +191,29 @@ func (p *Provisioner) detectControlPlaneConfigDrift(
 	cpRunning talosconfig.Provider,
 ) ([]clusterupdate.Change, error) {
 	changes, err := p.detectRoleMachineConfigDrift(cpRunning, cpRunning, RoleControlPlane)
-	if err != nil || len(changes) > 0 {
+	if err != nil || (len(changes) > 0 && !onlyKubernetesUpgrade(changes)) {
 		return changes, err
 	}
 
 	// The first control plane is the one just compared.
-	return p.detectConfigDriftOnNodes(
+	others, err := p.detectConfigDriftOnNodes(
 		ctx, nodesWithRole(nodes, RoleControlPlane)[1:], cpRunning,
 	)
+	if err != nil || len(changes) == 0 || (len(others) > 0 && !onlyKubernetesUpgrade(others)) {
+		return others, err
+	}
+
+	return changes, nil
+}
+
+// onlyKubernetesUpgrade reports whether the upgrade to the pinned Kubernetes version
+// accounts for the whole drift. Such a drift must not hide another one on a later node.
+func onlyKubernetesUpgrade(changes []clusterupdate.Change) bool {
+	return !slices.ContainsFunc(changes, func(change clusterupdate.Change) bool {
+		left := change.SettingsAfterKubernetesUpgrade
+
+		return left == nil || len(*left) > 0
+	})
 }
 
 // detectWorkerMachineConfigDrift compares the desired worker config (base +
@@ -225,6 +240,8 @@ func (p *Provisioner) detectConfigDriftOnNodes(
 	nodes []nodeWithRole,
 	secretsSource talosconfig.Provider,
 ) ([]clusterupdate.Change, error) {
+	var upgradeOnly []clusterupdate.Change
+
 	for _, node := range nodes {
 		running, fetchErr := p.nodeConfigFetcher(ctx, node.IP)
 		if fetchErr != nil {
@@ -234,12 +251,16 @@ func (p *Provisioner) detectConfigDriftOnNodes(
 		}
 
 		changes, err := p.detectRoleMachineConfigDrift(running, secretsSource, node.Role)
-		if err != nil || len(changes) > 0 {
+		if err != nil || (len(changes) > 0 && !onlyKubernetesUpgrade(changes)) {
 			return changes, err
+		}
+
+		if len(upgradeOnly) == 0 {
+			upgradeOnly = changes
 		}
 	}
 
-	return nil, nil
+	return upgradeOnly, nil
 }
 
 // nodesWithRole returns the nodes that have the given role, in their order.
@@ -279,21 +300,72 @@ func (p *Provisioner) detectRoleMachineConfigDrift(
 		return nil, nil
 	}
 
-	p.logMachineConfigDrift(diff)
+	settings, err := machineConfigChangedSettings(running, desired)
+	if err != nil {
+		return nil, err
+	}
 
-	return []clusterupdate.Change{
+	afterUpgrade, err := p.settingsAfterKubernetesUpgrade(running, secretsSource, role)
+	if err != nil {
+		return nil, err
+	}
+
+	changes := []clusterupdate.Change{
 		{
-			Field:    MachineConfigField,
-			OldValue: configFingerprint(running),
-			NewValue: configFingerprint(desired),
-			Category: clusterupdate.ChangeCategoryInPlace,
+			Field:           MachineConfigField,
+			OldValue:        configFingerprint(running),
+			NewValue:        configFingerprint(desired),
+			ChangedSettings: &settings,
+			Category:        clusterupdate.ChangeCategoryInPlace,
 			Reason: fmt.Sprintf(
 				"Talos machine config (patches) differs from running %s nodes; "+
 					"will be re-applied without reboot",
 				role,
 			),
+
+			SettingsAfterKubernetesUpgrade: afterUpgrade,
 		},
-	}, nil
+	}
+
+	// Every node differs before a Kubernetes upgrade, so its images are not worth a diff each.
+	if !onlyKubernetesUpgrade(changes) {
+		p.logMachineConfigDrift(diff, settings)
+	}
+
+	return changes, nil
+}
+
+// settingsAfterKubernetesUpgrade returns the settings that still differ once the pinned
+// Kubernetes version runs. A real update upgrades first and compares again, so a dry run
+// needs this to tell a changed patch from the upgrade itself. It returns nil when no other
+// version is pinned than the one that runs.
+func (p *Provisioner) settingsAfterKubernetesUpgrade(
+	running, secretsSource talosconfig.Provider,
+	role string,
+) (*[]string, error) {
+	runningVersion := talosconfigmanager.KubernetesVersionFromProvider(secretsSource)
+	if !p.pinsKubernetesVersion() || runningVersion == "" ||
+		strings.TrimPrefix(runningVersion, "v") ==
+			strings.TrimPrefix(p.talosConfigs.KubernetesVersion(), "v") {
+		return nil, nil //nolint:nilnil // nil says that the upgrade changes nothing here.
+	}
+
+	desired, err := p.desiredNodeConfig(running, secretsSource, role, false, nil)
+	if err != nil {
+		return nil, err
+	}
+
+	settings, err := machineConfigChangedSettings(running, desired)
+	if err != nil {
+		return nil, err
+	}
+
+	return &settings, nil
+}
+
+// pinsKubernetesVersion reports whether spec.cluster.kubernetesVersion is set.
+func (p *Provisioner) pinsKubernetesVersion() bool {
+	return p.options != nil && strings.TrimSpace(p.options.KubernetesVersion) != ""
 }
 
 // buildDesiredNodeConfig produces the config ksail wants on a node: the freshly
@@ -314,6 +386,19 @@ func (p *Provisioner) buildDesiredNodeConfig(
 	secretsSource talosconfig.Provider,
 	role string,
 	poolPatches ...string,
+) (talosconfig.Provider, error) {
+	return p.desiredNodeConfig(
+		running, secretsSource, role, p.pinsKubernetesVersion(), poolPatches,
+	)
+}
+
+// desiredNodeConfig is buildDesiredNodeConfig for the pinned Kubernetes version, or for the
+// running one when usePin is false.
+func (p *Provisioner) desiredNodeConfig(
+	running, secretsSource talosconfig.Provider,
+	role string,
+	usePin bool,
+	poolPatches []string,
 ) (talosconfig.Provider, error) {
 	aligned, err := p.alignSecretsFromSource(running, secretsSource)
 	if err != nil {
@@ -344,9 +429,11 @@ func (p *Provisioner) buildDesiredNodeConfig(
 	// would read as (and apply) a phantom worker kubelet upgrade on every update.
 	// The control-plane config carries the authoritative apiserver version. For the
 	// control-plane drift path secretsSource == running, so this is a no-op there.
-	aligned, err = p.alignKubernetesVersion(aligned, secretsSource)
-	if err != nil {
-		return nil, err
+	if !usePin {
+		aligned, err = alignKubernetesVersion(aligned, secretsSource)
+		if err != nil {
+			return nil, err
+		}
 	}
 
 	desired := aligned.ControlPlane()
@@ -506,25 +593,21 @@ func hasControlPlanePKI(provider talosconfig.Provider) bool {
 }
 
 // alignKubernetesVersion renders the desired config at the Kubernetes version
-// already running on the cluster when the user has not pinned one
+// already running on the cluster, for a user who has not pinned one
 // (spec.cluster.kubernetesVersion). Without this, an unrelated update would
 // regenerate the desired config at KSail's built-in default — which, after KSail
 // bumps that default, reads as an unrequested (and possibly Talos-incompatible)
-// Kubernetes upgrade. When a version is pinned, the pin is left in place so an
-// intentional change is still detected and applied.
+// Kubernetes upgrade. When a version is pinned, callers leave the pin in place so
+// an intentional change is still detected and applied.
 //
 // versionSource is the running config the version is read from; callers pass a
 // control-plane config because only it carries the authoritative kube-apiserver
 // image tag (a parsed worker config defaults that image to the Talos machinery's
 // bundled version).
-func (p *Provisioner) alignKubernetesVersion(
+func alignKubernetesVersion(
 	aligned *talosconfigmanager.Configs,
 	versionSource talosconfig.Provider,
 ) (*talosconfigmanager.Configs, error) {
-	if p.options != nil && strings.TrimSpace(p.options.KubernetesVersion) != "" {
-		return aligned, nil
-	}
-
 	runningVersion := talosconfigmanager.KubernetesVersionFromProvider(versionSource)
 	if runningVersion == "" {
 		return aligned, nil
@@ -1042,14 +1125,21 @@ func changedRegistrySecrets(oldConfig, newConfig talosconfig.Provider) string {
 
 // logMachineConfigDrift prints the (already secret-redacted) diff so operators
 // can see what changed, truncated to keep the change summary readable.
-func (p *Provisioner) logMachineConfigDrift(diff string) {
+func (p *Provisioner) logMachineConfigDrift(diff string, settings []string) {
 	lines := strings.Split(strings.TrimRight(diff, "\n"), "\n")
 	if len(lines) > maxDriftDiffLines {
 		omitted := len(lines) - maxDriftDiffLines
+
 		lines = append(
 			lines[:maxDriftDiffLines],
 			fmt.Sprintf("... (%d more diff lines)", omitted),
 		)
+		if len(settings) > 0 {
+			lines = append(lines, "Changed settings:")
+			for _, setting := range settings {
+				lines = append(lines, "  - "+setting)
+			}
+		}
 	}
 
 	_, _ = fmt.Fprintf(
@@ -1144,7 +1234,7 @@ func (p *Provisioner) fetchNodeConfig(
 
 			machineConfig, fetchErr := safe.StateGet[*talosresconfig.MachineConfig](
 				ctx,
-				talosClient.COSI,
+				talosClient.State(),
 				talosresconfig.NewMachineConfig(nil).Metadata(),
 			)
 			if fetchErr != nil {

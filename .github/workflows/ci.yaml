@@ -21,6 +21,10 @@ on:
         description: "Run the Docker system matrix with no Docker Hub login and image caches built in this run"
         type: boolean
         default: false
+      dockerhub_anonymous_warm:
+        description: "Run without Docker Hub login using validated images from main. Leave the cold trial off."
+        type: boolean
+        default: false
 
 env:
   # Comma, not pipe: Go falls back to direct only when the proxy answers 404/410. A pipe also
@@ -45,7 +49,7 @@ concurrency:
   # runs there still cancel exactly as before.
   # An opted-in local recovery or anonymous trial cannot cancel ordinary CI on the same ref.
   # A Git ref cannot contain a colon, so a trial never shares a group with another branch.
-  group: "ci-ksail-${{ github.workflow }}-${{ github.ref == 'refs/heads/main' && github.run_id || github.ref }}${{ inputs.run_local_recovery_trial && ':local-recovery-trial' || '' }}${{ inputs.dockerhub_anonymous && ':anonymous' || '' }}"
+  group: "ci-ksail-${{ github.workflow }}-${{ github.ref == 'refs/heads/main' && github.run_id || github.ref }}${{ inputs.run_local_recovery_trial && ':local-recovery-trial' || '' }}${{ inputs.dockerhub_anonymous && ':anonymous' || '' }}${{ inputs.dockerhub_anonymous_warm && ':anonymous-warm' || '' }}"
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 permissions: {}
@@ -85,7 +89,9 @@ jobs:
       hetzner-cleanup-script: ${{ steps.filter.outputs.hetzner-cleanup-script }}
       gitops-assert-scripts: ${{ steps.filter.outputs.gitops-assert-scripts }}
       kubeconform-cancellation: ${{ steps.filter.outputs.kubeconform-cancellation }}
+      platform-consumer: ${{ steps.filter.outputs.platform-consumer }}
       native-home-paths: ${{ steps.filter.outputs.native-home-paths }}
+      windows-compile: ${{ steps.filter.outputs.windows-compile }}
       windows-notice-staging: ${{ steps.filter.outputs.windows-notice-staging }}
     steps:
       - name: 📄 Checkout
@@ -129,6 +135,11 @@ jobs:
               - 'pkg/fsutil/pathutil/**'
               - '.gitattributes'
               - '.github/workflows/ci.yaml'
+            windows-compile:
+              - '**/*.go'
+              - 'go.mod'
+              - 'go.sum'
+              - '.github/workflows/ci.yaml'
             native-home-paths:
               - 'pkg/fsutil/**'
               - 'pkg/k8s/kubeconfig.go'
@@ -139,6 +150,19 @@ jobs:
               - '.github/workflows/ci.yaml'
             kubeconform-cancellation:
               - 'pkg/client/kubeconform/**'
+              - '.github/workflows/ci.yaml'
+            platform-consumer:
+              - 'pkg/apis/**'
+              - 'pkg/cli/cmd/workload/**'
+              - 'pkg/client/kubeconform/**'
+              - 'pkg/client/kustomize/**'
+              - 'pkg/fsutil/configmanager/**'
+              - 'pkg/svc/fluxsubst/**'
+              - 'pkg/svc/gitops/kyvernopolicy/**'
+              - 'pkg/svc/gitops/render/**'
+              - 'schemas/**'
+              - 'go.mod'
+              - 'go.sum'
               - '.github/workflows/ci.yaml'
             code:
               - '**/*.go'
@@ -276,6 +300,8 @@ jobs:
               - '.github/actions/free-disk-space/**'
               - '.github/scripts/free-disk-space-early.sh'
               - 'scripts/stage-webui.sh'
+              # The audit records the reviewed tree of web/ui, so any change below it needs a new witness.
+              - 'web/ui/**'
               - 'scripts/go-instrumented.sh'
               - 'otel.instrumentation.go'
               - 'pkg/client/kubescape/**'
@@ -360,9 +386,11 @@ jobs:
               # which only the docs build runs, but not Go generators.
               # Avoid negative patterns — see system-test comment above.
               - 'docs/src/**'
-              # The command check in internal/clidocs reads these two.
+              # The command check in documented_commands_test.go reads these four.
               - 'README.md'
               - 'CONTRIBUTING.md'
+              - 'copilot-plugin/skills/ksail/SKILL.md'
+              - '.github/actions/ksail-cluster/action.yml'
               - 'docs/public/**'
               - 'docs/tests/**'
               - 'docs/astro.config.*'
@@ -448,15 +476,18 @@ jobs:
               - '.github/actions/cleanup-hetzner/**'
               - '.github/scripts/verify-hetzner-absence.sh'
               - '.github/scripts/verify-hetzner-absence.test.sh'
-              - '.github/scripts/probe-hetzner-health-check*.sh'
+              - '.github/scripts/report-failed-hetzner-cleanup.sh'
+              - '.github/scripts/report-failed-hetzner-cleanup.test.sh'
+              - '.github/scripts/verify-nested-api-grant.sh'
+              - '.github/scripts/verify-nested-api-grant.test.sh'
               - '.github/workflows/verify-hetzner-absence.yaml'
-              - '.github/workflows/probe-hetzner-health-check.yaml'
               - '.github/workflows/ci.yaml'
             gitops-assert-scripts:
               - '.github/scripts/assert-gitops-deployed.sh'
               - '.github/scripts/assert-gitops-deployed.test.sh'
               - '.github/actions/ksail-test-workload/**'
               - '.github/actions/ksail-system-test/helm-values-precedence.sh'
+              - '.github/actions/ksail-system-test/load-balancer-reachable.sh'
               - '.github/workflows/ci.yaml'
 
   native-home-paths:
@@ -503,6 +534,43 @@ jobs:
             | tee "$RUNNER_TEMP/ksail-native-kubeconfig.log"
           grep -q '^--- PASS: TestMergeKubeconfigReplacesDanglingFinalSymlink ' \
             "$RUNNER_TEMP/ksail-native-kubeconfig.log"
+
+  # A release needs the Windows program, and only the release used to build it: a Windows stand-in
+  # that no longer matched its Unix twin stopped five releases (#9498).
+  compile-windows:
+    name: 🪟 Compile for Windows
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    needs: [changes]
+    if: needs.changes.outputs.windows-compile == 'true'
+    permissions:
+      contents: read
+    steps:
+      - name: 📄 Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: 🧹 Free disk space
+        run: bash .github/scripts/free-disk-space-early.sh
+
+      - name: ⚙️ Setup Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - name: ♻️ Restore Go modules
+        uses: devantler-tech/ksail/.github/actions/restore-go-modules@93412f612d35018a21eafd7cf28b523b92f5038a
+
+      # The same target and settings as the Windows program in .goreleaser.yaml. With more than one
+      # package, go build checks that they compile and writes nothing.
+      - name: 🏗️ Compile every package
+        env:
+          CGO_ENABLED: "0"
+          GOOS: windows
+          GOARCH: amd64
+        run: go build ./...
 
   windows-notice-staging:
     name: 🪟 Stage Go Notices on Windows
@@ -680,8 +748,15 @@ jobs:
           .github/actions/cleanup-hetzner/cleanup-hetzner.test.sh
           shellcheck .github/scripts/verify-hetzner-absence.sh .github/scripts/verify-hetzner-absence.test.sh
           bash .github/scripts/verify-hetzner-absence.test.sh
-          shellcheck .github/scripts/probe-hetzner-health-check.sh .github/scripts/probe-hetzner-health-check.test.sh
-          PROBE_TEST_SYSTEMD=1 bash .github/scripts/probe-hetzner-health-check.test.sh
+          shellcheck .github/scripts/verify-nested-api-grant.sh .github/scripts/verify-nested-api-grant.test.sh
+          bash .github/scripts/verify-nested-api-grant.test.sh
+
+      - name: 📣 Verify a failed cleanup is reported once, without names
+        run: |
+          shellcheck \
+            .github/scripts/report-failed-hetzner-cleanup.sh \
+            .github/scripts/report-failed-hetzner-cleanup.test.sh
+          .github/scripts/report-failed-hetzner-cleanup.test.sh
 
   gitops-assert-scripts:
     name: 🔐 Validate GitOps And Workload Guards
@@ -706,7 +781,8 @@ jobs:
             .github/actions/ksail-test-workload/install-with-recovery.test.sh \
             .github/scripts/assert-gitops-deployed.sh \
             .github/scripts/assert-gitops-deployed.test.sh \
-            .github/actions/ksail-system-test/helm-values-precedence.sh
+            .github/actions/ksail-system-test/helm-values-precedence.sh \
+            .github/actions/ksail-system-test/load-balancer-reachable.sh
           .github/scripts/assert-gitops-deployed.test.sh
           .github/actions/ksail-test-workload/remote-resource-guard.test.sh
           .github/actions/ksail-test-workload/install-with-recovery.test.sh
@@ -780,7 +856,7 @@ jobs:
       || (github.event_name == 'pull_request'
       && github.event.pull_request.head.repo.full_name == github.repository
       && needs.changes.outputs.govuln-allowlist == 'true')
-    uses: devantler-tech/.github/.github/workflows/validate-go-project.yaml@a597b3c8d0e532b1a154e1c9b3b6800c229c1d93 # v27.3.8
+    uses: devantler-tech/.github/.github/workflows/validate-go-project.yaml@6fb833c1586cb744dd2a15ec9c1e17edc0a749c8 # v28.22.3
     # The canonical defaults make a default-branch run answer "did the check run" rather than
     # "did the diff touch a Go file". On main the branch's green IS the protection
     # signal, so a path filter that skips the suite or the scan leaves main green
@@ -1003,7 +1079,12 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 40
     needs: [changes]
-    if: github.event_name == 'workflow_dispatch' || (contains(fromJSON('["pull_request","merge_group"]'), github.event_name) && (needs.changes.outputs.code == 'true' || needs.changes.outputs.cli == 'true' || needs.changes.outputs.system-test == 'true' || needs.changes.outputs.kubeconform-cancellation == 'true'))
+    if: |
+      github.event_name == 'workflow_dispatch' ||
+      (contains(fromJSON('["pull_request","merge_group"]'), github.event_name) &&
+        (needs.changes.outputs.code == 'true' || needs.changes.outputs.cli == 'true' ||
+         needs.changes.outputs.system-test == 'true' || needs.changes.outputs.kubeconform-cancellation == 'true')) ||
+      (github.event_name == 'pull_request' && needs.changes.outputs.platform-consumer == 'true')
     permissions:
       actions: read # downloads the Go build cache that main published
       contents: read
@@ -1095,6 +1176,58 @@ jobs:
           # Level 1 cut the measured candidate by 53% with byte-identical restores.
           compression-level: 1
           retention-days: 1
+
+  # This advisory check stays outside the required aggregate while we measure its runtime and stability.
+  platform-consumer:
+    name: Validate Platform configs
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    needs: [changes, build-artifact]
+    if: (github.event_name == 'pull_request' && needs.changes.outputs.platform-consumer == 'true') || (github.event_name == 'workflow_dispatch' && !inputs.run_local_recovery_trial)
+    permissions:
+      contents: read
+    steps:
+      - name: Fetch public Platform configs
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: devantler-tech/platform
+          ref: refs/heads/main
+          path: platform
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Restore the KSail binary built for this change
+        uses: devantler-tech/ksail/.github/actions/restore-ksail-binary@e47f7c56f2e8d8047f188c5cb01b3d6536a5d258
+        with:
+          artifact-id: ${{ needs.build-artifact.outputs.artifact-id }}
+          binary-sha256: ${{ needs.build-artifact.outputs.binary-sha256 }}
+
+      - name: Validate local and production Platform workloads
+        working-directory: platform
+        shell: bash
+        env:
+          KUBECONFIG: ${{ runner.temp }}/platform-consumer-kubeconfig
+        run: |
+          set -euo pipefail
+          platform_head=$(git rev-parse --verify HEAD)
+          printf 'Platform commit %s\n\n' "$platform_head" >> "$GITHUB_STEP_SUMMARY"
+          ksail --version
+
+          result=0
+          for config in ksail.yaml ksail.prod.yaml; do
+            log="$RUNNER_TEMP/platform-$config.log"
+            printf 'Validating %s at Platform commit %s\n' "$config" "$platform_head"
+            # The CLI warns and continues on unknown fields. Treat those warnings as a broken config contract.
+            if ksail --config "$config" workload validate --require-flux-workloads --kyverno-policies=true 2>&1 | tee "$log" &&
+              ! grep -Eq 'unknown key in .* is ignored' "$log"; then
+              printf -- '- %s passed\n' "$config" >> "$GITHUB_STEP_SUMMARY"
+            else
+              printf '::error::This KSail change fails validation for Platform config %s.\n' "$config"
+              printf -- '- %s failed\n' "$config" >> "$GITHUB_STEP_SUMMARY"
+              result=1
+            fi
+          done
+          exit "$result"
 
   # Pull requests start from this cache instead of compiling KSail from scratch, which takes about
   # ten minutes. It is an artifact because the shared cache evicts it within hours.
@@ -1420,7 +1553,7 @@ jobs:
 
       # The shared Go tests skip pull requests that change only the documentation or the extension.
       - name: 📖 Verify the commands in the documentation and the VS Code extension
-        run: go test ./internal/clidocs -count=1
+        run: go test . ./internal/clidocs -count=1
 
       - name: ❌ Fail if generated files are out of date (fork PR)
         if: >-
@@ -1657,7 +1790,7 @@ jobs:
       - name: 📤 Open PR for generated changes (protected branch)
         id: protected-repair
         if: github.event_name != 'pull_request'
-        uses: peter-evans/create-pull-request@197560e40247a4a511e4a792e6dbcfbcabd37b03 # v8.1.4
+        uses: peter-evans/create-pull-request@e5b5aa8e18f676760a46ca8f5678522165749f77 # v8.1.5
         with:
           token: ${{ steps.generate-token.outputs.token }}
           commit-message: "chore: sync modules and update generated files"
@@ -1713,6 +1846,9 @@ jobs:
         shell: bash
         env:
           HOME_ISOLATION_SHARD: ${{ matrix.shard }}
+          # As in the released program. With C enabled, a few dependencies make
+          # Go link every one of the large test programs through gcc (#9486).
+          CGO_ENABLED: "0"
         run: |
           set -euo pipefail
 
@@ -1750,6 +1886,7 @@ jobs:
 
           # Keep the original ./... package set. The hosted profile in #8898
           # put cluster, Kubescape and Talos on the same alternating shard.
+          discovery_start=$SECONDS
           if ! HOME="$sandbox" go list ./... >"$sandbox/packages" 2>"$sandbox/package-errors.log"; then
             echo "::error::Home isolation was not verified: Go package discovery failed."
             exit 1
@@ -1764,7 +1901,13 @@ jobs:
                 package_shard=1 ;;
             esac
             if (( package_shard == HOME_ISOLATION_SHARD )); then
-              shard_packages+=("$package")
+              # Go starts tests in argument order. Run the longest packages
+              # first so they can overlap later builds and tests (#9447).
+              case "$package" in
+                */pkg/cli/cmd/cluster|*/pkg/cli/cmd/workload|*/pkg/client/kubescape|*/pkg/svc/provisioner/cluster/talos)
+                  shard_packages=("$package" "${shard_packages[@]}") ;;
+                *) shard_packages+=("$package") ;;
+              esac
             fi
             index=$((index + 1))
           done < "$sandbox/sorted-packages"
@@ -1775,11 +1918,14 @@ jobs:
           printf 'Home isolation shard %s checks %s of %s packages\n' \
             "$HOME_ISOLATION_SHARD" "${#shard_packages[@]}" "$index"
 
+          discovery_seconds=$((SECONDS - discovery_start))
+
           # A failed command cannot prove isolation, and cached test verdicts
           # cannot prove that this run left the canaries untouched. Retain the
           # result so even a failing suite reaches every canary check below.
           test_status=0
-          HOME="$sandbox" go test -count=1 -json "${shard_packages[@]}" >"$sandbox/test.log" 2>&1 || test_status=$?
+          HOME="$sandbox" go test -count=1 -json -debug-actiongraph="$sandbox/actions.json" \
+            "${shard_packages[@]}" >"$sandbox/test.log" 2>&1 || test_status=$?
 
           # Capture the post-run state with errexit disabled: a test that
           # deletes the canary files/dirs is itself a violation, and the empty
@@ -1951,6 +2097,17 @@ jobs:
               fi
             done <<< "$resource_errors"
           fi
+          # Go overlaps compilation and execution. Report the first start to
+          # last finish of each phase, keeping all commands and paths private.
+          if [ "$test_status" -eq 0 ]; then
+            jq -r --arg discovery "$discovery_seconds" '
+              def seconds: .[0:19] + "Z" | fromdateiso8601;
+              def span: (map(.TimeDone) | max | seconds) - (map(.TimeStart) | min | seconds);
+              (map(select(.Mode == "build" or .Mode == "link" or .Mode == "vet")) | span) as $build
+              | (map(select(.Mode == "test run")) | span) as $run
+              | "Discovery \($discovery)s, build (incl. link and vet) \($build)s, execution \($run)s (windows overlap)"
+            ' "$sandbox/actions.json" 2>/dev/null || echo "::warning::Go action timings unavailable."
+          fi
           exit "$status"
 
   audit-docs:
@@ -2120,8 +2277,33 @@ jobs:
       - name: 📐 Helm template (value permutations)
         run: |
           set -euo pipefail
+          check_operator_security_context() {
+            OPERATOR_EXPECTED_RUN_AS_USER="$1" yq -e '
+              select(.kind == "Deployment")
+              | .spec.template.spec
+              | (
+                (.securityContext.seccompProfile.type == "RuntimeDefault")
+                and (.securityContext.runAsUser == null)
+                and (
+                  .containers[] | select(.name == "operator") | .securityContext
+                  | (
+                    (.allowPrivilegeEscalation == false)
+                    and (.privileged != true)
+                    and (.runAsNonRoot == true)
+                    and ((.capabilities.drop | length) == 1)
+                    and (.capabilities.drop[0] == "ALL")
+                    and (.runAsUser == env(OPERATOR_EXPECTED_RUN_AS_USER))
+                  )
+                )
+              )
+            ' >/dev/null
+          }
+
           echo "=== defaults (operator only) ==="
-          helm template ksail-operator charts/ksail-operator >/dev/null
+          helm template ksail-operator charts/ksail-operator | check_operator_security_context null
+          echo "=== operator security context override ==="
+          helm template ksail-operator charts/ksail-operator \
+            --set operator.securityContext.runAsUser=65532 | check_operator_security_context 65532
           echo "=== ui.ingress.enabled ==="
           helm template ksail-operator charts/ksail-operator \
             --set ui.ingress.enabled=true >/dev/null
@@ -2207,6 +2389,12 @@ jobs:
       kwok-images-artifact-id: ${{ steps.kwok-images.outputs.artifact-id }}
       distribution-images-artifact-id: ${{ steps.distribution-images.outputs.artifact-id }}
     steps:
+      - name: Reject conflicting anonymous trials
+        if: inputs.dockerhub_anonymous && inputs.dockerhub_anonymous_warm
+        run: |
+          echo "::error::Select either the cold or the warm Docker Hub trial."
+          exit 1
+
       - name: 📄 Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -2214,6 +2402,9 @@ jobs:
 
       - name: 🔍 Verify restored cache rejects missing image data
         run: |
+          shellcheck .github/actions/warm-mirror-cache/image-inventory.sh \
+            .github/actions/warm-mirror-cache/image-inventory.test.sh
+          bash .github/actions/warm-mirror-cache/image-inventory.test.sh
           shellcheck .github/actions/warm-mirror-cache/cache-validation.test.sh
           bash .github/actions/warm-mirror-cache/cache-validation.test.sh
           shellcheck .github/actions/warm-mirror-cache/pull-helper-image.sh \
@@ -2226,6 +2417,9 @@ jobs:
           shellcheck .github/actions/warm-mirror-cache/save-images.sh \
             .github/actions/warm-mirror-cache/save-images.test.sh
           bash .github/actions/warm-mirror-cache/save-images.test.sh
+          shellcheck .github/actions/restore-mirror-cache/verify-warm-images.sh \
+            .github/actions/restore-mirror-cache/verify-warm-images.test.sh
+          bash .github/actions/restore-mirror-cache/verify-warm-images.test.sh
           shellcheck .github/actions/ksail-system-test/offline-ecr-upstream.sh \
             .github/actions/ksail-system-test/offline-ecr-upstream.test.sh \
             .github/actions/ksail-system-test/verify-offline-ecr-pull.sh \
@@ -2242,7 +2436,7 @@ jobs:
       # This job already waits for the producer. Reuse its exact sealed bytes
       # instead of restoring Go modules or compiling again after cache eviction.
       - name: 📥 Restore KSail binary
-        uses: devantler-tech/ksail/.github/actions/restore-ksail-binary@34e2f303b767285cf3f56b67437e47757148be3c
+        uses: devantler-tech/ksail/.github/actions/restore-ksail-binary@e47f7c56f2e8d8047f188c5cb01b3d6536a5d258
         with:
           artifact-id: ${{ needs.build-artifact.outputs.artifact-id }}
           binary-sha256: ${{ needs.build-artifact.outputs.binary-sha256 }}
@@ -2254,14 +2448,14 @@ jobs:
       # The ECR Public copy falls back to Docker Hub for Docker Official
       # Images when ECR Public rate-limits the runner; skopeo reads this login.
       - name: 🔐 Login to Docker Hub
-        if: ${{ !inputs.dockerhub_anonymous && vars.DOCKERHUB_USERNAME != '' }}
+        if: ${{ !inputs.dockerhub_anonymous && !inputs.dockerhub_anonymous_warm && vars.DOCKERHUB_USERNAME != '' }}
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           username: ${{ vars.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }} # zizmor: ignore[secrets-outside-env] - third-party action input, no environment scoping available
 
       - name: Use anonymous registry configuration
-        if: inputs.dockerhub_anonymous
+        if: inputs.dockerhub_anonymous || inputs.dockerhub_anonymous_warm
         shell: bash
         run: bash .github/scripts/use-anonymous-registry-config.sh
 
@@ -2270,6 +2464,7 @@ jobs:
         uses: ./.github/actions/warm-mirror-cache
         with:
           cold-run: ${{ inputs.dockerhub_anonymous && 'true' || 'false' }}
+          require-main-images: ${{ inputs.dockerhub_anonymous_warm && 'true' || 'false' }}
 
       # Every cluster test downloads all of these. Separate artifacts download at the same time,
       # which one 2.6 GB artifact cannot. SHA256SUMS covers every archive, so a missing part fails.
@@ -2523,14 +2718,14 @@ jobs:
         run: bash .github/scripts/free-disk-space-early.sh
 
       - name: 🔐 Login to Docker Hub
-        if: ${{ !inputs.dockerhub_anonymous && vars.DOCKERHUB_USERNAME != '' }}
+        if: ${{ !inputs.dockerhub_anonymous && !inputs.dockerhub_anonymous_warm && vars.DOCKERHUB_USERNAME != '' }}
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           username: ${{ vars.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }} # zizmor: ignore[secrets-outside-env] - third-party action input, no environment scoping available
 
       - name: Use anonymous registry configuration
-        if: inputs.dockerhub_anonymous
+        if: inputs.dockerhub_anonymous || inputs.dockerhub_anonymous_warm
         shell: bash
         run: bash .github/scripts/use-anonymous-registry-config.sh
 
@@ -2549,7 +2744,7 @@ jobs:
         timeout-minutes: 1
         continue-on-error: true
         # Pin the identical published action until actionlint supports $/ references.
-        uses: devantler-tech/ksail/.github/actions/restore-ksail-binary@34e2f303b767285cf3f56b67437e47757148be3c
+        uses: devantler-tech/ksail/.github/actions/restore-ksail-binary@e47f7c56f2e8d8047f188c5cb01b3d6536a5d258
         with:
           artifact-id: ${{ needs.build-artifact.outputs.artifact-id }}
           binary-sha256: ${{ needs.build-artifact.outputs.binary-sha256 }}
@@ -2559,7 +2754,7 @@ jobs:
         if: steps.ksail-binary.outcome == 'failure'
         timeout-minutes: 1
         continue-on-error: true
-        uses: devantler-tech/ksail/.github/actions/restore-ksail-binary@34e2f303b767285cf3f56b67437e47757148be3c
+        uses: devantler-tech/ksail/.github/actions/restore-ksail-binary@e47f7c56f2e8d8047f188c5cb01b3d6536a5d258
         with:
           artifact-id: ${{ needs.build-artifact.outputs.artifact-id }}
           binary-sha256: ${{ needs.build-artifact.outputs.binary-sha256 }}
@@ -2567,7 +2762,7 @@ jobs:
       - name: 🔁 Restore KSail binary a last time
         if: steps.ksail-binary-again.outcome == 'failure'
         timeout-minutes: 20
-        uses: devantler-tech/ksail/.github/actions/restore-ksail-binary@34e2f303b767285cf3f56b67437e47757148be3c
+        uses: devantler-tech/ksail/.github/actions/restore-ksail-binary@e47f7c56f2e8d8047f188c5cb01b3d6536a5d258
         with:
           artifact-id: ${{ needs.build-artifact.outputs.artifact-id }}
           binary-sha256: ${{ needs.build-artifact.outputs.binary-sha256 }}
@@ -2620,6 +2815,7 @@ jobs:
             || '' }}
           require-artifact: "true"
           run-artifact-only: ${{ inputs.dockerhub_anonymous && 'true' || 'false' }}
+          required-node-bundle: ${{ inputs.dockerhub_anonymous_warm && (matrix.distribution == 'KWOK' && 'kwok' || 'distribution') || '' }}
 
       # Files that arrived are kept, so these tries fetch only the ones that got stuck. The second is
       # cut short too, and only the last one may take longer. Even that one stops after 20 minutes,
@@ -2641,6 +2837,7 @@ jobs:
             || '' }}
           require-artifact: "true"
           run-artifact-only: ${{ inputs.dockerhub_anonymous && 'true' || 'false' }}
+          required-node-bundle: ${{ inputs.dockerhub_anonymous_warm && (matrix.distribution == 'KWOK' && 'kwok' || 'distribution') || '' }}
 
       - name: 🔁 Restore Mirror Cache a last time
         if: steps.mirror-cache-again.outcome == 'failure'
@@ -2657,6 +2854,7 @@ jobs:
             || '' }}
           require-artifact: "true"
           run-artifact-only: ${{ inputs.dockerhub_anonymous && 'true' || 'false' }}
+          required-node-bundle: ${{ inputs.dockerhub_anonymous_warm && (matrix.distribution == 'KWOK' && 'kwok' || 'distribution') || '' }}
 
       - name: 📥 Pre-pull registry image for offline ECR check
         if: ${{ matrix.ecr-public-offline == 'true' }}
@@ -2689,8 +2887,8 @@ jobs:
 
           ghcr-user: ${{ github.actor }}
           ghcr-token: ${{ secrets.GITHUB_TOKEN }}
-          dockerhub-user: ${{ !inputs.dockerhub_anonymous && vars.DOCKERHUB_USERNAME || '' }}
-          dockerhub-token: ${{ !inputs.dockerhub_anonymous && secrets.DOCKERHUB_TOKEN || '' }}
+          dockerhub-user: ${{ !inputs.dockerhub_anonymous && !inputs.dockerhub_anonymous_warm && vars.DOCKERHUB_USERNAME || '' }}
+          dockerhub-token: ${{ !inputs.dockerhub_anonymous && !inputs.dockerhub_anonymous_warm && secrets.DOCKERHUB_TOKEN || '' }}
           # Composite-action steps cannot set timeout-minutes. Upload from the
           # workflow instead so a stalled artifact service is hard-bounded.
           # Defer cleanup until the failure diagnostics have been uploaded.
@@ -2724,6 +2922,12 @@ jobs:
           distribution: ${{ matrix.distribution }}
           provider: ${{ matrix.provider }}
           args: ${{ matrix.effective-args || matrix.args }}
+
+      # After the cleanup, because it creates clusters of its own and moves the current context.
+      - name: ⏳ Verify that --ttl deletes only its own cluster
+        if: ${{ matrix.distribution == 'KWOK' && matrix.args == '' && steps.system-test.outcome == 'success' }}
+        timeout-minutes: 15
+        uses: $/.github/actions/ksail-test-ttl
 
       - name: 🧹 Stop empty ECR Public fallback
         if: ${{ always() && steps.offline-ecr.outcome == 'success' }}
@@ -2944,6 +3148,8 @@ jobs:
         env:
           FIXTURE_MODE: ${{ matrix.mode }}
         run: |
+          shellcheck .github/actions/ksail-system-test/k3s-start-diagnostics{,.test}.sh
+          bash .github/actions/ksail-system-test/k3s-start-diagnostics.test.sh
           shellcheck .github/scripts/diagnostics-artifact*.sh .github/scripts/verify-diagnostics-artifact.sh
           bash .github/scripts/diagnostics-artifact-fixture.test.sh "$GITHUB_WORKSPACE/.diagnostics-artifact-source"
           fixture_bin="$(mktemp -d)"
@@ -3200,7 +3406,7 @@ jobs:
         with:
           persist-credentials: false
       - name: 🧹 Free runner disk
-        uses: devantler-tech/ksail/.github/actions/free-disk-space@34e2f303b767285cf3f56b67437e47757148be3c
+        uses: devantler-tech/ksail/.github/actions/free-disk-space@e47f7c56f2e8d8047f188c5cb01b3d6536a5d258
       - name: ⚙️ Setup Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
@@ -3235,7 +3441,7 @@ jobs:
           go test ./... -count=1 2>&1 | tee "$RUNNER_TEMP/local-recovery-evidence/go-test.log"
       - name: ⚙️ Install the canonical CI linter
         if: ${{ !cancelled() && steps.local-safety.outcome == 'success' }}
-        uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
+        uses: golangci/golangci-lint-action@7ea8a6a1a5d2fe712d3dd4b2c555144a110eb5b6 # v10.0.0
         with:
           version: v2.14.0
           install-only: true
@@ -3292,14 +3498,22 @@ jobs:
     name: Retired repository links
     permissions:
       contents: read
-    uses: devantler-tech/.github/.github/workflows/validate-retired-repo-links.yaml@a597b3c8d0e532b1a154e1c9b3b6800c229c1d93 # v27.3.8
+    uses: devantler-tech/.github/.github/workflows/validate-retired-repo-links.yaml@6fb833c1586cb744dd2a15ec9c1e17edc0a749c8 # v28.22.3
+
+  check-installed-skills:
+    name: Check installed skills
+    if: ${{ github.event_name == 'pull_request' || github.event_name == 'merge_group' }}
+    permissions:
+      contents: read
+      pull-requests: read
+    uses: devantler-tech/.github/.github/workflows/check-installed-skills.yaml@6fb833c1586cb744dd2a15ec9c1e17edc0a749c8 # v28.22.3
 
   megalinter:
     name: MegaLinter
     if: ${{ !inputs.run_local_recovery_trial }}
     permissions:
       contents: read
-    uses: devantler-tech/.github/.github/workflows/validate-megalinter.yaml@a597b3c8d0e532b1a154e1c9b3b6800c229c1d93 # v27.3.8
+    uses: devantler-tech/.github/.github/workflows/validate-megalinter.yaml@6fb833c1586cb744dd2a15ec9c1e17edc0a749c8 # v28.22.3
     with:
       flavor: go
       use-current-actionlint: true
@@ -3313,6 +3527,7 @@ jobs:
     needs:
       [
         retired-repo-links,
+        check-installed-skills,
         megalinter,
         changes,
         ci-go,
@@ -3344,6 +3559,7 @@ jobs:
         release-graph-audit,
         release-publication-scripts,
         native-home-paths,
+        compile-windows,
         windows-notice-staging,
         eks-smoke-scripts,
         k3k-sentinel-scripts,
@@ -3354,11 +3570,12 @@ jobs:
       ]
     if: ${{ always() }}
     steps:
-      - uses: devantler-tech/.github/actions/aggregate-job-checks@a597b3c8d0e532b1a154e1c9b3b6800c229c1d93 # v27.3.8
+      - uses: devantler-tech/.github/actions/aggregate-job-checks@6fb833c1586cb744dd2a15ec9c1e17edc0a749c8 # v28.22.3
         with:
           check-workflow-startup: ${{ contains(fromJSON('["pull_request","push","merge_group"]'), github.event_name) }}
           job-results: >-
             ${{ needs.retired-repo-links.result }}
+            ${{ (github.event_name == 'pull_request' || github.event_name == 'merge_group') && (needs.check-installed-skills.result == 'success' && 'success' || 'failure') || 'skipped' }}
             ${{ !inputs.run_local_recovery_trial && (needs.megalinter.result == 'success' && 'success' || 'failure') || 'skipped' }}
             ${{ needs.changes.result }}
             ${{ needs.ci-go.result }}
@@ -3390,6 +3607,7 @@ jobs:
             ${{ needs.release-graph-audit.result }}
             ${{ needs.release-publication-scripts.result }}
             ${{ needs.native-home-paths.result }}
+            ${{ needs.compile-windows.result }}
             ${{ needs.windows-notice-staging.result }}
             ${{ needs.eks-smoke-scripts.result }}
             ${{ needs.k3k-sentinel-scripts.result }}
@@ -3399,7 +3617,7 @@ jobs:
             ${{ needs.local-recovery-trial.result }}
 
       - name: Require the anonymous Docker Hub trial
-        if: inputs.dockerhub_anonymous
+        if: inputs.dockerhub_anonymous || inputs.dockerhub_anonymous_warm
         env:
           MIRROR_RESULT: ${{ needs.warm-mirror-cache.result }}
           MATRIX_RESULT: ${{ needs.system-test-docker.result }}

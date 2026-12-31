@@ -193,7 +193,8 @@ func addKubeconformValidateFlags(cmd *cobra.Command, flags *validateFlags) {
 		&flags.schemaLocations,
 		"schema-location",
 		nil,
-		"Supplied kubeconform schema locations (local directory or URL/path template), "+
+		"Supplied kubeconform schema locations (URL/path template or local directory with folders "+
+			"such as master-standalone), "+
 			"after built-ins by default or exclusively with --schema-location-mode only "+
 			"(merged with spec.workload.validation.schemaLocations from ksail.yaml)",
 	)
@@ -334,6 +335,7 @@ func runValidateCmdInner(
 	}
 
 	defer cleanup()
+	defer reportUncheckedResources(cmd, validationOpts.Unchecked)
 
 	// Compile the CEL rules once up front so a malformed rules file fails fast
 	// (before any manifest is processed) rather than silently skipping the rules.
@@ -360,6 +362,21 @@ func runValidateCmdInner(
 		ctx, cmd, path, kubeconformClient, validationOpts, renderer, engine, kyvernoPolicies,
 		apiCallFixture, resolveFluxProject(cfg, configFound), coverage,
 	)
+}
+
+// reportUncheckedResources names the types that passed only because no schema was found for them.
+func reportUncheckedResources(cmd *cobra.Command, unchecked *kubeconform.UncheckedResources) {
+	summary := unchecked.Summary()
+	if summary == "" {
+		return
+	}
+
+	notify.WriteMessage(notify.Message{
+		Type:    notify.InfoType,
+		Content: "%s",
+		Args:    []any{summary},
+		Writer:  cmd.ErrOrStderr(),
+	})
 }
 
 // resolveValidationTarget canonicalizes the input before comparing it with any
@@ -503,6 +520,7 @@ func buildValidationOptions(
 		Strict:               flags.strict,
 		IgnoreMissingSchemas: flags.ignoreMissingSchemas,
 		SchemaLocationsOnly:  flags.schemaLocationMode == "only",
+		Unchecked:            &kubeconform.UncheckedResources{},
 	}
 
 	if flags.schemaRefresh != nil {
@@ -535,6 +553,10 @@ func buildValidationOptions(
 
 	if renderer != nil {
 		renderer.validationOptions = validationOpts
+		renderer.tree = path
+		renderer.sourceRoots = resolveFluxSourceRoots(
+			path, resolveFluxProject(cfg, configFound).artifactRoot,
+		)
 	}
 
 	if flags.includeCRDSchemas {
@@ -946,31 +968,29 @@ func validateDirectory(
 	kyvernoSink := &celViolationSink{content: "Kyverno policy warning: %s"}
 	defer kyvernoSink.report(cmd)
 
-	if len(targets.kustomizations) > 0 || coverage != nil {
-		validator := &kustomizationValidator{
-			dirPath:          dirPath,
-			kubeconform:      kubeconformClient,
-			kustomize:        kustomize.NewClient(),
-			renderer:         renderer,
-			sink:             &degradationSink{},
-			opts:             opts,
-			engine:           engine,
-			celSink:          celSink,
-			kyverno:          kyvernoPolicies,
-			kyvernoSink:      kyvernoSink,
-			apiCallResponses: apiCallFixture.responses,
-			sourceRoots:      resolveFluxSourceRoots(dirPath, project.artifactRoot),
-			fluxVersion:      project.version,
-			coverage:         coverage,
-		}
-
-		err := validator.run(ctx, cmd, targets.kustomizations, progressOpts)
-		if err != nil {
-			return err
-		}
-
-		yamlFiles = validator.excludeComposedFiles(yamlFiles)
+	validator := &kustomizationValidator{
+		dirPath:          dirPath,
+		kubeconform:      kubeconformClient,
+		kustomize:        kustomize.NewClient(),
+		renderer:         renderer,
+		sink:             &degradationSink{},
+		opts:             opts,
+		engine:           engine,
+		celSink:          celSink,
+		kyverno:          kyvernoPolicies,
+		kyvernoSink:      kyvernoSink,
+		apiCallResponses: apiCallFixture.responses,
+		sourceRoots:      resolveFluxSourceRoots(dirPath, project.artifactRoot),
+		fluxVersion:      project.version,
+		coverage:         coverage,
 	}
+
+	err = validator.runTree(ctx, cmd, targets.kustomizations, yamlFiles, progressOpts)
+	if err != nil {
+		return err
+	}
+
+	yamlFiles = validator.excludeComposedFiles(yamlFiles)
 
 	// Validate individual YAML files in parallel with progress display
 	return validateYAMLFiles(
@@ -1258,6 +1278,15 @@ func expandValidationSubstitutions(
 	return expandValidationSubstitutionsForStage(ctx, data, opts, false)
 }
 
+func fluxValidationSchemaOptions(opts *kubeconform.ValidationOptions) fluxsubst.SchemaOptions {
+	return fluxsubst.SchemaOptions{
+		SchemaLocations:     opts.SchemaLocations,
+		SchemaLocationsOnly: opts.SchemaLocationsOnly,
+		Strict:              opts.Strict,
+		CacheDirectory:      opts.CacheDirectory,
+	}
+}
+
 func expandValidationSubstitutionsForStage(
 	ctx context.Context,
 	data []byte,
@@ -1268,12 +1297,7 @@ func expandValidationSubstitutionsForStage(
 		return fluxsubst.ExpandFluxSubstitutions(data), nil
 	}
 
-	schemaOpts := fluxsubst.SchemaOptions{
-		SchemaLocations:     opts.SchemaLocations,
-		SchemaLocationsOnly: opts.SchemaLocationsOnly,
-		Strict:              opts.Strict,
-		CacheDirectory:      opts.CacheDirectory,
-	}
+	schemaOpts := fluxValidationSchemaOptions(opts)
 	if discoveringCRDs {
 		_, schemaOpts.DeferredKinds = discoverySchemaInput(data)
 	}

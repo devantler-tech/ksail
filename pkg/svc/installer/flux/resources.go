@@ -428,11 +428,9 @@ func pollUntilReady(
 	var lastErr error
 
 	for {
+		// The timeout reports the newest check, so an error that went away is not repeated.
 		ready, err := checkFn()
-		if err != nil {
-			// Store transient errors for timeout reporting
-			lastErr = err
-		}
+		lastErr = err
 
 		if ready {
 			return nil

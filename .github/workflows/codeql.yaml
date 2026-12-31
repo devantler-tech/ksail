@@ -23,23 +23,27 @@ name: 🔍 CodeQL
 # coverage while measuring each extractor command's peak RSS and elapsed time. Those
 # measurements are not whole-job memory peaks and do not establish why managed runners
 # receive shutdown signals; the termination cause remains unresolved in #7131. No CodeQL
-# `ram` or `threads` override is set. The owned workflow supports normal failed-job retries;
-# managed Code Quality remains a separate required check.
+# `ram` or `threads` override is set. This workflow supports normal failed-job retries.
 # The Go evidence guard rejects failed-project extraction diagnostics even when
 # Autobuild and analysis succeed, then requires real CLI, desktop, adapter and authenticated
 # dependency function bodies.
 #
-# Before it extracts, the Go autobuilder runs plain `make` at the repository root, here and in
-# the managed Code Quality job alike. The Makefile routes that call to
-# `.github/scripts/codeql-autobuild-prepare.sh`, which adds swap on a GitHub-hosted runner and
-# writes memory samples to the job log until the autobuilder exits. In the managed job that is
-# the only place the repository can act, so it is where the runner's memory can be observed.
+# Before it extracts, the Go autobuilder runs plain `make` at the repository root.
+# The Makefile routes that call to `.github/scripts/codeql-autobuild-prepare.sh`,
+# which adds swap on a GitHub-hosted runner and writes memory samples to the job
+# log until the autobuilder exits.
 #
-# Same languages and suite as the default setup it replaces: actions, Go and
-# JavaScript/TypeScript with the security-extended queries. This satisfies the "Require
-# code scanning results" ruleset. Code-quality results cannot come from a custom workflow
-# (the CodeQL Action rejects `analysis-kinds: code-quality` here), so the "Require code
-# quality results" ruleset needs its own source once default setup is off.
+# Languages: actions, Go and JavaScript/TypeScript. It runs two sets of queries:
+#
+# - `security-extended`, the suite of the default setup that this workflow replaces.
+# - `code-quality`, the rules that GitHub's managed Code Quality check runs. GitHub never starts
+#   that check for a pull request from a fork, and it accepts no result from a workflow (the CodeQL
+#   Action rejects `analysis-kinds: code-quality` here). This workflow does run for forks, so the
+#   same rules apply to a contributor's pull request (devantler-tech/monorepo#5686).
+#
+# The "Require code scanning results" ruleset blocks on new alerts from either set.
+# KSail is excluded from the separate managed Code Quality ruleset because this
+# workflow runs the same quality queries for branches and forks.
 
 on:
   push:
@@ -81,6 +85,10 @@ jobs:
         if: matrix.language == 'go'
         run: bash .github/scripts/verify-desktop-codeql.test.sh
 
+      - name: 🧪 Verify Go CodeQL cache report
+        if: matrix.language == 'go'
+        run: bash .github/scripts/report-codeql-cache-overlap.test.sh
+
       - name: 🧪 Verify autobuild runner preparation
         if: matrix.language == 'go'
         run: bash .github/scripts/codeql-autobuild-prepare.test.sh
@@ -98,7 +106,7 @@ jobs:
           db-location: ${{ runner.temp }}/codeql-databases
           languages: ${{ matrix.language }}
           build-mode: ${{ matrix.language == 'go' && 'autobuild' || 'none' }}
-          queries: security-extended
+          queries: security-extended,code-quality
           # GitHub's own code scan of a pull request looks for these Go modules on main. When it finds
           # none, each pull request stores 2.7 GB of its own, which fills the 10 GB limit and evicts
           # the caches of every other job. That scan may only read on main, so this one stores them.
@@ -130,3 +138,30 @@ jobs:
         env:
           CODEQL_CLI: ${{ steps.init.outputs.codeql-path }}
         run: bash .github/scripts/verify-desktop-codeql.sh "$RUNNER_TEMP/codeql-databases/go"
+
+  go-cache-overlap:
+    name: Report Go CodeQL cache overlap
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: analyze
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - name: Checkout the analyzed revision
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Report dependency cache sizes
+        env:
+          GH_REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          started=$(gh api "repos/$GH_REPO/actions/runs/$GITHUB_RUN_ID" --jq .run_started_at)
+          pages=$(gh api --paginate --slurp --method GET "repos/$GH_REPO/actions/caches" \
+            -f ref=refs/heads/main -f per_page=100)
+          bash .github/scripts/report-codeql-cache-overlap.sh "$started" <<< "$pages" |
+            tee -a "$GITHUB_STEP_SUMMARY"

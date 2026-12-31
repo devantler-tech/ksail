@@ -69,7 +69,7 @@ func SaveEKSOwnershipState(clusterName, region string, ownership *EKSOwnershipSt
 		return err
 	}
 
-	err = os.MkdirAll(filepath.Dir(statePath), dirPermissions)
+	err = fsutil.MkdirAll(filepath.Dir(statePath), dirPermissions)
 	if err != nil {
 		return fmt.Errorf("failed to create EKS ownership state directory: %w", err)
 	}

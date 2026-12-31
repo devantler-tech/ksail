@@ -460,7 +460,7 @@ func eksConfigPath(name string, createDir bool) (string, error) {
 	}
 
 	if createDir {
-		mkErr := os.MkdirAll(filepath.Join(clustersRoot, name), eksConfigDirMode)
+		mkErr := fsutil.MkdirAll(filepath.Join(clustersRoot, name), eksConfigDirMode)
 		if mkErr != nil {
 			return "", fmt.Errorf("create eks config directory: %w", mkErr)
 		}
@@ -483,8 +483,7 @@ func writeEKSConfig(name, region string) (string, error) {
 
 	content := scaffolder.RenderEKSConfig(scaffolder.DefaultEKSConfigParams(name, region))
 
-	//nolint:gosec // eksConfigPath canonicalizes and contains configPath within ~/.ksail/clusters.
-	writeErr := os.WriteFile(configPath, content, eksConfigFileMode)
+	writeErr := fsutil.WriteFile(configPath, content, eksConfigFileMode)
 	if writeErr != nil {
 		return "", fmt.Errorf("write eks config: %w", writeErr)
 	}

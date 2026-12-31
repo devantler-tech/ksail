@@ -144,7 +144,7 @@ func SaveEKSCreationHint(clusterName, region string, hint *EKSCreationHint) erro
 		return err
 	}
 
-	err = os.MkdirAll(filepath.Dir(statePath), dirPermissions)
+	err = fsutil.MkdirAll(filepath.Dir(statePath), dirPermissions)
 	if err != nil {
 		return fmt.Errorf("failed to create EKS creation hint directory: %w", err)
 	}

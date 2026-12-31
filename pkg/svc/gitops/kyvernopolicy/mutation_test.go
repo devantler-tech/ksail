@@ -9,6 +9,7 @@ import (
 	"github.com/devantler-tech/ksail/v7/pkg/client/kustomize"
 	"github.com/devantler-tech/ksail/v7/pkg/svc/gitops/kyvernopolicy"
 	kyvernov1 "github.com/kyverno/kyverno/api/kyverno/v1"
+	kyvernov2 "github.com/kyverno/kyverno/api/kyverno/v2"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"golang.org/x/sync/errgroup"
@@ -272,6 +273,69 @@ spec:
 	labels, _, err := unstructured.NestedStringMap(mutated, "metadata", "labels")
 	require.NoError(t, err)
 	assert.Equal(t, map[string]string{"team": "platform", "owner": "platform"}, labels)
+}
+
+const appendConfigMapFinalizer = `
+apiVersion: kyverno.io/v1
+kind: ClusterPolicy
+metadata:
+  name: add-finalizer
+spec:
+  failurePolicy: Ignore
+  rules:
+  - name: add-finalizer
+    match:
+      any:
+      - resources:
+          kinds: [ConfigMap]
+    mutate:
+      patchesJson6902: |
+        - op: add
+          path: /metadata/finalizers/-
+          value: example.invalid/added
+`
+
+func TestMutationDoesNotReinvokeEarlierWebhookForExemption(t *testing.T) {
+	t.Parallel()
+
+	exception, err := kyvernopolicy.DecodeClassicPolicyException(decodeYAML(t, `
+apiVersion: kyverno.io/v2
+kind: PolicyException
+metadata:
+  name: skip-team
+  namespace: kyverno
+spec:
+  exceptions:
+  - policyName: add-team
+    ruleNames: [add-team]
+  match:
+    any:
+    - resources:
+        kinds: [ConfigMap]
+`))
+	require.NoError(t, err)
+
+	engine := kyvernopolicy.NewEngine(
+		[]kyvernov1.PolicyInterface{
+			policy(t, appendConfigMapFinalizer),
+			policy(t, clusterTeamMutation),
+		},
+		nil,
+		kyvernopolicy.WithClassicPolicyExceptions([]*kyvernov2.PolicyException{exception}),
+	)
+	source := configMap("default", nil)
+	require.NoError(t, unstructured.SetNestedStringSlice(
+		source, []string{"example.invalid/original"}, "metadata", "finalizers",
+	))
+
+	mutated, violations, err := engine.EvaluateAdmission(t.Context(), source, nil)
+	require.NoError(t, err)
+	require.Len(t, violations, 1)
+	assert.Equal(t, "kyverno/skip-team", violations[0].ExemptedBy)
+
+	finalizers, _, err := unstructured.NestedStringSlice(mutated, "metadata", "finalizers")
+	require.NoError(t, err)
+	assert.Equal(t, []string{"example.invalid/original", "example.invalid/added"}, finalizers)
 }
 
 const replaceAdmissionImage = `

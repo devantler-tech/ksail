@@ -19,7 +19,6 @@ import (
 	"github.com/kyverno/kyverno/pkg/cel/libs"
 	"github.com/kyverno/kyverno/pkg/cel/matching"
 	vpolcompiler "github.com/kyverno/kyverno/pkg/cel/policies/vpol/compiler"
-	vpolengine "github.com/kyverno/kyverno/pkg/cel/policies/vpol/engine"
 	engineapi "github.com/kyverno/kyverno/pkg/engine/api"
 	admissionv1 "k8s.io/api/admission/v1"
 	admissionregistrationv1 "k8s.io/api/admissionregistration/v1"
@@ -295,17 +294,23 @@ func DecodeValidatingPolicy(doc map[string]any) (policiesv1beta1.ValidatingPolic
 // compiledCELPolicy is one policy ready to evaluate, or the reason it cannot be.
 type compiledCELPolicy struct {
 	policy      policiesv1beta1.ValidatingPolicyLike
-	engine      vpolengine.Engine
 	unsupported string
 	// readsNamespace is set when an expression mentions namespaceObject.
 	readsNamespace bool
+	// exceptions are the exceptions that name the policy.
+	exceptions []celException
+	// evaluators holds what evaluates the policy, by what its exceptions read that
+	// is unknown.
+	evaluators map[conditionInputs]celEvaluator
 }
 
-// CELEngine evaluates a fixed set of CEL ValidatingPolicies against documents.
+// CELEngine evaluates a fixed set of CEL ValidatingPolicies against documents. It
+// is not safe for concurrent use.
 type CELEngine struct {
 	policies   []compiledCELPolicy
 	namespaces map[string]*corev1.Namespace
 	matcher    matching.Matcher
+	compiler   celPolicyCompiler
 }
 
 // NewCELEngine compiles the given policies. As at admission, it keeps only
@@ -315,9 +320,16 @@ type CELEngine struct {
 // would not enforce it, and skipping it would report a clean run for a policy
 // that was never applied. namespaces are the source's rendered documents; the
 // Namespace documents among them are what namespaceSelector matches against.
+//
+// An exception exempts the documents its match conditions select from the
+// policies it names, whatever namespace it is in: Kyverno's own settings decide
+// which namespace a cluster accepts exceptions from, and they are not read here.
+// One that does not compile is an error, because a cluster does not enforce the
+// policy then either.
 func NewCELEngine(
 	policies []policiesv1beta1.ValidatingPolicyLike,
 	namespaces []map[string]any,
+	exceptions ...*policiesv1beta1.PolicyException,
 ) (*CELEngine, error) {
 	installOffline()
 	silenceControllerRuntimeLogger()
@@ -342,6 +354,8 @@ func NewCELEngine(
 		compiler: vpolcompiler.NewCompiler(),
 		resolve:  resolve,
 		matcher:  matcher,
+
+		exceptions: exceptions,
 	}
 	compiled := make([]compiledCELPolicy, 0, len(policies))
 
@@ -360,7 +374,9 @@ func NewCELEngine(
 		compiled = append(compiled, entry)
 	}
 
-	return &CELEngine{policies: compiled, namespaces: known, matcher: matcher}, nil
+	return &CELEngine{
+		policies: compiled, namespaces: known, matcher: matcher, compiler: policyCompiler,
+	}, nil
 }
 
 // celPolicyCompiler prepares one policy at a time for a CELEngine.
@@ -369,6 +385,8 @@ type celPolicyCompiler struct {
 	compiler vpolcompiler.Compiler
 	resolve  celengine.NamespaceResolver
 	matcher  matching.Matcher
+
+	exceptions []*policiesv1beta1.PolicyException
 }
 
 // compile returns policy ready to evaluate, or with the reason it cannot be
@@ -389,22 +407,27 @@ func (c celPolicyCompiler) compile(
 		}, nil
 	}
 
-	provider, err := vpolengine.NewProvider(
-		c.compiler,
-		[]policiesv1beta1.ValidatingPolicyLike{policy},
-		nil,
-	)
+	exceptions, err := c.exceptionsFrom(policy)
 	if err != nil {
-		return compiledCELPolicy{}, fmt.Errorf("compile %s: %w", celPolicyName(policy), err)
+		return compiledCELPolicy{}, err
 	}
 
-	return compiledCELPolicy{
+	entry := compiledCELPolicy{
 		policy: policy,
-		engine: vpolengine.NewEngine(provider, c.resolve, c.matcher),
 		readsNamespace: referencesIdentifier(
 			c.parser, strs, namespaceObjectVariable, namespaceObjectReference,
 		),
-	}, nil
+		exceptions: exceptions,
+		evaluators: map[conditionInputs]celEvaluator{},
+	}
+
+	// What does not compile is an error whichever documents are evaluated.
+	_, err = c.evaluator(entry, conditionInputs{})
+	if err != nil {
+		return compiledCELPolicy{}, err
+	}
+
+	return entry, nil
 }
 
 // renderedNamespaces indexes the Namespace documents among docs.
@@ -433,7 +456,7 @@ func (e *CELEngine) Evaluate(ctx context.Context, doc map[string]any) ([]Violati
 }
 
 // EvaluateAs applies every policy to doc, simulating its creation by identity,
-// and returns the failing and erroring validations. A
+// and returns the failing and erroring validations, and the exemptions. A
 // NamespacedValidatingPolicy applies only to documents in its own namespace. A
 // policy that selects on namespace labels, for a document whose Namespace is
 // not among the rendered documents, is evaluated only when the immutable name
@@ -481,14 +504,12 @@ func (e *CELEngine) EvaluateAs(
 			continue
 		}
 
-		response, err := entry.engine.Handle(ctx, admissionRequest(resource, identity), nil)
+		found, err := e.evaluatePolicy(ctx, entry, resource, identity)
 		if err != nil {
-			return nil, fmt.Errorf("evaluate %s: %w", celPolicyName(policy), err)
+			return nil, err
 		}
 
-		for _, result := range response.Policies {
-			violations = append(violations, collectCEL(policy, result.Rules)...)
-		}
+		violations = append(violations, found...)
 	}
 
 	return violations, nil
@@ -526,7 +547,8 @@ func admissionRequest(
 // collectCEL converts one policy's rule responses into violations. A failure
 // blocks when the policy's validation actions include Deny. An error blocks,
 // as at admission, only when the policy denies and its failurePolicy is Fail.
-// An error caused by an offline lookup is Unsupported and never blocks.
+// An error caused by an offline lookup is Unsupported and never blocks. A rule
+// skipped for an exception is returned as an exemption.
 func collectCEL(
 	policy policiesv1beta1.ValidatingPolicyLike,
 	rules []engineapi.RuleResponse,
@@ -545,6 +567,14 @@ func collectCEL(
 
 	for i := range rules {
 		rule := &rules[i]
+
+		if exempting := exemptingNames(rule); exempting != "" {
+			violations = append(violations, Violation{
+				Policy: celPolicyName(policy), ExemptedBy: exempting,
+			})
+
+			continue
+		}
 
 		switch rule.Status() {
 		case engineapi.RuleStatusFail:

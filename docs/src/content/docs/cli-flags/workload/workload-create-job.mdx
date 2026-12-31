@@ -13,13 +13,13 @@ Usage:
 
 Examples:
   # Create a job
-  kubectl create job my-job --image=busybox
+  ksail workload create job my-job --image=busybox
   
   # Create a job with a command
-  kubectl create job my-job --image=busybox -- date
+  ksail workload create job my-job --image=busybox -- date
   
   # Create a job from a cron job named "a-cronjob"
-  kubectl create job test-job --from=cronjob/a-cronjob
+  ksail workload create job test-job --from=cronjob/a-cronjob
 
 Flags:
       --allow-missing-template-keys[=true|false]   If true, ignore any errors in templates when a field or map key is missing in the template. Only applies to golang and jsonpath output formats. (default true)

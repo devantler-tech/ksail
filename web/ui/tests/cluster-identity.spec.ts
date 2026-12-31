@@ -260,12 +260,16 @@ const DETECTED = "Detected from the cluster's nodes";
 async function mockClusterStream(page: Page) {
   await page.addInitScript(() => {
     class ClusterStream extends EventTarget {
+      readonly url: string;
+
       private receive = (event: Event) => {
         this.dispatchEvent(new MessageEvent("clusters", { data: (event as CustomEvent).detail }));
       };
 
-      constructor() {
+      // The app opens its stream with a URL, so this takes one like the real EventSource.
+      constructor(url: string) {
         super();
+        this.url = url;
         window.addEventListener("test-clusters", this.receive);
       }
 

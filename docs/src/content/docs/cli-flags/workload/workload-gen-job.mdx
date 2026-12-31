@@ -8,18 +8,20 @@ description: "Create a job with the specified name"
 ```text
 Create a job with the specified name.
 
+KSail generates YAML locally and prints it to stdout. It always uses --dry-run=client and --output=yaml, regardless of the kubectl defaults below.
+
 Usage:
   ksail workload gen job NAME --image=image [--from=cronjob/name] -- [COMMAND] [args...] [flags]
 
 Examples:
   # Create a job
-  kubectl create job my-job --image=busybox
+  ksail workload gen job my-job --image=busybox
   
   # Create a job with a command
-  kubectl create job my-job --image=busybox -- date
+  ksail workload gen job my-job --image=busybox -- date
   
   # Create a job from a cron job named "a-cronjob"
-  kubectl create job test-job --from=cronjob/a-cronjob
+  ksail workload gen job test-job --from=cronjob/a-cronjob
 
 Flags:
       --allow-missing-template-keys[=true|false]   If true, ignore any errors in templates when a field or map key is missing in the template. Only applies to golang and jsonpath output formats. (default true)
@@ -27,6 +29,7 @@ Flags:
       --field-manager string                       Name of the manager used to track field ownership. (default "kubectl-create")
       --from string                                The name of the resource to create a Job from (only CronJob is supported).
       --image string                               Image name to run.
+  -n, --namespace string                           Namespace for the generated resource
   -o, --output string                              Output format. One of: (json, yaml, kyaml, name, go-template, go-template-file, template, templatefile, jsonpath, jsonpath-as-json, jsonpath-file).
       --save-config[=true|false]                   If true, the configuration of current object will be saved in its annotation. Otherwise, the annotation will be unchanged. This flag is useful when you want to perform kubectl apply on this object in the future.
       --show-managed-fields[=true|false]           If true, keep the managedFields when printing objects in JSON or YAML format.

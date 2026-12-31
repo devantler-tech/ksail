@@ -32,9 +32,14 @@ import (
 type deleteFlags struct {
 	lifecycle.ClusterTargetFlags
 
-	storage bool
-	force   bool
+	storage         bool
+	force           bool
+	orphanNamespace string
 }
+
+var errOrphanGrantFlags = errors.New(
+	"grant recovery requires --name and --provider Kubernetes and cannot be combined with --delete-storage",
+)
 
 // NewDeleteCmd creates and returns the delete command.
 // Delete uses --name and --provider flags to determine the cluster to delete.
@@ -71,6 +76,8 @@ func registerDeleteFlags(cmd *cobra.Command, flags *deleteFlags) {
 		"Delete storage volumes when cleaning up (registry volumes for Docker, block storage for Hetzner)")
 	cmd.Flags().BoolVarP(&flags.force, "force", "f", false,
 		"Skip confirmation prompt and delete immediately")
+	cmd.Flags().StringVar(&flags.orphanNamespace, "recover-api-grant", "",
+		"Revoke the Hetzner API grant for this exact missing nested namespace")
 	_ = cmd.Flags().SetAnnotation(
 		forceFlagName, annotations.AnnotationConfirmFlag,
 		[]string{annotations.AnnotationValueTrue},
@@ -110,32 +117,98 @@ func runDeleteAction(
 		return fmt.Errorf("failed to resolve cluster info: %w", err)
 	}
 
+	if cmd.Flags().Changed("recover-api-grant") {
+		return recoverOrphanGrant(cmd, flags, resolved)
+	}
+
 	err = lifecycle.ValidateStandaloneAWSTarget(resolved)
 	if err != nil {
 		return fmt.Errorf("validate standalone AWS target: %w", err)
 	}
 
 	if resolved.Provider == v1alpha1.ProviderAWS {
-		// The AWS preview only needs the resolved target name. Keep operator think time outside
-		// the lock; both the initial ownership guard and its final reverification stay inside it.
-		if !confirm.ShouldSkipPrompt(flags.force) {
-			err := promptForDeletion(cmd, resolved, nil, false)
-			if err != nil {
-				return err
-			}
-		}
+		return runEKSDeleteAction(cmd, flags, tmr, resolved)
+	}
 
-		err := state.WithEKSLifecycleLock(cmd.Context(), resolved.ClusterName, func() error {
-			return runResolvedDeleteAction(cmd, flags, tmr, resolved)
-		})
-		if err != nil {
-			return fmt.Errorf("EKS delete operation: %w", err)
+	if resolved.Provider == v1alpha1.ProviderKubernetes {
+		recovered, err := recoverNestedDelete(cmd, flags, resolved)
+		if err != nil || recovered {
+			return err
 		}
-
-		return nil
 	}
 
 	return runResolvedDeleteAction(cmd, flags, tmr, resolved)
+}
+
+func runEKSDeleteAction(
+	cmd *cobra.Command,
+	flags *deleteFlags,
+	tmr timer.Timer,
+	resolved *lifecycle.ResolvedClusterInfo,
+) error {
+	// The preview only needs the target name. Confirm before locking, then verify ownership
+	// and delete while holding the lock.
+	if !confirm.ShouldSkipPrompt(flags.force) {
+		err := promptForDeletion(cmd, resolved, nil, false)
+		if err != nil {
+			return err
+		}
+	}
+
+	err := state.WithEKSLifecycleLock(cmd.Context(), resolved.ClusterName, func() error {
+		return runResolvedDeleteAction(cmd, flags, tmr, resolved)
+	})
+	if err != nil {
+		return fmt.Errorf("EKS delete operation: %w", err)
+	}
+
+	return nil
+}
+
+func recoverOrphanGrant(
+	cmd *cobra.Command,
+	flags *deleteFlags,
+	resolved *lifecycle.ResolvedClusterInfo,
+) error {
+	if resolved.Provider != v1alpha1.ProviderKubernetes || !cmd.Flags().Changed("provider") ||
+		flags.Name == "" || flags.storage {
+		return errOrphanGrantFlags
+	}
+
+	if !confirm.ShouldSkipPrompt(flags.force) {
+		_, _ = fmt.Fprintf(
+			cmd.OutOrStdout(),
+			"Revoke the API grant for missing namespace %q?\n",
+			flags.orphanNamespace,
+		)
+		if !confirm.PromptForConfirmation(cmd.OutOrStdout()) {
+			return confirm.ErrDeletionCancelled
+		}
+	}
+
+	opts := resolved.KubernetesOpts
+	if !resolved.ConfigSource {
+		opts.ContextEnvVar = "KSAIL_HOST_CONTEXT"
+		opts.KubeconfigEnvVar = "KSAIL_HOST_KUBECONFIG"
+	}
+
+	err := lifecycle.RecoverKubernetesOrphanGrant(
+		cmd.Context(),
+		resolved.ClusterName,
+		flags.orphanNamespace,
+		opts,
+	)
+	if err != nil {
+		return fmt.Errorf("recover nested API grant: %w", err)
+	}
+
+	_, _ = fmt.Fprintf(
+		cmd.OutOrStdout(),
+		"Verified API grant absent for namespace %q.\n",
+		flags.orphanNamespace,
+	)
+
+	return nil
 }
 
 // runResolvedDeleteAction guards and deletes a resolved target, with AWS callers holding its lock.
@@ -151,17 +224,15 @@ func runResolvedDeleteAction(
 	// deletes a cluster it does not own. Read-only operations still work. (ksail#5885, epic #5654.)
 	err := deleteUnmanagedGuardFunc(cmd.Context(), resolved)
 	if err != nil {
-		return err
+		return deleteWithoutNodes(cmd, flags, tmr, resolved, err)
 	}
 
-	// Detect cluster distribution and info before deletion
-	// This must happen before deletion while kubeconfig is still available
+	// Detect the cluster distribution while kubeconfig is still available.
 	detectedInfo, isKindCluster, clusterInfo := detectDeleteClusterInfo(cmd, resolved)
 
-	// Create provisioner for the provider
-	options := minimalProvisionerOptions(resolved, flags.storage)
-
-	provisioner, err := createDeleteProvisioner(cmd.Context(), clusterInfo, options)
+	provisioner, err := createDeleteProvisioner(
+		cmd.Context(), clusterInfo, minimalProvisionerOptions(resolved, flags.storage),
+	)
 	if err != nil {
 		return fmt.Errorf("failed to create provisioner: %w", err)
 	}
@@ -178,17 +249,18 @@ func runResolvedDeleteAction(
 	// untouched, or the next delete cannot find its registries on the network (#8353).
 	disconnectRegistriesBeforeDelete(cmd, clusterInfo, preDiscovered)
 
-	// Delete the cluster
 	err = executeDelete(cmd, tmr, provisioner, resolved)
-	if errors.Is(err, clustererr.ErrClusterNotFound) {
+	if err != nil {
+		if !errors.Is(err, clustererr.ErrClusterNotFound) ||
+			resolved.Provider == v1alpha1.ProviderKubernetes {
+			return err
+		}
+
+		removeLeftoverState(cmd, resolved)
+
 		return removeLeftoverRegistries(cmd, tmr, resolved, flags.storage, preDiscovered)
 	}
 
-	if err != nil {
-		return err
-	}
-
-	// Perform post-deletion cleanup
 	performPostDeletionCleanup(
 		cmd,
 		tmr,
@@ -201,6 +273,43 @@ func runResolvedDeleteAction(
 	)
 
 	return nil
+}
+
+func recoverNestedDelete(
+	cmd *cobra.Command,
+	flags *deleteFlags,
+	resolved *lifecycle.ResolvedClusterInfo,
+) (bool, error) {
+	var confirmation func() error
+	if !confirm.ShouldSkipPrompt(flags.force) {
+		confirmation = func() error {
+			_, _ = fmt.Fprintf(
+				cmd.OutOrStdout(),
+				"Remove local kubeconfig entries and saved state for deleted cluster %q?\n",
+				resolved.ClusterName,
+			)
+			if !confirm.PromptForConfirmation(cmd.OutOrStdout()) {
+				return confirm.ErrDeletionCancelled
+			}
+
+			return nil
+		}
+	}
+
+	recovered, err := lifecycle.RecoverKubernetesDelete(cmd.Context(), resolved, confirmation)
+	if err != nil {
+		return false, fmt.Errorf("recover local files after nested cluster deletion: %w", err)
+	}
+
+	if recovered {
+		notify.Infof(
+			cmd.OutOrStdout(),
+			"removed local files for deleted cluster '%s'",
+			resolved.ClusterName,
+		)
+	}
+
+	return recovered, nil
 }
 
 // removeLeftoverRegistries removes the registries of a cluster that does not exist. A create that
@@ -351,6 +460,7 @@ func minimalProvisionerOptions(
 		AWSResolution:        resolved.AWSResolution,
 		AWSOwnershipVerifier: resolved.AWSOwnershipVerifier,
 		DeleteStorage:        deleteStorage,
+		RecordNestedDelete:   resolved.Provider == v1alpha1.ProviderKubernetes,
 	}
 }
 
@@ -398,9 +508,11 @@ func detectDeleteClusterInfo(
 	isKindCluster := detectedInfo != nil &&
 		detectedInfo.Distribution == v1alpha1.DistributionVanilla
 
+	var nodes []string
+
 	// Fallback: detect Kind cluster from container naming patterns if kubeconfig detection failed
 	if !isKindCluster && resolved.Provider == v1alpha1.ProviderDocker {
-		nodes := discoverDockerNodes(cmd, resolved.ClusterName)
+		nodes = discoverDockerNodes(cmd, resolved.ClusterName)
 		isKindCluster = isKindClusterFromNodes(nodes, resolved.ClusterName)
 	}
 
@@ -418,8 +530,16 @@ func detectDeleteClusterInfo(
 	// its registry network as Talos — the cluster name — instead of "kind". Discovery then finds
 	// nothing, the resulting ErrNoRegistriesFound is swallowed as "nothing to do", and the
 	// registries are left running while delete reports success (#6286).
-	if clusterInfo.Distribution == "" && isKindCluster {
-		clusterInfo.Distribution = v1alpha1.DistributionVanilla
+	//
+	// K3s needs the same: its network is "k3d-" plus the cluster name, and both the registries and
+	// the network KSail made for it are looked up by that name (#9136).
+	if clusterInfo.Distribution == "" {
+		switch {
+		case isKindCluster:
+			clusterInfo.Distribution = v1alpha1.DistributionVanilla
+		case isK3dClusterFromNodes(nodes, resolved.ClusterName):
+			clusterInfo.Distribution = v1alpha1.DistributionK3s
+		}
 	}
 
 	return detectedInfo, isKindCluster, clusterInfo
@@ -765,9 +885,12 @@ func executeDelete(
 
 	// Clean up persisted state (spec + TTL) for the deleted cluster.
 	// Best-effort: log a warning on failure rather than blocking success.
-	stateErr := deleteResolvedClusterState(resolved)
-	if stateErr != nil {
-		notify.Warningf(cmd.OutOrStdout(), "failed to clean up cluster state: %v", stateErr)
+	// The Kubernetes provisioner completes its receipt before deleting its local state.
+	if resolved.Provider != v1alpha1.ProviderKubernetes {
+		stateErr := deleteResolvedClusterState(resolved)
+		if stateErr != nil {
+			notify.Warningf(cmd.OutOrStdout(), "failed to clean up cluster state: %v", stateErr)
+		}
 	}
 
 	outputTimer := flags.MaybeTimer(cmd, tmr)
@@ -879,7 +1002,7 @@ func cleanupNetworkAfterDelete(
 // discoverDockerNodes discovers cluster node containers for Docker provider.
 // Kind uses: {cluster}-control-plane, {cluster}-worker, etc.
 // K3d uses: k3d-{cluster}-server-0, k3d-{cluster}-agent-0, etc.
-// Talos uses: {cluster}-controlplane-*, {cluster}-worker-*.
+// Talos uses: {cluster}-control-plane-*, {cluster}-controlplane-*, {cluster}-worker-*.
 func discoverDockerNodes(cmd *cobra.Command, clusterName string) []string {
 	var nodes []string
 
@@ -909,8 +1032,10 @@ func IsClusterContainer(containerName, clusterName string) bool {
 		return true
 	}
 
-	// Talos pattern: {cluster}-controlplane-*, {cluster}-worker-*
-	if strings.HasPrefix(containerName, clusterName+"-controlplane-") ||
+	// Talos pattern: {cluster}-control-plane-* from create, {cluster}-controlplane-* from scaling,
+	// {cluster}-worker-*
+	if strings.HasPrefix(containerName, clusterName+"-control-plane-") ||
+		strings.HasPrefix(containerName, clusterName+"-controlplane-") ||
 		strings.HasPrefix(containerName, clusterName+"-worker-") {
 		return true
 	}
@@ -930,6 +1055,22 @@ func isKindClusterFromNodes(nodes []string, clusterName string) bool {
 	for _, node := range nodes {
 		if matchesKindPattern(node, clusterName) {
 			return true
+		}
+	}
+
+	return false
+}
+
+// isK3dClusterFromNodes determines if a cluster is a K3d cluster by checking if any of its nodes
+// is named k3d-{cluster}-server-{N} or k3d-{cluster}-agent-{N}. The suffix must be a number, so
+// that a node of the cluster "dev-server-1" is not taken for one of "dev".
+func isK3dClusterFromNodes(nodes []string, clusterName string) bool {
+	for _, node := range nodes {
+		for _, role := range []string{"server", "agent"} {
+			index, found := strings.CutPrefix(node, "k3d-"+clusterName+"-"+role+"-")
+			if found && isNumericString(index) {
+				return true
+			}
 		}
 	}
 

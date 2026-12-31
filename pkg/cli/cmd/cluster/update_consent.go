@@ -38,6 +38,8 @@ var (
 	ErrUpdateDeclined = errors.New("update cancelled")
 )
 
+const providerKey = "spec.cluster.provider"
+
 // loadedConfig is what KSail loaded for an update.
 type loadedConfig struct {
 	settings *viper.Viper
@@ -59,8 +61,9 @@ type clusterIdentity struct {
 }
 
 // identityInFile tells which cluster the config file was written for. The environment adds only what the
-// file leaves out, so a variable that is left over in the shell cannot hide another cluster in the file. It reads
-// the content that KSail loaded: the file itself can have changed since.
+// file leaves out, so a variable that is left over in the shell cannot hide another cluster in the file. A file
+// that leaves out the provider means the default one, because KSail writes it that way. So a provider from the
+// environment is another cluster. It reads the content that KSail loaded: the file itself can have changed since.
 func identityInFile(config *viper.Viper, content []byte) (clusterIdentity, error) {
 	fileOnly := viper.New()
 	fileOnly.SetConfigType("yaml")
@@ -71,6 +74,10 @@ func identityInFile(config *viper.Viper, content []byte) (clusterIdentity, error
 	}
 
 	inFile := identityFrom(func(key string) string {
+		if key == providerKey {
+			return fileOnly.GetString(key)
+		}
+
 		return cmp.Or(fileOnly.GetString(key), loadedSetting(config, key))
 	})
 
@@ -101,8 +108,8 @@ func identityInFile(config *viper.Viper, content []byte) (clusterIdentity, error
 	return inFile, nil
 }
 
-// loadedSetting is a setting the way KSail loads it. A variable whose setting is neither in the file nor bound,
-// such as KSAIL_SPEC_CLUSTER_PROVIDER, never reaches the configuration, although viper returns its value.
+// loadedSetting is a setting the way KSail loads it. Viper also returns the value of a variable that belongs to
+// no setting, and that one never reaches the configuration.
 func loadedSetting(config *viper.Viper, key string) string {
 	if !slices.Contains(config.AllKeys(), key) {
 		return ""
@@ -123,7 +130,7 @@ func identityFrom(setting func(key string) string) clusterIdentity {
 			v1alpha1.ValidDistributions(),
 		),
 		provider: canonical(
-			v1alpha1.Provider(setting("spec.cluster.provider")), v1alpha1.ValidProviders(),
+			v1alpha1.Provider(setting(providerKey)), v1alpha1.ValidProviders(),
 		),
 	}
 
@@ -408,9 +415,9 @@ func (o *updateOrchestrator) confirmChanges(diff *clusterupdate.UpdateResult) (b
 		return false, false, err
 	}
 
-	allowRolling, proceed := confirmDisruptiveChanges(o.cmd, diff, o.consent)
-	if !proceed {
-		return false, false, nil
+	allowRolling, proceed, err := confirmDisruptiveChanges(o.cmd, diff, o.consent)
+	if err != nil || !proceed {
+		return false, false, err
 	}
 
 	return allowRolling, true, o.checkServerReplacementAllowed(diff, allowRolling)

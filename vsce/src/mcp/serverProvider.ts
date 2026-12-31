@@ -6,6 +6,7 @@
  */
 
 import * as vscode from "vscode";
+import { ensureBinary, getBinaryPath } from "../ksail/binary.js";
 
 /**
  * Extension version (set during activation)
@@ -30,13 +31,9 @@ const onDidChangeMcpServerDefinitionsEmitter =
  * Always returns a server definition; sets cwd only if a workspace is available.
  */
 function createKSailServerDefinition(): vscode.McpStdioServerDefinition {
-  const config = vscode.workspace.getConfiguration("ksail");
-  const binaryPath = config.get<string>("binaryPath", "ksail");
-
-  // Create the server definition using the constructor
   const serverDef = new vscode.McpStdioServerDefinition(
     "KSail",           // label
-    binaryPath,        // command
+    getBinaryPath(),   // command
     ["open", "mcp"],   // args
     {},                // env
     extensionVersion   // version
@@ -82,14 +79,17 @@ export class KSailMcpServerDefinitionProvider
    * Resolves an MCP server definition before starting the server.
    * Can be used for additional validation or user interaction.
    */
-  resolveMcpServerDefinition(
+  async resolveMcpServerDefinition(
     serverDefinition: vscode.McpServerDefinition,
-    // eslint-disable-next-line @typescript-eslint/no-unused-vars
     token: vscode.CancellationToken
-  ): vscode.ProviderResult<vscode.McpServerDefinition> {
-    // Return as-is, no additional resolution needed
-    // Future: could add binary existence check or version validation
-    return serverDefinition;
+  ): Promise<vscode.McpServerDefinition | undefined> {
+    // Discovery is automatic. Only prompt for installation at launch, and
+    // never start a cached executable after the setting changed.
+    if (token.isCancellationRequested || !("command" in serverDefinition) ||
+        serverDefinition.command !== getBinaryPath() || !await ensureBinary()) {
+      return undefined;
+    }
+    return token.isCancellationRequested ? undefined : serverDefinition;
   }
 
   /**

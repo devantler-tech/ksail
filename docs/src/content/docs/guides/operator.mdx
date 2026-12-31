@@ -5,7 +5,7 @@ description: Manage KSail clusters declaratively from inside Kubernetes — the 
 
 import { Steps } from "@astrojs/starlight/components";
 
-The KSail operator brings declarative cluster management *into* Kubernetes. It reconciles `Cluster` custom resources (`ksail.io/v1alpha1`), so you can provision and manage KSail-supported distributions with `kubectl apply` — or let your GitOps engine do it for you. An optional [web UI](/guides/web-ui/) and OIDC-authenticated REST API are included.
+The KSail operator brings declarative cluster management *into* Kubernetes. It reconciles `Cluster` custom resources (`ksail.io/v1alpha1`), so you can provision and manage KSail-supported distributions with `kubectl apply` — or let your GitOps engine do it for you. A [web UI](/guides/web-ui/) and a REST API come with it, and you can put both behind OIDC sign-in.
 
 ## What the Chart Deploys
 
@@ -13,13 +13,14 @@ The KSail operator brings declarative cluster management *into* Kubernetes. It r
 |-----------|-------------|--------|
 | Operator | Controller that reconciles `Cluster` custom resources | `operator.enabled` (default `true`) |
 | `Cluster` CRD | Installed automatically from the chart's `crds/` directory | — |
-| RBAC | ServiceAccount plus the (Cluster)Role and binding the operator needs | `serviceAccount.create` |
+| ServiceAccount | Identity for the operator pod | `serviceAccount.create` (default `true`) |
+| RBAC | ClusterRole and ClusterRoleBinding | `rbac.create` (default `true`) |
 | REST API | Served by the operator, consumed by the UI | `api.bindPort` (`0` disables) |
-| Web UI | Dashboard that talks to the REST API | `ui.enabled` (default `false`) |
+| Web UI | Dashboard that the operator serves on the same port as the REST API | `api.bindPort` (`0` disables both) |
 | OIDC auth | App-driven login protecting the REST API and UI | `auth.oidc.enabled` (default `false`) |
 
 > [!WARNING]
-> The REST API is unauthenticated by default. Enable OIDC (`auth.oidc.enabled=true`) to require sign-in, or set `api.bindPort=0` to disable the API entirely when you don't need the UI.
+> The REST API and the web UI are on by default, without sign-in. Enable OIDC (`auth.oidc.enabled=true`) to require sign-in, or set `api.bindPort=0` to turn both off.
 
 ## Getting Started
 
@@ -31,7 +32,7 @@ Requires Kubernetes 1.27+ and Helm 3.8+.
 
    ```bash
    helm install ksail-operator oci://ghcr.io/devantler-tech/charts/ksail-operator \
-     --version <version> --namespace ksail-system --create-namespace
+     --version 7.228.3 --namespace ksail-system --create-namespace
    ```
 
 2. **Apply a `Cluster` resource.** The operator picks it up and provisions the cluster:
@@ -45,6 +46,7 @@ Requires Kubernetes 1.27+ and Helm 3.8+.
    spec:
      cluster:
        distribution: VCluster
+       provider: Kubernetes
    ```
 
 3. **Watch it reconcile:**
@@ -55,7 +57,7 @@ Requires Kubernetes 1.27+ and Helm 3.8+.
 
 </Steps>
 
-Distributions that run nested inside the host cluster (VCluster, K3s) work out of the box. Docker-based distributions (Vanilla/Kind, K3d) need the host Docker socket mounted via `operator.dockerSocket.enabled=true` — this is privileged and single-node, so prefer nested distributions in-cluster. See the [Kubernetes (Nested) provider](/providers/kubernetes/) for how nested clusters run as pods.
+Set `provider: Kubernetes` to run a nested cluster as pods on the host. VCluster and K3s default to Docker when the provider is omitted. Using the host Docker socket requires `operator.dockerSocket.enabled=true` and ties the operator to one node. See the [Kubernetes provider](/providers/kubernetes/).
 
 ## Existing clusters with the same name
 
@@ -108,13 +110,93 @@ Helm installs CRDs from the chart's `crds/` directory only on the first install.
 Do not change the provider settings [listed above](#changing-the-distribution-or-provider) during an upgrade. An earlier version did not record all of them, so the operator records the ones it finds on the first reconcile and does not notice a change made before that. Wait until the resource is `Ready` again.
 
 ```bash
-helm show crds oci://ghcr.io/devantler-tech/charts/ksail-operator --version <version> \
+helm show crds oci://ghcr.io/devantler-tech/charts/ksail-operator --version 7.228.3 \
   | kubectl apply --server-side --force-conflicts -f -
 helm upgrade ksail-operator oci://ghcr.io/devantler-tech/charts/ksail-operator \
-  --version <version> --namespace ksail-system
+  --version 7.228.3 --namespace ksail-system
 ```
 
 The `helm upgrade --install` examples below need the same CRD step when the release already exists.
+
+## Check for changes outside KSail
+
+Live drift detection is experimental and off by default. Install the updated CRD
+[when upgrading](#upgrading). Set this field on each managed `Cluster` you want to check.
+
+```yaml
+spec:
+  cluster:
+    experimentalLiveDrift: true
+```
+
+The operator checks for spec edits first, including on the regular poll every
+minute by default. A new cluster gets its first inventory check after creation. Read the
+`LiveDrift` condition on the hub. For example, for a cluster named `orchard` in
+the current namespace, run the following command.
+
+```bash
+kubectl get clusters.ksail.io orchard -o jsonpath='{.status.conditions[?(@.type=="LiveDrift")]}'
+```
+
+`True` gives the field, wanted value, observed value and next action.
+`False` covers only the fields listed in the message. `Unknown` means the
+operator could not check the requested state. Check the condition's
+`observedGeneration` against `metadata.generation`.
+
+| Distribution and provider | Live fields | Automatic correction | Report only | Reads per steady poll |
+| --- | --- | --- | --- | --- |
+| Talos on Docker | Control planes, workers, stopped nodes, pinned Talos image version | None | All observed changes | 1 Docker list |
+| Talos, Vanilla or K3s on Hetzner | Control planes, workers, powered-off servers, server type per role | None | All observed changes | 1 server list |
+| Talos on Omni | Control planes, workers, powered-off machines | None | All observed changes | 1 machine status list |
+| Vanilla (Kind) on Docker | Control planes, workers, stopped nodes | None | All observed changes | 1 Docker list |
+| K3s (K3d) on Docker | Servers, agents, stopped nodes | Add one missing agent if safe | All other changes | 1 Docker list |
+| VCluster (Vind) on Docker | Stopped nodes | None | All observed changes | 1 Docker list |
+| EKS on AWS with an explicit Kubernetes minor | Active control-plane version | None | Version difference | 1 DescribeCluster |
+| Nested clusters, KWOK, GKE, AKS, EKS without a usable pin and other unsupported paths | None | None | Compare the last-applied annotation | 1 existence check |
+
+Counts include stopped nodes. The operator expects zero stopped nodes. It skips
+worker counts under node autoscaling. Image tags and server types must agree
+across the relevant nodes. A missing or mixed value stays unknown. The operator
+does not infer Kubernetes versions from images or read a local kubeconfig to
+guess them. The EKS operator has no declared `eksctl` node groups to compare.
+The host registration is excluded.
+
+During provisioning, updates or teardown, the operator waits. It also leaves
+a deliberately stopped cluster alone. If a previous operation was interrupted,
+verify that it finished before resuming management.
+
+The table counts live drift checks. Spec updates, runtime status and component
+installation are separate. A list can use several pages or SDK retries.
+Creation, adoption and spec edits each need one existence check. Adoption can
+also read one inventory. The reads share a ten-second deadline. A failed or partial
+read never authorizes a correction. The operator waits for the next poll.
+It does not recreate an owned cluster just because it disappeared from a list.
+
+Spec edits use the same updater and permissions as before. This includes edits
+to fields the inventory cannot measure. Review edits carefully. They can still
+replace nodes or remove data. The operator skips the live check while applying
+an edit. It checks again on the next poll after recording the new spec. A failed
+update keeps the previous annotation and follows the usual retry schedule.
+Turning on the switch alone does not request an update.
+
+When the recorded spec matches, the operator looks for changes made outside
+KSail. It can add one missing K3d worker under the conditions below. It only
+reports other differences. It never removes or replaces nodes or wipes storage
+to correct an outside change. On unsupported paths, `AnnotationOnly` means the
+operator compared only the last-applied annotation with the spec. It cannot
+confirm what is running.
+
+For a ready K3d cluster, the operator can append one worker at the end of the
+numbered list. It must reach the child Kubernetes API, which is often unavailable
+from a pod with only the Docker socket. It rechecks Docker once, gets the
+cluster's server kubeconfig and lists child Nodes once. All nodes must be
+running and Ready. Names, counts and images must agree. A stale Node, a gap in
+the names or any other difference blocks the addition. The operator checks
+the latest Cluster again before calling the same add operation as a CLI update.
+These checks and the add share a separate ten-second timeout. The operator
+records `WorkerAdditionAttempted` before the attempt. It tries at most once per
+generation, even after a timeout or restart. Check the child cluster if the next
+poll still shows a difference.
 
 ## Component Installation
 
@@ -124,45 +206,46 @@ The operator reconciles the *full* `Cluster` spec, not just the bare cluster. Af
 2. **Infrastructure** — CSI, CDI, metrics-server, cert-manager, load-balancer, policy-engine.
 3. **GitOps engine** (Flux or ArgoCD) last.
 
-Installation is idempotent and gated, so a steady reconcile does not re-run Helm every tick: the operator records a `last-applied-components` baseline and re-applies only when the component-relevant spec changes. Progress is reported in a **`ComponentsReady`** status condition and a per-component `status.components` summary the [web UI](#enabling-the-web-ui) renders. A component that fails to install marks the cluster **`Degraded`** with `ComponentsReady=False` and requeues — it does **not** fail provisioning, and it retries as the child API becomes reachable. Components you later flip off (to `None`/`Default`) are uninstalled from the recorded baseline.
+Installation is idempotent and gated, so a steady reconcile does not re-run Helm every tick: the operator records a `last-applied-components` baseline and re-applies only when the component-relevant spec changes. Progress is reported in a **`ComponentsReady`** status condition and a per-component `status.components` summary the [web UI](#opening-the-web-ui) renders. A component that fails to install marks the cluster **`Degraded`** with `ComponentsReady=False` and requeues — it does **not** fail provisioning, and it retries as the child API becomes reachable. Components you later flip off (to `None`/`Default`) are uninstalled from the recorded baseline.
 
 > [!NOTE]
 > Component installation needs the operator to reach the child cluster's API. It does so for **nested** distributions (VCluster, K3s/k3k, Kind, KWOK, Talos running as pods), **cloud** distributions (EKS, GKE, AKS), and **Hetzner**. A cluster whose kubeconfig is bound to the local **Docker** network (Kind/K3d under the Docker provider) is provisioned but unreachable from the operator pod, so component installation is **skipped** for it (the operator logs this) — install its components with the KSail CLI instead.
 
-## Enabling the Web UI
+## Opening the Web UI
+
+The operator serves the web UI itself, so there is nothing to switch on. Without an Ingress, port-forward to reach it. The Service is named `<release-name>-ksail-operator`:
 
 ```bash
-helm upgrade --install ksail-operator oci://ghcr.io/devantler-tech/charts/ksail-operator \
-  --version <version> --namespace ksail-system --create-namespace \
-  --set ui.enabled=true
+kubectl port-forward -n ksail-system svc/ksail-operator-ksail-operator 8080:8080
 ```
 
-Without an Ingress, port-forward to reach it (the Service is named `<release-name>-ksail-operator-ui`):
-
-```bash
-kubectl port-forward -n ksail-system svc/ksail-operator-ksail-operator-ui 8080:80
-```
+Then open `http://localhost:8080`.
 
 Set `ui.readOnly=true` in GitOps-enforced environments so the Git repository stays the single source of truth — the operator enforces read-only mode server-side, not just in the frontend.
 
 ## Securing with OIDC
 
-OIDC closes the otherwise-unauthenticated REST API. The API owns the login/callback flow as a confidential client, so the client secret stays server-side. The provider must reach the API's callback at a stable URL — typically through an Ingress:
+Enable OIDC to require sign-in for the REST API and web UI. Register the redirect URL with
+your provider. This example assumes an Ingress controller and two Secrets in `ksail-system`:
+`ksail-tls` for the HTTPS certificate and `ksail-oidc` with `client-secret` and `session-secret` keys.
 
 ```bash
 helm upgrade --install ksail-operator oci://ghcr.io/devantler-tech/charts/ksail-operator \
-  --version <version> --namespace ksail-system --create-namespace \
-  --set ui.enabled=true \
+  --version 7.228.3 --namespace ksail-system --create-namespace \
   --set ui.ingress.enabled=true \
-  --set ui.ingress.hosts[0].host=ksail.example.com \
+  --set 'ui.ingress.hosts[0].host=ksail.example.com' \
+  --set 'ui.ingress.hosts[0].paths[0].path=/' \
+  --set 'ui.ingress.hosts[0].paths[0].pathType=Prefix' \
+  --set 'ui.ingress.tls[0].hosts[0]=ksail.example.com' \
+  --set 'ui.ingress.tls[0].secretName=ksail-tls' \
   --set auth.oidc.enabled=true \
   --set auth.oidc.issuerURL=https://dex.example.com \
   --set auth.oidc.clientID=ksail \
-  --set-string auth.oidc.clientSecret=CLIENT_SECRET \
+  --set auth.oidc.existingSecret=ksail-oidc \
   --set auth.oidc.redirectURL=https://ksail.example.com/api/v1/auth/callback
 ```
 
-Register the redirect URL with your provider. To keep secrets out of `--set` and values files, pre-create a Secret with keys `client-secret` and `session-secret` and reference it via `auth.oidc.existingSecret`.
+When you override `ui.ingress.hosts`, include the paths. Helm replaces the entire list.
 
 ## Uninstalling
 

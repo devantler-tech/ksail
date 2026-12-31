@@ -132,6 +132,15 @@ func (p *Provisioner) planUpdate(
 		return plan, fmt.Errorf("plan update: %w", err)
 	}
 
+	if (proceed || opts.DryRun) && updateAddsTalosNodes(oldSpec, newSpec, result) {
+		bootErr := p.checkHetznerUpdateISO(ctx, p.resolveClusterName(name))
+		if bootErr != nil {
+			plan.proceed = false
+
+			return plan, bootErr
+		}
+	}
+
 	return plan, nil
 }
 
@@ -1175,11 +1184,41 @@ func (p *Provisioner) diffConfig(
 		return nil, ErrMinimumControlPlanes
 	}
 
-	formatErr := p.checkConfigFormatAfterSkippedUpgrade(ctx, name)
+	formatErr := p.prepareConfigForUpdate(ctx, name, newSpec)
 	if formatErr != nil {
 		return nil, formatErr
 	}
 
+	appendNodeCountChanges(oldSpec, newSpec, result)
+	p.appendInPlaceMachineConfigDrift(ctx, name, result)
+
+	err := p.appendOmniScalingChanges(ctx, name, oldSpec, newSpec, result)
+	if err != nil {
+		return result, err
+	}
+
+	err = p.appendAutoscalerTemplateDrift(ctx, result)
+	if err != nil {
+		return result, err
+	}
+
+	// Live floating-IP drift must be part of DiffConfig because the CLI uses this
+	// result as its preflight gate. Detecting it only inside Update is unreachable
+	// when floatingIPEnabled is the sole desired change: the CLI would otherwise
+	// report "No changes detected" and never call Update (#5947).
+	err = p.mergeFloatingIPChanges(ctx, name, result)
+	if err != nil {
+		return result, err
+	}
+
+	return result, nil
+}
+
+// appendNodeCountChanges adds a new number of control planes or workers.
+func appendNodeCountChanges(
+	oldSpec, newSpec *v1alpha1.ClusterSpec,
+	result *clusterupdate.UpdateResult,
+) {
 	// Compare control plane count
 	if oldSpec.ControlPlanes != newSpec.ControlPlanes {
 		result.InPlaceChanges = append(result.InPlaceChanges, clusterupdate.Change{
@@ -1201,24 +1240,6 @@ func (p *Provisioner) diffConfig(
 			Reason:   "worker nodes can be added/removed via provider",
 		})
 	}
-
-	p.appendInPlaceMachineConfigDrift(ctx, name, result)
-
-	err := p.appendAutoscalerTemplateDrift(ctx, result)
-	if err != nil {
-		return result, err
-	}
-
-	// Live floating-IP drift must be part of DiffConfig because the CLI uses this
-	// result as its preflight gate. Detecting it only inside Update is unreachable
-	// when floatingIPEnabled is the sole desired change: the CLI would otherwise
-	// report "No changes detected" and never call Update (#5947).
-	err = p.mergeFloatingIPChanges(ctx, name, result)
-	if err != nil {
-		return result, err
-	}
-
-	return result, nil
 }
 
 // appendAutoscalerTemplateDrift detects drift between the rendered worker
@@ -1309,15 +1330,29 @@ func (p *Provisioner) applyNodeScalingChanges(
 		)
 	}
 
-	return p.scaleByProvider(ctx, clusterName, cpDelta, workerDelta, result)
+	return p.scaleByProvider(ctx, clusterName, []roleScaling{
+		{role: RoleControlPlane, planned: int(oldSpec.ControlPlanes), delta: cpDelta},
+		{role: RoleWorker, planned: int(oldSpec.Workers), delta: workerDelta},
+	}, result)
+}
+
+// roleScaling is the planned change to the number of nodes with one role.
+type roleScaling struct {
+	role    string
+	planned int // nodes with the role when the update was planned
+	delta   int // nodes to add, or to remove when negative
 }
 
 // scaleByProvider applies node scaling changes using the Docker or Hetzner provider backend.
 // Omni scaling is handled separately by scaleOmniByRole before this method is called.
+//
+// The deltas only fit the node counts they were planned from. Another update can finish in
+// between, so every count is compared before the first change. Each count is compared again
+// right before its own change, because scaling the control planes takes minutes.
 func (p *Provisioner) scaleByProvider(
 	ctx context.Context,
 	clusterName string,
-	cpDelta, workerDelta int,
+	scalings []roleScaling,
 	result *clusterupdate.UpdateResult,
 ) error {
 	scaleRole := p.scaleDockerByRole
@@ -1325,17 +1360,58 @@ func (p *Provisioner) scaleByProvider(
 		scaleRole = p.scaleHetznerByRole
 	}
 
-	if cpDelta != 0 {
-		err := scaleRole(ctx, clusterName, RoleControlPlane, cpDelta, result)
+	scalings = slices.DeleteFunc(scalings, func(scaling roleScaling) bool {
+		return scaling.delta == 0
+	})
+
+	err := p.requirePlannedNodeCounts(ctx, clusterName, scalings)
+	if err != nil {
+		return err
+	}
+
+	for idx, scaling := range scalings {
+		if idx > 0 {
+			err = p.requirePlannedNodeCounts(ctx, clusterName, scalings[idx:])
+			if err != nil {
+				return err
+			}
+		}
+
+		err = scaleRole(ctx, clusterName, scaling.role, scaling.delta, result)
 		if err != nil {
 			return err
 		}
 	}
 
-	if workerDelta != 0 {
-		err := scaleRole(ctx, clusterName, RoleWorker, workerDelta, result)
-		if err != nil {
-			return err
+	return nil
+}
+
+// requirePlannedNodeCounts refuses to scale when the cluster no longer has the number of nodes
+// that the update was planned from.
+func (p *Provisioner) requirePlannedNodeCounts(
+	ctx context.Context,
+	clusterName string,
+	scalings []roleScaling,
+) error {
+	nodes, err := p.getNodesByRole(ctx, clusterName)
+	if err != nil {
+		return fmt.Errorf("count nodes before scaling: %w", err)
+	}
+
+	controlPlanes, workers := countNodeRoles(nodes)
+
+	for _, scaling := range scalings {
+		current := int(workers)
+		if scaling.role == RoleControlPlane {
+			current = int(controlPlanes)
+		}
+
+		if current != scaling.planned {
+			return fmt.Errorf(
+				"%w: the cluster has %d %s node(s), but this update was planned for %d; "+
+					"check that no other update is running, then run the update again",
+				ErrNodeCountChanged, current, scaling.role, scaling.planned,
+			)
 		}
 	}
 

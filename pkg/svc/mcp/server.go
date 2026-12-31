@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/devantler-tech/ksail/v7/pkg/telemetry"
@@ -52,17 +53,31 @@ func DefaultConfig(rootCmd *cobra.Command, version string) ServerConfig {
 
 // NewServer creates and configures a new MCP server with KSail tools.
 func NewServer(cfg ServerConfig) (*mcpsdk.Server, error) {
-	// Create server instance
+	opts := toolgen.DefaultOptions()
+	if cfg.WorkingDirectory != "" {
+		opts.WorkingDirectory = cfg.WorkingDirectory
+	}
+
+	opts.ExecutablePath = cfg.ExecutablePath
+	opts.Environment = []string{telemetry.StartedBy(telemetry.InterfaceMCP)}
+	opts.Logger = cfg.Logger
+
+	toolDefs := toolgen.GenerateTools(cfg.RootCmd, opts)
+	names := make([]string, len(toolDefs))
+
+	for i, tool := range toolDefs {
+		names[i] = tool.Name
+	}
+
+	toolList := strings.Join(names, ", ")
 	server := mcpsdk.NewServer(&mcpsdk.Implementation{
 		Name:    cfg.Name,
 		Version: cfg.Version,
 	}, &mcpsdk.ServerOptions{
-		Instructions: "KSail — SDK for managing local Kubernetes clusters. Only Docker is required.\n\n" +
+		Instructions: "KSail: one CLI to create Kubernetes clusters on your laptop or in the cloud " +
+			"and deploy to them with GitOps. Local clusters only need Docker.\n\n" +
 			"Workflow: init → create → [update|info|diagnose] → delete.\n" +
-			"Tools: cluster_read (inspect), cluster_write (lifecycle), " +
-			"workload_read (get/describe/logs), " +
-			"workload_write (apply/create/scale/rollout, plus cipher SOPS secret encryption), " +
-			"tenant_write (multi-tenancy).\n" +
+			"Tools: " + toolList + "\n" +
 			"Cluster lifecycle tools use --name and optionally --kubeconfig to target a cluster. " +
 			"Workload tools accept --context to target a kubeconfig context and --namespace for namespace scoping.",
 		Logger:    cfg.Logger,
@@ -70,24 +85,6 @@ func NewServer(cfg ServerConfig) (*mcpsdk.Server, error) {
 		PageSize:  serverPageSize,
 	})
 
-	// Generate tool definitions
-	// Use DefaultOptions() to expose all tools except metadata commands.
-	// Excluded commands: chat, mcp, completion, help (see toolgen.DefaultOptions()).
-	// MCP clients can toggle individual tools on/off as needed.
-	opts := toolgen.DefaultOptions()
-	if cfg.WorkingDirectory != "" {
-		opts.WorkingDirectory = cfg.WorkingDirectory
-	}
-	// Run tools via the configured executable (DefaultConfig resolves the
-	// running binary) instead of relying on a PATH lookup of "ksail".
-	opts.ExecutablePath = cfg.ExecutablePath
-	opts.Environment = []string{telemetry.StartedBy(telemetry.InterfaceMCP)}
-	// Pass logger for debug logging during command execution
-	opts.Logger = cfg.Logger
-
-	toolDefs := toolgen.GenerateTools(cfg.RootCmd, opts)
-
-	// Register tools with MCP server
 	toolgen.ToMCPTools(server, toolDefs, opts)
 
 	return server, nil

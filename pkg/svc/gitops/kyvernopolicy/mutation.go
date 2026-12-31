@@ -14,6 +14,19 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 )
 
+// MayMutateAdmission reports whether a modeled admission mutation may affect doc.
+// A caller deciding whether its values are known must allow for unknown requesters
+// and for earlier webhooks changing labels or annotations.
+func (e *Engine) MayMutateAdmission(doc map[string]any) bool {
+	resource := unstructured.Unstructured{Object: doc}
+
+	return slices.ContainsFunc(e.mutating, func(policy kyvernov1.PolicyInterface) bool {
+		return slices.ContainsFunc(policy.GetSpec().Rules, func(rule kyvernov1.Rule) bool {
+			return rule.HasMutateStandard() && e.mayMatch(resource, policy, rule, nil, true)
+		})
+	})
+}
+
 // mutationState is what one object's mutations carry from policy to policy.
 type mutationState struct {
 	// admissionInfo is the requester, or nil when it is unknown.
@@ -65,9 +78,12 @@ func (e *Engine) mutateAdmission(
 			return resource, nil, err
 		}
 
-		// A mutation that was not evaluated may have changed the object too.
-		if len(findings) > 0 ||
-			!apiequality.Semantic.DeepEqual(resource.Object, admitted.Object) {
+		// An unevaluated mutation may have changed the object. A rule known
+		// to be exempt cannot change it.
+		unknownMutation := slices.ContainsFunc(findings, func(finding Violation) bool {
+			return finding.ExemptedBy == ""
+		})
+		if unknownMutation || !apiequality.Semantic.DeepEqual(resource.Object, admitted.Object) {
 			reinvokeBefore = index
 		}
 
@@ -192,6 +208,8 @@ func (e *Engine) evaluateMutationWebhook(
 		if err != nil {
 			return resource, nil, err
 		}
+
+		violations = append(violations, classicExemptions(policyName(policy), response)...)
 
 		switch {
 		case !response.IsSuccessful():

@@ -95,7 +95,12 @@ func buildRegistrySecret(clusterCfg *v1alpha1.Cluster) (*corev1.Secret, error) {
 		}
 	}
 
-	dockerConfig, err := buildDockerConfigJSON(parsed.Host, username, password)
+	host := parsed.Host
+	if localRegistry.IsExternal() {
+		host = v1alpha1.RegistryHTTPSHost(host, parsed.Port)
+	}
+
+	dockerConfig, err := buildDockerConfigJSON(host, username, password)
 	if err != nil {
 		return nil, fmt.Errorf("failed to build docker config: %w", err)
 	}

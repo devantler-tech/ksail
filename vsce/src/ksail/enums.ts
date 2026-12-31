@@ -1,11 +1,10 @@
 /**
  * KSail Enum Catalog (single source for the VSCE wizards)
  *
- * One place describing the selectable values for cluster scaffolding. Both the
- * QuickPick wizard (commands/prompts.ts) and the HTML "Create Cluster" wizard
- * (kubernetes/clusterProvider.ts) import these — no second, drifting copy.
+ * One place describing the selectable values for cluster scaffolding. The
+ * wizards in commands/prompts.ts import these — no second, drifting copy.
  *
- * DRIFT GUARD — the option *values* mirror the Go enums; keep them in lockstep:
+ * The wizards offer a subset of the Go enums:
  *   - distribution → pkg/apis/cluster/v1alpha1/distribution.go (ValidDistributions)
  *       Vanilla, K3s, Talos, VCluster, KWOK, EKS
  *   - provider     → pkg/apis/cluster/v1alpha1/provider.go (ValidProviders)
@@ -39,18 +38,18 @@ export const ENUM_CATALOG: Record<string, EnumCatalogEntry> = {
       Vanilla: "Standard upstream Kubernetes via Kind",
       K3s: "Lightweight Kubernetes via K3d",
       Talos: "Immutable Talos Linux Kubernetes",
-      VCluster: "Virtual clusters via vCluster (Vind) in Docker",
+      VCluster: "Virtual clusters in Docker or a host Kubernetes cluster",
       KWOK: "Simulated Kubernetes cluster (no real workloads)",
-      EKS: "Managed Kubernetes on Amazon Web Services",
+      EKS: "Amazon EKS. Run Init Cluster first to generate eks.yaml",
     },
   },
   provider: {
     values: ["Docker", "Hetzner", "Omni", "AWS", "Kubernetes"],
     descriptions: {
       Docker: "Run cluster nodes as Docker containers",
-      Hetzner: "Run cluster nodes as Hetzner Cloud servers",
-      Omni: "Manage Talos nodes through Sidero Omni",
-      AWS: "Provision managed EKS clusters on AWS",
+      Hetzner: "Requires HCLOUD_TOKEN. Cloud servers incur charges",
+      Omni: "Requires a Sidero Omni endpoint and service account key",
+      AWS: "Requires AWS credentials, eksctl and a matching eks.yaml. Charges apply",
       Kubernetes: "Run nested clusters inside an existing Kubernetes cluster",
     },
   },
@@ -66,7 +65,7 @@ export const ENUM_CATALOG: Record<string, EnumCatalogEntry> = {
     values: ["Default", "Enabled", "Disabled"],
     descriptions: {
       Default: "Use the distribution's default CSI",
-      Enabled: "Enable local path provisioner",
+      Enabled: "Install the storage driver for this provider",
       Disabled: "No CSI provisioner",
     },
   },
@@ -103,11 +102,27 @@ export const ENUM_CATALOG: Record<string, EnumCatalogEntry> = {
   },
 };
 
-/**
- * Get the selectable values for an enum field (defaults to [] for unknown fields).
- */
-export function getEnumValues(field: string): string[] {
-  return ENUM_CATALOG[field]?.values ?? [];
+// Provider order follows distributionmeta.go. Omit add-ons skipped by KWOK
+// (applyDistributionSpecOverrides) or configured by eksctl in eks.yaml.
+const distributionChoices: Record<string, Record<string, string[]>> = {
+  Vanilla: { provider: ["Docker", "Hetzner", "Kubernetes"] },
+  K3s: { provider: ["Docker", "Hetzner", "Kubernetes"] },
+  Talos: { provider: ["Docker", "Hetzner", "Omni", "Kubernetes"] },
+  VCluster: { provider: ["Docker", "Kubernetes"] },
+  KWOK: {
+    provider: ["Docker", "Kubernetes"],
+    cni: ["Default"],
+    csi: ["Default", "Disabled"],
+    "cert-manager": ["Disabled"],
+    "policy-engine": ["None"],
+    "gitops-engine": ["None", "ArgoCD"],
+  },
+  EKS: { provider: ["AWS"], cni: ["Default"], csi: ["Default"] },
+};
+
+/** Get the values available at this step of either wizard. */
+export function getEnumValues(field: string, distribution?: string): string[] {
+  return distributionChoices[distribution ?? ""]?.[field] ?? ENUM_CATALOG[field]?.values ?? [];
 }
 
 /**

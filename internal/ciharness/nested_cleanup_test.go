@@ -18,9 +18,15 @@ printf 'kubectl %s\n' "$*" >> "$FIXTURE_CALLS"
 if [[ "${1:-}" == --context ]]; then
   if [[ "$2" != fixture-host ]]; then
     case "$2" in
-      kind-nested-vanilla|k3k-nested-k3s|vcluster-nested-vcluster|admin@nested-talos|kwok-nested-kwok) ;;
+      kind-nested-vanilla|k3k-nested-k3s|vcluster-nested-vcluster|admin@nested-talos|kwok-nested-kwok)
+        if [[ "$3 ${4:-}" == 'config view' ]]; then echo https://203.0.113.7:31234; exit 0; fi
+        ;;
       *) exit 99 ;;
     esac
+    if [[ "$3 ${4:-} ${5:-} ${6:-} ${7:-}" == '-n kube-system rollout status deployment/coredns' ]]; then
+      [[ "$FIXTURE_MODE" != pod-cuts-api-off ]] || { echo 'fixture nested API timed out' >&2; exit 1; }
+      exit 0
+    fi
     [[ "$3 ${4:-}" == 'get --raw=/readyz' ]] || exit 99
     case "$FIXTURE_MODE" in
       ready-error) echo 'fixture nested API unreachable' >&2; exit 1 ;;
@@ -224,6 +230,20 @@ func nestedFixtureTimeoutPath(t *testing.T) string {
 	return path
 }
 
+// TestNestedReadinessAsksAgainOnceAPodRuns covers #9544: the API answered right after creation and
+// stopped when the first nested pod started.
+func TestNestedReadinessAsksAgainOnceAPodRuns(t *testing.T) {
+	t.Parallel()
+
+	output, calls, err := runNestedCleanup(t, "pod-cuts-api-off")
+	require.Error(t, err, output)
+	assert.Contains(t, output, "nested API stopped answering, or no nested pod became ready")
+	assert.NotContains(t, output, "All Kubernetes provider tests passed")
+	assert.Contains(
+		t, calls, "ksail cluster delete --provider Kubernetes --name nested-vanilla --force",
+	)
+}
+
 func TestNestedReadinessRejectsUnreachableAPIDespiteInfoSuccess(t *testing.T) {
 	t.Parallel()
 
@@ -386,6 +406,7 @@ func nestedCleanupEnvironment(t *testing.T, dir, mode string) []string {
 		"PATH="+dir+string(os.PathListSeparator)+os.Getenv("PATH"),
 		"DISTRIBUTIONS=Vanilla,K3s", "TIMEOUT=1200", "CNI=", "ASSERT_K3K_SERVER_CREATOR=false",
 		"DOCKERHUB_USERNAME=", "DOCKERHUB_TOKEN=", "GHCR_USERNAME=", "GHCR_TOKEN=",
+		"HCLOUD_TOKEN=",
 		"FIXTURE_MODE="+mode, "FIXTURE_CALLS="+filepath.Join(dir, "calls"),
 		"FIXTURE_LOG_DIR="+filepath.Join(dir, "logs"),
 	)

@@ -16,13 +16,13 @@ Aliases:
 
 Examples:
   # Create a priority class named high-priority
-  kubectl create priorityclass high-priority --value=1000 --description="high priority"
+  ksail workload create priorityclass high-priority --value=1000 --description="high priority"
   
   # Create a priority class named default-priority that is considered as the global default priority
-  kubectl create priorityclass default-priority --value=1000 --global-default=true --description="default priority"
+  ksail workload create priorityclass default-priority --value=1000 --global-default=true --description="default priority"
   
   # Create a priority class named high-priority that cannot preempt pods with lower priority
-  kubectl create priorityclass high-priority --value=1000 --description="high priority" --preemption-policy="Never"
+  ksail workload create priorityclass high-priority --value=1000 --description="high priority" --preemption-policy="Never"
 
 Flags:
       --allow-missing-template-keys[=true|false]   If true, ignore any errors in templates when a field or map key is missing in the template. Only applies to golang and jsonpath output formats. (default true)

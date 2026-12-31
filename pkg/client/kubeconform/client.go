@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"strings"
 	"time"
@@ -56,16 +57,24 @@ type Client struct {
 	registryBaseURL string
 	// downloads lets validations that run at the same time share one download.
 	downloads singleflight.Group
+	// schemaHTTP downloads the schemas.
+	schemaHTTP *http.Client
+	// schemaDownloadLimit is how long one schema download may take.
+	schemaDownloadLimit time.Duration
+	// slowServers lets all validations leave a server alone that takes too long.
+	slowServers slowServers
 }
 
 // NewClient creates a new kubeconform client.
 func NewClient() *Client {
 	return &Client{
-		maxRetryAttempts: defaultValidateMaxRetryAttempts,
-		retryBaseWait:    defaultValidateRetryBaseWait,
-		retryMaxWait:     defaultValidateRetryMaxWait,
-		catalogBaseURL:   catalogBaseURL,
-		registryBaseURL:  registryBaseURL,
+		maxRetryAttempts:    defaultValidateMaxRetryAttempts,
+		retryBaseWait:       defaultValidateRetryBaseWait,
+		retryMaxWait:        defaultValidateRetryMaxWait,
+		catalogBaseURL:      catalogBaseURL,
+		registryBaseURL:     registryBaseURL,
+		schemaHTTP:          newSchemaHTTPClient(),
+		schemaDownloadLimit: defaultSchemaDownloadLimit,
 	}
 }
 
@@ -160,6 +169,8 @@ func (c *Client) validateData(
 		if ctx.Err() != nil {
 			return fmt.Errorf("%w", ctx.Err())
 		}
+
+		opts.Unchecked.add(results, opts.SkipKinds)
 
 		return c.processResults(results, opts.Attribution)
 	})
@@ -304,6 +315,8 @@ type ValidationOptions struct {
 	// a multi-layer render points at the originating layer. A nil map (the default)
 	// disables attribution and leaves failure messages unchanged.
 	Attribution map[string]string
+	// Unchecked optionally collects the resources that were skipped because no schema was found.
+	Unchecked *UncheckedResources
 }
 
 // Refreshing reports whether these options belong to an explicit schema refresh session.

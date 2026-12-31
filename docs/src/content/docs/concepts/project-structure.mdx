@@ -5,7 +5,7 @@ description: How a KSail project grows from a flat k8s/ directory into a layered
 
 import { FileTree } from "@astrojs/starlight/components";
 
-`ksail project init` scaffolds a deliberately simple project. As you add environments — a local cluster,
+`ksail project init` scaffolds a simple project by default. Use `ksail project init --multi-cluster local` to start with a base and a local overlay. As you add environments — a local cluster,
 a staging cluster, production on a different provider — that flat layout grows into a **layered Kustomize
 repository**. This page explains the recommended layout and why it's shaped the way it is, so you can grow
 into it instead of rearchitecting later.
@@ -17,6 +17,10 @@ into it instead of rearchitecting later.
 - my-project/
   - ksail.yaml cluster config (distribution, provider, GitOps, registries)
   - kind.yaml native distribution config
+  - kind/
+    - mirrors/ registry mirror settings, one folder per registry
+  - .devcontainer/
+    - devcontainer.json skip it with `--no-devcontainer`
   - k8s/
     - kustomization.yaml
     - … your manifests
@@ -75,8 +79,7 @@ spec:
 
 ## The reconciliation order
 
-The cluster overlay wires up a chain of Flux Kustomizations that reconcile **in dependency order**, each
-waiting for the previous to be ready:
+For Flux, define a Kustomization for each stage. Use `spec.dependsOn` to link each stage to the previous one and `spec.wait: true` to wait for its resources to become ready.
 
 ```mermaid
 flowchart TD
@@ -100,8 +103,7 @@ override in `clusters/prod/` stays scoped to production.
 - **Provider portability** — swapping Docker for a cloud provider is an overlay change, not a rewrite.
 - **Safe blast radius** — a change to a base is visible everywhere on the next reconcile; a change to a
   cluster overlay is contained.
-- **Same commands everywhere** — every environment is still just `ksail --config <file> workload
-  push`/`reconcile`.
+- **Same commands everywhere** — run `ksail --config <file> workload push` and then `ksail --config <file> workload reconcile`.
 
 ## Related
 

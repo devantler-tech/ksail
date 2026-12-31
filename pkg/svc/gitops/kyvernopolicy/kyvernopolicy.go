@@ -7,8 +7,10 @@
 //
 // Scope: admission mutate and validate rules of kyverno.io/v1 ClusterPolicy and Policy, and the
 // validations of CEL-based policies.kyverno.io ValidatingPolicy and
-// NamespacedValidatingPolicy (see CELEngine). Other policies.kyverno.io kinds
-// are not evaluated here; the mutating ones are reported by name.
+// NamespacedValidatingPolicy with their policies.kyverno.io PolicyExceptions (see
+// CELEngine). Other policies.kyverno.io kinds are not evaluated here; the mutating
+// ones are reported by name. Classic PolicyExceptions with resource-only matching
+// apply to the rules they name.
 package kyvernopolicy
 
 import (
@@ -50,7 +52,7 @@ const (
 var errDecodePolicy = errors.New("decode Kyverno policy")
 
 // Violation reports one policy rule failing, or erroring, against one
-// document.
+// document, or an exception exempting the document from the policy.
 type Violation struct {
 	// Policy is the policy's name; namespaced policies are prefixed with
 	// their namespace.
@@ -74,6 +76,9 @@ type Violation struct {
 	// UnknownNamespace identifies an offline namespace-context limitation, so
 	// callers can group repeated warnings without grouping actual failures.
 	UnknownNamespace string
+	// ExemptedBy names the PolicyException that exempts the document from the
+	// policy or named rule, so that policy or rule was not applied to it.
+	ExemptedBy string
 }
 
 // IsPolicy reports whether doc is a Kyverno policy this package evaluates.
@@ -156,6 +161,19 @@ type engineOptions struct {
 	apiCallResponses  APICallResponses
 	observedResources bool
 	unapplied         []map[string]any
+	classicExceptions classicExceptionSelector
+}
+
+// WithClassicPolicyExceptions supplies validated classic exceptions that can be
+// matched from the resource alone. The caller reports the unsupported inputs.
+func WithClassicPolicyExceptions(exceptions []*kyvernov2.PolicyException) EngineOption {
+	return func(options *engineOptions) {
+		for _, exception := range exceptions {
+			if ClassicExceptionLimitation(exception) == "" {
+				options.classicExceptions = append(options.classicExceptions, exception)
+			}
+		}
+	}
 }
 
 // WithUnappliedPolicies names the policies.kyverno.io mutating policies that also act on
@@ -210,6 +228,11 @@ func NewEngine(
 		contextLoader = apiCallFixtureLoaderFactory(options.apiCallResponses)
 	}
 
+	var exceptionSelector engineapi.PolicyExceptionSelector
+	if len(options.classicExceptions) > 0 {
+		exceptionSelector = options.classicExceptions
+	}
+
 	return &Engine{
 		validating:      validating,
 		mutating:        mutating,
@@ -227,7 +250,7 @@ func NewEngine(
 			nil,
 			imageverifycache.DisabledImageVerifyCache(),
 			contextLoader,
-			nil,
+			exceptionSelector,
 			&isCluster,
 		),
 	}
@@ -351,7 +374,13 @@ func (e *Engine) EvaluateAdmission(
 
 		if policyContext != nil {
 			response := e.engine.Validate(ctx, policyContext)
-			violations = append(violations, collect(ctx, policy, response)...)
+
+			results := collect(ctx, policy, response)
+			if admissionInfo == nil {
+				warnUnknownRequesterExclusions(policyContext, results)
+			}
+
+			violations = append(violations, results...)
 		}
 	}
 
@@ -754,7 +783,7 @@ func collect(
 	errorBlocking := enforcing(policy.GetSpec()) &&
 		policy.GetSpec().GetFailurePolicy(ctx) == kyvernov1.Fail
 
-	var violations []Violation
+	violations := classicExemptions(policyName(policy), response)
 
 	for i := range response.PolicyResponse.Rules {
 		rule := &response.PolicyResponse.Rules[i]

@@ -98,6 +98,11 @@ func (p *Provisioner) selectHetznerNetwork(
 ) (*hcloud.Network, error) {
 	binding, prepared := hetzner.BootstrapResourcesFromContext(ctx)
 	if !prepared {
+		err := hetzner.CheckNetworkName(p.hetznerOpts.NetworkName, clusterName)
+		if err != nil {
+			return nil, fmt.Errorf("check network name: %w", err)
+		}
+
 		network, err := hzProvider.EnsureNetwork(ctx, clusterName, p.hetznerOpts.NetworkCIDR)
 		if err != nil {
 			return nil, fmt.Errorf("ensure network: %w", err)
@@ -1430,14 +1435,9 @@ func (p *Provisioner) createHetznerCluster(ctx context.Context, clusterName stri
 
 	_, _ = fmt.Fprintf(p.logWriter, "Creating Talos cluster %q on Hetzner Cloud...\n", clusterName)
 
-	// Check if cluster already exists
-	exists, err := hzProvider.NodesExist(ctx, clusterName)
+	err = p.checkNewHetznerCluster(ctx, hzProvider, clusterName)
 	if err != nil {
-		return fmt.Errorf("failed to check if cluster exists: %w", err)
-	}
-
-	if exists {
-		return fmt.Errorf("%w: %s", ErrClusterAlreadyExists, clusterName)
+		return err
 	}
 
 	snapshotImageID, err := p.ensureSnapshotImage(ctx, clusterName)
@@ -1483,6 +1483,43 @@ func (p *Provisioner) createHetznerCluster(ctx context.Context, clusterName stri
 	return nil
 }
 
+// checkNewHetznerCluster refuses a cluster before anything is made for it, such as a paid snapshot.
+func (p *Provisioner) checkNewHetznerCluster(
+	ctx context.Context,
+	hzProvider *hetzner.Provider,
+	clusterName string,
+) error {
+	err := hetzner.CheckNetworkName(p.hetznerOpts.NetworkName, clusterName)
+	if err != nil {
+		return fmt.Errorf("check network name: %w", err)
+	}
+
+	exists, err := hzProvider.NodesExist(ctx, clusterName)
+	if err != nil {
+		return fmt.Errorf("failed to check if cluster exists: %w", err)
+	}
+
+	if exists {
+		return fmt.Errorf("%w: %s", ErrClusterAlreadyExists, clusterName)
+	}
+
+	return nil
+}
+
+// hetznerSnapshotSchematic returns the schematic that enables managed snapshot boot.
+func (p *Provisioner) hetznerSnapshotSchematic() string {
+	if p.snapshotManager == nil || p.talosOpts == nil {
+		return ""
+	}
+
+	schematicID := strings.TrimSpace(p.talosOpts.SchematicID)
+	if schematicID == "" && p.talosConfigs != nil {
+		return p.talosConfigs.SchematicID()
+	}
+
+	return schematicID
+}
+
 // ensureSnapshotImage ensures a Talos snapshot image exists when a schematic ID is configured.
 // It returns the snapshot image ID (0 when snapshot boot is not configured).
 // The schematic ID can come from either:
@@ -1493,22 +1530,12 @@ func (p *Provisioner) ensureSnapshotImage(ctx context.Context, clusterName strin
 		return p.preparedSnapshotImage(ctx, clusterName, binding)
 	}
 
-	if p.snapshotManager == nil || p.talosOpts == nil {
-		return 0, nil
-	}
-
-	schematicID := strings.TrimSpace(p.talosOpts.SchematicID)
-	version := strings.TrimSpace(p.talosOpts.Version)
-
-	// Fall back to auto-computed schematic from extensions
-	if schematicID == "" && p.talosConfigs != nil {
-		schematicID = p.talosConfigs.SchematicID()
-	}
-
+	schematicID := p.hetznerSnapshotSchematic()
 	if schematicID == "" {
 		return 0, nil
 	}
 
+	version := strings.TrimSpace(p.talosOpts.Version)
 	if version == "" {
 		return 0, ErrSchematicRequiresVersion
 	}

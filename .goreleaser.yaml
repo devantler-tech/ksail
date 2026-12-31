@@ -56,6 +56,14 @@ archives:
         dst: completions
         strip_parent: true
 
+# Scoop installs KSail on Windows from this file. It is attached to the release below, so no list of our
+# own is needed: https://github.com/devantler-tech/ksail/releases/latest/download/ksail.json
+scoops:
+  - homepage: "https://ksail.devantler.tech"
+    description: "Create Kubernetes clusters and run workloads on them with one tool."
+    license: "PolyForm-Shield-1.0.0"
+    skip_upload: true
+
 dockers_v2:
   - images:
       - "ghcr.io/devantler-tech/ksail"
@@ -143,6 +151,8 @@ release:
     - glob: ./charts/ksail-operator/crds/*.yaml
     # Stable one-line installer for Linux and macOS release archives.
     - glob: ./install.sh
+    # Lets Scoop on Windows install and update KSail from this release.
+    - glob: ./dist/scoop/ksail.json
   footer: |
     ## Versions without a release
 
@@ -169,6 +179,12 @@ release:
 
     ```bash
     curl -fsSL https://github.com/devantler-tech/ksail/releases/latest/download/install.sh | sh
+    ```
+
+    **Scoop** (Windows):
+
+    ```powershell
+    scoop install https://github.com/devantler-tech/ksail/releases/latest/download/ksail.json
     ```
 
     **Download Binary**: Choose your platform from the assets above

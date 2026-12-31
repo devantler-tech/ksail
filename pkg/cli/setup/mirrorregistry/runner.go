@@ -174,6 +174,9 @@ func collectExistingMirrorSpecs(
 		existingHosts[spec.Host] = true
 	}
 
+	// The entry for the local registry is no mirror of a public registry, so it needs no container.
+	existingHosts[localRegistryAddress(clusterCfg)] = true
+
 	for _, host := range talosConfig.ExtractMirrorHosts() {
 		if !existingHosts[host] {
 			existingSpecs = append(existingSpecs, registry.MirrorSpec{
@@ -199,6 +202,11 @@ func newRegistryHandlers(
 	clusterCfg := stageCtx.ClusterCfg
 	mirrorSpecs := stageCtx.MirrorSpecs
 
+	// Kind and vCluster nodes get the entry for the local registry when they run, also when the
+	// user turned the mirrors off.
+	configuresLocalRegistry := role == RolePostClusterConnect &&
+		localRegistryAddress(clusterCfg) != ""
+
 	bind := func(action ActionFunc) func(context.Context, dockerclient.Client) error {
 		if action == nil {
 			return nil
@@ -212,7 +220,8 @@ func newRegistryHandlers(
 	return map[v1alpha1.Distribution]Handler{
 		v1alpha1.DistributionVanilla: {
 			Prepare: func() bool {
-				return PrepareKindConfigWithMirrors(clusterCfg, stageCtx.KindConfig, mirrorSpecs)
+				return configuresLocalRegistry ||
+					PrepareKindConfigWithMirrors(clusterCfg, stageCtx.KindConfig, mirrorSpecs)
 			},
 			Action: bind(actions[v1alpha1.DistributionVanilla]),
 		},
@@ -241,7 +250,8 @@ func newRegistryHandlers(
 		},
 		v1alpha1.DistributionVCluster: {
 			Prepare: func() bool {
-				return PrepareVClusterConfigWithMirrors(clusterCfg, mirrorSpecs)
+				return configuresLocalRegistry ||
+					PrepareVClusterConfigWithMirrors(clusterCfg, mirrorSpecs)
 			},
 			Action: bind(actions[v1alpha1.DistributionVCluster]),
 		},

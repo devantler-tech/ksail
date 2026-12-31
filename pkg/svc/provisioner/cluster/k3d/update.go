@@ -2,6 +2,7 @@ package k3dprovisioner
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -16,6 +17,7 @@ import (
 	"github.com/devantler-tech/ksail/v7/pkg/svc/provisioner/cluster/clustererr"
 	"github.com/devantler-tech/ksail/v7/pkg/svc/provisioner/cluster/clusterupdate"
 	nodecommand "github.com/k3d-io/k3d/v5/cmd/node"
+	k3dtypes "github.com/k3d-io/k3d/v5/pkg/types"
 )
 
 const (
@@ -30,7 +32,8 @@ const (
 //   - Adding/removing worker (agent) nodes via k3d node commands
 //   - Registry configuration updates via registries.yaml
 //
-// It does NOT support adding/removing server (control-plane) nodes after creation.
+// It does NOT support adding/removing server (control-plane) nodes after creation. DiffConfig
+// reports a different number of them as a notice.
 func (k *Provisioner) Update(
 	ctx context.Context,
 	name string,
@@ -47,7 +50,7 @@ func (k *Provisioner) Update(
 
 	clusterName := k.resolveName(name)
 
-	err := k.applyWorkerScaling(ctx, clusterName, result)
+	err := k.applyWorkerScaling(ctx, clusterName, opts.Force, result)
 	if err != nil {
 		return result, fmt.Errorf("failed to scale workers: %w", err)
 	}
@@ -57,7 +60,9 @@ func (k *Provisioner) Update(
 
 // DiffConfig computes the differences between current and desired configurations.
 // For K3d, agent count is compared between the current running state and the
-// desired SimpleConfig, while server count changes are classified as recreate-required.
+// desired SimpleConfig. K3d cannot change the server count, so a different one is a notice. It never
+// asks for a new cluster: the servers may come from "cluster create --control-planes", which no file
+// records, and a recreation would delete the cluster's data (#9362).
 func (k *Provisioner) DiffConfig(
 	ctx context.Context,
 	name string,
@@ -65,7 +70,8 @@ func (k *Provisioner) DiffConfig(
 ) (*clusterupdate.UpdateResult, error) {
 	result := clusterupdate.NewEmptyUpdateResult()
 
-	if k.simpleCfg == nil {
+	// A nested K3s cluster can expose this method without a Docker provisioner.
+	if k == nil || k.simpleCfg == nil {
 		return result, nil
 	}
 
@@ -77,6 +83,11 @@ func (k *Provisioner) DiffConfig(
 		return result, fmt.Errorf("failed to count running nodes: %w", err)
 	}
 
+	// Every K3d cluster has a server. Without one, there is no cluster to compare with.
+	if runningServers == 0 {
+		return result, nil
+	}
+
 	desiredAgents := k.simpleCfg.Agents
 	desiredServers := k.simpleCfg.Servers
 
@@ -85,15 +96,16 @@ func (k *Provisioner) DiffConfig(
 		desiredServers = 1
 	}
 
-	// Server (control-plane) changes require recreate — K3d does not support scaling servers
 	if runningServers != desiredServers {
-		result.RecreateRequired = append(result.RecreateRequired, clusterupdate.Change{
-			Field:    "k3d.servers",
-			OldValue: strconv.Itoa(runningServers),
-			NewValue: strconv.Itoa(desiredServers),
-			Category: clusterupdate.ChangeCategoryRecreateRequired,
-			Reason:   "K3d does not support adding/removing server (control-plane) nodes after creation",
-		})
+		result.Notices = append(result.Notices, fmt.Sprintf(
+			"the cluster has a different number of control planes: %d are running, but the project "+
+				"asks for %d. K3d cannot add or remove control planes, so KSail does not change "+
+				"them. To keep them, set 'servers: %d' in k3d.yaml. To change them, run 'ksail "+
+				"cluster delete' and 'ksail cluster create', which deletes the cluster's data",
+			runningServers,
+			desiredServers,
+			runningServers,
+		))
 	}
 
 	// Agent (worker) changes are in-place — K3d supports scaling agents
@@ -112,10 +124,12 @@ func (k *Provisioner) DiffConfig(
 
 // applyWorkerScaling handles adding or removing K3d agent nodes.
 // It reads the desired count from simpleCfg and compares to running agents
-// then uses k3d node create/delete commands to converge.
+// then uses k3d node create/delete commands to converge. With force, pods are moved off a
+// removed worker without regard to PodDisruptionBudgets.
 func (k *Provisioner) applyWorkerScaling(
 	ctx context.Context,
 	clusterName string,
+	force bool,
 	result *clusterupdate.UpdateResult,
 ) error {
 	if k.simpleCfg == nil {
@@ -137,7 +151,7 @@ func (k *Provisioner) applyWorkerScaling(
 	if delta > 0 {
 		err = k.addAgentNodes(ctx, clusterName, delta, result)
 	} else {
-		err = k.removeAgentNodes(ctx, clusterName, -delta, result)
+		err = k.removeAgentNodes(ctx, clusterName, -delta, force, result)
 	}
 
 	return err
@@ -157,26 +171,13 @@ func (k *Provisioner) addAgentNodes(
 		return fmt.Errorf("failed to list agent nodes: %w", err)
 	}
 
+	image := ""
+	if k.simpleCfg != nil {
+		image = k.simpleCfg.Image
+	}
+
 	for _, nodeName := range agentNodeNames(existing, clusterName, count) {
-		args := []string{
-			nodeName,
-			"--cluster", clusterName,
-			"--role", roleAgent,
-			"--wait",
-		}
-
-		if k.simpleCfg != nil && k.simpleCfg.Image != "" {
-			args = append(args, "--image", k.simpleCfg.Image)
-		}
-
-		nodeRunner := runner.NewCobraCommandRunner(io.Discard, io.Discard)
-		cmd := nodecommand.NewCmdNodeCreate()
-
-		runErr := k.runK3dSafely(func() error {
-			_, e := nodeRunner.Run(ctx, cmd, args)
-
-			return e //nolint:wrapcheck // wrapped below
-		})
+		runErr := k.createAgent(ctx, clusterName, nodeName, image)
 		if runErr != nil {
 			result.FailedChanges = append(result.FailedChanges, clusterupdate.Change{
 				Field:  fieldK3dAgents,
@@ -197,11 +198,28 @@ func (k *Provisioner) addAgentNodes(
 	return nil
 }
 
+// createAgent is the add-only step shared by CLI scaling and operator repair.
+func (k *Provisioner) createAgent(ctx context.Context, clusterName, nodeName, image string) error {
+	args := []string{nodeName, "--cluster", clusterName, "--role", roleAgent, "--wait"}
+	if image != "" {
+		args = append(args, "--image", image)
+	}
+
+	cmd := nodecommand.NewCmdNodeCreate()
+
+	return k.runK3dSafely(func() error {
+		_, err := k.nodeRunner.Run(ctx, cmd, args)
+
+		return err //nolint:wrapcheck // The caller identifies the operation.
+	})
+}
+
 // removeAgentNodes removes agent nodes from the cluster (highest-index first).
 func (k *Provisioner) removeAgentNodes(
 	ctx context.Context,
 	clusterName string,
 	count int,
+	force bool,
 	result *clusterupdate.UpdateResult,
 ) error {
 	agents, err := k.listAgentNodes(ctx, clusterName)
@@ -217,21 +235,14 @@ func (k *Provisioner) removeAgentNodes(
 	for i := len(agents) - 1; i >= len(agents)-count; i-- {
 		nodeName := agents[i]
 
-		nodeRunner := runner.NewCobraCommandRunner(io.Discard, io.Discard)
-		cmd := nodecommand.NewCmdNodeDelete()
-
-		err := k.runK3dSafely(func() error {
-			_, e := nodeRunner.Run(ctx, cmd, []string{nodeName})
-
-			return e //nolint:wrapcheck // wrapped below
-		})
+		err := k.removeAgentNode(ctx, clusterName, nodeName, force)
 		if err != nil {
 			result.FailedChanges = append(result.FailedChanges, clusterupdate.Change{
 				Field:  fieldK3dAgents,
-				Reason: fmt.Sprintf("failed to delete agent node %s: %v", nodeName, err),
+				Reason: fmt.Sprintf("failed to remove agent node %s: %v", nodeName, err),
 			})
 
-			return fmt.Errorf("failed to delete agent node %s: %w", nodeName, err)
+			return fmt.Errorf("failed to remove agent node %s: %w", nodeName, err)
 		}
 
 		result.AppliedChanges = append(result.AppliedChanges, clusterupdate.Change{
@@ -250,7 +261,7 @@ func (k *Provisioner) countRunningNodes(
 	ctx context.Context,
 	clusterName string,
 ) (int, int, error) {
-	nodes, err := k.listClusterNodes(ctx, clusterName)
+	nodes, err := k.listNodes(ctx, clusterName)
 	if err != nil {
 		return 0, 0, err
 	}
@@ -343,7 +354,9 @@ func (k *Provisioner) listClusterNodes(
 	return parseClusterNodes(strings.TrimSpace(buf.String()), clusterName)
 }
 
-// parseClusterNodes parses JSON node list output and filters to cluster-specific nodes.
+// parseClusterNodes parses JSON node list output and filters to the cluster's nodes. The label that k3d
+// sets on every node decides. A name can't: "k3d-dev-" also starts the nodes of a cluster "dev-lab", and
+// k3d names a node that KSail adds "k3d-k3d-dev-agent-1-0".
 func parseClusterNodes(output, clusterName string) ([]nodeInfo, error) {
 	if output == "" {
 		return nil, nil
@@ -352,7 +365,7 @@ func parseClusterNodes(output, clusterName string) ([]nodeInfo, error) {
 	var allNodes []struct {
 		Name   string            `json:"name"`
 		Role   string            `json:"role"`
-		Labels map[string]string `json:"labels"`
+		Labels map[string]string `json:"runtimeLabels"`
 	}
 
 	err := json.Unmarshal([]byte(output), &allNodes)
@@ -360,13 +373,10 @@ func parseClusterNodes(output, clusterName string) ([]nodeInfo, error) {
 		return nil, fmt.Errorf("failed to parse node list: %w", err)
 	}
 
-	// Filter to nodes belonging to this cluster based on name prefix
-	prefix := "k3d-" + clusterName + "-"
-
 	var nodes []nodeInfo
 
 	for _, n := range allNodes {
-		if strings.HasPrefix(strings.TrimPrefix(n.Name, "/"), prefix) {
+		if n.Labels[k3dtypes.LabelClusterName] == clusterName {
 			nodes = append(nodes, nodeInfo{
 				Name: strings.TrimPrefix(n.Name, "/"),
 				Role: n.Role,
@@ -377,16 +387,22 @@ func parseClusterNodes(output, clusterName string) ([]nodeInfo, error) {
 	return nodes, nil
 }
 
-// listAgentNodes returns the names of all agent nodes for the cluster, sorted by name.
+// listAgentNodes returns the names of all agent nodes for the cluster, in the order of their numbers.
 func (k *Provisioner) listAgentNodes(
 	ctx context.Context,
 	clusterName string,
 ) ([]string, error) {
-	nodes, err := k.listClusterNodes(ctx, clusterName)
+	nodes, err := k.listNodes(ctx, clusterName)
 	if err != nil {
 		return nil, err
 	}
 
+	return agentNames(nodes, clusterName), nil
+}
+
+// agentNames returns the names of the agent nodes in the order of their numbers, so the end of the list
+// is what was added last. Nodes that KSail did not number come first, so an update removes them last.
+func agentNames(nodes []nodeInfo, clusterName string) []string {
 	var agents []string
 
 	for _, n := range nodes {
@@ -395,9 +411,38 @@ func (k *Provisioner) listAgentNodes(
 		}
 	}
 
-	slices.Sort(agents)
+	index := func(name string) int {
+		number, err := strconv.Atoi(
+			strings.TrimPrefix(numberedAgentName(name, clusterName), agentNamePrefix(clusterName)),
+		)
+		if err != nil {
+			return -1
+		}
 
-	return agents, nil
+		return number
+	}
+
+	slices.SortFunc(agents, func(a, b string) int {
+		return cmp.Or(cmp.Compare(index(a), index(b)), strings.Compare(a, b))
+	})
+
+	return agents
+}
+
+// agentNamePrefix is what comes before the number in the names of a cluster's agent nodes.
+func agentNamePrefix(clusterName string) string {
+	return fmt.Sprintf("k3d-%s-agent-", clusterName)
+}
+
+// numberedAgentName returns the name that KSail gave an agent node. k3d adds a prefix and a number of its
+// own to a node that is added to a running cluster: "k3d-dev-agent-1" becomes "k3d-k3d-dev-agent-1-0".
+func numberedAgentName(nodeName, clusterName string) string {
+	added, isAdded := strings.CutPrefix(nodeName, "k3d-"+agentNamePrefix(clusterName))
+	if !isAdded {
+		return nodeName
+	}
+
+	return agentNamePrefix(clusterName) + strings.TrimSuffix(added, "-0")
 }
 
 // agentNodeNames returns the names for `count` new agent nodes, reclaiming the
@@ -408,12 +453,17 @@ func (k *Provisioner) listAgentNodes(
 // batch-offset scheme, which double-counted (and so skipped indices) once a
 // freshly created node became visible to the next list call.
 func agentNodeNames(existing []string, clusterName string, count int) []string {
-	prefix := fmt.Sprintf("k3d-%s-agent-", clusterName)
-	indices := clusterupdate.AvailableNodeIndices(existing, prefix, 0, count)
+	numbered := make([]string, len(existing))
+	for i, name := range existing {
+		numbered[i] = numberedAgentName(name, clusterName)
+	}
+
+	prefix := agentNamePrefix(clusterName)
+	indices := clusterupdate.AvailableNodeIndices(numbered, prefix, 0, count)
 
 	names := make([]string, len(indices))
 	for i, index := range indices {
-		names[i] = fmt.Sprintf("k3d-%s-agent-%d", clusterName, index)
+		names[i] = prefix + strconv.Itoa(index)
 	}
 
 	return names

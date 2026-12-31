@@ -169,6 +169,11 @@ func (p *Provider) DeletePlacementGroupForTest(ctx context.Context, clusterName 
 	return p.deletePlacementGroup(ctx, clusterName)
 }
 
+// DeleteFirewallAndLockForTest exports deleteFirewallAndLock for testing.
+func (p *Provider) DeleteFirewallAndLockForTest(ctx context.Context, clusterName string) error {
+	return p.deleteFirewallAndLock(ctx, clusterName)
+}
+
 // DeleteFirewallForTest exports deleteFirewallWithRetry for testing.
 func (p *Provider) DeleteFirewallForTest(ctx context.Context, clusterName string) error {
 	return p.deleteFirewallWithRetry(ctx, clusterName)

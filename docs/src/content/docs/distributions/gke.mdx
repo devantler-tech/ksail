@@ -3,7 +3,7 @@ title: GKE
 description: Deploy managed Kubernetes clusters on Google Kubernetes Engine with KSail using a declarative cluster specification.
 ---
 
-KSail supports [Google Kubernetes Engine (GKE)](https://cloud.google.com/kubernetes-engine) as a managed Kubernetes distribution via the Google Cloud SDK. A declarative `gke.yaml` cluster specification defines the cluster shape; KSail provisions it and manages its lifecycle with the same commands used for local clusters.
+KSail supports [Google Kubernetes Engine (GKE)](https://cloud.google.com/kubernetes-engine) through the GKE API. Define the cluster in `gke.yaml` and use the same commands as for a local cluster.
 
 GKE is the only distribution that uses the [GCP provider](/providers/gcp/). It is a cloud distribution — local mirror registries and local registry containers are not supported.
 
@@ -28,6 +28,8 @@ For local development and testing, consider the [Vanilla](/distributions/vanilla
 
 ## Quick Start
 
+Start with the [GCP prerequisites](/providers/gcp/#prerequisites).
+
 ### 1. Initialize a GKE Project
 
 ```bash
@@ -42,7 +44,8 @@ ksail project init \
 
 This generates:
 - `ksail.yaml` — KSail cluster configuration
-- `k8s/kustomization.yaml` — directory for Kubernetes manifests
+- `k8s/kustomization.yaml` — list of Kubernetes manifests
+- `.devcontainer/devcontainer.json` — development container settings
 
 No `gke.yaml` is scaffolded — you author it when creating a cluster (see below).
 
@@ -81,15 +84,15 @@ See the [GCP provider guide](/providers/gcp/) for the full credential and enviro
 | `ksail cluster create` | Provisions the cluster from `gke.yaml` and waits for completion   |
 | `ksail cluster delete` | Deletes the cluster                                               |
 | `ksail cluster stop`   | Scales all node pools to zero to halt node costs                  |
-| `ksail cluster start`  | Restores node pools to their configured size                      |
-| `ksail cluster list`   | Lists clusters (searches all locations when no location is set)   |
-| `ksail cluster info`   | Shows cluster details                                             |
+| `ksail cluster start`  | Resizes each pool to its initial node count, with a minimum of one |
+| `ksail cluster list --provider GCP` | Lists clusters in the configured location, or all locations if unset |
+| `ksail cluster info`   | Shows available Kubernetes API details. The GCP provider reports status as unknown. |
 
 ## Limitations
 
 - Cloud distribution — local Docker containers (mirrors, registries) are inaccessible from the cluster
 - Only one provider is supported: **GCP**
-- The control plane keeps running (and billing) while node pools are stopped — use `ksail cluster delete` to stop all charges
+- The control plane keeps running while node pools are stopped. After `ksail cluster delete`, check for separately billed resources such as disks.
 
 ## Related
 

@@ -12,6 +12,7 @@ import (
 	"github.com/devantler-tech/ksail/v7/internal/buildmeta"
 	"github.com/devantler-tech/ksail/v7/pkg/cli/clusterapi"
 	"github.com/devantler-tech/ksail/v7/pkg/svc/clusterdiscovery"
+	"github.com/devantler-tech/ksail/v7/pkg/svc/credentials"
 	"github.com/devantler-tech/ksail/v7/pkg/webui"
 	"github.com/devantler-tech/ksail/v7/pkg/webui/api"
 )
@@ -47,15 +48,12 @@ func NewServer() *api.Server {
 	// environment resolution when the store or settings file is unavailable), and expose the Settings
 	// page so credentials can be configured without shell env — important for a Dock/Finder-launched
 	// desktop app, which does not inherit the shell environment.
-	manager, secureStorageAvailable := newCredentialManager()
+	manager, store := newCredentialManager(credentials.DetectStore, storeAnswerLimit)
 	if manager != nil {
 		service.UseCredentials(manager)
 
 		server.AWSSSORenewalEnabled = func() bool { return manager.AppSettings().AWSSSORenewal }
-		server.Settings = settingsService{
-			manager:                manager,
-			secureStorageAvailable: secureStorageAvailable,
-		}
+		server.Settings = settingsService{manager: manager, store: store}
 	}
 
 	return server

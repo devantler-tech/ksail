@@ -45,6 +45,18 @@ func (c *Installer) ValuesDrifted(ctx context.Context) (bool, error) {
 	return c.valuesBase(client, spec).ValuesDrifted(ctx)
 }
 
+// StoppedWorkloads returns the workloads of the installed Cilium release that are gone or scaled to
+// 0, see [helmutil.Base.StoppedWorkloads].
+func (c *Installer) StoppedWorkloads(ctx context.Context) ([]string, error) {
+	client, err := c.GetClient()
+	if err != nil {
+		return nil, fmt.Errorf("cilium workloads client: %w", err)
+	}
+
+	//nolint:wrapcheck // helmutil already wraps with the component name
+	return c.valuesBase(client, c.chartSpec()).StoppedWorkloads(ctx)
+}
+
 // valuesBase wraps the chart spec Install uses, so the comparison reads the
 // values of exactly the release Install would upgrade.
 func (c *Installer) valuesBase(client helm.Interface, spec *helm.ChartSpec) *helmutil.Base {

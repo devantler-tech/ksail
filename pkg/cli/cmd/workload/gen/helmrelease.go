@@ -214,7 +214,8 @@ func NewHelmReleaseCmd() *cobra.Command {
 		Aliases: []string{"hr"},
 		Short:   "Generate a HelmRelease resource",
 		Long: "Generate a HelmRelease resource for a given HelmRepository, " +
-			"GitRepository, Bucket, or chart reference source.",
+			"GitRepository, Bucket, or chart reference source. Use --export to print YAML. " +
+			"Applying a HelmRelease directly is not supported.",
 		Example:      helmReleaseExamples,
 		Args:         cobra.ExactArgs(1),
 		RunE:         runHelmReleaseGen,

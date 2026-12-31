@@ -7,6 +7,9 @@ import (
 	"strings"
 )
 
+// hostsFileName is the file in which containerd looks up how to reach a registry.
+const hostsFileName = "hosts.toml"
+
 // File permission constants.
 const (
 	dirPerm  = 0o750
@@ -54,7 +57,7 @@ func (m *HostsDirectoryManager) WriteHostsToml(entry MirrorEntry) (string, error
 	content := GenerateHostsToml(entry)
 
 	// Write hosts.toml file
-	hostsPath := filepath.Join(registryDir, "hosts.toml")
+	hostsPath := filepath.Join(registryDir, hostsFileName)
 
 	err = os.WriteFile(hostsPath, []byte(content), filePerm)
 	if err != nil {
@@ -126,7 +129,7 @@ func ReadExistingHostsToml(baseDir string) ([]MirrorSpec, error) {
 		}
 
 		host := entry.Name()
-		hostsFilePath := filepath.Join(baseDir, host, "hosts.toml")
+		hostsFilePath := filepath.Join(baseDir, host, hostsFileName)
 
 		// Check if hosts.toml exists
 		_, statErr := os.Stat(hostsFilePath)
@@ -155,6 +158,31 @@ func ReadExistingHostsToml(baseDir string) ([]MirrorSpec, error) {
 	}
 
 	return specs, nil
+}
+
+// HasOtherHostsConfig reports whether the folder of a registry holds something else than the one file
+// that "ksail project init" writes. It is false for a missing or an empty folder: Docker creates an
+// empty one when it mounts a path that does not exist.
+func HasOtherHostsConfig(folder, host string) bool {
+	entries, err := os.ReadDir(folder)
+	if os.IsNotExist(err) || (err == nil && len(entries) == 0) {
+		return false
+	}
+
+	if err != nil || len(entries) > 1 || entries[0].Name() != hostsFileName {
+		return true
+	}
+
+	path := filepath.Join(folder, hostsFileName)
+
+	content, err := os.ReadFile(path) //nolint:gosec // The file is only compared.
+	if err != nil {
+		return true
+	}
+
+	return string(content) != GenerateScaffoldedHostsToml(MirrorSpec{
+		Host: host, Remote: parseServerFromHostsToml(string(content)),
+	})
 }
 
 // parseServerFromHostsToml extracts the server URL from hosts.toml content.

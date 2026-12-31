@@ -15,12 +15,23 @@ operator:
   replicas: 1
   # leaderElection ensures a single active operator when running multiple replicas.
   leaderElection: true
+  # Optional existing Secret in the release namespace with an HCLOUD_TOKEN key.
+  # Use it when the operator manages nested API firewall grants on a Hetzner host.
+  hetznerTokenSecret: ""
   # dockerSocket mounts the host Docker socket for Docker-based distributions (Kind/K3d).
   # This is privileged and single-node; leave disabled and prefer VCluster/K3s in-cluster.
   dockerSocket:
     enabled: false
   metricsBindAddress: "0"
   healthProbeBindAddress: ":8081"
+  podSecurityContext:
+    seccompProfile:
+      type: RuntimeDefault
+  securityContext:
+    allowPrivilegeEscalation: false
+    runAsNonRoot: true
+    capabilities:
+      drop: [ALL]
   resources:
     requests:
       cpu: 100m

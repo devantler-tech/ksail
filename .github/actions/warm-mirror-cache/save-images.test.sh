@@ -17,6 +17,11 @@ mkdir "$work/bin"
 cat >"$work/bin/skopeo" <<'STUB'
 #!/usr/bin/env bash
 source=${*: -2:1} target=${*: -1}
+if [[ $source == *@* ]]; then
+	[[ " $* " == *" --preserve-digests "* ]] || exit 98
+else
+	[[ " $* " != *" --preserve-digests "* ]] || exit 99
+fi
 echo "$source" >>"$COPIED"
 [[ "$source" != *missing* ]] || exit 1
 target=${target#oci:}

@@ -26,7 +26,6 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
-	kubedrain "k8s.io/kubectl/pkg/drain"
 )
 
 var errUpdateApplyStepNotFoundForTest = errors.New("update apply step not found")
@@ -90,14 +89,26 @@ func (p *Provisioner) RemoveHetznerNodesForTest(
 	return p.removeHetznerNodes(ctx, clusterName, role, count, result)
 }
 
+// OutgoingWorkersForTest exposes the choice of workers a scale-down removes.
+func OutgoingWorkersForTest(
+	existing []*hcloud.Server, desiredType string, ready map[string]bool, count int,
+) []*hcloud.Server {
+	return outgoingWorkers(existing, desiredType, ready, count)
+}
+
 // RollingReplaceSingleNodeForTest exposes the destructive replacement boundary.
 func (p *Provisioner) RollingReplaceSingleNodeForTest(
-	ctx context.Context, clientset kubernetes.Interface, hzProvider *hetzner.Provider,
+	ctx context.Context, clientset kubernetes.Interface, storage dynamic.Interface,
+	hzProvider *hetzner.Provider,
 	clusterName, role string, oldServer *hcloud.Server,
 ) error {
 	return p.rollingReplaceSingleNode(
 		ctx,
-		clientset,
+		rollingReplacementClients{
+			nodes:        clientset,
+			storage:      storage,
+			retiredDisks: map[string]bool{},
+		},
 		hzProvider,
 		clusterName,
 		role,
@@ -895,17 +906,6 @@ func (p *Provisioner) SetDrainForceForTest(force bool) {
 	p.drainForce = force
 }
 
-// NewDrainHelperForTest exposes newDrainHelper for unit testing.
-func NewDrainHelperForTest(
-	ctx context.Context,
-	clientset kubernetes.Interface,
-	timeout time.Duration,
-	disableEviction bool,
-	logWriter io.Writer,
-) *kubedrain.Helper {
-	return newDrainHelper(ctx, clientset, timeout, disableEviction, logWriter)
-}
-
 // WithTalosOptsForTest sets talosOpts on the provisioner for unit testing.
 func (p *Provisioner) WithTalosOptsForTest(
 	opts *v1alpha1.OptionsTalos,
@@ -1686,4 +1686,43 @@ func (p *Provisioner) ReadAutoscalerConfigSecretForTest(
 	ctx context.Context,
 ) (*corev1.Secret, error) {
 	return p.readAutoscalerConfigSecret(ctx)
+}
+
+// LowestJoinedTalosVersionForTest exposes lowestJoinedTalosVersion for unit testing.
+func LowestJoinedTalosVersionForTest(
+	ctx context.Context,
+	clientset kubernetes.Interface,
+	servers []*hcloud.Server,
+) (string, error) {
+	return lowestJoinedTalosVersion(ctx, clientset, servers)
+}
+
+// KubernetesVersionForTest returns the Kubernetes version that new nodes start with.
+func (p *Provisioner) KubernetesVersionForTest() string {
+	return p.talosConfigs.KubernetesVersion()
+}
+
+// ErrHetznerDefaultISOTooOldForTest exposes the refusal of an outdated default ISO.
+var ErrHetznerDefaultISOTooOldForTest = errHetznerDefaultISOTooOld
+
+// CheckHetznerUpdateISOForTest exposes checkHetznerUpdateISO for unit testing.
+func (p *Provisioner) CheckHetznerUpdateISOForTest(ctx context.Context, clusterName string) error {
+	return p.checkHetznerUpdateISO(ctx, clusterName)
+}
+
+// UpdateAddsTalosNodesForTest exposes updateAddsTalosNodes for unit testing.
+func UpdateAddsTalosNodesForTest(
+	oldSpec, newSpec *v1alpha1.ClusterSpec,
+	result *clusterupdate.UpdateResult,
+) bool {
+	return updateAddsTalosNodes(oldSpec, newSpec, result)
+}
+
+// SelectHetznerNetworkForTest exposes selectHetznerNetwork for testing.
+func (p *Provisioner) SelectHetznerNetworkForTest(
+	ctx context.Context,
+	hzProvider *hetzner.Provider,
+	clusterName string,
+) (*hcloud.Network, error) {
+	return p.selectHetznerNetwork(ctx, hzProvider, clusterName)
 }

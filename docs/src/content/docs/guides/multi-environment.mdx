@@ -85,8 +85,10 @@ There is no separate "prod CLI" and no per-environment workflow to learn — `cr
        distribution: Talos
        provider: Hetzner
        gitOpsEngine: Flux
+       localRegistry:
+         registry: "user:${GHCR_TOKEN}@ghcr.io/org/platform/manifests"
        cni: Cilium
-       certManager: Enabled
+       certManager: true
        policyEngine: Kyverno
      provider:
        hetzner:
@@ -96,7 +98,8 @@ There is no separate "prod CLI" and no per-environment workflow to learn — `cr
        kustomizationFile: clusters/prod
    ```
 
-   The configs differ only where the environments genuinely differ. Everything else is shared.
+   Replace the registry path with your own. The remote cluster needs a registry it can reach.
+   For Hetzner, supply `HCLOUD_TOKEN` and follow the [provider prerequisites](/providers/hetzner/).
 
 3. ### Share one manifest tree, overlay per cluster
 
@@ -107,14 +110,16 @@ There is no separate "prod CLI" and no per-environment workflow to learn — `cr
 
    ```yaml
    # ksail.yaml
-   workload:
-     kustomizationFile: clusters/local
+   spec:
+     workload:
+       kustomizationFile: clusters/local
    ```
 
    ```yaml
    # ksail.prod.yaml
-   workload:
-     kustomizationFile: clusters/prod
+   spec:
+     workload:
+       kustomizationFile: clusters/prod
    ```
 
    This keeps shared definitions in one place while each environment stays a thin overlay. See
@@ -122,7 +127,7 @@ There is no separate "prod CLI" and no per-environment workflow to learn — `cr
 
 4. ### Keep credentials out of Git with `${VAR}`
 
-   Configs support `${VAR}` environment-variable expansion, substituted at load time. Commit the
+   KSail expands `${VAR}` in [selected fields](/configuration/declarative-configuration/) at load time. Commit the
    placeholder, supply the value from your shell or CI secret store — so a single config stays
    credential-free and safe to version-control:
 
@@ -139,7 +144,8 @@ There is no separate "prod CLI" and no per-environment workflow to learn — `cr
    ```
 
    :::tip
-   `${VAR}` defaults too — `name: "${CLUSTER_NAME:-local}"` falls back when the variable is unset.
+   In `spec.workload`, `sourceDirectory: "${WORKLOAD_DIR:-k8s}"` falls back to `k8s` when
+   `WORKLOAD_DIR` is unset. `metadata.name` stays literal.
    For secrets stored in Git, encrypt them with SOPS rather than relying on env vars; see
    [Secret Management](/guides/secret-management/).
    :::
@@ -147,7 +153,7 @@ There is no separate "prod CLI" and no per-environment workflow to learn — `cr
 5. ### Deliver and operate, per environment
 
    Every operation is the same command with a different `--config`. Provision and reconcile through
-   the GitOps loop, and gate changes offline before they reach a cluster:
+   the GitOps loop, and check changes before they reach a cluster:
 
    ```bash
    # Provision (or reconcile node config on) an environment
@@ -158,7 +164,7 @@ There is no separate "prod CLI" and no per-environment workflow to learn — `cr
    ksail --config ksail.prod.yaml workload push
    ksail --config ksail.prod.yaml workload reconcile
 
-   # Gate changes offline — no cluster required, ideal in CI
+   # Check manifests without a cluster
    ksail --config ksail.prod.yaml workload validate
    ksail --config ksail.prod.yaml workload scan
    ```
@@ -173,25 +179,27 @@ credential-free Git history keep the environments in lockstep without duplicatio
 
 ## In CI/CD
 
-CI is the same `--config` discipline. Validate and scan every environment on each pull request, then
-push and reconcile on merge — secrets arrive as masked variables that `${VAR}` expansion resolves:
+Validate and scan each environment on pull requests. To deliver to an existing production
+cluster on merge, run these steps with KSail installed and a kubeconfig for that cluster.
 
 ```yaml
-- uses: devantler-tech/ksail/.github/actions/ksail-cluster@main
-  with:
-    config: ksail.prod.yaml    # the environment-specific config
-    push: "true"               # push manifests for GitOps
-    reconcile: "true"          # trigger the reconcile step
+- name: Deliver production manifests
   env:
     GHCR_TOKEN: ${{ secrets.GHCR_TOKEN }}
+  run: |
+    ksail --config ksail.prod.yaml workload push
+    ksail --config ksail.prod.yaml workload reconcile
 ```
 
-For ephemeral test or preview clusters, combine `--config` with `--ttl` as a safety net:
+For temporary clusters in CI, run cleanup in a separate step. `--ttl` blocks until expiry
+and stops working if the process exits.
 
-```bash
-ksail --config ksail.ci.yaml cluster create --ttl 30m
-# run tests...
-ksail --config ksail.ci.yaml cluster delete
+```yaml
+- id: create
+  run: ksail --config ksail.ci.yaml cluster create
+- run: ./scripts/smoke-test.sh
+- if: always() && steps.create.outcome == 'success'
+  run: ksail --config ksail.ci.yaml cluster delete --force
 ```
 
 See [Ephemeral Clusters (--ttl)](/guides/ephemeral-clusters/) and

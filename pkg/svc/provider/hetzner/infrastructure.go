@@ -6,6 +6,7 @@ import (
 	"net"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/devantler-tech/ksail/v7/pkg/apis/cluster/v1alpha1"
 	"github.com/devantler-tech/ksail/v7/pkg/svc/provider"
@@ -172,10 +173,19 @@ func (p *Provider) ensureFirewallRules(
 	clusterName string,
 	desiredRules []hcloud.FirewallRule,
 ) (*hcloud.Firewall, error) {
-	if p.client == nil {
-		return nil, provider.ErrProviderUnavailable
-	}
+	return withFirewallRulesLock(ctx, p, clusterName+FirewallSuffix,
+		func(lock *firewallRulesLock) (*hcloud.Firewall, error) {
+			return p.ensureLockedFirewallRules(ctx, lock, clusterName, desiredRules)
+		},
+	)
+}
 
+func (p *Provider) ensureLockedFirewallRules(
+	ctx context.Context,
+	lock *firewallRulesLock,
+	clusterName string,
+	desiredRules []hcloud.FirewallRule,
+) (*hcloud.Firewall, error) {
 	firewallName := clusterName + FirewallSuffix
 
 	firewall, _, err := p.client.Firewall.GetByName(ctx, firewallName)
@@ -194,7 +204,11 @@ func (p *Provider) ensureFirewallRules(
 			)
 		}
 
-		err = p.setRulesIfChanged(ctx, firewall, desiredRules)
+		// Keep the API grants of nested clusters hosted here, so a host update does not
+		// cut them off; their sources follow the host API rule in desiredRules.
+		desiredRules = withNestedAPIGrants(desiredRules, firewall.Rules)
+
+		err = p.setRulesIfChanged(ctx, lock, firewall, desiredRules)
 		if err != nil {
 			return nil, err
 		}
@@ -204,13 +218,24 @@ func (p *Provider) ensureFirewallRules(
 		return firewall, nil
 	}
 
-	result, _, err := p.client.Firewall.Create(ctx, hcloud.FirewallCreateOpts{
+	result, response, err := p.client.Firewall.Create(ctx, hcloud.FirewallCreateOpts{
 		Name:   firewallName,
 		Labels: ResourceLabels(clusterName),
 		Rules:  desiredRules,
 	})
 	if err != nil {
+		lock.recordWriteError(response, err)
+
 		return nil, fmt.Errorf("failed to create firewall %s: %w", firewallName, err)
+	}
+
+	err = lock.waitForActions(ctx, result.Actions)
+	if err != nil {
+		return nil, fmt.Errorf(
+			"failed to apply initial firewall rules for %s: %w",
+			firewallName,
+			err,
+		)
 	}
 
 	return result.Firewall, nil
@@ -219,6 +244,8 @@ func (p *Provider) ensureFirewallRules(
 // SyncFirewallRules updates an existing firewall's rules to match the current secure
 // rule set. This migrates already-created clusters to the hardened configuration
 // on the next `ksail cluster update`.
+// API grants of nested clusters hosted on this cluster are kept, with their sources
+// following the host Kubernetes API rule.
 // When allowedCIDRs is non-empty, the Kubernetes API and Talos API rules
 // restrict source IPs to the specified CIDR blocks instead of 0.0.0.0/0 and ::/0.
 func (p *Provider) SyncFirewallRules(
@@ -226,22 +253,25 @@ func (p *Provider) SyncFirewallRules(
 	clusterName string,
 	allowedCIDRs []string,
 ) error {
-	if p.client == nil {
-		return provider.ErrProviderUnavailable
-	}
-
 	firewallName := clusterName + FirewallSuffix
 
-	firewall, _, err := p.client.Firewall.GetByName(ctx, firewallName)
-	if err != nil {
-		return fmt.Errorf("failed to get firewall %s: %w", firewallName, err)
-	}
+	return p.mutateFirewallRules(ctx, firewallName, func(lock *firewallRulesLock) error {
+		firewall, _, err := p.client.Firewall.GetByName(ctx, firewallName)
+		if err != nil {
+			return fmt.Errorf("failed to get firewall %s: %w", firewallName, err)
+		}
 
-	if firewall == nil {
-		return nil // No firewall to sync
-	}
+		if firewall == nil {
+			return nil // No firewall to sync
+		}
 
-	return p.setRulesIfChanged(ctx, firewall, buildFirewallRules(allowedCIDRs))
+		return p.setRulesIfChanged(
+			ctx,
+			lock,
+			firewall,
+			withNestedAPIGrants(buildFirewallRules(allowedCIDRs), firewall.Rules),
+		)
+	})
 }
 
 // setRulesIfChanged replaces the firewall's rules with desiredRules unless they
@@ -249,6 +279,7 @@ func (p *Provider) SyncFirewallRules(
 // effect (or their failure is reported) before the caller relies on them.
 func (p *Provider) setRulesIfChanged(
 	ctx context.Context,
+	lock *firewallRulesLock,
 	firewall *hcloud.Firewall,
 	desiredRules []hcloud.FirewallRule,
 ) error {
@@ -256,18 +287,18 @@ func (p *Provider) setRulesIfChanged(
 		return nil
 	}
 
-	actions, _, err := p.client.Firewall.SetRules(ctx, firewall, hcloud.FirewallSetRulesOpts{
+	actions, response, err := p.client.Firewall.SetRules(ctx, firewall, hcloud.FirewallSetRulesOpts{
 		Rules: desiredRules,
 	})
 	if err != nil {
+		lock.recordWriteError(response, err)
+
 		return fmt.Errorf("failed to sync firewall rules for %s: %w", firewall.Name, err)
 	}
 
-	for _, action := range actions {
-		err = p.waitForAction(ctx, action)
-		if err != nil {
-			return fmt.Errorf("failed to apply firewall rules for %s: %w", firewall.Name, err)
-		}
+	err = lock.waitForActions(ctx, actions)
+	if err != nil {
+		return fmt.Errorf("failed to apply firewall rules for %s: %w", firewall.Name, err)
 	}
 
 	return nil
@@ -544,7 +575,7 @@ func (p *Provider) deleteInfrastructure(ctx context.Context, clusterName string)
 		return err
 	}
 
-	err = p.deleteFirewallWithRetry(ctx, clusterName)
+	err = p.deleteFirewallAndLock(ctx, clusterName)
 	if err != nil {
 		return err
 	}
@@ -638,8 +669,19 @@ func (p *Provider) deletePlacementGroup(ctx context.Context, clusterName string)
 	return nil
 }
 
+// deleteFirewallAndLock deletes the cluster's firewall and then a lock that an interrupted run
+// left for it.
+func (p *Provider) deleteFirewallAndLock(ctx context.Context, clusterName string) error {
+	err := p.deleteFirewallWithRetry(ctx, clusterName)
+	if err != nil {
+		return err
+	}
+
+	return p.deleteRetainedFirewallLock(ctx, clusterName)
+}
+
 // deleteFirewallWithRetry deletes the firewall for a cluster with retry logic.
-// Retries are needed because firewall may still be attached during server deletion.
+// It waits while Hetzner still reports the firewall as attached to a deleted server.
 // A same-named firewall KSail does not own is left in place.
 func (p *Provider) deleteFirewallWithRetry(ctx context.Context, clusterName string) error {
 	firewallName := clusterName + FirewallSuffix
@@ -671,23 +713,38 @@ func (p *Provider) deleteFirewallWithRetry(ctx context.Context, clusterName stri
 		return nil
 	}
 
-	return retryDelete(
-		ctx,
-		MaxDeleteRetries,
-		DefaultDeleteRetryDelay,
-		"context cancelled while retrying firewall deletion",
-		func() (bool, error) {
-			return p.attemptFirewallDelete(ctx, firewall)
-		},
-		func(lastErr error) error {
-			return fmt.Errorf(
-				"failed to delete firewall %s after %d attempts: %w",
-				firewallName,
-				MaxDeleteRetries,
-				lastErr,
-			)
-		},
-	)
+	return p.waitForFirewallDelete(ctx, firewall)
+}
+
+// waitForFirewallDelete deletes the firewall as soon as Hetzner releases it. Hetzner can
+// report it in use for minutes after the servers are gone, so that answer is waited out.
+// Any other failure ends the wait after [MaxDeleteRetries] attempts.
+func (p *Provider) waitForFirewallDelete(ctx context.Context, firewall *hcloud.Firewall) error {
+	deadline := time.Now().Add(DefaultFirewallReleaseTimeout)
+
+	for failures := 0; ; {
+		done, err := p.attemptFirewallDelete(ctx, firewall)
+		if done {
+			return nil
+		}
+
+		if !hcloud.IsError(err, hcloud.ErrorCodeResourceInUse) {
+			failures++
+		}
+
+		if failures == MaxDeleteRetries || !time.Now().Before(deadline) {
+			return fmt.Errorf("failed to delete firewall %s: %w", firewall.Name, err)
+		}
+
+		waitErr := waitForBackoff(
+			ctx,
+			"context cancelled while retrying firewall deletion",
+			DefaultDeleteRetryDelay,
+		)
+		if waitErr != nil {
+			return waitErr
+		}
+	}
 }
 
 // attemptFirewallDelete performs one firewall delete attempt. It returns

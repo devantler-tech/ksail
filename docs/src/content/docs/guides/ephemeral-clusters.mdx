@@ -6,7 +6,7 @@ description: How to use KSail's --ttl flag for time-limited clusters that auto-d
 KSail's `--ttl` flag creates **ephemeral clusters** that auto-destroy after a specified duration. This is useful when you want to give yourself or others temporary access to a cluster — for debugging, demos, pair programming, or on-call investigation — without worrying about cleaning it up afterwards.
 
 > [!NOTE]
-> Automated CI tests don't need `--ttl` — create the cluster, run tests, and delete it explicitly. See [Testing in CI/CD](/guides/cicd-integration/) for that pattern. However, `--ttl` can be added as a safety net in CI to auto-destroy clusters if the cleanup step is skipped (e.g. runner crash).
+> In CI, create the cluster, run your tests and [delete it explicitly](/guides/pr-preview-clusters/#failure-path-manual-cleanup). The TTL timer stops if the runner crashes.
 
 ## How `--ttl` Works
 
@@ -22,6 +22,8 @@ ksail cluster create --ttl 2h
 ```
 
 Pressing `Ctrl+C` (or sending `SIGINT`/`SIGTERM`) cancels the TTL wait and leaves the cluster running. This lets you extend a session — just delete the cluster manually when you're done.
+
+Only the cluster that this command created is deleted. If you delete it earlier and create another with the same name, the first command says so when its time is up and leaves the new cluster alone.
 
 > [!IMPORTANT]
 > TTL deletion only runs while the `ksail cluster create` process is alive. If you close the terminal or kill the process, the cluster is **not** auto-deleted. Use `ksail cluster delete` to clean up manually.
@@ -97,21 +99,9 @@ KSail writes the kubeconfig context to the configured kubeconfig path (default `
 
 ## Sharing a Cluster
 
-To share a running ephemeral cluster with a colleague on the same network, they need:
-
-1. A minimal kubeconfig for the specific cluster context
-2. Network access to the cluster's API server
-
-Export only the relevant context to avoid leaking unrelated clusters or credentials:
-
-```bash
-kubectl config view --minify --flatten --context k3d-ksail > /tmp/ksail-kubeconfig.yaml
-```
-
-For local Docker-based clusters, this typically means running on the same machine. For Talos clusters on Hetzner or Omni, the API server is network-accessible and the kubeconfig can be shared directly.
-
-> [!CAUTION]
-> Kubeconfig files contain cluster credentials (client certificates or tokens). Always share a minimal, context-specific kubeconfig rather than your full `~/.kube/config`, use secure channels, and only share with trusted individuals. Note that your kubeconfig path may differ if you configured `spec.cluster.connection.kubeconfig`.
+Local Docker clusters usually require access from the same machine. For a remote cluster,
+verify that your colleague can reach the API server. Give them their own identity,
+kubeconfig and the permissions they need for the session. Keep your kubeconfig private.
 
 ## Distribution Tips
 
@@ -123,5 +113,5 @@ For local Docker-based clusters, this typically means running on the same machin
 
 ## CI/CD with the GitHub Action
 
-Use the `ksail-cluster` GitHub Actions composite action to set up KSail, cache Helm charts and mirror images, and run `ksail project init` + `ksail cluster create` in a single step. See [PR Preview Clusters](/guides/pr-preview-clusters/) for the full action reference and GitOps CI workflows, or [Testing in CI/CD](/guides/cicd-integration/) for integration test patterns.
+Use the [KSail Cluster](https://github.com/devantler-tech/ksail-cluster-action) action to create a cluster in a GitHub Actions job in one step. See [PR Preview Clusters](/guides/pr-preview-clusters/) for GitOps CI workflows, or [Testing in CI/CD](/guides/cicd-integration/) for integration test patterns.
 

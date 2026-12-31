@@ -508,6 +508,20 @@ runs:
         gitops-path: ${{ inputs.gitops-path }}
         distribution: ${{ inputs.distribution }}
 
+    - name: 🧪 LoadBalancer Service answers on the Docker host
+      # KSail installs MetalLB only for Talos on Docker, and only when load balancers are Enabled.
+      if: >-
+        inputs.provider == 'Docker' && inputs.distribution == 'Talos' &&
+        contains(inputs.args, '--load-balancer Enabled') && contains(inputs.args, '--name system-test-cluster')
+      shell: bash
+      env:
+        ARGS: ${{ steps.resolve-args.outputs.args }}
+        TEST_IMAGE: ${{ inputs.test-workload-image }}
+      run: |
+        set -euo pipefail
+        bash "$GITHUB_WORKSPACE/.github/actions/ksail-system-test/load-balancer-reachable.sh" 2>&1 |
+          tee /tmp/ksail-system-test-logs/load-balancer-reachable.log
+
     - name: 🧪 Native Flux Helm values precedence
       if: >-
         inputs.provider == 'Docker' && inputs.distribution == 'Vanilla' && inputs.init == 'true' &&
@@ -556,6 +570,14 @@ runs:
         FAILED=0
         GEN_DIR=$(mktemp -d)
 
+        # The schema server refuses a download now and then. KSail then uses these stored
+        # copies, and a wrong manifest still fails.
+        SCHEMA_DIR=$(mktemp -d)
+        for kind in clusterrole role; do
+          gunzip -c "$GITHUB_WORKSPACE/internal/testutil/schemacache/testdata/master-standalone_${kind}-rbac-v1.json.gz" \
+            > "$SCHEMA_DIR/${kind}-rbac-v1.json"
+        done
+
         echo "=== Testing API-dependent workload gen subcommands ==="
 
         run_gen_test() {
@@ -565,7 +587,8 @@ runs:
           echo "--- gen $name ---"
           if "$@" > "$OUTPUT_FILE"; then
             echo "  ✅ gen $name succeeded"
-            if ksail workload validate "$OUTPUT_FILE"; then
+            if ksail workload validate "$OUTPUT_FILE" \
+              --schema-location "$SCHEMA_DIR/{{.ResourceKind}}{{.KindSuffix}}.json"; then
               echo "  ✅ validate $name succeeded"
             else
               echo "  ❌ validate $name FAILED"
@@ -582,7 +605,7 @@ runs:
         run_gen_test clusterrole ksail workload gen clusterrole test-cr --resource=pods --verb=get
         run_gen_test role ksail workload gen role test-role --resource=pods --verb=get
 
-        rm -rf "$GEN_DIR"
+        rm -rf "$GEN_DIR" "$SCHEMA_DIR"
 
         if [ "$FAILED" -gt 0 ]; then
           echo "❌ $FAILED API-dependent gen/validate tests failed"
@@ -620,8 +643,8 @@ runs:
         # newest Talos tag in the registry, while Hetzner boots from an ISO fixed at
         # DefaultHetznerTalosVersion, so the "no-op" update would otherwise run
         # a rolling OS upgrade of every node (28 steps on 2026-11-23, #8543).
-        # Docker nodes already run the newest tag, and an explicit version there
-        # changes the machine-config contract the cluster was created with (#8545).
+        # Pin the running OS on Docker too. Starting without an OS pin and
+        # pinning the version already installed must preserve machine config (#8545).
         case "$DISTRIBUTION" in
           Talos)
             version=$(kubectl version --request-timeout=30s -o json | jq -er '.serverVersion.gitVersion')
@@ -629,7 +652,7 @@ runs:
               echo "❌ ERROR: could not determine the created Talos Kubernetes version"
               exit 1
             fi
-            if [[ "$PROVIDER" != Hetzner ]]; then
+            if [[ "$PROVIDER" != Hetzner && "$PROVIDER" != Docker ]]; then
               echo "🔖 Pinning cluster update to Kubernetes $version (as created)"
               echo "flag=--kubernetes-version $version" >> "$GITHUB_OUTPUT"
               exit 0
@@ -793,6 +816,59 @@ runs:
           exit 1
         fi
         echo "✅ stdout held one JSON document: $(jq -c . "$STDOUT_FILE")"
+
+    - name: 🧪 K3s worker scaling converges and restores the original workers
+      if: inputs.distribution == 'K3s' && inputs.provider == 'Docker' && inputs.init == 'true' && inputs.args == ''
+      shell: bash
+      env:
+        K8S_VERSION_FLAG: ${{ steps.k8s-version-pin.outputs.flag }}
+      run: |
+        set -euo pipefail
+        # This test runs before nested clusters are created on the dedicated K3s runner.
+        cluster_name=$(timeout 30s docker ps --filter label=k3d.role=server \
+          --format '{{.Label "k3d.cluster"}}' | sort -u)
+        if [[ -z "$cluster_name" || "$cluster_name" == *$'\n'* ]]; then
+          echo "Expected exactly one running K3s cluster for the worker scaling test" >&2
+          exit 1
+        fi
+        cluster_filter="label=k3d.cluster=$cluster_name"
+
+        worker_ids() {
+          timeout 30s docker ps -aq --filter "$cluster_filter" --filter label=k3d.role=agent | sort
+        }
+
+        original_workers=$(worker_ids)
+        original_count=$(printf '%s\n' "$original_workers" | awk 'NF { n++ } END { print n+0 }')
+        target_count=$((original_count + 1))
+        read -r -a version_flags <<< "$K8S_VERSION_FLAG"
+        update=(timeout --kill-after=10s 3m ksail cluster update --force --distribution K3s --provider Docker)
+        update+=("${version_flags[@]}")
+
+        "${update[@]}" --workers "$target_count"
+        scaled_workers=$(worker_ids)
+        scaled_count=$(printf '%s\n' "$scaled_workers" | awk 'NF { n++ } END { print n+0 }')
+        if [[ "$scaled_count" -ne "$target_count" ]]; then
+          echo "Expected $target_count K3s workers after scale-up, found $scaled_count" >&2
+          exit 1
+        fi
+
+        "${update[@]}" --workers "$target_count" --output json |
+          jq -es 'length == 1 and .[0].totalChanges == 0'
+
+        "${update[@]}" --workers "$original_count"
+        restored_workers=$(worker_ids)
+        if [[ "$restored_workers" != "$original_workers" ]]; then
+          echo "K3s scale-down did not restore the original worker containers" >&2
+          exit 1
+        fi
+        # The removed worker must leave Kubernetes too. Otherwise its dead node breaks the tests below.
+        registered=$(kubectl get nodes --selector '!node-role.kubernetes.io/control-plane' --output name | awk 'NF { n++ } END { print n+0 }')
+        if [[ "$registered" -ne "$original_count" ]]; then
+          echo "Expected $original_count K3s workers in Kubernetes after scale-down, found $registered" >&2
+          kubectl get nodes >&2
+          exit 1
+        fi
+        echo "K3s added one worker, converged on the repeated update and restored the original workers."
 
     - name: 🧪 ksail cluster update — same-version Talos schematic
       id: cluster-update-schematic
@@ -1434,6 +1510,7 @@ runs:
     - name: 🧪 ksail cluster start
       shell: bash
       env:
+        DISTRIBUTION: ${{ inputs.distribution }}
         PROVIDER: ${{ inputs.provider }}
         ARGS: ${{ steps.resolve-args.outputs.args }}
       run: |
@@ -1453,6 +1530,12 @@ runs:
             if timeout 900 ksail cluster start; then
               start_succeeded=true
               break
+            fi
+          fi
+          if [ "$PROVIDER" = Docker ] && [ "$DISTRIBUTION" = K3s ]; then
+            echo "K3s server diagnostics after failed start attempt $attempt:"
+            if ! timeout --kill-after=2s 10s bash "$GITHUB_ACTION_PATH/k3s-start-diagnostics.sh" "$CLUSTER_NAME" 2>/dev/null; then
+              echo 'K3s server diagnostics unavailable or deadline exceeded'
             fi
           fi
           if [ "$attempt" -lt 3 ]; then
@@ -1507,6 +1590,41 @@ runs:
         ghcr-token: ${{ inputs.ghcr-token }}
 
     # ── Phase 5 — Debug ──────────────────────────────────────────────
+
+    # A nested API is a NodePort on the host, which Talos' own firewall also filters
+    # (ksail#8411). Print that chain to the job log, where a failed trial can be read
+    # without its artifact: ports and verdicts only, never an address.
+    - name: 🐞 Show the Talos firewall rules of a failed nested trial
+      if: >-
+        failure()
+        && inputs.provider == 'Hetzner'
+        && inputs.distribution == 'Talos'
+        && steps.kubernetes-provider-tests.outcome == 'failure'
+      continue-on-error: true
+      shell: bash
+      run: |
+        set -euo pipefail
+        echo '=== Talos prerouting firewall chain ==='
+        version=$(awk '$1 == "github.com/siderolabs/talos" { print $2 }' "$GITHUB_WORKSPACE/go.mod")
+        [[ "$version" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+        dir="$RUNNER_TEMP/talosctl-${version}"
+        release="https://github.com/siderolabs/talos/releases/download/${version}"
+        mkdir -p "$dir"
+        curl -fsSL --retry 3 --max-time 120 -o "$dir/talosctl-linux-amd64" "$release/talosctl-linux-amd64"
+        curl -fsSL --retry 3 --max-time 30 -o "$dir/sha256sum.txt" "$release/sha256sum.txt"
+        (cd "$dir" && grep -E '  talosctl-linux-amd64$' sha256sum.txt | sha256sum --check --strict --status)
+        chmod 0755 "$dir/talosctl-linux-amd64"
+        node=$(kubectl get nodes -l node-role.kubernetes.io/control-plane --request-timeout=10s \
+          -o 'jsonpath={.items[0].status.addresses[?(@.type=="ExternalIP")].address}' 2>/dev/null)
+        node=${node%% *}
+        [ -n "$node" ]
+        timeout --kill-after=1s 30s "$dir/talosctl-linux-amd64" --talosconfig "$HOME/.talos/config" \
+          -e "$node" -n "$node" get nftableschain prerouting -o json 2>/dev/null |
+          jq -er '"policy=\(.spec.policy)", (.spec.rules[] |
+            "protocol=\(.matchLayer4.protocol // "any")" +
+            " ports=\([.matchLayer4.matchDestinationPort.ranges[]? | "\(.lo)-\(.hi)"] | join(","))" +
+            " states=\([.matchConntrackState.states[]?] | join(","))" +
+            " verdict=\(.verdict)")'
 
     - name: 🐞 Debug Kubernetes failure
       if: >-

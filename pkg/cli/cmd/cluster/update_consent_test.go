@@ -411,6 +411,8 @@ func TestUpdateCommandAsksFirst(t *testing.T) {
 		"fewer nodes, consented":          {fewer, "--yes", "", 1, nil},
 		"fewer nodes, declined":           {fewer, "", declined, 0, nil},
 		"fewer nodes, confirmed":          {fewer, "", confirmed, 1, nil},
+		"reboot, no terminal":             {reboot, "", "", 0, cluster.ErrRebootConsentRequired},
+		"reboot, consented":               {reboot, "--yes", "", 1, nil},
 		"reboot, confirmed":               {reboot, "", confirmed, 1, nil},
 		"reboot, declined":                {reboot, "", declined, 0, nil},
 		"another cluster":                 {more, other, "", 0, cluster.ErrOtherClusterConsentRequired},
@@ -427,6 +429,12 @@ func TestUpdateCommandAsksFirst(t *testing.T) {
 				t, provisioner, waitingTalosConfig(t), strings.Fields(test.args)...,
 			)
 			require.ErrorIs(t, err, test.refusal)
+
+			if errors.Is(test.refusal, cluster.ErrRebootConsentRequired) {
+				require.ErrorContains(t, err, "--yes")
+				require.ErrorContains(t, err, "talos.kubelet: a → b")
+			}
+
 			assert.Equal(t, test.updates, provisioner.updates)
 
 			assert.Len(t, provisioner.upgrades, test.updates, "stopped before the version upgrade")
@@ -481,8 +489,11 @@ func TestUpdateCommandRunsOnAnotherClusterWithConsent(t *testing.T) {
 	})
 }
 
+// A file without a provider is a file for Docker. A variable that is left over in the shell must not lead its
+// update to a cloud provider without a question.
+//
 //nolint:paralleltest // overrides the process-global TTY checker.
-func TestUpdateCommandIgnoresAProviderVariableThatKSailDoesNotLoad(t *testing.T) {
+func TestAProviderVariableIsAnotherClusterThanAFileWithoutOne(t *testing.T) {
 	t.Cleanup(confirm.SetTTYCheckerForTests(func() bool { return false }))
 
 	run := func(name, distribution, args string) (int, error) {
@@ -505,16 +516,16 @@ func TestUpdateCommandIgnoresAProviderVariableThatKSailDoesNotLoad(t *testing.T)
 		return provisioner.updates, err
 	}
 
-	for _, args := range []string{"--name test", "--name test --provider Docker"} {
-		updates, err := run("test", "Vanilla", args)
-		require.NoError(t, err, args)
-		assert.Equal(t, 1, updates, args)
-	}
+	updates, err := run("test", "Vanilla", "--name test --provider Docker")
+	require.NoError(t, err)
+	assert.Equal(t, 1, updates)
 
-	updates, err := run("local", "Talos", "--provider Hetzner")
-	require.ErrorIs(t, err, cluster.ErrOtherClusterConsentRequired)
-	require.ErrorContains(t, err, "provider is Hetzner, not Docker")
-	assert.Zero(t, updates)
+	for _, args := range []string{"--name local", "--provider Hetzner"} {
+		updates, err := run("local", "Talos", args)
+		require.ErrorIs(t, err, cluster.ErrOtherClusterConsentRequired, args)
+		require.ErrorContains(t, err, "provider is Hetzner, not Docker", args)
+		assert.Zero(t, updates, args)
+	}
 }
 
 //nolint:paralleltest // overrides the process-global TTY checker.
@@ -608,6 +619,30 @@ func TestAnUnusedVariableInTheNameStillNeedsConsent(t *testing.T) {
 
 	_, err := cluster.ExportConfirmOtherCluster(cmd, path, false)
 	require.ErrorIs(t, err, cluster.ErrOtherClusterConsentRequired)
+}
+
+//nolint:paralleltest // uses t.Chdir and replaces process-wide stdin/stdout/stderr.
+func TestUpdateCommandRefusesWithDevNullStdin(t *testing.T) {
+	devNull, err := os.Open(os.DevNull)
+	require.NoError(t, err)
+
+	t.Cleanup(func() {
+		_ = devNull.Close()
+	})
+
+	originalStdin := os.Stdin
+	os.Stdin = devNull
+
+	t.Cleanup(func() {
+		os.Stdin = originalStdin
+	})
+
+	provisioner := waitingUpgraderFake(countChange("workers", "2", "1"))
+
+	_, _, err = executeUpdateCommandIn(t, provisioner, waitingTalosConfig(t))
+	require.ErrorIs(t, err, cluster.ErrNodeRemovalConsentRequired)
+	require.ErrorContains(t, err, "--yes")
+	assert.Zero(t, provisioner.updates)
 }
 
 // clearTargetSettings keeps the developer's own environment out of a test. KSail ignores empty values.

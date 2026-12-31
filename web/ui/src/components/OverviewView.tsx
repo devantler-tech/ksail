@@ -21,7 +21,7 @@ import { clusterInstanceKey, clusterKey, clusterPhase, isHostCluster, splitClust
 import { loadHealth, type LiveHealth, type PodSegment } from "../lib/health.ts";
 import { displayIdentity } from "../lib/clusterIdentity.ts";
 import { primeIdentity, useDetectedIdentities } from "../lib/identityStore.ts";
-import { COMPONENT_LABELS, useMeta } from "../lib/meta.ts";
+import { COMPONENT_LABELS, componentSelection, useMeta } from "../lib/meta.ts";
 import { Card, Field } from "./Card.tsx";
 import { EventList } from "./EventList.tsx";
 import { ResourceUsagePanel } from "./ResourceUsage.tsx";
@@ -166,7 +166,7 @@ export function OverviewView({
   // fabricated component defaults are not shown.
   const specManaged =
     spec !== undefined &&
-    (spec.controlPlanes !== undefined || spec.workers !== undefined || meta.components.some((component) => spec[component.key]));
+    (spec.controlPlanes !== undefined || spec.workers !== undefined || meta.components.some((component) => spec[component.key] !== undefined));
   const liveWorkers = nodesTotal !== undefined && health?.controlPlanes !== undefined
     ? nodesTotal - health.controlPlanes
     : undefined;
@@ -327,7 +327,7 @@ export function OverviewView({
             {specManaged ? (
               meta.components.map((component) => (
                 <Field key={component.key} label={COMPONENT_LABELS[component.key] ?? component.key}>
-                  {spec?.[component.key] || component.default}
+                  {componentSelection(spec?.[component.key], component.default)}
                 </Field>
               ))
             ) : (

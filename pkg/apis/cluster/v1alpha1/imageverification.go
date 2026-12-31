@@ -2,6 +2,7 @@ package v1alpha1
 
 // ImageVerification defines image verification options for supported distributions.
 // Talos uses a native ImageVerificationConfig document; Kind uses containerd config patches.
+// +kubebuilder:validation:Type=boolean
 type ImageVerification string
 
 const (

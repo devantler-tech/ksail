@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"sort"
 	"strings"
 	"sync"
@@ -824,6 +825,11 @@ func guardUpdateTargetManaged(
 	// guideline; EvalCanonicalPath tolerates a not-yet-existing file by resolving its parent, so a
 	// missing kubeconfig still falls through to the guard's fail-open path).
 	canonical, err := fsutil.EvalCanonicalPath(kubeconfigPath)
+	if errors.Is(err, os.ErrNotExist) {
+		// Its directory is missing too, as on a computer that never had a cluster.
+		canonical, err = filepath.Clean(kubeconfigPath), nil
+	}
+
 	if err != nil {
 		return nil, nil, fmt.Errorf("canonicalize kubeconfig path %q: %w", kubeconfigPath, err)
 	}

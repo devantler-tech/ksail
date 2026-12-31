@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"slices"
 
+	"github.com/devantler-tech/ksail/v7/pkg/apis/cluster/v1alpha1"
 	cloudinitbootstrap "github.com/devantler-tech/ksail/v7/pkg/svc/bootstrap/cloudinit"
 	containerdbootstrap "github.com/devantler-tech/ksail/v7/pkg/svc/bootstrap/containerd"
 	kubeadmbootstrap "github.com/devantler-tech/ksail/v7/pkg/svc/bootstrap/kubeadm"
@@ -140,7 +141,12 @@ func BuildNodeUserData(input Input) ([]NodeUserData, error) {
 			Index:    node.Index,
 			Role:     node.Config.Role,
 			UserData: userData,
-			Labels:   hetzner.NodeLabels(input.ClusterName, nodeType(node.Config.Role), node.Index),
+			Labels: hetzner.DistributionNodeLabels(
+				input.ClusterName,
+				v1alpha1.DistributionVanilla,
+				nodeType(node.Config.Role),
+				node.Index,
+			),
 		})
 	}
 

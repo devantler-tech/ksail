@@ -168,6 +168,7 @@ func TestProvisioner_Create_Success(t *testing.T) {
 
 	// Mock Docker client - no existing clusters
 	mockClient := docker.NewMockAPIClient(t)
+	expectNetworks(mockClient, nil)
 	mockClient.EXPECT().
 		Ping(mock.Anything).
 		Return(types.Ping{}, nil)
@@ -217,6 +218,7 @@ func TestProvisioner_Create_WithPatches(t *testing.T) {
 
 	// Mock Docker client - no existing clusters
 	mockClient := docker.NewMockAPIClient(t)
+	expectNetworks(mockClient, nil)
 	mockClient.EXPECT().
 		Ping(mock.Anything).
 		Return(types.Ping{}, nil)
@@ -267,6 +269,7 @@ func TestProvisioner_Create_ImagePullRetryOnTransientError(t *testing.T) {
 
 	// Mock Docker client - no existing clusters
 	mockClient := docker.NewMockAPIClient(t)
+	expectNetworks(mockClient, nil)
 	mockClient.EXPECT().
 		Ping(mock.Anything).
 		Return(types.Ping{}, nil)
@@ -326,6 +329,7 @@ func TestProvisioner_Create_ImagePullNonRetryableError(t *testing.T) {
 
 	// Mock Docker client - no existing clusters
 	mockClient := docker.NewMockAPIClient(t)
+	expectNetworks(mockClient, nil)
 	mockClient.EXPECT().
 		Ping(mock.Anything).
 		Return(types.Ping{}, nil)

@@ -8,6 +8,7 @@ import (
 	v1alpha1 "github.com/devantler-tech/ksail/v7/pkg/apis/cluster/v1alpha1"
 	"github.com/devantler-tech/ksail/v7/pkg/svc/clusterdiscovery"
 	"github.com/devantler-tech/ksail/v7/pkg/svc/credentials"
+	"github.com/devantler-tech/ksail/v7/pkg/svc/provider/hetzner"
 	kubernetesprovider "github.com/devantler-tech/ksail/v7/pkg/svc/provider/kubernetes"
 	clusterprovisioner "github.com/devantler-tech/ksail/v7/pkg/svc/provisioner/cluster"
 	"github.com/devantler-tech/ksail/v7/pkg/svc/provisioner/cluster/clustererr"
@@ -30,6 +31,19 @@ type fakeLister struct {
 
 func (f fakeLister) ListAllClusters(_ context.Context) ([]string, error) {
 	return f.names, f.err
+}
+
+// fakeHetznerLister also reports distributions, as the real Hetzner provider does.
+type fakeHetznerLister struct {
+	fakeLister
+
+	infos []hetzner.ClusterInfo
+}
+
+func (f fakeHetznerLister) ListAllClustersWithDistribution(
+	_ context.Context,
+) ([]hetzner.ClusterInfo, error) {
+	return f.infos, f.err
 }
 
 // fakeKubeLister is a KubernetesLister returning fixed ClusterInfos or an error.
@@ -213,6 +227,45 @@ func TestDiscover_CloudProvidersMapToTheirDistributions(t *testing.T) {
 			Provider:     v1alpha1.ProviderKubernetes,
 		},
 	}, clusters)
+}
+
+func TestDiscover_HetznerReportsTheRealDistribution(t *testing.T) {
+	t.Parallel()
+
+	discoverer := &clusterdiscovery.Discoverer{
+		Hetzner: fakeHetznerLister{infos: []hetzner.ClusterInfo{
+			{Name: "light", Distribution: v1alpha1.DistributionK3s},
+			{Name: "old", Distribution: ""},
+		}},
+	}
+
+	clusters, failures := discoverer.Discover(context.Background(),
+		[]v1alpha1.Provider{v1alpha1.ProviderHetzner})
+
+	require.Empty(t, failures)
+	assert.Equal(t, []clusterdiscovery.Cluster{
+		{
+			Name:         "light",
+			Distribution: v1alpha1.DistributionK3s,
+			Provider:     v1alpha1.ProviderHetzner,
+		},
+		{Name: "old", Distribution: "", Provider: v1alpha1.ProviderHetzner},
+	}, clusters)
+}
+
+func TestDiscover_HetznerDistributionErrorIsReported(t *testing.T) {
+	t.Parallel()
+
+	discoverer := &clusterdiscovery.Discoverer{
+		Hetzner: fakeHetznerLister{fakeLister: fakeLister{err: errBoom}},
+	}
+
+	clusters, failures := discoverer.Discover(context.Background(),
+		[]v1alpha1.Provider{v1alpha1.ProviderHetzner})
+
+	assert.Empty(t, clusters)
+	require.Len(t, failures, 1)
+	assert.ErrorIs(t, failures[0].Err, errBoom)
 }
 
 func TestDiscover_KubernetesUnknownDistributionFallsBackToVanilla(t *testing.T) {

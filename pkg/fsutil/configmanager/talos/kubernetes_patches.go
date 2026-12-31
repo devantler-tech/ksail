@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 
 	talosconfig "github.com/siderolabs/talos/pkg/machinery/config"
@@ -59,6 +60,120 @@ extraArgs:
   runtime-config: admissionregistration.k8s.io/v1beta1=true
 `
 )
+
+const (
+	kubeProxyConfigKind = "KubeProxyConfig"
+
+	legacyNodePortAddressesPatchYAML = `cluster:
+  proxy:
+    extraArgs:
+      nodeport-addresses: "0.0.0.0/0,::/0"
+`
+	multiDocumentNodePortAddressesPatchYAML = `apiVersion: v1alpha1
+kind: KubeProxyConfig
+config:
+  nodePortAddresses:
+    - 0.0.0.0/0
+    - ::/0
+`
+)
+
+// NodePortsOnEveryAddress lets kube-proxy serve NodePorts on every address of a node. Talos runs
+// kube-proxy in nftables mode, which serves them on the node's main address only. On Hetzner that
+// is the private one, while a nested cluster publishes its API on the public one. The Talos ingress
+// firewall drops NodePorts as well, so its rule comes with it (see withNodePortRule). The Hetzner
+// firewall then decides which ports can be reached from outside. Talos adds lists from several
+// patches together, so a project that chooses the addresses itself keeps its patches unchanged.
+// See: https://kubernetes.io/docs/reference/networking/virtual-ips/#migrating-from-iptables-mode-to-nftables
+func NodePortsOnEveryAddress(
+	patches []Patch,
+	versionContract *talosconfig.VersionContract,
+) []Patch {
+	if setsNodePortAddresses(patches) {
+		return patches
+	}
+
+	content := legacyNodePortAddressesPatchYAML
+	if versionContract != nil && versionContract.MultidocKubernetesConfigSupported() {
+		content = multiDocumentNodePortAddressesPatchYAML
+	}
+
+	return withNodePortRule(append(patches, Patch{
+		Path:    "node-port-addresses",
+		Scope:   PatchScopeControlPlane,
+		Content: []byte(content),
+	}))
+}
+
+// setsNodePortAddresses reports whether a patch chooses kube-proxy's NodePort addresses, as an
+// argument or in its configuration file.
+func setsNodePortAddresses(patches []Patch) bool {
+	for _, patch := range patches {
+		if slices.ContainsFunc(
+			patchDocuments[proxyDocument](patch.Content),
+			proxyDocument.setsNodePortAddresses,
+		) {
+			return true
+		}
+
+		for _, operations := range patchDocuments[[]jsonPatchOperation](patch.Content) {
+			if slices.ContainsFunc(operations, jsonPatchOperation.setsNodePortAddresses) {
+				return true
+			}
+		}
+	}
+
+	return false
+}
+
+// jsonPatchOperation is one step of a JSON patch, which Talos accepts for a single document.
+type jsonPatchOperation struct {
+	Path  string `yaml:"path"`
+	Value any    `yaml:"value"`
+}
+
+// setsNodePortAddresses reads the step as the document it writes, because a step can also set a
+// parent of the argument, such as /cluster/proxy.
+func (o jsonPatchOperation) setsNodePortAddresses() bool {
+	value := o.Value
+
+	if o.Path != "" {
+		segments := strings.Split(strings.TrimPrefix(o.Path, "/"), "/")
+		for _, segment := range slices.Backward(segments) {
+			value = map[string]any{segment: value}
+		}
+	}
+
+	content, err := yamlv3.Marshal(value)
+	if err != nil {
+		return false
+	}
+
+	return slices.ContainsFunc(
+		patchDocuments[proxyDocument](content),
+		proxyDocument.setsNodePortAddresses,
+	)
+}
+
+// proxyDocument holds the places where a Talos document can choose kube-proxy's NodePort addresses.
+type proxyDocument struct {
+	Kind      string         `yaml:"kind"`
+	Config    map[string]any `yaml:"config"`
+	ExtraArgs map[string]any `yaml:"extraArgs"`
+	Cluster   struct {
+		Proxy struct {
+			ExtraArgs map[string]any `yaml:"extraArgs"`
+		} `yaml:"proxy"`
+	} `yaml:"cluster"`
+}
+
+func (d proxyDocument) setsNodePortAddresses() bool {
+	_, legacy := d.Cluster.Proxy.ExtraArgs["nodeport-addresses"]
+	_, argument := d.ExtraArgs["nodeport-addresses"]
+	_, setting := d.Config["nodePortAddresses"]
+
+	return legacy || (d.Kind == kubeProxyConfigKind && (argument || setting))
+}
 
 // OIDCPatchConfig contains the legacy OIDC flag values that map to a
 // KubeAuthenticationConfig document in Talos 1.14.
@@ -161,6 +276,7 @@ func migrateKubernetesPatchesForContract(
 			migrated[idx].Content = []byte(multiDocumentDisableDefaultCNIPatchYAML)
 		case strings.TrimSpace(legacyAPIServerFeatureGatesPatchYAML):
 			migrated[idx].Content = []byte(multiDocumentAPIServerFeatureGatesPatchYAML)
+
 		default:
 			content, found, migrationErr := migrateLegacyKubernetesPatch(
 				migrated[idx],
@@ -713,7 +829,7 @@ func (values *legacyAPIServerPatchValues) migrateAPIServerDocument(
 
 func multiDocumentAPIServerFieldName(field string) (string, bool) {
 	switch field {
-	case "image", "extraArgs", "env", "resources":
+	case imageField, extraArgsField, "env", "resources":
 		return field, true
 	case "certSANs":
 		return "certExtraSANs", true

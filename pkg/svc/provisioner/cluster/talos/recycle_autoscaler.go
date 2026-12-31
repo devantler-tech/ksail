@@ -3,6 +3,7 @@ package talosprovisioner
 import (
 	"context"
 	"fmt"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -417,7 +418,7 @@ func (p *Provisioner) recycleAutoscalerServers(
 		_, _ = fmt.Fprintf(p.logWriter,
 			"  [%d/%d] Recycling autoscaler node %s...\n", idx+1, len(ordered), server.Name)
 
-		recycleErr := p.recycleSingleAutoscalerNode(
+		recycleErr := p.drainAndDeleteHetznerWorker(
 			ctx, clientset, storage, hzProvider, recycle, server, recycled,
 		)
 		if recycleErr != nil {
@@ -430,11 +431,11 @@ func (p *Provisioner) recycleAutoscalerServers(
 	return nil
 }
 
-// recycleSingleAutoscalerNode performs the storage check → cordon → drain → storage
-// check → delete sequence for a single autoscaler-managed server. It does not provision
-// a replacement; the cluster-autoscaler does that from the refreshed template when
-// workloads need it. The names of a deleted server are added to recycled.
-func (p *Provisioner) recycleSingleAutoscalerNode(
+// drainAndDeleteHetznerWorker checks storage before and after draining a worker. A recycle also makes
+// it check that the user agreed; removing a worker the configuration dropped passes nil.
+// The names of a deleted server are added to recycled so its copies never count
+// as healthy when the next worker is checked.
+func (p *Provisioner) drainAndDeleteHetznerWorker(
 	ctx context.Context,
 	clientset kubernetes.Interface,
 	storage dynamic.Interface,
@@ -448,55 +449,40 @@ func (p *Provisioner) recycleSingleAutoscalerNode(
 		return fmt.Errorf("resolving address for %s: %w", server.Name, addrErr)
 	}
 
-	// 1. Check storage and consent before the drain, so a server that must stay is not disturbed.
-	outgoing, closedBefore, namesErr := p.resolvePoolServer(ctx, clientset, server, serverIP)
-	if namesErr != nil {
-		return namesErr
-	}
-
-	names := poolServerNames{outgoing: outgoing, recycled: recycled}
-
-	checkErr := p.checkServerDeletable(ctx, clientset, storage, names, recycle, server)
-	if checkErr != nil {
-		return checkErr
-	}
-
-	// 2. Cordon and drain the outgoing node before removing it.
-	nodeName, drainErr := p.drainResolvedNode(ctx, clientset, serverIP)
+	drained, drainErr := p.drainHetznerServerWithStorageCheck(
+		ctx, clientset, storage, recycle, server, serverIP, poolServerNames{recycled: recycled},
+	)
 	if drainErr != nil {
 		return drainErr
 	}
 
-	// 3. Check again: the drain detached volumes and took time.
-	checkErr = p.checkServerDeletable(ctx, clientset, storage, names, recycle, server)
-	if checkErr != nil {
-		p.reopenPoolServer(ctx, clientset, nodeName, closedBefore, "last check")
-
-		return checkErr
-	}
-
-	// 4. Delete the outgoing Hetzner server.
-	for _, name := range outgoing {
+	for _, name := range drained.outgoing {
 		recycled[name] = true
 	}
 
 	deleteErr := p.deleteHetznerServer(ctx, hzProvider, server)
 	if deleteErr != nil {
-		p.reopenPoolServer(ctx, clientset, nodeName, closedBefore, "server deletion")
+		p.reopenPoolServer(
+			ctx,
+			clientset,
+			drained.nodeName,
+			drained.closedBefore,
+			"server deletion",
+		)
 
 		return deleteErr
 	}
 
-	// 5. Remove the now-stale Kubernetes node object (best-effort).
-	if nodeName != "" {
-		p.deleteK8sNode(ctx, clientset, nodeName, metav1.DeleteOptions{})
+	if drained.nodeName != "" {
+		p.deleteK8sNode(ctx, clientset, drained.nodeName, metav1.DeleteOptions{})
 	}
 
 	return nil
 }
 
 // checkServerDeletable waits until the server's storage is safe without it, and then refuses when the
-// user did not agree to replace the server or another update changed what is replaced.
+// user did not agree to replace the server or another update changed what is replaced. It returns the
+// server's Longhorn disks.
 func (p *Provisioner) checkServerDeletable(
 	ctx context.Context,
 	clientset kubernetes.Interface,
@@ -504,13 +490,74 @@ func (p *Provisioner) checkServerDeletable(
 	names poolServerNames,
 	recycle *autoscalerRecycle,
 	server *hcloud.Server,
-) error {
-	err := p.waitForPoolServerStorage(ctx, clientset, storage, names, p.drainTimeout())
+) (map[string]bool, error) {
+	disks, err := p.waitForPoolServerStorage(ctx, clientset, storage, names, p.drainTimeout())
 	if err != nil {
-		return err
+		return nil, err
 	}
 
-	return p.authorizeServerReplacement(ctx, recycle, server)
+	return disks, p.authorizeServerReplacement(ctx, recycle, server)
+}
+
+type drainedHetznerServer struct {
+	nodeName     string
+	closedBefore bool
+	outgoing     []string
+	diskIDs      map[string]bool
+}
+
+// drainHetznerServerWithStorageCheck protects the disk before draining and
+// rechecks it before the caller can change membership or delete the server. With a recycle it also
+// checks at both points that the user agreed, so a server that must stay is not disturbed.
+func (p *Provisioner) drainHetznerServerWithStorageCheck(
+	ctx context.Context,
+	clientset kubernetes.Interface,
+	storage dynamic.Interface,
+	recycle *autoscalerRecycle,
+	server *hcloud.Server,
+	serverIP string,
+	names poolServerNames,
+) (drainedHetznerServer, error) {
+	outgoing, closedBefore, namesErr := p.resolvePoolServer(ctx, clientset, server, serverIP)
+	if namesErr != nil {
+		return drainedHetznerServer{}, namesErr
+	}
+
+	names.outgoing = outgoing
+
+	originalDisks, checkErr := p.checkServerDeletable(
+		ctx, clientset, storage, names, recycle, server,
+	)
+	if checkErr != nil {
+		return drainedHetznerServer{}, checkErr
+	}
+
+	nodeName, drainErr := p.drainResolvedNode(ctx, clientset, serverIP)
+	if drainErr != nil {
+		return drainedHetznerServer{}, drainErr
+	}
+
+	// Draining can detach volumes, and healthy copies can disappear while it runs. Another update
+	// can also have changed what is replaced.
+	drainedDisks, checkErr := p.checkServerDeletable(
+		ctx, clientset, storage, names, recycle, server,
+	)
+	if checkErr != nil {
+		p.reopenPoolServer(ctx, clientset, nodeName, closedBefore, "last check")
+
+		return drainedHetznerServer{}, checkErr
+	}
+
+	disks := make(map[string]bool, len(originalDisks)+len(drainedDisks))
+	maps.Copy(disks, originalDisks)
+	maps.Copy(disks, drainedDisks)
+
+	return drainedHetznerServer{
+		nodeName:     nodeName,
+		closedBefore: closedBefore,
+		outgoing:     outgoing,
+		diskIDs:      disks,
+	}, nil
 }
 
 // reopenPoolServer lets a drained server that stays take workloads again after the named
@@ -558,7 +605,6 @@ func (p *Provisioner) resolvePoolServer(
 			"%w: list nodes: %w", ErrPoolServerStorageUnconfirmed, lastErr)
 	}
 
-	providerID := hetznerProviderIDPrefix + strconv.FormatInt(server.ID, 10)
 	names := []string{server.Name}
 	closedBefore := false
 
@@ -567,7 +613,7 @@ func (p *Provisioner) resolvePoolServer(
 		hasAddress := slices.ContainsFunc(node.Status.Addresses,
 			func(address corev1.NodeAddress) bool { return address.Address == serverIP })
 
-		if node.Name != server.Name && !hasAddress && node.Spec.ProviderID != providerID {
+		if !hasAddress && !isNodeOfServer(node, server) {
 			continue
 		}
 
@@ -583,6 +629,13 @@ func (p *Provisioner) resolvePoolServer(
 	}
 
 	return names, closedBefore, nil
+}
+
+// isNodeOfServer reports whether the Kubernetes node is the given server. Its name can differ, and the
+// provider ID is only there once the cloud controller has set it, so either one is enough.
+func isNodeOfServer(node *corev1.Node, server *hcloud.Server) bool {
+	return node.Name == server.Name ||
+		node.Spec.ProviderID == hetznerProviderIDPrefix+strconv.FormatInt(server.ID, 10)
 }
 
 // waitForAutoscalerRollout blocks until every cluster-autoscaler Deployment matching

@@ -414,6 +414,35 @@ func TestDeleteNodes_ClusterExists_RemovesCluster(t *testing.T) {
 	assert.True(t, state.IsNotFoundError(getErr), "cluster should have been removed from state")
 }
 
+func TestClusterVersions(t *testing.T) {
+	t.Parallel()
+
+	testState := newInMemState()
+	prov := omni.NewProviderWithState(testState)
+
+	cluster := omnires.NewCluster("test-cluster")
+	cluster.TypedSpec().Value.TalosVersion = "1.11.2"
+	cluster.TypedSpec().Value.KubernetesVersion = "1.31.0"
+
+	require.NoError(t, testState.Create(t.Context(), cluster))
+	require.NoError(t, testState.Create(t.Context(), omnires.NewCluster("without-versions")))
+
+	talos, kubernetes, err := prov.ClusterVersions(t.Context(), "test-cluster")
+	require.NoError(t, err)
+	assert.Equal(t, "1.11.2", talos)
+	assert.Equal(t, "1.31.0", kubernetes)
+
+	_, _, err = prov.ClusterVersions(t.Context(), "without-versions")
+	require.ErrorIs(t, err, omni.ErrClusterVersionUnknown)
+
+	_, _, err = prov.ClusterVersions(t.Context(), "missing")
+	require.Error(t, err)
+	assert.True(t, state.IsNotFoundError(err))
+
+	_, _, err = omni.NewProvider(nil).ClusterVersions(t.Context(), "test-cluster")
+	require.ErrorIs(t, err, provider.ErrProviderUnavailable)
+}
+
 func TestListAvailableMachines_NilClient(t *testing.T) {
 	t.Parallel()
 

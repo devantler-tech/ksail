@@ -197,6 +197,8 @@ func isOwnedNetwork(labels map[string]string, networkName string) bool {
 }
 
 // removeUnusedNetwork removes the network unless a container, running or stopped, is attached.
+// It asks for the network by ID and by name: Docker records the ID on a container only when it
+// starts, so one that was created and never started is found by the name alone.
 func removeUnusedNetwork(
 	ctx context.Context,
 	dockerClient dockerclient.Client,
@@ -205,8 +207,11 @@ func removeUnusedNetwork(
 	writer io.Writer,
 ) error {
 	attached, err := dockerClient.ContainerList(ctx, container.ListOptions{
-		All:     true,
-		Filters: filters.NewArgs(filters.Arg("network", networkID)),
+		All: true,
+		Filters: filters.NewArgs(
+			filters.Arg("network", networkID),
+			filters.Arg("network", networkName),
+		),
 	})
 	if err != nil {
 		return fmt.Errorf("failed to list containers on network %q: %w", networkName, err)

@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/devantler-tech/ksail/v7/pkg/apis/cluster/v1alpha1"
+	"github.com/devantler-tech/ksail/v7/pkg/cli/kubeconfighook"
 	"github.com/devantler-tech/ksail/v7/pkg/cli/lifecycle"
 	"github.com/devantler-tech/ksail/v7/pkg/cli/setup"
 	"github.com/devantler-tech/ksail/v7/pkg/cli/setup/localregistry"
@@ -102,6 +103,15 @@ func ExportReconcileVersions(
 	_, err := orchestrator.reconcileVersions(upgrader, resolver)
 
 	return err
+}
+
+// ExportHoldWaitingPin runs the check that diff does before it compares the nodes.
+func ExportHoldWaitingPin(
+	cmd *cobra.Command,
+	upgrader clusterupdate.Upgrader,
+	cfg *v1alpha1.Cluster,
+) {
+	holdWaitingPin(cmd, contextFor([]*v1alpha1.Cluster{cfg}), upgrader, cmd.ErrOrStderr())
 }
 
 // ExportVersionDrift returns the version changes that diff reports.
@@ -267,6 +277,11 @@ func ExportDefaultProvisionerFactory(
 	ctx *localregistry.Context,
 ) clusterprovisioner.DefaultFactory {
 	return defaultProvisionerFactory(ctx)
+}
+
+// ExportDockerOffOr exports dockerOffOr with the Docker that the environment names.
+func ExportDockerOffOr(cmd *cobra.Command, clusterCfg *v1alpha1.Cluster, err error) error {
+	return dockerOffOr(cmd, clusterCfg, localregistry.NewDependencies(), err)
 }
 
 // ExportCreateAndVerifyProvisioner exports createAndVerifyProvisioner for testing.
@@ -446,7 +461,7 @@ func ExportConfirmDisruptiveChanges(
 	cmd *cobra.Command,
 	diff *clusterupdate.UpdateResult,
 	force bool,
-) (bool, bool) {
+) (bool, bool, error) {
 	return confirmDisruptiveChanges(cmd, diff, force)
 }
 
@@ -517,6 +532,17 @@ func ExportExecuteRecreateFlow(
 	}
 
 	return orchestrator.executeRecreateFlow()
+}
+
+// ExportDeleteForRecreation exposes the delete half of a recreation.
+func ExportDeleteForRecreation(
+	cmd *cobra.Command,
+	ctx *localregistry.Context,
+	clusterName string,
+) error {
+	orchestrator := &updateOrchestrator{cmd: cmd, ctx: ctx, clusterName: clusterName}
+
+	return orchestrator.deleteForRecreation(nil)
 }
 
 // ExportExecuteRecreateFlowWithConsent exposes the recreate flow with an explicit consent
@@ -698,7 +724,17 @@ func ExportMaybeWaitForTTL(
 	clusterName string,
 	clusterCfg *v1alpha1.Cluster,
 ) error {
-	return maybeWaitForTTL(cmd, clusterName, clusterCfg, nil)
+	return maybeWaitForTTL(cmd, clusterName, clusterCfg, nil, time.NewTimer)
+}
+
+// ExportWaitForTTLWithTimer lets a test expire the timer once the TTL has been recorded.
+func ExportWaitForTTLWithTimer(
+	cmd *cobra.Command,
+	clusterName string,
+	clusterCfg *v1alpha1.Cluster,
+	newTimer func(time.Duration) *time.Timer,
+) error {
+	return maybeWaitForTTL(cmd, clusterName, clusterCfg, nil, newTimer)
 }
 
 // ExportAutoDeleteCluster exports autoDeleteCluster for offline TTL safety tests.
@@ -708,7 +744,16 @@ func ExportAutoDeleteCluster(
 	clusterCfg *v1alpha1.Cluster,
 	eksConfig *clusterprovisioner.EKSConfig,
 ) error {
-	return autoDeleteCluster(cmd, clusterName, clusterCfg, eksConfig)
+	return autoDeleteCluster(cmd, clusterName, clusterCfg, eksConfig, nil)
+}
+
+// ExportDropEarlierTTL exports dropEarlierTTL for testing.
+func ExportDropEarlierTTL(
+	cmd *cobra.Command,
+	clusterName string,
+	regCtx *localregistry.Context,
+) func(created bool, eksConfig *clusterprovisioner.EKSConfig) {
+	return dropEarlierTTL(cmd, clusterName, regCtx)
 }
 
 // ExportDeleteResolvedClusterState exposes exact-target state cleanup for safety tests.
@@ -829,6 +874,22 @@ func ExportReconcileComponents(
 	return r.reconcileComponents(context.Background(), diff, result)
 }
 
+// ExportReconcileWithRegistry runs reconcileComponents with the given factories and registry step.
+func ExportReconcileWithRegistry(
+	cmd *cobra.Command,
+	clusterCfg *v1alpha1.Cluster,
+	factories *setup.InstallerFactories,
+	addLocalRegistry func() error,
+	diff *clusterupdate.UpdateResult,
+	result *clusterupdate.UpdateResult,
+) error {
+	r := newComponentReconciler(cmd, clusterCfg, "test-cluster")
+	r.factories = factories
+	r.addLocalRegistry = addLocalRegistry
+
+	return r.reconcileComponents(context.Background(), diff, result)
+}
+
 // ExportReconcileClusterAutoscaler exposes reconcileClusterAutoscaler for unit testing.
 func ExportReconcileClusterAutoscaler(
 	cmd *cobra.Command,
@@ -853,6 +914,11 @@ func ExportIsNumericString(s string) bool {
 // ExportIsCloudProviderKindContainer exposes isCloudProviderKindContainer for unit testing.
 func ExportIsCloudProviderKindContainer(name string) bool {
 	return isCloudProviderKindContainer(name)
+}
+
+// ExportIsK3dClusterFromNodes exposes isK3dClusterFromNodes for unit testing.
+func ExportIsK3dClusterFromNodes(nodes []string, clusterName string) bool {
+	return isK3dClusterFromNodes(nodes, clusterName)
 }
 
 // ExportIsKindClusterFromNodes exposes isKindClusterFromNodes for unit testing.
@@ -936,7 +1002,7 @@ func ExportSaveClusterTTL(
 	eksConfig *clusterprovisioner.EKSConfig,
 	ttl time.Duration,
 ) error {
-	return saveClusterTTL(clusterName, clusterCfg, eksConfig, ttl)
+	return saveClusterTTL(clusterName, clusterCfg, eksConfig, state.NewTTLInfo(ttl))
 }
 
 // ExportDisplayComponents exports displayComponents for testing.
@@ -1031,6 +1097,16 @@ func ExportRefreshAndVerifyKubeconfig(
 	clusterName string,
 ) error {
 	return refreshAndVerifyKubeconfig(cmd, refresher, clusterCfg, clusterName)
+}
+
+// SetAPIProbeIntervalForTests keeps the real client and all retries in serial offline tests.
+func SetAPIProbeIntervalForTests(interval time.Duration) func() {
+	original := isAPIServerUnreachable
+	isAPIServerUnreachable = func(ctx context.Context, path, kubeContext string) bool {
+		return kubeconfighook.IsAPIServerUnreachableWithInterval(ctx, path, kubeContext, interval)
+	}
+
+	return func() { isAPIServerUnreachable = original }
 }
 
 // ExportSetIsKubeconfigStaleFunc overrides the isKubeconfigStaleFunc for testing.
@@ -1409,4 +1485,32 @@ func ExportBuildComponentDetector(
 	ctx *localregistry.Context,
 ) *detector.ComponentDetector {
 	return buildComponentDetector(cmd, ctx)
+}
+
+// ExportReportStoppedCreate exports reportStoppedCreate for testing.
+//
+//nolint:gochecknoglobals // export_test.go pattern requires global variables to expose internal functions
+var ExportReportStoppedCreate = reportStoppedCreate
+
+// ExportReportDrift exports reportDrift for testing.
+func ExportReportDrift(
+	cmd *cobra.Command,
+	diff *clusterupdate.UpdateResult,
+	exitCode bool,
+) error {
+	return reportDrift(cmd, diff, diffOptions{exitCode: exitCode, format: getOutputFormat(cmd)})
+}
+
+// ExportReportDryRun exports reportDryRun for testing.
+func ExportReportDryRun(cmd *cobra.Command, diff *clusterupdate.UpdateResult) error {
+	return reportDryRun(cmd, diff)
+}
+
+// ExportPrepareDockerHost exports prepareDockerHost for testing.
+func ExportPrepareDockerHost(
+	cmd *cobra.Command,
+	ctx *localregistry.Context,
+	localDeps localregistry.Dependencies,
+) error {
+	return prepareDockerHost(cmd, ctx, localDeps)
 }

@@ -133,3 +133,39 @@ func buildFluxCredentialSecret(t *testing.T, host, password string) *corev1.Secr
 		Data:      map[string][]byte{corev1.DockerConfigJsonKey: dockerConfig},
 	}
 }
+
+func TestTryFluxSecretMatchesExternalRegistryPort(t *testing.T) {
+	t.Parallel()
+
+	const token = "test-token"
+
+	for _, testCase := range []struct {
+		key       string
+		port      int32
+		wantMatch bool
+	}{
+		{testPrivateHost, 443, true},
+		{testPrivateHost + ":5000", 5000, true},
+		{testPrivateHost, 5000, false},
+		{testPrivateHost + ":5001", 5000, false},
+	} {
+		t.Run(testCase.key, func(t *testing.T) {
+			t.Parallel()
+
+			secret := buildFluxCredentialSecret(t, testCase.key, token)
+			clientset := k8sfake.NewClientset(secret)
+			info := &Info{Host: testPrivateHost, Port: testCase.port, IsExternal: true}
+
+			found := tryFluxSecret(t.Context(), clientset, info)
+			require.Equal(t, testCase.wantMatch, found)
+
+			if testCase.wantMatch {
+				assert.Equal(t, testUsername, info.Username)
+				assert.Equal(t, token, info.Password)
+			} else {
+				assert.Empty(t, info.Username)
+				assert.Empty(t, info.Password)
+			}
+		})
+	}
+}
