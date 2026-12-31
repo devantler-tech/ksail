@@ -11187,9 +11187,9 @@ github.com/wagoodman/go-progress
 Material: m07df6d71878137bf (license), SHA-256 834337f919cdd410951883fb3a926427c3f5614d140a83fadc54d07a2ffde9cc
 Files: LICENSE
 
-Component: github.com/wailsapp/wails/v3@v3.1.0
-Source: https://proxy.golang.org/github.com/wailsapp/wails/v3/@v/v3.1.0.zip
-Selected Go source checksum: h1:ld0AXSicXiTTsIvmTq3qNn9FzCP8vIHRSJdkRLgaAo8=
+Component: github.com/wailsapp/wails/v3@v3.2.0
+Source: https://proxy.golang.org/github.com/wailsapp/wails/v3/@v/v3.2.0.zip
+Selected Go source checksum: h1:CdTkEmAButX9ATuL4CqRC/H71ShCfO72/wc6EkJgLcg=
 Raw classifier detections: MIT
 Effective package-admission terms: MIT
 Packages:
