@@ -2032,7 +2032,7 @@ workload_write
         "type": "string"
       },
       "schema-location": {
-        "description": "Supplied kubeconform schema locations (local directory or URL/path template)... (applies to: validate)",
+        "description": "Supplied kubeconform schema locations (URL/path template or local directory with folders such as master-standalone)... (applies to: validate)",
         "items": {
           "type": "string"
         },

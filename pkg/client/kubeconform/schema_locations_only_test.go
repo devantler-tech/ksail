@@ -210,3 +210,44 @@ func TestOnlyLocationsMissingReferenceFails(t *testing.T) {
 	)
 	require.Equal(t, int64(client.MaxRetryAttempts()*downloadsPerAttempt), requests.Load())
 }
+
+// TestDirectoryIsSearchedInItsVersionFolder keeps the description of schemaLocations true: a
+// schema that lies directly in the directory needs a path template.
+//
+//nolint:paralleltest // The existing cache fixture owns process-global cache environment variables.
+func TestDirectoryIsSearchedInItsVersionFolder(t *testing.T) {
+	seedSchemaCache(t, map[string]string{})
+
+	const file = "configmap-v1.json"
+
+	direct := t.TempDir()
+	require.NoError(
+		t, os.WriteFile(filepath.Join(direct, file), []byte(`{"type":"object"}`), 0o600),
+	)
+
+	layout := t.TempDir()
+	folder := filepath.Join(layout, "master-standalone")
+	require.NoError(t, os.Mkdir(folder, 0o750))
+	require.NoError(
+		t, os.WriteFile(filepath.Join(folder, file), []byte(`{"type":"object"}`), 0o600),
+	)
+
+	client := kubeconform.NewClient()
+	validate := func(location string) error {
+		return client.ValidateBytes(
+			t.Context(),
+			"selection.yaml",
+			[]byte(selectionConfigMap),
+			&kubeconform.ValidationOptions{
+				SchemaLocationsOnly: true,
+				SchemaLocations:     []string{location},
+			},
+		)
+	}
+
+	require.NoError(t, validate(layout))
+	require.Error(t, validate(direct))
+	require.NoError(
+		t, validate(filepath.Join(direct, "{{.ResourceKind}}{{.KindSuffix}}.json")),
+	)
+}
