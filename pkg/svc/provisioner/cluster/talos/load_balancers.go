@@ -68,7 +68,10 @@ func (p *Provisioner) leaveLoadBalancers(
 	excluded := false
 
 	err = updateLatestNode(ctx, clientset, nodeName, func(node *corev1.Node) bool {
+		// After a conflict this runs again, and someone else can have set the label meanwhile.
 		_, present := node.Labels[corev1.LabelNodeExcludeBalancers]
+		excluded = !present
+
 		if present {
 			return false
 		}
@@ -78,14 +81,13 @@ func (p *Provisioner) leaveLoadBalancers(
 		}
 
 		node.Labels[corev1.LabelNodeExcludeBalancers] = labelValueTrue
-		excluded = true
 
 		return true
 	})
 	if err != nil {
 		p.warnLoadBalancers("take out of the load balancers:", nodeName, err)
 
-		return excluded
+		return false
 	}
 
 	if excluded {

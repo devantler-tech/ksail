@@ -1,12 +1,14 @@
 package talosprovisioner_test
 
 import (
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	k8stesting "k8s.io/client-go/testing"
@@ -127,5 +129,47 @@ func TestServerThatStaysKeepsTheLabelOfSomeoneElse(t *testing.T) {
 
 	value, present := harness.excludeLabel(t)
 	assert.True(t, present)
+	assert.Empty(t, value)
+}
+
+func TestServerThatStaysKeepsALabelThatSomeoneElseSetFirst(t *testing.T) {
+	t.Parallel()
+
+	harness := newBalancedPoolServer(t, corev1.ServiceTypeLoadBalancer)
+	harness.refuseDelete = true
+
+	nodes := corev1.SchemeGroupVersion.WithResource("nodes")
+
+	var once sync.Once
+
+	harness.clientset.PrependReactor("update", "nodes",
+		func(action k8stesting.Action) (bool, runtime.Object, error) {
+			update, ok := action.(k8stesting.UpdateAction)
+			if !ok {
+				return false, nil, nil
+			}
+
+			node, isNode := update.GetObject().(*corev1.Node)
+			if !isNode || node.Labels[corev1.LabelNodeExcludeBalancers] != "true" {
+				return false, nil, nil
+			}
+
+			var conflict error
+
+			once.Do(func() {
+				other := node.DeepCopy()
+				other.Labels[corev1.LabelNodeExcludeBalancers] = ""
+				assert.NoError(t, harness.clientset.Tracker().Update(nodes, other, ""))
+
+				conflict = apierrors.NewConflict(nodes.GroupResource(), node.Name, nil)
+			})
+
+			return conflict != nil, nil, conflict
+		})
+
+	require.Error(t, harness.recycle(t, guardShortWait, poolServerOne))
+
+	value, present := harness.excludeLabel(t)
+	assert.True(t, present, "KSail removed a label that it had not set")
 	assert.Empty(t, value)
 }
