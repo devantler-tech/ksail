@@ -9,6 +9,6 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: devantler-tech/.github/actions/setup-ksail-cli@4aad542135e234b01cdc62d30ae3dbb1a3b764bf # v28.19.0
+      - uses: devantler-tech/.github/actions/setup-ksail-cli@6fb833c1586cb744dd2a15ec9c1e17edc0a749c8 # v28.22.3
       - run: ksail workload validate
       - run: ksail workload scan --framework nsa
