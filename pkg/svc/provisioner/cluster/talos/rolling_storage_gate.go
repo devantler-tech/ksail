@@ -3,6 +3,7 @@ package talosprovisioner
 import (
 	"context"
 	"fmt"
+	"io"
 	"slices"
 	"strings"
 	"time"
@@ -185,62 +186,78 @@ func (p *Provisioner) waitForStorageHealthy(
 		return nil
 	}
 
-	var (
-		lastUnhealthy []string
-		lastErr       error
-	)
-
-	loggedWaiting, loggedError := false, false
+	wait := storageWait{prober: prober, log: p.logWriter}
 
 	pollErr := readiness.PollForReadiness(ctx, timeout, func(ctx context.Context) (bool, error) {
-		unhealthy, err := prober.degradedVolumes(ctx)
-		if err != nil {
-			// Transient (e.g. API not yet reachable after the reboot): keep polling
-			// until the timeout rather than failing the roll on a blip. A check that the
-			// timeout itself cut off says nothing about the storage.
-			if ctx.Err() == nil {
-				lastErr = err
-			}
-
-			if !loggedError && lastErr != nil {
-				_, _ = fmt.Fprintf(p.logWriter,
-					"    ⚠ Could not check the storage volumes, trying again: %v\n", lastErr)
-
-				loggedError = true
-			}
-
-			return false, nil //nolint:nilerr
-		}
-
-		lastUnhealthy, lastErr = unhealthy, nil
-		if len(unhealthy) == 0 {
-			return true, nil
-		}
-
-		if !loggedWaiting {
-			_, _ = fmt.Fprintf(p.logWriter,
-				"    Waiting for storage volumes to rebuild before next node: %s\n",
-				strings.Join(unhealthy, ", "))
-
-			loggedWaiting = true
-		}
-
-		return false, nil
+		return wait.over(ctx), nil
 	})
 	if pollErr != nil {
-		stuck := strings.Join(lastUnhealthy, ", ")
-
-		switch {
-		case lastErr != nil:
-			stuck = fmt.Sprintf("volume health could not be determined: %v", lastErr)
-		case stuck == "":
-			stuck = "volume health could not be determined"
-		}
-
-		return fmt.Errorf("%w after %s: %s", ErrStorageHealthTimeout, timeout, stuck)
+		return fmt.Errorf("%w after %s: %s", ErrStorageHealthTimeout, timeout, wait.reason())
 	}
 
 	return nil
+}
+
+// storageWait remembers what the last check of the storage volumes found.
+type storageWait struct {
+	prober      storageHealthProber
+	log         io.Writer
+	unhealthy   []string
+	err         error
+	saidWaiting bool
+	saidError   bool
+}
+
+// over checks the volumes once. It says the first time that it waits for them, and the first
+// time that a check failed.
+func (w *storageWait) over(ctx context.Context) bool {
+	unhealthy, err := w.prober.degradedVolumes(ctx)
+	if err != nil {
+		w.failed(ctx, err)
+
+		return false
+	}
+
+	w.unhealthy, w.err = unhealthy, nil
+
+	if len(unhealthy) > 0 && !w.saidWaiting {
+		_, _ = fmt.Fprintf(w.log,
+			"    Waiting for storage volumes to rebuild before next node: %s\n",
+			strings.Join(unhealthy, ", "))
+
+		w.saidWaiting = true
+	}
+
+	return len(unhealthy) == 0
+}
+
+// failed keeps the error of a check. The API may not be reachable yet after the restart, so the
+// wait goes on. A check that the timeout itself cut off says nothing about the storage.
+func (w *storageWait) failed(ctx context.Context, err error) {
+	if ctx.Err() != nil {
+		return
+	}
+
+	w.err = err
+
+	if !w.saidError {
+		_, _ = fmt.Fprintf(w.log,
+			"    ⚠ Could not check the storage volumes, trying again: %v\n", err)
+
+		w.saidError = true
+	}
+}
+
+// reason says what the wait was still for.
+func (w *storageWait) reason() string {
+	switch {
+	case w.err != nil:
+		return fmt.Sprintf("volume health could not be determined: %v", w.err)
+	case len(w.unhealthy) == 0:
+		return "volume health could not be determined"
+	default:
+		return strings.Join(w.unhealthy, ", ")
+	}
 }
 
 // multiStorageProber unions the degraded sets of its probers, so the generic
@@ -460,36 +477,47 @@ func (l *longhornVolumeProber) volumesPurgingSnapshots(
 			continue
 		}
 
-		field, _, err := unstructured.NestedFieldNoCopy(engine.Object, "status", "purgeStatus")
+		purging, err := enginePurgesSnapshots(engine)
 		if err != nil {
-			return nil, fmt.Errorf("read longhorn snapshot purge status: %w", err)
+			return nil, err
 		}
 
-		// Longhorn writes null on the engine of a volume that isn't in use.
-		if field == nil {
-			continue
-		}
-
-		statuses, _, err := unstructured.NestedMap(engine.Object, "status", "purgeStatus")
-		if err != nil {
-			return nil, fmt.Errorf("read longhorn snapshot purge status: %w", err)
-		}
-
-		for replica := range statuses {
-			purging, _, err := unstructured.NestedBool(statuses, replica, "isPurging")
-			if err != nil {
-				return nil, fmt.Errorf("read longhorn snapshot purge progress: %w", err)
-			}
-
-			if purging {
-				blocked = append(blocked, engine.GetNamespace()+"/"+name)
-
-				break
-			}
+		if purging {
+			blocked = append(blocked, engine.GetNamespace()+"/"+name)
 		}
 	}
 
 	return blocked, nil
+}
+
+func enginePurgesSnapshots(engine *unstructured.Unstructured) (bool, error) {
+	field, _, err := unstructured.NestedFieldNoCopy(engine.Object, "status", "purgeStatus")
+	if err != nil {
+		return false, fmt.Errorf("read longhorn snapshot purge status: %w", err)
+	}
+
+	// Longhorn writes null on the engine of a volume that isn't in use.
+	if field == nil {
+		return false, nil
+	}
+
+	statuses, _, err := unstructured.NestedMap(engine.Object, "status", "purgeStatus")
+	if err != nil {
+		return false, fmt.Errorf("read longhorn snapshot purge status: %w", err)
+	}
+
+	for replica := range statuses {
+		purging, _, err := unstructured.NestedBool(statuses, replica, "isPurging")
+		if err != nil {
+			return false, fmt.Errorf("read longhorn snapshot purge progress: %w", err)
+		}
+
+		if purging {
+			return true, nil
+		}
+	}
+
+	return false, nil
 }
 
 func (l *longhornVolumeProber) volumesDeletingSnapshots(

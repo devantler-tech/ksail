@@ -368,26 +368,25 @@ func TestLonghornStorageGateReadsAVolumeThatIsNotInUse(t *testing.T) {
 
 	detached := longhornVolume("pvc-detached", "unknown")
 	degraded := longhornVolume("pvc-degraded", "degraded")
-	objects := []runtime.Object{detached, degraded}
 
 	for _, volume := range []*unstructured.Unstructured{detached, degraded} {
 		require.NoError(t, unstructured.SetNestedField(volume.Object, "v2", "spec", "dataEngine"))
 	}
 
-	objects = append(objects, &unstructured.Unstructured{Object: map[string]any{
+	engine := &unstructured.Unstructured{Object: map[string]any{
 		"apiVersion": "longhorn.io/v1beta2",
 		"kind":       "Engine",
 		"metadata":   map[string]any{"name": "pvc-detached-e-0", "namespace": "longhorn-system"},
 		"spec":       map[string]any{"volumeName": "pvc-detached", "dataEngine": "v2"},
 		"status":     map[string]any{"currentState": "stopped", "purgeStatus": nil},
-	}})
+	}}
 
 	client := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(),
 		map[schema.GroupVersionResource]string{
 			talosprovisioner.LonghornVolumeGVRForTest():                       "VolumeList",
 			{Group: "longhorn.io", Version: "v1beta2", Resource: "engines"}:   "EngineList",
 			{Group: "longhorn.io", Version: "v1beta2", Resource: "snapshots"}: "SnapshotList",
-		}, objects...)
+		}, detached, degraded, engine)
 
 	unhealthy, err := talosprovisioner.LonghornDegradedVolumesForTest(t.Context(), client)
 	require.NoError(t, err)
