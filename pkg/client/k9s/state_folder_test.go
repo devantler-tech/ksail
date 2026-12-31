@@ -13,8 +13,16 @@ func TestStateFolder(t *testing.T) {
 
 	home, chosen := t.TempDir(), t.TempDir()
 
-	assert.Equal(t, filepath.Join(home, ".local", "state", "k9s"), k9s.StateFolder("linux", home, ""))
-	assert.Equal(t, filepath.Join(home, ".local", "state", "k9s"), k9s.StateFolder("linux", home, "relative"))
+	assert.Equal(
+		t,
+		filepath.Join(home, ".local", "state", "k9s"),
+		k9s.StateFolder("linux", home, ""),
+	)
+	assert.Equal(
+		t,
+		filepath.Join(home, ".local", "state", "k9s"),
+		k9s.StateFolder("linux", home, "relative"),
+	)
 	assert.Equal(
 		t,
 		filepath.Join(home, "Library", "Application Support", "k9s"),
