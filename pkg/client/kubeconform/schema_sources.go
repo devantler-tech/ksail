@@ -384,7 +384,11 @@ func (l referenceLoader) brokenFiles(path string, err error) []string {
 	case errors.As(err, &missing):
 		return append(l.askingFor(missing.URL), withoutFragment(path), withoutFragment(missing.URL))
 	case errors.As(err, &anchor):
-		return append(l.askingFor(anchor.Reference), withoutFragment(path), withoutFragment(anchor.URL))
+		return append(
+			l.askingFor(anchor.Reference),
+			withoutFragment(path),
+			withoutFragment(anchor.URL),
+		)
 	default:
 		return []string{withoutFragment(path)}
 	}

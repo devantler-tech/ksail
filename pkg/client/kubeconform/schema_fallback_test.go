@@ -555,7 +555,12 @@ func TestRepairedFileInAChainIsLoadedAgain(t *testing.T) {
 					return
 				}
 
-				answer(`{"properties": {"spec": {"items": [{"$ref": "`+reference+`"}]}}}`)(writer, request)
+				answer(
+					`{"properties": {"spec": {"items": [{"$ref": "`+reference+`"}]}}}`,
+				)(
+					writer,
+					request,
+				)
 			})
 
 			server := httptest.NewServer(mux)
