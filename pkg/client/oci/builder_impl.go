@@ -178,8 +178,23 @@ func pushWithRetry(
 // isPushRetryable extends the shared transient-error set with a DENIED answer
 // from the registry's token exchange. That denial was measured to be transient
 // on GHCR: the identical push succeeded minutes later (platform#2957).
+// It also adds a manifest refused because the registry doesn't know a blob that
+// was uploaded just before: a new attempt checks every blob and uploads what is missing.
 func isPushRetryable(err error) bool {
-	return netretry.IsRetryable(err) || isTokenExchangeDenied(err)
+	return netretry.IsRetryable(err) || isTokenExchangeDenied(err) || isUploadedBlobUnknown(err)
+}
+
+// isUploadedBlobUnknown reports whether the registry refused a manifest because one of
+// its blobs isn't there yet.
+func isUploadedBlobUnknown(err error) bool {
+	var registryErr *transport.Error
+	if !errors.As(err, &registryErr) {
+		return false
+	}
+
+	return slices.ContainsFunc(registryErr.Errors, func(diagnostic transport.Diagnostic) bool {
+		return diagnostic.Code == transport.ManifestBlobUnknownErrorCode
+	})
 }
 
 // isTokenExchangeDenied reports whether err is a DENIED returned by the token
