@@ -107,7 +107,8 @@ func loadNestedDeleteReceipt(root *os.Root) (*NestedDeleteReceipt, error) {
 	}
 
 	var receipt NestedDeleteReceipt
-	if err := json.Unmarshal(data, &receipt); err != nil {
+	err = json.Unmarshal(data, &receipt)
+	if err != nil {
 		return nil, fmt.Errorf("decode nested delete receipt: %w", err)
 	}
 
@@ -149,26 +150,34 @@ func finishNestedDelete(
 	names := []string{ttlFileName, specFileName}
 	files := []nestedStateFile{receipt.TTL, receipt.Spec}
 	for i, name := range names {
-		if err := verifyNestedStateFile(root, name, files[i]); err != nil {
+		err = verifyNestedStateFile(root, name, files[i])
+		if err != nil {
 			return err
 		}
 	}
 
-	if err := cleanupKubeconfig(); err != nil {
+	err = cleanupKubeconfig()
+	if err != nil {
 		return fmt.Errorf("clean up nested kubeconfig: %w", err)
 	}
 
-	for _, name := range names {
-		if err := root.Remove(name); err != nil && !errors.Is(err, os.ErrNotExist) {
-			return fmt.Errorf("remove nested cluster state: %w", err)
-		}
-	}
-
-	if err := root.Remove(nestedDeleteFileName); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return fmt.Errorf("remove nested delete receipt: %w", err)
+	err = removeNestedFiles(root, append(names, nestedDeleteFileName))
+	if err != nil {
+		return err
 	}
 
 	_ = os.Remove(root.Name())
+
+	return nil
+}
+
+func removeNestedFiles(root *os.Root, names []string) error {
+	for _, name := range names {
+		err := root.Remove(name)
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return fmt.Errorf("remove nested state file %q: %w", name, err)
+		}
+	}
 
 	return nil
 }

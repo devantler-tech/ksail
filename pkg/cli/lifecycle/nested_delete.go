@@ -50,9 +50,11 @@ func nestedDeleteConnectionFor(name string, distribution v1alpha1.Distribution) 
 			conn.Namespace, conn.SecretName, vclusterprovisioner.KubeconfigSecretKey,
 			vclusterprovisioner.KubernetesContextName(name),
 		}
-	default:
+	case v1alpha1.DistributionK3s, v1alpha1.DistributionEKS, v1alpha1.DistributionGKE, v1alpha1.DistributionAKS:
 		return nestedDeleteConnection{}
 	}
+
+	return nestedDeleteConnection{}
 }
 
 // recordNestedDeleteReceipt is best-effort so an old or customized kubeconfig can still be
@@ -93,7 +95,8 @@ func (p *kubernetesCleanupProvisioner) saveNestedDeleteReceipt(ctx context.Conte
 		return err
 	}
 
-	if err := ctx.Err(); err != nil {
+	err = ctx.Err()
+	if err != nil {
 		return fmt.Errorf("record nested delete receipt: %w", err)
 	}
 	receipt := &state.NestedDeleteReceipt{
@@ -265,12 +268,14 @@ func (p *kubernetesCleanupProvisioner) recoverAbsentNestedDelete(
 		return errNestedDeleteTargetChanged
 	}
 
-	if err := p.verifyNestedDeleteHost(ctx, receipt); err != nil {
+	err = p.verifyNestedDeleteHost(ctx, receipt)
+	if err != nil {
 		return err
 	}
 
 	if confirm != nil {
-		if err := confirm(); err != nil {
+		err = confirm()
+		if err != nil {
 			return err
 		}
 
@@ -281,7 +286,8 @@ func (p *kubernetesCleanupProvisioner) recoverAbsentNestedDelete(
 		if live {
 			return errNestedDeleteTargetChanged
 		}
-		if err := p.verifyNestedDeleteHost(ctx, receipt); err != nil {
+		err = p.verifyNestedDeleteHost(ctx, receipt)
+		if err != nil {
 			return err
 		}
 	}

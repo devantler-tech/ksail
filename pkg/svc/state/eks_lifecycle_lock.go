@@ -82,7 +82,8 @@ func withNamedLock(
 		}
 
 		// Cancellation can race acquisition. Do not enter the transition after it.
-		if err := lockCtx.Err(); err != nil {
+		err = lockCtx.Err()
+		if err != nil {
 			return fmt.Errorf("enter %s operation: %w", operation, err)
 		}
 
@@ -109,7 +110,8 @@ func withFileLock(
 		}
 	}()
 
-	if err := acquire(lock); err != nil {
+	err = acquire(lock)
+	if err != nil {
 		return err
 	}
 

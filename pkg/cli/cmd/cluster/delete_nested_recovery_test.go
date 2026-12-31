@@ -85,8 +85,12 @@ func nestedDeleteTrials() []nestedDeleteTrial {
 }
 
 func TestDelete_RecoversInterruptedNestedDelete(t *testing.T) {
+	t.Setenv("HCLOUD_TOKEN", "")
+
 	for _, testCase := range nestedDeleteTrials() {
 		t.Run(testCase.name, func(t *testing.T) {
+			t.Setenv("KSAIL_HOST_CONTEXT", "host")
+
 			path, host := setupNestedDeleteRecovery(t)
 			require.ErrorContains(t, runNestedDelete(t, "nested", path), "lost delete reply")
 			require.EqualValues(t, 1, host.deletes.Load())
@@ -132,6 +136,9 @@ func assertNestedDeleteRecovery(t *testing.T, path string, err error, wantError 
 }
 
 func TestDelete_ContinuesNormalDeleteWithOldNestedReceipt(t *testing.T) {
+	t.Setenv("HCLOUD_TOKEN", "")
+	t.Setenv("KSAIL_HOST_CONTEXT", "host")
+
 	path, host := setupNestedDeleteRecovery(t)
 	require.ErrorContains(t, runNestedDelete(t, "nested", path), "lost delete reply")
 	host.recreated.Store(true)
@@ -147,6 +154,9 @@ func TestDelete_ContinuesNormalDeleteWithOldNestedReceipt(t *testing.T) {
 }
 
 func TestDelete_NestedKubeconfigWriteFailureKeepsReceipt(t *testing.T) {
+	t.Setenv("HCLOUD_TOKEN", "")
+	t.Setenv("KSAIL_HOST_CONTEXT", "host")
+
 	path, host := setupNestedDeleteRecovery(t)
 	host.deleteSucceeds.Store(true)
 	lockPath := path + ".lock"
@@ -164,6 +174,9 @@ func TestDelete_NestedKubeconfigWriteFailureKeepsReceipt(t *testing.T) {
 }
 
 func TestDelete_NestedWithoutConnectorSecretStillDeletesManagedNamespace(t *testing.T) {
+	t.Setenv("HCLOUD_TOKEN", "")
+	t.Setenv("KSAIL_HOST_CONTEXT", "host")
+
 	path, host := setupNestedDeleteRecovery(t)
 	host.deleteSucceeds.Store(true)
 	host.secretUnavailable.Store(true)
@@ -180,6 +193,9 @@ func TestDelete_NestedWithoutConnectorSecretStillDeletesManagedNamespace(t *test
 }
 
 func TestDelete_UnknownNestedCluster(t *testing.T) {
+	t.Setenv("HCLOUD_TOKEN", "")
+	t.Setenv("KSAIL_HOST_CONTEXT", "host")
+
 	path, host := setupNestedDeleteRecovery(t)
 
 	require.ErrorIs(t, runNestedDelete(t, "never-created", path), clustererr.ErrClusterNotFound)
@@ -187,6 +203,9 @@ func TestDelete_UnknownNestedCluster(t *testing.T) {
 }
 
 func TestDelete_UnrecordedAbsentNestedClusterKeepsItsLocalState(t *testing.T) {
+	t.Setenv("HCLOUD_TOKEN", "")
+	t.Setenv("KSAIL_HOST_CONTEXT", "host")
+
 	path, host := setupNestedDeleteRecovery(t)
 	host.deletes.Store(1) // Simulate an absent namespace without a receipt.
 
@@ -221,7 +240,6 @@ func setupNestedDeleteRecovery(t *testing.T) (string, *nestedDeleteHostFixture) 
 	t.Chdir(t.TempDir())
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv("USERPROFILE", t.TempDir())
-	t.Setenv("HCLOUD_TOKEN", "")
 
 	childPath := filepath.Join(t.TempDir(), "child-config")
 	childConfig := clientcmdapi.NewConfig()
@@ -259,7 +277,6 @@ func setupNestedDeleteRecovery(t *testing.T) (string, *nestedDeleteHostFixture) 
 		CurrentContext: "host",
 	}, hostPath))
 	t.Setenv("KSAIL_HOST_KUBECONFIG", hostPath)
-	t.Setenv("KSAIL_HOST_CONTEXT", "host")
 
 	require.NoError(t, state.SaveClusterSpec("nested", &v1alpha1.ClusterSpec{
 		Distribution: v1alpha1.DistributionVanilla,
