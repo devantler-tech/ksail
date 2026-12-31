@@ -8,7 +8,9 @@
 #             is valid, so it must not fail an unrelated PR. lychee does not
 #             retry a 5xx response (see max_retries below), so accepting these
 #             is the only way to stop a momentary outage failing the job.
-#             A 404, a malformed URL, and a persistent 500 still fail.
+#             A 404 and a malformed URL still fail. In CI the shared link
+#             check also lets every other code from 500 up pass, and shows the
+#             link as a warning on the run.
 #             Our own docs site's availability is checked separately, with
 #             retries, by the daily Maintenance workflow.
 accept = ["100..=103", "200..=299", "403", "415", "429", "502..=504"]
