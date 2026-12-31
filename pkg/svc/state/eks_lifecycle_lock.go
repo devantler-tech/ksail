@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
 	"path/filepath"
 	"strings"
 	"time"
@@ -14,7 +13,7 @@ import (
 )
 
 const (
-	lockRetryInterval         = 25 * time.Millisecond
+	eksLockRetryInterval      = 25 * time.Millisecond
 	clusterStateLockScope     = "state"
 	clusterStateLockOperation = "cluster state"
 )
@@ -35,8 +34,45 @@ func WithEKSLifecycleLock(
 	ctx context.Context,
 	clusterName string,
 	action func() error,
-) error {
-	return withNamedLock(ctx, clusterName, "eks", "EKS lifecycle", action)
+) (result error) {
+	err := ctx.Err()
+	if err != nil {
+		return fmt.Errorf("acquire EKS lifecycle lock: %w", err)
+	}
+
+	path, err := namedLockPath(clusterName, "eks")
+	if err != nil {
+		return err
+	}
+
+	lock := flock.New(path, flock.SetPermissions(filePermissions))
+
+	defer closeNamedLock(lock, "EKS lifecycle", &result)
+
+	lockCtx, cancel := context.WithTimeout(ctx, DefaultEKSLifecycleLockTimeout)
+	defer cancel()
+
+	err = fsutil.WithOwner(path, func() error {
+		_, lockErr := lock.TryLockContext(lockCtx, eksLockRetryInterval)
+		if lockErr != nil {
+			return fmt.Errorf("wait for EKS lifecycle operation on %q: %w", clusterName, lockErr)
+		}
+
+		return nil
+	})
+	if err != nil {
+		return fmt.Errorf("lock EKS lifecycle: %w", err)
+	}
+
+	// Cancellation can race the successful OS lock attempt. Do not enter the transition after it.
+	err = lockCtx.Err()
+	if err != nil {
+		return fmt.Errorf("enter EKS lifecycle operation: %w", err)
+	}
+
+	cancel()
+
+	return action()
 }
 
 func withClusterStateLock(clusterName string, action func() error) error {
@@ -44,42 +80,42 @@ func withClusterStateLock(clusterName string, action func() error) error {
 		clusterName,
 		clusterStateLockScope,
 		clusterStateLockOperation,
-		func(lock *flock.Flock) error {
+		func(path string, lock *flock.Flock) error {
 			// The legacy state APIs have no caller context. Bound the wait using the same
 			// file lock and retry interval as receipt operations, which have a context.
 			deadline := time.Now().Add(DefaultEKSLifecycleLockTimeout)
-			for time.Now().Before(deadline) {
-				locked, err := lock.TryLock()
-				if err != nil {
-					return fmt.Errorf(
-						"wait for cluster state operation on %q: %w",
-						clusterName,
-						err,
-					)
-				}
-
-				if locked {
-					if !time.Now().Before(deadline) {
-						return fmt.Errorf(
-							"enter cluster state operation: %w",
-							context.DeadlineExceeded,
-						)
-					}
-
-					return nil
-				}
-
-				time.Sleep(min(time.Until(deadline), lockRetryInterval))
+			err := fsutil.WithOwner(path, func() error {
+				return tryClusterStateLock(clusterName, lock, deadline)
+			})
+			if err != nil {
+				return err
 			}
 
-			return fmt.Errorf(
-				"wait for cluster state operation on %q: %w",
-				clusterName,
-				context.DeadlineExceeded,
-			)
+			if !time.Now().Before(deadline) {
+				return fmt.Errorf("enter cluster state operation: %w", context.DeadlineExceeded)
+			}
+
+			return nil
 		},
 		action,
 	)
+}
+
+func tryClusterStateLock(clusterName string, lock *flock.Flock, deadline time.Time) error {
+	for time.Now().Before(deadline) {
+		locked, err := lock.TryLock()
+		if err != nil {
+			return fmt.Errorf("wait for cluster state operation on %q: %w", clusterName, err)
+		}
+
+		if locked {
+			return nil
+		}
+
+		time.Sleep(min(time.Until(deadline), eksLockRetryInterval))
+	}
+
+	return fmt.Errorf("wait for cluster state operation on %q: %w", clusterName, context.DeadlineExceeded)
 }
 
 func withNamedLock(
@@ -92,11 +128,15 @@ func withNamedLock(
 		return fmt.Errorf("acquire %s lock: %w", operation, err)
 	}
 
-	return withFileLock(clusterName, scope, operation, func(lock *flock.Flock) error {
+	return withFileLock(clusterName, scope, operation, func(path string, lock *flock.Flock) error {
 		lockCtx, cancel := context.WithTimeout(ctx, DefaultEKSLifecycleLockTimeout)
 		defer cancel()
 
-		_, err := lock.TryLockContext(lockCtx, lockRetryInterval)
+		err := fsutil.WithOwner(path, func() error {
+			_, lockErr := lock.TryLockContext(lockCtx, eksLockRetryInterval)
+
+			return lockErr
+		})
 		if err != nil {
 			return fmt.Errorf("wait for %s operation on %q: %w", operation, clusterName, err)
 		}
@@ -113,7 +153,7 @@ func withNamedLock(
 
 func withFileLock(
 	clusterName, scope, operation string,
-	acquire func(*flock.Flock) error,
+	acquire func(string, *flock.Flock) error,
 	action func() error,
 ) (result error) {
 	path, err := namedLockPath(clusterName, scope)
@@ -123,19 +163,21 @@ func withFileLock(
 
 	lock := flock.New(path, flock.SetPermissions(filePermissions))
 
-	defer func() {
-		closeErr := lock.Close()
-		if closeErr != nil {
-			result = errors.Join(result, fmt.Errorf("release %s lock: %w", operation, closeErr))
-		}
-	}()
+	defer closeNamedLock(lock, operation, &result)
 
-	err = acquire(lock)
+	err = acquire(path, lock)
 	if err != nil {
 		return err
 	}
 
 	return action()
+}
+
+func closeNamedLock(lock *flock.Flock, operation string, result *error) {
+	err := lock.Close()
+	if err != nil {
+		*result = errors.Join(*result, fmt.Errorf("release %s lock: %w", operation, err))
+	}
 }
 
 // namedLockPath validates the name and keeps the lock outside removable cluster state.
@@ -151,7 +193,7 @@ func namedLockPath(clusterName, scope string) (string, error) {
 
 	dir := filepath.Join(filepath.Dir(filepath.Dir(clusterDir)), "locks", scope)
 
-	err = os.MkdirAll(dir, dirPermissions)
+	err = fsutil.MkdirAll(dir, dirPermissions)
 	if err != nil {
 		return "", fmt.Errorf("create cluster lock directory: %w", err)
 	}
