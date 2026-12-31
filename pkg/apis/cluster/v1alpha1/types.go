@@ -124,7 +124,6 @@ type ClusterSpec struct {
 	// distribution and provider behavior; Enabled or Disabled override it.
 	LoadBalancer LoadBalancer `json:"loadBalancer,omitzero"`
 	// CertManager controls whether cert-manager is installed.
-	// +kubebuilder:validation:Type=boolean
 	CertManager CertManager `json:"certManager,omitzero"`
 	// ImageVerification controls container-image signature verification scaffolding
 	// for every supported distribution (not just Talos):
@@ -135,7 +134,6 @@ type ClusterSpec struct {
 	// Enabling this requires verifier binaries (and typically policy) to be present in the
 	// node image bin_dir. The default is false.
 	// Supersedes spec.cluster.talos.imageVerification (deprecated; aliased on load).
-	// +kubebuilder:validation:Type=boolean
 	ImageVerification ImageVerification `json:"imageVerification,omitzero" jsonschema_description:"Container-image signature verification scaffolding for all distributions: Talos scaffolds an ImageVerificationConfig document (1.13+); Vanilla/Kind injects a containerd verifier plugin patch; K3s/K3d scaffolds a containerd config template and mounts it into node containers. Requires verifier binaries (and typically policy) in the node image bin_dir. Set false to skip it."` //nolint:lll
 	// PolicyEngine selects the policy engine to install: None, Kyverno, or Gatekeeper.
 	PolicyEngine PolicyEngine `json:"policyEngine,omitzero"`
@@ -149,7 +147,6 @@ type ClusterSpec struct {
 	SOPS SOPS `json:"sops,omitzero"`
 	// NodeAutoscaling is a deprecated alias for spec.cluster.autoscaler.node.enabled
 	// and is migrated on load. Do not set both nodeAutoscaling and autoscaler.
-	// +kubebuilder:validation:Type=boolean
 	NodeAutoscaling NodeAutoscaling `json:"nodeAutoscaling,omitzero" jsonschema_description:"Deprecated. Use autoscaler.node.enabled instead. Do not set both nodeAutoscaling and autoscaler."` //nolint:lll
 	// Autoscaler defines pod and node autoscaling configuration.
 	// Supersedes spec.cluster.nodeAutoscaling (deprecated; aliased on load).
