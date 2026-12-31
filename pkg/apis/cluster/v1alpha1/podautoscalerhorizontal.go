@@ -1,6 +1,7 @@
 package v1alpha1
 
 // PodAutoscalerHorizontal defines whether Horizontal Pod Autoscaling (HPA) is enabled.
+// +kubebuilder:validation:Type=boolean
 type PodAutoscalerHorizontal string
 
 const (
