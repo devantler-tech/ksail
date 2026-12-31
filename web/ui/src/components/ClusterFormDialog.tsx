@@ -2,7 +2,7 @@ import { ChevronDown, ChevronRight } from "lucide-react";
 import { useEffect, useState, type FormEvent } from "react";
 import type { Cluster, ClusterMeta, ClusterSpec, ProviderInfo } from "../api.ts";
 import { clusterToYaml, yamlToCluster } from "../lib/clusterYaml.ts";
-import { availableProviders, COMPONENT_LABELS, preferredProvider, unavailableProviders, useMeta } from "../lib/meta.ts";
+import { availableProviders, COMPONENT_LABELS, componentSelection, preferredProvider, unavailableProviders, useMeta } from "../lib/meta.ts";
 import { Button, Modal, SegmentedControl, SelectField, TextField } from "./ui.tsx";
 
 // creatableDistributions narrows the offered distributions to those that still have at least one
@@ -38,7 +38,7 @@ export interface ClusterFormValues {
 export type FormMode = "create" | "edit";
 
 // specFromValues maps the form fields to a ClusterSpec. Node counts are parsed to numbers; the
-// binary cert-manager selection is converted to a boolean (default values serialize away server-side via omitzero). Lives
+// cert-manager selection becomes a boolean. Lives
 // here (next to ClusterFormValues) so both App's submit and the YAML preview can build a spec.
 export function specFromValues(values: ClusterFormValues): ClusterSpec {
   const controlPlanes = Number.parseInt(values.controlPlanes, 10);
@@ -168,7 +168,7 @@ function valuesFromCluster(cluster: Cluster, meta: ClusterMeta, distributions: s
     cdi: spec.cdi || defaults.cdi,
     metricsServer: spec.metricsServer || defaults.metricsServer,
     loadBalancer: spec.loadBalancer || defaults.loadBalancer,
-    certManager: spec.certManager === undefined ? defaults.certManager : spec.certManager ? "Enabled" : "Disabled",
+    certManager: componentSelection(spec.certManager, defaults.certManager),
     policyEngine: spec.policyEngine || defaults.policyEngine,
     gitOpsEngine: spec.gitOpsEngine || defaults.gitOpsEngine,
   };
