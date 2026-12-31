@@ -44,6 +44,7 @@ func dockerOffOr(
 	if !docker.IsErrConnectionFailed(dockerErr) {
 		return err
 	}
+
 	if errors.Is(err, clustererr.ErrClusterDoesNotExist) && dockerclient.CLIHasServer(ctx) {
 		return err
 	}

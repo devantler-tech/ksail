@@ -43,7 +43,6 @@ func TestGetDockerClient_InvalidEnv(t *testing.T) {
 	}
 }
 
-//nolint:paralleltest // subtests set the process environment.
 func TestCLIHasServer(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("Docker CLI fixture requires a POSIX shell")
@@ -71,7 +70,11 @@ func TestCLIHasServer(t *testing.T) {
 			require.NoError(
 				t,
 				//nolint:gosec // Owner execute is required for the fixture.
-				os.WriteFile(filepath.Join(binDir, "docker"), []byte(probe+testCase.response+"\n"), 0o700),
+				os.WriteFile(
+					filepath.Join(binDir, "docker"),
+					[]byte(probe+testCase.response+"\n"),
+					0o700,
+				),
 			)
 
 			assert.Equal(t, testCase.want, docker.CLIHasServer(t.Context()))

@@ -50,7 +50,7 @@ func TestUpdateSaysThatDockerIsOff(t *testing.T) {
 
 // KWOK can see a Docker context that is unavailable through the SDK's default socket.
 //
-//nolint:paralleltest // changes the environment and overrides the process-global provisioner factory.
+
 func TestUpdateKeepsMissingClusterWhenDockerCLIResponds(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("Docker CLI fixture requires a POSIX shell")
