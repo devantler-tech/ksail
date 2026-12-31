@@ -65,7 +65,7 @@ spec:
     distributionConfig: talos             # modular Talos patches for prod
     autoscaler:
       node:
-        enabled: Enabled
+        enabled: true
         maxNodesTotal: 10
         pools:
           - { name: autoscale, serverType: cx33, min: 0, max: 4 }

@@ -17,15 +17,13 @@ type PodAutoscalerConfig struct {
 }
 
 // NodeAutoscalerConfig defines configuration for node-level autoscaling.
-// When Enabled, the Cluster Autoscaler manages worker node counts dynamically.
+// When enabled, the Cluster Autoscaler manages worker node counts dynamically.
 // KSail-specified node counts serve as a baseline; the autoscaler adds and removes
 // workers based on workload demand. Node-count changes via ksail cluster update
 // are still applied to the Talos machine config and will take effect normally.
 type NodeAutoscalerConfig struct {
-	// Enabled controls whether the Cluster Autoscaler is installed to manage
-	// worker node counts dynamically (Enabled or Disabled). A YAML boolean is
-	// still accepted on load (true -> Enabled, false -> Disabled).
-	Enabled NodeAutoscalerEnabled `json:"enabled,omitzero" jsonschema_description:"Whether the Cluster Autoscaler is installed to manage worker node counts dynamically (Enabled or Disabled). A YAML boolean is accepted as an alias (true=Enabled, false=Disabled)."` //nolint:lll
+	// Enabled installs the Cluster Autoscaler to manage worker node counts dynamically.
+	Enabled NodeAutoscalerEnabled `json:"enabled,omitzero"`
 	// Pools defines the node pools the Cluster Autoscaler may scale (Hetzner only).
 	Pools []NodePool `json:"pools,omitzero"`
 	// MaxNodesTotal caps the total number of nodes in the cluster

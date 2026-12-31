@@ -120,7 +120,7 @@ type OptionsTalos struct {
 	// Ports are exposed on the first control-plane node (when multiple control-planes are configured).
 	ExtraPortMappings []PortMapping `json:"extraPortMappings,omitzero"`
 	// ImageVerification enables scaffolding of a Talos ImageVerificationConfig document
-	// during project init. When Enabled, generates an image-verification.yaml template
+	// during project init. When true, generates an image-verification.yaml template
 	// in the Talos patches directory with commented-out examples for keyless (Cosign/OIDC)
 	// and public key verification rules. Requires Talos 1.13+.
 	//
@@ -165,6 +165,7 @@ type PortMapping struct {
 	// HostPort is the port on the host. If 0, Docker assigns a random port.
 	HostPort int32 `json:"hostPort,omitzero"`
 	// Protocol is the network protocol (TCP or UDP). Defaults to TCP.
+	// +kubebuilder:validation:Enum=TCP;UDP
 	Protocol string `default:"TCP" json:"protocol,omitzero" jsonschema:"enum=TCP,enum=UDP,default=TCP"`
 }
 
@@ -247,6 +248,7 @@ type OptionsHetzner struct {
 	// "Spread" (default) distributes servers across different physical hosts for HA.
 	// "None" disables placement groups, useful when Hetzner resources are constrained.
 	// Note: Spread groups are limited to 10 servers per datacenter.
+	// +kubebuilder:validation:Enum=None;Spread
 	PlacementGroupStrategy PlacementGroupStrategy `default:"Spread" json:"placementGroupStrategy,omitzero"`
 	// PlacementGroup is the name of the placement group for server distribution.
 	// If empty, a placement group named "<cluster-name>-placement" will be created.
@@ -284,7 +286,7 @@ type OptionsHetzner struct {
 	// cluster's Location.
 	FloatingIPLocation string `json:"floatingIPLocation,omitzero" jsonschema_description:"Hetzner location the floating IP is homed in (routing latency only). Defaults to the cluster's location."` //nolint:lll,tagliatelle // floatingIP casing matches the sibling *PublicIPv4 fields
 	// IngressFirewall controls the Talos OS-level ingress firewall configuration.
-	// When Enabled (default), KSail generates NetworkDefaultActionConfig and NetworkRuleConfig
+	// When true (default), KSail generates NetworkDefaultActionConfig and NetworkRuleConfig
 	// documents as Talos machine config patches, providing defense-in-depth at the node level
 	// independent of the Hetzner Cloud Firewall.
 	// See: https://www.talos.dev/latest/talos-guides/network/ingress-firewall/
