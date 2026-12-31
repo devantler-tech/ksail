@@ -3199,9 +3199,9 @@ Material: m8075fdfc10abb28f (license), SHA-256 c71d239df91726fc519c6eb72d318ec65
 Files: LICENSE
 Material: maaaae92d5bc916e5 (copyright-header), SHA-256 52365a56340adc4cfb38583b4a787a98c9cda3bd1e8fa3f302f01e2e89e9c021
 
-Component: github.com/containerd/go-cni@v1.1.14
-Source: https://proxy.golang.org/github.com/containerd/go-cni/@v/v1.1.14.zip
-Selected Go source checksum: h1:jcFWauA5ED2wUHgCdvPB/IyvOtBcXzmgj8LprJ8nJH0=
+Component: github.com/containerd/go-cni@v1.1.15
+Source: https://proxy.golang.org/github.com/containerd/go-cni/@v/v1.1.15.zip
+Selected Go source checksum: h1:ce9mQ012Es7DKGq4CP60k97AnTIzIwOKF9/j/7LEeLQ=
 Raw classifier detections: Apache-2.0
 Effective package-admission terms: Apache-2.0
 Packages:
@@ -4462,9 +4462,9 @@ github.com/fvbommel/sortorder
 Material: m6b0a5b7bf155172e (license), SHA-256 6818272dbe7bfdc4b8ff59aa6b52c191b42a40fca26340a722e1f207bd4c8355
 Files: LICENSE
 
-Component: github.com/fxamacker/cbor/v2@v2.9.4
-Source: https://proxy.golang.org/github.com/fxamacker/cbor/v2/@v/v2.9.4.zip
-Selected Go source checksum: h1:xwjVlxEMR3S605oUlgBjKLTTeGFciYPGYCtF/35LKGo=
+Component: github.com/fxamacker/cbor/v2@v2.10.0
+Source: https://proxy.golang.org/github.com/fxamacker/cbor/v2/@v/v2.10.0.zip
+Selected Go source checksum: h1:HVF3T5vYwLqO81ebPirWEPNv2SMrUMD3HLnKgEr6uWE=
 Raw classifier detections: MIT
 Effective package-admission terms: MIT
 Packages:
@@ -6575,9 +6575,9 @@ github.com/josharian/native
 Material: mdc7678a4fec307c7 (license), SHA-256 ad2395352be6234aaee97b4c99eb2b290c81022c08238cdee45ed0b47ed18651
 Files: license
 
-Component: github.com/jsimonetti/rtnetlink/v2@v2.2.1-0.20260802200809-43bafec815b3
-Source: https://proxy.golang.org/github.com/jsimonetti/rtnetlink/v2/@v/v2.2.1-0.20260802200809-43bafec815b3.zip
-Selected Go source checksum: h1:J6v2VXhjrJoRebtENwDSEphEuVK37akK2xS5qFnGqyc=
+Component: github.com/jsimonetti/rtnetlink/v2@v2.3.1-0.20261201114230-2a87fb8014a4
+Source: https://proxy.golang.org/github.com/jsimonetti/rtnetlink/v2/@v/v2.3.1-0.20261201114230-2a87fb8014a4.zip
+Selected Go source checksum: h1:bOElLQ/XjZGP+By6yJO+q3nDIku/u4bQ3VA4jaD2LoA=
 Raw classifier detections: MIT
 Effective package-admission terms: MIT
 Packages:
@@ -7709,9 +7709,9 @@ github.com/mattn/go-runewidth
 Material: maa4842fb06076268 (license), SHA-256 88a2379b3ca34bf5c57127aff9dcb802bbb60ece0805cdbda65b3bd115f971d9
 Files: LICENSE
 
-Component: github.com/mdlayher/ethtool@v0.6.1
-Source: https://proxy.golang.org/github.com/mdlayher/ethtool/@v/v0.6.1.zip
-Selected Go source checksum: h1:fSfcX6EN3yBqcB+vsCnq8hpbIT4vEa7T+BKb0NjT894=
+Component: github.com/mdlayher/ethtool@v0.7.0
+Source: https://proxy.golang.org/github.com/mdlayher/ethtool/@v/v0.7.0.zip
+Selected Go source checksum: h1:cZ/so6IXQe8AV1ML2St/iz77ou8tkoMj3qXcmERLhrE=
 Raw classifier detections: MIT
 Effective package-admission terms: MIT
 Packages:
@@ -7740,9 +7740,9 @@ github.com/mdlayher/netlink/nlenc
 Material: m5669744d2df08355 (license), SHA-256 756eb71e459f59a9d187b8f6d09181157f8a5fb2b1d30ca359e1d7f35f91cb9d
 Files: LICENSE.md
 
-Component: github.com/mdlayher/socket@v0.6.1
-Source: https://proxy.golang.org/github.com/mdlayher/socket/@v/v0.6.1.zip
-Selected Go source checksum: h1:M7uj2NtuujUY4mYr1C57NmfNiRHbkKpnBxO856lsc3A=
+Component: github.com/mdlayher/socket@v0.8.0
+Source: https://proxy.golang.org/github.com/mdlayher/socket/@v/v0.8.0.zip
+Selected Go source checksum: h1:1lIVvHAs3sT623kPkPDa+I0nLVusskwnpWzp6ZUcNyc=
 Raw classifier detections: MIT
 Effective package-admission terms: MIT
 Packages:
@@ -8965,9 +8965,9 @@ github.com/peterbourgon/diskv
 Material: m6f72c3b1c1011b55 (license), SHA-256 6c17dd7c73f04de74ede2ff155f26d8de642e30e14e33bf9ecdb1a7f1662acd9
 Files: LICENSE
 
-Component: github.com/petermattis/goid@v0.0.0-20260713124913-97594f28f5ca
-Source: https://proxy.golang.org/github.com/petermattis/goid/@v/v0.0.0-20260713124913-97594f28f5ca.zip
-Selected Go source checksum: h1:GHSUVE4yOgX4E7kTRzpxCPbCOYkd3Kj8Dgdod30OI1E=
+Component: github.com/petermattis/goid@v0.0.0-20261202000921-637b57f4e54c
+Source: https://proxy.golang.org/github.com/petermattis/goid/@v/v0.0.0-20261202000921-637b57f4e54c.zip
+Selected Go source checksum: h1:HW1O8Wud46UasqJHWfz8Qkp6o+0fKIxrJjoSyuzXsHU=
 Raw classifier detections: Apache-2.0
 Effective package-admission terms: Apache-2.0
 Packages:
@@ -9677,9 +9677,9 @@ github.com/siderolabs/gen/xyaml
 Material: m5651bc505679cef6 (license), SHA-256 1f256ecad192880510e84ad60474eab7589218784b9a50bc7ceee34c2b91f1d5
 Files: LICENSE
 
-Component: github.com/siderolabs/go-api-signature@v0.3.13
-Source: https://proxy.golang.org/github.com/siderolabs/go-api-signature/@v/v0.3.13.zip
-Selected Go source checksum: h1:1u3vOWpn4PJJcQZCQXXXxeZk+HcoRdXCpvojE3q5Q9k=
+Component: github.com/siderolabs/go-api-signature@v0.4.1
+Source: https://proxy.golang.org/github.com/siderolabs/go-api-signature/@v/v0.4.1.zip
+Selected Go source checksum: h1:SOLfNj82AkfbnNVfzwmNwn0ptgf1ICQhqDCwo0f7Yg8=
 Raw classifier detections: MPL-2.0
 Effective package-admission terms: MPL-2.0
 To obtain the exact MPL covered source, retrieve the source locator above and verify its recorded checksum. Repository-source modifications are identified by the release source binding.
@@ -9687,6 +9687,7 @@ Packages:
 github.com/siderolabs/go-api-signature/api/auth
 github.com/siderolabs/go-api-signature/pkg/client/auth
 github.com/siderolabs/go-api-signature/pkg/client/interceptor
+github.com/siderolabs/go-api-signature/pkg/client/interceptor/internal/loginurl
 github.com/siderolabs/go-api-signature/pkg/fileutils
 github.com/siderolabs/go-api-signature/pkg/jwt
 github.com/siderolabs/go-api-signature/pkg/message
@@ -9797,9 +9798,9 @@ github.com/siderolabs/go-retry/retry
 Material: m5651bc505679cef6 (license), SHA-256 1f256ecad192880510e84ad60474eab7589218784b9a50bc7ceee34c2b91f1d5
 Files: LICENSE
 
-Component: github.com/siderolabs/go-talos-support@v0.3.1
-Source: https://proxy.golang.org/github.com/siderolabs/go-talos-support/@v/v0.3.1.zip
-Selected Go source checksum: h1:2cIct5nxGby8B7NNALO5WL3WbCe9S1se/3/nT0H/x7Q=
+Component: github.com/siderolabs/go-talos-support@v0.3.2
+Source: https://proxy.golang.org/github.com/siderolabs/go-talos-support/@v/v0.3.2.zip
+Selected Go source checksum: h1:2RUeFp+MTU926UX1uSsqTWYMP7ynYNFaCo9bVnAWTI4=
 Raw classifier detections: MPL-2.0
 Effective package-admission terms: MPL-2.0
 To obtain the exact MPL covered source, retrieve the source locator above and verify its recorded checksum. Repository-source modifications are identified by the release source binding.
@@ -9807,6 +9808,7 @@ Packages:
 github.com/siderolabs/go-talos-support/support
 github.com/siderolabs/go-talos-support/support/bundle
 github.com/siderolabs/go-talos-support/support/collectors
+github.com/siderolabs/go-talos-support/support/collectors/internal/resources
 Material: m5651bc505679cef6 (license), SHA-256 1f256ecad192880510e84ad60474eab7589218784b9a50bc7ceee34c2b91f1d5
 Files: LICENSE
 
@@ -9833,19 +9835,21 @@ github.com/siderolabs/net
 Material: m5651bc505679cef6 (license), SHA-256 1f256ecad192880510e84ad60474eab7589218784b9a50bc7ceee34c2b91f1d5
 Files: LICENSE
 
-Component: github.com/siderolabs/omni/client@v1.11.0
-Source: https://proxy.golang.org/github.com/siderolabs/omni/client/@v/v1.11.0.zip
-Selected Go source checksum: h1:bwPxPjBApGK4Gji2zEvhR2nQBZX1fSwNfEnH+o6pM2U=
+Component: github.com/siderolabs/omni/client@v1.15.2
+Source: https://proxy.golang.org/github.com/siderolabs/omni/client/@v/v1.15.2.zip
+Selected Go source checksum: h1:xpP/lxP8KqJunxNWfX4e6dnlVPisPJrPv4pe86JvApk=
 Raw classifier detections: MPL-2.0
 Effective package-admission terms: MPL-2.0
 To obtain the exact MPL covered source, retrieve the source locator above and verify its recorded checksum. Repository-source modifications are identified by the release source binding.
 Packages:
 github.com/siderolabs/omni/client/api/common
+github.com/siderolabs/omni/client/api/omni/imagefactory
 github.com/siderolabs/omni/client/api/omni/management
 github.com/siderolabs/omni/client/api/omni/oidc
 github.com/siderolabs/omni/client/api/omni/specs
 github.com/siderolabs/omni/client/internal/safeout
 github.com/siderolabs/omni/client/pkg/client
+github.com/siderolabs/omni/client/pkg/client/imagefactory
 github.com/siderolabs/omni/client/pkg/client/management
 github.com/siderolabs/omni/client/pkg/client/oidc
 github.com/siderolabs/omni/client/pkg/client/omni
@@ -9929,9 +9933,9 @@ github.com/siderolabs/talos/pkg/reporter
 Material: m5651bc505679cef6 (license), SHA-256 1f256ecad192880510e84ad60474eab7589218784b9a50bc7ceee34c2b91f1d5
 Files: LICENSE
 
-Component: github.com/siderolabs/talos/pkg/machinery@v1.14.6
-Source: https://proxy.golang.org/github.com/siderolabs/talos/pkg/machinery/@v/v1.14.6.zip
-Selected Go source checksum: h1:gLXBpRIsxS+Pz2fw5v/+8ZjyD5AyEZuGl96X58Hl9C8=
+Component: github.com/siderolabs/talos/pkg/machinery@v1.15.0-rc.0
+Source: https://proxy.golang.org/github.com/siderolabs/talos/pkg/machinery/@v/v1.15.0-rc.0.zip
+Selected Go source checksum: h1:3rW2QnKt7ih7L2BemYnfmn4LcU6oElUf26jFW50AZGQ=
 Raw classifier detections: MPL-2.0
 Effective package-admission terms: MPL-2.0
 To obtain the exact MPL covered source, retrieve the source locator above and verify its recorded checksum. Repository-source modifications are identified by the release source binding.
@@ -9943,6 +9947,7 @@ github.com/siderolabs/talos/pkg/machinery/api/machine
 github.com/siderolabs/talos/pkg/machinery/api/resource/config
 github.com/siderolabs/talos/pkg/machinery/api/resource/definitions/block
 github.com/siderolabs/talos/pkg/machinery/api/resource/definitions/enums
+github.com/siderolabs/talos/pkg/machinery/api/resource/definitions/hardware
 github.com/siderolabs/talos/pkg/machinery/api/resource/definitions/network
 github.com/siderolabs/talos/pkg/machinery/api/resource/definitions/runtime
 github.com/siderolabs/talos/pkg/machinery/api/resource/network
@@ -9950,6 +9955,7 @@ github.com/siderolabs/talos/pkg/machinery/api/storage
 github.com/siderolabs/talos/pkg/machinery/api/time
 github.com/siderolabs/talos/pkg/machinery/cel
 github.com/siderolabs/talos/pkg/machinery/cel/celenv
+github.com/siderolabs/talos/pkg/machinery/cel/internal/weakcache
 github.com/siderolabs/talos/pkg/machinery/client
 github.com/siderolabs/talos/pkg/machinery/client/config
 github.com/siderolabs/talos/pkg/machinery/client/dialer
@@ -9961,6 +9967,7 @@ github.com/siderolabs/talos/pkg/machinery/compatibility/talos111
 github.com/siderolabs/talos/pkg/machinery/compatibility/talos112
 github.com/siderolabs/talos/pkg/machinery/compatibility/talos113
 github.com/siderolabs/talos/pkg/machinery/compatibility/talos114
+github.com/siderolabs/talos/pkg/machinery/compatibility/talos115
 github.com/siderolabs/talos/pkg/machinery/compatibility/talos12
 github.com/siderolabs/talos/pkg/machinery/compatibility/talos13
 github.com/siderolabs/talos/pkg/machinery/compatibility/talos14
@@ -9992,7 +9999,9 @@ github.com/siderolabs/talos/pkg/machinery/config/types/block/blockhelpers
 github.com/siderolabs/talos/pkg/machinery/config/types/cluster
 github.com/siderolabs/talos/pkg/machinery/config/types/container
 github.com/siderolabs/talos/pkg/machinery/config/types/cri
+github.com/siderolabs/talos/pkg/machinery/config/types/etcd
 github.com/siderolabs/talos/pkg/machinery/config/types/hardware
+github.com/siderolabs/talos/pkg/machinery/config/types/hypervisor
 github.com/siderolabs/talos/pkg/machinery/config/types/k8s
 github.com/siderolabs/talos/pkg/machinery/config/types/meta
 github.com/siderolabs/talos/pkg/machinery/config/types/network
@@ -10005,20 +10014,26 @@ github.com/siderolabs/talos/pkg/machinery/config/types/v1alpha1
 github.com/siderolabs/talos/pkg/machinery/config/validation
 github.com/siderolabs/talos/pkg/machinery/constants
 github.com/siderolabs/talos/pkg/machinery/extensions
+github.com/siderolabs/talos/pkg/machinery/extensions/services
+github.com/siderolabs/talos/pkg/machinery/fileutils
 github.com/siderolabs/talos/pkg/machinery/formatters
 github.com/siderolabs/talos/pkg/machinery/gendata
+github.com/siderolabs/talos/pkg/machinery/hypervisorhelpers
 github.com/siderolabs/talos/pkg/machinery/imager/imageropts
 github.com/siderolabs/talos/pkg/machinery/imager/quirks
 github.com/siderolabs/talos/pkg/machinery/kernel
 github.com/siderolabs/talos/pkg/machinery/kubelet
 github.com/siderolabs/talos/pkg/machinery/labels
+github.com/siderolabs/talos/pkg/machinery/meta
 github.com/siderolabs/talos/pkg/machinery/nethelpers
 github.com/siderolabs/talos/pkg/machinery/proto
-github.com/siderolabs/talos/pkg/machinery/resources
+github.com/siderolabs/talos/pkg/machinery/redactable
 github.com/siderolabs/talos/pkg/machinery/resources/block
 github.com/siderolabs/talos/pkg/machinery/resources/cluster
 github.com/siderolabs/talos/pkg/machinery/resources/config
+github.com/siderolabs/talos/pkg/machinery/resources/containers
 github.com/siderolabs/talos/pkg/machinery/resources/hardware
+github.com/siderolabs/talos/pkg/machinery/resources/hypervisor
 github.com/siderolabs/talos/pkg/machinery/resources/k8s
 github.com/siderolabs/talos/pkg/machinery/resources/kubespan
 github.com/siderolabs/talos/pkg/machinery/resources/network
@@ -10026,8 +10041,10 @@ github.com/siderolabs/talos/pkg/machinery/resources/perf
 github.com/siderolabs/talos/pkg/machinery/resources/runtime
 github.com/siderolabs/talos/pkg/machinery/resources/secrets
 github.com/siderolabs/talos/pkg/machinery/resources/storage
+github.com/siderolabs/talos/pkg/machinery/resources/time
 github.com/siderolabs/talos/pkg/machinery/resources/v1alpha1
 github.com/siderolabs/talos/pkg/machinery/role
+github.com/siderolabs/talos/pkg/machinery/storagehelpers
 github.com/siderolabs/talos/pkg/machinery/textdiff
 github.com/siderolabs/talos/pkg/machinery/version
 github.com/siderolabs/talos/pkg/machinery/yamlutils
@@ -12502,9 +12519,9 @@ Material: mce121b82eadf7e8d (copyright-header), SHA-256 b4c4548bd95bb2aa789f7c04
 Material: mef3d92b644072776 (copyright-header), SHA-256 b55b3e0022f025f45791ec0116e4b8da16a73a2e868ac1bee2126f7a8baf6702
 Material: mf860c1f546f7dc81 (copyright-header), SHA-256 fe1e8bfe71bcaa25243d4342e966900862928bc312a9575564dc3b749fc13218
 
-Component: go4.org/netipx@v0.0.0-20231129151722-fdeea329fbba
-Source: https://proxy.golang.org/go4.org/netipx/@v/v0.0.0-20231129151722-fdeea329fbba.zip
-Selected Go source checksum: h1:0b9z3AuHCjxk0x/opv64kcgZLBseWJUpBw5I82+2U4M=
+Component: go4.org/netipx@v0.0.0-20260823151212-3075585bcbeb
+Source: https://proxy.golang.org/go4.org/netipx/@v/v0.0.0-20260823151212-3075585bcbeb.zip
+Selected Go source checksum: h1:XBM4hvfwGAttkkiTIFfeigdfcL1xIfdKXqFdgiHGtDs=
 Raw classifier detections: BSD-3-Clause
 Effective package-admission terms: BSD-3-Clause
 Packages:
@@ -14821,6 +14838,7 @@ Effective package-admission terms: Apache-2.0
 Packages:
 k8s.io/utils/buffer
 k8s.io/utils/clock
+k8s.io/utils/cpuset
 k8s.io/utils/dump
 k8s.io/utils/exec
 k8s.io/utils/lru
@@ -14835,6 +14853,7 @@ Material: m1d7f646279c6049a (license), SHA-256 cfc7749b96f63bd31c3c42b5c471bf756
 Files: LICENSE
 Material: m238def6fc971380a (copyright-header), SHA-256 7711d6d9f64d84f3f95263ab62c55bc975213172f54005b082c85001ac71f8cd
 Material: m2ecbdfe8776ac58d (copyright-header), SHA-256 f453c50bb0bb9cb46c9d4ce27f4092c73b024dbb9466950cb357ff046424f07e
+Material: m39a7dce836d16dca (copyright-header), SHA-256 75c22056dc6f4e519e500b7dff1eaef546cab39927775ea82af07e0e921421dd
 Material: m3a7476f02f275cb1 (copyright-header), SHA-256 6a792c9401f9ba3622d65f9866a59d1364ac744fdfc501278e39b9a2560bf924
 Material: m4c81d48912793052 (copyright-header), SHA-256 efdae5566a2bad84de4a6c0271d3f23701577f49f6f6382f8e427ca482e27021
 Material: m51e72ba530fffac6 (license), SHA-256 dd26a7abddd02e2d0aba97805b31f248ef7835d9e10da289b22e3b8ab78b324d
