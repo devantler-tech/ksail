@@ -32,12 +32,6 @@ type fakeNestedDocker struct {
 	resets     int // how many calls the tunnel drops before one gets through
 }
 
-func (f *fakeNestedDocker) reset() bool {
-	f.resets--
-
-	return f.resets >= 0
-}
-
 func (f *fakeNestedDocker) Info(context.Context) (system.Info, error) {
 	if f.reset() {
 		return system.Info{}, errTunnelReset
@@ -60,6 +54,12 @@ func (f *fakeNestedDocker) NetworkRemove(_ context.Context, networkID string) er
 	f.removed = append(f.removed, networkID)
 
 	return nil
+}
+
+func (f *fakeNestedDocker) reset() bool {
+	f.resets--
+
+	return f.resets >= 0
 }
 
 func plannedPool() []system.NetworkAddressPool {
