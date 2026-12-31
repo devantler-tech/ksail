@@ -17,6 +17,9 @@ import (
 var (
 	errNestedDockerUnavailable = errors.New("nested Docker unavailable")
 	errUnexpectedNetwork       = errors.New("unexpected network")
+	errTunnelReset             = errors.New(
+		"read tcp 127.0.0.1:58668->127.0.0.1:40879: read: connection reset by peer",
+	)
 )
 
 // fakeNestedDocker answers the nested network check from fixed state and records removals.
@@ -26,9 +29,14 @@ type fakeNestedDocker struct {
 	network    network.Inspect
 	inspectErr error
 	removed    []string
+	resets     int // how many calls the tunnel drops before one gets through
 }
 
 func (f *fakeNestedDocker) Info(context.Context) (system.Info, error) {
+	if f.reset() {
+		return system.Info{}, errTunnelReset
+	}
+
 	return system.Info{DefaultAddressPools: f.pools}, f.infoErr
 }
 
@@ -46,6 +54,12 @@ func (f *fakeNestedDocker) NetworkRemove(_ context.Context, networkID string) er
 	f.removed = append(f.removed, networkID)
 
 	return nil
+}
+
+func (f *fakeNestedDocker) reset() bool {
+	f.resets--
+
+	return f.resets >= 0
 }
 
 func plannedPool() []system.NetworkAddressPool {
@@ -141,6 +155,18 @@ func TestReconcileNestedKindNetworkKeepsNetworksItNeedNotReplace(t *testing.T) {
 			assert.Empty(t, docker.removed)
 		})
 	}
+}
+
+// A dropped connection to the nested daemon must not fail the whole cluster creation.
+func TestReconcileNestedKindNetworkSurvivesADroppedConnection(t *testing.T) {
+	t.Parallel()
+
+	docker := &fakeNestedDocker{
+		pools: plannedPool(), network: kindNetwork(0, "172.18.0.0/16"), resets: 2,
+	}
+
+	require.NoError(t, kindprovisioner.ReconcileNestedKindNetworkForTest(t.Context(), docker))
+	assert.Equal(t, []string{"kind-network-id"}, docker.removed)
 }
 
 // Read failures stop creation instead of letting Kind reuse an unchecked network.
