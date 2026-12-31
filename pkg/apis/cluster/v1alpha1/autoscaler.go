@@ -11,10 +11,8 @@ type AutoscalerConfig struct {
 // PodAutoscalerConfig defines configuration for pod-level autoscaling.
 type PodAutoscalerConfig struct {
 	// Horizontal controls Horizontal Pod Autoscaler (HPA) support.
-	// +kubebuilder:validation:Type=boolean
 	Horizontal PodAutoscalerHorizontal `json:"horizontal,omitzero"`
 	// Vertical controls Vertical Pod Autoscaler (VPA) support.
-	// +kubebuilder:validation:Type=boolean
 	Vertical PodAutoscalerVertical `json:"vertical,omitzero"`
 }
 
@@ -25,7 +23,6 @@ type PodAutoscalerConfig struct {
 // are still applied to the Talos machine config and will take effect normally.
 type NodeAutoscalerConfig struct {
 	// Enabled installs the Cluster Autoscaler to manage worker node counts dynamically.
-	// +kubebuilder:validation:Type=boolean
 	Enabled NodeAutoscalerEnabled `json:"enabled,omitzero"`
 	// Pools defines the node pools the Cluster Autoscaler may scale (Hetzner only).
 	Pools []NodePool `json:"pools,omitzero"`
