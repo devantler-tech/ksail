@@ -100,3 +100,6 @@ https://api.hetzner.cloud/
 # KSail usage counts (accepts only POST; a link check sends GET and gets 404 by
 # design)
 https://usage.platform.devantler.tech/v1/metrics
+
+# Scoop file for Windows: each release adds it, and the first one with it is not out yet (#9624)
+https://github.com/devantler-tech/ksail/releases/latest/download/ksail.json

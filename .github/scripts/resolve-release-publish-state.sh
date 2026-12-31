@@ -19,7 +19,8 @@ Decide what the publish job must do for TAG and print `state=draft` or
 
 Either release must carry, non-empty:
   - ksail_<version>_checksums.txt,
-  - install.sh (the installer GoReleaser uploads as an extra file),
+  - install.sh and ksail.json (the installer and the Scoop file for Windows, which
+    GoReleaser uploads as extra files),
   - the basename of every file matched by each --extra-assets-glob (for example
     the Cluster CRD GoReleaser attaches), and
   - every archive listed in the release's own checksums file (the archives
@@ -143,9 +144,9 @@ fi
 # produced; a published release is immutable, so it must also carry what the publish job attaches.
 version="${tag#v}"
 checksums_name="ksail_${version}_checksums.txt"
-# install.sh is a GoReleaser extra file, so a draft must already carry it: checking it only once the
-# release is published would let an incomplete draft reach the upload and publish steps.
-required=("${checksums_name}" "install.sh")
+# install.sh and ksail.json are GoReleaser extra files, so a draft must already carry them: checking
+# them only once the release is published would let an incomplete draft reach the upload and publish steps.
+required=("${checksums_name}" "install.sh" "ksail.json")
 for glob in "${extra_globs[@]+"${extra_globs[@]}"}"; do
 	matched=false
 	while IFS= read -r extra; do

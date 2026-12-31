@@ -229,6 +229,7 @@ func releaseReplayAssets(t *testing.T, directory string, installer, crd []byte) 
 		"ksail-desktop_1.2.3_linux_amd64.tar.gz",
 		"ksail-desktop_1.2.3_windows_amd64.zip",
 		"ksail_1.2.3.vsix",
+		"ksail.json",
 	}
 
 	assets := make([]map[string]any, 0, len(names))

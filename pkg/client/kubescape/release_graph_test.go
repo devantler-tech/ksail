@@ -436,11 +436,11 @@ func goreleaserCGO(t *testing.T, path string) string {
 func auditedReleaseConfigDigests() map[string]string {
 	return map[string]string{
 		".gitattributes":                                     "1ead9663001faa3b845df138a5477739b1a0b25dee520a457c973eb0d5d06663",
-		".goreleaser.yaml":                                   "c36fac19e7ad2174523bdca0ba2830405ed74fcea0b80f0f6e0a2f7581a8aa3c",
+		".goreleaser.yaml":                                   "2cb85b4ea6d0a8eb1e5304f98d7e3f62e6f93cb98ffb8ca649e74383d1995a06",
 		".goreleaser.desktop.yaml":                           "85a8d69957d6882817112faf5c7b9935932747c6696e49050205aa636178e6ed",
 		".github/actions/setup-desktop-build/action.yml":     "148ab46c474e23a9bef1107ef18002c9b69c3c8a2ba0a7762f2693784d1bc8e0",
 		".github/scripts/download-go-modules.sh":             "e5af8edf61a77de4397e952a05b1cc6ca0f83cd848523c4cf6b3aaa2539561fa",
-		".github/scripts/resolve-release-replay.sh":          "e4ee032575f7b9bbfacfdbdf7036206fcd3ab890782feb7b869ae02cb3faaa7a",
+		".github/scripts/resolve-release-replay.sh":          "22afe4a33e49090eb8ae3a3bceb12572b0df2be30cdb2b827666cec448ce60e6",
 		".github/scripts/go-notices.go":                      "e7b4840dd9245a7576e578ed14d4e01efc6ed3aca664f20949bd133fbb8c61d9",
 		".github/actions/release-admission/action.yaml":      "a8ac217c7e2195fee64b364748a6724b99aa0aa4a9988127084f1d6b45953f0c",
 		"otel.instrumentation.go":                            "930e7d9478ce299a437cd4059e09072724a703776be06e28d60f95d2a57dda26",

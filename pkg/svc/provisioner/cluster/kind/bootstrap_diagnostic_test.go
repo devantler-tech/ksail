@@ -61,6 +61,56 @@ func TestCreateReportsSafeBootstrapDiagnostic(t *testing.T) {
 	}
 }
 
+// A deadline alone does not say what kubeadm waited for.
+func TestCreateNamesTheKubeadmStageThatFailed(t *testing.T) {
+	t.Parallel()
+
+	for _, testCase := range []struct {
+		name   string
+		output string
+		want   string
+	}{
+		{
+			name: "API server never healthy",
+			output: "[control-plane-check] kube-scheduler is healthy after 2s\n" +
+				"[control-plane-check] kube-apiserver is not healthy after 4m0s\n" +
+				"error: error execution phase wait-control-plane: context deadline exceeded",
+			want: "deadline, wait-control-plane-stage, kube-apiserver-unhealthy",
+		},
+		{
+			name:   "stage inside a stage",
+			output: "error execution phase addon/coredns: Post \"https://private.example:6443\": context deadline exceeded",
+			want:   "deadline, addon-stage",
+		},
+		{
+			name:   "stage whose name starts with another one",
+			output: "error execution phase control-plane-join/etcd: failed",
+			want:   "control-plane-join-stage",
+		},
+		{
+			name:   "unknown stage",
+			output: "error execution phase private.example: failed",
+			want:   "unclassified",
+		},
+	} {
+		t.Run(testCase.name, func(t *testing.T) {
+			t.Parallel()
+
+			provisioner, _, runner := newProvisionerForTest(t)
+			runner.On("Run").Return(cmdrunner.CommandResult{}, &kindexec.RunError{
+				Command: []string{"docker", "exec", "node", "kubeadm", "init"},
+				Output:  []byte(testCase.output),
+				Inner:   errCreateClusterFailed,
+			})
+
+			err := provisioner.Create(t.Context(), "diagnostic-test")
+
+			require.ErrorContains(t, err, "(bootstrap diagnostics: "+testCase.want+")")
+			assert.NotContains(t, err.Error(), "private.example")
+		})
+	}
+}
+
 // Kind asks Docker about its nodes too. A node that is gone needs another repair than a
 // Docker that cannot be reached.
 func TestCreateTellsAMissingNodeFromAnUnreachableDocker(t *testing.T) {

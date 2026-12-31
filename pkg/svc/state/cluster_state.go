@@ -93,7 +93,7 @@ func saveClusterSpec(clusterName string, spec *v1alpha1.ClusterSpec) error {
 
 	dir := filepath.Dir(statePath)
 
-	err = os.MkdirAll(dir, dirPermissions)
+	err = fsutil.MkdirAll(dir, dirPermissions)
 	if err != nil {
 		return fmt.Errorf("failed to create state directory %s: %w", dir, err)
 	}

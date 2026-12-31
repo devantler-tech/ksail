@@ -570,6 +570,14 @@ runs:
         FAILED=0
         GEN_DIR=$(mktemp -d)
 
+        # The schema server refuses a download now and then. KSail then uses these stored
+        # copies, and a wrong manifest still fails.
+        SCHEMA_DIR=$(mktemp -d)
+        for kind in clusterrole role; do
+          gunzip -c "$GITHUB_WORKSPACE/internal/testutil/schemacache/testdata/master-standalone_${kind}-rbac-v1.json.gz" \
+            > "$SCHEMA_DIR/${kind}-rbac-v1.json"
+        done
+
         echo "=== Testing API-dependent workload gen subcommands ==="
 
         run_gen_test() {
@@ -579,7 +587,8 @@ runs:
           echo "--- gen $name ---"
           if "$@" > "$OUTPUT_FILE"; then
             echo "  ✅ gen $name succeeded"
-            if ksail workload validate "$OUTPUT_FILE"; then
+            if ksail workload validate "$OUTPUT_FILE" \
+              --schema-location "$SCHEMA_DIR/{{.ResourceKind}}{{.KindSuffix}}.json"; then
               echo "  ✅ validate $name succeeded"
             else
               echo "  ❌ validate $name FAILED"
@@ -596,7 +605,7 @@ runs:
         run_gen_test clusterrole ksail workload gen clusterrole test-cr --resource=pods --verb=get
         run_gen_test role ksail workload gen role test-role --resource=pods --verb=get
 
-        rm -rf "$GEN_DIR"
+        rm -rf "$GEN_DIR" "$SCHEMA_DIR"
 
         if [ "$FAILED" -gt 0 ]; then
           echo "❌ $FAILED API-dependent gen/validate tests failed"

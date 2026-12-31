@@ -12,6 +12,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/devantler-tech/ksail/v7/pkg/fsutil"
 	copilot "github.com/github/copilot-sdk/go"
 )
 
@@ -102,7 +103,7 @@ func ensureSessionsDir(appDir string) (string, error) {
 		return "", err
 	}
 
-	err = os.MkdirAll(dir, sessionDirPerm)
+	err = fsutil.MkdirAll(dir, sessionDirPerm)
 	if err != nil {
 		return "", fmt.Errorf("failed to create sessions directory: %w", err)
 	}
@@ -252,7 +253,7 @@ func SaveSession(session *SessionMetadata, appDir string) error {
 
 	path := filepath.Join(dir, session.ID+".json")
 
-	err = os.WriteFile(path, data, sessionFilePerm)
+	err = fsutil.WriteFile(path, data, sessionFilePerm)
 	if err != nil {
 		return fmt.Errorf("failed to write session file: %w", err)
 	}

@@ -514,6 +514,68 @@ func TestReferenceToAMissingPartIsLoadedAgain(t *testing.T) {
 	}
 }
 
+func answer(body string) http.HandlerFunc {
+	return func(writer http.ResponseWriter, _ *http.Request) {
+		_, _ = writer.Write([]byte(body))
+	}
+}
+
+// The file in the middle can be the wrong one: the widget refers to a list, and the list asks for a
+// part that the common file lacks. A file that asks for another part stays in the cache.
+func TestRepairedFileInAChainIsLoadedAgain(t *testing.T) {
+	t.Parallel()
+
+	for name, reference := range map[string]string{
+		"pointer": "common.json#/definitions/a~1part%20b",
+		"anchor":  "common.json#part",
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			var (
+				list, others atomic.Int32
+				repaired     atomic.Bool
+			)
+
+			mux := http.NewServeMux()
+			mux.HandleFunc("/widget.json", answer(
+				`{"allOf": [{"$ref": "other.json"}, {"$ref": "list.json"}]}`,
+			))
+			mux.HandleFunc("/common.json", answer(`{"definitions": {"whole": {"type": "object"}}}`))
+			mux.HandleFunc("/other.json", func(writer http.ResponseWriter, request *http.Request) {
+				others.Add(1)
+				answer(`{"$ref": "common.json#/definitions/whole"}`)(writer, request)
+			})
+			mux.HandleFunc("/list.json", func(writer http.ResponseWriter, request *http.Request) {
+				list.Add(1)
+
+				if repaired.Load() {
+					answer(`{"type": "object"}`)(writer, request)
+
+					return
+				}
+
+				body := `{"properties": {"spec": {"items": [{"$ref": "` + reference + `"}]}}}`
+				answer(body)(writer, request)
+			})
+
+			server := httptest.NewServer(mux)
+			t.Cleanup(server.Close)
+
+			_, client, opts := newSuppliedAndCatalog(t, http.StatusNotFound)
+			opts.SchemaLocations = []string{server.URL + "/{{.ResourceKind}}.json"}
+
+			err := client.ValidateBytes(t.Context(), "a.yaml", []byte(widget), opts)
+			require.ErrorContains(t, err, "schema could not be loaded")
+
+			repaired.Store(true)
+			require.NoError(t, client.ValidateBytes(t.Context(), "a.yaml", []byte(widget), opts))
+			require.Equal(t, int32(2), list.Load(), "the file in the middle")
+			require.Equal(t, int32(1), others.Load(), "the file that asks for another part")
+		})
+	}
+}
+
 // A cancelled validation must not start downloads that go on after it returned.
 func TestCancelledValidationAsksNoFurtherLocation(t *testing.T) {
 	t.Parallel()

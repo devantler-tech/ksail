@@ -198,6 +198,33 @@ func (p *Provider) ClusterExists(ctx context.Context, clusterName string) (bool,
 	return true, nil
 }
 
+// ClusterVersions returns the Talos and Kubernetes versions that Omni keeps the cluster at,
+// without a "v" in front.
+func (p *Provider) ClusterVersions(
+	ctx context.Context,
+	clusterName string,
+) (string, string, error) {
+	if p.st == nil {
+		return "", "", provider.ErrProviderUnavailable
+	}
+
+	cluster, err := safe.StateGet[*omnires.Cluster](
+		ctx, p.st, omnires.NewCluster(clusterName).Metadata(),
+	)
+	if err != nil {
+		return "", "", fmt.Errorf("failed to read the versions of cluster %q: %w", clusterName, err)
+	}
+
+	talos := cluster.TypedSpec().Value.GetTalosVersion()
+	kubernetes := cluster.TypedSpec().Value.GetKubernetesVersion()
+
+	if talos == "" || kubernetes == "" {
+		return "", "", fmt.Errorf("%w: %s", ErrClusterVersionUnknown, clusterName)
+	}
+
+	return talos, kubernetes, nil
+}
+
 // CreateCluster creates a cluster in Omni by syncing a cluster template.
 // The templateReader should contain a multi-document YAML cluster template
 // (Cluster + ControlPlane + Workers kinds) compatible with the Omni template format.

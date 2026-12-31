@@ -11,6 +11,7 @@ import (
 	"sync"
 
 	"github.com/devantler-tech/ksail/v7/pkg/apis/cluster/v1alpha1"
+	"github.com/devantler-tech/ksail/v7/pkg/fsutil"
 )
 
 // settingsFileMode and settingsDirMode keep the on-disk settings (env-var-name overrides — not
@@ -619,7 +620,7 @@ func saveSettings(value settings) error {
 		return err
 	}
 
-	mkErr := os.MkdirAll(filepath.Dir(path), settingsDirMode)
+	mkErr := fsutil.MkdirAll(filepath.Dir(path), settingsDirMode)
 	if mkErr != nil {
 		return fmt.Errorf("create settings directory: %w", mkErr)
 	}
@@ -629,7 +630,7 @@ func saveSettings(value settings) error {
 		return fmt.Errorf("encode settings: %w", marshalErr)
 	}
 
-	writeErr := os.WriteFile(path, data, settingsFileMode)
+	writeErr := fsutil.WriteFile(path, data, settingsFileMode)
 	if writeErr != nil {
 		return fmt.Errorf("write settings: %w", writeErr)
 	}

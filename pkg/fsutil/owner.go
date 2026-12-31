@@ -56,6 +56,19 @@ func MkdirAll(dir string, perm os.FileMode) error {
 	return nil
 }
 
+// WriteFile writes data to path like os.WriteFile. With sudo, the file gets the same owner as if KSail
+// had written it with AtomicWriteFile. Use it for a file that may be a link, which has to stay one.
+func WriteFile(path string, data []byte, perm os.FileMode) error {
+	return WithOwner(path, func() error {
+		err := os.WriteFile(path, data, perm)
+		if err != nil {
+			return fmt.Errorf("write file: %w", err)
+		}
+
+		return nil
+	})
+}
+
 // WithOwner runs write, which lets another program or library write the file at path. With sudo, the
 // file and its folder then get the same owner as if KSail had written them, also when write fails.
 func WithOwner(path string, write func() error) error {

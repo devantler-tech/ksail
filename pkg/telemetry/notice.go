@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/devantler-tech/ksail/v7/pkg/fsutil"
 	"github.com/spf13/cobra"
 )
 
@@ -67,19 +68,21 @@ func (r *Run) wantsNotice(executed *cobra.Command, err error) bool {
 // rememberNotice succeeds once. It runs before the notice is printed, so an interrupted notice does not come back:
 // missing it is better than seeing it after every command.
 func (c *Client) rememberNotice() error {
-	err := os.MkdirAll(filepath.Dir(c.SettingPath), settingDirMode)
+	err := fsutil.MkdirAll(filepath.Dir(c.SettingPath), settingDirMode)
 	if err != nil {
 		return fmt.Errorf("create the settings directory: %w", err)
 	}
 
-	file, err := os.OpenFile(
-		c.SettingPath+noticedSuffix, os.O_WRONLY|os.O_CREATE|os.O_EXCL, settingFileMode,
-	)
-	if err != nil {
-		return fmt.Errorf("remember the notice: %w", err)
-	}
+	err = fsutil.WithOwner(c.SettingPath+noticedSuffix, func() error {
+		file, openErr := os.OpenFile(
+			c.SettingPath+noticedSuffix, os.O_WRONLY|os.O_CREATE|os.O_EXCL, settingFileMode,
+		)
+		if openErr != nil {
+			return fmt.Errorf("create the file: %w", openErr)
+		}
 
-	err = file.Close()
+		return file.Close()
+	})
 	if err != nil {
 		return fmt.Errorf("remember the notice: %w", err)
 	}

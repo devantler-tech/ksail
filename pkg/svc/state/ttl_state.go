@@ -302,7 +302,7 @@ func eksTTLPath(clusterName, region string) (string, error) {
 func writeTTL(ttlPath string, info TTLInfo) error {
 	dir := filepath.Dir(ttlPath)
 
-	err := os.MkdirAll(dir, dirPermissions)
+	err := fsutil.MkdirAll(dir, dirPermissions)
 	if err != nil {
 		return fmt.Errorf("failed to create state directory %s: %w", dir, err)
 	}
