@@ -15,6 +15,7 @@ import (
 	"github.com/devantler-tech/ksail/v7/pkg/svc/provisioner/cluster/clustererr"
 	"github.com/devantler-tech/ksail/v7/pkg/svc/provisioner/cluster/clusterupdate"
 	talosprovisioner "github.com/devantler-tech/ksail/v7/pkg/svc/provisioner/cluster/talos"
+	"github.com/devantler-tech/ksail/v7/pkg/svc/provisioner/registry"
 	"github.com/docker/docker/api/types/container"
 	"github.com/docker/docker/api/types/filters"
 	"github.com/docker/docker/api/types/network"
@@ -303,48 +304,150 @@ func TestDockerMirrorChangesInUpdatePlan(t *testing.T) {
 				testCase.project,
 				testCase.projectSkipFallback,
 			)
-			client := docker.NewMockAPIClient(t)
-			client.EXPECT().ContainerList(mock.Anything, mock.Anything).Return(
-				[]container.Summary{{
-					Names:  []string{"/mirrored-control-plane-1"},
-					Image:  "ghcr.io/siderolabs/talos:" + dockerMirrorPlanVersion,
-					Labels: map[string]string{"talos.type": "controlplane"},
-					NetworkSettings: &container.NetworkSettingsSummary{
-						Networks: map[string]*network.EndpointSettings{
-							clusterName: {IPAddress: "192.0.2.1"},
-						},
-					},
-				}}, nil,
-			)
-			provisioner := talosprovisioner.NewProvisioner(project, nil).
-				WithDockerClient(client).
-				WithNodeConfigFetcherForTest(
-					func(context.Context, string) (talosconfig.Provider, error) {
-						return running.ControlPlane(), nil
-					},
-				)
 			spec := &v1alpha1.ClusterSpec{ControlPlanes: 1}
 
-			diff, err := provisioner.DiffConfig(t.Context(), clusterName, spec, spec.DeepCopy())
-			require.NoError(t, err)
-
-			plan, err := provisioner.Update(t.Context(), clusterName, spec, spec.DeepCopy(),
-				clusterupdate.UpdateOptions{DryRun: true})
-			require.NoError(t, err)
-			assert.Equal(t, diff.RecreateRequired, plan.RecreateRequired)
-
-			if testCase.wantRecreate {
-				require.Len(t, plan.RecreateRequired, 1)
-				assert.Equal(t, "machine.registries.mirrors", plan.RecreateRequired[0].Field)
-				assert.Contains(t, plan.RecreateRequired[0].Reason, "Recreate")
-
-				_, err = provisioner.Update(t.Context(), clusterName, spec, spec.DeepCopy(),
-					clusterupdate.UpdateOptions{})
-				require.ErrorIs(t, err, clustererr.ErrRecreationRequired)
-			} else {
-				assert.Zero(t, plan.TotalChanges(), "unexpected changes: %+v", plan)
-			}
+			assertDockerMirrorUpdatePlan(t, clusterName, spec, project, running, testCase.wantRecreate)
 		})
+	}
+}
+
+func TestDockerMirrorChangesInUpdatePlanForCreatedMirrors(t *testing.T) {
+	t.Parallel()
+
+	const (
+		clusterName = "mirrored"
+		publicHost  = "quay.io"
+		localHost   = "localhost:5050"
+		remote      = "https://mirror.example.com"
+	)
+
+	for name, test := range map[string]struct {
+		host, endpoint string
+		flags          bool
+		addHost        bool
+		mixedRuntime   bool
+		wantRecreate   bool
+	}{
+		"keep a rewritten public mirror": {
+			host: publicHost, endpoint: remote, flags: true,
+		},
+		"keep a rewritten local registry": {
+			host: localHost, endpoint: "http://" + localHost,
+		},
+		"add a host alongside a rewritten mirror": {
+			host: publicHost, endpoint: remote, addHost: true, wantRecreate: true,
+		},
+		"remove a direct endpoint from a mixed runtime": {
+			host: publicHost, endpoint: remote, mixedRuntime: true, wantRecreate: true,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			patch := dockerMirrorPlanPatch(test.host, test.endpoint, test.flags)
+			running := dockerMirrorPlanConfigsWithPatches(t, clusterName, []talosconfigmanager.Patch{patch})
+			spec := &v1alpha1.ClusterSpec{ControlPlanes: 1}
+			if test.host == localHost {
+				spec.LocalRegistry.Registry = localHost
+			}
+
+			applyCreatedDockerMirrorForPlan(t, clusterName, running, spec.LocalRegistry.Registry, test.host)
+			if test.mixedRuntime {
+				require.NoError(t, running.UpdateMirrorEndpoints(func(endpoints map[string][]string) {
+					endpoints[test.host] = append(endpoints[test.host], "https://legacy.example.com")
+				}))
+			}
+
+			patches := []talosconfigmanager.Patch{patch}
+			if test.addHost {
+				patches = append(patches, dockerMirrorPlanPatch("ghcr.io", "https://ghcr.io", false))
+			}
+
+			project := dockerMirrorPlanConfigsWithPatches(t, clusterName, patches)
+			assertDockerMirrorUpdatePlan(t, clusterName, spec, project, running, test.wantRecreate)
+		})
+	}
+}
+
+func dockerMirrorPlanPatch(host, endpoint string, flags bool) talosconfigmanager.Patch {
+	return talosconfigmanager.Patch{
+		Path:  host + ".yaml",
+		Scope: talosconfigmanager.PatchScopeCluster,
+		Content: fmt.Appendf(nil,
+			`machine: {registries: {mirrors: {%q: {endpoints: [%q], skipFallback: %t, overridePath: %t}}}}`,
+			host, endpoint, flags, flags,
+		),
+	}
+}
+
+func applyCreatedDockerMirrorForPlan(
+	t *testing.T, clusterName string, running *talosconfigmanager.Configs, localRegistry, host string,
+) {
+	t.Helper()
+
+	mirrors := registry.BuildTalosMirrorRegistries([]registry.MirrorSpec{{Host: host}}, clusterName)
+	if localRegistry != "" {
+		entry := registry.BuildLocalRegistryEntry(clusterName, localRegistry)
+		mirrors = []talosconfigmanager.MirrorRegistry{{
+			Host: entry.Host, Endpoints: []string{entry.Endpoint},
+		}}
+	}
+
+	require.NoError(t, running.ApplyMirrorRegistries(mirrors))
+	runtimeMirror := running.ControlPlane().RegistryMirrorConfigs()[host]
+	require.NotNil(t, runtimeMirror)
+	require.Len(t, runtimeMirror.Endpoints(), 1)
+	assert.Equal(t, mirrors[0].Endpoints[0], runtimeMirror.Endpoints()[0].Endpoint())
+	assert.False(t, runtimeMirror.Endpoints()[0].OverridePath())
+	assert.False(t, runtimeMirror.SkipFallback())
+}
+
+func assertDockerMirrorUpdatePlan(
+	t *testing.T,
+	clusterName string,
+	spec *v1alpha1.ClusterSpec,
+	project, running *talosconfigmanager.Configs,
+	wantRecreate bool,
+) {
+	t.Helper()
+
+	client := docker.NewMockAPIClient(t)
+	client.EXPECT().ContainerList(mock.Anything, mock.Anything).Return(
+		[]container.Summary{{
+			Names:  []string{"/" + clusterName + "-control-plane-1"},
+			Image:  "ghcr.io/siderolabs/talos:" + dockerMirrorPlanVersion,
+			Labels: map[string]string{"talos.type": "controlplane"},
+			NetworkSettings: &container.NetworkSettingsSummary{
+				Networks: map[string]*network.EndpointSettings{
+					clusterName: {IPAddress: "192.0.2.1"},
+				},
+			},
+		}}, nil,
+	)
+	provisioner := talosprovisioner.NewProvisioner(project, nil).
+		WithDockerClient(client).
+		WithNodeConfigFetcherForTest(func(context.Context, string) (talosconfig.Provider, error) {
+			return running.ControlPlane(), nil
+		})
+
+	diff, err := provisioner.DiffConfig(t.Context(), clusterName, spec, spec.DeepCopy())
+	require.NoError(t, err)
+
+	plan, err := provisioner.Update(t.Context(), clusterName, spec, spec.DeepCopy(),
+		clusterupdate.UpdateOptions{DryRun: true})
+	require.NoError(t, err)
+	assert.Equal(t, diff.RecreateRequired, plan.RecreateRequired)
+
+	if wantRecreate {
+		require.Len(t, plan.RecreateRequired, 1)
+		assert.Equal(t, "machine.registries.mirrors", plan.RecreateRequired[0].Field)
+		assert.Contains(t, plan.RecreateRequired[0].Reason, "Recreate")
+
+		_, err = provisioner.Update(t.Context(), clusterName, spec, spec.DeepCopy(),
+			clusterupdate.UpdateOptions{})
+		require.ErrorIs(t, err, clustererr.ErrRecreationRequired)
+	} else {
+		assert.Zero(t, plan.TotalChanges(), "unexpected changes: %+v", plan)
 	}
 }
 
@@ -366,6 +469,14 @@ func dockerMirrorPlanConfig(
 				strings.Join(endpoints, ", "), skipFallback),
 		})
 	}
+
+	return dockerMirrorPlanConfigsWithPatches(t, clusterName, patches)
+}
+
+func dockerMirrorPlanConfigsWithPatches(
+	t *testing.T, clusterName string, patches []talosconfigmanager.Patch,
+) *talosconfigmanager.Configs {
+	t.Helper()
 
 	contract, err := talosconfigmanager.ParseVersionContract(dockerMirrorPlanVersion)
 	require.NoError(t, err)

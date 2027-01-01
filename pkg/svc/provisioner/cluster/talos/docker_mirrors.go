@@ -89,6 +89,8 @@ func dockerMirrorsChanged(
 	clusterName string,
 	running, desired map[string]*v1alpha1.RegistryMirrorConfig,
 ) bool {
+	localRegistry := registry.LocalRegistryEndpoint(clusterName)
+
 	for host, wanted := range desired {
 		if wanted == nil {
 			continue
@@ -98,12 +100,10 @@ func dockerMirrorsChanged(
 			address: mirrorAddress(clusterName, host),
 			unnamed: mirrorAddress("", host),
 		}
-		if configuredMirrorChanged(alias, running[host], wanted) {
+		if configuredMirrorChanged(alias, localRegistry, running[host], wanted) {
 			return true
 		}
 	}
-
-	localRegistry := registry.LocalRegistryEndpoint(clusterName)
 
 	for host, current := range running {
 		if current == nil || desired[host] != nil {
@@ -125,9 +125,22 @@ func dockerMirrorsChanged(
 
 func configuredMirrorChanged(
 	alias clusterMirror,
+	localRegistry string,
 	current, wanted *v1alpha1.RegistryMirrorConfig,
 ) bool {
-	if current == nil || current.SkipFallback() != wanted.SkipFallback() ||
+	if current == nil {
+		return true
+	}
+
+	// Docker create replaces the whole entry for a managed host with one generated
+	// endpoint. The original project fields cannot be recovered from that entry,
+	// and recreating with those same fields would generate it again.
+	if len(current.MirrorEndpoints) == 1 &&
+		!hasCustomMirrorSettings(current, alias.address, alias.unnamed, localRegistry) {
+		return false
+	}
+
+	if current.SkipFallback() != wanted.SkipFallback() ||
 		mirrorOverridesPath(current) != mirrorOverridesPath(wanted) {
 		return true
 	}
