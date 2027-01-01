@@ -130,6 +130,11 @@ applies to a standalone Pod. A Deployment template changes only when a mutation 
 the Deployment, such as a rule Kyverno generates for that controller. A mutation
 that labels a Namespace also counts when a rule selects on Namespace labels.
 
+Kyverno checks rendered kustomizations, including ones Flux generates for folders of plain YAML.
+If the directory has no kustomizations to check, an explicit `--kyverno-policies` fails and asks
+you to add a `kustomization.yaml`. When `ksail.yaml` enables Kyverno by default, the same directory
+gets a warning and continues through ordinary YAML validation.
+
 Many Helm charts leave out the namespace, because Helm fills it in. An object that a `HelmRelease`
 renders without a namespace is therefore checked in the namespace of its release. KSail cannot tell
 whether a custom resource has a namespace, so it leaves those as the chart renders them.
