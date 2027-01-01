@@ -154,6 +154,9 @@ jobs:
               if (( status == 0 )); then status=1; fi
             fi
           } >> "$summary"
+
+          # Keep the filtered report readable when the separate artifact cannot be downloaded.
+          cat -- "$summary"
           exit "$status"
 
       - name: Preserve the profiling summary
