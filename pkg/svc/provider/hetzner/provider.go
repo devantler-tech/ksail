@@ -455,12 +455,16 @@ func (p *Provider) ListClusterAutoscalerNodes(
 }
 
 // ClusterNetworkServerIDs returns the server IDs currently attached to the cluster network.
-func (p *Provider) ClusterNetworkServerIDs(ctx context.Context, clusterName string) ([]int64, error) {
+func (p *Provider) ClusterNetworkServerIDs(
+	ctx context.Context,
+	clusterName string,
+) ([]int64, error) {
 	if p.client == nil {
 		return nil, provider.ErrProviderUnavailable
 	}
 
 	networkName := clusterName + NetworkSuffix
+
 	network, _, err := p.client.Network.GetByName(ctx, networkName)
 	if err != nil {
 		return nil, fmt.Errorf("getting cluster network %s: %w", networkName, err)

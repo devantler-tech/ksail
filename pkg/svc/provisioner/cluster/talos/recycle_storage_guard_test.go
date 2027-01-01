@@ -113,7 +113,9 @@ func newPoolServerHarness(storage ...runtime.Object) *poolServerHarness {
 
 func guardReadyNode(name, address string) *corev1.Node {
 	node := nodeWithIP(name, address)
-	node.Status.Conditions = []corev1.NodeCondition{{Type: corev1.NodeReady, Status: corev1.ConditionTrue}}
+	node.Status.Conditions = []corev1.NodeCondition{
+		{Type: corev1.NodeReady, Status: corev1.ConditionTrue},
+	}
 
 	return node
 }
@@ -146,7 +148,9 @@ func (h *poolServerHarness) serveNetwork(
 	if h.refuseNetworkRead {
 		writer.Header().Set("Content-Type", "application/json")
 		writer.WriteHeader(http.StatusForbidden)
-		_, _ = writer.Write([]byte(`{"error":{"code":"forbidden","message":"network lookup rejected"}}`))
+		_, _ = writer.Write(
+			[]byte(`{"error":{"code":"forbidden","message":"network lookup rejected"}}`),
+		)
 
 		return
 	}
@@ -209,7 +213,11 @@ func (h *poolServerHarness) serveDelete(t *testing.T, writer http.ResponseWriter
 	t.Helper()
 
 	if h.refuseDelete {
-		http.Error(writer, `{"error":{"code":"protected","message":"protected"}}`, http.StatusLocked)
+		http.Error(
+			writer,
+			`{"error":{"code":"protected","message":"protected"}}`,
+			http.StatusLocked,
+		)
 
 		return
 	}
@@ -691,7 +699,12 @@ func TestRecyclePoolServer_StopsWhenHetznerInventoryCannotBeRead(t *testing.T) {
 
 	err := harness.recycle(t, guardShortWait, poolServerOne)
 	require.ErrorIs(t, err, talosprovisioner.ErrPoolServerStorageUnconfirmed)
-	assert.True(t, hcloud.IsError(err, hcloud.ErrorCodeForbidden), "expected Hetzner error in %v", err)
+	assert.True(
+		t,
+		hcloud.IsError(err, hcloud.ErrorCodeForbidden),
+		"expected Hetzner error in %v",
+		err,
+	)
 	assert.Empty(t, harness.deletedServers())
 	harness.requireLeftRunning(t, poolServerOne)
 }
