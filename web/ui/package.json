@@ -34,7 +34,7 @@
     "redux": "^5.0.1"
   },
   "devDependencies": {
-    "@playwright/test": "1.61.1",
+    "@playwright/test": "1.66.1",
     "@tailwindcss/vite": "^4.1.13",
     "@types/js-yaml": "^4.0.9",
     "@types/react": "^19.3.4",
