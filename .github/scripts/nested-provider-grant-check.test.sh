@@ -104,9 +104,15 @@ EXPECTED_INPUT="\${{ inputs.provider }}" yq -e '
 	.runs.steps[] | select(.uses == "*ksail-test-kubernetes-provider") |
 	.with."host-provider" == strenv(EXPECTED_INPUT)' \
 	"${root}/.github/actions/ksail-system-test/action.yaml" >/dev/null ||
-	{ echo 'FAIL: the system test does not pass its provider to the nested-provider test' >&2; exit 1; }
+	{
+		echo 'FAIL: the system test does not pass its provider to the nested-provider test' >&2
+		exit 1
+	}
 EXPECTED_INPUT="\${{ inputs.host-provider }}" yq -e '
 	.runs.steps[0].env.HOST_PROVIDER == strenv(EXPECTED_INPUT)' "${action}" >/dev/null ||
-	{ echo 'FAIL: the nested-provider test does not expose its host provider to the script' >&2; exit 1; }
+	{
+		echo 'FAIL: the nested-provider test does not expose its host provider to the script' >&2
+		exit 1
+	}
 
 echo 'PASS: nested-provider grant check cases'
