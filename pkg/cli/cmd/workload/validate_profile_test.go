@@ -28,8 +28,14 @@ func BenchmarkWorkloadValidateConfiguration(b *testing.B) {
 	config, err := fsutil.EvalCanonicalPath(config)
 	require.NoError(b, err)
 
-	info, err := os.Stat(config)
+	configDir := filepath.Dir(config)
+	configRoot, err := os.OpenRoot(configDir)
 	require.NoError(b, err)
+
+	info, err := configRoot.Stat(filepath.Base(config))
+	closeErr := configRoot.Close()
+	require.NoError(b, err)
+	require.NoError(b, closeErr)
 	require.True(b, info.Mode().IsRegular(), "benchmark configuration must be a regular file")
 
 	if profile := os.Getenv("KSAIL_VALIDATE_BENCHMARK_HEAP_PROFILE"); profile != "" {
@@ -45,7 +51,7 @@ func BenchmarkWorkloadValidateConfiguration(b *testing.B) {
 
 	// Relative workload paths must resolve as they do when an operator runs
 	// KSail from the configuration repository.
-	b.Chdir(filepath.Dir(config))
+	b.Chdir(configDir)
 	b.ReportAllocs()
 
 	for b.Loop() {
