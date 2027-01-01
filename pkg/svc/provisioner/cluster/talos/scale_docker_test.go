@@ -132,6 +132,34 @@ func loadConfigs(t *testing.T) *talosconfigmanager.Configs {
 	return configs
 }
 
+// scaleDockerClient answers the lookups of one scale-up: the networks, the Docker
+// host and the nodes that already exist.
+func scaleDockerClient(
+	t *testing.T,
+	networks map[string]string,
+	nodes ...string,
+) *docker.MockAPIClient {
+	t.Helper()
+
+	existing := make([]container.Summary, 0, len(nodes))
+	for _, name := range nodes {
+		existing = append(existing, container.Summary{Names: []string{"/scale-cluster-" + name}})
+	}
+
+	client := docker.NewMockAPIClient(t)
+	expectNetworks(client, networks)
+	client.EXPECT().
+		Info(mock.Anything).
+		Return(system.Info{KernelVersion: "6.15.0"}, nil).
+		Maybe()
+	client.EXPECT().
+		ContainerList(mock.Anything, mock.Anything).
+		Return(existing, nil).
+		Twice()
+
+	return client
+}
+
 func TestAddDockerNodes_ControlPlane_CreatesAllNodes(t *testing.T) {
 	t.Parallel()
 
@@ -195,24 +223,9 @@ func TestAddDockerNodes_ControlPlane_ReclaimsMissingSlot(t *testing.T) {
 		t.Run(testCase.name, func(t *testing.T) {
 			t.Parallel()
 
-			existing := make([]container.Summary, 0, len(testCase.nodes))
-			for _, name := range testCase.nodes {
-				existing = append(
-					existing,
-					container.Summary{Names: []string{"/scale-cluster-" + name}},
-				)
-			}
-
-			client := docker.NewMockAPIClient(t)
-			expectNetworks(client, map[string]string{"scale-cluster": "10.5.3.0/24"})
-			client.EXPECT().
-				Info(mock.Anything).
-				Return(system.Info{KernelVersion: "6.15.0"}, nil).
-				Maybe()
-			client.EXPECT().
-				ContainerList(mock.Anything, mock.Anything).
-				Return(existing, nil).
-				Twice()
+			client := scaleDockerClient(
+				t, map[string]string{"scale-cluster": "10.5.3.0/24"}, testCase.nodes...,
+			)
 			client.EXPECT().ContainerCreate(
 				mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything,
 			).
@@ -350,13 +363,7 @@ func TestAddDockerNodes_ContainerStartFails_CleansUp(t *testing.T) {
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
 
-			client := docker.NewMockAPIClient(t)
-			expectNetworks(client, nil)
-			client.EXPECT().
-				Info(mock.Anything).
-				Return(system.Info{KernelVersion: "6.15.0"}, nil).
-				Maybe()
-			client.EXPECT().ContainerList(mock.Anything, mock.Anything).Return(nil, nil).Twice()
+			client := scaleDockerClient(t, nil)
 			client.EXPECT().ContainerCreate(
 				mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything,
 			).
