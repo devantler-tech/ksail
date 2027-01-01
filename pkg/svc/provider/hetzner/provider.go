@@ -384,7 +384,7 @@ func (p *Provider) DeleteNodesWithAutoscaler(
 			result, _, err := p.client.Server.DeleteWithResult(ctx, server)
 			if err != nil {
 				if hcloud.IsError(err, hcloud.ErrorCodeNotFound) {
-					return nil, nil
+					return nil, provider.ErrSkipAction
 				}
 
 				return nil, fmt.Errorf("failed to delete server %s: %w", server.Name, err)

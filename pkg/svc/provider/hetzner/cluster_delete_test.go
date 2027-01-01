@@ -10,6 +10,7 @@ import (
 	"github.com/devantler-tech/ksail/v7/pkg/svc/provider/hetzner"
 	"github.com/hetznercloud/hcloud-go/v2/hcloud/schema"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 const (
@@ -41,7 +42,7 @@ func TestDeleteNodesWithAutoscaler(t *testing.T) {
 			defer api.mu.Unlock()
 
 			if testCase.failWorker {
-				assert.ErrorIs(t, err, hetzner.ErrHetznerActionFailed)
+				require.ErrorIs(t, err, hetzner.ErrHetznerActionFailed)
 				assert.False(t, api.poolListed)
 				assert.NotContains(t, api.actions, deletePoolServerID)
 				assert.False(t, api.infrastructureStarted)
@@ -50,7 +51,7 @@ func TestDeleteNodesWithAutoscaler(t *testing.T) {
 				return
 			}
 
-			assert.NoError(t, err)
+			require.NoError(t, err)
 			assert.False(t, api.replacement, "a living control plane replaced the deleted pool node")
 			assert.True(t, api.networkDeleted)
 		})
@@ -74,40 +75,8 @@ func (api *clusterDeleteAPI) start(t *testing.T) *httptest.Server {
 	mux.HandleFunc("GET /servers", func(writer http.ResponseWriter, request *http.Request) {
 		writeJSONResponse(t, writer, schema.ServerListResponse{Servers: api.listServers(t, request)})
 	})
-	mux.HandleFunc("DELETE /servers/{id}", func(writer http.ResponseWriter, request *http.Request) {
-		id, err := strconv.ParseInt(request.PathValue("id"), 10, 64)
-		if !assert.NoError(t, err) {
-			writer.WriteHeader(http.StatusBadRequest)
-
-			return
-		}
-
-		if id == deletePoolServerID && api.actions[deleteControlPlaneID] != "success" {
-			api.replacement = true
-		}
-
-		api.actions[id] = "running"
-		writeJSONResponse(t, writer, schema.ServerDeleteResponse{
-			Action: schema.Action{ID: id, Command: "delete_server", Status: "running"},
-		})
-	})
-	mux.HandleFunc("GET /actions", func(writer http.ResponseWriter, request *http.Request) {
-		id, err := strconv.ParseInt(request.URL.Query().Get("id"), 10, 64)
-		if !assert.NoError(t, err) {
-			writer.WriteHeader(http.StatusBadRequest)
-
-			return
-		}
-
-		action := schema.Action{ID: id, Command: "delete_server", Status: "success"}
-		if id == deleteWorkerID && api.failWorker {
-			action.Status = "error"
-			action.Error = &schema.ActionError{Code: "action_failed", Message: "deletion failed"}
-		}
-
-		api.actions[id] = action.Status
-		writeJSONResponse(t, writer, schema.ActionListResponse{Actions: []schema.Action{action}})
-	})
+	mux.HandleFunc("DELETE /servers/{id}", api.deleteServer(t))
+	mux.HandleFunc("GET /actions", api.finishAction(t))
 	mux.HandleFunc("GET /networks", func(writer http.ResponseWriter, _ *http.Request) {
 		writeJSONResponse(t, writer, schema.NetworkListResponse{Networks: []schema.Network{{
 			ID: autoscalerNetworkID, Name: autoscalerTestNetwork,
@@ -143,6 +112,50 @@ func (api *clusterDeleteAPI) start(t *testing.T) *httptest.Server {
 	t.Cleanup(srv.Close)
 
 	return srv
+}
+
+func (api *clusterDeleteAPI) deleteServer(t *testing.T) http.HandlerFunc {
+	t.Helper()
+
+	return func(writer http.ResponseWriter, request *http.Request) {
+		serverID, err := strconv.ParseInt(request.PathValue("id"), 10, 64)
+		if !assert.NoError(t, err) {
+			writer.WriteHeader(http.StatusBadRequest)
+
+			return
+		}
+
+		if serverID == deletePoolServerID && api.actions[deleteControlPlaneID] != "success" {
+			api.replacement = true
+		}
+
+		api.actions[serverID] = "running"
+		writeJSONResponse(t, writer, schema.ServerDeleteResponse{
+			Action: schema.Action{ID: serverID, Command: "delete_server", Status: "running"},
+		})
+	}
+}
+
+func (api *clusterDeleteAPI) finishAction(t *testing.T) http.HandlerFunc {
+	t.Helper()
+
+	return func(writer http.ResponseWriter, request *http.Request) {
+		serverID, err := strconv.ParseInt(request.URL.Query().Get("id"), 10, 64)
+		if !assert.NoError(t, err) {
+			writer.WriteHeader(http.StatusBadRequest)
+
+			return
+		}
+
+		action := schema.Action{ID: serverID, Command: "delete_server", Status: "success"}
+		if serverID == deleteWorkerID && api.failWorker {
+			action.Status = "error"
+			action.Error = &schema.ActionError{Code: "action_failed", Message: "deletion failed"}
+		}
+
+		api.actions[serverID] = action.Status
+		writeJSONResponse(t, writer, schema.ActionListResponse{Actions: []schema.Action{action}})
+	}
 }
 
 func (api *clusterDeleteAPI) listServers(t *testing.T, request *http.Request) []schema.Server {
