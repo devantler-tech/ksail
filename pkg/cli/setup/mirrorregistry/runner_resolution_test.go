@@ -109,26 +109,34 @@ func checkProjectMirrorResolution(
 		t.Run(testCase.name, func(t *testing.T) {
 			t.Parallel()
 
-			cmd, cfgManager := newTestCmdWithConfig()
-			cfgManager.Viper.Set(mirrorregistry.MirrorRegistryFlag, []string{"quay.io"})
-			require.NoError(t, cmd.ParseFlags(testCase.args))
-
-			var stdout, stderr bytes.Buffer
-			cmd.SetOut(&stdout)
-			cmd.SetErr(&stderr)
-
-			specs, err := mirrorregistry.ResolveMirrorSpecs(
-				cmd,
-				cfgManager,
-				clusterCfg,
-				talosConfig,
-			)
-			require.NoError(t, err)
+			specs, warning := resolveProjectMirrorSpecs(t, clusterCfg, talosConfig, testCase.args)
 			assert.ElementsMatch(t, testCase.wantSpecs, specs)
-			assert.Empty(t, stdout.String())
-			assertProjectMirrorWarning(t, stderr.String(), testCase.wantWarning)
+			assertProjectMirrorWarning(t, warning, testCase.wantWarning)
 		})
 	}
+}
+
+func resolveProjectMirrorSpecs(
+	t *testing.T,
+	clusterCfg *v1alpha1.Cluster,
+	talosConfig *talosconfigmanager.Configs,
+	args []string,
+) ([]registry.MirrorSpec, string) {
+	t.Helper()
+
+	cmd, cfgManager := newTestCmdWithConfig()
+	cfgManager.Viper.Set(mirrorregistry.MirrorRegistryFlag, []string{"quay.io"})
+	require.NoError(t, cmd.ParseFlags(args))
+
+	var stdout, stderr bytes.Buffer
+	cmd.SetOut(&stdout)
+	cmd.SetErr(&stderr)
+
+	specs, err := mirrorregistry.ResolveMirrorSpecs(cmd, cfgManager, clusterCfg, talosConfig)
+	require.NoError(t, err)
+	assert.Empty(t, stdout.String())
+
+	return specs, stderr.String()
 }
 
 func assertProjectMirrorWarning(t *testing.T, warning string, wantWarning bool) {
