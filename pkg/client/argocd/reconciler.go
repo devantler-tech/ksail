@@ -196,6 +196,12 @@ var comparisonHTTPStatus = regexp.MustCompile(
 	`\b(?:http(?:/[0-9.]+)?|status(?:\s+code)?)[\s:=]+(?:429|5[0-9]{2})\b`,
 )
 
+// resolvedDigestMissing matches a registry that turned a tag into a digest and then
+// did not serve that digest. A registry can answer so for a moment after a push.
+var resolvedDigestMissing = regexp.MustCompile(
+	`error resolving oci manifest for digest sha256:[0-9a-f]{64}: \S+@sha256:[0-9a-f]{64}: not found$`,
+)
+
 // Error includes the source failure and the public sentinel's existing guidance.
 func (e *sourceAvailabilityError) Error() string {
 	return fmt.Sprintf("%s: %s", ErrSourceNotAvailable, e.message)
@@ -221,6 +227,10 @@ func IsPermanentApplicationError(err error) bool {
 // classifyApplicationError retries only recognized transport failures and rejects ambiguous errors.
 func classifyApplicationError(message string, comparison bool) error {
 	lower := strings.ToLower(message)
+
+	if comparison && resolvedDigestMissing.MatchString(strings.TrimSpace(lower)) {
+		return &sourceAvailabilityError{message: message, transient: true}
+	}
 
 	// Explicit absence and denied access stay terminal even when the message also
 	// contains a transport failure from an earlier attempt.
@@ -308,8 +318,9 @@ func isApplicationSynced(app *unstructured.Unstructured) bool {
 
 // IsColdStartTransient reports whether err is a recognized transport failure
 // within the caller's cold-start grace period. ArgoCD retries these failures as
-// its services start. Explicit source absence, access failures, and unclassified
-// errors remain terminal; elapsed time never makes those failures retryable.
+// its services start, and when a registry does not yet serve a digest it has just
+// resolved. Other source absence, access failures, and unclassified errors remain
+// terminal; elapsed time never makes those failures retryable.
 func IsColdStartTransient(err error, elapsed, grace time.Duration) bool {
 	return isTransientSourceError(err) && elapsed < grace
 }

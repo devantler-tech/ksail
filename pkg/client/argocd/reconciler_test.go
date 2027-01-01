@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -593,6 +594,49 @@ func TestComparisonTransportFormsPreserveTheirLocationContext(t *testing.T) {
 					assert.False(t, argocd.IsColdStartTransient(err, time.Minute, time.Minute))
 				})
 			}
+		})
+	}
+}
+
+// TestResolvedDigestMissingIsRetriedInTheGracePeriod covers a registry that resolves a tag it was
+// just sent and does not serve the digest yet. Any other "not found" stays terminal.
+func TestResolvedDigestMissingIsRetriedInTheGracePeriod(t *testing.T) {
+	t.Parallel()
+
+	const source = "failed to load target state: rpc error: code = Unknown desc = "
+
+	digest := "sha256:" + strings.Repeat("0a", 32)
+	missing := source + "error resolving oci manifest for digest " + digest +
+		": registry.example/app@" + digest + ": not found"
+
+	for _, testCase := range []struct {
+		name, location, message string
+		want                    bool
+	}{
+		{name: "resolved digest", location: "ComparisonError", message: missing, want: true},
+		{name: "failed sync", location: "SyncError", message: missing},
+		{
+			name: "missing tag", location: "ComparisonError",
+			message: source + "error resolving oci reference: registry.example/app:v1: not found",
+		},
+		{
+			name: "denied afterwards", location: "ComparisonError",
+			message: missing + ": unauthorized",
+		},
+	} {
+		t.Run(testCase.name, func(t *testing.T) {
+			t.Parallel()
+
+			client := newTestArgoCDReconciler(
+				newFakeApplicationWithConditions("test-app", []map[string]any{
+					{"type": testCase.location, "message": testCase.message},
+				}),
+			)
+			_, err := client.CheckNamedApplicationReady(t.Context(), "test-app")
+			require.ErrorIs(t, err, argocd.ErrSourceNotAvailable)
+			assert.Contains(t, err.Error(), testCase.message)
+			assert.Equal(t, testCase.want, argocd.IsColdStartTransient(err, 0, time.Minute))
+			assert.False(t, argocd.IsColdStartTransient(err, time.Minute, time.Minute))
 		})
 	}
 }
