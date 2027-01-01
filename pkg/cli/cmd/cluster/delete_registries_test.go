@@ -380,7 +380,7 @@ func TestDelete_AfterFailedDelete_RemovesMirrorRegistries(t *testing.T) {
 // TestDelete_KWOKDetachesOnlyAfterPresenceCheck covers a KWOK cluster whose Docker containers
 // outlive its visibility to the current user's provisioner.
 //
-//nolint:paralleltest // Cannot use t.Parallel() with t.Chdir() and t.Setenv() in helper
+
 func TestDelete_KWOKDetachesOnlyAfterPresenceCheck(t *testing.T) {
 	for _, testCase := range []struct {
 		name      string
@@ -393,7 +393,9 @@ func TestDelete_KWOKDetachesOnlyAfterPresenceCheck(t *testing.T) {
 	} {
 		t.Run(testCase.name, func(t *testing.T) {
 			t.Setenv("HOME", t.TempDir())
-			t.Cleanup(setupContextBasedTest(t, "kwok-my-cluster", testCase.exists, testCase.deleteErr))
+			t.Cleanup(
+				setupContextBasedTest(t, "kwok-my-cluster", testCase.exists, testCase.deleteErr),
+			)
 			t.Cleanup(cluster.ExportSetListDockerClusters(
 				func(context.Context) (map[string]struct{}, bool) {
 					return map[string]struct{}{"my-cluster": {}}, true

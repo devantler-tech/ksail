@@ -751,5 +751,9 @@ func TestProvider_ListAllClusters_KWOK(t *testing.T) {
 	clusters, err := prov.ListAllClusters(ctx)
 
 	require.NoError(t, err)
-	assert.ElementsMatch(t, []string{"cluster1", "cluster1-preview", "cluster2", "kwok-default"}, clusters)
+	assert.ElementsMatch(
+		t,
+		[]string{"cluster1", "cluster1-preview", "cluster2", "kwok-default"},
+		clusters,
+	)
 }
