@@ -111,6 +111,43 @@ func kubeconfigEntryOf(clusterCfg *v1alpha1.Cluster, clusterName string) kubecon
 	return kubeconfigEntry{path: path, key: kubeContext.Cluster, server: cluster.Server}
 }
 
+// prepareProvisioner keeps dry-run refreshes to a private kubeconfig that the provisioner
+// and the drift checks can both use. A Hetzner cluster can still have a floating IP when
+// the desired configuration disables it.
+func (o *updateOrchestrator) prepareProvisioner() (clusterprovisioner.Provisioner, func(), error) {
+	if !o.dryRun || o.ctx.ClusterCfg.Spec.Cluster.Provider != v1alpha1.ProviderHetzner {
+		return createProvisionerKeepingFloatingIP(o.cmd, o.ctx, o.clusterName)
+	}
+
+	original := o.ctx
+	path, remove, err := kubeconfig.NewDryRunCopy(original.ClusterCfg)
+	if err != nil {
+		return nil, nil, err
+	}
+
+	cleanup := func() {
+		o.ctx = original
+
+		if removeErr := remove(); removeErr != nil {
+			notify.Warningf(o.cmd.ErrOrStderr(), "%v", removeErr)
+		}
+	}
+
+	preview := *original
+	preview.ClusterCfg = original.ClusterCfg.DeepCopy()
+	preview.ClusterCfg.Spec.Cluster.Connection.Kubeconfig = path
+	o.ctx = &preview
+
+	provisioner, err := createAndVerifyProvisioner(o.cmd, o.ctx, o.clusterName)
+	if err != nil {
+		cleanup()
+
+		return nil, nil, err
+	}
+
+	return provisioner, cleanup, nil
+}
+
 // createProvisionerKeepingFloatingIP is createAndVerifyProvisioner for an update. The
 // caller runs restore when the update ends, whatever its outcome.
 func createProvisionerKeepingFloatingIP(
