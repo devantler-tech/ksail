@@ -89,7 +89,12 @@ func TestOCIArtifactMissing(t *testing.T) {
 		{
 			name: "another URL",
 			change: func(source *unstructured.Unstructured) {
-				_ = unstructured.SetNestedField(source.Object, "oci://registry.example/other", "spec", "url")
+				_ = unstructured.SetNestedField(
+					source.Object,
+					"oci://registry.example/other",
+					"spec",
+					"url",
+				)
 			},
 		},
 		{
@@ -101,7 +106,13 @@ func TestOCIArtifactMissing(t *testing.T) {
 		{
 			name: "digest takes precedence over tag",
 			change: func(source *unstructured.Unstructured) {
-				_ = unstructured.SetNestedField(source.Object, "sha256:example", "spec", "ref", "digest")
+				_ = unstructured.SetNestedField(
+					source.Object,
+					"sha256:example",
+					"spec",
+					"ref",
+					"digest",
+				)
 			},
 		},
 		{
@@ -140,6 +151,7 @@ func checkOCIArtifactMissing(t *testing.T, testCase ociArtifactMissingCase) {
 	if !testCase.omitSource {
 		source := newFakeOCIRepositoryReadiness("")
 		source.SetGeneration(2)
+
 		if testCase.sourceName != "" {
 			source.SetName(testCase.sourceName)
 		}

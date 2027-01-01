@@ -2029,12 +2029,21 @@ func warnMissingFluxArtifact(cmd *cobra.Command, ctx *localregistry.Context, syn
 				return false, fmt.Errorf("create Flux reconciler: %w", err)
 			}
 
-			return client.OCIArtifactMissing(goCtx, sync.fluxOCISource, sync.fluxOCISourceURL, sync.ref)
+			return client.OCIArtifactMissing(
+				goCtx,
+				sync.fluxOCISource,
+				sync.fluxOCISourceURL,
+				sync.ref,
+			)
 		},
 	)
 	if missing {
-		notify.Warningf(cmd.ErrOrStderr(), "Flux cannot find the configured workload artifact (tag %q). "+
-			"Restore it through its publisher, then run 'ksail workload reconcile'.", sync.ref)
+		notify.Warningf(
+			cmd.ErrOrStderr(),
+			"Flux cannot find the configured workload artifact (tag %q). "+
+				"Restore it through its publisher, then run 'ksail workload reconcile'.",
+			sync.ref,
+		)
 	}
 }
 
