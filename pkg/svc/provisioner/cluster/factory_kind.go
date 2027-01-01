@@ -57,7 +57,11 @@ func (f DefaultFactory) createKindProvisioner(
 		logWriter = os.Stderr
 	}
 
-	removeScaffoldedMirrorMounts(kindConfig, kindconfigmanager.ResolveMirrorsDir(cluster), logWriter)
+	removeScaffoldedMirrorMounts(
+		kindConfig,
+		kindconfigmanager.ResolveMirrorsDir(cluster),
+		logWriter,
+	)
 
 	// Apply node count overrides from CLI flags / cluster-level config. Update can only read the
 	// version of nested nodes from this config, so they always get the default image: with an image
@@ -428,7 +432,11 @@ func withNeededMounts(
 // kind.yaml. They hold a path on the machine where init ran, and an address without the cluster's
 // name. KSail configures those registries itself once the nodes run, which it skips for a mounted
 // one. Every other registry mount is the user's own and stays.
-func removeScaffoldedMirrorMounts(kindConfig *v1alpha4.Cluster, mirrorsDir string, writer io.Writer) {
+func removeScaffoldedMirrorMounts(
+	kindConfig *v1alpha4.Cluster,
+	mirrorsDir string,
+	writer io.Writer,
+) {
 	// The folder may have been moved since init wrote the default one.
 	dirs := []string{mirrorsDir, kindconfigmanager.DefaultMirrorsDir}
 

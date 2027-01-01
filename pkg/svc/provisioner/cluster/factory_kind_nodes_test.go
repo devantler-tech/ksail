@@ -97,7 +97,11 @@ func TestKindMounts(t *testing.T) {
 		{Role: v1alpha4.ControlPlaneRole, ExtraMounts: []v1alpha4.Mount{scaffolded, issuer, data}},
 		{Role: v1alpha4.WorkerRole, ExtraMounts: []v1alpha4.Mount{scaffolded, own}},
 	}}
-	clusterprovisioner.ExportRemoveScaffoldedMirrorMounts(config, "registries/moved-later", io.Discard)
+	clusterprovisioner.ExportRemoveScaffoldedMirrorMounts(
+		config,
+		"registries/moved-later",
+		io.Discard,
+	)
 	clusterprovisioner.ExportApplyKindNodeCounts(config, 2, 2, false)
 
 	require.Len(t, config.Nodes, 4)
@@ -227,7 +231,10 @@ func TestKindMirrorMounts_WarnsOncePerDroppedHostPath(t *testing.T) {
 	assert.Len(t, strings.Split(strings.TrimSpace(output), "\n"), 2, "%s", output)
 
 	for _, path := range []string{first.HostPath, second.HostPath} {
-		message := fmt.Sprintf("Replacing registry mount %q with KSail-managed registry configuration", path)
+		message := fmt.Sprintf(
+			"Replacing registry mount %q with KSail-managed registry configuration",
+			path,
+		)
 		assert.Equal(t, 1, strings.Count(output, message), "%s", output)
 	}
 

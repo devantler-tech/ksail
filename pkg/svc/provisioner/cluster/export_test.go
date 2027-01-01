@@ -49,7 +49,11 @@ func ExportApplyKindNodeCounts(
 }
 
 // ExportRemoveScaffoldedMirrorMounts exposes removeScaffoldedMirrorMounts for testing.
-func ExportRemoveScaffoldedMirrorMounts(config *v1alpha4.Cluster, mirrorsDir string, writer io.Writer) {
+func ExportRemoveScaffoldedMirrorMounts(
+	config *v1alpha4.Cluster,
+	mirrorsDir string,
+	writer io.Writer,
+) {
 	removeScaffoldedMirrorMounts(config, mirrorsDir, writer)
 }
 
