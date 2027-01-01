@@ -149,7 +149,13 @@ func (e *Engine) AdmitNamespaces(
 	identity *Identity,
 	warn func(doc map[string]any, violation Violation),
 ) ([]map[string]any, error) {
-	namespaces, err := e.AdmitNamespaceContext(ctx, own, NamespaceContext{Documents: imported}, identity, warn)
+	namespaces, err := e.AdmitNamespaceContext(
+		ctx,
+		own,
+		NamespaceContext{Documents: imported},
+		identity,
+		warn,
+	)
 
 	return namespaces.Documents, err
 }

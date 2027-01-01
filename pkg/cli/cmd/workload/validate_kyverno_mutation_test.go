@@ -332,7 +332,11 @@ func TestValidateKyvernoSharesKnownNamespaceLabelsAfterOmittedMutation(t *testin
 			}
 
 			out, err := validateKyvernoPolicies(t, writeLayers(t, layers))
-			assert.Contains(t, out, `policy "set-namespace-owner" rule "set-owner" not evaluable offline`)
+			assert.Contains(
+				t,
+				out,
+				`policy "set-namespace-owner" rule "set-owner" not evaluable offline`,
+			)
 			assert.Contains(t, out, `policy "require-team-for-initial-owner" rule "check-team" `+
 				`not evaluable offline for ConfigMap/apps/app-config`)
 
@@ -345,7 +349,11 @@ func TestValidateKyvernoSharesKnownNamespaceLabelsAfterOmittedMutation(t *testin
 			}
 
 			require.NoError(t, err)
-			assert.Contains(t, out, envFinding+`not evaluable offline for ConfigMap/apps/app-config`)
+			assert.Contains(
+				t,
+				out,
+				envFinding+`not evaluable offline for ConfigMap/apps/app-config`,
+			)
 		})
 	}
 }

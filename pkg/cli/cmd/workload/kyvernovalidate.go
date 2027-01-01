@@ -437,6 +437,7 @@ func recordNamespaceVariants(
 
 		_, repeated := rendered[name]
 		rendered.add(name, doc)
+
 		if repeated {
 			delete(partial, name)
 		} else if known := own.PartialLabels[name]; rendered[name] != nil && len(known) > 0 {
@@ -489,7 +490,9 @@ func (v namespaceVariants) add(name string, doc map[string]any) {
 
 // importedNamespaces filters complete Namespace documents to those that docs doesn't
 // render. The admission engine handles local precedence for partial labels.
-func (shared kyvernoShared) importedNamespaces(docs []map[string]any) kyvernopolicy.NamespaceContext {
+func (shared kyvernoShared) importedNamespaces(
+	docs []map[string]any,
+) kyvernopolicy.NamespaceContext {
 	own := map[string]struct{}{}
 
 	for _, doc := range docs {
