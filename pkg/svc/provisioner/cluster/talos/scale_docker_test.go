@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"testing"
+	"time"
 
 	"github.com/devantler-tech/ksail/v7/pkg/client/docker"
 	configmanager "github.com/devantler-tech/ksail/v7/pkg/fsutil/configmanager"
@@ -177,6 +178,67 @@ func TestAddDockerNodes_ControlPlane_CreatesAllNodes(t *testing.T) {
 	assert.Empty(t, result.FailedChanges, "expected no failed changes")
 }
 
+func TestAddDockerNodes_ControlPlane_ReclaimsMissingSlot(t *testing.T) {
+	t.Parallel()
+
+	for _, testCase := range []struct {
+		name  string
+		nodes []string
+	}{
+		{name: "creation names", nodes: []string{"control-plane-1", "control-plane-2"}},
+		{name: "scale-up names", nodes: []string{"controlplane-1", "controlplane-2"}},
+		{
+			name:  "mixed names with a gap",
+			nodes: []string{"control-plane-1", "controlplane-2", "control-plane-4"},
+		},
+	} {
+		t.Run(testCase.name, func(t *testing.T) {
+			t.Parallel()
+
+			existing := make([]container.Summary, 0, len(testCase.nodes))
+			for _, name := range testCase.nodes {
+				existing = append(existing, container.Summary{Names: []string{"/scale-cluster-" + name}})
+			}
+
+			client := docker.NewMockAPIClient(t)
+			expectNetworks(client, map[string]string{"scale-cluster": "10.5.3.0/24"})
+			client.EXPECT().Info(mock.Anything).Return(system.Info{KernelVersion: "6.15.0"}, nil).Maybe()
+			client.EXPECT().ContainerList(mock.Anything, mock.Anything).Return(existing, nil).Twice()
+			client.EXPECT().ContainerCreate(
+				mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything,
+			).Return(container.CreateResponse{ID: "replacement-id"}, nil).Once()
+			client.EXPECT().ContainerStart(mock.Anything, "replacement-id", container.StartOptions{}).
+				Return(nil).Once()
+
+			result := clusterupdate.NewEmptyUpdateResult()
+			err := newScaleProvisioner(t, client).AddDockerNodesForTest(
+				t.Context(), "scale-cluster", talosprovisioner.RoleControlPlane, 1, result,
+			)
+			require.NoError(t, err)
+
+			const replacementName = "scale-cluster-controlplane-3"
+
+			client.AssertCalled(t, "ContainerCreate",
+				mock.Anything, mock.Anything, mock.Anything,
+				mock.MatchedBy(func(config *network.NetworkingConfig) bool {
+					if config == nil {
+						return false
+					}
+
+					endpoint := config.EndpointsConfig["scale-cluster"]
+
+					return endpoint != nil && endpoint.IPAMConfig != nil &&
+						endpoint.IPAMConfig.IPv4Address == "10.5.3.4"
+				}),
+				mock.Anything, replacementName,
+			)
+			require.Len(t, result.AppliedChanges, 1)
+			assert.Equal(t, replacementName, result.AppliedChanges[0].NewValue)
+			assert.Empty(t, result.FailedChanges)
+		})
+	}
+}
+
 func TestAddDockerNodes_Workers_CreatesAllNodes(t *testing.T) {
 	t.Parallel()
 
@@ -233,14 +295,14 @@ func TestAddDockerNodes_ContainerCreateFails_ReturnsError(t *testing.T) {
 	mockClient.On("ContainerList", mock.Anything, mock.Anything).
 		Return([]container.Summary{}, nil).Times(2)
 
-	// All container creations fail
+	// An ID returned with a create error does not authorize removal.
 	mockClient.On(
 		"ContainerCreate",
 		mock.Anything, mock.Anything, mock.Anything,
 		mock.Anything, mock.Anything,
 		mock.AnythingOfType("string"),
 	).
-		Return(container.CreateResponse{}, errDockerDaemonUnavailable).
+		Return(container.CreateResponse{ID: "unconfirmed-id"}, errDockerDaemonUnavailable).
 		Times(2)
 
 	provisioner := newScaleProvisioner(t, mockClient)
@@ -254,10 +316,68 @@ func TestAddDockerNodes_ContainerCreateFails_ReturnsError(t *testing.T) {
 		result,
 	)
 
-	require.Error(t, err)
+	require.ErrorIs(t, err, errDockerDaemonUnavailable)
 	require.ErrorContains(t, err, "failed to create")
 	assert.Len(t, result.FailedChanges, 2, "both failed changes should be recorded")
 	assert.Empty(t, result.AppliedChanges, "no nodes should have been applied")
+}
+
+func TestAddDockerNodes_ContainerStartFails_CleansUp(t *testing.T) {
+	t.Parallel()
+
+	for _, testCase := range []struct {
+		name       string
+		cleanupErr error
+	}{
+		{name: "removal succeeds"},
+		{name: "removal fails", cleanupErr: errDockerDaemonUnavailable},
+	} {
+		t.Run(testCase.name, func(t *testing.T) {
+			t.Parallel()
+
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+
+			client := docker.NewMockAPIClient(t)
+			expectNetworks(client, nil)
+			client.EXPECT().Info(mock.Anything).Return(system.Info{KernelVersion: "6.15.0"}, nil).Maybe()
+			client.EXPECT().ContainerList(mock.Anything, mock.Anything).Return(nil, nil).Twice()
+			client.EXPECT().ContainerCreate(
+				mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything,
+			).Return(container.CreateResponse{ID: "created-id"}, nil).Once()
+			client.EXPECT().ContainerStart(mock.Anything, "created-id", container.StartOptions{}).
+				RunAndReturn(func(startCtx context.Context, _ string, _ container.StartOptions) error {
+					cancel()
+
+					return startCtx.Err()
+				}).Once()
+			client.EXPECT().ContainerRemove(mock.Anything, "created-id", container.RemoveOptions{
+				Force:         true,
+				RemoveVolumes: true,
+			}).Run(func(cleanupCtx context.Context, _ string, _ container.RemoveOptions) {
+				assert.ErrorIs(t, ctx.Err(), context.Canceled)
+				assert.NoError(t, cleanupCtx.Err())
+
+				deadline, bounded := cleanupCtx.Deadline()
+				assert.True(t, bounded)
+				assert.Positive(t, time.Until(deadline))
+			}).Return(testCase.cleanupErr).Once()
+
+			result := clusterupdate.NewEmptyUpdateResult()
+			err := newScaleProvisioner(t, client).AddDockerNodesForTest(
+				ctx, "scale-cluster", talosprovisioner.RoleControlPlane, 1, result,
+			)
+			require.ErrorIs(t, err, context.Canceled)
+			require.ErrorContains(t, err, "failed to start container")
+
+			if testCase.cleanupErr != nil {
+				require.ErrorIs(t, err, testCase.cleanupErr)
+			}
+
+			assert.Empty(t, result.AppliedChanges)
+			assert.Len(t, result.FailedChanges, 1)
+		})
+	}
 }
 
 func TestAddDockerNodes_ZeroCount_NoOp(t *testing.T) {
