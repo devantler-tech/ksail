@@ -90,17 +90,11 @@ func dockerMirrorsChanged(
 			continue
 		}
 
-		current := running[host]
-		if current == nil || current.SkipFallback() != wanted.SkipFallback() ||
-			mirrorOverridesPath(current) != mirrorOverridesPath(wanted) {
-			return true
+		alias := clusterMirror{
+			address: mirrorAddress(clusterName, host),
+			unnamed: mirrorAddress("", host),
 		}
-
-		alias := clusterMirror{address: mirrorAddress(clusterName, host), unnamed: mirrorAddress("", host)}
-		if !slices.Equal(
-			alias.replaceIn(current.MirrorEndpoints),
-			alias.replaceIn(wanted.MirrorEndpoints),
-		) {
+		if configuredMirrorChanged(alias, running[host], wanted) {
 			return true
 		}
 	}
@@ -111,20 +105,32 @@ func dockerMirrorsChanged(
 			continue
 		}
 
-		// The named mirror and local registry can come from create flags
-		// without a project entry. Preserve only those generated settings.
-		named, unnamed := mirrorAddress(clusterName, host), mirrorAddress("", host)
-		if current.SkipFallback() || mirrorOverridesPath(current) || slices.ContainsFunc(
-			current.MirrorEndpoints,
-			func(address string) bool {
-				return address != named && address != unnamed && address != localRegistry
-			},
-		) {
+		if hasCustomMirrorSettings(current, mirrorAddress(clusterName, host), mirrorAddress("", host), localRegistry) {
 			return true
 		}
 	}
 
 	return false
+}
+
+func configuredMirrorChanged(alias clusterMirror, current, wanted *v1alpha1.RegistryMirrorConfig) bool {
+	if current == nil || current.SkipFallback() != wanted.SkipFallback() ||
+		mirrorOverridesPath(current) != mirrorOverridesPath(wanted) {
+		return true
+	}
+
+	return !slices.Equal(
+		alias.replaceIn(current.MirrorEndpoints),
+		alias.replaceIn(wanted.MirrorEndpoints),
+	)
+}
+
+// The named mirror and local registry can come from create flags without a project entry.
+func hasCustomMirrorSettings(current *v1alpha1.RegistryMirrorConfig, generatedEndpoints ...string) bool {
+	return current.SkipFallback() || mirrorOverridesPath(current) || slices.ContainsFunc(
+		current.MirrorEndpoints,
+		func(address string) bool { return !slices.Contains(generatedEndpoints, address) },
+	)
 }
 
 func mirrorOverridesPath(mirror *v1alpha1.RegistryMirrorConfig) bool {

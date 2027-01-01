@@ -17,6 +17,7 @@ import (
 	"github.com/devantler-tech/ksail/v7/pkg/apis/cluster/v1alpha1"
 	"github.com/devantler-tech/ksail/v7/pkg/client/docker"
 	talosconfigmanager "github.com/devantler-tech/ksail/v7/pkg/fsutil/configmanager/talos"
+	"github.com/devantler-tech/ksail/v7/pkg/svc/provisioner/cluster/clustererr"
 	"github.com/devantler-tech/ksail/v7/pkg/svc/provisioner/cluster/clusterupdate"
 	talosprovisioner "github.com/devantler-tech/ksail/v7/pkg/svc/provisioner/cluster/talos"
 	"github.com/docker/docker/api/types/container"
@@ -203,8 +204,10 @@ func TestUnreadableTalosVersionIsReported(t *testing.T) {
 
 	const configuredImage = talosImage + "v1.14.9"
 
+	// A missing parent makes path resolution fail before the Talos SDK creates an empty config.
+	missingConfig := filepath.Join(t.TempDir(), "missing", "talosconfig")
 	options := talosprovisioner.NewOptions().WithTalosImage(configuredImage).
-		WithTalosconfigPath(filepath.Join(t.TempDir(), "missing-talosconfig"))
+		WithTalosconfigPath(missingConfig)
 	err := talosprovisioner.NewProvisioner(nil, options).
 		WithDockerClient(client).
 		WithLogWriter(&log).
@@ -220,6 +223,7 @@ func TestUnreadableTalosVersionIsReported(t *testing.T) {
 		`Cannot read the Talos version of test-control-plane-1 from its image "sha256:0123456789ab"`,
 	)
 	assert.Contains(t, log.String(), "Cannot read the running version from the Talos API")
+	assert.Contains(t, log.String(), clustererr.ErrTalosConfigRequired.Error())
 	assert.Contains(t, log.String(), fmt.Sprintf("Using the configured Talos image %q", configuredImage))
 }
 

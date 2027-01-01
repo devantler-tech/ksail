@@ -242,22 +242,23 @@ func TestAddedDockerNodeKeepsTheMirrorThatTheOtherRoleReplaces(t *testing.T) {
 	}
 }
 
-func TestDockerMirrorChangesInUpdatePlan(t *testing.T) {
-	t.Parallel()
+type dockerMirrorPlanCase struct {
+	name                string
+	running             []string
+	project             []string
+	projectSkipFallback bool
+	wantRecreate        bool
+}
 
+const dockerMirrorPlanVersion = "v1.15.0"
+
+func dockerMirrorPlanCases() []dockerMirrorPlanCase {
 	const (
-		clusterName = "mirrored"
-		remote      = "https://mirror.example.com"
-		injected    = "http://mirrored-quay.io:5000"
+		remote   = "https://mirror.example.com"
+		injected = "http://mirrored-quay.io:5000"
 	)
 
-	for _, testCase := range []struct {
-		name                string
-		running             []string
-		project             []string
-		projectSkipFallback bool
-		wantRecreate        bool
-	}{
+	return []dockerMirrorPlanCase{
 		{name: "add a mirror", project: []string{remote}, wantRecreate: true},
 		{name: "add a Docker mirror", project: []string{"http://quay.io:5000"}, wantRecreate: true},
 		{name: "remove a project mirror", running: []string{remote}, wantRecreate: true},
@@ -280,7 +281,15 @@ func TestDockerMirrorChangesInUpdatePlan(t *testing.T) {
 			running: []string{injected}, project: []string{"http://quay.io:5000"},
 		},
 		{name: "keep a project mirror", running: []string{remote}, project: []string{remote}},
-	} {
+	}
+}
+
+func TestDockerMirrorChangesInUpdatePlan(t *testing.T) {
+	t.Parallel()
+
+	const clusterName = "mirrored"
+
+	for _, testCase := range dockerMirrorPlanCases() {
 		t.Run(testCase.name, func(t *testing.T) {
 			t.Parallel()
 
@@ -290,7 +299,7 @@ func TestDockerMirrorChangesInUpdatePlan(t *testing.T) {
 			client.EXPECT().ContainerList(mock.Anything, mock.Anything).Return(
 				[]container.Summary{{
 					Names:  []string{"/mirrored-control-plane-1"},
-					Image:  "ghcr.io/siderolabs/talos:v1.15.0",
+					Image:  "ghcr.io/siderolabs/talos:" + dockerMirrorPlanVersion,
 					Labels: map[string]string{"talos.type": "controlplane"},
 					NetworkSettings: &container.NetworkSettingsSummary{
 						Networks: map[string]*network.EndpointSettings{
@@ -325,7 +334,7 @@ func TestDockerMirrorChangesInUpdatePlan(t *testing.T) {
 					clusterupdate.UpdateOptions{})
 				require.ErrorIs(t, err, clustererr.ErrRecreationRequired)
 			} else {
-				assert.Zero(t, plan.TotalChanges())
+				assert.Zero(t, plan.TotalChanges(), "unexpected changes: %+v", plan)
 			}
 		})
 	}
@@ -350,7 +359,10 @@ func dockerMirrorPlanConfig(
 		})
 	}
 
-	configs, err := talosconfigmanager.NewDefaultConfigsWithPatches(patches)
+	contract, err := talosconfigmanager.ParseVersionContract(dockerMirrorPlanVersion)
+	require.NoError(t, err)
+
+	configs, err := talosconfigmanager.NewDefaultConfigsWithVersionContractAndPatches("", contract, patches)
 	require.NoError(t, err)
 
 	configs, err = configs.WithName(clusterName)
