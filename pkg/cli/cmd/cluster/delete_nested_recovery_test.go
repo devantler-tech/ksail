@@ -204,17 +204,30 @@ func TestDelete_NestedK3kRecoveryRequiresGuardAbsence(t *testing.T) {
 	host.deleteSucceeds.Store(true)
 	host.guardPolicyPresent.Store(true)
 
-	require.ErrorContains(t, runNestedDelete(t, "nested", path), "delete k3k privileged pod guard policy")
+	require.ErrorContains(
+		t,
+		runNestedDelete(t, "nested", path),
+		"delete k3k privileged pod guard policy",
+	)
+
 	receipt, err := state.LoadNestedDeleteReceipt("nested")
 	require.NoError(t, err)
 	require.NotNil(t, receipt)
 	assert.Equal(t, "k3k-nested", receipt.Namespace)
 	assert.Contains(t, receipt.Contexts, "k3k-nested")
 
-	require.ErrorContains(t, runNestedDelete(t, "nested", path), "privileged pod guard still exists")
+	require.ErrorContains(
+		t,
+		runNestedDelete(t, "nested", path),
+		"privileged pod guard still exists",
+	)
 	host.guardPolicyPresent.Store(false)
 	host.guardBindingPresent.Store(true)
-	require.ErrorContains(t, runNestedDelete(t, "nested", path), "privileged pod guard still exists")
+	require.ErrorContains(
+		t,
+		runNestedDelete(t, "nested", path),
+		"privileged pod guard still exists",
+	)
 	host.guardBindingPresent.Store(false)
 	host.guardReadStatus.Store(http.StatusForbidden)
 	require.ErrorContains(t, runNestedDelete(t, "nested", path), "verify k3k host cleanup")
@@ -240,6 +253,7 @@ func assertNestedK3kLocalFiles(t *testing.T, path string, present bool) {
 
 	_, specErr := state.LoadClusterSpec("nested")
 	_, ttlErr := state.LoadClusterTTL("nested")
+
 	if present {
 		require.NoError(t, specErr)
 		require.NoError(t, ttlErr)
@@ -458,7 +472,10 @@ func (host *nestedDeleteHostFixture) resourceResponse(
 		)
 	case admissionV1Path + "validatingadmissionpolicybindings/" + nestedK3kGuardName:
 		return host.guardResponse(
-			writer, request.Method, "validatingadmissionpolicybindings", host.guardBindingPresent.Load(),
+			writer,
+			request.Method,
+			"validatingadmissionpolicybindings",
+			host.guardBindingPresent.Load(),
 		)
 	}
 
@@ -474,6 +491,7 @@ func (host *nestedDeleteHostFixture) guardResponse(
 
 	if method == http.MethodDelete {
 		host.guardDeletes.Add(1)
+
 		if present {
 			writer.WriteHeader(http.StatusForbidden)
 
@@ -503,6 +521,7 @@ func (host *nestedDeleteHostFixture) guardResponse(
 
 	missing := apierrors.NewNotFound(admissionv1.Resource(resource), nestedK3kGuardName)
 	missing.ErrStatus.TypeMeta = statusType
+
 	writer.WriteHeader(http.StatusNotFound)
 
 	return missing.ErrStatus
