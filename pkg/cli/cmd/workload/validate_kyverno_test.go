@@ -218,10 +218,13 @@ func TestValidateKyvernoAPICallResponsesUnusedIsNotLoaded(t *testing.T) {
 		"--ignore-missing-schemas=false", "--kyverno-api-call-responses", missing,
 	}
 
-	_, err = runValidate(t, append([]string{dir, "--skip-kinds", "ClusterPolicy"}, commonArgs...)...)
+	_, err = runValidate(
+		t,
+		append([]string{dir, "--skip-kinds", "ClusterPolicy"}, commonArgs...)...)
 	require.NoError(t, err, "Kyverno policies are off, so the fixture is unused")
 
 	const advice = "Validate a directory containing a kustomization"
+
 	file := filepath.Join(dir, "configmap.yaml")
 
 	out, err := runValidate(t, append([]string{file, "--kyverno-policies"}, commonArgs...)...)
