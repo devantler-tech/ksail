@@ -276,16 +276,26 @@ func nodesWithRole(nodes []nodeWithRole, role string) []nodeWithRole {
 	return matching
 }
 
-// detectRoleMachineConfigDrift reports whether the desired Talos machine config
-// for the given role (base + the role's patch files) differs from the running
-// config of a node in that role, returning a single in-place change when it does
-// and no changes when the configs match. secretsSource supplies the cluster PKI
+// detectRoleMachineConfigDrift reports patch drift for the given node role.
+// Docker mirror changes must be reported before live mirrors are grafted into
+// the desired config for in-place updates. secretsSource supplies the cluster PKI
 // for the desired-config rebuild and must be a control-plane config (see
 // buildDesiredNodeConfig); pass running itself for the control-plane role.
 func (p *Provisioner) detectRoleMachineConfigDrift(
 	running, secretsSource talosconfig.Provider,
 	role string,
 ) ([]clusterupdate.Change, error) {
+	if p.dockerMirrorConfigChanged(running, role) {
+		return []clusterupdate.Change{{
+			Field:    "machine.registries.mirrors",
+			OldValue: "running configuration",
+			NewValue: "project configuration",
+			Category: clusterupdate.ChangeCategoryRecreateRequired,
+			Reason: fmt.Sprintf("Recreate the Talos Docker cluster to apply registry mirror changes to %s nodes",
+				role),
+		}}, nil
+	}
+
 	desired, err := p.buildDesiredNodeConfig(running, secretsSource, role)
 	if err != nil {
 		return nil, err

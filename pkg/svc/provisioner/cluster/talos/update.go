@@ -1207,7 +1207,7 @@ func (p *Provisioner) diffConfig(
 	}
 
 	appendNodeCountChanges(oldSpec, newSpec, result)
-	p.appendInPlaceMachineConfigDrift(ctx, name, result)
+	p.appendMachineConfigDrift(ctx, name, result)
 
 	err := p.appendOmniScalingChanges(ctx, name, oldSpec, newSpec, result)
 	if err != nil {
@@ -1281,14 +1281,14 @@ func (p *Provisioner) appendAutoscalerTemplateDrift(
 	return nil
 }
 
-// appendInPlaceMachineConfigDrift detects drift between the rendered Talos
+// appendMachineConfigDrift detects drift between the rendered Talos
 // machine config (all patch files) and the running control-plane node, appending
 // any change to the diff. Detection failures are non-fatal and logged: they must not
 // turn DiffConfig into an error, or callers (computeUpdateDiff, the drift display)
 // would drop the spec-level diff entirely. A clean unreachable cluster yields no
 // changes (the guard short-circuits before any network call when configs are
 // absent, e.g. in unit tests).
-func (p *Provisioner) appendInPlaceMachineConfigDrift(
+func (p *Provisioner) appendMachineConfigDrift(
 	ctx context.Context,
 	name string,
 	result *clusterupdate.UpdateResult,
@@ -1307,7 +1307,13 @@ func (p *Provisioner) appendInPlaceMachineConfigDrift(
 		return
 	}
 
-	result.InPlaceChanges = append(result.InPlaceChanges, changes...)
+	for _, change := range changes {
+		if change.Category == clusterupdate.ChangeCategoryRecreateRequired {
+			result.RecreateRequired = append(result.RecreateRequired, change)
+		} else {
+			result.InPlaceChanges = append(result.InPlaceChanges, change)
+		}
+	}
 }
 
 // applyNodeScalingChanges handles adding or removing Talos nodes.

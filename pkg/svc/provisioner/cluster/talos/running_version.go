@@ -10,6 +10,7 @@ import (
 	talosconfigmanager "github.com/devantler-tech/ksail/v7/pkg/fsutil/configmanager/talos"
 	"github.com/devantler-tech/ksail/v7/pkg/svc/provisioner/cluster/clusterupdate"
 	"github.com/devantler-tech/ksail/v7/pkg/svc/versionresolver"
+	"github.com/docker/docker/api/types/container"
 )
 
 var errConfigTooNew = errors.New(
@@ -29,19 +30,19 @@ func (p *Provisioner) useRunningConfigContract(
 		return nil
 	}
 
-	image, err := p.runningDockerImage(ctx, p.resolveClusterName(name))
+	running, err := p.runningDockerVersion(ctx, p.resolveClusterName(name))
 	if err != nil {
 		return err
 	}
 
-	if image == "" {
+	if running.tag == "" {
 		return fmt.Errorf(
 			"%w: set spec.cluster.talos.version to the cluster's release",
 			errRunningTalosVersionUnknown,
 		)
 	}
 
-	contract, err := talosconfigmanager.ParseVersionContract(clusterupdate.ExtractTag(image))
+	contract, err := talosconfigmanager.ParseVersionContract(running.tag)
 	if err != nil {
 		return fmt.Errorf("resolve the running Docker Talos contract: %w", err)
 	}
@@ -72,28 +73,49 @@ func (p *Provisioner) usesRunningConfigContract(spec *v1alpha1.ClusterSpec) bool
 // useRunningImage makes new nodes run the Talos version of the cluster. The configured version can
 // be another one, when update skipped the upgrade to it.
 func (p *Provisioner) useRunningImage(ctx context.Context, clusterName string) error {
-	image, err := p.runningDockerImage(ctx, clusterName)
+	running, err := p.runningDockerVersion(ctx, clusterName)
 	if err != nil {
 		return err
 	}
 
-	if image != "" {
-		p.options.TalosImage = image
+	switch {
+	case running.image != "":
+		p.options.TalosImage = running.image
+	case running.tag != "":
+		configuredImage := p.options.TalosImage
+		p.options.TalosImage = NodeImage(running.tag)
+
+		err := p.ensureTalosImage(ctx)
+		if err != nil {
+			p.options.TalosImage = configuredImage
+
+			return err
+		}
+	default:
+		p.logf("  ⚠ Using the configured Talos image %q for new nodes\n", p.options.TalosImage)
 	}
 
 	return nil
 }
 
-// runningDockerImage returns the image of the control plane with the lowest Talos version, or ""
-// when the cluster has none with a readable version. An interrupted upgrade can leave control
-// planes on different versions, and a new node must not be newer than any of them.
-func (p *Provisioner) runningDockerImage(ctx context.Context, clusterName string) (string, error) {
+type dockerTalosVersion struct {
+	tag   string
+	image string
+}
+
+// runningDockerVersion selects the lowest readable control-plane version. It reads the Talos API
+// when none of the images have a version tag. An interrupted upgrade can leave control planes on
+// different versions, and a new node must be compatible with the oldest one.
+func (p *Provisioner) runningDockerVersion(
+	ctx context.Context,
+	clusterName string,
+) (dockerTalosVersion, error) {
 	controlPlanes, err := p.listDockerNodesByRole(ctx, clusterName, RoleControlPlane)
 	if err != nil {
-		return "", fmt.Errorf("find the Talos version of the cluster: %w", err)
+		return dockerTalosVersion{}, fmt.Errorf("find the Talos version of the cluster: %w", err)
 	}
 
-	lowest := ""
+	var lowest dockerTalosVersion
 
 	for _, node := range controlPlanes {
 		version := clusterupdate.ExtractTag(node.Image)
@@ -101,8 +123,7 @@ func (p *Provisioner) runningDockerImage(ctx context.Context, clusterName string
 		// Docker reports an ID instead of the name when the image lost its tag.
 		_, err := versionresolver.ParseVersion(version)
 		if err != nil {
-			_, _ = fmt.Fprintf(
-				p.logWriter,
+			p.logf(
 				"  ⚠ Cannot read the Talos version of %s from its image %q\n",
 				containerName(node), node.Image,
 			)
@@ -110,12 +131,48 @@ func (p *Provisioner) runningDockerImage(ctx context.Context, clusterName string
 			continue
 		}
 
-		if lowest == "" || isOlderVersion(version, clusterupdate.ExtractTag(lowest)) {
-			lowest = node.Image
+		if lowest.tag == "" || isOlderVersion(version, lowest.tag) {
+			lowest = dockerTalosVersion{tag: version, image: node.Image}
 		}
 	}
 
-	return lowest, nil
+	if lowest.tag != "" || len(controlPlanes) == 0 {
+		return lowest, nil
+	}
+
+	version, err := p.runningDockerAPIVersion(ctx, controlPlanes)
+	if err == nil {
+		p.logf("  Read the running Talos version %s from the Talos API\n", version)
+
+		return dockerTalosVersion{tag: version}, nil
+	}
+
+	if ctx.Err() != nil {
+		return dockerTalosVersion{}, fmt.Errorf("read the running version from the Talos API: %w", err)
+	}
+
+	p.logf("  ⚠ Cannot read the running version from the Talos API: %v\n", err)
+
+	return dockerTalosVersion{}, nil
+}
+
+func (p *Provisioner) runningDockerAPIVersion(
+	ctx context.Context,
+	controlPlanes []container.Summary,
+) (string, error) {
+	nodes := make([]nodeWithRole, 0, len(controlPlanes))
+	for _, node := range controlPlanes {
+		address := dockerInventoryAddress(node)
+		if address == "" {
+			return "", fmt.Errorf(
+				"%w: start %s, then try again", errDockerInventoryMissingAddress, containerName(node),
+			)
+		}
+
+		nodes = append(nodes, nodeWithRole{IP: address, Role: RoleControlPlane})
+	}
+
+	return p.getLowestRunningTalosVersion(ctx, nodes)
 }
 
 // prepareConfigForUpdate selects the running contract for unpinned Docker
@@ -152,14 +209,12 @@ func (p *Provisioner) checkConfigFormat(ctx context.Context, clusterName string)
 		return nil
 	}
 
-	image, err := p.runningDockerImage(ctx, clusterName)
-	if err != nil || image == "" {
+	running, err := p.runningDockerVersion(ctx, clusterName)
+	if err != nil || running.tag == "" {
 		return err
 	}
 
-	version := clusterupdate.ExtractTag(image)
-
-	contract, err := talosconfigmanager.ParseVersionContract(version)
+	contract, err := talosconfigmanager.ParseVersionContract(running.tag)
 	if err != nil {
 		return fmt.Errorf("read the Talos version of the cluster: %w", err)
 	}
@@ -170,6 +225,6 @@ func (p *Provisioner) checkConfigFormat(ctx context.Context, clusterName string)
 
 	return fmt.Errorf(
 		"%w: it runs %s. Set spec.cluster.talos.version to %s, then try again",
-		errConfigTooNew, version, version,
+		errConfigTooNew, running.tag, running.tag,
 	)
 }

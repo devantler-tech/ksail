@@ -12,6 +12,7 @@ import (
 	"github.com/devantler-tech/ksail/v7/pkg/apis/cluster/v1alpha1"
 	"github.com/devantler-tech/ksail/v7/pkg/client/docker"
 	talosconfigmanager "github.com/devantler-tech/ksail/v7/pkg/fsutil/configmanager/talos"
+	"github.com/devantler-tech/ksail/v7/pkg/svc/provisioner/cluster/clustererr"
 	"github.com/devantler-tech/ksail/v7/pkg/svc/provisioner/cluster/clusterupdate"
 	talosprovisioner "github.com/devantler-tech/ksail/v7/pkg/svc/provisioner/cluster/talos"
 	"github.com/docker/docker/api/types/container"
@@ -239,6 +240,123 @@ func TestAddedDockerNodeKeepsTheMirrorThatTheOtherRoleReplaces(t *testing.T) {
 		require.NotNil(t, mirror)
 		assert.Equal(t, []string{want}, mirror.MirrorEndpoints)
 	}
+}
+
+func TestDockerMirrorChangesInUpdatePlan(t *testing.T) {
+	t.Parallel()
+
+	const (
+		clusterName = "mirrored"
+		remote      = "https://mirror.example.com"
+		injected    = "http://mirrored-quay.io:5000"
+	)
+
+	for _, testCase := range []struct {
+		name                string
+		running             []string
+		project             []string
+		projectSkipFallback bool
+		wantRecreate        bool
+	}{
+		{name: "add a mirror", project: []string{remote}, wantRecreate: true},
+		{name: "add a Docker mirror", project: []string{"http://quay.io:5000"}, wantRecreate: true},
+		{name: "remove a project mirror", running: []string{remote}, wantRecreate: true},
+		{
+			name: "change a mirror endpoint", running: []string{remote},
+			project: []string{"https://other.example.com"}, wantRecreate: true,
+		},
+		{
+			name:    "remove a project endpoint beside an injected mirror",
+			running: []string{injected, remote}, wantRecreate: true,
+		},
+		{
+			name: "change the fallback policy", running: []string{remote}, project: []string{remote},
+			projectSkipFallback: true, wantRecreate: true,
+		},
+		{name: "keep an injected mirror", running: []string{injected}},
+		{name: "keep a local registry", running: []string{"http://mirrored-local-registry:5000"}},
+		{
+			name:    "recognize the generated mirror address",
+			running: []string{injected}, project: []string{"http://quay.io:5000"},
+		},
+		{name: "keep a project mirror", running: []string{remote}, project: []string{remote}},
+	} {
+		t.Run(testCase.name, func(t *testing.T) {
+			t.Parallel()
+
+			running := dockerMirrorPlanConfig(t, clusterName, testCase.running, false)
+			project := dockerMirrorPlanConfig(t, clusterName, testCase.project, testCase.projectSkipFallback)
+			client := docker.NewMockAPIClient(t)
+			client.EXPECT().ContainerList(mock.Anything, mock.Anything).Return(
+				[]container.Summary{{
+					Names:  []string{"/mirrored-control-plane-1"},
+					Image:  "ghcr.io/siderolabs/talos:v1.15.0",
+					Labels: map[string]string{"talos.type": "controlplane"},
+					NetworkSettings: &container.NetworkSettingsSummary{
+						Networks: map[string]*network.EndpointSettings{
+							clusterName: {IPAddress: "192.0.2.1"},
+						},
+					},
+				}}, nil,
+			)
+			provisioner := talosprovisioner.NewProvisioner(project, nil).
+				WithDockerClient(client).
+				WithNodeConfigFetcherForTest(
+					func(context.Context, string) (talosconfig.Provider, error) {
+						return running.ControlPlane(), nil
+					},
+				)
+			spec := &v1alpha1.ClusterSpec{ControlPlanes: 1}
+
+			diff, err := provisioner.DiffConfig(t.Context(), clusterName, spec, spec.DeepCopy())
+			require.NoError(t, err)
+
+			plan, err := provisioner.Update(t.Context(), clusterName, spec, spec.DeepCopy(),
+				clusterupdate.UpdateOptions{DryRun: true})
+			require.NoError(t, err)
+			assert.Equal(t, diff.RecreateRequired, plan.RecreateRequired)
+
+			if testCase.wantRecreate {
+				require.Len(t, plan.RecreateRequired, 1)
+				assert.Equal(t, "machine.registries.mirrors", plan.RecreateRequired[0].Field)
+				assert.Contains(t, plan.RecreateRequired[0].Reason, "Recreate")
+
+				_, err = provisioner.Update(t.Context(), clusterName, spec, spec.DeepCopy(),
+					clusterupdate.UpdateOptions{})
+				require.ErrorIs(t, err, clustererr.ErrRecreationRequired)
+			} else {
+				assert.Zero(t, plan.TotalChanges())
+			}
+		})
+	}
+}
+
+func dockerMirrorPlanConfig(
+	t *testing.T,
+	clusterName string,
+	endpoints []string,
+	skipFallback bool,
+) *talosconfigmanager.Configs {
+	t.Helper()
+
+	var patches []talosconfigmanager.Patch
+	if len(endpoints) > 0 {
+		patches = append(patches, talosconfigmanager.Patch{
+			Path:  "mirrors.yaml",
+			Scope: talosconfigmanager.PatchScopeCluster,
+			Content: fmt.Appendf(nil,
+				`machine: {registries: {mirrors: {quay.io: {endpoints: [%s], skipFallback: %t}}}}`,
+				strings.Join(endpoints, ", "), skipFallback),
+		})
+	}
+
+	configs, err := talosconfigmanager.NewDefaultConfigsWithPatches(patches)
+	require.NoError(t, err)
+
+	configs, err = configs.WithName(clusterName)
+	require.NoError(t, err)
+
+	return configs
 }
 
 // syncWithRunning reads the running cluster the way update does before it adds a worker, and
