@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/devantler-tech/ksail/v7/pkg/client/kubeconform"
 )
@@ -473,6 +474,9 @@ func TestValidateBytesStopsBetweenDocumentsWhenContextCancelled(t *testing.T) {
 		Unchecked:            &kubeconform.UncheckedResources{},
 	}
 
+	// Join the shared download before TempDir removes its cache.
+	t.Cleanup(func() { waitForWidgetSchemaDownload(t, client, opts) })
+
 	const skipped = "apiVersion: example.com/v1\nkind: Missing\nmetadata: {name: absent}\n"
 
 	err := client.ValidateBytes(
@@ -491,6 +495,28 @@ func TestValidateBytesStopsBetweenDocumentsWhenContextCancelled(t *testing.T) {
 
 	if summary := opts.Unchecked.Summary(); summary != "" {
 		t.Fatalf("cancelled attempt reported unchecked resources: %s", summary)
+	}
+}
+
+func waitForWidgetSchemaDownload(
+	t *testing.T,
+	client *kubeconform.Client,
+	opts *kubeconform.ValidationOptions,
+) {
+	t.Helper()
+
+	const cleanupTimeout = 10 * time.Second
+
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(t.Context()), cleanupTimeout)
+	defer cancel()
+
+	cleanupOpts := *opts
+	cleanupOpts.IgnoreMissingSchemas = false
+	cleanupOpts.Unchecked = nil
+
+	err := client.ValidateBytes(ctx, "widgets.yaml", []byte(validWidgetCR), &cleanupOpts)
+	if err != nil {
+		t.Errorf("wait for shared schema download: %v", err)
 	}
 }
 
