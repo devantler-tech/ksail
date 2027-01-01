@@ -34,6 +34,7 @@ func BenchmarkWorkloadValidateConfiguration(b *testing.B) {
 
 	info, err := configRoot.Stat(filepath.Base(config))
 	closeErr := configRoot.Close()
+
 	require.NoError(b, err)
 	require.NoError(b, closeErr)
 	require.True(b, info.Mode().IsRegular(), "benchmark configuration must be a regular file")
@@ -91,12 +92,14 @@ func sampleWorkloadLiveHeap(ctx context.Context, path string) error {
 			}
 
 			var profile bytes.Buffer
-			if err := pprof.WriteHeapProfile(&profile); err != nil {
+			err := pprof.WriteHeapProfile(&profile)
+			if err != nil {
 				return fmt.Errorf("capture sampled validation heap: %w", err)
 			}
 
 			// A killed validation leaves the last complete sample available.
-			if err := fsutil.AtomicWriteFile(path, profile.Bytes(), 0o600); err != nil {
+			err := fsutil.AtomicWriteFile(path, profile.Bytes(), 0o600)
+			if err != nil {
 				return fmt.Errorf("save sampled validation heap: %w", err)
 			}
 
