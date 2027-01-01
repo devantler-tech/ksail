@@ -24,9 +24,9 @@ import (
 )
 
 // deniedAt builds the error go-containerregistry returns when the registry
-// answers DENIED for the given request URL, wrapped the way the push path
+// answers DENIED for the given request, wrapped the way the push path
 // wraps it.
-func deniedAt(t *testing.T, rawURL string) error {
+func deniedAt(t *testing.T, method, rawURL string) error {
 	t.Helper()
 
 	u, err := url.Parse(rawURL)
@@ -34,7 +34,7 @@ func deniedAt(t *testing.T, rawURL string) error {
 
 	return fmt.Errorf("push: %w", &transport.Error{
 		StatusCode: http.StatusForbidden,
-		Request:    &http.Request{Method: http.MethodGet, URL: u},
+		Request:    &http.Request{Method: method, URL: u},
 		Errors: []transport.Diagnostic{
 			{Code: transport.DeniedErrorCode, Message: "denied"},
 		},
@@ -55,7 +55,7 @@ func TestPushWithRetry_RetriesTokenExchangeDenial(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		var callCount atomic.Int32
 
-		push := mockPushFn(&callCount, []error{deniedAt(t, signInExchangeURL), nil})
+		push := mockPushFn(&callCount, []error{deniedAt(t, http.MethodGet, signInExchangeURL), nil})
 
 		ref, err := name.ParseReference("ghcr.io/org/repo:latest")
 		require.NoError(t, err)
@@ -77,7 +77,7 @@ func TestPushWithRetry_PersistentTokenExchangeDenialExhaustsAttempts(t *testing.
 	synctest.Test(t, func(t *testing.T) {
 		var callCount atomic.Int32
 
-		push := mockPushFn(&callCount, []error{deniedAt(t, signInExchangeURL)})
+		push := mockPushFn(&callCount, []error{deniedAt(t, http.MethodGet, signInExchangeURL)})
 
 		ref, err := name.ParseReference("ghcr.io/org/repo:latest")
 		require.NoError(t, err)
@@ -100,7 +100,7 @@ func TestPushWithRetry_RegistryAPIDenialStaysNonRetryable(t *testing.T) {
 
 	var callCount atomic.Int32
 
-	push := mockPushFn(&callCount, []error{deniedAt(t, manifestPutURL)})
+	push := mockPushFn(&callCount, []error{deniedAt(t, http.MethodPut, manifestPutURL)})
 
 	ref, err := name.ParseReference("ghcr.io/org/repo:latest")
 	require.NoError(t, err)
