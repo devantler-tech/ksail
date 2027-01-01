@@ -35,7 +35,7 @@ const (
 var (
 	errSchemaDownloadSlow = errors.New("the server did not deliver it in time")
 	errSchemaServerSlow   = errors.New(
-		"an earlier download from this server took too long, so KSail does not ask it again in this run",
+		"this server timed out at this schema location, so KSail does not ask it again in this run",
 	)
 	errSchemaDownloadStatus = errors.New("unexpected answer")
 	errSchemaRetryDeferred  = errors.New(
@@ -43,15 +43,20 @@ var (
 	)
 )
 
-// slowServers remembers which servers did not finish a download in time. Without it, every type, file
-// and retry would wait for the same server again.
+type schemaServer struct {
+	location string
+	host     string
+}
+
+// slowServers remembers which servers did not finish a download in time for each location.
+// Another location on the same host can still have the schema.
 type slowServers struct {
 	servers sync.Map
 }
 
-func (s *slowServers) add(server string) { s.servers.Store(server, true) }
+func (s *slowServers) add(server schemaServer) { s.servers.Store(server, true) }
 
-func (s *slowServers) has(server string) bool {
+func (s *slowServers) has(server schemaServer) bool {
 	_, slow := s.servers.Load(server)
 
 	return slow
@@ -60,10 +65,11 @@ func (s *slowServers) has(server string) bool {
 // schemaDownloader loads schemas from the web into the engine's cache. The engine can do that too,
 // but it waits forever for a server that does not finish its answer.
 type schemaDownloader struct {
-	client *http.Client
-	saved  cache.Cache
-	limit  time.Duration
-	slow   *slowServers
+	client   *http.Client
+	saved    cache.Cache
+	limit    time.Duration
+	slow     *slowServers
+	location string
 }
 
 // newSchemaHTTPClient tries refused downloads again.
@@ -98,19 +104,20 @@ func schemaRetryAfterExceedsBudget(ctx context.Context, response *http.Response)
 	return wait > 0 && wait >= time.Until(deadline)
 }
 
-func (c *Client) newSchemaDownloader(opts *ValidationOptions) *schemaDownloader {
+func (c *Client) newSchemaDownloader(opts *ValidationOptions, location string) *schemaDownloader {
 	slow := &c.slowServers
 
-	// A refresh uses several clients, which should not each wait for the same server.
+	// Refresh clients share timeouts for the same location and server.
 	if opts.schemaRefresh != nil {
 		slow = &opts.schemaRefresh.slowServers
 	}
 
 	return &schemaDownloader{
-		client: c.schemaHTTP,
-		saved:  cache.NewOnDiskCache(opts.cacheDirectory()),
-		limit:  c.schemaDownloadLimit,
-		slow:   slow,
+		client:   c.schemaHTTP,
+		saved:    cache.NewOnDiskCache(opts.cacheDirectory()),
+		limit:    c.schemaDownloadLimit,
+		slow:     slow,
+		location: location,
 	}
 }
 
@@ -134,14 +141,15 @@ func (d *schemaDownloader) Load(address string) (any, error) {
 	return parseSchema(content)
 }
 
-// download asks the server, unless it took too long before.
+// download asks the server, unless it took too long for this location before.
 func (d *schemaDownloader) download(address string) ([]byte, error) {
 	parsed, err := url.Parse(address)
 	if err != nil {
 		return nil, fmt.Errorf("failed downloading schema at %s: %w", address, err)
 	}
 
-	if d.slow.has(parsed.Host) {
+	server := schemaServer{location: d.location, host: parsed.Host}
+	if d.slow.has(server) {
 		return nil, fmt.Errorf(
 			"failed downloading schema at %s: %w", address, errSchemaServerSlow,
 		)
@@ -152,7 +160,7 @@ func (d *schemaDownloader) download(address string) ([]byte, error) {
 
 	content, err := d.request(ctx, address)
 	if err != nil && ctx.Err() != nil && !errors.Is(err, errSchemaRetryDeferred) {
-		d.slow.add(parsed.Host)
+		d.slow.add(server)
 
 		return nil, fmt.Errorf(
 			"failed downloading schema at %s: %w (limit: %s)",
