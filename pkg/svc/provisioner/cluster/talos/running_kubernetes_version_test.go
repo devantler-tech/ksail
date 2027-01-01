@@ -88,19 +88,19 @@ func TestGetLowestRunningKubernetesVersion_PreservesControlPlaneErrors(t *testin
 	nodes := append(runningVersionNodes(),
 		talosprovisioner.NodeWithRoleForTest{IP: "10.5.0.4", Role: talosprovisioner.RoleControlPlane},
 	)
-	errSecondControlPlane := errors.New("second kube-apiserver refused the connection")
+
 	prov := talosprovisioner.NewProvisioner(nil, nil).
 		WithKubernetesVersionDetectorForTest(func(_ context.Context, cpNodeIP string) (string, error) {
 			if cpNodeIP == "10.5.0.2" {
 				return "", errDetectorUnavailable
 			}
 
-			return "", errSecondControlPlane
+			return "", context.DeadlineExceeded
 		})
 
 	got, err := prov.GetLowestRunningKubernetesVersionForTest(t.Context(), nodes)
 	require.ErrorIs(t, err, errDetectorUnavailable)
-	require.ErrorIs(t, err, errSecondControlPlane)
+	require.ErrorIs(t, err, context.DeadlineExceeded)
 	assert.Empty(t, got)
 }
 

@@ -432,8 +432,9 @@ func (p *Provisioner) getLowestRunningKubernetesVersion(
 			continue
 		}
 
-		if err := ctx.Err(); err != nil {
-			return "", fmt.Errorf("getting Kubernetes version: %w", err)
+		ctxErr := ctx.Err()
+		if ctxErr != nil {
+			return "", fmt.Errorf("getting Kubernetes version: %w", ctxErr)
 		}
 
 		version, err := p.detectRunningKubernetesVersion(ctx, address)
