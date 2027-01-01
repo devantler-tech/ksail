@@ -447,9 +447,9 @@ func TestValidateBytesStopsBetweenDocumentsWhenContextCancelled(t *testing.T) {
 	var schemaRequests atomic.Int32
 
 	schemaServer := httptest.NewServer(
-		http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.HandlerFunc(func(writer http.ResponseWriter, r *http.Request) {
 			if r.URL.Path != "/widgetthing_v1.json" {
-				http.NotFound(w, r)
+				http.NotFound(writer, r)
 
 				return
 			}
@@ -457,7 +457,7 @@ func TestValidateBytesStopsBetweenDocumentsWhenContextCancelled(t *testing.T) {
 			schemaRequests.Add(1)
 			cancel()
 
-			_, _ = w.Write([]byte(widgetCRDSchema))
+			_, _ = writer.Write([]byte(widgetCRDSchema))
 		}),
 	)
 	t.Cleanup(schemaServer.Close)
