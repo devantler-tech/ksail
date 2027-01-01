@@ -197,18 +197,30 @@ func TestAddDockerNodes_ControlPlane_ReclaimsMissingSlot(t *testing.T) {
 
 			existing := make([]container.Summary, 0, len(testCase.nodes))
 			for _, name := range testCase.nodes {
-				existing = append(existing, container.Summary{Names: []string{"/scale-cluster-" + name}})
+				existing = append(
+					existing,
+					container.Summary{Names: []string{"/scale-cluster-" + name}},
+				)
 			}
 
 			client := docker.NewMockAPIClient(t)
 			expectNetworks(client, map[string]string{"scale-cluster": "10.5.3.0/24"})
-			client.EXPECT().Info(mock.Anything).Return(system.Info{KernelVersion: "6.15.0"}, nil).Maybe()
-			client.EXPECT().ContainerList(mock.Anything, mock.Anything).Return(existing, nil).Twice()
+			client.EXPECT().
+				Info(mock.Anything).
+				Return(system.Info{KernelVersion: "6.15.0"}, nil).
+				Maybe()
+			client.EXPECT().
+				ContainerList(mock.Anything, mock.Anything).
+				Return(existing, nil).
+				Twice()
 			client.EXPECT().ContainerCreate(
 				mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything,
-			).Return(container.CreateResponse{ID: "replacement-id"}, nil).Once()
-			client.EXPECT().ContainerStart(mock.Anything, "replacement-id", container.StartOptions{}).
-				Return(nil).Once()
+			).
+				Return(container.CreateResponse{ID: "replacement-id"}, nil).Once()
+			client.EXPECT().
+				ContainerStart(mock.Anything, "replacement-id", container.StartOptions{}).
+				Return(nil).
+				Once()
 
 			result := clusterupdate.NewEmptyUpdateResult()
 			err := newScaleProvisioner(t, client).AddDockerNodesForTest(
@@ -340,17 +352,22 @@ func TestAddDockerNodes_ContainerStartFails_CleansUp(t *testing.T) {
 
 			client := docker.NewMockAPIClient(t)
 			expectNetworks(client, nil)
-			client.EXPECT().Info(mock.Anything).Return(system.Info{KernelVersion: "6.15.0"}, nil).Maybe()
+			client.EXPECT().
+				Info(mock.Anything).
+				Return(system.Info{KernelVersion: "6.15.0"}, nil).
+				Maybe()
 			client.EXPECT().ContainerList(mock.Anything, mock.Anything).Return(nil, nil).Twice()
 			client.EXPECT().ContainerCreate(
 				mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything,
-			).Return(container.CreateResponse{ID: "created-id"}, nil).Once()
+			).
+				Return(container.CreateResponse{ID: "created-id"}, nil).Once()
 			client.EXPECT().ContainerStart(mock.Anything, "created-id", container.StartOptions{}).
 				RunAndReturn(func(startCtx context.Context, _ string, _ container.StartOptions) error {
 					cancel()
 
 					return startCtx.Err()
-				}).Once()
+				}).
+				Once()
 
 			var callerErr, cleanupContextErr error
 

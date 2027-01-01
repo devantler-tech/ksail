@@ -623,6 +623,7 @@ func availableDockerNodeIndices(
 
 	for index, ctr := range containers {
 		name := containerName(ctr)
+
 		suffix, created := strings.CutPrefix(name, creationPrefix)
 		if role == RoleControlPlane && created {
 			name = prefix + suffix
