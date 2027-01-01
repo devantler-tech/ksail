@@ -963,6 +963,7 @@ func (o *updateOrchestrator) executeVersionUpgrade(params versionUpgradeParams) 
 	}
 
 	o.reportRecreation(params.upgrader, params.upgradeType)
+
 	targetVersion := path[len(path)-1].Version.Original
 
 	// Display upgrade path
@@ -1316,6 +1317,7 @@ func (o *updateOrchestrator) executePinnedUpgrade(
 	if err != nil || !proceed {
 		return !proceed && err == nil, err
 	}
+
 	if o.recreationAgreed() {
 		return false, o.prepareRecreationVersion(upgrader, dimension, pinnedVersion)
 	}

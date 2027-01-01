@@ -25,22 +25,30 @@ func (o *updateOrchestrator) prepareRecreationVersion(
 		return nil
 	}
 
-	if err := upgrader.PrepareConfigForVersion(dimension, version); err != nil {
+	err := upgrader.PrepareConfigForVersion(dimension, version)
+	if err != nil {
 		return fmt.Errorf("prepare recreation for %s %s: %w", dimension, version, err)
 	}
+
 	o.recordDistributionTarget(dimension, version)
 
 	return nil
 }
 
-func (o *updateOrchestrator) prepareTalosRecreationConfig(running *clusterupdate.VersionInfo) error {
+func (o *updateOrchestrator) prepareTalosRecreationConfig(
+	running *clusterupdate.VersionInfo,
+) error {
 	if o.ctx.ClusterCfg.Spec.Cluster.Distribution != v1alpha1.DistributionTalos {
 		return nil
 	}
 
 	cfg := o.ctx.ClusterCfg.DeepCopy()
 	spec := &cfg.Spec.Cluster
-	spec.Talos.Version = cmp.Or(o.distributionTarget, running.DistributionVersion, spec.Talos.Version)
+	spec.Talos.Version = cmp.Or(
+		o.distributionTarget,
+		running.DistributionVersion,
+		spec.Talos.Version,
+	)
 	spec.KubernetesVersion = cmp.Or(
 		o.recreationKubernetesTarget, running.KubernetesVersion, spec.KubernetesVersion,
 	)

@@ -145,7 +145,7 @@ func TestAnUnreachableKubernetesVersionUpgradesNoNode(t *testing.T) {
 // TestConfirmedConfigRecreationUsesResolvedVersions proves a combined Talos
 // update reaches replacement creation without upgrading the old nodes.
 //
-//nolint:paralleltest // uses t.Chdir and process-global command fixtures.
+
 func TestConfirmedConfigRecreationUsesResolvedVersions(t *testing.T) {
 	const talosTarget, kubernetesTarget = "v1.14.6", "v1.35.8"
 
@@ -188,9 +188,24 @@ func TestConfirmedConfigRecreationUsesResolvedVersions(t *testing.T) {
 				t.Cleanup(cluster.SetProvisionerFactoryForTests(recreationVersionFactory{capture}))
 			}
 
-			stdout, stderr, err := executeUpdateCommandIn(t, upgrader, talosUpdateConfig(t, clusterFields))
-			require.ErrorIs(t, err, errFixtureCreateReached, "stdout:\n%s\nstderr:\n%s", stdout, stderr)
-			assert.Empty(t, upgrader.upgrades, "recreation must not upgrade either version on the old nodes")
+			stdout, stderr, err := executeUpdateCommandIn(
+				t,
+				upgrader,
+				talosUpdateConfig(t, clusterFields),
+			)
+			require.ErrorIs(
+				t,
+				err,
+				errFixtureCreateReached,
+				"stdout:\n%s\nstderr:\n%s",
+				stdout,
+				stderr,
+			)
+			assert.Empty(
+				t,
+				upgrader.upgrades,
+				"recreation must not upgrade either version on the old nodes",
+			)
 			assert.Zero(t, upgrader.updates, "recreation must not apply config on the old nodes")
 			assert.Equal(t, []string{"delete test", "create test"}, capture.operations)
 			assert.Equal(t, 1, strings.Count(stdout, "Type \"yes\""))
