@@ -76,13 +76,13 @@ go test ./internal/ciharness -run '^TestBinaryCacheKey' -count=1
 
 ## Inputs
 
-| Input                 | Required | Default           | Purpose                                                        |
-|-----------------------|----------|-------------------|----------------------------------------------------------------|
-| `go-version`          | Yes      | —                 | Exact active version from `setup-go`; a mismatch fails.        |
-| `output-path`         | No       | `ksail`           | Relative or absolute destination; parent traversal is refused. |
+| Input                 | Required | Default           | Purpose                                                                                                       |
+|-----------------------|----------|-------------------|---------------------------------------------------------------------------------------------------------------|
+| `go-version`          | Yes      | —                 | Exact active version from `setup-go`; a mismatch fails.                                                       |
+| `output-path`         | No       | `ksail`           | Relative or absolute destination; parent traversal is refused.                                                |
 | `cache-scope`         | No       | `actions`         | Restore from the Actions cache (`actions`), verified main CI artifact (`main`), or compile directly (`none`). |
-| `save`                | No       | `"true"`          | Save newly built bytes when using the `actions` scope.          |
-| `copilot-cli-version` | No       | See `action.yaml` | Copilot CLI version bundled on a miss and included in the key. |
+| `save`                | No       | `"true"`          | Save newly built bytes when using the `actions` scope.                                                        |
+| `copilot-cli-version` | No       | See `action.yaml` | Copilot CLI version bundled on a miss and included in the key.                                                |
 
 ## Outputs
 
