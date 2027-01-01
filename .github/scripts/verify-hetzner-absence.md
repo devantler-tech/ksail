@@ -5,7 +5,8 @@ labelled resource families. To obtain a broader observation, run **Verify Hetzne
 Resource Absence** on `main`, entering `VERIFY_HETZNER_ABSENCE` as confirmation.
 It reads the Hetzner Stage project, creates nothing and deletes nothing. Platform's
 Stage rehearsals use the same project. The Hetzner system tests run this check before
-their first cluster and stop unless the verdict is `EMPTY`.
+their first cluster and stop unless the verdict is `EMPTY`. After an admitted test,
+the fallback cleanup job runs the same check and fails unless it proves `EMPTY`.
 
 The workflow lists servers, primary IPs, floating IPs, volumes, load balancers,
 networks, firewalls, placement groups, SSH keys, and snapshot/backup images. It
