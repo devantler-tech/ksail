@@ -96,6 +96,7 @@ func TestDefaultSchemaTimeoutFallsBackOnTheSameHost(t *testing.T) {
 	})
 	mux.HandleFunc("/catalog/", func(writer http.ResponseWriter, _ *http.Request) {
 		catalogRequests.Add(1)
+
 		_, _ = writer.Write([]byte(objectSchema))
 	})
 	server := httptest.NewServer(mux)
@@ -105,6 +106,7 @@ func TestDefaultSchemaTimeoutFallsBackOnTheSameHost(t *testing.T) {
 	client.SetSchemaDownloadLimit(downloadLimit)
 	client.SetRegistryBaseURL(server.URL + "/registry/")
 	client.SetCatalogBaseURL(server.URL + "/catalog/")
+
 	opts := &kubeconform.ValidationOptions{CacheDirectory: t.TempDir()}
 
 	manifest := []byte("apiVersion: v1\nkind: ConfigMap\nmetadata: {name: demo}\n")
