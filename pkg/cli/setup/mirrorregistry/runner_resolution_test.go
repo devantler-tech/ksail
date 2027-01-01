@@ -96,8 +96,11 @@ func checkProjectMirrorResolution(
 			wantWarning: true,
 		},
 		{
-			name:      "inclusive flag",
-			args:      []string{"--mirror-registry", "docker.io=https://docker.example.com,ghcr.io"},
+			name: "inclusive flag",
+			args: []string{
+				"--mirror-registry",
+				"docker.io=https://docker.example.com,ghcr.io",
+			},
 			wantSpecs: []registry.MirrorSpec{flagDocker, ghcr},
 		},
 	}
@@ -114,7 +117,12 @@ func checkProjectMirrorResolution(
 			cmd.SetOut(&stdout)
 			cmd.SetErr(&stderr)
 
-			specs, err := mirrorregistry.ResolveMirrorSpecs(cmd, cfgManager, clusterCfg, talosConfig)
+			specs, err := mirrorregistry.ResolveMirrorSpecs(
+				cmd,
+				cfgManager,
+				clusterCfg,
+				talosConfig,
+			)
 			require.NoError(t, err)
 			assert.ElementsMatch(t, testCase.wantSpecs, specs)
 			assert.Empty(t, stdout.String())
@@ -132,7 +140,11 @@ func assertProjectMirrorWarning(t *testing.T, warning string, wantWarning bool) 
 		return
 	}
 
-	assert.Contains(t, warning, "--mirror-registry keeps additional mirrors from project configuration")
+	assert.Contains(
+		t,
+		warning,
+		"--mirror-registry keeps additional mirrors from project configuration",
+	)
 	assert.NotContains(t, warning, "docker.io")
 	assert.NotContains(t, warning, "ghcr.io")
 	assert.NotContains(t, warning, "://")

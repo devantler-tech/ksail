@@ -83,7 +83,8 @@ var DefaultDockerClientInvoker DockerClientInvoker = dockerutil.WithDockerClient
 func RunStage(params StageParams, role Role) error {
 	clusterCfg := params.ClusterCfg
 	definition, definitionExists := StageDefinitions[role]
-	warnIfKept := role == RoleRegistry && definition.Actions[clusterCfg.Spec.Cluster.Distribution] != nil
+	warnIfKept := role == RoleRegistry &&
+		definition.Actions[clusterCfg.Spec.Cluster.Distribution] != nil
 
 	mirrorSpecs, err := resolveMirrorSpecs(
 		params.Cmd, params.CfgManager, clusterCfg, params.TalosConfig, warnIfKept,
