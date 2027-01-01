@@ -150,6 +150,7 @@ func TestValidateKyvernoReportsMissingKustomization(t *testing.T) {
 	args := []string{
 		source, "--schema-location-mode", "only", "--schema-location", t.TempDir(),
 	}
+
 	const advice = "add a kustomization.yaml to evaluate Kyverno policies"
 
 	t.Run("explicitly enabled", func(t *testing.T) {
