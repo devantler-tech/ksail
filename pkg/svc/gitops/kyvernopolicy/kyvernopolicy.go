@@ -366,7 +366,8 @@ func (e *Engine) EvaluateAdmission(
 	}
 
 	phase := validationPhase
-	if len(e.partialNamespaceLabels[resource.GetNamespace()]) > 0 && !hasUnevaluatedMutation(violations) {
+	if len(e.partialNamespaceLabels[resource.GetNamespace()]) > 0 &&
+		!hasUnevaluatedMutation(violations) {
 		phase = validationWithPartialLabels
 	}
 
@@ -486,6 +487,7 @@ func (e *Engine) namespaceLabels(
 	phase admissionPhase,
 ) (map[string]string, error) {
 	namespace := resource.GetNamespace()
+
 	fullLabels, err := engineutils.GetNamespaceSelectorsFromNamespaceLister(
 		resource.GetKind(),
 		namespace,

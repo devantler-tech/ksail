@@ -107,7 +107,8 @@ func (e *Engine) mutateAdmission(
 
 		// An unevaluated mutation may have changed the object. A rule known
 		// to be exempt cannot change it.
-		if hasUnevaluatedMutation(findings) || !apiequality.Semantic.DeepEqual(resource.Object, admitted.Object) {
+		if hasUnevaluatedMutation(findings) ||
+			!apiequality.Semantic.DeepEqual(resource.Object, admitted.Object) {
 			reinvokeBefore = index
 		}
 

@@ -103,12 +103,14 @@ func unchangedNamespaceLabels(
 	name string, rendered, admitted map[string]any, unknownKeys map[string]struct{},
 ) labels.Set {
 	declared, _, renderErr := unstructured.NestedStringMap(rendered, metadataField, labelsField)
+
 	current, _, admitErr := unstructured.NestedStringMap(admitted, metadataField, labelsField)
 	if renderErr != nil || admitErr != nil {
 		return nil
 	}
 
 	known := labels.Set{}
+
 	for key, value := range declared {
 		_, unknown := unknownKeys[key]
 		if currentValue, present := current[key]; !unknown && present && currentValue == value {
@@ -132,7 +134,8 @@ func allowsPartialNamespaceLabels(policy kyvernov1.PolicyInterface) bool {
 	}
 
 	return !slices.ContainsFunc(spec.Rules, func(rule kyvernov1.Rule) bool {
-		return len(rule.CELPreconditions) > 0 || (rule.Validation != nil && rule.Validation.CEL != nil)
+		return len(rule.CELPreconditions) > 0 ||
+			(rule.Validation != nil && rule.Validation.CEL != nil)
 	})
 }
 

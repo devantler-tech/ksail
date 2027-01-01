@@ -134,7 +134,9 @@ func namespaceLabelCases() []namespaceLabelCase {
 	return []namespaceLabelCase{
 		{name: "fixed key", patch: ownerPatch, preserves: true},
 		{
-			name: "multiple fixed writes", patch: ownerPatch, preserves: true,
+			name:        "multiple fixed writes",
+			patch:       ownerPatch,
+			preserves:   true,
 			secondPatch: `patchStrategicMerge: {metadata: {labels: {region: "{{ src.data.region }}"}}}`,
 		},
 		{
@@ -162,6 +164,7 @@ func TestClassicValidationUsesPreservedNamespaceLabelValues(t *testing.T) {
 			validation := namespaceLabelPolicy(t, test.secondPatch != "" && test.preserves)
 			mutation := policy(t, sprintf(namespaceMutationFromConfigMap, test.patch))
 			policies := []kyvernov1.PolicyInterface{validation, mutation}
+
 			if test.secondPatch != "" {
 				other := policy(t, sprintf(namespaceMutationFromConfigMap, test.secondPatch))
 				other.SetName("other-mutation")
@@ -169,6 +172,7 @@ func TestClassicValidationUsesPreservedNamespaceLabelValues(t *testing.T) {
 			}
 
 			engine := kyvernopolicy.NewEngine(policies, nil)
+
 			docs := []map[string]any{namespace("apps", map[string]any{
 				"env": "prod", "owner": "initial", "region": "local",
 			})}
@@ -184,6 +188,7 @@ func TestClassicValidationUsesPreservedNamespaceLabelValues(t *testing.T) {
 			require.NoError(t, err)
 
 			assert.Len(t, violations, len(validation.GetSpec().Rules))
+
 			for _, violation := range violations {
 				enforced := test.preserves && violation.Rule == "environment"
 				assert.Equal(t, enforced, violation.Blocking, violation.Rule)
@@ -219,6 +224,7 @@ func namespaceLabelPolicy(t *testing.T, testsRegion bool) kyvernov1.PolicyInterf
 
 	pol := requireTeam(t, "Enforce")
 	rule := pol.GetSpec().Rules[0].DeepCopy()
+
 	selectors := map[string]*metav1.LabelSelector{
 		"environment":   {MatchLabels: map[string]string{"env": "prod"}},
 		"written-label": {MatchLabels: map[string]string{"owner": "initial"}},
