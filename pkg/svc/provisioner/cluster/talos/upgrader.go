@@ -438,6 +438,7 @@ func (p *Provisioner) getLowestRunningKubernetesVersion(
 		}
 
 		version, err := p.detectRunningKubernetesVersion(ctx, address)
+
 		version = strings.TrimSpace(version)
 		if err == nil && version != "" {
 			return "v" + strings.TrimPrefix(version, "v"), nil
@@ -454,7 +455,10 @@ func (p *Provisioner) getLowestRunningKubernetesVersion(
 		return "", fmt.Errorf("getting Kubernetes version: %w", clustererr.ErrNoControlPlaneNodes)
 	}
 
-	return "", fmt.Errorf("no control plane provided the running Kubernetes version: %w", errors.Join(failures...))
+	return "", fmt.Errorf(
+		"no control plane provided the running Kubernetes version: %w",
+		errors.Join(failures...),
+	)
 }
 
 // getLowestRunningTalosVersion returns the lowest (least-upgraded) running Talos

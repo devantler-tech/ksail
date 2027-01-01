@@ -58,10 +58,17 @@ func TestGetLowestRunningKubernetesVersion_ReadsClusterNotConfig(t *testing.T) {
 func TestGetLowestRunningKubernetesVersion_TriesNextControlPlane(t *testing.T) {
 	t.Parallel()
 
-	nodes := append(runningVersionNodes(),
+	nodes := append(
+		runningVersionNodes(),
 		talosprovisioner.NodeWithRoleForTest{IP: "  ", Role: talosprovisioner.RoleControlPlane},
-		talosprovisioner.NodeWithRoleForTest{IP: "10.5.0.4", Role: talosprovisioner.RoleControlPlane},
-		talosprovisioner.NodeWithRoleForTest{IP: "10.5.0.5", Role: talosprovisioner.RoleControlPlane},
+		talosprovisioner.NodeWithRoleForTest{
+			IP:   "10.5.0.4",
+			Role: talosprovisioner.RoleControlPlane,
+		},
+		talosprovisioner.NodeWithRoleForTest{
+			IP:   "10.5.0.5",
+			Role: talosprovisioner.RoleControlPlane,
+		},
 	)
 
 	var dialled []string
@@ -85,8 +92,12 @@ func TestGetLowestRunningKubernetesVersion_TriesNextControlPlane(t *testing.T) {
 func TestGetLowestRunningKubernetesVersion_PreservesControlPlaneErrors(t *testing.T) {
 	t.Parallel()
 
-	nodes := append(runningVersionNodes(),
-		talosprovisioner.NodeWithRoleForTest{IP: "10.5.0.4", Role: talosprovisioner.RoleControlPlane},
+	nodes := append(
+		runningVersionNodes(),
+		talosprovisioner.NodeWithRoleForTest{
+			IP:   "10.5.0.4",
+			Role: talosprovisioner.RoleControlPlane,
+		},
 	)
 
 	prov := talosprovisioner.NewProvisioner(nil, nil).
