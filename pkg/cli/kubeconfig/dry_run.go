@@ -11,7 +11,10 @@ import (
 	"k8s.io/client-go/tools/clientcmd"
 )
 
-const dryRunKubeconfigName = "config"
+const (
+	dryRunKubeconfigName = "config"
+	dryRunKubeconfigMode = 0o600
+)
 
 // NewDryRunCopy prepares a private kubeconfig path that callers can refresh during a dry run.
 // The returned cleanup removes the temporary directory and any files the refresh wrote there.
@@ -85,7 +88,7 @@ func copyForDryRun(source string, destination *os.Root) error {
 		}
 	}
 
-	err = destination.WriteFile(dryRunKubeconfigName, data, 0o600)
+	err = destination.WriteFile(dryRunKubeconfigName, data, dryRunKubeconfigMode)
 	if err != nil {
 		return fmt.Errorf("write temporary kubeconfig: %w", err)
 	}
