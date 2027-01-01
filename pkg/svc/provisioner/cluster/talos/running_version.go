@@ -148,7 +148,10 @@ func (p *Provisioner) runningDockerVersion(
 	}
 
 	if ctx.Err() != nil {
-		return dockerTalosVersion{}, fmt.Errorf("read the running version from the Talos API: %w", err)
+		return dockerTalosVersion{}, fmt.Errorf(
+			"read the running version from the Talos API: %w",
+			err,
+		)
 	}
 
 	p.logf("  ⚠ Cannot read the running version from the Talos API: %v\n", err)
@@ -165,7 +168,9 @@ func (p *Provisioner) runningDockerAPIVersion(
 		address := dockerInventoryAddress(node)
 		if address == "" {
 			return "", fmt.Errorf(
-				"%w: start %s, then try again", errDockerInventoryMissingAddress, containerName(node),
+				"%w: start %s, then try again",
+				errDockerInventoryMissingAddress,
+				containerName(node),
 			)
 		}
 

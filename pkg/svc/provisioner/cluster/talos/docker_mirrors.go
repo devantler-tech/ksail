@@ -78,7 +78,11 @@ func (p *Provisioner) dockerMirrorConfigChanged(
 		clusterName = cluster.ClusterName()
 	}
 
-	return dockerMirrorsChanged(clusterName, legacyRegistryMirrors(running), legacyRegistryMirrors(desired))
+	return dockerMirrorsChanged(
+		clusterName,
+		legacyRegistryMirrors(running),
+		legacyRegistryMirrors(desired),
+	)
 }
 
 func dockerMirrorsChanged(
@@ -100,12 +104,18 @@ func dockerMirrorsChanged(
 	}
 
 	localRegistry := registry.LocalRegistryEndpoint(clusterName)
+
 	for host, current := range running {
 		if current == nil || desired[host] != nil {
 			continue
 		}
 
-		if hasCustomMirrorSettings(current, mirrorAddress(clusterName, host), mirrorAddress("", host), localRegistry) {
+		if hasCustomMirrorSettings(
+			current,
+			mirrorAddress(clusterName, host),
+			mirrorAddress("", host),
+			localRegistry,
+		) {
 			return true
 		}
 	}
@@ -113,7 +123,10 @@ func dockerMirrorsChanged(
 	return false
 }
 
-func configuredMirrorChanged(alias clusterMirror, current, wanted *v1alpha1.RegistryMirrorConfig) bool {
+func configuredMirrorChanged(
+	alias clusterMirror,
+	current, wanted *v1alpha1.RegistryMirrorConfig,
+) bool {
 	if current == nil || current.SkipFallback() != wanted.SkipFallback() ||
 		mirrorOverridesPath(current) != mirrorOverridesPath(wanted) {
 		return true
@@ -126,7 +139,10 @@ func configuredMirrorChanged(alias clusterMirror, current, wanted *v1alpha1.Regi
 }
 
 // The named mirror and local registry can come from create flags without a project entry.
-func hasCustomMirrorSettings(current *v1alpha1.RegistryMirrorConfig, generatedEndpoints ...string) bool {
+func hasCustomMirrorSettings(
+	current *v1alpha1.RegistryMirrorConfig,
+	generatedEndpoints ...string,
+) bool {
 	return current.SkipFallback() || mirrorOverridesPath(current) || slices.ContainsFunc(
 		current.MirrorEndpoints,
 		func(address string) bool { return !slices.Contains(generatedEndpoints, address) },

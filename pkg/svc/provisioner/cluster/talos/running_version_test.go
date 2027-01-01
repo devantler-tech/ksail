@@ -159,8 +159,10 @@ func TestAddedNodesRunTheTalosVersionOfTheCluster(t *testing.T) {
 func TestAddedNodesUseTheTalosAPIVersionWhenTheImageHasNoTag(t *testing.T) {
 	t.Parallel()
 
-	const runningTag = "v1.13.9"
-	const runningImage = talosImage + runningTag
+	const (
+		runningTag   = "v1.13.9"
+		runningImage = talosImage + runningTag
+	)
 
 	configs := createTestTalosConfigs(t, "test")
 	port, configPath := serveTalosVersion(t, configs, runningTag)
@@ -191,7 +193,11 @@ func TestAddedNodesUseTheTalosAPIVersionWhenTheImageHasNoTag(t *testing.T) {
 		AddDockerNodesForTest(ctx, "test", talosprovisioner.RoleWorker, 1, clusterupdate.NewEmptyUpdateResult())
 
 	require.ErrorIs(t, err, errDockerDaemonUnavailable)
-	assert.Contains(t, log.String(), "Read the running Talos version "+runningTag+" from the Talos API")
+	assert.Contains(
+		t,
+		log.String(),
+		"Read the running Talos version "+runningTag+" from the Talos API",
+	)
 }
 
 func TestUnreadableTalosVersionIsReported(t *testing.T) {
@@ -224,7 +230,11 @@ func TestUnreadableTalosVersionIsReported(t *testing.T) {
 	)
 	assert.Contains(t, log.String(), "Cannot read the running version from the Talos API")
 	assert.Contains(t, log.String(), clustererr.ErrTalosConfigRequired.Error())
-	assert.Contains(t, log.String(), fmt.Sprintf("Using the configured Talos image %q", configuredImage))
+	assert.Contains(
+		t,
+		log.String(),
+		fmt.Sprintf("Using the configured Talos image %q", configuredImage),
+	)
 }
 
 // Talos 1.13 cannot read the configuration of Talos 1.14. Update must stop before it sends it to

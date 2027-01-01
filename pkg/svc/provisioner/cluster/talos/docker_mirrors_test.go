@@ -271,8 +271,11 @@ func dockerMirrorPlanCases() []dockerMirrorPlanCase {
 			running: []string{injected, remote}, wantRecreate: true,
 		},
 		{
-			name: "change the fallback policy", running: []string{remote}, project: []string{remote},
-			projectSkipFallback: true, wantRecreate: true,
+			name:                "change the fallback policy",
+			running:             []string{remote},
+			project:             []string{remote},
+			projectSkipFallback: true,
+			wantRecreate:        true,
 		},
 		{name: "keep an injected mirror", running: []string{injected}},
 		{name: "keep a local registry", running: []string{"http://mirrored-local-registry:5000"}},
@@ -294,7 +297,12 @@ func TestDockerMirrorChangesInUpdatePlan(t *testing.T) {
 			t.Parallel()
 
 			running := dockerMirrorPlanConfig(t, clusterName, testCase.running, false)
-			project := dockerMirrorPlanConfig(t, clusterName, testCase.project, testCase.projectSkipFallback)
+			project := dockerMirrorPlanConfig(
+				t,
+				clusterName,
+				testCase.project,
+				testCase.projectSkipFallback,
+			)
 			client := docker.NewMockAPIClient(t)
 			client.EXPECT().ContainerList(mock.Anything, mock.Anything).Return(
 				[]container.Summary{{
@@ -362,7 +370,11 @@ func dockerMirrorPlanConfig(
 	contract, err := talosconfigmanager.ParseVersionContract(dockerMirrorPlanVersion)
 	require.NoError(t, err)
 
-	configs, err := talosconfigmanager.NewDefaultConfigsWithVersionContractAndPatches("", contract, patches)
+	configs, err := talosconfigmanager.NewDefaultConfigsWithVersionContractAndPatches(
+		"",
+		contract,
+		patches,
+	)
 	require.NoError(t, err)
 
 	configs, err = configs.WithName(clusterName)
