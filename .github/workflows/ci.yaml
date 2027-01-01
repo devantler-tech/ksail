@@ -470,7 +470,7 @@ jobs:
               - '.github/actions/free-disk-space/**'
               - '.github/scripts/free-disk-space-early*.sh'
               - '.github/scripts/restore-main-go-build-cache*.sh'
-              - '.github/scripts/download-main-artifact.sh'
+              - '.github/scripts/download-main-artifact*.sh'
               - '.github/workflows/ci.yaml'
             hetzner-cleanup-script:
               - '.github/actions/cleanup-hetzner/**'
@@ -725,6 +725,11 @@ jobs:
         run: |
           shellcheck .github/scripts/download-main-artifact.sh .github/scripts/restore-main-go-build-cache.sh .github/scripts/restore-main-go-build-cache.test.sh
           .github/scripts/restore-main-go-build-cache.test.sh
+
+      - name: 🔍 Verify the source and digest of main's executable archive
+        run: |
+          shellcheck .github/scripts/download-main-artifact.test.sh
+          bash .github/scripts/download-main-artifact.test.sh
 
   hetzner-cleanup-script:
     name: 🧹 Validate Hetzner Cleanup
@@ -1086,7 +1091,7 @@ jobs:
          needs.changes.outputs.system-test == 'true' || needs.changes.outputs.kubeconform-cancellation == 'true')) ||
       (github.event_name == 'pull_request' && needs.changes.outputs.platform-consumer == 'true')
     permissions:
-      actions: read # downloads the Go build cache that main published
+      actions: read # downloads the executable or Go build cache that main published
       contents: read
     outputs:
       artifact-id: ${{ steps.binary-artifact.outputs.artifact-id }}
@@ -1114,6 +1119,7 @@ jobs:
         uses: devantler-tech/ksail/.github/actions/restore-go-modules@93412f612d35018a21eafd7cf28b523b92f5038a
 
       - name: ♻️ Restore the Go build cache from main
+        if: github.event_name == 'workflow_dispatch'
         env:
           GH_TOKEN: ${{ github.token }}
         run: bash .github/scripts/restore-main-go-build-cache.sh
@@ -1124,8 +1130,7 @@ jobs:
         with:
           go-version: ${{ steps.setup-go.outputs.go-version }}
           output-path: /usr/local/bin/ksail
-          # Only that pull request or queue entry could read its copy, which saves half a minute and takes the space
-          # of the shared caches.
+          cache-scope: ${{ github.event_name == 'workflow_dispatch' && 'actions' || 'main' }}
           save: ${{ github.event_name == 'workflow_dispatch' }}
 
       - name: 🧪 Repeat schema cancellation acceptance
@@ -1264,14 +1269,23 @@ jobs:
         with:
           go-version: ${{ steps.setup-go.outputs.go-version }}
           output-path: /usr/local/bin/ksail
-          save: "false"
+          cache-scope: none
 
-      # A cached binary means that nothing was compiled, so there is nothing to share. The cache is
-      # optional, so failing to share it does not fail main.
+      # Use the same key as the PR action. The artifact stays outside the shared Actions cache.
+      - name: 📤 Publish the verified-input KSail binary
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ steps.build.outputs.cache-key }}
+          path: ${{ steps.build.outputs.binary-path }}
+          if-no-files-found: error
+          compression-level: 1
+          retention-days: 1
+
+      # The cache is optional, so failing to share it does not fail main.
       - name: 🗜️ Pack the Go build cache
         id: pack
         continue-on-error: true
-        if: steps.build.outputs.cache-hit != 'true'
         run: tar -C "$(go env GOCACHE)" -cf - . | zstd -T0 -3 -q -o "$RUNNER_TEMP/go-build-cache.tar.zst"
 
       - name: 📤 Publish the Go build cache

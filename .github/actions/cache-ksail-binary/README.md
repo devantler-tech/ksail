@@ -22,7 +22,8 @@ Set up Go and restore dependencies first, then call the action from the reposito
 ```
 
 Set `save: "false"` for a consumer that must not save another cache entry. It still
-builds on a miss. Docker system-test consumers instead use the producer's verified,
+builds on a miss. The CI job that supplies Docker system tests uses `cache-scope: main`
+for pull requests and merge groups. Its downstream jobs use the producer's verified,
 run-specific artifact through `restore-ksail-binary`.
 
 ## What the key covers
@@ -56,10 +57,15 @@ before cache lookup. No fallback key can select a different executable.
 
 ## Build and restore
 
-The versioned key selects `.cache/ksail`. Only an exact cache hit is used. On a
-miss, the action bundles the selected Copilot CLI and builds the stripped binary,
-then saves it when permitted. It copies the prepared binary to `output-path` and
-makes it executable, using `sudo` for system paths.
+The versioned key selects the Actions cache entry or the main CI artifact, depending
+on `cache-scope`. Main compiles the binary and publishes it for one day under the
+exact key. A cross-run restore requires an artifact from a same-repository CI push
+whose commit is on main, and checks its archive against GitHub's recorded digest
+before unpacking it. On a missing or invalid artifact, the action restores the Go
+build cache when available and compiles the stripped binary with the selected
+Copilot CLI. It copies the prepared binary to `output-path` and makes it executable,
+using `sudo` for system paths. CI seals and publishes that binary for the current
+run on both paths.
 
 The real-action regressions are in
 [`internal/ciharness/binary_cache_key_test.go`](../../../internal/ciharness/binary_cache_key_test.go):
@@ -74,7 +80,8 @@ go test ./internal/ciharness -run '^TestBinaryCacheKey' -count=1
 |-----------------------|----------|-------------------|----------------------------------------------------------------|
 | `go-version`          | Yes      | —                 | Exact active version from `setup-go`; a mismatch fails.        |
 | `output-path`         | No       | `ksail`           | Relative or absolute destination; parent traversal is refused. |
-| `save`                | No       | `"true"`          | Save a newly built cache entry.                                |
+| `cache-scope`         | No       | `actions`         | Restore from the Actions cache (`actions`), verified main CI artifact (`main`), or compile directly (`none`). |
+| `save`                | No       | `"true"`          | Save newly built bytes when using the `actions` scope.          |
 | `copilot-cli-version` | No       | See `action.yaml` | Copilot CLI version bundled on a miss and included in the key. |
 
 ## Outputs
@@ -82,6 +89,7 @@ go test ./internal/ciharness -run '^TestBinaryCacheKey' -count=1
 | Output                   | Meaning                                  |
 |--------------------------|------------------------------------------|
 | `cache-hit`              | Whether the key matched exactly.         |
+| `cache-key`              | Exact key for the compiled inputs.       |
 | `binary-path`            | Absolute prepared-executable path.       |
 | `output-path-normalized` | Destination with a leading `./` removed. |
 
