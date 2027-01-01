@@ -109,12 +109,40 @@ Helm installs CRDs from the chart's `crds/` directory only on the first install.
 
 Do not change the provider settings [listed above](#changing-the-distribution-or-provider) during an upgrade. An earlier version did not record all of them, so the operator records the ones it finds on the first reconcile and does not notice a change made before that. Wait until the resource is `Ready` again.
 
+### Upgrading to v8
+
+Before upgrading, edit the manifests for your existing `Cluster` resources. The v8 CRD requires booleans for the fields below. Where a field is set, replace `Enabled` with unquoted `true` and `Disabled` with unquoted `false`.
+
+- `spec.cluster.autoscaler.node.enabled`
+- `spec.cluster.autoscaler.pod.horizontal`
+- `spec.cluster.autoscaler.pod.vertical`
+- `spec.cluster.certManager`
+- `spec.cluster.imageVerification`
+- `spec.cluster.nodeAutoscaling` (deprecated alias)
+- `spec.cluster.talos.imageVerification` (deprecated alias)
+- `spec.provider.hetzner.ingressFirewall`
+
+Keep named choices such as `Cilium` for `cni`. Fields with a third choice such as `Default` for `metricsServer` still use their string values.
+
+```yaml
+spec:
+  cluster:
+    certManager: true # was Enabled
+    imageVerification: false # was Disabled
+    cni: Cilium
+    metricsServer: Default
+```
+
+The v8 CLI still reads `Enabled` and `Disabled` for these switches in `ksail.yaml` and existing saved cluster state. When v8 saves cluster state, it writes version 2. Older CLI releases reject that state.
+
 ```bash
-helm show crds oci://ghcr.io/devantler-tech/charts/ksail-operator --version 7.228.3 \
+helm show crds oci://ghcr.io/devantler-tech/charts/ksail-operator --version 8.0.0 \
   | kubectl apply --server-side --force-conflicts -f -
 helm upgrade ksail-operator oci://ghcr.io/devantler-tech/charts/ksail-operator \
-  --version 7.228.3 --namespace ksail-system
+  --version 8.0.0 --namespace ksail-system
 ```
+
+Apply the edited `Cluster` manifests once the v8 CRD and operator are in place.
 
 The `helm upgrade --install` examples below need the same CRD step when the release already exists.
 
