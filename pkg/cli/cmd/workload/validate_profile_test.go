@@ -92,6 +92,7 @@ func sampleWorkloadLiveHeap(ctx context.Context, path string) error {
 			}
 
 			var profile bytes.Buffer
+
 			captureErr := pprof.WriteHeapProfile(&profile)
 			if captureErr != nil {
 				return fmt.Errorf("capture sampled validation heap: %w", captureErr)
