@@ -165,13 +165,18 @@ func AvailableNodeIndicesForTest(names []string, prefix string, count int) []int
 	return availableNodeIndices(names, prefix, count)
 }
 
-// AddDockerNodesForTest exposes addDockerNodes for unit testing.
+// AddDockerNodesForTest exercises the scale-up preflight and creation for one role.
 func (p *Provisioner) AddDockerNodesForTest(
 	ctx context.Context,
 	clusterName, role string,
 	count int,
 	result *clusterupdate.UpdateResult,
 ) error {
+	err := p.prepareDockerScaleUp(ctx, clusterName)
+	if err != nil {
+		return err
+	}
+
 	return p.addDockerNodes(ctx, clusterName, role, count, result)
 }
 
