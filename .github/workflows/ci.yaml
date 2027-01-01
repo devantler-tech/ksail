@@ -2639,7 +2639,7 @@ jobs:
             # Match the first original combination instead of appending a late
             # job. Both test and cleanup use the named host's effective args.
             args: ""
-            effective-args: "--name system-test-cluster"
+            effective-args: "--name system-test-cluster --workers 1"
             kubernetes-upgrade-from: "v1.36.2"
             kubernetes-upgrade-to: "v1.37.1"
           # The upgrade above and the nested clusters are the two longest Talos trials, so each

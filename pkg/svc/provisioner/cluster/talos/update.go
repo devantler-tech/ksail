@@ -1001,9 +1001,18 @@ func (p *Provisioner) validateUpdatePlan(result *clusterupdate.UpdateResult) err
 		return nil
 	}
 
-	rollControlPlane, _ := rolesFromRollingChanges(result.RollingRecreate)
-	if rollControlPlane && hasFloatingIPChange(result) {
-		return ErrFloatingIPReconcileBeforeControlPlaneRoll
+	if hasFloatingIPChange(result) {
+		rollControlPlane, _ := rolesFromRollingChanges(result.RollingRecreate)
+		if rollControlPlane {
+			return ErrFloatingIPReconcileBeforeControlPlaneRoll
+		}
+
+		// Workers reboot first and need a serving API endpoint to become Ready.
+		// During floating-IP enablement the new endpoint may only start serving
+		// after a control plane receives its new config.
+		if result.HasRebootRequired() {
+			return ErrFloatingIPReconcileBeforeReboot
+		}
 	}
 
 	return nil
@@ -1036,6 +1045,8 @@ func (p *Provisioner) updateApplySteps(
 	diff, result *clusterupdate.UpdateResult,
 	opts clusterupdate.UpdateOptions,
 ) []updateStep {
+	rollingReboot := diff.HasRebootRequired() && opts.RollingReboot
+
 	return []updateStep{
 		{"validate update plan", func(context.Context) error {
 			return p.validateUpdatePlan(result)
@@ -1102,21 +1113,27 @@ func (p *Provisioner) updateApplySteps(
 				"failed to refresh floating IP endpoint after node changes")
 		}},
 		{"apply in-place config changes", func(ctx context.Context) error {
-			if !p.shouldApplyInPlaceChanges(diff) {
+			// The rolling reboot stages the complete desired config on each node.
+			// Talos would refuse that config if sent in NO_REBOOT mode first.
+			if rollingReboot || !p.shouldApplyInPlaceChanges(diff) {
 				return nil
 			}
 
 			return wrapStepErr(p.applyInPlaceConfigChanges(ctx, clusterName, result),
 				"failed to apply in-place config changes")
 		}},
+		{"apply reboot-required changes", func(ctx context.Context) error {
+			if !rollingReboot {
+				return nil
+			}
+
+			return wrapStepErr(p.applyRebootRequiredChanges(ctx, clusterName, result),
+				"failed to apply reboot-required changes")
+		}},
 		{"refresh floating IP kubeconfig", func(ctx context.Context) error {
 			return wrapStepErr(p.refreshFloatingIPKubeconfigAfterChanges(
 				ctx, clusterName, oldSpec, newSpec, diff, result,
 			), "failed to refresh floating IP kubeconfig")
-		}},
-		{"apply reboot-required changes", func(ctx context.Context) error {
-			return wrapStepErr(p.applyRebootChangesIfNeeded(ctx, clusterName, result, diff, opts),
-				"failed to apply reboot-required changes")
 		}},
 		{"release disabled floating IP", func(ctx context.Context) error {
 			// Always the LAST step: a release cannot be undone, so it runs only once
@@ -1574,30 +1591,11 @@ func (p *Provisioner) applyRebootRequiredChanges(
 	ctx context.Context,
 	clusterName string,
 	result *clusterupdate.UpdateResult,
-	opts clusterupdate.UpdateOptions,
 ) error {
 	_, _ = fmt.Fprintf(p.logWriter,
-		"  %d changes require reboot (rolling=%v)\n",
-		len(result.RebootRequired), opts.RollingReboot)
+		"  %d changes require a rolling reboot\n", len(result.RebootRequired))
 
 	return p.rollingApplyRebootChanges(ctx, clusterName, result)
-}
-
-// applyRebootChangesIfNeeded applies reboot-required config changes with a
-// rolling reboot when both conditions are met. Returns nil when no reboot
-// changes are needed or rolling reboot is disabled.
-func (p *Provisioner) applyRebootChangesIfNeeded(
-	ctx context.Context,
-	clusterName string,
-	result *clusterupdate.UpdateResult,
-	diff *clusterupdate.UpdateResult,
-	opts clusterupdate.UpdateOptions,
-) error {
-	if !diff.HasRebootRequired() || !opts.RollingReboot {
-		return nil
-	}
-
-	return p.applyRebootRequiredChanges(ctx, clusterName, result, opts)
 }
 
 // needsSecretSync returns true when the update requires the in-memory configs

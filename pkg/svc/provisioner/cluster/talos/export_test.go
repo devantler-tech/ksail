@@ -124,6 +124,22 @@ var ErrManagedNodeAnnotationKeysExpectedJSONArrayForTest = errManagedNodeAnnotat
 // NodeWithRoleForTest is the exported alias of nodeWithRole for testing.
 type NodeWithRoleForTest = nodeWithRole
 
+// DockerNodesByRoleForTest exposes Docker node inventory for testing.
+func (p *Provisioner) DockerNodesByRoleForTest(
+	ctx context.Context,
+	clusterName string,
+) ([]NodeWithRoleForTest, error) {
+	return p.getDockerNodesByRole(ctx, clusterName)
+}
+
+// RestartDockerNodeForTest exposes the Docker rolling reboot operation for testing.
+func (p *Provisioner) RestartDockerNodeForTest(
+	ctx context.Context,
+	node NodeWithRoleForTest,
+) error {
+	return p.restartDockerNode(ctx, node)
+}
+
 // CountNodeRolesForTest exposes countNodeRoles for unit testing.
 func CountNodeRolesForTest(nodes []NodeWithRoleForTest) (int32, int32) {
 	return countNodeRoles(nodes)
@@ -707,13 +723,26 @@ func (p *Provisioner) RunUpdateApplyStepForTest(
 	oldSpec, newSpec *v1alpha1.ClusterSpec,
 	diff, result *clusterupdate.UpdateResult,
 ) error {
+	return p.RunUpdateApplyStepWithOptionsForTest(
+		ctx, name, clusterName, oldSpec, newSpec, diff, result, clusterupdate.UpdateOptions{},
+	)
+}
+
+// RunUpdateApplyStepWithOptionsForTest runs one named apply step with explicit update options.
+func (p *Provisioner) RunUpdateApplyStepWithOptionsForTest(
+	ctx context.Context,
+	name, clusterName string,
+	oldSpec, newSpec *v1alpha1.ClusterSpec,
+	diff, result *clusterupdate.UpdateResult,
+	opts clusterupdate.UpdateOptions,
+) error {
 	steps := p.updateApplySteps(
 		clusterName,
 		oldSpec,
 		newSpec,
 		diff,
 		result,
-		clusterupdate.UpdateOptions{},
+		opts,
 	)
 
 	for _, step := range steps {
