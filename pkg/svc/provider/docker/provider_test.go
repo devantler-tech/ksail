@@ -726,21 +726,20 @@ func TestProvider_ListAllClusters_KWOK(t *testing.T) {
 	client := dockerclient.NewMockAPIClient(t)
 
 	allContainers := []container.Summary{
-		{
-			ID:    "1",
-			Names: []string{"/kwok-cluster1-etcd"},
-		}, // common suffix — must NOT produce a false positive
-		{ID: "2", Names: []string{"/kwok-cluster1-kwok-controller"}}, // KWOK-distinctive suffix
-		{ID: "3", Names: []string{"/kwok-cluster2-kwok-controller"}}, // KWOK-distinctive suffix
+		{ID: "1", Names: []string{"/kwok-cluster1-etcd"}},
+		{ID: "2", Names: []string{"/kwok-cluster1-preview-kube-apiserver"}},
+		{ID: "3", Names: []string{"/kwok-cluster2-kwok-controller"}},
+		{ID: "4", Names: []string{"/other-etcd"}},
+		{ID: "5", Names: []string{"/other-kwok-controller"}},
+		{ID: "6", Names: []string{"/kwok-cluster3-etcd-backup"}},
 		// KSail's default KWOK cluster is "kwok-default"; kwokctl's config.ClusterName("kwok-default")
 		// returns "kwok-kwok-default", so Docker containers carry the double-prefix "kwok-kwok-default-*".
 		// extractKWOKClusterName strips the kwokctl-added "kwok-" prefix, returning the correct
 		// KSail cluster name "kwok-default" (strings.TrimPrefix only removes one occurrence).
 		{
-			ID:    "5",
+			ID:    "7",
 			Names: []string{"/kwok-kwok-default-kwok-controller"},
 		}, // double-prefix: default KSail KWOK cluster
-		{ID: "4", Names: []string{"/other-container"}}, // unrelated container
 	}
 
 	client.EXPECT().
@@ -752,5 +751,9 @@ func TestProvider_ListAllClusters_KWOK(t *testing.T) {
 	clusters, err := prov.ListAllClusters(ctx)
 
 	require.NoError(t, err)
-	assert.ElementsMatch(t, []string{"cluster1", "cluster2", "kwok-default"}, clusters)
+	assert.ElementsMatch(
+		t,
+		[]string{"cluster1", "cluster1-preview", "cluster2", "kwok-default"},
+		clusters,
+	)
 }

@@ -377,6 +377,51 @@ func TestDelete_AfterFailedDelete_RemovesMirrorRegistries(t *testing.T) {
 	requireOtherClusterRegistryKept(t, docker, "the next delete")
 }
 
+// TestDelete_KWOKDetachesOnlyAfterPresenceCheck covers a KWOK cluster whose Docker containers
+// outlive its visibility to the current user's provisioner.
+//
+
+func TestDelete_KWOKDetachesOnlyAfterPresenceCheck(t *testing.T) {
+	for _, testCase := range []struct {
+		name      string
+		exists    bool
+		deleteErr error
+		wantErr   error
+	}{
+		{name: "elsewhere", wantErr: clustererr.ErrClusterNotFound},
+		{name: "visible to provisioner", exists: true, deleteErr: errDockerBusy, wantErr: errDockerBusy},
+	} {
+		t.Run(testCase.name, func(t *testing.T) {
+			t.Setenv("HOME", t.TempDir())
+			t.Cleanup(
+				setupContextBasedTest(t, "kwok-my-cluster", testCase.exists, testCase.deleteErr),
+			)
+			t.Cleanup(cluster.ExportSetListDockerClusters(
+				func(context.Context) (map[string]struct{}, bool) {
+					return map[string]struct{}{"my-cluster": {}}, true
+				},
+			))
+
+			docker := newMirrorRegistryDocker(t)
+			docker.network = "kwok-my-cluster"
+			docker.registries[mirrorRegistryID].owner = "my-cluster"
+			docker.registries[otherClusterRegistryID].owner = "other-cluster"
+
+			output, err := runDelete(t, []string{"--force"}, "")
+			require.ErrorIs(t, err, testCase.wantErr)
+
+			if !testCase.exists {
+				require.Contains(t, output, "kept registries")
+			}
+
+			connected, removed := docker.state(mirrorRegistryID)
+			require.Equal(t, !testCase.exists, connected, output)
+			require.False(t, removed, output)
+			requireOtherClusterRegistryKept(t, docker, "KWOK delete")
+		})
+	}
+}
+
 // TestDelete_MissingCluster_RemovesOnlyItsLeftovers covers a create that failed after its registry
 // stage (#8360): no cluster exists, but its registries still run.
 //
@@ -500,8 +545,8 @@ func TestDelete_FailedLabelLookup_KeepsWhatTheNetworkShowed(t *testing.T) {
 	require.Contains(t, output, mirrorRegistryName)
 }
 
-// TestDiscoverDockerClusters_FindsKWOKClustersOfAnotherUser checks a KWOK cluster that runs in Docker
-// but is not in the current user's KWOK folder, as with sudo (#9298).
+// TestDiscoverDockerClusters_FindsKWOKClustersOfAnotherUser checks KWOK containers outside the
+// current user's KWOK folder, even when both cluster controllers are gone.
 func TestDiscoverDockerClusters_FindsKWOKClustersOfAnotherUser(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(
 		func(writer http.ResponseWriter, request *http.Request) {
@@ -521,7 +566,10 @@ func TestDiscoverDockerClusters_FindsKWOKClustersOfAnotherUser(t *testing.T) {
 			}
 
 			_, _ = writer.Write(
-				[]byte(`[{"Id": "1", "Names": ["/kwok-of-another-user-kwok-controller"]}]`),
+				[]byte(`[
+				  {"Id": "1", "Names": ["/kwok-of-another-user-kube-apiserver"]},
+				  {"Id": "2", "Names": ["/kwok-of-another-user-preview-etcd"]}
+				]`),
 			)
 		},
 	))
@@ -530,4 +578,6 @@ func TestDiscoverDockerClusters_FindsKWOKClustersOfAnotherUser(t *testing.T) {
 
 	existing, _ := cluster.ExportDiscoverDockerClusters(t.Context())
 	require.Contains(t, existing, "of-another-user")
+	require.Contains(t, existing, "of-another-user-preview")
+	require.NotContains(t, existing, "of-another")
 }
