@@ -49,10 +49,34 @@ func newTestClientWithTransport(t *testing.T, transport policy.Transporter) *aks
 	return client
 }
 
-type transportFunc func(*http.Request) (*http.Response, error)
+type cancelAfterPollTransport struct {
+	transport policy.Transporter
+	cancel    context.CancelFunc
+	polls     int
+}
 
-func (do transportFunc) Do(request *http.Request) (*http.Response, error) {
-	return do(request)
+func (transport *cancelAfterPollTransport) Do(request *http.Request) (*http.Response, error) {
+	if request.Method == http.MethodGet {
+		transport.polls++
+	}
+
+	contextErr := request.Context().Err()
+	if contextErr != nil {
+		return nil, fmt.Errorf("before fake AKS dispatch: %w", contextErr)
+	}
+
+	response, err := transport.transport.Do(request)
+	if err != nil {
+		return nil, fmt.Errorf("dispatch fake AKS response: %w", err)
+	}
+
+	// Finish the fake's response handoff before cancelling. Cancellation
+	// during dispatch can close the Azure fake's result channel while it sends.
+	if request.Method == http.MethodGet {
+		transport.cancel()
+	}
+
+	return response, nil
 }
 
 func namedCluster(name string) armcontainerservice.ManagedCluster {
@@ -179,34 +203,11 @@ func TestCreateClusterHonoursContextCancellation(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 
-	polls := 0
-	transport := fake.NewServerFactoryTransport(factory)
-	client := newTestClientWithTransport(
-		t,
-		transportFunc(func(request *http.Request) (*http.Response, error) {
-			if request.Method == http.MethodGet {
-				polls++
-			}
-
-			contextErr := request.Context().Err()
-			if contextErr != nil {
-				return nil, fmt.Errorf("before fake AKS dispatch: %w", contextErr)
-			}
-
-			response, err := transport.Do(request)
-			if err != nil {
-				return nil, fmt.Errorf("dispatch fake AKS response: %w", err)
-			}
-
-			// Finish the fake's response handoff before cancelling. Cancellation
-			// during dispatch can close the Azure fake's result channel while it sends.
-			if request.Method == http.MethodGet {
-				cancel()
-			}
-
-			return response, nil
-		}),
-	)
+	transport := &cancelAfterPollTransport{
+		transport: fake.NewServerFactoryTransport(factory),
+		cancel:    cancel,
+	}
+	client := newTestClientWithTransport(t, transport)
 
 	_, err := client.CreateCluster(
 		ctx, testResourceGroup, testClusterName, armcontainerservice.ManagedCluster{},
@@ -214,7 +215,7 @@ func TestCreateClusterHonoursContextCancellation(t *testing.T) {
 
 	require.ErrorIs(t, err, aks.ErrOperationFailed)
 	require.ErrorIs(t, err, context.Canceled)
-	assert.Equal(t, 1, polls)
+	assert.Equal(t, 1, transport.polls)
 }
 
 func TestDeleteClusterWaitsForOperation(t *testing.T) {
