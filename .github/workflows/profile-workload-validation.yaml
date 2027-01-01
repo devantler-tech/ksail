@@ -62,11 +62,11 @@ jobs:
           scratch="$(mktemp -d "$RUNNER_TEMP/workload-validation.XXXXXX")"
           trap 'rm -rf -- "$scratch"' EXIT
           # Leave time in the 60-minute job for both the benchmark and its summary.
-          echo 'Compiling the workload validation benchmark (up to 40 minutes).'
-          timeout --verbose --kill-after=10s 40m \
+          echo 'Compiling the workload validation benchmark (up to 20 minutes).'
+          timeout --verbose --kill-after=10s 20m \
             go test -c -o "$scratch/workload.test" ./pkg/cli/cmd/workload
 
-          benchmark_limit=15m
+          benchmark_limit=35m
           printf 'Running one workload validation benchmark (up to %s).\n' "$benchmark_limit"
           status=0
           KUBECONFIG="$scratch/empty-kubeconfig" KSAIL_VALIDATE_BENCHMARK_CONFIG="$config" \
