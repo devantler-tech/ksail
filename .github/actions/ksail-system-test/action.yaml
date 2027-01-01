@@ -52,6 +52,10 @@ inputs:
     description: Known target Kubernetes version for the optional Docker/Talos upgrade trial
     required: false
     default: ""
+  test-talos-config-reboot:
+    description: Apply a reboot-required change to the Docker/Talos control plane and worker
+    required: false
+    default: "false"
   init:
     description: Whether to run ksail project init before create
     required: false
@@ -1044,6 +1048,15 @@ runs:
         K8S_VERSION_FLAG: ${{ steps.k8s-version-pin.outputs.flag }}
       run: bash "$GITHUB_WORKSPACE/.github/actions/ksail-system-test/argocd-adoption.sh"
 
+    - name: 🧪 Talos configuration update — rolling reboot
+      id: cluster-update-talos-reboot
+      if: inputs.test-talos-config-reboot == 'true' && inputs.distribution == 'Talos' && inputs.provider == 'Docker'
+      shell: bash
+      env:
+        ARGS: ${{ steps.resolve-args.outputs.args }}
+        K8S_VERSION_FLAG: ${{ steps.k8s-version-pin.outputs.flag }}
+      run: bash "$GITHUB_ACTION_PATH/talos-config-reboot.sh"
+
     - name: 🧪 Talos Kubernetes upgrade — known version path
       if: inputs.kubernetes-upgrade-from != '' && inputs.kubernetes-upgrade-to != ''
       shell: bash
@@ -1637,6 +1650,7 @@ runs:
         || steps.online-gen.outcome == 'failure'
         || steps.cluster-update-dry-run.outcome == 'failure'
         || steps.cluster-update.outcome == 'failure'
+        || steps.cluster-update-talos-reboot.outcome == 'failure'
         || steps.cluster-update-schematic.outcome == 'failure'
         || steps.cluster-update-rolling-resize.outcome == 'failure'
         || steps.cluster-update-floating-ip-toggle.outcome == 'failure'

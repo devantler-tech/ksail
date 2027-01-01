@@ -1377,7 +1377,24 @@ func TestUpdateApplySteps_FloatingIPEndpointOrdering(t *testing.T) {
 	assert.Less(t, reconcileIndex, rollIndex)
 	assert.Less(t, rollIndex, applyIndex)
 	assert.Less(t, applyIndex, refreshKubeconfigIndex)
-	assert.Less(t, refreshKubeconfigIndex, rebootIndex)
+	assert.Less(t, rebootIndex, refreshKubeconfigIndex)
+}
+
+func TestUpdateApplyStep_FloatingIPChangeWithRebootRequiresSeparateUpdate(t *testing.T) {
+	t.Parallel()
+
+	provisioner := newFloatingIPTestProvisioner(t, v1alpha1.OptionsHetzner{})
+	result := floatingIPChangeResult()
+	result.RebootRequired = []clusterupdate.Change{{
+		Field:    "machine.features.diskQuotaSupport",
+		Category: clusterupdate.ChangeCategoryRebootRequired,
+	}}
+	spec := &v1alpha1.ClusterSpec{ControlPlanes: 1}
+
+	err := provisioner.RunUpdateApplyStepForTest(
+		t.Context(), "validate update plan", "fip-cluster", spec, spec, result, result,
+	)
+	require.ErrorIs(t, err, talosprovisioner.ErrFloatingIPReconcileBeforeReboot)
 }
 
 // TestReconcileFloatingIPEndpoint_NoopWithoutChange verifies that the apply

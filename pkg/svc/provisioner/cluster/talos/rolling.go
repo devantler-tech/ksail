@@ -3,16 +3,21 @@ package talosprovisioner
 import (
 	"context"
 	"fmt"
+	"io"
 	"slices"
 	"strings"
 	"time"
 
+	"github.com/cosi-project/runtime/pkg/safe"
+	"github.com/cosi-project/runtime/pkg/state"
 	"github.com/devantler-tech/ksail/v7/pkg/fsutil"
 	"github.com/devantler-tech/ksail/v7/pkg/k8s"
 	"github.com/devantler-tech/ksail/v7/pkg/k8s/readiness"
 	"github.com/devantler-tech/ksail/v7/pkg/svc/provisioner/cluster/clusterupdate"
 	machineapi "github.com/siderolabs/talos/pkg/machinery/api/machine"
+	talosclient "github.com/siderolabs/talos/pkg/machinery/client"
 	talosconfig "github.com/siderolabs/talos/pkg/machinery/config"
+	talosruntime "github.com/siderolabs/talos/pkg/machinery/resources/runtime"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes"
@@ -162,24 +167,110 @@ func (p *Provisioner) drainNode(
 	return nil
 }
 
-// rebootNode sends a reboot request to a Talos node via the Talos API. Reboot is
-// not idempotent (a lost ack must not trigger a second reboot), so the transient
-// apid handshake race is absorbed by the Version probe inside
-// dialTalosClientWithRetry and the Reboot RPC itself is issued exactly once.
-func (p *Provisioner) rebootNode(ctx context.Context, nodeIP string) error {
-	talosClient, err := p.dialTalosClientWithRetry(ctx, nodeIP, "reboot connect")
+// rebootNode restarts the node once and waits for a new Talos boot to report
+// Ready. The reboot RPC acknowledges before shutdown, so Kubernetes can still
+// report the old Ready condition while the node is about to go down.
+func (p *Provisioner) rebootNode(
+	ctx context.Context,
+	node nodeWithRole,
+	stagedConfig talosconfig.Provider,
+) error {
+	talosClient, err := p.dialTalosClientWithRetry(ctx, node.IP, "reboot connect")
 	if err != nil {
-		return fmt.Errorf("create talos client for reboot %s: %w", nodeIP, err)
+		return err
 	}
 
 	defer talosClient.Close() //nolint:errcheck
 
-	rebootErr := talosClient.Reboot(ctx)
-	if rebootErr != nil {
-		return fmt.Errorf("reboot node %s: %w", nodeIP, rebootErr)
+	docker := node.DockerContainerID != ""
+	nodeState := talosClient.State()
+	bootID, err := readTalosBootIdentity(ctx, talosClient, docker)
+	if err != nil {
+		return fmt.Errorf("read current Talos boot identity: %w", err)
+	}
+
+	if docker {
+		err = waitForDockerStagedConfig(ctx, talosClient, stagedConfig)
+		if err == nil {
+			err = p.restartDockerNode(ctx, node)
+		}
+	} else {
+		// A reboot is not idempotent. The connection probe handles transient
+		// handshakes, and a lost acknowledgement must not cause another reboot.
+		err = talosClient.Reboot(ctx)
+	}
+	if err != nil {
+		return fmt.Errorf("request restart: %w", err)
+	}
+
+	err = readiness.PollForReadiness(ctx, nodeReadinessTimeout, func(ctx context.Context) (bool, error) {
+		probeCtx, cancel := context.WithTimeout(ctx, retryInterval)
+		defer cancel()
+
+		currentBootID, readErr := readTalosBootIdentity(probeCtx, talosClient, docker)
+
+		return readErr == nil && talosRestartReady(probeCtx, nodeState, bootID, currentBootID), nil
+	})
+	if err != nil {
+		return fmt.Errorf("wait for Talos to restart: %w", err)
 	}
 
 	return nil
+}
+
+func readTalosBootIdentity(ctx context.Context, client *talosclient.Client, docker bool) (string, error) {
+	if docker {
+		// Containers share the host kernel and Talos exposes no boot ID there.
+		// MachineStatus lives in memory and is recreated when the container starts.
+		machineStatus, err := safe.StateGet[*talosruntime.MachineStatus](
+			ctx, client.State(), talosruntime.NewMachineStatus().Metadata(),
+		)
+		if err != nil {
+			return "", fmt.Errorf("read Talos machine status: %w", err)
+		}
+
+		return machineStatus.Metadata().Created().Format(time.RFC3339Nano), nil
+	}
+
+	data, err := readTalosFile(ctx, client, "/proc/sys/kernel/random/boot_id")
+	if err != nil {
+		return "", fmt.Errorf("read Talos boot ID: %w", err)
+	}
+
+	bootID := strings.TrimSpace(string(data))
+	if bootID == "" {
+		return "", ErrEmptyTalosBootIdentity
+	}
+
+	return bootID, nil
+}
+
+func readTalosFile(ctx context.Context, client *talosclient.Client, path string) ([]byte, error) {
+	reader, err := client.Read(ctx, path)
+	if err != nil {
+		return nil, fmt.Errorf("request Talos file: %w", err)
+	}
+
+	defer reader.Close() //nolint:errcheck
+
+	data, err := io.ReadAll(reader)
+	if err != nil {
+		return nil, fmt.Errorf("read Talos file response: %w", err)
+	}
+
+	return data, nil
+}
+
+func talosRestartReady(ctx context.Context, nodeState state.State, previousBootID, currentBootID string) bool {
+	if currentBootID == previousBootID {
+		return false
+	}
+
+	machineStatus, err := safe.StateGet[*talosruntime.MachineStatus](
+		ctx, nodeState, talosruntime.NewMachineStatus().Metadata(),
+	)
+	return err == nil && machineStatus.TypedSpec().Stage == talosruntime.MachineStageRunning &&
+		machineStatus.TypedSpec().Status.Ready
 }
 
 // waitForK8sNodeReady polls until a specific Kubernetes node has condition Ready=True.
@@ -386,16 +477,20 @@ func (p *Provisioner) rollingRebootSingleNode(
 		return drainErr
 	}
 
-	stageErr := p.stageNodeConfigForReboot(ctx, node, secretsSource)
+	stagedConfig, stageErr := p.stageNodeConfigForReboot(ctx, node, secretsSource)
 	if stageErr != nil {
 		return stageErr
 	}
 
 	_, _ = fmt.Fprintf(p.logWriter, "    Rebooting %s...\n", node.IP)
 
-	rebootErr := p.rebootNode(ctx, node.IP)
+	rebootErr := p.rebootNode(ctx, node, stagedConfig)
 	if rebootErr != nil {
 		return fmt.Errorf("reboot: %w", rebootErr)
+	}
+
+	if err = p.verifyStagedConfig(ctx, node, stagedConfig); err != nil {
+		return err
 	}
 
 	_, _ = fmt.Fprintf(p.logWriter, "    Waiting for %s to become ready...\n", nodeName)
@@ -438,7 +533,7 @@ func (p *Provisioner) stageNodeConfigForReboot(
 	ctx context.Context,
 	node nodeWithRole,
 	secretsSource talosconfig.Provider,
-) error {
+) (talosconfig.Provider, error) {
 	return p.applyDesiredNodeConfig(
 		ctx, node, secretsSource,
 		machineapi.ApplyConfigurationRequest_STAGED, "Staging",
@@ -459,21 +554,46 @@ func (p *Provisioner) applyDesiredNodeConfig(
 	secretsSource talosconfig.Provider,
 	mode machineapi.ApplyConfigurationRequest_Mode,
 	actionLabel string,
-) error {
+) (talosconfig.Provider, error) {
 	if p.talosConfigs == nil {
-		return nil
+		return nil, nil
 	}
 
 	desired, err := p.fetchAndBuildDesiredNodeConfig(ctx, node, secretsSource)
 	if err != nil {
-		return fmt.Errorf("build desired config: %w", err)
+		return nil, fmt.Errorf("build desired config: %w", err)
 	}
 
 	_, _ = fmt.Fprintf(p.logWriter, "    %s config on %s...\n", actionLabel, node.IP)
 
 	err = p.applyConfigWithMode(ctx, node.IP, desired, mode)
 	if err != nil {
-		return fmt.Errorf("apply config: %w", err)
+		return nil, fmt.Errorf("apply config: %w", err)
+	}
+
+	return desired, nil
+}
+
+func (p *Provisioner) verifyStagedConfig(
+	ctx context.Context,
+	node nodeWithRole,
+	staged talosconfig.Provider,
+) error {
+	if staged == nil {
+		return nil
+	}
+
+	running, err := p.nodeConfigFetcher(ctx, node.IP)
+	if err != nil {
+		return fmt.Errorf("read running config after reboot: %w", err)
+	}
+
+	diff, err := machineConfigDiff(running, staged)
+	if err != nil {
+		return err
+	}
+	if diff != "" {
+		return ErrTalosStagedConfigInactive
 	}
 
 	return nil

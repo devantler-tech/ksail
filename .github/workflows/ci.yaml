@@ -2639,9 +2639,10 @@ jobs:
             # Match the first original combination instead of appending a late
             # job. Both test and cleanup use the named host's effective args.
             args: ""
-            effective-args: "--name system-test-cluster"
+            effective-args: "--name system-test-cluster --workers 1"
             kubernetes-upgrade-from: "v1.36.2"
             kubernetes-upgrade-to: "v1.37.1"
+            test-talos-config-reboot: "true"
           # The upgrade above and the nested clusters are the two longest Talos trials, so each
           # has a host of its own.
           - distribution: Talos
@@ -2891,6 +2892,7 @@ jobs:
           calico-migration-sha256: ${{ matrix.calico-migration == 'true' && needs.build-calico-baseline.outputs.calico-baseline-sha256 || '' }}
           kubernetes-upgrade-from: ${{ matrix.kubernetes-upgrade-from || '' }}
           kubernetes-upgrade-to: ${{ matrix.kubernetes-upgrade-to || '' }}
+          test-talos-config-reboot: ${{ matrix.test-talos-config-reboot || 'false' }}
           ecr-public-upstream: ${{ steps.offline-ecr.outputs.remote-url || 'https://ecr-public.aws.com' }}
           apply-overlay-path: ".github/fixtures/podinfo-overlay"
           test-kubernetes-provider: ${{ matrix.test-kubernetes-provider || 'false' }}
