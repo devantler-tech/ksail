@@ -362,29 +362,47 @@ func (p *Provider) NetworkExists(ctx context.Context, clusterName string) (bool,
 
 // DeleteNodes removes all servers for the given cluster.
 func (p *Provider) DeleteNodes(ctx context.Context, clusterName string) error {
+	return p.DeleteNodesWithAutoscaler(ctx, clusterName, nil)
+}
+
+// DeleteNodesWithAutoscaler deletes the KSail-owned servers first so the control
+// plane cannot replace pool servers during teardown. The network stays in place
+// until pool cleanup finishes because it identifies which pool servers to delete.
+func (p *Provider) DeleteNodesWithAutoscaler(
+	ctx context.Context,
+	clusterName string,
+	poolNames []string,
+) error {
 	if p.client == nil {
 		return provider.ErrProviderUnavailable
 	}
 
-	// Delete all servers - use forEachServerOptional since having no nodes is OK for delete
-	deleteErr := p.forEachServerOptional(
+	err := p.forEachServerOptional(
 		ctx,
 		clusterName,
 		func(server *hcloud.Server) (*hcloud.Action, error) {
-			_, _, err := p.client.Server.DeleteWithResult(ctx, server)
+			result, _, err := p.client.Server.DeleteWithResult(ctx, server)
 			if err != nil {
+				if hcloud.IsError(err, hcloud.ErrorCodeNotFound) {
+					return nil, nil
+				}
+
 				return nil, fmt.Errorf("failed to delete server %s: %w", server.Name, err)
 			}
-			// Delete doesn't return an action we need to wait for
-			return nil, provider.ErrSkipAction
+
+			return result.Action, nil
 		},
 	)
-	if deleteErr != nil {
-		return deleteErr
+	if err != nil {
+		return fmt.Errorf("failed to delete KSail-owned servers: %w", err)
 	}
 
-	// Clean up infrastructure resources
-	err := p.deleteInfrastructure(ctx, clusterName)
+	err = p.DeleteAutoscalerNodes(ctx, clusterName, poolNames)
+	if err != nil {
+		return fmt.Errorf("failed to delete autoscaler nodes: %w", err)
+	}
+
+	err = p.deleteInfrastructure(ctx, clusterName)
 	if err != nil {
 		return fmt.Errorf("failed to delete infrastructure: %w", err)
 	}
@@ -453,15 +471,20 @@ func (p *Provider) DeleteAutoscalerNodes(
 	}
 
 	for _, server := range servers {
-		_, _, deleteErr := p.client.Server.DeleteWithResult(ctx, server)
+		result, _, deleteErr := p.client.Server.DeleteWithResult(ctx, server)
 		if deleteErr != nil {
-			var hcloudErr *hcloud.Error
-			if errors.As(deleteErr, &hcloudErr) && hcloudErr.Code == hcloud.ErrorCodeNotFound {
+			if hcloud.IsError(deleteErr, hcloud.ErrorCodeNotFound) {
 				continue
 			}
 
 			return fmt.Errorf("failed to delete autoscaler server %s (cluster %s): %w",
 				server.Name, clusterName, deleteErr)
+		}
+
+		waitErr := p.waitForAction(ctx, result.Action)
+		if waitErr != nil {
+			return fmt.Errorf("failed to wait for deletion of autoscaler server %s (cluster %s): %w",
+				server.Name, clusterName, waitErr)
 		}
 	}
 
