@@ -13,6 +13,7 @@ import (
 	"github.com/devantler-tech/ksail/v7/pkg/fsutil"
 	"github.com/devantler-tech/ksail/v7/pkg/k8s"
 	"github.com/devantler-tech/ksail/v7/pkg/svc/clusteridentity"
+	k3dprovisioner "github.com/devantler-tech/ksail/v7/pkg/svc/provisioner/cluster/k3d"
 	kindprovisioner "github.com/devantler-tech/ksail/v7/pkg/svc/provisioner/cluster/kind"
 	kwokprovisioner "github.com/devantler-tech/ksail/v7/pkg/svc/provisioner/cluster/kwok"
 	talosprovisioner "github.com/devantler-tech/ksail/v7/pkg/svc/provisioner/cluster/talos"
@@ -37,13 +38,16 @@ func nestedDeleteConnectionFor(
 ) nestedDeleteConnection {
 	const key = "kubeconfig.yaml"
 
-	// K3k also removes a cluster-scoped pod guard after namespace deletion. Its live
-	// delete path handles that work, which a receipt for local files cannot verify.
 	switch distribution {
 	case v1alpha1.DistributionVanilla:
 		conn := kindprovisioner.ConnectionFor(name)
 
 		return nestedDeleteConnection{conn.Namespace, conn.SecretName, key, conn.ContextName}
+	case v1alpha1.DistributionK3s:
+		conn := k3dprovisioner.ConnectionFor(name)
+
+		// K3k uses the same name for the child namespace and kubeconfig context.
+		return nestedDeleteConnection{conn.Namespace, conn.SecretName, key, conn.Namespace}
 	case v1alpha1.DistributionKWOK:
 		conn := kwokprovisioner.ConnectionFor(name)
 
@@ -64,8 +68,7 @@ func nestedDeleteConnectionFor(
 			conn.Namespace, conn.SecretName, vclusterprovisioner.KubeconfigSecretKey,
 			vclusterprovisioner.KubernetesContextName(name),
 		}
-	case v1alpha1.DistributionK3s,
-		v1alpha1.DistributionEKS,
+	case v1alpha1.DistributionEKS,
 		v1alpha1.DistributionGKE,
 		v1alpha1.DistributionAKS:
 		return nestedDeleteConnection{}
@@ -360,6 +363,13 @@ func (p *kubernetesCleanupProvisioner) recoverAbsentNestedDelete(
 		}
 	}
 
+	if receipt.Namespace == namespaceK3kPrefix+p.clusterName {
+		err = k3dprovisioner.VerifyPrivilegedPodGuardAbsent(ctx, p.clientset, p.clusterName)
+		if err != nil {
+			return fmt.Errorf("verify k3k host cleanup: %w", err)
+		}
+	}
+
 	return finishNestedDelete(ctx, p.clusterName, receipt)
 }
 
@@ -418,6 +428,7 @@ func (p *kubernetesCleanupProvisioner) verifyNestedDeleteHost(
 	}
 
 	if hostUID != receipt.HostUID || (receipt.Namespace != namespaceKsailPrefix+p.clusterName &&
+		receipt.Namespace != namespaceK3kPrefix+p.clusterName &&
 		receipt.Namespace != namespaceVClusterPrefix+p.clusterName) {
 		return errNestedDeleteTargetChanged
 	}

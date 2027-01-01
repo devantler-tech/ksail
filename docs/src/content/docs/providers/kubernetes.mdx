@@ -183,6 +183,11 @@ their respective operators/controllers and cannot be independently stopped/start
 ksail cluster delete   # Delete namespace and all resources
 ```
 
+If a K3k delete is interrupted before removing the local kubeconfig entries and saved state,
+retry the same command with the same host and child kubeconfig. When KSail recorded the deletion,
+the retry finishes local cleanup after confirming that the namespace and both admission guard
+objects are gone. The host credential needs read access to the guard policy and binding.
+
 ### List Clusters
 
 ```bash
