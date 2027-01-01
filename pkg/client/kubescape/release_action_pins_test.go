@@ -32,6 +32,7 @@ var (
 	errPinnedAbsent       = errors.New("the pinned commit is not in the local object store")
 	errSiblingManifest    = errors.New("the pinned action has a sibling manifest")
 	errPinnedTree         = errors.New("a pinned directory does not match its audited tree")
+	errCheckoutTree       = errors.New("release checkout tree mismatch")
 )
 
 // auditedActionBindings returns each audited file paired with the KSail action whose pinned commit runs it and
@@ -478,24 +479,9 @@ func TestReleaseActionPinnedTreesMatchAuditedTrees(t *testing.T) {
 		t.Run(binding.action+":"+binding.dir, func(t *testing.T) {
 			t.Parallel()
 
-			//nolint:gosec // G204: fixed Git command and audited directory.
-			output, checkoutErr := exec.CommandContext(
-				t.Context(),
-				"git",
-				"-C",
-				root,
-				"rev-parse",
-				"--verify",
-				"--quiet",
-				"HEAD:"+binding.dir,
-			).Output()
-			if checkoutErr != nil || strings.TrimSpace(string(output)) != binding.tree {
-				t.Fatalf(
-					"release checkout's %s must match audited tree %s: %v",
-					binding.dir,
-					binding.tree,
-					checkoutErr,
-				)
+			checkoutErr := auditCheckoutTree(t.Context(), root, binding.dir, binding.tree)
+			if checkoutErr != nil {
+				t.Fatal(checkoutErr)
 			}
 
 			err := auditPinnedTree(
@@ -515,6 +501,91 @@ func TestReleaseActionPinnedTreesMatchAuditedTrees(t *testing.T) {
 				t.Error(err)
 			}
 		})
+	}
+}
+
+// auditCheckoutTree verifies the release checkout's committed build inputs against the audited tree.
+func auditCheckoutTree(ctx context.Context, root, dir, witness string) error {
+	revision := "HEAD:" + dir
+
+	//nolint:gosec // G204: fixed Git command and audited directory.
+	output, err := exec.CommandContext(ctx, "git", "-C", root, "rev-parse", "--verify", revision).
+		Output()
+	if err != nil {
+		var exitErr *exec.ExitError
+		if errors.As(err, &exitErr) && len(exitErr.Stderr) > 0 {
+			err = fmt.Errorf("%w\n%s", err, bytes.TrimSpace(exitErr.Stderr))
+		}
+
+		return fmt.Errorf("read release checkout tree %s: %w", revision, err)
+	}
+
+	tree := strings.TrimSpace(string(output))
+	if tree != witness {
+		return fmt.Errorf(
+			"%w: %s has observed tree %s, expected audited tree %s. See CONTRIBUTING.md#web-ui-dependency-updates",
+			errCheckoutTree,
+			revision,
+			tree,
+			witness,
+		)
+	}
+
+	return nil
+}
+
+func TestAuditCheckoutTreeReportsMismatch(t *testing.T) {
+	t.Parallel()
+
+	repo := t.TempDir()
+	audited := commitFixtureFile(t, repo, "web/ui/package.json", []byte(`{"scripts":{}}`))
+	witness := fixtureObject(t, repo, audited+":web/ui")
+
+	err := auditCheckoutTree(t.Context(), repo, "web/ui", witness)
+	if err != nil {
+		t.Fatalf("a checkout with the audited tree must pass: %v", err)
+	}
+
+	changed := commitFixtureFile(t, repo, "web/ui/package.json", []byte(`{"version":"1.0.1"}`))
+	observed := fixtureObject(t, repo, changed+":web/ui")
+
+	err = auditCheckoutTree(t.Context(), repo, "web/ui", witness)
+	if !errors.Is(err, errCheckoutTree) {
+		t.Fatalf("want %v, got %v", errCheckoutTree, err)
+	}
+
+	for _, detail := range []string{
+		"HEAD:web/ui",
+		"observed tree " + observed,
+		"expected audited tree " + witness,
+		"CONTRIBUTING.md#web-ui-dependency-updates",
+	} {
+		if !strings.Contains(err.Error(), detail) {
+			t.Errorf("mismatch diagnostic lacks %q: %v", detail, err)
+		}
+	}
+}
+
+func TestAuditCheckoutTreeReportsGitReadFailure(t *testing.T) {
+	t.Parallel()
+
+	repo := t.TempDir()
+	commitFixtureFile(t, repo, "README.md", []byte("fixture\n"))
+
+	err := auditCheckoutTree(t.Context(), repo, "web/ui", "unused")
+	if errors.Is(err, errCheckoutTree) {
+		t.Fatalf("a failed Git read was reported as a tree mismatch: %v", err)
+	}
+
+	var exitErr *exec.ExitError
+	if !errors.As(err, &exitErr) {
+		t.Fatalf("want the Git read error, got %v", err)
+	}
+
+	stderr := strings.TrimSpace(string(exitErr.Stderr))
+	if stderr == "" || !strings.Contains(err.Error(), stderr) ||
+		!strings.Contains(err.Error(), "HEAD:web/ui") {
+		t.Errorf("read failure must report the tree reference and Git diagnostic: %v", err)
 	}
 }
 
