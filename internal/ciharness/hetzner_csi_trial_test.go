@@ -60,6 +60,7 @@ func TestHetznerCSIProbeRunsBeforeCleanup(t *testing.T) {
 
 		if _, enabled := step.With[nestedStorageInput]; enabled {
 			nestedOptIns++
+
 			assert.Equal(t, dispatch.Name, step.Name)
 		}
 
