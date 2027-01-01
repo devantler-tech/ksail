@@ -2,6 +2,7 @@ package kubeconform_test
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	"github.com/devantler-tech/ksail/v7/pkg/client/kubeconform"
@@ -98,4 +99,52 @@ func TestUncheckedIsEmptyWhenEveryResourceHasASchema(t *testing.T) {
 	)
 	require.NoError(t, err)
 	assert.Empty(t, opts.Unchecked.Summary())
+}
+
+func TestValidateBytesKeepsOrderedFindingsAndUncheckedResources(t *testing.T) {
+	t.Parallel()
+
+	const list = `apiVersion: v1
+kind: List
+items:
+  - apiVersion: example.com/v1
+    kind: WidgetThing
+    metadata: {name: valid-in-list}
+    spec: {size: 3}
+  - apiVersion: example.com/v1
+    kind: WidgetThing
+    metadata: {name: invalid-in-list}
+    spec: {size: too-large}
+  - apiVersion: example.com/v1
+    kind: Missing
+    metadata: {name: missing-in-list}
+  - apiVersion: example.com/v1
+    kind: Chosen
+    metadata: {name: skipped-in-list}
+`
+
+	opts := &kubeconform.ValidationOptions{
+		SchemaLocations:      []string{writeWidgetSchema(t)},
+		SchemaLocationsOnly:  true,
+		CacheDirectory:       t.TempDir(),
+		IgnoreMissingSchemas: true,
+		SkipKinds:            []string{"Chosen"},
+		Unchecked:            &kubeconform.UncheckedResources{},
+		Attribution:          map[string]string{"WidgetThing/invalid-in-list": "the overlay"},
+	}
+
+	err := kubeconform.NewClient().ValidateBytes(
+		t.Context(), "widgets.yaml", []byte(invalidWidgetCR+"---\n"+list), opts,
+	)
+	require.ErrorIs(t, err, kubeconform.ErrValidationFailed)
+
+	findings := strings.Split(err.Error(), "; ")
+	require.Len(t, findings, 2)
+	assert.Contains(t, findings[0], "WidgetThing/widget:")
+	assert.Contains(t, findings[0], "bogus")
+	assert.Contains(t, findings[1], "WidgetThing/invalid-in-list:")
+	assert.Contains(t, findings[1], "size")
+	assert.Contains(t, findings[1], "(from the overlay)")
+	assert.Equal(t, "Not checked, because no schema was found (resources: 1, types: 1):\n"+
+		"example.com/v1: Missing (1)", opts.Unchecked.Summary())
 }

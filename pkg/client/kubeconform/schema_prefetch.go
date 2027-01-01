@@ -44,18 +44,18 @@ func (c *Client) PrecacheSchemas(ctx context.Context, data []byte, opts *Validat
 	return c.validateWithRetry(ctx, func() error {
 		engine.forgetRefusals()
 
-		return c.precacheDocuments(ctx, engine, documents, strictOpts.Attribution)
+		return precacheDocuments(ctx, engine, documents, strictOpts.Attribution)
 	})
 }
 
 // precacheDocuments reports loader errors while leaving value validation to the final pass.
-func (c *Client) precacheDocuments(
+func precacheDocuments(
 	ctx context.Context,
 	engine validator.Validator,
 	documents [][]byte,
 	attribution map[string]string,
 ) error {
-	var failures []validator.Result
+	var failures []string
 
 	for _, document := range documents {
 		err := ctx.Err()
@@ -70,7 +70,7 @@ func (c *Client) precacheDocuments(
 		)
 		for _, result := range results {
 			if result.Status == validator.Error {
-				failures = append(failures, result)
+				failures = append(failures, formatFailure(result, attribution))
 			}
 		}
 	}
@@ -80,5 +80,5 @@ func (c *Client) precacheDocuments(
 		return fmt.Errorf("precache schemas: %w", ctx.Err())
 	}
 
-	return c.processResults(failures, attribution)
+	return processResults(failures)
 }
