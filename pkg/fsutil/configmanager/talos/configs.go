@@ -1307,7 +1307,11 @@ func applySchematic(
 		return computedSchematic{}, fmt.Errorf("failed to compute schematic ID: %w", err)
 	}
 
-	version, err := resolveInstallerVersion(configBundle.ControlPlane(), factory.version, versionContract)
+	version, err := resolveInstallerVersion(
+		configBundle.ControlPlane(),
+		factory.version,
+		versionContract,
+	)
 	if err != nil {
 		return computedSchematic{}, err
 	}

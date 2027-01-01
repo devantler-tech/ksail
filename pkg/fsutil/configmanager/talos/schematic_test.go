@@ -352,7 +352,8 @@ func TestTalos14InstallerCompatibility(t *testing.T) {
 				WithVersionContract(talosconfig.TalosVersion1_14).
 				WithAdditionalPatches([]talos.Patch{{Scope: talos.PatchScopeCluster, Content: []byte(test.content)}})
 			if test.withExtensions {
-				manager.WithExtensions([]string{"siderolabs/iscsi-tools"}).WithInstallerVersion(installerVersion)
+				manager.WithExtensions([]string{"siderolabs/iscsi-tools"}).
+					WithInstallerVersion(installerVersion)
 			}
 
 			configs, err := manager.Load(configmanager.LoadOptions{})
@@ -375,9 +376,13 @@ func TestTalos14InstallerCompatibility(t *testing.T) {
 
 			if test.wantLegacy {
 				require.Nil(t, cfg.UnattendedInstallConfig())
+
 				wantImage := installerImage
 				if test.withExtensions {
-					wantImage = talos.SchematicInstallerImage(configs.SchematicID(), installerVersion)
+					wantImage = talos.SchematicInstallerImage(
+						configs.SchematicID(),
+						installerVersion,
+					)
 				}
 
 				assert.Equal(t, wantImage, cfg.Machine().Install().Image())

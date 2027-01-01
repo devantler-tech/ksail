@@ -59,7 +59,11 @@ func resolveInstallerVersion(
 		tags = append(tags, extractImageTag(legacy.InstallImage))
 	}
 
-	tags = append(tags, extractImageTag(DefaultTalosImage), ksailv1alpha1.DefaultHetznerTalosVersion)
+	tags = append(
+		tags,
+		extractImageTag(DefaultTalosImage),
+		ksailv1alpha1.DefaultHetznerTalosVersion,
+	)
 	for _, tag := range tags {
 		if tag == "" {
 			continue
