@@ -1701,23 +1701,16 @@ func (p *Provisioner) deleteHetznerCluster(ctx context.Context, clusterName stri
 		return fmt.Errorf("%w: %s", clustererr.ErrClusterNotFound, clusterName)
 	}
 
-	// Delete autoscaler-managed nodes before KSail-managed infrastructure.
-	if len(p.hetznerOpts.AutoscalerNodePoolNames) > 0 {
-		deleteErr := hetznerProv.DeleteAutoscalerNodes(
-			ctx, clusterName, p.hetznerOpts.AutoscalerNodePoolNames,
-		)
-		if deleteErr != nil {
-			return fmt.Errorf("failed to delete autoscaler nodes: %w", deleteErr)
-		}
-	}
-
-	// Delete all nodes and infrastructure
 	_, _ = fmt.Fprintf(p.logWriter, "Deleting Talos cluster %q on Hetzner...\n", clusterName)
 
 	// Same-named resources KSail does not own are kept; report them here.
 	hetznerProv.SetLogWriter(p.logWriter)
 
-	err = hetznerProv.DeleteNodes(ctx, clusterName)
+	err = hetznerProv.DeleteNodesWithAutoscaler(
+		ctx,
+		clusterName,
+		p.hetznerOpts.AutoscalerNodePoolNames,
+	)
 	if err != nil {
 		return fmt.Errorf("failed to delete Hetzner nodes: %w", err)
 	}
