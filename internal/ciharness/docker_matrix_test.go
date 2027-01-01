@@ -86,7 +86,7 @@ func TestDockerMatrixPreservesEveryEffectiveScenario(t *testing.T) {
 	want := expandDockerMatrix(t, baseline)
 	got := expandDockerMatrix(t, job.Strategy.Matrix)
 	require.Len(t, want, 30, "the frozen baseline contains all thirty scenarios")
-	want = append(separateNestedTalosHost(t, want), nestedKindRoutingScenario())
+	want = append(talosTrialHosts(t, want), nestedKindRoutingScenario())
 	require.Len(t, got, len(want))
 
 	run := findHarnessStep(t, job.Steps, "🧪 Run KSail System Test")
@@ -107,16 +107,16 @@ func TestDockerMatrixPreservesEveryEffectiveScenario(t *testing.T) {
 		"every option, upgrade, migration and nested trial must survive",
 	)
 	require.Equal(t, "Talos", got[0]["distribution"], "start the measured critical path first")
-	assert.Equal(t, "--name system-test-cluster", got[0]["args"])
+	assert.Equal(t, "--name system-test-cluster --workers 1", got[0]["args"])
 	assert.Equal(t, "v1.36.2", got[0]["kubernetes-upgrade-from"])
 	assert.Equal(t, "v1.37.1", got[0]["kubernetes-upgrade-to"])
 	assertDockerLongCasesInFirstWave(t, got[:15])
 	assertDockerJobNamesRemainDistinct(t, job.Name, got)
 }
 
-// separateNestedTalosHost moves the nested clusters from the baseline's Talos upgrade host to a
-// host of their own, so that the two longest Talos trials run at the same time.
-func separateNestedTalosHost(t *testing.T, baseline []map[string]string) []map[string]string {
+// talosTrialHosts puts nested clusters on a separate host and adds a worker to
+// the upgrade host so the config reboot trial exercises both node roles.
+func talosTrialHosts(t *testing.T, baseline []map[string]string) []map[string]string {
 	t.Helper()
 
 	for _, scenario := range baseline {
@@ -126,6 +126,7 @@ func separateNestedTalosHost(t *testing.T, baseline []map[string]string) []map[s
 
 		require.Equal(t, "true", scenario["test-kubernetes-provider"])
 		delete(scenario, "test-kubernetes-provider")
+		scenario["args"] += " --workers 1"
 
 		return append(baseline, map[string]string{
 			"distribution": "Talos", "provider": "Docker", "init": "true",
