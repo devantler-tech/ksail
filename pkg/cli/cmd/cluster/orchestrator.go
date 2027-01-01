@@ -419,20 +419,33 @@ func (o *updateOrchestrator) reconcileKubernetesAfterDistribution(
 		}
 	}
 
-	// Then Kubernetes version. A distribution upgrade in place does not move the running
-	// Kubernetes version, but it can raise the newest one the cluster can run.
-	if o.distributionTarget != "" && upgradesDistributionInPlace(upgrader) {
-		planned := *currentVersions
-		planned.DistributionVersion = o.distributionTarget
-		currentVersions = &planned
-	}
+	planned := o.versionsAfterDistribution(upgrader, currentVersions)
 
-	recreated, err := o.reconcileKubernetesVersion(upgrader, resolver, currentVersions)
+	recreated, err := o.reconcileKubernetesVersion(upgrader, resolver, &planned)
 	if err != nil || recreated || !o.recreationAgreed() {
 		return recreated, err
 	}
 
-	return false, o.prepareTalosRecreationConfig(currentVersions)
+	return false, o.prepareTalosRecreationConfig(&planned)
+}
+
+func (o *updateOrchestrator) versionsAfterDistribution(
+	upgrader clusterupdate.Upgrader,
+	current *clusterupdate.VersionInfo,
+) clusterupdate.VersionInfo {
+	planned := *current
+
+	// An in-place distribution upgrade can raise the Kubernetes version the cluster supports.
+	if o.distributionTarget != "" && upgradesDistributionInPlace(upgrader) {
+		planned.DistributionVersion = o.distributionTarget
+	}
+
+	if o.recreationAgreed() {
+		// Recreation deletes the current autoscaler workers along with the rest of the cluster.
+		planned.AutoscalerDistributionVersion = ""
+	}
+
+	return planned
 }
 
 // pinnedKubernetesVersion returns the Kubernetes version to end on, or "" for the latest one.

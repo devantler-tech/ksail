@@ -145,7 +145,7 @@ func TestAnUnreachableKubernetesVersionUpgradesNoNode(t *testing.T) {
 // TestConfirmedConfigRecreationUsesResolvedVersions proves a combined Talos
 // update reaches replacement creation without upgrading the old nodes.
 func TestConfirmedConfigRecreationUsesResolvedVersions(t *testing.T) {
-	const talosTarget, kubernetesTarget = "v1.14.6", "v1.35.8"
+	const talosTarget, kubernetesTarget = "v1.14.6", "v1.37.1"
 
 	for name, pinned := range map[string]bool{"pinned": true, "from registries": false} {
 		t.Run(name, func(t *testing.T) {
@@ -153,7 +153,7 @@ func TestConfirmedConfigRecreationUsesResolvedVersions(t *testing.T) {
 			t.Cleanup(confirm.SetTTYCheckerForTests(func() bool { return true }))
 			t.Cleanup(confirm.SetStdinReaderForTests(strings.NewReader("yes\n")))
 
-			capture := newRecreationVersionCapture(t)
+			capture := newRecreationVersionCapture(t, talosTarget, kubernetesTarget)
 			upgrader := capture.updatableUpgraderFake
 
 			clusterFields := "    provider: Hetzner\n"
@@ -199,11 +199,14 @@ func TestConfirmedConfigRecreationUsesResolvedVersions(t *testing.T) {
 	}
 }
 
-func newRecreationVersionCapture(t *testing.T) *recreationVersionCapture {
+func newRecreationVersionCapture(
+	t *testing.T,
+	talosTarget, kubernetesTarget string,
+) *recreationVersionCapture {
 	t.Helper()
 
 	upgrader := talosUpgrader("")
-	upgrader.current.KubernetesVersion = "v1.35.0"
+	upgrader.current.AutoscalerDistributionVersion = "v1.13.9"
 	upgrader.inPlace = true
 	upgrader.running = &v1alpha1.ClusterSpec{
 		Distribution:  v1alpha1.DistributionTalos,
@@ -216,7 +219,21 @@ func newRecreationVersionCapture(t *testing.T) *recreationVersionCapture {
 		Category: clusterupdate.ChangeCategoryRecreateRequired,
 	}}
 
-	capture := &recreationVersionCapture{updatableUpgraderFake: upgrader}
+	limiter := talosprovisioner.NewProvisioner(nil, nil)
+	current := upgrader.current
+	require.True(t, limiter.SupportsKubernetesVersion(
+		current.AutoscalerDistributionVersion, current.KubernetesVersion,
+	), "the old workers must support running Kubernetes")
+	require.False(t, limiter.SupportsKubernetesVersion(
+		current.AutoscalerDistributionVersion, kubernetesTarget,
+	), "the old workers must block the new Kubernetes version during an in-place update")
+	require.True(t, limiter.SupportsKubernetesVersion(talosTarget, kubernetesTarget),
+		"the replacement Talos must support the new Kubernetes version")
+
+	capture := &recreationVersionCapture{
+		updatableUpgraderFake:    upgrader,
+		KubernetesVersionLimiter: limiter,
+	}
 	upgrader.onTargetCheck = func() {
 		t.Cleanup(cluster.SetProvisionerFactoryForTests(recreationVersionFactory{capture}))
 	}
@@ -226,6 +243,7 @@ func newRecreationVersionCapture(t *testing.T) *recreationVersionCapture {
 
 type recreationVersionCapture struct {
 	*updatableUpgraderFake
+	clusterupdate.KubernetesVersionLimiter
 
 	operations      []string
 	createdVersions clusterupdate.VersionInfo
