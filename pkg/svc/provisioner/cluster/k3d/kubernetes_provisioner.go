@@ -74,6 +74,8 @@ var errNoRunningServerPod = errors.New("no running k3k server pod found")
 
 var errUnownedClusterCR = errors.New("existing k3k cluster is not owned by KSail")
 
+var errPrivilegedPodGuardRemains = errors.New("k3k privileged pod guard still exists")
+
 // K3kProvisioner creates and manages K3s clusters on a host Kubernetes cluster
 // using the rancher/k3k operator. Unlike the DinD approach used for Kind, k3k
 // provisions K3s server/agent pods natively as Kubernetes workloads.
@@ -944,6 +946,51 @@ func DeletePrivilegedPodGuard(
 	}
 
 	return nil
+}
+
+// VerifyPrivilegedPodGuardAbsent checks whether a previous deletion removed both guard objects.
+// An object found by name could belong to a new create, so this check makes no changes.
+func VerifyPrivilegedPodGuardAbsent(
+	ctx context.Context,
+	hostClientset kubernetes.Interface,
+	clusterName string,
+) error {
+	name := privilegedPodGuardName(clusterName)
+	admission := hostClientset.AdmissionregistrationV1()
+
+	_, err := admission.ValidatingAdmissionPolicyBindings().Get(ctx, name, metav1.GetOptions{})
+
+	err = verifyGuardObjectAbsent(name, err)
+	if err != nil {
+		return fmt.Errorf("verify k3k privileged pod guard binding: %w", err)
+	}
+
+	_, err = admission.ValidatingAdmissionPolicies().Get(ctx, name, metav1.GetOptions{})
+
+	err = verifyGuardObjectAbsent(name, err)
+	if err != nil {
+		return fmt.Errorf("verify k3k privileged pod guard policy: %w", err)
+	}
+
+	return nil
+}
+
+func verifyGuardObjectAbsent(name string, err error) error {
+	if err == nil {
+		return errPrivilegedPodGuardRemains
+	}
+
+	// Require a NotFound for the object itself. An unavailable API route can also return 404.
+	var status apierrors.APIStatus
+	if apierrors.IsNotFound(err) && !apierrors.IsUnexpectedServerError(err) &&
+		errors.As(err, &status) {
+		details := status.Status().Details
+		if details != nil && details.Name == name {
+			return nil
+		}
+	}
+
+	return err
 }
 
 func privilegedPodGuardName(clusterName string) string {

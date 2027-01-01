@@ -19,11 +19,18 @@ import (
 	"github.com/devantler-tech/ksail/v7/pkg/svc/state"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	admissionv1 "k8s.io/api/admissionregistration/v1"
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/tools/clientcmd"
 	clientcmdapi "k8s.io/client-go/tools/clientcmd/api"
+)
+
+const (
+	nestedK3kGuardName = "ksail-k3k-nested-pod-security"
+	admissionV1Path    = "/apis/admissionregistration.k8s.io/v1/"
 )
 
 type nestedDeleteTrial struct {
@@ -187,6 +194,78 @@ func TestDelete_NestedKubeconfigWriteFailureKeepsReceipt(t *testing.T) {
 	assert.EqualValues(t, 1, host.deletes.Load(), "retry performs only local cleanup")
 }
 
+func TestDelete_NestedK3kRecoveryRequiresGuardAbsence(t *testing.T) {
+	t.Setenv("HCLOUD_TOKEN", "")
+	t.Setenv("KSAIL_HOST_CONTEXT", "host")
+
+	path, host := setupNestedDeleteRecoveryFor(
+		t, v1alpha1.DistributionK3s, "k3k-nested", "k3k-nested", "kind-nested",
+	)
+	host.deleteSucceeds.Store(true)
+	host.guardPolicyPresent.Store(true)
+
+	require.ErrorContains(
+		t,
+		runNestedDelete(t, "nested", path),
+		"delete k3k privileged pod guard policy",
+	)
+
+	receipt, err := state.LoadNestedDeleteReceipt("nested")
+	require.NoError(t, err)
+	require.NotNil(t, receipt)
+	assert.Equal(t, "k3k-nested", receipt.Namespace)
+	assert.Contains(t, receipt.Contexts, "k3k-nested")
+
+	require.ErrorContains(
+		t,
+		runNestedDelete(t, "nested", path),
+		"privileged pod guard still exists",
+	)
+	host.guardPolicyPresent.Store(false)
+	host.guardBindingPresent.Store(true)
+	require.ErrorContains(
+		t,
+		runNestedDelete(t, "nested", path),
+		"privileged pod guard still exists",
+	)
+	host.guardBindingPresent.Store(false)
+	host.guardReadStatus.Store(http.StatusForbidden)
+	require.ErrorContains(t, runNestedDelete(t, "nested", path), "verify k3k host cleanup")
+	host.guardReadStatus.Store(http.StatusNotFound)
+	require.ErrorContains(t, runNestedDelete(t, "nested", path), "verify k3k host cleanup")
+	host.guardReadStatus.Store(0)
+
+	assertNestedK3kLocalFiles(t, path, true)
+	require.NoError(t, runNestedDelete(t, "nested", path))
+	assertNestedK3kLocalFiles(t, path, false)
+	assert.EqualValues(t, 1, host.deletes.Load(), "recovery makes no namespace writes")
+	assert.EqualValues(t, 2, host.guardDeletes.Load(), "recovery makes no guard writes")
+}
+
+func assertNestedK3kLocalFiles(t *testing.T, path string, present bool) {
+	t.Helper()
+
+	config, err := clientcmd.LoadFromFile(path)
+	require.NoError(t, err)
+	assert.Contains(t, config.Contexts, "kind-nested")
+	assert.Equal(t, present, config.Contexts["k3k-nested"] != nil)
+	assert.Equal(t, present, config.Contexts["oidc@nested"] != nil)
+
+	_, specErr := state.LoadClusterSpec("nested")
+	_, ttlErr := state.LoadClusterTTL("nested")
+
+	if present {
+		require.NoError(t, specErr)
+		require.NoError(t, ttlErr)
+	} else {
+		require.ErrorIs(t, specErr, state.ErrStateNotFound)
+		require.ErrorIs(t, ttlErr, state.ErrTTLNotSet)
+	}
+
+	_, err = state.LoadEKSClusterTTL("nested", "us-east-1")
+	require.NoError(t, err)
+}
+
 func TestDelete_NestedWithoutConnectorSecretStillDeletesManagedNamespace(t *testing.T) {
 	t.Setenv("HCLOUD_TOKEN", "")
 	t.Setenv("KSAIL_HOST_CONTEXT", "host")
@@ -252,15 +331,33 @@ func runNestedDelete(t *testing.T, name, path string) error {
 }
 
 type nestedDeleteHostFixture struct {
-	deletes           atomic.Int32
-	unowned           atomic.Bool
-	replaced          atomic.Bool
-	recreated         atomic.Bool
-	deleteSucceeds    atomic.Bool
-	secretUnavailable atomic.Bool
+	namespace           string
+	contextName         string
+	deletes             atomic.Int32
+	unowned             atomic.Bool
+	replaced            atomic.Bool
+	recreated           atomic.Bool
+	deleteSucceeds      atomic.Bool
+	secretUnavailable   atomic.Bool
+	guardPolicyPresent  atomic.Bool
+	guardBindingPresent atomic.Bool
+	guardReadStatus     atomic.Int32
+	guardDeletes        atomic.Int32
 }
 
 func setupNestedDeleteRecovery(t *testing.T) (string, *nestedDeleteHostFixture) {
+	t.Helper()
+
+	return setupNestedDeleteRecoveryFor(
+		t, v1alpha1.DistributionVanilla, "ksail-nested", "kind-nested", "k3k-nested",
+	)
+}
+
+func setupNestedDeleteRecoveryFor(
+	t *testing.T,
+	distribution v1alpha1.Distribution,
+	namespace, contextName, otherContext string,
+) (string, *nestedDeleteHostFixture) {
 	t.Helper()
 	t.Chdir(t.TempDir())
 	t.Setenv("HOME", t.TempDir())
@@ -268,30 +365,30 @@ func setupNestedDeleteRecovery(t *testing.T) (string, *nestedDeleteHostFixture) 
 
 	childPath := filepath.Join(t.TempDir(), "child-config")
 	childConfig := clientcmdapi.NewConfig()
-	childConfig.Contexts["kind-nested"] = &clientcmdapi.Context{
-		Cluster: "kind-nested", AuthInfo: "kind-nested",
+	childConfig.Contexts[contextName] = &clientcmdapi.Context{
+		Cluster: contextName, AuthInfo: contextName,
 	}
-	childConfig.Clusters["kind-nested"] = &clientcmdapi.Cluster{
+	childConfig.Clusters[contextName] = &clientcmdapi.Cluster{
 		Server: "https://child.invalid", CertificateAuthorityData: []byte("child-ca"),
 	}
-	childConfig.AuthInfos["kind-nested"] = &clientcmdapi.AuthInfo{
+	childConfig.AuthInfos[contextName] = &clientcmdapi.AuthInfo{
 		ClientCertificateData: []byte("child-credential"),
 	}
-	childConfig.CurrentContext = "kind-nested"
+	childConfig.CurrentContext = contextName
 	secretData, err := clientcmd.Write(*childConfig)
 	require.NoError(t, err)
 
-	childConfig.Contexts["k3k-nested"] = &clientcmdapi.Context{Cluster: "k3k-nested"}
-	childConfig.Clusters["k3k-nested"] = &clientcmdapi.Cluster{Server: "https://other.invalid"}
+	childConfig.Contexts[otherContext] = &clientcmdapi.Context{Cluster: otherContext}
+	childConfig.Clusters[otherContext] = &clientcmdapi.Cluster{Server: "https://other.invalid"}
 	require.NoError(t, clientcmd.WriteToFile(*childConfig, childPath))
 
 	oidc := v1alpha1.OIDCSpec{IssuerURL: "https://issuer.invalid", ClientID: "test-cli"}
 	require.NoError(t, k8s.AddOIDCKubeconfigEntries(&k8s.OIDCExecConfig{
-		KubeconfigPath: childPath, DisplayName: "nested", ClusterEntryName: "kind-nested",
+		KubeconfigPath: childPath, DisplayName: "nested", ClusterEntryName: contextName,
 		IssuerURL: oidc.IssuerURL, ClientID: oidc.ClientID,
 	}, io.Discard))
 
-	fixture := &nestedDeleteHostFixture{}
+	fixture := &nestedDeleteHostFixture{namespace: namespace, contextName: contextName}
 	host := httptest.NewServer(
 		http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 			fixture.serve(t, writer, request, secretData)
@@ -308,9 +405,9 @@ func setupNestedDeleteRecovery(t *testing.T) (string, *nestedDeleteHostFixture) 
 	t.Setenv("KSAIL_HOST_KUBECONFIG", hostPath)
 
 	require.NoError(t, state.SaveClusterSpec("nested", &v1alpha1.ClusterSpec{
-		Distribution: v1alpha1.DistributionVanilla,
+		Distribution: distribution,
 		Provider:     v1alpha1.ProviderKubernetes,
-		Connection:   v1alpha1.Connection{Kubeconfig: childPath, Context: "kind-nested"},
+		Connection:   v1alpha1.Connection{Kubeconfig: childPath, Context: contextName},
 		OIDC:         oidc,
 	}))
 	require.NoError(t, state.SaveClusterTTL("nested", time.Hour))
@@ -332,29 +429,7 @@ func (host *nestedDeleteHostFixture) serve(
 		return
 	}
 
-	var response any
-
-	switch request.URL.Path {
-	case "/api/v1/namespaces/ksail-nested":
-		response = host.childNamespaceResponse(writer, request.Method)
-	case "/api/v1/namespaces/vcluster-nested":
-		if host.unowned.Load() {
-			response = corev1.Namespace{Name: "vcluster-nested"}
-		}
-	case "/api/v1/namespaces/kube-system":
-		uid := types.UID("host-uid")
-		if host.replaced.Load() {
-			uid = "replacement-host-uid"
-		}
-
-		response = corev1.Namespace{
-			Name: "kube-system", UID: uid,
-		}
-	case "/api/v1/namespaces/ksail-nested/secrets/kind-nested-kubeconfig":
-		if !host.secretUnavailable.Load() {
-			response = corev1.Secret{Data: map[string][]byte{"kubeconfig.yaml": secretData}}
-		}
-	}
+	response := host.resourceResponse(writer, request, secretData)
 
 	if response == nil {
 		writer.WriteHeader(http.StatusNotFound)
@@ -366,6 +441,92 @@ func (host *nestedDeleteHostFixture) serve(
 	assert.NoError(t, json.NewEncoder(writer).Encode(response))
 }
 
+func (host *nestedDeleteHostFixture) resourceResponse(
+	writer http.ResponseWriter,
+	request *http.Request,
+	secretData []byte,
+) any {
+	switch request.URL.Path {
+	case "/api/v1/namespaces/" + host.namespace:
+		return host.childNamespaceResponse(writer, request.Method)
+	case "/api/v1/namespaces/vcluster-nested":
+		if host.unowned.Load() {
+			return corev1.Namespace{Name: "vcluster-nested"}
+		}
+	case "/api/v1/namespaces/kube-system":
+		uid := types.UID("host-uid")
+		if host.replaced.Load() {
+			uid = "replacement-host-uid"
+		}
+
+		return corev1.Namespace{
+			Name: "kube-system", UID: uid,
+		}
+	case "/api/v1/namespaces/" + host.namespace + "/secrets/" + host.contextName + "-kubeconfig":
+		if !host.secretUnavailable.Load() {
+			return corev1.Secret{Data: map[string][]byte{"kubeconfig.yaml": secretData}}
+		}
+	case admissionV1Path + "validatingadmissionpolicies/" + nestedK3kGuardName:
+		return host.guardResponse(
+			writer, request.Method, "validatingadmissionpolicies", host.guardPolicyPresent.Load(),
+		)
+	case admissionV1Path + "validatingadmissionpolicybindings/" + nestedK3kGuardName:
+		return host.guardResponse(
+			writer,
+			request.Method,
+			"validatingadmissionpolicybindings",
+			host.guardBindingPresent.Load(),
+		)
+	}
+
+	return nil
+}
+
+func (host *nestedDeleteHostFixture) guardResponse(
+	writer http.ResponseWriter,
+	method, resource string,
+	present bool,
+) any {
+	statusType := metav1.TypeMeta{Kind: "Status", APIVersion: "v1"}
+
+	if method == http.MethodDelete {
+		host.guardDeletes.Add(1)
+
+		if present {
+			writer.WriteHeader(http.StatusForbidden)
+
+			return metav1.Status{
+				TypeMeta: statusType, Status: metav1.StatusFailure, Code: http.StatusForbidden,
+				Reason: metav1.StatusReasonForbidden,
+			}
+		}
+
+		return metav1.Status{TypeMeta: statusType, Status: metav1.StatusSuccess}
+	}
+
+	if code := host.guardReadStatus.Load(); code != 0 {
+		writer.WriteHeader(int(code))
+
+		return metav1.Status{TypeMeta: statusType, Status: metav1.StatusFailure, Code: code}
+	}
+
+	if present {
+		metadata := metav1.ObjectMeta{Name: nestedK3kGuardName}
+		if resource == "validatingadmissionpolicies" {
+			return admissionv1.ValidatingAdmissionPolicy{ObjectMeta: metadata}
+		}
+
+		return admissionv1.ValidatingAdmissionPolicyBinding{ObjectMeta: metadata}
+	}
+
+	missing := apierrors.NewNotFound(admissionv1.Resource(resource), nestedK3kGuardName)
+	missing.ErrStatus.TypeMeta = statusType
+
+	writer.WriteHeader(http.StatusNotFound)
+
+	return missing.ErrStatus
+}
+
 func (host *nestedDeleteHostFixture) childNamespaceResponse(
 	writer http.ResponseWriter,
 	method string,
@@ -375,13 +536,13 @@ func (host *nestedDeleteHostFixture) childNamespaceResponse(
 	}
 
 	namespace := corev1.Namespace{
-		Name: "ksail-nested", Labels: nestedGuardOwnedLabels(),
+		Name: host.namespace, Labels: nestedGuardOwnedLabels(),
 	}
 
 	deletes := host.deletes.Load()
 	switch {
 	case deletes == 0:
-		namespace.UID = "ksail-nested-uid"
+		namespace.UID = types.UID(host.namespace + "-uid")
 		namespace.ResourceVersion = "42"
 	case deletes == 1 && host.recreated.Load():
 		namespace.UID = "new-child-uid"
