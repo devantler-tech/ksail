@@ -144,8 +144,6 @@ func TestAnUnreachableKubernetesVersionUpgradesNoNode(t *testing.T) {
 
 // TestConfirmedConfigRecreationUsesResolvedVersions proves a combined Talos
 // update reaches replacement creation without upgrading the old nodes.
-//
-
 func TestConfirmedConfigRecreationUsesResolvedVersions(t *testing.T) {
 	const talosTarget, kubernetesTarget = "v1.14.6", "v1.35.8"
 
@@ -155,19 +153,8 @@ func TestConfirmedConfigRecreationUsesResolvedVersions(t *testing.T) {
 			t.Cleanup(confirm.SetTTYCheckerForTests(func() bool { return true }))
 			t.Cleanup(confirm.SetStdinReaderForTests(strings.NewReader("yes\n")))
 
-			upgrader := talosUpgrader("")
-			upgrader.current.KubernetesVersion = "v1.35.0"
-			upgrader.inPlace = true
-			upgrader.running = &v1alpha1.ClusterSpec{
-				Distribution:  v1alpha1.DistributionTalos,
-				Provider:      v1alpha1.ProviderHetzner,
-				ControlPlanes: 1,
-			}
-			upgrader.diff = clusterupdate.NewEmptyUpdateResult()
-			upgrader.diff.RecreateRequired = []clusterupdate.Change{{
-				Field: "talos.network", OldValue: "a", NewValue: "b",
-				Category: clusterupdate.ChangeCategoryRecreateRequired,
-			}}
+			capture := newRecreationVersionCapture(t)
+			upgrader := capture.updatableUpgraderFake
 
 			clusterFields := "    provider: Hetzner\n"
 
@@ -181,11 +168,6 @@ func TestConfirmedConfigRecreationUsesResolvedVersions(t *testing.T) {
 				upgrader.kubernetesImage = localRegistry(
 					t, upgrader.current.KubernetesVersion, kubernetesTarget,
 				)
-			}
-
-			capture := &recreationVersionCapture{updatableUpgraderFake: upgrader}
-			upgrader.onTargetCheck = func() {
-				t.Cleanup(cluster.SetProvisionerFactoryForTests(recreationVersionFactory{capture}))
 			}
 
 			stdout, stderr, err := executeUpdateCommandIn(
@@ -215,6 +197,31 @@ func TestConfirmedConfigRecreationUsesResolvedVersions(t *testing.T) {
 				strings.TrimPrefix(capture.createdVersions.KubernetesVersion, "v"))
 		})
 	}
+}
+
+func newRecreationVersionCapture(t *testing.T) *recreationVersionCapture {
+	t.Helper()
+
+	upgrader := talosUpgrader("")
+	upgrader.current.KubernetesVersion = "v1.35.0"
+	upgrader.inPlace = true
+	upgrader.running = &v1alpha1.ClusterSpec{
+		Distribution:  v1alpha1.DistributionTalos,
+		Provider:      v1alpha1.ProviderHetzner,
+		ControlPlanes: 1,
+	}
+	upgrader.diff = clusterupdate.NewEmptyUpdateResult()
+	upgrader.diff.RecreateRequired = []clusterupdate.Change{{
+		Field: "talos.network", OldValue: "a", NewValue: "b",
+		Category: clusterupdate.ChangeCategoryRecreateRequired,
+	}}
+
+	capture := &recreationVersionCapture{updatableUpgraderFake: upgrader}
+	upgrader.onTargetCheck = func() {
+		t.Cleanup(cluster.SetProvisionerFactoryForTests(recreationVersionFactory{capture}))
+	}
+
+	return capture
 }
 
 type recreationVersionCapture struct {
