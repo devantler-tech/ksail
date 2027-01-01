@@ -129,7 +129,8 @@ func (p *Provisioner) kubernetesVersionEndpoints(ctx context.Context, nodeIP str
 	}
 
 	_, err := netip.ParseAddr(nodeIP)
-	if err != nil || p.apiEndpointReachabilityCheck(ctx, nodeIP, kubernetesEndpointProbeTimeout) != nil {
+	if err != nil ||
+		p.apiEndpointReachabilityCheck(ctx, nodeIP, kubernetesEndpointProbeTimeout) != nil {
 		return []string{endpoint}
 	}
 
