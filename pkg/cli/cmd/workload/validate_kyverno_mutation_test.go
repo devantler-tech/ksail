@@ -257,12 +257,7 @@ func TestValidateKyvernoSelectsOnMutatedNamespaceLabels(t *testing.T) {
 	}
 }
 
-// A fixed write to owner leaves env usable by classic selectors across outputs
-// when exactly one kustomization renders the Namespace.
-func TestValidateKyvernoSharesKnownNamespaceLabelsAfterOmittedMutation(t *testing.T) {
-	t.Parallel()
-
-	const namespace = `apiVersion: v1
+const namespaceWithInitialOwner = `apiVersion: v1
 kind: Namespace
 metadata:
   name: apps
@@ -270,7 +265,8 @@ metadata:
     env: prod
     owner: initial
 `
-	const mutation = `apiVersion: kyverno.io/v1
+
+const fixedNamespaceOwnerMutation = `apiVersion: kyverno.io/v1
 kind: ClusterPolicy
 metadata:
   name: set-namespace-owner
@@ -296,6 +292,12 @@ spec:
             labels:
               owner: overridden
 `
+
+// A fixed write to owner leaves env usable by classic selectors across outputs
+// when exactly one kustomization renders the Namespace.
+func TestValidateKyvernoSharesKnownNamespaceLabelsAfterOmittedMutation(t *testing.T) {
+	t.Parallel()
+
 	ownerPolicy := strings.NewReplacer(
 		"require-team-in-prod", "require-team-for-initial-owner",
 		"env: prod", "owner: initial",
@@ -311,7 +313,10 @@ spec:
 			t.Parallel()
 
 			layers := map[string]map[string]string{
-				"namespaces": {"namespace.yaml": namespace, "mutation.yaml": mutation},
+				"namespaces": {
+					"namespace.yaml": namespaceWithInitialOwner,
+					"mutation.yaml":  fixedNamespaceOwnerMutation,
+				},
 				"apps": {
 					"env-policy.yaml":   teamRequiredInProd,
 					"owner-policy.yaml": ownerPolicy,
@@ -320,7 +325,9 @@ spec:
 			}
 			if test.secondEnv != "" {
 				layers["other-namespaces"] = map[string]string{
-					"namespace.yaml": strings.Replace(namespace, "env: prod", "env: "+test.secondEnv, 1),
+					"namespace.yaml": strings.Replace(
+						namespaceWithInitialOwner, "env: prod", "env: "+test.secondEnv, 1,
+					),
 				}
 			}
 

@@ -139,10 +139,7 @@ func evaluateKyvernoDocuments(
 	namespaces, err := engine.AdmitNamespaceContext(
 		ctx,
 		docs,
-		kyvernopolicy.NamespaceContext{
-			Documents:     importedNamespaces(docs, shared.namespaces.Documents),
-			PartialLabels: shared.namespaces.PartialLabels,
-		},
+		shared.importedNamespaces(docs),
 		identity,
 		skippedNamespaceWarner(skipKinds, source, sink, attribution),
 	)
@@ -411,31 +408,7 @@ func sharedNamespaces(
 			own = kyvernopolicy.NamespaceContext{}
 		}
 
-		for _, doc := range docs {
-			name, ok := kyvernopolicy.NamespaceDocumentName(doc)
-			if !ok {
-				continue
-			}
-
-			_, repeated := rendered[name]
-			rendered.add(name, doc)
-			if repeated {
-				delete(partial, name)
-			} else if known := own.PartialLabels[name]; rendered[name] != nil && len(known) > 0 {
-				partial[name] = known
-			}
-
-			index := slices.IndexFunc(own.Documents, func(candidate map[string]any) bool {
-				candidateName, _ := kyvernopolicy.NamespaceDocumentName(candidate)
-
-				return candidateName == name
-			})
-			if index < 0 {
-				admitted[name] = nil
-			} else {
-				admitted.add(name, own.Documents[index])
-			}
-		}
+		recordNamespaceVariants(docs, own, rendered, admitted, partial)
 	}
 
 	var shared []map[string]any
@@ -447,6 +420,40 @@ func sharedNamespaces(
 	}
 
 	return kyvernopolicy.NamespaceContext{Documents: shared, PartialLabels: partial}
+}
+
+// recordNamespaceVariants joins one output's declarations to its admission results.
+func recordNamespaceVariants(
+	docs []map[string]any,
+	own kyvernopolicy.NamespaceContext,
+	rendered, admitted namespaceVariants,
+	partial map[string]labels.Set,
+) {
+	for _, doc := range docs {
+		name, ok := kyvernopolicy.NamespaceDocumentName(doc)
+		if !ok {
+			continue
+		}
+
+		_, repeated := rendered[name]
+		rendered.add(name, doc)
+		if repeated {
+			delete(partial, name)
+		} else if known := own.PartialLabels[name]; rendered[name] != nil && len(known) > 0 {
+			partial[name] = known
+		}
+
+		index := slices.IndexFunc(own.Documents, func(candidate map[string]any) bool {
+			candidateName, _ := kyvernopolicy.NamespaceDocumentName(candidate)
+
+			return candidateName == name
+		})
+		if index < 0 {
+			admitted[name] = nil
+		} else {
+			admitted.add(name, own.Documents[index])
+		}
+	}
 }
 
 func isNamespaceDocument(doc map[string]any) bool {
@@ -480,8 +487,9 @@ func (v namespaceVariants) add(name string, doc map[string]any) {
 	v[name] = earlier
 }
 
-// importedNamespaces returns the shared Namespaces that docs does not render itself.
-func importedNamespaces(docs, shared []map[string]any) []map[string]any {
+// importedNamespaces filters complete Namespace documents to those that docs doesn't
+// render. The admission engine handles local precedence for partial labels.
+func (shared kyvernoShared) importedNamespaces(docs []map[string]any) kyvernopolicy.NamespaceContext {
 	own := map[string]struct{}{}
 
 	for _, doc := range docs {
@@ -490,12 +498,12 @@ func importedNamespaces(docs, shared []map[string]any) []map[string]any {
 		}
 	}
 
-	var imported []map[string]any
+	imported := kyvernopolicy.NamespaceContext{PartialLabels: shared.namespaces.PartialLabels}
 
-	for _, doc := range shared {
+	for _, doc := range shared.namespaces.Documents {
 		name, _ := kyvernopolicy.NamespaceDocumentName(doc)
 		if _, rendered := own[name]; !rendered {
-			imported = append(imported, doc)
+			imported.Documents = append(imported.Documents, doc)
 		}
 	}
 
