@@ -1706,7 +1706,11 @@ func (p *Provisioner) deleteHetznerCluster(ctx context.Context, clusterName stri
 	// Same-named resources KSail does not own are kept; report them here.
 	hetznerProv.SetLogWriter(p.logWriter)
 
-	err = hetznerProv.DeleteNodesWithAutoscaler(ctx, clusterName, p.hetznerOpts.AutoscalerNodePoolNames)
+	err = hetznerProv.DeleteNodesWithAutoscaler(
+		ctx,
+		clusterName,
+		p.hetznerOpts.AutoscalerNodePoolNames,
+	)
 	if err != nil {
 		return fmt.Errorf("failed to delete Hetzner nodes: %w", err)
 	}

@@ -483,8 +483,12 @@ func (p *Provider) DeleteAutoscalerNodes(
 
 		waitErr := p.waitForAction(ctx, result.Action)
 		if waitErr != nil {
-			return fmt.Errorf("failed to wait for deletion of autoscaler server %s (cluster %s): %w",
-				server.Name, clusterName, waitErr)
+			return fmt.Errorf(
+				"failed to wait for deletion of autoscaler server %s (cluster %s): %w",
+				server.Name,
+				clusterName,
+				waitErr,
+			)
 		}
 	}
 

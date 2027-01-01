@@ -32,7 +32,10 @@ func TestDeleteNodesWithAutoscaler(t *testing.T) {
 		t.Run(testCase.name, func(t *testing.T) {
 			t.Parallel()
 
-			api := &clusterDeleteAPI{actions: make(map[int64]string), failWorker: testCase.failWorker}
+			api := &clusterDeleteAPI{
+				actions:    make(map[int64]string),
+				failWorker: testCase.failWorker,
+			}
 			prov := hetzner.NewProvider(newTestHcloudClient(t, api.start(t).URL))
 			err := prov.DeleteNodesWithAutoscaler(
 				t.Context(), autoscalerTestCluster, []string{autoscalerPoolA},
@@ -52,7 +55,11 @@ func TestDeleteNodesWithAutoscaler(t *testing.T) {
 			}
 
 			require.NoError(t, err)
-			assert.False(t, api.replacement, "a living control plane replaced the deleted pool node")
+			assert.False(
+				t,
+				api.replacement,
+				"a living control plane replaced the deleted pool node",
+			)
 			assert.True(t, api.networkDeleted)
 		})
 	}
@@ -73,7 +80,11 @@ func (api *clusterDeleteAPI) start(t *testing.T) *httptest.Server {
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /servers", func(writer http.ResponseWriter, request *http.Request) {
-		writeJSONResponse(t, writer, schema.ServerListResponse{Servers: api.listServers(t, request)})
+		writeJSONResponse(
+			t,
+			writer,
+			schema.ServerListResponse{Servers: api.listServers(t, request)},
+		)
 	})
 	mux.HandleFunc("DELETE /servers/{id}", api.deleteServer(t))
 	mux.HandleFunc("GET /actions", api.finishAction(t))
@@ -84,8 +95,14 @@ func (api *clusterDeleteAPI) start(t *testing.T) *httptest.Server {
 		}}})
 	})
 	mux.HandleFunc("DELETE /networks/{id}", func(writer http.ResponseWriter, _ *http.Request) {
-		assert.Equal(t, "success", api.actions[deletePoolServerID], "pool deletion must finish first")
+		assert.Equal(
+			t,
+			"success",
+			api.actions[deletePoolServerID],
+			"pool deletion must finish first",
+		)
 		api.networkDeleted = true
+
 		writer.WriteHeader(http.StatusNoContent)
 	})
 
@@ -98,6 +115,7 @@ func (api *clusterDeleteAPI) start(t *testing.T) *httptest.Server {
 			}
 
 			api.infrastructureStarted = true
+
 			writeJSONResponse(t, writer, map[string][]any{resource: {}})
 		})
 	}
@@ -175,9 +193,17 @@ func (api *clusterDeleteAPI) listServers(t *testing.T, request *http.Request) []
 		api.poolListed = true
 		assert.Equal(t, "success", api.actions[deleteControlPlaneID],
 			"pool discovery must wait for the control plane")
-		assert.Equal(t, "success", api.actions[deleteWorkerID], "pool discovery must wait for the worker")
+		assert.Equal(
+			t,
+			"success",
+			api.actions[deleteWorkerID],
+			"pool discovery must wait for the worker",
+		)
 
-		poolNode := inPool(schemaServer(deletePoolServerID, "as-1", autoscalerNetworkID), autoscalerPoolA)
+		poolNode := inPool(
+			schemaServer(deletePoolServerID, "as-1", autoscalerNetworkID),
+			autoscalerPoolA,
+		)
 
 		return []schema.Server{poolNode}
 	case query.Get("name") == controlPlane.Name:
