@@ -92,15 +92,15 @@ func sampleWorkloadLiveHeap(ctx context.Context, path string) error {
 			}
 
 			var profile bytes.Buffer
-			err := pprof.WriteHeapProfile(&profile)
-			if err != nil {
-				return fmt.Errorf("capture sampled validation heap: %w", err)
+			captureErr := pprof.WriteHeapProfile(&profile)
+			if captureErr != nil {
+				return fmt.Errorf("capture sampled validation heap: %w", captureErr)
 			}
 
 			// A killed validation leaves the last complete sample available.
-			err := fsutil.AtomicWriteFile(path, profile.Bytes(), 0o600)
-			if err != nil {
-				return fmt.Errorf("save sampled validation heap: %w", err)
+			saveErr := fsutil.AtomicWriteFile(path, profile.Bytes(), 0o600)
+			if saveErr != nil {
+				return fmt.Errorf("save sampled validation heap: %w", saveErr)
 			}
 
 			highestLiveBytes = liveBytes
