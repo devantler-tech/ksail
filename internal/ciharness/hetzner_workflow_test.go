@@ -160,7 +160,7 @@ func TestHetznerFallbackCleanupStaysScopedToItsRun(t *testing.T) {
 	assert.Equal(t, "always()", cleanup.If)
 	require.NotEmpty(t, cleanup.Steps)
 
-	for _, step := range cleanup.Steps {
+	for _, step := range cleanup.Steps[:len(cleanup.Steps)-1] {
 		t.Run(step.Name, func(t *testing.T) {
 			t.Parallel()
 			assert.Equal(t, "${{ always() }}", step.If,
@@ -500,9 +500,9 @@ func TestHetznerFallbackCleanupSurvivesCancellation(t *testing.T) {
 	cleanup, found := workflow.Jobs["cleanup"]
 	require.True(t, found)
 	require.Contains(t, cleanup.If, "always()")
-	require.Len(t, cleanup.Steps, 8)
+	require.Len(t, cleanup.Steps, 9)
 
-	for _, step := range cleanup.Steps {
+	for _, step := range cleanup.Steps[:len(cleanup.Steps)-1] {
 		t.Run(step.Name, func(t *testing.T) {
 			t.Parallel()
 
@@ -525,6 +525,33 @@ func TestHetznerFallbackCleanupSurvivesCancellation(t *testing.T) {
 	for _, step := range action.Runs.Steps {
 		assert.Equal(t, "always()", step.If,
 			"nested setup and cleanup must also remain eligible after cancellation")
+	}
+}
+
+func TestHetznerCleanupVerifiesTheProjectIsEmpty(t *testing.T) {
+	t.Parallel()
+
+	workflow := readCIWorkflow(t, ".github/workflows/system-test-hetzner.yaml")
+	cleanup, found := workflow.Jobs["cleanup"]
+	require.True(t, found, "workflow-level fallback cleanup is missing")
+	assert.ElementsMatch(t, []string{"system-test", "verify-project-free"}, cleanup.Needs)
+	assert.False(t, cleanup.ContinueOnError)
+	require.NotEmpty(t, cleanup.Steps)
+
+	step := cleanup.Steps[len(cleanup.Steps)-1]
+	require.Equal(t, "🔎 Verify the project is empty after cleanup", step.Name)
+	assert.Equal(t, "${{ always() && needs.verify-project-free.result == 'success' }}", step.If)
+	assert.Equal(t, "${{ secrets.HCLOUD_TOKEN }}", step.Env["HCLOUD_TOKEN"])
+	assert.False(t, step.ContinueOnError)
+	assert.Positive(t, step.TimeoutMinutes)
+
+	for name, verdict := range map[string]int{"empty": 0, "nonempty": 1, "unreadable": 2} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			output, code := runHetznerInventoryStep(t, step.Run, verdict)
+			assert.Equal(t, verdict, code, output)
+		})
 	}
 }
 
@@ -808,44 +835,44 @@ func TestHetznerSystemTestStartsOnlyInAnEmptyProject(t *testing.T) {
 		t.Run(fmt.Sprintf("verdict %d", verdict), func(t *testing.T) {
 			t.Parallel()
 
-			dir := t.TempDir()
-			scripts := filepath.Join(dir, ".github", "scripts")
-			require.NoError(t, os.MkdirAll(scripts, 0o750))
-			require.NoError(t, os.WriteFile(
-				filepath.Join(scripts, "verify-hetzner-absence.sh"),
-				fmt.Appendf(nil, "exit %d\n", verdict), 0o600,
-			))
-
-			// macOS has no timeout command; the double runs the wrapped command.
-			//nolint:gosec // The double must be executable.
-			require.NoError(t, os.WriteFile(
-				filepath.Join(dir, "timeout"), []byte("#!/bin/sh\nshift 3\nexec \"$@\"\n"),
-				0o700,
-			))
-
-			//nolint:gosec // Runs the reviewed workflow step.
-			command := exec.CommandContext(
-				t.Context(), "bash", "-c", step.Run,
-			)
-			command.Dir = dir
-			command.Env = append(os.Environ(), "PATH="+dir+":"+os.Getenv("PATH"),
-				"GITHUB_RUN_ATTEMPT=1", "GITHUB_OUTPUT="+filepath.Join(dir, "output"))
-
-			output, err := command.CombinedOutput()
-
-			assert.Equal(t, verdict, command.ProcessState.ExitCode(), string(output))
+			output, code := runHetznerInventoryStep(t, step.Run, verdict)
+			assert.Equal(t, verdict, code, output)
 
 			if wantErr == "" {
-				require.NoError(t, err)
-				assert.NotContains(t, string(output), "::error::")
+				assert.NotContains(t, output, "::error::")
 
 				return
 			}
 
-			require.Error(t, err)
-			assert.Contains(t, string(output), wantErr)
+			assert.Contains(t, output, wantErr)
 		})
 	}
+}
+
+func runHetznerInventoryStep(t *testing.T, script string, verdict int) (string, int) {
+	t.Helper()
+
+	dir := t.TempDir()
+	scripts := filepath.Join(dir, ".github", "scripts")
+	require.NoError(t, os.MkdirAll(scripts, 0o750))
+	require.NoError(t, os.WriteFile(
+		filepath.Join(scripts, "verify-hetzner-absence.sh"),
+		fmt.Appendf(nil, "exit %d\n", verdict), 0o600,
+	))
+
+	// macOS has no timeout command; the double runs the wrapped command.
+	writeExecutable(t, filepath.Join(dir, "timeout"), "#!/bin/sh\nshift 3\nexec \"$@\"\n")
+
+	//nolint:gosec // Runs the reviewed workflow step.
+	command := exec.CommandContext(t.Context(), "bash", "-c", script)
+	command.Dir = dir
+	command.Env = append(os.Environ(), "PATH="+dir+":"+os.Getenv("PATH"),
+		"GITHUB_RUN_ATTEMPT=1", "GITHUB_OUTPUT="+filepath.Join(dir, "output"))
+
+	output, err := command.CombinedOutput()
+	require.NotNil(t, command.ProcessState, "%s: %v", output, err)
+
+	return string(output), command.ProcessState.ExitCode()
 }
 
 // TestHetznerSystemTestRefusesACheckFromAnEarlierAttempt covers a retry of only the failed
