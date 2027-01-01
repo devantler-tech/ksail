@@ -181,28 +181,32 @@ func TestCreateClusterHonoursContextCancellation(t *testing.T) {
 
 	polls := 0
 	transport := fake.NewServerFactoryTransport(factory)
-	client := newTestClientWithTransport(t, transportFunc(func(request *http.Request) (*http.Response, error) {
-		if request.Method == http.MethodGet {
-			polls++
-		}
-		contextErr := request.Context().Err()
-		if contextErr != nil {
-			return nil, fmt.Errorf("before fake AKS dispatch: %w", contextErr)
-		}
+	client := newTestClientWithTransport(
+		t,
+		transportFunc(func(request *http.Request) (*http.Response, error) {
+			if request.Method == http.MethodGet {
+				polls++
+			}
 
-		response, err := transport.Do(request)
-		if err != nil {
-			return nil, fmt.Errorf("dispatch fake AKS response: %w", err)
-		}
+			contextErr := request.Context().Err()
+			if contextErr != nil {
+				return nil, fmt.Errorf("before fake AKS dispatch: %w", contextErr)
+			}
 
-		// Finish the fake's response handoff before cancelling. Cancellation
-		// during dispatch can close the Azure fake's result channel while it sends.
-		if request.Method == http.MethodGet {
-			cancel()
-		}
+			response, err := transport.Do(request)
+			if err != nil {
+				return nil, fmt.Errorf("dispatch fake AKS response: %w", err)
+			}
 
-		return response, nil
-	}))
+			// Finish the fake's response handoff before cancelling. Cancellation
+			// during dispatch can close the Azure fake's result channel while it sends.
+			if request.Method == http.MethodGet {
+				cancel()
+			}
+
+			return response, nil
+		}),
+	)
 
 	_, err := client.CreateCluster(
 		ctx, testResourceGroup, testClusterName, armcontainerservice.ManagedCluster{},
