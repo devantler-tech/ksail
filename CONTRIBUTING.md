@@ -149,8 +149,13 @@ reviewed `web/ui` tree.
    for a dependency-only bump. [CD workflow](.github/workflows/cd.yaml)
    [Release action pin tests](pkg/client/kubescape/release_action_pins_test.go)
 3. Check that `git rev-parse --verify HEAD:web/ui` still returns the reviewed tree ID after
-   updating the PR. Repeat the re-pin if a rebase changes the tree. Before merging, wait for
-   desktop CI to build the UI and native app and for **Audit Shipped Dependency Graphs** to pass.
+   updating the PR. Repeat the re-pin if a rebase changes the tree.
+4. With the pinned KSail action commits available in your local Git object store, run the audit
+   from the repository root with
+   `KSAIL_REQUIRE_PINNED_ACTION_COMMITS=true go test ./pkg/client/kubescape/... -count=1`.
+   The PR's **Audit Shipped Dependency Graphs** job (`release-graph-audit`) fetches those commits
+   and runs the same audit. Wait for the audit and the desktop CI builds of the UI and native app
+   to pass before merging. [CI workflow](.github/workflows/ci.yaml)
 
 ### Test
 
