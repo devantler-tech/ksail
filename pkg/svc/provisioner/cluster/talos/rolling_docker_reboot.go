@@ -59,24 +59,25 @@ func (p *Provisioner) restartDockerNode(ctx context.Context, node nodeWithRole) 
 		return clustererr.ErrDockerClientNotConfigured
 	}
 
-	id := node.DockerContainerID
-	if id == "" {
+	containerID := node.DockerContainerID
+	if containerID == "" {
 		return fmt.Errorf("%w: inventory has no container ID", errDockerRestartUnverifiedContainer)
 	}
 
-	inspect, err := p.dockerClient.ContainerInspect(ctx, id)
+	inspect, err := p.dockerClient.ContainerInspect(ctx, containerID)
 	if err != nil {
 		return fmt.Errorf("inspect Docker Talos node before restart: %w", err)
 	}
 
-	if inspect.ContainerJSONBase == nil || inspect.ID != id {
+	if inspect.ContainerJSONBase == nil || inspect.ID != containerID {
 		return fmt.Errorf(
 			"%w: Docker inspect did not return that ID", errDockerRestartUnverifiedContainer,
 		)
 	}
 
-	if err := ctx.Err(); err != nil {
-		return err
+	err = ctx.Err()
+	if err != nil {
+		return fmt.Errorf("before stopping Docker Talos node: %w", err)
 	}
 
 	// Docker can continue a stop after its caller cancels. Once committed, give
@@ -85,9 +86,10 @@ func (p *Provisioner) restartDockerNode(ctx context.Context, node nodeWithRole) 
 	restartCtx := context.WithoutCancel(ctx)
 	stopCtx, cancelStop := context.WithTimeout(restartCtx, dockerNodeRestartRequestTimeout)
 	stopTimeout := containerStopTimeout
-	stopErr := p.dockerClient.ContainerStop(stopCtx, id, container.StopOptions{Timeout: &stopTimeout})
+	stopErr := p.dockerClient.ContainerStop(stopCtx, containerID, container.StopOptions{Timeout: &stopTimeout})
 
 	cancelStop()
+
 	if stopErr != nil {
 		return fmt.Errorf("stop Docker Talos node for restart: %w", stopErr)
 	}
@@ -95,9 +97,15 @@ func (p *Provisioner) restartDockerNode(ctx context.Context, node nodeWithRole) 
 	startCtx, cancelStart := context.WithTimeout(restartCtx, dockerNodeRestartRequestTimeout)
 	defer cancelStart()
 
-	if err := p.dockerClient.ContainerStart(startCtx, id, container.StartOptions{}); err != nil {
+	err = p.dockerClient.ContainerStart(startCtx, containerID, container.StartOptions{})
+	if err != nil {
 		return fmt.Errorf("start Docker Talos node after stop: %w", err)
 	}
 
-	return ctx.Err()
+	err = ctx.Err()
+	if err != nil {
+		return fmt.Errorf("after restarting Docker Talos node: %w", err)
+	}
+
+	return nil
 }

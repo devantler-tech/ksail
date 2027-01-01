@@ -47,18 +47,18 @@ func TestRestartDockerNodeStartsInventoriedContainerAfterCancellation(t *testing
 		}).Return(nil).Once().NotBefore(inspect)
 	client.EXPECT().ContainerStart(mock.Anything, containerID, container.StartOptions{}).
 		Run(func(startCtx context.Context, _ string, _ container.StartOptions) {
-			assert.NoError(t, startCtx.Err(), "restore the node before returning the cancellation")
+			require.NoError(t, startCtx.Err(), "restore the node before returning the cancellation")
 			_, bounded := startCtx.Deadline()
 			assert.True(t, bounded)
 		}).Return(nil).Once().NotBefore(stop)
 
 	provisioner := talosprovisioner.NewProvisioner(nil, nil).WithDockerClient(client)
-	nodes, err := talosprovisioner.DockerNodesByRoleForTest(provisioner, ctx, clusterName)
+	nodes, err := provisioner.DockerNodesByRoleForTest(ctx, clusterName)
 	require.NoError(t, err)
 	require.Len(t, nodes, 1)
 	assert.Equal(t, containerID, nodes[0].DockerContainerID)
 
-	err = talosprovisioner.RestartDockerNodeForTest(provisioner, ctx, nodes[0])
+	err = provisioner.RestartDockerNodeForTest(ctx, nodes[0])
 	require.ErrorIs(t, err, context.Canceled)
 }
 
@@ -73,8 +73,8 @@ func TestRestartDockerNodeRejectsDifferentContainer(t *testing.T) {
 	}, nil).Once()
 
 	provisioner := talosprovisioner.NewProvisioner(nil, nil).WithDockerClient(client)
-	err := talosprovisioner.RestartDockerNodeForTest(
-		provisioner, t.Context(), talosprovisioner.NodeWithRoleForTest{DockerContainerID: containerID},
+	err := provisioner.RestartDockerNodeForTest(
+		t.Context(), talosprovisioner.NodeWithRoleForTest{DockerContainerID: containerID},
 	)
 	require.ErrorContains(t, err, "Docker inspect did not return that ID")
 }
@@ -92,8 +92,8 @@ func TestRestartDockerNodeDoesNotStartAfterStopError(t *testing.T) {
 		Return(context.DeadlineExceeded).Once()
 
 	provisioner := talosprovisioner.NewProvisioner(nil, nil).WithDockerClient(client)
-	err := talosprovisioner.RestartDockerNodeForTest(
-		provisioner, t.Context(), talosprovisioner.NodeWithRoleForTest{DockerContainerID: containerID},
+	err := provisioner.RestartDockerNodeForTest(
+		t.Context(), talosprovisioner.NodeWithRoleForTest{DockerContainerID: containerID},
 	)
 	require.ErrorIs(t, err, context.DeadlineExceeded)
 	require.ErrorContains(t, err, "stop Docker Talos node for restart")

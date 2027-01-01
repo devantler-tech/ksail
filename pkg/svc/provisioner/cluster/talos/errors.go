@@ -30,10 +30,10 @@ var (
 		"apply the floating IP change in a separate update before applying changes that require a reboot",
 	)
 	// ErrEmptyTalosBootIdentity prevents starting a reboot without a baseline.
-	ErrEmptyTalosBootIdentity = errors.New("Talos returned an empty boot identity")
+	ErrEmptyTalosBootIdentity = errors.New("empty boot identity returned by Talos")
 	// ErrTalosStagedConfigInactive stops a rolling update when the rebooted node
 	// did not activate its staged machine config.
-	ErrTalosStagedConfigInactive = errors.New("Talos did not activate the staged machine config after reboot")
+	ErrTalosStagedConfigInactive = errors.New("staged machine config remained inactive after the Talos reboot")
 	// ErrPrivateNetworkUnreachable is returned when KSail cannot reach an IPv4-less
 	// Hetzner node's Talos API over the private network — typically because KSail has
 	// no route into the private network or the node lacks egress.

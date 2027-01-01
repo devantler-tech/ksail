@@ -969,6 +969,10 @@ func (p *Provisioner) reconcileNodeConfigBeforeUpgrade(
 	node nodeWithRole,
 	secretsSource talosconfig.Provider,
 ) error {
+	if p.talosConfigs == nil {
+		return nil
+	}
+
 	_, err := p.applyDesiredNodeConfig(
 		ctx, node, secretsSource,
 		machineapi.ApplyConfigurationRequest_NO_REBOOT, "Reconciling",

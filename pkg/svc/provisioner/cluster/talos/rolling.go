@@ -477,9 +477,13 @@ func (p *Provisioner) rollingRebootSingleNode(
 		return drainErr
 	}
 
-	stagedConfig, stageErr := p.stageNodeConfigForReboot(ctx, node, secretsSource)
-	if stageErr != nil {
-		return stageErr
+	var stagedConfig talosconfig.Provider
+
+	if p.talosConfigs != nil {
+		stagedConfig, err = p.stageNodeConfigForReboot(ctx, node, secretsSource)
+		if err != nil {
+			return err
+		}
 	}
 
 	_, _ = fmt.Fprintf(p.logWriter, "    Rebooting %s...\n", node.IP)
@@ -528,7 +532,6 @@ func (p *Provisioner) rollingRebootSingleNode(
 // would silently revert them: e.g. dropping machine.network.hostname so a Hetzner
 // node re-registers under a generated talos-xxxxx name once it reboots — the same
 // class of bug fixed for the in-place path in detect_inplace.go (graftNodeHostname).
-// It is a no-op when no Talos config is loaded (nothing to stage).
 func (p *Provisioner) stageNodeConfigForReboot(
 	ctx context.Context,
 	node nodeWithRole,
@@ -545,8 +548,7 @@ func (p *Provisioner) stageNodeConfigForReboot(
 // step with actionLabel (e.g. "Staging", "Reconciling"). It is the shared core of
 // the two per-node config-application paths: the rolling-reboot path STAGES the
 // config (stageNodeConfigForReboot) and the pre-upgrade reconcile applies it
-// NO_REBOOT (reconcileNodeConfigBeforeUpgrade). It is a no-op when no Talos config is
-// loaded (nothing to apply). secretsSource supplies the cluster PKI and must be a
+// NO_REBOOT (reconcileNodeConfigBeforeUpgrade). secretsSource supplies the cluster PKI and must be a
 // control-plane config (see buildDesiredNodeConfig and #4963).
 func (p *Provisioner) applyDesiredNodeConfig(
 	ctx context.Context,
@@ -555,10 +557,6 @@ func (p *Provisioner) applyDesiredNodeConfig(
 	mode machineapi.ApplyConfigurationRequest_Mode,
 	actionLabel string,
 ) (talosconfig.Provider, error) {
-	if p.talosConfigs == nil {
-		return nil, nil
-	}
-
 	desired, err := p.fetchAndBuildDesiredNodeConfig(ctx, node, secretsSource)
 	if err != nil {
 		return nil, fmt.Errorf("build desired config: %w", err)

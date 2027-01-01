@@ -125,10 +125,17 @@ var ErrManagedNodeAnnotationKeysExpectedJSONArrayForTest = errManagedNodeAnnotat
 type NodeWithRoleForTest = nodeWithRole
 
 // DockerNodesByRoleForTest exposes Docker node inventory for testing.
-var DockerNodesByRoleForTest = (*Provisioner).getDockerNodesByRole
+func (p *Provisioner) DockerNodesByRoleForTest(
+	ctx context.Context,
+	clusterName string,
+) ([]NodeWithRoleForTest, error) {
+	return p.getDockerNodesByRole(ctx, clusterName)
+}
 
 // RestartDockerNodeForTest exposes the Docker rolling reboot operation for testing.
-var RestartDockerNodeForTest = (*Provisioner).restartDockerNode
+func (p *Provisioner) RestartDockerNodeForTest(ctx context.Context, node NodeWithRoleForTest) error {
+	return p.restartDockerNode(ctx, node)
+}
 
 // CountNodeRolesForTest exposes countNodeRoles for unit testing.
 func CountNodeRolesForTest(nodes []NodeWithRoleForTest) (int32, int32) {
