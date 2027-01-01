@@ -3,6 +3,7 @@ package cluster_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -205,7 +206,12 @@ func (p *previewFloatingIPProvisioner) GetCurrentConfig(
 		return nil, nil, err
 	}
 
-	return p.Updater.GetCurrentConfig(ctx, name)
+	clusterSpec, providerSpec, err := p.Updater.GetCurrentConfig(ctx, name)
+	if err != nil {
+		return clusterSpec, providerSpec, fmt.Errorf("read current config: %w", err)
+	}
+
+	return clusterSpec, providerSpec, nil
 }
 
 type previewFloatingIPFactory struct{ provisioner *previewFloatingIPProvisioner }
@@ -252,6 +258,15 @@ spec:
 	require.NoError(t, clientcmd.WriteToFile(*config, path))
 }
 
+func readOfflinePreviewConfig(t *testing.T, root *os.Root, name string) []byte {
+	t.Helper()
+
+	data, err := root.ReadFile(name)
+	require.NoError(t, err)
+
+	return data
+}
+
 // An offline tunnel address differs from the floating IP itself. A preview still needs
 // the node endpoint for drift checks, and must leave the saved kubeconfig byte-for-byte
 // intact on successful and failed runs.
@@ -266,8 +281,11 @@ func TestUpdateDryRunKeepsKubeconfigWithOfflineTunnel(t *testing.T) {
 			path := offlineEndpointClusterCfg(t, true).Spec.Cluster.Connection.Kubeconfig
 			setupOfflinePreviewProject(t, path)
 
-			before, err := os.ReadFile(path)
+			root, err := os.OpenRoot(filepath.Dir(path))
 			require.NoError(t, err)
+			t.Cleanup(func() { assert.NoError(t, root.Close()) })
+			filename := filepath.Base(path)
+			before := readOfflinePreviewConfig(t, root, filename)
 
 			node := httptest.NewServer(http.NotFoundHandler())
 			t.Cleanup(node.Close)
@@ -287,9 +305,7 @@ func TestUpdateDryRunKeepsKubeconfigWithOfflineTunnel(t *testing.T) {
 					assert.Equal(t, filepath.Join(filepath.Dir(path), "token"),
 						config.AuthInfos["test"].TokenFile)
 
-					during, readErr := os.ReadFile(path)
-					require.NoError(t, readErr)
-					assert.Equal(t, before, during)
+					assert.Equal(t, before, readOfflinePreviewConfig(t, root, filename))
 
 					return baselineErr
 				},
@@ -303,20 +319,13 @@ func TestUpdateDryRunKeepsKubeconfigWithOfflineTunnel(t *testing.T) {
 
 			cmd := cluster.NewUpdateCmd()
 			cmd.SetArgs([]string{"--dry-run"})
-			err = cmd.ExecuteContext(t.Context())
-			if baselineErr == nil {
-				require.NoError(t, err)
-			} else {
-				require.ErrorIs(t, err, baselineErr)
-			}
+			require.ErrorIs(t, cmd.ExecuteContext(t.Context()), baselineErr)
 
 			assert.Zero(t, updater.updates)
 			assert.NotEmpty(t, provisioner.kubeconfig)
 			assert.NoFileExists(t, provisioner.kubeconfig)
 
-			after, err := os.ReadFile(path)
-			require.NoError(t, err)
-			assert.Equal(t, before, after)
+			assert.Equal(t, before, readOfflinePreviewConfig(t, root, filename))
 		})
 	}
 }

@@ -11,6 +11,8 @@ import (
 	"k8s.io/client-go/tools/clientcmd"
 )
 
+const dryRunKubeconfigName = "config"
+
 // NewDryRunCopy prepares a private kubeconfig path that callers can refresh during a dry run.
 // The returned cleanup removes the temporary directory and any files the refresh wrote there.
 // If the original is absent, the returned path has no file until the caller refreshes it.
@@ -33,15 +35,23 @@ func NewDryRunCopy(clusterCfg *v1alpha1.Cluster) (string, func() error, error) {
 		return nil
 	}
 
-	path := filepath.Join(dir, "config")
-	if err = copyForDryRun(source, path); err != nil {
-		return "", nil, errors.Join(err, cleanup())
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return "", nil, errors.Join(fmt.Errorf("open temporary kubeconfig directory: %w", err), cleanup())
 	}
 
-	return path, cleanup, nil
+	copyErr := copyForDryRun(source, root)
+	if closeErr := root.Close(); closeErr != nil {
+		copyErr = errors.Join(copyErr, fmt.Errorf("close temporary kubeconfig directory: %w", closeErr))
+	}
+	if copyErr != nil {
+		return "", nil, errors.Join(copyErr, cleanup())
+	}
+
+	return filepath.Join(dir, dryRunKubeconfigName), cleanup, nil
 }
 
-func copyForDryRun(source, destination string) error {
+func copyForDryRun(source string, destination *os.Root) error {
 	canonical, err := fsutil.EvalCanonicalPath(source)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil
@@ -75,7 +85,7 @@ func copyForDryRun(source, destination string) error {
 		}
 	}
 
-	err = os.WriteFile(destination, data, 0o600)
+	err = destination.WriteFile(dryRunKubeconfigName, data, 0o600)
 	if err != nil {
 		return fmt.Errorf("write temporary kubeconfig: %w", err)
 	}

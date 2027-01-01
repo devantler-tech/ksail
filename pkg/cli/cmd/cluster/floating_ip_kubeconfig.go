@@ -2,6 +2,7 @@ package cluster
 
 import (
 	"context"
+	"fmt"
 	"net/url"
 	"time"
 
@@ -122,7 +123,7 @@ func (o *updateOrchestrator) prepareProvisioner() (clusterprovisioner.Provisione
 	original := o.ctx
 	path, remove, err := kubeconfig.NewDryRunCopy(original.ClusterCfg)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, fmt.Errorf("prepare dry-run kubeconfig: %w", err)
 	}
 
 	cleanup := func() {

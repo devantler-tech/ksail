@@ -61,7 +61,24 @@ func TestNewDryRunCopyKeepsOriginal(t *testing.T) {
 
 	got, err := clientcmd.LoadFromFile(path)
 	require.NoError(t, err)
-	assert.Equal(t, saved.CurrentContext, got.CurrentContext)
+	assertDryRunCopyReferences(t, got, dir, execCommand)
+
+	require.NoError(t, os.WriteFile(path, []byte("refreshed"), 0o600))
+	require.NoError(t, cleanup())
+	assert.NoDirExists(t, filepath.Dir(path))
+
+	root, err := os.OpenRoot(dir)
+	require.NoError(t, err)
+	t.Cleanup(func() { assert.NoError(t, root.Close()) })
+	after, err := root.ReadFile("kubeconfig")
+	require.NoError(t, err)
+	assert.Equal(t, before, after)
+}
+
+func assertDryRunCopyReferences(t *testing.T, got *clientcmdapi.Config, dir, execCommand string) {
+	t.Helper()
+
+	assert.Equal(t, "selected", got.CurrentContext)
 	require.NotNil(t, got.Contexts["selected"])
 	assert.Equal(t, "preview", got.Contexts["selected"].Namespace)
 
@@ -75,12 +92,4 @@ func TestNewDryRunCopyKeepsOriginal(t *testing.T) {
 	assert.Equal(t, filepath.Join(dir, "token"), user.TokenFile)
 	require.NotNil(t, user.Exec)
 	assert.Equal(t, filepath.Join(dir, execCommand), user.Exec.Command)
-
-	require.NoError(t, os.WriteFile(path, []byte("refreshed"), 0o600))
-	require.NoError(t, cleanup())
-	assert.NoDirExists(t, filepath.Dir(path))
-
-	after, err := os.ReadFile(original)
-	require.NoError(t, err)
-	assert.Equal(t, before, after)
 }
