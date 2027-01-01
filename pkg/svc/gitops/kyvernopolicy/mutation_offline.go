@@ -17,6 +17,7 @@ import (
 	"github.com/kyverno/kyverno/pkg/autogen"
 	"github.com/kyverno/kyverno/pkg/engine/policycontext"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apiserver/pkg/admission"
@@ -138,10 +139,9 @@ func asList(value any) []any {
 // sources and are used as they are: only the source that renders a Namespace has the
 // policies and the requester that decide its labels, so it admits them.
 //
-// It returns the resulting Namespaces. One with a mutation that may write labels and
-// could not be evaluated is left out: its labels are unknown, not those in Git. So is one
-// that is rendered more than once and ends up with different labels. warn receives the
-// mutations that could not be evaluated so the caller can name them; it may be nil.
+// It returns Namespaces with fully known labels. Classic validation in this
+// source can also match against declared labels preserved by a bounded mutation.
+// warn receives the mutations that could not be evaluated; it may be nil.
 func (e *Engine) AdmitNamespaces(
 	ctx context.Context,
 	own, imported []map[string]any,
@@ -151,6 +151,7 @@ func (e *Engine) AdmitNamespaces(
 	var admitted []map[string]any
 
 	unknown := map[string]bool{}
+	partial := map[string]labels.Set{}
 
 	for _, doc := range own {
 		name, ok := NamespaceDocumentName(doc)
@@ -178,13 +179,24 @@ func (e *Engine) AdmitNamespaces(
 			}
 		}
 
-		unknown[name] = unknown[name] || state.labelsUnknown || e.unappliedLabelWrite(name)
+		opaque := state.labelsUnknown || e.unappliedLabelWrite(name)
+		unknown[name] = unknown[name] || opaque || len(state.unknownLabelKeys) > 0
+
+		// A repeated Namespace is eligible only for the existing full-label
+		// comparison. Partial matching requires a single rendered declaration.
+		_, repeated := partial[name]
+		partial[name] = nil
+
+		if !repeated && !opaque && len(state.unknownLabelKeys) > 0 {
+			partial[name] = unchangedNamespaceLabels(name, doc, resource.Object, state.unknownLabelKeys)
+		}
 
 		admitted = append(admitted, resource.Object)
 	}
 
 	admitted = slices.Concat(knownNamespaces(admitted, unknown), imported)
 	e.namespaces = namespaceLister(admitted)
+	e.partialNamespaceLabels = partial
 
 	return admitted, nil
 }
@@ -328,7 +340,7 @@ func (e *Engine) namespaceUnknown(
 	single := policyWithAutogenDisabled(policy)
 	single.GetSpec().Rules = []kyvernov1.Rule{rule}
 
-	_, err := e.namespaceLabels(resource, single)
+	_, err := e.namespaceLabels(resource, single, mutationPhase)
 
 	return err != nil
 }
@@ -492,7 +504,7 @@ func (e *Engine) mayMatch(
 	single := policyWithAutogenDisabled(policy)
 	single.GetSpec().Rules = []kyvernov1.Rule{rule}
 
-	namespaceLabels, err := e.namespaceLabels(resource, single)
+	namespaceLabels, err := e.namespaceLabels(resource, single, mutationPhase)
 
 	return matchesDespite(
 		resource, policy, rule, requesterOf(admissionInfo), namespaceLabels,

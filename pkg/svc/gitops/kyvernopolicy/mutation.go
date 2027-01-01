@@ -35,8 +35,10 @@ type mutationState struct {
 	// object may then differ from the cluster's, so a later rule whose result
 	// depends on the object is reported instead of applied.
 	uncertain bool
-	// labelsUnknown is set once such a mutation may write labels.
+	// labelsUnknown is set when the keys a mutation may write cannot be bounded.
 	labelsUnknown bool
+	// unknownLabelKeys records bounded writes from omitted admission rules.
+	unknownLabelKeys map[string]struct{}
 	// failed holds the policies that were reported as failed. None of their
 	// mutations are applied, so they are not evaluated in the second pass either.
 	failed []kyvernov1.PolicyInterface
@@ -49,7 +51,32 @@ func (state *mutationState) leaveOut(policy kyvernov1.PolicyInterface, reported 
 	}
 
 	state.uncertain = true
-	state.labelsUnknown = state.labelsUnknown || unknownLabelWrite(policy, reported)
+	if state.labelsUnknown {
+		return
+	}
+
+	for _, rule := range policy.GetSpec().Rules {
+		if !mayWriteLabels(rule) || !slices.ContainsFunc(reported, func(v Violation) bool {
+			return v.Rule == rule.Name
+		}) {
+			continue
+		}
+
+		keys := fixedLabelKeys(rule)
+		if keys == nil {
+			state.labelsUnknown = true
+
+			return
+		}
+
+		if state.unknownLabelKeys == nil {
+			state.unknownLabelKeys = make(map[string]struct{})
+		}
+
+		for _, key := range keys {
+			state.unknownLabelKeys[key] = struct{}{}
+		}
+	}
 }
 
 // fail records that none of policy's mutations are applied.
@@ -80,10 +107,7 @@ func (e *Engine) mutateAdmission(
 
 		// An unevaluated mutation may have changed the object. A rule known
 		// to be exempt cannot change it.
-		unknownMutation := slices.ContainsFunc(findings, func(finding Violation) bool {
-			return finding.ExemptedBy == ""
-		})
-		if unknownMutation || !apiequality.Semantic.DeepEqual(resource.Object, admitted.Object) {
+		if hasUnevaluatedMutation(findings) || !apiequality.Semantic.DeepEqual(resource.Object, admitted.Object) {
 			reinvokeBefore = index
 		}
 
@@ -113,6 +137,12 @@ func (e *Engine) mutateAdmission(
 	}
 
 	return resource, append(violations, external...), nil
+}
+
+func hasUnevaluatedMutation(findings []Violation) bool {
+	return slices.ContainsFunc(findings, func(finding Violation) bool {
+		return finding.ExemptedBy == ""
+	})
 }
 
 // appendUnnamed adds the findings about rules that violations does not name yet.

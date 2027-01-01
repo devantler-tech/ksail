@@ -37,6 +37,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/runtime"
 	corev1listers "k8s.io/client-go/listers/core/v1"
 	"k8s.io/client-go/tools/cache"
@@ -152,6 +153,9 @@ type Engine struct {
 	config          config.Configuration
 	jp              jmespath.Interface
 	engine          engineapi.Engine
+
+	// partialNamespaceLabels is only for classic selectors in the source validation phase.
+	partialNamespaceLabels map[string]labels.Set
 }
 
 // EngineOption configures offline policy evaluation.
@@ -312,10 +316,9 @@ func (e *Engine) Evaluate(ctx context.Context, doc map[string]any) ([]Violation,
 // EvaluateAs applies admission mutation and validation to doc, simulating its creation
 // by identity, and returns the failing and erroring rules. As in a cluster,
 // the engine applies a namespaced Policy only to documents in its own
-// namespace. A rule that selects on namespace labels, for a document whose
-// Namespace is not among the rendered documents, is evaluated only when the
-// immutable namespace name label determines all its selectors. Otherwise it is
-// Unsupported; the policy's other rules are still evaluated.
+// namespace. With incomplete namespace labels, a rule is evaluated when the
+// known labels determine all its selectors. An undecidable rule is Unsupported
+// and the policy's other rules are still evaluated.
 //
 // identity is who applies doc. Its user name and groups are the request's
 // admission user info, which match and exclude subjects and the
@@ -362,9 +365,14 @@ func (e *Engine) EvaluateAdmission(
 		return nil, nil, err
 	}
 
+	phase := validationPhase
+	if len(e.partialNamespaceLabels[resource.GetNamespace()]) > 0 && !hasUnevaluatedMutation(violations) {
+		phase = validationWithPartialLabels
+	}
+
 	for _, policy := range e.validating {
 		policyContext, unsupported, err := e.admissionPolicyContext(
-			resource, policy, admissionInfo, validationPhase, nil,
+			resource, policy, admissionInfo, phase, nil,
 		)
 		if err != nil {
 			return nil, nil, err
@@ -391,6 +399,8 @@ type admissionPhase uint8
 
 const (
 	validationPhase admissionPhase = iota
+	// A partial selector can only enable validation on a known admission result.
+	validationWithPartialLabels
 	mutationPhase
 )
 
@@ -418,7 +428,11 @@ func (e *Engine) admissionPolicyContext(
 ) (*policycontext.PolicyContext, []Violation, error) {
 	var unsupported []Violation
 
-	namespaceLabels, err := e.namespaceLabels(resource, policy)
+	if phase == validationWithPartialLabels && !allowsPartialNamespaceLabels(policy) {
+		phase = validationPhase
+	}
+
+	namespaceLabels, err := e.namespaceLabels(resource, policy, phase)
 	if apierrors.IsNotFound(err) {
 		var requestInfo kyvernov2.RequestInfo
 		if admissionInfo != nil {
@@ -441,7 +455,7 @@ func (e *Engine) admissionPolicyContext(
 			return nil, unsupported, nil
 		}
 
-		namespaceLabels, err = e.namespaceLabels(resource, policy)
+		namespaceLabels, err = e.namespaceLabels(resource, policy, phase)
 	}
 
 	if err != nil {
@@ -464,29 +478,43 @@ func (e *Engine) admissionPolicyContext(
 }
 
 // namespaceLabels resolves the labels of resource's Namespace when policy selects
-// on them. It returns a NotFound error when policy needs labels of a Namespace
-// that is not among the rendered documents and the immutable name label alone
-// cannot determine all the policy's selectors.
+// on them. It returns a NotFound error when the known labels cannot determine
+// all of the policy's selectors.
 func (e *Engine) namespaceLabels(
 	resource unstructured.Unstructured,
 	policy kyvernov1.PolicyInterface,
+	phase admissionPhase,
 ) (map[string]string, error) {
-	labels, err := engineutils.GetNamespaceSelectorsFromNamespaceLister(
+	namespace := resource.GetNamespace()
+	fullLabels, err := engineutils.GetNamespaceSelectorsFromNamespaceLister(
 		resource.GetKind(),
-		resource.GetNamespace(),
+		namespace,
 		e.namespaces,
 		[]kyvernov1.PolicyInterface{policy},
 		logr.Discard(),
 	)
-	if apierrors.IsNotFound(err) && policyNamespaceSelectorsKnown(policy, resource.GetNamespace()) {
-		return namespaceForMatching(resource.GetNamespace()).Labels, nil
+	if apierrors.IsNotFound(err) {
+		var nameLabel labels.Set
+		if namespace != "" {
+			nameLabel = namespaceForMatching(namespace).Labels
+		}
+
+		if policyNamespaceSelectorsKnown(policy, nameLabel) {
+			return namespaceForMatching(namespace).Labels, nil
+		}
+
+		partial := e.partialNamespaceLabels[namespace]
+		if phase == validationWithPartialLabels && len(partial) > 0 &&
+			policyNamespaceSelectorsKnown(policy, partial) {
+			return partial, nil
+		}
 	}
 
 	if err != nil {
 		return nil, fmt.Errorf("get namespace selectors: %w", err)
 	}
 
-	return labels, nil
+	return fullLabels, nil
 }
 
 // splitOnUnknownNamespace handles a policy whose namespace labels are unknown one
@@ -542,7 +570,7 @@ func (e *Engine) splitOnUnknownNamespace(
 		}
 
 		remaining.GetSpec().Rules = []kyvernov1.Rule{*rule}
-		_, err := e.namespaceLabels(resource, remaining)
+		_, err := e.namespaceLabels(resource, remaining, phase)
 
 		switch {
 		case apierrors.IsNotFound(err):

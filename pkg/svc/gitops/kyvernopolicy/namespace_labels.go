@@ -6,14 +6,24 @@ import (
 	kyvernov1 "github.com/kyverno/kyverno/api/kyverno/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/labels"
 )
 
 // namespaceSelectorKnown reports whether the selector's result is determined by
-// Kubernetes' immutable namespace-name label alone. Other labels are unknown,
-// not absent. A false name requirement decides an AND selector even when other
-// requirements are unknown; a true name requirement does not.
+// Kubernetes' immutable namespace-name label alone.
 func namespaceSelectorKnown(selector *metav1.LabelSelector, namespace string) bool {
+	var known labels.Set
+	if namespace != "" {
+		known = namespaceForMatching(namespace).Labels
+	}
+
+	return selectorKnown(selector, known)
+}
+
+// selectorKnown treats keys missing from known as unknown. A false requirement
+// on a known key decides an AND selector even when other keys are unknown.
+func selectorKnown(selector *metav1.LabelSelector, known labels.Set) bool {
 	if selector == nil {
 		return true
 	}
@@ -28,11 +38,10 @@ func namespaceSelectorKnown(selector *metav1.LabelSelector, namespace string) bo
 		return false
 	}
 
-	known := labels.Set{corev1.LabelMetadataName: namespace}
 	unknown := false
 
 	for _, requirement := range requirements {
-		if namespace == "" || requirement.Key() != corev1.LabelMetadataName {
+		if !known.Has(requirement.Key()) {
 			unknown = true
 
 			continue
@@ -69,7 +78,7 @@ func namespaceSelectorExcludes(selector *metav1.LabelSelector, namespace string)
 
 // policyNamespaceSelectorsKnown requires every selector to be decidable before
 // passing partial labels to Kyverno, including exclusions and action overrides.
-func policyNamespaceSelectorsKnown(policy kyvernov1.PolicyInterface, namespace string) bool {
+func policyNamespaceSelectorsKnown(policy kyvernov1.PolicyInterface, known labels.Set) bool {
 	spec := policy.GetSpec()
 	selectors := overrideNamespaceSelectors(spec.ValidationFailureActionOverrides)
 
@@ -84,7 +93,46 @@ func policyNamespaceSelectorsKnown(policy kyvernov1.PolicyInterface, namespace s
 	}
 
 	return !slices.ContainsFunc(selectors, func(selector *metav1.LabelSelector) bool {
-		return !namespaceSelectorKnown(selector, namespace)
+		return !selectorKnown(selector, known)
+	})
+}
+
+// unchangedNamespaceLabels keeps declared labels that survive the mutations
+// applied offline and are outside the writes of the omitted mutations.
+func unchangedNamespaceLabels(
+	name string, rendered, admitted map[string]any, unknownKeys map[string]struct{},
+) labels.Set {
+	declared, _, renderErr := unstructured.NestedStringMap(rendered, metadataField, labelsField)
+	current, _, admitErr := unstructured.NestedStringMap(admitted, metadataField, labelsField)
+	if renderErr != nil || admitErr != nil {
+		return nil
+	}
+
+	known := labels.Set{}
+	for key, value := range declared {
+		_, unknown := unknownKeys[key]
+		if currentValue, present := current[key]; !unknown && present && currentValue == value {
+			known[key] = value
+		}
+	}
+
+	if len(known) > 0 {
+		known[corev1.LabelMetadataName] = name
+	}
+
+	return known
+}
+
+// allowsPartialNamespaceLabels keeps CEL evaluation on the existing namespace
+// context path. Partial labels only establish the outcomes of classic selectors.
+func allowsPartialNamespaceLabels(policy kyvernov1.PolicyInterface) bool {
+	spec := policy.GetSpec()
+	if len(spec.GetMatchConditions()) > 0 {
+		return false
+	}
+
+	return !slices.ContainsFunc(spec.Rules, func(rule kyvernov1.Rule) bool {
+		return len(rule.CELPreconditions) > 0 || (rule.Validation != nil && rule.Validation.CEL != nil)
 	})
 }
 
