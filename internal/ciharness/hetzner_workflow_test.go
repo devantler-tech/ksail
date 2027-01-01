@@ -534,7 +534,7 @@ func TestHetznerCleanupVerifiesTheProjectIsEmpty(t *testing.T) {
 	workflow := readCIWorkflow(t, ".github/workflows/system-test-hetzner.yaml")
 	cleanup, found := workflow.Jobs["cleanup"]
 	require.True(t, found, "workflow-level fallback cleanup is missing")
-	assert.ElementsMatch(t, []string{"system-test", "verify-project-free"}, cleanup.Needs)
+	assert.ElementsMatch(t, []string{"system-test", "server-replacement-trial", "verify-project-free"}, cleanup.Needs)
 	assert.False(t, cleanup.ContinueOnError)
 	require.NotEmpty(t, cleanup.Steps)
 
