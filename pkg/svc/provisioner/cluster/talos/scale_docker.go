@@ -621,14 +621,14 @@ func availableDockerNodeIndices(
 	creationPrefix := clusterName + "-" + RoleControlPlane + "-"
 	names := make([]string, len(containers))
 
-	for i, ctr := range containers {
+	for index, ctr := range containers {
 		name := containerName(ctr)
 		suffix, created := strings.CutPrefix(name, creationPrefix)
 		if role == RoleControlPlane && created {
 			name = prefix + suffix
 		}
 
-		names[i] = name
+		names[index] = name
 	}
 
 	// availableNodeIndices returns 1-based suffixes; dockerNodeName and

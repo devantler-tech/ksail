@@ -351,12 +351,15 @@ func TestAddDockerNodes_ContainerStartFails_CleansUp(t *testing.T) {
 
 					return startCtx.Err()
 				}).Once()
+
+			var callerErr, cleanupContextErr error
+
 			client.EXPECT().ContainerRemove(mock.Anything, "created-id", container.RemoveOptions{
 				Force:         true,
 				RemoveVolumes: true,
 			}).Run(func(cleanupCtx context.Context, _ string, _ container.RemoveOptions) {
-				assert.ErrorIs(t, ctx.Err(), context.Canceled)
-				assert.NoError(t, cleanupCtx.Err())
+				callerErr = ctx.Err()
+				cleanupContextErr = cleanupCtx.Err()
 
 				deadline, bounded := cleanupCtx.Deadline()
 				assert.True(t, bounded)
@@ -367,6 +370,8 @@ func TestAddDockerNodes_ContainerStartFails_CleansUp(t *testing.T) {
 			err := newScaleProvisioner(t, client).AddDockerNodesForTest(
 				ctx, "scale-cluster", talosprovisioner.RoleControlPlane, 1, result,
 			)
+			require.ErrorIs(t, callerErr, context.Canceled)
+			require.NoError(t, cleanupContextErr)
 			require.ErrorIs(t, err, context.Canceled)
 			require.ErrorContains(t, err, "failed to start container")
 
