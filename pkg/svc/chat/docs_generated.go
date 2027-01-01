@@ -8994,6 +8994,8 @@ func generatedDocumentation() string {
 		"\n",
 		"KSail configures the same ordered schema locations and strictness for typed substitution and validation. In the default `additional` mode, built-in Kubernetes schemas take precedence, followed by supplied locations and then the CRD catalogue. Custom resources skip the built-in Kubernetes schemas, which never contain them. That covers every API group with a dot in its name that does not end in `.k8s.io`. In `only` mode, both passes receive the supplied locations without implicit registries.\n",
 		"\n",
+		"During ordinary validation, a schema download timeout skips further downloads from that server at the affected location for the rest of the run. Validation can still try a later location on the same server.\n",
+		"\n",
 		"Placeholder inference reads remote schemas only from kubeconform's disk cache; supplied local directories and path templates are read directly. If an earlier remote schema is uncached, inference can fall through to a later local schema while validation downloads and uses the earlier remote schema. This can cause misleading type errors. Use `--refresh-schemas` to fetch the selected schemas before inference when both passes must use the same schema precedence.\n",
 		"\n",
 		"Schema files are looked up from the OS user cache directory (for example `~/.cache/ksail/kubeconform/`), or from `${TMPDIR}/ksail/kubeconform` when the user cache directory is unavailable (such as in some CI environments).\n",
