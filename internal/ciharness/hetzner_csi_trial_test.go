@@ -15,8 +15,9 @@ func TestHetznerCSIProbeRunsBeforeCleanup(t *testing.T) {
 	t.Parallel()
 
 	const (
-		flag  = "HETZNER_CSI_STORAGE_TEST"
-		check = "🧪 Verify Hetzner CSI storage"
+		flag               = "HETZNER_CSI_STORAGE_TEST"
+		check              = "🧪 Verify Hetzner CSI storage"
+		nestedStorageInput = "cleanup-nested-storage"
 	)
 
 	action := readCompositeAction(t, systemTestActionPath)
@@ -43,13 +44,29 @@ func TestHetznerCSIProbeRunsBeforeCleanup(t *testing.T) {
 	assert.Equal(t, "${{ always() }}", dispatch.If)
 	assert.Equal(t, "$/.github/actions/cleanup-hetzner", dispatch.Uses)
 	assert.Contains(t, dispatch.With["cleanup-csi-storage"], "inputs.verify_csi_storage")
+	assert.Equal(t,
+		"${{ needs.verify-project-free.result == 'success' && "+
+			"(github.event_name == 'schedule' || inputs.nested_provider_trial) && 'true' || 'false' }}",
+		dispatch.With[nestedStorageInput])
 	assert.Equal(t, "${{ secrets.HCLOUD_TOKEN }}", dispatch.Env["HCLOUD_TOKEN"])
+	assert.Equal(t, len(cleanup.Steps)-2, harnessStepIndex(t, cleanup.Steps, dispatch.Name))
+
+	nestedOptIns := 0
 
 	for _, step := range cleanup.Steps {
 		if step.Name != dispatch.Name {
 			assert.NotContains(t, step.With, "cleanup-csi-storage")
 		}
+
+		if _, enabled := step.With[nestedStorageInput]; enabled {
+			nestedOptIns++
+			assert.Equal(t, dispatch.Name, step.Name)
+		}
+
+		assert.NotContains(t, step.Run, "cleanup-nested")
 	}
+
+	assert.Equal(t, 1, nestedOptIns)
 }
 
 func TestHetznerCSIFallbackRunsAfterClusterCleanupFails(t *testing.T) {
@@ -57,10 +74,33 @@ func TestHetznerCSIFallbackRunsAfterClusterCleanupFails(t *testing.T) {
 
 	action := readCompositeAction(t, ".github/actions/cleanup-hetzner/action.yaml")
 	require.Equal(t, "false", action.Inputs["cleanup-csi-storage"].Default)
+	require.Equal(t, "false", action.Inputs["cleanup-nested-storage"].Default)
 
 	step := findHarnessStep(t, action.Runs.Steps, "🧹 Cleanup all KSail-owned Hetzner resources")
 	require.Equal(t, "always()", step.If)
 	require.Equal(t, "${{ inputs.cleanup-csi-storage }}", step.Env["CLEANUP_CSI_STORAGE"])
+	require.Equal(t, "${{ inputs.cleanup-nested-storage }}", step.Env["CLEANUP_NESTED_STORAGE"])
+
+	for _, trial := range []struct {
+		name        string
+		smoke       string
+		nested      string
+		expectTrace string
+	}{
+		{name: "smoke only", smoke: "true", nested: "false", expectTrace: "cluster\nvolume cleanup\n"},
+		{name: "nested only", smoke: "false", nested: "true", expectTrace: "cluster\nvolume cleanup-nested\n"},
+		{name: "both", smoke: "true", nested: "true", expectTrace: "cluster\nvolume cleanup\nvolume cleanup-nested\n"},
+	} {
+		t.Run(trial.name, func(t *testing.T) {
+			t.Parallel()
+
+			assertHetznerCSIFallbackCalls(t, step.Run, trial.smoke, trial.nested, trial.expectTrace)
+		})
+	}
+}
+
+func assertHetznerCSIFallbackCalls(t *testing.T, script, smoke, nested, expectTrace string) {
+	t.Helper()
 
 	temp := t.TempDir()
 	files, err := os.OpenRoot(temp)
@@ -69,17 +109,20 @@ func TestHetznerCSIFallbackRunsAfterClusterCleanupFails(t *testing.T) {
 
 	require.NoError(t, files.Mkdir("cleanup-hetzner", 0o700))
 	require.NoError(t, files.Mkdir("ksail-system-test", 0o700))
-	require.NoError(t, files.WriteFile("cleanup-step.sh", []byte(step.Run), 0o600))
+	require.NoError(t, files.WriteFile("cleanup-step.sh", []byte(script), 0o600))
 	require.NoError(t, files.WriteFile("cleanup-hetzner/cleanup-hetzner.sh",
 		[]byte("echo cluster >> calls\nexit 7\n"), 0o600))
 	require.NoError(t, files.WriteFile("ksail-system-test/verify-hetzner-csi-storage.sh",
 		[]byte("echo \"volume $1\" >> calls\n"), 0o600))
+	writeExecutableStub(t, filepath.Join(temp, "timeout"), "#!/bin/sh\nshift 3\nexec \"$@\"\n")
 
 	command := exec.CommandContext(t.Context(), "bash", "cleanup-step.sh")
 	command.Dir = temp
 	command.Env = append(os.Environ(),
 		"GITHUB_ACTION_PATH="+filepath.Join(temp, "cleanup-hetzner"),
-		"CLEANUP_CSI_STORAGE=true",
+		"PATH="+temp+string(os.PathListSeparator)+os.Getenv("PATH"),
+		"CLEANUP_CSI_STORAGE="+smoke,
+		"CLEANUP_NESTED_STORAGE="+nested,
 	)
 	output, err := command.CombinedOutput()
 
@@ -90,7 +133,7 @@ func TestHetznerCSIFallbackRunsAfterClusterCleanupFails(t *testing.T) {
 
 	trace, err := files.ReadFile("calls")
 	require.NoError(t, err)
-	assert.Equal(t, "cluster\nvolume cleanup\n", string(trace))
+	assert.Equal(t, expectTrace, string(trace))
 }
 
 const hetznerCSIProbeKubectl = `#!/usr/bin/env bash

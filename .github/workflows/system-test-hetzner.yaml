@@ -735,16 +735,11 @@ jobs:
         with:
           label-selector: "ksail.cluster.name=st-hetzner-dispatch-${{ github.run_id }}"
           cleanup-csi-storage: ${{ inputs.verify_csi_storage && 'true' || 'false' }}
+          cleanup-nested-storage: >-
+            ${{ needs.verify-project-free.result == 'success' &&
+            (github.event_name == 'schedule' || inputs.nested_provider_trial) && 'true' || 'false' }}
         env:
           HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN }}
-
-      - name: 🧹 Reclaim the workflow run's nested CSI volumes
-        if: ${{ always() && needs.verify-project-free.result == 'success' && (github.event_name == 'schedule' || inputs.nested_provider_trial) }}
-        shell: bash
-        timeout-minutes: 7
-        env:
-          HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN }}
-        run: bash .github/actions/ksail-system-test/verify-hetzner-csi-storage.sh cleanup-nested
 
       # Only a successfully admitted run can account for what remains in the shared project.
       - name: 🔎 Verify the project is empty after cleanup
