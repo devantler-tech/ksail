@@ -286,18 +286,7 @@ func (p *Provisioner) detectRoleMachineConfigDrift(
 	role string,
 ) ([]clusterupdate.Change, error) {
 	if p.dockerMirrorConfigChanged(running, role) {
-		return []clusterupdate.Change{
-			{
-				Field:    "machine.registries.mirrors",
-				OldValue: "running configuration",
-				NewValue: "project configuration",
-				Category: clusterupdate.ChangeCategoryRecreateRequired,
-				Reason: fmt.Sprintf(
-					"Recreate the Talos Docker cluster to apply registry mirror changes to %s nodes",
-					role,
-				),
-			},
-		}, nil
+		return []clusterupdate.Change{dockerMirrorRecreateChange(role)}, nil
 	}
 
 	desired, err := p.buildDesiredNodeConfig(running, secretsSource, role)
@@ -347,6 +336,19 @@ func (p *Provisioner) detectRoleMachineConfigDrift(
 	}
 
 	return changes, nil
+}
+
+func dockerMirrorRecreateChange(role string) clusterupdate.Change {
+	return clusterupdate.Change{
+		Field:    "machine.registries.mirrors",
+		OldValue: "running configuration",
+		NewValue: "project configuration",
+		Category: clusterupdate.ChangeCategoryRecreateRequired,
+		Reason: fmt.Sprintf(
+			"Recreate the Talos Docker cluster to apply registry mirror changes to %s nodes",
+			role,
+		),
+	}
 }
 
 // settingsAfterKubernetesUpgrade returns the settings that still differ once the pinned
