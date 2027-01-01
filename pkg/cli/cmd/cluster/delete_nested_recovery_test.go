@@ -415,37 +415,7 @@ func (host *nestedDeleteHostFixture) serve(
 		return
 	}
 
-	var response any
-
-	switch request.URL.Path {
-	case "/api/v1/namespaces/" + host.namespace:
-		response = host.childNamespaceResponse(writer, request.Method)
-	case "/api/v1/namespaces/vcluster-nested":
-		if host.unowned.Load() {
-			response = corev1.Namespace{Name: "vcluster-nested"}
-		}
-	case "/api/v1/namespaces/kube-system":
-		uid := types.UID("host-uid")
-		if host.replaced.Load() {
-			uid = "replacement-host-uid"
-		}
-
-		response = corev1.Namespace{
-			Name: "kube-system", UID: uid,
-		}
-	case "/api/v1/namespaces/" + host.namespace + "/secrets/" + host.contextName + "-kubeconfig":
-		if !host.secretUnavailable.Load() {
-			response = corev1.Secret{Data: map[string][]byte{"kubeconfig.yaml": secretData}}
-		}
-	case admissionV1Path + "validatingadmissionpolicies/" + nestedK3kGuardName:
-		response = host.guardResponse(
-			writer, request.Method, "validatingadmissionpolicies", host.guardPolicyPresent.Load(),
-		)
-	case admissionV1Path + "validatingadmissionpolicybindings/" + nestedK3kGuardName:
-		response = host.guardResponse(
-			writer, request.Method, "validatingadmissionpolicybindings", host.guardBindingPresent.Load(),
-		)
-	}
+	response := host.resourceResponse(writer, request, secretData)
 
 	if response == nil {
 		writer.WriteHeader(http.StatusNotFound)
@@ -455,6 +425,44 @@ func (host *nestedDeleteHostFixture) serve(
 	}
 
 	assert.NoError(t, json.NewEncoder(writer).Encode(response))
+}
+
+func (host *nestedDeleteHostFixture) resourceResponse(
+	writer http.ResponseWriter,
+	request *http.Request,
+	secretData []byte,
+) any {
+	switch request.URL.Path {
+	case "/api/v1/namespaces/" + host.namespace:
+		return host.childNamespaceResponse(writer, request.Method)
+	case "/api/v1/namespaces/vcluster-nested":
+		if host.unowned.Load() {
+			return corev1.Namespace{Name: "vcluster-nested"}
+		}
+	case "/api/v1/namespaces/kube-system":
+		uid := types.UID("host-uid")
+		if host.replaced.Load() {
+			uid = "replacement-host-uid"
+		}
+
+		return corev1.Namespace{
+			Name: "kube-system", UID: uid,
+		}
+	case "/api/v1/namespaces/" + host.namespace + "/secrets/" + host.contextName + "-kubeconfig":
+		if !host.secretUnavailable.Load() {
+			return corev1.Secret{Data: map[string][]byte{"kubeconfig.yaml": secretData}}
+		}
+	case admissionV1Path + "validatingadmissionpolicies/" + nestedK3kGuardName:
+		return host.guardResponse(
+			writer, request.Method, "validatingadmissionpolicies", host.guardPolicyPresent.Load(),
+		)
+	case admissionV1Path + "validatingadmissionpolicybindings/" + nestedK3kGuardName:
+		return host.guardResponse(
+			writer, request.Method, "validatingadmissionpolicybindings", host.guardBindingPresent.Load(),
+		)
+	}
+
+	return nil
 }
 
 func (host *nestedDeleteHostFixture) guardResponse(

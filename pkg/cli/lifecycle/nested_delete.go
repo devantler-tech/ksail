@@ -348,16 +348,7 @@ func (p *kubernetesCleanupProvisioner) recoverAbsentNestedDelete(
 			return err
 		}
 
-		live, err := p.nestedDeleteTargetIsLive(ctx)
-		if err != nil {
-			return err
-		}
-
-		if live {
-			return errNestedDeleteTargetChanged
-		}
-
-		err = p.verifyNestedDeleteHost(ctx, receipt)
+		err = p.recheckAbsentNestedDelete(ctx, receipt)
 		if err != nil {
 			return err
 		}
@@ -371,6 +362,22 @@ func (p *kubernetesCleanupProvisioner) recoverAbsentNestedDelete(
 	}
 
 	return finishNestedDelete(ctx, p.clusterName, receipt)
+}
+
+func (p *kubernetesCleanupProvisioner) recheckAbsentNestedDelete(
+	ctx context.Context,
+	receipt *state.NestedDeleteReceipt,
+) error {
+	live, err := p.nestedDeleteTargetIsLive(ctx)
+	if err != nil {
+		return err
+	}
+
+	if live {
+		return errNestedDeleteTargetChanged
+	}
+
+	return p.verifyNestedDeleteHost(ctx, receipt)
 }
 
 func finishNestedDelete(
