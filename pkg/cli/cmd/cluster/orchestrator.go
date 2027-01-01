@@ -19,6 +19,7 @@ import (
 	"github.com/devantler-tech/ksail/v7/pkg/cli/setup/mirrorregistry"
 	argocdclient "github.com/devantler-tech/ksail/v7/pkg/client/argocd"
 	docker "github.com/devantler-tech/ksail/v7/pkg/client/docker"
+	fluxclient "github.com/devantler-tech/ksail/v7/pkg/client/flux"
 	ksailconfigmanager "github.com/devantler-tech/ksail/v7/pkg/fsutil/configmanager/ksail"
 	"github.com/devantler-tech/ksail/v7/pkg/k8s"
 	"github.com/devantler-tech/ksail/v7/pkg/notify"
@@ -1970,8 +1971,10 @@ func applyDistributionSpecOverrides(spec *v1alpha1.ClusterSpec) {
 }
 
 type workloadSync struct {
-	ref    string
-	exists bool
+	ref              string
+	exists           bool
+	fluxOCISource    string
+	fluxOCISourceURL string
 }
 
 // checkWorkloadTagDrift compares the live sync ref with the configured tag.
@@ -2006,6 +2009,32 @@ func checkWorkloadTagDrift(
 	if sync.exists && sync.ref != "" {
 		desiredTag := fluxinstaller.ResolveDesiredTag(ctx.ClusterCfg)
 		diffEngine.CheckWorkloadTag(sync.ref, desiredTag, gitOpsEngine, diff)
+
+		if installedEngine == v1alpha1.GitOpsEngineFlux && sync.ref == desiredTag {
+			warnMissingFluxArtifact(cmd, ctx, sync)
+		}
+	}
+}
+
+func warnMissingFluxArtifact(cmd *cobra.Command, ctx *localregistry.Context, sync workloadSync) {
+	if sync.fluxOCISourceURL == "" {
+		return
+	}
+
+	missing, _ := queryLiveDrift(cmd, ctx,
+		"Flux workload artifact", "read Flux workload artifact status",
+		func(goCtx context.Context, kubeconfigPath, kubeContext string) (bool, error) {
+			client, err := fluxclient.NewReconciler(kubeconfigPath, kubeContext)
+			if err != nil {
+				return false, err
+			}
+
+			return client.OCIArtifactMissing(goCtx, sync.fluxOCISource, sync.fluxOCISourceURL, sync.ref)
+		},
+	)
+	if missing {
+		notify.Warningf(cmd.ErrOrStderr(), "Flux cannot find the configured workload artifact (tag %q). "+
+			"Restore it through its publisher, then run 'ksail workload reconcile'.", sync.ref)
 	}
 }
 
@@ -2205,7 +2234,15 @@ func readWorkloadSync(
 			return workloadSync{}, nil
 		}
 
-		return workloadSync{ref: instance.Spec.Sync.Ref, exists: true}, nil
+		configured := instance.Spec.Sync
+		sync := workloadSync{ref: configured.Ref, exists: true}
+
+		if configured.Kind == "OCIRepository" {
+			sync.fluxOCISource = configured.Name
+			sync.fluxOCISourceURL = configured.URL
+		}
+
+		return sync, nil
 	}
 
 	mgr, err := argocdclient.NewManagerFromKubeconfig(kubeconfigPath, kubeContext)
