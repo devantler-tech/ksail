@@ -509,7 +509,8 @@ func auditCheckoutTree(ctx context.Context, root, dir, witness string) error {
 	revision := "HEAD:" + dir
 
 	//nolint:gosec // G204: fixed Git command and audited directory.
-	output, err := exec.CommandContext(ctx, "git", "-C", root, "rev-parse", "--verify", revision).Output()
+	output, err := exec.CommandContext(ctx, "git", "-C", root, "rev-parse", "--verify", revision).
+		Output()
 	if err != nil {
 		var exitErr *exec.ExitError
 		if errors.As(err, &exitErr) && len(exitErr.Stderr) > 0 {
@@ -523,7 +524,10 @@ func auditCheckoutTree(ctx context.Context, root, dir, witness string) error {
 	if tree != witness {
 		return fmt.Errorf(
 			"%w: %s has observed tree %s, expected audited tree %s. See CONTRIBUTING.md#web-ui-dependency-updates",
-			errCheckoutTree, revision, tree, witness,
+			errCheckoutTree,
+			revision,
+			tree,
+			witness,
 		)
 	}
 
@@ -579,7 +583,8 @@ func TestAuditCheckoutTreeReportsGitReadFailure(t *testing.T) {
 	}
 
 	stderr := strings.TrimSpace(string(exitErr.Stderr))
-	if stderr == "" || !strings.Contains(err.Error(), stderr) || !strings.Contains(err.Error(), "HEAD:web/ui") {
+	if stderr == "" || !strings.Contains(err.Error(), stderr) ||
+		!strings.Contains(err.Error(), "HEAD:web/ui") {
 		t.Errorf("read failure must report the tree reference and Git diagnostic: %v", err)
 	}
 }
