@@ -139,3 +139,34 @@ func TestValidateKyvernoDefaultPassesCompliantSource(t *testing.T) {
 	_, err := runValidate(t, source)
 	require.NoError(t, err, "a document that satisfies the policy must pass the default check")
 }
+
+//nolint:paralleltest // t.Chdir cannot be combined with t.Parallel.
+func TestValidateKyvernoReportsMissingKustomization(t *testing.T) {
+	source := writeKyvernoKustomization(t, requireTeamLabelPolicy("Enforce"), false)
+	require.NoError(t, os.Remove(filepath.Join(source, "kustomization.yaml")))
+
+	writePolicyEngineConfig(t, "Kyverno")
+
+	args := []string{
+		source, "--schema-location-mode", "only", "--schema-location", t.TempDir(),
+	}
+
+	const advice = "add a kustomization.yaml to evaluate Kyverno policies"
+
+	t.Run("explicitly enabled", func(t *testing.T) {
+		_, err := runValidate(t, append(args, "--kyverno-policies")...)
+		require.ErrorContains(t, err, advice)
+	})
+
+	t.Run("enabled by configuration", func(t *testing.T) {
+		out, err := runValidate(t, args...)
+		require.NoError(t, err)
+		assert.Contains(t, out, advice)
+	})
+
+	t.Run("explicitly disabled", func(t *testing.T) {
+		out, err := runValidate(t, append(args, "--kyverno-policies=false")...)
+		require.NoError(t, err)
+		assert.NotContains(t, out, advice)
+	})
+}

@@ -13,8 +13,13 @@ import (
 	"github.com/spf13/cobra"
 )
 
+var errKyvernoKustomizationRequired = errors.New(
+	"no kustomizations found (add a kustomization.yaml to evaluate Kyverno policies)",
+)
+
 // runTree checks the kustomizations of a directory, if it has any, and warns about
-// the Flux variables in yamlFiles and elsewhere that this does not check.
+// the Flux variables in yamlFiles and elsewhere that this does not check. An
+// enabled Kyverno check also reports when there is no kustomization to evaluate.
 func (v *kustomizationValidator) runTree(
 	ctx context.Context,
 	cmd *cobra.Command,
@@ -26,11 +31,27 @@ func (v *kustomizationValidator) runTree(
 
 	if len(kustomizations) > 0 || v.coverage != nil {
 		err = v.run(ctx, cmd, kustomizations, progressOpts)
+	} else if v.kyverno {
+		err = reportMissingKyvernoKustomization(cmd)
 	}
 
 	v.warnUncheckedFluxVariables(cmd, yamlFiles)
 
 	return err
+}
+
+func reportMissingKyvernoKustomization(cmd *cobra.Command) error {
+	if cmd.Flags().Changed(kyvernoPoliciesFlagName) {
+		return errKyvernoKustomizationRequired
+	}
+
+	notify.WriteMessage(notify.Message{
+		Type:    notify.WarningType,
+		Content: errKyvernoKustomizationRequired.Error(),
+		Writer:  cmd.OutOrStdout(),
+	})
+
+	return nil
 }
 
 // run builds every kustomization directory in parallel, decides from those

@@ -370,3 +370,57 @@ func TestLinkedFoldersAsRoot(t *testing.T) {
 		}
 	}
 }
+
+// TestGiveFolderAsRoot needs root, like TestFilesWrittenAsRoot.
+func TestGiveFolderAsRoot(t *testing.T) {
+	if os.Geteuid() != 0 {
+		t.Skip("needs root")
+	}
+
+	t.Setenv("SUDO_UID", "1000")
+
+	home, system := t.TempDir(), t.TempDir()
+	require.NoError(t, os.Chown(home, 1000, 1000))
+	require.NoError(t, os.WriteFile(filepath.Join(home, ".profile"), nil, 0o600))
+
+	// Made by a library, together with the folders around it.
+	state := filepath.Join(home, ".local", "state")
+	made := filepath.Join(state, "k9s")
+	require.NoError(t, os.MkdirAll(filepath.Join(made, "clusters"), 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(made, "clusters", "log"), nil, 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(made, "theirs"), nil, 0o600))
+	require.NoError(t, os.Chown(filepath.Join(made, "theirs"), 1001, 1001))
+
+	fsutil.GiveFolder(made)
+
+	for _, path := range []string{
+		filepath.Join(home, ".local"), state, made,
+		filepath.Join(made, "clusters"), filepath.Join(made, "clusters", "log"),
+	} {
+		assertOwnedBy(t, 1000, path)
+	}
+
+	assertOwnedBy(t, 1001, filepath.Join(made, "theirs"))
+
+	// A folder of root that also holds something else stays as it is.
+	kept := filepath.Join(home, "kept")
+	require.NoError(t, os.MkdirAll(filepath.Join(kept, "k9s"), 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(kept, "secret"), nil, 0o600))
+	fsutil.GiveFolder(filepath.Join(kept, "k9s"))
+	assertOwnedBy(t, 0, kept)
+	assertOwnedBy(t, 0, filepath.Join(kept, "k9s"))
+
+	// So does a folder that holds only something else, because the library wrote in another place.
+	unrelated := filepath.Join(home, "unrelated")
+	require.NoError(t, os.MkdirAll(filepath.Join(unrelated, "other"), 0o700))
+	fsutil.GiveFolder(filepath.Join(unrelated, "k9s"))
+	assertOwnedBy(t, 0, unrelated)
+	assertOwnedBy(t, 0, filepath.Join(unrelated, "other"))
+
+	// So does everything outside the folders of the user.
+	outside := filepath.Join(system, "state", "k9s")
+	require.NoError(t, os.MkdirAll(outside, 0o700))
+	fsutil.GiveFolder(outside)
+	assertOwnedBy(t, 0, filepath.Dir(outside))
+	assertOwnedBy(t, 0, outside)
+}

@@ -68,6 +68,8 @@ kubectl get pods -n kube-system
 ksail cluster delete
 ```
 
+For Talos clusters with autoscaling, KSail waits for its own servers to disappear before deleting servers in the configured pools. If a server deletion fails, KSail keeps the network so you can retry the cleanup.
+
 > [!WARNING]
 > This permanently deletes the cluster's servers and associated resources. Check the Hetzner Cloud Console for any resources you chose to keep, such as a retained snapshot, which can still incur charges.
 

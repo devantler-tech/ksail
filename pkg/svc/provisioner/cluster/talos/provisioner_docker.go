@@ -5,11 +5,13 @@ import (
 	"fmt"
 	"net"
 	"net/netip"
+	"path/filepath"
 	"slices"
 	"time"
 
 	docker "github.com/devantler-tech/ksail/v7/pkg/client/docker"
 	"github.com/devantler-tech/ksail/v7/pkg/client/netretry"
+	"github.com/devantler-tech/ksail/v7/pkg/fsutil"
 	dockerprovider "github.com/devantler-tech/ksail/v7/pkg/svc/provider/docker"
 	"github.com/devantler-tech/ksail/v7/pkg/svc/provisioner/cluster/clustererr"
 	"github.com/docker/docker/api/types/container"
@@ -494,6 +496,10 @@ func (p *Provisioner) provisionCluster(
 		provision.WithLogWriter(p.logWriter),
 		provision.WithTalosConfig(configBundle.TalosConfig()),
 	)
+
+	// The library writes its record of the cluster itself, also when it fails halfway.
+	fsutil.GiveFolder(filepath.Join(clusterRequest.StateDirectory, clusterName))
+
 	if err != nil {
 		return nil, fmt.Errorf("failed to create cluster: %w", err)
 	}

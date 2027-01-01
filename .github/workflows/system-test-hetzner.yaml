@@ -814,6 +814,17 @@ jobs:
         env:
           HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN }}
 
+      # Only a successfully admitted run can account for what remains in the shared project.
+      - name: 🔎 Verify the project is empty after cleanup
+        if: ${{ always() && needs.verify-project-free.result == 'success' }}
+        shell: bash
+        timeout-minutes: 7
+        env:
+          HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN }}
+        run: |
+          timeout --signal=TERM --kill-after=5s 360s \
+            bash .github/scripts/verify-hetzner-absence.sh
+
   # A scheduled run is often red because of a test, so a failed clean-up would go unseen while
   # servers keep costing money. Whoever starts a run by hand looks at it.
   report-failed-cleanup:

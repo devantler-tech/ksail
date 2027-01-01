@@ -6,12 +6,16 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/devantler-tech/ksail/v7/pkg/client/oci"
 	"github.com/google/go-containerregistry/pkg/name"
 	"github.com/google/go-containerregistry/pkg/registry"
 	"github.com/google/go-containerregistry/pkg/v1/random"
 	"github.com/google/go-containerregistry/pkg/v1/remote"
+	"github.com/google/go-containerregistry/pkg/v1/remote/transport"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
@@ -54,4 +58,37 @@ func TestPushWithRetry_UploadedBlobUnknownIsRetried(t *testing.T) {
 
 	_, err = remote.Head(ref)
 	require.NoError(t, err, "the pushed image must be readable afterwards")
+}
+
+func TestPushWithRetry_PersistentUploadedBlobUnknownExhaustsAttempts(t *testing.T) {
+	t.Parallel()
+
+	synctest.Test(t, func(t *testing.T) {
+		request, err := http.NewRequestWithContext(t.Context(), http.MethodPut, manifestPutURL, nil)
+		require.NoError(t, err)
+
+		registryErr := &transport.Error{
+			StatusCode: http.StatusNotFound,
+			Request:    request,
+			Errors: []transport.Diagnostic{{
+				Code:    transport.ManifestBlobUnknownErrorCode,
+				Message: "blob unknown to registry",
+			}},
+		}
+
+		var callCount atomic.Int32
+
+		push := mockPushFn(&callCount, []error{registryErr})
+		ref, err := name.ParseReference("ghcr.io/org/repo:latest")
+		require.NoError(t, err)
+
+		started := time.Now()
+		err = oci.PushWithRetry(t.Context(), ref, nil, nil, push)
+
+		require.ErrorIs(t, err, registryErr)
+		assert.Contains(t, err.Error(), "push failed after 3 attempts")
+		assert.Contains(t, err.Error(), "MANIFEST_BLOB_UNKNOWN: blob unknown to registry")
+		assert.Equal(t, int32(3), callCount.Load())
+		assert.Equal(t, (2+4)*time.Second, time.Since(started))
+	})
 }

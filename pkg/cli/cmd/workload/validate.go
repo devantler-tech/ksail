@@ -881,6 +881,13 @@ func validatePath(
 
 	// If it's a file, validate it directly
 	if !info.IsDir() {
+		if kyvernoPolicies && cmd.Flags().Changed(kyvernoPoliciesFlagName) && isYAMLFile(path) {
+			notify.Warningf(
+				cmd.ErrOrStderr(),
+				"Kyverno policy evaluation was skipped. Validate a directory containing a kustomization.",
+			)
+		}
+
 		rootDir := filepath.Dir(path)
 
 		return validateFile(ctx, cmd, rootDir, path, kubeconformClient, opts, engine)

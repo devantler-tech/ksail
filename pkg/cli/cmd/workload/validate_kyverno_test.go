@@ -208,18 +208,48 @@ func TestValidateKyvernoAPICallResponsesUnusedIsNotLoaded(t *testing.T) {
 
 	dir := writeKyvernoKustomization(t, requireTeamLabelPolicy("Enforce"), true)
 	missing := filepath.Join(t.TempDir(), "missing.yaml")
+	schemaLocation, err := filepath.Abs(filepath.Join(
+		"testdata", "schema-selection", "{{.ResourceKind}}-{{.ResourceAPIVersion}}.json",
+	))
+	require.NoError(t, err)
 
-	_, err := runValidate(t, dir, "--kyverno-api-call-responses", missing)
-	require.NoError(t, err, "Kyverno policies are off, so the fixture is unused")
+	commonArgs := []string{
+		"--schema-location-mode", "only", "--schema-location", schemaLocation,
+		"--ignore-missing-schemas=false", "--kyverno-api-call-responses", missing,
+	}
 
 	_, err = runValidate(
 		t,
-		filepath.Join(dir, "configmap.yaml"),
-		"--kyverno-policies",
-		"--kyverno-api-call-responses",
-		missing,
-	)
+		append([]string{dir, "--skip-kinds", "ClusterPolicy"}, commonArgs...)...)
+	require.NoError(t, err, "Kyverno policies are off, so the fixture is unused")
+
+	const advice = "Validate a directory containing a kustomization"
+
+	file := filepath.Join(dir, "configmap.yaml")
+
+	out, err := runValidate(t, append([]string{file, "--kyverno-policies"}, commonArgs...)...)
 	require.NoError(t, err, "a single-file target has no Kyverno pass, so the fixture is unused")
+	assert.Contains(t, out, advice)
+
+	out, err = runValidate(t, append([]string{file}, commonArgs...)...)
+	require.NoError(t, err)
+	assert.NotContains(t, out, advice)
+
+	out, err = runValidate(t, append([]string{file, "--kyverno-policies=false"}, commonArgs...)...)
+	require.NoError(t, err)
+	assert.NotContains(t, out, advice)
+
+	invalid := filepath.Join(t.TempDir(), "invalid.yaml")
+	require.NoError(t, os.WriteFile(invalid, []byte(`apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: invalid-config
+immutable: invalid
+`), 0o600))
+
+	out, err = runValidate(t, append([]string{invalid, "--kyverno-policies"}, commonArgs...)...)
+	require.ErrorContains(t, err, "immutable")
+	assert.Contains(t, out, advice)
 }
 
 // writeAPICallFixtureConfig declares Kyverno evaluation and a fixture path for CLI scenarios.
