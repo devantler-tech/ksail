@@ -48,6 +48,7 @@ func NewDryRunCopy(clusterCfg *v1alpha1.Cluster) (string, func() error, error) {
 	}
 
 	copyErr := copyForDryRun(source, root)
+
 	closeErr := root.Close()
 	if closeErr != nil {
 		copyErr = errors.Join(
