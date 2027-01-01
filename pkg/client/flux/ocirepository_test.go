@@ -65,18 +65,18 @@ func newFakeReconcilingOCIRepository(lastHandledReconcileAt string) *unstructure
 	return repo
 }
 
+type ociArtifactMissingCase struct {
+	name        string
+	sourceName  string
+	change      func(*unstructured.Unstructured)
+	omitSource  bool
+	wantMissing bool
+}
+
 func TestOCIArtifactMissing(t *testing.T) {
 	t.Parallel()
 
-	const repositoryURL = "oci://registry.example/workloads"
-
-	tests := []struct {
-		name        string
-		sourceName  string
-		change      func(*unstructured.Unstructured)
-		omitSource  bool
-		wantMissing bool
-	}{
+	tests := []ociArtifactMissingCase{
 		{name: "matching current failure", wantMissing: true},
 		{name: "named source", sourceName: "custom", wantMissing: true},
 		{name: "source not found", omitSource: true},
@@ -125,41 +125,49 @@ func TestOCIArtifactMissing(t *testing.T) {
 		t.Run(testCase.name, func(t *testing.T) {
 			t.Parallel()
 
-			var objects []runtime.Object
-
-			if !testCase.omitSource {
-				source := newFakeOCIRepositoryReadiness("")
-				source.SetGeneration(2)
-				if testCase.sourceName != "" {
-					source.SetName(testCase.sourceName)
-				}
-
-				source.Object["spec"] = map[string]any{
-					"url": repositoryURL,
-					"ref": map[string]any{"tag": "v1"},
-				}
-				source.Object["status"] = map[string]any{statusConditions: []any{map[string]any{
-					"type": "FetchFailed", "status": statusTrue, "observedGeneration": int64(2),
-					"reason": "OCIArtifactPullFailed", "message": "manifest unknown",
-				}}}
-
-				if testCase.change != nil {
-					testCase.change(source)
-				}
-
-				objects = append(objects, source)
-			}
-
-			dynamic := dynamicfake.NewSimpleDynamicClient(runtime.NewScheme(), objects...)
-			client := &flux.Reconciler{Base: &reconciler.Base{Dynamic: dynamic}}
-
-			missing, err := client.OCIArtifactMissing(t.Context(), testCase.sourceName, repositoryURL, "v1")
-			require.NoError(t, err)
-			assert.Equal(t, testCase.wantMissing, missing)
-			require.Len(t, dynamic.Actions(), 1)
-			assert.Equal(t, "get", dynamic.Actions()[0].GetVerb())
+			checkOCIArtifactMissing(t, testCase)
 		})
 	}
+}
+
+func checkOCIArtifactMissing(t *testing.T, testCase ociArtifactMissingCase) {
+	t.Helper()
+
+	const repositoryURL = "oci://registry.example/workloads"
+
+	var objects []runtime.Object
+
+	if !testCase.omitSource {
+		source := newFakeOCIRepositoryReadiness("")
+		source.SetGeneration(2)
+		if testCase.sourceName != "" {
+			source.SetName(testCase.sourceName)
+		}
+
+		source.Object["spec"] = map[string]any{
+			"url": repositoryURL,
+			"ref": map[string]any{"tag": "v1"},
+		}
+		source.Object["status"] = map[string]any{statusConditions: []any{map[string]any{
+			"type": "FetchFailed", "status": statusTrue, "observedGeneration": int64(2),
+			"reason": "OCIArtifactPullFailed", "message": "manifest unknown",
+		}}}
+
+		if testCase.change != nil {
+			testCase.change(source)
+		}
+
+		objects = append(objects, source)
+	}
+
+	dynamic := dynamicfake.NewSimpleDynamicClient(runtime.NewScheme(), objects...)
+	client := &flux.Reconciler{Base: &reconciler.Base{Dynamic: dynamic}}
+
+	missing, err := client.OCIArtifactMissing(t.Context(), testCase.sourceName, repositoryURL, "v1")
+	require.NoError(t, err)
+	assert.Equal(t, testCase.wantMissing, missing)
+	require.Len(t, dynamic.Actions(), 1)
+	assert.Equal(t, "get", dynamic.Actions()[0].GetVerb())
 }
 
 func TestReconcileRequestHandled(t *testing.T) {

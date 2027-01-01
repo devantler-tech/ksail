@@ -157,6 +157,10 @@ func (r *Reconciler) OCIArtifactMissing(ctx context.Context, name, url, tag stri
 		return false, nil
 	}
 
+	return ociFetchReportsMissingArtifact(source), nil
+}
+
+func ociFetchReportsMissingArtifact(source *unstructured.Unstructured) bool {
 	conditions, _, _ := unstructured.NestedSlice(source.Object, "status", "conditions")
 	for _, entry := range conditions {
 		fields, ok := entry.(map[string]any)
@@ -173,10 +177,10 @@ func (r *Reconciler) OCIArtifactMissing(ctx context.Context, name, url, tag stri
 
 		return observed == source.GetGeneration() &&
 			condition.Reason == "OCIArtifactPullFailed" &&
-			strings.Contains(strings.ToLower(condition.Message), ociErrManifestUnknownSubstr), nil
+			strings.Contains(strings.ToLower(condition.Message), ociErrManifestUnknownSubstr)
 	}
 
-	return false, nil
+	return false
 }
 
 func matchesOCITag(source *unstructured.Unstructured, url, tag string) bool {

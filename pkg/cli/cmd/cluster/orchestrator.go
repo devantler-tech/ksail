@@ -2026,7 +2026,7 @@ func warnMissingFluxArtifact(cmd *cobra.Command, ctx *localregistry.Context, syn
 		func(goCtx context.Context, kubeconfigPath, kubeContext string) (bool, error) {
 			client, err := fluxclient.NewReconciler(kubeconfigPath, kubeContext)
 			if err != nil {
-				return false, err
+				return false, fmt.Errorf("create Flux reconciler: %w", err)
 			}
 
 			return client.OCIArtifactMissing(goCtx, sync.fluxOCISource, sync.fluxOCISourceURL, sync.ref)
