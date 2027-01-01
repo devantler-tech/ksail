@@ -250,6 +250,7 @@ func (p *Provisioner) UpgradeKubernetes(
 	// dialTalosClientWithRetry rather than retrying the flow.
 	err = p.withKubernetesUpgradeProvider(
 		ctx, cpNodeIP, "kubernetes upgrade connect",
+		p.kubernetesEndpoint(ctx),
 		func(state k8s.UpgradeProvider) error {
 			_, _ = fmt.Fprintf(p.logWriter,
 				"  Upgrading Kubernetes to %s...\n", toVersion,
@@ -297,11 +298,10 @@ func (p *Provisioner) UpgradeKubernetes(
 
 // withKubernetesUpgradeProvider connects to the control-plane node at cpNodeIP and
 // runs action with the Talos SDK's Kubernetes upgrade provider for that connection.
-// The planner and the upgrade step share it, so both read the running version
-// through the same client.
+// An empty endpoint keeps the server address in the cluster's kubeconfig.
 func (p *Provisioner) withKubernetesUpgradeProvider(
 	ctx context.Context,
-	cpNodeIP, description string,
+	cpNodeIP, description, endpoint string,
 	action func(state k8s.UpgradeProvider) error,
 ) error {
 	talosClient, err := p.dialTalosClientWithRetry(ctx, cpNodeIP, description)
@@ -323,7 +323,7 @@ func (p *Provisioner) withKubernetesUpgradeProvider(
 	}{
 		ClientProvider: clientProvider,
 		K8sProvider: kubernetesUpgradeProvider(
-			p.newUpgradeKubernetesClient(clientProvider, p.kubernetesEndpoint(ctx)),
+			p.newUpgradeKubernetesClient(clientProvider, endpoint),
 		),
 	}
 	defer state.K8sClose() //nolint:errcheck
@@ -343,10 +343,33 @@ func (p *Provisioner) detectRunningKubernetesVersion(
 		return p.kubernetesVersionDetector(ctx, cpNodeIP)
 	}
 
+	var failures []error
+
+	for _, endpoint := range p.kubernetesVersionEndpoints(ctx, cpNodeIP) {
+		version, err := p.detectKubernetesVersionAtEndpoint(ctx, cpNodeIP, endpoint)
+		if err == nil {
+			return version, nil
+		}
+
+		failures = append(failures, err)
+
+		if ctx.Err() != nil {
+			break
+		}
+	}
+
+	return "", errors.Join(failures...)
+}
+
+func (p *Provisioner) detectKubernetesVersionAtEndpoint(
+	ctx context.Context,
+	cpNodeIP, endpoint string,
+) (string, error) {
 	var version string
 
 	err := p.withKubernetesUpgradeProvider(
 		ctx, cpNodeIP, "kubernetes version check",
+		endpoint,
 		func(state k8s.UpgradeProvider) error {
 			detected, err := k8s.DetectLowestVersion(
 				ctx,
