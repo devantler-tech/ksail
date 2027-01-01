@@ -4,6 +4,8 @@ import (
 	"cmp"
 	"errors"
 	"fmt"
+	"io"
+	"os"
 	"path"
 	"path/filepath"
 	"slices"
@@ -11,6 +13,7 @@ import (
 
 	"github.com/devantler-tech/ksail/v7/pkg/apis/cluster/v1alpha1"
 	kindconfigmanager "github.com/devantler-tech/ksail/v7/pkg/fsutil/configmanager/kind"
+	"github.com/devantler-tech/ksail/v7/pkg/notify"
 	kubernetesprovider "github.com/devantler-tech/ksail/v7/pkg/svc/provider/kubernetes"
 	kindprovisioner "github.com/devantler-tech/ksail/v7/pkg/svc/provisioner/cluster/kind"
 	kubeadmhetznerprovisioner "github.com/devantler-tech/ksail/v7/pkg/svc/provisioner/cluster/kubeadmhetzner"
@@ -49,7 +52,12 @@ func (f DefaultFactory) createKindProvisioner(
 		return nil, nil, err
 	}
 
-	removeScaffoldedMirrorMounts(kindConfig, kindconfigmanager.ResolveMirrorsDir(cluster))
+	logWriter := f.LogWriter
+	if logWriter == nil {
+		logWriter = os.Stderr
+	}
+
+	removeScaffoldedMirrorMounts(kindConfig, kindconfigmanager.ResolveMirrorsDir(cluster), logWriter)
 
 	// Apply node count overrides from CLI flags / cluster-level config. Update can only read the
 	// version of nested nodes from this config, so they always get the default image: with an image
@@ -420,21 +428,34 @@ func withNeededMounts(
 // kind.yaml. They hold a path on the machine where init ran, and an address without the cluster's
 // name. KSail configures those registries itself once the nodes run, which it skips for a mounted
 // one. Every other registry mount is the user's own and stays.
-func removeScaffoldedMirrorMounts(kindConfig *v1alpha4.Cluster, mirrorsDir string) {
+func removeScaffoldedMirrorMounts(kindConfig *v1alpha4.Cluster, mirrorsDir string, writer io.Writer) {
 	// The folder may have been moved since init wrote the default one.
 	dirs := []string{mirrorsDir, kindconfigmanager.DefaultMirrorsDir}
 
-	isScaffolded := func(mount v1alpha4.Mount) bool {
+	warned := make(map[string]struct{})
+	removeMount := func(mount v1alpha4.Mount) bool {
 		host, isRegistry := strings.CutPrefix(mount.ContainerPath, containerdRegistryDir)
-
-		return isRegistry && slices.ContainsFunc(dirs, func(dir string) bool {
+		if !isRegistry || !slices.ContainsFunc(dirs, func(dir string) bool {
 			return isScaffoldedMirrorFolder(mount.HostPath, dir, host)
-		})
+		}) {
+			return false
+		}
+
+		if _, ok := warned[mount.HostPath]; !ok {
+			notify.Warningf(
+				writer,
+				"Replacing registry mount %q with KSail-managed registry configuration",
+				mount.HostPath,
+			)
+			warned[mount.HostPath] = struct{}{}
+		}
+
+		return true
 	}
 
 	for i := range kindConfig.Nodes {
 		kindConfig.Nodes[i].ExtraMounts = slices.DeleteFunc(
-			kindConfig.Nodes[i].ExtraMounts, isScaffolded,
+			kindConfig.Nodes[i].ExtraMounts, removeMount,
 		)
 	}
 }
