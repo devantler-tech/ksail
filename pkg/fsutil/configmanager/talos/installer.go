@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 
+	ksailv1alpha1 "github.com/devantler-tech/ksail/v7/pkg/apis/cluster/v1alpha1"
 	talosconfig "github.com/siderolabs/talos/pkg/machinery/config"
 	"github.com/siderolabs/talos/pkg/machinery/config/bundle"
 	taloscontainer "github.com/siderolabs/talos/pkg/machinery/config/container"
@@ -13,6 +14,12 @@ import (
 )
 
 var (
+	errInstallerVersionRequired = errors.New(
+		"set spec.cluster.talos.version to select the Image Factory installer release",
+	)
+	errMissingInstallerConfig = errors.New(
+		"no installer configuration for Talos extensions (set UnattendedInstallConfig or machine.install)",
+	)
 	errConflictingInstallerImage = errors.New(
 		"machine.install.image conflicts with UnattendedInstallConfig.installer.image",
 	)
@@ -28,32 +35,43 @@ var (
 )
 
 // resolveInstallerVersion uses the exact release selected in ksail.yaml when supplied.
-// Existing installer image patches can supply a version when the project has no release pin.
-func resolveInstallerVersion(controlPlane talosconfig.Provider, version string) string {
+// An unpinned project can use a patched image or a known default only when its
+// version matches the contract used to generate the configuration.
+func resolveInstallerVersion(
+	controlPlane talosconfig.Provider,
+	version string,
+	contract *talosconfig.VersionContract,
+) (string, error) {
 	version = strings.TrimSpace(version)
 	if version != "" {
-		return "v" + strings.TrimPrefix(version, "v")
+		return "v" + strings.TrimPrefix(version, "v"), nil
 	}
 
-	var images []string
+	var tags []string
 
 	if controlPlane != nil {
 		if install := controlPlane.UnattendedInstallConfig(); install != nil {
-			images = append(images, install.InstallerImage())
+			tags = append(tags, extractImageTag(install.InstallerImage()))
 		}
 	}
 
 	if legacy := legacyInstaller(controlPlane); legacy != nil {
-		images = append(images, legacy.InstallImage)
+		tags = append(tags, extractImageTag(legacy.InstallImage))
 	}
 
-	for _, image := range append(images, DefaultTalosImage) {
-		if tag := extractImageTag(image); tag != "" {
-			return tag
+	tags = append(tags, extractImageTag(DefaultTalosImage), ksailv1alpha1.DefaultHetznerTalosVersion)
+	for _, tag := range tags {
+		if tag == "" {
+			continue
+		}
+
+		candidate, err := ParseVersionContract(tag)
+		if err == nil && candidate.Major == contract.Major && candidate.Minor == contract.Minor {
+			return "v" + strings.TrimPrefix(tag, "v"), nil
 		}
 	}
 
-	return "latest"
+	return "", fmt.Errorf("config contract %s: %w", contract, errInstallerVersionRequired)
 }
 
 // extractImageTag extracts the tag from an OCI image reference.
@@ -113,12 +131,8 @@ func patchRoleInstaller(
 	}
 
 	patched, err := provider.PatchV1Alpha1(func(cfg *v1alpha1.Config) error {
-		if cfg.MachineConfig == nil {
-			return nil
-		}
-
-		if cfg.MachineConfig.MachineInstall == nil {
-			cfg.MachineConfig.MachineInstall = &v1alpha1.InstallConfig{}
+		if cfg.MachineConfig == nil || cfg.MachineConfig.MachineInstall == nil {
+			return errMissingInstallerConfig
 		}
 
 		legacy := cfg.MachineConfig.MachineInstall

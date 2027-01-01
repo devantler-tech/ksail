@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/devantler-tech/ksail/v7/pkg/apis/cluster/v1alpha1"
 	configmanager "github.com/devantler-tech/ksail/v7/pkg/fsutil/configmanager"
 	"github.com/devantler-tech/ksail/v7/pkg/fsutil/configmanager/talos"
 	talosconfig "github.com/siderolabs/talos/pkg/machinery/config"
@@ -174,19 +175,18 @@ func TestConfigsWithExtensions(t *testing.T) {
 		)
 		assert.Len(t, configs.SchematicID(), 64)
 	})
-	t.Run("install image is patched on control plane config", func(t *testing.T) {
+	t.Run("unpinned installers follow the default Talos release", func(t *testing.T) {
 		t.Parallel()
 		configs := loadWithExtensions(t, []string{"siderolabs/iscsi-tools"})
-		assertInstallerImage(
-			t,
-			configs.ControlPlane().Machine().Install().Image(),
+		wantImage := talos.SchematicInstallerImage(
 			configs.SchematicID(),
+			v1alpha1.DefaultHetznerTalosVersion,
 		)
-	})
-	t.Run("install image is patched on worker config", func(t *testing.T) {
-		t.Parallel()
-		configs := loadWithExtensions(t, []string{"siderolabs/iscsi-tools"})
-		assertInstallerImage(t, configs.Worker().Machine().Install().Image(), configs.SchematicID())
+
+		for _, cfg := range []talosconfig.Provider{configs.ControlPlane(), configs.Worker()} {
+			assert.Nil(t, cfg.UnattendedInstallConfig())
+			assert.Equal(t, wantImage, cfg.Machine().Install().Image())
+		}
 	})
 	t.Run("schematic preserved across WithName", func(t *testing.T) {
 		t.Parallel()
@@ -284,13 +284,21 @@ func TestTalos14FactoryInstallerRetainsVersionOnRegeneration(t *testing.T) {
 func TestTalos14InstallerCompatibility(t *testing.T) {
 	t.Parallel()
 
-	const installerImage = "registry.example.com/installer:v1.14.4"
+	const (
+		installerVersion       = "v1.14.4"
+		installerImage         = "registry.example.com/installer:" + installerVersion
+		deleteNativeInstaller  = "apiVersion: v1alpha1\nkind: UnattendedInstallConfig\n$patch: delete\n"
+		replaceNativeInstaller = deleteNativeInstaller + "---\nmachine:\n  install:\n    image: " +
+			installerImage + "\n    disk: /dev/nvme0n1\n"
+	)
 
 	for _, test := range []struct {
-		name       string
-		content    string
-		errorText  string
-		wantLegacy bool
+		name            string
+		content         string
+		errorText       string
+		withExtensions  bool
+		wantLegacy      bool
+		wantNoInstaller bool
 	}{
 		{
 			name:    "legacy image moves to native document without extensions",
@@ -307,10 +315,26 @@ func TestTalos14InstallerCompatibility(t *testing.T) {
 			errorText: "UKI kernel command line",
 		},
 		{
-			name: "legacy install works after deleting the native document",
-			content: "apiVersion: v1alpha1\nkind: UnattendedInstallConfig\n$patch: delete\n---\n" +
-				"machine:\n  install:\n    image: " + installerImage + "\n    disk: /dev/nvme0n1\n",
+			name:       "legacy install works after deleting the native document",
+			content:    replaceNativeInstaller,
 			wantLegacy: true,
+		},
+		{
+			name:            "deleting the native document leaves installation unset without extensions",
+			content:         deleteNativeInstaller,
+			wantNoInstaller: true,
+		},
+		{
+			name:           "extension image uses the legacy disk after deleting the native document",
+			content:        replaceNativeInstaller,
+			withExtensions: true,
+			wantLegacy:     true,
+		},
+		{
+			name:           "extensions need installer configuration after deleting the native document",
+			content:        deleteNativeInstaller,
+			withExtensions: true,
+			errorText:      "no installer configuration",
 		},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -319,6 +343,9 @@ func TestTalos14InstallerCompatibility(t *testing.T) {
 			manager := talos.NewConfigManager(t.TempDir(), "talos-14", "1.36.4", "").
 				WithVersionContract(talosconfig.TalosVersion1_14).
 				WithAdditionalPatches([]talos.Patch{{Scope: talos.PatchScopeCluster, Content: []byte(test.content)}})
+			if test.withExtensions {
+				manager.WithExtensions([]string{"siderolabs/iscsi-tools"}).WithInstallerVersion(installerVersion)
+			}
 
 			configs, err := manager.Load(configmanager.LoadOptions{})
 			if test.errorText != "" {
@@ -330,9 +357,22 @@ func TestTalos14InstallerCompatibility(t *testing.T) {
 			require.NoError(t, err)
 
 			cfg := configs.ControlPlane()
+			if test.wantNoInstaller {
+				assert.Nil(t, cfg.UnattendedInstallConfig())
+				//nolint:staticcheck // verifying the absence of the legacy section
+				assert.Nil(t, cfg.RawV1Alpha1().MachineConfig.MachineInstall)
+
+				return
+			}
+
 			if test.wantLegacy {
 				require.Nil(t, cfg.UnattendedInstallConfig())
-				assert.Equal(t, installerImage, cfg.Machine().Install().Image())
+				wantImage := installerImage
+				if test.withExtensions {
+					wantImage = talos.SchematicInstallerImage(configs.SchematicID(), installerVersion)
+				}
+
+				assert.Equal(t, wantImage, cfg.Machine().Install().Image())
 				assert.Equal(t, "/dev/nvme0n1", cfg.Machine().Install().Disk())
 
 				return
@@ -356,12 +396,6 @@ func loadWithExtensions(t *testing.T, extensions []string) *talos.Configs {
 	require.NoError(t, err)
 
 	return configs
-}
-
-func assertInstallerImage(t *testing.T, image, schematicID string) {
-	t.Helper()
-	assert.Contains(t, image, "factory.talos.dev/metal-installer/")
-	assert.Contains(t, image, schematicID)
 }
 
 func TestConfigsFoldsKernelArgsIntoSchematic(t *testing.T) {
