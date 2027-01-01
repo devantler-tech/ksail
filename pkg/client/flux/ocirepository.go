@@ -137,6 +137,62 @@ func (r *Reconciler) ociRepositoryClient() dynamic.ResourceInterface {
 	return r.Dynamic.Resource(OCIRepositoryGVR()).Namespace(DefaultNamespace)
 }
 
+// OCIArtifactMissing reports a current Flux fetch failure for the exact tagged
+// source requested by the caller. It only reads Kubernetes state.
+func (r *Reconciler) OCIArtifactMissing(ctx context.Context, name, url, tag string) (bool, error) {
+	if name == "" {
+		name = rootOCIRepositoryName
+	}
+
+	source, err := r.ociRepositoryClient().Get(ctx, name, metav1.GetOptions{})
+	if apierrors.IsNotFound(err) {
+		return false, nil
+	}
+
+	if err != nil {
+		return false, fmt.Errorf("read flux oci repository: %w", err)
+	}
+
+	if !matchesOCITag(source, url, tag) || source.GetGeneration() <= 0 {
+		return false, nil
+	}
+
+	return ociFetchReportsMissingArtifact(source), nil
+}
+
+func ociFetchReportsMissingArtifact(source *unstructured.Unstructured) bool {
+	conditions, _, _ := unstructured.NestedSlice(source.Object, "status", "conditions")
+	for _, entry := range conditions {
+		fields, ok := entry.(map[string]any)
+		if !ok {
+			continue
+		}
+
+		condition, _ := reconciler.ParseCondition(fields)
+		if condition.Type != "FetchFailed" || condition.Status != conditionStatusTrue {
+			continue
+		}
+
+		observed, _, _ := unstructured.NestedInt64(fields, "observedGeneration")
+
+		return observed == source.GetGeneration() &&
+			condition.Reason == "OCIArtifactPullFailed" &&
+			strings.Contains(strings.ToLower(condition.Message), ociErrManifestUnknownSubstr)
+	}
+
+	return false
+}
+
+func matchesOCITag(source *unstructured.Unstructured, url, tag string) bool {
+	liveURL, _, _ := unstructured.NestedString(source.Object, "spec", "url")
+	liveTag, _, _ := unstructured.NestedString(source.Object, "spec", "ref", "tag")
+	digest, _, digestErr := unstructured.NestedString(source.Object, "spec", "ref", "digest")
+	semver, _, semverErr := unstructured.NestedString(source.Object, "spec", "ref", "semver")
+
+	return url != "" && tag != "" && liveURL == url && liveTag == tag &&
+		digest == "" && semver == "" && digestErr == nil && semverErr == nil
+}
+
 // checkOCIRepositoryStatus checks if the OCIRepository has successfully fetched an artifact.
 //
 // When expectedReconcileToken is non-empty the resource must first have handled

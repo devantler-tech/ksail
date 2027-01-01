@@ -120,7 +120,8 @@ The name filter matches any part of a name, so read the cluster column: a row na
 
 Older KSail versions could configure Flux before pushing the first workload artifact. If that push
 failed, retrying `ksail cluster update` can report `No changes detected` while Flux still has nothing
-to apply.
+to apply. When Flux reports a missing manifest for the configured source and tag,
+`ksail cluster diff` and `ksail cluster update` show a warning and identify the tag.
 
 Run the following commands from the project directory, using the same `--config` option as the
 failed update if you supplied one. The `FluxInstance` should already show the configured tag under
