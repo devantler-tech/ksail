@@ -3,6 +3,7 @@ package mirrorregistry
 import (
 	"context"
 	"fmt"
+	"slices"
 
 	"github.com/devantler-tech/ksail/v7/pkg/apis/cluster/v1alpha1"
 	"github.com/devantler-tech/ksail/v7/pkg/cli/dockerutil"
@@ -11,6 +12,7 @@ import (
 	dockerclient "github.com/devantler-tech/ksail/v7/pkg/client/docker"
 	ksailconfigmanager "github.com/devantler-tech/ksail/v7/pkg/fsutil/configmanager/ksail"
 	talosconfigmanager "github.com/devantler-tech/ksail/v7/pkg/fsutil/configmanager/talos"
+	"github.com/devantler-tech/ksail/v7/pkg/notify"
 	clusterprovisioner "github.com/devantler-tech/ksail/v7/pkg/svc/provisioner/cluster"
 	"github.com/devantler-tech/ksail/v7/pkg/svc/provisioner/registry"
 	"github.com/k3d-io/k3d/v5/pkg/config/v1alpha5"
@@ -80,15 +82,17 @@ var DefaultDockerClientInvoker DockerClientInvoker = dockerutil.WithDockerClient
 // action under the shared Docker-stage runner.
 func RunStage(params StageParams, role Role) error {
 	clusterCfg := params.ClusterCfg
+	definition, definitionExists := StageDefinitions[role]
+	warnIfKept := role == RoleRegistry &&
+		definition.Actions[clusterCfg.Spec.Cluster.Distribution] != nil
 
 	mirrorSpecs, err := resolveMirrorSpecs(
-		params.Cmd, params.CfgManager, clusterCfg, params.TalosConfig,
+		params.Cmd, params.CfgManager, clusterCfg, params.TalosConfig, warnIfKept,
 	)
 	if err != nil {
 		return err
 	}
 
-	definition, definitionExists := StageDefinitions[role]
 	if !definitionExists {
 		return nil
 	}
@@ -120,26 +124,25 @@ func RunStage(params StageParams, role Role) error {
 	)
 }
 
-// ResolveMirrorSpecs resolves the registry mirror specs for a cluster by merging
-// flag-specified specs with existing specs from hosts.toml files and Talos config.
-// It is used by the Kubernetes provider create path to seed the nested provisioner's
-// in-DinD mirror setup (the host-level mirror stages are skipped for that provider).
+// ResolveMirrorSpecs resolves the mirrors before cluster creation and warns when
+// project configuration keeps mirrors omitted from an explicit flag.
 func ResolveMirrorSpecs(
 	cmd *cobra.Command,
 	cfgManager *ksailconfigmanager.ConfigManager,
 	clusterCfg *v1alpha1.Cluster,
 	talosConfig *talosconfigmanager.Configs,
 ) ([]registry.MirrorSpec, error) {
-	return resolveMirrorSpecs(cmd, cfgManager, clusterCfg, talosConfig)
+	return resolveMirrorSpecs(cmd, cfgManager, clusterCfg, talosConfig, true)
 }
 
-// resolveMirrorSpecs merges flag-specified mirror specs with existing specs
-// from hosts.toml files and Talos config.
+// resolveMirrorSpecs merges selected mirrors with the ones from hosts.toml and Talos config.
+// Only the first registry stage warns because later stages resolve the same list again.
 func resolveMirrorSpecs(
 	cmd *cobra.Command,
 	cfgManager *ksailconfigmanager.ConfigManager,
 	clusterCfg *v1alpha1.Cluster,
 	talosConfig *talosconfigmanager.Configs,
+	warnIfKept bool,
 ) ([]registry.MirrorSpec, error) {
 	mirrors := GetMirrorRegistriesWithDefaults(cmd, cfgManager, clusterCfg.Spec.Cluster.Provider)
 	flagSpecs := registry.ParseMirrorSpecs(mirrors)
@@ -147,6 +150,17 @@ func resolveMirrorSpecs(
 	existingSpecs, err := collectExistingMirrorSpecs(clusterCfg, talosConfig)
 	if err != nil {
 		return nil, err
+	}
+
+	if warnIfKept && cmd.Flags().Changed(MirrorRegistryFlag) &&
+		slices.ContainsFunc(existingSpecs, func(projectSpec registry.MirrorSpec) bool {
+			return !slices.ContainsFunc(flagSpecs, func(flagSpec registry.MirrorSpec) bool {
+				return flagSpec.Host == projectSpec.Host
+			})
+		}) {
+		notify.Warningf(cmd.ErrOrStderr(),
+			"--mirror-registry keeps additional mirrors from project configuration. "+
+				"Edit the project's mirror configuration to remove them.")
 	}
 
 	return registry.MergeSpecs(existingSpecs, flagSpecs), nil

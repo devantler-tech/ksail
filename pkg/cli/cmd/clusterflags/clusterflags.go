@@ -23,6 +23,8 @@ import (
 func RegisterMirrorRegistryFlag(cmd *cobra.Command) {
 	cmd.Flags().StringSlice("mirror-registry", []string{},
 		"Configure mirror registries with optional authentication. Format: [user:pass@]host[=upstream]. "+
+			"Pass an empty string to clear the default and ksail.yaml selections. "+
+			"When creating a cluster, additional mirrors from project files still apply. "+
 			"Credentials support environment variables using ${VAR} syntax (quote placeholders so KSail can expand them). "+
 			"Examples: docker.io=https://registry-1.docker.io, '${USER}:${TOKEN}@ghcr.io=https://ghcr.io'")
 }

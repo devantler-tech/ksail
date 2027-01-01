@@ -491,7 +491,7 @@ workload_write
         "type": "string"
       },
       "mirror-registry": {
-        "description": "Configure mirror registries with optional authentication. Format: [user:pass@]host[=upstream]... (applies to: create, update)",
+        "description": "Configure mirror registries with optional authentication. Format: [user:pass@]host[=upstream]. Pass an empty string to clear the default and ksail.yaml selections... (applies to: create, update)",
         "items": {
           "type": "string"
         },
@@ -2387,7 +2387,7 @@ workload_write
         "type": "string"
       },
       "mirror-registry": {
-        "description": "Configure mirror registries with optional authentication. Format: [user:pass@]host[=upstream]... (applies to: init)",
+        "description": "Configure mirror registries with optional authentication. Format: [user:pass@]host[=upstream]. Pass an empty string to clear the default and ksail.yaml selections... (applies to: init)",
         "items": {
           "type": "string"
         },
