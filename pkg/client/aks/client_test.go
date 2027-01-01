@@ -2,6 +2,7 @@ package aks_test
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"testing"
 	"time"
@@ -184,18 +185,23 @@ func TestCreateClusterHonoursContextCancellation(t *testing.T) {
 		if request.Method == http.MethodGet {
 			polls++
 		}
-		if err := request.Context().Err(); err != nil {
-			return nil, err
+		contextErr := request.Context().Err()
+		if contextErr != nil {
+			return nil, fmt.Errorf("before fake AKS dispatch: %w", contextErr)
 		}
 
 		response, err := transport.Do(request)
+		if err != nil {
+			return nil, fmt.Errorf("dispatch fake AKS response: %w", err)
+		}
+
 		// Finish the fake's response handoff before cancelling. Cancellation
 		// during dispatch can close the Azure fake's result channel while it sends.
-		if err == nil && request.Method == http.MethodGet {
+		if request.Method == http.MethodGet {
 			cancel()
 		}
 
-		return response, err
+		return response, nil
 	}))
 
 	_, err := client.CreateCluster(
