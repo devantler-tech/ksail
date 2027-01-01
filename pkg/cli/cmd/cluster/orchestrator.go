@@ -203,6 +203,7 @@ func (o *updateOrchestrator) runVerifiedProvisioner(
 	if recreated {
 		return nil
 	}
+
 	if o.recreationAgreed() {
 		o.showChanges(o.agreed.recreate)
 
@@ -214,6 +215,13 @@ func (o *updateOrchestrator) runVerifiedProvisioner(
 		return o.runWithoutUpdater()
 	}
 
+	return o.runProvisionerDiff(updater, outputTimer)
+}
+
+func (o *updateOrchestrator) runProvisionerDiff(
+	updater clusterprovisioner.Updater,
+	outputTimer timer.Timer,
+) error {
 	// Reading the live configuration takes a minute or more on a large remote
 	// cluster, so read it again only when reconciliation may have changed it.
 	if o.versionsReconciled {
@@ -227,7 +235,7 @@ func (o *updateOrchestrator) runVerifiedProvisioner(
 		return diffErr
 	}
 
-	upgrader, ok := provisioner.(clusterupdate.Upgrader)
+	upgrader, ok := updater.(clusterupdate.Upgrader)
 	if ok {
 		// Version reconciliation has already said why.
 		dropSkippedVersions(o.cmd.Context(), io.Discard, upgrader, diff)
@@ -382,19 +390,30 @@ func (o *updateOrchestrator) reconcileVersions(
 		return true, nil
 	}
 
-	// Only a dry run gets here with a target that recreates the cluster.
-	if o.dryRun && o.distributionTarget != "" {
+	return o.reconcileKubernetesAfterDistribution(upgrader, resolver, currentVersions)
+}
+
+func (o *updateOrchestrator) reconcileKubernetesAfterDistribution(
+	upgrader clusterupdate.Upgrader,
+	resolver versionresolver.Resolver,
+	currentVersions *clusterupdate.VersionInfo,
+) (bool, error) {
+	// A distribution-driven recreation gets its Kubernetes version from create.
+	// Configuration-driven recreation still resolves the Kubernetes target below.
+	if !o.recreationAgreed() && o.distributionTarget != "" {
 		version := recreatedKubernetesVersion(o.ctx, upgrader)
 		if version != "" {
 			notify.Infof(progressWriter(o.cmd),
 				"The recreated cluster gets Kubernetes %s.", version)
 
-			mergeRecreatedVersion(&o.plannedUpgrades, versionDimension{
-				label:            kubernetesLabel,
-				currentVersion:   currentVersions.KubernetesVersion,
-				recreatedVersion: version,
-				steps:            1,
-			})
+			if o.dryRun {
+				mergeRecreatedVersion(&o.plannedUpgrades, versionDimension{
+					label:            kubernetesLabel,
+					currentVersion:   currentVersions.KubernetesVersion,
+					recreatedVersion: version,
+					steps:            1,
+				})
+			}
 
 			return false, nil
 		}
@@ -408,7 +427,7 @@ func (o *updateOrchestrator) reconcileVersions(
 		currentVersions = &planned
 	}
 
-	recreated, err = o.reconcileKubernetesVersion(upgrader, resolver, currentVersions)
+	recreated, err := o.reconcileKubernetesVersion(upgrader, resolver, currentVersions)
 	if err != nil || recreated || !o.recreationAgreed() {
 		return recreated, err
 	}
@@ -973,9 +992,6 @@ func (o *updateOrchestrator) executeVersionUpgrade(params versionUpgradeParams) 
 	if err != nil || !proceed {
 		return !proceed && err == nil, err
 	}
-	if o.recreationAgreed() {
-		return false, o.prepareRecreationVersion(params.upgrader, params.upgradeType, targetVersion)
-	}
 
 	return o.applyVersionUpgradePath(params, path)
 }
@@ -1061,7 +1077,8 @@ func (o *updateOrchestrator) reportVersionUpgradeDryRun(
 	return false, nil
 }
 
-// applyVersionUpgradePath probes the first upgrade step to discover the upgrade
+// applyVersionUpgradePath stages the final target for an agreed recreation. Otherwise it
+// probes the first upgrade step to discover the upgrade
 // mechanism: recreation-based distributions (Kind/K3d/VCluster) return
 // ErrRecreationRequired without touching the cluster, so the path jumps to the
 // latest version and recreates once; rolling-upgrade distributions (Talos) apply
@@ -1071,6 +1088,10 @@ func (o *updateOrchestrator) applyVersionUpgradePath(
 	path []versionresolver.UpgradeStep,
 ) (bool, error) {
 	targetVersion := path[len(path)-1].Version.Original
+
+	if o.recreationAgreed() {
+		return false, o.prepareRecreationVersion(params.upgrader, params.upgradeType, targetVersion)
+	}
 
 	probeErr := params.applyFn(
 		o.cmd.Context(), o.clusterName, params.currentVersion, path[0].Version.Original,

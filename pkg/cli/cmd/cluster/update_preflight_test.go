@@ -170,6 +170,7 @@ func TestConfirmedConfigRecreationUsesResolvedVersions(t *testing.T) {
 			}}
 
 			clusterFields := "    provider: Hetzner\n"
+
 			if pinned {
 				upgrader.distributionPin = talosTarget
 				clusterFields += "    kubernetesVersion: " + kubernetesTarget + "\n"
