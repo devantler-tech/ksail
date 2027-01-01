@@ -7,6 +7,7 @@ import (
 	"net/netip"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/devantler-tech/ksail/v7/pkg/svc/provisioner/cluster/clusterupdate"
 	"github.com/docker/docker/api/types/container"
@@ -21,6 +22,9 @@ import (
 // maxConcurrentContainerOps caps the number of Docker containers created or removed in parallel.
 // A value of 3 balances throughput and Docker daemon load for both scale-up and worker scale-down.
 const maxConcurrentContainerOps = 3
+
+// dockerStartCleanupTimeout bounds removal of a newly created container after a failed start.
+const dockerStartCleanupTimeout = 30 * time.Second
 
 // scaleDockerByRole adjusts the number of Docker nodes for the given role.
 // Scale-up: creates new containers with proper Talos config and static IPs.
@@ -457,12 +461,32 @@ func (p *Provisioner) createTalosContainer(
 		return fmt.Errorf("failed to create container: %w", err)
 	}
 
-	err = p.dockerClient.ContainerStart(ctx, resp.ID, container.StartOptions{})
-	if err != nil {
-		return fmt.Errorf("failed to start container: %w", err)
+	return p.startTalosContainer(ctx, resp.ID)
+}
+
+func (p *Provisioner) startTalosContainer(ctx context.Context, containerID string) error {
+	err := p.dockerClient.ContainerStart(ctx, containerID, container.StartOptions{})
+	if err == nil {
+		return nil
 	}
 
-	return nil
+	// The daemon may have started the container before the caller saw an error.
+	// Force removal by its ID also releases its anonymous volumes.
+	cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), dockerStartCleanupTimeout)
+	defer cancel()
+
+	cleanupErr := p.dockerClient.ContainerRemove(cleanupCtx, containerID, container.RemoveOptions{
+		Force:         true,
+		RemoveVolumes: true,
+	})
+	if cleanupErr != nil {
+		return fmt.Errorf(
+			"failed to start container: %w (failed to remove container %s: %w)",
+			err, containerID, cleanupErr,
+		)
+	}
+
+	return fmt.Errorf("failed to start container: %w", err)
 }
 
 // removeDockerContainer stops and removes a container and its volumes.
@@ -581,7 +605,7 @@ func (p *Provisioner) configForRole(role string) talosconfig.Provider {
 
 // availableDockerNodeIndices returns the next `count` 0-based indices for a node
 // role, reclaiming the lowest freed slot first so a recreated node reuses a removed
-// node's name and static IP rather than climbing to max+1 (#5312).
+// node's index and static IP (#5312).
 func availableDockerNodeIndices(
 	containers []container.Summary,
 	clusterName, role string,
@@ -593,9 +617,19 @@ func availableDockerNodeIndices(
 	baseName := dockerNodeName(clusterName, role, 0)
 	prefix := baseName[:len(baseName)-1]
 
+	// Docker cluster creation and scale-up use different names for the same control-plane slot.
+	creationPrefix := clusterName + "-" + RoleControlPlane + "-"
 	names := make([]string, len(containers))
-	for i, ctr := range containers {
-		names[i] = containerName(ctr)
+
+	for index, ctr := range containers {
+		name := containerName(ctr)
+
+		suffix, created := strings.CutPrefix(name, creationPrefix)
+		if role == RoleControlPlane && created {
+			name = prefix + suffix
+		}
+
+		names[index] = name
 	}
 
 	// availableNodeIndices returns 1-based suffixes; dockerNodeName and
