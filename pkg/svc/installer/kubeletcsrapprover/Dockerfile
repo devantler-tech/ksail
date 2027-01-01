@@ -4,4 +4,4 @@
 # Image mappings:
 # - ghcr.io/postfinance/kubelet-csr-approver → chart version (strip v prefix from tag)
 
-FROM ghcr.io/postfinance/kubelet-csr-approver:v1.2.16@sha256:3a09df2f9e1e628863fccbe5479e63b11bbc1f411c82134ee975778e1a25b5e6
+FROM ghcr.io/postfinance/kubelet-csr-approver:v1.3.0@sha256:5d517108fa781da3e2735da0e651582510bc65dbf3bbe2d02c78e848caf5b270
