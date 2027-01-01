@@ -251,7 +251,7 @@ func runResolvedDeleteAction(
 	if resolved.Provider != v1alpha1.ProviderDocker ||
 		clusterInfo.Distribution != v1alpha1.DistributionKWOK {
 		beforeDelete()
-		beforeDelete = nil
+		beforeDelete = func() {}
 	}
 
 	// KWOK may report no cluster in the current user's state even when its Docker containers
@@ -885,9 +885,7 @@ func executeDelete(
 		return clustererr.ErrClusterNotFound
 	}
 
-	if beforeDelete != nil {
-		beforeDelete()
-	}
+	beforeDelete()
 
 	// Delete the cluster
 	err = provisioner.Delete(cmd.Context(), resolved.ClusterName)
