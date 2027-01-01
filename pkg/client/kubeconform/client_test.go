@@ -464,7 +464,9 @@ func TestValidateBytesStopsBetweenDocumentsWhenContextCancelled(t *testing.T) {
 
 	client := kubeconform.NewClient()
 	opts := &kubeconform.ValidationOptions{
-		SchemaLocations:      []string{schemaServer.URL + "/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json"},
+		SchemaLocations: []string{
+			schemaServer.URL + "/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json",
+		},
 		SchemaLocationsOnly:  true,
 		CacheDirectory:       t.TempDir(),
 		IgnoreMissingSchemas: true,
