@@ -281,25 +281,22 @@ func TestTalos14FactoryInstallerRetainsVersionOnRegeneration(t *testing.T) {
 	)
 }
 
-func TestTalos14InstallerCompatibility(t *testing.T) {
-	t.Parallel()
+type installerCompatibilityCase struct {
+	name            string
+	content         string
+	errorText       string
+	withExtensions  bool
+	wantLegacy      bool
+	wantNoInstaller bool
+}
 
-	const (
-		installerVersion       = "v1.14.4"
-		installerImage         = "registry.example.com/installer:" + installerVersion
-		deleteNativeInstaller  = "apiVersion: v1alpha1\nkind: UnattendedInstallConfig\n$patch: delete\n"
-		replaceNativeInstaller = deleteNativeInstaller + "---\nmachine:\n  install:\n    image: " +
-			installerImage + "\n    disk: /dev/nvme0n1\n"
-	)
+func talos14InstallerCompatibilityCases(installerImage string) []installerCompatibilityCase {
+	const deleteNativeInstaller = "apiVersion: v1alpha1\nkind: UnattendedInstallConfig\n$patch: delete\n"
 
-	for _, test := range []struct {
-		name            string
-		content         string
-		errorText       string
-		withExtensions  bool
-		wantLegacy      bool
-		wantNoInstaller bool
-	}{
+	replaceNativeInstaller := deleteNativeInstaller + "---\nmachine:\n  install:\n    image: " +
+		installerImage + "\n    disk: /dev/nvme0n1\n"
+
+	return []installerCompatibilityCase{
 		{
 			name:    "legacy image moves to native document without extensions",
 			content: "machine:\n  install:\n    image: " + installerImage + "\n",
@@ -336,7 +333,18 @@ func TestTalos14InstallerCompatibility(t *testing.T) {
 			withExtensions: true,
 			errorText:      "no installer configuration",
 		},
-	} {
+	}
+}
+
+func TestTalos14InstallerCompatibility(t *testing.T) {
+	t.Parallel()
+
+	const (
+		installerVersion = "v1.14.4"
+		installerImage   = "registry.example.com/installer:" + installerVersion
+	)
+
+	for _, test := range talos14InstallerCompatibilityCases(installerImage) {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
 
