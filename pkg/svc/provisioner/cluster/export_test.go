@@ -1,6 +1,8 @@
 package clusterprovisioner
 
 import (
+	"io"
+
 	"github.com/devantler-tech/ksail/v7/pkg/apis/cluster/v1alpha1"
 	kindprovisioner "github.com/devantler-tech/ksail/v7/pkg/svc/provisioner/cluster/kind"
 	k3dv1alpha5 "github.com/k3d-io/k3d/v5/pkg/config/v1alpha5"
@@ -47,8 +49,12 @@ func ExportApplyKindNodeCounts(
 }
 
 // ExportRemoveScaffoldedMirrorMounts exposes removeScaffoldedMirrorMounts for testing.
-func ExportRemoveScaffoldedMirrorMounts(config *v1alpha4.Cluster, mirrorsDir string) {
-	removeScaffoldedMirrorMounts(config, mirrorsDir)
+func ExportRemoveScaffoldedMirrorMounts(
+	config *v1alpha4.Cluster,
+	mirrorsDir string,
+	writer io.Writer,
+) {
+	removeScaffoldedMirrorMounts(config, mirrorsDir, writer)
 }
 
 // ExportWriteK3dConfigToTempFile exposes writeK3dConfigToTempFile for testing.
