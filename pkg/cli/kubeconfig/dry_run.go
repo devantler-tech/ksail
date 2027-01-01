@@ -31,7 +31,8 @@ func NewDryRunCopy(clusterCfg *v1alpha1.Cluster) (string, func() error, error) {
 	}
 
 	cleanup := func() error {
-		if removeErr := os.RemoveAll(dir); removeErr != nil {
+		removeErr := os.RemoveAll(dir)
+		if removeErr != nil {
 			return fmt.Errorf("remove temporary kubeconfig: %w", removeErr)
 		}
 
@@ -40,13 +41,21 @@ func NewDryRunCopy(clusterCfg *v1alpha1.Cluster) (string, func() error, error) {
 
 	root, err := os.OpenRoot(dir)
 	if err != nil {
-		return "", nil, errors.Join(fmt.Errorf("open temporary kubeconfig directory: %w", err), cleanup())
+		return "", nil, errors.Join(
+			fmt.Errorf("open temporary kubeconfig directory: %w", err),
+			cleanup(),
+		)
 	}
 
 	copyErr := copyForDryRun(source, root)
-	if closeErr := root.Close(); closeErr != nil {
-		copyErr = errors.Join(copyErr, fmt.Errorf("close temporary kubeconfig directory: %w", closeErr))
+	closeErr := root.Close()
+	if closeErr != nil {
+		copyErr = errors.Join(
+			copyErr,
+			fmt.Errorf("close temporary kubeconfig directory: %w", closeErr),
+		)
 	}
+
 	if copyErr != nil {
 		return "", nil, errors.Join(copyErr, cleanup())
 	}

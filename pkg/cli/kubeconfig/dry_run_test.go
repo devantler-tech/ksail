@@ -14,7 +14,6 @@ import (
 	clientcmdapi "k8s.io/client-go/tools/clientcmd/api"
 )
 
-//nolint:paralleltest // directs temporary file creation into t.TempDir
 func TestNewDryRunCopyKeepsOriginal(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("TMPDIR", dir)
@@ -42,6 +41,7 @@ func TestNewDryRunCopyKeepsOriginal(t *testing.T) {
 	require.NoError(t, err)
 
 	original := filepath.Join(dir, "kubeconfig")
+
 	before := append([]byte("# original kubeconfig\n"), data...)
 	require.NoError(t, os.WriteFile(original, before, 0o600))
 
@@ -70,6 +70,7 @@ func TestNewDryRunCopyKeepsOriginal(t *testing.T) {
 	root, err := os.OpenRoot(dir)
 	require.NoError(t, err)
 	t.Cleanup(func() { assert.NoError(t, root.Close()) })
+
 	after, err := root.ReadFile("kubeconfig")
 	require.NoError(t, err)
 	assert.Equal(t, before, after)

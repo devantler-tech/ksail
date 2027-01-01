@@ -187,6 +187,7 @@ var errPreviewBaseline = errors.New("could not read the preview baseline")
 type previewFloatingIPProvisioner struct {
 	floatingIPProvisioner
 	clusterprovisioner.Updater
+
 	node         string
 	readBaseline func(string) error
 }
@@ -284,6 +285,7 @@ func TestUpdateDryRunKeepsKubeconfigWithOfflineTunnel(t *testing.T) {
 			root, err := os.OpenRoot(filepath.Dir(path))
 			require.NoError(t, err)
 			t.Cleanup(func() { assert.NoError(t, root.Close()) })
+
 			filename := filepath.Base(path)
 			before := readOfflinePreviewConfig(t, root, filename)
 
@@ -295,9 +297,9 @@ func TestUpdateDryRunKeepsKubeconfigWithOfflineTunnel(t *testing.T) {
 				Provider:     v1alpha1.ProviderHetzner,
 			}}
 			provisioner := &previewFloatingIPProvisioner{
-				floatingIPProvisioner: floatingIPProvisioner{t: t, address: "192.0.2.10"},
-				Updater:               updater,
-				node:                  node.URL,
+				t: t, address: "192.0.2.10",
+				Updater: updater,
+				node:    node.URL,
 				readBaseline: func(previewPath string) error {
 					config, loadErr := clientcmd.LoadFromFile(previewPath)
 					require.NoError(t, loadErr)

@@ -121,6 +121,7 @@ func (o *updateOrchestrator) prepareProvisioner() (clusterprovisioner.Provisione
 	}
 
 	original := o.ctx
+
 	path, remove, err := kubeconfig.NewDryRunCopy(original.ClusterCfg)
 	if err != nil {
 		return nil, nil, fmt.Errorf("prepare dry-run kubeconfig: %w", err)
@@ -129,7 +130,8 @@ func (o *updateOrchestrator) prepareProvisioner() (clusterprovisioner.Provisione
 	cleanup := func() {
 		o.ctx = original
 
-		if removeErr := remove(); removeErr != nil {
+		removeErr := remove()
+		if removeErr != nil {
 			notify.Warningf(o.cmd.ErrOrStderr(), "%v", removeErr)
 		}
 	}
