@@ -16,8 +16,10 @@ import (
 	"github.com/siderolabs/talos/pkg/machinery/constants"
 )
 
-const dockerNodeRestartRequestTimeout = time.Minute
-const dockerStagedConfigTimeout = 30 * time.Second
+const (
+	dockerNodeRestartRequestTimeout = time.Minute
+	dockerStagedConfigTimeout       = 30 * time.Second
+)
 
 var errDockerRestartUnverifiedContainer = errors.New(
 	"could not verify the inventoried Docker container for rolling reboot",
@@ -25,26 +27,38 @@ var errDockerRestartUnverifiedContainer = errors.New(
 
 // Docker stops the container independently of Talos. Wait until Talos has
 // persisted the staged config on its STATE volume before interrupting it.
-func waitForDockerStagedConfig(ctx context.Context, client *talosclient.Client, staged talosconfig.Provider) error {
+func waitForDockerStagedConfig(
+	ctx context.Context,
+	client *talosclient.Client,
+	staged talosconfig.Provider,
+) error {
 	if staged == nil {
 		return nil
 	}
 
-	err := readiness.PollForReadiness(ctx, dockerStagedConfigTimeout, func(ctx context.Context) (bool, error) {
-		data, err := readTalosFile(ctx, client, path.Join(constants.StateMountPoint, constants.ConfigFilename))
-		if err != nil {
-			return false, nil //nolint:nilerr // Talos may still be writing the staged configuration.
-		}
+	err := readiness.PollForReadiness(
+		ctx,
+		dockerStagedConfigTimeout,
+		func(ctx context.Context) (bool, error) {
+			data, err := readTalosFile(
+				ctx,
+				client,
+				path.Join(constants.StateMountPoint, constants.ConfigFilename),
+			)
+			if err != nil {
+				return false, nil //nolint:nilerr // Talos may still be writing the staged configuration.
+			}
 
-		persisted, err := configloader.NewFromBytes(data)
-		if err != nil {
-			return false, nil //nolint:nilerr // Do not expose host configuration in parse errors.
-		}
+			persisted, err := configloader.NewFromBytes(data)
+			if err != nil {
+				return false, nil //nolint:nilerr // Do not expose host configuration in parse errors.
+			}
 
-		diff, err := machineConfigDiff(persisted, staged)
+			diff, err := machineConfigDiff(persisted, staged)
 
-		return err == nil && diff == "", nil
-	})
+			return err == nil && diff == "", nil
+		},
+	)
 	if err != nil {
 		return fmt.Errorf("wait for Talos to persist the staged Docker configuration: %w", err)
 	}
@@ -86,7 +100,11 @@ func (p *Provisioner) restartDockerNode(ctx context.Context, node nodeWithRole) 
 	restartCtx := context.WithoutCancel(ctx)
 	stopCtx, cancelStop := context.WithTimeout(restartCtx, dockerNodeRestartRequestTimeout)
 	stopTimeout := containerStopTimeout
-	stopErr := p.dockerClient.ContainerStop(stopCtx, containerID, container.StopOptions{Timeout: &stopTimeout})
+	stopErr := p.dockerClient.ContainerStop(
+		stopCtx,
+		containerID,
+		container.StopOptions{Timeout: &stopTimeout},
+	)
 
 	cancelStop()
 

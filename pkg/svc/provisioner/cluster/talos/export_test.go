@@ -133,7 +133,10 @@ func (p *Provisioner) DockerNodesByRoleForTest(
 }
 
 // RestartDockerNodeForTest exposes the Docker rolling reboot operation for testing.
-func (p *Provisioner) RestartDockerNodeForTest(ctx context.Context, node NodeWithRoleForTest) error {
+func (p *Provisioner) RestartDockerNodeForTest(
+	ctx context.Context,
+	node NodeWithRoleForTest,
+) error {
 	return p.restartDockerNode(ctx, node)
 }
 

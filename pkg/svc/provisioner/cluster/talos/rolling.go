@@ -184,6 +184,7 @@ func (p *Provisioner) rebootNode(
 
 	docker := node.DockerContainerID != ""
 	nodeState := talosClient.State()
+
 	bootID, err := readTalosBootIdentity(ctx, talosClient, docker)
 	if err != nil {
 		return fmt.Errorf("read current Talos boot identity: %w", err)
@@ -199,18 +200,24 @@ func (p *Provisioner) rebootNode(
 		// handshakes, and a lost acknowledgement must not cause another reboot.
 		err = talosClient.Reboot(ctx)
 	}
+
 	if err != nil {
 		return fmt.Errorf("request restart: %w", err)
 	}
 
-	err = readiness.PollForReadiness(ctx, nodeReadinessTimeout, func(ctx context.Context) (bool, error) {
-		probeCtx, cancel := context.WithTimeout(ctx, retryInterval)
-		defer cancel()
+	err = readiness.PollForReadiness(
+		ctx,
+		nodeReadinessTimeout,
+		func(ctx context.Context) (bool, error) {
+			probeCtx, cancel := context.WithTimeout(ctx, retryInterval)
+			defer cancel()
 
-		currentBootID, readErr := readTalosBootIdentity(probeCtx, talosClient, docker)
+			currentBootID, readErr := readTalosBootIdentity(probeCtx, talosClient, docker)
 
-		return readErr == nil && talosRestartReady(probeCtx, nodeState, bootID, currentBootID), nil
-	})
+			return readErr == nil &&
+				talosRestartReady(probeCtx, nodeState, bootID, currentBootID), nil
+		},
+	)
 	if err != nil {
 		return fmt.Errorf("wait for Talos to restart: %w", err)
 	}
@@ -218,7 +225,11 @@ func (p *Provisioner) rebootNode(
 	return nil
 }
 
-func readTalosBootIdentity(ctx context.Context, client *talosclient.Client, docker bool) (string, error) {
+func readTalosBootIdentity(
+	ctx context.Context,
+	client *talosclient.Client,
+	docker bool,
+) (string, error) {
 	if docker {
 		// Containers share the host kernel and Talos exposes no boot ID there.
 		// MachineStatus lives in memory and is recreated when the container starts.
@@ -261,7 +272,11 @@ func readTalosFile(ctx context.Context, client *talosclient.Client, path string)
 	return data, nil
 }
 
-func talosRestartReady(ctx context.Context, nodeState state.State, previousBootID, currentBootID string) bool {
+func talosRestartReady(
+	ctx context.Context,
+	nodeState state.State,
+	previousBootID, currentBootID string,
+) bool {
 	if currentBootID == previousBootID {
 		return false
 	}
@@ -269,6 +284,7 @@ func talosRestartReady(ctx context.Context, nodeState state.State, previousBootI
 	machineStatus, err := safe.StateGet[*talosruntime.MachineStatus](
 		ctx, nodeState, talosruntime.NewMachineStatus().Metadata(),
 	)
+
 	return err == nil && machineStatus.TypedSpec().Stage == talosruntime.MachineStageRunning &&
 		machineStatus.TypedSpec().Status.Ready
 }
@@ -493,7 +509,8 @@ func (p *Provisioner) rollingRebootSingleNode(
 		return fmt.Errorf("reboot: %w", rebootErr)
 	}
 
-	if err = p.verifyStagedConfig(ctx, node, stagedConfig); err != nil {
+	err = p.verifyStagedConfig(ctx, node, stagedConfig)
+	if err != nil {
 		return err
 	}
 
@@ -590,6 +607,7 @@ func (p *Provisioner) verifyStagedConfig(
 	if err != nil {
 		return err
 	}
+
 	if diff != "" {
 		return ErrTalosStagedConfigInactive
 	}

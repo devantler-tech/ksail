@@ -47,6 +47,7 @@ func TestUpdateApplyStep_RoutesMachineConfigForRollingReboot(t *testing.T) {
 				createTestTalosConfigs(t, clusterName), options,
 			).WithLogWriter(io.Discard)
 			spec := &v1alpha1.ClusterSpec{ControlPlanes: 1}
+
 			diff := inPlaceDiff()
 			if test.rebootRequired {
 				diff.RebootRequired = rebootRequiredDiff().RebootRequired
