@@ -50,6 +50,7 @@ jobs:
           LC_ALL: C
         run: |
           set -euo pipefail
+          echo 'Verifying the KSail and Platform checkouts and Platform configuration.'
           platform="$GITHUB_WORKSPACE/platform"
           config="$platform/ksail.prod.yaml"
           ksail_sha="$(git rev-parse --verify HEAD)"
@@ -60,12 +61,18 @@ jobs:
 
           scratch="$(mktemp -d "$RUNNER_TEMP/workload-validation.XXXXXX")"
           trap 'rm -rf -- "$scratch"' EXIT
-          go test -c -o "$scratch/workload.test" ./pkg/cli/cmd/workload
+          # Leave time in the 60-minute job for both the benchmark and its summary.
+          echo 'Compiling the workload validation benchmark (up to 40 minutes).'
+          timeout --verbose --kill-after=10s 40m \
+            go test -c -o "$scratch/workload.test" ./pkg/cli/cmd/workload
 
+          benchmark_limit=15m
+          printf 'Running one workload validation benchmark (up to %s).\n' "$benchmark_limit"
           status=0
           KUBECONFIG="$scratch/empty-kubeconfig" KSAIL_VALIDATE_BENCHMARK_CONFIG="$config" \
             KSAIL_VALIDATE_BENCHMARK_HEAP_PROFILE="$scratch/peak-heap.pprof" \
-            /usr/bin/time -v -o "$scratch/time.txt" "$scratch/workload.test" \
+            /usr/bin/time -v -o "$scratch/time.txt" \
+            timeout --kill-after=10s "$benchmark_limit" "$scratch/workload.test" \
             -test.run '^$' -test.bench '^BenchmarkWorkloadValidateConfiguration$' \
             -test.benchtime 1x -test.benchmem -test.memprofile "$scratch/heap.pprof" \
             > "$scratch/benchmark.txt" 2>&1 || status=$?
@@ -81,7 +88,9 @@ jobs:
             -e 's/^[[:space:]]*Elapsed \(wall clock\) time \(h:mm:ss or m:ss\): ([0-9:.]+)$/Elapsed: \1/p' \
             "$scratch/time.txt")"
           printf '%s\n' "$timing" >> "$summary"
-          if (( status != 0 )); then
+          if (( status == 124 )); then
+            printf '::error::Workload validation benchmark exceeded its %s time limit.\n' "$benchmark_limit"
+          elif (( status != 0 )); then
             printf '::error::Workload validation benchmark exited with status %d.\n' "$status"
           elif [[ "$timing" != *'Peak RSS (KiB): '* || "$timing" != *'Elapsed: '* ]]; then
             echo '::error::The benchmark timing report is missing elapsed time or peak RSS.'
