@@ -179,18 +179,7 @@ func (e *Engine) AdmitNamespaces(
 			}
 		}
 
-		opaque := state.labelsUnknown || e.unappliedLabelWrite(name)
-		unknown[name] = unknown[name] || opaque || len(state.unknownLabelKeys) > 0
-
-		// A repeated Namespace is eligible only for the existing full-label
-		// comparison. Partial matching requires a single rendered declaration.
-		_, repeated := partial[name]
-		partial[name] = nil
-
-		if !repeated && !opaque && len(state.unknownLabelKeys) > 0 {
-			partial[name] = unchangedNamespaceLabels(name, doc, resource.Object, state.unknownLabelKeys)
-		}
-
+		e.recordNamespaceLabelKnowledge(name, doc, resource.Object, state, unknown, partial)
 		admitted = append(admitted, resource.Object)
 	}
 
@@ -199,6 +188,26 @@ func (e *Engine) AdmitNamespaces(
 	e.partialNamespaceLabels = partial
 
 	return admitted, nil
+}
+
+func (e *Engine) recordNamespaceLabelKnowledge(
+	name string,
+	rendered, admitted map[string]any,
+	state *mutationState,
+	unknown map[string]bool,
+	partial map[string]labels.Set,
+) {
+	opaque := state.labelsUnknown || e.unappliedLabelWrite(name)
+	unknown[name] = unknown[name] || opaque || len(state.unknownLabelKeys) > 0
+
+	// A repeated Namespace is eligible only for the existing full-label
+	// comparison. Partial matching requires a single rendered declaration.
+	_, repeated := partial[name]
+	partial[name] = nil
+
+	if !repeated && !opaque && len(state.unknownLabelKeys) > 0 {
+		partial[name] = unchangedNamespaceLabels(name, rendered, admitted, state.unknownLabelKeys)
+	}
 }
 
 // knownNamespaces returns one document for each Namespace in admitted whose labels are

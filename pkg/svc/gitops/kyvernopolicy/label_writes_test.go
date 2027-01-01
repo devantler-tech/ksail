@@ -232,7 +232,8 @@ func namespaceLabelPolicy(t *testing.T, testsRegion bool) kyvernov1.PolicyInterf
 		}
 	}
 
-	var rules []kyvernov1.Rule
+	rules := make([]kyvernov1.Rule, 0, len(selectors))
+
 	for name, selector := range selectors {
 		copied := rule.DeepCopy()
 		copied.Name = name
