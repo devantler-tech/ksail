@@ -11,6 +11,7 @@ import (
 	"github.com/devantler-tech/ksail/v7/pkg/apis/cluster/v1alpha1"
 	"github.com/devantler-tech/ksail/v7/pkg/cli/cmd/cluster"
 	"github.com/devantler-tech/ksail/v7/pkg/cli/ui/confirm"
+	clusterprovisioner "github.com/devantler-tech/ksail/v7/pkg/svc/provisioner/cluster"
 	"github.com/devantler-tech/ksail/v7/pkg/svc/provisioner/cluster/clusterupdate"
 	talosprovisioner "github.com/devantler-tech/ksail/v7/pkg/svc/provisioner/cluster/talos"
 	"github.com/spf13/cobra"
@@ -18,15 +19,24 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-var errFixtureUpdateRefused = errors.New("fixture refuses the update")
+var (
+	errFixtureUpdateRefused = errors.New("fixture refuses the update")
+	errFixtureCreateReached = errors.New("fixture reached replacement creation")
+)
 
 // waitingTalosConfig is a Talos cluster whose nodes can take a newer Kubernetes in place.
 func waitingTalosConfig(t *testing.T) func(dir string) {
 	t.Helper()
 
+	return talosUpdateConfig(t, "    kubernetesVersion: v1.35.0\n")
+}
+
+func talosUpdateConfig(t *testing.T, clusterFields string) func(dir string) {
+	t.Helper()
+
 	return func(dir string) {
 		writeFile(t, dir, "ksail.yaml", configHead+"metadata:\n  name: test\nspec:\n  cluster:\n"+
-			"    distribution: Talos\n    kubernetesVersion: v1.35.0\n    metricsServer: Disabled\n"+
+			"    distribution: Talos\n"+clusterFields+"    metricsServer: Disabled\n"+
 			"    localRegistry:\n      enabled: false\n    connection:\n      kubeconfig: ./kubeconfig\n")
 		writeFile(t, dir, "kubeconfig",
 			"apiVersion: v1\nkind: Config\ncurrent-context: admin@test\nclusters:\n"+
@@ -130,6 +140,106 @@ func TestAnUnreachableKubernetesVersionUpgradesNoNode(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestConfirmedConfigRecreationUsesResolvedVersions proves a combined Talos
+// update reaches replacement creation without upgrading the old nodes.
+//
+//nolint:paralleltest // uses t.Chdir and process-global command fixtures.
+func TestConfirmedConfigRecreationUsesResolvedVersions(t *testing.T) {
+	const talosTarget, kubernetesTarget = "v1.14.6", "v1.35.8"
+
+	for name, pinned := range map[string]bool{"pinned": true, "from registries": false} {
+		t.Run(name, func(t *testing.T) {
+			t.Setenv("HOME", t.TempDir())
+			t.Cleanup(confirm.SetTTYCheckerForTests(func() bool { return true }))
+			t.Cleanup(confirm.SetStdinReaderForTests(strings.NewReader("yes\n")))
+
+			upgrader := talosUpgrader("")
+			upgrader.current.KubernetesVersion = "v1.35.0"
+			upgrader.inPlace = true
+			upgrader.running = &v1alpha1.ClusterSpec{
+				Distribution:  v1alpha1.DistributionTalos,
+				Provider:      v1alpha1.ProviderHetzner,
+				ControlPlanes: 1,
+			}
+			upgrader.diff = clusterupdate.NewEmptyUpdateResult()
+			upgrader.diff.RecreateRequired = []clusterupdate.Change{{
+				Field: "talos.network", OldValue: "a", NewValue: "b",
+				Category: clusterupdate.ChangeCategoryRecreateRequired,
+			}}
+
+			clusterFields := "    provider: Hetzner\n"
+			if pinned {
+				upgrader.distributionPin = talosTarget
+				clusterFields += "    kubernetesVersion: " + kubernetesTarget + "\n"
+			} else {
+				upgrader.distributionImage = localRegistry(
+					t, upgrader.current.DistributionVersion, talosTarget,
+				)
+				upgrader.kubernetesImage = localRegistry(
+					t, upgrader.current.KubernetesVersion, kubernetesTarget,
+				)
+			}
+
+			capture := &recreationVersionCapture{updatableUpgraderFake: upgrader}
+			upgrader.onTargetCheck = func() {
+				t.Cleanup(cluster.SetProvisionerFactoryForTests(recreationVersionFactory{capture}))
+			}
+
+			stdout, stderr, err := executeUpdateCommandIn(t, upgrader, talosUpdateConfig(t, clusterFields))
+			require.ErrorIs(t, err, errFixtureCreateReached, "stdout:\n%s\nstderr:\n%s", stdout, stderr)
+			assert.Empty(t, upgrader.upgrades, "recreation must not upgrade either version on the old nodes")
+			assert.Zero(t, upgrader.updates, "recreation must not apply config on the old nodes")
+			assert.Equal(t, []string{"delete test", "create test"}, capture.operations)
+			assert.Equal(t, 1, strings.Count(stdout, "Type \"yes\""))
+			assert.Equal(t, strings.TrimPrefix(talosTarget, "v"),
+				strings.TrimPrefix(capture.createdVersions.DistributionVersion, "v"))
+			assert.Equal(t, strings.TrimPrefix(kubernetesTarget, "v"),
+				strings.TrimPrefix(capture.createdVersions.KubernetesVersion, "v"))
+		})
+	}
+}
+
+type recreationVersionCapture struct {
+	*updatableUpgraderFake
+
+	operations      []string
+	createdVersions clusterupdate.VersionInfo
+}
+
+func (c *recreationVersionCapture) Delete(_ context.Context, name string) error {
+	c.operations = append(c.operations, "delete "+name)
+
+	return nil
+}
+
+type recreationVersionProvisioner struct {
+	*recreationVersionCapture
+
+	target clusterupdate.VersionInfo
+}
+
+func (p *recreationVersionProvisioner) Create(_ context.Context, name string) error {
+	p.operations = append(p.operations, "create "+name)
+	p.createdVersions = p.target
+
+	// The regression ends at the creation boundary, before post-create setup.
+	return errFixtureCreateReached
+}
+
+type recreationVersionFactory struct{ capture *recreationVersionCapture }
+
+func (f recreationVersionFactory) Create(
+	_ context.Context, cfg *v1alpha1.Cluster,
+) (clusterprovisioner.Provisioner, any, error) {
+	return &recreationVersionProvisioner{
+		recreationVersionCapture: f.capture,
+		target: clusterupdate.VersionInfo{
+			DistributionVersion: cfg.Spec.Cluster.Talos.Version,
+			KubernetesVersion:   cfg.Spec.Cluster.KubernetesVersion,
+		},
+	}, nil, nil
 }
 
 // One answer covers the upgrade and the changes after it. The reader holds only one.

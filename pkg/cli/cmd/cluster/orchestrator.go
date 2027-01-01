@@ -71,6 +71,8 @@ type updateOrchestrator struct {
 	// distributionTarget is the distribution version this run upgraded to, or would upgrade
 	// to in a dry run. It is empty when the distribution version stays as it is.
 	distributionTarget string
+	// recreationKubernetesTarget is the resolved Kubernetes version for an accepted recreation.
+	recreationKubernetesTarget string
 
 	// plannedUpgrades lists the upgrades that a dry run would do.
 	plannedUpgrades clusterupdate.UpdateResult
@@ -200,6 +202,11 @@ func (o *updateOrchestrator) runVerifiedProvisioner(
 	// already started a fresh cluster at the target version.
 	if recreated {
 		return nil
+	}
+	if o.recreationAgreed() {
+		o.showChanges(o.agreed.recreate)
+
+		return o.executeRecreateFlow()
 	}
 
 	// Check if provisioner supports updates
@@ -376,21 +383,18 @@ func (o *updateOrchestrator) reconcileVersions(
 	}
 
 	// Only a dry run gets here with a target that recreates the cluster.
-	if o.distributionTarget != "" {
+	if o.dryRun && o.distributionTarget != "" {
 		version := recreatedKubernetesVersion(o.ctx, upgrader)
 		if version != "" {
 			notify.Infof(progressWriter(o.cmd),
 				"The recreated cluster gets Kubernetes %s.", version)
 
-			// Without the check, a real run would recreate the cluster because of a plan.
-			if o.dryRun {
-				mergeRecreatedVersion(&o.plannedUpgrades, versionDimension{
-					label:            kubernetesLabel,
-					currentVersion:   currentVersions.KubernetesVersion,
-					recreatedVersion: version,
-					steps:            1,
-				})
-			}
+			mergeRecreatedVersion(&o.plannedUpgrades, versionDimension{
+				label:            kubernetesLabel,
+				currentVersion:   currentVersions.KubernetesVersion,
+				recreatedVersion: version,
+				steps:            1,
+			})
 
 			return false, nil
 		}
@@ -404,7 +408,12 @@ func (o *updateOrchestrator) reconcileVersions(
 		currentVersions = &planned
 	}
 
-	return o.reconcileKubernetesVersion(upgrader, resolver, currentVersions)
+	recreated, err = o.reconcileKubernetesVersion(upgrader, resolver, currentVersions)
+	if err != nil || recreated || !o.recreationAgreed() {
+		return recreated, err
+	}
+
+	return false, o.prepareTalosRecreationConfig(currentVersions)
 }
 
 // pinnedKubernetesVersion returns the Kubernetes version to end on, or "" for the latest one.
@@ -935,6 +944,7 @@ func (o *updateOrchestrator) executeVersionUpgrade(params versionUpgradeParams) 
 	}
 
 	o.reportRecreation(params.upgrader, params.upgradeType)
+	targetVersion := path[len(path)-1].Version.Original
 
 	// Display upgrade path
 	notify.WriteMessage(notify.Message{
@@ -943,25 +953,28 @@ func (o *updateOrchestrator) executeVersionUpgrade(params versionUpgradeParams) 
 			"%s upgrade path: %s → %s (%d step(s))",
 			params.upgradeType,
 			params.currentVersion,
-			path[len(path)-1].Version.Original,
+			targetVersion,
 			len(path),
 		),
 		Writer: progressWriter(o.cmd),
 	})
 
 	if o.dryRun {
-		o.recordDistributionTarget(params.upgradeType, path[len(path)-1].Version.Original)
+		o.recordDistributionTarget(params.upgradeType, targetVersion)
 		o.planUpgrade(
 			params.upgrader, params.upgradeType, params.currentVersion,
-			path[len(path)-1].Version.Original, latestVersionReason, len(path),
+			targetVersion, latestVersionReason, len(path),
 		)
 
 		return o.reportVersionUpgradeDryRun(params.upgradeType, path)
 	}
 
-	proceed, err := o.prepareVersionUpgrade(params, path[len(path)-1].Version.Original)
+	proceed, err := o.prepareVersionUpgrade(params, targetVersion)
 	if err != nil || !proceed {
 		return !proceed && err == nil, err
+	}
+	if o.recreationAgreed() {
+		return false, o.prepareRecreationVersion(params.upgrader, params.upgradeType, targetVersion)
 	}
 
 	return o.applyVersionUpgradePath(params, path)
@@ -1009,7 +1022,7 @@ func (o *updateOrchestrator) prepareVersionUpgrade(
 		params.upgrader, o.recreatesCluster(params.upgrader, params.upgradeType),
 		o.restartingUpgrade(params.upgrader, params.upgradeType, params.currentVersion, target),
 	)
-	if err != nil || !proceed || params.upgradeType != distributionLabel {
+	if err != nil || !proceed || o.recreationAgreed() || params.upgradeType != distributionLabel {
 		return proceed, err
 	}
 
@@ -1281,6 +1294,9 @@ func (o *updateOrchestrator) executePinnedUpgrade(
 	)
 	if err != nil || !proceed {
 		return !proceed && err == nil, err
+	}
+	if o.recreationAgreed() {
+		return false, o.prepareRecreationVersion(upgrader, dimension, pinnedVersion)
 	}
 
 	if dimension == distributionLabel {
@@ -2378,7 +2394,7 @@ func (o *updateOrchestrator) repairEKSComponentState() error {
 // handleRecreateRequired warns about recreate-required changes and proceeds
 // with recreation, prompting for confirmation unless --force is set.
 func (o *updateOrchestrator) handleRecreateRequired(diff *clusterupdate.UpdateResult) error {
-	if o.agreed == nil || !o.agreed.recreate {
+	if !o.recreationAgreed() {
 		reportRecreateRequired(o.cmd, diff)
 	}
 
