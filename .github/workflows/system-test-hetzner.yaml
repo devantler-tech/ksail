@@ -745,7 +745,7 @@ jobs:
     name: 🧹 Cleanup Hetzner Resources
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    needs: [system-test, server-replacement-trial]
+    needs: [system-test, verify-project-free]
     if: always()
     environment: ci
     permissions:
