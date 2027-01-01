@@ -152,6 +152,27 @@ mockery
 go test ./...
 ```
 
+#### Profiling workload validation
+
+Run **Profile workload validation** in GitHub Actions for a repeatable profile against the
+pinned Platform configuration. It compiles the test binary before measuring one invocation
+of the regular validation command. Its summary gives the source revisions, peak resident
+memory, cumulative allocation sites and a heap snapshot for the highest sampled live-heap
+reading. The sampler uses the last garbage collection at each five-second interval.
+Use peak resident memory when comparing a change against a runner's memory limit.
+
+To profile a different configuration, run the benchmark from the KSail repository on a runner
+with enough memory and access to the chart and schema registries.
+
+```sh
+KSAIL_VALIDATE_BENCHMARK_CONFIG=/path/to/ksail.yaml \
+  go test ./internal/diagnostics/workloadvalidation \
+  -run '^$' -bench '^BenchmarkWorkloadValidateConfiguration$' -benchtime=1x -benchmem
+```
+
+Set `KSAIL_VALIDATE_BENCHMARK_HEAP_PROFILE` to an output path to enable heap sampling. Use the same
+input revision and cache conditions for comparisons.
+
 ### Documentation
 
 The project documentation is built using [Astro](https://astro.build/) with the [Starlight](https://starlight.astro.build/) theme and is located in the `docs/` directory.
