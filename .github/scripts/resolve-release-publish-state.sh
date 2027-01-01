@@ -10,7 +10,7 @@ Usage:
                                    [--extra-assets-glob GLOB]...
 
 Decide what the publish job must do for TAG and print `state=draft` or
-`state=published` (also appended to $GITHUB_OUTPUT when set).
+`state=published` and `release_id=<id>` (also appended to $GITHUB_OUTPUT when set).
 
   draft      exactly one unpublished release exists and it carries everything
              GoReleaser uploads: attach assets, then publish.
@@ -108,6 +108,9 @@ fi
 if [[ "${count}" -gt 1 ]]; then
 	blocked "found ${count} releases for tag ${tag} ($(jq -r 'map("\(.id) (draft=\(.draft))") | join(", ")' <<<"${matching}")); expected exactly one — manual cleanup required"
 fi
+if ! release_id="$(jq -er '.[0].id | select(type == "number" and . > 0 and . <= 9007199254740991 and floor == .)' <<<"${matching}")"; then
+	blocked "release identity is invalid for tag ${tag}"
+fi
 
 # missing_assets prints the names from its arguments that the release lacks or carries empty.
 missing_assets() {
@@ -199,7 +202,7 @@ for i in "${!listed[@]}"; do
 	fi
 done
 
-printf 'state=%s\n' "${state}"
+printf 'state=%s\nrelease_id=%s\n' "${state}" "${release_id}"
 if [[ -n "${GITHUB_OUTPUT:-}" ]]; then
-	printf 'state=%s\n' "${state}" >>"${GITHUB_OUTPUT}"
+	printf 'state=%s\nrelease_id=%s\n' "${state}" "${release_id}" >>"${GITHUB_OUTPUT}"
 fi
