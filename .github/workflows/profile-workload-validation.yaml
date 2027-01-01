@@ -1,6 +1,10 @@
 name: Profile workload validation
 
 on:
+  pull_request:
+    paths:
+      - .github/workflows/profile-workload-validation.yaml
+      - pkg/cli/cmd/workload/validate_profile_test.go
   workflow_dispatch:
 
 permissions:
@@ -8,9 +12,11 @@ permissions:
 
 jobs:
   profile:
+    if: github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     env:
+      KSAIL_REVISION: ${{ github.event.pull_request.head.sha || github.sha }}
       PLATFORM_REVISION: 1cc26eb3a351c63c237f1771bf73809291a06945
     defaults:
       run:
@@ -20,7 +26,7 @@ jobs:
       - name: Check out KSail
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.sha }}
+          ref: ${{ env.KSAIL_REVISION }}
           path: ksail
           persist-credentials: false
 
@@ -47,7 +53,7 @@ jobs:
           platform="$GITHUB_WORKSPACE/platform"
           config="$platform/ksail.prod.yaml"
           ksail_sha="$(git rev-parse --verify HEAD)"
-          test "$ksail_sha" = "$GITHUB_SHA"
+          test "$ksail_sha" = "$KSAIL_REVISION"
           test "$(git -C "$platform" rev-parse --verify HEAD)" = "$PLATFORM_REVISION"
           test -f "$config"
           test "$(realpath -e -- "$config")" = "$config"
