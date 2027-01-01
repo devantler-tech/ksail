@@ -454,6 +454,32 @@ func (p *Provider) ListClusterAutoscalerNodes(
 	return p.listAutoscalerNodesInNetwork(ctx, clusterName, []string{LabelAutoscalerNodeGroup})
 }
 
+// ClusterNetworkServerIDs returns the server IDs currently attached to the cluster network.
+func (p *Provider) ClusterNetworkServerIDs(ctx context.Context, clusterName string) ([]int64, error) {
+	if p.client == nil {
+		return nil, provider.ErrProviderUnavailable
+	}
+
+	networkName := clusterName + NetworkSuffix
+	network, _, err := p.client.Network.GetByName(ctx, networkName)
+	if err != nil {
+		return nil, fmt.Errorf("getting cluster network %s: %w", networkName, err)
+	}
+
+	if network == nil {
+		return nil, fmt.Errorf("%w: network %s is missing", provider.ErrNoNodes, networkName)
+	}
+
+	ids := make([]int64, 0, len(network.Servers))
+	for _, server := range network.Servers {
+		if server != nil && server.ID > 0 {
+			ids = append(ids, server.ID)
+		}
+	}
+
+	return ids, nil
+}
+
 // DeleteAutoscalerNodes deletes all servers created by the Kubernetes Cluster
 // Autoscaler for the given cluster (identified as in ListAutoscalerNodes).
 //

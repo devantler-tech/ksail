@@ -177,6 +177,13 @@ func (transport *membershipCloudTransport) RoundTrip(
 		body = `{"error":{"code":"forbidden","message":"server lookup rejected by fixture"}}`
 	}
 
+	if request.URL.Path == "/networks" {
+		body = `{"networks":[]}`
+		if request.URL.Query().Get("name") == rollingStorageNetwork {
+			body = rollingStorageNetworkJSON
+		}
+	}
+
 	if request.URL.Path == "/server_types" {
 		body = fmt.Sprintf(
 			`{"server_types":[{"id":1,"name":%q,"architecture":%q}]}`,

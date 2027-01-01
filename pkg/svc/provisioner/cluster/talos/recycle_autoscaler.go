@@ -108,7 +108,7 @@ func (p *Provisioner) recycleAutoscalerNodesWithImageCheck(
 		return err
 	}
 
-	return p.recycleAutoscalerServers(ctx, clientset, storage, hzProvider, ordered)
+	return p.recycleAutoscalerServers(ctx, clientset, storage, hzProvider, clusterName, ordered)
 }
 
 // Inspect every live image before authorizing a drain. A successful replacement
@@ -329,19 +329,24 @@ func (p *Provisioner) recycleAutoscalerServers(
 	clientset kubernetes.Interface,
 	storage dynamic.Interface,
 	hzProvider *hetzner.Provider,
+	clusterName string,
 	ordered []*hcloud.Server,
 ) error {
 	_, _ = fmt.Fprintf(p.logWriter,
 		"Recycling %d autoscaler node(s) so they follow the new baseline...\n", len(ordered))
 
-	recycled := map[string]bool{}
+	names := poolServerNames{
+		provider:    hzProvider,
+		clusterName: clusterName,
+		recycled:    map[string]bool{},
+	}
 
 	for idx, server := range ordered {
 		_, _ = fmt.Fprintf(p.logWriter,
 			"  [%d/%d] Recycling autoscaler node %s...\n", idx+1, len(ordered), server.Name)
 
 		recycleErr := p.drainAndDeleteHetznerWorker(
-			ctx, clientset, storage, hzProvider, server, recycled,
+			ctx, clientset, storage, server, names,
 		)
 		if recycleErr != nil {
 			return fmt.Errorf("recycling autoscaler node %s: %w", server.Name, recycleErr)
@@ -360,9 +365,8 @@ func (p *Provisioner) drainAndDeleteHetznerWorker(
 	ctx context.Context,
 	clientset kubernetes.Interface,
 	storage dynamic.Interface,
-	hzProvider *hetzner.Provider,
 	server *hcloud.Server,
-	recycled map[string]bool,
+	names poolServerNames,
 ) error {
 	serverIP, addrErr := p.hetznerNodeAddress(server)
 	if addrErr != nil {
@@ -370,17 +374,17 @@ func (p *Provisioner) drainAndDeleteHetznerWorker(
 	}
 
 	drained, drainErr := p.drainHetznerServerWithStorageCheck(
-		ctx, clientset, storage, server, serverIP, poolServerNames{recycled: recycled},
+		ctx, clientset, storage, server, serverIP, names,
 	)
 	if drainErr != nil {
 		return drainErr
 	}
 
 	for _, name := range drained.outgoing {
-		recycled[name] = true
+		names.recycled[name] = true
 	}
 
-	deleteErr := p.deleteHetznerServer(ctx, hzProvider, server)
+	deleteErr := p.deleteHetznerServer(ctx, names.provider, server)
 	if deleteErr != nil {
 		p.reopenPoolServer(
 			ctx,

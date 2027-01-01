@@ -820,7 +820,7 @@ func (p *Provisioner) RecycleAutoscalerServersForTest(
 	hzProvider *hetzner.Provider,
 	servers []*hcloud.Server,
 ) error {
-	return p.recycleAutoscalerServers(ctx, clientset, storage, hzProvider, servers)
+	return p.recycleAutoscalerServers(ctx, clientset, storage, hzProvider, "storage-test", servers)
 }
 
 // ListAutoscalerServersForTest exposes listAutoscalerServers for unit testing.
