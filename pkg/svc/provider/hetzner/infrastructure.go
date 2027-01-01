@@ -241,7 +241,7 @@ func (p *Provider) ensureLockedFirewallRules(
 	return result.Firewall, nil
 }
 
-// SyncFirewallRules updates an existing firewall's rules to match the current secure
+// SyncFirewallRules updates an existing cluster-owned firewall's rules to match the current secure
 // rule set. This migrates already-created clusters to the hardened configuration
 // on the next `ksail cluster update`.
 // API grants of nested clusters hosted on this cluster are kept, with their sources
@@ -263,6 +263,10 @@ func (p *Provider) SyncFirewallRules(
 
 		if firewall == nil {
 			return nil // No firewall to sync
+		}
+
+		if !ownedByCluster(firewall.Labels, clusterName) {
+			return fmt.Errorf("%w: %s (cluster %s)", ErrFirewallNotOwned, firewallName, clusterName)
 		}
 
 		return p.setRulesIfChanged(

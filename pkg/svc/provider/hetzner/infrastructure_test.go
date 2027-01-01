@@ -296,6 +296,41 @@ func TestSyncFirewallRulesNilClient(t *testing.T) {
 	require.ErrorIs(t, err, provider.ErrProviderUnavailable)
 }
 
+func TestSyncFirewallRulesChecksOwnership(t *testing.T) {
+	t.Parallel()
+
+	tests := map[string]struct {
+		labels    map[string]string
+		wantWrite bool
+	}{
+		"owned":             {labels: ownedFirewallLabels(), wantWrite: true},
+		"unlabelled":        {},
+		"other cluster":     {labels: hetzner.ResourceLabels("other-cluster")},
+		"missing ownership": {labels: map[string]string{hetzner.LabelClusterName: "test-cluster"}},
+	}
+
+	for name, test := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			rules := []map[string]any{hostAPIRule()}
+			srv := newFirewallRepairServer(t, rules, test.labels, "success")
+			prov := hetzner.NewProvider(newTestHcloudClient(t, srv.URL))
+
+			err := prov.SyncFirewallRules(t.Context(), "test-cluster", nil)
+
+			if test.wantWrite {
+				require.NoError(t, err)
+			} else {
+				require.ErrorIs(t, err, hetzner.ErrFirewallNotOwned)
+				require.ErrorContains(t, err, "test-cluster-firewall (cluster test-cluster)")
+			}
+
+			assert.Equal(t, test.wantWrite, srv.setRulesCalled.Load())
+		})
+	}
+}
+
 func TestResourceLabelsConsistency(t *testing.T) {
 	t.Parallel()
 
