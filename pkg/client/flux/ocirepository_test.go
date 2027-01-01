@@ -87,39 +87,20 @@ func TestOCIArtifactMissing(t *testing.T) {
 			},
 		},
 		{
-			name: "another URL",
-			change: func(source *unstructured.Unstructured) {
-				_ = unstructured.SetNestedField(
-					source.Object,
-					"oci://registry.example/other",
-					"spec",
-					"url",
-				)
-			},
+			name:   "another URL",
+			change: ociRepositoryFieldChange("oci://registry.example/other", "spec", "url"),
 		},
 		{
-			name: "another tag",
-			change: func(source *unstructured.Unstructured) {
-				_ = unstructured.SetNestedField(source.Object, "v2", "spec", "ref", "tag")
-			},
+			name:   "another tag",
+			change: ociRepositoryFieldChange("v2", "spec", "ref", "tag"),
 		},
 		{
-			name: "digest takes precedence over tag",
-			change: func(source *unstructured.Unstructured) {
-				_ = unstructured.SetNestedField(
-					source.Object,
-					"sha256:example",
-					"spec",
-					"ref",
-					"digest",
-				)
-			},
+			name:   "digest takes precedence over tag",
+			change: ociRepositoryFieldChange("sha256:example", "spec", "ref", "digest"),
 		},
 		{
-			name: "semver takes precedence over tag",
-			change: func(source *unstructured.Unstructured) {
-				_ = unstructured.SetNestedField(source.Object, "~1.0", "spec", "ref", "semver")
-			},
+			name:   "semver takes precedence over tag",
+			change: ociRepositoryFieldChange("~1.0", "spec", "ref", "semver"),
 		},
 		{
 			name: "authentication failure",
@@ -138,6 +119,12 @@ func TestOCIArtifactMissing(t *testing.T) {
 
 			checkOCIArtifactMissing(t, testCase)
 		})
+	}
+}
+
+func ociRepositoryFieldChange(value string, fields ...string) func(*unstructured.Unstructured) {
+	return func(source *unstructured.Unstructured) {
+		_ = unstructured.SetNestedField(source.Object, value, fields...)
 	}
 }
 
