@@ -19,6 +19,7 @@ import (
 	"github.com/devantler-tech/ksail/v7/pkg/svc/provisioner/cluster/clusterupdate"
 	talosprovisioner "github.com/devantler-tech/ksail/v7/pkg/svc/provisioner/cluster/talos"
 	x509 "github.com/siderolabs/crypto/x509"
+	talosconfig "github.com/siderolabs/talos/pkg/machinery/config"
 	"github.com/siderolabs/talos/pkg/machinery/config/configloader"
 	taloscontainer "github.com/siderolabs/talos/pkg/machinery/config/container"
 	talosmeta "github.com/siderolabs/talos/pkg/machinery/config/types/meta"
@@ -788,7 +789,7 @@ func TestApplyAutoscalerConfigSecret_RejectsOversizedConfig(t *testing.T) {
 func autoscalerPoolFor(
 	t *testing.T,
 	name string,
-	provider *taloscontainer.Container,
+	provider talosconfig.Provider,
 	labels map[string]string,
 ) talosprovisioner.AutoscalerPoolConfig {
 	t.Helper()
@@ -906,6 +907,74 @@ func TestAutoscalerTemplateDrift_DetectsWorkerConfigChange(t *testing.T) {
 	require.Len(t, changes, 1, "a changed worker template must report drift")
 	assert.Equal(t, talosprovisioner.AutoscalerWorkerTemplateField, changes[0].Field)
 	assert.Equal(t, clusterupdate.ChangeCategoryInPlace, changes[0].Category)
+}
+
+func TestAutoscalerTemplateDrift_DetectsRegistryPasswordRotation(t *testing.T) {
+	t.Parallel()
+
+	const version = "version: v1alpha1\n"
+
+	for name, workerYAML := range map[string]string{
+		"machine.registries block":    version + registryAuthBlockPatch,
+		"RegistryAuthConfig document": version + "machine: {}\n---\n" + registryAuthDocumentPatch,
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			before, err := configloader.NewFromBytes([]byte(workerYAML))
+			require.NoError(t, err)
+
+			rotatedYAML := strings.ReplaceAll(workerYAML, "first-password", "second-password")
+			after, err := configloader.NewFromBytes([]byte(rotatedYAML))
+			require.NoError(t, err)
+
+			storedPools := []talosprovisioner.AutoscalerPoolConfig{
+				autoscalerPoolFor(t, "pool1", before, nil),
+			}
+			secret := autoscalerSecretFor(t, "1", storedPools)
+			rotatedPools := []talosprovisioner.AutoscalerPoolConfig{
+				autoscalerPoolFor(t, "pool1", after, nil),
+			}
+
+			rotation := assertAutoscalerRegistryCredentialDrift(t, secret, rotatedPools)
+			assert.Equal(t, rotation.OldValue, rotation.NewValue, "passwords cannot affect public digests")
+
+			mixedPools := []talosprovisioner.AutoscalerPoolConfig{
+				autoscalerPoolFor(t, "pool1", after, map[string]string{"workload": "b"}),
+			}
+			mixed := assertAutoscalerRegistryCredentialDrift(t, secret, mixedPools)
+			assert.NotEqual(t, mixed.OldValue, mixed.NewValue, "the node label changes the public digest")
+
+			updatedSecret := autoscalerSecretFor(t, "1", rotatedPools)
+			changes, err := talosprovisioner.AutoscalerTemplateDriftForTest(updatedSecret, rotatedPools)
+			require.NoError(t, err)
+			assert.Empty(t, changes, "registry credentials match the stored template after rotation")
+		})
+	}
+}
+
+func assertAutoscalerRegistryCredentialDrift(
+	t *testing.T,
+	secret *corev1.Secret,
+	pools []talosprovisioner.AutoscalerPoolConfig,
+) clusterupdate.Change {
+	t.Helper()
+
+	changes, err := talosprovisioner.AutoscalerTemplateDriftForTest(secret, pools)
+	require.NoError(t, err)
+	require.Len(t, changes, 1, "rotated registry credentials must report worker template drift")
+
+	change := changes[0]
+	assert.Equal(t, talosprovisioner.AutoscalerWorkerTemplateField, change.Field)
+	assert.Equal(t, clusterupdate.ChangeCategoryInPlace, change.Category)
+	assert.Contains(t, change.Reason, "registry credentials changed")
+
+	for _, value := range []string{change.OldValue, change.NewValue, change.Reason} {
+		assert.NotContains(t, value, "first-password")
+		assert.NotContains(t, value, "second-password")
+	}
+
+	return change
 }
 
 // Acceptance (c): an absent Secret while the autoscaler is enabled must report

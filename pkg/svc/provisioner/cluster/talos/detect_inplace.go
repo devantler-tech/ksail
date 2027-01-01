@@ -17,6 +17,7 @@ import (
 	talosconfigmanager "github.com/devantler-tech/ksail/v7/pkg/fsutil/configmanager/talos"
 	"github.com/devantler-tech/ksail/v7/pkg/svc/provisioner/cluster/clusterupdate"
 	talosconfig "github.com/siderolabs/talos/pkg/machinery/config"
+	talosconfigtypes "github.com/siderolabs/talos/pkg/machinery/config/config"
 	"github.com/siderolabs/talos/pkg/machinery/config/configdiff"
 	"github.com/siderolabs/talos/pkg/machinery/config/configloader"
 	taloscontainer "github.com/siderolabs/talos/pkg/machinery/config/container"
@@ -1113,14 +1114,19 @@ func changedRegistrySecrets(oldConfig, newConfig talosconfig.Provider) string {
 		before, found := oldSignIns[host]
 		after := newSignIns[host]
 
-		if found && (before.Password() != after.Password() ||
-			before.Auth() != after.Auth() ||
-			before.IdentityToken() != after.IdentityToken()) {
+		if found && !sameRegistrySecrets(before, after) {
 			fmt.Fprintf(&lines, "registry sign-in for %s changed (values not shown)\n", host)
 		}
 	}
 
 	return lines.String()
+}
+
+// sameRegistrySecrets compares the fields Talos redacts from registry sign-ins.
+func sameRegistrySecrets(before, after talosconfigtypes.RegistryAuthConfig) bool {
+	return before.Password() == after.Password() &&
+		before.Auth() == after.Auth() &&
+		before.IdentityToken() == after.IdentityToken()
 }
 
 // logMachineConfigDrift prints the (already secret-redacted) diff so operators
