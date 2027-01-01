@@ -47,6 +47,7 @@ func TestListRegistriesOfCluster(t *testing.T) {
 	client.EXPECT().ContainerList(mock.Anything, mock.Anything).
 		RunAndReturn(func(_ context.Context, options container.ListOptions) ([]container.Summary, error) {
 			assert.True(t, options.All, "the stopped registry must be included")
+
 			if options.Filters.Contains("ancestor") {
 				// The current image tag no longer points to the old registry's image.
 				return otherContainers, nil
@@ -55,7 +56,8 @@ func TestListRegistriesOfCluster(t *testing.T) {
 			assert.Contains(t, options.Filters.Get("label"), docker.RegistryLabelKey)
 			// Include the other containers to exercise the cluster and ownership checks.
 			return append(otherContainers, oldRegistry), nil
-		}).Once()
+		}).
+		Once()
 
 	manager, err := docker.NewRegistryManager(client)
 	require.NoError(t, err)
