@@ -52,10 +52,6 @@ inputs:
     description: Known target Kubernetes version for the optional Docker/Talos upgrade trial
     required: false
     default: ""
-  test-talos-config-reboot:
-    description: Apply a reboot-required change to the Docker/Talos control plane and worker
-    required: false
-    default: "false"
   init:
     description: Whether to run ksail project init before create
     required: false
@@ -1049,8 +1045,11 @@ runs:
       run: bash "$GITHUB_WORKSPACE/.github/actions/ksail-system-test/argocd-adoption.sh"
 
     - name: 🧪 Talos configuration update — rolling reboot
+      # Use the two-node Docker cluster already provisioned for the upgrade trial.
       id: cluster-update-talos-reboot
-      if: inputs.test-talos-config-reboot == 'true' && inputs.distribution == 'Talos' && inputs.provider == 'Docker'
+      if: >-
+        inputs.distribution == 'Talos' && inputs.provider == 'Docker' &&
+        inputs.kubernetes-upgrade-from != '' && inputs.kubernetes-upgrade-to != ''
       shell: bash
       env:
         ARGS: ${{ steps.resolve-args.outputs.args }}
