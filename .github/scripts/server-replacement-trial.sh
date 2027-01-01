@@ -91,12 +91,18 @@ update() { : | ksail cluster update "$@" 2>&1; }
 
 plan() { : | ksail cluster update --dry-run --output json 2>"$LOG_DIR/$1.log" | tee "$LOG_DIR/$1.json"; }
 
-# plan_names FILE SERVERS checks that a plan replaces exactly these servers and does nothing else.
+# plan_names FILE SERVERS [FIELD] checks that a plan replaces exactly these servers and changes
+# nothing else in place than FIELD.
 plan_names() {
-	jq -e --argjson servers "$2" '.totalChanges == 1 and (.rollingRecreate | length) == 1
+	jq -e --argjson servers "$2" --arg field "${3:-}" '
+		[.inPlaceChanges[]?.field] == ([$field] - [""])
+		and .totalChanges == 1 + (.inPlaceChanges // [] | length)
+		and (.rollingRecreate | length) == 1
 		and .rollingRecreate[0].field == "autoscaler.servers"
-		and (.rollingRecreate[0].oldValue | split(", ") | sort) == [$servers[].name]' "$1" >/dev/null ||
+		and (.rollingRecreate[0].oldValue | split(", ") | sort) == [$servers[].name]' "$1" >/dev/null || {
+		cat "$1"
 		fail "the plan does not name exactly the servers $(jq -r 'map(.name) | join(", ")' <<<"$2")"
+	}
 }
 
 # refused LOG TEXT ARGS... runs an update that must stop with TEXT and leave every server alone.
@@ -243,7 +249,8 @@ machine:
           nodeID: {}
 YAML
 plan change >/dev/null
-plan_names "$LOG_DIR/change.json" "$first"
+# The settings that new servers start with change as well. The next update finds them saved.
+plan_names "$LOG_DIR/change.json" "$first" autoscalerWorkerTemplate
 if update --yes >"$LOG_DIR/first-update.log"; then
 	cat "$LOG_DIR/first-update.log"
 	fail "the update went past the only copy of the volume"

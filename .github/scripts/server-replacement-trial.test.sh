@@ -41,7 +41,11 @@ case "$1 $2" in
 		if [[ -n "$encrypted" && ! -e finished ]]; then
 			listed=$(names)
 			[[ "$WORLD" != plan-misses-one || -z "$marked" ]] || listed=trial-12
-			jq -nc --arg servers "$listed" '{totalChanges: 1, rollingRecreate: [{field: "autoscaler.servers", oldValue: $servers}]}'
+			template='[{"field":"autoscalerWorkerTemplate"}]'
+			[[ -z "$marked" && "$WORLD" != template-missing ]] || template='[]'
+			[[ "$WORLD" != changes-more ]] || template='[{"field":"autoscalerWorkerTemplate"},{"field":"talos.machineConfig"}]'
+			jq -nc --arg servers "$listed" --argjson template "$template" '{totalChanges: (1 + ($template | length)),
+				inPlaceChanges: $template, rollingRecreate: [{field: "autoscaler.servers", oldValue: $servers}]}'
 		elif [[ -e finished && "$WORLD" == never-settles ]]; then
 			echo '{"totalChanges":1,"rollingRecreate":[]}'
 		else
@@ -144,6 +148,9 @@ refused stops-too-early 'expected server 12 to stay and 11 to be replaced'
 refused mark-missing 'the saved list does not contain server 12'
 refused mark-everything 'the saved list does not contain server 12'
 refused plan-misses-one 'the plan does not name exactly the servers'
+refused template-missing 'the plan does not name exactly the servers'
+refused changes-more 'the plan does not name exactly the servers'
+grep -Fq '"talos.machineConfig"' "$root/changes-more/output"
 refused never-asks 'the update stopped for another reason than: no terminal'
 refused deletes-anyway 'the servers changed from'
 refused closes-server 'trial-12 still refuses workloads'
