@@ -437,7 +437,7 @@ metadata:
 }
 
 // TestValidateBytesStopsBetweenDocumentsWhenContextCancelled verifies that a
-// cancelled batch stops before validating later split documents.
+// cancelled batch stops before validating later documents or reporting earlier skips.
 func TestValidateBytesStopsBetweenDocumentsWhenContextCancelled(t *testing.T) {
 	t.Parallel()
 
@@ -447,7 +447,13 @@ func TestValidateBytesStopsBetweenDocumentsWhenContextCancelled(t *testing.T) {
 	var schemaRequests atomic.Int32
 
 	schemaServer := httptest.NewServer(
-		http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path != "/widgetthing_v1.json" {
+				http.NotFound(w, r)
+
+				return
+			}
+
 			schemaRequests.Add(1)
 			cancel()
 
@@ -458,19 +464,19 @@ func TestValidateBytesStopsBetweenDocumentsWhenContextCancelled(t *testing.T) {
 
 	client := kubeconform.NewClient()
 	opts := &kubeconform.ValidationOptions{
-		IgnoreMissingSchemas: false,
-		SchemaLocations: []string{
-			// A unique path prevents a reused server port from serving a persisted
-			// schema without reaching the handler that cancels the context.
-			schemaServer.URL + "/" + filepath.Base(filepath.Dir(t.TempDir())) +
-				"/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json",
-		},
+		SchemaLocations:      []string{schemaServer.URL + "/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json"},
+		SchemaLocationsOnly:  true,
+		CacheDirectory:       t.TempDir(),
+		IgnoreMissingSchemas: true,
+		Unchecked:            &kubeconform.UncheckedResources{},
 	}
+
+	const skipped = "apiVersion: example.com/v1\nkind: Missing\nmetadata: {name: absent}\n"
 
 	err := client.ValidateBytes(
 		ctx,
 		"widgets.yaml",
-		[]byte(validWidgetCR+"---\n"+validWidgetCR),
+		[]byte(skipped+"---\n"+validWidgetCR+"---\n"+validWidgetCR),
 		opts,
 	)
 	if !errors.Is(err, context.Canceled) {
@@ -479,6 +485,10 @@ func TestValidateBytesStopsBetweenDocumentsWhenContextCancelled(t *testing.T) {
 
 	if got := schemaRequests.Load(); got == 0 {
 		t.Fatal("expected validation to request at least one schema before cancellation")
+	}
+
+	if summary := opts.Unchecked.Summary(); summary != "" {
+		t.Fatalf("cancelled attempt reported unchecked resources: %s", summary)
 	}
 }
 
