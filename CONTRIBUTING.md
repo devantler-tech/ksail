@@ -134,6 +134,24 @@ Linux requires GTK4 and WebKitGTK 6.0 development packages; macOS requires Xcode
 command line tools. Desktop CI runs native tests on Linux, macOS and Windows and checks the
 macOS app packaging.
 
+#### Web UI dependency updates
+
+When adapting a Dependabot PR that changes `web/ui`, update the desktop release pin and tree
+witness in the same PR. The pinned `setup-desktop-build` action runs its staging script
+against the release checkout. The release audit requires both commits to have the same
+reviewed `web/ui` tree.
+
+1. Review the dependency change. Use the full SHA of a commit available in the KSail repository
+   that contains the final `web/ui` tree and the audited versions of the action and its scripts.
+   Set `ui_commit` to that SHA and run `git rev-parse --verify "${ui_commit}:web/ui"`.
+2. Update the `setup-desktop-build` SHA in `.github/workflows/cd.yaml`. Set the `web/ui` entry in
+   `auditedActionTrees` to the tree ID from step 1. Keep the existing action and script witnesses
+   for a dependency-only bump. [CD workflow](.github/workflows/cd.yaml)
+   [Release action pin tests](pkg/client/kubescape/release_action_pins_test.go)
+3. Check that `git rev-parse --verify HEAD:web/ui` still returns the reviewed tree ID after
+   updating the PR. Repeat the re-pin if a rebase changes the tree. Before merging, wait for
+   desktop CI to build the UI and native app and for **Audit Shipped Dependency Graphs** to pass.
+
 ### Test
 
 #### Generating mocks
