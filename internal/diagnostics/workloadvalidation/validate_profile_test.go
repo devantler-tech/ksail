@@ -1,4 +1,4 @@
-package workload_test
+package workloadvalidation_test
 
 import (
 	"bytes"
@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/devantler-tech/ksail/v7/internal/testutil/homeenv"
 	"github.com/devantler-tech/ksail/v7/pkg/cli/cmd/workload"
 	"github.com/devantler-tech/ksail/v7/pkg/cli/flags"
 	"github.com/devantler-tech/ksail/v7/pkg/fsutil"
@@ -38,6 +39,14 @@ func BenchmarkWorkloadValidateConfiguration(b *testing.B) {
 	require.NoError(b, err)
 	require.NoError(b, closeErr)
 	require.True(b, info.Mode().IsRegular(), "benchmark configuration must be a regular file")
+
+	// This package runs without the workload unit tests' offline schema fixture
+	// and proxy. Use a fresh home and cache so the benchmark measures cold validation.
+	b.Cleanup(homeenv.Isolate())
+	cacheDir := b.TempDir()
+	b.Setenv("XDG_CACHE_HOME", cacheDir)
+	b.Setenv("LocalAppData", cacheDir)
+	b.Setenv("KUBECONFIG", filepath.Join(cacheDir, "kubeconfig"))
 
 	if profile := os.Getenv("KSAIL_VALIDATE_BENCHMARK_HEAP_PROFILE"); profile != "" {
 		profile, err := filepath.Abs(profile)

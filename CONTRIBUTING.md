@@ -161,11 +161,17 @@ memory, cumulative allocation sites and a heap snapshot for the highest sampled 
 reading. The sampler uses the last garbage collection at each five-second interval.
 Use peak resident memory when comparing a change against a runner's memory limit.
 
-To profile a different configuration on a runner with enough memory, use the same benchmark with
-`KSAIL_VALIDATE_BENCHMARK_CONFIG` set to the configuration file. Set
-`KSAIL_VALIDATE_BENCHMARK_HEAP_PROFILE` to an output path to enable heap sampling. Run one
-iteration with `-test.benchtime=1x` and use the same input revision and cache conditions for
-comparisons.
+To profile a different configuration, run the benchmark from the KSail repository on a runner
+with enough memory and access to the chart and schema registries.
+
+```sh
+KSAIL_VALIDATE_BENCHMARK_CONFIG=/path/to/ksail.yaml \
+  go test ./internal/diagnostics/workloadvalidation \
+  -run '^$' -bench '^BenchmarkWorkloadValidateConfiguration$' -benchtime=1x -benchmem
+```
+
+Set `KSAIL_VALIDATE_BENCHMARK_HEAP_PROFILE` to an output path to enable heap sampling. Use the same
+input revision and cache conditions for comparisons.
 
 ### Documentation
 

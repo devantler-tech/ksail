@@ -4,7 +4,7 @@ on:
   pull_request:
     paths:
       - .github/workflows/profile-workload-validation.yaml
-      - pkg/cli/cmd/workload/validate_profile_test.go
+      - internal/diagnostics/workloadvalidation/validate_profile_test.go
   workflow_dispatch:
 
 permissions:
@@ -64,12 +64,12 @@ jobs:
           # Leave time in the 60-minute job for both the benchmark and its summary.
           echo 'Compiling the workload validation benchmark (up to 20 minutes).'
           timeout --verbose --kill-after=10s 20m \
-            go test -c -o "$scratch/workload.test" ./pkg/cli/cmd/workload
+            go test -c -o "$scratch/workload.test" ./internal/diagnostics/workloadvalidation
 
           benchmark_limit=35m
           printf 'Running one workload validation benchmark (up to %s).\n' "$benchmark_limit"
           status=0
-          KUBECONFIG="$scratch/empty-kubeconfig" KSAIL_VALIDATE_BENCHMARK_CONFIG="$config" \
+          TMPDIR="$scratch" KSAIL_VALIDATE_BENCHMARK_CONFIG="$config" \
             KSAIL_VALIDATE_BENCHMARK_HEAP_PROFILE="$scratch/peak-heap.pprof" \
             /usr/bin/time -v -o "$scratch/time.txt" \
             timeout --kill-after=10s "$benchmark_limit" "$scratch/workload.test" \
