@@ -831,7 +831,9 @@ func desiredWorkerTemplateFingerprints(
 // autoscaler and Talos do. A nil/absent Secret, missing key, or unreadable value
 // yields an empty (or partial) map so the caller reports drift and the apply path
 // regenerates the Secret.
-func existingWorkerTemplateFingerprints(secret *corev1.Secret) map[string]workerTemplateFingerprint {
+func existingWorkerTemplateFingerprints(
+	secret *corev1.Secret,
+) map[string]workerTemplateFingerprint {
 	out := map[string]workerTemplateFingerprint{}
 
 	for name, node := range installedAutoscalerNodeConfigs(secret) {
@@ -969,7 +971,10 @@ const fingerprintEndpointPlaceholder = "https://cluster-endpoint:6443"
 func fingerprintWorkerTemplate(workerYAML []byte) (workerTemplateFingerprint, error) {
 	provider, err := configloader.NewFromBytes(workerYAML)
 	if err != nil {
-		return workerTemplateFingerprint{}, fmt.Errorf("load worker config for fingerprint: %w", err)
+		return workerTemplateFingerprint{}, fmt.Errorf(
+			"load worker config for fingerprint: %w",
+			err,
+		)
 	}
 
 	normalized, err := normalizeForFingerprint(provider)

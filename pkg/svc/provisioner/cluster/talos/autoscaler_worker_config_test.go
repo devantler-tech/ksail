@@ -937,18 +937,35 @@ func TestAutoscalerTemplateDrift_DetectsRegistryPasswordRotation(t *testing.T) {
 			}
 
 			rotation := assertAutoscalerRegistryCredentialDrift(t, secret, rotatedPools)
-			assert.Equal(t, rotation.OldValue, rotation.NewValue, "passwords cannot affect public digests")
+			assert.Equal(
+				t,
+				rotation.OldValue,
+				rotation.NewValue,
+				"passwords cannot affect public digests",
+			)
 
 			mixedPools := []talosprovisioner.AutoscalerPoolConfig{
 				autoscalerPoolFor(t, "pool1", after, map[string]string{"workload": "b"}),
 			}
 			mixed := assertAutoscalerRegistryCredentialDrift(t, secret, mixedPools)
-			assert.NotEqual(t, mixed.OldValue, mixed.NewValue, "the node label changes the public digest")
+			assert.NotEqual(
+				t,
+				mixed.OldValue,
+				mixed.NewValue,
+				"the node label changes the public digest",
+			)
 
 			updatedSecret := autoscalerSecretFor(t, "1", rotatedPools)
-			changes, err := talosprovisioner.AutoscalerTemplateDriftForTest(updatedSecret, rotatedPools)
+			changes, err := talosprovisioner.AutoscalerTemplateDriftForTest(
+				updatedSecret,
+				rotatedPools,
+			)
 			require.NoError(t, err)
-			assert.Empty(t, changes, "registry credentials match the stored template after rotation")
+			assert.Empty(
+				t,
+				changes,
+				"registry credentials match the stored template after rotation",
+			)
 		})
 	}
 }
