@@ -308,7 +308,7 @@ func (rm *RegistryManager) ListRegistriesOfCluster(
 		return nil, nil
 	}
 
-	containers, err := rm.listAllRegistryImageContainers(ctx)
+	containers, err := rm.listAllRegistryContainers(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("failed to list registry containers: %w", err)
 	}
