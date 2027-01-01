@@ -417,44 +417,43 @@ func (p *Provisioner) GetCurrentVersions(
 // cluster actually runs, with a "v" prefix. It never falls back to the rendered
 // machine config: that keeps the version KSail first generated, so after an
 // automatic upgrade it lags the cluster and the planner would start the next
-// path from a version the cluster has already left (ksail#7412).
+// path from a version the cluster has already left (ksail#7412). The detector
+// reads the cluster-wide version through one control plane, so a failed read
+// can be retried through another control plane (ksail#9192).
 func (p *Provisioner) getLowestRunningKubernetesVersion(
 	ctx context.Context,
 	nodes []nodeWithRole,
 ) (string, error) {
-	var cpNodeIP string
+	var failures []error
 
-	for _, n := range nodes {
-		if n.Role == RoleControlPlane {
-			cpNodeIP = n.IP
-
-			break
+	for _, node := range nodes {
+		address := strings.TrimSpace(node.IP)
+		if node.Role != RoleControlPlane || address == "" {
+			continue
 		}
+
+		if err := ctx.Err(); err != nil {
+			return "", fmt.Errorf("getting Kubernetes version: %w", err)
+		}
+
+		version, err := p.detectRunningKubernetesVersion(ctx, address)
+		version = strings.TrimSpace(version)
+		if err == nil && version != "" {
+			return "v" + strings.TrimPrefix(version, "v"), nil
+		}
+
+		if err == nil {
+			err = clustererr.ErrVersionUndetermined
+		}
+
+		failures = append(failures, fmt.Errorf("control plane %s: %w", address, err))
 	}
 
-	if cpNodeIP == "" {
-		return "", fmt.Errorf(
-			"getting Kubernetes version: %w", clustererr.ErrNoControlPlaneNodes,
-		)
+	if len(failures) == 0 {
+		return "", fmt.Errorf("getting Kubernetes version: %w", clustererr.ErrNoControlPlaneNodes)
 	}
 
-	k8sVersion, err := p.detectRunningKubernetesVersion(ctx, cpNodeIP)
-	if err != nil {
-		return "", fmt.Errorf("getting Kubernetes version: %w", err)
-	}
-
-	k8sVersion = strings.TrimSpace(k8sVersion)
-	if k8sVersion == "" {
-		return "", fmt.Errorf(
-			"kubernetes version from the running cluster: %w", clustererr.ErrVersionUndetermined,
-		)
-	}
-
-	if k8sVersion[0] != 'v' {
-		k8sVersion = "v" + k8sVersion
-	}
-
-	return k8sVersion, nil
+	return "", fmt.Errorf("no control plane provided the running Kubernetes version: %w", errors.Join(failures...))
 }
 
 // getLowestRunningTalosVersion returns the lowest (least-upgraded) running Talos

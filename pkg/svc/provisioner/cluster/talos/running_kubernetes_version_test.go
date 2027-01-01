@@ -55,6 +55,55 @@ func TestGetLowestRunningKubernetesVersion_ReadsClusterNotConfig(t *testing.T) {
 	assert.Equal(t, "10.5.0.2", dialled, "the version must be read through a control-plane node")
 }
 
+func TestGetLowestRunningKubernetesVersion_TriesNextControlPlane(t *testing.T) {
+	t.Parallel()
+
+	nodes := append(runningVersionNodes(),
+		talosprovisioner.NodeWithRoleForTest{IP: "  ", Role: talosprovisioner.RoleControlPlane},
+		talosprovisioner.NodeWithRoleForTest{IP: "10.5.0.4", Role: talosprovisioner.RoleControlPlane},
+		talosprovisioner.NodeWithRoleForTest{IP: "10.5.0.5", Role: talosprovisioner.RoleControlPlane},
+	)
+
+	var dialled []string
+
+	prov := talosprovisioner.NewProvisioner(nil, nil).
+		WithKubernetesVersionDetectorForTest(func(_ context.Context, cpNodeIP string) (string, error) {
+			dialled = append(dialled, cpNodeIP)
+			if cpNodeIP == "10.5.0.2" {
+				return "", errDetectorUnavailable
+			}
+
+			return " 1.37.1 ", nil
+		})
+
+	got, err := prov.GetLowestRunningKubernetesVersionForTest(t.Context(), nodes)
+	require.NoError(t, err)
+	assert.Equal(t, "v1.37.1", got)
+	assert.Equal(t, []string{"10.5.0.2", "10.5.0.4"}, dialled)
+}
+
+func TestGetLowestRunningKubernetesVersion_PreservesControlPlaneErrors(t *testing.T) {
+	t.Parallel()
+
+	nodes := append(runningVersionNodes(),
+		talosprovisioner.NodeWithRoleForTest{IP: "10.5.0.4", Role: talosprovisioner.RoleControlPlane},
+	)
+	errSecondControlPlane := errors.New("second kube-apiserver refused the connection")
+	prov := talosprovisioner.NewProvisioner(nil, nil).
+		WithKubernetesVersionDetectorForTest(func(_ context.Context, cpNodeIP string) (string, error) {
+			if cpNodeIP == "10.5.0.2" {
+				return "", errDetectorUnavailable
+			}
+
+			return "", errSecondControlPlane
+		})
+
+	got, err := prov.GetLowestRunningKubernetesVersionForTest(t.Context(), nodes)
+	require.ErrorIs(t, err, errDetectorUnavailable)
+	require.ErrorIs(t, err, errSecondControlPlane)
+	assert.Empty(t, got)
+}
+
 // TestGetLowestRunningKubernetesVersion_FailsClosed asserts that an undeterminable
 // running version is an error, never a silent fallback to the config version.
 func TestGetLowestRunningKubernetesVersion_FailsClosed(t *testing.T) {
