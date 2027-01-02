@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	ksailhelm "github.com/devantler-tech/ksail/v7/pkg/client/helm"
+	kubernetesprovider "github.com/devantler-tech/ksail/v7/pkg/svc/provider/kubernetes"
 	"github.com/loft-sh/vcluster/pkg/cli"
 	"github.com/loft-sh/vcluster/pkg/cli/find"
 	"github.com/loft-sh/vcluster/pkg/cli/localkubernetes"
@@ -365,7 +366,18 @@ func (p *KubernetesProvisioner) cleanupNestedVCluster(
 	}
 
 	if len(releases) != 0 || namespaceUID == "" {
-		return purgeUninstalledNestedVClusterHistory(ctx, host, helmConfig, release)
+		err = purgeUninstalledNestedVClusterHistory(ctx, host, helmConfig, release)
+		if err != nil {
+			return err
+		}
+
+		_, _ = fmt.Fprintf(
+			os.Stderr,
+			"warning: kept vCluster namespace %q; check for remaining Service/%s and CoreDNS resources\n",
+			namespace, kubernetesprovider.APIServiceName,
+		)
+
+		return nil
 	}
 
 	// Namespace deletion also removes the CoreDNS objects managed separately from the chart.
