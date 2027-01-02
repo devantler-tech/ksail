@@ -130,6 +130,7 @@ func (o *updateOrchestrator) prepareProvisioner() (clusterprovisioner.Provisione
 
 	cleanup := func() {
 		o.ctx = original
+		o.persistentConnection = nil
 
 		removeErr := remove()
 		if removeErr != nil {
@@ -141,6 +142,7 @@ func (o *updateOrchestrator) prepareProvisioner() (clusterprovisioner.Provisione
 	preview.ClusterCfg = original.ClusterCfg.DeepCopy()
 	preview.ClusterCfg.Spec.Cluster.Connection.Kubeconfig = path
 	o.ctx = &preview
+	o.persistentConnection = &original.ClusterCfg.Spec.Cluster.Connection
 
 	provisioner, err := createAndVerifyProvisioner(o.cmd, o.ctx, o.clusterName, dockerRecovery)
 	if err != nil {

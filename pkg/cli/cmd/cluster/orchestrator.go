@@ -52,6 +52,8 @@ type updateOrchestrator struct {
 	consent     bool
 	forceDrain  bool
 	dryRun      bool
+	// persistentConnection is set while the update uses a private kubeconfig copy.
+	persistentConnection *v1alpha1.Connection
 	// cancelled records that the user declined the update at a confirmation prompt.
 	cancelled bool
 	// cniReconciledBeforeUpgrade records that the CNI was already brought up to
@@ -2645,7 +2647,7 @@ func (o *updateOrchestrator) deleteForRecreation(outputTimer timer.Timer) error 
 // creation: the new cluster is written to the context derived from its name, so a custom context
 // kept to inspect the old cluster gives way to it, exactly as on create.
 func (o *updateOrchestrator) createRecreatedCluster(createdContext string) error {
-	o.ctx.ClusterCfg.Spec.Cluster.Connection.Context = createdContext
+	o.prepareRecreationConnection(createdContext)
 
 	// Execute create using shared workflow.
 	controllerReconciliationStarted, creationErr := runClusterCreationWorkflow(
@@ -2662,6 +2664,17 @@ func (o *updateOrchestrator) createRecreatedCluster(createdContext string) error
 		creationErr,
 		controllerReconciliationStarted,
 	)
+}
+
+// prepareRecreationConnection directs the new cluster's credentials to the persistent kubeconfig.
+func (o *updateOrchestrator) prepareRecreationConnection(createdContext string) {
+	connection := &o.ctx.ClusterCfg.Spec.Cluster.Connection
+	connection.Context = createdContext
+
+	if persistent := o.persistentConnection; persistent != nil {
+		connection.Kubeconfig = persistent.Kubeconfig
+		persistent.Context = createdContext
+	}
 }
 
 // disconnectRegistriesBeforeRecreate releases Docker network attachments that
