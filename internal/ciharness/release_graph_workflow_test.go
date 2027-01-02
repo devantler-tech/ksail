@@ -220,8 +220,11 @@ git -c user.name=test -c user.email=test@example.invalid commit -qm before
 		after = `
 ) >../log
 git reset -q --hard
-sed -n '/^GO-NOTICES-PATCH-BEGIN$/,/^GO-NOTICES-PATCH-END$/p' ../log | grep -v GO-NOTICES-PATCH |
-  base64 -d | gzip -d | git apply --index
+git clone -q . ../other
+cd ../other
+sed -n '/^GO-NOTICES-PACK-BEGIN$/,/^GO-NOTICES-PACK-END$/p' ../log | grep -v GO-NOTICES-PACK |
+  base64 -d | git index-pack --fix-thin --stdin
+$(sed -n 's/^  \(git checkout .*\)$/\1/p' ../log)
 diff -r "$CANDIDATE/notices" notices
 diff -r "$CANDIDATE/.github" .github
 `
