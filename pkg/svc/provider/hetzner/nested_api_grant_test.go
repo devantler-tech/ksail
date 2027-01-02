@@ -190,19 +190,26 @@ func TestRevokeNestedAPIPortRemovesOnlyThatGrant(t *testing.T) {
 
 	var reserved, readAfterReservation atomic.Bool
 
-	prov := newRetryTestProvider(t, http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
-		switch {
-		case request.Method == http.MethodPost && request.URL.Path == "/firewalls":
-			reserved.Store(true)
-		case request.Method == http.MethodGet && request.URL.Path == "/firewalls" &&
-			request.URL.Query().Get("name") == "test-cluster"+hetzner.FirewallSuffix:
-			readAfterReservation.Store(reserved.Load())
-		case request.Method == http.MethodPost && request.URL.Path == "/firewalls/9/actions/set_rules":
-			assert.True(t, readAfterReservation.Load(), "re-read the firewall under the lock before writing")
-		}
+	prov := newRetryTestProvider(
+		t,
+		http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+			switch {
+			case request.Method == http.MethodPost && request.URL.Path == "/firewalls":
+				reserved.Store(true)
+			case request.Method == http.MethodGet && request.URL.Path == "/firewalls" &&
+				request.URL.Query().Get("name") == "test-cluster"+hetzner.FirewallSuffix:
+				readAfterReservation.Store(reserved.Load())
+			case request.Method == http.MethodPost && request.URL.Path == "/firewalls/9/actions/set_rules":
+				assert.True(
+					t,
+					readAfterReservation.Load(),
+					"re-read the firewall under the lock before writing",
+				)
+			}
 
-		srv.Config.Handler.ServeHTTP(writer, request)
-	}))
+			srv.Config.Handler.ServeHTTP(writer, request)
+		}),
+	)
 
 	err := prov.RevokeNestedAPIPort(context.Background(), "test-cluster", "nested-kind")
 
@@ -246,11 +253,21 @@ func TestRevokeNestedAPIPortChecksLockForAbsentGrant(t *testing.T) {
 
 			var requests revokeFirewallRequests
 
-			handler := requests.handler(t, srv.Config.Handler, test.lockLookupStatus, test.wantAllocations == 0)
+			handler := requests.handler(
+				t,
+				srv.Config.Handler,
+				test.lockLookupStatus,
+				test.wantAllocations == 0,
+			)
 			prov := newRetryTestProvider(t, handler)
 			err := prov.RevokeNestedAPIPort(t.Context(), "test-cluster", "nested-kind")
 
-			assert.Equal(t, int32(1), requests.lockLookups.Load(), "read the exact firewall lock by name")
+			assert.Equal(
+				t,
+				int32(1),
+				requests.lockLookups.Load(),
+				"read the exact firewall lock by name",
+			)
 			assert.Equal(t, test.wantAllocations, requests.allocations.Load(), "lock allocations")
 			assert.Equal(t, test.wantReads, requests.firewallReads.Load(), "firewall reads")
 			assert.False(t, srv.setRulesCalled.Load(), "revoking an absent grant changes nothing")
@@ -274,6 +291,7 @@ func (requests *revokeFirewallRequests) handler(
 	t.Helper()
 
 	const firewallName = "test-cluster" + hetzner.FirewallSuffix
+
 	lockName := fmt.Sprintf("ksail-firewall-lock-%x", sha256.Sum256([]byte(firewallName)))
 
 	return http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
@@ -288,16 +306,22 @@ func (requests *revokeFirewallRequests) handler(
 			switch request.URL.Query().Get("name") {
 			case firewallName:
 				if requests.firewallReads.Add(1) > 1 {
-					assert.Positive(t, requests.allocations.Load(), "re-read the firewall under the lock")
+					assert.Positive(
+						t,
+						requests.allocations.Load(),
+						"re-read the firewall under the lock",
+					)
 				}
 			case lockName:
 				requests.lockLookups.Add(1)
+
 				if respondToRevokeLockLookup(t, writer, lockName, lockLookupStatus) {
 					return
 				}
 			}
 		case http.MethodPost:
 			requests.allocations.Add(1)
+
 			if atQuota {
 				writeHcloudError(writer, http.StatusForbidden, "resource_limit_exceeded")
 
@@ -311,7 +335,12 @@ func (requests *revokeFirewallRequests) handler(
 
 // respondToRevokeLockLookup scripts the cases where the empty lock store cannot
 // answer the probe. An existing lock is released before the next reservation.
-func respondToRevokeLockLookup(t *testing.T, writer http.ResponseWriter, lockName string, status int) bool {
+func respondToRevokeLockLookup(
+	t *testing.T,
+	writer http.ResponseWriter,
+	lockName string,
+	status int,
+) bool {
 	t.Helper()
 
 	switch status {
