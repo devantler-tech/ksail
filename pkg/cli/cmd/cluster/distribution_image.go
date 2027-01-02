@@ -47,7 +47,7 @@ func (o *updateOrchestrator) reconcileDistributionImage(
 
 	// The cluster is about to be deleted. Its servers need no new image before that, and work that
 	// an earlier update left on them must not stop it.
-	if o.agreed != nil && o.agreed.recreate {
+	if o.recreationAgreed() {
 		return false, nil
 	}
 

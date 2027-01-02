@@ -2406,7 +2406,7 @@ func (o *updateOrchestrator) repairEKSComponentState() error {
 // handleRecreateRequired warns about recreate-required changes and proceeds
 // with recreation, prompting for confirmation unless --force is set.
 func (o *updateOrchestrator) handleRecreateRequired(diff *clusterupdate.UpdateResult) error {
-	if o.agreed == nil || !o.agreed.recreate {
+	if !o.recreationAgreed() {
 		reportRecreateRequired(o.cmd, diff)
 	}
 
