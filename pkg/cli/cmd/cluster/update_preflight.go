@@ -18,8 +18,8 @@ type updateConsent struct {
 	changes []clusterupdate.Change
 	// rolling allows replacing nodes one at a time.
 	rolling bool
-	// recreate allows deleting and recreating the cluster.
-	recreate bool
+	// recreate is the accepted configuration diff for deleting and recreating the cluster.
+	recreate *clusterupdate.UpdateResult
 }
 
 // covers reports whether the user already agreed to everything in diff that needs it.
@@ -59,7 +59,10 @@ func (o *updateOrchestrator) settleBeforeUpgrade(
 
 	dropSkippedVersions(o.cmd.Context(), io.Discard, upgrader, diff)
 
-	asked := withRestarts(diff, restarts)
+	asked := diff
+	if !diff.HasRecreateRequired() {
+		asked = withRestarts(diff, restarts)
+	}
 
 	if !o.consent && asked.NeedsUserConfirmation() {
 		o.showChanges(asked)
@@ -92,7 +95,7 @@ func (o *updateOrchestrator) settle(
 			return false, err
 		}
 
-		o.agreed = &updateConsent{recreate: true}
+		o.agreed = &updateConsent{recreate: diff}
 
 		return true, nil
 	}
@@ -130,7 +133,7 @@ func (o *updateOrchestrator) settle(
 
 // agreeToRecreate asks before the cluster is deleted, once per run.
 func (o *updateOrchestrator) agreeToRecreate() (bool, error) {
-	if o.agreed != nil && o.agreed.recreate {
+	if o.recreationAgreed() {
 		return true, nil
 	}
 
@@ -145,6 +148,10 @@ func (o *updateOrchestrator) agreeToRecreate() (bool, error) {
 	}
 
 	return proceed, err
+}
+
+func (o *updateOrchestrator) recreationAgreed() bool {
+	return o.agreed != nil && o.agreed.recreate != nil
 }
 
 // showChanges shows the changes unless the same ones are shown already. A JSON run holds only one

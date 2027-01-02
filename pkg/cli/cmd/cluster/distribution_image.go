@@ -41,6 +41,10 @@ func (o *updateOrchestrator) reconcileDistributionImage(
 		return !proceed && err == nil, err
 	}
 
+	if o.recreationAgreed() {
+		return false, o.prepareRecreationVersion(upgrader, distributionLabel, version)
+	}
+
 	err = upgrader.UpgradeDistribution(
 		o.cmd.Context(),
 		o.clusterName,
