@@ -14,6 +14,7 @@ import (
 	"github.com/docker/docker/api/types/container"
 	"github.com/docker/docker/api/types/filters"
 	talosconfig "github.com/siderolabs/talos/pkg/machinery/config"
+	"github.com/siderolabs/talos/pkg/machinery/config/types/v1alpha1"
 )
 
 // containerPort is a port at the end of a container name, which cannot have a colon.
@@ -51,6 +52,118 @@ func (m clusterMirror) replaceIn(endpoints []string) []string {
 	}
 
 	return replaced
+}
+
+// dockerMirrorConfigChanged compares the project's mirror settings before the
+// machine config graft restores the live mirrors for in-place updates.
+func (p *Provisioner) dockerMirrorConfigChanged(
+	running talosconfig.Provider,
+	role string,
+) bool {
+	if p.dockerClient == nil || !p.isDockerProvider() {
+		return false
+	}
+
+	desired := p.talosConfigs.ControlPlane()
+	if role == RoleWorker {
+		desired = p.talosConfigs.Worker()
+	}
+
+	if desired == nil {
+		return false
+	}
+
+	clusterName := p.resolveClusterName("")
+	if cluster := running.K8sClusterConfig(); cluster != nil && cluster.ClusterName() != "" {
+		clusterName = cluster.ClusterName()
+	}
+
+	return dockerMirrorsChanged(
+		clusterName,
+		legacyRegistryMirrors(running),
+		legacyRegistryMirrors(desired),
+	)
+}
+
+func dockerMirrorsChanged(
+	clusterName string,
+	running, desired map[string]*v1alpha1.RegistryMirrorConfig,
+) bool {
+	localRegistry := registry.LocalRegistryEndpoint(clusterName)
+
+	for host, wanted := range desired {
+		if wanted == nil {
+			continue
+		}
+
+		alias := clusterMirror{
+			address: mirrorAddress(clusterName, host),
+			unnamed: mirrorAddress("", host),
+		}
+		if configuredMirrorChanged(alias, localRegistry, running[host], wanted) {
+			return true
+		}
+	}
+
+	for host, current := range running {
+		if current == nil || desired[host] != nil {
+			continue
+		}
+
+		if hasCustomMirrorSettings(
+			current,
+			mirrorAddress(clusterName, host),
+			mirrorAddress("", host),
+			localRegistry,
+		) {
+			return true
+		}
+	}
+
+	return false
+}
+
+func configuredMirrorChanged(
+	alias clusterMirror,
+	localRegistry string,
+	current, wanted *v1alpha1.RegistryMirrorConfig,
+) bool {
+	if current == nil {
+		return true
+	}
+
+	// Docker create replaces the whole entry for a managed host with one generated
+	// endpoint. The original project fields cannot be recovered from that entry,
+	// and recreating with those same fields would generate it again.
+	if len(current.MirrorEndpoints) == 1 &&
+		!hasCustomMirrorSettings(current, alias.address, alias.unnamed, localRegistry) {
+		return false
+	}
+
+	if current.SkipFallback() != wanted.SkipFallback() ||
+		mirrorOverridesPath(current) != mirrorOverridesPath(wanted) {
+		return true
+	}
+
+	return !slices.Equal(
+		alias.replaceIn(current.MirrorEndpoints),
+		alias.replaceIn(wanted.MirrorEndpoints),
+	)
+}
+
+// The named mirror and local registry can come from create flags without a project entry.
+func hasCustomMirrorSettings(
+	current *v1alpha1.RegistryMirrorConfig,
+	generatedEndpoints ...string,
+) bool {
+	return current.SkipFallback() || mirrorOverridesPath(current) || slices.ContainsFunc(
+		current.MirrorEndpoints,
+		func(address string) bool { return !slices.Contains(generatedEndpoints, address) },
+	)
+}
+
+func mirrorOverridesPath(mirror *v1alpha1.RegistryMirrorConfig) bool {
+	return mirror.MirrorOverridePath != nil && *mirror.MirrorOverridePath
 }
 
 // useClusterMirrors gives the configs for new nodes the addresses of the registry containers that
@@ -229,21 +342,36 @@ func mirrorAddress(clusterName, host string) string {
 
 // mirrorEndpoints returns the addresses of each registry mirror in a node's config.
 func mirrorEndpoints(config talosconfig.Provider) map[string][]string {
-	if config == nil || config.RawV1Alpha1() == nil ||
-		config.RawV1Alpha1().MachineConfig == nil {
+	mirrors := legacyRegistryMirrors(config)
+	if mirrors == nil {
 		return nil
 	}
 
-	endpoints := map[string][]string{}
+	endpoints := make(map[string][]string, len(mirrors))
 
-	//nolint:staticcheck // MachineRegistries is deprecated but still functional in Talos v1.x
-	for host, mirror := range config.RawV1Alpha1().MachineConfig.MachineRegistries.RegistryMirrors {
+	for host, mirror := range mirrors {
 		if mirror != nil {
 			endpoints[host] = mirror.MirrorEndpoints
 		}
 	}
 
 	return endpoints
+}
+
+// legacyRegistryMirrors returns the mirror entries that the v1alpha1 graft replaces.
+//
+//nolint:staticcheck // MachineRegistries is deprecated but still functional in Talos v1.x
+func legacyRegistryMirrors(config talosconfig.Provider) map[string]*v1alpha1.RegistryMirrorConfig {
+	if config == nil {
+		return nil
+	}
+
+	raw := config.RawV1Alpha1()
+	if raw == nil || raw.MachineConfig == nil {
+		return nil
+	}
+
+	return raw.MachineConfig.MachineRegistries.RegistryMirrors
 }
 
 // registryContainers returns the registry containers of a cluster by name. Containers from an

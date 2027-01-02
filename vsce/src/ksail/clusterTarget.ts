@@ -162,6 +162,7 @@ const previewLifetimeMinutes = 10;
 // All previews write to one KSail output, so only the last one stands for what the user sees there.
 let previewRunning = false;
 let lastPreview = 0;
+const applyingUpdates = new Set<string>();
 
 /** Update a cluster only after the user saw the changes and agreed soon after. */
 export async function updateAfterPreview(
@@ -169,6 +170,10 @@ export async function updateAfterPreview(
   steps: UpdateSteps,
   now: () => number = Date.now
 ): Promise<void> {
+  const updateKey = JSON.stringify([target.provider.toLowerCase(), target.name]);
+  if (applyingUpdates.has(updateKey)) {
+    throw new Error(`An update is already running for cluster "${target.name}" on ${target.provider}`);
+  }
   if (previewRunning) {
     throw new Error("KSail is already checking what an update would change. Try again when that is done");
   }
@@ -184,11 +189,11 @@ export async function updateAfterPreview(
   const shownAt = now();
   const button = "Update";
   // A Talos update on Hetzner deletes the autoscaler's servers and lets it create new ones (#9151).
-  const risk = target.provider.toLowerCase() === "hetzner"
-    ? "It can restart nodes, and delete and replace the autoscaler's servers with the data on them"
-    : "It can restart nodes";
+  const autoscalerWarning = target.provider.toLowerCase() === "hetzner"
+    ? " The update can delete and replace the autoscaler's servers with the data on them."
+    : "";
   const question =
-    `Update cluster "${target.name}" on ${target.provider}? This applies the changes in the KSail output, with any version upgrades. ${risk}, even for changes shown as in-place. KSail refuses to recreate the cluster, wipe its disks or lower its number of nodes, but it can upgrade versions first. Use a terminal for those changes.`;
+    `Update cluster "${target.name}" on ${target.provider}? This applies the changes shown in the KSail output. Review the KSail plan for node restarts and version changes.${autoscalerWarning} Use a terminal to recreate the cluster, wipe its disks or reduce its number of nodes. KSail can apply version upgrades before it refuses those operations.`;
   if ((await steps.ask(question, button)) !== button) {
     return;
   }
@@ -202,5 +207,10 @@ export async function updateAfterPreview(
       `An answer counts for ${previewLifetimeMinutes} minutes after the changes are shown. Run Update Cluster again to see what would change now`
     );
   }
-  await steps.apply(clusterTargetArgs("update", target));
+  applyingUpdates.add(updateKey);
+  try {
+    await steps.apply(clusterTargetArgs("update", target));
+  } finally {
+    applyingUpdates.delete(updateKey);
+  }
 }

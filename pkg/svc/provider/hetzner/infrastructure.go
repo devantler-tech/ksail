@@ -808,6 +808,13 @@ func (p *Provider) deleteNetwork(ctx context.Context, clusterName string) error 
 		return nil
 	}
 
+	// Autoscaler servers can outlive their configured pools. Keep the network as
+	// the ownership evidence for a retry if any server is still attached.
+	if len(network.Servers) > 0 {
+		return fmt.Errorf("keeping network %q: %w (%d)",
+			networkName, ErrNetworkServersAttached, len(network.Servers))
+	}
+
 	// Re-check attachments on this fresh read: a load balancer attached after the
 	// owned ones were deleted would be detached by deleting the network.
 	if len(network.LoadBalancers) > 0 {

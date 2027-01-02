@@ -9,10 +9,17 @@ set -euo pipefail
 # mirror would never receive it.
 fill_mirror() {
 	local ref=$1 name=${1%%@*} target status=0
+	local -a copy_options=(--quiet --retry-times 3 --src-tls-verify=false)
+	# Containerd export repair reads manifest metadata for all platforms even
+	# when it only needs one platform's layers. Cache every variant of the
+	# system-test export fixture and require the same coverage in offline checks.
+	case "${name#*/}" in
+	traefik/whoami | traefik/whoami:*) copy_options+=(--all) ;;
+	esac
 	# skopeo takes a tag or a digest, never both.
 	[[ "$ref" != *@* || "${name##*/}" != *:* ]] || ref="${name%:*}@${ref#*@}"
 	target=$(mktemp -d)
-	skopeo copy --quiet --retry-times 3 --src-tls-verify=false "docker://$ref" "dir:$target" || status=$?
+	skopeo copy "${copy_options[@]}" "docker://$ref" "dir:$target" || status=$?
 	rm -rf "$target"
 	return "$status"
 }

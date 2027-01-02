@@ -108,6 +108,31 @@ func TestBuildReadsOnlyLeadingCopyrightBeforeLargeGoLiteral(t *testing.T) {
 	require.Less(t, len(payload.Text), 5000)
 }
 
+func TestBuildBoundsMaterialReads(t *testing.T) {
+	t.Parallel()
+
+	const limit = 1 << 20
+	for _, test := range []struct {
+		name    string
+		size    int
+		wantErr error
+	}{
+		{name: "exact limit", size: limit},
+		{name: "above limit", size: limit + 1, wantErr: gonotices.ErrIncomplete},
+		{name: "empty", wantErr: gonotices.ErrIncomplete},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+
+			input, _ := noticeInputFixture(t)
+			writeNoticeFixture(t, input.Root, "go.sum", strings.Repeat("a", test.size))
+
+			_, err := gonotices.Build(input)
+			require.ErrorIs(t, err, test.wantErr)
+		})
+	}
+}
+
 func TestBuildPreservesSeparateSourceNoticeGroupsWithoutCopyingPackageDocumentation(t *testing.T) {
 	t.Parallel()
 	input, directory := noticeInputFixture(t)

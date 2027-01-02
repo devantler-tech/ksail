@@ -75,8 +75,7 @@ func (p *Provisioner) Update(
 	return result, p.maskErr(err)
 }
 
-// CheckUpdate refuses what Update would refuse before its first change, and what it cannot check,
-// because Update could refuse that later. It only reads.
+// CheckUpdate checks the update plan and its prerequisites without mutating the cluster.
 func (p *Provisioner) CheckUpdate(
 	ctx context.Context,
 	name string,
@@ -84,10 +83,6 @@ func (p *Provisioner) CheckUpdate(
 	opts clusterupdate.UpdateOptions,
 ) error {
 	plan, err := p.planUpdate(ctx, name, oldSpec, newSpec, opts)
-	if err == nil {
-		err = plan.unread
-	}
-
 	if err == nil && plan.proceed {
 		err = p.validateUpdatePlan(plan.result)
 	}
@@ -101,8 +96,6 @@ type updatePlan struct {
 	// result holds the planned changes and records what became of them.
 	result  *clusterupdate.UpdateResult
 	proceed bool
-	// unread is why some changes may be missing.
-	unread error
 }
 
 // planUpdate determines what changed and refuses what the options do not allow.
@@ -126,20 +119,24 @@ func (p *Provisioner) planUpdate(
 	result, proceed, err := clusterupdate.PrepareUpdate(
 		diff, diffErr, opts, clustererr.ErrRecreationRequired,
 	)
-	plan := updatePlan{diff: diff, result: result, proceed: proceed && err == nil, unread: unread}
+	plan := updatePlan{diff: diff, result: result}
 
 	if err != nil {
 		return plan, fmt.Errorf("plan update: %w", err)
 	}
 
+	if unread != nil {
+		return plan, fmt.Errorf("check disruptive changes: %w", unread)
+	}
+
 	if (proceed || opts.DryRun) && updateAddsTalosNodes(oldSpec, newSpec, result) {
 		bootErr := p.checkHetznerUpdateISO(ctx, p.resolveClusterName(name))
 		if bootErr != nil {
-			plan.proceed = false
-
 			return plan, bootErr
 		}
 	}
+
+	plan.proceed = proceed
 
 	return plan, nil
 }
@@ -1212,7 +1209,7 @@ func (p *Provisioner) diffConfig(
 	}
 
 	appendNodeCountChanges(oldSpec, newSpec, result)
-	p.appendInPlaceMachineConfigDrift(ctx, name, result)
+	p.appendMachineConfigDrift(ctx, name, result)
 
 	err := p.appendOmniScalingChanges(ctx, name, oldSpec, newSpec, result)
 	if err != nil {
@@ -1286,14 +1283,14 @@ func (p *Provisioner) appendAutoscalerTemplateDrift(
 	return nil
 }
 
-// appendInPlaceMachineConfigDrift detects drift between the rendered Talos
+// appendMachineConfigDrift detects drift between the rendered Talos
 // machine config (all patch files) and the running control-plane node, appending
 // any change to the diff. Detection failures are non-fatal and logged: they must not
 // turn DiffConfig into an error, or callers (computeUpdateDiff, the drift display)
 // would drop the spec-level diff entirely. A clean unreachable cluster yields no
 // changes (the guard short-circuits before any network call when configs are
 // absent, e.g. in unit tests).
-func (p *Provisioner) appendInPlaceMachineConfigDrift(
+func (p *Provisioner) appendMachineConfigDrift(
 	ctx context.Context,
 	name string,
 	result *clusterupdate.UpdateResult,
@@ -1312,7 +1309,13 @@ func (p *Provisioner) appendInPlaceMachineConfigDrift(
 		return
 	}
 
-	result.InPlaceChanges = append(result.InPlaceChanges, changes...)
+	for _, change := range changes {
+		if change.Category == clusterupdate.ChangeCategoryRecreateRequired {
+			result.RecreateRequired = append(result.RecreateRequired, change)
+		} else {
+			result.InPlaceChanges = append(result.InPlaceChanges, change)
+		}
+	}
 }
 
 // checkDockerScaling checks the kernel before any change in an update that adds

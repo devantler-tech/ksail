@@ -44,19 +44,23 @@ const nodeReadinessTimeout = 10 * time.Minute
 // avoid hanging an already-failing update.
 const uncordonCleanupTimeout = 30 * time.Second
 
-// setNodeSchedulable marks a Kubernetes node as schedulable or unschedulable.
+// setNodeSchedulable changes scheduling and reports whether the node already
+// had a cordon that KSail did not own.
 func (p *Provisioner) setNodeSchedulable(
 	ctx context.Context,
 	clientset kubernetes.Interface,
 	nodeName string,
 	schedulable bool,
-) error {
+) (bool, error) {
 	node, err := clientset.CoreV1().Nodes().Get(ctx, nodeName, metav1.GetOptions{})
 	if err != nil {
-		return fmt.Errorf("get node %s: %w", nodeName, err)
+		return false, fmt.Errorf("get node %s: %w", nodeName, err)
 	}
 
-	if schedulable && node.Annotations[imageUpgradeCordonAnnotation] == labelValueTrue {
+	ownsImageUpgradeCordon := node.Annotations[imageUpgradeCordonAnnotation] == labelValueTrue
+	externallyCordoned := node.Spec.Unschedulable && !ownsImageUpgradeCordon
+
+	if schedulable && ownsImageUpgradeCordon {
 		// Clear the recovery marker in the same API update that uncordons the
 		// node, so a later administrative cordon cannot inherit stale ownership.
 		err = updateLatestNode(ctx, clientset, nodeName, func(latest *corev1.Node) bool {
@@ -70,20 +74,20 @@ func (p *Provisioner) setNodeSchedulable(
 			return true
 		})
 		if err != nil {
-			return fmt.Errorf("unmarking image-upgrade cordon on %s: %w", nodeName, err)
+			return false, fmt.Errorf("unmarking image-upgrade cordon on %s: %w", nodeName, err)
 		}
 
-		return nil
+		return externallyCordoned, nil
 	}
 
 	helper := kubedrain.NewCordonHelper(node)
 	if !helper.UpdateIfRequired(!schedulable) {
-		return nil // already in desired state
+		return externallyCordoned, nil
 	}
 
 	patchErr, updateErr := helper.PatchOrReplaceWithContext(ctx, clientset, false)
 	if patchErr != nil {
-		return fmt.Errorf(
+		return false, fmt.Errorf(
 			"set schedulable=%v on node %s (patch): %w",
 			schedulable,
 			nodeName,
@@ -92,7 +96,7 @@ func (p *Provisioner) setNodeSchedulable(
 	}
 
 	if updateErr != nil {
-		return fmt.Errorf(
+		return false, fmt.Errorf(
 			"set schedulable=%v on node %s (update): %w",
 			schedulable,
 			nodeName,
@@ -100,7 +104,7 @@ func (p *Provisioner) setNodeSchedulable(
 		)
 	}
 
-	return nil
+	return externallyCordoned, nil
 }
 
 // cordonNode marks a Kubernetes node as unschedulable.
@@ -109,7 +113,9 @@ func (p *Provisioner) cordonNode(
 	clientset kubernetes.Interface,
 	nodeName string,
 ) error {
-	return p.setNodeSchedulable(ctx, clientset, nodeName, false)
+	_, err := p.setNodeSchedulable(ctx, clientset, nodeName, false)
+
+	return err
 }
 
 // uncordonNode marks a Kubernetes node as schedulable.
@@ -118,7 +124,9 @@ func (p *Provisioner) uncordonNode(
 	clientset kubernetes.Interface,
 	nodeName string,
 ) error {
-	return p.setNodeSchedulable(ctx, clientset, nodeName, true)
+	_, err := p.setNodeSchedulable(ctx, clientset, nodeName, true)
+
+	return err
 }
 
 // drainTimeout returns the configured per-node drain timeout, falling back to
