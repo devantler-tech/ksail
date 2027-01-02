@@ -697,6 +697,17 @@ func AutoscalerRebootRequiredForTest(diff *clusterupdate.UpdateResult) bool {
 	return autoscalerRebootRequired(diff)
 }
 
+// ApplyUpdateChangesForTest runs the production apply sequence with a supplied plan.
+func (p *Provisioner) ApplyUpdateChangesForTest(
+	ctx context.Context,
+	clusterName string,
+	oldSpec, newSpec *v1alpha1.ClusterSpec,
+	diff, result *clusterupdate.UpdateResult,
+	opts clusterupdate.UpdateOptions,
+) (*clusterupdate.UpdateResult, error) {
+	return p.applyUpdateChanges(ctx, clusterName, oldSpec, newSpec, diff, result, opts)
+}
+
 // UpdateApplyStepNamesForTest returns the ordered names of the post-PrepareUpdate
 // apply steps, so tests can assert the step ordering (notably that the autoscaler
 // baseline refresh runs before static-node scaling — #5219) without driving a

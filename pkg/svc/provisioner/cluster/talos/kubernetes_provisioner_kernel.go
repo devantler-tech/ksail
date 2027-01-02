@@ -144,9 +144,12 @@ func eligibleDinDHost(node *corev1.Node) bool {
 		case corev1.TaintEffectNoExecute:
 			// Kubernetes adds these NoExecute tolerations to ordinary pods by default.
 			return taint.Key != corev1.TaintNodeNotReady && taint.Key != corev1.TaintNodeUnreachable
-		default:
+		case corev1.TaintEffectPreferNoSchedule:
+			// A soft scheduling preference leaves the host eligible.
 			return false
 		}
+
+		return false
 	})
 }
 

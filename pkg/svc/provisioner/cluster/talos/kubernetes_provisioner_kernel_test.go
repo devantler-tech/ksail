@@ -171,7 +171,7 @@ func TestNestedTalosCreateChecksTheNodeOfAReusedPod(t *testing.T) {
 	err := provisioner.Create(t.Context(), nestedKernelCluster)
 
 	require.ErrorIs(t, err, talosprovisioner.ErrDockerHostKernelTooOld)
-	assert.ErrorContains(t, err, `node "old"`)
+	require.ErrorContains(t, err, `node "old"`)
 	actions := client.Actions()
 	require.Len(t, actions, 2)
 	assert.True(t, actions[0].Matches("get", "pods"))
