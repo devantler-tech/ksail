@@ -158,6 +158,60 @@ func TestReleaseGraphAuditPropagatesFailure(t *testing.T) {
 		"release configuration changes must not replay a cached successful test")
 }
 
+func TestReleaseGraphNoticeCandidateIsReadOnlyAndHeadBound(t *testing.T) {
+	t.Parallel()
+	workflow := readCIWorkflow(t, ".github/workflows/ci.yaml")
+	job := workflow.Jobs["release-graph-audit"]
+	assert.Equal(t, map[string]string{"contents": "read"}, job.Permissions)
+	checkout := findHarnessStep(t, job.Steps, "📄 Checkout")
+	assert.Equal(t, false, checkout.With["persist-credentials"])
+	assert.Contains(t, checkout.With["ref"], "github.event.pull_request.head.sha")
+
+	audit := findHarnessStep(t, job.Steps, "🔐 Audit Shipped Dependency Graphs")
+	assert.Equal(t, "${{ steps.notice-candidate.outputs.enabled }}", audit.Env["KSAIL_PRESERVE_NOTICE_CANDIDATE"])
+	assert.NotContains(t, audit.Env, "KSAIL_UPDATE_GO_NOTICES")
+	assert.False(t, audit.ContinueOnError)
+
+	upload := findHarnessStep(t, job.Steps, "📤 Preserve candidate Go notices")
+	assert.Equal(t, "${{ always() && steps.audit.outcome == 'failure' && steps.notice-candidate.outputs.enabled == '1' }}", upload.If)
+	assert.Equal(t, "go-notices-candidate-${{ github.event.pull_request.head.sha }}-${{ github.run_attempt }}", upload.With["name"])
+	assert.Equal(t, true, upload.With["include-hidden-files"], "the notice receipt is under .github")
+	assert.Equal(t, []string{
+		"${{ runner.temp }}/ksail-go-licenses/notice-candidate/.github/go-notice-receipts.json",
+		"${{ runner.temp }}/ksail-go-licenses/notice-candidate/notices/go/*/THIRD_PARTY_NOTICES.txt",
+		"${{ runner.temp }}/ksail-go-licenses/notice-candidate/notices/go/*/manifest.json",
+	}, strings.Split(strings.TrimSpace(stringValue(upload.With["path"])), "\n"))
+}
+
+func TestReleaseGraphNoticeCandidateSelectsExactTrustedAuthors(t *testing.T) {
+	t.Parallel()
+	workflow := readCIWorkflow(t, ".github/workflows/ci.yaml")
+	job := workflow.Jobs["release-graph-audit"]
+	selection := findHarnessStep(t, job.Steps, "Select candidate Go notice evidence")
+	assert.Equal(t, "github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository", selection.If)
+	assert.Equal(t, "${{ github.event.pull_request.user.login }}", selection.Env["PR_AUTHOR"])
+
+	for actor, enabled := range map[string]bool{
+		"devantler": true, "botantler-1[bot]": true, "botantler-2[bot]": true,
+		"Botantler-1[bot]": false, "botantler-2": false, "dependabot[bot]": false, "": false,
+	} {
+		output := filepath.Join(t.TempDir(), "output")
+		command := exec.CommandContext(t.Context(), "bash", "-e", "-c", selection.Run)
+		command.Env = []string{"GITHUB_OUTPUT=" + output, "PR_AUTHOR=" + actor}
+		result, err := command.CombinedOutput()
+		require.NoErrorf(t, err, "selection for %q: %s", actor, result)
+		actual, err := os.ReadFile(output) //nolint:gosec // test-owned temporary file.
+		if !enabled {
+			require.ErrorIsf(t, err, os.ErrNotExist, "unexpected candidate output for %q", actor)
+
+			continue
+		}
+
+		require.NoError(t, err)
+		assert.Equal(t, "enabled=1\n", string(actual))
+	}
+}
+
 func TestGoNoticeReleaseWiringUsesExistingRequiredGuard(t *testing.T) {
 	t.Parallel()
 	workflow := readCIWorkflow(t, ".github/workflows/ci.yaml")

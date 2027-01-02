@@ -3385,12 +3385,26 @@ jobs:
           fi
           git fetch --quiet --no-tags --depth=1 https://github.com/devantler-tech/ksail.git "${pins[@]}"
 
+      - name: Select candidate Go notice evidence
+        id: notice-candidate
+        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+        shell: bash
+        env:
+          PR_AUTHOR: ${{ github.event.pull_request.user.login }}
+        run: |
+          case "$PR_AUTHOR" in
+            devantler|'botantler-1[bot]'|'botantler-2[bot]')
+              printf 'enabled=1\n' >> "$GITHUB_OUTPUT"
+              ;;
+          esac
+
       - name: 🔐 Audit Shipped Dependency Graphs
         id: audit
         # Release files are outside Go's test-cache inputs; always execute the audit.
         # Go source admission and redistribution scope: .github/go-license-policy.md.
         env:
           KSAIL_GO_LICENSE_REPORT_DIR: ${{ runner.temp }}/ksail-go-licenses
+          KSAIL_PRESERVE_NOTICE_CANDIDATE: ${{ steps.notice-candidate.outputs.enabled }}
           KSAIL_REQUIRE_PINNED_ACTION_COMMITS: "true"
         run: go test ./pkg/client/kubescape/... -count=1
 
@@ -3401,6 +3415,19 @@ jobs:
           name: go-license-admission-${{ github.sha }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/ksail-go-licenses/*.json
           if-no-files-found: error
+          retention-days: 14
+
+      - name: 📤 Preserve candidate Go notices
+        if: ${{ always() && steps.audit.outcome == 'failure' && steps.notice-candidate.outputs.enabled == '1' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: go-notices-candidate-${{ github.event.pull_request.head.sha }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/ksail-go-licenses/notice-candidate/.github/go-notice-receipts.json
+            ${{ runner.temp }}/ksail-go-licenses/notice-candidate/notices/go/*/THIRD_PARTY_NOTICES.txt
+            ${{ runner.temp }}/ksail-go-licenses/notice-candidate/notices/go/*/manifest.json
+          include-hidden-files: true
+          if-no-files-found: ignore
           retention-days: 14
 
   local-recovery-trial:
