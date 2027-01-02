@@ -247,7 +247,6 @@ func TestUpdateCommandDryRunJSONLeavesOneDocumentOnStdout(t *testing.T) {
 	assert.Contains(t, stderr, "Would upgrade distribution to pinned version v1.13.0")
 }
 
-//nolint:paralleltest // changes the environment, working directory and process output.
 func TestUpdateCommandDryRunEnvironmentTarget(t *testing.T) {
 	const (
 		configuredName = "preview-configured"
@@ -265,10 +264,15 @@ func TestUpdateCommandDryRunEnvironmentTarget(t *testing.T) {
 
 		t.Run(scenario, func(t *testing.T) {
 			t.Setenv("KSAIL_NAME", envName)
+
 			provisioner := pinnedUpgraderFake()
 
 			stdout, stderr, err := executeUpdateCommandIn(t, provisioner, func(dir string) {
-				writeFile(t, dir, "ksail.yaml", configHead+"metadata:\n  name: "+configuredName+"\n"+`spec:
+				writeFile(
+					t,
+					dir,
+					"ksail.yaml",
+					configHead+"metadata:\n  name: "+configuredName+"\n"+`spec:
   cluster:
     distribution: Vanilla
     distributionConfig: kind.yaml
@@ -277,7 +281,8 @@ func TestUpdateCommandDryRunEnvironmentTarget(t *testing.T) {
       enabled: false
     connection:
       kubeconfig: ./kubeconfig
-`)
+`,
+				)
 				// Declare both contexts without an API server so only the fake can read cluster state.
 				writeFile(t, dir, "kubeconfig", "apiVersion: v1\nkind: Config\ncontexts:\n"+
 					"- name: kind-"+configuredName+"\n  context: {cluster: offline}\n"+
@@ -302,7 +307,11 @@ func TestUpdateCommandDryRunEnvironmentTarget(t *testing.T) {
 	flagPreview := preview("name flag", "", overrideName, "--name", overrideName)
 	envPreview := preview("environment name", overrideName, overrideName)
 	assert.Equal(t, flagPreview, envPreview, "KSAIL_NAME and --name must produce the same preview")
-	assert.Equal(t, flagPreview, preview("flag takes precedence", configuredName, overrideName, "--name", overrideName))
+	assert.Equal(
+		t,
+		flagPreview,
+		preview("flag takes precedence", configuredName, overrideName, "--name", overrideName),
+	)
 }
 
 // The counterpart: in text mode the same run keeps reporting on stdout.
