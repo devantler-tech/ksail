@@ -1,13 +1,47 @@
 name: Extension pictures
 
 on:
+  pull_request:
+    branches: [main]
+    paths:
+      - .github/workflows/extension-pictures.yaml
+      - vsce/pictures/verify-marketplace-install.sh
   workflow_dispatch:
+    inputs:
+      marketplace_install_only:
+        description: Verify a fresh Marketplace installation
+        type: boolean
+        default: false
 
 permissions: {}
 
 jobs:
+  marketplace-install:
+    name: Verify the published Marketplace extension
+    if: github.event_name == 'pull_request' || inputs.marketplace_install_only
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: 📄 Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Microsoft VS Code
+        run: |
+          set -euo pipefail
+          archive="$RUNNER_TEMP/code_amd64.deb"
+          curl -fsSL -o "$archive" 'https://update.code.visualstudio.com/latest/linux-deb-x64/stable'
+          echo 'code code/add-microsoft-repo boolean false' | sudo debconf-set-selections
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq "$archive"
+      - name: Install from the Marketplace and read the installed version
+        run: bash vsce/pictures/verify-marketplace-install.sh
+
   pictures:
     name: Take the pictures
+    if: github.event_name == 'workflow_dispatch' && !inputs.marketplace_install_only
     runs-on: ubuntu-latest
     timeout-minutes: 25
     permissions:
