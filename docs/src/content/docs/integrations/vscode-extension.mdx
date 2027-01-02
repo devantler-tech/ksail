@@ -90,6 +90,9 @@ a Talos or KWOK directory. Custom settings override the project values.
 With several folders open, choose the project for each command. Background
 discovery uses the first folder.
 
+If the selected project’s `ksail.yaml` changes or becomes unreadable, run
+**KSail: Update Cluster** again and review the new preview before confirming.
+
 ### MCP Server
 
 The extension registers `ksail open mcp` for AI assistants such as GitHub Copilot.
@@ -108,7 +111,7 @@ and Linux. Press and release the first key combination, then press the final let
 |---------|-------------|---------|
 | `KSail: Init Cluster` | Initialize a new `ksail.yaml` configuration | `Cmd+Shift+K I` |
 | `KSail: Create Cluster` | Create and start a cluster | `Cmd+Shift+K C` |
-| `KSail: Update Cluster` | Show what would change, then update a running cluster after you confirm. If the project's `ksail.yaml` changes or becomes unreadable, run the command again for a new preview. An update can restart nodes. On Hetzner, a change of the Talos version, extensions or kernel arguments also deletes and replaces the autoscaler's servers, with the data on them. To remove nodes, change their server type or recreate the cluster, run `ksail cluster update` in a terminal | — |
+| `KSail: Update Cluster` | Show what would change, then update a running cluster after you confirm. An update can restart nodes. On Hetzner, a change of the Talos version, extensions or kernel arguments also deletes and replaces the autoscaler's servers, with the data on them. To remove nodes, change their server type or recreate the cluster, run `ksail cluster update` in a terminal | — |
 | `KSail: Start Cluster` | Start an existing cluster | — |
 | `KSail: Stop Cluster` | Stop a running cluster | — |
 | `KSail: Switch Cluster` | Switch the active kubeconfig context | — |
