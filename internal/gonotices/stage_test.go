@@ -187,11 +187,10 @@ func stageInputFixture(
 	}
 
 	require.NoError(t, gonotices.WriteReceipt(input.Root, payloads))
-	payload := payloads[input.Target]
 
 	return input, actual, gonotices.Release{
 		Version: "v7.206.99",
 		Source:  strings.Repeat("a", 40),
 		Target:  input.Target,
-	}, payload
+	}, payloads[input.Target]
 }
