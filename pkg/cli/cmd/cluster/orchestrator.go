@@ -52,6 +52,8 @@ type updateOrchestrator struct {
 	consent     bool
 	forceDrain  bool
 	dryRun      bool
+	// persistentConnection is set while the update uses a private kubeconfig copy.
+	persistentConnection *v1alpha1.Connection
 	// cancelled records that the user declined the update at a confirmation prompt.
 	cancelled bool
 	// cniReconciledBeforeUpgrade records that the CNI was already brought up to
@@ -1417,6 +1419,7 @@ func createAndVerifyProvisioner(
 	cmd *cobra.Command,
 	ctx *localregistry.Context,
 	clusterName string,
+	dockerRecovery bool,
 ) (clusterprovisioner.Provisioner, error) {
 	// Create provisioner without component detector first.
 	// The detector requires a kubeconfig, which may not exist yet for
@@ -1434,15 +1437,9 @@ func createAndVerifyProvisioner(
 		return nil, dockerOffOr(cmd, ctx.ClusterCfg, getLocalRegistryDeps(), err)
 	}
 
-	// Refresh kubeconfig from the remote provider if supported.
-	// This ensures the kubeconfig is available for component detection
-	// and subsequent Helm operations (CNI, GitOps installation).
-	refresher, ok := provisioner.(clusterprovisioner.KubeconfigRefresher)
-	if ok {
-		err = refreshAndVerifyKubeconfig(cmd, refresher, ctx.ClusterCfg, clusterName)
-		if err != nil {
-			return nil, err
-		}
+	err = configureUpdateKubeconfig(cmd, provisioner, ctx.ClusterCfg, clusterName, dockerRecovery)
+	if err != nil {
+		return nil, err
 	}
 
 	// EKS contexts are identity- and region-qualified. When the config leaves the
@@ -1466,6 +1463,29 @@ func createAndVerifyProvisioner(
 	}
 
 	return provisioner, nil
+}
+
+// configureUpdateKubeconfig prepares the working endpoint before component discovery and Helm.
+func configureUpdateKubeconfig(
+	cmd *cobra.Command,
+	provisioner clusterprovisioner.Provisioner,
+	clusterCfg *v1alpha1.Cluster,
+	clusterName string,
+	dockerRecovery bool,
+) error {
+	if dockerRecovery {
+		err := useDockerRecoveryEndpoint(cmd.Context(), provisioner, clusterCfg, clusterName)
+		if err != nil {
+			return err
+		}
+	}
+
+	refresher, ok := provisioner.(clusterprovisioner.KubeconfigRefresher)
+	if !ok {
+		return nil
+	}
+
+	return refreshAndVerifyKubeconfig(cmd, refresher, clusterCfg, clusterName)
 }
 
 // ensureConfiguredContextResolvable fails the update when the user pinned a kube
@@ -2627,7 +2647,7 @@ func (o *updateOrchestrator) deleteForRecreation(outputTimer timer.Timer) error 
 // creation: the new cluster is written to the context derived from its name, so a custom context
 // kept to inspect the old cluster gives way to it, exactly as on create.
 func (o *updateOrchestrator) createRecreatedCluster(createdContext string) error {
-	o.ctx.ClusterCfg.Spec.Cluster.Connection.Context = createdContext
+	o.prepareRecreationConnection(createdContext)
 
 	// Execute create using shared workflow.
 	controllerReconciliationStarted, creationErr := runClusterCreationWorkflow(
@@ -2644,6 +2664,17 @@ func (o *updateOrchestrator) createRecreatedCluster(createdContext string) error
 		creationErr,
 		controllerReconciliationStarted,
 	)
+}
+
+// prepareRecreationConnection directs the new cluster's credentials to the persistent kubeconfig.
+func (o *updateOrchestrator) prepareRecreationConnection(createdContext string) {
+	connection := &o.ctx.ClusterCfg.Spec.Cluster.Connection
+	connection.Context = createdContext
+
+	if persistent := o.persistentConnection; persistent != nil {
+		connection.Kubeconfig = persistent.Kubeconfig
+		persistent.Context = createdContext
+	}
 }
 
 // disconnectRegistriesBeforeRecreate releases Docker network attachments that

@@ -112,11 +112,12 @@ func kubeconfigEntryOf(clusterCfg *v1alpha1.Cluster, clusterName string) kubecon
 	return kubeconfigEntry{path: path, key: kubeContext.Cluster, server: cluster.Server}
 }
 
-// prepareProvisioner keeps dry-run refreshes to a private kubeconfig that the provisioner
-// and the drift checks can both use. A Hetzner cluster can still have a floating IP when
-// the desired configuration disables it.
+// prepareProvisioner shares a private kubeconfig between the provisioner and drift checks
+// when a Hetzner preview may refresh it or a Docker control plane needs a temporary route.
 func (o *updateOrchestrator) prepareProvisioner() (clusterprovisioner.Provisioner, func(), error) {
-	if !o.dryRun || o.ctx.ClusterCfg.Spec.Cluster.Provider != v1alpha1.ProviderHetzner {
+	dockerRecovery := o.dockerRecoveryRequired()
+	if !dockerRecovery &&
+		(!o.dryRun || o.ctx.ClusterCfg.Spec.Cluster.Provider != v1alpha1.ProviderHetzner) {
 		return createProvisionerKeepingFloatingIP(o.cmd, o.ctx, o.clusterName)
 	}
 
@@ -124,11 +125,12 @@ func (o *updateOrchestrator) prepareProvisioner() (clusterprovisioner.Provisione
 
 	path, remove, err := kubeconfig.NewDryRunCopy(original.ClusterCfg)
 	if err != nil {
-		return nil, nil, fmt.Errorf("prepare dry-run kubeconfig: %w", err)
+		return nil, nil, fmt.Errorf("prepare temporary kubeconfig: %w", err)
 	}
 
 	cleanup := func() {
 		o.ctx = original
+		o.persistentConnection = nil
 
 		removeErr := remove()
 		if removeErr != nil {
@@ -140,8 +142,9 @@ func (o *updateOrchestrator) prepareProvisioner() (clusterprovisioner.Provisione
 	preview.ClusterCfg = original.ClusterCfg.DeepCopy()
 	preview.ClusterCfg.Spec.Cluster.Connection.Kubeconfig = path
 	o.ctx = &preview
+	o.persistentConnection = &original.ClusterCfg.Spec.Cluster.Connection
 
-	provisioner, err := createAndVerifyProvisioner(o.cmd, o.ctx, o.clusterName)
+	provisioner, err := createAndVerifyProvisioner(o.cmd, o.ctx, o.clusterName, dockerRecovery)
 	if err != nil {
 		cleanup()
 
@@ -160,7 +163,7 @@ func createProvisionerKeepingFloatingIP(
 ) (clusterprovisioner.Provisioner, func(), error) {
 	before := savedKubeconfigEntry(ctx.ClusterCfg, clusterName)
 
-	provisioner, err := createAndVerifyProvisioner(cmd, ctx, clusterName)
+	provisioner, err := createAndVerifyProvisioner(cmd, ctx, clusterName, false)
 	if err != nil {
 		return nil, nil, err
 	}

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/devantler-tech/ksail/v7/pkg/client/docker"
+	"github.com/devantler-tech/ksail/v7/pkg/svc/provider"
 	talosprovisioner "github.com/devantler-tech/ksail/v7/pkg/svc/provisioner/cluster/talos"
 	"github.com/docker/docker/api/types/container"
 	"github.com/docker/go-connections/nat"
@@ -193,6 +194,63 @@ func TestKubernetesUpgradeUsesThePublishedPort(t *testing.T) {
 	provisioner := dockerProvisionerWithPorts(t, publishedOn("6443/tcp", "44444"), "")
 
 	assert.Equal(t, "127.0.0.1:44444", provisioner.UpgradeKubernetesEndpointForTest(t.Context()))
+}
+
+func TestKubernetesVersionEndpoints(t *testing.T) {
+	t.Parallel()
+
+	ports := publishedOn("6443/tcp", "44444")
+
+	for name, test := range map[string]struct {
+		ports     nat.PortMap
+		nonDocker bool
+		probeErr  error
+		endpoints []string
+		probes    []string
+	}{
+		"published port": {
+			ports:     ports,
+			endpoints: []string{"127.0.0.1:44444"},
+		},
+		"direct address reachable": {
+			endpoints: []string{unroutableNodeIP + ":6443", ""},
+			probes:    []string{unroutableNodeIP},
+		},
+		"direct address unreachable": {
+			probeErr:  errEndpointProbeFailed,
+			endpoints: []string{""},
+			probes:    []string{unroutableNodeIP},
+		},
+		"non-Docker provider": {
+			ports:     ports,
+			nonDocker: true,
+			endpoints: []string{""},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			provisioner := dockerProvisionerWithPorts(t, test.ports, "")
+			if test.nonDocker {
+				provisioner.WithInfraProvider(provider.NewMockProvider())
+			}
+
+			var probes []string
+
+			provisioner.WithAPIEndpointReachabilityCheckForTest(
+				func(_ context.Context, address string, _ time.Duration) error {
+					probes = append(probes, address)
+
+					return test.probeErr
+				},
+			)
+
+			assert.Equal(t, test.endpoints, provisioner.KubernetesVersionEndpointsForTest(
+				t.Context(), unroutableNodeIP,
+			))
+			assert.Equal(t, test.probes, probes)
+		})
+	}
 }
 
 // Both ways to create a client, from the saved talosconfig and from memory, have to use the

@@ -19,6 +19,14 @@ func (p *Provisioner) UpgradeKubernetesEndpointForTest(ctx context.Context) stri
 	return p.newUpgradeKubernetesClient(nil, p.kubernetesEndpoint(ctx)).ForceEndpoint
 }
 
+// KubernetesVersionEndpointsForTest exposes kubernetesVersionEndpoints for unit testing.
+func (p *Provisioner) KubernetesVersionEndpointsForTest(
+	ctx context.Context,
+	nodeIP string,
+) []string {
+	return p.kubernetesVersionEndpoints(ctx, nodeIP)
+}
+
 // CreateTalosClientForTest exposes createTalosClient for unit testing.
 func (p *Provisioner) CreateTalosClientForTest(
 	ctx context.Context,
