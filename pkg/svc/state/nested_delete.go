@@ -128,6 +128,22 @@ func loadNestedDeleteReceipt(root *os.Root) (*NestedDeleteReceipt, error) {
 	return &receipt, nil
 }
 
+// ClearNestedDeleteState removes the recorded spec and TTL while retaining the recovery receipt.
+func ClearNestedDeleteState(
+	ctx context.Context,
+	clusterName string,
+	receipt *NestedDeleteReceipt,
+) error {
+	return withNestedStateRoot(ctx, clusterName, func(root *os.Root) error {
+		names, err := verifiedNestedDeleteFiles(root, receipt)
+		if err != nil {
+			return err
+		}
+
+		return removeNestedFiles(root, names)
+	})
+}
+
 // FinishNestedDelete removes only the recorded state and leaves all other files, including
 // region-scoped EKS records, in place. The receipt is kept until all cleanup succeeds.
 func FinishNestedDelete(
@@ -146,21 +162,9 @@ func finishNestedDelete(
 	receipt *NestedDeleteReceipt,
 	cleanupKubeconfig func() error,
 ) error {
-	current, err := loadNestedDeleteReceipt(root)
+	names, err := verifiedNestedDeleteFiles(root, receipt)
 	if err != nil {
 		return err
-	}
-
-	if !reflect.DeepEqual(current, receipt) {
-		return errNestedDeleteStateChanged
-	}
-
-	names := []string{ttlFileName, specFileName, nestedDeleteFileName}
-	for i, file := range []nestedStateFile{receipt.TTL, receipt.Spec} {
-		err = verifyNestedStateFile(root, names[i], file)
-		if err != nil {
-			return err
-		}
 	}
 
 	err = cleanupKubeconfig()
@@ -168,7 +172,7 @@ func finishNestedDelete(
 		return fmt.Errorf("clean up nested kubeconfig: %w", err)
 	}
 
-	err = removeNestedFiles(root, names)
+	err = removeNestedFiles(root, append(names, nestedDeleteFileName))
 	if err != nil {
 		return err
 	}
@@ -176,6 +180,27 @@ func finishNestedDelete(
 	_ = os.Remove(root.Name())
 
 	return nil
+}
+
+func verifiedNestedDeleteFiles(root *os.Root, receipt *NestedDeleteReceipt) ([]string, error) {
+	current, err := loadNestedDeleteReceipt(root)
+	if err != nil {
+		return nil, err
+	}
+
+	if current == nil || !reflect.DeepEqual(current, receipt) {
+		return nil, errNestedDeleteStateChanged
+	}
+
+	names := []string{ttlFileName, specFileName}
+	for i, file := range []nestedStateFile{receipt.TTL, receipt.Spec} {
+		err = verifyNestedStateFile(root, names[i], file)
+		if err != nil {
+			return nil, err
+		}
+	}
+
+	return names, nil
 }
 
 func removeNestedFiles(root *os.Root, names []string) error {

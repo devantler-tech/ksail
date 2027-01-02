@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/http"
 	"os"
 	"slices"
 
@@ -19,6 +20,7 @@ import (
 	talosprovisioner "github.com/devantler-tech/ksail/v7/pkg/svc/provisioner/cluster/talos"
 	vclusterprovisioner "github.com/devantler-tech/ksail/v7/pkg/svc/provisioner/cluster/vcluster"
 	"github.com/devantler-tech/ksail/v7/pkg/svc/state"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/tools/clientcmd"
 	clientcmdapi "k8s.io/client-go/tools/clientcmd/api"
@@ -357,7 +359,10 @@ func (p *kubernetesCleanupProvisioner) recoverAbsentNestedDelete(
 	if receipt.Namespace == namespaceK3kPrefix+p.clusterName {
 		err = k3dprovisioner.VerifyPrivilegedPodGuardAbsent(ctx, p.clientset, p.clusterName)
 		if err != nil {
-			return fmt.Errorf("verify k3k host cleanup: %w", err)
+			return errors.Join(
+				fmt.Errorf("verify k3k host cleanup: %w", err),
+				p.clearStateAfterGuardFailure(ctx, receipt),
+			)
 		}
 	}
 
@@ -378,6 +383,29 @@ func (p *kubernetesCleanupProvisioner) recheckAbsentNestedDelete(
 	}
 
 	return p.verifyNestedDeleteHost(ctx, receipt)
+}
+
+func (p *kubernetesCleanupProvisioner) clearStateAfterGuardFailure(
+	ctx context.Context,
+	receipt *state.NestedDeleteReceipt,
+) error {
+	live, err := p.nestedDeleteTargetIsLive(ctx)
+	if err != nil || live {
+		return err
+	}
+
+	err = p.verifyNestedDeleteHost(ctx, receipt)
+	if err != nil {
+		return err
+	}
+
+	// Keep the receipt and context so the user can retry with the same target.
+	err = state.ClearNestedDeleteState(ctx, p.clusterName, receipt)
+	if err != nil {
+		return fmt.Errorf("clear saved nested cluster settings: %w", err)
+	}
+
+	return nil
 }
 
 func finishNestedDelete(
@@ -406,23 +434,38 @@ func (p *kubernetesCleanupProvisioner) nestedDeleteTargetIsLive(ctx context.Cont
 	for _, prefix := range []string{namespaceKsailPrefix, namespaceK3kPrefix, namespaceVClusterPrefix} {
 		name := prefix + p.clusterName
 
-		owned, identity, err := p.namespaceOwnership(ctx, name)
-		if err != nil {
-			absenceErr = errors.Join(absenceErr, err)
-
+		namespace, err := p.clientset.CoreV1().Namespaces().Get(ctx, name, metav1.GetOptions{})
+		switch {
+		case isNestedDeleteNamespaceNotFound(name, err):
 			continue
-		}
-
-		if owned {
+		case err != nil:
+			absenceErr = errors.Join(
+				absenceErr,
+				fmt.Errorf("verify namespace %s absence: %w", name, err),
+			)
+		case namespace.Name == name && namespaceOwnedByCluster(namespace, p.clusterName):
 			return true, nil
-		}
-
-		if identity != nil {
+		default:
 			absenceErr = errors.Join(absenceErr, errNestedDeleteTargetChanged)
 		}
 	}
 
 	return false, absenceErr
+}
+
+func isNestedDeleteNamespaceNotFound(name string, err error) bool {
+	// A missing API route can also return 404. The status must identify the namespace.
+	var status apierrors.APIStatus
+	if !apierrors.IsNotFound(err) || apierrors.IsUnexpectedServerError(err) ||
+		!errors.As(err, &status) {
+		return false
+	}
+
+	result := status.Status()
+	details := result.Details
+
+	return result.Code == http.StatusNotFound && details != nil &&
+		details.Name == name && details.Kind == "namespaces"
 }
 
 func (p *kubernetesCleanupProvisioner) verifyNestedDeleteHost(
