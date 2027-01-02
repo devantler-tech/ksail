@@ -373,7 +373,7 @@ func (p *KubernetesProvisioner) cleanupNestedVCluster(
 
 		_, _ = fmt.Fprintf(
 			os.Stderr,
-			"warning: kept vCluster namespace %q; check for remaining Service/%s and CoreDNS resources\n",
+			"warning: kept vCluster namespace %q. Check for remaining Service/%s and CoreDNS resources.\n",
 			namespace, kubernetesprovider.APIServiceName,
 		)
 
