@@ -687,6 +687,30 @@ func (p *Provisioner) EnsureAutoscalerSecretWithResultForTest(
 	return p.ensureAutoscalerSecretIfNeeded(ctx, clusterName, nil, result)
 }
 
+// EnsureAutoscalerSecretWithDiffForTest runs the classified pass of an update, so a change
+// that needs new servers can be tested up to the server deletions.
+func (p *Provisioner) EnsureAutoscalerSecretWithDiffForTest(
+	ctx context.Context,
+	clusterName string,
+	diff *clusterupdate.UpdateResult,
+) error {
+	return p.ensureAutoscalerSecretIfNeeded(
+		ctx, clusterName, diff, clusterupdate.NewEmptyUpdateResult(),
+	)
+}
+
+// UpdateDiffForTest returns the comparison that Update passes on to its steps.
+func (p *Provisioner) UpdateDiffForTest(
+	ctx context.Context,
+	name string,
+	oldSpec, newSpec *v1alpha1.ClusterSpec,
+	opts clusterupdate.UpdateOptions,
+) (*clusterupdate.UpdateResult, error) {
+	plan, err := p.planUpdate(ctx, name, oldSpec, newSpec, opts)
+
+	return plan.diff, err
+}
+
 // AutoscalerRecycleRequiredForTest exposes autoscalerRecycleRequired for unit testing.
 func AutoscalerRecycleRequiredForTest(diff *clusterupdate.UpdateResult, imageChanged bool) bool {
 	return autoscalerRecycleRequired(diff, imageChanged)
@@ -805,7 +829,7 @@ func (p *Provisioner) StoreAutoscalerTemplatesForTest(
 	snapshotImageID string,
 	pools []AutoscalerPoolConfig,
 ) (bool, error) {
-	return p.storeAutoscalerTemplates(ctx, kubeclient, snapshotImageID, pools)
+	return p.storeAutoscalerTemplates(ctx, kubeclient, snapshotImageID, pools, newServersNeed{})
 }
 
 // DetectAutoscalerTemplateDriftForTest exposes detectAutoscalerTemplateDrift for
@@ -854,7 +878,7 @@ func (p *Provisioner) RecycleAutoscalerNodesForTest(
 	clusterName string,
 	result *clusterupdate.UpdateResult,
 ) error {
-	return p.recycleAutoscalerNodes(ctx, clusterName, result)
+	return p.recycleAutoscalerNodes(ctx, clusterName, nil, result)
 }
 
 // RecycleAutoscalerServersForTest exposes recycleAutoscalerServers for unit testing.
@@ -865,7 +889,7 @@ func (p *Provisioner) RecycleAutoscalerServersForTest(
 	hzProvider *hetzner.Provider,
 	servers []*hcloud.Server,
 ) error {
-	return p.recycleAutoscalerServers(ctx, clientset, storage, hzProvider, servers)
+	return p.recycleAutoscalerServers(ctx, clientset, storage, hzProvider, nil, servers)
 }
 
 // ListAutoscalerServersForTest exposes listAutoscalerServers for unit testing.
@@ -1661,9 +1685,13 @@ func (p *Provisioner) ConfigForRoleForTest(role string) talosconfig.Provider {
 	return p.configForRole(role)
 }
 
-// ExplainRecycleFailureForTest exposes explainRecycleFailure for unit testing.
-func ExplainRecycleFailureForTest(err error, imageChanged bool) error {
-	return explainRecycleFailure(err, imageChanged)
+// UpdateAutoscalerConfigSecretForTest exposes updateAutoscalerConfigSecret for unit testing.
+func UpdateAutoscalerConfigSecretForTest(
+	ctx context.Context,
+	clientset kubernetes.Interface,
+	change func(*corev1.Secret) error,
+) error {
+	return updateAutoscalerConfigSecret(ctx, clientset, change)
 }
 
 // AcknowledgeAutoscalerImageForTest exposes acknowledgeAutoscalerImage for unit testing.

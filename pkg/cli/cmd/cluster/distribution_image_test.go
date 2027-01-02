@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"io"
+	"strconv"
 	"testing"
 
 	"github.com/devantler-tech/ksail/v7/pkg/apis/cluster/v1alpha1"
@@ -124,6 +125,52 @@ func TestReconcileDistributionImage(t *testing.T) {
 			if testCase.dryRun {
 				assert.Contains(t, stderr.String(), "Would reconcile distribution image")
 			}
+		})
+	}
+}
+
+type drainingUpgraderFake struct {
+	imageUpgraderFake
+
+	drains []string
+	force  bool
+}
+
+func (f *drainingUpgraderFake) SetForceDrain(force bool) { f.force = force }
+
+func (f *drainingUpgraderFake) UpgradeDistribution(
+	context.Context, string, string, string,
+) error {
+	f.drains = append(f.drains, strconv.FormatBool(f.force))
+
+	return nil
+}
+
+// Version reconciliation drains nodes before the changes are applied, so it needs the
+// --force-drain setting as well.
+func TestReconcileDistributionImagePassesForceDrain(t *testing.T) {
+	t.Parallel()
+
+	for _, force := range []bool{true, false} {
+		t.Run(strconv.FormatBool(force), func(t *testing.T) {
+			t.Parallel()
+
+			prov := &drainingUpgraderFake{force: !force}
+			prov.current = clusterupdate.VersionInfo{
+				DistributionVersion: "v1.13.10", KubernetesVersion: "v1.35.0",
+			}
+			prov.distributionPin = "v1.13.10"
+			prov.changed = true
+
+			cmd := &cobra.Command{}
+			cmd.SetContext(t.Context())
+			cmd.SetOut(io.Discard)
+			cmd.SetErr(io.Discard)
+
+			require.NoError(
+				t, cluster.ExportReconcileClusterVersionsWithForceDrain(cmd, prov, force),
+			)
+			assert.Equal(t, []string{strconv.FormatBool(force)}, prov.drains)
 		})
 	}
 }

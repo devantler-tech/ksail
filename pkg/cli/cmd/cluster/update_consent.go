@@ -415,5 +415,10 @@ func (o *updateOrchestrator) confirmChanges(diff *clusterupdate.UpdateResult) (b
 		return false, false, err
 	}
 
-	return confirmDisruptiveChanges(o.cmd, diff, o.consent)
+	allowRolling, proceed, err := confirmDisruptiveChanges(o.cmd, diff, o.consent)
+	if err != nil || !proceed {
+		return false, false, err
+	}
+
+	return allowRolling, true, o.checkServerReplacementAllowed(diff, allowRolling)
 }
