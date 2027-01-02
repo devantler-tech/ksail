@@ -184,9 +184,11 @@ control_plane=$(kubectl get nodes -l node-role.kubernetes.io/control-plane -o js
 echo "=== Installing Longhorn, with one volume whose only copy is on ${kept_name} ==="
 kubectl create namespace longhorn-system
 kubectl label namespace longhorn-system pod-security.kubernetes.io/enforce=privileged
+# Longhorn protects the attacher and the provisioner against eviction. With one copy of each, the server
+# that runs them can never be drained, so the trial runs two, as production does.
 helm install longhorn longhorn --repo https://charts.longhorn.io --version "$longhorn_version" \
 	--namespace longhorn-system --wait --timeout 15m --set persistence.defaultClass=false --set longhornUI.replicas=0 \
-	--set csi.attacherReplicaCount=1 --set csi.provisionerReplicaCount=1 \
+	--set csi.attacherReplicaCount=2 --set csi.provisionerReplicaCount=2 \
 	--set csi.resizerReplicaCount=1 --set csi.snapshotterReplicaCount=1
 settle "Longhorn can use all three servers" longhorn_ready
 longhorn_node "$kept_name" '{"tags":["data"]}'
