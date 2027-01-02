@@ -132,6 +132,7 @@ type diffRow struct {
 	oldVal string
 	newVal string
 	impact string
+	reason string
 }
 
 // categoryIcon returns the severity icon for a change category.
@@ -156,6 +157,7 @@ func categoryIcon(cat clusterupdate.ChangeCategory) string {
 
 // formatDiffTable builds the formatted diff table string.
 // The table has four columns: Component, Before, After, Impact.
+// A change with a reason shows it on a separate line below its row.
 // Rows are ordered by severity: 🔴 recreate → 🟠 rolling-recreate → ⚠️ wipe →
 // 🟡 reboot → 🟢 in-place → ⚪ unknown.
 func formatDiffTable(
@@ -212,13 +214,12 @@ func newValueWithSteps(change clusterupdate.Change) string {
 func appendChangesAsRows(rows []diffRow, changes []clusterupdate.Change) []diffRow {
 	for _, change := range changes {
 		rows = append(rows, diffRow{
-			categoryIcon(
-				change.Category,
-			),
-			change.Field,
-			change.OldValue,
-			newValueWithSteps(change),
-			change.Category.String(),
+			icon:   categoryIcon(change.Category),
+			field:  change.Field,
+			oldVal: change.OldValue,
+			newVal: newValueWithSteps(change),
+			impact: change.Category.String(),
+			reason: change.Reason,
 		})
 	}
 
@@ -328,6 +329,9 @@ func writeDataRows(
 			colB, r.oldVal,
 			colA, r.newVal,
 			r.impact)
+		if reason := strings.TrimSpace(r.reason); reason != "" {
+			fmt.Fprintf(block, "%sReason: %s\n", headerIndent, reason)
+		}
 	}
 }
 
