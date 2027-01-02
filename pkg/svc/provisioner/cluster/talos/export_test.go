@@ -165,13 +165,18 @@ func AvailableNodeIndicesForTest(names []string, prefix string, count int) []int
 	return availableNodeIndices(names, prefix, count)
 }
 
-// AddDockerNodesForTest exposes addDockerNodes for unit testing.
+// AddDockerNodesForTest exercises the scale-up preflight and creation for one role.
 func (p *Provisioner) AddDockerNodesForTest(
 	ctx context.Context,
 	clusterName, role string,
 	count int,
 	result *clusterupdate.UpdateResult,
 ) error {
+	err := p.prepareDockerScaleUp(ctx, clusterName)
+	if err != nil {
+		return err
+	}
+
 	return p.addDockerNodes(ctx, clusterName, role, count, result)
 }
 
@@ -690,6 +695,17 @@ func AutoscalerRecycleRequiredForTest(diff *clusterupdate.UpdateResult, imageCha
 // AutoscalerRebootRequiredForTest exposes autoscalerRebootRequired for unit testing.
 func AutoscalerRebootRequiredForTest(diff *clusterupdate.UpdateResult) bool {
 	return autoscalerRebootRequired(diff)
+}
+
+// ApplyUpdateChangesForTest runs the production apply sequence with a supplied plan.
+func (p *Provisioner) ApplyUpdateChangesForTest(
+	ctx context.Context,
+	clusterName string,
+	oldSpec, newSpec *v1alpha1.ClusterSpec,
+	diff, result *clusterupdate.UpdateResult,
+	opts clusterupdate.UpdateOptions,
+) (*clusterupdate.UpdateResult, error) {
+	return p.applyUpdateChanges(ctx, clusterName, oldSpec, newSpec, diff, result, opts)
 }
 
 // UpdateApplyStepNamesForTest returns the ordered names of the post-PrepareUpdate

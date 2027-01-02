@@ -1048,8 +1048,13 @@ func (p *Provisioner) updateApplySteps(
 	rollingReboot := diff.HasRebootRequired() && opts.RollingReboot
 
 	return []updateStep{
-		{"validate update plan", func(context.Context) error {
-			return p.validateUpdatePlan(result)
+		{"validate update plan", func(ctx context.Context) error {
+			err := p.validateUpdatePlan(result)
+			if err != nil {
+				return err
+			}
+
+			return p.checkDockerScaling(ctx, clusterName, oldSpec, newSpec)
 		}},
 		{"sync Hetzner firewall rules", func(ctx context.Context) error {
 			// syncHetznerFirewallRules already wraps its own errors.
@@ -1308,6 +1313,29 @@ func (p *Provisioner) appendInPlaceMachineConfigDrift(
 	}
 
 	result.InPlaceChanges = append(result.InPlaceChanges, changes...)
+}
+
+// checkDockerScaling checks the kernel before any change in an update that adds
+// Docker nodes, including plans that remove one role before adding the other.
+func (p *Provisioner) checkDockerScaling(
+	ctx context.Context,
+	clusterName string,
+	oldSpec, newSpec *v1alpha1.ClusterSpec,
+) error {
+	if p.dockerClient == nil || p.hetznerOpts != nil || p.omniOpts != nil ||
+		oldSpec == nil || newSpec == nil {
+		return nil
+	}
+
+	if newSpec.ControlPlanes <= oldSpec.ControlPlanes && newSpec.Workers <= oldSpec.Workers {
+		return nil
+	}
+
+	if newSpec.ControlPlanes < 1 {
+		return ErrMinimumControlPlanes
+	}
+
+	return p.prepareDockerScaleUp(ctx, clusterName)
 }
 
 // applyNodeScalingChanges handles adding or removing Talos nodes.

@@ -26,6 +26,17 @@ const maxConcurrentContainerOps = 3
 // dockerStartCleanupTimeout bounds removal of a newly created container after a failed start.
 const dockerStartCleanupTimeout = 30 * time.Second
 
+// prepareDockerScaleUp selects and checks the image once, before the update can
+// remove nodes of either role. New nodes must use the image that passed this check.
+func (p *Provisioner) prepareDockerScaleUp(ctx context.Context, clusterName string) error {
+	err := p.useRunningImage(ctx, clusterName)
+	if err != nil {
+		return err
+	}
+
+	return CheckDockerHostKernel(ctx, p.dockerClient, p.options.TalosImage, p.logWriter)
+}
+
 // scaleDockerByRole adjusts the number of Docker nodes for the given role.
 // Scale-up: creates new containers with proper Talos config and static IPs.
 // Scale-down: removes etcd members (for control-plane) then stops and removes containers (highest-index first).
@@ -98,16 +109,6 @@ func (p *Provisioner) addDockerNodes(
 	count int,
 	result *clusterupdate.UpdateResult,
 ) error {
-	err := p.useRunningImage(ctx, clusterName)
-	if err != nil {
-		return err
-	}
-
-	err = CheckDockerHostKernel(ctx, p.dockerClient, p.options.TalosImage, p.logWriter)
-	if err != nil {
-		return err
-	}
-
 	existing, err := p.listDockerNodesByRole(ctx, clusterName, role)
 	if err != nil {
 		return fmt.Errorf("failed to list %s nodes: %w", role, err)
