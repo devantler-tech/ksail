@@ -311,6 +311,62 @@ func TestHetznerNodePortFailedCreateRevokesWithCancelledContext(t *testing.T) {
 	require.Len(t, cloud.snapshot().rules, 2, "cancelled readiness must not strand the port grant")
 }
 
+func TestOverlappingNestedAPICreateKeepsTheSuccessfulGrant(t *testing.T) {
+	t.Parallel()
+
+	const namespace = "ksail-demo"
+
+	cloud := newAPIGrantCloud(t)
+	first, client := newAPIGrantProviderWithClient(t, cloud, "hcloud://42")
+	second, err := kubeprovider.NewProvider(client, v1alpha1.OptionsKubernetes{})
+	require.NoError(t, err)
+	second.WithHetznerAPIFirewall(cloud.client)
+
+	ctx := t.Context()
+	failure := context.DeadlineExceeded
+	err = first.WithNestedAPILifecycle(ctx, namespace, func(firstCtx context.Context) error {
+		grant, err := first.ResolveExposure(firstCtx, nil, apiGrantSpec())
+		require.NoError(t, err)
+
+		held := cloud.snapshot()
+		require.Len(t, held.rules, 3)
+		assert.Equal(t, "31234", held.rules[2]["port"])
+
+		// Start an independent attempt while the first still owns its lease and grant.
+		var secondEntered bool
+
+		overlapErr := second.WithNestedAPILifecycle(ctx, namespace, func(secondCtx context.Context) error {
+			secondEntered = true
+			_, err := second.ResolveExposure(secondCtx, nil, apiGrantSpec())
+
+			return err
+		})
+		assert.ErrorContains(t, overlapErr, "nested API lifecycle is busy")
+		assert.False(t, secondEntered, "the overlapping create must not reach its callback")
+		assert.Equal(t, held, cloud.snapshot(), "the overlapping create must not change the grant")
+
+		return grant.CleanupOnFailure(firstCtx, failure)
+	})
+	require.Equal(t, failure, err)
+	cleaned := cloud.snapshot()
+	require.Len(t, cleaned.rules, 2)
+	assert.Equal(t, "6443", cleaned.rules[0]["port"])
+	assert.Equal(t, "31235", cleaned.rules[1]["port"], "the sibling grant stays")
+
+	err = second.WithNestedAPILifecycle(ctx, namespace, func(secondCtx context.Context) error {
+		_, err := second.ResolveExposure(secondCtx, nil, apiGrantSpec())
+
+		return err
+	})
+	require.NoError(t, err)
+
+	retained := cloud.snapshot()
+	require.Len(t, retained.rules, 3)
+	assert.Equal(t, cleaned.rules, retained.rules[:2])
+	assert.Equal(t, "KSail nested API: "+namespace, retained.rules[2]["description"])
+	assert.Equal(t, "31234", retained.rules[2]["port"])
+}
+
 var errClusterCheckFailed = errors.New("no answer")
 
 // A create can report an error after it made the cluster, and nothing opens that port again.
