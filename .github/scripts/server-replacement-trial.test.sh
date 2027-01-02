@@ -44,8 +44,11 @@ case "$1 $2" in
 			template='[{"field":"autoscalerWorkerTemplate"}]'
 			[[ -z "$marked" && "$WORLD" != template-missing ]] || template='[]'
 			[[ "$WORLD" != changes-more ]] || template='[{"field":"autoscalerWorkerTemplate"},{"field":"talos.machineConfig"}]'
-			jq -nc --arg servers "$listed" --argjson template "$template" '{totalChanges: (1 + ($template | length)),
-				inPlaceChanges: $template, rollingRecreate: [{field: "autoscaler.servers", oldValue: $servers}]}'
+			reboot='[]'
+			[[ -z "$marked" || "$WORLD" == unfinished-missing ]] || reboot='[{"field":"distribution.image"}]'
+			[[ -z "$marked" || "$WORLD" != reboots-more ]] || reboot='[{"field":"distribution.image"},{"field":"distribution.version"}]'
+			jq -nc --arg servers "$listed" --argjson template "$template" --argjson reboot "$reboot" '{totalChanges: (1 + ($template | length) + ($reboot | length)),
+				inPlaceChanges: $template, rebootRequired: $reboot, rollingRecreate: [{field: "autoscaler.servers", oldValue: $servers}]}'
 		elif [[ -e finished && "$WORLD" == never-settles ]]; then
 			echo '{"totalChanges":1,"rollingRecreate":[]}'
 		else
@@ -151,6 +154,8 @@ refused plan-misses-one 'the plan does not name exactly the servers'
 refused template-missing 'the plan does not name exactly the servers'
 refused changes-more 'the plan does not name exactly the servers'
 grep -Fq '"talos.machineConfig"' "$root/changes-more/output"
+refused unfinished-missing 'the plan does not name exactly the servers'
+refused reboots-more 'the plan does not name exactly the servers'
 refused never-asks 'the update stopped for another reason than: no terminal'
 refused deletes-anyway 'the servers changed from'
 refused closes-server 'trial-12 still refuses workloads'

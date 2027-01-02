@@ -91,12 +91,13 @@ update() { : | ksail cluster update "$@" 2>&1; }
 
 plan() { : | ksail cluster update --dry-run --output json 2>"$LOG_DIR/$1.log" | tee "$LOG_DIR/$1.json"; }
 
-# plan_names FILE SERVERS [FIELD] checks that a plan replaces exactly these servers and changes
-# nothing else in place than FIELD.
+# plan_names FILE SERVERS FIELD REBOOT checks that a plan replaces exactly these servers, changes
+# nothing else in place than FIELD and lists nothing else that needs a reboot than REBOOT.
 plan_names() {
-	jq -e --argjson servers "$2" --arg field "${3:-}" '
+	jq -e --argjson servers "$2" --arg field "$3" --arg reboot "$4" '
 		[.inPlaceChanges[]?.field] == ([$field] - [""])
-		and .totalChanges == 1 + (.inPlaceChanges // [] | length)
+		and [.rebootRequired[]?.field] == ([$reboot] - [""])
+		and .totalChanges == 1 + (.inPlaceChanges // [] | length) + (.rebootRequired // [] | length)
 		and (.rollingRecreate | length) == 1
 		and .rollingRecreate[0].field == "autoscaler.servers"
 		and (.rollingRecreate[0].oldValue | split(", ") | sort) == [$servers[].name]' "$1" >/dev/null || {
@@ -252,7 +253,7 @@ machine:
 YAML
 plan change >/dev/null
 # The settings that new servers start with change as well. The next update finds them saved.
-plan_names "$LOG_DIR/change.json" "$first" autoscalerWorkerTemplate
+plan_names "$LOG_DIR/change.json" "$first" autoscalerWorkerTemplate ""
 if update --yes >"$LOG_DIR/first-update.log"; then
 	cat "$LOG_DIR/first-update.log"
 	fail "the update went past the only copy of the volume"
@@ -274,7 +275,8 @@ echo "✅ The update replaced the first server and stopped at the second"
 
 echo "=== The next plan names the servers it may delete ==="
 plan unfinished >/dev/null
-plan_names "$LOG_DIR/unfinished.json" "$second"
+# KSail lists an update that did not finish under this name as well.
+plan_names "$LOG_DIR/unfinished.json" "$second" "" distribution.image
 
 echo "=== Without a terminal the update asks for --yes ==="
 refused no-terminal 'no terminal is attached to confirm, so pass --yes to proceed'
