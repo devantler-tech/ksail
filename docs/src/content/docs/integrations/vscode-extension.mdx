@@ -44,6 +44,26 @@ or lack JSON output for `cluster list`. If Docker cannot be reached, start it,
 check your connection and retry. For other errors, open **KSail: Show Output**
 and check **Show KSail Info** before retrying a partially completed operation.
 
+## Update a running cluster
+
+Open the KSail project with the `ksail.yaml` for the cluster you want to update.
+
+An update can restart nodes. On Hetzner, changing the Talos version, extensions
+or kernel arguments also deletes and replaces the autoscaler's servers, with the
+data on them. To remove nodes, change their server type or recreate the cluster,
+run `ksail cluster update` in a terminal.
+
+1. Run **KSail: Update Cluster** from the Command Palette. Choose the project
+   folder if prompted, then select the cluster by name and provider.
+2. Read the plan in the **KSail** output channel, which opens automatically.
+   Run **KSail: Show Output** to reopen it.
+3. Check the cluster name and provider in the notification, then choose
+   **Update** to apply the changes. If the notification is hidden, open it
+   from the bell in the status bar.
+
+If the preview is more than ten minutes old, run **KSail: Update Cluster** again
+and review the new plan before confirming.
+
 ## Features
 
 ### Cloud Explorer Integration
@@ -108,7 +128,7 @@ and Linux. Press and release the first key combination, then press the final let
 |---------|-------------|---------|
 | `KSail: Init Cluster` | Initialize a new `ksail.yaml` configuration | `Cmd+Shift+K I` |
 | `KSail: Create Cluster` | Create and start a cluster | `Cmd+Shift+K C` |
-| `KSail: Update Cluster` | Show what would change, then update a running cluster after you confirm. An update can restart nodes. On Hetzner, a change of the Talos version, extensions or kernel arguments also deletes and replaces the autoscaler's servers, with the data on them. To remove nodes, change their server type or recreate the cluster, run `ksail cluster update` in a terminal | — |
+| `KSail: Update Cluster` | [Preview and update a running cluster](#update-a-running-cluster) | — |
 | `KSail: Start Cluster` | Start an existing cluster | — |
 | `KSail: Stop Cluster` | Stop a running cluster | — |
 | `KSail: Switch Cluster` | Switch the active kubeconfig context | — |
