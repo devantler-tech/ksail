@@ -46,7 +46,11 @@ type updatableUpgraderFake struct {
 	allowed [][]string
 	// pendingServers holds servers that an earlier update left, until this one changes something.
 	pendingServers bool
+	// createErr is why CheckCreate refuses, which a recreation asks before it deletes the cluster.
+	createErr error
 }
+
+func (f *updatableUpgraderFake) CheckCreate(context.Context) error { return f.createErr }
 
 func (f *updatableUpgraderFake) PlannedServerReplacement(
 	context.Context, string,

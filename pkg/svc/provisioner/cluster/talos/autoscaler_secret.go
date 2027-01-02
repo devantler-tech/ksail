@@ -202,7 +202,9 @@ func (p *Provisioner) convergeAutoscalerBaseline(
 	}
 
 	if imageChanged || recycle != nil {
-		err = p.activateAutoscalerRollout(ctx, required && !changed, !changed || recycle != nil)
+		err = p.activateAutoscalerRollout(
+			ctx, recycle, required && !changed, !changed || recycle != nil,
+		)
 		if err != nil {
 			return err
 		}
@@ -268,10 +270,11 @@ func (p *Provisioner) acknowledgeAutoscalerImage(
 // changed just now is already marked.
 func (p *Provisioner) activateAutoscalerRollout(
 	ctx context.Context,
+	recycle *autoscalerRecycle,
 	mark, restart bool,
 ) error {
 	if mark {
-		err := p.startAutoscalerRecycle(ctx)
+		err := p.startAutoscalerRecycle(ctx, recycle)
 		if err != nil {
 			return err
 		}

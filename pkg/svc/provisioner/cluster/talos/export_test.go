@@ -711,6 +711,13 @@ func (p *Provisioner) EnsureAutoscalerSecretWithDiffForTest(
 	)
 }
 
+// StartAutoscalerRecycleForTest marks every server for an update that saved the given template.
+func (p *Provisioner) StartAutoscalerRecycleForTest(
+	ctx context.Context, template map[string][]byte,
+) error {
+	return p.startAutoscalerRecycle(ctx, &autoscalerRecycle{template: template})
+}
+
 // UpdateDiffForTest returns the comparison that Update passes on to its steps.
 func (p *Provisioner) UpdateDiffForTest(
 	ctx context.Context,

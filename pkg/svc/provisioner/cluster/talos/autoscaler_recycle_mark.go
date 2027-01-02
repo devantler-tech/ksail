@@ -108,9 +108,18 @@ func setAutoscalerRecycleMark(secret *corev1.Secret, mark string) {
 }
 
 // startAutoscalerRecycle marks every existing server for replacement when an earlier pass
-// of this update already saved the template, before the change was classified.
-func (p *Provisioner) startAutoscalerRecycle(ctx context.Context) error {
+// of this update already saved the template, before the change was classified. It fails and marks
+// nothing when another update saved a different template in the meantime: the servers may not need
+// to be replaced for that one.
+func (p *Provisioner) startAutoscalerRecycle(
+	ctx context.Context,
+	recycle *autoscalerRecycle,
+) error {
 	return p.updateAutoscalerRecycleMark(ctx, func(secret *corev1.Secret) error {
+		if !maps.EqualFunc(secret.Data, recycle.template, bytes.Equal) {
+			return errAutoscalerRecycleTemplateChanged
+		}
+
 		markAutoscalerRecycle(secret)
 
 		return nil

@@ -123,7 +123,10 @@ refused() {
 }
 
 kept_accepts_workloads() {
-	[[ "$(kubectl get node "$kept_name" -o jsonpath='{.spec.unschedulable}')" != true ]] ||
+	local unschedulable
+	unschedulable=$(kubectl get node "$kept_name" -o jsonpath='{.spec.unschedulable}') ||
+		fail "$kept_name could not be read"
+	[[ "$unschedulable" != true ]] ||
 		fail "$kept_name still refuses workloads"
 }
 

@@ -102,7 +102,7 @@ case "$*" in
 "get nodes -l node-role.kubernetes.io/control-plane "*) printf cp-1 ;;
 "get nodes.longhorn.io "*) jq -nc '{items: [range(3) | {status: {conditions: [{type: "Ready", status: "True"}],
 	diskStatus: {disk: {conditions: [{type: "Schedulable", status: "True"}]}}}}]}' ;;
-"get node trial-12 "*) [[ ! -e closed ]] || printf true ;;
+"get node trial-12 "*) [[ "$WORLD" != node-unreadable ]] || exit 1; [[ ! -e closed ]] || printf true ;;
 "get pvc data "*) printf pvc-1 ;;
 "get volumes.longhorn.io pvc-1 "*) [[ "$(cat writer)" == 1 ]] && printf attached || printf detached ;;
 "get replicas.longhorn.io "*) jq -nc --rawfile node copies '{items: [{spec: {volumeName: "pvc-1", nodeID: ($node | rtrimstr("\n"))}}]}' ;;
@@ -159,6 +159,7 @@ refused reboots-more 'the plan does not name exactly the servers'
 refused never-asks 'the update stopped for another reason than: no terminal'
 refused deletes-anyway 'the servers changed from'
 refused closes-server 'trial-12 still refuses workloads'
+refused node-unreadable 'trial-12 could not be read'
 refused ignores-detached 'the update did not stop'
 refused replaces-renewed 'expected server 13 to stay and 12 to be replaced'
 refused mark-stays 'the saved list is still there'

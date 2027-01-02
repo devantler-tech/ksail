@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -760,6 +761,33 @@ func TestAutoscalerRecycleStartsAfterEarlierPassSavedTemplate(t *testing.T) {
 	))
 	assert.Equal(t, []int{1}, fixture.deletedServers())
 	assert.Empty(t, fixture.mark(t))
+}
+
+// Another update saves other settings just before this one marks the servers. Those settings may
+// need no new servers, so the mark must not be set for them.
+func TestAutoscalerRecycleMarksOnlyForItsOwnSettings(t *testing.T) {
+	t.Setenv(autoscalerRetryEnvironmentVariable, "test-token")
+
+	fixture := startedWithServers(t, 1)
+	prov := newAutoscalerImageRetryProvisioner(t, fixture.url, loadConfigs(t))
+
+	secret, err := fixture.client.CoreV1().Secrets("kube-system").Get(
+		t.Context(), "cluster-autoscaler-config", metav1.GetOptions{},
+	)
+	require.NoError(t, err)
+
+	saved := maps.Clone(secret.Data)
+
+	fixture.changeSecret(t, func(secret *corev1.Secret) {
+		secret.Data["OTHER_SETTING"] = []byte("new")
+	})
+	require.ErrorContains(t, prov.StartAutoscalerRecycleForTest(t.Context(), saved),
+		"settings changed while its servers were replaced")
+	assert.Empty(t, fixture.mark(t))
+
+	fixture.changeSecret(t, func(secret *corev1.Secret) { secret.Data = saved })
+	require.NoError(t, prov.StartAutoscalerRecycleForTest(t.Context(), saved))
+	assert.Equal(t, "all", fixture.mark(t))
 }
 
 // A server whose pool was already removed when the change came has the old setup too.
