@@ -296,6 +296,7 @@ func TestCommandRejectsGoSourceChanges(t *testing.T) {
 			args := []string{"stage", release.Target, release.Version, release.Source}
 
 			var output bytes.Buffer
+
 			err := gonotices.Run(root, args, &output)
 			require.ErrorIs(t, err, gonotices.ErrIncomplete)
 			require.ErrorContains(t, err, "check source checkout")
