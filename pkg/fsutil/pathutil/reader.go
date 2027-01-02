@@ -12,7 +12,9 @@ import (
 
 var (
 	// ErrInvalidRelativePath is returned when a file path does not descend from the base directory.
-	ErrInvalidRelativePath = errors.New("file path must be relative to and below the base directory")
+	ErrInvalidRelativePath = errors.New(
+		"file path must be relative to and below the base directory",
+	)
 
 	// ErrNotRegularFile is returned when a path does not name a regular file
 	// through ordinary directories.
@@ -40,7 +42,11 @@ func OpenRegularFileWithin(basePath, relPath string) (*os.File, error) {
 	}
 
 	if !base.IsDir() {
-		return nil, fmt.Errorf("base %q is not an ordinary directory: %w", basePath, ErrNotRegularFile)
+		return nil, fmt.Errorf(
+			"base %q is not an ordinary directory: %w",
+			basePath,
+			ErrNotRegularFile,
+		)
 	}
 
 	root, err := os.OpenRoot(basePath)
@@ -49,6 +55,7 @@ func OpenRegularFileWithin(basePath, relPath string) (*os.File, error) {
 	}
 
 	file, openErr := openRegularFile(root, rel)
+
 	err = errors.Join(openErr, root.Close())
 	if err != nil {
 		if file != nil {
@@ -78,7 +85,11 @@ func openRegularFile(root *os.Root, name string) (*os.File, error) {
 	}
 
 	if statErr != nil {
-		return nil, fmt.Errorf("inspect opened file %q: %w", name, errors.Join(statErr, file.Close()))
+		return nil, fmt.Errorf(
+			"inspect opened file %q: %w",
+			name,
+			errors.Join(statErr, file.Close()),
+		)
 	}
 
 	return file, nil
@@ -95,7 +106,11 @@ func checkRegularFilePath(root *os.Root, name string) error {
 		}
 
 		if !info.IsDir() {
-			return fmt.Errorf("parent %q is not an ordinary directory: %w", parent, ErrNotRegularFile)
+			return fmt.Errorf(
+				"parent %q is not an ordinary directory: %w",
+				parent,
+				ErrNotRegularFile,
+			)
 		}
 	}
 
@@ -130,6 +145,7 @@ func ReadRegularFileWithin(basePath, relPath string, maxBytes int64) ([]byte, er
 	}
 
 	data, readErr := io.ReadAll(io.LimitReader(file, readLimit))
+
 	err = errors.Join(readErr, file.Close())
 	if err != nil {
 		return nil, fmt.Errorf("read file %q: %w", relPath, err)
