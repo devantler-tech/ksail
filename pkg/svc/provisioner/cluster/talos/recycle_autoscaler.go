@@ -266,7 +266,8 @@ func (p *Provisioner) prepareAutoscalerNodeConvergence(
 // landing the new patch. A server of an unconfigured pool is reported as failed and
 // left untouched (listAutoscalerServers). Per-node failures are recorded on result
 // (surfacing as a failed update) rather than aborting the loop, so one unreachable
-// node does not block the rest.
+// node does not block the rest. A node that does not come back after its containerd
+// restarted does end the loop (see applyAndSettleNodeRuntime).
 func (p *Provisioner) applyInPlaceToAutoscalerNodes(
 	ctx context.Context,
 	clusterName string,

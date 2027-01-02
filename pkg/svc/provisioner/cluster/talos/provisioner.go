@@ -206,8 +206,14 @@ type Provisioner struct {
 	// reachesAPIServers records that some control plane answered this machine, so one
 	// that does not is down rather than out of reach.
 	reachesAPIServers bool
-	// apiServerRoll is the timing of the wait between control planes.
+	// apiServerRoll is the timing of the waits between two nodes.
 	apiServerRoll apiServerRoll
+	// nodeRuntimeReader reports what a node says about its containerd and kubelet
+	// (#9257). Defaults to fetchNodeRuntime; tests override it.
+	nodeRuntimeReader func(ctx context.Context, nodeIP string) (nodeRuntimeState, error)
+	// unsettledNode is a node of this roll that already had its new config and whose
+	// containerd, kubelet or readiness has not come back, so no other may restart.
+	unsettledNode string
 	// nodeConfigFetcher returns the running Talos machine config for a node by IP.
 	// Defaults to fetchNodeConfig; tests override it via export_test.go to inject a
 	// known running config without real Talos API connectivity (used by the per-node
@@ -329,6 +335,7 @@ func NewProvisioner(
 	prov.apiServerStateReader = prov.fetchAPIServerState
 	prov.apiServerProbe = prov.newAPIServerProbe
 	prov.apiServerRoll = defaultAPIServerRoll()
+	prov.nodeRuntimeReader = prov.fetchNodeRuntime
 	prov.schematicRegistrar = registerWithImageFactory
 
 	return prov

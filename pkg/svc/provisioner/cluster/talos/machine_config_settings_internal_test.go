@@ -60,7 +60,8 @@ func TestLongMachineConfigDiffKeepsLateSettingVisible(t *testing.T) {
 	assert.NotContains(t, output.String(), registryRestartNotice)
 }
 
-const registryRestartNotice = "Registry changes may restart containerd on Talos 1.14 and newer"
+const registryRestartNotice = "Registry changes may restart containerd " +
+	"on Talos 1.14 and newer, one node after the other"
 
 // The printed plan shows no reason column, so the notice has to stand beside the diff.
 func TestMachineConfigDriftShowsRegistryRestartNotice(t *testing.T) {

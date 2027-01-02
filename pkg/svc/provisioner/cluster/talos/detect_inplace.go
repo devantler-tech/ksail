@@ -1136,7 +1136,8 @@ func changedRegistrySecrets(oldConfig, newConfig talosconfig.Provider) string {
 }
 
 // containerdRestartNotice says what a registry change can do although no node reboots.
-const containerdRestartNotice = "Registry changes may restart containerd on Talos 1.14 and newer"
+const containerdRestartNotice = "Registry changes may restart containerd " +
+	"on Talos 1.14 and newer, one node after the other"
 
 func machineConfigChangeReason(role string, settings []string) string {
 	reason := fmt.Sprintf(
