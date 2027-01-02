@@ -3,7 +3,10 @@ package talosprovisioner_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
+	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -143,7 +146,16 @@ func scaleDockerClient(
 
 	existing := make([]container.Summary, 0, len(nodes))
 	for _, name := range nodes {
-		existing = append(existing, container.Summary{Names: []string{"/scale-cluster-" + name}})
+		index, err := strconv.Atoi(name[strings.LastIndexByte(name, '-')+1:])
+		require.NoError(t, err)
+		existing = append(existing, container.Summary{
+			ID: name, Names: []string{"/scale-cluster-" + name},
+			NetworkSettings: &container.NetworkSettingsSummary{
+				Networks: map[string]*network.EndpointSettings{
+					"scale-cluster": {IPAddress: fmt.Sprintf("10.5.3.%d", index+1)},
+				},
+			},
+		})
 	}
 
 	client := docker.NewMockAPIClient(t)
@@ -235,8 +247,16 @@ func TestAddDockerNodes_ControlPlane_ReclaimsMissingSlot(t *testing.T) {
 				Return(nil).
 				Once()
 
+			fixture := &dockerEtcdFixture{leader: 1}
+			for i, name := range testCase.nodes {
+				slot, parseErr := strconv.Atoi(name[strings.LastIndexByte(name, '-')+1:])
+				require.NoError(t, parseErr)
+				fixture.members = append(fixture.members, dockerEtcdTestMember(uint64(i+1), name, fmt.Sprintf("10.5.3.%d", slot+1)))
+			}
+
 			result := clusterupdate.NewEmptyUpdateResult()
-			err := newScaleProvisioner(t, client).AddDockerNodesForTest(
+			provisioner := newScaleProvisioner(t, client).WithDockerEtcdClientFactoryForTest(fixture.open)
+			err := provisioner.AddDockerNodesForTest(
 				t.Context(), "scale-cluster", talosprovisioner.RoleControlPlane, 1, result,
 			)
 			require.NoError(t, err)
