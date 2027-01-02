@@ -68,6 +68,7 @@ func TestInfoPlistDeclaresDesktopMinimumMacOS(t *testing.T) {
 	t.Parallel()
 
 	plist := runMakeInfoPlist(t)
+
 	const want = "<key>LSMinimumSystemVersion</key><string>11.0</string>"
 
 	if !strings.Contains(plist, want) {
