@@ -83,11 +83,9 @@ report_comparison() {
 report_unmatched_stdout_lines() {
 	local left="$1" right="$2" label="$3" counts
 
-	# A non-progress line can interrupt a stage and leave its task order unsorted.
-	# Count unmatched rows separately so a task order difference can be distinguished
-	# from a change in the task rows themselves, without printing either capture.
-	# Inspection builds with Kustomize and can render Helm charts. Use their
-	# output signatures as format hints in the diagnostic.
+	# Count unmatched rows by their format without printing either capture.
+	# Inspection builds with Kustomize and can render Helm charts, so include
+	# format hints from both tools.
 	counts=$(comm --check-order -23 -- "$left" "$right" 2>/dev/null | awk '
 		/^✔ [a-zA-Z0-9_.\/-]+ inspected$/ { inspection++; next }
 		/^✔ [0-9]+ (kustomizations|files) (inspected|validated)$/ { totals++; next }
@@ -127,36 +125,58 @@ report_line_multisets() {
 
 normalize_progress() {
 	# Both pinned validators use notify.ProgressGroup's non-TTY output without a timer.
-	# Sort successful task rows only inside a complete, recognized stage. Keep names,
-	# verdicts, headings, totals and all other lines in the comparison.
+	# Concurrent tasks can complete on either side of another message. Within a
+	# complete stage, sort successful task rows and keep every other line in order.
+	# Preserve the original output order when the stage has no matching total.
 	awk '
+		function emit(line) {
+			print ++sequence "\t" line
+		}
 		function flush(sortable, i) {
+			if (sortable) {
+				sequence++
+				for (i = 1; i <= count; i++) {
+					if (i in tasks) print sequence "\t" lines[i]
+				}
+			}
 			for (i = 1; i <= count; i++) {
-				if (i == 1 || !sortable) sequence++
-				print sequence "\t" tasks[i]
+				if (!sortable || !(i in tasks)) emit(lines[i])
+				delete lines[i]
 				delete tasks[i]
 			}
-			count = 0
+			count = task_count = 0
+			completed = ""
+		}
+		$0 == "🔨 Inspecting kustomization inputs..." {
+			flush(0)
+			label = "kustomizations"
+			completed = "inspected"
+			emit($0)
+			next
+		}
+		$0 == "✅ Validating kustomizations..." || $0 == "🛡️ Evaluating Kyverno policies..." ||
+			$0 == "📄 Validating YAML files..." {
+			flush(0)
+			label = ($0 == "📄 Validating YAML files..." ? "files" : "kustomizations")
+			completed = "validated"
+			emit($0)
+			next
+		}
+		completed == "" {
+			emit($0)
+			next
+		}
+		/^✔ [0-9]+ (kustomizations|files) (inspected|validated)$/ {
+			flush(task_count > 0 && $0 == ("✔ " task_count " " label " " completed))
+			emit($0)
+			next
 		}
 		{
-			if (completed != "") {
-				if ($0 ~ ("^✔ [a-zA-Z0-9_./-]+ " completed "$")) {
-					tasks[++count] = $0
-					next
-				}
-				flush(count > 0 && $0 == ("✔ " count " " label " " completed))
-				completed = ""
+			lines[++count] = $0
+			if ($0 ~ ("^✔ [a-zA-Z0-9_./-]+ " completed "$")) {
+				tasks[count] = 1
+				task_count++
 			}
-			label = "kustomizations"
-			if ($0 == "🔨 Inspecting kustomization inputs...") {
-				completed = "inspected"
-			} else if ($0 == "✅ Validating kustomizations..." || $0 == "🛡️ Evaluating Kyverno policies...") {
-				completed = "validated"
-			} else if ($0 == "📄 Validating YAML files...") {
-				label = "files"
-				completed = "validated"
-			}
-			print ++sequence "\t" $0
 		}
 		END { flush(0) }
 	' "$1" | sort -T "$scratch" -t $'\t' -k1,1n
