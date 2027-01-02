@@ -21,7 +21,7 @@ func (p *Provisioner) DiffLiveConfig(
 
 	if err = p.mergeDisruptiveChanges(ctx, name, result, nil); err != nil {
 		result.UnknownBaseline = append(result.UnknownBaseline, clusterupdate.Change{
-			Field:    "talos.config",
+			Field:    talosConfigField,
 			OldValue: clusterupdate.UnknownBaselineValue,
 			Category: clusterupdate.ChangeCategoryUnknown,
 			Reason:   "the live control-plane machine configuration could not be read",

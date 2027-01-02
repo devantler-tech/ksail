@@ -68,7 +68,7 @@ func NewDiffCmd() *cobra.Command {
 		"Output format: text or json. Use json for machine-readable structured output.")
 
 	cmd.Flags().BoolVar(&exitCodeFlag, "exit-code", false,
-		"Return exit code 2 when drift is detected or live state is unknown")
+		"Return exit code 2 when drift is detected (for CI gates)")
 
 	cmd.Flags().BoolVar(&includeVersionDrift, "include-version-drift", false,
 		"Also report distribution/Kubernetes version drift the next 'cluster update' "+
@@ -298,17 +298,25 @@ func mergeProvisionerDiff(
 		return
 	}
 
-	nodeFieldEngine(ctx).CompareNodeFields(currentSpec, &ctx.ClusterCfg.Spec.Cluster, mainDiff)
+	desiredSpec := &ctx.ClusterCfg.Spec.Cluster
+	nodeFieldEngine(ctx).CompareNodeFields(currentSpec, desiredSpec, mainDiff)
+	mergeProvisionerConfigDiff(cmd, updater, clusterName, currentSpec, desiredSpec, mainDiff)
+}
 
+func mergeProvisionerConfigDiff(
+	cmd *cobra.Command,
+	updater clusterprovisioner.Updater,
+	clusterName string,
+	currentSpec, desiredSpec *v1alpha1.ClusterSpec,
+	mainDiff *clusterupdate.UpdateResult,
+) {
 	diffConfig := updater.DiffConfig
 	preview, hasLiveDiff := updater.(liveConfigDiffer)
 	if hasLiveDiff {
 		diffConfig = preview.DiffLiveConfig
 	}
 
-	provisionerDiff, err := diffConfig(
-		cmd.Context(), clusterName, currentSpec, &ctx.ClusterCfg.Spec.Cluster,
-	)
+	provisionerDiff, err := diffConfig(cmd.Context(), clusterName, currentSpec, desiredSpec)
 	if err != nil {
 		notify.Warningf(cmd.ErrOrStderr(),
 			"Cannot compute provisioner-level diff: %v", err)
