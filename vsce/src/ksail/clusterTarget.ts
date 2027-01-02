@@ -162,6 +162,7 @@ const previewLifetimeMinutes = 10;
 // All previews write to one KSail output, so only the last one stands for what the user sees there.
 let previewRunning = false;
 let lastPreview = 0;
+const applyingUpdates = new Set<string>();
 
 /** Update a cluster only after the user saw the changes and agreed soon after. */
 export async function updateAfterPreview(
@@ -169,6 +170,10 @@ export async function updateAfterPreview(
   steps: UpdateSteps,
   now: () => number = Date.now
 ): Promise<void> {
+  const updateKey = JSON.stringify([target.provider.toLowerCase(), target.name]);
+  if (applyingUpdates.has(updateKey)) {
+    throw new Error(`An update is already running for cluster "${target.name}" on ${target.provider}`);
+  }
   if (previewRunning) {
     throw new Error("KSail is already checking what an update would change. Try again when that is done");
   }
@@ -202,5 +207,10 @@ export async function updateAfterPreview(
       `An answer counts for ${previewLifetimeMinutes} minutes after the changes are shown. Run Update Cluster again to see what would change now`
     );
   }
-  await steps.apply(clusterTargetArgs("update", target));
+  applyingUpdates.add(updateKey);
+  try {
+    await steps.apply(clusterTargetArgs("update", target));
+  } finally {
+    applyingUpdates.delete(updateKey);
+  }
 }

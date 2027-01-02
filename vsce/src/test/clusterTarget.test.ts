@@ -203,3 +203,64 @@ test("only the last preview can be confirmed, and two never run at once", async 
   }), /newer check/);
   assert.deepEqual(applied, ["cluster update --name dev --provider docker"]);
 });
+
+const confirmedUpdate = {
+  preview: () => Promise.resolve("changes"),
+  ask: () => Promise.resolve("Update"),
+};
+
+test("an update in progress blocks previewing the same cluster regardless of provider case", async () => {
+  const duplicateSteps = {
+    ...confirmedUpdate,
+    preview: () => assert.fail("the duplicate update started a preview"),
+    apply: () => assert.fail("the duplicate update started applying"),
+  };
+
+  await updateAfterPreview(onHetzner, {
+    ...confirmedUpdate,
+    apply: async () => {
+      for (const provider of [onHetzner.provider, "Hetzner"]) {
+        await assert.rejects(
+          updateAfterPreview({ ...onHetzner, provider }, duplicateSteps),
+          /update is already running/
+        );
+      }
+    },
+  });
+
+  const { steps, run } = await updating("Update");
+  await run;
+  assert.deepEqual(steps, [shown, asked, applied]);
+});
+
+test("an update in progress allows updates with a different provider or cluster name", async () => {
+  const commands: string[] = [];
+
+  await updateAfterPreview(onHetzner, {
+    ...confirmedUpdate,
+    apply: async () => {
+      for (const target of [onDocker, other]) {
+        await updateAfterPreview(target, {
+          ...confirmedUpdate,
+          apply: async (args) => { commands.push(args.join(" ")); },
+        });
+      }
+    },
+  });
+
+  assert.deepEqual(commands, [
+    "cluster update --name dev --provider docker",
+    "cluster update --name dev-eu --provider hetzner",
+  ]);
+});
+
+test("an update can be retried after applying fails", async () => {
+  await assert.rejects(updateAfterPreview(onHetzner, {
+    ...confirmedUpdate,
+    apply: () => Promise.reject(new Error("update failed")),
+  }), /update failed/);
+
+  const { steps, run } = await updating("Update");
+  await run;
+  assert.deepEqual(steps, [shown, asked, applied]);
+});
