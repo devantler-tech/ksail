@@ -74,6 +74,14 @@ run_case baseline-replay-mismatch 1 private-fixture-original private-fixture-cha
 	'Normalized baseline stdout differs on cold replay.' \
 	'First differing normalized stdout record for baseline and baseline replay: 1 (other vs other).'
 
+run_case initial-exact-match-unstable-replay 1 private-fixture-original private-fixture-changed private-fixture-original \
+	'Baseline and replay stdout line multisets differ.' \
+	'Normalized baseline stdout differs on cold replay.'
+
+run_case repeatable-exact-match 0 private-fixture-original private-fixture-original private-fixture-original \
+	'Original and replay baseline stdout match.' \
+	'Workload validation findings match and the candidate met both limits.'
+
 run_case candidate-mismatch 1 private-fixture-original private-fixture-original private-fixture-changed \
 	'Original and replay baseline stdout match.' \
 	'Baseline and candidate normalized stdout differ.' \
@@ -116,4 +124,4 @@ run_case interleaved-producer-signatures 1 "$baseline_with_oci" "$replay_with_no
 	'Unmatched baseline replay stdout lines (inspection tasks=0, stage totals=0, other success rows=0, notify-style rows=1, Kustomize-style deprecations=1, OCI pull-style rows=0, other lines=0).' \
 	'Normalized baseline stdout differs on cold replay.'
 
-printf '%s\n' 'PASS: cold replay mismatch, candidate mismatch, equivalent reordered progress, changed progress task, and interleaved output diagnostics'
+printf '%s\n' 'PASS: exact matches, cold replay stability, candidate mismatch, reordered progress, changed tasks, and interleaved output diagnostics'

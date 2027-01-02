@@ -291,34 +291,26 @@ status=0
 for stream in stdout stderr; do
 	if ! cmp -s -- "$scratch/baseline.$stream" "$scratch/candidate.$stream"; then
 		printf 'Workload validation %s differs in the exact byte comparison.\n' "$stream" >&2
-		status=1
+		report_line_multisets "$stream" candidate candidate
 	fi
 done
 
-if ((status != 0)); then
+# One matching candidate run cannot establish that the baseline output is repeatable.
+printf 'Replaying baseline workload validation with cold caches.\n'
+if run_validation baseline-replay "$baseline"; then
 	for stream in stdout stderr; do
-		report_line_multisets "$stream" candidate candidate
+		report_comparison "Original and replay baseline $stream" \
+			"$scratch/baseline.$stream" "$scratch/baseline-replay.$stream"
+		if ! cmp -s -- "$scratch/baseline.$stream" "$scratch/baseline-replay.$stream"; then
+			report_line_multisets "$stream" baseline-replay replay
+		fi
+		compare_findings "$stream" || status=1
 	done
-
-	printf 'Replaying baseline workload validation with cold caches.\n'
-	if run_validation baseline-replay "$baseline"; then
-		status=0
-
-		for stream in stdout stderr; do
-			report_comparison "Original and replay baseline $stream" \
-				"$scratch/baseline.$stream" "$scratch/baseline-replay.$stream"
-			if ! cmp -s -- "$scratch/baseline.$stream" "$scratch/baseline-replay.$stream"; then
-				report_line_multisets "$stream" baseline-replay replay
-			fi
-			compare_findings "$stream" || status=1
-		done
-	else
-		for stream in stdout stderr; do
-			printf 'Original and replay baseline %s could not be compared.\n' "$stream"
-		done
-	fi
 else
-	printf 'Workload validation stdout and stderr match byte for byte.\n'
+	status=1
+	for stream in stdout stderr; do
+		printf 'Original and replay baseline %s could not be compared.\n' "$stream"
+	done
 fi
 
 awk '
