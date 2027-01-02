@@ -50,9 +50,7 @@ type updateOrchestrator struct {
 	clusterName string
 	consent     bool
 	forceDrain  bool
-	// plannedServers names the autoscaler servers that the latest plan replaces.
-	plannedServers []string
-	dryRun         bool
+	dryRun      bool
 	// cancelled records that the user declined the update at a confirmation prompt.
 	cancelled bool
 	// cniReconciledBeforeUpgrade records that the CNI was already brought up to
@@ -68,6 +66,8 @@ type updateOrchestrator struct {
 	agreed *updateConsent
 	// shown holds the changes that the user has seen.
 	shown *clusterupdate.UpdateResult
+	// plannedServers names the autoscaler servers that the latest plan replaces.
+	plannedServers []string
 
 	// distributionTarget is the distribution version this run upgraded to, or would upgrade
 	// to in a dry run. It is empty when the distribution version stays as it is.
