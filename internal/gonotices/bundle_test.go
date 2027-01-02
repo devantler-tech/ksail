@@ -125,7 +125,11 @@ func TestBuildPreservesSeparateSourceNoticeGroupsWithoutCopyingPackageDocumentat
 	payload, err := gonotices.Build(input)
 	require.NoError(t, err)
 	require.Contains(t, string(payload.Text), "Keep this license condition.")
-	require.Contains(t, string(payload.Text), "Credit Example Contributors in the distributed notice.")
+	require.Contains(
+		t,
+		string(payload.Text),
+		"Credit Example Contributors in the distributed notice.",
+	)
 	require.NotContains(t, string(payload.Text), "The attribution lookup API is explained here.")
 	require.NotContains(t, string(payload.Text), "this comment is outside the source header")
 }

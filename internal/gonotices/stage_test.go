@@ -24,7 +24,11 @@ func TestStageRetainsExactPayloadAndReleaseBinding(t *testing.T) {
 	require.NoError(t, err)
 
 	staged := gonotices.Payload{
-		Text:     readNoticeFixture(t, input.Root, filepath.Join(directory, "THIRD_PARTY_NOTICES.txt")),
+		Text: readNoticeFixture(
+			t,
+			input.Root,
+			filepath.Join(directory, "THIRD_PARTY_NOTICES.txt"),
+		),
 		Manifest: readNoticeFixture(t, input.Root, filepath.Join(directory, "manifest.json")),
 	}
 	require.Contains(t, string(staged.Text), stageSourceAttribution)
@@ -139,6 +143,7 @@ func stageInputFixture(
 		"source.go",
 		"// Copyright 2025 Selected Authors\n\n"+stageSourceAttribution+"\npackage component\n",
 	)
+
 	goRoot := filepath.Join(input.Root, "toolchain")
 	writeNoticeFixture(
 		t,
