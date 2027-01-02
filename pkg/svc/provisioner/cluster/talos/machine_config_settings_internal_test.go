@@ -57,9 +57,24 @@ func TestLongMachineConfigDiffKeepsLateSettingVisible(t *testing.T) {
 	provisioner.logMachineConfigDrift(diff, settings)
 	assert.Contains(t, output.String(), "more diff lines")
 	assert.Contains(t, output.String(), "  - cluster.network.cni.name")
+	assert.NotContains(t, output.String(), registryRestartNotice)
 }
 
 const registryRestartNotice = "Registry changes may restart containerd on Talos 1.14 and newer"
+
+// The printed plan shows no reason column, so the notice has to stand beside the diff.
+func TestMachineConfigDriftShowsRegistryRestartNotice(t *testing.T) {
+	t.Parallel()
+
+	var output bytes.Buffer
+
+	provisioner := NewProvisioner(nil, nil).WithLogWriter(&output)
+	provisioner.logMachineConfigDrift(
+		"+  url: https://mirror.example.com\n",
+		[]string{`RegistryMirrorConfig["registry.example.com"].endpoints`},
+	)
+	assert.Contains(t, output.String(), "  ⚠ "+registryRestartNotice+"\n")
+}
 
 func TestMachineConfigChangeReason(t *testing.T) {
 	t.Parallel()
