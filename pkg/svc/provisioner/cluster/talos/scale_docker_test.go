@@ -136,7 +136,7 @@ func loadConfigs(t *testing.T) *talosconfigmanager.Configs {
 }
 
 // scaleDockerClient answers the lookups of one scale-up: the networks, the Docker
-// host and the nodes that already exist.
+// host and the existing nodes with the image they run.
 func scaleDockerClient(
 	t *testing.T,
 	networks map[string]string,
@@ -150,7 +150,9 @@ func scaleDockerClient(
 		require.NoError(t, err)
 
 		existing = append(existing, container.Summary{
-			ID: name, Names: []string{"/scale-cluster-" + name},
+			ID:    name,
+			Names: []string{"/scale-cluster-" + name},
+			Image: talosconfigmanager.DefaultTalosImage,
 			NetworkSettings: &container.NetworkSettingsSummary{
 				Networks: map[string]*network.EndpointSettings{
 					"scale-cluster": {IPAddress: fmt.Sprintf("10.5.3.%d", index+1)},
