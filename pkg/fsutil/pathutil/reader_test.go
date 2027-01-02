@@ -94,7 +94,8 @@ func TestOpenRegularFileWithinRequiresOrdinaryPath(t *testing.T) {
 
 			file, err := pathutil.OpenRegularFileWithin(filepath.Join(dir, test.base), test.path)
 			if file != nil {
-				if closeErr := file.Close(); closeErr != nil {
+				closeErr := file.Close()
+				if closeErr != nil {
 					t.Errorf("close file: %v", closeErr)
 				}
 
@@ -111,11 +112,13 @@ func TestOpenRegularFileWithinRequiresOrdinaryPath(t *testing.T) {
 func writeFixture(t *testing.T, path, content string) {
 	t.Helper()
 
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+	err := os.MkdirAll(filepath.Dir(path), 0o700)
+	if err != nil {
 		t.Fatal(err)
 	}
 
-	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+	err = os.WriteFile(path, []byte(content), 0o600)
+	if err != nil {
 		t.Fatal(err)
 	}
 }
