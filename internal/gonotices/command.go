@@ -288,6 +288,15 @@ func verifySourceCheckout(root, source string) error {
 		return err
 	}
 
+	err = verifyNoUntrackedGoFiles(ctx, root)
+	if err != nil {
+		return err
+	}
+
+	return verifySourceHead(ctx, root, source)
+}
+
+func verifyNoUntrackedGoFiles(ctx context.Context, root string) error {
 	// An untracked Go file can change the imports without changing go.mod.
 	untrackedGo, err := runSourceCommand(
 		root,
@@ -301,7 +310,7 @@ func verifySourceCheckout(root, source string) error {
 		return ErrIncomplete
 	}
 
-	return verifySourceHead(ctx, root, source)
+	return nil
 }
 
 func verifySourceHead(ctx context.Context, root, source string) error {
