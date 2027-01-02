@@ -155,8 +155,8 @@ func TestImagesCmdRejectsInvalidOutputBeforeLoadingConfig(t *testing.T) {
 
 	err := cmd.Execute()
 	require.ErrorIs(t, err, workload.ErrUnknownOutputFormat)
-	assert.ErrorContains(t, err, "plain")
-	assert.ErrorContains(t, err, "json")
+	require.ErrorContains(t, err, "plain")
+	require.ErrorContains(t, err, "json")
 }
 
 func TestErrUnknownOutputFormatIsSentinelError(t *testing.T) {
