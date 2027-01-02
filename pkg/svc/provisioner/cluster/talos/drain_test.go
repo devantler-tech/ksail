@@ -74,25 +74,58 @@ func TestCordonAndDrain_Success_LeavesNodeCordoned(t *testing.T) {
 func TestCordonAndDrain_UncordonsOnDrainFailure(t *testing.T) {
 	t.Parallel()
 
-	node := &corev1.Node{Name: "node-fail"}
-	clientset := fake.NewClientset(node)
+	testCases := []struct {
+		name              string
+		annotations       map[string]string
+		initiallyCordoned bool
+		wantCordoned      bool
+	}{
+		{name: "reopens a newly cordoned node"},
+		{
+			name:              "preserves an operator cordon",
+			initiallyCordoned: true,
+			wantCordoned:      true,
+		},
+		{
+			name:              "clears the image upgrade cordon and marker",
+			initiallyCordoned: true,
+			annotations:       map[string]string{testImageUpgradeCordonAnnotation: "true"},
+		},
+	}
 
-	// Force the drain's pod enumeration to fail so the drain aborts deterministically.
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			t.Parallel()
+
+			node := &corev1.Node{
+				Name:        "node-fail",
+				Annotations: testCase.annotations,
+				Spec:        corev1.NodeSpec{Unschedulable: testCase.initiallyCordoned},
+			}
+			clientset := newDrainFailureClientset(node)
+
+			prov := talosprovisioner.NewProvisioner(nil, talosprovisioner.NewOptions()).
+				WithLogWriter(io.Discard)
+
+			ctx := t.Context()
+
+			err := prov.CordonAndDrainForTest(ctx, clientset, node.Name)
+			require.ErrorIs(t, err, talosprovisioner.ErrDrainPodRetrieval)
+
+			got, getErr := clientset.CoreV1().Nodes().Get(ctx, node.Name, metav1.GetOptions{})
+			require.NoError(t, getErr)
+			assert.Equal(t, testCase.wantCordoned, got.Spec.Unschedulable)
+			assert.NotContains(t, got.Annotations, testImageUpgradeCordonAnnotation)
+		})
+	}
+}
+
+func newDrainFailureClientset(node *corev1.Node) *fake.Clientset {
+	clientset := fake.NewClientset(node)
 	clientset.PrependReactor("list", "pods",
 		func(clienttesting.Action) (bool, runtime.Object, error) {
 			return true, nil, errDrainListBoom
 		})
 
-	prov := talosprovisioner.NewProvisioner(nil, talosprovisioner.NewOptions()).
-		WithLogWriter(io.Discard)
-
-	ctx := context.Background()
-
-	err := prov.CordonAndDrainForTest(ctx, clientset, "node-fail")
-	require.Error(t, err, "drain failure should propagate")
-
-	got, getErr := clientset.CoreV1().Nodes().Get(ctx, "node-fail", metav1.GetOptions{})
-	require.NoError(t, getErr)
-	assert.False(t, got.Spec.Unschedulable,
-		"a failed drain should uncordon the node so it stays schedulable")
+	return clientset
 }
