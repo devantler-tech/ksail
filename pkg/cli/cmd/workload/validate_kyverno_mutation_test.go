@@ -3,6 +3,7 @@ package workload_test
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -252,6 +253,107 @@ func TestValidateKyvernoSelectsOnMutatedNamespaceLabels(t *testing.T) {
 			)
 			_, err = validateKyvernoPolicies(t, mutated)
 			require.ErrorContains(t, err, name)
+		})
+	}
+}
+
+const namespaceWithInitialOwner = `apiVersion: v1
+kind: Namespace
+metadata:
+  name: apps
+  labels:
+    env: prod
+    owner: initial
+`
+
+const fixedNamespaceOwnerMutation = `apiVersion: kyverno.io/v1
+kind: ClusterPolicy
+metadata:
+  name: set-namespace-owner
+spec:
+  background: false
+  rules:
+    - name: set-owner
+      match:
+        any:
+          - resources:
+              kinds: [Namespace]
+      context:
+        - name: settings
+          configMap: {name: owner-settings, namespace: default}
+      preconditions:
+        all:
+          - key: "{{ settings.data.enabled }}"
+            operator: Equals
+            value: "true"
+      mutate:
+        patchStrategicMerge:
+          metadata:
+            labels:
+              owner: overridden
+`
+
+// A fixed write to owner leaves env usable by classic selectors across outputs
+// when exactly one kustomization renders the Namespace.
+func TestValidateKyvernoSharesKnownNamespaceLabelsAfterOmittedMutation(t *testing.T) {
+	t.Parallel()
+
+	ownerPolicy := strings.NewReplacer(
+		"require-team-in-prod", "require-team-for-initial-owner",
+		"env: prod", "owner: initial",
+		"in prod", "with an initial owner",
+	).Replace(teamRequiredInProd)
+
+	for _, test := range []struct{ name, secondEnv string }{
+		{name: "single Namespace"},
+		{name: "duplicate Namespace", secondEnv: "prod"},
+		{name: "conflicting Namespace", secondEnv: "dev"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+
+			layers := map[string]map[string]string{
+				"namespaces": {
+					"namespace.yaml": namespaceWithInitialOwner,
+					"mutation.yaml":  fixedNamespaceOwnerMutation,
+				},
+				"apps": {
+					"env-policy.yaml":   teamRequiredInProd,
+					"owner-policy.yaml": ownerPolicy,
+					"configmap.yaml":    unlabelledConfigMap,
+				},
+			}
+			if test.secondEnv != "" {
+				layers["other-namespaces"] = map[string]string{
+					"namespace.yaml": strings.Replace(
+						namespaceWithInitialOwner, "env: prod", "env: "+test.secondEnv, 1,
+					),
+				}
+			}
+
+			out, err := validateKyvernoPolicies(t, writeLayers(t, layers))
+			assert.Contains(
+				t,
+				out,
+				`policy "set-namespace-owner" rule "set-owner" not evaluable offline`,
+			)
+			assert.Contains(t, out, `policy "require-team-for-initial-owner" rule "check-team" `+
+				`not evaluable offline for ConfigMap/apps/app-config`)
+
+			const envFinding = `policy "require-team-in-prod" rule "check-team" `
+			if test.secondEnv == "" {
+				require.ErrorContains(t, err, envFinding+`failed for ConfigMap/apps/app-config`)
+				assert.NotContains(t, err.Error(), `policy "require-team-for-initial-owner"`)
+
+				return
+			}
+
+			require.NoError(t, err)
+			assert.Contains(
+				t,
+				out,
+				envFinding+`not evaluable offline for ConfigMap/apps/app-config`,
+			)
 		})
 	}
 }
