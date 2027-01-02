@@ -27,6 +27,12 @@ var ErrNotInteractive = errors.New(
 	"interactive selection requires a terminal (pass the value as an argument instead)",
 )
 
+// The title and the filter line are each followed by an empty line.
+const (
+	titleLines  = 2
+	filterLines = 2
+)
+
 //nolint:gochecknoglobals // package-level styles are idiomatic for lipgloss
 var (
 	titleStyle    = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("6"))
@@ -136,7 +142,10 @@ func (m Model) View() tea.View {
 		content.WriteString("\n")
 	}
 
-	content.WriteString("\n")
+	// Keep the height of the full list with its filter line. Bubble Tea v2 leaves old lines on
+	// the screen when a view gets shorter.
+	tallest := len(m.items) + titleLines + filterLines
+	content.WriteString(strings.Repeat("\n", tallest-strings.Count(content.String(), "\n")+1))
 
 	if m.filterActive {
 		content.WriteString(normalStyle.Render("↑/↓ navigate • enter select • esc clear filter"))

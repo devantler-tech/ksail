@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 	"github.com/devantler-tech/ksail/v7/pkg/cli/ui/picker"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -336,4 +337,24 @@ func TestModel_FilterMode_ViewShowsHint(t *testing.T) {
 	mdl = assertModel(t, updated)
 	filterView := mdl.View().Content
 	assert.Contains(t, filterView, "esc clear filter")
+}
+
+// Bubble Tea v2 leaves old lines on the screen when a view gets shorter.
+func TestModel_ViewKeepsItsHeight(t *testing.T) {
+	t.Parallel()
+
+	var model tea.Model = picker.NewModel("Select:", []string{"dev", "staging", "production"})
+
+	height := lipgloss.Height(model.View().Content)
+
+	for _, msg := range []tea.KeyPressMsg{
+		{Code: '/', Text: "/"},
+		{Code: 'v', Text: "v"},
+		{Code: 'z', Text: "z"},
+		{Code: tea.KeyBackspace},
+		{Code: tea.KeyEscape},
+	} {
+		model, _ = model.Update(msg)
+		assert.Equal(t, height, lipgloss.Height(model.View().Content), "after %s", msg)
+	}
 }
