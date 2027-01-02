@@ -141,6 +141,7 @@ func (p *Provisioner) addDockerNodes(
 			return err
 		}
 	}
+
 	results, err := p.createNodesInParallel(ctx, clusterName, role, specs, config)
 	if err != nil {
 		return err

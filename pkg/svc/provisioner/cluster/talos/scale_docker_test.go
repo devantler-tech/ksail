@@ -165,6 +165,7 @@ func scaleDockerClientWith(
 	nodes ...string,
 ) *docker.MockAPIClient {
 	t.Helper()
+
 	existing := make([]container.Summary, 0, len(nodes))
 	for _, name := range nodes {
 		index, err := strconv.Atoi(name[strings.LastIndexByte(name, '-')+1:])
