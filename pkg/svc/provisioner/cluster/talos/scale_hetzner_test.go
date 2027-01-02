@@ -4,6 +4,8 @@ import (
 	"context"
 	"io"
 	"net"
+	"net/http"
+	"net/http/httptest"
 	"path/filepath"
 	"testing"
 
@@ -31,9 +33,11 @@ func TestRemoveHetznerNodes_CleanupFailurePreservesServer(t *testing.T) {
 
 			transport := &membershipCloudTransport{address: testCase.address}
 
-			provisioner := newClientErrProvisioner(
-				t,
-			).WithInfraProvider(newMembershipCloud(transport))
+			provisioner := talosprovisioner.NewProvisioner(
+				nil, hetznerScaleDownOptions(t, http.StatusNotFound),
+			).WithInfraProvider(newMembershipCloud(transport)).
+				WithLogWriter(io.Discard).
+				WithTalosAPIRetryConfig(testRetryMaxAttempts, testRetryBaseWait, testRetryMaxWait)
 			if testCase.leaveFailure {
 				provisioner.WithEtcdClientFactoryForTest(
 					func(context.Context, string) (talosprovisioner.EtcdMembershipClientForTest, error) {
@@ -66,6 +70,58 @@ func TestRemoveHetznerNodes_CleanupFailurePreservesServer(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestRemoveHetznerControlPlaneRejectsUnreadableLonghorn(t *testing.T) {
+	t.Parallel()
+
+	transport := &membershipCloudTransport{address: "192.0.2.1"}
+	membership := &membershipClient{}
+	provisioner := talosprovisioner.NewProvisioner(
+		nil, hetznerScaleDownOptions(t, http.StatusForbidden),
+	).WithInfraProvider(newMembershipCloud(transport)).
+		WithLogWriter(io.Discard).
+		WithEtcdClientFactoryForTest(
+			func(context.Context, string) (talosprovisioner.EtcdMembershipClientForTest, error) {
+				return membership, nil
+			},
+		)
+
+	result := clusterupdate.NewEmptyUpdateResult()
+	err := provisioner.RemoveHetznerNodesForTest(
+		t.Context(), "scale-cluster", talosprovisioner.RoleControlPlane, 1, result,
+	)
+
+	require.ErrorIs(t, err, talosprovisioner.ErrPoolServerStorageUnconfirmed)
+	assert.Empty(t, membership.calls, "storage must be checked before etcd membership changes")
+	assert.Empty(t, transport.writes, "unreadable Longhorn must prevent server deletion")
+	assert.Empty(t, result.AppliedChanges)
+	assert.Len(t, result.FailedChanges, 1)
+}
+
+func hetznerScaleDownOptions(t *testing.T, volumesStatus int) *talosprovisioner.Options {
+	t.Helper()
+
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /api/v1/nodes", func(writer http.ResponseWriter, _ *http.Request) {
+		writer.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(writer, `{"apiVersion":"v1","kind":"NodeList","items":[]}`)
+	})
+	mux.HandleFunc(
+		"GET /apis/longhorn.io/v1beta2/volumes",
+		func(writer http.ResponseWriter, _ *http.Request) {
+			http.Error(writer, http.StatusText(volumesStatus), volumesStatus)
+		},
+	)
+
+	server := httptest.NewServer(mux)
+	t.Cleanup(server.Close)
+
+	return talosprovisioner.NewOptions().
+		WithTalosconfigPath(filepath.Join(t.TempDir(), "missing-talosconfig")).
+		WithKubeconfigPath(autoscalerBaselineKubeconfig(t, server.URL)).
+		WithKubeconfigContext("test").
+		WithDrainTimeout(guardShortWait)
 }
 
 // TestWaitForNewHetznerNodesReachable_NoServersIsNoOp verifies the post-config
