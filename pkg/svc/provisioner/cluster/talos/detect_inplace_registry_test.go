@@ -135,29 +135,54 @@ func TestBuildDesiredNodeConfig_ReportsAChangedRegistrySecret(t *testing.T) {
 	}
 }
 
-// TestBuildDesiredNodeConfig_UsesASignInDeclaredWithANewMirror verifies that a mirror
-// added to the patch files, which does not reach an existing node, does not keep the
-// sign-in for the same registry from that node.
+// TestBuildDesiredNodeConfig_UsesASignInDeclaredWithANewMirror verifies that a
+// new mirror and its sign-in reach the desired config while an existing mirror
+// keeps its running configuration.
 func TestBuildDesiredNodeConfig_UsesASignInDeclaredWithANewMirror(t *testing.T) {
 	t.Parallel()
 
-	mirror := sysctlPatch(`machine:
+	runningMirror := sysctlPatch(`machine:
+  registries:
+    mirrors:
+      mirrored.example.com:
+        endpoints:
+          - http://mirror:5000
+`)
+	declaredMirrors := sysctlPatch(`machine:
   registries:
     mirrors:
       registry.example.com:
         endpoints:
           - https://mirror.example.com
+      mirrored.example.com:
+        endpoints:
+          - https://replacement.example.com
 `)
 
 	for name, running := range map[string]talosconfig.Provider{
-		"node has the sign-in": runningFromPatches(t, sysctlPatch(registryAuthBlockPatch)),
-		"node has no sign-in":  runningFromPatches(t),
+		"node has the sign-in": runningFromPatches(t, runningMirror,
+			sysctlPatch(registryAuthBlockPatch)),
+		"node has no sign-in": runningFromPatches(t, runningMirror),
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
-			desired := desiredFor(t, running, sysctlPatch(registryAuthBlockPatch), mirror)
+			runningMirrors := running.RegistryMirrorConfigs()
+			require.Contains(t, runningMirrors, mirroredRegistryHost)
+			require.NotContains(t, runningMirrors, patchedRegistryHost)
+
+			desired := desiredFor(t, running, sysctlPatch(registryAuthBlockPatch), declaredMirrors)
 			assert.Contains(t, desired.RegistryAuthConfigs(), patchedRegistryHost)
+
+			desiredMirrors := desired.RegistryMirrorConfigs()
+			assert.Contains(t, desiredMirrors, patchedRegistryHost)
+			assert.Equal(t, runningMirrors[mirroredRegistryHost], desiredMirrors[mirroredRegistryHost])
+
+			diff, err := talosprovisioner.MachineConfigDiffForTest(running, desired)
+			require.NoError(t, err)
+			assert.Contains(t, diff, patchedRegistryHost)
+			assert.Contains(t, diff, "https://mirror.example.com")
+			assert.NotContains(t, diff, "https://replacement.example.com")
 		})
 	}
 }

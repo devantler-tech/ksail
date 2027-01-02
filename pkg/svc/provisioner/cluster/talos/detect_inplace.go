@@ -718,6 +718,9 @@ func graftMachineSections(
 // follows the desired config. Copying it instead would keep a sign-in on the nodes for
 // good after its patch was removed, and hide it from the plan (#9249). For a mirrored
 // host, a sign-in in the patch files wins over the one on the node.
+// Mirrors from the patch files are kept for hosts that are new to the node.
+// Existing mirrors may have been injected at creation, so keep them until their
+// ownership can be distinguished.
 func graftMachineRegistries(desired, running *v1alpha1.RegistriesConfig) {
 	for host := range running.RegistryMirrors {
 		injected := running.RegistryConfig[host]
@@ -740,7 +743,12 @@ func graftMachineRegistries(desired, running *v1alpha1.RegistriesConfig) {
 		desired.RegistryConfig[host] = &entry
 	}
 
-	desired.RegistryMirrors = running.RegistryMirrors
+	if desired.RegistryMirrors == nil {
+		desired.RegistryMirrors = running.RegistryMirrors
+		return
+	}
+
+	maps.Copy(desired.RegistryMirrors, running.RegistryMirrors)
 }
 
 // hasKubeNodeConfig reports whether a config carries a KubeNodeConfig document,
