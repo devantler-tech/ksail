@@ -1,8 +1,10 @@
 package cluster
 
 import (
+	"context"
 	"io"
 
+	"github.com/devantler-tech/ksail/v7/pkg/apis/cluster/v1alpha1"
 	"github.com/devantler-tech/ksail/v7/pkg/cli/annotations"
 	"github.com/devantler-tech/ksail/v7/pkg/cli/cmd/clusterflags"
 	"github.com/devantler-tech/ksail/v7/pkg/cli/lifecycle"
@@ -12,6 +14,7 @@ import (
 	specdiff "github.com/devantler-tech/ksail/v7/pkg/svc/diff"
 	clusterprovisioner "github.com/devantler-tech/ksail/v7/pkg/svc/provisioner/cluster"
 	"github.com/devantler-tech/ksail/v7/pkg/svc/provisioner/cluster/clusterupdate"
+	talosprovisioner "github.com/devantler-tech/ksail/v7/pkg/svc/provisioner/cluster/talos"
 	"github.com/spf13/cobra"
 )
 
@@ -22,7 +25,7 @@ cluster state and report any drift.
 This command detects installed components via the Kubernetes API and Helm
 release history, then compares them against the configuration defined in
 ksail.yaml. Changes are classified by impact (in-place, reboot-required,
-recreate-required, wipe-required) — the same categories used by
+rolling-recreate, recreate-required, wipe-required), using the categories from
 'ksail cluster update'.
 
 No changes are applied to the cluster; this is a read-only operation.
@@ -33,8 +36,8 @@ The cluster is resolved in the following priority order:
   3. From the current kubeconfig context
 
 Use --output json for machine-readable output suitable for CI pipelines.
-Use --exit-code to return exit code 2 when drift is detected (useful for
-CI gates and monitoring scripts).
+Use --exit-code to return exit code 2 when drift is detected or live state
+cannot be read (useful for CI gates and monitoring scripts).
 
 Use --include-version-drift to also report the distribution/Kubernetes version
 reconciliation 'ksail cluster update' applies on every run (matching
@@ -237,6 +240,16 @@ func displayDiffResult(
 	)
 }
 
+// liveConfigDiffer provides checks for the read-only CLI that are omitted from
+// the shared update and reconciliation plans.
+type liveConfigDiffer interface {
+	DiffLiveConfig(
+		ctx context.Context,
+		name string,
+		oldSpec, newSpec *v1alpha1.ClusterSpec,
+	) (*clusterupdate.UpdateResult, error)
+}
+
 // mergeProvisionerDiff attempts to compute and merge provisioner-specific diffs
 // for distributions that support the Updater interface. Errors are logged as
 // warnings and do not block the main spec-level diff.
@@ -257,6 +270,10 @@ func mergeProvisionerDiff(
 		)
 
 		return
+	}
+
+	if talos, ok := provisioner.(*talosprovisioner.Provisioner); ok {
+		talos.WithLogWriter(cmd.ErrOrStderr())
 	}
 
 	upgrader, supportsUpgrade := provisioner.(clusterupdate.Upgrader)
@@ -281,19 +298,49 @@ func mergeProvisionerDiff(
 		return
 	}
 
-	nodeFieldEngine(ctx).CompareNodeFields(currentSpec, &ctx.ClusterCfg.Spec.Cluster, mainDiff)
+	desiredSpec := &ctx.ClusterCfg.Spec.Cluster
+	nodeFieldEngine(ctx).CompareNodeFields(currentSpec, desiredSpec, mainDiff)
+	mergeProvisionerConfigDiff(cmd, updater, clusterName, currentSpec, desiredSpec, mainDiff)
+}
 
-	provisionerDiff, err := updater.DiffConfig(
-		cmd.Context(), clusterName, currentSpec, &ctx.ClusterCfg.Spec.Cluster,
-	)
+func mergeProvisionerConfigDiff(
+	cmd *cobra.Command,
+	updater clusterprovisioner.Updater,
+	clusterName string,
+	currentSpec, desiredSpec *v1alpha1.ClusterSpec,
+	mainDiff *clusterupdate.UpdateResult,
+) {
+	diffConfig := updater.DiffConfig
+
+	preview, hasLiveDiff := updater.(liveConfigDiffer)
+	if hasLiveDiff {
+		diffConfig = preview.DiffLiveConfig
+	}
+
+	provisionerDiff, err := diffConfig(cmd.Context(), clusterName, currentSpec, desiredSpec)
 	if err != nil {
 		notify.Warningf(cmd.ErrOrStderr(),
 			"Cannot compute provisioner-level diff: %v", err)
+
+		if hasLiveDiff {
+			mainDiff.UnknownBaseline = append(mainDiff.UnknownBaseline, clusterupdate.Change{
+				Field:    "cluster.liveConfig",
+				OldValue: clusterupdate.UnknownBaselineValue,
+				Category: clusterupdate.ChangeCategoryUnknown,
+				Reason:   "the provisioner could not read the live cluster configuration",
+			})
+		}
 
 		return
 	}
 
 	specdiff.MergeProvisionerDiff(mainDiff, provisionerDiff)
+
+	if provisionerDiff != nil {
+		mainDiff.UnknownBaseline = append(
+			mainDiff.UnknownBaseline,
+			provisionerDiff.UnknownBaseline...)
+	}
 }
 
 // nodeFieldEngine returns the engine that compares what only the provisioner can read from the

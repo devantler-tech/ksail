@@ -120,3 +120,135 @@ func TestDiffCommandComparesWithTheRunningTalosNodes(t *testing.T) {
 		})
 	}
 }
+
+type talosLiveDiffProvisioner struct {
+	*updatableUpgraderFake
+
+	preview       *clusterupdate.UpdateResult
+	liveCalls     int
+	standardCalls int
+}
+
+func (p *talosLiveDiffProvisioner) DiffLiveConfig(
+	context.Context, string, *v1alpha1.ClusterSpec, *v1alpha1.ClusterSpec,
+) (*clusterupdate.UpdateResult, error) {
+	p.liveCalls++
+
+	return p.preview, nil
+}
+
+func (p *talosLiveDiffProvisioner) DiffConfig(
+	context.Context, string, *v1alpha1.ClusterSpec, *v1alpha1.ClusterSpec,
+) (*clusterupdate.UpdateResult, error) {
+	p.standardCalls++
+
+	return clusterupdate.NewEmptyUpdateResult(), nil
+}
+
+type talosLiveDiffFactory struct{ provisioner *talosLiveDiffProvisioner }
+
+func (f talosLiveDiffFactory) Create(
+	context.Context, *v1alpha1.Cluster,
+) (clusterprovisioner.Provisioner, any, error) {
+	return f.provisioner, nil, nil
+}
+
+func runTalosLiveDiff(t *testing.T, preview *clusterupdate.UpdateResult) cluster.DiffJSONOutput {
+	t.Helper()
+
+	setUpDiffProject(t)
+	writeFile(t, ".", "ksail.yaml", `apiVersion: ksail.io/v1alpha1
+kind: Cluster
+spec:
+  cluster:
+    distribution: Talos
+    distributionConfig: talos
+    provider: Hetzner
+    controlPlanes: 1
+    workers: 1
+    connection:
+      kubeconfig: ./kubeconfig
+      context: admin@test
+  provider:
+    hetzner:
+      workerServerType: cx33
+`)
+
+	provisioner := &talosLiveDiffProvisioner{
+		updatableUpgraderFake: &updatableUpgraderFake{running: &v1alpha1.ClusterSpec{
+			Distribution:  v1alpha1.DistributionTalos,
+			Provider:      v1alpha1.ProviderHetzner,
+			ControlPlanes: 1,
+			Workers:       1,
+		}},
+		preview: preview,
+	}
+	t.Cleanup(cluster.SetProvisionerFactoryForTests(talosLiveDiffFactory{provisioner}))
+
+	cmd := cluster.NewDiffCmd()
+	cmd.SetContext(t.Context())
+	cmd.SetArgs([]string{"--output", "json", "--exit-code"})
+
+	var stdout, stderr bytes.Buffer
+
+	cmd.SetOut(&stdout)
+	cmd.SetErr(&stderr)
+
+	err := cmd.Execute()
+
+	require.Equal(t, 1, provisioner.liveCalls)
+	require.Zero(t, provisioner.standardCalls)
+
+	var driftErr *cluster.DriftExitError
+
+	require.ErrorAs(t, err, &driftErr, "stdout: %s\nstderr: %s", stdout.String(), stderr.String())
+	require.Equal(t, 2, driftErr.KSailExitCode())
+
+	return decodeDiff(t, stdout.String())
+}
+
+//nolint:paralleltest // changes the project directory and overrides the provisioner factory.
+func TestDiffCommandReportsTalosLivePreview(t *testing.T) {
+	t.Run("worker server type needs rolling replacement", func(t *testing.T) {
+		const field = "provider.hetzner.workerServerType"
+
+		preview := &clusterupdate.UpdateResult{
+			RollingRecreate: []clusterupdate.Change{{
+				Field:    field,
+				OldValue: "cx23",
+				NewValue: "cx33",
+				Category: clusterupdate.ChangeCategoryRollingRecreate,
+			}},
+		}
+		output := runTalosLiveDiff(t, preview)
+		require.Contains(t, output.RollingRecreate, cluster.ChangeJSON{
+			Field:    field,
+			OldValue: "cx23",
+			NewValue: "cx33",
+			Category: "rolling-recreate",
+		})
+	})
+
+	t.Run("running machine config cannot be read", func(t *testing.T) {
+		const (
+			field  = "talos.config"
+			reason = "the live control-plane machine configuration could not be read"
+		)
+
+		preview := &clusterupdate.UpdateResult{
+			UnknownBaseline: []clusterupdate.Change{{
+				Field:    field,
+				OldValue: clusterupdate.UnknownBaselineValue,
+				Category: clusterupdate.ChangeCategoryUnknown,
+				Reason:   reason,
+			}},
+		}
+		output := runTalosLiveDiff(t, preview)
+		require.Contains(t, output.UnknownBaseline, cluster.ChangeJSON{
+			Field:    field,
+			OldValue: clusterupdate.UnknownBaselineValue,
+			Category: "unknown",
+			Reason:   reason,
+		})
+	})
+}

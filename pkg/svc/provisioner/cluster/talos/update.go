@@ -1540,6 +1540,8 @@ func (p *Provisioner) fetchSecretsSource(
 	return cpConfig
 }
 
+const talosConfigField = "talos.config"
+
 // applyNodeConfig overlays the role-scoped user patches onto a node's running
 // config and applies the result (NO_REBOOT), recording success or failure. The
 // secretsSource (a control-plane config) supplies the cluster PKI for the rebuild;
@@ -1586,7 +1588,7 @@ func (p *Provisioner) applyNodeConfig(
 	)
 
 	result.AppliedChanges = append(result.AppliedChanges, clusterupdate.Change{
-		Field:    "talos.config",
+		Field:    talosConfigField,
 		NewValue: node.IP,
 		Category: clusterupdate.ChangeCategoryInPlace,
 		Reason:   node.Role + " config applied successfully",
@@ -1607,7 +1609,7 @@ func (p *Provisioner) recordNodeConfigFailure(
 	)
 
 	result.FailedChanges = append(result.FailedChanges, clusterupdate.Change{
-		Field:    "talos.config",
+		Field:    talosConfigField,
 		NewValue: node.IP,
 		Category: clusterupdate.ChangeCategoryInPlace,
 		Reason:   reason,
