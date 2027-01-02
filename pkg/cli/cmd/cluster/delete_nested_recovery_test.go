@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -215,6 +216,7 @@ func TestDelete_NestedK3kRecoveryRequiresGuardAbsence(t *testing.T) {
 	require.NotNil(t, receipt)
 	assert.Equal(t, "k3k-nested", receipt.Namespace)
 	assert.Contains(t, receipt.Contexts, "k3k-nested")
+	assertNestedK3kLocalFiles(t, path, true, false)
 
 	require.ErrorContains(
 		t,
@@ -235,26 +237,88 @@ func TestDelete_NestedK3kRecoveryRequiresGuardAbsence(t *testing.T) {
 	require.ErrorContains(t, runNestedDelete(t, "nested", path), "verify k3k host cleanup")
 	host.guardReadStatus.Store(0)
 
-	assertNestedK3kLocalFiles(t, path, true)
+	assertNestedK3kLocalFiles(t, path, true, false)
 	require.NoError(t, runNestedDelete(t, "nested", path))
-	assertNestedK3kLocalFiles(t, path, false)
+	assertNestedK3kLocalFiles(t, path, false, false)
+	receipt, err = state.LoadNestedDeleteReceipt("nested")
+	require.NoError(t, err)
+	assert.Nil(t, receipt)
 	assert.EqualValues(t, 1, host.deletes.Load(), "recovery makes no namespace writes")
 	assert.EqualValues(t, 2, host.guardDeletes.Load(), "recovery makes no guard writes")
 }
 
-func assertNestedK3kLocalFiles(t *testing.T, path string, present bool) {
+func TestDelete_NestedK3kGuardFailureWaitsForVerifiedAbsence(t *testing.T) {
+	t.Setenv("HCLOUD_TOKEN", "")
+	t.Setenv("KSAIL_HOST_CONTEXT", "host")
+
+	path, host := setupNestedDeleteRecoveryFor(
+		t, v1alpha1.DistributionK3s, "k3k-nested", "k3k-nested", "kind-nested",
+	)
+	host.deleteSucceeds.Store(true)
+	host.guardPolicyPresent.Store(true)
+	host.ambiguousNamespaceAbsence.Store(true)
+
+	err := runNestedDelete(t, "nested", path)
+	require.ErrorContains(t, err, "delete k3k privileged pod guard policy")
+	require.ErrorContains(t, err, "verify namespace k3k-nested absence")
+	assertNestedK3kLocalFiles(t, path, true, true)
+
+	require.ErrorContains(t, runNestedDelete(t, "nested", path), "verify namespace k3k-nested absence")
+	assertNestedK3kLocalFiles(t, path, true, true)
+	host.ambiguousNamespaceAbsence.Store(false)
+	host.replaced.Store(true)
+	require.ErrorContains(
+		t, runNestedDelete(t, "nested", path), "nested delete receipt does not match",
+	)
+	assertNestedK3kLocalFiles(t, path, true, true)
+
+	host.replaced.Store(false)
+	require.ErrorContains(t, runNestedDelete(t, "nested", path), "privileged pod guard still exists")
+	assertNestedK3kLocalFiles(t, path, true, false)
+	assert.EqualValues(t, 1, host.deletes.Load(), "recovery makes no namespace writes")
+	assert.EqualValues(t, 2, host.guardDeletes.Load(), "recovery makes no guard writes")
+}
+
+func TestDelete_NestedK3kGuardFailureReportsChangedSavedState(t *testing.T) {
+	t.Setenv("HCLOUD_TOKEN", "")
+	t.Setenv("KSAIL_HOST_CONTEXT", "host")
+
+	path, host := setupNestedDeleteRecoveryFor(
+		t, v1alpha1.DistributionK3s, "k3k-nested", "k3k-nested", "kind-nested",
+	)
+	host.deleteSucceeds.Store(true)
+	host.guardPolicyPresent.Store(true)
+	// Delay verified namespace absence until a new local spec has been saved.
+	host.ambiguousNamespaceAbsence.Store(true)
+	require.ErrorContains(
+		t, runNestedDelete(t, "nested", path), "delete k3k privileged pod guard policy",
+	)
+	host.ambiguousNamespaceAbsence.Store(false)
+
+	spec, err := state.LoadClusterSpec("nested")
+	require.NoError(t, err)
+	spec.Connection.Timeout.Duration = time.Minute
+	require.NoError(t, state.SaveClusterSpec("nested", spec))
+
+	err = runNestedDelete(t, "nested", path)
+	require.ErrorContains(t, err, "privileged pod guard still exists")
+	require.ErrorContains(t, err, "saved state changed since the nested delete began")
+	assertNestedK3kLocalFiles(t, path, true, true)
+}
+
+func assertNestedK3kLocalFiles(t *testing.T, path string, contextsPresent, statePresent bool) {
 	t.Helper()
 
 	config, err := clientcmd.LoadFromFile(path)
 	require.NoError(t, err)
 	assert.Contains(t, config.Contexts, "kind-nested")
-	assert.Equal(t, present, config.Contexts["k3k-nested"] != nil)
-	assert.Equal(t, present, config.Contexts["oidc@nested"] != nil)
+	assert.Equal(t, contextsPresent, config.Contexts["k3k-nested"] != nil)
+	assert.Equal(t, contextsPresent, config.Contexts["oidc@nested"] != nil)
 
 	_, specErr := state.LoadClusterSpec("nested")
 	_, ttlErr := state.LoadClusterTTL("nested")
 
-	if present {
+	if statePresent {
 		require.NoError(t, specErr)
 		require.NoError(t, ttlErr)
 	} else {
@@ -331,18 +395,19 @@ func runNestedDelete(t *testing.T, name, path string) error {
 }
 
 type nestedDeleteHostFixture struct {
-	namespace           string
-	contextName         string
-	deletes             atomic.Int32
-	unowned             atomic.Bool
-	replaced            atomic.Bool
-	recreated           atomic.Bool
-	deleteSucceeds      atomic.Bool
-	secretUnavailable   atomic.Bool
-	guardPolicyPresent  atomic.Bool
-	guardBindingPresent atomic.Bool
-	guardReadStatus     atomic.Int32
-	guardDeletes        atomic.Int32
+	namespace                 string
+	contextName               string
+	deletes                   atomic.Int32
+	unowned                   atomic.Bool
+	replaced                  atomic.Bool
+	recreated                 atomic.Bool
+	deleteSucceeds            atomic.Bool
+	secretUnavailable         atomic.Bool
+	ambiguousNamespaceAbsence atomic.Bool
+	guardPolicyPresent        atomic.Bool
+	guardBindingPresent       atomic.Bool
+	guardReadStatus           atomic.Int32
+	guardDeletes              atomic.Int32
 }
 
 func setupNestedDeleteRecovery(t *testing.T) (string, *nestedDeleteHostFixture) {
@@ -433,12 +498,25 @@ func (host *nestedDeleteHostFixture) serve(
 
 	if response == nil {
 		writer.WriteHeader(http.StatusNotFound)
-		response = metav1.Status{
-			Status: "Failure", Reason: metav1.StatusReasonNotFound, Code: http.StatusNotFound,
-		}
+		response = host.notFoundResponse(request.URL.Path)
 	}
 
 	assert.NoError(t, json.NewEncoder(writer).Encode(response))
+}
+
+func (host *nestedDeleteHostFixture) notFoundResponse(path string) metav1.Status {
+	name, isNamespace := strings.CutPrefix(path, "/api/v1/namespaces/")
+	if isNamespace && !strings.Contains(name, "/") &&
+		(name != host.namespace || !host.ambiguousNamespaceAbsence.Load()) {
+		status := apierrors.NewNotFound(corev1.Resource("namespaces"), name).ErrStatus
+		status.TypeMeta = metav1.TypeMeta{Kind: "Status", APIVersion: "v1"}
+
+		return status
+	}
+
+	return metav1.Status{
+		Status: "Failure", Reason: metav1.StatusReasonNotFound, Code: http.StatusNotFound,
+	}
 }
 
 func (host *nestedDeleteHostFixture) resourceResponse(
