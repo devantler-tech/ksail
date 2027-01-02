@@ -86,14 +86,20 @@ report_unmatched_stdout_lines() {
 	# A non-progress line can interrupt a stage and leave its task order unsorted.
 	# Count unmatched rows separately so a task order difference can be distinguished
 	# from a change in the task rows themselves, without printing either capture.
+	# Inspection builds with Kustomize and can render Helm charts. Use their
+	# output signatures as format hints in the diagnostic.
 	counts=$(comm --check-order -23 -- "$left" "$right" 2>/dev/null | awk '
 		/^✔ [a-zA-Z0-9_.\/-]+ inspected$/ { inspection++; next }
 		/^✔ [0-9]+ (kustomizations|files) (inspected|validated)$/ { totals++; next }
 		/^✔ / { other_success++; next }
+		/^(⚠ |ℹ |► |✗ )/ { notices++; next }
+		/^# Warning: \047[a-zA-Z]+\047 is deprecated([[:space:].]|$)/ { deprecations++; next }
+		/^Pulled: [^[:space:]]+$/ || /^Digest: [a-z0-9]+:[0-9a-f]+$/ { oci_pull++; next }
 		{ other++ }
 		END {
-			printf "inspection tasks=%d, stage totals=%d, other success rows=%d, other lines=%d",
-				inspection, totals, other_success, other
+			printf "inspection tasks=%d, stage totals=%d, other success rows=%d, " \
+				"notify-style rows=%d, Kustomize-style deprecations=%d, OCI pull-style rows=%d, other lines=%d",
+				inspection, totals, other_success, notices, deprecations, oci_pull, other
 		}
 	' 2>/dev/null) || return 1
 	printf 'Unmatched %s stdout lines (%s).\n' "$label" "$counts"

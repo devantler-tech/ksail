@@ -54,7 +54,7 @@ run_case() {
 	RUNNER_TEMP="$scratch" bash "$script_dir/compare-workload-validation-output.sh" \
 		"$fixture/baseline" "$fixture/candidate" "$platform" >"$output" 2>&1 || status=$?
 
-	if grep -Fq -- 'private-fixture-' "$output"; then
+	if grep -Eq 'private-fixture-|Digest: [a-z0-9]+:[0-9a-f]+' "$output"; then
 		fail "$name printed a synthetic workload payload"
 	fi
 	if [[ "$status" != "$expected_status" ]]; then
@@ -91,8 +91,8 @@ run_case reordered-progress 0 "$(progress first second)" "$(progress second firs
 
 run_case changed-progress-task 1 "$(progress first second)" "$(progress third second)" "$(progress first second)"$'\nprivate-fixture-extra' \
 	'Baseline and replay stdout line multisets differ.' \
-	'Unmatched baseline stdout lines (inspection tasks=1, stage totals=0, other success rows=0, other lines=0).' \
-	'Unmatched baseline replay stdout lines (inspection tasks=1, stage totals=0, other success rows=0, other lines=0).' \
+	'Unmatched baseline stdout lines (inspection tasks=1, stage totals=0, other success rows=0, notify-style rows=0, Kustomize-style deprecations=0, OCI pull-style rows=0, other lines=0).' \
+	'Unmatched baseline replay stdout lines (inspection tasks=1, stage totals=0, other success rows=0, notify-style rows=0, Kustomize-style deprecations=0, OCI pull-style rows=0, other lines=0).' \
 	'First differing normalized stdout record for baseline and baseline replay: 2 (completion vs completion).' \
 	'Progress stage at the difference: kustomization input inspection vs kustomization input inspection.'
 
@@ -100,8 +100,20 @@ replay_with_interleaved_output=$(printf '%s\n' '🔨 Inspecting kustomization in
 	'✔ private-fixture-dir/second inspected' '✔ private-fixture-dir/first inspected' \
 	'private-fixture-interleaved-output' '✔ 2 kustomizations inspected')
 run_case interleaved-stdout-line 1 "$(progress first second)" "$replay_with_interleaved_output" "$(progress second first)" \
-	'Unmatched baseline stdout lines (inspection tasks=0, stage totals=0, other success rows=0, other lines=0).' \
-	'Unmatched baseline replay stdout lines (inspection tasks=0, stage totals=0, other success rows=0, other lines=1).' \
+	'Unmatched baseline stdout lines (inspection tasks=0, stage totals=0, other success rows=0, notify-style rows=0, Kustomize-style deprecations=0, OCI pull-style rows=0, other lines=0).' \
+	'Unmatched baseline replay stdout lines (inspection tasks=0, stage totals=0, other success rows=0, notify-style rows=0, Kustomize-style deprecations=0, OCI pull-style rows=0, other lines=1).' \
 	'First differing normalized stdout record for baseline and baseline replay: 2 (completion vs completion).'
 
-printf '%s\n' 'PASS: cold replay mismatch, candidate mismatch, equivalent reordered progress, changed progress task, and interleaved output'
+baseline_with_oci=$(printf '%s\n' '🔨 Inspecting kustomization inputs...' \
+	'✔ private-fixture-dir/first inspected' 'Pulled: private-fixture-chart' \
+	"Digest: sha256:$(printf '%064d' 1)" '✔ private-fixture-dir/second inspected' '✔ 2 kustomizations inspected')
+replay_with_notices=$(printf '%s\n' '🔨 Inspecting kustomization inputs...' \
+	'✔ private-fixture-dir/second inspected' '⚠ private-fixture-warning' \
+	"# Warning: 'bases' is deprecated. private-fixture-suggestion" \
+	'✔ private-fixture-dir/first inspected' '✔ 2 kustomizations inspected')
+run_case interleaved-producer-signatures 1 "$baseline_with_oci" "$replay_with_notices" "$replay_with_notices" \
+	'Unmatched baseline stdout lines (inspection tasks=0, stage totals=0, other success rows=0, notify-style rows=0, Kustomize-style deprecations=0, OCI pull-style rows=2, other lines=0).' \
+	'Unmatched baseline replay stdout lines (inspection tasks=0, stage totals=0, other success rows=0, notify-style rows=1, Kustomize-style deprecations=1, OCI pull-style rows=0, other lines=0).' \
+	'Normalized baseline stdout differs on cold replay.'
+
+printf '%s\n' 'PASS: cold replay mismatch, candidate mismatch, equivalent reordered progress, changed progress task, and interleaved output diagnostics'
