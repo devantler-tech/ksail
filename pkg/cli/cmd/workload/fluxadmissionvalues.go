@@ -147,6 +147,7 @@ func forwardedFluxConfigMap(
 	}
 
 	updated := maps.Clone(document)
+
 	err := unstructured.SetNestedStringMap(updated, data, "data")
 	if err != nil {
 		return nil
