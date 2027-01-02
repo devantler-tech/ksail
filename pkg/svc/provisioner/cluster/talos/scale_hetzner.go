@@ -10,12 +10,13 @@ import (
 	"github.com/devantler-tech/ksail/v7/pkg/svc/provisioner/cluster/clusterupdate"
 	"github.com/hetznercloud/hcloud-go/v2/hcloud"
 	"golang.org/x/sync/errgroup"
+	"k8s.io/client-go/dynamic"
+	"k8s.io/client-go/kubernetes"
 )
 
 // scaleHetznerByRole adjusts the number of Hetzner servers for the given role.
 // Scale-up: creates new servers, waits for Talos API, applies config.
-// Scale-down checks storage and drains workers. Control-plane removal cleans up
-// etcd membership before deleting a server.
+// Scale-down checks storage before draining workers or removing etcd members.
 func (p *Provisioner) scaleHetznerByRole(
 	ctx context.Context,
 	clusterName, role string,
@@ -319,8 +320,7 @@ func (p *Provisioner) waitForNewHetznerNodesReachable(
 	return nil
 }
 
-// removeHetznerNodes removes Hetzner servers for a given role (highest-index first).
-// For control-plane nodes, etcd membership is cleaned up before each removal.
+// removeHetznerNodes checks Longhorn before removing each Hetzner server.
 func (p *Provisioner) removeHetznerNodes(
 	ctx context.Context,
 	clusterName, role string,
@@ -332,45 +332,96 @@ func (p *Provisioner) removeHetznerNodes(
 		return err
 	}
 
-	if count > len(existing) {
-		count = len(existing)
+	count = min(count, len(existing))
+	if count <= 0 {
+		return nil
 	}
 
-	if role == RoleWorker && count > 0 {
+	if role == RoleWorker {
 		return p.removeHetznerWorkers(ctx, clusterName, hzProvider, existing, count, result)
 	}
 
-	for i := len(existing) - 1; i >= len(existing)-count; i-- {
-		server := existing[i]
+	return p.removeHetznerControlPlanes(
+		ctx,
+		clusterName,
+		hzProvider,
+		existing[len(existing)-count:],
+		result,
+	)
+}
 
-		// Address resolution and etcd cleanup must succeed before destruction.
-		if role == RoleControlPlane {
-			serverIP, cleanupErr := p.hetznerNodeAddress(server)
-			if cleanupErr == nil {
-				cleanupErr = p.etcdCleanupBeforeRemoval(ctx, serverIP)
-			}
+func (p *Provisioner) removeHetznerControlPlanes(
+	ctx context.Context,
+	clusterName string,
+	hzProvider *hetzner.Provider,
+	servers []*hcloud.Server,
+	result *clusterupdate.UpdateResult,
+) error {
+	clientset, err := p.createK8sClient(clusterName)
+	if err != nil {
+		return fmt.Errorf("%w: %w", ErrPoolServerStorageUnconfirmed, err)
+	}
 
-			if cleanupErr != nil {
-				recordFailedChange(result, role, server.Name, cleanupErr)
+	storage, err := p.newDynamicClient(clusterName)
+	if err != nil {
+		return fmt.Errorf("%w: %w", ErrPoolServerStorageUnconfirmed, err)
+	}
 
-				return fmt.Errorf(
-					"retaining control-plane server %s after etcd cleanup failure: %w",
-					server.Name,
-					cleanupErr,
-				)
-			}
-		}
-
-		err = p.deleteHetznerServer(ctx, hzProvider, server)
+	removed := map[string]bool{}
+	for _, server := range slices.Backward(servers) {
+		err = p.removeHetznerControlPlane(ctx, clientset, storage, hzProvider, server, removed)
 		if err != nil {
-			recordFailedChange(result, role, server.Name, err)
+			recordFailedChange(result, RoleControlPlane, server.Name, err)
 
-			return fmt.Errorf("failed to delete %s server %s: %w", role, server.Name, err)
+			return fmt.Errorf("remove control-plane server %s: %w", server.Name, err)
 		}
 
-		recordAppliedChange(result, role, server.Name, "removed")
+		recordAppliedChange(result, RoleControlPlane, server.Name, "removed")
 
-		_, _ = fmt.Fprintf(p.logWriter, "  ✓ Removed %s server %s\n", role, server.Name)
+		_, _ = fmt.Fprintf(p.logWriter, "  ✓ Removed %s server %s\n", RoleControlPlane, server.Name)
+	}
+
+	return nil
+}
+
+func (p *Provisioner) removeHetznerControlPlane(
+	ctx context.Context,
+	clientset kubernetes.Interface,
+	storage dynamic.Interface,
+	hzProvider *hetzner.Provider,
+	server *hcloud.Server,
+	removed map[string]bool,
+) error {
+	serverIP, err := p.hetznerNodeAddress(server)
+	if err != nil {
+		return err
+	}
+
+	outgoing, _, err := p.resolvePoolServer(ctx, clientset, server, serverIP)
+	if err != nil {
+		return err
+	}
+
+	names := poolServerNames{outgoing: outgoing, recycled: removed}
+
+	_, err = p.waitForPoolServerStorage(ctx, clientset, storage, names, p.drainTimeout())
+	if err != nil {
+		return err
+	}
+
+	err = p.etcdCleanupBeforeRemoval(ctx, serverIP)
+	if err != nil {
+		return fmt.Errorf("etcd cleanup failed: %w", err)
+	}
+
+	err = p.deleteHetznerServer(ctx, hzProvider, server)
+	if err != nil {
+		return err
+	}
+
+	// Longhorn can still report copies on a server that has just been deleted.
+	for _, name := range outgoing {
+		removed[name] = true
 	}
 
 	return nil

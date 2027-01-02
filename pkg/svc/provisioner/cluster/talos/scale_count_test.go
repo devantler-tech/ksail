@@ -137,8 +137,8 @@ func TestScalingRefusesAChangedNodeCount(t *testing.T) {
 	}
 }
 
-// TestScalingContinuesWithThePlannedNodeCount shows that the comparison lets a matching plan
-// through: the removal then stops at the etcd membership, which this fixture can't reach.
+// TestScalingContinuesWithThePlannedNodeCount shows that a matching plan reaches the storage
+// safety check even when the fixture cannot provide a Kubernetes client.
 func TestScalingContinuesWithThePlannedNodeCount(t *testing.T) {
 	t.Parallel()
 
@@ -146,6 +146,7 @@ func TestScalingContinuesWithThePlannedNodeCount(t *testing.T) {
 
 	err := cloud.scale(t, [2]int32{5, 0}, [2]int32{4, 0})
 
-	require.ErrorContains(t, err, "after etcd cleanup failure")
+	require.ErrorIs(t, err, talosprovisioner.ErrPoolServerStorageUnconfirmed)
 	require.NotErrorIs(t, err, talosprovisioner.ErrNodeCountChanged)
+	assert.Empty(t, cloud.writes)
 }
