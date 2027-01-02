@@ -3,7 +3,10 @@ package talosprovisioner_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
+	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -133,7 +136,7 @@ func loadConfigs(t *testing.T) *talosconfigmanager.Configs {
 }
 
 // scaleDockerClient answers the lookups of one scale-up: the networks, the Docker
-// host and the nodes that already exist.
+// host and the existing nodes with the image they run.
 func scaleDockerClient(
 	t *testing.T,
 	networks map[string]string,
@@ -143,7 +146,19 @@ func scaleDockerClient(
 
 	existing := make([]container.Summary, 0, len(nodes))
 	for _, name := range nodes {
-		existing = append(existing, container.Summary{Names: []string{"/scale-cluster-" + name}})
+		index, err := strconv.Atoi(name[strings.LastIndexByte(name, '-')+1:])
+		require.NoError(t, err)
+
+		existing = append(existing, container.Summary{
+			ID:    name,
+			Names: []string{"/scale-cluster-" + name},
+			Image: talosconfigmanager.DefaultTalosImage,
+			NetworkSettings: &container.NetworkSettingsSummary{
+				Networks: map[string]*network.EndpointSettings{
+					"scale-cluster": {IPAddress: fmt.Sprintf("10.5.3.%d", index+1)},
+				},
+			},
+		})
 	}
 
 	client := docker.NewMockAPIClient(t)
@@ -206,6 +221,22 @@ func TestAddDockerNodes_ControlPlane_CreatesAllNodes(t *testing.T) {
 	assert.Empty(t, result.FailedChanges, "expected no failed changes")
 }
 
+func dockerEtcdFixtureForNodes(t *testing.T, nodes []string) *dockerEtcdFixture {
+	t.Helper()
+
+	fixture := &dockerEtcdFixture{leader: 1}
+
+	for i, name := range nodes {
+		slot, err := strconv.Atoi(name[strings.LastIndexByte(name, '-')+1:])
+		require.NoError(t, err)
+
+		address := fmt.Sprintf("10.5.3.%d", slot+1)
+		fixture.members = append(fixture.members, dockerEtcdTestMember(uint64(i+1), name, address))
+	}
+
+	return fixture
+}
+
 func TestAddDockerNodes_ControlPlane_ReclaimsMissingSlot(t *testing.T) {
 	t.Parallel()
 
@@ -235,8 +266,13 @@ func TestAddDockerNodes_ControlPlane_ReclaimsMissingSlot(t *testing.T) {
 				Return(nil).
 				Once()
 
+			fixture := dockerEtcdFixtureForNodes(t, testCase.nodes)
 			result := clusterupdate.NewEmptyUpdateResult()
-			err := newScaleProvisioner(t, client).AddDockerNodesForTest(
+			provisioner := newScaleProvisioner(
+				t,
+				client,
+			).WithDockerEtcdClientFactoryForTest(fixture.open)
+			err := provisioner.AddDockerNodesForTest(
 				t.Context(), "scale-cluster", talosprovisioner.RoleControlPlane, 1, result,
 			)
 			require.NoError(t, err)

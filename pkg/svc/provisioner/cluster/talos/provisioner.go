@@ -169,7 +169,8 @@ type Provisioner struct {
 	talosClientFactory func(ctx context.Context, ip string) (kubeconfigFetcher, error)
 	// etcdClientFactory optionally supplies the membership RPC client. A nil
 	// factory uses the ordinary authenticated connection and Version probe.
-	etcdClientFactory func(context.Context, string) (etcdMembershipClient, error)
+	etcdClientFactory       func(context.Context, string) (etcdMembershipClient, error)
+	dockerEtcdClientFactory func(context.Context, string) (dockerEtcdClient, error)
 	// nodeReachabilityCheck reports when a node's Talos API (apid) is accepting
 	// connections at ip:talosAPIPort, retrying until it succeeds or the context is
 	// done. It gates Docker scale-up: a freshly started container returns from

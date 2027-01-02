@@ -147,6 +147,13 @@ func (p *Provisioner) addDockerNodes(
 		return err
 	}
 
+	if role == RoleControlPlane {
+		err = p.reconcileDockerEtcdSlots(ctx, clusterName, existing, specs)
+		if err != nil {
+			return err
+		}
+	}
+
 	results, err := p.createNodesInParallel(ctx, clusterName, role, specs, config)
 	if err != nil {
 		return err
