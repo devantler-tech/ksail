@@ -247,7 +247,11 @@ func forwardedInlineAdmissionTree(
 	parentPostBuild, fallback string,
 	throughIntermediate bool,
 ) map[string]string {
-	files, childDir, childStage := forwardedAdmissionTree(parentPostBuild, fallback, throughIntermediate)
+	files, childDir, childStage := forwardedAdmissionTree(
+		parentPostBuild,
+		fallback,
+		throughIntermediate,
+	)
 	files[childDir+"/kustomization.yaml"] = kustomizationOf("apps.yaml")
 	files[childDir+"/apps.yaml"] = fluxKustomization(
 		"apps", "flux-system", "./apps",
@@ -261,7 +265,11 @@ func forwardedConfigMapAdmissionTree(
 	parentPostBuild, fallback string,
 	throughIntermediate bool,
 ) map[string]string {
-	files, childDir, childStage := forwardedAdmissionTree(parentPostBuild, fallback, throughIntermediate)
+	files, childDir, childStage := forwardedAdmissionTree(
+		parentPostBuild,
+		fallback,
+		throughIntermediate,
+	)
 	files[childDir+"/kustomization.yaml"] = kustomizationOf("apps.yaml", "variables.yaml")
 	files[childDir+"/apps.yaml"] = fluxKustomization(
 		"apps", "flux-system", "./apps", variablesFrom("ConfigMap"),
@@ -312,7 +320,12 @@ func checkForwardedAdmissionValue(
 func TestValidateFluxAdmissionKeepsFallbackForUnresolvedConfigMapForwarding(t *testing.T) {
 	t.Parallel()
 
-	parentPostBuild := strings.Replace(variablesFrom("ConfigMap"), "name: variables", "name: parent-values", 1) +
+	parentPostBuild := strings.Replace(
+		variablesFrom("ConfigMap"),
+		"name: variables",
+		"name: parent-values",
+		1,
+	) +
 		"    substitute:\n      PREFIX: stag\n"
 
 	for name, data := range map[string]string{
@@ -338,7 +351,11 @@ func TestValidateFluxAdmissionKeepsFallbackForUnresolvedConfigMapForwarding(t *t
 			}
 
 			_, err := runBindingValidate(t, writeTree(t, files))
-			require.NoError(t, err, "an unknown suffix keeps the entire value at the workload default")
+			require.NoError(
+				t,
+				err,
+				"an unknown suffix keeps the entire value at the workload default",
+			)
 		})
 	}
 }
@@ -351,9 +368,12 @@ func TestValidateFluxAdmissionUsesLiteralFromOptedOutConfigMap(t *testing.T) {
 		files["settings/variables.yaml"], "metadata:\n", substitutionDisabledMetadata, 1,
 	)
 	files["clusters/prod/policy.yaml"] = strings.NewReplacer(
-		"metadata:\n", substitutionDisabledMetadata,
-		"Production settings must use the production environment", "Settings must preserve the literal template",
-		"environment: production", "environment: '${STAGE}'",
+		"metadata:\n",
+		substitutionDisabledMetadata,
+		"Production settings must use the production environment",
+		"Settings must preserve the literal template",
+		"environment: production",
+		"environment: '${STAGE}'",
 	).Replace(requireProductionSettingsPolicy)
 
 	_, err := runBindingValidate(t, writeTree(t, files))

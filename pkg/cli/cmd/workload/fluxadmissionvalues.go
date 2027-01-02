@@ -130,6 +130,7 @@ func forwardedFluxConfigMap(
 ) map[string]any {
 	written := unstructured.Unstructured{Object: document}
 	name, namespace := written.GetName(), written.GetNamespace()
+
 	data := fluxConfigMapSourceData(name, namespace, document)
 	if len(data) == 0 || fluxsubst.SubstitutionDisabled(document) {
 		return nil
@@ -146,7 +147,8 @@ func forwardedFluxConfigMap(
 	}
 
 	updated := maps.Clone(document)
-	if err := unstructured.SetNestedStringMap(updated, data, "data"); err != nil {
+	err := unstructured.SetNestedStringMap(updated, data, "data")
+	if err != nil {
 		return nil
 	}
 
