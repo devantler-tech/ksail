@@ -1417,6 +1417,7 @@ func createAndVerifyProvisioner(
 	cmd *cobra.Command,
 	ctx *localregistry.Context,
 	clusterName string,
+	dockerRecovery bool,
 ) (clusterprovisioner.Provisioner, error) {
 	// Create provisioner without component detector first.
 	// The detector requires a kubeconfig, which may not exist yet for
@@ -1432,6 +1433,12 @@ func createAndVerifyProvisioner(
 	err = requireCluster(cmd.Context(), provisioner, clusterName)
 	if err != nil {
 		return nil, dockerOffOr(cmd, ctx.ClusterCfg, getLocalRegistryDeps(), err)
+	}
+	if dockerRecovery {
+		err = useDockerRecoveryEndpoint(cmd.Context(), provisioner, ctx.ClusterCfg, clusterName)
+		if err != nil {
+			return nil, err
+		}
 	}
 
 	// Refresh kubeconfig from the remote provider if supported.

@@ -127,14 +127,44 @@ func (p *Provisioner) kubernetesVersionEndpoints(ctx context.Context, nodeIP str
 	if endpoint != "" || !p.isDockerProvider() || p.dockerClient == nil {
 		return []string{endpoint}
 	}
+	if direct := p.reachableDockerKubernetesEndpoint(ctx, nodeIP); direct != "" {
+		return []string{direct, endpoint}
+	}
 
+	return []string{endpoint}
+}
+
+func (p *Provisioner) reachableDockerKubernetesEndpoint(ctx context.Context, nodeIP string) string {
 	_, err := netip.ParseAddr(nodeIP)
 	if err != nil ||
 		p.apiEndpointReachabilityCheck(ctx, nodeIP, kubernetesEndpointProbeTimeout) != nil {
-		return []string{endpoint}
+		return ""
 	}
 
-	return []string{net.JoinHostPort(nodeIP, strconv.Itoa(kubernetesAPIPort)), endpoint}
+	return net.JoinHostPort(nodeIP, strconv.Itoa(kubernetesAPIPort))
+}
+
+// DockerRecoveryEndpoints finds reachable Kubernetes endpoints on the cluster's Docker
+// control planes. The caller must verify them with the managed kubeconfig before use.
+func (p *Provisioner) DockerRecoveryEndpoints(ctx context.Context, clusterName string) ([]string, error) {
+	nodes, err := p.getNodesByRole(ctx, clusterName)
+	if err != nil {
+		return nil, fmt.Errorf("list control planes for Docker recovery: %w", err)
+	}
+
+	var endpoints []string
+
+	for _, node := range nodes {
+		if node.Role != RoleControlPlane {
+			continue
+		}
+
+		if endpoint := p.reachableDockerKubernetesEndpoint(ctx, node.IP); endpoint != "" {
+			endpoints = append(endpoints, "https://"+endpoint)
+		}
+	}
+
+	return endpoints, nil
 }
 
 // kubernetesEndpoint returns the preferred Kubernetes API address. An empty one keeps
