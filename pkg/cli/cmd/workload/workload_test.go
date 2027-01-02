@@ -143,7 +143,10 @@ func TestImagesCmdAcceptsValidOutputFormats(t *testing.T) {
 //nolint:paralleltest // Uses t.Chdir which is incompatible with parallel tests.
 func TestImagesCmdRejectsInvalidOutputBeforeLoadingConfig(t *testing.T) {
 	tempDir := t.TempDir()
-	require.NoError(t, os.WriteFile(filepath.Join(tempDir, "ksail.yaml"), []byte("spec: [\n"), 0o600))
+	require.NoError(
+		t,
+		os.WriteFile(filepath.Join(tempDir, "ksail.yaml"), []byte("spec: [\n"), 0o600),
+	)
 	t.Chdir(tempDir)
 
 	cmd := workload.NewImagesCmd()
