@@ -60,8 +60,10 @@ curl -fsSL https://github.com/devantler-tech/ksail/releases/latest/download/inst
 ```
 
 The installer verifies the download and prints where it installed KSail. Follow its `PATH`
-instruction if needed. Prefer Homebrew or a Windows download? See
-[installation options](docs/reader-reference.md#installation-options).
+instruction if needed.
+
+On Windows, choose **Scoop** in the [installation guide](https://ksail.devantler.tech/installation/#installation-methods).
+See [installation options](docs/reader-reference.md#installation-options) for Homebrew and manual downloads.
 
 Homebrew installs include Bash, zsh and fish completions. Enable completions
 using Homebrew's standard shell setup.

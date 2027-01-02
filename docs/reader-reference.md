@@ -21,7 +21,9 @@ brew trust --cask devantler-tech/tap/ksail
 brew install --cask devantler-tech/tap/ksail
 ```
 
-See the [Installation Guide](https://ksail.devantler.tech/installation/) for binary downloads and more options.
+On Windows x64 or Arm64, choose **Scoop** in the
+[installation guide](https://ksail.devantler.tech/installation/#installation-methods).
+The guide also covers manual binary downloads. Use WSL2 for local clusters.
 
 ## AI Assistant Plugins
 
