@@ -147,10 +147,15 @@ export function updatePreviewArgs(target: ClusterTarget): string[] {
   return [...clusterTargetArgs("update", target), "--dry-run"];
 }
 
+interface UpdatePreview {
+  output: string;
+  checkConfig: () => Promise<void>;
+}
+
 /** What an update needs from the editor. Both commands get their KSail arguments from here. */
 export interface UpdateSteps {
-  /** Show what would change and return that text. Rejects when KSail cannot tell. */
-  preview: (args: string[]) => Promise<string>;
+  /** Show what would change and keep a check for the configuration that was previewed. */
+  preview: (args: string[]) => Promise<UpdatePreview>;
   /** Show the question with one button. Resolves to the button that was chosen, if any. */
   ask: (question: string, button: string) => Promise<string | undefined>;
   apply: (args: string[]) => Promise<void>;
@@ -179,14 +184,18 @@ export async function updateAfterPreview(
   }
   previewRunning = true;
   const thisPreview = ++lastPreview;
+  let preview: UpdatePreview;
+  let shownAt: number;
   try {
-    if ((await steps.preview(updatePreviewArgs(target))).trim() === "") {
+    preview = await steps.preview(updatePreviewArgs(target));
+    if (preview.output.trim() === "") {
       throw new Error("KSail did not say what would change, so nothing was updated. Check the ksail.binaryPath setting");
     }
+    shownAt = now();
+    await preview.checkConfig();
   } finally {
     previewRunning = false;
   }
-  const shownAt = now();
   const button = "Update";
   // A Talos update on Hetzner deletes the autoscaler's servers and lets it create new ones (#9151).
   const autoscalerWarning = target.provider.toLowerCase() === "hetzner"
@@ -197,20 +206,26 @@ export async function updateAfterPreview(
   if ((await steps.ask(question, button)) !== button) {
     return;
   }
-  if (thisPreview !== lastPreview) {
-    throw new Error("The KSail output now shows a newer check. Run Update Cluster again to see what would change");
-  }
-  // Below zero when the clock was set back. A steady clock would not count the time a laptop sleeps.
-  const age = now() - shownAt;
-  if (age < 0 || age > previewLifetimeMinutes * 60_000) {
-    throw new Error(
-      `An answer counts for ${previewLifetimeMinutes} minutes after the changes are shown. Run Update Cluster again to see what would change now`
-    );
-  }
+  checkCurrentPreview();
+  await preview.checkConfig();
+  checkCurrentPreview();
   applyingUpdates.add(updateKey);
   try {
     await steps.apply(clusterTargetArgs("update", target));
   } finally {
     applyingUpdates.delete(updateKey);
+  }
+
+  function checkCurrentPreview(): void {
+    if (thisPreview !== lastPreview) {
+      throw new Error("The KSail output now shows a newer check. Run Update Cluster again to see what would change");
+    }
+    // Below zero when the clock was set back. A steady clock would not count the time a laptop sleeps.
+    const age = now() - shownAt;
+    if (age < 0 || age > previewLifetimeMinutes * 60_000) {
+      throw new Error(
+        `An answer counts for ${previewLifetimeMinutes} minutes after the changes are shown. Run Update Cluster again to see what would change now`
+      );
+    }
   }
 }

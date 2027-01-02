@@ -24,14 +24,40 @@ export const folder = (fsPath: string) => ({ uri: { fsPath } });
 export const Uri = { file: (fsPath: string) => ({ fsPath }) };
 export const saves: string[] = [];
 export const extensions: string[] = [];
-export const state = { config: "", list: "[]", updatePreview: { stdout: "", stderr: "" } };
+export const openConfigHandles = new Set<symbol>();
+export const state = {
+  config: "",
+  configContents: "" as string | undefined,
+  configSources: new Map<string, string | undefined>(),
+  list: "[]",
+  updatePreview: { stdout: "", stderr: "" },
+  beforeWarningAnswer: undefined as (() => void) | undefined,
+};
 export const workspace = {
   workspaceFolders: [folder("/one")],
   getConfiguration: () => ({ get: () => binary }),
 };
 
 export async function lstat(file: string) {
-  if (file !== state.config) { throw Object.assign(new Error(), { code: "ENOENT" }); }
+  if (file !== state.config && !state.configSources.has(file)) {
+    throw Object.assign(new Error(), { code: "ENOENT" });
+  }
+  return { isDirectory: () => false };
+}
+
+export async function open(file: string) {
+  await lstat(file);
+  const contents = file === state.config ? state.configContents : state.configSources.get(file);
+  const handle = Symbol();
+  openConfigHandles.add(handle);
+  return {
+    async stat() { return { isDirectory: () => false, isFile: () => true }; },
+    async readFile() {
+      if (contents === undefined) { throw Object.assign(new Error(), { code: "EACCES" }); }
+      return Buffer.from(contents);
+    },
+    async close() { openConfigHandles.delete(handle); },
+  };
 }
 
 export function spawn(_file: string, args: string[], options: { cwd: string }) {
@@ -93,7 +119,11 @@ export const window = {
   showQuickPick: (items: unknown[]) => items[Number(keys.shift())],
   showInformationMessage: log,
   showErrorMessage: log,
-  showWarningMessage: async (message: string) => { log(message); return keys.shift(); },
+  showWarningMessage: async (message: string) => {
+    log(message);
+    state.beforeWarningAnswer?.();
+    return keys.shift();
+  },
   showSaveDialog: ({ defaultUri, filters }: { defaultUri: { fsPath: string }; filters: Record<string, string[]> }) => {
     extensions.push(...Object.values(filters).flat());
     saves.push(defaultUri.fsPath);
