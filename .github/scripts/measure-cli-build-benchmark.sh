@@ -17,11 +17,15 @@ case "$strategy:$target" in
 serial:) expected=5 ;;
 parallel:darwin_arm64_v8.0 | parallel:linux_amd64_v1 | parallel:linux_arm64_v8.0 | \
 	parallel:windows_amd64_v1 | parallel:windows_arm64_v8.0) expected=1 ;;
-*) echo 'Invalid benchmark strategy and target.' >&2; exit 2 ;;
+*)
+	echo 'Invalid benchmark strategy and target.' >&2
+	exit 2
+	;;
 esac
 
-if [[ $(git rev-parse HEAD) != "$BENCHMARK_SOURCE" ||
-	$(git rev-parse "refs/tags/$BENCHMARK_TAG^{commit}") != "$BENCHMARK_SOURCE" ]]; then
+checkout_source=$(git rev-parse HEAD)
+tag_source=$(git rev-parse "refs/tags/$BENCHMARK_TAG^{commit}")
+if [[ $checkout_source != "$BENCHMARK_SOURCE" || $tag_source != "$BENCHMARK_SOURCE" ]]; then
 	echo 'The build checkout does not match the admitted release.' >&2
 	exit 1
 fi
