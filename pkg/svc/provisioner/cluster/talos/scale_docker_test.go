@@ -53,7 +53,7 @@ func TestRemoveDockerNodes_ControlPlaneCleanupFailurePreservesContainers(t *test
 						},
 					},
 				}, nil)
-			mockClient.On("ContainerInspect", mock.Anything, "cp-1").
+			mockClient.On("ContainerInspect", mock.Anything, mock.Anything).
 				Return(container.InspectResponse{}, nil).Maybe()
 			mockClient.On("ContainerStop", mock.Anything, mock.Anything, mock.Anything).
 				Return(nil).Maybe()

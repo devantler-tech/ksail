@@ -752,9 +752,9 @@ func (p *Provisioner) getMappedPortEndpoint(
 	// One control plane publishes the ports. It is not always the first by name: a
 	// replacement for a lost one has another name (ksail#9774).
 	for _, node := range containers {
-		inspect, err := p.dockerClient.ContainerInspect(ctx, node.ID)
-		if err != nil {
-			return "", fmt.Errorf("failed to inspect container: %w", err)
+		inspect, inspectErr := p.dockerClient.ContainerInspect(ctx, node.ID)
+		if inspectErr != nil {
+			return "", fmt.Errorf("failed to inspect container: %w", inspectErr)
 		}
 
 		if inspect.NetworkSettings == nil {
