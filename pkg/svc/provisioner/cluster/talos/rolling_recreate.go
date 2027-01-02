@@ -599,7 +599,7 @@ func (p *Provisioner) cordonAndDrain(
 ) error {
 	_, _ = fmt.Fprintf(p.logWriter, "    Cordoning %s...\n", nodeName)
 
-	cordonErr := p.cordonNode(ctx, clientset, nodeName)
+	externallyCordoned, cordonErr := p.setNodeSchedulable(ctx, clientset, nodeName, false)
 	if cordonErr != nil {
 		return fmt.Errorf("cordon: %w", cordonErr)
 	}
@@ -608,11 +608,11 @@ func (p *Provisioner) cordonAndDrain(
 
 	drainErr := p.drainNode(ctx, clientset, nodeName)
 	if drainErr != nil {
-		// The drain runs before the node is removed, so a failure aborts the update
-		// with the node still cordoned. Uncordon it (best-effort) so the cluster
-		// returns to its prior schedulable state instead of permanently losing the
-		// node's capacity.
-		p.uncordonAfterFailure(ctx, clientset, nodeName, "drain")
+		// A failed drain leaves the node in place. Restore scheduling only
+		// when KSail owns the cordon.
+		if !externallyCordoned {
+			p.uncordonAfterFailure(ctx, clientset, nodeName, "drain")
+		}
 
 		return fmt.Errorf("drain: %w", drainErr)
 	}
