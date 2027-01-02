@@ -163,6 +163,50 @@ test("the question names what an update on Hetzner can delete", async () => {
   }
 });
 
+test("the update question warns only for unknown-state preview summaries", async (t) => {
+  const cases = [
+    {
+      name: "mixed changes and unknown components",
+      output: "🔍 Change summary\r\n\x1b[34mℹ Detected 2 configuration change(s); 1 component(s) have an unknown baseline (current cluster state could not be read):\r\n\x1b[0m",
+      warns: true,
+    },
+    {
+      name: "unknown components only",
+      output: "🔍 Change summary\nℹ Current cluster state could not be read; 3 component(s) shown as Unknown:\n",
+      warns: true,
+    },
+    {
+      name: "ordinary changes",
+      output: "🔍 Change summary\nℹ Detected 2 configuration changes:\n",
+      warns: false,
+    },
+    {
+      name: "unrelated text about unknown components",
+      output: "ℹ Current cluster state could not be read; 3 component(s) shown as Unknown: see logs\n" +
+        "  Current cluster state could not be read; 3 component(s) shown as Unknown:\n",
+      warns: false,
+    },
+  ];
+  const warning = /KSail could not verify some components/;
+
+  for (const { name, output, warns } of cases) {
+    await t.test(name, async () => {
+      const questions: string[] = [];
+      await updateAfterPreview(onDocker, {
+        preview: () => previewChanges(output),
+        ask: async (question) => { questions.push(question); return undefined; },
+        apply: () => assert.fail("the preview was applied without approval"),
+      });
+      assert.equal(questions.length, 1);
+      if (warns) {
+        assert.match(questions[0], warning);
+      } else {
+        assert.doesNotMatch(questions[0], warning);
+      }
+    });
+  }
+});
+
 test("an update that the user does not confirm changes nothing", async () => {
   const { steps, run } = await updating(undefined);
   await run;
