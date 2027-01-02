@@ -735,6 +735,9 @@ jobs:
         with:
           label-selector: "ksail.cluster.name=st-hetzner-dispatch-${{ github.run_id }}"
           cleanup-csi-storage: ${{ inputs.verify_csi_storage && 'true' || 'false' }}
+          cleanup-nested-storage: >-
+            ${{ needs.verify-project-free.result == 'success' &&
+            (github.event_name == 'schedule' || inputs.nested_provider_trial) && 'true' || 'false' }}
         env:
           HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN }}
 

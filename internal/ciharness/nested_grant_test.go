@@ -24,8 +24,8 @@ last="$(grep '^ksail cluster ' "$FIXTURE_CALLS" | tail -n 1)"
 name="${last##*--name }"
 name="${name%% *}"
 case "$name" in
-  nested-k3s) namespace="k3k-$name" ;;
-  nested-vcluster) namespace="vcluster-$name" ;;
+  nested-k3s-42) namespace="k3k-$name" ;;
+  nested-vcluster-42) namespace="vcluster-$name" ;;
   *) namespace="ksail-$name" ;;
 esac
 sources='["192.0.2.0/24"]'
@@ -69,7 +69,8 @@ func runNestedGrantTrial(t *testing.T, mode string) (string, error) {
 	command.Dir = filepath.Join("..", "..")
 
 	command.Env = append(nestedCleanupEnvironment(t, dir, mode),
-		"DISTRIBUTIONS=Vanilla,K3s,VCluster,Talos", "HCLOUD_TOKEN=fixture-token", "TMPDIR="+dir)
+		"DISTRIBUTIONS=Vanilla,K3s,VCluster,Talos", "HOST_PROVIDER=Hetzner",
+		"HCLOUD_TOKEN=fixture-token", "TMPDIR="+dir)
 
 	output, err := command.CombinedOutput()
 

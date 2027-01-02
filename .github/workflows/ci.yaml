@@ -474,6 +474,10 @@ jobs:
               - '.github/workflows/ci.yaml'
             hetzner-cleanup-script:
               - '.github/actions/cleanup-hetzner/**'
+              - '.github/actions/ksail-system-test/action.yaml'
+              - '.github/actions/ksail-system-test/verify-hetzner-csi-storage*.sh'
+              - '.github/actions/ksail-test-kubernetes-provider/action.yaml'
+              - '.github/scripts/nested-provider-grant-check.test.sh'
               - '.github/scripts/verify-hetzner-absence.sh'
               - '.github/scripts/verify-hetzner-absence.test.sh'
               - '.github/scripts/report-failed-hetzner-cleanup.sh'
@@ -481,6 +485,7 @@ jobs:
               - '.github/scripts/verify-nested-api-grant.sh'
               - '.github/scripts/verify-nested-api-grant.test.sh'
               - '.github/workflows/verify-hetzner-absence.yaml'
+              - '.github/workflows/system-test-hetzner.yaml'
               - '.github/workflows/ci.yaml'
             gitops-assert-scripts:
               - '.github/scripts/assert-gitops-deployed.sh'
@@ -755,6 +760,10 @@ jobs:
           bash .github/scripts/verify-hetzner-absence.test.sh
           shellcheck .github/scripts/verify-nested-api-grant.sh .github/scripts/verify-nested-api-grant.test.sh
           bash .github/scripts/verify-nested-api-grant.test.sh
+          shellcheck .github/scripts/nested-provider-grant-check.test.sh
+          bash .github/scripts/nested-provider-grant-check.test.sh
+          shellcheck .github/actions/ksail-system-test/verify-hetzner-csi-storage*.sh
+          bash .github/actions/ksail-system-test/verify-hetzner-csi-storage.test.sh
 
       - name: 📣 Verify a failed cleanup is reported once, without names
         run: |

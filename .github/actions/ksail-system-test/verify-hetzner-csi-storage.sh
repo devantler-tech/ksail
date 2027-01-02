@@ -14,21 +14,27 @@ claim_name=ksail-csi-smoke
 claim="pvc/$claim_name"
 volume=''
 
-list_trial_volumes() {
-	local selector="managed-by=csi-driver,pvc-namespace=$namespace,pvc-name=$claim_name"
+list_csi_volumes() {
+	local claim_namespace="$1" claim_name_filter="${2:-}"
+	local selector="managed-by=csi-driver,pvc-namespace=$claim_namespace"
+	if [[ -n "$claim_name_filter" ]]; then
+		selector+=",pvc-name=$claim_name_filter"
+	fi
 
 	# The CSI provisioner places claim metadata on the cloud volume during creation.
 	# Those labels and the immutable volume ID survive loss of the Kubernetes API.
 	timeout --kill-after=5s 20s hcloud volume list -o json -l "$selector" 2>/dev/null |
-		jq -ces --arg ns "$namespace" --arg claim "$claim_name" '
+		jq -ces --arg ns "$claim_namespace" --arg claim "$claim_name_filter" '
       if length != 1 then error("invalid volume inventory") else .[0] end |
       if type == "array" and (unique_by(.id) | length) == length and all(.[];
         (.id | type == "number" and floor == . and . > 0 and . <= 9007199254740991) and
         .labels["managed-by"] == "csi-driver" and
-        .labels["pvc-namespace"] == $ns and .labels["pvc-name"] == $claim and
+        .labels["pvc-namespace"] == $ns and
+        (.labels["pvc-name"] | type == "string" and length > 0) and
+        ($claim == "" or .labels["pvc-name"] == $claim) and
         .name == .labels["pv-name"] and
         (.name | test("^pvc-[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$")) and
-        has("server")
+        (has("server") and (.server == null or (.server | type == "number")))
       ) then . else error("unverified volume ownership") end
     ' 2>/dev/null
 }
@@ -36,7 +42,7 @@ list_trial_volumes() {
 reclaim_trial_volumes() {
 	: "${HCLOUD_TOKEN:?Hetzner CI project credential is required}"
 	local inventory detached_ids id
-	if ! inventory=$(list_trial_volumes); then
+	if ! inventory=$(list_csi_volumes "$namespace" "$claim_name"); then
 		echo 'Cannot verify the disposable CSI volume inventory.' >&2
 		return 1
 	fi
@@ -54,7 +60,7 @@ reclaim_trial_volumes() {
 				echo 'Volume deletion was not acknowledged. Checking provider inventory.' >&2
 			fi
 		done <<<"$detached_ids"
-		if ! inventory=$(list_trial_volumes) || [[ "$inventory" != '[]' ]]; then
+		if ! inventory=$(list_csi_volumes "$namespace" "$claim_name") || [[ "$inventory" != '[]' ]]; then
 			echo 'Cannot prove that every disposable CSI volume was reclaimed.' >&2
 			return 1
 		fi
@@ -62,14 +68,52 @@ reclaim_trial_volumes() {
 	echo 'Hetzner verified that the disposable CSI volumes are absent.'
 }
 
+reclaim_nested_namespace() {
+	local claim_namespace="$1" attempt inventory detached_ids id
+	for attempt in {1..5}; do
+		if ! inventory=$(list_csi_volumes "$claim_namespace"); then
+			echo "Cannot verify the nested CSI volume inventory for $claim_namespace." >&2
+			return 1
+		fi
+		[[ "$inventory" != '[]' ]] || return 0
+		# The final read proves absence independently of the delete response.
+		[[ "$attempt" -lt 5 ]] || break
+		detached_ids=$(jq -r '.[] | select(.server == null) | .id' <<<"$inventory")
+		while IFS= read -r id; do
+			[[ -n "$id" ]] || continue
+			if ! timeout --kill-after=5s 20s hcloud volume delete "$id" >/dev/null 2>&1; then
+				echo 'Nested volume deletion was not acknowledged. Checking provider inventory.' >&2
+			fi
+		done <<<"$detached_ids"
+		sleep 5
+	done
+	echo "Cannot prove that every nested CSI volume for $claim_namespace was reclaimed." >&2
+	return 1
+}
+
+reclaim_nested_volumes() {
+	: "${HCLOUD_TOKEN:?Hetzner CI project credential is required}"
+	local claim_namespace result=0
+	# These are the four namespaces created by the scheduled and dispatch nested suites.
+	for claim_namespace in "ksail-nested-vanilla-$run_id" "k3k-nested-k3s-$run_id" \
+		"vcluster-nested-vcluster-$run_id" "ksail-nested-talos-$run_id"; do
+		reclaim_nested_namespace "$claim_namespace" || result=1
+	done
+	return "$result"
+}
+
 case "${1:-verify}" in
 cleanup)
 	reclaim_trial_volumes
 	exit
 	;;
+cleanup-nested)
+	reclaim_nested_volumes
+	exit
+	;;
 verify) ;;
 *)
-	echo 'Expected verify or cleanup.' >&2
+	echo 'Expected verify, cleanup or cleanup-nested.' >&2
 	exit 2
 	;;
 esac
