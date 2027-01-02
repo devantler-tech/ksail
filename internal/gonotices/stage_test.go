@@ -10,6 +10,9 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+const stageSourceAttribution = "// Attribution required: Credit the Example Contributors.\n" +
+	"// Include this credit with binary distributions.\n"
+
 func TestStageRetainsExactPayloadAndReleaseBinding(t *testing.T) {
 	t.Parallel()
 	input, actual, release, payload := stageInputFixture(t)
@@ -20,14 +23,21 @@ func TestStageRetainsExactPayloadAndReleaseBinding(t *testing.T) {
 	expectedBinding, err := gonotices.Binding(release, payload)
 	require.NoError(t, err)
 
-	for name, expected := range map[string][]byte{
-		"THIRD_PARTY_NOTICES.txt": payload.Text,
-		"manifest.json":           payload.Manifest,
-		"release.txt":             expectedBinding,
-	} {
-		actual := readNoticeFixture(t, input.Root, filepath.Join(directory, name))
-		require.Equal(t, expected, actual)
+	staged := gonotices.Payload{
+		Text:     readNoticeFixture(t, input.Root, filepath.Join(directory, "THIRD_PARTY_NOTICES.txt")),
+		Manifest: readNoticeFixture(t, input.Root, filepath.Join(directory, "manifest.json")),
 	}
+	require.Contains(t, string(staged.Text), stageSourceAttribution)
+	require.Equal(t, payload, staged)
+	require.Equal(
+		t,
+		expectedBinding,
+		readNoticeFixture(t, input.Root, filepath.Join(directory, "release.txt")),
+	)
+
+	fixture := recipientArchiveFixtures()[1]
+	archive := writeRecipientArchive(t, fixture, recipientEntries(fixture, release, staged))
+	require.NoError(t, gonotices.VerifyArchive(archive, release, payload))
 }
 
 func TestPrepareRefusesChangedActualBuildInputs(t *testing.T) {
@@ -122,7 +132,13 @@ func stageInputFixture(
 	t *testing.T,
 ) (gonotices.Input, gonotices.Toolchain, gonotices.Release, gonotices.Payload) {
 	t.Helper()
-	input, _ := noticeInputFixture(t)
+	input, componentDir := noticeInputFixture(t)
+	writeNoticeFixture(
+		t,
+		componentDir,
+		"source.go",
+		"// Copyright 2025 Selected Authors\n\n"+stageSourceAttribution+"\npackage component\n",
+	)
 	goRoot := filepath.Join(input.Root, "toolchain")
 	writeNoticeFixture(
 		t,

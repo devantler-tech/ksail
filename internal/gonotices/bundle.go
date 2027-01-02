@@ -1122,9 +1122,14 @@ func uncommentedHeader(code string, block bool) (string, bool) {
 func relevantSourceNotice(group []byte) bool {
 	for line := range strings.SplitSeq(string(group), "\n") {
 		line = strings.ToLower(strings.TrimLeft(line, " /*\t"))
+		if strings.TrimSpace(line) == "attribution required" {
+			return true
+		}
+
 		for _, prefix := range []string{
 			"copyright ", "copyright(", "copyright\t", "copyright:", "©",
 			"spdx-license-identifier:", "spdx-filecopyrighttext:",
+			"attribution:", "attribution required:", "attribution required ", "required attribution:",
 		} {
 			if strings.HasPrefix(line, prefix) {
 				return true
