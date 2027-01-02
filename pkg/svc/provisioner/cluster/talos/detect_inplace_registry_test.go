@@ -176,7 +176,11 @@ func TestBuildDesiredNodeConfig_UsesASignInDeclaredWithANewMirror(t *testing.T) 
 
 			desiredMirrors := desired.RegistryMirrorConfigs()
 			assert.Contains(t, desiredMirrors, patchedRegistryHost)
-			assert.Equal(t, runningMirrors[mirroredRegistryHost], desiredMirrors[mirroredRegistryHost])
+			assert.Equal(
+				t,
+				runningMirrors[mirroredRegistryHost],
+				desiredMirrors[mirroredRegistryHost],
+			)
 
 			diff, err := talosprovisioner.MachineConfigDiffForTest(running, desired)
 			require.NoError(t, err)

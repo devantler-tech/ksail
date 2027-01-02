@@ -745,6 +745,7 @@ func graftMachineRegistries(desired, running *v1alpha1.RegistriesConfig) {
 
 	if desired.RegistryMirrors == nil {
 		desired.RegistryMirrors = running.RegistryMirrors
+
 		return
 	}
 
