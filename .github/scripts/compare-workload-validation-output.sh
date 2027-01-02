@@ -80,6 +80,25 @@ report_comparison() {
 	esac
 }
 
+report_unmatched_stdout_lines() {
+	local left="$1" right="$2" label="$3" counts
+
+	# A non-progress line can interrupt a stage and leave its task order unsorted.
+	# Count unmatched rows separately so a task order difference can be distinguished
+	# from a change in the task rows themselves, without printing either capture.
+	counts=$(comm --check-order -23 -- "$left" "$right" 2>/dev/null | awk '
+		/^✔ [a-zA-Z0-9_.\/-]+ inspected$/ { inspection++; next }
+		/^✔ [0-9]+ (kustomizations|files) (inspected|validated)$/ { totals++; next }
+		/^✔ / { other_success++; next }
+		{ other++ }
+		END {
+			printf "inspection tasks=%d, stage totals=%d, other success rows=%d, other lines=%d",
+				inspection, totals, other_success, other
+		}
+	' 2>/dev/null) || return 1
+	printf 'Unmatched %s stdout lines (%s).\n' "$label" "$counts"
+}
+
 report_line_multisets() {
 	local stream="$1" peer="$2" description="$3"
 	local baseline_lines="$scratch/baseline.lines" peer_lines="$scratch/peer.lines"
@@ -88,6 +107,13 @@ report_line_multisets() {
 	if sort -T "$scratch" -- "$scratch/baseline.$stream" >"$baseline_lines" 2>/dev/null &&
 		sort -T "$scratch" -- "$scratch/$peer.$stream" >"$peer_lines" 2>/dev/null; then
 		report_comparison "Baseline and $description $stream line multisets" "$baseline_lines" "$peer_lines"
+		if [[ "$stream" == stdout && "$peer" == baseline-replay ]] &&
+			! cmp -s -- "$baseline_lines" "$peer_lines"; then
+			if ! report_unmatched_stdout_lines "$baseline_lines" "$peer_lines" baseline ||
+				! report_unmatched_stdout_lines "$peer_lines" "$baseline_lines" 'baseline replay'; then
+				printf 'Could not count unmatched stdout lines for cold replay.\n'
+			fi
+		fi
 	else
 		printf 'Baseline and %s %s line multisets could not be compared.\n' "$description" "$stream"
 	fi

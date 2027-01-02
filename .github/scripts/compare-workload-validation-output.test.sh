@@ -80,8 +80,8 @@ run_case candidate-mismatch 1 private-fixture-original private-fixture-original 
 	'First differing normalized stdout record for baseline and candidate: 1 (other vs other).'
 
 progress() {
-	printf '%s\n' '🔨 Inspecting kustomization inputs...' "✔ private-fixture-$1 inspected" \
-		"✔ private-fixture-$2 inspected" '✔ 2 kustomizations inspected'
+	printf '%s\n' '🔨 Inspecting kustomization inputs...' "✔ private-fixture-dir/$1 inspected" \
+		"✔ private-fixture-dir/$2 inspected" '✔ 2 kustomizations inspected'
 }
 
 run_case reordered-progress 0 "$(progress first second)" "$(progress second first)" "$(progress second first)" \
@@ -91,7 +91,17 @@ run_case reordered-progress 0 "$(progress first second)" "$(progress second firs
 
 run_case changed-progress-task 1 "$(progress first second)" "$(progress third second)" "$(progress first second)"$'\nprivate-fixture-extra' \
 	'Baseline and replay stdout line multisets differ.' \
+	'Unmatched baseline stdout lines (inspection tasks=1, stage totals=0, other success rows=0, other lines=0).' \
+	'Unmatched baseline replay stdout lines (inspection tasks=1, stage totals=0, other success rows=0, other lines=0).' \
 	'First differing normalized stdout record for baseline and baseline replay: 2 (completion vs completion).' \
 	'Progress stage at the difference: kustomization input inspection vs kustomization input inspection.'
 
-printf '%s\n' 'PASS: cold replay mismatch, candidate mismatch, equivalent reordered progress, and changed progress task'
+replay_with_interleaved_output=$(printf '%s\n' '🔨 Inspecting kustomization inputs...' \
+	'✔ private-fixture-dir/second inspected' '✔ private-fixture-dir/first inspected' \
+	'private-fixture-interleaved-output' '✔ 2 kustomizations inspected')
+run_case interleaved-stdout-line 1 "$(progress first second)" "$replay_with_interleaved_output" "$(progress second first)" \
+	'Unmatched baseline stdout lines (inspection tasks=0, stage totals=0, other success rows=0, other lines=0).' \
+	'Unmatched baseline replay stdout lines (inspection tasks=0, stage totals=0, other success rows=0, other lines=1).' \
+	'First differing normalized stdout record for baseline and baseline replay: 2 (completion vs completion).'
+
+printf '%s\n' 'PASS: cold replay mismatch, candidate mismatch, equivalent reordered progress, changed progress task, and interleaved output'
