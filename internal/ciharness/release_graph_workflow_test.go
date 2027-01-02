@@ -173,8 +173,11 @@ func TestReleaseGraphNoticeCandidateIsReadOnlyAndHeadBound(t *testing.T) {
 	assert.False(t, audit.ContinueOnError)
 
 	upload := findHarnessStep(t, job.Steps, "📤 Preserve candidate Go notices")
-	assert.Equal(t, "${{ always() && steps.audit.outcome == 'failure' && steps.notice-candidate.outputs.enabled == '1' }}", upload.If)
-	assert.Equal(t, "go-notices-candidate-${{ github.event.pull_request.head.sha }}-${{ github.run_attempt }}", upload.With["name"])
+	wantUploadCondition := "${{ always() && steps.audit.outcome == 'failure' && " +
+		"steps.notice-candidate.outputs.enabled == '1' }}"
+	wantArtifactName := "go-notices-candidate-${{ github.event.pull_request.head.sha }}-${{ github.run_attempt }}"
+	assert.Equal(t, wantUploadCondition, upload.If)
+	assert.Equal(t, wantArtifactName, upload.With["name"])
 	assert.Equal(t, true, upload.With["include-hidden-files"], "the notice receipt is under .github")
 	assert.Equal(t, []string{
 		"${{ runner.temp }}/ksail-go-licenses/notice-candidate/.github/go-notice-receipts.json",
@@ -188,19 +191,32 @@ func TestReleaseGraphNoticeCandidateSelectsExactTrustedAuthors(t *testing.T) {
 	workflow := readCIWorkflow(t, ".github/workflows/ci.yaml")
 	job := workflow.Jobs["release-graph-audit"]
 	selection := findHarnessStep(t, job.Steps, "Select candidate Go notice evidence")
-	assert.Equal(t, "github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository", selection.If)
+	wantSelectionCondition := "github.event_name == 'pull_request' && " +
+		"github.event.pull_request.head.repo.full_name == github.repository"
+	assert.Equal(t, wantSelectionCondition, selection.If)
 	assert.Equal(t, "${{ github.event.pull_request.user.login }}", selection.Env["PR_AUTHOR"])
+	const expectedScript = `case "$PR_AUTHOR" in
+  devantler|'botantler-1[bot]'|'botantler-2[bot]')
+    printf 'enabled=1\n' >> "$GITHUB_OUTPUT"
+    ;;
+esac`
+	require.Equal(t, expectedScript, strings.TrimSpace(selection.Run))
 
 	for actor, enabled := range map[string]bool{
 		"devantler": true, "botantler-1[bot]": true, "botantler-2[bot]": true,
 		"Botantler-1[bot]": false, "botantler-2": false, "dependabot[bot]": false, "": false,
 	} {
-		output := filepath.Join(t.TempDir(), "output")
-		command := exec.CommandContext(t.Context(), "bash", "-e", "-c", selection.Run)
+		directory, err := os.OpenRoot(t.TempDir())
+		require.NoError(t, err)
+		t.Cleanup(func() { require.NoError(t, directory.Close()) })
+
+		output := filepath.Join(directory.Name(), "output")
+		command := exec.CommandContext(t.Context(), "bash", "-e")
+		command.Stdin = strings.NewReader(selection.Run)
 		command.Env = []string{"GITHUB_OUTPUT=" + output, "PR_AUTHOR=" + actor}
 		result, err := command.CombinedOutput()
 		require.NoErrorf(t, err, "selection for %q: %s", actor, result)
-		actual, err := os.ReadFile(output) //nolint:gosec // test-owned temporary file.
+		actual, err := directory.ReadFile("output")
 		if !enabled {
 			require.ErrorIsf(t, err, os.ErrNotExist, "unexpected candidate output for %q", actor)
 

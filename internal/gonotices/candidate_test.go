@@ -43,9 +43,7 @@ func TestPreserveCandidatePublishesCompleteSetWithoutWritingSource(t *testing.T)
 			}
 
 			require.NoError(t, gonotices.VerifyReceipt(candidate, payloads))
-			actual, err := os.ReadFile(staleFile)
-			require.NoError(t, err)
-			require.Equal(t, stale, actual)
+			require.Equal(t, stale, readNoticeFixture(t, source, stalePath))
 		})
 	}
 }
