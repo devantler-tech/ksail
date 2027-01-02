@@ -50,6 +50,8 @@ var (
 	// ErrFloatingIPNotOwned indicates a floating IP with the cluster's conventional name exists
 	// but is not ksail-owned, so the cluster must not adopt (or ever release) it.
 	ErrFloatingIPNotOwned = errors.New("floating IP exists but is not ksail-owned")
+	// ErrNetworkServersAttached means removing the network would detach surviving servers.
+	ErrNetworkServersAttached = errors.New("servers still attached")
 )
 
 // errorCodeUnavailable is the code Hetzner sends with "service temporarily unavailable".
