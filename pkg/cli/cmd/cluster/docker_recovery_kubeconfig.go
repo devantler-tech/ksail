@@ -70,6 +70,7 @@ func useDockerRecoveryEndpoint(
 
 	for _, endpoint := range endpoints {
 		config.Host = endpoint
+
 		probeErr := verifyDockerRecoveryEndpoint(ctx, config)
 		if probeErr != nil {
 			err = probeErr
