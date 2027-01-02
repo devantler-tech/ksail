@@ -10,7 +10,7 @@ fail() {
 [[ ${GITHUB_ACTIONS:-} == true && ${RUNNER_ENVIRONMENT:-} == github-hosted ]] ||
 	fail 'The offline Docker Hub fixture only runs on a GitHub-hosted CI runner.'
 
-[[ $# == 3 && ( $1 == deny || $1 == restore ) ]] ||
+[[ $# == 3 && ($1 == deny || $1 == restore) ]] ||
 	fail 'Usage: offline-docker-hub.sh deny|restore UPSTREAM_URL CONTAINER_NAME'
 
 operation=$1
@@ -43,23 +43,8 @@ node_labels=$(docker inspect --type container --format \
 	'{{index .Config.Labels "io.x-k8s.kind.cluster"}} {{index .Config.Labels "io.x-k8s.kind.role"}}' "$node")
 [[ $node_labels == "$cluster control-plane" ]] || fail "$node is not the fixture control plane."
 
-certs_dir=/etc/containerd/certs.d
-if ! docker exec "$node" containerd config dump | awk -v expected="$certs_dir" '
-	/^[[:space:]]*\[/ {
-		registry = ($0 ~ /io[.]containerd[.]cri[.]v1[.]images.*[.]registry\]$/ ||
-		            $0 ~ /io[.]containerd[.]grpc[.]v1[.]cri.*[.]registry\]$/)
-	}
-	registry && /^[[:space:]]*config_path[[:space:]]*=/ {
-		value = $0
-		sub(/^[^=]*=[[:space:]]*/, "", value)
-		if (value == "\"" expected "\"" || value == "\047" expected "\047") found = 1
-	}
-	END { exit !found }
-'; then
-	fail 'The Kind CRI registry does not use the fixture hosts directory.'
-fi
-
-hosts=$(docker exec "$node" cat "$certs_dir/docker.io/hosts.toml")
+# Export repair passes this hosts directory directly to ctr.
+hosts=$(docker exec "$node" cat /etc/containerd/certs.d/docker.io/hosts.toml)
 mapfile -t routing < <(sed '/^[[:space:]]*$/d' <<<"$hosts")
 [[ ${routing[0]:-} == "server = \"$upstream\"" ]] ||
 	fail 'The Docker Hub fallback in Kind hosts.toml must match the synthetic upstream.'

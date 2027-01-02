@@ -28,29 +28,15 @@ inspect)
 	esac
 	;;
 exec)
-	[[ "$2" == warm-mirror-export-control-plane ]]
-	case "$3" in
-	containerd)
-		[[ $# == 5 && "$4 $5" == 'config dump' ]]
-		path=/etc/containerd/certs.d
-		if [[ $FIXTURE_CASE == inactive ]]; then
-			path=/opt/unrelated-certs
-		fi
-		printf '[plugins."io.containerd.cri.v1.images".registry]\n  config_path = %s\n' "'$path'"
-		;;
-	cat)
-		[[ $# == 4 && "$4" == /etc/containerd/certs.d/docker.io/hosts.toml ]]
-		server=$FIXTURE_UPSTREAM
-		if [[ $FIXTURE_CASE == remote ]]; then
-			server='https://registry-1.docker.io'
-		fi
-		printf 'server = "%s"\n\n' "$server"
-		if [[ $FIXTURE_CASE != missing ]]; then
-			printf '[host."http://warm-mirror-export-docker.io:5000"]\n  capabilities = ["pull", "resolve"]\n'
-		fi
-		;;
-	*) exit 99 ;;
-	esac
+	[[ $# == 4 && "$2" == warm-mirror-export-control-plane && $3 == cat && "$4" == /etc/containerd/certs.d/docker.io/hosts.toml ]]
+	server=$FIXTURE_UPSTREAM
+	if [[ $FIXTURE_CASE == remote ]]; then
+		server='https://registry-1.docker.io'
+	fi
+	printf 'server = "%s"\n\n' "$server"
+	if [[ $FIXTURE_CASE != missing ]]; then
+		printf '[host."http://warm-mirror-export-docker.io:5000"]\n  capabilities = ["pull", "resolve"]\n'
+	fi
 	;;
 port)
 	[[ $# == 3 && "$2 $3" == "$FIXTURE_CONTAINER 5000/tcp" && $(<"$FIXTURE_STATE") == running ]]
@@ -134,7 +120,6 @@ test ! -s "$FIXTURE_CALLS"
 reject 'fixture container for this run attempt' deny "$FIXTURE_UPSTREAM" ksail-docker-hub-offline-17-1
 test ! -s "$FIXTURE_CALLS"
 
-FIXTURE_CASE=inactive reject 'does not use the fixture hosts directory' deny "$FIXTURE_UPSTREAM" "$FIXTURE_CONTAINER"
 FIXTURE_CASE=remote reject 'fallback in Kind hosts.toml must match' deny "$FIXTURE_UPSTREAM" "$FIXTURE_CONTAINER"
 FIXTURE_CASE=missing reject 'Expected one Docker Hub mirror table' deny "$FIXTURE_UPSTREAM" "$FIXTURE_CONTAINER"
 [[ $(<"$FIXTURE_STATE") == running ]]
