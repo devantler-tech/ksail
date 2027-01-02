@@ -148,6 +148,7 @@ func scaleDockerClient(
 	for _, name := range nodes {
 		index, err := strconv.Atoi(name[strings.LastIndexByte(name, '-')+1:])
 		require.NoError(t, err)
+
 		existing = append(existing, container.Summary{
 			ID: name, Names: []string{"/scale-cluster-" + name},
 			NetworkSettings: &container.NetworkSettingsSummary{
@@ -222,6 +223,7 @@ func dockerEtcdFixtureForNodes(t *testing.T, nodes []string) *dockerEtcdFixture 
 	t.Helper()
 
 	fixture := &dockerEtcdFixture{leader: 1}
+
 	for i, name := range nodes {
 		slot, err := strconv.Atoi(name[strings.LastIndexByte(name, '-')+1:])
 		require.NoError(t, err)
@@ -264,7 +266,10 @@ func TestAddDockerNodes_ControlPlane_ReclaimsMissingSlot(t *testing.T) {
 
 			fixture := dockerEtcdFixtureForNodes(t, testCase.nodes)
 			result := clusterupdate.NewEmptyUpdateResult()
-			provisioner := newScaleProvisioner(t, client).WithDockerEtcdClientFactoryForTest(fixture.open)
+			provisioner := newScaleProvisioner(
+				t,
+				client,
+			).WithDockerEtcdClientFactoryForTest(fixture.open)
 			err := provisioner.AddDockerNodesForTest(
 				t.Context(), "scale-cluster", talosprovisioner.RoleControlPlane, 1, result,
 			)

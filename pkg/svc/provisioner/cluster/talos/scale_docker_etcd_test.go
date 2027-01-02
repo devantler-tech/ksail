@@ -46,7 +46,9 @@ func (peer dockerEtcdTestPeer) EtcdMemberList(
 		members = peer.fixture.editView(peer.id, members)
 	}
 
-	return &machineapi.EtcdMemberListResponse{Messages: []*machineapi.EtcdMembers{{Members: members}}}, nil
+	return &machineapi.EtcdMemberListResponse{
+		Messages: []*machineapi.EtcdMembers{{Members: members}},
+	}, nil
 }
 
 func (peer dockerEtcdTestPeer) EtcdStatus(
@@ -73,9 +75,12 @@ func (peer dockerEtcdTestPeer) EtcdRemoveMemberByID(
 		return peer.fixture.remove(memberID)
 	}
 
-	peer.fixture.members = slices.DeleteFunc(peer.fixture.members, func(member *machineapi.EtcdMember) bool {
-		return member.GetId() == memberID
-	})
+	peer.fixture.members = slices.DeleteFunc(
+		peer.fixture.members,
+		func(member *machineapi.EtcdMember) bool {
+			return member.GetId() == memberID
+		},
+	)
 
 	return nil
 }
@@ -135,15 +140,21 @@ func TestAddDockerControlPlaneReconcilesStaleEtcdSlot(t *testing.T) {
 		Return(dockerEtcdRecoveryNetwork(), nil).Once()
 
 	fixture := dockerEtcdRecoveryFixture()
+
 	client.EXPECT().ContainerCreate(
 		mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything, "scale-cluster-controlplane-1",
 	).
 		Run(func(context.Context, *container.Config, *container.HostConfig, *network.NetworkingConfig,
-			*ocispec.Platform, string) {
+			*ocispec.Platform, string,
+		) {
 			assert.Equal(t, []uint64{1}, fixture.removed)
 			assert.Len(t, fixture.members, 2)
-		}).Return(container.CreateResponse{ID: "replacement-id"}, nil).Once()
-	client.EXPECT().ContainerStart(mock.Anything, "replacement-id", container.StartOptions{}).Return(nil).Once()
+		}).
+		Return(container.CreateResponse{ID: "replacement-id"}, nil).Once()
+	client.EXPECT().
+		ContainerStart(mock.Anything, "replacement-id", container.StartOptions{}).
+		Return(nil).
+		Once()
 
 	result := clusterupdate.NewEmptyUpdateResult()
 	provisioner := newScaleProvisioner(t, client).WithDockerEtcdClientFactoryForTest(fixture.open)
@@ -197,19 +208,27 @@ func TestAddDockerControlPlaneRefusesUnprovenEtcdRecovery(t *testing.T) {
 			t.Parallel()
 
 			client := scaleDockerClient(
-				t, map[string]string{"scale-cluster": "10.5.3.0/24"}, "control-plane-2", "control-plane-3",
+				t,
+				map[string]string{"scale-cluster": "10.5.3.0/24"},
+				"control-plane-2",
+				"control-plane-3",
 			)
 			observedNetwork := dockerEtcdRecoveryNetwork()
 			fixture := dockerEtcdRecoveryFixture()
 			testCase.change(fixture, &observedNetwork)
 
 			if testCase.inspects {
-				client.EXPECT().NetworkInspect(mock.Anything, "scale-cluster", network.InspectOptions{}).
-					Return(observedNetwork, nil).Once()
+				client.EXPECT().
+					NetworkInspect(mock.Anything, "scale-cluster", network.InspectOptions{}).
+					Return(observedNetwork, nil).
+					Once()
 			}
 
 			result := clusterupdate.NewEmptyUpdateResult()
-			provisioner := newScaleProvisioner(t, client).WithDockerEtcdClientFactoryForTest(fixture.open)
+			provisioner := newScaleProvisioner(
+				t,
+				client,
+			).WithDockerEtcdClientFactoryForTest(fixture.open)
 
 			err := provisioner.AddDockerNodesForTest(
 				t.Context(), "scale-cluster", talosprovisioner.RoleControlPlane, 1, result,

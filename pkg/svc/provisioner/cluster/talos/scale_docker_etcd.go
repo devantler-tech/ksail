@@ -30,7 +30,10 @@ type dockerEtcdClient interface {
 	) error
 }
 
-func (p *Provisioner) openDockerEtcdClient(ctx context.Context, address string) (dockerEtcdClient, error) {
+func (p *Provisioner) openDockerEtcdClient(
+	ctx context.Context,
+	address string,
+) (dockerEtcdClient, error) {
 	if p.dockerEtcdClientFactory != nil {
 		return p.dockerEtcdClientFactory(ctx, address)
 	}
@@ -92,7 +95,10 @@ func (p *Provisioner) reconcileDockerEtcdSlots(
 	return nil
 }
 
-func dockerEtcdSurvivorAddresses(clusterName string, existing []container.Summary) ([]string, error) {
+func dockerEtcdSurvivorAddresses(
+	clusterName string,
+	existing []container.Summary,
+) ([]string, error) {
 	addresses := make([]string, 0, len(existing))
 
 	for _, node := range existing {
@@ -109,6 +115,7 @@ func dockerEtcdSurvivorAddresses(clusterName string, existing []container.Summar
 
 type dockerEtcdSlot struct {
 	nodeSpec
+
 	memberID uint64
 }
 
@@ -133,12 +140,18 @@ func dockerEtcdRecoveryTarget(
 
 	view := observation.Views[0]
 	if len(view.Members) != survivorCount+1 {
-		return dockerEtcdSlot{}, fmt.Errorf("%w: a Docker etcd voter is missing from the surviving inventory",
-			ErrEtcdQuorumUnproven)
+		return dockerEtcdSlot{}, fmt.Errorf(
+			"%w: a Docker etcd voter is missing from the surviving inventory",
+			ErrEtcdQuorumUnproven,
+		)
 	}
 
 	if view.Status.GetLeader() == target.memberID {
-		return dockerEtcdSlot{}, fmt.Errorf("%w: %q is still reported as leader", ErrEtcdQuorumUnproven, target.name)
+		return dockerEtcdSlot{}, fmt.Errorf(
+			"%w: %q is still reported as leader",
+			ErrEtcdQuorumUnproven,
+			target.name,
+		)
 	}
 
 	return target, nil
@@ -157,7 +170,10 @@ func dockerEtcdReplacementTarget(
 	}
 
 	if len(membership) == 0 {
-		return target, fmt.Errorf("%w: Docker etcd reports no members", ErrEtcdObservationIncomplete)
+		return target, fmt.Errorf(
+			"%w: Docker etcd reports no members",
+			ErrEtcdObservationIncomplete,
+		)
 	}
 
 	err = validateDockerEtcdPeerAddresses(observation.Views)
@@ -176,8 +192,10 @@ func dockerEtcdReplacementTarget(
 		}
 
 		if target.memberID != 0 {
-			return dockerEtcdSlot{}, fmt.Errorf("%w: more than one Docker control-plane slot needs recovery",
-				ErrEtcdQuorumUnproven)
+			return dockerEtcdSlot{}, fmt.Errorf(
+				"%w: more than one Docker control-plane slot needs recovery",
+				ErrEtcdQuorumUnproven,
+			)
 		}
 
 		target = dockerEtcdSlot{nodeSpec: spec, memberID: member}
@@ -204,7 +222,11 @@ func validateDockerEtcdPeerAddresses(views []etcdMemberView) error {
 
 // Every survivor must agree on both the slot identity and the member ID. Either
 // a peer address or a hostname alone could identify a different, live machine.
-func dockerEtcdSlotMember(clusterName string, spec nodeSpec, views []etcdMemberView) (uint64, error) {
+func dockerEtcdSlotMember(
+	clusterName string,
+	spec nodeSpec,
+	views []etcdMemberView,
+) (uint64, error) {
 	suffix := strings.TrimPrefix(spec.name, clusterName+"-controlplane-")
 	originalName := clusterName + "-" + RoleControlPlane + "-" + suffix
 	slotNames := []string{spec.name, originalName}
@@ -225,16 +247,24 @@ func dockerEtcdSlotMember(clusterName string, spec nodeSpec, views []etcdMemberV
 				continue
 			}
 
-			if !nameMatches || !slices.Equal(member.GetPeerUrls(), []string{expectedPeer}) || candidate != 0 {
-				return 0, fmt.Errorf("%w: etcd membership does not identify Docker slot %q uniquely",
-					ErrEtcdQuorumUnproven, spec.name)
+			if !nameMatches || !slices.Equal(member.GetPeerUrls(), []string{expectedPeer}) ||
+				candidate != 0 {
+				return 0, fmt.Errorf(
+					"%w: etcd membership does not identify Docker slot %q uniquely",
+					ErrEtcdQuorumUnproven,
+					spec.name,
+				)
 			}
 
 			candidate = member.GetId()
 		}
 
 		if index > 0 && candidate != agreed {
-			return 0, fmt.Errorf("%w: survivors disagree about Docker slot %q", ErrEtcdQuorumUnproven, spec.name)
+			return 0, fmt.Errorf(
+				"%w: survivors disagree about Docker slot %q",
+				ErrEtcdQuorumUnproven,
+				spec.name,
+			)
 		}
 
 		agreed = candidate
@@ -270,7 +300,11 @@ func (p *Provisioner) removeStaleDockerEtcdMember(
 
 	// Recheck Docker immediately before the single membership write. An
 	// attachment from any container can reserve the slot, regardless of labels.
-	observedNetwork, err := p.dockerClient.NetworkInspect(ctx, clusterName, network.InspectOptions{})
+	observedNetwork, err := p.dockerClient.NetworkInspect(
+		ctx,
+		clusterName,
+		network.InspectOptions{},
+	)
 	if err != nil {
 		return fmt.Errorf("inspect Docker recovery network: %w", err)
 	}
@@ -280,7 +314,10 @@ func (p *Provisioner) removeStaleDockerEtcdMember(
 		return err
 	}
 
-	err = client.EtcdRemoveMemberByID(ctx, &machineapi.EtcdRemoveMemberByIDRequest{MemberId: target.memberID})
+	err = client.EtcdRemoveMemberByID(
+		ctx,
+		&machineapi.EtcdRemoveMemberByIDRequest{MemberId: target.memberID},
+	)
 	if err != nil {
 		return fmt.Errorf("remove stale etcd member for Docker slot %q: %w", target.name, err)
 	}
@@ -295,14 +332,22 @@ func proveDockerEtcdSlotVacant(
 	observed network.Inspect,
 ) error {
 	if observed.Name != clusterName {
-		return fmt.Errorf("%w: inspected an unexpected Docker network", ErrEtcdObservationIncomplete)
+		return fmt.Errorf(
+			"%w: inspected an unexpected Docker network",
+			ErrEtcdObservationIncomplete,
+		)
 	}
 
 	for _, node := range existing {
 		attachment, found := observed.Containers[node.ID]
+
 		address, err := netip.ParsePrefix(attachment.IPv4Address)
-		if !found || err != nil || address.Addr().String() != node.NetworkSettings.Networks[clusterName].IPAddress {
-			return fmt.Errorf("%w: Docker control-plane attachments changed", ErrEtcdObservationIncomplete)
+		if !found || err != nil ||
+			address.Addr().String() != node.NetworkSettings.Networks[clusterName].IPAddress {
+			return fmt.Errorf(
+				"%w: Docker control-plane attachments changed",
+				ErrEtcdObservationIncomplete,
+			)
 		}
 	}
 
@@ -329,13 +374,17 @@ func verifyDockerEtcdRemoval(
 	}
 
 	want := slices.DeleteFunc(oldIDs, func(id uint64) bool { return id == removed })
+
 	got, err := consistentMembership(after.Views)
 	if err != nil {
 		return err
 	}
 
 	if !slices.Equal(got, want) {
-		return fmt.Errorf("%w: Docker etcd membership did not converge after removal", ErrEtcdQuorumUnproven)
+		return fmt.Errorf(
+			"%w: Docker etcd membership did not converge after removal",
+			ErrEtcdQuorumUnproven,
+		)
 	}
 
 	_, err = healthySurvivors(after.Views, got, removed)
@@ -350,7 +399,10 @@ func verifyDockerEtcdRemoval(
 
 	target, err := dockerEtcdReplacementTarget(clusterName, specs, after)
 	if err == nil && target.memberID != 0 {
-		return fmt.Errorf("%w: a Docker control-plane slot is still listed in etcd", ErrEtcdQuorumUnproven)
+		return fmt.Errorf(
+			"%w: a Docker control-plane slot is still listed in etcd",
+			ErrEtcdQuorumUnproven,
+		)
 	}
 
 	return err
