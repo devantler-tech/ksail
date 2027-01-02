@@ -331,27 +331,6 @@ func (p *Provisioner) detectRoleMachineConfigDrift(
 	return changes, nil
 }
 
-func machineConfigChangeReason(role string, settings []string) string {
-	reason := fmt.Sprintf(
-		"Talos machine config (patches) differs from running %s nodes; "+
-			"will be re-applied without reboot",
-		role,
-	)
-
-	registryChanged := slices.ContainsFunc(settings, func(setting string) bool {
-		return setting == "machine.registries" ||
-			strings.HasPrefix(setting, "machine.registries.") ||
-			strings.HasPrefix(setting, "RegistryAuthConfig[") ||
-			strings.HasPrefix(setting, "RegistryMirrorConfig[") ||
-			strings.HasPrefix(setting, "RegistryTLSConfig[")
-	})
-	if registryChanged {
-		reason += ". Registry changes may restart containerd on Talos 1.14 and newer"
-	}
-
-	return reason
-}
-
 // settingsAfterKubernetesUpgrade returns the settings that still differ once the pinned
 // Kubernetes version runs. A real update upgrades first and compares again, so a dry run
 // needs this to tell a changed patch from the upgrade itself. It returns nil when no other
@@ -1138,6 +1117,27 @@ func changedRegistrySecrets(oldConfig, newConfig talosconfig.Provider) string {
 	}
 
 	return lines.String()
+}
+
+func machineConfigChangeReason(role string, settings []string) string {
+	reason := fmt.Sprintf(
+		"Talos machine config (patches) differs from running %s nodes; "+
+			"will be re-applied without reboot",
+		role,
+	)
+
+	registryChanged := slices.ContainsFunc(settings, func(setting string) bool {
+		return setting == "machine.registries" ||
+			strings.HasPrefix(setting, "machine.registries.") ||
+			strings.HasPrefix(setting, "RegistryAuthConfig[") ||
+			strings.HasPrefix(setting, "RegistryMirrorConfig[") ||
+			strings.HasPrefix(setting, "RegistryTLSConfig[")
+	})
+	if registryChanged {
+		reason += ". Registry changes may restart containerd on Talos 1.14 and newer"
+	}
+
+	return reason
 }
 
 // logMachineConfigDrift prints the (already secret-redacted) diff so operators
