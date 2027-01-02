@@ -366,22 +366,31 @@ func (p *KubernetesProvisioner) cleanupNestedVCluster(
 	}
 
 	if len(releases) != 0 || namespaceUID == "" {
-		err = purgeUninstalledNestedVClusterHistory(ctx, host, helmConfig, release)
-		if err != nil {
-			return err
-		}
-
-		_, _ = fmt.Fprintf(
-			os.Stderr,
-			"warning: kept vCluster namespace %q. Check for remaining Service/%s and CoreDNS resources.\n",
-			namespace, kubernetesprovider.APIServiceName,
-		)
-
-		return nil
+		return cleanupRetainedVClusterNamespace(ctx, host, helmConfig, release)
 	}
 
 	// Namespace deletion also removes the CoreDNS objects managed separately from the chart.
 	return deleteNestedVClusterNamespace(ctx, host, namespace, namespaceUID)
+}
+
+func cleanupRetainedVClusterNamespace(
+	ctx context.Context,
+	host kubernetes.Interface,
+	helmConfig *helmaction.Configuration,
+	release *helmrelease.Release,
+) error {
+	err := purgeUninstalledNestedVClusterHistory(ctx, host, helmConfig, release)
+	if err != nil {
+		return err
+	}
+
+	_, _ = fmt.Fprintf(
+		os.Stderr,
+		"warning: kept vCluster namespace %q. Check for remaining Service/%s and CoreDNS resources.\n",
+		release.Namespace, kubernetesprovider.APIServiceName,
+	)
+
+	return nil
 }
 
 func deleteNestedVClusterPriorityClasses(
