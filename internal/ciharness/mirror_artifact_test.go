@@ -60,7 +60,7 @@ func TestMirrorRestoreReusesSuppliedCacheKey(t *testing.T) {
 	}
 
 	run("mirror-repair-key", "", "mirror-repair-key")
-	run("", "0123456789ab", "mirror-cache-v1-m7-0123456789ab-Linux-X64")
+	run("", "0123456789ab", "mirror-cache-v1-m8-0123456789ab-Linux-X64")
 }
 
 // TestMirrorCachePersistenceRequiresDefaultBranch checks reusable cache scope.
