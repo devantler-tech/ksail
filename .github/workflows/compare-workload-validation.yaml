@@ -1,0 +1,82 @@
+name: Compare workload validation
+
+on:
+  pull_request:
+    paths:
+      - .github/workflows/compare-workload-validation.yaml
+      - .github/scripts/compare-workload-validation-output.sh
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  compare:
+    if: github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    env:
+      CONTROL_REVISION: ${{ github.event.pull_request.head.sha || github.sha }}
+      # Use the first parent and the merge commit of the streaming validation change (#9710).
+      BASELINE_REVISION: c3873d1ebf52f9d4052efa21ac82b3fec3fabf0c
+      CANDIDATE_REVISION: 1f4776b6fd53298f157337b21c8bd9bf9d10f6fc
+      PLATFORM_REVISION: 1cc26eb3a351c63c237f1771bf73809291a06945
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Check out the comparison script
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.CONTROL_REVISION }}
+          path: control
+          persist-credentials: false
+
+      - name: Check out baseline KSail
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.BASELINE_REVISION }}
+          path: baseline
+          persist-credentials: false
+
+      - name: Check out candidate KSail
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.CANDIDATE_REVISION }}
+          path: candidate
+          persist-credentials: false
+
+      - name: Check out the public Platform workload
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: devantler-tech/platform
+          ref: ${{ env.PLATFORM_REVISION }}
+          path: platform
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: candidate/go.mod
+          cache: false
+
+      - name: Build and verify both revisions
+        run: |
+          set -euo pipefail
+          test "$(git -C control rev-parse --verify HEAD)" = "$CONTROL_REVISION"
+          test "$(git -C baseline rev-parse --verify HEAD)" = "$BASELINE_REVISION"
+          test "$(git -C candidate rev-parse --verify HEAD)" = "$CANDIDATE_REVISION"
+          test "$(git -C platform rev-parse --verify HEAD)" = "$PLATFORM_REVISION"
+          test "$(sed -n '/^go /p' baseline/go.mod)" = "$(sed -n '/^go /p' candidate/go.mod)"
+          binaries="$(mktemp -d "$RUNNER_TEMP/compare-ksail.XXXXXX")"
+          trap 'rm -r -- "$binaries"' EXIT
+          for revision in baseline candidate; do
+            printf 'Building %s KSail\n' "$revision"
+            (cd "$revision" && timeout --kill-after=10s 20m go build -o "$binaries/$revision" .)
+          done
+          {
+            printf 'Baseline: %s\nCandidate: %s\nPlatform: %s\n' \
+              "$BASELINE_REVISION" "$CANDIDATE_REVISION" "$PLATFORM_REVISION"
+            bash control/.github/scripts/compare-workload-validation-output.sh \
+              "$binaries/baseline" "$binaries/candidate" "$GITHUB_WORKSPACE/platform"
+          } | tee -a "$GITHUB_STEP_SUMMARY"
