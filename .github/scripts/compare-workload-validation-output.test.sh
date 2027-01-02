@@ -61,6 +61,9 @@ run_case() {
 		cat -- "$output" >&2
 		fail "$name exited with status $status, expected $expected_status"
 	fi
+	if ! grep -Eq '^Baseline replay peak RSS \(KiB\): [1-9][0-9]*, elapsed \(s\): [0-9]+\.[0-9]+$' "$output"; then
+		fail "$name did not report the baseline replay timing"
+	fi
 	for diagnostic; do
 		if ! grep -Fxq -- "$diagnostic" "$output"; then
 			cat -- "$output" >&2
@@ -76,7 +79,15 @@ run_case baseline-replay-mismatch 1 private-fixture-original private-fixture-cha
 
 run_case initial-exact-match-unstable-replay 1 private-fixture-original private-fixture-changed private-fixture-original \
 	'Baseline and replay stdout line multisets differ.' \
-	'Normalized baseline stdout differs on cold replay.'
+	'Normalized baseline stdout differs on cold replay.' \
+	'Baseline and candidate normalized stdout match, but the baseline is unstable.'
+
+run_case both-comparisons-differ 1 private-fixture-original private-fixture-replayed private-fixture-candidate \
+	'Unmatched candidate stdout lines (inspection tasks=0, stage totals=0, other success rows=0, notify-style rows=0, Kustomize-style deprecations=0, OCI pull-style rows=0, other lines=1).' \
+	'Normalized baseline stdout differs on cold replay.' \
+	'First differing normalized stdout record for baseline and baseline replay: 1 (other vs other).' \
+	'Baseline and candidate normalized stdout differ.' \
+	'First differing normalized stdout record for baseline and candidate: 1 (other vs other).'
 
 run_case repeatable-exact-match 0 private-fixture-original private-fixture-original private-fixture-original \
 	'Original and replay baseline stdout match.' \
