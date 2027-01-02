@@ -94,18 +94,14 @@ func (v *kustomizationValidator) collectFluxApplications(
 	parentCount := activeFluxParentCount(reached, deliveries)
 	// Folders are visited breadth-first, so the single parent of an unambiguous
 	// folder is visited before that folder. The root has no known parent values.
-	parents := map[string]fluxAdmissionParent{root: {sources: sources}}
+	parents := map[string]fluxAdmissionParent{root: {}}
 	offset := 0
 
 	for _, dir := range reached {
 		parent, knownChain := parents[dir]
-		if !knownChain {
-			parent.sources = sources
-		}
-
 		documents := written[dir]
 		rendered := v.renderForwardedFluxDocuments(dir, parent.values)
-		sourceView := forwardedFluxConfigMaps(parent.sources, offset, documents, rendered, parent.values)
+		sourceView := forwardedFluxConfigMaps(sources, parent, offset, documents, rendered)
 		offset += len(documents)
 
 		for target, kustomizations := range deliveries[dir].applies {
@@ -136,14 +132,19 @@ func (v *kustomizationValidator) collectFluxApplications(
 	return applications
 }
 
-// Replace only this folder's proven sources. The resulting view belongs to its
-// descendants, so visiting a sibling first cannot change that folder's values.
+// Use the cluster's declared sources unless the parent has resolved some of
+// them. Replace only this folder's proven sources so siblings stay independent.
 func forwardedFluxConfigMaps(
-	sources []map[string]any,
+	clusterSources []map[string]any,
+	parent fluxAdmissionParent,
 	offset int,
 	written, rendered []map[string]any,
-	parent map[string]string,
 ) []map[string]any {
+	sources := parent.sources
+	if sources == nil {
+		sources = clusterSources
+	}
+
 	if len(rendered) == 0 {
 		return sources
 	}
@@ -151,7 +152,7 @@ func forwardedFluxConfigMaps(
 	var resolved []map[string]any
 
 	for index, document := range written {
-		forwarded := forwardedFluxConfigMap(document, rendered, parent)
+		forwarded := forwardedFluxConfigMap(document, rendered, parent.values)
 		if forwarded == nil {
 			continue
 		}
