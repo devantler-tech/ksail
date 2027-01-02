@@ -268,25 +268,7 @@ func TestUpdateCommandDryRunEnvironmentTarget(t *testing.T) {
 			provisioner := pinnedUpgraderFake()
 
 			stdout, stderr, err := executeUpdateCommandIn(t, provisioner, func(dir string) {
-				writeFile(
-					t,
-					dir,
-					"ksail.yaml",
-					configHead+"metadata:\n  name: "+configuredName+"\n"+`spec:
-  cluster:
-    distribution: Vanilla
-    distributionConfig: kind.yaml
-    metricsServer: Disabled
-    localRegistry:
-      enabled: false
-    connection:
-      kubeconfig: ./kubeconfig
-`,
-				)
-				// Declare both contexts without an API server so only the fake can read cluster state.
-				writeFile(t, dir, "kubeconfig", "apiVersion: v1\nkind: Config\ncontexts:\n"+
-					"- name: kind-"+configuredName+"\n  context: {cluster: offline}\n"+
-					"- name: kind-"+overrideName+"\n  context: {cluster: offline}\n")
+				writeUpdatePreviewTargetConfig(t, dir, configuredName, overrideName)
 			}, append([]string{"--dry-run", "--output", "json"}, args...)...)
 			require.NoError(t, err, "stdout:\n%s\nstderr:\n%s", stdout, stderr)
 			require.NotEmpty(t, provisioner.readTargets, "the preview must read its target")
@@ -312,6 +294,31 @@ func TestUpdateCommandDryRunEnvironmentTarget(t *testing.T) {
 		flagPreview,
 		preview("flag takes precedence", configuredName, overrideName, "--name", overrideName),
 	)
+}
+
+func writeUpdatePreviewTargetConfig(t *testing.T, dir, configuredName, overrideName string) {
+	t.Helper()
+
+	writeFile(
+		t,
+		dir,
+		"ksail.yaml",
+		configHead+"metadata:\n  name: "+configuredName+"\n"+`spec:
+  cluster:
+    distribution: Vanilla
+    distributionConfig: kind.yaml
+    metricsServer: Disabled
+    localRegistry:
+      enabled: false
+    connection:
+      kubeconfig: ./kubeconfig
+`,
+	)
+
+	// Declare both contexts without an API server so only the fake can read cluster state.
+	writeFile(t, dir, "kubeconfig", "apiVersion: v1\nkind: Config\ncontexts:\n"+
+		"- name: kind-"+configuredName+"\n  context: {cluster: offline}\n"+
+		"- name: kind-"+overrideName+"\n  context: {cluster: offline}\n")
 }
 
 // The counterpart: in text mode the same run keeps reporting on stdout.
