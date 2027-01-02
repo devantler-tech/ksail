@@ -166,7 +166,8 @@ func restorableNestedAPIPort(service *corev1.Service) int32 {
 		return 0
 	}
 
-	if service.Spec.Type != corev1.ServiceTypeNodePort && service.Spec.Type != corev1.ServiceTypeLoadBalancer {
+	if service.Spec.Type != corev1.ServiceTypeNodePort &&
+		service.Spec.Type != corev1.ServiceTypeLoadBalancer {
 		return 0
 	}
 

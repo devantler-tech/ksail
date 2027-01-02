@@ -264,7 +264,8 @@ func (p *Provider) hasNestedAPIGrant(
 	}
 
 	for _, rule := range firewall.Rules {
-		if isNestedAPIRuleFor(rule, nestedCluster) && (port == "" || matchesInboundTCPPort(rule, port)) {
+		if isNestedAPIRuleFor(rule, nestedCluster) &&
+			(port == "" || matchesInboundTCPPort(rule, port)) {
 			return true, nil
 		}
 	}

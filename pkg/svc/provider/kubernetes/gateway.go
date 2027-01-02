@@ -267,7 +267,11 @@ func (p *Provider) exposeViaGateway(
 		}
 	}
 
-	return &ExposureResult{Address: addr, Port: port, Kind: ExposureGateway}, nestedAPIPortRestore{}, nil
+	return &ExposureResult{
+		Address: addr,
+		Port:    port,
+		Kind:    ExposureGateway,
+	}, nestedAPIPortRestore{}, nil
 }
 
 func (p *Provider) prepareGatewayService(ctx context.Context, spec APIExposureSpec) (bool, error) {
