@@ -318,6 +318,14 @@ func TestDockerMirrorChangesInUpdatePlan(t *testing.T) {
 	}
 }
 
+type createdDockerMirrorPlanCase struct {
+	host, endpoint string
+	flags          bool
+	addHost        bool
+	mixedRuntime   bool
+	wantRecreate   bool
+}
+
 func TestDockerMirrorChangesInUpdatePlanForCreatedMirrors(t *testing.T) {
 	t.Parallel()
 
@@ -328,13 +336,7 @@ func TestDockerMirrorChangesInUpdatePlanForCreatedMirrors(t *testing.T) {
 		remote      = "https://mirror.example.com"
 	)
 
-	for name, test := range map[string]struct {
-		host, endpoint string
-		flags          bool
-		addHost        bool
-		mixedRuntime   bool
-		wantRecreate   bool
-	}{
+	for name, test := range map[string]createdDockerMirrorPlanCase{
 		"keep a rewritten public mirror": {
 			host: publicHost, endpoint: remote, flags: true,
 		},
@@ -351,50 +353,44 @@ func TestDockerMirrorChangesInUpdatePlanForCreatedMirrors(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
-			patch := dockerMirrorPlanPatch(test.host, test.endpoint, test.flags)
-			running := dockerMirrorPlanConfigsWithPatches(
-				t,
-				clusterName,
-				[]talosconfigmanager.Patch{patch},
-			)
-
-			spec := &v1alpha1.ClusterSpec{ControlPlanes: 1}
-			if test.host == localHost {
-				spec.LocalRegistry.Registry = localHost
-			}
-
-			applyCreatedDockerMirrorForPlan(
-				t,
-				clusterName,
-				running,
-				spec.LocalRegistry.Registry,
-				test.host,
-			)
-
-			if test.mixedRuntime {
-				require.NoError(
-					t,
-					running.UpdateMirrorEndpoints(func(endpoints map[string][]string) {
-						endpoints[test.host] = append(
-							endpoints[test.host],
-							"https://legacy.example.com",
-						)
-					}),
-				)
-			}
-
-			patches := []talosconfigmanager.Patch{patch}
-			if test.addHost {
-				patches = append(
-					patches,
-					dockerMirrorPlanPatch("ghcr.io", "https://ghcr.io", false),
-				)
-			}
-
-			project := dockerMirrorPlanConfigsWithPatches(t, clusterName, patches)
-			assertDockerMirrorUpdatePlan(t, clusterName, spec, project, running, test.wantRecreate)
+			checkCreatedDockerMirrorPlan(t, clusterName, localHost, test)
 		})
 	}
+}
+
+func checkCreatedDockerMirrorPlan(
+	t *testing.T,
+	clusterName, localHost string,
+	test createdDockerMirrorPlanCase,
+) {
+	t.Helper()
+
+	patch := dockerMirrorPlanPatch(test.host, test.endpoint, test.flags)
+	running := dockerMirrorPlanConfigsWithPatches(t, clusterName, []talosconfigmanager.Patch{patch})
+
+	spec := &v1alpha1.ClusterSpec{ControlPlanes: 1}
+	if test.host == localHost {
+		spec.LocalRegistry.Registry = localHost
+	}
+
+	applyCreatedDockerMirrorForPlan(t, clusterName, running, spec.LocalRegistry.Registry, test.host)
+
+	if test.mixedRuntime {
+		require.NoError(
+			t,
+			running.UpdateMirrorEndpoints(func(endpoints map[string][]string) {
+				endpoints[test.host] = append(endpoints[test.host], "https://legacy.example.com")
+			}),
+		)
+	}
+
+	patches := []talosconfigmanager.Patch{patch}
+	if test.addHost {
+		patches = append(patches, dockerMirrorPlanPatch("ghcr.io", "https://ghcr.io", false))
+	}
+
+	project := dockerMirrorPlanConfigsWithPatches(t, clusterName, patches)
+	assertDockerMirrorUpdatePlan(t, clusterName, spec, project, running, test.wantRecreate)
 }
 
 func dockerMirrorPlanPatch(host, endpoint string, flags bool) talosconfigmanager.Patch {
