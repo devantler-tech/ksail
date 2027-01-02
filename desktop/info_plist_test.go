@@ -64,6 +64,17 @@ func TestInfoPlistDefaultsMatchDeepLinkConstants(t *testing.T) {
 	}
 }
 
+func TestInfoPlistDeclaresDesktopMinimumMacOS(t *testing.T) {
+	t.Parallel()
+
+	plist := runMakeInfoPlist(t)
+	const want = "<key>LSMinimumSystemVersion</key><string>11.0</string>"
+
+	if !strings.Contains(plist, want) {
+		t.Errorf("generated Info.plist does not contain %q", want)
+	}
+}
+
 // TestInfoPlistHonorsBundleIDAndSchemeArgs covers the optional bundle-id/url-scheme parameters of
 // make-info-plist.sh.
 func TestInfoPlistHonorsBundleIDAndSchemeArgs(t *testing.T) {
