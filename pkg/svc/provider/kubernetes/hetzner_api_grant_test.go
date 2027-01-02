@@ -935,7 +935,10 @@ func TestHetznerNodePortServiceRebuildKeepsGrantRevocable(t *testing.T) {
 	require.Len(t, cloud.snapshot().rules, 2)
 }
 
-var errGatewayUnavailable = errors.New("gateway unavailable")
+var (
+	errGatewayUnavailable      = errors.New("gateway unavailable")
+	errNodePortFallbackRefused = errors.New("node port fallback refused")
+)
 
 // After compensation removed a failed attempt's grant, a retry's new grant is its own, so
 // a failed retry removes it too.
@@ -1156,6 +1159,153 @@ func TestHetznerNodePortRetiresAfterTheCurrentGatewayRouteIsAccepted(t *testing.
 	require.NoError(t, err)
 	assert.Equal(t, kubeprovider.ExposureGateway, result.Kind)
 	assert.Len(t, cloud.snapshot().rules, 2, "keep the host and sibling API grants")
+}
+
+func TestHetznerNodePortGrantRestorationAfterFailedGatewayRetirement(t *testing.T) {
+	t.Parallel()
+
+	for _, test := range []struct {
+		name   string
+		change func(*corev1.Service) *corev1.Service
+	}{
+		{name: "same Service"},
+		{name: "missing Service", change: func(*corev1.Service) *corev1.Service { return nil }},
+		{name: "different port", change: func(service *corev1.Service) *corev1.Service {
+			service.Spec.Ports[0].NodePort = 31236
+
+			return service
+		}},
+		{name: "replacement Service", change: func(service *corev1.Service) *corev1.Service {
+			service.UID = uuid.NewUUID()
+
+			return service
+		}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+
+			checkFailedGatewayRetirement(t, test.change)
+		})
+	}
+}
+
+func checkFailedGatewayRetirement(
+	t *testing.T,
+	change func(*corev1.Service) *corev1.Service,
+) {
+	t.Helper()
+
+	cloud := newAPIGrantCloud(t)
+	provider, client := newAPIGrantProviderWithClient(t, cloud, "hcloud://42")
+	spec := apiGrantSpec()
+	original, err := provider.ResolveExposure(t.Context(), nil, spec)
+	require.NoError(t, err)
+	require.Equal(t, kubeprovider.ExposureNodePort, original.Kind)
+
+	before := cloud.snapshot().rules
+	require.Len(t, before, 3)
+	require.Equal(t, strconv.Itoa(int(original.Port)), before[2]["port"])
+	require.Equal(t, "tcp", before[2]["protocol"])
+
+	rejectAPIGatewayServiceChanges(t, client, cloud, change)
+
+	spec.GatewayClassName = "fixture"
+	result, err := provider.ResolveExposure(t.Context(), acceptingAPIGateway(t), spec)
+	require.ErrorIs(t, err, errNodePortFallbackRefused)
+	assert.Nil(t, result)
+
+	if change != nil {
+		assert.Equal(t, before[:2], cloud.snapshot().rules, "keep only the host and sibling grants")
+
+		return
+	}
+
+	assert.Equal(t, before, cloud.snapshot().rules, "restore the original source-restricted rule")
+
+	service, err := client.CoreV1().Services("ksail-demo").Get(
+		t.Context(), kubeprovider.APIServiceName, metav1.GetOptions{},
+	)
+	require.NoError(t, err)
+	require.Len(t, service.Spec.Ports, 1)
+	assert.Equal(t, corev1.ServiceTypeNodePort, service.Spec.Type)
+	assert.Equal(t, original.Port, service.Spec.Ports[0].NodePort)
+	assert.Contains(t, service.Finalizers, "ksail.io/nested-api-grant")
+}
+
+func rejectAPIGatewayServiceChanges(
+	t *testing.T,
+	client *fake.Clientset,
+	cloud *apiGrantCloud,
+	change func(*corev1.Service) *corev1.Service,
+) {
+	t.Helper()
+
+	client.PrependReactor("update", "services",
+		func(action k8stesting.Action) (bool, runtime.Object, error) {
+			update, ok := action.(k8stesting.UpdateAction)
+			require.True(t, ok)
+
+			service, ok := update.GetObject().(*corev1.Service)
+			require.True(t, ok)
+
+			if service.Spec.Type != corev1.ServiceTypeClusterIP {
+				return false, nil, nil
+			}
+
+			assert.Len(t, cloud.snapshot().rules, 2, "the release was attempted after revocation")
+
+			if change != nil {
+				changeAPIServiceDuringRetirement(t, client.Tracker(), action, change)
+			}
+
+			return true, nil, errGatewayUnavailable
+		},
+	)
+	// Refuse fallback reconciliation at Create so finalizer updates remain possible.
+	client.PrependReactor("create", "services",
+		func(action k8stesting.Action) (bool, runtime.Object, error) {
+			create, ok := action.(k8stesting.CreateAction)
+			require.True(t, ok)
+
+			service, ok := create.GetObject().(*corev1.Service)
+			require.True(t, ok)
+
+			if service.Spec.Type == corev1.ServiceTypeNodePort {
+				return true, nil, errNodePortFallbackRefused
+			}
+
+			return false, nil, nil
+		},
+	)
+}
+
+func changeAPIServiceDuringRetirement(
+	t *testing.T,
+	tracker k8stesting.ObjectTracker,
+	action k8stesting.Action,
+	change func(*corev1.Service) *corev1.Service,
+) {
+	t.Helper()
+
+	resource, namespace := action.GetResource(), action.GetNamespace()
+	object, err := tracker.Get(resource, namespace, kubeprovider.APIServiceName)
+	require.NoError(t, err)
+
+	service, ok := object.(*corev1.Service)
+	require.True(t, ok)
+
+	updated := change(service.DeepCopy())
+	if updated != nil && updated.UID == service.UID {
+		require.NoError(t, tracker.Update(resource, updated, namespace))
+
+		return
+	}
+
+	require.NoError(t, tracker.Delete(resource, namespace, service.Name))
+
+	if updated != nil {
+		require.NoError(t, tracker.Create(resource, updated, namespace))
+	}
 }
 
 func acceptingAPIGateway(t *testing.T) *dynamicfake.FakeDynamicClient {

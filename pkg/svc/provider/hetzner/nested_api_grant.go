@@ -231,20 +231,51 @@ func (p *Provider) HasNestedAPIGrant(
 	hostCluster string,
 	nestedCluster string,
 ) (bool, error) {
+	rule, err := p.nestedAPIGrant(ctx, hostCluster, nestedCluster)
+
+	return rule != nil, err
+}
+
+// HasNestedAPIGrantForPort verifies that the existing grant is for this exact inbound TCP port.
+func (p *Provider) HasNestedAPIGrantForPort(
+	ctx context.Context,
+	hostCluster string,
+	nestedCluster string,
+	port int,
+) (bool, error) {
+	rule, err := p.nestedAPIGrant(ctx, hostCluster, nestedCluster)
+	if err != nil || rule == nil {
+		return false, err
+	}
+
+	return rule.Direction == hcloud.FirewallRuleDirectionIn &&
+		rule.Protocol == hcloud.FirewallRuleProtocolTCP &&
+		rule.Port != nil && *rule.Port == strconv.Itoa(port), nil
+}
+
+func (p *Provider) nestedAPIGrant(
+	ctx context.Context, hostCluster, nestedCluster string,
+) (*hcloud.FirewallRule, error) {
 	if nestedCluster == "" {
-		return false, fmt.Errorf("%w: nested cluster name is required", ErrInvalidNestedAPIGrant)
+		return nil, fmt.Errorf("%w: nested cluster name is required", ErrInvalidNestedAPIGrant)
 	}
 
 	firewall, err := p.ownedHostFirewall(ctx, hostCluster)
 	if errors.Is(err, ErrHostFirewallNotFound) {
-		return false, nil
+		return nil, nil
 	}
 
 	if err != nil {
-		return false, err
+		return nil, err
 	}
 
-	return len(withoutNestedAPIGrant(firewall.Rules, nestedCluster)) != len(firewall.Rules), nil
+	for index := range firewall.Rules {
+		if isNestedAPIRuleFor(firewall.Rules[index], nestedCluster) {
+			return &firewall.Rules[index], nil
+		}
+	}
+
+	return nil, nil
 }
 
 // ownedHostFirewall returns the firewall of hostCluster, or ErrHostFirewallNotFound when it

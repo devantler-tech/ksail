@@ -2,6 +2,7 @@ package kubernetes
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net"
 	"net/url"
@@ -11,7 +12,7 @@ import (
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
-	"k8s.io/apimachinery/pkg/api/errors"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -180,6 +181,8 @@ func (p *Provider) resolveExposure(
 		return nil, err
 	}
 
+	var priorPort *nestedAPIPortRestore
+
 	if spec.GatewayClassName != "" {
 		if dynamicClient == nil {
 			return nil, fmt.Errorf(
@@ -189,10 +192,12 @@ func (p *Provider) resolveExposure(
 			)
 		}
 
-		result, err := p.exposeViaGateway(ctx, dynamicClient, spec)
+		result, retired, err := p.exposeViaGateway(ctx, dynamicClient, spec)
 		if err == nil {
 			return result, nil
 		}
+
+		priorPort = retired
 
 		// Surface the Gateway failure (e.g. missing CRDs / GatewayClass) instead of hiding it,
 		// then fall back to the LoadBalancer/NodePort tiers.
@@ -210,7 +215,17 @@ func (p *Provider) resolveExposure(
 		}
 	}
 
-	return p.exposeViaNodePort(ctx, spec)
+	result, err := p.exposeViaNodePort(ctx, spec)
+	if err == nil || priorPort == nil {
+		return result, err
+	}
+
+	restoreErr := p.restoreNestedAPIPort(ctx, spec.Namespace, priorPort)
+	if restoreErr != nil {
+		err = errors.Join(err, fmt.Errorf("restore previous nested API port: %w", restoreErr))
+	}
+
+	return result, err
 }
 
 // exposeViaGateway ensures a ClusterIP Service, Gateway, and TCPRoute, then waits for the
@@ -219,40 +234,45 @@ func (p *Provider) exposeViaGateway(
 	ctx context.Context,
 	dynamicClient dynamic.Interface,
 	spec APIExposureSpec,
-) (*ExposureResult, error) {
+) (*ExposureResult, *nestedAPIPortRestore, error) {
 	keepNodePort, err := p.prepareGatewayService(ctx, spec)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 
 	err = p.ensureGateway(ctx, dynamicClient, spec)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 
 	err = p.ensureTCPRoute(ctx, dynamicClient, spec)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 
 	addr, port, err := p.waitForGateway(ctx, dynamicClient, spec.Namespace, keepNodePort)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 
 	if keepNodePort {
+		priorPort, err := p.rememberNestedAPIPort(ctx, spec)
+		if err != nil {
+			return nil, nil, err
+		}
+
 		err = p.ensureGatewayService(ctx, spec)
 		if err != nil {
-			return nil, err
+			return nil, priorPort, err
 		}
 	}
 
-	return &ExposureResult{Address: addr, Port: port, Kind: ExposureGateway}, nil
+	return &ExposureResult{Address: addr, Port: port, Kind: ExposureGateway}, nil, nil
 }
 
 func (p *Provider) prepareGatewayService(ctx context.Context, spec APIExposureSpec) (bool, error) {
 	service, err := p.nestedAPIService(ctx, spec.Namespace)
-	if err != nil && !errors.IsNotFound(err) {
+	if err != nil && !apierrors.IsNotFound(err) {
 		return false, err
 	}
 
@@ -293,7 +313,7 @@ func (p *Provider) exposeViaLoadBalancer(
 	// Preserve the existing Service when this caller cannot verify its held grant.
 	if p.hetznerClient == nil || spec.skipHetznerFirewall {
 		service, err := p.nestedAPIService(ctx, spec.Namespace)
-		if err != nil && !errors.IsNotFound(err) {
+		if err != nil && !apierrors.IsNotFound(err) {
 			return nil, err
 		}
 
@@ -328,7 +348,7 @@ func (p *Provider) retirePortForExposure(ctx context.Context, spec APIExposureSp
 	}
 
 	service, err := p.nestedAPIService(ctx, spec.Namespace)
-	if errors.IsNotFound(err) || serviceShowsNoNestedAPIPortHold(service) {
+	if apierrors.IsNotFound(err) || serviceShowsNoNestedAPIPortHold(service) {
 		return nil
 	}
 
@@ -438,7 +458,7 @@ func (p *Provider) ensureService(
 	created, err := p.client.CoreV1().
 		Services(spec.Namespace).
 		Create(ctx, svc, metav1.CreateOptions{})
-	if errors.IsAlreadyExists(err) {
+	if apierrors.IsAlreadyExists(err) {
 		existing, getErr := p.client.CoreV1().
 			Services(spec.Namespace).
 			Get(ctx, APIServiceName, metav1.GetOptions{})
@@ -507,7 +527,7 @@ func (p *Provider) ensureGateway(
 	_, err := dynamicClient.Resource(gatewayGVR()).Namespace(spec.Namespace).Create(
 		ctx, gateway, metav1.CreateOptions{},
 	)
-	if errors.IsAlreadyExists(err) {
+	if apierrors.IsAlreadyExists(err) {
 		existing, getErr := dynamicClient.Resource(gatewayGVR()).Namespace(spec.Namespace).Get(
 			ctx, GatewayName, metav1.GetOptions{},
 		)
@@ -538,7 +558,7 @@ func (p *Provider) ensureTCPRoute(
 	_, err := dynamicClient.Resource(tcpRouteGVR()).Namespace(spec.Namespace).Create(
 		ctx, route, metav1.CreateOptions{},
 	)
-	if errors.IsAlreadyExists(err) {
+	if apierrors.IsAlreadyExists(err) {
 		existing, getErr := dynamicClient.Resource(tcpRouteGVR()).Namespace(spec.Namespace).Get(
 			ctx, TCPRouteName, metav1.GetOptions{},
 		)
@@ -895,14 +915,14 @@ func (p *Provider) deleteAPIExposure(
 		err := dynamicClient.Resource(tcpRouteGVR()).Namespace(namespace).Delete(
 			ctx, TCPRouteName, metav1.DeleteOptions{},
 		)
-		if err != nil && !errors.IsNotFound(err) {
+		if err != nil && !apierrors.IsNotFound(err) {
 			return fmt.Errorf("delete TCPRoute: %w", err)
 		}
 
 		err = dynamicClient.Resource(gatewayGVR()).Namespace(namespace).Delete(
 			ctx, GatewayName, metav1.DeleteOptions{},
 		)
-		if err != nil && !errors.IsNotFound(err) {
+		if err != nil && !apierrors.IsNotFound(err) {
 			return fmt.Errorf("delete Gateway: %w", err)
 		}
 	}
@@ -912,7 +932,7 @@ func (p *Provider) deleteAPIExposure(
 
 func (p *Provider) deleteReleasableAPIService(ctx context.Context, namespace string) error {
 	service, err := p.nestedAPIService(ctx, namespace)
-	if errors.IsNotFound(err) {
+	if apierrors.IsNotFound(err) {
 		return nil
 	}
 
@@ -930,7 +950,7 @@ func (p *Provider) deleteReleasableAPIService(ctx context.Context, namespace str
 			ResourceVersion: &service.ResourceVersion,
 		},
 	})
-	if err != nil && !errors.IsNotFound(err) {
+	if err != nil && !apierrors.IsNotFound(err) {
 		return fmt.Errorf("delete API service: %w", err)
 	}
 
