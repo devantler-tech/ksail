@@ -27,6 +27,8 @@ type updatableUpgraderFake struct {
 	updates int
 	// reads counts the calls of GetCurrentConfig.
 	reads int
+	// readTargets records the cluster names passed to GetCurrentConfig.
+	readTargets []string
 	// imageChanged reports a new distribution image at an unchanged version.
 	imageChanged bool
 	// onTargetCheck runs after the command loaded the configuration, and before it asks anything.
@@ -92,9 +94,10 @@ func (f *updatableUpgraderFake) DiffConfig(
 }
 
 func (f *updatableUpgraderFake) GetCurrentConfig(
-	context.Context, string,
+	_ context.Context, name string,
 ) (*v1alpha1.ClusterSpec, *v1alpha1.ProviderSpec, error) {
 	f.reads++
+	f.readTargets = append(f.readTargets, name)
 
 	if f.running != nil {
 		return f.running, nil, nil
@@ -242,6 +245,64 @@ func TestUpdateCommandDryRunJSONLeavesOneDocumentOnStdout(t *testing.T) {
 	assert.Contains(t, decoded, "totalChanges")
 	assert.Contains(t, stderr, "config loaded")
 	assert.Contains(t, stderr, "Would upgrade distribution to pinned version v1.13.0")
+}
+
+//nolint:paralleltest // changes the environment, working directory and process output.
+func TestUpdateCommandDryRunEnvironmentTarget(t *testing.T) {
+	const (
+		configuredName = "preview-configured"
+		overrideName   = "preview-override"
+	)
+
+	clearTargetSettings(t)
+	t.Setenv("KSAIL_SPEC_CLUSTER_CONNECTION_KUBECONFIG", "")
+	t.Setenv("KSAIL_SPEC_CONNECTION_KUBECONFIG", "")
+
+	preview := func(scenario, envName, wantTarget string, args ...string) map[string]any {
+		t.Helper()
+
+		var result map[string]any
+
+		t.Run(scenario, func(t *testing.T) {
+			t.Setenv("KSAIL_NAME", envName)
+			provisioner := pinnedUpgraderFake()
+
+			stdout, stderr, err := executeUpdateCommandIn(t, provisioner, func(dir string) {
+				writeFile(t, dir, "ksail.yaml", configHead+"metadata:\n  name: "+configuredName+"\n"+`spec:
+  cluster:
+    distribution: Vanilla
+    distributionConfig: kind.yaml
+    metricsServer: Disabled
+    localRegistry:
+      enabled: false
+    connection:
+      kubeconfig: ./kubeconfig
+`)
+				// Declare both contexts without an API server so only the fake can read cluster state.
+				writeFile(t, dir, "kubeconfig", "apiVersion: v1\nkind: Config\ncontexts:\n"+
+					"- name: kind-"+configuredName+"\n  context: {cluster: offline}\n"+
+					"- name: kind-"+overrideName+"\n  context: {cluster: offline}\n")
+			}, append([]string{"--dry-run", "--output", "json"}, args...)...)
+			require.NoError(t, err, "stdout:\n%s\nstderr:\n%s", stdout, stderr)
+			require.NotEmpty(t, provisioner.readTargets, "the preview must read its target")
+
+			for _, target := range provisioner.readTargets {
+				assert.Equal(t, wantTarget, target)
+			}
+
+			assert.Zero(t, provisioner.updates)
+			assert.Empty(t, provisioner.upgrades)
+			result = decodeOneDocument(t, stdout)
+		})
+
+		return result
+	}
+
+	preview("configured target", "", configuredName)
+	flagPreview := preview("name flag", "", overrideName, "--name", overrideName)
+	envPreview := preview("environment name", overrideName, overrideName)
+	assert.Equal(t, flagPreview, envPreview, "KSAIL_NAME and --name must produce the same preview")
+	assert.Equal(t, flagPreview, preview("flag takes precedence", configuredName, overrideName, "--name", overrideName))
 }
 
 // The counterpart: in text mode the same run keeps reporting on stdout.
