@@ -24,6 +24,7 @@ export const folder = (fsPath: string) => ({ uri: { fsPath } });
 export const Uri = { file: (fsPath: string) => ({ fsPath }) };
 export const saves: string[] = [];
 export const extensions: string[] = [];
+export const openConfigHandles = new Set<symbol>();
 export const state = {
   config: "",
   configContents: "" as string | undefined,
@@ -44,13 +45,19 @@ export async function lstat(file: string) {
   return { isDirectory: () => false };
 }
 
-export const stat = lstat;
-
-export async function readFile(file: string) {
+export async function open(file: string) {
   await lstat(file);
   const contents = file === state.config ? state.configContents : state.configSources.get(file);
-  if (contents === undefined) { throw Object.assign(new Error(), { code: "EACCES" }); }
-  return Buffer.from(contents);
+  const handle = Symbol();
+  openConfigHandles.add(handle);
+  return {
+    async stat() { return { isDirectory: () => false, isFile: () => true }; },
+    async readFile() {
+      if (contents === undefined) { throw Object.assign(new Error(), { code: "EACCES" }); }
+      return Buffer.from(contents);
+    },
+    async close() { openConfigHandles.delete(handle); },
+  };
 }
 
 export function spawn(_file: string, args: string[], options: { cwd: string }) {

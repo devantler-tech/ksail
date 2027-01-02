@@ -1,5 +1,6 @@
 import { AsyncLocalStorage } from "node:async_hooks";
-import { lstat, readFile, stat } from "node:fs/promises";
+import { constants } from "node:fs";
+import { lstat, open } from "node:fs/promises";
 import { userInfo } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import * as vscode from "vscode";
@@ -68,10 +69,24 @@ export async function captureUpdateConfig(): Promise<() => Promise<void>> {
       for (const directory of directories) {
         for (const name of configNames) {
           const path = join(directory, name);
-          // Viper skips paths it cannot stat, but fails if it cannot read the selected file.
-          const info = await stat(path).catch(() => undefined);
-          if (info && !info.isDirectory()) {
-            return { path, contents: await readFile(path) };
+          const file = await open(path, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0))
+            .catch((error: NodeJS.ErrnoException) => {
+              if (["ENOENT", "ENOTDIR", "EISDIR", "ELOOP"].includes(error.code ?? "")) {
+                return undefined;
+              }
+              throw error;
+            });
+          if (!file) { continue; }
+          try {
+            // Validate and read the opened file, even if the path is replaced in the meantime.
+            const info = await file.stat();
+            if (info.isDirectory()) { continue; }
+            if (!info.isFile()) {
+              throw new Error("KSail configuration is not a regular file");
+            }
+            return { path, contents: await file.readFile() };
+          } finally {
+            await file.close();
           }
         }
       }

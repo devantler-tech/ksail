@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { userInfo } from "node:os";
 import { join, resolve } from "node:path";
 import test from "node:test";
-import { binary, calls, folder, keys, messages, output, run, state, terminals, workspace } from "./editor.js";
+import { binary, calls, folder, keys, messages, openConfigHandles, output, run, state, terminals, workspace } from "./editor.js";
 
 test("Connect passes the executable and nested context as separate arguments", async () => {
   state.list = '[{"name":"lab","provider":"kubernetes","distribution":"K3s"}]';
@@ -126,6 +126,7 @@ for (const { description, sources = [], project = true, edit, error } of configC
 
     await run("update", 1, 0, "Update");
 
+    assert.equal(openConfigHandles.size, 0, "all config handles must be closed");
     assert.deepEqual(keys, []);
     assert.deepEqual(calls, error ? [discover, preview] : [discover, preview, apply]);
     assert.match(messages.join("\n"), error ?? /Cluster "lab" updated successfully/);
