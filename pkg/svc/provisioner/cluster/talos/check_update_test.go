@@ -105,15 +105,22 @@ func TestUpdateRefusesUnreadTalosConfig(t *testing.T) {
 			fixture := &updateInspectionFixture{}
 			provisioner := fixture.newProvisioner(t, configs, "cx22")
 			running := runningWithHostname(t, talosprovisioner.RoleControlPlane, "fip-cluster-cp-0")
+
 			provisioner.WithNodeConfigFetcherForTest(
 				func(context.Context, string) (talosconfig.Provider, error) { return running, nil },
 			)
+
 			spec := &v1alpha1.ClusterSpec{ControlPlanes: 1, Workers: 1}
 			plan, err := provisioner.DiffConfig(t.Context(), "fip-cluster", spec, spec.DeepCopy())
 			require.NoError(t, err)
-			require.True(t, slices.ContainsFunc(plan.AllChanges(), func(change clusterupdate.Change) bool {
-				return change.Field == test.field && change.Category == test.category
-			}), "expected %s in the plan", test.field)
+			require.True(
+				t,
+				slices.ContainsFunc(plan.AllChanges(), func(change clusterupdate.Change) bool {
+					return change.Field == test.field && change.Category == test.category
+				}),
+				"expected %s in the plan",
+				test.field,
+			)
 
 			provisioner.WithNodeConfigFetcherForTest(
 				func(context.Context, string) (talosconfig.Provider, error) { return nil, errFixtureNodeUnread },
@@ -146,10 +153,15 @@ func TestUpdateRechecksHetznerServerTypes(t *testing.T) {
 			plan, err := provisioner.Update(t.Context(), "fip-cluster", spec, spec.DeepCopy(),
 				clusterupdate.UpdateOptions{DryRun: true})
 			require.NoError(t, err)
-			require.Equal(t, []string{"provider.hetzner.workerServerType"}, changedFields(plan.RollingRecreate))
+			require.Equal(
+				t,
+				[]string{"provider.hetzner.workerServerType"},
+				changedFields(plan.RollingRecreate),
+			)
 
 			fixture.inventoryUnread.Store(unread)
 			fixture.workerAlreadyReplaced.Store(!unread)
+
 			result, err := provisioner.Update(t.Context(), "fip-cluster", spec, spec.DeepCopy(),
 				clusterupdate.UpdateOptions{Planned: plan, AllowRollingRecreate: true})
 			require.NotNil(t, result)
@@ -166,7 +178,12 @@ func TestUpdateRechecksHetznerServerTypes(t *testing.T) {
 
 			require.NoError(t, err)
 			assert.EqualValues(t, 1, fixture.firewallReads.Load(), "update must reach apply")
-			assert.EqualValues(t, 2, fixture.writes.Load(), "only the firewall lock is created and released")
+			assert.EqualValues(
+				t,
+				2,
+				fixture.writes.Load(),
+				"only the firewall lock is created and released",
+			)
 		})
 	}
 }
@@ -196,12 +213,21 @@ func (fixture *updateInspectionFixture) newProvisioner(
 		_, _ = io.WriteString(writer, `{"firewalls":[]}`)
 	})
 	mux.HandleFunc("GET /servers", fixture.serveServers)
+
 	var locks firewalllocktest.Store
 
-	resources := locks.Wrap(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
-		assert.Equal(t, http.MethodGet, request.Method, "unexpected mutation of %s", request.URL.Path)
-		mux.ServeHTTP(writer, request)
-	}))
+	resources := locks.Wrap(
+		http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+			assert.Equal(
+				t,
+				http.MethodGet,
+				request.Method,
+				"unexpected mutation of %s",
+				request.URL.Path,
+			)
+			mux.ServeHTTP(writer, request)
+		}),
+	)
 	url := serveCountingWrites(t, resources, &fixture.writes)
 
 	return talosprovisioner.NewProvisioner(configs, nil).
@@ -212,7 +238,10 @@ func (fixture *updateInspectionFixture) newProvisioner(
 		WithLogWriter(io.Discard)
 }
 
-func (fixture *updateInspectionFixture) serveServers(writer http.ResponseWriter, request *http.Request) {
+func (fixture *updateInspectionFixture) serveServers(
+	writer http.ResponseWriter,
+	request *http.Request,
+) {
 	if fixture.inventoryUnread.Load() {
 		writer.Header().Set("Content-Type", "application/json")
 		writer.WriteHeader(http.StatusForbidden)
