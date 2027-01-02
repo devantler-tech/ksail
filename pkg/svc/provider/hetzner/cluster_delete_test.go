@@ -138,9 +138,7 @@ func (api *clusterDeleteAPI) start(t *testing.T) *httptest.Server {
 			}
 
 			api.infrastructureStarted = true
-			if resource == "load_balancers" {
-				api.loadBalancersListed = true
-			}
+			api.loadBalancersListed = api.loadBalancersListed || resource == "load_balancers"
 
 			writeJSONResponse(t, writer, map[string][]any{resource: {}})
 		})
