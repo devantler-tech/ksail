@@ -2895,6 +2895,9 @@ jobs:
       - name: 🧪 Run KSail System Test
         id: system-test
         uses: ./.github/actions/ksail-system-test
+        env:
+          KSAIL_TEST_DOCKER_HUB_UPSTREAM: ${{ steps.offline-docker-hub.outputs.remote-url || '' }}
+          KSAIL_TEST_DOCKER_HUB_CONTAINER: ${{ steps.offline-docker-hub.outputs.container-name || '' }}
         with:
           distribution: ${{ matrix.distribution }}
           provider: ${{ matrix.provider }}
@@ -2905,8 +2908,6 @@ jobs:
           kubernetes-upgrade-from: ${{ matrix.kubernetes-upgrade-from || '' }}
           kubernetes-upgrade-to: ${{ matrix.kubernetes-upgrade-to || '' }}
           ecr-public-upstream: ${{ steps.offline-ecr.outputs.remote-url || 'https://ecr-public.aws.com' }}
-          docker-hub-upstream: ${{ steps.offline-docker-hub.outputs.remote-url || 'https://registry-1.docker.io' }}
-          offline-docker-hub-container: ${{ steps.offline-docker-hub.outputs.container-name || '' }}
           apply-overlay-path: ".github/fixtures/podinfo-overlay"
           test-kubernetes-provider: ${{ matrix.test-kubernetes-provider || 'false' }}
           test-workload-mirror: ${{ matrix.test-workload-mirror || 'false' }}

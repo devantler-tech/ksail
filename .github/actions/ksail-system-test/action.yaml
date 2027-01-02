@@ -60,14 +60,6 @@ inputs:
     description: Upstream for the ECR Public mirror and containerd fallback
     required: false
     default: "https://ecr-public.aws.com"
-  docker-hub-upstream:
-    description: Upstream for the Docker Hub mirror and containerd fallback
-    required: false
-    default: "https://registry-1.docker.io"
-  offline-docker-hub-container:
-    description: Empty upstream registry for the dedicated Kind export/import trial
-    required: false
-    default: ""
   test-workload-image:
     description: Image to use for workload create test
     required: false
@@ -409,7 +401,7 @@ runs:
         # Redis. The warm-mirror-cache action caches the same five registries, so
         # no system-test image is pulled anonymously from the shared runner IP
         # (#7332). Docker only: cloud providers cannot use local mirrors.
-        mirror-registry: ${{ inputs.provider == 'Docker' && format('docker.io={0},ghcr.io=https://ghcr.io,quay.io=https://quay.io,registry.k8s.io=https://registry.k8s.io,ecr-public.aws.com={1}', inputs.docker-hub-upstream, inputs.ecr-public-upstream) || '' }}
+        mirror-registry: ${{ inputs.provider == 'Docker' && format('docker.io={0},ghcr.io=https://ghcr.io,quay.io=https://quay.io,registry.k8s.io=https://registry.k8s.io,ecr-public.aws.com={1}', env.KSAIL_TEST_DOCKER_HUB_UPSTREAM || 'https://registry-1.docker.io', inputs.ecr-public-upstream) || '' }}
         init: ${{ inputs.init }}
         install: "false"
         # The calling job has already restored the shared caches the warm jobs
@@ -558,8 +550,8 @@ runs:
       if: inputs.distribution == 'Vanilla' || inputs.distribution == 'K3s'
       uses: $/.github/actions/ksail-test-image-export-import
       with:
-        offline-docker-hub-container: ${{ inputs.offline-docker-hub-container }}
-        offline-docker-hub-upstream: ${{ inputs.docker-hub-upstream }}
+        offline-docker-hub-container: ${{ env.KSAIL_TEST_DOCKER_HUB_CONTAINER || '' }}
+        offline-docker-hub-upstream: ${{ env.KSAIL_TEST_DOCKER_HUB_UPSTREAM || '' }}
         split-image-cluster-name: ${{ inputs.split-image-cluster-name }}
         test-workload-name: ${{ inputs.test-workload-name }}
         test-workload-image: ${{ inputs.test-workload-image }}
