@@ -66,15 +66,15 @@ func (dockerEtcdTestPeer) EtcdAlarmList(
 func (peer dockerEtcdTestPeer) EtcdRemoveMemberByID(
 	_ context.Context, request *machineapi.EtcdRemoveMemberByIDRequest, _ ...grpc.CallOption,
 ) error {
-	id := request.GetMemberId()
-	peer.fixture.removed = append(peer.fixture.removed, id)
+	memberID := request.GetMemberId()
+	peer.fixture.removed = append(peer.fixture.removed, memberID)
 
 	if peer.fixture.remove != nil {
-		return peer.fixture.remove(id)
+		return peer.fixture.remove(memberID)
 	}
 
 	peer.fixture.members = slices.DeleteFunc(peer.fixture.members, func(member *machineapi.EtcdMember) bool {
-		return member.GetId() == id
+		return member.GetId() == memberID
 	})
 
 	return nil
@@ -154,24 +154,26 @@ func TestAddDockerControlPlaneReconcilesStaleEtcdSlot(t *testing.T) {
 	require.Len(t, result.AppliedChanges, 1)
 }
 
+func disagreeOnDockerEtcdSlot(fixture *dockerEtcdFixture, _ *network.Inspect) {
+	fixture.editView = func(memberID uint64, members []*machineapi.EtcdMember) []*machineapi.EtcdMember {
+		if memberID == 3 {
+			members[0] = dockerEtcdTestMember(1, "control-plane-1", "10.5.3.9")
+		}
+
+		return members
+	}
+}
+
 func TestAddDockerControlPlaneRefusesUnprovenEtcdRecovery(t *testing.T) {
 	t.Parallel()
 
-	for _, tc := range []struct {
+	for _, testCase := range []struct {
 		name     string
 		change   func(*dockerEtcdFixture, *network.Inspect)
 		inspects bool
 		removes  bool
 	}{
-		{name: "disagreeing slot identity", change: func(f *dockerEtcdFixture, _ *network.Inspect) {
-			f.editView = func(id uint64, members []*machineapi.EtcdMember) []*machineapi.EtcdMember {
-				if id == 3 {
-					members[0] = dockerEtcdTestMember(1, "control-plane-1", "10.5.3.9")
-				}
-
-				return members
-			}
-		}},
+		{name: "disagreeing slot identity", change: disagreeOnDockerEtcdSlot},
 		{name: "insufficient surviving quorum", change: func(f *dockerEtcdFixture, _ *network.Inspect) {
 			f.members = append(f.members, dockerEtcdTestMember(4, "control-plane-4", "10.5.3.5"))
 		}},
@@ -184,11 +186,14 @@ func TestAddDockerControlPlaneRefusesUnprovenEtcdRecovery(t *testing.T) {
 		{name: "uncertain removal", inspects: true, removes: true, change: func(f *dockerEtcdFixture, _ *network.Inspect) {
 			f.remove = func(uint64) error { return errDockerEtcdRemovalUncertain }
 		}},
-		{name: "membership unchanged after removal", inspects: true, removes: true, change: func(f *dockerEtcdFixture, _ *network.Inspect) {
-			f.remove = func(uint64) error { return nil }
-		}},
+		{
+			name: "membership unchanged after removal", inspects: true, removes: true,
+			change: func(f *dockerEtcdFixture, _ *network.Inspect) {
+				f.remove = func(uint64) error { return nil }
+			},
+		},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
+		t.Run(testCase.name, func(t *testing.T) {
 			t.Parallel()
 
 			client := scaleDockerClient(
@@ -196,9 +201,9 @@ func TestAddDockerControlPlaneRefusesUnprovenEtcdRecovery(t *testing.T) {
 			)
 			observedNetwork := dockerEtcdRecoveryNetwork()
 			fixture := dockerEtcdRecoveryFixture()
-			tc.change(fixture, &observedNetwork)
+			testCase.change(fixture, &observedNetwork)
 
-			if tc.inspects {
+			if testCase.inspects {
 				client.EXPECT().NetworkInspect(mock.Anything, "scale-cluster", network.InspectOptions{}).
 					Return(observedNetwork, nil).Once()
 			}
@@ -212,7 +217,7 @@ func TestAddDockerControlPlaneRefusesUnprovenEtcdRecovery(t *testing.T) {
 			require.Error(t, err)
 			assert.Empty(t, result.AppliedChanges)
 
-			if tc.removes {
+			if testCase.removes {
 				assert.Equal(t, []uint64{1}, fixture.removed)
 			} else {
 				assert.Empty(t, fixture.removed)

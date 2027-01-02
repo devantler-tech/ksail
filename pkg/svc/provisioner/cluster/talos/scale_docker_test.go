@@ -218,6 +218,21 @@ func TestAddDockerNodes_ControlPlane_CreatesAllNodes(t *testing.T) {
 	assert.Empty(t, result.FailedChanges, "expected no failed changes")
 }
 
+func dockerEtcdFixtureForNodes(t *testing.T, nodes []string) *dockerEtcdFixture {
+	t.Helper()
+
+	fixture := &dockerEtcdFixture{leader: 1}
+	for i, name := range nodes {
+		slot, err := strconv.Atoi(name[strings.LastIndexByte(name, '-')+1:])
+		require.NoError(t, err)
+
+		address := fmt.Sprintf("10.5.3.%d", slot+1)
+		fixture.members = append(fixture.members, dockerEtcdTestMember(uint64(i+1), name, address))
+	}
+
+	return fixture
+}
+
 func TestAddDockerNodes_ControlPlane_ReclaimsMissingSlot(t *testing.T) {
 	t.Parallel()
 
@@ -247,13 +262,7 @@ func TestAddDockerNodes_ControlPlane_ReclaimsMissingSlot(t *testing.T) {
 				Return(nil).
 				Once()
 
-			fixture := &dockerEtcdFixture{leader: 1}
-			for i, name := range testCase.nodes {
-				slot, parseErr := strconv.Atoi(name[strings.LastIndexByte(name, '-')+1:])
-				require.NoError(t, parseErr)
-				fixture.members = append(fixture.members, dockerEtcdTestMember(uint64(i+1), name, fmt.Sprintf("10.5.3.%d", slot+1)))
-			}
-
+			fixture := dockerEtcdFixtureForNodes(t, testCase.nodes)
 			result := clusterupdate.NewEmptyUpdateResult()
 			provisioner := newScaleProvisioner(t, client).WithDockerEtcdClientFactoryForTest(fixture.open)
 			err := provisioner.AddDockerNodesForTest(
