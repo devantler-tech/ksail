@@ -311,7 +311,9 @@ func NewProvisioner(
 	prov.apiEndpointReachabilityCheck = func(
 		ctx context.Context, ip string, timeout time.Duration,
 	) error {
-		return dialTCPUntilReachable(ctx, ip, kubernetesAPIPort, timeout, retryInterval)
+		return dialTCPUntilReachable(
+			ctx, ip, kubernetesAPIPort, timeout, kubernetesEndpointProbeInterval,
+		)
 	}
 
 	prov.apiServerServingCheck = func(
