@@ -387,7 +387,8 @@ func cleanupRetainedVClusterNamespace(
 	_, _ = fmt.Fprintf(
 		os.Stderr,
 		"warning: kept vCluster namespace %q. Check for remaining Service/%s and CoreDNS resources.\n",
-		release.Namespace, kubernetesprovider.APIServiceName,
+		release.Namespace,
+		kubernetesprovider.APIServiceName,
 	)
 
 	return nil

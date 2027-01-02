@@ -492,7 +492,11 @@ func (f *storedReleaseHost) serveDiscovery(writer http.ResponseWriter, path stri
 			items = otherVClusterController
 		}
 
-		_, _ = fmt.Fprintf(writer, `{"apiVersion":"apps/v1","kind":"StatefulSetList","items":[%s]}`, items)
+		_, _ = fmt.Fprintf(
+			writer,
+			`{"apiVersion":"apps/v1","kind":"StatefulSetList","items":[%s]}`,
+			items,
+		)
 	case "/apis/apps/v1/namespaces/" + deletionFixtureNamespace + "/deployments":
 		_, _ = fmt.Fprint(writer, `{"apiVersion":"apps/v1","kind":"DeploymentList","items":[]}`)
 	case "/api/v1/namespaces/" + deletionFixtureNamespace:
