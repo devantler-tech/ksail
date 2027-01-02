@@ -49,25 +49,30 @@ test("an update preview with only stderr keeps the diagnostic and withholds conf
   assert.ok(output.join("").includes(diagnostic));
 });
 
-test("an edit to the selected project's config while confirmation is open blocks the update", async () => {
-  prepareUpdate(() => { state.configContents = "spec:\n  cluster:\n    workers: 2\n"; });
+const staleConfigCases = [
+  {
+    description: "an edit to the selected project's config while confirmation is open blocks the update",
+    contents: "spec:\n  cluster:\n    workers: 2\n",
+    message: /ksail\.yaml changed\. Run Update Cluster again/,
+  },
+  {
+    description: "a config that becomes unreadable while confirmation is open blocks the update",
+    contents: undefined,
+    message: /Cannot read the project's ksail\.yaml\..*run Update Cluster again/,
+  },
+];
 
-  await run("update", 1, 0, "Update");
+for (const { description, contents, message } of staleConfigCases) {
+  test(description, async () => {
+    prepareUpdate(() => { state.configContents = contents; });
 
-  assert.deepEqual(keys, []);
-  assert.deepEqual(calls, [discover, preview]);
-  assert.match(messages.join("\n"), /ksail\.yaml changed\. Run Update Cluster again/);
-});
+    await run("update", 1, 0, "Update");
 
-test("a config that becomes unreadable while confirmation is open blocks the update", async () => {
-  prepareUpdate(() => { state.configContents = undefined; });
-
-  await run("update", 1, 0, "Update");
-
-  assert.deepEqual(keys, []);
-  assert.deepEqual(calls, [discover, preview]);
-  assert.match(messages.join("\n"), /Cannot read the project's ksail\.yaml\..*run Update Cluster again/);
-});
+    assert.deepEqual(keys, []);
+    assert.deepEqual(calls, [discover, preview]);
+    assert.match(messages.join("\n"), message);
+  });
+}
 
 test("an unchanged config lets the confirmed update run in the selected project", async () => {
   prepareUpdate();
