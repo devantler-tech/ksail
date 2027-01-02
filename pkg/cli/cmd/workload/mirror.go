@@ -31,6 +31,9 @@ var ErrInvalidMirrorPort = errors.New("invalid --port: must be between 1 and 655
 // ErrInvalidMirrorReplayTarget rejects --to values that are not host:port.
 var ErrInvalidMirrorReplayTarget = errors.New("invalid --to: must be host:port")
 
+// ErrInvalidTapTimeout rejects a non-positive --tap-timeout.
+var ErrInvalidTapTimeout = errors.New("invalid --tap-timeout: must be greater than zero")
+
 // defaultTapWaitTimeout bounds how long the mirror waits for the injected tap
 // container to reach Running before giving up.
 const defaultTapWaitTimeout = 60 * time.Second
@@ -210,6 +213,10 @@ func NewMirrorCmd() *cobra.Command {
 			if err != nil {
 				return fmt.Errorf("%w: got %q", ErrInvalidMirrorReplayTarget, opts.replayTo)
 			}
+		}
+
+		if opts.tapTimeout <= 0 {
+			return fmt.Errorf("%w: got %s", ErrInvalidTapTimeout, opts.tapTimeout)
 		}
 
 		return runMirrorCommand(cmd, args[0], opts)
