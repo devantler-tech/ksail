@@ -6,9 +6,11 @@ import starlightLinksValidator from "starlight-links-validator";
 import starlightLlmsTxt from "starlight-llms-txt";
 import { legacyRedirects } from "./src/redirects/legacy-cli-flags.mjs";
 import { legacyPageRedirects } from "./src/redirects/legacy-pages.mjs";
+import buildPagefind from "./src/integrations/pagefind.mjs";
 
 export default defineConfig({
   site: "https://ksail.devantler.tech",
+  build: { format: "directory" },
   // GFM (tables, strikethrough, autolinks) is on by default, but on Astro 6.4.x
   // the implicit default is lost when integrations use the deprecated
   // markdown.remarkPlugins hook — leaving every table rendered as literal pipe
@@ -57,6 +59,8 @@ export default defineConfig({
     mermaid(),
     starlight({
       title: "KSail",
+      // The separate build integration indexes the rendered pages with a narrower glob.
+      pagefind: false,
       description: "One CLI to create Kubernetes clusters on your laptop or in the cloud and deploy to them with GitOps.",
       head: [
         // PNG favicon fallback for browsers that don't support SVG favicons.
@@ -87,6 +91,7 @@ export default defineConfig({
       },
       favicon: "/favicon.svg",
       components: {
+        Search: "./src/components/Search.astro",
         // Adds the privacy page and the question about visitor statistics to every page.
         Footer: "./src/components/Footer.astro",
       },
@@ -286,5 +291,6 @@ export default defineConfig({
       pagination: true,
       tableOfContents: { minHeadingLevel: 2, maxHeadingLevel: 3 },
     }),
+    buildPagefind(),
   ],
 });
