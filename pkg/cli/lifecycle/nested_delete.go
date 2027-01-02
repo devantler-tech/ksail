@@ -439,7 +439,10 @@ func (p *kubernetesCleanupProvisioner) nestedDeleteTargetIsLive(ctx context.Cont
 		case isNestedDeleteNamespaceNotFound(name, err):
 			continue
 		case err != nil:
-			absenceErr = errors.Join(absenceErr, fmt.Errorf("verify namespace %s absence: %w", name, err))
+			absenceErr = errors.Join(
+				absenceErr,
+				fmt.Errorf("verify namespace %s absence: %w", name, err),
+			)
 		case namespace.Name == name && namespaceOwnedByCluster(namespace, p.clusterName):
 			return true, nil
 		default:

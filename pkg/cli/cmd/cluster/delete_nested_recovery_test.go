@@ -240,6 +240,7 @@ func TestDelete_NestedK3kRecoveryRequiresGuardAbsence(t *testing.T) {
 	assertNestedK3kLocalFiles(t, path, true, false)
 	require.NoError(t, runNestedDelete(t, "nested", path))
 	assertNestedK3kLocalFiles(t, path, false, false)
+
 	receipt, err = state.LoadNestedDeleteReceipt("nested")
 	require.NoError(t, err)
 	assert.Nil(t, receipt)
@@ -263,7 +264,11 @@ func TestDelete_NestedK3kGuardFailureWaitsForVerifiedAbsence(t *testing.T) {
 	require.ErrorContains(t, err, "verify namespace k3k-nested absence")
 	assertNestedK3kLocalFiles(t, path, true, true)
 
-	require.ErrorContains(t, runNestedDelete(t, "nested", path), "verify namespace k3k-nested absence")
+	require.ErrorContains(
+		t,
+		runNestedDelete(t, "nested", path),
+		"verify namespace k3k-nested absence",
+	)
 	assertNestedK3kLocalFiles(t, path, true, true)
 	host.ambiguousNamespaceAbsence.Store(false)
 	host.replaced.Store(true)
@@ -273,7 +278,11 @@ func TestDelete_NestedK3kGuardFailureWaitsForVerifiedAbsence(t *testing.T) {
 	assertNestedK3kLocalFiles(t, path, true, true)
 
 	host.replaced.Store(false)
-	require.ErrorContains(t, runNestedDelete(t, "nested", path), "privileged pod guard still exists")
+	require.ErrorContains(
+		t,
+		runNestedDelete(t, "nested", path),
+		"privileged pod guard still exists",
+	)
 	assertNestedK3kLocalFiles(t, path, true, false)
 	assert.EqualValues(t, 1, host.deletes.Load(), "recovery makes no namespace writes")
 	assert.EqualValues(t, 2, host.guardDeletes.Load(), "recovery makes no guard writes")
@@ -297,6 +306,7 @@ func TestDelete_NestedK3kGuardFailureReportsChangedSavedState(t *testing.T) {
 
 	spec, err := state.LoadClusterSpec("nested")
 	require.NoError(t, err)
+
 	spec.Connection.Timeout.Duration = time.Minute
 	require.NoError(t, state.SaveClusterSpec("nested", spec))
 
@@ -498,6 +508,7 @@ func (host *nestedDeleteHostFixture) serve(
 
 	if response == nil {
 		writer.WriteHeader(http.StatusNotFound)
+
 		response = host.notFoundResponse(request.URL.Path)
 	}
 
