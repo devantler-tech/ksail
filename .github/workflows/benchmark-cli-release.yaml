@@ -163,4 +163,6 @@ jobs:
           merge-multiple: true
 
       - name: Summarize the measurements
-        run: bash .github/scripts/summarize-cli-build-benchmark.sh measurements >>"$GITHUB_STEP_SUMMARY"
+        run: |
+          set -euo pipefail
+          bash .github/scripts/summarize-cli-build-benchmark.sh measurements | tee -a "$GITHUB_STEP_SUMMARY"
