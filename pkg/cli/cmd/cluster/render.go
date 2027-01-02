@@ -323,13 +323,13 @@ func writeDataRows(
 	rows []diffRow,
 	colW, colB, colA int,
 ) {
-	for _, r := range rows {
+	for _, row := range rows {
 		fmt.Fprintf(block, "%s %-*s  %-*s  %-*s  %s\n",
-			r.icon, colW, r.field,
-			colB, r.oldVal,
-			colA, r.newVal,
-			r.impact)
-		if reason := strings.TrimSpace(r.reason); reason != "" {
+			row.icon, colW, row.field,
+			colB, row.oldVal,
+			colA, row.newVal,
+			row.impact)
+		if reason := strings.TrimSpace(row.reason); reason != "" {
 			fmt.Fprintf(block, "%sReason: %s\n", headerIndent, reason)
 		}
 	}
