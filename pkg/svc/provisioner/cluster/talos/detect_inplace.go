@@ -694,7 +694,11 @@ func graftMachineSections(
 	desired, running *v1alpha1.MachineConfig,
 	preserveHCloudVIP, legacyAnnotations, keepNewMirrorHosts bool,
 ) error {
-	graftMachineRegistries(&desired.MachineRegistries, &running.MachineRegistries, keepNewMirrorHosts)
+	graftMachineRegistries(
+		&desired.MachineRegistries,
+		&running.MachineRegistries,
+		keepNewMirrorHosts,
+	)
 	// Cert SANs: preserve create-time SANs only when the desired config has no
 	// authoritative refreshed set (for example after a topology change).
 	if len(desired.MachineCertSANs) == 0 {
