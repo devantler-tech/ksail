@@ -403,6 +403,16 @@ jobs:
           EKS_UPGRADE_FROM: ${{ inputs.upgrade_from_version }}
         run: go run ./internal/ciharness/cmd/eksupgradeconfig
 
+      - name: 🔎 Validate EKS configuration before create
+        # A retired Kubernetes version can fail inside eksctl before provisioning
+        # starts. Validate it in dry-run mode so that failure skips the create
+        # step and the cleanup verifier can report that no create was attempted.
+        timeout-minutes: 3
+        shell: bash
+        run: |
+          set -euo pipefail
+          eksctl create cluster --config-file "$KSAIL_EKS_WORKDIR/eks.yaml" --dry-run >/dev/null
+
       - name: 🔎 Check EKS capacity before create
         timeout-minutes: 5
         shell: bash
