@@ -2437,6 +2437,9 @@ jobs:
           shellcheck .github/actions/restore-mirror-cache/import-mirror-volumes.sh \
             .github/actions/restore-mirror-cache/import-mirror-volumes.test.sh
           bash .github/actions/restore-mirror-cache/import-mirror-volumes.test.sh
+          shellcheck .github/actions/restore-mirror-cache/load-distribution-node-images.sh \
+            .github/actions/restore-mirror-cache/load-distribution-node-images.test.sh
+          bash .github/actions/restore-mirror-cache/load-distribution-node-images.test.sh
           shellcheck .github/actions/ksail-system-test/offline-ecr-upstream.sh \
             .github/actions/ksail-system-test/offline-ecr-upstream.test.sh \
             .github/actions/ksail-system-test/verify-offline-ecr-pull.sh \
@@ -2841,6 +2844,7 @@ jobs:
           require-artifact: "true"
           run-artifact-only: ${{ inputs.dockerhub_anonymous && 'true' || 'false' }}
           required-node-bundle: ${{ inputs.dockerhub_anonymous_warm && (matrix.distribution == 'KWOK' && 'kwok' || 'distribution') || '' }}
+          host-distribution: ${{ matrix.distribution }}
 
       # Files that arrived are kept, so these tries fetch only the ones that got stuck. The second is
       # cut short too, and only the last one may take longer. Even that one stops after 20 minutes,
@@ -2863,6 +2867,7 @@ jobs:
           require-artifact: "true"
           run-artifact-only: ${{ inputs.dockerhub_anonymous && 'true' || 'false' }}
           required-node-bundle: ${{ inputs.dockerhub_anonymous_warm && (matrix.distribution == 'KWOK' && 'kwok' || 'distribution') || '' }}
+          host-distribution: ${{ matrix.distribution }}
 
       - name: 🔁 Restore Mirror Cache a last time
         if: steps.mirror-cache-again.outcome == 'failure'
@@ -2880,6 +2885,7 @@ jobs:
           require-artifact: "true"
           run-artifact-only: ${{ inputs.dockerhub_anonymous && 'true' || 'false' }}
           required-node-bundle: ${{ inputs.dockerhub_anonymous_warm && (matrix.distribution == 'KWOK' && 'kwok' || 'distribution') || '' }}
+          host-distribution: ${{ matrix.distribution }}
 
       - name: 📥 Pre-pull the empty upstream registry image
         if: ${{ matrix.ecr-public-offline == 'true' || matrix.docker-hub-offline == 'true' }}
