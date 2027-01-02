@@ -329,6 +329,7 @@ func writeDataRows(
 			colB, row.oldVal,
 			colA, row.newVal,
 			row.impact)
+
 		if reason := strings.TrimSpace(row.reason); reason != "" {
 			fmt.Fprintf(block, "%sReason: %s\n", headerIndent, reason)
 		}
