@@ -311,6 +311,7 @@ func mergeProvisionerConfigDiff(
 	mainDiff *clusterupdate.UpdateResult,
 ) {
 	diffConfig := updater.DiffConfig
+
 	preview, hasLiveDiff := updater.(liveConfigDiffer)
 	if hasLiveDiff {
 		diffConfig = preview.DiffLiveConfig
@@ -320,6 +321,7 @@ func mergeProvisionerConfigDiff(
 	if err != nil {
 		notify.Warningf(cmd.ErrOrStderr(),
 			"Cannot compute provisioner-level diff: %v", err)
+
 		if hasLiveDiff {
 			mainDiff.UnknownBaseline = append(mainDiff.UnknownBaseline, clusterupdate.Change{
 				Field:    "cluster.liveConfig",
@@ -333,8 +335,11 @@ func mergeProvisionerConfigDiff(
 	}
 
 	specdiff.MergeProvisionerDiff(mainDiff, provisionerDiff)
+
 	if provisionerDiff != nil {
-		mainDiff.UnknownBaseline = append(mainDiff.UnknownBaseline, provisionerDiff.UnknownBaseline...)
+		mainDiff.UnknownBaseline = append(
+			mainDiff.UnknownBaseline,
+			provisionerDiff.UnknownBaseline...)
 	}
 }
 

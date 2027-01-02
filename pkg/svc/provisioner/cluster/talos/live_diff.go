@@ -19,7 +19,8 @@ func (p *Provisioner) DiffLiveConfig(
 		return result, p.maskErr(err)
 	}
 
-	if err = p.mergeDisruptiveChanges(ctx, name, result, nil); err != nil {
+	err = p.mergeDisruptiveChanges(ctx, name, result, nil)
+	if err != nil {
 		result.UnknownBaseline = append(result.UnknownBaseline, clusterupdate.Change{
 			Field:    talosConfigField,
 			OldValue: clusterupdate.UnknownBaselineValue,
@@ -28,7 +29,8 @@ func (p *Provisioner) DiffLiveConfig(
 		})
 	}
 
-	if err = p.mergeServerTypeRollingChanges(ctx, name, result, nil); err != nil {
+	err = p.mergeServerTypeRollingChanges(ctx, name, result, nil)
+	if err != nil {
 		result.UnknownBaseline = append(result.UnknownBaseline, clusterupdate.Change{
 			Field:    "provider.hetzner.serverTypes",
 			OldValue: clusterupdate.UnknownBaselineValue,

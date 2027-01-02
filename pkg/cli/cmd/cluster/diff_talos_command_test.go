@@ -123,6 +123,7 @@ func TestDiffCommandComparesWithTheRunningTalosNodes(t *testing.T) {
 
 type talosLiveDiffProvisioner struct {
 	*updatableUpgraderFake
+
 	preview       *clusterupdate.UpdateResult
 	liveCalls     int
 	standardCalls int
@@ -172,6 +173,7 @@ spec:
     hetzner:
       workerServerType: cx33
 `)
+
 	provisioner := &talosLiveDiffProvisioner{
 		updatableUpgraderFake: &updatableUpgraderFake{running: &v1alpha1.ClusterSpec{
 			Distribution:  v1alpha1.DistributionTalos,
