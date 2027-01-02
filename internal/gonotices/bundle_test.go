@@ -108,7 +108,7 @@ func TestBuildReadsOnlyLeadingCopyrightBeforeLargeGoLiteral(t *testing.T) {
 	require.Less(t, len(payload.Text), 5000)
 }
 
-func TestBuildPreservesCopyrightCommentGroupWithoutCopyingPackageDocumentation(t *testing.T) {
+func TestBuildPreservesSeparateSourceNoticeGroupsWithoutCopyingPackageDocumentation(t *testing.T) {
 	t.Parallel()
 	input, directory := noticeInputFixture(t)
 	writeNoticeFixture(
@@ -116,14 +116,22 @@ func TestBuildPreservesCopyrightCommentGroupWithoutCopyingPackageDocumentation(t
 		directory,
 		"source.go",
 		"// Copyright 2025 Selected Authors\n// Keep this license condition.\n\n"+
+			"/*\n * Attribution required\n * Credit Example Contributors in the distributed notice.\n */\n\n"+
 			"// Package component contains unrelated API documentation.\n"+
-			"// UNRELATED DOCUMENTATION MUST NOT ENTER NOTICES\npackage component\n",
+			"// The attribution lookup API is explained here.\npackage component\n"+
+			"\n// Attribution required: this comment is outside the source header.\n",
 	)
 
 	payload, err := gonotices.Build(input)
 	require.NoError(t, err)
 	require.Contains(t, string(payload.Text), "Keep this license condition.")
-	require.NotContains(t, string(payload.Text), "UNRELATED DOCUMENTATION MUST NOT ENTER NOTICES")
+	require.Contains(
+		t,
+		string(payload.Text),
+		"Credit Example Contributors in the distributed notice.",
+	)
+	require.NotContains(t, string(payload.Text), "The attribution lookup API is explained here.")
+	require.NotContains(t, string(payload.Text), "this comment is outside the source header")
 }
 
 func TestBuildBindsLocalReplacementSourceBeyondItsLicenseHeader(t *testing.T) {

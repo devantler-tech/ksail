@@ -2586,6 +2586,16 @@ func (o *updateOrchestrator) deleteForRecreation(outputTimer timer.Timer) error 
 		return fmt.Errorf("failed to create provisioner: %w", err)
 	}
 
+	if checker, ok := provisioner.(clusterprovisioner.CreateChecker); ok {
+		err := checker.CheckCreate(o.cmd.Context())
+		if err != nil {
+			return fmt.Errorf(
+				"check cluster creation before deleting the existing cluster: %w",
+				err,
+			)
+		}
+	}
+
 	o.showRecreatedImage()
 
 	err = o.disconnectRegistriesBeforeRecreate()

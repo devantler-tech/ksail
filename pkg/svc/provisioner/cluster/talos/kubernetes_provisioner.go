@@ -124,7 +124,12 @@ func (p *KubernetesProvisioner) Create(ctx context.Context, name string) error {
 		clusterName = p.clusterName
 	}
 
-	err := p.k8sProvider.WithNestedAPILifecycle(
+	err := p.checkNestedHostKernel(ctx, clusterName)
+	if err != nil {
+		return fmt.Errorf("check nested Talos host: %w", err)
+	}
+
+	err = p.k8sProvider.WithNestedAPILifecycle(
 		ctx, kubernetesprovider.NamespaceName(clusterName), func(ctx context.Context) error {
 			return p.createNestedCluster(ctx, clusterName)
 		},
