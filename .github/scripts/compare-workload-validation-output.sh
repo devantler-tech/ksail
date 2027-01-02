@@ -92,6 +92,104 @@ report_line_multisets() {
 	fi
 }
 
+normalize_progress() {
+	# Both pinned validators use notify.ProgressGroup's non-TTY output without a timer.
+	# Sort successful task rows only inside a complete, recognized stage. Keep names,
+	# verdicts, headings, totals and all other lines in the comparison.
+	awk '
+		function flush(sortable, i) {
+			for (i = 1; i <= count; i++) {
+				if (i == 1 || !sortable) sequence++
+				print sequence "\t" tasks[i]
+				delete tasks[i]
+			}
+			count = 0
+		}
+		{
+			if (completed != "") {
+				if ($0 ~ ("^✔ [a-zA-Z0-9_./-]+ " completed "$")) {
+					tasks[++count] = $0
+					next
+				}
+				flush(count > 0 && $0 == ("✔ " count " " label " " completed))
+				completed = ""
+			}
+			label = "kustomizations"
+			if ($0 == "🔨 Inspecting kustomization inputs...") {
+				completed = "inspected"
+			} else if ($0 == "✅ Validating kustomizations..." || $0 == "🛡️ Evaluating Kyverno policies...") {
+				completed = "validated"
+			} else if ($0 == "📄 Validating YAML files...") {
+				label = "files"
+				completed = "validated"
+			}
+			print ++sequence "\t" $0
+		}
+		END { flush(0) }
+	' "$1" | sort -T "$scratch" -t $'\t' -k1,1n
+}
+
+normalize_notifications() {
+	# notify.WriteMessage indents finding continuations by two spaces. Pack each complete
+	# record using line lengths so sorting cannot detach a continuation or discard a duplicate.
+	awk '
+		/^(⚠ |ℹ )/ {
+			if (record != "") print record
+			record = length($0) ":" $0
+			next
+		}
+		record != "" && ($0 == "" || /^  /) {
+			record = record length($0) ":" $0
+			next
+		}
+		{ exit 1 }
+		END { if (record != "") print record }
+	' "$1" | sort -T "$scratch"
+}
+
+normalize_capture() {
+	local stream="$1" input="$2" last_byte
+
+	# Preserve malformed or unterminated output via exact comparison only.
+	if [[ -s "$input" ]]; then
+		last_byte=$(tail -c 1 -- "$input" | od -An -tu1) || return 1
+		[[ "$last_byte" =~ ^[[:space:]]*10[[:space:]]*$ ]] || return 1
+	fi
+
+	if [[ "$stream" == stdout ]]; then
+		normalize_progress "$input"
+	else
+		normalize_notifications "$input"
+	fi
+}
+
+compare_findings() {
+	local stream="$1" label
+
+	if cmp -s -- "$scratch/baseline.$stream" "$scratch/baseline-replay.$stream" &&
+		cmp -s -- "$scratch/baseline.$stream" "$scratch/candidate.$stream"; then
+		return 0
+	fi
+
+	for label in baseline baseline-replay candidate; do
+		if ! normalize_capture "$stream" "$scratch/$label.$stream" >"$scratch/$label.findings" 2>/dev/null; then
+			printf 'Workload validation %s contains output outside the recognized format.\n' "$stream" >&2
+			return 1
+		fi
+	done
+
+	if ! cmp -s -- "$scratch/baseline.findings" "$scratch/baseline-replay.findings"; then
+		printf 'Normalized baseline %s differs on cold replay.\n' "$stream" >&2
+		return 1
+	fi
+	if ! cmp -s -- "$scratch/baseline.findings" "$scratch/candidate.findings"; then
+		printf 'Baseline and candidate normalized %s differ.\n' "$stream" >&2
+		return 1
+	fi
+
+	printf 'Baseline, replay and candidate normalized %s match.\n' "$stream"
+}
+
 run_validation baseline "$baseline"
 run_validation candidate "$candidate"
 
@@ -110,15 +208,20 @@ if ((status != 0)); then
 
 	printf 'Replaying baseline workload validation with cold caches.\n'
 	if run_validation baseline-replay "$baseline"; then
+		status=0
+
 		for stream in stdout stderr; do
 			report_comparison "Original and replay baseline $stream" \
 				"$scratch/baseline.$stream" "$scratch/baseline-replay.$stream"
+			compare_findings "$stream" || status=1
 		done
 	else
 		for stream in stdout stderr; do
 			printf 'Original and replay baseline %s could not be compared.\n' "$stream"
 		done
 	fi
+else
+	printf 'Workload validation stdout and stderr match byte for byte.\n'
 fi
 
 awk '
@@ -150,4 +253,4 @@ awk '
 if ((status != 0)); then
 	exit "$status"
 fi
-printf 'Workload validation matched stdout and stderr byte for byte and met both limits.\n'
+printf 'Workload validation findings match and the candidate met both limits.\n'
