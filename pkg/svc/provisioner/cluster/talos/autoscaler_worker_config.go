@@ -733,26 +733,10 @@ func (p *Provisioner) readAutoscalerConfigSecret(
 // in-place Change (or none) when they differ, the Secret/key is absent, or a pool
 // was added/removed.
 //
-// The comparison is over each pool's normalised worker config fingerprint — not
-// the raw Secret bytes (see redactedWorkerConfigFingerprint): the cloud-init embeds
-// the full worker config, and three classes of field legitimately differ between
-// the un-synced local bundle the diff phase renders and the cluster-synced bundle
-// the apply path stores, because syncSecretsFromCluster realigns all of them during
-// apply (#4963):
-//
-//   - the PKI private keys, tokens, and cluster secret (neutralised by RedactSecrets);
-//   - the cluster control-plane endpoint (CIDR-derived private IP locally vs the
-//     control-plane's public IP on the cluster); and
-//   - the cluster identity material — the CA *certificates* and the cluster ID.
-//
-// The last two are NOT secrets RedactSecrets touches (it only nulls private keys),
-// and a worker config carries the CA certs with empty keys (workers hold no CA
-// private key), so a fresh-PKI local bundle fingerprinted differently from the
-// stored Secret on every run — the phantom in-place diff that never converged.
-// normalizeForFingerprint substitutes fixed placeholders for the endpoint and the
-// cluster identity so the comparison isolates to the machine-config patches,
-// labels, and taints this bug is about, keeping idempotent re-runs at "No changes
-// detected".
+// The general comparison uses a redacted fingerprint. Normalising the endpoint
+// and cluster identity keeps an update idempotent when apply reuses the running
+// cluster's PKI and endpoint (#4963). Registry sign-ins are compared separately
+// so the autoscaler picks up a credential rotation without exposing its values.
 func autoscalerTemplateDrift(
 	existing *corev1.Secret,
 	pools []AutoscalerPoolConfig,
@@ -764,13 +748,18 @@ func autoscalerTemplateDrift(
 
 	current := existingWorkerTemplateFingerprints(existing)
 
-	if maps.Equal(desired, current) {
+	templateChanged, credentialsChanged := compareWorkerTemplates(current, desired)
+	if !templateChanged && !credentialsChanged {
 		return nil, nil
 	}
 
 	reason := autoscalerTemplateDriftReason
 	if existing == nil {
 		reason = autoscalerTemplateAbsentReason
+	}
+
+	if credentialsChanged {
+		reason = "Worker registry credentials changed. " + reason
 	}
 
 	return []clusterupdate.Change{{
@@ -782,15 +771,38 @@ func autoscalerTemplateDrift(
 	}}, nil
 }
 
-// desiredWorkerTemplateFingerprints maps each pool name to a secrets-redacted
-// fingerprint of the worker config that would be packed into the Secret. It also
-// size-checks each pool's compressed cloud-init so an oversize worker config
+// workerTemplateFingerprint keeps registry sign-ins for in-memory comparison.
+// The digest shown to the user includes only the redacted field.
+type workerTemplateFingerprint struct {
+	redacted     string
+	registryAuth map[string]talosconfigtypes.RegistryAuthConfig
+}
+
+func compareWorkerTemplates(
+	current, desired map[string]workerTemplateFingerprint,
+) (bool, bool) {
+	templateChanged := len(current) != len(desired)
+	credentialsChanged := false
+
+	for pool, after := range desired {
+		before, found := current[pool]
+		templateChanged = templateChanged || !found || before.redacted != after.redacted
+		credentialsChanged = credentialsChanged ||
+			(found && !maps.EqualFunc(before.registryAuth, after.registryAuth, sameRegistrySecrets))
+	}
+
+	return templateChanged, credentialsChanged
+}
+
+// desiredWorkerTemplateFingerprints maps each pool to the fingerprint of the
+// template that would be packed into the Secret. The compressed cloud-init size
+// is checked here so an oversize worker config
 // surfaces ErrAutoscalerUserDataTooLarge here (#5015) rather than being silently
 // dropped from change detection.
 func desiredWorkerTemplateFingerprints(
 	pools []AutoscalerPoolConfig,
-) (map[string]string, error) {
-	out := make(map[string]string, len(pools))
+) (map[string]workerTemplateFingerprint, error) {
+	out := make(map[string]workerTemplateFingerprint, len(pools))
 
 	for _, pool := range pools {
 		// Compress to enforce the 32 KiB user_data ceiling; the value is discarded
@@ -800,7 +812,7 @@ func desiredWorkerTemplateFingerprints(
 			return nil, err
 		}
 
-		fingerprint, err := redactedWorkerConfigFingerprint(pool.WorkerConfigYAML)
+		fingerprint, err := fingerprintWorkerTemplate(pool.WorkerConfigYAML)
 		if err != nil {
 			return nil, fmt.Errorf(
 				"fingerprinting autoscaler worker template for pool %q: %w", pool.Name, err,
@@ -814,13 +826,15 @@ func desiredWorkerTemplateFingerprints(
 }
 
 // existingWorkerTemplateFingerprints maps each pool name in the
-// cluster-autoscaler-config Secret to a secrets-redacted fingerprint of the worker
-// config it carries, decoding each pool's gzip+base64 cloud-init the way the
+// cluster-autoscaler-config Secret to a fingerprint of the worker config it
+// carries, decoding each pool's gzip+base64 cloud-init the way the
 // autoscaler and Talos do. A nil/absent Secret, missing key, or unreadable value
 // yields an empty (or partial) map so the caller reports drift and the apply path
 // regenerates the Secret.
-func existingWorkerTemplateFingerprints(secret *corev1.Secret) map[string]string {
-	out := map[string]string{}
+func existingWorkerTemplateFingerprints(
+	secret *corev1.Secret,
+) map[string]workerTemplateFingerprint {
+	out := map[string]workerTemplateFingerprint{}
 
 	for name, node := range installedAutoscalerNodeConfigs(secret) {
 		workerYAML, decodeErr := decodeAutoscalerCloudInit(node.CloudInit)
@@ -828,7 +842,7 @@ func existingWorkerTemplateFingerprints(secret *corev1.Secret) map[string]string
 			continue
 		}
 
-		fingerprint, fpErr := redactedWorkerConfigFingerprint(workerYAML)
+		fingerprint, fpErr := fingerprintWorkerTemplate(workerYAML)
 		if fpErr != nil {
 			continue
 		}
@@ -954,25 +968,24 @@ func decodeAutoscalerCloudInit(cloudInit string) ([]byte, error) {
 // autoscalerTemplateDrift).
 const fingerprintEndpointPlaceholder = "https://cluster-endpoint:6443"
 
-// redactedWorkerConfigFingerprint returns a short, stable fingerprint of a worker
-// config's secrets-redacted, canonical encoding (the same normalisation
-// configFingerprint uses), with the cluster control-plane endpoint and cluster
-// identity material (CA certificates and cluster ID) normalised to fixed
-// placeholders, so two configs that differ only in PKI, endpoint, or cluster
-// identity — all realigned from the running cluster during apply (#4963) —
-// fingerprint identically.
-func redactedWorkerConfigFingerprint(workerYAML []byte) (string, error) {
+func fingerprintWorkerTemplate(workerYAML []byte) (workerTemplateFingerprint, error) {
 	provider, err := configloader.NewFromBytes(workerYAML)
 	if err != nil {
-		return "", fmt.Errorf("load worker config for fingerprint: %w", err)
+		return workerTemplateFingerprint{}, fmt.Errorf(
+			"load worker config for fingerprint: %w",
+			err,
+		)
 	}
 
-	provider, err = normalizeForFingerprint(provider)
+	normalized, err := normalizeForFingerprint(provider)
 	if err != nil {
-		return "", err
+		return workerTemplateFingerprint{}, err
 	}
 
-	return configFingerprint(provider), nil
+	return workerTemplateFingerprint{
+		redacted:     configFingerprint(normalized),
+		registryAuth: provider.RegistryAuthConfigs(),
+	}, nil
 }
 
 // normalizeForFingerprint substitutes fixed placeholders for the parts of a worker
@@ -1127,7 +1140,7 @@ func neutralizeCertificate(cert *x509.PEMEncodedCertificateAndKey) {
 // autoscalerTemplateDigest renders a poolName→fingerprint map into a single short,
 // stable digest for the change summary. An empty map (no template present) renders
 // as the absent placeholder.
-func autoscalerTemplateDigest(fingerprints map[string]string) string {
+func autoscalerTemplateDigest(fingerprints map[string]workerTemplateFingerprint) string {
 	if len(fingerprints) == 0 {
 		return autoscalerTemplateAbsentDigest
 	}
@@ -1143,7 +1156,7 @@ func autoscalerTemplateDigest(fingerprints map[string]string) string {
 	for _, name := range names {
 		builder.WriteString(name)
 		builder.WriteByte('=')
-		builder.WriteString(fingerprints[name])
+		builder.WriteString(fingerprints[name].redacted)
 		builder.WriteByte(';')
 	}
 
