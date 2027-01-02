@@ -1390,6 +1390,57 @@ func TestManagedGrantRequiresPersistedServiceReservation(t *testing.T) {
 	assert.Zero(t, cloud.snapshot().writes, "a failed reservation never reaches the firewall")
 }
 
+func TestManagedGrantRejectsIncompleteServiceReservationResponse(t *testing.T) {
+	t.Parallel()
+
+	for name, response := range map[string]func(*corev1.Service) *corev1.Service{
+		"missing object": func(*corev1.Service) *corev1.Service { return nil },
+		"missing finalizer": func(service *corev1.Service) *corev1.Service {
+			service.Finalizers = nil
+
+			return service
+		},
+		"different Service UID": func(service *corev1.Service) *corev1.Service {
+			service.UID = uuid.NewUUID()
+
+			return service
+		},
+		"different NodePort": func(service *corev1.Service) *corev1.Service {
+			service.Spec.Ports[0].NodePort++
+
+			return service
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			cloud := newAPIGrantCloud(t)
+			prov, client := newAPIGrantProviderWithClient(t, cloud, "hcloud://42")
+			client.PrependReactor(
+				"update",
+				"services",
+				func(action k8stesting.Action) (bool, runtime.Object, error) {
+					update, ok := action.(k8stesting.UpdateAction)
+					require.True(t, ok)
+
+					service, ok := update.GetObject().(*corev1.Service)
+					require.True(t, ok)
+
+					if !slices.Contains(service.Finalizers, "ksail.io/nested-api-grant") {
+						return false, nil, nil
+					}
+
+					return true, response(service.DeepCopy()), nil
+				},
+			)
+
+			_, err := prov.ResolveExposure(t.Context(), nil, apiGrantSpec())
+			require.ErrorContains(t, err, "verify the API service firewall reservation")
+			assert.Zero(t, cloud.snapshot().writes)
+		})
+	}
+}
+
 func TestHetznerGatewayWithoutCredentialPreservesHeldNodePort(t *testing.T) {
 	t.Parallel()
 
