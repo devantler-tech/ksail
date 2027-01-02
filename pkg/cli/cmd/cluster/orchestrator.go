@@ -2582,7 +2582,10 @@ func (o *updateOrchestrator) deleteForRecreation(outputTimer timer.Timer) error 
 	if checker, ok := provisioner.(clusterprovisioner.CreateChecker); ok {
 		err := checker.CheckCreate(o.cmd.Context())
 		if err != nil {
-			return fmt.Errorf("check cluster creation before deleting the existing cluster: %w", err)
+			return fmt.Errorf(
+				"check cluster creation before deleting the existing cluster: %w",
+				err,
+			)
 		}
 	}
 

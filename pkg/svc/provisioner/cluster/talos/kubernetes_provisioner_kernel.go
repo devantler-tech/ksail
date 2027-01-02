@@ -48,7 +48,10 @@ func (p *KubernetesProvisioner) checkAssignedDinDHostKernel(
 ) error {
 	node, err := p.hostClientset.CoreV1().Nodes().Get(ctx, name, metav1.GetOptions{})
 	if err != nil {
-		return p.handleNestedKernelReadError(ctx, fmt.Errorf("get Kubernetes node %q: %w", name, err))
+		return p.handleNestedKernelReadError(
+			ctx,
+			fmt.Errorf("get Kubernetes node %q: %w", name, err),
+		)
 	}
 
 	kernel := node.Status.NodeInfo.KernelVersion
@@ -111,7 +114,9 @@ func (p *KubernetesProvisioner) checkEligibleDinDHostKernels(nodes []corev1.Node
 	}
 
 	if unknown || incompatible == 0 {
-		p.warnUnknownNestedKernel("no supported kernel could be confirmed on the eligible Kubernetes nodes")
+		p.warnUnknownNestedKernel(
+			"no supported kernel could be confirmed on the eligible Kubernetes nodes",
+		)
 
 		return nil
 	}
@@ -164,7 +169,8 @@ func (p *KubernetesProvisioner) handleNestedKernelReadError(ctx context.Context,
 }
 
 func (p *KubernetesProvisioner) warnUnknownNestedKernel(reason string) {
-	notify.Warningf(p.progressWriter(),
+	notify.Warningf(
+		p.progressWriter(),
 		"could not check the host Kubernetes kernel (%s); checking the DinD Docker host after scheduling",
 		reason,
 	)

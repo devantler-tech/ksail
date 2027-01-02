@@ -13,7 +13,6 @@ import (
 	"github.com/stretchr/testify/require"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/client-go/kubernetes/fake"
@@ -26,7 +25,7 @@ var errHostNodeReadDenied = errors.New("node access is denied")
 
 func hostKernelNode(name, kernel string) *corev1.Node {
 	return &corev1.Node{
-		ObjectMeta: metav1.ObjectMeta{Name: name},
+		Name: name,
 		Status: corev1.NodeStatus{NodeInfo: corev1.NodeSystemInfo{
 			KernelVersion: kernel, OperatingSystem: "linux",
 		}},
@@ -100,7 +99,11 @@ func TestNestedTalosChecksEligibleHostKernels(t *testing.T) {
 			}
 
 			if test.warn {
-				assert.Contains(t, output.String(), "checking the DinD Docker host after scheduling")
+				assert.Contains(
+					t,
+					output.String(),
+					"checking the DinD Docker host after scheduling",
+				)
 			} else {
 				assert.Empty(t, output.String())
 			}
@@ -144,6 +147,7 @@ func TestNestedTalosCreateRefusesOldKernelBeforeMutatingHost(t *testing.T) {
 	err := provisioner.Create(t.Context(), nestedKernelCluster)
 
 	require.ErrorIs(t, err, talosprovisioner.ErrDockerHostKernelTooOld)
+
 	actions := client.Actions()
 	require.Len(t, actions, 2)
 	assert.True(t, actions[0].Matches("get", "pods"))
@@ -154,11 +158,9 @@ func TestNestedTalosCreateChecksTheNodeOfAReusedPod(t *testing.T) {
 	t.Parallel()
 
 	pod := &corev1.Pod{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      kubernetesprovider.DinDPodName,
-			Namespace: kubernetesprovider.NamespaceName(nestedKernelCluster),
-		},
-		Spec: corev1.PodSpec{NodeName: "old"},
+		Name:      kubernetesprovider.DinDPodName,
+		Namespace: kubernetesprovider.NamespaceName(nestedKernelCluster),
+		Spec:      corev1.PodSpec{NodeName: "old"},
 	}
 	client := fake.NewClientset(pod,
 		hostKernelNode("old", "6.8.0-generic"), hostKernelNode("new", "6.15.0-generic"))
@@ -172,6 +174,7 @@ func TestNestedTalosCreateChecksTheNodeOfAReusedPod(t *testing.T) {
 
 	require.ErrorIs(t, err, talosprovisioner.ErrDockerHostKernelTooOld)
 	require.ErrorContains(t, err, `node "old"`)
+
 	actions := client.Actions()
 	require.Len(t, actions, 2)
 	assert.True(t, actions[0].Matches("get", "pods"))
