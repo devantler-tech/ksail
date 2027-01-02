@@ -84,6 +84,43 @@ func TestSchemaDownloadThatNeverEnds(t *testing.T) {
 	}
 }
 
+func TestDefaultSchemaTimeoutFallsBackOnTheSameHost(t *testing.T) {
+	t.Parallel()
+
+	var registryRequests, catalogRequests atomic.Int32
+
+	mux := http.NewServeMux()
+	mux.HandleFunc("/registry/", func(_ http.ResponseWriter, request *http.Request) {
+		registryRequests.Add(1)
+		<-request.Context().Done()
+	})
+	mux.HandleFunc("/catalog/", func(writer http.ResponseWriter, _ *http.Request) {
+		catalogRequests.Add(1)
+
+		_, _ = writer.Write([]byte(objectSchema))
+	})
+	server := httptest.NewServer(mux)
+	t.Cleanup(server.Close)
+
+	client := newFastRetryClient()
+	client.SetSchemaDownloadLimit(downloadLimit)
+	client.SetRegistryBaseURL(server.URL + "/registry/")
+	client.SetCatalogBaseURL(server.URL + "/catalog/")
+
+	opts := &kubeconform.ValidationOptions{CacheDirectory: t.TempDir()}
+
+	manifest := []byte("apiVersion: v1\nkind: ConfigMap\nmetadata: {name: demo}\n")
+	err := client.ValidateBytes(t.Context(), "a.yaml", manifest, opts)
+	require.Equal(t, int32(1), registryRequests.Load())
+	require.Equal(t, int32(1), catalogRequests.Load(), "fallback schema lookup: %v", err)
+	require.NoError(t, err)
+
+	// Another type can use the catalog without waiting for the registry again.
+	require.NoError(t, client.ValidateBytes(t.Context(), "b.yaml", []byte(networkPolicy), opts))
+	require.Equal(t, int32(1), registryRequests.Load())
+	require.Equal(t, int32(2), catalogRequests.Load())
+}
+
 func TestSchemaDownloadThatNeverEndsWithoutAnotherLocation(t *testing.T) {
 	t.Parallel()
 

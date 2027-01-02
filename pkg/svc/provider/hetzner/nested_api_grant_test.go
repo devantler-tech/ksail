@@ -2,10 +2,13 @@ package hetzner_test
 
 import (
 	"context"
+	"crypto/sha256"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"sort"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/devantler-tech/ksail/v7/pkg/svc/provider/hetzner"
@@ -184,7 +187,29 @@ func TestRevokeNestedAPIPortRemovesOnlyThatGrant(t *testing.T) {
 		nestedGrantRule("nested-kind", "30668"),
 		nestedGrantRule("other", "31000"),
 	}, ownedFirewallLabels(), "success")
-	prov := hetzner.NewProvider(newTestHcloudClient(t, srv.URL))
+
+	var reserved, readAfterReservation atomic.Bool
+
+	prov := newRetryTestProvider(
+		t,
+		http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+			switch {
+			case request.Method == http.MethodPost && request.URL.Path == "/firewalls":
+				reserved.Store(true)
+			case request.Method == http.MethodGet && request.URL.Path == "/firewalls" &&
+				request.URL.Query().Get("name") == "test-cluster"+hetzner.FirewallSuffix:
+				readAfterReservation.Store(reserved.Load())
+			case request.Method == http.MethodPost && request.URL.Path == "/firewalls/9/actions/set_rules":
+				assert.True(
+					t,
+					readAfterReservation.Load(),
+					"re-read the firewall under the lock before writing",
+				)
+			}
+
+			srv.Config.Handler.ServeHTTP(writer, request)
+		}),
+	)
 
 	err := prov.RevokeNestedAPIPort(context.Background(), "test-cluster", "nested-kind")
 
@@ -195,26 +220,145 @@ func TestRevokeNestedAPIPortRemovesOnlyThatGrant(t *testing.T) {
 	}, srv.sentRuleDetails(t))
 }
 
-func TestRevokeNestedAPIPortIsNoOpWithoutGrantOrFirewall(t *testing.T) {
+func TestRevokeNestedAPIPortIsNoOpWithoutFirewall(t *testing.T) {
 	t.Parallel()
-
-	srv := newFirewallRepairServer(t, []map[string]any{
-		hostAPIRule(),
-		nestedGrantRule("other", "31000"),
-	}, ownedFirewallLabels(), "success")
-	prov := hetzner.NewProvider(newTestHcloudClient(t, srv.URL))
-
-	require.NoError(
-		t,
-		prov.RevokeNestedAPIPort(context.Background(), "test-cluster", "nested-kind"),
-	)
-	assert.False(t, srv.setRulesCalled.Load(), "revoking an absent grant changes nothing")
 
 	missing := hetzner.NewProvider(newTestHcloudClient(t, newNoFirewallServer(t)))
 	require.NoError(
 		t,
 		missing.RevokeNestedAPIPort(context.Background(), "test-cluster", "nested-kind"),
 	)
+}
+
+func TestRevokeNestedAPIPortChecksLockForAbsentGrant(t *testing.T) {
+	t.Parallel()
+
+	for _, test := range []struct {
+		name             string
+		lockLookupStatus int
+		wantAllocations  int32
+		wantReads        int32
+	}{
+		{name: "no lock at quota", wantReads: 1},
+		{name: "existing lock", lockLookupStatus: http.StatusOK, wantAllocations: 1, wantReads: 2},
+		{name: "uncertain lock lookup", lockLookupStatus: http.StatusForbidden, wantAllocations: 1, wantReads: 2},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+
+			srv := newFirewallRepairServer(t, []map[string]any{
+				hostAPIRule(),
+				nestedGrantRule("other", "31000"),
+			}, ownedFirewallLabels(), "success")
+
+			var requests revokeFirewallRequests
+
+			handler := requests.handler(
+				t,
+				srv.Config.Handler,
+				test.lockLookupStatus,
+				test.wantAllocations == 0,
+			)
+			prov := newRetryTestProvider(t, handler)
+			err := prov.RevokeNestedAPIPort(t.Context(), "test-cluster", "nested-kind")
+
+			assert.Equal(
+				t,
+				int32(1),
+				requests.lockLookups.Load(),
+				"read the exact firewall lock by name",
+			)
+			assert.Equal(t, test.wantAllocations, requests.allocations.Load(), "lock allocations")
+			assert.Equal(t, test.wantReads, requests.firewallReads.Load(), "firewall reads")
+			assert.False(t, srv.setRulesCalled.Load(), "revoking an absent grant changes nothing")
+			require.NoError(t, err)
+		})
+	}
+}
+
+type revokeFirewallRequests struct {
+	lockLookups   atomic.Int32
+	allocations   atomic.Int32
+	firewallReads atomic.Int32
+}
+
+func (requests *revokeFirewallRequests) handler(
+	t *testing.T,
+	next http.Handler,
+	lockLookupStatus int,
+	atQuota bool,
+) http.Handler {
+	t.Helper()
+
+	const firewallName = "test-cluster" + hetzner.FirewallSuffix
+
+	lockName := fmt.Sprintf("ksail-firewall-lock-%x", sha256.Sum256([]byte(firewallName)))
+
+	return http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		if request.URL.Path != "/firewalls" {
+			next.ServeHTTP(writer, request)
+
+			return
+		}
+
+		switch request.Method {
+		case http.MethodGet:
+			switch request.URL.Query().Get("name") {
+			case firewallName:
+				if requests.firewallReads.Add(1) > 1 {
+					assert.Positive(
+						t,
+						requests.allocations.Load(),
+						"re-read the firewall under the lock",
+					)
+				}
+			case lockName:
+				requests.lockLookups.Add(1)
+
+				if respondToRevokeLockLookup(t, writer, lockName, lockLookupStatus) {
+					return
+				}
+			}
+		case http.MethodPost:
+			requests.allocations.Add(1)
+
+			if atQuota {
+				writeHcloudError(writer, http.StatusForbidden, "resource_limit_exceeded")
+
+				return
+			}
+		}
+
+		next.ServeHTTP(writer, request)
+	})
+}
+
+// respondToRevokeLockLookup scripts the cases where the empty lock store cannot
+// answer the probe. An existing lock is released before the next reservation.
+func respondToRevokeLockLookup(
+	t *testing.T,
+	writer http.ResponseWriter,
+	lockName string,
+	status int,
+) bool {
+	t.Helper()
+
+	switch status {
+	case http.StatusOK:
+		writeJSONResponse(t, writer, map[string]any{"firewalls": []map[string]any{{
+			"id": 1000000, "name": lockName,
+			"labels": map[string]string{
+				"ksail.firewall-lock.owner": "another-operation",
+				hetzner.LabelClusterName:    "test-cluster",
+			},
+		}}})
+	case http.StatusForbidden:
+		writeHcloudError(writer, http.StatusForbidden, "forbidden")
+	default:
+		return false
+	}
+
+	return true
 }
 
 // TestEnsureFirewallKeepsNestedGrants catches a host create or update removing the API

@@ -9,7 +9,7 @@
 
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { findProject, inProject, workingDirectory } from "../ksail/project.js";
+import { captureUpdateConfig, findProject, inProject, workingDirectory } from "../ksail/project.js";
 import * as vscode from "vscode";
 import type { API, CloudExplorerV1, ClusterExplorerV1_1 } from "vscode-kubernetes-tools-api";
 import {
@@ -421,8 +421,10 @@ export function registerCommands(deps: CommandDeps): void {
 
           await updateAfterPreview(cluster, {
             preview: (args) => executeWithProgress("Checking what would change...", async () => {
+              const checkConfig = await captureUpdateConfig();
               outputChannel.show(true);
-              return previewClusterUpdate(args, outputChannel);
+              const output = await previewClusterUpdate(args, outputChannel);
+              return { output, checkConfig };
             }),
             // A notification, because the question opens by itself: a list or a modal message
             // takes the keyboard, so keys meant for the editor could start the update. VS Code

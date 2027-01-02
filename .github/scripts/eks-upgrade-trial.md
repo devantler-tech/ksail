@@ -32,7 +32,7 @@ that the driver removes on success, error, or termination. They are never
 uploaded. The trial obtains a fresh session through GitHub OIDC and exposes its
 real expiry through AWS's `credential_process` format; the action's usual
 environment tuple cannot carry that metadata. Final cleanup independently
-refreshes credentials, waits up to 20 minutes for an accepted update to settle,
+refreshes credentials, waits up to 40 minutes for an accepted update to settle,
 and retains its full 45-minute deletion budget, even after trial failure. AWS
 rejects deletion during an update, which can continue after the CLI stops
 waiting. A failed settling wait still runs deletion and leaves the job failed;

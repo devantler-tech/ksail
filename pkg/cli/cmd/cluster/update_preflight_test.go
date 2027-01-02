@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
@@ -20,6 +22,25 @@ import (
 
 var errFixtureUpdateRefused = errors.New("fixture refuses the update")
 
+// writeReachableUpdateKubeconfig serves discovery for the ordinary update path.
+func writeReachableUpdateKubeconfig(t *testing.T, dir, kubeContext, version string) {
+	t.Helper()
+
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /version", func(writer http.ResponseWriter, _ *http.Request) {
+		writer.Header().Set("Content-Type", "application/json")
+		assert.NoError(t, json.NewEncoder(writer).Encode(map[string]string{"gitVersion": version}))
+	})
+	server := httptest.NewServer(mux)
+	t.Cleanup(server.Close)
+
+	writeFile(t, dir, "kubeconfig",
+		"apiVersion: v1\nkind: Config\ncurrent-context: "+kubeContext+"\nclusters:\n"+
+			"- cluster:\n    server: "+server.URL+"\n  name: test\n"+
+			"contexts:\n- context:\n    cluster: test\n    user: test\n  name: "+kubeContext+"\n"+
+			"users:\n- name: test\n  user:\n    token: fake\n")
+}
+
 // waitingTalosConfig is a Talos cluster whose nodes can take a newer Kubernetes in place.
 func waitingTalosConfig(t *testing.T) func(dir string) {
 	t.Helper()
@@ -28,11 +49,7 @@ func waitingTalosConfig(t *testing.T) func(dir string) {
 		writeFile(t, dir, "ksail.yaml", configHead+"metadata:\n  name: test\nspec:\n  cluster:\n"+
 			"    distribution: Talos\n    kubernetesVersion: v1.35.0\n    metricsServer: Disabled\n"+
 			"    localRegistry:\n      enabled: false\n    connection:\n      kubeconfig: ./kubeconfig\n")
-		writeFile(t, dir, "kubeconfig",
-			"apiVersion: v1\nkind: Config\ncurrent-context: admin@test\nclusters:\n"+
-				"- cluster:\n    server: https://127.0.0.1:6443\n  name: test\n"+
-				"contexts:\n- context:\n    cluster: test\n    user: test\n  name: admin@test\n"+
-				"users:\n- name: test\n  user:\n    token: fake\n")
+		writeReachableUpdateKubeconfig(t, dir, "admin@test", "v1.34.0")
 	}
 }
 

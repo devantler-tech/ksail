@@ -26,18 +26,38 @@ func TestListRegistriesOfCluster(t *testing.T) {
 		}
 	}
 
-	client := docker.NewMockAPIClient(t)
-	client.EXPECT().ContainerList(mock.Anything, mock.Anything).Return([]container.Summary{
-		summary("demo-docker.io", map[string]string{
-			docker.RegistryLabelKey:        "demo-docker.io",
-			docker.RegistryClusterLabelKey: "demo",
-		}),
+	oldRegistry := summary("demo-docker.io", map[string]string{
+		docker.RegistryLabelKey:        "demo-docker.io",
+		docker.RegistryClusterLabelKey: "demo",
+	})
+	oldRegistry.Image = "sha256:1111111111111111111111111111111111111111111111111111111111111111"
+	oldRegistry.State = container.StateExited
+
+	otherContainers := []container.Summary{
 		summary("demo-two-docker.io", map[string]string{
 			docker.RegistryLabelKey:        "demo-two-docker.io",
 			docker.RegistryClusterLabelKey: "demo-two",
 		}),
 		summary("demo-mine", nil),
-	}, nil)
+		summary("demo-unowned", map[string]string{docker.RegistryClusterLabelKey: "demo"}),
+		summary("demo-legacy", map[string]string{docker.RegistryLabelKey: "demo-legacy"}),
+	}
+
+	client := docker.NewMockAPIClient(t)
+	client.EXPECT().ContainerList(mock.Anything, mock.Anything).
+		RunAndReturn(func(_ context.Context, options container.ListOptions) ([]container.Summary, error) {
+			assert.True(t, options.All, "the stopped registry must be included")
+
+			if options.Filters.Contains("ancestor") {
+				// The current image tag no longer points to the old registry's image.
+				return otherContainers, nil
+			}
+
+			assert.Contains(t, options.Filters.Get("label"), docker.RegistryLabelKey)
+			// Include the other containers to exercise the cluster and ownership checks.
+			return append(otherContainers, oldRegistry), nil
+		}).
+		Once()
 
 	manager, err := docker.NewRegistryManager(client)
 	require.NoError(t, err)

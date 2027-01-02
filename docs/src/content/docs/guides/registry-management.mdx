@@ -134,9 +134,11 @@ ksail project init --mirror-registry "$mirror"
 ksail cluster create --mirror-registry "$mirror"
 ```
 
-:::caution[`--mirror-registry` replaces the defaults]
-Pass all the mirrors you want on each invocation. At creation, KSail also reads existing Kind
-and Talos mirror settings. Flags take precedence for matching hosts.
+:::caution[Project mirrors still apply at cluster creation]
+An explicit `--mirror-registry` replaces the defaults and the selection in `ksail.yaml`.
+At creation, KSail also uses mirror definitions from Kind `hosts.toml` files and Talos
+configuration. If the flag leaves out a mirror defined in those files, KSail keeps it and
+warns, even with `--mirror-registry ""`. Edit the project's mirror configuration to remove it.
 :::
 
 What this buys you:

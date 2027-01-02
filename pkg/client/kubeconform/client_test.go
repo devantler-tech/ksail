@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/devantler-tech/ksail/v7/pkg/client/kubeconform"
 )
@@ -437,7 +438,7 @@ metadata:
 }
 
 // TestValidateBytesStopsBetweenDocumentsWhenContextCancelled verifies that a
-// cancelled batch stops before validating later split documents.
+// cancelled batch stops before validating later documents or reporting earlier skips.
 func TestValidateBytesStopsBetweenDocumentsWhenContextCancelled(t *testing.T) {
 	t.Parallel()
 
@@ -447,30 +448,41 @@ func TestValidateBytesStopsBetweenDocumentsWhenContextCancelled(t *testing.T) {
 	var schemaRequests atomic.Int32
 
 	schemaServer := httptest.NewServer(
-		http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		http.HandlerFunc(func(writer http.ResponseWriter, r *http.Request) {
+			if r.URL.Path != "/widgetthing_v1.json" {
+				http.NotFound(writer, r)
+
+				return
+			}
+
 			schemaRequests.Add(1)
 			cancel()
 
-			_, _ = w.Write([]byte(widgetCRDSchema))
+			_, _ = writer.Write([]byte(widgetCRDSchema))
 		}),
 	)
 	t.Cleanup(schemaServer.Close)
 
 	client := kubeconform.NewClient()
 	opts := &kubeconform.ValidationOptions{
-		IgnoreMissingSchemas: false,
 		SchemaLocations: []string{
-			// A unique path prevents a reused server port from serving a persisted
-			// schema without reaching the handler that cancels the context.
-			schemaServer.URL + "/" + filepath.Base(filepath.Dir(t.TempDir())) +
-				"/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json",
+			schemaServer.URL + "/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json",
 		},
+		SchemaLocationsOnly:  true,
+		CacheDirectory:       t.TempDir(),
+		IgnoreMissingSchemas: true,
+		Unchecked:            &kubeconform.UncheckedResources{},
 	}
+
+	// Join the shared download before TempDir removes its cache.
+	t.Cleanup(func() { waitForWidgetSchemaDownload(t, client, opts) })
+
+	const skipped = "apiVersion: example.com/v1\nkind: Missing\nmetadata: {name: absent}\n"
 
 	err := client.ValidateBytes(
 		ctx,
 		"widgets.yaml",
-		[]byte(validWidgetCR+"---\n"+validWidgetCR),
+		[]byte(skipped+"---\n"+validWidgetCR+"---\n"+validWidgetCR),
 		opts,
 	)
 	if !errors.Is(err, context.Canceled) {
@@ -479,6 +491,32 @@ func TestValidateBytesStopsBetweenDocumentsWhenContextCancelled(t *testing.T) {
 
 	if got := schemaRequests.Load(); got == 0 {
 		t.Fatal("expected validation to request at least one schema before cancellation")
+	}
+
+	if summary := opts.Unchecked.Summary(); summary != "" {
+		t.Fatalf("cancelled attempt reported unchecked resources: %s", summary)
+	}
+}
+
+func waitForWidgetSchemaDownload(
+	t *testing.T,
+	client *kubeconform.Client,
+	opts *kubeconform.ValidationOptions,
+) {
+	t.Helper()
+
+	const cleanupTimeout = 10 * time.Second
+
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(t.Context()), cleanupTimeout)
+	defer cancel()
+
+	cleanupOpts := *opts
+	cleanupOpts.IgnoreMissingSchemas = false
+	cleanupOpts.Unchecked = nil
+
+	err := client.ValidateBytes(ctx, "widgets.yaml", []byte(validWidgetCR), &cleanupOpts)
+	if err != nil {
+		t.Errorf("wait for shared schema download: %v", err)
 	}
 }
 

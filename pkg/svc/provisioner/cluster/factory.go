@@ -191,8 +191,8 @@ type DefaultFactory struct {
 	// before each AWS mutation. It is nil for creates and non-EKS consumers.
 	AWSOwnershipVerifier eksidentity.Verifier
 
-	// LogWriter receives provisioner progress output where the provisioner supports
-	// redirecting it (Talos today). Nil keeps the provisioner's default (stdout).
+	// LogWriter receives Kind factory warnings and Talos provisioner progress. Nil uses
+	// the default stream for each provider (stderr for Kind warnings, stdout for Talos).
 	LogWriter io.Writer
 }
 

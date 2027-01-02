@@ -77,7 +77,7 @@ func (c *Client) newSource(opts *ValidationOptions, location string) (*schemaSou
 		return nil, fmt.Errorf("create schema cache directory: %w", err)
 	}
 
-	files := c.newSchemaDownloader(opts)
+	files := c.newSchemaDownloader(opts, location)
 
 	schemas, err := newSchemaRegistry(location, cacheDir, opts.Strict, files)
 	if err != nil {

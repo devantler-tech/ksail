@@ -988,7 +988,7 @@ func newConfigsWithEndpointAndSecrets(params regenParams) (*Configs, error) {
 		return nil, err
 	}
 
-	schematic, err := applySchematic(configBundle, params.factory)
+	schematic, err := applySchematic(configBundle, params.factory, versionContract)
 	if err != nil {
 		return nil, err
 	}
@@ -1289,7 +1289,11 @@ func addRegistryAuth(cfg *v1alpha1.Config, mirror MirrorRegistry) {
 // applySchematic folds legacy kernel arguments into the Image Factory schematic before
 // updating the installer document for each role. Without extensions, an explicit installer
 // remains user-controlled.
-func applySchematic(configBundle *bundle.Bundle, factory factoryConfig) (computedSchematic, error) {
+func applySchematic(
+	configBundle *bundle.Bundle,
+	factory factoryConfig,
+	versionContract *talosconfig.VersionContract,
+) (computedSchematic, error) {
 	extensions := NormalizeExtensions(factory.extensions)
 	if len(extensions) == 0 {
 		return computedSchematic{}, patchBundleInstallers(configBundle, "", false)
@@ -1303,7 +1307,15 @@ func applySchematic(configBundle *bundle.Bundle, factory factoryConfig) (compute
 		return computedSchematic{}, fmt.Errorf("failed to compute schematic ID: %w", err)
 	}
 
-	version := resolveInstallerVersion(configBundle.ControlPlane(), factory.version)
+	version, err := resolveInstallerVersion(
+		configBundle.ControlPlane(),
+		factory.version,
+		versionContract,
+	)
+	if err != nil {
+		return computedSchematic{}, err
+	}
+
 	image := SchematicInstallerImage(schematicID, version)
 
 	err = patchBundleInstallers(configBundle, image, len(kernelArgs) > 0)

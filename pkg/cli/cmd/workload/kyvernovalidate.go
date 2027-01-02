@@ -14,6 +14,7 @@ import (
 	kyvernov1 "github.com/kyverno/kyverno/api/kyverno/v1"
 	kyvernov2 "github.com/kyverno/kyverno/api/kyverno/v2"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/client-go/tools/cache"
 )
 
@@ -135,10 +136,10 @@ func evaluateKyvernoDocuments(
 
 	engine := newKyvernoEngine(split, apiCallResponses)
 
-	namespaces, err := engine.AdmitNamespaces(
+	namespaces, err := engine.AdmitNamespaceContext(
 		ctx,
 		docs,
-		importedNamespaces(docs, shared.namespaces),
+		shared.importedNamespaces(docs),
 		identity,
 		skippedNamespaceWarner(skipKinds, source, sink, attribution),
 	)
@@ -146,7 +147,7 @@ func evaluateKyvernoDocuments(
 		return fmt.Errorf("apply Kyverno mutations to Namespaces in %s: %w", source, err)
 	}
 
-	celEngine, err := split.celEngine(namespaces)
+	celEngine, err := split.celEngine(namespaces.Documents)
 	if err != nil {
 		return fmt.Errorf("load Kyverno ValidatingPolicies in %s: %w", source, err)
 	}
@@ -361,18 +362,18 @@ func (output admittedOutput) admitNamespaces(
 	docs []map[string]any,
 	policies []kyvernoPolicyDocument,
 	apiCallResponses kyvernopolicy.APICallResponses,
-) ([]map[string]any, error) {
+) (kyvernopolicy.NamespaceContext, error) {
 	split, err := splitKyvernoPolicies(docs, nil)
 	if err != nil {
-		return nil, err
+		return kyvernopolicy.NamespaceContext{}, err
 	}
 
 	split.addSharedClusterPolicies(docs, policies)
 
 	admitted, err := newKyvernoEngine(split, apiCallResponses).
-		AdmitNamespaces(ctx, docs, nil, output.identity, nil)
+		AdmitNamespaceContext(ctx, docs, kyvernopolicy.NamespaceContext{}, output.identity, nil)
 	if err != nil {
-		return nil, fmt.Errorf("admit Namespaces: %w", err)
+		return kyvernopolicy.NamespaceContext{}, fmt.Errorf("admit Namespaces: %w", err)
 	}
 
 	return admitted, nil
@@ -383,17 +384,17 @@ func (output admittedOutput) admitNamespaces(
 // namespaceSelector whose Namespace another renders. Each output admits its own, and
 // every other one uses that result: its policies and requester decide the labels.
 //
-// A Namespace is left out when its labels are unknown: two outputs render or admit it
-// with different labels, an output renders labels that cannot be read, or an output
-// cannot evaluate a mutation of it. A rule selecting on its labels is then reported as
-// not evaluable rather than guessed.
+// Full context requires consistent rendered and admitted labels. A partial set can
+// come from just one declaration, so conflicting or repeated declarations cannot
+// let a selector rely on a label from only one of them.
 func sharedNamespaces(
 	ctx context.Context,
 	outputs []admittedOutput,
 	policies []kyvernoPolicyDocument,
 	apiCallResponses kyvernopolicy.APICallResponses,
-) []map[string]any {
+) kyvernopolicy.NamespaceContext {
 	rendered, admitted := namespaceVariants{}, namespaceVariants{}
+	partial := map[string]labels.Set{}
 
 	for _, output := range outputs {
 		docs := decodeDocuments(output.data)
@@ -404,28 +405,10 @@ func sharedNamespaces(
 		own, err := output.admitNamespaces(ctx, docs, policies, apiCallResponses)
 		if err != nil {
 			// The output's own evaluation reports the error.
-			own = nil
+			own = kyvernopolicy.NamespaceContext{}
 		}
 
-		for _, doc := range docs {
-			name, ok := kyvernopolicy.NamespaceDocumentName(doc)
-			if !ok {
-				continue
-			}
-
-			rendered.add(name, doc)
-
-			index := slices.IndexFunc(own, func(candidate map[string]any) bool {
-				candidateName, _ := kyvernopolicy.NamespaceDocumentName(candidate)
-
-				return candidateName == name
-			})
-			if index < 0 {
-				admitted[name] = nil
-			} else {
-				admitted.add(name, own[index])
-			}
-		}
+		recordNamespaceVariants(docs, own, rendered, admitted, partial)
 	}
 
 	var shared []map[string]any
@@ -436,7 +419,42 @@ func sharedNamespaces(
 		}
 	}
 
-	return shared
+	return kyvernopolicy.NamespaceContext{Documents: shared, PartialLabels: partial}
+}
+
+// recordNamespaceVariants joins one output's declarations to its admission results.
+func recordNamespaceVariants(
+	docs []map[string]any,
+	own kyvernopolicy.NamespaceContext,
+	rendered, admitted namespaceVariants,
+	partial map[string]labels.Set,
+) {
+	for _, doc := range docs {
+		name, ok := kyvernopolicy.NamespaceDocumentName(doc)
+		if !ok {
+			continue
+		}
+
+		_, repeated := rendered[name]
+		rendered.add(name, doc)
+
+		if repeated {
+			delete(partial, name)
+		} else if known := own.PartialLabels[name]; rendered[name] != nil && len(known) > 0 {
+			partial[name] = known
+		}
+
+		index := slices.IndexFunc(own.Documents, func(candidate map[string]any) bool {
+			candidateName, _ := kyvernopolicy.NamespaceDocumentName(candidate)
+
+			return candidateName == name
+		})
+		if index < 0 {
+			admitted[name] = nil
+		} else {
+			admitted.add(name, own.Documents[index])
+		}
+	}
 }
 
 func isNamespaceDocument(doc map[string]any) bool {
@@ -470,8 +488,11 @@ func (v namespaceVariants) add(name string, doc map[string]any) {
 	v[name] = earlier
 }
 
-// importedNamespaces returns the shared Namespaces that docs does not render itself.
-func importedNamespaces(docs, shared []map[string]any) []map[string]any {
+// importedNamespaces filters complete Namespace documents to those that docs doesn't
+// render. The admission engine handles local precedence for partial labels.
+func (shared kyvernoShared) importedNamespaces(
+	docs []map[string]any,
+) kyvernopolicy.NamespaceContext {
 	own := map[string]struct{}{}
 
 	for _, doc := range docs {
@@ -480,12 +501,12 @@ func importedNamespaces(docs, shared []map[string]any) []map[string]any {
 		}
 	}
 
-	var imported []map[string]any
+	imported := kyvernopolicy.NamespaceContext{PartialLabels: shared.namespaces.PartialLabels}
 
-	for _, doc := range shared {
+	for _, doc := range shared.namespaces.Documents {
 		name, _ := kyvernopolicy.NamespaceDocumentName(doc)
 		if _, rendered := own[name]; !rendered {
-			imported = append(imported, doc)
+			imported.Documents = append(imported.Documents, doc)
 		}
 	}
 
@@ -497,7 +518,7 @@ func importedNamespaces(docs, shared []map[string]any) []map[string]any {
 // sharedNamespaces) and the cluster-scoped policies rendered anywhere (see
 // sharedClusterPolicies).
 type kyvernoShared struct {
-	namespaces []map[string]any
+	namespaces kyvernopolicy.NamespaceContext
 	policies   []kyvernoPolicyDocument
 }
 

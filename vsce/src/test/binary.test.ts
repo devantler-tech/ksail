@@ -43,6 +43,21 @@ test("a successful --version from a different executable is not KSail", async ()
   assert.equal(await isBinaryAvailable(), false);
 });
 
+test("an interrupted preview reports failure after printing part of its plan", {
+  skip: process.platform === "win32" && "This fixture uses POSIX signal termination",
+}, async () => {
+  const { runKsailCommand } = await import("../ksail/binary.js");
+  binary = process.execPath;
+  const partialPlan = "Planned changes:\n  Upgrade Talos\n";
+  const child = `process.stdout.write(${JSON.stringify(partialPlan)}, () => process.kill(process.pid, "SIGTERM"));`;
+
+  const result = await runKsailCommand(["-e", child], __dirname);
+
+  assert.equal(result.stdout, partialPlan);
+  assert.notEqual(result.exitCode, 0);
+  assert.match(result.stderr, /KSail was stopped by SIGTERM/);
+});
+
 test("offer installation and settings before starting either wizard with a missing CLI", async () => {
   const { registerCommands } = await import("../commands/index.js");
   registerCommands({

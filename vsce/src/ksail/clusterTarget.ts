@@ -7,6 +7,7 @@
  * This module is intentionally vscode-free so it can be unit-tested directly.
  */
 
+import { stripVTControlCharacters } from "node:util";
 import type { ClusterInfo } from "./clusterList.js";
 import { parseClusterName, writtenContext } from "./contexts.js";
 
@@ -147,10 +148,15 @@ export function updatePreviewArgs(target: ClusterTarget): string[] {
   return [...clusterTargetArgs("update", target), "--dry-run"];
 }
 
+interface UpdatePreview {
+  output: string;
+  checkConfig: () => Promise<void>;
+}
+
 /** What an update needs from the editor. Both commands get their KSail arguments from here. */
 export interface UpdateSteps {
-  /** Show what would change and return that text. Rejects when KSail cannot tell. */
-  preview: (args: string[]) => Promise<string>;
+  /** Show what would change and keep a check for the configuration that was previewed. */
+  preview: (args: string[]) => Promise<UpdatePreview>;
   /** Show the question with one button. Resolves to the button that was chosen, if any. */
   ask: (question: string, button: string) => Promise<string | undefined>;
   apply: (args: string[]) => Promise<void>;
@@ -162,6 +168,7 @@ const previewLifetimeMinutes = 10;
 // All previews write to one KSail output, so only the last one stands for what the user sees there.
 let previewRunning = false;
 let lastPreview = 0;
+const applyingUpdates = new Set<string>();
 
 /** Update a cluster only after the user saw the changes and agreed soon after. */
 export async function updateAfterPreview(
@@ -169,38 +176,63 @@ export async function updateAfterPreview(
   steps: UpdateSteps,
   now: () => number = Date.now
 ): Promise<void> {
+  const updateKey = JSON.stringify([target.provider.toLowerCase(), target.name]);
+  if (applyingUpdates.has(updateKey)) {
+    throw new Error(`An update is already running for cluster "${target.name}" on ${target.provider}`);
+  }
   if (previewRunning) {
     throw new Error("KSail is already checking what an update would change. Try again when that is done");
   }
   previewRunning = true;
   const thisPreview = ++lastPreview;
+  let preview: UpdatePreview;
+  let shownAt: number;
   try {
-    if ((await steps.preview(updatePreviewArgs(target))).trim() === "") {
+    preview = await steps.preview(updatePreviewArgs(target));
+    if (preview.output.trim() === "") {
       throw new Error("KSail did not say what would change, so nothing was updated. Check the ksail.binaryPath setting");
     }
+    shownAt = now();
+    await preview.checkConfig();
   } finally {
     previewRunning = false;
   }
-  const shownAt = now();
   const button = "Update";
+  // Match the summary lines emitted by writeSummaryLine in pkg/cli/cmd/cluster/render.go.
+  const hasUnknownComponents = stripVTControlCharacters(preview.output).split(/\r?\n/).some((line) =>
+    /^ℹ Detected [1-9]\d* configuration change\(s\); [1-9]\d* component\(s\) have an unknown baseline \(current cluster state could not be read\):$/.test(line) ||
+    /^ℹ Current cluster state could not be read; [1-9]\d* component\(s\) shown as Unknown:$/.test(line)
+  );
+  const unknownStateWarning = hasUnknownComponents ? " KSail could not verify some components." : "";
   // A Talos update on Hetzner deletes the autoscaler's servers and lets it create new ones (#9151).
-  const risk = target.provider.toLowerCase() === "hetzner"
-    ? "It can restart nodes, and delete and replace the autoscaler's servers with the data on them"
-    : "It can restart nodes";
+  const autoscalerWarning = target.provider.toLowerCase() === "hetzner"
+    ? " The update can delete and replace the autoscaler's servers with the data on them."
+    : "";
   const question =
-    `Update cluster "${target.name}" on ${target.provider}? This applies the changes in the KSail output, with any version upgrades. ${risk}, even for changes shown as in-place. KSail refuses to recreate the cluster, wipe its disks or lower its number of nodes, but it can upgrade versions first. Use a terminal for those changes.`;
+    `Update cluster "${target.name}" on ${target.provider}? This applies the changes shown in the KSail output.${unknownStateWarning} Review the KSail plan for node restarts and version changes.${autoscalerWarning} Use a terminal to recreate the cluster, wipe its disks or reduce its number of nodes. KSail can apply version upgrades before it refuses those operations.`;
   if ((await steps.ask(question, button)) !== button) {
     return;
   }
-  if (thisPreview !== lastPreview) {
-    throw new Error("The KSail output now shows a newer check. Run Update Cluster again to see what would change");
+  checkCurrentPreview();
+  await preview.checkConfig();
+  checkCurrentPreview();
+  applyingUpdates.add(updateKey);
+  try {
+    await steps.apply(clusterTargetArgs("update", target));
+  } finally {
+    applyingUpdates.delete(updateKey);
   }
-  // Below zero when the clock was set back. A steady clock would not count the time a laptop sleeps.
-  const age = now() - shownAt;
-  if (age < 0 || age > previewLifetimeMinutes * 60_000) {
-    throw new Error(
-      `An answer counts for ${previewLifetimeMinutes} minutes after the changes are shown. Run Update Cluster again to see what would change now`
-    );
+
+  function checkCurrentPreview(): void {
+    if (thisPreview !== lastPreview) {
+      throw new Error("The KSail output now shows a newer check. Run Update Cluster again to see what would change");
+    }
+    // Below zero when the clock was set back. A steady clock would not count the time a laptop sleeps.
+    const age = now() - shownAt;
+    if (age < 0 || age > previewLifetimeMinutes * 60_000) {
+      throw new Error(
+        `An answer counts for ${previewLifetimeMinutes} minutes after the changes are shown. Run Update Cluster again to see what would change now`
+      );
+    }
   }
-  await steps.apply(clusterTargetArgs("update", target));
 }

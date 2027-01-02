@@ -39,11 +39,16 @@ One CLI to create Kubernetes clusters on your laptop or in the cloud and deploy 
 ### From Marketplace
 
 Install [KSail for VS Code](https://marketplace.visualstudio.com/items?itemName=devantler-tech.ksail-vscode) by Devantler Tech.
-If you have the older extension by devantler, uninstall it first.
+If you have the older `devantler.ksail` extension installed, open it in the
+Extensions view and choose **Migrate** when it appears. Follow the prompts to
+switch to the new extension. If **Migrate** is unavailable, install it from
+the Marketplace link above.
 
 ### From Open VSX
 
 VSCodium, Cursor and Windsurf find it on [Open VSX](https://open-vsx.org/extension/devantler-tech/ksail-vscode).
+
+If Open VSX offers an older version, follow the [VSIX installation steps](#from-vsix) to install the latest release.
 
 ## Create your first local cluster
 

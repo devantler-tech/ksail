@@ -32,6 +32,12 @@ type Provisioner interface {
 	Exists(ctx context.Context, name string) (bool, error)
 }
 
+// CreateChecker is an optional read-only capability for checking whether the provisioner can
+// create the desired cluster. The CLI calls it before deleting a cluster during recreation.
+type CreateChecker interface {
+	CheckCreate(ctx context.Context) error
+}
+
 // Updater is an optional interface for provisioners that support in-place updates.
 // Not all provisioners support updates - Kind requires recreation for most changes,
 // while Talos and K3d support various in-place modifications.

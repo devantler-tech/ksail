@@ -470,7 +470,7 @@ jobs:
               - '.github/actions/free-disk-space/**'
               - '.github/scripts/free-disk-space-early*.sh'
               - '.github/scripts/restore-main-go-build-cache*.sh'
-              - '.github/scripts/download-main-artifact.sh'
+              - '.github/scripts/download-main-artifact*.sh'
               - '.github/workflows/ci.yaml'
             hetzner-cleanup-script:
               - '.github/actions/cleanup-hetzner/**'
@@ -726,6 +726,11 @@ jobs:
           shellcheck .github/scripts/download-main-artifact.sh .github/scripts/restore-main-go-build-cache.sh .github/scripts/restore-main-go-build-cache.test.sh
           .github/scripts/restore-main-go-build-cache.test.sh
 
+      - name: 🔍 Verify the source and digest of main's executable archive
+        run: |
+          shellcheck .github/scripts/download-main-artifact.test.sh
+          bash .github/scripts/download-main-artifact.test.sh
+
   hetzner-cleanup-script:
     name: 🧹 Validate Hetzner Cleanup
     runs-on: ubuntu-latest
@@ -856,7 +861,7 @@ jobs:
       || (github.event_name == 'pull_request'
       && github.event.pull_request.head.repo.full_name == github.repository
       && needs.changes.outputs.govuln-allowlist == 'true')
-    uses: devantler-tech/.github/.github/workflows/validate-go-project.yaml@80621c39a589072599a43d4813b5174a262a1e44 # v28.22.10
+    uses: devantler-tech/.github/.github/workflows/validate-go-project.yaml@67b688ab70877a621539d65ab3cf9ef4973387f2 # v28.22.11
     # The canonical defaults make a default-branch run answer "did the check run" rather than
     # "did the diff touch a Go file". On main the branch's green IS the protection
     # signal, so a path filter that skips the suite or the scan leaves main green
@@ -1086,7 +1091,7 @@ jobs:
          needs.changes.outputs.system-test == 'true' || needs.changes.outputs.kubeconform-cancellation == 'true')) ||
       (github.event_name == 'pull_request' && needs.changes.outputs.platform-consumer == 'true')
     permissions:
-      actions: read # downloads the Go build cache that main published
+      actions: read # downloads the executable or Go build cache that main published
       contents: read
     outputs:
       artifact-id: ${{ steps.binary-artifact.outputs.artifact-id }}
@@ -1114,6 +1119,7 @@ jobs:
         uses: devantler-tech/ksail/.github/actions/restore-go-modules@93412f612d35018a21eafd7cf28b523b92f5038a
 
       - name: ♻️ Restore the Go build cache from main
+        if: github.event_name == 'workflow_dispatch'
         env:
           GH_TOKEN: ${{ github.token }}
         run: bash .github/scripts/restore-main-go-build-cache.sh
@@ -1124,8 +1130,7 @@ jobs:
         with:
           go-version: ${{ steps.setup-go.outputs.go-version }}
           output-path: /usr/local/bin/ksail
-          # Only that pull request or queue entry could read its copy, which saves half a minute and takes the space
-          # of the shared caches.
+          cache-scope: ${{ github.event_name == 'workflow_dispatch' && 'actions' || 'main' }}
           save: ${{ github.event_name == 'workflow_dispatch' }}
 
       - name: 🧪 Repeat schema cancellation acceptance
@@ -1197,7 +1202,7 @@ jobs:
           persist-credentials: false
 
       - name: Restore the KSail binary built for this change
-        uses: devantler-tech/ksail/.github/actions/restore-ksail-binary@b203fe96057ac801f80ad8d3eae4b757945a083d
+        uses: devantler-tech/ksail/.github/actions/restore-ksail-binary@d1477da01997f1a1bad73066da579b703baae06a
         with:
           artifact-id: ${{ needs.build-artifact.outputs.artifact-id }}
           binary-sha256: ${{ needs.build-artifact.outputs.binary-sha256 }}
@@ -1264,14 +1269,23 @@ jobs:
         with:
           go-version: ${{ steps.setup-go.outputs.go-version }}
           output-path: /usr/local/bin/ksail
-          save: "false"
+          cache-scope: none
 
-      # A cached binary means that nothing was compiled, so there is nothing to share. The cache is
-      # optional, so failing to share it does not fail main.
+      # Use the same key as the PR action. The artifact stays outside the shared Actions cache.
+      - name: 📤 Publish the verified-input KSail binary
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ steps.build.outputs.cache-key }}
+          path: ${{ steps.build.outputs.binary-path }}
+          if-no-files-found: error
+          compression-level: 1
+          retention-days: 1
+
+      # The cache is optional, so failing to share it does not fail main.
       - name: 🗜️ Pack the Go build cache
         id: pack
         continue-on-error: true
-        if: steps.build.outputs.cache-hit != 'true'
         run: tar -C "$(go env GOCACHE)" -cf - . | zstd -T0 -3 -q -o "$RUNNER_TEMP/go-build-cache.tar.zst"
 
       - name: 📤 Publish the Go build cache
@@ -2420,12 +2434,18 @@ jobs:
           shellcheck .github/actions/restore-mirror-cache/verify-warm-images.sh \
             .github/actions/restore-mirror-cache/verify-warm-images.test.sh
           bash .github/actions/restore-mirror-cache/verify-warm-images.test.sh
+          shellcheck .github/actions/restore-mirror-cache/import-mirror-volumes.sh \
+            .github/actions/restore-mirror-cache/import-mirror-volumes.test.sh
+          bash .github/actions/restore-mirror-cache/import-mirror-volumes.test.sh
           shellcheck .github/actions/ksail-system-test/offline-ecr-upstream.sh \
             .github/actions/ksail-system-test/offline-ecr-upstream.test.sh \
             .github/actions/ksail-system-test/verify-offline-ecr-pull.sh \
             .github/actions/ksail-system-test/verify-offline-ecr-pull.test.sh
           bash .github/actions/ksail-system-test/offline-ecr-upstream.test.sh
           bash .github/actions/ksail-system-test/verify-offline-ecr-pull.test.sh
+          shellcheck .github/actions/ksail-test-image-export-import/offline-docker-hub.sh \
+            .github/actions/ksail-test-image-export-import/offline-docker-hub.test.sh
+          bash .github/actions/ksail-test-image-export-import/offline-docker-hub.test.sh
 
       - name: 🧹 Free disk space
         # Pulls every system-test image through five mirror registries and tars
@@ -2436,7 +2456,7 @@ jobs:
       # This job already waits for the producer. Reuse its exact sealed bytes
       # instead of restoring Go modules or compiling again after cache eviction.
       - name: 📥 Restore KSail binary
-        uses: devantler-tech/ksail/.github/actions/restore-ksail-binary@b203fe96057ac801f80ad8d3eae4b757945a083d
+        uses: devantler-tech/ksail/.github/actions/restore-ksail-binary@d1477da01997f1a1bad73066da579b703baae06a
         with:
           artifact-id: ${{ needs.build-artifact.outputs.artifact-id }}
           binary-sha256: ${{ needs.build-artifact.outputs.binary-sha256 }}
@@ -2625,7 +2645,7 @@ jobs:
             # Match the first original combination instead of appending a late
             # job. Both test and cleanup use the named host's effective args.
             args: ""
-            effective-args: "--name system-test-cluster"
+            effective-args: "--name system-test-cluster --workers 1"
             kubernetes-upgrade-from: "v1.36.2"
             kubernetes-upgrade-to: "v1.37.1"
           # The upgrade above and the nested clusters are the two longest Talos trials, so each
@@ -2648,6 +2668,11 @@ jobs:
             init: true
             args: "--gitops-engine ArgoCD --local-registry ghcr.io/devantler-tech/ksail/system-test-manifests"
             ecr-public-offline: "true"
+          - distribution: Vanilla
+            provider: Docker
+            init: true
+            args: "--name warm-mirror-export"
+            docker-hub-offline: "true"
           # Validate Calico on the Kubernetes (k3k) provider. Calico v3.30+'s CRD
           # chart ships MutatingAdmissionPolicy resources that need the v1beta1
           # admissionregistration API enabled on the embedded k3s server via the k3k
@@ -2718,14 +2743,14 @@ jobs:
         run: bash .github/scripts/free-disk-space-early.sh
 
       - name: 🔐 Login to Docker Hub
-        if: ${{ !inputs.dockerhub_anonymous && !inputs.dockerhub_anonymous_warm && vars.DOCKERHUB_USERNAME != '' }}
+        if: ${{ matrix.docker-hub-offline != 'true' && !inputs.dockerhub_anonymous && !inputs.dockerhub_anonymous_warm && vars.DOCKERHUB_USERNAME != '' }}
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           username: ${{ vars.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }} # zizmor: ignore[secrets-outside-env] - third-party action input, no environment scoping available
 
       - name: Use anonymous registry configuration
-        if: inputs.dockerhub_anonymous || inputs.dockerhub_anonymous_warm
+        if: matrix.docker-hub-offline == 'true' || inputs.dockerhub_anonymous || inputs.dockerhub_anonymous_warm
         shell: bash
         run: bash .github/scripts/use-anonymous-registry-config.sh
 
@@ -2744,7 +2769,7 @@ jobs:
         timeout-minutes: 1
         continue-on-error: true
         # Pin the identical published action until actionlint supports $/ references.
-        uses: devantler-tech/ksail/.github/actions/restore-ksail-binary@b203fe96057ac801f80ad8d3eae4b757945a083d
+        uses: devantler-tech/ksail/.github/actions/restore-ksail-binary@d1477da01997f1a1bad73066da579b703baae06a
         with:
           artifact-id: ${{ needs.build-artifact.outputs.artifact-id }}
           binary-sha256: ${{ needs.build-artifact.outputs.binary-sha256 }}
@@ -2754,7 +2779,7 @@ jobs:
         if: steps.ksail-binary.outcome == 'failure'
         timeout-minutes: 1
         continue-on-error: true
-        uses: devantler-tech/ksail/.github/actions/restore-ksail-binary@b203fe96057ac801f80ad8d3eae4b757945a083d
+        uses: devantler-tech/ksail/.github/actions/restore-ksail-binary@d1477da01997f1a1bad73066da579b703baae06a
         with:
           artifact-id: ${{ needs.build-artifact.outputs.artifact-id }}
           binary-sha256: ${{ needs.build-artifact.outputs.binary-sha256 }}
@@ -2762,7 +2787,7 @@ jobs:
       - name: 🔁 Restore KSail binary a last time
         if: steps.ksail-binary-again.outcome == 'failure'
         timeout-minutes: 20
-        uses: devantler-tech/ksail/.github/actions/restore-ksail-binary@b203fe96057ac801f80ad8d3eae4b757945a083d
+        uses: devantler-tech/ksail/.github/actions/restore-ksail-binary@d1477da01997f1a1bad73066da579b703baae06a
         with:
           artifact-id: ${{ needs.build-artifact.outputs.artifact-id }}
           binary-sha256: ${{ needs.build-artifact.outputs.binary-sha256 }}
@@ -2856,8 +2881,8 @@ jobs:
           run-artifact-only: ${{ inputs.dockerhub_anonymous && 'true' || 'false' }}
           required-node-bundle: ${{ inputs.dockerhub_anonymous_warm && (matrix.distribution == 'KWOK' && 'kwok' || 'distribution') || '' }}
 
-      - name: 📥 Pre-pull registry image for offline ECR check
-        if: ${{ matrix.ecr-public-offline == 'true' }}
+      - name: 📥 Pre-pull the empty upstream registry image
+        if: ${{ matrix.ecr-public-offline == 'true' || matrix.docker-hub-offline == 'true' }}
         run: bash .github/actions/pull-registry-image/pull-registry-image.sh
 
       - name: 🚫 Start empty ECR Public fallback
@@ -2865,9 +2890,17 @@ jobs:
         if: ${{ matrix.ecr-public-offline == 'true' }}
         run: bash .github/actions/ksail-system-test/offline-ecr-upstream.sh start
 
+      - name: Start the empty Docker Hub upstream fixture
+        id: offline-docker-hub
+        if: ${{ matrix.docker-hub-offline == 'true' }}
+        run: bash .github/actions/ksail-system-test/offline-ecr-upstream.sh start docker-hub
+
       - name: 🧪 Run KSail System Test
         id: system-test
         uses: ./.github/actions/ksail-system-test
+        env:
+          KSAIL_TEST_DOCKER_HUB_UPSTREAM: ${{ steps.offline-docker-hub.outputs.remote-url || '' }}
+          KSAIL_TEST_DOCKER_HUB_CONTAINER: ${{ steps.offline-docker-hub.outputs.container-name || '' }}
         with:
           distribution: ${{ matrix.distribution }}
           provider: ${{ matrix.provider }}
@@ -2887,8 +2920,8 @@ jobs:
 
           ghcr-user: ${{ github.actor }}
           ghcr-token: ${{ secrets.GITHUB_TOKEN }}
-          dockerhub-user: ${{ !inputs.dockerhub_anonymous && !inputs.dockerhub_anonymous_warm && vars.DOCKERHUB_USERNAME || '' }}
-          dockerhub-token: ${{ !inputs.dockerhub_anonymous && !inputs.dockerhub_anonymous_warm && secrets.DOCKERHUB_TOKEN || '' }}
+          dockerhub-user: ${{ matrix.docker-hub-offline != 'true' && !inputs.dockerhub_anonymous && !inputs.dockerhub_anonymous_warm && vars.DOCKERHUB_USERNAME || '' }}
+          dockerhub-token: ${{ matrix.docker-hub-offline != 'true' && !inputs.dockerhub_anonymous && !inputs.dockerhub_anonymous_warm && secrets.DOCKERHUB_TOKEN || '' }}
           # Composite-action steps cannot set timeout-minutes. Upload from the
           # workflow instead so a stalled artifact service is hard-bounded.
           # Defer cleanup until the failure diagnostics have been uploaded.
@@ -2934,6 +2967,12 @@ jobs:
         env:
           OFFLINE_ECR_CONTAINER: ${{ steps.offline-ecr.outputs.container-name }}
         run: bash .github/actions/ksail-system-test/offline-ecr-upstream.sh stop "$OFFLINE_ECR_CONTAINER"
+
+      - name: Remove the Docker Hub upstream fixture
+        if: ${{ always() && steps.offline-docker-hub.outcome == 'success' }}
+        env:
+          OFFLINE_DOCKER_HUB_CONTAINER: ${{ steps.offline-docker-hub.outputs.container-name }}
+        run: bash .github/actions/ksail-system-test/offline-ecr-upstream.sh stop "$OFFLINE_DOCKER_HUB_CONTAINER"
 
       - name: 📤 Upload system test logs
         if: ${{ always() && steps.system-test.outcome != 'skipped' && steps.system-test.outcome != '' }}
@@ -3371,12 +3410,26 @@ jobs:
           fi
           git fetch --quiet --no-tags --depth=1 https://github.com/devantler-tech/ksail.git "${pins[@]}"
 
+      - name: Select candidate Go notice evidence
+        id: notice-candidate
+        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+        shell: bash
+        env:
+          PR_AUTHOR: ${{ github.event.pull_request.user.login }}
+        run: |
+          case "$PR_AUTHOR" in
+            devantler|'botantler-1[bot]'|'botantler-2[bot]')
+              printf 'enabled=1\n' >> "$GITHUB_OUTPUT"
+              ;;
+          esac
+
       - name: 🔐 Audit Shipped Dependency Graphs
         id: audit
         # Release files are outside Go's test-cache inputs; always execute the audit.
         # Go source admission and redistribution scope: .github/go-license-policy.md.
         env:
           KSAIL_GO_LICENSE_REPORT_DIR: ${{ runner.temp }}/ksail-go-licenses
+          KSAIL_PRESERVE_NOTICE_CANDIDATE: ${{ steps.notice-candidate.outputs.enabled }}
           KSAIL_REQUIRE_PINNED_ACTION_COMMITS: "true"
         run: go test ./pkg/client/kubescape/... -count=1
 
@@ -3388,6 +3441,47 @@ jobs:
           path: ${{ runner.temp }}/ksail-go-licenses/*.json
           if-no-files-found: error
           retention-days: 14
+
+      - name: 📤 Preserve candidate Go notices
+        if: ${{ always() && steps.audit.outcome == 'failure' && steps.notice-candidate.outputs.enabled == '1' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: go-notices-candidate-${{ github.event.pull_request.head.sha }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/ksail-go-licenses/notice-candidate/.github/go-notice-receipts.json
+            ${{ runner.temp }}/ksail-go-licenses/notice-candidate/notices/go/*/THIRD_PARTY_NOTICES.txt
+            ${{ runner.temp }}/ksail-go-licenses/notice-candidate/notices/go/*/manifest.json
+          include-hidden-files: true
+          if-no-files-found: ignore
+          retention-days: 14
+
+      # A scheduled agent can read a job's log but can't download its artifacts.
+      - name: 🧾 Print the notice change for the log
+        if: ${{ always() && steps.audit.outcome == 'failure' && steps.notice-candidate.outputs.enabled == '1' }}
+        shell: bash
+        env:
+          CANDIDATE: ${{ runner.temp }}/ksail-go-licenses/notice-candidate
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          [[ -d "$CANDIDATE" ]] || { echo "There is no notice candidate."; exit 0; }
+          cp -R "$CANDIDATE/." .
+          git add --all -- notices/go .github/go-notice-receipts.json
+          # A manifest is one long line, so a patch would hold each of them twice. A pack holds the differences.
+          tree="$(git write-tree)"
+          pack="$(mktemp)"
+          commit="$(git -c user.name=ci -c user.email=ci@localhost commit-tree "$tree" -p HEAD -m notices)"
+          printf '%s\n^HEAD\n' "$commit" | git pack-objects --quiet --revs --thin --stdout >"$pack"
+          if (($(wc -c <"$pack") > 4194304)); then
+            echo "::warning::The notice change is too large for the log. Use the artifact."
+            exit 0
+          fi
+          echo "Decode the lines below on a checkout of ${HEAD_SHA}, then take the files from the tree:"
+          echo "  base64 -d | git index-pack --fix-thin --stdin"
+          echo "  git checkout ${tree} -- notices/go .github/go-notice-receipts.json"
+          echo "GO-NOTICES-PACK-BEGIN"
+          base64 <"$pack"
+          echo "GO-NOTICES-PACK-END"
 
   local-recovery-trial:
     name: 🧪 Local Connection Recovery Acceptance
@@ -3406,7 +3500,7 @@ jobs:
         with:
           persist-credentials: false
       - name: 🧹 Free runner disk
-        uses: devantler-tech/ksail/.github/actions/free-disk-space@b203fe96057ac801f80ad8d3eae4b757945a083d
+        uses: devantler-tech/ksail/.github/actions/free-disk-space@d1477da01997f1a1bad73066da579b703baae06a
       - name: ⚙️ Setup Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
@@ -3498,7 +3592,7 @@ jobs:
     name: Retired repository links
     permissions:
       contents: read
-    uses: devantler-tech/.github/.github/workflows/validate-retired-repo-links.yaml@80621c39a589072599a43d4813b5174a262a1e44 # v28.22.10
+    uses: devantler-tech/.github/.github/workflows/validate-retired-repo-links.yaml@67b688ab70877a621539d65ab3cf9ef4973387f2 # v28.22.11
 
   check-installed-skills:
     name: Check installed skills
@@ -3506,14 +3600,14 @@ jobs:
     permissions:
       contents: read
       pull-requests: read
-    uses: devantler-tech/.github/.github/workflows/check-installed-skills.yaml@80621c39a589072599a43d4813b5174a262a1e44 # v28.22.10
+    uses: devantler-tech/.github/.github/workflows/check-installed-skills.yaml@67b688ab70877a621539d65ab3cf9ef4973387f2 # v28.22.11
 
   megalinter:
     name: MegaLinter
     if: ${{ !inputs.run_local_recovery_trial }}
     permissions:
       contents: read
-    uses: devantler-tech/.github/.github/workflows/validate-megalinter.yaml@80621c39a589072599a43d4813b5174a262a1e44 # v28.22.10
+    uses: devantler-tech/.github/.github/workflows/validate-megalinter.yaml@67b688ab70877a621539d65ab3cf9ef4973387f2 # v28.22.11
     with:
       flavor: go
       use-current-actionlint: true
@@ -3570,7 +3664,7 @@ jobs:
       ]
     if: ${{ always() }}
     steps:
-      - uses: devantler-tech/.github/actions/aggregate-job-checks@80621c39a589072599a43d4813b5174a262a1e44 # v28.22.10
+      - uses: devantler-tech/.github/actions/aggregate-job-checks@67b688ab70877a621539d65ab3cf9ef4973387f2 # v28.22.11
         with:
           check-workflow-startup: ${{ contains(fromJSON('["pull_request","push","merge_group"]'), github.event_name) }}
           job-results: >-

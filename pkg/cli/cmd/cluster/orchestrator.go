@@ -19,6 +19,7 @@ import (
 	"github.com/devantler-tech/ksail/v7/pkg/cli/setup/mirrorregistry"
 	argocdclient "github.com/devantler-tech/ksail/v7/pkg/client/argocd"
 	docker "github.com/devantler-tech/ksail/v7/pkg/client/docker"
+	fluxclient "github.com/devantler-tech/ksail/v7/pkg/client/flux"
 	ksailconfigmanager "github.com/devantler-tech/ksail/v7/pkg/fsutil/configmanager/ksail"
 	"github.com/devantler-tech/ksail/v7/pkg/k8s"
 	"github.com/devantler-tech/ksail/v7/pkg/notify"
@@ -51,6 +52,8 @@ type updateOrchestrator struct {
 	consent     bool
 	forceDrain  bool
 	dryRun      bool
+	// persistentConnection is set while the update uses a private kubeconfig copy.
+	persistentConnection *v1alpha1.Connection
 	// cancelled records that the user declined the update at a confirmation prompt.
 	cancelled bool
 	// cniReconciledBeforeUpgrade records that the CNI was already brought up to
@@ -109,12 +112,12 @@ func newUpdateOrchestrator(
 // desired configuration, then applies changes in-place where possible, falling
 // back to cluster recreation when necessary.
 func (o *updateOrchestrator) run(outputTimer timer.Timer) error {
-	provisioner, restore, err := createProvisionerKeepingFloatingIP(o.cmd, o.ctx, o.clusterName)
+	provisioner, cleanup, err := o.prepareProvisioner()
 	if err != nil {
 		return err
 	}
 
-	defer restore()
+	defer cleanup()
 
 	// An implicit EKS context must be the one eksctl wrote, or every drift probe
 	// reads nothing and update cannot inspect the cluster it would change.
@@ -1422,6 +1425,7 @@ func createAndVerifyProvisioner(
 	cmd *cobra.Command,
 	ctx *localregistry.Context,
 	clusterName string,
+	dockerRecovery bool,
 ) (clusterprovisioner.Provisioner, error) {
 	// Create provisioner without component detector first.
 	// The detector requires a kubeconfig, which may not exist yet for
@@ -1439,15 +1443,9 @@ func createAndVerifyProvisioner(
 		return nil, dockerOffOr(cmd, ctx.ClusterCfg, getLocalRegistryDeps(), err)
 	}
 
-	// Refresh kubeconfig from the remote provider if supported.
-	// This ensures the kubeconfig is available for component detection
-	// and subsequent Helm operations (CNI, GitOps installation).
-	refresher, ok := provisioner.(clusterprovisioner.KubeconfigRefresher)
-	if ok {
-		err = refreshAndVerifyKubeconfig(cmd, refresher, ctx.ClusterCfg, clusterName)
-		if err != nil {
-			return nil, err
-		}
+	err = configureUpdateKubeconfig(cmd, provisioner, ctx.ClusterCfg, clusterName, dockerRecovery)
+	if err != nil {
+		return nil, err
 	}
 
 	// EKS contexts are identity- and region-qualified. When the config leaves the
@@ -1471,6 +1469,29 @@ func createAndVerifyProvisioner(
 	}
 
 	return provisioner, nil
+}
+
+// configureUpdateKubeconfig prepares the working endpoint before component discovery and Helm.
+func configureUpdateKubeconfig(
+	cmd *cobra.Command,
+	provisioner clusterprovisioner.Provisioner,
+	clusterCfg *v1alpha1.Cluster,
+	clusterName string,
+	dockerRecovery bool,
+) error {
+	if dockerRecovery {
+		err := useDockerRecoveryEndpoint(cmd.Context(), provisioner, clusterCfg, clusterName)
+		if err != nil {
+			return err
+		}
+	}
+
+	refresher, ok := provisioner.(clusterprovisioner.KubeconfigRefresher)
+	if !ok {
+		return nil
+	}
+
+	return refreshAndVerifyKubeconfig(cmd, refresher, clusterCfg, clusterName)
 }
 
 // ensureConfiguredContextResolvable fails the update when the user pinned a kube
@@ -1976,8 +1997,10 @@ func applyDistributionSpecOverrides(spec *v1alpha1.ClusterSpec) {
 }
 
 type workloadSync struct {
-	ref    string
-	exists bool
+	ref              string
+	exists           bool
+	fluxOCISource    string
+	fluxOCISourceURL string
 }
 
 // checkWorkloadTagDrift compares the live sync ref with the configured tag.
@@ -2012,6 +2035,41 @@ func checkWorkloadTagDrift(
 	if sync.exists && sync.ref != "" {
 		desiredTag := fluxinstaller.ResolveDesiredTag(ctx.ClusterCfg)
 		diffEngine.CheckWorkloadTag(sync.ref, desiredTag, gitOpsEngine, diff)
+
+		if installedEngine == v1alpha1.GitOpsEngineFlux && sync.ref == desiredTag {
+			warnMissingFluxArtifact(cmd, ctx, sync)
+		}
+	}
+}
+
+func warnMissingFluxArtifact(cmd *cobra.Command, ctx *localregistry.Context, sync workloadSync) {
+	if sync.fluxOCISourceURL == "" {
+		return
+	}
+
+	missing, _ := queryLiveDrift(cmd, ctx,
+		"Flux workload artifact", "read Flux workload artifact status",
+		func(goCtx context.Context, kubeconfigPath, kubeContext string) (bool, error) {
+			client, err := fluxclient.NewReconciler(kubeconfigPath, kubeContext)
+			if err != nil {
+				return false, fmt.Errorf("create Flux reconciler: %w", err)
+			}
+
+			return client.OCIArtifactMissing(
+				goCtx,
+				sync.fluxOCISource,
+				sync.fluxOCISourceURL,
+				sync.ref,
+			)
+		},
+	)
+	if missing {
+		notify.Warningf(
+			cmd.ErrOrStderr(),
+			"Flux cannot find the configured workload artifact (tag %q). "+
+				"Restore it through its publisher, then run 'ksail workload reconcile'.",
+			sync.ref,
+		)
 	}
 }
 
@@ -2211,7 +2269,15 @@ func readWorkloadSync(
 			return workloadSync{}, nil
 		}
 
-		return workloadSync{ref: instance.Spec.Sync.Ref, exists: true}, nil
+		configured := instance.Spec.Sync
+		sync := workloadSync{ref: configured.Ref, exists: true}
+
+		if configured.Kind == "OCIRepository" {
+			sync.fluxOCISource = configured.Name
+			sync.fluxOCISourceURL = configured.URL
+		}
+
+		return sync, nil
 	}
 
 	mgr, err := argocdclient.NewManagerFromKubeconfig(kubeconfigPath, kubeContext)
@@ -2541,6 +2607,16 @@ func (o *updateOrchestrator) deleteForRecreation(outputTimer timer.Timer) error 
 		return fmt.Errorf("failed to create provisioner: %w", err)
 	}
 
+	if checker, ok := provisioner.(clusterprovisioner.CreateChecker); ok {
+		err := checker.CheckCreate(o.cmd.Context())
+		if err != nil {
+			return fmt.Errorf(
+				"check cluster creation before deleting the existing cluster: %w",
+				err,
+			)
+		}
+	}
+
 	o.showRecreatedImage()
 
 	err = o.disconnectRegistriesBeforeRecreate()
@@ -2579,7 +2655,7 @@ func (o *updateOrchestrator) deleteForRecreation(outputTimer timer.Timer) error 
 // creation: the new cluster is written to the context derived from its name, so a custom context
 // kept to inspect the old cluster gives way to it, exactly as on create.
 func (o *updateOrchestrator) createRecreatedCluster(createdContext string) error {
-	o.ctx.ClusterCfg.Spec.Cluster.Connection.Context = createdContext
+	o.prepareRecreationConnection(createdContext)
 
 	// Execute create using shared workflow.
 	controllerReconciliationStarted, creationErr := runClusterCreationWorkflow(
@@ -2596,6 +2672,17 @@ func (o *updateOrchestrator) createRecreatedCluster(createdContext string) error
 		creationErr,
 		controllerReconciliationStarted,
 	)
+}
+
+// prepareRecreationConnection directs the new cluster's credentials to the persistent kubeconfig.
+func (o *updateOrchestrator) prepareRecreationConnection(createdContext string) {
+	connection := &o.ctx.ClusterCfg.Spec.Cluster.Connection
+	connection.Context = createdContext
+
+	if persistent := o.persistentConnection; persistent != nil {
+		connection.Kubeconfig = persistent.Kubeconfig
+		persistent.Context = createdContext
+	}
 }
 
 // disconnectRegistriesBeforeRecreate releases Docker network attachments that

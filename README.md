@@ -19,6 +19,8 @@ You can also use it with existing clusters, from VS Code, in a browser, in the d
 **[KSail Cluster action](https://github.com/marketplace/actions/ksail-cluster)** ·
 **[VS Code Marketplace](https://marketplace.visualstudio.com/items?itemName=devantler-tech.ksail-vscode)** · **[Open VSX](https://open-vsx.org/extension/devantler-tech/ksail-vscode)** · **[Support](#community--support)**
 
+If your editor's registry offers an older version, [install the current extension from a VSIX](vsce/README.md#from-vsix).
+
 ## Why KSail
 
 A local Kubernetes setup usually means installing and connecting Kind or K3d, kubectl, Helm, a GitOps
@@ -58,8 +60,10 @@ curl -fsSL https://github.com/devantler-tech/ksail/releases/latest/download/inst
 ```
 
 The installer verifies the download and prints where it installed KSail. Follow its `PATH`
-instruction if needed. Prefer Homebrew or a Windows download? See
-[installation options](docs/reader-reference.md#installation-options).
+instruction if needed.
+
+On Windows, choose **Scoop** in the [installation guide](https://ksail.devantler.tech/installation/#installation-methods).
+See [installation options](docs/reader-reference.md#installation-options) for Homebrew and manual downloads.
 
 Homebrew installs include Bash, zsh and fish completions. Enable completions
 using Homebrew's standard shell setup.

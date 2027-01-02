@@ -13,6 +13,7 @@ import (
 	admissionregistrationv1 "k8s.io/api/admissionregistration/v1"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/util/validation"
 	"k8s.io/apiserver/pkg/admission"
 	"k8s.io/apiserver/pkg/admission/plugin/webhook/predicates/rules"
 	"sigs.k8s.io/yaml"
@@ -41,6 +42,35 @@ func unknownLabelWrite(policy kyvernov1.PolicyInterface, unsupported []Violation
 			return v.Rule == rule.Name
 		})
 	})
+}
+
+// fixedLabelKeys returns the keys written by a plain strategic merge into
+// metadata.labels. A nil result leaves the write opaque.
+func fixedLabelKeys(rule kyvernov1.Rule) []string {
+	mutation := rule.Mutation
+	if rule.HasMutateExisting() || mutation.PatchesJSON6902 != "" ||
+		len(mutation.ForEachMutation) != 0 {
+		return nil
+	}
+
+	patch, _ := mutation.GetPatchStrategicMerge().(map[string]any)
+	metadata, _ := patch[metadataField].(map[string]any)
+	labels, _ := metadata[labelsField].(map[string]any)
+
+	if len(patch) != 1 || len(metadata) != 1 || len(labels) == 0 {
+		return nil
+	}
+
+	keys := make([]string, 0, len(labels))
+	for key, value := range labels {
+		if _, isString := value.(string); !isString || len(validation.IsQualifiedName(key)) > 0 {
+			return nil
+		}
+
+		keys = append(keys, key)
+	}
+
+	return keys
 }
 
 // mayWriteLabels reports whether rule's mutation can change the labels of an object. A

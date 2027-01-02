@@ -8,7 +8,6 @@ import (
 	"sync"
 
 	"github.com/yannh/kubeconform/pkg/resource"
-	"github.com/yannh/kubeconform/pkg/validator"
 )
 
 // UncheckedResources collects the resources that passed only because no schema was found for
@@ -55,31 +54,21 @@ func (u *UncheckedResources) Summary() string {
 	)
 }
 
-// add records what the results skipped for a missing schema. Kinds that the user chose to skip
-// are left out.
-func (u *UncheckedResources) add(results []validator.Result, skipKinds []string) {
-	if u == nil {
+// add records the resources skipped for a missing schema in a completed attempt.
+func (u *UncheckedResources) add(signatures []resource.Signature) {
+	if u == nil || len(signatures) == 0 {
 		return
 	}
 
 	u.mu.Lock()
 	defer u.mu.Unlock()
 
-	for _, result := range results {
-		if result.Status != validator.Skipped {
-			continue
-		}
-
-		sig, err := signature(result.Resource)
-		if err != nil || isSkippedKind(skipKinds, sig) {
-			continue
-		}
-
+	for _, sig := range signatures {
 		u.addSignature(sig)
 	}
 }
 
-func (u *UncheckedResources) addSignature(sig *resource.Signature) {
+func (u *UncheckedResources) addSignature(sig resource.Signature) {
 	if u.byVersion == nil {
 		u.byVersion = map[string]map[string]map[string]struct{}{}
 	}

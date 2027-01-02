@@ -1056,7 +1056,7 @@ func (p *kubernetesCleanupProvisioner) cleanNestedDeleteFiles(
 ) error {
 	if p.nestedDeleteReceipt != nil {
 		if guardErr != nil {
-			return guardErr
+			return errors.Join(guardErr, p.clearStateAfterGuardFailure(ctx, p.nestedDeleteReceipt))
 		}
 
 		return finishNestedDelete(ctx, p.clusterName, p.nestedDeleteReceipt)
@@ -1100,12 +1100,16 @@ func (p *kubernetesCleanupProvisioner) namespaceOwnership(
 		return false, nil, fmt.Errorf("verify namespace %s ownership: %w", namespaceName, err)
 	}
 
-	owned := namespace.Labels["ksail.io/managed-by"] == "ksail" &&
-		namespace.Labels["ksail.io/cluster"] == p.clusterName
-
-	return owned, &metav1.Preconditions{
+	return namespaceOwnedByCluster(namespace, p.clusterName), &metav1.Preconditions{
 		UID: &namespace.UID, ResourceVersion: &namespace.ResourceVersion,
 	}, nil
+}
+
+func namespaceOwnedByCluster(namespace *corev1.Namespace, clusterName string) bool {
+	managedBy := namespace.Labels[kubernetesprovider.LabelManagedBy]
+
+	return managedBy == kubernetesprovider.LabelManagedByValue &&
+		namespace.Labels[kubernetesprovider.LabelClusterName] == clusterName
 }
 
 // cleanupTargets selects the live owned namespaces first. When all owned

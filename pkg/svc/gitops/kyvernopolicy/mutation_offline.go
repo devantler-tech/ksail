@@ -17,6 +17,7 @@ import (
 	"github.com/kyverno/kyverno/pkg/autogen"
 	"github.com/kyverno/kyverno/pkg/engine/policycontext"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apiserver/pkg/admission"
@@ -132,25 +133,48 @@ func asList(value any) []any {
 	return list
 }
 
-// AdmitNamespaces applies the policies' mutations to the Namespaces that a source
-// renders and matches namespaceSelectors against the result, as a cluster matches
-// the stored Namespace and not the one in Git. imported Namespaces come from other
-// sources and are used as they are: only the source that renders a Namespace has the
-// policies and the requester that decide its labels, so it admits them.
-//
-// It returns the resulting Namespaces. One with a mutation that may write labels and
-// could not be evaluated is left out: its labels are unknown, not those in Git. So is one
-// that is rendered more than once and ends up with different labels. warn receives the
-// mutations that could not be evaluated so the caller can name them; it may be nil.
+// NamespaceContext keeps complete documents for admission expressions and partial
+// labels for classic validation selectors. A partial set is never a Namespace object.
+type NamespaceContext struct {
+	Documents     []map[string]any
+	PartialLabels map[string]labels.Set
+}
+
+// AdmitNamespaces applies the source's admission mutations and returns Namespaces
+// with fully known labels. It accepts complete Namespace documents from other sources.
+// warn receives the mutations that could not be evaluated; it may be nil.
 func (e *Engine) AdmitNamespaces(
 	ctx context.Context,
 	own, imported []map[string]any,
 	identity *Identity,
 	warn func(doc map[string]any, violation Violation),
 ) ([]map[string]any, error) {
+	namespaces, err := e.AdmitNamespaceContext(
+		ctx,
+		own,
+		NamespaceContext{Documents: imported},
+		identity,
+		warn,
+	)
+
+	return namespaces.Documents, err
+}
+
+// AdmitNamespaceContext applies mutations to the Namespaces rendered by this source.
+// Imported context was already admitted by the source that rendered it, with that
+// source's policies and requester. A local declaration takes precedence over imported
+// partial labels, including when its own labels are unknown.
+func (e *Engine) AdmitNamespaceContext(
+	ctx context.Context,
+	own []map[string]any,
+	imported NamespaceContext,
+	identity *Identity,
+	warn func(doc map[string]any, violation Violation),
+) (NamespaceContext, error) {
 	var admitted []map[string]any
 
 	unknown := map[string]bool{}
+	partial := map[string]labels.Set{}
 
 	for _, doc := range own {
 		name, ok := NamespaceDocumentName(doc)
@@ -169,7 +193,7 @@ func (e *Engine) AdmitNamespaces(
 			ctx, unstructured.Unstructured{Object: doc}, state,
 		)
 		if err != nil {
-			return nil, err
+			return NamespaceContext{}, err
 		}
 
 		if warn != nil {
@@ -178,15 +202,41 @@ func (e *Engine) AdmitNamespaces(
 			}
 		}
 
-		unknown[name] = unknown[name] || state.labelsUnknown || e.unappliedLabelWrite(name)
-
+		e.recordNamespaceLabelKnowledge(name, doc, resource.Object, state, unknown, partial)
 		admitted = append(admitted, resource.Object)
 	}
 
-	admitted = slices.Concat(knownNamespaces(admitted, unknown), imported)
-	e.namespaces = namespaceLister(admitted)
+	for name, known := range imported.PartialLabels {
+		if _, rendered := partial[name]; !rendered {
+			partial[name] = maps.Clone(known)
+		}
+	}
 
-	return admitted, nil
+	admitted = slices.Concat(knownNamespaces(admitted, unknown), imported.Documents)
+	e.namespaces = namespaceLister(admitted)
+	e.partialNamespaceLabels = partial
+
+	return NamespaceContext{Documents: admitted, PartialLabels: partial}, nil
+}
+
+func (e *Engine) recordNamespaceLabelKnowledge(
+	name string,
+	rendered, admitted map[string]any,
+	state *mutationState,
+	unknown map[string]bool,
+	partial map[string]labels.Set,
+) {
+	opaque := state.labelsUnknown || e.unappliedLabelWrite(name)
+	unknown[name] = unknown[name] || opaque || len(state.unknownLabelKeys) > 0
+
+	// A repeated Namespace is eligible only for the existing full-label
+	// comparison. Partial matching requires a single rendered declaration.
+	_, repeated := partial[name]
+	partial[name] = nil
+
+	if !repeated && !opaque && len(state.unknownLabelKeys) > 0 {
+		partial[name] = unchangedNamespaceLabels(name, rendered, admitted, state.unknownLabelKeys)
+	}
 }
 
 // knownNamespaces returns one document for each Namespace in admitted whose labels are
@@ -328,7 +378,7 @@ func (e *Engine) namespaceUnknown(
 	single := policyWithAutogenDisabled(policy)
 	single.GetSpec().Rules = []kyvernov1.Rule{rule}
 
-	_, err := e.namespaceLabels(resource, single)
+	_, err := e.namespaceLabels(resource, single, mutationPhase)
 
 	return err != nil
 }
@@ -492,7 +542,7 @@ func (e *Engine) mayMatch(
 	single := policyWithAutogenDisabled(policy)
 	single.GetSpec().Rules = []kyvernov1.Rule{rule}
 
-	namespaceLabels, err := e.namespaceLabels(resource, single)
+	namespaceLabels, err := e.namespaceLabels(resource, single, mutationPhase)
 
 	return matchesDespite(
 		resource, policy, rule, requesterOf(admissionInfo), namespaceLabels,

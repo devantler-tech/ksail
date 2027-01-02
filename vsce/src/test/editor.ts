@@ -17,20 +17,47 @@ registerHooks({
 export const binary = "/mock tools/ksail";
 export const calls: { args: string[]; cwd: string }[] = [];
 export const messages: string[] = [];
+export const output: string[] = [];
 export const terminals: TerminalOptions[] = [];
 export const keys: (string | number)[] = [];
 export const folder = (fsPath: string) => ({ uri: { fsPath } });
 export const Uri = { file: (fsPath: string) => ({ fsPath }) };
 export const saves: string[] = [];
 export const extensions: string[] = [];
-export const state = { config: "", list: "[]" };
+export const openConfigHandles = new Set<symbol>();
+export const state = {
+  config: "",
+  configContents: "" as string | undefined,
+  configSources: new Map<string, string | undefined>(),
+  list: "[]",
+  updatePreview: { stdout: "", stderr: "" },
+  beforeWarningAnswer: undefined as (() => void) | undefined,
+};
 export const workspace = {
   workspaceFolders: [folder("/one")],
   getConfiguration: () => ({ get: () => binary }),
 };
 
 export async function lstat(file: string) {
-  if (file !== state.config) { throw Object.assign(new Error(), { code: "ENOENT" }); }
+  if (file !== state.config && !state.configSources.has(file)) {
+    throw Object.assign(new Error(), { code: "ENOENT" });
+  }
+  return { isDirectory: () => false };
+}
+
+export async function open(file: string) {
+  await lstat(file);
+  const contents = file === state.config ? state.configContents : state.configSources.get(file);
+  const handle = Symbol();
+  openConfigHandles.add(handle);
+  return {
+    async stat() { return { isDirectory: () => false, isFile: () => true }; },
+    async readFile() {
+      if (contents === undefined) { throw Object.assign(new Error(), { code: "EACCES" }); }
+      return Buffer.from(contents);
+    },
+    async close() { openConfigHandles.delete(handle); },
+  };
 }
 
 export function spawn(_file: string, args: string[], options: { cwd: string }) {
@@ -41,7 +68,13 @@ export function spawn(_file: string, args: string[], options: { cwd: string }) {
     if (args[0] !== "--version") {
       calls.push({ args, cwd: options.cwd });
     }
-    proc.stdout.emit("data", args[0] === "--version" ? "ksail version v7.42.0" : state.list);
+    if (args[0] === "cluster" && args[1] === "update" && args.includes("--dry-run")) {
+      const { stdout, stderr } = state.updatePreview;
+      if (stdout) { proc.stdout.emit("data", stdout); }
+      if (stderr) { proc.stderr.emit("data", stderr); }
+    } else {
+      proc.stdout.emit("data", args[0] === "--version" ? "ksail version v7.42.0" : state.list);
+    }
     proc.emit("close", 0);
   });
   return proc;
@@ -71,7 +104,11 @@ function input() {
 }
 
 const log = (message: string) => { messages.push(message); };
-const outputChannel = { append: () => undefined, appendLine: () => undefined, show: () => undefined };
+const outputChannel = {
+  append: (value: string) => { output.push(value); },
+  appendLine: (value: string) => { output.push(`${value}\n`); },
+  show: () => undefined,
+};
 export const ProgressLocation = { Notification: 15, Window: 10 };
 export const window = {
   createQuickPick: input,
@@ -82,7 +119,11 @@ export const window = {
   showQuickPick: (items: unknown[]) => items[Number(keys.shift())],
   showInformationMessage: log,
   showErrorMessage: log,
-  showWarningMessage: async (message: string) => { log(message); return keys.shift(); },
+  showWarningMessage: async (message: string) => {
+    log(message);
+    state.beforeWarningAnswer?.();
+    return keys.shift();
+  },
   showSaveDialog: ({ defaultUri, filters }: { defaultUri: { fsPath: string }; filters: Record<string, string[]> }) => {
     extensions.push(...Object.values(filters).flat());
     saves.push(defaultUri.fsPath);
@@ -111,6 +152,6 @@ export async function run(command: string, ...steps: (string | number)[]) {
     } as unknown as CommandDeps);
   }
   keys.splice(0, keys.length, ...steps);
-  calls.length = messages.length = terminals.length = 0;
+  calls.length = messages.length = output.length = terminals.length = 0;
   await commands.executeCommand("ksail.cluster." + command);
 }

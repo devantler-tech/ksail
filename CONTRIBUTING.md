@@ -134,6 +134,29 @@ Linux requires GTK4 and WebKitGTK 6.0 development packages; macOS requires Xcode
 command line tools. Desktop CI runs native tests on Linux, macOS and Windows and checks the
 macOS app packaging.
 
+#### Web UI dependency updates
+
+When adapting a Dependabot PR that changes `web/ui`, update the desktop release pin and tree
+witness in the same PR. The pinned `setup-desktop-build` action runs its staging script
+against the release checkout. The release audit requires both commits to have the same
+reviewed `web/ui` tree.
+
+1. Review the dependency change. Use the full SHA of a commit available in the KSail repository
+   that contains the final `web/ui` tree and the audited versions of the action and its scripts.
+   Set `ui_commit` to that SHA and run `git rev-parse --verify "${ui_commit}:web/ui"`.
+2. Update the `setup-desktop-build` SHA in `.github/workflows/cd.yaml`. Set the `web/ui` entry in
+   `auditedActionTrees` to the tree ID from step 1. Keep the existing action and script witnesses
+   for a dependency-only bump. [CD workflow](.github/workflows/cd.yaml)
+   [Release action pin tests](pkg/client/kubescape/release_action_pins_test.go)
+3. Check that `git rev-parse --verify HEAD:web/ui` still returns the reviewed tree ID after
+   updating the PR. Repeat the re-pin if a rebase changes the tree.
+4. With the pinned KSail action commits available in your local Git object store, run the audit
+   from the repository root with
+   `KSAIL_REQUIRE_PINNED_ACTION_COMMITS=true go test ./pkg/client/kubescape/... -count=1`.
+   The PR's **Audit Shipped Dependency Graphs** job (`release-graph-audit`) fetches those commits
+   and runs the same audit. Wait for the audit and the desktop CI builds of the UI and native app
+   to pass before merging. [CI workflow](.github/workflows/ci.yaml)
+
 ### Test
 
 #### Generating mocks
@@ -151,6 +174,27 @@ mockery
 # working-directory: ./
 go test ./...
 ```
+
+#### Profiling workload validation
+
+Run **Profile workload validation** in GitHub Actions for a repeatable profile against the
+pinned Platform configuration. It compiles the test binary before measuring one invocation
+of the regular validation command. Its summary gives the source revisions, peak resident
+memory, cumulative allocation sites and a heap snapshot for the highest sampled live-heap
+reading. The sampler uses the last garbage collection at each five-second interval.
+Use peak resident memory when comparing a change against a runner's memory limit.
+
+To profile a different configuration, run the benchmark from the KSail repository on a runner
+with enough memory and access to the chart and schema registries.
+
+```sh
+KSAIL_VALIDATE_BENCHMARK_CONFIG=/path/to/ksail.yaml \
+  go test ./internal/diagnostics/workloadvalidation \
+  -run '^$' -bench '^BenchmarkWorkloadValidateConfiguration$' -benchtime=1x -benchmem
+```
+
+Set `KSAIL_VALIDATE_BENCHMARK_HEAP_PROFILE` to an output path to enable heap sampling. Use the same
+input revision and cache conditions for comparisons.
 
 ### Documentation
 

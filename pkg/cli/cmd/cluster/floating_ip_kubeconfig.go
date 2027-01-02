@@ -2,6 +2,7 @@ package cluster
 
 import (
 	"context"
+	"fmt"
 	"net/url"
 	"time"
 
@@ -111,6 +112,48 @@ func kubeconfigEntryOf(clusterCfg *v1alpha1.Cluster, clusterName string) kubecon
 	return kubeconfigEntry{path: path, key: kubeContext.Cluster, server: cluster.Server}
 }
 
+// prepareProvisioner shares a private kubeconfig between the provisioner and drift checks
+// when a Hetzner preview may refresh it or a Docker control plane needs a temporary route.
+func (o *updateOrchestrator) prepareProvisioner() (clusterprovisioner.Provisioner, func(), error) {
+	dockerRecovery := o.dockerRecoveryRequired()
+	if !dockerRecovery &&
+		(!o.dryRun || o.ctx.ClusterCfg.Spec.Cluster.Provider != v1alpha1.ProviderHetzner) {
+		return createProvisionerKeepingFloatingIP(o.cmd, o.ctx, o.clusterName)
+	}
+
+	original := o.ctx
+
+	path, remove, err := kubeconfig.NewDryRunCopy(original.ClusterCfg)
+	if err != nil {
+		return nil, nil, fmt.Errorf("prepare temporary kubeconfig: %w", err)
+	}
+
+	cleanup := func() {
+		o.ctx = original
+		o.persistentConnection = nil
+
+		removeErr := remove()
+		if removeErr != nil {
+			notify.Warningf(o.cmd.ErrOrStderr(), "%v", removeErr)
+		}
+	}
+
+	preview := *original
+	preview.ClusterCfg = original.ClusterCfg.DeepCopy()
+	preview.ClusterCfg.Spec.Cluster.Connection.Kubeconfig = path
+	o.ctx = &preview
+	o.persistentConnection = &original.ClusterCfg.Spec.Cluster.Connection
+
+	provisioner, err := createAndVerifyProvisioner(o.cmd, o.ctx, o.clusterName, dockerRecovery)
+	if err != nil {
+		cleanup()
+
+		return nil, nil, err
+	}
+
+	return provisioner, cleanup, nil
+}
+
 // createProvisionerKeepingFloatingIP is createAndVerifyProvisioner for an update. The
 // caller runs restore when the update ends, whatever its outcome.
 func createProvisionerKeepingFloatingIP(
@@ -120,7 +163,7 @@ func createProvisionerKeepingFloatingIP(
 ) (clusterprovisioner.Provisioner, func(), error) {
 	before := savedKubeconfigEntry(ctx.ClusterCfg, clusterName)
 
-	provisioner, err := createAndVerifyProvisioner(cmd, ctx, clusterName)
+	provisioner, err := createAndVerifyProvisioner(cmd, ctx, clusterName, false)
 	if err != nil {
 		return nil, nil, err
 	}

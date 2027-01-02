@@ -103,7 +103,7 @@ runs:
         IMAGES_HASH: ${{ steps.extract-images.outputs.images-hash }}
         PRODUCER_CACHE_KEY: ${{ inputs.cache-key }}
       run: |
-        CACHE_KEY="${PRODUCER_CACHE_KEY:-mirror-cache-${CACHE_VERSION}-m7-${IMAGES_HASH}-${RUNNER_OS}-${RUNNER_ARCH}}"
+        CACHE_KEY="${PRODUCER_CACHE_KEY:-mirror-cache-${CACHE_VERSION}-m8-${IMAGES_HASH}-${RUNNER_OS}-${RUNNER_ARCH}}"
         echo "cache-key=$CACHE_KEY" >> "$GITHUB_OUTPUT"
 
     - name: 📥 Restore mirror cache
@@ -114,7 +114,7 @@ runs:
         path: /tmp/mirror-cache
         key: ${{ steps.generate-key.outputs.cache-key }}
         restore-keys: |
-          mirror-cache-${{ inputs.cache-version }}-m7-
+          mirror-cache-${{ inputs.cache-version }}-m8-
 
     - name: 🔍 Require validated mirror cache
       if: inputs.artifact-ids == '' && inputs.cache-key != '' && steps.restore-cache.outputs.cache-hit != 'true'
@@ -181,45 +181,7 @@ runs:
         # Pull it once, with a bounded retry, before any volume is created: a
         # registry error on this image is not a failed mirror import (#7673).
         bash "$GITHUB_ACTION_PATH/../warm-mirror-cache/pull-helper-image.sh"
-
-        import_mirror() {
-          local registry="$1"
-          [ -f "/tmp/mirror-cache/$registry.tar" ] || return 0
-          if ! docker volume create "$registry" || ! docker run --rm \
-            -v "$registry:/volume" \
-            -v /tmp/mirror-cache:/backup:ro \
-            mirror.gcr.io/library/busybox:1.37 \
-            sh -c "cd /volume && tar -xf /backup/$registry.tar"; then
-            echo "⚠️ Failed to import $registry mirror" >&2
-            # Producer-dependent jobs require every validated archive to import.
-            # Independent cache callers can still refill these mirrors upstream.
-            if [ -n "$ARTIFACT_IDS" ]; then
-              exit 1
-            fi
-            return 0
-          fi
-          echo "✅ Restored $registry mirror cache"
-        }
-        for registry in docker.io ghcr.io quay.io registry.k8s.io; do
-          import_mirror "$registry"
-        done
-
-        # Import ecr-public.aws.com mirror volume. The ECR Public proxy cannot refill an empty or partial
-        # volume (its upstream blob HEAD requests are rejected), so a failed
-        # restore would only surface later as an Argo CD Redis pull failure.
-        if [ -f "/tmp/mirror-cache/ecr-public.aws.com.tar" ]; then
-          docker volume create ecr-public.aws.com
-          if ! docker run --rm \
-            -v ecr-public.aws.com:/volume \
-            -v /tmp/mirror-cache:/backup:ro \
-            mirror.gcr.io/library/busybox:1.37 \
-            sh -c "cd /volume && tar -xf /backup/ecr-public.aws.com.tar"; then
-            docker volume rm -f ecr-public.aws.com >/dev/null 2>&1 || true
-            echo "❌ Failed to import the ecr-public.aws.com mirror; it cannot refill from upstream" >&2
-            exit 1
-          fi
-          echo "✅ Restored ecr-public.aws.com mirror cache"
-        fi
+        bash "$GITHUB_ACTION_PATH/import-mirror-volumes.sh" /tmp/mirror-cache
 
     - name: Verify the warm node bundle
       if: inputs.required-node-bundle != ''

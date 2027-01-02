@@ -65,6 +65,110 @@ func newFakeReconcilingOCIRepository(lastHandledReconcileAt string) *unstructure
 	return repo
 }
 
+type ociArtifactMissingCase struct {
+	name        string
+	sourceName  string
+	change      func(*unstructured.Unstructured)
+	omitSource  bool
+	wantMissing bool
+}
+
+func TestOCIArtifactMissing(t *testing.T) {
+	t.Parallel()
+
+	tests := []ociArtifactMissingCase{
+		{name: "matching current failure", wantMissing: true},
+		{name: "named source", sourceName: "custom", wantMissing: true},
+		{name: "source not found", omitSource: true},
+		{
+			name: "stale failure",
+			change: func(source *unstructured.Unstructured) {
+				source.SetGeneration(3)
+			},
+		},
+		{
+			name:   "another URL",
+			change: ociRepositoryFieldChange("oci://registry.example/other", "spec", "url"),
+		},
+		{
+			name:   "another tag",
+			change: ociRepositoryFieldChange("v2", "spec", "ref", "tag"),
+		},
+		{
+			name:   "digest takes precedence over tag",
+			change: ociRepositoryFieldChange("sha256:example", "spec", "ref", "digest"),
+		},
+		{
+			name:   "semver takes precedence over tag",
+			change: ociRepositoryFieldChange("~1.0", "spec", "ref", "semver"),
+		},
+		{
+			name: "authentication failure",
+			change: func(source *unstructured.Unstructured) {
+				source.Object["status"] = map[string]any{statusConditions: []any{map[string]any{
+					"type": "FetchFailed", "status": statusTrue, "observedGeneration": int64(2),
+					"reason": "AuthenticationFailed", "message": "registry denied credentials",
+				}}}
+			},
+		},
+	}
+
+	for _, testCase := range tests {
+		t.Run(testCase.name, func(t *testing.T) {
+			t.Parallel()
+
+			checkOCIArtifactMissing(t, testCase)
+		})
+	}
+}
+
+func ociRepositoryFieldChange(value string, fields ...string) func(*unstructured.Unstructured) {
+	return func(source *unstructured.Unstructured) {
+		_ = unstructured.SetNestedField(source.Object, value, fields...)
+	}
+}
+
+func checkOCIArtifactMissing(t *testing.T, testCase ociArtifactMissingCase) {
+	t.Helper()
+
+	const repositoryURL = "oci://registry.example/workloads"
+
+	var objects []runtime.Object
+
+	if !testCase.omitSource {
+		source := newFakeOCIRepositoryReadiness("")
+		source.SetGeneration(2)
+
+		if testCase.sourceName != "" {
+			source.SetName(testCase.sourceName)
+		}
+
+		source.Object["spec"] = map[string]any{
+			"url": repositoryURL,
+			"ref": map[string]any{"tag": "v1"},
+		}
+		source.Object["status"] = map[string]any{statusConditions: []any{map[string]any{
+			"type": "FetchFailed", "status": statusTrue, "observedGeneration": int64(2),
+			"reason": "OCIArtifactPullFailed", "message": "manifest unknown",
+		}}}
+
+		if testCase.change != nil {
+			testCase.change(source)
+		}
+
+		objects = append(objects, source)
+	}
+
+	dynamic := dynamicfake.NewSimpleDynamicClient(runtime.NewScheme(), objects...)
+	client := &flux.Reconciler{Base: &reconciler.Base{Dynamic: dynamic}}
+
+	missing, err := client.OCIArtifactMissing(t.Context(), testCase.sourceName, repositoryURL, "v1")
+	require.NoError(t, err)
+	assert.Equal(t, testCase.wantMissing, missing)
+	require.Len(t, dynamic.Actions(), 1)
+	assert.Equal(t, "get", dynamic.Actions()[0].GetVerb())
+}
+
 func TestReconcileRequestHandled(t *testing.T) {
 	t.Parallel()
 

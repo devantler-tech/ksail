@@ -20,6 +20,7 @@ import (
 	"unicode"
 
 	"github.com/devantler-tech/ksail/v7/internal/moduleintegrity"
+	"github.com/devantler-tech/ksail/v7/pkg/fsutil/pathutil"
 	"golang.org/x/mod/module"
 	"golang.org/x/mod/sumdb/dirhash"
 	"golang.org/x/sync/errgroup"
@@ -978,15 +979,12 @@ func publicMaterial(data []byte) bool {
 }
 
 func readMaterial(directory, name string) ([]byte, error) {
-	file, err := openMaterial(directory, name)
-	if err != nil {
-		return nil, ErrIncomplete
-	}
+	return readNoticeFile(directory, name, maxMaterialBytes)
+}
 
-	data, readErr := io.ReadAll(io.LimitReader(file, maxMaterialBytes+1))
-
-	closeErr := file.Close()
-	if readErr != nil || closeErr != nil || len(data) == 0 || len(data) > maxMaterialBytes {
+func readNoticeFile(directory, name string, maxBytes int64) ([]byte, error) {
+	data, err := pathutil.ReadRegularFileWithin(directory, name, maxBytes)
+	if err != nil || len(data) == 0 {
 		return nil, ErrIncomplete
 	}
 
@@ -1122,9 +1120,14 @@ func uncommentedHeader(code string, block bool) (string, bool) {
 func relevantSourceNotice(group []byte) bool {
 	for line := range strings.SplitSeq(string(group), "\n") {
 		line = strings.ToLower(strings.TrimLeft(line, " /*\t"))
+		if strings.TrimSpace(line) == "attribution required" {
+			return true
+		}
+
 		for _, prefix := range []string{
 			"copyright ", "copyright(", "copyright\t", "copyright:", "©",
 			"spdx-license-identifier:", "spdx-filecopyrighttext:",
+			"attribution:", "attribution required:", "attribution required ", "required attribution:",
 		} {
 			if strings.HasPrefix(line, prefix) {
 				return true
@@ -1155,31 +1158,8 @@ func ordinaryDirectories(root, relative string) bool {
 }
 
 func openMaterial(directory, name string) (*os.File, error) {
-	if !filepath.IsLocal(name) || name == "." ||
-		!ordinaryDirectories(directory, filepath.Dir(name)) {
-		return nil, ErrIncomplete
-	}
-
-	root, err := os.OpenRoot(directory)
+	file, err := pathutil.OpenRegularFileWithin(directory, name)
 	if err != nil {
-		return nil, ErrIncomplete
-	}
-
-	info, inspectErr := root.Lstat(name)
-	if inspectErr != nil || !info.Mode().IsRegular() {
-		_ = root.Close()
-
-		return nil, ErrIncomplete
-	}
-
-	file, openErr := root.Open(name)
-
-	closeErr := root.Close()
-	if openErr != nil || closeErr != nil {
-		if file != nil {
-			_ = file.Close()
-		}
-
 		return nil, ErrIncomplete
 	}
 

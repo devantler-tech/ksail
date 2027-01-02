@@ -485,13 +485,6 @@ var kwokSuffixRoles = map[string]string{
 	"-metrics-server":          roleAddon,
 }
 
-// kwokDistinctiveSuffixes are container-name suffixes unique to KWOK.  Only these
-// are used when extracting cluster names from a global container scan to avoid
-// false-positive matches on generic components like etcd or prometheus.
-//
-//nolint:gochecknoglobals // read-only; avoids per-call allocation.
-var kwokDistinctiveSuffixes = []string{"-kwok-controller"}
-
 // listKWOKContainers lists containers by KWOK cluster name prefix.
 // kwokctl prepends "kwok-" to the user-facing cluster name via config.ClusterName()
 // before naming containers, so the prefix is "kwok-<clusterName>-".
@@ -515,18 +508,18 @@ func (p *Provider) listKWOKContainers(
 }
 
 // extractKWOKClusterName extracts the cluster name from a KWOK container name.
-// Only containers with KWOK-distinctive suffixes (e.g. -kwok-controller) are
-// recognised, preventing false-positive matches on generic components like etcd.
-// kwokctl prepends "kwok-" to the user-facing cluster name, so that prefix is
-// stripped before returning.
+// Match both the kwokctl prefix and a known component suffix so a remaining
+// component can identify its cluster even after the KWOK controller is gone.
 func extractKWOKClusterName(ctr container.Summary) string {
 	for _, rawName := range ctr.Names {
-		name := strings.TrimPrefix(rawName, "/")
-		for _, suffix := range kwokDistinctiveSuffixes {
-			if trimmed, found := strings.CutSuffix(name, suffix); found && trimmed != "" {
-				// kwokctl prepends "kwok-" via config.ClusterName(); strip it back
-				// so the returned name matches the short name in ksail config.
-				return strings.TrimPrefix(trimmed, "kwok-")
+		name, prefixed := strings.CutPrefix(strings.TrimPrefix(rawName, "/"), "kwok-")
+		if !prefixed {
+			continue
+		}
+
+		for suffix := range kwokSuffixRoles {
+			if clusterName, found := strings.CutSuffix(name, suffix); found && clusterName != "" {
+				return clusterName
 			}
 		}
 	}

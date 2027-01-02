@@ -75,8 +75,7 @@ func (p *Provisioner) Update(
 	return result, p.maskErr(err)
 }
 
-// CheckUpdate refuses what Update would refuse before its first change, and what it cannot check,
-// because Update could refuse that later. It only reads.
+// CheckUpdate checks the update plan and its prerequisites without mutating the cluster.
 func (p *Provisioner) CheckUpdate(
 	ctx context.Context,
 	name string,
@@ -84,10 +83,6 @@ func (p *Provisioner) CheckUpdate(
 	opts clusterupdate.UpdateOptions,
 ) error {
 	plan, err := p.planUpdate(ctx, name, oldSpec, newSpec, opts)
-	if err == nil {
-		err = plan.unread
-	}
-
 	if err == nil && plan.proceed {
 		err = p.validateUpdatePlan(plan.result)
 	}
@@ -101,8 +96,6 @@ type updatePlan struct {
 	// result holds the planned changes and records what became of them.
 	result  *clusterupdate.UpdateResult
 	proceed bool
-	// unread is why some changes may be missing.
-	unread error
 }
 
 // planUpdate determines what changed and refuses what the options do not allow.
@@ -126,20 +119,24 @@ func (p *Provisioner) planUpdate(
 	result, proceed, err := clusterupdate.PrepareUpdate(
 		diff, diffErr, opts, clustererr.ErrRecreationRequired,
 	)
-	plan := updatePlan{diff: diff, result: result, proceed: proceed && err == nil, unread: unread}
+	plan := updatePlan{diff: diff, result: result}
 
 	if err != nil {
 		return plan, fmt.Errorf("plan update: %w", err)
 	}
 
+	if unread != nil {
+		return plan, fmt.Errorf("check disruptive changes: %w", unread)
+	}
+
 	if (proceed || opts.DryRun) && updateAddsTalosNodes(oldSpec, newSpec, result) {
 		bootErr := p.checkHetznerUpdateISO(ctx, p.resolveClusterName(name))
 		if bootErr != nil {
-			plan.proceed = false
-
 			return plan, bootErr
 		}
 	}
+
+	plan.proceed = proceed
 
 	return plan, nil
 }
@@ -1001,9 +998,18 @@ func (p *Provisioner) validateUpdatePlan(result *clusterupdate.UpdateResult) err
 		return nil
 	}
 
-	rollControlPlane, _ := rolesFromRollingChanges(result.RollingRecreate)
-	if rollControlPlane && hasFloatingIPChange(result) {
-		return ErrFloatingIPReconcileBeforeControlPlaneRoll
+	if hasFloatingIPChange(result) {
+		rollControlPlane, _ := rolesFromRollingChanges(result.RollingRecreate)
+		if rollControlPlane {
+			return ErrFloatingIPReconcileBeforeControlPlaneRoll
+		}
+
+		// Workers reboot first and need a serving API endpoint to become Ready.
+		// During floating-IP enablement the new endpoint may only start serving
+		// after a control plane receives its new config.
+		if result.HasRebootRequired() {
+			return ErrFloatingIPReconcileBeforeReboot
+		}
 	}
 
 	return nil
@@ -1036,9 +1042,16 @@ func (p *Provisioner) updateApplySteps(
 	diff, result *clusterupdate.UpdateResult,
 	opts clusterupdate.UpdateOptions,
 ) []updateStep {
+	rollingReboot := diff.HasRebootRequired() && opts.RollingReboot
+
 	return []updateStep{
-		{"validate update plan", func(context.Context) error {
-			return p.validateUpdatePlan(result)
+		{"validate update plan", func(ctx context.Context) error {
+			err := p.validateUpdatePlan(result)
+			if err != nil {
+				return err
+			}
+
+			return p.checkDockerScaling(ctx, clusterName, oldSpec, newSpec)
 		}},
 		{"sync Hetzner firewall rules", func(ctx context.Context) error {
 			// syncHetznerFirewallRules already wraps its own errors.
@@ -1102,21 +1115,27 @@ func (p *Provisioner) updateApplySteps(
 				"failed to refresh floating IP endpoint after node changes")
 		}},
 		{"apply in-place config changes", func(ctx context.Context) error {
-			if !p.shouldApplyInPlaceChanges(diff) {
+			// The rolling reboot stages the complete desired config on each node.
+			// Talos would refuse that config if sent in NO_REBOOT mode first.
+			if rollingReboot || !p.shouldApplyInPlaceChanges(diff) {
 				return nil
 			}
 
 			return wrapStepErr(p.applyInPlaceConfigChanges(ctx, clusterName, result),
 				"failed to apply in-place config changes")
 		}},
+		{"apply reboot-required changes", func(ctx context.Context) error {
+			if !rollingReboot {
+				return nil
+			}
+
+			return wrapStepErr(p.applyRebootRequiredChanges(ctx, clusterName, result),
+				"failed to apply reboot-required changes")
+		}},
 		{"refresh floating IP kubeconfig", func(ctx context.Context) error {
 			return wrapStepErr(p.refreshFloatingIPKubeconfigAfterChanges(
 				ctx, clusterName, oldSpec, newSpec, diff, result,
 			), "failed to refresh floating IP kubeconfig")
-		}},
-		{"apply reboot-required changes", func(ctx context.Context) error {
-			return wrapStepErr(p.applyRebootChangesIfNeeded(ctx, clusterName, result, diff, opts),
-				"failed to apply reboot-required changes")
 		}},
 		{"release disabled floating IP", func(ctx context.Context) error {
 			// Always the LAST step: a release cannot be undone, so it runs only once
@@ -1190,7 +1209,7 @@ func (p *Provisioner) diffConfig(
 	}
 
 	appendNodeCountChanges(oldSpec, newSpec, result)
-	p.appendInPlaceMachineConfigDrift(ctx, name, result)
+	p.appendMachineConfigDrift(ctx, name, result)
 
 	err := p.appendOmniScalingChanges(ctx, name, oldSpec, newSpec, result)
 	if err != nil {
@@ -1264,14 +1283,14 @@ func (p *Provisioner) appendAutoscalerTemplateDrift(
 	return nil
 }
 
-// appendInPlaceMachineConfigDrift detects drift between the rendered Talos
+// appendMachineConfigDrift detects drift between the rendered Talos
 // machine config (all patch files) and the running control-plane node, appending
 // any change to the diff. Detection failures are non-fatal and logged: they must not
 // turn DiffConfig into an error, or callers (computeUpdateDiff, the drift display)
 // would drop the spec-level diff entirely. A clean unreachable cluster yields no
 // changes (the guard short-circuits before any network call when configs are
 // absent, e.g. in unit tests).
-func (p *Provisioner) appendInPlaceMachineConfigDrift(
+func (p *Provisioner) appendMachineConfigDrift(
 	ctx context.Context,
 	name string,
 	result *clusterupdate.UpdateResult,
@@ -1290,7 +1309,36 @@ func (p *Provisioner) appendInPlaceMachineConfigDrift(
 		return
 	}
 
-	result.InPlaceChanges = append(result.InPlaceChanges, changes...)
+	for _, change := range changes {
+		if change.Category == clusterupdate.ChangeCategoryRecreateRequired {
+			result.RecreateRequired = append(result.RecreateRequired, change)
+		} else {
+			result.InPlaceChanges = append(result.InPlaceChanges, change)
+		}
+	}
+}
+
+// checkDockerScaling checks the kernel before any change in an update that adds
+// Docker nodes, including plans that remove one role before adding the other.
+func (p *Provisioner) checkDockerScaling(
+	ctx context.Context,
+	clusterName string,
+	oldSpec, newSpec *v1alpha1.ClusterSpec,
+) error {
+	if p.dockerClient == nil || p.hetznerOpts != nil || p.omniOpts != nil ||
+		oldSpec == nil || newSpec == nil {
+		return nil
+	}
+
+	if newSpec.ControlPlanes <= oldSpec.ControlPlanes && newSpec.Workers <= oldSpec.Workers {
+		return nil
+	}
+
+	if newSpec.ControlPlanes < 1 {
+		return ErrMinimumControlPlanes
+	}
+
+	return p.prepareDockerScaleUp(ctx, clusterName)
 }
 
 // applyNodeScalingChanges handles adding or removing Talos nodes.
@@ -1574,30 +1622,11 @@ func (p *Provisioner) applyRebootRequiredChanges(
 	ctx context.Context,
 	clusterName string,
 	result *clusterupdate.UpdateResult,
-	opts clusterupdate.UpdateOptions,
 ) error {
 	_, _ = fmt.Fprintf(p.logWriter,
-		"  %d changes require reboot (rolling=%v)\n",
-		len(result.RebootRequired), opts.RollingReboot)
+		"  %d changes require a rolling reboot\n", len(result.RebootRequired))
 
 	return p.rollingApplyRebootChanges(ctx, clusterName, result)
-}
-
-// applyRebootChangesIfNeeded applies reboot-required config changes with a
-// rolling reboot when both conditions are met. Returns nil when no reboot
-// changes are needed or rolling reboot is disabled.
-func (p *Provisioner) applyRebootChangesIfNeeded(
-	ctx context.Context,
-	clusterName string,
-	result *clusterupdate.UpdateResult,
-	diff *clusterupdate.UpdateResult,
-	opts clusterupdate.UpdateOptions,
-) error {
-	if !diff.HasRebootRequired() || !opts.RollingReboot {
-		return nil
-	}
-
-	return p.applyRebootRequiredChanges(ctx, clusterName, result, opts)
 }
 
 // needsSecretSync returns true when the update requires the in-memory configs

@@ -276,16 +276,19 @@ func nodesWithRole(nodes []nodeWithRole, role string) []nodeWithRole {
 	return matching
 }
 
-// detectRoleMachineConfigDrift reports whether the desired Talos machine config
-// for the given role (base + the role's patch files) differs from the running
-// config of a node in that role, returning a single in-place change when it does
-// and no changes when the configs match. secretsSource supplies the cluster PKI
+// detectRoleMachineConfigDrift reports patch drift for the given node role.
+// Docker mirror changes must be reported before live mirrors are grafted into
+// the desired config for in-place updates. secretsSource supplies the cluster PKI
 // for the desired-config rebuild and must be a control-plane config (see
 // buildDesiredNodeConfig); pass running itself for the control-plane role.
 func (p *Provisioner) detectRoleMachineConfigDrift(
 	running, secretsSource talosconfig.Provider,
 	role string,
 ) ([]clusterupdate.Change, error) {
+	if p.dockerMirrorConfigChanged(running, role) {
+		return []clusterupdate.Change{dockerMirrorRecreateChange(role)}, nil
+	}
+
 	desired, err := p.buildDesiredNodeConfig(running, secretsSource, role)
 	if err != nil {
 		return nil, err
@@ -317,11 +320,7 @@ func (p *Provisioner) detectRoleMachineConfigDrift(
 			NewValue:        configFingerprint(desired),
 			ChangedSettings: &settings,
 			Category:        clusterupdate.ChangeCategoryInPlace,
-			Reason: fmt.Sprintf(
-				"Talos machine config (patches) differs from running %s nodes; "+
-					"will be re-applied without reboot",
-				role,
-			),
+			Reason:          machineConfigChangeReason(role, settings),
 
 			SettingsAfterKubernetesUpgrade: afterUpgrade,
 		},
@@ -333,6 +332,19 @@ func (p *Provisioner) detectRoleMachineConfigDrift(
 	}
 
 	return changes, nil
+}
+
+func dockerMirrorRecreateChange(role string) clusterupdate.Change {
+	return clusterupdate.Change{
+		Field:    "machine.registries.mirrors",
+		OldValue: "running configuration",
+		NewValue: "project configuration",
+		Category: clusterupdate.ChangeCategoryRecreateRequired,
+		Reason: fmt.Sprintf(
+			"Recreate the Talos Docker cluster to apply registry mirror changes to %s nodes",
+			role,
+		),
+	}
 }
 
 // settingsAfterKubernetesUpgrade returns the settings that still differ once the pinned
@@ -1123,6 +1135,34 @@ func changedRegistrySecrets(oldConfig, newConfig talosconfig.Provider) string {
 	return lines.String()
 }
 
+// containerdRestartNotice says what a registry change can do although no node reboots.
+const containerdRestartNotice = "Registry changes may restart containerd on Talos 1.14 and newer"
+
+func machineConfigChangeReason(role string, settings []string) string {
+	reason := fmt.Sprintf(
+		"Talos machine config (patches) differs from running %s nodes; "+
+			"will be re-applied without reboot",
+		role,
+	)
+
+	if changesRegistries(settings) {
+		reason += ". " + containerdRestartNotice
+	}
+
+	return reason
+}
+
+// changesRegistries reports whether a changed setting is part of the registry configuration.
+func changesRegistries(settings []string) bool {
+	return slices.ContainsFunc(settings, func(setting string) bool {
+		return setting == "machine.registries" ||
+			strings.HasPrefix(setting, "machine.registries.") ||
+			strings.HasPrefix(setting, "RegistryAuthConfig[") ||
+			strings.HasPrefix(setting, "RegistryMirrorConfig[") ||
+			strings.HasPrefix(setting, "RegistryTLSConfig[")
+	})
+}
+
 // logMachineConfigDrift prints the (already secret-redacted) diff so operators
 // can see what changed, truncated to keep the change summary readable.
 func (p *Provisioner) logMachineConfigDrift(diff string, settings []string) {
@@ -1147,6 +1187,11 @@ func (p *Provisioner) logMachineConfigDrift(diff string, settings []string) {
 		"  Machine config drift (secrets redacted):\n%s\n",
 		strings.Join(lines, "\n"),
 	)
+
+	// The change table has no column for a reason, so the notice stands beside the diff.
+	if changesRegistries(settings) {
+		_, _ = fmt.Fprintf(p.logWriter, "  ⚠ %s\n", containerdRestartNotice)
+	}
 }
 
 // configFingerprint returns a short, stable hex fingerprint of a provider's

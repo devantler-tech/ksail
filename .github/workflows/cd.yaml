@@ -692,7 +692,7 @@ jobs:
 
       - name: 🛠️ Setup desktop build (Go, Node.js, webview deps, staged web UI)
         if: needs.validate-release-ref.outputs.release-mode == 'build'
-        uses: devantler-tech/ksail/.github/actions/setup-desktop-build@dc881493df51293c566aa948a6e890550baa7349
+        uses: devantler-tech/ksail/.github/actions/setup-desktop-build@3d22bc401a98efc628b03cb154ca54123b49a201
 
       - name: 🏷️ Extract version from tag
         if: needs.validate-release-ref.outputs.release-mode == 'build'
@@ -982,6 +982,8 @@ jobs:
         operator-chart,
         pages-build,
       ]
+    outputs:
+      release_id: ${{ steps.release_state.outputs.release_id }}
     permissions:
       contents: write
       actions: read # Independently recheck the original publisher jobs.
@@ -1047,10 +1049,17 @@ jobs:
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         env:
           RELEASE_TAG: ${{ steps.get_version.outputs.version }}
+          VERIFIED_RELEASE_ID: ${{ steps.release_state.outputs.release_id }}
         with:
           github-token: ${{ secrets.GITHUB_TOKEN }}
           script: |
             const tag = process.env.RELEASE_TAG;
+            const resolvedId = process.env.VERIFIED_RELEASE_ID || '';
+            const releaseId = Number(resolvedId);
+            if (!/^[1-9]\d*$/.test(resolvedId) || !Number.isSafeInteger(releaseId)) {
+              core.setFailed('Publication requires a valid verified release ID.');
+              return;
+            }
 
             // List every page of releases and find the one(s) matching the tag
             // Note: getReleaseByTag does not return draft releases, so we use listReleases instead
@@ -1082,6 +1091,10 @@ jobs:
             }
 
             const release = matching[0];
+            if (release.id !== releaseId) {
+              core.setFailed(`Release ${tag} changed after verification. Leaving it unpublished.`);
+              return;
+            }
 
             // The public install command is intentionally excluded from link checking while this
             // draft is still the first release that can create it. Preserve the user contract at
@@ -1113,7 +1126,7 @@ jobs:
             await github.rest.repos.updateRelease({
               owner: context.repo.owner,
               repo: context.repo.repo,
-              release_id: release.id,
+              release_id: releaseId,
               draft: false,
               // A retried older tag must not replace a newer stable release as latest (#7898).
               // GitHub's legacy policy selects by creation date and semantic version.
@@ -1157,6 +1170,7 @@ jobs:
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         env:
           RELEASE_TAG: ${{ github.ref_name }}
+          VERIFIED_RELEASE_ID: ${{ needs.publish-release.outputs.release_id }}
         with:
           github-token: ${{ secrets.GITHUB_TOKEN }}
           script: |
@@ -1192,6 +1206,11 @@ jobs:
 
             if (drafts.length > 1) {
               throw new Error(`Multiple draft releases exist for ${tag}; leaving the ambiguous drafts untouched.`);
+            }
+            const resolvedId = process.env.VERIFIED_RELEASE_ID || '';
+            if (resolvedId && (!/^[1-9]\d*$/.test(resolvedId) || !Number.isSafeInteger(Number(resolvedId)) ||
+                drafts.some(draft => String(draft.id) !== resolvedId))) {
+              throw new Error(`Draft for ${tag} differs from the verified release; leaving it untouched.`);
             }
 
             // Match the preflight's bounded annotated-tag resolution. Only fixed same-repository

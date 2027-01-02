@@ -3,8 +3,12 @@ package talosprovisioner_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
+	"strconv"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/devantler-tech/ksail/v7/pkg/client/docker"
 	configmanager "github.com/devantler-tech/ksail/v7/pkg/fsutil/configmanager"
@@ -49,7 +53,7 @@ func TestRemoveDockerNodes_ControlPlaneCleanupFailurePreservesContainers(t *test
 						},
 					},
 				}, nil)
-			mockClient.On("ContainerInspect", mock.Anything, "cp-1").
+			mockClient.On("ContainerInspect", mock.Anything, mock.Anything).
 				Return(container.InspectResponse{}, nil).Maybe()
 			mockClient.On("ContainerStop", mock.Anything, mock.Anything, mock.Anything).
 				Return(nil).Maybe()
@@ -109,9 +113,19 @@ func newScaleProvisioner(
 ) *talosprovisioner.Provisioner {
 	t.Helper()
 
+	return newScaleProvisionerWithOptions(t, mockClient, talosprovisioner.NewOptions())
+}
+
+func newScaleProvisionerWithOptions(
+	t *testing.T,
+	mockClient *docker.MockAPIClient,
+	options *talosprovisioner.Options,
+) *talosprovisioner.Provisioner {
+	t.Helper()
+
 	configs := createTestTalosConfigs(t, "scale-cluster")
 
-	return talosprovisioner.NewProvisioner(configs, talosprovisioner.NewOptions()).
+	return talosprovisioner.NewProvisioner(configs, options).
 		WithDockerClient(mockClient).
 		WithLogWriter(io.Discard).
 		// Stub the post-create Talos API reachability wait: mock-created containers
@@ -129,6 +143,59 @@ func loadConfigs(t *testing.T) *talosconfigmanager.Configs {
 	require.NoError(t, err)
 
 	return configs
+}
+
+// scaleDockerClient answers the lookups of one scale-up: the networks, the Docker
+// host and the existing nodes with the image they run.
+func scaleDockerClient(
+	t *testing.T,
+	networks map[string]string,
+	nodes ...string,
+) *docker.MockAPIClient {
+	t.Helper()
+
+	return scaleDockerClientWith(t, networks, func(*container.Summary) {}, nodes...)
+}
+
+// scaleDockerClientWith is scaleDockerClient with a change to every existing node.
+func scaleDockerClientWith(
+	t *testing.T,
+	networks map[string]string,
+	change func(node *container.Summary),
+	nodes ...string,
+) *docker.MockAPIClient {
+	t.Helper()
+
+	existing := make([]container.Summary, 0, len(nodes))
+	for _, name := range nodes {
+		index, err := strconv.Atoi(name[strings.LastIndexByte(name, '-')+1:])
+		require.NoError(t, err)
+
+		existing = append(existing, container.Summary{
+			ID:    name,
+			Names: []string{"/scale-cluster-" + name},
+			Image: talosconfigmanager.DefaultTalosImage,
+			NetworkSettings: &container.NetworkSettingsSummary{
+				Networks: map[string]*network.EndpointSettings{
+					"scale-cluster": {IPAddress: fmt.Sprintf("10.5.3.%d", index+1)},
+				},
+			},
+		})
+		change(&existing[len(existing)-1])
+	}
+
+	client := docker.NewMockAPIClient(t)
+	expectNetworks(client, networks)
+	client.EXPECT().
+		Info(mock.Anything).
+		Return(system.Info{KernelVersion: "6.15.0"}, nil).
+		Maybe()
+	client.EXPECT().
+		ContainerList(mock.Anything, mock.Anything).
+		Return(existing, nil).
+		Twice()
+
+	return client
 }
 
 func TestAddDockerNodes_ControlPlane_CreatesAllNodes(t *testing.T) {
@@ -175,6 +242,85 @@ func TestAddDockerNodes_ControlPlane_CreatesAllNodes(t *testing.T) {
 	require.NoError(t, err)
 	assert.Len(t, result.AppliedChanges, 3, "expected 3 applied changes")
 	assert.Empty(t, result.FailedChanges, "expected no failed changes")
+}
+
+func dockerEtcdFixtureForNodes(t *testing.T, nodes []string) *dockerEtcdFixture {
+	t.Helper()
+
+	fixture := &dockerEtcdFixture{leader: 1}
+
+	for i, name := range nodes {
+		slot, err := strconv.Atoi(name[strings.LastIndexByte(name, '-')+1:])
+		require.NoError(t, err)
+
+		address := fmt.Sprintf("10.5.3.%d", slot+1)
+		fixture.members = append(fixture.members, dockerEtcdTestMember(uint64(i+1), name, address))
+	}
+
+	return fixture
+}
+
+func TestAddDockerNodes_ControlPlane_ReclaimsMissingSlot(t *testing.T) {
+	t.Parallel()
+
+	for _, testCase := range []struct {
+		name  string
+		nodes []string
+	}{
+		{name: "creation names", nodes: []string{"control-plane-1", "control-plane-2"}},
+		{name: "scale-up names", nodes: []string{"controlplane-1", "controlplane-2"}},
+		{
+			name:  "mixed names with a gap",
+			nodes: []string{"control-plane-1", "controlplane-2", "control-plane-4"},
+		},
+	} {
+		t.Run(testCase.name, func(t *testing.T) {
+			t.Parallel()
+
+			client := scaleDockerClient(
+				t, map[string]string{"scale-cluster": "10.5.3.0/24"}, testCase.nodes...,
+			)
+			client.EXPECT().ContainerCreate(
+				mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything,
+			).
+				Return(container.CreateResponse{ID: "replacement-id"}, nil).Once()
+			client.EXPECT().
+				ContainerStart(mock.Anything, "replacement-id", container.StartOptions{}).
+				Return(nil).
+				Once()
+
+			fixture := dockerEtcdFixtureForNodes(t, testCase.nodes)
+			result := clusterupdate.NewEmptyUpdateResult()
+			provisioner := newScaleProvisioner(
+				t,
+				client,
+			).WithDockerEtcdClientFactoryForTest(fixture.open)
+			err := provisioner.AddDockerNodesForTest(
+				t.Context(), "scale-cluster", talosprovisioner.RoleControlPlane, 1, result,
+			)
+			require.NoError(t, err)
+
+			const replacementName = "scale-cluster-controlplane-3"
+
+			client.AssertCalled(t, "ContainerCreate",
+				mock.Anything, mock.Anything, mock.Anything,
+				mock.MatchedBy(func(config *network.NetworkingConfig) bool {
+					if config == nil {
+						return false
+					}
+
+					endpoint := config.EndpointsConfig["scale-cluster"]
+
+					return endpoint != nil && endpoint.IPAMConfig != nil &&
+						endpoint.IPAMConfig.IPv4Address == "10.5.3.4"
+				}),
+				mock.Anything, replacementName,
+			)
+			require.Len(t, result.AppliedChanges, 1)
+			assert.Equal(t, replacementName, result.AppliedChanges[0].NewValue)
+			assert.Empty(t, result.FailedChanges)
+		})
+	}
 }
 
 func TestAddDockerNodes_Workers_CreatesAllNodes(t *testing.T) {
@@ -233,14 +379,14 @@ func TestAddDockerNodes_ContainerCreateFails_ReturnsError(t *testing.T) {
 	mockClient.On("ContainerList", mock.Anything, mock.Anything).
 		Return([]container.Summary{}, nil).Times(2)
 
-	// All container creations fail
+	// An ID returned with a create error does not authorize removal.
 	mockClient.On(
 		"ContainerCreate",
 		mock.Anything, mock.Anything, mock.Anything,
 		mock.Anything, mock.Anything,
 		mock.AnythingOfType("string"),
 	).
-		Return(container.CreateResponse{}, errDockerDaemonUnavailable).
+		Return(container.CreateResponse{ID: "unconfirmed-id"}, errDockerDaemonUnavailable).
 		Times(2)
 
 	provisioner := newScaleProvisioner(t, mockClient)
@@ -254,10 +400,72 @@ func TestAddDockerNodes_ContainerCreateFails_ReturnsError(t *testing.T) {
 		result,
 	)
 
-	require.Error(t, err)
+	require.ErrorIs(t, err, errDockerDaemonUnavailable)
 	require.ErrorContains(t, err, "failed to create")
 	assert.Len(t, result.FailedChanges, 2, "both failed changes should be recorded")
 	assert.Empty(t, result.AppliedChanges, "no nodes should have been applied")
+}
+
+func TestAddDockerNodes_ContainerStartFails_CleansUp(t *testing.T) {
+	t.Parallel()
+
+	for _, testCase := range []struct {
+		name       string
+		cleanupErr error
+	}{
+		{name: "removal succeeds"},
+		{name: "removal fails", cleanupErr: errDockerDaemonUnavailable},
+	} {
+		t.Run(testCase.name, func(t *testing.T) {
+			t.Parallel()
+
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+
+			client := scaleDockerClient(t, nil)
+			client.EXPECT().ContainerCreate(
+				mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything,
+			).
+				Return(container.CreateResponse{ID: "created-id"}, nil).Once()
+			client.EXPECT().ContainerStart(mock.Anything, "created-id", container.StartOptions{}).
+				RunAndReturn(func(startCtx context.Context, _ string, _ container.StartOptions) error {
+					cancel()
+
+					return startCtx.Err()
+				}).
+				Once()
+
+			var callerErr, cleanupContextErr error
+
+			client.EXPECT().ContainerRemove(mock.Anything, "created-id", container.RemoveOptions{
+				Force:         true,
+				RemoveVolumes: true,
+			}).Run(func(cleanupCtx context.Context, _ string, _ container.RemoveOptions) {
+				callerErr = ctx.Err()
+				cleanupContextErr = cleanupCtx.Err()
+
+				deadline, bounded := cleanupCtx.Deadline()
+				assert.True(t, bounded)
+				assert.Positive(t, time.Until(deadline))
+			}).Return(testCase.cleanupErr).Once()
+
+			result := clusterupdate.NewEmptyUpdateResult()
+			err := newScaleProvisioner(t, client).AddDockerNodesForTest(
+				ctx, "scale-cluster", talosprovisioner.RoleControlPlane, 1, result,
+			)
+			require.ErrorIs(t, callerErr, context.Canceled)
+			require.NoError(t, cleanupContextErr)
+			require.ErrorIs(t, err, context.Canceled)
+			require.ErrorContains(t, err, "failed to start container")
+
+			if testCase.cleanupErr != nil {
+				require.ErrorIs(t, err, testCase.cleanupErr)
+			}
+
+			assert.Empty(t, result.AppliedChanges)
+			assert.Len(t, result.FailedChanges, 1)
+		})
+	}
 }
 
 func TestAddDockerNodes_ZeroCount_NoOp(t *testing.T) {

@@ -29,17 +29,10 @@ var DefaultMirrors = []string{
 // GetMirrorRegistriesWithDefaults returns mirror registries with default values applied.
 // This function manually handles mirror-registry flag merging because it's not bound to Viper.
 //
-// Behavior (REPLACE semantics for flags):
-//   - If --mirror-registry flag is explicitly set:
-//   - If set to empty string (""): DISABLE (return empty array)
-//   - With values: REPLACE (flag values completely override defaults AND config values)
-//   - If flag not set:
-//   - With config values: use config values from ksail.yaml
-//   - Without config values: use defaults (docker.io and ghcr.io) for Docker provider,
-//     or empty for cloud providers (Hetzner) since they cannot use local Docker mirrors.
-//
-// Note: This is intentionally REPLACE semantics, not EXTEND. When a user provides
-// --mirror-registry flags, they explicitly specify the complete list of mirrors they want.
+// An explicit flag replaces the ksail.yaml selection and provider defaults. An
+// empty flag returns no selections. Without the flag this uses ksail.yaml or the
+// provider defaults. When creating a cluster, mirror definitions in project
+// hosts.toml files and Talos configuration are merged with this selection.
 func GetMirrorRegistriesWithDefaults(
 	cmd *cobra.Command,
 	cfgManager *ksailconfigmanager.ConfigManager,

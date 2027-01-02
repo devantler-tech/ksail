@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Give a Docker system-test leg a reachable registry with no ECR Public data.
+# Give a Docker system-test leg a reachable registry without upstream image data.
 # The same URL is used as the mirror proxy upstream and containerd fallback.
 set -euo pipefail
 
@@ -8,13 +8,18 @@ start)
 	: "${GITHUB_RUN_ID:?}"
 	: "${GITHUB_RUN_ATTEMPT:?}"
 	: "${GITHUB_OUTPUT:?}"
+	registry=${2:-ecr}
+	if [[ "$registry" != ecr && "$registry" != docker-hub ]]; then
+		echo 'Expected an ECR or Docker Hub fixture registry' >&2
+		exit 1
+	fi
 	gateway=$(docker network inspect bridge --format '{{(index .IPAM.Config 0).Gateway}}')
 	if [[ ! "$gateway" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
 		echo 'Docker bridge gateway is unavailable' >&2
 		exit 1
 	fi
 
-	container="ksail-ecr-offline-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+	container="ksail-${registry}-offline-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
 	url="http://${gateway}:5505"
 	docker run -d --name "$container" -p "${gateway}:5505:5000" registry:3 >/dev/null
 	trap 'docker rm -f "$container" >/dev/null 2>&1 || true' EXIT
@@ -28,7 +33,7 @@ start)
 		sleep 1
 	done
 	if [ "$ready" != true ]; then
-		echo 'Empty ECR fallback registry did not become ready' >&2
+		echo 'Empty fallback registry did not become ready' >&2
 		exit 1
 	fi
 
@@ -37,14 +42,14 @@ start)
 	;;
 stop)
 	container=${2:-}
-	if [[ ! "$container" =~ ^ksail-ecr-offline-[0-9]+-[0-9]+$ ]]; then
-		echo 'Refusing to remove an unrecognized offline ECR container' >&2
+	if [[ ! "$container" =~ ^ksail-(ecr|docker-hub)-offline-[0-9]+-[0-9]+$ ]]; then
+		echo 'Refusing to remove an unrecognized offline registry container' >&2
 		exit 1
 	fi
 	docker rm -f "$container" >/dev/null
 	;;
 *)
-	echo 'usage: offline-ecr-upstream.sh start | stop CONTAINER_NAME' >&2
+	echo 'usage: offline-ecr-upstream.sh start [ecr|docker-hub] | stop CONTAINER_NAME' >&2
 	exit 2
 	;;
 esac

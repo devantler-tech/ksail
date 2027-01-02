@@ -2,12 +2,14 @@ package aks_test
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"testing"
 	"time"
 
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore/arm"
 	azfake "github.com/Azure/azure-sdk-for-go/sdk/azcore/fake"
+	"github.com/Azure/azure-sdk-for-go/sdk/azcore/policy"
 	"github.com/Azure/azure-sdk-for-go/sdk/resourcemanager/containerservice/armcontainerservice/v7"
 	"github.com/Azure/azure-sdk-for-go/sdk/resourcemanager/containerservice/armcontainerservice/v7/fake"
 	"github.com/devantler-tech/ksail/v7/pkg/client/aks"
@@ -28,27 +30,53 @@ const (
 func newTestClient(t *testing.T, factory *fake.ServerFactory) *aks.Client {
 	t.Helper()
 
-	return newTestClientPolling(t, factory, time.Millisecond)
+	return newTestClientWithTransport(t, fake.NewServerFactoryTransport(factory))
 }
 
-// newTestClientPolling is newTestClient with an explicit poll interval, for
-// tests that need a wide inter-poll sleep window (e.g. cancellation).
-func newTestClientPolling(
-	t *testing.T, factory *fake.ServerFactory, pollInterval time.Duration,
-) *aks.Client {
+func newTestClientWithTransport(t *testing.T, transport policy.Transporter) *aks.Client {
 	t.Helper()
 
 	client, err := aks.NewClient(
 		testSubscription,
 		aks.WithCredential(&azfake.TokenCredential{}),
 		aks.WithClientOptions(&arm.ClientOptions{
-			Transport: fake.NewServerFactoryTransport(factory),
+			Transport: transport,
 		}),
-		aks.WithPollInterval(pollInterval),
+		aks.WithPollInterval(time.Millisecond),
 	)
 	require.NoError(t, err)
 
 	return client
+}
+
+type cancelAfterPollTransport struct {
+	transport policy.Transporter
+	cancel    context.CancelFunc
+	polls     int
+}
+
+func (transport *cancelAfterPollTransport) Do(request *http.Request) (*http.Response, error) {
+	if request.Method == http.MethodGet {
+		transport.polls++
+	}
+
+	contextErr := request.Context().Err()
+	if contextErr != nil {
+		return nil, fmt.Errorf("before fake AKS dispatch: %w", contextErr)
+	}
+
+	response, err := transport.transport.Do(request)
+	if err != nil {
+		return nil, fmt.Errorf("dispatch fake AKS response: %w", err)
+	}
+
+	// Finish the fake's response handoff before cancelling. Cancellation
+	// during dispatch can close the Azure fake's result channel while it sends.
+	if request.Method == http.MethodGet {
+		transport.cancel()
+	}
+
+	return response, nil
 }
 
 func namedCluster(name string) armcontainerservice.ManagedCluster {
@@ -161,12 +189,7 @@ func TestCreateClusterHonoursContextCancellation(t *testing.T) {
 				errResp azfake.ErrorResponder
 			)
 
-			// Enough non-terminal pages that the operation cannot finish
-			// before the context deadline strikes mid-sleep between polls.
-			for range 20 {
-				resp.AddNonTerminalResponse(http.StatusOK, nil)
-			}
-
+			resp.AddNonTerminalResponse(http.StatusOK, nil)
 			resp.SetTerminalResponse(
 				http.StatusOK,
 				armcontainerservice.ManagedClustersClientCreateOrUpdateResponse{},
@@ -177,16 +200,22 @@ func TestCreateClusterHonoursContextCancellation(t *testing.T) {
 		},
 	}}
 
-	// Deadline (40ms) lands inside the second inter-poll sleep (25–50ms), so
-	// the poll loop must notice the dead context and stop early.
-	expiring, cancel := context.WithTimeout(t.Context(), 40*time.Millisecond)
+	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 
-	_, err := newTestClientPolling(t, factory, 25*time.Millisecond).CreateCluster(
-		expiring, testResourceGroup, testClusterName, armcontainerservice.ManagedCluster{},
+	transport := &cancelAfterPollTransport{
+		transport: fake.NewServerFactoryTransport(factory),
+		cancel:    cancel,
+	}
+	client := newTestClientWithTransport(t, transport)
+
+	_, err := client.CreateCluster(
+		ctx, testResourceGroup, testClusterName, armcontainerservice.ManagedCluster{},
 	)
 
-	require.ErrorIs(t, err, context.DeadlineExceeded)
+	require.ErrorIs(t, err, aks.ErrOperationFailed)
+	require.ErrorIs(t, err, context.Canceled)
+	assert.Equal(t, 1, transport.polls)
 }
 
 func TestDeleteClusterWaitsForOperation(t *testing.T) {

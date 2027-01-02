@@ -267,6 +267,38 @@ updates:
         update-types:
           ["version-update:semver-minor", "version-update:semver-major"]
 
+  - package-ecosystem: npm
+    directory: /web/ui
+    # Runtime updates ship in the embedded UI. Use fix for a build tool update
+    # that fixes the shipped bundle.
+    commit-message:
+      prefix: fix
+      prefix-development: chore
+      include: scope
+    schedule:
+      interval: daily
+      time: "01:30"
+    cooldown:
+      default-days: 7
+      semver-major-days: 14
+    groups:
+      react:
+        patterns:
+          - "react"
+          - "react-dom"
+          - "@types/react"
+          - "@types/react-dom"
+      mui:
+        patterns:
+          - "@mui/*"
+          - "@emotion/*"
+      vite-tailwind:
+        patterns:
+          - "vite"
+          - "@vitejs/plugin-react"
+          - "tailwindcss"
+          - "@tailwindcss/*"
+
   - package-ecosystem: docker
     directory: /
     cooldown:

@@ -7,6 +7,7 @@ import (
 	"net/netip"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/devantler-tech/ksail/v7/pkg/svc/provisioner/cluster/clusterupdate"
 	"github.com/docker/docker/api/types/container"
@@ -21,6 +22,20 @@ import (
 // maxConcurrentContainerOps caps the number of Docker containers created or removed in parallel.
 // A value of 3 balances throughput and Docker daemon load for both scale-up and worker scale-down.
 const maxConcurrentContainerOps = 3
+
+// dockerStartCleanupTimeout bounds removal of a newly created container after a failed start.
+const dockerStartCleanupTimeout = 30 * time.Second
+
+// prepareDockerScaleUp selects and checks the image once, before the update can
+// remove nodes of either role. New nodes must use the image that passed this check.
+func (p *Provisioner) prepareDockerScaleUp(ctx context.Context, clusterName string) error {
+	err := p.useRunningImage(ctx, clusterName)
+	if err != nil {
+		return err
+	}
+
+	return CheckDockerHostKernel(ctx, p.dockerClient, p.options.TalosImage, p.logWriter)
+}
 
 // scaleDockerByRole adjusts the number of Docker nodes for the given role.
 // Scale-up: creates new containers with proper Talos config and static IPs.
@@ -80,8 +95,9 @@ func (r nodeRemovalResult) logLine(role string) string {
 
 // nodeSpec holds the pre-calculated name and IP for a node to be created.
 type nodeSpec struct {
-	name string
-	ip   netip.Addr
+	name  string
+	ip    netip.Addr
+	ports publishedPorts
 }
 
 // addDockerNodes creates new Talos Docker containers for the given role.
@@ -94,16 +110,6 @@ func (p *Provisioner) addDockerNodes(
 	count int,
 	result *clusterupdate.UpdateResult,
 ) error {
-	err := p.useRunningImage(ctx, clusterName)
-	if err != nil {
-		return err
-	}
-
-	err = CheckDockerHostKernel(ctx, p.dockerClient, p.options.TalosImage, p.logWriter)
-	if err != nil {
-		return err
-	}
-
 	existing, err := p.listDockerNodesByRole(ctx, clusterName, role)
 	if err != nil {
 		return fmt.Errorf("failed to list %s nodes: %w", role, err)
@@ -121,25 +127,19 @@ func (p *Provisioner) addDockerNodes(
 		return fmt.Errorf("%w: %s", ErrNoConfigForRole, role)
 	}
 
-	// For worker nodes, fetch the control-plane count once upfront to avoid
-	// querying the Docker API on every loop iteration during IP calculation.
-	cpCount := p.options.ControlPlaneNodes
-
-	if role != RoleControlPlane {
-		cpNodes, countErr := p.countDockerRole(
-			ctx, clusterName, RoleControlPlane,
-		)
-		if countErr == nil {
-			cpCount = cpNodes
-		}
-	}
-
 	// Pre-calculate all node names and IPs sequentially before parallelizing creation.
 	specs, err := preCalculateNodeSpecs(
-		cidr, clusterName, role, indices, cpCount,
+		cidr, clusterName, role, indices, p.dockerControlPlaneCount(ctx, clusterName, role),
 	)
 	if err != nil {
 		return err
+	}
+
+	if role == RoleControlPlane {
+		err = p.prepareDockerControlPlanes(ctx, clusterName, existing, specs)
+		if err != nil {
+			return err
+		}
 	}
 
 	results, err := p.createNodesInParallel(ctx, clusterName, role, specs, config)
@@ -148,6 +148,41 @@ func (p *Provisioner) addDockerNodes(
 	}
 
 	return p.recordAndWaitForNewDockerNodes(ctx, results, specs, role, result)
+}
+
+// dockerControlPlaneCount returns the number of control planes that precede a new node's
+// address. For worker nodes, it asks Docker once upfront to avoid a query on every loop
+// iteration during IP calculation.
+func (p *Provisioner) dockerControlPlaneCount(
+	ctx context.Context,
+	clusterName, role string,
+) int {
+	if role != RoleControlPlane {
+		count, err := p.countDockerRole(ctx, clusterName, RoleControlPlane)
+		if err == nil {
+			return count
+		}
+	}
+
+	return p.options.ControlPlaneNodes
+}
+
+// prepareDockerControlPlanes frees the etcd slots of the new control planes and gives the
+// first one the published ports of a lost one.
+func (p *Provisioner) prepareDockerControlPlanes(
+	ctx context.Context,
+	clusterName string,
+	existing []container.Summary,
+	specs []nodeSpec,
+) error {
+	err := p.reconcileDockerEtcdSlots(ctx, clusterName, existing, specs)
+	if err != nil || len(specs) == 0 {
+		return err
+	}
+
+	specs[0].ports, err = p.replacementPorts(ctx, clusterName, existing)
+
+	return err
 }
 
 // recordAndWaitForNewDockerNodes records each container-creation outcome, then —
@@ -253,7 +288,7 @@ func (p *Provisioner) createNodesInParallel(
 
 	for idx, spec := range specs {
 		group.Go(func() error {
-			createErr := p.createTalosContainer(ctx, clusterName, spec.name, role, spec.ip, config)
+			createErr := p.createTalosContainer(ctx, clusterName, role, spec, config)
 			results[idx] = nodeCreationResult{name: spec.name, ip: spec.ip, err: createErr}
 
 			return nil // errors collected in results; don't cancel sibling goroutines
@@ -413,8 +448,8 @@ func (p *Provisioner) collectResults(
 // volumes, seccomp:unconfined, and a static IP on the cluster network.
 func (p *Provisioner) createTalosContainer(
 	ctx context.Context,
-	clusterName, nodeName, role string,
-	nodeIP netip.Addr,
+	clusterName, role string,
+	spec nodeSpec,
 	config talosconfig.Provider,
 ) error {
 	cfgStr, err := config.EncodeString()
@@ -428,9 +463,10 @@ func (p *Provisioner) createTalosContainer(
 	}
 
 	containerConfig := &container.Config{
-		Hostname: nodeName,
-		Image:    p.options.TalosImage,
-		Env:      env,
+		Hostname:     spec.name,
+		Image:        p.options.TalosImage,
+		Env:          env,
+		ExposedPorts: spec.ports.exposed,
 		Labels: map[string]string{
 			LabelTalosOwned:       labelValueTrue,
 			LabelTalosClusterName: clusterName,
@@ -439,30 +475,50 @@ func (p *Provisioner) createTalosContainer(
 	}
 
 	hostConfig := buildTalosHostConfig(p.options.TalosImage)
-
+	hostConfig.PortBindings = spec.ports.bindings
 	networkConfig := &network.NetworkingConfig{
 		EndpointsConfig: map[string]*network.EndpointSettings{
 			clusterName: {
 				NetworkID: clusterName,
 				IPAMConfig: &network.EndpointIPAMConfig{
-					IPv4Address: nodeIP.String(),
+					IPv4Address: spec.ip.String(),
 				},
 			},
 		},
 	}
 
 	resp, err := p.dockerClient.ContainerCreate(ctx, containerConfig, hostConfig,
-		networkConfig, nil, nodeName)
+		networkConfig, nil, spec.name)
 	if err != nil {
 		return fmt.Errorf("failed to create container: %w", err)
 	}
 
-	err = p.dockerClient.ContainerStart(ctx, resp.ID, container.StartOptions{})
-	if err != nil {
-		return fmt.Errorf("failed to start container: %w", err)
+	return p.startTalosContainer(ctx, resp.ID)
+}
+
+func (p *Provisioner) startTalosContainer(ctx context.Context, containerID string) error {
+	err := p.dockerClient.ContainerStart(ctx, containerID, container.StartOptions{})
+	if err == nil {
+		return nil
 	}
 
-	return nil
+	// The daemon may have started the container before the caller saw an error.
+	// Force removal by its ID also releases its anonymous volumes.
+	cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), dockerStartCleanupTimeout)
+	defer cancel()
+
+	cleanupErr := p.dockerClient.ContainerRemove(cleanupCtx, containerID, container.RemoveOptions{
+		Force:         true,
+		RemoveVolumes: true,
+	})
+	if cleanupErr != nil {
+		return fmt.Errorf(
+			"failed to start container: %w (failed to remove container %s: %w)",
+			err, containerID, cleanupErr,
+		)
+	}
+
+	return fmt.Errorf("failed to start container: %w", err)
 }
 
 // removeDockerContainer stops and removes a container and its volumes.
@@ -581,7 +637,7 @@ func (p *Provisioner) configForRole(role string) talosconfig.Provider {
 
 // availableDockerNodeIndices returns the next `count` 0-based indices for a node
 // role, reclaiming the lowest freed slot first so a recreated node reuses a removed
-// node's name and static IP rather than climbing to max+1 (#5312).
+// node's index and static IP (#5312).
 func availableDockerNodeIndices(
 	containers []container.Summary,
 	clusterName, role string,
@@ -593,9 +649,19 @@ func availableDockerNodeIndices(
 	baseName := dockerNodeName(clusterName, role, 0)
 	prefix := baseName[:len(baseName)-1]
 
+	// Docker cluster creation and scale-up use different names for the same control-plane slot.
+	creationPrefix := clusterName + "-" + RoleControlPlane + "-"
 	names := make([]string, len(containers))
-	for i, ctr := range containers {
-		names[i] = containerName(ctr)
+
+	for index, ctr := range containers {
+		name := containerName(ctr)
+
+		suffix, created := strings.CutPrefix(name, creationPrefix)
+		if role == RoleControlPlane && created {
+			name = prefix + suffix
+		}
+
+		names[index] = name
 	}
 
 	// availableNodeIndices returns 1-based suffixes; dockerNodeName and

@@ -82,19 +82,21 @@ emptied() { jq -c --arg name "$1" 'map(if .name == $name then .size = 0 else . e
 redigested() { jq -c --arg name "$2" --argjson digest "$3" 'map(if .name == $name then .digest = $digest else . end)' <<<"$1"; }
 # published and drafted print one listing page holding the release with the given assets.
 published() { printf '[{"id":2,"tag_name":"v7.175.1","draft":false,"assets":%s}]\n' "$1"; }
-drafted() { printf '[{"id":2,"tag_name":"v7.175.1","draft":true,"assets":%s}]\n' "$1"; }
+drafted() { printf '[{"id":%s,"tag_name":"v7.175.1","draft":true,"assets":%s}]\n' "${2:-2}" "$1"; }
 other='{"id":1,"tag_name":"v7.175.0","draft":false,"assets":[]}'
 linux=ksail_7.175.1_linux_amd64.tar.gz
 case "${FAKE_GH_SCENARIO}" in
 draft) printf '[%s]\n' "${other}" && drafted "${goreleaser}" ;;
 published) published "${complete}" ;;
 second-page) printf '[%s]\n' "${other}" && published "${complete}" ;;
-draft-second-page) printf '[%s]\n' "${other}" && drafted "${goreleaser}" ;;
+draft-second-page) printf '[%s]\n' "${other}" && drafted "${goreleaser}" 42 ;;
 incomplete-second-page) printf '[%s]\n' "${other}" && published "$(without "${complete}" "${linux}")" ;;
 missing) printf '[%s]\n' "${other}" ;;
 duplicate)
 	printf '[{"id":2,"tag_name":"v7.175.1","draft":false,"assets":%s},{"id":3,"tag_name":"v7.175.1","draft":true,"assets":[]}]\n' "${complete}"
 	;;
+draft-without-id) drafted "${goreleaser}" | jq 'map(del(.id))' ;;
+draft-with-string-id) drafted "${goreleaser}" '"2"' ;;
 draft-without-checksums) drafted "$(without "${goreleaser}" ksail_7.175.1_checksums.txt)" ;;
 draft-without-crd) drafted "$(without "${goreleaser}" ksail.io_clusters.yaml)" ;;
 draft-without-installer) drafted "$(without "${goreleaser}" install.sh)" ;;
@@ -122,6 +124,7 @@ chmod +x "${fake_bin}/gh"
 
 # run_case runs the resolver against one fake release listing and checks its exit status, output and
 # GITHUB_OUTPUT. Arguments: name scenario expected_status expected_output [checksums] [extra_glob].
+# Set expected_release_id when the listing carries a valid ID other than 2.
 # Set resolver_under_test to run a modified copy of the resolver instead of the real one.
 run_case() {
 	local name="$1" scenario="$2" expected_status="$3" expected_output="$4"
@@ -144,12 +147,15 @@ run_case() {
 		printf 'FAIL: %s: expected output containing %q, got:\n%s\n' "${name}" "${expected_output}" "${output}" >&2
 		exit 1
 	fi
-	if [[ "${expected_status}" -eq 0 ]] && ! grep -Fxq -- "${expected_output}" "${github_output}"; then
-		printf 'FAIL: %s: GITHUB_OUTPUT does not carry %s\n' "${name}" "${expected_output}" >&2
-		exit 1
-	fi
-	if [[ "${expected_status}" -ne 0 && -s "${github_output}" ]]; then
-		printf 'FAIL: %s: a blocked resolution must not write a state output\n' "${name}" >&2
+	if [[ "${expected_status}" -eq 0 ]]; then
+		local expected_outputs="${expected_output}"$'\n'"release_id=${expected_release_id:-2}"
+		if [[ "${output}" != "${expected_outputs}" || "$(<"${github_output}")" != "${expected_outputs}" ]]; then
+			printf 'FAIL: %s: expected %q in stdout and GITHUB_OUTPUT, got %q and %q\n' \
+				"${name}" "${expected_outputs}" "${output}" "$(<"${github_output}")" >&2
+			exit 1
+		fi
+	elif [[ -s "${github_output}" ]]; then
+		printf 'FAIL: %s: a blocked resolution must not write release outputs\n' "${name}" >&2
 		exit 1
 	fi
 
@@ -175,6 +181,8 @@ run_case published-archive-without-digest published-archive-without-digest 1 'ks
 run_case published-release-on-a-later-page second-page 0 'state=published'
 run_case missing-release missing 1 'no release exists for tag v7.175.1'
 run_case duplicate-releases duplicate 1 'found 2 releases for tag v7.175.1'
+run_case draft-release-without-id draft-without-id 1 'release identity is invalid'
+run_case draft-release-with-string-id draft-with-string-id 1 'release identity is invalid'
 run_case published-without-checksums-asset published-without-checksums 1 'missing or empty assets: ksail_7.175.1_checksums.txt'
 run_case published-without-downloaded-artifact published-without-artifact 1 'missing or empty assets: KSail_7.175.1_darwin_arm64.zip'
 run_case published-with-empty-asset published-empty-checksums 1 'missing or empty assets: ksail_7.175.1_checksums.txt'
@@ -185,7 +193,7 @@ run_case published-checksums-empty published 1 'lists no assets' empty
 run_case published-checksums-malformed published 1 'has a malformed line' malformed
 run_case extra-assets-glob-matches-nothing published 1 'extra assets glob matched no files' complete "${tmp_dir}/absent/*.yaml"
 run_case release-listing-failure list-failure 1 'could not list releases'
-run_case draft-release-on-a-later-page draft-second-page 0 'state=draft'
+expected_release_id=42 run_case draft-release-on-a-later-page draft-second-page 0 'state=draft'
 run_case incomplete-published-release-on-a-later-page incomplete-second-page 1 'missing or empty assets: ksail_7.175.1_linux_amd64.tar.gz'
 
 # The published-state guard is what turns a rerun into a no-op. With it removed, the same complete
@@ -272,26 +280,32 @@ function productionScript(path, job) {
 }
 const publish = productionScript(process.argv[2]);
 
-async function runPublication(tag, draft, others = []) {
+async function runPublication(tag, draft, verifiedId, {others = [], releaseId = 42} = {}) {
   const version = tag.replace(/^v/, '');
   const release = {
-    id: 42, tag_name: tag, draft,
+    id: releaseId, tag_name: tag, draft,
     assets: [
       {name: 'install.sh', size: 10},
       {name: `ksail_${version}_checksums.txt`, size: 10},
     ],
   };
   const updates = [];
+  let listCalls = 0, failure = '';
   const github = {
-    paginate: async () => [...others, release],
+    paginate: async () => {
+      listCalls++;
+      return [...others, release];
+    },
     rest: {repos: {
       listReleases() {},
       updateRelease: async request => updates.push(request),
     }},
   };
-  await publish(github, {setFailed: message => assert.fail(message)},
-    {repo: {owner: 'devantler-tech', repo: 'ksail'}}, {env: {RELEASE_TAG: tag}});
-  return updates;
+  const env = {RELEASE_TAG: tag};
+  if (verifiedId !== undefined) env.VERIFIED_RELEASE_ID = verifiedId;
+  await publish(github, {setFailed: message => { failure = message; }},
+    {repo: {owner: 'devantler-tech', repo: 'ksail'}}, {env});
+  return {updates, listCalls, failure};
 }
 
 async function verifyPublication() {
@@ -300,16 +314,31 @@ async function verifyPublication() {
     ['v7.204.5', [{id: 43, tag_name: 'v7.204.4', draft: false}]],
     ['v7.205.0-rc.1', [{id: 43, tag_name: 'v7.204.4', draft: false}]],
   ]) {
-    const updates = await runPublication(tag, true, others);
+    const {updates, failure} = await runPublication(tag, true, '42', {others});
+    assert.equal(failure, '', `${tag}: the verified draft can be published`);
     assert.equal(updates.length, 1, `${tag}: publish exactly the selected draft`);
     assert.deepEqual(updates[0], {
       owner: 'devantler-tech', repo: 'ksail', release_id: 42,
       draft: false, make_latest: 'legacy',
     }, `${tag}: delegate latest selection to GitHub's version-aware policy`);
   }
-  assert.deepEqual(await runPublication('v7.204.1', false), [],
-    'an already-published immutable release remains a no-op');
+  const alreadyPublished = await runPublication('v7.204.1', false, '42');
+  assert.equal(alreadyPublished.failure, '', 'the verified published release succeeds');
+  assert.deepEqual(alreadyPublished.updates, [], 'an already-published immutable release remains a no-op');
   console.log('PASS: workflow-publication-preserves-version-aware-latest-selection');
+
+  for (const draft of [true, false]) {
+    const replacement = await runPublication('v7.204.1', draft, '42', {releaseId: 44});
+    assert.deepEqual(replacement.updates, [], 'publication must leave a replacement release untouched');
+    assert.match(replacement.failure, /changed after verification/);
+  }
+  for (const verifiedId of [undefined, '', 'invalid', '0', '-42', '9007199254740992']) {
+    const rejected = await runPublication('v7.204.1', true, verifiedId);
+    assert.equal(rejected.listCalls, 0, `invalid verified ID ${JSON.stringify(verifiedId)} must fail before listing`);
+    assert.deepEqual(rejected.updates, []);
+    assert.match(rejected.failure, /valid verified release ID/);
+  }
+  console.log('PASS: workflow-publication-requires-verified-release-id');
 }
 
 // Exercise cleanup with both tag policies at the same production API boundary.
@@ -323,7 +352,7 @@ const apiError = status => Object.assign(new Error(`API ${status}`), {status});
 
 async function runCleanup(options = {}) {
   const deleted = [];
-  let tagDeletes = 0, tagReads = 0, tagPresent = true, summary = '', failed = false, error;
+  let tagDeletes = 0, tagReads = 0, tagPresent = true, summary = '', failure;
   const github = {
     paginate: async (method, request) => {
       assert.equal(method, github.rest.repos.listReleases);
@@ -369,16 +398,16 @@ async function runCleanup(options = {}) {
       },
     },
   };
-  const core = {warning() {}, setFailed() { failed = true; }, summary: {
+  const core = {warning() {}, setFailed(message) { failure = new Error(message); }, summary: {
     addHeading(value) { summary += value + '\n'; return this; },
     addRaw(value) { summary += value; return this; },
     async write() { if (options.summaryError) throw new Error('summary write failed'); },
   }};
   try {
     await cleanup(github, core, {repo: {owner: 'devantler-tech', repo: 'ksail'}},
-      {env: {RELEASE_TAG: tag, GITHUB_SHA: source}});
-  } catch (caught) { error = caught; }
-  return {deleted, tagDeletes, tagReads, tagPresent, summary, failed: failed || !!error};
+      {env: {RELEASE_TAG: tag, GITHUB_SHA: source, VERIFIED_RELEASE_ID: options.verifiedId ?? ''}});
+  } catch (caught) { failure = caught; }
+  return {deleted, tagDeletes, tagReads, tagPresent, summary, failed: !!failure, message: failure?.message};
 }
 
 async function verifyCleanup() {
@@ -418,13 +447,32 @@ async function verifyCleanup() {
     }
   }
   console.log('PASS: cleanup-published-ambiguous-and-API-failure-controls');
+
+  const sameRelease = await runCleanup({verifiedId: '42'});
+  assert.equal(sameRelease.failed, false, 'cleanup can remove the verified draft');
+  assert.deepEqual(sameRelease.deleted, [42]);
+  const replacement = await runCleanup({verifiedId: '44'});
+  assert.deepEqual(replacement.deleted, [], 'cleanup must leave a replacement draft untouched');
+  assert.equal(replacement.tagDeletes, 0);
+  assert.equal(replacement.failed, true);
+  assert.match(replacement.message, /differs from the verified release/);
+  console.log('PASS: workflow-cleanup-honors-verified-release-id');
 }
 (async () => {
   await verifyPublication();
   await verifyCleanup();
 })().catch(error => { console.error(error); process.exitCode = 1; });
 NODE
-pass_count=$((pass_count + 2))
+pass_count=$((pass_count + 4))
+
+if ! grep -Fxq -- "      release_id: \${{ steps.release_state.outputs.release_id }}" "${publish_block}" ||
+	! grep -Fxq -- "          VERIFIED_RELEASE_ID: \${{ steps.release_state.outputs.release_id }}" "${publish_block}" ||
+	! grep -Fxq -- "          VERIFIED_RELEASE_ID: \${{ needs.publish-release.outputs.release_id }}" "${cd_workflow}"; then
+	printf 'FAIL: cd.yaml must pass the resolved release ID to publication and cleanup\n' >&2
+	exit 1
+fi
+pass_count=$((pass_count + 1))
+printf 'PASS: workflow-passes-verified-release-id\n'
 
 # CI must execute this suite, not only lint it: path filter, shellcheck, and the run line.
 ci_workflow="${repo_root}/.github/workflows/ci.yaml"

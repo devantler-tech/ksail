@@ -247,9 +247,16 @@ func runResolvedDeleteAction(
 
 	// Detach them only once the delete is confirmed: a declined delete must leave the cluster
 	// untouched, or the next delete cannot find its registries on the network (#8353).
-	disconnectRegistriesBeforeDelete(cmd, clusterInfo, preDiscovered)
+	beforeDelete := func() { disconnectRegistriesBeforeDelete(cmd, clusterInfo, preDiscovered) }
+	if resolved.Provider != v1alpha1.ProviderDocker ||
+		clusterInfo.Distribution != v1alpha1.DistributionKWOK {
+		beforeDelete()
+		beforeDelete = func() {}
+	}
 
-	err = executeDelete(cmd, tmr, provisioner, resolved)
+	// KWOK may report no cluster in the current user's state even when its Docker containers
+	// still exist. Leave the registries attached until the provisioner confirms it can see the cluster.
+	err = executeDelete(cmd, tmr, provisioner, resolved, beforeDelete)
 	if err != nil {
 		if !errors.Is(err, clustererr.ErrClusterNotFound) ||
 			resolved.Provider == v1alpha1.ProviderKubernetes {
@@ -845,6 +852,7 @@ func executeDelete(
 	tmr timer.Timer,
 	provisioner clusterprovisioner.Provisioner,
 	resolved *lifecycle.ResolvedClusterInfo,
+	beforeDelete func(),
 ) error {
 	if tmr != nil {
 		tmr.NewStage()
@@ -876,6 +884,8 @@ func executeDelete(
 	if !exists {
 		return clustererr.ErrClusterNotFound
 	}
+
+	beforeDelete()
 
 	// Delete the cluster
 	err = provisioner.Delete(cmd.Context(), resolved.ClusterName)

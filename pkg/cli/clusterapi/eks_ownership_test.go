@@ -137,10 +137,9 @@ func TestDeleteEKSCarriesOwnershipVerifierIntoTheFactory(t *testing.T) {
 	createEKSClusterForTest(t, service, clusterName)
 
 	require.NoError(t, service.Delete(context.Background(), "default", clusterName))
-	require.Eventually(t, func() bool {
-		return len(provisioner.deletedNames()) == 1
-	}, eventuallyTimeout, eventuallyTick)
+	requireClusterDeletionComplete(t, service, clusterName)
 
+	assert.Equal(t, []string{clusterName}, provisioner.deletedNames())
 	assert.True(t, recorder.wasGuarded(),
 		"EKS delete built its factory without an ownership guard")
 	assert.NotNil(t, recorder.recordedVerifier(),
@@ -322,10 +321,9 @@ func TestDeleteNonEKSDoesNotResolveAnOwnershipGuard(t *testing.T) {
 	}, eventuallyTimeout, eventuallyTick)
 
 	require.NoError(t, service.Delete(context.Background(), "default", clusterName))
-	require.Eventually(t, func() bool {
-		return len(provisioner.deletedNames()) == 1
-	}, eventuallyTimeout, eventuallyTick)
+	requireClusterDeletionComplete(t, service, clusterName)
 
+	assert.Equal(t, []string{clusterName}, provisioner.deletedNames())
 	assert.False(t, recorder.wasGuarded(),
 		"a non-EKS delete resolved an EKS ownership guard")
 }
@@ -344,6 +342,20 @@ func createEKSClusterForTest(t *testing.T, service *clusterapi.Service, name str
 		phase, found := phaseOf(list, name)
 
 		return found && phase == v1alpha1.ClusterPhaseReady
+	}, eventuallyTimeout, eventuallyTick)
+}
+
+func requireClusterDeletionComplete(t *testing.T, service *clusterapi.Service, name string) {
+	t.Helper()
+
+	// The service drops the job only after local state cleanup, which can still be writing to HOME
+	// after the fake provisioner returns.
+	require.EventuallyWithT(t, func(collect *assert.CollectT) {
+		list, err := service.List(t.Context())
+		require.NoError(collect, err)
+
+		_, found := phaseOf(list, name)
+		assert.False(collect, found, "cluster %q is still listed after deletion", name)
 	}, eventuallyTimeout, eventuallyTick)
 }
 
@@ -444,9 +456,7 @@ func TestCarriedVerifierIsBoundedPerInvocation(t *testing.T) {
 	)
 
 	require.NoError(t, service.Delete(context.Background(), "default", clusterName))
-	require.Eventually(t, func() bool {
-		return recorder.recordedVerifier() != nil
-	}, eventuallyTimeout, eventuallyTick)
+	requireClusterDeletionComplete(t, service, clusterName)
 
 	carried := recorder.recordedVerifier()
 	require.NotNil(t, carried)

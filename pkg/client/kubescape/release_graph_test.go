@@ -435,7 +435,7 @@ func goreleaserCGO(t *testing.T, path string) string {
 //nolint:lll // file-path keys and 64-character SHA-256 digests do not wrap
 func auditedReleaseConfigDigests() map[string]string {
 	return map[string]string{
-		".gitattributes":                                     "1ead9663001faa3b845df138a5477739b1a0b25dee520a457c973eb0d5d06663",
+		".gitattributes":                                     "7981e0ad199a9919ff09da4ee53893e05e84da5ff0ee38f2f57c1bf28f6530aa",
 		".goreleaser.yaml":                                   "2cb85b4ea6d0a8eb1e5304f98d7e3f62e6f93cb98ffb8ca649e74383d1995a06",
 		".goreleaser.desktop.yaml":                           "85a8d69957d6882817112faf5c7b9935932747c6696e49050205aa636178e6ed",
 		".github/actions/setup-desktop-build/action.yml":     "148ab46c474e23a9bef1107ef18002c9b69c3c8a2ba0a7762f2693784d1bc8e0",
@@ -447,7 +447,7 @@ func auditedReleaseConfigDigests() map[string]string {
 		"scripts/go-instrumented.sh":                         "e3cc41224ad01f402c2ac78adc1e26d12dc19732d7eb66906f43b301527757fb",
 		"scripts/stage-webui.sh":                             "56f99977b9e5026eedd693e59da4e0cd82d0167e94d0ce4b9c7bb5ce2cd8ed3c",
 		".github/actions/free-disk-space/free-disk-space.sh": "2dd12fcf3779137ca1cb5f21194947f6a10d3f94f8fb438a1a29ec9021fbdc30",
-		".github/workflows/cd.yaml#without-uses":             "94d8e5645bd9cc70f93cc7a09b32221b1f6e08c757b0c1565d4dc0e12f2c09b2",
+		".github/workflows/cd.yaml#without-uses":             "a58f39270c6cfb8942a2fec9e8c1dc7abf7e6cd783bd3805eb8b83d6694177e4",
 	}
 }
 

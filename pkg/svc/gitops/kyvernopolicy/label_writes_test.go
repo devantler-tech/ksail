@@ -7,6 +7,7 @@ import (
 	kyvernov1 "github.com/kyverno/kyverno/api/kyverno/v1"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/yaml"
 )
 
@@ -117,6 +118,138 @@ func TestUnevaluatedMutationKeepsLabelsItCannotWrite(t *testing.T) {
 			assertLabelsKnown(t, engine, test.known)
 		})
 	}
+}
+
+type namespaceLabelCase struct {
+	name        string
+	patch       string
+	secondPatch string
+	otherRender map[string]any
+	preserves   bool
+}
+
+func namespaceLabelCases() []namespaceLabelCase {
+	const ownerPatch = `patchStrategicMerge: {metadata: {labels: {owner: "{{ src.data.owner }}"}}}`
+
+	return []namespaceLabelCase{
+		{name: "fixed key", patch: ownerPatch, preserves: true},
+		{
+			name:        "multiple fixed writes",
+			patch:       ownerPatch,
+			preserves:   true,
+			secondPatch: `patchStrategicMerge: {metadata: {labels: {region: "{{ src.data.region }}"}}}`,
+		},
+		{
+			name:  "computed key",
+			patch: `patchStrategicMerge: {metadata: {labels: {"{{ src.data.key }}": "{{ src.data.value }}"}}}`,
+		},
+		{
+			name: "opaque label map after a fixed write", patch: ownerPatch,
+			secondPatch: `patchStrategicMerge: {metadata: {labels: "{{ src.data.labels }}"}}`,
+		},
+		{
+			name: "conflicting renders", patch: ownerPatch,
+			otherRender: namespace("apps", map[string]any{"env": "test"}),
+		},
+	}
+}
+
+func TestClassicValidationUsesPreservedNamespaceLabelValues(t *testing.T) {
+	t.Parallel()
+
+	for _, test := range namespaceLabelCases() {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+
+			validation := namespaceLabelPolicy(t, test.secondPatch != "" && test.preserves)
+			mutation := policy(t, sprintf(namespaceMutationFromConfigMap, test.patch))
+			policies := []kyvernov1.PolicyInterface{validation, mutation}
+
+			if test.secondPatch != "" {
+				other := policy(t, sprintf(namespaceMutationFromConfigMap, test.secondPatch))
+				other.SetName("other-mutation")
+				policies = append(policies, other)
+			}
+
+			engine := kyvernopolicy.NewEngine(policies, nil)
+
+			docs := []map[string]any{namespace("apps", map[string]any{
+				"env": "prod", "owner": "initial", "region": "local",
+			})}
+			if test.otherRender != nil {
+				docs = append(docs, test.otherRender)
+			}
+
+			admitted, err := engine.AdmitNamespaces(t.Context(), docs, nil, nil, nil)
+			require.NoError(t, err)
+			assert.Empty(t, admitted, "partial labels cannot be shared as an admitted Namespace")
+
+			violations, err := engine.Evaluate(t.Context(), configMap("apps", nil))
+			require.NoError(t, err)
+
+			assert.Len(t, violations, len(validation.GetSpec().Rules))
+
+			for _, violation := range violations {
+				enforced := test.preserves && violation.Rule == "environment"
+				assert.Equal(t, enforced, violation.Blocking, violation.Rule)
+				assert.Equal(t, !enforced, violation.Unsupported, violation.Rule)
+			}
+		})
+	}
+}
+
+func TestPartialNamespaceLabelsKeepNamespaceObjectUnknown(t *testing.T) {
+	t.Parallel()
+
+	mutation := policy(t, sprintf(namespaceMutationFromConfigMap,
+		`patchStrategicMerge: {metadata: {labels: {owner: "{{ src.data.owner }}"}}}`,
+	))
+	engine := kyvernopolicy.NewEngine([]kyvernov1.PolicyInterface{mutation}, nil)
+	admitted, err := engine.AdmitNamespaces(t.Context(),
+		[]map[string]any{namespace("apps", map[string]any{"team": "platform"})},
+		nil, nil, nil,
+	)
+	require.NoError(t, err)
+
+	cel := celEngine(t, admitted, validatingPolicy(t, readsNamespaceObject))
+	violations, err := cel.Evaluate(t.Context(), configMap("apps", nil))
+	require.NoError(t, err)
+	require.Len(t, violations, 1)
+	assert.True(t, violations[0].Unsupported)
+	assert.Contains(t, violations[0].Message, "namespaceObject")
+}
+
+func namespaceLabelPolicy(t *testing.T, testsRegion bool) kyvernov1.PolicyInterface {
+	t.Helper()
+
+	pol := requireTeam(t, "Enforce")
+	rule := pol.GetSpec().Rules[0].DeepCopy()
+
+	selectors := map[string]*metav1.LabelSelector{
+		"environment":   {MatchLabels: map[string]string{"env": "prod"}},
+		"written-label": {MatchLabels: map[string]string{"owner": "initial"}},
+		"absent-label": {MatchExpressions: []metav1.LabelSelectorRequirement{{
+			Key: "location", Operator: metav1.LabelSelectorOpDoesNotExist,
+		}}},
+	}
+	if testsRegion {
+		selectors["other-written-label"] = &metav1.LabelSelector{
+			MatchLabels: map[string]string{"region": "local"},
+		}
+	}
+
+	rules := make([]kyvernov1.Rule, 0, len(selectors))
+
+	for name, selector := range selectors {
+		copied := rule.DeepCopy()
+		copied.Name = name
+		copied.MatchResources.Any[0].NamespaceSelector = selector
+		rules = append(rules, *copied)
+	}
+
+	pol.GetSpec().Rules = rules
+
+	return pol
 }
 
 // A background mutation can also change the Namespace that starts it.

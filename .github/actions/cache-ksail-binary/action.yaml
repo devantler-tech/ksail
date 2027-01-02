@@ -10,8 +10,12 @@ inputs:
     description: Target path for the binary. Can be relative (e.g., 'ksail') or absolute (e.g., '/usr/local/bin/ksail').
     required: false
     default: ksail
+  cache-scope:
+    description: Use the Actions cache (actions), the verified main artifact (main), or always compile (none).
+    required: false
+    default: actions
   save:
-    description: Whether to save the cache after building. Set to 'false' for restore-only consumers like system-test.
+    description: Whether to save the Actions cache after building. Applies only to the actions scope.
     required: false
     default: "true"
 
@@ -22,8 +26,11 @@ inputs:
 
 outputs:
   cache-hit:
-    description: Whether the cache was hit ('true' or 'false').
-    value: ${{ steps.ksail-cache.outputs.cache-hit }}
+    description: Whether the cache or verified main artifact was hit ('true' or 'false').
+    value: ${{ steps.main-binary.outputs.cache-hit || steps.ksail-cache.outputs.cache-hit || 'false' }}
+  cache-key:
+    description: Exact key for this executable's build inputs.
+    value: ${{ steps.ksail-cache-key.outputs.value }}
   binary-path:
     description: Absolute path to the prepared binary.
     value: ${{ steps.prepare.outputs.binary-path }}
@@ -58,8 +65,35 @@ runs:
           -action-path "$GITHUB_ACTION_PATH" -goos "$target_goos" -goarch "$target_goarch")
         printf 'value=%s\n' "$KSAIL_CACHE_KEY" >> "$GITHUB_OUTPUT"
 
+    - name: ♻️ Restore the verified KSail binary from main
+      id: main-binary
+      if: inputs.cache-scope == 'main'
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        ARTIFACT_KEY: ${{ steps.ksail-cache-key.outputs.value }}
+      run: |
+        set -Eeuo pipefail
+        work=$(mktemp -d "$RUNNER_TEMP/ksail-binary.XXXXXX")
+        trap 'rm -r -- "$work"' EXIT
+        if bash .github/scripts/download-main-artifact.sh "$ARTIFACT_KEY" "$work" --verified-ci-push &&
+          [[ -f "$work/ksail" && ! -L "$work/ksail" && -s "$work/ksail" ]] &&
+          install -D -m 755 "$work/ksail" ./.cache/ksail; then
+          echo 'cache-hit=true' >> "$GITHUB_OUTPUT"
+        else
+          echo '::notice::No verified KSail binary for these inputs. Compiling it.'
+        fi
+
+    - name: ♻️ Restore the Go build cache from main
+      if: inputs.cache-scope == 'main' && steps.main-binary.outputs.cache-hit != 'true'
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: bash .github/scripts/restore-main-go-build-cache.sh
+
     - name: ♻️ Restore cached ksail binary
       id: ksail-cache
+      if: inputs.cache-scope == 'actions'
       uses: actions/cache/restore@9255dc7a253b0ccc959486e2bca901246202afeb # v5.0.1
       with:
         path: ./.cache/ksail
@@ -78,7 +112,7 @@ runs:
         # large dependency tree and the Go linker can exceed default runner
         # memory on cache-miss builds.
         GOMEMLIMIT: "6GiB"
-        CACHE_HIT: ${{ steps.ksail-cache.outputs.cache-hit }}
+        CACHE_HIT: ${{ steps.main-binary.outputs.cache-hit || steps.ksail-cache.outputs.cache-hit }}
         CGO_ENABLED: "0"
         OUTPUT_PATH: ${{ inputs.output-path }}
         COPILOT_CLI_VERSION: ${{ inputs.copilot-cli-version }}
@@ -143,7 +177,7 @@ runs:
         fi
 
     - name: ♻️ Save ksail binary cache
-      if: steps.ksail-cache.outputs.cache-hit != 'true' && inputs.save == 'true'
+      if: inputs.cache-scope == 'actions' && steps.ksail-cache.outputs.cache-hit != 'true' && inputs.save == 'true'
       uses: actions/cache/save@9255dc7a253b0ccc959486e2bca901246202afeb # v5.0.1
       with:
         path: ./.cache/ksail

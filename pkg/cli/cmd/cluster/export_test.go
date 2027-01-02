@@ -290,7 +290,7 @@ func ExportCreateAndVerifyProvisioner(
 	ctx *localregistry.Context,
 	clusterName string,
 ) (clusterprovisioner.Provisioner, error) {
-	return createAndVerifyProvisioner(cmd, ctx, clusterName)
+	return createAndVerifyProvisioner(cmd, ctx, clusterName, false)
 }
 
 // ExportPersistRequiredEKSComponentState exports the fail-closed EKS component writer for testing.

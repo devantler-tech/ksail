@@ -102,3 +102,97 @@ jobs:
             }
           }
           Write-Host "Installed KSail $version with Scoop."
+
+      - name: Upgrade KSail through the original Scoop URL
+        if: matrix.os == 'windows-latest'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $env:PATH = "$HOME\scoop\shims;$env:PATH"
+          $app = "$HOME\scoop\apps\ksail\current"
+          $previous = '8.0.0'
+          $currentManifest = Join-Path $env:RUNNER_TEMP 'ksail.json'
+          $current = (Get-Content -LiteralPath $currentManifest -Raw | ConvertFrom-Json).version
+          if ($current -notmatch '^\d+\.\d+\.\d+$' -or [version]$current -le [version]$previous) {
+            throw "Expected a stable KSail version newer than $previous in the current Scoop manifest."
+          }
+
+          function Assert-ScoopInstall([string] $expected) {
+            $reported = ksail --version
+            $pattern = '^ksail version v?' + [regex]::Escape($expected) + '(?:\s|$)'
+            if ($LASTEXITCODE -ne 0 -or ($reported -join "`n") -notmatch $pattern) {
+              throw "KSail from Scoop did not report version $expected."
+            }
+            foreach ($notice in 'THIRD_PARTY_NOTICES.txt', 'manifest.json', 'release.txt') {
+              if (-not (Test-Path -LiteralPath "$app\GoNotices\$notice" -PathType Leaf)) {
+                throw "Scoop install $expected is missing $notice."
+              }
+            }
+          }
+
+          $fixture = Join-Path $env:RUNNER_TEMP 'ksail-scoop-upgrade'
+          New-Item -ItemType Directory -Path $fixture | Out-Null
+          $server = $null
+          try {
+            $servedManifest = Join-Path $fixture 'ksail.json'
+            $previousUrl = "https://github.com/devantler-tech/ksail/releases/download/v$previous/ksail.json"
+            Invoke-WebRequest -Uri $previousUrl -OutFile $servedManifest -TimeoutSec 30
+            if ((Get-Content -LiteralPath $servedManifest -Raw | ConvertFrom-Json).version -ne $previous) {
+              throw "The earlier Scoop manifest did not name version $previous."
+            }
+
+            # Serve the released manifest bytes verbatim, including the archive checksums.
+          @'
+          const { createServer } = require('node:http')
+          const { readFileSync } = require('node:fs')
+
+          const server = createServer((request, response) => {
+            if (request.url !== '/ksail.json') {
+              response.writeHead(404).end()
+              return
+            }
+            response.writeHead(200, {
+              'Content-Type': 'application/json',
+              'Cache-Control': 'no-store'
+            }).end(readFileSync('ksail.json'))
+          })
+          server.listen(0, '127.0.0.1', () => console.log(server.address().port))
+          '@ | Set-Content -LiteralPath (Join-Path $fixture 'serve.cjs') -Encoding utf8
+
+            $start = [System.Diagnostics.ProcessStartInfo]::new((Get-Command node.exe -CommandType Application).Source)
+            $start.WorkingDirectory = $fixture
+            $start.ArgumentList.Add('serve.cjs')
+            $start.UseShellExecute = $false
+            $start.RedirectStandardOutput = $true
+            $server = [System.Diagnostics.Process]::Start($start)
+            $ready = $server.StandardOutput.ReadLineAsync()
+            if (-not $ready.Wait(10000) -or $ready.Result -notmatch '^\d{1,5}$') {
+              throw 'The Scoop loopback manifest server did not start.'
+            }
+            $manifestUrl = "http://127.0.0.1:$($ready.Result)/ksail.json"
+
+            # Reuse Scoop itself and remove the app installed by the preceding step.
+            $global:LASTEXITCODE = 0
+            scoop uninstall ksail
+            if (-not $? -or $LASTEXITCODE -ne 0 -or (Test-Path -LiteralPath $app)) {
+              throw 'Could not remove the fresh Scoop installation before the upgrade test.'
+            }
+            scoop install $manifestUrl
+            if (-not $? -or $LASTEXITCODE -ne 0) { throw "Could not install KSail $previous from the loopback manifest." }
+            Assert-ScoopInstall $previous
+
+            Copy-Item -LiteralPath $currentManifest -Destination $servedManifest -Force
+            scoop update ksail
+            if (-not $? -or $LASTEXITCODE -ne 0) { throw "Scoop could not upgrade KSail to $current." }
+            Assert-ScoopInstall $current
+            Write-Host "Upgraded KSail with Scoop from $previous to $current."
+          } finally {
+            if ($null -ne $server) {
+              if (-not $server.HasExited) {
+                $server.Kill()
+                $null = $server.WaitForExit(5000)
+              }
+              $server.Dispose()
+            }
+            Remove-Item -LiteralPath $fixture -Recurse
+          }

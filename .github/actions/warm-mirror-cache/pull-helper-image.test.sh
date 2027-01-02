@@ -7,6 +7,7 @@ set -euo pipefail
 action_dir=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd -P)
 script="$action_dir/pull-helper-image.sh"
 restore_action="$action_dir/../restore-mirror-cache/action.yaml"
+restore_script="$action_dir/../restore-mirror-cache/import-mirror-volumes.sh"
 warm_action="$action_dir/action.yaml"
 helper_image=mirror.gcr.io/library/busybox:1.37
 recovery_image=public.ecr.aws/docker/library/busybox@sha256:a7dbc319b1438115a207e11930dc4bb3e643dcb3ec0bdd694bb36cd8fad289ec
@@ -116,7 +117,7 @@ run_case true 99 99
 
 # Docker Hub stays out: every pull in every recovery path names one of the two sources.
 run_case false 99 99
-if grep -E '^pull ' "$fixture/docker-calls" | grep -Fvx -e "pull --quiet $helper_image" -e "pull --quiet $recovery_image" | grep -q .; then
+if grep -E '^pull ' "$fixture/docker-calls" | grep -Fvx -e "pull --quiet $helper_image" -e "pull --quiet $recovery_image" >/dev/null; then
 	fail 'a pull named a source other than the helper image and its pinned copy'
 fi
 
@@ -124,28 +125,28 @@ fi
 # every helper container must use the image the shared script pulls.
 # Prints nothing when the text is absent, so the caller reports the failure.
 first_line() { { grep -n -m1 -F -- "$1" "$2" || true; } | cut -d: -f1; }
-for action in "$restore_action" "$warm_action"; do
-	prepull=$(first_line 'pull-helper-image.sh' "$action")
-	first_use=$(first_line "$helper_image \\" "$action")
-	if [ -z "$prepull" ] || [ -z "$first_use" ] || [ "$prepull" -ge "$first_use" ]; then
-		fail "$action must pull the helper image before its first helper container"
-	fi
-	if grep -n 'busybox' "$action" | grep -v 'docker.io/library/busybox:1.36.1' |
-		grep 'busybox:' | grep -Fvq "$helper_image"; then
-		fail "$action starts a helper container from an image the shared script does not pull"
+for path in "$restore_action" "$restore_script" "$warm_action"; do
+	if grep -n 'busybox' "$path" | grep -v 'docker.io/library/busybox:1.36.1' |
+		grep 'busybox:' | grep -Fv "$helper_image" >/dev/null; then
+		fail "$path starts a helper container from an image the shared script does not pull"
 	fi
 done
 # The restore must obtain the helper before it creates or fills any volume.
-volume_create=$(first_line 'docker volume create' "$restore_action")
 prepull=$(first_line 'pull-helper-image.sh' "$restore_action")
-if [ -z "$prepull" ] || [ -z "$volume_create" ] || [ "$prepull" -ge "$volume_create" ]; then
+import=$(first_line 'import-mirror-volumes.sh' "$restore_action")
+volume_create=$(first_line 'docker volume create' "$restore_action")
+if [ -z "$prepull" ] || [ -z "$import" ] || [ "$prepull" -ge "$import" ] ||
+	{ [ -n "$volume_create" ] && [ "$prepull" -ge "$volume_create" ]; }; then
 	fail 'the restore must pull the helper image before creating a mirror volume'
 fi
+grep -Fq "$helper_image \\" "$restore_script" || fail 'the restore script must use the shared helper image'
 # The warm action must obtain it before it discards the rejected archives.
 discard=$(first_line 'rm -rf -- /tmp/mirror-cache' "$warm_action")
 prepull=$(first_line 'pull-helper-image.sh' "$warm_action")
-if [ -z "$prepull" ] || [ -z "$discard" ] || [ "$prepull" -ge "$discard" ]; then
-	fail 'the warm action must pull the helper image before replacing mirror archives'
+first_use=$(first_line "$helper_image \\" "$warm_action")
+if [ -z "$prepull" ] || [ -z "$discard" ] || [ -z "$first_use" ] ||
+	[ "$prepull" -ge "$discard" ] || [ "$prepull" -ge "$first_use" ]; then
+	fail 'the warm action must pull the helper image before using it or replacing mirror archives'
 fi
 
 echo 'PASS: pull-helper-image'

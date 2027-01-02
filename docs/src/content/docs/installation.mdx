@@ -4,6 +4,9 @@ description: Installation methods and prerequisites for KSail
 ---
 
 import { TabItem, Tabs } from "@astrojs/starlight/components";
+import InstallationTabLinks from "../../components/InstallationTabLinks.astro";
+
+<InstallationTabLinks />
 
 ## Prerequisites
 
@@ -218,7 +221,11 @@ Install the KSail extension to manage clusters from Visual Studio Code, or from 
 
     **Marketplace Link:** [KSail - Visual Studio Marketplace](https://marketplace.visualstudio.com/items?itemName=devantler-tech.ksail-vscode)
 
-    Do you have the older extension by devantler? Uninstall it first. VS Code does not switch to the new one by itself.
+    If you have the older `devantler.ksail` extension installed, open it in
+    the Extensions view and choose **Migrate** when it appears. Follow the prompts
+    to switch to **KSail for VS Code** (`devantler-tech.ksail-vscode`). If
+    **Migrate** is unavailable, install the new extension from the Marketplace
+    link above.
 
   </TabItem>
 
@@ -239,13 +246,16 @@ Install the KSail extension to manage clusters from Visual Studio Code, or from 
 
     **Open VSX Link:** [KSail - Open VSX](https://open-vsx.org/extension/devantler-tech/ksail-vscode)
 
+    If Open VSX offers an older version, download the latest KSail `.vsix` from
+    [GitHub Releases](https://github.com/devantler-tech/ksail/releases) and follow the steps in the **VSIX File** tab.
+
   </TabItem>
 
   <TabItem label="VSIX File">
     ### Install from VSIX
 
     1. Download the latest `.vsix` file from [GitHub Releases](https://github.com/devantler-tech/ksail/releases)
-    2. Open VSCode
+    2. Open the editor where you want to install KSail, such as VS Code, VSCodium or Cursor
     3. Press `Cmd+Shift+P` (macOS) or `Ctrl+Shift+P` (Windows/Linux)
     4. Type `Extensions: Install from VSIX...`
     5. Select the downloaded `.vsix` file

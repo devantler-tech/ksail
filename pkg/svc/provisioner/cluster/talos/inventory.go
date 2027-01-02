@@ -16,6 +16,8 @@ import (
 type nodeWithRole struct {
 	IP   string
 	Role string // "control-plane" or "worker"
+	// DockerContainerID identifies the exact inventoried container for Docker nodes.
+	DockerContainerID string
 	// AutoscalerPool names the node pool of a node the cluster autoscaler provisioned,
 	// and is empty for every KSail-owned node.
 	AutoscalerPool string
@@ -133,7 +135,7 @@ func (p *Provisioner) getDockerNodesByRole(
 			return nil, errDockerInventoryMissingAddress
 		}
 
-		nodes = append(nodes, nodeWithRole{IP: address, Role: role})
+		nodes = append(nodes, nodeWithRole{IP: address, Role: role, DockerContainerID: ctr.ID})
 	}
 
 	return nodes, nil

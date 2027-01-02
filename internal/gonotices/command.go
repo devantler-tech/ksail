@@ -24,6 +24,7 @@ const (
 	sourceCheckTimeout     = 10 * time.Second
 	maxSourceCommandOutput = 4096
 	keyedToolchainValues   = 2
+	goSourcePathspec       = ":(glob)**/*.go"
 )
 
 type releaseCommand struct {
@@ -270,6 +271,7 @@ func verifySourceCheckout(root, source string) error {
 			"--no-textconv",
 			"HEAD",
 			"--",
+			goSourcePathspec,
 			"go.mod",
 			"go.sum",
 			".github/go-license-policy.json",
@@ -286,7 +288,29 @@ func verifySourceCheckout(root, source string) error {
 		return err
 	}
 
+	err = verifyNoUntrackedGoFiles(ctx, root)
+	if err != nil {
+		return err
+	}
+
 	return verifySourceHead(ctx, root, source)
+}
+
+func verifyNoUntrackedGoFiles(ctx context.Context, root string) error {
+	// An untracked Go file can change the imports without changing go.mod.
+	untrackedGo, err := runSourceCommand(
+		root,
+		exec.CommandContext(
+			ctx,
+			"git", "-c", "core.fsmonitor=false", "ls-files",
+			"--others", "--exclude-standard", "--", goSourcePathspec,
+		),
+	)
+	if err != nil || len(untrackedGo) != 0 {
+		return ErrIncomplete
+	}
+
+	return nil
 }
 
 func verifySourceHead(ctx context.Context, root, source string) error {
