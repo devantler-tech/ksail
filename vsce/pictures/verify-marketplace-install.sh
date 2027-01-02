@@ -11,7 +11,7 @@ trap 'rm -r -- "$trial_dir"' EXIT
 mkdir "$trial_dir/user-data" "$trial_dir/extensions"
 profile_args=(--user-data-dir "$trial_dir/user-data" --extensions-dir "$trial_dir/extensions")
 
-printf 'Installing %s from the Visual Studio Marketplace in a fresh profile\n' "$extension_id"
+printf 'Installing %s from the Visual Studio Marketplace with empty user-data and extension directories\n' "$extension_id"
 code --install-extension "$extension_id" "${profile_args[@]}"
 
 printf 'Reading installed extensions and versions\n'
