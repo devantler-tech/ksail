@@ -406,7 +406,9 @@ func (p *Provisioner) removeHetznerWorkers(
 	servers := outgoingWorkers(existing, p.hetznerServerType(RoleWorker), ready, count)
 
 	for _, server := range servers {
-		err := p.drainAndDeleteHetznerWorker(ctx, clientset, storage, hzProvider, server, removed)
+		err := p.drainAndDeleteHetznerWorker(
+			ctx, clientset, storage, hzProvider, nil, server, removed,
+		)
 		if err != nil {
 			recordFailedChange(result, RoleWorker, server.Name, err)
 

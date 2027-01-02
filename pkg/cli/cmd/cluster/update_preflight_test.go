@@ -73,17 +73,36 @@ func rollingChange() *clusterupdate.UpdateResult {
 	return diff
 }
 
+func recreateChange() *clusterupdate.UpdateResult {
+	diff := clusterupdate.NewEmptyUpdateResult()
+	diff.RecreateRequired = countChange("talos.network", "a", "b").InPlaceChanges
+
+	return diff
+}
+
+// An earlier update left servers to replace, and this one recreates the cluster. It must not replace
+// servers of the cluster that it deletes.
+//
+//nolint:paralleltest // uses t.Chdir and replaces the process's stdout/stderr.
+func TestARecreationSkipsTheDistributionImage(t *testing.T) {
+	t.Cleanup(cluster.SetDockerClientInvokerForTests(kernelInvoker(t, "6.15.0")))
+
+	provisioner := waitingUpgraderFake(recreateChange())
+	provisioner.imageChanged = true
+	provisioner.pendingServers = true
+	// Stops the recreation right before it deletes the cluster.
+	provisioner.createErr = errFixtureUpdateRefused
+
+	_, _, err := executeUpdateCommandIn(t, provisioner, waitingTalosConfig(t), "--yes")
+	require.ErrorIs(t, err, errFixtureUpdateRefused)
+	assert.Equal(t, []string{"Kubernetes v1.35.0"}, provisioner.upgrades)
+	assert.Empty(t, provisioner.allowed)
+}
+
 // Everything that can refuse an update refuses it before the version upgrade (#9132).
 //
 //nolint:paralleltest // uses t.Chdir and replaces the process's stdout/stderr.
 func TestARefusedUpdateUpgradesNothing(t *testing.T) {
-	recreate := func() *clusterupdate.UpdateResult {
-		diff := clusterupdate.NewEmptyUpdateResult()
-		diff.RecreateRequired = countChange("talos.network", "a", "b").InPlaceChanges
-
-		return diff
-	}
-
 	for name, test := range map[string]struct {
 		diff     *clusterupdate.UpdateResult
 		checkErr error
@@ -92,11 +111,11 @@ func TestARefusedUpdateUpgradesNothing(t *testing.T) {
 		refusal  error
 	}{
 		"recreation without a terminal": {
-			diff: recreate(), kernel: "6.15.0", refusal: cluster.ErrRecreateConsentRequired,
+			diff: recreateChange(), kernel: "6.15.0", refusal: cluster.ErrRecreateConsentRequired,
 		},
-		"recreation, declined": {diff: recreate(), kernel: "6.15.0", answer: "no\n"},
+		"recreation, declined": {diff: recreateChange(), kernel: "6.15.0", answer: "no\n"},
 		"recreation that Docker cannot run": {
-			diff: recreate(), kernel: "6.8.0", refusal: talosprovisioner.ErrDockerHostKernelTooOld,
+			diff: recreateChange(), kernel: "6.8.0", refusal: talosprovisioner.ErrDockerHostKernelTooOld,
 		},
 		"rolling replacement, declined": {diff: rollingChange(), answer: "no\n"},
 		"disk wipe without --force-drain": {

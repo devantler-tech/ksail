@@ -534,7 +534,11 @@ func TestHetznerCleanupVerifiesTheProjectIsEmpty(t *testing.T) {
 	workflow := readCIWorkflow(t, ".github/workflows/system-test-hetzner.yaml")
 	cleanup, found := workflow.Jobs["cleanup"]
 	require.True(t, found, "workflow-level fallback cleanup is missing")
-	assert.ElementsMatch(t, []string{"system-test", "verify-project-free"}, cleanup.Needs)
+	assert.ElementsMatch(
+		t,
+		[]string{"system-test", "server-replacement-trial", "verify-project-free"},
+		cleanup.Needs,
+	)
 	assert.False(t, cleanup.ContinueOnError)
 	require.NotEmpty(t, cleanup.Steps)
 
@@ -806,6 +810,22 @@ func assertHetznerFallbackCleanup(t *testing.T, steps []harnessStep) {
 	}
 }
 
+// assertNeedsEmptyProject allows only these exact conditions. GitHub skips a job after a refusal,
+// unless its condition asks for the result of another job, as always() does.
+func assertNeedsEmptyProject(t *testing.T, workflow hetznerWorkflow, guard string) {
+	t.Helper()
+
+	for job, condition := range map[string]string{
+		"system-test": "${{ github.event_name != 'workflow_dispatch' || " +
+			"!inputs.server_replacement_trial }}",
+		"server-replacement-trial": "${{ github.event_name == 'workflow_dispatch' && " +
+			"inputs.server_replacement_trial }}",
+	} {
+		assert.Contains(t, workflow.Jobs[job].Needs, guard)
+		assert.Equal(t, condition, workflow.Jobs[job].If)
+	}
+}
+
 // TestHetznerSystemTestStartsOnlyInAnEmptyProject keeps the tests away from a running
 // Platform Stage rehearsal, which shares the Hetzner project.
 func TestHetznerSystemTestStartsOnlyInAnEmptyProject(t *testing.T) {
@@ -818,8 +838,7 @@ func TestHetznerSystemTestStartsOnlyInAnEmptyProject(t *testing.T) {
 		readRepoFile(t, ".github/workflows/system-test-hetzner.yaml"), &workflow,
 	))
 
-	assert.Contains(t, workflow.Jobs["system-test"].Needs, guard)
-	assert.Empty(t, workflow.Jobs["system-test"].If, "a condition could run it after a refusal")
+	assertNeedsEmptyProject(t, workflow, guard)
 	assert.ElementsMatch(t,
 		[]string{"build-artifact", "warm-helm-cache"}, workflow.Jobs[guard].Needs,
 		"the project must be read right before the first cluster",

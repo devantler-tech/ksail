@@ -42,6 +42,28 @@ type updatableUpgraderFake struct {
 	// be upgraded to its pinned version.
 	inPlace bool
 	pathErr error
+	// allowed holds the servers the user agreed to replace, one entry for each answer.
+	allowed [][]string
+	// pendingServers holds servers that an earlier update left, until this one changes something.
+	pendingServers bool
+	// createErr is why CheckCreate refuses, which a recreation asks before it deletes the cluster.
+	createErr error
+}
+
+func (f *updatableUpgraderFake) CheckCreate(context.Context) error { return f.createErr }
+
+func (f *updatableUpgraderFake) PlannedServerReplacement(
+	context.Context, string,
+) ([]string, error) {
+	if f.pendingServers && len(f.upgrades) == 0 && f.updates == 0 {
+		return []string{"pool-1", "pool-2"}, nil
+	}
+
+	return nil, nil
+}
+
+func (f *updatableUpgraderFake) AllowServerReplacement(servers []string) {
+	f.allowed = append(f.allowed, servers)
 }
 
 func (f *updatableUpgraderFake) UpgradesDistributionInPlace() bool { return f.inPlace }

@@ -20,6 +20,7 @@ import (
 	"github.com/stretchr/testify/require"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/kubernetes/fake"
@@ -487,6 +488,14 @@ func serveAutoscalerRetrySecret(
 			request.URL.Path[len("/api/v1/namespaces/kube-system/secrets/"):],
 			metav1.GetOptions{},
 		)
+	}
+
+	if apierrors.IsConflict(err) {
+		writer.WriteHeader(http.StatusConflict)
+		_, _ = io.WriteString(writer, `{"apiVersion":"v1","kind":"Status","status":"Failure",`+
+			`"reason":"Conflict","code":409}`)
+
+		return
 	}
 
 	if err != nil {

@@ -885,19 +885,3 @@ func TestRecyclePoolServer_FindsStorageByAddress(t *testing.T) {
 	require.ErrorIs(t, err, talosprovisioner.ErrPoolServerHoldsStorage)
 	assert.Empty(t, harness.deletedServers())
 }
-
-// Only a changed boot image leaves a mark that makes the next update try again. After any
-// other change that needs new servers, the user must be told.
-func TestRecycleFailureSaysWhenNextUpdateDoesNotRepeatIt(t *testing.T) {
-	t.Parallel()
-
-	failure := talosprovisioner.ErrPoolServerHoldsStorage
-
-	err := talosprovisioner.ExplainRecycleFailureForTest(failure, false)
-	require.ErrorIs(t, err, failure)
-	assert.Contains(t, err.Error(), "the next update does not repeat")
-
-	err = talosprovisioner.ExplainRecycleFailureForTest(failure, true)
-	assert.Equal(t, failure, err)
-	assert.NoError(t, talosprovisioner.ExplainRecycleFailureForTest(nil, false))
-}

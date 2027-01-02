@@ -443,32 +443,58 @@ func snapshotImageIDFromSecret(secret *corev1.Secret) (string, error) {
 // recorded in the cluster-autoscaler-config Secret. Only a missing Secret means
 // no prior baseline; read and decode failures must stop the update.
 func (p *Provisioner) currentAutoscalerSnapshotImageID(ctx context.Context) (string, error) {
-	imageID, _, err := p.currentAutoscalerSnapshotBaseline(ctx)
+	baseline, err := p.currentAutoscalerSnapshotBaseline(ctx)
 
-	return imageID, err
+	return baseline.imageID, err
 }
 
-func (p *Provisioner) currentAutoscalerSnapshotBaseline(ctx context.Context) (string, bool, error) {
+// savedAutoscalerBaseline is what the cluster-autoscaler-config Secret says before this
+// update refreshes it.
+type savedAutoscalerBaseline struct {
+	imageID string
+	// imagePending and recyclePending report unfinished work of an earlier update.
+	imagePending, recyclePending bool
+	// removedPools reports servers with the old setup whose pool was removed.
+	removedPools bool
+}
+
+func (b savedAutoscalerBaseline) unfinished() bool {
+	return b.imagePending || b.recyclePending
+}
+
+// listsServers reports whether the Secret may name servers that no longer exist, or whose pool is
+// configured again.
+func (b savedAutoscalerBaseline) listsServers() bool {
+	return b.removedPools || b.recyclePending
+}
+
+func (p *Provisioner) currentAutoscalerSnapshotBaseline(
+	ctx context.Context,
+) (savedAutoscalerBaseline, error) {
+	var baseline savedAutoscalerBaseline
+
 	kubeclient, err := p.newSecretKubeclient("autoscaler snapshot probe")
 	if err != nil {
-		return "", false, err
+		return baseline, err
 	}
 
 	secret, err := kubeclient.CoreV1().
 		Secrets(autoscalerConfigSecretNamespace).
 		Get(ctx, autoscalerConfigSecretName, metav1.GetOptions{})
 	if apierrors.IsNotFound(err) {
-		return "", false, nil
+		return baseline, nil
 	}
 
 	if err != nil {
-		return "", false, fmt.Errorf("getting autoscaler snapshot Secret: %w", err)
+		return baseline, fmt.Errorf("getting autoscaler snapshot Secret: %w", err)
 	}
 
-	imageID, err := snapshotImageIDFromSecret(secret)
-	_, pending := secret.Annotations[autoscalerImagePendingAnnotation]
+	baseline.imageID, err = snapshotImageIDFromSecret(secret)
+	_, baseline.imagePending = secret.Annotations[autoscalerImagePendingAnnotation]
+	baseline.recyclePending = hasPendingAutoscalerRecycle(secret)
+	baseline.removedPools = secret.Annotations[autoscalerRecycleRemovedPoolsAnnotation] != ""
 
-	return imageID, pending, err
+	return baseline, err
 }
 
 // compressWorkerConfigToUserData encodes a Talos worker machine config into the
@@ -543,24 +569,31 @@ func ApplyAutoscalerConfigSecret(
 ) (bool, error) {
 	return applyAutoscalerTemplates(ctx, kubeclient, snapshotImageID,
 		func(*corev1.Secret) []AutoscalerPoolConfig { return pools },
+		newServersNeed{},
 	)
 }
 
 // applyAutoscalerTemplates is ApplyAutoscalerConfigSecret for pools that depend on the stored
 // Secret, which poolsFor receives. When another writer comes in between, it starts again from
 // what that one stored.
+//
+// When the change needs new servers, every existing server is marked for replacement
+// (markAutoscalerRecycle).
 func applyAutoscalerTemplates(
 	ctx context.Context,
 	kubeclient kubernetes.Interface,
 	snapshotImageID string,
 	poolsFor func(stored *corev1.Secret) []AutoscalerPoolConfig,
+	need newServersNeed,
 ) (bool, error) {
 	var changed bool
 
 	err := ksailk8s.RetryOnWriteRace(retry.DefaultRetry, func() error {
 		var writeErr error
 
-		changed, writeErr = writeAutoscalerTemplates(ctx, kubeclient, snapshotImageID, poolsFor)
+		changed, writeErr = writeAutoscalerTemplates(
+			ctx, kubeclient, snapshotImageID, poolsFor, need,
+		)
 
 		return writeErr
 	})
@@ -579,6 +612,7 @@ func writeAutoscalerTemplates(
 	kubeclient kubernetes.Interface,
 	snapshotImageID string,
 	poolsFor func(stored *corev1.Secret) []AutoscalerPoolConfig,
+	need newServersNeed,
 ) (bool, error) {
 	secretsClient := kubeclient.CoreV1().Secrets(autoscalerConfigSecretNamespace)
 
@@ -599,11 +633,17 @@ func writeAutoscalerTemplates(
 	}
 
 	if missing {
-		_, err = secretsClient.Create(ctx, &corev1.Secret{
+		secret := &corev1.Secret{
 			Name:      autoscalerConfigSecretName,
 			Namespace: autoscalerConfigSecretNamespace,
 			Data:      desiredData,
-		}, metav1.CreateOptions{})
+		}
+
+		if need.classified {
+			markAutoscalerRecycle(secret)
+		}
+
+		_, err = secretsClient.Create(ctx, secret, metav1.CreateOptions{})
 		if err != nil {
 			return false, fmt.Errorf("create autoscaler config secret: %w", err)
 		}
@@ -611,8 +651,13 @@ func writeAutoscalerTemplates(
 		return true, nil
 	}
 
-	if !mergeAutoscalerSecretData(stored, desiredData) {
+	if !mergeAutoscalerSecretData(stored, desiredData, need.classified) {
 		return false, nil
+	}
+
+	err = need.check(stored)
+	if err != nil {
+		return false, err
 	}
 
 	_, err = secretsClient.Update(ctx, stored, metav1.UpdateOptions{})

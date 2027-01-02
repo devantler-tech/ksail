@@ -110,6 +110,8 @@ func (o *updateOrchestrator) settle(
 		return false, nil
 	}
 
+	o.allowServerReplacement(updater)
+
 	checker, ok := updater.(clusterprovisioner.UpdateChecker)
 	if ok {
 		err = checker.CheckUpdate(
@@ -128,9 +130,14 @@ func (o *updateOrchestrator) settle(
 	return true, nil
 }
 
+// recreationAgreed reports whether the user agreed to delete and recreate the cluster.
+func (o *updateOrchestrator) recreationAgreed() bool {
+	return o.agreed != nil && o.agreed.recreate
+}
+
 // agreeToRecreate asks before the cluster is deleted, once per run.
 func (o *updateOrchestrator) agreeToRecreate() (bool, error) {
-	if o.agreed != nil && o.agreed.recreate {
+	if o.recreationAgreed() {
 		return true, nil
 	}
 

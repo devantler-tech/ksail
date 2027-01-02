@@ -69,6 +69,8 @@ type updateOrchestrator struct {
 	agreed *updateConsent
 	// shown holds the changes that the user has seen.
 	shown *clusterupdate.UpdateResult
+	// plannedServers names the autoscaler servers that the latest plan replaces.
+	plannedServers []string
 
 	// distributionTarget is the distribution version this run upgraded to, or would upgrade
 	// to in a dry run. It is empty when the distribution version stays as it is.
@@ -345,6 +347,10 @@ func (o *updateOrchestrator) reconcileClusterVersions(
 	upgrader, ok := provisioner.(clusterupdate.Upgrader)
 	if !ok {
 		return false, nil
+	}
+
+	if drainer, drains := provisioner.(clusterupdate.ForceDrainer); drains {
+		drainer.SetForceDrain(o.forceDrain)
 	}
 
 	return o.reconcileVersions(
@@ -1802,7 +1808,7 @@ func (o *updateOrchestrator) computeUpdateDiff(
 
 	promoteUnsupportedInPlaceChanges(updater, diff)
 
-	return currentSpec, diff, nil
+	return currentSpec, diff, o.addServerReplacement(updater, diff)
 }
 
 func promoteUnsupportedInPlaceChanges(
@@ -2332,6 +2338,8 @@ func (o *updateOrchestrator) applyOrReportChanges(
 		return nil
 	}
 
+	o.allowServerReplacement(updater)
+
 	reconciler := newComponentReconciler(
 		o.cmd, o.ctx.ClusterCfg, o.clusterName, o.eksRegion(),
 	).withLocalRegistry(o.ctx, o.deps)
@@ -2398,7 +2406,7 @@ func (o *updateOrchestrator) repairEKSComponentState() error {
 // handleRecreateRequired warns about recreate-required changes and proceeds
 // with recreation, prompting for confirmation unless --force is set.
 func (o *updateOrchestrator) handleRecreateRequired(diff *clusterupdate.UpdateResult) error {
-	if o.agreed == nil || !o.agreed.recreate {
+	if !o.recreationAgreed() {
 		reportRecreateRequired(o.cmd, diff)
 	}
 
