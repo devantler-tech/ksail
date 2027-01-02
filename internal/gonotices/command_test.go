@@ -16,9 +16,12 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+const commandFixtureSource = "main.go"
+
 func TestCommandStagesOnlyCommitBoundRecipientMaterial(t *testing.T) {
 	t.Parallel()
 	root, release := commandInputFixture(t)
+	writeNoticeFixture(t, root, "pkg/webui/dist/index.html", "<title>Built web UI</title>\n")
 
 	var output bytes.Buffer
 	require.NoError(
@@ -262,6 +265,45 @@ func TestCommandRejectsUnboundCheckoutAndCoherentPayloadTampering(t *testing.T) 
 	}
 }
 
+func TestCommandRejectsGoSourceChanges(t *testing.T) {
+	t.Parallel()
+
+	for _, scenario := range []struct {
+		name   string
+		path   string
+		staged bool
+	}{
+		{name: "tracked-modification", path: commandFixtureSource},
+		{name: "untracked-source", path: "internal/extra/added.go"},
+		{name: "staged-addition", path: "internal/extra/added.go", staged: true},
+	} {
+		t.Run(scenario.name, func(t *testing.T) {
+			t.Parallel()
+			root, release := commandInputFixture(t)
+			writeNoticeFixture(
+				t,
+				root,
+				scenario.path,
+				"package main\n\nfunc main() { println(\"changed source\") }\n",
+			)
+
+			if scenario.staged {
+				//nolint:gosec // G204: fixed Git arguments and fixture paths.
+				command := exec.CommandContext(t.Context(), "git", "add", "--", scenario.path)
+				runFixtureCommand(t, root, command)
+			}
+
+			args := []string{"stage", release.Target, release.Version, release.Source}
+
+			var output bytes.Buffer
+			err := gonotices.Run(root, args, &output)
+			require.ErrorIs(t, err, gonotices.ErrIncomplete)
+			require.ErrorContains(t, err, "check source checkout")
+			require.Empty(t, output.String())
+		})
+	}
+}
+
 func commandInputFixture(t *testing.T) (string, gonotices.Release) {
 	t.Helper()
 	input, actual, release, _ := stageInputFixture(t)
@@ -301,6 +343,7 @@ func commandInputFixture(t *testing.T) (string, gonotices.Release) {
 
 	attributes := readNoticeFixture(t, filepath.Join("..", ".."), ".gitattributes")
 	writeNoticeFixture(t, input.Root, ".gitattributes", string(attributes))
+	writeNoticeFixture(t, input.Root, commandFixtureSource, "package main\n\nfunc main() {}\n")
 
 	release.Source = initializeNoticeSourceFixture(t, input.Root)
 
@@ -354,6 +397,7 @@ func initializeNoticeSourceFixture(t *testing.T, root string) string {
 		"add",
 		"go.mod",
 		"go.sum",
+		commandFixtureSource,
 		".gitattributes",
 		".github",
 		".goreleaser.yaml",
