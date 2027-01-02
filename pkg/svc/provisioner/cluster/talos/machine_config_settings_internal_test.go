@@ -64,9 +64,11 @@ const registryRestartNotice = "Registry changes may restart containerd on Talos 
 func TestMachineConfigChangeReason(t *testing.T) {
 	t.Parallel()
 
-	const baseReason = "Talos machine config (patches) differs from running worker nodes; " +
-		"will be re-applied without reboot"
-	const registryReason = baseReason + ". " + registryRestartNotice
+	const (
+		baseReason = "Talos machine config (patches) differs from running worker nodes; " +
+			"will be re-applied without reboot"
+		registryReason = baseReason + ". " + registryRestartNotice
+	)
 
 	t.Run("unrelated settings", func(t *testing.T) {
 		t.Parallel()
