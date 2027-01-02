@@ -122,38 +122,42 @@ type nestedAPIPortRestore struct {
 // Remember the held port immediately before the Gateway retires its grant.
 func (p *Provider) rememberNestedAPIPort(
 	ctx context.Context, spec APIExposureSpec,
-) (*nestedAPIPortRestore, error) {
+) (nestedAPIPortRestore, error) {
 	if !spec.priorGrant {
-		return nil, nil
+		return nestedAPIPortRestore{}, nil
 	}
 
 	service, err := p.nestedAPIService(ctx, spec.Namespace)
 	if apierrors.IsNotFound(err) {
-		return nil, nil
+		return nestedAPIPortRestore{}, nil
 	}
 
 	if err != nil {
-		return nil, err
+		return nestedAPIPortRestore{}, err
 	}
 
 	port := restorableNestedAPIPort(service)
 	if port == 0 || !hasNestedAPIPortHold(service) {
-		return nil, nil
+		return nestedAPIPortRestore{}, nil
 	}
 
 	host, err := p.ownedHetznerHost(ctx, readGrant)
 	if err != nil || host == "" {
-		return nil, err
+		return nestedAPIPortRestore{}, err
 	}
 
 	cloud := hetzner.NewProvider(p.hetznerClient)
 
 	granted, err := cloud.HasNestedAPIGrantForPort(ctx, host, spec.Namespace, int(port))
-	if err != nil || !granted {
-		return nil, err
+	if err != nil {
+		return nestedAPIPortRestore{}, fmt.Errorf("verify previous nested API port: %w", err)
 	}
 
-	return &nestedAPIPortRestore{host: host, serviceUID: service.UID, port: port}, nil
+	if !granted {
+		return nestedAPIPortRestore{}, nil
+	}
+
+	return nestedAPIPortRestore{host: host, serviceUID: service.UID, port: port}, nil
 }
 
 func restorableNestedAPIPort(service *corev1.Service) int32 {
@@ -162,18 +166,17 @@ func restorableNestedAPIPort(service *corev1.Service) int32 {
 		return 0
 	}
 
-	switch service.Spec.Type {
-	case corev1.ServiceTypeNodePort, corev1.ServiceTypeLoadBalancer:
-		return serviceAPINodePort(service)
-	default:
+	if service.Spec.Type != corev1.ServiceTypeNodePort && service.Spec.Type != corev1.ServiceTypeLoadBalancer {
 		return 0
 	}
+
+	return serviceAPINodePort(service)
 }
 
 // Restore only if the same managed Service still reserves its previous port. The lifecycle
 // lease remains held during compensation even if the request context has been canceled.
 func (p *Provider) restoreNestedAPIPort(
-	ctx context.Context, namespace string, prior *nestedAPIPortRestore,
+	ctx context.Context, namespace string, prior nestedAPIPortRestore,
 ) error {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), nestedGrantCleanupTimeout)
 	defer cancel()
@@ -199,8 +202,12 @@ func (p *Provider) restoreNestedAPIPort(
 	cloud := hetzner.NewProvider(p.hetznerClient)
 
 	granted, err := cloud.HasNestedAPIGrant(ctx, host, namespace)
-	if err != nil || granted {
-		return err
+	if err != nil {
+		return fmt.Errorf("verify nested API grant before restoring it: %w", err)
+	}
+
+	if granted {
+		return nil
 	}
 
 	return p.grantOwnedNestedAPIPort(ctx, host, service, true, &ExposureResult{Port: prior.port})

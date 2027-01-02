@@ -181,7 +181,7 @@ func (p *Provider) resolveExposure(
 		return nil, err
 	}
 
-	var priorPort *nestedAPIPortRestore
+	var priorPort nestedAPIPortRestore
 
 	if spec.GatewayClassName != "" {
 		if dynamicClient == nil {
@@ -216,7 +216,7 @@ func (p *Provider) resolveExposure(
 	}
 
 	result, err := p.exposeViaNodePort(ctx, spec)
-	if err == nil || priorPort == nil {
+	if err == nil || priorPort.port == 0 {
 		return result, err
 	}
 
@@ -234,31 +234,31 @@ func (p *Provider) exposeViaGateway(
 	ctx context.Context,
 	dynamicClient dynamic.Interface,
 	spec APIExposureSpec,
-) (*ExposureResult, *nestedAPIPortRestore, error) {
+) (*ExposureResult, nestedAPIPortRestore, error) {
 	keepNodePort, err := p.prepareGatewayService(ctx, spec)
 	if err != nil {
-		return nil, nil, err
+		return nil, nestedAPIPortRestore{}, err
 	}
 
 	err = p.ensureGateway(ctx, dynamicClient, spec)
 	if err != nil {
-		return nil, nil, err
+		return nil, nestedAPIPortRestore{}, err
 	}
 
 	err = p.ensureTCPRoute(ctx, dynamicClient, spec)
 	if err != nil {
-		return nil, nil, err
+		return nil, nestedAPIPortRestore{}, err
 	}
 
 	addr, port, err := p.waitForGateway(ctx, dynamicClient, spec.Namespace, keepNodePort)
 	if err != nil {
-		return nil, nil, err
+		return nil, nestedAPIPortRestore{}, err
 	}
 
 	if keepNodePort {
 		priorPort, err := p.rememberNestedAPIPort(ctx, spec)
 		if err != nil {
-			return nil, nil, err
+			return nil, nestedAPIPortRestore{}, err
 		}
 
 		err = p.ensureGatewayService(ctx, spec)
@@ -267,7 +267,7 @@ func (p *Provider) exposeViaGateway(
 		}
 	}
 
-	return &ExposureResult{Address: addr, Port: port, Kind: ExposureGateway}, nil, nil
+	return &ExposureResult{Address: addr, Port: port, Kind: ExposureGateway}, nestedAPIPortRestore{}, nil
 }
 
 func (p *Provider) prepareGatewayService(ctx context.Context, spec APIExposureSpec) (bool, error) {
