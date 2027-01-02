@@ -1103,6 +1103,39 @@ func TestFormatDiffTable_MultipleRows(t *testing.T) {
 	assert.Contains(t, got, "c")
 }
 
+func TestFormatDiffTable_ReasonBelowChange(t *testing.T) {
+	t.Parallel()
+
+	diff := &clusterupdate.UpdateResult{
+		RecreateRequired: []clusterupdate.Change{
+			{
+				Field:    "kubernetes.version",
+				OldValue: "v1.34.0",
+				NewValue: "v1.35.0",
+				Category: clusterupdate.ChangeCategoryRecreateRequired,
+				Reason:   "pinned via configuration",
+				Steps:    1,
+			},
+		},
+		InPlaceChanges: []clusterupdate.Change{
+			{
+				Field:    "cluster.metricsServer",
+				OldValue: "Enabled",
+				NewValue: "Disabled",
+				Category: clusterupdate.ChangeCategoryInPlace,
+			},
+		},
+	}
+	lines := strings.Split(cluster.ExportFormatDiffTable(diff, 2), "\n")
+
+	require.Len(t, lines, 7)
+	assert.Equal(t, []string{
+		"🔴 kubernetes.version     v1.34.0  v1.35.0 (1 step)  recreate-required",
+		"   Reason: pinned via configuration",
+		"🟢 cluster.metricsServer  Enabled  Disabled          in-place",
+	}, lines[4:])
+}
+
 func TestFormatDiffTable_UnknownBaselineOnly(t *testing.T) {
 	t.Parallel()
 
