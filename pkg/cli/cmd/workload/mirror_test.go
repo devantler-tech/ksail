@@ -196,6 +196,36 @@ func TestMirrorCmdRejectsInvalidPort(t *testing.T) {
 	}
 }
 
+//nolint:paralleltest // Changes the working directory and swaps the mirror client factory.
+func TestMirrorCmdRejectsNonPositiveTapTimeout(t *testing.T) {
+	t.Chdir(t.TempDir())
+
+	for _, timeout := range []string{"0s", "-1s"} {
+		t.Run(timeout, func(t *testing.T) {
+			clientCreated := false
+			restore := workload.ExportSetMirrorClients(
+				func(_, _ string) (kubernetes.Interface, *rest.Config, error) {
+					clientCreated = true
+
+					return k8sfake.NewClientset(), &rest.Config{}, nil
+				},
+			)
+			defer restore()
+
+			cmd := workload.NewMirrorCmd()
+			cmd.SetArgs([]string{mirrorTestDeploy, "--port", "8080", "--tap-timeout=" + timeout})
+			cmd.SetOut(io.Discard)
+			cmd.SetErr(io.Discard)
+
+			err := cmd.Execute()
+
+			assert.False(t, clientCreated, "tap timeout validation must run before client creation")
+			require.ErrorContains(t, err, "--tap-timeout")
+			require.ErrorContains(t, err, timeout)
+		})
+	}
+}
+
 //nolint:paralleltest // t.Chdir is incompatible with t.Parallel.
 func TestMirrorCmdCreatesNestedOutputDirectories(t *testing.T) {
 	t.Chdir(t.TempDir())
@@ -208,7 +238,7 @@ func TestMirrorCmdCreatesNestedOutputDirectories(t *testing.T) {
 	nested := filepath.Join("captures", "nested", "out.pcap")
 
 	cmd := workload.NewMirrorCmd()
-	cmd.SetArgs([]string{mirrorTestDeploy, "--port", "8080", "--output", nested})
+	cmd.SetArgs([]string{mirrorTestDeploy, "--port", "8080", "--output", nested, "--tap-timeout=15s"})
 
 	var out bytes.Buffer
 
