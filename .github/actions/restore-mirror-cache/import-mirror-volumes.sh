@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# The caller validates the archives and prepares the helper image before importing volumes.
 set -euo pipefail
 
 cache_dir=${1:?expected a mirror archive directory}
