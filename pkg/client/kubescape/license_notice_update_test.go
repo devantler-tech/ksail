@@ -1,6 +1,9 @@
 package kubescape_test
 
-import "testing"
+import (
+	"path/filepath"
+	"testing"
+)
 
 // Update mode in a hosted run rewrites the recipient notices instead of comparing
 // them. Only the dispatched regeneration workflow on a Dependabot Go module branch
@@ -54,6 +57,36 @@ func TestHostedNoticeRegenerationAdmitsOnlyTheDispatchedWorkflow(t *testing.T) {
 			got := hostedNoticeRegenerationAdmitted(testCase.event, testCase.workflowRef)
 			if got != testCase.want {
 				t.Fatalf("admitted = %t, want %t", got, testCase.want)
+			}
+		})
+	}
+}
+
+func TestNoticeCandidateRequiresHostedCompareOptIn(t *testing.T) {
+	temporary := t.TempDir()
+	validReportPath := filepath.Join(temporary, licenseReportFolder)
+	t.Setenv("RUNNER_TEMP", temporary)
+
+	for _, testCase := range []struct {
+		name, requested, reportPath, actions, runner string
+		update, want                                 bool
+	}{
+		{"hosted compare", "1", validReportPath, "true", "github-hosted", false, true},
+		{"update", "1", validReportPath, "true", "github-hosted", true, false},
+		{"no opt-in", "", validReportPath, "true", "github-hosted", false, false},
+		{"no report path", "1", "", "true", "github-hosted", false, false},
+		{"different report path", "1", temporary, "true", "github-hosted", false, false},
+		{"self-hosted", "1", validReportPath, "true", "self-hosted", false, false},
+		{"local", "1", validReportPath, "", "github-hosted", false, false},
+	} {
+		t.Run(testCase.name, func(t *testing.T) {
+			t.Setenv("KSAIL_PRESERVE_NOTICE_CANDIDATE", testCase.requested)
+			t.Setenv("KSAIL_GO_LICENSE_REPORT_DIR", testCase.reportPath)
+			t.Setenv("GITHUB_ACTIONS", testCase.actions)
+			t.Setenv("RUNNER_ENVIRONMENT", testCase.runner)
+
+			if got := noticeCandidateRequested(testCase.update); got != testCase.want {
+				t.Fatalf("candidate requested = %t, want %t", got, testCase.want)
 			}
 		})
 	}

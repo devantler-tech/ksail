@@ -7,6 +7,7 @@
  * This module is intentionally vscode-free so it can be unit-tested directly.
  */
 
+import { stripVTControlCharacters } from "node:util";
 import type { ClusterInfo } from "./clusterList.js";
 import { parseClusterName, writtenContext } from "./contexts.js";
 
@@ -197,12 +198,18 @@ export async function updateAfterPreview(
     previewRunning = false;
   }
   const button = "Update";
+  // Match the summary lines emitted by writeSummaryLine in pkg/cli/cmd/cluster/render.go.
+  const hasUnknownComponents = stripVTControlCharacters(preview.output).split(/\r?\n/).some((line) =>
+    /^ℹ Detected [1-9]\d* configuration change\(s\); [1-9]\d* component\(s\) have an unknown baseline \(current cluster state could not be read\):$/.test(line) ||
+    /^ℹ Current cluster state could not be read; [1-9]\d* component\(s\) shown as Unknown:$/.test(line)
+  );
+  const unknownStateWarning = hasUnknownComponents ? " KSail could not verify some components." : "";
   // A Talos update on Hetzner deletes the autoscaler's servers and lets it create new ones (#9151).
   const autoscalerWarning = target.provider.toLowerCase() === "hetzner"
     ? " The update can delete and replace the autoscaler's servers with the data on them."
     : "";
   const question =
-    `Update cluster "${target.name}" on ${target.provider}? This applies the changes shown in the KSail output. Review the KSail plan for node restarts and version changes.${autoscalerWarning} Use a terminal to recreate the cluster, wipe its disks or reduce its number of nodes. KSail can apply version upgrades before it refuses those operations.`;
+    `Update cluster "${target.name}" on ${target.provider}? This applies the changes shown in the KSail output.${unknownStateWarning} Review the KSail plan for node restarts and version changes.${autoscalerWarning} Use a terminal to recreate the cluster, wipe its disks or reduce its number of nodes. KSail can apply version upgrades before it refuses those operations.`;
   if ((await steps.ask(question, button)) !== button) {
     return;
   }
