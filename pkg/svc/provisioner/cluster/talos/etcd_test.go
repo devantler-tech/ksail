@@ -153,28 +153,17 @@ type membershipCloudTransport struct {
 func (transport *membershipCloudTransport) RoundTrip(
 	request *http.Request,
 ) (*http.Response, error) {
-	statusCode := http.StatusOK
+	body, statusCode := transport.serverListResponse(request.URL.Path)
 
-	name, role := "scale-cluster-control-plane-1", "controlplane"
-	if transport.worker {
-		name, role = "scale-cluster-worker-1", "worker"
-	}
-
-	body := fmt.Sprintf(
-		`{"servers":[{
-			"id":1,"name":%q,"status":"running",
-			"labels":{"ksail.owned":"true","ksail.cluster.name":"scale-cluster","ksail.node.type":%q},
-			"public_net":{"ipv4":{"ip":%q}}
-		}]}`,
-		name, role, transport.address,
-	)
 	if request.Method == http.MethodGet && strings.HasPrefix(request.URL.Path, "/isos/") {
 		body, statusCode = transport.isoResponse(request)
 	}
 
-	if request.URL.Path == "/servers" && transport.serverStatus != 0 {
-		statusCode = transport.serverStatus
-		body = `{"error":{"code":"forbidden","message":"server lookup rejected by fixture"}}`
+	if request.URL.Path == "/networks" {
+		body = `{"networks":[]}`
+		if request.URL.Query().Get("name") == rollingStorageNetwork {
+			body = rollingStorageNetworkJSON
+		}
 	}
 
 	if request.URL.Path == "/server_types" {
@@ -205,6 +194,28 @@ func (transport *membershipCloudTransport) RoundTrip(
 		StatusCode: statusCode, Body: io.NopCloser(strings.NewReader(body)),
 		Header: http.Header{"Content-Type": []string{"application/json"}}, Request: request,
 	}, nil
+}
+
+func (transport *membershipCloudTransport) serverListResponse(path string) (string, int) {
+	if path == "/servers" && transport.serverStatus != 0 {
+		body := `{"error":{"code":"forbidden","message":"server lookup rejected by fixture"}}`
+
+		return body, transport.serverStatus
+	}
+
+	name, role := "scale-cluster-control-plane-1", "controlplane"
+	if transport.worker {
+		name, role = "scale-cluster-worker-1", "worker"
+	}
+
+	return fmt.Sprintf(
+		`{"servers":[{
+			"id":1,"name":%q,"status":"running",
+			"labels":{"ksail.owned":"true","ksail.cluster.name":"scale-cluster","ksail.node.type":%q},
+			"public_net":{"ipv4":{"ip":%q}}
+		}]}`,
+		name, role, transport.address,
+	), http.StatusOK
 }
 
 func newMembershipCloud(transport *membershipCloudTransport) *hetzner.Provider {

@@ -397,16 +397,20 @@ func (p *Provisioner) removeHetznerWorkers(
 		return err
 	}
 
-	ready, err := readyNodeNames(ctx, clientset)
+	ready, err := readyNodeNames(ctx, clientset, nil)
 	if err != nil {
 		return err
 	}
 
-	removed := map[string]bool{}
+	names := poolServerNames{
+		provider:    hzProvider,
+		clusterName: clusterName,
+		recycled:    map[string]bool{},
+	}
 	servers := outgoingWorkers(existing, p.hetznerServerType(RoleWorker), ready, count)
 
 	for _, server := range servers {
-		err := p.drainAndDeleteHetznerWorker(ctx, clientset, storage, hzProvider, server, removed)
+		err := p.drainAndDeleteHetznerWorker(ctx, clientset, storage, server, names)
 		if err != nil {
 			recordFailedChange(result, RoleWorker, server.Name, err)
 

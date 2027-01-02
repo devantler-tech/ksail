@@ -69,8 +69,9 @@ func TestRollingReplaceSingleNode_UsesImagePreparedBeforeDeletion(t *testing.T) 
 
 	require.ErrorContains(t, err, "fixture stops after observing prepared image")
 	assert.Equal(t, []string{
-		"GET /images", "DELETE /servers/1", "GET /servers", "POST /servers",
-	}, transport.events, "image resolution must happen once, before deletion")
+		"GET /images", "GET /networks", "GET /networks", "DELETE /servers/1",
+		"GET /servers", "POST /servers",
+	}, transport.events, "image resolution and both inventory reads must precede deletion")
 	assert.Equal(t, int64(42), transport.createdImageID)
 
 	reads := 0
@@ -203,6 +204,12 @@ func newReplacementStorageHarness(
 	return harness
 }
 
+const rollingStorageNetwork = "scale-cluster" + hetzner.NetworkSuffix
+
+const rollingStorageNetworkJSON = `{"networks":[{
+	"id":100,"name":"` + rollingStorageNetwork + `","servers":[1,2,3,4,5]
+}]}`
+
 // preparedReplacementTransport permits only the offline provider sequence up
 // to the replacement POST, where it rejects creation after recording the image.
 type preparedReplacementTransport struct {
@@ -223,6 +230,11 @@ func (transport *preparedReplacementTransport) RoundTrip(
 	switch event {
 	case "GET /images":
 		response = `{"images":[{"id":42,"status":"available","type":"snapshot"}]}`
+	case "GET /networks":
+		response = `{"networks":[]}`
+		if request.URL.Query().Get("name") == rollingStorageNetwork {
+			response = rollingStorageNetworkJSON
+		}
 	case "GET /servers":
 		response = `{"servers":[]}`
 	case "DELETE /servers/1":

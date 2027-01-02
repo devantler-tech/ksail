@@ -6,10 +6,12 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/devantler-tech/ksail/v7/pkg/k8s/readiness"
+	"github.com/devantler-tech/ksail/v7/pkg/svc/provider/hetzner"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -32,10 +34,12 @@ type poolStorageState struct {
 	diskIDs   map[string]bool
 }
 
-// poolServerNames identifies the outgoing server and the copies to exclude. A pool recycle
-// excludes the deleted node names. A rolling replacement excludes the deleted disks because
+// poolServerNames identifies the cluster inventory, the outgoing server and the copies to exclude.
+// A pool recycle excludes deleted node names. A rolling replacement excludes deleted disks because
 // the replacement server takes over the node name.
 type poolServerNames struct {
+	provider     *hetzner.Provider
+	clusterName  string
 	outgoing     []string
 	recycled     map[string]bool
 	retiredDisks map[string]bool
@@ -151,7 +155,7 @@ func (p *Provisioner) readPoolStorageState(
 		return poolStorageState{}, fmt.Errorf("list longhorn replicas: %w", err)
 	}
 
-	readyNodes, err := readyNodeNames(ctx, clientset)
+	readyNodes, err := readyStorageNodeNames(ctx, clientset, names, len(replicas.Items) > 0)
 	if err != nil {
 		return poolStorageState{}, err
 	}
@@ -264,10 +268,39 @@ func outgoingDiskIDs(nodes []unstructured.Unstructured, outgoing []string) map[s
 	return disks
 }
 
-// readyNodeNames returns the names of the Kubernetes nodes that are Ready. Longhorn
-// can keep listing a stopped copy as healthy after its server is gone, so a copy
-// counts only on a server that is present and Ready.
-func readyNodeNames(ctx context.Context, clientset kubernetes.Interface) (map[string]bool, error) {
+// readyStorageNodeNames corroborates Ready nodes against the current cluster network.
+// Kubernetes and Longhorn can still report a deleted server as healthy after an interrupted update.
+func readyStorageNodeNames(
+	ctx context.Context,
+	clientset kubernetes.Interface,
+	names poolServerNames,
+	hasReplicas bool,
+) (map[string]bool, error) {
+	if !hasReplicas {
+		return readyNodeNames(ctx, clientset, nil)
+	}
+
+	serverIDs, err := names.provider.ClusterNetworkServerIDs(ctx, names.clusterName)
+	if err != nil {
+		return nil, fmt.Errorf("verify storage server inventory: %w", err)
+	}
+
+	providerIDs := make(map[string]bool, len(serverIDs))
+	for _, id := range serverIDs {
+		providerIDs[hetznerProviderIDPrefix+strconv.FormatInt(id, 10)] = true
+	}
+
+	return readyNodeNames(ctx, clientset, func(node *corev1.Node) bool {
+		return providerIDs[node.Spec.ProviderID]
+	})
+}
+
+// readyNodeNames returns the Ready Kubernetes nodes matching include, or all Ready nodes if it is nil.
+func readyNodeNames(
+	ctx context.Context,
+	clientset kubernetes.Interface,
+	include func(*corev1.Node) bool,
+) (map[string]bool, error) {
 	nodes, err := clientset.CoreV1().Nodes().List(ctx, metav1.ListOptions{})
 	if err != nil {
 		return nil, fmt.Errorf("list nodes: %w", err)
@@ -276,9 +309,14 @@ func readyNodeNames(ctx context.Context, clientset kubernetes.Interface) (map[st
 	ready := make(map[string]bool, len(nodes.Items))
 
 	for i := range nodes.Items {
-		for _, condition := range nodes.Items[i].Status.Conditions {
+		node := &nodes.Items[i]
+		if include != nil && !include(node) {
+			continue
+		}
+
+		for _, condition := range node.Status.Conditions {
 			if condition.Type == corev1.NodeReady && condition.Status == corev1.ConditionTrue {
-				ready[nodes.Items[i].Name] = true
+				ready[node.Name] = true
 			}
 		}
 	}

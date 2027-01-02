@@ -278,7 +278,7 @@ func (p *Provisioner) rollingReplaceSingleNode(
 
 	remove := func() error {
 		return p.drainAndRemoveReplacementTarget(
-			ctx, clients, hzProvider, oldServer, oldIP, role,
+			ctx, clients, hzProvider, oldServer, clusterName, oldIP, role,
 		)
 	}
 
@@ -304,11 +304,15 @@ func (p *Provisioner) drainAndRemoveReplacementTarget(
 	clients rollingReplacementClients,
 	hzProvider *hetzner.Provider,
 	oldServer *hcloud.Server,
-	oldIP, role string,
+	clusterName, oldIP, role string,
 ) error {
 	drained, drainErr := p.drainHetznerServerWithStorageCheck(
 		ctx, clients.nodes, clients.storage, oldServer, oldIP,
-		poolServerNames{retiredDisks: clients.retiredDisks},
+		poolServerNames{
+			provider:     hzProvider,
+			clusterName:  clusterName,
+			retiredDisks: clients.retiredDisks,
+		},
 	)
 	if drainErr != nil {
 		return drainErr

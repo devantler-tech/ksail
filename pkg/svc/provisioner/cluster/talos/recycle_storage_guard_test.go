@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"strconv"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -31,9 +32,10 @@ import (
 )
 
 const (
-	poolServerOne = "pool-1"
-	poolServerTwo = "pool-2"
-	guardVolume   = "longhorn-system/pvc-a"
+	poolServerOne      = "pool-1"
+	poolServerTwo      = "pool-2"
+	guardVolume        = "longhorn-system/pvc-a"
+	storageTestNetwork = "storage-test" + hetzner.NetworkSuffix
 	// guardShortWait lets a check that can never pass give up after its first read.
 	guardShortWait = 50 * time.Millisecond
 	// guardLongWait leaves room for the two-second interval between two reads.
@@ -42,13 +44,21 @@ const (
 
 var errStorageUnreadable = errors.New("storage unavailable")
 
+type storageTestServer struct {
+	id      int64
+	address string
+}
+
 // poolServerHarness runs the recycle of pool servers against a fake Hetzner API and
 // fake Kubernetes clients, and records every server Hetzner was asked to delete.
 type poolServerHarness struct {
-	clientset *fake.Clientset
-	storage   *dynamicfake.FakeDynamicClient
-	log       *bytes.Buffer
-	onDelete  func(server string)
+	clientset         *fake.Clientset
+	storage           *dynamicfake.FakeDynamicClient
+	log               *bytes.Buffer
+	onDelete          func(server string)
+	servers           map[string]storageTestServer
+	networkMembers    []int64
+	refuseNetworkRead bool
 	// refuseDelete makes Hetzner answer every deletion with an error.
 	refuseDelete bool
 
@@ -65,17 +75,23 @@ func longhornNodeGVR() runtimeschema.GroupVersionResource {
 }
 
 func newPoolServerHarness(storage ...runtime.Object) *poolServerHarness {
-	addresses := map[string]string{
-		poolServerOne: "10.0.1.1", poolServerTwo: "10.0.1.2",
-		"worker-1": "10.0.2.1", "worker-2": "10.0.2.2", "worker-3": "10.0.2.3",
+	servers := map[string]storageTestServer{
+		poolServerOne: {id: 1, address: "10.0.1.1"},
+		poolServerTwo: {id: 2, address: "10.0.1.2"},
+		"worker-1":    {id: 3, address: "10.0.2.1"},
+		"worker-2":    {id: 4, address: "10.0.2.2"},
+		"worker-3":    {id: 5, address: "10.0.2.3"},
 	}
-
-	nodes := make([]runtime.Object, 0, len(addresses)+1)
+	nodes := make([]runtime.Object, 0, len(servers)+1)
 	nodes = append(nodes, &corev1.Namespace{Name: "longhorn-system"})
+	members := make([]int64, 0, len(servers))
 
-	for name, address := range addresses {
-		nodes = append(nodes, guardNode(name, address, corev1.ConditionTrue))
+	for name, server := range servers {
+		node := guardReadyNode(name, server.address)
+		node.Spec.ProviderID = "hcloud://" + strconv.FormatInt(server.id, 10)
+		nodes = append(nodes, node)
 		storage = append(storage, guardLonghornNode(name, "disk-of-"+name, "True", "True"))
+		members = append(members, server.id)
 	}
 
 	return &poolServerHarness{
@@ -89,15 +105,61 @@ func newPoolServerHarness(storage ...runtime.Object) *poolServerHarness {
 			},
 			storage...,
 		),
-		log: &bytes.Buffer{},
+		log:            &bytes.Buffer{},
+		servers:        servers,
+		networkMembers: members,
 	}
 }
 
-func guardNode(name, address string, ready corev1.ConditionStatus) *corev1.Node {
+func guardReadyNode(name, address string) *corev1.Node {
 	node := nodeWithIP(name, address)
-	node.Status.Conditions = []corev1.NodeCondition{{Type: corev1.NodeReady, Status: ready}}
+	node.Status.Conditions = []corev1.NodeCondition{
+		{Type: corev1.NodeReady, Status: corev1.ConditionTrue},
+	}
 
 	return node
+}
+
+func (h *poolServerHarness) markNodeUnready(t *testing.T, name string) {
+	t.Helper()
+
+	nodes := h.clientset.CoreV1().Nodes()
+	node, err := nodes.Get(t.Context(), name, metav1.GetOptions{})
+	require.NoError(t, err)
+
+	node.Status.Conditions = []corev1.NodeCondition{{
+		Type: corev1.NodeReady, Status: corev1.ConditionUnknown,
+	}}
+	_, err = nodes.UpdateStatus(t.Context(), node, metav1.UpdateOptions{})
+	require.NoError(t, err)
+}
+
+func (h *poolServerHarness) serveNetwork(
+	t *testing.T, writer http.ResponseWriter, request *http.Request,
+) {
+	t.Helper()
+
+	if request.URL.Query().Get("name") != storageTestNetwork {
+		writeHcloudJSON(t, writer, schema.NetworkListResponse{})
+
+		return
+	}
+
+	if h.refuseNetworkRead {
+		writer.Header().Set("Content-Type", "application/json")
+		writer.WriteHeader(http.StatusForbidden)
+		_, _ = writer.Write(
+			[]byte(`{"error":{"code":"forbidden","message":"network lookup rejected"}}`),
+		)
+
+		return
+	}
+
+	writeHcloudJSON(t, writer, schema.NetworkListResponse{
+		Networks: []schema.Network{{
+			ID: autoscalerFakeNetworkID, Name: storageTestNetwork, Servers: h.networkMembers,
+		}},
+	})
 }
 
 // recycle recycles the named pool servers, waiting at most timeout for storage.
@@ -108,42 +170,27 @@ func (h *poolServerHarness) recycle(
 ) error {
 	t.Helper()
 
-	addresses := map[string]string{poolServerOne: "10.0.1.1", poolServerTwo: "10.0.1.2"}
 	servers := make([]*hcloud.Server, 0, len(names))
+	namesByID := make(map[string]string, len(names))
 
-	for index, name := range names {
+	for _, name := range names {
+		server := h.servers[name]
+		namesByID[strconv.FormatInt(server.id, 10)] = name
 		servers = append(servers, hcloud.ServerFromSchema(schema.Server{
-			ID: int64(index + 1), Name: name, Status: "running",
+			ID: server.id, Name: name, Status: "running",
 			PrivateNet: []schema.ServerPrivateNet{
-				{Network: autoscalerFakeNetworkID, IP: addresses[name]},
+				{Network: autoscalerFakeNetworkID, IP: server.address},
 			},
 		}))
 	}
 
 	mux := http.NewServeMux()
-	mux.HandleFunc("DELETE /servers/{id}",
-		func(writer http.ResponseWriter, request *http.Request) {
-			if h.refuseDelete {
-				http.Error(writer, `{"error":{"code":"protected","message":"protected"}}`,
-					http.StatusLocked)
-
-				return
-			}
-
-			name := names[int(request.PathValue("id")[0]-'1')]
-
-			h.mutex.Lock()
-			h.deleted = append(h.deleted, name)
-			h.mutex.Unlock()
-
-			if h.onDelete != nil {
-				h.onDelete(name)
-			}
-
-			writeHcloudJSON(t, writer, schema.ServerDeleteResponse{
-				Action: schema.Action{ID: 1, Status: "success"},
-			})
-		})
+	mux.HandleFunc("GET /networks", func(writer http.ResponseWriter, request *http.Request) {
+		h.serveNetwork(t, writer, request)
+	})
+	mux.HandleFunc("DELETE /servers/{id}", func(writer http.ResponseWriter, request *http.Request) {
+		h.serveDelete(t, writer, namesByID[request.PathValue("id")])
+	})
 
 	api := httptest.NewServer(mux)
 	t.Cleanup(api.Close)
@@ -160,6 +207,32 @@ func (h *poolServerHarness) recycle(
 		)),
 		servers,
 	)
+}
+
+func (h *poolServerHarness) serveDelete(t *testing.T, writer http.ResponseWriter, name string) {
+	t.Helper()
+
+	if h.refuseDelete {
+		http.Error(
+			writer,
+			`{"error":{"code":"protected","message":"protected"}}`,
+			http.StatusLocked,
+		)
+
+		return
+	}
+
+	h.mutex.Lock()
+	h.deleted = append(h.deleted, name)
+	h.mutex.Unlock()
+
+	if h.onDelete != nil {
+		h.onDelete(name)
+	}
+
+	writeHcloudJSON(t, writer, schema.ServerDeleteResponse{
+		Action: schema.Action{ID: 1, Status: "success"},
+	})
 }
 
 func (h *poolServerHarness) deletedServers() []string {
@@ -275,6 +348,8 @@ func TestRecyclePoolServer_ProceedsWhenStorageIsSafe(t *testing.T) {
 			t.Parallel()
 
 			harness := newPoolServerHarness(storage...)
+			// With no Longhorn replicas there are no copies to check in Hetzner.
+			harness.refuseNetworkRead = len(storage) == 0
 			require.NoError(t, harness.recycle(t, guardShortWait, poolServerOne))
 			assert.Equal(t, []string{poolServerOne}, harness.deletedServers())
 		})
@@ -345,12 +420,9 @@ func TestRecyclePoolServer_IgnoresCopyOnUnreadyServer(t *testing.T) {
 
 	harness := newPoolServerHarness(append(threeCopies(),
 		guardVolumeObject("detached", "unknown"), guardCopy(poolServerOne))...)
+	harness.markNodeUnready(t, "worker-3")
 
-	_, err := harness.clientset.CoreV1().Nodes().UpdateStatus(t.Context(),
-		guardNode("worker-3", "10.0.2.3", corev1.ConditionUnknown), metav1.UpdateOptions{})
-	require.NoError(t, err)
-
-	err = harness.recycle(t, guardShortWait, poolServerOne)
+	err := harness.recycle(t, guardShortWait, poolServerOne)
 	require.ErrorIs(t, err, talosprovisioner.ErrPoolServerHoldsStorage)
 	harness.requireLeftRunning(t, poolServerOne)
 }
@@ -543,11 +615,9 @@ func TestRecyclePoolServer_StopsWhileAttachedVolumeHasTooFewCopies(t *testing.T)
 	t.Parallel()
 
 	harness := newPoolServerHarness(append(threeCopies(), volumeAttachedTo(poolServerOne))...)
-	_, err := harness.clientset.CoreV1().Nodes().UpdateStatus(t.Context(),
-		guardNode("worker-3", "10.0.2.3", corev1.ConditionUnknown), metav1.UpdateOptions{})
-	require.NoError(t, err)
+	harness.markNodeUnready(t, "worker-3")
 
-	err = harness.recycle(t, guardShortWait, poolServerOne)
+	err := harness.recycle(t, guardShortWait, poolServerOne)
 	require.ErrorIs(t, err, talosprovisioner.ErrPoolServerStorageUnconfirmed)
 	assert.Contains(t, err.Error(), guardVolume)
 	assert.NotContains(t, harness.log.String(), "Cordoning")
@@ -621,10 +691,29 @@ func (h *poolServerHarness) volumes() dynamic.ResourceInterface {
 		Namespace("longhorn-system")
 }
 
+func TestRecyclePoolServer_StopsWhenHetznerInventoryCannotBeRead(t *testing.T) {
+	t.Parallel()
+
+	harness := newPoolServerHarness(sparesOnPoolServers()...)
+	harness.refuseNetworkRead = true
+
+	err := harness.recycle(t, guardShortWait, poolServerOne)
+	require.ErrorIs(t, err, talosprovisioner.ErrPoolServerStorageUnconfirmed)
+	assert.True(
+		t,
+		hcloud.IsError(err, hcloud.ErrorCodeForbidden),
+		"expected Hetzner error in %v",
+		err,
+	)
+	assert.Empty(t, harness.deletedServers())
+	harness.requireLeftRunning(t, poolServerOne)
+}
+
 func TestRecyclePoolServer_ProceedsWithoutLonghorn(t *testing.T) {
 	t.Parallel()
 
 	harness := newPoolServerHarness()
+	harness.refuseNetworkRead = true
 	harness.failStorageList("volumes", apierrors.NewNotFound(
 		runtimeschema.GroupResource{Group: "longhorn.io", Resource: "volumes"}, ""))
 	require.NoError(t, harness.clientset.CoreV1().Namespaces().Delete(
@@ -822,6 +911,25 @@ func TestRecyclePoolServer_ChecksStorageOfUnregisteredServer(t *testing.T) {
 	assert.Contains(t, err.Error(), poolServerOne)
 }
 
+// After an interrupted update, Kubernetes and Longhorn can still report a healthy copy
+// on the server that was deleted. The next update must retain the only remaining copy.
+func TestRecyclePoolServer_IgnoresCopyOnServerDeletedInEarlierRun(t *testing.T) {
+	t.Parallel()
+
+	volume := guardVolumeObject("detached", "unknown")
+	require.NoError(t, unstructured.SetNestedField(
+		volume.Object, int64(1), "spec", "numberOfReplicas"))
+
+	harness := newPoolServerHarness(volume, guardCopy(poolServerOne), guardCopy(poolServerTwo))
+	harness.networkMembers = []int64{harness.servers[poolServerOne].id}
+
+	err := harness.recycle(t, guardShortWait, poolServerOne)
+	require.ErrorIs(t, err, talosprovisioner.ErrPoolServerHoldsStorage)
+	assert.Contains(t, err.Error(), guardVolume)
+	assert.Empty(t, harness.deletedServers())
+	harness.requireLeftRunning(t, poolServerOne)
+}
+
 // Kubernetes can still show a server as Ready just after it was deleted. Its copy must
 // not justify deleting the next server, or the last copy goes too.
 func TestRecyclePoolServers_NeverCountsCopyOnServerDeletedInThisRun(t *testing.T) {
@@ -832,6 +940,7 @@ func TestRecyclePoolServers_NeverCountsCopyOnServerDeletedInThisRun(t *testing.T
 		volume.Object, int64(1), "spec", "numberOfReplicas"))
 
 	harness := newPoolServerHarness(volume, guardCopy(poolServerOne), guardCopy(poolServerTwo))
+	// Retain the network membership in the fixture to exercise the same-run exclusion.
 	harness.clientset.PrependReactor("delete", "nodes",
 		func(k8stesting.Action) (bool, runtime.Object, error) {
 			return true, nil, errStorageUnreadable
@@ -855,8 +964,8 @@ func TestRecyclePoolServer_FindsStorageByProviderID(t *testing.T) {
 	require.NoError(t, harness.clientset.CoreV1().Nodes().Delete(
 		t.Context(), poolServerOne, metav1.DeleteOptions{}))
 
-	renamed := guardNode("renamed", "10.0.9.9", corev1.ConditionTrue)
-	renamed.Spec.ProviderID = "hcloud://1"
+	renamed := guardReadyNode("renamed", "10.0.9.9")
+	renamed.Spec.ProviderID = "hcloud://" + strconv.FormatInt(harness.servers[poolServerOne].id, 10)
 	_, err := harness.clientset.CoreV1().Nodes().Create(
 		t.Context(), renamed, metav1.CreateOptions{})
 	require.NoError(t, err)
@@ -878,7 +987,7 @@ func TestRecyclePoolServer_FindsStorageByAddress(t *testing.T) {
 		t.Context(), poolServerOne, metav1.DeleteOptions{}))
 
 	_, err := harness.clientset.CoreV1().Nodes().Create(t.Context(),
-		guardNode("renamed", "10.0.1.1", corev1.ConditionTrue), metav1.CreateOptions{})
+		guardReadyNode("renamed", "10.0.1.1"), metav1.CreateOptions{})
 	require.NoError(t, err)
 
 	err = harness.recycle(t, guardShortWait, poolServerOne)
