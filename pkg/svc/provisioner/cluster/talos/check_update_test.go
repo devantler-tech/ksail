@@ -5,12 +5,12 @@ import (
 	"errors"
 	"io"
 	"net/http"
-	"net/http/httptest"
 	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
 
+	"github.com/devantler-tech/ksail/v7/internal/testutil/firewalllocktest"
 	"github.com/devantler-tech/ksail/v7/pkg/apis/cluster/v1alpha1"
 	talosconfigmanager "github.com/devantler-tech/ksail/v7/pkg/fsutil/configmanager/talos"
 	clusterprovisioner "github.com/devantler-tech/ksail/v7/pkg/svc/provisioner/cluster"
@@ -124,6 +124,7 @@ func TestUpdateRefusesUnreadTalosConfig(t *testing.T) {
 			require.NotNil(t, result)
 			assert.Empty(t, result.AppliedChanges)
 			assert.Zero(t, fixture.firewallReads.Load(), "update must stop before apply")
+			assert.Zero(t, fixture.writes.Load(), "update must issue no provider writes")
 		})
 	}
 }
@@ -158,12 +159,14 @@ func TestUpdateRechecksHetznerServerTypes(t *testing.T) {
 			if unread {
 				require.ErrorContains(t, err, "fixture server inventory cannot be read")
 				assert.Zero(t, fixture.firewallReads.Load(), "update must stop before apply")
+				assert.Zero(t, fixture.writes.Load(), "update must issue no provider writes")
 
 				return
 			}
 
 			require.NoError(t, err)
 			assert.EqualValues(t, 1, fixture.firewallReads.Load(), "update must reach apply")
+			assert.EqualValues(t, 2, fixture.writes.Load(), "only the firewall lock is created and released")
 		})
 	}
 }
@@ -173,6 +176,7 @@ type updateInspectionFixture struct {
 	workerAlreadyReplaced atomic.Bool
 	// The firewall lookup is the first cloud request in the apply sequence.
 	firewallReads atomic.Int32
+	writes        atomic.Int32
 }
 
 func (fixture *updateInspectionFixture) newProvisioner(
@@ -192,17 +196,19 @@ func (fixture *updateInspectionFixture) newProvisioner(
 		_, _ = io.WriteString(writer, `{"firewalls":[]}`)
 	})
 	mux.HandleFunc("GET /servers", fixture.serveServers)
-	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+	var locks firewalllocktest.Store
+
+	resources := locks.Wrap(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 		assert.Equal(t, http.MethodGet, request.Method, "unexpected mutation of %s", request.URL.Path)
 		mux.ServeHTTP(writer, request)
 	}))
-	t.Cleanup(server.Close)
+	url := serveCountingWrites(t, resources, &fixture.writes)
 
 	return talosprovisioner.NewProvisioner(configs, nil).
 		WithHetznerOptions(v1alpha1.OptionsHetzner{
 			ControlPlaneServerType: "cx22", WorkerServerType: workerType,
 		}).
-		WithInfraProvider(newFipUpdateProvider(server.URL)).
+		WithInfraProvider(newFipUpdateProvider(url)).
 		WithLogWriter(io.Discard)
 }
 
