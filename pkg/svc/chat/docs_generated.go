@@ -2296,7 +2296,7 @@ func generatedDocumentation() string {
 		"\n",
 		"Flags:\n",
 		"  -c, --context string                       Kubernetes context of cluster\n",
-		"      --exit-code[=true|false]               Return exit code 2 when drift is detected or live state is unknown\n",
+		"      --exit-code[=true|false]               Return exit code 2 when drift is detected (for CI gates)\n",
 		"      --include-version-drift[=true|false]   Also report distribution/Kubernetes version drift the next 'cluster update' would reconcile (performs OCI registry lookups; off by default)\n",
 		"  -k, --kubeconfig string                    Path to kubeconfig file (default \"~/.kube/config\")\n",
 		"  -n, --name string                          Cluster name used for container names, registry names, and kubeconfig context\n",
