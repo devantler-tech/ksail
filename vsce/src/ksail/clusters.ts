@@ -148,7 +148,7 @@ export async function listClusters(
 }
 
 /**
- * Run a `ksail cluster` command and throw a descriptive error on failure.
+ * Run a `ksail cluster` command, returning stdout on success.
  */
 async function runClusterCommand(
   args: string[],
@@ -160,7 +160,7 @@ async function runClusterCommand(
   if (result.exitCode !== 0) {
     throw new Error(`Failed to ${failVerb} cluster: ${failureDetail(result)}`);
   }
-  return result.stdout + result.stderr;
+  return result.stdout;
 }
 
 /**
@@ -245,10 +245,7 @@ export async function initCluster(
 }
 
 /**
- * Print what an update would change, without changing anything. Returns what KSail printed.
- *
- * This is KSail's text output, not `--output json`: the JSON leaves out upgrades of
- * Kubernetes and of the distribution.
+ * Return the text plan from stdout. Diagnostics are streamed to the output channel.
  */
 export async function previewClusterUpdate(
   args: string[],

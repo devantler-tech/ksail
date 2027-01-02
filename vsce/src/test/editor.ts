@@ -17,13 +17,14 @@ registerHooks({
 export const binary = "/mock tools/ksail";
 export const calls: { args: string[]; cwd: string }[] = [];
 export const messages: string[] = [];
+export const output: string[] = [];
 export const terminals: TerminalOptions[] = [];
 export const keys: (string | number)[] = [];
 export const folder = (fsPath: string) => ({ uri: { fsPath } });
 export const Uri = { file: (fsPath: string) => ({ fsPath }) };
 export const saves: string[] = [];
 export const extensions: string[] = [];
-export const state = { config: "", list: "[]" };
+export const state = { config: "", list: "[]", updatePreview: { stdout: "", stderr: "" } };
 export const workspace = {
   workspaceFolders: [folder("/one")],
   getConfiguration: () => ({ get: () => binary }),
@@ -41,7 +42,13 @@ export function spawn(_file: string, args: string[], options: { cwd: string }) {
     if (args[0] !== "--version") {
       calls.push({ args, cwd: options.cwd });
     }
-    proc.stdout.emit("data", args[0] === "--version" ? "ksail version v7.42.0" : state.list);
+    if (args[0] === "cluster" && args[1] === "update" && args.includes("--dry-run")) {
+      const { stdout, stderr } = state.updatePreview;
+      if (stdout) { proc.stdout.emit("data", stdout); }
+      if (stderr) { proc.stderr.emit("data", stderr); }
+    } else {
+      proc.stdout.emit("data", args[0] === "--version" ? "ksail version v7.42.0" : state.list);
+    }
     proc.emit("close", 0);
   });
   return proc;
@@ -71,7 +78,11 @@ function input() {
 }
 
 const log = (message: string) => { messages.push(message); };
-const outputChannel = { append: () => undefined, appendLine: () => undefined, show: () => undefined };
+const outputChannel = {
+  append: (value: string) => { output.push(value); },
+  appendLine: (value: string) => { output.push(`${value}\n`); },
+  show: () => undefined,
+};
 export const ProgressLocation = { Notification: 15, Window: 10 };
 export const window = {
   createQuickPick: input,
@@ -111,6 +122,6 @@ export async function run(command: string, ...steps: (string | number)[]) {
     } as unknown as CommandDeps);
   }
   keys.splice(0, keys.length, ...steps);
-  calls.length = messages.length = terminals.length = 0;
+  calls.length = messages.length = output.length = terminals.length = 0;
   await commands.executeCommand("ksail.cluster." + command);
 }

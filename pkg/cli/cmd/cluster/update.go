@@ -26,19 +26,15 @@ const yesFlagName = "yes"
 // is deliberately NOT a confirm-flag, so the chat assistant never injects it.
 const forceDrainFlagName = "force-drain"
 
-// NewUpdateCmd creates the cluster update command.
-// The update command applies configuration changes to a running cluster.
-// It supports in-place updates where possible and falls back to recreation when necessary.
-func NewUpdateCmd() *cobra.Command {
-	cmd := &cobra.Command{
-		Use:   "update",
-		Short: "Update a cluster configuration",
-		Long: `Update a Kubernetes cluster to match the current configuration.
+const updateLongDescription = `Update a Kubernetes cluster to match the current configuration.
 
 This command applies changes from your ksail.yaml configuration to a running cluster.
 
 For Talos clusters, many configuration changes can be applied in-place without
-cluster recreation (e.g., network settings, kubelet config, registry mirrors).
+cluster recreation (e.g., network settings and kubelet config). Changes to
+machine.registries.mirrors on Talos with Docker require recreating the cluster.
+Hetzner updates preserve those running mirrors, and Omni manages its own node
+configuration.
 
 For Kind/K3d clusters, in-place updates are more limited. Worker node scaling
 is supported for K3d, but most other changes require cluster recreation.
@@ -69,7 +65,16 @@ Confirmation vs. disruption are two separate flags:
     disruption or data loss).
 
 Use --dry-run to preview changes without applying them.
-Use --output json to emit a machine-readable diff for CI/MCP consumption.`,
+Use --output json to emit a machine-readable diff for CI/MCP consumption.`
+
+// NewUpdateCmd creates the cluster update command.
+// The update command applies configuration changes to a running cluster.
+// It supports in-place updates where possible and falls back to recreation when necessary.
+func NewUpdateCmd() *cobra.Command {
+	cmd := &cobra.Command{
+		Use:          "update",
+		Short:        "Update a cluster configuration",
+		Long:         updateLongDescription,
 		SilenceUsage: true,
 		Annotations: map[string]string{
 			annotations.AnnotationPermission: permissionWrite,
