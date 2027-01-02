@@ -3,6 +3,7 @@ set -euo pipefail
 
 script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 trial="$script_dir/eks-upgrade-trial.sh"
+real_timeout="$(command -v timeout || command -v gtimeout)"
 scratch="$(mktemp -d)"
 trap 'rm -rf "$scratch"' EXIT
 mkdir -p "$scratch/bin"
@@ -13,6 +14,10 @@ printf '{"value":"fixture-oidc-token"}\n'
 STUB
 cat >"$scratch/bin/timeout" <<'STUB'
 #!/usr/bin/env bash
+if [[ "$TRIAL_SCENARIO" == terminate-upgrade ]]; then
+  exec "$TRIAL_REAL_TIMEOUT" "$@"
+fi
+if [[ "$1" == --kill-after=* ]]; then shift; fi
 shift
 exec "$@"
 STUB
@@ -91,6 +96,13 @@ case "$TRIAL_SCENARIO" in
 upgrade-error) exit 1 ;;
 upgrade-timeout) exit 124 ;;
 silent-noop) exit 0 ;;
+terminate-upgrade)
+  trap 'touch "$TRIAL_STATE/upgrade-stopped"; exit 143' TERM
+  printf '%s\n' "$$" >"$TRIAL_STATE/upgrade-pid"
+  deadline=$((SECONDS + 15))
+  while (( SECONDS < deadline )); do sleep 0.05; done
+  exit 124
+  ;;
 esac
 if [[ -f "$TRIAL_STATE/upgraded" ]]; then
   touch "$TRIAL_STATE/repeated"
@@ -107,20 +119,26 @@ echo ok
 STUB
 chmod +x "$scratch/bin/"*
 
-# run_case exercises the trial with local command stubs and inert credentials,
-# checking its outcome, cleanup, and absence of credential values in output.
-run_case() {
-	local scenario="$1" expected="$2" state="$scratch/$1" status=0
-	local expected_message="${3:-}"
-	mkdir -p "$state/tmp" "$state/project"
-	PATH="$scratch/bin:$PATH" TRIAL_SCENARIO="$scenario" TRIAL_STATE="$state" \
+# Call in a subshell so its PID becomes the driver PID when testing a signal.
+exec_trial() {
+	local scenario="$1" state="$2"
+	PATH="$scratch/bin:$PATH" TRIAL_SCENARIO="$scenario" TRIAL_STATE="$state" TRIAL_REAL_TIMEOUT="$real_timeout" \
 		RUNNER_TEMP="$state/tmp" KSAIL_EKS_WORKDIR="$state/project" \
 		KSAIL_EKS_CLUSTER_NAME=st-eks-fixture AWS_REGION=us-east-1 \
 		EKS_UPGRADE_FROM=1.34 EKS_UPGRADE_TO=1.35 \
 		AWS_OIDC_ROLE_ARN=arn:aws:iam::123456789012:role/eks-ci \
 		ACTIONS_ID_TOKEN_REQUEST_URL='https://oidc.invalid/token?scope=fixture' \
 		ACTIONS_ID_TOKEN_REQUEST_TOKEN=fixture-request-token \
-		bash "$trial" >"$state/output" 2>&1 || status=$?
+		exec bash "$trial"
+}
+
+# run_case exercises the trial with local command stubs and inert credentials,
+# checking its outcome, cleanup, and absence of credential values in output.
+run_case() {
+	local scenario="$1" expected="$2" state="$scratch/$1" status=0
+	local expected_message="${3:-}"
+	mkdir -p "$state/tmp" "$state/project"
+	(exec_trial "$scenario" "$state") >"$state/output" 2>&1 || status=$?
 	if [[ "$status" != "$expected" ]]; then
 		cat "$state/output" >&2
 		echo "FAIL: $scenario expected $expected got $status" >&2
@@ -149,6 +167,54 @@ run_case() {
 	fi
 }
 
+run_termination_case() (
+	local state="$scratch/terminate-upgrade" driver_pid='' upgrade_pid deadline status=0
+	mkdir -p "$state/tmp" "$state/project"
+
+	trap '
+		if [[ -s "$state/upgrade-pid" && ! -f "$state/upgrade-stopped" ]]; then
+			kill -TERM "$(<"$state/upgrade-pid")" 2>/dev/null || true
+		fi
+		if [[ -n "$driver_pid" ]]; then
+			kill -TERM "$driver_pid" 2>/dev/null || true
+			wait "$driver_pid" 2>/dev/null || true
+		fi
+	' EXIT
+
+	(exec_trial terminate-upgrade "$state") >"$state/output" 2>&1 &
+	driver_pid=$!
+	deadline=$((SECONDS + 5))
+	while [[ ! -s "$state/upgrade-pid" ]] && kill -0 "$driver_pid" 2>/dev/null && (( SECONDS < deadline )); do
+		sleep 0.05
+	done
+	if [[ ! -s "$state/upgrade-pid" || -z "$(ls -A "$state/tmp")" ]]; then
+		cat "$state/output" >&2
+		echo 'FAIL: the positive upgrade did not start with a private directory' >&2
+		exit 1
+	fi
+
+	upgrade_pid="$(<"$state/upgrade-pid")"
+	kill -TERM "$driver_pid"
+	deadline=$((SECONDS + 5))
+	while (( SECONDS < deadline )) && { kill -0 "$driver_pid" 2>/dev/null || kill -0 "$upgrade_pid" 2>/dev/null; }; do
+		sleep 0.05
+	done
+	if kill -0 "$driver_pid" 2>/dev/null || kill -0 "$upgrade_pid" 2>/dev/null || [[ ! -f "$state/upgrade-stopped" ]]; then
+		cat "$state/output" >&2
+		echo 'FAIL: TERM did not promptly stop the driver and its upgrade command' >&2
+		exit 1
+	fi
+
+	wait "$driver_pid" || status=$?
+	driver_pid=''
+	if [[ "$status" != 143 || -n "$(ls -A "$state/tmp")" ]]; then
+		cat "$state/output" >&2
+		echo "FAIL: TERM must exit 143 and remove the private directory (exit $status)" >&2
+		exit 1
+	fi
+	echo 'PASS: TERM stops the positive upgrade and removes its private directory'
+)
+
 run_case success 0
 run_case accepts-unknown-expiry 1
 run_case unrelated-rejection 1
@@ -163,6 +229,7 @@ run_case unready-api 1
 run_case missing-expiry 1
 run_case inventory-error 1
 run_case repeat-mutated 1
+run_termination_case
 
 for pair in '1.34:' ':1.35' '1.34:1.34' '1.34:1.36' '1.35:1.34' '1.034:1.35'; do
 	if EKS_UPGRADE_FROM="${pair%:*}" EKS_UPGRADE_TO="${pair#*:}" bash "$trial" --validate-versions >/dev/null 2>&1; then
