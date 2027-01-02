@@ -127,47 +127,61 @@ func (p *Provisioner) addDockerNodes(
 		return fmt.Errorf("%w: %s", ErrNoConfigForRole, role)
 	}
 
-	// For worker nodes, fetch the control-plane count once upfront to avoid
-	// querying the Docker API on every loop iteration during IP calculation.
-	cpCount := p.options.ControlPlaneNodes
-
-	if role != RoleControlPlane {
-		cpNodes, countErr := p.countDockerRole(
-			ctx, clusterName, RoleControlPlane,
-		)
-		if countErr == nil {
-			cpCount = cpNodes
-		}
-	}
-
 	// Pre-calculate all node names and IPs sequentially before parallelizing creation.
 	specs, err := preCalculateNodeSpecs(
-		cidr, clusterName, role, indices, cpCount,
+		cidr, clusterName, role, indices, p.dockerControlPlaneCount(ctx, clusterName, role),
 	)
 	if err != nil {
 		return err
 	}
 
 	if role == RoleControlPlane {
-		err = p.reconcileDockerEtcdSlots(ctx, clusterName, existing, specs)
+		err = p.prepareDockerControlPlanes(ctx, clusterName, existing, specs)
 		if err != nil {
 			return err
 		}
 	}
-
-	if role == RoleControlPlane && len(specs) > 0 {
-		specs[0].ports, err = p.replacementPorts(ctx, clusterName, existing)
-		if err != nil {
-			return err
-		}
-	}
-
 	results, err := p.createNodesInParallel(ctx, clusterName, role, specs, config)
 	if err != nil {
 		return err
 	}
 
 	return p.recordAndWaitForNewDockerNodes(ctx, results, specs, role, result)
+}
+
+// dockerControlPlaneCount returns the number of control planes that precede a new node's
+// address. For worker nodes, it asks Docker once upfront to avoid a query on every loop
+// iteration during IP calculation.
+func (p *Provisioner) dockerControlPlaneCount(
+	ctx context.Context,
+	clusterName, role string,
+) int {
+	if role != RoleControlPlane {
+		count, err := p.countDockerRole(ctx, clusterName, RoleControlPlane)
+		if err == nil {
+			return count
+		}
+	}
+
+	return p.options.ControlPlaneNodes
+}
+
+// prepareDockerControlPlanes frees the etcd slots of the new control planes and gives the
+// first one the published ports of a lost one.
+func (p *Provisioner) prepareDockerControlPlanes(
+	ctx context.Context,
+	clusterName string,
+	existing []container.Summary,
+	specs []nodeSpec,
+) error {
+	err := p.reconcileDockerEtcdSlots(ctx, clusterName, existing, specs)
+	if err != nil || len(specs) == 0 {
+		return err
+	}
+
+	specs[0].ports, err = p.replacementPorts(ctx, clusterName, existing)
+
+	return err
 }
 
 // recordAndWaitForNewDockerNodes records each container-creation outcome, then —
