@@ -335,13 +335,12 @@ func TestOverlappingNestedAPICreateKeepsTheSuccessfulGrant(t *testing.T) {
 		// Start an independent attempt while the first still owns its lease and grant.
 		var secondEntered bool
 
-		overlapErr := second.WithNestedAPILifecycle(ctx, namespace, func(secondCtx context.Context) error {
+		overlapErr := second.WithNestedAPILifecycle(ctx, namespace, func(context.Context) error {
 			secondEntered = true
-			_, err := second.ResolveExposure(secondCtx, nil, apiGrantSpec())
 
-			return err
+			return nil
 		})
-		assert.ErrorContains(t, overlapErr, "nested API lifecycle is busy")
+		require.ErrorContains(t, overlapErr, "nested API lifecycle is busy")
 		assert.False(t, secondEntered, "the overlapping create must not reach its callback")
 		assert.Equal(t, held, cloud.snapshot(), "the overlapping create must not change the grant")
 
@@ -355,8 +354,9 @@ func TestOverlappingNestedAPICreateKeepsTheSuccessfulGrant(t *testing.T) {
 
 	err = second.WithNestedAPILifecycle(ctx, namespace, func(secondCtx context.Context) error {
 		_, err := second.ResolveExposure(secondCtx, nil, apiGrantSpec())
+		require.NoError(t, err)
 
-		return err
+		return nil
 	})
 	require.NoError(t, err)
 
