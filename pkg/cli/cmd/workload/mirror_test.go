@@ -203,6 +203,7 @@ func TestMirrorCmdRejectsNonPositiveTapTimeout(t *testing.T) {
 	for _, timeout := range []string{"0s", "-1s"} {
 		t.Run(timeout, func(t *testing.T) {
 			clientCreated := false
+
 			restore := workload.ExportSetMirrorClients(
 				func(_, _ string) (kubernetes.Interface, *rest.Config, error) {
 					clientCreated = true
@@ -238,7 +239,9 @@ func TestMirrorCmdCreatesNestedOutputDirectories(t *testing.T) {
 	nested := filepath.Join("captures", "nested", "out.pcap")
 
 	cmd := workload.NewMirrorCmd()
-	cmd.SetArgs([]string{mirrorTestDeploy, "--port", "8080", "--output", nested, "--tap-timeout=15s"})
+	cmd.SetArgs(
+		[]string{mirrorTestDeploy, "--port", "8080", "--output", nested, "--tap-timeout=15s"},
+	)
 
 	var out bytes.Buffer
 
