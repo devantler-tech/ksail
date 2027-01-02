@@ -175,15 +175,15 @@ func disagreeOnDockerEtcdSlot(fixture *dockerEtcdFixture, _ *network.Inspect) {
 	}
 }
 
-func TestAddDockerControlPlaneRefusesUnprovenEtcdRecovery(t *testing.T) {
-	t.Parallel()
+type dockerEtcdRefusalCase struct {
+	name     string
+	change   func(*dockerEtcdFixture, *network.Inspect)
+	inspects bool
+	removes  bool
+}
 
-	for _, testCase := range []struct {
-		name     string
-		change   func(*dockerEtcdFixture, *network.Inspect)
-		inspects bool
-		removes  bool
-	}{
+func dockerEtcdRefusalCases() []dockerEtcdRefusalCase {
+	return []dockerEtcdRefusalCase{
 		{name: "disagreeing slot identity", change: disagreeOnDockerEtcdSlot},
 		{name: "insufficient surviving quorum", change: func(f *dockerEtcdFixture, _ *network.Inspect) {
 			f.members = append(f.members, dockerEtcdTestMember(4, "control-plane-4", "10.5.3.5"))
@@ -203,7 +203,13 @@ func TestAddDockerControlPlaneRefusesUnprovenEtcdRecovery(t *testing.T) {
 				f.remove = func(uint64) error { return nil }
 			},
 		},
-	} {
+	}
+}
+
+func TestAddDockerControlPlaneRefusesUnprovenEtcdRecovery(t *testing.T) {
+	t.Parallel()
+
+	for _, testCase := range dockerEtcdRefusalCases() {
 		t.Run(testCase.name, func(t *testing.T) {
 			t.Parallel()
 
