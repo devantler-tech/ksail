@@ -306,7 +306,14 @@ func TestDockerMirrorChangesInUpdatePlan(t *testing.T) {
 			)
 			spec := &v1alpha1.ClusterSpec{ControlPlanes: 1}
 
-			assertDockerMirrorUpdatePlan(t, clusterName, spec, project, running, testCase.wantRecreate)
+			assertDockerMirrorUpdatePlan(
+				t,
+				clusterName,
+				spec,
+				project,
+				running,
+				testCase.wantRecreate,
+			)
 		})
 	}
 }
@@ -345,22 +352,43 @@ func TestDockerMirrorChangesInUpdatePlanForCreatedMirrors(t *testing.T) {
 			t.Parallel()
 
 			patch := dockerMirrorPlanPatch(test.host, test.endpoint, test.flags)
-			running := dockerMirrorPlanConfigsWithPatches(t, clusterName, []talosconfigmanager.Patch{patch})
+			running := dockerMirrorPlanConfigsWithPatches(
+				t,
+				clusterName,
+				[]talosconfigmanager.Patch{patch},
+			)
+
 			spec := &v1alpha1.ClusterSpec{ControlPlanes: 1}
 			if test.host == localHost {
 				spec.LocalRegistry.Registry = localHost
 			}
 
-			applyCreatedDockerMirrorForPlan(t, clusterName, running, spec.LocalRegistry.Registry, test.host)
+			applyCreatedDockerMirrorForPlan(
+				t,
+				clusterName,
+				running,
+				spec.LocalRegistry.Registry,
+				test.host,
+			)
+
 			if test.mixedRuntime {
-				require.NoError(t, running.UpdateMirrorEndpoints(func(endpoints map[string][]string) {
-					endpoints[test.host] = append(endpoints[test.host], "https://legacy.example.com")
-				}))
+				require.NoError(
+					t,
+					running.UpdateMirrorEndpoints(func(endpoints map[string][]string) {
+						endpoints[test.host] = append(
+							endpoints[test.host],
+							"https://legacy.example.com",
+						)
+					}),
+				)
 			}
 
 			patches := []talosconfigmanager.Patch{patch}
 			if test.addHost {
-				patches = append(patches, dockerMirrorPlanPatch("ghcr.io", "https://ghcr.io", false))
+				patches = append(
+					patches,
+					dockerMirrorPlanPatch("ghcr.io", "https://ghcr.io", false),
+				)
 			}
 
 			project := dockerMirrorPlanConfigsWithPatches(t, clusterName, patches)
@@ -373,15 +401,22 @@ func dockerMirrorPlanPatch(host, endpoint string, flags bool) talosconfigmanager
 	return talosconfigmanager.Patch{
 		Path:  host + ".yaml",
 		Scope: talosconfigmanager.PatchScopeCluster,
-		Content: fmt.Appendf(nil,
+		Content: fmt.Appendf(
+			nil,
 			`machine: {registries: {mirrors: {%q: {endpoints: [%q], skipFallback: %t, overridePath: %t}}}}`,
-			host, endpoint, flags, flags,
+			host,
+			endpoint,
+			flags,
+			flags,
 		),
 	}
 }
 
 func applyCreatedDockerMirrorForPlan(
-	t *testing.T, clusterName string, running *talosconfigmanager.Configs, localRegistry, host string,
+	t *testing.T,
+	clusterName string,
+	running *talosconfigmanager.Configs,
+	localRegistry, host string,
 ) {
 	t.Helper()
 
