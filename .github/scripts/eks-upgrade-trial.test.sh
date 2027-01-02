@@ -184,7 +184,7 @@ run_termination_case() (
 	(exec_trial terminate-upgrade "$state") >"$state/output" 2>&1 &
 	driver_pid=$!
 	deadline=$((SECONDS + 5))
-	while [[ ! -s "$state/upgrade-pid" ]] && kill -0 "$driver_pid" 2>/dev/null && (( SECONDS < deadline )); do
+	while [[ ! -s "$state/upgrade-pid" ]] && kill -0 "$driver_pid" 2>/dev/null && ((SECONDS < deadline)); do
 		sleep 0.05
 	done
 	if [[ ! -s "$state/upgrade-pid" || -z "$(ls -A "$state/tmp")" ]]; then
@@ -196,7 +196,7 @@ run_termination_case() (
 	upgrade_pid="$(<"$state/upgrade-pid")"
 	kill -TERM "$driver_pid"
 	deadline=$((SECONDS + 5))
-	while (( SECONDS < deadline )) && { kill -0 "$driver_pid" 2>/dev/null || kill -0 "$upgrade_pid" 2>/dev/null; }; do
+	while ((SECONDS < deadline)) && { kill -0 "$driver_pid" 2>/dev/null || kill -0 "$upgrade_pid" 2>/dev/null; }; do
 		sleep 0.05
 	done
 	if kill -0 "$driver_pid" 2>/dev/null || kill -0 "$upgrade_pid" 2>/dev/null || [[ ! -f "$state/upgrade-stopped" ]]; then
