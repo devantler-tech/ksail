@@ -141,18 +141,7 @@ func Verify(directory, target string, expected Payload) error {
 }
 
 func readRecipientFile(directory, name string) ([]byte, error) {
-	file, err := openMaterial(directory, name)
-	if err != nil {
-		return nil, err
-	}
-
-	contents, readErr := io.ReadAll(io.LimitReader(file, maxPayloadBytes+1))
-	if errors.Join(readErr, file.Close()) != nil || len(contents) == 0 ||
-		len(contents) > maxPayloadBytes {
-		return nil, ErrIncomplete
-	}
-
-	return contents, nil
+	return readNoticeFile(directory, name, maxPayloadBytes)
 }
 
 func safePayloadBytes(payload Payload) bool {
