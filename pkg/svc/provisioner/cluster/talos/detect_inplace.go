@@ -320,11 +320,7 @@ func (p *Provisioner) detectRoleMachineConfigDrift(
 			NewValue:        configFingerprint(desired),
 			ChangedSettings: &settings,
 			Category:        clusterupdate.ChangeCategoryInPlace,
-			Reason: fmt.Sprintf(
-				"Talos machine config (patches) differs from running %s nodes; "+
-					"will be re-applied without reboot",
-				role,
-			),
+			Reason:          machineConfigChangeReason(role, settings),
 
 			SettingsAfterKubernetesUpgrade: afterUpgrade,
 		},
@@ -1139,6 +1135,34 @@ func changedRegistrySecrets(oldConfig, newConfig talosconfig.Provider) string {
 	return lines.String()
 }
 
+// containerdRestartNotice says what a registry change can do although no node reboots.
+const containerdRestartNotice = "Registry changes may restart containerd on Talos 1.14 and newer"
+
+func machineConfigChangeReason(role string, settings []string) string {
+	reason := fmt.Sprintf(
+		"Talos machine config (patches) differs from running %s nodes; "+
+			"will be re-applied without reboot",
+		role,
+	)
+
+	if changesRegistries(settings) {
+		reason += ". " + containerdRestartNotice
+	}
+
+	return reason
+}
+
+// changesRegistries reports whether a changed setting is part of the registry configuration.
+func changesRegistries(settings []string) bool {
+	return slices.ContainsFunc(settings, func(setting string) bool {
+		return setting == "machine.registries" ||
+			strings.HasPrefix(setting, "machine.registries.") ||
+			strings.HasPrefix(setting, "RegistryAuthConfig[") ||
+			strings.HasPrefix(setting, "RegistryMirrorConfig[") ||
+			strings.HasPrefix(setting, "RegistryTLSConfig[")
+	})
+}
+
 // logMachineConfigDrift prints the (already secret-redacted) diff so operators
 // can see what changed, truncated to keep the change summary readable.
 func (p *Provisioner) logMachineConfigDrift(diff string, settings []string) {
@@ -1163,6 +1187,11 @@ func (p *Provisioner) logMachineConfigDrift(diff string, settings []string) {
 		"  Machine config drift (secrets redacted):\n%s\n",
 		strings.Join(lines, "\n"),
 	)
+
+	// The change table has no column for a reason, so the notice stands beside the diff.
+	if changesRegistries(settings) {
+		_, _ = fmt.Fprintf(p.logWriter, "  ⚠ %s\n", containerdRestartNotice)
+	}
 }
 
 // configFingerprint returns a short, stable hex fingerprint of a provider's
