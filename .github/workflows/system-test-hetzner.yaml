@@ -113,6 +113,11 @@ on:
         required: false
         type: boolean
         default: false
+      control_plane_loss:
+        description: "Lose one of three Talos control planes for good and verify that cluster update replaces it. Requires init and control_planes=3, and runs alone."
+        required: false
+        type: boolean
+        default: false
       create_with_release:
         description: "Talos only: create the cluster with this published KSail release (for example v7.212.22), then run every later step with this build. Leave empty to create with this build."
         required: false
@@ -460,6 +465,32 @@ jobs:
           fi
           echo "PASS: no stack input is set that the $DISTRIBUTION smoke test would ignore"
 
+      - name: ✅ Validate lost control plane trial selection
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.control_plane_loss }}
+        shell: bash
+        env:
+          DISTRIBUTION: ${{ matrix.distribution }}
+          INIT: ${{ matrix.init }}
+          CONTROL_PLANES: ${{ inputs.control_planes }}
+          ROLLING_RESIZE: ${{ inputs.rolling_resize_server_type }}
+          FLOATING_IP_TOGGLE: ${{ inputs.floating_ip_toggle }}
+          LOAD_BALANCER_TOGGLE: ${{ inputs.load_balancer_toggle }}
+          INVENTORY_TRIAL: ${{ inputs.autoscaler_inventory_trial }}
+          SCHEMATIC_TRIAL: ${{ inputs.test_schematic_rollout }}
+          CSI_STORAGE_TRIAL: ${{ inputs.verify_csi_storage }}
+        run: |
+          set -euo pipefail
+          if [[ "$DISTRIBUTION" != Talos || "$INIT" != true || "$CONTROL_PLANES" != 3 ]]; then
+            echo 'ERROR: the lost control plane trial requires initialized Talos and exactly three control planes' >&2
+            exit 1
+          fi
+          if [[ -n "$ROLLING_RESIZE" || "$FLOATING_IP_TOGGLE" != false || "$LOAD_BALANCER_TOGGLE" != false ||
+                "$INVENTORY_TRIAL" != false || "$SCHEMATIC_TRIAL" != false || "$CSI_STORAGE_TRIAL" != false ]]; then
+            echo 'ERROR: the lost control plane trial runs alone, without another trial' >&2
+            exit 1
+          fi
+          echo "PASS: the trial loses one of three control planes"
+
       - name: ✅ Validate Hetzner CSI storage trial selection
         if: ${{ github.event_name == 'workflow_dispatch' && inputs.verify_csi_storage }}
         shell: bash
@@ -658,6 +689,7 @@ jobs:
           test-talos-schematic-rollout: ${{ github.event_name == 'workflow_dispatch' && inputs.test_schematic_rollout || false }}
           talos-schematic-server-type: ${{ github.event_name == 'workflow_dispatch' && inputs.schematic_server_type != 'Default' && inputs.schematic_server_type || '' }}
           floating-ip-toggle: ${{ github.event_name == 'workflow_dispatch' && inputs.floating_ip_toggle || false }}
+          control-plane-loss: ${{ github.event_name == 'workflow_dispatch' && inputs.control_plane_loss || false }}
           load-balancer-toggle: ${{ github.event_name == 'workflow_dispatch' && inputs.load_balancer_toggle || false }}
           create-binary: ${{ steps.create-release.outputs.binary }}
           create-binary-sha256: ${{ steps.create-release.outputs.sha256 }}
